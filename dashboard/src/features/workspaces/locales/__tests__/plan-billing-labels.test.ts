@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import type { TranslationEntry } from "@/i18n";
+import { extractMessages } from "@/i18n/extract-messages";
 import { WORKSPACE_PLAN_CATALOG } from "@/features/workspaces/types";
 import en from "@/features/workspaces/locales/en";
 import zh from "@/features/workspaces/locales/zh";
@@ -29,8 +29,8 @@ const FEES = [
 ].map(([, plan, usd, per]) => ({ plan: plan!, usd: Number(usd), per: per! }));
 
 /** Each language's word for the organization one fee covers. */
-const LOCALES: Array<[string, Record<string, TranslationEntry>, string]> = [
-  ["en", en, "per organization"],
+const LOCALES: Array<[string, Record<string, string>, string]> = [
+  ["en", extractMessages(en), "per organization"],
   ["zh", zh, "组织"],
   ["ko", ko, "조직"],
   ["ja", ja, "組織"],
@@ -40,12 +40,9 @@ const LOCALES: Array<[string, Record<string, TranslationEntry>, string]> = [
   ["de", de, "Organisation"],
 ];
 
-function billingLabel(
-  catalog: Record<string, TranslationEntry>,
-  plan: string,
-): string {
+function billingLabel(catalog: Record<string, string>, plan: string): string {
   const key = WORKSPACE_PLAN_CATALOG.find((p) => p.id === plan)!.billingKey;
-  return catalog[key]!.message;
+  return catalog[key]!;
 }
 
 describe("workspace plan billing labels match pricing.yaml", () => {

@@ -1,481 +1,153 @@
-import type { TranslationEntry } from "@/i18n";
-
-const esObservability: Record<string, TranslationEntry> = {
-  "observability.pageTitle": {
-    message: "Observabilidad",
-    description: "Integrations > Observability page title and sidebar label",
-  },
-  "observability.title": {
-    message: "Flujos de registros",
-    description: "Log Streams section card title",
-  },
-  "observability.description": {
-    message:
-      "Reenvía los registros de tus servicios de bex a un proveedor de registros de terceros. Estos ajustes se aplican a todos los servicios.",
-    description: "Log Streams card description",
-  },
-  "observability.learnMore": {
-    message: "Más información.",
-    description: "Link text after the Log Streams description",
-  },
-  "observability.defaultLabel": {
-    message: "Destino predeterminado",
-    description: "Row label of the workspace's default log destination",
-  },
-  "observability.defaultHelp": {
-    message:
-      "Los servicios del espacio de trabajo reenviarán los registros a este destino de forma predeterminada. Puedes anularlo por servicio.",
-    description: "Help under the default destination label",
-  },
-  "observability.setDefault": {
-    message: "Establecer predeterminado",
-    description: "Button that sets the default log destination",
-  },
-  "observability.manage": {
-    message: "Administrar flujo de registros",
-    description: "aria-label of the default destination's overflow menu",
-  },
-  "observability.edit": {
-    message: "Editar flujo de registros",
-    description: "Overflow menu item that edits the default log stream",
-  },
-  "observability.delete": {
-    message: "Eliminar flujo de registros",
-    description: "Overflow menu item that deletes the default log stream",
-  },
-  "observability.adminOnly": {
-    message: "Esto requiere permisos de administrador",
-    description: "Tooltip on a log stream control a non-admin cannot use",
-  },
-  "observability.overridesLabel": {
-    message: "Anulaciones",
-    description: "Row label of the per-service overrides",
-  },
-  "observability.overridesHelp": {
-    message:
-      "Estos servicios tienen anulaciones de flujo de registros configuradas.",
-    description: "Help under the Overrides label",
-  },
-  "observability.searchOverrides": {
-    message: "Buscar anulaciones",
-    description: "Placeholder and label of the overrides search field",
-  },
-  "observability.colService": {
-    message: "Servicio",
-    description: "Overrides table column header",
-  },
-  "observability.colEndpoint": {
-    message: "Punto de conexión de registros",
-    description: "Overrides table column header and default card label",
-  },
-  "observability.excluded": {
-    message: "Excluido",
-    description: "Badge on an override that forwards none of a service's logs",
-  },
-  "observability.resetToDefault": {
-    message: "Restablecer al valor predeterminado",
-    description: "Overflow menu item that removes an override",
-  },
-  "observability.tokenNone": {
-    message: "Ninguno",
-    description: "Default card's token line when none is stored",
-  },
-  "observability.fieldTokenShort": {
-    message: "Token",
-    description: "Default card's token label",
-  },
-  "observability.errorTitle": {
-    message: "No se pudieron cargar los flujos de registros",
-    description: "Log Streams load failure title",
-  },
-  "observability.errorBody": {
-    message: "Inténtalo de nuevo en un momento.",
-    description: "Log Streams load failure body",
-  },
-  "observability.forbiddenTitle": {
-    message: "No puedes ver los flujos de registros",
-    description: "Log Streams forbidden title",
-  },
-  "observability.forbiddenBody": {
-    message: "Pide acceso a un administrador del espacio de trabajo.",
-    description: "Log Streams forbidden body",
-  },
-  "observability.deleteTitle": {
-    message: "Eliminar flujo de registros",
-    description: "Delete default log stream dialog title",
-  },
-  "observability.deleteBody": {
-    message:
-      "Los servicios dejarán de reenviar registros a {endpoint}, salvo que un servicio anule el valor predeterminado. Esta acción no se puede deshacer.",
-    description:
-      "Delete default log stream dialog body; {endpoint} is the destination",
-  },
-  "observability.deleteConfirm": {
-    message: "Eliminar flujo de registros",
-    description: "Delete default log stream confirm button",
-  },
-  "observability.resetTitle": {
-    message: "Restablecer al flujo de registros predeterminado",
-    description: "Reset override dialog title",
-  },
-  "observability.resetBody": {
-    message:
-      "{name} reenviará sus registros al valor predeterminado del espacio de trabajo, {endpoint}.",
-    description:
-      "Reset override dialog body; {name} is the service, {endpoint} the default destination",
-  },
-  "observability.resetBodyNoDefault": {
-    message:
-      "{name} no reenviará registros, porque el espacio de trabajo no tiene un destino predeterminado.",
-    description:
-      "Reset override dialog body when the workspace has no default; {name} is the service",
-  },
-  "observability.resetConfirm": {
-    message: "Confirmar y restablecer",
-    description: "Reset override confirm button",
-  },
-  "observability.addTitle": {
-    message: "Añadir flujo de registros",
-    description: "Add Log Stream dialog title",
-  },
-  "observability.editTitle": {
-    message: "Editar flujo de registros",
-    description: "Edit Log Stream dialog title",
-  },
-  "observability.dialogDescription": {
-    message:
-      "Los endpoints syslog (HOST:PORT) reciben líneas RFC 5424 sobre TCP cifrado con TLS. Los endpoints HTTPS de Datadog y Loggly reciben JSON sobre HTTPS.",
-    description: "Add Log Stream dialog description",
-  },
-  "observability.fieldEndpoint": {
-    message: "Punto de conexión de registros",
-    description: "Log endpoint field label",
-  },
-  "observability.fieldEndpointPlaceholder": {
-    message: "p. ej., logs.papertrailapp.com:34302",
-    description: "Log endpoint field placeholder (Render's example)",
-  },
-  "observability.endpointInvalid": {
-    message:
-      "El valor debe tener el formato host:puerto (p. ej., logs.papertrailapp.com:34302) o una URL http(s):// completa",
-    description: "Error under a malformed log endpoint (Render's wording)",
-  },
-  "observability.fieldToken": {
-    message: "Token (opcional)",
-    description: "Optional token field label",
-  },
-  "observability.fieldTokenPlaceholder": {
-    message: "p. ej., tok_123",
-    description: "Token field placeholder",
-  },
-  "observability.fieldTokenStoredPlaceholder": {
-    message: "•••••• (guardado)",
-    description: "Token field placeholder when one is stored",
-  },
-  "observability.fieldTokenHelp": {
-    message: "bex envía el token con cada línea de registro, si defines uno.",
-    description: "Help under the token field",
-  },
-  "observability.fieldTokenKeep": {
-    message: "Hay un token guardado. Déjalo en blanco para conservarlo.",
-    description: "Help under the token field of a stream that has a token",
-  },
-  "observability.fieldTokenWillDrop": {
-    message:
-      "El token guardado se elimina al cambiar el punto de conexión. Introduce un token para seguir enviando uno.",
-    description: "Help when the endpoint changed and no new token was typed",
-  },
-  "observability.docsLink": {
-    message: "Más información sobre los tokens en nuestra documentación.",
-    description: "Link to the log streams docs",
-  },
-  "observability.cancel": {
-    message: "Cancelar",
-    description: "Cancel button of the log stream dialogs",
-  },
-  "observability.saveChanges": {
-    message: "Guardar cambios",
-    description: "Save button of the Edit Log Stream dialog",
-  },
-  "observability.addStream": {
-    message: "Añadir flujo de registros",
-    description: "Submit button of the Add Log Stream dialog",
-  },
-  "observability.overrideTitle": {
-    message: "Anular el flujo de registros predeterminado",
-    description: "Override dialog title",
-  },
-  "observability.overrideDescription": {
-    message: "Elige un servicio y luego a dónde van sus registros.",
-    description: "Override dialog description",
-  },
-  "observability.overrideDescriptionFor": {
-    message: "Elige a dónde van los registros de {name}.",
-    description:
-      "Override dialog description for a known service; {name} is the service",
-  },
-  "observability.fieldService": {
-    message: "Servicio",
-    description: "Service picker label of the override dialog",
-  },
-  "observability.fieldServicePlaceholder": {
-    message: "Selecciona un servicio",
-    description: "Service picker placeholder",
-  },
-  "observability.overrideChoice": {
-    message:
-      "Enviar a un nuevo flujo de registros o descartar los registros de este servicio",
-    description: "Legend of the override dialog's choice",
-  },
-  "observability.choiceSend": {
-    message: "Reenviar a un destino diferente",
-    description: "Override choice that redirects a service's logs",
-  },
-  "observability.choiceSendHint": {
-    message:
-      "Reenvía los registros del servicio a un flujo de registros específico, anulando el valor predeterminado del espacio de trabajo (si está definido).",
-    description: "Hint of the redirect choice",
-  },
-  "observability.choiceDrop": {
-    message: "No reenviar los registros de este servicio",
-    description: "Override choice that drops a service's logs",
-  },
-  "observability.choiceDropHint": {
-    message:
-      "No reenvíes los registros del servicio a ningún flujo, anulando el valor predeterminado del espacio de trabajo (si está definido).",
-    description: "Hint of the drop choice",
-  },
-  "observability.planScale": {
-    message: "Scale",
-    description: "Plan badge on the redirect choice",
-  },
-  "observability.planPro": {
-    message: "Pro",
-    description: "Plan badge on the drop choice",
-  },
-  "observability.saveOverride": {
-    message: "Guardar anulación",
-    description: "Save button of the override dialog",
-  },
-  "observability.defaultSaved": {
-    message: "Flujo de registros guardado",
-    description: "Toast after the default log stream is saved",
-  },
-  "observability.defaultSaveError": {
-    message: "No se pudo guardar el flujo de registros",
-    description: "Fallback error when saving the default log stream fails",
-  },
-  "observability.defaultDeleted": {
-    message: "Flujo de registros eliminado",
-    description: "Toast after the default log stream is deleted",
-  },
-  "observability.defaultDeleteError": {
-    message: "No se pudo eliminar el flujo de registros",
-    description: "Fallback error when deleting the default log stream fails",
-  },
-  "observability.overrideSaved": {
-    message: "Anulación guardada",
-    description: "Toast after an override is saved",
-  },
-  "observability.overrideSaveError": {
-    message: "No se pudo guardar la anulación",
-    description: "Fallback error when saving an override fails",
-  },
-  "observability.overrideReset": {
-    message: "Restablecido al valor predeterminado del espacio de trabajo",
-    description: "Toast after an override is reset",
-  },
-  "observability.overrideResetError": {
-    message: "No se pudo restablecer la anulación",
-    description: "Fallback error when resetting an override fails",
-  },
-  "observability.serviceTitle": {
-    message: "Flujo de registros",
-    description:
-      "Service Settings section title (Log Stream) and its navigation entry",
-  },
-  "observability.serviceDescription": {
-    message:
-      "Reenvía los logs de los servicios de bex a tu proveedor de registros externo.",
-    description: "Service Settings Log Stream card description",
-  },
-  "observability.serviceDestinationLabel": {
-    message: "Destino",
-    description: "Row label of the service's log destination",
-  },
-  "observability.serviceDestinationHelp": {
-    message:
-      "Usa el log stream predeterminado de tu workspace o anúlalo para este servicio.",
-    description: "Help under the service's log destination label",
-  },
-  "observability.serviceEndpointLabel": {
-    message: "Endpoint de logs",
-    description: "Label of the endpoint on the service's log stream card",
-  },
-  "observability.serviceNoneExclude": {
-    message: "Ninguno: excluir logs",
-    description: "Endpoint line of a service whose override forwards no logs",
-  },
-  "observability.serviceOverrides": {
-    message: "Anula el valor predeterminado del workspace",
-    description:
-      "Link under the card when the service overrides the workspace default",
-  },
-  "observability.serviceSetByDefault": {
-    message: "Definido por el valor predeterminado del workspace",
-    description:
-      "Link under the card when the workspace default sets the destination",
-  },
-  "observability.serviceSetByPostgres": {
-    message: "Definido por el flujo de logs de Postgres",
-    description:
-      "Link under a read replica's card when its Postgres's override sets the destination",
-  },
-  "observability.serviceUsingDefault": {
-    message: "Usa el valor predeterminado del workspace",
-    description:
-      "Link under the card when the service uses the workspace default and none is set",
-  },
-  "observability.serviceMenu": {
-    message: "Anular el log stream del servicio",
-    description:
-      "aria-label of the service log stream card's menu (Override service log stream)",
-  },
-  "observability.serviceOverride": {
-    message: "Anular",
-    description: "Menu item that overrides the service's log stream",
-  },
-  "observability.metricsTitle": {
-    message: "Flujo de métricas",
-    description: "Metrics Stream section card title",
-  },
-  "observability.metricsDescription": {
-    message:
-      "Envía las métricas de tus servicios en formato OpenTelemetry a tu proveedor de observabilidad.",
-    description: "Metrics Stream card description",
-  },
-  "observability.metricsDestinationLabel": {
-    message: "Destino",
-    description: "Row label of the metrics stream destination",
-  },
-  "observability.metricsDestinationHelp": {
-    message:
-      "Los servicios del workspace enviarán sus métricas a este destino.",
-    description: "Help under the metrics stream destination label",
-  },
-  "observability.metricsAdd": {
-    message: "Añadir destino",
-    description: "Button that adds the metrics stream destination",
-  },
-  "observability.metricsManage": {
-    message: "Gestionar destino de métricas",
-    description: "aria-label of the metrics destination card's menu",
-  },
-  "observability.metricsEdit": {
-    message: "Editar destino",
-    description: "Menu item that edits the metrics stream",
-  },
-  "observability.metricsDelete": {
-    message: "Eliminar destino",
-    description: "Menu item that deletes the metrics stream",
-  },
-  "observability.metricsEndpoint": {
-    message: "Endpoint",
-    description: "Metrics destination card's endpoint label",
-  },
-  "observability.metricsNeedPro": {
-    message:
-      "Envía las métricas de tus servicios a tu proveedor de observabilidad con el plan Professional.",
-    description: "Notice on a Hobby workspace's Metrics Stream section",
-  },
-  "observability.metricsUpgrade": {
-    message: "Mejorar plan",
-    description: "Link to billing after the Metrics Stream plan notice",
-  },
-  "observability.metricsAddTitle": {
-    message: "Añadir flujo de métricas",
-    description: "Add metrics stream dialog title",
-  },
-  "observability.metricsEditTitle": {
-    message: "Editar flujo de métricas de {provider}",
-    description:
-      "Edit metrics stream dialog title; {provider} is the provider's name",
-  },
-  "observability.metricsDialogDescription": {
-    message:
-      "bex envía las métricas OpenTelemetry de tus servicios a este destino en un par de minutos.",
-    description: "Add and edit metrics stream dialog description",
-  },
-  "observability.metricsProvider": {
-    message: "Proveedor de observabilidad",
-    description: "Label of the provider dropdown",
-  },
-  "observability.metricsProviderPlaceholder": {
-    message: "Selecciona un proveedor",
-    description: "Placeholder of the provider dropdown",
-  },
-  "observability.metricsSelect": {
-    message: "Selecciona {field}",
-    description:
-      "Placeholder of a provider's dropdown field; {field} is the field's label",
-  },
-  "observability.metricsRequired": {
-    message: "Campo obligatorio",
-    description: "Error under an empty metrics stream field",
-  },
-  "observability.metricsUrlInvalid": {
-    message: "No es una URL válida",
-    description: "Error under a metrics stream URL that is not a URL",
-  },
-  "observability.metricsTokenStoredPlaceholder": {
-    message: "Déjalo en blanco para conservar el token guardado",
-    description: "Token placeholder when editing a metrics stream",
-  },
-  "observability.metricsTokenKeep": {
-    message: "Hay un token guardado. Déjalo en blanco para conservarlo.",
-    description: "Help in the edit dialog's token field",
-  },
-  "observability.metricsAddConfirm": {
-    message: "Añadir destino",
-    description: "Add metrics stream dialog confirm button",
-  },
-  "observability.metricsDeleteTitle": {
-    message: "Eliminar flujo de métricas",
-    description: "Delete metrics stream dialog title",
-  },
-  "observability.metricsDeleteBody": {
-    message:
-      "Los servicios dejarán de enviar métricas a {provider}. Esta acción no se puede deshacer.",
-    description:
-      "Delete metrics stream dialog body; {provider} is the provider's name",
-  },
-  "observability.metricsDeleteConfirm": {
-    message: "Eliminar flujo de métricas",
-    description: "Delete metrics stream confirm button",
-  },
-  "observability.metricsAdded": {
-    message:
-      "Flujo de métricas añadido. Tu proveedor empezará a recibir las métricas en un par de minutos.",
-    description: "Toast after the metrics stream is added",
-  },
-  "observability.metricsUpdated": {
-    message:
-      "Flujo de métricas actualizado. Los cambios se aplicarán en un par de minutos.",
-    description: "Toast after the metrics stream is edited",
-  },
-  "observability.metricsRemoved": {
-    message:
-      "Flujo de métricas eliminado. Los cambios se aplicarán en un par de minutos.",
-    description: "Toast after the metrics stream is deleted",
-  },
-  "observability.metricsSaveError": {
-    message: "No se pudo guardar el flujo de métricas.",
-    description: "Fallback error when saving the metrics stream fails",
-  },
-  "observability.metricsDeleteError": {
-    message: "No se pudo eliminar el flujo de métricas.",
-    description: "Fallback error when deleting the metrics stream fails",
-  },
+const esObservability: Record<string, string> = {
+  "observability.pageTitle": "Observabilidad",
+  "observability.title": "Flujos de registros",
+  "observability.description":
+    "Reenvía los registros de tus servicios de bex a un proveedor de registros de terceros. Estos ajustes se aplican a todos los servicios.",
+  "observability.learnMore": "Más información.",
+  "observability.defaultLabel": "Destino predeterminado",
+  "observability.defaultHelp":
+    "Los servicios del espacio de trabajo reenviarán los registros a este destino de forma predeterminada. Puedes anularlo por servicio.",
+  "observability.setDefault": "Establecer predeterminado",
+  "observability.manage": "Administrar flujo de registros",
+  "observability.edit": "Editar flujo de registros",
+  "observability.delete": "Eliminar flujo de registros",
+  "observability.adminOnly": "Esto requiere permisos de administrador",
+  "observability.overridesLabel": "Anulaciones",
+  "observability.overridesHelp":
+    "Estos servicios tienen anulaciones de flujo de registros configuradas.",
+  "observability.searchOverrides": "Buscar anulaciones",
+  "observability.colService": "Servicio",
+  "observability.colEndpoint": "Punto de conexión de registros",
+  "observability.excluded": "Excluido",
+  "observability.resetToDefault": "Restablecer al valor predeterminado",
+  "observability.tokenNone": "Ninguno",
+  "observability.fieldTokenShort": "Token",
+  "observability.errorTitle": "No se pudieron cargar los flujos de registros",
+  "observability.errorBody": "Inténtalo de nuevo en un momento.",
+  "observability.forbiddenTitle": "No puedes ver los flujos de registros",
+  "observability.forbiddenBody":
+    "Pide acceso a un administrador del espacio de trabajo.",
+  "observability.deleteTitle": "Eliminar flujo de registros",
+  "observability.deleteBody":
+    "Los servicios dejarán de reenviar registros a {endpoint}, salvo que un servicio anule el valor predeterminado. Esta acción no se puede deshacer.",
+  "observability.deleteConfirm": "Eliminar flujo de registros",
+  "observability.resetTitle":
+    "Restablecer al flujo de registros predeterminado",
+  "observability.resetBody":
+    "{name} reenviará sus registros al valor predeterminado del espacio de trabajo, {endpoint}.",
+  "observability.resetBodyNoDefault":
+    "{name} no reenviará registros, porque el espacio de trabajo no tiene un destino predeterminado.",
+  "observability.resetConfirm": "Confirmar y restablecer",
+  "observability.addTitle": "Añadir flujo de registros",
+  "observability.editTitle": "Editar flujo de registros",
+  "observability.dialogDescription":
+    "Los endpoints syslog (HOST:PORT) reciben líneas RFC 5424 sobre TCP cifrado con TLS. Los endpoints HTTPS de Datadog y Loggly reciben JSON sobre HTTPS.",
+  "observability.fieldEndpoint": "Punto de conexión de registros",
+  "observability.fieldEndpointPlaceholder":
+    "p. ej., logs.papertrailapp.com:34302",
+  "observability.endpointInvalid":
+    "El valor debe tener el formato host:puerto (p. ej., logs.papertrailapp.com:34302) o una URL http(s):// completa",
+  "observability.fieldToken": "Token (opcional)",
+  "observability.fieldTokenPlaceholder": "p. ej., tok_123",
+  "observability.fieldTokenStoredPlaceholder": "•••••• (guardado)",
+  "observability.fieldTokenHelp":
+    "bex envía el token con cada línea de registro, si defines uno.",
+  "observability.fieldTokenKeep":
+    "Hay un token guardado. Déjalo en blanco para conservarlo.",
+  "observability.fieldTokenWillDrop":
+    "El token guardado se elimina al cambiar el punto de conexión. Introduce un token para seguir enviando uno.",
+  "observability.docsLink":
+    "Más información sobre los tokens en nuestra documentación.",
+  "observability.cancel": "Cancelar",
+  "observability.saveChanges": "Guardar cambios",
+  "observability.addStream": "Añadir flujo de registros",
+  "observability.overrideTitle": "Anular el flujo de registros predeterminado",
+  "observability.overrideDescription":
+    "Elige un servicio y luego a dónde van sus registros.",
+  "observability.overrideDescriptionFor":
+    "Elige a dónde van los registros de {name}.",
+  "observability.fieldService": "Servicio",
+  "observability.fieldServicePlaceholder": "Selecciona un servicio",
+  "observability.overrideChoice":
+    "Enviar a un nuevo flujo de registros o descartar los registros de este servicio",
+  "observability.choiceSend": "Reenviar a un destino diferente",
+  "observability.choiceSendHint":
+    "Reenvía los registros del servicio a un flujo de registros específico, anulando el valor predeterminado del espacio de trabajo (si está definido).",
+  "observability.choiceDrop": "No reenviar los registros de este servicio",
+  "observability.choiceDropHint":
+    "No reenvíes los registros del servicio a ningún flujo, anulando el valor predeterminado del espacio de trabajo (si está definido).",
+  "observability.planScale": "Scale",
+  "observability.planPro": "Pro",
+  "observability.saveOverride": "Guardar anulación",
+  "observability.defaultSaved": "Flujo de registros guardado",
+  "observability.defaultSaveError": "No se pudo guardar el flujo de registros",
+  "observability.defaultDeleted": "Flujo de registros eliminado",
+  "observability.defaultDeleteError":
+    "No se pudo eliminar el flujo de registros",
+  "observability.overrideSaved": "Anulación guardada",
+  "observability.overrideSaveError": "No se pudo guardar la anulación",
+  "observability.overrideReset":
+    "Restablecido al valor predeterminado del espacio de trabajo",
+  "observability.overrideResetError": "No se pudo restablecer la anulación",
+  "observability.serviceTitle": "Flujo de registros",
+  "observability.serviceDescription":
+    "Reenvía los logs de los servicios de bex a tu proveedor de registros externo.",
+  "observability.serviceDestinationLabel": "Destino",
+  "observability.serviceDestinationHelp":
+    "Usa el log stream predeterminado de tu workspace o anúlalo para este servicio.",
+  "observability.serviceEndpointLabel": "Endpoint de logs",
+  "observability.serviceNoneExclude": "Ninguno: excluir logs",
+  "observability.serviceOverrides":
+    "Anula el valor predeterminado del workspace",
+  "observability.serviceSetByDefault":
+    "Definido por el valor predeterminado del workspace",
+  "observability.serviceSetByPostgres":
+    "Definido por el flujo de logs de Postgres",
+  "observability.serviceUsingDefault":
+    "Usa el valor predeterminado del workspace",
+  "observability.serviceMenu": "Anular el log stream del servicio",
+  "observability.serviceOverride": "Anular",
+  "observability.metricsTitle": "Flujo de métricas",
+  "observability.metricsDescription":
+    "Envía las métricas de tus servicios en formato OpenTelemetry a tu proveedor de observabilidad.",
+  "observability.metricsDestinationLabel": "Destino",
+  "observability.metricsDestinationHelp":
+    "Los servicios del workspace enviarán sus métricas a este destino.",
+  "observability.metricsAdd": "Añadir destino",
+  "observability.metricsManage": "Gestionar destino de métricas",
+  "observability.metricsEdit": "Editar destino",
+  "observability.metricsDelete": "Eliminar destino",
+  "observability.metricsEndpoint": "Endpoint",
+  "observability.metricsNeedPro":
+    "Envía las métricas de tus servicios a tu proveedor de observabilidad con el plan Professional.",
+  "observability.metricsUpgrade": "Mejorar plan",
+  "observability.metricsAddTitle": "Añadir flujo de métricas",
+  "observability.metricsEditTitle": "Editar flujo de métricas de {provider}",
+  "observability.metricsDialogDescription":
+    "bex envía las métricas OpenTelemetry de tus servicios a este destino en un par de minutos.",
+  "observability.metricsProvider": "Proveedor de observabilidad",
+  "observability.metricsProviderPlaceholder": "Selecciona un proveedor",
+  "observability.metricsSelect": "Selecciona {field}",
+  "observability.metricsRequired": "Campo obligatorio",
+  "observability.metricsUrlInvalid": "No es una URL válida",
+  "observability.metricsTokenStoredPlaceholder":
+    "Déjalo en blanco para conservar el token guardado",
+  "observability.metricsTokenKeep":
+    "Hay un token guardado. Déjalo en blanco para conservarlo.",
+  "observability.metricsAddConfirm": "Añadir destino",
+  "observability.metricsDeleteTitle": "Eliminar flujo de métricas",
+  "observability.metricsDeleteBody":
+    "Los servicios dejarán de enviar métricas a {provider}. Esta acción no se puede deshacer.",
+  "observability.metricsDeleteConfirm": "Eliminar flujo de métricas",
+  "observability.metricsAdded":
+    "Flujo de métricas añadido. Tu proveedor empezará a recibir las métricas en un par de minutos.",
+  "observability.metricsUpdated":
+    "Flujo de métricas actualizado. Los cambios se aplicarán en un par de minutos.",
+  "observability.metricsRemoved":
+    "Flujo de métricas eliminado. Los cambios se aplicarán en un par de minutos.",
+  "observability.metricsSaveError": "No se pudo guardar el flujo de métricas.",
+  "observability.metricsDeleteError":
+    "No se pudo eliminar el flujo de métricas.",
 };
 
 export default esObservability;

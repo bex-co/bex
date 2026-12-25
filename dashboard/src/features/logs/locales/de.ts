@@ -1,1004 +1,253 @@
-import type { TranslationEntry } from "@/i18n";
-
-const deLogs: Record<string, TranslationEntry> = {
-  "logs.rangeLabel": {
-    message: "Zeitraum des Log-Verlaufs",
-    description: "Accessible label for the relative log-history range controls",
-  },
-  "logs.rangeLiveTail": {
-    message: "Live-Tail",
-    description:
-      "Log explorers (w3/m537): the first entry of the time range picker, Render's Live tail; picking it streams new lines, and every other range is a snapshot",
-  },
-  "logs.retentionWindow_one": {
-    message: "Logs werden im {plan}-Tarif {count} Tag aufbewahrt.",
-    description:
-      "Log range picker hint: how many days the workspace plan keeps logs (w9/m389, from bex-api logRetention)",
-  },
-  "logs.retentionWindow_other": {
-    message: "Logs werden im {plan}-Tarif {count} Tage aufbewahrt.",
-    description:
-      "Log range picker hint: how many days the workspace plan keeps logs (w9/m389, from bex-api logRetention)",
-  },
-  "logs.retentionUpgrade_one": {
-    message: "Wechsle zu {plan}, um {count} Tag aufzubewahren.",
-    description:
-      "Log range picker hint: the cheapest plan that keeps logs longer, and its days (w9/m389)",
-  },
-  "logs.retentionUpgrade_other": {
-    message: "Wechsle zu {plan}, um {count} Tage aufzubewahren.",
-    description:
-      "Log range picker hint: the cheapest plan that keeps logs longer, and its days (w9/m389)",
-  },
-  "logs.typeLabel": {
-    message: "Log-Typ",
-    description: "Accessible label for the log-type filter dropdown",
-  },
-  "logs.typeAll": {
-    message: "Alle Logs",
-    description: "Log-type filter option: no type filter",
-  },
-  "logs.typeApplication": {
-    message: "Anwendungs-Logs",
-    description: "Log-type filter option: application (app) logs",
-  },
-  "logs.typeRequest": {
-    message: "Request-Logs",
-    description:
-      "Log-type filter option: request logs (Traefik access lines, from the durable store)",
-  },
-  "logs.typeRequestPlanRequired": {
-    message: "Erfordert den Pro-Tarif oder höher.",
-    description:
-      "Tooltip on the disabled Request logs option of a web service's Log type dropdown on a plan without request logs (Hobby), Render's words (w3/122); followed by the logs.typeRequestUpgrade link",
-  },
-  "logs.typeRequestUpgrade": {
-    message: "Tarif upgraden",
-    description:
-      "Link after logs.typeRequestPlanRequired in the disabled Request logs option's tooltip; opens the plan page (Render's words, w3/122)",
-  },
-  "logs.levelLabel": {
-    message: "Level",
-    description: "Accessible label for the log-level filter dropdown",
-  },
-  "logs.levelAll": {
-    message: "Alle Level",
-    description: "Level filter option: no level filter",
-  },
-  "logs.methodLabel": {
-    message: "Methode",
-    description: "Accessible label for the HTTP-method filter dropdown",
-  },
-  "logs.methodAll": {
-    message: "Alle Methoden",
-    description: "Method filter option: no method filter",
-  },
-  "logs.statusCodeLabel": {
-    message: "Statuscode",
-    description: "Accessible label for the HTTP-status filter dropdown",
-  },
-  "logs.statusCodeAll": {
-    message: "Alle Status",
-    description: "Status-code filter option: no status filter",
-  },
-  "logs.instanceLabel": {
-    message: "Instanz",
-    description: "Accessible label for the instance (replica) filter dropdown",
-  },
-  "logs.instanceAll": {
-    message: "Alle Instanzen",
-    description: "Instance filter option: no instance filter",
-  },
-  "logs.filterByInstance": {
-    message: "Logs nach Instanz {instance} filtern",
-    description:
-      "Accessible label for the clickable instance slug on an application log line",
-  },
-  "logs.pathLabel": {
-    message: "Request-Pfad",
-    description: "Accessible label for the request-path filter input",
-  },
-  "logs.filtersButton": {
-    message: "Filter",
-    description:
-      "Trigger for the structured-filters popover (level/method/status/instance/path)",
-  },
-  "logs.chipRemove": {
-    message: "Filter {label} entfernen",
-    description:
-      "Accessible label for an active-filter chip's clear button; {label} is the filter's field name",
-  },
-  "logs.addFilter": {
-    message: "Filter hinzufügen",
-    description:
-      "Search box menu (w4/m887): Render's heading over the fields a search can filter on (level:, status_code:, ...)",
-  },
-  "logs.commonFilterValues": {
-    message: "Häufige Filterwerte",
-    description:
-      "Search box (w4/m887): Render's heading over the values a filter chip being edited can take",
-  },
-  "logs.syntaxTips": {
-    message: "Syntax-Tipps",
-    description:
-      "Search box menu (w4/m887): Render's link to the logging docs on wildcards and regular expressions",
-  },
-  "logs.enterToAddFilter": {
-    message: "{key} drücken, um als Filter hinzuzufügen",
-    description:
-      "Search box menu (w4/m887): hint on the highlighted field; {key} is the Enter key drawn as a key cap",
-  },
-  "logs.enterToSearch": {
-    message: "{key} drücken, um zu suchen",
-    description:
-      "Search box (w4/m887): hint on a filter chip's highlighted value; {key} is the Enter key drawn as a key cap",
-  },
-  "logs.arrowsToNavigate": {
-    message: "{key} drücken, um durch die Optionen zu navigieren",
-    description:
-      "Search box menus (w4/m887): footer hint; {key} is the up and down arrow keys drawn as key caps",
-  },
-  "logs.filterValueLabel": {
-    message: "Wert des Filters {label}",
-    description:
-      "Search box (w4/m887): accessible name of the value field inside a filter chip; {label} is the field's name, such as level or status_code",
-  },
-  "logs.pathPlaceholder": {
-    message: "Nach Pfad filtern",
-    description: "Placeholder for the request-path filter input",
-  },
-  "logs.hostLabel": {
-    message: "Request-Host",
-    description:
-      "Accessible label for the request-host filter input and its chip (Render's host log filter, w4/538)",
-  },
-  "logs.hostPlaceholder": {
-    message: "Nach Host filtern",
-    description: "Placeholder for the request-host filter input",
-  },
-  "logs.liveUnsupported": {
-    message:
-      "Live-Tail ist nicht verfügbar – Methode, Status, Pfad und Host filtern Request-Logs, daher können App-Logs damit nicht live verfolgt werden.",
-    description:
-      "Note when the chosen log type cannot carry an active filter, so live tail is off (a request filter on app logs)",
-  },
-  "logs.storeRequiredTitle": {
-    message: "Request-Logs benötigen den Log-Speicher",
-    description:
-      "Empty-state title when a request/structured-filter query hits a deployment with no durable store (503)",
-  },
-  "logs.storeRequiredBody": {
-    message:
-      "Request-Logs und die Filter für Level, Status, Methode und Pfad lesen aus dem dauerhaften Log-Speicher, der hier nicht konfiguriert ist. Sie sind verfügbar, wo der Speicher angebunden ist.",
-    description: "Empty-state body for the store-unavailable (503) state",
-  },
-  "logs.requestPlanTitle": {
-    message: "HTTP-Request-Logs erfordern den Pro-Tarif",
-    description:
-      "Notice title in place of Request logs on a Hobby workspace (PLAN_FEATURE_REQUIRED, w8/m138)",
-  },
-  "logs.requestPlanBody": {
-    message:
-      "Request-Logs sind im Pro-Tarif und höher verfügbar. Dieser Workspace nutzt Hobby und zeigt daher nur Anwendungs- und Build-Logs.",
-    description:
-      "Notice body in place of Request logs on a Hobby workspace (w8/m138)",
-  },
-  "logs.searchPlaceholder": {
-    message: "Logs durchsuchen",
-    description: "Placeholder for the log search box (text filter)",
-  },
-  "logs.linesLabel": {
-    message: "Logzeilen",
-    description:
-      "Accessible name of the scrollable log list, which takes keyboard focus so arrow keys and Page Up/Down scroll it",
-  },
-  "logs.linesKeysHint": {
-    message:
-      "Mit den Pfeil- und Bildlauftasten scrollen, mit Tab zwischen Zeilen wechseln, mit Enter nur die Instanz dieser Zeile anzeigen und mit Umschalt+F10 ihr Menü öffnen.",
-    description:
-      "Log list: screen-reader description of the focused log list's keys (w4/m887) - the arrow and Page keys scroll it as Render's do, Tab moves between the lines in view, Enter shows only the focused line's instance, Shift+F10 opens its menu",
-  },
-  "logs.linesKeysShort": {
-    message:
-      "↑↓ Bild↑ Bild↓ scrollen · Tab: nächste Zeile · Enter: nur diese Instanz · Umschalt+F10: Menü",
-    description:
-      "Log list: the keys of the focused log list, shown in its corner while it has keyboard focus (w4/m887) - the arrow and Page keys scroll, Tab moves to the next line, Enter shows only that line's instance, Shift+F10 opens the line's menu",
-  },
-  "logs.returnToBottom": {
-    message: "Zurück nach unten",
-    description:
-      "Log list (w3/m528): accessible name and tooltip of Render's icon-only Return to Bottom button, shown while the reader is scrolled away from the newest line (ascending order)",
-  },
-  "logs.returnToTop": {
-    message: "Zurück nach oben",
-    description:
-      "Log list (w3/m528): accessible name and tooltip of Render's icon-only Return to Top button, shown while the reader is scrolled away from the newest line (descending order)",
-  },
-  "logs.newLogs": {
-    message: "Neue Logs",
-    description:
-      "Log list (w3/m528): Render's held-lines button while a live tail holds fewer than 10 new lines back from a reader scrolled away",
-  },
-  "logs.newLogsCount_one": {
-    message: "{count}+ neuer Log",
-    description:
-      "Log list (w3/m528): Render's held-lines button for 10 or more held lines; count is the held count rounded up to a multiple of 5, at most 100, followed by a plus sign",
-  },
-  "logs.newLogsCount_other": {
-    message: "{count}+ neue Logs",
-    description:
-      "Log list (w3/m528): Render's held-lines button for 10 or more held lines; count is the held count rounded up to a multiple of 5, at most 100, followed by a plus sign",
-  },
-  "logs.newLogsInLiveTail": {
-    message: "Neue Logs im Live-Tail",
-    description:
-      "Log list (w3/m528): Render's button on a preset range when a new line arrived; clicking it picks Live tail (w3/m537)",
-  },
-  "logs.switchToLiveTail": {
-    message: "Zum Live-Tail wechseln",
-    description:
-      "Log list (w3/m528): tooltip of the New logs in Live Tail button",
-  },
-  "logs.dismiss": {
-    message: "Ausblenden",
-    description:
-      "Log list (w3/m528): accessible name of the x that hides the New logs in Live Tail button",
-  },
-  "logs.lineMenu": {
-    message: "Zeilenoptionen",
-    description:
-      "Log list (w3/m528): accessible name and tooltip of the row menu button (...) on a hovered log line",
-  },
-  "logs.copyLogLine": {
-    message: "Logzeile kopieren",
-    description:
-      "Log row menu (w3/m528): copies the line without its time, as Render's Copy log line",
-  },
-  "logs.lineCopied": {
-    message: "Kopiert!",
-    description:
-      "Log row menu (w3/m528): toast after Copy log line, Render's 'Copied!'",
-  },
-  "logs.lineCopyFailed": {
-    message: "Logzeile konnte nicht kopiert werden",
-    description:
-      "Log row menu (w3/m528): toast when the clipboard refused the copied line",
-  },
-  "logs.viewInContext": {
-    message: "Im Kontext anzeigen",
-    description:
-      "Log row menu (w3/m528): opens a new tab on the same explorer, unfiltered, 10 minutes either side of the line",
-  },
-  "logs.sshIntoInstance": {
-    message: "Per SSH mit der Instanz verbinden",
-    description:
-      "Log row menu (w3/m528): opens the service's Shell on the line's instance in a new tab",
-  },
-  "logs.sshInstanceNotRunning": {
-    message:
-      "Du kannst dich nur per SSH mit laufenden Instanzen verbinden. Diese ist nicht verfügbar.",
-    description:
-      "Log row menu (w3/m528): Render's tooltip on a disabled SSH into instance item, for an instance that is no longer running",
-  },
-  "logs.linesKeysHintMenu": {
-    message:
-      "Mit den Pfeil- und Bildlauftasten scrollen, mit Tab zwischen Zeilen wechseln und mit Umschalt+F10 das Menü einer Zeile öffnen.",
-    description:
-      "Log list without an instance filter: screen-reader description of its keys (w4/m887) - the arrow and Page keys scroll, Tab moves between lines, Shift+F10 opens the line's menu",
-  },
-  "logs.linesKeysShortMenu": {
-    message:
-      "↑↓ Bild↑ Bild↓ scrollen · Tab: nächste Zeile · Umschalt+F10: Menü",
-    description:
-      "Log list without an instance filter: its keys, shown in its corner while it has keyboard focus (w4/m887)",
-  },
-  "logs.themeSettings": {
-    message: "Theme-Einstellungen",
-    description:
-      "Log explorer Options menu (w3/m528): Render's last item, a link to the Appearance section of account Settings",
-  },
-  "logs.endOfLog": {
-    message: "Ende des Logs",
-    description:
-      "Closing line after the last row of a log that will not grow (a finished deploy's), so a short log reads as complete",
-  },
-  "logs.loading": {
-    message: "Logs werden geladen…",
-    description: "Shown while the first historical page is loading",
-  },
-  "logs.loadingOlder": {
-    message: "Ältere Logs werden geladen…",
-    description:
-      "Shown at the top of the pane while a page-back request is in flight",
-  },
-  "logs.loadOlder": {
-    message: "Ältere laden",
-    description:
-      "Button in the truncation notice that fetches the next older page — the keyboard/underfilled-pane path to what scrolling to the top does",
-  },
-  "logs.truncatedNotice": {
-    message:
-      "Nur ein Teil dieses Zeitraums ist geladen. Lade ältere Einträge, um fortzufahren.",
-    description:
-      "Banner when hasMore is true: more of the selected range remains unloaded, however many older pages are already shown, so it names no line count (w4/280)",
-  },
-  "logs.partialSearchNotice": {
-    message:
-      "Bisher wurde nur der neueste Teil dieses Zeitraums durchsucht – lade ältere Einträge, um weiterzusuchen.",
-    description:
-      "Banner when a time-boxed search returned less than a page but hasMore is true: the older part of the range is unsearched, not empty (w4/m140)",
-  },
-  "logs.streaming": {
-    message: "Live – neue Zeilen werden gestreamt",
-    description: "Status under the log list when the SSE tail is connected",
-  },
-  "logs.disconnected": {
-    message: "Live-Tail getrennt – Verbindung wird neu aufgebaut…",
-    description: "Banner when the SSE stream drops",
-  },
-  "logs.emptyTitle": {
-    message: "Keine Logs in diesem Zeitraum",
-    description:
-      "Empty-state title when the selected (always-bounded) history range holds no lines. Never claims the service has never logged — the range can't establish that (w6/m111)",
-  },
-  "logs.emptyFilteredBody": {
-    message: "Keine Logs entsprechen diesen Filtern.",
-    description:
-      "Empty-state body when a type/text/structured filter yields nothing",
-  },
-  "logs.emptyFilteredTitle": {
-    message: "Keine passenden Logs",
-    description:
-      "Empty-state title when a type/text/structured filter yields nothing",
-  },
-  "logs.errorTitle": {
-    message: "Beim Laden deiner Logs ist ein Fehler aufgetreten",
-    description:
-      "Log explorer: title when a log read fails, whatever the reason, Render's (w4/821)",
-  },
-  "logs.errorBody": {
-    message: "Lade die Seite neu, um es erneut zu versuchen.",
-    description:
-      "Log explorer: body under logs.errorTitle when the read has no reason to show (a transport failure, an internal error)",
-  },
-  "logs.errorTimeout": {
-    message:
-      "Deine Suche hat das Zeitlimit überschritten. Versuche, den Zeitraum einzugrenzen.",
-    description:
-      "Log explorer: body under logs.errorTitle when the search ran out of the server's time budget (QUERY_TIMEOUT), Render's (w4/821)",
-  },
-  "logs.errorUnavailable": {
-    message:
-      "Logs sind vorübergehend nicht verfügbar. Versuche es in ein paar Minuten erneut.",
-    description:
-      "Log explorer: body under logs.errorTitle when the log source is unavailable (a 502 to 504, or no log source), Render's (w4/821)",
-  },
-  "logs.errorNotFound": {
-    message:
-      "Diese Ressource existiert nicht mehr, daher gibt es keine Logs anzuzeigen.",
-    description:
-      "Log explorer: body under logs.errorTitle when the resource is gone (NOT_FOUND), Render's (w4/821)",
-  },
-  "logs.errorForbidden": {
-    message: "Du hast keine Berechtigung, diese Logs anzusehen.",
-    description:
-      "Log explorer: body under logs.errorTitle when the caller may not read the logs (FORBIDDEN), Render's (w4/821)",
-  },
-  "logs.errorRateLimited": {
-    message:
-      "Zu viele Log-Anfragen. Warte einen Moment und versuche es dann erneut.",
-    description:
-      "Log explorer: body under logs.errorTitle when the read was rate limited (a 429), Render's (w4/821)",
-  },
-  "logs.filtersDone": {
-    message: "Fertig",
-    description: "Logs tab: button closing the Filters panel",
-  },
-  "logs.emptyBodyRange": {
-    message:
-      "Wähle einen längeren Zeitraum oder wechsle zum Live-Tail, um auf neue Zeilen zu warten.",
-    description:
-      "Logs tab: body when the chosen range holds no lines, under logs.emptyTitle \u2014 what to try next",
-  },
-  "logs.newestTitle": {
-    message: "Keine Logs vorhanden",
-    description:
-      "Log explorers (w4/m884, Render's words): title of the empty state on a preset range with no lines and no search, while the newest line in the explorer's scope is read or once it is found",
-  },
-  "logs.newestBody": {
-    message:
-      "Erweitere das Zeitfenster oder prüfe, ob dein Dienst läuft und Logs ausgibt.",
-    description:
-      "Log explorers (w4/m884, Render's words): first line of the body under logs.newestTitle",
-  },
-  "logs.newestCaptured": {
-    message: "Die neuesten Logs wurden {ago} erfasst.",
-    description:
-      'Log explorers (w4/m884, Render\'s words): second line of the body under logs.newestTitle; ago is how long ago the newest line was captured, already worded with its direction ("3 hours ago", "vor 3 Stunden")',
-  },
-  "logs.newestCapturedJustNow": {
-    message: "Die neuesten Logs wurden vor weniger als einer Minute erfasst.",
-    description:
-      "Log explorers (w4/m884, Render's words): logs.newestCaptured when the newest line is under a minute old",
-  },
-  "logs.newestJump": {
-    message: "Zu den neuesten Logs springen",
-    description:
-      "Log explorers (w4/m884, Render's words): button under logs.newestTitle that switches to the shortest time range showing the newest line, keeping every filter",
-  },
-  "logs.retentionEmptyTitle_one": {
-    message: "Keine Logs im letzten {count} Tag",
-    description:
-      "Log explorers (w4/m884, Render's words): title of the empty state when the workspace plan's log window holds no line in the explorer's scope; count is the plan's days",
-  },
-  "logs.retentionEmptyTitle_other": {
-    message: "Keine Logs in den letzten {count} Tagen",
-    description:
-      "Log explorers (w4/m884, Render's words): title of the empty state when the workspace plan's log window holds no line in the explorer's scope; count is the plan's days",
-  },
-  "logs.retentionEmptyBody_one": {
-    message: "Dein Workspace bewahrt Logs {count} Tag lang auf.",
-    description:
-      "Log explorers (w4/m884, Render's words): body under logs.retentionEmptyTitle; count is the plan's days",
-  },
-  "logs.retentionEmptyBody_other": {
-    message: "Dein Workspace bewahrt Logs {count} Tage lang auf.",
-    description:
-      "Log explorers (w4/m884, Render's words): body under logs.retentionEmptyTitle; count is the plan's days",
-  },
-  "logs.retentionEmptyUpgrade": {
-    message: "Wenn du Logs länger aufbewahren musst, erwäge {link}.",
-    description:
-      "Log explorers (w4/m884, Render's words): sentence after logs.retentionEmptyBody on a plan with a longer-keeping plan above it; link is a link to the plan page whose text is logs.retentionEmptyUpgradeLink",
-  },
-  "logs.retentionEmptyUpgradeLink": {
-    message: "ein Upgrade deines Tarifs",
-    description:
-      "Log explorers (w4/m884): the link text inside logs.retentionEmptyUpgrade, opening the plan page",
-  },
-  "logs.retentionEmptyStream": {
-    message: "Wenn du Logs länger aufbewahren musst, erwäge {link}",
-    description:
-      "Log explorers (w6/m1100, Render's words): sentence after logs.retentionEmptyBody on the plan that keeps logs longest (Render: Scale and higher); link is a link to the log streams docs whose text is logs.retentionEmptyStreamLink",
-  },
-  "logs.retentionEmptyStreamLink": {
-    message: "deine Logs an einen Syslog-kompatiblen Anbieter zu streamen.",
-    description:
-      "Log explorers (w6/m1100, Render's words): the link text inside logs.retentionEmptyStream, opening the log streams docs; Render's link text ends with the sentence's full stop",
-  },
-  "logs.retentionEmptyRuntime": {
-    message:
-      "Wenn du neue Logs erwartet hast, verhindert möglicherweise etwas, dass sie ausgegeben werden. Prüfe, ob der Dienst bereitgestellt ist und läuft.",
-    description:
-      "Log explorers (w4/m884, Render's words): last line of the body under logs.retentionEmptyTitle",
-  },
-  "logs.rangeEmptyTitle": {
-    message: "Keine Logs vorhanden",
-    description:
-      "Log explorers (w4/819, Render's words): title of the empty state on Live tail or a custom range with no lines and no search",
-  },
-  "logs.rangeEmptyLive": {
-    message: "Neue Logeinträge, die zu deiner Suche passen, erscheinen hier.",
-    description:
-      "Log explorers (w4/819, Render's words): body under logs.rangeEmptyTitle on Live tail, and on a custom range that has not ended",
-  },
-  "logs.rangeEmptyEnded": {
-    message: "Im ausgewählten Zeitraum wurden keine Logs gefunden.",
-    description:
-      "Log explorers (w4/819, Render's words): body under logs.rangeEmptyTitle on a custom range that has ended",
-  },
-  "logs.rangeEmptyExpired": {
-    message: "Der Zeitraum liegt außerhalb deiner {link}",
-    description:
-      "Log explorers (w4/819, Render's words): body under logs.rangeEmptyTitle on a custom range that ended before the workspace plan's log window; link is a link to the logging docs whose text is logs.rangeEmptyExpiredLink",
-  },
-  "logs.rangeEmptyExpiredLink": {
-    message: "Log-Aufbewahrungsdauer.",
-    description:
-      "Log explorers (w4/819, Render's words): the link text inside logs.rangeEmptyExpired, opening the logging docs; Render's link text ends with the sentence's full stop",
-  },
-  "logs.rangeEmptyExpiredUpgrade": {
-    message: "Erwäge {link}.",
-    description:
-      "Log explorers (w4/819, Render's words): sentence after logs.rangeEmptyExpired on a plan with a longer-keeping plan above it; link is a link to the plan page whose text is logs.rangeEmptyExpiredUpgradeLink",
-  },
-  "logs.rangeEmptyExpiredUpgradeLink": {
-    message: "ein Upgrade deines Workspace",
-    description:
-      "Log explorers (w4/819, Render's words): the link text inside logs.rangeEmptyExpiredUpgrade, opening the plan page",
-  },
-  "logs.rangeEmptyExpiredStream": {
-    message: "Erwäge einen {stream}.",
-    description:
-      "Log explorers (w6/m1100, Render's words): sentence after logs.rangeEmptyExpired when the workspace has no default log stream, on the plan that keeps logs longest; stream is a link to the log streams docs whose text is logs.rangeEmptyExpiredStreamLink",
-  },
-  "logs.rangeEmptyExpiredStreamOrUpgrade": {
-    message: "Erwäge einen {stream} oder {upgrade}.",
-    description:
-      "Log explorers (w6/m1100, Render's words): sentence after logs.rangeEmptyExpired when the workspace has no default log stream, below the plan that keeps logs longest; stream is a link to the log streams docs whose text is logs.rangeEmptyExpiredStreamLink, upgrade a link to the plan page whose text is logs.rangeEmptyExpiredUpgradeLink",
-  },
-  "logs.rangeEmptyExpiredStreamLink": {
-    message: "Log-Stream",
-    description:
-      "Log explorers (w6/m1100, Render's words): the link text inside logs.rangeEmptyExpiredStream and logs.rangeEmptyExpiredStreamOrUpgrade, opening the log streams docs",
-  },
-  "logs.retentionEnd": {
-    message:
-      "Keine weiteren Logs vorhanden. Ältere Einträge liegen außerhalb der {link}",
-    description:
-      "Log explorers (w6/m1100, Render's words): the line in place of Load older once paging back reaches the workspace plan's retention floor; link is a link to the logging docs whose text is logs.retentionEndLink",
-  },
-  "logs.retentionEndLink": {
-    message: "Log-Aufbewahrungsdauer deines Kontos.",
-    description:
-      "Log explorers (w6/m1100, Render's words): the link text inside logs.retentionEnd, opening the logging docs; Render's link text ends with the sentence's full stop",
-  },
-  "logs.retentionEndStream": {
-    message: "Erwäge einen {link}",
-    description:
-      "Log explorers (w6/m1100, Render's words): sentence after logs.retentionEnd when the workspace has no default log stream; link is a link to the log streams docs whose text is logs.retentionEndStreamLink",
-  },
-  "logs.retentionEndStreamLink": {
-    message: "Log-Stream.",
-    description:
-      "Log explorers (w6/m1100, Render's words): the link text inside logs.retentionEndStream, opening the log streams docs; Render's link text ends with the sentence's full stop",
-  },
-  "logs.allMatchingLoadedSingle": {
-    message: "Alle passenden Logs geladen",
-    description:
-      "Log explorers (w6/302, Render's words): the dashed row that ends a list with no older page left while a search narrows it, for a single line (Render leaves the count out)",
-  },
-  "logs.allMatchingLoaded_one": {
-    message: "{count} passender Log geladen",
-    description:
-      "Log explorers (w6/302, Render's words): the dashed row that ends a list with no older page left while a search narrows it; count is the lines loaded, at least 2 (one line reads logs.allMatchingLoadedSingle)",
-  },
-  "logs.allMatchingLoaded_other": {
-    message: "Alle {count} passenden Logs geladen",
-    description:
-      "Log explorers (w6/302, Render's words): the dashed row that ends a list with no older page left while a search narrows it; count is the lines loaded, at least 2 (one line reads logs.allMatchingLoadedSingle)",
-  },
-  "logs.openInMetrics": {
-    message: "In Metriken öffnen",
-    description:
-      "Log explorers (w4/m884, Render's words): link in the Custom time range dialog of a service's, Postgres's or Key Value's Logs, opening its Metrics page on the same window in a new tab",
-  },
-  "logs.clearFilters": {
-    message: "Filter zurücksetzen",
-    description:
-      "Logs tab: button in the no-match state that clears the search and every filter",
-  },
-  "logs.observabilityViewEyebrow": {
-    message: "Observability-Ansicht",
-    description:
-      "Eyebrow over a project observability view's name (Render's OBSERVABILITY VIEW, w3/m505)",
-  },
-  "logs.applicationLogsTitle": {
-    message: "Anwendungs-Logs",
-    description:
-      "Document title part for a project's Application Logs view page (w3/m505)",
-  },
-  "logs.requestLogsTitle": {
-    message: "Request-Logs",
-    description:
-      "Document title part for a project's Request Logs view page (w3/m505)",
-  },
-  "logs.projectScopeEmptyTitle": {
-    message: "In dieser Ansicht gibt es noch nichts zu lesen",
-    description:
-      "Project log view state: the view's scope holds no resource to read (w3/m505)",
-  },
-  "logs.projectScopeEmptyBody": {
-    message:
-      "Diese Ansicht liest die Dienste, Cron-Jobs, Postgres-Datenbanken und Key-Value-Instanzen des Projekts, aber noch keine davon gehört dazu.",
-    description:
-      "Project Application Logs view with no service, cron job, Postgres or Key Value in it (w3/m505)",
-  },
-  "logs.projectRequestScopeEmptyBody": {
-    message:
-      "Request-Logs lesen die Webdienste des Projekts, aber in dieser Ansicht gibt es noch keinen.",
-    description:
-      "Project Request Logs view with no web service in it (w3/m505)",
-  },
-  "logs.tooManyResourcesTitle": {
-    message: "Zu viele Ressourcen",
-    description:
-      "Project log view state: the view covers more resources than one log read does (Render's Too many resources, w4/m886)",
-  },
-  "logs.tooManyResourcesBody": {
-    message:
-      "Logs können bis zu 100 Ressourcen gleichzeitig anzeigen. Diese Ansicht mit Filtern nach Umgebung, Ressourcentyp oder Ressource eingrenzen.",
-    description:
-      "Body of the Too many resources state, in Render's words: the cap and the filters that narrow the view (w4/m886)",
-  },
-  "logs.projectEmptyTitle": {
-    message: "Keine Logs in diesem Zeitraum",
-    description:
-      "Project log view state: its resources logged nothing in the selected range (w3/m505)",
-  },
-  "logs.projectEmptyBody": {
-    message:
-      "Keine Ressource dieser Ansicht hat im gewählten Zeitraum etwas protokolliert.",
-    description:
-      "Project log view state body: no line in the range from any of its resources (w3/m505)",
-  },
-  "logs.missingViewWarning": {
-    message:
-      "Die gespeicherte Suche konnte nicht geladen werden. Alle Logs werden angezeigt.",
-    description:
-      "Inline warning over a project log view page whose savedSearchId names no view it could load: the page shows all of the project's logs (Render's words, w2/086)",
-  },
-  "logs.projectNoResources": {
-    message: "Dieses Projekt hat noch keine Ressourcen mit Logs.",
-    description:
-      "A project log view page when the project has no resources: Render's one sentence in place of the page (w2/086)",
-  },
-  "logs.newView": {
-    message: "Neue Ansicht",
-    description:
-      "Project sidebar button that opens the TYPE menu for a new observability view (w3/m507, Render's '+ New View')",
-  },
-  "logs.newViewTypeHeading": {
-    message: "Typ",
-    description:
-      "Heading of the New View menu listing view types (Render's TYPE)",
-  },
-  "logs.editView": {
-    message: "Ansicht bearbeiten",
-    description:
-      "Observability view header button that opens the Edit view modal (w3/m507)",
-  },
-  "logs.duplicateView": {
-    message: "Duplizieren",
-    description:
-      "Observability view header button that copies the view (w3/m507)",
-  },
-  "logs.deleteView": {
-    message: "Ansicht löschen",
-    description:
-      "Accessible name of the observability view's trash button (w3/m507) and title of its confirmation, Render's `Delete view` (w2/093)",
-  },
-  "logs.deleteViewBody": {
-    message:
-      "Die Ansicht „{name}“ wird für alle im Projekt entfernt. Das lässt sich nicht rückgängig machen.",
-    description:
-      "Body of the delete-view confirmation, Render's sentence: views are shared by the whole project (w3/m507, w2/093); name is the view's name",
-  },
-  "logs.deleteViewConfirm": {
-    message: "Löschen",
-    description:
-      "Confirm button of the delete-view confirmation, Render's plain `Delete` (w2/093)",
-  },
-  "logs.deleteViewFailed": {
-    message: "Beim Löschen dieser Ansicht ist ein Fehler aufgetreten.",
-    description:
-      "Inline error in the delete-view confirmation when deleting failed without a server reason (Render's words, w2/086)",
-  },
-  "logs.duplicateViewFailed": {
-    message: "Diese Ansicht konnte nicht dupliziert werden. Erneut versuchen?",
-    description:
-      "Toast when duplicating an observability view failed without a server reason, Render's sentence (w2/098)",
-  },
-  "logs.editViewTitle": {
-    message: "Ansicht bearbeiten",
-    description: "Title of Render's Edit view modal (w3/m507)",
-  },
-  "logs.newViewTitle": {
-    message: "Neue Ansicht",
-    description: "Title of the view modal when New View opened it (w3/m507)",
-  },
-  "logs.viewNameLabel": {
-    message: "Name",
-    description: "Label of the view name field in the Edit view modal",
-  },
-  "logs.viewNameRequired": {
-    message: "Gib der Ansicht einen Namen.",
-    description: "Inline refusal of a blank view name",
-  },
-  "logs.viewFiltersLabel": {
-    message: "Filter",
-    description: "Heading of the filter rows in the Edit view modal",
-  },
-  "logs.viewAddFilter": {
-    message: "Filter hinzufügen",
-    description: "Accessible name of the Edit view modal's add (+) button",
-  },
-  "logs.viewNoFilters": {
-    message: "Keine Filter. Alle Logs werden angezeigt.",
-    description:
-      "Edit view modal of a log view with every row removed: the view shows every log (Render's words, w2/090)",
-  },
-  "logs.viewFieldRequestGrouping": {
-    message: "Anfragegruppierung",
-    description:
-      "Edit view field of a Service Metrics view: Total Requests' Group by, kept as display.requestGroupBy (Render's Request Grouping, w2/m854)",
-  },
-  "logs.viewNoFiltersMetrics": {
-    message:
-      "Keine Filter. Alle Metriken werden mit den Standardeinstellungen angezeigt.",
-    description:
-      "Edit view modal of a Service Metrics view with no rows: the page opens on its defaults (Render's words, w2/m854)",
-  },
-  "logs.viewSharedNotice": {
-    message:
-      "Wenn du die Filter bearbeitest, ändert sich die Ansicht für alle im Projekt.",
-    description:
-      "Render's notice under the Edit view filters: a view is shared by the whole project",
-  },
-  "logs.viewSaveFailed": {
-    message:
-      "Die Ansicht konnte nicht gespeichert werden. Versuch es noch einmal.",
-    description:
-      "Edit view modal error when saving failed without a server reason",
-  },
-  "logs.viewClose": {
-    message: "Schließen",
-    description:
-      "Edit view modal button that discards the changes (Render's Close)",
-  },
-  "logs.viewDone": {
-    message: "Fertig",
-    description: "Edit view modal button that saves the view (Render's Done)",
-  },
-  "logs.viewFilterField": {
-    message: "Feld",
-    description: "Accessible name of a filter row's Field picker",
-  },
-  "logs.viewFilterOperator": {
-    message: "Operator",
-    description: "Accessible name of a filter row's Operator picker",
-  },
-  "logs.viewFilterValuesFor": {
-    message: "Werte für {field}",
-    description:
-      "Accessible name of a filter row's Values picker; field is the row's field",
-  },
-  "logs.viewRemoveFilter": {
-    message: "Filter {field} entfernen",
-    description:
-      "Accessible name of a filter row's trash button; field is the row's field",
-  },
-  "logs.viewOperatorIs": {
-    message: "ist",
-    description:
-      "Filter operator IS for a single-valued field (Environment, Time Range)",
-  },
-  "logs.viewOperatorIsOneOf": {
-    message: "ist eines von",
-    description: "Filter operator IS for a field that takes several values",
-  },
-  "logs.viewOperatorIsNotOneOf": {
-    message: "ist keines von",
-    description: "Filter operator IS_NOT",
-  },
-  "logs.viewOperatorContains": {
-    message: "enthält",
-    description: "Filter operator CONTAINS, Text Search's only operator",
-  },
-  "logs.viewValuesPlaceholder": {
-    message: "Auswählen…",
-    description:
-      "Placeholder of a filter row's value picker with nothing chosen (Render's Select…, w2/086)",
-  },
-  "logs.viewNoResources": {
-    message: "Keine Ressourcen in diesem Projekt",
-    description:
-      "Resource picker of a project with no resource the view can read",
-  },
-  "logs.viewValueSearch": {
-    message: "Suchen oder einen Wert eingeben",
-    description:
-      "Placeholder of the search box in a filter's value picker fed by the project's logs (Level, Instance, Method, Status Code, Host, Path)",
-  },
-  "logs.viewValueAdd": {
-    message: "„{value}“ hinzufügen",
-    description:
-      "Picker item that adds the typed text as a filter value; value is the typed text",
-  },
-  "logs.viewValuesLoading": {
-    message: "Logs des Projekts werden gelesen…",
-    description:
-      "Value picker status while the project's logs are read for the field's values",
-  },
-  "logs.viewValuesUnavailable": {
-    message:
-      "Die Logs des Projekts konnten nicht gelesen werden. Gib einen Wert ein, um ihn hinzuzufügen.",
-    description:
-      "Value picker status when the project's logs could not be read for the field's values",
-  },
-  "logs.viewValuesNoneSeen": {
-    message:
-      "Keine in den Logs des Projekts der letzten 7 Tage. Gib einen Wert ein, um ihn hinzuzufügen.",
-    description:
-      "Value picker status when the project's logs hold no value of the field in the last 7 days",
-  },
-  "logs.viewFieldEnvironment": {
-    message: "Umgebung",
-    description: "Filter field Environment in the Edit view modal",
-  },
-  "logs.viewUnknownEnvironment": {
-    message: "Unbekannte Umgebung",
-    description:
-      "Edit view of a Service Metrics view: its Environment value when the project no longer has that environment (Render's words, w2/090)",
-  },
-  "logs.viewFieldResource": {
-    message: "Ressource",
-    description: "Filter field Resource in the Edit view modal",
-  },
-  "logs.viewFieldResourceType": {
-    message: "Ressourcentyp",
-    description: "Filter field Resource Type in the Edit view modal",
-  },
-  "logs.viewFieldText": {
-    message: "Textsuche",
-    description: "Filter field Text Search in the Edit view modal",
-  },
-  "logs.viewFieldTimeRange": {
-    message: "Zeitraum",
-    description: "Filter field Time Range in the Edit view modal",
-  },
-  "logs.viewResourceTypeService": {
-    message: "Services",
-    description: "Resource Type value Services",
-  },
-  "logs.viewResourceTypeCronJob": {
-    message: "Cron-Jobs",
-    description: "Resource Type value Cron jobs",
-  },
-  "logs.viewResourceTypePostgres": {
-    message: "Postgres",
-    description: "Resource Type value Postgres",
-  },
-  "logs.viewResourceTypeKeyValue": {
-    message: "Key Value",
-    description: "Resource Type value Key Value (the product name)",
-  },
-  "logs.lineLevel": {
-    message: "Stufe: {level}",
-    description:
-      "Log line level gutter (w3/m509): accessible name and hover text of the level icon leading a log row; {level} is the line's level word (info, warning, error, \u2026)",
-  },
-  "logs.copied": {
-    message: "Logs kopiert",
-    description:
-      "Log explorer (w3/m509): toast after Options > Copy logs wrote the lines shown to the clipboard",
-  },
-  "logs.copyFailed": {
-    message: "Die Logs konnten nicht kopiert werden",
-    description:
-      "Log explorer (w3/m509): toast when the clipboard refused the copied logs",
-  },
-  "logs.copyLogs": {
-    message: "Logs kopieren",
-    description:
-      "Log explorer Options menu (w3/m509): item copying every line shown to the clipboard (Render's Copy logs)",
-  },
-  "logs.downloadLogs": {
-    message: "Logs herunterladen",
-    description:
-      "Log explorer Options menu (w4/m885): item saving a deploy's or a build's logs as a .log file (Render's Download logs); also its title while the file is read",
-  },
-  "logs.downloadedLogs": {
-    message: "Logs heruntergeladen",
-    description:
-      "Log explorer Options menu (w4/m885): Download logs item's title for two seconds after the file was saved (Render's Downloaded logs)",
-  },
-  "logs.downloadEmpty": {
-    message: "Keine Logs zum Herunterladen",
-    description:
-      "Log explorer Options menu (w4/m885): Download logs item's title for two seconds when the deploy's or build's window held no line (Render's No logs to download)",
-  },
-  "logs.downloadFailedItem": {
-    message: "Herunterladen fehlgeschlagen",
-    description:
-      "Log explorer Options menu (w4/m885): Download logs item's title for two seconds when reading the logs failed (Render's Failed to download)",
-  },
-  "logs.downloadFailed": {
-    message: "Logs konnten nicht heruntergeladen werden",
-    description:
-      "Log explorer Options menu (w4/m885): error toast when reading the logs for Download logs failed (Render's Failed to download logs)",
-  },
-  "logs.downloadTruncated": {
-    message:
-      "Die ersten {lines} Zeilen wurden heruntergeladen. Grenze den Zeitraum ein, um den Rest zu erhalten.",
-    description:
-      "Log explorer Options menu (w4/m885): warning toast when a download stopped at its line cap; {lines} is the cap, 200,000, formatted in the dashboard language (Render's Downloaded the first 200,000 lines. Narrow the time range to get the rest.)",
-  },
-  "logs.downloadExpired_one": {
-    message: "Logs laufen nach {count} Tag ab",
-    description:
-      "Log explorer Options menu (w4/m885): tooltip of the disabled Download logs item when the deploy or build ended before the workspace plan's log window; {count} is the plan's days (Render's Logs expire after N days)",
-  },
-  "logs.downloadExpired_other": {
-    message: "Logs laufen nach {count} Tagen ab",
-    description:
-      "Log explorer Options menu (w4/m885): tooltip of the disabled Download logs item when the deploy or build ended before the workspace plan's log window; {count} is the plan's days (Render's Logs expire after N days)",
-  },
-  "logs.options": {
-    message: "Log-Optionen",
-    description:
-      "Log explorer (w3/m509): accessible name and tooltip of the Options (\u2026) menu button",
-  },
-  "logs.orderBy": {
-    message: "Sortieren nach",
-    description:
-      "Log explorer Options menu (w3/m509): heading of the line order choice (Render's Order by)",
-  },
-  "logs.orderAscending": {
-    message: "Aufsteigend",
-    description:
-      "Log explorer Options menu (w3/m509): order choice, oldest line first and the newest at the bottom",
-  },
-  "logs.orderDescending": {
-    message: "Absteigend",
-    description:
-      "Log explorer Options menu (w3/m509): order choice, newest line first at the top",
-  },
-  "logs.display": {
-    message: "Anzeige:",
-    description:
-      "Log explorer Options menu (w3/088): the Display submenu's label, before the chosen display in bold (Render's `Display: Expand everything`)",
-  },
-  "logs.displaySettings": {
-    message: "Anzeigeeinstellungen",
-    description:
-      "Log explorer Options menu (w3/088): heading of the Display choices (Render's Display settings)",
-  },
-  "logs.expandEverything": {
-    message: "Alles ausklappen",
-    description:
-      "Log explorer Options ▸ Display (w3/088): every log line shown whole, the default (Render's Expand everything)",
-  },
-  "logs.expandErrors": {
-    message: "Fehler ausklappen",
-    description:
-      "Log explorer Options ▸ Display (w3/088): error, critical, alert and emergency lines shown whole, every other line on one line (Render's Expand errors)",
-  },
-  "logs.collapseEverything": {
-    message: "Alles einklappen",
-    description:
-      "Log explorer Options ▸ Display (w3/088): every log line on one line, cut off with an ellipsis (Render's Collapse everything)",
-  },
-  "logs.maximize": {
-    message: "Maximieren",
-    description:
-      "Log explorer (w3/m509): button and menu item expanding the log to fill the screen (Render's Maximize)",
-  },
-  "logs.minimize": {
-    message: "Vollbild beenden",
-    description:
-      "Log explorer (w3/m509): button and menu item restoring the maximized log to its place in the page",
-  },
-  "logs.maximizeHint": {
-    message: "Maximieren (M)",
-    description:
-      "Log explorer (w3/m509): tooltip of the Maximize button, naming its M shortcut",
-  },
-  "logs.minimizeHint": {
-    message: "Vollbild beenden (M oder Esc)",
-    description:
-      "Log explorer (w3/m509): tooltip of the button leaving full screen, naming the M and Escape keys that also leave it",
-  },
-  "logs.clearedTitle": {
-    message: "Logs geleert",
-    description:
-      "Log explorer (w3/m509): title over a live tail whose lines the reader cleared with Shift+L",
-  },
-  "logs.clearedBody": {
-    message: "Neue Zeilen erscheinen hier, sobald sie eintreffen.",
-    description:
-      "Log explorer (w3/m509): body under the cleared live tail's title",
-  },
-  "logs.clearedRestore": {
-    message: "Frühere Zeilen anzeigen",
-    description:
-      "Log explorer (w3/m509): button under a cleared live tail bringing back the lines Shift+L cleared",
-  },
-  "logs.clearLogs": {
-    message: "Logs leeren",
-    description:
-      "Log explorer Options menu (w3/092): item clearing a live tail's lines, as Shift+L does (Render's Clear logs); offered only while the tail is live",
-  },
+const deLogs: Record<string, string> = {
+  "logs.rangeLabel": "Zeitraum des Log-Verlaufs",
+  "logs.rangeLiveTail": "Live-Tail",
+  "logs.retentionWindow_one":
+    "Logs werden im {plan}-Tarif {count} Tag aufbewahrt.",
+  "logs.retentionWindow_other":
+    "Logs werden im {plan}-Tarif {count} Tage aufbewahrt.",
+  "logs.retentionUpgrade_one":
+    "Wechsle zu {plan}, um {count} Tag aufzubewahren.",
+  "logs.retentionUpgrade_other":
+    "Wechsle zu {plan}, um {count} Tage aufzubewahren.",
+  "logs.typeLabel": "Log-Typ",
+  "logs.typeAll": "Alle Logs",
+  "logs.typeApplication": "Anwendungs-Logs",
+  "logs.typeRequest": "Request-Logs",
+  "logs.typeRequestPlanRequired": "Erfordert den Pro-Tarif oder höher.",
+  "logs.typeRequestUpgrade": "Tarif upgraden",
+  "logs.levelLabel": "Level",
+  "logs.levelAll": "Alle Level",
+  "logs.methodLabel": "Methode",
+  "logs.methodAll": "Alle Methoden",
+  "logs.statusCodeLabel": "Statuscode",
+  "logs.statusCodeAll": "Alle Status",
+  "logs.instanceLabel": "Instanz",
+  "logs.instanceAll": "Alle Instanzen",
+  "logs.filterByInstance": "Logs nach Instanz {instance} filtern",
+  "logs.pathLabel": "Request-Pfad",
+  "logs.filtersButton": "Filter",
+  "logs.chipRemove": "Filter {label} entfernen",
+  "logs.addFilter": "Filter hinzufügen",
+  "logs.commonFilterValues": "Häufige Filterwerte",
+  "logs.syntaxTips": "Syntax-Tipps",
+  "logs.enterToAddFilter": "{key} drücken, um als Filter hinzuzufügen",
+  "logs.enterToSearch": "{key} drücken, um zu suchen",
+  "logs.arrowsToNavigate": "{key} drücken, um durch die Optionen zu navigieren",
+  "logs.filterValueLabel": "Wert des Filters {label}",
+  "logs.pathPlaceholder": "Nach Pfad filtern",
+  "logs.hostLabel": "Request-Host",
+  "logs.hostPlaceholder": "Nach Host filtern",
+  "logs.liveUnsupported":
+    "Live-Tail ist nicht verfügbar – Methode, Status, Pfad und Host filtern Request-Logs, daher können App-Logs damit nicht live verfolgt werden.",
+  "logs.storeRequiredTitle": "Request-Logs benötigen den Log-Speicher",
+  "logs.storeRequiredBody":
+    "Request-Logs und die Filter für Level, Status, Methode und Pfad lesen aus dem dauerhaften Log-Speicher, der hier nicht konfiguriert ist. Sie sind verfügbar, wo der Speicher angebunden ist.",
+  "logs.requestPlanTitle": "HTTP-Request-Logs erfordern den Pro-Tarif",
+  "logs.requestPlanBody":
+    "Request-Logs sind im Pro-Tarif und höher verfügbar. Dieser Workspace nutzt Hobby und zeigt daher nur Anwendungs- und Build-Logs.",
+  "logs.searchPlaceholder": "Logs durchsuchen",
+  "logs.linesLabel": "Logzeilen",
+  "logs.linesKeysHint":
+    "Mit den Pfeil- und Bildlauftasten scrollen, mit Tab zwischen Zeilen wechseln, mit Enter nur die Instanz dieser Zeile anzeigen und mit Umschalt+F10 ihr Menü öffnen.",
+  "logs.linesKeysShort":
+    "↑↓ Bild↑ Bild↓ scrollen · Tab: nächste Zeile · Enter: nur diese Instanz · Umschalt+F10: Menü",
+  "logs.returnToBottom": "Zurück nach unten",
+  "logs.returnToTop": "Zurück nach oben",
+  "logs.newLogs": "Neue Logs",
+  "logs.newLogsCount_one": "{count}+ neuer Log",
+  "logs.newLogsCount_other": "{count}+ neue Logs",
+  "logs.newLogsInLiveTail": "Neue Logs im Live-Tail",
+  "logs.switchToLiveTail": "Zum Live-Tail wechseln",
+  "logs.dismiss": "Ausblenden",
+  "logs.lineMenu": "Zeilenoptionen",
+  "logs.copyLogLine": "Logzeile kopieren",
+  "logs.lineCopied": "Kopiert!",
+  "logs.lineCopyFailed": "Logzeile konnte nicht kopiert werden",
+  "logs.viewInContext": "Im Kontext anzeigen",
+  "logs.sshIntoInstance": "Per SSH mit der Instanz verbinden",
+  "logs.sshInstanceNotRunning":
+    "Du kannst dich nur per SSH mit laufenden Instanzen verbinden. Diese ist nicht verfügbar.",
+  "logs.linesKeysHintMenu":
+    "Mit den Pfeil- und Bildlauftasten scrollen, mit Tab zwischen Zeilen wechseln und mit Umschalt+F10 das Menü einer Zeile öffnen.",
+  "logs.linesKeysShortMenu":
+    "↑↓ Bild↑ Bild↓ scrollen · Tab: nächste Zeile · Umschalt+F10: Menü",
+  "logs.themeSettings": "Theme-Einstellungen",
+  "logs.endOfLog": "Ende des Logs",
+  "logs.loading": "Logs werden geladen…",
+  "logs.loadingOlder": "Ältere Logs werden geladen…",
+  "logs.loadOlder": "Ältere laden",
+  "logs.truncatedNotice":
+    "Nur ein Teil dieses Zeitraums ist geladen. Lade ältere Einträge, um fortzufahren.",
+  "logs.partialSearchNotice":
+    "Bisher wurde nur der neueste Teil dieses Zeitraums durchsucht – lade ältere Einträge, um weiterzusuchen.",
+  "logs.streaming": "Live – neue Zeilen werden gestreamt",
+  "logs.disconnected": "Live-Tail getrennt – Verbindung wird neu aufgebaut…",
+  "logs.emptyTitle": "Keine Logs in diesem Zeitraum",
+  "logs.emptyFilteredBody": "Keine Logs entsprechen diesen Filtern.",
+  "logs.emptyFilteredTitle": "Keine passenden Logs",
+  "logs.errorTitle": "Beim Laden deiner Logs ist ein Fehler aufgetreten",
+  "logs.errorBody": "Lade die Seite neu, um es erneut zu versuchen.",
+  "logs.errorTimeout":
+    "Deine Suche hat das Zeitlimit überschritten. Versuche, den Zeitraum einzugrenzen.",
+  "logs.errorUnavailable":
+    "Logs sind vorübergehend nicht verfügbar. Versuche es in ein paar Minuten erneut.",
+  "logs.errorNotFound":
+    "Diese Ressource existiert nicht mehr, daher gibt es keine Logs anzuzeigen.",
+  "logs.errorForbidden": "Du hast keine Berechtigung, diese Logs anzusehen.",
+  "logs.errorRateLimited":
+    "Zu viele Log-Anfragen. Warte einen Moment und versuche es dann erneut.",
+  "logs.filtersDone": "Fertig",
+  "logs.emptyBodyRange":
+    "Wähle einen längeren Zeitraum oder wechsle zum Live-Tail, um auf neue Zeilen zu warten.",
+  "logs.newestTitle": "Keine Logs vorhanden",
+  "logs.newestBody":
+    "Erweitere das Zeitfenster oder prüfe, ob dein Dienst läuft und Logs ausgibt.",
+  "logs.newestCaptured": "Die neuesten Logs wurden {ago} erfasst.",
+  "logs.newestCapturedJustNow":
+    "Die neuesten Logs wurden vor weniger als einer Minute erfasst.",
+  "logs.newestJump": "Zu den neuesten Logs springen",
+  "logs.retentionEmptyTitle_one": "Keine Logs im letzten {count} Tag",
+  "logs.retentionEmptyTitle_other": "Keine Logs in den letzten {count} Tagen",
+  "logs.retentionEmptyBody_one":
+    "Dein Workspace bewahrt Logs {count} Tag lang auf.",
+  "logs.retentionEmptyBody_other":
+    "Dein Workspace bewahrt Logs {count} Tage lang auf.",
+  "logs.retentionEmptyUpgrade":
+    "Wenn du Logs länger aufbewahren musst, erwäge {link}.",
+  "logs.retentionEmptyUpgradeLink": "ein Upgrade deines Tarifs",
+  "logs.retentionEmptyStream":
+    "Wenn du Logs länger aufbewahren musst, erwäge {link}",
+  "logs.retentionEmptyStreamLink":
+    "deine Logs an einen Syslog-kompatiblen Anbieter zu streamen.",
+  "logs.retentionEmptyRuntime":
+    "Wenn du neue Logs erwartet hast, verhindert möglicherweise etwas, dass sie ausgegeben werden. Prüfe, ob der Dienst bereitgestellt ist und läuft.",
+  "logs.rangeEmptyTitle": "Keine Logs vorhanden",
+  "logs.rangeEmptyLive":
+    "Neue Logeinträge, die zu deiner Suche passen, erscheinen hier.",
+  "logs.rangeEmptyEnded":
+    "Im ausgewählten Zeitraum wurden keine Logs gefunden.",
+  "logs.rangeEmptyExpired": "Der Zeitraum liegt außerhalb deiner {link}",
+  "logs.rangeEmptyExpiredLink": "Log-Aufbewahrungsdauer.",
+  "logs.rangeEmptyExpiredUpgrade": "Erwäge {link}.",
+  "logs.rangeEmptyExpiredUpgradeLink": "ein Upgrade deines Workspace",
+  "logs.rangeEmptyExpiredStream": "Erwäge einen {stream}.",
+  "logs.rangeEmptyExpiredStreamOrUpgrade":
+    "Erwäge einen {stream} oder {upgrade}.",
+  "logs.rangeEmptyExpiredStreamLink": "Log-Stream",
+  "logs.retentionEnd":
+    "Keine weiteren Logs vorhanden. Ältere Einträge liegen außerhalb der {link}",
+  "logs.retentionEndLink": "Log-Aufbewahrungsdauer deines Kontos.",
+  "logs.retentionEndStream": "Erwäge einen {link}",
+  "logs.retentionEndStreamLink": "Log-Stream.",
+  "logs.allMatchingLoadedSingle": "Alle passenden Logs geladen",
+  "logs.allMatchingLoaded_one": "{count} passender Log geladen",
+  "logs.allMatchingLoaded_other": "Alle {count} passenden Logs geladen",
+  "logs.openInMetrics": "In Metriken öffnen",
+  "logs.clearFilters": "Filter zurücksetzen",
+  "logs.observabilityViewEyebrow": "Observability-Ansicht",
+  "logs.applicationLogsTitle": "Anwendungs-Logs",
+  "logs.requestLogsTitle": "Request-Logs",
+  "logs.projectScopeEmptyTitle":
+    "In dieser Ansicht gibt es noch nichts zu lesen",
+  "logs.projectScopeEmptyBody":
+    "Diese Ansicht liest die Dienste, Cron-Jobs, Postgres-Datenbanken und Key-Value-Instanzen des Projekts, aber noch keine davon gehört dazu.",
+  "logs.projectRequestScopeEmptyBody":
+    "Request-Logs lesen die Webdienste des Projekts, aber in dieser Ansicht gibt es noch keinen.",
+  "logs.tooManyResourcesTitle": "Zu viele Ressourcen",
+  "logs.tooManyResourcesBody":
+    "Logs können bis zu 100 Ressourcen gleichzeitig anzeigen. Diese Ansicht mit Filtern nach Umgebung, Ressourcentyp oder Ressource eingrenzen.",
+  "logs.projectEmptyTitle": "Keine Logs in diesem Zeitraum",
+  "logs.projectEmptyBody":
+    "Keine Ressource dieser Ansicht hat im gewählten Zeitraum etwas protokolliert.",
+  "logs.missingViewWarning":
+    "Die gespeicherte Suche konnte nicht geladen werden. Alle Logs werden angezeigt.",
+  "logs.projectNoResources":
+    "Dieses Projekt hat noch keine Ressourcen mit Logs.",
+  "logs.newView": "Neue Ansicht",
+  "logs.newViewTypeHeading": "Typ",
+  "logs.editView": "Ansicht bearbeiten",
+  "logs.duplicateView": "Duplizieren",
+  "logs.deleteView": "Ansicht löschen",
+  "logs.deleteViewBody":
+    "Die Ansicht „{name}“ wird für alle im Projekt entfernt. Das lässt sich nicht rückgängig machen.",
+  "logs.deleteViewConfirm": "Löschen",
+  "logs.deleteViewFailed":
+    "Beim Löschen dieser Ansicht ist ein Fehler aufgetreten.",
+  "logs.duplicateViewFailed":
+    "Diese Ansicht konnte nicht dupliziert werden. Erneut versuchen?",
+  "logs.editViewTitle": "Ansicht bearbeiten",
+  "logs.newViewTitle": "Neue Ansicht",
+  "logs.viewNameLabel": "Name",
+  "logs.viewNameRequired": "Gib der Ansicht einen Namen.",
+  "logs.viewFiltersLabel": "Filter",
+  "logs.viewAddFilter": "Filter hinzufügen",
+  "logs.viewNoFilters": "Keine Filter. Alle Logs werden angezeigt.",
+  "logs.viewFieldRequestGrouping": "Anfragegruppierung",
+  "logs.viewNoFiltersMetrics":
+    "Keine Filter. Alle Metriken werden mit den Standardeinstellungen angezeigt.",
+  "logs.viewSharedNotice":
+    "Wenn du die Filter bearbeitest, ändert sich die Ansicht für alle im Projekt.",
+  "logs.viewSaveFailed":
+    "Die Ansicht konnte nicht gespeichert werden. Versuch es noch einmal.",
+  "logs.viewClose": "Schließen",
+  "logs.viewDone": "Fertig",
+  "logs.viewFilterField": "Feld",
+  "logs.viewFilterOperator": "Operator",
+  "logs.viewFilterValuesFor": "Werte für {field}",
+  "logs.viewRemoveFilter": "Filter {field} entfernen",
+  "logs.viewOperatorIs": "ist",
+  "logs.viewOperatorIsOneOf": "ist eines von",
+  "logs.viewOperatorIsNotOneOf": "ist keines von",
+  "logs.viewOperatorContains": "enthält",
+  "logs.viewValuesPlaceholder": "Auswählen…",
+  "logs.viewNoResources": "Keine Ressourcen in diesem Projekt",
+  "logs.viewValueSearch": "Suchen oder einen Wert eingeben",
+  "logs.viewValueAdd": "„{value}“ hinzufügen",
+  "logs.viewValuesLoading": "Logs des Projekts werden gelesen…",
+  "logs.viewValuesUnavailable":
+    "Die Logs des Projekts konnten nicht gelesen werden. Gib einen Wert ein, um ihn hinzuzufügen.",
+  "logs.viewValuesNoneSeen":
+    "Keine in den Logs des Projekts der letzten 7 Tage. Gib einen Wert ein, um ihn hinzuzufügen.",
+  "logs.viewFieldEnvironment": "Umgebung",
+  "logs.viewUnknownEnvironment": "Unbekannte Umgebung",
+  "logs.viewFieldResource": "Ressource",
+  "logs.viewFieldResourceType": "Ressourcentyp",
+  "logs.viewFieldText": "Textsuche",
+  "logs.viewFieldTimeRange": "Zeitraum",
+  "logs.viewResourceTypeService": "Services",
+  "logs.viewResourceTypeCronJob": "Cron-Jobs",
+  "logs.viewResourceTypePostgres": "Postgres",
+  "logs.viewResourceTypeKeyValue": "Key Value",
+  "logs.lineLevel": "Stufe: {level}",
+  "logs.copied": "Logs kopiert",
+  "logs.copyFailed": "Die Logs konnten nicht kopiert werden",
+  "logs.copyLogs": "Logs kopieren",
+  "logs.downloadLogs": "Logs herunterladen",
+  "logs.downloadedLogs": "Logs heruntergeladen",
+  "logs.downloadEmpty": "Keine Logs zum Herunterladen",
+  "logs.downloadFailedItem": "Herunterladen fehlgeschlagen",
+  "logs.downloadFailed": "Logs konnten nicht heruntergeladen werden",
+  "logs.downloadTruncated":
+    "Die ersten {lines} Zeilen wurden heruntergeladen. Grenze den Zeitraum ein, um den Rest zu erhalten.",
+  "logs.downloadExpired_one": "Logs laufen nach {count} Tag ab",
+  "logs.downloadExpired_other": "Logs laufen nach {count} Tagen ab",
+  "logs.options": "Log-Optionen",
+  "logs.orderBy": "Sortieren nach",
+  "logs.orderAscending": "Aufsteigend",
+  "logs.orderDescending": "Absteigend",
+  "logs.display": "Anzeige:",
+  "logs.displaySettings": "Anzeigeeinstellungen",
+  "logs.expandEverything": "Alles ausklappen",
+  "logs.expandErrors": "Fehler ausklappen",
+  "logs.collapseEverything": "Alles einklappen",
+  "logs.maximize": "Maximieren",
+  "logs.minimize": "Vollbild beenden",
+  "logs.maximizeHint": "Maximieren (M)",
+  "logs.minimizeHint": "Vollbild beenden (M oder Esc)",
+  "logs.clearedTitle": "Logs geleert",
+  "logs.clearedBody": "Neue Zeilen erscheinen hier, sobald sie eintreffen.",
+  "logs.clearedRestore": "Frühere Zeilen anzeigen",
+  "logs.clearLogs": "Logs leeren",
 };
 
 export default deLogs;

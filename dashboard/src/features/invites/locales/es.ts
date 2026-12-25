@@ -1,156 +1,50 @@
-import type { TranslationEntry } from "@/i18n";
-
-const esInvites: Record<string, TranslationEntry> = {
-  "invites.title": {
-    message: "Invitación al espacio de trabajo",
-    description: "Invitation review: title",
-  },
-  "invites.join": {
-    message: "Unirse al espacio de trabajo",
-    description: "Invitation review: join",
-  },
-  "invites.continue": {
-    message: "Continuar a bex",
-    description: "Invitation review: continue",
-  },
-  "invites.unavailableTitle": {
-    message: "Invitación no disponible",
-    description: "Invitation review: unavailableTitle",
-  },
-  "invites.used": {
-    message:
-      "Esta invitación ya se usó. Inicia sesión con la cuenta que se unió o pide una nueva invitación.",
-    description: "Invitation review: used",
-  },
-  "invites.planLimit": {
-    message:
-      "Este espacio de trabajo no puede aceptar otro miembro con su plan actual. Pide al administrador del espacio de trabajo que revise su plan y sus plazas, y vuelve a intentarlo.",
-    description: "Invitation review: planLimit",
-  },
-  "invites.retryError": {
-    message:
-      "No pudimos completar esa solicitud. Tu invitación está guardada en esta pestaña. Inténtalo de nuevo.",
-    description: "Invitation review: retryError",
-  },
-  "invites.accessPending": {
-    message:
-      "Tu membresía está confirmada, pero el acceso al espacio de trabajo aún no está listo. Intenta abrir el espacio de trabajo de nuevo.",
-    description: "Invitation review: accessPending",
-  },
-  "invites.storageUnavailable": {
-    message:
-      "No pudimos guardar tu invitación en este navegador. Permite el almacenamiento del sitio y vuelve a abrir el enlace de invitación.",
-    description: "Invitation review: storageUnavailable",
-  },
-  "invites.retry": {
-    message: "Reintentar",
-    description: "Invitation review: retry",
-  },
-  "invites.orgJoin": {
-    message: "Unirse a la organización",
-    description: "Invitation review: orgJoin",
-  },
-  "invites.orgAccessPending": {
-    message:
-      "Tu membresía está confirmada, pero el acceso a la organización aún no está listo. Intenta abrir la organización de nuevo.",
-    description: "Invitation review: orgAccessPending",
-  },
-  "invites.invitedYouTo": {
-    message: "<b>{inviter}</b> te invitó a <b>{workspace}</b>",
-    description:
-      "Render's invite dialog title (w10/m1104): <b> marks the inviter and the workspace",
-  },
-  "invites.invitedYou": {
-    message: "Te han invitado a unirte a <b>{workspace}</b>",
-    description: "Render's invite dialog title when the inviter is unknown",
-  },
-  "invites.orgInvitedYou": {
-    message: "Te han invitado a unirte a <b>{organization}</b>",
-    description: "Render's organization invite dialog title",
-  },
-  "invites.joinWith": {
-    message:
-      "Únete a <b>{workspace}</b> para crear y desplegar apps con <b>{inviter}</b> y otros miembros del equipo.",
-    description: "Render's invite dialog sentence under the title",
-  },
-  "invites.joinWithTeam": {
-    message:
-      "Únete a <b>{workspace}</b> para crear y desplegar apps con otros miembros del equipo.",
-    description: "Render's invite dialog sentence when the inviter is unknown",
-  },
-  "invites.orgJoinWith": {
-    message:
-      "Únete a <b>{organization}</b> para crear y desplegar apps con los demás miembros de tu organización.",
-    description: "Render's organization invite dialog sentence under the title",
-  },
-  "invites.differentAccount": {
-    message: "¿Necesitas unirte con otra cuenta?",
-    description: "Render's invite dialog: the question beside Switch accounts",
-  },
-  "invites.switchAccounts": {
-    message: "Cambiar de cuenta",
-    description:
-      "Render's invite dialog: sign out and sign in as another account",
-  },
-  "invites.emailMismatch": {
-    message:
-      "Esta invitación se envió a otra dirección de correo electrónico. Cambia de cuenta para aceptarla.",
-    description:
-      "Render's invite dialog: Join refused because the invite was sent to another email",
-  },
-  "invites.joinFailed": {
-    message:
-      "Lo sentimos. No pudimos añadirte a este equipo. ¿Lo intentas de nuevo?",
-    description: "Render's invite dialog: Join failed for a workspace invite",
-  },
-  "invites.orgJoinFailed": {
-    message:
-      "Lo sentimos. No pudimos añadirte a esta organización. ¿Lo intentas de nuevo?",
-    description:
-      "Render's invite dialog: Join failed for an organization invite",
-  },
-  "invites.dismiss": {
-    message: "Descartar invitación",
-    description: "Render's invite dialog: hide this invite in this browser",
-  },
-  "invites.joinedTitle": {
-    message: "¡Ya formas parte oficialmente de <b>{name}</b>!",
-    description:
-      "Render's joined dialog after Join; <b> marks the workspace or organization",
-  },
-  "invites.goToWorkspace": {
-    message: "Ir al workspace",
-    description: "Render's joined dialog: open the workspace just joined",
-  },
-  "invites.goToOrganization": {
-    message: "Ir a la organización",
-    description: "Render's joined dialog: open the organization just joined",
-  },
-  "invites.noLongerValid": {
-    message: "Esta invitación ya no es válida",
-    description: "Render's expired invite dialog: title",
-  },
-  "invites.noLongerValidBody": {
-    message:
-      "Si todavía esperas una invitación, pide una nueva a tu administrador.",
-    description: "Render's expired invite dialog: sentence",
-  },
-  "invites.signUpToJoin": {
-    message: "Regístrate para unirte a <b>{name}</b>.",
-    description:
-      "Render's sign-up page under the title when the visitor opened an invite link (w10/m1207); <b> marks the workspace or organization",
-  },
-  "invites.signInToJoin": {
-    message: "Inicia sesión para unirte a <b>{name}</b>.",
-    description:
-      "Render's sign-in page under the title when the visitor opened an invite link (w10/m1207); <b> marks the workspace or organization",
-  },
-  "invites.useInvitedEmail": {
-    message:
-      "Te recomendamos usar la dirección de correo electrónico en la que recibiste la invitación.",
-    description:
-      "Render's sign-up page under the invite sentence: which email to sign up with",
-  },
+const esInvites: Record<string, string> = {
+  "invites.title": "Invitación al espacio de trabajo",
+  "invites.join": "Unirse al espacio de trabajo",
+  "invites.continue": "Continuar a bex",
+  "invites.unavailableTitle": "Invitación no disponible",
+  "invites.used":
+    "Esta invitación ya se usó. Inicia sesión con la cuenta que se unió o pide una nueva invitación.",
+  "invites.planLimit":
+    "Este espacio de trabajo no puede aceptar otro miembro con su plan actual. Pide al administrador del espacio de trabajo que revise su plan y sus plazas, y vuelve a intentarlo.",
+  "invites.retryError":
+    "No pudimos completar esa solicitud. Tu invitación está guardada en esta pestaña. Inténtalo de nuevo.",
+  "invites.accessPending":
+    "Tu membresía está confirmada, pero el acceso al espacio de trabajo aún no está listo. Intenta abrir el espacio de trabajo de nuevo.",
+  "invites.storageUnavailable":
+    "No pudimos guardar tu invitación en este navegador. Permite el almacenamiento del sitio y vuelve a abrir el enlace de invitación.",
+  "invites.retry": "Reintentar",
+  "invites.orgJoin": "Unirse a la organización",
+  "invites.orgAccessPending":
+    "Tu membresía está confirmada, pero el acceso a la organización aún no está listo. Intenta abrir la organización de nuevo.",
+  "invites.invitedYouTo": "<b>{inviter}</b> te invitó a <b>{workspace}</b>",
+  "invites.invitedYou": "Te han invitado a unirte a <b>{workspace}</b>",
+  "invites.orgInvitedYou": "Te han invitado a unirte a <b>{organization}</b>",
+  "invites.joinWith":
+    "Únete a <b>{workspace}</b> para crear y desplegar apps con <b>{inviter}</b> y otros miembros del equipo.",
+  "invites.joinWithTeam":
+    "Únete a <b>{workspace}</b> para crear y desplegar apps con otros miembros del equipo.",
+  "invites.orgJoinWith":
+    "Únete a <b>{organization}</b> para crear y desplegar apps con los demás miembros de tu organización.",
+  "invites.differentAccount": "¿Necesitas unirte con otra cuenta?",
+  "invites.switchAccounts": "Cambiar de cuenta",
+  "invites.emailMismatch":
+    "Esta invitación se envió a otra dirección de correo electrónico. Cambia de cuenta para aceptarla.",
+  "invites.joinFailed":
+    "Lo sentimos. No pudimos añadirte a este equipo. ¿Lo intentas de nuevo?",
+  "invites.orgJoinFailed":
+    "Lo sentimos. No pudimos añadirte a esta organización. ¿Lo intentas de nuevo?",
+  "invites.dismiss": "Descartar invitación",
+  "invites.joinedTitle": "¡Ya formas parte oficialmente de <b>{name}</b>!",
+  "invites.goToWorkspace": "Ir al workspace",
+  "invites.goToOrganization": "Ir a la organización",
+  "invites.noLongerValid": "Esta invitación ya no es válida",
+  "invites.noLongerValidBody":
+    "Si todavía esperas una invitación, pide una nueva a tu administrador.",
+  "invites.signUpToJoin": "Regístrate para unirte a <b>{name}</b>.",
+  "invites.signInToJoin": "Inicia sesión para unirte a <b>{name}</b>.",
+  "invites.useInvitedEmail":
+    "Te recomendamos usar la dirección de correo electrónico en la que recibiste la invitación.",
 };
 
 export default esInvites;

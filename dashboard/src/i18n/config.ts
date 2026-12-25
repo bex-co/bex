@@ -65,6 +65,11 @@ export function resolveUrlLanguage(
   );
 }
 
+/**
+ * An `en.ts` entry: the English text and the note its translators read. Every
+ * other language's catalog is a plain `{ key: message }`, so a string's note
+ * is written once.
+ */
 export interface TranslationEntry {
   message: string;
   description: string;

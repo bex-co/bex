@@ -3,7 +3,6 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import i18n from "@/i18n/init";
-import { extractMessages } from "@/i18n/extract-messages";
 import de from "@/features/services/locales/de";
 import es from "@/features/services/locales/es";
 import ja from "@/features/services/locales/ja";
@@ -678,13 +677,7 @@ describe("the image field's words in every language", () => {
   ])("%s", async (lng, label, description, fullName, gitHint) => {
     const catalog = catalogs[lng as keyof typeof catalogs];
     if (catalog) {
-      i18n.addResourceBundle(
-        lng,
-        "translation",
-        extractMessages(catalog),
-        true,
-        true,
-      );
+      i18n.addResourceBundle(lng, "translation", catalog, true, true);
     }
     await act(async () => {
       await i18n.changeLanguage(lng);

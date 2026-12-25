@@ -18,7 +18,7 @@ import {
 import { gaMeasurementId } from "./src/common/lib/google-analytics";
 import { SUPPORTED_LANGUAGES } from "./src/i18n/config";
 import {
-  flattenLocaleCatalogs,
+  flattenEnglishCatalog,
   localeChunkHrefs,
 } from "./server/locale-catalogs";
 
@@ -281,12 +281,12 @@ export default defineConfig(({ mode }) => {
     plugins: [
       // Reads the client entry's static graph for the `index` chunk group.
       clientEntryGraph(),
-      // The production bundle ships every `**/locales/<lang>.ts` catalog as
-      // bare message strings, without the translator `description`s and
-      // `{ message }` wrappers dev and tests read (w9/m60 t002, w36/m1147),
-      // and the server build learns each catalog's client chunk
-      // to modulepreload it (server/locale-catalogs.ts).
-      flattenLocaleCatalogs(),
+      // The production bundle ships every `**/locales/en.ts` catalog as bare
+      // message strings, as the other languages' are written, without the
+      // translator `description`s and `{ message }` wrappers dev and tests
+      // read (w9/m60 t002, w36/m1147), and the server build learns each
+      // catalog's client chunk to modulepreload it (server/locale-catalogs.ts).
+      flattenEnglishCatalog(),
       localeChunkHrefs(SUPPORTED_LANGUAGES),
       kratosDevProxy(kratosProxyTarget, kratosPublicURL),
       apiDevProxy(apiProxyTarget),

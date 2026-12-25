@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { extractMessages } from "@/i18n/extract-messages";
 import de from "../de";
 import en from "../en";
 import es from "../es";
@@ -17,16 +18,24 @@ import zh from "../zh";
  * come back in any language. The client_credentials exchange is still there,
  * as an option.
  */
-type Catalog = Record<string, { message: string }>;
+type Catalog = Record<string, string>;
 
 // Each language, with the wording its `apiKeys.exchangeHelp` used to deny the
 // bearer with.
 const CATALOGS: { lang: string; catalog: Catalog; denial: RegExp }[] = [
-  { lang: "en", catalog: en, denial: /not a bearer/i },
+  { lang: "en", catalog: extractMessages(en), denial: /not a bearer/i },
   { lang: "zh", catalog: zh, denial: /不是 ?Bearer/i },
   { lang: "ko", catalog: ko, denial: /bearer 토큰이 아니/i },
-  { lang: "ja", catalog: ja, denial: /ベアラートークンではな/ },
-  { lang: "es", catalog: es, denial: /no un token de portador/i },
+  {
+    lang: "ja",
+    catalog: ja,
+    denial: /ベアラートークンではな/,
+  },
+  {
+    lang: "es",
+    catalog: es,
+    denial: /no un token de portador/i,
+  },
   { lang: "pt", catalog: pt, denial: /não um bearer/i },
   { lang: "ru", catalog: ru, denial: /не bearer/i },
   { lang: "de", catalog: de, denial: /kein Bearer/i },
@@ -37,15 +46,15 @@ describe("api-keys copy: the key is a bearer token", () => {
     it("no message denies that the key is a bearer token", () => {
       const denying = Object.entries(catalog)
         .filter(
-          ([, entry]) =>
-            /not a bearer/i.test(entry.message) || denial.test(entry.message),
+          ([, message]) =>
+            /not a bearer/i.test(message) || denial.test(message),
         )
         .map(([key]) => key);
       expect(denying).toEqual([]);
     });
 
     it("apiKeys.exchangeHelp offers the exchange at the token endpoint", () => {
-      const message = catalog["apiKeys.exchangeHelp"]?.message ?? "";
+      const message = catalog["apiKeys.exchangeHelp"] ?? "";
       expect(message).toContain("{tokenEndpoint}");
       expect(message).toContain(
         "grant_type=client_credentials&client_id=…&client_secret=…",
@@ -57,9 +66,9 @@ describe("api-keys copy: the key is a bearer token", () => {
       // current member role in its workspace, as on Render. "Full authority"
       // was never true (keys were Developers) and is not true now.
       const overclaiming = Object.entries(catalog)
-        .filter(([, entry]) =>
+        .filter(([, message]) =>
           /full authority|voller Berechtigung|plena autoridad|完全な権限|모든 권한|autoridade total|полными правами|完整权限/i.test(
-            entry.message,
+            message,
           ),
         )
         .map(([key]) => key);
@@ -69,9 +78,7 @@ describe("api-keys copy: the key is a bearer token", () => {
     it("the primary copy names the header the key is sent in", () => {
       // The one instruction a user needs is stated outside the OAuth detail,
       // and the header name is the same in every language.
-      expect(catalog["apiKeys.keyHelp"]?.message).toContain(
-        "Authorization: Bearer",
-      );
+      expect(catalog["apiKeys.keyHelp"]).toContain("Authorization: Bearer");
     });
   });
 });

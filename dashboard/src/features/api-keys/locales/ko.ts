@@ -1,406 +1,105 @@
-import type { TranslationEntry } from "@/i18n";
-
-const koApiKeys: Record<string, TranslationEntry> = {
-  "apiKeys.title": {
-    message: "API 키",
-    description: "Settings API Keys section card title",
-  },
-  "apiKeys.description": {
-    message:
-      "API 키를 사용하는 스크립트와 에이전트는 키를 만든 사람의 역할 범위에서 하나의 워크스페이스에 액세스할 수 있습니다. 여러 워크스페이스에서 내가 만든 키를 관리할 수 있습니다. 관리자는 현재 워크스페이스의 모든 멤버의 키를 보고 취소할 수 있습니다.",
-    description:
-      "API Keys card description covering personal and workspace-admin access",
-  },
-  "apiKeys.cliGuide": {
-    message: "CLI 설정하기.",
-    description: "Link from the API Keys card to the bex CLI setup guide",
-  },
-  "apiKeys.scopeLabel": {
-    message: "표시할 API 키",
-    description:
-      "Accessible name of an Admin's switch between their own API keys and every member's (w9/m539)",
-  },
-  "apiKeys.scopeOwn": {
-    message: "내 키",
-    description: "API Keys switch option: the keys the caller created",
-  },
-  "apiKeys.scopeAll": {
-    message: "모든 멤버의 키",
-    description:
-      "API Keys switch option, an Admin's only: every member's keys in the workspace",
-  },
-  "apiKeys.colWorkspace": {
-    message: "워크스페이스",
-    description: "API key's owning workspace table column",
-  },
-  "apiKeys.chooseWorkspace": {
-    message: "이 키를 사용할 워크스페이스를 선택하세요.",
-    description: "Instruction for the workspace step of API key creation",
-  },
-  "apiKeys.permissionsWorkspace": {
-    message: "{workspace} 권한",
-    description: "Selected workspace at the permissions step",
-  },
-  "apiKeys.currentWorkspace": {
-    message: "현재",
-    description: "Label for the workspace selected in the dashboard",
-  },
-  "apiKeys.workspacesError": {
-    message: "워크스페이스를 불러오지 못했습니다.",
-    description: "Workspace choices could not be loaded",
-  },
-  "apiKeys.loadingWorkspaces": {
-    message: "워크스페이스 불러오는 중…",
-    description: "Progress message while reading workspace choices",
-  },
-  "apiKeys.noWorkspaces": {
-    message: "사용할 수 있는 워크스페이스가 없습니다.",
-    description: "Empty state in the API key creation workspace step",
-  },
-  "apiKeys.createContinue": {
-    message: "계속",
-    description: "Advance from the API key name to the workspace step",
-  },
-  "apiKeys.colName": {
-    message: "이름",
-    description: "API Keys table column header",
-  },
-  "apiKeys.colClientId": {
-    message: "클라이언트 ID",
-    description:
-      "API Keys table column header: the key's id, which is also its OAuth2 client_id",
-  },
-  "apiKeys.colCreated": {
-    message: "생성일",
-    description: "API Keys table column header",
-  },
-  "apiKeys.colCreatedBy": {
-    message: "만든 사람",
-    description:
-      "API Keys table: read to screen readers before the creator of each key in an Admin's every-member view — who minted the key",
-  },
-  "apiKeys.colLastUsed": {
-    message: "마지막 사용",
-    description: "API Keys table column header: when the key was last used",
-  },
-  "apiKeys.neverUsed": {
-    message: "사용 안 함",
-    description: "API Keys last-used cell when the key has never been used",
-  },
-  "apiKeys.emptyTitle": {
-    message: "API 키가 없습니다",
-    description: "API Keys empty-state title",
-  },
-  "apiKeys.emptyBody": {
-    message: "스크립트나 에이전트를 인증하려면 키를 만드세요.",
-    description: "API Keys empty-state body",
-  },
-  "apiKeys.forbiddenTitle": {
-    message: "권한이 없습니다",
-    description: "API Keys state when the caller lacks permission (403)",
-  },
-  "apiKeys.forbiddenBody": {
-    message: "이 워크스페이스의 API 키를 관리할 권한이 없습니다.",
-    description: "API Keys forbidden-state body",
-  },
-  "apiKeys.errorTitle": {
-    message: "API 키를 불러오지 못했습니다",
-    description: "API Keys generic error title",
-  },
-  "apiKeys.errorBody": {
-    message: "문제가 발생했습니다. 다시 시도하세요.",
-    description: "API Keys generic error body",
-  },
-  "apiKeys.create": {
-    message: "API 키 만들기",
-    description: "Button that opens the mint dialog",
-  },
-  "apiKeys.createTitle": {
-    message: "API 키 만들기",
-    description: "Mint dialog title (name step)",
-  },
-  "apiKeys.createDescription": {
-    message: "나중에 알아볼 수 있도록 키 이름을 지정하세요.",
-    description: "Mint dialog description (name step)",
-  },
-  "apiKeys.fieldName": {
-    message: "이름",
-    description: "Mint dialog name field label",
-  },
-  "apiKeys.fieldNamePlaceholder": {
-    message: "예: deploy-agent",
-    description: "Mint dialog name field placeholder",
-  },
-  "apiKeys.createCancel": {
-    message: "취소",
-    description: "Mint dialog cancel button (name step)",
-  },
-  "apiKeys.createSubmit": {
-    message: "API 키 생성",
-    description: "Generate the API key from the final permissions step",
-  },
-  "apiKeys.createdTitle": {
-    message: "API 키를 만들었습니다",
-    description: "Mint dialog title (key-shown step)",
-  },
-  "apiKeys.createdWarning": {
-    message: "지금 키를 복사하세요. 다시 볼 수 없습니다.",
-    description:
-      "Mint dialog warning (key-shown step): the key is shown only once",
-  },
-  "apiKeys.fieldKey": {
-    message: "API 키",
-    description:
-      "Mint dialog label for the key itself, the one string sent as Authorization: Bearer",
-  },
-  "apiKeys.copyKey": {
-    message: "API 키 복사",
-    description: "Copy button aria-label for the key",
-  },
-  "apiKeys.keyHelp": {
-    message:
-      "모든 요청에 Authorization: Bearer로 보내세요. 이 키는 선택한 권한만 사용할 수 있으며 이 워크스페이스에서 회원님의 현재 멤버 역할이 허용하는 범위를 넘지 않으므로 비밀번호처럼 다루세요.",
-    description:
-      "Mint dialog copy under the key: how to send it, and that it uses only the chosen permissions, capped by the creator's current member role in this workspace (w9/m496)",
-  },
-  "apiKeys.curlTitle": {
-    message: "요청 예시",
-    description:
-      "Mint dialog label for the curl example that lists services with the key",
-  },
-  "apiKeys.copyCurl": {
-    message: "요청 예시 복사",
-    description: "Copy button aria-label for the curl example",
-  },
-  "apiKeys.oauthDetails": {
-    message: "OAuth 클라이언트 자격 증명",
-    description:
-      "Mint dialog title of the collapsed detail holding the client ID, the client secret and the optional token exchange",
-  },
-  "apiKeys.fieldClientId": {
-    message: "클라이언트 ID",
-    description:
-      "Mint dialog label for the OAuth2 client_id, inside the OAuth client credentials detail",
-  },
-  "apiKeys.fieldSecret": {
-    message: "클라이언트 시크릿",
-    description:
-      "Mint dialog label for the one-time client_secret, inside the OAuth client credentials detail",
-  },
-  "apiKeys.copyClientId": {
-    message: "클라이언트 ID 복사",
-    description: "Copy button aria-label for the client_id",
-  },
-  "apiKeys.copyClientIdNamed": {
-    message: "{name}의 클라이언트 ID 복사",
-    description: "Copy button aria-label for one API client row's client_id",
-  },
-  "apiKeys.copySecret": {
-    message: "클라이언트 시크릿 복사",
-    description: "Copy button aria-label for the client_secret",
-  },
-  "apiKeys.exchangeHelp": {
-    message:
-      "이 키는 OAuth2 클라이언트로도 사용할 수 있습니다. 수명이 짧은 토큰을 선호한다면 {tokenEndpoint}에서 클라이언트 ID와 클라이언트 시크릿을 액세스 토큰으로 교환하세요:\n\ngrant_type=client_credentials&client_id=…&client_secret=…\n\nscope는 보내지 마세요. 반환된 access_token을 키 대신 Authorization: Bearer로 사용하세요.",
-    description:
-      "Mint dialog copy inside the OAuth client credentials detail: the optional client_credentials exchange (token endpoint from config)",
-  },
-  "apiKeys.createdDone": {
-    message: "완료",
-    description: "Mint dialog close button (key-shown step)",
-  },
-  "apiKeys.copied": {
-    message: "클립보드에 복사했습니다",
-    description:
-      "Toast on a successful copy (the key, the example request, the client ID or the secret)",
-  },
-  "apiKeys.copyError": {
-    message: "클립보드에 복사하지 못했습니다",
-    description: "Toast on a failed copy",
-  },
-  "apiKeys.createSuccess": {
-    message: "{name} 키를 만들었습니다",
-    description: "Toast on a successful mint",
-  },
-  "apiKeys.createError": {
-    message: "{name} 키를 만들지 못했습니다",
-    description: "Toast on a failed mint",
-  },
-  "apiKeys.revoke": {
-    message: "취소",
-    description: "Row action / confirmation button to revoke a key",
-  },
-  "apiKeys.revokeNamed": {
-    message: "API 키 {name} 취소",
-    description: "Row revoke button aria-label identifying the API key",
-  },
-  "apiKeys.revokeConfirmTitle": {
-    message: "{name} 키를 취소하시겠습니까?",
-    description: "Revoke-confirmation dialog title",
-  },
-  "apiKeys.revokeConfirmBody": {
-    message:
-      "이 키로 인증하는 모든 항목이 즉시 작동을 멈춥니다. 이 작업은 되돌릴 수 없습니다.",
-    description: "Revoke-confirmation dialog body",
-  },
-  "apiKeys.revokeConfirmBodyOther": {
-    message:
-      "{creator} 님이 만든 키입니다. 이 키로 인증하는 모든 항목이 즉시 작동을 멈춥니다. 이 작업은 되돌릴 수 없습니다.",
-    description:
-      "Revoke-confirmation dialog body for another member's key in an Admin's every-member view; {creator} is who created it",
-  },
-  "apiKeys.revokeCancel": {
-    message: "취소",
-    description: "Revoke-confirmation dialog cancel button",
-  },
-  "apiKeys.revokeSuccess": {
-    message: "{name} 키를 취소했습니다",
-    description: "Toast on a successful revoke",
-  },
-  "apiKeys.revokeError": {
-    message: "{name} 키를 취소하지 못했습니다",
-    description: "Toast on a failed revoke",
-  },
-  "apiKeys.colPermissions": {
-    message: "권한",
-    description: "API Keys table column header: what each key may do (w9/m496)",
-  },
-  "apiKeys.permSummaryAll": {
-    message: "전체",
-    description:
-      "Key row permissions summary: the key has every permission its creator's member role allows (Render's All)",
-  },
-  "apiKeys.permSummaryReadOnly": {
-    message: "읽기 전용",
-    description:
-      "Key row permissions summary: every permission the key has is at Read, so it can change nothing",
-  },
-  "apiKeys.permSummaryNone": {
-    message: "권한 없음",
-    description:
-      "Key row permissions summary: the key has no permissions (Clear all)",
-  },
-  "apiKeys.permSummaryCustom": {
-    message: "사용자 지정",
-    description:
-      "Key row permissions summary: the key has a chosen set of permissions; followed by their count",
-  },
-  "apiKeys.editPermissionsNamed": {
-    message: "{name}의 권한 변경",
-    description:
-      "Gear button aria-label on a key row; opens the permissions editor",
-  },
-  "apiKeys.editPermissionsTitle": {
-    message: "권한 편집",
-    description: "Permissions editor dialog title",
-  },
-  "apiKeys.editPermissionsDescription": {
-    message:
-      "{name}이(가) 사용할 수 있는 항목을 변경한 다음 변경 사항 저장을 클릭하세요. 새 권한은 즉시 적용됩니다.",
-    description:
-      "Permissions editor dialog description; {name} is the key's name",
-  },
-  "apiKeys.editPermissionsCancel": {
-    message: "취소",
-    description: "Permissions editor dialog cancel button",
-  },
-  "apiKeys.editPermissionsSave": {
-    message: "변경 사항 저장",
-    description: "Permissions editor dialog save button (Render's words)",
-  },
-  "apiKeys.permissionsSaved": {
-    message: "{name}의 권한을 업데이트했습니다",
-    description: "Toast after a key's permissions are saved",
-  },
-  "apiKeys.permissionsSaveError": {
-    message: "{name}의 권한을 업데이트할 수 없습니다",
-    description:
-      "Toast when saving a key's permissions fails (the server's reason is shown instead when it gives one)",
-  },
-  "apiKeys.permIntro": {
-    message: "이 API 키가 사용할 수 있는 권한을 선택하세요.",
-    description:
-      "Permission picker heading in the create dialog and the permissions editor (Render's words)",
-  },
-  "apiKeys.permPresetAll": {
-    message: "전체",
-    description:
-      "Picker preset button: grant every permission the member role allows (Render's All)",
-  },
-  "apiKeys.permPresetReadOnly": {
-    message: "읽기 전용",
-    description:
-      "Picker preset button: grant Read on every permission that offers it (Render's Read only)",
-  },
-  "apiKeys.permPresetClear": {
-    message: "모두 해제",
-    description:
-      "Picker preset button: remove every permission from the key (Render's Clear all)",
-  },
-  "apiKeys.permAllHelp": {
-    message:
-      "전체는 만든 사람의 멤버 역할이 허용하는 권한을 하나도 빠짐없이 모든 리소스에 부여하며, 역할이 바뀌면 그에 따릅니다.",
-    description: "Picker note while the All preset is selected: what All means",
-  },
-  "apiKeys.permNoneHelp": {
-    message:
-      "선택한 권한이 없습니다. 이 키는 자신을 식별하는 것만 할 수 있습니다.",
-    description: "Picker note when every permission is None (Clear all)",
-  },
-  "apiKeys.permAreaToggle": {
-    message: "{area} 권한 부여",
-    description:
-      "Switch aria-label on one area of the picker; {area} is Render's area name, e.g. Services (kept in English)",
-  },
-  "apiKeys.permLevelNone": {
-    message: "없음",
-    description: "Picker option on a permission: the key gets none of it",
-  },
-  "apiKeys.permLevelGrants": {
-    message: "{level} 권한으로 가능한 작업:",
-    description:
-      "Picker label over the actions a permission's chosen level grants; {level} is Render's level name, e.g. Read & write (kept in English)",
-  },
-  "apiKeys.permRequiresRole.viewer": {
-    message: "{level} 권한에는 뷰어 역할이 필요합니다.",
-    description:
-      "Reason beside a level the viewer's role cannot grant; {level} is Render's level name (kept in English); the lowest role that can is Viewer",
-  },
-  "apiKeys.permRequiresRole.contributor": {
-    message: "{level} 권한에는 기여자 역할이 필요합니다.",
-    description:
-      "Reason beside a level the viewer's role cannot grant; {level} is Render's level name (kept in English); the lowest role that can is Contributor",
-  },
-  "apiKeys.permRequiresRole.developer": {
-    message: "{level} 권한에는 개발자 역할이 필요합니다.",
-    description:
-      "Reason beside a level the viewer's role cannot grant; {level} is Render's level name (kept in English); the lowest role that can is Developer",
-  },
-  "apiKeys.permRequiresRole.admin": {
-    message: "{level} 권한에는 관리자 역할이 필요합니다.",
-    description:
-      "Reason beside a level the viewer's role cannot grant; {level} is Render's level name (kept in English); the lowest role that can is Admin",
-  },
-  "apiKeys.permRequiresHigherRole": {
-    message: "{level} 권한에는 더 높은 멤버 역할이 필요합니다.",
-    description:
-      "Reason beside a level the viewer's role cannot grant, when bex-api names a role the dashboard does not know",
-  },
-  "apiKeys.permCatalogLoading": {
-    message: "권한을 불러오는 중…",
-    description:
-      "Accessible name of the picker while its permission list loads",
-  },
-  "apiKeys.permCatalogError": {
-    message: "권한 목록을 불러올 수 없습니다.",
-    description:
-      "Error shown beside Try again when the permission list cannot load",
-  },
-  "apiKeys.permSummaryCount_other": {
-    message: "권한 {count}개",
-    description:
-      "Key row permissions summary beside Custom: how many permissions the key has",
-  },
+const koApiKeys: Record<string, string> = {
+  "apiKeys.title": "API 키",
+  "apiKeys.description":
+    "API 키를 사용하는 스크립트와 에이전트는 키를 만든 사람의 역할 범위에서 하나의 워크스페이스에 액세스할 수 있습니다. 여러 워크스페이스에서 내가 만든 키를 관리할 수 있습니다. 관리자는 현재 워크스페이스의 모든 멤버의 키를 보고 취소할 수 있습니다.",
+  "apiKeys.cliGuide": "CLI 설정하기.",
+  "apiKeys.scopeLabel": "표시할 API 키",
+  "apiKeys.scopeOwn": "내 키",
+  "apiKeys.scopeAll": "모든 멤버의 키",
+  "apiKeys.colWorkspace": "워크스페이스",
+  "apiKeys.chooseWorkspace": "이 키를 사용할 워크스페이스를 선택하세요.",
+  "apiKeys.permissionsWorkspace": "{workspace} 권한",
+  "apiKeys.currentWorkspace": "현재",
+  "apiKeys.workspacesError": "워크스페이스를 불러오지 못했습니다.",
+  "apiKeys.loadingWorkspaces": "워크스페이스 불러오는 중…",
+  "apiKeys.noWorkspaces": "사용할 수 있는 워크스페이스가 없습니다.",
+  "apiKeys.createContinue": "계속",
+  "apiKeys.colName": "이름",
+  "apiKeys.colClientId": "클라이언트 ID",
+  "apiKeys.colCreated": "생성일",
+  "apiKeys.colCreatedBy": "만든 사람",
+  "apiKeys.colLastUsed": "마지막 사용",
+  "apiKeys.neverUsed": "사용 안 함",
+  "apiKeys.emptyTitle": "API 키가 없습니다",
+  "apiKeys.emptyBody": "스크립트나 에이전트를 인증하려면 키를 만드세요.",
+  "apiKeys.forbiddenTitle": "권한이 없습니다",
+  "apiKeys.forbiddenBody": "이 워크스페이스의 API 키를 관리할 권한이 없습니다.",
+  "apiKeys.errorTitle": "API 키를 불러오지 못했습니다",
+  "apiKeys.errorBody": "문제가 발생했습니다. 다시 시도하세요.",
+  "apiKeys.create": "API 키 만들기",
+  "apiKeys.createTitle": "API 키 만들기",
+  "apiKeys.createDescription": "나중에 알아볼 수 있도록 키 이름을 지정하세요.",
+  "apiKeys.fieldName": "이름",
+  "apiKeys.fieldNamePlaceholder": "예: deploy-agent",
+  "apiKeys.createCancel": "취소",
+  "apiKeys.createSubmit": "API 키 생성",
+  "apiKeys.createdTitle": "API 키를 만들었습니다",
+  "apiKeys.createdWarning": "지금 키를 복사하세요. 다시 볼 수 없습니다.",
+  "apiKeys.fieldKey": "API 키",
+  "apiKeys.copyKey": "API 키 복사",
+  "apiKeys.keyHelp":
+    "모든 요청에 Authorization: Bearer로 보내세요. 이 키는 선택한 권한만 사용할 수 있으며 이 워크스페이스에서 회원님의 현재 멤버 역할이 허용하는 범위를 넘지 않으므로 비밀번호처럼 다루세요.",
+  "apiKeys.curlTitle": "요청 예시",
+  "apiKeys.copyCurl": "요청 예시 복사",
+  "apiKeys.oauthDetails": "OAuth 클라이언트 자격 증명",
+  "apiKeys.fieldClientId": "클라이언트 ID",
+  "apiKeys.fieldSecret": "클라이언트 시크릿",
+  "apiKeys.copyClientId": "클라이언트 ID 복사",
+  "apiKeys.copyClientIdNamed": "{name}의 클라이언트 ID 복사",
+  "apiKeys.copySecret": "클라이언트 시크릿 복사",
+  "apiKeys.exchangeHelp":
+    "이 키는 OAuth2 클라이언트로도 사용할 수 있습니다. 수명이 짧은 토큰을 선호한다면 {tokenEndpoint}에서 클라이언트 ID와 클라이언트 시크릿을 액세스 토큰으로 교환하세요:\n\ngrant_type=client_credentials&client_id=…&client_secret=…\n\nscope는 보내지 마세요. 반환된 access_token을 키 대신 Authorization: Bearer로 사용하세요.",
+  "apiKeys.createdDone": "완료",
+  "apiKeys.copied": "클립보드에 복사했습니다",
+  "apiKeys.copyError": "클립보드에 복사하지 못했습니다",
+  "apiKeys.createSuccess": "{name} 키를 만들었습니다",
+  "apiKeys.createError": "{name} 키를 만들지 못했습니다",
+  "apiKeys.revoke": "취소",
+  "apiKeys.revokeNamed": "API 키 {name} 취소",
+  "apiKeys.revokeConfirmTitle": "{name} 키를 취소하시겠습니까?",
+  "apiKeys.revokeConfirmBody":
+    "이 키로 인증하는 모든 항목이 즉시 작동을 멈춥니다. 이 작업은 되돌릴 수 없습니다.",
+  "apiKeys.revokeConfirmBodyOther":
+    "{creator} 님이 만든 키입니다. 이 키로 인증하는 모든 항목이 즉시 작동을 멈춥니다. 이 작업은 되돌릴 수 없습니다.",
+  "apiKeys.revokeCancel": "취소",
+  "apiKeys.revokeSuccess": "{name} 키를 취소했습니다",
+  "apiKeys.revokeError": "{name} 키를 취소하지 못했습니다",
+  "apiKeys.colPermissions": "권한",
+  "apiKeys.permSummaryAll": "전체",
+  "apiKeys.permSummaryReadOnly": "읽기 전용",
+  "apiKeys.permSummaryNone": "권한 없음",
+  "apiKeys.permSummaryCustom": "사용자 지정",
+  "apiKeys.editPermissionsNamed": "{name}의 권한 변경",
+  "apiKeys.editPermissionsTitle": "권한 편집",
+  "apiKeys.editPermissionsDescription":
+    "{name}이(가) 사용할 수 있는 항목을 변경한 다음 변경 사항 저장을 클릭하세요. 새 권한은 즉시 적용됩니다.",
+  "apiKeys.editPermissionsCancel": "취소",
+  "apiKeys.editPermissionsSave": "변경 사항 저장",
+  "apiKeys.permissionsSaved": "{name}의 권한을 업데이트했습니다",
+  "apiKeys.permissionsSaveError": "{name}의 권한을 업데이트할 수 없습니다",
+  "apiKeys.permIntro": "이 API 키가 사용할 수 있는 권한을 선택하세요.",
+  "apiKeys.permPresetAll": "전체",
+  "apiKeys.permPresetReadOnly": "읽기 전용",
+  "apiKeys.permPresetClear": "모두 해제",
+  "apiKeys.permAllHelp":
+    "전체는 만든 사람의 멤버 역할이 허용하는 권한을 하나도 빠짐없이 모든 리소스에 부여하며, 역할이 바뀌면 그에 따릅니다.",
+  "apiKeys.permNoneHelp":
+    "선택한 권한이 없습니다. 이 키는 자신을 식별하는 것만 할 수 있습니다.",
+  "apiKeys.permAreaToggle": "{area} 권한 부여",
+  "apiKeys.permLevelNone": "없음",
+  "apiKeys.permLevelGrants": "{level} 권한으로 가능한 작업:",
+  "apiKeys.permRequiresRole.viewer": "{level} 권한에는 뷰어 역할이 필요합니다.",
+  "apiKeys.permRequiresRole.contributor":
+    "{level} 권한에는 기여자 역할이 필요합니다.",
+  "apiKeys.permRequiresRole.developer":
+    "{level} 권한에는 개발자 역할이 필요합니다.",
+  "apiKeys.permRequiresRole.admin":
+    "{level} 권한에는 관리자 역할이 필요합니다.",
+  "apiKeys.permRequiresHigherRole":
+    "{level} 권한에는 더 높은 멤버 역할이 필요합니다.",
+  "apiKeys.permCatalogLoading": "권한을 불러오는 중…",
+  "apiKeys.permCatalogError": "권한 목록을 불러올 수 없습니다.",
+  "apiKeys.permSummaryCount_other": "권한 {count}개",
 };
 
 export default koApiKeys;

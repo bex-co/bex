@@ -1,8 +1,8 @@
 import ts from "typescript";
 import type { Plugin } from "vite";
 
-/** Every catalog: `locales/<two-letter language>.ts` (src/i18n/config.ts). */
-const LOCALE_CATALOG_FILE = /\/locales\/[a-z]{2}\.ts$/;
+/** The catalogs with descriptions: English's (`TranslationEntry`, src/i18n/config.ts). */
+const ENGLISH_CATALOG_FILE = /\/locales\/en\.ts$/;
 
 /** The message of an entry object that is exactly `{ message, description? }`, in either order. */
 function entryMessage(
@@ -28,8 +28,7 @@ function entryMessage(
  * only costs the browser bytes and parse time (w36/m1147). The message keeps
  * its own source text, so a double-quoted, single-quoted or template literal
  * survives exactly as written; a description of any quoting goes with its
- * entry. An object with any other property is left alone. `extractMessages`
- * (src/i18n/extract-messages.ts) reads both shapes.
+ * entry. An object with any other property is left alone.
  */
 export function flattenLocaleCatalog(code: string): string {
   const source = ts.createSourceFile(
@@ -65,37 +64,40 @@ export function flattenLocaleCatalog(code: string): string {
   return out;
 }
 
-/** A language's aggregated catalog module (src/i18n/index.ts `LAZY_RESOURCES`). */
-const LANGUAGE_RESOURCES_MODULE = /\/src\/i18n\/resources-([a-z]{2})\.ts$/;
+const ENGLISH_RESOURCES_MODULE = /\/src\/i18n\/resources-en\.ts$/;
 
 /**
- * A `resources-<lang>.ts` source with each `extractMessages(catalog)` call
+ * The `resources-en.ts` source with each `extractMessages(catalog)` call
  * replaced by the catalog, which `flattenLocaleCatalog` already made bare
- * messages. Left in, the helper would be a chunk the catalogs share, which no
- * document preloads and hydration would wait for (w39/m5).
+ * messages. Left in, the helper would be a chunk the catalog shares with
+ * other code, which no document preloads and hydration would wait for (w39/m5).
  */
 export function unwrapExtractMessages(code: string): string {
   return code.replace(/\bextractMessages\((\w+)\)/g, "$1");
 }
 
 /**
- * Production builds ship each catalog flattened (`flattenLocaleCatalog`), in a
- * chunk that imports nothing (`unwrapExtractMessages`).
+ * Production builds ship the English catalog flattened
+ * (`flattenLocaleCatalog`), as the other languages' are written, in a chunk
+ * that imports nothing (`unwrapExtractMessages`).
  */
-export function flattenLocaleCatalogs(): Plugin {
+export function flattenEnglishCatalog(): Plugin {
   return {
-    name: "bex:flatten-locale-catalogs",
+    name: "bex:flatten-english-catalog",
     apply: "build",
     enforce: "pre",
     transform(code, id) {
-      if (LANGUAGE_RESOURCES_MODULE.test(id)) {
+      if (ENGLISH_RESOURCES_MODULE.test(id)) {
         return { code: unwrapExtractMessages(code), map: null };
       }
-      if (!LOCALE_CATALOG_FILE.test(id)) return null;
+      if (!ENGLISH_CATALOG_FILE.test(id)) return null;
       return { code: flattenLocaleCatalog(code), map: null };
     },
   };
 }
+
+/** A language's aggregated catalog module (src/i18n/index.ts `LAZY_RESOURCES`). */
+const LANGUAGE_RESOURCES_MODULE = /\/src\/i18n\/resources-([a-z]{2})\.ts$/;
 
 /** The module the server build fills in (src/i18n/locale-chunk-hrefs.ts). */
 const LOCALE_CHUNK_HREFS_MODULE = "/src/i18n/locale-chunk-hrefs.ts";

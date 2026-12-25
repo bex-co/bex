@@ -615,7 +615,7 @@ test("SSR HTML links external stylesheets with appCss before oryElementsCss and 
 // names its immutable chunk for the browser to fetch beside the entry, which hydration
 // waits for, instead of inlining the catalog into every uncacheable response;
 // and every built catalog ships bare message strings, without the translator
-// descriptions and `{ message }` wrappers the sources carry.
+// descriptions and `{ message }` wrappers English's sources carry.
 test("a zh document preloads its catalog chunk instead of inlining it", async () => {
   const res = await fetch(`${origin}/auth/error?lang=zh`);
   assert.equal(res.status, 200);
@@ -625,9 +625,9 @@ test("a zh document preloads its catalog chunk instead of inlining it", async ()
   // The page's own copy renders through the request's zh instance, which the
   // document shell provides to the whole tree.
   const heading = readFileSync(AUTH_ZH, "utf8").match(
-    /"auth\.errorTitle": \{\s*message:\s*"([^"]+)"/,
+    /"auth\.errorTitle":\s*"([^"]+)"/,
   );
-  assert.ok(heading, "the zh auth catalog has no auth.errorTitle");
+  assert.ok(heading, `${AUTH_ZH.pathname} has no auth.errorTitle message`);
   assert.ok(
     html.includes(`>${heading[1]}</h1>`),
     "zh HTML lacks its zh heading",

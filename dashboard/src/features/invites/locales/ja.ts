@@ -1,154 +1,51 @@
-import type { TranslationEntry } from "@/i18n";
-
-const jaInvites: Record<string, TranslationEntry> = {
-  "invites.title": {
-    message: "ワークスペースへの招待",
-    description: "Invitation review: title",
-  },
-  "invites.join": {
-    message: "ワークスペースに参加",
-    description: "Invitation review: join",
-  },
-  "invites.continue": {
-    message: "bex に進む",
-    description: "Invitation review: continue",
-  },
-  "invites.unavailableTitle": {
-    message: "招待は利用できません",
-    description: "Invitation review: unavailableTitle",
-  },
-  "invites.used": {
-    message:
-      "この招待はすでに使用されています。参加したアカウントでログインするか、新しい招待を依頼してください。",
-    description: "Invitation review: used",
-  },
-  "invites.planLimit": {
-    message:
-      "このワークスペースは、現在のプランではこれ以上メンバーを受け入れられません。ワークスペースの管理者にプランと席数の確認を依頼してから、もう一度お試しください。",
-    description: "Invitation review: planLimit",
-  },
-  "invites.retryError": {
-    message:
-      "リクエストを完了できませんでした。招待はこのタブに保存されています。もう一度お試しください。",
-    description: "Invitation review: retryError",
-  },
-  "invites.accessPending": {
-    message:
-      "メンバーシップは確認されましたが、ワークスペースへのアクセスの準備がまだできていません。もう一度ワークスペースを開いてみてください。",
-    description: "Invitation review: accessPending",
-  },
-  "invites.storageUnavailable": {
-    message:
-      "このブラウザーに招待を保存できませんでした。サイトのストレージを許可してから、招待リンクをもう一度開いてください。",
-    description: "Invitation review: storageUnavailable",
-  },
-  "invites.retry": {
-    message: "もう一度試す",
-    description: "Invitation review: retry",
-  },
-  "invites.orgJoin": {
-    message: "組織に参加",
-    description: "Invitation review: orgJoin",
-  },
-  "invites.orgAccessPending": {
-    message:
-      "メンバーシップは確認されましたが、組織へのアクセスはまだ準備できていません。もう一度組織を開いてください。",
-    description: "Invitation review: orgAccessPending",
-  },
-  "invites.invitedYouTo": {
-    message: "<b>{inviter}</b> から <b>{workspace}</b> に招待されました",
-    description:
-      "Render's invite dialog title (w10/m1104): <b> marks the inviter and the workspace",
-  },
-  "invites.invitedYou": {
-    message: "<b>{workspace}</b> への参加に招待されました",
-    description: "Render's invite dialog title when the inviter is unknown",
-  },
-  "invites.orgInvitedYou": {
-    message: "<b>{organization}</b> への参加に招待されました",
-    description: "Render's organization invite dialog title",
-  },
-  "invites.joinWith": {
-    message:
-      "<b>{workspace}</b> に参加して、<b>{inviter}</b> やほかのチームメンバーとアプリを構築・デプロイしましょう。",
-    description: "Render's invite dialog sentence under the title",
-  },
-  "invites.joinWithTeam": {
-    message:
-      "<b>{workspace}</b> に参加して、ほかのチームメンバーとアプリを構築・デプロイしましょう。",
-    description: "Render's invite dialog sentence when the inviter is unknown",
-  },
-  "invites.orgJoinWith": {
-    message:
-      "<b>{organization}</b> に参加して、組織のほかのメンバーとアプリを構築・デプロイしましょう。",
-    description: "Render's organization invite dialog sentence under the title",
-  },
-  "invites.differentAccount": {
-    message: "別のアカウントで参加しますか？",
-    description: "Render's invite dialog: the question beside Switch accounts",
-  },
-  "invites.switchAccounts": {
-    message: "アカウントを切り替える",
-    description:
-      "Render's invite dialog: sign out and sign in as another account",
-  },
-  "invites.emailMismatch": {
-    message:
-      "この招待は別のメールアドレスに送信されました。招待を承諾するにはアカウントを切り替えてください。",
-    description:
-      "Render's invite dialog: Join refused because the invite was sent to another email",
-  },
-  "invites.joinFailed": {
-    message:
-      "申し訳ありません。このチームに追加できませんでした。もう一度お試しになりますか？",
-    description: "Render's invite dialog: Join failed for a workspace invite",
-  },
-  "invites.orgJoinFailed": {
-    message:
-      "申し訳ありません。この組織に追加できませんでした。もう一度お試しになりますか？",
-    description:
-      "Render's invite dialog: Join failed for an organization invite",
-  },
-  "invites.dismiss": {
-    message: "招待を閉じる",
-    description: "Render's invite dialog: hide this invite in this browser",
-  },
-  "invites.joinedTitle": {
-    message: "<b>{name}</b> の一員になりました！",
-    description:
-      "Render's joined dialog after Join; <b> marks the workspace or organization",
-  },
-  "invites.goToWorkspace": {
-    message: "ワークスペースへ移動",
-    description: "Render's joined dialog: open the workspace just joined",
-  },
-  "invites.goToOrganization": {
-    message: "組織へ移動",
-    description: "Render's joined dialog: open the organization just joined",
-  },
-  "invites.noLongerValid": {
-    message: "この招待は無効になりました",
-    description: "Render's expired invite dialog: title",
-  },
-  "invites.noLongerValidBody": {
-    message: "招待を待っている場合は、管理者に新しい招待を依頼してください。",
-    description: "Render's expired invite dialog: sentence",
-  },
-  "invites.signUpToJoin": {
-    message: "<b>{name}</b> に参加するには登録してください。",
-    description:
-      "Render's sign-up page under the title when the visitor opened an invite link (w10/m1207); <b> marks the workspace or organization",
-  },
-  "invites.signInToJoin": {
-    message: "<b>{name}</b> に参加するにはログインしてください。",
-    description:
-      "Render's sign-in page under the title when the visitor opened an invite link (w10/m1207); <b> marks the workspace or organization",
-  },
-  "invites.useInvitedEmail": {
-    message: "招待を受け取ったメールアドレスを使用することをおすすめします。",
-    description:
-      "Render's sign-up page under the invite sentence: which email to sign up with",
-  },
+const jaInvites: Record<string, string> = {
+  "invites.title": "ワークスペースへの招待",
+  "invites.join": "ワークスペースに参加",
+  "invites.continue": "bex に進む",
+  "invites.unavailableTitle": "招待は利用できません",
+  "invites.used":
+    "この招待はすでに使用されています。参加したアカウントでログインするか、新しい招待を依頼してください。",
+  "invites.planLimit":
+    "このワークスペースは、現在のプランではこれ以上メンバーを受け入れられません。ワークスペースの管理者にプランと席数の確認を依頼してから、もう一度お試しください。",
+  "invites.retryError":
+    "リクエストを完了できませんでした。招待はこのタブに保存されています。もう一度お試しください。",
+  "invites.accessPending":
+    "メンバーシップは確認されましたが、ワークスペースへのアクセスの準備がまだできていません。もう一度ワークスペースを開いてみてください。",
+  "invites.storageUnavailable":
+    "このブラウザーに招待を保存できませんでした。サイトのストレージを許可してから、招待リンクをもう一度開いてください。",
+  "invites.retry": "もう一度試す",
+  "invites.orgJoin": "組織に参加",
+  "invites.orgAccessPending":
+    "メンバーシップは確認されましたが、組織へのアクセスはまだ準備できていません。もう一度組織を開いてください。",
+  "invites.invitedYouTo":
+    "<b>{inviter}</b> から <b>{workspace}</b> に招待されました",
+  "invites.invitedYou": "<b>{workspace}</b> への参加に招待されました",
+  "invites.orgInvitedYou": "<b>{organization}</b> への参加に招待されました",
+  "invites.joinWith":
+    "<b>{workspace}</b> に参加して、<b>{inviter}</b> やほかのチームメンバーとアプリを構築・デプロイしましょう。",
+  "invites.joinWithTeam":
+    "<b>{workspace}</b> に参加して、ほかのチームメンバーとアプリを構築・デプロイしましょう。",
+  "invites.orgJoinWith":
+    "<b>{organization}</b> に参加して、組織のほかのメンバーとアプリを構築・デプロイしましょう。",
+  "invites.differentAccount": "別のアカウントで参加しますか？",
+  "invites.switchAccounts": "アカウントを切り替える",
+  "invites.emailMismatch":
+    "この招待は別のメールアドレスに送信されました。招待を承諾するにはアカウントを切り替えてください。",
+  "invites.joinFailed":
+    "申し訳ありません。このチームに追加できませんでした。もう一度お試しになりますか？",
+  "invites.orgJoinFailed":
+    "申し訳ありません。この組織に追加できませんでした。もう一度お試しになりますか？",
+  "invites.dismiss": "招待を閉じる",
+  "invites.joinedTitle": "<b>{name}</b> の一員になりました！",
+  "invites.goToWorkspace": "ワークスペースへ移動",
+  "invites.goToOrganization": "組織へ移動",
+  "invites.noLongerValid": "この招待は無効になりました",
+  "invites.noLongerValidBody":
+    "招待を待っている場合は、管理者に新しい招待を依頼してください。",
+  "invites.signUpToJoin": "<b>{name}</b> に参加するには登録してください。",
+  "invites.signInToJoin": "<b>{name}</b> に参加するにはログインしてください。",
+  "invites.useInvitedEmail":
+    "招待を受け取ったメールアドレスを使用することをおすすめします。",
 };
 
 export default jaInvites;

@@ -6,6 +6,7 @@ import {
 } from "@/features/events/service-event-catalog";
 import enServices from "@/features/services/locales/en";
 import zhServices from "@/features/services/locales/zh";
+import { extractMessages } from "@/i18n/extract-messages";
 
 // The cross-boundary drift guard (w6/m122 t003). Three guards already cover the
 // service event feed — TestAServicesHistoryIsListedOnce, TestEventSurfaceParity, and
@@ -171,11 +172,11 @@ describe("event reason codes", () => {
   });
 
   it.each([
-    ["en", enServices],
+    ["en", extractMessages(enServices)],
     ["zh", zhServices],
   ])("translates every reason code in %s", (_, catalog) => {
     const missing = codes.filter(
-      (code) => !catalog[`services.eventsReason.${code}`]?.message,
+      (code) => !catalog[`services.eventsReason.${code}`],
     );
     expect(missing).toEqual([]);
   });

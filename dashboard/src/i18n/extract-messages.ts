@@ -1,18 +1,15 @@
 import type { TranslationEntry } from "./config";
 
 /**
- * A feature catalog's `{ key: message }`. The source files author each entry
- * as `{ message, description }`, which dev and tests read; the production
- * build flattens every entry to its bare message and drops the calls
- * (server/locale-catalogs.ts), so a catalog chunk imports nothing.
+ * An `en.ts` catalog's `{ key: message }`, the shape every other language's
+ * catalog already has. The production build does this at build time instead
+ * and drops the calls (server/locale-catalogs.ts), so the English chunk
+ * imports nothing.
  */
 export function extractMessages(
-  obj: Record<string, TranslationEntry | string>,
+  catalog: Record<string, TranslationEntry>,
 ): Record<string, string> {
   return Object.fromEntries(
-    Object.entries(obj).map(([key, entry]) => [
-      key,
-      typeof entry === "string" ? entry : entry.message,
-    ]),
+    Object.entries(catalog).map(([key, entry]) => [key, entry.message]),
   );
 }

@@ -12,6 +12,7 @@ import deDeploys from "@/features/deploys/locales/de";
 import esDeploys from "@/features/deploys/locales/es";
 import ptDeploys from "@/features/deploys/locales/pt";
 import ruDeploys from "@/features/deploys/locales/ru";
+import { extractMessages } from "@/i18n/extract-messages";
 
 type Param = { name: string; value: string };
 const wire = (
@@ -541,7 +542,7 @@ describe("the deploy reason catalogs", () => {
     "platform_error",
   ];
   const cased = {
-    en: enDeploys,
+    en: extractMessages(enDeploys),
     de: deDeploys,
     es: esDeploys,
     pt: ptDeploys,
@@ -562,7 +563,7 @@ describe("the deploy reason catalogs", () => {
           "deploys.reason.queued_capacity",
         ]),
       );
-      for (const [key, { message }] of reasons) {
+      for (const [key, message] of reasons) {
         const code = key.slice("deploys.reason.".length);
         if (opensWithAValue.includes(code) && /^(\{|bex )/.test(message)) {
           continue;

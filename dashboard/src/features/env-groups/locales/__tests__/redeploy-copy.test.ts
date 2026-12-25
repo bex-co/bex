@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { extractMessages } from "@/i18n/extract-messages";
 import en from "../en";
 import zh from "../zh";
 
@@ -45,17 +46,17 @@ const LINK_KEYS = [
 ] as const;
 
 const CATALOGS = [
-  { name: "en", catalog: en as Record<string, { message: string }> },
-  { name: "zh", catalog: zh as Record<string, { message: string }> },
+  { name: "en", catalog: extractMessages(en) },
+  { name: "zh", catalog: zh },
 ] as const;
 
 describe("env-group redeploy copy names the auto-deploy gate", () => {
   it("covers exactly the keys that promise a redeploy", () => {
     // Guards the list itself: a new redeploy warning must be added here rather
     // than silently escaping the assertions below.
-    const promising = Object.entries(
-      en as Record<string, { message: string }>,
-    ).filter(([, v]) => /redeploy/i.test(v.message));
+    const promising = Object.entries(extractMessages(en)).filter(
+      ([, message]) => /redeploy/i.test(message),
+    );
     expect(promising.map(([k]) => k).sort()).toEqual([...REDEPLOY_KEYS].sort());
   });
 
@@ -63,7 +64,7 @@ describe("env-group redeploy copy names the auto-deploy gate", () => {
     it.each(REDEPLOY_KEYS)(
       "%s conditions the redeploy on auto-deploy",
       (key) => {
-        const message = catalog[key]?.message;
+        const message = catalog[key];
         expect(message, `${name} is missing ${key}`).toBeTruthy();
 
         // The gate must be named, in whichever language.
@@ -97,7 +98,7 @@ describe("env-group redeploy copy names the auto-deploy gate", () => {
         // The Secret refs still land for a gated service, so the change is not
         // prevented — only the rollout is deferred. Copy must not overpromise
         // in the other direction while fixing the first overpromise.
-        const message = catalog[key]!.message;
+        const message = catalog[key]!;
         const overpromises =
           name === "en"
             ? /(will not|won't|never) (be )?(change|appl|receiv|updat)/i.test(
@@ -120,7 +121,7 @@ describe("env-group redeploy copy names the auto-deploy gate", () => {
 describe("env-group link and unlink copy states the staged-deploy rule", () => {
   describe.each(CATALOGS)("$name", ({ name, catalog }) => {
     it.each(LINK_KEYS)("%s states the next-deploy rule", (key) => {
-      const message = catalog[key]?.message;
+      const message = catalog[key];
       expect(message, `${name} is missing ${key}`).toBeTruthy();
       const states =
         name === "en"

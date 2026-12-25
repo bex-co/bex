@@ -6,7 +6,7 @@ import i18n, { ensureLanguage } from "@/i18n/init";
 //
 //   en.ts:  "ns.key_one":   { message: "{count} thing", ... }
 //           "ns.key_other": { message: "{count} things", ... }
-//   zh.ts:  "ns.key_other": { message: "{count} 个东西", ... }   // _other ONLY
+//   zh.ts:  "ns.key_other": "{count} 个东西"                    // _other ONLY
 //   call:   t("ns.key", { count })                               // count: number
 //
 // i18next resolves the `_one`/`_other` suffix natively from the numeric

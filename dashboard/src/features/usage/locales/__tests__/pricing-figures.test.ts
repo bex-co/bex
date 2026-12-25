@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import type { TranslationEntry } from "@/i18n";
+import { extractMessages } from "@/i18n/extract-messages";
 import enUsage from "@/features/usage/locales/en";
 import zhUsage from "@/features/usage/locales/zh";
 import enAgentEnvironment from "@/features/agent-environment/locales/en";
@@ -18,8 +18,8 @@ const markup = /^\s+markup: ([\d.]+)\s*$/m.exec(AGENT_MODEL);
 if (!markup) throw new Error("pricing.yaml agentModel has no markup");
 const markupPercent = `${Math.round((Number(markup[1]) - 1) * 100)}%`;
 
-const LOCALES: Array<[string, Record<string, TranslationEntry>]> = [
-  ["en", { ...enUsage, ...enAgentEnvironment }],
+const LOCALES: Array<[string, Record<string, string>]> = [
+  ["en", extractMessages({ ...enUsage, ...enAgentEnvironment })],
   ["zh", { ...zhUsage, ...zhAgentEnvironment }],
 ];
 
@@ -29,7 +29,7 @@ describe.each(LOCALES)("%s agent model copy matches pricing.yaml", (_, m) => {
       "usage.agentModelPricing",
       "agentEnvironment.spendPricing",
     ]) {
-      expect(m[key]!.message).toContain(markupPercent);
+      expect(m[key]!).toContain(markupPercent);
     }
   });
 });

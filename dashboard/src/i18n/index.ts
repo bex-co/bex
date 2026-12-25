@@ -15,8 +15,9 @@ export type { default as en } from "./resources-en";
 /**
  * Each language's flattened `{ key: message }` catalog, a lazy `import()` in
  * its own client chunk, English included. Each `import()` must stay a literal
- * path so the bundler can split it. Adding a language: create `<lang>.ts` next
- * to each `en.ts` that `resources-en.ts` imports, add it to
+ * path so the bundler can split it. Adding a language: create `<lang>.ts`
+ * (`{ key: message }`; only `en.ts` holds descriptions) next to each `en.ts`
+ * that `resources-en.ts` imports, add it to
  * `SUPPORTED_LANGUAGES`/`LANGUAGE_NAMES`/`LANGUAGE_TAGS` (config.ts), add a
  * `resources-<lang>.ts` aggregating them, then register its loader here; the
  * `Record` makes a language without one a type error.

@@ -6,6 +6,7 @@ import {
 } from "../takeover";
 import en from "@/features/blueprints/locales/en";
 import zh from "@/features/blueprints/locales/zh";
+import { extractMessages } from "@/i18n/extract-messages";
 import { codedGraphQLError } from "@/test/mocks/apollo";
 
 const PHRASE = "takeover blueprint blp-db136288mmqc73d4hpug";
@@ -13,13 +14,13 @@ const PHRASE = "takeover blueprint blp-db136288mmqc73d4hpug";
 // A minimal t that interpolates the real copy, so the assertions read the
 // sentence a user sees.
 const translator =
-  (messages: typeof en) =>
+  (messages: Record<string, string>) =>
   (key: string, params: Record<string, string> = {}) =>
-    messages[key].message.replace(
+    messages[key].replace(
       /\{(\w+)\}/g,
       (_, k: string) => params[k] ?? `{${k}}`,
     );
-const t = translator(en) as never;
+const t = translator(extractMessages(en)) as never;
 const tZh = translator(zh) as never;
 
 describe("Blueprint takeover classification (w4/189)", () => {

@@ -68,7 +68,7 @@ describe("useScaleService", () => {
     expect(enServices["services.scaleSuccess_other"].message).toBe(
       "Scaling to {count} instances…",
     );
-    expect(zhServices["services.scaleSuccess_other"].message).toBe(
+    expect(zhServices["services.scaleSuccess_other"]).toBe(
       "正在缩放至 {count} 个实例…",
     );
   });

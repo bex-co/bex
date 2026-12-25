@@ -8,6 +8,8 @@ import {
   localeChunkHrefs,
   unwrapExtractMessages,
 } from "../locale-catalogs";
+import type { TranslationEntry } from "../../src/i18n/config";
+import { extractMessages } from "../../src/i18n/extract-messages";
 
 const SRC = join(import.meta.dirname, "..", "..", "src");
 
@@ -90,21 +92,17 @@ export default en;
     expect(flattenLocaleCatalog(code)).toBe(code);
   });
 
-  it("flattens every catalog in the source tree without changing a message", () => {
+  it("flattens every English catalog without changing a message", () => {
     const catalogs = readdirSync(SRC, { recursive: true, encoding: "utf8" })
       .map((path) => path.replaceAll("\\", "/"))
-      .filter((path) => /(^|\/)locales\/[a-z]{2}\.ts$/.test(path));
-    expect(catalogs.length).toBeGreaterThan(250);
+      .filter((path) => /(^|\/)locales\/en\.ts$/.test(path));
+    expect(catalogs.length).toBeGreaterThan(30);
     for (const path of catalogs) {
       const code = readFileSync(join(SRC, path), "utf8");
       const flat = flattenLocaleCatalog(code);
-      const messages = Object.fromEntries(
-        Object.entries(evaluate(code)).map(([key, entry]) => [
-          key,
-          (entry as { message: string }).message,
-        ]),
+      expect(evaluate(flat), path).toEqual(
+        extractMessages(evaluate(code) as Record<string, TranslationEntry>),
       );
-      expect(evaluate(flat), path).toEqual(messages);
       const left = propertyNames(flat);
       expect(left.has("description") || left.has("message"), path).toBe(false);
     }
@@ -115,9 +113,9 @@ describe("unwrapExtractMessages (w39/m5)", () => {
   it("spreads the catalogs themselves", () => {
     expect(
       unwrapExtractMessages(
-        "const zh = { ...extractMessages(zhCommon), ...zhOryCopy };",
+        "const en = { ...extractMessages(enCommon), ...enOryCopy };",
       ),
-    ).toBe("const zh = { ...zhCommon, ...zhOryCopy };");
+    ).toBe("const en = { ...enCommon, ...enOryCopy };");
   });
 });
 

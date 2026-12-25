@@ -60,15 +60,18 @@ describe("translations", () => {
     });
 
     it(`calls a sleeping service what the dashboard does in ${language}`, () => {
-      const dashboard = fs.readFileSync(
-        `../dashboard/src/features/services/locales/${language}.ts`,
-        "utf8",
-      );
-      expect(catalog.vocabulary.status.hibernated).toBe(
-        dashboard.match(
-          /"services\.statusSleeping": \{\s*message:\s*"([^"]+)"/,
-        )?.[1] ?? "no such message",
-      );
+      const file = `../dashboard/src/features/services/locales/${language}.ts`;
+      // `en.ts` holds `{ message, description }`, every other language the
+      // message alone.
+      const sleeping = fs
+        .readFileSync(file, "utf8")
+        .match(
+          /"services\.statusSleeping":\s*(?:\{\s*message:\s*)?"([^"]+)"/,
+        )?.[1];
+      if (!sleeping) {
+        throw new Error(`${file} has no services.statusSleeping message`);
+      }
+      expect(catalog.vocabulary.status.hibernated).toBe(sleeping);
     });
 
     // `not_suspended` is also the answer for a service that failed, sleeps or

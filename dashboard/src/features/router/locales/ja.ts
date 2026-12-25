@@ -1,156 +1,43 @@
 export default {
-  "router.title": {
-    message: "ルーター",
-    description: "Router title",
-  },
-  "router.usage": {
-    message: "複数期間の使用量",
-    description: "Router usage",
-  },
-  "router.snapshot": {
-    message: "{time} 時点のスナップショット",
-    description: "Router snapshot",
-  },
-  "router.fiveHour": {
-    message: "5 時間の使用量",
-    description: "Router fiveHour",
-  },
-  "router.weekly": {
-    message: "週間の使用量",
-    description: "Router weekly",
-  },
-  "router.monthly": {
-    message: "月間の使用量",
-    description: "Router monthly",
-  },
-  "router.resets": {
-    message: "リセットまで {time}",
-    description: "Router resets",
-  },
-  "router.refreshing": {
-    message: "使用量を更新中…",
-    description: "Router refreshing",
-  },
-  "router.keys": {
-    message: "API キー",
-    description: "Router keys",
-  },
-  "router.description": {
-    message:
-      "API アクセスキーを管理し、ワークスペースのアクティビティを監視します",
-    description: "Router description",
-  },
-  "router.create": {
-    message: "キーを作成",
-    description: "Router create",
-  },
-  "router.name": {
-    message: "名前",
-    description: "Router name",
-  },
-  "router.key": {
-    message: "キー",
-    description: "Router key",
-  },
-  "router.created": {
-    message: "作成日時",
-    description: "Router created",
-  },
-  "router.action": {
-    message: "操作",
-    description: "Router action",
-  },
-  "router.copy": {
-    message: "キーをコピー",
-    description: "Router copy",
-  },
-  "router.copied": {
-    message: "キーをコピーしました",
-    description: "Router copied",
-  },
-  "router.copyFailed": {
-    message: "キーをコピーできませんでした",
-    description: "Router copyFailed",
-  },
-  "router.reveal": {
-    message: "キーを表示",
-    description: "Router reveal: shows one masked key in full",
-  },
-  "router.hide": {
-    message: "キーを隠す",
-    description: "Router hide: masks a shown key again",
-  },
-  "router.revealFailed": {
-    message: "キーを読み込めませんでした。もう一度お試しください。",
-    description: "Router revealFailed: toast when one key could not be read",
-  },
-  "router.settings": {
-    message: "キーの設定",
-    description: "Router settings",
-  },
-  "router.save": {
-    message: "変更を保存",
-    description: "Router save",
-  },
-  "router.cancel": {
-    message: "キャンセル",
-    description: "Router cancel",
-  },
-  "router.delete": {
-    message: "キーを削除",
-    description: "Router delete",
-  },
-  "router.deleteConfirm": {
-    message:
-      "この API キーを削除しますか？ このキーを使用しているアプリケーションはアクセスできなくなります。",
-    description: "Router deleteConfirm",
-  },
-  "router.empty": {
-    message: "API キーはまだありません。キーを作成して始めましょう。",
-    description: "Router empty",
-  },
-  "router.unavailable": {
-    message: "ルーターは一時的に利用できません。",
-    description: "Router unavailable",
-  },
-  "router.retry": {
-    message: "再試行",
-    description: "Router retry",
-  },
-  "router.allowOrigin": {
-    message: "許可するオリジン",
-    description: "Router allowOrigin",
-  },
-  "router.allowMethods": {
-    message: "許可するメソッド",
-    description: "Router allowMethods",
-  },
-  "router.allowHeaders": {
-    message: "許可するヘッダー",
-    description: "Router allowHeaders",
-  },
-  "router.allowCredentials": {
-    message: "認証情報を許可",
-    description: "Router allowCredentials",
-  },
-  "router.day": {
-    message: "{count} 日",
-    description: "Router day",
-  },
-  "router.hour": {
-    message: "{count} 時間",
-    description: "Router hour",
-  },
-  "router.minute": {
-    message: "{count} 分",
-    description: "Router minute",
-  },
-  "router.saving": {
-    message: "保存中…",
-    description: "Router saving",
-  },
-  "router.mutationFailed": {
-    message: "変更を保存できませんでした。もう一度お試しください。",
-    description: "Router mutationFailed",
-  },
-};
+  "router.title": "ルーター",
+  "router.usage": "複数期間の使用量",
+  "router.snapshot": "{time} 時点のスナップショット",
+  "router.fiveHour": "5 時間の使用量",
+  "router.weekly": "週間の使用量",
+  "router.monthly": "月間の使用量",
+  "router.resets": "リセットまで {time}",
+  "router.refreshing": "使用量を更新中…",
+  "router.keys": "API キー",
+  "router.description":
+    "API アクセスキーを管理し、ワークスペースのアクティビティを監視します",
+  "router.create": "キーを作成",
+  "router.name": "名前",
+  "router.key": "キー",
+  "router.created": "作成日時",
+  "router.action": "操作",
+  "router.copy": "キーをコピー",
+  "router.copied": "キーをコピーしました",
+  "router.copyFailed": "キーをコピーできませんでした",
+  "router.reveal": "キーを表示",
+  "router.hide": "キーを隠す",
+  "router.revealFailed": "キーを読み込めませんでした。もう一度お試しください。",
+  "router.settings": "キーの設定",
+  "router.save": "変更を保存",
+  "router.cancel": "キャンセル",
+  "router.delete": "キーを削除",
+  "router.deleteConfirm":
+    "この API キーを削除しますか？ このキーを使用しているアプリケーションはアクセスできなくなります。",
+  "router.empty": "API キーはまだありません。キーを作成して始めましょう。",
+  "router.unavailable": "ルーターは一時的に利用できません。",
+  "router.retry": "再試行",
+  "router.allowOrigin": "許可するオリジン",
+  "router.allowMethods": "許可するメソッド",
+  "router.allowHeaders": "許可するヘッダー",
+  "router.allowCredentials": "認証情報を許可",
+  "router.day": "{count} 日",
+  "router.hour": "{count} 時間",
+  "router.minute": "{count} 分",
+  "router.saving": "保存中…",
+  "router.mutationFailed":
+    "変更を保存できませんでした。もう一度お試しください。",
+} satisfies Record<string, string>;

@@ -1,2265 +1,564 @@
-import type { TranslationEntry } from "@/i18n";
-
-const deMetrics: Record<string, TranslationEntry> = {
-  "metrics.cpuCores": {
-    message: "{value} Kerne",
-    description:
-      "A CPU amount in cores (a limit or the latest usage); value is a decimal such as 0.100 (w4/566)",
-  },
-  "metrics.eventsTitle": {
-    message: "Ereignis-Timeline",
-    description:
-      "Metrics-page timeline of service events in the selected range",
-  },
-  "metrics.eventsFilterLabel": {
-    message: "Ereignisse filtern",
-    description: "Accessible label for the Metrics event category filter",
-  },
-  "metrics.eventsFilterAll": {
-    message: "Alle Ereignisse",
-    description: "All event categories",
-  },
-  "metrics.eventsLoading": {
-    message: "Ereignisse werden geladen…",
-    description: "Event timeline loading state",
-  },
-  "metrics.eventsError": {
-    message: "Ereignisse konnten nicht geladen werden.",
-    description: "Event timeline error state",
-  },
-  "metrics.eventsEmptyTitle": {
-    message: "Keine Ereignisse",
-    description: "Event timeline empty-state title",
-  },
-  "metrics.eventsChanged": {
-    message: "Service geändert",
-    description: "Fallback event timeline label",
-  },
-  "metrics.eventMarkersLabel": {
-    message: "Service-Ereignisse",
-    description: "Accessible label for the event-marker strip above a chart",
-  },
-  "metrics.eventMarkerCluster_one": {
-    message: "{count} Ereignis",
-    description:
-      "Accessible label for a clustered chart event marker (count badge, singular)",
-  },
-  "metrics.eventMarkerCluster_other": {
-    message: "{count} Ereignisse",
-    description:
-      "Accessible label for a clustered chart event marker (count badge, plural)",
-  },
-  "metrics.eventMarkerClusterHint_one": {
-    message: "Klicke, um {count} Ereignis anzuzeigen",
-    description:
-      "Footer line of a chart event cluster's hover tooltip on a page whose charts zoom: clicking the count badge zooms to the cluster's events (Render's wording, w37/m925)",
-  },
-  "metrics.eventMarkerClusterHint_other": {
-    message: "Klicke, um {count} Ereignisse anzuzeigen",
-    description:
-      "Footer line of a chart event cluster's hover tooltip on a page whose charts zoom: clicking the count badge zooms to the cluster's events (Render's wording, w37/m925)",
-  },
-  "metrics.eventMarkerClusterZoom_one": {
-    message: "Auf {count} Ereignis zoomen",
-    description:
-      "Accessible label for a chart event cluster's count badge that zooms the page's time range to the cluster's events (w37/m925)",
-  },
-  "metrics.eventMarkerClusterZoom_other": {
-    message: "Auf {count} Ereignisse zoomen",
-    description:
-      "Accessible label for a chart event cluster's count badge that zooms the page's time range to the cluster's events (w37/m925)",
-  },
-  "metrics.lineChartLabel_one": {
-    message: "Liniendiagramm mit {count} Datenpunkt",
-    description:
-      "Accessible name of a metrics line chart; count is the number of distinct sample times (singular)",
-  },
-  "metrics.lineChartLabel_other": {
-    message: "Liniendiagramm mit {count} Datenpunkten",
-    description:
-      "Accessible name of a metrics line chart; count is the number of distinct sample times (plural)",
-  },
-  "metrics.chartClickToFilter": {
-    message: "Zum Filtern klicken",
-    description:
-      "Tooltip hint for a request series that applies a filter when clicked",
-  },
-  "metrics.barChartLabel_one": {
-    message: "Balkendiagramm mit {count} Datenpunkt",
-    description:
-      "Accessible name of a metrics bar chart; count is the number of time buckets (singular)",
-  },
-  "metrics.barChartLabel_other": {
-    message: "Balkendiagramm mit {count} Datenpunkten",
-    description:
-      "Accessible name of a metrics bar chart; count is the number of time buckets (plural)",
-  },
-  "metrics.barValueAt": {
-    message: "{value} um {time}",
-    description:
-      "Accessible name of one focusable bar: its formatted value (e.g. 42 or 1.2K) and its local sample time",
-  },
-  "metrics.chartEmptyRange.30m": {
-    message: "Keine Daten in den letzten 30 Minuten erfasst",
-    description:
-      "Empty service or cron Metrics chart for the selected time range",
-  },
-  "metrics.chartEmptyRange.1h": {
-    message: "Keine Daten in der letzten Stunde erfasst",
-    description:
-      "Empty service or cron Metrics chart for the selected time range",
-  },
-  "metrics.chartEmptyRange.4h": {
-    message: "Keine Daten in den letzten 4 Stunden erfasst",
-    description:
-      "Empty service or cron Metrics chart for the selected time range",
-  },
-  "metrics.chartEmptyRange.12h": {
-    message: "Keine Daten in den letzten 12 Stunden erfasst",
-    description:
-      "Empty service or cron Metrics chart for the selected time range",
-  },
-  "metrics.chartEmptyRange.24h": {
-    message: "Keine Daten in den letzten 24 Stunden erfasst",
-    description:
-      "Empty service or cron Metrics chart for the selected time range",
-  },
-  "metrics.chartEmptyRange.2d": {
-    message: "Keine Daten in den letzten 2 Tagen erfasst",
-    description:
-      "Empty service or cron Metrics chart for the selected time range",
-  },
-  "metrics.chartEmptyRange.7d": {
-    message: "Keine Daten in den letzten 7 Tagen erfasst",
-    description:
-      "Empty service or cron Metrics chart for the selected time range",
-  },
-  "metrics.chartEmptyRange.14d": {
-    message: "Keine Daten in den letzten 14 Tagen erfasst",
-    description:
-      "Empty service or cron Metrics chart for the selected time range",
-  },
-  "metrics.chartEmptyRange.30d": {
-    message: "Keine Daten in den letzten 30 Tagen erfasst",
-    description:
-      "Empty service or cron Metrics chart for the selected time range",
-  },
-  "metrics.chartEmptyRange.custom": {
-    message: "Keine Daten für {range} erfasst",
-    description:
-      "Empty service or cron Metrics chart for the selected time range",
-  },
-  "metrics.resetZoom": {
-    message: "Zoom zurücksetzen",
-    description:
-      "Button on a Recent Metrics card while a drag zooms it: returns the card to its 48 hours (Render's wording, w37/005)",
-  },
-  "metrics.chartEmpty": {
-    message: "Keine Daten im Zeitraum",
-    description:
-      "Default empty state of a metrics chart when the settled query returned no samples in the selected time range",
-  },
-  "metrics.eventMarkerHint": {
-    message: "Klicke, um die Ereignisdetails anzuzeigen",
-    description:
-      "Footer line of a single chart event badge's tooltip on a page whose badges select their event: a click opens the event in the event timeline (Render's wording, w37/006)",
-  },
-  "metrics.eventMarkerDeselectHint": {
-    message: "Klicke, um die Auswahl aufzuheben",
-    description:
-      "Footer line of the selected chart event badge's tooltip: a second click deselects the event (Render's wording, w37/006)",
-  },
-  "metrics.eventTimelineBack": {
-    message: "Zurück zur Übersicht",
-    description:
-      "Accessible label of the event timeline's back button while it shows one event: returns to the list of events (Render's wording, w37/006)",
-  },
-  "metrics.eventTimelinePrevious": {
-    message: "Vorheriges",
-    description:
-      "Event timeline button while it shows one event: shows the next older event (Render's wording, w37/006)",
-  },
-  "metrics.eventTimelineNext": {
-    message: "Nächstes",
-    description:
-      "Event timeline button while it shows one event: shows the next newer event (Render's wording, w37/006)",
-  },
-  "metrics.eventTimelineViewDeployLogs": {
-    message: "Deployment-Logs anzeigen",
-    description:
-      "Event timeline action on a deploy's event: opens the deploy's page with its logs in a new tab (Render's wording, w37/006)",
-  },
-  "metrics.eventDeployStarted": {
-    message: "Deployment gestartet",
-    description: "Chart event-marker label: a deploy began",
-  },
-  "metrics.eventDeployStartedFor": {
-    message: "Deployment gestartet für {commit}",
-    description:
-      "Chart event-marker label, Render's `P`: a deploy began, with its short commit SHA or image digest (w37/033)",
-  },
-  "metrics.eventDeployLiveFor": {
-    message: "Deployment live für {commit}",
-    description:
-      "Chart event-marker label, Render's `P`: a deploy went live, with its short commit SHA or image digest (w37/033)",
-  },
-  "metrics.eventDeployLive": {
-    message: "Deployment live",
-    description: "Chart event-marker label: a deploy went live (no commit id)",
-  },
-  "metrics.eventDeployFailedFor": {
-    message: "Deployment fehlgeschlagen für {commit}",
-    description:
-      "Chart event-marker label, Render's `P`: a deploy failed, with its short commit SHA or image digest (w37/033)",
-  },
-  "metrics.eventDeployFailed": {
-    message: "Deployment fehlgeschlagen",
-    description: "Chart event-marker label: a deploy failed",
-  },
-  "metrics.eventDeployCanceledFor": {
-    message: "Deployment abgebrochen für {commit}",
-    description:
-      "Chart event-marker label, Render's `P`: a deploy was canceled, with its short commit SHA or image digest (w37/033)",
-  },
-  "metrics.eventDeployCanceled": {
-    message: "Deployment abgebrochen",
-    description: "Chart event-marker label: a deploy was canceled",
-  },
-  "metrics.eventDeployEnded": {
-    message: "Deployment beendet",
-    description:
-      "Chart event-marker label: a deploy finished with an unrecognized status",
-  },
-  "metrics.eventServerFailedFor": {
-    message: "Instanz fehlgeschlagen: {instance}",
-    description:
-      "Chart event-marker label, Render's `P`: an instance failed, naming its last five instance-id characters (w37/033)",
-  },
-  "metrics.eventCommitIgnoredFor": {
-    message: "Deployment übersprungen für {commit}",
-    description:
-      "Chart event-marker label, Render's `P`: a commit was ignored, with its short commit SHA (w37/033)",
-  },
-  "metrics.eventMaintenanceModeEnabled": {
-    message: "Wartungsmodus aktiviert",
-    description:
-      "Chart event-marker label and Events row title, Render's `P`: maintenance mode was turned on (w37/033, w3-routine/254)",
-  },
-  "metrics.eventMaintenanceModeDisabled": {
-    message: "Wartungsmodus deaktiviert",
-    description:
-      "Chart event-marker label and Events row title, Render's `P`: maintenance mode was turned off (w37/033, w3-routine/254)",
-  },
-  "metrics.eventInitialDeployHookSucceeded": {
-    message: "Initial-Deploy-Hook erfolgreich",
-    description:
-      "Chart event-marker label, Render's `P`: the initial deploy hook succeeded (w37/033)",
-  },
-  "metrics.eventInitialDeployHookFailed": {
-    message: "Initial-Deploy-Hook fehlgeschlagen",
-    description:
-      "Chart event-marker label, Render's `P`: the initial deploy hook failed (w37/033)",
-  },
-  "metrics.eventInitialDeployHookCanceled": {
-    message: "Initial-Deploy-Hook abgebrochen",
-    description:
-      "Chart event-marker label, Render's `P`: the initial deploy hook was canceled (w37/033)",
-  },
-  "metrics.eventBuildStarted": {
-    message: "Build gestartet",
-    description: "Chart event-marker label: an image build began",
-  },
-  "metrics.eventBuildEnded": {
-    message: "Build beendet",
-    description: "Chart event-marker label: an image build finished",
-  },
-  "metrics.eventPreDeployStarted": {
-    message: "Pre-Deploy gestartet",
-    description: "Chart event-marker label: the pre-deploy command began",
-  },
-  "metrics.eventPreDeployEnded": {
-    message: "Pre-Deploy beendet",
-    description: "Chart event-marker label: the pre-deploy command finished",
-  },
-  "metrics.eventJobRunEnded": {
-    message: "Job beendet",
-    description: "Chart event-marker label: a one-off job finished",
-  },
-  "metrics.eventBranchDeleted": {
-    message: "Branch gelöscht",
-    description: "Chart event-marker label: the tracked Git branch was deleted",
-  },
-  "metrics.eventServerRestarted": {
-    message: "Server neu gestartet",
-    description: "Chart event-marker label: the service was restarted",
-  },
-  "metrics.eventSuspendedByYou": {
-    message: "Von dir pausiert",
-    description:
-      "Chart event-marker label, Render's: the viewer suspended the service or database (w37/m1013, w37/032)",
-  },
-  "metrics.eventSuspendedByTeamMember": {
-    message: "Von Teammitglied pausiert",
-    description:
-      "Chart event-marker label, Render's: another member suspended the service or database (w37/m1013, w37/032)",
-  },
-  "metrics.eventSuspendedByPlatform": {
-    message: "Von bex pausiert",
-    description:
-      'Chart event-marker label: the platform suspended the service or database (Render\'s "Suspended by Render", w37/m1013, w37/032)',
-  },
-  "metrics.eventResumedByYou": {
-    message: "Von dir fortgesetzt",
-    description:
-      "Chart event-marker label, Render's: the viewer resumed the service or database (w37/m1013, w37/032)",
-  },
-  "metrics.eventResumedByTeamMember": {
-    message: "Von Teammitglied fortgesetzt",
-    description:
-      "Chart event-marker label, Render's: another member resumed the service or database (w37/m1013, w37/032)",
-  },
-  "metrics.eventResumedByPlatform": {
-    message: "Von bex fortgesetzt",
-    description:
-      'Chart event-marker label: the platform lifted its suspension of the service or database (Render\'s "Resumed by Render", w37/m1013, w37/032)',
-  },
-  "metrics.eventManuallyScaledInstances": {
-    message: "Instanzen manuell skaliert",
-    description:
-      "Chart event-marker label, Render's `P`: manual scaling changed the instance count (w37/033)",
-  },
-  "metrics.eventAutoscalingStarted": {
-    message: "Autoscaling gestartet",
-    description:
-      "Chart event-marker label: autoscaling began (no instance counts)",
-  },
-  "metrics.eventAutoscalingStartingUp": {
-    message: "Autoscaler startet Hochskalierung",
-    description:
-      "Chart event-marker label, Render's `P`: autoscaler began scaling up (w37/033)",
-  },
-  "metrics.eventAutoscalingStartingDown": {
-    message: "Autoscaler startet Herunterskalierung",
-    description:
-      "Chart event-marker label, Render's `P`: autoscaler began scaling down (w37/033)",
-  },
-  "metrics.eventAutoscalingEnded": {
-    message: "Autoscaling beendet",
-    description:
-      "Chart event-marker label: autoscaling finished (no instance counts)",
-  },
-  "metrics.eventAutoscalingScaledUp": {
-    message: "Autoscaler hat hochskaliert",
-    description:
-      "Chart event-marker label, Render's `P`: autoscaler finished scaling up (w37/033)",
-  },
-  "metrics.eventAutoscalingScaledDown": {
-    message: "Autoscaler hat herunterskaliert",
-    description:
-      "Chart event-marker label, Render's `P`: autoscaler finished scaling down (w37/033)",
-  },
-  "metrics.eventAutoscalingChanged": {
-    message: "Autoscaling-Konfiguration geändert",
-    description: "Chart event-marker label: autoscaling settings changed",
-  },
-  "metrics.eventAutoscalingDisabled": {
-    message: "Autoscaling deaktiviert",
-    description:
-      "Chart event-marker label, Render's `P`: autoscaling was turned off (w37/033)",
-  },
-  "metrics.eventPlanChanged": {
-    message: "Instanztyp geändert",
-    description: "Chart event-marker label: the service's plan changed",
-  },
-  "metrics.databaseEventMarkersLabel": {
-    message: "Datenbank-Ereignisse",
-    description:
-      "Accessible label for the event-marker strip above a Postgres's chart (w37/m969)",
-  },
-  "metrics.eventDatabaseCreated": {
-    message: "Datenbank erstellt",
-    description:
-      "Postgres chart event-marker label, Render's: the database was created (w37/m969)",
-  },
-  "metrics.eventDatabaseAvailable": {
-    message: "Datenbank verfügbar",
-    description:
-      "Postgres chart event-marker label, Render's: the database became available (w37/m969)",
-  },
-  "metrics.eventDatabaseUnavailable": {
-    message: "Datenbank nicht verfügbar",
-    description:
-      "Postgres chart event-marker label, Render's: the database became unavailable (w37/m969)",
-  },
-  "metrics.eventDatabaseUnavailableOom": {
-    message: "Datenbank nicht verfügbar (OOM)",
-    description:
-      "Postgres chart event-marker label, Render's: the database became unavailable because it ran out of memory (w37/m969)",
-  },
-  "metrics.eventDatabaseRestarted": {
-    message: "Datenbank neu gestartet",
-    description:
-      "Postgres chart event-marker label, Render's: the database was restarted (w37/m969)",
-  },
-  "metrics.eventDatabaseBackupStarted": {
-    message: "Backup gestartet",
-    description:
-      "Postgres chart event-marker label, Render's: a backup (export) started (w37/m969)",
-  },
-  "metrics.eventDatabaseBackupCompleted": {
-    message: "Backup abgeschlossen",
-    description:
-      "Postgres chart event-marker label, Render's: a backup (export) completed (w37/m969)",
-  },
-  "metrics.eventDatabaseBackupFailed": {
-    message: "Backup fehlgeschlagen",
-    description:
-      "Postgres chart event-marker label, Render's: a backup (export) failed (w37/m969)",
-  },
-  "metrics.eventDatabaseRestored": {
-    message: "Datenbank wiederhergestellt",
-    description:
-      "Postgres chart event-marker label, Render's: a restore into the database succeeded (w37/m969)",
-  },
-  "metrics.eventDatabaseRestoreFailed": {
-    message: "Wiederherstellung der Datenbank fehlgeschlagen",
-    description:
-      "Postgres chart event-marker label, Render's: a restore into the database failed (w37/m969)",
-  },
-  "metrics.eventDatabaseWalArchiveFailed": {
-    message: "WAL-Archivierung der Datenbank fehlgeschlagen",
-    description:
-      "Postgres chart event-marker label, Render's: WAL stopped reaching the archive (w37/m969)",
-  },
-  "metrics.eventDatabasePitrCheckpointStarted": {
-    message: "PITR-Checkpoint gestartet",
-    description:
-      "Postgres chart event-marker label, Render's: a point-in-time-recovery checkpoint (base backup) started (w37/m969)",
-  },
-  "metrics.eventDatabasePitrCheckpointCompleted": {
-    message: "PITR-Checkpoint abgeschlossen",
-    description:
-      "Postgres chart event-marker label, Render's: a point-in-time-recovery checkpoint completed (w37/m969)",
-  },
-  "metrics.eventDatabasePitrCheckpointFailed": {
-    message: "PITR-Checkpoint fehlgeschlagen",
-    description:
-      "Postgres chart event-marker label, Render's: a point-in-time-recovery checkpoint failed (w37/m969)",
-  },
-  "metrics.eventDatabaseUpgradeStarted": {
-    message: "Datenbank-Upgrade gestartet",
-    description:
-      "Postgres chart event-marker label, Render's: a major-version upgrade started (w37/m969)",
-  },
-  "metrics.eventDatabaseUpgradeSucceeded": {
-    message: "Datenbank-Upgrade erfolgreich",
-    description:
-      "Postgres chart event-marker label, Render's: a major-version upgrade succeeded (w37/m969)",
-  },
-  "metrics.eventDatabaseUpgradeFailed": {
-    message: "Datenbank-Upgrade fehlgeschlagen",
-    description:
-      "Postgres chart event-marker label, Render's: a major-version upgrade failed (w37/m969)",
-  },
-  "metrics.eventDatabaseHaStatusChanged": {
-    message: "HA-Status geändert",
-    description:
-      "Postgres chart event-marker label, Render's: high availability was turned on or off (w37/m969)",
-  },
-  "metrics.eventDatabaseFailoverStarted": {
-    message: "HA-Failover gestartet",
-    description:
-      "Postgres chart event-marker label, Render's: an HA failover started, no new primary yet (w37/m969)",
-  },
-  "metrics.eventDatabaseFailoverCompleted": {
-    message: "HA-Failover abgeschlossen",
-    description:
-      "Postgres chart event-marker label, Render's: an HA failover completed, a standby became the primary (w37/m969)",
-  },
-  "metrics.eventDatabaseReadReplicasChanged": {
-    message: "Lesereplikate geändert",
-    description:
-      "Postgres chart event-marker label, Render's: the read replicas were changed (w37/m969)",
-  },
-  "metrics.eventDatabaseReadReplicaStale": {
-    message: "Lesereplikat der Datenbank veraltet",
-    description:
-      "Postgres chart event-marker label, Render's: a read replica stopped syncing with its primary (w37/m969)",
-  },
-  "metrics.eventDatabasePlanChanged": {
-    message: "Datenbank-Plan geändert",
-    description:
-      "Postgres chart event-marker label, Render's: the database's plan changed (w37/m969)",
-  },
-  "metrics.eventDatabaseDiskSizeChanged": {
-    message: "Festplattengröße geändert",
-    description:
-      "Postgres chart event-marker label, Render's: the database's disk was resized (w37/m969)",
-  },
-  "metrics.eventDatabaseDiskAutoscalingEnabled": {
-    message: "Automatische Festplattenskalierung der Datenbank aktiviert",
-    description:
-      "Postgres chart event-marker label, Render's: disk autoscaling was turned on (w37/m969)",
-  },
-  "metrics.eventDatabaseDiskAutoscalingDisabled": {
-    message: "Automatische Festplattenskalierung der Datenbank deaktiviert",
-    description:
-      "Postgres chart event-marker label, Render's: disk autoscaling was turned off (w37/m969)",
-  },
-  "metrics.eventDatabaseDiskAutoscalingChanged": {
-    message: "Automatische Festplattenskalierung geändert",
-    description:
-      "Postgres chart event-marker label, Render's events-picker name: disk autoscaling was turned on or off, an event that did not record which (w37/m969)",
-  },
-  "metrics.eventDatabaseConnectionPoolEnabled": {
-    message: "Verbindungspool der Datenbank aktiviert",
-    description:
-      "Postgres chart event-marker label, Render's: the connection pool was turned on (w37/m969)",
-  },
-  "metrics.eventDatabaseConnectionPoolDisabled": {
-    message: "Verbindungspool der Datenbank deaktiviert",
-    description:
-      "Postgres chart event-marker label, Render's: the connection pool was turned off (w37/m969)",
-  },
-  "metrics.eventDatabaseConnectionPoolToggled": {
-    message: "Verbindungspool umgeschaltet",
-    description:
-      "Postgres chart event-marker label, Render's events-picker name: the connection pool was turned on or off, an event that did not record which (w37/m969)",
-  },
-  "metrics.eventDatabaseCredentialsCreated": {
-    message: "Datenbank-Anmeldedaten erstellt",
-    description:
-      "Postgres chart event-marker label, Render's: database credentials were created (w37/m969)",
-  },
-  "metrics.eventDatabaseCredentialsDeleted": {
-    message: "Datenbank-Anmeldedaten gelöscht",
-    description:
-      "Postgres chart event-marker label, Render's: database credentials were deleted (w37/m969)",
-  },
-  "metrics.eventDatabaseChanged": {
-    message: "Datenbank geändert",
-    description:
-      "Postgres chart event-marker fallback label for an event without a type (w37/m969)",
-  },
-  "metrics.networkTitle": {
-    message: "Netzwerkmetriken",
-    description: "Network metrics card title",
-  },
-  "metrics.networkDescription": {
-    message: "Über alle Instanzen aggregiert",
-    description: "Network metrics card description",
-  },
-  "metrics.totalRequests": {
-    message: "Anfragen gesamt",
-    description: "Network metrics chart section title",
-  },
-  "metrics.totalRequestsSeries": {
-    message: "Anfragen gesamt",
-    description:
-      "Name of an ungrouped Total Requests series in its tooltip and in the legend under its bars, as Render names it (w2/100)",
-  },
-  "metrics.responseTimes": {
-    message: "Antwortzeiten",
-    description: "Network metrics chart section title",
-  },
-  "metrics.percentile": {
-    message: "Perzentil",
-    description: "Response Times section control label",
-  },
-  "metrics.percentileAll": {
-    message: "Alle",
-    description:
-      "Percentile dropdown option that overlays p50/p75/p90/p99 on one chart",
-  },
-  "metrics.requestsCount_one": {
-    message: "{formatted} Anfrage",
-    description:
-      "Aggregate request count beside the Total Requests section title (singular; {formatted} is the locale-formatted count)",
-  },
-  "metrics.requestsCount_other": {
-    message: "{formatted} Anfragen",
-    description:
-      "Aggregate request count beside the Total Requests section title (plural; {formatted} is the locale-formatted count)",
-  },
-  "metrics.bandwidthResolution": {
-    message: "Dieses Diagramm zeigt genau einen Datenpunkt pro Stunde.",
-    description: "Resolution note below the Outbound Bandwidth chart",
-  },
-  "metrics.outboundBandwidth": {
-    message: "Ausgehende Bandbreite",
-    description: "Network metrics chart section title",
-  },
-  "metrics.trafficSourceHttp": {
-    message: "HTTP-Antworten",
-    description:
-      "Outbound Bandwidth line and Usage this month row for HTTP responses to visitors, Render's traffic type http (w6/m868)",
-  },
-  "metrics.trafficSourceWebsocket": {
-    message: "WebSocket-Antworten",
-    description:
-      "Outbound Bandwidth line for WebSocket responses, Render's traffic type websocket (w6/m868)",
-  },
-  "metrics.trafficSourceNat": {
-    message: "Vom Dienst initiiert",
-    description:
-      "Outbound Bandwidth line and Usage this month row for traffic the service starts itself to the internet (and all of a Postgres's or Key Value's), Render's traffic type nat (w6/m868)",
-  },
-  "metrics.trafficSourcePrivateLink": {
-    message: "Vom Dienst initiiert (Private Link)",
-    description:
-      "Usage this month row for traffic over a private link, Render's traffic type privatelink; bex has none, so it reads 0 (w6/m868)",
-  },
-  "metrics.usageThisMonth": {
-    message: "Nutzung diesen Monat",
-    description:
-      "Title of the box under the Outbound Bandwidth chart; the month's total sits beside it and each traffic type's figure under it (w6/m868)",
-  },
-  "metrics.usageWebsocket": {
-    message: "Websocket-Antworten",
-    description:
-      "Usage this month row for WebSocket responses; Render spells it Websocket here and WebSocket on the chart (w6/m868)",
-  },
-  "metrics.monthToDateBandwidthError": {
-    message:
-      "Bandbreite dieses Monats konnte nicht geladen werden — versuche es mit Neuladen",
-    description:
-      "Month-to-date bandwidth footer when the query failed with no value — distinct from a known zero and from the chart's bandwidthError (w4/090)",
-  },
-  "metrics.bandwidthDegraded": {
-    message: "Teilweise Daten",
-    description:
-      "Badge on the Outbound Bandwidth chart when an egress source's health check failed inside the window (w1/m50)",
-  },
-  "metrics.bandwidthDegradedDetail": {
-    message:
-      "Für einen Teil dieses Zeitraums wurde die Bandbreite möglicherweise zu niedrig erfasst. Betroffene Quellen: {sources}.",
-    description:
-      "Tooltip expanding the Partial data badge; {sources} is a comma-separated list of source names, such as metrics.trafficSourceHttp",
-  },
-  "metrics.bandwidthError": {
-    message:
-      "Bandbreite konnte nicht geladen werden — versuche es mit Neuladen",
-    description:
-      "Bandwidth chart body when the query itself failed (network/server error, not an empty window)",
-  },
-  "metrics.sourceNotConfigured": {
-    message: "Metrikquelle nicht konfiguriert",
-    description: "Shown when bex-api reports no metrics backend is wired up",
-  },
-  "metrics.chartError": {
-    message: "Diese Metrik konnte nicht geladen werden",
-    description:
-      "Shown when a metrics query fails with a real error (not a 503/no-data) — distinct from the empty 'No data in range' state (w9/m86)",
-  },
-  "metrics.chartThrottled": {
-    message: "Wird aufgeholt — der Traffic war kurzzeitig begrenzt",
-    description:
-      "Cold-load state when a metrics read was shed (RATE_LIMITED / AUTH_OVERLOADED) with no cached series — transient, not 'metrics unavailable' (w4/m100)",
-  },
-  "metrics.refreshStale": {
-    message:
-      "Aktualisierung fehlgeschlagen. Die zuletzt geladenen Daten werden angezeigt.",
-    description:
-      "Notice over a Metrics chart or the event timeline when a live refresh failed and the data already loaded stays on screen (w39/m2)",
-  },
-  "metrics.chartStaleThrottled": {
-    message:
-      "Zwischengespeicherte Daten werden angezeigt — Aktualisierung nach kurzer Begrenzung",
-    description:
-      "Warm-cache banner when a metrics refetch was throttled; cached series remain visible but must not read as current (w4/m100)",
-  },
-  "metrics.applicationTitle": {
-    message: "Anwendungsmetriken",
-    description: "Application metrics card title",
-  },
-  "metrics.freeUpgradeNotice": {
-    message:
-      "Wechsle zu einem beliebigen kostenpflichtigen Compute-Plan, um {link} wie die Arbeitsspeicher- und CPU-Auslastung zu sehen.",
-    description:
-      "Banner on a Free service's greyed Application Metrics card (Render's words, w4/m728); {link} is a link whose text is metrics.freeUpgradeNoticeLink, to bex's metrics docs",
-  },
-  "metrics.freeUpgradeNoticeLink": {
-    message: "Anwendungsmetriken",
-    description:
-      "Link text inside metrics.freeUpgradeNotice, opening bex's metrics docs (Render's words, w4/m728)",
-  },
-  "metrics.freeUpgradeAction": {
-    message: "Upgraden",
-    description:
-      "Button on a Free service's Application Metrics banner that opens its Compute page (Render's words, w4/m728)",
-  },
-  "metrics.streamPrompt": {
-    message:
-      "Möchtest du deine Metriken an ein anderes Observability-Tool streamen?",
-    description:
-      "Metrics pages of services, cron jobs, Postgres and Key Value (w6/m1100, Render's words): the dismissible banner above the charts and the centred line under them",
-  },
-  "metrics.streamPromptAction": {
-    message: "Zu den Integrationen",
-    description:
-      "Metrics pages (w6/m1100, Render's words): link after metrics.streamPrompt to the Observability page's Metrics Stream section (Render's Integrations)",
-  },
-  "metrics.streamPromptDismiss": {
-    message: "Schließen",
-    description:
-      "Metrics pages (w6/m1100): accessible label of the button that hides the metrics.streamPrompt banner on every Metrics page in this browser",
-  },
-  "metrics.freeUpgradeBadge": {
-    message: "Kostenpflichtig",
-    description:
-      "Badge on a Free service's Application Metrics banner: the metrics need a paid compute plan (Render's PAID badge, w4/m728)",
-  },
-  "metrics.freeKeyValueNoDisk": {
-    message:
-      "Kostenlose Key-Value-Instanzen speichern keine Daten dauerhaft auf der Festplatte",
-    description:
-      "Empty-chart message in place of Disk Activity for an in-memory Free Key Value instance (Render's words, w5/m855)",
-  },
-  "metrics.freeKeyValueDiskUpgradeNotice": {
-    message:
-      "Wechsle zu einem kostenpflichtigen Compute-Plan, um diese Funktion freizuschalten.",
-    description:
-      "Paywall footer message beneath an in-memory Free Key Value's Disk Activity section, beside the Paid badge and Upgrade button (Render's words, w5/m855)",
-  },
-  "metrics.limitLink": {
-    message: "Limit",
-    description:
-      "Link to the Compute page on the Memory/CPU chart headers, followed by the limit value when configured",
-  },
-  "metrics.manageScaling": {
-    message: "Skalierung verwalten",
-    description:
-      "Link to the Compute page's Manual Scaling section on the Total Instances chart header",
-  },
-  "metrics.noLimitConfigured": {
-    message: "Kein Limit konfiguriert — Prozentwert nicht definiert",
-    description:
-      "Shown instead of a percentage chart when the App's pods declare no resource limit",
-  },
-  "metrics.limitsVary": {
-    message: "Limits unterscheiden sich",
-    description:
-      "Memory/CPU chart header annotation when the selected replicas declare different limits — each replica is percentized against its own limit, so no single limit value applies",
-  },
-  "metrics.percentageUnavailable": {
-    message:
-      "Prozentwerte nicht verfügbar — kein verlässliches Limit für diesen Zeitraum",
-    description:
-      "Shown instead of a percentage chart when usage samples exist but every denominator was missing, zero, or otherwise untrustworthy (deleted pods, predated limit history, a mid-window rollout gap) — distinct from no usage samples or a source failure",
-  },
-  "metrics.targetLabel": {
-    message: "Ziel {value}",
-    description:
-      "Autoscale-target annotation on the Memory/CPU chart headers (percentage mode only), e.g. 'Target 70%'",
-  },
-  "metrics.diskTitle": {
-    message: "Disk",
-    description: "Datastore metrics panel: disk usage chart section title",
-  },
-  "metrics.diskCapacityLabel": {
-    message: "Kapazität {value}",
-    description:
-      "Disk usage chart header annotation showing the datastore's billed/provisioned disk size",
-  },
-  "metrics.connectionsTitle": {
-    message: "Aktive Verbindungen",
-    description:
-      "Datastore metrics panel: active-connections chart section title (Postgres client connections; Key Value connected clients), as Render titles both",
-  },
-  "metrics.memoryTitle": {
-    message: "Arbeitsspeicher",
-    description:
-      "Datastore metrics panel: memory chart section title (Postgres container memory; Key Value used memory)",
-  },
-  "metrics.datastoreCpuTitle": {
-    message: "CPU",
-    description: "Datastore metrics panel: CPU usage chart section title",
-  },
-  "metrics.datastoreLimitLabel": {
-    message: "Limit {value}",
-    description:
-      "Datastore CPU/memory/connections chart header annotation showing the instance's configured limit (a Key Value's connection limit is its plan's)",
-  },
-  "metrics.replicationReplayLine": {
-    message: "{replica}: Wiedergabeverzögerung",
-    description: "Replica replay lag tooltip",
-  },
-  "metrics.replicationApplyLine": {
-    message: "{replica}: Anwendungsverzögerung",
-    description: "Replica apply lag tooltip",
-  },
-  "metrics.replicationLagApplyHint": {
-    message:
-      "Eine Anwendungsverzögerung kann darauf hindeuten, dass Abfragen am Replikat die Replikation verzögern.",
-    description: "Replication Lag chart explanation",
-  },
-  "metrics.replicationSlotLagTitle": {
-    message: "Verzögerung der Replikationsslots",
-    description: "Title of the Postgres replication slot lag chart",
-  },
-  "metrics.replicationSlotLagDescription": {
-    message:
-      "WAL-Bytes, die der Client eines logischen Replikationsslots noch bestätigen muss. Ein stetiger Anstieg kann auf einen blockierten oder getrennten Client hinweisen.",
-    description: "Explains lag for logical replication slots",
-  },
-  "metrics.replicationSlotRetainedWalTitle": {
-    message: "Zurückgehaltenes WAL der Replikationsslots",
-    description: "Title of the Postgres replication slot retained WAL chart",
-  },
-  "metrics.replicationSlotRetainedWalDescription": {
-    message:
-      "WAL-Bytes, die für jeden logischen Replikationsslot auf dem Datenträger bleiben. Ein Slot kann ungültig werden, wenn er sein WAL-Limit überschreitet.",
-    description: "Explains retained WAL for logical replication slots",
-  },
-  "metrics.noLogicalReplicationSlots": {
-    message: "Keine logischen Replikationsslots.",
-    description: "Empty state on the logical replication slot charts",
-  },
-  "metrics.transactionExhaustionTitle": {
-    message: "Ausschöpfung der Transaktions-IDs",
-    description: "Title of the Postgres transaction exhaustion chart",
-  },
-  "metrics.transactionExhaustionDescription": {
-    message:
-      "Der Fortschritt bis zum Überlauf der Transaktions-IDs. Postgres friert alte Zeilen ein, um IDs zurückzugewinnen. Das erzwungene Vacuum beginnt standardmäßig bei 10 %. Bei 100 % sind keine Schreibvorgänge mehr möglich.",
-    description: "Explains the exhaustion percentage and its effect on writes",
-  },
-  "metrics.forcedVacuum": {
-    message: "Erzwungenes Vacuum",
-    description: "Name of the forced vacuum threshold series",
-  },
-  "metrics.forcedVacuumValue": {
-    message: "Erzwungenes Vacuum {value}",
-    description: "Exhaustion chart subtitle, with a localized percentage",
-  },
-  "metrics.databaseSizeTitle": {
-    message: "Datenbankgröße",
-    description: "Title of the Postgres database size chart",
-  },
-  "metrics.databaseIndexesLine": {
-    message: "Indizes von {database}",
-    description: "Tooltip label for a database's index-size series",
-  },
-  "metrics.databaseChartPicker": {
-    message: "Diagramme",
-    description: "Button to pick the visible Postgres metrics charts",
-  },
-  "metrics.databaseChartSearch": {
-    message: "Diagramme durchsuchen",
-    description: "Search field in the Postgres chart picker",
-  },
-  "metrics.databaseChartSearchEmpty": {
-    message: "Keine passenden Diagramme.",
-    description: "Shown when no chart matches the search",
-  },
-  "metrics.replicationLagTitle": {
-    message: "Replikationsverzögerung",
-    description:
-      "Datastore metrics panel: Postgres replication-lag chart section title",
-  },
-  "metrics.diskActivityTitle": {
-    message: "Disk-Aktivität",
-    description:
-      "Datastore metrics panel: Render's Disk Activity chart title — bytes read from and written to the data volume per bucket (Postgres, Key Value, a service's disk; w7/m430)",
-  },
-  "metrics.diskOperationsTitle": {
-    message: "Disk-Operationen",
-    description:
-      "Datastore metrics panel: Render's Disk Operations chart title — read and write operations on the data volume per bucket (Postgres, a service's disk; w7/m430)",
-  },
-  "metrics.networkActivityTitle": {
-    message: "Netzwerkaktivität",
-    description:
-      "Datastore metrics panel: Render's Network Activity chart title — bytes a Postgres read from and wrote to the network per bucket (w7/m430)",
-  },
-  "metrics.transactionVolumeTitle": {
-    message: "Transaktionsvolumen",
-    description:
-      "Datastore metrics panel: Render's Transaction Volume chart title — transactions a Postgres executed per bucket (w7/m430)",
-  },
-  "metrics.lockDelayedQueriesTitle": {
-    message: "Durch Sperren verzögerte Abfragen",
-    description:
-      "Datastore metrics panel: Render's Lock-Delayed Queries chart title — completed queries that waited a second or more on a lock (w7/m430)",
-  },
-  "metrics.queriesDelayedSeries": {
-    message: "Verzögerte Abfragen",
-    description:
-      "Name of the Lock-Delayed Queries series (queries a lock delayed) in its tooltip and in the legend under its bars, as Render names it (w2/100)",
-  },
-  "metrics.totalTimeDelayedSeries": {
-    message: "Gesamte Verzögerungszeit (s)",
-    description:
-      "Name of the Lock-Delayed Queries series that adds up the seconds the delayed queries waited on a lock, in its tooltip and in the legend under its bars, as Render names it; (s) is the unit, seconds (w2/104)",
-  },
-  "metrics.legendShowMore": {
-    message: "{count} weitere anzeigen",
-    description:
-      "Link after the 25th entry of a bar chart's legend, as Render's: shows the rest; count is how many are hidden (w2/103)",
-  },
-  "metrics.legendShowLess": {
-    message: "Weniger anzeigen",
-    description:
-      "Link at the end of an opened bar chart legend of more than 25 entries, as Render's: hides all but the first 25 again (w2/103)",
-  },
-  "metrics.readThroughput": {
-    message: "Lesedurchsatz",
-    description:
-      "Name of the read series of Disk Activity and Network Activity (bytes read or received), as Render names it (w2/103)",
-  },
-  "metrics.writeThroughput": {
-    message: "Schreibdurchsatz",
-    description:
-      "Name of the write series of Disk Activity and Network Activity (bytes written or sent), as Render names it (w2/103)",
-  },
-  "metrics.readOperations": {
-    message: "Leseoperationen",
-    description:
-      "Name of the read series of Disk Operations in its tooltip and legend, as Render names it (w2/103)",
-  },
-  "metrics.writeOperations": {
-    message: "Schreiboperationen",
-    description:
-      "Name of the write series of Disk Operations in its tooltip and legend, as Render names it (w2/103)",
-  },
-  "metrics.seriesInstanceLine": {
-    message: "{instance} · {line}",
-    description:
-      "Name of a datastore chart's line when it has several instances: the instance id, then the line's name such as Working set or Read throughput (w6/m871, w2/103)",
-  },
-  "metrics.memoryWorkingSet": {
-    message: "Working Set",
-    description:
-      "Datastore Memory chart: Render's name for the working-set line (w6/m871)",
-  },
-  "metrics.memoryRss": {
-    message: "Resident Set Size (RSS)",
-    description:
-      "Datastore Memory chart: Render's name for the resident-set line (w6/m871)",
-  },
-  "metrics.memoryPageCache": {
-    message: "Seitencache",
-    description:
-      "Datastore Memory chart: Render's name for the page-cache line (w6/m871)",
-  },
-  "metrics.lockDelayedStoreUnavailable": {
-    message: "Durch Sperren verzögerte Abfragen benötigen den Log-Speicher",
-    description:
-      "Shown instead of the Lock-Delayed Queries chart on a deployment with no durable log store (503): the count comes from Postgres log lines",
-  },
-  "metrics.datastoreMetricsTitle": {
-    message: "Metriken",
-    description: "Database/Key Value detail page metrics panel card title",
-  },
-  "metrics.datastoreMetricsDescription": {
-    message: "Aktuelle Ressourcennutzung dieser Instanz",
-    description:
-      "Database/Key Value detail page metrics panel card description",
-  },
-  "metrics.statusCode": {
-    message: "Statuscode",
-    description: "Toolbar filter label for HTTP status code",
-  },
-  "metrics.statusCodeAll": {
-    message: "Alle",
-    description: "Status-code filter option meaning no filtering",
-  },
-  "metrics.host": {
-    message: "Host",
-    description: "Network-card filter label for the request Host",
-  },
-  "metrics.hostAll": {
-    message: "Alle",
-    description: "Host filter option meaning no filtering",
-  },
-  "metrics.path": {
-    message: "Pfad",
-    description: "Network-card filter label for the request Path",
-  },
-  "metrics.statusCodeSearch": {
-    message: "Statuscodes durchsuchen",
-    description: "Placeholder of the Status Code filter's search box (w6/m870)",
-  },
-  "metrics.statusCodeMostCommon": {
-    message: "Am häufigsten",
-    description:
-      "Caption over the Status Code filter's options, Render's (w6/m870)",
-  },
-  "metrics.hostSearch": {
-    message: "Hosts durchsuchen",
-    description: "Placeholder of the Host filter's search box (w6/m870)",
-  },
-  "metrics.pathAll": {
-    message: "Alle",
-    description: "Path filter button value while no path is picked (w6/m870)",
-  },
-  "metrics.pathNoRecent": {
-    message: "Keine letzten Suchen",
-    description:
-      "What the Path filter's menu says with no recent or suggested path to list (w6/m870)",
-  },
-  "metrics.filterNoResults": {
-    message: "Keine Ergebnisse",
-    description:
-      "A Network-card filter menu with nothing matching its search box (w6/m870)",
-  },
-  "metrics.filtersReset": {
-    message: "Zurücksetzen",
-    description:
-      "Button clearing the Status Code, Host and Path filters at once (w6/m870)",
-  },
-  "metrics.emptyNewServiceTitle": {
-    message: "Keine Aktivität vorhanden",
-    description:
-      "A service Metrics chart with no data when the service was created under 30 minutes ago, Render's (w6/m870)",
-  },
-  "metrics.emptyNewServiceBody": {
-    message: "Neue Aktivität, die zu deinen Filtern passt, erscheint hier.",
-    description: "Line under metrics.emptyNewServiceTitle (w6/m870)",
-  },
-  "metrics.emptySuspended": {
-    message: "Für pausierte Services sind keine Metriken verfügbar",
-    description:
-      "A service Metrics chart with no data while the service is manually suspended, Render's (w6/m870)",
-  },
-  "metrics.hostPathStoreUnavailable": {
-    message:
-      "Host- und Pfadfilter sowie die Host-Aufschlüsselung benötigen den Log-Speicher",
-    description:
-      "Per-section state when a host/path-filtered or host-grouped request metric hits a deployment with no durable log store (503) — served from the request-log store (Loki), unavailable here",
-  },
-  "metrics.groupBy": {
-    message: "Gruppieren nach",
-    description: "Total Requests chart control label",
-  },
-  "metrics.groupByAllRequests": {
-    message: "Alle Anfragen",
-    description: "Group-by option: one aggregate series",
-  },
-  "metrics.groupByStatus": {
-    message: "Statuscode",
-    description: "Group-by option: one series per HTTP status code",
-  },
-  "metrics.groupByMethod": {
-    message: "Methode",
-    description: "Group-by option: one series per HTTP method",
-  },
-  "metrics.groupByHost": {
-    message: "Host",
-    description: "Group-by option: one series per request host",
-  },
-  "metrics.memory": {
-    message: "Arbeitsspeicher",
-    description: "Application metrics stat tile label",
-  },
-  "metrics.cpu": {
-    message: "CPU",
-    description: "Application metrics stat tile label",
-  },
-  "metrics.totalInstances": {
-    message: "Instanzen gesamt",
-    description: "Application metrics stat tile label",
-  },
-  "metrics.filterPercentage": {
-    message: "Prozent",
-    description: "Metrics filter tab: show values as a percentage",
-  },
-  "metrics.filterTotal": {
-    message: "Gesamt",
-    description: "Metrics filter tab: show values as an absolute total",
-  },
-  "metrics.instanceFilter": {
-    message: "Instanzen",
-    description: "Application metrics instance multi-select label",
-  },
-  "metrics.instanceFilterAll": {
-    message: "Alle",
-    description:
-      "Instances filter trigger's value when no instance is picked (every instance is shown)",
-  },
-  "metrics.instanceShowAll": {
-    message: "Alle anzeigen",
-    description:
-      "Explicit action that clears the retained instance selection back to all instances (w5/m91)",
-  },
-  "metrics.instanceUnavailableSuffix": {
-    message: " (nicht verfügbar)",
-    description:
-      "Suffix appended to a retained instance option that is no longer in the window or discovery (w5/m91)",
-  },
-  "metrics.instancesUnavailable_one": {
-    message:
-      "{count} ausgewählte Instanz ist in diesem Zeitraum nicht verfügbar",
-    description:
-      "Note when one retained instance selection has no samples in the window (singular; w5/m91)",
-  },
-  "metrics.instancesUnavailable_other": {
-    message:
-      "{count} ausgewählte Instanzen sind in diesem Zeitraum nicht verfügbar",
-    description:
-      "Note when retained instance selections have no samples in the window (plural; w5/m91)",
-  },
-  "metrics.noDataForSelection": {
-    message: "Keine Daten für die ausgewählten Instanzen in diesem Zeitraum",
-    description:
-      "Empty-result copy when an explicit instance filter yields no samples — distinct from query errors (w5/m91)",
-  },
-  "metrics.aggregateFilter": {
-    message: "Aggregation",
-    description: "Application metrics replica aggregation control",
-  },
-  "metrics.aggregateRaw": {
-    message: "Roh",
-    description: "Show one series per selected instance",
-  },
-  "metrics.aggregateMin": {
-    message: "Min",
-    description: "Minimum across selected replicas at each timestamp",
-  },
-  "metrics.aggregateMax": {
-    message: "Max",
-    description: "Maximum across selected replicas at each timestamp",
-  },
-  "metrics.aggregateAvg": {
-    message: "Durchschn.",
-    description: "Average across selected replicas at each timestamp",
-  },
-  "metrics.rangeLast30Minutes": {
-    message: "Letzte 30 Minuten",
-    description: "Metrics time-range filter option",
-  },
-  "metrics.rangeLastHour": {
-    message: "Letzte Stunde",
-    description: "Metrics time-range filter option",
-  },
-  "metrics.rangeLast4Hours": {
-    message: "Letzte 4 Stunden",
-    description: "Metrics time-range filter option",
-  },
-  "metrics.rangeLast12Hours": {
-    message: "Letzte 12 Stunden",
-    description: "Metrics time-range filter option",
-  },
-  "metrics.rangeLast24Hours": {
-    message: "Letzte 24 Stunden",
-    description: "Metrics time-range filter option",
-  },
-  "metrics.rangeLast2Days": {
-    message: "Letzte 2 Tage",
-    description: "Metrics time-range filter option",
-  },
-  "metrics.rangeLast7Days": {
-    message: "Letzte 7 Tage",
-    description: "Metrics time-range filter option",
-  },
-  "metrics.rangeLast14Days": {
-    message: "Letzte 14 Tage",
-    description: "Metrics time-range filter option",
-  },
-  "metrics.rangeLast30Days": {
-    message: "Letzte 30 Tage",
-    description:
-      "Metrics time-range filter option (w5/m56; Render plan-gates it)",
-  },
-  "metrics.rangeCustom": {
-    message: "Benutzerdefiniert…",
-    description: "Time-range dropdown option that opens the start/end picker",
-  },
-  "metrics.rangeCustomEdit": {
-    message: "Benutzerdefinierten Zeitraum bearbeiten",
-    description:
-      "Button beside the time-range dropdown that reopens the picker for the active custom range",
-  },
-  "metrics.rangeCustomTitle": {
-    message: "Benutzerdefinierter Zeitraum",
-    description: "Custom time-range picker dialog title",
-  },
-  "metrics.rangeCustomDescription": {
-    message:
-      "Wähle einen absoluten Start- und Endzeitpunkt. Zeiträume über 30 Tage sind nicht verfügbar.",
-    description: "Custom time-range picker dialog description",
-  },
-  "metrics.rangeCustomStart": {
-    message: "Start",
-    description: "Custom range start datetime field label",
-  },
-  "metrics.rangeCustomEnd": {
-    message: "Ende",
-    description: "Custom range end datetime field label",
-  },
-  "metrics.rangeCustomApply": {
-    message: "Anwenden",
-    description: "Custom range apply button",
-  },
-  "metrics.rangeCustomCancel": {
-    message: "Abbrechen",
-    description: "Custom range cancel button",
-  },
-  "metrics.openInLogs": {
-    message: "In Logs öffnen",
-    description:
-      "Metrics pages (w4/818, Render's words): link in the Custom time range dialog of a service's, Postgres's or Key Value's Metrics, opening its Logs page on the same window in a new tab",
-  },
-  "metrics.rangeCustomErrorOrder": {
-    message: "Das Ende muss nach dem Start liegen.",
-    description: "Custom range validation: end not after start",
-  },
-  "metrics.rangeCustomErrorTooLong": {
-    message: "Wähle einen Zeitraum von maximal 30 Tagen.",
-    description: "Custom range validation: window exceeds the max query window",
-  },
-  "metrics.rangeCustomErrorTooEarly": {
-    message: "Der Zeitraum muss am oder nach dem {date} beginnen.",
-    description:
-      "Custom range validation: the start is before the oldest instant the range may reach (e.g. a log plan's retention)",
-  },
-  "metrics.retentionWindow_one": {
-    message: "Metriken werden im {plan}-Tarif {count} Tag aufbewahrt.",
-    description:
-      "Metrics range picker hint: how many days the workspace plan keeps metrics (w7/m427, from bex-api metricsRetention)",
-  },
-  "metrics.retentionWindow_other": {
-    message: "Metriken werden im {plan}-Tarif {count} Tage aufbewahrt.",
-    description:
-      "Metrics range picker hint: how many days the workspace plan keeps metrics (w7/m427, from bex-api metricsRetention)",
-  },
-  "metrics.retentionUpgrade_one": {
-    message: "Der {plan}-Tarif bewahrt sie {count} Tag auf.",
-    description:
-      "Metrics range picker hint: a plan that keeps metrics longer, and its days; one sentence per longer window (w7/m427)",
-  },
-  "metrics.retentionUpgrade_other": {
-    message: "Der {plan}-Tarif bewahrt sie {count} Tage auf.",
-    description:
-      "Metrics range picker hint: a plan that keeps metrics longer, and its days; one sentence per longer window (w7/m427)",
-  },
-  "metrics.rangeLabel": {
-    message: "Zeitraum",
-    description: "Accessible label for the time-range dropdown",
-  },
-  "metrics.latencyPlanRequired": {
-    message:
-      "Antwortzeit-Metriken erfordern den Pro-Tarif oder höher. Dieser Workspace nutzt Hobby.",
-    description:
-      "Response Times section on a Hobby workspace (PLAN_FEATURE_REQUIRED, w8/m138)",
-  },
-  "metrics.proPlanRequired": {
-    message: "Erfordert den Pro-Tarif oder höher.",
-    description:
-      "Tooltip on the Metrics page's disabled Host and Path filters and Group by Host option below the Pro plan, Render's words (w37/m924); followed by the metrics.proPlanUpgrade link",
-  },
-  "metrics.proPlanUpgrade": {
-    message: "Tarif upgraden",
-    description:
-      "Link after metrics.proPlanRequired in the tooltip of a Metrics control the plan does not include; opens the plan page (Render's words, w37/m924)",
-  },
-  "metrics.requestFiltersPlanRequired": {
-    message:
-      "Host- und Pfadfilter sowie die Host-Aufschlüsselung erfordern den Pro-Tarif oder höher. Dieser Workspace nutzt Hobby.",
-    description:
-      "Total Requests section when bex-api refuses a host or path filter or the host breakdown below Pro (PLAN_FEATURE_REQUIRED requestFilters, w37/m924)",
-  },
-  "metrics.serviceMetricsTitle": {
-    message: "Service-Metriken",
-    description:
-      "A project's Service Metrics view type: New View's menu, a new view's name and its page title (w3/m508)",
-  },
-  "metrics.missingViewToast": {
-    message:
-      "Die gespeicherte Suche konnte nicht geladen werden. Die Standardfilter werden angezeigt.",
-    description:
-      "Info toast on a Service Metrics page whose savedSearchId names no view it could load: the page opens on the default filters (Render's words, w2/086)",
-  },
-  "metrics.groupByResource": {
-    message: "Ressource",
-    description:
-      "Total Requests Group by option on a project Service Metrics view: one line per resource (Render's RESOURCE, w3/m508)",
-  },
-  "metrics.diskUsageTitle": {
-    message: "Disk-Auslastung",
-    description:
-      "The Disk Usage chart's title in Application Metrics and Postgres Metrics on the project Service Metrics page (w2/m853) and on a service's Metrics page with a disk (w6/m870), as Render titles it",
-  },
-  "metrics.postgresMetricsTitle": {
-    message: "Postgres-Metriken",
-    description:
-      "Project Service Metrics page: the Postgres section's title, as Render titles it (w2/m853)",
-  },
-  "metrics.keyValueMetricsTitle": {
-    message: "Key Value-Metriken",
-    description:
-      "Project Service Metrics page: the Key Value section's title, as Render titles it (w2/m853); Key Value is the product name",
-  },
-  "metrics.projectEnvironment": {
-    message: "Umgebung",
-    description:
-      "Toolbar select on a project's Service Metrics page: the environment every chart reads (Render's Environment, w2/m854)",
-  },
-  "metrics.projectResourceType": {
-    message: "Ressourcentyp",
-    description:
-      "Toolbar multi-select on a project's Service Metrics page: the resource types the sections read (Render's Resource type, w2/m854)",
-  },
-  "metrics.projectResourceTypeFilter": {
-    message: "Filtern",
-    description:
-      "Placeholder of the Filter box atop the Resource type menu on a project's Service Metrics page (Render's Filter, w2/090)",
-  },
-  "metrics.projectFilterAll": {
-    message: "Alle",
-    description:
-      "Value of the Environment and Resource type controls when none is picked (Render's All, w2/m854)",
-  },
-  "metrics.projectAggregationNone": {
-    message: "Keine",
-    description:
-      "Aggregation option on Application Metrics: each instance its own series (Render's None, w2/m854)",
-  },
-  "metrics.projectAggregationAverage": {
-    message: "Durchschnitt",
-    description:
-      "Aggregation option on Application Metrics: a resource's instances averaged (Render's Average, w2/m854)",
-  },
-  "metrics.projectNothingToChartTitle": {
-    message: "Noch nichts darzustellen",
-    description:
-      "Project Service Metrics page for a project with no service, cron job or data store (Render's words, w2/m854)",
-  },
-  "metrics.projectNothingToChartBody": {
-    message:
-      "Dieses Projekt hat noch keine Services, Cronjobs oder Datenspeicher. Metriken erscheinen hier, sobald du einen hinzufügst.",
-    description:
-      "Body of the Nothing to chart yet state (Render's words, w2/m854)",
-  },
-  "metrics.projectNoMatchTitle": {
-    message: "Keine Ressourcen entsprechen den Filtern",
-    description:
-      "Project Service Metrics page when the Resource type control keeps no section (Render's words, w2/m854)",
-  },
-  "metrics.projectNoMatchBody": {
-    message:
-      "Dieses Projekt hat keine Ressourcen der ausgewählten Typen. Setze die Filter zurück, um alles im Projekt darzustellen.",
-    description:
-      "Body of the No resources match the filters state (Render's words, w2/m854)",
-  },
-  "metrics.projectNoMetricsTitle": {
-    message: "Noch keine Metriken",
-    description:
-      "Project Service Metrics page when every chart answered with no data (Render's words, w2/m854)",
-  },
-  "metrics.projectNoMetricsBody": {
-    message:
-      "Keine Ressource dieses Projekts hat für den gewählten Zeitraum und die Filter Metriken gemeldet. Wenn alles gerade erst erstellt wurde, erscheinen Daten meist kurz nachdem eine Ressource läuft; andernfalls setze die Filter unten zurück.",
-    description:
-      "Body of the No metrics yet state; its button resets the filters (Render's words, w2/m854)",
-  },
-  "metrics.projectBackToProject": {
-    message: "Zurück zum Projekt",
-    description:
-      "Button back to the project's overview from an empty or refused Service Metrics page (Render's words, w2/m854)",
-  },
-  "metrics.projectResetFilters": {
-    message: "Filter zurücksetzen",
-    description:
-      "Button that returns the Service Metrics page's controls to their defaults (Render's words, w2/m854)",
-  },
-  "metrics.projectUnavailableTitle": {
-    message: "Für dieses Projekt sind keine Metriken verfügbar",
-    description:
-      "Title when a project's metrics are refused for too many resources (Render's words, w2/m854)",
-  },
-  "metrics.projectTooManyResourcesBody": {
-    message:
-      "Dieses Projekt hat noch zu viele Ressourcen, als dass Metriken sie in einer Ansicht abdecken könnten.",
-    description:
-      "Body when a project has more resources than one metrics read covers (Render's too_many_resources, w2/m854)",
-  },
-  "metrics.viewActionsFor": {
-    message: "Aktionen für {instance} anzeigen",
-    description:
-      "Tooltip hint at the bottom of a Memory or CPU chart when hovering an instance's series (w4/717; Render's 'View actions for <slug>')",
-  },
-  "metrics.instanceActionsMenu": {
-    message: "Aktionen für Instanz {instance}",
-    description:
-      "Accessible name of the instance action card on Memory and CPU charts (w4/717)",
-  },
-  "metrics.filterToInstance": {
-    message: "Auf Instanz filtern",
-    description:
-      "Chart instance menu item: filters the Application Metrics card to this instance (w4/717; Render's 'Filter to instance')",
-  },
-  "metrics.resetInstanceFilter": {
-    message: "Instanzfilter zurücksetzen",
-    description:
-      "Chart instance menu item: removes this instance from the card's Instances filter (w4/717; Render's 'Reset instance filter')",
-  },
-  "metrics.viewInstanceLogs": {
-    message: "Instanz-Logs anzeigen",
-    description:
-      "Chart instance menu item: opens the service's Logs tab filtered to this instance in a new tab (w4/717; Render's 'View instance logs')",
-  },
-  "metrics.copyInstanceId": {
-    message: "Instanz-ID kopieren",
-    description:
-      "Chart instance menu item: copies the instance's full ID to the clipboard (w4/717; Render's 'Copy instance ID')",
-  },
-  "metrics.instanceIdCopied": {
-    message: "Instanz-ID kopiert",
-    description:
-      "Toast after Copy instance ID wrote the instance ID to the clipboard (w4/717)",
-  },
-  "metrics.instanceIdCopyFailed": {
-    message: "Instanz-ID konnte nicht kopiert werden",
-    description: "Toast when the clipboard refused Copy instance ID (w4/717)",
-  },
-  "metrics.databaseEventGroup.databaseStatus": {
-    message: "Datenbankstatus",
-    description:
-      "A Postgres's Metrics events picker group, Render's (w37/m1007)",
-  },
-  "metrics.databaseEventGroup.backups": {
-    message: "Backups",
-    description:
-      "A Postgres's Metrics events picker group, Render's (w37/m1007)",
-  },
-  "metrics.databaseEventGroup.pitr": {
-    message: "PITR",
-    description:
-      "A Postgres's Metrics events picker group, Render's (w37/m1007); PITR is point-in-time recovery",
-  },
-  "metrics.databaseEventGroup.upgrades": {
-    message: "Upgrades",
-    description:
-      "A Postgres's Metrics events picker group, Render's (w37/m1007)",
-  },
-  "metrics.databaseEventGroup.highAvailability": {
-    message: "Hochverfügbarkeit",
-    description:
-      "A Postgres's Metrics events picker group, Render's (w37/m1007)",
-  },
-  "metrics.databaseEventGroup.maintenance": {
-    message: "Wartung",
-    description:
-      "A Postgres's Metrics events picker group, Render's (w37/m1007)",
-  },
-  "metrics.databaseEventGroup.configuration": {
-    message: "Konfiguration",
-    description:
-      "A Postgres's Metrics events picker group, Render's (w37/m1007)",
-  },
-  "metrics.databaseEventType.DatabaseAvailable": {
-    message: "Datenbank verfügbar",
-    description:
-      "A Postgres's Metrics events picker type, Render's startCase'd label (w37/m1007)",
-  },
-  "metrics.databaseEventType.SuspenderRemoved": {
-    message: "Datenbank fortgesetzt",
-    description:
-      "A Postgres's Metrics events picker type, Render's startCase'd label (w37/m1007)",
-  },
-  "metrics.databaseEventType.SuspenderAdded": {
-    message: "Datenbank angehalten",
-    description:
-      "A Postgres's Metrics events picker type, Render's startCase'd label (w37/m1007)",
-  },
-  "metrics.databaseEventType.DatabaseCreated": {
-    message: "Datenbank erstellt",
-    description:
-      "A Postgres's Metrics events picker type, Render's startCase'd label (w37/m1007)",
-  },
-  "metrics.databaseEventType.DatabaseRestarted": {
-    message: "Datenbank neu gestartet",
-    description:
-      "A Postgres's Metrics events picker type, Render's startCase'd label (w37/m1007)",
-  },
-  "metrics.databaseEventType.DatabaseUnavailable": {
-    message: "Datenbank nicht verfügbar",
-    description:
-      "A Postgres's Metrics events picker type, Render's startCase'd label (w37/m1007)",
-  },
-  "metrics.databaseEventType.DatabaseBackupStarted": {
-    message: "Backup gestartet",
-    description:
-      "A Postgres's Metrics events picker type, Render's startCase'd label (w37/m1007)",
-  },
-  "metrics.databaseEventType.DatabaseBackupCompleted": {
-    message: "Backup abgeschlossen",
-    description:
-      "A Postgres's Metrics events picker type, Render's startCase'd label (w37/m1007)",
-  },
-  "metrics.databaseEventType.DatabaseBackupFailed": {
-    message: "Backup fehlgeschlagen",
-    description:
-      "A Postgres's Metrics events picker type, Render's startCase'd label (w37/m1007)",
-  },
-  "metrics.databaseEventType.DatabaseRestoreSucceeded": {
-    message: "Wiederherstellung erfolgreich",
-    description:
-      "A Postgres's Metrics events picker type, Render's startCase'd label (w37/m1007)",
-  },
-  "metrics.databaseEventType.DatabaseRestoreFailed": {
-    message: "Wiederherstellung fehlgeschlagen",
-    description:
-      "A Postgres's Metrics events picker type, Render's startCase'd label (w37/m1007)",
-  },
-  "metrics.databaseEventType.DatabaseWalArchiveFailed": {
-    message: "WAL-Archivierung fehlgeschlagen",
-    description:
-      "A Postgres's Metrics events picker type, Render's startCase'd label (w37/m1007)",
-  },
-  "metrics.databaseEventType.DatabasePitrCheckpointStarted": {
-    message: "PITR-Checkpoint gestartet",
-    description:
-      "A Postgres's Metrics events picker type, Render's startCase'd label (w37/m1007)",
-  },
-  "metrics.databaseEventType.DatabasePitrCheckpointCompleted": {
-    message: "PITR-Checkpoint abgeschlossen",
-    description:
-      "A Postgres's Metrics events picker type, Render's startCase'd label (w37/m1007)",
-  },
-  "metrics.databaseEventType.DatabasePitrCheckpointFailed": {
-    message: "PITR-Checkpoint fehlgeschlagen",
-    description:
-      "A Postgres's Metrics events picker type, Render's startCase'd label (w37/m1007)",
-  },
-  "metrics.databaseEventType.DatabaseUpgradeStarted": {
-    message: "Upgrade gestartet",
-    description:
-      "A Postgres's Metrics events picker type, Render's startCase'd label (w37/m1007)",
-  },
-  "metrics.databaseEventType.DatabaseUpgradeSucceeded": {
-    message: "Upgrade erfolgreich",
-    description:
-      "A Postgres's Metrics events picker type, Render's startCase'd label (w37/m1007)",
-  },
-  "metrics.databaseEventType.DatabaseUpgradeFailed": {
-    message: "Upgrade fehlgeschlagen",
-    description:
-      "A Postgres's Metrics events picker type, Render's startCase'd label (w37/m1007)",
-  },
-  "metrics.databaseEventType.DatabaseClusterLeaderChanged": {
-    message: "HA-Failover",
-    description:
-      "A Postgres's Metrics events picker type, Render's startCase'd label (w37/m1007)",
-  },
-  "metrics.databaseEventType.DatabaseHAStatusChanged": {
-    message: "HA-Status geändert",
-    description:
-      "A Postgres's Metrics events picker type, Render's startCase'd label (w37/m1007)",
-  },
-  "metrics.databaseEventType.DatabaseReadReplicaStale": {
-    message: "Lesereplikat veraltet",
-    description:
-      "A Postgres's Metrics events picker type, Render's startCase'd label (w37/m1007)",
-  },
-  "metrics.databaseEventType.ReadReplicasChanged": {
-    message: "Lesereplikate geändert",
-    description:
-      "A Postgres's Metrics events picker type, Render's startCase'd label (w37/m1007)",
-  },
-  "metrics.databaseEventType.MaintenanceStarted": {
-    message: "Wartung gestartet",
-    description:
-      "A Postgres's Metrics events picker type, Render's startCase'd label (w37/m1007)",
-  },
-  "metrics.databaseEventType.MaintenanceEnded": {
-    message: "Wartung beendet",
-    description:
-      "A Postgres's Metrics events picker type, Render's startCase'd label (w37/m1007)",
-  },
-  "metrics.databaseEventType.DatabaseConnectionPoolChanged": {
-    message: "Verbindungspool geändert",
-    description:
-      "A Postgres's Metrics events picker type, Render's startCase'd label (w37/m1007)",
-  },
-  "metrics.databaseEventType.DatabaseConnectionPoolEnabledChanged": {
-    message: "Verbindungspool umgeschaltet",
-    description:
-      "A Postgres's Metrics events picker type, Render's startCase'd label (w37/m1007)",
-  },
-  "metrics.databaseEventType.DatabaseCredentialsCreated": {
-    message: "Anmeldedaten erstellt",
-    description:
-      "A Postgres's Metrics events picker type, Render's startCase'd label (w37/m1007)",
-  },
-  "metrics.databaseEventType.DatabaseCredentialsDeleted": {
-    message: "Anmeldedaten gelöscht",
-    description:
-      "A Postgres's Metrics events picker type, Render's startCase'd label (w37/m1007)",
-  },
-  "metrics.databaseEventType.DatabaseDiskAutoscalingEnabledChanged": {
-    message: "Automatische Festplattenskalierung geändert",
-    description:
-      "A Postgres's Metrics events picker type, Render's startCase'd label (w37/m1007)",
-  },
-  "metrics.databaseEventType.DatabaseDiskSizeGiBChanged": {
-    message: "Festplattengröße geändert",
-    description:
-      "A Postgres's Metrics events picker type, Render's startCase'd label (w37/m1007)",
-  },
-  "metrics.databaseEventType.DatabaseParameterOverridesChanged": {
-    message: "Parameterüberschreibungen geändert",
-    description:
-      "A Postgres's Metrics events picker type, Render's startCase'd label (w37/m1007)",
-  },
-  "metrics.databaseEventType.DatabasePlanChanged": {
-    message: "Plan geändert",
-    description:
-      "A Postgres's Metrics events picker type, Render's startCase'd label (w37/m1007)",
-  },
-  "metrics.eventsPicker": {
-    message: "Ereignisse",
-    description:
-      "Metrics toolbar button opening the events picker, beside the count of picked event types (Render's wording, w37/m1007)",
-  },
-  "metrics.eventsPickerSearch": {
-    message: "Ereignisse suchen",
-    description:
-      "Search box of the Metrics events picker (Render's wording, w37/m1007)",
-  },
-  "metrics.eventsPickerHideGroup": {
-    message: "Einträge in {group} ausblenden",
-    description:
-      "Accessible label of the button collapsing a group of the Metrics events picker; group is the group's name (Render's wording, w37/m1007)",
-  },
-  "metrics.eventsPickerShowGroup": {
-    message: "Einträge in {group} anzeigen",
-    description:
-      "Accessible label of the button expanding a collapsed group of the Metrics events picker; group is the group's name (Render's wording, w37/m1007)",
-  },
-  "metrics.eventsPickerNoMatches": {
-    message: "Keine passenden Ergebnisse.",
-    description:
-      "The Metrics events picker when its search matches no event type (Render's wording, w37/m1007)",
-  },
-  "metrics.eventsPickerResetSearch": {
-    message: "Suche zurücksetzen",
-    description:
-      "Link clearing the Metrics events picker's search when it matches nothing (Render's wording, w37/m1007)",
-  },
-  "metrics.eventTimelineShow": {
-    message: "Ereignis-Timeline anzeigen",
-    description:
-      "Tooltip and accessible label of the Metrics toolbar toggle while the event timeline is hidden (Render's wording, w37/m1007)",
-  },
-  "metrics.eventTimelineHide": {
-    message: "Ereignis-Timeline ausblenden",
-    description:
-      "Tooltip and accessible label of the Metrics toolbar toggle while the event timeline shows (Render's wording, w37/m1007)",
-  },
-  "metrics.eventTimelineCollapse": {
-    message: "Timeline einklappen",
-    description:
-      "Accessible label of the button closing the event timeline's small-screen overlay (Render's wording, w37/m1007)",
-  },
-  "metrics.eventTimelineQuiet.30m": {
-    message: "In den letzten 30 Minuten war es ruhig.",
-    description:
-      "The event timeline's empty state under No events, for the last 30 min range (Render's wording, with the range's label lowercased, w37/m1007)",
-  },
-  "metrics.eventTimelineQuiet.1h": {
-    message: "In der letzten Stunde war es ruhig.",
-    description:
-      "The event timeline's empty state under No events, for the last hour range (Render's wording, with the range's label lowercased, w37/m1007)",
-  },
-  "metrics.eventTimelineQuiet.4h": {
-    message: "In den letzten 4 Stunden war es ruhig.",
-    description:
-      "The event timeline's empty state under No events, for the last 4 hours range (Render's wording, with the range's label lowercased, w37/m1007)",
-  },
-  "metrics.eventTimelineQuiet.12h": {
-    message: "In den letzten 12 Stunden war es ruhig.",
-    description:
-      "The event timeline's empty state under No events, for the last 12 hours range (Render's wording, with the range's label lowercased, w37/m1007)",
-  },
-  "metrics.eventTimelineQuiet.24h": {
-    message: "In den letzten 24 Stunden war es ruhig.",
-    description:
-      "The event timeline's empty state under No events, for the last 24 hours range (Render's wording, with the range's label lowercased, w37/m1007)",
-  },
-  "metrics.eventTimelineQuiet.2d": {
-    message: "In den letzten 2 Tagen war es ruhig.",
-    description:
-      "The event timeline's empty state under No events, for the last 2 days range (Render's wording, with the range's label lowercased, w37/m1007)",
-  },
-  "metrics.eventTimelineQuiet.7d": {
-    message: "In den letzten 7 Tagen war es ruhig.",
-    description:
-      "The event timeline's empty state under No events, for the last 7 days range (Render's wording, with the range's label lowercased, w37/m1007)",
-  },
-  "metrics.eventTimelineQuiet.14d": {
-    message: "In den letzten 14 Tagen war es ruhig.",
-    description:
-      "The event timeline's empty state under No events, for the last 14 days range (Render's wording, with the range's label lowercased, w37/m1007)",
-  },
-  "metrics.eventTimelineQuiet.30d": {
-    message: "In den letzten 30 Tagen war es ruhig.",
-    description:
-      "The event timeline's empty state under No events, for the last 30 days range (Render's wording, with the range's label lowercased, w37/m1007)",
-  },
-  "metrics.eventTimelineQuiet.custom": {
-    message: "In diesem Zeitraum war es ruhig.",
-    description:
-      "The event timeline's empty state under No events, for a custom range (Render's wording, w37/m1007)",
-  },
-  "metrics.eventTimelineResetFilters": {
-    message: "Filter zurücksetzen",
-    description:
-      "Link under the event timeline's empty state while the events picker picks nothing: picks every event type again (Render's wording, w37/m1007)",
-  },
-  "metrics.eventTimelineOlderNotLoaded": {
-    message: "Ältere Ereignisse nicht geladen",
-    description:
-      "Event timeline title when the 2,000 loaded events hold none of the window's older part (Render's wording, w37/m1007)",
-  },
-  "metrics.eventTimelineLoadedFrom": {
-    message: "Die geladenen Ereignisse beginnen am {time}.",
-    description:
-      "Event timeline line under Older events not loaded; time is the oldest loaded event's date and time (Render's wording, w37/m1007)",
-  },
-  "metrics.eventTimelineBeforeNotLoaded": {
-    message: "Ereignisse vor {time} sind nicht geladen.",
-    description:
-      "Line closing an event timeline the 2,000-event cap cut short; time is the oldest loaded event's date and time (Render's wording, w37/m1007)",
-  },
-  "metrics.eventDetailFrom": {
-    message: "Von",
-    description:
-      "Label of a selected database event's detail in the event timeline: the plan before the change (Render's wording, w37/m1007)",
-  },
-  "metrics.eventDetailTo": {
-    message: "Nach",
-    description:
-      "Label of a selected database event's detail in the event timeline: the plan after the change (Render's wording, w37/m1007)",
-  },
-  "metrics.eventDetailUpdatePlan": {
-    message: "Compute-Plan aktualisieren",
-    description:
-      "Action on a selected plan change in the event timeline when the database is still on that plan: opens its plan page in a new tab (Render's wording, w37/m1007)",
-  },
-  "metrics.eventDetailReason": {
-    message: "Grund",
-    description:
-      "Label of a selected database event's detail in the event timeline: why it happened (Render's wording, w37/m1007)",
-  },
-  "metrics.eventDetailDatabaseOom": {
-    message: "Der Datenbank ist der Arbeitsspeicher ausgegangen.",
-    description:
-      "The Reason of a selected database outage the database's running out of memory caused (Render's wording, w37/m1007)",
-  },
-  "metrics.eventDetailTrigger": {
-    message: "Auslöser",
-    description:
-      "Label of a selected database event's detail in the event timeline: who or what started it (Render's wording, w37/m1007)",
-  },
-  "metrics.eventDetailRestartedByYou": {
-    message: "Von dir neu gestartet",
-    description:
-      "The Trigger of a database restart the viewer made (Render's wording, w37/m1007)",
-  },
-  "metrics.eventDetailRestartedBy": {
-    message: "Neu gestartet von {user}",
-    description:
-      "The Trigger of a database restart another member made; user is their email (Render's wording, w37/m1007)",
-  },
-  "metrics.eventDetailStartedByYou": {
-    message: "Von dir gestartet",
-    description:
-      "The Trigger of a database upgrade the viewer started (Render's wording, w37/m1007)",
-  },
-  "metrics.eventDetailStartedBy": {
-    message: "Gestartet von {user}",
-    description:
-      "The Trigger of a database upgrade or backup another member started; user is their email (Render's wording, w37/m1007, w37/m1114)",
-  },
-  "metrics.eventDetailChangedByYou": {
-    message: "Von dir geändert",
-    description:
-      "The Trigger of a database HA status change the viewer made (Render's wording, w37/m1114)",
-  },
-  "metrics.eventDetailChangedBy": {
-    message: "Geändert von {user}",
-    description:
-      "The Trigger of a database HA status change another member made; user is their email (Render's wording, w37/m1114)",
-  },
-  "metrics.eventDetailSystemTrigger": {
-    message: "bex",
-    description:
-      "The Trigger of a system-initiated database HA status change (Render's 'Render' with bex for Render, w37/m1114)",
-  },
-  "metrics.eventDetailDuration": {
-    message: "Dauer",
-    description:
-      "Label of a selected backup or PITR checkpoint event's runtime detail in the event timeline (Render's wording, w37/m1114)",
-  },
-  "metrics.eventDetailBackupRetriesExhausted": {
-    message: "Bei jedem Wiederholungsversuch fehlgeschlagen",
-    description:
-      "Reason row on a failed backup or PITR checkpoint event whose retries were exhausted (Render's RETRIES_EXHAUSTED wording, w37/m1114)",
-  },
-  "metrics.eventDetailBackupTimedOut": {
-    message: "Zeitüberschreitung",
-    description:
-      "Reason row on a failed backup or PITR checkpoint event that hit its deadline (Render's TIMED_OUT wording, w37/m1114)",
-  },
-  "metrics.eventDetailSourceDatabase": {
-    message: "Quelldatenbank",
-    description:
-      "Label of the source database link on a selected Database restored event (Render's wording, w37/m1114)",
-  },
-  "metrics.eventDetailRestoredTo": {
-    message: "Wiederhergestellt auf",
-    description:
-      "Label of the point-in-time target timestamp on a selected Database restored event (Render's wording, w37/m1114)",
-  },
-  "metrics.eventDetailBilling": {
-    message: "Abrechnung",
-    description:
-      "The Trigger of a selected database suspension billing made (Render's wording, w37/m1013)",
-  },
-  "metrics.eventDetailManuallySuspendedBy": {
-    message: "Manuell pausiert von {user}",
-    description:
-      "The Trigger of a selected database suspension a member made; user is their email, the viewer's too (Render's wording, w37/m1013)",
-  },
-  "metrics.eventDetailBillingSuspensionResolved": {
-    message: "Abrechnungssperre aufgehoben",
-    description:
-      "The Trigger of a selected database resumption that ended a billing suspension (Render's wording, w37/m1013)",
-  },
-  "metrics.eventDetailManuallyResumedBy": {
-    message: "Manuell fortgesetzt von {user}",
-    description:
-      "The Trigger of a selected database resumption a member made; user is their email, the viewer's too (Render's wording, w37/m1013)",
-  },
-  "metrics.eventDetailNewPrimary": {
-    message: "Neuer Primärknoten",
-    description:
-      "Label of a selected database event's detail in the event timeline: the instance a failover promoted (Render's wording, w37/m1007)",
-  },
-  "metrics.eventDetailAbout": {
-    message: "Info",
-    description:
-      "Label of a selected database event's detail in the event timeline: a note on what it means (Render's wording, w37/m1007)",
-  },
-  "metrics.eventDetailWalArchiveFailed": {
-    message:
-      "bex konnte nach diesem Zeitpunkt keine Write-Ahead-Log-Dateien (WAL) archivieren. Die Point-in-Time-Wiederherstellung reicht möglicherweise nicht bis zu einem späteren Zeitpunkt.",
-    description:
-      "The About of a selected WAL archive failure (Render's wording with bex for Render, w37/m1007)",
-  },
-  "metrics.eventDetailStatus": {
-    message: "Status",
-    description:
-      "Label of a selected deploy event's status row in the event timeline (Render's wording, w37/m1064)",
-  },
-  "metrics.eventDetailSource": {
-    message: "Quelle",
-    description:
-      "Label of a selected deploy event's commit or image source row in the event timeline (Render's wording, w37/m1064)",
-  },
-  "metrics.eventDetailDeployId": {
-    message: "Deploy-ID",
-    description:
-      "Label of a selected deploy event's copyable deploy ID row in the event timeline (Render's wording, w37/m1064)",
-  },
-  "metrics.eventDetailRollback": {
-    message: "Rollback",
-    description:
-      "Action button on a selected deploy event in the event timeline (Render's wording, w37/m1064)",
-  },
-  "metrics.eventDetailDeployStatusLive": {
-    message: "Live",
-    description:
-      "Status badge for a live deploy in the event timeline (Render's wording, w37/m1064)",
-  },
-  "metrics.eventDetailDeployStatusPreviouslyLive": {
-    message: "Zuvor live",
-    description:
-      "Status badge for a deactivated deploy that was previously live in the event timeline (Render's wording, w37/m1064)",
-  },
-  "metrics.eventDetailDeployStatusFailed": {
-    message: "Fehlgeschlagen",
-    description:
-      "Status badge for a failed deploy in the event timeline (Render's wording, w37/m1064)",
-  },
-  "metrics.eventDetailDeployStatusCanceled": {
-    message: "Abgebrochen",
-    description:
-      "Status badge for a canceled deploy in the event timeline (Render's wording, w37/m1064)",
-  },
-  "metrics.eventDetailDeployStatusInProgress": {
-    message: "In Bearbeitung",
-    description:
-      "Status badge for an in-progress deploy in the event timeline (Render's wording, w37/m1064)",
-  },
-  "metrics.eventDetailBuildCacheCleared": {
-    message: "(Build-Cache geleert)",
-    description:
-      "Suffix appended to a deploy event trigger when the build cache was cleared (Render's wording, w37/m1064)",
-  },
-  "metrics.eventDetailDeployLoadError": {
-    message:
-      "Commit, Auslöser und Grund für dieses Deployment konnten nicht geladen werden.",
-    description:
-      "Fallback notice shown in a selected deploy event when deploy details fail to load (Render's wording, w37/m1064)",
-  },
-  "metrics.eventDetailCopyDeployId": {
-    message: "Deploy-ID kopieren",
-    description:
-      "Accessible label for the copy deploy ID button in the event timeline (w37/m1064)",
-  },
-  "metrics.eventDetailDeployIdCopied": {
-    message: "Deploy-ID kopiert",
-    description:
-      "Toast shown after copying a deploy ID from the event timeline (w37/m1064)",
-  },
-  "metrics.eventDetailCopyFailed": {
-    message: "Kopieren in die Zwischenablage fehlgeschlagen",
-    description:
-      "Toast shown if copying a deploy ID from the event timeline fails (w37/m1064)",
-  },
-  "metrics.eventDetailCanceledViaApi": {
-    message: "Über API abgebrochen",
-    description:
-      "Cancel reason for a deploy canceled with an API key without a named user (w37/m1064)",
-  },
-  "metrics.eventDetailCanceledWhenBuildStarted": {
-    message: "Abgebrochen, als Build {build} gestartet wurde",
-    description:
-      "Cancel reason for a deploy superseded by a new build; build is the build ID (w37/m1064)",
-  },
-  "metrics.eventDetailDeployTimedOut": {
-    message: "Zeitüberschreitung nach {seconds} Sekunden.",
-    description:
-      "Fallback failure reason for a deploy that timed out; seconds is the timeout duration (w37/m1064)",
-  },
-  "metrics.eventDetailBuildFailed": {
-    message: "Build {buildId} fehlgeschlagen.",
-    description:
-      "Fallback failure reason when a deploy ended because a build failed; buildId is the build ID (w37/m1064)",
-  },
-  "metrics.eventDetailServerAvailableAbout": {
-    message:
-      "Kürzlich ausgefallene Instanzen melden nun wieder einen gesunden Zustand.",
-    description:
-      "About text for a selected Service recovered event in the event timeline (Render's wording, w37/m1064)",
-  },
-  "metrics.eventDetailViewAppLogs": {
-    message: "App-Logs ansehen",
-    description:
-      "Action button on a selected Instance failed event opening filtered app logs (Render's wording, w37/m1064)",
-  },
-  "metrics.eventDetailFilterMetrics": {
-    message: "Metriken filtern",
-    description:
-      "Action button on a selected Instance failed event opening metrics filtered to the instance (Render's wording, w37/m1064)",
-  },
-  "metrics.eventDetailOomSamplingNote": {
-    message:
-      "Unsere Diagramme erfassen Daten alle 15 Sekunden. Wenn dieser Instanz sehr schnell der Arbeitsspeicher ausging, ist möglicherweise keine entsprechende Spitze im Speicherverlauf sichtbar.",
-    description:
-      "Ghost notice shown on an OOM-killed Instance failed event in the event timeline (Render's wording, w37/m1064)",
-  },
-  "metrics.eventDetailSystemRedeployAbout": {
-    message:
-      "bex führt regelmäßig Wartungsarbeiten ohne Ausfallzeit durch, um die Zuverlässigkeit der Plattform sicherzustellen.",
-    description:
-      "About text for a selected zero-downtime redeploy event in the event timeline (Render's wording with bex for Render, w37/m1064)",
-  },
-  "metrics.eventDetailSkippedCommit": {
-    message: "Übersprungener Commit",
-    description:
-      "Label for the skipped commit SHA row of a Commit ignored event (Render's wording, w37/m1064)",
-  },
-  "metrics.eventDetailCommitIgnoredAbout": {
-    message:
-      "In der Commit-Nachricht wurde ein Überspring-Hinweis gefunden, daher wurde dieser Commit nicht bereitgestellt.",
-    description:
-      "About text for a selected Commit ignored event in the event timeline (Render's wording, w37/m1064)",
-  },
-  "metrics.eventDetailManageSettings": {
-    message: "Einstellungen verwalten",
-    description:
-      "Action button opening a service's relevant Settings or Compute section from the event timeline (Render's wording, w37/m1064)",
-  },
-  "metrics.eventDetailViewDocs": {
-    message: "Dokumentation ansehen",
-    description:
-      "Action button opening autoscaling documentation from a selected Autoscaling config changed event (Render's wording, w37/m1064)",
-  },
-  "metrics.eventDetailInstances_one": {
-    message: "{count} Instanz",
-    description:
-      "Instance count in From/To scaling event details in the event timeline (singular, w37/m1064)",
-  },
-  "metrics.eventDetailInstances_other": {
-    message: "{count} Instanzen",
-    description:
-      "Instance count in From/To scaling event details in the event timeline (plural, w37/m1064)",
-  },
-  "metrics.eventDetailAutoscalingCpuAboveTarget": {
-    message: "CPU über Zielwert",
-    description:
-      "Autoscaling reason when CPU utilization exceeded its target (Render's wording, w37/m1064)",
-  },
-  "metrics.eventDetailAutoscalingMemoryAboveTarget": {
-    message: "Arbeitsspeicher über Zielwert",
-    description:
-      "Autoscaling reason when memory utilization exceeded its target (Render's wording, w37/m1064)",
-  },
-  "metrics.eventDetailAutoscalingBelowTarget": {
-    message: "Alle Metriken unter Zielwert",
-    description:
-      "Autoscaling reason when scaling down because all tracked metrics are below target (Render's wording, w37/m1064)",
-  },
-  "metrics.eventDetailTargetCpu": {
-    message: "Ziel-CPU-Auslastung",
-    description:
-      "Label for target CPU percentage on a selected Autoscaling config changed event (Render's wording, w37/m1064)",
-  },
-  "metrics.eventDetailTargetMemory": {
-    message: "Ziel-Speicherauslastung",
-    description:
-      "Label for target memory percentage on a selected Autoscaling config changed event (Render's wording, w37/m1064)",
-  },
-  "metrics.eventDetailMinInstances": {
-    message: "Min. Instanzen",
-    description:
-      "Label for minimum instance count on a selected Autoscaling config changed event (Render's wording, w37/m1064)",
-  },
-  "metrics.eventDetailMaxInstances": {
-    message: "Max. Instanzen",
-    description:
-      "Label for maximum instance count on a selected Autoscaling config changed event (Render's wording, w37/m1064)",
-  },
-  "metrics.eventDetailNewBranch": {
-    message: "Neuer Branch",
-    description:
-      "Label for the replacement branch on a selected Branch deleted event (Render's wording, w37/m1064)",
-  },
-  "metrics.eventDetailDeletedBranch": {
-    message: "Gelöschter Branch",
-    description:
-      "Label for the deleted branch on a selected Branch deleted event (Render's wording, w37/m1064)",
-  },
-  "metrics.eventDetailBranchDeletedAbout": {
-    message:
-      "Der von diesem Dienst verfolgte Branch wurde gelöscht. Dieser Dienst verfolgt nun den Branch {branch}.",
-    description:
-      "About text for a selected Branch deleted event; branch is the new branch name (Render's wording, w37/m1064)",
-  },
-  "metrics.eventDetailSuspenderParentService": {
-    message: "Übergeordneter Dienst",
-    description:
-      "Trigger row for a suspension caused by a parent service (Render's wording, w37/m1064)",
-  },
-  "metrics.eventDetailSuspenderMonthlyQuota": {
-    message: "Monatliches Kontingent überschritten",
-    description:
-      "Trigger row for a suspension caused by exceeding monthly quota (Render's wording, w37/m1064)",
-  },
-  "metrics.eventDetailSuspenderStuckCrashlooping": {
-    message:
-      "Dieser Dienst hat innerhalb von 24 Stunden mehrere Startfehler gemeldet. Er wurde automatisch pausiert, um die Abrechnung für die Nutzung anzuhalten.",
-    description:
-      "Trigger row for a suspension caused by repeated startup failures (Render's wording, w37/m1064)",
-  },
-  "metrics.eventDetailSuspenderFreeTierEgress": {
-    message: "Nutzung des kostenlosen Tarifs überschritten",
-    description:
-      "Trigger row for a suspension caused by exceeding free tier usage (Render's wording, w37/m1064)",
-  },
-  "metrics.eventDetailViewDisk": {
-    message: "Festplatte ansehen",
-    description:
-      "Action button on a selected Disk snapshot restored event opening the Disk page (Render's wording, w37/m1064)",
-  },
-  "metrics.eventDetailRestoredByYou": {
-    message: "Von dir wiederhergestellt",
-    description:
-      "Trigger row for a disk snapshot restored by the viewer (Render's wording, w37/m1064)",
-  },
-  "metrics.eventDetailRestoredBy": {
-    message: "Wiederhergestellt von {user}",
-    description:
-      "Trigger row for a disk snapshot restored by another member; user is their email (Render's wording, w37/m1064)",
-  },
-  "metrics.eventDetailSnapshot": {
-    message: "Snapshot",
-    description:
-      "Label for the snapshot timestamp row on a selected Disk snapshot restored event (Render's wording, w37/m1064)",
-  },
-  "metrics.eventDetailSnapshotTaken": {
-    message: "Erstellt {time}",
-    description:
-      "Value for the Snapshot row on a Disk snapshot restored event; time is the snapshot creation timestamp (Render's wording, w37/m1064)",
-  },
-  "metrics.eventDetailInstance": {
-    message: "Instanz",
-    description:
-      "Label for the instance ID row on a selected Disk snapshot restored event (Render's wording, w37/m1064)",
-  },
-  "metrics.serviceEventGroup.deploy": {
-    message: "Deployment",
-    description: "A service's Metrics events picker group, Render's (w37/020)",
-  },
-  "metrics.serviceEventGroup.serviceStatus": {
-    message: "Service-Status",
-    description: "A service's Metrics events picker group, Render's (w37/020)",
-  },
-  "metrics.serviceEventGroup.scaling": {
-    message: "Skalierung",
-    description: "A service's Metrics events picker group, Render's (w37/020)",
-  },
-  "metrics.serviceEventGroup.maintenance": {
-    message: "Wartung",
-    description: "A service's Metrics events picker group, Render's (w37/020)",
-  },
-  "metrics.serviceEventGroup.maintenanceMode": {
-    message: "Wartungsmodus",
-    description: "A service's Metrics events picker group, Render's (w37/020)",
-  },
-  "metrics.serviceEventGroup.edgeCache": {
-    message: "Edge-Cache",
-    description: "A service's Metrics events picker group, Render's (w37/020)",
-  },
-  "metrics.serviceEventType.DeployStarted": {
-    message: "Deployment gestartet",
-    description:
-      "A service's Metrics events picker type, Render's startCase'd label (w37/020)",
-  },
-  "metrics.serviceEventType.DeployEnded": {
-    message: "Deployment beendet",
-    description:
-      "A service's Metrics events picker type, Render's startCase'd label (w37/020)",
-  },
-  "metrics.serviceEventType.InitialDeployHookStarted": {
-    message: "Initial-Deploy-Hook gestartet",
-    description:
-      "A service's Metrics events picker type, Render's startCase'd label (w37/020)",
-  },
-  "metrics.serviceEventType.InitialDeployHookEnded": {
-    message: "Initial-Deploy-Hook beendet",
-    description:
-      "A service's Metrics events picker type, Render's startCase'd label (w37/020)",
-  },
-  "metrics.serviceEventType.SuspenderRemoved": {
-    message: "Fortgesetzt",
-    description:
-      "A service's Metrics events picker type, Render's startCase'd label (w37/020)",
-  },
-  "metrics.serviceEventType.SuspenderAdded": {
-    message: "Pausiert",
-    description:
-      "A service's Metrics events picker type, Render's startCase'd label (w37/020)",
-  },
-  "metrics.serviceEventType.DiskSnapshotRestored": {
-    message: "Disk-Snapshot wiederhergestellt",
-    description:
-      "A service's Metrics events picker type, Render's startCase'd label (w37/020)",
-  },
-  "metrics.serviceEventType.ServerFailed": {
-    message: "Instanz fehlgeschlagen",
-    description:
-      "A service's Metrics events picker type, Render's startCase'd label (w37/020)",
-  },
-  "metrics.serviceEventType.ServiceResumed": {
-    message: "Service fortgesetzt",
-    description:
-      "A service's Metrics events picker type, Render's startCase'd label (w37/020)",
-  },
-  "metrics.serviceEventType.ServiceSuspended": {
-    message: "Service pausiert",
-    description:
-      "A service's Metrics events picker type, Render's startCase'd label (w37/020)",
-  },
-  "metrics.serviceEventType.ServerAvailable": {
-    message: "Service erholt",
-    description:
-      "A service's Metrics events picker type, Render's startCase'd label (w37/020)",
-  },
-  "metrics.serviceEventType.AutoscalingStarted": {
-    message: "Autoscaling gestartet",
-    description:
-      "A service's Metrics events picker type, Render's startCase'd label (w37/020)",
-  },
-  "metrics.serviceEventType.AutoscalingEnded": {
-    message: "Autoscaling beendet",
-    description:
-      "A service's Metrics events picker type, Render's startCase'd label (w37/020)",
-  },
-  "metrics.serviceEventType.AutoscalingConfigChanged": {
-    message: "Autoscaling-Konfiguration geändert",
-    description:
-      "A service's Metrics events picker type, Render's startCase'd label (w37/020)",
-  },
-  "metrics.serviceEventType.ExtraInstancesChanged": {
-    message: "Instanzanzahl geändert",
-    description:
-      "A service's Metrics events picker type, Render's startCase'd label (w37/020)",
-  },
-  "metrics.serviceEventType.BranchDeleted": {
-    message: "Branch geändert",
-    description:
-      "A service's Metrics events picker type, Render's startCase'd label (w37/020)",
-  },
-  "metrics.serviceEventType.CommitIgnored": {
-    message: "Commit ignoriert",
-    description:
-      "A service's Metrics events picker type, Render's startCase'd label (w37/020)",
-  },
-  "metrics.serviceEventType.PlanChanged": {
-    message: "Compute-Plan geändert",
-    description:
-      "A service's Metrics events picker type, Render's startCase'd label (w37/020)",
-  },
-  "metrics.serviceEventType.MaintenanceStarted": {
-    message: "Wartung gestartet",
-    description:
-      "A service's Metrics events picker type, Render's startCase'd label (w37/020)",
-  },
-  "metrics.serviceEventType.MaintenanceEnded": {
-    message: "Wartung beendet",
-    description:
-      "A service's Metrics events picker type, Render's startCase'd label (w37/020)",
-  },
-  "metrics.serviceEventType.SystemRedeployStarted": {
-    message: "Wartungs-Deployment gestartet",
-    description:
-      "A service's Metrics events picker type, Render's startCase'd label (w37/020)",
-  },
-  "metrics.serviceEventType.SystemRedeployEnded": {
-    message: "Wartungs-Deployment beendet",
-    description:
-      "A service's Metrics events picker type, Render's startCase'd label (w37/020)",
-  },
-  "metrics.serviceEventType.MaintenanceModeEnabled": {
-    message: "Wartungsmodus-Konfiguration geändert",
-    description:
-      "A service's Metrics events picker type, Render's startCase'd label (w37/020)",
-  },
-  "metrics.serviceEventType.MaintenanceModeURIUpdated": {
-    message: "Wartungsmodus-URI aktualisiert",
-    description:
-      "A service's Metrics events picker type, Render's startCase'd label (w37/020)",
-  },
-  "metrics.serviceEventType.EdgeCacheEnabled": {
-    message: "Edge-Cache aktiviert",
-    description:
-      "A service's Metrics events picker type, Render's startCase'd label (w37/020)",
-  },
-  "metrics.serviceEventType.EdgeCacheDisabled": {
-    message: "Edge-Cache deaktiviert",
-    description:
-      "A service's Metrics events picker type, Render's startCase'd label (w37/020)",
-  },
-  "metrics.serviceEventType.EdgeCachePurged": {
-    message: "Edge-Cache geleert",
-    description:
-      "A service's Metrics events picker type, Render's startCase'd label (w37/020)",
-  },
+const deMetrics: Record<string, string> = {
+  "metrics.cpuCores": "{value} Kerne",
+  "metrics.eventsTitle": "Ereignis-Timeline",
+  "metrics.eventsFilterLabel": "Ereignisse filtern",
+  "metrics.eventsFilterAll": "Alle Ereignisse",
+  "metrics.eventsLoading": "Ereignisse werden geladen…",
+  "metrics.eventsError": "Ereignisse konnten nicht geladen werden.",
+  "metrics.eventsEmptyTitle": "Keine Ereignisse",
+  "metrics.eventsChanged": "Service geändert",
+  "metrics.eventMarkersLabel": "Service-Ereignisse",
+  "metrics.eventMarkerCluster_one": "{count} Ereignis",
+  "metrics.eventMarkerCluster_other": "{count} Ereignisse",
+  "metrics.eventMarkerClusterHint_one":
+    "Klicke, um {count} Ereignis anzuzeigen",
+  "metrics.eventMarkerClusterHint_other":
+    "Klicke, um {count} Ereignisse anzuzeigen",
+  "metrics.eventMarkerClusterZoom_one": "Auf {count} Ereignis zoomen",
+  "metrics.eventMarkerClusterZoom_other": "Auf {count} Ereignisse zoomen",
+  "metrics.lineChartLabel_one": "Liniendiagramm mit {count} Datenpunkt",
+  "metrics.lineChartLabel_other": "Liniendiagramm mit {count} Datenpunkten",
+  "metrics.chartClickToFilter": "Zum Filtern klicken",
+  "metrics.barChartLabel_one": "Balkendiagramm mit {count} Datenpunkt",
+  "metrics.barChartLabel_other": "Balkendiagramm mit {count} Datenpunkten",
+  "metrics.barValueAt": "{value} um {time}",
+  "metrics.chartEmptyRange.30m":
+    "Keine Daten in den letzten 30 Minuten erfasst",
+  "metrics.chartEmptyRange.1h": "Keine Daten in der letzten Stunde erfasst",
+  "metrics.chartEmptyRange.4h": "Keine Daten in den letzten 4 Stunden erfasst",
+  "metrics.chartEmptyRange.12h":
+    "Keine Daten in den letzten 12 Stunden erfasst",
+  "metrics.chartEmptyRange.24h":
+    "Keine Daten in den letzten 24 Stunden erfasst",
+  "metrics.chartEmptyRange.2d": "Keine Daten in den letzten 2 Tagen erfasst",
+  "metrics.chartEmptyRange.7d": "Keine Daten in den letzten 7 Tagen erfasst",
+  "metrics.chartEmptyRange.14d": "Keine Daten in den letzten 14 Tagen erfasst",
+  "metrics.chartEmptyRange.30d": "Keine Daten in den letzten 30 Tagen erfasst",
+  "metrics.chartEmptyRange.custom": "Keine Daten für {range} erfasst",
+  "metrics.resetZoom": "Zoom zurücksetzen",
+  "metrics.chartEmpty": "Keine Daten im Zeitraum",
+  "metrics.eventMarkerHint": "Klicke, um die Ereignisdetails anzuzeigen",
+  "metrics.eventMarkerDeselectHint": "Klicke, um die Auswahl aufzuheben",
+  "metrics.eventTimelineBack": "Zurück zur Übersicht",
+  "metrics.eventTimelinePrevious": "Vorheriges",
+  "metrics.eventTimelineNext": "Nächstes",
+  "metrics.eventTimelineViewDeployLogs": "Deployment-Logs anzeigen",
+  "metrics.eventDeployStarted": "Deployment gestartet",
+  "metrics.eventDeployStartedFor": "Deployment gestartet für {commit}",
+  "metrics.eventDeployLiveFor": "Deployment live für {commit}",
+  "metrics.eventDeployLive": "Deployment live",
+  "metrics.eventDeployFailedFor": "Deployment fehlgeschlagen für {commit}",
+  "metrics.eventDeployFailed": "Deployment fehlgeschlagen",
+  "metrics.eventDeployCanceledFor": "Deployment abgebrochen für {commit}",
+  "metrics.eventDeployCanceled": "Deployment abgebrochen",
+  "metrics.eventDeployEnded": "Deployment beendet",
+  "metrics.eventServerFailedFor": "Instanz fehlgeschlagen: {instance}",
+  "metrics.eventCommitIgnoredFor": "Deployment übersprungen für {commit}",
+  "metrics.eventMaintenanceModeEnabled": "Wartungsmodus aktiviert",
+  "metrics.eventMaintenanceModeDisabled": "Wartungsmodus deaktiviert",
+  "metrics.eventInitialDeployHookSucceeded": "Initial-Deploy-Hook erfolgreich",
+  "metrics.eventInitialDeployHookFailed": "Initial-Deploy-Hook fehlgeschlagen",
+  "metrics.eventInitialDeployHookCanceled": "Initial-Deploy-Hook abgebrochen",
+  "metrics.eventBuildStarted": "Build gestartet",
+  "metrics.eventBuildEnded": "Build beendet",
+  "metrics.eventPreDeployStarted": "Pre-Deploy gestartet",
+  "metrics.eventPreDeployEnded": "Pre-Deploy beendet",
+  "metrics.eventJobRunEnded": "Job beendet",
+  "metrics.eventBranchDeleted": "Branch gelöscht",
+  "metrics.eventServerRestarted": "Server neu gestartet",
+  "metrics.eventSuspendedByYou": "Von dir pausiert",
+  "metrics.eventSuspendedByTeamMember": "Von Teammitglied pausiert",
+  "metrics.eventSuspendedByPlatform": "Von bex pausiert",
+  "metrics.eventResumedByYou": "Von dir fortgesetzt",
+  "metrics.eventResumedByTeamMember": "Von Teammitglied fortgesetzt",
+  "metrics.eventResumedByPlatform": "Von bex fortgesetzt",
+  "metrics.eventManuallyScaledInstances": "Instanzen manuell skaliert",
+  "metrics.eventAutoscalingStarted": "Autoscaling gestartet",
+  "metrics.eventAutoscalingStartingUp": "Autoscaler startet Hochskalierung",
+  "metrics.eventAutoscalingStartingDown":
+    "Autoscaler startet Herunterskalierung",
+  "metrics.eventAutoscalingEnded": "Autoscaling beendet",
+  "metrics.eventAutoscalingScaledUp": "Autoscaler hat hochskaliert",
+  "metrics.eventAutoscalingScaledDown": "Autoscaler hat herunterskaliert",
+  "metrics.eventAutoscalingChanged": "Autoscaling-Konfiguration geändert",
+  "metrics.eventAutoscalingDisabled": "Autoscaling deaktiviert",
+  "metrics.eventPlanChanged": "Instanztyp geändert",
+  "metrics.databaseEventMarkersLabel": "Datenbank-Ereignisse",
+  "metrics.eventDatabaseCreated": "Datenbank erstellt",
+  "metrics.eventDatabaseAvailable": "Datenbank verfügbar",
+  "metrics.eventDatabaseUnavailable": "Datenbank nicht verfügbar",
+  "metrics.eventDatabaseUnavailableOom": "Datenbank nicht verfügbar (OOM)",
+  "metrics.eventDatabaseRestarted": "Datenbank neu gestartet",
+  "metrics.eventDatabaseBackupStarted": "Backup gestartet",
+  "metrics.eventDatabaseBackupCompleted": "Backup abgeschlossen",
+  "metrics.eventDatabaseBackupFailed": "Backup fehlgeschlagen",
+  "metrics.eventDatabaseRestored": "Datenbank wiederhergestellt",
+  "metrics.eventDatabaseRestoreFailed":
+    "Wiederherstellung der Datenbank fehlgeschlagen",
+  "metrics.eventDatabaseWalArchiveFailed":
+    "WAL-Archivierung der Datenbank fehlgeschlagen",
+  "metrics.eventDatabasePitrCheckpointStarted": "PITR-Checkpoint gestartet",
+  "metrics.eventDatabasePitrCheckpointCompleted":
+    "PITR-Checkpoint abgeschlossen",
+  "metrics.eventDatabasePitrCheckpointFailed": "PITR-Checkpoint fehlgeschlagen",
+  "metrics.eventDatabaseUpgradeStarted": "Datenbank-Upgrade gestartet",
+  "metrics.eventDatabaseUpgradeSucceeded": "Datenbank-Upgrade erfolgreich",
+  "metrics.eventDatabaseUpgradeFailed": "Datenbank-Upgrade fehlgeschlagen",
+  "metrics.eventDatabaseHaStatusChanged": "HA-Status geändert",
+  "metrics.eventDatabaseFailoverStarted": "HA-Failover gestartet",
+  "metrics.eventDatabaseFailoverCompleted": "HA-Failover abgeschlossen",
+  "metrics.eventDatabaseReadReplicasChanged": "Lesereplikate geändert",
+  "metrics.eventDatabaseReadReplicaStale":
+    "Lesereplikat der Datenbank veraltet",
+  "metrics.eventDatabasePlanChanged": "Datenbank-Plan geändert",
+  "metrics.eventDatabaseDiskSizeChanged": "Festplattengröße geändert",
+  "metrics.eventDatabaseDiskAutoscalingEnabled":
+    "Automatische Festplattenskalierung der Datenbank aktiviert",
+  "metrics.eventDatabaseDiskAutoscalingDisabled":
+    "Automatische Festplattenskalierung der Datenbank deaktiviert",
+  "metrics.eventDatabaseDiskAutoscalingChanged":
+    "Automatische Festplattenskalierung geändert",
+  "metrics.eventDatabaseConnectionPoolEnabled":
+    "Verbindungspool der Datenbank aktiviert",
+  "metrics.eventDatabaseConnectionPoolDisabled":
+    "Verbindungspool der Datenbank deaktiviert",
+  "metrics.eventDatabaseConnectionPoolToggled": "Verbindungspool umgeschaltet",
+  "metrics.eventDatabaseCredentialsCreated": "Datenbank-Anmeldedaten erstellt",
+  "metrics.eventDatabaseCredentialsDeleted": "Datenbank-Anmeldedaten gelöscht",
+  "metrics.eventDatabaseChanged": "Datenbank geändert",
+  "metrics.networkTitle": "Netzwerkmetriken",
+  "metrics.networkDescription": "Über alle Instanzen aggregiert",
+  "metrics.totalRequests": "Anfragen gesamt",
+  "metrics.totalRequestsSeries": "Anfragen gesamt",
+  "metrics.responseTimes": "Antwortzeiten",
+  "metrics.percentile": "Perzentil",
+  "metrics.percentileAll": "Alle",
+  "metrics.requestsCount_one": "{formatted} Anfrage",
+  "metrics.requestsCount_other": "{formatted} Anfragen",
+  "metrics.bandwidthResolution":
+    "Dieses Diagramm zeigt genau einen Datenpunkt pro Stunde.",
+  "metrics.outboundBandwidth": "Ausgehende Bandbreite",
+  "metrics.trafficSourceHttp": "HTTP-Antworten",
+  "metrics.trafficSourceWebsocket": "WebSocket-Antworten",
+  "metrics.trafficSourceNat": "Vom Dienst initiiert",
+  "metrics.trafficSourcePrivateLink": "Vom Dienst initiiert (Private Link)",
+  "metrics.usageThisMonth": "Nutzung diesen Monat",
+  "metrics.usageWebsocket": "Websocket-Antworten",
+  "metrics.monthToDateBandwidthError":
+    "Bandbreite dieses Monats konnte nicht geladen werden — versuche es mit Neuladen",
+  "metrics.bandwidthDegraded": "Teilweise Daten",
+  "metrics.bandwidthDegradedDetail":
+    "Für einen Teil dieses Zeitraums wurde die Bandbreite möglicherweise zu niedrig erfasst. Betroffene Quellen: {sources}.",
+  "metrics.bandwidthError":
+    "Bandbreite konnte nicht geladen werden — versuche es mit Neuladen",
+  "metrics.sourceNotConfigured": "Metrikquelle nicht konfiguriert",
+  "metrics.chartError": "Diese Metrik konnte nicht geladen werden",
+  "metrics.chartThrottled":
+    "Wird aufgeholt — der Traffic war kurzzeitig begrenzt",
+  "metrics.refreshStale":
+    "Aktualisierung fehlgeschlagen. Die zuletzt geladenen Daten werden angezeigt.",
+  "metrics.chartStaleThrottled":
+    "Zwischengespeicherte Daten werden angezeigt — Aktualisierung nach kurzer Begrenzung",
+  "metrics.applicationTitle": "Anwendungsmetriken",
+  "metrics.freeUpgradeNotice":
+    "Wechsle zu einem beliebigen kostenpflichtigen Compute-Plan, um {link} wie die Arbeitsspeicher- und CPU-Auslastung zu sehen.",
+  "metrics.freeUpgradeNoticeLink": "Anwendungsmetriken",
+  "metrics.freeUpgradeAction": "Upgraden",
+  "metrics.streamPrompt":
+    "Möchtest du deine Metriken an ein anderes Observability-Tool streamen?",
+  "metrics.streamPromptAction": "Zu den Integrationen",
+  "metrics.streamPromptDismiss": "Schließen",
+  "metrics.freeUpgradeBadge": "Kostenpflichtig",
+  "metrics.freeKeyValueNoDisk":
+    "Kostenlose Key-Value-Instanzen speichern keine Daten dauerhaft auf der Festplatte",
+  "metrics.freeKeyValueDiskUpgradeNotice":
+    "Wechsle zu einem kostenpflichtigen Compute-Plan, um diese Funktion freizuschalten.",
+  "metrics.limitLink": "Limit",
+  "metrics.manageScaling": "Skalierung verwalten",
+  "metrics.noLimitConfigured":
+    "Kein Limit konfiguriert — Prozentwert nicht definiert",
+  "metrics.limitsVary": "Limits unterscheiden sich",
+  "metrics.percentageUnavailable":
+    "Prozentwerte nicht verfügbar — kein verlässliches Limit für diesen Zeitraum",
+  "metrics.targetLabel": "Ziel {value}",
+  "metrics.diskTitle": "Disk",
+  "metrics.diskCapacityLabel": "Kapazität {value}",
+  "metrics.connectionsTitle": "Aktive Verbindungen",
+  "metrics.memoryTitle": "Arbeitsspeicher",
+  "metrics.datastoreCpuTitle": "CPU",
+  "metrics.datastoreLimitLabel": "Limit {value}",
+  "metrics.replicationReplayLine": "{replica}: Wiedergabeverzögerung",
+  "metrics.replicationApplyLine": "{replica}: Anwendungsverzögerung",
+  "metrics.replicationLagApplyHint":
+    "Eine Anwendungsverzögerung kann darauf hindeuten, dass Abfragen am Replikat die Replikation verzögern.",
+  "metrics.replicationSlotLagTitle": "Verzögerung der Replikationsslots",
+  "metrics.replicationSlotLagDescription":
+    "WAL-Bytes, die der Client eines logischen Replikationsslots noch bestätigen muss. Ein stetiger Anstieg kann auf einen blockierten oder getrennten Client hinweisen.",
+  "metrics.replicationSlotRetainedWalTitle":
+    "Zurückgehaltenes WAL der Replikationsslots",
+  "metrics.replicationSlotRetainedWalDescription":
+    "WAL-Bytes, die für jeden logischen Replikationsslot auf dem Datenträger bleiben. Ein Slot kann ungültig werden, wenn er sein WAL-Limit überschreitet.",
+  "metrics.noLogicalReplicationSlots": "Keine logischen Replikationsslots.",
+  "metrics.transactionExhaustionTitle": "Ausschöpfung der Transaktions-IDs",
+  "metrics.transactionExhaustionDescription":
+    "Der Fortschritt bis zum Überlauf der Transaktions-IDs. Postgres friert alte Zeilen ein, um IDs zurückzugewinnen. Das erzwungene Vacuum beginnt standardmäßig bei 10 %. Bei 100 % sind keine Schreibvorgänge mehr möglich.",
+  "metrics.forcedVacuum": "Erzwungenes Vacuum",
+  "metrics.forcedVacuumValue": "Erzwungenes Vacuum {value}",
+  "metrics.databaseSizeTitle": "Datenbankgröße",
+  "metrics.databaseIndexesLine": "Indizes von {database}",
+  "metrics.databaseChartPicker": "Diagramme",
+  "metrics.databaseChartSearch": "Diagramme durchsuchen",
+  "metrics.databaseChartSearchEmpty": "Keine passenden Diagramme.",
+  "metrics.replicationLagTitle": "Replikationsverzögerung",
+  "metrics.diskActivityTitle": "Disk-Aktivität",
+  "metrics.diskOperationsTitle": "Disk-Operationen",
+  "metrics.networkActivityTitle": "Netzwerkaktivität",
+  "metrics.transactionVolumeTitle": "Transaktionsvolumen",
+  "metrics.lockDelayedQueriesTitle": "Durch Sperren verzögerte Abfragen",
+  "metrics.queriesDelayedSeries": "Verzögerte Abfragen",
+  "metrics.totalTimeDelayedSeries": "Gesamte Verzögerungszeit (s)",
+  "metrics.legendShowMore": "{count} weitere anzeigen",
+  "metrics.legendShowLess": "Weniger anzeigen",
+  "metrics.readThroughput": "Lesedurchsatz",
+  "metrics.writeThroughput": "Schreibdurchsatz",
+  "metrics.readOperations": "Leseoperationen",
+  "metrics.writeOperations": "Schreiboperationen",
+  "metrics.seriesInstanceLine": "{instance} · {line}",
+  "metrics.memoryWorkingSet": "Working Set",
+  "metrics.memoryRss": "Resident Set Size (RSS)",
+  "metrics.memoryPageCache": "Seitencache",
+  "metrics.lockDelayedStoreUnavailable":
+    "Durch Sperren verzögerte Abfragen benötigen den Log-Speicher",
+  "metrics.datastoreMetricsTitle": "Metriken",
+  "metrics.datastoreMetricsDescription":
+    "Aktuelle Ressourcennutzung dieser Instanz",
+  "metrics.statusCode": "Statuscode",
+  "metrics.statusCodeAll": "Alle",
+  "metrics.host": "Host",
+  "metrics.hostAll": "Alle",
+  "metrics.path": "Pfad",
+  "metrics.statusCodeSearch": "Statuscodes durchsuchen",
+  "metrics.statusCodeMostCommon": "Am häufigsten",
+  "metrics.hostSearch": "Hosts durchsuchen",
+  "metrics.pathAll": "Alle",
+  "metrics.pathNoRecent": "Keine letzten Suchen",
+  "metrics.filterNoResults": "Keine Ergebnisse",
+  "metrics.filtersReset": "Zurücksetzen",
+  "metrics.emptyNewServiceTitle": "Keine Aktivität vorhanden",
+  "metrics.emptyNewServiceBody":
+    "Neue Aktivität, die zu deinen Filtern passt, erscheint hier.",
+  "metrics.emptySuspended":
+    "Für pausierte Services sind keine Metriken verfügbar",
+  "metrics.hostPathStoreUnavailable":
+    "Host- und Pfadfilter sowie die Host-Aufschlüsselung benötigen den Log-Speicher",
+  "metrics.groupBy": "Gruppieren nach",
+  "metrics.groupByAllRequests": "Alle Anfragen",
+  "metrics.groupByStatus": "Statuscode",
+  "metrics.groupByMethod": "Methode",
+  "metrics.groupByHost": "Host",
+  "metrics.memory": "Arbeitsspeicher",
+  "metrics.cpu": "CPU",
+  "metrics.totalInstances": "Instanzen gesamt",
+  "metrics.filterPercentage": "Prozent",
+  "metrics.filterTotal": "Gesamt",
+  "metrics.instanceFilter": "Instanzen",
+  "metrics.instanceFilterAll": "Alle",
+  "metrics.instanceShowAll": "Alle anzeigen",
+  "metrics.instanceUnavailableSuffix": " (nicht verfügbar)",
+  "metrics.instancesUnavailable_one":
+    "{count} ausgewählte Instanz ist in diesem Zeitraum nicht verfügbar",
+  "metrics.instancesUnavailable_other":
+    "{count} ausgewählte Instanzen sind in diesem Zeitraum nicht verfügbar",
+  "metrics.noDataForSelection":
+    "Keine Daten für die ausgewählten Instanzen in diesem Zeitraum",
+  "metrics.aggregateFilter": "Aggregation",
+  "metrics.aggregateRaw": "Roh",
+  "metrics.aggregateMin": "Min",
+  "metrics.aggregateMax": "Max",
+  "metrics.aggregateAvg": "Durchschn.",
+  "metrics.rangeLast30Minutes": "Letzte 30 Minuten",
+  "metrics.rangeLastHour": "Letzte Stunde",
+  "metrics.rangeLast4Hours": "Letzte 4 Stunden",
+  "metrics.rangeLast12Hours": "Letzte 12 Stunden",
+  "metrics.rangeLast24Hours": "Letzte 24 Stunden",
+  "metrics.rangeLast2Days": "Letzte 2 Tage",
+  "metrics.rangeLast7Days": "Letzte 7 Tage",
+  "metrics.rangeLast14Days": "Letzte 14 Tage",
+  "metrics.rangeLast30Days": "Letzte 30 Tage",
+  "metrics.rangeCustom": "Benutzerdefiniert…",
+  "metrics.rangeCustomEdit": "Benutzerdefinierten Zeitraum bearbeiten",
+  "metrics.rangeCustomTitle": "Benutzerdefinierter Zeitraum",
+  "metrics.rangeCustomDescription":
+    "Wähle einen absoluten Start- und Endzeitpunkt. Zeiträume über 30 Tage sind nicht verfügbar.",
+  "metrics.rangeCustomStart": "Start",
+  "metrics.rangeCustomEnd": "Ende",
+  "metrics.rangeCustomApply": "Anwenden",
+  "metrics.rangeCustomCancel": "Abbrechen",
+  "metrics.openInLogs": "In Logs öffnen",
+  "metrics.rangeCustomErrorOrder": "Das Ende muss nach dem Start liegen.",
+  "metrics.rangeCustomErrorTooLong":
+    "Wähle einen Zeitraum von maximal 30 Tagen.",
+  "metrics.rangeCustomErrorTooEarly":
+    "Der Zeitraum muss am oder nach dem {date} beginnen.",
+  "metrics.retentionWindow_one":
+    "Metriken werden im {plan}-Tarif {count} Tag aufbewahrt.",
+  "metrics.retentionWindow_other":
+    "Metriken werden im {plan}-Tarif {count} Tage aufbewahrt.",
+  "metrics.retentionUpgrade_one":
+    "Der {plan}-Tarif bewahrt sie {count} Tag auf.",
+  "metrics.retentionUpgrade_other":
+    "Der {plan}-Tarif bewahrt sie {count} Tage auf.",
+  "metrics.rangeLabel": "Zeitraum",
+  "metrics.latencyPlanRequired":
+    "Antwortzeit-Metriken erfordern den Pro-Tarif oder höher. Dieser Workspace nutzt Hobby.",
+  "metrics.proPlanRequired": "Erfordert den Pro-Tarif oder höher.",
+  "metrics.proPlanUpgrade": "Tarif upgraden",
+  "metrics.requestFiltersPlanRequired":
+    "Host- und Pfadfilter sowie die Host-Aufschlüsselung erfordern den Pro-Tarif oder höher. Dieser Workspace nutzt Hobby.",
+  "metrics.serviceMetricsTitle": "Service-Metriken",
+  "metrics.missingViewToast":
+    "Die gespeicherte Suche konnte nicht geladen werden. Die Standardfilter werden angezeigt.",
+  "metrics.groupByResource": "Ressource",
+  "metrics.diskUsageTitle": "Disk-Auslastung",
+  "metrics.postgresMetricsTitle": "Postgres-Metriken",
+  "metrics.keyValueMetricsTitle": "Key Value-Metriken",
+  "metrics.projectEnvironment": "Umgebung",
+  "metrics.projectResourceType": "Ressourcentyp",
+  "metrics.projectResourceTypeFilter": "Filtern",
+  "metrics.projectFilterAll": "Alle",
+  "metrics.projectAggregationNone": "Keine",
+  "metrics.projectAggregationAverage": "Durchschnitt",
+  "metrics.projectNothingToChartTitle": "Noch nichts darzustellen",
+  "metrics.projectNothingToChartBody":
+    "Dieses Projekt hat noch keine Services, Cronjobs oder Datenspeicher. Metriken erscheinen hier, sobald du einen hinzufügst.",
+  "metrics.projectNoMatchTitle": "Keine Ressourcen entsprechen den Filtern",
+  "metrics.projectNoMatchBody":
+    "Dieses Projekt hat keine Ressourcen der ausgewählten Typen. Setze die Filter zurück, um alles im Projekt darzustellen.",
+  "metrics.projectNoMetricsTitle": "Noch keine Metriken",
+  "metrics.projectNoMetricsBody":
+    "Keine Ressource dieses Projekts hat für den gewählten Zeitraum und die Filter Metriken gemeldet. Wenn alles gerade erst erstellt wurde, erscheinen Daten meist kurz nachdem eine Ressource läuft; andernfalls setze die Filter unten zurück.",
+  "metrics.projectBackToProject": "Zurück zum Projekt",
+  "metrics.projectResetFilters": "Filter zurücksetzen",
+  "metrics.projectUnavailableTitle":
+    "Für dieses Projekt sind keine Metriken verfügbar",
+  "metrics.projectTooManyResourcesBody":
+    "Dieses Projekt hat noch zu viele Ressourcen, als dass Metriken sie in einer Ansicht abdecken könnten.",
+  "metrics.viewActionsFor": "Aktionen für {instance} anzeigen",
+  "metrics.instanceActionsMenu": "Aktionen für Instanz {instance}",
+  "metrics.filterToInstance": "Auf Instanz filtern",
+  "metrics.resetInstanceFilter": "Instanzfilter zurücksetzen",
+  "metrics.viewInstanceLogs": "Instanz-Logs anzeigen",
+  "metrics.copyInstanceId": "Instanz-ID kopieren",
+  "metrics.instanceIdCopied": "Instanz-ID kopiert",
+  "metrics.instanceIdCopyFailed": "Instanz-ID konnte nicht kopiert werden",
+  "metrics.databaseEventGroup.databaseStatus": "Datenbankstatus",
+  "metrics.databaseEventGroup.backups": "Backups",
+  "metrics.databaseEventGroup.pitr": "PITR",
+  "metrics.databaseEventGroup.upgrades": "Upgrades",
+  "metrics.databaseEventGroup.highAvailability": "Hochverfügbarkeit",
+  "metrics.databaseEventGroup.maintenance": "Wartung",
+  "metrics.databaseEventGroup.configuration": "Konfiguration",
+  "metrics.databaseEventType.DatabaseAvailable": "Datenbank verfügbar",
+  "metrics.databaseEventType.SuspenderRemoved": "Datenbank fortgesetzt",
+  "metrics.databaseEventType.SuspenderAdded": "Datenbank angehalten",
+  "metrics.databaseEventType.DatabaseCreated": "Datenbank erstellt",
+  "metrics.databaseEventType.DatabaseRestarted": "Datenbank neu gestartet",
+  "metrics.databaseEventType.DatabaseUnavailable": "Datenbank nicht verfügbar",
+  "metrics.databaseEventType.DatabaseBackupStarted": "Backup gestartet",
+  "metrics.databaseEventType.DatabaseBackupCompleted": "Backup abgeschlossen",
+  "metrics.databaseEventType.DatabaseBackupFailed": "Backup fehlgeschlagen",
+  "metrics.databaseEventType.DatabaseRestoreSucceeded":
+    "Wiederherstellung erfolgreich",
+  "metrics.databaseEventType.DatabaseRestoreFailed":
+    "Wiederherstellung fehlgeschlagen",
+  "metrics.databaseEventType.DatabaseWalArchiveFailed":
+    "WAL-Archivierung fehlgeschlagen",
+  "metrics.databaseEventType.DatabasePitrCheckpointStarted":
+    "PITR-Checkpoint gestartet",
+  "metrics.databaseEventType.DatabasePitrCheckpointCompleted":
+    "PITR-Checkpoint abgeschlossen",
+  "metrics.databaseEventType.DatabasePitrCheckpointFailed":
+    "PITR-Checkpoint fehlgeschlagen",
+  "metrics.databaseEventType.DatabaseUpgradeStarted": "Upgrade gestartet",
+  "metrics.databaseEventType.DatabaseUpgradeSucceeded": "Upgrade erfolgreich",
+  "metrics.databaseEventType.DatabaseUpgradeFailed": "Upgrade fehlgeschlagen",
+  "metrics.databaseEventType.DatabaseClusterLeaderChanged": "HA-Failover",
+  "metrics.databaseEventType.DatabaseHAStatusChanged": "HA-Status geändert",
+  "metrics.databaseEventType.DatabaseReadReplicaStale": "Lesereplikat veraltet",
+  "metrics.databaseEventType.ReadReplicasChanged": "Lesereplikate geändert",
+  "metrics.databaseEventType.MaintenanceStarted": "Wartung gestartet",
+  "metrics.databaseEventType.MaintenanceEnded": "Wartung beendet",
+  "metrics.databaseEventType.DatabaseConnectionPoolChanged":
+    "Verbindungspool geändert",
+  "metrics.databaseEventType.DatabaseConnectionPoolEnabledChanged":
+    "Verbindungspool umgeschaltet",
+  "metrics.databaseEventType.DatabaseCredentialsCreated":
+    "Anmeldedaten erstellt",
+  "metrics.databaseEventType.DatabaseCredentialsDeleted":
+    "Anmeldedaten gelöscht",
+  "metrics.databaseEventType.DatabaseDiskAutoscalingEnabledChanged":
+    "Automatische Festplattenskalierung geändert",
+  "metrics.databaseEventType.DatabaseDiskSizeGiBChanged":
+    "Festplattengröße geändert",
+  "metrics.databaseEventType.DatabaseParameterOverridesChanged":
+    "Parameterüberschreibungen geändert",
+  "metrics.databaseEventType.DatabasePlanChanged": "Plan geändert",
+  "metrics.eventsPicker": "Ereignisse",
+  "metrics.eventsPickerSearch": "Ereignisse suchen",
+  "metrics.eventsPickerHideGroup": "Einträge in {group} ausblenden",
+  "metrics.eventsPickerShowGroup": "Einträge in {group} anzeigen",
+  "metrics.eventsPickerNoMatches": "Keine passenden Ergebnisse.",
+  "metrics.eventsPickerResetSearch": "Suche zurücksetzen",
+  "metrics.eventTimelineShow": "Ereignis-Timeline anzeigen",
+  "metrics.eventTimelineHide": "Ereignis-Timeline ausblenden",
+  "metrics.eventTimelineCollapse": "Timeline einklappen",
+  "metrics.eventTimelineQuiet.30m": "In den letzten 30 Minuten war es ruhig.",
+  "metrics.eventTimelineQuiet.1h": "In der letzten Stunde war es ruhig.",
+  "metrics.eventTimelineQuiet.4h": "In den letzten 4 Stunden war es ruhig.",
+  "metrics.eventTimelineQuiet.12h": "In den letzten 12 Stunden war es ruhig.",
+  "metrics.eventTimelineQuiet.24h": "In den letzten 24 Stunden war es ruhig.",
+  "metrics.eventTimelineQuiet.2d": "In den letzten 2 Tagen war es ruhig.",
+  "metrics.eventTimelineQuiet.7d": "In den letzten 7 Tagen war es ruhig.",
+  "metrics.eventTimelineQuiet.14d": "In den letzten 14 Tagen war es ruhig.",
+  "metrics.eventTimelineQuiet.30d": "In den letzten 30 Tagen war es ruhig.",
+  "metrics.eventTimelineQuiet.custom": "In diesem Zeitraum war es ruhig.",
+  "metrics.eventTimelineResetFilters": "Filter zurücksetzen",
+  "metrics.eventTimelineOlderNotLoaded": "Ältere Ereignisse nicht geladen",
+  "metrics.eventTimelineLoadedFrom":
+    "Die geladenen Ereignisse beginnen am {time}.",
+  "metrics.eventTimelineBeforeNotLoaded":
+    "Ereignisse vor {time} sind nicht geladen.",
+  "metrics.eventDetailFrom": "Von",
+  "metrics.eventDetailTo": "Nach",
+  "metrics.eventDetailUpdatePlan": "Compute-Plan aktualisieren",
+  "metrics.eventDetailReason": "Grund",
+  "metrics.eventDetailDatabaseOom":
+    "Der Datenbank ist der Arbeitsspeicher ausgegangen.",
+  "metrics.eventDetailTrigger": "Auslöser",
+  "metrics.eventDetailRestartedByYou": "Von dir neu gestartet",
+  "metrics.eventDetailRestartedBy": "Neu gestartet von {user}",
+  "metrics.eventDetailStartedByYou": "Von dir gestartet",
+  "metrics.eventDetailStartedBy": "Gestartet von {user}",
+  "metrics.eventDetailChangedByYou": "Von dir geändert",
+  "metrics.eventDetailChangedBy": "Geändert von {user}",
+  "metrics.eventDetailSystemTrigger": "bex",
+  "metrics.eventDetailDuration": "Dauer",
+  "metrics.eventDetailBackupRetriesExhausted":
+    "Bei jedem Wiederholungsversuch fehlgeschlagen",
+  "metrics.eventDetailBackupTimedOut": "Zeitüberschreitung",
+  "metrics.eventDetailSourceDatabase": "Quelldatenbank",
+  "metrics.eventDetailRestoredTo": "Wiederhergestellt auf",
+  "metrics.eventDetailBilling": "Abrechnung",
+  "metrics.eventDetailManuallySuspendedBy": "Manuell pausiert von {user}",
+  "metrics.eventDetailBillingSuspensionResolved":
+    "Abrechnungssperre aufgehoben",
+  "metrics.eventDetailManuallyResumedBy": "Manuell fortgesetzt von {user}",
+  "metrics.eventDetailNewPrimary": "Neuer Primärknoten",
+  "metrics.eventDetailAbout": "Info",
+  "metrics.eventDetailWalArchiveFailed":
+    "bex konnte nach diesem Zeitpunkt keine Write-Ahead-Log-Dateien (WAL) archivieren. Die Point-in-Time-Wiederherstellung reicht möglicherweise nicht bis zu einem späteren Zeitpunkt.",
+  "metrics.eventDetailStatus": "Status",
+  "metrics.eventDetailSource": "Quelle",
+  "metrics.eventDetailDeployId": "Deploy-ID",
+  "metrics.eventDetailRollback": "Rollback",
+  "metrics.eventDetailDeployStatusLive": "Live",
+  "metrics.eventDetailDeployStatusPreviouslyLive": "Zuvor live",
+  "metrics.eventDetailDeployStatusFailed": "Fehlgeschlagen",
+  "metrics.eventDetailDeployStatusCanceled": "Abgebrochen",
+  "metrics.eventDetailDeployStatusInProgress": "In Bearbeitung",
+  "metrics.eventDetailBuildCacheCleared": "(Build-Cache geleert)",
+  "metrics.eventDetailDeployLoadError":
+    "Commit, Auslöser und Grund für dieses Deployment konnten nicht geladen werden.",
+  "metrics.eventDetailCopyDeployId": "Deploy-ID kopieren",
+  "metrics.eventDetailDeployIdCopied": "Deploy-ID kopiert",
+  "metrics.eventDetailCopyFailed":
+    "Kopieren in die Zwischenablage fehlgeschlagen",
+  "metrics.eventDetailCanceledViaApi": "Über API abgebrochen",
+  "metrics.eventDetailCanceledWhenBuildStarted":
+    "Abgebrochen, als Build {build} gestartet wurde",
+  "metrics.eventDetailDeployTimedOut":
+    "Zeitüberschreitung nach {seconds} Sekunden.",
+  "metrics.eventDetailBuildFailed": "Build {buildId} fehlgeschlagen.",
+  "metrics.eventDetailServerAvailableAbout":
+    "Kürzlich ausgefallene Instanzen melden nun wieder einen gesunden Zustand.",
+  "metrics.eventDetailViewAppLogs": "App-Logs ansehen",
+  "metrics.eventDetailFilterMetrics": "Metriken filtern",
+  "metrics.eventDetailOomSamplingNote":
+    "Unsere Diagramme erfassen Daten alle 15 Sekunden. Wenn dieser Instanz sehr schnell der Arbeitsspeicher ausging, ist möglicherweise keine entsprechende Spitze im Speicherverlauf sichtbar.",
+  "metrics.eventDetailSystemRedeployAbout":
+    "bex führt regelmäßig Wartungsarbeiten ohne Ausfallzeit durch, um die Zuverlässigkeit der Plattform sicherzustellen.",
+  "metrics.eventDetailSkippedCommit": "Übersprungener Commit",
+  "metrics.eventDetailCommitIgnoredAbout":
+    "In der Commit-Nachricht wurde ein Überspring-Hinweis gefunden, daher wurde dieser Commit nicht bereitgestellt.",
+  "metrics.eventDetailManageSettings": "Einstellungen verwalten",
+  "metrics.eventDetailViewDocs": "Dokumentation ansehen",
+  "metrics.eventDetailInstances_one": "{count} Instanz",
+  "metrics.eventDetailInstances_other": "{count} Instanzen",
+  "metrics.eventDetailAutoscalingCpuAboveTarget": "CPU über Zielwert",
+  "metrics.eventDetailAutoscalingMemoryAboveTarget":
+    "Arbeitsspeicher über Zielwert",
+  "metrics.eventDetailAutoscalingBelowTarget": "Alle Metriken unter Zielwert",
+  "metrics.eventDetailTargetCpu": "Ziel-CPU-Auslastung",
+  "metrics.eventDetailTargetMemory": "Ziel-Speicherauslastung",
+  "metrics.eventDetailMinInstances": "Min. Instanzen",
+  "metrics.eventDetailMaxInstances": "Max. Instanzen",
+  "metrics.eventDetailNewBranch": "Neuer Branch",
+  "metrics.eventDetailDeletedBranch": "Gelöschter Branch",
+  "metrics.eventDetailBranchDeletedAbout":
+    "Der von diesem Dienst verfolgte Branch wurde gelöscht. Dieser Dienst verfolgt nun den Branch {branch}.",
+  "metrics.eventDetailSuspenderParentService": "Übergeordneter Dienst",
+  "metrics.eventDetailSuspenderMonthlyQuota":
+    "Monatliches Kontingent überschritten",
+  "metrics.eventDetailSuspenderStuckCrashlooping":
+    "Dieser Dienst hat innerhalb von 24 Stunden mehrere Startfehler gemeldet. Er wurde automatisch pausiert, um die Abrechnung für die Nutzung anzuhalten.",
+  "metrics.eventDetailSuspenderFreeTierEgress":
+    "Nutzung des kostenlosen Tarifs überschritten",
+  "metrics.eventDetailViewDisk": "Festplatte ansehen",
+  "metrics.eventDetailRestoredByYou": "Von dir wiederhergestellt",
+  "metrics.eventDetailRestoredBy": "Wiederhergestellt von {user}",
+  "metrics.eventDetailSnapshot": "Snapshot",
+  "metrics.eventDetailSnapshotTaken": "Erstellt {time}",
+  "metrics.eventDetailInstance": "Instanz",
+  "metrics.serviceEventGroup.deploy": "Deployment",
+  "metrics.serviceEventGroup.serviceStatus": "Service-Status",
+  "metrics.serviceEventGroup.scaling": "Skalierung",
+  "metrics.serviceEventGroup.maintenance": "Wartung",
+  "metrics.serviceEventGroup.maintenanceMode": "Wartungsmodus",
+  "metrics.serviceEventGroup.edgeCache": "Edge-Cache",
+  "metrics.serviceEventType.DeployStarted": "Deployment gestartet",
+  "metrics.serviceEventType.DeployEnded": "Deployment beendet",
+  "metrics.serviceEventType.InitialDeployHookStarted":
+    "Initial-Deploy-Hook gestartet",
+  "metrics.serviceEventType.InitialDeployHookEnded":
+    "Initial-Deploy-Hook beendet",
+  "metrics.serviceEventType.SuspenderRemoved": "Fortgesetzt",
+  "metrics.serviceEventType.SuspenderAdded": "Pausiert",
+  "metrics.serviceEventType.DiskSnapshotRestored":
+    "Disk-Snapshot wiederhergestellt",
+  "metrics.serviceEventType.ServerFailed": "Instanz fehlgeschlagen",
+  "metrics.serviceEventType.ServiceResumed": "Service fortgesetzt",
+  "metrics.serviceEventType.ServiceSuspended": "Service pausiert",
+  "metrics.serviceEventType.ServerAvailable": "Service erholt",
+  "metrics.serviceEventType.AutoscalingStarted": "Autoscaling gestartet",
+  "metrics.serviceEventType.AutoscalingEnded": "Autoscaling beendet",
+  "metrics.serviceEventType.AutoscalingConfigChanged":
+    "Autoscaling-Konfiguration geändert",
+  "metrics.serviceEventType.ExtraInstancesChanged": "Instanzanzahl geändert",
+  "metrics.serviceEventType.BranchDeleted": "Branch geändert",
+  "metrics.serviceEventType.CommitIgnored": "Commit ignoriert",
+  "metrics.serviceEventType.PlanChanged": "Compute-Plan geändert",
+  "metrics.serviceEventType.MaintenanceStarted": "Wartung gestartet",
+  "metrics.serviceEventType.MaintenanceEnded": "Wartung beendet",
+  "metrics.serviceEventType.SystemRedeployStarted":
+    "Wartungs-Deployment gestartet",
+  "metrics.serviceEventType.SystemRedeployEnded": "Wartungs-Deployment beendet",
+  "metrics.serviceEventType.MaintenanceModeEnabled":
+    "Wartungsmodus-Konfiguration geändert",
+  "metrics.serviceEventType.MaintenanceModeURIUpdated":
+    "Wartungsmodus-URI aktualisiert",
+  "metrics.serviceEventType.EdgeCacheEnabled": "Edge-Cache aktiviert",
+  "metrics.serviceEventType.EdgeCacheDisabled": "Edge-Cache deaktiviert",
+  "metrics.serviceEventType.EdgeCachePurged": "Edge-Cache geleert",
 };
 
 export default deMetrics;

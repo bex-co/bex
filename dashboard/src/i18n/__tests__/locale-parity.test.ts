@@ -3,7 +3,9 @@ import {
   DEFAULT_LANGUAGE,
   SUPPORTED_LANGUAGES,
   type SupportedLanguage,
+  type TranslationEntry,
 } from "@/i18n/config";
+import { extractMessages } from "@/i18n/extract-messages";
 
 // Locale key parity across EVERY supported language, AUTO-DISCOVERED (w5/033).
 // The i18n tooling only console.warns in dev on a missing key
@@ -13,21 +15,32 @@ import {
 // editing this test, and any drift fails CI (yarn test gates deploy.yml).
 //
 // Path is relative to this file (src/i18n/__tests__/): ../../ == src/.
-type Entry = { message: string; description: string };
-type Catalog = Record<string, Entry>;
-const modules = import.meta.glob<{ default: Catalog }>(
-  "../../**/locales/*.ts",
+type Catalog = Record<string, string>;
+const english = import.meta.glob<{ default: Record<string, TranslationEntry> }>(
+  "../../**/locales/en.ts",
   { eager: true },
 );
+const translated = import.meta.glob<{ default: Catalog }>(
+  ["../../**/locales/*.ts", "!../../**/locales/en.ts"],
+  { eager: true },
+);
+const catalogs = [
+  ...Object.entries(english).map(
+    ([path, mod]) => [path, extractMessages(mod.default)] as const,
+  ),
+  ...Object.entries(translated).map(
+    ([path, mod]) => [path, mod.default] as const,
+  ),
+];
 
 // Group by locale directory (e.g. "features/metrics") -> one catalog per language.
 type Namespace = { name: string } & Partial<Record<SupportedLanguage, Catalog>>;
 const byDir: Record<string, Namespace> = {};
-for (const [path, mod] of Object.entries(modules)) {
+for (const [path, catalog] of catalogs) {
   const m = path.match(/\/([^/]+)\/locales\/([a-z]{2})\.ts$/);
   if (!m) continue;
   const [, name, lang] = m;
-  (byDir[name] ??= { name })[lang as SupportedLanguage] = mod.default;
+  (byDir[name] ??= { name })[lang as SupportedLanguage] = catalog;
 }
 const NAMESPACES = Object.values(byDir).sort((a, b) =>
   a.name.localeCompare(b.name),
@@ -98,7 +111,7 @@ function expectedKeys(en: Catalog, lang: SupportedLanguage): string[] {
 
 // The en message a translated key renders in place of: itself, or for a
 // plural form the en `_one` (for `_one`) or `_other` (every other category).
-function englishSource(en: Catalog, key: string): Entry | undefined {
+function englishSource(en: Catalog, key: string): string | undefined {
   if (en[key]) return en[key];
   const m = key.match(/^(.*)_(zero|two|few|many|other)$/);
   return m ? en[`${m[1]}_other`] : undefined;
@@ -133,6 +146,16 @@ describe("locale key parity", () => {
   });
 
   it.each(CATALOGS)(
+    "$name/$lang: holds text alone, since a description belongs in en.ts",
+    ({ catalog }) => {
+      const wrapped = Object.keys(catalog).filter(
+        (key) => typeof catalog[key] !== "string",
+      );
+      expect(wrapped).toEqual([]);
+    },
+  );
+
+  it.each(CATALOGS)(
     "$name/$lang: has en's keys, in $lang's own plural forms",
     ({ lang, en, catalog }) => {
       const actual = Object.keys(catalog)
@@ -148,16 +171,13 @@ describe("locale key parity", () => {
       // A dropped or renamed {placeholder} renders literally or loses the value
       // (i18next leaves an unknown {name} in place) — in one language only.
       const mismatched = Object.entries(catalog)
-        .filter(([key, entry]) => {
+        .filter(([key, message]) => {
           const source = englishSource(en, key);
           const expected =
-            TRANSLATED_PLACEHOLDERS[key] ??
-            (source && placeholders(source.message));
-          return (
-            expected && expected.join() !== placeholders(entry.message).join()
-          );
+            TRANSLATED_PLACEHOLDERS[key] ?? (source && placeholders(source));
+          return expected && expected.join() !== placeholders(message).join();
         })
-        .map(([key, entry]) => `${key}: ${entry.message}`);
+        .map(([key, message]) => `${key}: ${message}`);
       expect(mismatched).toEqual([]);
     },
   );
@@ -182,8 +202,8 @@ describe("locale key parity", () => {
     const offenders = Object.entries(en ?? {})
       .filter(([key]) => !key.endsWith("_one") && !key.endsWith("_other"))
       .filter(
-        ([key, entry]) =>
-          entry.message.includes("{count}") && !LABEL_ONLY_COUNTS.has(key),
+        ([key, message]) =>
+          message.includes("{count}") && !LABEL_ONLY_COUNTS.has(key),
       )
       .map(([key]) => key)
       .sort();
@@ -213,8 +233,8 @@ describe("locale key parity", () => {
     "$name: every entry in every language has a non-empty message",
     (ns) => {
       for (const lang of SUPPORTED_LANGUAGES) {
-        for (const entry of Object.values(ns[lang] ?? {})) {
-          expect(entry.message.trim().length).toBeGreaterThan(0);
+        for (const message of Object.values(ns[lang] ?? {})) {
+          expect(message.trim().length).toBeGreaterThan(0);
         }
       }
     },
@@ -268,12 +288,12 @@ describe("zh is translated", () => {
     ({ en, zh }) => {
       const copied = Object.entries(zh ?? {})
         .filter(
-          ([key, entry]) =>
-            entry.message === en?.[key]?.message &&
-            englishPhrase(entry.message) &&
+          ([key, message]) =>
+            message === en?.[key] &&
+            englishPhrase(message) &&
             !ZH_SAME_AS_EN.has(key),
         )
-        .map(([key, entry]) => `${key}: ${entry.message}`);
+        .map(([key, message]) => `${key}: ${message}`);
       expect(copied).toEqual([]);
     },
   );
@@ -284,8 +304,8 @@ describe("zh is translated", () => {
 describe("zh addresses the user one way", () => {
   it.each(NAMESPACES)("$name: no zh message uses 您", ({ zh }) => {
     const formal = Object.entries(zh ?? {})
-      .filter(([, entry]) => entry.message.includes("您"))
-      .map(([key, entry]) => `${key}: ${entry.message}`);
+      .filter(([, message]) => message.includes("您"))
+      .map(([key, message]) => `${key}: ${message}`);
     expect(formal).toEqual([]);
   });
 });
@@ -295,8 +315,8 @@ describe("zh addresses the user one way", () => {
 describe("zh names each product term one way", () => {
   it.each(NAMESPACES)("$name: no zh message says 部署前命令", ({ zh }) => {
     const variant = Object.entries(zh ?? {})
-      .filter(([, entry]) => entry.message.includes("部署前命令"))
-      .map(([key, entry]) => `${key}: ${entry.message}`);
+      .filter(([, message]) => message.includes("部署前命令"))
+      .map(([key, message]) => `${key}: ${message}`);
     expect(variant).toEqual([]);
   });
 });
@@ -363,9 +383,9 @@ describe("zh links an env group one way (w4/662)", () => {
       .filter(
         ([key]) => key.startsWith("services.envGroup") || name === "env-groups",
       )
-      .filter(([key]) => /\blink(s|ed)?\b/i.test(en?.[key]?.message ?? ""))
-      .filter(([, entry]) => entry.message.includes("链接"))
-      .map(([key, entry]) => `${key}: ${entry.message}`);
+      .filter(([key]) => /\blink(s|ed)?\b/i.test(en?.[key] ?? ""))
+      .filter(([, message]) => message.includes("链接"))
+      .map(([key, message]) => `${key}: ${message}`);
     expect(misses).toEqual([]);
   });
 });
@@ -373,14 +393,14 @@ describe("zh links an env group one way (w4/662)", () => {
 describe("zh renders each glossary term one way (w4/646)", () => {
   it.each(NAMESPACES)("$name", ({ name, en, zh }) => {
     const misses: string[] = [];
-    for (const [key, entry] of Object.entries(zh ?? {})) {
-      const english = en?.[key]?.message ?? "";
+    for (const [key, message] of Object.entries(zh ?? {})) {
+      const english = en?.[key] ?? "";
       for (const rule of GLOSSARY) {
         if (!rule.en.test(english)) continue;
         if (rule.term === "Plan" && SKIP_PLAN.has(name)) continue;
-        const variant = rule.variants.find((v) => entry.message.includes(v));
+        const variant = rule.variants.find((v) => message.includes(v));
         if (variant) {
-          misses.push(`${key} (${rule.term} → ${rule.zh}): ${entry.message}`);
+          misses.push(`${key} (${rule.term} → ${rule.zh}): ${message}`);
         }
       }
     }
@@ -390,7 +410,7 @@ describe("zh renders each glossary term one way (w4/646)", () => {
   it("forbids 密钥文件 in every zh message", () => {
     const variant = NAMESPACES.flatMap(({ name, zh }) =>
       Object.entries(zh ?? {})
-        .filter(([, entry]) => entry.message.includes("密钥文件"))
+        .filter(([, message]) => message.includes("密钥文件"))
         .map(([key]) => `${name}/${key}`),
     );
     expect(variant).toEqual([]);
@@ -447,12 +467,12 @@ describe("every other language is translated", () => {
     ({ en, catalog }) => {
       const copied = Object.entries(catalog)
         .filter(
-          ([key, entry]) =>
-            entry.message === englishSource(en, key)?.message &&
-            englishPhrase(entry.message) &&
+          ([key, message]) =>
+            message === englishSource(en, key) &&
+            englishPhrase(message) &&
             !SAME_AS_EN.has(key),
         )
-        .map(([key, entry]) => `${key}: ${entry.message}`);
+        .map(([key, message]) => `${key}: ${message}`);
       expect(copied).toEqual([]);
     },
   );

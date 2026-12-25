@@ -1,156 +1,52 @@
-import type { TranslationEntry } from "@/i18n";
-
-const deInvites: Record<string, TranslationEntry> = {
-  "invites.title": {
-    message: "Workspace-Einladung",
-    description: "Invitation review: title",
-  },
-  "invites.join": {
-    message: "Workspace beitreten",
-    description: "Invitation review: join",
-  },
-  "invites.continue": {
-    message: "Weiter zu bex",
-    description: "Invitation review: continue",
-  },
-  "invites.unavailableTitle": {
-    message: "Einladung nicht verfügbar",
-    description: "Invitation review: unavailableTitle",
-  },
-  "invites.used": {
-    message:
-      "Diese Einladung wurde bereits verwendet. Melde dich mit dem Account an, der beigetreten ist, oder bitte um eine neue Einladung.",
-    description: "Invitation review: used",
-  },
-  "invites.planLimit": {
-    message:
-      "Dieser Workspace kann mit seinem aktuellen Tarif kein weiteres Mitglied aufnehmen. Bitte den Workspace-Admin, Tarif und Plätze zu prüfen, und versuche es dann erneut.",
-    description: "Invitation review: planLimit",
-  },
-  "invites.retryError": {
-    message:
-      "Wir konnten diese Anfrage nicht abschließen. Deine Einladung ist in diesem Tab gespeichert. Bitte versuche es erneut.",
-    description: "Invitation review: retryError",
-  },
-  "invites.accessPending": {
-    message:
-      "Deine Mitgliedschaft ist bestätigt, aber der Workspace-Zugriff ist noch nicht bereit. Versuche, den Workspace erneut zu öffnen.",
-    description: "Invitation review: accessPending",
-  },
-  "invites.storageUnavailable": {
-    message:
-      "Wir konnten deine Einladung in diesem Browser nicht speichern. Erlaube Website-Speicher und öffne den Einladungslink dann erneut.",
-    description: "Invitation review: storageUnavailable",
-  },
-  "invites.retry": {
-    message: "Erneut versuchen",
-    description: "Invitation review: retry",
-  },
-  "invites.orgJoin": {
-    message: "Organisation beitreten",
-    description: "Invitation review: orgJoin",
-  },
-  "invites.orgAccessPending": {
-    message:
-      "Deine Mitgliedschaft ist bestätigt, aber der Zugriff auf die Organisation ist noch nicht bereit. Versuche, die Organisation erneut zu öffnen.",
-    description: "Invitation review: orgAccessPending",
-  },
-  "invites.invitedYouTo": {
-    message: "<b>{inviter}</b> hat dich zu <b>{workspace}</b> eingeladen",
-    description:
-      "Render's invite dialog title (w10/m1104): <b> marks the inviter and the workspace",
-  },
-  "invites.invitedYou": {
-    message: "Du wurdest eingeladen, <b>{workspace}</b> beizutreten",
-    description: "Render's invite dialog title when the inviter is unknown",
-  },
-  "invites.orgInvitedYou": {
-    message: "Du wurdest eingeladen, <b>{organization}</b> beizutreten",
-    description: "Render's organization invite dialog title",
-  },
-  "invites.joinWith": {
-    message:
-      "Tritt <b>{workspace}</b> bei, um mit <b>{inviter}</b> und anderen Teammitgliedern Apps zu entwickeln und bereitzustellen.",
-    description: "Render's invite dialog sentence under the title",
-  },
-  "invites.joinWithTeam": {
-    message:
-      "Tritt <b>{workspace}</b> bei, um mit anderen Teammitgliedern Apps zu entwickeln und bereitzustellen.",
-    description: "Render's invite dialog sentence when the inviter is unknown",
-  },
-  "invites.orgJoinWith": {
-    message:
-      "Tritt <b>{organization}</b> bei, um mit den anderen Mitgliedern deiner Organisation Apps zu entwickeln und bereitzustellen.",
-    description: "Render's organization invite dialog sentence under the title",
-  },
-  "invites.differentAccount": {
-    message: "Mit einem anderen Konto beitreten?",
-    description: "Render's invite dialog: the question beside Switch accounts",
-  },
-  "invites.switchAccounts": {
-    message: "Konto wechseln",
-    description:
-      "Render's invite dialog: sign out and sign in as another account",
-  },
-  "invites.emailMismatch": {
-    message:
-      "Diese Einladung wurde an eine andere E-Mail-Adresse gesendet. Bitte wechsle das Konto, um die Einladung anzunehmen.",
-    description:
-      "Render's invite dialog: Join refused because the invite was sent to another email",
-  },
-  "invites.joinFailed": {
-    message:
-      "Das tut uns leid. Wir konnten dich nicht zu diesem Team hinzufügen. Erneut versuchen?",
-    description: "Render's invite dialog: Join failed for a workspace invite",
-  },
-  "invites.orgJoinFailed": {
-    message:
-      "Das tut uns leid. Wir konnten dich nicht zu dieser Organisation hinzufügen. Erneut versuchen?",
-    description:
-      "Render's invite dialog: Join failed for an organization invite",
-  },
-  "invites.dismiss": {
-    message: "Einladung ausblenden",
-    description: "Render's invite dialog: hide this invite in this browser",
-  },
-  "invites.joinedTitle": {
-    message: "Du bist jetzt offiziell Teil von <b>{name}</b>!",
-    description:
-      "Render's joined dialog after Join; <b> marks the workspace or organization",
-  },
-  "invites.goToWorkspace": {
-    message: "Zum Workspace",
-    description: "Render's joined dialog: open the workspace just joined",
-  },
-  "invites.goToOrganization": {
-    message: "Zur Organisation",
-    description: "Render's joined dialog: open the organization just joined",
-  },
-  "invites.noLongerValid": {
-    message: "Diese Einladung ist nicht mehr gültig",
-    description: "Render's expired invite dialog: title",
-  },
-  "invites.noLongerValidBody": {
-    message:
-      "Wenn du noch eine Einladung erwartest, bitte deinen Administrator um eine neue.",
-    description: "Render's expired invite dialog: sentence",
-  },
-  "invites.signUpToJoin": {
-    message: "Registriere dich, um <b>{name}</b> beizutreten.",
-    description:
-      "Render's sign-up page under the title when the visitor opened an invite link (w10/m1207); <b> marks the workspace or organization",
-  },
-  "invites.signInToJoin": {
-    message: "Melde dich an, um <b>{name}</b> beizutreten.",
-    description:
-      "Render's sign-in page under the title when the visitor opened an invite link (w10/m1207); <b> marks the workspace or organization",
-  },
-  "invites.useInvitedEmail": {
-    message:
-      "Wir empfehlen, die E-Mail-Adresse zu verwenden, an die deine Einladung gesendet wurde.",
-    description:
-      "Render's sign-up page under the invite sentence: which email to sign up with",
-  },
+const deInvites: Record<string, string> = {
+  "invites.title": "Workspace-Einladung",
+  "invites.join": "Workspace beitreten",
+  "invites.continue": "Weiter zu bex",
+  "invites.unavailableTitle": "Einladung nicht verfügbar",
+  "invites.used":
+    "Diese Einladung wurde bereits verwendet. Melde dich mit dem Account an, der beigetreten ist, oder bitte um eine neue Einladung.",
+  "invites.planLimit":
+    "Dieser Workspace kann mit seinem aktuellen Tarif kein weiteres Mitglied aufnehmen. Bitte den Workspace-Admin, Tarif und Plätze zu prüfen, und versuche es dann erneut.",
+  "invites.retryError":
+    "Wir konnten diese Anfrage nicht abschließen. Deine Einladung ist in diesem Tab gespeichert. Bitte versuche es erneut.",
+  "invites.accessPending":
+    "Deine Mitgliedschaft ist bestätigt, aber der Workspace-Zugriff ist noch nicht bereit. Versuche, den Workspace erneut zu öffnen.",
+  "invites.storageUnavailable":
+    "Wir konnten deine Einladung in diesem Browser nicht speichern. Erlaube Website-Speicher und öffne den Einladungslink dann erneut.",
+  "invites.retry": "Erneut versuchen",
+  "invites.orgJoin": "Organisation beitreten",
+  "invites.orgAccessPending":
+    "Deine Mitgliedschaft ist bestätigt, aber der Zugriff auf die Organisation ist noch nicht bereit. Versuche, die Organisation erneut zu öffnen.",
+  "invites.invitedYouTo":
+    "<b>{inviter}</b> hat dich zu <b>{workspace}</b> eingeladen",
+  "invites.invitedYou": "Du wurdest eingeladen, <b>{workspace}</b> beizutreten",
+  "invites.orgInvitedYou":
+    "Du wurdest eingeladen, <b>{organization}</b> beizutreten",
+  "invites.joinWith":
+    "Tritt <b>{workspace}</b> bei, um mit <b>{inviter}</b> und anderen Teammitgliedern Apps zu entwickeln und bereitzustellen.",
+  "invites.joinWithTeam":
+    "Tritt <b>{workspace}</b> bei, um mit anderen Teammitgliedern Apps zu entwickeln und bereitzustellen.",
+  "invites.orgJoinWith":
+    "Tritt <b>{organization}</b> bei, um mit den anderen Mitgliedern deiner Organisation Apps zu entwickeln und bereitzustellen.",
+  "invites.differentAccount": "Mit einem anderen Konto beitreten?",
+  "invites.switchAccounts": "Konto wechseln",
+  "invites.emailMismatch":
+    "Diese Einladung wurde an eine andere E-Mail-Adresse gesendet. Bitte wechsle das Konto, um die Einladung anzunehmen.",
+  "invites.joinFailed":
+    "Das tut uns leid. Wir konnten dich nicht zu diesem Team hinzufügen. Erneut versuchen?",
+  "invites.orgJoinFailed":
+    "Das tut uns leid. Wir konnten dich nicht zu dieser Organisation hinzufügen. Erneut versuchen?",
+  "invites.dismiss": "Einladung ausblenden",
+  "invites.joinedTitle": "Du bist jetzt offiziell Teil von <b>{name}</b>!",
+  "invites.goToWorkspace": "Zum Workspace",
+  "invites.goToOrganization": "Zur Organisation",
+  "invites.noLongerValid": "Diese Einladung ist nicht mehr gültig",
+  "invites.noLongerValidBody":
+    "Wenn du noch eine Einladung erwartest, bitte deinen Administrator um eine neue.",
+  "invites.signUpToJoin": "Registriere dich, um <b>{name}</b> beizutreten.",
+  "invites.signInToJoin": "Melde dich an, um <b>{name}</b> beizutreten.",
+  "invites.useInvitedEmail":
+    "Wir empfehlen, die E-Mail-Adresse zu verwenden, an die deine Einladung gesendet wurde.",
 };
 
 export default deInvites;

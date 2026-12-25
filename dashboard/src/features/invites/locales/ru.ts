@@ -1,156 +1,53 @@
-import type { TranslationEntry } from "@/i18n";
-
-const ruInvites: Record<string, TranslationEntry> = {
-  "invites.title": {
-    message: "Приглашение в рабочее пространство",
-    description: "Invitation review: title",
-  },
-  "invites.join": {
-    message: "Присоединиться к рабочему пространству",
-    description: "Invitation review: join",
-  },
-  "invites.continue": {
-    message: "Перейти в bex",
-    description: "Invitation review: continue",
-  },
-  "invites.unavailableTitle": {
-    message: "Приглашение недоступно",
-    description: "Invitation review: unavailableTitle",
-  },
-  "invites.used": {
-    message:
-      "Это приглашение уже использовано. Войдите в аккаунт, который присоединился, или попросите новое приглашение.",
-    description: "Invitation review: used",
-  },
-  "invites.planLimit": {
-    message:
-      "На текущем тарифе это рабочее пространство не может принять ещё одного участника. Попросите администратора рабочего пространства проверить тариф и количество мест, затем повторите попытку.",
-    description: "Invitation review: planLimit",
-  },
-  "invites.retryError": {
-    message:
-      "Не удалось выполнить этот запрос. Ваше приглашение сохранено в этой вкладке. Попробуйте ещё раз.",
-    description: "Invitation review: retryError",
-  },
-  "invites.accessPending": {
-    message:
-      "Ваше участие подтверждено, но доступ к рабочему пространству ещё не готов. Попробуйте открыть рабочее пространство снова.",
-    description: "Invitation review: accessPending",
-  },
-  "invites.storageUnavailable": {
-    message:
-      "Не удалось сохранить ваше приглашение в этом браузере. Разрешите хранилище сайта, затем снова откройте ссылку-приглашение.",
-    description: "Invitation review: storageUnavailable",
-  },
-  "invites.retry": {
-    message: "Повторить",
-    description: "Invitation review: retry",
-  },
-  "invites.orgJoin": {
-    message: "Присоединиться к организации",
-    description: "Invitation review: orgJoin",
-  },
-  "invites.orgAccessPending": {
-    message:
-      "Членство подтверждено, но доступ к организации ещё не готов. Попробуйте открыть организацию ещё раз.",
-    description: "Invitation review: orgAccessPending",
-  },
-  "invites.invitedYouTo": {
-    message: "<b>{inviter}</b> приглашает вас в <b>{workspace}</b>",
-    description:
-      "Render's invite dialog title (w10/m1104): <b> marks the inviter and the workspace",
-  },
-  "invites.invitedYou": {
-    message: "Вас пригласили присоединиться к <b>{workspace}</b>",
-    description: "Render's invite dialog title when the inviter is unknown",
-  },
-  "invites.orgInvitedYou": {
-    message: "Вас пригласили присоединиться к <b>{organization}</b>",
-    description: "Render's organization invite dialog title",
-  },
-  "invites.joinWith": {
-    message:
-      "Присоединяйтесь к <b>{workspace}</b>, чтобы создавать и развёртывать приложения вместе с <b>{inviter}</b> и другими участниками команды.",
-    description: "Render's invite dialog sentence under the title",
-  },
-  "invites.joinWithTeam": {
-    message:
-      "Присоединяйтесь к <b>{workspace}</b>, чтобы создавать и развёртывать приложения вместе с другими участниками команды.",
-    description: "Render's invite dialog sentence when the inviter is unknown",
-  },
-  "invites.orgJoinWith": {
-    message:
-      "Присоединяйтесь к <b>{organization}</b>, чтобы создавать и развёртывать приложения вместе с другими участниками вашей организации.",
-    description: "Render's organization invite dialog sentence under the title",
-  },
-  "invites.differentAccount": {
-    message: "Нужно присоединиться с другой учётной записью?",
-    description: "Render's invite dialog: the question beside Switch accounts",
-  },
-  "invites.switchAccounts": {
-    message: "Сменить учётную запись",
-    description:
-      "Render's invite dialog: sign out and sign in as another account",
-  },
-  "invites.emailMismatch": {
-    message:
-      "Это приглашение отправлено на другой адрес электронной почты. Смените учётную запись, чтобы принять приглашение.",
-    description:
-      "Render's invite dialog: Join refused because the invite was sent to another email",
-  },
-  "invites.joinFailed": {
-    message:
-      "К сожалению, нам не удалось добавить вас в эту команду. Попробовать ещё раз?",
-    description: "Render's invite dialog: Join failed for a workspace invite",
-  },
-  "invites.orgJoinFailed": {
-    message:
-      "К сожалению, нам не удалось добавить вас в эту организацию. Попробовать ещё раз?",
-    description:
-      "Render's invite dialog: Join failed for an organization invite",
-  },
-  "invites.dismiss": {
-    message: "Скрыть приглашение",
-    description: "Render's invite dialog: hide this invite in this browser",
-  },
-  "invites.joinedTitle": {
-    message: "Теперь вы официально участник <b>{name}</b>!",
-    description:
-      "Render's joined dialog after Join; <b> marks the workspace or organization",
-  },
-  "invites.goToWorkspace": {
-    message: "Перейти в рабочее пространство",
-    description: "Render's joined dialog: open the workspace just joined",
-  },
-  "invites.goToOrganization": {
-    message: "Перейти в организацию",
-    description: "Render's joined dialog: open the organization just joined",
-  },
-  "invites.noLongerValid": {
-    message: "Это приглашение больше недействительно",
-    description: "Render's expired invite dialog: title",
-  },
-  "invites.noLongerValidBody": {
-    message:
-      "Если вы ещё ждёте приглашение, попросите администратора отправить новое.",
-    description: "Render's expired invite dialog: sentence",
-  },
-  "invites.signUpToJoin": {
-    message: "Зарегистрируйтесь, чтобы присоединиться к <b>{name}</b>.",
-    description:
-      "Render's sign-up page under the title when the visitor opened an invite link (w10/m1207); <b> marks the workspace or organization",
-  },
-  "invites.signInToJoin": {
-    message: "Войдите, чтобы присоединиться к <b>{name}</b>.",
-    description:
-      "Render's sign-in page under the title when the visitor opened an invite link (w10/m1207); <b> marks the workspace or organization",
-  },
-  "invites.useInvitedEmail": {
-    message:
-      "Рекомендуем использовать адрес электронной почты, на который пришло приглашение.",
-    description:
-      "Render's sign-up page under the invite sentence: which email to sign up with",
-  },
+const ruInvites: Record<string, string> = {
+  "invites.title": "Приглашение в рабочее пространство",
+  "invites.join": "Присоединиться к рабочему пространству",
+  "invites.continue": "Перейти в bex",
+  "invites.unavailableTitle": "Приглашение недоступно",
+  "invites.used":
+    "Это приглашение уже использовано. Войдите в аккаунт, который присоединился, или попросите новое приглашение.",
+  "invites.planLimit":
+    "На текущем тарифе это рабочее пространство не может принять ещё одного участника. Попросите администратора рабочего пространства проверить тариф и количество мест, затем повторите попытку.",
+  "invites.retryError":
+    "Не удалось выполнить этот запрос. Ваше приглашение сохранено в этой вкладке. Попробуйте ещё раз.",
+  "invites.accessPending":
+    "Ваше участие подтверждено, но доступ к рабочему пространству ещё не готов. Попробуйте открыть рабочее пространство снова.",
+  "invites.storageUnavailable":
+    "Не удалось сохранить ваше приглашение в этом браузере. Разрешите хранилище сайта, затем снова откройте ссылку-приглашение.",
+  "invites.retry": "Повторить",
+  "invites.orgJoin": "Присоединиться к организации",
+  "invites.orgAccessPending":
+    "Членство подтверждено, но доступ к организации ещё не готов. Попробуйте открыть организацию ещё раз.",
+  "invites.invitedYouTo":
+    "<b>{inviter}</b> приглашает вас в <b>{workspace}</b>",
+  "invites.invitedYou": "Вас пригласили присоединиться к <b>{workspace}</b>",
+  "invites.orgInvitedYou":
+    "Вас пригласили присоединиться к <b>{organization}</b>",
+  "invites.joinWith":
+    "Присоединяйтесь к <b>{workspace}</b>, чтобы создавать и развёртывать приложения вместе с <b>{inviter}</b> и другими участниками команды.",
+  "invites.joinWithTeam":
+    "Присоединяйтесь к <b>{workspace}</b>, чтобы создавать и развёртывать приложения вместе с другими участниками команды.",
+  "invites.orgJoinWith":
+    "Присоединяйтесь к <b>{organization}</b>, чтобы создавать и развёртывать приложения вместе с другими участниками вашей организации.",
+  "invites.differentAccount": "Нужно присоединиться с другой учётной записью?",
+  "invites.switchAccounts": "Сменить учётную запись",
+  "invites.emailMismatch":
+    "Это приглашение отправлено на другой адрес электронной почты. Смените учётную запись, чтобы принять приглашение.",
+  "invites.joinFailed":
+    "К сожалению, нам не удалось добавить вас в эту команду. Попробовать ещё раз?",
+  "invites.orgJoinFailed":
+    "К сожалению, нам не удалось добавить вас в эту организацию. Попробовать ещё раз?",
+  "invites.dismiss": "Скрыть приглашение",
+  "invites.joinedTitle": "Теперь вы официально участник <b>{name}</b>!",
+  "invites.goToWorkspace": "Перейти в рабочее пространство",
+  "invites.goToOrganization": "Перейти в организацию",
+  "invites.noLongerValid": "Это приглашение больше недействительно",
+  "invites.noLongerValidBody":
+    "Если вы ещё ждёте приглашение, попросите администратора отправить новое.",
+  "invites.signUpToJoin":
+    "Зарегистрируйтесь, чтобы присоединиться к <b>{name}</b>.",
+  "invites.signInToJoin": "Войдите, чтобы присоединиться к <b>{name}</b>.",
+  "invites.useInvitedEmail":
+    "Рекомендуем использовать адрес электронной почты, на который пришло приглашение.",
 };
 
 export default ruInvites;

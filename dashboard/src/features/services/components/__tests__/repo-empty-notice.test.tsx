@@ -10,6 +10,7 @@ import ko from "@/features/services/locales/ko";
 import pt from "@/features/services/locales/pt";
 import ru from "@/features/services/locales/ru";
 import zh from "@/features/services/locales/zh";
+import { extractMessages } from "@/i18n/extract-messages";
 
 // w4/m995: Render's notice for a service whose Git repository has no commits.
 describe("repo-empty notice", () => {
@@ -37,17 +38,18 @@ describe("repo-empty notice", () => {
   });
 
   it("is translated in every locale", () => {
-    for (const locale of [en, de, es, ja, ko, pt, ru, zh]) {
+    const english = extractMessages(en);
+    for (const catalog of [english, de, es, ja, ko, pt, ru, zh]) {
       for (const key of [
         "services.repoEmptyNoticeService",
         "services.repoEmptyNoticeCron",
         "services.deployRepoEmptyError",
       ] as const) {
-        expect(locale[key].message.length).toBeGreaterThan(0);
+        expect(catalog[key].length).toBeGreaterThan(0);
       }
     }
-    expect(de["services.deployRepoEmptyError"].message).not.toBe(
-      en["services.deployRepoEmptyError"].message,
+    expect(de["services.deployRepoEmptyError"]).not.toBe(
+      english["services.deployRepoEmptyError"],
     );
   });
 });
