@@ -382,6 +382,11 @@ const enBlueprints: Record<string, TranslationEntry> = {
     description:
       "Plan row detail for an update: the changed field paths (never values)",
   },
+  "blueprints.previewRenameDisk": {
+    message: "Rename disk on {resource} from {from} to {to}",
+    description:
+      "Plan row detail: a service's disk gets another name, beside the lines for its size and mount path (w34-routine/628)",
+  },
   "blueprints.previewKindService": {
     message: "Service",
     description: "Plan row resource kind",
@@ -1283,7 +1288,7 @@ const enBlueprints: Record<string, TranslationEntry> = {
   "blueprints.syncActionUpdateDiskSize": {
     message: "Update {resource} disk size from {from} GB to {to} GB",
     description:
-      "Sync action sentence: grow Postgres disk size from X GB to Y GB (Render PL, w3/m719)",
+      "Sync action sentence: grow Postgres disk size from X GB to Y GB (Render PL, w3/m719); the plan review also shows it for a service's disk",
   },
   "blueprints.syncActionEnableSetting": {
     message: "Enable {setting} on {resource}",

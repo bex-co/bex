@@ -182,6 +182,7 @@ func blueprintChangesGraphQL(t *testing.T, ctx context.Context, svc *Service, bp
 	out := graphql.Do(graphql.Params{Schema: schema, Context: ctx, RequestString: fmt.Sprintf(`{blueprintSync(id:%q,syncId:%q){
     actions{operation kind name resourceId serviceType message changedFields{
       path from to maintenanceUriChange{from to}
+      diskChange{from{name mountPath sizeGB} to{name mountPath sizeGB}}
       replicaChanges{removed added} envChanges{addedGroups created updated released partial}
     }}
     actionStates{state}

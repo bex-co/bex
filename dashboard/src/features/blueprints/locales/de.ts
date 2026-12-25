@@ -109,6 +109,8 @@ const deBlueprints: Record<string, string> = {
   "blueprints.previewOpNoop": "Keine Änderung",
   "blueprints.previewOpError": "Nicht anwendbar",
   "blueprints.previewChangedFields": "Änderungen: {fields}",
+  "blueprints.previewRenameDisk":
+    "Datenträger von {resource} von {from} in {to} umbenennen",
   "blueprints.previewKindService": "Service",
   "blueprints.previewKindPostgres": "Postgres",
   "blueprints.previewKindKeyValue": "Key Value",

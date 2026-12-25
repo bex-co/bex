@@ -197,10 +197,12 @@ export function ServiceChangeLines({
   action,
   changes,
   maintenance,
+  disk,
 }: {
   action: BlueprintPlanAction;
   changes: readonly ServiceEnvChange[];
   maintenance?: BlueprintFieldChange;
+  disk?: BlueprintFieldChange;
 }) {
   const { t } = useTranslations();
   const { typeKey, displayName, href } = describeActionResource(action);
@@ -225,6 +227,7 @@ export function ServiceChangeLines({
       ))}
       {maintenance &&
         renderFieldUpdateSentence(action, maintenance, service, href, null, t)}
+      {disk && renderDiskChanges(action, disk, service, href, t)}
       {image && (
         <span className="block">
           {renderFieldUpdateSentence(action, image, service, href, null, t)}
@@ -264,6 +267,47 @@ export function ReplicaChangeLines({
             )}
           </span>
         )),
+      )}
+    </>
+  );
+}
+
+// What changes about a service's disk, one line a part: Render's sentence
+// names the mount path alone, and a review must also show the size, which can
+// only grow (w34-routine/628).
+function renderDiskChanges(
+  action: BlueprintPlanAction,
+  field: BlueprintFieldChange,
+  service: ReactNode,
+  href: string | null,
+  t: TranslateFn,
+) {
+  const { from, to } = field.diskChange ?? {};
+  return (
+    <>
+      {to && from?.mountPath !== to.mountPath && (
+        <span className="block">
+          {renderFieldUpdateSentence(action, field, service, href, null, t)}
+        </span>
+      )}
+      {from && to && from.sizeGB !== to.sizeGB && (
+        <span className="block">
+          {renderSlots(
+            t,
+            "blueprints.syncActionUpdateDiskSize",
+            { resource: service },
+            { from: from.sizeGB, to: to.sizeGB },
+          )}
+        </span>
+      )}
+      {from && to && from.name !== to.name && (
+        <span className="block">
+          {renderSlots(t, "blueprints.previewRenameDisk", {
+            resource: service,
+            from: <InlineCode>{from.name}</InlineCode>,
+            to: <InlineCode>{to.name}</InlineCode>,
+          })}
+        </span>
       )}
     </>
   );
@@ -368,15 +412,18 @@ function renderFieldUpdateSentence(
   }
 
   if (normalizedPath === "disk") {
-    if (to) {
+    // Render's sentence names the mount path whichever part changed. A plan
+    // whose mount path stays has it only in diskChange.
+    const mountPath = to || field.diskChange?.to?.mountPath;
+    if (mountPath) {
       return renderSlots(
         t,
-        from
+        from || field.diskChange?.from
           ? "blueprints.syncActionUpdateDisk"
           : "blueprints.syncActionAddDisk",
         {
           resource: resourceNode,
-          value: <InlineCode>{to}</InlineCode>,
+          value: <InlineCode>{mountPath}</InlineCode>,
         },
       );
     }

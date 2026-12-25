@@ -111,12 +111,19 @@ afterEach(() => {
 // bound to this sync's id. Real client and hooks; only the network is
 // scripted.
 describe("useBlueprintSync", () => {
-  it("keeps service keys and a cleared maintenance page with the original sync action", async () => {
+  it("keeps service keys, a cleared maintenance page and a grown disk with the original sync action", async () => {
     const maintenance = {
       path: "maintenanceMode",
       from: "disabled",
       to: "enabled",
       maintenanceUriChange: { from: "https://status.example.com/old", to: "" },
+    };
+    const disk = {
+      path: "disk",
+      diskChange: {
+        from: { name: "d", mountPath: "/data", sizeGB: 5 },
+        to: { name: "d", mountPath: "/data", sizeGB: 500 },
+      },
     };
     const envChanges = {
       addedGroups: ["shared"],
@@ -130,7 +137,7 @@ describe("useBlueprintSync", () => {
         {
           ...sync("created").actions[0],
           operation: "update",
-          changedFields: [{ path: "envVars", envChanges }, maintenance],
+          changedFields: [{ path: "envVars", envChanges }, maintenance, disk],
         },
       ],
     });
@@ -152,6 +159,7 @@ describe("useBlueprintSync", () => {
               },
             },
             maintenance,
+            disk,
           ],
         },
       },

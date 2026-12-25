@@ -91,6 +91,7 @@ function PlanActionRow({
     serviceEnvRows(action, field),
   );
   const maintenance = action.changedFields?.find(maintenanceModeChanges);
+  const disk = action.changedFields?.find((field) => field.diskChange);
   const replicaChanges = action.changedFields?.find(
     (field) => field.path === "readReplicas",
   )?.replicaChanges;
@@ -129,15 +130,17 @@ function PlanActionRow({
           />
         </p>
       )}
-      {operation === "update" && (envRows.length > 0 || maintenance) && (
-        <p className="break-words text-sm">
-          <ServiceChangeLines
-            action={action}
-            changes={envRows}
-            maintenance={maintenance}
-          />
-        </p>
-      )}
+      {operation === "update" &&
+        (envRows.length > 0 || maintenance || disk) && (
+          <p className="break-words text-sm">
+            <ServiceChangeLines
+              action={action}
+              changes={envRows}
+              maintenance={maintenance}
+              disk={disk}
+            />
+          </p>
+        )}
       {envRows.length === 0 && operation === "update" && action.message && (
         <p className="break-words text-xs text-muted-foreground">
           {action.message}

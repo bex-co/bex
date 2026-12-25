@@ -100,6 +100,7 @@ const zhBlueprints: Record<string, string> = {
   "blueprints.previewOpNoop": "无变更",
   "blueprints.previewOpError": "无法应用",
   "blueprints.previewChangedFields": "变更：{fields}",
+  "blueprints.previewRenameDisk": "将 {resource} 的磁盘从 {from} 重命名为 {to}",
   "blueprints.previewKindService": "服务",
   "blueprints.previewKindPostgres": "Postgres",
   "blueprints.previewKindKeyValue": "Key Value",

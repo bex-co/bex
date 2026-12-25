@@ -109,6 +109,7 @@ func blueprintValidationSurfaces(t *testing.T, svc *Service) []blueprintValidati
 			result := graphql.Do(graphql.Params{Schema: schema, Context: context.Background(), RequestString: fmt.Sprintf(`{ validateBlueprint(bexYaml: %q) {
 				valid plan { actions { operation name changedFields {
 					path from to maintenanceUriChange { from to }
+					diskChange { from { name mountPath sizeGB } to { name mountPath sizeGB } }
 					envChanges { addedGroups created updated released partial }
 				} } }
 			} }`, yaml)})

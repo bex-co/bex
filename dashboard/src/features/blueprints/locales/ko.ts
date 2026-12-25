@@ -101,6 +101,8 @@ const koBlueprints: Record<string, string> = {
   "blueprints.previewOpNoop": "변경 없음",
   "blueprints.previewOpError": "적용 불가",
   "blueprints.previewChangedFields": "변경: {fields}",
+  "blueprints.previewRenameDisk":
+    "{resource}의 디스크 이름을 {from}에서 {to}(으)로 변경",
   "blueprints.previewKindService": "서비스",
   "blueprints.previewKindPostgres": "Postgres",
   "blueprints.previewKindKeyValue": "Key Value",

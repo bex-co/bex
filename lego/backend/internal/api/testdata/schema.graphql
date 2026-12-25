@@ -994,6 +994,11 @@ type BlueprintApprovedSync {
   state: String
 }
 
+type BlueprintDiskChange {
+  from: ServiceDisk
+  to: ServiceDisk
+}
+
 type BlueprintEnvChanges {
   addedGroups: [String]
   created: [String]
@@ -1057,6 +1062,7 @@ type BlueprintPlanAction {
 }
 
 type BlueprintPlanFieldChange {
+  diskChange: BlueprintDiskChange
   envChanges: BlueprintEnvChanges
   from: String
   maintenanceUriChange: BlueprintMaintenanceURIChange

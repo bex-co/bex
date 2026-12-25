@@ -54,11 +54,7 @@ query BlueprintNameExists(
   $ownerId: String
   $blueprintId: String
 ) {
-  blueprintNameExists(
-    name: $name
-    ownerId: $ownerId
-    blueprintId: $blueprintId
-  )
+  blueprintNameExists(name: $name, ownerId: $ownerId, blueprintId: $blueprintId)
 }
 
 query BlueprintSyncs(
@@ -103,6 +99,18 @@ fragment BlueprintPlanActionFields on BlueprintPlanAction {
     maintenanceUriChange {
       from
       to
+    }
+    diskChange {
+      from {
+        name
+        mountPath
+        sizeGB
+      }
+      to {
+        name
+        mountPath
+        sizeGB
+      }
     }
     envChanges {
       addedGroups

@@ -230,6 +230,49 @@ describe("BlueprintSyncActions (w3/m719)", () => {
     );
   });
 
+  // w34-routine/628: a disk that only grows leaves the mount path out of from
+  // and to; the sync's page keeps Render's sentence, for a plan stored before
+  // that too.
+  it.each([
+    {
+      plan: "current",
+      field: {
+        path: "disk",
+        diskChange: {
+          from: { name: "d", mountPath: "/data", sizeGB: 5 },
+          to: { name: "d", mountPath: "/data", sizeGB: 500 },
+        },
+      },
+    },
+    { plan: "older", field: { path: "disk", from: "/data", to: "/data" } },
+  ])(
+    "keeps Render's disk sentence for a grown disk ($plan plan)",
+    ({ field }) => {
+      render(
+        <BlueprintSyncActions
+          state="success"
+          actionsRecorded
+          hasErrors={false}
+          actions={[
+            makeAction(
+              {
+                operation: "update",
+                kind: "service",
+                serviceType: "web_service",
+                name: "api",
+                changedFields: [field],
+              },
+              "success",
+            ),
+          ]}
+        />,
+      );
+      expect(screen.getByRole("listitem")).toHaveTextContent(
+        /^Update disk on web service api to be mounted at \/data$/,
+      );
+    },
+  );
+
   it("splits multi-field updates into Render per-field sentences and drops redundant project beside environment", () => {
     render(
       <BlueprintSyncActions

@@ -118,6 +118,13 @@ export interface BlueprintPreviewPlan {
   regions?: BlueprintRegion[];
 }
 
+/** A service's disk as a plan states it. */
+export interface BlueprintDisk {
+  name: string;
+  mountPath: string;
+  sizeGB: number;
+}
+
 export interface BlueprintFieldChange {
   path: string;
   from?: string | null;
@@ -131,6 +138,10 @@ export interface BlueprintFieldChange {
   } | null;
   replicaChanges?: { removed: string[]; added: string[] } | null;
   maintenanceUriChange?: { from: string; to: string } | null;
+  /** The whole disk before and after; `from` is null for one the sync adds.
+   *  `from` and `to` above are its mount path, null when that stays
+   *  (w34-routine/628). */
+  diskChange?: { from: BlueprintDisk | null; to: BlueprintDisk | null } | null;
 }
 
 export interface BlueprintPlanAction {

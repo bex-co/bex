@@ -26,6 +26,7 @@ import (
 	"time"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/utils/ptr"
 
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
@@ -39,7 +40,9 @@ import (
 //     family).
 //  2. The plan names what apply does. The per-field probe list
 //     (blueprintServiceProbePaths) is empty exactly when the whole apply is a
-//     no-op, and every reported path is one the apply really moves.
+//     no-op, and every reported path is one the apply really moves. No
+//     reported change shows two equal values, which would say nothing changed
+//     (w34-routine/628).
 //
 // The manifests below are valid render.yaml documents the compiler accepts,
 // each declaring a distinct field family; the live specs are the shapes a real
@@ -376,6 +379,25 @@ func blueprintPlanAgreement(t *testing.T, live appv1alpha1.AppSpec, svc parsedSe
 		probe := before.DeepCopy()
 		if moved, err := probeBlueprintServiceSpec(probe, want, svc.fields, change.Path); err != nil || !moved {
 			t.Fatalf("plan reports %q but its isolated apply moved=%v err=%v", change.Path, moved, err)
+		}
+	}
+	enrichServiceFieldChanges(probes, *before, *dst, "", svc.req.blueprintBuildSource, svc.registryCredentialName)
+	checkNoEqualValues(t, probes)
+	for _, change := range probes {
+		if change.Path == "disk" && !ptr.Equal(before.Disk, dst.Disk) && change.DiskChange == nil {
+			t.Fatalf("the disk goes from %+v to %+v and the plan does not say so: %+v", before.Disk, dst.Disk, change)
+		}
+	}
+}
+
+func checkNoEqualValues(t *testing.T, changes []BlueprintFieldChange) {
+	t.Helper()
+	for _, change := range changes {
+		if change.From != "" && change.From == change.To {
+			t.Fatalf("%s reads as a change from %q to %q", change.Path, change.From, change.To)
+		}
+		if disk := change.DiskChange; disk != nil && ptr.Equal(disk.From, disk.To) {
+			t.Fatalf("%s carries a disk that does not change: %+v", change.Path, disk.To)
 		}
 	}
 }

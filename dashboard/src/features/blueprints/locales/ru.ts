@@ -122,6 +122,8 @@ const ruBlueprints: Record<string, string> = {
   "blueprints.previewOpNoop": "Без изменений",
   "blueprints.previewOpError": "Нельзя применить",
   "blueprints.previewChangedFields": "Изменения: {fields}",
+  "blueprints.previewRenameDisk":
+    "Переименовать диск {resource} с {from} на {to}",
   "blueprints.previewKindService": "Сервис",
   "blueprints.previewKindPostgres": "Postgres",
   "blueprints.previewKindKeyValue": "Key Value",

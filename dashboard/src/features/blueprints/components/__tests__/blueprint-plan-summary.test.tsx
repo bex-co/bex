@@ -253,6 +253,81 @@ describe("BlueprintPlanSummary operations", () => {
     );
   });
 
+  // w34-routine/628: a disk can only grow, so the review states the sizes, not
+  // only that "disk" changes.
+  it.each([
+    {
+      part: "size",
+      field: {
+        diskChange: {
+          from: { name: "d", mountPath: "/data", sizeGB: 5 },
+          to: { name: "d", mountPath: "/data", sizeGB: 500 },
+        },
+      },
+      lines: ["Update web service api disk size from 5 GB to 500 GB"],
+    },
+    {
+      part: "name",
+      field: {
+        diskChange: {
+          from: { name: "d", mountPath: "/data", sizeGB: 5 },
+          to: { name: "e", mountPath: "/data", sizeGB: 5 },
+        },
+      },
+      lines: ["Rename disk on web service api from d to e"],
+    },
+    {
+      part: "every part",
+      field: {
+        from: "/data",
+        to: "/srv",
+        diskChange: {
+          from: { name: "d", mountPath: "/data", sizeGB: 5 },
+          to: { name: "e", mountPath: "/srv", sizeGB: 6 },
+        },
+      },
+      lines: [
+        "Update disk on web service api to be mounted at /srv",
+        "Update web service api disk size from 5 GB to 6 GB",
+        "Rename disk on web service api from d to e",
+      ],
+    },
+    {
+      part: "new disk",
+      field: {
+        to: "/data",
+        diskChange: {
+          from: null,
+          to: { name: "d", mountPath: "/data", sizeGB: 5 },
+        },
+      },
+      lines: ["Add disk to web service api mounted at /data"],
+    },
+  ])("states what changes about a disk: $part", ({ field, lines }) => {
+    render(
+      <BlueprintPlanSummary
+        pricing={null}
+        plan={{
+          ...plan,
+          actions: [
+            action("update", "api", {
+              kind: "service",
+              serviceType: "web_service",
+              changedFields: [{ path: "disk", ...field }],
+            }),
+          ],
+        }}
+      />,
+    );
+    const item = screen.getByRole("listitem");
+    expect(item).toHaveTextContent("Changes: disk");
+    expect(
+      [...item.querySelectorAll("p:last-of-type > span")].map(
+        (line) => line.textContent,
+      ),
+    ).toEqual(lines);
+  });
+
   it("lists replica removals before additions alongside the changed fields", () => {
     render(
       <BlueprintPlanSummary

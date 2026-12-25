@@ -1401,6 +1401,24 @@ var blueprintMaintenanceURIChangeGQLType = graphql.NewObject(graphql.ObjectConfi
 	},
 })
 
+var blueprintDiskChangeGQLType = graphql.NewObject(graphql.ObjectConfig{
+	Name: "BlueprintDiskChange",
+	Fields: graphql.Fields{
+		"from": blueprintDiskField(func(c *BlueprintDiskChange) *ServiceDiskView { return c.From }),
+		"to":   blueprintDiskField(func(c *BlueprintDiskChange) *ServiceDiskView { return c.To }),
+	},
+})
+
+// blueprintDiskField is one side of a disk change, null when there is no disk.
+func blueprintDiskField(side func(*BlueprintDiskChange) *ServiceDiskView) *graphql.Field {
+	return gqlutil.Typed(serviceDiskGQLType, func(c *BlueprintDiskChange) any {
+		if disk := side(c); disk != nil {
+			return *disk
+		}
+		return nil
+	})
+}
+
 var blueprintPlanFieldChangeGQLType = graphql.NewObject(graphql.ObjectConfig{
 	Name: "BlueprintPlanFieldChange",
 	Fields: graphql.Fields{
@@ -1410,6 +1428,7 @@ var blueprintPlanFieldChangeGQLType = graphql.NewObject(graphql.ObjectConfig{
 		"envChanges":           gqlutil.Typed(blueprintEnvChangesGQLType, func(c BlueprintFieldChange) any { return c.EnvChanges }),
 		"maintenanceUriChange": gqlutil.Typed(blueprintMaintenanceURIChangeGQLType, func(c BlueprintFieldChange) any { return c.MaintenanceURIChange }),
 		"replicaChanges":       gqlutil.Typed(blueprintReplicaChangesGQLType, func(c BlueprintFieldChange) any { return c.ReplicaChanges }),
+		"diskChange":           gqlutil.Typed(blueprintDiskChangeGQLType, func(c BlueprintFieldChange) any { return c.DiskChange }),
 	},
 })
 

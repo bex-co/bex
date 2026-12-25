@@ -1971,6 +1971,7 @@ func addChangedFields(action *BlueprintPlanAction, paths ...string) {
 // setChangedField adds or updates one changed-field entry (with its safe
 // non-secret From/To values) on action and keeps ChangedFields in path order.
 func setChangedField(action *BlueprintPlanAction, change BlueprintFieldChange) {
+	change.setDisplayValues(change.From, change.To)
 	action.Operation = BlueprintPlanUpdate
 	if idx := slices.IndexFunc(action.ChangedFields, func(c BlueprintFieldChange) bool { return c.Path == change.Path }); idx >= 0 {
 		action.ChangedFields[idx] = change

@@ -5,6 +5,7 @@ import type {
   ValidateBlueprintQuery,
 } from "@/graphql/definitions";
 import type {
+  BlueprintDisk,
   BlueprintPlanAction,
   BlueprintPreviewReason,
   BlueprintPreviewResult,
@@ -224,6 +225,22 @@ export function toPlanActions(
   return (actions ?? []).filter(nonNull).map(toPlanAction);
 }
 
+type FieldChangeData = NonNullable<
+  NonNullable<PlanActionLike["changedFields"]>[number]
+>;
+
+function toPlanDisk(
+  disk: NonNullable<FieldChangeData["diskChange"]>["from"],
+): BlueprintDisk | null {
+  return disk
+    ? {
+        name: disk.name ?? "",
+        mountPath: disk.mountPath ?? "",
+        sizeGB: disk.sizeGB ?? 0,
+      }
+    : null;
+}
+
 function toPlanAction(a: PlanActionLike): BlueprintPlanAction {
   return {
     operation: a.operation ?? "",
@@ -242,6 +259,12 @@ function toPlanAction(a: PlanActionLike): BlueprintPlanAction {
           from: c.from || null,
           to: c.to || null,
           maintenanceUriChange: c.maintenanceUriChange ?? null,
+          diskChange: c.diskChange
+            ? {
+                from: toPlanDisk(c.diskChange.from),
+                to: toPlanDisk(c.diskChange.to),
+              }
+            : null,
           envChanges: c.envChanges
             ? {
                 addedGroups: strings(c.envChanges.addedGroups) ?? [],

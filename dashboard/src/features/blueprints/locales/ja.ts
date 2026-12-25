@@ -102,6 +102,8 @@ const jaBlueprints: Record<string, string> = {
   "blueprints.previewOpNoop": "変更なし",
   "blueprints.previewOpError": "適用不可",
   "blueprints.previewChangedFields": "変更: {fields}",
+  "blueprints.previewRenameDisk":
+    "{resource} のディスク名を {from} から {to} に変更",
   "blueprints.previewKindService": "サービス",
   "blueprints.previewKindPostgres": "Postgres",
   "blueprints.previewKindKeyValue": "Key Value",

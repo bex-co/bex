@@ -117,6 +117,8 @@ const esBlueprints: Record<string, string> = {
   "blueprints.previewOpNoop": "Sin cambios",
   "blueprints.previewOpError": "No se puede aplicar",
   "blueprints.previewChangedFields": "Cambios: {fields}",
+  "blueprints.previewRenameDisk":
+    "Renombrar el disco de {resource} de {from} a {to}",
   "blueprints.previewKindService": "Servicio",
   "blueprints.previewKindPostgres": "Postgres",
   "blueprints.previewKindKeyValue": "Key Value",

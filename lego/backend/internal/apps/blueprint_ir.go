@@ -96,6 +96,8 @@ const (
 // non-secret display values. From/To are populated strictly from an explicit
 // allowlist of non-secret fields (blueprint_plan_values.go): plan output must
 // remain safe for `value`, generated env vars, secret files, and credentials.
+// They are never equal: a change they cannot tell apart shows neither
+// (setDisplayValues).
 type BlueprintFieldChange struct {
 	Path                 string                         `json:"path"`
 	From                 string                         `json:"from,omitempty"`
@@ -103,6 +105,16 @@ type BlueprintFieldChange struct {
 	ReplicaChanges       *BlueprintReplicaChanges       `json:"replicaChanges,omitempty"`
 	EnvChanges           *BlueprintEnvChanges           `json:"envChanges,omitempty"`
 	MaintenanceURIChange *BlueprintMaintenanceURIChange `json:"maintenanceUriChange,omitempty"`
+	DiskChange           *BlueprintDiskChange           `json:"diskChange,omitempty"`
+}
+
+// BlueprintDiskChange is a service's disk before and after: From and To on the
+// field are its mount path, which reads the same when only the size, which can
+// never be undone, or the name changes (w34-routine/628). From is absent for a
+// disk the sync adds.
+type BlueprintDiskChange struct {
+	From *ServiceDiskView `json:"from,omitempty"`
+	To   *ServiceDiskView `json:"to,omitempty"`
 }
 
 // BlueprintMaintenanceURIChange accompanies a simultaneous toggle. An

@@ -24,6 +24,8 @@ import (
 	"strconv"
 	"strings"
 
+	"k8s.io/utils/ptr"
+
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
@@ -138,6 +140,25 @@ func effectiveMaintenanceMode(m *appv1alpha1.MaintenanceModeSpec) MaintenanceMod
 	return mode
 }
 
+// setDisplayValues shows from and to, or neither when they read the same: the
+// field changed in a part they do not show, and two equal values would say
+// that nothing did (w34-routine/628).
+func (c *BlueprintFieldChange) setDisplayValues(from, to string) {
+	if from == to {
+		from, to = "", ""
+	}
+	c.From, c.To = from, to
+}
+
+// enrichDiskChange shows the mount path, which Render's sentence names, and
+// carries the whole disk beside it.
+func enrichDiskChange(change *BlueprintFieldChange, from, to *appv1alpha1.DiskSpec) {
+	change.setDisplayValues(diskMountPath(from), diskMountPath(to))
+	if before, after := serviceDiskView(from), serviceDiskView(to); !ptr.Equal(before, after) {
+		change.DiskChange = &BlueprintDiskChange{From: before, To: after}
+	}
+}
+
 // Keep the single-edit display values understood by older clients. When
 // both settings change, the toggle retains its slot and the page travels
 // alongside it on the same field.
@@ -204,8 +225,6 @@ func serviceFieldDisplayValues(path string, served, probe appv1alpha1.AppSpec, c
 		return renderAutoDeployTrigger(served), renderAutoDeployTrigger(probe)
 	case "renderSubdomainPolicy":
 		return effectiveSubdomainPolicy(served.SubdomainPolicy), effectiveSubdomainPolicy(probe.SubdomainPolicy)
-	case "disk":
-		return diskMountPath(served.Disk), diskMountPath(probe.Disk)
 	case "scaling":
 		return formatAutoscalingSummary(served.Autoscaling), formatAutoscalingSummary(probe.Autoscaling)
 	case "buildFilter":
@@ -225,11 +244,14 @@ func serviceFieldDisplayValues(path string, served, probe appv1alpha1.AppSpec, c
 
 func enrichServiceFieldChanges(changes []BlueprintFieldChange, served, probe appv1alpha1.AppSpec, currentBuildSource, desiredBuildSource, regCredName string) {
 	for i := range changes {
-		if changes[i].Path == "maintenanceMode" {
+		switch changes[i].Path {
+		case "maintenanceMode":
 			enrichMaintenanceChange(&changes[i], effectiveMaintenanceMode(served.MaintenanceMode), effectiveMaintenanceMode(probe.MaintenanceMode))
-			continue
+		case "disk":
+			enrichDiskChange(&changes[i], served.Disk, probe.Disk)
+		default:
+			changes[i].setDisplayValues(serviceFieldDisplayValues(changes[i].Path, served, probe, currentBuildSource, desiredBuildSource, regCredName))
 		}
-		changes[i].From, changes[i].To = serviceFieldDisplayValues(changes[i].Path, served, probe, currentBuildSource, desiredBuildSource, regCredName)
 	}
 }
 
@@ -239,7 +261,7 @@ func enrichBuildSourceFieldChanges(changes []BlueprintFieldChange, served, probe
 		if field == "envVars" {
 			continue
 		}
-		changes[i].From, changes[i].To = serviceFieldDisplayValues(field, served, probe, "", "", regCredName)
+		changes[i].setDisplayValues(serviceFieldDisplayValues(field, served, probe, "", "", regCredName))
 	}
 }
 
@@ -258,7 +280,7 @@ func enrichDatabaseFieldChanges(changes []BlueprintFieldChange, live, probe appv
 	for i := range changes {
 		switch changes[i].Path {
 		case "plan":
-			changes[i].From, changes[i].To = cmp.Or(live.Plan, "free"), cmp.Or(probe.Plan, "free")
+			changes[i].setDisplayValues(cmp.Or(live.Plan, "free"), cmp.Or(probe.Plan, "free"))
 		case "readReplicas":
 			removed := replicaNamesOnlyIn(live.ReadReplicas, probe.ReadReplicas)
 			added := replicaNamesOnlyIn(probe.ReadReplicas, live.ReadReplicas)
@@ -266,13 +288,13 @@ func enrichDatabaseFieldChanges(changes []BlueprintFieldChange, live, probe appv
 				changes[i].ReplicaChanges = &BlueprintReplicaChanges{Removed: removed, Added: added}
 			}
 		case "diskSizeGB":
-			changes[i].From, changes[i].To = strconv.Itoa(int(live.StorageGB)), strconv.Itoa(int(probe.StorageGB))
+			changes[i].setDisplayValues(strconv.Itoa(int(live.StorageGB)), strconv.Itoa(int(probe.StorageGB)))
 		case "highAvailability":
-			changes[i].From, changes[i].To = strconv.FormatBool(live.HighAvailability), strconv.FormatBool(probe.HighAvailability)
+			changes[i].setDisplayValues(strconv.FormatBool(live.HighAvailability), strconv.FormatBool(probe.HighAvailability))
 		case "storageAutoscalingEnabled":
-			changes[i].From, changes[i].To = strconv.FormatBool(live.DiskAutoscaling), strconv.FormatBool(probe.DiskAutoscaling)
+			changes[i].setDisplayValues(strconv.FormatBool(live.DiskAutoscaling), strconv.FormatBool(probe.DiskAutoscaling))
 		case "connectionPool":
-			changes[i].From, changes[i].To = strconv.FormatBool(live.Pooler), strconv.FormatBool(probe.Pooler)
+			changes[i].setDisplayValues(strconv.FormatBool(live.Pooler), strconv.FormatBool(probe.Pooler))
 		}
 	}
 }
@@ -281,11 +303,11 @@ func enrichKeyValueFieldChanges(changes []BlueprintFieldChange, live, probe appv
 	for i := range changes {
 		switch changes[i].Path {
 		case "plan":
-			changes[i].From, changes[i].To = cmp.Or(live.Plan, "free"), cmp.Or(probe.Plan, "free")
+			changes[i].setDisplayValues(cmp.Or(live.Plan, "free"), cmp.Or(probe.Plan, "free"))
 		case "maxmemoryPolicy":
-			changes[i].From, changes[i].To = live.MaxmemoryPolicy, probe.MaxmemoryPolicy
+			changes[i].setDisplayValues(live.MaxmemoryPolicy, probe.MaxmemoryPolicy)
 		case "persistenceMode":
-			changes[i].From, changes[i].To = live.PersistenceMode, probe.PersistenceMode
+			changes[i].setDisplayValues(live.PersistenceMode, probe.PersistenceMode)
 		}
 	}
 }

@@ -424,6 +424,121 @@ func TestBlueprintMaintenanceModeSurvivesApprovalPG(t *testing.T) {
 	checkSingleBlueprintActionThroughApproval(t, ctx, svc, bp.ID, owner, check)
 }
 
+// w34-routine/628: the plan is what is approved, and a disk only grows. from
+// and to are its mount path, so each part of the disk that changes reads in
+// diskChange, and a mount path that stays shows no pair of equal values.
+var diskPlanCases = []struct {
+	name, live, declared, from, to string
+	change                         *BlueprintDiskChange
+}{
+	{
+		"size", "{name: d, mountPath: /data, sizeGB: 5}", "{name: d, mountPath: /data, sizeGB: 500}", "", "",
+		&BlueprintDiskChange{From: &ServiceDiskView{"d", "/data", 5}, To: &ServiceDiskView{"d", "/data", 500}},
+	},
+	{
+		"name", "{name: d, mountPath: /data, sizeGB: 5}", "{name: e, mountPath: /data, sizeGB: 5}", "", "",
+		&BlueprintDiskChange{From: &ServiceDiskView{"d", "/data", 5}, To: &ServiceDiskView{"e", "/data", 5}},
+	},
+	{
+		"mount path", "{name: d, mountPath: /data, sizeGB: 5}", "{name: d, mountPath: /srv, sizeGB: 5}", "/data", "/srv",
+		&BlueprintDiskChange{From: &ServiceDiskView{"d", "/data", 5}, To: &ServiceDiskView{"d", "/srv", 5}},
+	},
+	{
+		"every part", "{name: d, mountPath: /data, sizeGB: 5}", "{name: e, mountPath: /srv, sizeGB: 6}", "/data", "/srv",
+		&BlueprintDiskChange{From: &ServiceDiskView{"d", "/data", 5}, To: &ServiceDiskView{"e", "/srv", 6}},
+	},
+	{
+		"added", "", "{name: d, mountPath: /data, sizeGB: 5}", "", "/data",
+		&BlueprintDiskChange{To: &ServiceDiskView{"d", "/data", 5}},
+	},
+	{"unchanged", "{name: d, mountPath: /data, sizeGB: 5}", "{name: d, mountPath: /data, sizeGB: 5}", "", "", nil},
+	{"size left out", "{name: d, mountPath: /data, sizeGB: 5}", "{name: d, mountPath: /data}", "", "", nil},
+}
+
+func imageServiceWithDisk(disk string) string {
+	if disk == "" {
+		return imageService
+	}
+	return imageService + "    disk: " + disk + "\n"
+}
+
+func TestBlueprintPlanStatesEachPartOfADiskThatChanges(t *testing.T) {
+	for _, tc := range diskPlanCases {
+		svc, _ := newService(nil)
+		if _, err := svc.DeployStack(context.Background(), DeployRequest{Manifest: imageServiceWithDisk(tc.live)}); err != nil {
+			t.Fatal(err)
+		}
+		for _, surface := range blueprintValidationSurfaces(t, svc) {
+			t.Run(tc.name+"/"+surface.name, func(t *testing.T) {
+				web := planAction(t, decodeRawPlanActions(t, surface.validate(t, imageServiceWithDisk(tc.declared))["plan"]), "web")
+				if tc.change == nil {
+					if web.Operation != BlueprintPlanNoop || len(web.ChangedFields) != 0 {
+						t.Fatalf("plan = %+v, want no change", web)
+					}
+					return
+				}
+				want := []BlueprintFieldChange{{Path: "disk", From: tc.from, To: tc.to, DiskChange: tc.change}}
+				if web.Operation != BlueprintPlanUpdate || !reflect.DeepEqual(web.ChangedFields, want) {
+					t.Fatalf("plan = %+v, want an update of %+v", web, want)
+				}
+			})
+		}
+	}
+}
+
+func TestBlueprintDiskGrowthSurvivesApprovalPG(t *testing.T) {
+	svc, _, _, ctx, owner := newRecreatePGService(t)
+	svc.GitFetcher = fakeBlueprintFetcher{contents: imageServiceWithDisk("{name: d, mountPath: /data, sizeGB: 5}")}
+	bp, err := svc.CreateBlueprint(ctx, owner, CreateBlueprintRequest{Repo: "https://github.com/acme/disk-" + owner, Branch: "main"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc.GitFetcher = fakeBlueprintFetcher{contents: imageServiceWithDisk("{name: d, mountPath: /data, sizeGB: 6}")}
+	want := []BlueprintFieldChange{{Path: "disk", DiskChange: &BlueprintDiskChange{
+		From: &ServiceDiskView{"d", "/data", 5}, To: &ServiceDiskView{"d", "/data", 6},
+	}}}
+	checkSingleBlueprintActionThroughApproval(t, ctx, svc, bp.ID, owner, func(actions []BlueprintPlanAction) {
+		t.Helper()
+		if len(actions) != 1 || actions[0].Operation != BlueprintPlanUpdate || !reflect.DeepEqual(actions[0].ChangedFields, want) {
+			t.Fatalf("actions = %+v, want one disk update %+v", actions, want)
+		}
+	})
+}
+
+// A field that changes in a part its display values leave out shows neither
+// value, as headers and routes do, rather than the same one twice.
+func TestBlueprintPlanShowsNoPairOfEqualValues(t *testing.T) {
+	const site = `services:
+  - name: web
+    type: web
+    runtime: static
+    repo: https://github.com/bex-co/site
+    branch: main
+    staticPublishPath: ./dist
+`
+	for _, tc := range []struct {
+		name, live, declared string
+		want                 []BlueprintFieldChange
+	}{
+		{"build filter that stays", site + "    buildFilter: {paths: [a/**]}\n", site + "    buildFilter: {paths: [b/**]}\n", []BlueprintFieldChange{{Path: "buildFilter"}}},
+		{"build filter added", site, site + "    buildFilter: {paths: [b/**]}\n", []BlueprintFieldChange{{Path: "buildFilter", To: "configured"}}},
+		{"build filter removed", site + "    buildFilter: {paths: [a/**]}\n", site, []BlueprintFieldChange{{Path: "buildFilter", From: "configured"}}},
+	} {
+		svc, _ := newService(nil)
+		if _, err := svc.DeployStack(context.Background(), DeployRequest{Manifest: tc.live}); err != nil {
+			t.Fatal(err)
+		}
+		for _, surface := range blueprintValidationSurfaces(t, svc) {
+			t.Run(tc.name+"/"+surface.name, func(t *testing.T) {
+				web := planAction(t, decodeRawPlanActions(t, surface.validate(t, tc.declared)["plan"]), "web")
+				if !reflect.DeepEqual(web.ChangedFields, tc.want) {
+					t.Fatalf("changedFields = %+v, want %+v", web.ChangedFields, tc.want)
+				}
+			})
+		}
+	}
+}
+
 func TestBlueprintSyncDetailBackwardsCompatPreT002PlanActions(t *testing.T) {
 	svc := &Service{}
 	legacyJSON := json.RawMessage(`[
