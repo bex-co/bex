@@ -1147,7 +1147,7 @@ func (s *Service) activeConnections(ctx context.Context, q MetricQuery, resource
 	}
 	series, err := s.DatastoreMetrics(ctx, DatastoreMetricQuery{
 		Kind: kind, Resource: resource, Metric: metric,
-		Start: q.Start, End: q.End, Resolution: q.Resolution, byResource: q.byResource,
+		Start: q.Start, End: q.End, Resolution: q.Resolution, byResource: q.restLabels,
 	})
 	if err != nil {
 		return nil, err
@@ -1222,7 +1222,7 @@ func (s *Service) datastoreAppMetricRead(ctx context.Context, q MetricQuery, res
 	series, err := s.datastoreMetricsInWindow(ctx, DatastoreMetricQuery{
 		Kind: kind, Resource: resource, Metric: q.Metric,
 		Start: q.Start, End: q.End, Resolution: q.Resolution,
-		Percentage: q.Percentage, byResource: q.byResource,
+		Percentage: q.Percentage, byResource: q.restLabels,
 	})
 	if err != nil {
 		return nil, err

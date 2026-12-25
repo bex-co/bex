@@ -70,7 +70,7 @@ func (s *Service) metricSeries(ctx context.Context, q MetricQuery, agg restAggre
 		return nil, s.checkEmptyMetricRead(ctx, resolved.WorkspaceID, q)
 	}
 	skip := skipsUnreadable(resolved, scope)
-	q.byResource = true
+	q.restLabels = true
 	var all []MetricSeries
 	for _, res := range resolved.IDs {
 		if core.IsDatastoreResource(res) {

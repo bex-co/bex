@@ -205,7 +205,8 @@ func labelFields(series []renderMetricSeries) []string {
 // HOST, METHOD and STATUS_CODE on metrics, datastoreMetrics and projectMetrics
 // alike. The labels the enum has no value for (quantile, aggregate, direction,
 // degraded_sources) are Bex extensions and keep their names. REST and MCP keep
-// the lowercase names Render's REST uses.
+// the lowercase names Render's REST uses, and label a service's instance
+// series service as well, which GraphQL leaves out (w6/405).
 func TestGraphQLMetricLabelNames(t *testing.T) {
 	svc, _ := projectFixture(t)
 	point := []MetricPoint{{Timestamp: fixedClock().Format(time.RFC3339), Value: 1}}
@@ -239,7 +240,7 @@ func TestGraphQLMetricLabelNames(t *testing.T) {
 		rest     string // the same read on REST, "" where REST has none
 		gql, raw string // each series' label fields on GraphQL and REST
 	}{
-		{"per-instance CPU", svc, `metrics(query: {` + web + `, name: "CPU"})`, "/v1/metrics/cpu?resource=web", "INSTANCE,RESOURCE", "instance,resource"},
+		{"per-instance CPU", svc, `metrics(query: {` + web + `, name: "CPU"})`, "/v1/metrics/cpu?resource=web", "INSTANCE,RESOURCE", "instance,resource,service"},
 		{"replica aggregate", svc, `metrics(query: {` + web + `, name: "CPU", aggregateAllMethod: "AVG"})`, "/v1/metrics/cpu?resource=web&aggregateAllMethod=AVG", "RESOURCE,aggregate", "aggregate,resource"},
 		{"status code breakdown", svc, `metrics(query: {` + web + `, name: "HTTP_REQUESTS", aggregateBy: ["STATUS_CODE"]})`, "/v1/metrics/http-requests?resource=web&aggregateBy=statusCode", "RESOURCE,STATUS_CODE", "resource,statusCode"},
 		{"host breakdown", svc, `metrics(query: {` + web + `, name: "HTTP_REQUESTS", aggregateBy: ["HOST"]})`, "/v1/metrics/http-requests?resource=web&aggregateBy=host", "HOST,RESOURCE", "host,resource"},
@@ -272,7 +273,7 @@ func TestGraphQLMetricLabelNames(t *testing.T) {
 		args map[string]any
 		want string
 	}{
-		{map[string]any{"resourceId": "web", "metricTypes": []string{"cpu_usage"}}, "instance,resource instance,resource"},
+		{map[string]any{"resourceId": "web", "metricTypes": []string{"cpu_usage"}}, "instance,resource,service instance,resource,service"},
 		{map[string]any{"resourceId": "web", "metricTypes": []string{"http_request_count"}, "aggregateHttpRequestCountsBy": "host"}, "host,resource"},
 	} {
 		res, err := mcpSession(t, svc).CallTool(context.Background(), &mcp.CallToolParams{Name: "get_metrics", Arguments: tc.args})

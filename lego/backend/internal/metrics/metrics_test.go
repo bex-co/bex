@@ -876,8 +876,8 @@ func TestRESTMetricsShapeAndErrors(t *testing.T) {
 	if len(series) != 1 || series[0].Unit != unitCores || series[0].Values[0].Value != 0.5 {
 		t.Fatalf("cpu series: %+v", series)
 	}
-	// labels sorted {field,value}: instance before resource.
-	if len(series[0].Labels) != 2 || series[0].Labels[0].Field != "instance" || series[0].Labels[1].Field != "resource" {
+	// labels sorted {field,value}: instance, resource, then service (w6/405).
+	if len(series[0].Labels) != 3 || series[0].Labels[0].Field != "instance" || series[0].Labels[1].Field != "resource" || series[0].Labels[2] != (renderMetricLabel{Field: LabelService, Value: "web"}) {
 		t.Errorf("labels should be sorted: %+v", series[0].Labels)
 	}
 	_ = json.Unmarshal(serveREST(svc, "/v1/metrics/instance-count?resource=web").Body.Bytes(), &series)

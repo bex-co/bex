@@ -378,6 +378,7 @@ Render names a series' labels one way on its REST API and MCP server and another
 | --- | --- | --- |
 | the resource the series is for | `resource` | `RESOURCE` |
 | a per-instance series' instance | `instance` | `INSTANCE` |
+| the service a service's instance series and its `bandwidth` are for, not a cron job's (w6/317, w6/405) | `service` | — |
 | a host breakdown's request host | `host` | `HOST` |
 | a method breakdown's method (GraphQL `aggregateBy: ["METHOD"]` only) | — | `METHOD` |
 | a status breakdown's code | `statusCode` | `STATUS_CODE` |

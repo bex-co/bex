@@ -189,10 +189,12 @@ type MetricQuery struct {
 	// (parseRESTStatusCode, w6/342): the read judges the rest and reads
 	// nothing.
 	statusCodeMatchesNone bool
-	// byResource answers a one-instance Postgres's series by its resource,
-	// as Render's REST reads and MCP get_metrics do
-	// (DatastoreMetricQuery.byResource, w6/389).
-	byResource bool
+	// restLabels marks a read REST or MCP get_metrics answers, which label
+	// series as Render's REST reads do: a one-instance Postgres's by its
+	// resource (DatastoreMetricQuery.byResource, w6/389), and each instance's
+	// series of a service with its service (labelServiceInstances, w6/405).
+	// GraphQL keeps the labels Render's dashboard reads.
+	restLabels bool
 	// Host/Path carry Render's host/path request filters. Traefik's Prometheus
 	// counters (service- and router-level) carry no host or path axis — even with
 	// addRoutersLabels the router label is the router NAME, not the matched
@@ -863,7 +865,13 @@ func (s *Service) metrics(ctx context.Context, q MetricQuery, capWindow bool) ([
 			}
 		}
 	}
-	return applyInstanceSelection(q, series, live)
+	if series, err = applyInstanceSelection(q, series, live); err != nil {
+		return nil, err
+	}
+	if q.restLabels && app.Spec.Type != appv1alpha1.TypeCronJob {
+		labelServiceInstances(q.App, series)
+	}
+	return series, nil
 }
 
 // checkMetricFilters normalizes q's request filters and judges every argument

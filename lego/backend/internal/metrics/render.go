@@ -86,6 +86,20 @@ func restStatusCode(s MetricSeries, groupBy string) MetricSeries {
 	return s
 }
 
+// labelServiceInstances labels each instance's series with service, as
+// Render's REST reads label a web service's cpu, memory, cpu-limit and
+// memory-limit series service beside instance and resource (read live
+// 2026-12-25, w6/405). Render's cron job series carry no service, so the
+// caller leaves cron jobs out. A series with no instance (instance-count, the
+// request reads, a collapse) carries none, as on Render.
+func labelServiceInstances(service string, series []MetricSeries) {
+	for i := range series {
+		if series[i].Labels["instance"] != "" {
+			series[i].SetLabel(LabelService, service)
+		}
+	}
+}
+
 // isReplicationLagMetric reports whether metric is a read replica's replay
 // or apply lag, whose series name the replica rather than an instance.
 func isReplicationLagMetric(metric string) bool {
