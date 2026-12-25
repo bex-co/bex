@@ -328,6 +328,25 @@ func (lockedStore) WithEnvironmentLock(context.Context, string, func() error) er
 	return store.ErrEnvironmentLocked
 }
 
+// The wait for the workspace's network isolation is part of the one wait a call
+// has, which must fit in a GraphQL document's time.
+func TestAnIsolationChangeWaitsNoLongerThanAnother(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		svc, _, _, _, id := environmentWithMembers(t, func(f *fakeStore) EnvironmentStore { return lockedStore{f} })
+		svc.EnforceIsolation = func(context.Context, string) error {
+			time.Sleep(store.IsolationTurnWait)
+			return nil
+		}
+		on, began := true, time.Now()
+		if _, err := svc.Update(ctxAs("user-a"), id, EnvironmentPatch{NetworkIsolationEnabled: &on}); !errors.Is(err, core.ErrConflict) {
+			t.Fatalf("Update = %v, want a conflict", err)
+		}
+		if took := time.Since(began); took <= store.IsolationTurnWait || took > aclTurnWait {
+			t.Errorf("answered after %s, want more than %s and at most %s", took, store.IsolationTurnWait, aclTurnWait)
+		}
+	})
+}
+
 // An update takes the permission that the environment needs when it is written.
 func TestAnUpdateIsJudgedOnTheEnvironmentItChanges(t *testing.T) {
 	open, notIsolated, everyone := ProtectedStatusUnprotected, false, []core.IPAllowListEntry{{CIDRBlock: "0.0.0.0/0"}}

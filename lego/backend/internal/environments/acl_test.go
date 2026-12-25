@@ -210,6 +210,22 @@ func TestIsolationIsEnforcedThroughPoliciesAndEnvironmentLabel(t *testing.T) {
 		if got := getApp(t, cl, "web").Labels[core.LabelEnvironment]; got != id.EnvironmentStorageID(e.ID) {
 			t.Errorf("a toggle must keep the environment label, got %q", got)
 		}
+		// The same request again may be the retry of one that only saved.
+		ensured = nil
+		if _, err := svc.Update(ctxAs("user-a"), e.ID, EnvironmentPatch{NetworkIsolationEnabled: &on}); err != nil {
+			t.Fatalf("Update(%v): %v", on, err)
+		}
+		if !slices.Equal(ensured, []string{"tea-a"}) {
+			t.Errorf("asking again for isolation %v must converge the workspace's policies once, got %v", on, ensured)
+		}
+		ensured = nil
+		protected := ProtectedStatusProtected
+		if _, err := svc.Update(ctxAs("user-a"), e.ID, EnvironmentPatch{ProtectedStatus: &protected}); err != nil {
+			t.Fatalf("Update(protected): %v", err)
+		}
+		if len(ensured) != 0 {
+			t.Errorf("a call that does not name isolation converges no policy, got %v", ensured)
+		}
 	}
 
 	svc.SetACL(ctxAs("user-a"), e.ID, ProtectedStatusUnprotected, true, nil)

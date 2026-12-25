@@ -102,9 +102,10 @@ func refuseDeletingSubject(ctx context.Context, tx pgx.Tx, subject string) error
 // locks, by kind, so a burst queues here instead of filling bex-db. A caller
 // may hold one kind while it takes a later one, never an earlier or the same:
 // a workspace's, then a service's serving domains, then an innermost one: a
-// service's deploy trigger, an environment group's content (w36/027), or an
-// environment's access settings (w34-routine/632). Those share a limit because
-// bex-db has no connections left for another.
+// service's deploy trigger, an environment group's content (w36/027), an
+// environment's access settings (w34-routine/632), or a workspace's network
+// isolation (w34-routine/633). Those share a limit because bex-db has no
+// connections left for another.
 type requestLockConns struct {
 	workspace, servingDomain, innermost *semaphore.Weighted
 }
@@ -192,15 +193,32 @@ func (s *PGStore) WithServingDomainLock(ctx context.Context, appID string, fn fu
 // ErrEnvironmentLocked is an environment lock another call holds. Nothing ran.
 var ErrEnvironmentLocked = errors.New("environment is locked by another call")
 
+// ErrIsolationLocked is a workspace's network isolation lock another call
+// holds. Nothing ran.
+var ErrIsolationLocked = errors.New("network isolation is locked by another call")
+
 // WithEnvironmentLock runs fn while holding a Postgres advisory lock for
 // applying one environment's access settings to its members. A lock another call
 // holds answers ErrEnvironmentLocked at once, before fn runs: waiting here would
 // keep one of the few connections request locks may open.
 func (s *PGStore) WithEnvironmentLock(ctx context.Context, id string, fn func() error) error {
+	return s.tryInnermostLock(ctx, "environment-acl:"+id, ErrEnvironmentLocked, fn)
+}
+
+// WithIsolationLock runs fn while holding a Postgres advisory lock for writing
+// one workspace's network isolation policies. A lock another call holds answers
+// ErrIsolationLocked at once, as WithEnvironmentLock answers.
+func (s *PGStore) WithIsolationLock(ctx context.Context, workspaceID string, fn func() error) error {
+	return s.tryInnermostLock(ctx, "workspace-isolation:"+workspaceID, ErrIsolationLocked, fn)
+}
+
+// tryInnermostLock runs fn holding key's advisory lock, or answers held when
+// another call holds it.
+func (s *PGStore) tryInnermostLock(ctx context.Context, key string, held error, fn func() error) error {
 	return s.withRequestLockConn(ctx, s.requestLocks.innermost, func(conn *pgx.Conn) error {
-		ran, err := tryLocked(ctx, conn, "environment-acl:"+id, fn)
+		ran, err := tryLocked(ctx, conn, key, fn)
 		if err == nil && !ran {
-			return ErrEnvironmentLocked
+			return held
 		}
 		return err
 	})

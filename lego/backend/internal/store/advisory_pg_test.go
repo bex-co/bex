@@ -243,6 +243,7 @@ func TestRequestLocksLeaveTheQueryPoolFree(t *testing.T) {
 		"serving domain":            (*PGStore).WithServingDomainLock,
 		"trigger":                   (*PGStore).WithAppAdvisoryLock,
 		"environment":               (*PGStore).WithEnvironmentLock,
+		"network isolation":         (*PGStore).WithIsolationLock,
 		"nested":                    nested,
 		"environment group":         group((*PGStore).WithEnvGroupContentLock),
 		"environment group, shared": group((*PGStore).WithEnvGroupContentReadLock),
@@ -251,7 +252,7 @@ func TestRequestLocksLeaveTheQueryPoolFree(t *testing.T) {
 			t.Run(name+", "+key, func(t *testing.T) {
 				st, ctx := newPoolTestStore(t, 4)
 				// A second holder of these is refused at once instead of waiting.
-				refused := map[string]error{"environment group": ErrEnvGroupLocked, "environment": ErrEnvironmentLocked}[name]
+				refused := map[string]error{"environment group": ErrEnvGroupLocked, "environment": ErrEnvironmentLocked, "network isolation": ErrIsolationLocked}[name]
 				if key != "one key" {
 					refused = nil
 				}

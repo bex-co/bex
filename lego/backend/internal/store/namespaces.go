@@ -121,6 +121,9 @@ type NamespaceReconciler struct {
 	SandboxPodSecurity string
 
 	kick chan struct{}
+	// isolationTurns orders this process's calls of EnsureEnvironmentIsolation
+	// for one workspace.
+	isolationTurns core.Turns
 }
 
 // NewNamespaceReconciler builds a reconciler with the default resync period.
@@ -195,9 +198,39 @@ func (r *NamespaceReconciler) ReconcileOnce(ctx context.Context) error {
 // it a first create within one resync period of onboarding fails with a
 // namespace NotFound (w2/026). Failures here are NOT collected per-object the
 // way ReconcileOnce collects per-workspace — the caller is a request waiting
-// on this one workspace, so the first error returns immediately. It reads only
-// the workspace's own two namespaces.
+// on this one workspace, so the first error returns immediately, except a
+// conflict with another writer, after which it starts over. It reads only the
+// workspace's own two namespaces.
 func (r *NamespaceReconciler) EnsureWorkspace(ctx context.Context, workspaceID string) error {
+	return startOverOnConflict(ctx, func() error { return r.convergeWorkspace(ctx, workspaceID) })
+}
+
+// startOverOnConflict runs converge until no other writer changes what it read
+// before it writes. Each try reads everything again, the database's settings
+// too: writing the same policy again would undo what the other writer had
+// added to it (w34-routine/633). A converge that keeps losing ends when
+// core.Contention does, with its last conflict.
+func startOverOnConflict(ctx context.Context, converge func() error) error {
+	var tries core.Contention
+	for {
+		err := converge()
+		if !lostToAnotherWriter(err) {
+			return err
+		}
+		if err := tries.Wait(ctx, err); err != nil {
+			return err
+		}
+	}
+}
+
+// lostToAnotherWriter reports whether apply failed because another writer
+// updated or created the object after the converge read the cluster.
+func lostToAnotherWriter(err error) bool {
+	return apierrors.IsConflict(err) || apierrors.IsAlreadyExists(err)
+}
+
+// convergeWorkspace is one try of EnsureWorkspace.
+func (r *NamespaceReconciler) convergeWorkspace(ctx context.Context, workspaceID string) error {
 	t, err := r.Store.GetTenant(ctx, workspaceID)
 	if err != nil {
 		return fmt.Errorf("get workspace %s: %w", workspaceID, err)
@@ -333,20 +366,67 @@ func (r *NamespaceReconciler) ensureNamespace(ctx context.Context, snap *managed
 // allows and RoleBindings inside the request (w4/648); the periodic resync
 // still converges the rest. A workspace whose namespace does not exist yet
 // gets the full EnsureWorkspace instead, which provisions the same policies.
+//
+// All of a workspace's environments share allow-same-namespace, so the calls
+// for one workspace take turns, across replicas too, and each applies the
+// settings it finds in its turn: what is saved when it is called is enforced
+// when it returns (w34-routine/633). It takes one of PGStore's innermost request
+// locks, so the caller must hold none. The resync takes no turn: once a toggle
+// has written first, the resync's write is refused, and the next one reads
+// again.
 func (r *NamespaceReconciler) EnsureEnvironmentIsolation(ctx context.Context, workspaceID string) error {
+	outlasted := fmt.Errorf("%w: the change was saved, but the workspace's network isolation does not follow it yet, because other changes to it were being applied at the same time; it will within about a minute", core.ErrConflict)
+	err := r.isolationTurns.Take(ctx, workspaceID, time.Now().Add(IsolationTurnWait), ErrIsolationLocked, outlasted, func() error {
+		return r.withIsolationLock(ctx, workspaceID, func() error {
+			return startOverOnConflict(ctx, func() error { return r.convergeIsolation(ctx, workspaceID) })
+		})
+	})
+	if lostToAnotherWriter(err) {
+		return outlasted
+	}
+	return err
+}
+
+// IsolationTurnWait is how long EnsureEnvironmentIsolation waits for the
+// workspace's other calls of it. 20 at once are done in about four seconds when
+// each takes 200 ms.
+const IsolationTurnWait = 10 * time.Second
+
+type isolationLocker interface {
+	WithIsolationLock(context.Context, string, func() error) error
+}
+
+// The production store must lock, or two replicas would apply a workspace's
+// isolation at once.
+var _ isolationLocker = (*PGStore)(nil)
+
+// withIsolationLock runs fn under the workspace's isolation lock. A store
+// without one (test fakes) has no other replica.
+func (r *NamespaceReconciler) withIsolationLock(ctx context.Context, workspaceID string, fn func() error) error {
+	if locker, ok := r.Store.(isolationLocker); ok {
+		return locker.WithIsolationLock(ctx, workspaceID, fn)
+	}
+	return fn()
+}
+
+// convergeIsolation is one try of EnsureEnvironmentIsolation. It reads the
+// policies before the settings, as ensureNamespace does: a policy another writer
+// replaced since is then refused with a conflict, never overwritten with the
+// settings from before.
+func (r *NamespaceReconciler) convergeIsolation(ctx context.Context, workspaceID string) error {
 	name := WorkspaceNamespace(workspaceID)
 	if err := r.Client.Get(ctx, client.ObjectKey{Name: name}, &corev1.Namespace{}); err != nil {
 		if apierrors.IsNotFound(err) {
-			return r.EnsureWorkspace(ctx, workspaceID)
+			return r.convergeWorkspace(ctx, workspaceID)
 		}
 		return fmt.Errorf("workspace %s hosting namespace: %w", workspaceID, err)
 	}
-	isolated, err := r.isolatedEnvironments(ctx, workspaceID)
-	if err != nil {
-		return fmt.Errorf("workspace %s: %w", workspaceID, err)
-	}
 	snap := newManagedSnapshot()
 	if err := r.readManaged(ctx, snap, []client.ObjectList{&networkingv1.NetworkPolicyList{}}, client.InNamespace(name)); err != nil {
+		return fmt.Errorf("workspace %s: %w", workspaceID, err)
+	}
+	isolated, err := r.isolatedEnvironments(ctx, workspaceID)
+	if err != nil {
 		return fmt.Errorf("workspace %s: %w", workspaceID, err)
 	}
 	allows := []*networkingv1.NetworkPolicy{sameNamespaceNetworkPolicy(name, isolated)}
@@ -540,9 +620,11 @@ func (r *NamespaceReconciler) readNamespace(ctx context.Context, snap *managedSn
 // we don't manage surfaces as an error the caller collects rather than being
 // silently overwritten. An update carries the resource version the snapshot
 // read, so it never overwrites a write made since; it fails with a conflict,
-// and the next converge reads again.
+// and the next converge reads again. A managed object created since fails
+// AlreadyExists the same way, unless it is as desired.
 func (r *NamespaceReconciler) apply(ctx context.Context, snap *managedSnapshot, obj client.Object) error {
 	existing := snap.get(obj)
+	var createdSince error
 	if existing == nil {
 		err := r.Client.Create(ctx, obj)
 		if err == nil {
@@ -552,6 +634,7 @@ func (r *NamespaceReconciler) apply(ctx context.Context, snap *managedSnapshot, 
 		if !apierrors.IsAlreadyExists(err) {
 			return err
 		}
+		createdSince = err
 		existing = obj.DeepCopyObject().(client.Object)
 		if err := r.Client.Get(ctx, client.ObjectKeyFromObject(obj), existing); err != nil {
 			return err
@@ -576,6 +659,9 @@ func (r *NamespaceReconciler) apply(ctx context.Context, snap *managedSnapshot, 
 	}
 	if unchanged(existing, obj) {
 		return nil
+	}
+	if createdSince != nil {
+		return createdSince
 	}
 	obj.SetResourceVersion(existing.GetResourceVersion())
 	if err := r.Client.Update(ctx, obj); err != nil {

@@ -1003,11 +1003,11 @@ func (s *Service) createWithACL(ctx context.Context, req CreateEnvironmentReques
 	if req.IPAllowList != nil {
 		patch.IPAllowList = &req.IPAllowList
 	}
-	before, after, err := s.Store.UpdateEnvironmentACL(ctx, e.ID, patch)
+	_, after, err := s.Store.UpdateEnvironmentACL(ctx, e.ID, patch)
 	if err != nil {
 		return EnvironmentView{}, "", store.MapError(err)
 	}
-	v, err := s.enforceACL(ctx, after, before.NetworkIsolationEnabled != after.NetworkIsolationEnabled)
+	v, err := s.enforceACL(ctx, after, after.NetworkIsolationEnabled)
 	return v, p.TenantID, err
 }
 
@@ -2401,7 +2401,7 @@ func (s *Service) applyACL(ctx context.Context, relation string, e store.Environ
 	if protection, isolation, ipRules := aclChanges(e, patch.Apply(e)); !protection && !isolation && !ipRules {
 		// Applied again: this may be the retry of a call that saved these
 		// settings and then failed.
-		return s.enforceACL(core.WithDeferredAllowedWriteAudit(ctx), e, false)
+		return s.enforceACL(core.WithDeferredAllowedWriteAudit(ctx), e, patch.NetworkIsolationEnabled != nil)
 	}
 	before, after, err := s.Store.UpdateEnvironmentACL(ctx, e.ID, patch)
 	if err != nil {
@@ -2422,7 +2422,7 @@ func (s *Service) applyACL(ctx context.Context, relation string, e store.Environ
 			}
 		}
 	}
-	return s.enforceACL(ctx, after, isolation)
+	return s.enforceACL(ctx, after, patch.NetworkIsolationEnabled != nil)
 }
 
 // aclChanges reports which access settings differ between two states of one
@@ -2439,19 +2439,22 @@ func environmentTarget(e store.Environment) string {
 }
 
 // enforceACL puts e's saved access settings into effect, and answers the
-// environment they are in effect on. toggled is a change of its isolation.
-func (s *Service) enforceACL(ctx context.Context, e store.Environment, toggled bool) (EnvironmentView, error) {
+// environment they are in effect on. isolation says whether the call asked for
+// its network isolation, on or off, changed or not.
+func (s *Service) enforceACL(ctx context.Context, e store.Environment, isolation bool) (EnvironmentView, error) {
+	until := time.Now().Add(aclTurnWait)
 	// The boundary is the workspace's NetworkPolicies, which select pods by
 	// their environment id: converging them is the whole toggle, in effect on
 	// the running pods before this returns (w4/m342). The labels projectACL
 	// stamps only keep the operator's per-store policies and pod labels in
-	// step. A failed converge heals on the namespace reconciler's next resync.
-	if toggled {
+	// step. A failed converge heals on the namespace reconciler's next resync,
+	// or when the same call is sent again.
+	if isolation {
 		if err := s.EnforceEnvironmentIsolation(ctx, e.TenantID); err != nil {
 			return EnvironmentView{}, err
 		}
 	}
-	e, sids, err := s.projectACL(ctx, e.ID)
+	e, sids, err := s.projectACL(ctx, e.ID, until)
 	if err != nil {
 		return EnvironmentView{}, err
 	}
@@ -2459,16 +2462,18 @@ func (s *Service) enforceACL(ctx context.Context, e store.Environment, toggled b
 }
 
 // aclTurnWait is how long a call waits for others to apply the environment's
-// access settings before it applies them too. What is left of the 25 seconds a
-// GraphQL document gets, the shortest budget a caller has, is for its own work.
+// access settings before it applies them too, its wait for the workspace's
+// network isolation included (store.IsolationTurnWait). What is left of the 25
+// seconds a GraphQL document gets, the shortest budget a caller has, is for its
+// own work.
 const aclTurnWait = 18 * time.Second
 
 // projectACL applies environment id's access settings to its services and
 // datastores, and returns the environment and the services. Calls take turns,
 // across replicas too, and each applies the row as it finds it in its turn: one
 // that applied the row it saved could put back, on a member, what a later call
-// had already replaced.
-func (s *Service) projectACL(ctx context.Context, id string) (e store.Environment, sids []string, err error) {
+// had already replaced. The wait for a turn ends at until.
+func (s *Service) projectACL(ctx context.Context, id string, until time.Time) (e store.Environment, sids []string, err error) {
 	// The turn runs a closure, which names no verb.
 	ctx = core.WithAuditVerb(ctx, core.CurrentVerb(ctx))
 	apply := func() (err error) {
@@ -2486,7 +2491,7 @@ func (s *Service) projectACL(ctx context.Context, id string) (e store.Environmen
 		return s.propagateEnvironmentLayer(ctx, e.TenantID, e.ID, sids, core.EnvironmentLayerCIDRs(e.IPAllowList), e.NetworkIsolationEnabled)
 	}
 	outlasted := fmt.Errorf("%w: the environment's access settings were saved, but are not applied to all of its services yet, because other changes to them were being applied at the same time; send the same request again", core.ErrConflict)
-	err = s.aclTurns.Take(ctx, id, time.Now().Add(aclTurnWait), store.ErrEnvironmentLocked, outlasted, func() error {
+	err = s.aclTurns.Take(ctx, id, until, store.ErrEnvironmentLocked, outlasted, func() error {
 		return s.Store.WithEnvironmentLock(ctx, id, apply)
 	})
 	return e, sids, store.MapError(err)

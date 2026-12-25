@@ -23,6 +23,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
@@ -49,6 +51,7 @@ type environmentsStore struct {
 	*memStore
 	environments []Environment
 	err          error
+	afterList    func() // runs once a converge has read the environments
 }
 
 func (s *environmentsStore) ListWorkspaceEnvironments(_ context.Context, tenantID string) ([]Environment, error) {
@@ -57,6 +60,9 @@ func (s *environmentsStore) ListWorkspaceEnvironments(_ context.Context, tenantI
 		if e.TenantID == tenantID {
 			out = append(out, e)
 		}
+	}
+	if s.afterList != nil {
+		s.afterList()
 	}
 	return out, s.err
 }
@@ -460,6 +466,115 @@ func TestEnvironmentIsolationProvisionsAMissingNamespace(t *testing.T) {
 	h.ensure(t)
 	if h.policy(t, "isolate-evm-a") == nil || h.policy(t, "allow-dns-egress") == nil {
 		t.Errorf("a missing namespace must be provisioned in full, writes: %v", h.writes)
+	}
+}
+
+// w34-routine/633: another writer isolates a second environment while a
+// converge is between its reads and its writes. The converge starts over, so
+// both environments end up isolated, whichever read the other writer came
+// after, and whether it updated the policies or created them.
+func TestAConvergeStartsOverWhenAnotherWriterCameFirst(t *testing.T) {
+	ctx := context.Background()
+	for _, provisioned := range []bool{true, false} {
+		for _, after := range []string{"policies", "environments"} {
+			for _, converge := range []string{"EnsureWorkspace", "EnsureEnvironmentIsolation"} {
+				t.Run(fmt.Sprintf("%s, provisioned %v, after it read the %s", converge, provisioned, after), func(t *testing.T) {
+					h := newIsolationHarness(t)
+					if provisioned {
+						h.ensure(t)
+					}
+					if converge == "EnsureEnvironmentIsolation" {
+						h.converge = h.r.EnsureEnvironmentIsolation
+					}
+					other := NewNamespaceReconciler(h.cl, h.st)
+					came := false
+					comeFirst := func() {
+						if came {
+							return
+						}
+						came = true
+						h.setIsolation("evm-b", true)
+						if err := other.EnsureEnvironmentIsolation(ctx, h.tenant.ID); err != nil {
+							t.Errorf("the other writer: %v", err)
+						}
+					}
+					if after == "environments" {
+						h.st.afterList = comeFirst
+					} else {
+						h.r.Client = interceptor.NewClient(h.cl.(client.WithWatch), interceptor.Funcs{
+							Get: func(ctx context.Context, cl client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+								err := cl.Get(ctx, key, obj, opts...)
+								if !provisioned { // a missing namespace has no policies to list
+									comeFirst()
+								}
+								return err
+							},
+							List: func(ctx context.Context, cl client.WithWatch, list client.ObjectList, opts ...client.ListOption) error {
+								err := cl.List(ctx, list, opts...)
+								if _, ok := list.(*networkingv1.NetworkPolicyList); ok {
+									comeFirst()
+								}
+								return err
+							},
+						})
+					}
+
+					h.setIsolation("evm-a", true)
+					h.ensure(t)
+					if !came {
+						t.Fatal("the other writer never came")
+					}
+					clause := environmentClause(h.policy(t, "allow-same-namespace").Spec.PodSelector)
+					if clause == nil || !slices.Equal(clause.Values, []string{"evm-a", "evm-b"}) {
+						t.Errorf("allow-same-namespace leaves out %+v, want both environments", clause)
+					}
+					if h.policy(t, "isolate-evm-a") == nil || h.policy(t, "isolate-evm-b") == nil {
+						t.Error("each environment must have its boundary")
+					}
+				})
+			}
+		}
+	}
+}
+
+// heldIsolationStore is a store whose isolation locks another replica never
+// lets go.
+type heldIsolationStore struct{ *environmentsStore }
+
+func (heldIsolationStore) WithIsolationLock(context.Context, string, func() error) error {
+	return ErrIsolationLocked
+}
+
+// A toggle that never gets its turn, or loses to another writer each time, ends
+// with a conflict that says the change was saved.
+func TestAToggleThatNeverGetsThroughSaysItWasSaved(t *testing.T) {
+	const refusal = "conflict: the change was saved, but the workspace's network isolation does not follow it yet, because other changes to it were being applied at the same time; it will within about a minute"
+	for name, block := range map[string]func(*isolationHarness){
+		"another replica holds the lock": func(h *isolationHarness) { h.r.Store = heldIsolationStore{h.st} },
+		"every update conflicts": func(h *isolationHarness) {
+			h.r.Client = interceptor.NewClient(h.cl.(client.WithWatch), interceptor.Funcs{
+				Update: func(_ context.Context, _ client.WithWatch, obj client.Object, _ ...client.UpdateOption) error {
+					return apierrors.NewConflict(networkingv1.Resource("networkpolicies"), obj.GetName(), errors.New("modified"))
+				},
+			})
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				h := newIsolationHarness(t)
+				h.ensure(t)
+				h.setIsolation("evm-a", true)
+				block(h)
+				began := time.Now()
+				err := h.r.EnsureEnvironmentIsolation(context.Background(), h.tenant.ID)
+				if !errors.Is(err, core.ErrConflict) || err.Error() != refusal {
+					t.Errorf("the toggle = %v, want %q", err, refusal)
+				}
+				if took := time.Since(began); took > IsolationTurnWait {
+					t.Errorf("answered after %s, want at most %s", took, IsolationTurnWait)
+				}
+			})
+		})
 	}
 }
 

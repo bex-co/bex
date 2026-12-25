@@ -399,6 +399,48 @@ func TestBlueprintKeepsIPRulesSavedDuringTheSync(t *testing.T) {
 	}
 }
 
+// w34-routine/633: a sync that saved an environment's isolation and could not
+// enforce it fails, and the next sync enforces it, though it changes nothing. A
+// Blueprint that declares no isolation enforces none.
+func TestBlueprintSyncEnforcesTheIsolationItDeclares(t *testing.T) {
+	base := groupedImageService("shop", "staging")
+	st := &blueprintGroupingTestStore{recordingStore: &recordingStore{}}
+	svc, _ := newTenantStoreService(fakeWorkspace{"id-a": "tea-a"}, st)
+	svc.BlueprintGroups = st
+	svc.Environments = st
+	var enforced []bool // the isolation saved each time
+	var down error
+	svc.EnforceIsolation = func(_ context.Context, workspaceID string) error {
+		if workspaceID != "tea-a" {
+			t.Errorf("enforced isolation in %q, want tea-a", workspaceID)
+		}
+		enforced = append(enforced, storedEnvironment(t, st, "shop", "staging").NetworkIsolationEnabled)
+		return down
+	}
+	ctx := core.WithIdentity(context.Background(), core.Identity{Subject: "id-a", Method: "oauth2"})
+	sync := func(manifest string) error {
+		_, err := svc.DeployStack(ctx, DeployRequest{OwnerID: "tea-a", Manifest: manifest})
+		return err
+	}
+	if err := sync(base); err != nil || len(enforced) != 0 {
+		t.Fatalf("a sync that declares no isolation = %v and enforced %v, want none", err, enforced)
+	}
+	for _, on := range []bool{true, false} {
+		manifest := declaringEnvironment(t, base, "shop", "staging", isolationBlock(map[bool]string{true: "enabled", false: "disabled"}[on]))
+		enforced, down = nil, errors.New("api server unavailable")
+		if err := sync(manifest); !errors.Is(err, down) {
+			t.Errorf("isolation %v that is not enforced = %v, want the failure", on, err)
+		}
+		down = nil
+		if err := sync(manifest); err != nil {
+			t.Errorf("the same sync again: %v", err)
+		}
+		if !slices.Equal(enforced, []bool{on, on}) {
+			t.Errorf("isolation %v: the two syncs enforced %v, want it each time", on, enforced)
+		}
+	}
+}
+
 // w37/029: a Blueprint sync that changes an existing environment's protection
 // or network isolation records Render's per-setting events (environments.SetProtection
 // -> ChangeEnvironmentProtectionEvent, environments.SetNetworkIsolation ->

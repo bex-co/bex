@@ -651,10 +651,11 @@ func (b *Base) EnforceEnvironmentIsolation(ctx context.Context, tenantID string)
 	if b == nil || b.EnforceIsolation == nil || tenantID == "" || tenantID == DefaultTenant {
 		return nil
 	}
-	if err := b.EnforceIsolation(ctx, tenantID); err != nil {
+	err := b.EnforceIsolation(ctx, tenantID)
+	if err != nil && !errors.Is(err, ErrConflict) { // a conflict already says what the caller needs
 		return fmt.Errorf("enforcing environment network isolation: %w", err)
 	}
-	return nil
+	return err
 }
 
 // ensuresNamespacesFor reports whether tenantID's namespaces are this
