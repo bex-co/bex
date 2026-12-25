@@ -38,6 +38,12 @@ The workspace notification setting (w10/m1182), with the bearer
       PATCH FILE's values back, check the answer carries them, then delete
       FILE. A failed restore keeps FILE.
 
+Fixtures a run left behind
+  stale-fixtures --jar JAR [--owner-id ID]
+      List the services, databases and key values named qa-… that are over
+      2 hours old in the workspace (default bex-canary), with their plans.
+      Reads only. `scripts/qa-login.sh --logout` runs it.
+
 MCP (POST URL, default https://api.bex.co/mcp; the bearer is FILE's key)
   initialize [--protocol-version V]   tools-list   call TOOL [JSON-ARGS]
   rpc METHOD [JSON-PARAMS]   notify METHOD [JSON-PARAMS]
@@ -590,6 +596,44 @@ def cmd_revoke_key(args):
     out(f"ok id={record['id']} {gone}; removed {args.revoke_key_file}")
 
 
+# bex-canary, the QA user's workspace, and the 2 hours a fixture may live there
+# (.claude/skills/loopx/worker.md). A paid Key Value once stayed for six weeks.
+QA_WORKSPACE = "tea-daif693dqjvc73e7as3g"
+FIXTURE_LIFETIME = datetime.timedelta(hours=2)
+FIXTURE_LIMIT = 100
+FIXTURE_LISTS = {"services": "service", "databases": "database", "keyValues": "key value"}
+
+
+def cmd_stale_fixtures(args):
+    lists = " ".join(f"{name}(ownerId: $owner, limit: {FIXTURE_LIMIT}) {{ id name plan createdAt }}" for name in FIXTURE_LISTS)
+    body = json.dumps({"query": f"query($owner: String) {{ {lists} }}", "variables": {"owner": args.owner_id}})
+    url = origin_of(args.url) + "/graphql"
+    status, headers, text, elapsed = send("POST", url, session_headers(args.jar), body, args.timeout)
+    try:
+        answer = json.loads(text)
+    except ValueError:
+        answer = {}
+    if status != 200 or answer.get("errors") or not answer.get("data"):
+        show("POST", url, status, headers, text, elapsed)
+        raise UsageError("the workspace's fixtures were not read")
+    now = datetime.datetime.now(datetime.timezone.utc)
+    stale = []
+    for name, kind in FIXTURE_LISTS.items():
+        items = answer["data"][name] or []
+        if len(items) >= FIXTURE_LIMIT:
+            out(f"only the first {FIXTURE_LIMIT} {name} were read")
+        for item in items:
+            age = now - datetime.datetime.fromisoformat(item["createdAt"].replace("Z", "+00:00"))
+            if item["name"].startswith("qa-") and age > FIXTURE_LIFETIME:
+                stale.append((age, kind, item))
+    if not stale:
+        return
+    out(f"qa- fixtures over 2 hours old in {args.owner_id}: {len(stale)}. Delete the ones this run made; report the rest, which are not yours to delete:")
+    for age, kind, item in sorted(stale, key=lambda entry: entry[0], reverse=True):
+        lived = f"{age.days} days" if age.days else f"{age.seconds // 3600} hours"
+        out(f"  {item['name']} ({kind} {item['id']}, plan {item['plan'] or 'none'}, {lived} old)")
+
+
 # The QA workspace's notification setting is None (w10/m1182), so the
 # failures its runs cause on purpose email no one. A run that changes it puts
 # back the value it read, never Render's default (email on, failure), which
@@ -722,6 +766,11 @@ def parser():
     revoke.add_argument("--jar", required=True)
     revoke.add_argument("--key-file", dest="revoke_key_file", required=True)
     revoke.set_defaults(run=cmd_revoke_key)
+
+    stale = sub.add_parser("stale-fixtures")
+    stale.add_argument("--jar", required=True)
+    stale.add_argument("--owner-id", default=QA_WORKSPACE)
+    stale.set_defaults(run=cmd_stale_fixtures)
 
     save = sub.add_parser("save-owner-notifications")
     save.add_argument("--owner-id", required=True)

@@ -4,7 +4,9 @@
 #
 #   bash scripts/qa-login.sh [OUT]           write a storage-state file
 #   bash scripts/qa-login.sh --serve         serve the state once over loopback
-#   bash scripts/qa-login.sh --logout PATH   revoke the Kratos session in PATH
+#   bash scripts/qa-login.sh --logout PATH   revoke the Kratos session in PATH,
+#                                           after naming on stderr the qa-
+#                                           fixtures over 2 hours old
 #   bash scripts/qa-login.sh --login-challenge CHALLENGE [--cookie-jar PATH] [OUT]
 #                                           finish a CLI device OAuth login
 #   bash scripts/qa-login.sh --type-field email|password
@@ -56,6 +58,9 @@ cd "$(dirname "$0")/.."
 KRATOS_PUB="${KRATOS_PUB:-https://auth.bex.co}"
 DASH="${DASH:-https://dashboard.bex.co}"
 OAUTH_PUB="${OAUTH_PUB:-https://oauth.bex.co}"
+# Read by --logout only. Another Kratos means another API: none unless named.
+if [ "$KRATOS_PUB" = https://auth.bex.co ]; then API_PUB="${API_PUB:-https://api.bex.co}"; fi
+API_PUB="${API_PUB:-}"
 RUN_ID="$(python3 -c 'import secrets; print(secrets.token_hex(6))')"
 DEFAULT_OUT=".playwright-mcp/qa-storage-state-$RUN_ID.json"
 RUN_JAR=".playwright-mcp/qa-session-$RUN_ID.jar"
@@ -282,6 +287,12 @@ if [ "$MODE" = logout ]; then
   tmp="$(mktemp -d)"
   trap 'rm -rf "$tmp"' EXIT
   resolve_jar "$LOGOUT_PATH" "$tmp/jar"
+  chmod 600 "$tmp/jar"
+  # While the session still works, name the fixtures runs left behind. It never
+  # stops the logout: a session left alive is the worse leftover.
+  if [ -n "$API_PUB" ]; then
+    python3 -I scripts/qa-mcp.py --url "$API_PUB/mcp" --timeout 15 stale-fixtures --jar "$tmp/jar" >&2 || true
+  fi
   logout_jar "$tmp/jar"
   exit 0
 fi

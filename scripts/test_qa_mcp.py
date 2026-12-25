@@ -2,6 +2,7 @@
 """Exercise scripts/qa-mcp.py against a loopback stand-in for bex-api."""
 
 import contextlib
+from datetime import datetime, timedelta, timezone
 import email.message
 import http.server
 import importlib.util
@@ -364,6 +365,44 @@ class QAMCPTest(LoopbackTest):
         self.assertEqual(result.returncode, 2)
         self.assertIn("qa-login.sh", result.stderr)
         self.assertEqual(self.server.requests, [])
+
+
+class StaleFixturesTest(LoopbackTest):
+    def list_fixtures(self, answer):
+        self.server.routes[("POST", "/graphql")] = lambda h, b: as_json(200, answer)
+        return self.run_helper("stale-fixtures", "--jar", str(self.jar), key=False)
+
+    @staticmethod
+    def item(name, hours, plan="free"):
+        created = datetime.now(timezone.utc) - timedelta(hours=hours)
+        return {"id": f"id-{name}", "name": name, "plan": plan, "createdAt": created.isoformat().replace("+00:00", "Z")}
+
+    def test_names_old_qa_fixtures_oldest_first(self):
+        result = self.list_fixtures({"data": {
+            "services": [self.item("qa-new", 1), self.item("canary", 900), self.item("qa-old", 3)],
+            "databases": None,
+            "keyValues": [self.item("qa-kv", 24 * 44 + 1, "starter")],
+        }})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.splitlines()[1:], [
+            "  qa-kv (key value id-qa-kv, plan starter, 44 days old)",
+            "  qa-old (service id-qa-old, plan free, 3 hours old)",
+        ])
+        (sent,) = self.server.requests
+        self.assertEqual(sent["headers"]["cookie"], f"ory_kratos_session={SESSION}")
+        body = json.loads(sent["body"])
+        self.assertNotIn("mutation", body["query"])
+        allowlist = SCRIPT.with_name("lib") / "first_party_workspaces.txt"
+        self.assertIn(f"{body['variables']['owner']} # bex-canary ", allowlist.read_text())
+
+    def test_prints_nothing_when_none_are_left(self):
+        result = self.list_fixtures({"data": {"services": [self.item("qa-new", 1)], "databases": [], "keyValues": []}})
+        self.assertEqual((result.returncode, result.stdout), (0, ""), result.stderr)
+
+    def test_a_refused_read_is_not_an_empty_workspace(self):
+        result = self.list_fixtures({"errors": [{"message": "unauthorized"}], "data": None})
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("were not read", result.stderr)
 
 
 OWNER_PATH = "/v1/notification-settings/owners/tea-qa"

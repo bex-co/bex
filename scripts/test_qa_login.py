@@ -402,6 +402,20 @@ class QALoginTest(unittest.TestCase):
         result = self.run_login(revoke_session(), "--logout", str(state))
         self.assertEqual(result.stdout, "ok logged-out\n")
 
+    def test_logout_names_old_fixtures_first_and_goes_on_without_them(self):
+        # A stand-in for qa-mcp.py, whose own test covers the reading.
+        helper = self.root / "scripts/qa-mcp.py"
+        jar = self.root / "session.jar"
+        self.env["API_PUB"] = "https://api.example.test"
+        for code in (0, 3):
+            with self.subTest(exit=code):
+                (self.root / "calls.json").unlink(missing_ok=True)
+                helper.write_text(f"import sys; print('args', *sys.argv[1:-1]); sys.exit({code})")
+                jar.write_text(COOKIE)
+                result = self.run_login(revoke_session(), "--logout", str(jar))
+                self.assertEqual(result.stdout, "ok logged-out\n")
+                self.assertIn("--url https://api.example.test/mcp --timeout 15 stale-fixtures --jar", result.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

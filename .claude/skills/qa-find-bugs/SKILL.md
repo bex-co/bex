@@ -209,7 +209,7 @@ bash scripts/qa-login.sh --logout <the path from your login's logout line>
 rm -f <that jar> <your state file, if you wrote one>
 ```
 
-`--logout` completes Kratos's self-service browser logout against the same `$KRATOS_PUB` the login used. Do **not** use the dashboard's bulk "Sign out other sessions" control — that would also drop the operator's real browser sessions. Do not bulk-revoke historical `curl/…` rows from prior hunts; that is the operator's call. If `--logout` fails, say so loudly in the cleanup section (the session stays a live credential until Kratos's 168h idle window expires).
+`--logout` first names the `qa-` fixtures over 2 hours old, while the session can still read them: if one is yours, sign in again and delete it; report the others. Then it completes Kratos's self-service browser logout against the same `$KRATOS_PUB` the login used. Do **not** use the dashboard's bulk "Sign out other sessions" control — that would also drop the operator's real browser sessions. Do not bulk-revoke historical `curl/…` rows from prior hunts; that is the operator's call. If `--logout` fails, say so loudly in the cleanup section (the session stays a live credential until Kratos's 168h idle window expires).
 
 Then report:
 
