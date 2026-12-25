@@ -169,6 +169,14 @@ def decimal(value: object) -> Decimal:
 
 
 def normalized_value(row: dict, ratios: dict[str, Decimal] | None = None) -> Decimal:
+    # Scale at 60 digits, as bex-api scales with exact rationals, so only
+    # meter_value's own rounding is applied.
+    with localcontext() as ctx:
+        ctx.prec = 60
+        return _normalized_value(row, ratios)
+
+
+def _normalized_value(row: dict, ratios: dict[str, Decimal] | None) -> Decimal:
     # billedQuantity is what was sent when it was not the whole row: build
     # minutes above the plan's included minutes (w6/m308).
     billed = row.get("billedQuantity")
@@ -183,24 +191,14 @@ def normalized_value(row: dict, ratios: dict[str, Decimal] | None = None) -> Dec
         # exporter skips them), so without a rated tier there is nothing to
         # scale: return the raw value and let the mismatch flag the row.
         ratio = (ratios if ratios is not None else cron_compute_ratios()).get(row.get("tier", ""))
-        if ratio is None:
-            return value
-        with localcontext() as ctx:
-            ctx.prec = 60
-            return meter_value(value * ratio)
+        return value if ratio is None else meter_value(value * ratio)
     if row["kind"] in ("sandbox_cpu_seconds", "sandbox_memory_gb_seconds"):
         # Both export on sandbox_compute_seconds as weighted units
         # (SandboxUsageWeightedUnits), not as raw CPU-seconds or GB-seconds.
         ratio = sandbox_compute_ratios().get(row["kind"])
-        if ratio is None:
-            return value
-        with localcontext() as ctx:
-            ctx.prec = 60
-            return meter_value(value * ratio)
+        return value if ratio is None else meter_value(value * ratio)
     if row["kind"] == "egress_bytes":
-        with localcontext() as ctx:
-            ctx.prec = 60
-            return meter_value(value / BYTES_PER_GIB)
+        return meter_value(value / BYTES_PER_GIB)
     if row["kind"] in (
         "storage_gb_seconds",
         "storage_capacity_gb_seconds",
@@ -216,9 +214,7 @@ def normalized_value(row: dict, ratios: dict[str, Decimal] | None = None) -> Dec
         # extra custom domains on custom_domain_hours (docs/ADR030 §16), and
         # a suspended sandbox's image on sandbox_snapshot_gb_hours. Without
         # the rebase a clean hour compares as 3,600x the Stripe summary.
-        with localcontext() as ctx:
-            ctx.prec = 60
-            return meter_value(value / SECONDS_PER_HOUR)
+        return meter_value(value / SECONDS_PER_HOUR)
     return value
 
 
