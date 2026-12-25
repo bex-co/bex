@@ -142,11 +142,17 @@ func TestBexWithinReturnsWhenTheCommandEndsThoughItsTimerOutlivesTheStop(t *test
 	if err := os.WriteFile(filepath.Join(stubs, "sleep"), []byte(stub), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	start := time.Now()
 	out, code := within(t, "30", `while [ ! -e "$BEX_TIMER_STARTED" ]; do "$BEX_SLEEP" 0.05; done; echo done`,
 		"PATH="+stubs+string(os.PathListSeparator)+os.Getenv("PATH"), "BEX_TIMER_STARTED="+started, "BEX_SLEEP="+sleep)
-	if took := time.Since(start); code != 0 || out != "done\n" || took > 15*time.Second {
-		t.Errorf("exit %d, output %q after %s; want 0, done, once the command ended", code, out, took)
+	returned := time.Now()
+	// Counted from the timer's start, which the command waits for: a busy macOS
+	// can take many seconds over the first run of a script just written.
+	timer, err := os.Stat(started)
+	if err != nil {
+		t.Fatalf("exit %d, output %q, and the timer never started: %v", code, out, err)
+	}
+	if took := returned.Sub(timer.ModTime()); code != 0 || out != "done\n" || took > 15*time.Second {
+		t.Errorf("exit %d, output %q %s after the timer started; want 0, done, once the command ended", code, out, took)
 	}
 }
 
