@@ -218,10 +218,13 @@ spec:
         # cgroup is limited here (ADR022 § Image pulls from the node network). The
         # hook is at -101 because kube-proxy rewrites 30500 (Zot) and 30501 (the
         # image-pull proxy) to a pod address at -100; the established rule carries
-        # exec, Shell and SSH. The drop-in re-applies the table on every containerd
-        # start, since it binds that start's cgroup; a load failure fails the start.
+        # exec, Shell and SSH. Cilium wraps a packet to a pod on another node in
+        # VXLAN (8472), then WireGuard (51871); both wrappers keep containerd's
+        # socket and are untracked, so each meets this chain. The drop-in re-applies
+        # the table on every containerd start, since it binds that start's cgroup; a
+        # load failure fails the start.
         - command -v nft
-        - printf 'table inet bex_containerd_egress\ndelete table inet bex_containerd_egress\ntable inet bex_containerd_egress {\n  chain output {\n    type filter hook output priority -101; policy accept;\n    socket cgroupv2 level 2 "system.slice/containerd.service" jump containerd\n  }\n  chain containerd {\n    ct state established,related accept\n    ip daddr 127.0.0.53 meta l4proto { tcp, udp } th dport 53 accept\n    ip daddr 127.0.0.1 tcp dport { 30500, 30501 } accept\n    fib daddr type local counter reject\n    ip daddr { 127.0.0.0/8, 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10, 169.254.0.0/16 } counter reject\n    ip6 daddr { ::1, fc00::/7, fe80::/10 } counter reject\n  }\n}\n' > /etc/bex-containerd-egress.nft
+        - printf 'table inet bex_containerd_egress\ndelete table inet bex_containerd_egress\ntable inet bex_containerd_egress {\n  chain output {\n    type filter hook output priority -101; policy accept;\n    socket cgroupv2 level 2 "system.slice/containerd.service" jump containerd\n  }\n  chain containerd {\n    ct state established,related accept\n    ip daddr 127.0.0.53 meta l4proto { tcp, udp } th dport 53 accept\n    ip daddr 127.0.0.1 tcp dport { 30500, 30501 } accept\n    fib daddr type local counter reject\n    ip daddr 10.10.0.0/16 udp dport { 8472, 51871 } accept\n    ip daddr { 127.0.0.0/8, 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10, 169.254.0.0/16 } counter reject\n    ip6 daddr { ::1, fc00::/7, fe80::/10 } counter reject\n  }\n}\n' > /etc/bex-containerd-egress.nft
         - mkdir -p /etc/systemd/system/containerd.service.d
         - printf '[Service]\nExecStartPost=/usr/sbin/nft -f /etc/bex-containerd-egress.nft\n' > /etc/systemd/system/containerd.service.d/20-bex-egress.conf
         - systemctl daemon-reload && systemctl enable containerd && systemctl restart containerd
@@ -464,10 +467,13 @@ spec:
         # cgroup is limited here (ADR022 § Image pulls from the node network). The
         # hook is at -101 because kube-proxy rewrites 30500 (Zot) and 30501 (the
         # image-pull proxy) to a pod address at -100; the established rule carries
-        # exec, Shell and SSH. The drop-in re-applies the table on every containerd
-        # start, since it binds that start's cgroup; a load failure fails the start.
+        # exec, Shell and SSH. Cilium wraps a packet to a pod on another node in
+        # VXLAN (8472), then WireGuard (51871); both wrappers keep containerd's
+        # socket and are untracked, so each meets this chain. The drop-in re-applies
+        # the table on every containerd start, since it binds that start's cgroup; a
+        # load failure fails the start.
         - command -v nft
-        - printf 'table inet bex_containerd_egress\ndelete table inet bex_containerd_egress\ntable inet bex_containerd_egress {\n  chain output {\n    type filter hook output priority -101; policy accept;\n    socket cgroupv2 level 2 "system.slice/containerd.service" jump containerd\n  }\n  chain containerd {\n    ct state established,related accept\n    ip daddr 127.0.0.53 meta l4proto { tcp, udp } th dport 53 accept\n    ip daddr 127.0.0.1 tcp dport { 30500, 30501 } accept\n    fib daddr type local counter reject\n    ip daddr { 127.0.0.0/8, 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10, 169.254.0.0/16 } counter reject\n    ip6 daddr { ::1, fc00::/7, fe80::/10 } counter reject\n  }\n}\n' > /etc/bex-containerd-egress.nft
+        - printf 'table inet bex_containerd_egress\ndelete table inet bex_containerd_egress\ntable inet bex_containerd_egress {\n  chain output {\n    type filter hook output priority -101; policy accept;\n    socket cgroupv2 level 2 "system.slice/containerd.service" jump containerd\n  }\n  chain containerd {\n    ct state established,related accept\n    ip daddr 127.0.0.53 meta l4proto { tcp, udp } th dport 53 accept\n    ip daddr 127.0.0.1 tcp dport { 30500, 30501 } accept\n    fib daddr type local counter reject\n    ip daddr 10.10.0.0/16 udp dport { 8472, 51871 } accept\n    ip daddr { 127.0.0.0/8, 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10, 169.254.0.0/16 } counter reject\n    ip6 daddr { ::1, fc00::/7, fe80::/10 } counter reject\n  }\n}\n' > /etc/bex-containerd-egress.nft
         - mkdir -p /etc/systemd/system/containerd.service.d
         - printf '[Service]\nExecStartPost=/usr/sbin/nft -f /etc/bex-containerd-egress.nft\n' > /etc/systemd/system/containerd.service.d/20-bex-egress.conf
         - systemctl daemon-reload && systemctl enable containerd && systemctl restart containerd
@@ -711,10 +717,13 @@ spec:
         # cgroup is limited here (ADR022 § Image pulls from the node network). The
         # hook is at -101 because kube-proxy rewrites 30500 (Zot) and 30501 (the
         # image-pull proxy) to a pod address at -100; the established rule carries
-        # exec, Shell and SSH. The drop-in re-applies the table on every containerd
-        # start, since it binds that start's cgroup; a load failure fails the start.
+        # exec, Shell and SSH. Cilium wraps a packet to a pod on another node in
+        # VXLAN (8472), then WireGuard (51871); both wrappers keep containerd's
+        # socket and are untracked, so each meets this chain. The drop-in re-applies
+        # the table on every containerd start, since it binds that start's cgroup; a
+        # load failure fails the start.
         - command -v nft
-        - printf 'table inet bex_containerd_egress\ndelete table inet bex_containerd_egress\ntable inet bex_containerd_egress {\n  chain output {\n    type filter hook output priority -101; policy accept;\n    socket cgroupv2 level 2 "system.slice/containerd.service" jump containerd\n  }\n  chain containerd {\n    ct state established,related accept\n    ip daddr 127.0.0.53 meta l4proto { tcp, udp } th dport 53 accept\n    ip daddr 127.0.0.1 tcp dport { 30500, 30501 } accept\n    fib daddr type local counter reject\n    ip daddr { 127.0.0.0/8, 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10, 169.254.0.0/16 } counter reject\n    ip6 daddr { ::1, fc00::/7, fe80::/10 } counter reject\n  }\n}\n' > /etc/bex-containerd-egress.nft
+        - printf 'table inet bex_containerd_egress\ndelete table inet bex_containerd_egress\ntable inet bex_containerd_egress {\n  chain output {\n    type filter hook output priority -101; policy accept;\n    socket cgroupv2 level 2 "system.slice/containerd.service" jump containerd\n  }\n  chain containerd {\n    ct state established,related accept\n    ip daddr 127.0.0.53 meta l4proto { tcp, udp } th dport 53 accept\n    ip daddr 127.0.0.1 tcp dport { 30500, 30501 } accept\n    fib daddr type local counter reject\n    ip daddr 10.10.0.0/16 udp dport { 8472, 51871 } accept\n    ip daddr { 127.0.0.0/8, 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10, 169.254.0.0/16 } counter reject\n    ip6 daddr { ::1, fc00::/7, fe80::/10 } counter reject\n  }\n}\n' > /etc/bex-containerd-egress.nft
         - mkdir -p /etc/systemd/system/containerd.service.d
         - printf '[Service]\nExecStartPost=/usr/sbin/nft -f /etc/bex-containerd-egress.nft\n' > /etc/systemd/system/containerd.service.d/20-bex-egress.conf
         - systemctl daemon-reload && systemctl enable containerd && systemctl restart containerd
@@ -958,10 +967,13 @@ spec:
         # cgroup is limited here (ADR022 § Image pulls from the node network). The
         # hook is at -101 because kube-proxy rewrites 30500 (Zot) and 30501 (the
         # image-pull proxy) to a pod address at -100; the established rule carries
-        # exec, Shell and SSH. The drop-in re-applies the table on every containerd
-        # start, since it binds that start's cgroup; a load failure fails the start.
+        # exec, Shell and SSH. Cilium wraps a packet to a pod on another node in
+        # VXLAN (8472), then WireGuard (51871); both wrappers keep containerd's
+        # socket and are untracked, so each meets this chain. The drop-in re-applies
+        # the table on every containerd start, since it binds that start's cgroup; a
+        # load failure fails the start.
         - command -v nft
-        - printf 'table inet bex_containerd_egress\ndelete table inet bex_containerd_egress\ntable inet bex_containerd_egress {\n  chain output {\n    type filter hook output priority -101; policy accept;\n    socket cgroupv2 level 2 "system.slice/containerd.service" jump containerd\n  }\n  chain containerd {\n    ct state established,related accept\n    ip daddr 127.0.0.53 meta l4proto { tcp, udp } th dport 53 accept\n    ip daddr 127.0.0.1 tcp dport { 30500, 30501 } accept\n    fib daddr type local counter reject\n    ip daddr { 127.0.0.0/8, 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10, 169.254.0.0/16 } counter reject\n    ip6 daddr { ::1, fc00::/7, fe80::/10 } counter reject\n  }\n}\n' > /etc/bex-containerd-egress.nft
+        - printf 'table inet bex_containerd_egress\ndelete table inet bex_containerd_egress\ntable inet bex_containerd_egress {\n  chain output {\n    type filter hook output priority -101; policy accept;\n    socket cgroupv2 level 2 "system.slice/containerd.service" jump containerd\n  }\n  chain containerd {\n    ct state established,related accept\n    ip daddr 127.0.0.53 meta l4proto { tcp, udp } th dport 53 accept\n    ip daddr 127.0.0.1 tcp dport { 30500, 30501 } accept\n    fib daddr type local counter reject\n    ip daddr 10.10.0.0/16 udp dport { 8472, 51871 } accept\n    ip daddr { 127.0.0.0/8, 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10, 169.254.0.0/16 } counter reject\n    ip6 daddr { ::1, fc00::/7, fe80::/10 } counter reject\n  }\n}\n' > /etc/bex-containerd-egress.nft
         - mkdir -p /etc/systemd/system/containerd.service.d
         - printf '[Service]\nExecStartPost=/usr/sbin/nft -f /etc/bex-containerd-egress.nft\n' > /etc/systemd/system/containerd.service.d/20-bex-egress.conf
         - systemctl daemon-reload && systemctl enable containerd && systemctl restart containerd

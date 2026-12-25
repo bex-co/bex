@@ -128,9 +128,17 @@ A tenant image may come from any public registry, as on Render (`store.ValidateI
 1. Accept replies and established connections. The CRI streaming server answers the kubelet from this cgroup, so exec, Shell and SSH depend on it.
 2. Accept the systemd-resolved stub, `127.0.0.53:53`, and two ports on `127.0.0.1`: `30500` (Zot) and `30501` (the image-pull proxy, [ADR125](ADR125-stable-tenant-egress.md) D12).
 3. Refuse every address of the node itself, its public ones included (`fib daddr type local`).
-4. Refuse `127.0.0.0/8`, `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `100.64.0.0/10`, `169.254.0.0/16`, `::1`, `fc00::/7` and `fe80::/10`.
+4. Accept UDP to `10.10.0.0/16`, the nodes' own network, on ports `8472` and `51871` only.
+5. Refuse `127.0.0.0/8`, `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `100.64.0.0/10`, `169.254.0.0/16`, `::1`, `fc00::/7` and `fe80::/10`.
 
 The hook runs at priority -101. kube-proxy rewrites `127.0.0.1:30500` to a pod address at -100, so a chain after it would refuse every pull from Zot.
+
+**Rule 4 carries the accepted pulls to a pod on another node.** After kube-proxy's rewrite, Cilium wraps the packet in VXLAN (UDP 8472) and then in WireGuard (UDP 51871). Each wrapper is a new packet from the node that keeps containerd's socket, so it meets this chain too, and Cilium marks both ports untracked, so rule 1 does not match them. The chain needs both ports: measured on 2026-12-25 on two kind nodes with production's Cilium flags, either one alone still refuses the pull. Until that day the chain had no rule 4, and a new tenant node could pull no image.
+
+- **What it lets through:** a UDP packet from containerd's cgroup to those two ports of a node. Nothing else on a node or in a pod opens up: a TCP connection to a node or pod address is refused before Cilium wraps it, because the inner packet meets the chain first, with its own destination.
+- **Why that is acceptable:** what a customer controls is a registry's answers (a redirect, a token realm, a layer's URL), and containerd follows those over TCP only. The only UDP it sends itself is DNS, to the stub in rule 2. Sending its own packet to a tunnel port takes code execution in containerd, which is root on the node and could remove the table.
+
+The ports follow from Cilium's flags in `.github/workflows/app-cluster.yml`, and the network is the overlay's `hcloudNetwork`. `scripts/clusterapi-validate.sh` refuses a flag that moves either port, and a chain whose rule names another network.
 
 **The other nodes refuse `169.254.0.0/16` only.** They pull no image a customer chose: the control plane and `bex-platform` are tainted against customers' pods, and the sandbox pools pull only from Zot, where bex-api has copied and checked the image. Traefik also runs on `bex-platform`'s host network, and `kubectl port-forward` to it is a connection containerd opens to the node's own address.
 

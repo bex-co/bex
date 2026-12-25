@@ -163,10 +163,18 @@ done <<'CASES'
     ip daddr 127\.0\.0\.53 [^\\]*\\n|ip daddr 127.0.0.53 meta l4proto { tcp, udp } th dport 53 accept
 , 30501|ip daddr 127.0.0.1 tcp dport { 30500, 30501 } accept
     fib daddr type local counter reject\\n|fib daddr type local counter reject
+8472, |ip daddr 10.10.0.0/16 udp dport { 8472, 51871 } accept
 , 100\.64\.0\.0/10|ip daddr { 127.0.0.0/8, 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10, 169.254.0.0/16 } counter reject
  fc00::/7,|ip6 daddr { ::1, fc00::/7, fe80::/10 } counter reject
 CASES
 assert "containerd's egress chain with a part of each rule gone" 1 "$d" "${missing[@]}"
+
+# The chain accepts Cilium's node-to-node ports, so a Cilium flag that moves one
+# must turn red with it.
+d="$(fixture containerd-egress-cilium-ports)"
+sed -E 's/^( *)--set encryption.type=wireguard/\1--set encryption.type=ipsec/; s/^( *)--set l7Proxy=true/\1--set tunnelProtocol=geneve/' "$root/.github/workflows/app-cluster.yml" >"$d/app-cluster.yml"
+APP_CLUSTER_WORKFLOW_FILE="$d/app-cluster.yml" assert "Cilium flags that move its node-to-node ports" 1 "$d" \
+  "sets Cilium's encryption.type to 'ipsec'" "sets Cilium's tunnelProtocol to 'geneve'"
 
 # A pool is a tenant pool by its node label too, whatever its template's name.
 d="$(fixture containerd-egress-new-pool)"

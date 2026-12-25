@@ -60,6 +60,7 @@ OPERATOR_CONFIG="${OPERATOR_CONFIG_DIR:-lego/operator/config}"
 BUILD_SOURCE="${BUILD_SOURCE_FILE:-lego/operator/internal/build/build.go}"
 SANDBOX_OVERLAY="${SANDBOX_OVERLAY_FILE:-infra/clusterapi/overlays/hetzner-caph/sandbox-pool.yaml}"
 PACKER="${PACKER_FILE:-infra/packer/bex-worker.pkr.hcl}"
+APP_CLUSTER_WORKFLOW="${APP_CLUSTER_WORKFLOW_FILE:-.github/workflows/app-cluster.yml}"
 SNAPSHOT_WORKFLOW=".github/workflows/snapshot.yml"
 SNAPSHOT_RELEASE="${SNAPSHOT_RELEASE_FILE:-infra/packer/release.conf}"
 AUTOSCALER_VALUES="infra/clusterapi/autoscaler-values.yaml"
@@ -239,6 +240,22 @@ overlay_one() { yq -N ea "[select(.kind==\"$1\" and .metadata.name==\"$2\") | $3
 # node that runs customers' pods carries the whole chain, in this order; the
 # others deny link-local destinations. scripts/containerd-egress-check.sh
 # proves the chain on a real containerd.
+#
+# A packet to a pod on another node leaves in Cilium's VXLAN and WireGuard
+# packets, which keep containerd's socket, so the chain accepts exactly their
+# ports, to the nodes' own network. VXLAN's port follows from Cilium's flags
+# (8472 for the chart's defaults, tunnel routing over VXLAN); WireGuard's is
+# fixed in Cilium. A flag that moves either leaves new nodes without images.
+node_network="$(overlay_one HetznerCluster bex .spec.hcloudNetwork.cidrBlock)"
+cilium_flag() { sed -nE "s/^ *--set(-string)? '?$1=([^ ']*).*/\2/p" "$APP_CLUSTER_WORKFLOW"; }
+for want in encryption.enabled=true encryption.type=wireguard routingMode=tunnel tunnelProtocol=vxlan tunnelPort=8472 ipv6.enabled=false; do
+  got="$(cilium_flag "${want%%=*}")"
+  case "$want" in encryption.*) ;; *) got="${got:-${want#*=}}" ;; esac # the chart's default
+  if [ "$got" != "${want#*=}" ]; then
+    echo "FAIL: $APP_CLUSTER_WORKFLOW sets Cilium's ${want%%=*} to '$got', not '${want#*=}': the node-to-node ports containerd's egress chain accepts (8472, 51871) no longer match" >&2
+    fail=1
+  fi
+done
 tenant_containerd_egress='chain output {
 type filter hook output priority -101; policy accept;
 socket cgroupv2 level 2 "system.slice/containerd.service" jump containerd
@@ -247,6 +264,7 @@ ct state established,related accept
 ip daddr 127.0.0.53 meta l4proto { tcp, udp } th dport 53 accept
 ip daddr 127.0.0.1 tcp dport { 30500, 30501 } accept
 fib daddr type local counter reject
+ip daddr '"$node_network"' udp dport { 8472, 51871 } accept
 ip daddr { 127.0.0.0/8, 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10, 169.254.0.0/16 } counter reject
 ip6 daddr { ::1, fc00::/7, fe80::/10 } counter reject'
 link_local_containerd_egress='socket cgroupv2 level 2 "system.slice/containerd.service" ip daddr 169.254.0.0/16 counter reject'
@@ -1233,7 +1251,6 @@ fi
 # the BEX_SSH_KNOWN_HOSTS pin goes stale and every admin.conf fetch fails until
 # a human re-pins (w6/m153 t004/t008, ADR019).
 echo "==> $OVERLAY control planes serve the stable SSH host key"
-APP_CLUSTER_WORKFLOW="${APP_CLUSTER_WORKFLOW_FILE:-.github/workflows/app-cluster.yml}"
 cp_key_secret=bex-control-plane-ssh-host-key
 cp_key_stage=/etc/bex/cp-ssh-host-key/ssh_host_ed25519_key
 kcp_json="$(yq -o=json -N 'select(.kind == "KubeadmControlPlane") | .spec.kubeadmConfigSpec' "$OVERLAY")"

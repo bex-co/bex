@@ -18,6 +18,9 @@ on:
       - "scripts/clusterapi-validate.sh"
       - "scripts/ops/lib/require-bash.sh"
       - ".github/workflows/clusterapi-validate.yml"
+      # The Cilium flags containerd's egress chain follows, and the stable SSH
+      # host key.
+      - ".github/workflows/app-cluster.yml"
       # w7/m83: the build-pool scheduling floor is computed from the gitops
       # DaemonSets and build.go's memory request, so a change to either can
       # break the overlay's arithmetic without touching infra/.
@@ -42,6 +45,9 @@ on:
       - "scripts/clusterapi-validate.sh"
       - "scripts/ops/lib/require-bash.sh"
       - ".github/workflows/clusterapi-validate.yml"
+      # The Cilium flags containerd's egress chain follows, and the stable SSH
+      # host key.
+      - ".github/workflows/app-cluster.yml"
       # w7/m83: the build-pool scheduling floor is computed from the gitops
       # DaemonSets and build.go's memory request, so a change to either can
       # break the overlay's arithmetic without touching infra/.
