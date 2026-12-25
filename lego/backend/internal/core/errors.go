@@ -286,6 +286,9 @@ func ConflictSentence(msg string) error { return &sentenceErr{sentinel: ErrConfl
 // NotFoundSentence is BadRequestSentence's 404, with no "NOT_FOUND: " or code.
 func NotFoundSentence(msg string) error { return &sentenceErr{sentinel: ErrNotFound, msg: msg} }
 
+// ForbiddenSentence is BadRequestSentence's 403, with no "FORBIDDEN: " or code.
+func ForbiddenSentence(msg string) error { return &sentenceErr{sentinel: ErrForbidden, msg: msg} }
+
 // BlankArgument refuses an argument that was sent and is blank, "" or spaces,
 // as a 400 saying refusal. A caller whose variable is empty sends one: read as
 // left out (nil), it would run the default, which that caller did not ask for.

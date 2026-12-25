@@ -684,12 +684,17 @@ func TestSandboxGroupLogRefusalsMatchAnUnknownIDOnEverySurface(t *testing.T) {
 		}
 	}
 	same("another member's sandbox", ask(sbxGroup, sbxHidden), unknownSandbox, sbxHidden, sbxUnknown)
-	// REST answers an unknown group in Render's words (w6/382), GraphQL and
-	// MCP in bex's.
+	// REST answers an unknown group in Render's words (w6/382), MCP relays
+	// them as Render's handler does (w6/397), and GraphQL answers in bex's.
 	unknownGroup := ask(unknownSbg, "")
 	for _, surface := range []string{"REST logs", "REST values", "REST subscribe"} {
 		if r := unknownGroup[surface]; r.status != http.StatusNotFound || !strings.Contains(r.body, `"message":"not found"`) {
 			t.Fatalf("an unknown group on %s = %+v, want 404 not found", surface, r)
+		}
+	}
+	for _, surface := range []string{"MCP list_logs", "MCP list_log_label_values"} {
+		if r := unknownGroup[surface]; r.status != 1 || r.body != "received response code 404: not found" {
+			t.Fatalf("an unknown group on %s = %+v, want the relayed 404", surface, r)
 		}
 	}
 	if r := unknownGroup["GQL logs"]; !strings.Contains(r.body, "sandbox group not found") {

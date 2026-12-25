@@ -279,16 +279,26 @@ func (s *Service) restLogQuery(r *http.Request) (LogQuery, error) {
 // not, and a scope the caller may not view still answers 403. A resource
 // named with no project that they cannot find answers restNamedRefusal. Each
 // repeats the id only when it is made of an id's characters
-// (core.IDCharacters, ADR006), where Render repeats any value. GraphQL and
-// MCP answer savedsearch's refusal as it is.
+// (core.IDCharacters, ADR006), where Render repeats any value. MCP relays
+// the same sentences (relayedRefusal); GraphQL answers savedsearch's refusal
+// as it is.
 func restScopeRefusal(err error) error {
+	if refusal := restScopeNotFound(err); refusal != nil {
+		return refusal
+	}
+	return savedsearch.RESTUnknownRegion(err)
+}
+
+// restScopeNotFound is restScopeRefusal's answer to a scope the read cannot
+// find, and nil for any other refusal.
+func restScopeNotFound(err error) error {
 	var named *namedResourceNotFound
 	if errors.As(err, &named) {
 		return restNamedRefusal(named.resource)
 	}
 	var scope *savedsearch.ScopeNotFound
 	if !errors.As(err, &scope) {
-		return savedsearch.RESTUnknownRegion(err)
+		return nil
 	}
 	switch scope.Kind {
 	case "project":

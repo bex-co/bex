@@ -156,25 +156,42 @@ var errNoLogResource = core.BadRequestSentence("required parameter not present: 
 
 // renderRelayedRefusal is a refusal of the REST read Render's MCP handler
 // forwards a call to, as the handler relays it: client.ErrorFromResponse's
-// `received response code 400: <message>` (render-mcp-server
-// pkg/client/client.go at the pin; read live 2026-12-24, w6/368, w6/381).
+// `received response code <status>: <message>`, 404 for a scope the read
+// cannot find and 400 for any other (render-mcp-server pkg/client/client.go
+// at the pin; read live 2026-12-24 and 2026-12-25, w6/368, w6/381, w6/397).
 func renderRelayedRefusal(err error) error {
+	if errors.Is(err, core.ErrNotFound) {
+		return core.NotFoundSentence("received response code 404: " + err.Error())
+	}
 	return core.BadRequestSentence("received response code 400: " + err.Error())
 }
 
+// errRelayedForbidden is client.ErrForbidden, what Render's MCP handler
+// relays for any 403 of its read: `forbidden`, with no code.
+var errRelayedForbidden = core.ForbiddenSentence("forbidden")
+
 // relayedRefusal is a logs tool's answer to a call its read refused, as
-// Render's MCP server answers it (read live 2026-12-24, w6/381). own is the
-// handler's own refusal of the call (logFilters.query, listLogsArgs.query),
-// which Render's handler makes before it forwards the call, so it answers
-// before any 400 of the read; only a scope the caller may not read or cannot
-// find answers first, as bex authorizes before it judges an argument
-// (w34-routine/188). A refusal the read answers in Render's REST sentence
-// (core.IsBadRequestSentence) is relayed: the window's, a scope that names
-// nothing or a region without a project (savedsearch.IsScopeMissing), a region
-// none of the scope's resources are in, an instance id. bex's own words, and
-// the CLI's for a region outside Render's, keep their text.
+// Render's MCP server answers it (read live 2026-12-24 and 2026-12-25, w6/381,
+// w6/397). A scope the read cannot find answers REST's sentence for it
+// (restScopeNotFound) relayed, a resource of a workspace the caller may not
+// read as one that exists nowhere, and a caller refused the read reads
+// `forbidden`; both answer first, as bex authorizes before it judges an
+// argument (w34-routine/188). own is the handler's own refusal of the call
+// (logFilters.query, listLogsArgs.query), which Render's handler makes before
+// it forwards the call, so it answers before any 400 of the read. A refusal
+// the read answers in Render's REST sentence (core.IsBadRequestSentence) is
+// relayed: the window's, a scope that names nothing or a region without a
+// project (savedsearch.IsScopeMissing), a region none of the scope's
+// resources are in, an instance id. bex's own words, a refusal with a code of
+// its own (a key's grant, a missing sandbox) and the CLI's sentence for a
+// region outside Render's keep their text.
 func relayedRefusal(err, own error) error {
+	if notFound := restScopeNotFound(err); notFound != nil {
+		return renderRelayedRefusal(notFound)
+	}
 	switch {
+	case errors.Is(err, core.ErrForbidden) && err.Error() == core.ErrForbidden.Error():
+		return errRelayedForbidden
 	case own != nil && errors.Is(err, core.ErrBadRequest):
 		return own
 	case core.IsBadRequestSentence(err):
