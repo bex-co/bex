@@ -73,7 +73,7 @@ Total: **6 tasks, ~3h55m**.
   - etcd: 310.3 requests a second, 242.7 of them for the five kinds.
   - Prometheus, 24 hours to 03:10Z: each etcd member fsyncs its WAL 87.5–87.8 times a second. kube-apiserver uses 0.640 cores and etcd 0.571 cores across the three control-plane nodes. bex-api used 0.218 cores in the hour to 03:10Z.
 - **Early reads (these do not satisfy point 4, which needs the full hour):**
-  - In 80 seconds from the start sample, this reconciler sent no failed create. The five kinds took 0.19 LISTs a second. Their 1.7 GETs a second are mostly the operator's NetworkPolicy reads, answered 404 ([m1132](../../blocked/m1132/README.md)).
+  - In 80 seconds from the start sample, this reconciler sent no failed create. The five kinds took 0.19 LISTs a second. Their 1.7 GETs a second are mostly the operator's NetworkPolicy reads, answered 404 ([m1132](../m1132/README.md)).
   - In the same window, rolebindings took 2.44 `POST`→`409` a second with no GET after them. This reconciler reads after every 409, so these come from another controller. They match `leases` `POST`→`409` one for one (2.44 a second; since boot, 0.100 against rolebindings' 0.09 excess of POSTs over GETs). CNPG's Cluster reconcile ran at four times its usual rate in the window (`clusters` GET 11.2 a second against 2.7 since boot).
   - Prometheus, the 25 minutes to 03:55Z: WAL fsyncs fell to 18.7–18.9 a second per member. kube-apiserver used 0.41 cores, etcd 0.26 cores and bex-api 0.059 cores.
 - **Next (t003, then t006):**
@@ -107,7 +107,7 @@ Total: **6 tasks, ~3h55m**.
   | API requests a second, all | 235.2 | 90.2 | −145.0 |
   | the five kinds, every verb | 169.8 | 3.6 | −166.2 |
   | the five kinds, `POST`→`409` | 72.7 | 0.408, all CloudNativePG's | −72.3 |
-  | the five kinds, GET | 74.4 | 2.62, of which 1.95 are the operator's NetworkPolicy 404s ([m1132](../../blocked/m1132/README.md)) | −71.8 |
+  | the five kinds, GET | 74.4 | 2.62, of which 1.95 are the operator's NetworkPolicy 404s ([m1132](../m1132/README.md)) | −71.8 |
   | the five kinds, LIST | 22.5 | 0.29 | −22.2 |
   | request seconds a second, WATCH and CONNECT left out | 0.692 | 0.282 | −59% |
   | the five kinds' request seconds a second | 0.518 | 0.016 | −97% |
