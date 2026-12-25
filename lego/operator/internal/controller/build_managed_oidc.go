@@ -42,10 +42,12 @@ import (
 // itself (GCP's provider, MongoDB Atlas's MONGODB_ATLAS_OIDC_AUDIENCE, D13). bex-api mints those tokens into the App's
 // <app>-oidc-build Secret, stamped with the build's generation; the operator,
 // which never sees a signing key, copies them next to the build Job, which
-// waits for them. The served release's <app>-oidc is never touched, so a
-// build cannot change the files running instances read. When the build ends,
-// or a cancel settles it (endCanceledBuild, w9/136), the decision and both
-// Secrets go.
+// waits for them. An attempt that read them and failed is counted in the
+// decision (spendBuildManagedOIDC, w41/021), and the Job's next attempt waits
+// for tokens signed after it. The served release's <app>-oidc is never
+// touched, so a build cannot change the files running instances read. When
+// the build ends, or a cancel settles it (endCanceledBuild, w9/136), the
+// decision and both Secrets go.
 
 // buildManagedOIDCSecretName is the build-namespace copy of a build's
 // tokens, the only Secret the build Pod reads them from.
@@ -75,9 +77,10 @@ func (r *AppReconciler) buildManagedOIDC(ctx context.Context, app, release *appv
 // projectBuildManagedOIDC is the build-namespace Secret and the providers a
 // build reads tokens for, ("", nil) when its decision mounts none.
 // The copy is written only from tokens bex-api minted for this build's
-// generation, and rewritten on every pass while the build waits, so a queued
-// build's Pod starts with a recent token; until then a copy left by an
-// earlier build is removed and the build pod waits for the Secret.
+// generation after its spent attempts, and rewritten on every pass while the
+// build waits, so a queued build's Pod starts with a recent token; until then
+// a copy left by an earlier build, or read by an earlier attempt, is removed
+// and the build pod waits for the Secret.
 func (r *AppReconciler) projectBuildManagedOIDC(ctx context.Context, app, release *appv1alpha1.App, buildNs string) (string, []appv1alpha1.ManagedOIDCProvider, error) {
 	st, err := r.buildManagedOIDC(ctx, app, release)
 	if err != nil {
@@ -93,11 +96,12 @@ func (r *AppReconciler) projectBuildManagedOIDC(ctx context.Context, app, releas
 	if err != nil && !apierrors.IsNotFound(err) {
 		return "", nil, fmt.Errorf("reading the build's Managed OIDC tokens: %w", err)
 	}
-	data, minted := buildTokensMinted(src, app, st.Generation, providers)
+	data, minted := buildTokensMinted(src, app, st, providers)
 	if !minted {
 		// bex-api has not minted this build's tokens yet: the build pod waits
-		// for the copy, and one an earlier build left must not stand in.
-		return name, providers, r.removeEarlierBuildTokens(ctx, app, buildNs, st.Generation)
+		// for the copy, and one an earlier build left, or an earlier attempt
+		// read, must not stand in.
+		return name, providers, r.removeEarlierBuildTokens(ctx, app, buildNs, st)
 	}
 	dst := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: buildNs}}
 	if _, err := controllerutil.CreateOrUpdate(ctx, r.buildPlaneClient(), dst, func() error {
@@ -109,6 +113,9 @@ func (r *AppReconciler) projectBuildManagedOIDC(ctx context.Context, app, releas
 		dst.Labels = artifactLabels(app, "managed-oidc-secret")
 		carryProtectedMarker(dst.Labels, src.Labels)
 		dst.Annotations = map[string]string{appv1alpha1.AnnotationManagedOIDCGeneration: strconv.FormatInt(st.Generation, 10)}
+		if spent := appv1alpha1.ManagedOIDCSpentAttemptsStamp(st.SpentAttempts); spent != "" {
+			dst.Annotations[appv1alpha1.AnnotationManagedOIDCSpentAttempts] = spent
+		}
 		return nil
 	}); err != nil {
 		return "", nil, fmt.Errorf("projecting the build's Managed OIDC tokens: %w", err)
@@ -117,8 +124,9 @@ func (r *AppReconciler) projectBuildManagedOIDC(ctx context.Context, app, releas
 }
 
 // removeEarlierBuildTokens deletes this App lifetime's build-namespace token
-// copy when it was made for another generation's build.
-func (r *AppReconciler) removeEarlierBuildTokens(ctx context.Context, app *appv1alpha1.App, buildNs string, gen int64) error {
+// copy when it was made for another generation's build or before st's last
+// spent attempt.
+func (r *AppReconciler) removeEarlierBuildTokens(ctx context.Context, app *appv1alpha1.App, buildNs string, st *appv1alpha1.ManagedOIDCStatus) error {
 	cl := r.buildPlaneClient()
 	stale := &corev1.Secret{}
 	if err := cl.Get(ctx, client.ObjectKey{Namespace: buildNs, Name: buildManagedOIDCSecretName(app.Name)}, stale); err != nil {
@@ -128,7 +136,7 @@ func (r *AppReconciler) removeEarlierBuildTokens(ctx context.Context, app *appv1
 		return fmt.Errorf("reading the build's Managed OIDC token copy: %w", err)
 	}
 	owned := execution.ArtifactIdentity{Name: app.Name, UID: string(app.UID)}
-	if stale.Annotations[appv1alpha1.AnnotationManagedOIDCGeneration] == strconv.FormatInt(gen, 10) || !owned.Owns(stale) {
+	if stampedFor(stale, st) || !owned.Owns(stale) {
 		return nil
 	}
 	if err := cl.Delete(ctx, stale, client.Preconditions{UID: &stale.UID}); err != nil && !apierrors.IsNotFound(err) {
@@ -138,10 +146,10 @@ func (r *AppReconciler) removeEarlierBuildTokens(ctx context.Context, app *appv1
 }
 
 // buildTokensMinted is the files src holds for providers when bex-api
-// minted them for app's build of generation gen: owned by this App
-// lifetime, stamped with gen, and holding every file.
-func buildTokensMinted(src *corev1.Secret, app *appv1alpha1.App, gen int64, providers []appv1alpha1.ManagedOIDCProvider) (map[string][]byte, bool) {
-	if src.Annotations[appv1alpha1.AnnotationManagedOIDCGeneration] != strconv.FormatInt(gen, 10) || !ownedByApp(src, app) {
+// minted them for app's build decision st: owned by this App lifetime,
+// stamped for st (stampedFor), and holding every file.
+func buildTokensMinted(src *corev1.Secret, app *appv1alpha1.App, st *appv1alpha1.ManagedOIDCStatus, providers []appv1alpha1.ManagedOIDCProvider) (map[string][]byte, bool) {
+	if !stampedFor(src, st) || !ownedByApp(src, app) {
 		return nil, false
 	}
 	data := map[string][]byte{}
@@ -154,6 +162,31 @@ func buildTokensMinted(src *corev1.Secret, app *appv1alpha1.App, gen int64, prov
 		}
 	}
 	return data, true
+}
+
+// stampedFor reports that s holds tokens signed for build decision st: its
+// generation, after its last spent attempt, so no earlier attempt read them.
+func stampedFor(s *corev1.Secret, st *appv1alpha1.ManagedOIDCStatus) bool {
+	return s.Annotations[appv1alpha1.AnnotationManagedOIDCGeneration] == strconv.FormatInt(st.Generation, 10) &&
+		s.Annotations[appv1alpha1.AnnotationManagedOIDCSpentAttempts] == appv1alpha1.ManagedOIDCSpentAttemptsStamp(st.SpentAttempts)
+}
+
+// spendBuildManagedOIDC records that spent of the build's attempts read its
+// tokens and failed (build.Observation.SpentManagedOIDCAttempts, w41/021), so
+// bex-api signs new ones, and removes the copy they read at once: the Job's
+// next attempt waits for the copy of tokens signed after them instead of
+// mounting tokens a relying party that checks jti refuses a second time.
+// The pod watch wakes the App when such an attempt fails (planePodDone).
+func (r *AppReconciler) spendBuildManagedOIDC(ctx context.Context, app *appv1alpha1.App, buildNs string, spent int32) error {
+	st := app.Status.BuildManagedOIDC
+	if st == nil || spent <= st.SpentAttempts {
+		return nil
+	}
+	st.SpentAttempts = spent
+	if err := updateStatusIfChanged(ctx, r.Client, app); err != nil {
+		return fmt.Errorf("recording the build's spent Managed OIDC tokens: %w", err)
+	}
+	return r.removeEarlierBuildTokens(ctx, app, buildNs, st)
 }
 
 // ownedByApp reports that bex-api wrote s for this App lifetime: the App

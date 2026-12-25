@@ -29,7 +29,9 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
+	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
@@ -183,6 +185,70 @@ func TestDockerfileBuildExposesManagedOIDCThroughExplicitSecretMounts(t *testing
 				t.Errorf("%s: injected the SDK file variable %s", builder, fileEnv)
 			}
 		}
+	}
+}
+
+func initRunning(name string, start time.Duration) podOpt {
+	return func(p *corev1.Pod) {
+		p.Status.InitContainerStatuses = append(p.Status.InitContainerStatuses, corev1.ContainerStatus{
+			Name: name, State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{StartedAt: at(start)}},
+		})
+	}
+}
+
+// w41/021, docs/ADR116-managed-oidc.md D12: an attempt spends the build's
+// tokens once the container that snapshots them has started and the attempt
+// has failed: native builds' preparer, Dockerfile builds' BuildKit phase. An
+// attempt that failed before it, or one still running, spent nothing, and a
+// Job that will start no other attempt counts none.
+func TestABuildAttemptSpendsItsManagedOIDCTokensOnceItReadThemAndFailed(t *testing.T) {
+	native := oidcBuildOptions()
+	native.AppUID = "uid-web"
+	docker := native
+	docker.Builder = BuilderDockerfile
+	readerOf := map[string]string{BuilderNative: "prepare-native-build", BuilderDockerfile: buildkitPhase}
+	for _, o := range []Options{native, docker} {
+		// BuildKit runs beside the push, as a container, when the build
+		// signs nothing (buildkitBesidePush); the preparer is an init
+		// container.
+		reader, readerStatus, readerRunning := readerOf[o.Builder], initTerminated, initRunning
+		if o.Builder == BuilderDockerfile {
+			readerStatus, readerRunning = mainTerminated, mainRunning
+		}
+		running := readerRunning(reader, 0)
+		job := verdictJob(o)
+		for name, tc := range map[string]struct {
+			pod  []podOpt
+			want bool
+		}{
+			"read and failed":          {[]podOpt{readerStatus(reader, 1, "Error", 0, 10*time.Second), podPhase(corev1.PodFailed)}, true},
+			"reading when it failed":   {[]podOpt{running, podPhase(corev1.PodFailed)}, true},
+			"failed in its clone":      {[]podOpt{initTerminated(clonePhase, ExitTransient, "Error", 0, 10*time.Second), podPhase(corev1.PodFailed)}, false},
+			"read and still running":   {[]podOpt{readerStatus(reader, 0, "Completed", 0, 10*time.Second), podPhase(corev1.PodRunning)}, false},
+			"failed before any status": {[]podOpt{podPhase(corev1.PodFailed)}, false},
+		} {
+			if got := SpentManagedOIDC(verdictPod(job, tc.pod...)); got != tc.want {
+				t.Errorf("%s build, %s: spent = %t, want %t", o.Builder, name, got, tc.want)
+			}
+		}
+
+		spent := verdictPod(job, readerStatus(reader, 1, "Error", 0, 10*time.Second), podPhase(corev1.PodFailed))
+		spentAgain := spent.DeepCopy()
+		spentAgain.Name = "b"
+		retry := verdictPod(job, running, podPhase(corev1.PodPending))
+		retry.Name = "c"
+		if obs := observe(t, o, job, spent, spentAgain, retry); obs.Phase != PhaseBuilding || obs.SpentManagedOIDCAttempts != 2 {
+			t.Errorf("%s build: observation %+v, want building with 2 spent attempts", o.Builder, obs)
+		}
+		ending := verdictJob(o)
+		ending.Status.Conditions = []batchv1.JobCondition{{Type: batchv1.JobFailureTarget, Status: corev1.ConditionTrue}}
+		if got := spentManagedOIDCAttempts(ending, []corev1.Pod{*spent}); got != 0 {
+			t.Errorf("%s build: a Job that starts no other attempt counts %d spent, want 0", o.Builder, got)
+		}
+	}
+	plain := verdictJob(nativeOptions())
+	if SpentManagedOIDC(verdictPod(plain, initTerminated("prepare-native-build", 1, "Error", 0, 10*time.Second), podPhase(corev1.PodFailed))) {
+		t.Error("a build that mounts no tokens spent some")
 	}
 }
 

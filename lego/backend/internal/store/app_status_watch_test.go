@@ -493,8 +493,10 @@ func TestWatchKicksAreSpacedByThePassTheyCause(t *testing.T) {
 // TestStatusWatchWakesTheMinterWhenANativeBuildNeedsTokens (w2/m480, ADR116
 // D12): a native build's preparer waits for its tokens, so the minter is
 // woken when the App builds with a decision that mounts a provider, whichever
-// of the two the operator writes first, and when a newer build needs its own;
-// not by a build decision that mounts nothing, nor by the build ending.
+// of the two the operator writes first, when a newer build needs its own, and
+// when an attempt that read them failed, so the next one waits for tokens of
+// its own (w41/021); not by a build decision that mounts nothing, nor by the
+// build ending.
 func TestStatusWatchWakesTheMinterWhenANativeBuildNeedsTokens(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -523,11 +525,13 @@ func TestStatusWatchWakesTheMinterWhenANativeBuildNeedsTokens(t *testing.T) {
 	next(func(a *appv1alpha1.App) {
 		a.Status.BuildManagedOIDC = &appv1alpha1.ManagedOIDCStatus{Generation: 3, Providers: []string{"aws"}, PlanAllowed: true}
 	})
-	next(func(a *appv1alpha1.App) { a.Status.Phase = appv1alpha1.PhaseBuilding }) // 2: a newer build, once it builds
-	waitFor(t, "the minter's kicks", func() bool { return minter.Load() >= 2 })
+	next(func(a *appv1alpha1.App) { a.Status.Phase = appv1alpha1.PhaseBuilding })            // 2: a newer build, once it builds
+	next(func(a *appv1alpha1.App) { a.Status.BuildManagedOIDC.SpentAttempts = 1 })           // 3: its first attempt spent them
+	next(func(a *appv1alpha1.App) { a.Status.Conditions = []metav1.Condition{{Type: "X"}} }) // the same tokens wanted
+	waitFor(t, "the minter's kicks", func() bool { return minter.Load() >= 3 })
 	time.Sleep(50 * time.Millisecond)
-	if got := minter.Load(); got != 2 {
-		t.Fatalf("minter kicks = %d, want 2: each build that mounts a provider, once it builds", got)
+	if got := minter.Load(); got != 3 {
+		t.Fatalf("minter kicks = %d, want 3: each build that mounts a provider, once it builds, and the attempt after a spent one", got)
 	}
 }
 

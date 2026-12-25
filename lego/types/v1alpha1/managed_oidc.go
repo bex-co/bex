@@ -16,7 +16,10 @@ limitations under the License.
 
 package v1alpha1
 
-import "slices"
+import (
+	"slices"
+	"strconv"
+)
 
 // Managed OIDC delivery (docs/ADR116-managed-oidc.md D9, w2/m477): a service
 // whose environment sets a provider's trigger variable gets that provider's
@@ -55,6 +58,22 @@ func ManagedOIDCBuildSecretName(app string) string { return app + "-oidc-build" 
 // generation whose build decision its tokens were minted for: the operator
 // hands a build only the tokens minted for it.
 const AnnotationManagedOIDCGeneration = "app.bex.co/oidc-generation"
+
+// AnnotationManagedOIDCSpentAttempts, on a build token Secret and its copy,
+// is the build decision's SpentAttempts its tokens were signed after, absent
+// for none (ManagedOIDCSpentAttemptsStamp): the operator hands the build's
+// next attempt only tokens no earlier attempt read.
+const AnnotationManagedOIDCSpentAttempts = "app.bex.co/oidc-spent-attempts"
+
+// ManagedOIDCSpentAttemptsStamp is AnnotationManagedOIDCSpentAttempts' value
+// for spent attempts: none for 0, so tokens signed before any attempt spent
+// them carry no stamp, as before w41/021.
+func ManagedOIDCSpentAttemptsStamp(spent int32) string {
+	if spent <= 0 {
+		return ""
+	}
+	return strconv.FormatInt(int64(spent), 10)
+}
 
 // ManagedOIDCProvider is one provider Render's Managed OIDC delivers a token
 // for, keyed by the variable that turns it on.
@@ -201,6 +220,14 @@ type ManagedOIDCStatus struct {
 	// build decision never sets it: builds read <app>-oidc-build.
 	// +optional
 	InstanceTokens bool `json:"instanceTokens,omitempty"`
+	// SpentAttempts, on a build decision, is how many of the build Job's
+	// attempts read its tokens and failed while the Job runs another (w41/021).
+	// Each may have exchanged them, and a relying party that checks jti
+	// refuses a token the second time, so bex-api signs new tokens once it
+	// rises (AnnotationManagedOIDCSpentAttempts) and the next attempt reads
+	// only those. It only rises, and a build that never retries keeps 0.
+	// +optional
+	SpentAttempts int32 `json:"spentAttempts,omitempty"`
 	// GCP is the release's Google Cloud inputs, set when its environment sets
 	// GCP_WORKLOAD_IDENTITY_PROVIDER: what the credential configuration and
 	// the token's audience are made of, or why they cannot be (Refused, and

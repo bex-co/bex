@@ -112,6 +112,25 @@ func TestBuildPodPushedPassesOnlyThePushsSuccess(t *testing.T) {
 		t.Error("a signing build did not wake at its signature")
 	}
 
+	// w41/021: an attempt that read its Managed OIDC tokens failing wakes the
+	// App, so the copy it read goes before the Job's next attempt mounts it.
+	reading := func(phase corev1.PodPhase, statuses ...corev1.ContainerStatus) *corev1.Pod {
+		p := pushingBuildPod(statuses...)
+		p.Spec.Containers[0].VolumeMounts = []corev1.VolumeMount{{Name: "managed-oidc", MountPath: "/managed-oidc"}}
+		p.Status.Phase = phase
+		return p
+	}
+	kitRunning := corev1.ContainerStatus{Name: "buildkit", State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{}}}
+	if !planePodDone.Update(event.UpdateEvent{ObjectOld: reading(corev1.PodRunning, kitRunning), ObjectNew: reading(corev1.PodFailed, exited("buildkit", 1))}) {
+		t.Error("an attempt that read its tokens failing did not wake the App")
+	}
+	if planePodDone.Update(event.UpdateEvent{ObjectOld: reading(corev1.PodPending), ObjectNew: reading(corev1.PodFailed)}) {
+		t.Error("an attempt that failed before it read its tokens woke the App")
+	}
+	if planePodDone.Update(event.UpdateEvent{ObjectOld: reading(corev1.PodFailed, exited("buildkit", 1)), ObjectNew: reading(corev1.PodFailed, exited("buildkit", 1))}) {
+		t.Error("a spent attempt's later update woke the App again")
+	}
+
 	other := pushingBuildPod(exited("push", 0))
 	other.Labels[execution.LabelComponent] = "cache-purge"
 	if planePodDone.Update(event.UpdateEvent{ObjectOld: pushingBuildPod(running), ObjectNew: other}) {

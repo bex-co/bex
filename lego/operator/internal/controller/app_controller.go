@@ -1571,6 +1571,12 @@ func (r *AppReconciler) buildFromSource(ctx context.Context, app *appv1alpha1.Ap
 	// status, the waiting ones told explicitly.
 	dispatchRecorded := recordBuildDispatch(app, obs, time.Now())
 	r.endBuildReach(ctx, app, buildNs, obs.Phase)
+	// An attempt that read the build's tokens failed and the Job runs
+	// another: that one reads tokens signed after it (w41/021). Best-effort:
+	// the next pass counts the attempts again.
+	if err := r.spendBuildManagedOIDC(ctx, app, buildNs, obs.SpentManagedOIDCAttempts); err != nil {
+		logf.FromContext(ctx).Error(err, "spending the build's Managed OIDC tokens", "app", app.Name)
+	}
 	switch obs.Phase {
 	case build.PhaseSucceeded:
 		return r.storeBuiltArtifact(ctx, app, obs, buildNs, artifact)

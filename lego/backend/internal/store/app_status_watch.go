@@ -168,14 +168,15 @@ func settlesRelease(was, now appv1alpha1.AppPhase) bool {
 // restores a served release's within the same generation) the watch has not
 // seen it mount, or
 // when its native build starts needing tokens (docs/ADR116-managed-oidc.md
-// D12): the build's preparer waits for them.
+// D12), or tokens no attempt read after one that read them failed (w41/021):
+// the build's next attempt waits for them.
 func (w *AppStatusWatch) kickManagedOIDC(app *appv1alpha1.App) {
 	if w.ManagedOIDCKick == nil {
 		return
 	}
 	mounts := mountsKey(app.Status.ManagedOIDC)
-	if build := mountsKey(app.Status.BuildingManagedOIDC()); build != "" {
-		mounts += "|build " + build
+	if b := app.Status.BuildingManagedOIDC(); b != nil {
+		mounts += fmt.Sprintf("|build %s spent %d", mountsKey(b), b.SpentAttempts)
 	}
 	if mounts == w.mounts[app.UID] {
 		return

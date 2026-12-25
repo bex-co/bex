@@ -1364,6 +1364,16 @@ spec:
                       RenderFileNames records which token paths were selected at dispatch.
                       Decisions persisted before this field existed use the legacy filenames.
                     type: boolean
+                  spentAttempts:
+                    description: |-
+                      SpentAttempts, on a build decision, is how many of the build Job's
+                      attempts read its tokens and failed while the Job runs another (w41/021).
+                      Each may have exchanged them, and a relying party that checks jti
+                      refuses a token the second time, so bex-api signs new tokens once it
+                      rises (AnnotationManagedOIDCSpentAttempts) and the next attempt reads
+                      only those. It only rises, and a build that never retries keeps 0.
+                    format: int32
+                    type: integer
                 required:
                 - generation
                 type: object
@@ -2121,6 +2131,16 @@ spec:
                       RenderFileNames records which token paths were selected at dispatch.
                       Decisions persisted before this field existed use the legacy filenames.
                     type: boolean
+                  spentAttempts:
+                    description: |-
+                      SpentAttempts, on a build decision, is how many of the build Job's
+                      attempts read its tokens and failed while the Job runs another (w41/021).
+                      Each may have exchanged them, and a relying party that checks jti
+                      refuses a token the second time, so bex-api signs new tokens once it
+                      rises (AnnotationManagedOIDCSpentAttempts) and the next attempt reads
+                      only those. It only rises, and a build that never retries keeps 0.
+                    format: int32
+                    type: integer
                 required:
                 - generation
                 type: object

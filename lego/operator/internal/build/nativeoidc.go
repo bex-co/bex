@@ -19,8 +19,10 @@ package build
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 
+	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 
 	"github.com/bex-co/bex/lego/operator/internal/execution"
@@ -164,4 +166,49 @@ for name in $` + managedOIDCFilesEnv + `; do
 done
 )
 `
+}
+
+// SpentManagedOIDC reports that pod, one attempt of a build, read the build's
+// Managed OIDC files and failed (w41/021): a container that snapshots them
+// (mountBuildOIDC) started, so the attempt may have exchanged them, and a
+// relying party that checks jti refuses them to the attempt after it. An
+// attempt that failed before that container started read nothing, and the
+// next one may read the same files.
+func SpentManagedOIDC(pod *corev1.Pod) bool {
+	if pod.Status.Phase != corev1.PodFailed {
+		return false
+	}
+	readers := map[string]bool{}
+	for _, containers := range [][]corev1.Container{pod.Spec.InitContainers, pod.Spec.Containers} {
+		for _, c := range containers {
+			if slices.ContainsFunc(c.VolumeMounts, func(m corev1.VolumeMount) bool { return m.Name == managedOIDCVolume }) {
+				readers[c.Name] = true
+			}
+		}
+	}
+	for _, statuses := range [][]corev1.ContainerStatus{pod.Status.InitContainerStatuses, pod.Status.ContainerStatuses} {
+		for _, s := range statuses {
+			if readers[s.Name] && (s.State.Running != nil || s.State.Terminated != nil || s.LastTerminationState.Terminated != nil) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// spentManagedOIDCAttempts is how many of job's attempts spent the build's
+// Managed OIDC files (SpentManagedOIDC) while the Job will start another; 0
+// once it will not (FailureTarget), so a build that ends there gets no tokens
+// signed for an attempt that never comes.
+func spentManagedOIDCAttempts(job *batchv1.Job, pods []corev1.Pod) int32 {
+	if execution.JobHasCondition(job, batchv1.JobFailureTarget) {
+		return 0
+	}
+	var spent int32
+	for i := range pods {
+		if SpentManagedOIDC(&pods[i]) {
+			spent++
+		}
+	}
+	return spent
 }

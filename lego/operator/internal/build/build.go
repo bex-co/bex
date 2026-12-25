@@ -1137,6 +1137,11 @@ type Observation struct {
 	// CloneNarrated reports that the build Job was dispatched with
 	// Options.CloneNarrated: its clone writes no `==> Cloning from`.
 	CloneNarrated bool
+	// SpentManagedOIDCAttempts is how many of the build's attempts read its
+	// Managed OIDC files and failed while the Job runs another
+	// (spentManagedOIDCAttempts, w41/021). Set for PhaseWaiting and
+	// PhaseBuilding only.
+	SpentManagedOIDCAttempts int32
 }
 
 // Fault is who a failed build is attributable to. The split is what makes an
@@ -1415,10 +1420,11 @@ func observeBuildJob(ctx context.Context, o Options, cur *batchv1.Job, image str
 			return memoryEvictionFailure(cur, finished)
 		}
 	}
+	spent := spentManagedOIDCAttempts(cur, pods)
 	if queued, reason := buildQueued(pods, podsErr); queued {
-		return Observation{Phase: PhaseWaiting, Message: reason}
+		return Observation{Phase: PhaseWaiting, Message: reason, SpentManagedOIDCAttempts: spent}
 	}
-	return Observation{Phase: PhaseBuilding}
+	return Observation{Phase: PhaseBuilding, SpentManagedOIDCAttempts: spent}
 }
 
 // imagePhase is the build phase whose exit 0 leaves the image in the registry:

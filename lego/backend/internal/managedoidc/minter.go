@@ -24,7 +24,8 @@ limitations under the License.
 // each before a third of its life has passed, with GCP's credential
 // configuration beside its token (D11, w2/m479) and MongoDB Atlas's token
 // for the audience the release chose (D13, w41/m6); it deletes that Secret
-// once no serving release reads it. It also writes a build's tokens (D12).
+// once no serving release reads it. It also writes a build's tokens (D12),
+// and signs them again for the attempt after one that read them and failed.
 // One bex-api replica writes at a time.
 package managedoidc
 
@@ -226,10 +227,13 @@ func (m *Minter) retireShared(ctx context.Context, app *appv1alpha1.App) (read b
 
 // target is one Secret of an App's tokens: the running release's shared
 // one, or the build's, whose generation is the release it builds, so a new
-// build never takes an earlier build's tokens.
+// build never takes an earlier build's tokens, and whose spent attempts are
+// those that read its tokens and failed, so the Job's next attempt never
+// takes tokens an earlier one read (w41/021).
 type target struct {
 	secret     string
 	generation int64
+	spent      int32
 	grants     []grant
 	// shared: every instance of the release reads these tokens, so they
 	// carry no jti (oidcissuer.Issuer.MintShared).
@@ -248,7 +252,8 @@ func targetsOf(app *appv1alpha1.App) []target {
 		}
 	}
 	if b := app.Status.BuildingManagedOIDC(); b != nil {
-		out = append(out, target{secret: appv1alpha1.ManagedOIDCBuildSecretName(app.Name), generation: b.Generation, grants: grantsOf(b, b.MountedProviders(), false)})
+		out = append(out, target{secret: appv1alpha1.ManagedOIDCBuildSecretName(app.Name), generation: b.Generation, spent: b.SpentAttempts,
+			grants: grantsOf(b, b.MountedProviders(), false)})
 	}
 	return out
 }
@@ -308,10 +313,10 @@ func grantsOf(st *appv1alpha1.ManagedOIDCStatus, providers []appv1alpha1.Managed
 }
 
 // ensure writes t's tokens when its Secret is missing, stale, for another
-// subject, for other providers, with another credential configuration or
-// for another build; CreateOrUpdate writes nothing for tokens that are still
-// fresh. age is the age of the tokens the service reads after the call;
-// wrote reports a write.
+// subject, for other providers, with another credential configuration, for
+// another build or read by a build attempt that failed since; CreateOrUpdate
+// writes nothing for tokens that are still fresh. age is the age of the
+// tokens the service reads after the call; wrote reports a write.
 func (m *Minter) ensure(ctx context.Context, app *appv1alpha1.App, t target, now time.Time) (age time.Duration, wrote bool, err error) {
 	sub := subjectOf(app)
 	secret := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: app.Namespace, Name: t.secret}}
@@ -334,6 +339,11 @@ func (m *Minter) ensure(ctx context.Context, app *appv1alpha1.App, t target, now
 		fill(secret, app, sub, issued, data)
 		if gen := generationOf(t); gen != "" {
 			secret.Annotations[appv1alpha1.AnnotationManagedOIDCGeneration] = gen
+		}
+		if spent := appv1alpha1.ManagedOIDCSpentAttemptsStamp(t.spent); spent != "" {
+			secret.Annotations[appv1alpha1.AnnotationManagedOIDCSpentAttempts] = spent
+		} else {
+			delete(secret.Annotations, appv1alpha1.AnnotationManagedOIDCSpentAttempts)
 		}
 		return nil
 	})
@@ -366,7 +376,8 @@ func signGrants(mint func(oidcissuer.Subject, string) (oidcissuer.Token, error),
 }
 
 // freshAt reports secret's signing time when its tokens are the ones t
-// needs now: the same subject, the same build, exactly the grants' keys, each
+// needs now: the same subject, the same build, signed after its last spent
+// attempt (w41/021), exactly the grants' keys, each
 // token for its grant's audience (a redeploy with another
 // MONGODB_ATLAS_OIDC_AUDIENCE or GCP provider is replaced at once) with the
 // subject's groups (a token signed before them is replaced at once, w41/m7),
@@ -374,7 +385,8 @@ func signGrants(mint func(oidcissuer.Subject, string) (oidcissuer.Token, error),
 func freshAt(secret *corev1.Secret, sub oidcissuer.Subject, t target, now time.Time) (time.Time, bool) {
 	issued, ok := issuedAt(secret)
 	if !ok || secret.Annotations[annotationSubject] != sub.String() || now.Sub(issued) >= RefreshAfter ||
-		secret.Annotations[appv1alpha1.AnnotationManagedOIDCGeneration] != generationOf(t) {
+		secret.Annotations[appv1alpha1.AnnotationManagedOIDCGeneration] != generationOf(t) ||
+		secret.Annotations[appv1alpha1.AnnotationManagedOIDCSpentAttempts] != appv1alpha1.ManagedOIDCSpentAttemptsStamp(t.spent) {
 		return issued, false
 	}
 	want := 0

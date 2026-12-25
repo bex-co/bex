@@ -18,8 +18,10 @@ package controller
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"strconv"
+	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -188,6 +190,124 @@ var _ = Describe("Managed OIDC at build time (w2/m480)", func() {
 		raw, err := json.Marshal(jobOf(name))
 		Expect(err).NotTo(HaveOccurred())
 		Expect(string(raw)).NotTo(ContainSubstring("aws-jwt"), "a token must never enter the Job spec")
+	})
+
+	// w41/021, docs/ADR116-managed-oidc.md D12: a build Job's attempt that
+	// read its tokens and failed is counted in the decision, the copy it read
+	// goes on that pass, and the Job's next attempt gets only tokens bex-api
+	// signed after it, whose jti no earlier attempt read. An attempt still
+	// running, or one that failed before it read them, changes nothing, so a
+	// build that never retries keeps the tokens it was first handed.
+	It("hands a retried build attempt tokens no earlier attempt read (w41/021)", func() {
+		const name = "oidc-retried-build"
+		nn, _ := createWithEnv(name, build.BuilderNative, true, map[string]string{"AWS_ROLE_ARN": "arn:aws:iam::123456789012:role/build"})
+		passN(nn)
+		app := envtestApp(nn)
+		gen := app.Status.BuildManagedOIDC.Generation
+		Expect(app.Status.BuildManagedOIDC.Mounted()).To(Equal([]string{"aws"}))
+
+		// mint writes the build's token as bex-api's minter does: one jti
+		// per signing, stamped with the build and its spent attempts.
+		src := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: appv1alpha1.ManagedOIDCBuildSecretName(name), Namespace: ns,
+			OwnerReferences: []metav1.OwnerReference{{APIVersion: "app.bex.co/v1alpha1", Kind: "App", Name: name, UID: app.UID}}}}
+		DeferCleanup(func() { _ = k8sClient.Delete(ctx, &corev1.Secret{ObjectMeta: src.ObjectMeta}) })
+		mint := func(jti string, spent int32) {
+			GinkgoHelper()
+			claims, err := json.Marshal(map[string]string{"jti": jti})
+			Expect(err).NotTo(HaveOccurred())
+			src.Annotations = map[string]string{appv1alpha1.AnnotationManagedOIDCGeneration: strconv.FormatInt(gen, 10)}
+			if stamp := appv1alpha1.ManagedOIDCSpentAttemptsStamp(spent); stamp != "" {
+				src.Annotations[appv1alpha1.AnnotationManagedOIDCSpentAttempts] = stamp
+			}
+			src.Data = map[string][]byte{"aws.jwt": []byte("eyJhbGciOiJFUzI1NiJ9." + base64.RawURLEncoding.EncodeToString(claims) + ".c2ln")}
+			if src.ResourceVersion == "" {
+				Expect(k8sClient.Create(ctx, src)).To(Succeed())
+			} else {
+				Expect(k8sClient.Update(ctx, src)).To(Succeed())
+			}
+		}
+		// copiedJTI is the jti of the token the build's next attempt mounts.
+		copiedJTI := func() string {
+			GinkgoHelper()
+			copied, err := copyOf(name)
+			Expect(err).NotTo(HaveOccurred())
+			parts := strings.Split(string(copied.Data["aws.jwt"]), ".")
+			Expect(parts).To(HaveLen(3))
+			payload, err := base64.RawURLEncoding.DecodeString(parts[1])
+			Expect(err).NotTo(HaveOccurred())
+			var claims struct {
+				JTI string `json:"jti"`
+			}
+			Expect(json.Unmarshal(payload, &claims)).To(Succeed())
+			return claims.JTI
+		}
+		spent := func() int32 {
+			GinkgoHelper()
+			return envtestApp(nn).Status.BuildManagedOIDC.SpentAttempts
+		}
+		// attempt runs one of the Job's Pods, as the Job controller and the
+		// kubelet would: its template, placed, with the preparer that
+		// snapshots the tokens in the given state.
+		job := &batchv1.Job{}
+		Expect(k8sClient.Get(ctx, client.ObjectKey{Namespace: buildNS, Name: build.JobName(name, "gen-1")}, job)).To(Succeed())
+		attempt := func(podName string, phase corev1.PodPhase, preparer *corev1.ContainerState) {
+			GinkgoHelper()
+			pod := &corev1.Pod{}
+			if k8sClient.Get(ctx, client.ObjectKey{Namespace: buildNS, Name: podName}, pod) != nil {
+				pod = &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: podName, Namespace: buildNS, Labels: map[string]string{"job-name": job.Name}},
+					Spec: *job.Spec.Template.Spec.DeepCopy()}
+				pod.Spec.NodeName = "node-a"
+				Expect(k8sClient.Create(ctx, pod)).To(Succeed())
+				DeferCleanup(func() {
+					_ = k8sClient.Delete(ctx, &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: podName, Namespace: buildNS}})
+				})
+			}
+			pod.Status = corev1.PodStatus{Phase: phase}
+			if preparer != nil {
+				pod.Status.InitContainerStatuses = []corev1.ContainerStatus{{Name: "prepare-native-build", State: *preparer}}
+			}
+			Expect(k8sClient.Status().Update(ctx, pod)).To(Succeed())
+		}
+		snapshotted := &corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{ExitCode: 0, Reason: "Completed"}}
+
+		mint("first-attempt", 0)
+		passN(nn)
+		Expect(copiedJTI()).To(Equal("first-attempt"))
+
+		By("an attempt that fails before it reads its tokens spends nothing")
+		attempt("attempt-1", corev1.PodFailed, nil)
+		passN(nn)
+		Expect(spent()).To(BeZero())
+		Expect(copiedJTI()).To(Equal("first-attempt"), "no attempt read them: the next may")
+
+		By("the next attempt reads them: nothing changes while it runs")
+		attempt("attempt-2", corev1.PodRunning, snapshotted)
+		passN(nn)
+		Expect(spent()).To(BeZero(), "a build that never retries keeps its first tokens")
+		Expect(copiedJTI()).To(Equal("first-attempt"))
+
+		By("it fails: counted, and the copy it read goes on that pass")
+		attempt("attempt-2", corev1.PodFailed, snapshotted)
+		_, err := r.Reconcile(ctx, reconcile.Request{NamespacedName: nn})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(spent()).To(Equal(int32(1)))
+		_, err = copyOf(name)
+		Expect(apierrors.IsNotFound(err)).To(BeTrue(), "the copy an attempt read must not reach the next: %v", err)
+		passN(nn)
+		_, err = copyOf(name)
+		Expect(apierrors.IsNotFound(err)).To(BeTrue(), "tokens signed before the spent attempt must not stand in: %v", err)
+
+		By("bex-api signs after it: the retry's copy carries a jti the first attempt's did not")
+		mint("retry", 1)
+		passN(nn)
+		Expect(copiedJTI()).To(Equal("retry"))
+		copied, err := copyOf(name)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(copied.Annotations[appv1alpha1.AnnotationManagedOIDCSpentAttempts]).To(Equal("1"))
+		attempt("attempt-3", corev1.PodRunning, snapshotted)
+		passN(nn)
+		Expect(spent()).To(Equal(int32(1)))
+		Expect(copiedJTI()).To(Equal("retry"))
 	})
 
 	// w41/m6, docs/ADR116-managed-oidc.md D13: a build's decision records the

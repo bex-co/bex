@@ -983,6 +983,115 @@ func TestAServiceBuildGetsItsOwnTokensWhileItBuilds(t *testing.T) {
 	}
 }
 
+// TestABuildAttemptAfterASpentOneGetsTokensOfItsOwn (w41/021, ADR116 D12):
+// once the operator records that an attempt read the build's tokens and
+// failed, the next pass signs new ones, stamped with that count, whose jti no
+// earlier attempt read. A build that never retries is signed once per
+// RefreshAfter, as before, and a newer build's tokens carry no stamp.
+func TestABuildAttemptAfterASpentOneGetsTokensOfItsOwn(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	app := optedIn("web", srvA)
+	app.Status.ManagedOIDC = nil
+	app.Status.Phase = appv1alpha1.PhaseBuilding
+	app.Status.BuildManagedOIDC = &appv1alpha1.ManagedOIDCStatus{Generation: 4, Providers: []string{"aws"}, PlanAllowed: true, RenderFileNames: true}
+	buildKey := client.ObjectKey{Namespace: wsA, Name: appv1alpha1.ManagedOIDCBuildSecretName("web")}
+	var writes atomic.Int32
+	count := func(obj client.Object) {
+		if client.ObjectKeyFromObject(obj) == buildKey {
+			writes.Add(1)
+		}
+	}
+	cl := fake.NewClientBuilder().WithScheme(scheme(t)).WithObjects(app).WithStatusSubresource(app).
+		WithInterceptorFuncs(interceptor.Funcs{
+			Create: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.CreateOption) error {
+				count(obj)
+				return c.Create(ctx, obj, opts...)
+			},
+			Update: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.UpdateOption) error {
+				count(obj)
+				return c.Update(ctx, obj, opts...)
+			},
+		}).Build()
+	m := NewMinter(cl, f.issuer)
+	m.Now = f.clock.Now
+	pass := func() {
+		t.Helper()
+		f.reload(t)
+		if err := m.Pass(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// held is the build Secret's spent stamp and its token's jti.
+	held := func() (stamp, jti string) {
+		t.Helper()
+		var s corev1.Secret
+		if err := cl.Get(ctx, buildKey, &s); err != nil {
+			t.Fatal(err)
+		}
+		var claims jwt.RegisteredClaims
+		if _, _, err := jwt.NewParser().ParseUnverified(string(s.Data["aws.jwt"]), &claims); err != nil || claims.ID == "" {
+			t.Fatalf("the build's token: %v, jti %q", err, claims.ID)
+		}
+		stamp, has := s.Annotations[appv1alpha1.AnnotationManagedOIDCSpentAttempts]
+		if has && stamp == "" {
+			t.Fatal("an empty spent stamp: want none or a count")
+		}
+		return stamp, claims.ID
+	}
+	setStatus := func(mutate func(*appv1alpha1.ManagedOIDCStatus)) {
+		t.Helper()
+		var cur appv1alpha1.App
+		if err := cl.Get(ctx, client.ObjectKeyFromObject(app), &cur); err != nil {
+			t.Fatal(err)
+		}
+		mutate(cur.Status.BuildManagedOIDC)
+		if err := cl.Status().Update(ctx, &cur); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	pass()
+	stamp, first := held()
+	if stamp != "" || writes.Load() != 1 {
+		t.Fatalf("first attempt's tokens: stamp %q after %d writes, want none after 1", stamp, writes.Load())
+	}
+	// No attempt spent them: the passes before RefreshAfter sign nothing.
+	for range 5 {
+		f.clock.advance(time.Minute)
+		pass()
+	}
+	if _, jti := held(); jti != first || writes.Load() != 1 {
+		t.Fatalf("a build that never retries was signed again: jti %q (was %q), %d writes", jti, first, writes.Load())
+	}
+
+	// The first attempt read them and failed.
+	setStatus(func(st *appv1alpha1.ManagedOIDCStatus) { st.SpentAttempts = 1 })
+	pass()
+	stamp, second := held()
+	if stamp != "1" || second == first || writes.Load() != 2 {
+		t.Fatalf("after a spent attempt: stamp %q jti %q (first %q), %d writes; want stamp 1, a new jti, 2 writes", stamp, second, first, writes.Load())
+	}
+	f.clock.advance(time.Minute)
+	pass()
+	if _, jti := held(); jti != second || writes.Load() != 2 {
+		t.Fatalf("the retry's tokens were signed again before RefreshAfter: jti %q, %d writes", jti, writes.Load())
+	}
+	// Their refresh keeps the stamp.
+	f.clock.advance(RefreshAfter)
+	pass()
+	if stamp, jti := held(); stamp != "1" || jti == second {
+		t.Fatalf("the retry's refresh: stamp %q jti %q; want stamp 1 and a new jti", stamp, jti)
+	}
+
+	// A newer build starts unspent: its tokens carry no stamp.
+	setStatus(func(st *appv1alpha1.ManagedOIDCStatus) { st.Generation, st.SpentAttempts = 5, 0 })
+	pass()
+	if stamp, _ := held(); stamp != "" {
+		t.Fatalf("a newer build's tokens carry spent stamp %q, want none", stamp)
+	}
+}
+
 // TestACronJobsTokenNamesItsCrnID: a cron job's App carries its crn- id, so
 // the token its runs read names it in sub, service_id and the service group,
 // with default for a cron job in no environment.
