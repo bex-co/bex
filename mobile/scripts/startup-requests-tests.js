@@ -1400,14 +1400,16 @@ test("one callback seen by two observers redeems its code once, whatever else it
   }
 });
 
+function resetRoute() {
+  Screen = undefined;
+  linkingURL = null;
+  delete router.replace;
+  delete router.canGoBack;
+  delete router.back;
+}
+
 test("Deny returns to the plain sign-in screen, and every other refusal still says that sign-in failed", async (t) => {
-  t.after(() => {
-    Screen = undefined;
-    linkingURL = null;
-    delete router.replace;
-    delete router.canGoBack;
-    delete router.back;
-  });
+  t.after(resetRoute);
   const refusal = (error, description) =>
     `${new URLSearchParams({ error, error_description: description })}`;
   const deny = refusal("access_denied", "The user denied the request");
@@ -1533,4 +1535,187 @@ test("a callback at another address is refused unredeemed, and one that failed c
     assert.equal(await complete(callback), "signed in");
     assert.equal(a.count("/token"), 1);
   });
+});
+
+const PENDING_KEY = "bex.mobile.oauth.pending.v1";
+const isExchange = ({ form }) =>
+  form?.get("grant_type") === "authorization_code";
+const isRefresh = ({ form }) => form?.get("grant_type") === "refresh_token";
+const refusing = (token) => (request) =>
+  isRefresh(request) ? json({ error: "invalid_grant" }, 400) : token(request);
+/** A stored session that could not open, and a sign-in the app died under. */
+async function killedInTheBrowser() {
+  seed({ workspace: null });
+  server["/token"] = lost;
+  server[DISCOVER] = lost;
+  await launched(async (a) => {
+    await a.finish();
+    assert.equal(auth.state.status, "expired");
+    Object.assign(server, newServer());
+    server.prompt = () => new Promise(() => undefined);
+    await React.act(async () => void auth.signIn());
+    await a.finish();
+  });
+  server.prompt = undefined;
+  assert.ok(secure.has(PENDING_KEY));
+  return server.callback;
+}
+/** Completes a callback; `result` is how that ended. */
+async function complete(callback) {
+  let result;
+  await React.act(async () => {
+    result = auth.completeSignIn(callback).then(
+      () => "signed in",
+      (error) => error.code,
+    );
+  });
+  await settle();
+  return { result };
+}
+
+test("signing out while a callback is being completed stays signed out", async (t) => {
+  t.after(resetRoute);
+  const routes = [];
+  router.replace = (to) => routes.push(to);
+  router.back = () => routes.push("back");
+  router.canGoBack = () => true;
+  linkingURL = await killedInTheBrowser();
+  server["/userinfo"] = lost;
+  await launched(async (a) => {
+    Screen = require("../app/oauth2redirect").default;
+    while (!inFlight.some(isExchange)) await a.answer();
+    assert.ok(!secure.has(PENDING_KEY), "spent before it is sent");
+    const [exchange] = inFlight.splice(inFlight.findIndex(isExchange), 1);
+    // The stored session opens first, and its screens replace the callback's.
+    Screen = undefined;
+    server["/userinfo"] = newServer()["/userinfo"];
+    await network("offline");
+    await network("online");
+    assert.equal(await a.finish(), "status of tea-a loaded");
+    await signOut();
+    await a.finish();
+    a.requests.length = 0;
+    const answer = server["/token"]();
+    const { access_token: token } = await answer.clone().json();
+    await React.act(async () => exchange.resolve(answer));
+    await settle();
+    assert.equal(await a.finish(), "redirect /sign-in");
+    assert.equal(storedSession(), null);
+    assert.deepEqual(ended(a), [`/v1/oauth/revoke Bearer ${token}`]);
+    assert.deepEqual(routes, [], "nobody is moved");
+    // The next sign-in still asks which account.
+    await signInAs(a, "user");
+    assert.equal(server.screenHint, "select_account");
+  });
+});
+
+test("one callback is redeemed once, also when the old session is refused meanwhile", async () => {
+  // The first observer still waits for the endpoints, or has sent the code.
+  for (const point of [DISCOVER, "/token"]) {
+    const callback = await killedInTheBrowser();
+    server["/token"] = lost;
+    if (point === DISCOVER) server[DISCOVER] = lost;
+    await launched(async (a) => {
+      await a.finish();
+      assert.equal(auth.state.status, "expired");
+      Object.assign(server, newServer());
+      server["/token"] = refusing(server["/token"]);
+      // The restore first: a sign-in waits for the document it fetches.
+      await React.act(async () => void auth.retryRestore());
+      await settle();
+      const first = await complete(callback);
+      const held = inFlight.filter(
+        (request) => request.name === point && !isRefresh(request),
+      );
+      assert.equal(held.length, 1, point);
+      inFlight = inFlight.filter((request) => !held.includes(request));
+      await a.finish();
+      assert.equal(auth.state.status, "signedOut");
+      const second = await complete(callback);
+      inFlight.push(...held);
+      assert.equal(await a.finish(), "status of tea-a loaded");
+      assert.equal(await first.result, "signed in");
+      assert.equal(await second.result, "replay");
+      assert.equal(a.requests.filter(isExchange).length, 1, point);
+    });
+  }
+});
+
+test("a sign-out forgets a sign-in left open in the browser, and a refused session does not", async () => {
+  let callback = await killedInTheBrowser();
+  await launched(async (a) => {
+    assert.equal(await a.finish(), "status of tea-a loaded");
+    await signOut();
+    assert.ok(!secure.has(PENDING_KEY));
+    await a.finish();
+    a.requests.length = 0;
+    assert.equal(await (await complete(callback)).result, "replay");
+    assert.equal(await a.finish(), "redirect /sign-in");
+    assert.deepEqual(a.requests, []);
+  });
+  callback = await killedInTheBrowser();
+  server["/token"] = refusing(server["/token"]);
+  await launched(async (a) => {
+    assert.equal(await a.finish(), "redirect /sign-in");
+    const { result } = await complete(callback);
+    assert.equal(await a.finish(), "status of tea-a loaded");
+    assert.equal(await result, "signed in");
+  });
+});
+
+test("a sign-out before the browser opens keeps it closed", async () => {
+  seed({ workspace: null });
+  await launched(async (a) => {
+    await a.finish();
+    server.prompt = () => assert.fail("the browser opened");
+    let result;
+    await React.act(async () => {
+      result = auth.signIn().catch((error) => error.code);
+    });
+    await settle();
+    assert.deepEqual(
+      inFlight.map(({ name }) => name),
+      [DISCOVER],
+    );
+    await signOut();
+    assert.equal(await a.finish(), "redirect /sign-in");
+    assert.equal(await result, "cancelled");
+    assert.ok(!secure.has(PENDING_KEY));
+  });
+});
+
+test("a sign-in over a session with an unconfirmed rotation revokes that too", async () => {
+  // The rotation waits for UserInfo, or its answer is still on the way.
+  for (const point of ["held", "/token"]) {
+    seed({ workspace: null });
+    server[point === "held" ? "/userinfo" : "/token"] = lost;
+    await launched(async (a) => {
+      await a.finish();
+      assert.equal(auth.state.status, "expired");
+      Object.assign(server, newServer());
+      let rotation;
+      if (point === "/token") {
+        await React.act(async () => void auth.retryRestore());
+        await settle();
+        [rotation] = inFlight.splice(0);
+        assert.equal(rotation.name, "/token");
+      }
+      a.requests.length = 0;
+      await signInAs(a, "user");
+      if (rotation) {
+        const answer = { access_token: "access-late", expires_in: 900 };
+        server["/userinfo"] = lost;
+        await React.act(async () => rotation.resolve(json(answer)));
+        await settle();
+        await a.finish();
+      }
+      const revoked = ended(a).map((line) => line.split(" ").at(-1));
+      const other = rotation ? "access-late" : "access-2";
+      assert.deepEqual(revoked.sort(), ["access-1", other].sort(), point);
+      assert.equal(auth.state.status, "signedIn");
+      // The callback of this sign-in still converges for a late observer.
+      const late = await complete(server.callback);
+      assert.equal(await late.result, "signed in");
+    });
+  }
 });

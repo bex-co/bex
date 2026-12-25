@@ -79,13 +79,25 @@ export interface OAuthTransport {
   refresh(refreshToken: string): Promise<OAuthTokenSet>;
   revoke(accessToken: string): Promise<void>;
   /**
-   * Drops any memoized callback completion and pending authorization state.
+   * Drops any memoized callback completion, and what `releaseRotation` does.
    * Called on every terminal session boundary (sign-out, forced account
    * clear) so a replayed deep link cannot resurrect the previous login's
-   * token set (round-11 #10). Returns the access token of a rotation it still
-   * held, for the caller to revoke. Optional so test fakes stay minimal.
+   * token set (round-11 #10). A pending authorization stays: a refused session
+   * must not cancel the sign-in that replaces it. Optional, as the next two
+   * are, so test fakes stay minimal.
    */
   reset?(): string | undefined;
+  /**
+   * Gives up the rotation of a session that ended or was replaced, one still
+   * being answered included. Returns the access token it held, for the caller
+   * to revoke.
+   */
+  releaseRotation?(): string | undefined;
+  /**
+   * Clears the pending authorization, and one still being prepared never opens
+   * the browser. For a Log out, which `reset` alone does not mean.
+   */
+  forgetAuthorization?(): Promise<void>;
 }
 
 /** What outlives the screens of a session and has to end with it. */

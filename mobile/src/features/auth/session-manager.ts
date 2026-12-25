@@ -39,6 +39,10 @@ export class SessionManager {
    * resurrect it (see refreshCurrent). Never decremented.
    */
   private authGeneration = 0;
+  /** Log outs so far. A sign-in begun before the last one is dropped. */
+  private signOuts = 0;
+  /** The steps that write the stored session and publish it take turns. */
+  private turn: Promise<unknown> = Promise.resolve();
   /** The last removal of stored session data; a new session waits for it. */
   private clearing: Promise<void> = Promise.resolve();
 
@@ -87,6 +91,13 @@ export class SessionManager {
     };
   }
 
+  /** Nothing in a step may wait for the network or for another turn. */
+  private inTurn<T>(step: () => Promise<T>): Promise<T> {
+    const result = this.turn.then(step);
+    this.turn = result.catch(() => undefined);
+    return result;
+  }
+
   private isFresh(session: StoredSession): boolean {
     return session.expiresAt > this.now() + 30_000;
   }
@@ -102,18 +113,19 @@ export class SessionManager {
     const generation = this.authGeneration;
     const superseded = () => this.authGeneration !== generation;
     try {
-      const session = await this.storage.load();
-      if (superseded()) return;
-      await this.onBoundaryReset();
-      if (superseded()) return;
-      if (!session) {
-        this.current = null;
+      const adopted = await this.inTurn(async () => {
+        if (superseded()) return false;
+        const session = await this.storage.load();
+        if (superseded()) return false;
+        await this.onBoundaryReset();
+        if (superseded()) return false;
+        this.current = session;
+        if (session) return true;
         void this.clearStored(null);
         this.setState({ status: "signedOut" });
-        return;
-      }
-      this.current = session;
-      await this.forceRefresh();
+        return false;
+      });
+      if (adopted) await this.forceRefresh();
     } catch {
       // A refused session was ended by the refresh itself.
       if (!superseded()) this.setState({ status: "expired" });
@@ -121,26 +133,43 @@ export class SessionManager {
   }
 
   async signIn(): Promise<void> {
-    const chooseAccount = await this.accountChoice.needed();
-    const tokens = await this.transport.authorize({ chooseAccount });
-    await this.establishSession(tokens);
+    await this.establishSession(async () => {
+      const chooseAccount = await this.accountChoice.needed();
+      return this.transport.authorize({ chooseAccount });
+    });
   }
 
   async completeSignIn(redirectUrl: string): Promise<void> {
-    const tokens = await this.transport.completeAuthorization(redirectUrl);
-    await this.establishSession(tokens);
+    await this.establishSession(() =>
+      this.transport.completeAuthorization(redirectUrl),
+    );
   }
 
-  private async establishSession(tokens: OAuthTokenSet): Promise<void> {
+  private async establishSession(
+    authorize: () => Promise<OAuthTokenSet>,
+  ): Promise<void> {
+    const signOuts = this.signOuts;
+    const tokens = await authorize();
     // The active AuthSession and Expo Router can both observe the same native
     // callback. They intentionally converge here; persist and publish it once.
-    this.establishPromise ??= this.persistNewSession(tokens).finally(() => {
+    this.establishPromise ??= this.inTurn(() =>
+      this.persistNewSession(tokens, signOuts),
+    ).finally(() => {
       this.establishPromise = undefined;
     });
     await this.establishPromise;
   }
 
-  private async persistNewSession(tokens: OAuthTokenSet): Promise<void> {
+  private async persistNewSession(
+    tokens: OAuthTokenSet,
+    signOuts: number,
+  ): Promise<void> {
+    const dropAfterSignOut = () => {
+      if (this.signOuts === signOuts) return;
+      void this.revoke(tokens.accessToken);
+      throw new AuthFailure("cancelled");
+    };
+    dropAfterSignOut();
     if (
       this.current?.accessToken === tokens.accessToken &&
       this.state.status === "signedIn"
@@ -158,18 +187,22 @@ export class SessionManager {
     try {
       await this.storage.save(session);
     } catch {
-      await this.transport.revoke(tokens.accessToken).catch(() => undefined);
+      void this.revoke(tokens.accessToken);
       throw new AuthFailure("storage");
     }
     await this.onBoundaryReset();
+    // The Log out has a later turn, which clears what was just stored.
+    dropAfterSignOut();
     this.current = session;
     // Before the sign-in shows, so a Log out after it marks the next one again.
     void this.accountChoice.clear();
     this.setState({ status: "signedIn", session });
     if (previous)
-      void this.releaseSession(previous, previous.accessToken, [
+      void this.releaseSession(
+        previous,
         previous.accessToken,
-      ]);
+        this.transport.releaseRotation?.(),
+      );
   }
 
   async getAccessToken(): Promise<string> {
@@ -217,17 +250,17 @@ export class SessionManager {
         throw new AuthFailure("invalid_response");
       }
       const session = this.toStored(tokens, previous.sessionId);
-      await this.storage.save(session);
-      if (superseded()) {
-        // Logout completed during the write — scrub the token we just persisted
-        // so it cannot outlive the session, then discard.
-        void this.revoke(unused);
-        await this.storage.clear().catch(() => undefined);
-        return previous;
-      }
-      this.current = session;
-      this.setState({ status: "signedIn", session });
-      return session;
+      return await this.inTurn(async () => {
+        if (!superseded()) await this.storage.save(session);
+        if (superseded()) {
+          // What ended the session has a later turn and clears this write.
+          void this.revoke(session.accessToken);
+          return previous;
+        }
+        this.current = session;
+        this.setState({ status: "signedIn", session });
+        return session;
+      });
     } catch (error) {
       // A stale FAILURE must not clobber newer state either: after logout (or a
       // re-login) the world moved on, so leave storage and published state as
@@ -251,13 +284,15 @@ export class SessionManager {
   }
 
   async signOut(): Promise<void> {
+    this.signOuts += 1;
     // The person's own Log out only: after a refused session, the next sign-in
     // is most likely the same person's.
     const marked = this.accountChoice.mark();
+    const forgotten = this.transport.forgetAuthorization?.();
     const { cleared, released } = this.endSession(
       this.current?.accessToken ?? null,
     );
-    await Promise.all([marked, cleared, released]);
+    await Promise.all([marked, forgotten, cleared, released]);
   }
 
   /**
@@ -279,13 +314,10 @@ export class SessionManager {
     // replaying the exact prior OAuth deep link after logout cannot restore the
     // old token set from the memo ahead of any pending-state validation. A
     // rotation it still holds has replaced `accessToken` on the server.
-    const held = this.transport.reset?.() ?? null;
+    const held = this.transport.reset?.();
     return {
       cleared: this.clearLocalSession(ended),
-      released: this.releaseSession(ended, held ?? accessToken, [
-        held,
-        accessToken,
-      ]),
+      released: this.releaseSession(ended, accessToken, held),
     };
   }
 
@@ -293,9 +325,13 @@ export class SessionManager {
     this.setState({ status: "loading" });
     const featureCleanup = this.runSessionClearHooks(ended);
     const stored = this.clearStored(ended);
-    await this.storage.clear().catch(() => undefined);
-    await this.onBoundaryReset();
-    this.setState({ status: "signedOut" });
+    await this.inTurn(async () => {
+      // A sign-in with an earlier turn has already replaced the ended session.
+      if (this.current) return;
+      await this.storage.clear().catch(() => undefined);
+      await this.onBoundaryReset();
+      this.setState({ status: "signedOut" });
+    });
     await Promise.all([featureCleanup, stored]);
   }
 
@@ -306,16 +342,21 @@ export class SessionManager {
     return this.clearing;
   }
 
-  /** Stops alerts while a token still works, then revokes. Never rejects. */
+  /**
+   * Stops alerts while a token still works, then revokes. Never rejects.
+   * `held` has replaced `accessToken` on the server.
+   */
   private async releaseSession(
     ended: StoredSession | null,
     accessToken: string | null,
-    revoked: (string | null)[],
+    held?: string,
   ): Promise<void> {
     if (ended)
-      await this.cleanup.release(ended, accessToken).catch(() => undefined);
+      await this.cleanup
+        .release(ended, held ?? accessToken)
+        .catch(() => undefined);
     await Promise.all(
-      [...new Set(revoked)].map((token) => token && this.revoke(token)),
+      [held, accessToken].map((token) => token && this.revoke(token)),
     );
   }
 

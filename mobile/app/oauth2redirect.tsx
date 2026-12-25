@@ -59,6 +59,13 @@ export default function OAuthRedirect() {
       else router.replace("/sign-in");
     });
   }, [completeSignIn, redirectUrl, router, state.status]);
+  // Once this screen is left, its answer moves nobody.
+  useEffect(
+    () => () => {
+      handled.current = null;
+    },
+    [],
+  );
 
   if (state.status === "signedIn") return <Redirect href="/(app)" />;
   if (failed) {

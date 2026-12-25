@@ -134,6 +134,10 @@ export class ExpoOAuthTransport implements OAuthTransport {
   private unconfirmed?: { replaces: string; token: TokenResponse };
   /** Session ends so far. A rotation from before the last one is not kept. */
   private resets = 0;
+  /** Log outs so far. An authorization begun before the last one is not opened. */
+  private signOuts = 0;
+  /** The code of this authorization was sent. */
+  private redeemed = false;
   /** The callbacks of this authorization, by what makes two of them one. */
   private completions = new Map<string, Promise<OAuthTokenSet>>();
 
@@ -203,6 +207,7 @@ export class ExpoOAuthTransport implements OAuthTransport {
   async authorize({
     chooseAccount = false,
   }: { chooseAccount?: boolean } = {}): Promise<OAuthTokenSet> {
+    const signOuts = this.signOuts;
     const discovery = await this.fetchDiscovery();
     const nonce = randomHex();
     const state = randomHex();
@@ -236,7 +241,12 @@ export class ExpoOAuthTransport implements OAuthTransport {
       createdAt: this.now(),
     };
     this.completions.clear();
+    this.redeemed = false;
     await this.pendingStorage.save(pending);
+    if (this.signOuts !== signOuts) {
+      await this.clearPendingIfStateMatches(request.state);
+      throw new AuthFailure("cancelled");
+    }
 
     let result: Awaited<ReturnType<AuthRequest["promptAsync"]>>;
     try {
@@ -312,11 +322,20 @@ export class ExpoOAuthTransport implements OAuthTransport {
 
   /** OAuthTransport.reset — see the interface doc. */
   reset(): string | undefined {
+    this.completions.clear();
+    return this.releaseRotation();
+  }
+
+  releaseRotation(): string | undefined {
     const held = this.unconfirmed?.token.accessToken;
     this.resets += 1;
-    this.completions.clear();
     this.unconfirmed = undefined;
     return held;
+  }
+
+  async forgetAuthorization(): Promise<void> {
+    this.signOuts += 1;
+    await this.pendingStorage.clear().catch(() => undefined);
   }
 
   private async exchangeRedirect(redirectUrl: string): Promise<OAuthTokenSet> {
@@ -339,6 +358,11 @@ export class ExpoOAuthTransport implements OAuthTransport {
     const code = callback.code;
 
     const discovery = await (this.fetched ?? this.fetchDiscovery());
+    // A code is single-use, so its record goes before the code is sent: from
+    // here on, no other observer and no later launch can send it again.
+    if (this.redeemed) throw new AuthFailure("replay");
+    this.redeemed = true;
+    await this.pendingStorage.clear().catch(() => undefined);
     let token: TokenResponse;
     try {
       token = await exchangeCodeAsync(
@@ -354,10 +378,6 @@ export class ExpoOAuthTransport implements OAuthTransport {
       throw new AuthFailure(
         oauthErrorCode(error) === "invalid_grant" ? "replay" : "unavailable",
       );
-    } finally {
-      // Authorization codes are single-use. Retaining their verifier after an
-      // attempted exchange only enlarges the replay window.
-      await this.pendingStorage.clear().catch(() => undefined);
     }
     if (!token.idToken) throw new AuthFailure("invalid_response");
     try {
