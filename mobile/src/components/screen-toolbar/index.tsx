@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { StyleSheet, View } from "react-native";
-import { Label, NAME_LINES } from "@/components/label";
+import { HEADER_SCALE, Label, NAME_LINES } from "@/components/label";
 import {
   fontSizes,
   fontWeights,
@@ -11,9 +11,6 @@ import {
 
 const SIDE = 44;
 export const TEXT_SIDE = 96;
-
-// It stays on screen above what it names, and must leave it room.
-const MAX_SCALE = 2;
 
 /** Equal action slots keep detail and sheet titles centered, even with one action. */
 export function ScreenToolbar({
@@ -32,7 +29,7 @@ export function ScreenToolbar({
   const theme = useTheme().colorTheme;
   const line = {
     inset: 2 * (gutter + space.sm + (textActions ? TEXT_SIDE : SIDE)),
-    maxScale: MAX_SCALE,
+    maxScale: HEADER_SCALE,
   };
   return (
     <View style={[styles.bar, { borderBottomColor: theme.border }]}>

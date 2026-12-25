@@ -8,7 +8,7 @@ import {
   TextInput,
   View,
 } from "react-native";
-import { NAME_LINES } from "@/components/label";
+import { CARD_INSET, Label, NAME_LINES } from "@/components/label";
 import { Text } from "@/components/text";
 import { SafeAreaView } from "react-native-safe-area-context";
 import Ionicons from "@expo/vector-icons/Ionicons";
@@ -64,6 +64,10 @@ import { StatusBadge } from "./status-badge";
 const USAGE_POLL_MS = 5 * 60_000;
 const USAGE_RETRY_MS = 60_000;
 
+const FRESHNESS_ICON = 14;
+// A count grows to twice its size at most, which leaves its word room beside it.
+const COUNT_SCALE = 2;
+
 const filters: (ResourceKind | "all")[] = [
   "all",
   "service",
@@ -78,6 +82,7 @@ export function ResourceStatusScreen({
 }) {
   const { t, language } = useTranslations();
   const theme = useTheme().colorTheme;
+  const largeText = useLargeText();
   const { selected } = useWorkspace();
   const [filter, setFilter] = useState<ResourceKind | "all">(
     activityOnly ? "service" : "all",
@@ -260,11 +265,7 @@ export function ResourceStatusScreen({
       <DashboardScrollView
         header={
           <TopBar
-            right={
-              loading && data && recovery.reason !== "focus" ? (
-                <ActivityIndicator color={theme.primary} />
-              ) : null
-            }
+            refreshing={Boolean(loading && data && recovery.reason !== "focus")}
           />
         }
         refreshing={recovery.pulling || usageRecovery.pulling}
@@ -275,22 +276,30 @@ export function ResourceStatusScreen({
         contentContainerStyle={styles.content}
       >
         <View style={styles.intro}>
-          <Text
+          <Label
             accessibilityRole="header"
+            inset={2 * gutter}
             style={[styles.sectionTitle, { color: theme.foreground }]}
           >
             {t(activityOnly ? "activity.explore" : "status.overview")}
-          </Text>
-          <Text style={[styles.activityHint, { color: theme.mutedForeground }]}>
+          </Label>
+          <Label
+            inset={2 * gutter}
+            style={[styles.activityHint, { color: theme.mutedForeground }]}
+          >
             {t(activityOnly ? "activity.body" : "status.body")}
-          </Text>
+          </Label>
         </View>
         {!activityOnly ? (
           <DashboardCard>
-            <View style={styles.summary}>
+            <View style={largeText ? styles.summaryList : styles.summary}>
               {(["healthy", "review", "unknown"] as const).map((key) => (
-                <View key={key} style={styles.summaryItem}>
-                  <Text
+                <View
+                  key={key}
+                  style={largeText ? styles.summaryLine : styles.summaryItem}
+                >
+                  <Label
+                    maxScale={COUNT_SCALE}
                     style={[
                       styles.summaryValue,
                       {
@@ -303,16 +312,16 @@ export function ResourceStatusScreen({
                       },
                     ]}
                   >
-                    {data ? summary[key] : "—"}
-                  </Text>
-                  <Text
+                    {data ? String(summary[key]) : "—"}
+                  </Label>
+                  <Label
                     style={[
                       styles.summaryLabel,
                       { color: theme.mutedForeground },
                     ]}
                   >
                     {t(`status.${key}`)}
-                  </Text>
+                  </Label>
                 </View>
               ))}
             </View>
@@ -325,10 +334,11 @@ export function ResourceStatusScreen({
                     ? "time-outline"
                     : "sync-outline"
                 }
-                size={14}
+                size={FRESHNESS_ICON}
                 color={theme.mutedForeground}
               />
-              <Text
+              <Label
+                inset={CARD_INSET + FRESHNESS_ICON + space.sm}
                 style={[styles.freshness, { color: theme.mutedForeground }]}
               >
                 {error
@@ -338,7 +348,7 @@ export function ResourceStatusScreen({
                         time: formatTimestamp(freshAt.toISOString(), language),
                       })}`
                     : t(freshness.label)}
-              </Text>
+              </Label>
             </View>
           </DashboardCard>
         ) : null}
@@ -430,9 +440,9 @@ export function ResourceStatusScreen({
             accessibilityRole="alert"
             style={[styles.notice, { borderColor: theme.warning }]}
           >
-            <Text style={{ color: theme.warning }}>
+            <Label style={{ color: theme.warning }}>
               {data ? t("resources.partialError") : t("resources.loadError")}
-            </Text>
+            </Label>
             <Button
               type="outline"
               onPress={() => void recovery.manualRetry()}
@@ -447,21 +457,21 @@ export function ResourceStatusScreen({
           <DashboardCard>
             <View style={styles.loading}>
               <ActivityIndicator color={theme.primary} />
-              <Text style={{ color: theme.mutedForeground }}>
+              <Label style={{ color: theme.mutedForeground }}>
                 {t("resources.loading")}
-              </Text>
+              </Label>
             </View>
           </DashboardCard>
         ) : error && !data ? null : resourceCount === 0 ? (
           <DashboardCard>
-            <Text style={[styles.emptyTitle, { color: theme.foreground }]}>
+            <Label style={[styles.emptyTitle, { color: theme.foreground }]}>
               {t(hasFilters ? "resources.noMatches" : "resources.emptyTitle")}
-            </Text>
-            <Text style={{ color: theme.mutedForeground }}>
+            </Label>
+            <Label style={{ color: theme.mutedForeground }}>
               {!hasFilters
                 ? t("resources.emptyBody")
                 : t("resources.emptyFilter")}
-            </Text>
+            </Label>
             {hasFilters ? (
               <Button
                 type="outline"
@@ -605,6 +615,14 @@ const styles = StyleSheet.create({
   sectionTitle: { fontSize: fontSizes.xl, fontWeight: fontWeights.semibold },
   summary: { flexDirection: "row", gap: space.sm },
   summaryItem: { flex: 1, gap: space.xs },
+  summaryList: { gap: space.xs },
+  // A word that does not fit beside its count goes below it.
+  summaryLine: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    alignItems: "baseline",
+    columnGap: space.sm,
+  },
   summaryValue: {
     fontSize: fontSizes.display,
     fontWeight: fontWeights.semibold,

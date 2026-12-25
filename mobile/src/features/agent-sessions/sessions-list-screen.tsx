@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { useQuery } from "@apollo/client/react";
 import { ActivityIndicator, Pressable, StyleSheet, View } from "react-native";
+import { HEADER_SCALE, Label } from "@/components/label";
 import { Text } from "@/components/text";
 import { SafeAreaView } from "react-native-safe-area-context";
 import Ionicons from "@expo/vector-icons/Ionicons";
@@ -106,31 +107,30 @@ function SessionsList() {
       <DashboardScrollView
         header={
           <TopBar
+            refreshing={Boolean(loading && data && recovery.reason !== "focus")}
             right={
-              <View style={styles.headerRight}>
-                {loading && data && recovery.reason !== "focus" ? (
-                  <ActivityIndicator color={theme.primary} />
-                ) : null}
-                {create.open ? (
-                  <Pressable
-                    disabled={!create.active}
-                    accessibilityRole="button"
-                    testID="new-agent-session"
-                    accessibilityLabel={t("agentSessions.composer.new")}
-                    onPress={() => setComposing(true)}
-                    hitSlop={4}
-                    style={[
-                      styles.newButton,
-                      { backgroundColor: theme.primaryMuted },
-                    ]}
+              create.open ? (
+                <Pressable
+                  disabled={!create.active}
+                  accessibilityRole="button"
+                  testID="new-agent-session"
+                  accessibilityLabel={t("agentSessions.composer.new")}
+                  onPress={() => setComposing(true)}
+                  hitSlop={4}
+                  style={[
+                    styles.newButton,
+                    { backgroundColor: theme.primaryMuted },
+                  ]}
+                >
+                  <Ionicons name="add" size={20} color={theme.primary} />
+                  <Label
+                    maxScale={HEADER_SCALE}
+                    style={[styles.newLabel, { color: theme.primary }]}
                   >
-                    <Ionicons name="add" size={20} color={theme.primary} />
-                    <Text style={[styles.newLabel, { color: theme.primary }]}>
-                      {t("agentSessions.newShort")}
-                    </Text>
-                  </Pressable>
-                ) : null}
-              </View>
+                    {t("agentSessions.newShort")}
+                  </Label>
+                </Pressable>
+              ) : null
             }
           />
         }
@@ -295,7 +295,6 @@ function SessionsList() {
 
 const styles = StyleSheet.create({
   safe: { flex: 1 },
-  headerRight: { flexDirection: "row", alignItems: "center", gap: space.sm },
   content: { gap: space.lg },
   intro: { gap: space.xs },
   introTitle: { fontSize: fontSizes.xl, fontWeight: fontWeights.semibold },

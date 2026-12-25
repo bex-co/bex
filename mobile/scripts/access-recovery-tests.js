@@ -3871,9 +3871,9 @@ async function answerAll(requests, answers) {
  * once and a mocked clock: tabs (Status, Activity, Sessions), then a service,
  * a session or the logs on top. `answers` changes what the server says.
  */
-async function openApp(t, { extra } = {}) {
+async function openApp(t, { extra, changes } = {}) {
   mockPollClock(t);
-  const answers = healthyAnswers();
+  const answers = { ...healthyAnswers(), ...changes };
   const session = new LogSession({
     history: async () => ({ logs: [], hasMore: false }),
     subscribe: async () => ({ close: () => undefined }),
@@ -5261,6 +5261,153 @@ test("at the largest text size a label has its own line, and its longest word fi
   }
 });
 
+/** How a text is drawn: its lines, and its size and longest word on the screen. */
+const drawn = (page, text) => {
+  const [node] = page.queryAll(
+    (child) => child.type === "Text" && child.children.join("") === text,
+  );
+  assert.ok(node, `${text} is on the page`);
+  const size = styleOf(node).fontSize * fontScale;
+  const words = text.split(/[\s-]+/).map((word) => word.length);
+  return {
+    lines: node.props.numberOfLines,
+    ellipsis: node.props.ellipsizeMode,
+    size,
+    // A letter of a long word is at most 0.6 of the font size wide.
+    longest: Math.max(...words) * 0.6 * size,
+  };
+};
+
+test("at the largest text size Status puts each count and each amount on its own line, in whole words", async (t) => {
+  t.after(() => (fontScale = 1));
+  for (const language of ["en", "ru"]) {
+    fontScale = 3.571;
+    const app = await openApp(t);
+    try {
+      locale = language;
+      const usage = usageAnswer("storage_gb_seconds").usage;
+      app.answers.MobileUsageGlance = () => ({
+        usage: {
+          ...usage,
+          coverage: {
+            ...usage.coverage,
+            state: "partial",
+            degradedSources: ["storage"],
+          },
+        },
+      });
+      await app.run(301);
+      const [page] = app.f.root.container.queryAll(
+        (node) => node.type === "ScrollView",
+      );
+      assert.deepEqual(textsBeside(page), [], language);
+      // A card leaves 326 of the 390 points, and the page 358.
+      for (const [key, room] of [
+        ["status.overview", 358],
+        ["status.body", 358],
+        ["status.healthy", 326],
+        ["status.review", 326],
+        ["status.unknown", 326],
+        ["usageGlance.title", 326],
+        ["usageGlance.states.partial", 326],
+        ["usageGlance.meters.storage_gb_seconds", 326],
+      ]) {
+        const { longest } = drawn(page, translate(key));
+        assert.ok(longest <= room, `${translate(key)}: ${longest}`);
+      }
+      // The three counts are a list, not columns.
+      const counts = page.queryAll((node) =>
+        ["healthy", "review", "unknown"].every((key) =>
+          node.children.some(
+            (child) =>
+              typeof child !== "string" &&
+              treeText({ container: child }).endsWith(
+                translate(`status.${key}`),
+              ),
+          ),
+        ),
+      );
+      assert.equal(counts.length, 1);
+      assert.notEqual(styleOf(counts[0]).flexDirection, "row");
+    } finally {
+      await app.close();
+    }
+  }
+});
+
+test("the header shows the workspace's whole name at the largest text size, beside New too", async (t) => {
+  t.after(() => (fontScale = 1));
+  const name = "acme-platform";
+  const accounts = () => {
+    const { workspaces } = workspaceData();
+    return { workspaces: [{ ...workspaces[0], name }] };
+  };
+  fontScale = 3.571;
+  const app = await openApp(t, {
+    changes: {
+      MobileWorkspaces: accounts,
+      MobileWorkspaceAccess: () => ({ ...accounts(), ...everyGrant() }),
+    },
+  });
+  const { container } = app.f.root;
+  try {
+    // The header's spinner keeps its place, or the name would change its lines
+    // with every refresh.
+    const headers = () =>
+      container.queryAll((node) =>
+        node.children.some(({ type }) => type === "AppDrawerButton"),
+      );
+    const spinner = () =>
+      headers()[0].children.find(({ type }) => type === "ActivityIndicator");
+    assert.equal(spinner().props.animating, false);
+    // The menu button, the spinner and three gaps leave 286 points.
+    let title = drawn(headers()[0], name);
+    assert.deepEqual([title.lines, title.ellipsis], [2, "middle"]);
+    assert.ok(title.longest <= 286, `${title.longest}`);
+    // It stays on screen, so it only doubles.
+    assert.ok(title.size <= 40.01);
+
+    await app.tab("sessions");
+    await app.run(1);
+    const sessions = headers().at(-1);
+    const [right] = sessions.queryAll((node) => node.props.onLayout);
+    assert.ok(treeText({ container: right }).includes("New"));
+    await React.act(async () =>
+      right.props.onLayout({ nativeEvent: { layout: { width: 120 } } }),
+    );
+    title = drawn(sessions, name);
+    assert.ok(title.longest <= 286 - 128, `${title.longest}`);
+    assert.equal(title.lines, 2);
+  } finally {
+    await app.close();
+  }
+});
+
+test("at the normal text size the counts stay in a row, and the header on one line without room for a spinner", async (t) => {
+  const app = await openApp(t);
+  try {
+    const page = app.f.root.container;
+    const [title] = page.queryAll(
+      (node) =>
+        node.type === "Text" && node.props.accessibilityLabel === "tea-a",
+    );
+    assert.equal(title.props.numberOfLines, 1);
+    assert.equal(styleOf(title).fontSize, 20);
+    assert.equal(app.spinners(), 0);
+    const rows = textsBeside(page).map((beside) => beside.join(", "));
+    const counts = ["healthy", "review", "unknown"].map((key) =>
+      translate(`status.${key}`),
+    );
+    for (const row of [
+      `1 ${counts[0]}, 0 ${counts[1]}, 0 ${counts[2]}`,
+      `2026-12, ${translate("usageGlance.states.complete")}`,
+    ])
+      assert.ok(rows.includes(row), rows.join("\n"));
+  } finally {
+    await app.close();
+  }
+});
+
 test("a label and its value share a row at the normal text size", async (t) => {
   const app = await openApp(t);
   try {
@@ -5573,6 +5720,51 @@ const LEFT = [
   [-60, 4],
   [-150, 6],
 ];
+
+test("at the largest text size the menu shows a workspace's name in two lines, and its whole role and plan", async (t) => {
+  t.after(() => (fontScale = 1));
+  const { workspaces } = workspaceData(["tea-a", "tea-b"]);
+  const named = () => ({
+    workspaces: [
+      { ...workspaces[0], name: "acme-production" },
+      { ...workspaces[1], name: "acme-staging" },
+    ],
+  });
+  // Of 390 points the menu has 331.5, a row 299.5, and a name beside the check 265.5.
+  for (const [language, role] of [
+    ["en", "Admin · Free"],
+    ["ru", "Администратор · Free"],
+  ]) {
+    for (const scale of [1, 3.571]) {
+      fontScale = scale;
+      const app = await openDrawerLayout({ MobileWorkspaces: named });
+      try {
+        locale = language;
+        await app.openDrawer();
+        for (const { name } of named().workspaces) {
+          const row = app.root.container.queryAll(
+            (node) =>
+              node.type === "Pressable" &&
+              node.props.accessibilityLabel?.startsWith(name),
+          )[0];
+          const title = drawn(row, name);
+          const status = drawn(row, role);
+          if (scale === 1) {
+            assert.deepEqual([title.lines, title.size], [1, 16]);
+            assert.deepEqual([status.lines, status.size], [1, 13]);
+            continue;
+          }
+          assert.deepEqual([title.lines, title.ellipsis], [2, "middle"]);
+          assert.equal(status.lines, undefined);
+          for (const { longest } of [title, status])
+            assert.ok(longest <= 265.5, `${name}: ${longest}`);
+        }
+      } finally {
+        await app.close();
+      }
+    }
+  }
+});
 
 test("a swipe left that starts on the menu closes it, and presses nothing", async () => {
   const app = await openDrawerLayout();

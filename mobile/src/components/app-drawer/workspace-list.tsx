@@ -5,18 +5,24 @@ import {
   Pressable,
   RefreshControl,
   StyleSheet,
+  useWindowDimensions,
   View,
 } from "react-native";
+import { Label, NAME_LINES } from "@/components/label";
 import { Text } from "@/components/text";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { useTheme } from "@/common/theme";
 import { fontSizes, fontWeights, gutter, space } from "@/common/theme";
+import { useLargeText } from "@/common/hooks/window-fit";
 import { useThemeStyle } from "@/common/hooks/use-theme-style";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { useWorkspace } from "@/features/workspaces/workspace-provider";
 import { workspaceStatusLabel } from "@/features/workspaces/workspace-status";
 import type { ColorTheme } from "@/types/theme-props";
 import type { MobileWorkspace } from "@/features/workspaces/workspace-selection";
+import { drawerWidthFor } from "./app-drawer-gestures";
+
+const CHECK_ICON = 22;
 
 const getStyles = (theme: ColorTheme) =>
   StyleSheet.create({
@@ -97,6 +103,9 @@ export function WorkspaceList({ onSelected }: { onSelected: () => void }) {
     retry,
   } = useWorkspace();
   const [refreshing, setRefreshing] = useState(false);
+  const { width } = useWindowDimensions();
+  const inset = width - drawerWidthFor(width) + 2 * gutter;
+  const largeText = useLargeText();
 
   const handleRefresh = useCallback(async () => {
     setRefreshing(true);
@@ -134,19 +143,25 @@ export function WorkspaceList({ onSelected }: { onSelected: () => void }) {
   const header = useMemo(
     () => (
       <>
-        <Text style={styles.sectionLabel}>{t("drawer.workspaces")}</Text>
+        <Label inset={inset} style={styles.sectionLabel}>
+          {t("drawer.workspaces")}
+        </Label>
         {offline ? (
-          <Text style={styles.offline}>{t("workspace.offline")}</Text>
+          <Label inset={inset} style={styles.offline}>
+            {t("workspace.offline")}
+          </Label>
         ) : null}
       </>
     ),
-    [offline, styles, t],
+    [inset, offline, styles, t],
   );
 
   const renderItem = useCallback(
     ({ item }: { item: MobileWorkspace }) => {
       const isSelected = item.id === selected?.id;
       const rowStatus = statusLabel(item);
+      // As if every row had the check, so that a name keeps its size.
+      const rowInset = inset + CHECK_ICON + space.md;
       return (
         <Pressable
           accessibilityRole="button"
@@ -164,23 +179,38 @@ export function WorkspaceList({ onSelected }: { onSelected: () => void }) {
           ]}
         >
           <View style={styles.rowCopy}>
-            <Text style={styles.rowName} numberOfLines={1}>
+            <Label
+              inset={rowInset}
+              numberOfLines={1}
+              {...(largeText && NAME_LINES)}
+              style={styles.rowName}
+            >
               {item.name}
-            </Text>
+            </Label>
             {rowStatus ? (
-              <Text style={styles.rowStatus} numberOfLines={1}>
+              <Label
+                inset={rowInset}
+                numberOfLines={largeText ? undefined : 1}
+                style={styles.rowStatus}
+              >
                 {rowStatus}
-              </Text>
+              </Label>
             ) : null}
           </View>
           {isSelected ? (
-            <Ionicons name="checkmark-circle" size={22} color={theme.primary} />
+            <Ionicons
+              name="checkmark-circle"
+              size={CHECK_ICON}
+              color={theme.primary}
+            />
           ) : null}
         </Pressable>
       );
     },
     [
       handleSelect,
+      inset,
+      largeText,
       selected?.id,
       statusLabel,
       styles,

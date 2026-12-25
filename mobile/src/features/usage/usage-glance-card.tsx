@@ -1,6 +1,7 @@
 import { StyleSheet, View } from "react-native";
-import { Text } from "@/components/text";
+import { Label } from "@/components/label";
 import { DashboardCard } from "@/components/dashboard-card";
+import { useLargeText } from "@/common/hooks/window-fit";
 import { fontSizes, fontWeights, space, useTheme } from "@/common/theme";
 import {
   buildUsageGlance,
@@ -37,6 +38,7 @@ export function UsageGlanceCard({
   copy: UsageGlanceCopy;
 }) {
   const theme = useTheme().colorTheme;
+  const largeText = useLargeText();
   const glance = buildUsageGlance({ summary, unavailable });
   const stateColor =
     glance.state === "unavailable"
@@ -49,13 +51,13 @@ export function UsageGlanceCard({
 
   return (
     <DashboardCard title={copy.title}>
-      <View style={styles.stateRow}>
-        <Text style={[styles.period, { color: theme.foreground }]}>
+      <View style={[styles.stateRow, largeText && styles.stacked]}>
+        <Label style={[styles.period, { color: theme.foreground }]}>
           {glance.period ?? "—"}
-        </Text>
-        <Text style={[styles.state, { color: stateColor }]}>
+        </Label>
+        <Label style={[styles.state, { color: stateColor }]}>
           {copy.states[glance.state]}
-        </Text>
+        </Label>
       </View>
 
       {glance.totals.length ? (
@@ -63,40 +65,50 @@ export function UsageGlanceCard({
           {glance.totals.map((row) => (
             <View
               key={row.kind}
-              style={[styles.totalRow, { borderTopColor: theme.border }]}
+              style={[
+                styles.totalRow,
+                largeText && styles.stacked,
+                { borderTopColor: theme.border },
+              ]}
             >
-              <Text style={[styles.label, { color: theme.mutedForeground }]}>
+              <Label
+                style={[
+                  styles.label,
+                  !largeText && styles.labelBeside,
+                  { color: theme.mutedForeground },
+                ]}
+              >
                 {copy.meter(row.kind)}
-              </Text>
-              <Text style={[styles.value, { color: theme.foreground }]}>
+              </Label>
+              <Label style={[styles.value, { color: theme.foreground }]}>
                 {copy.amount(row.kind, row.total)}
-              </Text>
+              </Label>
             </View>
           ))}
         </View>
       ) : (
-        <Text style={[styles.note, { color: theme.mutedForeground }]}>
+        <Label style={[styles.note, { color: theme.mutedForeground }]}>
           {glance.state === "healthy-empty" ? copy.empty : copy.noEvidence}
-        </Text>
+        </Label>
       )}
 
       {glance.through ? (
-        <Text style={[styles.note, { color: theme.mutedForeground }]}>
+        <Label style={[styles.note, { color: theme.mutedForeground }]}>
           {copy.through(glance.through)}
-        </Text>
+        </Label>
       ) : null}
       {glance.degradedSources.length ? (
-        <Text style={[styles.note, { color: theme.warning }]}>
+        <Label style={[styles.note, { color: theme.warning }]}>
           {copy.degraded(glance.degradedSources)}
-        </Text>
+        </Label>
       ) : null}
       {glance.refreshUnavailable ? (
-        <Text
+        <Label
           accessibilityRole="alert"
           style={[styles.note, { color: theme.warning }]}
         >
           {copy.refreshUnavailable}
-        </Text>
+        </Label>
       ) : null}
     </DashboardCard>
   );
@@ -121,7 +133,13 @@ const styles = StyleSheet.create({
     borderTopWidth: StyleSheet.hairlineWidth,
     paddingVertical: space.sm,
   },
-  label: { flex: 1, fontSize: fontSizes.sm },
+  stacked: {
+    flexDirection: "column",
+    alignItems: "flex-start",
+    gap: space.xxs,
+  },
+  label: { fontSize: fontSizes.sm },
+  labelBeside: { flex: 1 },
   value: { fontSize: fontSizes.md, fontWeight: fontWeights.medium },
   note: { fontSize: fontSizes.xs, marginTop: space.sm },
 });

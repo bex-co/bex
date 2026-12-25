@@ -1,6 +1,6 @@
-import type { ReactNode } from "react";
-import { StyleSheet, View } from "react-native";
-import { Text } from "@/components/text";
+import { useState, type ReactNode } from "react";
+import { ActivityIndicator, StyleSheet, View } from "react-native";
+import { HEADER_SCALE, Label, NAME_LINES } from "@/components/label";
 import {
   fontSizes,
   fontWeights,
@@ -9,27 +9,62 @@ import {
   useTheme,
 } from "@/common/theme";
 import { AppDrawerButton } from "@/components/app-drawer";
+import { useLargeText } from "@/common/hooks/window-fit";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { useWorkspace } from "@/features/workspaces/workspace-provider";
 
+const MENU_BUTTON = 44;
+const SPINNER = 20;
+
 /** The workspace menu, current workspace, and page action in one compact row. */
-export function TopBar({ right }: { right?: ReactNode }) {
+export function TopBar({
+  refreshing = false,
+  right,
+}: {
+  refreshing?: boolean;
+  right?: ReactNode;
+}) {
   const theme = useTheme().colorTheme;
   const { t } = useTranslations();
   const { selected } = useWorkspace();
   const title = selected?.name || t("drawer.workspaces");
+  const [rightWidth, setRightWidth] = useState(0);
+  const largeText = useLargeText();
+  // A large name can take a second line. The spinner keeps its place beside it,
+  // so that a refresh does not move the page.
+  const spinner = refreshing || largeText;
+  const inset =
+    2 * gutter +
+    (MENU_BUTTON + space.sm) +
+    (spinner ? SPINNER + space.sm : 0) +
+    (right ? rightWidth + space.sm : 0);
   return (
     <View style={[styles.bar, { borderBottomColor: theme.border }]}>
       <AppDrawerButton />
-      <Text
+      <Label
         accessibilityRole="header"
         accessibilityLabel={title}
         numberOfLines={1}
+        {...(largeText && NAME_LINES)}
+        inset={inset}
+        maxScale={HEADER_SCALE}
         style={[styles.title, { color: theme.foreground }]}
       >
         {title}
-      </Text>
-      {right ? <View style={styles.right}>{right}</View> : null}
+      </Label>
+      {spinner ? (
+        <ActivityIndicator animating={refreshing} color={theme.primary} />
+      ) : null}
+      {right ? (
+        <View
+          onLayout={({ nativeEvent }) =>
+            setRightWidth(nativeEvent.layout.width)
+          }
+          style={styles.right}
+        >
+          {right}
+        </View>
+      ) : null}
     </View>
   );
 }
