@@ -1,6 +1,6 @@
 # w41 · m16 — A static site's build command can run `poetry` and `uv`, as Render's static image provides them
 
-**Worker:** worker41 **Goal:** a static site whose project asks for Python builds with the Python, Poetry and uv a Python service gets, so a docs site whose command runs `poetry install && poetry run mkdocs build` or `uv sync && uv run mkdocs build` builds on bex as it does on Render. **Status:** blocked (t001 to t008 done in `34dfcd341c`; t009 waits for a production pin that carries it)
+**Worker:** worker41 **Goal:** a static site whose project asks for Python builds with the Python, Poetry and uv a Python service gets, so a docs site whose command runs `poetry install && poetry run mkdocs build` or `uv sync && uv run mkdocs build` builds on bex as it does on Render. **Status:** done (t001 to t008 in `34dfcd341c`; t009 walked a Poetry, a uv and a command-signal static site on production pin `2cf598e69a2b`, 2026-12-26)
 
 ## Tasks (in order)
 
@@ -14,8 +14,8 @@
 | [t006](done/t006.md) | Render parity — **DONE** | 20m | t005 |
 | [t007](done/t007.md) | Simplify — **DONE** | 15m | t006 |
 | [t008](done/t008.md) | Test coverage — **DONE** | 30m | t006 |
-| [t009](t009.md) | Production walk | 45m | t007, t008 |
-| [t010](t010.md) | Closeout | 10m | t009 |
+| [t009](done/t009.md) | Production walk — **DONE** | 45m | t007, t008 |
+| [t010](done/t010.md) | Closeout — **DONE** | 10m | t009 |
 
 Total: **10 tasks, about 6h15m**.
 
@@ -47,3 +47,7 @@ Total: **10 tasks, about 6h15m**.
 - **Expected outcome:** MkDocs and Sphinx sites managed with Poetry or uv deploy on bex with Render's build command unchanged.
 - **Why now:** w41/035 and w41/039 gave a static site Python only for a `requirements.txt`. A Poetry or uv docs site is the next most common Python static site, and it still fails with `poetry: command not found` or `uv: command not found`.
 - **Render parity:** included. The build's tools and its build log are customer-facing. No REST, GraphQL or MCP field changes.
+
+## Unblock record
+
+- **2026-12-26, w41/m16/t009 and w41/m16/t010 (verified finding, `/loopx w41`).** The gate (production's pin must carry `34dfcd341c`) cleared by itself: the newest deploy pin on `origin/main`, `2852ac149b` (`chore(deploy): pin platform images to 2cf598e69a2b`, 2026-12-26T22:32Z), carries it (`git merge-base --is-ancestor 34dfcd341c 2cf598e69a2b` succeeds). The pin also carries w41/041's `0c7cb616d5` and w41/042's `276b898dde`, so t009 walks the third, command-signal site and starts each command with the version check at Render's directory, as its Context says. Remaining gates: none. Next: t009 walks a Poetry, a uv and a command-signal static site in `bex-canary` ($0, static sites are free), deletes them and the fixture repository, then t010 closes the milestone.
