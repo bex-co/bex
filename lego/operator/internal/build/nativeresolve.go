@@ -191,28 +191,11 @@ func ResolveNativeBuildExact(ctx context.Context, exact ExactImageResolver, crea
 		}
 		choices = append(choices, node)
 	}
-	// A static site whose dependencies bex installs gets the Ruby its Gemfile
-	// asks for, chosen as a Ruby service's would be (w8/m105). The Gemfile
-	// need not be the site's — a mobile app's CocoaPods Gemfile pins its own
-	// Ruby — so a Ruby no line serves is left out with a line saying so, and
-	// the site builds as it did before Ruby was supplied. Whether Render's
-	// dated Ruby defaults reach a static site is unmeasured, so its default
-	// stays the line's reviewed patch (w8/370).
-	if strings.Contains(rewritten, nativeStaticInstallCopy) && hasGemfile(sourceDir) {
-		ruby, lines, err := resolveNativeCompanion(ctx, exact, time.Time{}, nativeRubyRuntime, env, readFile, nodePackage)
-		var unsupported *UnsupportedVersionError
-		switch {
-		case errors.As(err, &unsupported):
-			choices = append(choices, NativeChoice{Label: nativeToolchains[nativeRubyRuntime].label, declined: unsupported.Error()})
-		case err != nil:
-			return nil, err
-		default:
-			if rewritten, err = afterNativeBase(rewritten, choice.Image, lines); err != nil {
-				return nil, err
-			}
-			choices = append(choices, ruby)
-		}
+	var companions []NativeChoice
+	if rewritten, companions, err = addNativeStaticCompanions(ctx, exact, created, rewritten, choice.Image, sourceDir, env, readFile, nodePackage); err != nil {
+		return nil, err
 	}
+	choices = append(choices, companions...)
 	if withBun {
 		if rewritten, err = addNativeBun(rewritten, runtime, choice.Image, bun); err != nil {
 			return nil, err
@@ -226,6 +209,50 @@ func ResolveNativeBuildExact(ctx context.Context, exact ExactImageResolver, crea
 		return nil, err
 	}
 	return choices, nil
+}
+
+// addNativeStaticCompanions gives a static site whose dependencies bex
+// installs (its Dockerfile carries the install step) the Ruby its Gemfile asks for, chosen as a Ruby service's would be
+// (w8/m105), and the Python a Python service's precedence picks for its
+// requirements.txt (w41/035), each copied in right after baseImage's FROM.
+// Neither file need be the site's — a mobile app's CocoaPods Gemfile pins its
+// own Ruby, a backend in the same repository its own Python — so a version no
+// line serves is left out with a line saying so, and the site builds as it did
+// before the runtime was supplied. Whether Render's dated Ruby defaults reach
+// a static site is unmeasured, so Ruby's default stays the line's reviewed
+// patch (w8/370). Python's dated defaults do: Render's static sites logged
+// 3.7.10 in 2022 and 2023, 3.11.8 in 2024 and 3.14 in 2026, each the default
+// for a service created then.
+func addNativeStaticCompanions(ctx context.Context, exact ExactImageResolver, created time.Time, dockerfile, baseImage, sourceDir string, env map[string]string, readFile func(string) ([]byte, bool), nodePackage string) (string, []NativeChoice, error) {
+	if !strings.Contains(dockerfile, nativeStaticInstallCopy) {
+		return dockerfile, nil, nil
+	}
+	var choices []NativeChoice
+	for _, companion := range []struct {
+		manifest, runtime string
+		created           time.Time
+	}{
+		{"Gemfile", nativeRubyRuntime, time.Time{}},
+		{"requirements.txt", nativePythonRuntime, created},
+	} {
+		if !hasRootFile(sourceDir, companion.manifest) {
+			continue
+		}
+		picked, lines, err := resolveNativeCompanion(ctx, exact, companion.created, companion.runtime, env, readFile, nodePackage)
+		var unsupported *UnsupportedVersionError
+		switch {
+		case errors.As(err, &unsupported):
+			choices = append(choices, NativeChoice{Label: nativeToolchains[companion.runtime].label, declined: unsupported.Error()})
+		case err != nil:
+			return "", nil, err
+		default:
+			if dockerfile, err = afterNativeBase(dockerfile, baseImage, lines); err != nil {
+				return "", nil, err
+			}
+			choices = append(choices, picked)
+		}
+	}
+	return dockerfile, choices, nil
 }
 
 func writeResolvedNativeDockerfile(dockerfilePath, rewritten, runtime string, reviewed, choice NativeChoice) error {
@@ -349,6 +376,24 @@ func nativeRubyToolLines(rubyImage string) string {
 		" PATH=" + nativeRubyGems + "/bin:$PATH\n"
 }
 
+// nativeStaticPythonToolLines copies the selected Python line's /usr/local —
+// the interpreter, its standard library, headers, pip and executables — into
+// a static site's Node image, refreshes the loader's cache for its shared
+// libpython, and makes and activates a Python service's virtualenv with it
+// (nativePythonVenv), into which the install step's pip installs a
+// requirements.txt and from which the build command runs what it installed
+// (w41/035). checks run on the copied tree before the virtualenv is made. As
+// with Ruby, the two images' /usr/local trees share no file and both are
+// Debian bookworm on buildpack-deps.
+func nativeStaticPythonToolLines(pythonImage, checks string) string {
+	return "COPY --link --from=" + pythonImage + " /usr/local/ /usr/local/\n" +
+		"RUN --network=none /sbin/ldconfig\n" + checks + nativeStaticPythonVenv
+}
+
+// nativeStaticPythonVenv makes and activates the virtualenv with the copied
+// interpreter.
+const nativeStaticPythonVenv = "RUN --network=none /usr/local/bin/python3 -m venv " + nativePythonVenv + "\n" + nativePythonVenvEnv
+
 // addNativePoetry keeps Poetry's dependencies private. On the common Bookworm
 // base, its modern default needs the system Python to bootstrap beside an old
 // application Python: Poetry 2.1.3 requires >=3.9, so using Python 3.7/3.8 here
@@ -451,10 +496,11 @@ func readEnvBundle(path string) (map[string]string, error) {
 	return env, scanner.Err()
 }
 
-// hasGemfile reports whether the service's root directory has a regular
-// Gemfile, judged like toolchains.ReadVersionFile, which never follows a link.
-func hasGemfile(sourceDir string) bool {
-	info, err := os.Lstat(filepath.Join(sourceDir, "Gemfile"))
+// hasRootFile reports whether the service's root directory has a regular
+// file of that name, judged like toolchains.ReadVersionFile, which never
+// follows a link.
+func hasRootFile(sourceDir, name string) bool {
+	info, err := os.Lstat(filepath.Join(sourceDir, name))
 	return err == nil && info.Mode().IsRegular()
 }
 

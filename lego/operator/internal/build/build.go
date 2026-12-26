@@ -478,7 +478,7 @@ bex_display() {
             installfailed = 1
             next
           }
-          if (held && line ~ /^` + nativeStaticInstallOpening + `(npm|Yarn|pnpm)\.\.\.$/) {
+          if (held && line ~ /^` + nativeStaticInstallOpening + `with (npm|Yarn|pnpm)\.\.\.$/) {
             print line
             versions()
             fflush()

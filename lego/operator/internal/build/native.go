@@ -794,6 +794,12 @@ const nativeXDGCacheMount = " --mount=type=cache,id=" + nativeXDGCacheID + ",tar
 // site-packages (w6/m558).
 const nativePythonVenv = NativeWorkdir + "/.venv"
 
+// nativePythonVenvEnv activates nativePythonVenv for every later step, as
+// Render's Python environment has it: VIRTUAL_ENV and VENV_ROOT name it and
+// its bin comes first on PATH.
+const nativePythonVenvEnv = "ENV VIRTUAL_ENV=" + nativePythonVenv + " VENV_ROOT=" + nativePythonVenv + "\n" +
+	"ENV PATH=" + nativePythonVenv + "/bin:$PATH\n"
+
 // nativeNodeBin is the project's local Node binary directory on Render's PATH
 // for native Node services (build and runtime, even with a root directory) and
 // static sites (measured live on render.com 2026-11-29, w6/187), so bare
@@ -1070,9 +1076,7 @@ func nativeBuildDefaults(o Options) string {
 		if slices.Contains(o.depsCache(), nativePythonVenv) {
 			venv += " && " + nativeDepsRecord(nativePythonVenv)
 		}
-		return venv + "\n" +
-			"ENV VIRTUAL_ENV=" + nativePythonVenv + " VENV_ROOT=" + nativePythonVenv + "\n" +
-			"ENV PATH=" + nativePythonVenv + "/bin:$PATH\n" +
+		return venv + "\n" + nativePythonVenvEnv +
 			nativeServingPortDefault(nativePythonRuntime) +
 			`ENV FORWARDED_ALLOW_IPS="*"` + "\n" +
 			"ENV PIPENV_YES=true\n" +

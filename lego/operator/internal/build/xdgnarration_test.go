@@ -522,6 +522,11 @@ func TestAStaticSiteNamesItsNodeVersionAfterTheInstallLine(t *testing.T) {
 			want: append(checkout, using, docs, "==> Skipping dependency installation (SKIP_INSTALL_DEPS=true)", command, "built", uploading)},
 		{name: "Bundler alone", output: installed(t, "0", nil, "Gemfile"), end: "DONE",
 			want: append(checkout, using, docs, "==> Installing dependencies with bundler...", "bundle ran", command, "built", uploading)},
+		// The versions, Python's among them, come before a pip install's
+		// line, where Render's 2022 log had `==> Using Python version:
+		// 3.7.10` (Render community topic 6768; w41/035).
+		{name: "pip alone", output: []string{"==> Installing dependencies from requirements.txt...", "pip ran", nativeStaticInstallDone}, end: "DONE",
+			want: append(checkout, using, docs, "==> Installing dependencies from requirements.txt...", "pip ran", command, "built", uploading)},
 		{name: "a cached step", end: "CACHED",
 			want: append(checkout, using, docs, command, "==> Reusing the cached result", uploading)},
 		{name: "an install that ends the build", output: installed(t, "1", nil, npm...), end: "1", fails: true,

@@ -199,6 +199,19 @@ func commonNativeRubyToolLines(choice NativeChoice) string {
 	return nativeCommonSourceGuard(image, choice.legacySource, false) + nativeRubyToolLines(image) + "RUN --network=none /sbin/ldconfig\n" + choice.runtimeCheck
 }
 
+// nativePythonToolsStep installs bex's packaging tools into a Python tree
+// copied onto the common base, offline (deploy/native-base/README.md).
+const nativePythonToolsStep = "RUN --network=none /usr/bin/bex-native-python-tools\n"
+
+// commonNativePythonToolLines is a static site's Python on the common base
+// (w41/035): the selected tree checked and added as Ruby's is, with the
+// packaging tools a Python primary gets there, before its virtualenv.
+func commonNativePythonToolLines(choice NativeChoice) string {
+	image := cmp.Or(choice.primaryImage, choice.Image)
+	return nativeCommonSourceGuard(image, choice.legacySource, false) +
+		nativeStaticPythonToolLines(image, choice.runtimeCheck+nativePythonToolsStep)
+}
+
 // resolveNativeCompanion picks a companion toolchain as a primary of that
 // runtime created at created would be: Render's Python, Ruby, Go and Rust
 // builds name their Node's dated default, as its Node services do (w8/370),
@@ -220,11 +233,17 @@ func resolveNativeCompanion(ctx context.Context, exact ExactImageResolver, creat
 	if err != nil {
 		return NativeChoice{}, "", err
 	}
-	if runtime == nativeRubyRuntime {
+	switch runtime {
+	case nativeRubyRuntime:
 		if nativeCommonBase != "" {
 			return choice, commonNativeRubyToolLines(choice), nil
 		}
 		return choice, nativeRubyToolLines(choice.Image), nil
+	case nativePythonRuntime:
+		if nativeCommonBase != "" {
+			return choice, commonNativePythonToolLines(choice), nil
+		}
+		return choice, nativeStaticPythonToolLines(choice.Image, ""), nil
 	}
 	// The caller prepends primaryStage before the final base; a Node 14/16
 	// companion's standalone pnpm stages ride with it (w8/226).

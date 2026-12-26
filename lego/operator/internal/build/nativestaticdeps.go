@@ -50,10 +50,11 @@ const (
 	// carries the install, so it waits for nativeStaticInstallDone.
 	nativeStaticInstallEnv = "BEX_BUILD_INSTALLS_DEPS"
 	// nativeStaticInstallOpening opens each install's first line, Render's
-	// `==> Installing dependencies with <manager>...`. The filter prints the
-	// resolve phase's narration after an npm, Yarn or pnpm one, where Render's
-	// log has the Node.js version lines (NativeInstallNarrationEnv, w41/029).
-	nativeStaticInstallOpening = "==> Installing dependencies with "
+	// `==> Installing dependencies with <manager>...` or `==> Installing
+	// dependencies from requirements.txt...`. The filter prints the resolve
+	// phase's narration after an npm, Yarn or pnpm one, where Render's log has
+	// the Node.js version lines (NativeInstallNarrationEnv, w41/029).
+	nativeStaticInstallOpening = "==> Installing dependencies "
 	// nativeStaticInstallVerdict is the failure reason's verdict on an
 	// install that ended the build, a format of its exit code. The log does
 	// not print it: Render's goes from the manager's error to `==> Build
@@ -80,21 +81,27 @@ const (
 // and one whose signals name more than one manager are left to the build
 // command, with a line saying so. A Gemfile gets `bundle
 // install` from the Ruby the resolve phase adds for it (w8/m105), as Render's
-// Jekyll quickstart builds with a bare `bundle exec jekyll build`.
+// Jekyll quickstart builds with a bare `bundle exec jekyll build`. A
+// requirements.txt gets `pip install -r requirements.txt` last, into the
+// virtualenv the resolve phase makes with the Python it adds for it (w41/035),
+// as Render's pre-build phase installs one after the package.json and Gemfile
+// dependencies (Render community topics 417, 2021, and 6768, 2022).
 //
 // A failed install ends the build before the authored command, as Render's
-// does (pnpm and Yarn since w41/m13, npm and Bundler since w41/027): its exit
-// status is the step's and its last line nativeStaticInstallFailed, so a
-// Gemfile beside a project whose install failed is not installed. Only this
-// step's processes gain the image's tool directories after the service's
-// PATH; the authored command keeps its PATH exactly.
+// does (pnpm and Yarn since w41/m13, npm and Bundler since w41/027, pip since
+// w41/035): its exit status is the step's and its last line
+// nativeStaticInstallFailed, so a Gemfile or requirements.txt beside a
+// project whose install failed is not installed. Only this step's processes
+// gain the image's tool directories after the service's PATH; the authored
+// command keeps its PATH exactly.
 //
 // Each install opens with Render's line for its manager (w6/m786):
 // `==> Installing dependencies with npm...` (Anaxagorius/S.I.R.E.#24, 2026),
 // `==> Installing dependencies with Yarn...` and `==> Installing dependencies
-// with bundler...` (Render logs of 2019 and 2022, docs/ADR018/logs.md), and
-// `==> Installing dependencies with pnpm...` (pnpm/pnpm#14553, 2026). Unless
-// an install ended the build, its last line is nativeStaticInstallDone.
+// with bundler...` (Render logs of 2019 and 2022, docs/ADR018/logs.md),
+// `==> Installing dependencies with pnpm...` (pnpm/pnpm#14553, 2026) and
+// `==> Installing dependencies from requirements.txt...` (topic 6768, 2022).
+// Unless an install ended the build, its last line is nativeStaticInstallDone.
 var nativeStaticInstallScript = `#!/bin/bash
 trap 'echo ` + nativeStaticInstallDone + `' EXIT
 case "${SKIP_INSTALL_DEPS:-}" in
@@ -102,9 +109,9 @@ case "${SKIP_INSTALL_DEPS:-}" in
 esac
 tools="${PATH:+$PATH:}/usr/local/bin:/usr/bin:/bin"
 run_install() {
-  local manager=$1
+  local what=$1
   shift
-  echo "` + nativeStaticInstallOpening + `$manager..."
+  echo "` + nativeStaticInstallOpening + `$what..."
   PATH=$tools "$@"
   local status=$?
   [ "$status" -eq 0 ] && return
@@ -134,7 +141,7 @@ javascript() {
   }
   case "$managers" in
     "" | " npm")
-      run_install npm npm install --include=dev ;;
+      run_install "with npm" npm install --include=dev ;;
     " yarn")
       # A Yarn 2+ lockfile has a __metadata block after its short comment
       # header; Yarn Classic's has none.
@@ -150,10 +157,10 @@ javascript() {
         fi
         frozen=--frozen-lockfile
       fi
-      run_install Yarn yarn install $frozen --production=false --non-interactive ;;
+      run_install "with Yarn" yarn install $frozen --production=false --non-interactive ;;
     " pnpm")
       [ -f pnpm-lock.yaml ] && frozen=--frozen-lockfile
-      run_install pnpm pnpm install $frozen --prod=false ;;
+      run_install "with pnpm" pnpm install $frozen --prod=false ;;
     " "*" "*) skip "more than one package manager is named" ;;
     *) skip "this is a${managers} project" ;;
   esac
@@ -161,9 +168,16 @@ javascript() {
 [ -f package.json ] && javascript
 if [ -f Gemfile ]; then
   if PATH=$tools command -v bundle >/dev/null; then
-    run_install bundler bundle install
+    run_install "with bundler" bundle install
   else
     echo "==> Not installing Gemfile dependencies automatically: Bundler is not available; install them in the build command"
+  fi
+fi
+if [ -f requirements.txt ]; then
+  if [ -x ` + nativePythonVenv + `/bin/pip ]; then
+    run_install "from requirements.txt" ` + nativePythonVenv + `/bin/pip install -r requirements.txt
+  else
+    echo "==> Not installing requirements.txt dependencies automatically: Python is not available; install them in the build command"
   fi
 fi
 exit 0

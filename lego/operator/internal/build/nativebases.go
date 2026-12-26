@@ -183,7 +183,7 @@ func applyNativeCommonBase(dockerfile, reviewedImage string, choice NativeChoice
 	}
 	lines.WriteString(choice.runtimeCheck)
 	if strings.HasPrefix(cmp.Or(choice.upstream, reviewedImage), "python:") {
-		lines.WriteString("RUN --network=none /usr/bin/bex-native-python-tools\n")
+		lines.WriteString(nativePythonToolsStep)
 	}
 	lines.WriteString(commonErlangToolLines(choice))
 	out, err = afterNativeBase(out, image, lines.String())
