@@ -74,6 +74,11 @@ func environmentVerbs(svc *Service) map[string]struct {
 		"BlueprintSeedsFit": read(func(ctx context.Context, id string) error {
 			return BlueprintSeedsFit(svc)(ctx, id, map[string]string{"HELD": "v"}, nil)
 		}),
+		// A copy whose source may lack the variable is refused like any other.
+		"CopiedEnvValues": read(func(ctx context.Context, id string) error {
+			_, err := NewEnvCopier(svc).CopiedEnvValues(ctx, []core.EnvVarCopy{{From: id, FromKey: "HELD", ToKey: "COPY", Optional: true}})
+			return err
+		}),
 		"SetEnvVars": write(func(ctx context.Context, id string) error {
 			_, err := svc.SetEnvVars(ctx, id, []EnvVarView{{Key: "NEW", Value: "v"}})
 			return err

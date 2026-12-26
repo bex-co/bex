@@ -301,3 +301,92 @@ func TestBlueprintApplyWiresAnUnmanagedDatastoreOnlyWithItsCredentialGrant(t *te
 		t.Fatalf("REST deploy of a plain file = %d %v, want 200", st, b)
 	}
 }
+
+// A Blueprint that copies an existing service's variable needs the key's
+// services.env.view on every apply surface, however the file declares the
+// variable, and a refusal is made before anything is written: no service, no
+// Blueprint, no stored file. A new stack that shares a value it generates needs
+// only the apply's own permissions.
+func TestBlueprintApplyCopiesAnExistingServicesVariableOnlyWithItsReadGrant(t *testing.T) {
+	image := "    runtime: image\n    image:\n      url: nginx:1.27\n    plan: starter\n    envVars:\n"
+	source := func(name, declares string) string {
+		return "  - type: web\n    name: " + name + "\n" + image + "      - key: API_TOKEN\n        " + declares + "\n"
+	}
+	consumer := func(name, from string) string {
+		return "  - type: web\n    name: " + name + "\n" + image +
+			"      - key: COPY\n        fromService:\n          type: web\n          name: " + from + "\n          envVarKey: API_TOKEN\n"
+	}
+	want := []string{string(core.KeyServicesEnv)}
+	for _, declares := range []string{"generateValue: true", "sync: false"} {
+		t.Run(declares, func(t *testing.T) {
+			manifest := "services:\n" + source("hello", declares) + consumer("consumer", "hello")
+			srv, grants, cl, bpID := newBlueprintSecretReadsServer(t, secretBlueprintManifest)
+			srv.Apps.GitFetcher = &scopeCountingGitFetcher{contents: manifest, sha: strings.Repeat("d", 40)}
+			blueprints := srv.Apps.Blueprints.(*bpValidationScopeStore)
+			applyOnly, reader := keyOf("key-apply-only"), keyOf("key-apply-and-read")
+			grants.set(applyOnly.Subject, grantOf(append(slices.Clone(blueprintApplyGrants), "git:read")...))
+			grants.set(reader.Subject, grantOf(append(slices.Clone(blueprintApplyGrants), "git:read", "services_env:read_write")...))
+			body := func(extra string) string { return `{` + extra + `"bexYaml":` + string(mustJSON(t, manifest)) + `}` }
+			state := func() (services, stored int) {
+				var list appv1alpha1.AppList
+				if err := cl.List(context.Background(), &list); err != nil {
+					t.Fatal(err)
+				}
+				return len(list.Items), len(blueprints.bps)
+			}
+
+			services, stored := state()
+			rest := func(name, path, body string) {
+				t.Helper()
+				if st, b := restAs(t, srv, applyOnly, http.MethodPost, path, body); !grantRefused(st, b) || !slices.Equal(restRequiredGrants(b), want) {
+					t.Errorf("REST %s = %d %v, want 403 naming %v", name, st, b, want)
+				}
+			}
+			gql := func(name, mutation string) {
+				t.Helper()
+				if out := graphqlDo(t, srv, applyOnly, "mutation { "+mutation+" }"); graphqlCode(out) != core.KeyPermissionDeniedCode || !slices.Equal(graphqlRequiredGrants(out), want) {
+					t.Errorf("GQL %s = %v, want %s naming %v", name, out, core.KeyPermissionDeniedCode, want)
+				}
+			}
+			mcp := func(tool string, args map[string]any) {
+				t.Helper()
+				if res := mcpCall(t, srv, applyOnly, tool, args); !res.IsError || !strings.Contains(mcpText(res), core.KeyPermissionDeniedCode) || !strings.Contains(mcpText(res), core.KeyActionName(core.KeyServicesEnv)) {
+					t.Errorf("MCP %s = %v %q, want %s naming %q", tool, res.IsError, mcpText(res), core.KeyPermissionDeniedCode, core.KeyActionName(core.KeyServicesEnv))
+				}
+			}
+			yaml := string(mustJSON(t, manifest))
+			rest("deploy", "/v1/blueprints/deploy", body(`"ownerId":"tea-a",`))
+			mcp("deploy", map[string]any{"bexYaml": manifest})
+			rest("sync", "/v1/blueprints/"+bpID+"/sync", body(""))
+			gql("syncBlueprint", `syncBlueprint(id: "`+bpID+`", bexYaml: `+yaml+`) { blueprint { id } }`)
+			mcp("sync_blueprint", map[string]any{"id": bpID, "bexYaml": manifest})
+			// Each plan is made by a key that may read the variable.
+			for _, approve := range []func(){
+				func() { rest("approve", "/v1/blueprints/"+bpID+"/approve", `{}`) },
+				func() { gql("approveBlueprint", `approveBlueprint(id: "`+bpID+`") { id }`) },
+				func() { mcp("approve_blueprint", map[string]any{"blueprintId": bpID}) },
+			} {
+				if st, b := restAs(t, srv, reader, http.MethodPost, "/v1/blueprints/"+bpID+"/syncs", ""); st != http.StatusCreated {
+					t.Fatalf("plan = %d %v, want 201", st, b)
+				}
+				approve()
+			}
+			rest("create", "/v1/blueprints", `{"ownerId":"tea-a","name":"copies","repo":"https://github.com/bex-co/copies","branch":"main"}`)
+			gql("createBlueprint", `createBlueprint(ownerId: "tea-a", name: "copies", repo: "https://github.com/bex-co/copies", branch: "main") { id }`)
+			if s, b := state(); s != services || b != stored {
+				t.Errorf("the refused applies left %d services and %d Blueprints, want %d and %d", s, b, services, stored)
+			}
+			if b, err := blueprints.GetBlueprint(context.Background(), ids.BlueprintStorageID(bpID), "tea-a"); err != nil || b.Manifest != secretBlueprintManifest {
+				t.Errorf("the refused syncs left the stored manifest %q (%v), want the file it had", b.Manifest, err)
+			}
+
+			if st, b := restAs(t, srv, reader, http.MethodPost, "/v1/blueprints/deploy", body(`"ownerId":"tea-a",`)); st != http.StatusOK {
+				t.Errorf("REST deploy with services_env:read = %d %v, want 200", st, b)
+			}
+			manifest = "services:\n" + source("new-source", declares) + consumer("new-consumer", "new-source")
+			if st, b := restAs(t, srv, applyOnly, http.MethodPost, "/v1/blueprints/deploy", body(`"ownerId":"tea-a",`)); st != http.StatusOK {
+				t.Errorf("REST deploy of a new stack = %d %v, want 200", st, b)
+			}
+		})
+	}
+}

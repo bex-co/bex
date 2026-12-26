@@ -32,9 +32,10 @@ import (
 // than whoever applies it may (docs/ADR032-environments.md § Blueprint syncs
 // and protected environments).
 //
-// A member reads what the file wires, so the datastores it references are
-// theirs to read (requireReadableDatastoreRefs) and the groups it links theirs
-// to link (requireLinkableGroups), and putting a resource of a protected
+// A member reads what the file wires, so the datastores it references and the
+// services it copies variables from are theirs to read
+// (requireReadableDatastoreRefs, requireReadableCopies) and the groups it links
+// theirs to link (requireLinkableGroups), and putting a resource of a protected
 // environment under a Blueprint takes an Admin, since every later push may
 // then change it. A push has no member to ask: it keeps what the Blueprint
 // already manages or uses, and whatever it would newly take over or read in a
@@ -45,6 +46,9 @@ import (
 func (s *Service) requireStackReach(ctx context.Context, st parsedStack, blueprintID string, adopts bool, snap *workspaceSnapshot) error {
 	r := stackReach{s: s, st: st, blueprintID: blueprintID, snap: snap, push: core.BlueprintSync(ctx)}
 	if !r.push {
+		if err := s.requireReadableCopies(ctx, st, snap); err != nil {
+			return err
+		}
 		if err := s.requireReadableDatastoreRefs(ctx, st, blueprintID, snap); err != nil || !adopts && !st.namesEnvGroups() {
 			return err
 		}

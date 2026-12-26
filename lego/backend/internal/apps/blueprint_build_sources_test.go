@@ -1462,11 +1462,6 @@ func (g staticKeyGrants) APIKeyGrant(_ context.Context, _ string) (core.KeyGrant
 // SyncBlueprint, and ApproveBlueprint, while keeping service-only Blueprints
 // working under scoped keys without build-source grants.
 func TestBlueprintApplyScopedKeyEnforcesBuildSourceGrants(t *testing.T) {
-	base8 := []string{
-		"blueprints:read_write", "services:read_write", "services_env:write",
-		"postgres:read_write", "key_value:read_write",
-		"env_groups:read_write", "env_group_values:write", "projects:read_write",
-	}
 	keyCtx := core.WithWorkspace(
 		core.WithIdentity(context.Background(), core.Identity{Subject: "id-a", ClientID: "key-bp8", Method: core.MethodOAuth2}),
 		"tea-a",
@@ -1513,15 +1508,15 @@ func TestBlueprintApplyScopedKeyEnforcesBuildSourceGrants(t *testing.T) {
 		}
 	}
 
-	// 1. Key with base8 (no build_sources grants):
+	// 1. Key with applyGrants (no build_sources grants):
 	//    - service-only Blueprint succeeds;
 	//    - buildSources (no env) refused on DeployStack, CreateBlueprint, SyncBlueprint, ApproveBlueprint;
 	//    - buildSources (with env) requires both buildsources.manage and buildsources.env.set;
 	//    - linking an existing build source requires buildsources.manage.
 	svc, _ := ownershipService(t)
-	svc.KeyGrants = staticKeyGrants{grant: core.KeyGrantFromEntries(base8)}
+	svc.KeyGrants = staticKeyGrants{grant: core.KeyGrantFromEntries(applyGrants)}
 	if _, err := svc.DeployStack(keyCtx, DeployRequest{OwnerID: "tea-a", Manifest: serviceOnlyYAML}); err != nil {
-		t.Fatalf("service-only Blueprint with base8 key: %v", err)
+		t.Fatalf("service-only Blueprint with applyGrants key: %v", err)
 	}
 	_, err := svc.DeployStack(keyCtx, DeployRequest{OwnerID: "tea-a", Manifest: buildSourceNoEnvYAML})
 	assertKeyDenied(t, "DeployStack(buildSource no env)", err, core.KeyBuildSourcesManage)
@@ -1536,8 +1531,8 @@ func TestBlueprintApplyScopedKeyEnforcesBuildSourceGrants(t *testing.T) {
 	_, err = svc.CreateBlueprint(keyCtx, "tea-a", CreateBlueprintRequest{Repo: "https://github.com/acme/mono", Branch: "main"})
 	assertKeyDenied(t, "CreateBlueprint(buildSource with env)", err, core.KeyBuildSourcesManage, core.KeyBuildSourcesEnvSet)
 
-	// Planned blueprint creation refuses base8 without git:read (w34-routine/066);
-	// once created by a human session, ApproveBlueprint still refuses base8 with
+	// Planned blueprint creation refuses applyGrants without git:read (w34-routine/066);
+	// once created by a human session, ApproveBlueprint still refuses applyGrants with
 	// missing buildsources write grants.
 	branch := "main"
 	_, err = svc.CreatePlannedBlueprint(keyCtx, RenderCreateBlueprintRequest{
@@ -1584,7 +1579,7 @@ func TestBlueprintApplyScopedKeyEnforcesBuildSourceGrants(t *testing.T) {
 
 	// 2. Key with build_sources:read_write (without build_source_env:write):
 	//    buildSource without env succeeds; buildSource with env is refused for buildsources.env.set.
-	svc.KeyGrants = staticKeyGrants{grant: core.KeyGrantFromEntries(append(slices.Clone(base8), "build_sources:read_write"))}
+	svc.KeyGrants = staticKeyGrants{grant: core.KeyGrantFromEntries(append(slices.Clone(applyGrants), "build_sources:read_write"))}
 	if _, err := svc.DeployStack(keyCtx, DeployRequest{OwnerID: "tea-a", Manifest: buildSourceNoEnvYAML}); err != nil {
 		t.Fatalf("DeployStack(buildSource no env) with build_sources:read_write: %v", err)
 	}
@@ -1592,7 +1587,7 @@ func TestBlueprintApplyScopedKeyEnforcesBuildSourceGrants(t *testing.T) {
 	assertKeyDenied(t, "DeployStack(buildSource with env, missing env grant)", err, core.KeyBuildSourcesEnvSet)
 
 	// 3. Key with both build_sources:read_write and build_source_env:write succeeds.
-	svc.KeyGrants = staticKeyGrants{grant: core.KeyGrantFromEntries(append(slices.Clone(base8), "build_sources:read_write", "build_source_env:write"))}
+	svc.KeyGrants = staticKeyGrants{grant: core.KeyGrantFromEntries(append(slices.Clone(applyGrants), "build_sources:read_write", "build_source_env:write"))}
 	if _, err := svc.DeployStack(keyCtx, DeployRequest{OwnerID: "tea-a", Manifest: buildSourceWithEnvYAML}); err != nil {
 		t.Fatalf("DeployStack(buildSource with env) with full grants: %v", err)
 	}

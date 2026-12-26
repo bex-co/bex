@@ -2175,7 +2175,8 @@ func (s *Service) applyStackServices(ctx context.Context, st parsedStack, appsBy
 	// Every service now exists and every generateValue is minted, whatever
 	// order the file declared them in: copy each generated source value into
 	// its consumers, each after the consumers it copies from (w1/m175). A copy
-	// a created consumer took with its first write is not read again.
+	// a created consumer took with its first write is not read again, nor is
+	// the value the apply gave a source it created (firstEnv).
 	for _, svc := range referencedFirst(st.services, nil) {
 		if len(svc.generatedCopies) == 0 {
 			continue
@@ -2184,13 +2185,20 @@ func (s *Service) applyStackServices(ctx context.Context, st parsedStack, appsBy
 			return nil, err
 		}
 		var copies, liveCopies []generatedCopy
+		given := map[string]string{}
 		for _, c := range svc.generatedCopies {
 			if _, held := firstEnv[svc.req.Name][c.key]; held {
 				continue
 			}
-			if c.live {
+			value, first := firstEnv[c.source][c.sourceKey]
+			switch {
+			case c.live:
 				liveCopies = append(liveCopies, c)
-			} else {
+			case first:
+				given[c.key] = value
+			case c.optional && s.CreateSecrets != nil && appsByName[c.source] == nil:
+				// The user has not answered the created source's variable.
+			default:
 				copies = append(copies, c)
 			}
 		}
@@ -2208,6 +2216,7 @@ func (s *Service) applyStackServices(ctx context.Context, st parsedStack, appsBy
 			return nil, err
 		}
 		maps.Copy(values, live)
+		maps.Copy(values, given)
 		if u != nil {
 			if _, err := s.resolveDeferredStackService(&u.deferredService, lookupTarget); err != nil {
 				tracker.fail(ctx, BlueprintResourceService, svc.req.Name, err)

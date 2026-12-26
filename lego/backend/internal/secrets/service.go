@@ -1186,11 +1186,7 @@ func (s *Service) EnvVarKeys(ctx context.Context, service string) ([]core.EnvVar
 // scoped API key needs its grant to cover the values read here as well as at
 // the GraphQL gate, as an env group's values do (envgroups.retrieved).
 func (s *Service) EnvVarValue(ctx context.Context, service, key string) (core.EnvVar, error) {
-	env, a, revision, err := s.readAuthorizedEnv(ctx, service)
-	if err != nil {
-		return core.EnvVar{}, err
-	}
-	v, err := s.envVarNamed(ctx, env, a, revision, key)
+	v, a, err := s.envVarValue(ctx, service, key)
 	if err != nil {
 		return core.EnvVar{}, err
 	}
@@ -1199,31 +1195,22 @@ func (s *Service) EnvVarValue(ctx context.Context, service, key string) (core.En
 }
 
 // envVarValue is EnvVarValue without the view record, for a copy between
-// services (envCopier) that shows no one the value.
-func (s *Service) envVarValue(ctx context.Context, service, key string) (core.EnvVar, error) {
-	a, ctx, service, err := s.scope(ctx, core.RelCanViewSensitive, service)
+// services (envCopier) that shows no one the value. The copy is a read all the
+// same, and asks its caller for all that EnvVarValue does.
+func (s *Service) envVarValue(ctx context.Context, service, key string) (core.EnvVar, *appv1alpha1.App, error) {
+	env, a, revision, err := s.readAuthorizedEnv(ctx, service)
 	if err != nil {
-		return core.EnvVar{}, err
+		return core.EnvVar{}, nil, err
 	}
-	env, a, revision, err := s.readScopedEnv(ctx, a, service)
-	if err != nil {
-		return core.EnvVar{}, err
-	}
-	return s.envVarNamed(ctx, env, a, revision, key)
-}
-
-// envVarNamed is key's entry in a's environment, env being the store's map read
-// at revision.
-func (s *Service) envVarNamed(ctx context.Context, env map[string]string, a *appv1alpha1.App, revision, key string) (core.EnvVar, error) {
 	merged, owned, err := s.mergeManifestEnv(ctx, env, a, true)
 	if err != nil {
-		return core.EnvVar{}, err
+		return core.EnvVar{}, nil, err
 	}
 	value, ok := merged[key]
 	if !ok {
-		return core.EnvVar{}, core.NotFound("env var")
+		return core.EnvVar{}, nil, core.NotFound("env var")
 	}
-	return core.EnvVar{ID: key, Key: key, Value: value, Revision: revision, ManagedBy: managedBy(owned, key)}, nil
+	return core.EnvVar{ID: key, Key: key, Value: value, Revision: revision, ManagedBy: managedBy(owned, key)}, a, nil
 }
 
 // storeMap writes the whole map to the source of truth at path, an empty set

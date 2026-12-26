@@ -104,6 +104,28 @@ func missingLiveCopyError(consumer string, c generatedCopy) error {
 	return envRefError(consumer, c.key, fmt.Errorf("fromService.envVarKey references env %q on service %q, which has no such variable", c.sourceKey, c.source))
 }
 
+// requireReadableCopies refuses, before any write, an apply that copies a
+// variable of an existing service (fromService.envVarKey) for a scoped API key
+// without services.env.view, whether the file declares the variable or the
+// service's own settings hold it: the copy reads what the service runs with
+// (secrets.envVarValue asks again as it does). A service the apply creates has
+// only the variables the apply gives it, so a new stack that shares a generated
+// value needs no read.
+func (s *Service) requireReadableCopies(ctx context.Context, st parsedStack, snap *workspaceSnapshot) error {
+	for _, consumer := range st.services {
+		for _, c := range consumer.generatedCopies {
+			services, err := snap.services(ctx)
+			if err != nil {
+				return err
+			}
+			if services[c.source] != nil {
+				return s.RequireKeyGrant(ctx, core.KeyServicesEnv)
+			}
+		}
+	}
+	return nil
+}
+
 // copiesLive reports whether a service copies what a source runs with.
 func (st parsedStack) copiesLive() bool {
 	for _, svc := range st.services {
@@ -185,12 +207,8 @@ func (s *Service) readLiveCopy(ctx context.Context, st parsedStack, c generatedC
 			// below can make an excluded default a copyable setting.
 			out.unknown = !renderenv.ExcludedFromBlueprintReferences(c.sourceKey)
 		} else {
-			err := s.RequireKeyGrant(ctx, core.KeyServicesEnv)
-			var values map[string]string
-			if err == nil {
-				sourceCtx, ref := stackServiceTarget(ctx, app)
-				values, err = s.EnvCopier.CopiedEnvValues(sourceCtx, []core.EnvVarCopy{{From: ref, FromKey: c.sourceKey, ToKey: c.key, Optional: true}})
-			}
+			sourceCtx, ref := stackServiceTarget(ctx, app)
+			values, err := s.EnvCopier.CopiedEnvValues(sourceCtx, []core.EnvVarCopy{{From: ref, FromKey: c.sourceKey, ToKey: c.key, Optional: true}})
 			if err := tolerate(err); err != nil {
 				return liveCopyRead{}, err
 			}
