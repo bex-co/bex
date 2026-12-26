@@ -145,9 +145,9 @@ func TestValidateRepoReadsAnotherGitHostAsPublicGit(t *testing.T) {
 	}
 }
 
-// github.com keeps its own API path (w8/m76, w4/105), whatever shape its URL
-// takes, and a URL the public Git reader cannot address has no opinion: the
-// advertisement is never fetched for either.
+// A github.com repository keeps its own API path (w8/m76, w4/105), in each form
+// githubOwnerRepo takes, and a URL the public Git reader cannot address has no
+// opinion: the advertisement is never fetched for either.
 func TestValidateRepoPublicGitLeavesGitHubAlone(t *testing.T) {
 	svc := &Service{publicGitHTTPClient: &http.Client{Transport: publicGitRoundTripFunc(func(req *http.Request) (*http.Response, error) {
 		t.Errorf("public Git read of %s", req.URL)
@@ -157,7 +157,6 @@ func TestValidateRepoPublicGitLeavesGitHubAlone(t *testing.T) {
 		"https://github.com/octo/app",
 		"https://GitHub.com/octo/app.git",
 		"git@github.com:octo/app.git",
-		"https://github.com/octo/app/tree/main",
 		"https://gitlab.example/group/repo?ref=main",
 		"https://localhost/group/repo",
 		"https://127.0.0.1/group/repo",

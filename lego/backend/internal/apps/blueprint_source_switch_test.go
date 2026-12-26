@@ -155,6 +155,36 @@ func TestBlueprintSourceSwitchKeepsARollbackOverrideOnTheSameRepo(t *testing.T) 
 	}
 }
 
+// A repository on another host is another source whatever its path spells, in
+// both directions: the former clone token and rollback override go, and a
+// reviewed source on one is not the other.
+func TestBlueprintRepoOnAnotherHostIsAnotherSource(t *testing.T) {
+	manifest := func(repo string) string {
+		return "services:\n- {name: own-source, type: web, runtime: node, repo: '" + repo + "', branch: master, plan: free, buildCommand: 'true', startCommand: 'node server.js'}\n"
+	}
+	for _, other := range []string{
+		"https://git.example/@github.com/expressjs/serve-static",
+		"https://github.com:8443/expressjs/serve-static",
+	} {
+		for from, to := range map[string]string{switchRepo: other, other: switchRepo} {
+			spec := gitBornSpec()
+			spec.Repo, spec.Image, spec.CloneSecret = from, "registry.example/own-source@sha256:rollback", "own-source-clone"
+			got, rec := switchSource(t, spec, manifest(to))
+			if got.Repo != to || got.CloneSecret != "" || got.Image != "" || len(rec.deployCalls) != 1 {
+				t.Errorf("%s -> %s: repo %q clone secret %q image %q, %d deploys; want the new repo alone and one deploy",
+					from, to, got.Repo, got.CloneSecret, got.Image, len(rec.deployCalls))
+			}
+
+			err := matchReviewedBlueprintSource(store.Blueprint{Repo: from, Path: CanonicalBlueprintFilename},
+				&ReviewedBlueprintSource{Repo: to, Path: CanonicalBlueprintFilename, CommitID: reviewedCommitA})
+			var coded *core.CodedError
+			if !errors.As(err, &coded) || coded.Code != "BLUEPRINT_SOURCE_CHANGED" {
+				t.Errorf("reviewed %s against %s = %v, want BLUEPRINT_SOURCE_CHANGED", to, from, err)
+			}
+		}
+	}
+}
+
 // An image's registry credential and the old origin's clone token do not
 // follow a switch to Git; a credential the file declares does, a Git-to-Git
 // move keeps a Dockerfile build's credential, and an image-born service with

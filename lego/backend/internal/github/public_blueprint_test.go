@@ -205,10 +205,18 @@ func TestBlueprintOnAnUnsupportedHostIsRefused(t *testing.T) {
 		"http://gitlab.com/a/b":                  fmt.Sprintf(overHTTPS, "gitlab.com"),
 		"https://gitlab.com:8443/a/b":            fmt.Sprintf(overHTTPS, "gitlab.com"),
 		"https://user@gitlab.com/a/b":            fmt.Sprintf(overHTTPS, "gitlab.com"),
+		// github.com is its host by the URL's structure alone, and only its
+		// https or SSH owner/repo URL is read.
+		"https://git.example/@github.com/org/repo": blueprintHostRule,
+		"https://127.0.0.1/@github.com/a/b":        blueprintHostRule,
+		"https://github.com:8443/org/repo":         fmt.Sprintf(overHTTPS, "github.com"),
+		"https://github.com/a/b/org/repo":          fmt.Sprintf(overHTTPS, "github.com"),
+		"http://github.com/org/repo":               fmt.Sprintf(overHTTPS, "github.com"),
 	} {
 		t.Run(repo, func(t *testing.T) {
 			fc := &fakeClient{commitSHA: testCommitB, fileContents: "services: [github]\n"}
 			svc := newBlueprintSourceService(fc)
+			svc.Store.(*fakeStore).conns = connectionsOf("ws-1", "org", "a")
 			asked := 0
 			svc.publicGitHTTPClient = &http.Client{Transport: publicGitRoundTripFunc(func(*http.Request) (*http.Response, error) {
 				asked++
@@ -223,8 +231,8 @@ func TestBlueprintOnAnUnsupportedHostIsRefused(t *testing.T) {
 					t.Fatalf("got %v, want a %s refusal %q", err, CodeBlueprintHostUnsupported, want)
 				}
 			}
-			if asked != 0 || fc.resolveCalls != 0 || fc.gotFileRef != nil {
-				t.Fatalf("read something: %d host requests, GitHub resolve %d, file %v", asked, fc.resolveCalls, fc.gotFileRef)
+			if asked != 0 || fc.gotMintInst != 0 || fc.resolveCalls != 0 || fc.gotFileRef != nil {
+				t.Fatalf("read something: %d host requests, GitHub mint %d, resolve %d, file %v", asked, fc.gotMintInst, fc.resolveCalls, fc.gotFileRef)
 			}
 		})
 	}
@@ -266,10 +274,14 @@ func TestBlueprintOnGitHubKeepsTheGitHubPath(t *testing.T) {
 // default branch, and a failed read names the host it went to.
 func TestRefuseBlueprintHostNeedsNoRead(t *testing.T) {
 	for repo, host := range map[string]string{
-		"https://codeberg.org/forgejo/forgejo":   "codeberg.org",
-		"https://example.com/a/b":                "example.com",
-		"git@gitlab.com:render-examples/app.git": "gitlab.com",
-		"https://gitlab.com:8443/a/b":            "gitlab.com",
+		"https://codeberg.org/forgejo/forgejo":     "codeberg.org",
+		"https://example.com/a/b":                  "example.com",
+		"git@gitlab.com:render-examples/app.git":   "gitlab.com",
+		"https://gitlab.com:8443/a/b":              "gitlab.com",
+		"https://git.example/@github.com/org/repo": "git.example",
+		"https://127.0.0.1/@github.com/a/b":        "127.0.0.1",
+		"https://github.com:8443/org/repo":         "github.com",
+		"https://github.com/a/b/org/repo":          "github.com",
 	} {
 		err := RefuseBlueprintHost(repo)
 		var coded *core.CodedError
@@ -288,6 +300,7 @@ func TestRefuseBlueprintHostNeedsNoRead(t *testing.T) {
 		"https://bitbucket.org/tutorials/markdowndemo":     "bitbucket.org",
 		// Not a repository URL: the read refuses it as such, not by host.
 		"https://bitbucket.org/a": "bitbucket.org",
+		"https://github.com/a":    "github.com",
 	} {
 		if err := RefuseBlueprintHost(repo); err != nil {
 			t.Errorf("RefuseBlueprintHost(%s) = %v, want nil", repo, err)
@@ -295,5 +308,55 @@ func TestRefuseBlueprintHostNeedsNoRead(t *testing.T) {
 		if got := BlueprintHost(repo); got != host {
 			t.Errorf("BlueprintHost(%s) = %q, want %q", repo, got, host)
 		}
+	}
+}
+
+// connectionsOf is one GitHub connection per account in workspaceID.
+func connectionsOf(workspaceID string, accounts ...string) []store.GitConnection {
+	conns := make([]store.GitConnection, 0, len(accounts))
+	for i, account := range accounts {
+		conns = append(conns, store.GitConnection{WorkspaceID: workspaceID, AccountLogin: account, InstallationID: int64(i + 7)})
+	}
+	return conns
+}
+
+// A repository check and a deploy's commit lookup pick the GitHub API by the
+// rule that mints a clone token: any other URL is read as its clone reads it,
+// anonymously at its own host, and is refused when no public Git is there.
+func TestOnlyAGitHubRepositoryURLIsReadThroughTheGitHubClient(t *testing.T) {
+	ctx := context.Background()
+	for repo, advertisement := range map[string]string{
+		"https://git.example/@github.com/org/repo": "https://git.example/@github.com/org/repo/info/refs?service=git-upload-pack",
+		"https://github.com:8443/org/repo":         "https://github.com:8443/org/repo/info/refs?service=git-upload-pack",
+		"https://github.com/a/b/org/repo":          "https://github.com/a/b/org/repo/info/refs?service=git-upload-pack",
+		"https://127.0.0.1/@github.com/a/b":        "", // no public address: never asked
+	} {
+		t.Run(repo, func(t *testing.T) {
+			fc := &fakeClient{token: "installation-token", repoOK: true, publicRepoOK: true, commit: Commit{SHA: testCommitB, Message: "GitHub's"}}
+			svc := newBlueprintSourceService(fc)
+			svc.Store.(*fakeStore).conns = connectionsOf("ws-1", "org", "a")
+			var asked []string
+			svc.publicGitHTTPClient = &http.Client{Transport: publicGitRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+				asked = append(asked, req.URL.String())
+				return plainResponse(http.StatusNotFound, "text/plain", "not found"), nil
+			})}
+
+			branch, id, err := svc.DeployTokenSource().ValidateRepo(ctx, "ws-1", repo)
+			if refused := errors.Is(err, errNotPublicGit); branch != "" || id != 0 || refused != (advertisement != "") {
+				t.Errorf("ValidateRepo = %q, %d, %v; want its own host's answer", branch, id, err)
+			}
+			if commit, ok, err := svc.DeployCommitSource().ResolveCommit(ctx, "ws-1", repo, "main"); ok || err != nil || commit.Hash != "" {
+				t.Errorf("ResolveCommit = %+v, %v, %v; want no commit", commit, ok, err)
+			}
+			if fc.gotMintInst != 0 || len(fc.repoTokens) != 0 || fc.getCommitCalls != 0 || len(fc.gotAdvertised) != 0 {
+				t.Errorf("the GitHub client was called (mint %d, lookups %d, commits %d, advertisements %d)",
+					fc.gotMintInst, len(fc.repoTokens), fc.getCommitCalls, len(fc.gotAdvertised))
+			}
+			for _, url := range asked {
+				if url != advertisement {
+					t.Errorf("asked %s, want only %q", url, advertisement)
+				}
+			}
+		})
 	}
 }

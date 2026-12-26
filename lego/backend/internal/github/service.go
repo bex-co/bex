@@ -1173,16 +1173,15 @@ func (s *Service) probeRepoTree(ctx context.Context, target repoTreeTarget) (Rep
 // (ListBranches) or a public/anonymous clone with no token (cloneToken).
 //
 // SECURITY (w1/m65 F1, hardened): this is an ORIGIN-VALIDATION control, not a
-// string-comparison key, so it must not reuse core.CanonicalRepo — that
-// normalizer strips everything through the first '@' to drop scp userinfo, which
-// a crafted path like `https://evil.example/@github.com/owner/repo` abuses to
-// masquerade as github.com and mint a token the build's credential helper would
-// then send to evil.example. Instead parse the URL structurally: an HTTPS URL
-// must have Hostname exactly github.com, no userinfo, and the default port; a
-// GitHub SSH spelling is matched against its fixed prefix
+// string-comparison key, so it must not reuse core.CanonicalRepo, which drops
+// what decides an origin (the scheme, userinfo) and keeps any path. It parses
+// the URL structurally: an HTTPS URL must have Hostname exactly github.com, no
+// userinfo, the default port and a path of exactly owner/repo; a GitHub SSH
+// spelling is matched against its fixed prefix
 // (appv1alpha1.GitHubSSHRepoPrefixes) and checked as the URL every operator
 // fetch plane fetches in its place, appv1alpha1.GitHubHTTPSRepo (w8/130), so it
-// mints exactly like HTTPS. Any other non-HTTPS URL never mints.
+// mints exactly like HTTPS. Any other non-HTTPS URL never mints. Every read
+// that picks the GitHub API over a host's public Git asks it too (onGitHub).
 func githubOwnerRepo(repoURL string) (owner, repo string, ok bool) {
 	s := appv1alpha1.GitHubHTTPSRepo(strings.TrimSpace(repoURL))
 	if !strings.Contains(s, "://") {
@@ -1255,12 +1254,12 @@ func (s *Service) InstallationResolver() installationResolver { return installat
 // splitOwnerRepo reduces a repo path ("/owner/repo.git", "owner/repo") to its
 // exactly-two non-empty segments, lowercased; ok=false otherwise.
 func splitOwnerRepo(path string) (owner, repo string, ok bool) {
-	p := strings.TrimSuffix(strings.Trim(path, "/"), ".git")
+	p := strings.TrimSuffix(strings.ToLower(strings.Trim(path, "/")), ".git")
 	parts := strings.Split(p, "/")
 	if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
 		return "", "", false
 	}
-	return strings.ToLower(parts[0]), strings.ToLower(parts[1]), true
+	return parts[0], parts[1], true
 }
 
 // CloneGrant is the deploy clone-access verdict for one repository (w6/224):
@@ -1318,12 +1317,12 @@ var errRepoNotGranted = fmt.Errorf("%w: %s or as public Git; connect its owner a
 // App installation grants it (w10/m490): the id its pushes are matched by.
 // 0 for a repository read anonymously, whose pushes never reach bex signed.
 func (t tokenSource) ValidateRepo(ctx context.Context, workspaceID, repoURL string) (defaultBranch string, repoID int64, err error) {
-	if !onGitHub(repoURL) {
+	owner, repo, ok := githubOwnerRepo(repoURL)
+	if !ok {
 		defaultBranch, err = t.s.publicGitDefaultBranch(ctx, repoURL)
 		return defaultBranch, 0, err
 	}
-	owner, repo, ok := githubOwnerRepo(repoURL)
-	if !ok || !t.s.configured() {
+	if !t.s.configured() {
 		return "", 0, nil
 	}
 	_, meta, granted, _, err := t.s.grantedRepo(ctx, workspaceID, repoURL)
@@ -1766,14 +1765,11 @@ func (s *Service) resolveCommit(ctx context.Context, workspaceID, repoURL, ref s
 	if ref == "" {
 		return store.CommitInfo{}, false, nil
 	}
-	if !onGitHub(repoURL) {
+	owner, repo, ok := githubOwnerRepo(repoURL)
+	if !ok {
 		return s.resolvePublicGitCommit(ctx, repoURL, ref)
 	}
 	if !s.configured() {
-		return store.CommitInfo{}, false, nil
-	}
-	owner, repo, ok := ownerRepo(repoURL)
-	if !ok {
 		return store.CommitInfo{}, false, nil
 	}
 	row, err := s.Store.GetGitConnectionByOwner(ctx, workspaceID, owner)
@@ -1910,17 +1906,6 @@ func publicCommitAnswer(entry cachedPublicCommit) (store.CommitInfo, bool, error
 	return entry.info, entry.ok, nil
 }
 
-// ownerRepo extracts the "owner"/"repo" pair from a git URL of any form
-// (https/ssh/scp), reusing core.CanonicalRepo's "host/owner/repo" normalization.
-// ok=false when the URL doesn't carry both a host and an owner/repo.
-func ownerRepo(raw string) (owner, repo string, ok bool) {
-	parts := strings.Split(core.CanonicalRepo(raw), "/")
-	if len(parts) < 3 {
-		return "", "", false // need host/owner/repo
-	}
-	return parts[len(parts)-2], parts[len(parts)-1], true
-}
-
 func (s *Service) connectedView(c store.GitConnection) Connection {
 	return Connection{
 		Connected:      true,
@@ -1980,20 +1965,6 @@ func (s *Service) blueprintToken(ctx context.Context, workspaceID, owner string)
 // can hold a token pasted into the wrong field (ADR006, w34-routine/484).
 var ErrNotOwnerRepoURL = fmt.Errorf("%w: repo must be an owner/repo URL", core.ErrBadRequest)
 
-// blueprintRepoToken parses the repo URL and mints the workspace token for its
-// owner — the shared preamble of commit resolution and content fetch.
-func (s *Service) blueprintRepoToken(ctx context.Context, workspaceID, repoURL string) (owner, repo, token string, err error) {
-	owner, repo, ok := ownerRepo(repoURL)
-	if !ok {
-		return "", "", "", ErrNotOwnerRepoURL
-	}
-	token, err = s.blueprintToken(ctx, workspaceID, owner)
-	if err != nil {
-		return "", "", "", err
-	}
-	return owner, repo, token, nil
-}
-
 // ErrBranchNotFound and ErrRepoNotFoundOrNoAccess name which half of a
 // blueprint commit lookup failed. GitHub answers 404 for a missing branch and
 // for a repository the installation cannot see, and the status alone cannot
@@ -2012,7 +1983,8 @@ var (
 )
 
 func (s *Service) resolveBlueprintCommit(ctx context.Context, workspaceID, repoURL, branch string) (string, error) {
-	if !onGitHub(repoURL) {
+	owner, repo, ok := githubOwnerRepo(repoURL)
+	if !ok {
 		// Another host's repository is read from that host (w8/344), never
 		// from github.com under the same owner/repo.
 		src, err := parsePublicBlueprintSource(repoURL)
@@ -2021,7 +1993,7 @@ func (s *Service) resolveBlueprintCommit(ctx context.Context, workspaceID, repoU
 		}
 		return s.resolvePublicBlueprintCommit(ctx, src, branch)
 	}
-	owner, repo, token, err := s.blueprintRepoToken(ctx, workspaceID, repoURL)
+	token, err := s.blueprintToken(ctx, workspaceID, owner)
 	if err != nil {
 		return "", err
 	}
@@ -2062,14 +2034,15 @@ func (s *Service) fetchBlueprintFileAtCommit(ctx context.Context, workspaceID, r
 	if !validCommitSHA(commitSHA) {
 		return "", fmt.Errorf("github: refusing to fetch blueprint file at an empty or malformed commit id")
 	}
-	if !onGitHub(repoURL) {
+	owner, repo, ok := githubOwnerRepo(repoURL)
+	if !ok {
 		src, err := parsePublicBlueprintSource(repoURL)
 		if err != nil {
 			return "", err
 		}
 		return s.readPublicBlueprintFile(ctx, src, commitSHA, filePath)
 	}
-	owner, repo, token, err := s.blueprintRepoToken(ctx, workspaceID, repoURL)
+	token, err := s.blueprintToken(ctx, workspaceID, owner)
 	if err != nil {
 		return "", err
 	}

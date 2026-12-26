@@ -17,6 +17,7 @@ limitations under the License.
 package core
 
 import (
+	"net/url"
 	"strconv"
 	"strings"
 
@@ -66,25 +67,51 @@ func SetGitHubRepoID(meta metav1.Object, id int64) bool {
 	return true
 }
 
+// gitSchemePorts are the URL schemes CanonicalRepo compares across, each with
+// the port a URL of that scheme means when it names none.
+var gitSchemePorts = map[string]string{"https": "443", "http": "80", "ssh": "22", "git": "9418"}
+
 // CanonicalRepo normalizes a git URL to a comparable key "host/owner/repo":
-// lowercased, scheme (https/http/ssh/git) and any "user@" stripped, scp-style
-// "host:owner/repo" flattened to "host/owner/repo", and trailing "/" and ".git"
-// removed. So the https, ssh, and scp forms of one repository compare equal.
+// lowercased, the scheme (https/http/ssh/git), its default port and the URL's
+// userinfo dropped, scp-style "user@host:owner/repo" read as
+// "host/owner/repo", and trailing "/" and ".git" removed. So the https, ssh,
+// and scp forms of one repository compare equal.
 //
-// Shared by the push webhook's repo match (apps) and the GitHub clone-token
-// grant derivation (github) so both derive the same key from the same URL — a
-// drift there would let a private repo redeploy but fail to clone (or vice
-// versa).
+// The host is the one Git connects to, read from the URL's structure: another
+// port is another host, "host:8443/owner/repo", and nothing in the path
+// changes it. A "://" value that is no URL of those schemes keeps its scheme,
+// so it equals only itself.
+//
+// Shared by the push webhook's repo match and the Blueprint and service
+// repository comparisons (apps). It compares two URLs and trusts neither:
+// whether a repository is GitHub's to mint a token for is github's
+// githubOwnerRepo.
 func CanonicalRepo(u string) string {
 	s := strings.ToLower(strings.TrimSpace(u))
-	for _, scheme := range []string{"https://", "http://", "ssh://", "git://"} {
-		s = strings.TrimPrefix(s, scheme)
+	if strings.Contains(s, "://") {
+		s = canonicalRepoURL(s)
+	} else if host, path, scp := strings.Cut(s, ":"); scp && !strings.Contains(host, "/") {
+		s = host[strings.LastIndex(host, "@")+1:] + "/" + path
 	}
-	if at := strings.Index(s, "@"); at != -1 {
-		s = s[at+1:] // drop user@ (git@github.com:… / user@host/…)
-	}
-	s = strings.ReplaceAll(s, ":", "/") // scp-style host:owner/repo -> host/owner/repo
 	return strings.TrimSuffix(strings.TrimRight(s, "/"), ".git")
+}
+
+// canonicalRepoURL is s without its scheme, userinfo and default port, or s
+// itself when it is no URL of a gitSchemePorts scheme with a host.
+func canonicalRepoURL(s string) string {
+	u, err := url.Parse(s)
+	if err != nil || u.Hostname() == "" {
+		return s
+	}
+	defaultPort, known := gitSchemePorts[u.Scheme]
+	if !known {
+		return s
+	}
+	if port := u.Port(); port == "" || port == defaultPort {
+		u.Host = strings.TrimSuffix(u.Host, ":"+port)
+	}
+	u.Scheme, u.User = "", nil
+	return strings.TrimPrefix(u.String(), "//")
 }
 
 // ValidGitRefName reports whether ref is a ref name Git accepts that cannot

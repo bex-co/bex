@@ -632,10 +632,14 @@ func TestGithubOwnerRepo(t *testing.T) {
 	}{
 		{"https://github.com/acme/app", "acme", "app", true},
 		{"https://github.com/acme/app.git", "acme", "app", true},
+		{"HTTPS://GitHub.com/Acme/App.GIT/", "acme", "app", true},
 		{"git@github.com:acme/app.git", "acme", "app", true},
 		{"https://gitlab.com/acme/app", "", "", false},
 		{"https://github.com/acme", "", "", false},
+		{"https://github.com/a/b/acme/app", "", "", false}, // owner/repo and nothing else
 		{"", "", "", false},
+		{"not-a-url", "", "", false},
+		{"github.com", "", "", false},
 		// Origin-spoofing forms that must NOT canonicalize to github.com:
 		{"https://evil.example/@github.com/acme/app", "", "", false},     // @ in the PATH, not userinfo
 		{"https://evil.example/@github.com/acme/app.git", "", "", false}, // .git form of the same
@@ -746,25 +750,6 @@ func TestAuthzGatesRepoReadsAtDeveloperAndWritesAtAdmin(t *testing.T) {
 		}
 		if err := s.Disconnect(ctx, "", 0); !errors.Is(err, core.ErrForbidden) {
 			t.Errorf("Disconnect without can_manage = %v, want Forbidden", err)
-		}
-	}
-}
-
-func TestOwnerRepo(t *testing.T) {
-	for _, url := range []string{
-		"https://github.com/octo/app",
-		"https://github.com/octo/app.git",
-		"git@github.com:octo/app.git",
-		"ssh://git@github.com/octo/app",
-	} {
-		owner, repo, ok := ownerRepo(url)
-		if !ok || owner != "octo" || repo != "app" {
-			t.Errorf("ownerRepo(%q) = %q,%q,%v", url, owner, repo, ok)
-		}
-	}
-	for _, bad := range []string{"", "not-a-url", "github.com"} {
-		if _, _, ok := ownerRepo(bad); ok {
-			t.Errorf("ownerRepo(%q) should be !ok", bad)
 		}
 	}
 }

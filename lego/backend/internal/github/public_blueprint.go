@@ -68,10 +68,11 @@ type publicBlueprintSource struct {
 	path          string // the repository path, unescaped: group/sub/repo
 }
 
-// onGitHub is the one test of whether a repository is GitHub's, shared by
-// every read that picks the GitHub API or another host's public Git.
+// onGitHub reports whether repoURL is a repository the GitHub API reads, by
+// the same rule that mints its token (githubOwnerRepo).
 func onGitHub(repoURL string) bool {
-	return strings.HasPrefix(core.CanonicalRepo(repoURL), "github.com/")
+	_, _, ok := githubOwnerRepo(repoURL)
+	return ok
 }
 
 // BlueprintHost names the host a failed Blueprint read's wording names
@@ -110,12 +111,27 @@ func blueprintURLHost(repoURL string) string {
 	return host
 }
 
+// errBlueprintURLForm refuses a URL form that host, one bex reads Blueprints
+// from, is not read in.
+func errBlueprintURLForm(host string) error {
+	return core.NewBadRequestError(CodeBlueprintHostUnsupported, fmt.Sprintf(
+		"a Blueprint repository on %s is read over HTTPS: use its https://%s/<owner>/<repo> URL", host, host),
+		map[string]any{"host": host})
+}
+
 // parsePublicBlueprintSource accepts a plain https URL of a gitlab.com or
 // bitbucket.org repository. It refuses another host by blueprintHostRule, and
-// another URL form of those two hosts by the host, which is then one of them.
+// another URL form of those two hosts by the host. A github.com URL reaches it
+// only in a form onGitHub does not take, and is refused the same way.
 func parsePublicBlueprintSource(repoURL string) (publicBlueprintSource, error) {
 	repoURL = strings.TrimSpace(repoURL)
 	host := blueprintURLHost(repoURL)
+	if host == "github.com" {
+		if strings.Count(core.CanonicalRepo(repoURL), "/") < 2 {
+			return publicBlueprintSource{}, ErrNotOwnerRepoURL
+		}
+		return publicBlueprintSource{}, errBlueprintURLForm(host)
+	}
 	u, parseErr := url.Parse(repoURL)
 	infix, supported := publicBlueprintRawInfix[host]
 	if !supported {
@@ -123,9 +139,7 @@ func parsePublicBlueprintSource(repoURL string) (publicBlueprintSource, error) {
 	}
 	advertisement, ok := publicGitAdvertisementURL(repoURL)
 	if !ok || parseErr != nil || !strings.EqualFold(u.Host, host) {
-		return publicBlueprintSource{}, core.NewBadRequestError(CodeBlueprintHostUnsupported, fmt.Sprintf(
-			"a Blueprint repository on %s is read over HTTPS: use its https://%s/<owner>/<repo> URL", host, host),
-			map[string]any{"host": host})
+		return publicBlueprintSource{}, errBlueprintURLForm(host)
 	}
 	path := strings.TrimRight(u.Path, "/")
 	escaped := strings.TrimRight(u.EscapedPath(), "/")

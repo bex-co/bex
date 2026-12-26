@@ -659,6 +659,7 @@ func TestRepositoryOrderingKey(t *testing.T) {
 	cases := map[string]string{
 		`{"repository":{"id":42,"clone_url":"https://github.com/x/app.git"}}`: "repo:42",
 		`{"repository":{"clone_url":"https://gitea.example/X/App.git"}}`:      "gitea.example/x/app",
+		`{"repository":{"clone_url":"https://gitea.example:3000/X/App.git"}}`: "gitea.example:3000/x/app",
 		`{"zen":"no repository"}`: "",
 		`not json`:                "",
 	}

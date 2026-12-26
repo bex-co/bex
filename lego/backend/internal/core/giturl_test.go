@@ -29,6 +29,12 @@ func TestCanonicalRepo(t *testing.T) {
 		"ssh://git@github.com/octo/app",
 		"git://github.com/octo/app.git",
 		"https://github.com/octo/app/",
+		"http://github.com/octo/app",
+		"https://user@github.com/octo/app",
+		"https://github.com:443/octo/app",
+		"ssh://git@github.com:22/octo/app.git",
+		"github.com:octo/app",
+		" https://github.com/octo/app.git/ ",
 	} {
 		if got := CanonicalRepo(u); got != want {
 			t.Errorf("CanonicalRepo(%q) = %q, want %q", u, got, want)
@@ -37,6 +43,36 @@ func TestCanonicalRepo(t *testing.T) {
 	// A different repo canonicalizes differently.
 	if CanonicalRepo("https://github.com/octo/other") == want {
 		t.Error("distinct repos must not collide")
+	}
+}
+
+// The key's host is the one Git connects to: the path never names it, another
+// port is another host, and a value that is no Git URL equals only itself.
+func TestCanonicalRepoKeepsTheURLsOwnHost(t *testing.T) {
+	for u, want := range map[string]string{
+		"https://git.example/@github.com/octo/app":      "git.example/@github.com/octo/app",
+		"https://git.example/x@github.com:octo/app.git": "git.example/x@github.com:octo/app",
+		"https://127.0.0.1/@github.com/a/b":             "127.0.0.1/@github.com/a/b",
+		"https://github.com@git.example/octo/app":       "git.example/octo/app",
+		"git@git.example:@github.com/octo/app":          "git.example/@github.com/octo/app",
+		"git.example:x@github.com:octo/app":             "git.example/x@github.com:octo/app",
+		"https://github.com:8443/octo/app":              "github.com:8443/octo/app",
+		"https://gitea.example:3000/Octo/App.git":       "gitea.example:3000/octo/app",
+		"ssh://git@github.com:443/octo/app":             "github.com:443/octo/app",
+		"http://[::1]:80/octo/app":                      "[::1]/octo/app",
+		"https://github.com/a/b/octo/app":               "github.com/a/b/octo/app",
+		"https://github.com/octo%2Fapp":                 "github.com/octo%2fapp",
+		"https://github.com/octo/app?x=1":               "github.com/octo/app?x=1",
+		// No URL of a Git scheme with a host.
+		"ftp://github.com/octo/app":                "ftp://github.com/octo/app",
+		"https:///github.com/octo/app":             "https:///github.com/octo/app",
+		"https://github.com:port/octo/app":         "https://github.com:port/octo/app",
+		`https://github.com\@git.example/octo/app`: `https://github.com\@git.example/octo/app`,
+		"": "",
+	} {
+		if got := CanonicalRepo(u); got != want {
+			t.Errorf("CanonicalRepo(%q) = %q, want %q", u, got, want)
+		}
 	}
 }
 

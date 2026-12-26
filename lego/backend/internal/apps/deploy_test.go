@@ -441,6 +441,8 @@ func TestWebhookSkipsNonMatchingRepoOrBranch(t *testing.T) {
 		repoApp("web", "https://github.com/bex/hello", "main"),
 		repoApp("other", "https://github.com/bex/other", "main"),
 		repoApp("dev", "https://github.com/bex/hello", "develop"),
+		repoApp("elsewhere", "https://git.example/@github.com/bex/hello", "main"),
+		repoApp("otherport", "https://github.com:8443/bex/hello", "main"),
 	)
 	h := &GitWebhook{Svc: svc, Secret: secret}
 	body := pushBody(t, "https://github.com/bex/hello", "refs/heads/main")
@@ -452,7 +454,7 @@ func TestWebhookSkipsNonMatchingRepoOrBranch(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("=> 200, got %d: %s", rec.Code, rec.Body)
 	}
-	// only web matches (same repo + branch main); other/dev untouched.
+	// only web matches (same repo + branch main); the rest are untouched.
 	if getApp(t, cl, "web").Spec.RestartedAt == "" {
 		t.Error("web should have redeployed")
 	}
@@ -461,6 +463,11 @@ func TestWebhookSkipsNonMatchingRepoOrBranch(t *testing.T) {
 	}
 	if getApp(t, cl, "dev").Spec.RestartedAt != "" {
 		t.Error("a different branch must not redeploy")
+	}
+	for _, name := range []string{"elsewhere", "otherport"} {
+		if getApp(t, cl, name).Spec.RestartedAt != "" {
+			t.Errorf("%s: a repository on a different host must not redeploy", name)
+		}
 	}
 }
 

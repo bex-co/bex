@@ -103,6 +103,7 @@ func TestUnsupportedBlueprintHostIsNotRepeated(t *testing.T) {
 		"https://" + echoMarker + ".example/owner/repo",
 		"https://" + echoMarker + ".gitlab.com/owner/repo",
 		"https://gitlab.com." + echoMarker + "/owner/repo",
+		"https://" + echoMarker + ".example/@github.com/owner/repo",
 	} {
 		t.Run(repo, func(t *testing.T) {
 			err := github.RefuseBlueprintHost(repo)
