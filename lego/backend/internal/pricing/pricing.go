@@ -130,7 +130,17 @@ type Sheet struct {
 	// lines in the estimate (exactLineCents), as sandboxSnapshotUSD does for
 	// a suspended sandbox's image.
 	storageUSD *big.Rat
-	workspace  map[string]float64 // plan ID → $/month licensed fee (hobby/pro/scale)
+	// buildUSD, diskUSD and customDomainUSD are those rates, exact, for
+	// pricing their estimate and monthly lines at the basis the bill
+	// charges: the Stripe meters' q12 unit_amount_decimal (per second for
+	// build, per GB-hour / domain-hour for disk and custom domains), not
+	// the float64 rate products, which land on the wrong side of
+	// half-cent boundaries (1800 build-seconds read 11c for a 10c bill;
+	// a 231 GB disk read $40.42 against a $40.43 bill).
+	buildUSD        *big.Rat
+	diskUSD         *big.Rat
+	customDomainUSD *big.Rat
+	workspace       map[string]float64 // plan ID → $/month licensed fee (hobby/pro/scale)
 	// agentModelMarkup is the platform model route's price multiplier on
 	// upstream cost (ADR091 D1): every request is priced at its provider cost
 	// × markup and metered as agent_model_cost_microusd. Token meters are
@@ -399,6 +409,9 @@ func instanceMicroUSD(rate *big.Rat, seconds int64) *big.Rat {
 const (
 	MaxMeterDecimals = 12
 	MaxMeterDigits   = 15
+	// meterScale is 10^MaxMeterDecimals, the integer a q12 price is
+	// quantized to (stripeLineCents).
+	meterScale = 1_000_000_000_000
 )
 
 // StripeMeterDecimal renders r as a meter-event value: rounded half-up to
@@ -679,6 +692,57 @@ func (s *Sheet) egressCents(bytes int64) int64 {
 		n.Neg(n)
 	}
 	return n.Int64()
+}
+
+// roundRatHalfAway rounds r to the nearest integer, half away from zero —
+// the cent rounding egressCents applies inline.
+func roundRatHalfAway(r *big.Rat) (int64, bool) {
+	v := new(big.Rat).Set(r)
+	neg := v.Sign() < 0
+	if neg {
+		v.Neg(v)
+	}
+	v.Add(v, big.NewRat(1, 2))
+	n := new(big.Int).Quo(v.Num(), v.Denom())
+	if !n.IsInt64() {
+		return 0, false
+	}
+	if neg {
+		n.Neg(n)
+	}
+	return n.Int64(), true
+}
+
+// stripeLineCents prices qty at rat the way the invoice charges it: the
+// meter's unit_amount_decimal is the rate rebased to the meter's unit
+// (divisor seconds per unit; 1 for per-second) and quantized to 12
+// decimals (scripts/stripe-billing-setup.py's q12), and the event value
+// is the quantity rebased and rendered the same way (billing's scaleDown
+// is StripeMeterDecimal of qty/divisor). Cents round half away from
+// zero. Neither q12 spelling — the setup script's Decimal from the yaml
+// literal, this rat from the float's shortest spelling — sits on a
+// 12-decimal tie at these rates, so both quantize identically. ok is
+// false for an unpriced sheet.
+func (s *Sheet) stripeLineCents(rat *big.Rat, qty int64, divisor int64) (int64, bool) {
+	if rat == nil || qty <= 0 {
+		return 0, false
+	}
+	priceScaled := new(big.Rat).Mul(rat, big.NewRat(divisor*100*meterScale, 1))
+	scaled, ok := roundRatHalfAway(priceScaled)
+	if !ok {
+		return 0, false
+	}
+	priceCents := new(big.Rat).SetFrac(big.NewInt(scaled), big.NewInt(meterScale))
+	var event *big.Rat
+	if divisor == 1 {
+		event = big.NewRat(qty, 1)
+	} else {
+		event, ok = new(big.Rat).SetString(meterDecimal(new(big.Rat).SetFrac(big.NewInt(qty), big.NewInt(divisor)), MaxMeterDecimals))
+		if !ok {
+			return 0, false
+		}
+	}
+	return roundRatHalfAway(new(big.Rat).Mul(event, priceCents))
 }
 
 // BytesPerGiB is the gigabyte bandwidth is billed, shown and included in: the
@@ -1116,7 +1180,10 @@ func MicroUSDLineCents(micro int64) int64 {
 // instances, the sandbox kinds, datastore storage, and egress, which
 // rounds direct instead: a byte is finer than the micro-USD window, so
 // snapping would round up quantities a byte under a half-cent boundary
-// that the bill rounds down); ok is false for a
+// that the bill rounds down; build, disk and custom-domain seconds round
+// direct at their Stripe meters' q12 basis instead (stripeLineCents),
+// the two-stage snap reading a cent over the bill they charge); ok is
+// false for a
 // kind with no exact
 // rate, a non-positive quantity, or a sheet that prices none, and the
 // caller falls back to the float rate. Pricing these through the float64
@@ -1176,6 +1243,17 @@ func (s *Sheet) exactLineCents(kind, tier, resourceKind string, qty int64) (int6
 		// storage-capacity rate.
 		if tier != "free" && resourceKind == store.ResourceKindPostgres {
 			rateMicro = scale(s.storageUSD)
+		}
+	case store.UsageKindBuildSeconds:
+		// Mirrors rateFor: build seconds price on every resource kind.
+		return s.stripeLineCents(s.buildUSD, qty, 1)
+	case store.UsageKindDiskGBSeconds:
+		if resourceKind == store.ResourceKindService {
+			return s.stripeLineCents(s.diskUSD, qty, 3600)
+		}
+	case store.UsageKindCustomDomainSeconds:
+		if resourceKind == store.ResourceKindCustomDomains {
+			return s.stripeLineCents(s.customDomainUSD, qty, 3600)
 		}
 	}
 	if rateMicro == nil {
@@ -1411,6 +1489,27 @@ func (s *Sheet) parseExactRates(f sheetFile) error {
 			return fmt.Errorf("storage has a non-finite rate")
 		}
 		s.storageUSD = r
+	}
+	if rate := f.Build.USDPerSecond; rate > 0 {
+		r, ok := new(big.Rat).SetString(strconv.FormatFloat(rate, 'f', -1, 64))
+		if !ok {
+			return fmt.Errorf("build has a non-finite rate")
+		}
+		s.buildUSD = r
+	}
+	if rate := f.Disk.USDPerGBSecond; rate > 0 {
+		r, ok := new(big.Rat).SetString(strconv.FormatFloat(rate, 'f', -1, 64))
+		if !ok {
+			return fmt.Errorf("disk has a non-finite rate")
+		}
+		s.diskUSD = r
+	}
+	if rate := f.CustomDomains.USDPerDomainSecond; rate > 0 {
+		r, ok := new(big.Rat).SetString(strconv.FormatFloat(rate, 'f', -1, 64))
+		if !ok {
+			return fmt.Errorf("customDomains has a non-finite rate")
+		}
+		s.customDomainUSD = r
 	}
 	if rate := f.Bandwidth.USDPerByte; rate > 0 {
 		// Per GiB, not per byte: the per-byte float's shortest spelling

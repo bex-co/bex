@@ -74,6 +74,27 @@ func TestStorageMonthlyUSDPerGB(t *testing.T) {
 	}
 }
 
+// A 231 GB disk bills 231 × $0.175 = $40.425 a month on the disk_gb_hours
+// meter, which rounds to 4043c; the float64 product
+// (float64(231) × rate × MonthSeconds) lands just below the half cent and
+// the monthly panel read $40.42 for the same disk. Sizes 397, 919 and 929
+// GB diverge the same way (swept 1..1024 GB, the 1 TB disk cap).
+func TestMonthlyEstimateDiskHalfCent(t *testing.T) {
+	est := Default.MonthlyEstimate([]MonthlyResource{{Name: "svc", ResourceKind: store.ResourceKindService, Tier: "starter", StorageGB: 231}})
+	if len(est.Lines) != 1 {
+		t.Fatalf("Lines = %+v, want one line", est.Lines)
+	}
+	if got := est.Lines[0].StorageUSD; got != "40.43" {
+		t.Errorf("231 GB disk line = %q, want 40.43", got)
+	}
+	if got := est.Lines[0].MonthlyUSD; got != "45.33" {
+		t.Errorf("MonthlyUSD = %q, want 4.90 + 40.43 = 45.33", got)
+	}
+	if est.TotalUSD != "45.33" {
+		t.Errorf("TotalUSD = %q, want 45.33", est.TotalUSD)
+	}
+}
+
 // A cron job's price is per minute of run time (w4/546, w4/m715): Render's
 // cron per-minute price × 0.70, to two significant digits.
 func TestInstanceUSDPerMinute(t *testing.T) {

@@ -139,6 +139,62 @@ func TestEstimateExactRateHalfCentLines(t *testing.T) {
 			wantTotal: "0.16",
 		},
 		{
+			// The bill is the build_seconds Stripe meter: the q12 price
+			// ($0.0035/60/s to 12 decimals) times the seconds. 1800 s is
+			// $0.105 at the true rate but 10.499...c at that price, so the
+			// bill is 10c; the float64 rate product lands above the
+			// boundary and read 11c.
+			name: "build seconds the Stripe price truncates below the half cent",
+			rows: []store.UsageSummaryRow{
+				{ServiceID: "svc", Kind: store.UsageKindBuildSeconds, ResourceKind: store.ResourceKindService, Total: 1800},
+			},
+			want:      map[string]string{store.UsageKindBuildSeconds: "0.10"},
+			wantTotal: "0.10",
+		},
+		{
+			// 600 s is $0.035 at the true rate and 3.499...c at the q12
+			// price, so the bill is 3c — a micro-USD two-stage rounding
+			// would snap it to 35000 micro-USD and read 4c.
+			name: "build seconds at the true half cent bill the truncated price",
+			rows: []store.UsageSummaryRow{
+				{ServiceID: "svc", Kind: store.UsageKindBuildSeconds, ResourceKind: store.ResourceKindService, Total: 600},
+			},
+			want:      map[string]string{store.UsageKindBuildSeconds: "0.03"},
+			wantTotal: "0.03",
+		},
+		{
+			// Disk bills the disk_gb_hours meter (GB-hours at the q12
+			// price). 75084 GB-seconds is a hair under a half cent at
+			// that price and bills 0c; snapping the exact rate to
+			// micro-USD first would read 1c.
+			name: "disk gb-seconds under the meter's half cent",
+			rows: []store.UsageSummaryRow{
+				{ServiceID: "svc", Kind: store.UsageKindDiskGBSeconds, ResourceKind: store.ResourceKindService, Total: 75084},
+			},
+			want:      map[string]string{store.UsageKindDiskGBSeconds: "0.00"},
+			wantTotal: "0.00",
+		},
+		{
+			// 525600 GB-seconds (0.2 GB-month) bills 4c on the
+			// disk_gb_hours meter; rounding the yaml-literal rate
+			// directly to cents reads 3c, the meter's q12 price is
+			// what the invoice charges.
+			name: "disk gb-seconds at the meter's half cent",
+			rows: []store.UsageSummaryRow{
+				{ServiceID: "svc", Kind: store.UsageKindDiskGBSeconds, ResourceKind: store.ResourceKindService, Total: 525600},
+			},
+			want:      map[string]string{store.UsageKindDiskGBSeconds: "0.04"},
+			wantTotal: "0.04",
+		},
+		{
+			name: "custom domain seconds under the meter's half cent",
+			rows: []store.UsageSummaryRow{
+				{ServiceID: "ws", Kind: store.UsageKindCustomDomainSeconds, ResourceKind: store.ResourceKindCustomDomains, Total: 75084},
+			},
+			want:      map[string]string{store.UsageKindCustomDomainSeconds: "0.00"},
+			wantTotal: "0.00",
+		},
+		{
 			name: "sandbox cpu at an exact half cent",
 			rows: []store.UsageSummaryRow{
 				{ServiceID: "sbx", Kind: store.UsageKindSandboxCPUSeconds, ResourceKind: store.ResourceKindSandbox, Total: 1500},
