@@ -38,10 +38,6 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: test-under-load
-  cancel-in-progress: false
-
 env:
   MINUTES: ${{ inputs.minutes || '45' }}
   PASSES: ${{ inputs.passes || '1000000' }}
