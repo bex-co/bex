@@ -77,6 +77,12 @@ export function OverrideDialog({
   const [error, setError] = useState<string | null>(null);
 
   const endpointReason = choice === "send" ? logEndpointError(endpoint) : null;
+  // bex-api keeps a stored token only while the endpoint stays the same, as
+  // the default stream's dialog warns.
+  const dropsToken =
+    !!existing?.hasToken &&
+    token.trim() === "" &&
+    endpoint.trim() !== existing.endpoint;
   const canSave =
     resourceId !== "" &&
     (choice === "drop"
@@ -191,6 +197,15 @@ export function OverrideDialog({
                     spellCheck={false}
                     className="font-mono text-sm"
                   />
+                  {existing?.hasToken ? (
+                    <p className="text-muted-foreground text-xs">
+                      {t(
+                        dropsToken
+                          ? "observability.fieldTokenWillDrop"
+                          : "observability.fieldTokenKeep",
+                      )}
+                    </p>
+                  ) : null}
                 </div>
               </div>
             </ChoiceCard>

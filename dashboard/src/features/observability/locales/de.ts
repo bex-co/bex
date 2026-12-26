@@ -35,6 +35,10 @@ const deObservability: Record<string, string> = {
     "{name} leitet seine Logs wieder an das Standardziel des Workspace weiter: {endpoint}.",
   "observability.resetBodyNoDefault":
     "{name} leitet keine Logs weiter, weil der Workspace kein Standardziel hat.",
+  "observability.resetBodyPostgres":
+    "{name} leitet seine Logs an das Ziel seiner Postgres-Datenbank weiter: {endpoint}.",
+  "observability.resetBodyPostgresDrop":
+    "{name} leitet keine Logs weiter, weil seine Postgres-Datenbank keine weiterleitet.",
   "observability.resetConfirm": "Bestätigen und zurücksetzen",
   "observability.addTitle": "Log-Stream hinzufügen",
   "observability.editTitle": "Log-Stream bearbeiten",

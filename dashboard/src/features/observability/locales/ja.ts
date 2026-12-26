@@ -36,6 +36,10 @@ const jaObservability: Record<string, string> = {
     "{name} はワークスペースのデフォルト({endpoint})にログを転送するようになります。",
   "observability.resetBodyNoDefault":
     "ワークスペースにデフォルトの送信先がないため、{name} はログを転送しなくなります。",
+  "observability.resetBodyPostgres":
+    "{name} は Postgres の送信先({endpoint})にログを転送するようになります。",
+  "observability.resetBodyPostgresDrop":
+    "Postgres がログを転送しないため、{name} はログを転送しなくなります。",
   "observability.resetConfirm": "確認してリセット",
   "observability.addTitle": "ログストリームを追加",
   "observability.editTitle": "ログストリームを編集",

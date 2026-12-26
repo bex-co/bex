@@ -36,6 +36,10 @@ const koObservability: Record<string, string> = {
     "{name}은(는) 워크스페이스 기본값인 {endpoint}(으)로 로그를 전달합니다.",
   "observability.resetBodyNoDefault":
     "워크스페이스에 기본 대상이 없으므로 {name}은(는) 로그를 전달하지 않습니다.",
+  "observability.resetBodyPostgres":
+    "{name}은(는) Postgres의 대상인 {endpoint}(으)로 로그를 전달합니다.",
+  "observability.resetBodyPostgresDrop":
+    "Postgres가 로그를 전달하지 않으므로 {name}은(는) 로그를 전달하지 않습니다.",
   "observability.resetConfirm": "확인 및 재설정",
   "observability.addTitle": "로그 스트림 추가",
   "observability.editTitle": "로그 스트림 편집",

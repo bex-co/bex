@@ -36,6 +36,10 @@ const ruObservability: Record<string, string> = {
     "{name} будет пересылать логи в назначение рабочего пространства по умолчанию: {endpoint}.",
   "observability.resetBodyNoDefault":
     "{name} не будет пересылать логи: у рабочего пространства нет назначения по умолчанию.",
+  "observability.resetBodyPostgres":
+    "{name} будет пересылать логи в назначение своей базы Postgres: {endpoint}.",
+  "observability.resetBodyPostgresDrop":
+    "{name} не будет пересылать логи: его база Postgres их не пересылает.",
   "observability.resetConfirm": "Подтвердить и сбросить",
   "observability.addTitle": "Добавить поток логов",
   "observability.editTitle": "Изменить поток логов",

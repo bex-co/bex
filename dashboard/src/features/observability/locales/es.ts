@@ -37,6 +37,10 @@ const esObservability: Record<string, string> = {
     "{name} reenviará sus registros al valor predeterminado del espacio de trabajo, {endpoint}.",
   "observability.resetBodyNoDefault":
     "{name} no reenviará registros, porque el espacio de trabajo no tiene un destino predeterminado.",
+  "observability.resetBodyPostgres":
+    "{name} reenviará sus registros al destino de su Postgres, {endpoint}.",
+  "observability.resetBodyPostgresDrop":
+    "{name} no reenviará registros, porque su Postgres no reenvía ninguno.",
   "observability.resetConfirm": "Confirmar y restablecer",
   "observability.addTitle": "Añadir flujo de registros",
   "observability.editTitle": "Editar flujo de registros",

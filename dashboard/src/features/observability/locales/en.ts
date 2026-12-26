@@ -129,6 +129,17 @@ const enObservability: Record<string, TranslationEntry> = {
     description:
       "Reset override dialog body when the workspace has no default; {name} is the service",
   },
+  "observability.resetBodyPostgres": {
+    message:
+      "{name} will forward its logs to its Postgres's destination, {endpoint}.",
+    description:
+      "Reset override dialog body of a read replica whose Postgres has an override; {name} is the replica, {endpoint} the Postgres's destination",
+  },
+  "observability.resetBodyPostgresDrop": {
+    message: "{name} will forward no logs, because its Postgres forwards none.",
+    description:
+      "Reset override dialog body of a read replica whose Postgres's override forwards no logs; {name} is the replica",
+  },
   "observability.resetConfirm": {
     message: "Confirm and reset",
     description: "Reset override confirm button",

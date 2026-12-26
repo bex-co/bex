@@ -180,6 +180,91 @@ describe("DatastoreLogStreamSections", () => {
     ).toHaveAttribute("aria-disabled", "true");
   });
 
+  // A reset leaves the replica on its Postgres's override (ADR129 D8c), so
+  // the dialog names that destination, not the workspace default (walked on
+  // dev-2, w2/m1102/t006).
+  it.each([
+    [
+      "send",
+      "reports will forward its logs to its Postgres's destination, logs.example.com:6514.",
+    ],
+    [
+      "drop",
+      "reports will forward no logs, because its Postgres forwards none.",
+    ],
+  ] as const)(
+    "tells a replica's reset it falls back to its Postgres's %s override",
+    async (setting, body) => {
+      state.defaultStream = {
+        endpoint: "logs.default.example.com:514",
+        preview: "send",
+        hasToken: false,
+      };
+      state.overrides = [
+        {
+          ...override(PG, setting === "send" ? "logs.example.com:6514" : ""),
+          setting,
+          hasToken: setting === "send",
+        },
+        override(REPLICA, "logs.replica.example.com:6514"),
+      ];
+      const user = userEvent.setup();
+      render(
+        <DatastoreLogStreamSections
+          id={REPLICA}
+          name="reports"
+          inheritFrom={PG}
+        />,
+      );
+      await user.click(
+        screen.getByRole("button", { name: "Override service log stream" }),
+      );
+      await user.click(
+        screen.getByRole("menuitem", { name: "Reset to default" }),
+      );
+      const dialog = screen.getByRole("alertdialog");
+      expect(dialog).toHaveTextContent(body);
+      expect(dialog).not.toHaveTextContent("logs.default.example.com");
+      if (setting === "send") expect(dialog).toHaveTextContent("Token: ••••••");
+      else expect(dialog).not.toHaveTextContent("Token:");
+      await user.click(
+        screen.getByRole("button", { name: "Confirm and reset" }),
+      );
+      expect(resetOverride).toHaveBeenCalledWith(REPLICA);
+    },
+  );
+
+  // bex-api drops a stored token when the endpoint changes, so the edit says
+  // so, as the default stream's dialog does (walked on dev-2, w2/m1102/t006).
+  it("warns that changing a redirect's endpoint drops its stored token", async () => {
+    state.overrides = [
+      { ...override(PG, "logs.example.com:6514"), hasToken: true },
+    ];
+    const user = userEvent.setup();
+    render(<DatastoreLogStreamSections id={PG} name="main" />);
+    await user.click(
+      screen.getByRole("button", { name: "Override service log stream" }),
+    );
+    await user.click(screen.getByRole("menuitem", { name: "Override" }));
+    expect(
+      screen.getByText("A token is stored. Leave this blank to keep it."),
+    ).toBeInTheDocument();
+
+    const endpoint = screen.getByLabelText("Log Endpoint");
+    await user.clear(endpoint);
+    await user.type(endpoint, "logs.example.com:6515");
+    expect(
+      screen.getByText(
+        "The stored token is removed when the endpoint changes. Enter a token to keep sending one.",
+      ),
+    ).toBeInTheDocument();
+
+    await user.type(screen.getByLabelText("Token (Optional)"), "tok_2");
+    expect(
+      screen.queryByText(/The stored token is removed/),
+    ).not.toBeInTheDocument();
+  });
+
   it("disables the menu for a non-Admin, with Render's reason", async () => {
     canManage = false;
     const user = userEvent.setup();

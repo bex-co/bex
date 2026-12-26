@@ -35,6 +35,10 @@ const ptObservability: Record<string, string> = {
     "{name} encaminhará seus logs para o padrão do workspace, {endpoint}.",
   "observability.resetBodyNoDefault":
     "{name} não encaminhará logs, porque o workspace não tem um destino padrão.",
+  "observability.resetBodyPostgres":
+    "{name} encaminhará seus logs para o destino do seu Postgres, {endpoint}.",
+  "observability.resetBodyPostgresDrop":
+    "{name} não encaminhará logs, porque seu Postgres não encaminha nenhum.",
   "observability.resetConfirm": "Confirmar e redefinir",
   "observability.addTitle": "Adicionar fluxo de logs",
   "observability.editTitle": "Editar fluxo de logs",

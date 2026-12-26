@@ -57,11 +57,29 @@ export function LogStreamSection({
   const [dialog, setDialog] = useState<"override" | "reset" | null>(null);
 
   const own = overrides.find((o) => o.resourceId === resourceId);
-  const inherited = own
-    ? undefined
-    : overrides.find((o) => inheritFrom && o.resourceId === inheritFrom);
+  // A replica's Postgres's override, which the replica follows while it has
+  // none of its own, so a reset falls back to it before the workspace default.
+  const parent = inheritFrom
+    ? overrides.find((o) => o.resourceId === inheritFrom)
+    : undefined;
+  const inherited = own ? undefined : parent;
   const override = own ?? inherited;
   const hasDefault = defaultStream.endpoint !== "";
+  // Where a reset sends the logs; none when the fallback forwards none.
+  const fallback = parent
+    ? parent.setting === "drop"
+      ? undefined
+      : parent
+    : hasDefault
+      ? defaultStream
+      : undefined;
+  const resetKey = parent
+    ? fallback
+      ? "observability.resetBodyPostgres"
+      : "observability.resetBodyPostgresDrop"
+    : fallback
+      ? "observability.resetBody"
+      : "observability.resetBodyNoDefault";
   const dropped = override?.setting === "drop";
   const endpoint = override
     ? dropped
@@ -188,16 +206,14 @@ export function LogStreamSection({
           title={t("observability.resetTitle")}
           description={
             <>
-              {t(
-                hasDefault
-                  ? "observability.resetBody"
-                  : "observability.resetBodyNoDefault",
-                { name: resourceName, endpoint: defaultStream.endpoint },
-              )}
-              {hasDefault ? (
+              {t(resetKey, {
+                name: resourceName,
+                endpoint: fallback?.endpoint ?? "",
+              })}
+              {fallback ? (
                 <span className="mt-2 block">
                   {t("observability.fieldTokenShort")}:{" "}
-                  {defaultStream.hasToken
+                  {fallback.hasToken
                     ? TOKEN_BULLETS
                     : t("observability.tokenNone")}
                 </span>

@@ -33,6 +33,10 @@ const zhObservability: Record<string, string> = {
   "observability.resetBody": "{name} 将把日志转发到工作区默认目标 {endpoint}。",
   "observability.resetBodyNoDefault":
     "由于工作区没有默认目标,{name} 将不再转发日志。",
+  "observability.resetBodyPostgres":
+    "{name} 将把日志转发到其 Postgres 的目标 {endpoint}。",
+  "observability.resetBodyPostgresDrop":
+    "由于其 Postgres 不转发日志,{name} 将不再转发日志。",
   "observability.resetConfirm": "确认并重置",
   "observability.addTitle": "添加日志流",
   "observability.editTitle": "编辑日志流",
