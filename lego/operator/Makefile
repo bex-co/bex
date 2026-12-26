@@ -72,8 +72,10 @@ vet: ## Run go vet against code.
 # The controller package is one long envtest binary; on the shared CI runners it
 # grew from ~350s to past go test's default 10m package deadline (red main
 # 2026-10-20), so the deadline is explicit and leaves room for runner load.
+# However this run is stopped, its etcd and kube-apiserver stop with it
+# (scripts/envtest_procs.py); $$PPID is make itself.
 test: test-tool-download manifests generate fmt vet setup-envtest ## Run tests.
-	KUBEBUILDER_ASSETS="$(shell "$(ENVTEST)" use $(ENVTEST_K8S_VERSION) --bin-dir "$(ENVTEST_ASSETS_DIR)" -p path)" $(HEAVY_LOCK) go test -timeout 30m $$(go list ./... | grep -v /e2e) -coverprofile cover.out
+	KUBEBUILDER_ASSETS="$(shell "$(ENVTEST)" use $(ENVTEST_K8S_VERSION) --bin-dir "$(ENVTEST_ASSETS_DIR)" -p path)" $(HEAVY_LOCK) python3 -B "$(CURDIR)/../../scripts/envtest_procs.py" run $$PPID go test -timeout 30m $$(go list ./... | grep -v /e2e) -coverprofile cover.out
 
 .PHONY: test-tool-download
 test-tool-download: ## Test pinned tool download retries without network access.

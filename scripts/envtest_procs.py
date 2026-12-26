@@ -17,12 +17,13 @@
     envtest_procs.py run OWNER COMMAND [ARG...]
 
 runs a test COMMAND and ends every process it left when it ends, when this
-process gets TERM, or when process OWNER (the ship gate) or the parent dies,
-even by KILL. envtest starts each control-plane process in a process group of
-its own, which no signal to the test's group reaches, but none leaves the
-session, so COMMAND gets a session of its own. The descriptors above 2 stay
-here: a lock the caller holds on one is held until the last process has ended,
-and no control plane can keep it longer.
+process gets TERM or Ctrl-C, or when it or process OWNER (the ship gate, or
+make) dies, even by KILL. envtest starts each control-plane process in a
+process group of its own, which no signal to the test's group reaches, but none
+leaves the session, so COMMAND gets a session of its own. The child that leads
+it does the ending, out of reach of what kills the caller's process group. The
+descriptors above 2 stay with these two: a lock the caller holds on one is held
+until the last process has ended, and no control plane can keep it longer.
 
     envtest_procs.py leftovers [--apply]
 
@@ -94,8 +95,24 @@ def alive(pid):
 
 def run(owner, command):
     told_to_stop = []
-    signal.signal(signal.SIGTERM, lambda *_: told_to_stop.append(True))
-    parent = os.getppid()
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        signal.signal(sig, lambda *_: told_to_stop.append(True))
+    caller = os.getpid()
+    supervisor = os.fork()
+    if not supervisor:
+        return supervise(owner, caller, command, told_to_stop)
+    # Ctrl-C goes to the terminal's process group, which the supervisor has left.
+    ended = 0
+    while not ended:
+        if told_to_stop:
+            os.kill(supervisor, signal.SIGTERM)
+        time.sleep(0.1)
+        ended, status = os.waitpid(supervisor, os.WNOHANG)
+    code = os.waitstatus_to_exitcode(status)
+    return code if code >= 0 else 128 - code
+
+
+def supervise(owner, parent, command, told_to_stop):
     os.setsid()
     try:
         child = subprocess.Popen(command)

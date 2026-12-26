@@ -55,6 +55,22 @@ class Case(unittest.TestCase):
             self.assertLess(time.monotonic(), deadline, "timed out")
             time.sleep(0.02)
 
+    def started(self):
+        """The pid of the control plane a test started, once it has."""
+        self.wait_for(lambda: self.planes.exists() and self.planes.read_text().endswith("\n"))
+        plane = int(self.planes.read_text())
+        session = os.getsid(plane)
+        self.addCleanup(lambda: [self.kill(pid) for pid in list(envtest_procs.in_session(session))])
+        return plane
+
+    @staticmethod
+    def takes(lock):
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return False
+        return True
+
     def stop(self, proc):
         if proc.poll() is None:
             proc.kill()
@@ -74,9 +90,7 @@ class RunTests(Case):
         proc = subprocess.Popen([sys.executable, "-B", "-c", code, "run", str(owner or os.getpid()), "sh", "-c",
                                  plane + script], **kwargs)
         self.addCleanup(self.stop, proc)
-        self.addCleanup(lambda: [self.kill(pid) for pid in list(envtest_procs.in_session(proc.pid))])
-        self.wait_for(lambda: self.planes.exists() and self.planes.read_text().endswith("\n"))
-        self.plane = int(self.planes.read_text())
+        self.plane = self.started()
         return proc
 
     def test_a_test_that_ends_without_stopping_its_control_plane_leaves_none_and_keeps_its_exit_code(self):
@@ -118,6 +132,24 @@ class RunTests(Case):
         self.assertEqual(proc.wait(timeout=20), 143)
         self.assertFalse(running(self.plane))
 
+    def test_a_stopped_or_killed_process_group_leaves_no_control_plane(self):
+        for sig, code in ((signal.SIGINT, 143), (signal.SIGKILL, -signal.SIGKILL)):
+            with self.subTest(sig.name):
+                self.planes.unlink(missing_ok=True)
+                proc = self.start("sleep 60", start_new_session=True)
+                os.killpg(proc.pid, sig)
+                self.assertEqual(proc.wait(timeout=20), code)
+                self.wait_for(lambda: not running(self.plane))
+
+    def test_stopping_one_test_leaves_the_control_plane_of_another(self):
+        self.start("sleep 60")
+        other = self.plane
+        self.planes.unlink()
+        proc = self.start("sleep 60")
+        proc.terminate()
+        self.assertEqual(proc.wait(timeout=20), 143)
+        self.assertEqual((running(self.plane), running(other)), (False, True))
+
     def test_the_caller_s_lock_is_free_when_the_test_ends_and_held_until_then(self):
         lock = open(self.tmp / "lock", "w")
         self.addCleanup(lock.close)
@@ -125,13 +157,50 @@ class RunTests(Case):
         proc = self.start("sleep 60", pass_fds=[lock.fileno()])
         lock.close()
         with open(self.tmp / "lock") as other:
-            with self.assertRaises(BlockingIOError):
-                fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            # Even a control plane that escaped does not keep the lock: only its supervisor has it.
-            proc.kill()
-            proc.wait()
+            self.assertFalse(self.takes(other))
+            # Even a control plane that escaped does not keep the lock: only what supervises it has it.
+            self.kill(os.getsid(self.plane))
+            self.assertEqual(proc.wait(timeout=20), 137, "a test nobody supervised to its end must not pass")
             self.assertTrue(running(self.plane))
-            fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            self.assertTrue(self.takes(other))
+
+
+class MakeTestTests(Case):
+    """lego/operator's own `make test`, with a go that starts a control plane and never ends by itself."""
+
+    GO = f"""#!/bin/sh
+[ "$1" = test ] || exit 0
+{sys.executable} -c '{PLANE}' "$PLANES" &
+exec sleep 60
+"""
+    PREPARATION = ("test-tool-download", "manifests", "generate", "fmt", "vet", "setup-envtest")
+
+    def make_test(self):
+        go = self.tmp / "bin/go"
+        go.parent.mkdir(exist_ok=True)
+        go.write_text(self.GO)
+        go.chmod(0o755)
+        env = {**os.environ, "PATH": f"{go.parent}:{os.environ['PATH']}", "PLANES": str(self.planes),
+               "BEX_HEAVY_LOCK_FILE": str(self.tmp / "heavy.lock")}
+        for name in ("BEX_HEAVY_LOCK_HELD", "MAKEFLAGS", "MAKELEVEL"):
+            env.pop(name, None)
+        self.planes.unlink(missing_ok=True)
+        make = subprocess.Popen(["make", "-C", str(SCRIPT.parent.parent / "lego/operator"), "ENVTEST=true",
+                                 *(f"--old-file={target}" for target in self.PREPARATION), "test"],
+                                env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        self.addCleanup(self.stop, make)
+        return make, self.started()
+
+    def test_however_it_is_stopped_it_leaves_no_control_plane_and_a_free_lock(self):
+        for sig, send in ((signal.SIGINT, os.killpg), (signal.SIGTERM, os.kill), (signal.SIGKILL, os.kill),
+                          (signal.SIGKILL, os.killpg)):
+            with self.subTest(f"{sig.name} by {send.__name__}"):
+                make, plane = self.make_test()
+                send(make.pid, sig)
+                self.assertNotEqual(make.wait(timeout=20), 0)
+                self.wait_for(lambda: not running(plane))
+                with open(self.tmp / "heavy.lock") as lock:
+                    self.wait_for(lambda: self.takes(lock))
 
 
 class ProcessTests(unittest.TestCase):
