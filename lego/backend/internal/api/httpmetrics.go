@@ -409,8 +409,7 @@ func mcpMethodClass(method string) string {
 // mcpClientClasses bound the sessionless counter's client axis: the first
 // whose marker the lowercased User-Agent contains names it, so a client that
 // names itself beside its runtime ("claude-code/2 (node)") is counted as the
-// client. bex-qa-mcp is scripts/qa-mcp.py; curl is also
-// scripts/stripe-billing-verify.sh.
+// client. bex-qa-mcp is scripts/qa-mcp.py.
 var mcpClientClasses = []struct{ class, marker string }{
 	{"bex-qa-mcp", "bex-qa-mcp"},
 	{"claude-code", "claude-code"},

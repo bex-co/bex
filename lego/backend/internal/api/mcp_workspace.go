@@ -685,7 +685,7 @@ func (o mcpWorkspaceGate) requireCallResource(ctx context.Context, tool string, 
 	if !named && tool == "get_metrics" {
 		return nil
 	}
-	return o.requireNamedResource(ctx, arguments, workspaceID, named && tool == "get_metrics")
+	return o.requireNamedResource(ctx, arguments, workspaceID, tool == "get_metrics")
 }
 
 // mcpSelectionReadsByID reports whether a call that runs in the session's
@@ -1369,7 +1369,7 @@ func mcpCallError(ctx context.Context, err error) *mcp.CallToolResult {
 // MCP toolsets (ADR094 D1): named, narrow subsets of the one tool registry.
 const (
 	ToolsetCloudAgents   = "cloud-agents"
-	cloudAgentsMountPath = "/mcp/cloud-agents"
+	cloudAgentsMountPath = "/mcp/" + ToolsetCloudAgents
 )
 
 // mcpToolsets maps a toolset name to its tool names. The cloud-agents toolset

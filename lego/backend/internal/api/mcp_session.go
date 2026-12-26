@@ -24,7 +24,6 @@ import (
 	"io"
 	"mime"
 	"net/http"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -47,8 +46,12 @@ import (
 // itself, and the selection lives in the control-plane Postgres every replica
 // reads (store.MCPSessionWorkspace).
 
-// mcpSessionHeader is the streamable-HTTP session header.
-const mcpSessionHeader = "Mcp-Session-Id"
+// mcpSessionHeader and mcpProtocolVersionHeader are the streamable-HTTP
+// session and protocol version headers.
+const (
+	mcpSessionHeader         = "Mcp-Session-Id"
+	mcpProtocolVersionHeader = "Mcp-Protocol-Version"
+)
 
 // mcpSessionlessProtocol is the MCP protocol version that removed sessions.
 const mcpSessionlessProtocol = "2026-07-28"
@@ -119,11 +122,11 @@ func (at mcpEndpoint) session(w http.ResponseWriter, r *http.Request, body []byt
 		return r.WithContext(withMCPSession(r.Context(), id)), true
 	}
 	initialize := message.Method == "initialize"
-	version := r.Header.Get("Mcp-Protocol-Version")
+	version := r.Header.Get(mcpProtocolVersionHeader)
 	switch {
 	case version >= mcpSessionlessProtocol || mcpBodyProtocolVersion(body) >= mcpSessionlessProtocol:
 		return r, true
-	case !initialize && version != "" && !slices.Contains(mcpKnownProtocolVersions, version):
+	case !initialize && mcpUnknownProtocolVersion(version):
 		return r, true
 	case message.Method == "" && message.ID != nil:
 		return r, true

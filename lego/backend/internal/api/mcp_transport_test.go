@@ -419,7 +419,12 @@ func TestMCPGetAndDeleteRefusalsAreMCPGos(t *testing.T) {
 		cloudAgentsMountPath: srv.mcpToolsetHTTPHandler(ToolsetCloudAgents),
 	} {
 		send := func(method, version string) *httptest.ResponseRecorder {
-			req := httptest.NewRequest(method, path, nil)
+			// A refusal answers at once. A GET that opens the listening
+			// stream instead is ended by this deadline, so the check below
+			// names its 200 rather than the test timing out.
+			ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+			defer cancel()
+			req := httptest.NewRequestWithContext(ctx, method, path, nil)
 			if version != "" {
 				req.Header.Set("Mcp-Protocol-Version", version)
 			}

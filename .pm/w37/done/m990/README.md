@@ -1,6 +1,6 @@
 # w37 · m990 — An MCP request without a session, `DELETE`, `GET` and a selected workspace's edge cases answer as Render's server does
 
-**Worker:** worker37 **Goal:** the four session answers w37/m946 left different from `render-oss/render-mcp-server` (mark3labs/mcp-go v1.4.0) match it: a POST other than `initialize` with no `Mcp-Session-Id` answers 404 `Invalid session ID` once production shows who would break, `DELETE` answers 200 and the standalone `GET` opens an event stream, `get_metrics` with a workspace selected reads a resource in another of the caller's workspaces, and a selection the caller can no longer act in answers the tool's own error. **Status:** todo (t001–t004 done: t002 and t003 in `6784c34514`, t001's count and t004 in `70a3eb8b4a`; t005 next)
+**Worker:** worker37 **Goal:** the four session answers w37/m946 left different from `render-oss/render-mcp-server` (mark3labs/mcp-go v1.4.0) match it: a POST other than `initialize` with no `Mcp-Session-Id` answers 404 `Invalid session ID` once production shows who would break, `DELETE` answers 200 and the standalone `GET` opens an event stream, `get_metrics` with a workspace selected reads a resource in another of the caller's workspaces, and a selection the caller can no longer act in answers the tool's own error. **Status:** done (2026-12-26: t002 and t003 in `6784c34514`, t001's count and t004 in `70a3eb8b4a`, t005 walked on production pin `bcce2314e232`, t006–t009 with this milestone's closing commit)
 
 ## Tasks (in order)
 
@@ -10,11 +10,11 @@
 | t002 | [`DELETE` answers 200 and the standalone `GET` opens an event stream, as mcp-go's do](done/t002.md) — **DONE** | 1h | — |
 | t003 | [A selected workspace is held to what Render's tools check, and a stale one answers the tool's own error](done/t003.md) — **DONE** | 1h | — |
 | t004 | [A POST other than `initialize` with no `Mcp-Session-Id` answers mcp-go's 404](done/t004.md) — **DONE** | 1h30m | t001 |
-| t005 | [Live check on production as the QA user](t005.md) | 45m | t002, t003, t004 |
-| t006 | [Render parity](t006.md) | 30m | t005 |
-| t007 | [Simplify](t007.md) | 20m | t006 |
-| t008 | [Test coverage](t008.md) | 30m | t006 |
-| t009 | [Closeout](t009.md) | 10m | t008 |
+| t005 | [Live check on production as the QA user](done/t005.md) — **DONE** | 45m | t002, t003, t004 |
+| t006 | [Render parity](done/t006.md) — **DONE** | 30m | t005 |
+| t007 | [Simplify](done/t007.md) — **DONE** | 20m | t006 |
+| t008 | [Test coverage](done/t008.md) — **DONE** | 30m | t006 |
+| t009 | [Closeout](done/t009.md) — **DONE** | 10m | t008 |
 
 Total: **9 tasks, ~6h30m**, plus t001's counting window before t004.
 
@@ -28,7 +28,7 @@ Total: **9 tasks, ~6h30m**, plus t001's counting window before t004.
 
 ## Source + Goal linkage
 
-- **Source:** promoted from inbox note [w37/010](../done/010.md), a Render parity follow-up of [w37/m946](../done/m946/README.md) t005, 2026-12-11.
+- **Source:** promoted from inbox note [w37/010](../010.md), a Render parity follow-up of [w37/m946](../m946/README.md) t005, 2026-12-11.
 - **Findings at promotion** (2026-12-11, `render-oss/render-mcp-server` at `cec23e4`, its newest; mcp-go v1.4.0 from the module cache):
   - **Render's transport.** `cmd/server.go` `newStreamableHTTPServer` sets no session id manager, so mcp-go's default `StatelessGeneratingSessionIdManager` applies (`server/streamable_http.go:344`), with `WithStreamableHTTPProtocolVersions(mcp.LegacyProtocolVersions()...)` and a 30-minute `WithSessionIdleTTL`. No CORS, event store or heartbeat is configured.
   - **POST** (`handlePost`, `:555`): Content-Type not `application/json` → 400 `Invalid content type: must be 'application/json'`; a body that does not parse → JSON-RPC parse error; for a pre-2026-07-28 message other than `initialize`, an `Mcp-Protocol-Version` the SDK does not implement → 400 `Unsupported protocol version: <v>`; an empty or ping JSON-RPC response → 202; then, for anything but `initialize`, `Validate(header)` (`:2148`) refuses `""` like any id without the `mcp-session-` prefix and a UUID → 404 `Invalid session ID` (`:671-673`). Notifications are not exempt. bex today serves a request with no id sessionless (`mcpHTTPSession`, `lego/backend/internal/api/mcp_session.go`), and answers a malformed id's 404 before the SDK checks content type or body.
@@ -38,7 +38,7 @@ Total: **9 tasks, ~6h30m**, plus t001's counting window before t004.
   - **Selection in `Resolve`** (`pkg/workspace/tools.go`): with no `workspaceId` and a selection, `Resolve` returns at once: no resource check and no `RetrieveOwner`. Each handler then reads the workspace itself. Of the shared tools that take a resource id and read the workspace, the blueprint by-id tools (`pkg/blueprint/repo.go:115`, `CheckBlueprintWorkspace`), `trigger_deploy` (`pkg/deploy/repo.go:77`), `run_cron_job` and `cancel_cron_job_run` (`getCronJob`, `pkg/service/repo.go:340`), `suspend_service`, `resume_service`, `list_environment_variables` and `update_environment_variables` (`getOwnedService`, `:609`, and `UpdateEnvVars`, `:151`) call `validate.WorkspaceMatches`. `get_metrics` reads the workspace only to require one (`pkg/metrics/repo.go:78-82`) and then fetches the resource with the caller's credential, so a resource in another of the caller's workspaces is served. The logs tools' `resource` arrays are checked by neither server. The seven workspace-free tools ignore the selection on both. `update_web_service`, `update_static_site` and `update_cron_job` are defined upstream but not registered (not in `render-mcp-tools.json`).
   - **bex today:** `mcpBindCallWorkspace` (`lego/backend/internal/api/mcp_workspace.go`) runs `requireNamedResource` on a selection for every tool, so `get_metrics` answers `resource belongs to workspace …` (`metricsResource` is already false for a selection, per w37/008), then `canAccessWorkspace`, which answers `cannot access workspace <id>: forbidden` for a workspace the caller has left (`TestMCPSelectedWorkspaceIsCheckedAsANamedOne` pins today's answer). Render instead runs the tool with the stored id, and its API answers.
   - **Who posts without a session today.** bex-api has no signal that tells a sessionless POST from one in a session: no access log, and `bex_api_http_request_duration_seconds` and `bex_api_mcp_tool_duration_seconds` carry no session label, so t001 adds one. Before w37/m946 shipped (production pin `74e0dd66cd07`, 2026-12-11) bex issued no session id, so every client was sessionless; compliant clients (Claude Code, Cursor, Codex, the official SDKs) now get one at `initialize` and send it back. bex's own callers that post `tools/call` without `initialize`: `scripts/qa-mcp.py` (the `/qa-find-bugs-mcp` driver), `scripts/stripe-billing-verify.sh`, and about 25 backend test files (`grep -rln 'mcpHTTPHandler()\|"/mcp"' --include=*_test.go lego/backend`). The agent image's `mcp-bex.ts` is a stdio server, not an HTTP client, and the skills pack only configures compliant clients (`lego/cli/internal/skills/packgen`).
-- **Goal linkage:** [ADR008 Render parity first](../../../docs/ADR008-vision.md#render-parity-first); [ADR006](../../../docs/ADR006-bex-api.md) (the MCP adapter tracks Render's official server); the MCP rows of [ADR018](../../../docs/ADR018-render-parity.md).
+- **Goal linkage:** [ADR008 Render parity first](../../../../docs/ADR008-vision.md#render-parity-first); [ADR006](../../../../docs/ADR006-bex-api.md) (the MCP adapter tracks Render's official server); the MCP rows of [ADR018](../../../../docs/ADR018-render-parity.md).
 - **Expected outcome:** a client written against Render's hosted MCP server meets the same HTTP answers on bex: the session it must open, the `DELETE` and `GET` it may send, and what a selected workspace lets it read.
 - **Why now:** w37/m946 shipped the session and recorded these four differences in ADR018 with no sign-off; the w37/010 note's own care (count before the sessionless switch) needs a counter and a window, so the counter ships first.
 - **Render parity:** included (MCP's HTTP transport and workspace gate). REST and GraphQL have no MCP session and are unchanged.
@@ -83,3 +83,34 @@ Total: **9 tasks, ~6h30m**, plus t001's counting window before t004.
 
 - The 28 came in three bursts from `scripts/qa-mcp.py` (User-Agent `bex-qa-mcp/1`, the `/qa-find-bugs-mcp` driver): 2 at 2026-12-20T22Z, 23 at 04–05Z on 2026-12-21 and 3 at 15Z. Over the window bex-api answered 292 MCP POSTs (`bex_api_http_request_duration_seconds_count{surface="mcp",method="POST"}`), so the other 264 were an `initialize`, carried a session, or were a shape the counter leaves out (a batch, a client's response, an unreadable body). No `curl` POST came: `stripe-billing-verify.sh` did not run.
 - **Reproduce:** after `bash scripts/ops/fetch-app-kubeconfig.sh <path outside the repo>`, `kubectl -n monitoring port-forward svc/prometheus-server 19390:80`, then the query above, and `prometheus_tsdb_lowest_timestamp_seconds` for the earliest sample.
+
+### t005: the walk on production as the QA user, 2026-12-26T00:47Z to 00:55Z
+
+- **Where:** production pin `bcce2314e232`; both bex-api pods ran its image (`bex-operator@sha256:c52a65dd769e…`). Protocol `2025-06-18`, User-Agent `bex-qa-mcp/1`. The QA user signed in with `scripts/qa-login.sh`. A key minted with `scripts/qa-mcp.py mint-key` (`qa-20261225-9bfe97-mcp`, all permissions) drove the transport checks on both endpoints. A key is bound to one workspace, so the cross-workspace checks ran on the QA user's Kratos session, which holds four workspaces (`bex`, `tian-personal`, `bex-canary` and one other).
+- **No session (DoD 1):** on `/mcp` and on `/mcp/cloud-agents`, `tools/call` and `notifications/initialized` without an `Mcp-Session-Id` answered 404 `Invalid session ID` (`text/plain`), and so did `Mcp-Session-Id: abc`. The steps mcp-go takes before its session check answered first: a body that is not JSON got 400 `{"jsonrpc":"2.0","id":null,"error":{"code":-32700,"message":"request body is not valid json"}}`, a client's empty JSON-RPC response got 202, and `Content-Type: text/plain` got the go-sdk's 415 `Content-Type must be 'application/json'`, one of the differences left (w37/052). `initialize` answered 200 with an `mcp-session-<uuid>` id, and `list_workspaces` in that session was served on both endpoints.
+- **`DELETE` and `GET` (DoD 2):** in a `/mcp` session with `bex-canary` selected, `DELETE` answered 200 with an empty body, and `get_selected_workspace` then answered `The currently selected workspace is: tea-daif693dqjvc73e7as3g`. On both endpoints, `GET` with `Accept: text/event-stream` answered 200 `Content-Type: text/event-stream`, sent nothing, and was still open when the client left after 8 s. It carries `Cache-Control: no-store`, w37/m1144's choice for every MCP answer. `DELETE` answered 200 with no body on `/mcp/cloud-agents` too, which has no `select_workspace`. Both verbs on both endpoints answered `Mcp-Protocol-Version: 2026-07-28` with 405, `Allow: POST` and `<VERB> is not supported in protocol version 2026-07-28: server-to-client messages use subscriptions/listen`. They answered `1999-01-01` with 400 `Unsupported protocol version: 1999-01-01`.
+- **Selection (DoD 3):** in a session with `bex-canary` selected, `get_metrics` was served with no `workspaceId` and `resourceId` `srv-da40m1qii7bs73drbqlg`, a `tian-personal` service: it answered its `cpu_usage` series. The same call naming `workspaceId` `bex-canary` answered `resource belongs to workspace tea-da2isimlm39c739m4ofg, but this tool call targets workspace tea-daif693dqjvc73e7as3g. Ask the user to confirm …` with `isError: true`. `update_environment_variables` (`envVars: []`) and `list_environment_variables` on that service in the selection answered the same sentence. The service's env-var list read the same before and after (its count and sha256).
+- **Stale selection:** rests on `TestMCPLeftSelectionAnswersTheToolsOwnError`. Production asks a payment method for every new workspace: `createWorkspace` with `plan: "hobby"` answered `PAYMENT_REQUIRED`. A walk changes no payment method, so no disposable workspace could be created, selected and deleted. Nothing was created.
+- **Cleanup:** the key was revoked (204), the Kratos session logged out, and its jar and state file deleted. The sessions' selections are rows that lapse 24 hours after their last use.
+
+### t005: POSTs without a session on production, 2026-12-18T09:13:51Z to 2026-12-25T09:13:51Z
+
+- **Window:** the seven days from the rebuilt cluster's first bex-api pods, which completes t001's. 135 bex-api pods exported the counter. t004's first pin, `882ad4b76eee`, first ran at 2026-12-22T04:59Z (`kube_pod_container_info` image `edeee51416f0…`), and the last pod without it (`86240ad8ae3a…`, pin `96819d121ef8`) was gone by 05:01Z. So a pod started before 04:59Z served a POST without a session, and a pod started after it answered 404.
+- **Query:** each pod's `max_over_time(bex_api_mcp_sessionless_requests_total[604800s])` at 2026-12-25T09:13:51Z, grouped by the pod's image. A series starts at 0 with its pod, so its maximum is that pod's count. The minute of each rise comes from a 1-minute range query.
+
+| answer | endpoint | method | client | POSTs |
+| --- | --- | --- | --- | --- |
+| served, to 2026-12-22T04:59Z | `/mcp` | `tools/call` | `bex-qa-mcp` | 29 |
+| served, to 2026-12-22T04:59Z | `/mcp` | `tools/call` | `curl` | 5 |
+| 404, from 2026-12-22T04:59Z | `/mcp` | `tools/list` | none (no User-Agent) | 4 |
+| 404, from 2026-12-22T04:59Z | `/mcp` | `other` | `bex-qa-mcp` | 4 |
+| 404, from 2026-12-22T04:59Z | `/mcp` | `tools/call` | `curl` | 2 |
+| 404, from 2026-12-22T04:59Z | `/mcp` | `tools/list` | `node` | 2 |
+| 404, from 2026-12-22T04:59Z | `/mcp` | `tools/list` | `curl` | 1 |
+| 404, from 2026-12-22T04:59Z | `/mcp` | `tools/list` | `bex-qa-mcp` | 1 |
+| both | `/mcp/cloud-agents`, and every other method and client class | | | 0 |
+
+- **Before the switch:** t001's 28 `bex-qa-mcp` POSTs (to 2026-12-21T22:56Z), one more at 2026-12-22T00:12Z, and 5 `curl` `tools/call` in one minute at 02:33Z.
+- **After the switch:** clients other than `bex-qa-mcp` met the 404 nine times, all on `/mcp`. `curl` met it at 2026-12-23T04:09Z (1) and 2026-12-24T02:25Z (2), `node` at 2026-12-23T23:51Z and 2026-12-24T04:35Z (1 each), and a client with no User-Agent at 2026-12-24T23:34Z (4, `tools/list`). Each was one burst, and none came again after 2026-12-24T23:34Z. bex-api logs no request line or caller for the 404, so they cannot be told from bex's own probes; other sessions' hunts and checks of `/mcp` ran on those days. Over the seven days bex-api answered about 11,751 MCP POSTs (`increase(bex_api_http_request_duration_seconds_count{surface="mcp",method="POST"}[7d])`).
+- The walk above added four `bex-qa-mcp` 404s at 2026-12-26T00:48Z, two on each endpoint.
+- **Reproduce:** port-forward `svc/prometheus-server` in `monitoring` as under t001, then run the query above at the window's end, together with `max_over_time(kube_pod_container_info{namespace="bex-system",container="api",pod=~"bex-api.*"}[604800s])` for each pod's image.

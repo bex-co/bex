@@ -128,12 +128,12 @@ var mcpEndpointPaths = []string{"/mcp", cloudAgentsMountPath}
 // timeout is lifted for it, as for a log tail. At shutdown the stream ends,
 // and the client opens it again on another replica.
 func (at mcpEndpoint) serveGetOrDelete(w http.ResponseWriter, r *http.Request) {
-	switch version := r.Header.Get("Mcp-Protocol-Version"); {
+	switch version := r.Header.Get(mcpProtocolVersionHeader); {
 	case version >= mcpSessionlessProtocol:
 		w.Header().Set("Allow", http.MethodPost)
 		http.Error(w, r.Method+" is not supported in protocol version "+mcpSessionlessProtocol+": server-to-client messages use subscriptions/listen", http.StatusMethodNotAllowed)
 		return
-	case version != "" && !slices.Contains(mcpKnownProtocolVersions, version):
+	case mcpUnknownProtocolVersion(version):
 		http.Error(w, "Unsupported protocol version: "+version, http.StatusBadRequest)
 		return
 	}
@@ -158,6 +158,12 @@ func (at mcpEndpoint) serveGetOrDelete(w http.ResponseWriter, r *http.Request) {
 // mcpKnownProtocolVersions are the protocol versions the go-sdk knows, the
 // five mcp-go v1.4.0 knows too (mcp/version.go ValidProtocolVersions).
 var mcpKnownProtocolVersions = mcp.SupportedProtocolVersions()
+
+// mcpUnknownProtocolVersion reports a protocol version header that names a
+// version neither SDK knows; a missing one is accepted, as mcp-go accepts it.
+func mcpUnknownProtocolVersion(version string) bool {
+	return version != "" && !slices.Contains(mcpKnownProtocolVersions, version)
+}
 
 // mcpRequestMethods and mcpNotificationMethods are the methods bex serves: the
 // ones it hands to the go-sdk, with an id and without one. A request for any
