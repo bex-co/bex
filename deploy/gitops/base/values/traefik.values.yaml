@@ -189,13 +189,16 @@ image:
   # and with Traefik's proxy patched, so an app's answer the edge cannot pass
   # on gets Render's proxy's empty 502, and its connection wrappers give the
   # socket, and its compress middleware, so an answer's Vary is the one
-  # Render's proxy gives it (docs/ADR022-tenant-isolation.md § The tenant
-  # edge's own Traefik build). traefik-image.yml published this index as
-  # traefik-3.7.17-bex.16-f58d56398d68. The chart uses the version before
+  # Render's hosts give it, Cloudflare's lower-case accept-encoding on an
+  # answer the app encoded, every vary line spelled in lower case, and an
+  # empty 204 carries Render's proxy's Content-Encoding: br
+  # (docs/ADR022-tenant-isolation.md § The tenant edge's own Traefik build).
+  # traefik-image.yml published this index as
+  # traefik-3.7.17-bex.17-50c90519d5d1. The chart uses the version before
   # `@` for its version checks and the digest for the pull.
   registry: ghcr.io
   repository: bex-co/bex-operator
-  tag: v3.7.17@sha256:d76317d5fc0c44216d70015e8b21a2f3a317918833427a7810442e16cfd82cc1
+  tag: v3.7.17@sha256:070ec2a78d8aeaacfbbf017f4c02c6774f087a47b9c8f128b00ee4ce528619f0
 # Access logs — the backend for bex-api's REQUEST logs (GET /v1/logs?type=request,
 # docs/ADR010-observability.md). JSON format so the log-shipper (log-shipper.yaml)
 # can parse each line into labels: ServiceName gives App attribution

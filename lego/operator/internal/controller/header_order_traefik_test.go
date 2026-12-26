@@ -17,6 +17,7 @@ limitations under the License.
 package controller
 
 import (
+	"compress/gzip"
 	"io"
 	"net/http"
 	"os"
@@ -39,7 +40,10 @@ import (
 // decodes Render's proxy's Brotli and Content-Encoding last where it gzips
 // it again; port 80's redirects and Cloudflare's refusals in the orders of
 // their own. bex.14 fails it: every answer read in Go's sorted order, Cf-Ray
-// first and Connection last. Opt-in: needs Docker.
+// first and Connection last. Every vary line reads its name in lower case,
+// an empty 204 carries Render's proxy's Content-Encoding, and the vary
+// Cloudflare adds to an answer the app encoded follows the app's fields
+// (w8-routine/528), which bex.16 fails. Opt-in: needs Docker.
 func TestHeaderOrderOnTheDeployedTraefik(t *testing.T) {
 	if os.Getenv("BEX_TRAEFIK_INTEGRATION") == "" {
 		t.Skip("set BEX_TRAEFIK_INTEGRATION=1 to read the header order of the deployed Traefik build's answers")
@@ -59,6 +63,17 @@ func TestHeaderOrderOnTheDeployedTraefik(t *testing.T) {
 			h.Add("Set-Cookie", "b=2")
 		case "/png":
 			h.Set("Content-Type", "image/png")
+		case "/gzip", "/gzip-vary":
+			// go-httpbin's /gzip encodes whatever the request named.
+			h.Set("Content-Type", "application/json; charset=utf-8")
+			h.Set("Content-Encoding", "gzip")
+			if req.URL.Path == "/gzip-vary" {
+				h.Set("Vary", "Origin")
+			}
+			gz := gzip.NewWriter(rw)
+			_, _ = io.WriteString(gz, text)
+			_ = gz.Close()
+			return
 		case "/204":
 			h.Set("Content-Type", "text/plain; charset=utf-8")
 			rw.WriteHeader(http.StatusNoContent)
@@ -95,7 +110,7 @@ func TestHeaderOrderOnTheDeployedTraefik(t *testing.T) {
 	jsonAnswer := func(lead []string, middle ...string) []string {
 		return slices.Concat(lead, []string{"A-Alpha"}, acao, middle)
 	}
-	cookies := []string{"Rndr-Id", "Server", "Set-Cookie", "Set-Cookie", "Vary", "X-Render-Origin-Server", "X-Zeta"}
+	cookies := []string{"Rndr-Id", "Server", "Set-Cookie", "Set-Cookie", "vary", "X-Render-Origin-Server", "X-Zeta"}
 	sized := []string{"Date", "Content-Type", "Content-Length", "Connection"}
 	chunked := []string{"Date", "Content-Type", "Transfer-Encoding", "Connection"}
 	coded := []string{"Date", "Content-Type", "Content-Length", "Connection", "Cache-Control", "Expires", "Referrer-Policy", "X-Frame-Options", "Server", "CF-RAY"}
@@ -114,9 +129,19 @@ func TestHeaderOrderOnTheDeployedTraefik(t *testing.T) {
 		{"an image", tlsBase, request("GET /png HTTP/1.1", ""),
 			slices.Concat(sized, acao, []string{"Rndr-Id", "Server", "X-Render-Origin-Server", "cf-cache-status", "CF-RAY"})},
 		{"a 204", tlsBase, request("GET /204 HTTP/1.1", ""),
-			slices.Concat([]string{"Date", "Content-Type", "Connection"}, acao, []string{"Rndr-Id", "Server", "Vary", "X-Render-Origin-Server", "cf-cache-status", "CF-RAY"})},
+			slices.Concat([]string{"Date", "Content-Type", "Connection"}, acao, []string{"Content-Encoding", "Rndr-Id", "Server", "vary", "X-Render-Origin-Server", "cf-cache-status", "CF-RAY"})},
 		{"a stream", tlsBase, request("GET /stream HTTP/1.1", ""),
-			slices.Concat(chunked, acao, []string{"cf-cache-status", "Rndr-Id", "Server", "Vary", "X-Render-Origin-Server", "CF-RAY"})},
+			slices.Concat(chunked, acao, []string{"cf-cache-status", "Rndr-Id", "Server", "vary", "X-Render-Origin-Server", "CF-RAY"})},
+		// go-httpbin.onrender.com's /gzip (w8-routine/528): passed on as it
+		// came to a client that takes gzip, Cloudflare's vary after the
+		// app's fields; decoded for one that names no encoding; and the
+		// app's own Vary, Cloudflare's value a line beside it.
+		{"an app's gzip", tlsBase, request("GET /gzip HTTP/1.1", "Accept-Encoding: gzip\r\n"),
+			slices.Concat(sized, acao, []string{"Content-Encoding", "Rndr-Id", "Server", "X-Render-Origin-Server", "vary", "cf-cache-status", "CF-RAY"})},
+		{"an app's gzip, decoded", tlsBase, request("GET /gzip HTTP/1.1", ""),
+			slices.Concat(chunked, acao, []string{"cf-cache-status", "Rndr-Id", "Server", "X-Render-Origin-Server", "vary", "CF-RAY"})},
+		{"an app's gzip with its own Vary", tlsBase, request("GET /gzip-vary HTTP/1.1", "Accept-Encoding: gzip\r\n"),
+			slices.Concat(sized, acao, []string{"Content-Encoding", "Rndr-Id", "Server", "vary", "vary", "X-Render-Origin-Server", "cf-cache-status", "CF-RAY"})},
 		{"port 80's 301", base, request("GET /json HTTP/1.1", ""),
 			[]string{"Date", "Content-Type", "Content-Length", "Connection", "Location", "cf-cache-status", "Server", "CF-RAY"}},
 		{"port 80's 307", base, request("POST /json HTTP/1.1", "Content-Length: 0\r\n"),
