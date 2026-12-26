@@ -23,6 +23,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"mime"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -99,8 +100,9 @@ func githubCLIOffRefusal(level agentsession.GitHubCLILevel) string {
 
 // githubAPIRequestHeaders are the sandbox's request headers forwarded
 // upstream. Authorization is never among them: it carries gh's placeholder.
+// Nor is Content-Type: the route sets it on the bodies it checked as JSON.
 var githubAPIRequestHeaders = []string{
-	"Accept", "Content-Type", "GraphQL-Features", "If-Modified-Since", "If-None-Match", "Time-Zone", "X-GitHub-Api-Version",
+	"Accept", "GraphQL-Features", "If-Modified-Since", "If-None-Match", "Time-Zone", "X-GitHub-Api-Version",
 }
 
 // githubAPIResponseHeaders are the upstream headers relayed to the sandbox:
@@ -168,9 +170,12 @@ func (b *Broker) serveGitHubAPI(w http.ResponseWriter, r *http.Request, namespac
 			writeGitHubAPIError(w, http.StatusBadRequest, "bex: the request body could not be read")
 			return
 		}
-		if access.graphql {
+		switch {
+		case len(bytes.TrimSpace(body)) > 0 && !jsonOrNoContentType(r.Header.Get("Content-Type")):
+			status, refusal = http.StatusUnsupportedMediaType, "bex: send a GitHub API request body as JSON, with Content-Type: application/json"
+		case access.graphql:
 			write, status, refusal = graphQLRefusal(body, repository)
-		} else {
+		default:
 			status, refusal = restWriteBodyRefusal(*access.write, body, repository, verified.Branch)
 		}
 		if refusal != "" {
@@ -209,7 +214,8 @@ func (b *Broker) serveGitHubAPI(w http.ResponseWriter, r *http.Request, namespac
 		origin = defaultGitHubAPIOrigin
 	}
 	target := origin + apiPath
-	if r.URL.RawQuery != "" {
+	restRead := !access.graphql && access.write == nil
+	if restRead && r.URL.RawQuery != "" {
 		target += "?" + r.URL.RawQuery
 	}
 	var upstreamBody io.Reader
@@ -225,6 +231,9 @@ func (b *Broker) serveGitHubAPI(w http.ResponseWriter, r *http.Request, namespac
 		if value := r.Header.Get(name); value != "" {
 			request.Header.Set(name, value)
 		}
+	}
+	if !restRead {
+		request.Header.Set("Content-Type", "application/json; charset=utf-8")
 	}
 	request.Header.Set("Authorization", "Bearer "+credential.Token)
 	request.Header.Set("User-Agent", githubAPIUserAgent)
@@ -343,6 +352,9 @@ func githubAPIRequestRefusal(method, apiPath, rawQuery, repository string) (gith
 		if method != http.MethodPost {
 			return githubAPIAccess{}, http.StatusMethodNotAllowed, writeRefusal(repository)
 		}
+		if rawQuery != "" {
+			return githubAPIAccess{}, http.StatusBadRequest, "bex: a GraphQL request carries its parameters in its JSON body, not the query string"
+		}
 		return githubAPIAccess{graphql: true}, 0, ""
 	}
 	ownRepository := len(segments) >= 3 && segments[0] == "repos" && strings.EqualFold(segments[1]+"/"+segments[2], repository)
@@ -368,6 +380,13 @@ func githubAPIRequestRefusal(method, apiPath, rawQuery, repository string) (gith
 		return githubAPIAccess{}, http.StatusBadRequest, "bex: a write carries its parameters in its JSON body, not the query string"
 	}
 	return githubAPIAccess{write: write}, 0, ""
+}
+
+// jsonOrNoContentType admits the Content-Type of a body the route checks as
+// JSON: application/json, as gh sends, or none.
+func jsonOrNoContentType(value string) bool {
+	mediaType, _, err := mime.ParseMediaType(value)
+	return value == "" || (err == nil && mediaType == "application/json")
 }
 
 // githubAPIWrite is one REST write gh may make (w10/m522): its method and

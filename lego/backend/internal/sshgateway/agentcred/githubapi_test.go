@@ -42,6 +42,7 @@ type githubAPIUpstream struct {
 	method        string
 	authorization string
 	userAgent     string
+	contentType   string
 	path          string
 	query         string
 	body          string
@@ -88,7 +89,7 @@ func githubAPIHarnessOf(t *testing.T, sessions agentsession.SessionStore, settin
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		seen.calls++
 		seen.method, seen.authorization, seen.userAgent = r.Method, r.Header.Get("Authorization"), r.Header.Get("User-Agent")
-		seen.path, seen.query = r.URL.EscapedPath(), r.URL.RawQuery
+		seen.path, seen.query, seen.contentType = r.URL.EscapedPath(), r.URL.RawQuery, r.Header.Get("Content-Type")
 		raw, _ := io.ReadAll(r.Body)
 		seen.body = string(raw)
 		handler(w, r)
@@ -114,6 +115,12 @@ func githubAPIHarnessOf(t *testing.T, sessions agentsession.SessionStore, settin
 }
 
 func githubAPIRequest(broker *Broker, method, target, body string) *httptest.ResponseRecorder {
+	return githubAPIRequestOfType(broker, method, target, "", body)
+}
+
+// githubAPIRequestOfType is githubAPIRequest with a Content-Type, none when
+// contentType is empty.
+func githubAPIRequestOfType(broker *Broker, method, target, contentType, body string) *httptest.ResponseRecorder {
 	var reader io.Reader
 	if body != "" {
 		reader = strings.NewReader(body)
@@ -122,6 +129,9 @@ func githubAPIRequest(broker *Broker, method, target, body string) *httptest.Res
 	req.RemoteAddr = "10.0.0.1:43210"
 	req.Header.Set("Authorization", "token bex-gateway-placeholder")
 	req.Header.Set("Accept", "application/vnd.github+json")
+	if contentType != "" {
+		req.Header.Set("Content-Type", contentType)
+	}
 	rec := httptest.NewRecorder()
 	broker.Handler().ServeHTTP(rec, req)
 	return rec
@@ -446,6 +456,8 @@ func TestGitHubAPIRouteChecksAWriteBodyAsGitHubReadsIt(t *testing.T) {
 		{http.MethodPost, "/repos/octo/repo/pulls/1/reviews", `{"comments":[{"path":"a","path":"b"}]}`, http.StatusBadRequest},
 		{http.MethodPost, "/repos/octo/repo/issues/1/comments", `{"body":`, http.StatusBadRequest},
 		{http.MethodPost, "/repos/octo/repo/pulls/1/reviews?event=APPROVE", `{"body":"x"}`, http.StatusBadRequest},
+		{http.MethodPost, "/graphql?foo=bar", `{"query":"{ rateLimit { remaining } }"}`, http.StatusBadRequest},
+		{http.MethodPost, "/graphql?foo=bar", `{"query":"mutation{addComment(input:{subjectId:\"PR_1\",body:\"x\"}){clientMutationId}}"}`, http.StatusBadRequest},
 		{http.MethodPost, "/repos/octo/repo/pulls/1/reviews", `["APPROVE"]`, http.StatusForbidden},
 		{http.MethodPost, "/graphql", `{"query":"mutation($input:AddPullRequestReviewInput!){addPullRequestReview(input:$input){clientMutationId}}","variables":{"input":{"event":"COMMENT","event":"APPROVE"}}}`, http.StatusBadRequest},
 		{http.MethodPost, "/graphql", `{"query":"mutation{addComment(input:{subjectId:\"PR_1\",body:\"x\"}){clientMutationId}}","query":"mutation{mergePullRequest(input:{pullRequestId:\"PR_1\"}){clientMutationId}}"}`, http.StatusBadRequest},
@@ -466,6 +478,49 @@ func TestGitHubAPIRouteChecksAWriteBodyAsGitHubReadsIt(t *testing.T) {
 	for _, raw := range []string{`{"a":1,"a":2}`, `{"a":1,"\u0061":2}`, `[{"x":{"y":1,"y":1}}]`, `{"a":[1,{"b":1}],"a":0}`, `{"a":1`, `{}{}`, `{} x`, `1 2`, ``, `{"a"}`} {
 		if uniqueKeyJSON([]byte(raw)) {
 			t.Errorf("uniqueKeyJSON(%s) = true", raw)
+		}
+	}
+}
+
+// A body the route checks is JSON on both sides: one sent as another type is
+// refused before any mint, and one sent as JSON, or with no type, reaches
+// GitHub as JSON.
+func TestGitHubAPIRouteTakesAndSendsBodiesAsJSON(t *testing.T) {
+	broker, repoURL, gh, seen := githubAPIHarness(t, func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, "{}")
+	})
+	bodies := []struct{ method, path, body string }{
+		{http.MethodPost, "/graphql", `{"query":"{ rateLimit { remaining } }"}`},
+		{http.MethodPost, "/graphql", `{"query":"mutation{addComment(input:{subjectId:\"PR_1\",body:\"x\"}){clientMutationId}}"}`},
+		{http.MethodPost, "/repos/octo/repo/pulls/1/reviews", `{"body":"x","event":"COMMENT"}`},
+		{http.MethodPatch, "/repos/octo/repo/issues/comments/99", `{"body":"edited"}`},
+		{http.MethodPost, "/repos/octo/repo/actions/workflows/ci.yml/dispatches", `{"ref":"bex-agent/task-1"}`},
+	}
+	for _, sent := range bodies {
+		for _, contentType := range []string{"application/x-www-form-urlencoded", "multipart/form-data; boundary=x", "text/plain", "application/graphql", "application/json, text/plain", "json"} {
+			rec := githubAPIRequestOfType(broker, sent.method, repoURL+"/github-api"+sent.path, contentType, sent.body)
+			if rec.Code != http.StatusUnsupportedMediaType || !strings.Contains(githubAPIMessage(t, rec), "Content-Type: application/json") {
+				t.Errorf("%s %s as %q = %d %q, want 415 naming the type to send", sent.method, sent.path, contentType, rec.Code, rec.Body.String())
+			}
+		}
+	}
+	if seen.calls != 0 || gh.apiWriteCalls != 0 || gh.apiCalls != 0 {
+		t.Fatalf("a refused type reached GitHub (upstream %d, mints %d/%d)", seen.calls, gh.apiCalls, gh.apiWriteCalls)
+	}
+	const upstreamType = "application/json; charset=utf-8"
+	for _, sent := range bodies {
+		for _, contentType := range []string{"", "application/json", "application/json; charset=utf-8", "Application/JSON"} {
+			before := seen.calls
+			rec := githubAPIRequestOfType(broker, sent.method, repoURL+"/github-api"+sent.path, contentType, sent.body)
+			if rec.Code != http.StatusOK || seen.calls != before+1 || seen.body != sent.body || seen.contentType != upstreamType {
+				t.Errorf("%s %s as %q = %d %q (upstream %d, %q as %q), want it forwarded as JSON", sent.method, sent.path, contentType, rec.Code, rec.Body.String(), seen.calls-before, seen.body, seen.contentType)
+			}
+		}
+	}
+	// A write that has no body has nothing to misread, whatever type it names.
+	for _, contentType := range []string{"", "application/json; charset=utf-8", "text/plain"} {
+		if rec := githubAPIRequestOfType(broker, http.MethodPost, repoURL+"/github-api/repos/octo/repo/actions/runs/1/rerun", contentType, ""); rec.Code != http.StatusOK || seen.body != "" || seen.contentType != upstreamType {
+			t.Errorf("a write with no body as %q = %d %q (upstream type %q)", contentType, rec.Code, rec.Body.String(), seen.contentType)
 		}
 	}
 }
@@ -631,6 +686,11 @@ type recordedGhCommand struct {
 	} `json:"requests"`
 }
 
+// recordedGhContentType is what gh 2.105.0 names on every request, a read or
+// a write with no body included (some GraphQL calls leave the charset out),
+// measured on 2026-12-26 over a local socket; the recording does not hold it.
+const recordedGhContentType = "application/json; charset=utf-8"
+
 // w10/m522: every request the pinned gh sends for an admitted command reaches
 // GitHub with the token its kind needs, and the write of every refused
 // command is refused naming the bex tools.
@@ -654,7 +714,7 @@ func TestGitHubAPIRouteReplaysTheRecordedGhCommands(t *testing.T) {
 				target += "?" + request.Query
 			}
 			before := seen.calls
-			rec := githubAPIRequest(broker, request.Method, target, request.Body)
+			rec := githubAPIRequestOfType(broker, request.Method, target, recordedGhContentType, request.Body)
 			label := command.Command + ": " + request.Method + " " + request.Path
 			switch request.Want {
 			case "read", "write":
