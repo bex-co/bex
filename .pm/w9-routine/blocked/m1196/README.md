@@ -1,6 +1,6 @@
 # w9-routine · m1196 — Docker's images, containers and volumes are kept when a sandbox is suspended, and in its snapshots
 
-**Worker:** worker9 **Goal:** a customer who builds an image or fills a Compose database in a sandbox finds both again after a suspension, after a restore from a filesystem snapshot, and in the next agent session of a repository whose setup commands pulled the image. The save adds Docker's data to the saved image as one more layer, and bex puts it back inside the sandbox before `dockerd` starts. **Status:** blocked: both pushes of t008 are on `main`, and the rest waits for production to run the second. t001 to t006 are done, and t007 but for the measurement near 40 GB
+**Worker:** worker9 **Goal:** a customer who builds an image or fills a Compose database in a sandbox finds both again after a suspension, after a restore from a filesystem snapshot, and in the next agent session of a repository whose setup commands pulled the image. The save adds Docker's data to the saved image as one more layer, and bex puts it back inside the sandbox before `dockerd` starts. **Status:** blocked until production runs t008's second push (`f6aa81d3f5`, with `80f46e4a2b`). Then t008's [After the roll](t008.md#the-second-push-2026-12-26) and the walk of [t009](t009.md). t001 to t006 are done, and t007 but for the measurement near 40 GB
 
 ## Tasks (in order)
 
