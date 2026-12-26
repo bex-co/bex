@@ -10,9 +10,6 @@
 
 # Known to be out of date, or finished work: fix or delete first.
 2027-01-31 scripts/postgres-create-cli-smoke.sh After a Postgres naming or Render CLI change, on a dev-N; expects the names before 2026-12-21
-2027-01-31 scripts/postgres-export-verify.sh After an export or signed-URL change; its MinIO image can no longer be pulled
-2027-01-31 scripts/up.sh To bring up the first local substrate (Zot and OpenSandbox), older than dev-env.sh
-2027-01-31 scripts/verify-elastic.sh After an autoscaler or scheduler change; looks in the wrong namespace for production
 
 # Acceptance checks on real components.
 2027-02-28 scripts/auth-obs-e2e.sh After a change to the obs.bex.co consent gate or its OAuth client
@@ -32,6 +29,7 @@
 2027-04-30 scripts/oidc-issuer-verify.sh After a Managed OIDC issuer or key change
 2027-04-30 scripts/ssh-verify.sh After an SSH gateway or edge change
 2027-04-30 scripts/verify-build-isolation.sh After a change to the untrusted build boundary
+2027-04-30 scripts/verify-elastic.sh After an autoscaler or scheduler change
 2027-04-30 scripts/verify-per-app-registry-isolation.sh After a registry auth or pull-policy change
 2027-04-30 scripts/verify-registry-auth.sh After a Zot auth, credential or network-policy change
 2027-04-30 scripts/verify-sandbox-pause-resume-live.sh After an OpenSandbox controller, runsc or snapshot change
@@ -44,6 +42,7 @@
 
 # Operator tools.
 2027-06-30 scripts/alerts-unowned.sh In the w9-routine alert triage
+2027-06-30 scripts/deploy-sample.sh To demo a first App deploy against a running dev-env cluster
 2027-06-30 scripts/capi-metal-host-vswitch.sh When a bare-metal sandbox host joins
 2027-06-30 scripts/capi-template-drift.sh Before and after a machine template edit
 2027-06-30 scripts/ci-runner-load.py Before and after a CI change meant to shorten runner waits, over the same weekdays (w37/m1143)

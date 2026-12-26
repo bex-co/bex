@@ -145,7 +145,7 @@ infra/           bex-infra: terraform/ clusterapi/{base,overlays/{local-capd,het
 deploy/          GitOps: gitops/{bootstrap,base,overlays/{local,staging,prod},charts,authz} + opensandbox/ server configs
 examples/        sample user apps (whoami-app.yaml, hello-go/)
 docs/            one file per topic — see the index in AGENTS.md
-scripts/         mock-cluster.sh, app-apply.sh, deploy-sample.sh, auth/bao helpers, up.sh + start-opensandbox*.sh (legacy)
+scripts/         mock-cluster.sh, app-apply.sh, deploy-sample.sh, auth/bao helpers, start-opensandbox*.sh (legacy)
 ```
 
 ## What's genuinely ours vs assembled

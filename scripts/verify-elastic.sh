@@ -15,6 +15,10 @@
 #                   the CAPI objects (e.g. kind-bex-mgmt). Unset = self-managed.
 #   MD_FILTER       regex naming the ELASTIC (tenant) MachineDeployment
 #                   (default: tenant; mock's pool matches worker)
+#   CAPI_NAMESPACE  namespace holding the MachineDeployments and the
+#                   cluster-autoscaler Deployment (default: bex-capi, where
+#                   infra/clusterapi and the GitOps autoscaler Application
+#                   put them; the CAPD mock keeps them in default)
 #   SCALE_DOWN_WAIT max seconds for scale-down (default 900)
 #
 # Tenant nodes are the untainted pool: NOT control-plane and NOT bex.co/pool=platform.
@@ -26,6 +30,7 @@ cd "$(dirname "$0")/.."
 
 SCALE_DOWN_WAIT="${SCALE_DOWN_WAIT:-900}"
 MD_FILTER="${MD_FILTER:-tenant|worker}"
+CAPI_NAMESPACE="${CAPI_NAMESPACE:-bex-capi}"
 NS=elastic-verify
 TENANT_SEL='!node-role.kubernetes.io/control-plane,bex.co/pool!=platform'
 KUBECONFIG_TMP=""
@@ -149,9 +154,9 @@ node_alloc_mem() {
 }
 
 echo "==> preflight"
-capi get deploy -n default cluster-autoscaler-clusterapi-cluster-autoscaler >/dev/null \
-  || fail "cluster-autoscaler not found (self-managed: Argo app 'cluster-autoscaler'; mock: scripts/install-autoscaler.sh on \$MGMT_CTX)"
-MD_JSON=$(capi get machinedeployments -n default -o json)
+capi get deploy -n "$CAPI_NAMESPACE" cluster-autoscaler-clusterapi-cluster-autoscaler >/dev/null \
+  || fail "cluster-autoscaler not found in $CAPI_NAMESPACE (self-managed: Argo app 'cluster-autoscaler'; mock: scripts/install-autoscaler.sh on \$MGMT_CTX)"
+MD_JSON=$(capi get machinedeployments -n "$CAPI_NAMESPACE" -o json)
 MD=$(jq -r --arg f "$MD_FILTER" '.items[]
       | select(.metadata.annotations["cluster.x-k8s.io/cluster-api-autoscaler-node-group-max-size"])
       | select(.metadata.name | test($f))
