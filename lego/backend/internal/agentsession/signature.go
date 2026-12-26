@@ -43,6 +43,7 @@ const (
 	emailVerificationKind     = "email-verification"
 	twoFactorKind             = "two-factor"
 	keyGrantKind              = "api-key-grant"
+	sessionSandboxKind        = "session-sandbox"
 )
 
 // Sign authenticates the gateway→bex-api hop with the already-shared sandbox

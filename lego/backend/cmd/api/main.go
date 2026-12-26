@@ -370,6 +370,7 @@ func main() {
 	agentResults := &lateHandler{}
 	agentSpawns := &lateHandler{}
 	sessionWakes := &lateHandler{}
+	sessionSandboxes := &lateHandler{}
 	sandboxBroker := &lateHandler{}
 	sandboxSSH := &lateHandler{}
 	managedOIDCPodTokens := &lateHandler{}
@@ -495,7 +496,7 @@ func main() {
 		// ADR112 D4: the public bucket gateway's two verbs, mounted on :8091 when
 		// BEX_OBJECT_STORAGE_GATEWAY_TOKEN is set.
 		objectGateway := (&objectgw.Verbs{Token: cfg.ObjectGatewayToken, Service: deps.ObjectStorage, BaseDomain: cfg.BaseDomain}).Handler()
-		startControlPlaneServer(ctx, cfg, st, rec, granter, stripeBillingAdmin, metricRegistry, originMetrics, agentMetrics, ghClient, modelMinter, twoFactorGate, opsRole, identityClaims, settingsGuardHandler(cfg, st, deps.Identities), settingsChangedHandler(cfg, st, deps.Identities, deps.WorkspaceCustomerEmail), platformRebuild, logicalReplication, sandboxPortHolds, workspaceDeletes, shareFiles, agentResults, agentSpawns, sessionWakes, sandboxBroker, sandboxSSH, managedOIDCPodTokens, objectGateway, ready)
+		startControlPlaneServer(ctx, cfg, st, rec, granter, stripeBillingAdmin, metricRegistry, originMetrics, agentMetrics, ghClient, modelMinter, twoFactorGate, opsRole, identityClaims, settingsGuardHandler(cfg, st, deps.Identities), settingsChangedHandler(cfg, st, deps.Identities, deps.WorkspaceCustomerEmail), platformRebuild, logicalReplication, sandboxPortHolds, workspaceDeletes, shareFiles, agentResults, agentSpawns, sessionWakes, sessionSandboxes, sandboxBroker, sandboxSSH, managedOIDCPodTokens, objectGateway, ready)
 	} else if opsRole != nil && !cfg.MCPStdio {
 		// ADR088 §4: without the control plane there is no :8091 mux to share,
 		// so a configured ops-role verb gets its own minimal cluster-internal
@@ -567,6 +568,7 @@ func main() {
 				view, err := agents.Resume(ctx, sessionID)
 				return view.Phase, err
 			}})
+		sessionSandboxes.set(&agentsession.SessionSandboxHandler{Secret: []byte(cfg.SandboxExecSecret), Closing: agents.SandboxClosing, Nonce: st})
 	}
 	wireSandboxSSH(sandboxSSH, cfg, srv, st)
 	if st != nil && cfg.SandboxExecSecret != "" {
@@ -1606,7 +1608,7 @@ func wireSandboxSSH(verbs *lateHandler, cfg *Config, srv *api.Server, st *store.
 // unauthenticated. Fail closed at startup when BEX_CP_TOKEN is empty (w1/m53:
 // the token was set nowhere in prod, so the API had been serving open behind
 // the NetworkPolicy alone). BEX_CP_INSECURE=1 is a loud local-dev override.
-func startControlPlaneServer(ctx context.Context, cfg *Config, st *store.PGStore, rec *store.Reconciler, granter store.MembershipGranter, stripeBillingAdmin store.BillingAdmin, metricRegistry *prometheus.Registry, originMetrics *api.OriginMetrics, agentMetrics *agentsessions.CompletionMetrics, ghClient *github.Client, modelMinter *agentsession.ModelMinter, twoFactor *twofactor.Gate, opsRole *opsrole.Handler, identityClaims *identityclaims.Handler, settingsGuard *settingsguard.Handler, settingsChanged *settingsguard.Changed, platformRebuild, logicalReplication, sandboxPortHolds, workspaceDeletes, shareFiles, agentResults, agentSpawns, sessionWakes, sandboxBroker, sandboxSSH, managedOIDCPodTokens, objectGateway http.Handler, ready *serve.Readiness) {
+func startControlPlaneServer(ctx context.Context, cfg *Config, st *store.PGStore, rec *store.Reconciler, granter store.MembershipGranter, stripeBillingAdmin store.BillingAdmin, metricRegistry *prometheus.Registry, originMetrics *api.OriginMetrics, agentMetrics *agentsessions.CompletionMetrics, ghClient *github.Client, modelMinter *agentsession.ModelMinter, twoFactor *twofactor.Gate, opsRole *opsrole.Handler, identityClaims *identityclaims.Handler, settingsGuard *settingsguard.Handler, settingsChanged *settingsguard.Changed, platformRebuild, logicalReplication, sandboxPortHolds, workspaceDeletes, shareFiles, agentResults, agentSpawns, sessionWakes, sessionSandboxes, sandboxBroker, sandboxSSH, managedOIDCPodTokens, objectGateway http.Handler, ready *serve.Readiness) {
 	// requireCPAuth ran in loadConfig — before migrations — so an empty
 	// BEX_CP_TOKEN (without the loud BEX_CP_INSECURE=1 local-dev override)
 	// never reaches this point.
@@ -1730,6 +1732,12 @@ func startControlPlaneServer(ctx context.Context, cfg *Config, st *store.PGStore
 		// domain) and late binding; unbound, it answers 503 and the gateway
 		// keeps w10/043's banner.
 		internalRoot.Handle(agentsession.InternalSessionWakePath, sessionWakes)
+		// ADR054 D9: before that login, or a Terminal, opens a finished
+		// session's sandbox, the gateway asks here whether it is closing, which
+		// only the runtime knows. A question: it starts nothing and releases
+		// nothing. Unbound, it answers 503 and the gateway opens the sandbox
+		// the session names.
+		internalRoot.Handle(agentsession.InternalSessionSandboxPath, sessionSandboxes)
 		// ADR122 D6 (w2/m534): the sandbox credential broker in ssh-gateway
 		// asks here for a verified /v1/sandboxes Pod's networkPolicy and
 		// enabled group credentials (with OpenBao secrets). Gateway-only HMAC

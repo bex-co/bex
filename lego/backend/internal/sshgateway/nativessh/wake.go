@@ -182,7 +182,8 @@ func (s *Server) pollSandbox(ctx context.Context, subject, fingerprint, connUser
 }
 
 // sandboxUp re-reads the key and resolves the session as its owner: nil
-// once the sandbox is up, the resolver's refusal while it is not, and a
+// once the sandbox is up, the resolver's refusal while it is not (or while it
+// is a closing one the start gave back), and a
 // *reauthFailure when the key is gone or the read got no answer.
 func (s *Server) sandboxUp(ctx context.Context, subject, fingerprint, connUser string) error {
 	lookupCtx, cancel := context.WithTimeout(ctx, s.HandshakeTimeout)
@@ -191,7 +192,7 @@ func (s *Server) sandboxUp(ctx context.Context, subject, fingerprint, connUser s
 	if failure != nil {
 		return failure
 	}
-	_, err := s.Apps.ResolveSSHSession(core.WithIdentity(lookupCtx, keyIdentity(registered)), connUser)
+	_, err := s.Apps.ResolveSSHSession(sshgateway.WithSandboxWake(core.WithIdentity(lookupCtx, keyIdentity(registered))), connUser)
 	if _, told := sessionRefusal(err); err == nil || told {
 		return err
 	}

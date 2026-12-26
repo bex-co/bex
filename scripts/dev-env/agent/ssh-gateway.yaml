@@ -226,6 +226,11 @@ spec:
             # Unreachable, the login keeps the "not running" banner.
             - name: BEX_AGENT_SESSION_WAKE_API_URL
               value: http://__AGENT_HOST_API_HOST__:__AGENT_HOST_API_PORT__/v1/agent-session-wake
+            # ADR054 D9: whether a finished session's sandbox is closing, asked
+            # of the same listener before a login or a Terminal opens it.
+            # Unreachable, the login opens the sandbox the session names.
+            - name: BEX_AGENT_SESSION_SANDBOX_API_URL
+              value: http://__AGENT_HOST_API_HOST__:__AGENT_HOST_API_PORT__/v1/agent-session-sandbox
             # w8-routine/m991: an sbx- login and the sandbox drawer's Shell
             # resolve and hold their sandbox through bex-api's internal verbs
             # on the same listener. Unreachable, the login is told SSH into

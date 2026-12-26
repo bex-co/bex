@@ -104,6 +104,11 @@ var signedVerbs = map[string]signedVerb{
 	}, func(url string, s []byte) {
 		_, _, _ = (&KeyGrantClient{URL: url, Secret: s}).Ask(context.Background(), "subject", "action")
 	}},
+	"InternalSessionSandboxPath": {sessionSandboxKind, func(s []byte, n NonceClaimer) http.Handler {
+		return &SessionSandboxHandler{Secret: s, Nonce: n, Closing: func(context.Context, string, string) (bool, error) { return false, nil }}
+	}, func(url string, s []byte) {
+		_, _ = (&SessionSandboxClient{URL: url, Secret: s}).Closing(context.Background(), "ags-x", "sandbox")
+	}},
 	"InternalPullRequestCommentPath": {kind: PullRequestCommentKind},
 	"InternalPullRequestReviewPath":  {kind: PullRequestReviewKind},
 	"InternalPullRequestReadyPath":   {kind: PullRequestReadyKind},

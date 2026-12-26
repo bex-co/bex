@@ -480,15 +480,16 @@ func (s *Server) pollSandbox(ctx context.Context, ws *wsConn, in *browserInput, 
 }
 
 // readSandbox re-asks the key's grant and resolves the session as the
-// ticket's subject: the target once the sandbox is up, else why not. A grant
-// that narrowed ends the wait whatever the sandbox is doing.
+// ticket's subject: the target once the sandbox is up, else why not, which a
+// closing sandbox the start gave back is too. A grant that narrowed ends the
+// wait whatever the sandbox is doing.
 func (s *Server) readSandbox(ctx context.Context, t ticketTarget) (apps.SSHInstanceTarget, error) {
 	readCtx, cancel := context.WithTimeout(t.as(ctx), s.HandshakeTimeout)
 	defer cancel()
 	if err := t.keyGrant(readCtx); err != nil {
 		return apps.SSHInstanceTarget{}, err
 	}
-	return t.resolve(readCtx)
+	return t.resolve(sshgateway.WithSandboxWake(readCtx))
 }
 
 // endShell deletes the temporary instance a cron job's terminal ran on, or

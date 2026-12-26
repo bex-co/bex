@@ -19,10 +19,12 @@ package agentsessions
 import (
 	"context"
 	"errors"
+	"log"
 
 	"github.com/bex-co/bex/lego/backend/internal/apps"
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/sandboxexec"
+	"github.com/bex-co/bex/lego/backend/internal/sshgateway"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 )
 
@@ -43,17 +45,22 @@ type SSHSessionReader interface {
 // gateway's composite resolver can route ags-… usernames to it while srv-…
 // usernames stay on apps.Service.ResolveSSHSession, byte-identically.
 //
-// It holds only the authorization kernel and a read-only session reader; it can
-// neither mint tickets nor mutate a session, so a gateway process compromise
-// gains nothing beyond a can_view_sensitive-gated shell it already had.
+// It holds only the authorization kernel, a read-only session reader and a
+// question to bex-api; it can neither mint tickets nor mutate a session, so a
+// gateway process compromise gains nothing beyond a can_view_sensitive-gated
+// shell it already had.
 type SSHResolver struct {
 	*core.Base
 	Store SSHSessionReader
+	// Closing asks bex-api whether the sandbox a finished session names is
+	// closing (Service.SandboxClosing, agentsession.SessionSandboxClient). nil,
+	// or no answer, opens the sandbox the session names.
+	Closing func(ctx context.Context, sessionID, sandboxID string) (bool, error)
 }
 
 // ResolveSSHSession authorizes can_view_sensitive on the agent_session object,
-// then — only if the session's sandbox is up (openableSandbox) — returns its
-// pod as a sandbox-marked target. Authorization runs FIRST (403 before 400/404), mirroring
+// then — only if the session's sandbox is up (openableSandbox) and not closing —
+// returns its pod as a sandbox-marked target. Authorization runs FIRST (403 before 400/404), mirroring
 // apps.ResolveSSHSession and the repository-wide rule that a refusal never leaks
 // existence. The relation is then re-asserted UNCACHED (codex round-7 F7): the
 // gateway converts a verified SSH key into a new hours-long pods/exec session,
@@ -75,7 +82,7 @@ func (r *SSHResolver) ResolveSSHSession(ctx context.Context, username string) (a
 	if err != nil {
 		return apps.SSHInstanceTarget{}, mapStoreError(id, err)
 	}
-	if !openableSandbox(record) {
+	if !openableSandbox(record) || r.sandboxClosing(ctx, record) {
 		return apps.SSHInstanceTarget{}, errNoSandboxToOpen(record)
 	}
 	return apps.SSHInstanceTarget{
@@ -87,6 +94,24 @@ func (r *SSHResolver) ResolveSSHSession(ctx context.Context, username string) (a
 		Container: sandboxexec.SandboxContainer,
 		Sandbox:   true,
 	}, nil
+}
+
+// sandboxClosing reports whether the sandbox a finished session names is one the
+// close is ending, so the login wakes the session as a closed one's does. The
+// session names it until the close is recorded, minutes when its disk is being
+// saved, and its Pod may stand frozen all that time. Only a login, a shell's
+// start and their waits ask (sshgateway.WithSandboxWake): the shell that is
+// open keeps its sandbox from closing (ADR054 D6).
+func (r *SSHResolver) sandboxClosing(ctx context.Context, record store.AgentSession) bool {
+	if r.Closing == nil || liveSandboxPhase(record.Phase) || !sshgateway.MayWakeSandbox(ctx) {
+		return false
+	}
+	closing, err := r.Closing(ctx, record.ID, record.SandboxID)
+	if err != nil {
+		log.Printf("ssh gateway: whether a session's sandbox is closing got no answer, so it opens the one it names: %s", sshgateway.BoundedError(err))
+		return false
+	}
+	return closing
 }
 
 // The SSH gateway reads what an SSH login into a session with no sandbox to

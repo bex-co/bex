@@ -127,9 +127,16 @@ func WithSandboxCaller(ctx context.Context, c SandboxCaller) context.Context {
 
 // WithSandboxWake marks a resolution that may resume a suspended sandbox: a
 // login, or a shell's start. A revalidation never carries it, so it refuses
-// a sandbox someone suspended under the shell rather than resuming it.
+// a sandbox someone suspended under the shell rather than resuming it. An
+// agent session's resolver asks only then whether the sandbox is closing.
 func WithSandboxWake(ctx context.Context) context.Context {
 	return context.WithValue(ctx, sandboxWakeKey{}, true)
+}
+
+// MayWakeSandbox reports whether ctx is WithSandboxWake's.
+func MayWakeSandbox(ctx context.Context) bool {
+	wake, _ := ctx.Value(sandboxWakeKey{}).(bool)
+	return wake
 }
 
 // SandboxSSHAsker is bex-api's two verbs: *agentsession.SandboxSSHClient.
@@ -210,9 +217,8 @@ func (r *SandboxResolver) ResolveSSHSession(ctx context.Context, username string
 	if !ok {
 		return apps.SSHInstanceTarget{}, fmt.Errorf("%w: a sandbox shell names no caller", core.ErrForbidden)
 	}
-	wake, _ := ctx.Value(sandboxWakeKey{}).(bool)
 	out, err := r.Asker.Resolve(ctx, agentsession.SandboxSSHRequest{
-		SandboxID: username, WorkspaceID: caller.WorkspaceID, Wake: wake, SandboxSSHCaller: caller.SandboxSSHCaller,
+		SandboxID: username, WorkspaceID: caller.WorkspaceID, Wake: MayWakeSandbox(ctx), SandboxSSHCaller: caller.SandboxSSHCaller,
 	})
 	if err != nil {
 		return apps.SSHInstanceTarget{}, fmt.Errorf("sandbox resolve got no answer: %w", err)

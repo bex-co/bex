@@ -96,6 +96,18 @@ func newSessionWaker(secret, apiURL string) nativessh.SessionWaker {
 	return &agentsession.SessionWakeClient{URL: apiURL, Secret: []byte(secret), HTTP: &http.Client{Timeout: 5 * time.Second}}
 }
 
+// newSandboxClosing builds the gateway's question to bex-api whether a
+// finished agent session's sandbox is closing (ADR054 D9), under the same
+// BEX_SANDBOX_EXEC_SECRET HMAC as its other verbs. Its timeout leaves the rest
+// of the 10 s handshake to the login, which opens the sandbox the session
+// names when no answer comes. Without the secret nothing is asked.
+func newSandboxClosing(secret, apiURL string) func(ctx context.Context, sessionID, sandboxID string) (bool, error) {
+	if secret == "" {
+		return nil
+	}
+	return (&agentsession.SessionSandboxClient{URL: apiURL, Secret: []byte(secret), HTTP: &http.Client{Timeout: 3 * time.Second}}).Closing
+}
+
 // newSandboxResolver builds the resolver of sbx- logins and sandbox shell
 // tickets (w8-routine/m991) over bex-api's two internal verbs, under the same
 // BEX_SANDBOX_EXEC_SECRET HMAC as the gateway's other verbs. Without the
@@ -219,7 +231,8 @@ func main() {
 	// apps.Service byte-identically; ags-… agent-session usernames route to the
 	// sandbox resolver, which authorizes can_view_sensitive on the agent_session
 	// object and derives the sandbox pod from the (SELECT-only) session row.
-	agentResolver := &agentsessions.SSHResolver{Base: base, Store: st}
+	agentResolver := &agentsessions.SSHResolver{Base: base, Store: st, Closing: newSandboxClosing(os.Getenv("BEX_SANDBOX_EXEC_SECRET"),
+		env.Or("BEX_AGENT_SESSION_SANDBOX_API_URL", "http://bex-api.bex-system.svc:8091"+agentsession.InternalSessionSandboxPath))}
 	// sbx-… usernames and the sandbox drawer's Shell resolve through bex-api,
 	// which alone can route, gate and resume a sandbox (w8-routine/m991).
 	sandboxResolver := newSandboxResolver(os.Getenv("BEX_SANDBOX_EXEC_SECRET"),

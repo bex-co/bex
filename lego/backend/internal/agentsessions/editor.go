@@ -132,7 +132,7 @@ func (s *Service) wakeFinished(ctx context.Context, record store.AgentSession) (
 func (s *Service) sandboxClosing(ctx context.Context, record store.AgentSession) bool {
 	up, err := sandboxUp(ctx, s.Sandbox, record)
 	if err != nil {
-		log.Printf("agent-session resume: read whether the sandbox still runs failed (session=%s sandbox=%s): %v", record.ID, record.SandboxID, err)
+		log.Printf("agent-session sandbox: read whether the sandbox still runs failed (session=%s sandbox=%s): %v", record.ID, record.SandboxID, err)
 	} else if !up {
 		return true
 	}
@@ -141,9 +141,30 @@ func (s *Service) sandboxClosing(ctx context.Context, record store.AgentSession)
 	}
 	saving, err := s.Retention.Store.AgentSessionsSavingRetainedImage(ctx, []string{record.ID})
 	if err != nil {
-		log.Printf("agent-session resume: read whether the disk is being saved failed (session=%s): %v", record.ID, err)
+		log.Printf("agent-session sandbox: read whether the disk is being saved failed (session=%s): %v", record.ID, err)
 	}
 	return saving[record.ID]
+}
+
+// SandboxClosing answers the SSH gateway (agentsession.SessionSandboxHandler),
+// which reads a session but reaches no runtime: whether sandboxID, which it
+// read the session naming, is closing (sandboxClosing) or no longer the
+// session's. It starts nothing; a login that may wake the session does that
+// through Resume, as its caller.
+func (s *Service) SandboxClosing(ctx context.Context, sessionID, sandboxID string) (bool, error) {
+	if !s.enabled() {
+		return false, core.ErrAgentSessionsUnavailable
+	}
+	record, err := s.Store.GetAgentSession(ctx, sessionID)
+	switch {
+	case err != nil:
+		return false, err
+	case record.SandboxID != sandboxID:
+		return true, nil
+	case liveSandboxPhase(record.Phase):
+		return false, nil
+	}
+	return s.sandboxClosing(ctx, record), nil
 }
 
 // sandboxUp asks the runtime whether the sandbox the session names runs; an

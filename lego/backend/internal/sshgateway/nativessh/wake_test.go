@@ -98,7 +98,7 @@ func (r *liveRows) settle(id, sandboxID string) {
 }
 
 // fakeWaker answers the wake verb as bex-api's Service.Resume would: a
-// started wake moves the session to resuming.
+// started wake moves the session to resuming, with no sandbox of its own yet.
 type fakeWaker struct {
 	rows   *liveRows
 	answer agentsession.SessionWakeResponse
@@ -118,7 +118,7 @@ func (w *fakeWaker) Wake(_ context.Context, req agentsession.SessionWakeRequest)
 	if w.answer.Refusal != "" {
 		return w.answer, nil
 	}
-	w.rows.set(req.SessionID, func(row *store.AgentSession) { row.Phase = agentsessions.PhaseResuming })
+	w.rows.set(req.SessionID, func(row *store.AgentSession) { row.Phase, row.SandboxID = agentsessions.PhaseResuming, "" })
 	return agentsession.SessionWakeResponse{SessionID: req.SessionID, Phase: agentsessions.PhaseResuming}, nil
 }
 
@@ -384,6 +384,94 @@ func TestSSHIntoAClosedSessionWakesItAndOpensTheShell(t *testing.T) {
 	}
 }
 
+// closingAsker answers bex-api's question whether a sandbox is closing, and
+// counts the questions.
+type closingAsker struct {
+	mu      sync.Mutex
+	closing map[string]bool
+	err     error
+	asked   int
+}
+
+func (a *closingAsker) ask(_ context.Context, _, sandboxID string) (bool, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.asked++
+	return a.closing[sandboxID], a.err
+}
+
+func (a *closingAsker) questions() int {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.asked
+}
+
+func (a *closingAsker) wire(s *Server) {
+	s.Apps.(sshgateway.CompositeResolver).AgentSessions.(*agentsessions.SSHResolver).Closing = a.ask
+}
+
+// A login that comes while the last sandbox closes is held for the next one:
+// it wakes the session, and never runs anything in the closing pod, which may
+// still stand. A second login waits for the same start.
+func TestSSHWhileASandboxClosesWaitsForTheNext(t *testing.T) {
+	rows := &liveRows{}
+	id := rows.add(agentsessions.PhaseCompleted, "os-closing")
+	asker := &closingAsker{closing: map[string]bool{"os-closing": true}}
+	g := startWakeGateway(t, "user-1", rows, []string{id}, asker.wire)
+
+	first := g.login(t, id)
+	shell := start(t, first, "uname -a")
+	shell.waitForStderr(t, "bex: starting the sandbox of agent session "+id)
+	other := start(t, g.login(t, id), "echo zed")
+	if calls := g.waker.requests(); len(calls) != 1 || calls[0].SessionID != id || calls[0].Subject != "user-1" {
+		t.Fatalf("wake requests = %+v, want the first login's alone", calls)
+	}
+	rows.settle(id, "os-next")
+	for name, c := range map[string]*command{"shell": shell, "second login": other} {
+		if err := c.wait(t); err != nil || !strings.Contains(c.stdout.String(), "ran in os-next-0") {
+			t.Fatalf("%s: err %v, stdout %q, want it run in the next sandbox", name, err, c.stdout.String())
+		}
+	}
+	for _, run := range g.exec.ran() {
+		if !strings.HasPrefix(run, "os-next-0 ") {
+			t.Fatalf("ran %q, want nothing outside the next sandbox", run)
+		}
+	}
+
+	// Neither the watchdog's ticks nor a later channel ask again.
+	asked := asker.questions()
+	time.Sleep(100 * time.Millisecond)
+	if err := start(t, first, "pwd").wait(t); err != nil || asker.questions() != asked {
+		t.Fatalf("a later channel: err %v after %d more questions, want it run with none", err, asker.questions()-asked)
+	}
+}
+
+// A closing sandbox is refused as a closed one to a caller who may not start
+// the session. One bex-api cannot judge opens as the session names it, and a
+// turn's sandbox is not asked about.
+func TestSSHOpensTheNamedSandboxUnlessItIsClosing(t *testing.T) {
+	rows := &liveRows{}
+	id := rows.add(agentsessions.PhaseCompleted, "os-closing")
+	asker := &closingAsker{closing: map[string]bool{"os-closing": true}}
+	g := startWakeGateway(t, "user-1", rows, []string{id}, asker.wire)
+	g.waker.answer = agentsession.SessionWakeResponse{Refusal: agentsession.SessionWakeForbidden}
+	if _, banner, err := dialWithBanner(g.addr, id, g.signer); err == nil || !strings.Contains(banner, "is not running, and its sandbox has closed") {
+		t.Fatalf("err %v, banner %q, want the closed session's banner", err, banner)
+	}
+
+	turn := rows.add(agentsessions.PhaseRunning, "os-turn")
+	unanswered := &closingAsker{closing: map[string]bool{"os-closing": true, "os-turn": true}, err: errors.New("session sandbox returned status 404")}
+	g = startWakeGateway(t, "user-1", rows, []string{id, turn}, unanswered.wire)
+	for session, pod := range map[string]string{id: "os-closing-0", turn: "os-turn-0"} {
+		if c := start(t, g.login(t, session), "pwd"); c.wait(t) != nil || !strings.Contains(c.stdout.String(), "ran in "+pod) {
+			t.Fatalf("stdout %q stderr %q, want the command run in %s", c.stdout.String(), c.stderr.String(), pod)
+		}
+	}
+	if calls := g.waker.requests(); len(calls) != 0 || unanswered.questions() != 1 {
+		t.Fatalf("%d wakes and %d questions, want none and the finished session's one", len(calls), unanswered.questions())
+	}
+}
+
 // A login that finds the sandbox already starting (resuming, or a turn's
 // first sandbox) waits for it instead of being told to come back, and
 // starts nothing.
@@ -527,17 +615,21 @@ func TestSSHWakeIsOffWithoutTheVerbOrTheCarveOut(t *testing.T) {
 // told on every waiting channel's stderr with exit status 1, and the
 // connection closes.
 func TestSSHWakeThatEndsWithoutASandboxSaysSoAndCloses(t *testing.T) {
+	asker := &closingAsker{closing: map[string]bool{"os-closing": true}}
 	for _, tc := range []struct {
 		name, want, metric string
 		settle             bool
+		sandbox            string
 	}{
-		{"the start failed", "did not start. Connect again to try again", "no_sandbox", true},
-		{"the ceiling passed", "did not start within 300ms", "timed_out", false},
+		{"the start failed", "did not start. Connect again to try again", "no_sandbox", true, ""},
+		{"the start gave the closing sandbox back", "did not start. Connect again to try again", "no_sandbox", true, "os-closing"},
+		{"the ceiling passed", "did not start within 300ms", "timed_out", false, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			rows := &liveRows{}
-			closed := rows.add(agentsessions.PhaseCompleted, "")
+			closed := rows.add(agentsessions.PhaseCompleted, tc.sandbox)
 			g := startWakeGateway(t, "user-1", rows, []string{closed}, func(s *Server) {
+				asker.wire(s)
 				if !tc.settle {
 					s.WakeTimeout = 300 * time.Millisecond
 				}
@@ -547,7 +639,7 @@ func TestSSHWakeThatEndsWithoutASandboxSaysSoAndCloses(t *testing.T) {
 			sftp := start(t, client, "sftp")
 			shell.waitForStderr(t, "starting the sandbox")
 			if tc.settle {
-				rows.settle(closed, "")
+				rows.settle(closed, tc.sandbox)
 			}
 			for name, c := range map[string]*command{"shell": shell, "sftp": sftp} {
 				if err := c.wait(t); !errors.Is(err, exitStatus(1)) {

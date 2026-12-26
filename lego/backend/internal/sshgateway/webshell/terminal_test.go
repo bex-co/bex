@@ -300,6 +300,13 @@ func TestTerminalWaitsForAStartingSandboxThenOpensTheShell(t *testing.T) {
 	}
 }
 
+// closingSandbox has the resolver told that sandbox "os-closing" is closing.
+func closingSandbox(s *Server) {
+	s.AgentSessions.(*agentsessions.SSHResolver).Closing = func(_ context.Context, _, sandboxID string) (bool, error) {
+		return sandboxID == "os-closing", nil
+	}
+}
+
 func TestTerminalWaitEndings(t *testing.T) {
 	for name, tc := range map[string]struct {
 		configure func(*Server)
@@ -311,6 +318,13 @@ func TestTerminalWaitEndings(t *testing.T) {
 		"the start ends without a sandbox": {
 			during: func(g *terminalGateway, id string, _ *websocket.Conn) {
 				g.rows.set(id, agentsessions.PhaseCompleted, "")
+			},
+			reason: endNoSandbox, result: "no_sandbox",
+		},
+		"the start gives the closing sandbox back": {
+			configure: closingSandbox,
+			during: func(g *terminalGateway, id string, _ *websocket.Conn) {
+				g.rows.set(id, agentsessions.PhaseCompleted, "os-closing")
 			},
 			reason: endNoSandbox, result: "no_sandbox",
 		},
@@ -392,13 +406,16 @@ func TestTerminalClosedMidWaitFreesItsSlot(t *testing.T) {
 	}
 }
 
-// A session whose start already ended without a sandbox, a canceled one and
-// an archived one are refused at connect with why; nothing waits.
+// A session whose start already ended without a sandbox, or gave a closing one
+// back, a canceled one and an archived one are refused at connect with why;
+// nothing waits.
 func TestTerminalRefusesAtConnect(t *testing.T) {
-	g := newTerminalGateway(t, nil)
-	closed := g.session(agentsessions.PhaseCompleted, "")
-	if got := wantControl(t, g.open(t, "alice", closed), "error"); got.Reason != endNoSandbox {
-		t.Fatalf("a closed session = %+v, want %s", got, endNoSandbox)
+	g := newTerminalGateway(t, closingSandbox)
+	for _, sandbox := range []string{"", "os-closing"} {
+		closed := g.session(agentsessions.PhaseCompleted, sandbox)
+		if got := wantControl(t, g.open(t, "alice", closed), "error"); got.Reason != endNoSandbox {
+			t.Fatalf("a closed session naming %q = %+v, want %s", sandbox, got, endNoSandbox)
+		}
 	}
 	canceled := g.session(agentsessions.PhaseCanceled, "")
 	if got := wantControl(t, g.open(t, "alice", canceled), "error"); !strings.Contains(got.Message, "was canceled") {
