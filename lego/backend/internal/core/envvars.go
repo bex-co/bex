@@ -18,6 +18,7 @@ package core
 
 import (
 	"context"
+	"errors"
 	"maps"
 
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
@@ -80,6 +81,26 @@ func EnvVarsFrom(ctx context.Context) (EnvVarReader, bool) {
 // as the environment a Blueprint sync writes. It reports whether it consumed
 // the edit; a nil edit means that write stored nothing new.
 type EnvCopyApply func(edit func(*appv1alpha1.App) error) (bool, error)
+
+// CodeEnvironmentRestorationFailed refuses an environment write that failed
+// halfway and could not be taken back.
+const CodeEnvironmentRestorationFailed = "ENVIRONMENT_RESTORATION_FAILED"
+
+type keptVariables struct{ error }
+
+func (k keptVariables) Unwrap() error { return k.error }
+
+// KeepVariables is err, the failure of an environment write, saying that what
+// it wrote could not be taken back either (VariablesKept).
+func KeepVariables(err error) error { return keptVariables{err} }
+
+// VariablesKept reports whether the environment write that failed with err may
+// have left its variables with the service.
+func VariablesKept(err error) bool {
+	var kept keptVariables
+	var coded *CodedError
+	return errors.As(err, &kept) || errors.As(err, &coded) && coded.Code == CodeEnvironmentRestorationFailed
+}
 
 // EnvSeeds are the variables a Blueprint gives a service once: each is written
 // only while the service has none of that name.

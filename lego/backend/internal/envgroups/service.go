@@ -1922,9 +1922,8 @@ func (s *Service) UnlinkService(ctx context.Context, gid, service string, mode D
 	if err := s.requireLinkDeployKeyGrant(ctx, a, mode); err != nil {
 		return LinkStarted{}, err
 	}
-	key := core.AppPublicID(a)
 	mounted := mountsGroup(a, gid)
-	if !mounted && !slices.Contains(g.ServiceLinks, key) {
+	if !mounted && !slices.Contains(g.ServiceLinks, core.AppPublicID(a)) {
 		return LinkStarted{}, nil
 	}
 	// An unlink takes the group's values out of the service's environment
@@ -1939,23 +1938,31 @@ func (s *Service) UnlinkService(ctx context.Context, gid, service string, mode D
 	// A DEPLOY_ONLY roll opens its deploy here (rollout.Tracker.Open).
 	rollCtx, opened := rollout.WithOpenedDeploy(ctx)
 	rollCtx, held := rollout.WithBillingHold(rollCtx)
-	if mounted {
-		if err := s.detachFetched(rollCtx, gid, a, mode, store.TriggerConfigChange); err != nil {
-			return LinkStarted{}, err
-		}
-	}
-	err = s.dropLinks(ctx, gid, key)
-	if err != nil && !errors.Is(err, core.ErrNotFound) {
+	if err := s.unlink(rollCtx, g, a, mounted, mode, store.TriggerConfigChange); err != nil {
 		return LinkStarted{}, err
 	}
-	// A group deleted meanwhile leaves the App detach as the durable outcome.
-	s.RecordEnvGroupLinkChanged(ctx, a, core.AuditVerbUnlinkService, g.ID, g.Name)
 	// Last, as a link's: a refused rebuild leaves the unlink for the next
 	// deploy.
 	if mounted && mode == DeployModeBuildAndDeploy {
 		return s.rebuildChanged(ctx, a)
 	}
 	return heldByBilling(held, LinkStarted{DeployID: opened()})
+}
+
+// unlink takes g off a, in mode and for trigger when a mounts it, and a out of
+// g's links.
+func (s *Service) unlink(ctx context.Context, g store.EnvGroup, a *appv1alpha1.App, mounted bool, mode DeployMode, trigger string) error {
+	if mounted {
+		if err := s.detachFetched(ctx, g.ID, a, mode, trigger); err != nil {
+			return err
+		}
+	}
+	if err := s.dropLinks(ctx, g.ID, core.AppPublicID(a)); err != nil && !errors.Is(err, core.ErrNotFound) {
+		return err
+	}
+	// A group deleted meanwhile leaves the App detach as the durable outcome.
+	s.RecordEnvGroupLinkChanged(ctx, a, core.AuditVerbUnlinkService, g.ID, g.Name)
+	return nil
 }
 
 // dropDeletedLink drops a link whose service no longer exists (w4/183), on the
@@ -2064,11 +2071,15 @@ func validateGroupServiceEnvironment(groupEnvironment, serviceID, serviceEnviron
 	)
 }
 
-// serviceEnvironment is the environment a's service belongs to: the store's
-// row when wired, else the App label.
+// serviceEnvironment is the environment a's service belongs to: where the
+// caller is moving it (core.WithServicePlacement), else the store's row when
+// wired, else the App label.
 func (s *Service) serviceEnvironment(ctx context.Context, a *appv1alpha1.App) (string, error) {
 	if a == nil {
 		return "", nil
+	}
+	if env, moving := core.ServicePlacement(ctx, a.Labels[core.LabelAppID]); moving {
+		return env, nil
 	}
 	if s.ServiceEnvironment != nil {
 		env, err := s.ServiceEnvironment(ctx, a.Labels[core.LabelAppID])
@@ -2470,6 +2481,25 @@ func (s *Service) LinkEnvGroup(ctx context.Context, name, service string) error 
 	}
 	_, err = s.linkFetched(ctx, g.ID, a, false, mode)
 	return err
+}
+
+// UnlinkEnvGroup takes back a link LinkEnvGroup made for a release the sync then
+// did not stamp, and deploys nothing. A service the group does not link is left
+// alone.
+func (s *Service) UnlinkEnvGroup(ctx context.Context, name, service string) error {
+	a, err := s.AuthorizeApp(core.WithDeferredAllowedWriteAudit(ctx), core.RelCanCreate, service)
+	if err != nil {
+		return err
+	}
+	g, found, err := s.findGroupByName(ctx, name)
+	if err != nil || !found {
+		return err
+	}
+	mounted := mountsGroup(a, g.ID)
+	if !mounted && !slices.Contains(g.ServiceLinks, core.AppPublicID(a)) {
+		return nil
+	}
+	return s.unlink(ctx, g, a, mounted, DeployModeNoDeploy, store.TriggerBlueprintSync)
 }
 
 // findGroupByName resolves an env group by its display name WITHIN THE ACTING

@@ -1524,10 +1524,14 @@ type storedServiceEnvironment interface {
 // storedEnvironment is app's environment as the apply's guards judge it
 // (storedServiceEnvironment), "" for none.
 func (r *blueprintActionResolver) storedEnvironment(ctx context.Context, app *appv1alpha1.App) (string, error) {
+	return r.service.storedEnvironment(ctx, app)
+}
+
+func (s *Service) storedEnvironment(ctx context.Context, app *appv1alpha1.App) (string, error) {
 	if app == nil {
 		return "", nil
 	}
-	if se, ok := r.service.EnvGroups.(storedServiceEnvironment); ok {
+	if se, ok := s.EnvGroups.(storedServiceEnvironment); ok {
 		return se.StoredServiceEnvironment(ctx, app)
 	}
 	return app.Labels[core.LabelEnvironment], nil

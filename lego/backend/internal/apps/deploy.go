@@ -239,6 +239,9 @@ type EnvGroupApplier interface {
 	// rollout.WithSaveOnly the link waits for the release the caller is about
 	// to stamp instead of deploying itself (w36/035).
 	LinkEnvGroup(ctx context.Context, name, service string) error
+	// UnlinkEnvGroup takes such a waiting link back, when the caller stamped no
+	// release. Idempotent.
+	UnlinkEnvGroup(ctx context.Context, name, service string) error
 	// SetGroupEnvironment assigns the named group to an environment, or to
 	// workspace scope for "". Called after ApplyEnvGroup when a Blueprint env
 	// group is declared under a projects[].environments[] nesting, or under
@@ -2065,6 +2068,7 @@ func (s *Service) applyStackServices(ctx context.Context, st parsedStack, appsBy
 		return nil, err
 	}
 	tracker := blueprintSyncActionTrackerFrom(ctx)
+	ctx = core.WithAuditVerb(ctx, core.CurrentVerb(ctx)) // for the closures below
 	acyclicDeps := acyclicServiceDeps(st.services)
 	views := make(map[string]AppView, len(st.services))
 	order, err := s.groupLinkersLast(ctx, referencedFirst(st.services, appsByName), appsByName, leaving)
@@ -2089,7 +2093,8 @@ func (s *Service) applyStackServices(ctx context.Context, st parsedStack, appsBy
 			return nil, err
 		}
 		provisional := resolveProvisionalRefs(&svc, laterRefs, st, s.BaseDomain)
-		if assignment := assignments[svc.grouping]; assignment.ID != "" {
+		assignment := assignments[svc.grouping]
+		if assignment.ID != "" {
 			svc.req.EnvironmentID = assignment.ID
 			svc.req.EnvironmentSpecified = true
 		} else if svc.ungrouped {
@@ -2126,16 +2131,21 @@ func (s *Service) applyStackServices(ctx context.Context, st parsedStack, appsBy
 			held[svc.req.Name], v = u, s.view(app)
 		case app != nil && svc.seeded():
 			u := &envServiceUpdate{deferredService: deferredService{req: svc.req, fields: svc.fields, app: app}}
-			if seeds, taken := pending[svc.req.Name]; taken {
-				u.seeds = seeds
-				err = s.writeStackCopies(ctx, svc, app, nil, u, appsByName, carriers)
-				delete(pending, svc.req.Name)
-			} else {
-				err = s.seedStackService(ctx, svc, app, seeding, s.envCompanion(ctx, u, appsByName, carriers))
-			}
+			err = s.moveStackService(ctx, svc, app, assignment, func() error {
+				if seeds, taken := pending[svc.req.Name]; taken {
+					u.seeds = seeds
+					return s.writeStackCopies(ctx, svc, app, nil, u, appsByName, carriers)
+				}
+				return s.seedStackService(ctx, svc, app, seeding, s.envCompanion(ctx, u, appsByName, carriers))
+			})
+			delete(pending, svc.req.Name)
 			v, app = u.view, u.app
 		default:
-			v, app, err = s.applyStackService(ctx, svc.req, svc.fields, appsByName, carriers)
+			err = s.moveStackService(ctx, svc, app, assignment, func() error {
+				var err error
+				v, app, err = s.applyStackService(ctx, svc.req, svc.fields, appsByName, carriers)
+				return err
+			})
 		}
 		if err != nil {
 			tracker.fail(ctx, BlueprintResourceService, svc.req.Name, err)
@@ -2229,7 +2239,12 @@ func (s *Service) applyStackServices(ctx context.Context, st parsedStack, appsBy
 				return nil, err
 			}
 		}
-		if err := s.writeStackCopies(ctx, svc, app, values, u, appsByName, carriers); err != nil {
+		if u != nil {
+			svc.req = u.req // with the place the first pass resolved
+		}
+		if err := s.moveStackService(ctx, svc, app, assignments[svc.grouping], func() error {
+			return s.writeStackCopies(ctx, svc, app, values, u, appsByName, carriers)
+		}); err != nil {
 			tracker.fail(ctx, BlueprintResourceService, svc.req.Name, err)
 			return nil, err
 		}
@@ -6058,8 +6073,8 @@ func stackServiceTarget(ctx context.Context, app *appv1alpha1.App) (context.Cont
 
 // stackEnvironmentChange probes the environment half of a stack re-apply:
 // whether the request's explicit grouping differs from the existing service's
-// environment/project/isolation labels. An unspecified environment reports no
-// change.
+// environment/project/isolation labels, or an earlier sync left its row behind
+// them. An unspecified environment reports no change.
 func (s *Service) stackEnvironmentChange(ctx context.Context, req CreateRequest, existing *appv1alpha1.App) (core.EnvironmentAssignment, bool, error) {
 	if !req.EnvironmentSpecified {
 		return core.EnvironmentAssignment{}, false, nil
@@ -6076,7 +6091,15 @@ func (s *Service) stackEnvironmentChange(ctx context.Context, req CreateRequest,
 		return core.EnvironmentAssignment{}, false, err
 	}
 	diff := diffPlacement(existing.Labels, assignment)
-	return assignment, diff.moved() || diff.isolation, nil
+	if diff.moved() || diff.isolation {
+		return assignment, true, nil
+	}
+	if _, marked := existing.Annotations[core.AnnotServiceMove]; !marked {
+		return assignment, false, nil
+	}
+	// A move whose App write landed and whose row did not follow is finished.
+	from, err := s.storedEnvironment(ctx, existing)
+	return assignment, from != assignment.ID, err
 }
 
 // placementDiff is how the placement a resource's labels hold differs from an
@@ -6161,7 +6184,9 @@ func (s *Service) patchChangedStackService(ctx context.Context, req CreateReques
 	if existing.Spec.MaintenanceMode != nil {
 		currentMaintenance = existing.Spec.MaintenanceMode.DeepCopy()
 	}
-	deploySpecChanged := actualSpecChanged && !maintenanceOnly
+	// Variables the sync wrote to the service's store go with its move too: in a
+	// write of their own, the service would reach its new environment without them.
+	deploySpecChanged := actualSpecChanged && !maintenanceOnly || changes.environmentChanged && req.applyCopiedEnv != nil
 	// A Blueprint sync or deploy that changes the service's settings records
 	// each change as its own setter does (w9/091, w9/092): a managed App's
 	// row-owned settings once persistBlueprintIntent's rows change, everything
@@ -6249,12 +6274,12 @@ func (s *Service) patchChangedStackService(ctx context.Context, req CreateReques
 	if changes.initialHookChanged {
 		metav1.SetMetaDataAnnotation(&existing.ObjectMeta, initialDeployHookAnnotation, req.InitialDeployHook)
 	}
-	// A managed App's move is recorded as its row takes it; one with no row
-	// moves when the patch below lands.
-	var labelMove *core.ServiceMove
+	// The patch below carries the service's new place with its settings, and
+	// its row follows (stackServiceMove).
+	var move *stackServiceMove
 	if changes.environmentChanged {
 		var err error
-		if labelMove, err = s.applyEnvironmentChange(ctx, existing, changes.assignment); err != nil {
+		if move, err = s.stampStackServiceMove(ctx, existing, changes.assignment); err != nil {
 			return AppView{}, err
 		}
 	}
@@ -6265,10 +6290,14 @@ func (s *Service) patchChangedStackService(ctx context.Context, req CreateReques
 	resourcemeta.Touch(existing, s.Now())
 	deployed := false
 	if deploySpecChanged {
-		// The link guard reads where the sync places the service from its row.
-		// One with no row moves with the write below, so it links after.
-		if !hold && labelMove == nil {
-			if err := s.linkGroupsForRelease(ctx, req.Name, live, req.groupLinks); err != nil {
+		// The link guard judges the service where the sync places it, which its
+		// row does not say yet. One with no row links after the write below.
+		if !hold && (move == nil || move.managed) {
+			linkCtx := ctx
+			if move != nil {
+				linkCtx = core.WithServicePlacement(ctx, managedAppID(existing), changes.assignment.ID)
+			}
+			if err := s.linkGroupsForRelease(linkCtx, req.Name, live, req.groupLinks); err != nil {
 				return AppView{}, err
 			}
 		}
@@ -6283,6 +6312,11 @@ func (s *Service) patchChangedStackService(ctx context.Context, req CreateReques
 	if req.copiedEnvCommitted != nil && deploySpecChanged {
 		*req.copiedEnvCommitted = true
 	}
+	if move != nil {
+		if err := s.finishStackServiceMove(ctx, existing, move); err != nil {
+			return AppView{}, err
+		}
+	}
 	if repoLeft && read.Spec.CloneSecret != "" && existing.Spec.CloneSecret == "" {
 		if err := s.deleteCloneSecret(ctx, existing.Namespace, existing.Name); err != nil {
 			log.Printf("apps: clear clone secret for %s after a Blueprint source change: %v", existing.Name, err)
@@ -6294,9 +6328,6 @@ func (s *Service) patchChangedStackService(ctx context.Context, req CreateReques
 	recordHostClaims(ctx, existing)
 	if s.Kick != nil {
 		s.Kick()
-	}
-	if labelMove != nil {
-		s.RecordServiceMoved(ctx, core.AuditVerbEnvironmentServiceMoved, existing, *labelMove)
 	}
 	if settingsBefore != nil {
 		s.recordStackSettingChanges(ctx, existing, settingsBefore, &final.Spec)
@@ -6658,62 +6689,6 @@ func initialDeployHookState(req CreateRequest, existing *appv1alpha1.App, desire
 	markHookRan = ran && existing.Annotations[initialDeployHookRanAnnotation] == ""
 	hookChanged = !ran && existing.Annotations[initialDeployHookAnnotation] != req.InitialDeployHook
 	return markHookRan, hookChanged
-}
-
-// applyEnvironmentChange applies the environment half of a Blueprint re-apply
-// onto the App's labels/spec and records the assignment on its store row.
-//
-// A move to another project or environment is recorded as the REST move
-// records it (w9/093): service_moved, by the apply's own actor. A managed
-// App's is recorded once its row takes it, the placement a resync keeps even
-// if the patch then fails, so a retry that finds the row moved records
-// nothing. An App with no row is placed by its labels alone, so the move is
-// returned, for the caller to record once the patch lands. A change of network
-// isolation alone moves nothing.
-func (s *Service) applyEnvironmentChange(ctx context.Context, existing *appv1alpha1.App, assignment core.EnvironmentAssignment) (*core.ServiceMove, error) {
-	fromProject, fromEnvironment := existing.Labels[core.LabelProject], existing.Labels[core.LabelEnvironment]
-	left := leftEnvironment(fromEnvironment, assignment.ID)
-	exit, err := s.ExitGuards.Load(ctx, s.resolveTenantID(ctx))
-	if err != nil {
-		return nil, err
-	}
-	if exit, err = s.linkedEnvGroupHold(ctx, existing, exit); err != nil {
-		return nil, err
-	}
-	if assignment.ID == "" {
-		delete(existing.Labels, core.LabelProject)
-		delete(existing.Labels, core.LabelEnvironment)
-		delete(existing.Labels, core.LabelNetworkIsolation)
-		// Leaving the environment sheds its inbound-IP layer (w4/m28).
-		existing.Spec.EnvironmentIPAllowList = nil
-	} else {
-		// Joining (or switching) inherits the environment's labels +
-		// inbound-IP layer (w4/m28); the delete covers switching to an
-		// environment without isolation, which the stamp leaves alone.
-		delete(existing.Labels, core.LabelNetworkIsolation)
-		stampEnvironmentMembership(existing, assignment)
-	}
-	if appID := managedAppID(existing); appID != "" {
-		environmentStore, ok := s.Store.(EnvironmentAssigner)
-		if !ok {
-			return nil, core.ErrWorkspacesUnavailable
-		}
-		// The store vets the environment the row leaves (w4/m232).
-		move, err := environmentStore.SetAppEnvironment(ctx, appID, assignment.ProjectID, assignment.ID, exit)
-		if err != nil {
-			return nil, fmt.Errorf("assigning Blueprint environment: %w", err)
-		}
-		if move != nil {
-			s.RecordServiceMoved(ctx, core.AuditVerbEnvironmentServiceMoved, existing, *move)
-		}
-		return nil, nil
-	}
-	// No store row: the CR label (read before the regroup above) is the only
-	// placement there is.
-	if err := exit(left...); err != nil {
-		return nil, err
-	}
-	return placementMove(fromProject, fromEnvironment, existing.Labels[core.LabelProject], existing.Labels[core.LabelEnvironment]), nil
 }
 
 // linkedEnvGroupHold extends exit with the rule Render's server applies to

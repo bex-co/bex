@@ -170,6 +170,45 @@ func TestAPassRepairsOnlyMembersThatEnforceOtherRules(t *testing.T) {
 	}
 }
 
+// While a Blueprint sync has written only one of a service's App and its row, a
+// pass leaves the App in the environment the sync wrote it in, with what that
+// one has saved. Once the two agree it takes the mark of the move off.
+func TestAPassLeavesAServiceASyncIsMovingWhereItsAppIs(t *testing.T) {
+	for _, tc := range []struct{ app, row, want, mark string }{
+		{app: "env-a", row: "env-b", want: "env-a", mark: "env-a/env-b"}, // its row went first
+		{app: "env-b", row: "env-a", want: "env-b", mark: "env-a/env-b"}, // its App went first
+		{app: "env-a", row: "env-a", want: "env-a", mark: "env-a/env-b"}, // about to begin
+		{app: "env-b", row: "env-b", want: "env-b"},                      // over
+		{app: "env-a", row: "", want: ""},                                // moved on by hand
+	} {
+		r, st, cl := rulesReconciler(t)
+		st.environments["env-a"] = Environment{ID: "env-a", ProjectID: "prj-a", TenantID: "tea-a", IPAllowList: officeOnly, NetworkIsolationEnabled: true}
+		st.environments["env-b"] = Environment{ID: "env-b", ProjectID: "prj-a", TenantID: "tea-a", IPAllowList: allowAll}
+		app := st.member(t, r, cl, "service", tc.app, nil, "").(*appv1alpha1.App)
+		core.MarkServiceMove(app, "env-a", "env-b")
+		if err := cl.Update(t.Context(), app); err != nil {
+			t.Fatal(err)
+		}
+		row := st.apps[app.Labels[LabelAppID]]
+		if row.EnvironmentID = tc.row; tc.row == "" {
+			row.ProjectID = ""
+		}
+		st.apps[row.ID] = row
+
+		after := passed(t, r, cl, passed(t, r, cl, app)).(*appv1alpha1.App)
+		var rules MemberRules
+		if tc.want != "" {
+			rules = st.environments[tc.want].MemberRules()
+		}
+		if got := after.Labels[core.LabelEnvironment]; got != tc.want || !rules.enforcedBy(after, tc.want) {
+			t.Errorf("App in %q and row in %q: a pass leaves the App in %q with labels %v and %v", tc.app, tc.row, got, after.Labels, *environmentLayer(after))
+		}
+		if got := after.Annotations[core.AnnotServiceMove]; got != tc.mark {
+			t.Errorf("App in %q and row in %q: marked %q, want %q", tc.app, tc.row, got, tc.mark)
+		}
+	}
+}
+
 // A service in no environment enforces no environment's rules.
 func TestAPassTakesRulesFromAServiceInNoEnvironment(t *testing.T) {
 	r, st, cl := rulesReconciler(t)

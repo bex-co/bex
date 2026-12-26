@@ -1082,6 +1082,28 @@ func parseObservedTime(value string) (time.Time, bool) {
 	return at.UTC(), err == nil
 }
 
+// placeDesired gives d the project and environment that cur, its App, is to have,
+// and reports whether they are cur's own rather than the row's. The row was read
+// before the App, so a move in between shows on the App alone. Its label is the
+// network identity of the service's pods, and is not taken back to where the
+// service was. Nor is it taken to where a sync has yet to write the App with its
+// settings, or back from there while the row is behind.
+func (r *Reconciler) placeDesired(ctx context.Context, d *DesiredApp, cur *appv1alpha1.App) (left bool, err error) {
+	if cur.Labels[core.LabelEnvironment] == d.EnvironmentID {
+		return false, nil
+	}
+	row, err := r.Store.GetApp(ctx, d.ID)
+	if err != nil || core.ServiceMoveOpen(cur, row.EnvironmentID) {
+		d.ProjectID, d.EnvironmentID = cur.Labels[core.LabelProject], cur.Labels[core.LabelEnvironment]
+		if err != nil && !errors.Is(err, ErrNotFound) {
+			return true, fmt.Errorf("read the environment of App %s: %w", cur.Name, err)
+		}
+		return true, nil
+	}
+	d.ProjectID, d.EnvironmentID = row.ProjectID, row.EnvironmentID
+	return false, nil
+}
+
 // ReconcileOnce drives one full pass: desired rows vs. existing managed CRs →
 // create / update / delete, then copies each CR's status back to its row.
 // Per-app failures are collected, not fatal — one bad row can't block the rest.
@@ -1189,18 +1211,9 @@ func (r *Reconciler) ReconcileOnce(ctx context.Context) error {
 				log.Printf("controlplane: backfill type for %s: %v", cur.Name, err)
 			}
 		}
-		// The row was read before the App, so a move in between shows on the App
-		// alone. Its label is the network identity of the service's pods, and
-		// is not taken back to where the service was.
-		if cur.Labels[core.LabelEnvironment] != d.EnvironmentID {
-			row, err := r.Store.GetApp(ctx, d.ID)
-			if err != nil {
-				if !errors.Is(err, ErrNotFound) {
-					errs = append(errs, fmt.Errorf("read the environment of App %s: %w", cur.Name, err))
-				}
-				row.ProjectID, row.EnvironmentID = cur.Labels[core.LabelProject], cur.Labels[core.LabelEnvironment]
-			}
-			d.ProjectID, d.EnvironmentID = row.ProjectID, row.EnvironmentID
+		openMove, err := r.placeDesired(ctx, &d, cur)
+		if err != nil {
+			errs = append(errs, err)
 		}
 		// Project desired spec only; observed status (phase/url) is read from
 		// the CR by bex-api, never copied back into Postgres. Labels are
@@ -1225,6 +1238,9 @@ func (r *Reconciler) ReconcileOnce(ctx context.Context) error {
 		before := cur.Spec
 		specChanged := applyOwnedSpec(&cur.Spec, want)
 		labelsChanged := stampLabels(cur, d, r.identity(), r.ManagedOIDC)
+		if !openMove && core.ServiceMoveOver(cur, d.EnvironmentID) {
+			labelsChanged = core.EndServiceMove(cur)
+		}
 		if specChanged || labelsChanged {
 			err := holdCopiedSource(cur, before)
 			if err == nil {
@@ -1239,7 +1255,8 @@ func (r *Reconciler) ReconcileOnce(ctx context.Context) error {
 				continue
 			}
 		}
-		if !d.EnvironmentRules.enforcedBy(cur, d.EnvironmentID) {
+		// d has the rules of the row's environment, not of one the App is left in.
+		if openMove || !d.EnvironmentRules.enforcedBy(cur, d.EnvironmentID) {
 			strays.add(d.EnvironmentID, cur)
 		}
 		if !rules.enforcedBy(cur) {

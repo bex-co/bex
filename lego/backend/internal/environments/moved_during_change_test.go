@@ -153,3 +153,50 @@ func TestAServiceThatCannotBeFollowedFailsNoOtherCall(t *testing.T) {
 		}
 	})
 }
+
+// A service that a Blueprint sync has moved in its App alone, or in its row
+// alone, stays as the sync wrote it while the settings of either environment
+// change. A move by hand takes it where it says.
+func TestAServiceASyncIsMovingIsLeftToIt(t *testing.T) {
+	for _, at := range []int{0, 1} { // where the App is; the row is in the other
+		svc, st, app, envs := movingFixture(t)
+		a := getApp(t, svc.Client, st.service)
+		core.MarkServiceMove(a, envs[0], envs[1])
+		a.Labels[core.LabelEnvironment] = envs[at]
+		if err := svc.Client.Update(context.Background(), a); err != nil {
+			t.Fatal(err)
+		}
+		_, before, _ := app()
+		row := envs[1-at]
+		st.assign[envs[at]] = map[string]bool{}
+		st.assign[row] = map[string]bool{st.service: true}
+
+		if _, err := svc.SetACL(ctxAs("user-a"), row, ProtectedStatusUnprotected, true, vpnOnly); err != nil {
+			t.Fatal(err)
+		}
+		if in, layer, isolation := app(); in != envs[at] || !slices.Equal(layer, before) || isolation != "" {
+			t.Errorf("the App in environment %d is labeled %q of %v, enforces %v, isolated in %q", at, in, envs, layer, isolation)
+		}
+
+		if _, err := svc.SetServices(ctxAs("user-a"), envs[2], []string{st.service}); err != nil {
+			t.Fatal(err)
+		}
+		if in, _, _ := app(); in != envs[2] || getApp(t, svc.Client, st.service).Annotations[core.AnnotServiceMove] != "" {
+			t.Errorf("moved by hand from environment %d: labeled %q, want %q and no mark", at, in, envs[2])
+		}
+	}
+
+	// Nor does a mark left behind keep a move by hand between the same two.
+	svc, st, app, envs := movingFixture(t)
+	a := getApp(t, svc.Client, st.service)
+	core.MarkServiceMove(a, envs[0], envs[1])
+	if err := svc.Client.Update(context.Background(), a); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.SetServices(ctxAs("user-a"), envs[1], []string{st.service}); err != nil {
+		t.Fatal(err)
+	}
+	if in, _, _ := app(); in != envs[1] {
+		t.Errorf("moved by hand with a mark left behind: labeled %q, want %q", in, envs[1])
+	}
+}

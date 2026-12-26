@@ -244,6 +244,11 @@ func (f *fakeEnvGroups) LinkEnvGroup(_ context.Context, name, service string) er
 	return nil
 }
 
+func (f *fakeEnvGroups) UnlinkEnvGroup(_ context.Context, name, service string) error {
+	f.links = slices.DeleteFunc(f.links, func(link string) bool { return link == name+"->"+service })
+	return nil
+}
+
 // LinkedGroupNames replays the link log for a, keeping each group's first
 // link as the real idempotent append does.
 func (f *fakeEnvGroups) LinkedGroupNames(_ context.Context, a *appv1alpha1.App) ([]string, error) {

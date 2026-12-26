@@ -143,8 +143,8 @@ func (s addedGroupStack) observed(t *testing.T, manifest string) (triggers []str
 }
 
 // scoped is s.base with each write of web checked: one that gives it "shared"
-// finds the group in web's environment or in none, by its row when the group
-// waits for a deploy, and by the label its pods run under once it does not.
+// finds the group in web's environment or in none, by the label its pods run
+// under. While the group waits for a deploy, web may still be on its way there.
 func (s addedGroupStack) scoped(t *testing.T) client.Client {
 	return interceptor.NewClient(s.base.(client.WithWatch), interceptor.Funcs{
 		Patch: func(ctx context.Context, cl client.WithWatch, obj client.Object, patch client.Patch, opts ...client.PatchOption) error {
@@ -162,16 +162,14 @@ func (s addedGroupStack) scoped(t *testing.T) client.Client {
 			if err != nil {
 				return err
 			}
-			env, err := s.groups.StoredServiceEnvironment(s.ctx, a)
-			if err != nil {
-				return err
+			in, env := ids.EnvironmentStorageID(g.EnvironmentID), a.Labels[core.LabelEnvironment]
+			if in == "" || in == env {
+				return nil
 			}
-			if slices.Contains(a.Spec.EnvFromSecrets, s.shared+"-env") {
-				env = a.Labels[core.LabelEnvironment]
+			if moving, judged := core.ServicePlacement(ctx, managedAppID(a)); !slices.Contains(a.Spec.EnvFromSecrets, s.shared+"-env") && judged && moving == in {
+				return nil
 			}
-			if in := ids.EnvironmentStorageID(g.EnvironmentID); in != "" && in != env {
-				t.Errorf("web, in %q, was given a group in %q", env, in)
-			}
+			t.Errorf("web, in %q, was given a group in %q", env, in)
 			return nil
 		},
 	})

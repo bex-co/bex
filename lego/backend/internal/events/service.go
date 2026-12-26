@@ -514,6 +514,7 @@ var eventTypes = map[string]string{
 	"envgroups.LinkService":                 TypeEnvGroupLinked,
 	"envgroups.UnlinkService":               TypeEnvGroupUnlinked,
 	"envgroups.LinkEnvGroup":                TypeEnvGroupLinked, // blueprint fromGroup (w1/m35)
+	"envgroups.UnlinkEnvGroup":              TypeEnvGroupUnlinked,
 	"deploys.RegenerateDeployHook":          TypeDeployHookRegenerated,
 	"jobs.Create":                           TypeJobStarted,
 	"jobs.Cancel":                           TypeJobCanceled,

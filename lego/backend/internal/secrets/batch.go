@@ -757,7 +757,7 @@ func envUpdateRestored() error {
 
 func envRestorationFailed() error {
 	return core.NewConflictError(
-		"ENVIRONMENT_RESTORATION_FAILED",
+		core.CodeEnvironmentRestorationFailed,
 		"the environment update failed and could not be safely restored; refresh before retrying",
 		nil,
 	)
@@ -942,7 +942,7 @@ func (s *Service) compensateEnvironment(ctx context.Context, txn envPatchTxn, ca
 	}
 	switch {
 	case len(compensation) > 0:
-		return errors.Join(append([]error{cause}, compensation...)...)
+		return core.KeepVariables(errors.Join(append([]error{cause}, compensation...)...))
 	case replaced:
 		return cause
 	case superseded:

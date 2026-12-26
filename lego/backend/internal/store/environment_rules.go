@@ -188,12 +188,16 @@ func (r *Reconciler) repairMember(ctx context.Context, member client.Object, env
 }
 
 // environmentOf is the environment member is in now, "" for none: its row's for
-// a service, whose label follows the row, and a datastore's label, which is its
-// membership.
+// a service, whose label follows the row, except while a sync moves it
+// (core.ServiceMoveOpen), and a datastore's label, which is its membership.
 func (r *Reconciler) environmentOf(ctx context.Context, member client.Object) (string, error) {
-	if _, ok := member.(*appv1alpha1.App); !ok {
+	app, ok := member.(*appv1alpha1.App)
+	if !ok {
 		return member.GetLabels()[core.LabelEnvironment], nil
 	}
-	row, err := r.Store.GetApp(ctx, member.GetLabels()[LabelAppID])
+	row, err := r.Store.GetApp(ctx, app.Labels[LabelAppID])
+	if err == nil && core.ServiceMoveOpen(app, row.EnvironmentID) {
+		return app.Labels[core.LabelEnvironment], nil
+	}
 	return row.EnvironmentID, err
 }

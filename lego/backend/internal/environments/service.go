@@ -1262,7 +1262,7 @@ type ProjectMemberClearer struct{ *Service }
 // verbs never see the departure (the app already dropped out of
 // ListEnvironmentServices by the time this runs).
 func (c *ProjectMemberClearer) ClearServiceEnvironmentLayer(ctx context.Context, serviceIDs []string) error {
-	return c.syncServiceLayers(ctx, store.Environment{}, serviceIDs, nil)
+	return c.syncServiceLayers(ctx, store.Environment{}, serviceIDs, nil, nil)
 }
 
 // ClearMembersForProject clears the environment-projected layer from every
@@ -1797,7 +1797,7 @@ func (s *Service) SetServices(ctx context.Context, id string, serviceIDs []strin
 		return EnvironmentView{}, err
 	}
 	// A replacement re-stamps every member, not only the arrivals.
-	if err := s.syncServiceLayers(ctx, e, servicesLeaving(moves, e.ID), sids); err != nil {
+	if err := s.syncServiceLayers(ctx, e, servicesLeaving(moves, e.ID), sids, servicesArriving(moves, e.ID)); err != nil {
 		return EnvironmentView{}, err
 	}
 	if err := s.settle(ctx, e.ID, e.MemberRules()); err != nil {
@@ -1837,7 +1837,7 @@ func (s *Service) changeServices(ctx context.Context, id string, serviceIDs []st
 	for _, sid := range leaving {
 		changed = append(changed, memberChange{id: sid, from: placement{environment: e.ID}})
 	}
-	return e, changed, s.syncServiceLayers(ctx, e, leaving, arriving)
+	return e, changed, s.syncServiceLayers(ctx, e, leaving, arriving, arriving)
 }
 
 // returnServices moves the named services that are still in environment fromID
@@ -1851,13 +1851,8 @@ func (s *Service) returnServices(ctx context.Context, fromID, toID string, servi
 	if err != nil {
 		return err
 	}
-	var arriving []string
-	for _, mv := range moves {
-		if ptr.Deref(mv.EnvironmentTo, "") == to.ID {
-			arriving = append(arriving, mv.ServiceID)
-		}
-	}
-	if err := s.syncServiceLayers(ctx, to, nil, arriving); err != nil {
+	arriving := servicesArriving(moves, to.ID)
+	if err := s.syncServiceLayers(ctx, to, nil, arriving, arriving); err != nil {
 		return err
 	}
 	return s.settle(ctx, to.ID, to.MemberRules())
@@ -1874,7 +1869,7 @@ func (s *Service) releaseServices(ctx context.Context, id, projectID string, ser
 	if err != nil {
 		return err
 	}
-	return s.syncServiceLayers(ctx, e, servicesLeaving(moves, e.ID), nil)
+	return s.syncServiceLayers(ctx, e, servicesLeaving(moves, e.ID), nil, nil)
 }
 
 // moveServices runs one service-placement write on environment id behind the
@@ -1941,14 +1936,25 @@ func servicesLeaving(moves []core.ServicePlacementChange, environmentID string) 
 	return leaving
 }
 
+// servicesArriving is the services a placement diff brought into environmentID.
+func servicesArriving(moves []core.ServicePlacementChange, environmentID string) []string {
+	var arriving []string
+	for _, mv := range moves {
+		if ptr.Deref(mv.EnvironmentTo, "") == environmentID && ptr.Deref(mv.EnvironmentFrom, "") != environmentID {
+			arriving = append(arriving, mv.ServiceID)
+		}
+	}
+	return arriving
+}
+
 // syncServiceLayers projects environment rules onto the services a write has
 // just placed: leaving, now in none, lose the isolation label and the
-// inbound-IP layer (w4/m28), and members carry e's current ones. It follows any
-// that another call has moved on.
-func (s *Service) syncServiceLayers(ctx context.Context, e store.Environment, leaving, members []string) error {
-	err := s.stampServices(ctx, leaving, "", store.MemberRules{})
+// inbound-IP layer (w4/m28), and members, of which arriving are new to e, carry
+// e's current ones. It follows any that another call has moved on.
+func (s *Service) syncServiceLayers(ctx context.Context, e store.Environment, leaving, members, arriving []string) error {
+	err := s.stampServices(ctx, leaving, "", store.MemberRules{}, leaving...)
 	if err == nil {
-		err = s.stampServices(ctx, members, e.ID, e.MemberRules())
+		err = s.stampServices(ctx, members, e.ID, e.MemberRules(), arriving...)
 	}
 	stamped := stampedAs(leaving, "")
 	maps.Copy(stamped, stampedAs(members, e.ID))
@@ -2871,7 +2877,9 @@ func toView(e store.Environment, serviceIDs, databaseIDs, keyValueIDs, envGroupI
 // its environment, or the environment itself being deleted. The environment
 // label is the pod identity the isolation boundary selects (w4/m342), so a move
 // stamps it at once rather than at the next projector resync. An App already in
-// the wanted state is not patched.
+// the wanted state is not patched, and neither is one that a Blueprint sync is
+// moving here with its settings, or from here (core.ServiceMoveOpen), unless
+// the call itself moved it, as moved says.
 //
 // Every App is fetched via AuthorizeApp — the same authorize-and-audit seam
 // apps.Service itself uses — so each fan-out write is individually authorized
@@ -2879,7 +2887,7 @@ func toView(e store.Environment, serviceIDs, databaseIDs, keyValueIDs, envGroupI
 // level. Client nil (no k8s cluster wired — unit tests, or a DB-less deploy) is
 // a no-op: the same degrade every other CR-touching feature uses, never a panic
 // on a nil client.
-func (s *Service) stampServices(ctx context.Context, names []string, environmentID string, rules store.MemberRules) error {
+func (s *Service) stampServices(ctx context.Context, names []string, environmentID string, rules store.MemberRules, moved ...string) error {
 	if s.Client == nil {
 		return nil
 	}
@@ -2897,9 +2905,13 @@ func (s *Service) stampServices(ctx context.Context, names []string, environment
 			}
 			return err
 		}
+		if core.ServiceMoveOpen(a, environmentID) && !slices.Contains(moved, name) {
+			continue
+		}
 		before := a.DeepCopy()
-		moved := core.SetLabel(a, core.LabelEnvironment, environmentID)
-		if !rules.Stamp(a, environmentID) && !moved {
+		changed := core.SetLabel(a, core.LabelEnvironment, environmentID)
+		changed = core.EndServiceMove(a) || changed
+		if !rules.Stamp(a, environmentID) && !changed {
 			continue
 		}
 		if err := s.Client.Patch(ctx, a, client.MergeFrom(before)); err != nil {

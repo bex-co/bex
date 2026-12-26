@@ -42,6 +42,9 @@ type blueprintGroupingTestStore struct {
 	// SetAppEnvironment last wrote them; a row it has not written holds the
 	// placement it was created with.
 	placements map[string][2]string
+	// placing, when set, is called before SetAppEnvironment writes a row; an
+	// error refuses the write.
+	placing func() error
 	// plan is the workspace's plan as a grouping transaction reads it.
 	plan string
 }
@@ -139,6 +142,11 @@ func (s *blueprintGroupingTestStore) SetAppEnvironment(_ context.Context, appID,
 	}
 	if from[1] != "" && from[1] != environmentID && exit != nil {
 		if err := exit(from[1]); err != nil {
+			return nil, err
+		}
+	}
+	if s.placing != nil {
+		if err := s.placing(); err != nil {
 			return nil, err
 		}
 	}

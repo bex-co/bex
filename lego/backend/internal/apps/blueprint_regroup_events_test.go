@@ -181,43 +181,41 @@ func TestManagedBlueprintRegroupRecordsServiceMoved(t *testing.T) {
 	}
 }
 
-// A managed App's move is recorded when its row moves, so an apply whose
-// patch fails and its retry record it once, whether or not the projector
-// brought the App's labels to the row's placement in between.
+// A managed App's move is recorded when its row moves, which is once its App
+// has: an apply that fails before that records none, and the one that finishes
+// the move records it once.
 func TestManagedBlueprintRegroupIsRecordedOnceAcrossARetry(t *testing.T) {
-	for _, resynced := range []bool{false, true} {
-		t.Run(fmt.Sprintf("resynced=%t", resynced), func(t *testing.T) {
+	for _, landed := range []bool{false, true} {
+		t.Run(fmt.Sprintf("landed=%t", landed), func(t *testing.T) {
 			svc, base, sink, ctx, st := groupingStackService(t)
 			if _, err := svc.DeployStack(ctx, DeployRequest{OwnerID: "tea-a", Manifest: groupedImageService("shop", "staging")}); err != nil {
 				t.Fatalf("create: %v", err)
 			}
 			sink.events = nil
 			staging, production := groupingAt(t, st, "shop", "staging"), groupingAt(t, st, "shop", "production")
-			moved := groupedImageService("shop", "production")
-			svc.Client = refusingAppPatches(base)
+			moved, left := groupedImageService("shop", "production"), staging
+			if landed {
+				st.placing, left = func() error { return errors.New("the store refused the row") }, production
+			} else {
+				svc.Client = refusingAppPatches(base)
+			}
 			if _, err := svc.DeployStack(ctx, DeployRequest{OwnerID: "tea-a", Manifest: moved}); err == nil {
-				t.Fatal("want the deploy to fail at its patch")
+				t.Fatal("want the deploy to fail")
 			}
-			want := []string{"environments.MoveService " + staging + "->" + production + " by id-a"}
-			if got := regroupRows(sink); !slices.Equal(got, want) {
-				t.Fatalf("the failed apply recorded %v, want the row's move %v", got, want)
+			if got := regroupRows(sink); len(got) != 0 {
+				t.Fatalf("the failed apply recorded %v, want nothing", got)
 			}
-			app := getTenantApp(t, base, "tea-a", "web")
-			if at := labelsAt(app); at != staging {
-				t.Fatalf("the failed patch left the App in %q, want %q", at, staging)
-			}
-			if resynced { // the projector copies the row's placement onto the App
-				project, environment, _ := strings.Cut(production, "/")
-				app.Labels[core.LabelProject], app.Labels[core.LabelEnvironment] = project, environment
-				if err := base.Update(ctx, app); err != nil {
-					t.Fatal(err)
-				}
+			if at := labelsAt(getTenantApp(t, base, "tea-a", "web")); at != left {
+				t.Fatalf("the failed apply left the App in %q, want %q", at, left)
 			}
 
-			svc.Client = base
+			svc.Client, st.placing = base, nil
+			// The row alone is behind when the App has landed.
+			svc.EnvGroups = storedPlacements{st: st}
 			if _, err := svc.DeployStack(ctx, DeployRequest{OwnerID: "tea-a", Manifest: moved}); err != nil {
 				t.Fatalf("retry: %v", err)
 			}
+			want := []string{"environments.MoveService " + staging + "->" + production + " by id-a"}
 			if got := regroupRows(sink); !slices.Equal(got, want) {
 				t.Fatalf("the failed apply and its retry recorded %v, want %v", got, want)
 			}
@@ -226,6 +224,17 @@ func TestManagedBlueprintRegroupIsRecordedOnceAcrossARetry(t *testing.T) {
 			}
 		})
 	}
+}
+
+// storedPlacements answers a service's environment from its row, as envgroups
+// does.
+type storedPlacements struct {
+	EnvGroupApplier
+	st *blueprintGroupingTestStore
+}
+
+func (p storedPlacements) StoredServiceEnvironment(ctx context.Context, a *appv1alpha1.App) (string, error) {
+	return p.st.serviceEnvironment(ctx, managedAppID(a))
 }
 
 // An App with no store row is placed by its labels alone, so its move is
