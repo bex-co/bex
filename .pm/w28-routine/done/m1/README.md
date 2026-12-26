@@ -44,4 +44,4 @@ To have the mail accepted and dropped, in Cloudflare → `bex.co` → Email → 
 3. **Only QA addresses.** The script refuses any other address before it calls the cluster, and removing that check fails its test ([t006](done/t006.md)). Accounts are deleted only in their own session, through the product.
 4. **The routine is scheduled.** The guard lists `sign-up-qa` as due with no problems ([t004](done/t004.md)). It has not run on schedule yet: it waits until the workstream's inbox is empty.
 
-Filed on the way: [001](../../001.md), [002](../../002.md), [003](../../003.md).
+Filed on the way: [001](../001.md), [002](../../002.md), [003](../../003.md).

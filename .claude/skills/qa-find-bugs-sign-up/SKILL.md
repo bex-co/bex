@@ -68,7 +68,7 @@ async (page) => {
 ```
 
 - **The password** is made in the page and stays on the context: `ctx.qaPassword = await p.evaluate(() => Array.from(crypto.getRandomValues(new Uint8Array(24)), (b) => b.toString(36)).join("-"))`. Return `innerText()` from a page with a password field, never `ariaSnapshot()` or `browser_snapshot`: those print what the field holds. Do not press **Show password** before a screenshot.
-- **The code field submits itself** at the sixth digit on sign-up. Type it with `pressSequentially` and do not press **Continue**, which submits a second, empty code. The recovery page's field does need **Continue**.
+- **The code field submits itself** at the sixth digit, on sign-up and on recovery. Type it with `pressSequentially` and do not press **Continue**, which submits a second, empty code.
 - **Wait for the text you expect, never a fixed time**: a password check takes seconds, and fields stay grey until the page has drawn the answer.
 - Screenshot each step with `p.screenshot({ path, animations: "disabled" })`, named as `/qa-find-bugs` names them, with the address's 8 hex as `<run>`. Look at it: text cut off, overlap, a page that scrolls sideways. The code page shortens a long address on purpose.
 - The `browser_*` tools see the MCP server's own tab, not these contexts. Snippets have no `URL`, `fetch` or `require`.
@@ -86,7 +86,7 @@ Traefik lets one client send 10 sign-up submits at once and then one every 30 se
 
 Run `--accounts`. Leave an account under 30 minutes old: another run may be using it. Name it in the report, and the next run removes it if it is still there. Remove each older one:
 
-1. In a new context, `/auth/forgot-password`: the address, **Continue**, the code from the script, **Continue**. It signs in and lands on `/settings`.
+1. In a new context, `/auth/forgot-password`: the address, **Continue**, the code from the script. It signs in and lands on `/settings`.
 2. Go to `/setup/payment` and delete it as above.
 
 A recovery is two submits, so more than two leftovers need waits. Name each one you removed in the report.

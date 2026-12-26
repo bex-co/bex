@@ -1,29 +1,20 @@
-import type { ComponentType } from "react";
-import { describe, expect, it, vi } from "vitest";
-import { render, screen } from "@testing-library/react";
-import { IntlProvider } from "react-intl";
+import { useEffect, useState } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { RecoveryFlow } from "@ory/client-fetch";
-import {
-  OryLocales,
-  type OryFlowComponentOverrides,
-  type OryMessageContentProps,
-} from "@ory/elements-react";
+import { KRATOS_PUBLIC_URL } from "@/common/lib/ory/config";
 import { SUBMIT_THROTTLED_MESSAGE_ID } from "@/common/lib/ory/submit-throttle";
 
-// The page is useOryFlow + Ory Elements' <Recovery>; Vitest cannot load the
-// theme, so the mock keeps the components map the page hands Ory.
-const handed = vi.hoisted(() => ({
-  components: null as OryFlowComponentOverrides | null,
-}));
-vi.mock("@ory/elements-react/theme", () => ({
-  Recovery: ({ components }: { components: OryFlowComponentOverrides }) => {
-    handed.components = components;
-    return <div data-testid="ory-recovery" />;
-  },
-}));
+// The page renders Ory's real recovery form; only the flow it starts from and
+// Kratos's answers to its submits are the test's. The flow arrives after the
+// first render, as from the real hook, so the server never draws it.
+const kratos = vi.hoisted(() => ({ flow: null as unknown }));
 vi.mock("@/common/hooks/use-ory-flow", () => ({
-  useOryFlow: () =>
-    ({ id: "f1", ui: { nodes: [], messages: [] } }) as unknown as RecoveryFlow,
+  useOryFlow: () => {
+    const [flow, setFlow] = useState<RecoveryFlow | null>(null);
+    useEffect(() => setFlow(kratos.flow as RecoveryFlow), []);
+    return flow;
+  },
 }));
 vi.mock("@tanstack/react-router", async (orig) => ({
   ...(await orig<typeof import("@tanstack/react-router")>()),
@@ -32,28 +23,130 @@ vi.mock("@tanstack/react-router", async (orig) => ({
 
 import ForgotPasswordPage from "@/features/auth/pages/forgot-password-page";
 
-describe("the forgot-password page (w7/m1091)", () => {
-  it("shows the edge's refusal of a recovery submit in Render's words", () => {
+const EMAIL = "dev@example.com";
+
+function node(
+  name: string,
+  type: string,
+  value?: string,
+  label?: { id: number; text: string },
+) {
+  return {
+    type: "input",
+    group: name === "csrf_token" ? "default" : "code",
+    attributes: { name, type, value, node_type: "input", disabled: false },
+    messages: [],
+    meta: label ? { label: { ...label, type: "info" } } : {},
+  };
+}
+
+/** The recovery flow once Kratos v26.2.0 has emailed the code. */
+function codeStep(...messages: { id: number; type: string; text: string }[]) {
+  return {
+    id: "recovery-1",
+    type: "browser",
+    state: "sent_email",
+    active: "code",
+    expires_at: "2030-01-01T00:00:00Z",
+    issued_at: "2026-12-26T00:00:00Z",
+    request_url: `${KRATOS_PUBLIC_URL}/self-service/recovery/browser`,
+    ui: {
+      action: `${KRATOS_PUBLIC_URL}/self-service/recovery?flow=recovery-1`,
+      method: "POST",
+      nodes: [
+        node("code", "text", undefined, { id: 1070010, text: "Recovery code" }),
+        node("method", "submit", "code", { id: 1070009, text: "Continue" }),
+        node("email", "submit", EMAIL, { id: 1070008, text: "Resend code" }),
+        node("csrf_token", "hidden", "csrf-1"),
+      ],
+      messages,
+    },
+  };
+}
+
+const WRONG_CODE = {
+  id: 4060006,
+  type: "error",
+  text: "The recovery code is invalid or has already been used. Please try again.",
+};
+
+/** The recovery email's text (kratos-email-templates.values.yaml). */
+const RECOVERY_EMAIL = `Enter this code on the account recovery page to continue:
+
+Recovery code: 513889
+It expires in 60 minutes.
+
+If you didn't request account recovery, you can safely ignore this email —
+your password was not changed.`;
+
+const submits: Record<string, unknown>[] = [];
+
+beforeEach(() => {
+  submits.length = 0;
+  kratos.flow = codeStep();
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (_url, init) => {
+    submits.push(JSON.parse(String(init?.body)));
+    return new Response(JSON.stringify(codeStep(WRONG_CODE)), {
+      status: 400,
+      headers: { "content-type": "application/json" },
+    });
+  });
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+async function codeField() {
+  const field = await screen.findByLabelText("Recovery code");
+  await waitFor(() => expect(field).toBeEnabled());
+  return field;
+}
+
+describe("the forgot-password page's code step (w28-routine/001)", () => {
+  it("submits the code at its sixth digit, and shows a wrong one's error once", async () => {
     render(<ForgotPasswordPage />);
-    expect(screen.getByTestId("ory-recovery")).toBeInTheDocument();
-    // Ory's recovery card keeps its own look: only the logo goes, and the
-    // messages are worded by the dashboard.
-    expect(handed.components?.Card?.Logo).toBeDefined();
-    const Content = handed.components?.Message
-      ?.Content as ComponentType<OryMessageContentProps>;
-    render(
-      <IntlProvider locale="en" messages={OryLocales.en}>
-        <Content
-          message={{
-            id: SUBMIT_THROTTLED_MESSAGE_ID,
-            type: "error",
-            text: "Too many attempts. Please try again in a few minutes.",
-          }}
-        />
-      </IntlProvider>,
-    );
+    const field = await codeField();
+    fireEvent.change(field, { target: { value: "51388" } });
+    fireEvent.change(field, { target: { value: "513889" } });
+
+    expect(await screen.findAllByText(WRONG_CODE.text)).toHaveLength(1);
+    // One submit, through Continue: "Resend code" would send the address.
+    expect(submits).toEqual([
+      expect.objectContaining({ method: "code", code: "513889", email: "" }),
+    ]);
+
+    // The field takes another code, which submits itself too.
+    const again = await codeField();
+    expect(again).toHaveAttribute("autocomplete", "one-time-code");
+    fireEvent.change(again, { target: { value: "204816" } });
+    await waitFor(() => expect(submits).toHaveLength(2));
+    expect(submits[1]).toMatchObject({ method: "code", code: "204816" });
+  });
+
+  it("takes the code out of the whole email, pasted anywhere on the page", async () => {
+    render(<ForgotPasswordPage />);
+    await codeField();
+
+    fireEvent.paste(document.body, {
+      clipboardData: { getData: () => RECOVERY_EMAIL },
+    });
+
+    await waitFor(() => expect(submits).toHaveLength(1));
+    expect(submits[0]).toMatchObject({ method: "code", code: "513889" });
+  });
+});
+
+describe("the forgot-password page (w7/m1091)", () => {
+  it("shows the edge's refusal of a recovery submit in Render's words", async () => {
+    kratos.flow = codeStep({
+      id: SUBMIT_THROTTLED_MESSAGE_ID,
+      type: "error",
+      text: "Too many attempts. Please try again in a few minutes.",
+    });
+    render(<ForgotPasswordPage />);
     expect(
-      screen.getByTestId(`ory/message/${SUBMIT_THROTTLED_MESSAGE_ID}`),
+      await screen.findByTestId(`ory/message/${SUBMIT_THROTTLED_MESSAGE_ID}`),
     ).toHaveTextContent(
       "Too many attempts. Please try again in a few minutes.",
     );

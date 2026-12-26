@@ -374,10 +374,13 @@ export const oryAuthFormOverrides: OryFlowComponentOverrides = {
 
 /**
  * The forgot-password page's overrides: Ory's own recovery form without the
- * card logo, with bex's flow messages in the dashboard's language (w7/m1091).
+ * card logo, with the code field that submits itself, as sign-up's and
+ * verification's do (w28-routine/001), and bex's flow messages in the
+ * dashboard's language (w7/m1091).
  */
 // eslint-disable-next-line react-refresh/only-export-components -- Ory override map, not a component
 export const oryRecoveryFormOverrides: OryFlowComponentOverrides = {
   ...oryHideCardLogo,
+  Node: { CodeInput: OtpCodeInput },
   Message: { Content: OryMessageContent },
 };

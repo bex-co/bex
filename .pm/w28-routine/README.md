@@ -8,7 +8,7 @@
 
 ## Inbox
 
-- [ ] [001](001.md) — The "forgot password" code does not submit itself, as the sign-up and verification codes do ← w28-routine/m1's walk, 2026-12-26
+- [x] [001](done/001.md) — The "forgot password" code does not submit itself, as the sign-up and verification codes do ← w28-routine/m1's walk, 2026-12-26
 - [ ] [002](002.md) — Google Analytics counts the QA hunts' browser as a visitor ← w28-routine/m1's walk, 2026-12-26
 - [ ] [003](003.md) — Two buttons of the sign-up walk place their icon wrong ← w28-routine/m1's walk, 2026-12-26
 - [ ] [004](004.md) — The daily sign-up walk reuses the browser window that is open instead of opening new ones ← the user, 2026-12-26
