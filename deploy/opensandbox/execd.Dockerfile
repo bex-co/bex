@@ -1,6 +1,7 @@
 # OpenSandbox's execd image with bex's exec helper (w22/m790, ADR104 D7), no
 # running execd (w22/m957), a bootstrap.sh that reads no environment variable
-# (w22/m1088) and the program that puts Docker's data back (w9-routine/m1196).
+# (w22/m1088), the program that puts Docker's data back (w9-routine/m1196) and
+# the wrapper that starts Docker in a customer's own image (w9-routine/169).
 #
 # Every sandbox pod's execd-installer init container copies execd and
 # bootstrap.sh out of `execd_image` into /opt/opensandbox, and with bex's
@@ -18,6 +19,16 @@
 # any other image that runs as root nothing of bex's sees dockerd start, so
 # bootstrap.sh restores before the entrypoint, and a command waits for it
 # (internal/sandboxdir DockerWait).
+#
+# bex-dockerd is the wrapper bex's own images carry as their dockerd
+# (lego/agent-image/docker/dockerd). gVisor needs settings that dockerd does not
+# have by default, and dockerd refuses one given both as a flag and in
+# /etc/docker/daemon.json, so a daemon.json of bex's would break the flags a
+# customer passes. In a customer's image with Docker in it bootstrap.sh puts a
+# small dockerd ahead of the image's own on the PATH instead, and that one runs
+# the wrapper, which adds only what the customer has not set. It is there from
+# the first boot, so it is in the sandbox's snapshots, and it holds no setting:
+# the wrapper reads the version and the network each time Docker starts.
 #
 # execd itself is replaced by a script that exits at once. OpenSandbox's
 # bootstrap.sh starts `$EXECD &` before the user's command, and execd listens
@@ -66,6 +77,7 @@ FROM opensandbox/execd:v1.0.16@sha256:af7b55c861926c1304371c4578007fbaa424538219
 # execd's working directory, where the installer copies from.
 COPY --from=builder --chmod=0755 /workspace/bex-exec /bex-exec
 COPY --from=builder --chmod=0755 /workspace/bex-docker-restore /bex-docker-restore
+COPY --chmod=0755 agent-image/docker/dockerd /bex-dockerd
 COPY --from=builder --chmod=0755 /workspace/execd /execd
 COPY --chmod=0755 <<'EOF' /bootstrap.sh
 #!/bin/sh
@@ -80,11 +92,36 @@ COPY --chmod=0755 <<'EOF' /bootstrap.sh
 # the next save takes what Docker writes there. With something to put back, an
 # image without bex's dockerd gets it before its entrypoint. Neither starts a
 # process in a sandbox that never saved Docker's data.
+#
+# Docker in a customer's own image (w9-routine/169): its dockerd gets one ahead of
+# it on the PATH that starts it with what gVisor needs. An image with a
+# daemon.json, or with a dockerd in that place, is left as it is, and so is one
+# without Docker, where this starts no process. When it fails, Docker starts as
+# the image has it.
 if [ "$#" -eq 0 ]; then
 	echo "bootstrap.sh: no entrypoint to run" >&2
 	exit 64
 fi
 trap 'kill -TERM "$1" 2>/dev/null; wait "$1" 2>/dev/null; exit 0' TERM
+if [ -O / ] && [ -d /var/lib/docker ] && command -v dockerd >/dev/null 2>&1 &&
+	[ -x /opt/opensandbox/bex-dockerd ] && [ ! -e /usr/local/libexec/bex-dockerd ] &&
+	[ ! -e /etc/docker/daemon.json ] && [ ! -L /etc/docker/daemon.json ] &&
+	[ ! -e /usr/local/sbin/dockerd ] && [ ! -L /usr/local/sbin/dockerd ]; then
+	(
+		umask 022
+		mkdir -p /usr/local/sbin && cd /usr/local/sbin && cat >.dockerd.bex <<'DOCKERD' && chmod 755 .dockerd.bex && mv .dockerd.bex dockerd
+#!/bin/sh
+# bex: starts this image's own dockerd with the settings it needs in a sandbox.
+# Yours, on the command line or in /etc/docker/daemon.json, win over them.
+for run in /opt/opensandbox/bex-dockerd /usr/local/bin/dockerd /usr/bin/dockerd /usr/sbin/dockerd; do
+	if [ -x "$run" ] && ! [ "$run" -ef "$0" ]; then exec "$run" "$@"; fi
+done
+echo "dockerd: Docker is not installed" >&2
+exit 127
+DOCKERD
+	) 2>/dev/null
+	hash -r
+fi
 if [ ! -O / ] || [ ! -d /var/lib/docker ] || [ -e /var/lib/docker/.bex-restored ]; then
 	"$@" &
 elif [ ! -e /.bex/docker.tar.gz ]; then

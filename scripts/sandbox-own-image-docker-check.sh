@@ -1,0 +1,111 @@
+#!/usr/bin/env bash
+# Docker in a customer's own image (ADR104 D6 § How a customer uses Docker,
+# w9-routine/169): plain `dockerd` starts, and scripts/sandbox-docker-spike.sh's
+# functional matrix passes, in a sandbox started as the OpenSandbox server
+# starts one, through the bootstrap.sh of the execd image this checkout builds.
+# The images are docker:<version>-dind and a Debian with Docker's own packages.
+# It also checks what must stay as it is: an image with a daemon.json of its
+# own, one without Docker, a flag the customer passes to dockerd, and a sandbox
+# restored from a snapshot.
+#
+# sandbox-runsc-docker-check.sh runs it under the sandbox pool's gVisor. By hand
+# it needs a Docker daemon with the runtime runsc-docker (sandbox-docker-spike.sh
+# says how to set it up):
+#
+#   bash scripts/sandbox-own-image-docker-check.sh ["29 28 27"]
+#
+# Everything it makes is named bex-own-image*, and it removes it at the end.
+set -euo pipefail
+
+versions="${1:-29}"
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+name="bex-own-image-$$" boxes=() images=()
+
+cleanup() {
+  [ "${#boxes[@]}" = 0 ] || docker rm -f -v "${boxes[@]}" >/dev/null 2>&1 || :
+  [ "${#images[@]}" = 0 ] || docker rmi -f "${images[@]}" >/dev/null 2>&1 || :
+}
+trap cleanup EXIT
+
+say() { printf '\n==> %s\n' "$*"; }
+ok() { printf 'ok   %s\n' "$*"; }
+fail() { printf 'FAIL %s\n' "$*" >&2; exit 1; }
+image() { # image TAG ARGS...: a build of its own, its Dockerfile on stdin
+  docker build -q -t "$name:$1" "${@:2}" >/dev/null || fail "build $1"
+  images+=("$name:$1")
+}
+# box NAME IMAGE: a sandbox. Its two volumes are the Pod's own, so they start
+# empty, and the first gets what the execd-installer copies.
+box() {
+  boxes+=("$name-$1-installer" "$name-$1")
+  docker run --name "$name-$1-installer" -v /opt/opensandbox --entrypoint /bin/sh "$name:execd" \
+    -c 'cp ./bootstrap.sh ./bex-exec ./bex-docker-restore ./bex-dockerd /opt/opensandbox/'
+  docker run -d --name "$name-$1" --runtime runsc-docker --cap-add SYS_ADMIN --cap-add NET_ADMIN -w / \
+    --volumes-from "$name-$1-installer" -v /var/lib/docker --entrypoint /opt/opensandbox/bootstrap.sh \
+    "$2" /bin/sh -c 'touch /tmp/started; exec sleep 2147483647' >/dev/null
+  in_box "$1" 'i=0; until [ -e /tmp/started ]; do i=$((i + 1)); [ $i -lt 100 ] || exit 1; sleep 0.1; done' || fail "$1: the entrypoint did not start"
+}
+in_box() { docker exec "$name-$1" /bin/sh -c "$2"; }
+# dockerd NAME [FLAGS]: what the customer types
+dockerd() {
+  docker exec -d "$name-$1" /bin/sh -c "exec dockerd ${2:-} >/var/log/dockerd.log 2>&1"
+  in_box "$1" 'i=0; until docker info >/dev/null 2>&1; do i=$((i + 1)); [ $i -lt 90 ] || { tail -20 /var/log/dockerd.log; exit 1; }; sleep 1; done' \
+    || fail "$1: dockerd ${2:-} did not start"
+}
+changed() { docker diff "$name-$1" | grep -v -e ' /opt' -e ' /tmp' -e ' /run' -e ' /var/lib/docker$' -e '^C ' || :; }
+mtu() { in_box "$1" 'docker network inspect -f "{{index .Options \"com.docker.network.driver.mtu\"}}" bridge'; }
+hello() { in_box "$1" 'docker run --rm hello-world' | grep -q 'Hello from Docker!' || fail "$1: hello-world"; }
+
+image execd -f deploy/opensandbox/execd.Dockerfile lego
+
+say "an image without Docker"
+box none debian:12-slim
+[ -z "$(changed none)" ] || fail "the image was changed: $(changed none)"
+ok "nothing in it changed"
+
+for v in $versions; do
+  image "debian-$v" - <<DOCKERFILE
+FROM debian:12-slim
+RUN apt-get update -qq && apt-get install -qq -y --no-install-recommends ca-certificates curl wget >/dev/null \
+  && curl -fsSL https://get.docker.com | VERSION=$v sh >/dev/null 2>&1 && dockerd --version
+DOCKERFILE
+  # The settings a customer had to find before w9-routine/169, and one more.
+  image "configured-$v" - <<DOCKERFILE
+FROM docker:$v-dind
+RUN mkdir -p /etc/docker && echo '{"iptables": false, "ip6tables": false, "mtu": 1400, "features": {"containerd-snapshotter": false}, "labels": ["own=1"]}' >/etc/docker/daemon.json
+DOCKERFILE
+
+  for kind in "dind-$v docker:$v-dind" "debian-$v $name:debian-$v"; do
+    own="${kind% *}"
+    say "$own: plain dockerd"
+    box "$own" "${kind#* }"
+    [ "$(changed "$own")" = "A /usr/local/sbin/dockerd" ] || fail "$own: the start changed $(changed "$own")"
+    dockerd "$own"
+    ! in_box "$own" 'grep "^dockerd: " /var/log/dockerd.log' || fail "$own: the start warns"
+    # Debian has no ip command, and then it is the MTU of a sandbox's network.
+    want="$(in_box "$own" 'ip link show eth0 2>/dev/null || :' | sed -n 's/.* mtu \([0-9]*\).*/\1/p')"
+    [ "$(mtu "$own")" = "${want:-1450}" ] || fail "$own: Docker's bridge has MTU $(mtu "$own"), not ${want:-1450}"
+    bash scripts/sandbox-docker-spike.sh --no-kubectl --container "$name-$own"
+  done
+
+  say "dind-$v, restored from a snapshot, with the customer's own flags"
+  docker commit "$name-dind-$v" "$name:snapshot-$v" >/dev/null
+  images+=("$name:snapshot-$v")
+  docker rm -f -v "$name-dind-$v" "$name-debian-$v" >/dev/null
+  box "restored-$v" "$name:snapshot-$v"
+  dockerd "restored-$v" "--mtu 1400 --iptables=false"
+  [ "$(mtu "restored-$v")" = 1400 ] || fail "Docker's bridge has MTU $(mtu "restored-$v"), not the 1400 on the command line"
+  hello "restored-$v"
+  ok "it starts, and --mtu 1400 wins"
+
+  say "docker:$v-dind with a daemon.json of its own"
+  box "configured-$v" "$name:configured-$v"
+  dockerd "configured-$v"
+  [ -z "$(changed "configured-$v" | grep -v ' /var/')" ] || fail "the image was changed: $(changed "configured-$v")"
+  docker diff "$name-configured-$v" | grep ' /etc/docker/daemon.json' && fail "its daemon.json was changed"
+  [ "$(in_box "configured-$v" 'docker info -f "{{.Labels}}"')" = "[own=1]" ] || fail "dockerd did not read the image's daemon.json"
+  hello "configured-$v"
+  ok "the file is as it was, and dockerd reads it"
+done
+echo
+echo "all checks passed"

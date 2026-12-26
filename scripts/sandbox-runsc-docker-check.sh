@@ -3,7 +3,9 @@
 # build, Compose, published ports, DNS, egress) under the gVisor the sandbox
 # pool installs and the flags its runsc-docker handler sets, so a gVisor or
 # runsc_config change that breaks Docker in a sandbox (ADR104 D6,
-# w9-routine/m1116) fails here before it reaches the pool. The pool's own
+# w9-routine/m1116) fails here before it reaches the pool. The same matrix then
+# runs in customers' own images, where plain `dockerd` must do
+# (sandbox-own-image-docker-check.sh, w9-routine/169). The pool's own
 # install item supplies the URL and the pinned digest
 # (scripts/lib/sandbox-pool-runsc.sh).
 #
@@ -40,3 +42,4 @@ sudo cp "$dir/daemon.json" "$config"
 sudo systemctl restart docker
 
 bash "$repo_root/scripts/sandbox-docker-spike.sh" --no-kubectl --docker-versions "$versions"
+bash "$repo_root/scripts/sandbox-own-image-docker-check.sh" "$versions"

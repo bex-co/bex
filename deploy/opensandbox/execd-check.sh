@@ -4,7 +4,8 @@
 # beside them runs a command as the exec wrapper does, execd exits at once
 # without listening on any port (w22/m957), bootstrap.sh starts the
 # entrypoint whatever the caller's env holds and forwards TERM (w22/m1088), and
-# bex-docker-restore puts Docker's data back before it (w9-routine/m1196).
+# bex-docker-restore puts Docker's data back before it (w9-routine/m1196). An
+# image with Docker in it gets a dockerd that needs no option (w9-routine/169).
 # sandbox-execd-image.yml runs it in the pushed digest on each platform:
 #
 #   docker run --rm -i --entrypoint /bin/sh <ref> -s < deploy/opensandbox/execd-check.sh
@@ -142,6 +143,46 @@ touch /usr/local/libexec/bex-dockerd
 rm /usr/local/libexec/bex-dockerd
 [ "$(started)" = "keptdone " ] || fail "Docker's data was not there before the entrypoint"
 out=$(/opt/opensandbox/bex-docker-restore --command 2>&1) && [ -z "$out" ] || fail "a second restore said '$out'"
-rm -r /opt/opensandbox /var/lib/docker /.bex "$work"
+rm -r /.bex
 
-echo "execd image OK: execd listens on nothing, bootstrap.sh reads no env and forwards TERM, bex-exec ($size bytes), bex-docker-restore ($docker_size bytes)"
+# Docker in a customer's own image (w9-routine/169). The image's dockerd is a
+# stand-in that prints what it was started with.
+[ -x ./bex-dockerd ] || fail "bex-dockerd is not in the working directory, executable"
+cp ./bex-dockerd /opt/opensandbox/
+front=/usr/local/sbin/dockerd
+own() {
+  printf '#!/bin/sh\ncase "$1" in --help) echo " --feature --default-network-opt " ;; *) echo "$0 $*" ;; esac\n' >"$1"
+  chmod 0755 "$1"
+}
+boot() { ./bootstrap.sh "$@" 2>/dev/null; }
+rm -f "$front"
+[ "$(boot echo up)" = up ] && [ ! -e "$front" ] || fail "bootstrap.sh wrote $front in an image without Docker"
+own /usr/bin/dockerd
+case "$(boot dockerd --debug)" in
+"/usr/bin/dockerd --iptables=false --ip6tables=false --default-network-opt bridge=com.docker.network.driver.mtu="[0-9]*" --mtu "[0-9]*" --feature containerd-snapshotter=false --debug") ;;
+*) fail "dockerd in a customer's image starts as '$(boot dockerd --debug)'" ;;
+esac
+[ "$(boot dockerd --version)" = "/usr/bin/dockerd --version" ] || fail "dockerd --version is not the image's own"
+echo '{"mtu": 1400, "features": {}}' >"$work/daemon.json"
+for option in "--config-file=$work/daemon.json" "--config-file $work/daemon.json"; do
+  # shellcheck disable=SC2086 # two arguments, the second time
+  case "$(boot dockerd $option)" in *--mtu* | *--feature*) fail "dockerd $option repeats what the file sets, which dockerd refuses" ;; esac
+done
+mv /opt/opensandbox/bex-dockerd "$work/"
+[ "$(boot dockerd --debug)" = "/usr/bin/dockerd --debug" ] || fail "without bex-dockerd, as in an older sandbox, dockerd is not the image's own"
+mv "$work/bex-dockerd" /opt/opensandbox/
+rm "$front"
+mkdir -p /etc/docker
+echo '{}' >/etc/docker/daemon.json
+[ "$(boot dockerd --debug)" = "/usr/bin/dockerd --debug" ] && [ ! -e "$front" ] && [ "$(cat /etc/docker/daemon.json)" = '{}' ] \
+  || fail "bootstrap.sh changed an image that has its own daemon.json"
+rm -r /etc/docker
+own "$front"
+[ "$(boot dockerd --debug)" = "$front --debug" ] || fail "bootstrap.sh replaced the image's own $front"
+rm "$front"
+mv /usr/local/sbin "$work/sbin" && : >/usr/local/sbin
+[ "$(boot dockerd --debug)" = "/usr/bin/dockerd --debug" ] || fail "a dockerd that cannot be written stops the entrypoint"
+rm /usr/local/sbin && mv "$work/sbin" /usr/local/sbin
+rm -r /opt/opensandbox /var/lib/docker /usr/bin/dockerd "$work"
+
+echo "execd image OK: execd listens on nothing, bootstrap.sh reads no env and forwards TERM, bex-exec ($size bytes), bex-docker-restore ($docker_size bytes), dockerd in a customer's image starts with no option"

@@ -476,6 +476,16 @@ dockerd --iptables=false --ip6tables=false --mtu 1450 \
   --feature containerd-snapshotter=false &
 ```
 
+**An image with Docker in it stops needing that (w9-routine/169, built 2026-12-25, not on production yet).** Plain `dockerd` is enough once new sandboxes run the execd image that carries the wrapper. When the sandbox starts, before the image's entrypoint, execd's `bootstrap.sh` writes a small `/usr/local/sbin/dockerd`, which the usual `PATH` finds before the image's own. It runs `/opt/opensandbox/bex-dockerd`, the same wrapper as above, and that starts the image's own daemon. The command line above keeps working.
+
+- **Why not an `/etc/docker/daemon.json`.** `dockerd` refuses a setting given both as a flag and in that file (measured on 29.10.2), so a file of bex's would stop every customer who passes `--mtu`, or the command line above. The wrapper leaves out what the daemon's configuration file sets, `--config-file` included, and what the customer passes comes last and wins.
+- **What stays as it is:** an image with a `daemon.json` of its own, one with a `dockerd` at `/usr/local/sbin` already, one that does not run as root, and one without Docker, where the start runs no extra process. In an image with a `daemon.json`, or with Docker installed after the start, `/opt/opensandbox/bex-dockerd` starts the daemon the same way.
+- **In a snapshot** the small file is saved with the rest of the disk. It holds no setting: the wrapper that each new sandbox brings reads Docker's version and the network whenever the daemon starts. Where there is no wrapper it starts the image's own daemon.
+- **What the image needs:** `iptables-legacy`, which Debian's and Ubuntu's `iptables` package and `docker:dind` have, and which Alpine has as a package of its own. Without it `dockerd` starts and says what is missing: containers on a bridge have no way out. In an image with no `ip` command the wrapper takes 1,450 for the MTU.
+- **A daemon started by its full path,** such as `/usr/bin/dockerd`, gets none of the settings.
+
+`scripts/sandbox-own-image-docker-check.sh` runs all of this in CI for Docker 27, 28 and 29, under the pool's own gVisor.
+
 **What differs from a machine with Docker on it:**
 
 - Images, containers and volumes are not in a suspended sandbox or in a snapshot, although the rest of the disk is ([ADR018](ADR018/render-operation-omissions.md)).
@@ -511,7 +521,7 @@ The first row is why a sandbox that does not start Docker after a resume, or who
 | Image | What waits for it |
 | --- | --- |
 | The default image and an agent session's | `dockerd` alone, whose wrapper runs it first. A command that does not use Docker never waits |
-| A customer's own, running as root | the image's entrypoint, and each command or shell until the data is back, since nothing of bex's sees such an image start `dockerd` |
+| A customer's own, running as root | the image's entrypoint, and each command or shell until the data is back, since such an image can start its `dockerd` by its full path, which nothing of bex's sees |
 | A customer's own, running as another user | nothing is saved or restored: Docker cannot run there, since gVisor ignores setuid programs |
 
 To start over with an empty Docker, run `dockerd --bex-empty`, or in a customer's own image `/opt/opensandbox/bex-docker-restore --empty`. `rm -rf /var/lib/docker/*` means the same while the sandbox runs.

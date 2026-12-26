@@ -2,7 +2,9 @@ name: sandbox runsc (docker)
 
 # w9-routine/m1116 (ADR104 D6): dockerd, docker build and Compose must run in a
 # bex sandbox, on the Docker versions a customer may install. This runs the
-# functional matrix of scripts/sandbox-docker-spike.sh for Docker 27, 28 and 29
+# functional matrix of scripts/sandbox-docker-spike.sh for Docker 27, 28 and 29,
+# in docker:dind as the script starts it and in customers' own images as a
+# sandbox starts them (scripts/sandbox-own-image-docker-check.sh, w9-routine/169),
 # under the exact gVisor the sandbox pool installs and its runsc-docker
 # handler's flags (URL, pinned digest and runsc_config from sandbox-pool.yaml),
 # so a gVisor bump or a flag change that breaks one of them turns red before
@@ -12,6 +14,9 @@ name: sandbox runsc (docker)
 on:
   pull_request:
     paths:
+      - "deploy/opensandbox/execd.Dockerfile"
+      - "lego/agent-image/docker/dockerd"
+      - "scripts/sandbox-own-image-docker-check.sh"
       - "infra/clusterapi/overlays/hetzner-caph/sandbox-pool.yaml"
       - "scripts/lib/sandbox-pool-runsc.sh"
       - "scripts/sandbox-docker-spike.sh"
@@ -20,6 +25,9 @@ on:
   push:
     branches: [main]
     paths:
+      - "deploy/opensandbox/execd.Dockerfile"
+      - "lego/agent-image/docker/dockerd"
+      - "scripts/sandbox-own-image-docker-check.sh"
       - "infra/clusterapi/overlays/hetzner-caph/sandbox-pool.yaml"
       - "scripts/lib/sandbox-pool-runsc.sh"
       - "scripts/sandbox-docker-spike.sh"
@@ -49,7 +57,10 @@ jobs:
         with:
           filter: blob:none
           sparse-checkout: |
+            deploy/opensandbox
             infra/clusterapi/overlays/hetzner-caph
+            lego/agent-image/docker
+            lego/backend/cmd
             scripts
       - name: Docker ${{ matrix.docker }} runs under the pool's gVisor
         run: bash scripts/sandbox-runsc-docker-check.sh "${{ matrix.docker }}"

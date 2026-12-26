@@ -5,7 +5,10 @@
 # This stands in for dockerd in the default sandbox image (deploy/sandbox-base)
 # and the agent image, as /usr/local/libexec/bex-dockerd with /usr/bin/dockerd a
 # link to it: the daemon itself is /usr/bin/dockerd.distrib, where the default
-# image's dpkg diversions put it whichever package installs Docker.
+# image's dpkg diversions put it whichever package installs Docker. For a
+# customer's own image that has Docker in it, this file is
+# /opt/opensandbox/bex-dockerd, which execd's bootstrap.sh puts ahead of the
+# image's dockerd on the PATH (w9-routine/169).
 # It starts that daemon with what gVisor needs:
 #
 #   - iptables off. Published ports still work (docker-proxy serves them), and
@@ -16,7 +19,7 @@
 #   - overlay2 instead of Docker 29's containerd image store, whose mounts fail
 #     now and then when several containers start at once.
 #
-# A setting in /etc/docker/daemon.json or on the command line wins.
+# A setting on the command line or in the daemon's configuration file wins.
 #
 # /var/lib/docker is a volume that starts empty after a resume, so the wrapper
 # puts back what the sandbox's saved image holds of it before the daemon starts
@@ -37,6 +40,20 @@ if [ "${1-}" = --bex-empty ]; then
 fi
 real=/usr/bin/dockerd.distrib
 [ -x "$real" ] || real=/usr/sbin/dockerd.distrib
+# A customer's own image: the first dockerd on the PATH that is neither this
+# file nor the one bootstrap.sh wrote.
+own_daemon() (
+  IFS=:
+  for dir in $PATH; do
+    file="$dir/dockerd"
+    if [ ! -f "$file" ] || [ ! -x "$file" ] || [ "$file" -ef "$0" ]; then continue; fi
+    case "$(head -c 99 "$file" | tr -d '\000')" in *"
+# bex: "*) continue ;; esac
+    echo "$file"
+    exit
+  done
+)
+[ -x "$real" ] || real="$(own_daemon)"
 if [ ! -x "$real" ]; then
   echo "dockerd: Docker is not installed. Install it with: curl -fsSL https://get.docker.com | sh" >&2
   exit 127
@@ -44,6 +61,8 @@ fi
 case " $* " in *" --help "* | *" -h "* | *" --version "* | *" -v "* | *" --validate "*) exec "$real" "$@" ;; esac
 
 as_root "$@"
+# The daemon has its own word for a user who is not root.
+[ "$(id -u)" = 0 ] || exec "$real" "$@"
 [ ! -x "$restore" ] || "$restore" || exit 1
 
 # A resumed sandbox keeps its files, not its processes: drop pid files whose
@@ -58,30 +77,42 @@ done
 
 dev="$(awk '$2 == "00000000" { print $1; exit }' /proc/net/route)"
 dev="${dev:-eth0}"
-[ -w /proc/sys/net/ipv4/ip_forward ] && echo 1 >/proc/sys/net/ipv4/ip_forward
+{ echo 1 >/proc/sys/net/ipv4/ip_forward; } 2>/dev/null || true
+legacy=/opt/opensandbox/iptables-legacy
 if command -v iptables-legacy >/dev/null 2>&1; then
   for t in iptables ip6tables; do
     update-alternatives --set "$t" "/usr/sbin/$t-legacy" >/dev/null 2>&1 || true
+    case "$("$t" --version 2>/dev/null || true)" in *legacy*) continue ;; esac
+    # Not Debian's: the daemon finds it by its PATH, and the image stays as it is.
+    mkdir -p "$legacy" && ln -sf "$(command -v "$t-legacy")" "$legacy/$t" || true
   done
+  [ ! -d "$legacy" ] || export PATH="$legacy:$PATH"
   for net in 172.16.0.0/12 192.168.0.0/16; do
     iptables-legacy -t nat -C POSTROUTING -s "$net" -o "$dev" -j MASQUERADE 2>/dev/null \
       || iptables-legacy -t nat -A POSTROUTING -s "$net" -o "$dev" -j MASQUERADE \
       || echo "dockerd: could not add the NAT rule for $net; containers on a bridge network will have no way out" >&2
   done
+else
+  echo "dockerd: containers on a bridge network will have no way out and find no name, because this image has no iptables-legacy. Install it: apk add iptables-legacy, or apt-get install iptables" >&2
 fi
 
-config=/etc/docker/daemon.json
+config=/etc/docker/daemon.json previous=
+for arg in "$@"; do
+  case "$previous" in --config-file) config="$arg" ;; esac
+  case "$arg" in --config-file=*) config="${arg#*=}" ;; esac
+  previous="$arg"
+done
 unset_in_config() { ! grep -qs "\"$1\"" "$config"; }
 flags="$("$real" --help 2>&1 || true)"
 has_flag() { case "$flags" in *" $1 "*) ;; *) return 1 ;; esac; }
 if has_flag --feature && unset_in_config features; then set -- --feature containerd-snapshotter=false "$@"; fi
 mtu="$({ ip link show dev "$dev" || busybox ip link show dev "$dev"; } 2>/dev/null | sed -n 's/.* mtu \([0-9]*\).*/\1/p' | head -1)"
-if [ -n "$mtu" ]; then
-  if unset_in_config mtu; then set -- --mtu "$mtu" "$@"; fi
-  # --mtu reaches the default bridge only; Docker 24 and later have this flag.
-  if has_flag --default-network-opt && unset_in_config default-network-opts; then
-    set -- --default-network-opt "bridge=com.docker.network.driver.mtu=$mtu" "$@"
-  fi
+# An image with no ip command, as Debian's own: the sandbox network's.
+mtu="${mtu:-1450}"
+if unset_in_config mtu; then set -- --mtu "$mtu" "$@"; fi
+# --mtu reaches the default bridge only; Docker 24 and later have this flag.
+if has_flag --default-network-opt && unset_in_config default-network-opts; then
+  set -- --default-network-opt "bridge=com.docker.network.driver.mtu=$mtu" "$@"
 fi
 if unset_in_config ip6tables; then set -- --ip6tables=false "$@"; fi
 if unset_in_config iptables; then set -- --iptables=false "$@"; fi

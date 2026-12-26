@@ -9,6 +9,7 @@
 #   bash scripts/sandbox-docker-spike.sh --k8s-namespace NS --k8s-pod POD  # an existing pod running dockerd
 #   bash scripts/sandbox-docker-spike.sh --k8s-namespace NS --docker-versions "29 28 27"
 #                                                                     # one pod per version on the gvisor-docker class
+#   bash scripts/sandbox-docker-spike.sh --no-kubectl --container NAME  # a container of this daemon's that runs dockerd
 #
 # WHAT IT DOES. For each Docker version it starts a sandbox on the target daemon:
 # the stock `docker:<v>-dind` image under `--runtime <RUNTIME>` (default
@@ -87,6 +88,7 @@ I_KNOW_PROD=0
 K8S_NS=""
 K8S_POD=""
 K8S_CONTAINER=""
+CONTAINER=""
 ISOLATION=0
 LAB_NO_CILIUM=0
 RAW_IMAGE="python:3-alpine"
@@ -124,6 +126,7 @@ target
   --no-overlay              no tmpfs at /var/lib/docker (what this script's own pods do); Docker 29 gets --feature containerd-snapshotter=false
   --k8s-namespace NS --k8s-pod POD [--k8s-container C]
                             use an existing pod that already runs dockerd instead of starting a sandbox
+  --container NAME          use an existing container that already runs dockerd instead of starting a sandbox, and leave it running
   --k8s-namespace NS        without --k8s-pod: start one pod per Docker version there, then delete it
   --runtime-class NAME      the RuntimeClass of those pods (default gvisor-docker)
   --pod-label KEY=VALUE     a label for those pods, besides app.bex.co/regime=sandbox (repeatable)
@@ -170,6 +173,7 @@ while [ $# -gt 0 ]; do
     --k8s-namespace) K8S_NS="${2:?}"; shift 2 ;;
     --k8s-pod) K8S_POD="${2:?}"; shift 2 ;;
     --k8s-container) K8S_CONTAINER="${2:?}"; shift 2 ;;
+    --container) CONTAINER="${2:?}"; shift 2 ;;
     --only) ONLY=",${2:?},"; shift 2 ;;
     --keep) KEEP=1; shift ;;
     --dry-run) DRY_RUN=1; shift ;;
@@ -1210,9 +1214,10 @@ main() {
   [ "$ISOLATION" = 1 ] && cilium_preflight
   local v id
   [ -z "$K8S_POD" ] || VERSIONS="pod"
+  if [ -n "$CONTAINER" ]; then VERSIONS="container" SANDBOX="$CONTAINER" KEEP=1; fi
   for v in $VERSIONS; do
     say "== Docker $v"
-    if [ "$v" != pod ]; then
+    if [ "$v" != pod ] && [ -z "$CONTAINER" ]; then
       if ! start_sandbox "$v" 2>&1; then
         FAILED=$((FAILED + 1)); report FAIL "start_sandbox" "docker:$v-dind did not start"
         [ -z "$CREATED_POD" ] || kctl -n "$K8S_NS" describe pod "$CREATED_POD" | tail -8 | sed 's/^/      | /'

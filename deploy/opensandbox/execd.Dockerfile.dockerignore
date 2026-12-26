@@ -1,0 +1,9 @@
+# execd.Dockerfile's own view of its context, lego/, in place of
+# lego/.dockerignore: the helpers' sources and the dockerd wrapper.
+**
+!backend/go.mod
+!backend/go.sum
+!backend/cmd/bex-exec/*.go
+!backend/cmd/bex-docker-restore/*.go
+!agent-image/docker/dockerd
+**/*_test.go

@@ -5,15 +5,16 @@ and bootstrap.sh out of the configured `execd_image` into the `opensandbox-bin`
 emptyDir at /opt/opensandbox (`_build_execd_init_container`,
 opensandbox_server/services/k8s/provider_common.py). Its script is fixed in the
 server, and a BatchSandbox template cannot add an init container of its own:
-the server's `_deep_merge` replaces lists. So this adds two steps to the script:
-copy ./bex-exec, bex's exec helper, and ./bex-docker-restore, which puts Docker's
-data back after a resume (w9/m1196), when the image has them
+the server's `_deep_merge` replaces lists. So this adds three steps to the script:
+copy ./bex-exec, bex's exec helper, ./bex-docker-restore, which puts Docker's
+data back after a resume (w9/m1196), and ./bex-dockerd, which starts Docker in a
+customer's own image (w9-routine/169), when the image has them
 (deploy/opensandbox/execd.Dockerfile). Without one its step does nothing and the
 installer still exits 0, so an upstream execd image keeps working.
 
 server.Dockerfile runs this right after installing the server. It edits the
 installed module, then runs the patched script against an image layout with
-the helper and one without, and fails the build when either the edit or a
+the helpers and some without, and fails the build when either the edit or a
 check fails. Drop it once upstream lets a template add an init container.
 """
 
@@ -33,9 +34,11 @@ PATCHED = '''        "(cp /usr/local/bin/bwrap /opt/opensandbox/bwrap && "
         "(cp ./bex-exec /opt/opensandbox/bex-exec && "
         "chmod +x /opt/opensandbox/bex-exec || true) && "
         "(cp ./bex-docker-restore /opt/opensandbox/bex-docker-restore && "
-        "chmod +x /opt/opensandbox/bex-docker-restore || true)"
+        "chmod +x /opt/opensandbox/bex-docker-restore || true) && "
+        "(cp ./bex-dockerd /opt/opensandbox/bex-dockerd && "
+        "chmod +x /opt/opensandbox/bex-dockerd || true)"
     )'''
-HELPERS = ["bex-exec", "bex-docker-restore"]
+HELPERS = ["bex-exec", "bex-docker-restore", "bex-dockerd"]
 
 
 def module_path() -> pathlib.Path:
@@ -60,11 +63,11 @@ def installer_script() -> str:
 
 
 def check(script: str) -> None:
-    """Run the installer in an execd image's layout, with both helpers, with
-    each alone and with neither. It writes to /opt/opensandbox, so this runs
+    """Run the installer in an execd image's layout, with every helper, with
+    each alone and with none. It writes to /opt/opensandbox, so this runs
     only in the image build, which removes that directory afterwards."""
     target = pathlib.Path("/opt/opensandbox")
-    for helpers in (HELPERS, HELPERS[:1], HELPERS[1:], []):
+    for helpers in (HELPERS, *([helper] for helper in HELPERS), []):
         shutil.rmtree(target, ignore_errors=True)
         target.mkdir(parents=True)
         with tempfile.TemporaryDirectory() as image:
