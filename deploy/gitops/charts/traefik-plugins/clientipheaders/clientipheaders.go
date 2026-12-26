@@ -380,6 +380,7 @@ func edgeRefusal(w http.ResponseWriter, r *http.Request, ray string, looped bool
 	switch {
 	case r.Method == "PURGE":
 		keepAlive(w, r)
+		h[edgeOrderKey] = purgeOrder
 		refuse(w, http.StatusBadRequest, "text/html; charset=UTF-8", badRequestBody)
 	case looped:
 		keepAlive(w, r)
@@ -398,6 +399,28 @@ func edgeRefusal(w http.ResponseWriter, r *http.Request, ray string, looped bool
 	}
 	return true
 }
+
+// edgeOrderKey is the key under which an answer of Cloudflare's own lists
+// its fields in the order and spelling Render's hosts write them, which bex's
+// Traefik build writes them in over HTTP/1 (its patch 0016, w8-routine/526).
+// A field name holds no space, so no client or app can send the key, and no
+// server writes it, Traefik's own builds included. Every other answer of
+// Cloudflare's own, error 1000 and the 405 to a method Cloudflare does not
+// pass among them, reads in the order the build gives an answer it passes
+// on: Date, Content-Type, its length and Connection first, its other fields
+// by name, and cf-cache-status, Server and CF-RAY last.
+const edgeOrderKey = "Edge Order"
+
+// The orders of Cloudflare's own answers that read otherwise, as Render's
+// hosts wrote them (captured 2026-12-26): its front's pages, PURGE's 400, the
+// empty 400 to too many header fields and the HTTP-to-HTTPS redirect. A field
+// an answer does not carry is skipped.
+var (
+	frontOrder    = []string{"Server", "Date", "Content-Type", "Content-Length", "Connection", "CF-RAY"}
+	purgeOrder    = []string{"Date", "Content-Type", "Content-Length", "Connection", "X-Frame-Options", "Cache-Control", "Expires", "Referrer-Policy", "Server", "CF-RAY"}
+	fieldsOrder   = []string{"Date", "Content-Length", "Connection", "Server", "Cache-Control", "Vary", "CF-RAY"}
+	redirectOrder = []string{"Date", "Content-Type", "Content-Length", "Connection", "Vary", "Location", "Age", "cf-cache-status", "Server", "CF-RAY"}
+)
 
 // keepAlive marks an answer of Cloudflare's own over HTTP/1 with the
 // Connection header bex's Traefik build keeps an HTTP/1.0 connection on:
@@ -492,6 +515,7 @@ func staticSiteFieldsRefused(w http.ResponseWriter, r *http.Request) bool {
 // case. The answer's cf-ray is already the request's.
 func tooManyFields(w http.ResponseWriter, staticSite bool) {
 	h := w.Header()
+	h[edgeOrderKey] = fieldsOrder
 	h.Set("Content-Length", "0")
 	h.Set("Cache-Control", "private, no-store")
 	if staticSite {
@@ -536,6 +560,7 @@ const (
 // the connection closed. HEAD gets the same head; net/http drops the body.
 func frontRefusal(w http.ResponseWriter, r *http.Request, code int, body string) {
 	h := w.Header()
+	h[edgeOrderKey] = frontOrder
 	h.Set("Content-Type", "text/html")
 	h.Set("Content-Length", strconv.Itoa(len(body)))
 	h.Set("Cf-Ray", "-")
@@ -905,6 +930,7 @@ func (h *httpsRedirect) redirect(w http.ResponseWriter, r *http.Request, host st
 		hdr["Vary"] = []string{"accept-encoding"}
 	}
 	hdr["Cf-Cache-Status"] = []string{status}
+	hdr[edgeOrderKey] = redirectOrder
 	// Render's edge keeps an HTTP/1.0 connection that asks for keep-alive
 	// after its redirect (captured 2026-12-26, w8-routine/524).
 	keepAlive(w, r)

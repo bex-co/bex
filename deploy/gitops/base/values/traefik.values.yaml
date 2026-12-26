@@ -19,7 +19,7 @@ deployment:
     - name: bex-client-ip-headers-plugin
       configMap:
         # Content-hashed like the egress plugin above (w8/m123).
-        name: bex-client-ip-headers-plugin-9hgt5hccg7
+        name: bex-client-ip-headers-plugin-kh482hd87f
     - name: bex-s3-metadata-case-plugin
       configMap:
         # Content-hashed like the two above (w21/113): the S3 gateway's route
@@ -154,18 +154,20 @@ image:
   # request line, a body's framing, HTTP/1.0 with no Host) gets Render's
   # answer, a lingered connection ending with a reset, the fields that frame
   # a request are read whole or the request refused, an HTTP/1.0 connection
-  # that asks for keep-alive is kept after the edge's own answers, and the
-  # connection of a request with a transfer coding only after one "chunked";
+  # that asks for keep-alive is kept after the edge's own answers, the
+  # connection of a request with a transfer coding only after one "chunked",
+  # and every HTTP/1.x answer's header reads in the order Render's edge
+  # writes it;
   # and with Traefik's proxy patched, so an app's answer the edge cannot pass
   # on gets Render's proxy's empty 502, and its connection wrappers give the
   # socket, and its compress middleware, so an answer's Vary is the one
   # Render's proxy gives it (docs/ADR022-tenant-isolation.md § The tenant
   # edge's own Traefik build). traefik-image.yml published this index as
-  # traefik-3.7.17-bex.14-6be27bb9d852. The chart uses the version before
+  # traefik-3.7.17-bex.16-f58d56398d68. The chart uses the version before
   # `@` for its version checks and the digest for the pull.
   registry: ghcr.io
   repository: bex-co/bex-operator
-  tag: v3.7.17@sha256:4dd0e246f45bc33c767f162853130b97a83badb5ab88019bc2a70fe0aab8a1ad
+  tag: v3.7.17@sha256:d76317d5fc0c44216d70015e8b21a2f3a317918833427a7810442e16cfd82cc1
 # Access logs — the backend for bex-api's REQUEST logs (GET /v1/logs?type=request,
 # docs/ADR010-observability.md). JSON format so the log-shipper (log-shipper.yaml)
 # can parse each line into labels: ServiceName gives App attribution

@@ -647,3 +647,44 @@ func TestTooManyHeaderFieldsAreRefused(t *testing.T) {
 		t.Errorf("a loop with 301 fields: answer %d, want the loop's 403", res.resp.Code)
 	}
 }
+
+// w8-routine/526: Render's hosts write the header of Cloudflare's own
+// answers in an order of their own (captured 2026-12-26 from
+// go-httpbin.onrender.com and vue.onrender.com): its front's pages lead with
+// Server, PURGE's 400 lists X-Frame-Options ahead of its cache headers, the
+// empty 400 to too many header fields Server ahead of Cache-Control, and the
+// HTTP-to-HTTPS redirect Vary ahead of Location. Each lists its fields under
+// the key bex's Traefik build writes them in order from; error 1000, the 405
+// to a method Cloudflare does not pass and an app's answer read in the order
+// the build gives an answer it passes on, and list none.
+func TestCloudflaresOwnAnswersListTheirOrder(t *testing.T) {
+	front := "Server Date Content-Type Content-Length Connection CF-RAY"
+	purge := "Date Content-Type Content-Length Connection X-Frame-Options Cache-Control Expires Referrer-Policy Server CF-RAY"
+	fields := "Date Content-Length Connection Server Cache-Control Vary CF-RAY"
+	redirect := "Date Content-Type Content-Length Connection Vary Location Age cf-cache-status Server CF-RAY"
+	loop := http.Header{"Cdn-Loop": {"cloudflare; loops=16"}}
+	staticSite := []*Config{{HTTPSRedirect: true, StaticSite: true}, {StaticSite: true}}
+	for _, tc := range []struct {
+		name  string
+		r     *http.Request
+		route []*Config
+		want  string
+	}{
+		{"TRACE", edgeRequest("TRACE", "/", "web.onbex.co", 1, http.Header{}), nil, front},
+		{"a NUL", edgeRequest(http.MethodGet, "/a%00b", "web.onbex.co", 1, http.Header{}), nil, front},
+		{"PURGE", edgeRequest("PURGE", "/", "web.onbex.co", 1, http.Header{}), nil, purge},
+		{"257 fields", edgeRequest(http.MethodGet, "/", "web.onbex.co", 1, headerFields(256)), nil, fields},
+		{"256 fields to a static site", edgeRequest(http.MethodGet, "https://site.onbex.co/", "site.onbex.co", 1, headerFields(255)), staticSite, fields},
+		{"a web service's redirect", edgeRequest(http.MethodGet, "http://web.onbex.co/", "web.onbex.co", 1, http.Header{}), []*Config{{HTTPSRedirect: true}}, redirect},
+		{"a static site's redirect", edgeRequest(http.MethodGet, "http://site.onbex.co/", "site.onbex.co", 1, http.Header{}), staticSite, redirect},
+		{"a POST's redirect", edgeRequest(http.MethodPost, "http://web.onbex.co/", "web.onbex.co", 1, http.Header{}), []*Config{{HTTPSRedirect: true}}, redirect},
+		{"error 1000", edgeRequest(http.MethodGet, "/", "web.onbex.co", 1, loop), nil, ""},
+		{"FOO", edgeRequest("FOO", "/", "web.onbex.co", 1, http.Header{}), nil, ""},
+		{"an app's answer", edgeRequest(http.MethodGet, "https://web.onbex.co/", "web.onbex.co", 1, http.Header{}), []*Config{{HTTPSRedirect: true}}, ""},
+	} {
+		res := serveEdge(t, CreateConfig(), tc.r, tc.route...)
+		if got := strings.Join(res.resp.Header()["Edge Order"], " "); got != tc.want {
+			t.Errorf("%s: %d lists %q, want %q", tc.name, res.resp.Code, got, tc.want)
+		}
+	}
+}
