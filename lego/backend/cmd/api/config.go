@@ -812,7 +812,7 @@ func (p *parser) hostedSandboxes(cfg *Config) {
 		// templates install their executors with. sandbox-base-image.yml
 		// publishes it and never pins; this default is the reviewed pin, and
 		// ADR104 D2 "Image" names the same reference.
-		cfg.SandboxImage = p.str("BEX_SANDBOX_IMAGE", "ghcr.io/bex-co/bex-operator:sandbox-base-517e1978bc02783be8448c5f0ecd2f41ff760db5@sha256:5e230c4a18110ce13cd1b2906ecf5b026ecce0ddaf18ed0309807cddf42a6c4c")
+		cfg.SandboxImage = p.str("BEX_SANDBOX_IMAGE", "ghcr.io/bex-co/bex-operator:sandbox-base-168ba6f3f48954de9afbf911944e7041eb977920@sha256:a484ff5a0d38de880b0f6abfefd7c0578af7cb5d3b3c510c6c507f7501bf75af")
 		cfg.AgentSessionImage = p.str("BEX_AGENT_SESSION_IMAGE", "ghcr.io/bex-co/bex-agent-sandbox@sha256:4faafb4ad14e6d76be076fecffe1b02c06d21ec23d9ce1bba780da2af37c698a")
 		cfg.AgentSetupRegistries = getenv("BEX_AGENT_SETUP_REGISTRIES")
 		cfg.SandboxExecURL = getenv("BEX_SANDBOX_EXEC_URL")
