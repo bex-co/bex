@@ -182,14 +182,6 @@ func (s *PGStore) OpenMultipartBytes(ctx context.Context, workspaceID, region st
 	return total, err
 }
 
-// ObjectBucketHasMultipartUploads reports whether a bucket has an unfinished upload, which
-// keeps it from being deleted, as on S3.
-func (s *PGStore) ObjectBucketHasMultipartUploads(ctx context.Context, workspaceID, bucketID string) (bool, error) {
-	var open bool
-	err := s.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM object_multipart_uploads WHERE workspace_id = $1 AND bucket_id = $2)`, workspaceID, bucketID).Scan(&open)
-	return open, err
-}
-
 // StaleObjectMultipartUploads lists uploads with no part since cutoff, oldest first, at most limit.
 func (s *PGStore) StaleObjectMultipartUploads(ctx context.Context, cutoff time.Time, limit int) ([]ObjectMultipartUpload, error) {
 	return s.queryMultipart(ctx, `WHERE last_part_at < $1 ORDER BY last_part_at LIMIT $2`, cutoff, limit)

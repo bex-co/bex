@@ -27,6 +27,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/testenv"
 )
 
@@ -279,5 +280,64 @@ func TestRequestLocksLeaveTheQueryPoolFree(t *testing.T) {
 				wg.Wait()
 			})
 		}
+	}
+}
+
+// Every write that waits for a workspace's admission lock on a connection of
+// the query pool waits only so long, answers the retryable 503, writes nothing,
+// and leaves the pool to whoever holds the lock.
+func TestWorkspaceLockWaitsAreBounded(t *testing.T) {
+	wait := admissionLockWait
+	admissionLockWait = 50 * time.Millisecond
+	t.Cleanup(func() { admissionLockWait = wait })
+	st, ctx := newPoolTestStore(t, 1)
+	stamp := uniqueMachineRun()
+	admin, member := "lock-admin-"+stamp, "lock-member-"+stamp
+	ws, err := st.CreateWorkspace(ctx, "lock-wait-"+stamp, PlanPro, admin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.DeleteTenant(context.Background(), ws.ID) })
+	if _, err := st.Pool.Exec(ctx, `INSERT INTO tenant_members (tenant_id, subject, role) VALUES ($1, $2, 'admin')`, ws.ID, member); err != nil {
+		t.Fatal(err)
+	}
+	for name, write := range map[string]func() error{
+		"a role change":            func() error { return st.UpdateMemberRole(ctx, ws.ID, member, "developer") },
+		"a removal":                func() error { return st.RemoveMember(ctx, ws.ID, member) },
+		"an account's own removal": func() error { return st.RemoveAccountMember(ctx, ws.ID, member) },
+		"an account deletion": func() error {
+			_, err := st.BeginAccountDeletion(ctx, member, "lock@example.com", nil)
+			return err
+		},
+		"a new webhook": func() error {
+			_, err := st.CreateWebhookEndpoint(ctx, ws.ID, "hook", "https://example.com/hook", "secret", nil, true, admin, 1)
+			return err
+		},
+	} {
+		if err := st.WithTenantAdvisoryLock(ctx, ws.ID, func() error {
+			err := write()
+			var coded *core.CodedError
+			if !errors.As(err, &coded) || coded.Code != WorkspaceBusyCode || !errors.Is(err, core.ErrUnavailable) {
+				t.Errorf("%s while the workspace is locked = %v, want a 503 %s", name, err, WorkspaceBusyCode)
+			}
+			return queryPool(ctx, st)
+		}); err != nil {
+			t.Fatalf("the lock's holder after %s: %v", name, err)
+		}
+	}
+	members, err := st.ListTenantMembers(ctx, ws.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range members {
+		if m.Role != "admin" {
+			t.Errorf("%s is %s, want the role it had", m.Subject, m.Role)
+		}
+	}
+	if len(members) != 2 {
+		t.Errorf("the workspace has %d members, want both", len(members))
+	}
+	if err := st.UpdateMemberRole(ctx, ws.ID, member, "developer"); err != nil {
+		t.Errorf("a role change once the workspace is free: %v", err)
 	}
 }

@@ -223,7 +223,8 @@ func (s *PGStore) ListObjectBuckets(ctx context.Context, workspaceID string) ([]
 const objectBucketDeletingTTL = 2 * time.Minute
 
 // DeleteObjectBucketIfEmpty removes the live bucket row and its usage row when
-// empty reports the bucket's prefix holds no object. The row is the only
+// the bucket has no unfinished upload, whose parts no listing shows (as on S3),
+// and empty reports its prefix holds no object. The row is the only
 // record that maps the objects' key prefix, so deleting a non-empty bucket, or
 // one an upload lands in during the check, would orphan them (w4/678):
 //
@@ -234,7 +235,10 @@ const objectBucketDeletingTTL = 2 * time.Minute
 //     which a finished put's FOR SHARE read waits on (ConfirmObjectBucketLive).
 //     A put that confirms first has its object in Wasabi before empty lists, so
 //     the delete refuses; one that confirms after finds no row and removes its
-//     object.
+//     object. A completed upload's object is there before its upload row goes, so
+//     the uploads are read before empty lists.
+//   - empty runs beside the open transaction, so it asks the query pool for
+//     nothing.
 //
 // A bucket that is not empty, or whose check failed, keeps its row and loses
 // its mark; deleted is false and err is empty's error.
@@ -256,9 +260,17 @@ func (s *PGStore) DeleteObjectBucketIfEmpty(ctx context.Context, workspaceID, id
 			id, workspaceID).Scan(&one); err != nil {
 			return err
 		}
-		ok, err := empty(ctx)
-		if err != nil || !ok {
-			checkErr = err
+		var uploading bool
+		if err := tx.QueryRow(ctx,
+			`SELECT EXISTS (SELECT 1 FROM object_multipart_uploads WHERE workspace_id = $1 AND bucket_id = $2)`,
+			workspaceID, id).Scan(&uploading); err != nil {
+			return err
+		}
+		ok := !uploading
+		if ok {
+			ok, checkErr = empty(ctx)
+		}
+		if checkErr != nil || !ok {
 			_, err := tx.Exec(ctx, `UPDATE object_buckets SET deleting_since = NULL WHERE id = $1`, id)
 			return err
 		}

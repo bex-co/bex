@@ -19,10 +19,13 @@ package store
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 	"golang.org/x/sync/semaphore"
+
+	"github.com/bex-co/bex/lego/backend/internal/core"
 )
 
 // lockSubjectMembership serializes every path that can add a human subject's
@@ -34,10 +37,26 @@ func lockSubjectMembership(ctx context.Context, tx pgx.Tx, subject string) error
 	return err
 }
 
+// WorkspaceBusyCode is the retryable 503 of a write that waited
+// admissionLockWait for a change to the workspace to finish.
+const WorkspaceBusyCode = "WORKSPACE_BUSY"
+
+var admissionLockWait = 5 * time.Second
+
 // lockTenant takes the workspace's admission lock, the one
 // WithTenantAdvisoryLock holds, for the rest of the transaction.
+//
+// The wait is bounded, and so is every later lock wait of the transaction: a
+// waiter holds one of the pool's connections, and whoever holds the lock
+// (WithTenantAdvisoryLock) needs the pool for its work.
 func lockTenant(ctx context.Context, tx pgx.Tx, tenantID string) error {
+	if _, err := tx.Exec(ctx, fmt.Sprintf(`SET LOCAL lock_timeout = %d`, admissionLockWait.Milliseconds())); err != nil {
+		return err
+	}
 	_, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, tenantID)
+	if sqlState(err) == "55P03" { // lock_not_available
+		return core.NewUnavailableError(WorkspaceBusyCode, "this workspace is being changed; try again in a moment", nil)
+	}
 	return err
 }
 

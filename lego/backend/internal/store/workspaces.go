@@ -556,26 +556,12 @@ func tenantDeleteStarted(ctx context.Context, q queryRower, tenantID string) (bo
 	return started, err
 }
 
-// WorkspaceBusyCode is the retryable 503 of a join that waited admissionLockWait
-// for a change to the workspace to finish.
-const WorkspaceBusyCode = "WORKSPACE_BUSY"
-
-var admissionLockWait = 5 * time.Second
-
 // admitToTenant is asked before a transaction seats someone in the workspace.
 // It takes the workspace's advisory lock, which BeginAccountDeletion holds
 // while it reads who is there, and then refuses a workspace that is being
 // deleted: either the deletion sees the new member, or the member is refused.
-//
-// The wait is bounded: a waiter holds one of the pool's connections, and
-// whoever holds the lock (WithTenantAdvisoryLock) needs the pool for its work.
 func admitToTenant(ctx context.Context, tx pgx.Tx, tenantID string) error {
-	if _, err := tx.Exec(ctx, fmt.Sprintf(`SET LOCAL lock_timeout = %d`, admissionLockWait.Milliseconds())); err != nil {
-		return err
-	}
-	if err := lockTenant(ctx, tx, tenantID); sqlState(err) == "55P03" { // lock_not_available
-		return core.NewUnavailableError(WorkspaceBusyCode, "this workspace is being changed; try again in a moment", nil)
-	} else if err != nil {
+	if err := lockTenant(ctx, tx, tenantID); err != nil {
 		return err
 	}
 	return refuseDeletingTenant(ctx, tx, tenantID)

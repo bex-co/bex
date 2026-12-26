@@ -67,7 +67,9 @@ type pgRig struct {
 	Pool  *pgxpool.Pool
 	Svc   *objectstorage.Service
 	Fakes map[objectstorage.Region]*fakes3.Server
-	Audit *auditLog
+	// Stores are Svc's, each on its region's fake.
+	Stores map[objectstorage.Region]objectstorage.Store
+	Audit  *auditLog
 }
 
 func newPGRig(t *testing.T) *pgRig {
@@ -114,6 +116,7 @@ func newPGRig(t *testing.T) *pgRig {
 			Endpoint: fake.URL, Region: region.WasabiRegion(), Bucket: region.Bucket(), AccessKey: "a", SecretKey: "s", MaxAttempts: 1,
 		})
 	}
+	p.Stores = stores
 	p.Svc = objectstorage.NewService(pg, stores)
 	p.gw.cfg.Service = p.Svc
 	p.gw.cfg.Base = &core.Base{Authz: g.authz, Audit: p.Audit}

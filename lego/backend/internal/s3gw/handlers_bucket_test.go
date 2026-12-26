@@ -19,14 +19,17 @@ package s3gw
 import (
 	"context"
 	"encoding/xml"
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/objectstorage"
+	"github.com/bex-co/bex/lego/backend/internal/store"
 )
 
 func (p *pgRig) call(k testKey, method, target, body string, mutate ...func(*http.Request)) (*httptest.ResponseRecorder, errorDoc) {
@@ -149,6 +152,31 @@ func TestBucketOperationsAreScopedToTheKeysWorkspace(t *testing.T) {
 	}
 	if b, err := p.Svc.GetBucket(context.Background(), other, "theirs"); err != nil || b.ID != foreign.ID {
 		t.Errorf("the other workspace's bucket was touched: %+v %v", b, err)
+	}
+}
+
+// Deleting a bucket needs one connection of its pool at a time, whether an
+// unfinished upload keeps the bucket or it goes.
+func TestDeleteBucketNeedsOneConnection(t *testing.T) {
+	p := newPGRig(t)
+	k := p.newKey(objectstorage.KeyPermissionReadWrite, 0)
+	p.bucket("photos", objectstorage.Oregon)
+	upload := p.createUpload(k, "photos", "cat.jpg")
+
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	pool, err := store.NewControlPlanePool(ctx, os.Getenv("BEX_TEST_DB_URI"), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	svc := objectstorage.NewService(store.NewPGStore(pool), p.Stores)
+	if err := svc.DeleteBucket(ctx, p.ws, "photos"); !errors.Is(err, objectstorage.ErrBucketNotEmpty) {
+		t.Fatalf("deleting a bucket with an unfinished upload = %v, want ErrBucketNotEmpty", err)
+	}
+	p.abort(k, "photos", "cat.jpg", upload)
+	if err := svc.DeleteBucket(ctx, p.ws, "photos"); err != nil {
+		t.Fatalf("deleting the bucket once its upload is gone: %v", err)
 	}
 }
 

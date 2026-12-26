@@ -277,10 +277,8 @@ func (s *PGStore) BeginAccountDeletion(ctx context.Context, subject, email strin
 		if err := rows.Err(); err != nil {
 			return err
 		}
-		if len(ids) > 0 {
-			if _, err := tx.Exec(ctx, `
-				SELECT pg_advisory_xact_lock(hashtext(id))
-				FROM (SELECT unnest($1::text[]) AS id ORDER BY id) ordered`, ids); err != nil {
+		for _, id := range ids {
+			if err := lockTenant(ctx, tx, id); err != nil {
 				return err
 			}
 		}

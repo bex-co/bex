@@ -62,7 +62,6 @@ type MultipartRepository interface {
 	ListObjectMultipartParts(ctx context.Context, uploadID string, after, limit int) ([]store.ObjectMultipartPart, error)
 	ObjectMultipartUploadBytes(ctx context.Context, id string, exceptPart int) (int64, error)
 	DeleteObjectMultipartUpload(ctx context.Context, id string) error
-	ObjectBucketHasMultipartUploads(ctx context.Context, workspaceID, bucketID string) (bool, error)
 }
 
 // MultipartSweepRepository is what aborting uploads in bulk reads: the uploads with no part
