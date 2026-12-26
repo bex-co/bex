@@ -19,11 +19,13 @@ package controller
 import (
 	"bufio"
 	"crypto/tls"
+	"fmt"
 	"io"
 	"maps"
 	"net"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -42,8 +44,9 @@ import (
 // static site's 301 reads MISS, then HIT with an Age, and BYPASS with a query,
 // every other redirect DYNAMIC; the unknown host's passed-through answer reads
 // DYNAMIC with no rndr-id. A POST that waits to send its body reads 100
-// Continue, then the 307 once it is sent (w8-routine/m997). Opt-in: needs
-// Docker.
+// Continue, then the 307 once it is sent (w8-routine/m997). Over HTTPS the
+// app reads a request only once its body has arrived, with its
+// Content-Length and no Expect (w8-routine/525). Opt-in: needs Docker.
 func TestHTTPSRedirectOnTheDeployedTraefik(t *testing.T) {
 	if os.Getenv("BEX_TRAEFIK_INTEGRATION") == "" {
 		t.Skip("set BEX_TRAEFIK_INTEGRATION=1 to run the redirect on the deployed Traefik release")
@@ -69,7 +72,8 @@ func TestHTTPSRedirectOnTheDeployedTraefik(t *testing.T) {
 }
 
 func testHTTPSRedirectRoute(t *testing.T, spec map[string]any, status301, passedStatus string, passedRndrID bool) {
-	origin := http.HandlerFunc(func(rw http.ResponseWriter, req *http.Request) {
+	reached := make(chan struct{}, 1)
+	origin := heldOrigin(reached, func(rw http.ResponseWriter, req *http.Request) {
 		_, _ = io.WriteString(rw, "app "+req.Method)
 	})
 	dockerArgs, traefikArgs := tenantEdgeArgs(t)
@@ -195,6 +199,8 @@ func testHTTPSRedirectRoute(t *testing.T, spec map[string]any, status301, passed
 		edge(t, resp, "DYNAMIC", false)
 	})
 
+	testHTTPSHoldsTheBody(t, tlsBase, reached)
+
 	for _, method := range []string{http.MethodGet, http.MethodPost} {
 		t.Run("HTTPS "+method+" reaches the app", func(t *testing.T) {
 			resp, body := send(t, method, tlsBase+path, nil)
@@ -204,6 +210,121 @@ func testHTTPSRedirectRoute(t *testing.T, spec map[string]any, status301, passed
 			edge(t, resp, passedStatus, passedRndrID)
 		})
 	}
+}
+
+// heldOrigin is app, but for /held, which tells reached when the app first
+// reads the request and answers how its body came (w8-routine/525).
+func heldOrigin(reached chan<- struct{}, app http.HandlerFunc) http.Handler {
+	return http.HandlerFunc(func(rw http.ResponseWriter, req *http.Request) {
+		if req.URL.Path != "/held" {
+			app(rw, req)
+			return
+		}
+		select {
+		case reached <- struct{}{}:
+		default:
+		}
+		body, _ := io.ReadAll(req.Body)
+		rw.Header().Set("X-Seen-Request-Start", req.Header.Get("X-Request-Start"))
+		_, _ = fmt.Fprintf(rw, "%d %v %q %s", req.ContentLength, req.TransferEncoding, req.Header.Get("Expect"), body)
+	})
+}
+
+// testHTTPSHoldsTheBody is w8-routine/525's rows of a route's chain: over
+// HTTPS the edge holds a request until its body has arrived, as Render's
+// does, writing 100 Continue at once to a client that waits for it; the
+// app, whose /held answer reached tells of, gets the body with its
+// Content-Length, a chunked one too, no Expect and an X-Request-Start of
+// the moment it passed on, over HTTP/1.1 and HTTP/2.
+func testHTTPSHoldsTheBody(t *testing.T, tlsBase string, reached <-chan struct{}) {
+	// drain forgets the read of an earlier request.
+	drain := func() {
+		select {
+		case <-reached:
+		default:
+		}
+	}
+	notReached := func(t *testing.T) {
+		t.Helper()
+		select {
+		case <-reached:
+			t.Fatal("the app read the request before its body was sent")
+		case <-time.After(500 * time.Millisecond):
+		}
+	}
+	const heldEcho = `3 [] "" abc`
+	for _, tc := range []struct {
+		name, head, first, rest string
+		cont                    bool
+	}{
+		{"waiting for 100 Continue", "Content-Length: 3\r\nExpect: 100-continue\r\n", "ab", "c", true},
+		{"a chunked body", "Transfer-Encoding: chunked\r\n", "3\r\nabc\r\n", "0\r\n\r\n", false},
+	} {
+		t.Run("HTTPS holds "+tc.name, func(t *testing.T) {
+			drain()
+			conn, err := tls.Dial("tcp", strings.TrimPrefix(tlsBase, "https://"), &tls.Config{InsecureSkipVerify: true, NextProtos: []string{"http/1.1"}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = conn.Close() }()
+			_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
+			br := bufio.NewReader(conn)
+			_, _ = io.WriteString(conn, "POST /held HTTP/1.1\r\nHost: probe.onbex.co\r\n"+tc.head+"\r\n")
+			if tc.cont {
+				if line, err := br.ReadString('\n'); err != nil || line != "HTTP/1.1 100 Continue\r\n" {
+					t.Fatalf("%q %v; want 100 Continue before the body is sent", line, err)
+				}
+				if line, _ := br.ReadString('\n'); line != "\r\n" {
+					t.Fatalf("100 Continue carries %q; want no header", line)
+				}
+			}
+			_, _ = io.WriteString(conn, tc.first)
+			notReached(t)
+			restAt := time.Now().UnixMicro()
+			_, _ = io.WriteString(conn, tc.rest)
+			resp, err := http.ReadResponse(br, &http.Request{Method: http.MethodPost})
+			if err != nil {
+				t.Fatal(err)
+			}
+			body, _ := io.ReadAll(resp.Body)
+			if resp.StatusCode != http.StatusOK || string(body) != heldEcho || resp.Close {
+				t.Fatalf("%d %q Connection %q; want the app's %q on a kept connection", resp.StatusCode, body, resp.Header.Get("Connection"), heldEcho)
+			}
+			// Render's proxy stamps the request once its body has come.
+			if start, _ := strconv.ParseInt(resp.Header.Get("X-Seen-Request-Start"), 10, 64); start < restAt {
+				t.Errorf("X-Request-Start %d names a moment before the body's end was sent (%d)", start, restAt)
+			}
+		})
+	}
+	t.Run("HTTP/2 holds a streamed body", func(t *testing.T) {
+		drain()
+		h2 := &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}, ForceAttemptHTTP2: true}
+		defer h2.CloseIdleConnections()
+		pr, pw := io.Pipe()
+		req, err := http.NewRequest(http.MethodPost, tlsBase+"/held", pr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Host = "probe.onbex.co"
+		answered := make(chan string, 1)
+		go func() {
+			resp, err := h2.RoundTrip(req)
+			if err != nil {
+				answered <- err.Error()
+				return
+			}
+			defer func() { _ = resp.Body.Close() }()
+			body, _ := io.ReadAll(resp.Body)
+			answered <- fmt.Sprintf("%s %d %s", resp.Proto, resp.StatusCode, body)
+		}()
+		_, _ = io.WriteString(pw, "ab")
+		notReached(t)
+		_, _ = io.WriteString(pw, "c")
+		_ = pw.Close()
+		if got, want := <-answered, "HTTP/2.0 200 "+heldEcho; got != want {
+			t.Fatalf("%q; want %q", got, want)
+		}
+	})
 }
 
 // TestSuspendedHeadersOnTheDeployedTraefik is w4/755's actual-proxy gate: all

@@ -17,6 +17,7 @@ package bex_client_ip_headers
 import (
 	"bufio"
 	"context"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -521,5 +522,116 @@ func TestHTTPSRedirectReadsTheBodyFirst(t *testing.T) {
 	_, _ = io.WriteString(conn, "GET / HTTP/1.1\r\nHost: probe.onbex.co\r\n\r\n")
 	if res, err := http.ReadResponse(br, &http.Request{Method: http.MethodGet}); err != nil || res.StatusCode != http.StatusMovedPermanently {
 		t.Errorf("a GET next on the connection: %v %v, want the 301 at once", res, err)
+	}
+}
+
+// w8-routine/525: Render's edge holds an HTTPS request until its body has
+// arrived, writing "100 Continue" at once to a client that waits for it,
+// and the app gets the body with its Content-Length, a chunked one too, and
+// no Expect (captured 2026-12-26). A body past what the edge holds, or one
+// that finds no room left, passes on as it arrives, chunked as it was sent.
+func TestHTTPSHoldsTheBody(t *testing.T) {
+	big := strings.Repeat("b", maxHeldBody+1)
+	for _, tc := range []struct {
+		name        string
+		head        string
+		first, rest string
+		// cont: 100 Continue comes before the body; held: the app reads
+		// the request only once the rest is sent; full: no room is left.
+		cont, held, full bool
+		// length, chunked and n: what the app reads.
+		length  int64
+		chunked bool
+		n       int
+	}{
+		{name: "waiting for 100 Continue", head: "Content-Length: 3\r\nExpect: 100-continue\r\n",
+			first: "ab", rest: "c", cont: true, held: true, length: 3, n: 3},
+		{name: "a declared body", head: "Content-Length: 3\r\n", first: "ab", rest: "c", held: true, length: 3, n: 3},
+		{name: "a chunked body", head: "Transfer-Encoding: chunked\r\nExpect: 100-continue\r\n",
+			first: "3\r\nabc\r\n", rest: "0\r\n\r\n", cont: true, held: true, length: 3, n: 3},
+		{name: "an empty chunked body", head: "Transfer-Encoding: chunked\r\n", first: "0\r\n", rest: "\r\n", held: true},
+		{name: "no body", head: "Expect: 100-continue\r\n"},
+		{name: "a body past the hold", head: "Transfer-Encoding: chunked\r\n",
+			first: strconv.FormatInt(int64(len(big)), 16) + "\r\n" + big + "\r\n", rest: "0\r\n\r\n",
+			length: -1, chunked: true, n: len(big)},
+		{name: "no room left", head: "Transfer-Encoding: chunked\r\n", first: "3\r\nabc\r\n", rest: "0\r\n\r\n",
+			full: true, length: -1, chunked: true, n: 3},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.full {
+				heldBodies.Add(maxHeldBodies)
+				defer heldBodies.Add(-maxHeldBodies)
+			}
+			called := make(chan struct{}, 1)
+			got := make(chan string, 1)
+			stamp := make(chan int64, 1)
+			next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				called <- struct{}{}
+				start, _ := strconv.ParseInt(r.Header.Get("X-Request-Start"), 10, 64)
+				stamp <- start
+				b, err := io.ReadAll(r.Body)
+				got <- fmt.Sprintf("%d %v %q %d %v", r.ContentLength, r.TransferEncoding, r.Header.Get("Expect"), len(b), err)
+				_, _ = io.WriteString(w, "app")
+			})
+			h, err := New(context.Background(), next, &Config{HTTPSRedirect: true}, "https")
+			if err != nil {
+				t.Fatal(err)
+			}
+			srv := httptest.NewServer(h)
+			defer srv.Close()
+			conn, err := net.Dial("tcp", srv.Listener.Addr().String())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = conn.Close() }()
+			_ = conn.SetDeadline(time.Now().Add(20 * time.Second))
+			br := bufio.NewReader(conn)
+			_, _ = io.WriteString(conn, "POST /p HTTP/1.1\r\nHost: probe.onbex.co\r\nX-Forwarded-Proto: https\r\n"+tc.head+"\r\n")
+			if tc.cont {
+				if line, err := br.ReadString('\n'); err != nil || line != "HTTP/1.1 100 Continue\r\n" {
+					t.Fatalf("%q %v, want 100 Continue before the body is sent", line, err)
+				}
+				if line, _ := br.ReadString('\n'); line != "\r\n" {
+					t.Fatalf("100 Continue carries %q, want no header", line)
+				}
+			}
+			_, _ = io.WriteString(conn, tc.first)
+			select {
+			case <-called:
+				if tc.held {
+					t.Fatal("the app read the request before its body was sent")
+				}
+			case <-time.After(300 * time.Millisecond):
+				if !tc.held {
+					t.Fatal("the app did not read the request until its body was sent")
+				}
+			}
+			restAt := time.Now().UnixMicro()
+			_, _ = io.WriteString(conn, tc.rest)
+			res, err := http.ReadResponse(br, &http.Request{Method: http.MethodPost})
+			if err != nil {
+				t.Fatal(err)
+			}
+			_ = res.Body.Close()
+			te := "[]"
+			if tc.chunked {
+				te = "[chunked]"
+			}
+			seen := <-got
+			// Render's proxy stamps a held request once its body has come.
+			if start := <-stamp; tc.held && start < restAt {
+				t.Errorf("X-Request-Start %d names a moment before the body's end was sent (%d)", start, restAt)
+			}
+			if want := fmt.Sprintf("%d %s \"\" %d <nil>", tc.length, te, tc.n); res.StatusCode != http.StatusOK || seen != want {
+				t.Errorf("%d, the app read %q; want %q", res.StatusCode, seen, want)
+			}
+			room := int64(0)
+			if tc.full {
+				room = maxHeldBodies
+			}
+			if n := heldBodies.Load(); n != room {
+				t.Errorf("%d bytes of room taken once the request was answered, want %d", n, room)
+			}
+		})
 	}
 }
