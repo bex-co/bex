@@ -116,7 +116,7 @@ type EnvGroupEntry struct {
 	// Services places the services that link the group and enter one with it. It
 	// runs only when there are variables to write, and leave takes it back when
 	// they are refused. nil places none.
-	Services func(ctx context.Context) (leave func(ctx context.Context), err error)
+	Services func(ctx context.Context) (leave func(), err error)
 }
 
 // EnvSeeds are the variables a Blueprint gives a service once: each is written

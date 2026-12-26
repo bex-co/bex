@@ -91,12 +91,12 @@ func TestASyncPlacesAGroupBeforeItsVariables(t *testing.T) {
 				}, nil
 			}
 			var steps []string
-			entry := &core.EnvGroupEntry{EnvironmentID: prodEnv, Services: func(context.Context) (func(context.Context), error) {
+			entry := &core.EnvGroupEntry{EnvironmentID: prodEnv, Services: func(context.Context) (func(), error) {
 				if tc.service == alone {
-					return func(context.Context) {}, nil
+					return func() {}, nil
 				}
 				steps, webIn = append(steps, "web enters"), prodEnv
-				return func(context.Context) { steps, webIn = append(steps, "web leaves"), "env-staging" }, nil
+				return func() { steps, webIn = append(steps, "web leaves"), "env-staging" }, nil
 			}}
 			kv.refuse = tc.refuse
 			if _, err := svc.ApplyEnvGroup(ctx, "shared", tc.literals, nil, entry); (err != nil) != tc.wantErr {

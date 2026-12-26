@@ -2365,7 +2365,7 @@ func (s *Service) ApplyEnvGroup(ctx context.Context, name string, literals map[s
 		result, err = s.patchContentsFromSnapshot(ctx, g, groupContents{env: env, files: files}, EnvironmentPatch{EnvVars: writes, SaveMode: SaveModeDeploy})
 		changed = err == nil
 		if err != nil && !core.VariablesKept(err) {
-			leave(ctx)
+			leave()
 		}
 		return err
 	})
@@ -2385,8 +2385,8 @@ func (s *Service) ApplyEnvGroup(ctx context.Context, name string, literals map[s
 // them and, when none does and g is in no protected environment yet, g itself. A
 // group its services hold moves after them, as ever (SetGroupEnvironment). leave
 // takes back what enterFirst did, for variables that were refused.
-func (s *Service) enterFirst(ctx context.Context, g store.EnvGroup, entry *core.EnvGroupEntry) (leave func(context.Context), err error) {
-	leave = func(context.Context) {}
+func (s *Service) enterFirst(ctx context.Context, g store.EnvGroup, entry *core.EnvGroupEntry) (leave func(), err error) {
+	leave = func() {}
 	if entry == nil {
 		return leave, nil
 	}
@@ -2398,19 +2398,20 @@ func (s *Service) enterFirst(ctx context.Context, g store.EnvGroup, entry *core.
 	if entry.EnvironmentID == "" || g.EnvironmentID == entry.EnvironmentID {
 		return leave, nil
 	}
+	ctx = core.WithAuditVerb(ctx, auditVerbBlueprintMove) // its caller is the save's closure
 	protected, err := s.valuesProtected(ctx, g)
 	if err == nil && !protected {
 		_, err = s.moveGroup(ctx, auditVerbBlueprintMove, g.ID, &entry.EnvironmentID, &g.EnvironmentID)
 	}
 	if err != nil {
-		leave(ctx)
+		leave()
 		return nil, err
 	}
 	if protected {
 		return leave, nil
 	}
 	// No service was placed: the group would be protected by its link.
-	return func(ctx context.Context) {
+	return func() {
 		ctx, cancel := groupCleanupContext(ctx)
 		defer cancel()
 		if err := s.returnGroup(ctx, g, entry.EnvironmentID); err != nil {

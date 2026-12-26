@@ -245,7 +245,7 @@ func (s *Service) stackGroupEntry(ctx context.Context, g parsedEnvGroup, assignm
 		}
 	}
 	if len(entering) > 0 {
-		entry.Services = func(ctx context.Context) (func(context.Context), error) {
+		entry.Services = func(ctx context.Context) (func(), error) {
 			return s.enterGroupServices(ctx, g.name, entering)
 		}
 	}
@@ -255,9 +255,9 @@ func (s *Service) stackGroupEntry(ctx context.Context, g parsedEnvGroup, assignm
 // enterGroupServices moves the rows of the services among entering that link
 // group ahead of their Apps. A service whose write is refused later stays there
 // for the next sync, since the group has the new variables by then.
-func (s *Service) enterGroupServices(ctx context.Context, group string, entering []*enteringService) (leave func(context.Context), err error) {
+func (s *Service) enterGroupServices(ctx context.Context, group string, entering []*enteringService) (leave func(), err error) {
 	var placed []*enteringService
-	leave = func(ctx context.Context) {
+	leave = func() {
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), stackServiceUndoTime)
 		defer cancel()
 		for _, e := range placed {
@@ -285,7 +285,7 @@ func (s *Service) enterGroupServices(ctx context.Context, group string, entering
 			continue
 		}
 		if err := place(e); err != nil {
-			leave(ctx)
+			leave()
 			return nil, err
 		}
 	}
