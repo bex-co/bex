@@ -118,8 +118,9 @@ var renderContractOnce = sync.OnceValues(loadRenderOpenAPIContract)
 // Render's turn, after the name (w6/m1169).
 var renderRequiredCompatibility = map[string][]string{
 	"create-env-group": {"envVars"},
-	// Render's creates judge a name left out in their own turn (w6/m1169):
-	// the handlers refuse it, as they refuse one sent blank.
+	// Render's creates judge a name left out in their own turn (w6/m1169),
+	// and the Postgres create a version left out (w6/424): the handlers
+	// refuse each, as they refuse one sent blank.
 	"create-key-value": {"plan", "name", "ownerId"},
 	"create-postgres":  {"plan", "version", "name"},
 	"create-service":   {"type", "name"},
@@ -1503,6 +1504,11 @@ func applyRenderSchemaCompatibility(operationID string, schema *openapi3.Schema)
 		// "readReplicas": null on both writes, and Render accepts it as
 		// omitted (w9/m472 t004).
 		nullableProperties(schema, "readReplicas")
+	}
+	if operationID == "create-postgres" {
+		// Render's create answers a null version as one left out, `version
+		// is required`, in its turn (read live 2026-12-26, w6/424).
+		nullableProperties(schema, "version")
 	}
 	if operationID == "create-sandbox-group" {
 		// Render pinned environmentId as a non-null string in round 9 (w4/m596),

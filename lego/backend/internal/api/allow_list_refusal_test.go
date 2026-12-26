@@ -124,7 +124,7 @@ func TestAllowListRefusalsNameTheArgumentTheCallSent(t *testing.T) {
 		"updateEnvironment":      fmt.Sprintf(`id: %q`, environment),
 	}
 	tools := map[string]map[string]any{
-		"create_postgres":    {"name": "db", "plan": "free"},
+		"create_postgres":    {"name": "db", "plan": "free", "version": 16},
 		"create_key_value":   {"name": "kv", "plan": "free"},
 		"create_web_service": {"name": "site", "runtime": "image", "image": "nginx:1"},
 		"create_static_site": {"name": "site", "repo": "https://github.com/acme/site", "buildCommand": ""},

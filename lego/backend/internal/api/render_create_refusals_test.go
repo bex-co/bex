@@ -146,10 +146,11 @@ func TestRenderServiceCreateAnswersItsRefusalsInRendersWordsAndOrder(t *testing.
 
 // TestRenderPostgresCreateAnswersItsRefusalsInRendersWordsAndOrder is
 // Render's live read of its Postgres create (2026-12-25, w6/400 and
-// w6/m1169) through the composed server: the owner, left out or one the
-// caller cannot reach (404 `not found`), the name, the allow list, the
-// version, the plan, then the region, each body carrying the refusal it reads
-// beside one Render judges after it.
+// w6/m1169; 2026-12-26, w6/424) through the composed server: the owner, left
+// out or one the caller cannot reach (404 `not found`), the name, the
+// version, left out, null or blank (`version is required`) or one it does not
+// take, the plan, the allow list, then the region, each body carrying the
+// refusal it reads beside one Render judges after it.
 func TestRenderPostgresCreateAnswersItsRefusalsInRendersWordsAndOrder(t *testing.T) {
 	base := &core.Base{Client: fakeClient(), Namespace: "default", Workspace: fakeWorkspace{"client-1": "tea-cli"}}
 	h, _ := serverWith(t, base, Deps{APIKeys: newFakeKeyStore(), Region: "fsn1"})
@@ -160,27 +161,47 @@ func TestRenderPostgresCreateAnswersItsRefusalsInRendersWordsAndOrder(t *testing
 	checkRenderCreateRefusals(t, h, "/v1/postgres", []renderCreateRefusal{
 		// The owner, before every field.
 		{body: `{"plan":"bogus","version":"1",` + badIP + `}`, want: "not found", status: http.StatusNotFound},
+		{body: `{"name":"db","plan":"free","region":"mars"}`, want: "not found", status: http.StatusNotFound},
 		{body: `{"name":"db","ownerId":"","plan":"bogus"}`, want: "not found", status: http.StatusNotFound},
 		{body: `{"name":"db","ownerId":"tea-other","plan":"bogus","version":"1"}`, want: "not found", status: http.StatusNotFound},
-		// The name, left out or blank, before the allow list.
+		// The name, left out or blank, before the version.
 		{body: `{"ownerId":"tea-cli","plan":"bogus","version":"1",` + badIP + `}`, want: "name is required"},
-		{body: `{"name":"","ownerId":"tea-cli","plan":"free","version":"16",` + badIP + `}`, want: "name is required"},
-		// The allow list, before the version.
-		{body: `{"name":"db","ownerId":"tea-cli","plan":"bogus","version":"1",` + badIP + `}`, want: `invalid ip allow list ("bogus" is an invalid CIDR)`},
-		{body: `{"name":"db","ownerId":"tea-cli","version":"1","ipAllowList":[{"cidrBlock":"10.0.0.0/8","description":""},{"cidrBlock":"10.0.0.0/33","description":""}]}`, want: "invalid ip allow list (ipAllowList[1].cidrBlock is an invalid CIDR)"},
-		// The version, before the plan.
-		{body: `{"name":"db","ownerId":"tea-cli","plan":"bogus","version":"1","region":"mars"}`, want: "invalid Postgres major version: 1"},
+		{body: `{"ownerId":"tea-cli","plan":"free","region":"mars"}`, want: "name is required"},
+		{body: `{"name":"","ownerId":"tea-cli","plan":"free","region":"mars"}`, want: "name is required"},
+		// The version, left out, null or blank, before the plan, the allow
+		// list and the region.
+		{body: `{"name":"db","ownerId":"tea-cli","plan":"free","region":"mars"}`, want: "version is required"},
+		{body: `{"name":"db","ownerId":"tea-cli","plan":"bogus","region":"mars"}`, want: "version is required"},
+		{body: `{"name":"db","ownerId":"tea-cli","plan":"free","region":"mars",` + badIP + `}`, want: "version is required"},
+		{body: `{"name":"db","ownerId":"tea-cli","plan":"free","version":"","region":"mars"}`, want: "version is required"},
+		{body: `{"name":"db","ownerId":"tea-cli","plan":"free","version":null,"region":"mars"}`, want: "version is required"},
+		// One it does not take, before the plan and the allow list.
+		{body: `{"name":"db","ownerId":"tea-cli","plan":"bogus","version":"1","region":"mars",` + badIP + `}`, want: "invalid Postgres major version: 1"},
+		{body: `{"name":"db","ownerId":"tea-cli","plan":"free","version":"1","region":"mars",` + badIP + `}`, want: "invalid Postgres major version: 1"},
 		{body: `{"name":"db","ownerId":"tea-cli","version":"16.2"}`, want: "invalid Postgres major version"},
-		// The plan, sent blank included, before the region.
+		// The plan, sent blank included, before the allow list and the region.
+		{body: `{"name":"db","ownerId":"tea-cli","plan":"bogus","version":"16","region":"mars",` + badIP + `}`, want: `unknown plan "bogus"` + plans},
 		{body: `{"name":"db","ownerId":"tea-cli","plan":"bogus","version":"16","region":"mars","databaseName":"bad name!"}`, want: `unknown plan "bogus"` + plans},
 		{body: `{"name":"db","ownerId":"tea-cli","plan":"","version":"16"}`, want: `unknown plan ""` + plans},
 		{body: `{"name":"db","ownerId":"tea-cli","plan":"Pro 4GB","version":"16"}`, want: "unknown plan" + plans},
+		// The allow list, before the region.
+		{body: `{"name":"db","ownerId":"tea-cli","plan":"free","version":"16","region":"mars",` + badIP + `}`, want: `invalid ip allow list ("bogus" is an invalid CIDR)`},
+		{body: `{"name":"db","ownerId":"tea-cli","version":"16","ipAllowList":[{"cidrBlock":"10.0.0.0/8","description":""},{"cidrBlock":"10.0.0.0/33","description":""}]}`, want: "invalid ip allow list (ipAllowList[1].cidrBlock is an invalid CIDR)"},
 	})
 
-	// GraphQL keeps bex's words in Render's order: the plan before the region.
+	// GraphQL keeps bex's words in Render's order: the version, the plan,
+	// the allow list, then the region. A create that names no version gets
+	// the default major (w6/424).
 	checkGraphQLRefusals(t, h, map[string]string{
-		`createDatabase(name: "g-db", plan: "bogus", region: "mars")`: "plan must be one of",
+		`createDatabase(name: "g-db", plan: "bogus", region: "mars")`:                       "plan must be one of",
+		`createDatabase(name: "g-db", version: "1", plan: "bogus", ipAllowList: ["bogus"])`: "PostgreSQL version is not supported",
+		`createDatabase(name: "g-db", plan: "bogus", ipAllowList: ["bogus"])`:               "plan must be one of",
+		`createDatabase(name: "g-db", ipAllowList: ["bogus"], region: "mars")`:              "is not a valid CIDR block",
 	})
+	query, _ := json.Marshal(map[string]string{"query": `mutation { createDatabase(name: "g-default", plan: "basic-256mb") { version } }`})
+	if w := do(t, h, http.MethodPost, "/graphql", testToken, string(query)); !strings.Contains(w.Body.String(), `"version":"18"`) {
+		t.Errorf("GraphQL createDatabase with no version = %s, want the default major", strings.TrimSpace(w.Body.String()))
+	}
 
 	// Every spelling of a plan bex takes still creates.
 	for _, plan := range []string{"free", "basic_256mb", "basic-256mb", "0.5c-1g", "pro-4gb"} {

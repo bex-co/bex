@@ -195,13 +195,13 @@ func TestTheDashboardsRefusalsAreCodedOnEverySurface(t *testing.T) {
 		query: `{ services { id } }`,
 		tool:  "list_services", args: map[string]any{},
 	}, {
-		name: "Postgres name taken", method: http.MethodPost, path: "/v1/postgres", body: `{"name":"orders","ownerId":"default","plan":"free"}`,
+		name: "Postgres name taken", method: http.MethodPost, path: "/v1/postgres", body: `{"name":"orders","ownerId":"default","plan":"free","version":"16"}`,
 		want: codedRefusal{
 			status: http.StatusConflict, code: "CONFLICT",
 			msg: `a Postgres database named "orders" already exists in this workspace`,
 		},
 		query: `mutation { createDatabase(name: "orders", plan: "free") { id } }`,
-		tool:  "create_postgres", args: map[string]any{"name": "orders", "plan": "free"},
+		tool:  "create_postgres", args: map[string]any{"name": "orders", "plan": "free", "version": 16},
 	}, {
 		name: "Key Value name taken", method: http.MethodPost, path: "/v1/key-value", body: `{"name":"cache","ownerId":"default","plan":"free"}`,
 		want: codedRefusal{

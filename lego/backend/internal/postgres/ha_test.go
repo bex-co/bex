@@ -47,7 +47,7 @@ func TestHACreate(t *testing.T) {
 func testHACreate(t *testing.T, plan string) {
 	svc, cl := newService()
 	w := serveREST(svc, "POST", "/v1/postgres",
-		`{"name":"ha-db","plan":"`+plan+`","enableHighAvailability":true}`)
+		`{"name":"ha-db","version":"16","plan":"`+plan+`","enableHighAvailability":true}`)
 	if w.Code != 201 {
 		t.Fatalf("create => 201, got %d: %s", w.Code, w.Body.String())
 	}
@@ -111,7 +111,7 @@ func TestHARefusedBelowOneCPU(t *testing.T) {
 			planField = `"plan":"` + plan + `",`
 		}
 		w := serveREST(svc, "POST", "/v1/postgres",
-			`{"name":"ha-db",`+planField+`"enableHighAvailability":true}`)
+			`{"name":"ha-db","version":"16",`+planField+`"enableHighAvailability":true}`)
 		if w.Code != 400 || !strings.Contains(w.Body.String(), want) || !strings.Contains(w.Body.String(), "POSTGRES_HA_PLAN_UNSUPPORTED") {
 			t.Errorf("create plan %q + HA => want 400 %q, got %d: %s", plan, want, w.Code, w.Body.String())
 		}
@@ -242,7 +242,7 @@ func TestHAPlanChangesOnEligiblePlans(t *testing.T) {
 func TestHACreateWithReadReplicas(t *testing.T) {
 	svc, cl := newService()
 	w := serveREST(svc, "POST", "/v1/postgres",
-		`{"name":"rep-db","plan":"basic-1gb","diskSizeGB":10,"readReplicas":[{"name":"reader-1"},{"name":"reader-2"}]}`)
+		`{"name":"rep-db","version":"16","plan":"basic-1gb","diskSizeGB":10,"readReplicas":[{"name":"reader-1"},{"name":"reader-2"}]}`)
 	if w.Code != 201 {
 		t.Fatalf("create => 201, got %d: %s", w.Code, w.Body.String())
 	}

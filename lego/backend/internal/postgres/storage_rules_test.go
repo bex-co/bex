@@ -144,7 +144,7 @@ func TestCreateStorageStepMatchesAcrossSurfaces(t *testing.T) {
 	} {
 		for _, surface := range []string{"REST", "GraphQL", "MCP"} {
 			svc, _ := pgGQLNewService()
-			req := CreatePostgresRequest{Name: fmt.Sprintf("create-%d", tc.diskSizeGB), Plan: "basic-256mb", DiskSizeGB: int32(tc.diskSizeGB)}
+			req := CreatePostgresRequest{Name: fmt.Sprintf("create-%d", tc.diskSizeGB), Plan: "basic-256mb", Version: ptrTo("16"), DiskSizeGB: int32(tc.diskSizeGB)}
 			_, code := admissionCreateCall(t, svc, surface, req)
 			want := tc.wantCode
 			if surface == "MCP" && want != "" {

@@ -76,8 +76,8 @@ func TestRESTCreatePostgresParameterOverridesAndDecodeErrors(t *testing.T) {
 		return rec
 	}
 	for _, body := range []string{
-		`{"name":"qa-pg","plan":"basic_256mb","parameterOverrides":{"work_mem":"64MB"},"dryRun":true}`,
-		`{"name":"qa-pg","plan":"basic_256mb","parameterOverrides":{},"dryRun":true}`,
+		`{"name":"qa-pg","version":"16","plan":"basic_256mb","parameterOverrides":{"work_mem":"64MB"},"dryRun":true}`,
+		`{"name":"qa-pg","version":"16","plan":"basic_256mb","parameterOverrides":{},"dryRun":true}`,
 	} {
 		if rec := post(body); rec.Code != http.StatusBadRequest ||
 			!strings.Contains(rec.Body.String(), "parameterOverrides is no longer supported") ||
@@ -85,7 +85,7 @@ func TestRESTCreatePostgresParameterOverridesAndDecodeErrors(t *testing.T) {
 			t.Fatalf("create with parameterOverrides %s => %d %s, want the named refusal", body, rec.Code, rec.Body)
 		}
 	}
-	if rec := post(`{"name":"qa-pg","plan":"free","nope":1,"dryRun":true}`); rec.Code != http.StatusBadRequest ||
+	if rec := post(`{"name":"qa-pg","version":"16","plan":"free","nope":1,"dryRun":true}`); rec.Code != http.StatusBadRequest ||
 		!strings.Contains(rec.Body.String(), `nope`) {
 		t.Fatalf("unknown field => %d %s, want it named", rec.Code, rec.Body)
 	}
@@ -123,7 +123,7 @@ func TestRESTPostgresLifecycleVerbsAnswerBodiless202(t *testing.T) {
 	}
 
 	svc, _ := newService()
-	created := serveREST(svc, http.MethodPost, "/v1/postgres", `{"name":"pg-life","plan":"free"}`)
+	created := serveREST(svc, http.MethodPost, "/v1/postgres", `{"name":"pg-life","version":"16","plan":"free"}`)
 	if created.Code != http.StatusCreated {
 		t.Fatalf("create => %d: %s", created.Code, created.Body.String())
 	}

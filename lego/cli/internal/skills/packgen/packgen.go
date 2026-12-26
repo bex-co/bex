@@ -267,6 +267,12 @@ var filePatches = map[string][]rule{
 		r("\\*\\*CRITICAL:\\*\\* (Web services must bind to `0\\.0\\.0\\.0:\\$PORT`) \\(NOT `localhost`\\)\\.",
 			"$1, not `localhost`: health checks and requests cannot reach a server that listens only on `localhost`."),
 	},
+	// Upstream's create_postgres example names no version, which Render's
+	// create refuses and its MCP server relays, `version is required`, as
+	// bex's does (w6/424).
+	"render-deploy/references/direct-creation.md": {
+		r(`(?m)^create_postgres\(\n  name: "myapp-db",\n`, "create_postgres(\n  name: \"myapp-db\",\n  version: 18,\n"),
+	},
 	"render-env-vars/references/wiring-reference.md": {
 		r(`service structure, previews, and validation`, "service structure and validation"),
 	},

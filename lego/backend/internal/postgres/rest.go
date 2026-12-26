@@ -269,6 +269,7 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 		req := wire.CreatePostgresRequest
 		req.Region, req.regionSent = ptr.Deref(wire.Region, ""), wire.Region != nil
 		req.Plan = ptr.Deref(wire.Plan, "")
+		req.renderVersion = true
 		if err := s.judgeRESTCreate(r.Context(), req, wire.Plan); err != nil {
 			core.WriteErr(w, err)
 			return
@@ -501,11 +502,12 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 }
 
 // judgeRESTCreate judges what Render's REST Postgres create refuses before
-// the region, in its order and words (read live 2026-12-25, w6/m1169): the
-// owner, a workspace the caller cannot reach reading as one that does not
-// exist (404 `not found`), then the name, the allow list, the version and the
-// plan. CreatePostgres judges each again in bex's words for GraphQL and MCP.
-// plan is the plan the body sent, nil when it sent none.
+// the region, in its order and words (read live 2026-12-25 and 2026-12-26,
+// w6/m1169, w6/424): the owner, a workspace the caller cannot reach reading
+// as one that does not exist (404 `not found`), then the name, the version,
+// none included, the plan and the allow list. CreatePostgres judges each
+// again for GraphQL and MCP. plan is the plan the body sent, nil when it sent
+// none.
 func (s *Service) judgeRESTCreate(ctx context.Context, req CreatePostgresRequest, plan *string) error {
 	if _, err := s.authorizeCreatePostgres(ctx, req); err != nil {
 		if errors.Is(s.ValidateNamedWorkspace(core.WithWorkspace(ctx, req.OwnerID)), core.ErrForbidden) {
@@ -516,16 +518,13 @@ func (s *Service) judgeRESTCreate(ctx context.Context, req CreatePostgresRequest
 	if req.Name == "" {
 		return resourcemeta.DatastoreNameRequired()
 	}
-	if err := resourcemeta.RESTDatastoreAllowList(req.IPAllowList); err != nil {
+	if err := renderVersionRefusal(req.Version); err != nil {
 		return err
-	}
-	if req.Version != nil && !postgresVersionKnown(*req.Version) {
-		return resourcemeta.PostgresVersionError(*req.Version)
 	}
 	if plan != nil && !postgresPlanKnown(*plan) {
 		return resourcemeta.PostgresPlanError(*plan, postgresPlanKnown)
 	}
-	return nil
+	return resourcemeta.RESTDatastoreAllowList(req.IPAllowList)
 }
 
 // handleUpdatePostgres is PATCH /v1/postgres/{id} —

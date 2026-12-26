@@ -68,7 +68,7 @@ func datadogSurfaces() []datadogSurface {
 			name: "REST",
 			create: func(t *testing.T, svc *Service, name string, key, site *string) (string, string) {
 				body := datadogFields(key, site, "datadogAPIKey")
-				body["name"], body["plan"] = name, "basic-256mb"
+				body["name"], body["plan"], body["version"] = name, "basic-256mb", "16"
 				raw, _ := json.Marshal(body)
 				res := serveREST(svc, http.MethodPost, "/v1/postgres", string(raw))
 				if res.Code != http.StatusCreated {
@@ -123,7 +123,7 @@ func datadogSurfaces() []datadogSurface {
 			name: "MCP",
 			create: func(t *testing.T, svc *Service, name string, key, site *string) (string, string) {
 				args := datadogFields(key, site, "datadogAPIKey")
-				args["name"], args["plan"] = name, "basic-256mb"
+				args["name"], args["plan"], args["version"] = name, "basic-256mb", 16
 				res := datadogMCP(t, svc, "create_postgres", args)
 				if res.IsError {
 					return "", res.Content[0].(*mcp.TextContent).Text
@@ -317,9 +317,9 @@ func TestDatadogMonitoringOnEverySurface(t *testing.T) {
 // a key reports to US1, Render's default.
 func TestDatadogCreateDefaults(t *testing.T) {
 	svc, cl := newService()
-	plain := serveREST(svc, http.MethodPost, "/v1/postgres", `{"name":"plain","plan":"basic-256mb"}`)
-	empty := serveREST(svc, http.MethodPost, "/v1/postgres", `{"name":"empty","plan":"basic-256mb","datadogAPIKey":"","datadogSite":""}`)
-	keyed := serveREST(svc, http.MethodPost, "/v1/postgres", `{"name":"keyed","plan":"basic-256mb","datadogAPIKey":"`+datadogKey+`"}`)
+	plain := serveREST(svc, http.MethodPost, "/v1/postgres", `{"name":"plain","version":"16","plan":"basic-256mb"}`)
+	empty := serveREST(svc, http.MethodPost, "/v1/postgres", `{"name":"empty","version":"16","plan":"basic-256mb","datadogAPIKey":"","datadogSite":""}`)
+	keyed := serveREST(svc, http.MethodPost, "/v1/postgres", `{"name":"keyed","version":"16","plan":"basic-256mb","datadogAPIKey":"`+datadogKey+`"}`)
 	for _, res := range []*struct {
 		code int
 		body string
@@ -389,7 +389,7 @@ func TestDatadogUpdateRefusals(t *testing.T) {
 func TestDatadogUsernameIsReservedOnCreate(t *testing.T) {
 	for _, surface := range []string{"REST", "MCP"} {
 		svc, _ := newService()
-		_, code := admissionCreateCall(t, svc, surface, CreatePostgresRequest{Name: "named", Plan: "basic-256mb", DatabaseUser: "datadog"})
+		_, code := admissionCreateCall(t, svc, surface, CreatePostgresRequest{Name: "named", Plan: "basic-256mb", Version: ptrTo("16"), DatabaseUser: "datadog"})
 		if code != "POSTGRES_IDENTIFIER_RESERVED" {
 			t.Fatalf("%s create with databaseUser datadog = %q, want POSTGRES_IDENTIFIER_RESERVED", surface, code)
 		}
@@ -562,7 +562,7 @@ func TestDatadogKeyRefusalNamesTheFieldSent(t *testing.T) {
 		"MCP recover":               {mcpCall("recover_postgres", "datadogApiKey", map[string]any{"postgresId": "dpg-src", "name": "copy", "datadogApiKey": bad}), "datadogApiKey"},
 		"GraphQL recover":           {gqlCall(`mutation { recoverDatabase(id:"dpg-src", name:"copy", datadogApiKey:"` + bad + `") { id } }`), "datadogApiKey"},
 		"GraphQL recover, Render's": {gqlCall(`mutation { recoverDatabase(id:"dpg-src", name:"copy", datadogAPIKey:"` + bad + `") { id } }`), "datadogAPIKey"},
-		"REST create":               {restCall(http.MethodPost, "/v1/postgres", `{"name":"new","plan":"basic-256mb","datadogAPIKey":"`+bad+`"}`), "datadogAPIKey"},
+		"REST create":               {restCall(http.MethodPost, "/v1/postgres", `{"name":"new","version":"16","plan":"basic-256mb","datadogAPIKey":"`+bad+`"}`), "datadogAPIKey"},
 		"REST update":               {restCall(http.MethodPatch, "/v1/postgres/dpg-src", `{"datadogAPIKey":"`+bad+`"}`), "datadogAPIKey"},
 		"MCP update":                {mcpCall("update_postgres", "datadogAPIKey", map[string]any{"postgresId": "dpg-src", "datadogAPIKey": bad}), "datadogAPIKey"},
 		"GraphQL update":            {gqlCall(`mutation { updateDatabaseDatadogAPIKey(id:"dpg-src", datadogAPIKey:"` + bad + `") { id } }`), "datadogAPIKey"},

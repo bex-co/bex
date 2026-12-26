@@ -52,7 +52,7 @@ func TestRESTCreatePostgresConnectionPoolEnum(t *testing.T) {
 	svc, cl := newService()
 
 	// Render's enum on create maps onto spec.pooler and round-trips in the view.
-	code, pg := createPG(t, svc, `{"name":"pooled-db","plan":"basic-256mb","connectionPool":"pgbouncer"}`)
+	code, pg := createPG(t, svc, `{"name":"pooled-db","version":"16","plan":"basic-256mb","connectionPool":"pgbouncer"}`)
 	if code != http.StatusCreated {
 		t.Fatalf("create pgbouncer => 201, got %d", code)
 	}
@@ -64,7 +64,7 @@ func TestRESTCreatePostgresConnectionPoolEnum(t *testing.T) {
 	}
 
 	// "none" and an omitted field both mean no pooler.
-	code, pg = createPG(t, svc, `{"name":"plain-db","plan":"free","connectionPool":"none"}`)
+	code, pg = createPG(t, svc, `{"name":"plain-db","version":"16","plan":"free","connectionPool":"none"}`)
 	if code != http.StatusCreated || pg.ConnectionPool != "none" || pg.PoolerEnabled {
 		t.Fatalf("create none => %d view %+v", code, pg)
 	}
@@ -73,13 +73,13 @@ func TestRESTCreatePostgresConnectionPoolEnum(t *testing.T) {
 	}
 
 	// The legacy pooler bool still works and reads back as the enum.
-	code, pg = createPG(t, svc, `{"name":"legacy-db","plan":"basic-256mb","pooler":true}`)
+	code, pg = createPG(t, svc, `{"name":"legacy-db","version":"16","plan":"basic-256mb","pooler":true}`)
 	if code != http.StatusCreated || pg.ConnectionPool != "pgbouncer" || !specPooler(t, cl, pg.ID) {
 		t.Fatalf("create pooler:true => %d view %+v", code, pg)
 	}
 
 	// Both fields with identical intent are fine.
-	code, pg = createPG(t, svc, `{"name":"both-db","plan":"basic-256mb","pooler":true,"connectionPool":"pgbouncer"}`)
+	code, pg = createPG(t, svc, `{"name":"both-db","version":"16","plan":"basic-256mb","pooler":true,"connectionPool":"pgbouncer"}`)
 	if code != http.StatusCreated || pg.ConnectionPool != "pgbouncer" || !specPooler(t, cl, pg.ID) {
 		t.Fatalf("create identical dual-field => %d view %+v", code, pg)
 	}
@@ -93,9 +93,9 @@ func TestRESTCreatePostgresConnectionPoolNamedErrors(t *testing.T) {
 		body     string
 		wantCode string
 	}{
-		{"contradictory", `{"name":"conflict-db","plan":"free","pooler":true,"connectionPool":"none"}`, "POSTGRES_CONNECTION_POOL_CONFLICT"},
-		{"contradictory false", `{"name":"conflict-db2","plan":"free","pooler":false,"connectionPool":"pgbouncer"}`, "POSTGRES_CONNECTION_POOL_CONFLICT"},
-		{"unknown enum", `{"name":"unknown-db","plan":"free","connectionPool":"pgpool"}`, "POSTGRES_CONNECTION_POOL_UNKNOWN"},
+		{"contradictory", `{"name":"conflict-db","version":"16","plan":"free","pooler":true,"connectionPool":"none"}`, "POSTGRES_CONNECTION_POOL_CONFLICT"},
+		{"contradictory false", `{"name":"conflict-db2","version":"16","plan":"free","pooler":false,"connectionPool":"pgbouncer"}`, "POSTGRES_CONNECTION_POOL_CONFLICT"},
+		{"unknown enum", `{"name":"unknown-db","version":"16","plan":"free","connectionPool":"pgpool"}`, "POSTGRES_CONNECTION_POOL_UNKNOWN"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			rec := serveREST(svc, http.MethodPost, "/v1/postgres", tt.body)

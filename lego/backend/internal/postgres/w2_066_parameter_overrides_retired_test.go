@@ -61,9 +61,9 @@ func assertRetiredRefusal(t *testing.T, what string, code int, body string) {
 
 func TestRESTCreatePostgresRefusesParameterOverrides(t *testing.T) {
 	for _, body := range []string{
-		`{"name":"po-pg","ownerId":"tea-1","plan":"free","parameterOverrides":{"work_mem":"64MB"}}`,
-		`{"name":"po-pg","ownerId":"tea-1","plan":"free","parameterOverrides":{}}`,
-		`{"name":"po-pg","ownerId":"tea-1","plan":"free","parameterOverrides":{"work_mem":"64MB"},"dryRun":true}`,
+		`{"name":"po-pg","version":"16","ownerId":"tea-1","plan":"free","parameterOverrides":{"work_mem":"64MB"}}`,
+		`{"name":"po-pg","version":"16","ownerId":"tea-1","plan":"free","parameterOverrides":{}}`,
+		`{"name":"po-pg","version":"16","ownerId":"tea-1","plan":"free","parameterOverrides":{"work_mem":"64MB"},"dryRun":true}`,
 	} {
 		svc, cl := newService()
 		rec := serveREST(svc, http.MethodPost, "/v1/postgres", body)
@@ -80,7 +80,7 @@ func TestRESTCreatePostgresRefusesParameterOverrides(t *testing.T) {
 	// An explicit null is absence, not the field: the create goes through and
 	// declares nothing.
 	svc, cl := newService()
-	code, pg := createPG(t, svc, `{"name":"po-pg","ownerId":"tea-1","plan":"free","parameterOverrides":null}`)
+	code, pg := createPG(t, svc, `{"name":"po-pg","version":"16","ownerId":"tea-1","plan":"free","parameterOverrides":null}`)
 	if code != http.StatusCreated {
 		t.Fatalf("create with parameterOverrides:null => %d", code)
 	}
@@ -171,7 +171,7 @@ func TestDeclaredParametersStayReadableOverREST(t *testing.T) {
 
 	// A database that declares nothing reads back [].
 	svc, _ = newService()
-	code, pg := createPG(t, svc, `{"name":"fresh-pg","ownerId":"tea-1","plan":"free"}`)
+	code, pg := createPG(t, svc, `{"name":"fresh-pg","version":"16","ownerId":"tea-1","plan":"free"}`)
 	if code != http.StatusCreated {
 		t.Fatalf("create => %d", code)
 	}

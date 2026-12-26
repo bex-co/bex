@@ -59,7 +59,7 @@ func TestCreateRegionPolicyThroughComposedServer(t *testing.T) {
 		refusal                  func(region string) string
 	}{
 		{"services", "/v1/services", `{"name":"web-%s","ownerId":"tea-cli","type":"web_service","image":{"imagePath":"nginx:alpine","ownerId":""},"serviceDetails":{"plan":"starter","region":%q,"runtime":"image"}}`, "service", serviceRefusal},
-		{"postgres", "/v1/postgres", `{"name":"db-%s","ownerId":"tea-cli","plan":"free","region":%q}`, "", datastoreRefusal},
+		{"postgres", "/v1/postgres", `{"name":"db-%s","ownerId":"tea-cli","plan":"free","version":"16","region":%q}`, "", datastoreRefusal},
 		{"key-value", "/v1/key-value", `{"name":"kv-%s","ownerId":"tea-cli","plan":"free","region":%q}`, "", datastoreRefusal},
 	}
 	for _, route := range routes {
@@ -174,7 +174,7 @@ func TestCLIDefaultKeyValueSharesANoRegionServicesNetwork(t *testing.T) {
 
 	kv := created("/v1/key-value", string(kvBody), "")
 	srv := created("/v1/services", `{"name":"web","ownerId":"tea-cli","type":"web_service","image":{"imagePath":"nginx:alpine","ownerId":""},"serviceDetails":{"plan":"starter","runtime":"image"}}`, "service")
-	pg := created("/v1/postgres", `{"name":"db","ownerId":"tea-cli","plan":"free"}`, "")
+	pg := created("/v1/postgres", `{"name":"db","ownerId":"tea-cli","plan":"free","version":"16"}`, "")
 	for path, want := range map[string]string{"/v1/key-value/" + kv: "oregon", "/v1/services/" + srv: "frankfurt", "/v1/postgres/" + pg: "frankfurt"} {
 		if got := readBackRegion(t, h, path); got != want {
 			t.Errorf("GET %s region = %q, want %q", path, got, want)

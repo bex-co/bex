@@ -18,6 +18,7 @@ package postgres
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -87,8 +88,9 @@ type createPostgresArgs struct {
 	Plan          string  `json:"plan,omitempty" jsonschema:"the instance plan, e.g. free, basic-256mb, basic-1gb, 1c-2g, pro-4gb, basic-4gb (high availability needs at least 1 CPU: 1c-2g, pro-4gb or basic-4gb)"`
 	Region        *string `json:"region,omitempty" jsonschema:"Render region (frankfurt, ohio, oregon, singapore, virginia); defaults to frankfurt. Accepted for Render compatibility; bex runs every resource in its data center in Falkenstein, Germany. The resource reads back the region it was created in; a region partitions nothing, so it reaches and is reached over the private network by every resource of its environment, whatever region each names. Any other value is refused"`
 	// Version is a number on Render's MCP server (w5/m145); bex also keeps
-	// accepting the string form.
-	Version any `json:"version,omitempty" jsonschema:"the PostgreSQL major version, e.g. 16 (a number, as Render's MCP server sends; \"16\" also accepted). Omit for the default."`
+	// accepting the string form. The schema leaves it optional, as Render's
+	// does, and the create refuses a call without it (w6/424).
+	Version any `json:"version,omitempty" jsonschema:"the PostgreSQL major version, 13 to 19, e.g. 18 (a number, as Render's MCP server sends; \"18\" also accepted). Required: a call without it is refused with version is required, as on Render"`
 	// DiskSizeGb is Render's MCP spelling. DiskSizeGB is the legacy bex alias
 	// (w2/m91); when both are set, DiskSizeGb wins.
 	DiskSizeGb            *int32             `json:"diskSizeGb,omitempty" jsonschema:"disk size in GB, 1 or a multiple of 5 (omit for the plan default); Render's MCP spelling"`
@@ -156,6 +158,20 @@ type queryPostgresArgs struct {
 	SQL        string `json:"sql" jsonschema:"the read-only SQL query to run (SELECT/SHOW/EXPLAIN); writes, DDL and multi-statement input are rejected"`
 }
 
+// relayedVersion is err with CreatePostgres' versionRefusal as Render's
+// create_postgres answers it, any other err as it is: the tool forwards the
+// version to the REST create, sending none when the call names none, and
+// relays `received response code 400: version is required` or `… invalid
+// Postgres major version: <v>`, after diskSizeGb and the name and before the
+// region (read live 2026-12-25, w6/415, w6/424).
+func relayedVersion(err error) error {
+	var refused *versionRefusal
+	if errors.As(err, &refused) {
+		return mcputil.RelayedRefusal(refused.error)
+	}
+	return err
+}
+
 // RegisterMCP adds the managed-Postgres tools to the shared MCP server.
 func (s *Service) RegisterMCP(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
@@ -191,12 +207,13 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "create_postgres",
 		Title:       "Create Postgres instance",
-		Description: "Create a managed Postgres database. name is required; databaseName, databaseUser, plan, region, version, diskSizeGb (legacy alias diskSizeGB), public, ipAllowList/ipAllowListEntries, enableHighAvailability, readReplicas and connectionPool are optional. Free storage is fixed at 1 GB; autoscaling and connection pooling require paid plans. Pass dryRun:true to preview the resolved spec without any writes.",
+		Description: "Create a managed Postgres database. name and version are required, as on Render, whose create refuses a call with no version; databaseName, databaseUser, plan, region, diskSizeGb (legacy alias diskSizeGB), public, ipAllowList/ipAllowListEntries, enableHighAvailability, readReplicas and connectionPool are optional. Free storage is fixed at 1 GB; autoscaling and connection pooling require paid plans. Pass dryRun:true to preview the resolved spec without any writes.",
 		InputSchema: mcputil.InputSchema[createPostgresArgs](
 			mcputil.PropEnum("plan", mcpPostgresPlans...),
 			// region declares no enum: Render's tool forwards it to the
 			// REST create, whose refusal the tool relays
-			// (resourcemeta.MCPDatastoreRegion, api.mcpForwardedEnums).
+			// (resourcemeta.MCPDatastoreRegion, api.mcpForwardedEnums), as it
+			// relays the version's (relayedVersion).
 			mcputil.PropTypes("version", "number", "string"),
 		),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in createPostgresArgs) (*mcp.CallToolResult, renderPostgres, error) {
@@ -241,6 +258,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 			Region:                 ptr.Deref(in.Region, ""),
 			regionSent:             in.Region != nil,
 			Version:                versionPtr,
+			renderVersion:          true,
 			DiskSizeGB:             in.diskSizeGBValue(),
 			EnableDiskAutoscaling:  in.EnableDiskAutoscaling,
 			Public:                 public,
@@ -253,7 +271,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 			DryRun:                 in.DryRun,
 		})
 		if err != nil {
-			return nil, renderPostgres{}, resourcemeta.MCPDatastoreRegion(core.FieldAllowListArgs.Refusal(err, in.IPAllowListEntries))
+			return nil, renderPostgres{}, resourcemeta.MCPDatastoreRegion(relayedVersion(core.FieldAllowListArgs.Refusal(err, in.IPAllowListEntries)))
 		}
 		return nil, s.renderOnePostgres(ctx, v), nil
 	})

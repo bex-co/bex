@@ -57,7 +57,7 @@ var blankEnvironmentCalls = []struct {
 	{refusal: blankCreate, tool: "create_web_service", args: `{"name":"m-web","image":"traefik/whoami:v1.10","runtime":"image","plan":"free","dryRun":true}`},
 	{refusal: blankCreate, tool: "create_static_site", args: `{"name":"m-site","repo":"https://github.com/acme/site","buildCommand":"","publishPath":"dist","dryRun":true}`},
 	{refusal: blankCreate, tool: "create_cron_job", args: `{"name":"m-cron","image":"traefik/whoami:v1.10","runtime":"image","plan":"starter","schedule":"0 * * * *","command":"echo hi","dryRun":true}`},
-	{refusal: blankCreate, tool: "create_postgres", args: `{"name":"m-db","plan":"basic-256mb"}`},
+	{refusal: blankCreate, tool: "create_postgres", args: `{"name":"m-db","plan":"basic-256mb","version":16}`},
 	{refusal: blankCreate, tool: "create_key_value", args: `{"name":"m-kv","plan":"starter"}`},
 	{refusal: blankCreate, tool: "create_env_group", args: `{"name":"m-evg"}`},
 	{refusal: blankClone, tool: "clone_env_group", args: `{"id":"{evg}","name":"m-clone"}`},

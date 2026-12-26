@@ -81,11 +81,11 @@ func TestPostgres19ThroughTheComposedServer(t *testing.T) {
 
 	// An existing database is not upgraded to 19 in place: the gate lets the
 	// PATCH through, and the Service answers its one sentence.
-	w = do(t, h, http.MethodPost, "/v1/postgres", testToken, `{"name":"pg18","ownerId":"tea-cli","plan":"basic-256mb"}`)
+	w = do(t, h, http.MethodPost, "/v1/postgres", testToken, `{"name":"pg18","ownerId":"tea-cli","plan":"basic-256mb","version":"18"}`)
 	var on18 map[string]any
 	_ = json.Unmarshal(w.Body.Bytes(), &on18)
 	if w.Code != http.StatusCreated || on18["version"] != "18" {
-		t.Fatalf("create with no version = %d %s, want version 18", w.Code, w.Body.String())
+		t.Fatalf("create on 18 = %d %s, want version 18", w.Code, w.Body.String())
 	}
 	// The operator reports the running major; the fake cluster has none.
 	var all appv1alpha1.DatabaseList

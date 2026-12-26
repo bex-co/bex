@@ -38,6 +38,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
@@ -93,6 +94,43 @@ func postgresVersionKnown(version string) bool {
 
 func supportedPostgresVersionText() string {
 	return strings.Join(supportedPostgresVersions, "|")
+}
+
+// renderVersionRefusal is Render's REST create's refusal of the version a
+// body sent, nil for one it takes: `version is required` for none, a null or
+// blank one included, and `invalid Postgres major version: <v>` for one it
+// does not take (read live 2026-12-26, w6/424).
+func renderVersionRefusal(version *string) error {
+	switch {
+	case version == nil || *version == "":
+		return resourcemeta.PostgresVersionRequired()
+	case !postgresVersionKnown(*version):
+		return resourcemeta.PostgresVersionError(*version)
+	}
+	return nil
+}
+
+// versionRefusal is renderVersionRefusal's refusal from CreatePostgres, which
+// create_postgres relays as Render's MCP server does (relayedVersion, w6/424).
+type versionRefusal struct{ error }
+
+func (e *versionRefusal) Unwrap() error { return e.error }
+
+// checkCreateVersion refuses a version bex cannot provision. A REST or MCP
+// create (renderVersion) is judged as Render's REST create judges it, none
+// refused; a GraphQL create may name none, and gets
+// appv1alpha1.DefaultPostgresVersion.
+func checkCreateVersion(version *string, renderVersion bool) error {
+	if renderVersion {
+		if err := renderVersionRefusal(version); err != nil {
+			return &versionRefusal{err}
+		}
+		return nil
+	}
+	if version != nil && !postgresVersionKnown(*version) {
+		return UnknownVersionError()
+	}
+	return nil
 }
 
 // Service exposes managed Postgres as Render's "postgres" shape.
@@ -468,6 +506,11 @@ type CreatePostgresRequest struct {
 	// regionSent is REST's: the body named a region, so a blank one is
 	// refused rather than read as none (resourcemeta.CheckSentRegion).
 	regionSent bool
+	// renderVersion is REST's and MCP's: the version is judged as Render's
+	// REST create judges it, in its words, none, a null or blank one
+	// included, refused. A GraphQL create that names none gets the default
+	// major (checkCreateVersion).
+	renderVersion bool
 }
 
 // CreateExposure resolves a create's external access as Render does: a new
@@ -1261,22 +1304,17 @@ func (s *Service) CreatePostgres(ctx context.Context, req CreatePostgresRequest)
 	if err := core.CheckDatastoreName(req.Name); err != nil {
 		return PostgresView{}, err
 	}
-	// Render's create judges the allow list, the version, then the region
-	// (read live 2026-12-25, w6/400; through its MCP create_postgres, w6/415).
-	if err := core.ValidateAllowList(req.IPAllowList); err != nil {
+	// Render's create judges the version, the plan, the allow list, then the
+	// region (read live 2026-12-25 and 2026-12-26, w6/400, w6/m1169, w6/424;
+	// through its MCP create_postgres, w6/415).
+	if err := checkCreateVersion(req.Version, req.renderVersion); err != nil {
 		return PostgresView{}, err
 	}
-	var requestedVersion string
-	if req.Version != nil {
-		if !postgresVersionKnown(*req.Version) {
-			return PostgresView{}, UnknownVersionError()
-		}
-		requestedVersion = *req.Version
-	}
-	// Render judges the plan after the version and before the region (read
-	// live 2026-12-25, w6/m1169).
 	if req.Plan != "" && !postgresPlanKnown(req.Plan) {
 		return PostgresView{}, UnsupportedPlanError()
+	}
+	if err := core.ValidateAllowList(req.IPAllowList); err != nil {
+		return PostgresView{}, err
 	}
 	if err := resourcemeta.CheckSentRegion(req.Region, req.regionSent); err != nil {
 		return PostgresView{}, err
@@ -1314,9 +1352,9 @@ func (s *Service) CreatePostgres(ctx context.Context, req CreatePostgresRequest)
 	if err != nil {
 		return PostgresView{}, err
 	}
-	// Render's postgres object requires version, so an unversioned create
-	// stores (and answers) the major the operator will run.
-	version := cmp.Or(requestedVersion, appv1alpha1.DefaultPostgresVersion)
+	// Render's postgres object requires version, so a GraphQL create that
+	// names none stores (and answers) the major the operator will run.
+	version := cmp.Or(ptr.Deref(req.Version, ""), appv1alpha1.DefaultPostgresVersion)
 	d := &appv1alpha1.Database{
 		ObjectMeta: metav1.ObjectMeta{Name: id.New(id.Postgres), Namespace: s.TenantNamespace(tenantID)},
 		Spec: appv1alpha1.DatabaseSpec{

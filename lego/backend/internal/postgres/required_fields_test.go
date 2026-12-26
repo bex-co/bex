@@ -62,7 +62,7 @@ func requireEmptyArray(t *testing.T, step, key string, body map[string]any) {
 func TestPostgresRequiredArraysPresentWhenEmpty(t *testing.T) {
 	svc, _ := newService()
 
-	w := serveREST(svc, http.MethodPost, "/v1/postgres", `{"name":"req-empty-pg","plan":"free","ipAllowList":[]}`)
+	w := serveREST(svc, http.MethodPost, "/v1/postgres", `{"name":"req-empty-pg","version":"16","plan":"free","ipAllowList":[]}`)
 	if w.Code != http.StatusCreated {
 		t.Fatalf("create => %d: %s", w.Code, w.Body.String())
 	}
@@ -146,7 +146,7 @@ func TestPostgresRequiredArraysPresentWhenEmpty(t *testing.T) {
 func TestPostgresAllowListRoundTripNonEmpty(t *testing.T) {
 	svc, _ := newService()
 
-	w := serveREST(svc, http.MethodPost, "/v1/postgres", `{"name":"req-full-pg","plan":"free"}`)
+	w := serveREST(svc, http.MethodPost, "/v1/postgres", `{"name":"req-full-pg","version":"16","plan":"free"}`)
 	if w.Code != http.StatusCreated {
 		t.Fatalf("create => %d: %s", w.Code, w.Body.String())
 	}
@@ -257,7 +257,7 @@ func TestPostgresConnectionInfoExternalStringAlwaysPresent(t *testing.T) {
 // for services (w4/014); every database this endpoint returns is a primary.
 func TestPostgresSuspendersAndRolePresent(t *testing.T) {
 	svc, _ := newService()
-	w := serveREST(svc, http.MethodPost, "/v1/postgres", `{"name":"req-susp-pg","plan":"free"}`)
+	w := serveREST(svc, http.MethodPost, "/v1/postgres", `{"name":"req-susp-pg","version":"16","plan":"free"}`)
 	if w.Code != http.StatusCreated {
 		t.Fatalf("create => %d: %s", w.Code, w.Body.String())
 	}

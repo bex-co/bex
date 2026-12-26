@@ -62,6 +62,7 @@ create_cron_job(
 ```
 create_postgres(
   name: "myapp-db",
+  version: 18,
   plan: "free",
   region: "oregon"
 )

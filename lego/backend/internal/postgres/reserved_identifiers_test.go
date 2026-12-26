@@ -40,13 +40,13 @@ import (
 func TestReservedPostgresIdentifiersAreRefused(t *testing.T) {
 	svc, cl := newService()
 	for _, body := range []string{
-		`{"name":"res-user","databaseUser":"postgres"}`,
-		`{"name":"res-repl","databaseUser":"streaming_replica"}`,
-		`{"name":"res-pg","databaseUser":"pg_monitor"}`,
-		`{"name":"res-cnpg","databaseUser":"cnpg_reader"}`,
-		`{"name":"res-tpl1","databaseName":"template1"}`,
-		`{"name":"res-tpl0","databaseName":"template0"}`,
-		`{"name":"res-pgdb","databaseName":"postgres"}`,
+		`{"name":"res-user","version":"16","databaseUser":"postgres"}`,
+		`{"name":"res-repl","version":"16","databaseUser":"streaming_replica"}`,
+		`{"name":"res-pg","version":"16","databaseUser":"pg_monitor"}`,
+		`{"name":"res-cnpg","version":"16","databaseUser":"cnpg_reader"}`,
+		`{"name":"res-tpl1","version":"16","databaseName":"template1"}`,
+		`{"name":"res-tpl0","version":"16","databaseName":"template0"}`,
+		`{"name":"res-pgdb","version":"16","databaseName":"postgres"}`,
 	} {
 		rec := serveREST(svc, http.MethodPost, "/v1/postgres", body)
 		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "POSTGRES_IDENTIFIER_RESERVED") {

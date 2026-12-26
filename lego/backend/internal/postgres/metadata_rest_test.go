@@ -122,7 +122,7 @@ func TestRESTPostgresMetadataParity_Present(t *testing.T) {
 	mux := http.NewServeMux()
 	svc.RegisterREST(mux)
 	createRec := httptest.NewRecorder()
-	createReq := httptest.NewRequest(http.MethodPost, "/v1/postgres", strings.NewReader(`{"name":"pg-meta","plan":"free"}`))
+	createReq := httptest.NewRequest(http.MethodPost, "/v1/postgres", strings.NewReader(`{"name":"pg-meta","version":"16","plan":"free"}`))
 	mux.ServeHTTP(createRec, createReq.WithContext(ctxAs("user-a")))
 	if createRec.Code != http.StatusCreated {
 		t.Fatalf("create => %d: %s", createRec.Code, createRec.Body.String())
@@ -184,7 +184,7 @@ func TestRESTPostgresMetadataParity_OmittedWhenUnresolved(t *testing.T) {
 		assertNonEmptyString(t, step, body, "updatedAt")
 	}
 
-	createRec := serveREST(svc, "POST", "/v1/postgres", `{"name":"pg-bare","plan":"free"}`)
+	createRec := serveREST(svc, "POST", "/v1/postgres", `{"name":"pg-bare","version":"16","plan":"free"}`)
 	if createRec.Code != http.StatusCreated {
 		t.Fatalf("create => %d: %s", createRec.Code, createRec.Body.String())
 	}

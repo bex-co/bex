@@ -59,7 +59,10 @@ func TestResolvePoolerExplicitEmptyString(t *testing.T) {
 // (w34-routine/530 Postgres slice and w34-routine/531): explicit version: "" returns
 // 400 POSTGRES_VERSION_UNKNOWN and explicit connectionPool: "" returns 400
 // POSTGRES_CONNECTION_POOL_UNKNOWN across MCP, REST, and GraphQL (create & update),
-// while omitted fields keep their defaults/no-op behavior.
+// while omitted fields keep their defaults/no-op behavior. A REST or MCP create
+// refuses a blank version as Render's create does, `version is required`, and
+// one that names none too (w6/424); a GraphQL create that names none gets the
+// default.
 func TestExplicitEmptyVersionAndConnectionPoolRejectedAcrossSurfaces(t *testing.T) {
 	svc, cl := newService()
 	seedLifecycleDBWithSpec(t, cl, "dpg-empty-upd", appv1alpha1.DatabaseSpec{
@@ -92,20 +95,24 @@ func TestExplicitEmptyVersionAndConnectionPoolRejectedAcrossSurfaces(t *testing.
 
 	t.Run("MCP create_postgres rejects version: \"\" and connectionPool: \"\" and null; omitted succeeds", func(t *testing.T) {
 		isErr, text := callMCP(t, "create_postgres", map[string]any{"name": "mcp-v-empty", "plan": "basic_256mb", "version": "", "dryRun": true})
-		if !isErr || !strings.Contains(text, "POSTGRES_VERSION_UNKNOWN") {
-			t.Fatalf("create_postgres version=\"\" => isErr=%v text=%q, want POSTGRES_VERSION_UNKNOWN", isErr, text)
+		if !isErr || text != "received response code 400: version is required" {
+			t.Fatalf("create_postgres version=\"\" => isErr=%v text=%q, want Render's relayed version is required", isErr, text)
 		}
-		isErr, text = callMCP(t, "create_postgres", map[string]any{"name": "mcp-cp-empty", "plan": "basic_256mb", "connectionPool": "", "dryRun": true})
+		isErr, text = callMCP(t, "create_postgres", map[string]any{"name": "mcp-cp-empty", "plan": "basic_256mb", "version": 16, "connectionPool": "", "dryRun": true})
 		if !isErr || !strings.Contains(text, "POSTGRES_CONNECTION_POOL_UNKNOWN") {
 			t.Fatalf("create_postgres connectionPool=\"\" => isErr=%v text=%q, want POSTGRES_CONNECTION_POOL_UNKNOWN", isErr, text)
 		}
-		isErr, _ = callMCP(t, "create_postgres", map[string]any{"name": "mcp-cp-null", "plan": "basic_256mb", "connectionPool": nil, "dryRun": true})
+		isErr, _ = callMCP(t, "create_postgres", map[string]any{"name": "mcp-cp-null", "plan": "basic_256mb", "version": 16, "connectionPool": nil, "dryRun": true})
 		if !isErr {
 			t.Fatal("create_postgres connectionPool=null succeeded, want schema refusal")
 		}
 		isErr, text = callMCP(t, "create_postgres", map[string]any{"name": "mcp-omit", "plan": "basic_256mb", "dryRun": true})
+		if !isErr || text != "received response code 400: version is required" {
+			t.Fatalf("create_postgres omitted version => isErr=%v text=%q, want Render's relayed version is required", isErr, text)
+		}
+		isErr, text = callMCP(t, "create_postgres", map[string]any{"name": "mcp-omit", "plan": "basic_256mb", "version": 18, "dryRun": true})
 		if isErr {
-			t.Fatalf("create_postgres omitted version/connectionPool failed: %s", text)
+			t.Fatalf("create_postgres omitted connectionPool failed: %s", text)
 		}
 		var out map[string]any
 		if err := json.Unmarshal([]byte(text), &out); err != nil {
@@ -140,9 +147,10 @@ func TestExplicitEmptyVersionAndConnectionPoolRejectedAcrossSurfaces(t *testing.
 			method, path, body, wantCode string
 		}{
 			// A create answers in the words of Render's REST create (w6/m1169).
-			{http.MethodPost, "/v1/postgres?dryRun=true", `{"name":"rest-v-empty","plan":"basic-256mb","version":""}`, `"invalid Postgres major version: "`},
-			{http.MethodPost, "/v1/postgres?dryRun=true", `{"name":"rest-cp-empty","plan":"basic-256mb","connectionPool":""}`, "POSTGRES_CONNECTION_POOL_UNKNOWN"},
-			{http.MethodPost, "/v1/postgres?dryRun=true", `{"name":"rest-cp-both","plan":"basic-256mb","pooler":true,"connectionPool":""}`, "POSTGRES_CONNECTION_POOL_UNKNOWN"},
+			{http.MethodPost, "/v1/postgres?dryRun=true", `{"name":"rest-v-empty","plan":"basic-256mb","version":""}`, `"message":"version is required"`},
+			{http.MethodPost, "/v1/postgres?dryRun=true", `{"name":"rest-v-omit","plan":"basic-256mb"}`, `"message":"version is required"`},
+			{http.MethodPost, "/v1/postgres?dryRun=true", `{"name":"rest-cp-empty","plan":"basic-256mb","version":"18","connectionPool":""}`, "POSTGRES_CONNECTION_POOL_UNKNOWN"},
+			{http.MethodPost, "/v1/postgres?dryRun=true", `{"name":"rest-cp-both","plan":"basic-256mb","version":"18","pooler":true,"connectionPool":""}`, "POSTGRES_CONNECTION_POOL_UNKNOWN"},
 			{http.MethodPatch, "/v1/postgres/dpg-empty-upd?dryRun=true", `{"version":""}`, "POSTGRES_VERSION_UNKNOWN"},
 			{http.MethodPatch, "/v1/postgres/dpg-empty-upd?dryRun=true", `{"connectionPool":""}`, "POSTGRES_CONNECTION_POOL_UNKNOWN"},
 			{http.MethodPatch, "/v1/postgres/dpg-empty-upd?dryRun=true", `{"pooler":true,"connectionPool":""}`, "POSTGRES_CONNECTION_POOL_UNKNOWN"},
@@ -152,8 +160,8 @@ func TestExplicitEmptyVersionAndConnectionPoolRejectedAcrossSurfaces(t *testing.
 				t.Fatalf("%s %s %s => %d %s, want 400 %s", tc.method, tc.path, tc.body, rec.Code, rec.Body.String(), tc.wantCode)
 			}
 		}
-		// Omitted version/connectionPool still default cleanly.
-		rec := doReqWithCtx(t, mux, ctx, http.MethodPost, "/v1/postgres?dryRun=true", `{"name":"rest-omit","plan":"basic-256mb"}`)
+		// An omitted connectionPool still defaults cleanly.
+		rec := doReqWithCtx(t, mux, ctx, http.MethodPost, "/v1/postgres?dryRun=true", `{"name":"rest-omit","plan":"basic-256mb","version":"18"}`)
 		if rec.Code != http.StatusOK {
 			t.Fatalf("REST create omitted = %d %s, want 200", rec.Code, rec.Body.String())
 		}

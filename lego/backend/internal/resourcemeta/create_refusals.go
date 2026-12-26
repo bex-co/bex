@@ -130,7 +130,8 @@ func DatastoreNameRequired() error { return core.BadRequestSentence("name is req
 // and Key Value creates: 400 `invalid ip allow list ("<cidr>" is an invalid
 // CIDR)`, or, for a value not made of an id's characters, the entry's field,
 // `invalid ip allow list (ipAllowList[0].cidrBlock is an invalid CIDR)`. A
-// list too long keeps bex's refusal.
+// list too long keeps bex's refusal. The Postgres create judges it after the
+// plan, the Key Value create before maxmemoryPolicy.
 func RESTDatastoreAllowList(entries []core.IPAllowListEntry) error {
 	err := core.ValidateAllowList(entries)
 	index, ok := core.RefusedAllowListEntry(err)
@@ -144,8 +145,14 @@ func RESTDatastoreAllowList(entries []core.IPAllowListEntry) error {
 	return core.BadRequestSentence("invalid ip allow list (" + subject + " is an invalid CIDR)")
 }
 
+// PostgresVersionRequired is Render's Postgres create's answer to a body with
+// no version, a null or blank one included, judged after the name and before
+// the plan and the allow list (read live 2026-12-26, w6/424).
+func PostgresVersionRequired() error { return core.BadRequestSentence("version is required") }
+
 // PostgresVersionError is Render's Postgres create's answer to a version it
-// does not take, judged after the allow list and before the plan.
+// does not take, judged after the name and before the plan and the allow list
+// (read live 2026-12-26, w6/424).
 func PostgresVersionError(version string) error {
 	return core.BadRequestSentence(withListedValue("invalid Postgres major version", version))
 }
@@ -163,8 +170,8 @@ var renderPostgresPlans = []string{
 }
 
 // PostgresPlanError is Render's Postgres create's answer to a plan it does not
-// know, judged after the version and before the region: 400 `unknown plan
-// "<p>". valid PostgresPlans are [...]`.
+// know, judged after the version and before the allow list and the region:
+// 400 `unknown plan "<p>". valid PostgresPlans are [...]`.
 func PostgresPlanError(plan string, takes func(string) bool) error {
 	return datastorePlanError(plan, "PostgresPlans", renderPostgresPlans, takes)
 }

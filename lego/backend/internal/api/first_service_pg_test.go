@@ -90,7 +90,7 @@ func TestFirstServiceCreationCompletedOnEverySurfacePG(t *testing.T) {
 		"cron job over GraphQL":    graphql(`mutation { createService(name: "first", type: "cron_job", plan: "starter", schedule: "0 0 * * *", image: "nginx", ownerId: %q) { id } }`),
 		"Postgres over REST":       rest("/v1/postgres", `{"name":"first","plan":"free","version":"17","ownerId":%q}`),
 		"Postgres over GraphQL":    graphql(`mutation { createDatabase(name: "first", plan: "free", ownerId: %q) { id } }`),
-		"Postgres over MCP":        tool("create_postgres", map[string]any{"name": "first", "plan": "free"}),
+		"Postgres over MCP":        tool("create_postgres", map[string]any{"name": "first", "plan": "free", "version": 17}),
 		"Postgres in a Blueprint":  blueprint("databases:\n  - name: first\n    plan: free\n"),
 		"Key Value over REST":      rest("/v1/key-value", `{"name":"first","plan":"free","ownerId":%q}`),
 		"Key Value over GraphQL":   graphql(`mutation { createKeyValue(name: "first", plan: "free", ownerId: %q) { id } }`),

@@ -283,7 +283,7 @@ func TestDatastorePlanRefusalsListThePlansOverREST(t *testing.T) {
 		}
 		return got
 	}
-	dpg := create("/v1/postgres", `{"name":"pgp","ownerId":"default","plan":"basic_1gb","diskSizeGB":10}`)
+	dpg := create("/v1/postgres", `{"name":"pgp","ownerId":"default","plan":"basic_1gb","version":"16","diskSizeGB":10}`)
 	red := create("/v1/key-value", `{"name":"kvp","ownerId":"default","plan":"starter"}`)
 
 	postgresPlans := "plan must be one of " + strings.Join(tiers.Postgres.IDs(), "|")
@@ -317,7 +317,7 @@ func TestDatastorePlanRefusalsListThePlansOverREST(t *testing.T) {
 	}
 	// Render's and bex's spellings of an offered plan still pass the gate.
 	for i, plan := range []string{"basic_256mb", "0.1c-256mb", "basic-256mb"} {
-		create("/v1/postgres", fmt.Sprintf(`{"name":"pg%d","ownerId":"default","plan":%q}`, i, plan))
+		create("/v1/postgres", fmt.Sprintf(`{"name":"pg%d","ownerId":"default","plan":%q,"version":"16"}`, i, plan))
 	}
 
 	// Every plan the Key Value refusal names passes the gate on every route,
@@ -385,7 +385,7 @@ func TestDatastorePlanRefusalsListThePlansOverREST(t *testing.T) {
 // named 400.
 func TestPostgresReadReplicasPatchThroughComposedStack(t *testing.T) {
 	h, _ := serverWith(t, &core.Base{Client: fakeClient(), Namespace: "default"}, Deps{})
-	w := do(t, h, http.MethodPost, "/v1/postgres", testToken, `{"name":"pgr","ownerId":"default","plan":"basic_1gb","diskSizeGB":10}`)
+	w := do(t, h, http.MethodPost, "/v1/postgres", testToken, `{"name":"pgr","ownerId":"default","plan":"basic_1gb","version":"16","diskSizeGB":10}`)
 	var created struct{ ID string }
 	if err := json.Unmarshal(w.Body.Bytes(), &created); w.Code != http.StatusCreated || err != nil || created.ID == "" {
 		t.Fatalf("create = %d %s", w.Code, w.Body.String())

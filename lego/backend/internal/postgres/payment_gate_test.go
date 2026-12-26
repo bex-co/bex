@@ -62,7 +62,7 @@ func TestPaidCreateRefusalHasOneRESTGraphQLMCPDialect(t *testing.T) {
 		svc, _ := newService()
 		gate := &switchablePaymentGate{}
 		svc.Payment = gate
-		const requestBody = `{"name":"paid-rest","plan":"basic-256mb"}`
+		const requestBody = `{"name":"paid-rest","version":"16","plan":"basic-256mb"}`
 		rec := serveREST(svc, http.MethodPost, "/v1/postgres", requestBody)
 		if rec.Code != http.StatusPaymentRequired {
 			t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
@@ -117,7 +117,7 @@ func TestPaidCreateRefusalHasOneRESTGraphQLMCPDialect(t *testing.T) {
 		defer clientSession.Close()
 		result, err := clientSession.CallTool(ctx, &mcp.CallToolParams{
 			Name:      "create_postgres",
-			Arguments: map[string]any{"name": "paid-mcp", "plan": "basic-256mb"},
+			Arguments: map[string]any{"version": 16, "name": "paid-mcp", "plan": "basic-256mb"},
 		})
 		if err != nil || result == nil || !result.IsError || len(result.Content) != 1 {
 			t.Fatalf("result=%#v err=%v", result, err)

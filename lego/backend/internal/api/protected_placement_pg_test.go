@@ -112,9 +112,9 @@ func TestProtectedEnvironmentPlacementNeedsAnAdminOnEverySurfacePG(t *testing.T)
 	refused.onRenderREST(t, handler, http.MethodPost, "/v1/services", serviceBody("web-dev", prod))
 	refused.onGraphQL(t, handler, fmt.Sprintf(`mutation { createService(name: "web-dev", image: "nginx", ownerId: %q, environmentId: %q) { id } }`, owner.ID, prod))
 	refused.onMCP(t, session, "create_web_service", map[string]any{"name": "web-dev", "image": "nginx", "runtime": "image", "workspaceId": owner.ID, "environmentId": prod})
-	refused.onRenderREST(t, handler, http.MethodPost, "/v1/postgres", fmt.Sprintf(`{"name":"orders-dev","plan":"free","ownerId":%q,"environmentId":%q}`, owner.ID, prod))
+	refused.onRenderREST(t, handler, http.MethodPost, "/v1/postgres", fmt.Sprintf(`{"name":"orders-dev","plan":"free","version":"16","ownerId":%q,"environmentId":%q}`, owner.ID, prod))
 	refused.onGraphQL(t, handler, fmt.Sprintf(`mutation { createDatabase(name: "orders-dev", plan: "free", ownerId: %q, environmentId: %q) { id } }`, owner.ID, prod))
-	refused.onMCP(t, session, "create_postgres", map[string]any{"name": "orders-dev", "plan": "free", "workspaceId": owner.ID, "environmentId": prod})
+	refused.onMCP(t, session, "create_postgres", map[string]any{"name": "orders-dev", "plan": "free", "version": 16, "workspaceId": owner.ID, "environmentId": prod})
 	refused.onRenderREST(t, handler, http.MethodPost, "/v1/key-value", fmt.Sprintf(`{"name":"cache-dev","plan":"free","ownerId":%q,"environmentId":%q}`, owner.ID, prod))
 	refused.onGraphQL(t, handler, fmt.Sprintf(`mutation { createKeyValue(name: "cache-dev", plan: "free", ownerId: %q, environmentId: %q) { id } }`, owner.ID, prod))
 	refused.onMCP(t, session, "create_key_value", map[string]any{"name": "cache-dev", "plan": "free", "workspaceId": owner.ID, "environmentId": prod})
@@ -343,7 +343,7 @@ func TestAConnectedAppLeavesAProtectedEnvironmentAsItIsOnEverySurfacePG(t *testi
 	const says = "apps connected with OAuth cannot do this; use the bex dashboard or CLI"
 	for _, c := range []struct{ method, path, body string }{
 		{http.MethodPost, "/v1/services", fmt.Sprintf(`{"type":"web_service","name":"api","ownerId":%q,"environmentId":%q,"image":{"ownerId":%q,"imagePath":"nginx"}}`, owner.ID, prod, owner.ID)},
-		{http.MethodPost, "/v1/postgres", fmt.Sprintf(`{"name":"orders","plan":"free","ownerId":%q,"environmentId":%q}`, owner.ID, prod)},
+		{http.MethodPost, "/v1/postgres", fmt.Sprintf(`{"name":"orders","plan":"free","version":"16","ownerId":%q,"environmentId":%q}`, owner.ID, prod)},
 		{http.MethodPost, "/v1/key-value", fmt.Sprintf(`{"name":"cache","plan":"free","ownerId":%q,"environmentId":%q}`, owner.ID, prod)},
 		{http.MethodPost, "/v1/env-groups", fmt.Sprintf(`{"name":"shared","ownerId":%q,"environmentId":%q}`, owner.ID, prod)},
 		{http.MethodPost, "/v1/environments/" + staging + "/resources", fmt.Sprintf(`{"resourceIds":[%q]}`, web)},

@@ -204,7 +204,7 @@ func (f *duringChange) create(t *testing.T, h http.Handler, kind, name, environm
 	path, body := "/v1/services", map[string]any{"type": "web_service", "image": map[string]any{"ownerId": f.project.TenantID, "imagePath": "nginx"}}
 	switch kind {
 	case "Postgres":
-		path, body = "/v1/postgres", map[string]any{"plan": "basic-256mb"}
+		path, body = "/v1/postgres", map[string]any{"plan": "basic-256mb", "version": "16"}
 	case "Key Value":
 		path, body = "/v1/key-value", map[string]any{"plan": "starter"}
 	}

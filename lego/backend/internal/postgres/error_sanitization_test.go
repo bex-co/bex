@@ -106,8 +106,10 @@ func TestPostgresValidatorErrorsNeverEchoCallerInput(t *testing.T) {
 		}
 		assertNoSentinel(t, "MCP update_postgres version", mcpText)
 
+		// create_postgres relays Render's REST refusal (w6/424), which
+		// names a version made of an id's characters only.
 		mcpCreate := callMCP(t, "create_postgres", map[string]any{"name": "san-v", "plan": "free", "version": sentinel, "dryRun": true})
-		if !strings.Contains(mcpCreate, "POSTGRES_VERSION_UNKNOWN") {
+		if mcpCreate != "received response code 400: invalid Postgres major version" {
 			t.Fatalf("MCP create_postgres version = %q", mcpCreate)
 		}
 		assertNoSentinel(t, "MCP create_postgres version", mcpCreate)
@@ -218,7 +220,7 @@ func TestPostgresValidatorErrorsNeverEchoCallerInput(t *testing.T) {
 
 	t.Run("reservedIdentifierError with pg_/cnpg_ prefix never echoes arbitrary suffix", func(t *testing.T) {
 		for _, reserved := range []string{"pg_" + sentinel, "cnpg_" + sentinel} {
-			rec := doReqWithCtx(t, mux, ctx, http.MethodPost, "/v1/postgres?dryRun=true", `{"name":"san-res","plan":"free","databaseUser":"`+reserved+`"}`)
+			rec := doReqWithCtx(t, mux, ctx, http.MethodPost, "/v1/postgres?dryRun=true", `{"name":"san-res","version":"16","plan":"free","databaseUser":"`+reserved+`"}`)
 			if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "POSTGRES_IDENTIFIER_RESERVED") {
 				t.Fatalf("REST create databaseUser=%s => %d %s", reserved, rec.Code, rec.Body.String())
 			}
@@ -240,7 +242,7 @@ func TestPostgresValidatorErrorsNeverEchoCallerInput(t *testing.T) {
 			}
 			assertNoSentinel(t, "GQL createDatabase databaseUser", string(gqlRaw))
 
-			mcpCreate := callMCP(t, "create_postgres", map[string]any{"name": "san-res-mcp", "plan": "free", "databaseUser": reserved, "dryRun": true})
+			mcpCreate := callMCP(t, "create_postgres", map[string]any{"version": 16, "name": "san-res-mcp", "plan": "free", "databaseUser": reserved, "dryRun": true})
 			if !strings.Contains(mcpCreate, "POSTGRES_IDENTIFIER_RESERVED") {
 				t.Fatalf("MCP create_postgres databaseUser=%s => %q", reserved, mcpCreate)
 			}

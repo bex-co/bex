@@ -71,7 +71,7 @@ func TestRESTDryRunCreatePostgres(t *testing.T) {
 	svc.RegisterREST(mux)
 
 	// dryRun in request body => 200, no CR created.
-	body := `{"name":"preview-db","databaseName":"preview_data","databaseUser":"preview_owner","plan":"basic-1gb","dryRun":true}`
+	body := `{"name":"preview-db","version":"16","databaseName":"preview_data","databaseUser":"preview_owner","plan":"basic-1gb","dryRun":true}`
 	rec := httptest.NewRecorder()
 	mux.ServeHTTP(rec, httptest.NewRequest("POST", "/v1/postgres", strings.NewReader(body)))
 	if rec.Code != http.StatusOK {
@@ -93,7 +93,7 @@ func TestRESTDryRunCreatePostgresQueryParam(t *testing.T) {
 	svc.RegisterREST(mux)
 
 	// dryRun via query param => 200, no CR created.
-	body := `{"name":"preview-qp","plan":"free"}`
+	body := `{"name":"preview-qp","version":"16","plan":"free"}`
 	rec := httptest.NewRecorder()
 	mux.ServeHTTP(rec, httptest.NewRequest("POST", "/v1/postgres?dryRun=true", strings.NewReader(body)))
 	if rec.Code != http.StatusOK {
@@ -258,9 +258,10 @@ func TestMCPDryRunCreatePostgres(t *testing.T) {
 	defer cleanup()
 
 	got := call("create_postgres", map[string]any{
-		"name":   "mcp-preview",
-		"plan":   "basic-1gb",
-		"dryRun": true,
+		"version": 16,
+		"name":    "mcp-preview",
+		"plan":    "basic-1gb",
+		"dryRun":  true,
 	})
 	if !strings.HasPrefix(got["id"].(string), "dpg-") || got["name"] != "mcp-preview" || got["plan"] != "basic_1gb" { // REST's plan spelling (w4/m378)
 		t.Fatalf("preview wrong: %+v", got)
@@ -299,34 +300,66 @@ func pgGQLNewService() (*Service, client.Client) {
 	return svc, cl
 }
 
-// TestCreatePostgresAnswersTheMajorItWillRun pins w4/m378 t013: version is in
-// Render's postgres schema's required list, so a create that names no version
-// answers the default major the cluster will run, on REST and MCP alike, and
-// stores it in spec.version. A named major is kept.
-func TestCreatePostgresAnswersTheMajorItWillRun(t *testing.T) {
+// TestCreatePostgresVersionIsRequiredWhereRendersIs pins w6/424, which
+// replaced w4/m378 t013's default on REST and MCP: Render's REST create
+// refuses a body with no version, a null or blank one included, with `version
+// is required`, and its MCP create_postgres relays that refusal for a call
+// that names none (read live 2026-12-25 and 2026-12-26). GraphQL, whose
+// clients (bex's dashboard, like Render's form) always send the version they
+// show, creates the default major and stores it in spec.version. A named
+// major is kept.
+func TestCreatePostgresVersionIsRequiredWhereRendersIs(t *testing.T) {
 	svc, cl := pgGQLNewService()
-	rest := serveREST(svc, http.MethodPost, "/v1/postgres", `{"name":"rest-default","plan":"basic-256mb"}`)
-	if rest.Code != http.StatusCreated {
-		t.Fatalf("REST create = %d: %s", rest.Code, rest.Body.String())
-	}
-	var restBody map[string]any
-	if err := json.Unmarshal(rest.Body.Bytes(), &restBody); err != nil {
-		t.Fatal(err)
-	}
-	if restBody["version"] != appv1alpha1.DefaultPostgresVersion {
-		t.Fatalf("REST create version = %v, want %s", restBody["version"], appv1alpha1.DefaultPostgresVersion)
-	}
-	if cr := getDatabase(t, cl, restBody["id"].(string)); cr.Spec.Version != appv1alpha1.DefaultPostgresVersion {
-		t.Fatalf("spec.version = %q, want %s", cr.Spec.Version, appv1alpha1.DefaultPostgresVersion)
+	for _, body := range []string{
+		`{"name":"rest-default","plan":"basic-256mb"}`,
+		`{"name":"rest-default","plan":"basic-256mb","version":null}`,
+		`{"name":"rest-default","plan":"basic-256mb","version":""}`,
+	} {
+		rest := serveREST(svc, http.MethodPost, "/v1/postgres", body)
+		if rest.Code != http.StatusBadRequest || !strings.Contains(rest.Body.String(), `"message":"version is required"`) {
+			t.Fatalf("REST create %s = %d: %s, want 400 version is required", body, rest.Code, rest.Body.String())
+		}
 	}
 
-	call, cleanup := pgMCPClient(t, svc)
+	cs, cleanup := pgMCPSession(t, svc)
 	defer cleanup()
-	if got := call("create_postgres", map[string]any{"name": "mcp-default", "plan": "basic-256mb"}); got["version"] != appv1alpha1.DefaultPostgresVersion {
-		t.Fatalf("MCP create version = %v, want %s", got["version"], appv1alpha1.DefaultPostgresVersion)
+	for _, args := range []map[string]any{
+		{"name": "mcp-default", "plan": "basic-256mb"},
+		{"name": "mcp-default", "plan": "basic-256mb", "version": ""},
+	} {
+		res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: "create_postgres", Arguments: args})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := rendertest.MCPText(t, res); !res.IsError || got != "received response code 400: version is required" {
+			t.Fatalf("MCP create %v = %q (isError %v), want Render's relayed refusal", args, got, res.IsError)
+		}
 	}
+	if n := countDatabases(t, cl); n != 0 {
+		t.Fatalf("refused creates left %d Databases", n)
+	}
+
+	call, cleanupCall := pgMCPClient(t, svc)
+	defer cleanupCall()
 	if got := call("create_postgres", map[string]any{"name": "mcp-sixteen", "plan": "basic-256mb", "version": "16"}); got["version"] != "16" {
 		t.Fatalf("MCP create naming 16 answered version %v", got["version"])
+	}
+
+	schema, err := pgGQLSchema(svc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res := graphql.Do(graphql.Params{Schema: schema, Context: context.Background(),
+		RequestString: `mutation { createDatabase(name: "gql-default", plan: "basic-256mb") { id version } }`})
+	if len(res.Errors) != 0 {
+		t.Fatalf("GraphQL create with no version: %v", res.Errors)
+	}
+	created := res.Data.(map[string]any)["createDatabase"].(map[string]any)
+	if created["version"] != appv1alpha1.DefaultPostgresVersion {
+		t.Fatalf("GraphQL create version = %v, want %s", created["version"], appv1alpha1.DefaultPostgresVersion)
+	}
+	if cr := getDatabase(t, cl, created["id"].(string)); cr.Spec.Version != appv1alpha1.DefaultPostgresVersion {
+		t.Fatalf("spec.version = %q, want %s", cr.Spec.Version, appv1alpha1.DefaultPostgresVersion)
 	}
 }
 
@@ -339,7 +372,7 @@ func TestOmittedPlanDefaultsToFreeAndEnforcesFreeLimitAcrossSurfaces(t *testing.
 	t.Run("dryRun preview resolves omitted plan to free across surfaces", func(t *testing.T) {
 		svc, cl := pgGQLNewService()
 
-		rec := serveREST(svc, http.MethodPost, "/v1/postgres?dryRun=true", `{"name":"rest-noplan"}`)
+		rec := serveREST(svc, http.MethodPost, "/v1/postgres?dryRun=true", `{"name":"rest-noplan","version":"16"}`)
 		if rec.Code != http.StatusOK {
 			t.Fatalf("REST dryRun => %d: %s", rec.Code, rec.Body.String())
 		}
@@ -370,7 +403,7 @@ func TestOmittedPlanDefaultsToFreeAndEnforcesFreeLimitAcrossSurfaces(t *testing.
 
 		call, cleanup := pgMCPClient(t, svc)
 		defer cleanup()
-		mcpBody := call("create_postgres", map[string]any{"name": "mcp-noplan", "dryRun": true})
+		mcpBody := call("create_postgres", map[string]any{"name": "mcp-noplan", "version": 16, "dryRun": true})
 		if mcpBody["plan"] != core.FreePlanID {
 			t.Fatalf("MCP dryRun plan = %v, want %q", mcpBody["plan"], core.FreePlanID)
 		}
@@ -389,8 +422,8 @@ func TestOmittedPlanDefaultsToFreeAndEnforcesFreeLimitAcrossSurfaces(t *testing.
 			path string
 			body string
 		}{
-			{"REST dryRun query", "/v1/postgres?dryRun=true", `{"name":"rest-noplan-dry"}`},
-			{"REST real", "/v1/postgres", `{"name":"rest-noplan-real"}`},
+			{"REST dryRun query", "/v1/postgres?dryRun=true", `{"name":"rest-noplan-dry","version":"16"}`},
+			{"REST real", "/v1/postgres", `{"name":"rest-noplan-real","version":"16"}`},
 		} {
 			rec := serveREST(svc, http.MethodPost, tc.path, tc.body)
 			if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), core.FreeInstanceLimitCode) {
@@ -417,7 +450,7 @@ func TestOmittedPlanDefaultsToFreeAndEnforcesFreeLimitAcrossSurfaces(t *testing.
 		for _, dryRun := range []bool{true, false} {
 			res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{
 				Name:      "create_postgres",
-				Arguments: map[string]any{"name": "mcp-noplan-blocked", "dryRun": dryRun},
+				Arguments: map[string]any{"name": "mcp-noplan-blocked", "version": 16, "dryRun": dryRun},
 			})
 			if err != nil || !res.IsError {
 				t.Fatalf("MCP dryRun=%v => err=%v isError=%v, want error", dryRun, err, res != nil && res.IsError)
@@ -520,7 +553,7 @@ func TestDryRunCreateFreePostgresTimestampsAndExpiry(t *testing.T) {
 	svc.Clock = func() time.Time { return now }
 
 	// 1. REST POST /v1/postgres?dryRun=true
-	w := serveREST(svc, http.MethodPost, "/v1/postgres?dryRun=true", `{"name":"free-dry-rest","plan":"free"}`)
+	w := serveREST(svc, http.MethodPost, "/v1/postgres?dryRun=true", `{"name":"free-dry-rest","version":"16","plan":"free"}`)
 	if w.Code != http.StatusOK {
 		t.Fatalf("REST dry-run create => %d: %s", w.Code, w.Body.String())
 	}
@@ -533,7 +566,7 @@ func TestDryRunCreateFreePostgresTimestampsAndExpiry(t *testing.T) {
 	}
 
 	// Paid plan omits expiresAt but still populates createdAt.
-	wPaid := serveREST(svc, http.MethodPost, "/v1/postgres?dryRun=true", `{"name":"paid-dry-rest","plan":"basic-1gb"}`)
+	wPaid := serveREST(svc, http.MethodPost, "/v1/postgres?dryRun=true", `{"name":"paid-dry-rest","version":"16","plan":"basic-1gb"}`)
 	if wPaid.Code != http.StatusOK {
 		t.Fatalf("REST paid dry-run create => %d: %s", wPaid.Code, wPaid.Body.String())
 	}
@@ -550,7 +583,7 @@ func TestDryRunCreateFreePostgresTimestampsAndExpiry(t *testing.T) {
 	defer cleanup()
 	mcpRes, err := session.CallTool(context.Background(), &mcp.CallToolParams{
 		Name:      "create_postgres",
-		Arguments: map[string]any{"name": "free-dry-mcp", "plan": "free", "dryRun": true},
+		Arguments: map[string]any{"version": 16, "name": "free-dry-mcp", "plan": "free", "dryRun": true},
 	})
 	if err != nil || mcpRes.IsError {
 		t.Fatalf("MCP dry-run create: err=%v res=%+v", err, mcpRes)

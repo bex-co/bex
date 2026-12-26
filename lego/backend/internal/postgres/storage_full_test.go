@@ -60,7 +60,7 @@ func markStorageFull(t *testing.T, cl client.Client, id string, edit func(*appv1
 // full-storage reason.
 func TestAFullDatabaseReadsTheSameOnEverySurface(t *testing.T) {
 	svc, cl := newService()
-	created := serveREST(svc, http.MethodPost, "/v1/postgres", `{"name":"full-pg","plan":"free"}`)
+	created := serveREST(svc, http.MethodPost, "/v1/postgres", `{"name":"full-pg","version":"16","plan":"free"}`)
 	if created.Code != http.StatusCreated {
 		t.Fatalf("create => %d: %s", created.Code, created.Body.String())
 	}

@@ -56,6 +56,7 @@ func TestMCPCreatePostgresDiskSizeGb(t *testing.T) {
 	defer cleanup()
 
 	got := call("create_postgres", map[string]any{
+		"version":    16,
 		"name":       "disk-render",
 		"plan":       "basic-1gb",
 		"diskSizeGb": 40,
@@ -66,6 +67,7 @@ func TestMCPCreatePostgresDiskSizeGb(t *testing.T) {
 	}
 
 	got = call("create_postgres", map[string]any{
+		"version":    16,
 		"name":       "disk-legacy",
 		"plan":       "basic-1gb",
 		"diskSizeGB": 25,
@@ -76,6 +78,7 @@ func TestMCPCreatePostgresDiskSizeGb(t *testing.T) {
 	}
 
 	got = call("create_postgres", map[string]any{
+		"version":    16,
 		"name":       "disk-both",
 		"plan":       "basic-1gb",
 		"diskSizeGb": 40,

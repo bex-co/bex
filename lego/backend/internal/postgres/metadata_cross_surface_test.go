@@ -43,7 +43,7 @@ func TestGraphQLPostgresMetadataParity(t *testing.T) {
 	svc, _ := newService()
 	svc.Metadata = resourcemeta.Config{DashboardBaseURL: "https://dashboard.bex.co"}
 
-	restW := serveREST(svc, http.MethodPost, "/v1/postgres", `{"name":"gql-meta-pg","plan":"free"}`)
+	restW := serveREST(svc, http.MethodPost, "/v1/postgres", `{"name":"gql-meta-pg","version":"16","plan":"free"}`)
 	if restW.Code != http.StatusCreated {
 		t.Fatalf("create => %d: %s", restW.Code, restW.Body.String())
 	}
@@ -100,7 +100,7 @@ func TestMCPPostgresMetadataParity(t *testing.T) {
 	svc, _ := newService()
 	svc.Metadata = resourcemeta.Config{DashboardBaseURL: "https://dashboard.bex.co"}
 
-	restW := serveREST(svc, http.MethodPost, "/v1/postgres", `{"name":"mcp-meta-pg","plan":"free"}`)
+	restW := serveREST(svc, http.MethodPost, "/v1/postgres", `{"name":"mcp-meta-pg","version":"16","plan":"free"}`)
 	if restW.Code != http.StatusCreated {
 		t.Fatalf("create => %d: %s", restW.Code, restW.Body.String())
 	}
@@ -139,7 +139,7 @@ func TestMCPPostgresMetadataParity(t *testing.T) {
 func TestGraphQLAndMCPPostgresMetadataAbsentWhenUnconfigured(t *testing.T) {
 	svc, _ := newService() // no Metadata
 
-	restW := serveREST(svc, http.MethodPost, "/v1/postgres", `{"name":"bare-meta-pg","plan":"free"}`)
+	restW := serveREST(svc, http.MethodPost, "/v1/postgres", `{"name":"bare-meta-pg","version":"16","plan":"free"}`)
 	if restW.Code != http.StatusCreated {
 		t.Fatalf("create => %d: %s", restW.Code, restW.Body.String())
 	}

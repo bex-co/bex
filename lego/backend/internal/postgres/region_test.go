@@ -45,7 +45,7 @@ func TestCreatePostgresRegionPolicyAcrossSurfaces(t *testing.T) {
 	type outcome struct{ id, region, err string }
 	surfaces := map[string]func(t *testing.T, svc *Service, name, region string) outcome{
 		"REST": func(t *testing.T, svc *Service, name, region string) outcome {
-			body := map[string]any{"name": name, "plan": "free"}
+			body := map[string]any{"name": name, "plan": "free", "version": "16"}
 			if region != "" {
 				body["region"] = region
 			}
@@ -79,7 +79,7 @@ func TestCreatePostgresRegionPolicyAcrossSurfaces(t *testing.T) {
 		"MCP": func(t *testing.T, svc *Service, name, region string) outcome {
 			cs, done := pgMCPSession(t, svc)
 			defer done()
-			args := map[string]any{"name": name, "plan": "free"}
+			args := map[string]any{"name": name, "plan": "free", "version": 16}
 			if region != "" {
 				args["region"] = region
 			}

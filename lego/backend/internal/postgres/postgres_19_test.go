@@ -96,10 +96,11 @@ func TestPostgres19IsCreatedOnEverySurface(t *testing.T) {
 	})
 }
 
-// Test18StaysTheDefaultNow19IsOffered: the default is 18, by value, on every
-// surface. The newest supported major is no longer the default, so a test
-// that compares against the constant alone would not notice the default
-// moving to 19.
+// Test18StaysTheDefaultNow19IsOffered: the default is 18, by value, on
+// GraphQL, the one surface whose create may name no version (REST and MCP
+// refuse one as Render's create does, w6/424). The newest supported major is
+// no longer the default, so a test that compares against the constant alone
+// would not notice the default moving to 19.
 func Test18StaysTheDefaultNow19IsOffered(t *testing.T) {
 	if got := supportedPostgresVersions[len(supportedPostgresVersions)-1]; got != "19" {
 		t.Fatalf("the newest supported major is %s, want 19", got)
@@ -109,19 +110,6 @@ func Test18StaysTheDefaultNow19IsOffered(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	call, cleanup := pgMCPClient(t, svc)
-	defer cleanup()
-
-	rec := serveREST(svc, http.MethodPost, "/v1/postgres", `{"name":"rest-default","plan":"basic-256mb"}`)
-	var rest map[string]any
-	_ = json.Unmarshal(rec.Body.Bytes(), &rest)
-	if rec.Code != http.StatusCreated || rest["version"] != "18" {
-		t.Fatalf("REST create with no version = %d %s, want version 18", rec.Code, rec.Body.String())
-	}
-	if got := getDatabase(t, cl, rest["id"].(string)).Spec.Version; got != "18" {
-		t.Errorf("REST create with no version stored %q, want 18", got)
-	}
-
 	res := graphql.Do(graphql.Params{Schema: schema, Context: ctxAs("user-a"),
 		RequestString: `mutation { createDatabase(name:"gql-default", plan:"basic-256mb") { id version versionUpgradeAvailable } }`})
 	if len(res.Errors) != 0 {
@@ -131,9 +119,8 @@ func Test18StaysTheDefaultNow19IsOffered(t *testing.T) {
 	if gql["version"] != "18" {
 		t.Errorf("GraphQL create with no version answered %v, want 18", gql["version"])
 	}
-
-	if got := call("create_postgres", map[string]any{"name": "mcp-default", "plan": "basic-256mb"}); got["version"] != "18" {
-		t.Errorf("MCP create with no version answered %v, want 18", got["version"])
+	if got := getDatabase(t, cl, gql["id"].(string)).Spec.Version; got != "18" {
+		t.Errorf("GraphQL create with no version stored %q, want 18", got)
 	}
 }
 

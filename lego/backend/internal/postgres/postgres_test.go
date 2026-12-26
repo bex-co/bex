@@ -168,7 +168,7 @@ func TestRESTPostgresCRUD(t *testing.T) {
 	mux := http.NewServeMux()
 	svc.RegisterREST(mux)
 	w := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodPost, "/v1/postgres", strings.NewReader(`{"name":"pg-test","plan":"free","public":true,"environmentId":"env-staging"}`))
+	req := httptest.NewRequest(http.MethodPost, "/v1/postgres", strings.NewReader(`{"name":"pg-test","version":"16","plan":"free","public":true,"environmentId":"env-staging"}`))
 	mux.ServeHTTP(w, req.WithContext(ctxAs("user-a")))
 	if w.Code != 201 {
 		t.Fatalf("create => 201, got %d: %s", w.Code, w.Body.String())
@@ -326,7 +326,7 @@ func TestPostgresListPaginationAcrossRESTAndGraphQL(t *testing.T) {
 func TestRESTCreatePostgresIPAllowListWireShape(t *testing.T) {
 	svc, _ := newService()
 	w := serveREST(svc, "POST", "/v1/postgres",
-		`{"name":"pg-ipal","plan":"free","region":"oregon","ipAllowList":[{"cidrBlock":"10.0.0.0/8","description":"internal"}]}`)
+		`{"name":"pg-ipal","version":"16","plan":"free","region":"oregon","ipAllowList":[{"cidrBlock":"10.0.0.0/8","description":"internal"}]}`)
 	if w.Code != 201 {
 		t.Fatalf("create with object-array ipAllowList => 201, got %d: %s", w.Code, w.Body.String())
 	}
@@ -340,7 +340,7 @@ func TestRESTCreatePostgresIPAllowListWireShape(t *testing.T) {
 
 	// a bad CIDR inside a well-formed entry is still rejected.
 	w = serveREST(svc, "POST", "/v1/postgres",
-		`{"name":"pg-ipal-bad","plan":"free","ipAllowList":[{"cidrBlock":"nonsense"}]}`)
+		`{"name":"pg-ipal-bad","version":"16","plan":"free","ipAllowList":[{"cidrBlock":"nonsense"}]}`)
 	if w.Code != 400 {
 		t.Errorf("create with a bad CIDR => 400, got %d: %s", w.Code, w.Body.String())
 	}
@@ -381,7 +381,7 @@ func TestRESTPostgresPublicDefaultIsAdapterSpecific(t *testing.T) {
 					path += "?dryRun=true"
 					wantStatus = http.StatusOK
 				}
-				w := serveREST(svc, http.MethodPost, path, `{"name":"pg-default"`+tt.fields+`}`)
+				w := serveREST(svc, http.MethodPost, path, `{"name":"pg-default","version":"16"`+tt.fields+`}`)
 				if w.Code != wantStatus {
 					t.Fatalf("create = %d: %s", w.Code, w.Body.String())
 				}
@@ -449,7 +449,7 @@ func TestCreatePostgresPhysicalIdentifierAdapterParity(t *testing.T) {
 
 	restService, restClient := newService()
 	rest := serveREST(restService, http.MethodPost, "/v1/postgres",
-		`{"name":"orders-rest","databaseName":"orders_data","databaseUser":"orders_owner"}`)
+		`{"name":"orders-rest","version":"16","databaseName":"orders_data","databaseUser":"orders_owner"}`)
 	if rest.Code != http.StatusCreated {
 		t.Fatalf("REST create = %d: %s", rest.Code, rest.Body.String())
 	}
@@ -487,7 +487,8 @@ func TestCreatePostgresPhysicalIdentifierAdapterParity(t *testing.T) {
 	mcpCall, cleanup := pgMCPClient(t, mcpService)
 	defer cleanup()
 	mcpView := mcpCall("create_postgres", map[string]any{
-		"name": "orders-mcp", "databaseName": databaseName, "databaseUser": databaseUser,
+		"version": 16,
+		"name":    "orders-mcp", "databaseName": databaseName, "databaseUser": databaseUser,
 	})
 	var mcpDB appv1alpha1.Database
 	if err := mcpKubeClient.Get(context.Background(), client.ObjectKey{Namespace: "default", Name: mcpView["id"].(string)}, &mcpDB); err != nil {
@@ -568,7 +569,7 @@ func TestCreatePostgresPhysicalIdentifierDefaults(t *testing.T) {
 		t.Fatalf("legacy database reads %q/%q; want dpg_legacy/dpg_legacy_user", legacy.DatabaseName, legacy.DatabaseUser)
 	}
 
-	bad := serveREST(svc, http.MethodPost, "/v1/postgres", `{"name":"bad-ident","databaseName":"Bad-Name"}`)
+	bad := serveREST(svc, http.MethodPost, "/v1/postgres", `{"name":"bad-ident","version":"16","databaseName":"Bad-Name"}`)
 	if bad.Code != http.StatusBadRequest || !strings.Contains(bad.Body.String(), "POSTGRES_IDENTIFIER_INVALID") {
 		t.Fatalf("invalid physical identifier = %d: %s", bad.Code, bad.Body.String())
 	}
@@ -579,7 +580,7 @@ func TestCreatePostgresIPAllowListAdapterParity(t *testing.T) {
 
 	restService, restClient := newService()
 	rest := serveREST(restService, "POST", "/v1/postgres",
-		`{"name":"acl-rest","ipAllowList":[{"cidrBlock":"203.0.113.0/24","description":"office"}]}`)
+		`{"name":"acl-rest","version":"16","ipAllowList":[{"cidrBlock":"203.0.113.0/24","description":"office"}]}`)
 	if rest.Code != http.StatusCreated {
 		t.Fatalf("REST create = %d: %s", rest.Code, rest.Body.String())
 	}
@@ -608,6 +609,7 @@ func TestCreatePostgresIPAllowListAdapterParity(t *testing.T) {
 	mcpCall, cleanup := pgMCPClient(t, mcpService)
 	defer cleanup()
 	mcpView := mcpCall("create_postgres", map[string]any{
+		"version":            16,
 		"name":               "acl-mcp",
 		"ipAllowListEntries": []any{map[string]any{"cidrBlock": "203.0.113.0/24", "description": "office"}},
 	})
@@ -665,7 +667,7 @@ func TestCreatePostgresIPAllowListAdapterParity(t *testing.T) {
 			name := "native-" + tc.name
 			// A paid plan: these subtests share the surfaces' workspaces,
 			// which already hold the free database the first half created.
-			args := map[string]any{"name": name, "plan": "basic-256mb"}
+			args := map[string]any{"name": name, "plan": "basic-256mb", "version": 16}
 			gqlArgs := fmt.Sprintf("name:%q", name) + `, plan:"basic-256mb"`
 			if tc.public != nil {
 				args["public"] = *tc.public
@@ -712,13 +714,13 @@ func TestCreatePostgresIPAllowListAdapterParity(t *testing.T) {
 		t.Run("invalid/"+public, func(t *testing.T) {
 			before := []int{countDatabases(t, restClient), countDatabases(t, gqlClient), countDatabases(t, mcpClient)}
 			restPublic, gqlPublic := "", ""
-			args := map[string]any{"name": "bad-mcp-" + public, "ipAllowList": []string{"not-a-cidr"}}
+			args := map[string]any{"name": "bad-mcp-" + public, "version": 16, "ipAllowList": []string{"not-a-cidr"}}
 			if public != "omitted" {
 				restPublic = `,"public":` + public
 				gqlPublic = ",public:" + public
 				args["public"] = public == "true"
 			}
-			badREST := serveREST(restService, "POST", "/v1/postgres", `{"name":"bad-rest-`+public+`","ipAllowList":[{"cidrBlock":"not-a-cidr"}]`+restPublic+`}`)
+			badREST := serveREST(restService, "POST", "/v1/postgres", `{"name":"bad-rest-`+public+`","version":"16","ipAllowList":[{"cidrBlock":"not-a-cidr"}]`+restPublic+`}`)
 			badGQL := graphql.Do(graphql.Params{Schema: gqlSchema, Context: context.Background(),
 				RequestString: `mutation { createDatabase(name:"bad-gql-` + public + `", ipAllowList:["not-a-cidr"]` + gqlPublic + `) { id } }`})
 			badMCP, err := badClient.CallTool(context.Background(), &mcp.CallToolParams{Name: "create_postgres", Arguments: args})
@@ -940,7 +942,7 @@ func TestMCPPostgres(t *testing.T) {
 	// create_postgres delegates to CreatePostgres — verify the CR lands.
 	svc.Workspace = fakeWorkspace{"user-a": "tea-a"}
 	svc.Environments = &fixedCreateEnvironment{assignment: core.EnvironmentAssignment{ID: "env-staging", ProjectID: "prj-platform", WorkspaceID: "tea-a"}}
-	created := call("create_postgres", map[string]any{"name": "mcp-new", "plan": "basic-1gb", "environmentId": "env-staging"})
+	created := call("create_postgres", map[string]any{"version": 16, "name": "mcp-new", "plan": "basic-1gb", "environmentId": "env-staging"})
 	createdID, _ := created["id"].(string)
 	if !strings.HasPrefix(createdID, "dpg-") || created["name"] != "mcp-new" || created["projectId"] != "prj-platform" || created["environmentId"] != "env-staging" {
 		t.Fatalf("create_postgres = %+v", created)

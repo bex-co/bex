@@ -240,7 +240,7 @@ func TestDatabaseAdmissionCreateAndDryRunAcrossSurfaces(t *testing.T) {
 					sink := &webhookAuditSink{}
 					svc.Audit = sink
 					req := tc.req
-					req.Name, req.DryRun = "candidate", dryRun
+					req.Name, req.DryRun, req.Version = "candidate", dryRun, ptrTo("16")
 					id, code := admissionCreateCall(t, svc, surface, req)
 					want := tc.code
 					if surface == "MCP" && want == "POSTGRES_STORAGE_PLAN_UNSUPPORTED" {

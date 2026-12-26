@@ -35,7 +35,7 @@ import (
 
 func TestDiskAutoscalingRESTCreatePatchAndReadFieldNames(t *testing.T) {
 	svc, cl := newService()
-	w := serveREST(svc, http.MethodPost, "/v1/postgres", `{"name":"autoscale-db","plan":"basic-256mb","enableDiskAutoscaling":true}`)
+	w := serveREST(svc, http.MethodPost, "/v1/postgres", `{"name":"autoscale-db","version":"16","plan":"basic-256mb","enableDiskAutoscaling":true}`)
 	if w.Code != http.StatusCreated {
 		t.Fatalf("create => %d: %s", w.Code, w.Body.String())
 	}
@@ -156,6 +156,7 @@ func TestDiskAutoscalingCreateParityGraphQLAndMCP(t *testing.T) {
 	call, cleanup := pgMCPClient(t, svc)
 	defer cleanup()
 	mcpView := call("create_postgres", map[string]any{
+		"version":               16,
 		"name":                  "mcp-created",
 		"plan":                  "basic-256mb",
 		"enableDiskAutoscaling": true,
