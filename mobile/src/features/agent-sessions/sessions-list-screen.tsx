@@ -21,6 +21,7 @@ import {
   useForegroundPollInterval,
   useScreenRecovery,
 } from "@/common/hooks/use-recovery";
+import { useLastAnswer } from "@/common/apollo/use-last-answer";
 import { formatTimestamp } from "@/common/format-util";
 import { fontSizes, fontWeights, space, useTheme } from "@/common/theme";
 import { MobileAgentSessionsDocument } from "@/generated-graphql";
@@ -73,7 +74,8 @@ function SessionsList() {
     notifyOnNetworkStatusChange: true,
     pollInterval: useForegroundPollInterval(),
   });
-  const { data, loading, error, refetch } = query;
+  const { loading, refetch } = query;
+  const { data, error } = useLastAnswer(query);
   const recovery = useScreenRecovery({
     query,
     attempt: async () => void (await refetch()),

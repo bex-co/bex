@@ -193,6 +193,8 @@ export const de = {
     refresh: "Ausführungsverlauf aktualisieren",
     refreshing: "Wird aktualisiert…",
     loadError: "Der Cron-Ausführungsverlauf konnte nicht geladen werden.",
+    refreshError:
+      "Aktualisieren nicht möglich. Zuvor geladene Ausführungen werden angezeigt.",
     empty: "Noch keine Cron-Ausführungen.",
     loadMore: "Frühere Ausführungen laden",
     openLogs: "Allgemeine Service-Logs öffnen",
@@ -283,6 +285,8 @@ export const de = {
     loading: "%{metric} wird geladen",
     unavailable: "Die Metrikquelle ist nicht konfiguriert.",
     error: "Diese Metrik konnte nicht geladen werden.",
+    refreshError:
+      "Aktualisieren nicht möglich. Zuletzt geladene Werte werden angezeigt.",
     partial:
       "Teilweise Messwerte — die neuesten gültigen Werte werden angezeigt.",
     degraded: "Möglicherweise zu niedrig erfasst: %{sources}",

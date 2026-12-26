@@ -189,6 +189,8 @@ export const ja = {
     refresh: "実行履歴を更新",
     refreshing: "更新中…",
     loadError: "Cron の実行履歴を読み込めませんでした。",
+    refreshError:
+      "更新できませんでした。以前に読み込んだ実行履歴を表示しています。",
     empty: "Cron の実行はまだありません。",
     loadMore: "以前の実行を読み込む",
     openLogs: "サービスの一般ログを開く",
@@ -279,6 +281,7 @@ export const ja = {
     loading: "%{metric} を読み込み中",
     unavailable: "メトリクスのソースが設定されていません。",
     error: "このメトリクスを読み込めませんでした。",
+    refreshError: "更新できませんでした。最後に読み込んだ値を表示しています。",
     partial: "一部のサンプルのみ — 有効な最新の値を表示しています。",
     degraded: "実際より少なく計測されている可能性があります: %{sources}",
     noData: "この期間のサンプルはありません。",

@@ -14,6 +14,7 @@ import {
 import { fontSizes, fontWeights, space, useTheme } from "@/common/theme";
 import { MobileMetricSnapshotDocument } from "@/generated-graphql";
 import { refetchUnlessSkipped } from "@/common/apollo/refetch-unless-skipped";
+import { useLastAnswer } from "@/common/apollo/use-last-answer";
 import { useAccessReturn } from "@/features/capabilities/use-access-return";
 import { useHeldAccess } from "@/features/capabilities/use-held-access";
 import { degradedSourcesNote } from "@/features/usage/usage-glance";
@@ -76,7 +77,8 @@ function MetricSnapshotRow({
     errorPolicy: "all",
     pollInterval: access.active ? pollInterval : 0,
   });
-  const { data, error, refetch } = query;
+  const { refetch } = query;
+  const { data, error } = useLastAnswer(query);
   const loading = query.loading || !access.open;
   const refresh = () => refetchUnlessSkipped(!access.active, () => refetch());
   useScreenRecovery({
@@ -123,9 +125,13 @@ function MetricSnapshotRow({
           <Text style={[styles.note, { color: theme.mutedForeground }]}>
             {t("metrics.unavailable")}
           </Text>
-        ) : error && !data ? (
+        ) : error && snapshot.current == null ? (
           <Text style={[styles.note, { color: theme.error }]}>
             {t("metrics.error")}
+          </Text>
+        ) : error ? (
+          <Text style={[styles.note, { color: theme.warning }]}>
+            {t("metrics.refreshError")}
           </Text>
         ) : snapshot.partial ? (
           <Text style={[styles.note, { color: theme.warning }]}>

@@ -3914,9 +3914,9 @@ async function answerAll(requests, answers) {
     sent.push(operation);
     assert.ok(answers[name], `no answer for ${name}`);
     await React.act(async () => {
-      const data = answers[name](operation.variables);
-      if (data instanceof Error) return observer.error(data);
-      observer.next({ data });
+      const answer = answers[name](operation.variables);
+      if (answer instanceof Error) return observer.error(answer);
+      observer.next(answer.errors ? answer : { data: answer });
       observer.complete();
     });
   }
@@ -5255,6 +5255,16 @@ test("an action nobody answers says that it may have been accepted, whatever bec
   }
 });
 
+/** Passes the time to the next read of `name`, which has no answer yet. */
+async function untilRead(t, f, name) {
+  for (let i = 0; !pendingReads(f, name).length; i += 1) {
+    assert.ok(i < 120, `${name} is read again`);
+    if (pendingReads(f, "MobileViewerCapabilities").length)
+      await replyNotification(f, "MobileViewerCapabilities", everyGrant());
+    await React.act(async () => t.mock.timers.tick(500));
+  }
+}
+
 test("a page keeps its item and the result of an action when it cannot be read again", async (t) => {
   const timeoutUnknown = translate("safeActions.feedback.timeoutUnknown");
   for (const [page, name, action_, mutation, notice] of [
@@ -5317,19 +5327,281 @@ test("a page keeps its item and the result of an action when it cannot be read a
       answers[name] = () => new TypeError("Network request failed");
       await app.run(31);
       assert.deepEqual(shown(), { ...answered, notice: true }, page);
-      // The next read has no answer yet.
-      for (let i = 0; !pendingReads(f, name).length; i += 1) {
-        assert.ok(i < 120, `${page} is read again`);
-        if (pendingReads(f, "MobileViewerCapabilities").length)
-          await replyNotification(f, "MobileViewerCapabilities", everyGrant());
-        await React.act(async () => t.mock.timers.tick(500));
-      }
+      await untilRead(t, f, name);
       assert.deepEqual(shown(), answered, `${page}: reading`);
       answers[name] = read;
       await app.answer();
       assert.deepEqual(shown(), answered, page);
     } finally {
       await app.close();
+    }
+  }
+});
+
+const lost = () => new TypeError("Network request failed");
+const metricAnswer = (value) => ({
+  metrics: {
+    __typename: "MetricsResult",
+    series: [
+      {
+        __typename: "MetricSeries",
+        unit: "count",
+        labels: [],
+        values: [
+          { __typename: "MetricValue", time: "2026-12-21T00:00:00Z", value },
+        ],
+      },
+    ],
+  },
+});
+const sessionRow = (repo) => ({ ...itemRow("AgentSession", "ags-a"), repo });
+/** Each list or card: its read, what two answers show, and its two errors. */
+const LISTS = [
+  {
+    read: "MobileResourceStatus",
+    field: "services",
+    answer: statusAnswer,
+    first: "resource-one",
+    second: "resource-two",
+    notice: "resources.partialError",
+    failed: "resources.loadError",
+  },
+  {
+    read: "MobileAgentSessions",
+    field: "agentSessions",
+    // The schema allows no null in it, so the whole answer is null.
+    required: true,
+    open: (app) => app.tab("sessions"),
+    answer: (repo) => ({ agentSessions: [sessionRow(repo)] }),
+    first: "acme/one",
+    second: "acme/two",
+    notice: "agentSessions.refreshError",
+    failed: "agentSessions.unavailable",
+  },
+  {
+    read: "MobileCronRuns",
+    field: "cronJobRuns",
+    open: (app) => app.push("service"),
+    answer: (id) => ({ cronJobRuns: [{ ...cronRun(1), id }] }),
+    first: "crr-one",
+    second: "crr-two",
+    notice: "cron.refreshError",
+    failed: "cron.loadError",
+  },
+  {
+    read: "MobileMetricSnapshot",
+    field: "metrics",
+    open: (app) => app.push("service"),
+    answer: (value) => metricAnswer(Number(value)),
+    first: "4321",
+    second: "8765",
+    notice: "metrics.refreshError",
+    failed: "metrics.error",
+  },
+];
+/** bex-api's answer when it could not, or would not, read the list. */
+const unread = (list, code) => ({
+  data: list.required
+    ? null
+    : { ...list.answer(list.first), [list.field]: null },
+  errors: [refusal(list.field, code)],
+});
+const CRON_RUNS = LISTS.find(({ field }) => field === "cronJobRuns");
+const listShown = (f, list) => {
+  const text = treeText(f.root).replace(/(\d),(\d)/g, "$1$2");
+  return {
+    first: text.includes(list.first),
+    second: text.includes(list.second),
+    notice: text.includes(translate(list.notice)),
+    failed: text.includes(translate(list.failed)),
+  };
+};
+const openList = async (t, list) => {
+  const app = await openApp(t, {
+    changes: { [list.read]: () => list.answer(list.first) },
+  });
+  await list.open?.(app);
+  await app.run(1);
+  return { ...app, shown: () => listShown(app.f, list) };
+};
+const nothing = { first: false, second: false, notice: false, failed: false };
+
+test("a list keeps what it showed, with its notice, until it is read again", async (t) => {
+  for (const list of LISTS) {
+    const app = await openList(t, list);
+    const { f, answers, shown } = app;
+    const kept = { ...nothing, first: true, notice: true };
+    try {
+      assert.deepEqual(shown(), { ...nothing, first: true }, list.read);
+      for (const [failure, answer] of [
+        ["lost", lost],
+        ["unread", () => unread(list, "INTERNAL")],
+        ["lost again", lost],
+      ]) {
+        const label = `${list.read}: ${failure}`;
+        answers[list.read] = answer;
+        await app.run(31);
+        assert.deepEqual(shown(), kept, label);
+        await untilRead(t, f, list.read);
+        assert.deepEqual(shown(), kept, `${label}, reading`);
+      }
+      answers[list.read] = () => list.answer(list.second);
+      await app.answer();
+      assert.deepEqual(shown(), { ...nothing, second: true }, list.read);
+    } finally {
+      await app.close();
+    }
+  }
+});
+
+test("the counts of a kept Status list are kept with it, and only an answer makes it new", async (t) => {
+  const app = await openList(t, LISTS[0]);
+  const { f, answers } = app;
+  const updated = () =>
+    treeText(f.root).includes(translate("freshness.current"));
+  try {
+    assert.equal(updated(), true);
+    answers.MobileResourceStatus = lost;
+    await app.run(31);
+    assert.match(treeText(f.root), / 1 Healthy 0 Review 0 Unknown /);
+    assert.equal(updated(), false);
+    await untilRead(t, f, "MobileResourceStatus");
+    assert.equal(updated(), false);
+  } finally {
+    await app.close();
+  }
+});
+
+test("a list keeps nothing that the server refuses", async (t) => {
+  for (const list of LISTS) {
+    const app = await openList(t, list);
+    const { answers, shown } = app;
+    try {
+      answers[list.read] = lost;
+      await app.run(31);
+      assert.equal(shown().first, true, list.read);
+      for (const answer of [() => unread(list, "FORBIDDEN"), lost]) {
+        answers[list.read] = answer;
+        await app.run(31);
+        assert.equal(shown().first, false, list.read);
+      }
+    } finally {
+      await app.close();
+    }
+  }
+});
+
+test("a refresh of the cron runs that fails keeps the earlier ones, and is not the refresh an action waits for", async (t) => {
+  const app = await openApp(t);
+  const { f, answers } = app;
+  const runs = countdown(25, 1).map((number) => cronRun(number));
+  const history = ({ cursor, limit }) => {
+    const start = runs.findIndex((run) => run.id === cursor) + 1;
+    return { cronJobRuns: runs.slice(start, start + limit) };
+  };
+  const shown = () => new Set(treeText(f.root).match(/crr-\d+/g)).size;
+  const required = () =>
+    treeText(f.root).includes(translate("cron.refreshRequired"));
+  try {
+    answers.MobileCronRuns = history;
+    await app.push("service");
+    await app.run(1);
+    await press(f, translate("cron.loadMore"));
+    await app.answer();
+    assert.equal(shown(), 20);
+
+    answers.MobileCronRuns = lost;
+    const scroll = f.root.container
+      .queryAll((node) => node.props.refreshControl)
+      .at(-1);
+    await React.act(async () => {
+      scroll.props.refreshControl.props.onRefresh();
+    });
+    await app.answer();
+    assert.equal(shown(), 20);
+    assert.ok(action(f, translate("cron.loadMore")));
+    assert.equal(action(f, translate("cron.runNow")), undefined);
+
+    answers.MobileCronRuns = history;
+    await app.run(31);
+    answers.MobileRunCronJob = timedOut;
+    await press(f, translate("cron.runNow"));
+    await press(f, translate("safeActions.confirm"));
+    await app.run(10);
+    assert.equal(required(), true);
+    for (const [answer, still] of [
+      [lost, true],
+      [() => unread(CRON_RUNS, "INTERNAL"), true],
+      [history, false],
+    ]) {
+      answers.MobileCronRuns = answer;
+      await press(f, translate("cron.refresh"));
+      await app.answer();
+      assert.equal(required(), still);
+    }
+  } finally {
+    await app.close();
+  }
+});
+
+test("a list that stays on screen shows nothing of another workspace or service", async (t) => {
+  const {
+    MetricSnapshots,
+  } = require("../src/features/metrics/metric-snapshots");
+  const { CronRunsCard } = require("../src/features/cron/cron-runs-card");
+  const cards = {
+    MobileMetricSnapshot: (id) => h(MetricSnapshots, { resourceId: id }),
+    MobileCronRuns: (id) =>
+      h(CronRunsCard, {
+        serviceId: id,
+        serviceLabel: id,
+        suspended: false,
+        serviceEvidenceCurrent: true,
+        onOpenLogs: () => undefined,
+      }),
+    MobileAgentSessions: () => h(SessionsListScreen),
+    // Without the AccessBoundary that would unmount it.
+    MobileResourceStatus: () => h(ResourceStatusScreen),
+  };
+  for (const list of LISTS) {
+    const card = cards[list.read];
+    mockPollClock(t);
+    const answers = {
+      ...healthyAnswers(),
+      MobileWorkspaces: () => workspaceData(["tea-a", "tea-b"]),
+      [list.read]: () => list.answer(list.first),
+    };
+    const f = await fixture();
+    const run = async (seconds) => {
+      for (let i = 0; i < seconds * 2; i += 1) {
+        await answerAll(f.requests, answers);
+        await React.act(async () => t.mock.timers.tick(500));
+      }
+    };
+    const shown = () => listShown(f, list);
+    try {
+      await run(1);
+      await f.update(() => card("srv-a"));
+      await run(1);
+      answers[list.read] = lost;
+      await run(31);
+      const kept = { ...nothing, first: true, notice: true };
+      assert.deepEqual(shown(), kept, list.read);
+
+      await f.update(() => card("srv-b"));
+      if (card.length === 0)
+        await React.act(async () =>
+          f.observed.workspace.switchWorkspace("tea-b"),
+        );
+      assert.equal(shown().first, false, `${list.read}: reading`);
+      await run(31);
+      assert.deepEqual(shown(), { ...nothing, failed: true }, list.read);
+      // With nothing to keep, the next read is a first one.
+      await untilRead(t, f, list.read);
+      assert.deepEqual(shown(), nothing, `${list.read}: read again`);
+    } finally {
+      await f.close();
+      t.mock.timers.reset();
     }
   }
 });

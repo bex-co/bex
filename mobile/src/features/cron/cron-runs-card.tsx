@@ -21,6 +21,7 @@ import {
 import { formatTimestamp } from "@/common/format-util";
 import { dataBoundary } from "@/common/apollo/data-boundary";
 import { hasAuthoritativeCurrentEvidence } from "@/common/apollo/authoritative-evidence";
+import { useLastAnswer } from "@/common/apollo/use-last-answer";
 import { useForegroundPollInterval } from "@/common/hooks/use-recovery";
 import { useLargeText } from "@/common/hooks/window-fit";
 import { useTranslations } from "@/common/hooks/use-translations";
@@ -111,12 +112,13 @@ export const CronRunsCard = forwardRef<
     notifyOnNetworkStatusChange: true,
     pollInterval: access.active ? pollInterval : 0,
   });
+  const history = useLastAnswer(query);
   const [runNow] = useMutation(MobileRunCronJobDocument);
   const [cancelRun] = useMutation(MobileCancelCronRunDocument);
 
   const firstPage = useMemo(
-    () => cronRuns(query.data?.cronJobRuns),
-    [query.data?.cronJobRuns],
+    () => cronRuns(history.data?.cronJobRuns),
+    [history.data?.cronJobRuns],
   );
   const runs = useMemo(
     () => composeCronRunPages(firstPage, extraRuns),
@@ -231,7 +233,7 @@ export const CronRunsCard = forwardRef<
     expectedBoundary = boundaryRef.current,
     expectedService = serviceId,
     keepPages = false,
-  ): Promise<CronRunSummary[]> {
+  ): Promise<CronRunSummary[] | null> {
     if (!mayRead.current) throw new Error("cron history access unconfirmed");
     const result = await query.refetch({
       serviceId: expectedService,
@@ -243,7 +245,9 @@ export const CronRunsCard = forwardRef<
     ) {
       throw new Error("cron data boundary changed");
     }
-    const refreshed = cronRuns(result.data?.cronJobRuns);
+    // A read that failed is not an empty history.
+    if (result.error || !result.data) return null;
+    const refreshed = cronRuns(result.data.cronJobRuns);
     const known = new Set(runs.map((run) => run.id));
     if (
       keepPages &&
@@ -264,8 +268,13 @@ export const CronRunsCard = forwardRef<
     const requestedService = serviceId;
     setRefreshing(true);
     try {
-      await refreshHistory(boundary, requestedService, keepPages);
+      const refreshed = await refreshHistory(
+        boundary,
+        requestedService,
+        keepPages,
+      );
       if (
+        !refreshed ||
         boundaryRef.current !== boundary ||
         serviceIdRef.current !== requestedService
       ) {
@@ -342,7 +351,7 @@ export const CronRunsCard = forwardRef<
           if (boundaryRef.current !== boundary) {
             throw new Error("cron data boundary changed");
           }
-          return refreshed;
+          return refreshed ?? [];
         },
       });
       if (boundaryRef.current !== boundary) return { status: "not_allowed" };
@@ -431,7 +440,7 @@ export const CronRunsCard = forwardRef<
     }
   }
 
-  const initialLoading = (query.loading || !access.open) && !query.data;
+  const initialLoading = (query.loading || !access.open) && !history.data;
   return (
     <DashboardCard title={t("cron.title")}>
       <Text style={[styles.description, { color: theme.mutedForeground }]}>
@@ -478,9 +487,17 @@ export const CronRunsCard = forwardRef<
       ) : null}
 
       <View style={[styles.divider, { borderTopColor: theme.border }]} />
+      {history.error && runs.length ? (
+        <Text
+          accessibilityRole="alert"
+          style={[styles.refreshError, { color: theme.warning }]}
+        >
+          {t("cron.refreshError")}
+        </Text>
+      ) : null}
       {initialLoading ? (
         <ActivityIndicator color={theme.primary} style={styles.loader} />
-      ) : query.error && runs.length === 0 ? (
+      ) : history.error && runs.length === 0 ? (
         <Text style={{ color: theme.error }}>{t("cron.loadError")}</Text>
       ) : runs.length === 0 ? (
         <Text style={{ color: theme.mutedForeground }}>{t("cron.empty")}</Text>
@@ -623,6 +640,7 @@ const styles = StyleSheet.create({
     borderTopWidth: StyleSheet.hairlineWidth,
     marginTop: space.md,
   },
+  refreshError: { marginVertical: space.md },
   loader: { minHeight: 88 },
   row: {
     flexDirection: "row",

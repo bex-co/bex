@@ -27,6 +27,7 @@ import {
   useScreenRecovery,
 } from "@/common/hooks/use-recovery";
 import { refetchUnlessSkipped } from "@/common/apollo/refetch-unless-skipped";
+import { useLastAnswer } from "@/common/apollo/use-last-answer";
 import { formatTimestamp } from "@/common/format-util";
 import { tokenLabel } from "@/common/vocabulary";
 import {
@@ -97,7 +98,8 @@ export function ResourceStatusScreen({
     notifyOnNetworkStatusChange: true,
     pollInterval: useForegroundPollInterval(),
   });
-  const { data, loading, error, refetch, networkStatus } = resourceQuery;
+  const { loading, refetch, networkStatus } = resourceQuery;
+  const { data, error } = useLastAnswer(resourceQuery);
   // The usage glance is billing details (w9/m620): shown, and requested,
   // only once the capability read allows can_view_billing (ADR087 Hide).
   const billing = useHeldAccess("can_view_billing");
@@ -233,6 +235,7 @@ export function ResourceStatusScreen({
   const hasFilters =
     Boolean(search.trim()) || (!activityOnly && filter !== "all");
   const initialLoading = loading && !data;
+  const errorText = t(data ? "resources.partialError" : "resources.loadError");
   const usageCopy = useMemo<UsageGlanceCopy>(
     () => ({
       title: t("usageGlance.title"),
@@ -342,7 +345,7 @@ export function ResourceStatusScreen({
                 style={[styles.freshness, { color: theme.mutedForeground }]}
               >
                 {error
-                  ? t("resources.partialError")
+                  ? errorText
                   : freshAt
                     ? `${t(freshness.label)} · ${t("resources.updatedAt", {
                         time: formatTimestamp(freshAt.toISOString(), language),
@@ -440,9 +443,7 @@ export function ResourceStatusScreen({
             accessibilityRole="alert"
             style={[styles.notice, { borderColor: theme.warning }]}
           >
-            <Label style={{ color: theme.warning }}>
-              {data ? t("resources.partialError") : t("resources.loadError")}
-            </Label>
+            <Label style={{ color: theme.warning }}>{errorText}</Label>
             <Button
               type="outline"
               onPress={() => void recovery.manualRetry()}

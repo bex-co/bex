@@ -193,6 +193,8 @@ export const es = {
     refresh: "Actualizar historial de ejecuciones",
     refreshing: "Actualizando…",
     loadError: "No se pudo cargar el historial de ejecuciones de cron.",
+    refreshError:
+      "No se pudo actualizar. Se muestran las ejecuciones cargadas anteriormente.",
     empty: "Aún no hay ejecuciones de cron.",
     loadMore: "Cargar ejecuciones anteriores",
     openLogs: "Abrir los logs generales del servicio",
@@ -283,6 +285,8 @@ export const es = {
     loading: "Cargando %{metric}",
     unavailable: "La fuente de métricas no está configurada.",
     error: "No se pudo cargar esta métrica.",
+    refreshError:
+      "No se pudo actualizar. Se muestran los últimos valores cargados.",
     partial: "Muestras parciales: se muestran los últimos valores válidos.",
     degraded: "Puede estar subestimado: %{sources}",
     noData: "No hay muestras en este intervalo.",

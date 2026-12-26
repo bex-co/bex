@@ -186,6 +186,8 @@ export const ko = {
     refresh: "실행 기록 새로 고침",
     refreshing: "새로 고치는 중…",
     loadError: "Cron 실행 기록을 불러오지 못했습니다.",
+    refreshError:
+      "새로 고치지 못했습니다. 이전에 불러온 실행 기록을 표시합니다.",
     empty: "아직 Cron 실행 내역이 없습니다.",
     loadMore: "이전 실행 불러오기",
     openLogs: "서비스 일반 로그 열기",
@@ -276,6 +278,7 @@ export const ko = {
     loading: "%{metric} 불러오는 중",
     unavailable: "메트릭 소스가 구성되어 있지 않습니다.",
     error: "이 메트릭을 불러오지 못했습니다.",
+    refreshError: "새로 고치지 못했습니다. 마지막으로 불러온 값을 표시합니다.",
     partial: "일부 샘플만 있습니다. 가장 최근의 유효한 값을 표시합니다.",
     degraded: "실제보다 적게 집계되었을 수 있습니다: %{sources}",
     noData: "이 기간에는 샘플이 없습니다.",
