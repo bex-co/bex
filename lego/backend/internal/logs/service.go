@@ -3143,17 +3143,18 @@ func (s *Service) followBuild(ctx context.Context, q LogQuery, resource string, 
 	if err := prog.emitReached(ctx, emit); err != nil {
 		return err
 	}
-	pod, err := s.awaitBuildPod(ctx, q, prog, emit)
+	pod, err := s.awaitBuildPod(ctx, q, resource, isBuildSource, prog, emit)
 	if err != nil {
 		return err
 	}
 	// The pod's build, read as the tail attaches to it: a tail outlives the
 	// deploys that existed when it opened. Labels are best-effort.
-	index, _ := s.buildIndexOf(ctx, resource, q.App, isBuildSource)
-	prog.follow()
-	// What the row earned before this build's output, which a tail that
-	// found the pod first has not read yet.
-	if err := prog.emitStarted(ctx, emit); err != nil {
+	var rows []DeployProgress
+	if s.DeployProgress != nil {
+		rows, _ = s.DeployProgress(ctx, resource, time.Time{})
+	}
+	index := newBuildIndex(q.App, rows, isBuildSource)
+	if err := prog.follow(rows, index.ownerOf(pod.Name), emit); err != nil {
 		return err
 	}
 	// A phase that ended before the tail's lower bound ran before it; any
@@ -3287,12 +3288,17 @@ func (s *Service) followBuild(ctx context.Context, q LogQuery, resource string, 
 // belongs to Loki). Each wait tick also re-reads the deploy row
 // through prog (nil-safe) so phase transitions narrate live while the pod is
 // still silent.
-func (s *Service) awaitBuildPod(ctx context.Context, q LogQuery, prog *progressFollower, emit func(LogEntry) error) (corev1.Pod, error) {
+func (s *Service) awaitBuildPod(ctx context.Context, q LogQuery, resource string, isBuildSource bool, prog *progressFollower, emit func(LogEntry) error) (corev1.Pod, error) {
 	wait := s.buildPodWait()
 	for {
 		pods, err := s.BuildPods(ctx, q.App, s.BuildNamespace)
 		if err != nil {
 			return corev1.Pod{}, err
+		}
+		if len(pods) > 0 && len(q.includeJobs) < len(q.Build) {
+			// A named build whose deploy waits for another one to finish has no
+			// release, and so no Job to select, until that deploy runs.
+			_, _ = s.scopeToBuilds(ctx, resource, isBuildSource, &q)
 		}
 		var active []corev1.Pod
 		waiting := false

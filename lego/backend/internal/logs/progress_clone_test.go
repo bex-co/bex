@@ -743,7 +743,9 @@ func TestDirectPublishNarratesItsCloneAsItRuns(t *testing.T) {
 	t.Run("a tail that reached the build before the clone's start", func(t *testing.T) {
 		follower, row, step := tail(t)
 		want(t, "before the clone started", step(follower.emitReached))
-		follower.follow()
+		want(t, "as it attached to the build", step(func(_ context.Context, emit func(LogEntry) error) error {
+			return follower.follow([]DeployProgress{*row}, "", emit)
+		}))
 		row.CloneLines, row.CloneStartedAt = appv1alpha1.CloneLinesBuild, base.Add(2*time.Second)
 		want(t, "while the build streams", step(follower.emitStarted), cloning)
 	})

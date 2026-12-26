@@ -2414,12 +2414,34 @@ func (f *progressFollower) beginBuild() {
 	}
 }
 
-// follow pins the deploy whose build pod the tail attached to: the newest row
-// read so far.
-func (f *progressFollower) follow() {
-	if f != nil {
-		f.followed = f.row.ID
+// follow pins the deploy whose build pod the tail attached to, and sends what
+// its row has earned before the build's output. rows are the deploys as the
+// tail attached, newest first, and owner the pod's deploy (buildIndex.ownerOf).
+// The newest deploy is often not it: one that waits for this one to finish is
+// queued while this one builds.
+func (f *progressFollower) follow(rows []DeployProgress, owner string, emit func(LogEntry) error) error {
+	if f == nil {
+		return nil
 	}
+	for _, isFollowed := range []func(DeployProgress) bool{
+		func(d DeployProgress) bool { return owner != "" && buildOwner(f.pc.isBuildSource(), d.ID) == owner },
+		// A pod no build Job owns (a kpack build) is the building deploy's.
+		func(d DeployProgress) bool { return d.Status == deployStatusBuildInProgress },
+		func(d DeployProgress) bool { return d.ID == f.row.ID },
+	} {
+		if i := slices.IndexFunc(rows, isFollowed); i >= 0 {
+			if i > 0 {
+				f.pc.wait = buildWait{} // the App's wait is the newest deploy's
+			}
+			f.row = rows[i]
+			break
+		}
+	}
+	f.followed = f.row.ID
+	if f.followed == "" {
+		return nil
+	}
+	return f.emitRow(f.row, true, emit)
 }
 
 // emitStarted sends what the followed row has earned while its build output

@@ -551,3 +551,117 @@ func TestWebSocketBuildTailNarratesEachBuildOnce(t *testing.T) {
 		t.Errorf("the build tail sent the rollout's live line: %v", got)
 	}
 }
+
+// A tail opened while the next deploy waits for the building one follows the
+// build that runs, as its own deploy's, to that build's end, then the next
+// deploy's. It used to follow the running build as the waiting deploy's, and
+// so waited for that deploy's build to end instead of streaming it.
+func TestWebSocketBuildTailOpenedWhileTheNextDeployIsQueued(t *testing.T) {
+	const (
+		narrationA, lineA = "==> Building from https://github.com/x/y@aaaaaaa", "first build line"
+		narrationB, lineB = "==> Building from https://github.com/x/y@bbbbbbb", "second build line"
+	)
+	for _, tc := range []struct {
+		name       string
+		filter     string // of the subscription
+		genA, genB int64  // the releases the deploys build as; 0 is none a build Job names
+		endedA     string // how the first deploy leaves its build
+		want       [][2]string
+	}{
+		{"builds their Jobs name", "", 2, 3, "build_failed", [][2]string{
+			{narrationA, bldFirst}, {lineA, bldFirst}, {buildFailed, bldFirst}, {narrationB, bldSecond}, {lineB, bldSecond}}},
+		{"builds no Job names", "", 0, 0, "live", [][2]string{
+			{narrationA, bldFirst}, {lineA, ""}, {narrationB, bldSecond}, {lineB, ""}}},
+		{"the waiting build alone", "&build=" + bldSecond, 2, 3, "live", [][2]string{
+			{narrationB, bldSecond}, {lineB, bldSecond}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			app := sampleApp("web")
+			app.Spec.Repo = "https://github.com/x/y"
+			opened := time.Now()
+			soon := func(d time.Duration) string { return opened.Add(d).UTC().Format(time.RFC3339Nano) }
+			podA, podB := buildPod(2, "a"), buildPod(3, "b")
+			svc := newService(map[string][]string{
+				podA: {soon(time.Hour) + " " + lineA},
+				podB: {soon(2*time.Hour) + " " + lineB},
+			}, app, buildPodFor("web", podA, "builds", "buildkit", opened))
+			svc.BuildNamespace = "builds"
+			svc.BuildPodWaitInterval = 10 * time.Millisecond
+			a := DeployProgress{ID: depFirst, Generation: tc.genA, Status: deployStatusBuildInProgress, Built: true, Commit: "aaaaaaa1111",
+				CreatedAt: opened, StartedAt: opened.Add(time.Minute)}
+			// A waiting deploy has no release until it runs.
+			b := DeployProgress{ID: depSecond, Status: deployStatusQueued, Commit: "bbbbbbb2222", CreatedAt: opened.Add(2 * time.Minute)}
+			var mu sync.Mutex
+			rows, reads := []DeployProgress{b, a}, 0
+			svc.DeployProgress = func(context.Context, string, time.Time) ([]DeployProgress, error) {
+				mu.Lock()
+				defer mu.Unlock()
+				reads++
+				return slices.Clone(rows), nil
+			}
+			srv := revalidationTestServer(svc)
+			defer srv.Close()
+			conn, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(srv.URL, "http")+"/v1/logs/subscribe?resource=web&type=build"+tc.filter, nil)
+			if err != nil {
+				t.Fatalf("WS dial: %v", err)
+			}
+			defer conn.Close()
+			var got [][2]string // each line and its build
+			readUntil := func(want string) {
+				t.Helper()
+				_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+				for !slices.ContainsFunc(got, func(l [2]string) bool { return l[0] == want }) {
+					_, payload, err := conn.ReadMessage()
+					if err != nil {
+						t.Fatalf("waiting for %q after %q: %v", want, got, err)
+					}
+					var line renderLog
+					if err := json.Unmarshal(payload, &line); err != nil {
+						t.Fatalf("frame %s is not a Log: %v", payload, err)
+					}
+					var build string
+					for _, l := range line.Labels {
+						if l.Name == LabelBuild {
+							build = l.Value
+						}
+					}
+					got = append(got, [2]string{line.Message, build})
+				}
+			}
+			if tc.filter == "" {
+				readUntil(lineA)
+			}
+			// The tail has resolved its filter and looked for a pod: its first
+			// two reads.
+			for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(time.Millisecond) {
+				mu.Lock()
+				n := reads
+				mu.Unlock()
+				if n >= 2 {
+					break
+				}
+				if time.Now().After(deadline) {
+					t.Fatalf("the tail read the deploys %d times in 5s", n)
+				}
+			}
+
+			// The first build ends: its pod goes and its row closes. The
+			// waiting deploy starts, and its pod comes.
+			if err := svc.Client.Delete(context.Background(), buildPodFor("web", podA, "builds", "buildkit", opened)); err != nil {
+				t.Fatal(err)
+			}
+			a.Status, a.FinishedAt = tc.endedA, opened.Add(90*time.Minute)
+			b.Generation, b.Status, b.Built, b.StartedAt = tc.genB, deployStatusBuildInProgress, true, opened.Add(100*time.Minute)
+			mu.Lock()
+			rows = []DeployProgress{b, a}
+			mu.Unlock()
+			if err := svc.Client.Create(context.Background(), buildPodFor("web", podB, "builds", "buildkit", opened.Add(time.Second))); err != nil {
+				t.Fatal(err)
+			}
+			readUntil(lineB)
+			if !slices.Equal(got, tc.want) {
+				t.Errorf("lines = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
