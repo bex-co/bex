@@ -30,6 +30,7 @@
 #
 #   bash scripts/local-cache-gc.sh                          # dry-run (default)
 #   bash scripts/local-cache-gc.sh --apply                  # clean A + B + aged GOCACHE + E
+#   bash scripts/local-cache-gc.sh --apply --gocache-only   # aged GOCACHE alone; ship-gates.sh runs it
 #   bash scripts/local-cache-gc.sh --apply --docker-prune   # also prune old Docker cache
 #   bash scripts/local-cache-gc.sh --apply --gocache-full   # full `go clean -cache` when idle
 set -euo pipefail
@@ -45,6 +46,9 @@ Options:
   --dry-run                   Report only; make no changes (default)
   --worktree-age-hours <N>    Min age in hours for stale custom worktrees (default: 48)
   --gocache-age-hours <N>     Min age in hours for aged GOCACHE files (default: 24)
+  --gocache-only              Step C alone: leave Docker, worktrees and control
+                              planes as they are (not with --gocache-full or
+                              --docker-prune)
   --gocache-full              Run `go clean -cache` instead of aged-file pruning
                               (refuses if any ship-gates lock or go build/test is active)
   --docker-prune              Also run `docker builder prune -f --filter until=48h`
@@ -65,6 +69,7 @@ apply=0
 worktree_age_hours=48
 gocache_age_hours=24
 gocache_full=0
+gocache_only=0
 docker_prune=0
 
 while [ $# -gt 0 ]; do
@@ -100,6 +105,7 @@ while [ $# -gt 0 ]; do
       gocache_age_hours=$val
       ;;
     --gocache-full) gocache_full=1 ;;
+    --gocache-only) gocache_only=1 ;;
     --docker-prune) docker_prune=1 ;;
     -h | --help)
       usage
@@ -113,6 +119,10 @@ while [ $# -gt 0 ]; do
   esac
   shift
 done
+if [ "$gocache_only" = 1 ] && [ "$((gocache_full + docker_prune))" != 0 ]; then
+  echo "local-cache-gc: --gocache-only cannot be combined with --gocache-full or --docker-prune" >&2
+  exit 2
+fi
 
 root=$(cd "$(dirname "$0")/.." && pwd)
 cache_home="${XDG_CACHE_HOME:-$HOME/.cache}"
@@ -433,24 +443,26 @@ mode_label="dry-run"
 [ "$apply" = 0 ] || mode_label="apply"
 echo "local-cache-gc ($mode_label)"
 
-echo ""
-echo "== Step A: Dead bex-test-* Docker stacks =="
-if command -v docker >/dev/null 2>&1; then
-  if [ "$apply" = 1 ]; then
-    bash "$root/scripts/backend-test-deps.sh" gc || echo "local-cache-gc: warning: backend-test-deps gc failed (is Docker running?)" >&2
+if [ "$gocache_only" = 0 ]; then
+  echo ""
+  echo "== Step A: Dead bex-test-* Docker stacks =="
+  if command -v docker >/dev/null 2>&1; then
+    if [ "$apply" = 1 ]; then
+      bash "$root/scripts/backend-test-deps.sh" gc || echo "local-cache-gc: warning: backend-test-deps gc failed (is Docker running?)" >&2
+    else
+      bash "$root/scripts/backend-test-deps.sh" gc --dry-run || echo "local-cache-gc: warning: backend-test-deps gc --dry-run failed (is Docker running?)" >&2
+    fi
   else
-    bash "$root/scripts/backend-test-deps.sh" gc --dry-run || echo "local-cache-gc: warning: backend-test-deps gc --dry-run failed (is Docker running?)" >&2
+    echo "docker not found; skipping"
   fi
-else
-  echo "docker not found; skipping"
-fi
 
-echo ""
-echo "== Step B: Stale bex-ship-gates worktrees ($ship_gates_dir, age > ${worktree_age_hours}h) =="
-if [ -d "$ship_gates_dir" ]; then
-  run_py prune-worktrees "$ship_gates_dir" "$worktree_age_hours" "$apply" "${BEX_LOCAL_CACHE_GC_NOW:-}"
-else
-  echo "directory does not exist; nothing to prune"
+  echo ""
+  echo "== Step B: Stale bex-ship-gates worktrees ($ship_gates_dir, age > ${worktree_age_hours}h) =="
+  if [ -d "$ship_gates_dir" ]; then
+    run_py prune-worktrees "$ship_gates_dir" "$worktree_age_hours" "$apply" "${BEX_LOCAL_CACHE_GC_NOW:-}"
+  else
+    echo "directory does not exist; nothing to prune"
+  fi
 fi
 
 echo ""
@@ -493,33 +505,35 @@ else
   fi
 fi
 
-echo ""
-echo "== Step D: Docker cache =="
-if command -v docker >/dev/null 2>&1; then
-  docker system df || echo "local-cache-gc: warning: docker system df failed (is Docker running?)" >&2
-  if [ "$docker_prune" = 1 ]; then
-    if [ "$apply" = 1 ]; then
-      echo "  running: docker builder prune -f --filter \"until=48h\""
-      docker builder prune -f --filter "until=48h"
-      echo "  running: docker image prune -f --filter \"until=72h\""
-      docker image prune -f --filter "until=72h"
+if [ "$gocache_only" = 0 ]; then
+  echo ""
+  echo "== Step D: Docker cache =="
+  if command -v docker >/dev/null 2>&1; then
+    docker system df || echo "local-cache-gc: warning: docker system df failed (is Docker running?)" >&2
+    if [ "$docker_prune" = 1 ]; then
+      if [ "$apply" = 1 ]; then
+        echo "  running: docker builder prune -f --filter \"until=48h\""
+        docker builder prune -f --filter "until=48h"
+        echo "  running: docker image prune -f --filter \"until=72h\""
+        docker image prune -f --filter "until=72h"
+      else
+        echo "  [dry-run] would run: docker builder prune -f --filter \"until=48h\""
+        echo "  [dry-run] would run: docker image prune -f --filter \"until=72h\""
+      fi
     else
-      echo "  [dry-run] would run: docker builder prune -f --filter \"until=48h\""
-      echo "  [dry-run] would run: docker image prune -f --filter \"until=72h\""
+      echo "Docker prune skipped (pass --apply --docker-prune to prune builder cache >48h and dangling images >72h)"
     fi
   else
-    echo "Docker prune skipped (pass --apply --docker-prune to prune builder cache >48h and dangling images >72h)"
+    echo "docker not found; skipping"
   fi
-else
-  echo "docker not found; skipping"
-fi
 
-echo ""
-echo "== Step E: Control planes left by operator tests =="
-if [ "$apply" = 1 ]; then
-  python3 -B "$root/scripts/envtest_procs.py" leftovers --apply || echo "local-cache-gc: warning: a leftover control plane could not be ended" >&2
-else
-  python3 -B "$root/scripts/envtest_procs.py" leftovers || echo "local-cache-gc: warning: could not list leftover control planes" >&2
+  echo ""
+  echo "== Step E: Control planes left by operator tests =="
+  if [ "$apply" = 1 ]; then
+    python3 -B "$root/scripts/envtest_procs.py" leftovers --apply || echo "local-cache-gc: warning: a leftover control plane could not be ended" >&2
+  else
+    python3 -B "$root/scripts/envtest_procs.py" leftovers || echo "local-cache-gc: warning: could not list leftover control planes" >&2
+  fi
 fi
 
 if [ "$apply" = 0 ]; then

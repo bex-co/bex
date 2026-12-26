@@ -49,7 +49,8 @@ fake_home="$tmp/home"
 fake_xdg="$tmp/xdg"
 sg_dir="$fake_xdg/bex-ship-gates"
 fake_gocache="$tmp/gocache"
-fake_tmp="$tmp/tmpdir"
+# Under HOME: on macOS backend-test-deps.sh takes no other TMPDIR.
+fake_tmp="$fake_home/tmpdir"
 stub_bin="$tmp/bin"
 repo="$tmp/repo"
 mkdir -p "$fake_home" "$sg_dir" "$fake_gocache/aa" "$fake_gocache/bb" "$fake_tmp" "$stub_bin" "$repo"
@@ -148,9 +149,10 @@ STUB
 printf '  1 /sbin/init\n 42 bash\n 99 go version\n' >"$tmp/ps.out"
 # The one control plane a test left is a process of our own, listed as pid 1's
 # child: the host's real ones are never listed.
+# Perl, because a macOS framework python3 runs itself again under its own name.
 mkdir -p "$tmp/clone/lego/operator/internal/controller"
 (cd "$tmp/clone/lego/operator/internal/controller" && exec -a ../../bin/k8s/1.37.0/etcd \
-  python3 -c 'import time; time.sleep(300)' --data-dir=/tmp/k8s_test_framework_1) &
+  perl -e 'sleep 300' -- --data-dir=/tmp/k8s_test_framework_1) &
 leftover=$!
 real_ps=$(command -v ps)
 cat >"$stub_bin/ps" <<STUB
@@ -190,6 +192,24 @@ grep -q '^clean ' "$tmp/go.log" && fail "dry-run ran go clean: $(cat "$tmp/go.lo
 [ -d "$fake_tmp/bex-test-dead0001" ] || fail "dry-run deleted shim dir"
 grep -q "\[dry-run\] would end etcd pid $leftover (.* from .*/clone)" "$tmp/out" || fail "Step E did not list the leftover etcd: $(cat "$tmp/out" "$tmp/err")"
 kill -0 "$leftover" || fail "dry-run ended the leftover etcd"
+
+# --- Test 1b: --apply --gocache-only removes aged GOCACHE files and touches nothing else ---
+rm -f "$tmp/docker.log" "$tmp/go.log"
+cp -p "$fake_gocache/aa/old-artifact" "$tmp/old-artifact"
+run_gc --apply --gocache-only || fail "--gocache-only failed: $(cat "$tmp/out" "$tmp/err")"
+[ ! -e "$fake_gocache/aa/old-artifact" ] || fail "--gocache-only did not remove the aged GOCACHE file"
+[ -f "$fake_gocache/bb/fresh-artifact" ] || fail "--gocache-only removed a fresh GOCACHE file"
+[ ! -e "$tmp/docker.log" ] || fail "--gocache-only called docker: $(cat "$tmp/docker.log")"
+if [ -e "$tmp/go.log" ] && grep -q '^clean ' "$tmp/go.log"; then fail "--gocache-only ran go clean"; fi
+[ -d "$sg_dir/cafe1234" ] && [ -d "$sg_dir/custom-stale" ] || fail "--gocache-only deleted worktrees"
+[ -d "$fake_tmp/bex-test-dead0001" ] || fail "--gocache-only deleted shim dir"
+kill -0 "$leftover" || fail "--gocache-only ended the leftover etcd"
+cp -p "$tmp/old-artifact" "$fake_gocache/aa/old-artifact"
+for other in --gocache-full --docker-prune; do
+  rc=0
+  run_gc --apply --gocache-only "$other" || rc=$?
+  [ "$rc" -eq 2 ] || fail "--gocache-only $other should exit 2, got $rc"
+done
 
 # --- Test 2: --apply cleans dead stacks, stale custom/orphaned worktrees, and aged GOCACHE only ---
 rm -f "$tmp/docker.log" "$tmp/go.log"

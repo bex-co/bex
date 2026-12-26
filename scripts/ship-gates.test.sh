@@ -18,6 +18,7 @@ trap 'rm -rf "$tmp"' EXIT
 # Foreground runs record their verdict (w2/134): keep every run here out of the
 # real status file, which the pre-push hook reads.
 export BEX_SHIP_GATES_STATUS_FILE="$tmp/detach/gates.status"
+export BEX_SHIP_GATES_STATUS_DIR="$tmp/detach"
 # A lock of its own, so no heavy analysis this machine runs holds up the gates
 # here (scripts/heavy_lock.py).
 export BEX_HEAVY_LOCK_FILE="$tmp/heavy.lock"
@@ -1421,10 +1422,16 @@ cli_gate "$newer" || fail "a backend push behind its base failed the gate: $(cat
 grep -qxF "lego/backend CI= KUBECONFIG= go test -count=1 -timeout 30m -p 4 -exec /stub/testdb example/db" "$tmp/cli.log" || fail "a backend push behind its base did not run the backend suite: $(cat "$tmp/cli.log")"
 git -C "$repo" checkout -q main
 
-# Gate 29 (w36/054): on a nearly full disk no suite starts, the space left and
-# the command that frees some are printed, and nothing is deleted or cleaned up.
-# A tripwire stands in for the cleanup.
-printf '#!/bin/sh\ntouch "%s/gc-ran"\n' "$tmp" >"$repo/scripts/local-cache-gc.sh"
+# Gate 29 (w36/054): on a nearly full disk the aged Go build cache is cleaned
+# up, and if that frees too little no suite starts, and the space left and the
+# command that frees more are printed. A stub stands in for the cleanup: it
+# logs its arguments and swaps in the df answer a case left for it.
+cat >"$repo/scripts/local-cache-gc.sh" <<STUB
+#!/bin/sh
+echo "\$*" >>"$tmp/gc-ran"
+[ ! -e "$tmp/df.after" ] || mv "$tmp/df.after" "$tmp/df.out"
+[ ! -e "$tmp/gc-fails" ]
+STUB
 echo '2099-01-01 scripts/local-cache-gc.sh By hand' >>"$repo/scripts/manual-scripts.txt"
 commit "a cleanup script"
 disk_base=$(git -C "$repo" rev-parse HEAD)
@@ -1439,12 +1446,12 @@ nothing_started() { # <what the disk was>
   for log in cli yarn golint operator docker analytics; do
     [ ! -e "$tmp/$log.log" ] || fail "$1: a suite started: $(cat "$tmp/$log.log")"
   done
-  [ ! -e "$tmp/gc-ran" ] || fail "$1: the gate ran the cleanup"
+  [ "$(cat "$tmp/gc-ran" 2>/dev/null)" = "--apply --gocache-only" ] || fail "$1: the gate did not clean up the build cache alone, once: $(cat "$tmp/gc-ran" 2>/dev/null)"
   [ "$(cat "$tmp/gocache/go-build/00/entry")" = cached ] || fail "$1: the gate touched the build cache"
   grep -qxF '  bash scripts/local-cache-gc.sh --apply' "$tmp/err" || fail "$1: the cleanup command was not named: $(cat "$tmp/err")"
 }
 disk_gate() { # [base]
-  rm -f "$tmp/"{cli,yarn,golint,operator,docker,analytics}.log
+  rm -f "$tmp/"{cli,yarn,golint,operator,docker,analytics}.log "$tmp/gc-ran"
   cli_gate "${1:-$disk_base}"
 }
 df_row 13212058 | df_says
@@ -1452,9 +1459,9 @@ rc=0
 disk_gate || rc=$?
 [ "$rc" = 1 ] || fail "a gate on a nearly full disk exited $rc: $(cat "$tmp/err")"
 nothing_started "12.6 GiB free"
-[ "$(grep -c 'GiB free' "$tmp/err")" = 1 ] || fail "the space left was not printed once: $(cat "$tmp/err")"
+[ "$(grep -c 'GiB free on /, which holds' "$tmp/err")" = 1 ] || fail "the space left was not printed once: $(cat "$tmp/err")"
 grep -q '12\.6 GiB free on /, ' "$tmp/err" || fail "the space left was misread: $(cat "$tmp/err")"
-[ "$(cat "$tmp/df.log")" = "-Pk $tmp/tree $tmp/gocache/go-build" ] || fail "df was asked about another disk, or twice: $(cat "$tmp/df.log")"
+[ "$(uniq -c "$tmp/df.log" | sed 's/^ *//')" = "2 -Pk $tmp/tree $tmp/gocache/go-build" ] || fail "df was asked about another disk, or not once before and once after the cleanup: $(cat "$tmp/df.log")"
 grep -qx 'state=failed' "$BEX_SHIP_GATES_STATUS_FILE" || fail "a stop for space was not recorded as a failed run"
 [ ! -e "$tmp/tree.lock" ] || fail "a stop for space kept the worktree's lock"
 # The worktree and the build cache may be on two disks: the fuller one counts.
@@ -1480,14 +1487,63 @@ commit "a note"
 disk_gate || fail "a full disk held up a push that runs no suite: $(cat "$tmp/err")"
 [ ! -e "$tmp/df.log" ] || fail "a push that runs no suite asked for the free space"
 git -C "$repo" checkout -q main
-# From the limit up nothing changes: every suite runs, and nothing is said.
+suites_ran() { # <what the disk was>
+  local log
+  for log in cli yarn golint operator; do
+    [ -s "$tmp/$log.log" ] || fail "$1 ran no $log suite: $(cat "$tmp/err")"
+  done
+}
 df_row $((20 * 1024 * 1024 - 1)) | df_says
 if disk_gate; then fail "a disk 1 KiB under the limit passed"; fi
+# A cleanup that frees enough lets the suites run, also one that ended badly.
+for outcome in works fails; do
+  [ "$outcome" = works ] || touch "$tmp/gc-fails"
+  df_row 499450612 | df_says
+  mv "$tmp/df.out" "$tmp/df.after"
+  df_row 0 | df_says
+  disk_gate || fail "a cleanup that $outcome and made room did not let the suites run: $(cat "$tmp/err")"
+  suites_ran "a disk with room again"
+done
+grep -q 'warning: the Go build cache cleanup failed' "$tmp/err" || fail "a failed cleanup was silent: $(cat "$tmp/err")"
+rm "$tmp/gc-fails"
+# With room for the suites but under 200 GiB, they run at once and the cleanup
+# runs beside them, at most once an hour over every clone.
+gc_log="$BEX_SHIP_GATES_STATUS_DIR/gocache-gc.log"
+cleaned() { # waits for the background cleanup, which the gate does not
+  local _
+  for _ in $(seq 100); do
+    [ ! -s "$tmp/gc-ran" ] || break
+    sleep 0.1
+  done
+  [ "$(cat "$tmp/gc-ran" 2>/dev/null)" = "--apply --gocache-only" ]
+}
+rm -f "$gc_log"
 df_row $((20 * 1024 * 1024)) | df_says
 disk_gate || fail "a disk at the limit failed the gate: $(cat "$tmp/err")"
-for log in cli yarn golint operator; do
-  [ -s "$tmp/$log.log" ] || fail "a disk with room ran no $log suite: $(cat "$tmp/err")"
-done
+suites_ran "a disk at the limit"
+cleaned || fail "a disk under 200 GiB did not clean up the build cache alone, once"
+grep -q '20\.0 GiB free on the Go build cache.s disk; removing' "$tmp/err" || fail "the background cleanup was silent: $(cat "$tmp/err")"
+disk_gate || fail "a second gate failed: $(cat "$tmp/err")"
+if grep -q removing "$tmp/err"; then fail "a second gate within the hour cleaned up again"; fi
+python3 -c 'import os, sys, time; t = time.time() - 3700; os.utime(sys.argv[1], (t, t))' "$gc_log"
+df_row $((200 * 1024 * 1024 - 1)) | df_says
+disk_gate || fail "a gate an hour later failed: $(cat "$tmp/err")"
+cleaned || fail "a gate an hour later did not clean up"
+# Another disk's space, a limit of 0 and 200 GiB leave the cache alone.
+quiet() { # <what the disk was>
+  suites_ran "$1"
+  if grep -qiE 'GiB|free space|local-cache-gc|removing' "$tmp/err"; then fail "$1 was mentioned: $(cat "$tmp/err")"; fi
+}
+rm -f "$gc_log"
+{ df_row $((30 * 1024 * 1024)); df_row 499450612 /cache; } | df_says
+disk_gate || fail "a small worktree disk failed the gate: $(cat "$tmp/err")"
+quiet "a roomy cache disk beside a small one"
+df_row $((30 * 1024 * 1024)) | df_says
+BEX_SHIP_GATES_GOCACHE_GC_GIB=0 disk_gate || fail "a gate told never to clean up failed: $(cat "$tmp/err")"
+quiet "a disk that may not be cleaned"
+df_row $((200 * 1024 * 1024)) | df_says
+disk_gate || fail "a disk with 200 GiB failed the gate: $(cat "$tmp/err")"
+suites_ran "a disk with room"
 if grep -qiE 'GiB|free space|local-cache-gc' "$tmp/err"; then fail "a disk with room was mentioned: $(cat "$tmp/err")"; fi
 # A build cache not made yet is asked about through its nearest parent.
 rm -r "$tmp/gocache"

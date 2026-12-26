@@ -166,9 +166,13 @@
 #  29. The first suite about to start finds under 20 GiB free on the disk that
 #      holds this gate's worktree or Go's build cache. Blocks, though nothing is
 #      wrong with the push: a disk that fills up partway ends a suite with a
-#      compiler error that looks like a broken change (w36/054). It deletes
-#      nothing, a push that starts no suite is not asked, and free space that
-#      cannot be read only warns.
+#      compiler error that looks like a broken change (w36/054). A push that
+#      starts no suite is not asked, and free space that cannot be read only
+#      warns. Under 200 GiB on the build cache's disk (its loops add about 250
+#      GiB a day) it first removes the Go cache files unused for 24 hours, at
+#      most once an hour and in the background while the suites have room, and
+#      nothing else (user decision 2026-12-26).
+#      BEX_SHIP_GATES_GOCACHE_GC_GIB moves that limit; 0 never removes any.
 #  30. The push changes an edge plugin under deploy/gitops/charts/traefik-plugins,
 #      the base Traefik values or the guard, and a plugin's ConfigMap name,
 #      which kustomize derives from its files, is not the one the values mount
@@ -1377,28 +1381,57 @@ run_operator_checks() {
 # Gate 29, asked by each suite about to start and answered once.
 disk_checked=0
 require_disk_space() {
-  local gocache lowest free disk need_gib=20 gib=1048576 # in KiB, as df answers
+  local gocache rows lowest free disk cache_free need_gib=20 gib=1048576 # in KiB, as df answers
+  local gc_gib=${BEX_SHIP_GATES_GOCACHE_GC_GIB:-200} gc_log="$status_dir/gocache-gc.log"
   [ "$disk_checked" = 0 ] || return 0
   disk_checked=1
+  if ! [[ $gc_gib =~ ^[0-9]{1,6}$ ]]; then
+    echo "ship-gates: warning: BEX_SHIP_GATES_GOCACHE_GC_GIB is not a number of GiB; using 200" >&2
+    gc_gib=200
+  fi
   gocache=$(go env GOCACHE 2>/dev/null) || gocache=""
   # A cache not made yet will be on the disk of its nearest existing parent.
   while [ -n "$gocache" ] && [ ! -e "$gocache" ]; do gocache=$(dirname "$gocache"); done
-  # -P and -k give GNU's and macOS's df the same columns: 1024-byte blocks,
-  # used, available, capacity%, mount point (which may hold spaces).
-  lowest=$(df -Pk "$tree" "${gocache:-$tree}" 2>/dev/null \
-    | sed -nE 's/^.* [0-9]+ +[0-9]+ +([0-9]+) +[0-9]+% +(.*)$/\1 \2/p' | sort -n | sed -n 1p) || true
-  read -r free disk <<<"$lowest"
+  read_free_space
+  if [ -n "$cache_free" ] && [ "$cache_free" -lt $((10#$gc_gib * gib)) ]; then
+    mkdir -p "$status_dir"
+    if [ "$free" -lt $((need_gib * gib)) ]; then
+      echo "ship-gates: $(gib_text "$free") GiB free on $disk; removing the Go build cache files unused for 24 hours before the suites start" >&2
+      bash "$root/scripts/local-cache-gc.sh" --apply --gocache-only >"$gc_log" 2>&1 </dev/null \
+        || echo "ship-gates: warning: the Go build cache cleanup failed; see $gc_log" >&2
+      read_free_space
+    elif [ -z "$(find "$gc_log" -mmin -60 2>/dev/null)" ]; then
+      # The log's age is what keeps other clones' gates from cleaning too. The
+      # cleanup may outlive this gate, so it holds none of its files.
+      echo "ship-gates: $(gib_text "$cache_free") GiB free on the Go build cache's disk; removing its files unused for 24 hours in the background ($gc_log)" >&2
+      nohup nice bash "$root/scripts/local-cache-gc.sh" --apply --gocache-only >"$gc_log" 2>&1 </dev/null &
+    fi
+  fi
   if [ -z "$free" ]; then
     echo "ship-gates: warning: could not read the free space on the disk that holds the build caches; starting the suites without that check" >&2
   elif [ "$free" -lt $((need_gib * gib)) ]; then
     {
-      echo "ship-gates: $((free / gib)).$((free % gib * 10 / gib)) GiB free on $disk, which holds the build caches; the suites need $need_gib GiB, so none was started. This says nothing about the push."
-      echo "ship-gates: nothing was deleted: what to clean up is the user's choice. This command frees space; then run the gate again:"
+      echo "ship-gates: $(gib_text "$free") GiB free on $disk, which holds the build caches; the suites need $need_gib GiB, so none was started. This says nothing about the push."
+      echo "ship-gates: what else to clean up is the user's choice. This command frees more space; then run the gate again:"
       echo "  bash scripts/local-cache-gc.sh --apply"
     } >&2
     exit 1
   fi
 }
+# Sets require_disk_space's own variables: the fuller disk's space and mount
+# point, and the build cache's.
+read_free_space() {
+  # -P and -k give GNU's and macOS's df the same columns: 1024-byte blocks,
+  # used, available, capacity%, mount point (which may hold spaces). It answers
+  # in the order asked, so the cache's row is the last.
+  rows=$(df -Pk "$tree" "${gocache:-$tree}" 2>/dev/null \
+    | sed -nE 's/^.* [0-9]+ +[0-9]+ +([0-9]+) +[0-9]+% +(.*)$/\1 \2/p') || true
+  lowest=$(sort -n <<<"$rows" | sed -n 1p)
+  read -r free disk <<<"$lowest"
+  cache_free=""
+  [ -z "$gocache" ] || cache_free=$(sed -n '$s/ .*//p' <<<"$rows")
+}
+gib_text() { echo "$(($1 / 1048576)).$(($1 % 1048576 * 10 / 1048576))"; } # <KiB>
 
 # Every suite reads the same detached candidate and runs at once. They write in
 # their own module directories, the backend dependency environment stays in its
