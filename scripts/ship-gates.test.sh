@@ -154,6 +154,29 @@ run_quiet HEAD
 grep -q "could not read main's CI status for deploy.yml .*: gh printed nothing" "$tmp/err" \
   || fail "a gh that fails without a word is not reported: $(cat "$tmp/err")"
 
+# An exported GH_TOKEN that GitHub refuses hides gh's own login: the gate reads
+# CI again without it, still sees a red main, and says which login it used.
+stub "[$(r failure completed 10)]"
+gh_stub <<STUB
+if [ -n "\${GH_TOKEN:-}\${GITHUB_TOKEN:-}" ]; then
+  echo "HTTP 401: Bad credentials (https://api.github.com/graphql)" >&2
+  exit 1
+fi
+[ "\$1 \$2" = "api graphql" ] && exec python3 -B "$tmp/answer.py" "$tmp/ci" "\$@"
+exit 1
+STUB
+GH_TOKEN=refused run_warned HEAD
+grep -q "GitHub refused the exported GH_TOKEN/GITHUB_TOKEN, so this run uses gh's own login" "$tmp/err" \
+  || fail "a refused GH_TOKEN was not named: $(cat "$tmp/err")"
+if grep -q "could not read main's CI status" "$tmp/err"; then
+  fail "a refused GH_TOKEN hid main's CI though gh's own login reads it: $(cat "$tmp/err")"
+fi
+# With no login behind it, the 401 stays a warning that names the token.
+printf '#!/bin/sh\necho "HTTP 401: Bad credentials (https://api.github.com/graphql)" >&2\nexit 1\n' >"$tmp/gh"
+GH_TOKEN=refused run_quiet HEAD
+grep -q "could not read main's CI status for deploy.yml .*: HTTP 401: Bad credentials .*an invalid GH_TOKEN hides a keyring one" "$tmp/err" \
+  || fail "a 401 with no login behind it is not reported: $(cat "$tmp/err")"
+
 # A run still in progress or a cancelled one is not evidence of health: look
 # past it to the newest real verdict.
 stub "[$(r "" in_progress 12),$(r failure completed 11),$(r success completed 10)]"
@@ -1712,7 +1735,9 @@ rm -f "$tmp/cli.log" "$tmp/deps-detail.log" "$tmp/backend-blocked"
 touch "$tmp/backend-blocks"
 (BEX_TEST_KEEP_DEPS_ON_FAIL=1 cli_gate HEAD~1) &
 sig_wrapper_pid=$!
-for _ in $(seq 1 100); do
+# Up to a minute: the gate's whole start comes first, and a shared host at load
+# 130 once took longer than the 5 seconds this allowed.
+for _ in $(seq 1 1200); do
   [ -e "$tmp/backend-blocked" ] && break
   /bin/sleep 0.05
 done

@@ -427,15 +427,6 @@ toolchains_path npx yarn go kubectl yq
 . "$root/scripts/lib/helm-isolated.sh"
 isolate_docker
 
-# Repository security settings (w3/m365): a warning, never a stop. Push
-# protection is readable only with an admin token, which shippers hold and the
-# daily github-repo-security-drift workflow's GITHUB_TOKEN does not, so this is
-# where it is checked in full. It runs in the background, one try per call, and
-# is read at the end; an unreadable answer (no gh, no network) is quiet.
-security_out=$(mktemp)
-GH_RETRY_ATTEMPTS=1 bash scripts/github-repo-security-drift.sh >"$security_out" 2>/dev/null &
-security_pid=$!
-
 # One GraphQL request reads every workflow. It costs one point of a budget of
 # its own, where two REST calls a workflow used up the hourly limit that every
 # session of one GitHub user shares, and the gate then shipped without knowing
@@ -458,10 +449,36 @@ for workflow in $workflows; do # gh fills in {owner} and {repo} from the git rem
   n=$((n + 1))
 done
 # gh exits 1 when the answer carries an error, and still prints what was read.
-gh api graphql "${ci_args[@]}" -f query="query($ci_params) {$ci_reads }
+read_ci() { # <answer file>; gh's stderr goes to <answer file>.err
+  gh api graphql "${ci_args[@]}" -f query="query($ci_params) {$ci_reads }
   fragment newest on Workflow { runs(first: 20, orderBy: {field: CREATED_AT, direction: DESC}) { nodes {
     event createdAt url checkSuite { status conclusion branch { name } commit { oid } }
-  } } }" >"$ci_answer" 2>"$ci_answer.err" || true
+  } } }" >"$1" 2>"$1.err" || true
+}
+read_ci "$ci_answer"
+# An exported GH_TOKEN or GITHUB_TOKEN that GitHub refuses hides gh's own
+# keyring login, so every read answers 401 and the gate cannot tell a red main.
+# Read again without them; when that answers, this run drops them for every
+# later gh call too, as loopx-guard.py's gh_json does.
+if grep -q 'HTTP 401' "$ci_answer.err" && [ -n "${GH_TOKEN:-}${GITHUB_TOKEN:-}" ]; then
+  (unset GH_TOKEN GITHUB_TOKEN && read_ci "$ci_answer.retry")
+  if [ -s "$ci_answer.retry" ] && ! grep -q 'HTTP 401' "$ci_answer.retry.err"; then
+    mv "$ci_answer.retry" "$ci_answer"
+    mv "$ci_answer.retry.err" "$ci_answer.err"
+    unset GH_TOKEN GITHUB_TOKEN
+    echo "ship-gates: GitHub refused the exported GH_TOKEN/GITHUB_TOKEN, so this run uses gh's own login (fix or unset the variable in your shell)" >&2
+  fi
+  rm -f "$ci_answer.retry" "$ci_answer.retry.err"
+fi
+# Repository security settings (w3/m365): a warning, never a stop. Push
+# protection is readable only with an admin token, which shippers hold and the
+# daily github-repo-security-drift workflow's GITHUB_TOKEN does not, so this is
+# where it is checked in full. It runs in the background, one try per call, and
+# is read at the end; an unreadable answer (no gh, no network) is quiet. It
+# starts after the CI read, so it uses the login that read answered with.
+security_out=$(mktemp)
+GH_RETRY_ATTEMPTS=1 bash scripts/github-repo-security-drift.sh >"$security_out" 2>/dev/null &
+security_pid=$!
 unread="" n=0
 for workflow in $workflows; do
   latest=$(jq -r --arg read "w$n" '.data[$read].runs.nodes | if type != "array" then "unread" else
