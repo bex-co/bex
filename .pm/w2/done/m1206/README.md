@@ -1,6 +1,6 @@
 # w2 · m1206 — A push whose file list GitHub cut, or a force push that drops commits, still deploys and syncs what it changed
 
-**Worker:** worker2 **Goal:** Root Directory, Build Filters and Blueprint auto-sync judge what a push really changed, not only the files its payload lists. **Status:** blocked (t001–t007 done; t008 waits for production to carry `59d83bc7e9`)
+**Worker:** worker2 **Goal:** Root Directory, Build Filters and Blueprint auto-sync judge what a push really changed, not only the files its payload lists. **Status:** done (2026-12-26: the production walk passed on pin `86912a58e32f`)
 
 ## Tasks (in order)
 
@@ -13,7 +13,7 @@
 | t005 | [Render parity](done/t005.md) — **DONE** | 10m | t004 |
 | t006 | [Simplify](done/t006.md) — **DONE** | 10m | t005 |
 | t007 | [Test coverage](done/t007.md) — **DONE** | 15m | t005 |
-| t008 | [Closeout](t008.md) | 10m | t006, t007 |
+| t008 | [Closeout](done/t008.md) — **DONE** | 10m | t006, t007 |
 
 Total: **8 tasks, ~1h30m**. `est` is a `/loopx` worker's own execution time, with focused test runs. It leaves out CI, the production pin and the waits for them.
 
@@ -50,6 +50,17 @@ Total: **8 tasks, ~1h30m**. `est` is a `/loopx` worker's own execution time, wit
   3. `TestBlueprintSyncsWhenItsFileChangedUnlisted` (changed, the same, added, deleted, missing at both, for a cut list and a force push).
   4. `TestForcePushCountsTheFilesItDropped` (300 files, a 404, a timeout), `TestPushFilesChangedFiles` (300 entries refused, 299 files and a rename kept) and the failed read of `TestBlueprintSyncsWhenItsFileChangedUnlisted`.
   5. `TestForcePushComparesOncePerDelivery` (ten services, one request; an ordinary push, a new branch and a manual webhook, none), `TestBlueprintSyncReadsNoFileForTrustedLists` and `TestSkipPhraseSkipsACutOrForcedPush`.
-  6. Not yet: the production walk (w2/m1206/t008) needs the code in production.
+  6. Met on 2026-12-26 by the production walk in [w2/m1206/t008](done/t008.md).
   7. The artifact and both ADR018 rows are amended; the ship gate ran the backend packages the change reaches.
 - **Render parity (w2/m1206/t005):** re-read on 2026-12-25, [monorepo support](https://render.com/docs/monorepo-support) still says "Render only triggers an autodeploy if your changes affect files anywhere under that directory" and [Blueprints](https://render.com/docs/infrastructure-as-code) "Each push to the linked branch that modifies your Blueprint file triggers a deploy"; neither says how Render finds the changed files, or anything about force pushes, large pushes or limits. bex now deploys and syncs on every file a push changed, which is what both sentences say, so where they apply to these pushes stays **inferred**. Surfaces: the webhook is the only writer of `commit_ignored` (`recordCommitIgnored`), so a push it now deploys records no ignored event on REST, GraphQL, MCP or the dashboard's Events, and its deploy is the ordinary `new_commit` row `redeployFetched` (or the checked path) opens, read the same on every surface. A Blueprint's sync is the same auto-sync intent and run as before. No field changed.
+
+## Unblock record (2026-12-26, `/pm unblock w2/m1206`, verified evidence)
+
+- **Affected:** t008. **Source:** verified evidence, not a user decision.
+- **Gate cleared:** the newest production pin on `origin/main` is `50ad679e85` (`chore(deploy): pin platform images to 86912a58e32f`, 2026-12-26 02:58Z), and `git merge-base --is-ancestor 59d83bc7e9 86912a58e32f` succeeds. Production serves it: Argo's `bex-platform-prod` reads `Synced`, `Healthy`, its last sync `Succeeded` at 03:00Z, and both `bex-api` pods run `ghcr.io/bex-co/bex-operator@sha256:241f9a95…`, the digest that pin wrote.
+- **Fixture:** the gate named a `bex-canary` service, but `bex-canary` still has no Git connection (`GET /v1/git/connections` answers `[]`), so no push can reach a service there and connecting one takes a GitHub OAuth sign-in. The walk runs in workspace `bex` (`tea-d98210cbbpdc73dcrkvg`), which holds the bex-co installation `90623475` (all repositories, `push` events), on a Free service, as w1/m181/t006, w7/m428/t004 and w2/m1205/t008 did. It costs nothing, so the `bex-canary` limit for paid fixtures does not apply. `gh` holds `delete_repo`, so the repository is deleted with `gh`.
+- **Next:** t008's walk, then close.
+
+## Closeout (2026-12-26)
+
+Every definition-of-done line holds. Lines 1–5 and 7 were met at ship (tests above, the artifact and both ADR018 rows). Line 6 is the production walk in [w2/m1206/t008](done/t008.md), on pin `86912a58e32f`: on a Free service in workspace `bex` with Root Directory `app`, a force push that dropped commit X (`app/index.html`) and added a docs-only commit Y deployed Y (`new_commit`, built from `62dbebc`, serving v0's page again), and an amended docs-only force push Y′ was ignored (`commit_ignored`, `root_directory`) with no deploy. The repository and the service (both disposable) were deleted and answer 404.
