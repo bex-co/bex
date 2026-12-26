@@ -119,7 +119,11 @@ type Sheet struct {
 	// rates, exact, for pricing a sandbox's rows (SandboxMicroUSD).
 	sandboxUSD         *big.Rat
 	sandboxSnapshotUSD *big.Rat
-	workspace          map[string]float64 // plan ID → $/month licensed fee (hobby/pro/scale)
+	// storageUSD is the storage rate, exact, for pricing datastore storage
+	// lines in the estimate (exactLineCents), as sandboxSnapshotUSD does for
+	// a suspended sandbox's image.
+	storageUSD *big.Rat
+	workspace  map[string]float64 // plan ID → $/month licensed fee (hobby/pro/scale)
 	// agentModelMarkup is the platform model route's price multiplier on
 	// upstream cost (ADR091 D1): every request is priced at its provider cost
 	// × markup and metered as agent_model_cost_microusd. Token meters are
@@ -1080,7 +1084,8 @@ func MicroUSDLineCents(micro int64) int64 {
 // (MicroUSDLineCents) — the same two-stage rounding the cron minimum's
 // top-up credits and the sandbox cost sum use. It covers the kinds the
 // bill computes from an exact rate (service and Key Value instances, cron
-// instances, and the sandbox kinds); ok is false for a kind with no exact
+// instances, the sandbox kinds, and datastore storage); ok is false for a
+// kind with no exact
 // rate, a non-positive quantity, or a sheet that prices none, and the
 // caller falls back to the float rate. Pricing these through the float64
 // rate reads a cent under the billed amount at every exact half-cent
@@ -1123,6 +1128,18 @@ func (s *Sheet) exactLineCents(kind, tier, resourceKind string, qty int64) (int6
 	case store.UsageKindSandboxSnapshotGBSeconds:
 		if resourceKind == store.ResourceKindSandbox {
 			rateMicro = scale(s.sandboxSnapshotUSD)
+		}
+	case store.UsageKindStorageGBSeconds:
+		// Mirrors rateFor: a Free datastore's storage is included at $0, and
+		// only a Postgres or a Key Value bills used storage.
+		if tier != "free" && (resourceKind == store.ResourceKindPostgres || resourceKind == store.ResourceKindKeyValue) {
+			rateMicro = scale(s.storageUSD)
+		}
+	case store.UsageKindStorageCapacityGBSeconds:
+		// Mirrors rateFor: Free is included at $0, and a Key Value has no
+		// storage-capacity rate.
+		if tier != "free" && resourceKind == store.ResourceKindPostgres {
+			rateMicro = scale(s.storageUSD)
 		}
 	}
 	if rateMicro == nil {
@@ -1370,6 +1387,13 @@ func parseSheet(raw []byte) (*Sheet, error) {
 			return nil, fmt.Errorf("sandboxSnapshot has a non-finite rate")
 		}
 		s.sandboxSnapshotUSD = r
+	}
+	if rate := f.Storage.USDPerGBSecond; rate > 0 {
+		r, ok := new(big.Rat).SetString(strconv.FormatFloat(rate, 'f', -1, 64))
+		if !ok {
+			return nil, fmt.Errorf("storage has a non-finite rate")
+		}
+		s.storageUSD = r
 	}
 	if err := s.parseSandboxUsage(f.SandboxUsage); err != nil {
 		return nil, err
