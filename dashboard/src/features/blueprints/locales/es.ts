@@ -398,6 +398,8 @@ const esBlueprints: Record<string, string> = {
   "blueprints.syncActionUpdateImageTo":
     "Actualizar imagen para {resource} a {to}",
   "blueprints.syncActionRemoveImage": "Eliminar imagen de {resource}",
+  "blueprints.syncActionUpdateBuildFromTo":
+    "Actualizar compilación para {resource} de {from} a {to}",
   "blueprints.syncActionAddEnvGroup":
     "Añadir el grupo de entorno {group} a {resource}",
   "blueprints.syncActionCreateEnvVar":

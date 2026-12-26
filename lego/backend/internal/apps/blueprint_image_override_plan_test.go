@@ -23,6 +23,7 @@ import (
 	"testing"
 
 	"github.com/bex-co/bex/lego/backend/internal/id"
+	"github.com/bex-co/bex/lego/backend/internal/store"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
@@ -63,6 +64,15 @@ func TestBlueprintPlanNamesAReplacedImageOverride(t *testing.T) {
 		t.Fatalf("message=%q, want the running %s and the declared nginx:1.27", action.Message, running)
 	}
 
+	// A file that moves the service to a repository declares no image to name.
+	v, err = svc.ValidateBlueprint(ctx, "", strings.Replace(manifest, "runtime: image\n    image: {url: nginx:1.27}", "runtime: docker\n    repo: https://github.com/acme/web", 1), "")
+	if err != nil || v.Plan == nil || len(v.Plan.Actions) != 1 {
+		t.Fatalf("plan=%+v err=%v", v, err)
+	}
+	if action := v.Plan.Actions[0]; action.Operation != BlueprintPlanUpdate || action.Message != "" {
+		t.Fatalf("action=%+v, want an update with no message", action)
+	}
+
 	// Without an override the same change names envVars alone.
 	app.Spec.ReleaseConfig = nil
 	svc.Client = fakeClient(serializedBlueprintApp(t, app))
@@ -87,5 +97,68 @@ func TestBlueprintPlanNamesAReplacedImageOverride(t *testing.T) {
 	}
 	if action := v.Plan.Actions[0]; len(action.ChangedFields) != 1 || action.ChangedFields[0].Path != "envVars" || action.Message != "" {
 		t.Fatalf("restarted tag digest action=%+v, want envVars alone and no message", action)
+	}
+}
+
+// w34-routine/644: the plan names the image a sync replaces exactly when the
+// sync deploys. A sync deploys any changed setting, one the running release
+// takes in place included, while a new group link alone reruns the image the
+// service runs, a domain waits for its verification, and a suspended service
+// for its next deploy.
+func TestBlueprintPlanNamesAReplacedImageWhenTheSyncDeploys(t *testing.T) {
+	const (
+		running = "docker.io/library/busybox:1.37"
+		domain  = "shop.example.com"
+		domains = "    domains: [" + domain + "]\n"
+	)
+	for _, tc := range []struct {
+		name, has, declares string
+		suspended, deploys  bool
+	}{
+		{name: "a variable", declares: "    envVars:\n      - {key: LOG_LEVEL, value: debug}\n", deploys: true},
+		{name: "the instance count", declares: "    numInstances: 2\n", deploys: true},
+		{name: "a group", declares: "    envVars:\n      - {fromGroup: shared}\n"},
+		{name: "a group and the instance count", declares: "    numInstances: 2\n    envVars:\n      - {fromGroup: shared}\n", deploys: true},
+		{name: "a new domain", declares: domains},
+		{name: "a domain it no longer has", has: domains, declares: "    domains: []\n", deploys: true},
+		{name: "maintenance mode", declares: "    maintenanceMode: {enabled: true}\n"},
+		{name: "a variable of a suspended service", declares: "    envVars:\n      - {key: LOG_LEVEL, value: debug}\n", suspended: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			claims := newMemoryDomainClaimStore()
+			svc, cl := newService(claims)
+			svc.EnvGroups = newFakeEnvGroups("shared")
+			ctx := context.Background()
+			manifest := emptyEnvironmentManifest("web") + "    plan: starter\n"
+			if _, err := svc.DeployStack(ctx, DeployRequest{Manifest: manifest}); err != nil {
+				t.Fatal(err)
+			}
+			app := manage(getApp(t, cl, "empty-env"), id.New(id.Service))
+			app.Generation, app.Spec.Suspended = 4, tc.suspended
+			app.Spec.ReleaseConfig = &appv1alpha1.ReleaseConfigReference{Generation: 4, Image: running}
+			app.Status.ReleaseGeneration, app.Status.SelectedReleaseGeneration = 4, 4
+			app.Annotations = map[string]string{appv1alpha1.AnnotationReleaseGeneration: "4"}
+			if tc.has != "" {
+				app.Spec.Host = domain
+				claims.claims[domain] = store.Domain{AppID: managedAppID(app), Host: domain, Primary: true, ClaimState: "verified"}
+			}
+			svc.Client = fakeClient(serializedBlueprintApp(t, app))
+
+			v, err := svc.ValidateBlueprint(ctx, "", manifest+tc.declares, "")
+			if err != nil || !v.Valid || v.Plan == nil {
+				t.Fatalf("plan=%+v err=%v", v, err)
+			}
+			action := planAction(t, v.Plan.Actions, "empty-env")
+			named := slices.ContainsFunc(action.ChangedFields, func(c BlueprintFieldChange) bool { return c.Path == "image" })
+			if action.Operation != BlueprintPlanUpdate || named != tc.deploys || strings.Contains(action.Message, "replaces the running image") != tc.deploys {
+				t.Errorf("action=%+v, want an update that names the replaced image: %v", action, tc.deploys)
+			}
+			if _, err := svc.DeployStack(ctx, DeployRequest{Manifest: manifest + tc.declares}); err != nil {
+				t.Fatal(err)
+			}
+			if deployed := getApp(t, svc.Client, "empty-env").Annotations[appv1alpha1.AnnotationReleaseGeneration] == "5"; deployed != tc.deploys {
+				t.Errorf("the sync deploys: %v, want %v", deployed, tc.deploys)
+			}
+		})
 	}
 }

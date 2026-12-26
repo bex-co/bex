@@ -29,6 +29,8 @@ import (
 	"strconv"
 	"strings"
 
+	"k8s.io/utils/ptr"
+
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/keyvalue"
@@ -880,17 +882,18 @@ func (r *blueprintActionResolver) planBlueprintResource(ctx context.Context, res
 				action.ChangedFields[i].EnvChanges = &changes
 			}
 		}
-		// A release the sync rolls runs the declared image, replacing a
-		// per-deploy image override the service serves; the spec diff cannot
-		// see that override (spec.releaseConfig), so name it (w4/m418).
-		rolls := len(svc.generatedCopies) > 0 || refsPending || masked || writes.any() || (changed && appv1alpha1.SpecRollsRelease(current.Spec, probe))
-		if running := servingImage(current); rolls && running != "" {
-			setChangedField(&action, BlueprintFieldChange{
-				Path: "image",
-				From: store.PublicImageRef(running),
-				To:   store.PublicImageRef(probe.Image),
-			})
-			appendPlanMessage(&action, imageOverrideMessage(running, probe.Image))
+		storeWrite := len(svc.generatedCopies) > 0 || refsPending || masked || len(writes.keys) > 0
+		rolls := storeWrite || len(writes.links) > 0 || (changed && appv1alpha1.SpecRollsRelease(current.Spec, probe))
+		// A deploy the sync opens runs what the spec names, replacing an image
+		// or a build the service's release selected; the spec diff cannot see
+		// that selection (spec.releaseConfig), so name it (w4/m418,
+		// w34-routine/644). A new group link alone opens one that reruns what
+		// the service runs (envgroups' selectServedBuild), and a suspended
+		// service deploys nothing.
+		if r.service != nil && !current.Spec.Suspended && (storeWrite || r.service.syncDeploysSpec(current, served, probe)) {
+			if err := r.planReplacedRelease(ctx, &action, current, probe); err != nil {
+				return BlueprintPlanAction{}, err
+			}
 		}
 		// The update's own refusals (updateStackServiceIntent,
 		// patchChangedStackService, SeedEnvVars), judged here on the spec the
@@ -2092,10 +2095,55 @@ func oneField(fields map[string]BlueprintField, name string) map[string]Blueprin
 	return nil
 }
 
+// syncDeploysSpec reports whether a sync moving service a from served, its spec
+// with every domain it configured, to next opens a deploy, as
+// patchChangedStackService decides it. Any change does, one the running release
+// takes in place (auto-deploy, the instance count) included, except maintenance
+// mode alone or a custom domain it adds, which waits for its verification.
+func (s *Service) syncDeploysSpec(a *appv1alpha1.App, served, next appv1alpha1.AppSpec) bool {
+	domains := s.customDomainHosts(a, &next)
+	if slices.ContainsFunc(s.customDomainHosts(a, &a.Spec), func(host string) bool { return !slices.Contains(domains, host) }) {
+		return true
+	}
+	next.Host, next.Hosts, next.HostRedirects = served.Host, served.Hosts, served.HostRedirects
+	return !reflect.DeepEqual(served, next) && !serviceSpecChangedOnlyByMaintenance(served, next)
+}
+
+// planReplacedRelease names on action what the deploy a sync opens replaces
+// when the release current runs selected it: an image override with the image
+// next declares, or a build of the build source, which a rollback brought back,
+// with the one the link names. A source the sync changes is its own entry.
+func (r *blueprintActionResolver) planReplacedRelease(ctx context.Context, action *BlueprintPlanAction, current *appv1alpha1.App, next appv1alpha1.AppSpec) error {
+	if running := servingImage(current); running != "" && next.Image != "" {
+		setChangedField(action, BlueprintFieldChange{
+			Path: "image",
+			From: store.PublicImageRef(running),
+			To:   store.PublicImageRef(next.Image),
+		})
+		appendPlanMessage(action, imageOverrideMessage(running, next.Image))
+	}
+	if !ptr.Equal(current.Spec.BuildSource, next.BuildSource) {
+		return nil
+	}
+	running, linked, err := r.service.rollouts().ReplacedBuild(ctx, current)
+	if err != nil || running == "" {
+		return err
+	}
+	setChangedField(action, BlueprintFieldChange{Path: "build", From: running, To: linked})
+	appendPlanMessage(action, replacedBuildMessage(running, linked))
+	return nil
+}
+
 // imageOverrideMessage says a sync replaces the image override a service is
 // running with the image its manifest declares (w4/m418).
 func imageOverrideMessage(running, declared string) string {
 	return fmt.Sprintf("replaces the running image %s with the declared %s", store.PublicImageRef(running), store.PublicImageRef(declared))
+}
+
+// replacedBuildMessage says a sync replaces the build source build a service is
+// running with the one its link names (w34-routine/644).
+func replacedBuildMessage(running, linked string) string {
+	return fmt.Sprintf("replaces the running build %s with %s", running, linked)
 }
 
 // generatedCopyMessage names a service's copies of generated values for the

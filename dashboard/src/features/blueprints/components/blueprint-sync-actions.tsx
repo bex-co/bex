@@ -192,7 +192,7 @@ function renderServiceEnvSentence(
 }
 
 // Maintenance edits share the sync page's sentences. When variable names
-// replace the planner message, preserve its image replacement as well.
+// replace the planner message, preserve its image or build replacement as well.
 export function ServiceChangeLines({
   action,
   changes,
@@ -213,10 +213,13 @@ export function ServiceChangeLines({
       href={href}
     />
   );
-  const image =
+  const replaced =
     changes.length > 0 &&
     action.changedFields?.find(
-      (field) => field.path === "image" && field.from && field.to,
+      (field) =>
+        (field.path === "image" || field.path === "build") &&
+        field.from &&
+        field.to,
     );
   return (
     <>
@@ -228,9 +231,9 @@ export function ServiceChangeLines({
       {maintenance &&
         renderFieldUpdateSentence(action, maintenance, service, href, null, t)}
       {disk && renderDiskChanges(action, disk, service, href, t)}
-      {image && (
+      {replaced && (
         <span className="block">
-          {renderFieldUpdateSentence(action, image, service, href, null, t)}
+          {renderFieldUpdateSentence(action, replaced, service, href, null, t)}
         </span>
       )}
     </>
@@ -503,6 +506,15 @@ function renderFieldUpdateSentence(
         resource: resourceNode,
       });
     }
+  }
+
+  // The build a rollback runs, and the one the sync deploys (w34-routine/644).
+  if (normalizedPath === "build" && from && to) {
+    return renderSlots(t, "blueprints.syncActionUpdateBuildFromTo", {
+      resource: resourceNode,
+      from: <InlineCode>{from}</InlineCode>,
+      to: <InlineCode>{to}</InlineCode>,
+    });
   }
 
   if (normalizedPath === "environment") {

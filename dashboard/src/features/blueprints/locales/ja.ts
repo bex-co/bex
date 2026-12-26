@@ -364,6 +364,8 @@ const jaBlueprints: Record<string, string> = {
     "{resource} のイメージを {from} から {to} に更新",
   "blueprints.syncActionUpdateImageTo": "{resource} のイメージを {to} に更新",
   "blueprints.syncActionRemoveImage": "{resource} からイメージを削除",
+  "blueprints.syncActionUpdateBuildFromTo":
+    "{resource} のビルドを {from} から {to} に更新",
   "blueprints.syncActionAddEnvGroup":
     "{resource} に環境グループ {group} を追加",
   "blueprints.syncActionCreateEnvVar":

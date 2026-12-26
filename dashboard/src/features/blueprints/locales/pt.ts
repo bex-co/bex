@@ -397,6 +397,8 @@ const ptBlueprints: Record<string, string> = {
   "blueprints.syncActionUpdateImageTo":
     "Atualizar imagem de {resource} para {to}",
   "blueprints.syncActionRemoveImage": "Remover imagem de {resource}",
+  "blueprints.syncActionUpdateBuildFromTo":
+    "Atualizar build de {resource} de {from} para {to}",
   "blueprints.syncActionAddEnvGroup":
     "Adicionar o grupo de ambiente {group} a {resource}",
   "blueprints.syncActionCreateEnvVar":

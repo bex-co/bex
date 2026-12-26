@@ -303,11 +303,15 @@ func (s *Service) filterStoredServiceEnv(ctx context.Context, actions []Blueprin
 			}
 			a.ChangedFields[j].EnvChanges = &BlueprintEnvChanges{Partial: true}
 			a.Message = "Environment variables may change on this service."
-			// An image replacement shares the message with seeds and links.
-			// Its public image references are also recorded on the image field.
+			// An image or build replacement shares the message with seeds and
+			// links. What it replaces is also recorded on its own field.
 			for _, change := range a.ChangedFields {
-				if change.Path == "image" && change.From != "" && change.To != "" {
+				switch {
+				case change.From == "" || change.To == "":
+				case change.Path == "image":
 					appendPlanMessage(a, imageOverrideMessage(change.From, change.To))
+				case change.Path == "build":
+					appendPlanMessage(a, replacedBuildMessage(change.From, change.To))
 				}
 			}
 		}

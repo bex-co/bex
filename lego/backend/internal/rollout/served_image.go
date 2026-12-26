@@ -17,6 +17,7 @@ limitations under the License.
 package rollout
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"slices"
@@ -101,26 +102,67 @@ func (t *Tracker) keepSelectedImage(ctx context.Context, trigger string, before 
 	if held, err := t.linkHeld(ctx, lister, appID, a); err != nil || held {
 		return err
 	}
-	live, err := t.ServedRelease(ctx, a)
+	ran, rolling, err := t.selectedRelease(ctx, lister, appID, a, ref)
 	if err != nil {
 		return err
 	}
-	if live == nil || live.Generation != ref.Generation {
-		open, err := lister.ListDeploys(ctx, appID, store.DeployFilter{Statuses: store.OpenDeployStatuses()})
-		if err != nil {
-			return err
-		}
-		for i, d := range open {
-			if d.Generation == ref.Generation {
-				SelectReleaseImage(a, ref.Image)
-				before.ran = &open[i]
-				return nil
-			}
+	if rolling {
+		SelectReleaseImage(a, ref.Image)
+	} else {
+		selectLiveImage(a, ran)
+	}
+	before.ran = ran
+	return nil
+}
+
+// selectedRelease is the deploy whose image a runs while its release in force
+// selects one (ref): that release's own deploy, rolling while it is open, else
+// the live one, nil when there is none.
+func (t *Tracker) selectedRelease(ctx context.Context, lister DeployLister, appID string, a *appv1alpha1.App, ref *appv1alpha1.ReleaseConfigReference) (ran *store.Deploy, rolling bool, err error) {
+	live, err := t.ServedRelease(ctx, a)
+	if err != nil || (live != nil && live.Generation == ref.Generation) {
+		return live, false, err
+	}
+	open, err := lister.ListDeploys(ctx, appID, store.DeployFilter{Statuses: store.OpenDeployStatuses()})
+	if err != nil {
+		return nil, false, err
+	}
+	for i, d := range open {
+		if d.Generation == ref.Generation {
+			return &open[i], true, nil
 		}
 	}
-	selectLiveImage(a, live)
-	before.ran = live
-	return nil
+	return live, false, nil
+}
+
+// ReplacedBuild names the two builds a standard deploy of a, a service linked
+// to a build source, moves it between: the one it runs, which its release in
+// force selected (a rollback, or a settings change that kept one), and the one
+// its link names, as the deploy's row will. Both are "" when the deploy leaves
+// it on its build (a Restart of it), when nothing is selected, and when either
+// build is unknown.
+func (t *Tracker) ReplacedBuild(ctx context.Context, a *appv1alpha1.App) (running, linked string, err error) {
+	lister, appID := t.history(a)
+	if lister == nil || !runsLinkedBuild(a) {
+		return "", "", nil
+	}
+	ref := a.ActiveReleaseConfig()
+	if ref == nil || ref.Image == "" {
+		return "", "", nil
+	}
+	ran, _, err := t.selectedRelease(ctx, lister, appID, a, ref)
+	if err != nil || ran == nil {
+		return "", "", err
+	}
+	running = ran.BuildID
+	if running == "" { // recorded before deploys named their build
+		running = LinkedBuild(ctx, t.Store, appID, a, cmp.Or(ran.ResolvedImage, ref.Image)).BuildID
+	}
+	linked = LinkedBuild(ctx, t.Store, appID, a, a.Spec.BuildSource.Image).BuildID
+	if running == "" || linked == "" || running == linked {
+		return "", "", nil
+	}
+	return running, linked, nil
 }
 
 // runsPrebuiltImage reports whether a runs a prebuilt image: the services a

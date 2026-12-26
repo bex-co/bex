@@ -220,19 +220,26 @@ func TestBlueprintServiceEnvChangesRefusedForMissingReference(t *testing.T) {
 	}
 }
 
-func TestStoredServiceEnvFilteringKeepsRunningImageChange(t *testing.T) {
+func TestStoredServiceEnvFilteringKeepsWhatTheSyncReplaces(t *testing.T) {
 	svc, _ := newService(nil)
 	svc.Authz = denyRelationChecker{deny: core.RelCanViewSensitive}
-	image := BlueprintFieldChange{Path: "image", From: "nginx:1.24", To: "nginx:1.27"}
-	actions := []BlueprintPlanAction{{
-		Kind: BlueprintResourceService, Operation: BlueprintPlanUpdate,
-		ChangedFields: []BlueprintFieldChange{{Path: "envVars"}, image},
-		Message:       "creates environment variable TOKEN; " + imageOverrideMessage(image.From, image.To),
-	}}
 	ctx := core.WithIdentity(context.Background(), core.Identity{Subject: "viewer", Method: "session"})
-	svc.filterStoredServiceEnv(ctx, actions)
-	if msg := actions[0].Message; strings.Contains(msg, "TOKEN") || !strings.Contains(msg, imageOverrideMessage(image.From, image.To)) {
-		t.Errorf("expected a hidden legacy seed and a visible image replacement, got %q", msg)
+	for _, tc := range []struct {
+		replaced BlueprintFieldChange
+		message  string
+	}{
+		{BlueprintFieldChange{Path: "image", From: "nginx:1.24", To: "nginx:1.27"}, imageOverrideMessage("nginx:1.24", "nginx:1.27")},
+		{BlueprintFieldChange{Path: "build", From: "bld-1", To: "bld-2"}, replacedBuildMessage("bld-1", "bld-2")},
+	} {
+		actions := []BlueprintPlanAction{{
+			Kind: BlueprintResourceService, Operation: BlueprintPlanUpdate,
+			ChangedFields: []BlueprintFieldChange{{Path: "envVars"}, tc.replaced},
+			Message:       "creates environment variable TOKEN; " + tc.message,
+		}}
+		svc.filterStoredServiceEnv(ctx, actions)
+		if msg := actions[0].Message; strings.Contains(msg, "TOKEN") || !strings.Contains(msg, tc.message) {
+			t.Errorf("expected a hidden legacy seed and a visible %s replacement, got %q", tc.replaced.Path, msg)
+		}
 	}
 }
 

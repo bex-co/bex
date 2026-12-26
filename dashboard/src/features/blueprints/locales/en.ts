@@ -1374,6 +1374,11 @@ const enBlueprints: Record<string, TranslationEntry> = {
     description:
       "Sync action sentence: remove image from service (Render UpdateServiceImage, w3/m719)",
   },
+  "blueprints.syncActionUpdateBuildFromTo": {
+    message: "Update build for {resource} from {from} to {to}",
+    description:
+      "Sync action sentence: the sync deploys another build of the service's build source than the one a rollback runs; from and to are build ids (w34-routine/644)",
+  },
   "blueprints.syncActionAddEnvGroup": {
     message: "Add environment group {group} to {resource}",
     description: "Service environment change in a Blueprint sync review",

@@ -23,6 +23,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/bex-co/bex/lego/backend/internal/apps"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 )
 
@@ -120,11 +121,41 @@ func TestPGSettingsAndBlueprintDeploysNameTheBuildTheyShip(t *testing.T) {
 				t.Helper()
 				gql(t, f.h, fmt.Sprintf(`mutation { setStartCommand(id:%q, command:%q) { id } }`, service, command))
 			}
-			sync := func(command string) {
+			// sync applies settings, whose plan says which build the deploy
+			// replaces with which, or names none when it keeps the build.
+			sync := func(settings string, replaces ...int) {
 				t.Helper()
 				body, _ := json.Marshal(map[string]string{"ownerId": f.owner, "bexYaml": fmt.Sprintf(
-					"services:\n- type: web\n  name: %s\n  plan: free\n  buildSource: %s\n  dockerCommand: %s\n", name, sourceName, command)})
+					"services:\n- type: web\n  name: %s\n  plan: free\n  buildSource: %s\n%s", name, sourceName, settings)})
+				var checked struct {
+					Plan apps.BlueprintPlan `json:"plan"`
+				}
+				f.rest(t, http.MethodPost, "/v1/blueprints/validate", string(body), http.StatusOK, &checked)
+				var got, want string
+				for _, action := range checked.Plan.Actions {
+					for _, change := range action.ChangedFields {
+						if change.Path == "build" {
+							got = change.From + " to " + change.To + ", " + action.Message
+						}
+					}
+					if got == "" && strings.Contains(action.Message, "running build") {
+						got = action.Message
+					}
+				}
+				if len(replaces) == 2 {
+					from, to := builds[replaces[0]], builds[replaces[1]]
+					want = fmt.Sprintf("%s to %s, replaces the running build %s with %s", from, to, from, to)
+				}
+				if got != want {
+					t.Errorf("the plan of %q replaces %q, want %q", settings, got, want)
+				}
 				f.rest(t, http.MethodPost, "/v1/blueprints/deploy", string(body), http.StatusOK, &answer)
+			}
+			restart := func(service string) {
+				t.Helper()
+				if got := do(t, f.h, http.MethodPost, "/v1/services/"+service+"/restart", testToken, ""); got.Code != http.StatusOK {
+					t.Fatalf("restart = %d %s", got.Code, got.Body.String())
+				}
 			}
 			rollback := func(deploy string) {
 				t.Helper()
@@ -137,7 +168,7 @@ func TestPGSettingsAndBlueprintDeploysNameTheBuildTheyShip(t *testing.T) {
 			first := did("the create", 1)
 			settings("serve-a")
 			did("a settings change", 1)
-			sync("serve-b")
+			sync("  dockerCommand: serve-b\n")
 			did("a Blueprint sync", 1)
 
 			push(2)
@@ -146,7 +177,7 @@ func TestPGSettingsAndBlueprintDeploysNameTheBuildTheyShip(t *testing.T) {
 			serveBuild(2)
 			settings("serve-c")
 			did("a settings change behind the source", 1)
-			sync("serve-d")
+			sync("  dockerCommand: serve-d\n")
 			did("a Blueprint sync behind the source", 1)
 
 			var triggered struct {
@@ -190,12 +221,24 @@ func TestPGSettingsAndBlueprintDeploysNameTheBuildTheyShip(t *testing.T) {
 			settings("serve-h")
 			opens("a settings change over a setting saved before it", source.ran(name, 1))
 			did("a settings change over a setting saved before it", 1)
-			sync("serve-i")
+			sync("  dockerCommand: serve-i\n", 1, 2)
 			opens("a Blueprint sync after a rollback", "")
 			did("a Blueprint sync after a rollback", 2)
 			settings("serve-j")
 			opens("a settings change after the sync", "")
 			did("a settings change after the sync", 2)
+			restart(service)
+			opens("a Restart", source.ran(name, 2))
+			did("a Restart", 2)
+			sync("  dockerCommand: serve-m\n")
+			did("a Blueprint sync after a Restart", 2)
+			// The rollback turned auto-deploy off; turning it on again is a
+			// change of the service, and a sync deploys each one it changes.
+			rollback(first)
+			did("a second rollback", 1)
+			sync("  dockerCommand: serve-m\n  autoDeployTrigger: commit\n", 1, 2)
+			opens("a Blueprint sync of auto-deploy after a rollback", "")
+			did("a Blueprint sync of auto-deploy after a rollback", 2)
 
 			// A service linked from its own repository ships the source's current
 			// build, which none of its deploys has named, whether a sync links
@@ -207,12 +250,10 @@ func TestPGSettingsAndBlueprintDeploysNameTheBuildTheyShip(t *testing.T) {
 				gql(t, f.h, fmt.Sprintf(`mutation { setStartCommand(id:%q, command:"serve-l") { id } }`, service))
 			}
 			for what, link := range map[string]func(service string){
-				"sync":     func(string) { sync("serve-k") },
+				"sync":     func(string) { sync("  dockerCommand: serve-k\n") },
 				"settings": saveLink,
 				"settings-after-a-restart": func(service string) {
-					if got := do(t, f.h, http.MethodPost, "/v1/services/"+service+"/restart", testToken, ""); got.Code != http.StatusOK {
-						t.Fatalf("restart = %d %s", got.Code, got.Body.String())
-					}
+					restart(service)
 					f.serve(t, service, platformImage(name, 9))
 					saveLink(service)
 				},

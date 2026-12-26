@@ -389,6 +389,8 @@ const deBlueprints: Record<string, string> = {
   "blueprints.syncActionUpdateImageTo":
     "Image für {resource} auf {to} aktualisieren",
   "blueprints.syncActionRemoveImage": "Image von {resource} entfernen",
+  "blueprints.syncActionUpdateBuildFromTo":
+    "Build für {resource} von {from} auf {to} aktualisieren",
   "blueprints.syncActionAddEnvGroup":
     "Umgebungsgruppe {group} zu {resource} hinzufügen",
   "blueprints.syncActionCreateEnvVar":

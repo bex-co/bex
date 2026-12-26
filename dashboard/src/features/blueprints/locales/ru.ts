@@ -405,6 +405,8 @@ const ruBlueprints: Record<string, string> = {
     "Обновить образ для {resource} с {from} на {to}",
   "blueprints.syncActionUpdateImageTo": "Обновить образ для {resource} на {to}",
   "blueprints.syncActionRemoveImage": "Удалить образ у {resource}",
+  "blueprints.syncActionUpdateBuildFromTo":
+    "Обновить сборку для {resource} с {from} на {to}",
   "blueprints.syncActionAddEnvGroup":
     "Добавить группу окружения {group} к ресурсу {resource}",
   "blueprints.syncActionCreateEnvVar":
