@@ -51,16 +51,23 @@ export function Label({
   maxScale?: number;
 }) {
   const { width, fontScale } = useWindowDimensions();
-  const { fontSize = fontSizes.md } = StyleSheet.flatten(style) ?? {};
+  const { fontSize = fontSizes.md, lineHeight } =
+    StyleSheet.flatten(style) ?? {};
   const scale = Math.min(
     fontScale,
     maxScale,
     wordScale(children, fontSize, width - inset),
   );
+  // React Native multiplies both by the phone's text size again.
+  const sized = (size: number) => (size * scale) / fontScale;
   return (
     <Text
       {...props}
-      style={[style, { fontSize: (fontSize * scale) / fontScale }]}
+      style={[
+        style,
+        { fontSize: sized(fontSize) },
+        lineHeight ? { lineHeight: sized(lineHeight) } : null,
+      ]}
     >
       {children}
     </Text>

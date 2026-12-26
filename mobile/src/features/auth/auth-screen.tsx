@@ -1,10 +1,9 @@
 import type { ReactNode } from "react";
 import { ActivityIndicator, StyleSheet } from "react-native";
-import { Text } from "@/components/text";
 import { fontSizes, fontWeights, space, useTheme } from "@/common/theme";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { Button } from "@/components/button";
-import { MessageScreen } from "@/components/message-screen";
+import { MessageScreen, MessageText } from "@/components/message-screen";
 
 export function AuthStateScreen({
   titleKey,
@@ -18,7 +17,7 @@ export function AuthStateScreen({
   children,
 }: {
   titleKey: string;
-  bodyKey: string;
+  bodyKey?: string;
   noticeKey?: string;
   actionKey?: string;
   busy?: boolean;
@@ -32,19 +31,21 @@ export function AuthStateScreen({
   return (
     <MessageScreen>
       {busy ? <ActivityIndicator color={theme.primary} size="large" /> : null}
-      <Text style={[styles.title, { color: theme.foreground }]}>
+      <MessageText style={[styles.title, { color: theme.foreground }]}>
         {t(titleKey)}
-      </Text>
-      <Text style={[styles.body, { color: theme.mutedForeground }]}>
-        {t(bodyKey)}
-      </Text>
+      </MessageText>
+      {bodyKey ? (
+        <MessageText style={[styles.body, { color: theme.mutedForeground }]}>
+          {t(bodyKey)}
+        </MessageText>
+      ) : null}
       {noticeKey ? (
-        <Text
+        <MessageText
           accessibilityLiveRegion="polite"
           style={[styles.body, { color: theme.foreground }]}
         >
           {t(noticeKey)}
-        </Text>
+        </MessageText>
       ) : null}
       {children}
       {actionKey && onAction ? (

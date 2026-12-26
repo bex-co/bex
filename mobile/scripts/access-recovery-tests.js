@@ -3432,12 +3432,15 @@ test("canceling sign-in returns to the plain screen; a failure still says so", a
   auth = {};
 });
 
-test("a full-screen message scrolls, and a bad invitation link leads on", async () => {
+test("a full-screen message scrolls between margins, and a bad link leads on", async () => {
   const { default: SignInScreen } = require("../app/sign-in");
+  const { default: NotFound } = require("../app/+not-found");
   const { InviteScreen } = require("../src/features/invites/invite-screen");
   const { StyleSheet } = adapters["react-native"];
   const cases = [
     [SignInScreen, "signedOut", readyInvite, "auth.signInAction"],
+    [NotFound, "signedOut", readyInvite, "common.backToStatus", "/"],
+    [NotFound, "signedIn", readyInvite, "common.backToStatus", "/"],
     [InviteScreen, "signedOut", readyInvite, "invite.signIn"],
   ];
   for (const state of [
@@ -3469,6 +3472,9 @@ test("a full-screen message scrolls, and a bad invitation link leads on", async 
         assert.equal(container.flexGrow, 1, name);
         assert.equal(container.flex, undefined, name);
         assert.equal(container.justifyContent, "center", name);
+        const [content] = scroll.children;
+        const { paddingHorizontal } = StyleSheet.flatten([content.props.style]);
+        assert.equal(paddingHorizontal, 16, name);
         const within = (type) =>
           scroll.queryAll((node) => node.type === type).length;
         const all = (type) =>
@@ -6506,7 +6512,7 @@ const drawn = (page, text) => {
   );
   assert.ok(node, `${text} is on the page`);
   const size = styleOf(node).fontSize * fontScale;
-  const words = text.split(/[\s-]+/).map((word) => word.length);
+  const words = text.match(/[\p{L}\p{N}.]+/gu).map((word) => word.length);
   return {
     lines: node.props.numberOfLines,
     ellipsis: node.props.ellipsizeMode,
@@ -6515,6 +6521,134 @@ const drawn = (page, text) => {
     longest: Math.max(...words) * 0.6 * size,
   };
 };
+
+test("at the largest text size a full-screen message keeps its words whole, on lines that stay together", async (t) => {
+  const { default: NotFound } = require("../app/+not-found");
+  const { AuthStateScreen } = require("../src/features/auth/auth-screen");
+  const { InviteScreen } = require("../src/features/invites/invite-screen");
+  t.after(async () => {
+    fontScale = 1;
+    inviteState = readyInvite;
+    await turn(UPRIGHT);
+  });
+  const message = (name) => [
+    () =>
+      React.createElement(AuthStateScreen, {
+        titleKey: `${name}Title`,
+        bodyKey: `${name}Body`,
+        noticeKey: "auth.signOutUnconfirmed",
+        actionKey: "auth.signInAction",
+        onAction: () => undefined,
+      }),
+    `${name}Title`,
+  ];
+  const invitation = (state, titleKey) => [
+    () => {
+      inviteState = state;
+      return React.createElement(InviteScreen);
+    },
+    titleKey,
+  ];
+  const signIn = message("auth.signIn");
+  const organization = invitation(
+    { status: "ready", kind: "organization" },
+    "invite.organizationTitle",
+  );
+  const membership = { kind: "workspace", id: "tea-a", name: "bex-canary" };
+  const messages = [
+    signIn,
+    ...[
+      "auth.loading",
+      "auth.expired",
+      "auth.callback",
+      "workspace.switching",
+      "workspace.offline",
+      "workspace.error",
+      "workspace.empty",
+      "deepLink.invalid",
+      "service.notFound",
+      "datastores.notFound",
+      "agentSessions.detail.notFound",
+    ].map(message),
+    [() => React.createElement(NotFound), "common.notFoundTitle"],
+    organization,
+    invitation(readyInvite, "invite.title"),
+    invitation(
+      { status: "retryable", kind: "workspace", failure: "transport" },
+      "invite.retryTitle",
+    ),
+    invitation(
+      { status: "terminal", failure: "invalid" },
+      "invite.failedTitle",
+    ),
+    invitation(
+      { status: "accepted", membership, refreshFailed: true },
+      "invite.acceptedTitle",
+    ),
+  ];
+  const f = await fixture();
+  /** The message's texts, its button's left out: size, line and longest word. */
+  const show = async (render) => {
+    await f.update(render);
+    const { container } = f.root;
+    const buttons = container.queryAll((node) => node.type === "Pressable");
+    return textsIn(container)
+      .filter((node) => !buttons.some((it) => textsIn(it).includes(node)))
+      .map((node) => {
+        const text = node.children.join("");
+        const { fontSize, lineHeight, textAlign } = styleOf(node);
+        assert.equal(textAlign, "center", text);
+        const { longest } = drawn(container, text);
+        return { text, fontSize, lineHeight, longest };
+      });
+  };
+  try {
+    for (const language of ["en", "de", "ru"]) {
+      locale = language;
+      for (const [render, titleKey] of messages) {
+        fontScale = 1;
+        const normal = await show(render);
+        assert.equal(normal[0].text, translate(titleKey));
+        fontScale = 3.571;
+        // A message takes 560 points of a turned phone, and has two margins.
+        for (const [window, room] of [
+          [UPRIGHT, 358],
+          [TURNED, 528],
+        ]) {
+          await turn(window);
+          for (const [index, large] of (await show(render)).entries()) {
+            const { text, fontSize, lineHeight } = normal[index];
+            assert.equal(large.text, text);
+            assert.ok(large.longest <= room, `${text}: ${large.longest}`);
+            if (lineHeight === undefined) continue;
+            const spread = large.lineHeight / large.fontSize;
+            assert.ok(Math.abs(spread - lineHeight / fontSize) < 0.001, text);
+          }
+        }
+        await turn(UPRIGHT);
+      }
+    }
+    // At the normal text size nothing is made smaller.
+    fontScale = 1;
+    locale = "de";
+    const sizes = async (render) =>
+      (await show(render)).map(({ fontSize, lineHeight }) => [
+        fontSize,
+        lineHeight,
+      ]);
+    assert.deepEqual(await sizes(signIn[0]), [
+      [28, 33.6],
+      [14, 21],
+      [14, 21],
+    ]);
+    assert.deepEqual(await sizes(organization[0]), [
+      [24, undefined],
+      [14, 24],
+    ]);
+  } finally {
+    await f.close();
+  }
+});
 
 test("at the largest text size Status puts each count and each amount on its own line, in whole words", async (t) => {
   t.after(() => (fontScale = 1));

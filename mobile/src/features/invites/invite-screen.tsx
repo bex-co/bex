@@ -1,9 +1,8 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "expo-router";
 import { ActivityIndicator, StyleSheet } from "react-native";
-import { Text } from "@/components/text";
 import { Button } from "@/components/button";
-import { MessageScreen } from "@/components/message-screen";
+import { MessageScreen, MessageText } from "@/components/message-screen";
 import { useTranslations } from "@/common/hooks/use-translations";
 import type { Translate } from "@/common/vocabulary";
 import { fontSizes, fontWeights, space, useTheme } from "@/common/theme";
@@ -80,21 +79,21 @@ export function InviteScreen() {
   return (
     <MessageScreen>
       {busy ? <ActivityIndicator color={theme.primary} size="large" /> : null}
-      <Text style={[styles.title, { color: theme.foreground }]}>
+      <MessageText style={[styles.title, { color: theme.foreground }]}>
         {content.title}
-      </Text>
-      <Text style={[styles.body, { color: theme.mutedForeground }]}>
+      </MessageText>
+      <MessageText style={[styles.body, { color: theme.mutedForeground }]}>
         {content.body}
-      </Text>
+      </MessageText>
       {!waiting &&
       invite.state.status === "accepted" &&
       invite.state.refreshFailed ? (
-        <Text
+        <MessageText
           accessibilityRole="alert"
           style={[styles.note, { color: theme.warning }]}
         >
           {t("invite.refreshFailed")}
-        </Text>
+        </MessageText>
       ) : null}
       {content.action && action ? (
         <Button
