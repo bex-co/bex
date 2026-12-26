@@ -88,6 +88,13 @@ export function createAccessLink() {
     const action = Object.hasOwn(OPERATION_ACCESS, name)
       ? OPERATION_ACCESS[name]
       : undefined;
+    // An operation that waited for a token can outlive its caller, workspace or
+    // session, and HttpLink sends one whose signal was aborted before it.
+    if (operation.getContext().fetchOptions?.signal?.aborted) {
+      return throwError(() =>
+        Object.assign(new Error("request canceled"), { name: "AbortError" }),
+      );
+    }
     if (action === null) return forward(operation);
     if (action === undefined) {
       return throwError(

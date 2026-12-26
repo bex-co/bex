@@ -3893,3 +3893,93 @@ test("a registration waits until a slow one before it is undone", async (t) => {
     assert.equal(alerts.state, "enabled");
   });
 });
+
+// --- A request that waits for a token when what it was for ends ---
+/** Has `name` refused once: it waits until the returned UserInfo is answered. */
+async function waitsForToken(a, name) {
+  await until(a, name);
+  const accept = server[name];
+  server[name] = () => html(401);
+  await a.answer();
+  server[name] = accept;
+  await until(a, "/userinfo");
+  a.requests.length = 0;
+  return hold("/userinfo");
+}
+
+test("a registration that waits for a token is sent only while its session and workspace are open", async () => {
+  const sent = {};
+  for (const [meanwhile, happens] of Object.entries({
+    nothing: async () => undefined,
+    "another account": async (a) => {
+      await signOut();
+      await a.finish();
+      await signInAs(a, "someone-else");
+    },
+    "another workspace": () =>
+      React.act(async () => void workspace.switchWorkspace("tea-a")),
+  })) {
+    seed();
+    withNotifications = true;
+    await launched(async (a) => {
+      await a.finish();
+      await tapEnable(a);
+      await network("offline");
+      await network("online");
+      const userInfo = await waitsForToken(a, REGISTER);
+      await happens(a);
+      await settle();
+      await a.finish();
+      userInfo.resolve(json({ sub: "user" }));
+      await settle();
+      await a.finish();
+      sent[meanwhile] = a.requests
+        .filter(({ name }) => name === REGISTER)
+        .map(({ variables }) => variables.ownerId);
+    });
+  }
+  assert.deepEqual(sent, {
+    nothing: ["tea-b"],
+    "another account": [],
+    "another workspace": ["tea-a"],
+  });
+});
+
+test("a cron run that waits for a token is not sent once its caller gave up", async () => {
+  for (const givesUp of [false, true]) {
+    seed();
+    const grants = access();
+    const [view] = grants.viewerCapabilities.grants;
+    grants.viewerCapabilities.grants.push({ ...view, action: "can_operate" });
+    server.MobileWorkspaceAccess = () =>
+      json({ data: { ...workspaces("tea-a", "tea-b"), ...grants } });
+    server.MobileRunCronJob = () => json({ data: { runCronJob: null } });
+    await launched(async (a) => {
+      await a.finish();
+      const { apolloClient } = require("../src/common/apollo/apollo-client");
+      const {
+        MobileRunCronJobDocument: mutation,
+      } = require("../src/generated-graphql");
+      const caller = new AbortController();
+      let result;
+      void apolloClient
+        .mutate({
+          mutation,
+          variables: { id: "crn-a" },
+          context: { fetchOptions: { signal: caller.signal } },
+        })
+        .then(
+          () => (result = "answered"),
+          (error) => (result = error.name),
+        );
+      await settle();
+      const userInfo = await waitsForToken(a, "MobileRunCronJob");
+      if (givesUp) caller.abort();
+      userInfo.resolve(json({ sub: "user" }));
+      await settle();
+      await a.finish();
+      assert.equal(a.count("MobileRunCronJob"), givesUp ? 0 : 1);
+      assert.equal(result, givesUp ? "AbortError" : "answered");
+    });
+  }
+});

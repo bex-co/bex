@@ -12,7 +12,11 @@ import {
 } from "../../../features/capabilities/capability-policy";
 
 /** Sends one operation through the link: "sent", or why it was refused. */
-function send(name: string, granted: readonly CapabilityAction[]) {
+function send(
+  name: string,
+  granted: readonly CapabilityAction[],
+  signal?: AbortSignal,
+) {
   const uninstall = installAccessCheck((action) => granted.includes(action));
   let outcome = "";
   const link = ApolloLink.from([
@@ -23,12 +27,16 @@ function send(name: string, granted: readonly CapabilityAction[]) {
     link,
     {
       query: gql(`query ${name} { __typename }`),
-      context: { boundaryGeneration: dataBoundary.getGeneration() },
+      context: {
+        boundaryGeneration: dataBoundary.getGeneration(),
+        fetchOptions: { signal },
+      },
     },
     { client: {} as never },
   ).subscribe({
     next: () => (outcome = "sent"),
-    error: (error: Error) => (outcome = error.message),
+    error: (error: Error) =>
+      (outcome = error.name === "AbortError" ? error.name : error.message),
   });
   uninstall();
   return outcome;
@@ -47,6 +55,15 @@ describe("operation access", () => {
       ]);
       if (needed) expect([name, send(name, [needed])]).toEqual([name, "sent"]);
     }
+  });
+
+  it("sends no operation whose signal was aborted, whatever it needs", () => {
+    const caller = new AbortController();
+    for (const name of everything)
+      expect(send(name, CAPABILITY_ACTIONS, caller.signal)).toBe("sent");
+    caller.abort();
+    for (const name of everything)
+      expect(send(name, CAPABILITY_ACTIONS, caller.signal)).toBe("AbortError");
   });
 
   it("asks for the permission bex-api checks", () => {
