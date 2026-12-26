@@ -28,7 +28,7 @@ level = "INFO"
 
 [runtime]
 type = "kubernetes"
-execd_image = "ghcr.io/bex-co/bex-operator:sandbox-execd-517e1978bc02783be8448c5f0ecd2f41ff760db5@sha256:c6af695844cbb3ecd576fe51d743feb932b2f919bb71cfacbd2eaf83c81642dd"
+execd_image = "ghcr.io/bex-co/bex-operator:sandbox-execd-f6aa81d3f5759d574af166ce61f2c84f45416813@sha256:9b8c7560ba1d457b75eb964547bfc0cefed1abc7c5b44627161c9bc1bc3f5c1b"
 
 [storage]
 allowed_host_paths = []
