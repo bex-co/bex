@@ -10,7 +10,7 @@ const zhAgentEnvironment: Record<string, string> = {
     "GitHub 和模型提供方始终可访问。选择智能体沙箱还能访问哪些地址。",
   "agentEnvironment.tierRegistriesTitle": "软件包仓库（推荐）",
   "agentEnvironment.tierRegistriesDescription":
-    "智能体可以从 npm、PyPI、Go、Maven、crates、RubyGems 和 Docker Hub 安装依赖，从而构建和测试你的代码。",
+    "智能体可以从 npm、PyPI、Go、Maven、crates、RubyGems、Docker Hub、Quay、GitHub Container Registry 和 Alpine 安装依赖，从而构建和测试你的代码。",
   "agentEnvironment.tierCustomTitle": "自定义",
   "agentEnvironment.tierCustomDescription":
     "软件包仓库，加上你在下方列出的主机名。",

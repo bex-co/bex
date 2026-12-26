@@ -11,7 +11,7 @@ const koAgentEnvironment: Record<string, string> = {
     "GitHub와 모델 제공업체에는 항상 접근할 수 있습니다. 에이전트 샌드박스가 그 외에 접근할 수 있는 대상을 선택하세요.",
   "agentEnvironment.tierRegistriesTitle": "패키지 레지스트리 (권장)",
   "agentEnvironment.tierRegistriesDescription":
-    "에이전트가 npm, PyPI, Go, Maven, crates, RubyGems, Docker Hub에서 의존성을 설치할 수 있어 코드를 빌드하고 테스트할 수 있습니다.",
+    "에이전트가 npm, PyPI, Go, Maven, crates, RubyGems, Docker Hub, Quay, GitHub Container Registry, Alpine에서 의존성을 설치할 수 있어 코드를 빌드하고 테스트할 수 있습니다.",
   "agentEnvironment.tierCustomTitle": "사용자 지정",
   "agentEnvironment.tierCustomDescription":
     "패키지 레지스트리와 아래에 입력한 호스트 이름에 접근할 수 있습니다.",

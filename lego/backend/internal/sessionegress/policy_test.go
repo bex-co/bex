@@ -252,6 +252,45 @@ func TestDockerHubPullHostsAreInTheDefaultRegistryCatalog(t *testing.T) {
 	requireCatalogAdmits(t, "auth.docker.io", "registry-1.docker.io", "production.cloudfront.docker.com")
 }
 
+// w9-routine/170: a Dockerfile's `FROM quay.io/…` or `FROM ghcr.io/…` needs
+// the registry and the host its blob reads redirect to (the seven names of Red
+// Hat's firewall list for Quay, the one GitHub Packages uses), and `RUN apk
+// add` on the official Alpine image needs the package mirror that image names:
+// cdn.alpinelinux.org since Alpine 3.25, dl-cdn.alpinelinux.org before.
+func TestDockerfileHostsAreInTheDefaultRegistryCatalog(t *testing.T) {
+	requireCatalogAdmits(t, "quay.io", "cdn.quay.io", "cdn01.quay.io", "cdn02.quay.io",
+		"cdn03.quay.io", "cdn04.quay.io", "cdn05.quay.io", "cdn06.quay.io",
+		"ghcr.io", "pkg-containers.githubusercontent.com",
+		"cdn.alpinelinux.org", "dl-cdn.alpinelinux.org")
+}
+
+// The 32-host cap bounds one tenant's widening. The platform's catalog is
+// longer, and bex-api validates it as it starts: held to the cap, it would not
+// start. The rest of the validation still applies to it.
+func TestTheCatalogIsNotHeldToTheTenantCap(t *testing.T) {
+	if len(registryDomains) <= maxExtraDestinations {
+		t.Fatalf("the catalog has %d hosts: this test needs more than %d", len(registryDomains), maxExtraDestinations)
+	}
+	for name, config := range map[string]Config{
+		"built-in":   {},
+		"configured": {SetupRegistryDomains: DefaultRegistryDomains()},
+	} {
+		m, err := NewManager(fakePolicyClient(t), config)
+		if err != nil {
+			t.Fatalf("%s catalog: %v", name, err)
+		}
+		if got := m.RegistryDomains(); !slices.Equal(got, registryDomains) {
+			t.Errorf("%s catalog = %v, want %v", name, got, registryDomains)
+		}
+	}
+	if err := (Config{SetupRegistryDomains: append(DefaultRegistryDomains(), "*.quay.io")}).Validate(); err == nil {
+		t.Error("the catalog accepted a wildcard")
+	}
+	if _, err := ExtraDestinations(DefaultRegistryDomains()); !errors.Is(err, core.ErrBadRequest) {
+		t.Errorf("a tenant widening of %d hosts = %v, want bad request", len(registryDomains), err)
+	}
+}
+
 // requireCatalogAdmits checks that each host is in the default catalog, so
 // every allowlist posture and phase, a builder's included, admits it.
 func requireCatalogAdmits(t *testing.T, hosts ...string) {

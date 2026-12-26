@@ -191,6 +191,12 @@ func extraDestinations(entries []string, indexed bool) ([]string, error) {
 	if len(entries) > maxExtraDestinations {
 		return nil, invalidAllowlist("too_many_entries", noIndex, fmt.Sprintf("at most %d destinations are allowed", maxExtraDestinations))
 	}
+	return exactHostnames(entries, indexed)
+}
+
+// exactHostnames is extraDestinations without the tenant's cap on the number
+// of entries, which the platform's registry catalog is not held to.
+func exactHostnames(entries []string, indexed bool) ([]string, error) {
 	out := make([]string, 0, len(entries))
 	seen := make(map[string]struct{}, len(entries))
 	for at, raw := range entries {
@@ -253,7 +259,7 @@ func (c Config) normalized() (Config, error) {
 	if len(c.SetupRegistryDomains) == 0 {
 		c.SetupRegistryDomains = slices.Clone(registryDomains)
 	}
-	validated, err := ExtraDestinations(c.SetupRegistryDomains)
+	validated, err := exactHostnames(c.SetupRegistryDomains, true)
 	if err != nil {
 		return Config{}, fmt.Errorf("session egress: BEX_AGENT_SETUP_REGISTRIES: %w", err)
 	}
@@ -262,9 +268,9 @@ func (c Config) normalized() (Config, error) {
 }
 
 // DefaultRegistryDomains is the built-in package-registry catalog (npm, PyPI,
-// Go proxy, Maven, Gradle, crates, RubyGems, Docker Hub, and the Rust and
-// Node.js releases) a session reaches when BEX_AGENT_SETUP_REGISTRIES is
-// unset.
+// Go proxy, Maven, Gradle, crates, RubyGems, Docker Hub, Quay, GitHub's
+// container registry, Alpine's packages, and the Rust and Node.js releases) a
+// session reaches when BEX_AGENT_SETUP_REGISTRIES is unset.
 func DefaultRegistryDomains() []string { return slices.Clone(registryDomains) }
 
 // RegistryDomains is the validated registry catalog this Manager renders into
@@ -737,20 +743,52 @@ var githubDomains = []string{
 // for pulls (docs.docker.com/desktop/setup/allow-list, read 2026-11-22);
 // without it no layer downloads, so a session could not fetch the exact
 // Python patch its PYTHON_VERSION names (w4/m544).
+//
+// What a Dockerfile fetches beside Docker Hub (w9-routine/170):
+//   - cdn.alpinelinux.org is where the official Alpine image's own
+//     /etc/apk/repositories points since Alpine 3.25, and
+//     dl-cdn.alpinelinux.org where 3.24 and older do (over HTTPS since 3.13).
+//     Both serve Alpine's packages only.
+//   - quay.io answers a blob read with a redirect to one of its CDN names:
+//     the seven Red Hat's firewall list has for pulls, cdn.quay.io and
+//     cdn01 to cdn06 (access.redhat.com/articles/7084334, read 2026-12-25;
+//     cdn01 is the one observed).
+//   - ghcr.io redirects to pkg-containers.githubusercontent.com (observed
+//     2026-12-25), which serves GitHub Packages' container blobs only.
+//
+// Anyone with an account can publish an image on quay.io or ghcr.io, as on
+// Docker Hub, npm and PyPI above, so they are the same kind of destination.
+//
+// The Debian and Ubuntu mirrors are not here: those images' own sources are
+// http://, and a session's policy admits TCP 443 alone. Naming the mirrors
+// would only turn apt's DNS failure into 38 s of connection timeouts
+// (measured on production, 2026-12-25).
 var registryDomains = []string{
 	"auth.docker.io",
+	"cdn.alpinelinux.org",
+	"cdn.quay.io",
+	"cdn01.quay.io",
+	"cdn02.quay.io",
+	"cdn03.quay.io",
+	"cdn04.quay.io",
+	"cdn05.quay.io",
+	"cdn06.quay.io",
 	"crates.io",
+	"dl-cdn.alpinelinux.org",
 	"download.docker.com",
 	"files.pythonhosted.org",
+	"ghcr.io",
 	"index.crates.io",
 	"index.rubygems.org",
 	"nodejs.org",
+	"pkg-containers.githubusercontent.com",
 	"plugins-artifacts.gradle.org",
 	"plugins.gradle.org",
 	"production.cloudflare.docker.com",
 	"production.cloudfront.docker.com",
 	"proxy.golang.org",
 	"pypi.org",
+	"quay.io",
 	"registry-1.docker.io",
 	"registry.npmjs.org",
 	"registry.yarnpkg.com",

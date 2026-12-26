@@ -11,7 +11,7 @@ const ruAgentEnvironment: Record<string, string> = {
     "GitHub и поставщик модели доступны всегда. Выберите, что ещё доступно песочнице агента.",
   "agentEnvironment.tierRegistriesTitle": "Реестры пакетов (рекомендуется)",
   "agentEnvironment.tierRegistriesDescription":
-    "Агент может устанавливать зависимости из npm, PyPI, Go, Maven, crates, RubyGems и Docker Hub, чтобы собирать и тестировать ваш код.",
+    "Агент может устанавливать зависимости из npm, PyPI, Go, Maven, crates, RubyGems, Docker Hub, Quay, GitHub Container Registry и Alpine, чтобы собирать и тестировать ваш код.",
   "agentEnvironment.tierCustomTitle": "Свой набор",
   "agentEnvironment.tierCustomDescription":
     "Реестры пакетов и имена хостов, которые вы укажете ниже.",

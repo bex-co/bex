@@ -12,7 +12,7 @@ const deAgentEnvironment: Record<string, string> = {
     "GitHub und der Modellanbieter sind immer erreichbar. Wähle, was die Sandbox des Agents sonst noch erreichen kann.",
   "agentEnvironment.tierRegistriesTitle": "Paket-Registries (empfohlen)",
   "agentEnvironment.tierRegistriesDescription":
-    "Der Agent kann Abhängigkeiten von npm, PyPI, Go, Maven, crates, RubyGems und Docker Hub installieren und so deinen Code bauen und testen.",
+    "Der Agent kann Abhängigkeiten von npm, PyPI, Go, Maven, crates, RubyGems, Docker Hub, Quay, GitHub Container Registry und Alpine installieren und so deinen Code bauen und testen.",
   "agentEnvironment.tierCustomTitle": "Benutzerdefiniert",
   "agentEnvironment.tierCustomDescription":
     "Paket-Registries plus die Hostnamen, die du unten auflistest.",

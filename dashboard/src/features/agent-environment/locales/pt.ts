@@ -12,7 +12,7 @@ const ptAgentEnvironment: Record<string, string> = {
     "O GitHub e o provedor do modelo sempre são acessíveis. Escolha o que mais o sandbox do agente pode acessar.",
   "agentEnvironment.tierRegistriesTitle": "Registros de pacotes (recomendado)",
   "agentEnvironment.tierRegistriesDescription":
-    "O agente pode instalar dependências do npm, PyPI, Go, Maven, crates, RubyGems e Docker Hub, para conseguir fazer build e testar seu código.",
+    "O agente pode instalar dependências do npm, PyPI, Go, Maven, crates, RubyGems, Docker Hub, Quay, GitHub Container Registry e Alpine, para conseguir fazer build e testar seu código.",
   "agentEnvironment.tierCustomTitle": "Personalizado",
   "agentEnvironment.tierCustomDescription":
     "Registros de pacotes mais os hostnames que você listar abaixo.",

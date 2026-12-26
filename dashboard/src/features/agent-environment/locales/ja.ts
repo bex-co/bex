@@ -11,7 +11,7 @@ const jaAgentEnvironment: Record<string, string> = {
     "GitHub とモデルプロバイダーには常にアクセスできます。エージェントのサンドボックスがそれ以外にアクセスできる範囲を選択してください。",
   "agentEnvironment.tierRegistriesTitle": "パッケージレジストリ（推奨）",
   "agentEnvironment.tierRegistriesDescription":
-    "エージェントは npm、PyPI、Go、Maven、crates、RubyGems、Docker Hub から依存関係をインストールできるため、コードのビルドとテストが可能です。",
+    "エージェントは npm、PyPI、Go、Maven、crates、RubyGems、Docker Hub、Quay、GitHub Container Registry、Alpine から依存関係をインストールできるため、コードのビルドとテストが可能です。",
   "agentEnvironment.tierCustomTitle": "カスタム",
   "agentEnvironment.tierCustomDescription":
     "パッケージレジストリに加えて、下に指定したホスト名にアクセスできます。",

@@ -37,7 +37,7 @@ const enAgentEnvironment: Record<string, TranslationEntry> = {
   },
   "agentEnvironment.tierRegistriesDescription": {
     message:
-      "The agent can install dependencies from npm, PyPI, Go, Maven, crates, RubyGems and Docker Hub, so it can build and test your code.",
+      "The agent can install dependencies from npm, PyPI, Go, Maven, crates, RubyGems, Docker Hub, Quay, GitHub Container Registry and Alpine, so it can build and test your code.",
     description: "Description of the registries network tier",
   },
   "agentEnvironment.tierCustomTitle": {
