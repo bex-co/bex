@@ -148,9 +148,9 @@ func deliverPush(t *testing.T, files PushFileLister, manual bool, body []byte, a
 	return out, h
 }
 
-// TestCutFileListNeverIgnoresAPush (w2/m1206/t001): GitHub lists at most
-// 3,000 files per commit and 2,048 commits per push, so a push at either cap
-// deploys a service its listed files would leave alone, with no GitHub
+// TestCutFileListNeverIgnoresAPush (w2/m1206/t001, w2/150): GitHub lists at
+// most 3,000 files per commit and 1,000 commits per push, so a push at either
+// cap deploys a service its listed files would leave alone, with no GitHub
 // request; one under both caps is judged by its files as before.
 func TestCutFileListNeverIgnoresAPush(t *testing.T) {
 	split := func(paths []string) [][]string { return [][]string{paths} }
@@ -161,8 +161,8 @@ func TestCutFileListNeverIgnoresAPush(t *testing.T) {
 	}{
 		{"one commit listing 3,000 files", split(files("docs", 3000)), true},
 		{"one commit listing 2,999 files", split(files("docs", 2999)), false},
-		{"2,048 commits", eachFile(files("docs", 2048)), true},
-		{"2,047 commits", eachFile(files("docs", 2047)), false},
+		{"1,000 commits", eachFile(files("docs", 1000)), true},
+		{"999 commits", eachFile(files("docs", 999)), false},
 	} {
 		for _, trigger := range []string{"commit", checksPassTrigger} {
 			for _, byFilter := range []bool{false, true} {
@@ -348,8 +348,9 @@ func TestBlueprintSyncsWhenItsFileChangedUnlisted(t *testing.T) {
 		{name: "missing at both"},
 	} {
 		for kind, d := range map[string]pushDelivery{
-			"cut list":   {before: pushBefore, commits: [][]string{files("docs", 3000)}},
-			"force push": {before: pushBefore, forced: true, installation: 7, commits: [][]string{{"docs/readme.md"}}},
+			"cut list":      {before: pushBefore, commits: [][]string{files("docs", 3000)}},
+			"1,000 commits": {before: pushBefore, commits: eachFile(files("docs", 1000))},
+			"force push":    {before: pushBefore, forced: true, installation: 7, commits: [][]string{{"docs/readme.md"}}},
 		} {
 			t.Run(kind+" "+c.name, func(t *testing.T) {
 				var reads []string

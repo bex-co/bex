@@ -36,12 +36,16 @@ type PushFileLister interface {
 	ChangedFiles(ctx context.Context, installationID int64, repoURL, base, head string) ([]string, error)
 }
 
-// GitHub's caps on a push payload, from the push schema in
-// github/rest-api-description: "A maximum of 3000 changed files will be
-// reported per commit" and "The array includes a maximum of 2048 commits".
+// GitHub's caps on a push payload. Its push schema (github/rest-api-description,
+// and docs.github.com's webhook-events-and-payloads#push) says "A maximum of
+// 3000 changed files will be reported per commit" and "The array includes a
+// maximum of 2048 commits". What GitHub sends lists fewer commits: on
+// 2026-12-26 three pushes of 2,000 commits each listed only their newest
+// 1,000, while a push of 1,000 commits arrived whole (w2/m1207/t009). A list
+// at the smaller cap may be cut.
 const (
 	maxPushCommitFiles = 3000
-	maxPushCommits     = 2048
+	maxPushCommits     = 1000
 )
 
 // pushCompareTimeout bounds the one compare a force push may need.
