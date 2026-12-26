@@ -1,4 +1,5 @@
 import { readRepoVectors } from "@/test/repo-vectors";
+import { contrast, type Rgb } from "@/test/theme-tokens";
 import { describe, it, expect } from "vitest";
 import {
   MAX_STYLED_SPANS,
@@ -123,19 +124,26 @@ describe("parseAnsi SGR", () => {
         expect(classOf(spans, "before")).toContain(name);
         expect(classOf(spans, "after")).not.toContain(name);
       }
-      expect(classOf(spans, "after")).toContain("text-red-700");
-      expect(spans[1].style?.backgroundColor).toBe("rgb(0, 0, 238)");
+      expect(spans[1].style).toEqual({
+        color: "rgb(205, 0, 0)",
+        backgroundColor: "rgb(0, 0, 238)",
+      });
     },
   );
 
   it("resets foreground and background independently of other attributes", () => {
     const spans = parseAnsi(
-      `${ESC}[1;97;104mboth${ESC}[39mbackground${ESC}[49mplain`,
+      `${ESC}[1;93;104mboth${ESC}[39mbackground${ESC}[49mplain`,
     );
-    expect(spans[0].className).toContain("text-neutral-900");
-    expect(spans[0].style?.backgroundColor).toBe("rgb(92, 92, 255)");
+    expect(spans[0].style).toEqual({
+      color: "rgb(255, 255, 0)",
+      backgroundColor: "rgb(92, 92, 255)",
+    });
     expect(spans[1].className).toBe("font-semibold");
-    expect(spans[1].style?.backgroundColor).toBe("rgb(92, 92, 255)");
+    expect(spans[1].style).toEqual({
+      color: "rgb(255, 255, 255)",
+      backgroundColor: "rgb(92, 92, 255)",
+    });
     expect(spans[2]).toEqual({ text: "plain", className: "font-semibold" });
   });
 
@@ -156,6 +164,57 @@ describe("parseAnsi SGR", () => {
   it("coalesces a run into one span per style change", () => {
     const spans = parseAnsi(`plain ${ESC}[31mred text${ESC}[39m plain`);
     expect(spans.map((s) => s.text)).toEqual(["plain ", "red text", " plain"]);
+  });
+});
+
+describe("parseAnsi text on a background", () => {
+  const rgb = (value = "") =>
+    (value.match(/\d+/g) ?? []).map((v) => Number(v) / 255) as Rgb;
+  /** Both colors are inline, with no class for the theme to change, so the
+   * ratio is the same in light and in dark. */
+  const contrastOf = (codes: string) => {
+    const [{ className, style }] = parseAnsi(`${ESC}[${codes}mtext`);
+    expect(className).toBe("");
+    return contrast(rgb(style?.color), rgb(style?.backgroundColor));
+  };
+
+  it.each([
+    ["37;41", 4.6],
+    ["97;41", 5.8],
+    ["30;43", 12.3],
+    ["30;42", 9.7],
+    ["37;40", 16.7],
+    ["37;44", 7.5],
+  ])("draws %s with a terminal's contrast", (codes, terminal) => {
+    expect(contrastOf(codes)).toBeCloseTo(terminal, 1);
+  });
+
+  it("draws text without a color in black or white, whichever reads", () => {
+    const basic = Array.from({ length: 8 }, (_, i) => [40 + i, 100 + i]).flat();
+    for (const codes of [...basic, "48;5;220", "48;5;243", "48;2;0;0;128"]) {
+      expect(contrastOf(`${codes}`), `${codes}`).toBeGreaterThanOrEqual(4.5);
+    }
+    const colorOf = (codes: string) =>
+      parseAnsi(`${ESC}[${codes}mtext`)[0].style?.color;
+    expect(colorOf("44")).toBe("rgb(255, 255, 255)");
+    expect(colorOf("47")).toBe("rgb(0, 0, 0)");
+  });
+
+  it("keeps a 256-color or true color text as the tool chose it", () => {
+    for (const [codes, color] of [
+      ["38;5;240;41", "rgb(88, 88, 88)"],
+      ["48;5;21;38;2;1;2;3", "rgb(1, 2, 3)"],
+    ]) {
+      expect(parseAnsi(`${ESC}[${codes}mtext`)[0].style?.color).toBe(color);
+    }
+  });
+
+  it("goes back to the theme's color where the background ends", () => {
+    expect(parseAnsi(`${ESC}[37;41m FAIL ${ESC}[49m in 2 s`)[1]).toEqual({
+      text: " in 2 s",
+      className: "text-neutral-700 dark:text-neutral-300",
+      style: undefined,
+    });
   });
 });
 

@@ -72,7 +72,12 @@ const FG_DARK: readonly string[] = [
   "#f5f5f5", // 15 bright white (neutral-100)
 ];
 
-const BG_RGB: ReadonlyArray<readonly [number, number, number]> = [
+type Rgb = readonly [number, number, number];
+
+// The same 16 as a terminal draws them (the standard xterm RGB). As in the
+// dashboard, a span with a background takes both of its colors from here: a
+// text shade picked for the page can vanish on a color that is not the page's.
+const TERMINAL_RGB: readonly Rgb[] = [
   [0, 0, 0],
   [205, 0, 0],
   [0, 205, 0],
@@ -260,20 +265,18 @@ export function ansiSpanStyle(
     hasStyle = true;
   }
 
-  if (span.fg?.kind === "basic") {
-    style.color = (isDark ? FG_DARK : FG_LIGHT)[span.fg.index];
+  if (span.bg) {
+    const background = terminalRgb(span.bg);
+    style.backgroundColor = css(background);
+    style.color = css(
+      span.fg ? terminalRgb(span.fg) : blackOrWhiteOn(background),
+    );
     hasStyle = true;
-  } else if (span.fg?.kind === "rgb") {
-    style.color = css(span.fg.r, span.fg.g, span.fg.b);
-    hasStyle = true;
-  }
-
-  if (span.bg?.kind === "basic") {
-    const [r, g, b] = BG_RGB[span.bg.index];
-    style.backgroundColor = css(r, g, b);
-    hasStyle = true;
-  } else if (span.bg?.kind === "rgb") {
-    style.backgroundColor = css(span.bg.r, span.bg.g, span.bg.b);
+  } else if (span.fg) {
+    style.color =
+      span.fg.kind === "basic"
+        ? (isDark ? FG_DARK : FG_LIGHT)[span.fg.index]
+        : css(terminalRgb(span.fg));
     hasStyle = true;
   }
 
@@ -378,8 +381,26 @@ function rgbColor(r: number, g: number, b: number): AnsiColor | undefined {
   return ok(r) && ok(g) && ok(b) ? { kind: "rgb", r, g, b } : undefined;
 }
 
-function css(r: number, g: number, b: number): string {
+function css([r, g, b]: Rgb): string {
   return `rgb(${r}, ${g}, ${b})`;
+}
+
+function terminalRgb(color: AnsiColor): Rgb {
+  return color.kind === "basic"
+    ? TERMINAL_RGB[color.index]
+    : [color.r, color.g, color.b];
+}
+
+/** Black or white, whichever has more contrast with a background: at a WCAG
+ * relative luminance of 0.179 they have the same. */
+function blackOrWhiteOn(background: Rgb): Rgb {
+  const [r, g, b] = background.map((value) => {
+    const c = value / 255;
+    return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.179
+    ? [0, 0, 0]
+    : [255, 255, 255];
 }
 
 function sameColor(

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   blockAfter,
+  contrast,
   css,
   DARK,
   DARK_HC,
@@ -23,18 +24,6 @@ import {
 // High Contrast Mode's twin of each theme (w3/m531) is held to a stricter bar:
 // 7:1 for text (WCAG AAA) and 4.5:1 for the focus ring and for the borders and
 // inputs that identify a control.
-
-const decode = (x: number) =>
-  x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4;
-
-function luminance([r, g, b]: Rgb): number {
-  return 0.2126 * decode(r) + 0.7152 * decode(g) + 0.0722 * decode(b);
-}
-
-function contrast(a: Rgb, b: Rgb): number {
-  const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x);
-  return (hi + 0.05) / (lo + 0.05);
-}
 
 /** `top` over `bottom`, blended in sRGB as CSS does. */
 function over(top: Colour, bottom: Rgb): Rgb {

@@ -50,6 +50,19 @@ export function parseOklch(value: string): Colour {
   return { rgb: oklch(lightness, Number(match[3]), Number(match[4])), alpha };
 }
 
+const decode = (x: number) =>
+  x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4;
+
+function luminance([r, g, b]: Rgb): number {
+  return 0.2126 * decode(r) + 0.7152 * decode(g) + 0.0722 * decode(b);
+}
+
+/** WCAG contrast ratio of two colours, 1 to 21. */
+export function contrast(a: Rgb, b: Rgb): number {
+  const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+  return (hi + 0.05) / (lo + 0.05);
+}
+
 /** `#rrggbb`, each channel rounded to the nearest of 256. */
 const hex = (rgb: Rgb) =>
   `#${rgb

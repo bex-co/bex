@@ -39,8 +39,9 @@ export interface AnsiSpan {
   text: string;
   /** Tailwind classes: the theme-aware 16-color palette + text decorations. */
   className: string;
-  /** Set only for the 256-color cube / truecolor, which cannot be expressed as
-   *  a static class. Undefined when the className carries the whole style. */
+  /** Set only for a background and the text on it, and for the 256-color cube /
+   *  truecolor, which cannot be expressed as a static class. Undefined when the
+   *  className carries the whole style. */
   style?: AnsiStyle;
 }
 
@@ -68,10 +69,13 @@ const FG_CLASS = [
   "text-neutral-900 dark:text-neutral-100", // 15 bright white
 ];
 
-// Backgrounds have no honest theme-aware mapping (a tool that paints a red
-// block means a red block), so the 16 base backgrounds use the standard xterm
-// RGB directly.
-const BG_RGB: ReadonlyArray<readonly [number, number, number]> = [
+type Rgb = readonly [number, number, number];
+
+// The same 16 as a terminal draws them (the standard xterm RGB). Backgrounds
+// have no honest theme-aware mapping (a tool that paints a red block means a
+// red block), so a span with a background takes both of its colors from here:
+// a text shade picked for the page can vanish on a color that is not the page's.
+const TERMINAL_RGB: readonly Rgb[] = [
   [0, 0, 0],
   [205, 0, 0],
   [0, 205, 0],
@@ -356,8 +360,26 @@ function rgbColor(r: number, g: number, b: number): Color | undefined {
   return ok(r) && ok(g) && ok(b) ? { kind: "rgb", r, g, b } : undefined;
 }
 
-function css(r: number, g: number, b: number): string {
+function css([r, g, b]: Rgb): string {
   return `rgb(${r}, ${g}, ${b})`;
+}
+
+function terminalRgb(color: Color): Rgb {
+  return color.kind === "basic"
+    ? TERMINAL_RGB[color.index]
+    : [color.r, color.g, color.b];
+}
+
+/** Black or white, whichever has more contrast with a background: at a WCAG
+ * relative luminance of 0.179 they have the same. */
+function blackOrWhiteOn(background: Rgb): Rgb {
+  const [r, g, b] = background.map((value) => {
+    const c = value / 255;
+    return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.179
+    ? [0, 0, 0]
+    : [255, 255, 255];
 }
 
 // One resolved style per distinct SGR state. Consecutive cells share the SGR
@@ -383,16 +405,14 @@ function attrsFor(sgr: Sgr): { className: string; style?: AnsiStyle } {
   // Vite's context lines) — opacity reads as dim against any theme.
   if (sgr.dim) classes.push("opacity-70");
 
-  if (sgr.fg?.kind === "basic") classes.push(FG_CLASS[sgr.fg.index]);
-  else if (sgr.fg?.kind === "rgb")
-    style.color = css(sgr.fg.r, sgr.fg.g, sgr.fg.b);
-
-  if (sgr.bg?.kind === "basic") {
-    const [r, g, b] = BG_RGB[sgr.bg.index];
-    style.backgroundColor = css(r, g, b);
-  } else if (sgr.bg?.kind === "rgb") {
-    style.backgroundColor = css(sgr.bg.r, sgr.bg.g, sgr.bg.b);
-  }
+  if (sgr.bg) {
+    const background = terminalRgb(sgr.bg);
+    style.backgroundColor = css(background);
+    style.color = css(
+      sgr.fg ? terminalRgb(sgr.fg) : blackOrWhiteOn(background),
+    );
+  } else if (sgr.fg?.kind === "basic") classes.push(FG_CLASS[sgr.fg.index]);
+  else if (sgr.fg) style.color = css(terminalRgb(sgr.fg));
 
   const attrs = {
     className: classes.join(" "),

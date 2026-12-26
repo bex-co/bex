@@ -121,7 +121,7 @@ describe("parseAnsi SGR", () => {
       const after = styleOf(spans, "after") as Record<string, unknown>;
       expect(before[prop] !== undefined).toBe(true);
       expect(after[prop]).toBe(undefined);
-      expect(after.color).toBe("#b91c1c");
+      expect(after.color).toBe("rgb(205, 0, 0)");
       expect(after.backgroundColor).toBe("rgb(0, 0, 238)");
     }
   });
@@ -129,6 +129,62 @@ describe("parseAnsi SGR", () => {
   it("coalesces a run into one span per style change", () => {
     const spans = parseAnsi(`plain ${ESC}[31mred text${ESC}[39m plain`);
     expect(spans.map((s) => s.text)).toEqual(["plain ", "red text", " plain"]);
+  });
+});
+
+describe("ansiSpanStyle text on a background", () => {
+  const luminance = (value: unknown) => {
+    const [r, g, b] = (String(value).match(/\d+/g) ?? []).map((v) => {
+      const c = Number(v) / 255;
+      return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+    });
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+  const styleFor = (codes: string, isDark: boolean) =>
+    styleOf(parseAnsi(`${ESC}[${codes}mtext`), "text", isDark);
+  const contrastOf = (codes: string, isDark: boolean) => {
+    const style = styleFor(codes, isDark);
+    const [hi, lo] = [
+      luminance(style?.color),
+      luminance(style?.backgroundColor),
+    ].sort((x, y) => y - x);
+    return (hi + 0.05) / (lo + 0.05);
+  };
+
+  it("has a terminal's contrast in light and dark", () => {
+    const terminal: Array<[string, number]> = [
+      ["37;41", 4.6],
+      ["97;41", 5.8],
+      ["30;43", 12.3],
+      ["30;42", 9.7],
+      ["37;40", 16.7],
+      ["37;44", 7.5],
+    ];
+    for (const [codes, ratio] of terminal) {
+      expect(contrastOf(codes, false)).toBeCloseTo(ratio, 1);
+      expect(contrastOf(codes, true)).toBeCloseTo(ratio, 1);
+    }
+  });
+
+  it("draws text without a color in black or white, whichever reads", () => {
+    const basic = Array.from({ length: 8 }, (_, i) => [40 + i, 100 + i]).flat();
+    for (const codes of [...basic, "48;5;220", "48;5;243", "48;2;0;0;128"]) {
+      expect(contrastOf(`${codes}`, false) >= 4.5).toBe(true);
+      expect(contrastOf(`${codes}`, true) >= 4.5).toBe(true);
+    }
+    expect(styleFor("44", false)?.color).toBe("rgb(255, 255, 255)");
+    expect(styleFor("47", true)?.color).toBe("rgb(0, 0, 0)");
+  });
+
+  it("keeps a 256-color or true color text as the tool chose it", () => {
+    expect(styleFor("38;5;240;41", false)?.color).toBe("rgb(88, 88, 88)");
+    expect(styleFor("48;5;21;38;2;1;2;3", true)?.color).toBe("rgb(1, 2, 3)");
+  });
+
+  it("goes back to the theme's color where the background ends", () => {
+    const spans = parseAnsi(`${ESC}[37;41m FAIL ${ESC}[49m in 2 s`);
+    expect(styleOf(spans, "in 2 s", false)).toEqual({ color: "#404040" });
+    expect(styleOf(spans, "in 2 s", true)).toEqual({ color: "#d4d4d4" });
   });
 });
 
