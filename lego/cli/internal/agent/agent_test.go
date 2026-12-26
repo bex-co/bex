@@ -652,8 +652,10 @@ func TestRunDoesNotRetryARefusal(t *testing.T) {
 func TestWaitTimesOutWith124(t *testing.T) {
 	f := newFakeAPI(t)
 	f.script["ags-slow1"] = []string{stateWorking}
-	_, stderr, code := run(t, f.deps(t).deps, "wait", "ags-slow1", "--timeout", "30ms")
-	if code != exitTimeout || !strings.Contains(stderr, "ags-slow1 still working after 30ms") {
+	// Long enough for the first answer on a busy machine: the message names a
+	// session only once its state was read.
+	_, stderr, code := run(t, f.deps(t).deps, "wait", "ags-slow1", "--timeout", "1s")
+	if code != exitTimeout || !strings.Contains(stderr, "ags-slow1 still working after 1s") {
 		t.Fatalf("exit %d stderr %q", code, stderr)
 	}
 }
