@@ -113,6 +113,26 @@ func TestPGJobRunsAreRecordedAsTheyRan(t *testing.T) {
 	}
 }
 
+// A failed job's reason is copied from the AppJob's status message, whose
+// image-pull failure quotes the kubelet's Waiting message (a registry
+// error). jobs.reason is a text column Postgres refuses to hold NUL or
+// invalid UTF-8 in (SQLSTATE 22021), so an unstorable reason failed the
+// observe UPDATE and the job was never recorded failed — the reconciler
+// retried it forever, as an unstorable cancel reason kept its deploy open.
+func TestPGObserveJobReasonIsStorable(t *testing.T) {
+	s, ctx := newBillingTestStore(t)
+	tenant, service := seedDiskApp(t, ctx, s)
+	j, err := s.CreateJob(ctx, Job{ID: id.New(id.Job), ServiceName: service, TenantID: tenant, StartCommand: "echo hi", PlanID: "plan-srv-006", Status: JobPending})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.ObserveJob(ctx, j.ID, JobFailed, nil, nil, "The job's image could not be pulled: registry said \x00\xffnot found")
+	want := "The job's image could not be pulled: registry said not found"
+	if err != nil || got.Status != JobFailed || got.Reason != want {
+		t.Fatalf("failed job = %+v, %v; want reason %q", got, err, want)
+	}
+}
+
 func TestPGMissingJobUsesCurrentCancelIntent(t *testing.T) {
 	s, ctx := newBillingTestStore(t)
 	tenant, service := seedDiskApp(t, ctx, s)
