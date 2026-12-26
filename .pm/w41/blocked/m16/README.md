@@ -1,6 +1,6 @@
 # w41 · m16 — A static site's build command can run `poetry` and `uv`, as Render's static image provides them
 
-**Worker:** worker41 **Goal:** a static site whose project asks for Python builds with the Python, Poetry and uv a Python service gets, so a docs site whose command runs `poetry install && poetry run mkdocs build` or `uv sync && uv run mkdocs build` builds on bex as it does on Render. **Status:** todo (t001 to t008 done)
+**Worker:** worker41 **Goal:** a static site whose project asks for Python builds with the Python, Poetry and uv a Python service gets, so a docs site whose command runs `poetry install && poetry run mkdocs build` or `uv sync && uv run mkdocs build` builds on bex as it does on Render. **Status:** blocked (t001 to t008 done in `34dfcd341c`; t009 waits for a production pin that carries it)
 
 ## Tasks (in order)
 
@@ -32,10 +32,10 @@ Total: **10 tasks, about 6h15m**.
 
 ## Source + Goal linkage
 
-- **Source:** [w41/040](../done/040.md), found by [w41/039](../done/039.md) (2026-12-26). It was promoted 2026-12-26 by `/loopx w41` at `ffe7a2fc51`.
+- **Source:** [w41/040](../../done/040.md), found by [w41/039](../../done/039.md) (2026-12-26). It was promoted 2026-12-26 by `/loopx w41` at `ffe7a2fc51`.
 - **bex:** `ResolveNativeBuildExact` adds Poetry and uv only for a Python service (`runtime == nativePythonRuntime`, `lego/operator/internal/build/nativeresolve.go`). `addNativeStaticCompanions` gives a static site Python and a virtualenv only for a regular root `requirements.txt` (w41/035), and no Poetry or uv.
 - **Render:**
-  - A static site's build `PATH` holds `/home/render/envwrappers`, `/opt/render/project/poetry/bin`, `/opt/render/project/uv/bin` and `/home/render/.python-poetry/bin` ([w6/187](../../w6/done/187.md), a live read of 2026-11-29).
+  - A static site's build `PATH` holds `/home/render/envwrappers`, `/opt/render/project/poetry/bin`, `/opt/render/project/uv/bin` and `/home/render/.python-poetry/bin` ([w6/187](../../../w6/done/187.md), a live read of 2026-11-29).
   - In 2024 a static site's `poetry install --with docs && poetry run mkdocs build` printed `==> Using Python version 3.12.4 via environment variable PYTHON_VERSION`, its docs line, `==> Using Poetry version 1.8.3 via environment variable POETRY_VERSION`, its docs line, `==> Installing Poetry version 1.8.3` and Poetry's installer output. The wrapper `/home/render/envwrappers/poetry` then failed, and Render's staff fixed "static site builds not including poetry on the $PATH" ([Render community topic 24069](https://web.archive.org/web/20250209105810/https://community.render.com/t/poetry-install-broken-mkdocs-project/24069), 2024-08-16). So `PYTHON_VERSION` and `POETRY_VERSION` apply to a static site, and the lines print when the command first runs the tool.
   - In 2026 the static image's `python3` wrapper installs Python and Poetry 2.1.3 on first use and prints it (`Installing Poetry (2.1.3)`), and the image sets `UV_NO_MANAGED_PYTHON`, which uv refused beside `UV_PYTHON_PREFERENCE` (farevalon/hv_game#25 and #26, 2026-12-21; a static site with a root `uv.lock`).
   - A static site whose root holds no Python file runs `pip install "uv==0.13.10" && uv venv --python "$PYTHON_VERSION" … && uv sync` (mikewcasale/agent-k's `render.yaml`, 2026-11-26).
@@ -43,7 +43,7 @@ Total: **10 tasks, about 6h15m**.
   - Render installs on first use. bex cannot install a pinned Python mid-command, and installing Python, Poetry and uv into every static site's build would cost every site's build and its layer cache. So the resolve phase adds them when the project asks for Python: a regular root `requirements.txt`, `pyproject.toml`, `poetry.lock`, `uv.lock` or `.python-version`, or a `PYTHON_VERSION` or `POETRY_VERSION` in the build's environment. `UV_VERSION` alone is not one: as for a Python service, only a `uv.lock` adds uv, and `UV_VERSION` picks its release.
   - Poetry and uv come from the Python service's own path, unchanged: `ResolveNativePoetry`, `ResolveNativeUV` (a `uv.lock`, on `UV_VERSION`'s release or the dated default) and `nativePythonToolInstall`.
   - A site whose only Python signal is its build command (`cd docs && poetry install`, with no root file or version variable) is follow-up work, filed by t005, because the resolve phase does not see the command.
-- **Goal linkage:** Render parity first ([ADR008](../../../docs/ADR008-vision.md#render-parity-first)).
+- **Goal linkage:** Render parity first ([ADR008](../../../../docs/ADR008-vision.md#render-parity-first)).
 - **Expected outcome:** MkDocs and Sphinx sites managed with Poetry or uv deploy on bex with Render's build command unchanged.
 - **Why now:** w41/035 and w41/039 gave a static site Python only for a `requirements.txt`. A Poetry or uv docs site is the next most common Python static site, and it still fails with `poetry: command not found` or `uv: command not found`.
 - **Render parity:** included. The build's tools and its build log are customer-facing. No REST, GraphQL or MCP field changes.
