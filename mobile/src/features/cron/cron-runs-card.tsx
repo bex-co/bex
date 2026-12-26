@@ -34,6 +34,7 @@ import {
   MobileRunCronJobDocument,
   type MobileCronRunsQuery,
 } from "@/generated-graphql";
+import { statusToneColor } from "@/features/resources/resource-groups";
 import { isLifecycleSuspended } from "@/features/services/lifecycle";
 import {
   executableSnapshot,
@@ -546,7 +547,10 @@ function CronRunRow({
   const theme = useTheme().colorTheme;
   const largeText = useLargeText();
   const duration = cronRunDuration(run);
-  const active = isActiveCronRun(run.status);
+  // Not the green of "running", which is a healthy service's status.
+  const statusColor = isActiveCronRun(run.status)
+    ? theme.warning
+    : statusToneColor(run.status, theme);
   return (
     <View
       style={[
@@ -582,12 +586,7 @@ function CronRunRow({
           </Text>
         ) : null}
       </View>
-      <Label
-        style={[
-          styles.status,
-          { color: active ? theme.warning : theme.mutedForeground },
-        ]}
-      >
+      <Label style={[styles.status, { color: statusColor }]}>
         {t(`cron.status.${cronStatusKey(run.status)}`)}
       </Label>
     </View>

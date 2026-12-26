@@ -49,7 +49,7 @@
 - [x] [037](done/037.md) — Mobile QA tooling: `tap` and `drag` can fail every time, with no reason, until the simulator's test daemon restarts
 - [x] [038](done/038.md) — Mobile: every release build says "Push is not configured for this build", so nobody can turn alerts on (~45m, major) ← from the 2026-12-25 `mobile-qa` run
 - [ ] [039](blocked/039.md) — **BLOCKED (needs the user: put the Expo access token in `.env` and run `scripts/push-secret.sh`, or say that phone push stays off)** — Production sends no phone alerts: the Secret `bex-push` is missing since the 2026-12-18 rebuild (~1h, major; steps 1–3 done 2026-12-25: a gauge and a daily warning for each push transport, all 52 optional settings compared with production and no other one lost, the runbook corrected) ← from the 2026-12-25 `mobile-qa` run
-- [ ] [040](040.md) — Mobile: a service's timeline does not say how a cron run ended, and a failed run looks like a successful one (~30m, minor) ← from the 2026-12-25 `mobile-qa` run
+- [x] [040](done/040.md) — Mobile: a service's timeline does not say how a cron run ended, and a failed run looks like a successful one (~30m, minor) ← from the 2026-12-25 `mobile-qa` run
 - [ ] [041](041.md) — Dashboard and mobile: log text on a colored background cannot be read (~45m, minor) ← from the 2026-12-25 `mobile-qa` run
 - [ ] [042](042.md) — Mobile: a log view with no lines says that request logs were left out, and to search a time range the app does not have (~30m, minor) ← from the 2026-12-25 `mobile-qa` run
 - [ ] [043](043.md) — Test flake: `TestBrokerLookupClientJoinsConcurrentMisses` fails on a loaded machine, because a late lookup can send a second request (~20m, minor) ← from w42-routine/039's gate run

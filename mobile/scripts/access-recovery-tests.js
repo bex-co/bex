@@ -3234,6 +3234,95 @@ test("a failed deploy and its event show the server's reason, and a rollback's r
   }
 });
 
+test("a cron run's outcome is on its event and has its color, there and in the history", async () => {
+  const { StyleSheet } = adapters["react-native"];
+  const { colorTheme } = require("../src/common/theme").themes.light;
+  const f = await openService(["tea-a"], ["can_view_activity"], {
+    type: "cron_job",
+  });
+  const time = (minute) => formatTimestamp(minuteOf(minute), locale);
+  const { types, reason, branchTransition } = translations.en.events;
+  const vocabulary = translations.en.vocabulary;
+  const history = translations.en.cron.status;
+  // bex-api sends "" for each text that an event does not have.
+  const event = (minute, type, details) => ({
+    ...eventRow(minute, type),
+    details: {
+      __typename: "ServiceEventDetails",
+      deployStatus: "",
+      status: "",
+      failureReason: "",
+      reasonCode: "",
+      branchFrom: "",
+      branchTo: "",
+      ...details,
+    },
+  });
+  try {
+    await replyNotification(f, "MobileCronRuns", {
+      cronJobRuns: ["running", "unsuccessful", "canceled", "successful"].map(
+        (status, number) => cronRun(number, status),
+      ),
+    });
+    await replyNotification(f, "MobileDeployHistory", { deploys: [] });
+    await replyNotification(f, "MobileServiceEvents", {
+      serviceEvents: [
+        event(24, "cron_job_run_started"),
+        event(23, "cron_job_run_ended", {
+          status: "failed",
+          reasonCode: "non_zero_exit",
+        }),
+        event(22, "cron_job_run_ended", { status: "canceled" }),
+        event(21, "cron_job_run_ended", { status: "succeeded" }),
+        event(20, "branch_deleted", { branchFrom: "feature" }),
+      ],
+    });
+    const page = lines(f.root.container);
+    const ended = types.cron_job_run_ended;
+    assert.deepEqual(
+      page.slice(page.indexOf(translate("activity.timelineTitle")) + 1),
+      [
+        [types.cron_job_run_started, time(24)],
+        [
+          ended,
+          vocabulary.status.failed,
+          time(23),
+          reason.replace("%{reason}", vocabulary.reason.non_zero_exit),
+        ],
+        [ended, vocabulary.status.canceled, time(22)],
+        [ended, vocabulary.status.succeeded, time(21)],
+        [
+          types.branch_deleted,
+          time(20),
+          branchTransition.replace("%{from}", "feature").replace("%{to}", "—"),
+        ],
+      ].flat(),
+    );
+    const outcomes = [vocabulary.status, history].flatMap(Object.values);
+    assert.deepEqual(
+      f.root.container
+        .queryAll((node) => node.type === "Text")
+        .slice(page.indexOf(translate("cron.title")))
+        .map((text) => [
+          text.children.join(""),
+          StyleSheet.flatten(text.props.style).color,
+        ])
+        .filter(([text]) => outcomes.includes(text)),
+      [
+        [history.running, colorTheme.warning],
+        [history.failed, colorTheme.error],
+        [history.canceled, colorTheme.mutedForeground],
+        [history.successful, colorTheme.success],
+        [vocabulary.status.failed, colorTheme.error],
+        [vocabulary.status.canceled, colorTheme.mutedForeground],
+        [vocabulary.status.succeeded, colorTheme.success],
+      ],
+    );
+  } finally {
+    await f.close();
+  }
+});
+
 test("a service page names its type and status in the chosen language", async () => {
   const f = await fixture(() =>
     React.createElement(

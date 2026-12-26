@@ -313,9 +313,10 @@ function TimelineRow({ item }: { item: TimelineItem }) {
   const largeText = useLargeText();
   const theme = useTheme().colorTheme;
   const isDeploy = item.kind === "deploy";
+  // "||" not "??": the API returns empty strings for what an event leaves out.
   const status = isDeploy
     ? item.deploy.status
-    : (item.event.details?.deployStatus ?? item.event.details?.status);
+    : item.event.details?.deployStatus || item.event.details?.status;
   const eventType = isDeploy ? "deploy" : item.event.type;
   const title = isDeploy
     ? t("activity.deploy")
@@ -414,8 +415,8 @@ function eventTransition(event: TimelineEvent, t: Translate): string | null {
   if (!details) return null;
   if (details.branchFrom || details.branchTo) {
     return t("events.branchTransition", {
-      from: details.branchFrom ?? "—",
-      to: details.branchTo ?? "—",
+      from: details.branchFrom || "—",
+      to: details.branchTo || "—",
     });
   }
   if (details.fromCount != null || details.toCount != null) {
