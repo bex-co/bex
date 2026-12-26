@@ -19,12 +19,14 @@ package notifications
 import (
 	"time"
 
+	"github.com/bex-co/bex/lego/backend/internal/notifications/push"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 	"github.com/prometheus/client_golang/prometheus"
 )
 
 type PushMetrics struct {
 	enabled     prometheus.Gauge
+	configured  *prometheus.GaugeVec
 	operations  *prometheus.CounterVec
 	transport   *prometheus.CounterVec
 	queue       *prometheus.GaugeVec
@@ -34,12 +36,13 @@ type PushMetrics struct {
 func NewPushMetrics(r prometheus.Registerer) *PushMetrics {
 	m := &PushMetrics{
 		enabled:     prometheus.NewGauge(prometheus.GaugeOpts{Namespace: "bex", Subsystem: "push", Name: "enabled", Help: "Whether push transport is configured."}),
+		configured:  prometheus.NewGaugeVec(prometheus.GaugeOpts{Namespace: "bex", Subsystem: "push", Name: "transport_configured", Help: "1 while this bounded push transport is configured (expo for phones, webpush for browsers), 0 while it is not."}, []string{"transport"}),
 		operations:  prometheus.NewCounterVec(prometheus.CounterOpts{Namespace: "bex", Subsystem: "push", Name: "operations_total", Help: "Push operations by bounded operation and result."}, []string{"operation", "result"}),
 		transport:   prometheus.NewCounterVec(prometheus.CounterOpts{Namespace: "bex", Subsystem: "push", Name: "transport_total", Help: "Push sends by bounded transport and result."}, []string{"transport", "result"}),
 		queue:       prometheus.NewGaugeVec(prometheus.GaugeOpts{Namespace: "bex", Subsystem: "push", Name: "queue_rows", Help: "Push queue rows by bounded state."}, []string{"state"}),
 		lastSuccess: prometheus.NewGauge(prometheus.GaugeOpts{Namespace: "bex", Subsystem: "push", Name: "last_success_timestamp_seconds", Help: "Last successful provider operation."}),
 	}
-	r.MustRegister(m.enabled, m.operations, m.transport, m.queue, m.lastSuccess)
+	r.MustRegister(m.enabled, m.configured, m.operations, m.transport, m.queue, m.lastSuccess)
 	return m
 }
 func (m *PushMetrics) SetEnabled(v bool) {
@@ -50,6 +53,23 @@ func (m *PushMetrics) SetEnabled(v bool) {
 		m.enabled.Set(1)
 	} else {
 		m.enabled.Set(0)
+	}
+}
+
+// SetTransports records which transports sender can send with, one series
+// each. bex_push_enabled reads 1 while either is configured, so it hid a
+// missing phone transport behind the browser one (w42-routine/039);
+// PushTransportNotConfigured warns on a 0 here.
+func (m *PushMetrics) SetTransports(sender PushTransportSender) {
+	if m == nil {
+		return
+	}
+	for _, provider := range []string{push.ProviderExpo, push.ProviderWebPush} {
+		configured := 0.0
+		if sender.Supports(provider) {
+			configured = 1
+		}
+		m.configured.WithLabelValues(provider).Set(configured)
 	}
 }
 func (m *PushMetrics) Operation(op, result string) {

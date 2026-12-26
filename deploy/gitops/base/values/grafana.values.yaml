@@ -6565,6 +6565,25 @@ dashboards:
                  "legendFormat": "{{snapshot}}"
                 }
               ]
+            },
+            {
+             "id": 62,
+             "type": "timeseries",
+             "title": "Push transports configured (must be 1)",
+             "description": "1 while every bex-api replica holds the credentials of a push transport: expo for phones (Secret bex-system/bex-push), webpush for browsers (bex-system/bex-webpush). 0 means bex-api answers that this kind of push is off and sends none; PushTransportNotConfigured warns after 10 minutes (w42-routine/039). 0 is expected outside production.",
+             "gridPos": { "h": 9, "w": 12, "x": 0, "y": 285 },
+             "datasource": { "type": "prometheus", "uid": "prometheus" },
+             "fieldConfig": {
+               "defaults": { "min": 0, "max": 1 },
+               "overrides": []
+              },
+             "targets": [
+                {
+                 "refId": "A",
+                 "expr": "min by (transport) (bex_push_transport_configured)",
+                 "legendFormat": "{{transport}}"
+                }
+              ]
             }
           ]
         }

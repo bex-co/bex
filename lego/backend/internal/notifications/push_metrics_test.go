@@ -21,8 +21,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/bex-co/bex/lego/backend/internal/notifications/push"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/testutil"
 	"github.com/prometheus/common/expfmt"
 )
 
@@ -72,5 +74,45 @@ func TestPushMetricsExposeOnlyBoundedLabels(t *testing.T) {
 		if !strings.Contains(text, want) {
 			t.Errorf("metrics missing %q:\n%s", want, text)
 		}
+	}
+}
+
+// PushTransportNotConfigured reads this gauge, so each transport keeps its own
+// series: a configured browser transport must not hide a missing phone one.
+func TestPushMetricsReportEachTransportOnItsOwn(t *testing.T) {
+	noExpo, err := push.New(push.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	noWebPush, err := push.NewWebPush(push.WebPushConfig{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	expo, err := push.New(push.Config{Provider: push.ProviderExpo, AccessToken: "test-access-token"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name          string
+		sender        PushTransportSender
+		expo, webpush float64
+	}{
+		{"neither", PushTransportSender{Transport: noExpo, WebPush: noWebPush}, 0, 0},
+		{"browsers only", PushTransportSender{Transport: noExpo, WebPush: &push.WebPush{}}, 0, 1},
+		{"phones only", PushTransportSender{Transport: expo, WebPush: noWebPush}, 1, 0},
+		{"both", PushTransportSender{Transport: expo, WebPush: &push.WebPush{}}, 1, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			metrics := NewPushMetrics(prometheus.NewRegistry())
+			metrics.SetTransports(tc.sender)
+			if got := testutil.CollectAndCount(metrics.configured, "bex_push_transport_configured"); got != 2 {
+				t.Fatalf("bex_push_transport_configured has %d series, want one per transport", got)
+			}
+			for transport, want := range map[string]float64{"expo": tc.expo, "webpush": tc.webpush} {
+				if got := testutil.ToFloat64(metrics.configured.WithLabelValues(transport)); got != want {
+					t.Errorf("bex_push_transport_configured{transport=%q} = %v, want %v", transport, got, want)
+				}
+			}
+		})
 	}
 }

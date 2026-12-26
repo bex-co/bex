@@ -2284,6 +2284,24 @@ groups:
           summary: "Push delivery has not succeeded in {{ $value | humanizeDuration }} while work is queued"
           description: "Push transport is configured and rows are waiting in send_pending/receipt_pending, but no provider operation has succeeded for over two hours — every mobile supervision notification (ADR048) is silently undelivered. Check the VAPID credentials and provider reachability first, then bex_push_transport_total{result} and bex_push_operations_total{result} for whether sends are being rejected or never attempted. Runbook: docs/ADR010-observability.md#outbound-webhook-and-push-delivery"
 
+      # w42-routine/039. Each push transport is on only while its hand-made
+      # Secret exists. The cluster rebuilt on 2026-12-18 came up without
+      # bex-push: phones got nothing, and bex_push_enabled stayed 1 because the
+      # browser transport was there, so PushDeliveryStale had nothing to say.
+      # Any replica at 0 is enough: the requests it serves answer that push is
+      # off. A replica that has not exported the gauge yet produces no series,
+      # so this never fires on a missing one. No pod label, so a rollout does
+      # not re-create it. To leave a transport off on purpose, exclude it here
+      # (docs/runbooks/mobile-push.md section 6).
+      - alert: PushTransportNotConfigured
+        expr: min by (transport) (bex_push_transport_configured) == 0
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: '{{ if eq $labels.transport "expo" }}Phone{{ else }}Browser{{ end }} alerts are off: bex-api has no {{ $labels.transport }} push credentials'
+          description: 'A bex-api replica has run for 10 minutes with the {{ $labels.transport }} push transport not configured, so it tells the app or the dashboard that push delivery is off and sends nothing through it. The credentials come from a Secret made by hand, which a cluster rebuild loses: bex-push for expo (phones), bex-webpush for webpush (browsers). Check: kubectl -n bex-system get secret bex-push bex-webpush. Install the missing one with scripts/push-secret.sh or scripts/webpush-secret.sh; each restarts bex-api. Runbook: docs/runbooks/mobile-push.md#2-install-or-rotate-the-server-credential or docs/runbooks/web-push.md#2-install-or-rotate-the-vapid-keypair'
+
       # w3/m83 t006. The w5/m81 SLO baseline exported this histogram
       # but nothing alerted on it, so a sandbox substrate that had
       # stopped standing sessions up was visible only on a dashboard

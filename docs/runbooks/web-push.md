@@ -31,7 +31,7 @@ BEX_WEBPUSH_SUBSCRIBER=mailto:ops@example.com
 
 `BEX_WEBPUSH_SUBSCRIBER` must be a `mailto:` address or an `https:` origin (RFC 8292 `sub`).
 
-The installer creates or updates the Secret through a mode-0600 temporary env file and waits for the bex-api rollout. The checked-in Deployment uses three `optional: true` Secret references, so an absent Secret is the honest disabled state.
+The installer creates or updates the Secret through a mode-0600 temporary env file and waits for the bex-api rollout. The checked-in Deployment uses three `optional: true` Secret references, so an absent Secret is the honest disabled state. No Git file holds it, so a cluster rebuild loses it; `PushTransportNotConfigured` warns for `webpush` while a bex-api replica runs without it ([mobile-push.md § 6](mobile-push.md#6-disable-and-rollback) says how to leave a transport off on purpose).
 
 For rotation:
 

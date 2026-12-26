@@ -265,6 +265,7 @@ func main() {
 		go agentsession.NewPlatformCreditMonitor(metricRegistry, cfg.AgentPlatformModelKey).Run(ctx)
 	}
 	pushMetrics.SetEnabled(mobilePush != nil || webPush != nil)
+	pushMetrics.SetTransports(notifications.PushTransportSender{Transport: mobilePush, WebPush: webPush})
 
 	scheme := runtime.NewScheme()
 	utilruntime.Must(clientgoscheme.AddToScheme(scheme))

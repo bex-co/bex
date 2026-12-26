@@ -27,7 +27,7 @@ Public identifiers only; every secret lives in EAS or the cluster Secret.
 | APNs auth key (`.p8`) | EAS iOS credentials | key `K988RCCWG7` — present |
 | FCM v1 service account | EAS Android credentials | `firebase-adminsdk-fbsvc@mobile-bex.iam.gserviceaccount.com` — present |
 | Android upload keystore | EAS Android build credentials | SHA-256 `38:3B:…:DC:71` |
-| Expo access token | `bex-system/bex-push` (prod) | installed, valid |
+| Expo access token | `bex-system/bex-push` (prod) | **missing** (read 2026-12-25): the Secret does not exist, so phone push is off. The 2026-09-11 audit found it installed; the cluster rebuilt on 2026-12-18 has never had it. Install it with [§ 2](#2-install-or-rotate-the-server-credential) |
 | Expo **enhanced push security** | Expo account/project setting | **off** — token is not yet enforced |
 | Play App Signing key | Play Console → Setup → App integrity | **not yet recorded** (see below) |
 | Association repo vars | GitHub repo **Variables** (not secrets) | **both set 2026-09-16** — associations ship configured from the next dashboard build (see below) |
@@ -82,6 +82,8 @@ scripts/push-secret.sh
 ```
 
 The installer creates or updates `bex-system/bex-push` through a mode-0600 temporary env file, never prints the token, and waits for the bex-api rollout. The checked-in Deployment uses optional Secret references, so an absent Secret is the honest disabled state.
+
+The Secret is in no Git file, so a cluster rebuild loses it: run the installer again afterwards. `PushTransportNotConfigured` (a warning, so one line in the daily digest) fires for `expo` while a bex-api replica runs without it, and for `webpush` while the [browser keypair](web-push.md) is missing.
 
 For rotation:
 
@@ -158,3 +160,5 @@ Simulator UI and deep-link tests are useful but do not satisfy this release gate
 ## 6. Disable and rollback
 
 To stop new push network traffic, remove `BEX_PUSH_PROVIDER` and `BEX_EXPO_PUSH_ACCESS_TOKEN` from `bex-system/bex-push` or delete that Secret, then restart bex-api. Existing subscriptions and inbox history remain available for repair and retention; the worker does not send while the transport is disabled. Re-enabling with a valid token resumes durable pending work subject to its retry/retention bounds.
+
+`PushTransportNotConfigured` then warns every day. If push is to stay off, leave the transport out of the alert (`bex_push_transport_configured{transport!="expo"}` in `deploy/gitops/base/rules/alerting_rules.yml`, and its cases in `push_transport_alerts_test.yml`), and say so with the date in the [credential inventory](#credential-inventory-audited-2026-09-11).
