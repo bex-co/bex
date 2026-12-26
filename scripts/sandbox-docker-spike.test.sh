@@ -85,8 +85,8 @@ expect 3 "production sandbox pool" "a real run (not just --guard-only) is refuse
 out="$(env PATH="$STUBS:$PATH" STUB_POOL="$POOL" bash "$SCRIPT" --dry-run --docker-versions "29 28" 2>&1)"
 rc=$?
 count="$(printf '%s\n' "$out" | grep -c '^PLAN  ')"
-if [ "$rc" -eq 0 ] && [ "$count" -eq 13 ] && ! grep -q "stub docker" <<<"$out"; then
-  echo "ok   --dry-run prints all 13 functional checks and calls nothing"
+if [ "$rc" -eq 0 ] && [ "$count" -eq 14 ] && ! grep -q "stub docker" <<<"$out"; then
+  echo "ok   --dry-run prints all 14 functional checks and calls nothing"
 else
   echo "FAIL --dry-run: exit $rc, $count PLAN lines"
   FAILURES=$((FAILURES + 1))
