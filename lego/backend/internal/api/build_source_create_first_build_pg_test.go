@@ -53,7 +53,7 @@ func (f fixedCommitResolver) ResolveCommit(context.Context, string, string, stri
 // generation by 1, while preserving rendertest.StampOnCreate metadata.
 func generationFakeClient(objs ...client.Object) client.Client {
 	return fake.NewClientBuilder().
-		WithScheme(testScheme()).
+		WithScheme(newTestScheme()).
 		WithObjects(rendertest.Stamped(objs...)...).
 		WithReturnManagedFields().
 		WithInterceptorFuncs(interceptor.Funcs{

@@ -85,9 +85,7 @@ func (f groupDeployPG) reportRelease(t *testing.T, phase appv1alpha1.AppPhase, r
 	if err := f.cl.Update(f.ctx, a); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.rec.ReconcileOnce(f.ctx); err != nil {
-		t.Fatal(err)
-	}
+	f.project(t, f.id)
 }
 
 // start is the operator adopting the newest deploy, which it then rolls out.

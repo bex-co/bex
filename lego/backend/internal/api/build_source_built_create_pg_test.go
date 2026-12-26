@@ -31,6 +31,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/core/coretest"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
@@ -62,16 +63,17 @@ func newBuildSourcePG(t *testing.T, with ...func(*Deps)) *buildSourcePG {
 	})
 	cl := generationFakeClient()
 	base := serverBase(t, st)
-	base.Client = cl
+	base.Client, base.Workspace = cl, coretest.Workspaces{owner.ID}
 	base.Authz = &fakeMembershipChecker{memberOf: map[string]string{owner.ID: "user:client-1"}}
-	deps := Deps{WorkspaceStore: st, Store: st, DeployStore: st, EventFacts: st, EventStore: st}
+	own := ownRows{PGStore: st, owner: owner.ID}
+	deps := Deps{WorkspaceStore: own, Store: st, DeployStore: own, EventFacts: st, EventStore: st}
 	for _, add := range with {
 		add(&deps)
 	}
 	srv := NewServer(base, deps)
 	srv.HydraAdminURL = fakeHydraURL(t)
 	return &buildSourcePG{ctx: ctx, owner: owner.ID, st: st, cl: cl, srv: srv, h: buildHandler(t, srv), session: mcpSessionAs(t, srv, "client-1"),
-		rec: &store.Reconciler{Store: st, Client: cl, BuildFanout: srv.Deploys, DeployGateTimeout: time.Hour, BuildGateTimeout: time.Hour, PreDeployGateTimeout: time.Hour}}
+		rec: &store.Reconciler{Client: cl, BuildFanout: srv.Deploys, DeployGateTimeout: time.Hour, BuildGateTimeout: time.Hour, PreDeployGateTimeout: time.Hour}}
 }
 
 func (f *buildSourcePG) app(t *testing.T, id string) *appv1alpha1.App {
@@ -102,6 +104,14 @@ func (f *buildSourcePG) adopt(t *testing.T, id, image string) {
 func (f *buildSourcePG) serve(t *testing.T, id, image string) {
 	t.Helper()
 	f.adopt(t, id, image)
+	f.project(t, "")
+}
+
+// project runs one projector pass over service, or over the whole workspace
+// for "".
+func (f *buildSourcePG) project(t *testing.T, service string) {
+	t.Helper()
+	f.rec.Store = ownRows{f.st, f.owner, service}
 	if err := f.rec.ReconcileOnce(f.ctx); err != nil {
 		t.Fatal(err)
 	}

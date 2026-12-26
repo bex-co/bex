@@ -141,62 +141,62 @@ func TestPGASaveRunsWhatTheDeployAheadLeaves(t *testing.T) {
 	const rollback, restart, imageURL = "a rollback", "a Restart", "an imageUrl deploy"
 
 	for _, service := range services {
-		t.Run(service.name, func(t *testing.T) {
-			f := newBuildSourcePG(t, func(d *Deps) { d.EnvGroupsStore, d.Secrets = d.Store.(*store.PGStore), newMemSecretStore() })
-			commit := func(n int) string { return strings.Repeat(fmt.Sprint(n), 40) }
-			push := func(n int) {
-				resolver := fixedCommitResolver{commit: store.CommitInfo{Hash: commit(n), Message: "ship"}}
-				f.srv.Apps.Commits, f.srv.Deploys.Commits = resolver, resolver
+		for _, behind := range []string{rollback, restart, imageURL} {
+			if (behind == imageURL && !service.image) || (behind != rollback && service.name == "pinned-image") {
+				continue
 			}
-			built := func(name string, n int) string {
-				return fmt.Sprintf("zot.bex-registry.svc:5000/%s/%s:gen-%d@sha256:%s", f.owner, name, n, strings.Repeat(fmt.Sprint(n), 64))
-			}
-			var created struct {
-				ID      string `json:"id"`
-				Service struct {
-					ID string `json:"id"`
-				} `json:"service"`
-			}
-			var answer any
-			var source string
-			push(1)
-			if service.linked {
-				f.rest(t, http.MethodPost, "/v1/build-sources", fmt.Sprintf(`{"ownerId":%q,"name":"src","git":{"repoUrl":"https://github.com/acme/mono","branch":"main","runtime":"docker"}}`, f.owner), http.StatusCreated, &created)
-				source = created.ID
-			}
-			sourceBuild := func(n int) {
-				push(n)
-				if !service.linked {
-					return
+			t.Run(service.name+" behind "+behind, func(t *testing.T) {
+				f := newBuildSourcePG(t, func(d *Deps) { d.EnvGroupsStore, d.Secrets = d.Store.(*store.PGStore), newMemSecretStore() })
+				t.Parallel()
+				commit := func(n int) string { return strings.Repeat(fmt.Sprint(n), 40) }
+				push := func(n int) {
+					resolver := fixedCommitResolver{commit: store.CommitInfo{Hash: commit(n), Message: "ship"}}
+					f.srv.Apps.Commits, f.srv.Deploys.Commits = resolver, resolver
 				}
-				if n > 1 {
-					f.rest(t, http.MethodPost, "/v1/build-sources/"+source+"/builds", `{"deploy":{"serviceScope":"none"}}`, http.StatusCreated, &answer)
+				built := func(name string, n int) string {
+					return fmt.Sprintf("zot.bex-registry.svc:5000/%s/%s:gen-%d@sha256:%s", f.owner, name, n, strings.Repeat(fmt.Sprint(n), 64))
 				}
-				f.serve(t, source, built(source, n))
-			}
+				var created struct {
+					ID      string `json:"id"`
+					Service struct {
+						ID string `json:"id"`
+					} `json:"service"`
+				}
+				var answer any
+				var source string
+				push(1)
+				if service.linked {
+					f.rest(t, http.MethodPost, "/v1/build-sources", fmt.Sprintf(`{"ownerId":%q,"name":"src","git":{"repoUrl":"https://github.com/acme/mono","branch":"main","runtime":"docker"}}`, f.owner), http.StatusCreated, &created)
+					source = created.ID
+				}
+				sourceBuild := func(n int) {
+					push(n)
+					if !service.linked {
+						return
+					}
+					if n > 1 {
+						f.rest(t, http.MethodPost, "/v1/build-sources/"+source+"/builds", `{"deploy":{"serviceScope":"none"}}`, http.StatusCreated, &answer)
+					}
+					f.serve(t, source, built(source, n))
+				}
 
-			newGroup := func(t *testing.T, name string, links []string) string {
-				t.Helper()
-				return callTool[struct {
-					ID string `json:"id"`
-				}](t, f.session, "create_env_group", map[string]any{"name": "group-" + name, "envVars": []map[string]any{{"key": "A", "value": "1"}}, "serviceIds": links}).ID
-			}
+				newGroup := func(t *testing.T, name string, links []string) string {
+					t.Helper()
+					return callTool[struct {
+						ID string `json:"id"`
+					}](t, f.session, "create_env_group", map[string]any{"name": "group-" + name, "envVars": []map[string]any{{"key": "A", "value": "1"}}, "serviceIds": links}).ID
+				}
 
-			aheads := []string{rollback, restart}
-			if service.image {
-				aheads = append(aheads, imageURL)
-			}
-			// Every service of the kind first runs build 1.
-			sourceBuild(1)
-			n := 0
-			type cell struct {
-				*saveTable
-				ahead, save, mutation, group string
-				first                        store.Deploy
-				image                        func(int) string
-			}
-			var cells []cell
-			for _, ahead := range aheads {
+				// Every service of the kind first runs build 1.
+				sourceBuild(1)
+				n := 0
+				type cell struct {
+					*saveTable
+					save, mutation, group string
+					first                 store.Deploy
+					image                 func(int) string
+				}
+				var cells []cell
 				for _, save := range saves {
 					mutation := save.mutation
 					if save.name == builds {
@@ -206,8 +206,8 @@ func TestPGASaveRunsWhatTheDeployAheadLeaves(t *testing.T) {
 					// A static site has no such setting, and a link rebuilds it
 					// as a manual deploy does.
 					if mutation == "" || (static && (save.name == setting || save.name == "a start command" || save.name == link)) ||
-						(ahead != rollback && save.name == link) ||
-						(service.name == "pinned-image" && (ahead != rollback || (save.name != setting && save.name != group))) {
+						(behind != rollback && save.name == link) ||
+						(service.name == "pinned-image" && save.name != setting && save.name != group) {
 						continue
 					}
 					n++
@@ -227,7 +227,7 @@ func TestPGASaveRunsWhatTheDeployAheadLeaves(t *testing.T) {
 						kind = appv1alpha1.TypeWebService
 					}
 					f.rest(t, http.MethodPost, "/v1/services", fmt.Sprintf(`{"ownerId":%q,"name":%q,"type":%q,%s}`, f.owner, name, kind, details), http.StatusCreated, &created)
-					c := cell{saveTable: &saveTable{groupDeployPG: groupDeployPG{f, created.Service.ID}, static: kind == appv1alpha1.TypeStaticSite}, ahead: ahead, save: save.name, mutation: mutation}
+					c := cell{saveTable: &saveTable{groupDeployPG: groupDeployPG{f, created.Service.ID}, static: kind == appv1alpha1.TypeStaticSite}, save: save.name, mutation: mutation}
 					c.image = func(n int) string { return built(name, n) }
 					if service.image {
 						c.image = func(n int) string { return pulled("", n) }
@@ -241,117 +241,117 @@ func TestPGASaveRunsWhatTheDeployAheadLeaves(t *testing.T) {
 					}
 					cells = append(cells, c)
 				}
-			}
-			// And then build 2, which is live when the deploy ahead starts.
-			sourceBuild(2)
+				// And then build 2, which is live when the deploy ahead starts.
+				sourceBuild(2)
 
-			for _, c := range cells {
-				ran := map[string]string{} // the commit or image each save's deploy runs
-				for i, ends := range []struct {
-					status string
-					before bool // it had ended when the save was made
-				}{
-					{store.DeployLive, true}, {store.DeployCanceled, true}, {store.DeployUpdateFailed, true},
-					{store.DeployLive, false}, {store.DeployCanceled, false}, {store.DeployUpdateFailed, false},
-				} {
-					if c.ahead == restart && ends.before {
-						continue // it runs the build that was live
-					}
-					when := "behind"
-					if ends.before {
-						when = "after"
-					}
-					t.Run(fmt.Sprintf("%s %s %s, %s", c.save, when, c.ahead, ends.status), func(t *testing.T) {
-						args := map[string]any{"serviceId": c.id}
-						if service.image {
-							args["imageUrl"] = "docker.io/library/nginx:1.28"
+				for _, c := range cells {
+					ran := map[string]string{} // the commit or image each save's deploy runs
+					for i, ends := range []struct {
+						status string
+						before bool // it had ended when the save was made
+					}{
+						{store.DeployLive, true}, {store.DeployCanceled, true}, {store.DeployUpdateFailed, true},
+						{store.DeployLive, false}, {store.DeployCanceled, false}, {store.DeployUpdateFailed, false},
+					} {
+						if behind == restart && ends.before {
+							continue // it runs the build that was live
 						}
-						callTool[any](t, f.session, "trigger_deploy", args)
-						c.deployed(t, c.image(2))
-
-						leaves := 2
-						switch c.ahead {
-						case rollback:
-							leaves = 1
-							callTool[any](t, f.session, "rollback_deploy", map[string]any{"serviceId": c.id, "deployId": c.first.ID})
-						case restart:
-							callTool[any](t, f.session, "restart_service", map[string]any{"serviceId": c.id})
-						case imageURL:
-							leaves = 3
-							args["imageUrl"] = "docker.io/library/nginx:1.29"
-							callTool[any](t, f.session, "trigger_deploy", args)
-						}
-						ahead := c.start(t)
-						c.adopt(t, c.image(leaves))
-						if !service.image {
-							// The rollback turned it off, and a group's variable
-							// deploys only a service that has it on.
-							gql(t, f.h, fmt.Sprintf(`mutation { setAutoDeploy(id:%q, enabled:true) { id } }`, c.id))
-						}
-						end := func() {
-							switch ends.status {
-							case store.DeployLive:
-								c.live(t, ahead, c.image(leaves))
-							case store.DeployCanceled:
-								callTool[any](t, f.session, "cancel_deploy", map[string]any{"serviceId": c.id, "deployId": ahead.ID})
-								c.settleCanceled(t)
-							default:
-								c.reportRelease(t, appv1alpha1.PhaseFailed, ahead.Generation, metav1.ConditionFalse)
-							}
-							if d := c.deploy(t, ahead.ID); d.Status != ends.status {
-								t.Fatalf("the deploy ahead is %s (%s), want it %s", d.Status, d.CancelReason, ends.status)
-							}
-						}
+						when := "behind"
 						if ends.before {
-							end()
+							when = "after"
 						}
-						if c.save == link {
-							c.group = newGroup(t, fmt.Sprintf("%s-%d", c.id, i), []string{})
-						}
-						gql(t, f.h, "mutation { "+strings.NewReplacer("$id", strconv.Quote(c.id), "$group", strconv.Quote(c.group), "$n", strconv.Itoa(i)).Replace(c.mutation)+" }")
-						saved := c.deploys(t)[0]
-						if saved.ID == ahead.ID {
-							t.Fatal("the save opened no deploy")
-						}
-						if !ends.before {
-							if saved.Status != store.DeployQueued {
-								t.Fatalf("the save's deploy = %+v, want it queued behind the deploy in progress", saved)
+						t.Run(fmt.Sprintf("%s %s %s, %s", c.save, when, behind, ends.status), func(t *testing.T) {
+							args := map[string]any{"serviceId": c.id}
+							if service.image {
+								args["imageUrl"] = "docker.io/library/nginx:1.28"
 							}
-							if ref := c.app(t, c.id).Spec.ReleaseConfig; saved.Deferred && (ref == nil || ref.Generation != ahead.Generation) {
-								t.Errorf("the save that waits left the App selecting %+v, want the deploy in progress's selection", ref)
-							}
-							end()
-							if c.deploy(t, saved.ID).Deferred {
-								c.runWaiting(t, saved.ID)
-							}
-						}
+							callTool[any](t, f.session, "trigger_deploy", args)
+							c.deployed(t, c.image(2))
 
-						if ends.status != store.DeployLive {
-							leaves = 2
-						}
-						want := c.image(leaves)
-						if c.save == builds || c.static {
-							want = "builds " + commit(leaves)
-						}
-						if got := c.runs(c.app(t, c.id)); got != want {
-							t.Errorf("it runs %s, want %s", got, want)
-						}
-						ran[saved.ID] = commit(leaves)
-						if service.image {
-							ran[saved.ID] = c.image(leaves)
-						}
-						c.live(t, c.deploy(t, saved.ID), c.image(leaves))
-					})
-				}
-				for on, byID := range f.shippedDeploys(t, c.id) {
-					for id, want := range ran {
-						if got := byID[id]; (!service.image && got.Commit != want) || (service.image && !store.SameImageRef(got.Image, want)) || (service.linked && got.BuildID == "") {
-							t.Errorf("%s says that %s behind %s, %s, ran %+v; want %s", on, c.save, c.ahead, id, got, want)
+							leaves := 2
+							switch behind {
+							case rollback:
+								leaves = 1
+								callTool[any](t, f.session, "rollback_deploy", map[string]any{"serviceId": c.id, "deployId": c.first.ID})
+							case restart:
+								callTool[any](t, f.session, "restart_service", map[string]any{"serviceId": c.id})
+							case imageURL:
+								leaves = 3
+								args["imageUrl"] = "docker.io/library/nginx:1.29"
+								callTool[any](t, f.session, "trigger_deploy", args)
+							}
+							ahead := c.start(t)
+							c.adopt(t, c.image(leaves))
+							if !service.image {
+								// The rollback turned it off, and a group's variable
+								// deploys only a service that has it on.
+								gql(t, f.h, fmt.Sprintf(`mutation { setAutoDeploy(id:%q, enabled:true) { id } }`, c.id))
+							}
+							end := func() {
+								switch ends.status {
+								case store.DeployLive:
+									c.live(t, ahead, c.image(leaves))
+								case store.DeployCanceled:
+									callTool[any](t, f.session, "cancel_deploy", map[string]any{"serviceId": c.id, "deployId": ahead.ID})
+									c.settleCanceled(t)
+								default:
+									c.reportRelease(t, appv1alpha1.PhaseFailed, ahead.Generation, metav1.ConditionFalse)
+								}
+								if d := c.deploy(t, ahead.ID); d.Status != ends.status {
+									t.Fatalf("the deploy ahead is %s (%s), want it %s", d.Status, d.CancelReason, ends.status)
+								}
+							}
+							if ends.before {
+								end()
+							}
+							if c.save == link {
+								c.group = newGroup(t, fmt.Sprintf("%s-%d", c.id, i), []string{})
+							}
+							gql(t, f.h, "mutation { "+strings.NewReplacer("$id", strconv.Quote(c.id), "$group", strconv.Quote(c.group), "$n", strconv.Itoa(i)).Replace(c.mutation)+" }")
+							saved := c.deploys(t)[0]
+							if saved.ID == ahead.ID {
+								t.Fatal("the save opened no deploy")
+							}
+							if !ends.before {
+								if saved.Status != store.DeployQueued {
+									t.Fatalf("the save's deploy = %+v, want it queued behind the deploy in progress", saved)
+								}
+								if ref := c.app(t, c.id).Spec.ReleaseConfig; saved.Deferred && (ref == nil || ref.Generation != ahead.Generation) {
+									t.Errorf("the save that waits left the App selecting %+v, want the deploy in progress's selection", ref)
+								}
+								end()
+								if c.deploy(t, saved.ID).Deferred {
+									c.runWaiting(t, saved.ID)
+								}
+							}
+
+							if ends.status != store.DeployLive {
+								leaves = 2
+							}
+							want := c.image(leaves)
+							if c.save == builds || c.static {
+								want = "builds " + commit(leaves)
+							}
+							if got := c.runs(c.app(t, c.id)); got != want {
+								t.Errorf("it runs %s, want %s", got, want)
+							}
+							ran[saved.ID] = commit(leaves)
+							if service.image {
+								ran[saved.ID] = c.image(leaves)
+							}
+							c.live(t, c.deploy(t, saved.ID), c.image(leaves))
+						})
+					}
+					for on, byID := range f.shippedDeploys(t, c.id) {
+						for id, want := range ran {
+							if got := byID[id]; (!service.image && got.Commit != want) || (service.image && !store.SameImageRef(got.Image, want)) || (service.linked && got.BuildID == "") {
+								t.Errorf("%s says that %s behind %s, %s, ran %+v; want %s", on, c.save, behind, id, got, want)
+							}
 						}
 					}
 				}
-			}
-		})
+			})
+		}
 	}
 }
 

@@ -178,7 +178,7 @@ func (m *moveSync) group() (state groupState) {
 // is stopped anywhere leaves it so that the same holds, and the next one
 // finishes the move.
 func TestASyncMovesAGroupWithItsVariablesPG(t *testing.T) {
-	ownerGuardPG(t) // without a database every subtest skips, and none writes
+	_, pool, _ := ownerGuardPG(t)
 	const protected = "        permissions: {protection: enabled}\n"
 	group := func(name, value string) string {
 		return "envVarGroups: [{name: " + name + ", envVars: [{key: KEY, value: " + value + "}]}]\n"
@@ -220,6 +220,7 @@ func TestASyncMovesAGroupWithItsVariablesPG(t *testing.T) {
 			after: file{production: indent + group("shared", "after") + both}},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			manifest := func(f file) string {
 				return "projects:\n  - name: shop\n    environments:\n      - name: staging\n" + tc.from + f.staging + "      - name: production\n" + tc.to + f.production + f.rest
 			}
@@ -248,7 +249,7 @@ func TestASyncMovesAGroupWithItsVariablesPG(t *testing.T) {
 			}
 			start := func(t *testing.T) (*moveSync, groupState) {
 				t.Helper()
-				m := newMoveSync(t)
+				m := newMoveSync(t, pool)
 				if err := m.sync(first); err != nil {
 					t.Fatal(err)
 				}
@@ -274,10 +275,8 @@ func TestASyncMovesAGroupWithItsVariablesPG(t *testing.T) {
 			}
 
 			var writes []string
-			ran := false
 			t.Run("every write lands", func(t *testing.T) {
 				m, _ := start(t)
-				ran = true
 				m.onWrite = func(kind string) error { writes = append(writes, kind); return nil }
 				m.landed = func(kind string) {
 					if m.groups.saving {
@@ -293,9 +292,6 @@ func TestASyncMovesAGroupWithItsVariablesPG(t *testing.T) {
 				}
 				finish(t, m)
 			})
-			if !ran {
-				return // start skipped the subtest: no database to sync into
-			}
 			if !slices.Contains(writes, "variables") {
 				t.Fatalf("the sync wrote %v, want the group's variables among them", writes)
 			}
@@ -310,6 +306,7 @@ func TestASyncMovesAGroupWithItsVariablesPG(t *testing.T) {
 					}
 				}
 				t.Run(fmt.Sprintf("write %d (%s) refused", n+1, kind), func(t *testing.T) {
+					t.Parallel()
 					m, was := start(t)
 					at(m, func() error { return errors.New("refused") })
 					// A deploy the group owes its services may fail without the sync.
@@ -328,6 +325,7 @@ func TestASyncMovesAGroupWithItsVariablesPG(t *testing.T) {
 					continue // envgroups' recovery tests stop a save halfway
 				}
 				t.Run(fmt.Sprintf("stopped at write %d (%s)", n+1, kind), func(t *testing.T) {
+					t.Parallel()
 					m, _ := start(t)
 					at(m, func() error { panic("the process stopped") })
 					if !m.syncStopped(second) {

@@ -20,6 +20,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"slices"
 	"sync"
 	"testing"
 
@@ -198,6 +199,40 @@ func ownerGuardPG(t *testing.T) (context.Context, *pgxpool.Pool, *store.PGStore)
 	}
 	t.Cleanup(pool.Close)
 	return ctx, pool, store.NewPGStore(pool)
+}
+
+// ownRows is the store as bex-api's workers and its callers' workspace lists
+// read it in a database that holds one workspace, or one service of it when
+// service is set. The test database also holds those of the cases that run
+// beside this one and of every test before it. A pass over them all sends
+// Postgres several statements for each, a worker closes the waiting deploys of
+// a service its cluster lacks, and an MCP call by a member of several
+// workspaces has to name one.
+type ownRows struct {
+	*store.PGStore
+	owner, service string
+}
+
+func (r ownRows) ListDesiredApps(ctx context.Context) ([]store.DesiredApp, error) {
+	desired, err := r.PGStore.ListDesiredApps(ctx)
+	return slices.DeleteFunc(desired, func(d store.DesiredApp) bool {
+		return d.TenantID != r.owner || r.service != "" && d.ID != r.service
+	}), err
+}
+
+func (r ownRows) ListTenantsForSubject(ctx context.Context, subject string) ([]store.Tenant, error) {
+	all, err := r.PGStore.ListTenantsForSubject(ctx, subject)
+	return slices.DeleteFunc(all, func(t store.Tenant) bool { return t.ID != r.owner }), err
+}
+
+func (r ownRows) ListDeferredDeploys(ctx context.Context, limit int) (own []store.DeferredDeploy, err error) {
+	waiting, err := r.PGStore.ListDeferredDeploys(ctx, limit)
+	for _, d := range waiting {
+		if app, err := r.GetApp(ctx, d.AppID); err == nil && app.TenantID == r.owner {
+			own = append(own, d)
+		}
+	}
+	return own, err
 }
 
 // uniqueRunSuffix keeps this additive test's subjects distinct per run (the

@@ -26,6 +26,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jackc/pgx/v5/pgxpool"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
@@ -116,22 +117,26 @@ func (s *movingSettings) UpdateEnvironmentACL(ctx context.Context, id string, pa
 	return s.GroupingStore.UpdateEnvironmentACL(ctx, id, patch)
 }
 
-func newMoveSync(t *testing.T) *moveSync {
+// newMoveSync starts in a workspace, a cluster and a store of its own, so the
+// cases of a test run side by side: their time is round trips to Postgres, and
+// one store holds the locks of two workspaces at most.
+func newMoveSync(t *testing.T, pool *pgxpool.Pool) *moveSync {
 	t.Helper()
-	ctx, _, st := ownerGuardPG(t)
-	owner, err := st.CreateWorkspace(ctx, "service-move-"+ids.New(ids.Workspace), store.PlanHobby, "client-1")
+	st := store.NewPGStore(pool)
+	owner, err := st.CreateWorkspace(context.Background(), "service-move-"+ids.New(ids.Workspace), store.PlanHobby, "client-1")
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = st.DeleteTenant(context.Background(), owner.ID) })
 	m := &moveSync{
-		t: t, st: st, inner: fakeClient(), owner: owner.ID, role: &placementRoleChecker{admin: true},
+		t: t, st: st, inner: fakeClientOn(newTestScheme()), owner: owner.ID, role: &placementRoleChecker{admin: true},
 		id: core.Identity{Subject: "client-1", Method: "session"},
 	}
 	m.groups = &movingGroups{GroupStore: st, m: m}
 	m.values = &movingValues{memSecretStore: newMemSecretStore(), m: m}
 	base := serverBase(t, st)
 	base.Authz, base.KeyCreators = m.role, coretest.KeyCreators{"client-1": "identity-1"}
+	base.Workspace = coretest.Workspaces{owner.ID} // each call asks several times
 	base.Client = interceptor.NewClient(m.inner.(client.WithWatch), interceptor.Funcs{
 		Patch: func(ctx context.Context, cl client.WithWatch, obj client.Object, patch client.Patch, opts ...client.PatchOption) error {
 			patched := func() error { return cl.Patch(ctx, obj, patch, opts...) }
@@ -163,7 +168,7 @@ func newMoveSync(t *testing.T) *moveSync {
 		},
 	})
 	_, m.srv = serverWith(t, base, Deps{
-		WorkspaceStore: st, Store: movingRows{st, m}, ProjectsStore: st, EnvironmentsStore: st, AppPlacements: st,
+		WorkspaceStore: ownRows{PGStore: st, owner: owner.ID}, Store: movingRows{st, m}, ProjectsStore: st, EnvironmentsStore: st, AppPlacements: st,
 		Secrets: m.values, EnvGroupsStore: m.groups,
 	})
 	return m
@@ -200,7 +205,7 @@ func (m *moveSync) syncStopped(manifest string) (stopped bool) {
 // project runs one projector pass.
 func (m *moveSync) project() {
 	m.t.Helper()
-	if err := store.NewReconciler(m.inner, m.st).ReconcileOnce(context.Background()); err != nil {
+	if err := store.NewReconciler(m.inner, ownRows{PGStore: m.st, owner: m.owner}).ReconcileOnce(context.Background()); err != nil {
 		m.t.Errorf("projector pass: %v", err)
 	}
 }
@@ -215,7 +220,6 @@ type serviceState struct {
 
 func (m *moveSync) app() *appv1alpha1.App {
 	m.t.Helper()
-	// A projector pass also brings back the Apps of the test's other workspaces.
 	var list appv1alpha1.AppList
 	if err := m.inner.List(context.Background(), &list, client.MatchingLabels{core.LabelTenant: m.owner}); err != nil || len(list.Items) != 1 {
 		m.t.Fatalf("%d Apps, %v", len(list.Items), err)
@@ -275,6 +279,7 @@ func (m *moveSync) look() serviceState {
 // is stopped anywhere leaves it so that the same holds, and the next one
 // finishes the move.
 func TestASyncMovesAServiceWithItsSettingsPG(t *testing.T) {
+	_, pool, _ := ownerGuardPG(t)
 	const (
 		protected = "        permissions: {protection: enabled}\n"
 		isolated  = "        networking: {isolation: enabled}\n"
@@ -301,6 +306,7 @@ func TestASyncMovesAServiceWithItsSettingsPG(t *testing.T) {
 		"between two others":                          {},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			first, second := file(tc.from+before, tc.to+group), file(tc.from, tc.to+group+after)
 			rules := map[string]string{"staging": tc.from, "production": tc.to}
 			holds := func(when string, s serviceState) {
@@ -321,7 +327,7 @@ func TestASyncMovesAServiceWithItsSettingsPG(t *testing.T) {
 			}
 			start := func(t *testing.T) (*moveSync, serviceState) {
 				t.Helper()
-				m := newMoveSync(t)
+				m := newMoveSync(t, pool)
 				if err := m.sync(first); err != nil {
 					t.Fatal(err)
 				}

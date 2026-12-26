@@ -122,6 +122,7 @@ func (m *moveSync) isolated() (names []string) {
 // write is refused and for one that is stopped anywhere, and the next one
 // finishes it.
 func TestASyncChangesAnEnvironmentWithWhatItHoldsPG(t *testing.T) {
+	_, pool, _ := ownerGuardPG(t)
 	const (
 		protected   = "        permissions: {protection: enabled}\n"
 		unprotected = "        permissions: {protection: disabled}\n"
@@ -160,10 +161,11 @@ func TestASyncChangesAnEnvironmentWithWhatItHoldsPG(t *testing.T) {
 			after: file{staging: unprotected + open, production: protected + isolated + holding("after")}},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			first, second := manifest(tc.first), manifest(tc.after)
 			start := func(t *testing.T) (m *moveSync, holds func(t *testing.T, when string)) {
 				t.Helper()
-				m = newMoveSync(t)
+				m = newMoveSync(t, pool)
 				policies := store.NewNamespaceReconciler(m.inner, m.st)
 				m.srv.Apps.EnsureNamespaces, m.srv.Apps.EnforceIsolation = policies.EnsureWorkspace, policies.EnsureEnvironmentIsolation
 				holds = func(t *testing.T, when string) {
@@ -258,6 +260,7 @@ func TestASyncChangesAnEnvironmentWithWhatItHoldsPG(t *testing.T) {
 					}
 				}
 				t.Run(fmt.Sprintf("write %d (%s) refused", n+1, kind), func(t *testing.T) {
+					t.Parallel()
 					m, holds := start(t)
 					at(m, func() error { return errors.New("refused") })
 					if err := m.sync(second); err == nil && kind != "App" {
@@ -273,6 +276,7 @@ func TestASyncChangesAnEnvironmentWithWhatItHoldsPG(t *testing.T) {
 					continue // envgroups' recovery tests stop a save halfway
 				}
 				t.Run(fmt.Sprintf("stopped at write %d (%s)", n+1, kind), func(t *testing.T) {
+					t.Parallel()
 					m, holds := start(t)
 					at(m, func() error { panic("the process stopped") })
 					if !m.syncStopped(second) {

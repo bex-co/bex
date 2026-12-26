@@ -89,14 +89,19 @@ import (
 
 const testToken = "secret-token"
 
-// testScheme is one scheme every test shares: nothing registers a type in it
-// later, and registering client-go's took longer than most fake clients' work.
-var testScheme = sync.OnceValue(func() *runtime.Scheme {
+// testScheme is one scheme that tests share, because registering client-go's
+// types takes longer than most fake clients' work.
+var testScheme = sync.OnceValue(newTestScheme)
+
+// newTestScheme is for the fake clients of cases that run side by side: a fake
+// client registers each unstructured kind it meets, such as kpack's Image, in
+// its scheme, under a lock of its own.
+func newTestScheme() *runtime.Scheme {
 	scheme := runtime.NewScheme()
 	_ = clientgoscheme.AddToScheme(scheme)
 	_ = appv1alpha1.AddToScheme(scheme)
 	return scheme
-})
+}
 
 // testTypeConverters are the type converters a fake client builds for itself
 // when it is given none, built once.
@@ -111,7 +116,11 @@ var testTypeConverters = sync.OnceValue(func() []managedfields.TypeConverter {
 // responses carry the createdAt and updatedAt Render requires and the response
 // validator in buildHandler sees production shapes.
 func fakeClient(objs ...client.Object) client.Client {
-	return fake.NewClientBuilder().WithScheme(testScheme()).WithTypeConverters(testTypeConverters()...).
+	return fakeClientOn(testScheme(), objs...)
+}
+
+func fakeClientOn(scheme *runtime.Scheme, objs ...client.Object) client.Client {
+	return fake.NewClientBuilder().WithScheme(scheme).WithTypeConverters(testTypeConverters()...).
 		WithObjects(rendertest.Stamped(objs...)...).
 		WithInterceptorFuncs(rendertest.StampOnCreate).WithReturnManagedFields().Build()
 }
