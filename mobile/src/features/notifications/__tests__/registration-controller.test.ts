@@ -4,6 +4,7 @@ import {
   type NotificationNativeAdapter,
   type PermissionState,
 } from "../registration-controller";
+import { SessionAlerts } from "../session-alerts";
 
 class Native implements NotificationNativeAdapter {
   current: PermissionState = "undetermined";
@@ -72,14 +73,17 @@ function setup(projectId: string | null = "project-1") {
       sessionId: "session-1",
       workspaceId: "tea-1",
     }),
-    async (register) => {
-      const registered = await register(async (optIn) => {
-        optIns.push(optIn);
-        native.calls.push("before token");
-      });
-      // Lost during a registration, it is back when the turn ends.
-      access.ready = true;
-      return registered;
+    {
+      register: async (work) => {
+        const registered = await work(async (optIn) => {
+          optIns.push(optIn);
+          native.calls.push("before token");
+        });
+        // Lost during a registration, it is back when the turn ends.
+        access.ready = true;
+        return registered;
+      },
+      unregister: (work) => work(),
     },
   );
   return {
@@ -94,6 +98,70 @@ function setup(projectId: string | null = "project-1") {
     isEnabled: () => enabled,
   };
 }
+
+/** For controllers of one phone and account that take turns; alerts are on. */
+function setupTurns() {
+  const native = new Native();
+  native.current = "granted";
+  const subscriptions = new Subscriptions();
+  const account = { enabled: true };
+  const alerts = new SessionAlerts({
+    storage: {
+      getItem: async () => null,
+      setItem: async () => {},
+      removeItem: async () => {},
+    },
+    installationId: async () => "phone",
+    revoke: async () => {},
+    dropToken: async () => {},
+  });
+  const states: string[] = [];
+  const controller = () =>
+    new NotificationRegistrationController(
+      "project-1",
+      "ios",
+      native,
+      subscriptions,
+      async () => "phone",
+      {
+        wasEnabled: async () => account.enabled,
+        setEnabled: async (value) => {
+          account.enabled = value;
+        },
+      },
+      () => true,
+      () => true,
+      (state) => states.push(state),
+      () => ({ subject: "one", sessionId: "session-1", workspaceId: "tea-1" }),
+      alerts,
+    );
+  return { controller, native, subscriptions, account, states };
+}
+
+/** Makes `target[method]` wait, once called, for `release`. */
+function hold<K extends string>(
+  target: Record<K, (...args: never[]) => Promise<unknown>>,
+  method: K,
+) {
+  const answer = target[method].bind(target);
+  let release: () => void = () => undefined;
+  const released = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let reached: () => void = () => undefined;
+  const called = new Promise<void>((resolve) => {
+    reached = resolve;
+  });
+  target[method] = async (...args) => {
+    const result = await answer(...args);
+    reached();
+    await released;
+    return result;
+  };
+  return { called, release };
+}
+
+const settled = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 describe("NotificationRegistrationController", () => {
   it("never requests permission during passive inspection", async () => {
@@ -296,5 +364,75 @@ describe("NotificationRegistrationController", () => {
     expect(controller.state).toBe("enabling");
     // The phone is registered, so the account's next start says so.
     expect(isEnabled()).toBe(true);
+  });
+
+  it("registers nothing once Disable was tapped, however far a repair was", async () => {
+    for (const repair of [
+      "inspectAndRepair",
+      "repairAfterTokenRotation",
+    ] as const)
+      for (const step of ["permission", "list", "expoToken"] as const) {
+        const { controller, native, subscriptions, account, states } =
+          setupTurns();
+        const current = controller();
+        const held =
+          step === "list" ? hold(subscriptions, step) : hold(native, step);
+        const repairing = current[repair]();
+        await held.called;
+        const disabling = current.unregisterCurrent();
+        await settled();
+        held.release();
+        await Promise.all([repairing, disabling]);
+        const calls = subscriptions.calls.filter((call) => call !== "list");
+        expect(calls).toEqual(["unregister:phone"]);
+        expect(states).toEqual(["disabled"]);
+        expect(account.enabled).toBe(false);
+      }
+  });
+
+  it("disables after a registration that was already sent", async () => {
+    const { controller, subscriptions, account, states } = setupTurns();
+    const current = controller();
+    const held = hold(subscriptions, "register");
+    const repairing = current.repairAfterTokenRotation();
+    await held.called;
+    const disabling = current.unregisterCurrent();
+    await settled();
+    expect(subscriptions.calls).toEqual(["list", "register:phone:session-1"]);
+    held.release();
+    await Promise.all([repairing, disabling]);
+    expect(subscriptions.calls.at(-1)).toBe("unregister:phone");
+    expect(states).toEqual(["disabled"]);
+    expect(account.enabled).toBe(false);
+  });
+
+  it("keeps a Disable that a repair or a reconnect meets half-way", async () => {
+    for (const reconnect of [false, true]) {
+      const { controller, subscriptions, account, states } = setupTurns();
+      const first = controller();
+      const held = hold(subscriptions, "unregister");
+      const disabling = first.unregisterCurrent();
+      await held.called;
+      if (reconnect) first.dispose();
+      const repairing = reconnect
+        ? controller().inspectAndRepair()
+        : first.repairAfterTokenRotation();
+      await settled();
+      held.release();
+      await Promise.all([disabling, repairing]);
+      expect(subscriptions.calls).toEqual(["unregister:phone", "list"]);
+      expect(states.at(-1)).toBe("disabled");
+      expect(account.enabled).toBe(false);
+    }
+  });
+
+  it("registers again after a Disable that failed", async () => {
+    const { controller, subscriptions, account } = setupTurns();
+    const current = controller();
+    subscriptions.unregisterError = new Error("offline");
+    await current.unregisterCurrent().catch(() => undefined);
+    await current.repairAfterTokenRotation();
+    expect(current.state).toBe("enabled");
+    expect(account.enabled).toBe(true);
   });
 });

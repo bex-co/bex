@@ -182,7 +182,6 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
   const pending = useRef(
     new PendingNotificationResponse<Notifications.Notification>(),
   );
-  const [state, setState] = useState<NotificationRegistrationState>("checking");
   const scope = useMemo(
     () =>
       createNotificationScope(
@@ -210,9 +209,21 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
   useLayoutEffect(() => {
     void writeBadge(unread, scope.current);
   }, [scope, unread, ready]);
+  // A new one for each start of the registration effect. What an earlier one
+  // reported, in another workspace or before a reconnect, is not shown.
   const registration = useMemo(
     () => ({ current: null as NotificationRegistrationController | null }),
-    [scope],
+    [scope, network, ready],
+  );
+  const [registrationResult, setRegistrationResult] = useState<{
+    registration: typeof registration;
+    state: NotificationRegistrationState;
+  } | null>(null);
+  const report = useCallback(
+    (state: NotificationRegistrationState) => {
+      if (registration.current) setRegistrationResult({ registration, state });
+    },
+    [registration],
   );
 
   useLayoutEffect(() => {
@@ -388,17 +399,12 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
       preferences.forAccount(scope.binding.subject),
       () => live.current.network === "online",
       scope.ready,
-      (next) => {
-        if (scope.current()) setState(next);
-      },
+      report,
       () => scope.binding,
-      (register) => sessionAlerts.register(register),
+      sessionAlerts,
     );
     registration.current = controller;
-    if (ready)
-      void controller.inspectAndRepair().catch(() => {
-        if (scope.current()) setState("error");
-      });
+    if (ready) void controller.inspectAndRepair().catch(() => report("error"));
     const rotated = Notifications.addPushTokenListener(() => {
       if (scope.ready()) void controller.repairAfterTokenRotation();
     });
@@ -416,7 +422,7 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
       rotated.remove();
       removeClearHook();
     };
-  }, [registration, network, ready, scope]);
+  }, [registration, report, ready, scope]);
 
   // The cache of a workspace that was left does not wait for sign-out. Before
   // the first selection there is nothing to tell a left workspace from.
@@ -438,9 +444,9 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
   };
   const disable = async () => {
     if (scope.ready())
-      await registration.current?.unregisterCurrent().catch(() => {
-        if (scope.current()) setState("error");
-      });
+      await registration.current
+        ?.unregisterCurrent()
+        .catch(() => report("error"));
   };
   const markAllRead = async () => {
     if (!scope.ready()) return;
@@ -469,7 +475,10 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
   return (
     <NotificationsContext.Provider
       value={{
-        state: ready ? state : "checking",
+        state:
+          registrationResult?.registration === registration
+            ? registrationResult.state
+            : "checking",
         inboxState: !ready
           ? access.state.status === "unavailable" || access.offline
             ? "error"

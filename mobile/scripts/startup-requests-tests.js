@@ -1665,6 +1665,128 @@ test("an app closed while it registers stops the phone at its next start", async
   });
 });
 
+const LIST = "MobileNotificationDeviceSubscriptions";
+const UNREGISTER = "MobileUnregisterNotificationDeviceSubscription";
+/** Answers until the app asks `name`, which then waits for an answer. */
+async function until(a, name) {
+  while (!inFlight.some((request) => request.name === name)) {
+    assert.ok(inFlight.length > 0, `no ${name}`);
+    await a.answer();
+  }
+}
+/** The workspaces where bex-api has this phone registered. */
+function registrations() {
+  const active = new Set();
+  const accept = server[REGISTER];
+  server[REGISTER] = (request) => {
+    // A token has one active registration.
+    active.clear();
+    active.add(request.variables.ownerId);
+    return accept(request);
+  };
+  server[UNREGISTER] = ({ variables: { ownerId } }) => {
+    const held = ownerId ?? [...active][0];
+    return json({
+      data: { unregisterNotificationDeviceSubscription: active.delete(held) },
+    });
+  };
+  return active;
+}
+async function tapDisable() {
+  await React.act(async () => void alerts.disable());
+  await settle();
+}
+
+test("alerts are not said to be on before this workspace has registered, and Disable ends them wherever they are", async () => {
+  for (const [when, happens] of Object.entries({
+    "a workspace switch": () =>
+      React.act(async () => void workspace.switchWorkspace("tea-a")),
+    "a reconnect": async () => {
+      await network("offline");
+      await network("online");
+    },
+  })) {
+    seed();
+    withNotifications = true;
+    await launched(async (a) => {
+      const active = registrations();
+      await a.finish();
+      await tapEnable(a);
+      assert.equal(alerts.state, "enabled");
+      assert.deepEqual([...active], ["tea-b"]);
+
+      await happens();
+      await settle();
+      await until(a, LIST);
+      assert.equal(alerts.state, "checking", when);
+
+      a.requests.length = 0;
+      await tapDisable();
+      await a.finish();
+      assert.deepEqual([...active], [], when);
+      assert.equal(alerts.state, "disabled", when);
+      assert.equal(a.count(REGISTER), 0);
+    });
+    await launched(async (a) => {
+      await a.finish();
+      assert.equal(alerts.state, "disabled", when);
+      assert.equal(a.count(REGISTER), 0);
+    });
+  }
+});
+
+test("a Disable that a lost connection meets half-way holds if bex-api took it", async () => {
+  for (const taken of [true, false]) {
+    seed();
+    withNotifications = true;
+    await launched(async (a) => {
+      const active = registrations();
+      await a.finish();
+      await tapEnable(a);
+      a.requests.length = 0;
+      await tapDisable();
+      const [unregister] = inFlight.splice(0);
+      assert.equal(unregister.name, UNREGISTER);
+      await network("offline");
+      await network("online");
+      await a.finish();
+      assert.equal(alerts.state, "checking", "the reconnect waits for it");
+      await React.act(async () =>
+        taken
+          ? unregister.resolve(server[UNREGISTER](unregister))
+          : unregister.reject(new TypeError("lost")),
+      );
+      await settle();
+      await a.finish();
+      assert.deepEqual([...active], taken ? [] : ["tea-b"]);
+      assert.equal(alerts.state, taken ? "disabled" : "enabled");
+      assert.equal(a.count(REGISTER), taken ? 0 : 1);
+    });
+  }
+});
+
+test("a registration from before a reconnect that fails late changes nothing", async () => {
+  seed();
+  withNotifications = true;
+  await launched(async (a) => {
+    await a.finish();
+    await tapEnable(a);
+    await network("offline");
+    await network("online");
+    await until(a, REGISTER);
+    const [late] = inFlight.splice(0);
+    assert.equal(late.name, REGISTER);
+    server[LIST] = () => json({ errors: [{ message: "down" }] });
+    await network("offline");
+    await network("online");
+    await a.finish();
+    assert.equal(alerts.state, "error");
+    await React.act(async () => late.reject(new TypeError("lost")));
+    await settle();
+    assert.equal(alerts.state, "error");
+  });
+});
+
 test("one registration reads one token, which the phone reports as a new one", async () => {
   seed();
   withNotifications = true;

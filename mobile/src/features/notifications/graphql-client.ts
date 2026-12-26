@@ -37,10 +37,14 @@ export class ApolloNotificationSubscriptionClient implements DeviceSubscriptionC
     });
   }
 
+  /**
+   * Names no workspace: bex-api ends the registration where it is, which can
+   * be a workspace this phone was in before.
+   */
   async unregister(deviceId: string): Promise<void> {
     await this.client.mutate({
       mutation: MobileUnregisterNotificationDeviceSubscriptionDocument,
-      variables: { deviceId, ownerId: this.workspaceId },
+      variables: { deviceId },
     });
   }
 

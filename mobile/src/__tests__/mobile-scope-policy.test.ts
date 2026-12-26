@@ -162,7 +162,7 @@ const allowedGraphqlOperations: Record<string, string> = {
   MobileTriggerDeploy:
     "mutation|serviceId|createdAt,id,serviceId,status,trigger,triggerDeploy",
   MobileUnregisterNotificationDeviceSubscription:
-    "mutation|deviceId,ownerId|unregisterNotificationDeviceSubscription",
+    "mutation|deviceId|unregisterNotificationDeviceSubscription",
   MobileUsageGlance:
     "query|ownerId|coverage,degradedSources,kind,period,state,through,total,totals,usage",
   MobileViewerCapabilities:

@@ -82,6 +82,11 @@ export class SessionAlerts {
     });
   }
 
+  /** Runs `work` after a registration under way, and before the next one. */
+  unregister(work: () => Promise<void>): Promise<void> {
+    return this.inTurn(work);
+  }
+
   /**
    * Resolves when the server answered or its time was up. Dropping the token
    * goes on after that.

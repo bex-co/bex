@@ -119,6 +119,8 @@ Each phone has its own installation id, which stays out of the phone's backups: 
 
 Alerts are on only once bex-api has accepted the registration. If turning them on fails, times out or is cut off by a workspace switch, the app shows the error or the disabled state, the account's choice stays off, and the phone drops its push token again (step 2). The same happens to an account that had alerts on, as long as the server may still have a registration from before this phone last dropped its token; its next reconnect or start tries again. A phone that is registered keeps its token when a later repair fails.
 
+**Disable** ends this phone's registration in whichever workspace bex-api has it, and turns the account's choice off once bex-api has answered. Whatever the app was registering when Disable was tapped is not sent, or is ended with it. After a workspace switch, a reconnect or a return to the app, the screen says **Checking permission…** and offers no Disable until the open workspace is registered.
+
 Opting in again obtains a token and registers as usual. A sign-in during the cleanup registers after it. Registering again after a sign-out or a workspace switch restarts the registration's `createdAt`, and an event from before that is not sent to the phone. An alert still queued at a sign-out or an opt-out, for quiet hours or a retry, is dropped; one queued at a workspace switch still arrives when the phone switches back.
 
 ## 4. Delivery and receipt operations

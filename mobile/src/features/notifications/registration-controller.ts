@@ -1,4 +1,4 @@
-import type { BeforeToken } from "./session-alerts";
+import type { SessionAlerts } from "./session-alerts";
 
 export type NotificationRegistrationState =
   | "checking"
@@ -50,6 +50,7 @@ export class NotificationRegistrationController {
   state: NotificationRegistrationState = "checking";
   private active = true;
   private registering = false;
+  private optOuts = 0;
 
   constructor(
     private readonly projectId: string | null,
@@ -69,28 +70,27 @@ export class NotificationRegistrationController {
       workspaceId: "test-workspace",
     }),
     /**
-     * Keeps a registration apart from the end of an earlier session. Both
-     * answer whether it registered.
+     * Registrations and opt-outs of this phone, one at a time: those of an
+     * earlier controller or session too.
      */
-    private readonly exclusively: (
-      register: (beforeToken: BeforeToken) => Promise<boolean>,
-    ) => Promise<boolean> = (register) => register(async () => undefined),
+    private readonly alerts: Pick<SessionAlerts, "register" | "unregister">,
   ) {}
 
   async inspectAndRepair(): Promise<void> {
     if (!this.projectId) return this.setState("unconfigured");
     if (!this.current() || !this.online()) return this.setState("offline");
-    if (!(await this.pushAvailable())) return;
+    const current = this.untilOptOut();
+    if (!(await this.pushAvailable(current))) return;
     const permission = await this.native.permission();
-    if (!this.current()) return;
+    if (!current()) return;
     const wasEnabled = await this.preference.wasEnabled();
-    if (!this.current()) return;
+    if (!current()) return;
     if (permission === "undetermined") return this.setState("disabled");
     if (permission === "denied") {
       return this.setState(wasEnabled ? "revoked" : "denied");
     }
     if (!wasEnabled) return this.setState("disabled");
-    await this.registerCurrent(true);
+    await this.registerCurrent(current);
   }
 
   async enableFromUserGesture(): Promise<void> {
@@ -98,17 +98,16 @@ export class NotificationRegistrationController {
     this.setState("enabling");
     try {
       if (!this.current() || !this.online()) return this.setState("offline");
-      if (!(await this.pushAvailable())) return;
+      const current = this.untilOptOut();
+      if (!(await this.pushAvailable(current))) return;
       await this.native.ensureAndroidChannel();
-      if (!this.current()) return;
+      if (!current()) return;
       const permission = await this.native.requestPermission();
-      if (!this.current()) return;
+      if (!current()) return;
       if (permission !== "granted") {
         return this.setState(permission === "denied" ? "denied" : "disabled");
       }
-      const optIn = !(await this.preference.wasEnabled());
-      if (!this.current()) return;
-      await this.registerCurrent(true, optIn);
+      await this.registerCurrent(current, true);
     } catch {
       this.setState("error");
     }
@@ -117,11 +116,12 @@ export class NotificationRegistrationController {
   async repairAfterTokenRotation(): Promise<void> {
     // A registration reads the token, which the system reports as a new one too.
     if (this.registering || !this.current() || !this.online()) return;
+    const current = this.untilOptOut();
     try {
-      if ((await this.native.permission()) !== "granted" || !this.current())
-        return;
-      if (!(await this.preference.wasEnabled()) || !this.current()) return;
-      await this.registerCurrent();
+      if ((await this.native.permission()) !== "granted" || !current()) return;
+      if (!(await this.preference.wasEnabled()) || !current()) return;
+      if (!(await this.pushAvailable(current))) return;
+      await this.registerCurrent(current);
     } catch {
       // Rotation repair is deliberately best-effort; reconnect also repairs.
     }
@@ -133,56 +133,68 @@ export class NotificationRegistrationController {
     // subject forever on a failure, while the local "disabled" state makes
     // inspectAndRepair refuse to ever re-register it (w4/029.md #15).
     if (!this.current()) return;
-    const deviceId = await this.installationId();
-    if (!this.current()) return;
-    await this.subscriptions.unregister(deviceId);
-    if (!this.current()) return;
-    await this.preference.setEnabled(false).catch(() => undefined);
-    this.setState("disabled");
+    this.optOuts += 1;
+    await this.alerts.unregister(async () => {
+      if (!this.current()) return;
+      const deviceId = await this.installationId();
+      if (!this.current()) return;
+      await this.subscriptions.unregister(deviceId);
+      // The account's choice, whatever became of this workspace meanwhile.
+      await this.preference.setEnabled(false).catch(() => undefined);
+      if (this.current()) this.setState("disabled");
+    });
   }
 
   dispose(): void {
     this.active = false;
   }
 
+  /** `asked`: the person tapped Enable, so alerts may have been off. */
   private async registerCurrent(
-    serverAvailable = false,
-    optIn = false,
+    current: () => boolean,
+    asked = false,
   ): Promise<void> {
-    if (!this.projectId || !this.current()) return;
+    if (!this.projectId || !current()) return;
     const binding = this.binding();
-    if (!serverAvailable && !(await this.pushAvailable())) return;
     const projectId = this.projectId;
     this.registering = true;
-    const registered = await this.exclusively(async (beforeToken) => {
-      if (!this.current()) return false;
-      await this.native.ensureAndroidChannel();
-      if (!this.current()) return false;
-      await beforeToken(optIn);
-      const token = await this.native.expoToken(projectId);
-      if (!this.current()) return false;
-      const deviceId = await this.installationId();
-      if (!this.current()) return false;
-      await this.subscriptions.register({
-        deviceId,
-        sessionId: binding.sessionId,
-        provider: "expo",
-        platform: this.platform,
-        token,
+    const registered = await this.alerts
+      .register(async (beforeToken) => {
+        if (!current()) return false;
+        // Read in the turn: an opt-out may have had the one before.
+        const wasEnabled = await this.preference.wasEnabled();
+        if (!current()) return false;
+        if (!wasEnabled && !asked) {
+          this.setState("disabled");
+          return false;
+        }
+        await this.native.ensureAndroidChannel();
+        if (!current()) return false;
+        await beforeToken(!wasEnabled);
+        const token = await this.native.expoToken(projectId);
+        if (!current()) return false;
+        const deviceId = await this.installationId();
+        if (!current()) return false;
+        await this.subscriptions.register({
+          deviceId,
+          sessionId: binding.sessionId,
+          provider: "expo",
+          platform: this.platform,
+          token,
+        });
+        // The account's choice, whatever became of this workspace meanwhile.
+        await this.preference.setEnabled(true);
+        return true;
+      })
+      .finally(() => {
+        this.registering = false;
       });
-      // The account's choice, whatever became of this workspace meanwhile.
-      await this.preference.setEnabled(true);
-      return true;
-    }).finally(() => {
-      this.registering = false;
-    });
-    if (registered && this.current()) this.setState("enabled");
+    if (registered && current()) this.setState("enabled");
   }
 
-  private async pushAvailable(): Promise<boolean> {
-    if (!this.current()) return false;
+  private async pushAvailable(current: () => boolean): Promise<boolean> {
     const availability = await this.subscriptions.list();
-    if (!this.current()) return false;
+    if (!current()) return false;
     if (availability.available) return true;
     this.setState("unavailable");
     return false;
@@ -190,6 +202,12 @@ export class NotificationRegistrationController {
 
   private current(): boolean {
     return this.active && this.signedIn();
+  }
+
+  /** `current`, for work that a Disable tapped after this call ends. */
+  private untilOptOut(): () => boolean {
+    const { optOuts } = this;
+    return () => this.current() && this.optOuts === optOuts;
   }
 
   private setState(state: NotificationRegistrationState): void {

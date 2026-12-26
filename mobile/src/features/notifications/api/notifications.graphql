@@ -37,14 +37,8 @@ mutation MobileRegisterNotificationDeviceSubscription(
   }
 }
 
-mutation MobileUnregisterNotificationDeviceSubscription(
-  $ownerId: String!
-  $deviceId: String!
-) {
-  unregisterNotificationDeviceSubscription(
-    ownerId: $ownerId
-    deviceId: $deviceId
-  )
+mutation MobileUnregisterNotificationDeviceSubscription($deviceId: String!) {
+  unregisterNotificationDeviceSubscription(deviceId: $deviceId)
 }
 
 mutation MobileRevokeNotificationDeviceSession(

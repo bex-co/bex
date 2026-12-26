@@ -1435,9 +1435,9 @@ test("the native subscription transport sends explicit workspace on list, regist
       "MobileUnregisterNotificationDeviceSubscription",
       { unregisterNotificationDeviceSubscription: true },
     );
+    // bex-api finds the workspace this phone is registered in.
     assert.deepEqual(unregistered.operation.variables, {
       deviceId: input.deviceId,
-      ownerId: "tea-b",
     });
     await unregistering;
   } finally {
