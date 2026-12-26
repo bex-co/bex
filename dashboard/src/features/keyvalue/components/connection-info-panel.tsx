@@ -117,9 +117,11 @@ function InternalAuthSection({
   const reasonKey = capabilities.reasonKey("can_create");
   // Whether internal clients need the password is the store's access control,
   // which a protected environment keeps to Admins as it keeps the IP rules:
-  // one verb decides both (w36/m982), so the same projection row does.
+  // one verb decides both (w36/m982). Enabling reads its own projection row
+  // (#633 split), because it meets the dunning gate while auth is off, where
+  // withdrawing external access through the allow list stays open.
   const adminOnly = useAdminOnlyActions("keyValue", id);
-  const reason = reasonKey ? t(reasonKey) : adminOnly("update_ip_allow_list");
+  const reason = reasonKey ? t(reasonKey) : adminOnly("enable_internal_auth");
   if (enabled) {
     return (
       <p className="text-sm text-muted-foreground">

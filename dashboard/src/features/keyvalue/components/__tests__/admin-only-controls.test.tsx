@@ -113,11 +113,13 @@ describe("a protected Key Value's admin-only controls", () => {
     expect(screen.getByDisplayValue("203.0.113.0/24")).toBeInTheDocument();
   });
 
-  // w36/m982: whether internal clients need the password is the store's
-  // access control, decided by the same row as its IP rules.
+  // w36/m982, split by #633: whether internal clients need the password is
+  // the store's access control, but enabling reads its own projection row,
+  // because it meets the dunning gate the allow list's row deliberately
+  // does not name.
   it("disables enabling internal authentication for a Developer with Render's reason", async () => {
     vi.mocked(useAdminOnlyActions).mockReturnValue((action) =>
-      action === "update_ip_allow_list" ? ADMIN_ONLY_REASON : undefined,
+      action === "enable_internal_auth" ? ADMIN_ONLY_REASON : undefined,
     );
     const user = userEvent.setup();
     render(
