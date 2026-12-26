@@ -216,6 +216,18 @@ func TestViewMapsEverySource(t *testing.T) {
 		wantType:    TypeSuspenderRemoved,
 		wantDetails: Details{Actor: "user", ResumedByUser: &core.UserRef{ID: "user-x"}},
 	}, {
+		name: "a resume of a crash loop's hold alone is that hold's lift, by its user (w37/028)",
+		row: store.ServiceEventRow{Key: "aud-2c:", Source: store.EventSourceAudit, Verb: "apps.Resume", Caller: "user-x",
+			AuditChanges: store.AuditChanges{SuspenderActor: new(core.SuspenderCrashLoop)}},
+		wantType:    TypeSuspenderRemoved,
+		wantDetails: Details{Actor: core.SuspenderCrashLoop, ResumedByUser: &core.UserRef{ID: "user-x"}},
+	}, {
+		name: "a recorded suspender outside the closed set is the user's own (w37/028)",
+		row: store.ServiceEventRow{Key: "aud-2d:", Source: store.EventSourceAudit, Verb: "apps.Resume", Caller: "user-x",
+			AuditChanges: store.AuditChanges{SuspenderActor: new("<script>")}},
+		wantType:    TypeSuspenderRemoved,
+		wantDetails: Details{Actor: "user", ResumedByUser: &core.UserRef{ID: "user-x"}},
+	}, {
 		name:        "restart names its actor in Render's field",
 		row:         store.ServiceEventRow{Key: "aud-3:", Source: store.EventSourceAudit, Verb: "apps.Restart", Caller: "user-x"},
 		wantType:    TypeServerRestarted,

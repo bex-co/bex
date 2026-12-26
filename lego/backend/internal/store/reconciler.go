@@ -812,11 +812,13 @@ func (r *Reconciler) recordObservations(ctx context.Context, d DesiredApp, cur *
 // feed, which reports service_resumed now, then the App, which hands its host
 // from the suspended answer to the release that went live; the platform's
 // holds the resume lifts (a crash loop's, a billing cause's) go with the
-// owner's, each logged as the platform's suspender_removed (w37/m977). Any
-// other close (a failed build, pre-deploy step or rollout, a cancel, a
-// timeout) drops the marks and the service stays suspended, as its holds left
-// it, so Resume retries; the feed logs the user's suspender back once the mark
-// is gone (w5/203), and the platform's, never lifted, log nothing. A mark
+// owner's, each logged as the platform's suspender_removed (w37/m977), but
+// for the crash loop's that the Resume's audit row logged for a user who held
+// none (w37/028). Any other close (a failed build, pre-deploy step or
+// rollout, a cancel, a timeout) drops the marks and the service stays
+// suspended, as its holds left it, so Resume retries; the feed logs back the
+// suspender the Resume's audit row logged once the mark is gone (w5/203), and
+// the platform's other holds, never lifted, log nothing. A mark
 // that no longer names the App's rolling release is dropped too. The row is
 // read again rather than taken from this pass's open list, so a close
 // recordDeploy made on this pass, or deploys.Cancel made, settles now, and a
@@ -881,14 +883,16 @@ func (r *Reconciler) settleResume(ctx context.Context, appID string, app *appv1a
 		return
 	}
 	// The platform's holds the resume lifted are the platform's facts, as a
-	// sweeper's lift is: actor stuck_crashlooping or billing (w37/m977).
+	// sweeper's lift is: actor stuck_crashlooping or billing (w37/m977), but
+	// for the crash loop's the Resume's own audit row logged for a user who
+	// held none (w37/028).
 	if lift {
-		RecordPlatformSuspenders(ctx, r.Store, appID, core.AppSuspenders(before), core.AppSuspenders(app), settled)
+		RecordPlatformSuspenders(ctx, r.Store, appID, ResumePlatformSuspenders(before), core.AppSuspenders(app), settled)
 	}
 	// The Resume logged suspender_removed when its deploy opened, and the
-	// user's hold it meant to lift stays: log it back (w5/203). After the
-	// patch, so a Suspend that ended this resume first, and logged its own
-	// suspender_added, is not logged twice.
+	// hold it logged, the user's or that crash loop's, stays: log it back
+	// (w5/203). After the patch, so a Suspend that ended this resume first,
+	// and logged its own suspender_added, is not logged twice.
 	if !lift {
 		RecordResumeKeptHold(ctx, r.Store, appID, mark, app, settled)
 	}

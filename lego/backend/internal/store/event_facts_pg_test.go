@@ -28,6 +28,7 @@ import (
 
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 
+	"github.com/bex-co/bex/lego/backend/internal/core"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/testenv"
 )
@@ -678,7 +679,7 @@ func TestPGAFailedResumeLogsTheUsersSuspenderBack(t *testing.T) {
 	}
 	at := time.Now().UTC().Truncate(time.Microsecond)
 	for range 2 {
-		if _, err := st.InsertServiceEventFact(ctx, ResumeKeptHoldFact(app.ID, "7", at)); err != nil {
+		if _, err := st.InsertServiceEventFact(ctx, ResumeKeptHoldFact(app.ID, "7", core.SuspenderUser, at)); err != nil {
 			t.Fatalf("insert the user's suspender: %v", err)
 		}
 	}

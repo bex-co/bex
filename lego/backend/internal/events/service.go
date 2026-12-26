@@ -39,8 +39,10 @@ limitations under the License.
 //	deploy_ended                deploys row closed (details.deployStatus succeeded|failed; triggeredByUser as above)
 //	suspender_added             apps.Suspend      (details.actor = "user", suspendedByUser = the caller),
 //	                            or a platform hold added (fact; details.actor = billing | stuck_crashlooping, w5/m776),
-//	                            or the user's hold a resume deploy that did not go live keeps (fact; details.actor = "user", w5/203)
-//	suspender_removed           apps.Resume       (details.actor = "user", resumedByUser = the caller),
+//	                            or the hold a resume deploy that did not go live keeps (fact; details.actor = "user",
+//	                            or stuck_crashlooping when the resume logged that hold, w5/203, w37/028)
+//	suspender_removed           apps.Resume       (details.actor = "user", resumedByUser = the caller;
+//	                            actor = stuck_crashlooping when only a crash loop held the service, w37/028),
 //	                            or a platform hold lifted (fact; details.actor as above)
 //	server_restarted            apps.Restart      (details.triggeredByUser = the caller)
 //	plan_changed                apps.SetPlan, or a Blueprint sync or deploy that changed the plan (details.from/to = plan name strings)
@@ -1926,6 +1928,11 @@ func viewAudit(ev *Event, r store.ServiceEventRow) {
 			} else {
 				ev.Details.ResumedByUser = callerRef(actor)
 			}
+		}
+		// A Resume of a service only a crash loop held is that hold's lift,
+		// resumed by its caller, not a hold of the caller's (w37/028).
+		if r.Verb == core.AuditVerbResume && r.SuspenderActor != nil && *r.SuspenderActor == core.SuspenderCrashLoop {
+			ev.Details.Actor = core.SuspenderCrashLoop
 		}
 	case TypeServerRestarted, TypeDiskSnapshotRestored:
 		ev.Details.TriggeredByUser = actor

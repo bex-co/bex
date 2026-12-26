@@ -75,36 +75,66 @@ func TestAResumeOfARunningServiceIsANoOpBeforeTheBillingGate(t *testing.T) {
 	}
 }
 
-// A crash loop's lift is the platform's fact, beside the user's
-// suspender_removed the Resume's audit row records, whenever the lift lands at
-// once: a Free web service resumes without a deploy, and a billing hold that
-// still applies keeps a service down while the resume lifts the rest.
-func TestAResumeRecordsTheCrashLoopsLiftAsThePlatforms(t *testing.T) {
+// resumeRows is sink's apps.Resume rows' SuspenderActor values.
+func resumeRows(sink *captureAuditSink) []string {
+	var out []string
+	for _, ev := range sink.events {
+		if ev.Verb == core.AuditVerbResume {
+			out = append(out, ev.SuspenderActor)
+		}
+	}
+	return out
+}
+
+// A crash loop's lift is logged once whenever it lands at once (a Free web
+// service resumes without a deploy, and a billing hold that still applies
+// keeps a service down while the resume lifts the rest). When only the crash
+// loop held the service, the Resume's own audit row is that hold's
+// suspender_removed, resumed by its caller, and no platform fact logs it
+// again (w37/028, the user's ruling of 2026-12-25). When the user had
+// suspended it too, the row is the user's suspender_removed and the lift the
+// platform's fact beside it (w37/m977).
+func TestAResumeRecordsTheCrashLoopsLiftOnce(t *testing.T) {
 	ctx := context.Background()
 	month := FreeHoursMonth(time.Now())
 	crash := time.Now().UTC().Format(time.RFC3339)
 
-	t.Run("a Free web service resumes at once", func(t *testing.T) {
-		looping := heldApp("web", map[string]string{core.AnnotCrashLoopSuspended: crash, core.AnnotCrashLoopObserved: "3@" + crash})
-		looping.Spec.Tier = "free"
-		svc, cl := newService(&recordingStore{}, looping)
-		facts, sink := &branchFacts{}, &captureAuditSink{}
-		svc.EventFacts, svc.Audit = facts, sink
-		svc.ResumeDeploy = (&resumeHook{cl: cl, deployID: "dep-x"}).run
+	for _, tc := range []struct {
+		name string
+		user bool
+		// actor is the Resume row's SuspenderActor, "" for the user's own.
+		actor string
+		facts []string
+	}{
+		{name: "a Free web service only a crash loop held", actor: core.SuspenderCrashLoop},
+		{name: "a Free web service its user suspended too", user: true, facts: []string{"suspender_removed:" + core.SuspenderCrashLoop}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			marks := map[string]string{core.AnnotCrashLoopSuspended: crash, core.AnnotCrashLoopObserved: "3@" + crash}
+			if tc.user {
+				marks[core.AnnotUserSuspended] = crash
+			}
+			looping := heldApp("web", marks)
+			looping.Spec.Tier = "free"
+			svc, cl := newService(&recordingStore{}, looping)
+			facts, sink := &branchFacts{}, &captureAuditSink{}
+			svc.EventFacts, svc.Audit = facts, sink
+			svc.ResumeDeploy = (&resumeHook{cl: cl, deployID: "dep-x"}).run
 
-		if _, err := svc.Resume(ctx, "web"); err != nil {
-			t.Fatal(err)
-		}
-		if a := getApp(t, cl, "web"); a.Spec.Suspended || len(holdMarks(a)) != 0 || a.Annotations[core.AnnotCrashLoopObserved] != "" {
-			t.Fatalf("the resume left %v / %v, want running with no marks", a.Spec.Suspended, a.Annotations)
-		}
-		if got := factsOf(facts); !slices.Equal(got, []string{"suspender_removed:" + core.SuspenderCrashLoop}) {
-			t.Errorf("facts = %v, want the crash loop's suspender_removed", got)
-		}
-		if n := sink.countVerb(core.AuditVerbResume); n != 1 {
-			t.Errorf("resume audit rows = %d, want the user's one", n)
-		}
-	})
+			if _, err := svc.Resume(ctx, "web"); err != nil {
+				t.Fatal(err)
+			}
+			if a := getApp(t, cl, "web"); a.Spec.Suspended || len(holdMarks(a)) != 0 || a.Annotations[core.AnnotCrashLoopObserved] != "" {
+				t.Fatalf("the resume left %v / %v, want running with no marks", a.Spec.Suspended, a.Annotations)
+			}
+			if got := factsOf(facts); !slices.Equal(got, tc.facts) {
+				t.Errorf("facts = %v, want %v", got, tc.facts)
+			}
+			if got := resumeRows(sink); !slices.Equal(got, []string{tc.actor}) {
+				t.Errorf("resume audit rows' suspender = %q, want one, %q", got, tc.actor)
+			}
+		})
+	}
 
 	t.Run("a billing hold that still applies keeps it down", func(t *testing.T) {
 		held := heldApp("web", map[string]string{
@@ -164,6 +194,67 @@ func TestAResumeDeployKeepsThePlatformsHoldsUntilLive(t *testing.T) {
 	}
 	if a := getApp(t, cl, "paused"); !a.ResumeRolling() || a.Annotations[appv1alpha1.AnnotationResumeLifts] != "" {
 		t.Errorf("a user's resume rolling %v recorded lifts %q, want none", a.ResumeRolling(), a.Annotations[appv1alpha1.AnnotationResumeLifts])
+	}
+}
+
+// w37/028: a Resume of a service only a crash loop held logs that hold's
+// suspender_removed on its own audit row when its deploy opens, as a user's
+// Resume logs the user's (w5/203), while the hold stays until the deploy is
+// live. A Suspend that ends that rolling resume logs the crash loop's hold
+// back beside its own suspender_added, so the feed's last event for each hold
+// agrees with the suspenders; after a Resume of the user's own hold, the
+// Suspend's suspender_added is all there is to log.
+func TestASuspendEndingACrashLoopsResumeLogsTheCrashLoopBack(t *testing.T) {
+	ctx := context.Background()
+	crash := time.Now().UTC().Format(time.RFC3339)
+	for _, tc := range []struct {
+		name   string
+		user   bool
+		actor  string
+		logged []string
+	}{
+		{name: "only a crash loop held it", actor: core.SuspenderCrashLoop, logged: []string{"suspender_added:" + core.SuspenderCrashLoop}},
+		{name: "its user suspended it too", user: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			marks := map[string]string{core.AnnotCrashLoopSuspended: crash}
+			if tc.user {
+				marks[core.AnnotUserSuspended] = crash
+			}
+			svc, cl := newService(&loggingStore{recordingStore: &recordingStore{}}, heldApp("web", marks))
+			facts, sink := &branchFacts{}, &captureAuditSink{}
+			svc.EventFacts, svc.Audit = facts, sink
+			svc.ResumeDeploy = (&resumeHook{cl: cl, deployID: "dep-resumed"}).run
+
+			if _, err := svc.Resume(ctx, "web"); err != nil {
+				t.Fatal(err)
+			}
+			if a := getApp(t, cl, "web"); !a.ResumeRolling() || a.Annotations[core.AnnotCrashLoopSuspended] == "" {
+				t.Fatalf("rolling %v, annotations %v; want the resume rolling and the crash loop's hold kept", a.ResumeRolling(), a.Annotations)
+			}
+			if got := resumeRows(sink); !slices.Equal(got, []string{tc.actor}) {
+				t.Errorf("resume audit rows' suspender = %q, want one, %q", got, tc.actor)
+			}
+			if len(facts.facts) != 0 {
+				t.Fatalf("facts = %v while the resume rolls, want none", factsOf(facts))
+			}
+
+			if _, err := svc.Suspend(ctx, "web"); err != nil {
+				t.Fatal(err)
+			}
+			if got := suspendersOf(t, svc, "web"); !slices.Equal(got, []string{core.SuspenderUser, core.SuspenderCrashLoop}) {
+				t.Errorf("suspenders = %v, want the user's and the crash loop's", got)
+			}
+			if n := sink.countVerb(core.AuditVerbSuspend); n != 1 {
+				t.Errorf("suspend audit rows = %d, want the Suspend's own", n)
+			}
+			if got := factsOf(facts); !slices.Equal(got, tc.logged) {
+				t.Errorf("facts = %v, want %v", got, tc.logged)
+			}
+			if len(facts.facts) == 1 && !strings.HasSuffix(facts.facts[0].SourceKey, ":resume-7") {
+				t.Errorf("the crash loop's fact is keyed %q, want the resume's release", facts.facts[0].SourceKey)
+			}
+		})
 	}
 }
 
@@ -252,6 +343,26 @@ func TestABillingHoldEndsAResumeInFlight(t *testing.T) {
 	}
 	if got := factsOf(facts); !slices.Equal(got, []string{"suspender_added:" + core.SuspenderBilling}) {
 		t.Errorf("facts = %v, want billing alone", got)
+	}
+
+	// One that ends a Resume of a service only a crash loop held logs that
+	// hold back, which the Resume's audit row logged lifted (w37/028).
+	svc, cl = newService(&recordingStore{}, heldApp("looping", map[string]string{core.AnnotCrashLoopSuspended: crash}))
+	facts = &branchFacts{}
+	svc.EventFacts = facts
+	svc.ResumeDeploy = (&resumeHook{cl: cl, deployID: "dep-resumed"}).run
+	if _, err := svc.Resume(ctx, "looping"); err != nil {
+		t.Fatal(err)
+	}
+	worker = BillingSuspensionWorker{Svc: svc, Annotation: core.AnnotBandwidthSuspended}
+	if err := worker.Suspend(ctx, getApp(t, cl, "looping"), month); err != nil {
+		t.Fatal(err)
+	}
+	if got := suspendersOf(t, svc, "looping"); !slices.Equal(got, []string{core.SuspenderBilling, core.SuspenderCrashLoop}) {
+		t.Errorf("suspenders = %v, want [billing stuck_crashlooping]", got)
+	}
+	if got := factsOf(facts); !slices.Equal(got, []string{"suspender_added:" + core.SuspenderBilling, "suspender_added:" + core.SuspenderCrashLoop}) {
+		t.Errorf("facts = %v, want billing added and the crash loop's hold logged back", got)
 	}
 }
 

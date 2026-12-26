@@ -405,7 +405,9 @@ func TestAResumeWaitsForItsDeployRow(t *testing.T) {
 // billing cause's) on the App while its deploy rolls, recorded beside its
 // release mark. Live, they go with the user's, each logged as the platform's
 // suspender_removed beside the Resume's own audit row; any other close leaves
-// them, and the service suspended by them.
+// them, and the service suspended by them. A crash loop's hold on a service
+// its user never suspended is the Resume's audit row's to log (w37/028): live,
+// no fact logs it again, and any other close logs it back, as the user's.
 func TestAResumeLiftsThePlatformsHoldsOnlyOnceLive(t *testing.T) {
 	crash := "2026-12-04T00:00:00Z"
 	for _, tc := range []struct {
@@ -429,7 +431,10 @@ func TestAResumeLiftsThePlatformsHoldsOnlyOnceLive(t *testing.T) {
 			}, removed: []string{core.SuspenderCrashLoop}},
 		{name: "a crash loop's hold, live", live: true, marks: map[string]string{
 			appv1alpha1.AnnotationCrashLoopSuspended: crash, core.AnnotCrashLoopObserved: "6@" + crash,
-		}, removed: []string{core.SuspenderCrashLoop}},
+		}},
+		{name: "a crash loop's and a billing cause's, live", live: true, marks: map[string]string{
+			appv1alpha1.AnnotationCrashLoopSuspended: crash, appv1alpha1.AnnotationBillingEnforcement: "tea-1:2",
+		}, removed: []string{core.SuspenderBilling}},
 		{name: "the user's and a crash loop's, live", live: true, user: true, marks: map[string]string{
 			appv1alpha1.AnnotationCrashLoopSuspended: crash,
 		}, removed: []string{core.SuspenderCrashLoop}},
@@ -536,11 +541,13 @@ func TestAResumeLiftsThePlatformsHoldsOnlyOnceLive(t *testing.T) {
 			if got := core.AppSuspenders(&stored); !stored.Spec.Suspended || !desired.Suspended || !slices.Equal(got, held) {
 				t.Fatalf("App suspended %v by %v, row %v; want still suspended by %v", stored.Spec.Suspended, got, desired.Suspended, held)
 			}
-			// Only the user's hold, which the Resume's audit row logged
-			// removed, is logged back.
+			// Only the hold the Resume's audit row logged removed, the
+			// user's or a crash loop's alone, is logged back.
 			wantAdded := []string(nil)
 			if tc.user {
 				wantAdded = []string{core.SuspenderUser}
+			} else if tc.marks[appv1alpha1.AnnotationCrashLoopSuspended] != "" {
+				wantAdded = []string{core.SuspenderCrashLoop}
 			}
 			if len(gotRemoved) != 0 || !slices.Equal(gotAdded, wantAdded) {
 				t.Fatalf("suspender_removed %v, suspender_added %v; want nothing removed, %v added", gotRemoved, gotAdded, wantAdded)

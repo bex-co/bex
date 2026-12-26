@@ -58,9 +58,14 @@ type AuditEvent struct {
 	// ServiceEventActor is the recorded creator of the key that performed a
 	// service lifecycle action. The workspace audit log uses Caller.
 	ServiceEventActor string
-	Verb              string // the verb's short name, e.g. "apps.Suspend" (derived, never hand-set)
-	Resource          string // the OpenFGA object authorized against, e.g. "workspace:tea-abc"
-	Target            string // the resource acted ON, e.g. "service:my-api"; empty for a workspace-wide verb
+	// SuspenderActor is the platform hold an apps.Resume lifted for a caller
+	// who held none (SuspenderCrashLoop, w37/028): the row is that hold's
+	// suspender_removed, its caller the resumedByUser. Empty on every other
+	// row.
+	SuspenderActor string
+	Verb           string // the verb's short name, e.g. "apps.Suspend" (derived, never hand-set)
+	Resource       string // the OpenFGA object authorized against, e.g. "workspace:tea-abc"
+	Target         string // the resource acted ON, e.g. "service:my-api"; empty for a workspace-wide verb
 	// TargetName is the non-secret display name for a typed target. Datastore
 	// webhook payloads require both the immutable dpg-/red- id (Target) and this
 	// human name; ordinary audit rows may leave it empty.
@@ -1192,6 +1197,15 @@ func (b *Base) recordAppConfig(ctx context.Context, app *appv1alpha1.App, verb s
 		detail(&ev)
 	}
 	b.recordAudit(ctx, ev)
+}
+
+// RecordResumed is RecordAppConfigChanged for a Resume. suspender is the
+// platform hold the row logs as lifted for a caller who held none
+// (AuditEvent.SuspenderActor, w37/028); "" logs the caller's own hold.
+func (b *Base) RecordResumed(ctx context.Context, app *appv1alpha1.App, suspender string) {
+	b.recordAppConfig(ctx, app, AuditVerbResume, func(ev *AuditEvent) {
+		ev.SuspenderActor = suspender
+	})
 }
 
 // RecordDisplayNameChanged is RecordAppConfigChanged for a rename, naming the

@@ -7730,9 +7730,16 @@ func (s *Service) suspend(ctx context.Context, name string, anySuspendedNoOp boo
 	// A suspend cancels a cron job's run in progress in its own write, as
 	// Render's does (#291, w5/m775).
 	cancelRun, canceledRunID := suspendCancelsCronRun(a, now)
+	// The Resume this ends, and the crash loop's hold its audit row logged
+	// lifted for a user who held none (w37/028), which stays.
+	resume, kept := "", ""
 	view, err = s.writeThroughStoreFetched(ctx, a,
 		func(ctx context.Context, id string) error { return s.Store.SetAppSuspended(ctx, id, true) },
 		func(a *appv1alpha1.App) {
+			resume, kept = "", ""
+			if a.ResumeRolling() {
+				resume, kept = a.Annotations[appv1alpha1.AnnotationResumeReleaseGeneration], store.ResumeLoggedSuspender(a)
+			}
 			a.HoldSuspension(core.AnnotUserSuspended, now.UTC().Format(time.RFC3339), now)
 			if cancelRun != nil {
 				recordPendingCronCancel(a, cancelRun, now)
@@ -7753,6 +7760,13 @@ func (s *Service) suspend(ctx context.Context, name string, anySuspendedNoOp boo
 		}
 	}
 	s.RecordAppConfigChanged(ctx, a, core.AuditVerbSuspend)
+	// The user's hold this adds is the Suspend's own suspender_added; the
+	// crash loop's the ended Resume logged lifted is logged back (w5/203).
+	if appID := managedAppID(a); kept != "" && s.EventFacts != nil && appID != "" {
+		if _, err := s.EventFacts.InsertServiceEventFact(ctx, store.ResumeKeptHoldFact(appID, resume, kept, now)); err != nil {
+			log.Printf("apps: %s: log the suspender a resume keeps: %v", name, err)
+		}
+	}
 	// A service that was running stops: logged after the audit row, so the
 	// feed reads "Suspended by" before "Service suspended" (w21/065). One the
 	// platform or a rolling resume already held suspended changes no state.
@@ -7809,8 +7823,9 @@ const (
 // service returns resumed=false without a write and a non-user or billing hold
 // refuses 409 via resumeBlocked, strictly after RelCanOperate and
 // requireUnprotected; resumeDefault (GraphQL, the dashboard) answers a running
-// service as it is, lifts a crash loop alone, and refuses an active billing
-// hold with what lifts it.
+// service as it is, lifts a crash loop alone, logged as the crash loop's
+// suspender_removed with the caller as resumedByUser (w37/028), and refuses
+// an active billing hold with what lifts it.
 func (s *Service) resumeService(ctx context.Context, name string, mode resumeMode) (AppView, bool, error) {
 	// Deferred audit (w4/m122): the guards below run AFTER authorization, and
 	// refuse in ordinary use (resuming into a delinquent workspace), which
@@ -7851,7 +7866,10 @@ func (s *Service) resumeService(ctx context.Context, name string, mode resumeMod
 	if err != nil {
 		return AppView{}, false, err
 	}
-	suspenders := core.AppSuspenders(a)
+	// A crash loop's hold on a service its owner never suspended is the one
+	// suspender this Resume logs, on its own audit row with the caller as
+	// resumedByUser, and no platform fact logs it again (w37/028).
+	logged, suspenders := store.ResumeLoggedSuspender(a), store.ResumePlatformSuspenders(a)
 	if a.SuspensionHeldWithout(lifted...) {
 		// A billing hold that still applies keeps the service down: the
 		// resume lifts the owner's hold, and the crash loop's, and nothing
@@ -7860,7 +7878,7 @@ func (s *Service) resumeService(ctx context.Context, name string, mode resumeMod
 		if err != nil {
 			return AppView{}, false, err
 		}
-		s.RecordAppConfigChanged(ctx, a, core.AuditVerbResume)
+		s.RecordResumed(ctx, a, logged)
 		s.recordPlatformSuspenders(ctx, a, suspenders)
 		if s.Kick != nil {
 			s.Kick()
@@ -7875,7 +7893,7 @@ func (s *Service) resumeService(ctx context.Context, name string, mode resumeMod
 	if outcome == resumePending {
 		return view, true, nil
 	}
-	s.RecordAppConfigChanged(ctx, a, core.AuditVerbResume)
+	s.RecordResumed(ctx, a, logged)
 	// Logged after the audit row, so the feed reads "Resumed by" before
 	// "Service resumed" (w21/065, from w5/m369 and w4/604), and the
 	// platform's holds this lifted as the platform's (w37/m977). A resume

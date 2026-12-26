@@ -803,6 +803,8 @@ type AuditChanges struct {
 	DiskSnapshotCreatedAt *time.Time
 	// The person who created a key used for a lifecycle action (w1/261).
 	ServiceEventActor *string
+	// The platform hold a Resume lifted for a caller who held none (w37/028).
+	SuspenderActor *string
 }
 
 // auditChangesColumns are AuditChanges' columns of audit_events aliased a, in
@@ -811,14 +813,16 @@ const auditChangesColumns = `a.maintenance_mode_to, a.disk_size_from_gb, a.maint
        a.auto_deploy_reason, a.auto_deploy_trigger, a.env_group_id, a.env_group_name,
        a.autoscaling_cpu_from, a.autoscaling_cpu_to, a.autoscaling_memory_from, a.autoscaling_memory_to,
        a.display_name_from, a.display_name_to, a.domain, a.autoscaling_enabled_from, a.edge_cache_enabled_to,
-       a.read_replicas_from, a.read_replicas_to, a.build_source_from, a.build_source_to, a.disk_snapshot_created_at, a.service_event_actor, a.disk_autoscaling_enabled`
+       a.read_replicas_from, a.read_replicas_to, a.build_source_from, a.build_source_to, a.disk_snapshot_created_at, a.service_event_actor, a.disk_autoscaling_enabled,
+       a.suspender_actor`
 
 func (c *AuditChanges) scanDestinations() []any {
 	return []any{&c.MaintenanceModeTo, &c.DiskSizeFromGB, &c.MaintenanceURIFrom, &c.MaintenanceURITo,
 		&c.AutoDeployReason, &c.AutoDeployTrigger, &c.EnvGroupID, &c.EnvGroupName,
 		&c.AutoscalingCPUFrom, &c.AutoscalingCPUTo, &c.AutoscalingMemoryFrom, &c.AutoscalingMemoryTo,
 		&c.DisplayNameFrom, &c.DisplayNameTo, &c.Domain, &c.AutoscalingEnabledFrom, &c.EdgeCacheEnabledTo,
-		&c.ReadReplicasFrom, &c.ReadReplicasTo, &c.BuildSourceFrom, &c.BuildSourceTo, &c.DiskSnapshotCreatedAt, &c.ServiceEventActor, &c.DiskAutoscalingEnabled}
+		&c.ReadReplicasFrom, &c.ReadReplicasTo, &c.BuildSourceFrom, &c.BuildSourceTo, &c.DiskSnapshotCreatedAt, &c.ServiceEventActor, &c.DiskAutoscalingEnabled,
+		&c.SuspenderActor}
 }
 
 // auditRowID is an audit row's id from its feed key ("<audit row id>:").
