@@ -19,9 +19,11 @@ package api
 import (
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 	"testing"
 
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
@@ -149,5 +151,132 @@ func TestPGASettingSavedAfterARollbackKeepsItsCommit(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// w34-routine/647: a rollback that was canceled or failed never served, so a
+// change saved after it runs what is still live, and its deploy names that
+// commit or build. On a service built from its repository a setting that builds
+// nothing ran the rollback's build, which the operator keeps as the App's
+// artifact however that release ended. A setting, an environment save and an
+// environment group's change agree on every kind of service.
+func TestPGAChangeAfterARollbackThatNeverServedRunsTheLiveBuild(t *testing.T) {
+	f := newBuildSourcePG(t, func(d *Deps) { d.EnvGroupsStore, d.Secrets = d.Store.(*store.PGStore), newMemSecretStore() })
+	push := func(n int) {
+		resolver := fixedCommitResolver{commit: store.CommitInfo{Hash: strings.Repeat(fmt.Sprint(n), 40), Message: "ship"}}
+		f.srv.Apps.Commits, f.srv.Deploys.Commits = resolver, resolver
+	}
+	built := func(name string, n int) string {
+		return fmt.Sprintf("zot.bex-registry.svc:5000/%s/%s:gen-%d@sha256:%s", f.owner, name, n, strings.Repeat(fmt.Sprint(n), 64))
+	}
+	pulled := func(_ string, n int) string {
+		return "docker.io/library/nginx@sha256:" + strings.Repeat(fmt.Sprint(n), 64)
+	}
+	call := func(t *testing.T, tool string, args map[string]any) {
+		t.Helper()
+		if res, err := f.session.CallTool(f.ctx, &mcp.CallToolParams{Name: tool, Arguments: args}); err != nil || res.IsError {
+			t.Fatalf("%s = %+v, %v", tool, res, err)
+		}
+	}
+	var created struct {
+		ID      string `json:"id"`
+		Service struct {
+			ID string `json:"id"`
+		} `json:"service"`
+	}
+	var answer any
+	const repo = `"repo":"https://github.com/acme/web","branch":"main","autoDeploy":"no",`
+
+	for _, service := range []struct {
+		name, details string
+		linked        bool // to a build source
+		ran           func(name string, n int) string
+	}{
+		{name: "docker", details: repo + `"serviceDetails":{"plan":"free","runtime":"docker"}`, ran: built},
+		{name: "native", details: repo + `"serviceDetails":{"plan":"free","runtime":"node","envSpecificDetails":{"buildCommand":"npm install","startCommand":"node app.js"}}`, ran: built},
+		{name: "linked", details: `"autoDeploy":"no","serviceDetails":{"plan":"free","buildSourceId":%q}`, linked: true, ran: built},
+		{name: "image", details: `"image":{"ownerId":"` + f.owner + `","imagePath":"docker.io/library/nginx:1.27"},"serviceDetails":{"plan":"free","runtime":"image"}`, ran: pulled},
+	} {
+		for _, ends := range []string{store.DeployCanceled, store.DeployUpdateFailed} {
+			t.Run(service.name+" "+ends, func(t *testing.T) {
+				name := service.name + "-" + strings.ReplaceAll(ends, "_", "-")
+				image := func(n int) string { return service.ran(name, n) }
+				push(1)
+				details := service.details
+				var source string
+				if service.linked {
+					f.rest(t, http.MethodPost, "/v1/build-sources", fmt.Sprintf(`{"ownerId":%q,"name":%q,"git":{"repoUrl":"https://github.com/acme/mono","branch":"main","runtime":"docker"}}`,
+						f.owner, "src-"+name), http.StatusCreated, &created)
+					source, details = created.ID, fmt.Sprintf(details, created.ID)
+					f.serve(t, source, built(source, 1))
+				}
+				f.rest(t, http.MethodPost, "/v1/services", fmt.Sprintf(`{"ownerId":%q,"name":%q,"type":"web_service",%s}`, f.owner, name, details), http.StatusCreated, &created)
+				s := groupDeployPG{f, created.Service.ID}
+				f.serve(t, s.id, image(1))
+				first := s.deploys(t)[0]
+
+				push(2)
+				args := map[string]any{"serviceId": s.id}
+				if service.linked {
+					f.rest(t, http.MethodPost, "/v1/build-sources/"+source+"/builds", `{"deploy":{"serviceScope":"none"}}`, http.StatusCreated, &answer)
+					f.serve(t, source, built(source, 2))
+				} else if service.name == "image" {
+					args["imageUrl"] = "docker.io/library/nginx:1.28"
+				}
+				call(t, "trigger_deploy", args)
+				f.serve(t, s.id, image(2))
+				live := s.deploys(t)[0]
+				if service.name != "image" && live.Commit == first.Commit {
+					t.Fatalf("both deploys ran commit %q", live.Commit)
+				}
+				group := callTool[struct {
+					ID string `json:"id"`
+				}](t, f.session, "create_env_group", map[string]any{"name": "group-" + name, "envVars": []map[string]any{{"key": "A", "value": "1"}}}).ID
+
+				runsLive := map[string]bool{live.ID: true}
+				for _, change := range []struct{ what, mutation string }{
+					{"a shutdown delay", `setMaxShutdownDelay(id:$id, seconds:60) { id }`},
+					{"a start command", `setStartCommand(id:$id, command:"node other.js") { id }`},
+					{"an environment save", `patchServiceEnvironment(serviceId:$id, saveMode:"deploy", envVars:[{key:"B", value:"1"}]) { rolledOut }`},
+					{"a linked group", `linkEnvGroup(id:$group, serviceId:$id, deployMode:DEPLOY_ONLY) { deployId }`},
+					{"a group's variable", `patchEnvGroupEnvironment(id:$group, saveMode:"deploy", envVars:[{key:"A", value:"2"}]) { rolledOut }`},
+					{"another shutdown delay", `setMaxShutdownDelay(id:$id, seconds:90) { id }`},
+				} {
+					call(t, "rollback_deploy", map[string]any{"serviceId": s.id, "deployId": first.ID})
+					rollback := s.start(t)
+					if ends == store.DeployCanceled {
+						call(t, "cancel_deploy", map[string]any{"serviceId": s.id, "deployId": rollback.ID})
+						s.settleCanceled(t)
+					} else {
+						s.report(t, appv1alpha1.PhaseFailed)
+					}
+					if d := s.deploy(t, rollback.ID); d.RollbackOf != first.ID || d.Status != ends {
+						t.Fatalf("the rollback = %+v, want it %s", d, ends)
+					}
+					if service.name != "image" {
+						// The rollback turned it off, and a group's variable deploys
+						// only a service that has it on.
+						gql(t, f.h, fmt.Sprintf(`mutation { setAutoDeploy(id:%q, enabled:true) { id } }`, s.id))
+					}
+
+					gql(t, f.h, "mutation { "+strings.NewReplacer("$id", strconv.Quote(s.id), "$group", strconv.Quote(group)).Replace(change.mutation)+" }")
+					opened := s.deploys(t)[0]
+					ref := s.app(t, s.id).ActiveReleaseConfig()
+					if opened.ID == rollback.ID || ref == nil || ref.Image != image(2) {
+						t.Errorf("%s: its deploy %s selects %+v, want %s, which is live", change.what, opened.ID, ref, image(2))
+					}
+					runsLive[opened.ID] = true
+					f.serve(t, s.id, image(2))
+				}
+
+				for on, byID := range f.shippedDeploys(t, s.id) {
+					for id := range runsLive {
+						if got := byID[id]; got.Commit != live.Commit || got.BuildID != live.BuildID {
+							t.Errorf("%s says %s ran %+v, want commit %q and build %q", on, id, got, live.Commit, live.BuildID)
+						}
+					}
+				}
+			})
+		}
 	}
 }

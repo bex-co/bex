@@ -64,10 +64,23 @@ func (f groupDeployPG) deploy(t *testing.T, id string) store.Deploy {
 // control plane recording it.
 func (f groupDeployPG) report(t *testing.T, phase appv1alpha1.AppPhase) {
 	t.Helper()
+	f.reportRelease(t, phase, f.app(t, f.id).Generation, metav1.ConditionFalse)
+}
+
+// settleCanceled is the operator settling a canceled release on the one that
+// still serves.
+func (f groupDeployPG) settleCanceled(t *testing.T) {
+	t.Helper()
+	served, _ := appv1alpha1.RevisionGeneration(f.app(t, f.id).Status.ActiveRevision)
+	f.reportRelease(t, appv1alpha1.PhaseRunning, served, metav1.ConditionTrue)
+}
+
+func (f groupDeployPG) reportRelease(t *testing.T, phase appv1alpha1.AppPhase, release int64, ready metav1.ConditionStatus) {
+	t.Helper()
 	a := f.app(t, f.id)
-	a.Status.Phase, a.Status.ReleaseGeneration, a.Status.ObservedGeneration = phase, a.Generation, a.Generation
+	a.Status.Phase, a.Status.ReleaseGeneration, a.Status.ObservedGeneration = phase, release, a.Generation
 	meta.SetStatusCondition(&a.Status.Conditions, metav1.Condition{
-		Type: appv1alpha1.ConditionReady, Status: metav1.ConditionFalse, Reason: string(phase), ObservedGeneration: a.Generation,
+		Type: appv1alpha1.ConditionReady, Status: ready, Reason: string(phase), ObservedGeneration: a.Generation,
 	})
 	if err := f.cl.Update(f.ctx, a); err != nil {
 		t.Fatal(err)

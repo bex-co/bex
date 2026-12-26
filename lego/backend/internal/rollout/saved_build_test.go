@@ -89,6 +89,10 @@ var savedSettings = map[string]func(*appv1alpha1.App) error{
 	"root directory": func(a *appv1alpha1.App) error { a.Spec.RootDir, a.Spec.RestartedAt = "web", "now"; return nil },
 	"publish path":   func(a *appv1alpha1.App) error { a.Spec.PublishPath, a.Spec.RestartedAt = "dist", "now"; return nil },
 	"shutdown delay": func(a *appv1alpha1.App) error { a.Spec.MaxShutdownDelaySeconds = new(int32(60)); return nil },
+	"variable": func(a *appv1alpha1.App) error {
+		a.Spec.Env = []appv1alpha1.EnvVar{{Name: "API", Value: "api:8080"}}
+		return nil
+	},
 	"environment": func(a *appv1alpha1.App) error {
 		a.Spec.EnvFromSecret, a.Spec.RestartedAt = "web-env", "now"
 		SelectReleaseImage(a, goodImage)
@@ -172,6 +176,32 @@ func TestASavedSettingBuildsTheCommitTheServiceRuns(t *testing.T) {
 		{name: "a rollback of a deploy that pinned no commit", save: "build command", pin: goodCommit, row: goodCommit,
 			rows:  []store.Deploy{rolledBack, as(badDeploy, func(d *store.Deploy) { d.Commit = "" }), goodDeploy},
 			tweak: func(a *appv1alpha1.App) { a.Spec.BuildCommit = "" }},
+
+		// A rollback that ended without going live is not kept (w34-routine/647):
+		// the operator still holds its build, so the release selects the live one.
+		{name: "a setting that builds nothing after a canceled rollback", save: "shutdown delay", reruns: badImage, pin: badCommit, row: badCommit,
+			rows: []store.Deploy{as(rolledBack, inStatus(store.DeployCanceled)), badLive, goodDeploy}},
+		{name: "a setting that builds nothing after a failed rollback", save: "shutdown delay", reruns: badImage, pin: badCommit, row: badCommit,
+			rows: []store.Deploy{as(rolledBack, inStatus(store.DeployUpdateFailed)), badLive, goodDeploy}},
+		{name: "a Dockerfile service's Docker Command after a failed rollback", tweak: onPlatform("docker", ""), save: "start command", reruns: badImage, pin: badCommit, row: badCommit,
+			rows: []store.Deploy{as(rolledBack, inStatus(store.DeployUpdateFailed)), badLive, goodDeploy}},
+		{name: "an address rewritten in a Dockerfile service after a failed rollback", tweak: onPlatform("docker", ""), trigger: store.TriggerConfigChange, save: "variable", reruns: badImage, pin: badCommit, row: badCommit,
+			rows: []store.Deploy{as(rolledBack, inStatus(store.DeployUpdateFailed)), badLive, goodDeploy}},
+		{name: "after a canceled rollback, over a live deploy no commit was resolved for", save: "shutdown delay", reruns: badImage, pin: badCommit, row: noCommit,
+			rows: []store.Deploy{as(rolledBack, inStatus(store.DeployCanceled)), as(badLive, func(d *store.Deploy) { d.Commit = "" }), goodDeploy}},
+		{name: "after a canceled rollback over a live one", save: "shutdown delay", reruns: rebasedImage, pin: badCommit, row: goodCommit,
+			rows: []store.Deploy{as(rolledBack, inStatus(store.DeployCanceled), func(d *store.Deploy) { d.Commit, d.RollbackOf = badCommit, "dep-bad" }),
+				as(rolledBack, func(d *store.Deploy) { d.ID, d.Generation, d.ResolvedImage = "dep-served", 3, rebasedImage }), badDeploy, goodDeploy}},
+		{name: "a save held over a canceled rollback, which builds", save: "shutdown delay", pin: badCommit, row: badCommit,
+			rows:  []store.Deploy{as(rolledBack, inStatus(store.DeployCanceled)), badLive, goodDeploy},
+			tweak: holding(func(s *appv1alpha1.AppSpec) { s.HealthCheckPath = "/up" })},
+		{name: "a setting that builds nothing while the rollback rolls out", save: "shutdown delay", pin: badCommit, row: goodCommit,
+			rows: []store.Deploy{as(rolledBack, inStatus(store.DeployUpdateInProgress)), badLive, goodDeploy}},
+		{name: "a setting that builds nothing after a newer build failed too", save: "shutdown delay", pin: badCommit, row: goodCommit,
+			rows: []store.Deploy{later(store.TriggerManual, store.DeployBuildFailed, badCommit), as(rolledBack, inStatus(store.DeployCanceled)), badLive, goodDeploy},
+			tweak: func(a *appv1alpha1.App) {
+				a.Annotations[appv1alpha1.AnnotationReleaseGeneration], a.Status.ReleaseGeneration = "5", 5
+			}},
 
 		// A standard deploy ends it, whatever became of that deploy.
 		{name: "after a standard deploy", save: "build command", pin: badCommit, row: badCommit,

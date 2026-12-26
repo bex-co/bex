@@ -27,9 +27,8 @@ import (
 )
 
 // chooseBuild decides which build a saved change that rolls a release runs, on
-// a service built from its own repository, when the change reaches the build
-// (w34-routine/642). held is whether the write also releases a save held for
-// the next deploy.
+// a service built from its own repository (w34-routine/642). held is whether
+// the write also releases a save held for the next deploy.
 //
 // A Settings save that changes a native service's start command and no build
 // setting reruns the live build with it (rerunnableBuild), as an environment
@@ -37,12 +36,15 @@ import (
 // start command in the Render Dashboard can trigger a new deploy for the
 // service without rebuilding it" (render.com/docs/rollbacks).
 //
-// Any other change builds, and builds the commit savedCommit names, which the
-// deploy row then records.
+// Any other change that has to build builds the commit savedCommit names, which
+// the deploy row then records. One that builds nothing reruns the build in
+// force, or the live one when that build never went live (rerunLiveBuild).
 func (t *Tracker) chooseBuild(ctx context.Context, trigger string, held bool, before *Snapshot, a *appv1alpha1.App) error {
-	if t == nil || !before.rolls || a.Spec.Repo == "" || a.Spec.Image != "" || rerunsArtifact(*before, a) ||
-		!appv1alpha1.SpecBuilds(before.spec, a.Spec) {
+	if t == nil || !before.rolls || a.Spec.Repo == "" || a.Spec.Image != "" || rerunsArtifact(*before, a) {
 		return nil
+	}
+	if !appv1alpha1.SpecBuilds(before.spec, a.Spec) {
+		return t.rerunLiveBuild(ctx, before, a)
 	}
 	before.builds = true
 	lister, appID := t.history(a)
@@ -70,6 +72,28 @@ func (t *Tracker) chooseBuild(ctx context.Context, trigger string, held bool, be
 	if before.commit = savedCommit(rows, a); before.commit != nil && before.commit.Hash != "" {
 		a.Spec.BuildCommit = before.commit.Hash
 	}
+	return nil
+}
+
+// rerunLiveBuild makes a release that builds nothing run the live deploy's
+// build when the release in force before it selected another one and ended
+// without going live: a rollback that was canceled or failed (w34-routine/647).
+// The operator reruns the App's artifact for a release that selects no image,
+// and that is the last image a release selected, however its deploy ended. A
+// selection that serves or still rolls out is left to it.
+func (t *Tracker) rerunLiveBuild(ctx context.Context, before *Snapshot, a *appv1alpha1.App) error {
+	lister, appID := t.history(a)
+	if lister == nil || before.selected == nil {
+		return nil
+	}
+	ran, rolling, err := t.selectedRelease(ctx, lister, appID, a, before.selected)
+	if err != nil || ran == nil || rolling || ran.Generation == before.selected.Generation {
+		return err
+	}
+	SelectReleaseImage(a, ran.ResolvedImage)
+	commit := ran.CommitInfo()
+	commit.BuildID = ran.BuildID
+	before.commit = &commit
 	return nil
 }
 

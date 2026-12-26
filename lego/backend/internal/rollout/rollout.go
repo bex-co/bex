@@ -247,6 +247,9 @@ type Snapshot struct {
 	appID      string
 	generation int64
 	spec       appv1alpha1.AppSpec
+	// selected is the selection of the release in force, nil when that one
+	// runs what the spec names. Stamp's new release ends it.
+	selected *appv1alpha1.ReleaseConfigReference
 	// rolls is Stamp's verdict: the write stamped a release, so Open files
 	// its row. A change held on a suspended App, or saved only, does not roll.
 	rolls bool
@@ -257,8 +260,8 @@ type Snapshot struct {
 	// (enforceBilling under WithBillingHold).
 	held bool
 	// builds is chooseBuild's verdict: the release builds the service's
-	// repository. commit is the commit it checks out, zero when it is not
-	// known, and nil when chooseBuild did not say (releaseSource does then).
+	// repository. commit is the commit it runs, zero when it is not known, and
+	// nil when chooseBuild did not say (releaseSource does then).
 	builds bool
 	commit *store.CommitInfo
 	// ran is the deploy whose image keepSelectedImage kept, nil when it kept
@@ -318,6 +321,7 @@ func beforeIn(ctx context.Context, a *appv1alpha1.App) Snapshot {
 		appID:      store.ManagedAppID(a.Labels),
 		generation: a.Generation,
 		spec:       *a.Spec.DeepCopy(),
+		selected:   a.ActiveReleaseConfig().DeepCopy(),
 		saveOnly:   SaveOnly(ctx),
 	}
 }

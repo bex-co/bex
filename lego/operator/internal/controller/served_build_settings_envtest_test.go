@@ -26,6 +26,7 @@ import (
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -255,6 +256,104 @@ var _ = Describe("An environment Save and deploy keeps a saved build setting und
 		Expect(args()).To(BeEmpty())
 		expectUndeployed(false, "", "the deploy built the saved settings")
 	})
+
+	// A release that builds nothing and selects no image runs the App's
+	// artifact, and a rollback leaves its own there even when it was canceled
+	// or failed. For such a rollback bex-api therefore has the next Settings
+	// save select the build still live (rollout.Tracker.rerunLiveBuild,
+	// w34-routine/647), and for one that serves or still rolls out, nothing.
+	for _, runtime := range []string{runtimeDocker, "node"} {
+		It("runs the live build for a setting saved after a rollback that never served, on a "+runtime+" service", func() {
+			Expect(k8sClient.Create(ctx, &appv1alpha1.App{
+				ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "default",
+					Annotations: map[string]string{appv1alpha1.AnnotationReleaseGeneration: "1"}},
+				Spec: appv1alpha1.AppSpec{Repo: "https://github.com/bex-co/hello", Branch: "main", Runtime: runtime,
+					StartCommand: "node server.js", Port: 3000, Replicas: 1, Tier: "starter"},
+			})).To(Succeed())
+			serve(1, true)
+			older := getApp().Status.Image
+			serve(deploy(), true)
+			newer := getApp().Status.Image
+			Expect(newer).NotTo(Equal(older))
+			saveOnly(func(s *appv1alpha1.AppSpec) { s.RootDir = "web" })
+
+			// release stamps a release that selects ref, nil for none.
+			release := func(ref *appv1alpha1.ReleaseConfigReference, mutate func(*appv1alpha1.AppSpec)) int64 {
+				GinkgoHelper()
+				update(func(app *appv1alpha1.App) {
+					gen := app.Generation + 1
+					mutate(&app.Spec)
+					if ref != nil {
+						ref.Generation, app.Spec.ReleaseConfig = gen, ref
+					}
+					metav1.SetMetaDataAnnotation(&app.ObjectMeta, appv1alpha1.AnnotationReleaseGeneration, fmt.Sprint(gen))
+				})
+				return getApp().Generation
+			}
+			expectRuns := func(image string) {
+				GinkgoHelper()
+				Expect(appContainerImage(envtestDeployment(nn).Spec.Template)).To(Equal(image))
+			}
+			rollback := func() int64 {
+				GinkgoHelper()
+				gen := release(&appv1alpha1.ReleaseConfigReference{SourceGeneration: 1, Image: older}, func(s *appv1alpha1.AppSpec) {
+					s.RestartedAt = time.Now().UTC().Format(time.RFC3339Nano)
+				})
+				pass(3)
+				expectRuns(older)
+				return gen
+			}
+			delay := int32(30)
+			setting := func(ref *appv1alpha1.ReleaseConfigReference) int64 {
+				GinkgoHelper()
+				Expect(getApp().Status.ArtifactImage).To(Equal(older), "the rollback's, however it ended")
+				delay++
+				return release(ref, func(s *appv1alpha1.AppSpec) { s.MaxShutdownDelaySeconds = &delay })
+			}
+
+			for _, end := range []struct {
+				how string
+				do  func(rollback int64)
+			}{
+				{"was canceled", func(rollback int64) {
+					update(func(app *appv1alpha1.App) {
+						metav1.SetMetaDataAnnotation(&app.ObjectMeta, appv1alpha1.AnnotationCanceledReleaseGeneration, fmt.Sprint(rollback))
+					})
+					pass(2)
+				}},
+				{"failed", func(int64) {
+					failImagePortCandidate(nn) // its new pod never turns ready
+					pass(2)
+					Expect(meta.IsStatusConditionFalse(getApp().Status.Conditions, appv1alpha1.ConditionRollout)).To(BeTrue())
+				}},
+			} {
+				By("a rollback that " + end.how)
+				served := getApp().Status.ActiveRevision
+				end.do(rollback())
+				Expect(getApp().Status.ActiveRevision).To(Equal(served))
+				serve(setting(&appv1alpha1.ReleaseConfigReference{Image: newer}), false)
+				expectRuns(newer)
+				if runtime != runtimeDocker {
+					Expect(envtestDeployment(nn).Spec.Template.Spec.Containers[0].Args).To(Equal(nativeStartArgs("node server.js")), "the saved start command")
+				}
+				expectUndeployed(true, appv1alpha1.UndeployedReasonSaved, "nothing has built the saved root directory")
+			}
+
+			By("a rollback in progress, which the setting waits for")
+			rolling := rollback()
+			waiting := setting(nil)
+			pass(2)
+			Expect(getApp().Status.ReleaseGeneration).To(Equal(rolling))
+			markEnvtestDeploymentReady(nn)
+			pass(2)
+			serve(waiting, false)
+			expectRuns(older)
+
+			By("the next one, after the rollback went live")
+			serve(setting(nil), false)
+			expectRuns(older)
+		})
+	}
 
 	// The dashboard creates a repository Docker service binding no registry
 	// credential explicitly (registryCredentialId "", Render's explicit clear).
