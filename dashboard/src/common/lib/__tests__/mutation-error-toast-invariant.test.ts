@@ -23,6 +23,11 @@ import { describe, expect, it } from "vitest";
  * The same walk also keeps two w5 guards: no catch block shows the caught
  * error's raw `.message` (w5/164, w5/166), and no component renders one
  * (w5/167) — a transport failure's text is the browser's English.
+ *
+ * A last guard reads every toast, in a catch block or not: a mutation under
+ * `errorPolicy: "all"` resolves with its error. `refusalReason` and
+ * `relayableReason` are "" when bex-api gave no reason, a lost connection
+ * among them, and a toast that shows that is empty.
  */
 const SRC_DIR = join(import.meta.dirname, "../../..");
 
@@ -159,6 +164,25 @@ function rawMessageReads(src: string): string[] {
     .map(({ call }) => compact(call));
 }
 
+const TOAST = /\btoast(?:\.\w+)?\(/g;
+const MAYBE_EMPTY = /\b(?:refusalReason|relayableReason)\(/g;
+
+/** Each toast that reads a maybe-empty reason with no `||` after it, whitespace removed. */
+function emptyToasts(src: string): string[] {
+  return [...src.matchAll(TOAST)]
+    .map((m) => {
+      const paren = m.index + m[0].length - 1;
+      return src.slice(m.index, closingIndex(src, paren) + 1);
+    })
+    .filter((call) =>
+      [...call.matchAll(MAYBE_EMPTY)].some((m) => {
+        const end = closingIndex(call, m.index + m[0].length - 1);
+        return !/^\s*\|\|/.test(call.slice(end + 1));
+      }),
+    )
+    .map(compact);
+}
+
 describe("mutation-error toast invariant (w1/m145)", () => {
   const sources = readSources();
   const offenders = [...sources].flatMap(([path, src]) =>
@@ -234,6 +258,35 @@ describe("mutation-error toast invariant (w1/m145)", () => {
           `try { await save(); } catch (err) { setError(mutationErrorMessage(err, t("workspaces.renameError"))); }`,
         ),
       ).toEqual([]);
+    });
+  });
+
+  describe("no empty toast", () => {
+    it("every toast has its own copy for a failure bex-api gave no reason for: mutationErrorMessage(err, t(…))", () => {
+      expect(
+        [...sources].flatMap(([path, src]) =>
+          emptyToasts(src).map((call) => `${path}: ${call}`),
+        ),
+      ).toEqual([]);
+    });
+
+    it("flags a bare reason, in a catch block or not, and passes its fix", () => {
+      for (const shape of [
+        `const { error } = await save(); if (error) { toast.error(refusalReason(error)); }`,
+        `try { await save(); } catch (err) { toast.error(busy ? refusalReason(err) : t("x")); }`,
+        `toast.warning(t("x"), { description: relayableReason(error) });`,
+        `toast(relayableReason(a) || refusalReason(b));`,
+      ]) {
+        expect(emptyToasts(shape)).toHaveLength(1);
+      }
+      for (const shape of [
+        `toast.error(mutationErrorMessage(error, t("x")));`,
+        `toast.error(relayableReason(error) || t("x"));`,
+        `toast.error(t("x"), { description: refusalReason(error) || undefined });`,
+        `const reason = refusalReason(error); toast.error(t("x"));`,
+      ]) {
+        expect(emptyToasts(shape)).toEqual([]);
+      }
     });
   });
 

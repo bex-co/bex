@@ -320,11 +320,14 @@ const zh: Record<string, string> = {
   "sandboxGroupPages.general": "常规",
   "sandboxGroupPages.makeDefault": "设为默认",
   "sandboxGroupPages.madeDefault": "{name} 现在是默认沙箱组",
+  "sandboxGroupPages.makeDefaultError":
+    "无法将 {name} 设为默认沙箱组。要重试吗？",
   "sandboxGroupPages.nameHelp": "沙箱组的唯一名称。",
   "sandboxGroupPages.namePlaceholder": "example-agent-sandboxes",
   "sandboxGroupPages.nameEdit": "编辑名称",
   "sandboxGroupPages.nameRequired": "必填",
   "sandboxGroupPages.nameSaved": "已保存名称",
+  "sandboxGroupPages.renameError": "无法重命名沙箱组。要重试吗？",
   "sandboxGroupPages.limitHelp": "此组中可同时运行的沙箱数量上限。",
   "sandboxGroupPages.customImages": "自定义镜像",
   "sandboxGroupPages.brokeredCredentials": "代理凭据",
@@ -345,6 +348,7 @@ const zh: Record<string, string> = {
   "sandboxGroupPages.deleteGroupStops":
     "通过 SDK、CLI 或 API 使用此组的一切都将停止工作。",
   "sandboxGroupPages.groupDeleted": "已删除沙箱组 {name}",
+  "sandboxGroupPages.deleteGroupError": "无法删除沙箱组。要重试吗？",
   "sandboxGroupPages.linkLoadError": "无法打开链接，请稍后再试。",
   "sandboxGroupPages.backToGroups": "前往沙箱组",
   "sandboxGroupPages.imageActions": "镜像操作",

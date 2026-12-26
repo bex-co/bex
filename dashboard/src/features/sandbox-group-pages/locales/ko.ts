@@ -346,11 +346,15 @@ const ko: Record<string, string> = {
   "sandboxGroupPages.general": "일반",
   "sandboxGroupPages.makeDefault": "기본값으로 설정",
   "sandboxGroupPages.madeDefault": "이제 {name}이(가) 기본 샌드박스 그룹입니다",
+  "sandboxGroupPages.makeDefaultError":
+    "{name}을(를) 기본 샌드박스 그룹으로 설정할 수 없습니다. 다시 시도할까요?",
   "sandboxGroupPages.nameHelp": "샌드박스 그룹의 고유한 이름입니다.",
   "sandboxGroupPages.namePlaceholder": "example-agent-sandboxes",
   "sandboxGroupPages.nameEdit": "이름 편집",
   "sandboxGroupPages.nameRequired": "필수",
   "sandboxGroupPages.nameSaved": "이름을 저장했습니다",
+  "sandboxGroupPages.renameError":
+    "샌드박스 그룹의 이름을 바꿀 수 없습니다. 다시 시도할까요?",
   "sandboxGroupPages.limitHelp":
     "이 그룹에서 동시에 실행할 수 있는 샌드박스의 최대 개수입니다.",
   "sandboxGroupPages.customImages": "사용자 지정 이미지",
@@ -373,6 +377,8 @@ const ko: Record<string, string> = {
   "sandboxGroupPages.deleteGroupStops":
     "SDK, CLI 또는 API로 이 그룹을 사용하는 모든 항목이 작동을 멈춥니다.",
   "sandboxGroupPages.groupDeleted": "샌드박스 그룹 {name}을(를) 삭제했습니다",
+  "sandboxGroupPages.deleteGroupError":
+    "샌드박스 그룹을 삭제할 수 없습니다. 다시 시도할까요?",
   "sandboxGroupPages.linkLoadError":
     "링크를 열지 못했습니다. 잠시 후 다시 시도하세요.",
   "sandboxGroupPages.backToGroups": "샌드박스 그룹으로 이동",

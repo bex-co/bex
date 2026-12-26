@@ -360,11 +360,15 @@ const ja: Record<string, string> = {
   "sandboxGroupPages.makeDefault": "デフォルトにする",
   "sandboxGroupPages.madeDefault":
     "{name} がデフォルトのサンドボックスグループになりました",
+  "sandboxGroupPages.makeDefaultError":
+    "{name} をデフォルトのサンドボックスグループにできませんでした。もう一度お試しください。",
   "sandboxGroupPages.nameHelp": "サンドボックスグループの一意の名前です。",
   "sandboxGroupPages.namePlaceholder": "example-agent-sandboxes",
   "sandboxGroupPages.nameEdit": "名前を編集",
   "sandboxGroupPages.nameRequired": "必須",
   "sandboxGroupPages.nameSaved": "名前を保存しました",
+  "sandboxGroupPages.renameError":
+    "サンドボックスグループの名前を変更できませんでした。もう一度お試しください。",
   "sandboxGroupPages.limitHelp":
     "このグループで同時に実行できるサンドボックスの最大数です。",
   "sandboxGroupPages.customImages": "カスタムイメージ",
@@ -389,6 +393,8 @@ const ja: Record<string, string> = {
     "SDK、CLI、API でこのグループを使用しているものはすべて動作しなくなります。",
   "sandboxGroupPages.groupDeleted":
     "サンドボックスグループ {name} を削除しました",
+  "sandboxGroupPages.deleteGroupError":
+    "サンドボックスグループを削除できませんでした。もう一度お試しください。",
   "sandboxGroupPages.linkLoadError":
     "リンクを開けませんでした。しばらくしてからもう一度お試しください。",
   "sandboxGroupPages.backToGroups": "サンドボックスグループへ移動",

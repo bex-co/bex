@@ -382,12 +382,16 @@ const pt: Record<string, string> = {
   "sandboxGroupPages.general": "Geral",
   "sandboxGroupPages.makeDefault": "Tornar padrão",
   "sandboxGroupPages.madeDefault": "{name} agora é o grupo de sandbox padrão",
+  "sandboxGroupPages.makeDefaultError":
+    "Não foi possível tornar {name} o grupo de sandbox padrão. Tentar novamente?",
   "sandboxGroupPages.nameHelp":
     "Um nome exclusivo para o seu grupo de sandbox.",
   "sandboxGroupPages.namePlaceholder": "example-agent-sandboxes",
   "sandboxGroupPages.nameEdit": "Editar nome",
   "sandboxGroupPages.nameRequired": "Obrigatório",
   "sandboxGroupPages.nameSaved": "Nome salvo",
+  "sandboxGroupPages.renameError":
+    "Não foi possível renomear o grupo de sandbox. Tentar novamente?",
   "sandboxGroupPages.limitHelp":
     "O número máximo de sandboxes que podem ser executados ao mesmo tempo neste grupo.",
   "sandboxGroupPages.customImages": "Imagens personalizadas",
@@ -410,6 +414,8 @@ const pt: Record<string, string> = {
   "sandboxGroupPages.deleteGroupStops":
     "Tudo o que usa este grupo via SDK, CLI ou API vai parar de funcionar.",
   "sandboxGroupPages.groupDeleted": "Grupo de sandbox {name} excluído",
+  "sandboxGroupPages.deleteGroupError":
+    "Não foi possível excluir o grupo de sandbox. Tentar novamente?",
   "sandboxGroupPages.linkLoadError":
     "Não foi possível abrir o link. Tente novamente em instantes.",
   "sandboxGroupPages.backToGroups": "Ir para os grupos de sandbox",

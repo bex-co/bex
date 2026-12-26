@@ -10,7 +10,7 @@ import {
   CardTitle,
 } from "@/common/components/ui/card";
 import { ConfirmDialog } from "@/common/components/confirm-dialog";
-import { refusalReason } from "@/common/lib/graphql-error";
+import { mutationErrorMessage } from "@/common/lib/graphql-error";
 import { dataCenterLabel } from "@/common/lib/data-center";
 import { useTranslations } from "@/common/hooks/use-translations";
 import {
@@ -59,7 +59,12 @@ export function SandboxGroupSettingsPage() {
       variables: { id: group.id, ownerId: group.ownerId },
     });
     if (error) {
-      toast.error(refusalReason(error));
+      toast.error(
+        mutationErrorMessage(
+          error,
+          t("sandboxGroupPages.makeDefaultError", { name: group.name }),
+        ),
+      );
       return;
     }
     toast.success(t("sandboxGroupPages.madeDefault", { name: group.name }));
@@ -72,7 +77,9 @@ export function SandboxGroupSettingsPage() {
     });
     setConfirming(false);
     if (error) {
-      toast.error(refusalReason(error));
+      toast.error(
+        mutationErrorMessage(error, t("sandboxGroupPages.deleteGroupError")),
+      );
       return;
     }
     toast.success(t("sandboxGroupPages.groupDeleted", { name: group.name }));

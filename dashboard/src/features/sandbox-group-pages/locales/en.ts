@@ -1235,6 +1235,10 @@ const en: Record<string, TranslationEntry> = {
     message: "{name} is now the default sandbox group",
     description: "Toast",
   },
+  "sandboxGroupPages.makeDefaultError": {
+    message: "Unable to make {name} the default sandbox group. Try again?",
+    description: "Toast: Make default failed and bex-api gave no reason",
+  },
   "sandboxGroupPages.nameHelp": {
     message: "A unique name for your sandbox group.",
     description:
@@ -1256,6 +1260,11 @@ const en: Record<string, TranslationEntry> = {
   "sandboxGroupPages.nameSaved": {
     message: "Saved the name",
     description: "Toast after a sandbox group was renamed",
+  },
+  "sandboxGroupPages.renameError": {
+    message: "Unable to rename sandbox group. Try again?",
+    description:
+      "Toast: a rename failed and bex-api gave no reason (Render's words)",
   },
   "sandboxGroupPages.limitHelp": {
     message:
@@ -1333,6 +1342,11 @@ const en: Record<string, TranslationEntry> = {
   "sandboxGroupPages.groupDeleted": {
     message: "Deleted sandbox group {name}",
     description: "Toast",
+  },
+  "sandboxGroupPages.deleteGroupError": {
+    message: "Unable to delete sandbox group. Try again?",
+    description:
+      "Toast: a sandbox group's delete failed and bex-api gave no reason (Render's words)",
   },
   "sandboxGroupPages.linkLoadError": {
     message: "Couldn't open the link. Try again shortly.",

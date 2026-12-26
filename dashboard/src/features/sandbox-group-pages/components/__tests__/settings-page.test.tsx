@@ -6,6 +6,7 @@ import { ApolloProvider } from "@apollo/client/react";
 import { MockLink } from "@apollo/client/testing";
 import { apolloCacheConfig } from "@/common/apollo/cache";
 import {
+  DeleteSandboxGroupDocument,
   SandboxGroupDeletionSummaryDocument,
   SandboxGroupDocument,
   SandboxGroupsDocument,
@@ -440,6 +441,84 @@ describe("SandboxGroupSettingsPage: Make default (w6/299)", () => {
     expect(sent).toContain("SetDefaultSandboxGroup");
     expect(toasts.success).not.toHaveBeenCalled();
     expect(screen.getByRole("button", { name: "Make default" })).toBeEnabled();
+  });
+});
+
+// A failure with no answer from bex-api has no reason to show, so each action
+// says in its own words what did not happen, Render's where it has them. The
+// writes resolve with that failure (`errorPolicy: "all"`), so no catch block
+// sees it.
+describe("SandboxGroupSettingsPage: a change whose request never got through", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    gate.denied = false;
+    gate.reason = undefined;
+    gate.held = {};
+  });
+
+  /** A write of the group whose request the browser could not send. */
+  const lost = (
+    query: MockLink.MockedRequest["query"],
+    patch: Record<string, string> = {},
+  ) => ({
+    request: { query, variables: { id: GROUP.id, ownerId: "tea-a", ...patch } },
+    error: new TypeError("Failed to fetch"),
+  });
+
+  it("says the group was not renamed, and keeps the draft", async () => {
+    const user = userEvent.setup();
+    setup([lost(UpdateSandboxGroupNameDocument, { name: "renamed" })]);
+    const input = await startEditing(user);
+    await user.clear(input);
+    await user.type(input, "renamed");
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+
+    await waitFor(() =>
+      expect(toasts.error).toHaveBeenCalledWith(
+        "Unable to rename sandbox group. Try again?",
+      ),
+    );
+    expect(input).toHaveValue("renamed");
+    expect(toasts.success).not.toHaveBeenCalled();
+  });
+
+  it("says the group was not made the default", async () => {
+    const user = userEvent.setup();
+    setup([lost(SetDefaultSandboxGroupDocument)]);
+    await user.click(
+      await screen.findByRole("button", { name: "Make default" }),
+    );
+
+    await waitFor(() =>
+      expect(toasts.error).toHaveBeenCalledWith(
+        "Unable to make agents the default sandbox group. Try again?",
+      ),
+    );
+    expect(toasts.success).not.toHaveBeenCalled();
+  });
+
+  it("says the group was not deleted, and stays on its page", async () => {
+    const user = userEvent.setup();
+    setup([lost(DeleteSandboxGroupDocument)]);
+    await user.click(
+      await screen.findByRole("button", { name: "Delete sandbox group" }),
+    );
+    const dialog = await screen.findByRole("alertdialog");
+    await user.type(
+      within(dialog).getByRole("textbox"),
+      "sudo delete sandbox group agents",
+    );
+    await user.click(
+      within(dialog).getByRole("button", { name: "Delete sandbox group" }),
+    );
+
+    await waitFor(() =>
+      expect(toasts.error).toHaveBeenCalledWith(
+        "Unable to delete sandbox group. Try again?",
+      ),
+    );
+    expect(toasts.success).not.toHaveBeenCalled();
+    expect(router.navigate).not.toHaveBeenCalled();
   });
 });
 

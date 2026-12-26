@@ -23,7 +23,7 @@ import { ConfirmDialog } from "@/common/components/confirm-dialog";
 import { CodeBlock } from "@/common/components/code-block";
 import { LocalDateTime } from "@/common/components/local-time";
 import { formatBytes } from "@/common/lib/format/format-bytes";
-import { refusalReason, failedWriteKey } from "@/common/lib/graphql-error";
+import { mutationErrorMessage } from "@/common/lib/graphql-error";
 import { useDebounce } from "@/common/hooks/use-debounce";
 import { useTranslations } from "@/common/hooks/use-translations";
 import {
@@ -371,9 +371,7 @@ function SnapshotDrawer({
     } catch (err) {
       setConfirming(false);
       toast.error(
-        snapshot?.status === "creating"
-          ? refusalReason(err)
-          : t(failedWriteKey(err, "sandboxGroupPages.deleteSnapshotError")),
+        mutationErrorMessage(err, t("sandboxGroupPages.deleteSnapshotError")),
       );
     }
   };

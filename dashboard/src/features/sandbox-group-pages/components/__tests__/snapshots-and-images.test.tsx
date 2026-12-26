@@ -128,6 +128,12 @@ function wrap(children: ReactNode) {
   );
 }
 
+function refusal(message: string, code: string) {
+  return new CombinedGraphQLErrors({
+    errors: [{ message, extensions: { code } }],
+  });
+}
+
 describe("SnapshotsPage (w1/m658)", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -265,22 +271,36 @@ describe("SnapshotsPage (w1/m658)", () => {
     ).toBeNull();
   });
 
-  it("shows bex-api's refusal of a capture still running", async () => {
-    state.remove = vi.fn().mockRejectedValue(
-      new CombinedGraphQLErrors({
-        errors: [
-          {
-            message:
-              "snapshot snp-0000000000000000000c is still being captured; delete it once it is available or failed",
-            extensions: { code: "snapshot_creating" },
-          },
-        ],
-      }),
-    );
+  // Render's page shows its server's reason for a refused delete, and "Couldn't
+  // delete the snapshot. Try again." when there is none.
+  it.each([
+    [
+      "bex-api's refusal of a capture still running",
+      "c",
+      refusal(
+        "snapshot snp-0000000000000000000c is still being captured; delete it once it is available or failed",
+        "snapshot_creating",
+      ),
+      "Snapshot snp-0000000000000000000c is still being captured; delete it once it is available or failed",
+    ],
+    [
+      "bex-api's refusal of a finished one",
+      "a",
+      refusal("forbidden", "FORBIDDEN"),
+      "Forbidden",
+    ],
+    [
+      "that a capture still running was not deleted when the request never got through",
+      "c",
+      new TypeError("Failed to fetch"),
+      "Couldn't delete the snapshot. Try again.",
+    ],
+  ])("shows %s", async (_what, letter, failure, shown) => {
+    state.remove = vi.fn().mockRejectedValue(failure);
     render(
       wrap(
         <SnapshotsPage
-          openSnapshotId="snp-0000000000000000000c"
+          openSnapshotId={`snp-0000000000000000000${letter}`}
           onOpen={vi.fn()}
           onClose={vi.fn()}
         />,
@@ -294,14 +314,12 @@ describe("SnapshotsPage (w1/m658)", () => {
     const confirm = await screen.findByRole("alertdialog");
     await userEvent.type(
       within(confirm).getByRole("textbox"),
-      "sudo delete snapshot snap-c",
+      `sudo delete snapshot snap-${letter}`,
     );
     await userEvent.click(
       within(confirm).getByRole("button", { name: "Delete snapshot" }),
     );
-    expect(toasts.error).toHaveBeenCalledWith(
-      expect.stringContaining("still being captured"),
-    );
+    expect(toasts.error).toHaveBeenCalledWith(shown);
   });
 
   it("starts an empty group with Render's snapshot starter code", () => {

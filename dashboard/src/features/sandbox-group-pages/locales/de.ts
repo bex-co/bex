@@ -374,12 +374,16 @@ const de: Record<string, string> = {
   "sandboxGroupPages.makeDefault": "Als Standard festlegen",
   "sandboxGroupPages.madeDefault":
     "{name} ist jetzt die Standard-Sandbox-Gruppe",
+  "sandboxGroupPages.makeDefaultError":
+    "{name} konnte nicht als Standard-Sandbox-Gruppe festgelegt werden. Erneut versuchen?",
   "sandboxGroupPages.nameHelp":
     "Ein eindeutiger Name für deine Sandbox-Gruppe.",
   "sandboxGroupPages.namePlaceholder": "example-agent-sandboxes",
   "sandboxGroupPages.nameEdit": "Namen bearbeiten",
   "sandboxGroupPages.nameRequired": "Erforderlich",
   "sandboxGroupPages.nameSaved": "Name gespeichert",
+  "sandboxGroupPages.renameError":
+    "Sandbox-Gruppe konnte nicht umbenannt werden. Erneut versuchen?",
   "sandboxGroupPages.limitHelp":
     "Die maximale Anzahl an Sandboxes, die in dieser Gruppe gleichzeitig laufen können.",
   "sandboxGroupPages.customImages": "Benutzerdefinierte Images",
@@ -402,6 +406,8 @@ const de: Record<string, string> = {
   "sandboxGroupPages.deleteGroupStops":
     "Alles, was diese Gruppe über SDK, CLI oder API nutzt, funktioniert dann nicht mehr.",
   "sandboxGroupPages.groupDeleted": "Sandbox-Gruppe {name} gelöscht",
+  "sandboxGroupPages.deleteGroupError":
+    "Sandbox-Gruppe konnte nicht gelöscht werden. Erneut versuchen?",
   "sandboxGroupPages.linkLoadError":
     "Der Link konnte nicht geöffnet werden. Versuche es gleich noch einmal.",
   "sandboxGroupPages.backToGroups": "Zu den Sandbox-Gruppen",

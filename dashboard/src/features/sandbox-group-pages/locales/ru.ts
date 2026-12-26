@@ -390,11 +390,15 @@ const ru: Record<string, string> = {
   "sandboxGroupPages.general": "Общие",
   "sandboxGroupPages.makeDefault": "Сделать группой по умолчанию",
   "sandboxGroupPages.madeDefault": "{name} теперь группа песочниц по умолчанию",
+  "sandboxGroupPages.makeDefaultError":
+    "Не удалось сделать {name} группой песочниц по умолчанию. Попробовать ещё раз?",
   "sandboxGroupPages.nameHelp": "Уникальное название вашей группы песочниц.",
   "sandboxGroupPages.namePlaceholder": "example-agent-sandboxes",
   "sandboxGroupPages.nameEdit": "Изменить название",
   "sandboxGroupPages.nameRequired": "Обязательно",
   "sandboxGroupPages.nameSaved": "Название сохранено",
+  "sandboxGroupPages.renameError":
+    "Не удалось переименовать группу песочниц. Попробовать ещё раз?",
   "sandboxGroupPages.limitHelp":
     "Максимальное число песочниц, которые могут работать в этой группе одновременно.",
   "sandboxGroupPages.customImages": "Пользовательские образы",
@@ -417,6 +421,8 @@ const ru: Record<string, string> = {
   "sandboxGroupPages.deleteGroupStops":
     "Всё, что использует эту группу через SDK, CLI или API, перестанет работать.",
   "sandboxGroupPages.groupDeleted": "Группа песочниц {name} удалена",
+  "sandboxGroupPages.deleteGroupError":
+    "Не удалось удалить группу песочниц. Попробовать ещё раз?",
   "sandboxGroupPages.linkLoadError":
     "Не удалось открыть ссылку. Попробуйте ещё раз чуть позже.",
   "sandboxGroupPages.backToGroups": "Перейти к группам песочниц",

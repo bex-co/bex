@@ -6,7 +6,7 @@ import { useTranslations } from "@/common/hooks/use-translations";
 import { isInvalidLabel } from "@/common/lib/utils/resource-label";
 import {
   graphQLErrorExtensions,
-  refusalReason,
+  mutationErrorMessage,
 } from "@/common/lib/graphql-error";
 import {
   SandboxGroupsDocument,
@@ -89,7 +89,9 @@ export function SandboxGroupNameRow({
       return false;
     }
     if (error) {
-      toast.error(refusalReason(error));
+      toast.error(
+        mutationErrorMessage(error, t("sandboxGroupPages.renameError")),
+      );
       return false;
     }
     setRefused(null);
