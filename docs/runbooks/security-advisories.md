@@ -79,7 +79,7 @@ When one or more customer workspaces have an affected service (or had a service 
   - Only **that workspace's** affected service names (never another workspace's)
   - What bex already did (patched the native runtime / rebuilt the service, if applicable) and the exact action the owner needs to take
   - Direct CTA link to `https://bex.co/docs/advisory-<slug>` and the report contact from [`SECURITY.md`](../../SECURITY.md)
-- **Current delivery tooling status:** `lego/backend` already has the building blocks (`PGStore.ListBillingOwnerSubjects`, `IdentityEmailLookup.LookupEmails`, `internal/email.Message`, `internal/mailer.SMTP`), but does **not** yet have a dedicated `/api send-advisory` operator pod command with durable per-`(advisory_id, workspace_id, subject)` deduplication and ops-workspace audit logging. Until that verb ships, maintainer approval is required before any one-off send, and adding a dedicated dry-run-by-default `/api send-advisory` verb is tracked alongside `w4/749`.
+- **Current delivery tooling status:** `lego/backend` already has the building blocks (`PGStore.ListBillingOwnerSubjects`, `IdentityEmailLookup.LookupEmails`, `internal/email.Message`, `internal/mailer.SMTP`), but does **not** yet have a dedicated `/api send-advisory` operator pod command with durable per-`(advisory_id, workspace_id, subject)` deduplication and ops-workspace audit logging. No open item tracks one: `w4/749` closed with the decision to build a dry-run-by-default `/api send-advisory` when a notice first needs it. Until then a notice, a breach notice (§6) included, goes out as a one-off send, and maintainer approval is required before it.
 
 ## 5. Close out the record
 

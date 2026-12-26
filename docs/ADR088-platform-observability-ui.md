@@ -194,8 +194,8 @@ Configuration is split by secrecy, not convenience: the key is a repository **se
 | --- | --- | --- |
 | `BEX_CANARY_API_KEY` | secret | set (w5/m96) — `<key-id>:<key-secret>` from `POST /v1/api-keys` in the canary workspace; value only in `.env` / GitHub Actions secret |
 | `BEX_CANARY_WORKSPACE_ID` | variable | `tea-daif693dqjvc73e7as3g` (`bex-canary`, `billing_excluded`, product-analytics audience `canary`) |
-| `BEX_CANARY_SERVICE_ID` | variable | `srv-dbkq3hdhhjfs73eiahe0` (`hello-go`, free; recreated 2026-11-03 after the original `srv-daif6dsmg29s73d1umvg` was deleted in a bex-canary cleanup) |
-| `BEX_CANARY_URL` | variable | `https://hello-go.onbex.co` |
+| `BEX_CANARY_SERVICE_ID` | variable | `srv-dcngfcoat0hc7399ffsg` (`tenant-view-canary`, set 2026-12-26). It is the probe's own service: never point an uptime monitor, a demo or a link at it, because a caller that keeps it awake leaves the events stage nothing to read (probe exit 7, w4/676). It replaced `hello-go` (`srv-dbkq3hdhhjfs73eiahe0`), which a status-page monitor requested every minute |
+| `BEX_CANARY_URL` | variable | `https://tenant-view-canary.onbex.co` |
 | `BEX_CANARY_STATIC_REPO` | variable | `https://github.com/bex-co/bex-canary-static` (set 2026-10-30, w3-routine/m175 t004) — a public no-build static-site repo (root `index.html`, published at `.`); unset leaves the deploy canary's static leg skipped |
 
 **First green `workflow_dispatch` runs (w5/m96, 2026-09-14):** tenant-view [34900604101](https://github.com/bex-co/bex/actions/runs/34900604101) / recover [34901991820](https://github.com/bex-co/bex/actions/runs/34901991820); deploy-canary [34900607525](https://github.com/bex-co/bex/actions/runs/34900607525) / recover [34901994088](https://github.com/bex-co/bex/actions/runs/34901994088); isolation-matrix [34904592320](https://github.com/bex-co/bex/actions/runs/34904592320). Red-path proofs: tenant-view #68 (break `BEX_CANARY_SERVICE_ID`), deploy-canary #69 (break `BEX_CANARY_WORKSPACE_ID`), isolation #66/#67 (pre-fix harness failures, closed by the green isolation run).
