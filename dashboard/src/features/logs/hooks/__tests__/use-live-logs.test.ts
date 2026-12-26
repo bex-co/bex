@@ -180,51 +180,111 @@ describe("useLiveLogs", () => {
     expect(result.current.lines.map((l) => l.message)).toEqual(["3", "4", "5"]);
   });
 
-  it("re-admits a line whose key the cap evicted (dedupe set stays in sync)", () => {
-    const { result } = renderHook(() => useLiveLogs(baseOpts({ maxLines: 2 })));
-    act(() => {
-      last!.frame(renderLog("1"));
-      last!.frame(renderLog("2"));
-      last!.frame(renderLog("3"));
-    });
-    flush();
-    expect(result.current.lines.map((l) => l.message)).toEqual(["2", "3"]);
-
-    // "1" was evicted, so its key no longer dedupes — a replay re-appends it.
-    act(() => last!.frame(renderLog("1")));
-    flush();
-    expect(result.current.lines.map((l) => l.message)).toEqual(["3", "1"]);
+  it("keeps the newest lines when a reopened stream sends the window again", () => {
+    const { result } = renderHook(() =>
+      useLiveLogs(baseOpts({ maxLines: 3, retryDelayMs: 5000 })),
+    );
+    const send = (...messages: string[]) => {
+      act(() => messages.forEach((m) => last!.frame(renderLog(m))));
+      flush();
+      return result.current.lines.map((l) => l.message);
+    };
+    expect(send("1", "2", "3", "4", "5")).toEqual(["3", "4", "5"]);
+    act(() => last!.terminate("internal error"));
+    act(() => vi.advanceTimersByTime(5000));
+    expect(send("1", "2", "3", "4", "5")).toEqual(["3", "4", "5"]);
+    // The same in several batches, and the tail goes on.
+    act(() => last!.terminate("internal error"));
+    act(() => vi.advanceTimersByTime(5000));
+    const before = result.current.lines;
+    expect(send("1", "2")).toEqual(["3", "4", "5"]);
+    expect(result.current.lines).toBe(before); // nothing to draw again
+    expect(send("3", "4", "5", "6")).toEqual(["4", "5", "6"]);
   });
 
-  it("keeps the newest lines whose text fits, and always the last", () => {
-    const { result } = renderHook(() => useLiveLogs(baseOpts()));
+  it("takes lines older than its first until it is full", () => {
+    const { result } = renderHook(() => useLiveLogs(baseOpts({ maxLines: 4 })));
+    const send = (...messages: string[]) => {
+      act(() => messages.forEach((m) => last!.frame(renderLog(m))));
+      flush();
+      return result.current.lines.map((l) => l.message);
+    };
+    // Another instance's lines, sent after the first one's.
+    expect(send("5", "7")).toEqual(["5", "7"]);
+    expect(send("4", "6")).toEqual(["4", "5", "6", "7"]);
+    expect(send("3")).toEqual(["4", "5", "6", "7"]);
+    // A late line that is not the oldest still finds its place.
+    expect(send("9", "8")).toEqual(["6", "7", "8", "9"]);
+  });
+
+  it("drops a line without a time with the line before it", () => {
+    const { result } = renderHook(() => useLiveLogs(baseOpts({ maxLines: 3 })));
+    const send = (...frames: ReturnType<typeof renderLog>[]) => {
+      act(() => frames.forEach((frame) => last!.frame(frame)));
+      flush();
+      return result.current.lines.map((l) => l.message);
+    };
+    const untimed = renderLog("untimed", "bv1", "");
+    expect(
+      send(renderLog("1"), untimed, renderLog("2"), renderLog("3")),
+    ).toEqual(["untimed", "2", "3"]);
+    expect(send(renderLog("1"))).toEqual(["2", "3"]);
+  });
+
+  describe("with more text than it keeps", () => {
     const MIB = 1024 * 1024;
+    /** `id` is the line's second, and its text `mib` long. */
     const send = (id: string, mib: number, path = "") =>
       last!.frame({
-        ...renderLog("x".repeat(mib * MIB)),
+        ...renderLog(id),
         id,
+        message: "x".repeat(mib * MIB),
         labels: [{ name: "path", value: path }],
       });
-    const kept = () =>
-      result.current.lines.map(({ key }) => key.replace("id:", ""));
-    act(() => {
-      for (const id of ["1", "2", "3", "4"]) send(id, 4);
+    const kept = ({ lines }: { lines: { key: string }[] }) =>
+      lines.map(({ key }) => key.replace("id:", ""));
+
+    it("keeps the newest lines that fit, and always the last", () => {
+      const { result } = renderHook(() => useLiveLogs(baseOpts()));
+      act(() => {
+        for (const id of ["1", "2", "3", "4"]) send(id, 4);
+      });
+      flush();
+      expect(kept(result.current)).toEqual(["1", "2", "3", "4"]); // 16 MiB, the limit
+      act(() => send("5", 0, "/a"));
+      flush();
+      expect(kept(result.current)).toEqual(["2", "3", "4", "5"]);
+      act(() => send("6", 17));
+      flush();
+      expect(kept(result.current)).toEqual(["6"]);
+      act(() => send("7", 1));
+      flush();
+      expect(kept(result.current)).toEqual(["7"]);
     });
-    flush();
-    expect(kept()).toEqual(["1", "2", "3", "4"]); // 16 MiB, the limit
-    act(() => send("5", 0, "/a"));
-    flush();
-    expect(kept()).toEqual(["2", "3", "4", "5"]);
-    // An evicted line does not count as shown, as with the line cap.
-    act(() => send("1", 4));
-    flush();
-    expect(kept()).toEqual(["3", "4", "5", "1"]);
-    act(() => send("6", 17));
-    flush();
-    expect(kept()).toEqual(["6"]);
-    act(() => send("7", 1));
-    flush();
-    expect(kept()).toEqual(["7"]);
+
+    it("keeps them when a reopened stream sends the window again", () => {
+      const { result } = renderHook(() =>
+        useLiveLogs(baseOpts({ retryDelayMs: 5000 })),
+      );
+      const sendWindow = () => {
+        act(() => send("1", 0));
+        flush();
+        act(() => {
+          for (const id of ["2", "3", "4", "5"]) send(id, 5);
+        });
+        flush();
+      };
+      sendWindow();
+      expect(kept(result.current)).toEqual(["3", "4", "5"]);
+      act(() => last!.terminate("internal error"));
+      act(() => vi.advanceTimersByTime(5000));
+      // "1" fits beside them, but "2" would be missing after it.
+      act(() => send("1", 0));
+      flush();
+      expect(kept(result.current)).toEqual(["3", "4", "5"]);
+      sendWindow();
+      expect(kept(result.current)).toEqual(["3", "4", "5"]);
+    });
   });
 
   it("surfaces a transport drop as error but leaves the stream to reconnect", () => {

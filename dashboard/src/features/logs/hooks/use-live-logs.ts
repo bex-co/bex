@@ -6,6 +6,7 @@ import {
   compareLogTimestamps,
   fromRenderLog,
   LogIdentity,
+  sortLogLines,
   type RenderLog,
 } from "../lib/map";
 import {
@@ -189,7 +190,7 @@ export interface UseLiveLogsOptions {
    * and an established tail keeps streaming. Omitted => no bound.
    */
   startTime?: string;
-  /** Ring-buffer cap on retained live lines; oldest drop first. Very long lines
+  /** Cap on retained live lines; the oldest by time drop first. Very long lines
    *  reach MAX_TEXT before it. */
   maxLines?: number;
   /** Reopen an ended stream after this many ms every time, like a build tail
@@ -207,7 +208,7 @@ export interface UseLiveLogsResult {
   refusal?: TailRefusal;
 }
 
-// Ring-buffer cap on retained live lines (oldest drop first). Raised from 1,000
+// Cap on retained live lines (the oldest by time drop first). Raised from 1,000
 // to 5,000 by w9/m83: the log list is now virtualized, so the retained buffer no
 // longer maps 1:1 to DOM rows — only the visible window is mounted. The bound
 // that made 1,000 the ceiling (whole-buffer DOM reconciliation on every tail
@@ -221,8 +222,8 @@ const DEFAULT_MAX_LINES = 5000;
 // keeps 250 lines of any length, and 5,000 lines of 3,300 characters.
 const MAX_TEXT = 16 * 1024 * 1024;
 
-/** Where the lines to keep start: the newest that fit both caps, and always
- *  the last one. */
+/** Where the lines to keep start, of lines in time order: the newest that fit
+ *  both caps, and always the last one. */
 function firstKept(lines: readonly LogLine[], maxLines: number): number {
   let first = lines.length - 1;
   let text = 0;
@@ -325,11 +326,46 @@ function handleStreamEnd(
   };
 }
 
+/** A reader's live lines, in time order. */
+interface LiveBuffer {
+  /** The subKey they were streamed for. */
+  key: string;
+  lines: LogLine[];
+  /** A cap has dropped older lines. */
+  trimmed: boolean;
+}
+
+/** `buffer` with `batch` in its place by time, then cut to the caps. A reopened
+ *  stream starts at the window's start and sends the dropped lines again: what
+ *  is older than all a trimmed buffer kept stays out, though it may fit. */
+function addLines(
+  buffer: LiveBuffer,
+  batch: readonly LogLine[],
+  maxLines: number,
+): { buffer: LiveBuffer; dropped: LogLine[] } {
+  const { key, lines, trimmed } = buffer;
+  const next = sortLogLines([...lines, ...batch]);
+  let first = firstKept(next, maxLines);
+  if (trimmed) {
+    // A line without a stamp has no time to compare with.
+    const oldest = lines.find((l) => !Number.isNaN(Date.parse(l.timestamp)));
+    if (oldest) first = Math.max(first, next.indexOf(oldest));
+  }
+  const dropped = next.slice(0, first);
+  // Only the batch was dropped: the same buffer, so nothing renders again.
+  if (trimmed && first === batch.length && next[first] === lines[0])
+    return { buffer, dropped };
+  return {
+    buffer: { key, lines: next.slice(first), trimmed: trimmed || first > 0 },
+    dropped,
+  };
+}
+
 /**
  * Subscribes to bex-api's SSE log stream for one App and accumulates new lines
- * into a capped, deduped ring buffer. Reopening on any filter change (fresh
- * buffer) keeps the live view consistent with the historical query beside it;
- * a pause/resume of the same reader keeps the buffer (w4/m192).
+ * into a capped, deduped buffer in time order. Reopening on any filter change
+ * (fresh buffer) keeps the live view consistent with the historical query
+ * beside it; a pause/resume of the same reader keeps the buffer (w4/m192).
  */
 export function useLiveLogs({
   resource,
@@ -397,15 +433,13 @@ export function useLiveLogs({
     filterPath,
     filterHost,
   ]);
-  const [buffer, setBuffer] = useState<{ key: string; lines: LogLine[] }>({
-    key: subKey,
-    lines: [],
-  });
+  const emptyBuffer: LiveBuffer = { key: subKey, lines: [], trimmed: false };
+  const [buffer, setBuffer] = useState(emptyBuffer);
   // Status follows the stream itself: a reader change or a pause/resume both
   // restart it from idle/connecting.
   const [prevEnabled, setPrevEnabled] = useState(enabled);
   if (buffer.key !== subKey || prevEnabled !== enabled) {
-    if (buffer.key !== subKey) setBuffer({ key: subKey, lines: [] });
+    if (buffer.key !== subKey) setBuffer(emptyBuffer);
     setPrevEnabled(enabled);
     setStatus(pendingStatus);
     setRefusal(undefined);
@@ -413,8 +447,8 @@ export function useLiveLogs({
 
   // O(1) dedupe index for the merge — the keys of every line currently in the
   // buffer, replacing a per-frame linear scan of up to maxLines entries. The
-  // cap's evictions delete their keys (see flushPending), so a replayed
-  // evicted line re-appends exactly as the old scan semantics allowed. It is
+  // cap's evictions delete their keys (see flushPending), so it stays as small
+  // as the buffer; addLines keeps a replayed evicted line out. It is
   // tagged with the subscription epoch below rather than subKey itself: a
   // reader round trip (A → B → A) reproduces the same subKey string while the
   // buffer was reset in between, and the set must reset with it. A pause
@@ -500,9 +534,9 @@ export function useLiveLogs({
       reopen: () => setAttempt((a) => a + 1),
     });
 
-    // Flush the pending batch into the ring buffer: dedupe against the key
-    // set (O(1) per line), append, and cap oldest-first — the same merge the
-    // pre-batch per-frame updater did, once per batch instead of per frame.
+    // Flush the pending batch into the buffer: dedupe against the key set
+    // (O(1) per line), then add and cap (addLines), once per batch instead of
+    // per frame.
     const flushPending = () => {
       if (pending.length === 0) return;
       const keys = reader.set;
@@ -514,14 +548,12 @@ export function useLiveLogs({
         // already swapped in the new subscription's empty buffer — drop the
         // batch instead of resurrecting the old filter's lines.
         if (prev.key !== subKey) return prev;
-        const next = [...prev.lines, ...batch];
-        const first = firstKept(next, maxLines);
-        if (first === 0) return { key: prev.key, lines: next };
-        // Keep the dedupe set in sync with the ring buffer: evicted lines no
+        const { buffer: next, dropped } = addLines(prev, batch, maxLines);
+        // Keep the dedupe set in sync with the buffer: dropped lines no
         // longer dedupe (idempotent under StrictMode's double-invoked
-        // updater — same prev computes the same evictions).
-        for (const line of next.slice(0, first)) keys.forget(line);
-        return { key: prev.key, lines: next.slice(first) };
+        // updater — same prev computes the same drops).
+        for (const line of dropped) keys.forget(line);
+        return next;
       });
     };
 

@@ -294,37 +294,44 @@ export function compareLogTimestamps(a: string, b: string): number {
   return am - bm || compareSubMillis(subMillis(a), subMillis(b));
 }
 
+// sortLogLines orders lines by timestamp, stably: equal stamps keep the order
+// they came in. A line with an empty/unparseable stamp sorts with the line
+// before it, so it stays beside its neighbor instead of jumping to either end.
+// The input array is not mutated.
+export function sortLogLines(lines: LogLine[]): LogLine[] {
+  let last = { ms: -Infinity, sub: "" };
+  let ordered = true;
+  const ranked = lines.map((line) => {
+    const facts = factsOf(line);
+    if (!Number.isNaN(facts.ms)) {
+      if (byInstant(last, facts) > 0) ordered = false;
+      last = facts;
+    }
+    return { line, at: last };
+  });
+  // A tail usually arrives in order, and then there is nothing to sort.
+  if (ordered) return lines;
+  return ranked.sort((a, b) => byInstant(a.at, b.at)).map((r) => r.line);
+}
+
 // mergeLogLines combines the historical page with the live tail into one
 // chronological reader (w4/m192): deduped first-copy-wins (a line straddling
 // the last historical page and the first streamed frames is drawn once, as
-// its history copy), then stably ordered by timestamp — the tail legitimately
-// replays in-window pod output OLDER than the historical head (it follows from
-// the window start), and arrival order must not put that replay below newer
-// history. Equal stamps keep source order (history, then arrival). A line with
-// an empty/unparseable stamp sorts with the line before it in that sequence, so
-// it stays beside its neighbor instead of jumping to either end. Lines stamped
-// before `notBeforeMs` (the selected window's start) or after `notAfterMs` (a
-// custom window's end, w21/016) are dropped; a stampless
-// line is kept. Neither input array is mutated.
+// its history copy), then put in time order (sortLogLines) — the tail
+// legitimately replays in-window pod output OLDER than the historical head (it
+// follows from the window start), and arrival order must not put that replay
+// below newer history. Lines stamped before `notBeforeMs` (the selected
+// window's start) or after `notAfterMs` (a custom window's end, w21/016) are
+// dropped; a stampless line is kept. Neither input array is mutated.
 export function mergeLogLines(
   history: LogLine[],
   live: LogLine[],
   notBeforeMs = -Infinity,
   notAfterMs = Infinity,
 ): LogLine[] {
-  let last = { ms: -Infinity, sub: "" };
-  let ordered = true;
-  const ranked: { line: LogLine; at: typeof last }[] = [];
-  for (const line of dedupeLogLines([...history, ...live])) {
-    const facts = factsOf(line);
-    if (!Number.isNaN(facts.ms)) {
-      if (facts.ms < notBeforeMs || facts.ms > notAfterMs) continue;
-      if (byInstant(last, facts) > 0) ordered = false;
-      last = facts;
-    }
-    ranked.push({ line, at: last });
-  }
-  // A tail usually arrives in order, and then there is nothing to sort.
-  if (!ordered) ranked.sort((a, b) => byInstant(a.at, b.at));
-  return ranked.map((r) => r.line);
+  const inWindow = dedupeLogLines([...history, ...live]).filter((line) => {
+    const { ms } = factsOf(line);
+    return Number.isNaN(ms) || (ms >= notBeforeMs && ms <= notAfterMs);
+  });
+  return sortLogLines(inWindow);
 }
