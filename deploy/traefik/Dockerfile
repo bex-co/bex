@@ -177,6 +177,14 @@
 # No-Gzip-Compression, which the gzip handler takes out of the header
 # (w8-routine/529).
 #
+# traefik-patches/0007-middlewares-compress-type-an-answer-as-render-s-proxy-does.patch
+# has the compress middleware give an answer with a body and no
+# Content-Type the type Go's server sniffs, as Render's proxy, a Go server,
+# gives it, before the encoding handlers and the Vary read the type: it holds
+# the header until 512 bytes of body, a flush, a hijack or the handler's
+# return, so a header flushed before any body goes out with none
+# (w8-routine/530).
+#
 # Each patch comes out once Go or Traefik lets a server give these answers
 # itself.
 #

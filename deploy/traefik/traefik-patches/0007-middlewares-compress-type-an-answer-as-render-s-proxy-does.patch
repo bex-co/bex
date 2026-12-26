@@ -1,0 +1,517 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Tian Pan <puncsky@gmail.com>
+Date: Sat, 26 Dec 2026 11:50:00 -0800
+Subject: [PATCH 7/7] middlewares/compress: type an answer as Render's proxy
+ does
+
+Render's proxy, a Go server in front of Go's httputil.ReverseProxy,
+gives an answer with a body and no Content-Type the type Go's server
+sniffs, http.DetectContentType of the body it holds when the header goes
+out: gunicorn's 135-byte teapot, /status/418 on httpbin-1.onrender.com,
+which the app sends with no type and a Content-Length, reads
+"content-type: text/plain; charset=utf-8" and that type's
+"vary: Accept-Encoding", with no Accept-Encoding, gzip or br (which the
+proxy encodes), over HTTP/2 and HTTP/1.1, and its HEAD reads neither
+(2026-12-26, bex w8-routine/530). Traefik's entrypoint turns Go's sniffing
+off (contenttype.DisableAutoDetection), so the answer passed on with no
+type, and with no Vary unless the gzip handler encoded it on its own
+sniff; Go's sniff would come after the encoding handlers and varyWriter
+read the type anyway.
+
+The middleware now hands the app a typeWriter, below the encoding
+handlers: it holds back the final status of an answer Go's server
+types, one whose status allows a body and that carries no Content-Type,
+Content-Encoding or Transfer-Encoding, until 512 bytes of body have
+come, the proxy flushes or hijacks, or the handler returns, and passes
+it on with the type of the body it held, if any, so a header flushed
+before any body goes out with none, as Go's server writes it. An
+interim answer goes out as it comes.
+
+Five upstream tests wrote an untyped body and read no Vary; the body
+now gets its sniffed type, which the middleware compresses, so they
+read Accept-Encoding. TestVaryByType's untyped text reads it too.
+---
+ pkg/middlewares/compress/compress.go      |   4 +-
+ pkg/middlewares/compress/compress_test.go |  15 +-
+ pkg/middlewares/compress/sniff.go         | 154 +++++++++++++++
+ pkg/middlewares/compress/sniff_test.go    | 223 ++++++++++++++++++++++
+ pkg/middlewares/compress/vary_test.go     |   5 +-
+ 5 files changed, 393 insertions(+), 8 deletions(-)
+ create mode 100644 pkg/middlewares/compress/sniff.go
+ create mode 100644 pkg/middlewares/compress/sniff_test.go
+
+diff --git a/pkg/middlewares/compress/compress.go b/pkg/middlewares/compress/compress.go
+index 68831ae..f887099 100644
+--- a/pkg/middlewares/compress/compress.go
++++ b/pkg/middlewares/compress/compress.go
+@@ -86,7 +86,9 @@ func New(ctx context.Context, next http.Handler, conf dynamic.Compress, name str
+ 	}
+ 
+ 	c := &compress{
+-		next:               next,
++		// bex: an answer with a body and no type gets the type Go's server
++		// sniffs before any handler reads it (w8-routine/530).
++		next:               typeAnswers(next),
+ 		name:               name,
+ 		excludes:           excludes,
+ 		includes:           includes,
+diff --git a/pkg/middlewares/compress/compress_test.go b/pkg/middlewares/compress/compress_test.go
+index e44da5e..7a459b7 100644
+--- a/pkg/middlewares/compress/compress_test.go
++++ b/pkg/middlewares/compress/compress_test.go
+@@ -195,7 +195,8 @@ func TestShouldNotCompressWhenNoAcceptEncodingHeader(t *testing.T) {
+ 	handler.ServeHTTP(rw, req)
+ 
+ 	assert.Empty(t, rw.Header().Get(contentEncodingHeader))
+-	assert.Empty(t, rw.Header().Get(varyHeader))
++	// bex: the body's sniffed type is one the middleware compresses (w8-routine/530).
++	assert.Equal(t, acceptEncodingHeader, rw.Header().Get(varyHeader))
+ 	assert.Equal(t, rw.Body.Bytes(), fakeBody)
+ }
+ 
+@@ -217,7 +218,8 @@ func TestEmptyAcceptEncoding(t *testing.T) {
+ 	handler.ServeHTTP(rw, req)
+ 
+ 	assert.Empty(t, rw.Header().Get(contentEncodingHeader))
+-	assert.Empty(t, rw.Header().Get(varyHeader))
++	// bex: the body's sniffed type is one the middleware compresses (w8-routine/530).
++	assert.Equal(t, acceptEncodingHeader, rw.Header().Get(varyHeader))
+ 	assert.Equal(t, rw.Body.Bytes(), fakeBody)
+ }
+ 
+@@ -244,7 +246,8 @@ func TestShouldNotCompressWhenIdentityAcceptEncodingHeader(t *testing.T) {
+ 	handler.ServeHTTP(rw, req)
+ 
+ 	assert.Empty(t, rw.Header().Get(contentEncodingHeader))
+-	assert.Empty(t, rw.Header().Get(varyHeader))
++	// bex: the body's sniffed type is one the middleware compresses (w8-routine/530).
++	assert.Equal(t, acceptEncodingHeader, rw.Header().Get(varyHeader))
+ 	assert.Equal(t, rw.Body.Bytes(), fakeBody)
+ }
+ 
+@@ -271,7 +274,8 @@ func TestShouldNotCompressWhenEmptyAcceptEncodingHeader(t *testing.T) {
+ 	handler.ServeHTTP(rw, req)
+ 
+ 	assert.Empty(t, rw.Header().Get(contentEncodingHeader))
+-	assert.Empty(t, rw.Header().Get(varyHeader))
++	// bex: the body's sniffed type is one the middleware compresses (w8-routine/530).
++	assert.Equal(t, acceptEncodingHeader, rw.Header().Get(varyHeader))
+ 	assert.Equal(t, rw.Body.Bytes(), fakeBody)
+ }
+ 
+@@ -293,7 +297,8 @@ func TestShouldNotCompressHeadRequest(t *testing.T) {
+ 	handler.ServeHTTP(rw, req)
+ 
+ 	assert.Empty(t, rw.Header().Get(contentEncodingHeader))
+-	assert.Empty(t, rw.Header().Get(varyHeader))
++	// bex: the body's sniffed type is one the middleware compresses (w8-routine/530).
++	assert.Equal(t, acceptEncodingHeader, rw.Header().Get(varyHeader))
+ 	assert.Equal(t, rw.Body.Bytes(), fakeBody)
+ }
+ 
+diff --git a/pkg/middlewares/compress/sniff.go b/pkg/middlewares/compress/sniff.go
+new file mode 100644
+index 0000000..1eef6f9
+--- /dev/null
++++ b/pkg/middlewares/compress/sniff.go
+@@ -0,0 +1,154 @@
++package compress
++
++import (
++	"bufio"
++	"net"
++	"net/http"
++)
++
++// bex (w8-routine/530): Render's proxy, a Go server in front of Go's
++// httputil.ReverseProxy, gives an answer with a body and no Content-Type
++// the type Go's server sniffs, http.DetectContentType of the body it holds
++// when the header goes out. gunicorn's 135-byte teapot, which the app sends
++// with no type and a Content-Length, reads "text/plain; charset=utf-8" and
++// that type's "vary: Accept-Encoding", brotli-encoded by the proxy or not,
++// where its HEAD and uvicorn's empty answers read no type
++// (httpbin-1.onrender.com and httpbin.onrender.com, 2026-12-26). Traefik's
++// entrypoint turns Go's sniffing off (contenttype.DisableAutoDetection), and
++// Go's sniff would come after the encoding handlers and varyWriter have read
++// the type anyway.
++//
++// typeWriter sits between the app and the encoding handlers, as Go's server
++// sits behind Render's proxy. It holds back the final status of an answer
++// Go's server types, one whose status allows a body and that carries no
++// Content-Type, Content-Encoding or Transfer-Encoding, until sniffLen bytes
++// of body have come, the proxy flushes or hijacks, or the handler returns,
++// and passes it on with the type of the body it held, if any: a header
++// flushed before any body goes out with none, as Go's server writes it.
++type typeWriter struct {
++	http.ResponseWriter
++
++	// code is the final status held back, 0 when none is.
++	code int
++	// body is what the app wrote while code was held.
++	body []byte
++	// passing is set once everything goes on as it comes.
++	passing bool
++}
++
++// sniffLen is the most bytes http.DetectContentType reads.
++const sniffLen = 512
++
++// typeAnswers has next answer through a typeWriter.
++func typeAnswers(next http.Handler) http.Handler {
++	return http.HandlerFunc(func(rw http.ResponseWriter, req *http.Request) {
++		tw := &typeWriter{ResponseWriter: rw}
++		defer func() { _ = tw.release() }()
++		next.ServeHTTP(tw, req)
++	})
++}
++
++// sniffed reports whether Go's server types an answer with code and the
++// header as it stands by its body.
++func (w *typeWriter) sniffed(code int) bool {
++	h := w.Header()
++	return code != http.StatusNoContent && code != http.StatusNotModified && (code < 100 || code > 199) &&
++		len(h[contentType]) == 0 && h.Get(contentEncoding) == "" && h.Get("Transfer-Encoding") == ""
++}
++
++func (w *typeWriter) WriteHeader(code int) {
++	switch {
++	case w.passing:
++		w.ResponseWriter.WriteHeader(code)
++	case w.code != 0:
++		// The final status is held already, and Go's server keeps the first.
++	case code >= 100 && code <= 199 && code != http.StatusSwitchingProtocols:
++		// An interim answer goes out with the header as it stands.
++		w.ResponseWriter.WriteHeader(code)
++	case w.sniffed(code):
++		w.code = code
++	default:
++		w.passing = true
++		w.ResponseWriter.WriteHeader(code)
++	}
++}
++
++func (w *typeWriter) Write(p []byte) (int, error) {
++	if !w.passing && w.code == 0 {
++		w.WriteHeader(http.StatusOK)
++	}
++	if w.passing {
++		return w.ResponseWriter.Write(p)
++	}
++	if len(w.body)+len(p) < sniffLen {
++		w.body = append(w.body, p...)
++		return len(p), nil
++	}
++	w.setType(p)
++	if err := w.pass(); err != nil {
++		return 0, err
++	}
++	return w.ResponseWriter.Write(p)
++}
++
++// setType gives the answer the type of the body held and then next, if it
++// has a body and still no type.
++func (w *typeWriter) setType(next []byte) {
++	data := next
++	if len(w.body) > 0 {
++		data = append(w.body[:len(w.body):len(w.body)], next[:min(len(next), sniffLen)]...)
++	}
++	if h := w.Header(); len(data) > 0 && len(h[contentType]) == 0 {
++		h.Set(contentType, http.DetectContentType(data))
++	}
++}
++
++// pass passes the held status on, then the body held, and everything after
++// as it comes.
++func (w *typeWriter) pass() error {
++	w.passing = true
++	if w.code == 0 {
++		return nil
++	}
++	w.ResponseWriter.WriteHeader(w.code)
++	body := w.body
++	w.body = nil
++	if len(body) == 0 {
++		return nil
++	}
++	_, err := w.ResponseWriter.Write(body)
++	return err
++}
++
++// release passes a held status on with the type of the body held, if any:
++// the header goes out now, as Go's server writes it on a flush, a hijack
++// and the handler's return.
++func (w *typeWriter) release() error {
++	if w.passing {
++		return nil
++	}
++	w.setType(nil)
++	return w.pass()
++}
++
++func (w *typeWriter) FlushError() error {
++	if err := w.release(); err != nil {
++		return err
++	}
++	return http.NewResponseController(w.ResponseWriter).Flush()
++}
++
++func (w *typeWriter) Flush() {
++	_ = w.FlushError()
++}
++
++func (w *typeWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
++	if err := w.release(); err != nil {
++		return nil, nil, err
++	}
++	return http.NewResponseController(w.ResponseWriter).Hijack()
++}
++
++func (w *typeWriter) Unwrap() http.ResponseWriter {
++	return w.ResponseWriter
++}
+diff --git a/pkg/middlewares/compress/sniff_test.go b/pkg/middlewares/compress/sniff_test.go
+new file mode 100644
+index 0000000..0707589
+--- /dev/null
++++ b/pkg/middlewares/compress/sniff_test.go
+@@ -0,0 +1,223 @@
++package compress
++
++import (
++	"bytes"
++	"cmp"
++	"compress/gzip"
++	"io"
++	"net/http"
++	"net/http/httptest"
++	"net/http/httputil"
++	"net/url"
++	"strings"
++	"testing"
++	"time"
++
++	"github.com/stretchr/testify/assert"
++	"github.com/stretchr/testify/require"
++	"github.com/traefik/traefik/v3/pkg/middlewares/contenttype"
++	"github.com/traefik/traefik/v3/pkg/testhelpers"
++)
++
++// teapot is gunicorn's httpbin teapot, which the app sends with no type.
++var teapot = strings.Repeat("-=[ teapot ]=-\n", 9)
++
++// typeProbe is an answer an app writes with no Content-Type.
++type typeProbe struct {
++	desc   string
++	method string
++	answer func(rw http.ResponseWriter)
++	// wantType is the type Go's server gives it, and wantVary the Vary of
++	// that type on a bex web service.
++	wantType string
++	wantVary []string
++	// appEncoded: the app encoded it, and its Vary is the one vary_test.go
++	// reads on an answer the app encoded.
++	appEncoded bool
++}
++
++func typeProbes(t *testing.T) []typeProbe {
++	t.Helper()
++	text := strings.Repeat("bex type probe line\n", 20)
++	html := "<!DOCTYPE html><html><body>" + text + "</body></html>"
++	png := append([]byte("\x89PNG\x0D\x0A\x1A\x0A"), bytes.Repeat([]byte{0, 1, 2, 3}, 50)...)
++	var gz bytes.Buffer
++	zw := gzip.NewWriter(&gz)
++	_, _ = io.WriteString(zw, text)
++	require.NoError(t, zw.Close())
++	ae := []string{acceptEncoding}
++	write := func(code int, parts ...string) func(http.ResponseWriter) {
++		return func(rw http.ResponseWriter) {
++			if code != 0 {
++				rw.WriteHeader(code)
++			}
++			for _, part := range parts {
++				_, _ = io.WriteString(rw, part)
++			}
++		}
++	}
++	return []typeProbe{
++		{desc: "a teapot", answer: write(http.StatusTeapot, teapot), wantType: "text/plain; charset=utf-8", wantVary: ae},
++		{desc: "text", answer: write(0, text), wantType: "text/plain; charset=utf-8", wantVary: ae},
++		{desc: "html", answer: write(http.StatusOK, html), wantType: "text/html; charset=utf-8", wantVary: ae},
++		// Go's server holds what the handler writes until the header goes out.
++		{desc: "html in pieces", answer: write(0, "<!DOC", "TYPE html>", html[len("<!DOCTYPE html>"):]), wantType: "text/html; charset=utf-8", wantVary: ae},
++		{desc: "html past the sniffed length", answer: write(0, html+strings.Repeat(text, 4)), wantType: "text/html; charset=utf-8", wantVary: ae},
++		{desc: "html after 600 bytes in pieces", answer: write(0, strings.Repeat("a", 300), strings.Repeat("b", 300), html), wantType: "text/plain; charset=utf-8", wantVary: ae},
++		{desc: "a png", answer: write(0, string(png)), wantType: "image/png"},
++		{desc: "bytes", answer: write(http.StatusOK, string(bytes.Repeat([]byte{0, 1, 2, 3}, 40))), wantType: "application/octet-stream"},
++		{desc: "a 404 page", answer: write(http.StatusNotFound, html), wantType: "text/html; charset=utf-8", wantVary: ae},
++		{desc: "a 500 under the floor", answer: write(http.StatusInternalServerError, "oops"), wantType: "text/plain; charset=utf-8", wantVary: ae},
++		{desc: "empty", answer: write(0)},
++		{desc: "an empty 500", answer: write(http.StatusInternalServerError)},
++		{desc: "a 204", answer: write(http.StatusNoContent)},
++		{desc: "a 304", answer: write(http.StatusNotModified)},
++		{desc: "a HEAD", method: http.MethodHead, answer: func(rw http.ResponseWriter) {
++			rw.Header().Set("Content-Length", "135")
++			rw.WriteHeader(http.StatusTeapot)
++		}},
++		// A header flushed before any body goes out with no type. (The gzip
++		// handler still encodes a longer one on its own sniff.)
++		{desc: "flushed before the body", answer: func(rw http.ResponseWriter) {
++			rw.WriteHeader(http.StatusOK)
++			require.NoError(t, http.NewResponseController(rw).Flush())
++			_, _ = io.WriteString(rw, "<!DOCTYPE html><p>")
++		}},
++		{desc: "flushed after the body's start", answer: func(rw http.ResponseWriter) {
++			_, _ = io.WriteString(rw, "<!DOCTYPE html>")
++			require.NoError(t, http.NewResponseController(rw).Flush())
++			_, _ = io.WriteString(rw, html)
++		}, wantType: "text/html; charset=utf-8", wantVary: ae},
++		// Go's server sniffs no body the app encoded.
++		{desc: "the app's gzip", answer: func(rw http.ResponseWriter) {
++			rw.Header().Set(contentEncoding, gzipName)
++			_, _ = rw.Write(gz.Bytes())
++		}, appEncoded: true},
++		{desc: "the app's type", answer: func(rw http.ResponseWriter) {
++			rw.Header().Set(contentType, "image/svg+xml")
++			_, _ = io.WriteString(rw, text)
++		}, wantType: "image/svg+xml", wantVary: ae},
++	}
++}
++
++// TestTypeAsGoServer pins an answer with no Content-Type on a bex web
++// service's compress middleware, behind Traefik's entrypoint, to the type
++// Go's own server gives the same answer, as Render's proxy, a Go server,
++// does (httpbin-1.onrender.com, 2026-12-26, bex w8-routine/530), and to
++// that type's Vary, whatever the request named.
++func TestTypeAsGoServer(t *testing.T) {
++	for _, probe := range typeProbes(t) {
++		t.Run(probe.desc, func(t *testing.T) {
++			next := http.HandlerFunc(func(rw http.ResponseWriter, _ *http.Request) { probe.answer(rw) })
++			goServer := httptest.NewServer(next)
++			t.Cleanup(goServer.Close)
++			handler, err := New(t.Context(), next, bexEdgeCompress, "testing")
++			require.NoError(t, err)
++			edge := httptest.NewServer(contenttype.DisableAutoDetection(handler))
++			t.Cleanup(edge.Close)
++
++			goType := typeProbeAnswer(t, goServer.URL, probe.method, "").Header.Values(contentType)
++			assert.Equal(t, typeValues(probe.wantType), goType, "Go's server")
++			for _, acceptEnc := range []string{"gzip", "br", ""} {
++				resp := typeProbeAnswer(t, edge.URL, probe.method, acceptEnc)
++				assert.Equal(t, goType, resp.Header.Values(contentType), "Accept-Encoding %q", acceptEnc)
++				if !probe.appEncoded {
++					assert.Equal(t, probe.wantVary, resp.Header.Values(vary), "Accept-Encoding %q", acceptEnc)
++				}
++			}
++		})
++	}
++}
++
++// TestTypeBehindTheProxy reads an app's answer with no type through Go's
++// httputil.ReverseProxy, as Traefik's proxy and Render's proxy both pass it
++// on: on a bex web service it reads the type it reads through the proxy
++// served by Go's own server, as on Render. A body of known length gets the
++// type its start sniffs; a stream of unknown length, whose header the proxy
++// flushes before its body, and a HEAD's answer get none, as gunicorn's
++// HEAD /status/418 reads on httpbin-1.onrender.com. The gzip handler still
++// encodes the stream for a client that takes gzip, by its own sniff, with
++// the Vary of an encoded answer.
++func TestTypeBehindTheProxy(t *testing.T) {
++	html := "<!DOCTYPE html><html><body>" + strings.Repeat("bex type probe line\n", 20) + "</body></html>"
++	app := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, req *http.Request) {
++		// Go's server sniffs nothing for the app.
++		rw.Header()[contentType] = nil
++		switch req.URL.Path {
++		case "/teapot":
++			rw.WriteHeader(http.StatusTeapot)
++			_, _ = io.WriteString(rw, teapot)
++		case "/stream":
++			require.NoError(t, http.NewResponseController(rw).Flush())
++			for _, part := range []string{"0123456789\n", html} {
++				time.Sleep(50 * time.Millisecond)
++				_, _ = io.WriteString(rw, part)
++				require.NoError(t, http.NewResponseController(rw).Flush())
++			}
++		}
++	}))
++	t.Cleanup(app.Close)
++	target, err := url.Parse(app.URL)
++	require.NoError(t, err)
++	// Traefik's default responseForwarding.flushInterval.
++	proxy := &httputil.ReverseProxy{
++		Rewrite:       func(r *httputil.ProxyRequest) { r.SetURL(target) },
++		FlushInterval: 100 * time.Millisecond,
++		Transport:     &http.Transport{DisableCompression: true},
++	}
++	goServer := httptest.NewServer(proxy)
++	t.Cleanup(goServer.Close)
++	handler, err := New(t.Context(), proxy, bexEdgeCompress, "testing")
++	require.NoError(t, err)
++	edge := httptest.NewServer(contenttype.DisableAutoDetection(handler))
++	t.Cleanup(edge.Close)
++
++	for _, test := range []struct {
++		method, path string
++		wantType     string
++		// wantVary is the answer's Vary, and gzipVary its Vary to a
++		// client that takes gzip.
++		wantVary, gzipVary []string
++	}{
++		{path: "/teapot", wantType: "text/plain; charset=utf-8", wantVary: []string{acceptEncoding}, gzipVary: []string{acceptEncoding}},
++		{method: http.MethodHead, path: "/teapot"},
++		{path: "/stream", gzipVary: []string{acceptEncoding}},
++	} {
++		goType := typeProbeAnswer(t, goServer.URL+test.path, test.method, "").Header.Values(contentType)
++		assert.Equal(t, typeValues(test.wantType), goType, "%s %s through Go's server", test.method, test.path)
++		for _, acceptEnc := range []string{"gzip", ""} {
++			resp := typeProbeAnswer(t, edge.URL+test.path, test.method, acceptEnc)
++			assert.Equal(t, goType, resp.Header.Values(contentType), "%s %s, Accept-Encoding %q", test.method, test.path, acceptEnc)
++			wantVary := test.wantVary
++			if acceptEnc != "" {
++				wantVary = test.gzipVary
++			}
++			assert.Equal(t, wantVary, resp.Header.Values(vary), "%s %s, Accept-Encoding %q", test.method, test.path, acceptEnc)
++		}
++	}
++}
++
++// typeProbeAnswer sends method to target with acceptEnc and reads the
++// answer whole.
++func typeProbeAnswer(t *testing.T, target, method, acceptEnc string) *http.Response {
++	t.Helper()
++	req := testhelpers.MustNewRequest(cmp.Or(method, http.MethodGet), target, nil)
++	if acceptEnc != "" {
++		req.Header.Set(acceptEncoding, acceptEnc)
++	}
++	rt := &http.Transport{DisableCompression: true}
++	t.Cleanup(rt.CloseIdleConnections)
++	resp, err := rt.RoundTrip(req)
++	require.NoError(t, err)
++	_, err = io.Copy(io.Discard, resp.Body)
++	require.NoError(t, err)
++	require.NoError(t, resp.Body.Close())
++	return resp
++}
++
++func typeValues(mediaType string) []string {
++	if mediaType == "" {
++		return nil
++	}
++	return []string{mediaType}
++}
+diff --git a/pkg/middlewares/compress/vary_test.go b/pkg/middlewares/compress/vary_test.go
+index 9074d77..08faad2 100644
+--- a/pkg/middlewares/compress/vary_test.go
++++ b/pkg/middlewares/compress/vary_test.go
+@@ -70,9 +70,10 @@ func TestVaryByType(t *testing.T) {
+ 		{desc: "no type, an empty 500", acceptEncoding: "gzip", status: http.StatusInternalServerError},
+ 		{desc: "no type, a 304", acceptEncoding: "gzip", status: http.StatusNotModified},
+ 		{desc: "a type that does not parse", acceptEncoding: "gzip", contentType: "text/html;;", body: text},
+-		// The gzip handler sniffs text in a body with no type, and encodes it.
++		// A body with no type gets the type Go's server sniffs, text/plain
++		// here, and that type's Vary (w8-routine/530, sniff_test.go).
+ 		{desc: "no type, text encoded", acceptEncoding: "gzip", body: text, wantEncoding: gzipName, wantVary: []string{acceptEncoding}},
+-		{desc: "no type, text, no Accept-Encoding", body: text},
++		{desc: "no type, text, no Accept-Encoding", body: text, wantVary: []string{acceptEncoding}},
+ 		{desc: "the app's Vary first", acceptEncoding: "gzip", contentType: "text/plain", vary: []string{"Origin"}, body: text, wantEncoding: gzipName, wantVary: []string{"Origin", acceptEncoding}},
+ 		{desc: "the app's Vary, no Accept-Encoding", contentType: "text/plain", vary: []string{"Origin"}, body: text, wantVary: []string{"Origin", acceptEncoding}},
+ 		{desc: "the app's Accept-Encoding and the edge's", acceptEncoding: "gzip", contentType: "application/json", vary: []string{acceptEncoding}, body: text, wantEncoding: gzipName, wantVary: []string{acceptEncoding, acceptEncoding}},
