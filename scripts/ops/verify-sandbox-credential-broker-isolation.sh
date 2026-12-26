@@ -10,7 +10,8 @@ set -euo pipefail
 #
 # Verifies on real Pods under real Cilium & OpenFGA:
 #   1. Cross-workspace refusal: workspace B gets 404 on workspace A's group credentials.
-#   2. Split RBAC refusal: workspace A Developer gets 403 on create and domain/value PATCH.
+#   2. Split RBAC: workspace A Developer creates a credential (201, as on Render since
+#      its 2026-12-22 OpenAPI, w6/332) but gets 403 on delete and domain/value PATCH.
 #   3. Cross-group non-injection: Group A's credential injects into Group A's allow-all
 #      sandbox (with zero secret bytes and no proxy variable in sandbox env: its 443
 #      reaches the broker transparently, ADR122 D6 item 8), while Group B's allow-all
@@ -142,10 +143,22 @@ group_b="$(create_group "broker-iso-b-$run_id" "$fixture_dir/group-b.json")"
 cred_payload="$(jq -cn --arg host "$echo_host" --arg val "$secret_marker" --arg path "$echo_path" \
   '{id:"iso-echo-header",domain:$host,value:$val,enabled:true,methods:["GET"],paths:[$path],injection:{type:"header",name:"X-Bex-Iso-Probe",template:"tok-${SECRET}"}}')"
 
-# Developer in workspace A must be refused 403 on create.
-expect_status 403 "$fixture_dir/dev-a.curl" POST "/v1/sandbox-groups/$group_a/credentials" "$fixture_dir/dev-create.json" \
-  --header 'Content-Type: application/json' --data "$cred_payload"
-pass "workspace A Developer refused 403 on credential create"
+# A Developer in workspace A creates a credential, as on Render since its
+# 2026-12-22 OpenAPI (w6/332), and cannot delete it: delete, restore and a
+# changed domain or value stay an Admin's (ADR122 D4). The Admin removes it
+# before any sandbox starts, so Group A holds only the probe's credential.
+dev_value="bex-iso-dev-$run_id"
+dev_payload="$(jq -cn --arg val "$dev_value" \
+  '{id:"iso-dev-create",domain:"example.com",value:$val,enabled:true,injection:{type:"header",name:"X-Bex-Iso-Dev"}}')"
+expect_status 201 "$fixture_dir/dev-a.curl" POST "/v1/sandbox-groups/$group_a/credentials" "$fixture_dir/dev-create.json" \
+  --header 'Content-Type: application/json' --data "$dev_payload"
+if grep -qF "$dev_value" "$fixture_dir/dev-create.json"; then
+  fail "a Developer's credential create response leaked its secret value"
+fi
+pass "workspace A Developer created a credential with write-only response, as on Render"
+expect_status 403 "$fixture_dir/dev-a.curl" DELETE "/v1/sandbox-groups/$group_a/credentials/iso-dev-create" "$fixture_dir/dev-delete.json"
+pass "workspace A Developer refused 403 on credential delete"
+expect_status 202 "$fixture_dir/admin-a.curl" DELETE "/v1/sandbox-groups/$group_a/credentials/iso-dev-create" "$fixture_dir/admin-delete-dev.json"
 
 # Admin in workspace A creates credential -> 201, zero secret echoed.
 expect_status 201 "$fixture_dir/admin-a.curl" POST "/v1/sandbox-groups/$group_a/credentials" "$fixture_dir/admin-create.json" \

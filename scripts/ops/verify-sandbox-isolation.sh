@@ -490,10 +490,12 @@ group_limit_id="$(create_group "$group_limit_name" "$fixture_dir/group-limit.jso
 jq -e '.isDefault == false and .concurrencyLimit == 5000' "$fixture_dir/group-limit.json" >/dev/null \
   || fail "the second group is not a plain non-default group: $(head -c 400 "$fixture_dir/group-limit.json")"
 expect_status 200 "$fixture_dir/owner-a.curl" GET "/v1/sandbox-groups?ownerId=$BEX_WORKSPACE_A" "$fixture_dir/groups-list.json"
+# A REST cursor is opaque, as Render's are (w6/m1165): each row carries its own.
 jq -e --arg first "$group_first_id" --arg limit "$group_limit_id" '
   .[0].sandboxGroup.id == $limit
   and ([.[].sandboxGroup.id] | index($first)) != null
-  and all(.[]; .cursor == .sandboxGroup.id)
+  and all(.[]; .cursor | type == "string" and length > 0)
+  and ([.[].cursor] | unique | length) == length
   and ([.[].sandboxGroup | select(.isDefault)] | length) == 1' "$fixture_dir/groups-list.json" >/dev/null \
   || fail "the group list is not newest first with both groups, a cursor each and exactly one default: $(head -c 600 "$fixture_dir/groups-list.json")"
 group_default_id="$(jq -er '[.[].sandboxGroup | select(.isDefault)][0].id' "$fixture_dir/groups-list.json")"
@@ -740,7 +742,8 @@ upload_exe="$(jq -er '.executionId' "$fixture_dir/execs-upload.mint")"
 jq -e --arg run "$run_exe" --arg up "$upload_exe" --arg names "$env_probe_names" '
   (.[0].execution | .id == $up and .type == "files" and .operation == "upload" and .command == "/tmp/m298-upload.txt" and (.stoppedAt != null))
   and (.[1].execution | .id == $run and .type == "runs" and .operation == "stream" and .command == ("printenv " + $names) and .exitCode == 0)
-  and all(.[]; .cursor == .execution.id and (.execution.userId | type == "string") and (.execution.startedAt | type == "string"))' \
+  and all(.[]; (.cursor | type == "string" and length > 0) and (.execution.userId | type == "string") and (.execution.startedAt | type == "string"))
+  and ([.[].cursor] | unique | length) == length' \
   "$fixture_dir/execs.json" >/dev/null || fail "sandbox A's execution history is not the exec and upload, newest first: $(head -c 600 "$fixture_dir/execs.json")"
 expect_status 200 "$fixture_dir/owner-a.curl" GET "/v1/sandboxes/$sandbox_a_id/execs/$run_exe?ownerId=$BEX_WORKSPACE_A" "$fixture_dir/exec-one.json"
 expect_status 404 "$fixture_dir/member-b.curl" GET "/v1/sandboxes/$sandbox_a_id/execs?ownerId=$BEX_WORKSPACE_A" "$fixture_dir/execs-cross-owner.json"
