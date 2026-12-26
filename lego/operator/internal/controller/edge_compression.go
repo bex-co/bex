@@ -55,7 +55,10 @@ const edgeMinGzipBytes = 48
 // whatever the request named, and of no other answer, as Render's proxy does
 // (deploy/traefik/traefik-patches/0003, w8-routine/522), and gzips only an
 // answer whose status is 200, 403 or 404, as Render's edge, Cloudflare, does
-// (deploy/traefik/traefik-patches/0006, w8-routine/529). Two differences
+// (deploy/traefik/traefik-patches/0006, w8-routine/529), and gives an answer
+// with a body and no type the type Go's server sniffs, as Render's proxy, a
+// Go server, does, before the gzip handler and the Vary read it
+// (deploy/traefik/traefik-patches/0007, w8-routine/530). Two differences
 // from Render remain, signed off by the user in ADR018: a Cache-Control:
 // no-transform response is still compressed, and a strong ETag stays strong
 // on the encoded body (w8/m83).
