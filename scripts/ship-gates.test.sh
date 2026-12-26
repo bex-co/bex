@@ -179,7 +179,7 @@ grep -q "(created 2026-10-05T11:00:00Z)" "$tmp/err" || fail "the warning names n
 
 stub "[]"
 run_ok HEAD
-grep -q "warning" "$tmp/err" || fail "no completed run gave no warning"
+grep -q "warning: no completed deploy run" "$tmp/err" || fail "no completed run gave no warning: $(cat "$tmp/err")"
 
 # The suites run on every main push in their own workflows: a red suite is a
 # red main even while the batched deploy runs conclude success, and a suite's
@@ -1873,6 +1873,7 @@ STUB
 echo 'unset BASHPID' >"$tmp/no-bashpid"
 BASH_ENV="$tmp/no-bashpid" sg --detach HEAD || fail "--detach failed: $(cat "$tmp/out" "$tmp/err")"
 grep -qx "state=running" "$tmp/out" || fail "--detach must print state=running: $(cat "$tmp/out")"
+grep -q "warning: HEAD has no commit that HEAD lacks" "$tmp/err" || fail "--detach did not say at once that there is nothing to test: $(cat "$tmp/err")"
 head_sha=$(git -C "$root" rev-parse HEAD)
 tree_sha=$(git -C "$root" rev-parse 'HEAD^{tree}')
 grep -qx "head=$head_sha" "$tmp/out" && grep -qx "tree=$tree_sha" "$tmp/out" || fail "status lacks head/tree: $(cat "$tmp/out")"
@@ -1932,5 +1933,62 @@ status_is 0 passed
 grep -qx "base=HEAD" "$tmp/out" || fail "foreground status lacks base=: $(cat "$tmp/out")"
 bash "$root/scripts/ship-gates.sh" no-such-ref >/dev/null 2>&1 && fail "a bad base ref passed"
 status_is 1 failed
+
+# In the middle of a rebase, merge or cherry-pick HEAD is not yet the change to
+# push: a stopped rebase sits on the base, and a gate started there passed the
+# base. Such a start is refused, detached or not, and leaves the recorded
+# verdict alone, which --status and --wait still print. The checkout here is a
+# linked worktree, whose .git is a file.
+half="$tmp/half"
+git -C "$repo" worktree add -q -b half "$half"
+half_git() { git -C "$half" -c core.hooksPath=/dev/null -c commit.gpgsign=false "$@"; }
+half_gate() { (cd "$half" && PATH="$tmp:$PATH" bash scripts/ship-gates.sh "$@") >"$tmp/out" 2>"$tmp/err"; }
+for who in theirs mine; do
+  half_git checkout -q -b "$who" half
+  mkdir -p "$half/docs"
+  echo "$who" >"$half/docs/half.txt"
+  half_git add docs/half.txt
+  half_git commit -qm "$who"
+done
+half_git format-patch -q -1 theirs -o "$tmp/half-patch"
+cp "$BEX_SHIP_GATES_STATUS_FILE" "$tmp/verdict"
+start_refused() { # <operation in progress>
+  local start rc
+  for start in "--detach theirs" "theirs"; do
+    rc=0
+    # shellcheck disable=SC2086 # one argument per word
+    half_gate $start || rc=$?
+    [ "$rc" = 1 ] && [ ! -s "$tmp/out" ] && grep -q "git $1 is in progress in $half.*git $1 --continue.*git $1 --abort" "$tmp/err" \
+      || fail "ship-gates $start during a $1 exited $rc: $(cat "$tmp/out" "$tmp/err")"
+    cmp -s "$BEX_SHIP_GATES_STATUS_FILE" "$tmp/verdict" || fail "ship-gates $start during a $1 changed the recorded verdict: $(cat "$BEX_SHIP_GATES_STATUS_FILE")"
+  done
+  for start in "--status" "--wait 60"; do
+    rc=0
+    # shellcheck disable=SC2086 # one argument per word
+    half_gate $start || rc=$?
+    [ "$rc" = 1 ] && cmp -s "$tmp/out" "$tmp/verdict" || fail "$start during a $1 exited $rc: $(cat "$tmp/out" "$tmp/err")"
+  done
+}
+stops() { half_git "$@" >"$tmp/out" 2>&1 && fail "git $* met no conflict: $(cat "$tmp/out")"; return 0; }
+for command in "rebase theirs" "rebase --apply theirs" "merge theirs" "cherry-pick theirs" "revert theirs" "am $tmp/half-patch/0001-theirs.patch"; do
+  # shellcheck disable=SC2086 # one argument per word
+  stops $command
+  start_refused "${command%% *}"
+  half_git "${command%% *}" --abort
+done
+# The first of two picks resolved with a plain commit: only the second is left.
+stops cherry-pick theirs "$(git -C "$repo" rev-parse HEAD~1)"
+half_git commit -qam "theirs, resolved"
+start_refused cherry-pick
+half_git cherry-pick --quit
+half_git reset -q --hard HEAD~1
+# Another checkout of the repository is not held up, and a run with nothing to
+# push says so.
+stops rebase theirs
+cli_gate HEAD || fail "a rebase in another checkout stopped the gate: $(cat "$tmp/err")"
+grep -q "warning: HEAD has no commit that HEAD lacks" "$tmp/err" || fail "a gate with nothing to push gave no warning: $(cat "$tmp/err")"
+half_git rebase --abort
+repo=$half cli_gate half || fail "the gate failed after the rebase had ended: $(cat "$tmp/err")"
+if grep -q "HEAD has no commit" "$tmp/err"; then fail "a push with a commit was called empty: $(cat "$tmp/err")"; fi
 
 echo "ship-gates.test: ok"

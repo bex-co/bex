@@ -210,7 +210,9 @@
 # one at 10 minutes), so --detach starts the same run in the background, prints
 # the status file and returns at once with exit 0 (3 when a detached run of
 # this repository is already running, 2 on bad usage). The run's output goes to
-# the log named in the status file. --status prints the status file and exits:
+# the log named in the status file. In the middle of a rebase, merge or
+# cherry-pick neither it nor a foreground run starts: exit 1, with the status
+# file left as it was. --status prints the status file and exits:
 #   0  state=passed and tree= is the tree of the current HEAD
 #   1  state=failed, or state=passed for a tree other than HEAD's (stale: the
 #      HEAD moved or was rebased since; run the gate again)
@@ -324,6 +326,23 @@ if [ "$status_only" = 1 ]; then
       echo "stale: HEAD's tree is $(git rev-parse 'HEAD^{tree}'), the verdict is for another" ;;
   esac
   exit 1
+fi
+# In the middle of a rebase, merge or cherry-pick HEAD is not yet the change to
+# push: after a pull that stopped on a conflict it is <base>, and a run started
+# then passed <base>. Git keeps the state of each in this checkout's own git
+# directory, which in a linked worktree is not .git. A series of picks whose
+# current one was committed by hand has only its sequencer left.
+for unfinished in rebase-merge:rebase rebase-apply/applying:am rebase-apply:rebase MERGE_HEAD:merge \
+  CHERRY_PICK_HEAD:cherry-pick REVERT_HEAD:revert sequencer:cherry-pick; do
+  [ -e "$(git rev-parse --git-path "${unfinished%:*}")" ] || continue
+  op=${unfinished#*:}
+  echo "ship-gates: not started: a git $op is in progress in $root, so HEAD is not the change you will push. Resolve what git status lists and run git $op --continue, or drop it with git $op --abort; then start the gate again" >&2
+  exit 1
+done
+# Nothing to push is no reason to stop, but the pass would read as one for a
+# change that is not committed yet. A base that does not exist fails below.
+if [ "$(git rev-list --count "$base..HEAD" 2>/dev/null || true)" = 0 ]; then
+  echo "ship-gates: warning: HEAD has no commit that $base lacks, so this run tests no change of yours; commit it first" >&2
 fi
 if [ "$detach" = 1 ]; then
   mkdir -p "$(dirname "$status_file")"
