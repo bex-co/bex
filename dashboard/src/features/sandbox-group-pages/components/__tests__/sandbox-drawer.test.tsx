@@ -482,6 +482,74 @@ describe("SandboxDrawer (w1/m658)", () => {
     expect(within(dialog).getByText("ada@example.com")).toBeInTheDocument();
   });
 
+  // w8-routine/523: beside a long value a detail's label keeps its width and
+  // the value wraps, as w3-routine/235 gave MetadataList, and the tab's frame
+  // draws the same label box.
+  it("keeps each detail's label whole beside a long value, in the tab and its frame", () => {
+    const labels = () => [
+      ...screen.getByRole("dialog").querySelectorAll("dl dt"),
+    ];
+    state.details = { sandbox: null, loading: true, refetch: vi.fn() };
+    const { rerender } = render(drawer("details"));
+    const frame = labels();
+    expect(frame.length).toBeGreaterThan(0);
+    for (const dt of frame) expect(dt).toHaveClass("shrink-0");
+    state.details = {
+      sandbox: SANDBOX,
+      loading: false,
+      notFound: false,
+      error: undefined,
+      refetch: vi.fn(),
+    };
+    rerender(drawer("details"));
+    expect(detailLabels(screen.getByRole("dialog"))).toContain("Started from");
+    for (const dt of labels()) expect(dt).toHaveClass("shrink-0");
+  });
+
+  // w8-routine/523: Render's card body (`kV`, bundle index-D8BgFBVb.js, read
+  // 2026-12-25) draws each row of every card kind as one grid line: the
+  // label in an `auto` column, so a long Source never squeezes it to a letter
+  // a line, and the value cut with an ellipsis.
+  it("keeps each card row's label whole beside a long value, the value on one line, on every card kind", async () => {
+    const image = `registry.example.com/${"team/".repeat(12)}app@sha256:${"0".repeat(64)}`;
+    state.events = {
+      ...state.events,
+      events: EVENTS.map((event) =>
+        event.__typename === "SandboxLifecycleEvent"
+          ? { ...event, creationSource: image }
+          : event,
+      ),
+    };
+    renderDrawer();
+    const panel = screen.getByRole("tabpanel");
+    for (const name of ["Created", /Snapshot/, "Ran false"])
+      await userEvent.click(within(panel).getByRole("button", { name }));
+    const rows = within(panel)
+      .getAllByRole("region")
+      .flatMap((card) => [...card.querySelectorAll("dt")])
+      .map((dt) => ({
+        label: dt.textContent,
+        row: dt.parentElement!.className,
+        dt: dt.className,
+        dd: dt.nextElementSibling!.className,
+      }));
+    const source = rows.find((row) => row.label === "Source")!;
+    expect(source.row.split(" ")).toEqual(
+      expect.arrayContaining(["grid", "grid-cols-[auto_minmax(0,1fr)]"]),
+    );
+    expect(source.dd.split(" ")).toEqual(
+      expect.arrayContaining(["min-w-0", "truncate"]),
+    );
+    expect(within(panel).getByText(image).closest("dd")).not.toBeNull();
+    // A lifecycle card's, a snapshot's and a command's rows are one kind.
+    expect(rows.map((row) => row.label)).toEqual(
+      expect.arrayContaining(["Source", "Snapshot ID", "Exit code"]),
+    );
+    expect(
+      new Set(rows.map(({ row, dt, dd }) => `${row}|${dt}|${dd}`)).size,
+    ).toBe(1);
+  });
+
   // w2/m1124: an errored sandbox with no known reason says to contact support
   // with the sandbox ID, the words "contact support" a link.
   it("links support from an errored sandbox's unknown reason", () => {

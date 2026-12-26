@@ -4,7 +4,6 @@ import {
   useLayoutEffect,
   useState,
   type ComponentType,
-  type ReactNode,
 } from "react";
 import { ChevronDown, ChevronUp, ScrollText } from "lucide-react";
 import { Button } from "@/common/components/ui/button";
@@ -14,13 +13,13 @@ import {
   TooltipTrigger,
 } from "@/common/components/ui/tooltip";
 import { CopyButton } from "@/common/components/copy-button";
-import { LocalMonthDayTimeWithZone } from "@/common/components/local-time";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { formatDuration } from "@/common/lib/format/format-duration";
 import { cn } from "@/common/lib/utils/utils";
 import type { SandboxEventRow } from "@/features/sandbox-group-pages/hooks/use-group-pages";
 import { executionLogRange } from "@/features/sandbox-group-pages/lib/sandbox-logs";
 import type { LogRange } from "@/features/logs/lib/log-range";
+import { EventCard, type EventCardRow } from "./event-card";
 import { IdWithCopy } from "./parts";
 import { TimelineEventRow } from "./event-row";
 
@@ -114,7 +113,7 @@ function ExecutionCard({
     timed && event.startedAt && event.completedAt
       ? Date.parse(event.completedAt) - Date.parse(event.startedAt)
       : NaN;
-  const rows: { label: string; value: ReactNode }[] = [
+  const rows: EventCardRow[] = [
     ...(event.exitCode != null
       ? [
           {
@@ -141,46 +140,35 @@ function ExecutionCard({
         />
       ),
     },
-    {
-      label: t("sandboxGroupPages.eventTime"),
-      value: <LocalMonthDayTimeWithZone value={event.timestamp} />,
-    },
   ];
   return (
-    <div className="group/event-card flex min-w-0 flex-col overflow-hidden rounded-md border">
-      {text ? (
-        <EventCodeBlock
-          title={
-            command
-              ? t("sandboxGroupPages.eventFullCommand")
-              : t("sandboxGroupPages.eventPath")
-          }
-          copyLabel={
-            command
-              ? t("sandboxGroupPages.copyFullCommand")
-              : t("sandboxGroupPages.copyPath")
-          }
-          text={text}
-          highlight={command}
-          onViewLogs={
-            command && onViewLogs
-              ? () => onViewLogs(executionLogRange(event))
-              : undefined
-          }
-        />
-      ) : null}
-      <div className={cn("grid gap-3 p-4", text && "border-t")}>
-        {rows.map((row) => (
-          <dl
-            key={row.label}
-            className="grid min-h-6 grid-cols-[auto_minmax(0,1fr)] items-center gap-4 text-sm"
-          >
-            <dt className="text-muted-foreground">{row.label}</dt>
-            <dd className="flex min-w-0 justify-end truncate">{row.value}</dd>
-          </dl>
-        ))}
-      </div>
-    </div>
+    <EventCard
+      codeBlock={
+        text ? (
+          <EventCodeBlock
+            title={
+              command
+                ? t("sandboxGroupPages.eventFullCommand")
+                : t("sandboxGroupPages.eventPath")
+            }
+            copyLabel={
+              command
+                ? t("sandboxGroupPages.copyFullCommand")
+                : t("sandboxGroupPages.copyPath")
+            }
+            text={text}
+            highlight={command}
+            onViewLogs={
+              command && onViewLogs
+                ? () => onViewLogs(executionLogRange(event))
+                : undefined
+            }
+          />
+        ) : undefined
+      }
+      rows={rows}
+      timestamp={event.timestamp}
+    />
   );
 }
 

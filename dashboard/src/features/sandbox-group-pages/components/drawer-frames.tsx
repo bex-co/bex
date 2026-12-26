@@ -127,7 +127,7 @@ export function DetailRowsFrame({ rows }: { rows: readonly DetailRowFrame[] }) {
           key={label}
           className="flex flex-col gap-0.5 py-2 sm:flex-row sm:items-start sm:justify-between sm:gap-4"
         >
-          <dt className="text-muted-foreground relative w-fit text-sm">
+          <dt className="text-muted-foreground relative w-fit shrink-0 text-sm">
             <ReservedText>{t(label)}</ReservedText>
           </dt>
           <dd className="flex min-w-0 flex-col text-sm sm:items-end">

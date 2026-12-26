@@ -3,8 +3,10 @@ import { TriangleAlert } from "lucide-react";
 import { Alert, AlertDescription } from "@/common/components/ui/alert";
 import { Button } from "@/common/components/ui/button";
 import { EmailText } from "@/common/components/email-address";
-import { LocalMonthDayTimeWithZone } from "@/common/components/local-time";
-import { useTranslations } from "@/common/hooks/use-translations";
+import {
+  useTranslations,
+  type Translate,
+} from "@/common/hooks/use-translations";
 import { formatBytes } from "@/common/lib/format/format-bytes";
 import { formatDuration } from "@/common/lib/format/format-duration";
 import { UserAvatar } from "@/features/avatars/components/avatar";
@@ -21,7 +23,8 @@ import {
   type TimelineRow,
 } from "@/features/sandbox-group-pages/lib/sandbox-timeline";
 import { TimelineEventRow } from "./event-row";
-import { DetailRow, IdWithCopy, SnapshotStatusBadge } from "./parts";
+import { EventCard, type EventCardRow } from "./event-card";
+import { IdWithCopy, SnapshotStatusBadge } from "./parts";
 
 type LifecycleEvent = Extract<
   SandboxEventRow,
@@ -32,13 +35,6 @@ type SnapshotEvent = Extract<
   { __typename: "SandboxSnapshotEvent" }
 >;
 
-/**
- * A lifecycle event's card, as Render's drawer lays it out (w8-routine/m992,
- * w8-routine/m994): the fold's title and badge, then Trigger, By (the
- * person, "via" the source, or the source alone) and the API key, with the
- * fold's Duration or failure rows first on a created card, before its
- * Source, and after them on every other, and Time last (w8-routine/m996).
- */
 export function SandboxLifecycleEventRow({
   event,
   card,
@@ -55,12 +51,6 @@ export function SandboxLifecycleEventRow({
   onToggle: () => void;
 }) {
   const { t } = useTranslations();
-  const trigger = event.trigger ? TRIGGER_LABEL[event.trigger] : undefined;
-  const source = event.source ? SOURCE_LABEL[event.source] : undefined;
-  const email = event.user?.email ?? event.userEmail;
-  const created = event.lifecycleType === "CREATED";
-  const foldRows = () =>
-    card.rows.map((row) => <TimelineRowDetail key={row.kind} row={row} />);
   return (
     <TimelineEventRow
       event={{ outcome: card.outcome, timestamp: event.timestamp }}
@@ -68,57 +58,87 @@ export function SandboxLifecycleEventRow({
       previous={previous}
       open={open}
       onToggle={onToggle}
-      renderDetails={() => (
-        <dl className="group/event-card min-w-0 divide-y rounded-md border px-3">
-          {created && foldRows()}
-          {event.creationSource && (
-            <DetailRow label={t("sandboxGroupPages.eventSource")}>
-              <code>{event.creationSource}</code>
-            </DetailRow>
-          )}
-          {trigger && (
-            <DetailRow label={t("sandboxGroupPages.detailTrigger")}>
-              {t(trigger)}
-            </DetailRow>
-          )}
-          {(email || source) && (
-            <DetailRow label={t("sandboxGroupPages.eventBy")}>
-              {email ? (
-                <span className="inline-flex max-w-full min-w-0 flex-wrap items-center justify-end gap-x-1">
-                  <span className="inline-flex min-w-0 items-center gap-2">
-                    <UserAvatar
-                      email={email}
-                      imageURL={event.user?.avatarDownload?.url}
-                      size="small"
-                    />
-                    <EmailText className="min-w-0 break-all">{email}</EmailText>
-                  </span>
-                  {source && (
-                    <span className="text-muted-foreground">
-                      {t("sandboxGroupPages.eventVia", {
-                        source: t(source),
-                      })}
-                    </span>
-                  )}
-                </span>
-              ) : (
-                source && t(source)
-              )}
-            </DetailRow>
-          )}
-          {event.apiKeyId && (
-            <DetailRow label={t("sandboxGroupPages.eventApiKey")}>
-              <code>{event.apiKeyId}</code>
-            </DetailRow>
-          )}
-          {!created && foldRows()}
-          <EventTimeRow instant={event.timestamp} />
-        </dl>
-      )}
+      renderDetails={() => <LifecycleEventCard event={event} card={card} />}
     >
       <span className="font-medium">{timelineLabelText(card.title, t)}</span>
     </TimelineEventRow>
   );
+}
+
+/**
+ * A lifecycle event's card, as Render's drawer lays it out (`mpe`,
+ * w8-routine/m992, w8-routine/m994): Trigger, By (the person, "via" the
+ * source, or the source alone) and the API key, with the fold's Duration or
+ * failure rows first on a created card, before its Source, and after them on
+ * every other, and Time last (w8-routine/m996).
+ */
+function LifecycleEventCard({
+  event,
+  card,
+}: {
+  event: LifecycleEvent;
+  card: LifecycleCard;
+}) {
+  const { t, i18n } = useTranslations();
+  const trigger = event.trigger ? TRIGGER_LABEL[event.trigger] : undefined;
+  const source = event.source ? SOURCE_LABEL[event.source] : undefined;
+  const email = event.user?.email ?? event.userEmail;
+  const foldRows = card.rows.map((row) => timelineRow(row, t, i18n.language));
+  const actorRows: EventCardRow[] = [];
+  if (trigger) {
+    actorRows.push({
+      label: t("sandboxGroupPages.detailTrigger"),
+      value: t(trigger),
+    });
+  }
+  if (email || source) {
+    actorRows.push({
+      label: t("sandboxGroupPages.eventBy"),
+      value: email ? (
+        <span className="inline-flex max-w-full min-w-0 flex-wrap items-center justify-end gap-x-1">
+          <span className="inline-flex min-w-0 items-center gap-2">
+            <UserAvatar
+              email={email}
+              imageURL={event.user?.avatarDownload?.url}
+              size="small"
+            />
+            <EmailText className="truncate" title={email}>
+              {email}
+            </EmailText>
+          </span>
+          {source && (
+            <span className="text-muted-foreground">
+              {t("sandboxGroupPages.eventVia", { source: t(source) })}
+            </span>
+          )}
+        </span>
+      ) : (
+        source && t(source)
+      ),
+    });
+  }
+  if (event.apiKeyId) {
+    actorRows.push({
+      label: t("sandboxGroupPages.eventApiKey"),
+      value: <code>{event.apiKeyId}</code>,
+    });
+  }
+  const rows =
+    event.lifecycleType === "CREATED"
+      ? [
+          ...foldRows,
+          ...(event.creationSource
+            ? [
+                {
+                  label: t("sandboxGroupPages.eventSource"),
+                  value: <code>{event.creationSource}</code>,
+                },
+              ]
+            : []),
+          ...actorRows,
+        ]
+      : [...actorRows, ...foldRows];
+  return <EventCard rows={rows} timestamp={event.timestamp} />;
 }
 
 const ROW_LABEL: Record<TimelineRow["kind"], MessageKey> = {
@@ -129,33 +149,25 @@ const ROW_LABEL: Record<TimelineRow["kind"], MessageKey> = {
   trigger: "sandboxGroupPages.detailTrigger",
 };
 
-/** The row every card ends with: its time to the second, in the reader's
- *  zone, as Render's (`kV`, w8-routine/m996). */
-function EventTimeRow({ instant }: { instant: string }) {
-  const { t } = useTranslations();
-  return (
-    <DetailRow label={t("sandboxGroupPages.eventTime")}>
-      <LocalMonthDayTimeWithZone value={instant} />
-    </DetailRow>
-  );
-}
-
 /** One of the rows a fold puts on its card. */
-function TimelineRowDetail({ row }: { row: TimelineRow }) {
-  const { t, i18n } = useTranslations();
+function timelineRow(
+  row: TimelineRow,
+  t: Translate,
+  language: string,
+): EventCardRow {
   let value: string;
   switch (row.kind) {
     case "duration":
     case "ranFor":
-      value = formatDuration(row.ms, i18n.language);
+      value = formatDuration(row.ms, language);
       break;
     case "failedAttempts":
-      value = row.count.toLocaleString(i18n.language);
+      value = row.count.toLocaleString(language);
       break;
     default:
       value = timelineLabelText(row.value, t);
   }
-  return <DetailRow label={t(ROW_LABEL[row.kind])}>{value}</DetailRow>;
+  return { label: t(ROW_LABEL[row.kind]), value };
 }
 
 export function SandboxSnapshotEventRow({
@@ -173,12 +185,7 @@ export function SandboxSnapshotEventRow({
   open: boolean;
   onToggle: () => void;
 }) {
-  const { t, i18n } = useTranslations();
-  const snapshot = event.snapshot;
-  const duration =
-    snapshot.requestedAt && snapshot.capturedAt
-      ? Date.parse(snapshot.capturedAt) - Date.parse(snapshot.requestedAt)
-      : NaN;
+  const { t } = useTranslations();
   return (
     <TimelineEventRow
       event={event}
@@ -187,67 +194,97 @@ export function SandboxSnapshotEventRow({
       open={open}
       onToggle={onToggle}
       renderDetails={() => (
-        <div className="group/event-card min-w-0 rounded-md border p-3">
-          {snapshot.status === "failed" && (
-            <Alert
-              variant="destructive"
-              className="bg-destructive/10 mb-2 px-2.5 py-2.5"
-            >
-              <TriangleAlert aria-hidden="true" />
-              <AlertDescription>
-                {t(snapshotFailureKey(snapshot.failureCode))}
-              </AlertDescription>
-            </Alert>
-          )}
-          <dl className="divide-y">
-            {Number.isFinite(duration) && duration >= 0 && (
-              <DetailRow label={t("sandboxGroupPages.detailDuration")}>
-                {formatDuration(duration, i18n.language)}
-              </DetailRow>
-            )}
-            <DetailRow label={t("sandboxGroupPages.detailType")}>
-              {t(
-                snapshot.kind === "runtime"
-                  ? "sandboxGroupPages.kindRuntime"
-                  : "sandboxGroupPages.kindFilesystem",
-              )}
-            </DetailRow>
-            {snapshot.sizeBytes != null && (
-              <DetailRow label={t("sandboxGroupPages.colSize")}>
-                {formatBytes(snapshot.sizeBytes, 1)}
-              </DetailRow>
-            )}
-            <DetailRow label={t("sandboxGroupPages.eventSnapshotId")}>
-              <IdWithCopy
-                id={snapshot.id}
-                label={t("sandboxGroupPages.copySnapshotId")}
-                revealOnCard
-              />
-            </DetailRow>
-            <EventTimeRow instant={event.timestamp} />
-          </dl>
-          {/* The drawer's way to a snapshot, as Render's `onViewSnapshot`,
-              which a failed capture does not offer (w8-routine/503). */}
-          {snapshot.status !== "failed" && (
-            <div className="mt-2 flex justify-end">
-              <Button asChild variant="outline" size="sm">
-                <Link
-                  to="/sandbox-groups/$sandboxGroupId/snapshots"
-                  params={{ sandboxGroupId: groupId }}
-                  search={{ snapshot: snapshot.id }}
-                >
-                  {t("sandboxGroupPages.viewSnapshot")}
-                </Link>
-              </Button>
-            </div>
-          )}
-        </div>
+        <SnapshotEventCard event={event} groupId={groupId} />
       )}
     >
       <span className="font-medium">
         {t("sandboxGroupPages.eventSnapshot")}
       </span>{" "}
-      <SnapshotStatusBadge status={snapshot.status} />
+      <SnapshotStatusBadge status={event.snapshot.status} />
     </TimelineEventRow>
+  );
+}
+
+/**
+ * A snapshot event's card, as Render's (`upe`): a failed capture's reason
+ * above it, then Duration, Type, Size, Snapshot ID and Time, and View
+ * snapshot, which a failed capture does not offer (w8-routine/503).
+ */
+function SnapshotEventCard({
+  event,
+  groupId,
+}: {
+  event: SnapshotEvent;
+  groupId: string;
+}) {
+  const { t, i18n } = useTranslations();
+  const snapshot = event.snapshot;
+  const failed = snapshot.status === "failed";
+  const duration =
+    snapshot.requestedAt && snapshot.capturedAt
+      ? Date.parse(snapshot.capturedAt) - Date.parse(snapshot.requestedAt)
+      : NaN;
+  const rows: EventCardRow[] = [];
+  if (Number.isFinite(duration) && duration >= 0) {
+    rows.push({
+      label: t("sandboxGroupPages.detailDuration"),
+      value: formatDuration(duration, i18n.language),
+    });
+  }
+  rows.push({
+    label: t("sandboxGroupPages.detailType"),
+    value: t(
+      snapshot.kind === "runtime"
+        ? "sandboxGroupPages.kindRuntime"
+        : "sandboxGroupPages.kindFilesystem",
+    ),
+  });
+  if (snapshot.sizeBytes != null) {
+    rows.push({
+      label: t("sandboxGroupPages.colSize"),
+      value: formatBytes(snapshot.sizeBytes, 1),
+    });
+  }
+  rows.push({
+    label: t("sandboxGroupPages.eventSnapshotId"),
+    value: (
+      <IdWithCopy
+        id={snapshot.id}
+        label={t("sandboxGroupPages.copySnapshotId")}
+        revealOnCard
+      />
+    ),
+  });
+  return (
+    <EventCard
+      notice={
+        failed ? (
+          <Alert
+            variant="destructive"
+            className="bg-destructive/10 px-2.5 py-2.5"
+          >
+            <TriangleAlert aria-hidden="true" />
+            <AlertDescription>
+              {t(snapshotFailureKey(snapshot.failureCode))}
+            </AlertDescription>
+          </Alert>
+        ) : undefined
+      }
+      rows={rows}
+      action={
+        failed ? undefined : (
+          <Button asChild variant="outline" size="sm" className="self-start">
+            <Link
+              to="/sandbox-groups/$sandboxGroupId/snapshots"
+              params={{ sandboxGroupId: groupId }}
+              search={{ snapshot: snapshot.id }}
+            >
+              {t("sandboxGroupPages.viewSnapshot")}
+            </Link>
+          </Button>
+        )
+      }
+      timestamp={event.timestamp}
+    />
   );
 }

@@ -200,7 +200,7 @@ export function IdWithCopy({
     />
   );
   return (
-    <span className="inline-flex min-w-0 items-center gap-1 font-mono text-xs">
+    <span className="inline-flex max-w-full min-w-0 items-center gap-1 font-mono text-xs">
       <span className="truncate" title={text === undefined ? undefined : id}>
         {text ?? id}
       </span>
@@ -303,7 +303,11 @@ export function PagingControls({
   );
 }
 
-/** One labelled row of a drawer's details. */
+/**
+ * One labelled row of a drawer's details. Beside a long value the label keeps
+ * its width, and the value wraps (w8-routine/523, as w3-routine/235 gave
+ * MetadataList).
+ */
 export function DetailRow({
   label,
   children,
@@ -313,7 +317,7 @@ export function DetailRow({
 }) {
   return (
     <div className="flex flex-col gap-0.5 py-2 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
-      <dt className="text-muted-foreground text-sm">{label}</dt>
+      <dt className="text-muted-foreground shrink-0 text-sm">{label}</dt>
       <dd className="min-w-0 text-sm break-words sm:text-right">{children}</dd>
     </div>
   );
