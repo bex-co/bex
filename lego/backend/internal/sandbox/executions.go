@@ -228,11 +228,7 @@ func (s *Service) executionsTarget(ctx context.Context, sandboxID, relation stri
 // the verb the ListExecutions call recorded (sandbox.ListExecutions), not
 // the closure's frame.
 func (s *Service) executionsTargetAs(ctx context.Context, sandboxID, relation, verb string) (historyTarget, error) {
-	ctx, err := s.scopeSandbox(ctx, "", sandboxID)
-	if err != nil {
-		return historyTarget{}, err
-	}
-	err = s.AuthorizeAs(ctx, verb, relation)
+	ctx, err := s.authorizeSandbox(ctx, sandboxID, verb, relation)
 	if err != nil {
 		return historyTarget{}, err
 	}
@@ -347,13 +343,16 @@ func (s *Service) GetExecution(ctx context.Context, sandboxID, executionID strin
 }
 
 // executionRecord reads one record of the resolved sandbox; an id the sandbox
-// does not hold is the reads' named not-found.
+// does not hold is the reads' named not-found. REST's read takes an id of any
+// shape (w6/420), and one no text column can hold names no record.
 func (s *Service) executionRecord(ctx context.Context, h historyTarget, executionID string) (store.SandboxExecution, error) {
-	row, err := s.Executions.SandboxExecution(ctx, h.workspace, h.sandboxID, executionID)
-	if errors.Is(err, store.ErrNotFound) {
-		return store.SandboxExecution{}, core.NewNotFoundError("SANDBOX_EXECUTION_NOT_FOUND", "sandbox execution not found", idParams(ids.SandboxExecution, executionID))
+	if core.ValidText(executionID) {
+		row, err := s.Executions.SandboxExecution(ctx, h.workspace, h.sandboxID, executionID)
+		if !errors.Is(err, store.ErrNotFound) {
+			return row, err
+		}
 	}
-	return row, err
+	return store.SandboxExecution{}, core.NewNotFoundError("SANDBOX_EXECUTION_NOT_FOUND", "sandbox execution not found", idParams(ids.SandboxExecution, executionID))
 }
 
 // CodeSandboxExecutionNotStoppable refuses a stop of an execution the

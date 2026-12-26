@@ -35,6 +35,38 @@ func (s *Service) scopeSandbox(ctx context.Context, ownerID, id string) (context
 	return s.ScopeByVisibleID(ctx, ownerID, s.sandboxOwner(id))
 }
 
+// authorizeSandbox scopes a by-id verb (scopeSandbox) and authorizes relation
+// in the workspace it acts in, recording verb and any refusal. A
+// read (can_view) whose request names a workspace the caller holds no role
+// in reads like a sandbox that is not there, as Render's sandbox reads answer
+// such an ownerId, and one naming no workspace at all, with the route's 404
+// (w6/420): ADR072's sandbox exemption holds for a named workspace too. A
+// member's refusal and a write's keep their 403.
+func (s *Service) authorizeSandbox(ctx context.Context, id, verb, relation string) (context.Context, error) {
+	named := core.NamedWorkspace(ctx)
+	ctx, err := s.scopeSandbox(ctx, "", id)
+	if err != nil {
+		return ctx, err
+	}
+	err = s.AuthorizeAs(ctx, verb, relation)
+	if relation == core.RelCanView && named != "" && core.IsRoleRefusal(err) && s.notAMember(ctx, named) {
+		return ctx, sandboxNotFound(id)
+	}
+	return ctx, err
+}
+
+// notAMember reports whether the caller holds no role in workspace. It is
+// false when that cannot be told (no caller, no membership store, or the
+// store failing), so the refusal the caller met stands.
+func (s *Service) notAMember(ctx context.Context, workspace string) bool {
+	caller, ok := core.IdentityFrom(ctx)
+	if !ok || s.Workspace == nil {
+		return false
+	}
+	member, err := s.Workspace.IsMember(ctx, caller, workspace)
+	return err == nil && !member
+}
+
 // sandboxOwner is the unscoped routing read behind scopeSandbox. A live
 // sandbox's truth is OpenSandbox (ADR042 D4), so it probes the caller's member
 // workspaces through each one's EXISTING tenant key — looked up, never minted

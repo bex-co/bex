@@ -157,6 +157,10 @@ func (f *fakeExecutions) SandboxExecutions(_ context.Context, ws, box, after str
 }
 
 func (f *fakeExecutions) SandboxExecution(_ context.Context, ws, box, id string) (store.SandboxExecution, error) {
+	if !core.ValidText(id) {
+		// PostgreSQL refuses such a parameter at bind time.
+		return store.SandboxExecution{}, errors.New(`invalid byte sequence for encoding "UTF8": 0x00 (SQLSTATE 22021)`)
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	for _, r := range f.rows {
@@ -257,6 +261,14 @@ func TestARunIsRecordedAtMintAndStoppedWithItsExitCode(t *testing.T) {
 	}
 	if code := getJSON(t, f.api.URL+"/v1/sandboxes/os-1/execs/exe-cph1rs3idesc73a2b2mg", &one); code != http.StatusNotFound || one["code"] != "SANDBOX_EXECUTION_NOT_FOUND" {
 		t.Errorf("unknown execution = %d %v", code, one)
+	}
+	// REST's read takes an execution id of any shape (w6/420); one no text
+	// column can hold names no record and reaches no store.
+	for _, id := range []string{"bogus", "a%00b", "a%FFb"} {
+		one = nil
+		if code := getJSON(t, f.api.URL+"/v1/sandboxes/os-1/execs/"+id, &one); code != http.StatusNotFound || one["code"] != "SANDBOX_EXECUTION_NOT_FOUND" {
+			t.Errorf("execution %s = %d %v, want 404 SANDBOX_EXECUTION_NOT_FOUND", id, code, one)
+		}
 	}
 }
 

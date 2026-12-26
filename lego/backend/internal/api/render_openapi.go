@@ -377,30 +377,34 @@ var renderPathParameterPatternCompatibility = map[string]map[string]string{
 	"remove-workspace-member": {"userId": renderUserIDPattern},
 }
 
-// renderAnyIDReads are the reads whose id path parameter Render's REST looks
-// up whatever its shape, keyed operationId → parameter name. Render's document
-// pins each id to its prefix, yet an id of another shape (`nonexistent`,
-// `whk-short`, `DSK_X`) reads Render's 404 for the route (renderNotFound), not
-// a refusal of its shape: read live with the reference account's Render CLI
-// login (2026-12-25, w6/409). Each read takes an operation-level copy of the
-// path item's parameter with no pattern (anyIDParameter); the path's writes,
-// whose answers were not read, keep the shared one and its pattern.
-var renderAnyIDReads = map[string]string{
-	"retrieve-webhook":     "webhookId",
-	"list-webhook-events":  "webhookId",
-	"retrieve-disk":        "diskId",
-	"retrieve-blueprint":   "blueprintId",
-	"list-blueprint-syncs": "blueprintId",
-	"retrieve-job":         "jobId",
-	"retrieve-event":       "eventId",
+// renderAnyIDReads are the reads whose path parameters Render's REST looks
+// up whatever their shape, keyed operationId → parameter names. Render's
+// document pins each id to its prefix, yet an id of another shape
+// (`nonexistent`, `whk-short`, `DSK_X`) reads Render's 404 for the route
+// (renderNotFound), not a refusal of its shape: read live with the reference
+// account's Render CLI login (2026-12-25, w6/409). Each read takes an
+// operation-level copy of the path item's parameter that takes any value
+// (anyIDParameter); the path's writes, whose answers were not read, keep the
+// shared one and its pattern.
+var renderAnyIDReads = map[string][]string{
+	"retrieve-webhook":     {"webhookId"},
+	"list-webhook-events":  {"webhookId"},
+	"retrieve-disk":        {"diskId"},
+	"retrieve-blueprint":   {"blueprintId"},
+	"list-blueprint-syncs": {"blueprintId"},
+	"retrieve-job":         {"jobId"},
+	"retrieve-event":       {"eventId"},
 	// A sandbox it cannot find, `bogus` included, reads `not found` on the
 	// sandbox and its executions and `not found: sandbox` on its ports
-	// (2026-12-24 and 2026-12-25, w6/395, w6/411).
-	"retrieve-sandbox":           "sandboxId",
-	"list-sandbox-executions":    "sandboxId",
-	"retrieve-sandbox-execution": "sandboxId",
-	"list-sandbox-ports":         "sandboxId",
-	"retrieve-sandbox-port":      "sandboxId",
+	// (2026-12-24 and 2026-12-25, w6/395, w6/411). Render looks the sandbox
+	// up before it judges an execution id or a port, so `bogus/execs/bogus`
+	// and `bogus/ports/abc` read those 404s too (w6/420), and the Service
+	// judges the port once it has found the sandbox.
+	"retrieve-sandbox":           {"sandboxId"},
+	"list-sandbox-executions":    {"sandboxId"},
+	"retrieve-sandbox-execution": {"sandboxId", "execId"},
+	"list-sandbox-ports":         {"sandboxId"},
+	"retrieve-sandbox-port":      {"sandboxId", "port"},
 }
 
 // renderQueryMaximumCompatibility raises a query parameter's declared maximum
@@ -1374,7 +1378,7 @@ func applyRenderCompatibility(doc *openapi3.T) {
 				}
 			}
 
-			if name, ok := renderAnyIDReads[operationID]; ok {
+			for _, name := range renderAnyIDReads[operationID] {
 				anyIDParameter(item, operation, name)
 			}
 
@@ -1419,16 +1423,18 @@ func applyRenderCompatibility(doc *openapi3.T) {
 }
 
 // anyIDParameter gives operation its own copy of the path item's path
-// parameter name with no pattern (renderAnyIDReads). The validator takes an
-// operation's parameter over the path item's of the same name, and the path's
-// other operations keep sharing the path item's.
+// parameter name that takes any string (renderAnyIDReads): no pattern, and a
+// port's integer type and range go too. The validator takes an operation's
+// parameter over the path item's of the same name, and the path's other
+// operations keep sharing the path item's.
 func anyIDParameter(item *openapi3.PathItem, operation *openapi3.Operation, name string) {
 	shared := item.Parameters.GetByInAndName(openapi3.ParameterInPath, name)
 	if shared == nil {
 		return
 	}
-	own := withParameterSchema(shared, func(s *openapi3.Schema) { s.Pattern = "" })
-	operation.Parameters = append(slices.Clone(operation.Parameters), &openapi3.ParameterRef{Value: own})
+	own := *shared
+	own.Schema = &openapi3.SchemaRef{Value: openapi3.NewStringSchema()}
+	operation.Parameters = append(slices.Clone(operation.Parameters), &openapi3.ParameterRef{Value: &own})
 }
 
 // requireNamedOwner refuses a blank `ownerId` wherever the body requires one.
@@ -2280,14 +2286,14 @@ var renderOperationRefusals = map[string]map[string]renderOperationRefusal{
 		"ttlSeconds": {refuse: refuseInvalidSnapshotField("ttlSeconds")},
 		"expiresAt":  {refuse: refuseInvalidSnapshotField("expiresAt")},
 	},
-	// A port outside 1-65535 in a ports route's path is Render's invalid_port,
+	// A port outside 1-65535 in a port write's path is Render's invalid_port,
 	// worded as the Service words it (the gate would say "port must be an
-	// integer between 1 and 65535").
-	"retrieve-sandbox-port": invalidPortRefusal,
-	"expose-sandbox-port":   invalidPortRefusal,
-	"hide-sandbox-port":     invalidPortRefusal,
-	"update-key-value":      keyValueEnumRefusals,
-	"update-postgres":       {"plan": refuseUnknownString(postgres.UnknownPlanError)},
+	// integer between 1 and 65535"). The read takes any port, which the
+	// Service judges once it has found the sandbox (renderAnyIDReads).
+	"expose-sandbox-port": invalidPortRefusal,
+	"hide-sandbox-port":   invalidPortRefusal,
+	"update-key-value":    keyValueEnumRefusals,
+	"update-postgres":     {"plan": refuseUnknownString(postgres.UnknownPlanError)},
 	"create-deploy": {
 		"deployMode": refuseUnknownString(deploys.UnknownDeployModeError),
 		"clearCache": refuseUnknownString(deploys.UnknownClearCacheError),

@@ -38,7 +38,8 @@ import (
 
 // registerPortREST mounts Render's four sandbox port routes, each with
 // Render's optional ownerId query. A port that is not an integer is Render's
-// 400 for a port outside the supported range.
+// 400 for a port outside the supported range, judged by the read once it has
+// found the sandbox (w6/420).
 func (s *Service) registerPortREST(mux *http.ServeMux) {
 	s.handle(mux, "GET /v1/sandboxes/{id}/ports", core.HandleJSON(http.StatusOK, func(r *http.Request) (any, error) {
 		return s.ListPorts(ownerContext(r), r.PathValue("id"))
@@ -46,21 +47,21 @@ func (s *Service) registerPortREST(mux *http.ServeMux) {
 	s.handle(mux, "GET /v1/sandboxes/{id}/ports/{port}", core.HandleJSON(http.StatusOK, func(r *http.Request) (any, error) {
 		port, err := portParam(r)
 		if err != nil {
-			return nil, s.refusePort(ownerContext(r), "sandbox.GetPort", core.RelCanView, r.PathValue("id"), err)
+			return nil, s.refusePortRead(ownerContext(r), "sandbox.GetPort", r.PathValue("id"), err)
 		}
 		return s.GetPort(ownerContext(r), r.PathValue("id"), port)
 	}))
 	s.handle(mux, "PUT /v1/sandboxes/{id}/ports/{port}", core.HandleJSON(http.StatusOK, func(r *http.Request) (any, error) {
 		port, err := portParam(r)
 		if err != nil {
-			return nil, s.refusePort(ownerContext(r), "sandbox.ExposePort", core.RelCanOperate, r.PathValue("id"), err)
+			return nil, s.refusePort(ownerContext(r), "sandbox.ExposePort", r.PathValue("id"), err)
 		}
 		return s.ExposePort(ownerContext(r), r.PathValue("id"), port)
 	}))
 	s.handle(mux, "DELETE /v1/sandboxes/{id}/ports/{port}", core.HandleNoBody(http.StatusNoContent, func(r *http.Request) error {
 		port, err := portParam(r)
 		if err != nil {
-			return s.refusePort(ownerContext(r), "sandbox.HidePort", core.RelCanOperate, r.PathValue("id"), err)
+			return s.refusePort(ownerContext(r), "sandbox.HidePort", r.PathValue("id"), err)
 		}
 		return s.HidePort(ownerContext(r), r.PathValue("id"), port)
 	}))

@@ -21,9 +21,11 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/sandbox"
+	"github.com/bex-co/bex/lego/backend/internal/store"
 )
 
 // w6/378: through the composed server, the sandbox routes refuse a malformed
@@ -362,5 +364,150 @@ func TestRenderSandboxReadsAnswerASandboxTheyCannotFindInRendersWords(t *testing
 	}
 	if res := mcpCall(t, srv, keyOf("client-1"), "list_sandbox_ports", map[string]any{"id": "bogus"}); !res.IsError || !strings.Contains(mcpText(res), "sandbox not found") {
 		t.Errorf("MCP list_sandbox_ports(bogus) = %s, want sandbox not found", mcpText(res))
+	}
+}
+
+// w6/420: through the composed server, a sandbox's reads look the sandbox up
+// before they judge a port, an execution id or an ownerId, as Render's live
+// API does (read 2026-12-25 with the reference account's Render CLI login).
+// A sandbox they cannot find reads the route's 404 whatever port or
+// execution id comes with it, and so does an ownerId that names a workspace
+// the caller holds no role in, or none at all. A limit and a cursor are
+// still judged first. On a sandbox that is there, a port outside 1-65535 is
+// Render's documented invalid_port and an execution id it does not hold is
+// not found; the caller's own workspace reads it, another one does not. The
+// writes, which were not read, keep the gate's port refusal and the 403.
+// GraphQL reads an ownerId as REST does.
+func TestRenderSandboxReadsLookTheSandboxUpBeforeItsPortExecutionAndOwner(t *testing.T) {
+	executions := newConformSandboxStore("tea-cli")
+	handler, srv := serverWith(t, &core.Base{
+		Client: fakeClient(), Namespace: "default",
+		Workspace: ownerTestWorkspaces{}, Authz: &fakeChecker{allow: true},
+	}, Deps{
+		SandboxClient:          sandbox.NewClient(fakeOpenSandboxServer(t).URL),
+		SandboxTemplates:       map[string]sandbox.Template{"base": {Image: "alpine:3", CPU: "500m", Memory: "512Mi"}},
+		SandboxDefaultTemplate: "base",
+		SandboxDefaultPlan:     sandbox.PlanStarter,
+		SandboxExposedPorts:    &memExposedPorts{},
+		SandboxPortsDomain:     portsDomain,
+		SandboxExecutions:      executions,
+		SandboxRecords:         executions,
+	})
+	type answer struct {
+		status        int
+		message, code string
+	}
+	call := func(t *testing.T, method, path string) answer {
+		t.Helper()
+		rec := do(t, handler, method, path, testToken, "")
+		var body struct{ Message, Code string }
+		_ = json.Unmarshal(rec.Body.Bytes(), &body)
+		return answer{rec.Code, body.Message, body.Code}
+	}
+	const (
+		stranger = "tea-aaaaaaaaaaaaaaaaaaag" // a well-formed workspace id the caller is not in
+		execID   = "exe-aaaaaaaaaaaaaaaaaaag"
+	)
+	sandboxNotFound := answer{status: http.StatusNotFound, message: "not found"}
+	portsNotFound := answer{status: http.StatusNotFound, message: "not found: sandbox", code: sandbox.CodeSandboxIngressNotFound}
+
+	for _, id := range []string{"bogus", "sbx-aaaaaaaaaaaaaaaaaaag"} {
+		for path, want := range map[string]answer{
+			"/ports/0":                            portsNotFound,
+			"/ports/abc":                          portsNotFound,
+			"/ports/70000":                        portsNotFound,
+			"/ports/abc?foo=1":                    portsNotFound,
+			"/ports/0?ownerId=bogus":              portsNotFound,
+			"/ports/abc?ownerId=" + stranger:      portsNotFound,
+			"/ports/8080?ownerId=" + stranger:     portsNotFound,
+			"/ports?ownerId=bogus":                portsNotFound,
+			"/execs/bogus":                        sandboxNotFound,
+			"/execs/bogus?foo=1":                  sandboxNotFound,
+			"/execs/bogus?ownerId=bogus":          sandboxNotFound,
+			"/execs/bogus?ownerId=" + stranger:    sandboxNotFound,
+			"/execs/" + execID + "?ownerId=bogus": sandboxNotFound,
+			"/execs?ownerId=bogus":                sandboxNotFound,
+			"/execs?ownerId=" + stranger:          sandboxNotFound,
+			"?ownerId=bogus":                      sandboxNotFound,
+			"?ownerId=" + stranger:                sandboxNotFound,
+			"?ownerId=":                           sandboxNotFound,
+			// A limit and a cursor are judged before the sandbox is looked up.
+			"/execs?limit=abc":                {status: http.StatusBadRequest, message: `invalid limit: "abc"`},
+			"/execs?limit=abc&ownerId=bogus":  {status: http.StatusBadRequest, message: `invalid limit: "abc"`},
+			"/execs?limit=0":                  {status: http.StatusBadRequest, message: "invalid limit: must be at least 1"},
+			"/execs?cursor=zzz":               {status: http.StatusBadRequest, message: `invalid cursor: "zzz"`},
+			"/execs?ownerId=bogus&cursor=zzz": {status: http.StatusBadRequest, message: `invalid cursor: "zzz"`},
+		} {
+			if got := call(t, http.MethodGet, "/v1/sandboxes/"+id+path); got != want {
+				t.Errorf("GET /v1/sandboxes/%s%s = %+v, want %+v", id, path, got, want)
+			}
+		}
+	}
+
+	// A sandbox that is there, with one execution.
+	rec := do(t, handler, http.MethodPost, "/v1/sandboxes", testToken, `{"ownerId":"tea-cli"}`)
+	var created struct{ ID string }
+	if err := json.Unmarshal(rec.Body.Bytes(), &created); rec.Code != http.StatusCreated || err != nil || created.ID == "" {
+		t.Fatalf("POST /v1/sandboxes = %d %s", rec.Code, rec.Body)
+	}
+	executions.waitSandboxSettled(t, created.ID)
+	stopped := conformEpoch.Add(time.Minute)
+	executions.mu.Lock()
+	executions.execs[execID] = store.SandboxExecution{
+		ID: execID, WorkspaceID: "tea-cli", SandboxID: created.ID, Type: "runs", Operation: "sync",
+		Command: "true", Subject: "client-1", StartedAt: conformEpoch, StoppedAt: &stopped,
+	}
+	executions.mu.Unlock()
+	box := "/v1/sandboxes/" + created.ID
+	for path, want := range map[string]answer{
+		"/ports/0":                          {status: http.StatusBadRequest, message: "port 0 is outside the supported range: use a port from 1 to 65535", code: sandbox.CodeSandboxPortInvalid},
+		"/ports/70000":                      {status: http.StatusBadRequest, message: "port 70000 is outside the supported range: use a port from 1 to 65535", code: sandbox.CodeSandboxPortInvalid},
+		"/ports/abc":                        {status: http.StatusBadRequest, message: "port must be an integer from 1 to 65535", code: sandbox.CodeSandboxPortInvalid},
+		"/execs/bogus":                      {status: http.StatusNotFound, message: "sandbox execution not found"},
+		"/execs/a%00b":                      {status: http.StatusNotFound, message: "sandbox execution not found"},
+		"/execs/" + strings.ToUpper(execID): {status: http.StatusNotFound, message: "sandbox execution not found"},
+		"?ownerId=" + stranger:              sandboxNotFound,
+		"/execs?ownerId=" + stranger:        sandboxNotFound,
+		"/execs/" + execID + "?ownerId=" + stranger: sandboxNotFound,
+		"/ports?ownerId=" + stranger:                portsNotFound,
+		"/ports/8080?ownerId=" + stranger:           portsNotFound,
+		"/ports/abc?ownerId=" + stranger:            portsNotFound,
+	} {
+		if got := call(t, http.MethodGet, box+path); got != want {
+			t.Errorf("GET %s%s = %+v, want %+v", box, path, got, want)
+		}
+	}
+	for _, path := range []string{"", "?ownerId=tea-cli", "/execs", "/execs?ownerId=tea-cli", "/execs/" + execID, "/execs/" + execID + "?ownerId=tea-cli", "/ports", "/ports?ownerId=tea-cli"} {
+		if got := call(t, http.MethodGet, box+path); got.status != http.StatusOK {
+			t.Errorf("GET %s%s = %+v, want 200", box, path, got)
+		}
+	}
+
+	// The writes keep the gate's port refusal and the 403 of a workspace the
+	// caller is not in.
+	for _, tc := range []struct {
+		method, path string
+		want         answer
+	}{
+		{http.MethodPut, "/v1/sandboxes/sbx-aaaaaaaaaaaaaaaaaaag/ports/abc", answer{status: http.StatusBadRequest, message: "port must be an integer from 1 to 65535", code: sandbox.CodeSandboxPortInvalid}},
+		{http.MethodDelete, "/v1/sandboxes/sbx-aaaaaaaaaaaaaaaaaaag/ports/0", answer{status: http.StatusBadRequest, message: "port 0 is outside the supported range: use a port from 1 to 65535", code: sandbox.CodeSandboxPortInvalid}},
+		{http.MethodPost, box + "/suspend?ownerId=" + stranger, answer{status: http.StatusForbidden, message: "forbidden"}},
+	} {
+		if got := call(t, tc.method, tc.path); got != tc.want {
+			t.Errorf("%s %s = %+v, want %+v", tc.method, tc.path, got, tc.want)
+		}
+	}
+
+	// GraphQL reads a workspace the caller is not in as REST does. MCP judges
+	// the workspaceId a call names before any tool runs, in Render's MCP
+	// words, as for every tool.
+	if out := graphqlDo(t, srv, keyOf("client-1"), `{ sandbox(id: "`+created.ID+`", ownerId: "`+stranger+`") { id } }`); graphqlCode(out) != "SANDBOX_NOT_FOUND" {
+		t.Errorf("GraphQL sandbox(ownerId: %s) = %v, want SANDBOX_NOT_FOUND", stranger, out)
+	}
+	if out := graphqlDo(t, srv, keyOf("client-1"), `{ sandboxExecution(id: "`+created.ID+`", executionId: "`+execID+`", ownerId: "`+stranger+`") { id } }`); graphqlCode(out) != "SANDBOX_NOT_FOUND" {
+		t.Errorf("GraphQL sandboxExecution(ownerId: %s) = %v, want SANDBOX_NOT_FOUND", stranger, out)
+	}
+	if res := mcpCall(t, srv, keyOf("client-1"), "list_sandbox_ports", map[string]any{"id": created.ID, "workspaceId": stranger}); !res.IsError || !strings.Contains(mcpText(res), "cannot access workspace "+stranger) {
+		t.Errorf("MCP list_sandbox_ports(workspaceId: %s) = %s, want cannot access workspace", stranger, mcpText(res))
 	}
 }

@@ -254,15 +254,12 @@ func (s *Service) portSandbox(ctx context.Context, relation, id string, ports ..
 	return ws, box, err
 }
 
-// refusePort answers refusal, a path port that is not a number, where the
-// verb refuses one out of range: once the caller is authorized for it, so a
+// refusePort answers refusal, a path port that is not a number, where a port
+// write refuses one out of range: once the caller is authorized for it, so a
 // caller with no access reads that refusal and its denied audit row, never
 // the port's (w22/m1212). verb is the verb's audit name.
-func (s *Service) refusePort(ctx context.Context, verb, relation, id string, refusal error) error {
-	ctx, err := s.scopeSandbox(core.WithAuditVerb(ctx, verb), "", id)
-	if err == nil {
-		err = s.Authorize(ctx, relation)
-	}
+func (s *Service) refusePort(ctx context.Context, verb, id string, refusal error) error {
+	_, err := s.authorizeSandbox(ctx, id, verb, core.RelCanOperate)
 	switch {
 	case errors.Is(err, core.ErrNotFound):
 		return ingressNotFound(id)
@@ -272,12 +269,20 @@ func (s *Service) refusePort(ctx context.Context, verb, relation, id string, ref
 	return refusal
 }
 
-func (s *Service) readPortSandbox(ctx context.Context, relation, id string, ports ...int) (string, Sandbox, error) {
-	ctx, err := s.scopeSandbox(ctx, "", id)
-	if err != nil {
-		return "", Sandbox{}, err
+// refusePortRead answers refusal, the read's path port that is not a number,
+// once the sandbox is found, as Render's retrieve-sandbox-port looks the
+// sandbox up first (w6/420): a sandbox that is not there reads its 404
+// whatever the port. verb is the read's audit name.
+func (s *Service) refusePortRead(ctx context.Context, verb, id string, refusal error) error {
+	if _, _, err := s.portSandbox(core.WithAuditVerb(ctx, verb), core.RelCanView, id); err != nil {
+		return err
 	}
-	if err := s.Authorize(ctx, relation); err != nil {
+	return refusal
+}
+
+func (s *Service) readPortSandbox(ctx context.Context, relation, id string, ports ...int) (string, Sandbox, error) {
+	ctx, err := s.authorizeSandbox(ctx, id, core.CurrentVerb(ctx), relation)
+	if err != nil {
 		return "", Sandbox{}, err
 	}
 	for _, port := range ports {
@@ -339,10 +344,14 @@ func (s *Service) ListPorts(ctx context.Context, id string) ([]ExposedPort, erro
 }
 
 // GetPort is one exposed port and its URL (Render's retrieve-sandbox-port):
-// 404 port_not_exposed when the sandbox does not expose it.
+// 404 port_not_exposed when the sandbox does not expose it. The port is
+// judged once the sandbox is found, as Render's read judges it (w6/420).
 func (s *Service) GetPort(ctx context.Context, id string, port int) (ExposedPort, error) {
-	ws, box, err := s.portSandbox(ctx, core.RelCanView, id, port)
+	ws, box, err := s.portSandbox(ctx, core.RelCanView, id)
 	if err != nil {
+		return ExposedPort{}, err
+	}
+	if err := validatePort(port); err != nil {
 		return ExposedPort{}, err
 	}
 	ports, err := s.exposedSet(ctx, ws, box)

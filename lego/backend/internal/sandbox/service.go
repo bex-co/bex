@@ -2273,11 +2273,7 @@ func (s *Service) getLive(ctx context.Context, id string) (Sandbox, *osSandbox, 
 // GraphQL adapter that authorizes before judging its time arguments: the
 // verb the calling verb recorded, not the closure's frame.
 func (s *Service) getLiveAs(ctx context.Context, id, verb string) (Sandbox, *osSandbox, error) {
-	ctx, err := s.scopeSandbox(ctx, "", id)
-	if err != nil {
-		return Sandbox{}, nil, err
-	}
-	err = s.AuthorizeAs(ctx, verb, core.RelCanView)
+	ctx, err := s.authorizeSandbox(ctx, id, verb, core.RelCanView)
 	if err != nil {
 		return Sandbox{}, nil, err
 	}
