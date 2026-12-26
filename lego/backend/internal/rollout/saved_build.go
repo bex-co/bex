@@ -103,9 +103,16 @@ func (t *Tracker) chooseBuild(ctx context.Context, trigger string, held bool, be
 // selection that serves is left to it, and so is one that still rolls out when
 // the change did not wait for it (waitsForOutcome): it runs the live build too,
 // or this release takes its place.
+//
+// A standard deploy in force selected nothing, and its build is the artifact
+// the operator has, or the commit spec.buildCommit pins: when it was canceled,
+// the release runs the live build instead (keepLiveBuild).
 func (t *Tracker) rerunLiveBuild(ctx context.Context, before *Snapshot, a *appv1alpha1.App) error {
+	if before.selected == nil {
+		return t.keepLiveBuild(ctx, before, a)
+	}
 	lister, appID := t.history(a)
-	if lister == nil || before.selected == nil {
+	if lister == nil {
 		return nil
 	}
 	ran, rolling, err := t.selectedRelease(ctx, lister, appID, a, before.selected)
@@ -120,10 +127,11 @@ func (t *Tracker) rerunLiveBuild(ctx context.Context, before *Snapshot, a *appv1
 // rerunnableBuild is the live build of a, for a release that changes only how
 // it starts, or "" when that release must build. It builds behind a deploy of
 // something else in flight, which the older build would be put back over
-// (w4/667), and after one that did not go live: the start command may be the
-// one its code needs. It builds too when the live build was made for another
-// runtime, which cannot run the saved command, or for one the history does not
-// name while a held save may have changed it.
+// (w4/667), and after one that failed: the start command may be the one its
+// code needs. A canceled deploy ran nothing, so it does not count (w6/m1170).
+// It builds too when the live build was made for another runtime, which cannot
+// run the saved command, or for one the history does not name while a held
+// save may have changed it.
 func rerunnableBuild(rows []store.Deploy, a *appv1alpha1.App, held bool) string {
 	i := slices.IndexFunc(rows, func(d store.Deploy) bool { return d.Status == store.DeployLive })
 	if i < 0 || rows[i].ResolvedImage == "" {
@@ -131,7 +139,7 @@ func rerunnableBuild(rows []store.Deploy, a *appv1alpha1.App, held bool) string 
 	}
 	image := rows[i].ResolvedImage
 	for _, d := range rows[:i] {
-		reruns := d.Generation <= 0 || d.Trigger == store.TriggerRestart || d.Image == image
+		reruns := d.Generation <= 0 || d.Trigger == store.TriggerRestart || d.Image == image || d.Status == store.DeployCanceled
 		if !reruns && (d.RollbackOf == "" || store.IsOpenDeployStatus(d.Status)) {
 			return ""
 		}

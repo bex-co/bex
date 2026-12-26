@@ -1038,9 +1038,9 @@ func TestConfiguredPortTagRestartDoesNotReportUndeployedChanges(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if different || undeployedChangesReason(app, different, imageOnly) != "" {
+			if different || undeployedChangesReason(app.ActiveReleaseConfig(), different, imageOnly) != "" {
 				t.Fatalf("clean restart reported undeployedChanges=%v reason=%q, want false/empty",
-					different, undeployedChangesReason(app, different, imageOnly))
+					different, undeployedChangesReason(app.ActiveReleaseConfig(), different, imageOnly))
 			}
 			rec3, err := r.readRuntimeConfigRecord(ctx, app, 3)
 			if err != nil {
@@ -1071,9 +1071,9 @@ func TestConfiguredPortTagRestartDoesNotReportUndeployedChanges(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if !different || undeployedChangesReason(app, different, imageOnly) != appv1alpha1.UndeployedReasonHistoricalRelease {
+			if !different || undeployedChangesReason(app.ActiveReleaseConfig(), different, imageOnly) != appv1alpha1.UndeployedReasonHistoricalRelease {
 				t.Fatalf("changed spec.image reported different=%v reason=%q, want true/%q",
-					different, undeployedChangesReason(app, different, imageOnly), appv1alpha1.UndeployedReasonHistoricalRelease)
+					different, undeployedChangesReason(app.ActiveReleaseConfig(), different, imageOnly), appv1alpha1.UndeployedReasonHistoricalRelease)
 			}
 
 			// Restoring spec.image and making a real saved config edit still reports historical_release.
@@ -1083,9 +1083,9 @@ func TestConfiguredPortTagRestartDoesNotReportUndeployedChanges(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if !different || imageOnly || undeployedChangesReason(app, different, imageOnly) != appv1alpha1.UndeployedReasonHistoricalRelease {
+			if !different || imageOnly || undeployedChangesReason(app.ActiveReleaseConfig(), different, imageOnly) != appv1alpha1.UndeployedReasonHistoricalRelease {
 				t.Fatalf("saved startCommand edit reported different=%v imageOnly=%v reason=%q, want true/false/%q",
-					different, imageOnly, undeployedChangesReason(app, different, imageOnly), appv1alpha1.UndeployedReasonHistoricalRelease)
+					different, imageOnly, undeployedChangesReason(app.ActiveReleaseConfig(), different, imageOnly), appv1alpha1.UndeployedReasonHistoricalRelease)
 			}
 		})
 	}

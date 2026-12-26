@@ -55,6 +55,9 @@ type runtimeConfigRecord struct {
 	// rerun of the served build, w32/060): its spec carries that release's
 	// build settings, which writeRuntimeConfigRecord keeps.
 	selected bool
+	// storedAdopted is the adopted spec a read found, still encoded, nil
+	// when the record has none. Writes never read it.
+	storedAdopted []byte
 }
 
 func (r *AppReconciler) readReleaseRecordSecret(ctx context.Context, app *appv1alpha1.App, generation int64) (*corev1.Secret, error) {
@@ -78,6 +81,7 @@ func (r *AppReconciler) readRuntimeConfigRecord(ctx context.Context, app *appv1a
 	if result.spec.Version == 0 {
 		result.adoptLegacySpec(app, generation)
 	}
+	result.storedAdopted = rec.Data[appv1alpha1.ReleaseRecordAdoptedSpecKey]
 	return result, nil
 }
 

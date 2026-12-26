@@ -18,6 +18,7 @@ package controller
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
@@ -32,6 +33,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/event"
+	logf "sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
@@ -98,9 +100,9 @@ func (r *AppReconciler) reconcileSavedConfigurationStatus(ctx context.Context, r
 	// marks them.
 	if app.Spec.Type == appv1alpha1.TypeStaticSite {
 		different := staged || staticSaveWaits(app)
-		return ctrl.Result{}, r.recordUndeployedChanges(ctx, app, different, false, undeployedChangesReason(app, different, false))
+		return ctrl.Result{}, r.recordUndeployedChanges(ctx, app, different, false, undeployedChangesReason(app.ActiveReleaseConfig(), different, false))
 	}
-	different, imageOnly, compareErr := r.servingConfigurationDiffers(ctx, app)
+	different, imageOnly, served, compareErr := r.servingConfiguration(ctx, app)
 	applying := false
 	if different && compareErr == nil {
 		applying, compareErr = r.inFlightCarriesSavedConfiguration(ctx, app)
@@ -108,7 +110,7 @@ func (r *AppReconciler) reconcileSavedConfigurationStatus(ctx context.Context, r
 	if staged {
 		different, imageOnly, applying = true, false, false
 	}
-	reason := undeployedChangesReason(app, different, imageOnly)
+	reason := undeployedChangesReason(servingSelection(ctx, app, served), different, imageOnly)
 	// Behind an image override nothing saved waits, so the deploy in progress
 	// applies nothing: another override runs its own image (w34-routine/648).
 	applying = applying && reason != appv1alpha1.UndeployedReasonImageOverride
@@ -311,28 +313,35 @@ func savedChangePending(app *appv1alpha1.App) bool {
 // configuration differs from the saved one, and whether the container image
 // is the ONLY difference (w4/414's image_override reason).
 func (r *AppReconciler) servingConfigurationDiffers(ctx context.Context, app *appv1alpha1.App) (different, imageOnly bool, err error) {
+	different, imageOnly, _, err = r.servingConfiguration(ctx, app)
+	return different, imageOnly, err
+}
+
+// servingConfiguration is servingConfigurationDiffers, and the serving
+// release's record it compared, nil when it read none.
+func (r *AppReconciler) servingConfiguration(ctx context.Context, app *appv1alpha1.App) (different, imageOnly bool, rec *runtimeConfigRecord, err error) {
 	gen := successfulReleaseGeneration(app)
 	if gen <= 0 || !releaseHasServed(app) {
-		return savedChangePending(app), false, nil
+		return savedChangePending(app), false, nil, nil
 	}
-	rec, err := r.readRuntimeConfigRecord(ctx, app, gen)
+	rec, err = r.readRuntimeConfigRecord(ctx, app, gen)
 	if apierrors.IsNotFound(err) {
 		// A legacy/missing record cannot prove equality. Do not snapshot today's
 		// mutable values and mislabel them as the values the old release consumed.
-		return savedChangePending(app) || canceledOverServed(app) || app.ActiveReleaseConfig() != nil, false, nil
+		return savedChangePending(app) || canceledOverServed(app) || app.ActiveReleaseConfig() != nil, false, nil, nil
 	}
 	if err != nil {
-		return true, false, err
+		return true, false, nil, err
 	}
 	if app.Status.ConfigSnapshotGeneration == 0 && len(releaseConfigSources(app)) > 0 {
-		return savedChangePending(app), false, nil
+		return savedChangePending(app), false, rec, nil
 	}
 	runtime := rec.projectRuntimeApp(app)
 	runtime.Status.ConfigSnapshotGeneration = gen
 	var compareErr error
 	different, compareErr = r.savedConfigurationDiffers(ctx, app, runtime)
 	if compareErr != nil {
-		return true, false, compareErr // unavailable evidence is never evidence of equality
+		return true, false, rec, compareErr // unavailable evidence is never evidence of equality
 	}
 	savedDiffers := different
 	imageDiffers := false
@@ -360,7 +369,7 @@ func (r *AppReconciler) servingConfigurationDiffers(ctx context.Context, app *ap
 	// A service linked to a build source takes no image override: bex-api
 	// refuses one, so an image that differs is a saved link waiting to deploy.
 	imageOnly = different && imageDiffers && !savedDiffers && !settingsDiffer && app.Spec.BuildSource == nil
-	return different, imageOnly, nil
+	return different, imageOnly, rec, nil
 }
 
 // savedImage is the image a service that builds nothing itself saved: its own,
@@ -414,18 +423,19 @@ func servesSavedImage(app *appv1alpha1.App, served, recordedSource string) bool 
 }
 
 // undeployedChangesReason names why the serving release differs from the
-// saved configuration (w4/414). A historical selection (rollback or restart,
-// SourceGeneration set) keeps today's meaning; a trigger image override
-// (SourceGeneration 0 with an Image) whose image is the only difference is
-// its own reason, because the saved image never changed — a standard deploy
-// returning to it is a fact to state, not a correction to urge. Anything
-// else is a saved change.
-func undeployedChangesReason(app *appv1alpha1.App, different, imageOnly bool) string {
+// saved configuration (w4/414), from that release's selection (servingSelection;
+// a static site's is the requested one, since its publications keep no record).
+// A historical selection (rollback or restart, SourceGeneration set) keeps
+// today's meaning; a trigger image override (SourceGeneration 0 with an Image)
+// whose image is the only difference is its own reason, because the saved
+// image never changed — a standard deploy returning to it is a fact to state,
+// not a correction to urge. Anything else is a saved change.
+func undeployedChangesReason(serving *appv1alpha1.ReleaseConfigReference, different, imageOnly bool) string {
 	if !different {
 		return ""
 	}
-	if ref := app.ActiveReleaseConfig(); ref != nil && ref.Image != "" {
-		if ref.SourceGeneration > 0 {
+	if serving != nil && serving.Image != "" {
+		if serving.SourceGeneration > 0 {
 			return appv1alpha1.UndeployedReasonHistoricalRelease
 		}
 		if imageOnly {
@@ -433,6 +443,33 @@ func undeployedChangesReason(app *appv1alpha1.App, different, imageOnly bool) st
 		}
 	}
 	return appv1alpha1.UndeployedReasonSaved
+}
+
+// servingSelection is the selection of the release that serves, whose record
+// is served, nil when it runs what its spec names: the selection of the release
+// requested last while that one serves, or before any has, and otherwise the
+// one the serving release was adopted with, in its record's adopted spec. A
+// rollback, Restart or image deploy that was canceled, failed or still rolls
+// out leaves its selection on the App, and so does a standard deploy's over
+// the selection it ends, and neither says what runs (w6/m1170, as
+// w34-routine/648's servingImage). A serving record that is missing or
+// predates its adopted spec keeps the requested selection, as before.
+func servingSelection(ctx context.Context, app *appv1alpha1.App, served *runtimeConfigRecord) *appv1alpha1.ReleaseConfigReference {
+	requested := app.ActiveReleaseConfig()
+	gen := successfulReleaseGeneration(app)
+	stamped, _ := stampedReleaseGeneration(app)
+	if served == nil || len(served.storedAdopted) == 0 || stamped <= gen || (requested != nil && requested.Generation == gen) {
+		return requested
+	}
+	var adopted appv1alpha1.AppSpec
+	if err := json.Unmarshal(served.storedAdopted, &adopted); err != nil {
+		logf.FromContext(ctx).Error(err, "decode the serving release's adopted spec; reading the requested selection", "app", app.Name, "generation", gen)
+		return requested
+	}
+	if ref := adopted.ReleaseConfig; ref != nil && ref.Generation == gen {
+		return ref
+	}
+	return nil
 }
 
 // retainReleaseSources freezes Secret source membership to the release's

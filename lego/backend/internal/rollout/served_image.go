@@ -82,7 +82,8 @@ func (t *Tracker) SelectServedImage(ctx context.Context, a *appv1alpha1.App) err
 //
 // A standard deploy in force selected nothing, and neither does this write, so
 // a saved change held for the next deploy (w8/m135), a new image included,
-// ships with the settings release as before. Nor do a selection of the saved
+// ships with the settings release as before. A standard deploy that was
+// canceled with no save held since is the exception (keepLiveBuild). Nor do a selection of the saved
 // image however spelled (an imageUrl deploy of it, w34-routine/382) that serves
 // or still rolls out, a write that changes the image or link itself, a link
 // held for the next deploy (linkHeld), a save-only, held or suspended write
@@ -102,11 +103,14 @@ func (t *Tracker) keepSelectedImage(ctx context.Context, trigger string, before 
 		return err
 	}
 	if trigger != store.TriggerSettingsChange || before.saveOnly || before.held || !(runsPrebuiltImage(a) || runsLinkedBuild(a)) || a.Spec.Suspended ||
-		changesArtifactSource(before.spec, a.Spec) {
+		changesArtifactSource(before.spec, a.Spec) || !appv1alpha1.SpecRollsRelease(before.spec, a.Spec) {
 		return nil
 	}
 	ref := before.selected
-	if ref == nil || ref.Image == "" || !appv1alpha1.SpecRollsRelease(before.spec, a.Spec) {
+	if ref == nil {
+		return t.keepLiveBuild(ctx, before, a)
+	}
+	if ref.Image == "" {
 		return nil
 	}
 	lister, appID := t.history(a)
@@ -129,6 +133,39 @@ func (t *Tracker) keepSelectedImage(ctx context.Context, trigger string, before 
 		selectLiveImage(a, ran)
 	}
 	before.ran = ran
+	return nil
+}
+
+// keepLiveBuild makes the release a's change opens run the live deploy's build,
+// at the digest it pulled, when the release in force is a standard deploy
+// that was canceled (Snapshot.canceled, w6/m1170). That deploy selected
+// nothing, so without a selection the release would run its build: the
+// artifact the operator made for it, its commit pinned in spec.buildCommit, its
+// saved image or the build its link names. It never served, so whatever is
+// saved next runs the build that was live, as an environment save does
+// (SelectServedBuild), and its deploy names that build (before.ran).
+//
+// A deploy still in flight decides instead, and so does unknown history. A save
+// held for the next deploy ships with the release, which then runs what the
+// spec names, as after any standard deploy: one on a prebuilt image or a link
+// is seen here, before Stamp, and one on a service built from its own
+// repository makes the release build (savedChange), which never reaches here.
+func (t *Tracker) keepLiveBuild(ctx context.Context, before *Snapshot, a *appv1alpha1.App) error {
+	if before.selected != nil || !before.canceled || holdsSave(a, nil) {
+		return nil
+	}
+	if inFlight, err := t.DeployInFlight(ctx, a); err != nil || inFlight {
+		return err
+	}
+	live, err := t.ServedRelease(ctx, a)
+	if errors.Is(err, ErrNoDeployHistory) {
+		return nil
+	}
+	if err != nil || live == nil {
+		return err
+	}
+	selectLiveImage(a, live)
+	before.ran = live
 	return nil
 }
 

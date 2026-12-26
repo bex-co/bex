@@ -278,6 +278,14 @@ func selectedImageFixture(t *testing.T, ref *appv1alpha1.ReleaseConfigReference,
 	return cl, read
 }
 
+// canceledImage is a's release 4, a standard deploy of image, canceled.
+func canceledImage(image string) func(*appv1alpha1.App) {
+	return func(a *appv1alpha1.App) {
+		a.Spec.Image = image
+		canceledAt("4")(a)
+	}
+}
+
 // w6/159: a settings release (a plan change) of a prebuilt-image service
 // whose release in force runs a selected image — an imageUrl override, a
 // Restart of one, a rollback (w41/014) — keeps running it: the live deploy's
@@ -353,6 +361,32 @@ func TestASettingsReleaseKeepsTheSelectedImage(t *testing.T) {
 			tweak: func(a *appv1alpha1.App) { a.Spec.Suspended = true }},
 		{name: "an environment write selects its own", ref: override, serving: 4, rows: []store.Deploy{liveOverride},
 			trigger: store.TriggerConfigChange, wantRow: savedTag},
+
+		// w6/m1170: a standard deploy of a new saved image that was canceled
+		// never served, so the plan change keeps the image that did. One that
+		// failed is run again, as a setting after it ships that deploy's code.
+		{name: "a standard deploy that was canceled leaves the saved tag's digest serving", serving: 3,
+			rows: []store.Deploy{{Status: store.DeployCanceled, Generation: 4, Image: heldTag}, liveSaved3}, tweak: canceledImage(heldTag), want: savedDigest, wantRow: savedDigest},
+		{name: "a standard deploy that was canceled leaves a rollback serving", serving: 3,
+			rows:  []store.Deploy{{Status: store.DeployCanceled, Generation: 4, Image: heldTag}, {Status: store.DeployLive, Trigger: store.TriggerRollback, Generation: 3, Image: savedTag, ResolvedImage: earlierDgst}},
+			tweak: canceledImage(heldTag), want: earlierDgst, wantRow: earlierDgst},
+		{name: "a standard deploy that failed", serving: 3,
+			rows:  []store.Deploy{{Status: store.DeployUpdateFailed, Generation: 4, Image: heldTag}, liveSaved3},
+			tweak: func(a *appv1alpha1.App) { a.Spec.Image = heldTag }, wantRow: heldTag},
+		{name: "a standard deploy that was canceled, behind one still rolling out", serving: 2,
+			rows:  []store.Deploy{{Status: store.DeployCanceled, Generation: 4, Image: heldTag}, {Status: store.DeployUpdateInProgress, Generation: 3, Image: savedTag}, liveSaved3},
+			tweak: canceledImage(heldTag), wantRow: heldTag},
+		{name: "a standard deploy that was canceled, under a release adopted since without a stamp", serving: 3,
+			rows: []store.Deploy{{Status: store.DeployCanceled, Generation: 4, Image: heldTag}, liveSaved3}, tweak: func(a *appv1alpha1.App) {
+				canceledImage(heldTag)(a)
+				a.Status.ReleaseGeneration = 5
+			}, wantRow: heldTag},
+		{name: "a save held over a standard deploy that was canceled ships", serving: 3,
+			rows: []store.Deploy{{Status: store.DeployCanceled, Generation: 4, Image: savedTag}, liveSaved3}, tweak: func(a *appv1alpha1.App) {
+				canceledAt("4")(a)
+				a.Spec.Image = heldTag
+				a.Annotations[appv1alpha1.AnnotationPendingSourceGeneration] = "5"
+			}, wantRow: heldTag},
 	} {
 		for name, patch := range map[string]func(*Tracker, context.Context, client.Client, *appv1alpha1.App, string, func(*appv1alpha1.App) error) error{
 			"Patch": (*Tracker).Patch, "PatchLocked": (*Tracker).PatchLocked,
@@ -450,6 +484,15 @@ func TestASettingsReleaseKeepsTheLinkedBuild(t *testing.T) {
 			tweak: holdLink, ships: third},
 		{name: "a write that changes the link", ref: selects(ran1), rows: []store.Deploy{rolledBack, deployed},
 			plan: func(a *appv1alpha1.App) { a.Spec.BuildSource.Image = relink }, ships: third},
+		// w6/m1170: a standard deploy of the source's newer build that was
+		// canceled never served; one that failed ships again.
+		{name: "a standard deploy that was canceled", rows: []store.Deploy{row(4, store.TriggerAPI, store.DeployCanceled, "", third), row(3, store.TriggerAPI, store.DeployLive, ran2, second)},
+			tweak: func(a *appv1alpha1.App) {
+				a.Spec.BuildSource.Image = relink
+				canceledAt("4")(a)
+			}, want: ran2, ships: second},
+		{name: "a standard deploy that failed", rows: []store.Deploy{row(4, store.TriggerAPI, store.DeployUpdateFailed, "", third), row(3, store.TriggerAPI, store.DeployLive, ran2, second)},
+			tweak: func(a *appv1alpha1.App) { a.Spec.BuildSource.Image = relink }, ships: third},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cl, a := selectedImageFixture(t, tc.ref, 4, func(a *appv1alpha1.App) {

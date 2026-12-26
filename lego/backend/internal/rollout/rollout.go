@@ -250,6 +250,9 @@ type Snapshot struct {
 	// selected is the selection of the release in force (selectionInForce),
 	// nil when that one runs what the spec names. Stamp's new release ends it.
 	selected *appv1alpha1.ReleaseConfigReference
+	// canceled is whether the release stamped last was canceled, so it never
+	// served (lastReleaseCanceled). Stamp moves the stamp on.
+	canceled bool
 	// rolls is Stamp's verdict: the write stamped a release, so Open files
 	// its row. A change held on a suspended App, or saved only, does not roll.
 	rolls bool
@@ -327,8 +330,19 @@ func beforeIn(ctx context.Context, a *appv1alpha1.App) Snapshot {
 		generation: a.Generation,
 		spec:       *a.Spec.DeepCopy(),
 		selected:   selectionInForce(a).DeepCopy(),
+		canceled:   lastReleaseCanceled(a),
 		saveOnly:   SaveOnly(ctx),
 	}
+}
+
+// lastReleaseCanceled reports whether the release stamped last on a was
+// canceled, by its user or by a suspend: the cancel stamp names it, and the
+// operator has adopted nothing newer, as its own reader of the stamp
+// (latestRequestCanceled) and deploys.Service.rollbackChangesRelease require.
+func lastReleaseCanceled(a *appv1alpha1.App) bool {
+	stamped, ok := appv1alpha1.GenerationAnnotation(a, appv1alpha1.AnnotationReleaseGeneration)
+	canceled, marked := appv1alpha1.GenerationAnnotation(a, appv1alpha1.AnnotationCanceledReleaseGeneration)
+	return ok && marked && canceled == stamped && a.Status.ReleaseGeneration <= canceled
 }
 
 // heldOnEmptyRepo reports that a still waits for its repository's first commit

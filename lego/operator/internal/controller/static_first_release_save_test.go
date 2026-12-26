@@ -240,7 +240,7 @@ func TestStaticRestartKeepsTheServedSettings(t *testing.T) {
 		t.Fatal("the save must still wait while the restart copies the served publication")
 	}
 	app.Status.ActiveRevision, app.Status.StaticPrefix = "rev-4", "site/rev-4/"
-	if !staticSaveWaits(app) || undeployedChangesReason(app, true, false) != appv1alpha1.UndeployedReasonSaved {
+	if !staticSaveWaits(app) || undeployedChangesReason(app.ActiveReleaseConfig(), true, false) != appv1alpha1.UndeployedReasonSaved {
 		t.Fatal("the save must still read as a saved, undeployed change once the restart serves")
 	}
 
@@ -326,8 +326,8 @@ func TestStaticRollbackCarriesTheRestoredSettings(t *testing.T) {
 		if after := staticSaveWaits(app); after != during {
 			t.Fatalf("the save waits %v while the copy runs but %v once it serves", during, after)
 		}
-		if during && undeployedChangesReason(app, true, false) != appv1alpha1.UndeployedReasonSaved {
-			t.Fatalf("reason = %q, want saved", undeployedChangesReason(app, true, false))
+		if during && undeployedChangesReason(app.ActiveReleaseConfig(), true, false) != appv1alpha1.UndeployedReasonSaved {
+			t.Fatalf("reason = %q, want saved", undeployedChangesReason(app.ActiveReleaseConfig(), true, false))
 		}
 		return during
 	}
@@ -551,7 +551,7 @@ func TestStaticSaveAfterAnUnpublishedRelease(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			app := failedDeploy(t, tc.fail)
-			if !staticSaveWaits(app) || undeployedChangesReason(app, true, false) != appv1alpha1.UndeployedReasonSaved {
+			if !staticSaveWaits(app) || undeployedChangesReason(app.ActiveReleaseConfig(), true, false) != appv1alpha1.UndeployedReasonSaved {
 				t.Fatal("C: the saved branch never served, so it still waits as a saved change")
 			}
 			saveAgain(app, live)

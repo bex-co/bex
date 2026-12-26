@@ -19,6 +19,7 @@ package api
 import (
 	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -105,12 +106,8 @@ func (s *saveTable) deployed(t *testing.T, image string) store.Deploy {
 // that is live, canceled or failed, before the save or after it.
 func TestPGASaveRunsWhatTheDeployAheadLeaves(t *testing.T) {
 	const (
-		repo    = `"repo":"https://github.com/acme/web","branch":"main","autoDeploy":"no",`
-		image   = `"image":{"ownerId":%q,"imagePath":%q},"serviceDetails":{"plan":"free","runtime":"image"}`
-		group   = "a group's variable"
-		link    = "a linked group"
-		setting = "a setting that builds nothing"
-		builds  = "a setting that has to build"
+		repo  = tableRepo
+		image = `"image":{"ownerId":%q,"imagePath":%q},"serviceDetails":{"plan":"free","runtime":"image"}`
 	)
 	pulled := func(_ string, n int) string {
 		return "docker.io/library/nginx@sha256:" + strings.Repeat(fmt.Sprint(n), 64)
@@ -129,14 +126,6 @@ func TestPGASaveRunsWhatTheDeployAheadLeaves(t *testing.T) {
 		{name: "image", details: fmt.Sprintf(strings.ReplaceAll(image, "%q}", "%%q}"), "$owner"), image: true},
 		// Its rollback runs the image it saved, a digest.
 		{name: "pinned-image", image: true},
-	}
-	saves := []struct{ name, mutation string }{
-		{setting, `setMaxShutdownDelay(id:$id, seconds:1$n) { id }`},
-		{"a start command", `setStartCommand(id:$id, command:"node other$n.js") { id }`},
-		{builds, ""},
-		{"an environment save", `patchServiceEnvironment(serviceId:$id, saveMode:"deploy", envVars:[{key:"B", value:"$n"}]) { rolledOut }`},
-		{group, `patchEnvGroupEnvironment(id:$group, saveMode:"deploy", envVars:[{key:"A", value:"1$n"}]) { rolledOut }`},
-		{link, `linkEnvGroup(id:$group, serviceId:$id, deployMode:DEPLOY_ONLY) { deployId }`},
 	}
 	const rollback, restart, imageURL = "a rollback", "a Restart", "an imageUrl deploy"
 
@@ -197,17 +186,17 @@ func TestPGASaveRunsWhatTheDeployAheadLeaves(t *testing.T) {
 					image                 func(int) string
 				}
 				var cells []cell
-				for _, save := range saves {
+				for _, save := range tableSaves {
 					mutation := save.mutation
-					if save.name == builds {
+					if save.name == saveBuilds {
 						mutation = service.buildSetting
 					}
 					static := service.kind == appv1alpha1.TypeStaticSite
 					// A static site has no such setting, and a link rebuilds it
 					// as a manual deploy does.
-					if mutation == "" || (static && (save.name == setting || save.name == "a start command" || save.name == link)) ||
-						(behind != rollback && save.name == link) ||
-						(service.name == "pinned-image" && save.name != setting && save.name != group) {
+					if mutation == "" || (static && (save.name == saveSetting || save.name == saveStarts || save.name == saveLink)) ||
+						(behind != rollback && save.name == saveLink) ||
+						(service.name == "pinned-image" && save.name != saveSetting && save.name != saveGroup) {
 						continue
 					}
 					n++
@@ -233,7 +222,7 @@ func TestPGASaveRunsWhatTheDeployAheadLeaves(t *testing.T) {
 						c.image = func(n int) string { return pulled("", n) }
 					}
 					c.first = c.deployed(t, c.image(1))
-					if save.name == group {
+					if save.name == saveGroup {
 						c.group = newGroup(t, name, []string{c.id})
 						if d := c.deploys(t)[0]; d.ID != c.first.ID {
 							c.deployed(t, c.image(1))
@@ -283,9 +272,7 @@ func TestPGASaveRunsWhatTheDeployAheadLeaves(t *testing.T) {
 							ahead := c.start(t)
 							c.adopt(t, c.image(leaves))
 							if !service.image {
-								// The rollback turned it off, and a group's variable
-								// deploys only a service that has it on.
-								gql(t, f.h, fmt.Sprintf(`mutation { setAutoDeploy(id:%q, enabled:true) { id } }`, c.id))
+								c.autoDeployOn(t)
 							}
 							end := func() {
 								switch ends.status {
@@ -304,7 +291,7 @@ func TestPGASaveRunsWhatTheDeployAheadLeaves(t *testing.T) {
 							if ends.before {
 								end()
 							}
-							if c.save == link {
+							if c.save == saveLink {
 								c.group = newGroup(t, fmt.Sprintf("%s-%d", c.id, i), []string{})
 							}
 							gql(t, f.h, "mutation { "+strings.NewReplacer("$id", strconv.Quote(c.id), "$group", strconv.Quote(c.group), "$n", strconv.Itoa(i)).Replace(c.mutation)+" }")
@@ -329,7 +316,7 @@ func TestPGASaveRunsWhatTheDeployAheadLeaves(t *testing.T) {
 								leaves = 2
 							}
 							want := c.image(leaves)
-							if c.save == builds || c.static {
+							if c.save == saveBuilds || c.static {
 								want = "builds " + commit(leaves)
 							}
 							if got := c.runs(c.app(t, c.id)); got != want {
@@ -507,4 +494,395 @@ func TestPGASettingWaitsForTheRollbackInProgress(t *testing.T) {
 		}
 	}
 	t.Errorf("no event of the setting's deploy %s names the setting, among %d", named, len(page))
+}
+
+// The saves and the kinds of service the tables of w34-routine/649 and
+// w6/m1170 cover. $n numbers a save, so that each changes something.
+const (
+	saveSetting = "a setting that builds nothing"
+	saveStarts  = "a start command"
+	saveBuilds  = "a setting that has to build"
+	saveEnv     = "an environment save"
+	saveGroup   = "a group's variable"
+	saveLink    = "a linked group"
+
+	tableRepo = `"repo":"https://github.com/acme/web","branch":"main","autoDeploy":"no",`
+)
+
+// tableSave is a kind of save, and the GraphQL mutation that makes it: none
+// for a setting that has to build, which each kind of service has its own of.
+type tableSave struct{ name, mutation string }
+
+var tableSaves = []tableSave{
+	{saveSetting, `setMaxShutdownDelay(id:$id, seconds:1$n) { id }`},
+	{saveStarts, `setStartCommand(id:$id, command:"node other$n.js") { id }`},
+	{saveBuilds, ""},
+	{saveEnv, `patchServiceEnvironment(serviceId:$id, saveMode:"deploy", envVars:[{key:"B", value:"$n"}]) { rolledOut }`},
+	{saveGroup, `patchEnvGroupEnvironment(id:$group, saveMode:"deploy", envVars:[{key:"A", value:"1$n"}]) { rolledOut }`},
+	{saveLink, `linkEnvGroup(id:$group, serviceId:$id, deployMode:DEPLOY_ONLY) { deployId }`},
+}
+
+// tableSaveNamed is the save of tableSaves named name.
+func tableSaveNamed(name string) tableSave {
+	return tableSaves[slices.IndexFunc(tableSaves, func(s tableSave) bool { return s.name == name })]
+}
+
+// tableService is a kind of service of those tables: one built from its own
+// repository with Docker or natively, one linked to a build source, and a
+// prebuilt image. details is the create's body after its type; a linked
+// service's names its build source, and a prebuilt image's its owner.
+type tableService struct {
+	name, details, buildSetting string
+	native, linked, image       bool
+}
+
+var tableServices = []tableService{
+	{name: "docker", details: tableRepo + `"serviceDetails":{"plan":"free","runtime":"docker"}`, buildSetting: `setRootDir(id:$id, rootDir:"dir$n") { id }`},
+	{name: "native", native: true, details: tableRepo + `"serviceDetails":{"plan":"free","runtime":"node","envSpecificDetails":{"buildCommand":"npm install","startCommand":"node app.js"}}`,
+		buildSetting: `setBuildCommand(id:$id, command:"npm ci $n") { id }`},
+	{name: "linked", linked: true, details: `"autoDeploy":"no","serviceDetails":{"plan":"free","buildSourceId":%q}`},
+	{name: "image", image: true, details: `"image":{"ownerId":%q,"imagePath":"docker.io/library/nginx:1.27"},"serviceDetails":{"plan":"free","runtime":"image"}`},
+}
+
+// autoDeployOn turns the service's Auto-Deploy on, which a rollback turns off:
+// a group's variable deploys only a service that has it on.
+func (f groupDeployPG) autoDeployOn(t *testing.T) {
+	t.Helper()
+	gql(t, f.h, fmt.Sprintf(`mutation { setAutoDeploy(id:%q, enabled:true) { id } }`, f.id))
+}
+
+// saveRig is a workspace of one kind of service, in a copy per cell of a
+// table, whose builds are numbered: build n is commit n, a build source's
+// build n and a prebuilt image's digest n.
+type saveRig struct {
+	*buildSourcePG
+	service tableService
+	source  string // the build source, for a linked service
+	made    int    // the services made
+	saves   int    // the saves made
+}
+
+func newSaveRig(t *testing.T, service tableService) *saveRig {
+	t.Helper()
+	r := &saveRig{buildSourcePG: newBuildSourcePG(t, func(d *Deps) { d.EnvGroupsStore, d.Secrets = d.Store.(*store.PGStore), newMemSecretStore() }), service: service}
+	r.push(1)
+	if service.linked {
+		var created struct {
+			ID string `json:"id"`
+		}
+		r.rest(t, http.MethodPost, "/v1/build-sources", fmt.Sprintf(`{"ownerId":%q,"name":"src","git":{"repoUrl":"https://github.com/acme/mono","branch":"main","runtime":"docker"}}`, r.owner), http.StatusCreated, &created)
+		r.source = created.ID
+	}
+	return r
+}
+
+func (r *saveRig) commit(n int) string { return fmt.Sprintf("%040x", n) }
+
+func (r *saveRig) push(n int) {
+	resolver := fixedCommitResolver{commit: store.CommitInfo{Hash: r.commit(n), Message: "ship"}}
+	r.srv.Apps.Commits, r.srv.Deploys.Commits = resolver, resolver
+}
+
+func (r *saveRig) built(name string, n int) string {
+	return fmt.Sprintf("zot.bex-registry.svc:5000/%s/%s:gen-%d@sha256:%064x", r.owner, name, n, n)
+}
+
+// image is the image build n of service name runs.
+func (r *saveRig) image(name string, n int) string {
+	if r.service.image {
+		return fmt.Sprintf("docker.io/library/nginx@sha256:%064x", n)
+	}
+	return r.built(name, n)
+}
+
+// build makes build n the newest: commit n is pushed, and a build source
+// builds it.
+func (r *saveRig) build(t *testing.T, n int) {
+	t.Helper()
+	r.push(n)
+	if !r.service.linked {
+		return
+	}
+	if n > 1 {
+		var answer any
+		r.rest(t, http.MethodPost, "/v1/build-sources/"+r.source+"/builds", `{"deploy":{"serviceScope":"none"}}`, http.StatusCreated, &answer)
+	}
+	r.serve(t, r.source, r.built(r.source, n))
+}
+
+func (r *saveRig) group(t *testing.T, name string, links []string) string {
+	t.Helper()
+	return callTool[struct {
+		ID string `json:"id"`
+	}](t, r.session, "create_env_group", map[string]any{"name": "group-" + name, "envVars": []map[string]any{{"key": "A", "value": "1"}}, "serviceIds": links}).ID
+}
+
+// saveCell is one service of a table, which save makes.
+type saveCell struct {
+	*saveTable
+	name, save, mutation, group string
+	first                       store.Deploy
+}
+
+// mutation is the mutation that makes save on the rig's kind of service, ""
+// when it has no such save.
+func (r *saveRig) mutation(save tableSave) string {
+	if save.name == saveBuilds {
+		return r.service.buildSetting
+	}
+	return save.mutation
+}
+
+// cell creates a service for save, live on build 1: a group's variable on a
+// group it links. It answers false when save has no such service.
+func (r *saveRig) cell(t *testing.T, save tableSave) (saveCell, bool) {
+	t.Helper()
+	mutation := r.mutation(save)
+	if mutation == "" {
+		return saveCell{}, false
+	}
+	var created struct {
+		Service struct {
+			ID string `json:"id"`
+		} `json:"service"`
+	}
+	r.made++
+	name := fmt.Sprintf("%s-%d", r.service.name, r.made)
+	details := r.service.details
+	if r.service.linked {
+		details = fmt.Sprintf(details, r.source)
+	} else if r.service.image {
+		details = fmt.Sprintf(details, r.owner)
+	}
+	r.rest(t, http.MethodPost, "/v1/services", fmt.Sprintf(`{"ownerId":%q,"name":%q,"type":"web_service",%s}`, r.owner, name, details), http.StatusCreated, &created)
+	c := saveCell{saveTable: &saveTable{groupDeployPG: groupDeployPG{r.buildSourcePG, created.Service.ID}}, name: name, save: save.name, mutation: mutation}
+	c.first = c.deployed(t, r.image(name, 1))
+	if save.name == saveGroup {
+		c.group = r.group(t, name, []string{c.id})
+		if d := c.deploys(t)[0]; d.ID != c.first.ID {
+			c.deployed(t, r.image(name, 1))
+		}
+	}
+	return c, true
+}
+
+// save makes c's save, a link on a group made for it, and answers the newest
+// deploy.
+func (r *saveRig) save(t *testing.T, c *saveCell) store.Deploy {
+	t.Helper()
+	if c.save == saveLink {
+		c.group = r.group(t, fmt.Sprintf("%s-link-%d", c.name, r.saves), []string{})
+	}
+	r.saves++
+	gql(t, r.h, "mutation { "+strings.NewReplacer("$id", strconv.Quote(c.id), "$group", strconv.Quote(c.group), "$n", strconv.Itoa(r.saves)).Replace(c.mutation)+" }")
+	return c.deploys(t)[0]
+}
+
+// ran checks that c's save, whose deploy is saved, runs want, and that its
+// deploy goes live on build n and every surface names that build: its commit,
+// or a prebuilt image's want.
+func (r *saveRig) ran(t *testing.T, c saveCell, saved store.Deploy, n int, want string) {
+	t.Helper()
+	if got := c.runs(c.app(t, c.id)); got != want {
+		t.Errorf("it runs %s, want %s", got, want)
+	}
+	c.live(t, c.deploy(t, saved.ID), r.image(c.name, n))
+	named := r.commit(n)
+	if r.service.image {
+		named = want
+	}
+	r.named(t, c.id, saved.ID, named)
+}
+
+// named checks that every surface says deploy id of service ran want: its
+// commit, or for a prebuilt image the image.
+func (r *saveRig) named(t *testing.T, service, id, want string) {
+	t.Helper()
+	for on, byID := range r.shippedDeploys(t, service) {
+		if got := byID[id]; (!r.service.image && got.Commit != want) || (r.service.image && !store.SameImageRef(got.Image, want)) || (r.service.linked && got.BuildID == "") {
+			t.Errorf("%s says that deploy %s ran %+v; want %s", on, id, got, want)
+		}
+	}
+}
+
+// w6/m1170: a save after a standard deploy (a push, a manual deploy) that was
+// canceled or failed, on a service live on its last standard deploy and on one
+// live on a rollback. A canceled deploy never served, so a save that builds
+// nothing runs the build that was live, and its deploy names that build: the
+// rollback's, over a live rollback. By decision (docs/ADR004 § Saved settings
+// and selected runtime configuration), a setting that has to build builds the
+// pinned commit, and a setting after a failed deploy ships that deploy's code.
+// An environment save and a group's change run the live build either way. The
+// table is .pm/w6/done/m1170/README.md's.
+func TestPGASaveAfterAStandardDeployThatNeverServed(t *testing.T) {
+	const (
+		whileBuilding = "canceled while it builds"
+		whileRolling  = "canceled while it rolls out"
+		failed        = "failed"
+		nextImage     = "docker.io/library/nginx:1.29"
+	)
+	for _, service := range tableServices {
+		for _, overRollback := range []bool{false, true} {
+			name, live := service.name, 2
+			if overRollback {
+				name, live = name+" over a live rollback", 1
+			}
+			t.Run(name, func(t *testing.T) {
+				r := newSaveRig(t, service)
+				t.Parallel()
+				type cell struct {
+					saveCell
+					ends string
+				}
+				r.build(t, 1)
+				var cells []cell
+				for _, save := range tableSaves {
+					for _, ends := range []string{whileBuilding, whileRolling, failed} {
+						if c, ok := r.cell(t, save); ok {
+							cells = append(cells, cell{c, ends})
+						}
+					}
+				}
+				// Then build 2, which a standard deploy puts live, and the
+				// rollback to build 1 over it.
+				r.build(t, 2)
+				for _, c := range cells {
+					callTool[any](t, r.session, "trigger_deploy", map[string]any{"serviceId": c.id})
+					c.deployed(t, r.image(c.name, 2))
+					if overRollback {
+						callTool[any](t, r.session, "rollback_deploy", map[string]any{"serviceId": c.id, "deployId": c.first.ID})
+						rollback := c.start(t)
+						c.adopt(t, r.image(c.name, 1))
+						c.live(t, rollback, r.image(c.name, 1))
+					}
+					if !service.image {
+						c.autoDeployOn(t)
+					}
+				}
+				// And then build 3, which the standard deploy ahead of the save
+				// runs: a new commit, a build source's new build, a new saved
+				// image.
+				r.build(t, 3)
+				for _, c := range cells {
+					t.Run(c.save+", the deploy ahead "+c.ends, func(t *testing.T) {
+						if service.image {
+							var answer any
+							r.rest(t, http.MethodPatch, "/v1/services/"+c.id, fmt.Sprintf(`{"image":{"ownerId":%q,"imagePath":%q}}`, r.owner, nextImage), http.StatusOK, &answer)
+						}
+						callTool[any](t, r.session, "trigger_deploy", map[string]any{"serviceId": c.id})
+						var ahead store.Deploy
+						if c.ends == whileBuilding {
+							// The operator builds it, so its artifact stays the live one.
+							ahead = c.deploys(t)[0]
+							c.reportRelease(t, appv1alpha1.PhaseBuilding, ahead.Generation, metav1.ConditionFalse)
+						} else {
+							ahead = c.start(t)
+							c.adopt(t, r.image(c.name, 3))
+						}
+						status := store.DeployCanceled
+						if c.ends == failed {
+							status = store.DeployUpdateFailed
+							c.reportRelease(t, appv1alpha1.PhaseFailed, ahead.Generation, metav1.ConditionFalse)
+						} else {
+							callTool[any](t, r.session, "cancel_deploy", map[string]any{"serviceId": c.id, "deployId": ahead.ID})
+							c.settleCanceled(t)
+						}
+						if d := c.deploy(t, ahead.ID); d.Status != status {
+							t.Fatalf("the deploy ahead is %s (%s), want it %s", d.Status, d.CancelReason, status)
+						}
+						saved := r.save(t, &c.saveCell)
+						if saved.ID == ahead.ID || saved.Deferred {
+							t.Fatalf("the save's deploy = %+v, want one of its own that does not wait", saved)
+						}
+
+						leaves, want := live, r.image(c.name, live)
+						switch {
+						case c.save == saveBuilds:
+							// The pinned commit, which a rollback since the last
+							// standard deploy replaces unless the deploy failed.
+							leaves = 3
+							if overRollback && c.ends != failed {
+								leaves = 1
+							}
+							want = "builds " + r.commit(leaves)
+						case c.ends != failed || c.save == saveEnv || c.save == saveGroup || c.save == saveLink:
+						case c.save == saveStarts && service.native:
+							leaves, want = 3, "builds "+r.commit(3)
+						case service.image:
+							leaves, want = 3, nextImage
+						default:
+							leaves, want = 3, r.image(c.name, 3)
+						}
+						r.ran(t, c.saveCell, saved, leaves, want)
+					})
+				}
+			})
+		}
+	}
+}
+
+// w6/m1170: under the Override policy a save replaces a rollback in progress
+// and does not wait for it. It runs the rollback's build, as ADR004 § Saved
+// settings and selected runtime configuration records, and its deploy names
+// the rollback's commit, whether or not the operator had adopted the rollback:
+// a setting of a service with its own repository builds that commit again
+// when it had not. An environment save alone runs the live build (w6/445).
+func TestPGASaveUnderOverrideBehindARollbackInProgress(t *testing.T) {
+	for _, service := range tableServices {
+		t.Run(service.name, func(t *testing.T) {
+			r := newSaveRig(t, service)
+			t.Parallel()
+			if err := r.st.SetOverlappingDeployPolicy(r.ctx, r.owner, store.OverlapOverride); err != nil {
+				t.Fatal(err)
+			}
+			type cell struct {
+				saveCell
+				adopted bool
+			}
+			r.build(t, 1)
+			var cells []cell
+			for _, save := range tableSaves {
+				for _, adopted := range []bool{false, true} {
+					if c, ok := r.cell(t, save); ok {
+						cells = append(cells, cell{c, adopted})
+					}
+				}
+			}
+			r.build(t, 2)
+			for _, c := range cells {
+				callTool[any](t, r.session, "trigger_deploy", map[string]any{"serviceId": c.id})
+				c.deployed(t, r.image(c.name, 2))
+				if got := c.app(t, c.id).Labels[appv1alpha1.LabelOverlappingDeployPolicy]; got != appv1alpha1.OverlappingDeployPolicyOverride {
+					t.Fatalf("the service's overlapping deploy policy = %q, want Override", got)
+				}
+			}
+			ownRepo := !service.image && !service.linked
+			for _, c := range cells {
+				t.Run(fmt.Sprintf("%s, the rollback adopted %v", c.save, c.adopted), func(t *testing.T) {
+					callTool[any](t, r.session, "rollback_deploy", map[string]any{"serviceId": c.id, "deployId": c.first.ID})
+					if c.adopted {
+						c.start(t)
+						c.adopt(t, r.image(c.name, 1))
+					}
+					if !service.image {
+						c.autoDeployOn(t)
+					}
+					saved := r.save(t, &c.saveCell)
+					if saved.Trigger == store.TriggerRollback || saved.Deferred {
+						t.Fatalf("the save's deploy = %+v, want one of its own that does not wait", saved)
+					}
+					leaves := 1
+					if c.save == saveEnv {
+						leaves = 2
+					}
+					want := r.image(c.name, leaves)
+					if c.save == saveBuilds || (ownRepo && c.save == saveStarts && service.native) ||
+						(ownRepo && !c.adopted && (c.save == saveSetting || c.save == saveStarts)) {
+						want = "builds " + r.commit(leaves)
+					}
+					r.ran(t, c.saveCell, saved, leaves, want)
+				})
+			}
+		})
+	}
 }

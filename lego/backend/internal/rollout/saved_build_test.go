@@ -112,6 +112,14 @@ func staticSite(a *appv1alpha1.App) {
 	a.Spec.Type, a.Spec.Runtime, a.Spec.BuildCommand, a.Spec.StartCommand = appv1alpha1.TypeStaticSite, "", "npm run build", ""
 }
 
+// canceledAt is a with release gen stamped last and canceled.
+func canceledAt(gen string) func(*appv1alpha1.App) {
+	return func(a *appv1alpha1.App) {
+		a.Annotations[appv1alpha1.AnnotationReleaseGeneration] = gen
+		a.Annotations[appv1alpha1.AnnotationCanceledReleaseGeneration] = gen
+	}
+}
+
 // holding marks a save held for the next deploy, made by edit.
 func holding(edit func(*appv1alpha1.AppSpec)) func(*appv1alpha1.App) {
 	return func(a *appv1alpha1.App) {
@@ -231,6 +239,29 @@ func TestASavedSettingBuildsTheCommitTheServiceRuns(t *testing.T) {
 			rows: []store.Deploy{later(store.TriggerRestart, store.DeployLive, goodCommit), as(badDeploy, inStatus(store.DeployBuildFailed)), goodDeploy}},
 		{name: "after a canceled deploy with no rollback", save: "build command", pin: badCommit, row: badCommit,
 			rows: []store.Deploy{as(badDeploy, inStatus(store.DeployCanceled)), as(goodDeploy, inStatus(store.DeployLive))}},
+
+		// A standard deploy that was canceled never served (w6/m1170): a
+		// release that builds nothing runs the live build, and names it. The
+		// operator would otherwise build its pinned commit, or rerun its
+		// artifact. A rollback live under it is that build.
+		{name: "a setting that builds nothing after a canceled deploy", save: "shutdown delay", tweak: canceledAt("5"), reruns: goodImage, pin: badCommit, row: goodCommit,
+			rows: []store.Deploy{later(store.TriggerManual, store.DeployCanceled, badCommit), as(goodDeploy, inStatus(store.DeployLive))}},
+		{name: "a setting that builds nothing after a rollback and a canceled deploy", save: "shutdown delay", tweak: canceledAt("5"), reruns: goodImage, pin: badCommit, row: goodCommit,
+			rows: []store.Deploy{later(store.TriggerManual, store.DeployCanceled, badCommit), rolledBack, badDeploy, goodDeploy}},
+		{name: "a start command after a canceled deploy", save: "start command", tweak: canceledAt("5"), reruns: goodImage, pin: badCommit, row: goodCommit,
+			rows: []store.Deploy{later(store.TriggerManual, store.DeployCanceled, badCommit), as(goodDeploy, inStatus(store.DeployLive))}},
+		{name: "a start command after a rollback and a canceled deploy", save: "start command", tweak: canceledAt("5"), reruns: goodImage, pin: badCommit, row: goodCommit,
+			rows: []store.Deploy{later(store.TriggerManual, store.DeployCanceled, badCommit), rolledBack, badDeploy, goodDeploy}},
+		// LatestDeployCommit answers goodCommit here.
+		{name: "a setting that builds nothing after a canceled deploy, behind one still in flight", save: "shutdown delay", tweak: canceledAt("5"), pin: badCommit, row: goodCommit,
+			rows: []store.Deploy{later(store.TriggerManual, store.DeployCanceled, badCommit), as(badDeploy, inStatus(store.DeployUpdateInProgress)), as(goodDeploy, inStatus(store.DeployLive))}},
+		{name: "a save held over a canceled deploy, which builds", save: "shutdown delay", pin: badCommit, row: badCommit,
+			rows: []store.Deploy{later(store.TriggerManual, store.DeployCanceled, badCommit), as(goodDeploy, inStatus(store.DeployLive))},
+			tweak: func(a *appv1alpha1.App) {
+				canceledAt("5")(a)
+				a.Annotations[appv1alpha1.AnnotationPendingSourceGeneration] = "6"
+				a.Spec.HealthCheckPath = "/up"
+			}},
 
 		// With no rollback in force the last deploy's commit is built, as before.
 		{name: "a build command with no rollback", rows: []store.Deploy{badLive, goodDeploy}, save: "build command", pin: badCommit, row: badCommit},

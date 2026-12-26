@@ -355,7 +355,7 @@ func TestARerunOfTheServedBuildKeepsSavedBuildSettingsUndeployed(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return different, undeployedChangesReason(app, different, imageOnly)
+		return different, undeployedChangesReason(app.ActiveReleaseConfig(), different, imageOnly)
 	}
 	unchanged := func(*appv1alpha1.AppSpec) {}
 	for kind, withBuild := range builds {
