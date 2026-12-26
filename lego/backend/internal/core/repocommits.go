@@ -39,13 +39,14 @@ type GitCommit struct {
 // keeps, the length bex's deploy pages show a commit at.
 const shortCommitIDLength = 7
 
+// ShortCommitID is sha as bex's deploy pages show it.
+func ShortCommitID(sha string) string {
+	return sha[:min(len(sha), shortCommitIDLength)]
+}
+
 // NewGitCommit renders sha, message and time of repo's commit as a GitCommit.
 func NewGitCommit(repo, sha, message string, createdAt *time.Time) GitCommit {
-	short := sha
-	if len(short) > shortCommitIDLength {
-		short = short[:shortCommitIDLength]
-	}
-	return GitCommit{ID: sha, ShortID: short, Message: message, URL: CommitURL(repo, sha), CreatedAt: createdAt}
+	return GitCommit{ID: sha, ShortID: ShortCommitID(sha), Message: message, URL: CommitURL(repo, sha), CreatedAt: createdAt}
 }
 
 // CodeRepoCommitsUnlistable is the code of the refusal a service's commit list

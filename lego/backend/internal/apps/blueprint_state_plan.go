@@ -887,9 +887,10 @@ func (r *blueprintActionResolver) planBlueprintResource(ctx context.Context, res
 		// A deploy the sync opens runs what the spec names, replacing an image
 		// or a build the service's release selected; the spec diff cannot see
 		// that selection (spec.releaseConfig), so name it (w4/m418,
-		// w34-routine/644). A new group link alone opens one that reruns what
-		// the service runs (envgroups' selectServedBuild), and a suspended
-		// service deploys nothing.
+		// w34-routine/644), nor the commit a rollback runs (w34-routine/650).
+		// A new group link alone opens one that reruns what the service runs
+		// (envgroups' selectServedBuild), and a suspended service deploys
+		// nothing.
 		if r.service != nil && !current.Spec.Suspended && (storeWrite || r.service.syncDeploysSpec(current, served, probe)) {
 			if err := r.planReplacedRelease(ctx, &action, current, probe); err != nil {
 				return BlueprintPlanAction{}, err
@@ -2115,52 +2116,63 @@ func (s *Service) syncDeploysSpec(a *appv1alpha1.App, served, next appv1alpha1.A
 
 // planReplacedRelease names on action what the deploy a sync opens replaces
 // when the settings current saved do not name it: an image deploy's or a
-// rollback's image with the one next declares, or a build of the build source,
-// which a rollback brought back, with the one the link names. A source the sync
-// changes is its own entry.
+// rollback's image with the one next declares, a build of the build source,
+// which a rollback brought back, with the one the link names, or the commit a
+// rollback runs with the branch's latest. A source the sync changes is its own
+// entry.
 func (r *blueprintActionResolver) planReplacedRelease(ctx context.Context, action *BlueprintPlanAction, current *appv1alpha1.App, next appv1alpha1.AppSpec) error {
 	image, rolling, err := r.service.rollouts().ReplacedImage(ctx, current)
 	if err != nil {
 		return err
 	}
 	if image != "" && next.Image != "" && !store.SameImageRef(image, next.Image) {
-		setChangedField(action, BlueprintFieldChange{
-			Path: "image",
-			From: store.PublicImageRef(image),
-			To:   store.PublicImageRef(next.Image),
-		})
-		appendPlanMessage(action, replacedImageMessage(image, next.Image, rolling))
+		planReplacement(action, BlueprintFieldChange{Path: "image", From: store.PublicImageRef(image), To: store.PublicImageRef(next.Image)}, rolling)
 	}
 	if !ptr.Equal(current.Spec.BuildSource, next.BuildSource) {
 		return nil
 	}
 	build, linked, rolling, err := r.service.rollouts().ReplacedBuild(ctx, current)
-	if err != nil || build == "" {
+	if err != nil {
 		return err
 	}
-	setChangedField(action, BlueprintFieldChange{Path: "build", From: build, To: linked})
-	appendPlanMessage(action, replacedBuildMessage(build, linked, rolling))
+	if build != "" {
+		planReplacement(action, BlueprintFieldChange{Path: "build", From: build, To: linked}, rolling)
+	}
+	branch := cmp.Or(next.Branch, appv1alpha1.DefaultBranch)
+	if next.Repo == "" || blueprintRepoSwitch(current.Spec, next) || branch != cmp.Or(current.Spec.Branch, appv1alpha1.DefaultBranch) {
+		return nil
+	}
+	commit, rolling, err := r.service.rollouts().ReplacedCommit(ctx, current)
+	if err != nil || commit == "" {
+		return err
+	}
+	planReplacement(action, BlueprintFieldChange{Path: "commit", From: commit, To: branch}, rolling)
 	return nil
 }
 
-// replacedImageMessage says a sync replaces the image a service runs, or the
-// deploy in progress is rolling out, with the one its manifest declares
-// (w4/m418).
-func replacedImageMessage(image, declared string, rolling bool) string {
-	return replacedMessage("image", store.PublicImageRef(image), "the declared "+store.PublicImageRef(declared), rolling)
+func planReplacement(action *BlueprintPlanAction, change BlueprintFieldChange, rolling bool) {
+	setChangedField(action, change)
+	appendPlanMessage(action, replacedMessage(change, rolling))
 }
 
-// replacedBuildMessage says the same of a build source build and the one the
-// service's link names (w34-routine/644).
-func replacedBuildMessage(build, linked string, rolling bool) string {
-	return replacedMessage("build", build, linked, rolling)
-}
-
-func replacedMessage(what, from, to string, rolling bool) string {
-	if rolling {
-		return fmt.Sprintf("replaces the %s %s, which is still rolling out, with %s", what, from, to)
+// replacedMessage says what change, an entry of planReplacedRelease, replaces:
+// the image, build or commit a service runs, or the deploy in progress is
+// rolling out. It is "" for an entry of any other field.
+func replacedMessage(change BlueprintFieldChange, rolling bool) string {
+	from, to := change.From, change.To
+	switch change.Path {
+	case "image":
+		to = "the declared " + to
+	case "build":
+	case "commit":
+		from, to = core.ShortCommitID(from), "the latest commit on "+to
+	default:
+		return ""
 	}
-	return fmt.Sprintf("replaces the running %s %s with %s", what, from, to)
+	if rolling {
+		return fmt.Sprintf("replaces the %s %s, which is still rolling out, with %s", change.Path, from, to)
+	}
+	return fmt.Sprintf("replaces the running %s %s with %s", change.Path, from, to)
 }
 
 // generatedCopyMessage names a service's copies of generated values for the

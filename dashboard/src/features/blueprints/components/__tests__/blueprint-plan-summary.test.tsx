@@ -217,41 +217,58 @@ describe("BlueprintPlanSummary operations", () => {
     expect(item.textContent?.match(/TOKEN/g)).toHaveLength(1);
   });
 
-  // w34-routine/644: the variables' sentences replace the planner message, so
-  // the build a rollback runs is named beside them.
-  it("keeps the replaced build beside the variables a sync writes", () => {
-    render(
-      <BlueprintPlanSummary
-        pricing={null}
-        plan={{
-          ...plan,
-          actions: [
-            action("update", "api", {
-              kind: "service",
-              message:
-                "creates environment variable TOKEN; replaces the running build bld-1 with bld-2",
-              changedFields: [
-                { path: "build", from: "bld-1", to: "bld-2" },
-                {
-                  path: "envVars",
-                  envChanges: {
-                    addedGroups: [],
-                    created: ["TOKEN"],
-                    updated: [],
-                    released: [],
-                    partial: false,
+  // w34-routine/644, w34-routine/650: the variables' sentences replace the
+  // planner message, so what a rollback runs is named beside them.
+  it.each([
+    {
+      message: "replaces the running build bld-1 with bld-2",
+      change: { path: "build", from: "bld-1", to: "bld-2" },
+      sentence: "Update build for service api from bld-1 to bld-2",
+    },
+    {
+      message:
+        "replaces the running commit 1a2b3c4 with the latest commit on main",
+      change: { path: "commit", from: "1a2b3c4d5e6f", to: "main" },
+      sentence:
+        "Update commit for service api from 1a2b3c4 to the latest on main",
+    },
+  ])(
+    "keeps the replaced $change.path beside the variables a sync writes",
+    ({ message, change, sentence }) => {
+      render(
+        <BlueprintPlanSummary
+          pricing={null}
+          plan={{
+            ...plan,
+            actions: [
+              action("update", "api", {
+                kind: "service",
+                message: `creates environment variable TOKEN; ${message}`,
+                changedFields: [
+                  change,
+                  {
+                    path: "envVars",
+                    envChanges: {
+                      addedGroups: [],
+                      created: ["TOKEN"],
+                      updated: [],
+                      released: [],
+                      partial: false,
+                    },
                   },
-                },
-              ],
-            }),
-          ],
-        }}
-      />,
-    );
-    expect(screen.getByRole("listitem")).toHaveTextContent(
-      /Create environment variable with key TOKEN for service api.*Update build for service api from bld-1 to bld-2/,
-    );
-  });
+                ],
+              }),
+            ],
+          }}
+        />,
+      );
+      const item = screen.getByRole("listitem");
+      expect(item).toHaveTextContent(
+        "Create environment variable with key TOKEN for service api",
+      );
+      expect(item).toHaveTextContent(sentence);
+    },
+  );
 
   it("shows the maintenance toggle and page under one path before approval", () => {
     render(

@@ -220,3 +220,47 @@ func (t *Tracker) ReplacedBuild(ctx context.Context, a *appv1alpha1.App) (replac
 	}
 	return replaced, linked, rolling, nil
 }
+
+// ReplacedCommit is the commit a rollback of a, a service built from its own
+// repository, runs, or is still putting live (rolling): a standard deploy, which
+// builds the branch's latest commit, takes it out of service. It is "" when no
+// rollback does, when the rollback went back to the commit the service built
+// last, and when what it runs names no commit, as a prebuilt image from before
+// the service had a repository does not.
+func (t *Tracker) ReplacedCommit(ctx context.Context, a *appv1alpha1.App) (commit string, rolling bool, err error) {
+	lister, appID := t.history(a)
+	if lister == nil || !buildsOwnRepo(a) {
+		return "", false, nil
+	}
+	d, rolling, err := t.replacedDeploy(ctx, a)
+	if err != nil {
+		return "", false, err
+	}
+	if d != nil && d.RollbackOf == "" && !keepsImage(*d) {
+		return "", false, nil // it built what it runs, as most do: no history to read
+	}
+	served, err := lister.ListDeploys(ctx, appID, store.DeployFilter{Statuses: []string{store.DeployLive, store.DeployDeactivated}})
+	if err != nil {
+		return "", false, err
+	}
+	if d == nil && len(served) > 0 && served[0].Status == store.DeployLive {
+		d = new(served[0]) // a static site published with no build has no image for ServedRelease
+	}
+	if d == nil || d.Commit == "" {
+		return "", false, nil
+	}
+	// The newest first, without the Restarts and saved changes, which run the
+	// code of the deploy before them.
+	brought := slices.DeleteFunc(served, keepsImage)
+	from := *d
+	if keepsImage(from) && len(brought) > 0 {
+		from = brought[0]
+	}
+	if from.RollbackOf == "" || from.Commit != d.Commit {
+		return "", false, nil
+	}
+	if i := slices.IndexFunc(brought, func(o store.Deploy) bool { return o.RollbackOf == "" }); i >= 0 && brought[i].Commit == d.Commit {
+		return "", false, nil
+	}
+	return d.Commit, rolling, nil
+}

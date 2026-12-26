@@ -356,6 +356,8 @@ const koBlueprints: Record<string, string> = {
   "blueprints.syncActionRemoveImage": "{resource}에서 이미지 제거",
   "blueprints.syncActionUpdateBuildFromTo":
     "{resource}의 빌드를 {from}에서 {to}(으)로 업데이트",
+  "blueprints.syncActionUpdateCommitFromTo":
+    "{resource}의 커밋을 {from}에서 {branch}의 최신 커밋으로 업데이트",
   "blueprints.syncActionAddEnvGroup": "{resource}에 환경 그룹 {group} 추가",
   "blueprints.syncActionCreateEnvVar":
     "{resource}에 키가 {key}인 환경 변수 생성",

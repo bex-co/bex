@@ -192,7 +192,7 @@ function renderServiceEnvSentence(
 }
 
 // Maintenance edits share the sync page's sentences. When variable names
-// replace the planner message, preserve its image or build replacement as well.
+// replace the planner message, preserve what it says the sync replaces as well.
 export function ServiceChangeLines({
   action,
   changes,
@@ -217,7 +217,7 @@ export function ServiceChangeLines({
     changes.length > 0 &&
     action.changedFields?.find(
       (field) =>
-        (field.path === "image" || field.path === "build") &&
+        ["image", "build", "commit"].includes(field.path) &&
         field.from &&
         field.to,
     );
@@ -514,6 +514,16 @@ function renderFieldUpdateSentence(
       resource: resourceNode,
       from: <InlineCode>{from}</InlineCode>,
       to: <InlineCode>{to}</InlineCode>,
+    });
+  }
+
+  // The commit a rollback runs, and the branch whose latest one the sync builds
+  // (w34-routine/650).
+  if (normalizedPath === "commit" && from && to) {
+    return renderSlots(t, "blueprints.syncActionUpdateCommitFromTo", {
+      resource: resourceNode,
+      from: <InlineCode>{from.slice(0, 7)}</InlineCode>,
+      branch: <InlineCode>{to}</InlineCode>,
     });
   }
 

@@ -348,6 +348,8 @@ const zhBlueprints: Record<string, string> = {
   "blueprints.syncActionRemoveImage": "从 {resource} 移除镜像",
   "blueprints.syncActionUpdateBuildFromTo":
     "将 {resource} 的构建从 {from} 更新为 {to}",
+  "blueprints.syncActionUpdateCommitFromTo":
+    "将 {resource} 的提交从 {from} 更新为 {branch} 上的最新提交",
   "blueprints.syncActionAddEnvGroup": "为{resource}添加环境组 {group}",
   "blueprints.syncActionCreateEnvVar": "为{resource}创建键为 {key} 的环境变量",
   "blueprints.syncActionUpdateEnvVar": "为{resource}更新键为 {key} 的环境变量",

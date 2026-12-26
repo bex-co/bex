@@ -202,3 +202,67 @@ func TestReplacedBuild(t *testing.T) {
 		t.Fatalf("no deploy history: ReplacedBuild = %q, %q, %v; want nothing", from, to, err)
 	}
 }
+
+// w34-routine/650: a standard deploy of a service built from its own repository
+// takes a rollback out of service, so a sync's plan names the commit it runs.
+// TestPGABlueprintPlanNamesTheCommitItEndsARollbackOn walks the ordinary cases;
+// these are the ones it cannot set up, or that name nothing.
+func TestReplacedCommit(t *testing.T) {
+	row := func(trigger, status, commit string) store.Deploy {
+		d := store.Deploy{ID: "dep-" + trigger, Generation: 3, Trigger: trigger, Status: status, Commit: commit, ResolvedImage: "zot/web@sha256:" + commit}
+		if trigger == store.TriggerRollback {
+			d.RollbackOf = "dep-1"
+		}
+		return d
+	}
+	live, gone, rolling, failed := store.DeployLive, store.DeployDeactivated, store.DeployUpdateInProgress, store.DeployUpdateFailed
+	built := row(store.TriggerAPI, gone, "b")
+	first := row(store.TriggerAPI, gone, "a")
+	override := func(a *appv1alpha1.App) {
+		a.Labels[appv1alpha1.LabelOverlappingDeployPolicy] = appv1alpha1.OverlappingDeployPolicyOverride
+	}
+	for _, tc := range []struct {
+		name  string
+		rows  []store.Deploy // the newest first
+		tweak func(*appv1alpha1.App)
+		want  string // the commit replaced; "" for none
+		rolls bool
+	}{
+		{name: "a rollback serves", rows: []store.Deploy{row(store.TriggerRollback, live, "a"), built, first}, want: "a"},
+		{name: "a second rollback serves", rows: []store.Deploy{row(store.TriggerRollback, live, "a"), row(store.TriggerRollback, gone, "0"), built, first}, want: "a"},
+		{name: "a rollback that undid another", rows: []store.Deploy{row(store.TriggerRollback, live, "b"), row(store.TriggerRollback, gone, "a"), built, first}},
+		{name: "a rollback to an earlier deploy of the same commit", rows: []store.Deploy{row(store.TriggerRollback, live, "b"), built, row(store.TriggerAPI, gone, "b")}},
+		{name: "a rollback to a prebuilt image", rows: []store.Deploy{row(store.TriggerRollback, live, ""), built}},
+		{name: "a rollback the Override policy lets the deploy end", rows: []store.Deploy{row(store.TriggerRollback, rolling, "a"), row(store.TriggerAPI, live, "b"), first}, tweak: override},
+		{name: "a deploy over it was canceled", rows: []store.Deploy{row(store.TriggerAPI, store.DeployCanceled, "c"), row(store.TriggerRollback, live, "a"), built, first}, want: "a"},
+		{name: "one that is live under that policy", rows: []store.Deploy{row(store.TriggerAPI, rolling, "c"), row(store.TriggerRollback, live, "a"), built, first}, tweak: override, want: "a"},
+		{name: "a saved change rolls out over a rollback", rows: []store.Deploy{row(store.TriggerSettingsChange, rolling, "a"), row(store.TriggerRollback, live, "a"), built, first}, want: "a", rolls: true},
+		{name: "a saved change that shipped a failed deploy's commit over a rollback",
+			rows: []store.Deploy{row(store.TriggerSettingsChange, live, "c"), row(store.TriggerAPI, failed, "c"), row(store.TriggerRollback, gone, "a"), built, first}},
+		{name: "a saved change after a rollback that a deploy ended", rows: []store.Deploy{row(store.TriggerConfigChange, live, "b"), row(store.TriggerAPI, gone, "b"), row(store.TriggerRollback, gone, "a"), built, first}},
+		{name: "a deploy of an earlier commit", rows: []store.Deploy{row(store.TriggerAPI, live, "a"), built, first}},
+		{name: "nothing is live", rows: []store.Deploy{row(store.TriggerAPI, failed, "a")}},
+		{name: "a prebuilt image", rows: []store.Deploy{row(store.TriggerRollback, live, "a"), built, first}, tweak: func(a *appv1alpha1.App) { a.Spec.Image, a.Spec.Repo = savedTag, "" }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, a := selectedImageFixture(t, nil, 3, func(a *appv1alpha1.App) {
+				a.Spec.Image, a.Spec.Repo = "", "https://github.com/acme/web"
+				if tc.tweak != nil {
+					tc.tweak(a)
+				}
+			})
+			if commit, rolls, err := (&Tracker{Store: &liveStore{live: tc.rows}}).ReplacedCommit(context.Background(), a); err != nil || commit != tc.want || rolls != tc.rolls {
+				t.Fatalf("ReplacedCommit = %q, %v, %v; want %q, %v", commit, rolls, err, tc.want, tc.rolls)
+			}
+		})
+	}
+
+	_, a := selectedImageFixture(t, nil, 3, func(a *appv1alpha1.App) { a.Spec.Image, a.Spec.Repo = "", "https://github.com/acme/web" })
+	boom := errors.New("db down")
+	if _, _, err := (&Tracker{Store: &liveStore{err: boom}}).ReplacedCommit(context.Background(), a); !errors.Is(err, boom) {
+		t.Errorf("err = %v, want %v", err, boom)
+	}
+	if commit, _, err := (*Tracker)(nil).ReplacedCommit(context.Background(), a); commit != "" || err != nil {
+		t.Errorf("no deploy history: ReplacedCommit = %q, %v; want nothing", commit, err)
+	}
+}
