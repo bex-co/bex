@@ -2953,9 +2953,9 @@ func isMissedRequests(e LogEntry) bool {
 // tick: a Loki blip must not tear down an established tail, exactly like a
 // failed pod re-list.
 //
-// It keeps its position as a sandbox group's tail does (storeTailState), with
-// a cursor per instance, so the first read after an outage starts where the
-// last good one ended (w4/867). Its first read starts at the subscription's
+// It keeps its position as a sandbox group's tail does (storeTailState), so the
+// first read after an outage starts where the last good one ended (w4/867), but
+// tells sent lines by identity: they reach the store out of order. Its first read starts at the subscription's
 // start, or its Last-Event-ID, within the same bounds (w4/868); see noReplay for
 // the tail that has a history read beside it.
 func (s *Service) pollRequestLogs(ctx context.Context, q LogQuery, namespace string, ch chan<- LogEntry) {

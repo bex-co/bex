@@ -137,6 +137,28 @@ func TestRequestTailSendsWhatWasWrittenDuringAnOutage(t *testing.T) {
 	})
 }
 
+// Several Traefik pods write one instance's request lines and each ships its
+// own, so a line reaches the store after newer ones of the same instance. A
+// tail sends it then, once (production, 2026-12-26: 7 to 29 of 130 were lost).
+func TestRequestTailSendsLinesStoredAfterNewerOnesOfTheirInstance(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		store := &outageStore{}
+		sent := outageTail(t, store, LogQuery{})
+		time.Sleep(time.Minute)
+		at := time.Now()
+		store.add("web-1", at.Add(2*time.Second), "newer")
+		time.Sleep(5 * time.Second)
+		wantMessages(t, "at first", sent(), "newer")
+
+		store.add("web-1", at.Add(time.Second), "late")
+		store.add("web-1", at.Add(time.Second), "late too")
+		time.Sleep(3 * time.Second)
+		wantMessages(t, "once the late lines are stored", sent(), "late", "late too")
+		time.Sleep(10 * time.Minute)
+		wantMessages(t, "later", sent())
+	})
+}
+
 // The shipper holds the lines of an outage and retries with a backoff of up to
 // five minutes, so they reach the store well after it answers reads again.
 func TestRequestTailSendsOutageLinesShippedAfterTheStoreIsBack(t *testing.T) {

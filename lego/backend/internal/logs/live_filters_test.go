@@ -144,10 +144,14 @@ func (s *requestStore) recorded() []LogQuery {
 }
 
 func newRequestStore() *requestStore {
+	// Recent, as a tail reads about a minute back.
+	at := func(second int) string {
+		return time.Now().Add(time.Duration(second-30) * time.Second).UTC().Format(time.RFC3339Nano)
+	}
 	return &requestStore{lines: []LogEntry{
-		{Timestamp: "2026-07-05T00:00:07Z", Message: "GET /mk-1 404"},
-		{Timestamp: "2026-07-05T00:00:08Z", Message: "GET /other 500"},
-		{Timestamp: "2026-07-05T00:00:09Z", Message: "POST /mk-1 500"},
+		{Timestamp: at(7), Message: "GET /mk-1 404"},
+		{Timestamp: at(8), Message: "GET /other 500"},
+		{Timestamp: at(9), Message: "POST /mk-1 500"},
 	}}
 }
 

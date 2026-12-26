@@ -31,10 +31,14 @@ import (
 // them. Later polls over the same store re-emit nothing.
 func TestRequestPollStreamsNewLinesOnce(t *testing.T) {
 	var mu sync.Mutex
+	opened := time.Now()
+	at := func(second int) string {
+		return opened.Add(time.Duration(second-30) * time.Second).UTC().Format(time.RFC3339Nano)
+	}
 	stored := []LogEntry{
-		{Timestamp: "2026-07-05T00:00:01Z", Message: "GET /a 200", Labels: map[string]string{LabelInstance: "web-1"}},
-		{Timestamp: "2026-07-05T00:00:02Z", Message: "GET /b 500", Labels: map[string]string{LabelInstance: "web-1"}},
-		{Timestamp: "2026-07-05T00:00:02Z", Message: "POST /b 500", Labels: map[string]string{LabelInstance: "web-1"}},
+		{Timestamp: at(1), Message: "GET /a 200", Labels: map[string]string{LabelInstance: "web-1"}},
+		{Timestamp: at(2), Message: "GET /b 500", Labels: map[string]string{LabelInstance: "web-1"}},
+		{Timestamp: at(2), Message: "POST /b 500", Labels: map[string]string{LabelInstance: "web-1"}},
 	}
 	var pollQueries []LogQuery
 	svc := newService(nil, sampleApp("web"), podFor("web", "web-1"))
@@ -97,8 +101,8 @@ func TestRequestPollStreamsNewLinesOnce(t *testing.T) {
 
 	mu.Lock()
 	stored = append(stored,
-		LogEntry{Timestamp: "2026-07-05T00:00:03Z", Message: "GET /c 500", Labels: map[string]string{LabelInstance: "web-1"}},
-		LogEntry{Timestamp: "2026-07-05T00:00:04Z", Message: "GET /d 200", Labels: map[string]string{LabelInstance: "web-1"}},
+		LogEntry{Timestamp: at(3), Message: "GET /c 500", Labels: map[string]string{LabelInstance: "web-1"}},
+		LogEntry{Timestamp: at(4), Message: "GET /d 200", Labels: map[string]string{LabelInstance: "web-1"}},
 	)
 	mu.Unlock()
 

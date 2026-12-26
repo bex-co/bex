@@ -607,6 +607,7 @@ func TestMixedResourceSubscribeWSAndSSE(t *testing.T) {
 		svc, _ := newMixedResourceService()
 		svc.MaxSSEConns = 1
 		svc.RequestPollInterval = 10 * time.Millisecond
+		svc.History = stampedNow(svc.History)
 		mux := http.NewServeMux()
 		svc.RegisterREST(mux)
 
@@ -915,6 +916,8 @@ func TestProjectScopedQueriesFilterDatastoresByQuery(t *testing.T) {
 	// Project-scoped live subscribe with statusCode=200 (both whole project and
 	// project narrowed to mixed web + keyValue) streams web request logs without 400.
 	svc.RequestPollInterval = 10 * time.Millisecond
+	stored := svc.History
+	svc.History = stampedNow(stored)
 	for _, query := range []url.Values{
 		{"project": {"prj-observed"}, "statusCode": {"200"}, "startTime": {"2026-07-05T00:00:00Z"}},
 		{"project": {"prj-observed"}, "resource": {"web", keyValueID}, "statusCode": {"200"}, "startTime": {"2026-07-05T00:00:00Z"}},
@@ -924,6 +927,7 @@ func TestProjectScopedQueriesFilterDatastoresByQuery(t *testing.T) {
 			t.Errorf("subscribe %s => %d %s", query.Encode(), rec.Code, rec.Body.String())
 		}
 	}
+	svc.History = stored
 
 	// GraphQL project+environment with statusCode=200 excludes keyValueID,
 	// and bare project view with statusCode=200 does not 400.
@@ -956,5 +960,19 @@ func TestProjectScopedQueriesFilterDatastoresByQuery(t *testing.T) {
 		if !slices.Contains(msgs, "GET /ok 200") || slices.Contains(msgs, "pg checkpoint") || slices.Contains(msgs, "kv ready") {
 			t.Errorf("MCP project %v = %v", args, msgs)
 		}
+	}
+}
+
+// stampedNow is h with its lines stamped now: a live tail reads no more than
+// an hour back, and the fixtures' lines are older.
+func stampedNow(h LogHistorySource) LogHistorySource {
+	at := time.Now().UTC().Format(time.RFC3339Nano)
+	return func(ctx context.Context, namespace string, q LogQuery) ([]LogEntry, error) {
+		entries, err := h(ctx, namespace, q)
+		entries = slices.Clone(entries)
+		for i := range entries {
+			entries[i].Timestamp = at
+		}
+		return entries, err
 	}
 }

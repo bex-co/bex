@@ -67,13 +67,9 @@ func (s *lateRequestStore) history(_ context.Context, _ string, q LogQuery) ([]L
 	return out, nil
 }
 
-// The request-lines poll is a multi-instance tail in one poller: each
-// instance's lines reach the store in the order it wrote them, but two
-// instances' do not (w36/m1046's rule, which the sandbox group's tail
-// already keeps with a cursor per sandbox). A line of one instance must
-// therefore not move another's cursor: a request line that reaches the
-// store after a newer line of another instance was already sent is still
-// sent, once — never dropped as older than the newest line sent.
+// Request lines reach the store out of order, those of two instances included:
+// one that arrives after a newer line of another instance was sent is still
+// sent, once, never dropped as older than the newest line sent.
 func TestRequestPollSendsALateLineOfAnotherInstance(t *testing.T) {
 	base := time.Now().Add(-30 * time.Second).Truncate(time.Second)
 	store := &lateRequestStore{}

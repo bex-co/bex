@@ -446,13 +446,14 @@ type storeTailState struct {
 	// cursors is what was sent of each sandbox the tail reads, by id, or of the
 	// job, under "". A source's lines reach the store in the order it wrote
 	// them, but two sandboxes' do not, so no sandbox's line moves another's
-	// cursor (w36/m1046). A tail of request lines has one per instance, each
-	// made at start when the instance's first line arrives.
+	// cursor (w36/m1046). A tail of request lines has none.
 	cursors map[string]*requestCursor
-	// byInstance marks a tail of request lines, whose sources are not known
-	// ahead; start is where their cursors begin.
-	byInstance bool
-	start      time.Time
+	// sent is what a tail of request lines sent of the span it still reads
+	// again: each line's identity and time. Nil for any other tail. Several
+	// Traefik pods write one instance's request lines and each ships its own,
+	// so a line can reach the store after newer ones of the same instance, and
+	// a cursor would take it for sent.
+	sent map[string]time.Time
 	// scanFrom is where the store may still hold unread lines whatever the
 	// cursors say: a span read whole and found empty moves it too.
 	scanFrom time.Time
@@ -485,8 +486,8 @@ func newStoreTailState(q LogQuery, sources ...string) *storeTailState {
 // when that is earlier.
 func newRequestTailState(q LogQuery, now time.Time) *storeTailState {
 	st := newStoreTailState(q)
-	st.byInstance, st.start = true, st.scanFrom
-	from := st.start
+	st.sent = map[string]time.Time{}
+	from := st.scanFrom
 	if q.Since.IsZero() || q.noReplay {
 		back := now.Add(-storeTailOverlap)
 		if !q.requestsFrom.IsZero() {
@@ -520,12 +521,8 @@ func (st *storeTailState) skipTo(at time.Time) {
 }
 
 // next is where the tail's next read starts: at the cursor furthest behind,
-// but never before scanFrom. A tail of request lines starts at scanFrom: an
-// instance it has no cursor for may be further behind than those it has.
+// but never before scanFrom, where a tail of request lines starts.
 func (st *storeTailState) next() time.Time {
-	if st.byInstance {
-		return st.scanFrom
-	}
 	var behind time.Time
 	for _, c := range st.cursors {
 		if behind.IsZero() || c.at.Before(behind) {
@@ -543,15 +540,13 @@ func (st *storeTailState) ended(at time.Time) bool {
 // admit reports whether e, stamped ts, is a line to send: one of a source the
 // tail reads, and not sent before.
 func (st *storeTailState) admit(ts time.Time, e LogEntry) bool {
-	c := st.cursors[e.Labels[LabelSandbox]]
-	if st.byInstance {
-		instance := e.Labels[LabelInstance]
-		if c = st.cursors[instance]; c == nil {
-			c = newRequestCursor(st.start)
-			st.cursors[instance] = c
+	if st.sent != nil {
+		key := logEntryKey(e)
+		if _, dup := st.sent[key]; dup || ts.Before(st.scanFrom) {
+			return false
 		}
-	}
-	if c == nil || !c.admitAt(ts, e) {
+		st.sent[key] = ts
+	} else if c := st.cursors[e.Labels[LabelSandbox]]; c == nil || !c.admitAt(ts, e) {
 		return false
 	}
 	if st.recent = append(st.recent, ts); len(st.recent) > storeTailOverlapLines {
@@ -571,7 +566,7 @@ func (st *storeTailState) admit(ts time.Time, e LogEntry) bool {
 func (st *storeTailState) settle(edge, readAt time.Time) {
 	st.covered = later(st.covered, edge)
 	if edge.Equal(readAt) && readAt.Before(st.lateUntil) {
-		if st.byInstance {
+		if st.sent != nil {
 			edge = earlier(edge, st.newest)
 		} else if len(st.cursors) == 1 {
 			edge = earlier(edge, st.lateFrom)
@@ -582,6 +577,8 @@ func (st *storeTailState) settle(edge, readAt time.Time) {
 		overlap = later(overlap, st.recent[0])
 	}
 	st.scanFrom = later(st.scanFrom, earlier(edge, overlap))
+	// No later read reaches back before scanFrom.
+	maps.DeleteFunc(st.sent, func(_ string, ts time.Time) bool { return ts.Before(st.scanFrom) })
 }
 
 // drainStoreTail is one poll of a store-backed tail: up to storeTailMaxPages
@@ -589,8 +586,8 @@ func (st *storeTailState) settle(edge, readAt time.Time) {
 // It reports whether the backlog is longer than that. The next poll continues
 // from there, as it does where a scan ran out of time or the store failed.
 //
-// A line that reached the store late is sent after newer ones of other
-// sandboxes. An SSE client that reconnects from it reads those again; it never
+// A line that reached the store late is sent after newer ones, of other
+// sandboxes or, for a request line, of any instance. An SSE client that reconnects from it reads those again; it never
 // misses one.
 func (s *Service) drainStoreTail(ctx context.Context, namespace, resource string, st *storeTailState, emit func(LogEntry) error) (behind bool, err error) {
 	pq, at, readAt := st.query, st.next(), time.Now()
