@@ -19,12 +19,14 @@ package controller
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"reflect"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 
+	"github.com/bex-co/bex/lego/operator/internal/build"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
@@ -58,6 +60,14 @@ func releaseView(saved, adopted appv1alpha1.AppSpec) appv1alpha1.AppSpec {
 // only that publication's record holds (carryRestoredPublicationSettings,
 // w32/055).
 func (r *AppReconciler) decideRelease(ctx context.Context, app *appv1alpha1.App) (appReleaseDecision, *appv1alpha1.AppSpec, error) {
+	readopt, err := r.heldReleaseReadsSavedSpec(ctx, app)
+	if err != nil {
+		return appReleaseDecision{}, nil, err
+	}
+	if readopt {
+		decision := readoptHeldRelease(app)
+		return decision, nil, r.carryRestoredPublicationSettings(ctx, app)
+	}
 	view, err := r.heldReleaseView(ctx, app)
 	if err != nil {
 		return appReleaseDecision{}, nil, err
@@ -78,6 +88,40 @@ func (r *AppReconciler) decideRelease(ctx context.Context, app *appv1alpha1.App)
 		return r.carryRestoredPublicationSettings(ctx, requested)
 	})
 	return decision, decision.requested, err
+}
+
+// heldReleaseReadsSavedSpec reports a release held at its gate before any of
+// it ran (appv1alpha1.App.ReleaseHeldBeforeDispatch) whose saved spec moved
+// since it was adopted while no newer deploy was requested and no save waits
+// for one: the address bex-api rewrites into a release that waited for a
+// Blueprint service's first port (w22/m1225), or an edit of the App itself.
+// Pinned to what it was adopted with, as a release in flight is, it would run
+// the old address, and the saved spec would roll after it as a release no
+// deploy recorded. A source build whose Job exists already read its
+// environment, though the status that says it is held is only cleared on the
+// pass that sees the Job: it keeps its pin.
+func (r *AppReconciler) heldReleaseReadsSavedSpec(ctx context.Context, app *appv1alpha1.App) (bool, error) {
+	if !app.ReleaseHeldBeforeDispatch() || app.Status.ReleaseFingerprint == "" ||
+		app.Status.ReleaseFingerprint == desiredAppReleaseIdentity(app.Spec).release || survivorInFlight(app) {
+		return false, nil
+	}
+	if app.Status.Phase != appv1alpha1.PhaseBuilding {
+		return true, nil
+	}
+	started, err := build.ReleaseBuildStarted(ctx, r.buildPlaneClient(), r.buildNamespace(app.Namespace), app.Name, string(app.UID), releaseBuildRevision(app))
+	if err != nil {
+		return false, fmt.Errorf("finding the held release's build: %w", err)
+	}
+	return !started, nil
+}
+
+// readoptHeldRelease adopts the saved spec as the held release, at the
+// generation it was requested with (ReleaseHeldBeforeDispatch holds only that
+// one): it is still the one deploy its row records.
+func readoptHeldRelease(app *appv1alpha1.App) appReleaseDecision {
+	// adoptRelease takes the stamped generation only above the one in flight.
+	app.Status.ReleaseGeneration = 0
+	return adoptRelease(app, desiredAppReleaseIdentity(app.Spec))
 }
 
 // heldReleaseView is the spec the release in flight was adopted with, viewed

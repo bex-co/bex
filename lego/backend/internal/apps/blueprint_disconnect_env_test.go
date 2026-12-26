@@ -214,12 +214,12 @@ func TestADisconnectDropsTheServicesReferenceRecords(t *testing.T) {
 	ctx := ownershipCtx()
 	app := &appv1alpha1.App{ObjectMeta: metav1.ObjectMeta{
 		Name: "web", Namespace: "tea-a",
-		Labels: map[string]string{core.LabelTenant: "tea-a", core.LabelBlueprint: "blp-a", serviceRefsLabel: "true", initialPortsLabel: "true", core.LabelServiceName: "web"},
+		Labels: map[string]string{core.LabelTenant: "tea-a", core.LabelBlueprint: "blp-a", serviceRefsLabel: "true", appv1alpha1.LabelAwaitingFirstPorts: "true", core.LabelServiceName: "web"},
 		Annotations: map[string]string{
-			core.AnnotationBlueprintEnv: "PEER_PORT",
-			initialPortsAnnotation:      `[{"key":"PEER_PORT","target":"peer","property":"port"}]`,
-			serviceRefsAnnotation:       `[{"key":"PEER_PORT","target":"peer","property":"port"}]`,
-			initialDeployHookAnnotation: "make migrate",
+			core.AnnotationBlueprintEnv:             "PEER_PORT",
+			appv1alpha1.AnnotationPendingFirstPorts: `[{"key":"PEER_PORT","target":"peer","property":"port"}]`,
+			serviceRefsAnnotation:                   `[{"key":"PEER_PORT","target":"peer","property":"port"}]`,
+			initialDeployHookAnnotation:             "make migrate",
 		},
 	}}
 	if err := svc.Client.Create(ctx, app); err != nil {
@@ -232,12 +232,12 @@ func TestADisconnectDropsTheServicesReferenceRecords(t *testing.T) {
 	if err := svc.Client.Get(ctx, client.ObjectKeyFromObject(app), &got); err != nil {
 		t.Fatal(err)
 	}
-	for _, label := range []string{core.LabelBlueprint, serviceRefsLabel, initialPortsLabel} {
+	for _, label := range []string{core.LabelBlueprint, serviceRefsLabel, appv1alpha1.LabelAwaitingFirstPorts} {
 		if _, ok := got.Labels[label]; ok {
 			t.Errorf("label %s survived the release", label)
 		}
 	}
-	for _, key := range []string{serviceRefsAnnotation, initialPortsAnnotation} {
+	for _, key := range []string{serviceRefsAnnotation, appv1alpha1.AnnotationPendingFirstPorts} {
 		if _, ok := got.Annotations[key]; ok {
 			t.Errorf("%s survived the release", key)
 		}

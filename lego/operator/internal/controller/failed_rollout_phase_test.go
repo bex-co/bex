@@ -229,15 +229,15 @@ func TestRolloutDeadlineOverParkedPriorReleaseStaysHibernated(t *testing.T) {
 }
 
 func TestProgressDeadlineExceededHelper(t *testing.T) {
-	if progressDeadlineExceeded(nil) != nil {
+	if progressDeadlineExceeded(&appv1alpha1.App{}, nil) != nil {
 		t.Fatal("nil dep must be false")
 	}
 	dep := progressDeadlineDep("x")
-	if progressDeadlineExceeded(dep) == nil {
+	if progressDeadlineExceeded(&appv1alpha1.App{}, dep) == nil {
 		t.Fatal("want true for ProgressDeadlineExceeded")
 	}
 	dep.Status.Conditions[0].Status = corev1.ConditionTrue
-	if progressDeadlineExceeded(dep) != nil {
+	if progressDeadlineExceeded(&appv1alpha1.App{}, dep) != nil {
 		t.Fatal("Progressing=True must not settle")
 	}
 
@@ -245,11 +245,11 @@ func TestProgressDeadlineExceededHelper(t *testing.T) {
 	// the previous rollout's verdict, which says nothing about the new release.
 	stale := progressDeadlineDep("x")
 	stale.Generation, stale.Status.ObservedGeneration = 3, 2
-	if progressDeadlineExceeded(stale) != nil {
+	if progressDeadlineExceeded(&appv1alpha1.App{}, stale) != nil {
 		t.Fatal("a verdict observed for an older template must not settle the new one")
 	}
 	stale.Status.ObservedGeneration = 3
-	if progressDeadlineExceeded(stale) == nil {
+	if progressDeadlineExceeded(&appv1alpha1.App{}, stale) == nil {
 		t.Fatal("the verdict counts once the controller observed the current template")
 	}
 }

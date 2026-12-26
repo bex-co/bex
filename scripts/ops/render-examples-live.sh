@@ -98,14 +98,50 @@ name="render-examples-live-$repo"
 # api METHOD PATH [BODY]: the answer's body goes to $tmp/body and its HTTP code
 # to $status (000 when the request failed). The key reaches curl on stdin, never
 # in argv. A BODY of @FILE is read from FILE, which keeps values out of argv.
+#
+# A bearer lives 15 minutes (Hydra's access-token TTL), and a run can last an
+# hour (w22/m1225). Given the API key it was exchanged from
+# (BEX_CANARY_API_KEY, <key-id>:<key-secret>, which the weekly runner passes
+# on), a request answered 401 mints a new bearer through lib/canary-api.sh and
+# is sent once more. A run given only BEX_API_TOKEN cannot renew it. $refused
+# is the code of a request the API still refused (401 or 403), else empty, and
+# $was_refused the last such code until it is reset.
 status=000
-api() {
+refused=""
+was_refused=""
+send() {
   local args=(--silent --show-error --max-time 60 -X "$1" -o "$tmp/body" -w '%{http_code}' -K -)
   [ $# -lt 3 ] || args+=(-H 'Content-Type: application/json' --data "$3")
   : >"$tmp/body"
   status="$(printf 'header = "Authorization: Bearer %s"\nheader = "User-Agent: render-examples-live"\n' "$BEX_API_TOKEN" |
     curl "${args[@]}" "$api_url$2" 2>"$tmp/curl.err")" || status=000
 }
+renewable=1
+renew_bearer() {
+  local key="${BEX_CANARY_API_KEY:-}"
+  [ "$renewable" = 1 ] && [ "${key#*:}" != "$key" ] || return 1
+  # shellcheck source=scripts/ops/lib/canary-api.sh
+  . "$here/lib/canary-api.sh"
+  mkdir -p "$tmp/auth"
+  # A key that no longer exchanges is not tried again.
+  canary_login "$tmp/auth" || {
+    renewable=0
+    return 1
+  }
+  BEX_API_TOKEN="$(canary_bearer)"
+  rm -f -- "$CANARY_HDR_FILE"
+}
+api() {
+  send "$@"
+  if [ "$status" = 401 ] && renew_bearer; then
+    send "$@"
+    # A bearer refused as soon as it was issued is not the bearer's age.
+    [ "$status" != 401 ] || renewable=0
+  fi
+  case "$status" in 401 | 403) refused="$status" was_refused="$status" ;; *) refused="" ;; esac
+}
+# refusal [CODE]: what a refused request is reported as, never a deploy's state.
+refusal() { echo "the API refused the bearer (HTTP ${1:-$refused})"; }
 # body FILTER: an answer that is not JSON (an edge's error page) reads as empty,
 # so the caller's status logic decides instead of jq's exit ending the run.
 body() { jq -r "$@" "$tmp/body" 2>/dev/null || true; }
@@ -188,6 +224,7 @@ cleanup() {
     exit 2
   fi
   [ -n "$outcome" ] || result failed "${stage:-validate}" "the run stopped before a result (exit $rc)"
+  was_refused=""
   refresh_resources
   local ids=()
   for line in "${resources[@]-}"; do [ -n "$line" ] && ids+=("${line%% *}"); done
@@ -214,6 +251,10 @@ cleanup() {
     while :; do
       api GET "$path"
       [ "$status" = 404 ] && break
+      if [ -n "$refused" ]; then
+        left+=("$id")
+        break
+      fi
       if [ "$(now)" -ge "$deadline_gone" ]; then
         left+=("$id")
         break
@@ -229,7 +270,7 @@ cleanup() {
   fi
   rm -rf "$tmp"
   if [ ${#left[@]} -gt 0 ]; then
-    echo "cleanup: LEFT ${left[*]} — delete by hand"
+    echo "cleanup: LEFT ${left[*]} — ${was_refused:+$(refusal "$was_refused"); }delete by hand"
     exit 3
   fi
   if [ -n "$bp_id" ]; then
@@ -1220,6 +1261,7 @@ while [ "$pending" = 1 ]; do
     case "$id" in
       srv-* | crn-*)
         api GET "/v1/services/$id/deploys?limit=1"
+        [ -z "$refused" ] || fail deploy "$rname: $(refusal) reading its deploys"
         st="$(body '.[0].deploy.status // empty')"
         case "$st" in
           live) finished+="$id " ;;
@@ -1231,6 +1273,7 @@ while [ "$pending" = 1 ]; do
         ;;
       dpg-* | red-*)
         api GET "$(resource_path "$id")"
+        [ -z "$refused" ] || fail provision "$rname: $(refusal) reading its status"
         st="$(body '.status // empty')"
         if [ "$st" = available ]; then finished+="$id "; else pending=1 stage_hint="$rname ${st:-unknown}"; fi
         ;;

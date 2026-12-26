@@ -266,12 +266,23 @@ func serviceCreating(target *appv1alpha1.App) bool {
 // AnnotationWaitForServices, w6/189) whose first deploy is still in flight, so
 // this App's build or runtime release waits for it to go live first. A missing
 // (deleted) or already-served service never holds the deploy.
+//
+// A release still held at its gate also waits, past the service's promotion,
+// for bex-api to rewrite the address its sync seeded with Render's default
+// (w22/m1225): the rewrite then joins the release (decideRelease) instead of
+// following it as a deploy of its own, as on Render a reader that waited for
+// a service reads the port it went live on. An unreadable record holds
+// nothing.
 func (r *AppReconciler) servicePending(ctx context.Context, app *appv1alpha1.App) (string, error) {
+	var firstPorts []appv1alpha1.PendingFirstPort
+	if app.ReleaseHeldBeforeDispatch() {
+		firstPorts, _ = appv1alpha1.PendingFirstPortsOf(app)
+	}
 	for _, name := range waitForServiceNames(app) {
 		var target appv1alpha1.App
 		err := r.Get(ctx, client.ObjectKey{Namespace: app.Namespace, Name: name}, &target)
 		if err == nil {
-			if serviceCreating(&target) {
+			if serviceCreating(&target) || awaitsFirstPort(firstPorts, &target) {
 				return name, nil
 			}
 			continue
@@ -281,6 +292,16 @@ func (r *AppReconciler) servicePending(ctx context.Context, app *appv1alpha1.App
 		}
 	}
 	return "", nil
+}
+
+// awaitsFirstPort reports that target was promoted, and bex-api has not yet
+// rewritten a literal in refs that was seeded without its port: it rewrites
+// one, consuming the record, once the service the literal reads has a serving
+// network (InitialServicePorts).
+func awaitsFirstPort(refs []appv1alpha1.PendingFirstPort, target *appv1alpha1.App) bool {
+	return target.Status.ServingNetwork != nil && slices.ContainsFunc(refs, func(ref appv1alpha1.PendingFirstPort) bool {
+		return ref.Reads(target)
+	})
 }
 
 // buildReachPorts are the datastore ports a build may open: Postgres (and its

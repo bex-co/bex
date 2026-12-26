@@ -16,7 +16,7 @@ printf '#!/bin/sh\nexit 1\n' >"$tmp/bin/kubectl"
 cat >"$tmp/bin/curl" <<'CURL'
 #!/usr/bin/env python3
 """Fake curl: answers from $SCENARIO, records "METHOD URL" in $STATE/calls."""
-import json, os, sys
+import json, os, re, sys
 
 args = sys.argv[1:]
 method, out, url, data, write_code, config, dump = "GET", None, None, None, False, False, None
@@ -81,8 +81,21 @@ if scenario.startswith("searxng"):
 if scenario.startswith("ran"):
     resources.append({"id": "crn-job", "name": "job", "type": "cron_job"})
 code, body, headers = 404, {"message": "not found"}, {}
+bearer = (re.search(r'Bearer ([^"]+)"', cfg) or [None, ""])[1]
+expired = os.path.join(state, "expired")
+if scenario == "expired" and path.endswith("/deploys"):
+    # The run's first bearer outlives its 15 minutes during the deploy wait.
+    open(expired, "a").close()
 
-if method == "DELETE":
+if url == "https://oauth.test/oauth2/token":
+    # Hydra's client_credentials exchange, as lib/canary-api.sh makes it.
+    if method == "POST" and "client_id=key-id&client_secret=key-secret" in (data or ""):
+        code, body = 200, {"access_token": "bex_test_renewed", "token_type": "bearer"}
+    else:
+        code, body = 401, {"error": "invalid_client"}
+elif url.startswith("https://api.test/") and bearer == "bex_test_secret" and os.path.exists(expired):
+    code, body = 401, {"message": "unauthorized"}
+elif method == "DELETE":
     rid = path.rstrip("/").split("/")[-1]
     open(os.path.join(state, "deleted-" + rid), "w").close()
     code, body = 204, ""
@@ -250,7 +263,7 @@ chmod +x "$tmp/bin/curl"
 # template in the check table, so it gets the default check unless a test sets
 # RENDER_EXAMPLES_LIVE_CHECKS.
 cp "$here/render-examples-live.sh" "$tmp/live.sh"
-mkdir -p "$tmp/lib" && cp "$here/lib/public_log.py" "$tmp/lib/"
+mkdir -p "$tmp/lib" && cp "$here/lib/public_log.py" "$here/lib/canary-api.sh" "$tmp/lib/"
 
 # run <scenario> <repo> [flags...]: sets $out, $rc and $calls.
 run() {
@@ -263,6 +276,7 @@ run() {
     RENDER_EXAMPLES_LIVE_CLEANUP_SECONDS=2 RENDER_EXAMPLES_LIVE_TIMEOUT_SECONDS="${TIMEOUT:-30}" \
     RENDER_EXAMPLES_LIVE_CHECK_SECONDS=1 RENDER_EXAMPLES_LIVE_CHECKS="${CHECKS:-}" SECRET_VALUES="${SECRET_VALUES:-}" \
     RENDER_EXAMPLES_LIVE_GUIDE_SPEC="${GUIDE_SPEC:-}" ASKED="${ASKED:-}" \
+    BEX_CANARY_API_KEY="${CANARY_KEY:-}" BEX_OAUTH_ISSUER=https://oauth.test \
     bash "$tmp/live.sh" "$@" "$repo" 2>&1)"
   rc=$?
   set -e
@@ -617,6 +631,28 @@ done
 
 run stuck fixture-a
 expect "a resource that never goes away is reported" 3 "fixture-a live - " "cleanup: LEFT srv-web"
+
+# w22/m1225: a bearer lives 15 minutes, and a run can last an hour. Given the
+# key it was exchanged from, as the weekly runner passes it, the run renews a
+# refused bearer and ends on its real result. With only a bearer, the run names
+# the refusal: never "no deploy yet" and a timeout, never a bare LEFT.
+CANARY_KEY=key-id:key-secret SECRET_VALUES=key-secret run expired fixture-x
+expect "a bearer refused during the deploy wait is renewed from the key" 0 "fixture-x live - " \
+  "POST https://oauth.test/oauth2/token" "cleanup: ok, deleted the Blueprint and 1 resource(s)"
+cleaned "a run that renewed its bearer"
+run expired fixture-x
+expect "a refused bearer that cannot be renewed is named, in the result and the cleanup" 3 \
+  "fixture-x failed deploy web: the API refused the bearer (HTTP 401) reading its deploys" \
+  "cleanup: LEFT srv-web exs-1 — the API refused the bearer (HTTP 401); delete by hand"
+CANARY_KEY=key-id:wrong-secret run expired fixture-x
+expect "a key that no longer exchanges says so, and reports the refusal" 3 \
+  "error: client_credentials exchange at https://oauth.test/oauth2/token returned no access token" \
+  "fixture-x failed deploy web: the API refused the bearer (HTTP 401) reading its deploys" \
+  "cleanup: LEFT srv-web exs-1 — the API refused the bearer (HTTP 401); delete by hand"
+if [ "$(grep -c '^POST https://oauth.test/oauth2/token$' <<<"$calls")" != 1 ]; then
+  echo "FAIL: a key that no longer exchanges is tried again: $calls" >&2
+  fails=$((fails + 1))
+fi
 
 # --- guide mode (w6/m718) ---------------------------------------------------
 service_body_ok() {

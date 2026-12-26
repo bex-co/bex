@@ -22,11 +22,11 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"slices"
 	"time"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
@@ -36,25 +36,13 @@ import (
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
+// Legacy records are inert. Disconnect still removes them.
 const (
-	// Legacy records are inert. Disconnect still removes them.
 	serviceRefsAnnotation = "app.bex.co/service-refs"
 	serviceRefsLabel      = "app.bex.co/has-service-refs"
-
-	initialPortsAnnotation = "app.bex.co/pending-first-ports"
-	initialPortsLabel      = "app.bex.co/awaiting-first-ports"
 )
 
-// A newly created image may not yet have served a port. Only a literal
-// seeded with the default for that reason can need a one-time correction.
-type initialPort struct {
-	Key      string    `json:"key"`
-	Target   string    `json:"target"`
-	UID      types.UID `json:"uid"`
-	Property string    `json:"property"`
-}
-
-func encodeInitialPorts(refs []initialPort) string {
+func encodeInitialPorts(refs []appv1alpha1.PendingFirstPort) string {
 	if len(refs) == 0 {
 		return ""
 	}
@@ -64,12 +52,12 @@ func encodeInitialPorts(refs []initialPort) string {
 
 func setInitialPorts(a *appv1alpha1.App, value string) {
 	if value == "" {
-		delete(a.Annotations, initialPortsAnnotation)
-		delete(a.Labels, initialPortsLabel)
+		delete(a.Annotations, appv1alpha1.AnnotationPendingFirstPorts)
+		delete(a.Labels, appv1alpha1.LabelAwaitingFirstPorts)
 		return
 	}
-	metav1.SetMetaDataAnnotation(&a.ObjectMeta, initialPortsAnnotation, value)
-	metav1.SetMetaDataLabel(&a.ObjectMeta, initialPortsLabel, "true")
+	metav1.SetMetaDataAnnotation(&a.ObjectMeta, appv1alpha1.AnnotationPendingFirstPorts, value)
+	metav1.SetMetaDataLabel(&a.ObjectMeta, appv1alpha1.LabelAwaitingFirstPorts, "true")
 }
 
 // Once both apply passes have resolved forward references, remember only
@@ -82,7 +70,7 @@ func (s *Service) recordInitialPorts(ctx context.Context, st parsedStack, servic
 		if applied == nil {
 			continue
 		}
-		var refs []initialPort
+		var refs []appv1alpha1.PendingFirstPort
 		for _, ref := range svc.hostRefs {
 			if !ref.carriesPort() {
 				continue
@@ -92,12 +80,12 @@ func (s *Service) recordInitialPorts(ctx context.Context, st parsedStack, servic
 				return fmt.Errorf("blueprint apply: service %q: fromService target %q does not exist", svc.req.Name, ref.target)
 			}
 			if _, pending := serviceRefPort(target); pending {
-				refs = append(refs, initialPort{Key: ref.key, Target: target.Name, UID: target.UID, Property: ref.property})
+				refs = append(refs, appv1alpha1.PendingFirstPort{Key: ref.key, Target: target.Name, UID: target.UID, Property: ref.property})
 			}
 		}
 		want := encodeInitialPorts(refs)
-		_, labeled := applied.Labels[initialPortsLabel]
-		if applied.Annotations[initialPortsAnnotation] == want && labeled == (want != "") {
+		_, labeled := applied.Labels[appv1alpha1.LabelAwaitingFirstPorts]
+		if applied.Annotations[appv1alpha1.AnnotationPendingFirstPorts] == want && labeled == (want != "") {
 			continue
 		}
 		if err := requireDeployAuthority(ctx, s); err != nil {
@@ -126,7 +114,7 @@ func (p *InitialServicePorts) Run(ctx context.Context) {
 
 func (p *InitialServicePorts) tick(ctx context.Context) error {
 	var consumers appv1alpha1.AppList
-	if err := p.Svc.Client.List(ctx, &consumers, client.HasLabels{initialPortsLabel}); err != nil {
+	if err := p.Svc.Client.List(ctx, &consumers, client.HasLabels{appv1alpha1.LabelAwaitingFirstPorts}); err != nil {
 		return err
 	}
 	type result struct {
@@ -166,17 +154,19 @@ func (p *InitialServicePorts) tick(ctx context.Context) error {
 	return nil
 }
 
-var errInitialPortsChanged = errors.New("initial port discovery superseded")
+var (
+	errInitialPortsChanged = errors.New("initial port discovery superseded")
+	errReleaseDispatched   = errors.New("the release left its gate")
+)
 
 func (p *InitialServicePorts) finish(ctx context.Context, consumer *appv1alpha1.App, lookup func(client.ObjectKey) (*appv1alpha1.App, error)) error {
-	raw := consumer.Annotations[initialPortsAnnotation]
-	var refs []initialPort
-	if raw != "" {
-		if err := json.Unmarshal([]byte(raw), &refs); err != nil {
-			return err
-		}
+	raw := consumer.Annotations[appv1alpha1.AnnotationPendingFirstPorts]
+	refs, err := appv1alpha1.PendingFirstPortsOf(consumer)
+	if err != nil {
+		return err
 	}
-	var pending []initialPort
+	var pending []appv1alpha1.PendingFirstPort
+	var promoted []string
 	type correction struct{ seeded, serving string }
 	ready := map[string]correction{}
 	for _, ref := range refs {
@@ -184,7 +174,7 @@ func (p *InitialServicePorts) finish(ctx context.Context, consumer *appv1alpha1.
 		if err != nil {
 			return err
 		}
-		if target == nil || target.UID != ref.UID || target.DeletionTimestamp != nil || !target.Spec.HasImagePorts() {
+		if !ref.Reads(target) {
 			continue
 		}
 		// PORT from a linked group can appear before the image serves.
@@ -193,6 +183,7 @@ func (p *InitialServicePorts) finish(ctx context.Context, consumer *appv1alpha1.
 			pending = append(pending, ref)
 			continue
 		}
+		promoted = append(promoted, ref.Target)
 		host := hostRef{property: ref.Property}
 		ready[ref.Key] = correction{
 			seeded:  host.addressValue(target, appv1alpha1.DefaultPort),
@@ -205,8 +196,8 @@ func (p *InitialServicePorts) finish(ctx context.Context, consumer *appv1alpha1.
 	// Consume the marker in the same locked patch as both literals, even
 	// when the first promotion confirmed the default. A concurrent sync,
 	// disconnect or second replica takes precedence on a conflict.
-	err := p.Svc.rollouts().PatchLocked(ctx, p.Svc.Client, consumer, store.TriggerConfigChange, func(a *appv1alpha1.App) error {
-		if a.Annotations[initialPortsAnnotation] != raw {
+	correct := func(a *appv1alpha1.App) error {
+		if a.Annotations[appv1alpha1.AnnotationPendingFirstPorts] != raw {
 			return errInitialPortsChanged
 		}
 		setInitialPorts(a, encodeInitialPorts(pending))
@@ -221,7 +212,25 @@ func (p *InitialServicePorts) finish(ctx context.Context, consumer *appv1alpha1.
 			resourcemeta.Touch(a, p.Svc.Now())
 		}
 		return nil
+	}
+	// A reader's release that waits at its gate has run nothing, and one
+	// waiting for these services stays there until this write (the operator
+	// reads the marker, w22/m1225). The rewrite is then part of that deploy,
+	// as on Render a reader that waited for a service reads the address the
+	// service went live with: it opens no deploy of its own, and the operator
+	// takes the release on the rewritten environment at its own generation.
+	// A release that has started, or one the operator does not hold for every
+	// promoted service (it may be dispatching now), gets the address in a
+	// deploy of its own.
+	err = rollout.PatchAppLocked(ctx, p.Svc.Client, consumer, func(a *appv1alpha1.App) error {
+		if !a.ReleaseHeldBeforeDispatch() || slices.ContainsFunc(promoted, func(name string) bool { return !a.WaitsFor(name) }) {
+			return errReleaseDispatched
+		}
+		return correct(a)
 	})
+	if errors.Is(err, errReleaseDispatched) {
+		err = p.Svc.rollouts().PatchLocked(ctx, p.Svc.Client, consumer, store.TriggerConfigChange, correct)
+	}
 	if errors.Is(err, errInitialPortsChanged) {
 		return nil
 	}

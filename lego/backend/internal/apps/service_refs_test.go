@@ -266,7 +266,7 @@ func TestBlueprintPortReferencesToAnImagePortTargetDefaultToRenderPort(t *testin
 			slug := api.Spec.PlatformSubdomain(api.Name)
 			web := getApp(t, client, "web")
 			checkPortEnv(t, web, slug, tc.wantPort)
-			if raw := web.Annotations[initialPortsAnnotation]; (raw != "") != tc.pending {
+			if raw := web.Annotations[appv1alpha1.AnnotationPendingFirstPorts]; (raw != "") != tc.pending {
 				t.Fatalf("unexpected pending ports: %s", raw)
 			}
 			before := web.ResourceVersion
@@ -345,7 +345,7 @@ func TestBlueprintDroppingReferencesCancelsPortDiscovery(t *testing.T) {
 	if _, err := service.DeployStack(ctx, DeployRequest{Manifest: serviceRefsManifest("    runtime: image\n    image: {url: 'api:1'}\n")}); err != nil {
 		t.Fatal(err)
 	}
-	if getApp(t, client, "web").Annotations[initialPortsAnnotation] == "" {
+	if getApp(t, client, "web").Annotations[appv1alpha1.AnnotationPendingFirstPorts] == "" {
 		t.Fatal("references were not recorded")
 	}
 	without := `
@@ -362,7 +362,7 @@ services:
 	if _, err := service.DeployStack(ctx, DeployRequest{Manifest: without}); err != nil {
 		t.Fatal(err)
 	}
-	if raw, ok := getApp(t, client, "web").Annotations[initialPortsAnnotation]; ok {
+	if raw, ok := getApp(t, client, "web").Annotations[appv1alpha1.AnnotationPendingFirstPorts]; ok {
 		t.Fatalf("record kept after the file dropped its references: %s", raw)
 	}
 }
@@ -526,8 +526,8 @@ func TestInitialPortsRespectLaterEditsAndStaleReads(t *testing.T) {
 				}
 			}
 			got := getApp(t, cl, "web")
-			if got.Annotations[initialPortsAnnotation] != "" || got.Labels[initialPortsLabel] != "" || len(st.deployCalls) != expectedDeploys {
-				t.Fatalf("pending=%q, deploys=%+v", got.Annotations[initialPortsAnnotation], st.deployCalls)
+			if got.Annotations[appv1alpha1.AnnotationPendingFirstPorts] != "" || got.Labels[appv1alpha1.LabelAwaitingFirstPorts] != "" || len(st.deployCalls) != expectedDeploys {
+				t.Fatalf("pending=%q, deploys=%+v", got.Annotations[appv1alpha1.AnnotationPendingFirstPorts], st.deployCalls)
 			}
 			if scenario == "two replicas" || scenario == "suspended" {
 				checkPortEnv(t, got, target.Spec.PlatformSubdomain(target.Name), "8123")
@@ -564,4 +564,165 @@ func TestInitialPortDiscoveryUsesTheResolvedSnapshot(t *testing.T) {
 		t.Fatal(err)
 	}
 	checkPortEnv(t, getApp(t, cl, "web"), slug, "8123")
+}
+
+// Render's open-notebook-render reader, built from its repository or run
+// from its published image.
+const (
+	notebookFromSource = "    runtime: docker\n    repo: https://github.com/lfnovo/open-notebook\n"
+	notebookImage      = "    runtime: image\n    image: {url: 'lfnovo/open_notebook:v1-latest'}\n"
+)
+
+// heldBeforeRollout is a release that builds nothing, held at its gate.
+func heldBeforeRollout(gen int64) appv1alpha1.AppStatus {
+	return appv1alpha1.AppStatus{ReleaseGeneration: gen, Phase: appv1alpha1.PhaseDeploying,
+		ReleaseStart: &appv1alpha1.ReleaseStart{Generation: gen}}
+}
+
+// w22/m1225: Render's open-notebook-render. A web service reads the hostport
+// of a private service the same sync creates, whose image listens on 8000
+// and sets no PORT, and its first deploy waits for that service (w6/189). The
+// operator holds the reader's release at its gate until the address is
+// rewritten, so the rewrite is that release's environment and no deploy of
+// its own: a source-built reader is held before its build, a prebuilt one
+// before its rollout. A release that left its gate, or a reader that served,
+// gets the address in a config_change deploy, as before.
+func TestFirstPortRewriteJoinsAReleaseHeldAtItsGate(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		reader string
+		status func(gen int64) appv1alpha1.AppStatus
+		// unwaited drops the reader's wait for the service.
+		unwaited bool
+		// deploys is how many deploys the rewrite opens.
+		deploys int
+	}{
+		{
+			name:   "source build held before its build",
+			reader: notebookFromSource,
+			status: func(gen int64) appv1alpha1.AppStatus {
+				return appv1alpha1.AppStatus{ReleaseGeneration: gen, Phase: appv1alpha1.PhaseBuilding,
+					BuildHold: &appv1alpha1.BuildHoldStatus{Generation: gen, Cause: appv1alpha1.BuildHoldDatastore}}
+			},
+		},
+		{
+			name:   "prebuilt image held before its rollout",
+			reader: notebookImage,
+			status: heldBeforeRollout,
+		},
+		{
+			// A reader that does not wait for the service (a reference
+			// cycle) is not held for the rewrite, and may be starting now.
+			name:     "held release that does not wait for the service",
+			reader:   notebookImage,
+			status:   heldBeforeRollout,
+			unwaited: true,
+			deploys:  1,
+		},
+		{
+			name:   "source build that started building",
+			reader: notebookFromSource,
+			status: func(gen int64) appv1alpha1.AppStatus {
+				return appv1alpha1.AppStatus{ReleaseGeneration: gen, Phase: appv1alpha1.PhaseBuilding}
+			},
+			deploys: 1,
+		},
+		{
+			name:    "source build held at the rollout gate after it built",
+			reader:  notebookFromSource,
+			status:  heldBeforeRollout,
+			deploys: 1,
+		},
+		{
+			name:   "prebuilt image rolling out",
+			reader: notebookImage,
+			status: func(gen int64) appv1alpha1.AppStatus {
+				return appv1alpha1.AppStatus{ReleaseGeneration: gen, Phase: appv1alpha1.PhaseDeploying,
+					ReleaseStart: &appv1alpha1.ReleaseStart{Generation: gen, StartedAt: "2026-12-26T00:23:30Z"}}
+			},
+			deploys: 1,
+		},
+		{
+			name:   "reader that served",
+			reader: notebookImage,
+			status: func(gen int64) appv1alpha1.AppStatus {
+				return appv1alpha1.AppStatus{ReleaseGeneration: gen, Phase: appv1alpha1.PhaseRunning, ActiveRevision: fmt.Sprintf("rev-%d", gen)}
+			},
+			deploys: 1,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			st := &recordingStore{}
+			svc, cl := newService(st, managedApp("open-notebook", "srv-notebook"))
+			manifest := `
+services:
+  - name: open-notebook
+    type: web
+` + tc.reader + `    envVars:
+      - key: SURREAL_ADDRESS
+        fromService: {type: pserv, name: surrealdb, property: hostport}
+  - name: surrealdb
+    type: pserv
+    runtime: docker
+    repo: https://github.com/render-examples/open-notebook-render
+`
+			if _, err := svc.DeployStack(ctx, DeployRequest{Manifest: manifest}); err != nil {
+				t.Fatal(err)
+			}
+			st.deployCalls = nil
+			surreal := getApp(t, cl, "surrealdb")
+			slug := surreal.Spec.PlatformSubdomain(surreal.Name)
+			reader := getApp(t, cl, "open-notebook")
+			if got, _ := envValue(reader, "SURREAL_ADDRESS"); got != slug+":10000" {
+				t.Fatalf("seeded SURREAL_ADDRESS = %q, want Render's default %s:10000", got, slug)
+			}
+			if !slices.Contains(strings.Split(reader.Annotations[appv1alpha1.AnnotationWaitForServices], ","), surreal.Name) {
+				t.Fatalf("reader waits for %q, want it to wait for surrealdb", reader.Annotations[appv1alpha1.AnnotationWaitForServices])
+			}
+			gen, ok := appv1alpha1.GenerationAnnotation(reader, appv1alpha1.AnnotationReleaseGeneration)
+			if !ok {
+				t.Fatal("the sync requested no release of the reader")
+			}
+			// The operator adopted the sync's release and holds it, or let it go.
+			reader.Status = tc.status(gen)
+			if tc.unwaited {
+				delete(reader.Annotations, appv1alpha1.AnnotationWaitForServices)
+			}
+			if err := cl.Update(ctx, reader); err != nil {
+				t.Fatal(err)
+			}
+			// SurrealDB is promoted on the port its process listens on.
+			surreal.Status.ServingNetwork = &appv1alpha1.ImageNetworkStatus{Revision: "r1", PrimaryPort: 8000, Ports: []int32{8000}}
+			if err := cl.Update(ctx, surreal); err != nil {
+				t.Fatal(err)
+			}
+			if err := (&InitialServicePorts{Svc: svc}).tick(ctx); err != nil {
+				t.Fatal(err)
+			}
+			got := getApp(t, cl, "open-notebook")
+			if value, _ := envValue(got, "SURREAL_ADDRESS"); value != slug+":8000" {
+				t.Fatalf("SURREAL_ADDRESS = %q, want %s:8000, the port surrealdb serves", value, slug)
+			}
+			if _, pending := got.Annotations[appv1alpha1.AnnotationPendingFirstPorts]; pending {
+				t.Fatal("the rewrite left the reader's pending record, which keeps it at its gate")
+			}
+			if len(st.deployCalls) != tc.deploys {
+				t.Fatalf("the rewrite opened %+v, want %d deploys", st.deployCalls, tc.deploys)
+			}
+			stamped, _ := appv1alpha1.GenerationAnnotation(got, appv1alpha1.AnnotationReleaseGeneration)
+			if tc.deploys == 0 {
+				if stamped != gen {
+					t.Fatalf("release stamp = %d, want the sync's release %d to run the rewrite", stamped, gen)
+				}
+				if raw, saved := got.Annotations[appv1alpha1.AnnotationPendingSourceGeneration]; saved {
+					t.Fatalf("pending-source %s: the rewrite was held for a deploy that never comes", raw)
+				}
+				return
+			}
+			if st.deployCalls[0].Trigger != store.TriggerConfigChange {
+				t.Fatalf("deploys %+v: want one config_change release", st.deployCalls)
+			}
+		})
+	}
 }

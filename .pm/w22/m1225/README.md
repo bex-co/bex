@@ -1,14 +1,14 @@
 # w22 · m1225 — A Blueprint reader of a private service's address starts on the port that service listens on, as on Render: `open-notebook-render` goes live
 
-**Worker:** worker22 **Goal:** a service that reads a private service's `hostport` or `port` through `fromService` runs its first deploy against the port that service was detected on, so Render's own `open-notebook-render` template (and `librechat-render` and `open-archiver`, which read Meilisearch's 7700 and Tika's 9998 the same way) goes live on bex with one deploy per service. **Status:** todo
+**Worker:** worker22 **Goal:** a service that reads a private service's `hostport` or `port` through `fromService` runs its first deploy against the port that service was detected on, so Render's own `open-notebook-render` template (and `librechat-render` and `open-archiver`, which read Meilisearch's 7700 and Tika's 9998 the same way) goes live on bex with one deploy per service. **Status:** todo (t001, t002, t003 done)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | A reader's first release, held for its private service, runs on that service's detected port | 2h30m | — |
-| [t002](t002.md) | A deploy waiting behind a release that fails still runs | 1h30m | — |
-| [t003](t003.md) | `render-examples-live.sh` outlives its 15-minute bearer: a run longer than that still reads its deploys and cleans up | 45m | — |
+| [t001](done/t001.md) | A reader's first release, held for its private service, runs on that service's detected port — **DONE** | 2h30m | — |
+| [t002](done/t002.md) | A deploy waiting behind a release that fails still runs — **DONE** | 1h30m | — |
+| [t003](done/t003.md) | `render-examples-live.sh` outlives its 15-minute bearer: a run longer than that still reads its deploys and cleans up — **DONE** | 45m | — |
 | [t004](t004.md) | Production: `open-notebook-render` goes live, the ledger records it, and #500 closes | 45m | t001, t002, t003 |
 | [t005](t005.md) | Render parity | 30m | t004 |
 | [t006](t006.md) | Simplify | 15m | t005 |

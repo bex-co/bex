@@ -3442,6 +3442,7 @@ func (r *AppReconciler) reconcileKubernetesRuntime(ctx context.Context, app *app
 	// (disk_holder.go). The old instance serves meanwhile, and the next pass
 	// writes the template.
 	if holdWait > 0 {
+		reportReleaseAwaitingDisk(app, image)
 		return ctrl.Result{RequeueAfter: holdWait}, updateStatusIfChanged(ctx, r.Client, app)
 	}
 	// The k8s core Service (ClusterIP) that fronts the App's pods, and the one
@@ -4697,10 +4698,30 @@ const reasonProgressDeadlineExceeded = "ProgressDeadlineExceeded"
 // rollout completed. Scaling the Deployment afterwards leaves it in place.
 const reasonNewReplicaSetAvailable = "NewReplicaSetAvailable"
 
+// reportReleaseAwaitingDisk reports a release whose rollout waits for its
+// disk holder. One adopted behind a first release that failed reads Deploying
+// from that pass on: Failed beside its generation would be the failed
+// release's verdict, and bex-api would close its deploy with it before it
+// rolled (w22/m1225).
+func reportReleaseAwaitingDisk(app *appv1alpha1.App, image string) {
+	if app.Status.Phase == appv1alpha1.PhaseFailed && !releaseSettledFailed(app) {
+		app.Status.Phase = appv1alpha1.PhaseDeploying
+		stampNotReadyCondition(app, "Deploying", "Reconciling Deployment for "+image)
+	}
+}
+
+// releaseSettledFailed reports a failed rollout or pre-deploy verdict stored
+// for app's current release.
+func releaseSettledFailed(app *appv1alpha1.App) bool {
+	gen := releaseGeneration(app)
+	return rolloutFailedFor(app, gen) || preDeployFailedFor(app, gen)
+}
+
 // progressDeadlineExceeded returns Kubernetes' Progressing=False
-// ProgressDeadlineExceeded verdict, or nil — the operator's own
-// rolloutBudgetSeconds projected onto Deployment.spec.progressDeadlineSeconds.
-func progressDeadlineExceeded(dep *appsv1.Deployment) *appsv1.DeploymentCondition {
+// ProgressDeadlineExceeded verdict for app's release, or nil — the operator's
+// own rolloutBudgetSeconds projected onto
+// Deployment.spec.progressDeadlineSeconds.
+func progressDeadlineExceeded(app *appv1alpha1.App, dep *appsv1.Deployment) *appsv1.DeploymentCondition {
 	// A status the deployment controller has not observed for the current
 	// template still carries the previous rollout's verdict: the pass that
 	// writes a new release reads it before the controller resets Progressing,
@@ -4709,11 +4730,32 @@ func progressDeadlineExceeded(dep *appsv1.Deployment) *appsv1.DeploymentConditio
 	if dep == nil || dep.Status.ObservedGeneration < dep.Generation {
 		return nil
 	}
-	if c := deploymentCondition(dep, appsv1.DeploymentProgressing); c != nil &&
-		c.Status == corev1.ConditionFalse && c.Reason == reasonProgressDeadlineExceeded {
-		return c
+	c := deploymentCondition(dep, appsv1.DeploymentProgressing)
+	if c == nil || c.Status != corev1.ConditionFalse || c.Reason != reasonProgressDeadlineExceeded {
+		return nil
 	}
-	return nil
+	// So does one it observed while a Recreate rollout (a service with a
+	// disk) waits for the old instances to go: the controller resets
+	// Progressing only when it creates the new ReplicaSet. Behind a release
+	// that failed, a verdict from before the second the release's own rollout
+	// began is that release's (the condition keeps whole seconds; the
+	// release's own comes a progress deadline after its start), and the
+	// release waiting behind it would otherwise fail with it and never run
+	// (w22/m1225).
+	if followsFailedRelease(app) && c.LastTransitionTime.Time.Before(app.Status.ReleaseRollout.StartedAt.Truncate(time.Second)) {
+		return nil
+	}
+	return c
+}
+
+// followsFailedRelease reports that app's current release has begun its own
+// rollout after an earlier release settled failed.
+func followsFailedRelease(app *appv1alpha1.App) bool {
+	gen := releaseGeneration(app)
+	rec := app.Status.ReleaseRollout
+	verdict := meta.FindStatusCondition(app.Status.Conditions, appv1alpha1.ConditionRollout)
+	return rec != nil && rec.Generation == gen &&
+		verdict != nil && verdict.Status == metav1.ConditionFalse && verdict.ObservedGeneration < gen
 }
 
 // deploymentCondition returns dep's condition of type t, nil when it has none.
@@ -4732,7 +4774,7 @@ func deploymentCondition(dep *appsv1.Deployment, t appsv1.DeploymentConditionTyp
 // progress past Render's window, or scaledUpPastDeadline's for the start
 // Kubernetes never times. nil while the release is still within its budget.
 func rolloutDeadline(app *appv1alpha1.App, dep *appsv1.Deployment) *appsv1.DeploymentCondition {
-	if c := progressDeadlineExceeded(dep); c != nil {
+	if c := progressDeadlineExceeded(app, dep); c != nil {
 		return c
 	}
 	if c := releaseWindowPassed(app, dep, time.Now()); c != nil {

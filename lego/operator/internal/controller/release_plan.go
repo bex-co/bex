@@ -401,8 +401,13 @@ func failedFirstRelease(app *appv1alpha1.App) bool {
 	if releaseHasServed(app) {
 		return false
 	}
+	return rolloutFailedFor(app, releaseGeneration(app))
+}
+
+// rolloutFailedFor reports a failed rollout verdict stored for release gen.
+func rolloutFailedFor(app *appv1alpha1.App, gen int64) bool {
 	c := meta.FindStatusCondition(app.Status.Conditions, appv1alpha1.ConditionRollout)
-	return c != nil && c.Status == metav1.ConditionFalse && c.ObservedGeneration == releaseGeneration(app)
+	return c != nil && c.Status == metav1.ConditionFalse && c.ObservedGeneration == gen
 }
 
 // newerReleaseUnserved reports a current release newer than the one that served.
