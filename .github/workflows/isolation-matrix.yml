@@ -60,13 +60,14 @@ permissions:
   contents: read
   issues: write
 
-concurrency:
-  # Two overlapping runs would race each other's probe pods and workspaces.
-  group: isolation-matrix
-  cancel-in-progress: false
+# Concurrency is the matrix job's, not the run's: every deploy run's completion
+# starts a run here, and a run-level group let a later deploy that is not due
+# cancel a pending one that is.
 
 jobs:
   due:
+    # A cancelled or failed deploy run put nothing new live: skip without a runner.
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 10
     permissions:
@@ -87,7 +88,6 @@ jobs:
       - id: due
         env:
           EVENT: ${{ github.event_name }}
-          CONCLUSION: ${{ github.event.workflow_run.conclusion }}
           DEPLOYED: ${{ github.event.workflow_run.head_sha }}
           SAME_REPO: ${{ github.event.workflow_run.head_repository.full_name == github.repository }}
         run: |
@@ -95,8 +95,8 @@ jobs:
             echo "due=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          if [ "$CONCLUSION" != success ] || [ "$SAME_REPO" != true ]; then
-            echo "::notice::the deploy run concluded ${CONCLUSION:-unknown}; nothing new went live to verify"
+          if [ "$SAME_REPO" != true ]; then
+            echo "::notice::the deploy run came from another repository; nothing of ours went live"
             echo "due=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
@@ -109,6 +109,12 @@ jobs:
   isolation-matrix:
     needs: due
     if: needs.due.outputs.due == 'true'
+    # Two overlapping runs would race each other's probe pods and workspaces. A
+    # pending run is replaced only by a newer one that is also due, and that one
+    # tests the newer production.
+    concurrency:
+      group: isolation-matrix
+      cancel-in-progress: false
     runs-on: ubuntu-24.04-arm
     # Main-only and reviewer-free, so the schedule never waits for a human.
     environment: production-observe
