@@ -8,8 +8,9 @@ const { createRoot } = require("test-renderer");
 const { ApolloClient, ApolloLink, InMemoryCache } = require("@apollo/client");
 const { ApolloProvider } = require("@apollo/client/react");
 const { print } = require("graphql");
-const { Observable } = require("rxjs");
+const { Observable, timer } = require("rxjs");
 const { compileReactNative, loadAppWith } = require("./load-app");
+const { enableMockTimers } = require("./mock-timers");
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 const listeners = new Set();
 const announcements = [];
@@ -1036,7 +1037,7 @@ test("a workspace list with an error is not a lost membership", async () => {
 });
 
 test("the running poll reads capabilities only", async (t) => {
-  t.mock.timers.enable({ apis: ["Date", "setInterval", "setTimeout"] });
+  enableMockTimers(t, { apis: ["Date", "setInterval", "setTimeout"] });
   const f = await fixture();
   try {
     await f.reply("MobileWorkspaces", workspaceData());
@@ -1056,8 +1057,20 @@ test("the running poll reads capabilities only", async (t) => {
   }
 });
 
+// An rxjs action ends from inside its own timer, as the app's time limit does
+// once it fires: a later tick must not run it again, on every Node 22
+// (scripts/mock-timers.js).
+test("an rxjs action that ran stays done on the mock clock", (t) => {
+  enableMockTimers(t, { apis: ["setInterval"] });
+  let fired = 0;
+  timer(1_000).subscribe(() => fired++);
+  t.mock.timers.tick(1_000);
+  t.mock.timers.tick(1_000);
+  assert.equal(fired, 1);
+});
+
 test("equal-grant polling preserves mounted logs and confirmation until actual expiry", async (t) => {
-  t.mock.timers.enable({
+  enableMockTimers(t, {
     apis: ["Date", "setTimeout", "setInterval"],
     now: 1_800_000_000_000,
   });
@@ -1884,7 +1897,7 @@ async function refuse(f, name, error) {
   });
 }
 function mockPollClock(t) {
-  t.mock.timers.enable({
+  enableMockTimers(t, {
     apis: ["Date", "setTimeout", "setInterval"],
     now: 1_800_000_000_000,
   });

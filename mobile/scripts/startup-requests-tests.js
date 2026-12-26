@@ -11,6 +11,7 @@ const React = require("react");
 const { createRoot } = require("test-renderer");
 const { ApolloProvider } = require("@apollo/client/react");
 const { loadAppWith } = require("./load-app");
+const { enableMockTimers } = require("./mock-timers");
 const authorizeRequest = require("../src/features/auth/authorize-request.json");
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 const h = React.createElement;
@@ -2153,7 +2154,7 @@ test("an invite accepted in the app does not settle for a read that began before
 // --- A network that is connected and passes nothing (requests stay in flight) ---
 const LIMIT = 20_000;
 function mockClock(t) {
-  t.mock.timers.enable({
+  enableMockTimers(t, {
     apis: ["Date", "setTimeout", "setInterval"],
     now: Date.now(),
   });
