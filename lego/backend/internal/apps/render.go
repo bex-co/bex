@@ -187,8 +187,8 @@ type renderService struct {
 	UndeployedChangesApplying bool `json:"undeployedChangesApplying,omitempty"`
 	// UndeployedChangesReason (bex extension, w4/414): why the flag is set.
 	UndeployedChangesReason string `json:"undeployedChangesReason,omitempty"`
-	// ServingImage (bex extension, w4/414): the override image the serving
-	// release runs, when it differs from the saved image.
+	// ServingImage (bex extension, w4/414): the image the service runs, when it
+	// differs from the saved image.
 	ServingImage string   `json:"servingImage,omitempty"`
 	Replicas     int32    `json:"replicas"`
 	Revision     string   `json:"revision,omitempty"`
@@ -750,10 +750,10 @@ func (s *Service) renderService(a AppView) renderService {
 }
 
 // renderServices enriches a page of services through one registry-credential
-// batch query, one read per linked build source (linkedBuildView), metadata
-// projection, and per-service disk id lookup — plus one owner batch lookup when
-// includeOwner is true (REST includes nested owner; MCP omits it to match
-// Render's pinned MCP result contract).
+// batch query, one of the images they run (runningImages), one read per linked
+// build source (linkedBuildView), metadata projection, and per-service disk id
+// lookup — plus one owner batch lookup when includeOwner is true (REST includes
+// nested owner; MCP omits it to match Render's pinned MCP result contract).
 func (s *Service) renderServices(ctx context.Context, apps []AppView, includeOwner bool) []renderService {
 	var owners map[string]resourcemeta.Owner
 	if includeOwner {
@@ -764,9 +764,10 @@ func (s *Service) renderServices(ctx context.Context, apps []AppView, includeOwn
 		owners = resourcemeta.ResolveOwners(ctx, s.Owners, ownerIDs)
 	}
 	credNames := s.resolveCredentialNames(ctx, apps)
-	carriers := map[string]*appv1alpha1.App{}
+	carriers, images := map[string]*appv1alpha1.App{}, s.runningImages(ctx, apps)
 	out := make([]renderService, 0, len(apps))
 	for _, app := range apps {
+		app.ServingImage = cmp.Or(images[app.ID], app.ServingImage)
 		rendered := s.renderService(s.linkedBuildView(ctx, app, carriers))
 		if owner, ok := owners[app.OwnerID]; ok {
 			rendered.Owner = ownerToRender(owner)

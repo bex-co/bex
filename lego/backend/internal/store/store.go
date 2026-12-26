@@ -4669,9 +4669,10 @@ func (s *PGStore) ListDeploys(ctx context.Context, appID string, filter DeployFi
 	return out, rows.Err()
 }
 
-// LatestDeploysByApp returns the newest deploy row per app in appIDs in one
-// query, matching ListDeploys(appID, Limit: 1) ordering (created_at DESC, id DESC).
-func (s *PGStore) LatestDeploysByApp(ctx context.Context, appIDs []string) (map[string]Deploy, error) {
+// LatestDeploysByApp returns the newest deploy row per app in appIDs, of those
+// with one of statuses when any are given, in one query, matching
+// ListDeploys(appID, Limit: 1) ordering (created_at DESC, id DESC).
+func (s *PGStore) LatestDeploysByApp(ctx context.Context, appIDs []string, statuses ...string) (map[string]Deploy, error) {
 	out := make(map[string]Deploy, len(appIDs))
 	if len(appIDs) == 0 {
 		return out, nil
@@ -4679,8 +4680,8 @@ func (s *PGStore) LatestDeploysByApp(ctx context.Context, appIDs []string) (map[
 	rows, err := s.Pool.Query(ctx,
 		`SELECT DISTINCT ON (app_id) `+deployColumns+`
 		 FROM deploys
-		 WHERE app_id = ANY($1)
-		 ORDER BY app_id, created_at DESC, id DESC`, appIDs)
+		 WHERE app_id = ANY($1) AND (cardinality($2::text[]) = 0 OR status = ANY($2))
+		 ORDER BY app_id, created_at DESC, id DESC`, appIDs, append([]string{}, statuses...))
 	if err != nil {
 		return nil, err
 	}

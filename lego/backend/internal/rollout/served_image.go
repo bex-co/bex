@@ -17,7 +17,6 @@ limitations under the License.
 package rollout
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"log"
@@ -151,36 +150,6 @@ func (t *Tracker) selectedRelease(ctx context.Context, lister DeployLister, appI
 		}
 	}
 	return live, false, nil
-}
-
-// ReplacedBuild names the two builds a standard deploy of a, a service linked
-// to a build source, moves it between: the one it runs, which its release in
-// force selected (a rollback, or a settings change that kept one), and the one
-// its link names, as the deploy's row will. Both are "" when the deploy leaves
-// it on its build (a Restart of it), when nothing is selected, and when either
-// build is unknown.
-func (t *Tracker) ReplacedBuild(ctx context.Context, a *appv1alpha1.App) (running, linked string, err error) {
-	lister, appID := t.history(a)
-	if lister == nil || !runsLinkedBuild(a) {
-		return "", "", nil
-	}
-	ref := a.ActiveReleaseConfig()
-	if ref == nil || ref.Image == "" {
-		return "", "", nil
-	}
-	ran, _, err := t.selectedRelease(ctx, lister, appID, a, ref)
-	if err != nil || ran == nil {
-		return "", "", err
-	}
-	running = ran.BuildID
-	if running == "" { // recorded before deploys named their build
-		running = LinkedBuild(ctx, t.Store, appID, a, cmp.Or(ran.ResolvedImage, ref.Image)).BuildID
-	}
-	linked = LinkedBuild(ctx, t.Store, appID, a, a.Spec.BuildSource.Image).BuildID
-	if running == "" || linked == "" || running == linked {
-		return "", "", nil
-	}
-	return running, linked, nil
 }
 
 // changesArtifactSource reports whether a write from before to after changes
@@ -329,15 +298,18 @@ func (t *Tracker) deploysAhead(ctx context.Context, a *appv1alpha1.App) (executi
 	rows, err := lister.ListDeploys(ctx, appID, store.DeployFilter{Statuses: store.OpenDeployStatuses()})
 	for _, d := range rows {
 		switch {
-		case d.AwaitingBuild:
-		case !d.OverlapPending:
+		case inProgress(d):
 			executing = true
-		case d.Generation > 0:
+		case !d.AwaitingBuild && d.Generation > 0:
 			released = true
 		}
 	}
 	return executing, released, err
 }
+
+// inProgress reports whether d, an open deploy, executes: it waits neither for
+// the deploy ahead of it nor for a build source's build.
+func inProgress(d store.Deploy) bool { return !d.AwaitingBuild && !d.OverlapPending }
 
 // SelectImageAhead makes the release a's locked patch opens run what the
 // release last stamped on a runs: the image that one selects (a rollback, a

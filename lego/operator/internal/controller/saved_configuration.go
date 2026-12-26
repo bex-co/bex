@@ -108,7 +108,11 @@ func (r *AppReconciler) reconcileSavedConfigurationStatus(ctx context.Context, r
 	if staged {
 		different, imageOnly, applying = true, false, false
 	}
-	if err := r.recordUndeployedChanges(ctx, app, different, applying, undeployedChangesReason(app, different, imageOnly)); err != nil {
+	reason := undeployedChangesReason(app, different, imageOnly)
+	// Behind an image override nothing saved waits, so the deploy in progress
+	// applies nothing: another override runs its own image (w34-routine/648).
+	applying = applying && reason != appv1alpha1.UndeployedReasonImageOverride
+	if err := r.recordUndeployedChanges(ctx, app, different, applying, reason); err != nil {
 		return ctrl.Result{}, err
 	}
 	// A failed save can restore projected Secrets without ever changing the App

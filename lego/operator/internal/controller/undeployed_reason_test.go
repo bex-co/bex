@@ -17,9 +17,15 @@ limitations under the License.
 package controller
 
 import (
+	"context"
 	"testing"
 
+	appsv1 "k8s.io/api/apps/v1"
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
@@ -57,4 +63,52 @@ func TestUndeployedChangesReason(t *testing.T) {
 			}
 		})
 	}
+}
+
+// w34-routine/648: while an image deploy rolls out over another one, nothing
+// saved is on its way, so the service page goes on naming the image that runs
+// and does not say that saved changes go live. A setting saved with it does.
+func TestAnImageDeployOverAnotherAppliesNoSavedChange(t *testing.T) {
+	ctx := context.Background()
+	app := &appv1alpha1.App{
+		ObjectMeta: metav1.ObjectMeta{Name: "web", Namespace: snapshotTestNS, UID: "web-uid", Generation: 3, Labels: map[string]string{labelWorkspace: snapshotTestNS},
+			Annotations: map[string]string{appv1alpha1.AnnotationReleaseGeneration: "3"}},
+		Spec: appv1alpha1.AppSpec{Image: "img:v1", Port: 3000, Replicas: 1,
+			ReleaseConfig: &appv1alpha1.ReleaseConfigReference{Generation: 3, Image: "img:v9"}},
+		Status: appv1alpha1.AppStatus{Phase: appv1alpha1.PhaseDeploying, ActiveRevision: "rev-2", ReleaseGeneration: 3, SelectedReleaseGeneration: 3, ConfigSnapshotGeneration: 2},
+	}
+	cl := fake.NewClientBuilder().WithScheme(deletionScheme(t)).WithStatusSubresource(app).WithObjects(app).Build()
+	r := &AppReconciler{Client: cl, Scheme: cl.Scheme(), Mode: ModeKubernetes}
+	for release, image := range map[int64]string{2: "img:v8", 3: "img:v9"} {
+		served := app.DeepCopy()
+		served.Status.ReleaseGeneration = release
+		dep := &appsv1.Deployment{}
+		applyDeploymentSpec(dep, served, deploymentParams{image: image, port: 3000, replicas: 1})
+		if err := r.recordReleasePodTemplate(ctx, served, dep.Spec.Template); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(when, reason string, applying bool) {
+		t.Helper()
+		key := client.ObjectKeyFromObject(app)
+		if _, err := r.reconcileSavedConfigurationStatus(ctx, ctrl.Request{NamespacedName: key}); err != nil {
+			t.Fatal(err)
+		}
+		if err := cl.Get(ctx, key, app); err != nil {
+			t.Fatal(err)
+		}
+		if got, want := savedConfigurationStatusOf(&app.Status), (savedConfigurationStatus{true, applying, reason}); got != want {
+			t.Errorf("%s: %+v, want %+v", when, got, want)
+		}
+	}
+	check("an image deploy over another", appv1alpha1.UndeployedReasonImageOverride, false)
+
+	app.Spec.ReleaseConfig = nil
+	if err := cl.Update(ctx, app); err != nil {
+		t.Fatal(err)
+	}
+	if err := cl.Delete(ctx, &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: app.Namespace, Name: appv1alpha1.ReleaseRecordName(app.Name, 3)}}); err != nil {
+		t.Fatal(err)
+	}
+	check("a standard deploy over an image deploy", appv1alpha1.UndeployedReasonSaved, true)
 }

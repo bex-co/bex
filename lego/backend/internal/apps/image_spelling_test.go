@@ -22,6 +22,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/store"
@@ -213,11 +214,11 @@ func TestServingImageIgnoresTheSavedImagesSpelling(t *testing.T) {
 		app.Generation = 2
 		app.Spec.Image = shortWhoami
 		app.Spec.ReleaseConfig = &appv1alpha1.ReleaseConfigReference{Generation: 2, Image: tc.serving}
-		app.Status.ReleaseGeneration, app.Status.SelectedReleaseGeneration = 2, 2
+		app.Status.ReleaseGeneration, app.Status.SelectedReleaseGeneration, app.Status.ActiveRevision = 2, 2, "rev-2"
 		if tc.source != "" {
 			app.Status.VerifiedImage = &appv1alpha1.VerifiedImageStatus{Image: tc.serving, Source: tc.source}
 		}
-		if got := servingImage(app); got != tc.want {
+		if got := viewAt(app, time.Now()).ServingImage; got != tc.want {
 			t.Errorf("%s: servingImage = %q, want %q", tc.name, got, tc.want)
 		}
 	}

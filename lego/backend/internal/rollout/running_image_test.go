@@ -1,0 +1,204 @@
+/*
+Copyright 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package rollout
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"testing"
+
+	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/store"
+	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
+)
+
+// runningStore adds the bulk read of live deploys to liveStore's history.
+type runningStore struct{ liveStore }
+
+func (s *runningStore) LatestDeploysByApp(ctx context.Context, appIDs []string, statuses ...string) (map[string]store.Deploy, error) {
+	rows, err := s.ListDeploys(ctx, appIDs[0], store.DeployFilter{Statuses: statuses})
+	if err != nil || len(rows) == 0 {
+		return nil, err
+	}
+	return map[string]store.Deploy{appIDs[0]: rows[0]}, nil
+}
+
+// w34-routine/648: the image bex says a service runs is its live deploy's, and
+// the one a standard deploy replaces is that one or the one the deploy in
+// progress is putting live. Neither is the selection a canceled or failed
+// deploy left on the App. TestPGServingImageNamesWhatRuns walks the ordinary
+// cases on every surface; these are the ones it cannot set up.
+func TestTheImageAServiceRuns(t *testing.T) {
+	const (
+		sha      = "sha256:9b2c0d6e3f4a5b6c7d8e9f00112233445566778899aabbccddeeff0011223344"
+		digest   = "docker.io/library/busybox@" + sha
+		earlier  = "docker.io/library/busybox:1.35"
+		platform = "zot.bex-registry.svc:5000/tea-1/srv-web:gen-3@" + sha
+	)
+	live := func(d store.Deploy) store.Deploy {
+		d.Generation, d.Status, d.ResolvedImage = 3, store.DeployLive, cmp.Or(d.ResolvedImage, d.Image)
+		return d
+	}
+	ahead := func(status string) store.Deploy {
+		return store.Deploy{Generation: 4, Trigger: store.TriggerAPI, Status: status, Image: overrideTag}
+	}
+	failed, rolling := ahead(store.DeployUpdateFailed), ahead(store.DeployUpdateInProgress)
+	selected := &appv1alpha1.ReleaseConfigReference{Generation: 4, Image: overrideTag}
+	standard := live(store.Deploy{Trigger: store.TriggerAPI, Image: savedTag, ResolvedImage: digest})
+	restart := live(store.Deploy{Trigger: store.TriggerRestart, Image: digest, ResolvedImage: digest})
+	pulledSaved := store.Deploy{Generation: 2, Status: store.DeployDeactivated, Image: savedTag, ResolvedImage: savedTag, ImageSHA: sha}
+	for _, tc := range []struct {
+		name     string
+		ref      *appv1alpha1.ReleaseConfigReference
+		rows     []store.Deploy
+		tweak    func(*appv1alpha1.App)
+		runs     string // "" for the saved image
+		replaces string // what runs unless given
+		rolling  bool
+	}{
+		{name: "a failed image deploy over the saved image", ref: selected, rows: []store.Deploy{failed, standard}},
+		{name: "an image deploy in progress", ref: selected, rows: []store.Deploy{rolling, standard}, replaces: overrideTag, rolling: true},
+		{name: "one the Override policy lets a new deploy end", ref: selected, rows: []store.Deploy{rolling, live(store.Deploy{Image: earlier})}, runs: earlier,
+			tweak: func(a *appv1alpha1.App) {
+				a.Labels[appv1alpha1.LabelOverlappingDeployPolicy] = appv1alpha1.OverlappingDeployPolicyOverride
+			}},
+		{name: "a deploy that only waits", ref: selected, rows: []store.Deploy{{Status: store.DeployQueued, OverlapPending: true, Image: overrideTag}, standard}},
+		{name: "a Restart of the saved tag's digest", ref: selected, rows: []store.Deploy{failed, restart, pulledSaved}},
+		{name: "a Restart of an image deploy that sent the digest the saved tag had", ref: selected, runs: digest,
+			rows: []store.Deploy{failed, restart, {Generation: 2, Status: store.DeployDeactivated, Trigger: store.TriggerAPI, Image: digest, ResolvedImage: digest}, pulledSaved}},
+		{name: "a digest an image deploy sent, which the saved tag had", ref: selected, runs: digest,
+			rows: []store.Deploy{failed, live(store.Deploy{Trigger: store.TriggerAPI, Image: digest}), pulledSaved}},
+		{name: "a Restart of another image's digest", ref: selected, rows: []store.Deploy{failed, restart}, runs: digest},
+		{name: "a rollback to another tag", ref: selected, runs: "docker.io/library/busybox@" + sha,
+			rows: []store.Deploy{failed, live(store.Deploy{Trigger: store.TriggerRollback, RollbackOf: "dep-1", Image: earlier, ResolvedImage: earlier, ImageSHA: sha})}},
+		{name: "a rollback to an older digest of the saved tag", ref: selected,
+			rows: []store.Deploy{failed, live(store.Deploy{Trigger: store.TriggerRollback, RollbackOf: "dep-1", Image: savedTag, ResolvedImage: digest})}},
+		{name: "a failed standard deploy over an image deploy", rows: []store.Deploy{{Generation: 4, Status: store.DeployUpdateFailed, Image: savedTag}, live(store.Deploy{Image: overrideTag})}, runs: overrideTag},
+		{name: "a build from before the service ran an image", rows: []store.Deploy{failed, live(store.Deploy{Image: platform, ResolvedImage: platform})}, ref: selected},
+		{name: "nothing is live", ref: selected, rows: []store.Deploy{failed}, tweak: func(a *appv1alpha1.App) { a.Status.ActiveRevision = "" }},
+		{name: "an image saved since the live deploy", rows: []store.Deploy{live(store.Deploy{Image: earlier})}, runs: earlier, tweak: func(a *appv1alpha1.App) {
+			a.Status.ActiveRevision = "rev-4"
+			a.Annotations[appv1alpha1.AnnotationPendingSourceGeneration] = "5"
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, a := selectedImageFixture(t, tc.ref, 3, tc.tweak)
+			ctx, tr := context.Background(), &Tracker{Store: &runningStore{liveStore{live: tc.rows}}}
+			runs, ok := ServingImage(a)
+			if !ok {
+				images, err := tr.RunningImages(ctx, []*appv1alpha1.App{a})
+				if err != nil {
+					t.Fatal(err)
+				}
+				runs = images["srv-web"]
+			}
+			if runs != tc.runs {
+				t.Errorf("it runs %q, want %q", runs, tc.runs)
+			}
+			want := tc.replaces
+			if want == "" {
+				want = tc.runs
+			}
+			if image, rolling, err := tr.ReplacedImage(ctx, a); err != nil || image != want || rolling != tc.rolling {
+				t.Errorf("ReplacedImage = %q, %v, %v; want %q, %v", image, rolling, err, want, tc.rolling)
+			}
+		})
+	}
+
+	_, a := selectedImageFixture(t, selected, 3, nil)
+	boom := errors.New("db down")
+	broken := &Tracker{Store: &runningStore{liveStore{err: boom}}}
+	if _, err := broken.RunningImages(context.Background(), []*appv1alpha1.App{a}); !errors.Is(err, boom) {
+		t.Errorf("RunningImages: err = %v, want %v", err, boom)
+	}
+	if _, _, err := broken.ReplacedImage(context.Background(), a); !errors.Is(err, boom) {
+		t.Errorf("ReplacedImage: err = %v, want %v", err, boom)
+	}
+}
+
+// w34-routine/644: a standard deploy, such as a Blueprint sync's, moves a
+// linked service off the build it runs, or the deploy in progress is putting
+// live, so the sync's plan names that build and the link's. A Restart of the
+// link's build moves nothing, and neither does a rollback that failed.
+func TestReplacedBuild(t *testing.T) {
+	const (
+		link = "docker.io/acme/web:v2"
+		ran1 = "docker.io/acme/web@sha256:1111"
+		ran2 = "docker.io/acme/web@sha256:2222"
+	)
+	selects := func(image string) *appv1alpha1.ReleaseConfigReference {
+		return &appv1alpha1.ReleaseConfigReference{Generation: 4, SourceGeneration: 2, Image: image}
+	}
+	row := func(generation int64, trigger, status, image, build string) store.Deploy {
+		return store.Deploy{Generation: generation, Trigger: trigger, Status: status, ResolvedImage: image, BuildID: build}
+	}
+	before := row(3, store.TriggerAPI, store.DeployLive, ran2, "bld-2")
+	for _, tc := range []struct {
+		name  string
+		ref   *appv1alpha1.ReleaseConfigReference
+		rows  []store.Deploy
+		tweak func(*appv1alpha1.App)
+		want  string // the build replaced; "" for none
+		rolls bool   // it is still rolling out
+	}{
+		{name: "a rollback serves", ref: selects(ran1), rows: []store.Deploy{row(4, store.TriggerRollback, store.DeployLive, ran1, "bld-1")}, want: "bld-1"},
+		{name: "a rollback is still rolling out", ref: selects(ran1), rows: []store.Deploy{row(4, store.TriggerRollback, store.DeployUpdateInProgress, "", "bld-1"), before}, want: "bld-1", rolls: true},
+		{name: "a rollback failed", ref: selects(ran1), rows: []store.Deploy{row(4, store.TriggerRollback, store.DeployUpdateFailed, "", "bld-1"), before}},
+		{name: "a rollback whose deploy names no build", ref: selects(ran1), rows: []store.Deploy{row(4, store.TriggerRollback, store.DeployLive, ran1, "")}, want: "bld-1"},
+		{name: "a rollback to an image no build made", ref: selects("zot/own@sha256:9"), rows: []store.Deploy{row(4, store.TriggerRollback, store.DeployLive, "zot/own@sha256:9", "")}},
+		{name: "a Restart serves", ref: selects(ran2), rows: []store.Deploy{row(4, store.TriggerRestart, store.DeployLive, ran2, "bld-2")}},
+		{name: "a standard deploy serves", rows: []store.Deploy{row(4, store.TriggerAPI, store.DeployLive, ran2, "bld-2")}},
+		{name: "a standard deploy failed over a rollback", want: "bld-1",
+			rows: []store.Deploy{row(4, store.TriggerAPI, store.DeployUpdateFailed, "", "bld-2"), row(3, store.TriggerRollback, store.DeployLive, ran1, "bld-1")}},
+		{name: "a standard deploy rolls out over a rollback",
+			rows: []store.Deploy{row(4, store.TriggerAPI, store.DeployUpdateInProgress, "", "bld-2"), row(3, store.TriggerRollback, store.DeployLive, ran1, "bld-1")}},
+		{name: "nothing is live", ref: selects(ran1)},
+		{name: "a prebuilt image", ref: selects(ran1), rows: []store.Deploy{row(4, store.TriggerRollback, store.DeployLive, ran1, "bld-1")},
+			tweak: func(a *appv1alpha1.App) { a.Spec.Image, a.Spec.BuildSource = link, nil }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, a := selectedImageFixture(t, tc.ref, 4, func(a *appv1alpha1.App) {
+				a.Labels[core.LabelTenant] = "tea-1"
+				a.Spec.Image, a.Spec.BuildSource = "", &appv1alpha1.BuildSourceLink{Name: "tea-1-bds-src", Image: link}
+				if tc.tweak != nil {
+					tc.tweak(a)
+				}
+			})
+			builds := map[string]store.CommitInfo{link: {BuildID: "bld-2"}, ran1: {BuildID: "bld-1"}}
+			tr := &Tracker{Store: &linkedStore{liveStore: liveStore{live: tc.rows}, builds: builds}}
+			linked := ""
+			if tc.want != "" {
+				linked = "bld-2"
+			}
+			if from, to, rolling, err := tr.ReplacedBuild(context.Background(), a); err != nil || from != tc.want || to != linked || rolling != tc.rolls {
+				t.Fatalf("ReplacedBuild = %q, %q, %v, %v; want %q, %q, %v", from, to, rolling, err, tc.want, linked, tc.rolls)
+			}
+		})
+	}
+
+	_, a := selectedImageFixture(t, selects(ran1), 4, func(a *appv1alpha1.App) {
+		a.Spec.Image, a.Spec.BuildSource = "", &appv1alpha1.BuildSourceLink{Image: link}
+	})
+	boom := errors.New("db down")
+	if _, _, _, err := (&Tracker{Store: &liveStore{err: boom}}).ReplacedBuild(context.Background(), a); !errors.Is(err, boom) {
+		t.Fatalf("err = %v, want %v", err, boom)
+	}
+	if from, to, _, err := (*Tracker)(nil).ReplacedBuild(context.Background(), a); from != "" || to != "" || err != nil {
+		t.Fatalf("no deploy history: ReplacedBuild = %q, %q, %v; want nothing", from, to, err)
+	}
+}

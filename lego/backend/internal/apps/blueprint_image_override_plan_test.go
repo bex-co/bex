@@ -42,7 +42,7 @@ func TestBlueprintPlanNamesAReplacedImageOverride(t *testing.T) {
 	app := manage(getApp(t, cl, "empty-env"), id.New(id.Service))
 	app.Generation = 4
 	app.Spec.ReleaseConfig = &appv1alpha1.ReleaseConfigReference{Generation: 4, Image: running}
-	app.Status.ReleaseGeneration, app.Status.SelectedReleaseGeneration = 4, 4
+	app.Status.ReleaseGeneration, app.Status.SelectedReleaseGeneration, app.Status.ActiveRevision = 4, 4, "rev-4"
 	svc.Client = fakeClient(serializedBlueprintApp(t, app))
 
 	assertEmptyEnvironmentPlan(t, svc, manifest, app.Name, false)
@@ -136,7 +136,7 @@ func TestBlueprintPlanNamesAReplacedImageWhenTheSyncDeploys(t *testing.T) {
 			app := manage(getApp(t, cl, "empty-env"), id.New(id.Service))
 			app.Generation, app.Spec.Suspended = 4, tc.suspended
 			app.Spec.ReleaseConfig = &appv1alpha1.ReleaseConfigReference{Generation: 4, Image: running}
-			app.Status.ReleaseGeneration, app.Status.SelectedReleaseGeneration = 4, 4
+			app.Status.ReleaseGeneration, app.Status.SelectedReleaseGeneration, app.Status.ActiveRevision = 4, 4, "rev-4"
 			app.Annotations = map[string]string{appv1alpha1.AnnotationReleaseGeneration: "4"}
 			if tc.has != "" {
 				app.Spec.Host = domain

@@ -2845,17 +2845,18 @@ func lastDeployedAtResolve(p graphql.ResolveParams) (any, error) {
 
 // gqlServices projects a GraphQL page of services through linkedBuildView,
 // reading each linked build source at most once per page — matching REST's
-// restServices (w3/070) and MCP's mcpServices (w3/071) — and gives them one
-// shared read of their last deploy times.
+// restServices (w3/070) and MCP's mcpServices (w3/071) — and gives them the
+// images they run and one shared read of their last deploy times.
 func (s *Service) gqlServices(ctx context.Context, apps []AppView) []AppView {
 	if len(apps) == 0 {
 		return apps
 	}
-	carriers := map[string]*appv1alpha1.App{}
+	carriers, images := map[string]*appv1alpha1.App{}, s.runningImages(ctx, apps)
 	lastDeployed := sync.OnceValues(func() (map[string]time.Time, error) { return s.lastDeployedAt(ctx, apps) })
 	out := make([]AppView, len(apps))
 	for i, app := range apps {
 		out[i] = s.linkedBuildView(ctx, app, carriers)
+		out[i].ServingImage = cmp.Or(images[app.ID], app.ServingImage)
 		out[i].lastDeployed = lastDeployed
 	}
 	return out

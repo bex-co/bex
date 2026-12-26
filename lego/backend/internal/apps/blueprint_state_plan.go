@@ -2114,40 +2114,53 @@ func (s *Service) syncDeploysSpec(a *appv1alpha1.App, served, next appv1alpha1.A
 }
 
 // planReplacedRelease names on action what the deploy a sync opens replaces
-// when the release current runs selected it: an image override with the image
-// next declares, or a build of the build source, which a rollback brought back,
-// with the one the link names. A source the sync changes is its own entry.
+// when the settings current saved do not name it: an image deploy's or a
+// rollback's image with the one next declares, or a build of the build source,
+// which a rollback brought back, with the one the link names. A source the sync
+// changes is its own entry.
 func (r *blueprintActionResolver) planReplacedRelease(ctx context.Context, action *BlueprintPlanAction, current *appv1alpha1.App, next appv1alpha1.AppSpec) error {
-	if running := servingImage(current); running != "" && next.Image != "" {
+	image, rolling, err := r.service.rollouts().ReplacedImage(ctx, current)
+	if err != nil {
+		return err
+	}
+	if image != "" && next.Image != "" && !store.SameImageRef(image, next.Image) {
 		setChangedField(action, BlueprintFieldChange{
 			Path: "image",
-			From: store.PublicImageRef(running),
+			From: store.PublicImageRef(image),
 			To:   store.PublicImageRef(next.Image),
 		})
-		appendPlanMessage(action, imageOverrideMessage(running, next.Image))
+		appendPlanMessage(action, replacedImageMessage(image, next.Image, rolling))
 	}
 	if !ptr.Equal(current.Spec.BuildSource, next.BuildSource) {
 		return nil
 	}
-	running, linked, err := r.service.rollouts().ReplacedBuild(ctx, current)
-	if err != nil || running == "" {
+	build, linked, rolling, err := r.service.rollouts().ReplacedBuild(ctx, current)
+	if err != nil || build == "" {
 		return err
 	}
-	setChangedField(action, BlueprintFieldChange{Path: "build", From: running, To: linked})
-	appendPlanMessage(action, replacedBuildMessage(running, linked))
+	setChangedField(action, BlueprintFieldChange{Path: "build", From: build, To: linked})
+	appendPlanMessage(action, replacedBuildMessage(build, linked, rolling))
 	return nil
 }
 
-// imageOverrideMessage says a sync replaces the image override a service is
-// running with the image its manifest declares (w4/m418).
-func imageOverrideMessage(running, declared string) string {
-	return fmt.Sprintf("replaces the running image %s with the declared %s", store.PublicImageRef(running), store.PublicImageRef(declared))
+// replacedImageMessage says a sync replaces the image a service runs, or the
+// deploy in progress is rolling out, with the one its manifest declares
+// (w4/m418).
+func replacedImageMessage(image, declared string, rolling bool) string {
+	return replacedMessage("image", store.PublicImageRef(image), "the declared "+store.PublicImageRef(declared), rolling)
 }
 
-// replacedBuildMessage says a sync replaces the build source build a service is
-// running with the one its link names (w34-routine/644).
-func replacedBuildMessage(running, linked string) string {
-	return fmt.Sprintf("replaces the running build %s with %s", running, linked)
+// replacedBuildMessage says the same of a build source build and the one the
+// service's link names (w34-routine/644).
+func replacedBuildMessage(build, linked string, rolling bool) string {
+	return replacedMessage("build", build, linked, rolling)
+}
+
+func replacedMessage(what, from, to string, rolling bool) string {
+	if rolling {
+		return fmt.Sprintf("replaces the %s %s, which is still rolling out, with %s", what, from, to)
+	}
+	return fmt.Sprintf("replaces the running %s %s with %s", what, from, to)
 }
 
 // generatedCopyMessage names a service's copies of generated values for the

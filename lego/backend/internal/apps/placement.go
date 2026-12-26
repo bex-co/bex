@@ -19,6 +19,7 @@ package apps
 import (
 	"cmp"
 	"context"
+	"log"
 	"slices"
 	"time"
 
@@ -96,14 +97,15 @@ func (s *Service) readViews(ctx context.Context, objects []appv1alpha1.App) ([]A
 // deploy that carries them waits for the one in progress: a setting or an
 // environment save behind a rollback, say (w34-routine/649). The operator sees
 // that deploy only once it runs, and calls them undeployed until then, which
-// asks for a deploy that is already queued.
+// asks for a deploy that is already queued. Behind an image override nothing
+// saved waits.
 func (s *Service) markWaitingChanges(ctx context.Context, views []AppView) error {
 	reader, ok := s.Store.(interface {
 		SavedChangesWaiting(context.Context, []string) ([]string, error)
 	})
 	var undeployed []string
 	for _, v := range views {
-		if v.UndeployedChanges && !v.UndeployedChangesApplying && !v.Suspended {
+		if v.UndeployedChanges && !v.UndeployedChangesApplying && !v.Suspended && v.UndeployedChangesReason != appv1alpha1.UndeployedReasonImageOverride {
 			undeployed = append(undeployed, v.ID)
 		}
 	}
@@ -120,6 +122,24 @@ func (s *Service) markWaitingChanges(ctx context.Context, views []AppView) error
 		}
 	}
 	return nil
+}
+
+// runningImages names the image each service of one answer runs, by service id,
+// where its App does not tell (rollout.ServingImage). Reads and writes answer
+// through it, on every surface. A failed read is logged, since a write it
+// answers has landed.
+func (s *Service) runningImages(ctx context.Context, apps []AppView) map[string]string {
+	var unsettled []*appv1alpha1.App
+	for _, a := range apps {
+		if a.unsettled != nil {
+			unsettled = append(unsettled, a.unsettled)
+		}
+	}
+	images, err := s.rollouts().RunningImages(ctx, unsettled)
+	if err != nil {
+		log.Printf("apps: read what %d services run: %v", len(unsettled), err)
+	}
+	return images
 }
 
 // activityViewer reports whether the caller may read a workspace's service

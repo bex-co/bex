@@ -694,8 +694,10 @@ type AppView struct {
 	// UndeployedChangesReason is why UndeployedChanges is set (w4/414):
 	// "saved" | "image_override" | "historical_release"; empty when false.
 	UndeployedChangesReason string `json:"undeployedChangesReason"`
-	// ServingImage is the image the serving release runs when it differs
-	// from the saved one (a per-deploy override, w4/414); empty otherwise.
+	// ServingImage is the image the service runs when it differs from the
+	// saved one: a deploy's own image, a rollback's, or the one still live
+	// under an image saved since (w4/414). Empty otherwise, and here also when
+	// unsettled is set: the answer then takes it from the live deploy.
 	ServingImage string   `json:"servingImage,omitempty"`
 	URL          string   `json:"url"`
 	URLs         []string `json:"urls"`
@@ -844,6 +846,10 @@ type AppView struct {
 	// answer holds, by service id, once and only when lastDeployedAt is
 	// selected (gqlServices).
 	lastDeployed func() (map[string]time.Time, error)
+	// unsettled is the App when it does not tell which image runs, as while an
+	// image deploy rolls out and after one was canceled or failed
+	// (runningImages, w34-routine/648).
+	unsettled *appv1alpha1.App
 	// DashboardURL is the control-plane detail route, in Render's
 	// `/{web|worker|pserv|static|cron}/{id}` shape (docs/render-artifacts/
 	// dashboard-routes.md). URL above remains the hosted data-plane endpoint;
@@ -1366,44 +1372,12 @@ func effectiveType(specType string) string {
 	return specType
 }
 
-// servingImage is the image the serving release runs when a per-deploy
-// override or historical selection differs from the saved spec.image (w4/414):
-// empty for repo-backed or build-source-linked services, when the active
-// selection equals spec.image, or when it is a digest resolved from spec.image
-// (w34-routine/074).
-func servingImage(a *appv1alpha1.App) string {
-	ref := a.ActiveReleaseConfig()
-	if ref == nil || ref.Image == "" || a.Spec.Image == "" || store.SameImageRef(ref.Image, a.Spec.Image) {
-		return ""
-	}
-	if resolvedFromSavedImage(a, ref.Image) {
-		return ""
-	}
-	// A historical selection (Restart or Rollback, SourceGeneration > 0) whose
-	// served release has already converged with UndeployedChanges == false was
-	// verified by the operator (servesSavedImage) to match spec.image even when
-	// status.verifiedImage or servingNetwork predated digest recording.
-	if ref.SourceGeneration > 0 && !a.Status.UndeployedChanges {
-		if servedGen, ok := appv1alpha1.RevisionGeneration(a.Status.ActiveRevision); ok && servedGen == ref.Generation {
-			return ""
-		}
-	}
-	return ref.Image
-}
-
-func resolvedFromSavedImage(a *appv1alpha1.App, image string) bool {
-	if v := a.Status.VerifiedImage; v != nil && v.Image == image && store.SameImageRef(v.Source, a.Spec.Image) {
-		return true
-	}
-	for _, network := range []*appv1alpha1.ImageNetworkStatus{a.Status.ServingNetwork, a.Status.ImageNetwork} {
-		if network != nil && network.Image == image && store.SameImageRef(network.Source, a.Spec.Image) {
-			return true
-		}
-	}
-	return false
-}
-
 func viewAt(a *appv1alpha1.App, now time.Time) AppView {
+	serving, settled := rollout.ServingImage(a)
+	var unsettled *appv1alpha1.App
+	if !settled {
+		unsettled = a
+	}
 	name := core.AppPublicName(a)
 	appID := publicID(a)
 	created := ""
@@ -1501,7 +1475,8 @@ func viewAt(a *appv1alpha1.App, now time.Time) AppView {
 		UndeployedChanges:         a.Status.UndeployedChanges,
 		UndeployedChangesApplying: a.Status.UndeployedChanges && a.Status.UndeployedChangesApplying,
 		UndeployedChangesReason:   a.Status.UndeployedChangesReason,
-		ServingImage:              servingImage(a),
+		ServingImage:              serving,
+		unsettled:                 unsettled,
 		URL:                       url,
 		PublicRoutingNotice:       publicRoutingNotice(a),
 		// The contract-level derivation (types/v1alpha1) the operator's slug

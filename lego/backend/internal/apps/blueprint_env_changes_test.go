@@ -228,8 +228,10 @@ func TestStoredServiceEnvFilteringKeepsWhatTheSyncReplaces(t *testing.T) {
 		replaced BlueprintFieldChange
 		message  string
 	}{
-		{BlueprintFieldChange{Path: "image", From: "nginx:1.24", To: "nginx:1.27"}, imageOverrideMessage("nginx:1.24", "nginx:1.27")},
-		{BlueprintFieldChange{Path: "build", From: "bld-1", To: "bld-2"}, replacedBuildMessage("bld-1", "bld-2")},
+		{BlueprintFieldChange{Path: "image", From: "nginx:1.24", To: "nginx:1.27"}, "replaces the running image nginx:1.24 with the declared nginx:1.27"},
+		{BlueprintFieldChange{Path: "image", From: "nginx:1.24", To: "nginx:1.27"}, "replaces the image nginx:1.24, which is still rolling out, with the declared nginx:1.27"},
+		{BlueprintFieldChange{Path: "build", From: "bld-1", To: "bld-2"}, "replaces the running build bld-1 with bld-2"},
+		{BlueprintFieldChange{Path: "build", From: "bld-1", To: "bld-2"}, "replaces the build bld-1, which is still rolling out, with bld-2"},
 	} {
 		actions := []BlueprintPlanAction{{
 			Kind: BlueprintResourceService, Operation: BlueprintPlanUpdate,

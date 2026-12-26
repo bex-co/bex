@@ -20,6 +20,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 )
@@ -302,16 +303,22 @@ func (s *Service) filterStoredServiceEnv(ctx context.Context, actions []Blueprin
 				continue
 			}
 			a.ChangedFields[j].EnvChanges = &BlueprintEnvChanges{Partial: true}
+			full := a.Message
 			a.Message = "Environment variables may change on this service."
 			// An image or build replacement shares the message with seeds and
 			// links. What it replaces is also recorded on its own field.
 			for _, change := range a.ChangedFields {
+				var says func(from, to string, rolling bool) string
 				switch {
 				case change.From == "" || change.To == "":
 				case change.Path == "image":
-					appendPlanMessage(a, imageOverrideMessage(change.From, change.To))
+					says = replacedImageMessage
 				case change.Path == "build":
-					appendPlanMessage(a, replacedBuildMessage(change.From, change.To))
+					says = replacedBuildMessage
+				}
+				if says != nil {
+					rolling := strings.Contains(full, says(change.From, change.To, true))
+					appendPlanMessage(a, says(change.From, change.To, rolling))
 				}
 			}
 		}
