@@ -174,8 +174,10 @@ class QALoginTest(unittest.TestCase):
         if cleanup:
             steps = steps + revoke_session()
         (self.root / "steps.json").write_text(json.dumps(steps))
+        # A guard against a login that never ends, not a bound on how long one takes: a redirect
+        # loop's 22 mocked requests outlasted 20 s on a starved CPU (w6/m1172/t005).
         result = subprocess.run(["bash", str(self.root / "scripts/qa-login.sh"), *args],
-                                env=self.env, text=True, capture_output=True, timeout=20)
+                                env=self.env, text=True, capture_output=True, timeout=180)
         self.assertNotIn(PASSWORD, result.stdout + result.stderr)
         self.assertNotIn(EMAIL, result.stdout + result.stderr)
         self.assertEqual(result.returncode == 0, ok, result.stderr)

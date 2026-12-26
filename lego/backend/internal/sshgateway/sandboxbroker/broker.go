@@ -142,6 +142,9 @@ type Broker struct {
 	// own, as direct egress has none (w8-routine/444, w8-routine/445): a
 	// request lives until the sandbox or the upstream ends it.
 	IdleTimeout time.Duration
+	// ServerFirstGrace is serverFirstGrace unless set; a seam, so that a test
+	// decides which comes first, its client's bytes or the grace.
+	ServerFirstGrace time.Duration
 
 	// UpstreamRootCAs overrides system roots for upstream TLS verification
 	// (nil in production uses OS system roots; tests inject a loopback root CA).
@@ -634,7 +637,7 @@ func (b *Broker) serveUnnamed(w http.ResponseWriter, r *http.Request, entry stri
 		upstreamDone = fromUpstream.done
 		return true
 	}
-	grace := time.NewTimer(serverFirstGrace)
+	grace := time.NewTimer(cmp.Or(b.ServerFirstGrace, serverFirstGrace))
 	defer grace.Stop()
 	quiet := time.NewTimer(idle)
 	defer quiet.Stop()

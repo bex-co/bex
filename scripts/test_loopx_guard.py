@@ -702,7 +702,10 @@ class RemoteTest(RemoteFixture):
             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
             env={**os.environ, **GIT_ENV, "CLAUDE_PROJECT_DIR": str(self.repo)},
         )
-        time.sleep(0.3)
+        # Until it says it listens, however long a busy machine takes to start it (w6/m1172/t005).
+        deadline = time.monotonic() + 20
+        while self.listener().get("pid") != proc.pid and proc.poll() is None and time.monotonic() < deadline:
+            time.sleep(0.05)
         self.assertIsNone(proc.poll(), "wait exited before any work landed")
         self.assertEqual(self.listener().get("pid"), proc.pid)
         self.write(".pm/w2/009.md", "note\n")

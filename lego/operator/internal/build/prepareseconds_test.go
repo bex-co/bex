@@ -149,7 +149,10 @@ func TestNativeBuildReportsWhatCameBeforeItsCommand(t *testing.T) {
 // On a cached build the version lines follow the cache's line, which the
 // wrapper prints after the seed's solve, so the silence runs from them, not
 // from the phase's start: the stand-in buildctl holds the cache's line back,
-// then the command's step.
+// then the command's step. Timed from the version lines the silence is about
+// 1.2 s, from the phase's start the whole 2.4 s: the test tells the two apart
+// halfway, since a stalled wrapper reads either line a moment late (0.96 s of
+// 2.41 s on a starved CPU, w6/m1172/t005).
 func TestNativeBuildReportsTheSilenceFromItsVersionLines(t *testing.T) {
 	streamingAwk(t)
 	fifo := filepath.Join(t.TempDir(), "transcript")
@@ -175,7 +178,7 @@ func TestNativeBuildReportsTheSilenceFromItsVersionLines(t *testing.T) {
 	if exit != 0 || terr != nil || serr != nil {
 		t.Fatalf("exit %d, termination message:\n%s", exit, message)
 	}
-	if silent < 1.1 || silent > total-1.1 {
+	if silent < 0.6 || silent > total-0.6 {
 		t.Errorf("silent %.2fs of %.2fs, want the 1.2 s from the version lines alone", silent, total)
 	}
 }

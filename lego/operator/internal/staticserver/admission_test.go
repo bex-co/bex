@@ -135,11 +135,15 @@ func TestAWaitIsShortAndEndsInTheUsualShed(t *testing.T) {
 	held.Wait()
 }
 
+// A waiter waits a minute here, so a request shed at once and one that waited
+// are told apart by far more than a stalled machine adds: at 400 ms against a
+// 100 ms bound, a 210 ms stall read as a wait (w6/m1172/t005).
 func TestWaitersAreBoundedPerClientAndPerReplica(t *testing.T) {
 	g := NewWithT(t)
 	origin := &holdOrigin{release: make(chan struct{})}
 	h := newMultiSiteHandler(origin)
-	h.admission.wait = 400 * time.Millisecond
+	h.admission.wait = time.Minute
+	atOnce := h.admission.wait / 2
 	h.admission.maxPerClient = 2
 	h.admission.maxWaiters = 3
 
@@ -156,7 +160,7 @@ func TestWaitersAreBoundedPerClientAndPerReplica(t *testing.T) {
 	g.Eventually(func() int { h.admission.mu.Lock(); defer h.admission.mu.Unlock(); return h.admission.waiting }, 5*time.Second, time.Millisecond).Should(Equal(2))
 	start := time.Now()
 	g.Expect(serve(h, "site.onbex.co", "/third.html", "198.51.100.1").Code).To(Equal(http.StatusServiceUnavailable))
-	g.Expect(time.Since(start)).To(BeNumerically("<", 100*time.Millisecond), "over the client's waiter cap it is shed at once")
+	g.Expect(time.Since(start)).To(BeNumerically("<", atOnce), "over the client's waiter cap it is shed at once")
 
 	// The replica's waiter cap (3) holds across clients: another client's
 	// waiter takes the last place, the next one is shed at once.
@@ -168,7 +172,7 @@ func TestWaitersAreBoundedPerClientAndPerReplica(t *testing.T) {
 	g.Eventually(func() int { h.admission.mu.Lock(); defer h.admission.mu.Unlock(); return h.admission.waiting }, 5*time.Second, time.Millisecond).Should(Equal(3))
 	start = time.Now()
 	g.Expect(serve(h, "other.onbex.co", "/shed.html", "198.51.100.2").Code).To(Equal(http.StatusServiceUnavailable))
-	g.Expect(time.Since(start)).To(BeNumerically("<", 100*time.Millisecond))
+	g.Expect(time.Since(start)).To(BeNumerically("<", atOnce), "over the replica's waiter cap it is shed at once")
 
 	close(origin.release)
 	all.Wait()

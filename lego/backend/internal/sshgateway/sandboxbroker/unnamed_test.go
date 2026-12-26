@@ -131,23 +131,32 @@ func tlsThrough(t *testing.T, h *transparentHarness, raw net.Conn, br *bufio.Rea
 // whenever it starts. One that sends its ClientHello with the connection, as
 // a TLS client does, is decided before the broker dials anything; one that
 // waits past the grace gets it too, over the dial that waited for a greeting
-// first.
+// first. Each case sets the grace so that which comes first is the case's,
+// not the scheduler's: at 100 ms a stalled test was late for its own "at
+// once" and saw the grace's dial (w6/m1172/t005).
 func TestTransparentUnnamedClientHelloGetsTheCredentialWheneverItComes(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
-		wait  time.Duration
-		dials int
+		grace time.Duration
+		late  bool
 	}{
-		{"at once", 0, 1},
-		{"after the grace", 3 * serverFirstGrace, 2},
+		{"at once", time.Hour, false},
+		{"after the grace", time.Millisecond, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			h := newTransparentHarness(t, allowAllPolicy, []sandbox.BrokerCredential{headerCred("c1")}, nil)
+			h := newTransparentHarness(t, allowAllPolicy, []sandbox.BrokerCredential{headerCred("c1")}, func(b *Broker) {
+				b.ServerFirstGrace = tc.grace
+			})
 			status, body, raw, br := h.connect(t, transparentDst, envoyHeaders(transparentDst))
 			if status != http.StatusOK {
 				t.Fatalf("CONNECT = %d %q, want 200", status, body)
 			}
-			time.Sleep(tc.wait)
+			if tc.late {
+				// The grace's dial, for a server that speaks first, before the client does.
+				if addr := h.dialed(t); addr != transparentDst {
+					t.Fatalf("the grace's dial went to %s, want the original destination %s", addr, transparentDst)
+				}
+			}
 			issuer, got := tlsThrough(t, h, raw, br, "api.example.com")
 			if issuer != "bex-sandbox-broker-ca" || got != "ok /v1/user" {
 				t.Fatalf("issuer %q, body %q; want the Broker CA's leaf and the upstream's answer", issuer, got)
@@ -155,10 +164,8 @@ func TestTransparentUnnamedClientHelloGetsTheCredentialWheneverItComes(t *testin
 			if token := (<-h.upstream).Get("X-Qa-Token"); token != "Bearer fixture-c1" {
 				t.Fatalf("upstream X-Qa-Token = %q, want the credential", token)
 			}
-			for i := range tc.dials {
-				if addr := h.dialed(t); addr != transparentDst {
-					t.Fatalf("dial %d went to %s, want the original destination %s", i+1, addr, transparentDst)
-				}
+			if addr := h.dialed(t); addr != transparentDst {
+				t.Fatalf("the terminated connection's dial went to %s, want the original destination %s", addr, transparentDst)
 			}
 			h.noDial(t)
 			if n := h.requests(t, entryTransparent, outcomeInjected, 1); n != 1 {

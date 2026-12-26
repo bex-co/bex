@@ -98,13 +98,26 @@ func TestADrainingProxyLeavesTheReserveToThePlatform(t *testing.T) {
 				time.Sleep(20 * time.Millisecond)
 			}
 
+			// KeepReserve gives the old pod's streams back on its own ticks, so the
+			// last tenants can hold the reserve until the next one; a stalled
+			// test met that tick late and found Valkey full (w6/m1172/t005). The
+			// reserve is kept once both dials connect within a few ticks.
 			platform := platformValkeyClient(upstream, &corev1.Secret{Data: map[string][]byte{kvPasswordKey: []byte(fixturePlatformPassword)}})
 			defer func() { _ = platform.Close() }()
-			if err := platform.Ping(ctx).Err(); err != nil {
-				t.Fatalf("a platform-user dial during the drain: %v", err)
+			var platformErr, readyErr error
+			for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+				if platformErr = platform.Ping(ctx).Err(); platformErr != nil {
+					continue
+				}
+				if readyErr = kvinternalauth.Check(ctx, kvinternalauth.Config{Upstream: upstream, Password: fixturePassword}); readyErr == nil {
+					break
+				}
 			}
-			if err := kvinternalauth.Check(ctx, kvinternalauth.Config{Upstream: upstream, Password: fixturePassword}); err != nil {
-				t.Fatalf("the new pod's readiness check during the drain: %v", err)
+			if platformErr != nil {
+				t.Fatalf("a platform-user dial during the drain: %v", platformErr)
+			}
+			if readyErr != nil {
+				t.Fatalf("the new pod's readiness check during the drain: %v", readyErr)
 			}
 			if moved != limit {
 				t.Fatalf("only %d of the %d tenants reconnected through the new pod", moved, limit)

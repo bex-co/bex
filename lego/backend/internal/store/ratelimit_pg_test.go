@@ -576,8 +576,10 @@ func TestPGRateLimitConcurrentCallersShareAWorkspaceAllOrNothing(t *testing.T) {
 // w22/129: a Metrics page sends its burst of 15 requests at once, all from one
 // user in one workspace, so every take locks the same two rows. Behind a
 // network whose round trip is rtt, a take that held a row across a round trip
-// would make the burst's last take wait 14 of those holds; holding the rows
-// only inside Postgres, every take returns within two round trips.
+// would make the takes end one hold apart, the last 14 holds after the first;
+// holding the rows only inside Postgres, they all end within two round trips
+// of each other. The spread is what the holds set: a busy machine that stalls
+// the whole burst moves every take's end alike (w6/m1172/t005).
 func TestPGRateLimitBurstHoldsNoRowAcrossARoundTrip(t *testing.T) {
 	direct := newReplayTestStore(t)
 	prefix := fmt.Sprintf("rl-burst-%d:", time.Now().UnixNano())
@@ -615,8 +617,8 @@ func TestPGRateLimitBurstHoldsNoRowAcrossARoundTrip(t *testing.T) {
 	st := NewPGStore(pool)
 
 	now := time.Date(2026, 12, 24, 4, 57, 7, 0, time.UTC)
-	takeAll := func(specs func(i int) []core.RateLimitBucketSpec) []time.Duration {
-		took := make([]time.Duration, burst)
+	takeAll := func(specs func(i int) []core.RateLimitBucketSpec) (took []time.Duration, ended []time.Time) {
+		took, ended = make([]time.Duration, burst), make([]time.Time, burst)
 		errs := make(chan error, burst)
 		start := make(chan struct{})
 		var wg sync.WaitGroup
@@ -627,7 +629,8 @@ func TestPGRateLimitBurstHoldsNoRowAcrossARoundTrip(t *testing.T) {
 				<-start
 				began := time.Now()
 				_, wait, err := st.TakeRateLimitBuckets(ctx, now, 1, specs(i))
-				took[i] = time.Since(began)
+				ended[i] = time.Now()
+				took[i] = ended[i].Sub(began)
 				if err != nil {
 					errs <- err
 				} else if wait != 0 {
@@ -641,7 +644,7 @@ func TestPGRateLimitBurstHoldsNoRowAcrossARoundTrip(t *testing.T) {
 		for err := range errs {
 			t.Fatal(err)
 		}
-		return took
+		return took, ended
 	}
 
 	// Open every connection and prepare the take on it, on rows nobody
@@ -654,13 +657,13 @@ func TestPGRateLimitBurstHoldsNoRowAcrossARoundTrip(t *testing.T) {
 
 	caller := core.RateLimitBucketSpec{Key: prefix + "general:caller:id:qa", RPS: 400.0 / 60.0, Burst: 400, Idle: 10 * time.Minute}
 	workspace := core.RateLimitBucketSpec{Key: prefix + "general:workspace:workspace:tea-qa", RPS: 400.0 / 60.0, Burst: 400, Idle: 10 * time.Minute}
-	took := takeAll(func(int) []core.RateLimitBucketSpec {
+	took, ended := takeAll(func(int) []core.RateLimitBucketSpec {
 		return []core.RateLimitBucketSpec{caller, workspace}
 	})
-	slowest := slices.Max(took)
+	spread := slices.MaxFunc(ended, time.Time.Compare).Sub(slices.MinFunc(ended, time.Time.Compare))
 	t.Logf("the burst's takes returned after %v", took)
-	if slowest >= 2*rtt {
-		t.Fatalf("the burst's slowest take returned after %v, %.1f round trips of %v; want under 2: %v", slowest, float64(slowest)/float64(rtt), rtt, took)
+	if spread >= 2*rtt {
+		t.Fatalf("the burst's takes ended over %v, %.1f round trips of %v; want under 2: %v", spread, float64(spread)/float64(rtt), rtt, took)
 	}
 	peek, err := st.PeekRateLimitBucket(ctx, now, workspace)
 	if err != nil {
