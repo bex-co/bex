@@ -4,7 +4,9 @@
 # not signal container freeze to the controller. patches/image-committer-freeze-first.patch
 # adds SNAPSHOT_KEEP_PAUSED and SNAPSHOT_FROZEN_MARKER support (enabled only for
 # internal BatchSandbox pause snapshots under --freeze-first-pause) while keeping
-# live snapshot behavior unchanged.
+# live snapshot behavior unchanged. patches/image-committer-docker-data.patch
+# and image-committer/ save Docker's data with the sandbox (w9-routine/m1196,
+# ADR104 D6).
 #
 # Stage 1 cross-compiles the stdlib-only Go binary and verifies the pinned
 # nerdctl release tarball for TARGETARCH on the build host; Stage 2 only copies
@@ -35,8 +37,11 @@ RUN git init -q opensandbox \
     && git checkout -q FETCH_HEAD
 
 COPY patches/image-committer-freeze-first.patch /tmp/image-committer-freeze-first.patch
+COPY patches/image-committer-docker-data.patch /tmp/image-committer-docker-data.patch
 RUN cd opensandbox \
-    && git apply --stat --apply /tmp/image-committer-freeze-first.patch
+    && git apply --stat --apply /tmp/image-committer-freeze-first.patch \
+    && git apply --stat --apply /tmp/image-committer-docker-data.patch
+COPY image-committer/ opensandbox/kubernetes/cmd/image-committer/
 
 WORKDIR /src/opensandbox/kubernetes
 RUN mkdir -p /out \

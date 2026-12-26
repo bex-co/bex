@@ -1,0 +1,236 @@
+# Carried patch: the snapshot commit Job reads a sandbox's Docker volume
+# (w9-routine/m1196, docs/ADR104-sandbox-render-parity.md § D4 and § D6).
+#
+# Upstream: https://github.com/alibaba/OpenSandbox
+# Base commit: e95681e791b33b3893033940cbeaa5ab192bf21b (main, 2026-08-02), with
+# bex's other controller patches applied first.
+# Why: /var/lib/docker of a sandbox is an emptyDir, which a commit of the
+# container's filesystem leaves out. For a Pod with the volume bex-docker-data
+# and the annotation bex.co/docker-data, which bex's OpenSandbox server sets when
+# the sandbox can put the data back (patches/server-sandbox-docker.py), the
+# commit Job mounts that one directory of the node read-only, gains
+# DAC_READ_SEARCH and learns the path from SNAPSHOT_DOCKER_DATA
+# (image-committer-docker-data.patch). Every other Pod's Job, and the unpause and
+# stop Jobs, stay as they were.
+#
+# git apply runs from the upstream repo root (paths are kubernetes/...).
+diff --git a/kubernetes/internal/controller/sandboxsnapshot_docker_data.go b/kubernetes/internal/controller/sandboxsnapshot_docker_data.go
+new file mode 100644
+index 0000000..e7a5c2f
+--- /dev/null
++++ b/kubernetes/internal/controller/sandboxsnapshot_docker_data.go
+@@ -0,0 +1,69 @@
++// Copyright 2026.
++//
++// Licensed under the Apache License, Version 2.0 (the "License");
++// you may not use this file except in compliance with the License.
++// You may obtain a copy of the License at
++//
++//     http://www.apache.org/licenses/LICENSE-2.0
++//
++// Unless required by applicable law or agreed to in writing, software
++// distributed under the License is distributed on an "AS IS" BASIS,
++// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++// See the License for the specific language governing permissions and
++// limitations under the License.
++
++package controller
++
++import (
++	"slices"
++
++	batchv1 "k8s.io/api/batch/v1"
++	corev1 "k8s.io/api/core/v1"
++	"k8s.io/apimachinery/pkg/api/resource"
++)
++
++const (
++	// AnnotationDockerData is the server's word, on a sandbox's Pod, that a
++	// sandbox started from its image can put Docker's data back. Without it a
++	// save leaves the volume alone, as it did before.
++	AnnotationDockerData = "bex.co/docker-data"
++	// DockerDataVolume is the emptyDir at /var/lib/docker.
++	DockerDataVolume = "bex-docker-data"
++	// DockerDataMountPath is where the commit Job sees it.
++	DockerDataMountPath = "/run/bex/docker-data"
++	// KubeletPodsDir is the kubelet's own, on every sandbox node.
++	KubeletPodsDir = "/var/lib/kubelet/pods"
++)
++
++// addDockerData gives job the Docker volume of pod to read, and nothing else of
++// the node. The path is made of the Pod's uid and constants.
++func addDockerData(job *batchv1.Job, pod *corev1.Pod) {
++	isDockerData := func(v corev1.Volume) bool {
++		return v.Name == DockerDataVolume && v.EmptyDir != nil && v.EmptyDir.Medium == corev1.StorageMediumDefault
++	}
++	container := slices.IndexFunc(pod.Spec.Containers, func(c corev1.Container) bool {
++		return slices.ContainsFunc(c.VolumeMounts, func(m corev1.VolumeMount) bool { return m.Name == DockerDataVolume })
++	})
++	if pod.Annotations[AnnotationDockerData] == "" || pod.UID == "" || container < 0 || !slices.ContainsFunc(pod.Spec.Volumes, isDockerData) {
++		return
++	}
++	directory := corev1.HostPathDirectory
++	spec := &job.Spec.Template.Spec
++	spec.Volumes = append(spec.Volumes, corev1.Volume{Name: "docker-data", VolumeSource: corev1.VolumeSource{HostPath: &corev1.HostPathVolumeSource{
++		Path: KubeletPodsDir + "/" + string(pod.UID) + "/volumes/kubernetes.io~empty-dir/" + DockerDataVolume,
++		Type: &directory,
++	}}})
++	committer := &spec.Containers[0]
++	committer.VolumeMounts = append(committer.VolumeMounts, corev1.VolumeMount{Name: "docker-data", MountPath: DockerDataMountPath, ReadOnly: true})
++	committer.Env = append(committer.Env, corev1.EnvVar{Name: "SNAPSHOT_DOCKER_DATA", Value: pod.Spec.Containers[container].Name + ":" + DockerDataMountPath})
++	// Docker's containers own their files, with any mode: uid 0 without a
++	// capability cannot read them.
++	committer.SecurityContext.Capabilities.Add = []corev1.Capability{"DAC_READ_SEARCH"}
++	// The Job is bound to the sandbox's node, so the kubelet itself weighs its
++	// requests, and refuses the Pod when the node has none left. It asks for
++	// nothing, and the memory limit keeps its page cache from the sandboxes.
++	committer.Resources = corev1.ResourceRequirements{
++		Requests: corev1.ResourceList{corev1.ResourceCPU: resource.Quantity{}, corev1.ResourceMemory: resource.Quantity{}},
++		Limits:   corev1.ResourceList{corev1.ResourceMemory: resource.MustParse("2Gi")},
++	}
++}
+diff --git a/kubernetes/internal/controller/sandboxsnapshot_docker_data_test.go b/kubernetes/internal/controller/sandboxsnapshot_docker_data_test.go
+new file mode 100644
+index 0000000..1ad5286
+--- /dev/null
++++ b/kubernetes/internal/controller/sandboxsnapshot_docker_data_test.go
+@@ -0,0 +1,127 @@
++// Copyright 2026.
++//
++// Licensed under the Apache License, Version 2.0 (the "License");
++// you may not use this file except in compliance with the License.
++// You may obtain a copy of the License at
++//
++//     http://www.apache.org/licenses/LICENSE-2.0
++//
++// Unless required by applicable law or agreed to in writing, software
++// distributed under the License is distributed on an "AS IS" BASIS,
++// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++// See the License for the specific language governing permissions and
++// limitations under the License.
++
++package controller
++
++import (
++	"context"
++	"testing"
++
++	"github.com/stretchr/testify/assert"
++	"github.com/stretchr/testify/require"
++	batchv1 "k8s.io/api/batch/v1"
++	corev1 "k8s.io/api/core/v1"
++	"k8s.io/apimachinery/pkg/api/resource"
++	"k8s.io/apimachinery/pkg/types"
++	ctrl "sigs.k8s.io/controller-runtime"
++	"sigs.k8s.io/controller-runtime/pkg/client"
++
++	sandboxv1alpha1 "github.com/alibaba/OpenSandbox/sandbox-k8s/apis/sandbox/v1alpha1"
++)
++
++const dockerTestUID = "0b5f3a52-6a4c-4c43-9d2a-3a1f6c1f9f10"
++
++// dockerCommitJob is the commit Job of a pause of a sandbox whose Pod change
++// has edited. The Pod starts as the server makes one that saves Docker's data.
++func dockerCommitJob(t *testing.T, change func(*corev1.Pod)) (*SandboxSnapshotReconciler, *sandboxv1alpha1.SandboxSnapshot, *batchv1.Job) {
++	t.Helper()
++	bs := fastPauseTestBatchSandbox("sbx-1", "tenant-a")
++	pod := ownedRunningPod(bs)
++	pod.UID = types.UID(dockerTestUID)
++	pod.Spec.NodeName = "node-1"
++	pod.Annotations = map[string]string{AnnotationDockerData: "save"}
++	pod.Spec.Volumes = append(pod.Spec.Volumes, corev1.Volume{Name: DockerDataVolume, VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}})
++	pod.Spec.Containers[0].VolumeMounts = []corev1.VolumeMount{{Name: DockerDataVolume, MountPath: "/var/lib/docker"}}
++	change(pod)
++	snap := internalPauseTestSnapshot(bs)
++	snap.Finalizers = []string{SandboxSnapshotFinalizer}
++	snap.Status = sandboxv1alpha1.SandboxSnapshotStatus{}
++	r := newTestSnapshotReconciler(bs, pod, snap)
++	r.SnapshotRegistry = "zot.svc:5000/snapshots"
++	r.SnapshotJobNamespace = saveTestJobNamespace
++	r.FreezeFirstPause = true
++	job := &batchv1.Job{}
++	for range 5 {
++		_, err := r.Reconcile(context.Background(), ctrl.Request{NamespacedName: client.ObjectKeyFromObject(snap)})
++		require.NoError(t, err)
++		if err := r.Get(context.Background(), types.NamespacedName{Namespace: saveTestJobNamespace, Name: r.getJobName(snap)}, job); err == nil {
++			require.NoError(t, r.Get(context.Background(), client.ObjectKeyFromObject(snap), snap))
++			return r, snap, job
++		}
++	}
++	t.Fatal("no commit Job was made")
++	return nil, nil, nil
++}
++
++func TestCommitJobReadsOneDockerVolume(t *testing.T) {
++	r, snap, job := dockerCommitJob(t, func(*corev1.Pod) {})
++	plain, err := r.buildCommitJob(snap)
++	require.NoError(t, err)
++
++	spec, want := job.Spec.Template.Spec, plain.Spec.Template.Spec
++	directory := corev1.HostPathDirectory
++	want.Volumes = append(want.Volumes, corev1.Volume{Name: "docker-data", VolumeSource: corev1.VolumeSource{HostPath: &corev1.HostPathVolumeSource{
++		Path: "/var/lib/kubelet/pods/" + dockerTestUID + "/volumes/kubernetes.io~empty-dir/bex-docker-data",
++		Type: &directory,
++	}}})
++	want.Containers[0].VolumeMounts = append(want.Containers[0].VolumeMounts, corev1.VolumeMount{Name: "docker-data", MountPath: "/run/bex/docker-data", ReadOnly: true})
++	want.Containers[0].Env = append(want.Containers[0].Env, corev1.EnvVar{Name: "SNAPSHOT_DOCKER_DATA", Value: snap.Status.Containers[0].ContainerName + ":/run/bex/docker-data"})
++	want.Containers[0].SecurityContext.Capabilities.Add = []corev1.Capability{"DAC_READ_SEARCH"}
++	assert.Equal(t, want.Volumes, spec.Volumes)
++	assert.Equal(t, want.Containers[0].VolumeMounts, spec.Containers[0].VolumeMounts)
++	assert.Equal(t, want.Containers[0].Env, spec.Containers[0].Env)
++	assert.Equal(t, want.Containers[0].SecurityContext, spec.Containers[0].SecurityContext)
++	for name := range spec.Containers[0].Resources.Limits {
++		request, ok := spec.Containers[0].Resources.Requests[name]
++		assert.True(t, ok && request.IsZero(), "%s: a limit without a request is a request, which a full node refuses", name)
++	}
++	assert.Equal(t, resource.MustParse("2Gi"), spec.Containers[0].Resources.Limits[corev1.ResourceMemory])
++}
++
++// A sandbox that could not put the data back is saved as it was before.
++func TestCommitJobLeavesEveryOtherVolumeAlone(t *testing.T) {
++	for name, change := range map[string]func(*corev1.Pod){
++		"no mark":   func(p *corev1.Pod) { p.Annotations = nil },
++		"no volume": func(p *corev1.Pod) { p.Spec.Volumes = nil },
++		"no mount":  func(p *corev1.Pod) { p.Spec.Containers[0].VolumeMounts = nil },
++		"a tmpfs": func(p *corev1.Pod) {
++			p.Spec.Volumes[len(p.Spec.Volumes)-1].EmptyDir.Medium = corev1.StorageMediumMemory
++		},
++		"another volume": func(p *corev1.Pod) { p.Spec.Volumes[len(p.Spec.Volumes)-1].Name = "data" },
++		"a volume of a kind that is not an emptyDir": func(p *corev1.Pod) {
++			p.Spec.Volumes[len(p.Spec.Volumes)-1].VolumeSource = corev1.VolumeSource{Secret: &corev1.SecretVolumeSource{SecretName: "s"}}
++		},
++	} {
++		t.Run(name, func(t *testing.T) {
++			r, snap, job := dockerCommitJob(t, change)
++			plain, err := r.buildCommitJob(snap)
++			require.NoError(t, err)
++			assert.Equal(t, plain.Spec.Template.Spec, job.Spec.Template.Spec)
++		})
++	}
++}
++
++// Thawing and ending a container need no file of it.
++func TestSettleJobsGetNoDockerVolume(t *testing.T) {
++	r, snap, _ := dockerCommitJob(t, func(*corev1.Pod) {})
++	for _, verb := range []settleVerb{settleThaw, settleStop} {
++		job, err := r.buildSettleJob(snap, verb)
++		require.NoError(t, err)
++		committer := job.Spec.Template.Spec.Containers[0]
++		assert.Empty(t, committer.SecurityContext.Capabilities.Add)
++		for _, volume := range job.Spec.Template.Spec.Volumes {
++			assert.NotEqual(t, "docker-data", volume.Name)
++		}
++	}
++}
+diff --git a/kubernetes/internal/controller/sandboxsnapshot_lifecycle.go b/kubernetes/internal/controller/sandboxsnapshot_lifecycle.go
+index 54ff8d7..f38af2e 100644
+--- a/kubernetes/internal/controller/sandboxsnapshot_lifecycle.go
++++ b/kubernetes/internal/controller/sandboxsnapshot_lifecycle.go
+@@ -101,6 +101,7 @@ func (r *SandboxSnapshotReconciler) handlePending(ctx context.Context, snapshot
+ 		_ = r.updateSnapshotStatus(ctx, snapshot, sandboxv1alpha1.SandboxSnapshotPhaseFailed, "BuildCommitJobFailed", msg)
+ 		return ctrl.Result{}, nil
+ 	}
++	addDockerData(job, pod)
+ 
+ 	existingJob := &batchv1.Job{}
+ 	if err := r.Get(ctx, types.NamespacedName{Namespace: job.Namespace, Name: job.Name}, existingJob); err == nil {

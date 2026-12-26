@@ -1,0 +1,84 @@
+name: sandbox Docker data (save and restore)
+
+# w9-routine/m1196 (ADR104 D6): Docker's images, containers and volumes come
+# back after a sandbox is suspended, and in a sandbox made from a snapshot.
+# scripts/sandbox-docker-save-check.sh builds the OpenSandbox controller, the
+# committer, execd and the sandbox images from this checkout and runs them in a
+# throwaway kind cluster, under the exact gVisor the sandbox pool installs and
+# its runsc-docker handler's flags, so a patch, a gVisor bump or a flag change
+# that breaks the round trip turns red here. The pool's gVisor is x86_64 only,
+# hence ubuntu-latest.
+on:
+  pull_request:
+    paths:
+      - "scripts/sandbox-docker-save-check.sh"
+      - "scripts/lib/sandbox-pool-runsc.sh"
+      - "infra/clusterapi/overlays/hetzner-caph/sandbox-pool.yaml"
+      - "deploy/opensandbox/controller.Dockerfile"
+      - "deploy/opensandbox/image-committer.Dockerfile"
+      - "deploy/opensandbox/image-committer/**"
+      - "deploy/opensandbox/execd.Dockerfile"
+      - "deploy/opensandbox/patches/*.patch"
+      - "deploy/sandbox-base/**"
+      - "deploy/gitops/charts/opensandbox-controller/**"
+      - "deploy/gitops/base/tenant-namespace-clusterroles.yaml"
+      - "deploy/zot/Dockerfile"
+      - "lego/agent-image/Dockerfile"
+      - "lego/agent-image/docker/**"
+      - "lego/backend/cmd/bex-docker-restore/**"
+      - "lego/backend/internal/sandboxdir/**"
+      - ".github/workflows/sandbox-docker-save.yml"
+  push:
+    branches: [main]
+    paths:
+      - "scripts/sandbox-docker-save-check.sh"
+      - "scripts/lib/sandbox-pool-runsc.sh"
+      - "infra/clusterapi/overlays/hetzner-caph/sandbox-pool.yaml"
+      - "deploy/opensandbox/controller.Dockerfile"
+      - "deploy/opensandbox/image-committer.Dockerfile"
+      - "deploy/opensandbox/image-committer/**"
+      - "deploy/opensandbox/execd.Dockerfile"
+      - "deploy/opensandbox/patches/*.patch"
+      - "deploy/sandbox-base/**"
+      - "deploy/gitops/charts/opensandbox-controller/**"
+      - "deploy/gitops/base/tenant-namespace-clusterroles.yaml"
+      - "deploy/zot/Dockerfile"
+      - "lego/agent-image/Dockerfile"
+      - "lego/agent-image/docker/**"
+      - "lego/backend/cmd/bex-docker-restore/**"
+      - "lego/backend/internal/sandboxdir/**"
+      - ".github/workflows/sandbox-docker-save.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sandbox-docker-save-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  saved-data:
+    # Public-repo safety (github-actions-validate.sh rule 7): fork PR heads never run this job.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        docker: ["27", "28", "29"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          filter: blob:none
+          sparse-checkout: |
+            deploy/gitops/base
+            deploy/gitops/charts/opensandbox-controller
+            deploy/opensandbox
+            deploy/sandbox-base
+            deploy/zot
+            infra/clusterapi/overlays/hetzner-caph
+            lego
+            scripts
+      - name: Docker ${{ matrix.docker }}'s data comes back after a suspension and from a snapshot
+        run: bash scripts/sandbox-docker-save-check.sh --docker "${{ matrix.docker }}"

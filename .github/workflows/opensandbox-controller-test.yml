@@ -8,6 +8,8 @@ on:
     paths:
       - "deploy/opensandbox/controller.Dockerfile"
       - "deploy/opensandbox/image-committer.Dockerfile"
+      - "deploy/opensandbox/image-committer/**"
+      - "lego/backend/cmd/bex-docker-restore/**"
       - "deploy/opensandbox/patches/**"
       - ".github/workflows/opensandbox-controller-test.yml"
   push:
@@ -15,6 +17,8 @@ on:
     paths:
       - "deploy/opensandbox/controller.Dockerfile"
       - "deploy/opensandbox/image-committer.Dockerfile"
+      - "deploy/opensandbox/image-committer/**"
+      - "lego/backend/cmd/bex-docker-restore/**"
       - "deploy/opensandbox/patches/**"
       - ".github/workflows/opensandbox-controller-test.yml"
   workflow_call: {}
@@ -62,7 +66,10 @@ jobs:
           git -C "$upstream" apply "$GITHUB_WORKSPACE/deploy/opensandbox/patches/controller-pause-generation-race.patch"
           git -C "$upstream" apply "$GITHUB_WORKSPACE/deploy/opensandbox/patches/controller-save-failure.patch"
           git -C "$upstream" apply "$GITHUB_WORKSPACE/deploy/opensandbox/patches/image-committer-freeze-first.patch"
+          git -C "$upstream" apply "$GITHUB_WORKSPACE/deploy/opensandbox/patches/image-committer-docker-data.patch"
+          git -C "$upstream" apply "$GITHUB_WORKSPACE/deploy/opensandbox/patches/controller-docker-data.patch"
           git -C "$upstream" apply "$GITHUB_WORKSPACE/deploy/opensandbox/patches/controller-pool-recycle-test-conflict.patch"
+          cp deploy/opensandbox/image-committer/*.go "$upstream/kubernetes/cmd/image-committer/"
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: 1.25.7
@@ -100,6 +107,18 @@ jobs:
       - name: Image committer unit tests
         working-directory: ${{ steps.upstream.outputs.path }}/kubernetes
         run: go test -v ./cmd/image-committer/...
+      - name: Image committer tests that need root, none of them skipped
+        working-directory: ${{ steps.upstream.outputs.path }}/kubernetes
+        run: |
+          set -o pipefail
+          # In a module of its own: bex's asks for a newer Go than upstream's.
+          mkdir "$RUNNER_TEMP/restore"
+          cp "$GITHUB_WORKSPACE"/lego/backend/cmd/bex-docker-restore/{main,archive}.go "$RUNNER_TEMP/restore/"
+          printf 'module restore\n\ngo 1.25\n' >"$RUNNER_TEMP/restore/go.mod"
+          CGO_ENABLED=0 go -C "$RUNNER_TEMP/restore" build -o "$RUNNER_TEMP/bex-docker-restore" .
+          go test -c -o "$RUNNER_TEMP/image-committer.test" ./cmd/image-committer
+          sudo BEX_DOCKER_RESTORE="$RUNNER_TEMP/bex-docker-restore" "$RUNNER_TEMP/image-committer.test" -test.v -test.run TestDocker | tee "$RUNNER_TEMP/root-tests.log"
+          ! grep -e '--- SKIP' "$RUNNER_TEMP/root-tests.log"
       - name: Real-controller envtest suite
         working-directory: ${{ steps.upstream.outputs.path }}/kubernetes
         run: make test

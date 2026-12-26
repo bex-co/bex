@@ -1,0 +1,228 @@
+# Carried patch: image-committer saves Docker's data with the sandbox
+# (w9-routine/m1196, docs/ADR104-sandbox-render-parity.md § D6, Docker's data).
+#
+# Upstream: https://github.com/alibaba/OpenSandbox
+# Base commit: e95681e791b33b3893033940cbeaa5ab192bf21b (main, 2026-08-02), with
+# image-committer-freeze-first.patch applied first.
+# Why: /var/lib/docker of a sandbox is a volume, which `nerdctl commit` leaves
+# out. With SNAPSHOT_DOCKER_DATA set (controller-docker-data.patch) the commit
+# step also archives that volume while the container is frozen, and the push step
+# puts the archive into the image as one layer of its own, in place of an earlier
+# one, before the image gets the tag a reader waits for. An archive that fails is
+# a commit that fails, and a layer that is not pushed is a push that fails, so
+# both keep image-committer-freeze-first.patch's rules. Without the variable
+# nothing changes.
+#
+# The work itself is in bex's own files, deploy/opensandbox/image-committer/,
+# which the image build and opensandbox-controller-test.yml copy beside main.go.
+#
+# git apply runs from the upstream repo root (paths are kubernetes/...).
+diff --git a/kubernetes/cmd/image-committer/main.go b/kubernetes/cmd/image-committer/main.go
+index 03ba418..7d1e2c7 100644
+--- a/kubernetes/cmd/image-committer/main.go
++++ b/kubernetes/cmd/image-committer/main.go
+@@ -119,6 +119,9 @@ type snapshotContainerResult struct {
+ 	Name   string `json:"name"`
+ 	Image  string `json:"image"`
+ 	Digest string `json:"digest"`
++	// DockerLayerBytes is the size of the layer of Docker's data that this save
++	// wrote (dockersave.go).
++	DockerLayerBytes int64 `json:"dockerLayerBytes,omitempty"`
+ }
+ 
+ // Global tracking of paused containers for cleanup
+@@ -482,14 +485,23 @@ func runCommit(podName, namespace string, containerSpecs []ContainerSpec) error
+ 	fmt.Println("\n=== Step 4: Commit all containers ===")
+ 	committedImages := make(map[string]string) // Maps container name to committed image URI
+ 	commitErrors := 0
++	docker := beginDockerSave(allFrozen)
+ 	for _, spec := range containerSpecs {
+-		containerID := containers[spec.Name].ID
+-		if err := commitContainer(containerID, spec.URI); err != nil {
++		containerID, target := containers[spec.Name].ID, docker.commitTarget(spec.Name, spec.URI)
++		if err := commitContainer(containerID, target); err != nil {
+ 			fmt.Fprintf(os.Stderr, "ERROR: Failed to commit container '%s': %v\n", spec.Name, err)
+ 			commitErrors++
+ 		} else {
+-			committedImages[spec.Name] = spec.URI
+-			fmt.Printf("Successfully committed: %s -> %s\n", containerID, spec.URI)
++			committedImages[spec.Name] = target
++			fmt.Printf("Successfully committed: %s -> %s\n", containerID, target)
++		}
++	}
++	if commitErrors == 0 {
++		// The volume is read while it cannot change, and a save without its data
++		// would lose it: an archive that fails is a commit that fails.
++		if err := docker.wait(); err != nil {
++			fmt.Fprintf(os.Stderr, "ERROR: %v\n", err)
++			commitErrors++
+ 		}
+ 	}
+ 
+@@ -513,8 +525,12 @@ func runCommit(podName, namespace string, containerSpecs []ContainerSpec) error
+ 	fmt.Println("\n=== Step 6: Push all images ===")
+ 	pushErrors := 0
+ 	for _, spec := range containerSpecs {
+-		if _, ok := committedImages[spec.Name]; ok {
+-			if err := pushImage(spec.URI); err != nil {
++		if target, ok := committedImages[spec.Name]; ok {
++			err := pushImage(target)
++			if err == nil && docker.touches(spec.Name) {
++				err = docker.publish(spec.URI)
++			}
++			if err != nil {
+ 				fmt.Fprintf(os.Stderr, "ERROR: Failed to push image for container '%s': %v\n", spec.Name, err)
+ 				pushErrors++
+ 			} else {
+@@ -534,9 +550,12 @@ func runCommit(podName, namespace string, containerSpecs []ContainerSpec) error
+ 
+ 	for _, spec := range containerSpecs {
+ 		if _, ok := committedImages[spec.Name]; ok {
+-			digest, err := getImageDigest(spec.URI)
+-			if err != nil {
+-				return fmt.Errorf("failed to extract digest for %s: %w", spec.URI, err)
++			digest := docker.published
++			if !docker.touches(spec.Name) {
++				var err error
++				if digest, err = getImageDigest(spec.URI); err != nil {
++					return fmt.Errorf("failed to extract digest for %s: %w", spec.URI, err)
++				}
+ 			}
+ 
+ 			digests[spec.Name] = digest
+@@ -574,7 +593,7 @@ func runCommit(podName, namespace string, containerSpecs []ContainerSpec) error
+ 		}
+ 	}
+ 
+-	if err := writeSnapshotResult(containerSpecs, digests); err != nil {
++	if err := writeSnapshotResult(containerSpecs, digests, docker); err != nil {
+ 		fmt.Fprintf(os.Stderr, "WARNING: Failed to write snapshot result to termination message: %v\n", err)
+ 	}
+ 
+@@ -583,7 +602,7 @@ func runCommit(podName, namespace string, containerSpecs []ContainerSpec) error
+ 	return nil
+ }
+ 
+-func writeSnapshotResult(containerSpecs []ContainerSpec, digests map[string]string) error {
++func writeSnapshotResult(containerSpecs []ContainerSpec, digests map[string]string, docker *dockerSave) error {
+ 	result := snapshotResult{
+ 		Containers: make([]snapshotContainerResult, 0, len(digests)),
+ 	}
+@@ -593,9 +612,10 @@ func writeSnapshotResult(containerSpecs []ContainerSpec, digests map[string]stri
+ 			continue
+ 		}
+ 		result.Containers = append(result.Containers, snapshotContainerResult{
+-			Name:   spec.Name,
+-			Image:  spec.URI,
+-			Digest: digest,
++			Name:             spec.Name,
++			Image:            spec.URI,
++			Digest:           digest,
++			DockerLayerBytes: docker.layerBytes(spec.Name),
+ 		})
+ 	}
+ 	data, err := json.Marshal(result)
+@@ -928,13 +948,20 @@ func pushImage(targetImage string) error {
+ 	}
+ 	pushOpts = append(pushOpts, targetImage)
+ 
+-	for attempt := 0; ; attempt++ {
++	return retryPush(func() error {
+ 		output, err := commandCombinedOutput("nerdctl", pushOpts...)
+-		if err == nil {
+-			return nil
++		if err != nil {
++			return fmt.Errorf("failed to push image %s: %v, output: %s", targetImage, err, string(output))
+ 		}
+-		err = fmt.Errorf("failed to push image %s: %v, output: %s", targetImage, err, string(output))
+-		if attempt == len(pushRetryDelays) {
++		return nil
++	})
++}
++
++// retryPush runs push again after each of pushRetryDelays while it fails.
++func retryPush(push func() error) error {
++	for attempt := 0; ; attempt++ {
++		err := push()
++		if err == nil || attempt == len(pushRetryDelays) {
+ 			return err
+ 		}
+ 		fmt.Fprintf(os.Stderr, "WARNING: %v; retrying in %s\n", err, pushRetryDelays[attempt])
+@@ -942,38 +969,37 @@ func pushImage(targetImage string) error {
+ 	}
+ }
+ 
+-// nerdctlLogin extracts credentials from a Docker config.json and runs nerdctl login.
+-func nerdctlLogin(configPath, registryHost string, insecure bool) error {
++// registryCredentials reads a registry's user and password from a Docker config.json.
++func registryCredentials(configPath, registryHost string) (username, password string, err error) {
+ 	data, err := os.ReadFile(configPath)
+ 	if err != nil {
+-		return fmt.Errorf("failed to read config: %w", err)
++		return "", "", fmt.Errorf("failed to read config: %w", err)
+ 	}
+ 
+ 	var creds map[string]interface{}
+ 	if err := json.Unmarshal(data, &creds); err != nil {
+-		return fmt.Errorf("failed to parse config: %w", err)
++		return "", "", fmt.Errorf("failed to parse config: %w", err)
+ 	}
+ 
+ 	auths, ok := creds["auths"].(map[string]interface{})
+ 	if !ok || auths[registryHost] == nil {
+-		return fmt.Errorf("no auth entry for registry %s", registryHost)
++		return "", "", fmt.Errorf("no auth entry for registry %s", registryHost)
+ 	}
+ 
+ 	authEntry, ok := auths[registryHost].(map[string]interface{})
+ 	if !ok {
+-		return fmt.Errorf("invalid auth entry for registry %s", registryHost)
++		return "", "", fmt.Errorf("invalid auth entry for registry %s", registryHost)
+ 	}
+ 
+ 	// Try "auth" field first (base64 encoded), then fall back to username/password fields
+-	var username, password string
+ 	if authVal, ok := authEntry["auth"].(string); ok && authVal != "" {
+ 		decoded, err := base64.StdEncoding.DecodeString(authVal)
+ 		if err != nil {
+-			return fmt.Errorf("failed to decode auth: %w", err)
++			return "", "", fmt.Errorf("failed to decode auth: %w", err)
+ 		}
+ 		parts := strings.SplitN(string(decoded), ":", 2)
+ 		if len(parts) != 2 {
+-			return fmt.Errorf("invalid auth format")
++			return "", "", fmt.Errorf("invalid auth format")
+ 		}
+ 		username = parts[0]
+ 		password = parts[1]
+@@ -987,7 +1013,17 @@ func nerdctlLogin(configPath, registryHost string, insecure bool) error {
+ 	}
+ 
+ 	if username == "" || password == "" {
+-		return fmt.Errorf("empty username or password for registry %s", registryHost)
++		return "", "", fmt.Errorf("empty username or password for registry %s", registryHost)
++	}
++
++	return username, password, nil
++}
++
++// nerdctlLogin extracts credentials from a Docker config.json and runs nerdctl login.
++func nerdctlLogin(configPath, registryHost string, insecure bool) error {
++	username, password, err := registryCredentials(configPath, registryHost)
++	if err != nil {
++		return err
+ 	}
+ 
+ 	fmt.Printf("Logging in to registry %s as %s\n", registryHost, username)
+diff --git a/kubernetes/cmd/image-committer/main_test.go b/kubernetes/cmd/image-committer/main_test.go
+index 869f978..fe2250f 100644
+--- a/kubernetes/cmd/image-committer/main_test.go
++++ b/kubernetes/cmd/image-committer/main_test.go
+@@ -234,6 +234,7 @@ func TestWriteSnapshotResultWritesTerminationMessage(t *testing.T) {
+ 			"main":    "sha256:main",
+ 			"sidecar": "sha256:sidecar",
+ 		},
++		&dockerSave{},
+ 	)
+ 	if err != nil {
+ 		t.Fatalf("writeSnapshotResult failed: %v", err)

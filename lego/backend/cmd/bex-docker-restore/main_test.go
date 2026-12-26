@@ -279,6 +279,22 @@ func TestRestorePutsEverythingBack(t *testing.T) {
 }
 
 // What no save writes is refused, and nothing is written outside the volume.
+// A time that a count of nanoseconds cannot hold.
+func TestRestoreKeepsATimeFarFromNow(t *testing.T) {
+	dir := t.TempDir()
+	must(t, os.WriteFile(filepath.Join(dir, "file"), nil, 0o600))
+	parent, err := os.Open(dir)
+	must(t, err)
+	defer func() { _ = parent.Close() }()
+	want := time.Date(2300, 1, 1, 0, 0, 0, 5, time.UTC)
+	must(t, setTime(int(parent.Fd()), "file", want))
+	info, err := os.Stat(filepath.Join(dir, "file"))
+	must(t, err)
+	if !info.ModTime().Equal(want) {
+		t.Fatalf("%v came back as %v", want, info.ModTime().UTC())
+	}
+}
+
 func TestRestoreRefusesAnArchiveNoSaveWrites(t *testing.T) {
 	root := directory("./")
 	whole := archiveOf(t, root, file("a", strings.Repeat("x", 5000)))

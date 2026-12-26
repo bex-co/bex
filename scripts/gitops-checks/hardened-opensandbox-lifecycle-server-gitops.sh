@@ -160,6 +160,7 @@ for required in \
   '[kubernetes.sandbox_docker]' \
   'capabilities_add = ["SYS_ADMIN", "NET_ADMIN"]' \
   'data_volume = {}' \
+  'save_data = true' \
   'execd_image = "ghcr.io/bex-co/bex-operator:sandbox-execd-517e1978bc02783be8448c5f0ecd2f41ff760db5@sha256:c6af695844cbb3ecd576fe51d743feb932b2f919bb71cfacbd2eaf83c81642dd"' \
   '[kubernetes.execd_init_resources]' \
   'limits = { cpu = "500m" }' \
@@ -170,6 +171,15 @@ for required in \
   # plan's (w22/020).
   grep -qF "$required" deploy/opensandbox/sandbox-cluster.toml \
     || { echo "FAIL: sandbox-cluster.toml lost: $required" >&2; fail=1; }
+done
+# The server writes these two names on a sandbox's Pod and the snapshot
+# controller looks for them. Should they differ, a save leaves Docker's data out
+# and nothing fails (ADR104 D6).
+for docker_name in bex.co/docker-data bex-docker-data; do
+  for docker_patch in server-sandbox-docker.py controller-docker-data.patch; do
+    grep -qF "\"$docker_name\"" "deploy/opensandbox/patches/$docker_patch" \
+      || { echo "FAIL: $docker_patch lost \"$docker_name\", which the server and the controller share" >&2; fail=1; }
+  done
 done
 # The capabilities above are refused, and every create with them, unless
 # admission names the same class and bex-api puts sandbox namespaces at Pod

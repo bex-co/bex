@@ -388,7 +388,8 @@ func setTime(dir int, name string, modified time.Time) error {
 	if err != nil {
 		return damaged("a name holds a zero byte")
 	}
-	when := syscall.NsecToTimespec(modified.UnixNano())
+	// Not by UnixNano, which holds no time outside 1678 to 2262.
+	when := syscall.Timespec{Sec: modified.Unix(), Nsec: int64(modified.Nanosecond())}
 	times := [2]syscall.Timespec{when, when}
 	_, _, errno := syscall.Syscall6(syscall.SYS_UTIMENSAT, uintptr(dir), uintptr(unsafe.Pointer(n)), uintptr(unsafe.Pointer(&times[0])), atSymlinkNofollow, 0, 0)
 	return errnoError(errno)

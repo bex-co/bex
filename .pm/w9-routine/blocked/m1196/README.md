@@ -1,15 +1,15 @@
 # w9-routine · m1196 — Docker's images, containers and volumes are kept when a sandbox is suspended, and in its snapshots
 
-**Worker:** worker9 **Goal:** a customer who builds an image or fills a Compose database in a sandbox finds both again after a suspension, after a restore from a filesystem snapshot, and in the next agent session of a repository whose setup commands pulled the image. The save adds Docker's data to the saved image as one more layer, and bex puts it back inside the sandbox before `dockerd` starts. **Status:** blocked until production runs t008's first push (`517e1978bc`, pinned by `f1024ce60b`). t001, t005 and t006 are done. t002, t003, t004 and the check of t007 are built and wait in the stash `loopx/w9-routine/m1196` for [t008's second push](t008.md)
+**Worker:** worker9 **Goal:** a customer who builds an image or fills a Compose database in a sandbox finds both again after a suspension, after a restore from a filesystem snapshot, and in the next agent session of a repository whose setup commands pulled the image. The save adds Docker's data to the saved image as one more layer, and bex puts it back inside the sandbox before `dockerd` starts. **Status:** blocked: both pushes of t008 are on `main`, and the rest waits for production to run the second. t001 to t006 are done, and t007 but for the measurement near 40 GB
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
 | [t001](done/t001.md) | The design record: ADR104 D4 and D6 and ADR042 D5 say how Docker's data is saved, restored, bounded and billed — **DONE** | 45m | — |
-| [t002](t002.md) | The committer writes Docker's data into one archive, follows no link and stays within its bounds | 1h30m | t001 |
-| [t003](t003.md) | The committer adds the archive to the saved image as one layer, and replaces the earlier one | 1h30m | t002 |
-| [t004](t004.md) | The controller gives the save Job Docker's volume, read-only, and only for a sandbox that can restore it | 1h | t001 |
+| [t002](done/t002.md) | The committer writes Docker's data into one archive, follows no link and stays within its bounds — **DONE** | 1h30m | t001 |
+| [t003](done/t003.md) | The committer adds the archive to the saved image as one layer, and replaces the earlier one — **DONE** | 1h30m | t002 |
+| [t004](done/t004.md) | The controller gives the save Job Docker's volume, read-only, and only for a sandbox that can restore it — **DONE** | 1h | t001 |
 | [t005](done/t005.md) | A helper restores Docker's data inside the sandbox, and says when it cannot — **DONE** | 1h30m | t001 |
 | [t006](done/t006.md) | `dockerd` waits for the restore in the default image, the agent image and an image without bex's wrapper — **DONE** | 1h | t005 |
 | [t007](t007.md) | The whole path passes locally on x86_64: hostile content, replaced directories, a failed save, and a volume near 40 GB inside the time limits | 2h | t003, t004, t006 |
@@ -114,6 +114,13 @@ At those rates 40 GB takes about 6 minutes to save and 6 to pull. Production's r
 **Not measured:** a volume near 40 GB. It needs about 200 GB of free disk, which neither this computer nor a GitHub runner has. `bash scripts/sandbox-docker-save-check.sh --measure 38` does it in under an hour on one Hetzner `cpx42` (8 vCPUs, 16 GB, 320 GB, x86_64), at about $0.12 an hour ([ADR105](../../../../docs/ADR105-agent-sandbox-hetzner-bare-metal.md)). It needs the user's go-ahead. Shipping does not wait for it: a save that fails leaves the sandbox running with its last good save.
 
 **Known risk:** on one node a resumed sandbox's Docker data can stand four times (the pulled blob, the unpacked layer, the volume, and the next archive), so two sandboxes near 40 GB can fill a 320 GB node. A save stops at 18% free; a pull does not.
+
+## The second push (2026-12-26)
+
+- **The first push works on production** (pin `774949a27ce0`). In `bex-canary` a new sandbox has the restore program, its marker says `none`, and `/usr/bin/dockerd` links to the wrapper. A new agent session has the same program and link, and gets its marker when `dockerd` first starts. Both fixtures are deleted: `sbx-dcnuicg9uhjc73bt7cpg` and `ags-dcnuifg9uhjc73bt7cs0` (disposable), $0.01.
+- **The order in which the parts roll does not matter.** The server that production runs today was given the new `sandbox-cluster.toml`: it loads the file and ignores `save_data`. Argo CD applies that file before the deploy brings the new images.
+- **A fault in the rules of w38/m1064 came out of the check, and is fixed in a commit of its own.** A save's last step ends the container. When the Job's deadline struck during that step, the save counted as failed, and every file since the last good save was lost. The thaw Job then failed for five minutes, because `nerdctl inspect` says nothing of a container that has ended. Production had it too, with or without Docker's data, in the last tenths of a second before a save's 20 minutes are up. Now the committer leaves the container frozen when less than a minute is left, and the controller ends or thaws it once the Job's result is known ([ADR042 D5](../../../../docs/ADR042-sandbox-cluster-substrate.md#d5--snapshot-semantics-v1-is-rootfs-only-memory-hibernation-is-a-watch-item)). In 320 saves with a limit of 2 to 5 seconds, on x86_64 with and without Docker's data, 93 succeeded and 227 were cut off, and the file written just before each was there every time.
+- **Changed by the review before the push:** a live snapshot's sandbox no longer stands still while the archive is hashed; a file whose time lies outside the years 1678 to 2262 keeps it; and the check has a workflow of its own, `sandbox-docker-save.yml`.
 
 ## Findings before building (2026-12-25)
 

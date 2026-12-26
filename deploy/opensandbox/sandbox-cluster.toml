@@ -104,14 +104,17 @@ requests = { cpu = "100m" }
 # capabilities_add to the `sandbox` container and, for data_volume = {}, an
 # emptyDir on node disk at /var/lib/docker, which gVisor needs there: it cannot
 # write overlayfs's deletion markers on the sandbox's root filesystem. The
-# volume counts against the sandbox's disk, not its memory, and is in no
-# suspension or snapshot. bex-sandbox-pods admits the two capabilities only on
+# volume counts against the sandbox's disk, not its memory. save_data keeps it in
+# suspensions and snapshots (w9-routine/m1196): it needs an execd_image that
+# brings bex-docker-restore, and with it turned off, images that already hold
+# Docker's data still restore. bex-sandbox-pods admits the two capabilities only on
 # the class above, and only in a namespace that enforces Pod Security
 # `privileged` (bex-api's BEX_SANDBOX_POD_SECURITY). Guarded by
 # scripts/gitops-validate.sh.
 [kubernetes.sandbox_docker]
 capabilities_add = ["SYS_ADMIN", "NET_ADMIN"]
 data_volume = {}
+save_data = true
 
 [ingress]
 mode = "direct"

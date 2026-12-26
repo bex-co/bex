@@ -19,6 +19,7 @@ This patch adds `[kubernetes.sandbox_docker]` to the server's configuration:
     capabilities_add = ["SYS_ADMIN", "NET_ADMIN"]
     data_volume = {}                     # an emptyDir at /var/lib/docker on node disk
     data_volume = { medium = "Memory" }  # the same as a tmpfs
+    save_data = true                     # suspensions and snapshots keep it
 
 `BatchSandboxProvider.create_workload` (services/k8s/batchsandbox_provider.py)
 adds the configured capabilities to the `sandbox` container and the configured
@@ -27,6 +28,13 @@ an empty list and no data_volume, the BatchSandbox is exactly the one the server
 built before this patch. The RuntimeClass every sandbox runs on is already the
 server's own setting, `[secure_runtime] k8s_runtime_class`; the check below
 proves it wins over the template's runtimeClassName.
+
+`save_data` puts the annotation bex.co/docker-data on the Pod template, which
+tells the snapshot controller to save that volume (w9/m1196,
+patches/controller-docker-data.patch). Set it only while `[runtime] execd_image`
+brings bex-docker-restore: a sandbox created without that program could not put
+the data back. No caller can set the annotation, since the server prefixes a
+create's own ones with opensandbox.io/.
 
 Admission decides who may use it: bex-sandbox-pods
 (deploy/gitops/base/sandbox-pod-admission.yaml) admits SYS_ADMIN and NET_ADMIN
@@ -80,6 +88,10 @@ CONFIG_CLASS_PATCHED = '''class SandboxDockerConfig(BaseModel):
             "Absent: no volume."
         ),
     )
+    save_data: bool = Field(
+        default=False,
+        description="Suspensions and snapshots keep data_volume, which must be on node disk (w9/m1196).",
+    )
 
     @field_validator("capabilities_add")
     @classmethod
@@ -106,6 +118,12 @@ CONFIG_CLASS_PATCHED = '''class SandboxDockerConfig(BaseModel):
             raise ValueError("sandbox_docker.data_volume.medium must be empty or Memory")
         return value
 
+    @model_validator(mode="after")
+    def _saves_a_disk(self) -> "SandboxDockerConfig":
+        if self.save_data and (self.data_volume is None or self.data_volume.get("medium")):
+            raise ValueError("sandbox_docker.save_data needs a data_volume on node disk")
+        return self
+
 
 class ExecdInitResources(BaseModel):
 '''
@@ -131,7 +149,20 @@ PROVIDER_VOLUMES_PATCHED = """        pod_volumes.extend(docker_volumes)
             "automountServiceAccountToken": False,
 """
 
+PROVIDER_ANNOTATIONS_ANCHOR = """                    "annotations": annotations or {},
+"""
+PROVIDER_ANNOTATIONS_PATCHED = """                    "annotations": _bex_docker_annotations(annotations, self.sandbox_docker),
+"""
+
 PROVIDER_HELPER = '''
+
+def _bex_docker_annotations(annotations, sandbox_docker):
+    """bex (w9/m1196): the Pod template's annotations, with the mark that tells
+    the snapshot controller to save /var/lib/docker."""
+    if sandbox_docker is None or not sandbox_docker.save_data:
+        return annotations or {}
+    return {**(annotations or {}), "bex.co/docker-data": "save"}
+
 
 def _bex_add_sandbox_docker(main_container, sandbox_docker):
     """bex (w9/m1116): add [kubernetes.sandbox_docker]'s capabilities and
@@ -211,6 +242,11 @@ DOCKER_KEYS = """
 [kubernetes.sandbox_docker]
 capabilities_add = ["SYS_ADMIN", "NET_ADMIN"]
 data_volume = { medium = "Memory", sizeLimit = "8Gi" }
+"""
+SAVED_KEYS = """
+[kubernetes.sandbox_docker]
+data_volume = {}
+save_data = true
 """
 
 
@@ -308,12 +344,26 @@ def check(before: dict, directory: pathlib.Path) -> None:
             f"want {json.dumps(want, sort_keys=True)}"
         )
 
+    saved = render_in_child(write_config(directory, "saved.toml", SAVED_KEYS))
+    want = copy.deepcopy(before)
+    want["spec"]["template"]["metadata"]["annotations"]["bex.co/docker-data"] = "save"
+    pod = want["spec"]["template"]["spec"]
+    pod["containers"][0]["volumeMounts"].insert(1, {"name": "bex-docker-data", "mountPath": "/var/lib/docker"})
+    pod["volumes"].insert(1, {"name": "bex-docker-data", "emptyDir": {}})
+    if saved != want:
+        sys.exit(
+            "with save_data set the BatchSandbox is not today's plus the volume and its annotation:\n"
+            f"got  {json.dumps(saved, sort_keys=True)}\nwant {json.dumps(want, sort_keys=True)}"
+        )
+
     # Typos fail at startup rather than rendering a pod Docker cannot use.
     for bad in (
         '[kubernetes.sandbox_docker]\ncapabilities_add = ["sys_admin"]\n',
         '[kubernetes.sandbox_docker]\ncapabilities_add = ["CAP_SYS_ADMIN"]\n',
         '[kubernetes.sandbox_docker]\ndata_volume = { medium = "HugePages" }\n',
         '[kubernetes.sandbox_docker]\ndata_volume = { hostPath = "/var/lib/docker" }\n',
+        '[kubernetes.sandbox_docker]\nsave_data = true\n',
+        '[kubernetes.sandbox_docker]\ndata_volume = { medium = "Memory" }\nsave_data = true\n',
     ):
         bad_config = write_config(directory, "bad.toml", bad)
         refused = subprocess.run(
@@ -343,6 +393,8 @@ if __name__ == "__main__":
         patch(provider, PROVIDER_CONTAINER_ANCHOR, PROVIDER_CONTAINER_PATCHED,
               "create_workload's main container")
         patch(provider, PROVIDER_VOLUMES_ANCHOR, PROVIDER_VOLUMES_PATCHED, "create_workload's pod volumes")
+        patch(provider, PROVIDER_ANNOTATIONS_ANCHOR, PROVIDER_ANNOTATIONS_PATCHED,
+              "create_workload's Pod annotations")
         provider.write_text(provider.read_text() + PROVIDER_HELPER)
 
         check(before, directory)
