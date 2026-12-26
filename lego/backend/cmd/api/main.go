@@ -1202,9 +1202,9 @@ func wireControlPlaneFeatures(cfg *Config, deps *api.Deps, base *core.Base, st *
 	deps.OAuthRevocations = st
 	// A member's OAuth consent approvals and Connected agents revocations,
 	// audited in each of their workspaces (w4/m454). Hydra is the evidence of
-	// a grant, so without its admin URL neither is recorded.
+	// a grant and ends it, so without its admin URL there is neither.
 	if cfg.HydraAdminURL != "" {
-		deps.OAuthAccess = &oauthgrant.Access{HydraAdminURL: cfg.HydraAdminURL, Workspaces: st, Audit: st}
+		deps.OAuthAccess = &oauthgrant.Access{HydraAdminURL: cfg.HydraAdminURL, Markers: st, Workspaces: st, Audit: st}
 	}
 	// An organization's audit-log keys (w1/m657): their rows, and what the
 	// audit-log reads decide such a key by.

@@ -31,7 +31,7 @@ import (
 
 // Revoking the mobile app ends the alerts of all the member's phones, in every
 // workspace; revoking another client, or signing one phone out, ends none.
-func TestRevokeOAuthClientEndsTheMobileAppsAlerts(t *testing.T) {
+func TestRevokeOAuthClientsEndsTheMobileAppsAlerts(t *testing.T) {
 	uri := os.Getenv("BEX_TEST_DB_URI")
 	if uri == "" {
 		testenv.Skip(t, "BEX_TEST_DB_URI not set")
@@ -81,7 +81,7 @@ func TestRevokeOAuthClientEndsTheMobileAppsAlerts(t *testing.T) {
 		return len(rows) == 1
 	}
 
-	if err := st.RevokeOAuthClient(ctx, alice, "dcr-claude"); err != nil {
+	if err := st.RevokeOAuthClients(ctx, alice, "dcr-claude", "dcr-codex"); err != nil {
 		t.Fatal(err)
 	}
 	if err := st.BumpOAuthRevocation(ctx, alice, core.MobileClientID); err != nil {
@@ -97,7 +97,8 @@ func TestRevokeOAuthClientEndsTheMobileAppsAlerts(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := st.RevokeOAuthClient(ctx, alice, core.MobileClientID); err != nil {
+	// Named twice, as a listing that holds it and Disconnect all both do.
+	if err := st.RevokeOAuthClients(ctx, alice, core.MobileClientID, "dcr-claude", core.MobileClientID); err != nil {
 		t.Fatal(err)
 	}
 	if active(phones[0]) || active(phones[1]) {
@@ -108,5 +109,13 @@ func TestRevokeOAuthClientEndsTheMobileAppsAlerts(t *testing.T) {
 	}
 	if at, ok, err := st.OAuthRevokedAt(ctx, alice, core.MobileClientID); err != nil || !ok || !at.After(before) {
 		t.Fatalf("marker = %v %v %v, want it after %v", at, ok, err, before)
+	}
+	for _, client := range []string{"dcr-claude", "dcr-codex"} {
+		if _, ok, err := st.OAuthRevokedAt(ctx, alice, client); err != nil || !ok {
+			t.Errorf("%s's marker = %v %v, want it set", client, ok, err)
+		}
+		if _, ok, err := st.OAuthRevokedAt(ctx, bob, client); err != nil || ok {
+			t.Errorf("another member's %s marker = %v %v, want none", client, ok, err)
+		}
 	}
 }

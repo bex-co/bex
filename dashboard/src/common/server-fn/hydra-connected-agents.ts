@@ -1,4 +1,4 @@
-import type { OAuth2Api, OAuth2ConsentSession } from "@ory/client-fetch";
+import type { OAuth2ConsentSession } from "@ory/client-fetch";
 import {
   hydraAdmin,
   listConsentSessions,
@@ -138,31 +138,12 @@ function revokeRequest(body: {
   return body.clientId ? { clientId: body.clientId } : { allClients: true };
 }
 
-/** How long Disconnect all waits for the names of what it is about to end. */
-const LISTING_TIMEOUT_MS = 3000;
-
 /**
- * Ends every client's access at once: Hydra deletes all of the subject's
- * consent sessions, the ones it does not list included. Answers the clients it
- * did list, for bex-api to record by name. A listing that fails or stalls only
- * leaves them unnamed: it must not keep the access alive.
- */
-async function revokeAllClients(
-  hydra: OAuth2Api,
-  subject: string,
-): Promise<string[]> {
-  const listed = await listConsentSessions(hydra, subject, {
-    signal: AbortSignal.timeout(LISTING_TIMEOUT_MS),
-  }).catch(() => []);
-  await hydra.revokeOAuth2ConsentSessions({ subject, all: true });
-  return mergeByClient(listed).map((agent) => agent.clientId);
-}
-
-/**
- * Revokes every consent session the subject granted a given client —
- * invalidating all of that client's outstanding access tokens (Hydra's own
- * semantics for `revokeOAuth2ConsentSessions` with `subject` + `client`) — or,
- * for `{ allClients: true }`, every client's.
+ * Ends everything a client may do for the signed-in human, or every client for
+ * `{ allClients: true }`. bex-api does it: it deletes the consent sessions at
+ * Hydra, which invalidates all of their outstanding tokens, moves every
+ * replica's revocation marker and records Render's RevokeOAuthAccessEvent in
+ * each of the member's workspaces (w4/m454).
  */
 export async function revokeConnectedAgent(
   request: Request,
@@ -174,8 +155,7 @@ export async function revokeConnectedAgent(
 
   const caller = await subjectFor(request);
   if (caller instanceof Response) return caller;
-  const { subject } = caller;
-  if (!subject) return new Response("no session", { status: 401 });
+  if (!caller.subject) return new Response("no session", { status: 401 });
 
   let asked: RevokeRequest | null;
   try {
@@ -187,24 +167,9 @@ export async function revokeConnectedAgent(
     return new Response("name one clientId, or allClients", { status: 400 });
   }
 
-  const hydra = hydraAdmin();
-  if (!hydra) {
-    return new Response("consent provider not configured", { status: 503 });
-  }
-
   try {
-    let report: RevokeRequest & { clientIds?: string[] } = asked;
-    if ("allClients" in asked) {
-      const clientIds = await revokeAllClients(hydra, subject);
-      report = { ...asked, clientIds };
-    } else {
-      const client = asked.clientId;
-      await hydra.revokeOAuth2ConsentSessions({ subject, client });
-    }
-    // Advances every replica's revocation marker and records Render's
-    // RevokeOAuthAccessEvent in each of the member's workspaces (w4/m454),
-    // with the member's cookie and where they are, as an SSR query sends.
-    const marker = await fetch(`${config.ssrApiBaseUrl}/v1/oauth/revocations`, {
+    // With the member's cookie and where they are, as an SSR query sends.
+    const answer = await fetch(`${config.ssrApiBaseUrl}/v1/oauth/revocations`, {
       method: "POST",
       headers: {
         "content-type": "application/json",
@@ -212,12 +177,13 @@ export async function revokeConnectedAgent(
           (name) => request.headers.get(name) ?? undefined,
         ),
       },
-      body: JSON.stringify(report),
+      body: JSON.stringify(asked),
     });
-    if (!marker.ok) {
-      return new Response("revoke propagation failed", { status: 502 });
-    }
-    return new Response(null, { status: 204 });
+    // 200 is the one answer that says access has ended; an older bex-api, during
+    // a deploy, answers 204.
+    return answer.status === 200
+      ? new Response(null, { status: 204 })
+      : new Response("revoke failed", { status: 502 });
   } catch {
     return new Response("revoke failed", { status: 502 });
   }

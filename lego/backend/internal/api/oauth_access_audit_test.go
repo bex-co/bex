@@ -24,6 +24,7 @@ import (
 	"net/http/httptest"
 	"reflect"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -116,14 +117,25 @@ func TestOAuthAccessEventsAgreeOnEverySurface(t *testing.T) {
 	assertOAuthAccessSurfaces(t, rest, rows)
 }
 
-// consentHydra is Hydra's admin API as internal/oauthgrant reads it: one
-// subject's consent sessions and one client's registration.
+// consentHydra is Hydra's admin API as internal/oauthgrant uses it: one
+// subject's consent, to dcr-claude, until a delete reaches it.
 func consentHydra(t *testing.T, subject string, handledAt time.Time) *httptest.Server {
 	t.Helper()
+	var held atomic.Bool
+	held.Store(true)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
+		query := r.URL.Query()
+		mine := query.Get("subject") == subject
 		switch {
-		case r.URL.Path == "/admin/oauth2/auth/sessions/consent" && r.URL.Query().Get("subject") == subject:
+		case r.URL.Path != "/admin/oauth2/auth/sessions/consent":
+			http.NotFound(w, r)
+		case r.Method == http.MethodDelete:
+			if mine && (query.Get("client") == "dcr-claude" || query.Get("all") == "true") {
+				held.Store(false)
+			}
+			w.WriteHeader(http.StatusNoContent)
+		case mine && held.Load():
+			w.Header().Set("Content-Type", "application/json")
 			_ = json.NewEncoder(w).Encode([]map[string]any{{
 				"consent_request_id": "consent-1",
 				"grant_scope":        []string{"openid", "offline_access", "bex.read"},
@@ -132,12 +144,9 @@ func consentHydra(t *testing.T, subject string, handledAt time.Time) *httptest.S
 					"client_id": "dcr-claude", "client_name": "Claude Code",
 				}},
 			}})
-		case r.URL.Path == "/admin/oauth2/auth/sessions/consent":
-			_, _ = w.Write([]byte("[]"))
-		case r.URL.Path == "/admin/clients/dcr-claude":
-			_, _ = w.Write([]byte(`{"client_id":"dcr-claude","client_name":"Claude Code"}`))
 		default:
-			http.NotFound(w, r)
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte("[]"))
 		}
 	}))
 	t.Cleanup(srv.Close)
@@ -148,9 +157,10 @@ func consentHydra(t *testing.T, subject string, handledAt time.Time) *httptest.S
 // definition of done against the real store: a member's approval, reported by
 // the dashboard (twice, as a retry would), and the revocation under Connected
 // agents leave exactly one GrantOAuthAccessEvent and one RevokeOAuthAccessEvent
-// in each workspace the member belongs to and none anywhere else; a forged
-// report for a client the member never approved records nothing; and REST and
-// GraphQL read both rows with the client and the granted scopes.
+// in each workspace the member belongs to and none anywhere else; a report or a
+// revocation of a client the member never approved records nothing, and neither
+// does a repeat of the revocation; and REST and GraphQL read both rows with the
+// client and the granted scopes.
 func TestOAuthAccessIsAuditedInEachOfTheMembersWorkspaces(t *testing.T) {
 	ctx, pool, st := ownerGuardPG(t)
 	run := uniqueRunSuffix()
@@ -173,27 +183,35 @@ func TestOAuthAccessIsAuditedInEachOfTheMembersWorkspaces(t *testing.T) {
 
 	now := time.Now()
 	svc := cliauth.New("", nil, nil)
-	svc.Revocations = st
-	svc.Access = &oauthgrant.Access{HydraAdminURL: consentHydra(t, member, now.Add(-time.Minute)).URL, Workspaces: st, Audit: st}
+	svc.Access = &oauthgrant.Access{HydraAdminURL: consentHydra(t, member, now.Add(-time.Minute)).URL, Markers: st, Workspaces: st, Audit: st}
 	mux := http.NewServeMux()
 	svc.RegisterREST(mux)
-	report := func(path, clientID string) int {
-		req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(`{"clientId":"`+clientID+`","consentRequestId":"consent-1"}`))
+	post := func(path, body string) int {
+		req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
 		req = req.WithContext(core.WithIdentity(ctx, core.Identity{Subject: member, Method: "session", Human: true}))
 		rec := httptest.NewRecorder()
 		mux.ServeHTTP(rec, req)
 		return rec.Code
 	}
+	report := func(clientID string) int {
+		return post("/v1/oauth/grants", `{"clientId":"`+clientID+`","consentRequestId":"consent-1"}`)
+	}
+	revoke := func(clientID string) int { return post("/v1/oauth/revocations", `{"clientId":"`+clientID+`"}`) }
 	for range 2 {
-		if code := report("/v1/oauth/grants", "dcr-claude"); code != http.StatusNoContent {
+		if code := report("dcr-claude"); code != http.StatusNoContent {
 			t.Fatalf("grant report => %d", code)
 		}
 	}
-	if code := report("/v1/oauth/grants", "never-approved"); code != http.StatusNotFound {
+	if code := report("never-approved"); code != http.StatusNotFound {
 		t.Fatalf("forged grant report => %d, want 404", code)
 	}
-	if code := report("/v1/oauth/revocations", "dcr-claude"); code != http.StatusNoContent {
-		t.Fatalf("revocation => %d", code)
+	for _, client := range []string{"never-approved", "dcr-claude", "dcr-claude"} {
+		if code := revoke(client); code != http.StatusOK {
+			t.Fatalf("revocation of %s => %d", client, code)
+		}
+		if _, moved, err := st.OAuthRevokedAt(ctx, member, client); err != nil || !moved {
+			t.Fatalf("%s's marker moved = %v, %v", client, moved, err)
+		}
 	}
 
 	base := &core.Base{Client: fakeClient(), Namespace: "default", Authz: &fakeChecker{allow: true}}

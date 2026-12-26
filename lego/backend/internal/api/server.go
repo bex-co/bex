@@ -225,9 +225,9 @@ type Server struct {
 	// control-plane Postgres. nil retains the DB-free direct-proxy path.
 	CLIRefreshes     cliauth.RefreshIdempotencyStore
 	OAuthRevocations RevocationStore
-	// OAuthAccess audits the dashboard's OAuth consent approvals and Connected
-	// agents revocations (w4/m454); nil records neither.
-	OAuthAccess cliauth.OAuthAccessRecorder
+	// OAuthAccess audits the dashboard's OAuth consent approvals and carries out
+	// its Connected agents revocations (w4/m454); nil does neither.
+	OAuthAccess cliauth.OAuthAccess
 	// SignIns records a member's sign-ins (the auth gate's first sight of a
 	// new Kratos session) and sign-outs (the dashboard's recordSignOut and the
 	// CLI's logout) as Render's LoginEvent and LogoutEvent (w9/m452); nil
@@ -845,7 +845,7 @@ type Deps struct {
 	OAuthRevocations RevocationStore
 	// OAuthAccess: see Server.OAuthAccess. Built with the control-plane store
 	// and Hydra's admin URL.
-	OAuthAccess cliauth.OAuthAccessRecorder
+	OAuthAccess cliauth.OAuthAccess
 	// SignIns: see Server.SignIns. Built with the control-plane store.
 	SignIns *signins.Recorder
 	// Usage is the month-to-date usage verb (w8/m2), built with the
@@ -2116,7 +2116,6 @@ func (s *Server) composedMuxes() (serverMuxes, error) {
 	cliAuth := cliauth.New(s.OAuthIssuer, s.APIKeys, authGate.invalidate)
 	cliAuth.RateLimiter = s.DeviceRateLimiter
 	cliAuth.Refreshes = s.CLIRefreshes
-	cliAuth.Revocations = s.OAuthRevocations
 	cliAuth.Access = s.OAuthAccess
 	if s.SignIns != nil {
 		cliAuth.SignOuts = s.SignIns

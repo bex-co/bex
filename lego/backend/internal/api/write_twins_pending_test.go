@@ -542,6 +542,8 @@ REST POST /v1/notification-device-subscriptions | create: the fields exist but h
 REST POST /v1/notification-settings/owners/{ownerId}/slack | create: the fields exist but have no earlier value to compare, and a create needs its own create-and-clean-up fixture, not yet written
 REST POST /v1/notification-webpush-subscriptions | create: the fields exist but have no earlier value to compare, and a create needs its own create-and-clean-up fixture, not yet written
 REST POST /v1/notifications/{id}/read | lifecycle or action verb (suspend, resume, restart, cancel, deploy, run, sync, token or session mint): takes no stored field to compare
+REST POST /v1/oauth/grants | lifecycle or action verb (suspend, resume, restart, cancel, deploy, run, sync, token or session mint): takes no stored field to compare
+REST POST /v1/oauth/revocations | delete or revoke: removes a resource and takes no field to compare
 REST POST /v1/oauth/revoke | lifecycle or action verb (suspend, resume, restart, cancel, deploy, run, sync, token or session mint): takes no stored field to compare
 REST POST /v1/object-storage/{ownerId}/access-keys | create: the fields exist but have no earlier value to compare, and a create needs its own create-and-clean-up fixture, not yet written
 REST POST /v1/postgres | create: the fields exist but have no earlier value to compare, and a create needs its own create-and-clean-up fixture, not yet written

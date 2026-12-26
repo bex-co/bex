@@ -53,8 +53,8 @@ func (j *journal) log() []string {
 	return append([]string(nil), j.events...)
 }
 
-func (j *journal) RevokeOAuthClient(_ context.Context, subject, client string) error {
-	j.add("marker " + subject + " " + client)
+func (j *journal) RevokeOAuthClients(_ context.Context, subject string, clients ...string) error {
+	j.add("marker " + subject + " " + strings.Join(clients, ","))
 	return nil
 }
 
@@ -306,7 +306,7 @@ func TestHydraFailureWritesNoMarkerAndNoAuditRow(t *testing.T) {
 
 type failingMarkers struct{}
 
-func (failingMarkers) RevokeOAuthClient(context.Context, string, string) error {
+func (failingMarkers) RevokeOAuthClients(context.Context, string, ...string) error {
 	return errors.New("connection refused")
 }
 
@@ -417,8 +417,8 @@ func TestAnUnfinishedListingRefusesAllClients(t *testing.T) {
 }
 
 func TestANextPageWithoutItsTokenIsAnError(t *testing.T) {
-	_, err := newRevoker(hydraStub(t, &journal{}, http.StatusNoContent, `<http://hydra/>; rel="next"`), &journal{}).
-		Grants(context.Background(), "human-1")
+	hydra := hydraStub(t, &journal{}, http.StatusNoContent, `<http://hydra/>; rel="next"`)
+	_, err := newHydraAdmin(hydra.URL, nil).grants(context.Background(), "human-1")
 	if err == nil {
 		t.Fatal("want an error")
 	}
@@ -441,8 +441,7 @@ func TestSubjectsAreEscapedInTheQuery(t *testing.T) {
 		_, _ = w.Write([]byte("[]"))
 	}))
 	defer srv.Close()
-	r := &Revoker{HydraAdminURL: srv.URL}
-	if _, err := r.Grants(context.Background(), "a&client=victim b"); err != nil {
+	if _, err := newHydraAdmin(srv.URL, nil).grants(context.Background(), "a&client=victim b"); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(gotRaw, "subject=a%26client%3Dvictim+b") {

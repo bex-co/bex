@@ -21,22 +21,19 @@ import (
 	"context"
 	"fmt"
 	"maps"
-	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/bex-co/bex/lego/backend/internal/cliauth"
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/sandbox"
 )
 
-type revokeRegistrar struct{}
-
-func (revokeRegistrar) RegisterREST(mux *http.ServeMux) {
-	mux.HandleFunc("POST /v1/oauth/revoke", func(http.ResponseWriter, *http.Request) {})
-}
+// authRegistrar registers the OAuth routes Handler mounts beside the features.
+func authRegistrar() restRegistrar { return cliauth.New("", nil, nil) }
 
 // matrixServer wires every optional feature that registers a surface so the
 // classification table covers sandbox routes.
@@ -53,7 +50,7 @@ func liveScopeOperations(t *testing.T) []string {
 	srv := matrixServer(t)
 	set := map[string]struct{}{}
 
-	for _, pattern := range serveMuxPatterns(srv.restHandler(revokeRegistrar{})) {
+	for _, pattern := range serveMuxPatterns(srv.restHandler(authRegistrar())) {
 		if pattern == "" {
 			continue
 		}

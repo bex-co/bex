@@ -22,12 +22,12 @@ package cliauth
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"fmt"
 	"io"
 	"log"
 	"net/http"
 	"net/url"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -88,18 +88,15 @@ type RefreshIdempotencyStore interface {
 	) ([]byte, int, error)
 }
 
-type OAuthRevocationStore interface {
-	RevokeOAuthClient(context.Context, string, string) error
-}
-
-// OAuthAccessRecorder records a member's own decisions about an OAuth client's
-// access in the audit log (w4/m454). *oauthgrant.Access is the production
-// implementation; RecordGrant reports false when Hydra holds no fresh grant
-// for the pair to record.
-type OAuthAccessRecorder interface {
+// OAuthAccess carries out a member's own decisions about an OAuth client's
+// access and records them in the audit log (w4/m454). *oauthgrant.Access is the
+// production implementation. RecordGrant reports false when Hydra holds no
+// fresh grant for the pair to record. Revoke and RevokeAll end the access at
+// Hydra and answer the clients Hydra listed as having it.
+type OAuthAccess interface {
 	RecordGrant(ctx context.Context, subject, clientID, consentRequestID string) (bool, error)
-	RecordRevoke(ctx context.Context, subject, clientID string) error
-	RecordRevokeAll(ctx context.Context, subject string, clientIDs []string) error
+	Revoke(ctx context.Context, subject, clientID string) ([]string, error)
+	RevokeAll(ctx context.Context, subject string) ([]string, error)
 }
 
 // SignOutRecorder records a member's sign-out in the audit log (w9/m452).
@@ -125,14 +122,10 @@ type Service struct {
 	// Refreshes is the control-plane Postgres idempotency boundary for rotating
 	// CLI refresh tokens. nil retains direct proxying for DB-free local mode.
 	Refreshes RefreshIdempotencyStore
-	// Revocations receives the dashboard's post-Hydra consent revoke: every
-	// bex-api replica then drops its warm positive token cache, and a revoked
-	// mobile app's phones get no more alerts.
-	Revocations OAuthRevocationStore
-	// Access audits the dashboard's consent approvals and Connected agents
-	// revocations (w4/m454). nil records neither: the grant report answers
-	// 503 and a revocation still advances its marker.
-	Access OAuthAccessRecorder
+	// Access audits the dashboard's consent approvals and carries out its
+	// Connected agents revocations (w4/m454). nil does neither: both routes
+	// answer 503.
+	Access OAuthAccess
 	// SignOuts records a human's logout from the CLI, bex Desktop or the mobile
 	// app as Render's LogoutEvent in each of their workspaces (w9/m452). nil
 	// records none.
@@ -190,18 +183,19 @@ func (s *Service) rateLimited(handler http.Handler) http.Handler {
 // RegisterREST contributes Render's authenticated POST /v1/oauth/revoke to the
 // single REST router (inside the auth gate + rate limiter like every other
 // /v1 resource route), so the composition root keeps one router and one
-// wrapping site. The dashboard's two server-side reports, a consent approval
-// (grants) and a Connected agents revocation (revocations), mount beside it.
+// wrapping site. The dashboard's two server-side calls, the report of a consent
+// approval (grants) and a Connected agents revocation (revocations), mount
+// beside it.
 func (s *Service) RegisterREST(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/oauth/revoke", s.revoke)
 	mux.HandleFunc("POST /v1/oauth/grants", s.recordGrant)
-	mux.HandleFunc("POST /v1/oauth/revocations", s.recordRevocation)
+	mux.HandleFunc("POST /v1/oauth/revocations", s.revokeAccess)
 }
 
-// memberReport admits only a member's own browser session (the dashboard
-// forwards the member's cookie) and reads the body both reports send. It has
+// memberDecision admits only a member's own browser session (the dashboard
+// forwards the member's cookie) and reads the body both calls send. It has
 // answered the request when ok is false.
-func memberReport(w http.ResponseWriter, r *http.Request) (subject string, in accessReport, ok bool) {
+func memberDecision(w http.ResponseWriter, r *http.Request) (subject string, in accessDecision, ok bool) {
 	id, ok := core.IdentityFrom(r.Context())
 	if !ok || !id.Human || id.Method != core.MethodSession {
 		core.WriteErr(w, fmt.Errorf("%w: session authentication required", core.ErrForbidden))
@@ -217,19 +211,16 @@ func memberReport(w http.ResponseWriter, r *http.Request) (subject string, in ac
 // invalidID reports an id Hydra could not have issued.
 func invalidID(id string) bool { return id == "" || len(id) > 255 }
 
-// maxReportedClients bounds the clients one revocation of everything names,
-// each a marker write and a lookup at Hydra.
-const maxReportedClients = 1000
-
-// accessReport is the body of the dashboard's two reports: a grant's
-// {clientId, consentRequestId}, and a revocation's {clientId} or
-// {allClients, clientIds}.
-type accessReport struct {
+// accessDecision is the body of the dashboard's two calls: a grant's
+// {clientId, consentRequestId}, and a revocation's {clientId} or {allClients}.
+type accessDecision struct {
 	ClientID string `json:"clientId"`
-	// AllClients reports a revocation of every client's access at once.
-	// ClientIDs are the clients Hydra listed before it.
-	AllClients bool     `json:"allClients"`
-	ClientIDs  []string `json:"clientIds"`
+	// AllClients asks for the end of every client's access at once.
+	AllClients bool `json:"allClients"`
+	// ClientIDs is ignored: Hydra says which clients a revocation ends. It is
+	// named here because a dashboard one deploy older still sends it, and an
+	// unknown field is refused.
+	ClientIDs json.RawMessage `json:"clientIds"`
 	// ConsentRequestID is Hydra's id of the consent just approved; a
 	// revocation has none.
 	ConsentRequestID string `json:"consentRequestId"`
@@ -241,7 +232,7 @@ type accessReport struct {
 // there is a grant to record; 404 when it does not list that consent, or not
 // yet.
 func (s *Service) recordGrant(w http.ResponseWriter, r *http.Request) {
-	subject, in, ok := memberReport(w, r)
+	subject, in, ok := memberDecision(w, r)
 	if !ok {
 		return
 	}
@@ -269,12 +260,11 @@ func (s *Service) recordGrant(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// recordRevocation is the dashboard's report that Hydra just ended one
-// client's access to the member's account, or every client's. The latter always
-// moves the mobile app's marker, listed or not, because that marker also ends
-// the phones' alerts.
-func (s *Service) recordRevocation(w http.ResponseWriter, r *http.Request) {
-	subject, in, ok := memberReport(w, r)
+// revokeAccess ends one client's access to the member's account, or every
+// client's, for the dashboard's Connected agents. It answers the clients Hydra
+// listed as having it; a 200 is the only answer that says access has ended.
+func (s *Service) revokeAccess(w http.ResponseWriter, r *http.Request) {
+	subject, in, ok := memberDecision(w, r)
 	if !ok {
 		return
 	}
@@ -282,41 +272,27 @@ func (s *Service) recordRevocation(w http.ResponseWriter, r *http.Request) {
 		core.WriteErr(w, fmt.Errorf("%w: name one clientId, or allClients", core.ErrBadRequest))
 		return
 	}
-	clients, name := []string{in.ClientID}, in.ClientID
-	if in.AllClients {
-		clients, name = in.ClientIDs, "every client"
-	}
-	if len(clients) > maxReportedClients || slices.ContainsFunc(clients, invalidID) {
+	if !in.AllClients && invalidID(in.ClientID) {
 		core.WriteErr(w, fmt.Errorf("%w: invalid clientId", core.ErrBadRequest))
 		return
 	}
-	if in.AllClients && !slices.Contains(clients, MobileClientID) {
-		clients = append(slices.Clone(clients), MobileClientID)
-	}
-	if s.Revocations == nil {
+	if s.Access == nil {
 		core.WriteErr(w, core.ErrLogoutUnavailable)
 		return
 	}
-	for _, clientID := range clients {
-		if err := s.Revocations.RevokeOAuthClient(r.Context(), subject, clientID); err != nil {
-			core.WriteErr(w, core.ErrLogoutUnavailable)
-			return
-		}
+	var ended []string
+	var err error
+	if in.AllClients {
+		ended, err = s.Access.RevokeAll(r.Context(), subject)
+	} else {
+		ended, err = s.Access.Revoke(r.Context(), subject, in.ClientID)
 	}
-	// Render's RevokeOAuthAccessEvent (w4/m454). The revocation already took
-	// effect at Hydra and on the marker, so a failed audit never fails it.
-	if s.Access != nil {
-		var err error
-		if in.AllClients {
-			err = s.Access.RecordRevokeAll(r.Context(), subject, in.ClientIDs)
-		} else {
-			err = s.Access.RecordRevoke(r.Context(), subject, in.ClientID)
-		}
-		if err != nil {
-			log.Printf("cliauth: audit the OAuth revocation of %s: %v", name, err)
-		}
+	if err != nil {
+		log.Printf("cliauth: revoke a member's OAuth access: %v", err)
+		core.WriteErr(w, core.ErrLogoutUnavailable)
+		return
 	}
-	w.WriteHeader(http.StatusNoContent)
+	core.WriteJSON(w, http.StatusOK, map[string][]string{"clientIds": ended})
 }
 
 func (s *Service) revoke(w http.ResponseWriter, r *http.Request) {

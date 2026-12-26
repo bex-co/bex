@@ -23,7 +23,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -47,40 +49,52 @@ func consentFixture(client, name string, skipConsent bool, handledAt time.Time, 
 	}
 }
 
-// accessHydra serves the two reads Access makes: a subject's consent sessions
-// and a client's registration. A nil clients map answers every client lookup
-// with 500.
+// accessHydra is Hydra's consent sessions of one subject. As Hydra does, it
+// answers a delete with 204 whether or not it removed anything.
 type accessHydra struct {
-	sessions    []map[string]any
-	listStatus  int
-	clients     map[string]string
-	clientCalls int
+	mu       sync.Mutex
+	sessions []map[string]any
+	// listStatus and deleteStatus, when set, refuse that call.
+	listStatus, deleteStatus int
+	// stalled holds every listing until its caller gives up.
+	stalled bool
+	// deletes are the delete queries, without their subject.
+	deletes []string
 }
 
 func (h *accessHydra) server(t *testing.T) *httptest.Server {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/admin/oauth2/auth/sessions/consent" || r.URL.Query().Get("subject") != "human-1" {
+			http.Error(w, "unexpected "+r.Method+" "+r.URL.String(), http.StatusBadRequest)
+			return
+		}
+		if r.Method == http.MethodGet && h.stalled {
+			<-r.Context().Done()
+			return
+		}
+		h.mu.Lock()
+		defer h.mu.Unlock()
 		switch {
-		case r.Method == http.MethodGet && r.URL.Path == "/admin/oauth2/auth/sessions/consent":
-			if h.listStatus != 0 {
-				w.WriteHeader(h.listStatus)
-				return
-			}
+		case r.Method == http.MethodGet && h.listStatus != 0:
+			w.WriteHeader(h.listStatus)
+		case r.Method == http.MethodGet:
 			_ = jsonEncode(w, h.sessions)
-		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/admin/clients/"):
-			h.clientCalls++
-			if h.clients == nil {
-				w.WriteHeader(http.StatusInternalServerError)
+		case r.Method == http.MethodDelete:
+			query := r.URL.Query()
+			query.Del("subject")
+			h.deletes = append(h.deletes, query.Encode())
+			if h.deleteStatus != 0 {
+				w.WriteHeader(h.deleteStatus)
 				return
 			}
-			name, ok := h.clients[strings.TrimPrefix(r.URL.Path, "/admin/clients/")]
-			if !ok {
-				http.NotFound(w, r)
-				return
-			}
-			_ = jsonEncode(w, map[string]string{"client_name": name})
+			h.sessions = slices.DeleteFunc(h.sessions, func(s map[string]any) bool {
+				client := s["consent_request"].(map[string]any)["client"].(map[string]any)["client_id"]
+				return query.Get("all") == "true" || query.Get("client") == client
+			})
+			w.WriteHeader(http.StatusNoContent)
 		default:
-			http.Error(w, "unexpected "+r.Method+" "+r.URL.Path, http.StatusBadRequest)
+			w.WriteHeader(http.StatusMethodNotAllowed)
 		}
 	}))
 	t.Cleanup(srv.Close)
@@ -115,9 +129,21 @@ func (t *trail) RecordAll(_ context.Context, evs []core.AuditEvent) error {
 	return nil
 }
 
+// markerCalls records each call that advanced markers, its clients joined.
+type markerCalls struct {
+	calls []string
+	err   error
+}
+
+func (m *markerCalls) RevokeOAuthClients(ctx context.Context, subject string, clientIDs ...string) error {
+	m.calls = append(m.calls, subject+" "+strings.Join(clientIDs, ","))
+	return errors.Join(m.err, ctx.Err())
+}
+
 func newAccess(srv *httptest.Server, audit core.AuditSink) *Access {
 	return &Access{
 		HydraAdminURL: srv.URL,
+		Markers:       &markerCalls{},
 		Workspaces:    memberships{of: map[string][]string{"human-1": {"tea-a", "tea-b"}}},
 		Audit:         audit,
 		Now:           func() time.Time { return accessNow },
@@ -216,89 +242,216 @@ func TestRecordGrantFailsClosedWhenHydraOrTheMembershipsCannotAnswer(t *testing.
 	}
 }
 
-func TestRecordRevokeWritesOneRowPerWorkspaceNamingTheClient(t *testing.T) {
-	rows := &trail{}
-	if err := newAccess((&accessHydra{clients: map[string]string{"dcr-claude": "Claude Code"}}).server(t), rows).
-		RecordRevoke(context.Background(), "human-1", "dcr-claude"); err != nil {
-		t.Fatal(err)
-	}
-	if len(rows.rows) != 2 {
-		t.Fatalf("rows = %+v, want one per workspace", rows.rows)
-	}
-	for i, workspace := range []string{"tea-a", "tea-b"} {
-		ev := rows.rows[i]
+// revocationHydra holds a member's grants to two agents, one approved twice.
+func revocationHydra() *accessHydra {
+	return &accessHydra{sessions: []map[string]any{
+		consentFixture("claude", "Claude Code", false, accessNow.Add(-time.Hour), "openid"),
+		consentFixture("codex", "Codex", false, accessNow.Add(-time.Hour), "openid"),
+		consentFixture("claude", "Claude Code", false, accessNow.Add(-time.Minute), "bex.read"),
+	}}
+}
+
+// rowsOf is each audit row as "resource target name", after checking what every
+// revocation row has in common.
+func rowsOf(t *testing.T, rows []core.AuditEvent) []string {
+	t.Helper()
+	got := []string{}
+	for _, ev := range rows {
 		if ev.Verb != core.AuditVerbRevokeOAuthAccess || ev.Caller != "human-1" || ev.CallerMethod != "session" ||
-			ev.Resource != core.WorkspaceObject(workspace) || ev.Target != "oauth-client:dcr-claude" ||
-			ev.TargetName != "Claude Code" || !ev.At.Equal(accessNow) || ev.OAuthGrantScopes != nil || ev.ID != "" {
-			t.Errorf("row %d = %+v", i, ev)
+			ev.Outcome != core.AuditAllowed || !ev.At.Equal(accessNow) || ev.OAuthGrantScopes != nil {
+			t.Errorf("row = %+v", ev)
 		}
+		got = append(got, ev.Resource+" "+ev.Target+" "+ev.TargetName)
+	}
+	return got
+}
+
+func assertEqual(t *testing.T, what string, got, want any) {
+	t.Helper()
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("%s = %q, want %q", what, got, want)
 	}
 }
 
-func TestRecordRevokeOfAClientHydraDoesNotKnowRecordsNothing(t *testing.T) {
-	rows := &trail{}
-	hydra := &accessHydra{clients: map[string]string{}}
-	if err := newAccess(hydra.server(t), rows).RecordRevoke(context.Background(), "human-1", "never-registered"); err != nil {
+func TestRevokeEndsTheGrantAtHydraThenRecordsItInEachWorkspace(t *testing.T) {
+	hydra, rows := revocationHydra(), &trail{}
+	access := newAccess(hydra.server(t), rows)
+	ended, err := access.Revoke(context.Background(), "human-1", "claude")
+	if err != nil {
 		t.Fatal(err)
 	}
-	if hydra.clientCalls != 1 || len(rows.rows) != 0 {
-		t.Fatalf("lookups %d, rows %+v; want one lookup and nothing recorded", hydra.clientCalls, rows.rows)
+	assertEqual(t, "ended", ended, []string{"claude"})
+	assertEqual(t, "Hydra deletes", hydra.deletes, []string{"client=claude"})
+	assertEqual(t, "markers", access.Markers.(*markerCalls).calls, []string{"human-1 claude"})
+	assertEqual(t, "rows", rowsOf(t, rows.rows), []string{
+		"workspace:tea-a oauth-client:claude Claude Code",
+		"workspace:tea-b oauth-client:claude Claude Code",
+	})
+	if len(hydra.sessions) != 1 {
+		t.Errorf("Hydra still holds %v, want codex alone", hydra.sessions)
 	}
 }
 
-func TestRecordRevokeStillRecordsWhenHydraCannotNameTheClient(t *testing.T) {
-	rows := &trail{}
-	err := newAccess((&accessHydra{}).server(t), rows).RecordRevoke(context.Background(), "human-1", "dcr-claude")
-	if err == nil {
-		t.Fatal("want the lookup failure reported for the log")
-	}
-	if len(rows.rows) != 2 || rows.rows[0].TargetName != "" || rows.rows[0].Target != "oauth-client:dcr-claude" {
-		t.Fatalf("rows = %+v, want both workspaces recorded without the name", rows.rows)
-	}
-}
-
-// Ending everything names each client Hydra listed, never one it does not
-// know, and adds one row for the whole, the only one when it listed none.
-func TestRecordRevokeAllNamesTheListedClientsAndTheWhole(t *testing.T) {
-	hydra := &accessHydra{clients: map[string]string{"dcr-claude": "Claude Code", "bex-mobile": "bex mobile"}}
-	for name, tc := range map[string]struct {
-		clients []string
-		want    [][2]string
-	}{
-		"listed": {[]string{"dcr-claude", "never-registered"}, [][2]string{{"oauth-client:dcr-claude", "Claude Code"}, {"oauth-clients:all", ""}}},
-		"none":   {nil, [][2]string{{"oauth-clients:all", ""}}},
-	} {
-		t.Run(name, func(t *testing.T) {
-			rows := &trail{}
-			if err := newAccess(hydra.server(t), rows).RecordRevokeAll(context.Background(), "human-1", tc.clients); err != nil {
+// Hydra accepts the delete of a grant nobody gave, so only its listing says
+// there was one. The marker still moves: a repeat after a marker that failed
+// finds nothing listed either.
+func TestRevokeRecordsOnlyAGrantHydraListed(t *testing.T) {
+	for _, client := range []string{"never-approved", ".", "all=true&client=claude"} {
+		t.Run(client, func(t *testing.T) {
+			hydra, rows := revocationHydra(), &trail{}
+			access := newAccess(hydra.server(t), rows)
+			ended, err := access.Revoke(context.Background(), "human-1", client)
+			if err != nil {
 				t.Fatal(err)
 			}
-			var want []string
-			for _, workspace := range []string{"tea-a", "tea-b"} {
-				for _, row := range tc.want {
-					want = append(want, core.WorkspaceObject(workspace)+" "+row[0]+" "+row[1])
-				}
-			}
-			var got []string
-			for _, ev := range rows.rows {
-				if ev.Verb != core.AuditVerbRevokeOAuthAccess || ev.Caller != "human-1" || ev.CallerMethod != "session" || !ev.At.Equal(accessNow) {
-					t.Errorf("row = %+v", ev)
-				}
-				got = append(got, ev.Resource+" "+ev.Target+" "+ev.TargetName)
-			}
-			if !reflect.DeepEqual(got, want) {
-				t.Errorf("rows = %q, want %q", got, want)
+			assertEqual(t, "ended", ended, []string{})
+			assertEqual(t, "rows", rowsOf(t, rows.rows), []string{})
+			assertEqual(t, "markers", access.Markers.(*markerCalls).calls, []string{"human-1 " + client})
+			if len(hydra.sessions) != 3 {
+				t.Errorf("Hydra holds %v, want every grant untouched", hydra.sessions)
 			}
 		})
 	}
 }
 
-func TestRecordRevokeAllStillRecordsWhenHydraCannotNameTheClients(t *testing.T) {
-	rows := &trail{}
-	if err := newAccess((&accessHydra{}).server(t), rows).RecordRevokeAll(context.Background(), "human-1", []string{"dcr-claude"}); err == nil {
-		t.Fatal("want the lookup failure reported for the log")
+func TestRevokeAllEndsEveryGrantAndNamesTheListedOnes(t *testing.T) {
+	for name, tc := range map[string]struct {
+		hydra   *accessHydra
+		ended   []string
+		markers string
+		targets []string
+	}{
+		"listed": {revocationHydra(), []string{"claude", "codex"}, "human-1 claude,codex,bex-mobile",
+			[]string{"oauth-client:claude Claude Code", "oauth-client:codex Codex", "oauth-clients:all "}},
+		// Hydra may hold grants it does not list, so none listed is no reason to stop.
+		"none listed":       {&accessHydra{}, []string{}, "human-1 bex-mobile", []string{"oauth-clients:all "}},
+		"a listing refused": {&accessHydra{listStatus: http.StatusBadGateway}, []string{}, "human-1 bex-mobile", []string{"oauth-clients:all "}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			rows := &trail{}
+			access := newAccess(tc.hydra.server(t), rows)
+			ended, err := access.RevokeAll(context.Background(), "human-1")
+			if err != nil {
+				t.Fatal(err)
+			}
+			assertEqual(t, "ended", ended, tc.ended)
+			assertEqual(t, "Hydra deletes", tc.hydra.deletes, []string{"all=true"})
+			// One call however many clients: they move together.
+			assertEqual(t, "markers", access.Markers.(*markerCalls).calls, []string{tc.markers})
+			var want []string
+			for _, workspace := range []string{"workspace:tea-a ", "workspace:tea-b "} {
+				for _, target := range tc.targets {
+					want = append(want, workspace+target)
+				}
+			}
+			assertEqual(t, "rows", rowsOf(t, rows.rows), want)
+		})
 	}
-	if len(rows.rows) != 4 || rows.rows[0].Target != "oauth-client:dcr-claude" || rows.rows[1].Target != core.OAuthAllClientsTarget {
-		t.Fatalf("rows = %+v, want the client and the whole in both workspaces", rows.rows)
+}
+
+// A listing Hydra does not answer in time ends the access all the same, and
+// leaves no row naming a client nobody confirmed.
+func TestAStalledListingNamesNoClientAndStopsNoRevocation(t *testing.T) {
+	hydra, rows := &accessHydra{stalled: true}, &trail{}
+	access := newAccess(hydra.server(t), rows)
+	started := time.Now()
+	ended, err := access.Revoke(context.Background(), "human-1", "claude")
+	if err != nil {
+		t.Fatal(err)
 	}
+	if waited := time.Since(started); waited > 2*listTimeout {
+		t.Errorf("waited %s for the listing, want about %s", waited, listTimeout)
+	}
+	assertEqual(t, "ended", ended, []string{})
+	assertEqual(t, "Hydra deletes", hydra.deletes, []string{"client=claude"})
+	assertEqual(t, "rows", rowsOf(t, rows.rows), []string{})
+}
+
+func TestARevocationHydraRefusesMovesNoMarkerAndRecordsNothing(t *testing.T) {
+	hydra, rows := revocationHydra(), &trail{}
+	hydra.deleteStatus = http.StatusInternalServerError
+	access := newAccess(hydra.server(t), rows)
+	if _, err := access.Revoke(context.Background(), "human-1", "claude"); err == nil {
+		t.Error("Revoke succeeded though Hydra refused the delete")
+	}
+	if _, err := access.RevokeAll(context.Background(), "human-1"); err == nil {
+		t.Error("RevokeAll succeeded though Hydra refused the delete")
+	}
+	if calls := access.Markers.(*markerCalls).calls; len(calls) != 0 || len(rows.rows) != 0 {
+		t.Errorf("markers %q, rows %+v; want neither", calls, rows.rows)
+	}
+}
+
+// The grant is gone from Hydra once the marker fails, so the repeat the error
+// asks for could not record it any more.
+func TestAMarkerThatFailsIsAnErrorButTheRevocationIsRecordedOnce(t *testing.T) {
+	rows, markers := &trail{}, &markerCalls{err: errors.New("db down")}
+	access := newAccess(revocationHydra().server(t), rows)
+	access.Markers = markers
+	if _, err := access.Revoke(context.Background(), "human-1", "claude"); err == nil {
+		t.Fatal("want the marker's failure")
+	}
+	markers.err = nil
+	if _, err := access.Revoke(context.Background(), "human-1", "claude"); err != nil {
+		t.Fatal(err)
+	}
+	assertEqual(t, "markers", markers.calls, []string{"human-1 claude", "human-1 claude"})
+	if len(rows.rows) != 2 {
+		t.Errorf("rows = %+v, want one per workspace over both tries", rows.rows)
+	}
+}
+
+// Two revocations can both read the listing before either delete. Their rows
+// then share an id, which the store records once; a later approval has another.
+func TestRevocationsOfOneApprovalShareTheirRowIDs(t *testing.T) {
+	ids := func(approved time.Time) [2]string {
+		rows := &trail{}
+		hydra := &accessHydra{sessions: []map[string]any{consentFixture("claude", "Claude Code", false, approved, "openid")}}
+		if _, err := newAccess(hydra.server(t), rows).Revoke(context.Background(), "human-1", "claude"); err != nil {
+			t.Fatal(err)
+		}
+		if len(rows.rows) != 2 || !strings.HasPrefix(rows.rows[0].ID, "aud-") {
+			t.Fatalf("rows = %+v, want two with derived ids", rows.rows)
+		}
+		return [2]string{rows.rows[0].ID, rows.rows[1].ID}
+	}
+	first := ids(accessNow.Add(-time.Hour))
+	if again := ids(accessNow.Add(-time.Hour)); again != first || first[0] == first[1] {
+		t.Errorf("ids = %v then %v, want the same pair of two", first, again)
+	}
+	if later := ids(accessNow.Add(-time.Minute)); later[0] == first[0] {
+		t.Errorf("a later approval's revocation reuses the id %s", later[0])
+	}
+}
+
+// Access has ended once Hydra answers: a caller that stops waiting then, or a
+// membership the store cannot list, does not undo it.
+func TestWhatFollowsHydrasRevocationDoesNotFailIt(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	hydra, rows := revocationHydra(), &trail{}
+	access := newAccess(hydra.server(t), rows)
+	access.Client = &http.Client{Transport: cancelAfterDelete{cancel}}
+	if _, err := access.Revoke(ctx, "human-1", "claude"); err != nil || ctx.Err() == nil {
+		t.Fatalf("Revoke = %v with the caller gone = %v, want success", err, ctx.Err())
+	}
+	if len(rows.rows) != 2 {
+		t.Errorf("rows = %+v, want one per workspace", rows.rows)
+	}
+
+	access = newAccess(revocationHydra().server(t), rows)
+	access.Workspaces = memberships{err: errors.New("store down")}
+	if ended, err := access.Revoke(context.Background(), "human-1", "claude"); err != nil || len(ended) != 1 {
+		t.Errorf("Revoke = %v, %v without the memberships; want claude ended", ended, err)
+	}
+}
+
+// cancelAfterDelete cancels the request's context once Hydra took the delete.
+type cancelAfterDelete struct{ cancel context.CancelFunc }
+
+func (c cancelAfterDelete) RoundTrip(r *http.Request) (*http.Response, error) {
+	resp, err := http.DefaultTransport.RoundTrip(r)
+	if r.Method == http.MethodDelete {
+		c.cancel()
+	}
+	return resp, err
 }

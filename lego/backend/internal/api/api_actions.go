@@ -1305,6 +1305,9 @@ var apiActions = []apiAction{
 
 	{class: core.OpClassWrite, key: []core.KeyAction{core.KeyAnyGrant}, ops: []string{"REST POST /v1/cli-telemetry-events"}},
 	{class: core.OpClassWrite, key: []core.KeyAction{core.KeyAnyGrant}, ops: []string{"REST POST /v1/oauth/revoke"}},
+	// A member's own decisions about an agent, from the dashboard's session only.
+	{class: core.OpClassWrite, key: []core.KeyAction{core.KeyNoGrant}, ops: []string{"REST POST /v1/oauth/grants"}},
+	{class: core.OpClassWrite, key: []core.KeyAction{core.KeyNoGrant}, ops: []string{"REST POST /v1/oauth/revocations"}},
 	{class: core.OpClassRead, key: []core.KeyAction{core.KeyAnyGrant}, ops: []string{"REST GET /v1/users"}},
 	{class: core.OpClassWrite, key: []core.KeyAction{core.KeyNoGrant}, ops: []string{"REST DELETE /v1/users", "GQL Mutation.deleteAccount"}},
 	{class: core.OpClassRead, key: []core.KeyAction{core.KeyNoGrant}, ops: []string{"REST GET /v1/users/deletion-preview", "GQL Query.accountDeletionPreview"}},

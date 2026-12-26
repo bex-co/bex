@@ -102,7 +102,7 @@ func TestEveryByIDRouteResolvesItsOwnWorkspace(t *testing.T) {
 	pathParam := regexp.MustCompile(`\{[A-Za-z]+\}`)
 	families := map[string]bool{}
 	var unclassified []string
-	for _, pattern := range serveMuxPatterns(matrixServer(t).restHandler(revokeRegistrar{})) {
+	for _, pattern := range serveMuxPatterns(matrixServer(t).restHandler(authRegistrar())) {
 		_, path, _ := strings.Cut(pattern, " ")
 		if !pathParam.MatchString(path) {
 			continue

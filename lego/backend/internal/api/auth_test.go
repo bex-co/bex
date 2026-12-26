@@ -625,8 +625,13 @@ func (m *memoryRevocations) BumpOAuthRevocation(_ context.Context, subject, clie
 	return nil
 }
 
-func (m *memoryRevocations) RevokeOAuthClient(ctx context.Context, subject, clientID string) error {
-	return m.BumpOAuthRevocation(ctx, subject, clientID)
+func (m *memoryRevocations) RevokeOAuthClients(ctx context.Context, subject string, clientIDs ...string) error {
+	for _, clientID := range clientIDs {
+		if err := m.BumpOAuthRevocation(ctx, subject, clientID); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (m *memoryRevocations) OAuthRevokedAt(_ context.Context, subject, clientID string) (time.Time, bool, error) {

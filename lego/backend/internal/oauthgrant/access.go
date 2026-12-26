@@ -18,8 +18,9 @@ package oauthgrant
 
 import (
 	"context"
-	"fmt"
+	"log"
 	"net/http"
+	"net/url"
 	"slices"
 	"time"
 
@@ -35,9 +36,13 @@ const GrantWindow = 5 * time.Minute
 // grantClockSkew tolerates a Hydra clock slightly ahead of bex-api's.
 const grantClockSkew = time.Minute
 
-// clientLookupTimeout bounds the revocation's client-name lookup: the member's
-// revoke waits on it, and a row without the name is still recorded.
-const clientLookupTimeout = 2 * time.Second
+// listTimeout bounds the listing a revocation reads first, which only names the
+// clients it ends: a slow one must not keep their access alive.
+const listTimeout = 3 * time.Second
+
+// recordTimeout bounds what follows Hydra's revocation, which no longer ends
+// with the request.
+const recordTimeout = 10 * time.Second
 
 // WorkspaceLister lists the workspaces a subject belongs to.
 // *store.PGStore is the production implementation.
@@ -45,19 +50,23 @@ type WorkspaceLister interface {
 	SubjectWorkspaceIDs(ctx context.Context, subject string) ([]string, error)
 }
 
-// Access records a member's own decisions about an OAuth client's access to
-// their account in the audit log (w4/m454): approving it on the dashboard's
-// consent page as Render's GrantOAuthAccessEvent, revoking it under Connected
-// agents as RevokeOAuthAccessEvent. A grant covers every workspace the member
-// belongs to, so each is recorded once in each of them, with the member as
-// the actor and the client as the target. Both write fail-open: a consent or a
-// revocation never fails because its audit row did not land.
+// Access carries out a member's own decisions about an OAuth client's access to
+// their account and records them in the audit log (w4/m454): approving it on
+// the dashboard's consent page as Render's GrantOAuthAccessEvent, revoking it
+// under Connected agents as RevokeOAuthAccessEvent. A grant covers every
+// workspace the member belongs to, so each is recorded once in each of them,
+// with the member as the actor and the client as the target. Hydra is the
+// evidence of both: a row names only a client it listed for the member. Both
+// write fail-open: a consent or a revocation never fails because its audit row
+// did not land.
 type Access struct {
 	// HydraAdminURL is Hydra's admin API (BEX_HYDRA_ADMIN_URL).
 	HydraAdminURL string
 	// Client calls Hydra; nil means a client with a 10 s timeout on the shared
 	// Ory transport.
-	Client     *http.Client
+	Client *http.Client
+	// Markers is the shared marker a revocation advances.
+	Markers    Markers
 	Workspaces WorkspaceLister
 	Audit      core.AuditSink
 	// Now is the clock of the window check and the revocation rows; nil means
@@ -119,64 +128,102 @@ func (a *Access) RecordGrant(ctx context.Context, subject, clientID, consentRequ
 	return true, nil
 }
 
-// RecordRevoke records subject's revocation of clientID, once in each of the
-// subject's workspaces. The dashboard has already revoked the grant at Hydra,
-// so Hydra is asked only for the client's name. A client Hydra does not know
-// records nothing: there was no grant to revoke. One Hydra cannot answer for
-// is still recorded, without its name, because the revocation happened; the
-// lookup's failure is then returned for the log.
-func (a *Access) RecordRevoke(ctx context.Context, subject, clientID string) error {
-	return a.recordRevoked(ctx, subject, []string{clientID})
+// Revoke ends clientID's access to subject's account at Hydra and on every
+// bex-api replica, and answers the clients that had it: clientID, or none when
+// Hydra listed no grant of theirs. Hydra answers a delete the same way whether
+// or not there was a grant, so the listing is the evidence, and without it
+// nothing is recorded. The delete and the marker are made either way: Hydra may
+// hold a grant it does not list, and a repeat finds none listed.
+func (a *Access) Revoke(ctx context.Context, subject, clientID string) ([]string, error) {
+	grants := slices.DeleteFunc(a.listedGrants(ctx, subject), func(g Grant) bool { return g.ClientID != clientID })
+	return a.revoke(ctx, subject, memberRevocation{
+		sessions: url.Values{"client": {clientID}}, grants: grants, markers: []string{clientID},
+	})
 }
 
-// RecordRevokeAll records that subject ended every OAuth client's access at
-// once: a row for each of clientIDs, the ones Hydra listed, as RecordRevoke
-// writes it, and one naming no client, which stands for everything the
-// revocation reached and is the only row when Hydra listed none.
-func (a *Access) RecordRevokeAll(ctx context.Context, subject string, clientIDs []string) error {
-	return a.recordRevoked(ctx, subject, clientIDs, revokedTarget{target: core.OAuthAllClientsTarget})
+// RevokeAll ends every client's access to subject's account at once, the ones
+// Hydra does not list included, and answers the ones it did. Beside a row for
+// each of those it records one naming no client, which stands for everything
+// the revocation reached. The mobile app's marker always moves, because it also
+// ends the phones' alerts.
+func (a *Access) RevokeAll(ctx context.Context, subject string) ([]string, error) {
+	grants := a.listedGrants(ctx, subject)
+	return a.revoke(ctx, subject, memberRevocation{
+		sessions: url.Values{"all": {"true"}}, grants: grants,
+		markers: append(clientIDs(grants), core.MobileClientID), every: true,
+	})
 }
 
-// revokedTarget is what a revocation row names.
-type revokedTarget struct{ target, name string }
+// memberRevocation is what one of a member's revocations ends.
+type memberRevocation struct {
+	// sessions selects the consent sessions Hydra deletes.
+	sessions url.Values
+	// grants are the ones Hydra listed among them, each recorded by name.
+	grants []Grant
+	// markers are the clients whose shared marker moves.
+	markers []string
+	// every adds the row that stands for every client.
+	every bool
+}
 
-// recordRevoked writes one row in each of subject's workspaces for each of
-// clientIDs that Hydra knows, and for each of targets. The lookups share one
-// clientLookupTimeout, which leaves the clients after it without their names.
-func (a *Access) recordRevoked(ctx context.Context, subject string, clientIDs []string, targets ...revokedTarget) error {
-	lookupCtx, cancel := context.WithTimeout(ctx, clientLookupTimeout)
+// listedGrants are the grants a revocation can name. A listing that fails or
+// stalls names none, and does not stop the revocation.
+func (a *Access) listedGrants(ctx context.Context, subject string) []Grant {
+	ctx, cancel := context.WithTimeout(ctx, listTimeout)
 	defer cancel()
-	var lookupErr error
-	revoked := make([]revokedTarget, 0, len(clientIDs)+len(targets))
-	for _, clientID := range clientIDs {
-		name, known, err := a.hydra().clientName(lookupCtx, clientID)
-		if err != nil {
-			lookupErr = err
-		} else if !known {
-			continue
-		}
-		revoked = append(revoked, revokedTarget{core.OAuthClientTarget(clientID), name})
+	grants, err := a.hydra().grants(ctx, subject)
+	if err != nil {
+		log.Printf("oauthgrant: a revocation is recorded without its clients: %v", err)
 	}
-	revoked = append(revoked, targets...)
-	if len(revoked) == 0 {
-		return nil
+	return grants
+}
+
+// revoke deletes the consent sessions at Hydra first, for the reason
+// Revoker.record gives, and does nothing more when Hydra refuses. Access has
+// ended after that, so the marker and the rows are written even when the caller
+// has stopped waiting, and the rows even when the marker is not: a repeat, which
+// the error asks for, no longer finds the grants listed.
+func (a *Access) revoke(ctx context.Context, subject string, r memberRevocation) ([]string, error) {
+	if _, err := a.hydra().deleteConsentSessions(ctx, subject, r.sessions); err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordTimeout)
+	defer cancel()
+	err := a.Markers.RevokeOAuthClients(ctx, subject, r.markers...)
+	a.recordRevoked(ctx, subject, r)
+	if err != nil {
+		return nil, err
+	}
+	return clientIDs(r.grants), nil
+}
+
+// recordRevoked writes one row in each of subject's workspaces for each grant,
+// and one for every client when r says so. A grant's row ids derive from its
+// approval, so two revocations that both found it listed record it once.
+func (a *Access) recordRevoked(ctx context.Context, subject string, r memberRevocation) {
+	if len(r.grants) == 0 && !r.every {
+		return
 	}
 	workspaces, err := a.Workspaces.SubjectWorkspaceIDs(ctx, subject)
 	if err != nil {
-		return err
+		log.Printf("oauthgrant: a revocation is not in the audit log: %v", err)
+		return
 	}
 	at := a.now().UTC()
-	evs := make([]core.AuditEvent, 0, len(workspaces)*len(revoked))
+	var evs []core.AuditEvent
 	for _, workspace := range workspaces {
-		for _, r := range revoked {
-			evs = append(evs, accessEvent(core.AuditVerbRevokeOAuthAccess, subject, r.target, r.name, workspace, at))
+		for _, g := range r.grants {
+			ev := accessEvent(core.AuditVerbRevokeOAuthAccess, subject, core.OAuthClientTarget(g.ClientID), g.clientName, workspace, at)
+			if g.HandledAt != nil {
+				ev.ID = id.Derive(id.Audit, core.AuditVerbRevokeOAuthAccess, subject, g.ClientID, g.HandledAt.UTC().Format(time.RFC3339Nano), workspace)
+			}
+			evs = append(evs, ev)
+		}
+		if r.every {
+			evs = append(evs, accessEvent(core.AuditVerbRevokeOAuthAccess, subject, core.OAuthAllClientsTarget, "", workspace, at))
 		}
 	}
-	core.RecordAuditEvents(context.WithoutCancel(ctx), a.Audit, evs...)
-	if lookupErr != nil {
-		return fmt.Errorf("recorded without the client's name: %w", lookupErr)
-	}
-	return nil
+	core.RecordAuditEvents(ctx, a.Audit, evs...)
 }
 
 func accessEvent(verb, subject, target, targetName, workspace string, at time.Time) core.AuditEvent {

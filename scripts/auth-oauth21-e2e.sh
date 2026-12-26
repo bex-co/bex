@@ -1103,7 +1103,10 @@ if [ -n "$API_PGID" ]; then
   audit_targets() { # caller -> the revocation targets it recorded, one line each
     docker exec "$DB" psql -U postgres -At -c "SELECT DISTINCT target FROM audit_events WHERE verb = 'oauth.RevokeAccess' AND caller = '$1' ORDER BY target"
   }
-  audit_targets "$subject" | grep -qx 'oauth-clients:all' || { echo "error: Disconnect all is not in the audit log: $(audit_targets "$subject")" >&2; exit 1; }
+  audited="$(audit_targets "$subject")"
+  for target in oauth-client:codex oauth-clients:all; do
+    grep -qx "$target" <<<"$audited" || { echo "error: Disconnect all left $target out of the audit log: $audited" >&2; exit 1; }
+  done
   # The operator's command, on an approval the listing is empty of.
   revoke_grants() { # the command's arguments after the subject -> its JSON in $TMP/revoke.json
     env "${API_ENV[@]}" "$TMP/bex-api" revoke-oauth-grant "$subject" "$@" >"$TMP/revoke.json" 2>"$TMP/revoke.log" ||

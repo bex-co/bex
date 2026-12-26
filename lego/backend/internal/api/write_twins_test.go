@@ -632,7 +632,7 @@ func liveWriteOperations(t *testing.T) []string {
 	t.Helper()
 	srv := matrixServer(t)
 	set := map[string]bool{}
-	for _, pattern := range serveMuxPatterns(srv.restHandler(revokeRegistrar{})) {
+	for _, pattern := range serveMuxPatterns(srv.restHandler(authRegistrar())) {
 		method, _, _ := strings.Cut(pattern, " ")
 		if pattern != "" && !slices.Contains([]string{"GET", "HEAD", "OPTIONS"}, method) {
 			set["REST "+pattern] = true

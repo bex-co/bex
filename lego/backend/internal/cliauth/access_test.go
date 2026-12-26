@@ -18,12 +18,9 @@ package cliauth
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -31,11 +28,13 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/core"
 )
 
-// fakeAccess records the reports the dashboard's two calls make (w4/m454).
+// fakeAccess records what the dashboard's two calls ask for (w4/m454), and
+// answers a revocation with ended.
 type fakeAccess struct {
 	calls     []string
 	recorded  bool
 	grantErr  error
+	ended     []string
 	revokeErr error
 }
 
@@ -44,41 +43,32 @@ func (f *fakeAccess) RecordGrant(_ context.Context, subject, clientID, consentRe
 	return f.recorded, f.grantErr
 }
 
-func (f *fakeAccess) RecordRevoke(_ context.Context, subject, clientID string) error {
+func (f *fakeAccess) Revoke(_ context.Context, subject, clientID string) ([]string, error) {
 	f.calls = append(f.calls, "revoke "+subject+" "+clientID)
-	return f.revokeErr
+	return f.ended, f.revokeErr
 }
 
-func (f *fakeAccess) RecordRevokeAll(_ context.Context, subject string, clientIDs []string) error {
-	f.calls = append(f.calls, fmt.Sprintf("revoke all %s %q", subject, clientIDs))
-	return f.revokeErr
-}
-
-// markerLog is the revocation marker store, failing on demand.
-type markerLog struct {
-	bumps []string
-	err   error
-}
-
-func (m *markerLog) RevokeOAuthClient(_ context.Context, subject, clientID string) error {
-	m.bumps = append(m.bumps, subject+" "+clientID)
-	return m.err
+func (f *fakeAccess) RevokeAll(_ context.Context, subject string) ([]string, error) {
+	f.calls = append(f.calls, "revoke all "+subject)
+	return f.ended, f.revokeErr
 }
 
 var memberSession = core.Identity{Subject: "human-1", Method: "session", Human: true}
 
-// postAccess sends one dashboard report through the REST router.
+// postAccess sends one of the dashboard's calls through the REST router, whose
+// bodies bex-api decodes strictly: an unknown field is a 400.
 func postAccess(t *testing.T, svc *Service, path, body string, id *core.Identity) *httptest.ResponseRecorder {
 	t.Helper()
 	mux := http.NewServeMux()
 	svc.RegisterREST(mux)
 	req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
+	ctx := core.WithStrictJSONDecoding(req.Context())
 	if id != nil {
-		req = req.WithContext(core.WithIdentity(req.Context(), *id))
+		ctx = core.WithIdentity(ctx, *id)
 	}
 	rec := httptest.NewRecorder()
-	mux.ServeHTTP(rec, req)
+	mux.ServeHTTP(rec, req.WithContext(ctx))
 	return rec
 }
 
@@ -115,9 +105,9 @@ func TestReportsAdmitOnlyAMembersSession(t *testing.T) {
 	}
 	for name, id := range cases {
 		t.Run(name, func(t *testing.T) {
-			access, markers := &fakeAccess{recorded: true}, &markerLog{}
+			access := &fakeAccess{recorded: true}
 			svc := New("", nil, nil)
-			svc.Access, svc.Revocations = access, markers
+			svc.Access = access
 			for _, report := range [][2]string{
 				{"/v1/oauth/grants", `{"clientId":"dcr-claude","consentRequestId":"consent-1"}`},
 				{"/v1/oauth/revocations", `{"clientId":"dcr-claude"}`},
@@ -127,8 +117,8 @@ func TestReportsAdmitOnlyAMembersSession(t *testing.T) {
 					t.Errorf("%s %s => %d %s, want 403", report[0], report[1], rec.Code, rec.Body.String())
 				}
 			}
-			if len(access.calls) != 0 || len(markers.bumps) != 0 {
-				t.Fatalf("calls = %v, bumps = %v, want none", access.calls, markers.bumps)
+			if len(access.calls) != 0 {
+				t.Fatalf("calls = %v, want none", access.calls)
 			}
 		})
 	}
@@ -154,82 +144,56 @@ func TestGrantReportRefusesABadBodyAndAnUnwiredRecorder(t *testing.T) {
 	}
 }
 
-func TestRevocationIsAuditedAfterItsMarkerAndNeverFailsOnTheAudit(t *testing.T) {
-	access := &fakeAccess{revokeErr: errors.New("hydra down")}
-	markers := &markerLog{}
-	svc := New("", nil, nil)
-	svc.Access, svc.Revocations = access, markers
-	rec := postAccess(t, svc, "/v1/oauth/revocations", `{"clientId":"dcr-claude"}`, &memberSession)
-	if rec.Code != http.StatusNoContent {
-		t.Fatalf("revocation => %d %s, want 204 despite the audit failure", rec.Code, rec.Body.String())
-	}
-	if len(markers.bumps) != 1 || len(access.calls) != 1 || access.calls[0] != "revoke human-1 dcr-claude" {
-		t.Fatalf("bumps %v, audits %v", markers.bumps, access.calls)
-	}
-
-	// A marker that did not move is a failed revocation: nothing is audited.
-	markers.err, access.calls = errors.New("db down"), nil
-	if rec := postAccess(t, svc, "/v1/oauth/revocations", `{"clientId":"dcr-claude"}`, &memberSession); rec.Code != http.StatusServiceUnavailable {
-		t.Fatalf("marker failure => %d, want 503", rec.Code)
-	}
-	if len(access.calls) != 0 {
-		t.Fatalf("audits = %v after a failed marker, want none", access.calls)
-	}
-
-	// Without a recorder the revocation still lands.
-	markers.err = nil
-	svc.Access = nil
-	if rec := postAccess(t, svc, "/v1/oauth/revocations", `{"clientId":"dcr-claude"}`, &memberSession); rec.Code != http.StatusNoContent {
-		t.Fatalf("no recorder => %d, want 204", rec.Code)
-	}
-}
-
-// A revocation of everything moves the marker of each client Hydra listed and,
-// listed or not, the mobile app's, whose alerts end with it; the audit is told
-// only of the listed ones.
-func TestARevocationOfEveryClientAlwaysMovesTheMobileMarker(t *testing.T) {
+// The body only says one client or every client; the clients that had access
+// come back from the revocation, whatever else the body names.
+func TestARevocationEndsWhatTheMemberAsksAndAnswersWhatItEnded(t *testing.T) {
 	for name, tc := range map[string]struct {
-		body   string
-		bumps  []string
-		audits []string
+		body  string
+		ended []string
+		call  string
+		want  string
 	}{
-		"listed clients": {`{"allClients":true,"clientIds":["claude","codex"]}`,
-			[]string{"human-1 claude", "human-1 codex", "human-1 bex-mobile"}, []string{`revoke all human-1 ["claude" "codex"]`}},
-		"the mobile app listed": {`{"allClients":true,"clientIds":["bex-mobile"]}`,
-			[]string{"human-1 bex-mobile"}, []string{`revoke all human-1 ["bex-mobile"]`}},
-		"none listed": {`{"allClients":true,"clientIds":[]}`,
-			[]string{"human-1 bex-mobile"}, []string{`revoke all human-1 []`}},
+		"one client":              {`{"clientId":" claude "}`, []string{"claude"}, "revoke human-1 claude", `{"clientIds":["claude"]}`},
+		"one that had no access":  {`{"clientId":"claude"}`, []string{}, "revoke human-1 claude", `{"clientIds":[]}`},
+		"every client":            {`{"allClients":true}`, []string{"claude", "codex"}, "revoke all human-1", `{"clientIds":["claude","codex"]}`},
+		"every client, some told": {`{"allClients":true,"clientIds":["cursor","cursor",""]}`, []string{"claude"}, "revoke all human-1", `{"clientIds":["claude"]}`},
 	} {
 		t.Run(name, func(t *testing.T) {
-			access, markers := &fakeAccess{revokeErr: errors.New("hydra down")}, &markerLog{}
+			access := &fakeAccess{ended: tc.ended}
 			svc := New("", nil, nil)
-			svc.Access, svc.Revocations = access, markers
-			if rec := postAccess(t, svc, "/v1/oauth/revocations", tc.body, &memberSession); rec.Code != http.StatusNoContent {
-				t.Fatalf("=> %d %s, want 204 despite the audit failure", rec.Code, rec.Body.String())
+			svc.Access = access
+			rec := postAccess(t, svc, "/v1/oauth/revocations", tc.body, &memberSession)
+			if rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != tc.want {
+				t.Fatalf("=> %d %s, want 200 %s", rec.Code, rec.Body.String(), tc.want)
 			}
-			if !reflect.DeepEqual(markers.bumps, tc.bumps) || !reflect.DeepEqual(access.calls, tc.audits) {
-				t.Fatalf("bumps %q, audits %q; want %q, %q", markers.bumps, access.calls, tc.bumps, tc.audits)
-			}
-
-			markers.err, access.calls = errors.New("db down"), nil
-			if rec := postAccess(t, svc, "/v1/oauth/revocations", tc.body, &memberSession); rec.Code != http.StatusServiceUnavailable || len(access.calls) != 0 {
-				t.Fatalf("marker failure => %d, audits %q; want 503 and none", rec.Code, access.calls)
+			if !slices.Equal(access.calls, []string{tc.call}) {
+				t.Fatalf("calls = %q, want %q", access.calls, tc.call)
 			}
 		})
 	}
 }
 
-func TestRevocationRefusesABadBody(t *testing.T) {
-	access, markers := &fakeAccess{}, &markerLog{}
-	svc := New("", nil, nil)
-	svc.Access, svc.Revocations = access, markers
-	tooMany, err := json.Marshal(map[string]any{"allClients": true, "clientIds": slices.Repeat([]string{"c"}, maxReportedClients+1)})
-	if err != nil {
-		t.Fatal(err)
+func TestARevocationThatDidNotHappenIsUnavailable(t *testing.T) {
+	for _, body := range []string{`{"clientId":"claude"}`, `{"allClients":true}`} {
+		svc := New("", nil, nil)
+		if rec := postAccess(t, svc, "/v1/oauth/revocations", body, &memberSession); rec.Code != http.StatusServiceUnavailable {
+			t.Errorf("%s with no Hydra => %d, want 503", body, rec.Code)
+		}
+		svc.Access = &fakeAccess{revokeErr: errors.New("hydra said 500 about human-1")}
+		rec := postAccess(t, svc, "/v1/oauth/revocations", body, &memberSession)
+		if rec.Code != http.StatusServiceUnavailable || strings.Contains(rec.Body.String(), "human-1") {
+			t.Errorf("%s with Hydra refusing => %d %s, want 503 without its error", body, rec.Code, rec.Body.String())
+		}
 	}
+}
+
+func TestRevocationRefusesABadBody(t *testing.T) {
+	access := &fakeAccess{}
+	svc := New("", nil, nil)
+	svc.Access = access
 	for _, body := range []string{
 		`{}`, `{"allClients":false}`, `{"clientIds":["claude"]}`, `{"clientId":"claude","allClients":true}`,
-		`{"allClients":true,"clientIds":["claude",""]}`, `{"allClients":true,"clientIds":["` + strings.Repeat("c", 256) + `"]}`, string(tooMany),
+		`{"clientId":"  "}`, `{"clientId":"` + strings.Repeat("c", 256) + `"}`, `not json`,
 	} {
 		if rec := postAccess(t, svc, "/v1/oauth/revocations", body, &memberSession); rec.Code != http.StatusBadRequest {
 			t.Errorf("body %.60q => %d, want 400", body, rec.Code)
@@ -238,7 +202,7 @@ func TestRevocationRefusesABadBody(t *testing.T) {
 	if rec := postAccess(t, svc, "/v1/oauth/grants", `{"allClients":true,"consentRequestId":"consent-1"}`, &memberSession); rec.Code != http.StatusBadRequest {
 		t.Errorf("a grant naming no client => %d, want 400", rec.Code)
 	}
-	if len(markers.bumps) != 0 || len(access.calls) != 0 {
-		t.Fatalf("a refused report moved %q and audited %q", markers.bumps, access.calls)
+	if len(access.calls) != 0 {
+		t.Fatalf("a refused call reached %q", access.calls)
 	}
 }

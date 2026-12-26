@@ -94,7 +94,7 @@ func restAs(t *testing.T, srv *Server, id core.Identity, method, path, body stri
 	req := httptest.NewRequest(method, path, strings.NewReader(body)).WithContext(core.WithIdentity(context.Background(), id))
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
-	mux := srv.restHandler()
+	mux := srv.restHandler(authRegistrar())
 	srv.withScopeClassREST(mux, mux).ServeHTTP(rec, req)
 	var out map[string]any
 	_ = json.Unmarshal(rec.Body.Bytes(), &out)

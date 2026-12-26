@@ -34,6 +34,9 @@ limitations under the License.
 // `kubectl exec`), where Hydra's admin API, the control-plane database and the
 // ops workspace id are already in the environment, so the operator needs no
 // credential beyond the cluster access they already hold.
+//
+// Access makes the same writes for a member who revokes an agent themselves
+// (§7), and records the grants they approve.
 package oauthgrant
 
 import (
@@ -66,11 +69,11 @@ const defaultAuditWorkspace = "default"
 // maxIDLen bounds a subject or client id the way the dashboard's revoke does.
 const maxIDLen = 255
 
-// Markers advances the shared invalidation marker for one (subject, client)
-// consent chain, and for the mobile app ends the member's phone alerts with
-// it. *store.PGStore is the production implementation.
+// Markers advances the shared invalidation marker of each (subject, client)
+// consent chain, all of them or none, and for the mobile app ends the member's
+// phone alerts with it. *store.PGStore is the production implementation.
 type Markers interface {
-	RevokeOAuthClient(ctx context.Context, subject, clientID string) error
+	RevokeOAuthClients(ctx context.Context, subject string, clientIDs ...string) error
 }
 
 // Revoker revokes human OAuth grants at Hydra and on the shared marker.
@@ -97,6 +100,17 @@ type Grant struct {
 	ClientID  string     `json:"clientId"`
 	Scopes    []string   `json:"scopes,omitempty"`
 	HandledAt *time.Time `json:"handledAt,omitempty"`
+	// clientName is the client's registered name, for a member's audit row.
+	clientName string
+}
+
+// clientIDs are the clients of grants.
+func clientIDs(grants []Grant) []string {
+	ids := make([]string, 0, len(grants))
+	for _, g := range grants {
+		ids = append(ids, g.ClientID)
+	}
+	return ids
 }
 
 // Request asks for the revocation of one subject's grant to ClientID, or to
@@ -154,15 +168,13 @@ func (r *Revoker) Run(ctx context.Context, req Request) (Result, error) {
 	if err := validate(req); err != nil {
 		return res, err
 	}
-	grants, err := r.Grants(ctx, req.Subject)
+	grants, err := r.hydra().grants(ctx, req.Subject)
 	if err != nil {
 		return res, err
 	}
 	res.Grants = grants
 	if req.AllClients {
-		for _, g := range grants {
-			res.Targets = append(res.Targets, g.ClientID)
-		}
+		res.Targets = clientIDs(grants)
 	} else {
 		res.Targets = append(res.Targets, req.ClientID)
 	}
@@ -252,7 +264,7 @@ func (r *Revoker) record(ctx context.Context, held bool, subject, client, target
 	if r.Markers == nil {
 		return rev, errors.New("no revocation marker store is configured")
 	}
-	if err := r.Markers.RevokeOAuthClient(ctx, subject, client); err != nil {
+	if err := r.Markers.RevokeOAuthClients(ctx, subject, client); err != nil {
 		return rev, fmt.Errorf("the grant is revoked at Hydra but the shared marker was not written (replicas refuse the token within the 5 s cache window; run the command again): %w", err)
 	}
 	rev.Marker = true
@@ -294,7 +306,7 @@ func (r *Revoker) auditEvent(subject, target string) core.AuditEvent {
 func (r *Revoker) hydra() hydraAdmin { return newHydraAdmin(r.HydraAdminURL, r.Client) }
 
 // hydraAdmin is the slice of Hydra's admin API this package calls: a subject's
-// consent sessions and a client's registration.
+// consent sessions.
 type hydraAdmin struct {
 	url    string
 	client *http.Client
@@ -418,35 +430,10 @@ func nextPageToken(link string) (string, error) {
 	return token, nil
 }
 
-// clientName is a client's registered client_name; known is false when Hydra
-// holds no such client. An empty or dot-segment id ("", ".", "..") can never
-// address a single client — url.PathEscape leaves those segments unescaped,
-// so they would address Hydra's collection (/admin/clients) or parent
-// (/admin) endpoints instead of one client resource. They resolve as unknown
-// without issuing the request (the twin of validHydraClientID in
-// internal/apikeys/service.go, w34-routine/027).
-func (h hydraAdmin) clientName(ctx context.Context, clientID string) (name string, known bool, err error) {
-	if clientID == "" || clientID == "." || clientID == ".." {
-		return "", false, nil
-	}
-	var client struct {
-		ClientName string `json:"client_name"`
-	}
-	err = core.DoJSON(ctx, h.client, http.MethodGet, h.url+"/admin/clients/"+url.PathEscape(clientID), "", nil, http.StatusOK, &client)
-	var status *core.HTTPStatusError
-	if errors.As(err, &status) && status.Code == http.StatusNotFound {
-		return "", false, nil
-	}
-	if err != nil {
-		return "", false, err
-	}
-	return client.ClientName, true, nil
-}
-
-// Grants lists the clients a subject has consented to, one entry per client
+// grants lists the clients a subject has consented to, one entry per client
 // with the union of the scopes granted and the latest grant time.
-func (r *Revoker) Grants(ctx context.Context, subject string) ([]Grant, error) {
-	sessions, err := r.hydra().consentSessions(ctx, subject)
+func (h hydraAdmin) grants(ctx context.Context, subject string) ([]Grant, error) {
+	sessions, err := h.consentSessions(ctx, subject)
 	if err != nil {
 		return nil, err
 	}
@@ -461,7 +448,7 @@ func (r *Revoker) Grants(ctx context.Context, subject string) ([]Grant, error) {
 		if !seen {
 			i = len(grants)
 			index[id] = i
-			grants = append(grants, Grant{ClientID: id})
+			grants = append(grants, Grant{ClientID: id, clientName: s.ConsentRequest.Client.ClientName})
 		}
 		g := &grants[i]
 		for _, scope := range s.GrantScope {

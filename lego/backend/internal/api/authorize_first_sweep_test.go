@@ -70,6 +70,8 @@ import (
 // stale and fails.
 var notRefusedFirst = map[string]string{
 	"REST POST /v1/oauth/revoke":                                "RFC 7009 token revocation, served by the auth handler beside restHandler: the token it revokes is its credential",
+	"REST POST /v1/oauth/grants":                                "the caller's own account: it names no resource, and only a browser session may call it",
+	"REST POST /v1/oauth/revocations":                           "the caller's own account: it names no resource, and only a browser session may call it",
 	"REST GET /v1/git/callback":                                 "GitHub's OAuth callback: its signed state is its credential, and this fixture builds no GitHub app",
 	"REST GET /v1/notification-settings/slack/callback":         "Slack's OAuth callback: its signed state is its credential, and an absent one is the 400 it answers",
 	"REST POST /v1/object-storage/{ownerId}/access-keys":        "this fixture builds no access-key store (no OpenBao)",
@@ -272,7 +274,7 @@ func newAuthzFirstFixture(t *testing.T, caller core.Identity) *authzFirstFixture
 		ImageRegistryTransport: noRegistry{},
 	})
 	f.srv.HydraAdminURL = fakeHydraURL(t)
-	f.rest = f.srv.restHandler()
+	f.rest = f.srv.restHandler(authRegistrar())
 	contract, err := renderContractOnce()
 	if err != nil {
 		t.Fatal(err)

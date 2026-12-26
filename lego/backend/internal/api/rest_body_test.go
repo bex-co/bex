@@ -38,7 +38,7 @@ var pathParam = regexp.MustCompile(`\{[^}]*\}`)
 func restWriteRoutes(t *testing.T) map[string][2]string {
 	t.Helper()
 	routes := map[string][2]string{}
-	for _, pattern := range serveMuxPatterns(matrixServer(t).restHandler(revokeRegistrar{})) {
+	for _, pattern := range serveMuxPatterns(matrixServer(t).restHandler(authRegistrar())) {
 		method, path := splitPattern(pattern)
 		if method == "" || method == http.MethodGet || method == http.MethodHead {
 			continue
@@ -176,7 +176,7 @@ func TestRESTExtensionWritesRefuseUnknownFieldsEndToEnd(t *testing.T) {
 // sender's payload.
 func TestRESTPublicJSONRoutesAreOutsideTheRESTMount(t *testing.T) {
 	patterns := map[string]bool{}
-	for _, p := range serveMuxPatterns(matrixServer(t).restHandler(revokeRegistrar{})) {
+	for _, p := range serveMuxPatterns(matrixServer(t).restHandler(authRegistrar())) {
 		patterns[p] = true
 	}
 	for route, reason := range restPublicJSONRoutes {

@@ -147,7 +147,7 @@ func TestJoinHintGraphQLAndRESTE2E(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/v1/services/srv-pub-"+e.stamp, nil)
 	req = req.WithContext(core.WithIdentity(req.Context(), bob))
 	rec := httptest.NewRecorder()
-	e.srv.restHandler(revokeRegistrar{}).ServeHTTP(rec, req)
+	e.srv.restHandler(authRegistrar()).ServeHTTP(rec, req)
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("bob REST GET /v1/services/pub = %d (%s), want 403", rec.Code, rec.Body.String())
 	}
