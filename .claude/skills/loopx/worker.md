@@ -106,6 +106,8 @@ Do the actual engineering, task by task, in `depends_on` order:
 
   Record in the item the walk closes each fixture's id marked `(disposable)`, its plan, the minutes it lived and the list-price total. A walk that would break any limit still stops for the user: park it with the fixture and its cost as the gate.
 
+- **A walk that needs a Git push** (automatic deploys, Build Filters, Root Directory, the push webhook) runs in workspace `bex`, on Free services only, so it costs $0. `bex-canary` has no Git connection (`GET /v1/git/connections` answers `[]`), so a push never reaches a service there, while `bex` holds the bex-co GitHub installation. Write such a gate as a walk "in workspace `bex`". Create the fixture repository under `bex-co`, and delete it with its services, each checked gone (`404`), as w2/m1205, w2/m1206 and w2/m1207 did.
+
 - You may delegate independent sub-tasks to subagents to parallelize, but you own correctness, and they work in this checkout too. A review subagent (`/simplify`'s lenses, a code review) reads code and runs no build, lint or test.
 - Keep `.pm` status in sync as you finish tasks (task frontmatter, milestone README `**Status:**` + the `— DONE` row, workstream checkbox). These are `/pm`-governed writes: follow `.claude/skills/pm/SKILL.md` exactly, `/pm done <wN/mN/tNNN>` for each finished task.
 
@@ -149,6 +151,8 @@ What stops a ship is the push's **own** defect: `/land`'s real-DB backend suite 
 ### Main is red: fix CI first, then resume
 
 A red main is never a reason to stop or to hold commits locally (user decision 2026-10-21; `AGENTS.md` Rules). `/land`'s gate only warns about it. Unpushed commits in a checkout other sessions share look like unexplained divergence, and a teammate's `git reset` can discard them, so the paused item ships in the same run either way:
+
+A gate suite that fails on your change and also at `origin/main` on this host is a red main too, of this host: CI passes, so only a fix here lets your push through. Check before you call a failure yours, as `/land` says, and fix the host first rather than parking finished code in a stash.
 
 1. **Pause the item and diagnose the red run.** Commit the item locally. Read the failing job's log (`gh run view <id> --log-failed`) and compare it with the last green run (`gh run list --workflow deploy.yml`), including what changed between the two SHAs. Also check whether main already contains a fix: a red verdict can be stale when every later run was cancelled.
 2. **Fix it if you can, whatever the cause.** Fixing main is in scope for every workstream.
