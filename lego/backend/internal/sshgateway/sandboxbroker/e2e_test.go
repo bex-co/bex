@@ -1063,9 +1063,10 @@ func TestBrokerMITMPathSmugglingAndRequestHardening(t *testing.T) {
 		return echo
 	}
 
-	// 1. Ambiguous / traversal / backslash / double-slash paths reach the
-	// upstream unchanged and carry no path-restricted credential, even when
-	// normalizing them would land on a covered path (/x//../user -> /user).
+	// 1. Ambiguous / traversal / backslash / double-slash paths, and paths whose
+	// decoded form has segments the pattern does not cover, reach the upstream
+	// unchanged and carry no path-restricted credential, even when normalizing
+	// them would land on a covered path (/x//../user -> /user).
 	for _, target := range []string{
 		"/v1/admin/..%2fsafe/ok",
 		"/v1/admin/../safe/ok",
@@ -1082,6 +1083,10 @@ func TestBrokerMITMPathSmugglingAndRequestHardening(t *testing.T) {
 		"/x/https://example.com",
 		"/x//../user",
 		"/user/.",
+		"/v1/safe/..;/admin",
+		"/v1/safe/item%3F%2Fadmin%2Fdelete",
+		"/v1/safe/item%2Fadmin%2F..%3F",
+		"/v1/safe/item%23%2Fadmin",
 	} {
 		resp, body := sendRawMITM(t, "GET "+target+" HTTP/1.1\r\nHost: api.example.com\r\nConnection: close\r\n\r\n")
 		echo := echoOf(t, resp, body)

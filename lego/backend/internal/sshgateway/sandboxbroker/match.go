@@ -120,11 +120,10 @@ func matchAnyPath(patterns []string, cleanPath string) bool {
 	return false
 }
 
+// normalizeRequestPath cleans a request path for matchCleanPath. raw is a
+// url.URL's Path or EscapedPath, which never holds the query, so a `?` or `#`
+// in it belongs to a segment and stays.
 func normalizeRequestPath(raw string) string {
-	// Strip query or fragment defensively; query strings never affect path match.
-	if idx := strings.IndexAny(raw, "?#"); idx >= 0 {
-		raw = raw[:idx]
-	}
 	if raw == "" {
 		return "/"
 	}
@@ -151,8 +150,8 @@ func splitPathSegments(p string) []string {
 }
 
 // matchCleanPath evaluates one Render credential path pattern against a request
-// path that normalizeRequestPath cleaned (no query string, dot segments
-// resolved against traversal).
+// path that normalizeRequestPath cleaned (dot segments resolved against
+// traversal).
 //
 // Semantics (Render Public OpenAPI):
 //   - Pattern matches the entire absolute path.

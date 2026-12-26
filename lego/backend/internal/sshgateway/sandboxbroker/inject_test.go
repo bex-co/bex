@@ -17,6 +17,7 @@ limitations under the License.
 package sandboxbroker
 
 import (
+	"bufio"
 	"encoding/base64"
 	"net/http"
 	"strings"
@@ -60,9 +61,11 @@ func TestMatchPath(t *testing.T) {
 		{"/a/**/z", "/a/b/z", true},
 		{"/a/**/z", "/a/b/c/z", true},
 		{"/a/**/z", "/a/z", false},
-		// Query-string invariance.
-		{"/a/*", "/a/b?foo=bar&baz=1", true},
-		{"/a/**", "/a/b/c?x=1#frag", true},
+		// The input is a decoded path, so ? and # are ordinary characters.
+		{"/a/*", "/a/b?c", true},
+		{"/a/*", "/a/b?/c", false},
+		{"/a/*", "/a/b#/c", false},
+		{"/a/b", "/a/b?c", false},
 		// Dot-segment traversal defense.
 		{"/a/*", "/a/../secret", false},
 		{"/a/**", "/a/../secret", false},
@@ -75,6 +78,55 @@ func TestMatchPath(t *testing.T) {
 		got := matchCleanPath(tc.pattern, normalizeRequestPath(tc.path))
 		if got != tc.want {
 			t.Errorf("matchCleanPath(%q, normalizeRequestPath(%q)) = %v, want %v", tc.pattern, tc.path, got, tc.want)
+		}
+	}
+}
+
+// TestMatchCredentialComparesWholeDecodedPath pins that a path-restricted
+// credential is matched against every segment of the decoded path, and that an
+// encoded character inside one segment does not by itself lose the credential.
+func TestMatchCredentialComparesWholeDecodedPath(t *testing.T) {
+	cases := []struct {
+		pattern string
+		target  string
+		want    bool
+	}{
+		{"/v1/public/*", "/v1/public/item", true},
+		{"/v1/public/*", "/v1/public/item?next=/v1/admin", true},
+		{"/v1/public/*", "/v1/public/item%2Fadmin", false},
+		{"/v1/public/*", "/v1/public/item%3F%2Fadmin%2Fdelete", false},
+		{"/v1/public/*", "/v1/public/item%23%2Fadmin", false},
+		{"/v1/public/*", "/v1/public/item%2Fadmin%2F..%3F", false},
+		{"/v1/public/item", "/v1/public/item%3F%2Fadmin", false},
+		{"/v1/*/read", "/v1/x/read", true},
+		{"/v1/*/read", "/v1/x%2Fread%3F%2Fadmin/read", false},
+
+		// A dot segment that carries a suffix after ?, # or ; is still one.
+		{"/v1/public/**", "/v1/public/a/b", true},
+		{"/v1/public/**", "/v1/public/..%3F%2Fadmin", false},
+		{"/v1/public/**", "/v1/public/..%23/admin", false},
+		{"/v1/public/**", "/v1/public/..;/admin", false},
+		{"/v1/public/**", "/v1/public/..%3Bx=1/admin", false},
+		{"/v1/public/**", "/v1/public/.;/admin", false},
+		{"/v1/public/**", "/v1/public/a%2F%2E%2E%3B%2Fadmin", false},
+		{"/v1/public/**", "/v1/public/..a;b/...;/.well-known", true},
+
+		// Encoded characters real APIs need inside a covered path.
+		{"/api/v4/projects/**", "/api/v4/projects/group%2Fproj/issues", true},
+		{"/**", "/@scope%2Fname", true},
+		{"/repos/**", "/repos/o/r/git/ref/heads%2Ffeature%23123", true},
+		{"/files/*", "/files/C%23.md", true},
+		{"/files/*", "/files/what%3F.txt", true},
+	}
+	m := &mitmConn{b: &Broker{Logf: t.Logf}, connectHost: "api.example.com"}
+	for _, tc := range cases {
+		req, err := http.ReadRequest(bufio.NewReader(strings.NewReader("GET " + tc.target + " HTTP/1.1\r\nHost: api.example.com\r\n\r\n")))
+		if err != nil {
+			t.Fatalf("parse request for %q: %v", tc.target, err)
+		}
+		creds := []sandbox.BrokerCredential{{ID: "restricted", Domain: "api.example.com", Paths: []string{tc.pattern}}}
+		if got := m.matchCredential(creds, req) != nil; got != tc.want {
+			t.Errorf("credential for %q matches request %q = %v, want %v", tc.pattern, tc.target, got, tc.want)
 		}
 	}
 }
@@ -105,7 +157,7 @@ func TestMatchCredentialAndNonCombination(t *testing.T) {
 	}
 
 	// Overlapping POST /v1/users matches both cred-a and cred-z; cred-a wins deterministically.
-	winner, overlap := matchCredentialPaths(creds, "API.Example.COM.", "post", "/v1/users?limit=10", "")
+	winner, overlap := matchCredentialPaths(creds, "API.Example.COM.", "post", "/v1/users", "")
 	if winner == nil || winner.ID != "cred-a" || !overlap {
 		t.Fatalf("overlap match = (%v, %v), want (cred-a, true)", winner, overlap)
 	}

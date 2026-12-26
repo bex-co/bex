@@ -1280,51 +1280,33 @@ func hostMatchesConnect(headerHost, connectHost string) bool {
 
 // hasAmbiguousRequestPath reports non-canonical request paths that could cause
 // a parser differential between broker path matching and upstream routing:
-// literal or percent-encoded dot segments (`.` / `..` / `%2e`), backslashes
-// (`\` / `%5c`), and empty segments (`//`) (ADR123 F3). Such a request is
-// forwarded unchanged, and no path-restricted credential matches it
-// (mitmConn.matchCredential).
+// dot segments (`.` / `..`), backslashes and empty segments (`//`) (ADR123
+// F3). It reads the decoded path, so the percent-encoded forms (`%2e`, `%5c`,
+// `%2f`) count too. Such a request is forwarded unchanged, and no
+// path-restricted credential matches it (mitmConn.matchCredential).
 func hasAmbiguousRequestPath(u *url.URL) bool {
 	if u == nil {
 		return true
 	}
-	raw := u.EscapedPath()
-	lowerRaw := strings.ToLower(raw)
-	if strings.Contains(u.Path, "\\") || strings.Contains(raw, "\\") || strings.Contains(lowerRaw, "%5c") {
+	if strings.Contains(u.Path, "\\") || strings.Contains(u.Path, "//") {
 		return true
 	}
-	if strings.Contains(u.Path, "//") || strings.Contains(raw, "//") {
-		return true
-	}
-	for _, seg := range strings.Split(u.Path, "/") {
-		if seg == "." || seg == ".." {
+	for seg := range strings.SplitSeq(u.Path, "/") {
+		if isDotSegment(seg) {
 			return true
-		}
-	}
-	for _, seg := range strings.Split(raw, "/") {
-		if isDotSegmentRaw(seg) {
-			return true
-		}
-		if strings.Contains(strings.ToLower(seg), "%2f") {
-			for _, sub := range strings.Split(strings.ToLower(seg), "%2f") {
-				if isDotSegmentRaw(sub) {
-					return true
-				}
-			}
 		}
 	}
 	return false
 }
 
-func isDotSegmentRaw(seg string) bool {
-	if seg == "." || seg == ".." {
-		return true
+// isDotSegment reports whether a decoded path segment is `.` or `..`, with or
+// without a suffix that starts at `?`, `#` or `;`: servers differ on whether
+// that suffix is part of the segment's name.
+func isDotSegment(seg string) bool {
+	if i := strings.IndexAny(seg, "?#;"); i >= 0 {
+		seg = seg[:i]
 	}
-	unesc, err := url.PathUnescape(seg)
-	if err != nil {
-		return true
-	}
-	return unesc == "." || unesc == ".."
+	return seg == "." || seg == ".."
 }
 
 func writeSimpleError(conn net.Conn, status int, msg string) {
