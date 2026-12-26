@@ -1202,6 +1202,10 @@ func NewPGStore(pool *pgxpool.Pool) *PGStore {
 //     metrics exporter = 2.
 //
 // That is 95. Count again before raising one or adding an exclusive pass.
+//
+// Only five of bex-api's six serve queries once a process has waited on an agent
+// session: ListenAgentSessionStates takes one then, and keeps it for the life of
+// the process.
 const (
 	APIPoolConns      = 6
 	ConsumerPoolConns = 4

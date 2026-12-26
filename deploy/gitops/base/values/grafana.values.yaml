@@ -6622,6 +6622,45 @@ dashboards:
                  "legendFormat": "{{transport}}"
                 }
               ]
+            },
+            {
+             "id": 95,
+             "type": "timeseries",
+             "title": "Database pool by replica: connections and canceled acquires",
+             "description": "Each bex-api replica's query pool on bex-db (w4/878). BexApiDatabasePoolExhausted pages when a replica's connections in use stay at the maximum for 2m while callers give up waiting for one (canceled, over 5m). A full pool is normal for a moment. After its first wait on an agent session a replica keeps one connection in use for good. The wait is seconds waited per second, and counts only callers that got a connection, so it stays flat when the pool is stuck.",
+             "gridPos": { "h": 9, "w": 12, "x": 12, "y": 285 },
+             "datasource": { "type": "prometheus", "uid": "prometheus" },
+             "fieldConfig": {
+               "defaults": { "unit": "short", "min": 0 },
+               "overrides": []
+              },
+             "targets": [
+                {
+                 "refId": "A",
+                 "expr": "max by (pod) (bex_api_db_pool_acquired_connections)",
+                 "legendFormat": "in use {{pod}}"
+                },
+                {
+                 "refId": "B",
+                 "expr": "max by (pod) (bex_api_db_pool_idle_connections)",
+                 "legendFormat": "idle {{pod}}"
+                },
+                {
+                 "refId": "C",
+                 "expr": "max(bex_api_db_pool_max_connections)",
+                 "legendFormat": "maximum"
+                },
+                {
+                 "refId": "D",
+                 "expr": "sum by (pod) (increase(bex_api_db_pool_canceled_acquires_total[5m]))",
+                 "legendFormat": "canceled (5m) {{pod}}"
+                },
+                {
+                 "refId": "E",
+                 "expr": "sum by (pod) (rate(bex_api_db_pool_acquire_wait_seconds_total[5m]))",
+                 "legendFormat": "wait {{pod}}"
+                }
+              ]
             }
           ]
         }

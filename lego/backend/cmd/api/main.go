@@ -399,6 +399,7 @@ func main() {
 		appsNS := cfg.CPAppsNamespace
 		pool := openControlPlaneDB(ctx, cpDBURI)
 		defer pool.Close()
+		store.RegisterPoolMetrics(metricRegistry, pool)
 
 		st = store.NewPGStore(pool)
 		if egress != nil {

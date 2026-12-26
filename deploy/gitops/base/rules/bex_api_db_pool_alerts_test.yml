@@ -1,0 +1,95 @@
+# promtool unit tests for BexApiDatabasePoolExhausted: a replica whose database
+# pool stays full while callers give up waiting pages, by name (w4/878).
+# Run: promtool test rules bex_api_db_pool_alerts_test.yml (alerting_rules.yml alongside).
+rule_files:
+  - alerting_rules.yml
+
+evaluation_interval: 1m
+
+tests:
+  - name: a stuck replica pages within minutes, alone, until it is replaced
+    interval: 1m
+    input_series:
+      # Full from 5m, one caller giving up every third minute.
+      - series: 'bex_api_db_pool_acquired_connections{job="bex-api",instance="10.244.1.5:8091",pod="bex-api-a"}'
+        values: "2x4 6x14 _x10"
+      - series: 'bex_api_db_pool_max_connections{job="bex-api",instance="10.244.1.5:8091",pod="bex-api-a"}'
+        values: "6x30"
+      - series: 'bex_api_db_pool_canceled_acquires_total{job="bex-api",instance="10.244.1.5:8091",pod="bex-api-a"}'
+        values: "0x5 1x2 2x2 3x2 4x2 5x1 _x10"
+      - series: 'bex_api_db_pool_acquired_connections{job="bex-api",instance="10.244.2.7:8091",pod="bex-api-b"}'
+        values: "2x30"
+      - series: 'bex_api_db_pool_max_connections{job="bex-api",instance="10.244.2.7:8091",pod="bex-api-b"}'
+        values: "6x30"
+      - series: 'bex_api_db_pool_canceled_acquires_total{job="bex-api",instance="10.244.2.7:8091",pod="bex-api-b"}'
+        values: "0x30"
+    alert_rule_test:
+      - eval_time: 7m
+        alertname: BexApiDatabasePoolExhausted
+        exp_alerts: []
+      - eval_time: 8m
+        alertname: BexApiDatabasePoolExhausted
+        exp_alerts: &stuck
+          - exp_labels: { severity: critical, pod: bex-api-a }
+            exp_annotations:
+              summary: "bex-api replica bex-api-a has no free database connection"
+              description: "Every connection of bex-api-a's control-plane database pool has been in use for >2m while callers gave up waiting for one, so most requests this replica takes fail with a 5xx; the other replicas may be healthy. Before restarting it, save what holds the connections: kubectl -n bex-system logs bex-api-a --since=15m (look for context deadline exceeded), and pg_stat_activity on bex-db for its sessions. If only this replica is full, kubectl -n bex-system delete pod bex-api-a restores service. If every replica is, look at bex-db first: a slow query or a lock wait. The bex-api-gateways dashboard draws the pool of each replica. Runbook: docs/ADR088-platform-observability-ui.md"
+      - eval_time: 18m
+        alertname: BexApiDatabasePoolExhausted
+        exp_alerts: *stuck
+      - eval_time: 26m
+        alertname: BexApiDatabasePoolExhausted
+        exp_alerts: []
+
+  - name: a pool full for a moment does not page, though callers gave up
+    interval: 1m
+    input_series:
+      - series: 'bex_api_db_pool_acquired_connections{job="bex-api",instance="10.244.1.5:8091",pod="bex-api-a"}'
+        values: "2x4 6x1 2x23"
+      - series: 'bex_api_db_pool_max_connections{job="bex-api",instance="10.244.1.5:8091",pod="bex-api-a"}'
+        values: "6x30"
+      - series: 'bex_api_db_pool_canceled_acquires_total{job="bex-api",instance="10.244.1.5:8091",pod="bex-api-a"}'
+        values: "0x4 5x25"
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: BexApiDatabasePoolExhausted
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: BexApiDatabasePoolExhausted
+        exp_alerts: []
+      - eval_time: 7m
+        alertname: BexApiDatabasePoolExhausted
+        exp_alerts: []
+      - eval_time: 8m
+        alertname: BexApiDatabasePoolExhausted
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: BexApiDatabasePoolExhausted
+        exp_alerts: []
+
+  - name: a full pool that serves every caller does not page
+    interval: 1m
+    input_series:
+      # The cancels are from before the window, and another replica's.
+      - series: 'bex_api_db_pool_acquired_connections{job="bex-api",instance="10.244.1.5:8091",pod="bex-api-a"}'
+        values: "6x30"
+      - series: 'bex_api_db_pool_max_connections{job="bex-api",instance="10.244.1.5:8091",pod="bex-api-a"}'
+        values: "6x30"
+      - series: 'bex_api_db_pool_canceled_acquires_total{job="bex-api",instance="10.244.1.5:8091",pod="bex-api-a"}'
+        values: "9x30"
+      - series: 'bex_api_db_pool_acquired_connections{job="bex-api",instance="10.244.2.7:8091",pod="bex-api-b"}'
+        values: "2x30"
+      - series: 'bex_api_db_pool_max_connections{job="bex-api",instance="10.244.2.7:8091",pod="bex-api-b"}'
+        values: "6x30"
+      - series: 'bex_api_db_pool_canceled_acquires_total{job="bex-api",instance="10.244.2.7:8091",pod="bex-api-b"}'
+        values: "0+3x30"
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: BexApiDatabasePoolExhausted
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: BexApiDatabasePoolExhausted
+        exp_alerts: []
+      - eval_time: 30m
+        alertname: BexApiDatabasePoolExhausted
+        exp_alerts: []
