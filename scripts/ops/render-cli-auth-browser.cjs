@@ -90,21 +90,21 @@ async function submitPasswordLogin(page, email, password) {
   await method.first().click();
 }
 
-// authorizeDevice clicks "Authorize device" on the confirmation page. The
-// selector is the form's action rather than its label so it survives both a
-// locale change and the pre-hydration render (the form POSTs natively).
-async function authorizeDevice(page) {
-  const authorize = page.locator(
-    'form[action="/auth/device"] button[type="submit"]',
-  );
-  await authorize.first().waitFor({ state: "visible", timeout: 30_000 });
-  await authorize.first().click();
-}
-
-async function approveConsent(page) {
-  const approve = page.locator('button[value="approve"]');
-  await approve.first().waitFor({ state: "visible", timeout: 30_000 });
-  await approve.first().click();
+// approveConsent clicks Approve, the one click of a device login, once the page
+// names the account and shows the code the CLI printed.
+async function approveConsent(page, email) {
+  const code = new URL(verificationURL).searchParams.get("user_code");
+  const shown = { account: email, "device code": code };
+  for (const [what, text] of Object.entries(shown)) {
+    await page
+      .getByText(text, { exact: true })
+      .first()
+      .waitFor({ state: "visible", timeout: 30_000 })
+      .catch(() => {
+        throw new Error(`the consent page does not show the ${what}`);
+      });
+  }
+  await page.locator('button[value="approve"]').first().click();
 }
 
 (async () => {
@@ -114,7 +114,8 @@ async function approveConsent(page) {
     headless: process.env.HEADED !== "1",
   });
   try {
-    const context = await browser.newContext();
+    // The dashboard answers in the browser's language; the checks read English.
+    const context = await browser.newContext({ locale: "en-US" });
     const page = await context.newPage();
     if (process.env.DEBUG_BROWSER === "1") {
       page.on("response", (response) => {
@@ -132,14 +133,13 @@ async function approveConsent(page) {
     await page.goto(verificationURL, { waitUntil: "domcontentloaded" });
 
     // The flow's legs differ per environment and per session state, so drive
-    // whichever page is on screen instead of a fixed sequence. Production
-    // inserts an "Authorize this device" confirmation and then demands a
-    // re-authentication before it skips consent; a local stack may show
-    // neither. Each leg is idempotent, so an environment that omits one simply
-    // never enters that branch (w9/062).
+    // whichever page is on screen instead of a fixed sequence. The device page
+    // posts its code and moves on by itself, so it is not one of them. Each leg
+    // is idempotent, so an environment that omits one simply never enters that
+    // branch (w9/062).
     for (let leg = 0; leg < 8; leg += 1) {
       await page.waitForURL(
-        /\/auth\/(?:login|device|device\/success|consent)(?:\?|$)/,
+        /\/auth\/(?:login|device\/success|consent)(?:\?|$)/,
         { timeout: 30_000 },
       );
       const before = page.url();
@@ -148,10 +148,8 @@ async function approveConsent(page) {
       if (path === "/auth/device/success") break;
       if (path === "/auth/login") {
         await submitPasswordLogin(page, email, password);
-      } else if (path === "/auth/device") {
-        await authorizeDevice(page);
       } else {
-        await approveConsent(page);
+        await approveConsent(page, email);
       }
       // A leg's submit navigates. Waiting for the URL to actually change keeps
       // the next iteration from re-reading the page it just left and acting on

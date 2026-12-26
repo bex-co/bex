@@ -1104,7 +1104,7 @@ export const ROUTE_SKELETON_MANIFEST = {
     kind: "render",
     owner: "routes/auth.device.index.tsx",
     shape: "oauth-device-confirm",
-    regions: ["language-action", "page-header", "device-card"],
+    regions: ["language-action", "page-header", "device-pairing"],
   },
   "/project/$projectId/": {
     kind: "render",

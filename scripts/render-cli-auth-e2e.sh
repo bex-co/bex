@@ -2,7 +2,8 @@
 # End-to-end proof for the official, unmodified Render CLI's browser login.
 #
 # The CLI itself initiates and polls the device grant. A real Chrome process
-# completes Kratos login + Hydra consent. The script then proves human tenancy,
+# completes the Kratos login and approves on the consent page, which must name
+# the account and show the CLI's code. The script then proves human tenancy,
 # forced refresh-token rotation, per-user logout, second-user isolation, shared
 # public-client preservation, and Settings/API-key-list separation.
 #
@@ -70,7 +71,8 @@ create_identity() {
   if [ -n "$existing" ]; then
     curl -sf -X DELETE "$KRATOS_ADMIN_URL/admin/identities/$existing" >/dev/null
   fi
-  body="$(jq -nc --arg email "$email" --arg password "$password" '{schema_id:"default",traits:{email:$email},credentials:{password:{config:{password:$password}}}}')"
+  # Verified: Kratos gives an unverified address no session (bex-cli-auth-e2e.sh).
+  body="$(jq -nc --arg email "$email" --arg password "$password" '{schema_id:"default",traits:{email:$email},credentials:{password:{config:{password:$password}}},verifiable_addresses:[{value:$email,verified:true,via:"email",status:"completed"}]}')"
   curl -sf -X POST -H 'Content-Type: application/json' -d "$body" \
     "$KRATOS_ADMIN_URL/admin/identities" | jq -e '.id' >/dev/null
 }

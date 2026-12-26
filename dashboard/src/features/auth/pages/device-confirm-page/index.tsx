@@ -1,18 +1,10 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef } from "react";
 import { getRouteApi } from "@tanstack/react-router";
-import { KeyRound, ShieldCheck } from "lucide-react";
+import { Loader2 } from "lucide-react";
 import { Button } from "@/common/components/ui/button";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardFooter,
-  CardHeader,
-  CardTitle,
-} from "@/common/components/ui/card";
 import { useTranslations } from "@/common/hooks/use-translations";
-import { cn } from "@/common/lib/utils/utils.ts";
 import { AuthPageShell } from "@/features/auth/components/auth-page-shell";
+import { stashDeviceCode } from "@/features/auth/lib/device-code";
 import type { DeviceErrorCode } from "@/common/server-fn/hydra-device";
 
 const route = getRouteApi("/auth/device/");
@@ -36,6 +28,11 @@ function deviceErrorCopy(
         title: t("auth.deviceRefusedTitle"),
         subtitle: t("auth.deviceRefusedSubtitle"),
       };
+    case "denied":
+      return {
+        title: t("auth.deviceDeniedTitle"),
+        subtitle: t("auth.deviceDeniedSubtitle"),
+      };
     default:
       return {
         title: t("auth.deviceExpiredTitle"),
@@ -45,20 +42,25 @@ function deviceErrorCopy(
 }
 
 /**
- * CLI device-authorize confirmation (docs/ADR035-ssh.md's RFC 8628 bridge,
- * w4/m31/t002). Reached only when the route's GET handler decided a signed-in
- * human needs to confirm: it hands the user_code/device_challenge down as
- * loader data, the same shape the OAuth2 consent page uses for its own
- * challenge. The decision goes back as a plain form POST to this same URL —
- * no client-side fetch, so a confirmation is always a real, same-origin,
- * user-initiated submission (codex-security #9).
+ * The browser's first stop in `bex login` (docs/ADR012-auth.md §8a). The
+ * route's GET handler hands a signed-in session's user_code/device_challenge
+ * down as loader data, and the page posts them back to this same URL at once,
+ * which pairs the code. Nobody decides here: the consent page that follows
+ * names the account and shows the code this page leaves in the tab.
  */
 export default function DeviceConfirmPage() {
   const { device, deviceErrorCode } = route.useLoaderData();
   const { user_code: userCode, device_challenge: challenge } =
     route.useSearch();
   const { t } = useTranslations();
-  const [submitting, setSubmitting] = useState(false);
+  const form = useRef<HTMLFormElement>(null);
+
+  const pairingCode = device?.userCode;
+  useEffect(() => {
+    if (!pairingCode) return;
+    stashDeviceCode(pairingCode);
+    form.current?.submit();
+  }, [pairingCode]);
 
   // Only a document request runs the server handler that produces `device`.
   // Landing here by client-side navigation — which is how the login-first
@@ -97,63 +99,30 @@ export default function DeviceConfirmPage() {
   return (
     <AuthPageShell
       title={t("auth.deviceTitle")}
-      subtitle={t("auth.deviceConfirmSubtitle")}
+      subtitle={t("auth.devicePairing")}
     >
-      <Card>
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2">
-            <ShieldCheck className="size-5 text-primary" />
-            {t("auth.deviceConfirmHeading")}
-          </CardTitle>
-          <CardDescription>
-            {t("auth.deviceConfirmDescription")}
-          </CardDescription>
-        </CardHeader>
-
-        <CardContent className="space-y-4">
-          <div className="flex items-center justify-center gap-2 rounded-lg border bg-muted/40 py-4 font-mono text-lg tracking-[0.3em]">
-            <KeyRound className="size-4 shrink-0 text-muted-foreground" />
-            {device.userCode}
-          </div>
-          <p className="text-xs text-muted-foreground">
-            {t("auth.deviceConfirmHint")}
-          </p>
-        </CardContent>
-
-        <CardFooter>
-          <form
-            method="POST"
-            action="/auth/device"
-            // Mirrors the consent form: the decision rides on the submit
-            // button pressed, and the browser builds the entry list *after*
-            // this handler returns — so the buttons must NOT be `disabled`
-            // while submitting, or a disabled control drops out of the entry
-            // list and the POST arrives with fields missing.
-            className={cn(
-              "flex w-full gap-3",
-              submitting && "pointer-events-none opacity-70",
-            )}
-            aria-busy={submitting}
-            onSubmit={(event) => {
-              if (submitting) event.preventDefault();
-              setSubmitting(true);
-            }}
-          >
-            <input type="hidden" name="user_code" value={device.userCode} />
-            <input
-              type="hidden"
-              name="device_challenge"
-              value={device.challenge}
-            />
-            <Button asChild variant="outline" className="flex-1">
-              <a href="/">{t("auth.deviceConfirmCancel")}</a>
-            </Button>
-            <Button type="submit" className="flex-1">
-              {t("auth.deviceConfirmAuthorize")}
-            </Button>
-          </form>
-        </CardFooter>
-      </Card>
+      <form
+        ref={form}
+        method="POST"
+        action="/auth/device"
+        className="flex flex-col items-center gap-6"
+      >
+        <input type="hidden" name="user_code" value={device.userCode} />
+        <input type="hidden" name="device_challenge" value={device.challenge} />
+        <Loader2
+          aria-hidden="true"
+          className="size-6 animate-spin text-muted-foreground"
+        />
+        {/* For a page whose script does not post: none ran, or the browser's
+            Back button restored it. */}
+        <Button
+          type="submit"
+          variant="outline"
+          className="animate-in fade-in fill-mode-backwards delay-3000 duration-300 motion-reduce:animate-none"
+        >
+          {t("auth.deviceContinue")}
+        </Button>
+      </form>
     </AuthPageShell>
   );
 }

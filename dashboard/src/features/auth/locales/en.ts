@@ -409,6 +409,17 @@ const enAuth: Record<string, TranslationEntry> = {
     description:
       "In place of consentThirdPartyClient for bex's own apps. It never says the app is verified: another app can start this request",
   },
+  "auth.consentDeviceLogin": {
+    message:
+      "Approve only if you just ran bex login or render login and this code matches the one in your terminal.",
+    description:
+      "Consent page card, a CLI sign-in: when to approve it. bex login and render login are commands, not translated. The code is shown below",
+  },
+  "auth.consentDeviceCode": {
+    message: "Code of this sign-in",
+    description:
+      "Consent page, a CLI sign-in: label above the code to compare with the terminal's",
+  },
   "auth.consentClientId": {
     message: "Client ID",
     description: "Label for the immutable OAuth client identifier",
@@ -565,30 +576,15 @@ const enAuth: Record<string, TranslationEntry> = {
     message: "Connect a device",
     description: "Device verification route document title",
   },
-  "auth.deviceConfirmSubtitle": {
-    message: "A device you are signing in wants access to your account.",
-    description: "Device confirm page hero subtitle",
-  },
-  "auth.deviceConfirmHeading": {
-    message: "Authorize this device",
-    description: "Device confirm page card heading",
-  },
-  "auth.deviceConfirmDescription": {
-    message: "Confirm the code below matches the one shown on your device:",
-    description: "Device confirm page card description above the code",
-  },
-  "auth.deviceConfirmHint": {
-    message: "Only authorize this if you started this sign-in yourself.",
+  "auth.devicePairing": {
+    message: "Checking your code…",
     description:
-      "Device confirm page footnote warning against unsolicited requests",
+      "Device page subtitle while it pairs the code of a CLI sign-in, just before the consent page",
   },
-  "auth.deviceConfirmCancel": {
-    message: "Cancel",
-    description: "Device confirm page cancel button",
-  },
-  "auth.deviceConfirmAuthorize": {
-    message: "Authorize device",
-    description: "Device confirm page authorize/submit button",
+  "auth.deviceContinue": {
+    message: "Continue",
+    description:
+      "Device page: fallback button when the page does not move on by itself",
   },
   "auth.deviceExpiredTitle": {
     message: "Device code expired",
@@ -621,6 +617,17 @@ const enAuth: Record<string, TranslationEntry> = {
       "This device request could not be verified. Start sign-in again from your device.",
     description:
       "Device confirm page subtext when the device request names a client bex did not expect",
+  },
+  "auth.deviceDeniedTitle": {
+    message: "Sign-in not approved",
+    description:
+      "Heading after the person denied a CLI sign-in on the consent page",
+  },
+  "auth.deviceDeniedSubtitle": {
+    message:
+      "The device got no access to your account. The command in your terminal waits until the code expires; press Ctrl+C to stop it now.",
+    description:
+      "Subtext after the person denied a CLI sign-in on the consent page",
   },
   "auth.deviceSuccessSubtitle": {
     message: "Your browser authorization is complete.",

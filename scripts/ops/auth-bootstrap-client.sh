@@ -216,15 +216,13 @@ assert_stored() {
 # duration syntax, so seven days is written as 168h.
 CLI_TOKEN_LIFESPAN=168h
 
-# skip_consent must ride every upsert: this is the operator-blessed trusted
-# client (docs/ADR012-auth.md §8a) — the dashboard consent route auto-accepts on
-# this flag, and the CLI device flow hard-depends on it. PUT is a full replace,
-# so omitting it here silently un-blesses the client and strands every
-# subsequent `render login` at a consent step that never completes.
+# skip_consent must ride every upsert (PUT is a full replace): it marks the
+# platform's own client, whose approval is a sign-in rather than an agent grant.
+# It skips no page: every device login is approved on the consent page
+# (docs/ADR012-auth.md §8a).
 #
 # The public client id is not an authority boundary; bex-api still requires
-# granular capabilities for every human OAuth token. The device page's Authorize
-# click comes before this consent, so it is the member's decision.
+# granular capabilities for every human OAuth token.
 render_body="$(printf '{"client_id":"%s","client_name":"bex CLI","grant_types":["%s","refresh_token"],"scope":"openid offline_access bex.read bex.write bex.sensitive","token_endpoint_auth_method":"none","subject_type":"public","skip_consent":true,"device_authorization_grant_access_token_lifespan":"%s","refresh_token_grant_access_token_lifespan":"%s"}' \
   "$RENDER_CLI_CLIENT_ID" "$DEVICE_GRANT" "$CLI_TOKEN_LIFESPAN" "$CLI_TOKEN_LIFESPAN")"
 upsert_client "$RENDER_CLI_CLIENT_ID" "$render_body"

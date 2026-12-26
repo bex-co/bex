@@ -121,6 +121,9 @@ const ptAuth: Record<string, string> = {
     "{client} não pertence ao bex, e o bex não opera este app.",
   "auth.consentPlatformClient":
     "Aprove somente se você acabou de começar a entrar por este app.",
+  "auth.consentDeviceLogin":
+    "Aprove somente se você acabou de executar bex login ou render login e este código é igual ao do seu terminal.",
+  "auth.consentDeviceCode": "Código deste login",
   "auth.consentClientId": "ID do cliente",
   "auth.consentRedirectOrigin": "Destino do código de autorização",
   "auth.consentNoRedirectOrigin": "Sem redirecionamento (fluxo de dispositivo)",
@@ -168,15 +171,8 @@ const ptAuth: Record<string, string> = {
     "A sessão deste navegador pertence a uma conta diferente da que iniciou esta autorização. Saia e tente novamente.",
   "auth.deviceSuccessTitle": "Dispositivo conectado",
   "auth.deviceTitle": "Conectar um dispositivo",
-  "auth.deviceConfirmSubtitle":
-    "Um dispositivo em que você está entrando quer acessar sua conta.",
-  "auth.deviceConfirmHeading": "Autorizar este dispositivo",
-  "auth.deviceConfirmDescription":
-    "Confirme se o código abaixo é igual ao exibido no seu dispositivo:",
-  "auth.deviceConfirmHint":
-    "Autorize somente se você mesmo iniciou este login.",
-  "auth.deviceConfirmCancel": "Cancelar",
-  "auth.deviceConfirmAuthorize": "Autorizar dispositivo",
+  "auth.devicePairing": "Verificando seu código…",
+  "auth.deviceContinue": "Continuar",
   "auth.deviceExpiredTitle": "Código do dispositivo expirado",
   "auth.deviceExpiredSubtitle":
     "Esta página precisa de um código de dispositivo, ou o código expirou. Inicie o login novamente pelo seu dispositivo.",
@@ -186,6 +182,9 @@ const ptAuth: Record<string, string> = {
   "auth.deviceRefusedTitle": "Autorização recusada",
   "auth.deviceRefusedSubtitle":
     "Não foi possível verificar esta solicitação de dispositivo. Inicie o login novamente pelo seu dispositivo.",
+  "auth.deviceDeniedTitle": "Login não aprovado",
+  "auth.deviceDeniedSubtitle":
+    "O dispositivo não recebeu acesso à sua conta. O comando no seu terminal espera até o código expirar; pressione Ctrl+C para interrompê-lo agora.",
   "auth.deviceSuccessSubtitle": "A autorização no navegador foi concluída.",
   "auth.deviceSuccessHint":
     "Volte ao app em que você está entrando para continuar.",

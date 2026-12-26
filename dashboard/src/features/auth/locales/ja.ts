@@ -119,6 +119,9 @@ const jaAuth: Record<string, string> = {
     "{client} は bex が所有・運営するアプリではありません。",
   "auth.consentPlatformClient":
     "このアプリからのログインをたった今自分で始めた場合のみ承認してください。",
+  "auth.consentDeviceLogin":
+    "たった今自分で bex login または render login を実行し、このコードがターミナルのコードと一致する場合のみ承認してください。",
+  "auth.consentDeviceCode": "このログインのコード",
   "auth.consentClientId": "クライアント ID",
   "auth.consentRedirectOrigin": "認可コードの送信先",
   "auth.consentNoRedirectOrigin": "リダイレクトなし（デバイスフロー）",
@@ -166,15 +169,8 @@ const jaAuth: Record<string, string> = {
     "このブラウザーのセッションは、この認可を開始したアカウントとは別のアカウントのものです。ログアウトして、もう一度お試しください。",
   "auth.deviceSuccessTitle": "デバイスを接続しました",
   "auth.deviceTitle": "デバイスを接続",
-  "auth.deviceConfirmSubtitle":
-    "ログイン中のデバイスが、あなたのアカウントへのアクセスを求めています。",
-  "auth.deviceConfirmHeading": "このデバイスを承認",
-  "auth.deviceConfirmDescription":
-    "下のコードが、デバイスに表示されているコードと一致していることを確認してください:",
-  "auth.deviceConfirmHint":
-    "このログインを自分で開始した場合のみ承認してください。",
-  "auth.deviceConfirmCancel": "キャンセル",
-  "auth.deviceConfirmAuthorize": "デバイスを承認",
+  "auth.devicePairing": "コードを確認しています…",
+  "auth.deviceContinue": "続ける",
   "auth.deviceExpiredTitle": "デバイスコードの期限が切れました",
   "auth.deviceExpiredSubtitle":
     "このページにはデバイスコードが必要ですが、コードの期限が切れています。デバイスからもう一度ログインを開始してください。",
@@ -184,6 +180,9 @@ const jaAuth: Record<string, string> = {
   "auth.deviceRefusedTitle": "認可が拒否されました",
   "auth.deviceRefusedSubtitle":
     "このデバイスのリクエストを確認できませんでした。デバイスからもう一度ログインを開始してください。",
+  "auth.deviceDeniedTitle": "ログインは承認されませんでした",
+  "auth.deviceDeniedSubtitle":
+    "デバイスはあなたのアカウントにアクセスできません。ターミナルのコマンドはコードの期限が切れるまで待機します。すぐに停止するには Ctrl+C を押してください。",
   "auth.deviceSuccessSubtitle": "ブラウザーでの認可が完了しました。",
   "auth.deviceSuccessHint": "ログイン先のアプリに戻って続行してください。",
   "auth.deviceSuccessWaiting": "ブラウザーでの認可を待っています…",

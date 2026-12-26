@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { renderToString } from "react-dom/server";
+import { fireEvent, render, renderHook, screen } from "@testing-library/react";
 import type {
   DeviceErrorCode,
   DeviceView,
@@ -29,6 +30,7 @@ vi.mock("@tanstack/react-router", async (orig) => ({
 }));
 
 import DeviceConfirmPage from "@/features/auth/pages/device-confirm-page";
+import { useDeviceCode } from "@/features/auth/lib/device-code";
 
 const view = (overrides: Partial<DeviceView> = {}): DeviceView => ({
   userCode: "ABCD-EFGH",
@@ -38,6 +40,7 @@ const view = (overrides: Partial<DeviceView> = {}): DeviceView => ({
 
 const replace = vi.fn();
 const reload = vi.fn();
+const submit = vi.spyOn(HTMLFormElement.prototype, "submit");
 
 beforeEach(() => {
   routeData.device = null;
@@ -46,6 +49,8 @@ beforeEach(() => {
   routeData.challenge = undefined;
   replace.mockClear();
   reload.mockClear();
+  submit.mockReset().mockImplementation(() => {});
+  sessionStorage.clear();
   vi.stubGlobal("location", {
     href: "https://dashboard.bex.co/auth/device?user_code=ABCD-EFGH&device_challenge=challenge-1",
     replace,
@@ -54,28 +59,39 @@ beforeEach(() => {
 });
 
 describe("DeviceConfirmPage", () => {
-  it("shows the code the CLI displayed", () => {
+  it("posts the code at once, with no click, and leaves it in the tab for the consent page", () => {
     routeData.device = view();
+
+    const { container, rerender } = render(<DeviceConfirmPage />);
+    rerender(<DeviceConfirmPage />);
+
+    expect(submit).toHaveBeenCalledTimes(1);
+    const form = container.querySelector("form")!;
+    expect(submit.mock.contexts[0]).toBe(form);
+    expect(form.getAttribute("method")).toBe("POST");
+    expect(form.getAttribute("action")).toBe("/auth/device");
+    expect(Object.fromEntries(new FormData(form))).toEqual({
+      user_code: "ABCD-EFGH",
+      device_challenge: "challenge-1",
+    });
+    const { result } = renderHook(() => useDeviceCode());
+    expect(result.current).toBe("ABCD-EFGH");
+  });
+
+  it("posts nothing for a page with no code to pair", () => {
+    routeData.deviceErrorCode = "invalid_code";
 
     render(<DeviceConfirmPage />);
 
-    expect(screen.getByText("ABCD-EFGH")).toBeInTheDocument();
+    expect(submit).not.toHaveBeenCalled();
   });
 
-  it("posts the confirmation back with the user code and device challenge", () => {
+  it("can be sent on by hand when its script does not post", () => {
     routeData.device = view();
 
-    const { container } = render(<DeviceConfirmPage />);
+    const html = renderToString(<DeviceConfirmPage />);
 
-    const form = container.querySelector("form")!;
-    expect(form.getAttribute("method")).toBe("POST");
-    expect(form.getAttribute("action")).toBe("/auth/device");
-    expect(container.querySelector('input[name="user_code"]')).toHaveValue(
-      "ABCD-EFGH",
-    );
-    expect(
-      container.querySelector('input[name="device_challenge"]'),
-    ).toHaveValue("challenge-1");
+    expect(html).toMatch(/<button[^>]*type="submit"[^>]*>Continue<\/button>/);
   });
 
   it("reloads as a document when it arrives by client-side navigation with a code + challenge", () => {
@@ -112,6 +128,7 @@ describe("DeviceConfirmPage", () => {
     ["invalid_code", "Device code expired"],
     ["unconfigured", "Device authorization unavailable"],
     ["unexpected_client", "Authorization refused"],
+    ["denied", "Sign-in not approved"],
   ] satisfies [DeviceErrorCode, string][])(
     "renders the %s error state with its own copy",
     (code, expectedTitle) => {

@@ -103,6 +103,9 @@ const zhAuth: Record<string, string> = {
   "auth.consentSubtitle": "{client} 请求代表你在 bex 中执行操作。",
   "auth.consentThirdPartyClient": "{client} 并非由 bex 拥有或运营。",
   "auth.consentPlatformClient": "仅当你刚刚从此应用发起登录时才应同意。",
+  "auth.consentDeviceLogin":
+    "仅当你刚刚运行了 bex login 或 render login，且此代码与终端中显示的一致时才应同意。",
+  "auth.consentDeviceCode": "本次登录的代码",
   "auth.consentClientId": "客户端 ID",
   "auth.consentRedirectOrigin": "授权码接收地址",
   "auth.consentNoRedirectOrigin": "无重定向（设备流程）",
@@ -142,12 +145,8 @@ const zhAuth: Record<string, string> = {
     "此浏览器的会话所属账户与发起此授权的账户不同。请退出登录后重试。",
   "auth.deviceSuccessTitle": "设备已连接",
   "auth.deviceTitle": "连接设备",
-  "auth.deviceConfirmSubtitle": "一台你正在登录的设备正在请求访问你的账户。",
-  "auth.deviceConfirmHeading": "授权此设备",
-  "auth.deviceConfirmDescription": "请确认下方代码与你的设备上显示的一致：",
-  "auth.deviceConfirmHint": "仅当你本人发起此登录时才应授权。",
-  "auth.deviceConfirmCancel": "取消",
-  "auth.deviceConfirmAuthorize": "授权设备",
+  "auth.devicePairing": "正在检查你的代码…",
+  "auth.deviceContinue": "继续",
   "auth.deviceExpiredTitle": "设备代码已过期",
   "auth.deviceExpiredSubtitle":
     "此页面需要设备代码，或该代码已过期。请在你的设备上重新发起登录。",
@@ -156,6 +155,9 @@ const zhAuth: Record<string, string> = {
   "auth.deviceRefusedTitle": "授权被拒绝",
   "auth.deviceRefusedSubtitle":
     "此设备请求无法验证。请在你的设备上重新发起登录。",
+  "auth.deviceDeniedTitle": "登录未获批准",
+  "auth.deviceDeniedSubtitle":
+    "该设备未获得你账户的访问权限。终端中的命令会一直等到代码过期；按 Ctrl+C 可立即停止。",
   "auth.deviceSuccessSubtitle": "浏览器授权已完成。",
   "auth.deviceSuccessHint": "请返回你正在登录的应用继续。",
   "auth.deviceSuccessWaiting": "正在等待浏览器授权…",

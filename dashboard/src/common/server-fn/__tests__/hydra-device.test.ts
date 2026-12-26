@@ -96,9 +96,8 @@ describe("handleDeviceVerification", () => {
     const location = localLocation(response);
     expect(location.pathname).toBe("/auth/login");
     // The login page returns the browser to this very verification URL after
-    // authenticating — where the now-signed-in visitor gets the confirmation
-    // page. The grant is NOT paired here: no admin accept call, so the trusted
-    // CLI client's skip_consent auto-accept can never be reached from a GET.
+    // authenticating. Nobody is signed in to pair the code for yet, so no admin
+    // accept call.
     expect(location.searchParams.get("next")).toBe(
       "/auth/device?user_code=ABCDEF&device_challenge=challenge-1",
     );
@@ -127,7 +126,7 @@ describe("handleDeviceVerification", () => {
     );
   });
 
-  it("returns a DeviceView for a signed-in caller instead of pairing silently (codex-security #9)", async () => {
+  it("hands a signed-in caller's page what it posts back, and pairs nothing on the GET", async () => {
     fetchSessionMock.mockResolvedValue({
       session: { id: "session-abc", active: true, identity: { id: "id-1" } },
     });
@@ -138,12 +137,78 @@ describe("handleDeviceVerification", () => {
         `${DASHBOARD}/auth/device?user_code=ABCDEF&device_challenge=challenge-1`,
       ),
     );
-    // A DeviceView, not a Response: the route hands this to the confirm page
+    // A DeviceView, not a Response: the route hands this to the device page
     // (AuthPageShell chrome) as deferred loader context — see auth.device.tsx.
     expect(result).not.toBeInstanceOf(Response);
     expect(result).toEqual({ userCode: "ABCDEF", challenge: "challenge-1" });
-    // The grant is NOT paired on the silent GET — no admin accept call.
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("shows a device login the person denied as its own state", async () => {
+    expect(
+      await handleDeviceVerification(
+        new Request(`${DASHBOARD}/auth/device?device_error=denied`),
+      ),
+    ).toEqual({ errorCode: "denied" });
+  });
+});
+
+describe("a session that still owes its password (docs/ADR012-auth.md §9e)", () => {
+  const DEVICE_PAGE =
+    "/auth/device?user_code=ABCD-EFGH&device_challenge=challenge%2F1%3D";
+  const codeOnly = (verified = true) => ({
+    session: {
+      id: "session-abc",
+      active: true,
+      authentication_methods: [{ method: "code", aal: "aal1" }],
+      identity: {
+        id: "id-1",
+        traits: { email: "dev@example.com" },
+        verifiable_addresses: [{ value: "dev@example.com", verified }],
+      },
+    },
+  });
+  const confirm = () => {
+    const form = new FormData();
+    form.set("user_code", "ABCD-EFGH");
+    form.set("device_challenge", "challenge/1=");
+    return handleDeviceConfirm(
+      new Request(`${DASHBOARD}/auth/device`, {
+        method: "POST",
+        body: form,
+        headers: { origin: DASHBOARD },
+      }),
+    );
+  };
+
+  it.each([
+    [
+      "opens the device page",
+      () => handleDeviceVerification(new Request(`${DASHBOARD}${DEVICE_PAGE}`)),
+    ],
+    ["posts the code", confirm],
+  ])(
+    "chooses it before any code is paired, and comes back: %s",
+    async (_, ask) => {
+      fetchSessionMock.mockResolvedValue(codeOnly());
+      const fetchMock = vi.fn();
+      vi.stubGlobal("fetch", fetchMock);
+
+      const response = await ask();
+
+      expect(response).toBeInstanceOf(Response);
+      const location = localLocation(response as Response);
+      expect(location.pathname).toBe("/setup/password");
+      expect(location.searchParams.get("next")).toBe(DEVICE_PAGE);
+      expect(fetchMock).not.toHaveBeenCalled();
+    },
+  );
+
+  it("verifies its email first, which the root route's wall asks for", async () => {
+    fetchSessionMock.mockResolvedValue(codeOnly(false));
+    expect(
+      await handleDeviceVerification(new Request(`${DASHBOARD}${DEVICE_PAGE}`)),
+    ).toEqual({ userCode: "ABCD-EFGH", challenge: "challenge/1=" });
   });
 });
 

@@ -33,7 +33,10 @@
 # Since w7/079: a browser signed in on the dashboard's own login page, which
 # Hydra has never seen, connects an agent and approves an RFC 8628 device login
 # (the official Render CLI's `bex login`) with no password form: the login
-# page's server answers the challenge against the live session. A client that
+# page's server answers the challenge against the live session. The device page
+# posts its code by itself, and the consent page is the one place that asks: leg
+# extra/device checks that a device login is the account's that approves it
+# there, and that a denied one gets no token. A client that
 # asks for a fresh login (`prompt=login`) or a recent one (`max_age`) still gets
 # Kratos's form.
 #
@@ -403,7 +406,8 @@ else
   # OAUTH_PLATFORM_CLIENTS names bex's own apps for the consent page, as in
   # dashboard/deploy/deployment.yaml.
   launch "$TMP/dashboard.log" "$TMP/dashboard" env NODE_ENV=production PORT="$DASH_PORT" \
-    HYDRA_ADMIN_URL="$HYDRA_ADM" HYDRA_PUBLIC_URL="$ISSUER" OAUTH_PLATFORM_CLIENTS=bex-mobile,bex-desktop \
+    HYDRA_ADMIN_URL="$HYDRA_ADM" HYDRA_PUBLIC_URL="$ISSUER" \
+    OAUTH_PLATFORM_CLIENTS=429024F5E608930E2A65EF92591A25CC,bex-mobile,bex-desktop \
     BEX_IDENTITY_CLAIMS_URL="http://localhost:$CP_PORT/internal/identity-claims" BEX_OPS_ROLE_TOKEN="$OPS_TOKEN" \
     node server/index.mjs
   wait_server "$DASH/auth/consent" 90 "$LAUNCHED" "$TMP/dashboard.log"
@@ -1477,36 +1481,100 @@ expect_at "$CALLBACK" "$final" "the max_age authorization did not finish after t
 echo "  ✓ prompt=login and an exceeded max_age still ask for the password"
 
 echo "-> extra/w7-079 signed in at the dashboard only: bex login (RFC 8628) asks for no password..."
-# The official Render CLI's `bex login`: the device page's Authorize click is
-# the decision, and the login behind it must not ask again.
+# The official Render CLI's `bex login`: the consent page's Approve is the only
+# click, and the login before it must not ask again.
 DEVICE_GRANT=urn:ietf:params:oauth:grant-type:device_code
 # Seeded with production's registration by agent/seed (auth-bootstrap-client.sh).
 CLI_CLIENT=429024F5E608930E2A65EF92591A25CC # hydra-device.ts RENDER_CLI_CLIENT_ID
+# device_pair <jar>: start a device login as the CLI does ($DEVICE_CODE), open
+# its link and post the device page's form, as the page does once it loads.
+# $PAIRED is where the browser goes next: Hydra's login for that code.
+device_pair() {
+  local jar="$1" verify page
+  curl -sf -X POST -d "client_id=$CLI_CLIENT&scope=openid+offline_access+bex.read" "$ISSUER/oauth2/device/auth" >"$TMP/device.json"
+  read -r DEVICE_CODE verify < <(python3 -c "import json; d = json.load(open('$TMP/device.json')); print(d['device_code'], d['verification_uri_complete'])")
+  page="$(follow "$verify" "$jar")"
+  expect_at "$DASH/auth/device?" "$page" "the verification link did not reach the device page"
+  [ -n "$(form_field device_challenge)" ] || { echo "error: the device page has no form to post: $page" >&2; return 1; }
+  curl -s -o /dev/null -D "$TMP/device.head" -c "$jar" -b "$jar" -X POST -H "Origin: $DASH" \
+    --data-urlencode "user_code=$(form_field user_code)" \
+    --data-urlencode "device_challenge=$(form_field device_challenge)" "$DASH/auth/device"
+  PAIRED="$(grep -i '^location:' "$TMP/device.head" | tr -d '\r' | cut -d' ' -f2 | tail -1)"
+  [ -n "$PAIRED" ] || { echo "error: the device page's form did not redirect: $(head -1 "$TMP/device.head")" >&2; return 1; }
+}
+# The CLI's poll: "token", with the response in $TMP/agent-token.json, or the
+# error. Hydra wants 5 seconds between two polls of one code.
+device_poll() {
+  curl -s -X POST -d "grant_type=$DEVICE_GRANT&device_code=$DEVICE_CODE&client_id=$CLI_CLIENT" "$ISSUER/oauth2/token" >"$TMP/agent-token.json"
+  python3 -c "import json; t = json.load(open('$TMP/agent-token.json')); print('token' if t.get('access_token') and t.get('refresh_token') else t.get('error'))"
+}
+expect_poll() { # expected what
+  local got
+  got="$(device_poll)"
+  [ "$got" = "$1" ] || { echo "error: $2: the device's poll answers '$got', want '$1'" >&2; return 1; }
+}
+expect_device_consent() { # url email: the consent page of a device login, naming that account alone
+  local other="$USER_EMAIL"
+  [ "$2" = "$USER_EMAIL" ] && other="$OTHER_EMAIL"
+  expect_at "$DASH/auth/consent" "$1" "the device login did not stop at the consent page"
+  # The code itself is in the tab only: scripts/ops/render-cli-auth-browser.cjs
+  # checks that the page shows it.
+  grep -q "bex CLI" "$TMP/page.html" && grep -q "Code of this sign-in" "$TMP/page.html" &&
+    grep -q "$2" "$TMP/page.html" && ! grep -q "$other" "$TMP/page.html" ||
+    { echo "error: the consent page does not name the CLI, the code and $2 alone" >&2; return 1; }
+}
 JAR_CLI="$TMP/cli.jar"
 dashboard_sign_in "$JAR_CLI"
-curl -sf -X POST -d "client_id=$CLI_CLIENT&scope=openid+offline_access+bex.read" "$ISSUER/oauth2/device/auth" >"$TMP/device.json"
-read -r DEVICE_CODE VERIFY_URL < <(python3 -c "import json; d = json.load(open('$TMP/device.json')); print(d['device_code'], d['verification_uri_complete'])")
-final="$(follow "$VERIFY_URL" "$JAR_CLI")"
-expect_at "$DASH/auth/device?" "$final" "the verification link did not reach the device page"
-[ -n "$(qparam "$final" device_challenge)" ] || { echo "error: the device page carries no device_challenge: $final" >&2; exit 1; }
-curl -s -o /dev/null -D "$TMP/device.head" -c "$JAR_CLI" -b "$JAR_CLI" -X POST -H "Origin: $DASH" \
-  --data-urlencode "user_code=$(qparam "$final" user_code)" \
-  --data-urlencode "device_challenge=$(qparam "$final" device_challenge)" "$DASH/auth/device"
-loc="$(grep -i '^location:' "$TMP/device.head" | tr -d '\r' | cut -d' ' -f2 | tail -1)"
-[ -n "$loc" ] || { echo "error: Authorize on the device page did not redirect: $(head -1 "$TMP/device.head")" >&2; exit 1; }
+device_pair "$JAR_CLI"
 : >"$TMP/follow.chain"
-final="$(follow "$loc" "$JAR_CLI")"
+final="$(follow "$PAIRED" "$JAR_CLI")"
 grep -q "^$DASH/auth/login?login_challenge=" "$TMP/follow.chain" ||
   { echo "error: Hydra never asked the device browser to log in: $(cat "$TMP/follow.chain")" >&2; exit 1; }
-expect_at "$DASH/auth/device/success" "$final" "the device login stopped short of the success page (a password form?)"
-curl -s -X POST -d "grant_type=$DEVICE_GRANT&device_code=$DEVICE_CODE&client_id=$CLI_CLIENT" "$ISSUER/oauth2/token" >"$TMP/agent-token.json"
-python3 -c "import json,sys; t=json.load(open('$TMP/agent-token.json')); sys.exit(0 if t.get('access_token') and t.get('refresh_token') else 1)" ||
-  { echo "error: the approved device code did not exchange for a token" >&2; exit 1; }
+expect_device_consent "$final" "$USER_EMAIL"
+expect_poll authorization_pending "before Approve"
+final="$(consent_decide approve "$JAR_CLI")"
+expect_at "$DASH/auth/device/success" "$final" "Approve did not reach the success page"
+sleep 5
+expect_poll token "after Approve"
 assert_bearer_works "$(token_field access_token)"
 agent_refresh "$CLI_CLIENT"
 assert_bearer_works "$(token_field access_token)"
 cp "$TMP/agent-token.json" "$TMP/cli-token.json"
-echo "  ✓ device page -> Authorize -> no password -> success page -> the CLI's token works, before and after a refresh"
+echo "  ✓ device page -> no password -> consent page -> Approve -> success page -> the CLI's token works, before and after a refresh"
+
+echo "-> extra/device a device login is the account's that approves it on the consent page..."
+# One browser: the first account pairs the code and signs out, and the second
+# signs in where Hydra asks. Only the second one's own Approve ends the poll.
+JAR_DEVICE="$TMP/device.jar"
+for decision in approve deny; do
+  rm -f "$JAR_DEVICE"
+  dashboard_sign_in "$JAR_DEVICE"
+  device_pair "$JAR_DEVICE"
+  login="$(curl -s -o /dev/null -w '%{redirect_url}' -c "$JAR_DEVICE" -b "$JAR_DEVICE" "$PAIRED")"
+  expect_at "$DASH/auth/login?login_challenge=" "$login" "Hydra did not ask the device browser to log in"
+  sign_out "$JAR_DEVICE"
+  final="$(follow "$login" "$JAR_DEVICE")"
+  expect_at "$DASH/auth/login?" "$final" "the signed-out browser was not asked to sign in"
+  final="$(USER_EMAIL="$OTHER_EMAIL" login_if_asked "$final" "$JAR_DEVICE")"
+  expect_device_consent "$final" "$OTHER_EMAIL"
+  expect_poll authorization_pending "before the second account's decision"
+  final="$(consent_decide "$decision" "$JAR_DEVICE")"
+  sleep 5
+  if [ "$decision" = approve ]; then
+    expect_at "$DASH/auth/device/success" "$final" "the second account's Approve did not reach the success page"
+    expect_poll token "after the second account's Approve"
+    curl -sf -X POST --data-urlencode "token=$(token_field access_token)" "$HYDRA_ADM/admin/oauth2/introspect" |
+      python3 -c "import sys,json; t=json.load(sys.stdin); assert t['active'] and t['sub'] == '$OTHER_ID', t" ||
+      { echo "error: the device's token is not the second account's" >&2; exit 1; }
+  else
+    # Hydra v26.2.0 tells the poll nothing about a refusal: it waits until the
+    # code expires.
+    expect_at "$DASH/auth/device?device_error=denied" "$final" "Deny did not come back to the device page"
+    grep -q "Sign-in not approved" "$TMP/page.html" || { echo "error: the device page does not say the sign-in was refused" >&2; exit 1; }
+    expect_poll authorization_pending "after the second account's Deny"
+  fi
+done
+echo "  ✓ the consent page names the second account; no token before its Approve, that account's token after it, none after Deny"
 
 echo "-> extra/aal2 a client with no consent page still waits for the second factor the session owes..."
 # Last: from here on the test user has a second factor. JAR_DASH signed in

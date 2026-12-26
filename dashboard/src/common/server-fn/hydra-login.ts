@@ -7,6 +7,7 @@ import type {
 import {
   asksPrompt,
   hydraAdmin,
+  isDeviceLogin,
   LOGIN_REQUIRED_DESCRIPTION,
 } from "@/common/server-fn/hydra-admin";
 import { fetchSession, sessionTimeMs } from "@/common/server-fn/session";
@@ -41,18 +42,14 @@ import {
 // back here with the challenge. A client that allowed no page (`prompt=none`)
 // is told `login_required` instead.
 //
-// Nothing is granted here. The consent route still decides every grant (a
-// third-party agent's consent page, the device page's Authorize click before
-// it), exactly as for a browser Hydra remembers. A challenge accepted for a
-// browser that did not start it goes nowhere: Hydra's login verifier checks the
-// login CSRF cookie it set on the browser that did.
+// Nothing is granted here. The consent route still decides every grant (on its
+// page for an agent, a device login and the platform's own native apps),
+// exactly as for a browser Hydra remembers. A challenge accepted for a browser
+// that did not start it goes nowhere: Hydra's login verifier checks the login
+// CSRF cookie it set on the browser that did.
 //
 // SERVER-ONLY: reached from the /auth/login route's GET handler through a
 // dynamic import, like hydra-consent.ts.
-
-/** Hydra's RFC 8628 verification path: a device flow's login request names it
- * as its request URL and carries no authorize parameters. */
-const DEVICE_VERIFY_PATH = "/oauth2/device/verify";
 
 /**
  * Whether the authorize request leaves the login to the session: it did not
@@ -72,7 +69,7 @@ function authorizeAllowsSession(
   } catch {
     return false;
   }
-  if (url.pathname === DEVICE_VERIFY_PATH) return true;
+  if (isDeviceLogin(requestURL)) return true;
 
   const params = url.searchParams;
   if (!params.get("client_id")) return false;

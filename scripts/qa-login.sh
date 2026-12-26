@@ -35,13 +35,16 @@
 # and a Hydra challenge never contains "%" once decoded, so a second pass is a
 # no-op. Never pass it through any other decoding that maps "+" to a space.
 #
-# --device-url signs the QA user in, confirms the code on the dashboard's device
-# page as its Confirm button does (a same-origin POST of user_code and
-# device_challenge), follows Hydra to the login challenge it then issues, and
-# completes that challenge and consent as --login-challenge does, on the
-# session it just made. Start `bex login` first (with its own HOME, so the
-# user's config is untouched), keep it waiting, and pass the URL it prints; it
-# saves its token once this prints. Never print the URL or its code.
+# --login-challenge approves on the consent page the login ends at, for the
+# CLI's own client only.
+#
+# --device-url signs the QA user in, pairs the code as the dashboard's device
+# page does by itself (a same-origin POST of user_code and device_challenge),
+# follows Hydra to the login challenge it then issues, and completes that
+# challenge and consent as --login-challenge does, on the session it just made.
+# Start `bex login` first (with its own HOME, so the user's config is
+# untouched), keep it waiting, and pass the URL it prints; it saves its token
+# once this prints. Never print the URL or its code.
 #
 # Reads QA_EMAIL/QA_PASSWORD from the environment, .env, or muse.env, completes the
 # Kratos password login against $KRATOS_PUB, and writes OUT: a Playwright
@@ -480,11 +483,46 @@ print("endpoint " + origins.get(p.netloc, "unexpected origin") + " " +
 ' "$1" "$KRATOS_PUB" "$DASH" "$OAUTH_PUB"
 }
 
+# approve_consent PAGE URL: PAGE is the CLI's consent page at URL. Post its form
+# as its Approve button does, leaving the answer in $tmp/continue-*, and print
+# its HTTP status. Fails, sending nothing, for any other page.
+approve_consent() {
+  python3 -c '
+import html, re, sys
+from urllib.parse import urlencode, urlsplit
+page, url, dash, client, form = sys.argv[1:]
+actual, base = urlsplit(url), urlsplit(dash)
+if ((actual.scheme, actual.netloc) != (base.scheme, base.netloc)
+        or actual.path != base.path.rstrip("/") + "/auth/consent"):
+    sys.exit(1)
+body = open(page).read()
+fields = {}
+for tag in re.findall(r"<input\b[^>]*>", body):
+    pair = dict(re.findall(r"\b(name|value)=\"([^\"]*)\"", tag))
+    fields[pair.get("name")] = html.unescape(pair.get("value", ""))
+fields = {k: fields.get(k) for k in ("consent_challenge", "csrf_token")}
+if client not in body or not all(fields.values()):
+    sys.exit(1)
+open(form, "w").write(urlencode({**fields, "decision": "approve"}))
+' "$1" "$2" "$DASH" 429024F5E608930E2A65EF92591A25CC "$tmp/consent-form" || return 1
+  qa_curl -sS -o "$tmp/continue-body" -D "$tmp/continue-headers" -w '%{http_code}' -c "$jar" -b "$jar" \
+    -H "Origin: $DASH" -H 'Content-Type: application/x-www-form-urlencoded' \
+    --data-binary "@$tmp/consent-form" "$DASH/auth/consent"
+}
+
 complete_device_login() {
-  local current="$1" code="$2" headers="$3" body="$4" target
+  local current="$1" code="$2" headers="$3" body="$4" target approved=0 answer
   for _ in $(seq 1 20); do
     target="$(login_redirect "$headers" "$body" "$code")"
     if [ -z "$target" ]; then
+      # The one click a CLI login asks for (docs/ADR012-auth.md §8a).
+      if [ "$approved" = 0 ] && [[ "$code" == 2?? ]] && answer="$(approve_consent "$body" "$current")"; then
+        approved=1
+        code="$answer"
+        headers="$tmp/continue-headers"
+        body="$tmp/continue-body"
+        continue
+      fi
       # A live Kratos session alone does not prove that OAuth consent finished.
       # Refuse login/consent/error HTML instead of reporting a false success.
       if [[ "$code" == 2?? ]] && python3 -c '
@@ -611,8 +649,8 @@ sys.exit(0 if (sys.argv[2] == "200" and f is None) or (sys.argv[2] == "400" and
   fi
 }
 
-# --device-url: confirm the code on the dashboard's device page as the signed-in
-# QA user, as its Confirm button does, then follow Hydra to the login challenge
+# --device-url: post the dashboard's device page's form as the signed-in QA
+# user, as the page itself does, then follow Hydra to the login challenge
 # it issues and leave it in $LOGIN_CHALLENGE for login_flow. URLs, the code and
 # the challenge stay private, including on refusal.
 approve_device() {
@@ -640,7 +678,7 @@ open(sys.argv[3], "w").write(urlencode({"user_code": query["user_code"][0],
     echo "error: the device verification URL did not lead to the dashboard's device page ($(describe_login_endpoint "$current"))" >&2
     return 1
   fi
-  # The same-origin form post the page's Confirm button sends.
+  # The same-origin form post the page sends.
   current="$DASH/auth/device"
   code="$(qa_curl -sS -o "$tmp/device-body" -D "$tmp/device-headers" -w '%{http_code}' -c "$jar" -b "$jar" \
     -H "Origin: $DASH" -H 'Content-Type: application/x-www-form-urlencoded' \
@@ -648,7 +686,7 @@ open(sys.argv[3], "w").write(urlencode({"user_code": query["user_code"][0],
   for _ in $(seq 1 10); do
     target="$(login_redirect "$tmp/device-headers" "$tmp/device-body" "$code")"
     if [ -z "$target" ]; then
-      echo "error: confirming the device code did not continue the OAuth flow (HTTP $code; $(describe_login_endpoint "$current"))" >&2
+      echo "error: pairing the device code did not continue the OAuth flow (HTTP $code; $(describe_login_endpoint "$current"))" >&2
       return 1
     fi
     current="$(login_url "$target" "$current" redirect)" || return 1
@@ -664,7 +702,7 @@ if (page.scheme, page.netloc) == (dash.scheme, dash.netloc) and page.path == das
     code="$(qa_curl -sS -o "$tmp/device-body" -D "$tmp/device-headers" \
       -w '%{http_code}' -c "$jar" -b "$jar" "$current")" || return 1
   done
-  echo "error: confirming the device code exceeded the redirect limit" >&2
+  echo "error: pairing the device code exceeded the redirect limit" >&2
   return 1
 }
 

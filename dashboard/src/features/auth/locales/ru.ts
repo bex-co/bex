@@ -120,6 +120,9 @@ const ruAuth: Record<string, string> = {
     "bex не владеет приложением {client} и не управляет им.",
   "auth.consentPlatformClient":
     "Разрешайте, только если вы только что сами начали вход из этого приложения.",
+  "auth.consentDeviceLogin":
+    "Разрешайте, только если вы только что сами запустили bex login или render login и этот код совпадает с кодом в терминале.",
+  "auth.consentDeviceCode": "Код этого входа",
   "auth.consentClientId": "ID клиента",
   "auth.consentRedirectOrigin": "Адрес получения кода авторизации",
   "auth.consentNoRedirectOrigin": "Без перенаправления (device flow)",
@@ -168,15 +171,8 @@ const ruAuth: Record<string, string> = {
     "Сессия этого браузера относится к другому аккаунту, не к тому, который начал эту авторизацию. Выйдите и повторите попытку.",
   "auth.deviceSuccessTitle": "Устройство подключено",
   "auth.deviceTitle": "Подключить устройство",
-  "auth.deviceConfirmSubtitle":
-    "Устройство, на котором вы входите, запрашивает доступ к вашему аккаунту.",
-  "auth.deviceConfirmHeading": "Авторизовать это устройство",
-  "auth.deviceConfirmDescription":
-    "Убедитесь, что код ниже совпадает с кодом на вашем устройстве:",
-  "auth.deviceConfirmHint":
-    "Разрешайте это, только если вы сами начали этот вход.",
-  "auth.deviceConfirmCancel": "Отменить",
-  "auth.deviceConfirmAuthorize": "Авторизовать устройство",
+  "auth.devicePairing": "Проверяем код…",
+  "auth.deviceContinue": "Продолжить",
   "auth.deviceExpiredTitle": "Код устройства истёк",
   "auth.deviceExpiredSubtitle":
     "Для этой страницы нужен код устройства, либо срок его действия истёк. Начните вход заново на своём устройстве.",
@@ -186,6 +182,9 @@ const ruAuth: Record<string, string> = {
   "auth.deviceRefusedTitle": "В авторизации отказано",
   "auth.deviceRefusedSubtitle":
     "Не удалось проверить этот запрос устройства. Начните вход заново на своём устройстве.",
+  "auth.deviceDeniedTitle": "Вход не разрешён",
+  "auth.deviceDeniedSubtitle":
+    "Устройство не получило доступ к вашему аккаунту. Команда в терминале ждёт, пока не истечёт срок действия кода. Чтобы остановить её сейчас, нажмите Ctrl+C.",
   "auth.deviceSuccessSubtitle": "Авторизация в браузере завершена.",
   "auth.deviceSuccessHint":
     "Вернитесь в приложение, в которое входите, чтобы продолжить.",

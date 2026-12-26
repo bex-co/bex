@@ -121,6 +121,9 @@ const deAuth: Record<string, string> = {
     "{client} gehört nicht zu bex und wird nicht von bex betrieben.",
   "auth.consentPlatformClient":
     "Genehmige dies nur, wenn du die Anmeldung gerade selbst in dieser App gestartet hast.",
+  "auth.consentDeviceLogin":
+    "Genehmige dies nur, wenn du gerade bex login oder render login ausgeführt hast und dieser Code mit dem in deinem Terminal übereinstimmt.",
+  "auth.consentDeviceCode": "Code dieser Anmeldung",
   "auth.consentClientId": "Client-ID",
   "auth.consentRedirectOrigin": "Ziel des Autorisierungscodes",
   "auth.consentNoRedirectOrigin": "Keine Weiterleitung (Device Flow)",
@@ -169,15 +172,8 @@ const deAuth: Record<string, string> = {
     "Die Sitzung dieses Browsers gehört zu einem anderen Konto als dem, das diese Autorisierung gestartet hat. Melde dich ab und versuche es erneut.",
   "auth.deviceSuccessTitle": "Gerät verbunden",
   "auth.deviceTitle": "Gerät verbinden",
-  "auth.deviceConfirmSubtitle":
-    "Ein Gerät, an dem du dich anmeldest, möchte auf dein Konto zugreifen.",
-  "auth.deviceConfirmHeading": "Dieses Gerät autorisieren",
-  "auth.deviceConfirmDescription":
-    "Bestätige, dass der Code unten mit dem auf deinem Gerät angezeigten übereinstimmt:",
-  "auth.deviceConfirmHint":
-    "Autorisiere dies nur, wenn du diese Anmeldung selbst gestartet hast.",
-  "auth.deviceConfirmCancel": "Abbrechen",
-  "auth.deviceConfirmAuthorize": "Gerät autorisieren",
+  "auth.devicePairing": "Dein Code wird geprüft…",
+  "auth.deviceContinue": "Weiter",
   "auth.deviceExpiredTitle": "Gerätecode abgelaufen",
   "auth.deviceExpiredSubtitle":
     "Diese Seite braucht einen Gerätecode, oder der Code ist abgelaufen. Starte die Anmeldung erneut auf deinem Gerät.",
@@ -187,6 +183,9 @@ const deAuth: Record<string, string> = {
   "auth.deviceRefusedTitle": "Autorisierung abgelehnt",
   "auth.deviceRefusedSubtitle":
     "Diese Geräteanfrage konnte nicht verifiziert werden. Starte die Anmeldung erneut auf deinem Gerät.",
+  "auth.deviceDeniedTitle": "Anmeldung nicht genehmigt",
+  "auth.deviceDeniedSubtitle":
+    "Das Gerät hat keinen Zugriff auf dein Konto erhalten. Der Befehl in deinem Terminal wartet, bis der Code abläuft. Mit Strg+C beendest du ihn sofort.",
   "auth.deviceSuccessSubtitle":
     "Deine Browser-Autorisierung ist abgeschlossen.",
   "auth.deviceSuccessHint":

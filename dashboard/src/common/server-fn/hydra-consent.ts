@@ -8,6 +8,7 @@ import {
 import {
   asksPrompt,
   hydraAdmin,
+  isDeviceLogin,
   listConsentSessions,
   LOGIN_REQUIRED_DESCRIPTION,
 } from "@/common/server-fn/hydra-admin";
@@ -16,6 +17,7 @@ import type { SessionState } from "@/common/server-fn/session";
 import { buildLoginRedirectHref } from "@/common/apollo/auth-redirect";
 import { localRedirect } from "@/common/server-fn/local-redirect";
 import { isSameOrigin } from "@/common/server-fn/same-origin";
+import { redirectToDeviceError } from "@/common/server-fn/hydra-device";
 import {
   BodyTooLargeError,
   readBoundedFormData,
@@ -44,10 +46,11 @@ import { ssrForwardedHeaders } from "@/common/apollo/factory.server";
 //     browser holds the challenge's own full session. A remembered consent
 //     counts only while a recent approval covers the whole grant
 //     (recentlyApproved);
-//   * every other client — a coding agent, say — renders a
-//     consent page and the signed-in human approves or denies it themselves
-//     (w4/m16). Approval grants exactly the requested scopes/audience and
-//     answers for REMEMBER_FOR_SECONDS; denial rejects the flow.
+//   * every other consent — a coding agent's, or any RFC 8628 device login
+//     (`bex login`) — renders a consent page and the signed-in human approves
+//     or denies it themselves (w4/m16). Approval grants exactly the requested
+//     scopes/audience and answers for REMEMBER_FOR_SECONDS; denial rejects the
+//     flow.
 //
 // Every failure path denies: no lookup, no session, a session that doesn't own
 // the challenge's subject, a cross-site POST ⇒ no accept call. A challenge that
@@ -96,6 +99,9 @@ export type ConsentView = {
    * proof that the app itself is asking: a loopback or private-use redirect
    * does not identify it (clientIdentityAssured). */
   platformClient: boolean;
+  /** An RFC 8628 device login (`bex login`). The page shows the device's code,
+   * which Hydra masks in the consent request, from the tab (device-code.ts). */
+  deviceLogin: boolean;
   /** Exact web origin that receives the authorization code. Missing only for
    * non-code flows (for example RFC 8628 device verification). */
   redirectOrigin?: string;
@@ -325,10 +331,6 @@ function csrfTokenMatches(
   return want.length === got.length && timingSafeEqual(want, got);
 }
 
-/** Hydra's RFC 8628 verification path, the request URL of a device login's
- * consent. */
-const DEVICE_VERIFY_PATH = "/oauth2/device/verify";
-
 /** The only PKCE transform bex accepts. RFC 7636 defines exactly two — `plain`
  * offers no protection against an intercepted authorization request, so it is
  * refused rather than downgraded to. Compared case-sensitively: the RFC's ABNF
@@ -362,7 +364,7 @@ function pkceSatisfied(consent: OAuth2ConsentRequest): boolean {
   // RFC 8628 device authorization has no authorization-code redirect and no
   // PKCE verifier. Hydra still routes it through the same consent provider;
   // requiring code_challenge here would reject every legitimate CLI login.
-  if (requestUrl.pathname === DEVICE_VERIFY_PATH) return true;
+  if (isDeviceLogin(consent.request_url)) return true;
 
   // Exactly one of each: a duplicated parameter is ambiguous, and which copy
   // Hydra used is not something this gate can know.
@@ -534,18 +536,16 @@ const VSCODE_WEB_REDIRECT = "https://vscode.dev/redirect";
 
 /**
  * Whether the client's identity is assured, which an accept without the member
- * needs (RFC 6749 §10.2, RFC 8252 §8.6): an RFC 8628 device login, whose
- * Authorize click on the device page came first; a confidential client, which
- * redeems its code only with its secret; or a code sent to an https redirect
- * that keeps it. A public client's loopback or private-use redirect does not
- * identify the client, so its consent is the member's to give on every
- * authorization, the platform's own clients and a consent Hydra remembers
- * included.
+ * needs (RFC 6749 §10.2, RFC 8252 §8.6): a confidential client, which redeems
+ * its code only with its secret; or a code sent to an https redirect that
+ * keeps it. A public client's loopback or private-use redirect does not
+ * identify the client, and a device login has no redirect at all, so its
+ * consent is the member's to give on every authorization, the platform's own
+ * clients and a consent Hydra remembers included.
  */
 function clientIdentityAssured(consent: OAuth2ConsentRequest): boolean {
-  const authorize = authorizeURL(consent);
-  if (!authorize) return false;
-  if (authorize.pathname === DEVICE_VERIFY_PATH) return true;
+  if (!authorizeURL(consent) || isDeviceLogin(consent.request_url))
+    return false;
   const method = consent.client?.token_endpoint_auth_method;
   if (method && method !== "none") return true;
   const redirect = consentRedirect(consent);
@@ -613,7 +613,7 @@ const SELECT_ACCOUNT_HINT = { name: "screen_hint", value: "select_account" };
  */
 function switchAccountURL(consent: OAuth2ConsentRequest): string | undefined {
   const authorize = authorizeURL(consent);
-  if (!authorize || authorize.pathname === DEVICE_VERIFY_PATH) return undefined;
+  if (!authorize || isDeviceLogin(consent.request_url)) return undefined;
   const params = authorize.searchParams;
   if (["request", "request_uri", "id_token_hint"].some((p) => params.has(p))) {
     return undefined;
@@ -1232,6 +1232,7 @@ export async function handleConsent(
     // renders inert text instead of a hostile link (round-21 finding 5).
     clientUri: safeHttpHref(consent.client?.client_uri),
     platformClient: platformClient(consent),
+    deviceLogin: isDeviceLogin(consent.request_url),
     redirectOrigin: consentRedirectOrigin(consent),
     // An agent client's page lists what it will be granted (w4/m743 t004),
     // which can be more than it asked for.
@@ -1413,11 +1414,15 @@ export async function handleConsentDecision(
     return retry();
   }
   if (!refused) void reportGrant(request, consent);
-  return new Response(null, {
-    status: 303,
-    headers: {
-      Location: redirectTo,
-      "Set-Cookie": `${answeredCookie(consentChallenge)}; Path=/auth/consent; Max-Age=${CHALLENGE_LIFETIME_SECONDS}; HttpOnly; Secure; SameSite=Lax`,
-    },
-  });
+  // A device login has no client redirect to take the refusal to: Hydra answers
+  // it as bare JSON and tells the waiting device nothing.
+  const answer =
+    refused && isDeviceLogin(consent.request_url)
+      ? redirectToDeviceError("denied")
+      : new Response(null, { status: 303, headers: { Location: redirectTo } });
+  answer.headers.append(
+    "Set-Cookie",
+    `${answeredCookie(consentChallenge)}; Path=/auth/consent; Max-Age=${CHALLENGE_LIFETIME_SECONDS}; HttpOnly; Secure; SameSite=Lax`,
+  );
+  return answer;
 }

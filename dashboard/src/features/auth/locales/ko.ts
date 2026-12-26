@@ -114,6 +114,9 @@ const koAuth: Record<string, string> = {
     "{client} 앱은 bex가 소유하거나 운영하지 않습니다.",
   "auth.consentPlatformClient":
     "방금 이 앱에서 직접 로그인을 시작한 경우에만 승인하세요.",
+  "auth.consentDeviceLogin":
+    "방금 직접 bex login 또는 render login을 실행했고 이 코드가 터미널의 코드와 일치하는 경우에만 승인하세요.",
+  "auth.consentDeviceCode": "이 로그인의 코드",
   "auth.consentClientId": "클라이언트 ID",
   "auth.consentRedirectOrigin": "인증 코드 전달 대상",
   "auth.consentNoRedirectOrigin": "리디렉션 없음 (디바이스 흐름)",
@@ -161,14 +164,8 @@ const koAuth: Record<string, string> = {
     "이 브라우저의 세션이 이 승인을 시작한 계정과 다른 계정에 속해 있습니다. 로그아웃한 후 다시 시도하세요.",
   "auth.deviceSuccessTitle": "디바이스가 연결되었습니다",
   "auth.deviceTitle": "디바이스 연결",
-  "auth.deviceConfirmSubtitle":
-    "로그인 중인 디바이스가 계정 접근을 요청하고 있습니다.",
-  "auth.deviceConfirmHeading": "이 디바이스 승인",
-  "auth.deviceConfirmDescription":
-    "아래 코드가 디바이스에 표시된 코드와 일치하는지 확인하세요:",
-  "auth.deviceConfirmHint": "직접 이 로그인을 시작한 경우에만 승인하세요.",
-  "auth.deviceConfirmCancel": "취소",
-  "auth.deviceConfirmAuthorize": "디바이스 승인",
+  "auth.devicePairing": "코드를 확인하는 중…",
+  "auth.deviceContinue": "계속",
   "auth.deviceExpiredTitle": "디바이스 코드가 만료되었습니다",
   "auth.deviceExpiredSubtitle":
     "이 페이지에는 디바이스 코드가 필요하거나 코드가 만료되었습니다. 디바이스에서 로그인을 다시 시작하세요.",
@@ -178,6 +175,9 @@ const koAuth: Record<string, string> = {
   "auth.deviceRefusedTitle": "승인이 거부되었습니다",
   "auth.deviceRefusedSubtitle":
     "이 디바이스 요청을 확인할 수 없습니다. 디바이스에서 로그인을 다시 시작하세요.",
+  "auth.deviceDeniedTitle": "로그인이 승인되지 않았습니다",
+  "auth.deviceDeniedSubtitle":
+    "디바이스가 계정에 접근할 수 없습니다. 터미널의 명령은 코드가 만료될 때까지 기다립니다. 지금 중지하려면 Ctrl+C를 누르세요.",
   "auth.deviceSuccessSubtitle": "브라우저 승인이 완료되었습니다.",
   "auth.deviceSuccessHint": "계속하려면 로그인 중인 앱으로 돌아가세요.",
   "auth.deviceSuccessWaiting": "브라우저 승인을 기다리는 중…",

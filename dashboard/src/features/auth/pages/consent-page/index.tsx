@@ -28,6 +28,7 @@ import { useSignOutTo } from "@/common/hooks/use-sign-out";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { cn } from "@/common/lib/utils/utils.ts";
 import { AuthPageShell } from "@/features/auth/components/auth-page-shell";
+import { useDeviceCode } from "@/features/auth/lib/device-code";
 import { UserAvatar } from "@/features/avatars/components/avatar";
 import {
   SCOPE_DESCRIPTION_KEYS,
@@ -262,6 +263,7 @@ export default function ConsentPage() {
   const { t } = useTranslations();
   const [submitting, setSubmitting] = useState(false);
   const [accountChosen, setAccountChosen] = useState(false);
+  const deviceCode = useDeviceCode();
 
   // Only a document request runs the server handler that produces `consent`.
   // Landing here by client-side navigation — which is how the login-first bounce
@@ -306,6 +308,10 @@ export default function ConsentPage() {
     );
   }
 
+  // Without the code there is nothing to compare, and the page asks as it does
+  // for the platform's other apps.
+  const showsDeviceCode = consent.deviceLogin && deviceCode !== null;
+
   return (
     <AuthPageShell
       title={t("auth.consentTitle")}
@@ -320,11 +326,13 @@ export default function ConsentPage() {
           </CardTitle>
           <CardDescription className="space-y-2">
             <span className="block font-medium text-amber-700 dark:text-amber-400">
-              {consent.platformClient
-                ? t("auth.consentPlatformClient")
-                : t("auth.consentThirdPartyClient", {
-                    client: consent.clientName,
-                  })}
+              {showsDeviceCode
+                ? t("auth.consentDeviceLogin")
+                : consent.platformClient
+                  ? t("auth.consentPlatformClient")
+                  : t("auth.consentThirdPartyClient", {
+                      client: consent.clientName,
+                    })}
             </span>
             {consent.clientUri && (
               <a
@@ -355,6 +363,17 @@ export default function ConsentPage() {
               account={consent.account}
               switchAccountUrl={consent.switchAccountUrl}
             />
+          )}
+
+          {showsDeviceCode && (
+            <div className="space-y-1">
+              <p className="text-sm font-medium">
+                {t("auth.consentDeviceCode")}
+              </p>
+              <p className="rounded-lg border bg-muted/40 px-3 py-3 text-center font-mono text-lg tracking-[0.3em] break-all">
+                {deviceCode ?? "\u00a0"}
+              </p>
+            </div>
           )}
 
           {consent.retryAfterFailure && (

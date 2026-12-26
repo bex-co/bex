@@ -329,12 +329,12 @@ describe("handleConsent (GET)", () => {
   describe("the account, and another one taking over", () => {
     const AUTHORIZE =
       "https://oauth.bex.co/oauth2/auth?response_type=code&client_id=bex-mobile&state=s1&nonce=n1&code_challenge=abc&code_challenge_method=S256&redirect_uri=co.bex.mobile%3A%2Foauth2redirect";
-    const viewOf = async (requestURL: string, skip_consent = true) => {
+    const viewOf = async (requestURL: string) => {
       mockUpstreams({
         lookupBody: consentRequest({
           client: {
             client_id: "bex-mobile",
-            skip_consent,
+            skip_consent: true,
             token_endpoint_auth_method: "none",
           },
           request_url: requestURL,
@@ -439,8 +439,7 @@ describe("handleConsent (GET)", () => {
 
     it("shows a device login's account without a switch", async () => {
       const view = await viewOf(
-        "https://oauth.bex.co/oauth2/device/verify?device_verifier=v&client_id=bex-mobile",
-        false, // A device login to the platform's own client shows no page.
+        "https://oauth.bex.co/oauth2/device/verify?client_id=bex-mobile&user_code=%2A%2A%2A%2A",
       );
       expect(view.account.email).toBe("ada@example.com");
       expect(view.switchAccountUrl).toBeUndefined();
@@ -573,23 +572,6 @@ describe("handleConsent (GET)", () => {
       expect(accepts(calls)).toHaveLength(1);
     });
 
-    it("still accepts headless the device flow of a skip_consent public client", async () => {
-      const calls = mockUpstreams({
-        lookupBody: consentRequest({
-          client: {
-            client_id: "429024F5E608930E2A65EF92591A25CC",
-            token_endpoint_auth_method: "none",
-            skip_consent: true,
-          },
-          request_url:
-            "https://oauth.bex.co/oauth2/device/verify?device_verifier=v&client_id=429024F5E608930E2A65EF92591A25CC",
-        }),
-      });
-      const res = await handleConsent(req(`?consent_challenge=${CHALLENGE}`));
-      expect((res as Response).status).toBe(302);
-      expect(accepts(calls)).toHaveLength(1);
-    });
-
     it("lets the member approve a loopback client's consent, and reports no grant for a platform client", async () => {
       const calls = mockUpstreams({
         lookupBody: native("http://127.0.0.1:54321/callback", {
@@ -620,6 +602,7 @@ describe("handleConsent (GET)", () => {
       challenge: CHALLENGE,
       clientId: "some-client",
       clientName: "Some Agent",
+      deviceLogin: false,
       redirectOrigin: "https://evil.example",
       scopes: ["openid", "offline_access", "bex.read"],
       audiences: ["https://api.bex.co/mcp"],
@@ -732,6 +715,103 @@ describe("handleConsent (GET)", () => {
     // Renders inside AuthPageShell (w10/m8 t002) rather than a bare Response.
     expect(res).toEqual({ errorCode: "pkce_required" });
     expect(accepts(calls)).toHaveLength(0);
+  });
+
+  describe("a device login (RFC 8628, `bex login`) is the member's to approve", () => {
+    /** The consent request Hydra v26.2.0 sends for `bex login`: the code is
+     * masked, and the client is the platform's own. */
+    const deviceLogin = (
+      client: Record<string, unknown> = {},
+      overrides: Record<string, unknown> = {},
+    ) =>
+      consentRequest({
+        client: {
+          client_id: "429024F5E608930E2A65EF92591A25CC",
+          client_name: "bex CLI",
+          token_endpoint_auth_method: "none",
+          skip_consent: true,
+          ...client,
+        },
+        requested_scope: ["openid", "offline_access", "bex.read", "bex.write"],
+        requested_access_token_audience: [],
+        request_url:
+          "https://oauth.bex.co/oauth2/device/verify?client_id=429024F5E608930E2A65EF92591A25CC&user_code=%2A%2A%2A%2A",
+        ...overrides,
+      });
+    const decide = (decision: "approve" | "deny") =>
+      handleConsentDecision(
+        decisionReq({
+          consent_challenge: CHALLENGE,
+          decision,
+          csrf_token: csrf(),
+        }),
+      );
+
+    it.each([
+      ["the CLI, which skips consent", deviceLogin()],
+      ["a remembered consent", deviceLogin({}, { skip: true })],
+      [
+        "a client with a secret",
+        deviceLogin({ token_endpoint_auth_method: "client_secret_basic" }),
+      ],
+      [
+        "a client the operator trusts",
+        deviceLogin({ client_id: "trusted-cli", skip_consent: false }),
+      ],
+    ])("shows %s the page, and accepts nothing", async (_, lookupBody) => {
+      process.env.OAUTH_TRUSTED_CLIENTS = "trusted-cli";
+      process.env.OAUTH_PLATFORM_CLIENTS = "429024F5E608930E2A65EF92591A25CC";
+      const calls = mockUpstreams({
+        lookupBody,
+        sessionBody: {
+          ...session(),
+          identity: {
+            id: SUBJECT,
+            schema_id: "default",
+            traits: { email: "ada@example.com" },
+          },
+        },
+      });
+
+      const view = await handleConsent(req(`?consent_challenge=${CHALLENGE}`));
+
+      expect(accepts(calls)).toHaveLength(0);
+      expect(view).toMatchObject({
+        challenge: CHALLENGE,
+        deviceLogin: true,
+        remembered: false,
+        account: { email: "ada@example.com" },
+        csrfToken: csrf(),
+      });
+    });
+
+    it("goes on at Hydra once approved, and is a sign-in rather than an agent's grant", async () => {
+      const calls = mockUpstreams({ lookupBody: deviceLogin() });
+      const res = await decide("approve");
+      expect(res.status).toBe(303);
+      expect(res.headers.get("Location")).toBe("https://oauth.bex.co/continue");
+      expect(acceptBody(calls).grant_scope).toEqual([
+        "openid",
+        "offline_access",
+        "bex.read",
+        "bex.write",
+      ]);
+      expect(grantReports(calls)).toHaveLength(0);
+    });
+
+    it("ends a denied one on the device page, with nothing accepted", async () => {
+      const calls = mockUpstreams({ lookupBody: deviceLogin() });
+      const res = await decide("deny");
+      expect(res.status).toBe(303);
+      expect(localLocation(res).pathname).toBe("/auth/device");
+      expect(localLocation(res).searchParams.get("device_error")).toBe(
+        "denied",
+      );
+      // Back then finds the request answered, as after any other decision.
+      expect(res.headers.get("set-cookie")).toMatch(/^bex_consent_/);
+      expect(rejectBody(calls).error).toBe("access_denied");
+      expect(accepts(calls)).toHaveLength(0);
+    });
   });
 
   it("allows Hydra's device flow through consent without inventing PKCE", async () => {

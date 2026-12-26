@@ -107,6 +107,24 @@ def challenge_url(challenge="test"):
         "return_to": DASH + "/", "login_challenge": challenge})
 
 
+CLI = "429024F5E608930E2A65EF92591A25CC"
+
+
+def consent_page(client=CLI):
+    """The consent page, as React renders its form."""
+    return ('<html><span>' + client + '</span><form method="post" action="/auth/consent">'
+            '<input type="hidden" name="consent_challenge" value="c&amp;/+="/>'
+            '<input type="hidden" name="csrf_token" value="t0k"/>'
+            '<button type="submit" name="decision" value="approve">Approve</button></form></html>')
+
+
+def approval(location):
+    """The post the page's Approve button makes."""
+    return {"url": DASH + "/auth/consent", "status": 303, "location": location,
+            "headers": ["Origin: " + DASH, "Content-Type: application/x-www-form-urlencoded"],
+            "form": urlencode({"consent_challenge": "c&/+=", "csrf_token": "t0k", "decision": "approve"})}
+
+
 def flow(url=None, **extra):
     return {
         "url": url or AUTH + "/self-service/login/browser?return_to=" + DASH + "/",
@@ -413,7 +431,7 @@ class QALoginTest(unittest.TestCase):
              "location": DASH + "/auth/login?login_challenge=lc"},
         ]
 
-    def test_device_url_confirms_the_code_and_finishes_consent_on_its_own_session(self):
+    def test_device_url_pairs_the_code_and_approves_consent_on_its_own_session(self):
         verify, device = self.device_steps()
         bootstrap = challenge_url("lc")
         success = SUCCESS + "?client_id=429024F5E608930E2A65EF92591A25CC"
@@ -424,13 +442,25 @@ class QALoginTest(unittest.TestCase):
              "required_cookie": "test-session"},
             {"url": OAUTH + "/oauth2/auth?login_verifier=x", "status": 303,
              "location": DASH + "/auth/consent?consent_challenge=c"},
-            {"url": DASH + "/auth/consent?consent_challenge=c", "status": 303,
-             "location": OAUTH + "/oauth2/device/verify?consent_verifier=c"},
+            {"url": DASH + "/auth/consent?consent_challenge=c", "body": consent_page()},
+            approval(OAUTH + "/oauth2/device/verify?consent_verifier=c"),
             {"url": OAUTH + "/oauth2/device/verify?consent_verifier=c", "status": 302, "location": success},
             {"url": success, "body": "<html>Authorized</html>"}, whoami(),
         ], "--device-url", verify)
         self.assert_state(result)
         self.assertNotIn("ABCD-EFGH", result.stdout + result.stderr)
+
+    def test_only_the_clis_own_consent_page_is_approved_and_only_once(self):
+        bootstrap = challenge_url()
+        consent = DASH + "/auth/consent?consent_challenge=c"
+        for page, answers in ((consent_page("another-client"), []),
+                              (consent_page(), [approval(consent), {"url": consent, "body": consent_page()}])):
+            with self.subTest(answers=len(answers)):
+                (self.root / "calls.json").unlink(missing_ok=True)
+                result = self.run_login([
+                    flow(bootstrap), submit(status=307, location=consent), {"url": consent, "body": page}, *answers,
+                ], "--login-challenge", "test", ok=False, cleanup=True)
+                self.assertIn("did not reach the device success page", result.stderr)
 
     def test_device_url_that_never_reaches_a_challenge_revokes_the_new_session(self):
         verify, device = self.device_steps()

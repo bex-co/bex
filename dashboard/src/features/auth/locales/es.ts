@@ -122,6 +122,9 @@ const esAuth: Record<string, string> = {
     "{client} no pertenece a bex, y bex no opera esta app.",
   "auth.consentPlatformClient":
     "Aprueba solo si acabas de empezar a iniciar sesión desde esta app.",
+  "auth.consentDeviceLogin":
+    "Aprueba solo si acabas de ejecutar bex login o render login y este código coincide con el de tu terminal.",
+  "auth.consentDeviceCode": "Código de este inicio de sesión",
   "auth.consentClientId": "ID de cliente",
   "auth.consentRedirectOrigin": "Destino del código de autorización",
   "auth.consentNoRedirectOrigin": "Sin redirección (flujo de dispositivo)",
@@ -170,15 +173,8 @@ const esAuth: Record<string, string> = {
     "La sesión de este navegador pertenece a una cuenta distinta de la que inició esta autorización. Cierra sesión e inténtalo de nuevo.",
   "auth.deviceSuccessTitle": "Dispositivo conectado",
   "auth.deviceTitle": "Conectar un dispositivo",
-  "auth.deviceConfirmSubtitle":
-    "Un dispositivo en el que estás iniciando sesión quiere acceder a tu cuenta.",
-  "auth.deviceConfirmHeading": "Autorizar este dispositivo",
-  "auth.deviceConfirmDescription":
-    "Confirma que el código de abajo coincide con el que aparece en tu dispositivo:",
-  "auth.deviceConfirmHint":
-    "Autoriza esto solo si iniciaste tú mismo este inicio de sesión.",
-  "auth.deviceConfirmCancel": "Cancelar",
-  "auth.deviceConfirmAuthorize": "Autorizar dispositivo",
+  "auth.devicePairing": "Comprobando tu código…",
+  "auth.deviceContinue": "Continuar",
   "auth.deviceExpiredTitle": "El código de dispositivo caducó",
   "auth.deviceExpiredSubtitle":
     "Esta página necesita un código de dispositivo, o el código ha caducado. Vuelve a iniciar sesión desde tu dispositivo.",
@@ -188,6 +184,9 @@ const esAuth: Record<string, string> = {
   "auth.deviceRefusedTitle": "Autorización rechazada",
   "auth.deviceRefusedSubtitle":
     "No se pudo verificar esta solicitud de dispositivo. Vuelve a iniciar sesión desde tu dispositivo.",
+  "auth.deviceDeniedTitle": "Inicio de sesión no aprobado",
+  "auth.deviceDeniedSubtitle":
+    "El dispositivo no obtuvo acceso a tu cuenta. El comando de tu terminal espera hasta que caduque el código; pulsa Ctrl+C para detenerlo ya.",
   "auth.deviceSuccessSubtitle":
     "La autorización en el navegador está completa.",
   "auth.deviceSuccessHint":

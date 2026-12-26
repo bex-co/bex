@@ -2382,8 +2382,8 @@ export function ConsentRouteSkeleton() {
 export function DeviceConfirmRouteSkeleton() {
   return (
     <AuthRouteSkeleton route="oauth-device-confirm">
-      <Region name="device-card">
-        <FormCardSkeleton fields={1} tallField />
+      <Region name="device-pairing" className="flex justify-center">
+        <Skeleton className="size-6 rounded-full" />
       </Region>
     </AuthRouteSkeleton>
   );

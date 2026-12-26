@@ -30,6 +30,7 @@ const endBrowserSession = vi.hoisted(() => vi.fn(async () => {}));
 vi.mock("@/common/lib/ory/logout", () => ({ endBrowserSession }));
 
 import ConsentPage from "@/features/auth/pages/consent-page";
+import { stashDeviceCode } from "@/features/auth/lib/device-code";
 
 const SWITCH_URL = "https://oauth.bex.co/oauth2/auth?state=s&prompt=login";
 
@@ -38,6 +39,7 @@ const view = (overrides: Partial<ConsentView> = {}): ConsentView => ({
   clientId: "51fb9b2c-agent",
   clientName: "Claude Code",
   platformClient: false,
+  deviceLogin: false,
   redirectOrigin: "https://agent.example",
   scopes: ["openid", "offline_access"],
   audiences: ["https://api.bex.co/mcp"],
@@ -62,6 +64,7 @@ beforeEach(() => {
   reload.mockClear();
   assign.mockClear();
   endBrowserSession.mockReset();
+  sessionStorage.clear();
   vi.stubGlobal("location", {
     href: "https://dashboard.bex.co/auth/consent?consent_challenge=challenge-1",
     replace,
@@ -116,6 +119,59 @@ describe("ConsentPage", () => {
       /third.party|verified|not owned or operated/i,
     );
     expect(container.querySelector("[class*=shield]")).toBeNull();
+  });
+
+  describe("a CLI sign-in (`bex login`)", () => {
+    const cli = () =>
+      view({
+        clientId: "429024F5E608930E2A65EF92591A25CC",
+        clientName: "bex CLI",
+        platformClient: true,
+        deviceLogin: true,
+        redirectOrigin: undefined,
+        remembered: false,
+        switchAccountUrl: undefined,
+      });
+    const compare = /this code matches the one in your terminal/;
+
+    it("shows the account and the code to compare with the terminal's", () => {
+      stashDeviceCode("ABCD-EFGH");
+      routeData.consent = cli();
+
+      render(<ConsentPage />);
+
+      expect(screen.getAllByText("bex CLI").length).toBeGreaterThan(0);
+      expect(screen.getByText("ada@example.com")).toBeInTheDocument();
+      expect(screen.getByText("ABCD-EFGH")).toBeInTheDocument();
+      expect(screen.getByText(compare)).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Approve" })).toBeVisible();
+      expect(screen.getByRole("button", { name: "Deny" })).toBeVisible();
+    });
+
+    it("asks for no comparison in a tab that holds no code", () => {
+      routeData.consent = cli();
+
+      render(<ConsentPage />);
+
+      expect(screen.queryByText(compare)).not.toBeInTheDocument();
+      expect(
+        screen.queryByText("Code of this sign-in"),
+      ).not.toBeInTheDocument();
+      expect(
+        screen.getByText(
+          "Approve only if you just started signing in from this app.",
+        ),
+      ).toBeInTheDocument();
+    });
+
+    it("shows another client's request no code the tab still holds", () => {
+      stashDeviceCode("ABCD-EFGH");
+      routeData.consent = view();
+
+      render(<ConsentPage />);
+
+      expect(screen.queryByText("ABCD-EFGH")).not.toBeInTheDocument();
+    });
   });
 
   it("says the approval is remembered only when the next authorization will skip the page", () => {

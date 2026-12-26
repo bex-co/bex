@@ -1,5 +1,11 @@
+import type { Session } from "@ory/client-fetch";
+import { DEVICE_VERIFY_PATH } from "@/common/server-fn/hydra-admin";
 import { fetchSession } from "@/common/server-fn/session";
 import { emailVerificationRequired } from "@/features/onboarding/lib/email-verification";
+import {
+  passwordSetupPath,
+  passwordSetupRequired,
+} from "@/features/onboarding/lib/password-setup";
 import { buildLoginRedirectHref } from "@/common/apollo/auth-redirect";
 import { localRedirect } from "@/common/server-fn/local-redirect";
 import { isSameOrigin } from "@/common/server-fn/same-origin";
@@ -24,7 +30,7 @@ function allowedDeviceClients(): Set<string> {
   return allowed;
 }
 
-// The device-confirm form carries only a user_code + device_challenge, so
+// The device page's form carries only a user_code + device_challenge, so
 // anything past a few KiB is abuse — bound it before buffering (codex-security
 // #11): request.formData() has no ceiling and Content-Length can be omitted.
 const DEVICE_BODY_MAX = 1 << 14; // 16 KiB
@@ -42,9 +48,8 @@ function error(message: string, status: number): Response {
   });
 }
 
-/** The only device-confirm state that reaches the browser: what a signed-in
- * human needs to see to confirm the code matches their CLI (mirrors
- * ConsentView in hydra-consent.ts). */
+/** The only device-login state that reaches the browser: what the device page
+ * posts back to pair the code (mirrors ConsentView in hydra-consent.ts). */
 export type DeviceView = {
   userCode: string;
   challenge: string;
@@ -61,6 +66,7 @@ export type DeviceErrorCode =
   | "invalid_code"
   | "unconfigured"
   | "unexpected_client"
+  | "denied"
   | "session_unavailable";
 
 export type DeviceErrorResult = { errorCode: DeviceErrorCode };
@@ -70,16 +76,18 @@ const DEVICE_ERROR_CODES = new Set<DeviceErrorCode>([
   "invalid_code",
   "unconfigured",
   "unexpected_client",
+  "denied",
 ]);
 
 function isDeviceErrorCode(value: string): value is DeviceErrorCode {
   return DEVICE_ERROR_CODES.has(value as DeviceErrorCode);
 }
 
-/** Redirects a POST failure back to the GET endpoint so it renders inside
- * AuthPageShell — the same self-redirect shape hydra-consent.ts's retry
- * mechanism already uses for its own failure path. */
-function redirectToDeviceError(code: DeviceErrorCode): Response {
+/** Redirects a POST failure, or a device login denied on the consent page, to
+ * the GET endpoint so it renders inside AuthPageShell — the same self-redirect
+ * shape hydra-consent.ts's retry mechanism already uses for its own failure
+ * path. */
+export function redirectToDeviceError(code: DeviceErrorCode): Response {
   return localRedirect(`/auth/device?device_error=${code}`, 303);
 }
 
@@ -89,21 +97,19 @@ function redirectToDeviceError(code: DeviceErrorCode): Response {
  * public verifier so Hydra can set its CSRF cookie and mint a device_challenge.
  * Hydra redirects back here with that challenge.
  *
- * codex-security #9 + the device-code phish fix: the grant is NEVER paired on a
- * GET, signed in or not. A signed-in caller gets an explicit "authorize this
- * device?" confirmation first; a signed-out visitor is bounced through login
- * with the user code + challenge preserved in the login page's same-origin
- * `next` param (loginFirst below — the consent route's pattern), and lands on
- * the SAME confirmation page after authenticating. Only a same-origin,
- * session-bound POST (handleDeviceConfirm) calls accept — so the trusted CLI
- * client's skip_consent consent auto-accept is unreachable until a human has
- * explicitly confirmed, and an attacker who tricks a signed-out victim into
- * opening the verification link and logging in still polls nothing.
+ * Pairing binds the code to this browser and grants nothing: every device login
+ * then stops at the consent page, where the signed-in account approves it
+ * (hydra-consent.ts). So a signed-in caller's page posts the code straight away
+ * (handleDeviceConfirm) and asks for no click of its own. A signed-out visitor
+ * is bounced through login with the user code + challenge preserved in the login
+ * page's same-origin `next` param (loginFirst below — the consent route's
+ * pattern) and comes back here. A session that still owes its password sets it
+ * first (docs/ADR012-auth.md §9e).
  *
- * A signed-in caller's confirmation state is returned as a `DeviceView`
- * rather than rendered here — the `/auth/device` route hands it to the React
- * component (AuthPageShell chrome, same as every other auth page) as deferred
- * loader context, mirroring the consent route's `ConsentView` handoff.
+ * A signed-in caller's state is returned as a `DeviceView` rather than rendered
+ * here — the `/auth/device` route hands it to the React component (AuthPageShell
+ * chrome, same as every other auth page) as deferred loader context, mirroring
+ * the consent route's `ConsentView` handoff.
  */
 export async function handleDeviceVerification(
   request: Request,
@@ -127,17 +133,40 @@ export async function handleDeviceVerification(
   if (!userCode) return { errorCode: "missing_code" };
 
   if (!challenge) {
-    const verify = new URL("/oauth2/device/verify", hydra.public);
+    const verify = new URL(DEVICE_VERIFY_PATH, hydra.public);
     verify.searchParams.set("user_code", userCode);
     return Response.redirect(verify.toString(), 302);
   }
 
   const state = await fetchSession(request.headers.get("cookie") ?? "");
   if (state === "unknown") return { errorCode: "session_unavailable" };
-  if (state.session) {
-    return { userCode, challenge };
+  if (!state.session) {
+    return loginFirst(userCode, challenge, state.aal2Required);
   }
-  return loginFirst(userCode, challenge, state.aal2Required);
+  return (
+    passwordFirst(state.session, userCode, challenge) ?? { userCode, challenge }
+  );
+}
+
+/** This page, for this code. */
+function devicePath(userCode: string, challenge: string): string {
+  return `/auth/device?user_code=${encodeURIComponent(userCode)}&device_challenge=${encodeURIComponent(challenge)}`;
+}
+
+/**
+ * Where a session that still owes its password goes before its code is paired:
+ * to choose one, then back here. Undefined for every other session. An
+ * unverified one owes that first, and the root route's wall takes it there.
+ */
+function passwordFirst(
+  session: Session,
+  userCode: string,
+  challenge: string,
+): Response | undefined {
+  if (emailVerificationRequired(session) || !passwordSetupRequired(session)) {
+    return undefined;
+  }
+  return localRedirect(passwordSetupPath(devicePath(userCode, challenge)), 303);
 }
 
 /**
@@ -148,8 +177,7 @@ export async function handleDeviceVerification(
  * device_challenge is Hydra-minted, single-use, short-TTL opaque state, and the
  * login page normalizes `next` to a same-origin relative path (safe-next.ts)
  * before it becomes Kratos's return_to. After authenticating, the browser
- * re-enters handleDeviceVerification above — now with a session — and gets the
- * confirmation page; pairing still happens only via handleDeviceConfirm.
+ * re-enters handleDeviceVerification above — now with a session.
  *
  * A session owing a second factor is a step-up, not a sign-in, so the login
  * page is told so outright (`aal=aal2`), exactly as the consent route does —
@@ -160,13 +188,15 @@ function loginFirst(
   challenge: string,
   aal2Required: boolean,
 ): Response {
-  const back = `/auth/device?user_code=${encodeURIComponent(userCode)}&device_challenge=${encodeURIComponent(challenge)}`;
-  return localRedirect(buildLoginRedirectHref(back, aal2Required), 302);
+  return localRedirect(
+    buildLoginRedirectHref(devicePath(userCode, challenge), aal2Required),
+    302,
+  );
 }
 
 /**
- * The confirmation POST (same-origin, session-bound). A signed-in user has
- * clicked "Authorize"; pair the grant and continue into the consent flow.
+ * The device page's POST (same-origin, session-bound): pair the code and
+ * continue into the login and consent flow.
  */
 export async function handleDeviceConfirm(request: Request): Promise<Response> {
   const url = new URL(request.url);
@@ -180,7 +210,7 @@ export async function handleDeviceConfirm(request: Request): Promise<Response> {
   if (!state.session) {
     return error("device confirmation refused: no session", 403);
   }
-  // The confirm page never renders for an unverified session (the root route's
+  // The device page never renders for an unverified session (the root route's
   // wall), so this answers only a direct request.
   if (emailVerificationRequired(state.session)) {
     return error("device confirmation refused: email not verified", 403);
@@ -199,6 +229,9 @@ export async function handleDeviceConfirm(request: Request): Promise<Response> {
   const challenge = String(form.get("device_challenge") ?? "").trim();
   if (!userCode || !challenge) return error("missing device code", 400);
 
+  const setPassword = passwordFirst(state.session, userCode, challenge);
+  if (setPassword) return setPassword;
+
   const hydra = hydraURLs();
   if (!hydra) return redirectToDeviceError("unconfigured");
   return acceptDevicePairing(hydra, userCode, challenge);
@@ -206,8 +239,7 @@ export async function handleDeviceConfirm(request: Request): Promise<Response> {
 
 /** acceptDevicePairing PUTs the user_code/challenge to Hydra's admin API and
  * follows its redirect into the login + consent flow, refusing an unexpected
- * client. Reached only from the confirmed, session-bound POST
- * (handleDeviceConfirm) — never from a GET. */
+ * client. */
 async function acceptDevicePairing(
   hydra: { admin: string; public: string },
   userCode: string,

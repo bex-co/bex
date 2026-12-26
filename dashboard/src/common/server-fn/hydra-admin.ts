@@ -30,6 +30,19 @@ export function asksPrompt(
     .some((p) => p.split(" ").includes(value));
 }
 
+/** Hydra's RFC 8628 verification path: the request URL of a device login's
+ * login and consent requests, which carry no authorize parameters. */
+export const DEVICE_VERIFY_PATH = "/oauth2/device/verify";
+
+/** Whether an RFC 8628 device login asks: `bex login` or `render login`. */
+export function isDeviceLogin(requestURL: string | undefined): boolean {
+  return (
+    !!requestURL &&
+    URL.canParse(requestURL) &&
+    new URL(requestURL).pathname === DEVICE_VERIFY_PATH
+  );
+}
+
 /** The error_description of a `prompt=none` request that needs a sign-in. */
 export const LOGIN_REQUIRED_DESCRIPTION =
   "The request needs the user to sign in, and prompt=none allows no page";
