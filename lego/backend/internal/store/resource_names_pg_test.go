@@ -46,7 +46,7 @@ func TestResourceDisplayNamesPG(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer pool.Close()
-	if _, err := pool.Exec(ctx, `TRUNCATE resource_display_names, apps, tenants CASCADE`); err != nil {
+	if _, err := pool.Exec(ctx, `TRUNCATE account_deletions, resource_display_names, apps, tenants CASCADE`); err != nil {
 		t.Fatal(err)
 	}
 	st := NewPGStore(pool)
