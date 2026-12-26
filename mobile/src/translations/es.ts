@@ -535,6 +535,8 @@ export const es = {
         "Este servicio web gratuito envió un volumen inusualmente alto de tráfico a internet, por lo que sigue suspendido. Mejora su plan de cómputo para ejecutarlo.",
       paidPlanRequired:
         "El acceso Shell requiere un plan de cómputo de pago. Los servicios gratuitos no tienen SSH ni shell.",
+      scalePlanRequired:
+        "Las reglas de IP de entrada para servicios web y sitios estáticos requieren el plan Scale o superior.",
       noRunningInstance:
         "Este servicio aún no tiene ningún despliegue publicado. Despliégalo primero o espera a que se publique un despliegue en curso.",
       noSuccessfulBuild:

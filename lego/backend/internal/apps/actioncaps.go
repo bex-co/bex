@@ -75,7 +75,9 @@ func (s *Service) restartReleasePrecondition(ctx context.Context, a *appv1alpha1
 // its deploy — does not offer a switch the click then refuses. update_ip_allow_list reads the same way on
 // a web service or static site (can_create, VerbChangeAccessControl, w6/m815),
 // so a Contributor reads the role reason and a Developer on a protected member
-// reads the admin-only reason before saving. Persistent disk actions
+// reads the admin-only reason before saving; the row also names the verb's
+// Scale-plan gate (scale_plan_required) while the saved list does not
+// restrict, computed by the verb's own predicates. Persistent disk actions
 // (add_disk, update_disk, delete_disk, restore_disk_snapshot; w35/m823) appear
 // on disk-eligible service types (web, private, background worker) with
 // can_create, and add/delete/restore carry the protected-environment Admin
@@ -296,7 +298,26 @@ func (s *Service) ActionCapabilities(ctx context.Context, name string) ([]core.A
 	}
 	if appv1alpha1.TypePubliclyRoutable(typ) {
 		accessControl, _ := core.RestrictedDecision(core.VerbChangeAccessControl, create, protected, admin)
-		out = append(out, core.DecideAction(core.ActionUpdateIPAllowList, accessControl, ""))
+		accessPre := ""
+		if accessControl.Allowed() && !core.RestrictsServiceInbound(serviceAllowList(a.Spec)) {
+			// The verb's plan half, for the restricting save this
+			// affordance exists to make: below the Scale workspace plan
+			// RequireServiceInboundIPRules refuses it, so the row names
+			// scale_plan_required instead of offering a save the click
+			// then refuses. A saved list that already restricts stays
+			// ready: opening it (the allow-all rule) is accepted on
+			// every plan. No plan applying reads ready, as the verb
+			// degrades open; a plan that cannot be read names
+			// unavailable, as the verb refuses then too.
+			plan, ok, err := s.WorkspacePlanOf(ctx, a.Labels[core.LabelTenant])
+			switch {
+			case err != nil:
+				accessPre = core.PrecondUnavailable
+			case ok && !core.InboundIPRulesPlan(plan):
+				accessPre = core.PrecondScalePlanRequired
+			}
+		}
+		out = append(out, core.DecideAction(core.ActionUpdateIPAllowList, accessControl, accessPre))
 	}
 	if a.Spec.Type == appv1alpha1.TypeCronJob {
 		jobsOperate := keyGrant(operate, core.KeyServicesJobs)

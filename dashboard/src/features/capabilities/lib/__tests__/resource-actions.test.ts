@@ -258,9 +258,14 @@ describe("not_suspended (w4/132)", () => {
     );
   });
 
-  it("keeps shell and cron runtime gates known: plan and release block with their own reasons", () => {
+  it("keeps shell, cron and networking plan gates known: plan and release block with their own reasons", () => {
     for (const [action, precondition, reasonKey] of [
       ["shell", "paid_plan_required", "capabilities.blockedPaidPlanRequired"],
+      [
+        "update_ip_allow_list",
+        "scale_plan_required",
+        "capabilities.blockedScalePlanRequired",
+      ],
       ["shell", "no_running_instance", "capabilities.blockedNoRunningInstance"],
       [
         "cron_run_now",

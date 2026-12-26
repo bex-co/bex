@@ -138,6 +138,11 @@ const enCapabilities: Record<string, TranslationEntry> = {
       "Shell access needs a paid compute plan. Free services have no SSH or shell.",
     description: "Blocked reason for paid_plan_required precondition",
   },
+  "capabilities.blockedScalePlanRequired": {
+    message:
+      "Inbound IP rules for web services and static sites need the Scale plan or higher.",
+    description: "Blocked reason for scale_plan_required precondition",
+  },
   "capabilities.blockedNoRunningInstance": {
     message:
       "This service has no live deploy yet. Deploy it first, or wait for a running deploy to go live.",

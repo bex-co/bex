@@ -49,6 +49,8 @@ const koCapabilities: Record<string, string> = {
     "이 무료 웹 서비스가 공용 인터넷으로 비정상적으로 많은 트래픽을 보냈으므로 일시 중단된 상태로 유지됩니다. 실행하려면 컴퓨팅 플랜을 업그레이드하세요.",
   "capabilities.blockedPaidPlanRequired":
     "셸에 접근하려면 유료 컴퓨트 플랜이 필요합니다. 무료 서비스에서는 SSH와 셸을 사용할 수 없습니다.",
+  "capabilities.blockedScalePlanRequired":
+    "웹 서비스와 정적 사이트의 인바운드 IP 규칙에는 Scale 플랜 이상이 필요합니다.",
   "capabilities.blockedNoRunningInstance":
     "이 서비스에는 아직 라이브 상태인 배포가 없습니다. 먼저 배포하거나, 진행 중인 배포가 라이브 상태가 될 때까지 기다리세요.",
   "capabilities.blockedNoSuccessfulBuild":

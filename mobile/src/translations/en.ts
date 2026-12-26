@@ -521,6 +521,8 @@ export const en = {
         "This Free web service sent an unusually high volume of traffic to the public internet, so it stays suspended. Upgrade its compute plan to run it.",
       paidPlanRequired:
         "Shell access needs a paid compute plan. Free services have no SSH or shell.",
+      scalePlanRequired:
+        "Inbound IP rules for web services and static sites need the Scale plan or higher.",
       noRunningInstance:
         "This service has no live deploy yet. Deploy it first, or wait for a running deploy to go live.",
       noSuccessfulBuild:
