@@ -7,3 +7,7 @@
 - [ ] **m1** — [Every day a browser signs up on production, checks each step and deletes the account](m1/README.md) (7 tasks, ~4h) ← the user, 2026-12-25: a daily sign-up walk as `/qa-find-bugs-sign-up`
 
 ## Inbox
+
+- [ ] [001](001.md) — The "forgot password" code does not submit itself, as the sign-up and verification codes do ← w28-routine/m1's walk, 2026-12-26
+- [ ] [002](002.md) — Google Analytics counts the QA hunts' browser as a visitor ← w28-routine/m1's walk, 2026-12-26
+- [ ] [003](003.md) — Two buttons of the sign-up walk place their icon wrong ← w28-routine/m1's walk, 2026-12-26
