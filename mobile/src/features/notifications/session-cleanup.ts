@@ -94,5 +94,5 @@ export const sessionCleanup: SessionCleanup = {
     ]);
   },
   release: (session, accessToken) =>
-    sessionAlerts.end(session.sessionId, accessToken),
+    sessionAlerts.end(session?.sessionId ?? null, accessToken),
 };

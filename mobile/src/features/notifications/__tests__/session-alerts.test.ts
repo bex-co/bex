@@ -81,6 +81,48 @@ describe("SessionAlerts", () => {
     expect(phone.calls).toEqual([]);
   });
 
+  it("stops a phone without a session once, unless it never registered", async () => {
+    const phone = new Phone();
+    await phone.alerts.end(null, null);
+    await settle();
+    expect(phone.calls).toEqual(["drop"]);
+    // The next start, and one whose session is refused.
+    for (const session of [null, "two"]) {
+      const next = new Phone(phone.storage);
+      await next.alerts.end(session, null);
+      await settle();
+      expect(next.calls).toEqual([]);
+    }
+
+    await phone.alerts.register(accepted);
+    phone.deviceId = null;
+    await phone.alerts.end(null, null);
+    await settle();
+    expect(phone.calls).toEqual(["drop"]);
+  });
+
+  it("drops once when an end meets the retry of an earlier one", async () => {
+    const phone = new Phone();
+    phone.storage.values.set(pendingFlag, "1");
+    let dropped = () => {};
+    phone.drop = () => new Promise((resolve) => (dropped = resolve));
+    const retrying = phone.alerts.retry();
+    await settle();
+    // What the end writes now is stored after the drop has cleared its mark.
+    const { storage } = phone;
+    const store = storage.setItem.bind(storage);
+    storage.setItem = async (key, value) => {
+      await retrying;
+      await store(key, value);
+    };
+    void phone.alerts.end(null, null);
+    await settle();
+    dropped();
+    await settle();
+    expect(phone.calls).toEqual(["drop"]);
+    expect(phone.storage.values.has(pendingFlag)).toBe(false);
+  });
+
   it("drops the token later when it could not be dropped at sign-out", async () => {
     const phone = new Phone();
     phone.revoke = offline;

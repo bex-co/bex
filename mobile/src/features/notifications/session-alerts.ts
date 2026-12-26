@@ -58,10 +58,7 @@ export class SessionAlerts {
         this.registering = true;
         let undo = false;
         const registration = work(async (optIn) => {
-          undo =
-            optIn ||
-            (await this.isSet(pendingFlag)) ||
-            (await this.isSet(unclaimedFlag));
+          undo = optIn || (await this.lastDrop()) !== "none";
           // First, so an app closed before the answer drops at its next start.
           if (undo) await this.set(pendingFlag, true);
         }).then(async (registered) => {
@@ -88,16 +85,22 @@ export class SessionAlerts {
   }
 
   /**
+   * `sessionId` is null when the phone holds no session, whatever became of it.
    * Resolves when the server answered or its time was up. Dropping the token
    * goes on after that.
    */
-  async end(sessionId: string, accessToken: string | null): Promise<void> {
+  async end(
+    sessionId: string | null,
+    accessToken: string | null,
+  ): Promise<void> {
     // The server may store a registration it is reading now after the revoke.
     const uncertain = this.registering;
     const revoked = this.revoke(sessionId, accessToken);
     void this.inTurn(async () => {
       if ((await revoked) && !uncertain) await this.set(pendingFlag, false);
-      else await this.drop();
+      // An earlier turn may have dropped it meanwhile.
+      else if (uncertain || (await this.lastDrop()) !== "done")
+        await this.drop();
     });
     await revoked;
   }
@@ -105,27 +108,37 @@ export class SessionAlerts {
   /** Drops the token an earlier end could not, for example offline. */
   retry(): Promise<void> {
     return this.inTurn(async () => {
-      if (await this.isSet(pendingFlag)) await this.drop();
+      if ((await this.lastDrop()) === "pending") await this.drop();
     });
   }
 
   /** Whether nothing of this or an earlier session can reach the phone. */
   private async revoke(
-    sessionId: string,
+    sessionId: string | null,
     accessToken: string | null,
   ): Promise<boolean> {
     try {
       const deviceId = await this.deps.installationId();
       if (!deviceId) return true;
-      const earlier = await this.isSet(pendingFlag);
+      const canAsk = sessionId !== null && accessToken !== null;
+      const earlier = await this.lastDrop();
+      if (!canAsk && earlier === "done") return true;
       // First, so an app closed before the answer finishes at its next start.
-      await this.set(pendingFlag, true);
-      if (!accessToken) return false;
+      // Already set, it may be cleared by a drop under way, which counts for
+      // this session too.
+      if (earlier !== "pending") await this.set(pendingFlag, true);
+      if (!canAsk) return false;
       await this.deps.revoke(deviceId, sessionId, accessToken);
-      return !earlier;
+      return earlier !== "pending";
     } catch {
       return false;
     }
+  }
+
+  /** The phone's last drop, or none since its last registration. */
+  private async lastDrop(): Promise<"pending" | "done" | "none"> {
+    if (await this.isSet(pendingFlag)) return "pending";
+    return (await this.isSet(unclaimedFlag)) ? "done" : "none";
   }
 
   private async drop(): Promise<void> {

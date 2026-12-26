@@ -131,6 +131,7 @@ export class SessionManager {
         this.current = session;
         if (session) return true;
         void this.clearStored(null);
+        void this.releaseSession(null, null);
         this.setState({ status: "signedOut" });
         return false;
       });
@@ -391,10 +392,9 @@ export class SessionManager {
     grant: RevocableGrant | null,
     held?: RevocableGrant,
   ): Promise<boolean> {
-    if (ended)
-      await this.cleanup
-        .release(ended, (held ?? grant)?.accessToken ?? null)
-        .catch(() => undefined);
+    await this.cleanup
+      .release(ended, (held ?? grant)?.accessToken ?? null)
+      .catch(() => undefined);
     const revoked = await Promise.all(
       [held, grant].map((each) => !each || this.revoke(each)),
     );

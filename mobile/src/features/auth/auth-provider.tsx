@@ -16,6 +16,7 @@ import { mobileConfig } from "./config";
 import type { AuthState } from "./types";
 import { resetIdentityBoundary } from "@/common/apollo/data-boundary";
 import { useNetworkState } from "@/common/apollo/network-state";
+import { useAppStateStatus } from "@/common/hooks/use-recovery";
 import {
   sessionAlerts,
   sessionCleanup,
@@ -54,12 +55,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const network = useNetworkState();
   useEffect(() => {
     if (network !== "online") return;
-    void sessionAlerts.retry();
     void authManager.retryPendingRevocations();
     // A refresh that lost its connection left the session stored but closed.
     if (authManager.getState().status === "expired")
       void authManager.restore().catch(() => undefined);
   }, [network]);
+  const appState = useAppStateStatus();
+  // Offline too: an iPhone needs no network to stop its alerts, and Android
+  // calls a network offline that it could not check.
+  useEffect(() => {
+    void sessionAlerts.retry();
+  }, [network, appState]);
   const signIn = useCallback(() => authManager.signIn(), []);
   const completeSignIn = useCallback(
     (redirectUrl: string) => authManager.completeSignIn(redirectUrl),

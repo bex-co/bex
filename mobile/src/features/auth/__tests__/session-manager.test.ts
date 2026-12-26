@@ -494,7 +494,7 @@ function cleanupInto(log: string[], release = async () => {}): SessionCleanup {
     clearLocal: async (session) =>
       void log.push(`clear:${session?.subject ?? "nobody"}`),
     release: async (session, accessToken) => {
-      log.push(`release:${session.sessionId}:${accessToken}`);
+      log.push(`release:${session?.sessionId ?? "nobody"}:${accessToken}`);
       await release();
       log.push("released");
     },
@@ -561,7 +561,35 @@ describe("SessionManager ends what the session started (w5/m1156)", () => {
     );
     await subject.restore();
     await settle();
-    expect(log).toEqual(["clear:nobody"]);
+    expect(log.sort()).toEqual([
+      "clear:nobody",
+      "release:nobody:null",
+      "released",
+    ]);
+  });
+
+  it("releases what is left when it signs out before it read the session", async () => {
+    const storage = new MemoryStorage();
+    const transport = new FakeTransport();
+    await manager(storage, transport, () => 0).signIn();
+    const log: string[] = [];
+    const subject = manager(
+      storage,
+      transport,
+      () => 0,
+      undefined,
+      cleanupInto(log),
+    );
+    const restoring = subject.restore();
+    await subject.signOut();
+    await restoring;
+    expect([subject.getState().status, storage.value]).toEqual([
+      "signedOut",
+      null,
+    ]);
+    expect(log.filter((line) => line.startsWith("release:"))).toEqual([
+      "release:nobody:null",
+    ]);
   });
 
   it("revokes a token whose refresh finished after sign-out", async () => {

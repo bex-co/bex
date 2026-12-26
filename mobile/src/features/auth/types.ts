@@ -118,9 +118,13 @@ export interface SessionCleanup {
   /** Removes what the phone stored for a session; null when it holds none. */
   clearLocal(session: StoredSession | null): Promise<void>;
   /**
-   * Stops the alerts the session registered. `accessToken` is one the server
-   * may still accept, or null. Resolves when the server answered or its time
-   * was up, so the caller can then revoke that token.
+   * Stops the alerts the session registered; for null, any that a session the
+   * phone no longer holds left behind. `accessToken` is one the server may
+   * still accept, or null. Resolves when the server answered or its time was
+   * up, so the caller can then revoke that token.
    */
-  release(session: StoredSession, accessToken: string | null): Promise<void>;
+  release(
+    session: StoredSession | null,
+    accessToken: string | null,
+  ): Promise<void>;
 }

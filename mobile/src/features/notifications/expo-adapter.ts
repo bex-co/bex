@@ -15,36 +15,37 @@ export const notificationChannelId = "bex-alerts";
 let tokenRead: Promise<unknown> = Promise.resolve();
 
 /**
- * Makes the phone itself stop receiving. expo-notifications registers the
- * phone and uploads its device token at every launch once an Expo token was
- * read, which would undo the native call, so that is turned off first; reading
- * an Expo token turns it on again. iOS unregisters on the spot, offline too.
- * Android asks Firebase to delete the token, which fails without a network.
+ * Makes the phone itself stop receiving. iOS unregisters on the spot, offline
+ * too. Android asks Firebase to delete the token, which fails without a network.
  */
 export async function dropPushToken(): Promise<void> {
   const timedOut = await withinTimeLimit(() => tokenRead).then(
     () => null,
     (error: unknown) => error,
   );
-  // The package's call also aborts an upload in flight, so it goes first.
-  await Notifications.setAutoServerRegistrationEnabledAsync(false).catch(
-    turnOffAutoRegistration,
-  );
+  // It also aborts an upload in flight, so it goes first.
+  await turnOffAutoRegistration();
   await Notifications.unregisterForNotificationsAsync();
-  // A read that ends after this turns the phone on again: drop once more later.
+  // A read that ends after this may register the phone: drop once more later.
   if (timedOut) throw timedOut;
 }
 
 /**
- * The package turns its launch registration off with a null, and iOS takes the
- * setting only as text. The module's name is internal to Expo: check it on an
- * upgrade (scripts/startup-requests-tests.js runs the installed package).
+ * Once an Expo token was read, expo-notifications registers the phone by itself
+ * at every launch, signed in or not, which could undo a drop. The app registers
+ * at each start with alerts on, so it leaves the package's own off.
+ *
+ * The package turns it off with a null, and iOS takes the setting only as text.
+ * The module's name is internal to Expo: check it on an upgrade
+ * (scripts/startup-requests-tests.js runs the installed package).
  */
 function turnOffAutoRegistration(): Promise<void> {
-  return requireNativeModule<{
-    setRegistrationInfoAsync(info: string): Promise<void>;
-  }>("NotificationsServerRegistrationModule").setRegistrationInfoAsync(
-    JSON.stringify({ isEnabled: false }),
+  return Notifications.setAutoServerRegistrationEnabledAsync(false).catch(() =>
+    requireNativeModule<{
+      setRegistrationInfoAsync(info: string): Promise<void>;
+    }>("NotificationsServerRegistrationModule").setRegistrationInfoAsync(
+      JSON.stringify({ isEnabled: false }),
+    ),
   );
 }
 
@@ -98,7 +99,9 @@ export class ExpoNotificationAdapter implements NotificationNativeAdapter {
   }
 
   async expoToken(projectId: string): Promise<string> {
-    const read = Notifications.getExpoPushTokenAsync({ projectId });
+    const read = Notifications.getExpoPushTokenAsync({ projectId }).finally(
+      () => turnOffAutoRegistration().catch(() => undefined),
+    );
     tokenRead = read.catch(() => undefined);
     return (await withinTimeLimit(() => read)).data;
   }
