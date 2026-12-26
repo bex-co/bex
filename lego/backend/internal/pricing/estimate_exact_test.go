@@ -75,6 +75,46 @@ func TestEstimateExactRateHalfCentLines(t *testing.T) {
 			wantTotal: "0.01",
 		},
 		{
+			name: "postgres storage capacity at an exact half cent",
+			rows: []store.UsageSummaryRow{
+				{ServiceID: "db", Kind: store.UsageKindStorageCapacityGBSeconds, Tier: "basic-1gb", ResourceKind: store.ResourceKindPostgres, Total: 438000},
+			},
+			want:      map[string]string{store.UsageKindStorageCapacityGBSeconds: "0.04"},
+			wantTotal: "0.04",
+		},
+		{
+			name: "postgres used storage at an exact half cent",
+			rows: []store.UsageSummaryRow{
+				{ServiceID: "db", Kind: store.UsageKindStorageGBSeconds, Tier: "basic-256mb", ResourceKind: store.ResourceKindPostgres, Total: 438000},
+			},
+			want:      map[string]string{store.UsageKindStorageGBSeconds: "0.04"},
+			wantTotal: "0.04",
+		},
+		{
+			name: "key value used storage at an exact half cent",
+			rows: []store.UsageSummaryRow{
+				{ServiceID: "kv", Kind: store.UsageKindStorageGBSeconds, Tier: "starter", ResourceKind: store.ResourceKindKeyValue, Total: 438000},
+			},
+			want:      map[string]string{store.UsageKindStorageGBSeconds: "0.04"},
+			wantTotal: "0.04",
+		},
+		{
+			name: "free postgres storage capacity stays included",
+			rows: []store.UsageSummaryRow{
+				{ServiceID: "db", Kind: store.UsageKindStorageCapacityGBSeconds, Tier: "free", ResourceKind: store.ResourceKindPostgres, Total: 438000},
+			},
+			want:      map[string]string{store.UsageKindStorageCapacityGBSeconds: "0.00"},
+			wantTotal: "0.00",
+		},
+		{
+			name: "key value storage capacity has no rate",
+			rows: []store.UsageSummaryRow{
+				{ServiceID: "kv", Kind: store.UsageKindStorageCapacityGBSeconds, Tier: "starter", ResourceKind: store.ResourceKindKeyValue, Total: 438000},
+			},
+			want:      map[string]string{store.UsageKindStorageCapacityGBSeconds: "0.00"},
+			wantTotal: "0.00",
+		},
+		{
 			name: "sandbox cpu at an exact half cent",
 			rows: []store.UsageSummaryRow{
 				{ServiceID: "sbx", Kind: store.UsageKindSandboxCPUSeconds, ResourceKind: store.ResourceKindSandbox, Total: 1500},
