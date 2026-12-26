@@ -42,10 +42,6 @@ async (page) => {
   if (!ctx.qaLog) {
     // Only once per window: a second listener logs every error twice.
     ctx.qaLog = [];
-    // The dashboard's Google Analytics marks an automated browser's hits internal, and reports leave those out.
-    await ctx.addInitScript(() =>
-      Object.defineProperty(navigator, "webdriver", { get: () => true }),
-    );
     ctx.on(
       "console",
       (m) =>

@@ -5,7 +5,7 @@
       "command": "bash",
       "args": [
         "-c",
-        "command -v npx >/dev/null && exec npx \"$@\"; exec bash \"$(git rev-parse --show-toplevel)/scripts/npx.sh\" \"$@\"",
+        "root=$(git rev-parse --show-toplevel) && set -- \"$@\" --init-script \"$root/scripts/mcp-browser-init.js\"; command -v npx >/dev/null && exec npx \"$@\"; exec bash \"$root/scripts/npx.sh\" \"$@\"",
         "npx",
         "@playwright/mcp@0.0.79",
         "--browser",

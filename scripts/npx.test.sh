@@ -9,7 +9,8 @@
 #     the script nor a git checkout;
 #   - no npx anywhere is exit 127, with nothing on stdout;
 #   - .mcp.json's launch works from the root and from a subdirectory, stays in
-#     the caller's directory and passes the server's arguments as written;
+#     the caller's directory and passes the server's arguments as written, then
+#     the init script by a path that exists: the server does not start without it;
 #   - the QA skill installs the browser build of the server .mcp.json pins.
 set -euo pipefail
 
@@ -81,9 +82,11 @@ for word in "${launch[@]}"; do
 done
 [ -n "$pinned" ] || fail ".mcp.json names no @playwright/mcp@<version>"
 
+init="$root/scripts/mcp-browser-init.js"
+[ -f "$init" ] || fail "$init is missing"
 for dir in "$root" "$root/scripts/lib"; do
   run "$tmp/sys" "$tmp/home" "$dir" "${launch[@]}"
-  expect ".mcp.json from $dir" 0 "reply to ping" "toolchain|$dir|$server"
+  expect ".mcp.json from $dir" 0 "reply to ping" "toolchain|$dir|$server<--init-script><$init>"
 done
 
 run "$tmp/explicit:$tmp/sys" "$tmp/home" "$tmp/caller" "${launch[@]}"
