@@ -1,0 +1,102 @@
+/*
+Copyright 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package pricing
+
+// estimate_exact_test.go pins the estimate's half-cent agreement with the
+// exact rational rates the bill is computed from. A line whose exact cost
+// sits on a half-cent boundary (35,000 micro-USD = $0.035) rounds half up
+// from the exact rate; pricing it through the float64 rate lands 1 ULP
+// below the boundary and reads a cent under. Each case below is a quantity
+// the float path priced a cent low (found by sweeping), so the estimate
+// never reads under what the same rows bill.
+
+import (
+	"testing"
+
+	"github.com/bex-co/bex/lego/backend/internal/store"
+)
+
+func TestEstimateExactRateHalfCentLines(t *testing.T) {
+	tests := []struct {
+		name string
+		rows []store.UsageSummaryRow
+		// want maps kind+resourceKind to the charge line's CostUSD.
+		want      map[string]string
+		wantTotal string
+	}{
+		{
+			name: "cron run at an exact half cent",
+			rows: []store.UsageSummaryRow{
+				{ServiceID: "svc", Kind: store.UsageKindCronInstanceSeconds, Tier: "pro-plus", ResourceKind: store.ResourceKindService, Total: 30582},
+			},
+			want:      map[string]string{store.UsageKindCronInstanceSeconds: "1.45"},
+			wantTotal: "1.45",
+		},
+		{
+			name: "cron run plus its minimum top-up",
+			rows: []store.UsageSummaryRow{
+				{ServiceID: "svc", Kind: store.UsageKindCronInstanceSeconds, Tier: "starter", ResourceKind: store.ResourceKindService, Total: 18750},
+				{ServiceID: "svc", Kind: store.UsageKindCronMinimumMicroUSD, ResourceKind: store.ResourceKindService, Total: 665000},
+			},
+			want: map[string]string{
+				store.UsageKindCronInstanceSeconds: "0.04",
+				store.UsageKindCronMinimumMicroUSD: "0.67",
+			},
+			wantTotal: "0.71",
+		},
+		{
+			name: "service instances at an exact half cent",
+			rows: []store.UsageSummaryRow{
+				{ServiceID: "svc", Kind: store.UsageKindInstanceSeconds, Tier: "pro-ultra", ResourceKind: store.ResourceKindService, Total: 292},
+			},
+			want:      map[string]string{store.UsageKindInstanceSeconds: "0.04"},
+			wantTotal: "0.04",
+		},
+		{
+			name: "key value instances at an exact half cent",
+			rows: []store.UsageSummaryRow{
+				{ServiceID: "kv", Kind: store.UsageKindInstanceSeconds, Tier: "starter", ResourceKind: store.ResourceKindKeyValue, Total: 1877},
+			},
+			want:      map[string]string{store.UsageKindInstanceSeconds: "0.01"},
+			wantTotal: "0.01",
+		},
+		{
+			name: "sandbox cpu at an exact half cent",
+			rows: []store.UsageSummaryRow{
+				{ServiceID: "sbx", Kind: store.UsageKindSandboxCPUSeconds, ResourceKind: store.ResourceKindSandbox, Total: 1500},
+			},
+			want:      map[string]string{store.UsageKindSandboxCPUSeconds: "0.04"},
+			wantTotal: "0.04",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := Default.Estimate(tt.rows)
+			if got.TotalUSD != tt.wantTotal {
+				t.Errorf("TotalUSD = %s, want %s (resources %+v)", got.TotalUSD, tt.wantTotal, got.Resources)
+			}
+			for _, r := range got.Resources {
+				for _, line := range r.Charges {
+					want, ok := tt.want[line.Kind]
+					if ok && line.CostUSD != want {
+						t.Errorf("line %s/%s CostUSD = %s, want %s", line.Kind, r.ResourceKind, line.CostUSD, want)
+					}
+				}
+			}
+		})
+	}
+}
