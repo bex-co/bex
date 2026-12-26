@@ -78,6 +78,8 @@ if scenario == "long-name":
     resources[0]["name"] = "wrapped-for-linkedin-sc-74a57f"
 if scenario.startswith("searxng"):
     resources[0]["name"] = "searxng"
+if scenario.startswith("open-notebook"):
+    resources[0]["name"] = "open-notebook"
 if scenario.startswith("ran"):
     resources.append({"id": "crn-job", "name": "job", "type": "cron_job"})
 code, body, headers = 404, {"message": "not found"}, {}
@@ -220,7 +222,11 @@ elif path == "/v1/logs":
                 "guide-cron": ["Hello World from Render!"],
                 "ran": ["INFO mode: notify", "ERROR GET /maintenance -> HTTP 401"],
                 "ran-canceled": ["INFO mode: notify"],
-                "guide-db-leak": ["Error: password authentication failed for bex-db-secret-9999"]}
+                "guide-db-leak": ["Error: password authentication failed for bex-db-secret-9999"],
+                # Open Notebook migrates SurrealDB at start, or cannot reach it (w22/m1225).
+                "open-notebook": ["SUCCESS | api.main:_run_database_migrations:217 - Migrations completed successfully. "
+                                  "Database is now at version 28"],
+                "open-notebook-nodb": ["ERROR | Connect call failed ('10.100.157.92', 10000)"]}
         code, body = 200, {"logs": [{"message": m} for m in logs.get(scenario, [])]}
 elif url == "https://web.test/":
     if scenario == "check-failed":
@@ -234,6 +240,9 @@ elif url == "https://web.test/":
     elif scenario == "searxng":
         # SearXNG's limiter refuses curl's User-Agent (w22/112).
         code, body = 429, "Too Many Requests"
+    elif scenario.startswith("open-notebook"):
+        # Open Notebook redirects / to its notebooks (w22/m1225).
+        code, body = 307, ""
     else:
         code, body = 200, "<h1>Hello from Render!</h1>"
     if scenario == "headers":
@@ -241,6 +250,10 @@ elif url == "https://web.test/":
         headers = {"content-security-policy": "default-src 'self'; connect-src 'self' data: blob:"}
 elif url == "https://web.test/healthz" and scenario.startswith("searxng"):
     code, body = 200, "OK"
+elif url == "https://web.test/api/auth/status" and scenario.startswith("open-notebook"):
+    code, body = 200, '{"auth_enabled":true,"message":"Authentication is required"}'
+elif url == "https://web.test/api/notebooks" and scenario.startswith("open-notebook"):
+    code, body = 401, {"detail": "Missing authorization header"}
 elif url == "https://web.test/SET/hello/world":
     code, body = 200, '{"SET":[true,"OK"]}'
 elif url == "https://web.test/GET/hello":
@@ -425,6 +438,16 @@ expect "searxng-render passes on /healthz and the limiter's 429 on /" 0 "searxng
 run searxng-open searxng-render
 expect "searxng-render fails when / answers 200, the limiter off" 1 \
   "searxng-render failed check searxng: GET https://web.test/ answered 200: <h1>Hello from Render!</h1>"
+
+# open-notebook-render redirects / (#500): its health path, its API's refusal
+# without the password, and the log line of its SurrealDB migrations.
+run open-notebook open-notebook-render
+expect "open-notebook-render passes on its health path, its API's 401 and its migrations" 0 \
+  "open-notebook-render live - 1 resource(s)" "GET https://web.test/api/notebooks"
+# An app that never reached SurrealDB never logs its migrations.
+run open-notebook-nodb open-notebook-render
+expect "open-notebook-render fails when it never migrated SurrealDB" 1 \
+  'open-notebook-render failed check open-notebook: the app log never showed "Migrations completed successfully"'
 
 run build-failed fixture-a --keep
 expect "--keep leaves a failed run's resources" 1 "fixture-a failed build" "cleanup: kept for triage, delete by hand: Blueprint exs-1 srv-web"

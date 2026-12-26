@@ -775,6 +775,13 @@ checks_for() {
     # /healthz. It is on only once the app reached its Key Value at boot, so the
     # 429 is the template working: without the Key Value, / answers 200.
     searxng-render) printf '%s\n' 'http searxng /healthz OK' 'status searxng / 429 Too Many Requests' ;;
+    # Open Notebook redirects / to /notebooks. /api/auth/status is the health
+    # check, its API asks for the generated password (README), and it migrates
+    # SurrealDB at start, so the log line shows it reached surrealdb (w22/m1225).
+    open-notebook-render)
+      printf '%s\n' 'http open-notebook /api/auth/status "auth_enabled":true' 'status open-notebook /api/notebooks 401' \
+        'log open-notebook Migrations completed successfully'
+      ;;
     # --- asked-for-values templates the weekly run met as changed ---------
     # Caddy asks for the password on every path but /healthz, which reaches
     # the backend's status page.

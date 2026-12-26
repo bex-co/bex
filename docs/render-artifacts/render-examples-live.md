@@ -128,6 +128,7 @@ A private service's guide checks it from a peer, by connecting to it over the pr
 | 85 | `web-check-render-template` | image | web | standard | — | README | `http web-check /check` "&lt;title&gt;Web Check&lt;/title&gt;" (`lissy93/web-check:2.1.10` redirects `/` there); `log web-check` "Web-Check is up and running" |
 | 86 | `registreasy` | image | web, env group (in a project) | starter | disk 20 GB | README | the default, every web service answers 2xx on `/` (the README's sign-in page), which is what the weekly run ran |
 | 87 | `searxng-render` | docker | web, Key Value | starter ×2 | — | README | read at `eb687de` (2026-12-14): `http searxng /healthz` "OK" (the health check path); `status searxng / 429` "Too Many Requests" (the README's limiter blocks script clients such as `curl` on every path but `/healthz`, and is on only once the app reached its Key Value at boot: without it, `/` answers 200) |
+| 88 | `open-notebook-render` | docker | web, pserv | standard, starter | disk 10 GB, disk 5 GB | README | read at `e13f9e5` (2026-12-14): `http open-notebook /api/auth/status` `"auth_enabled":true` (the health check path, which needs no password); `status open-notebook /api/notebooks 401` (the API asks for the generated `OPEN_NOTEBOOK_PASSWORD`); `log open-notebook` "Migrations completed successfully" (the app migrates SurrealDB at start, so the line shows it reached `surrealdb` at its `SURREAL_ADDRESS`). `/` redirects to `/notebooks`, so the default check reads `307` |
 
 ## Results
 
