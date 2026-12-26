@@ -185,6 +185,16 @@
 # return, so a header flushed before any body goes out with none
 # (w8-routine/530).
 #
+# traefik-patches/0008-middlewares-compress-frame-an-answer-as-render-s-edge-does.patch
+# has the compress middleware frame an answer that came through a web
+# service's route as Render's edge frames it: with no length, chunked over
+# HTTP/1.1, when its type is one the middleware compresses and the client
+# does not take Brotli, as Cloudflare decodes Render's proxy's Brotli for
+# it, a HEAD's and an empty one too, and chunked when the app sent it with
+# no length, which the gzip handler held until Go's server gave it one; an
+# image, a byte stream, a partial answer, an answer the app encoded and a
+# suspended service's answer keep their length (w8-routine/531).
+#
 # Each patch comes out once Go or Traefik lets a server give these answers
 # itself.
 #

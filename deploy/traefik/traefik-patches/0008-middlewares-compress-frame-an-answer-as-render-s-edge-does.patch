@@ -1,0 +1,568 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Tian Pan <puncsky@gmail.com>
+Date: Sat, 26 Dec 2026 13:10:00 -0800
+Subject: [PATCH 8/8] middlewares/compress: frame an answer as Render's edge
+ does
+
+Render's proxy compresses every answer of a type it compresses with
+Brotli for Cloudflare, and Cloudflare decodes that body for a client
+that does not take Brotli, so the client reads no length. Over HTTP/1.1
+httpbin-1.onrender.com's /html, /json, /status/200 and /status/404
+(empty text/html) and a POST's empty /status/500 read
+Transfer-Encoding: chunked and no Content-Length, encoded or not,
+to gzip and to no Accept-Encoding; over HTTP/2 they carry no
+content-length; over HTTP/1.0 /html ends with its connection; and a
+HEAD's /html carries neither a length nor a transfer coding. /image/png
+keeps its Content-Length: 8090 and /bytes/10 its 10, an answer the app
+gzipped (/gzip) its own length to a client that takes gzip, and
+uvicorn's empty /status/200 and /status/500, which come with no length,
+stay chunked (httpbin.onrender.com). A client that takes Brotli reads
+the proxy's Brotli body as it came: go-httpbin.onrender.com's /json to a
+browser's Accept-Encoding reads a Content-Length (2026-12-26, bex
+w8-routine/531). The middleware passed an answer it did not encode on
+with the app's length, Go's server gave a short one it gzipped a length
+of its own, and the gzip handler (klauspost's gzhttp), which takes no
+flush before it has a body, held an app's empty chunked answer until
+Go's server gave it Content-Length: 0.
+
+varyWriter now frames an answer that came through what stands for
+Render's proxy, one the edge plugin gave its Rndr-Id, as its header is
+about to be written: it leaves the length out of an answer whose Vary it
+gives Accept-Encoding when the request does not name Brotli with a
+weight above zero, as bex's Go reads it (patches/0017,
+edgeTakesBrotli), and out of one the app sent with no length and no
+coding, with the Content-Length key set to no value, so that Go's server
+writes no length of its own. A partial answer keeps its length, and a
+suspended service's answer, which carries no Rndr-Id, as Render's
+carries none, keeps the activator's length, as Render's does.
+---
+ pkg/middlewares/compress/compress.go   |   4 +-
+ pkg/middlewares/compress/frame.go      |  82 ++++++
+ pkg/middlewares/compress/frame_test.go | 345 +++++++++++++++++++++++++
+ pkg/middlewares/compress/sniff.go      |   4 +-
+ pkg/middlewares/compress/vary.go       |  15 +-
+ 5 files changed, 444 insertions(+), 6 deletions(-)
+ create mode 100644 pkg/middlewares/compress/frame.go
+ create mode 100644 pkg/middlewares/compress/frame_test.go
+
+diff --git a/pkg/middlewares/compress/compress.go b/pkg/middlewares/compress/compress.go
+index f887099..b07ba2a 100644
+--- a/pkg/middlewares/compress/compress.go
++++ b/pkg/middlewares/compress/compress.go
+@@ -136,8 +136,8 @@ func (c *compress) ServeHTTP(rw http.ResponseWriter, req *http.Request) {
+ 
+ 	// bex: every answer's Vary is its type's, whichever way it goes
+ 	// (w8-routine/522), or Cloudflare's when the app encoded it
+-	// (w8-routine/528).
+-	vw := newVaryWriter(rw, c.compressible, req.Method == http.MethodHead)
++	// (w8-routine/528), and its framing Render's edge's (w8-routine/531).
++	vw := newVaryWriter(rw, c.compressible, req)
+ 	defer vw.setVary(http.StatusOK)
+ 	rw = vw
+ 
+diff --git a/pkg/middlewares/compress/frame.go b/pkg/middlewares/compress/frame.go
+new file mode 100644
+index 0000000..38faa7e
+--- /dev/null
++++ b/pkg/middlewares/compress/frame.go
+@@ -0,0 +1,82 @@
++package compress
++
++import (
++	"net/http"
++	"strconv"
++	"strings"
++)
++
++// bex (w8-routine/531): Render's proxy compresses every answer of a type it
++// compresses with Brotli for Cloudflare, and Cloudflare decodes that body for
++// a client that does not take Brotli, so the client reads no length: over
++// HTTP/1.1 every such answer is chunked, encoded or not, an empty 200, 404 and
++// 500 among them, an HTTP/2 one carries no content-length, an HTTP/1.0 one
++// ends with its connection, and a HEAD's carries neither a length nor a
++// transfer coding. An image, a byte stream and an answer the app encoded keep
++// the app's length, and an answer the app sent with no length, which
++// Render's proxy flushes before its body, stays chunked, an empty one too
++// (httpbin-1.onrender.com, httpbin.onrender.com and go-httpbin.onrender.com,
++// 2026-12-26). A client that takes Brotli reads the proxy's Brotli body as it
++// came, framed as Go's server frames it.
++//
++// varyWriter frames an answer that came through what stands for Render's
++// proxy on bex's edge, one that carries the edge plugin's Rndr-Id, as the
++// header is about to be written: it leaves the length out of an answer whose
++// Vary it gives Accept-Encoding when the client does not take Brotli, and
++// out of one the app sent with none, so that Go's server writes no length of
++// its own. A partial answer (Content-Range) keeps its length. A suspended
++// service's answer, which carries no Rndr-Id, as Render's carries none,
++// keeps the activator's length, as Render's does.
++
++// rndrID is the field the edge plugin gives every answer it passes on
++// through a web service's route before the app answers, and takes off a
++// suspended service's (deploy/gitops/charts/traefik-plugins/clientipheaders).
++const rndrID = "Rndr-Id"
++
++// frame leaves the length out of an answer with code, the header h as it
++// stands, whose Vary lists the type's Accept-Encoding when listed, where
++// Render's edge passes it on with none.
++func (w *varyWriter) frame(h http.Header, code int, listed bool) {
++	if len(h[rndrID]) == 0 {
++		return
++	}
++	// Cloudflare decodes the proxy's Brotli: no length reaches the client,
++	// whatever the method or the status.
++	decoded := listed && len(h["Content-Range"]) == 0 && !takesBrotli(w.acceptEncoding)
++	// The app's answer of no length, which the gzip handler holds until it
++	// has a body, is not given the length of what it holds.
++	_, sized := h[contentLength]
++	unsized := !sized && !w.head && bodyAllowed(code) && h.Get(contentEncoding) == ""
++	if decoded || unsized {
++		// A key with no value: Go's server writes no length of its own.
++		h[contentLength] = nil
++	}
++}
++
++// bodyAllowed reports whether an answer with code may have a body.
++func bodyAllowed(code int) bool {
++	return code != http.StatusNoContent && code != http.StatusNotModified && (code < 100 || code > 199)
++}
++
++// takesBrotli reports whether a request's Accept-Encoding values name Brotli
++// ("br") with a weight above zero, so that Render's edge passes its proxy's
++// Brotli body on as it came, as bex's Go reads them (patches/0017,
++// edgeTakesBrotli).
++func takesBrotli(values []string) bool {
++	for _, v := range values {
++		for member := range strings.SplitSeq(v, ",") {
++			coding, params, _ := strings.Cut(member, ";")
++			if !strings.EqualFold(strings.Trim(coding, " \t"), brotliName) {
++				continue
++			}
++			name, weight, ok := strings.Cut(params, "=")
++			if !ok || !strings.EqualFold(strings.Trim(name, " \t"), "q") {
++				return true
++			}
++			if q, err := strconv.ParseFloat(strings.Trim(weight, " \t"), 64); err != nil || q > 0 {
++				return true
++			}
++		}
++	}
++	return false
++}
+diff --git a/pkg/middlewares/compress/frame_test.go b/pkg/middlewares/compress/frame_test.go
+new file mode 100644
+index 0000000..e7c6e64
+--- /dev/null
++++ b/pkg/middlewares/compress/frame_test.go
+@@ -0,0 +1,345 @@
++package compress
++
++import (
++	"bufio"
++	"bytes"
++	"cmp"
++	"compress/gzip"
++	"crypto/tls"
++	"io"
++	"net"
++	"net/http"
++	"net/http/httptest"
++	"net/http/httputil"
++	"net/url"
++	"strconv"
++	"strings"
++	"testing"
++	"time"
++
++	"github.com/stretchr/testify/assert"
++	"github.com/stretchr/testify/require"
++	"github.com/traefik/traefik/v3/pkg/middlewares/contenttype"
++	"github.com/traefik/traefik/v3/pkg/testhelpers"
++)
++
++// The framing a client reads.
++const (
++	framedChunked = "chunked"
++	framedLength  = "length"
++	framedNone    = "none"
++)
++
++// frameProbe is an answer an app writes behind a bex web service's compress
++// middleware.
++type frameProbe struct {
++	desc           string
++	method         string
++	acceptEncoding string
++	contentType    string
++	status         int
++	body           string
++	// sized: the app states the body's length.
++	sized        bool
++	contentRange string
++	// appEncoded: the app gzipped it, as bex's proxy marks it.
++	appEncoded bool
++	// suspended: no Rndr-Id, as on a suspended service's route.
++	suspended    bool
++	wantEncoding string
++	want         string
++}
++
++// frameEdge is a bex web service's compress middleware behind the edge
++// plugin, which gives every answer its Rndr-Id before the app answers, and
++// Traefik's entrypoint, which sniffs no type.
++func frameEdge(t *testing.T, next http.Handler, suspended func(*http.Request) bool) http.Handler {
++	t.Helper()
++	handler, err := New(t.Context(), next, bexEdgeCompress, "testing")
++	require.NoError(t, err)
++	return contenttype.DisableAutoDetection(http.HandlerFunc(func(rw http.ResponseWriter, req *http.Request) {
++		if !suspended(req) {
++			rw.Header().Set(rndrID, "probe")
++		}
++		handler.ServeHTTP(rw, req)
++	}))
++}
++
++func (p frameProbe) answer(t *testing.T) http.HandlerFunc {
++	t.Helper()
++	body := []byte(p.body)
++	if p.appEncoded {
++		var gz bytes.Buffer
++		zw := gzip.NewWriter(&gz)
++		_, _ = zw.Write(body)
++		require.NoError(t, zw.Close())
++		body = gz.Bytes()
++	}
++	return func(rw http.ResponseWriter, _ *http.Request) {
++		h := rw.Header()
++		if p.contentType != "" {
++			h.Set(contentType, p.contentType)
++		}
++		if p.sized {
++			h.Set(contentLength, strconv.Itoa(len(body)))
++		}
++		if p.contentRange != "" {
++			h.Set("Content-Range", p.contentRange)
++		}
++		if p.appEncoded {
++			h[edgeEncodedKey] = []string{gzipName}
++			h.Set(contentEncoding, gzipName)
++		}
++		rw.WriteHeader(cmp.Or(p.status, http.StatusOK))
++		_, _ = rw.Write(body)
++	}
++}
++
++// framing is how resp, read whole, was framed.
++func framing(t *testing.T, resp *http.Response) string {
++	t.Helper()
++	body, err := io.ReadAll(resp.Body)
++	require.NoError(t, err)
++	require.NoError(t, resp.Body.Close())
++	switch cl, sized := resp.Header[contentLength]; {
++	case len(resp.TransferEncoding) > 0:
++		assert.Equal(t, []string{"chunked"}, resp.TransferEncoding)
++		assert.False(t, sized, "a chunked answer with a Content-Length")
++		return framedChunked
++	case sized:
++		if resp.Request.Method != http.MethodHead {
++			assert.Equal(t, []string{strconv.Itoa(len(body))}, cl, "the length of the body read")
++		}
++		return framedLength
++	default:
++		return framedNone
++	}
++}
++
++// TestFrameAsRenderEdge pins the framing of an answer behind a bex web
++// service's compress middleware, over HTTP/1.1, to the one Render's hosts
++// gave on 2026-12-26 (bex w8-routine/531): an answer of a type Render's
++// proxy compresses reaches a client that does not take Brotli with no
++// length, chunked, encoded or not, empty or not, at any status, and a
++// HEAD's with neither a length nor a transfer coding; an image, a byte
++// stream, a partial answer and an answer the app encoded keep the app's
++// length; an answer the app sent with no length stays chunked, empty too;
++// a client that takes Brotli reads the app's framing, or Go's server's for
++// the gzip body. A suspended service's answer keeps its length.
++func TestFrameAsRenderEdge(t *testing.T) {
++	text := strings.Repeat("bex frame probe line\n", 20)
++	html := "<!DOCTYPE html><html><body>" + text + "</body></html>"
++	png := string(append([]byte("\x89PNG\x0D\x0A\x1A\x0A"), bytes.Repeat([]byte{0, 1, 2, 3}, 50)...))
++	const htmlType = "text/html; charset=utf-8"
++	browser := "gzip, deflate, br, zstd"
++	probes := []frameProbe{
++		{desc: "a page", contentType: htmlType, body: html, sized: true, want: framedChunked},
++		{desc: "a page, gzip", acceptEncoding: gzipName, contentType: htmlType, body: html, sized: true, wantEncoding: gzipName, want: framedChunked},
++		{desc: "a page, gzip refused", acceptEncoding: "gzip;q=0", contentType: htmlType, body: html, sized: true, want: framedChunked},
++		{desc: "a page under the floor, gzip", acceptEncoding: gzipName, contentType: htmlType, body: "<p>hi</p>", sized: true, want: framedChunked},
++		{desc: "a 302 page, gzip", acceptEncoding: gzipName, contentType: htmlType, status: http.StatusFound, body: html, sized: true, want: framedChunked},
++		{desc: "JSON", contentType: "application/json", body: `{"a":1}`, sized: true, want: framedChunked},
++		{desc: "an empty 200", acceptEncoding: gzipName, contentType: htmlType, sized: true, want: framedChunked},
++		{desc: "an empty 404", contentType: htmlType, status: http.StatusNotFound, sized: true, want: framedChunked},
++		{desc: "an empty 500 of no length", contentType: htmlType, status: http.StatusInternalServerError, want: framedChunked},
++		{desc: "a page, br", acceptEncoding: brotliName, contentType: htmlType, body: html, sized: true, want: framedLength},
++		{desc: "a page, a browser", acceptEncoding: browser, contentType: htmlType, body: html, sized: true, wantEncoding: gzipName, want: framedLength},
++		{desc: "a page, br refused", acceptEncoding: "br;q=0, gzip", contentType: htmlType, body: html, sized: true, wantEncoding: gzipName, want: framedChunked},
++		{desc: "a page, BR", acceptEncoding: "BR", contentType: htmlType, body: html, sized: true, want: framedLength},
++		{desc: "a HEAD", method: http.MethodHead, contentType: htmlType, body: html, sized: true, want: framedNone},
++		{desc: "a HEAD, gzip", method: http.MethodHead, acceptEncoding: gzipName, contentType: htmlType, body: html, sized: true, want: framedNone},
++		{desc: "a HEAD, br", method: http.MethodHead, acceptEncoding: brotliName, contentType: htmlType, body: html, sized: true, want: framedLength},
++		{desc: "a 204", contentType: htmlType, status: http.StatusNoContent, wantEncoding: brotliName, want: framedNone},
++		{desc: "a partial page", contentType: htmlType, status: http.StatusPartialContent, body: html[:100], sized: true, contentRange: "bytes 0-99/" + strconv.Itoa(len(html)), want: framedLength},
++		{desc: "an image", contentType: "image/png", body: png, sized: true, want: framedLength},
++		{desc: "an image, gzip", acceptEncoding: gzipName, contentType: "image/png", body: png, sized: true, want: framedLength},
++		{desc: "a byte stream", acceptEncoding: gzipName, contentType: "application/octet-stream", body: png, sized: true, want: framedLength},
++		{desc: "an event stream of no length", acceptEncoding: gzipName, contentType: "text/event-stream", body: "data: one\n\n", want: framedChunked},
++		{desc: "no type, empty, no length, gzip", acceptEncoding: gzipName, want: framedChunked},
++		{desc: "no type, an empty 500 of no length", status: http.StatusInternalServerError, want: framedChunked},
++		{desc: "no type, an empty 500 of no length, gzip", acceptEncoding: gzipName, status: http.StatusInternalServerError, want: framedChunked},
++		{desc: "no type, an empty 502 of length 0", acceptEncoding: gzipName, status: http.StatusBadGateway, sized: true, want: framedLength},
++		{desc: "no type, a 304", acceptEncoding: gzipName, status: http.StatusNotModified, want: framedNone},
++		{desc: "the app's gzip", acceptEncoding: gzipName, contentType: "application/json", body: text, sized: true, appEncoded: true, wantEncoding: gzipName, want: framedLength},
++		{desc: "a suspended service's page", acceptEncoding: gzipName, contentType: htmlType, status: http.StatusServiceUnavailable, body: html, sized: true, suspended: true, want: framedLength},
++		{desc: "a suspended service's page, no Accept-Encoding", contentType: htmlType, status: http.StatusServiceUnavailable, body: html, sized: true, suspended: true, want: framedLength},
++	}
++	for _, probe := range probes {
++		t.Run(probe.desc, func(t *testing.T) {
++			t.Parallel()
++
++			edge := httptest.NewServer(frameEdge(t, probe.answer(t), func(*http.Request) bool { return probe.suspended }))
++			t.Cleanup(edge.Close)
++			req := testhelpers.MustNewRequest(cmp.Or(probe.method, http.MethodGet), edge.URL, nil)
++			if probe.acceptEncoding != "" {
++				req.Header.Set(acceptEncoding, probe.acceptEncoding)
++			}
++			rt := &http.Transport{DisableCompression: true}
++			t.Cleanup(rt.CloseIdleConnections)
++			resp, err := rt.RoundTrip(req)
++			require.NoError(t, err)
++
++			assert.Equal(t, cmp.Or(probe.status, http.StatusOK), resp.StatusCode)
++			assert.Equal(t, probe.wantEncoding, resp.Header.Get(contentEncoding))
++			assert.Equal(t, probe.want, framing(t, resp))
++		})
++	}
++}
++
++// TestFrameOverHTTP2AndHTTP10 reads the same line over HTTP/2, where an
++// answer Cloudflare decodes carries no content-length, as Render's do, and
++// over HTTP/1.0, where it ends with its connection.
++func TestFrameOverHTTP2AndHTTP10(t *testing.T) {
++	html := "<!DOCTYPE html><html><body>" + strings.Repeat("bex frame probe line\n", 20) + "</body></html>"
++	png := string(append([]byte("\x89PNG\x0D\x0A\x1A\x0A"), bytes.Repeat([]byte{0, 1, 2, 3}, 50)...))
++	answers := map[string]frameProbe{
++		"/html": {contentType: "text/html; charset=utf-8", body: html, sized: true},
++		"/png":  {contentType: "image/png", body: png, sized: true},
++	}
++	next := http.HandlerFunc(func(rw http.ResponseWriter, req *http.Request) {
++		probe := answers[req.URL.Path]
++		probe.answer(t)(rw, req)
++	})
++	edge := httptest.NewUnstartedServer(frameEdge(t, next, func(*http.Request) bool { return false }))
++	edge.EnableHTTP2 = true
++	edge.StartTLS()
++	t.Cleanup(edge.Close)
++	h2 := &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}, ForceAttemptHTTP2: true, DisableCompression: true}
++	t.Cleanup(h2.CloseIdleConnections)
++
++	for _, test := range []struct {
++		method, path, acceptEncoding string
++		wantLength                   bool
++	}{
++		{path: "/html"},
++		{path: "/html", acceptEncoding: gzipName},
++		{method: http.MethodHead, path: "/html"},
++		{path: "/html", acceptEncoding: brotliName, wantLength: true},
++		{path: "/png", wantLength: true},
++		{path: "/png", acceptEncoding: gzipName, wantLength: true},
++	} {
++		req := testhelpers.MustNewRequest(cmp.Or(test.method, http.MethodGet), edge.URL+test.path, nil)
++		if test.acceptEncoding != "" {
++			req.Header.Set(acceptEncoding, test.acceptEncoding)
++		}
++		resp, err := h2.RoundTrip(req)
++		require.NoError(t, err)
++		_, _ = io.Copy(io.Discard, resp.Body)
++		require.NoError(t, resp.Body.Close())
++		require.Equal(t, 2, resp.ProtoMajor)
++		_, sized := resp.Header[contentLength]
++		assert.Equal(t, test.wantLength, sized, "%s %s over HTTP/2, Accept-Encoding %q: %v", test.method, test.path, test.acceptEncoding, resp.Header)
++	}
++
++	for _, test := range []struct {
++		path       string
++		wantLength bool
++	}{{"/html", false}, {"/png", true}} {
++		conn, err := (&net.Dialer{}).DialContext(t.Context(), "tcp", edge.Listener.Addr().String())
++		require.NoError(t, err)
++		tconn := tls.Client(conn, &tls.Config{InsecureSkipVerify: true, NextProtos: []string{"http/1.1"}})
++		t.Cleanup(func() { _ = tconn.Close() })
++		require.NoError(t, tconn.SetDeadline(time.Now().Add(5*time.Second)))
++		_, err = io.WriteString(tconn, "GET "+test.path+" HTTP/1.0\r\nHost: probe\r\n\r\n")
++		require.NoError(t, err)
++		resp, err := http.ReadResponse(bufio.NewReader(tconn), &http.Request{Method: http.MethodGet})
++		require.NoError(t, err)
++		body, err := io.ReadAll(resp.Body)
++		require.NoError(t, err)
++		_, sized := resp.Header[contentLength]
++		assert.Equal(t, test.wantLength, sized, "%s over HTTP/1.0: %v", test.path, resp.Header)
++		assert.Empty(t, resp.TransferEncoding, "%s over HTTP/1.0", test.path)
++		assert.True(t, resp.Close, "%s over HTTP/1.0: the connection ends", test.path)
++		assert.Equal(t, answers[test.path].body, string(body), "%s over HTTP/1.0", test.path)
++	}
++}
++
++// TestFrameBehindTheProxy reads an app's answers through Go's
++// httputil.ReverseProxy, as Traefik's proxy and Render's proxy both pass
++// them on: gunicorn's empty text/html 200 with Content-Length: 0 and its
++// page, which Render's hosts pass on chunked, uvicorn's empty answers with
++// no type and no length, which they pass on chunked whatever the client
++// named, and an image, which keeps its length (httpbin-1.onrender.com and
++// httpbin.onrender.com, 2026-12-26, bex w8-routine/531).
++func TestFrameBehindTheProxy(t *testing.T) {
++	html := "<!DOCTYPE html><html><body>" + strings.Repeat("bex frame probe line\n", 20) + "</body></html>"
++	png := append([]byte("\x89PNG\x0D\x0A\x1A\x0A"), bytes.Repeat([]byte{0, 1, 2, 3}, 50)...)
++	app := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, req *http.Request) {
++		// Go's server sniffs nothing for the app.
++		h := rw.Header()
++		h[contentType] = nil
++		switch req.URL.Path {
++		case "/gunicorn-empty":
++			h.Set(contentType, "text/html; charset=utf-8")
++			h.Set(contentLength, "0")
++		case "/gunicorn-html":
++			h.Set(contentType, "text/html; charset=utf-8")
++			h.Set(contentLength, strconv.Itoa(len(html)))
++			_, _ = io.WriteString(rw, html)
++		case "/uvicorn-empty":
++			// Chunked, with no type.
++			require.NoError(t, http.NewResponseController(rw).Flush())
++		case "/uvicorn-500":
++			rw.WriteHeader(http.StatusInternalServerError)
++			require.NoError(t, http.NewResponseController(rw).Flush())
++		case "/png":
++			h.Set(contentType, "image/png")
++			h.Set(contentLength, strconv.Itoa(len(png)))
++			_, _ = rw.Write(png)
++		}
++	}))
++	t.Cleanup(app.Close)
++	target, err := url.Parse(app.URL)
++	require.NoError(t, err)
++	// Traefik's default responseForwarding.flushInterval.
++	proxy := &httputil.ReverseProxy{
++		Rewrite:       func(r *httputil.ProxyRequest) { r.SetURL(target) },
++		FlushInterval: 100 * time.Millisecond,
++		Transport:     &http.Transport{DisableCompression: true},
++	}
++	edge := httptest.NewServer(frameEdge(t, proxy, func(*http.Request) bool { return false }))
++	t.Cleanup(edge.Close)
++
++	for _, test := range []struct {
++		path, want string
++	}{
++		{"/gunicorn-empty", framedChunked},
++		{"/gunicorn-html", framedChunked},
++		{"/uvicorn-empty", framedChunked},
++		{"/uvicorn-500", framedChunked},
++		{"/png", framedLength},
++	} {
++		for _, acceptEnc := range []string{gzipName, ""} {
++			req := testhelpers.MustNewRequest(http.MethodGet, edge.URL+test.path, nil)
++			if acceptEnc != "" {
++				req.Header.Set(acceptEncoding, acceptEnc)
++			}
++			rt := &http.Transport{DisableCompression: true}
++			t.Cleanup(rt.CloseIdleConnections)
++			resp, err := rt.RoundTrip(req)
++			require.NoError(t, err)
++			assert.Equal(t, test.want, framing(t, resp), "%s, Accept-Encoding %q", test.path, acceptEnc)
++		}
++	}
++}
++
++// TestTakesBrotli reads an Accept-Encoding as bex's Go reads it
++// (patches/0017, edgeTakesBrotli).
++func TestTakesBrotli(t *testing.T) {
++	for values, want := range map[string]bool{
++		"":                        false,
++		"gzip":                    false,
++		"br":                      true,
++		"BR":                      true,
++		"gzip, deflate, br, zstd": true,
++		"br;q=0":                  false,
++		"br; q=0.0, gzip":         false,
++		"br;q=0.5":                true,
++		"br;level=1":              true,
++		"*":                       false,
++		"brotli":                  false,
++	} {
++		assert.Equal(t, want, takesBrotli([]string{values}), "Accept-Encoding %q", values)
++	}
++	assert.True(t, takesBrotli([]string{"gzip", "br"}), "a second field line")
++}
+diff --git a/pkg/middlewares/compress/sniff.go b/pkg/middlewares/compress/sniff.go
+index 1eef6f9..ade05f4 100644
+--- a/pkg/middlewares/compress/sniff.go
++++ b/pkg/middlewares/compress/sniff.go
+@@ -52,8 +52,8 @@ func typeAnswers(next http.Handler) http.Handler {
+ // header as it stands by its body.
+ func (w *typeWriter) sniffed(code int) bool {
+ 	h := w.Header()
+-	return code != http.StatusNoContent && code != http.StatusNotModified && (code < 100 || code > 199) &&
+-		len(h[contentType]) == 0 && h.Get(contentEncoding) == "" && h.Get("Transfer-Encoding") == ""
++	return bodyAllowed(code) && len(h[contentType]) == 0 &&
++		h.Get(contentEncoding) == "" && h.Get("Transfer-Encoding") == ""
+ }
+ 
+ func (w *typeWriter) WriteHeader(code int) {
+diff --git a/pkg/middlewares/compress/vary.go b/pkg/middlewares/compress/vary.go
+index 03f970c..1f2bc8f 100644
+--- a/pkg/middlewares/compress/vary.go
++++ b/pkg/middlewares/compress/vary.go
+@@ -42,6 +42,10 @@ type varyWriter struct {
+ 
+ 	compressible func(mediaType string) bool
+ 	head         bool
++	// acceptEncoding is the request's, which says whether Render's edge
++	// decodes its proxy's Brotli for the client (bex w8-routine/531,
++	// frame.go).
++	acceptEncoding []string
+ 	// handlerVary is where the encoding handler's value sits in Vary, -1
+ 	// when no handler took the request.
+ 	handlerVary int
+@@ -60,8 +64,11 @@ const (
+ 	cloudflareVary    = "accept-encoding"
+ )
+ 
+-func newVaryWriter(rw http.ResponseWriter, compressible func(string) bool, head bool) *varyWriter {
+-	return &varyWriter{ResponseWriter: rw, compressible: compressible, head: head, handlerVary: -1}
++func newVaryWriter(rw http.ResponseWriter, compressible func(string) bool, req *http.Request) *varyWriter {
++	return &varyWriter{
++		ResponseWriter: rw, compressible: compressible, head: req.Method == http.MethodHead,
++		acceptEncoding: req.Header[acceptEncodingHeader], handlerVary: -1,
++	}
+ }
+ 
+ // handled marks the request as taken by an encoding handler, which adds
+@@ -82,6 +89,7 @@ func (w *varyWriter) vary(code int) {
+ 	if i := w.handlerVary; i >= 0 && i < len(values) && values[i] == acceptEncoding {
+ 		values = slices.Delete(values, i, i+1)
+ 	}
++	listed := false
+ 	if _, encoded := h[edgeEncodedKey]; encoded {
+ 		if !w.head && !httpguts.HeaderValuesContainsToken(values, cloudflareVary) && !httpguts.HeaderValuesContainsToken(values, "*") {
+ 			if len(values) == 0 {
+@@ -91,11 +99,14 @@ func (w *varyWriter) vary(code int) {
+ 			}
+ 		}
+ 	} else if w.varies(h) {
++		listed = true
+ 		values = append(values, acceptEncoding)
+ 		if code == http.StatusNoContent && h.Get(contentEncoding) == "" {
+ 			h.Set(contentEncoding, brotliName)
+ 		}
+ 	}
++	// bex: and the framing Render's edge gives it (w8-routine/531).
++	w.frame(h, code, listed)
+ 	if len(values) == 0 {
+ 		delete(h, vary)
+ 		return
