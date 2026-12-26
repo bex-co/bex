@@ -402,7 +402,8 @@ func TestBlueprintKeepsIPRulesSavedDuringTheSync(t *testing.T) {
 
 // w34-routine/633: a sync that saved an environment's isolation and could not
 // enforce it fails, and the next sync enforces it, though it changes nothing. A
-// Blueprint that declares no isolation enforces none.
+// sync that ends an isolation enforces it until the end. A Blueprint that
+// declares no isolation enforces none.
 func TestBlueprintSyncEnforcesTheIsolationItDeclares(t *testing.T) {
 	base := groupedImageService("shop", "staging")
 	st := &blueprintGroupingTestStore{recordingStore: &recordingStore{}}
@@ -410,13 +411,18 @@ func TestBlueprintSyncEnforcesTheIsolationItDeclares(t *testing.T) {
 	svc.BlueprintGroups = st
 	svc.Environments = st
 	var enforced []bool // the isolation saved each time
-	var down error
+	down := errors.New("api server unavailable")
+	var refused *bool // the saved isolation that is not enforced
 	svc.EnforceIsolation = func(_ context.Context, workspaceID string) error {
 		if workspaceID != "tea-a" {
 			t.Errorf("enforced isolation in %q, want tea-a", workspaceID)
 		}
-		enforced = append(enforced, storedEnvironment(t, st, "shop", "staging").NetworkIsolationEnabled)
-		return down
+		saved := storedEnvironment(t, st, "shop", "staging").NetworkIsolationEnabled
+		enforced = append(enforced, saved)
+		if refused != nil && *refused == saved {
+			return down
+		}
+		return nil
 	}
 	ctx := core.WithIdentity(context.Background(), core.Identity{Subject: "id-a", Method: "session"})
 	sync := func(manifest string) error {
@@ -426,18 +432,22 @@ func TestBlueprintSyncEnforcesTheIsolationItDeclares(t *testing.T) {
 	if err := sync(base); err != nil || len(enforced) != 0 {
 		t.Fatalf("a sync that declares no isolation = %v and enforced %v, want none", err, enforced)
 	}
-	for _, on := range []bool{true, false} {
+	for on, want := range map[bool][]bool{true: {true, true}, false: {true, false, false}} {
+		enforced, refused = nil, nil
+		if err := sync(declaringEnvironment(t, base, "shop", "staging", isolationBlock(map[bool]string{true: "disabled", false: "enabled"}[on]))); err != nil {
+			t.Fatal(err)
+		}
 		manifest := declaringEnvironment(t, base, "shop", "staging", isolationBlock(map[bool]string{true: "enabled", false: "disabled"}[on]))
-		enforced, down = nil, errors.New("api server unavailable")
+		enforced, refused = nil, &on
 		if err := sync(manifest); !errors.Is(err, down) {
 			t.Errorf("isolation %v that is not enforced = %v, want the failure", on, err)
 		}
-		down = nil
+		refused = nil
 		if err := sync(manifest); err != nil {
 			t.Errorf("the same sync again: %v", err)
 		}
-		if !slices.Equal(enforced, []bool{on, on}) {
-			t.Errorf("isolation %v: the two syncs enforced %v, want it each time", on, enforced)
+		if !slices.Equal(enforced, want) {
+			t.Errorf("isolation %v: the two syncs enforced %v, want %v", on, enforced, want)
 		}
 	}
 }
@@ -627,7 +637,10 @@ func TestBlueprintEnvironmentSettingsAskTheCredentialClass(t *testing.T) {
 					if transactional {
 						svc.BlueprintGroupsTx = passThroughGroupingTx{groups: st}
 					}
-					_, err := svc.applyBlueprintGroupings(c.ctx, []parsedGrouping{tc.grouping})
+					_, held, err := svc.applyBlueprintGroupings(c.ctx, []parsedGrouping{tc.grouping})
+					if err == nil {
+						err = svc.applyHeldControls(c.ctx, held)
+					}
 					wrote := 0
 					if tc.asks != nil {
 						wrote = 1

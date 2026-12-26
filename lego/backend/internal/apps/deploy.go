@@ -744,6 +744,27 @@ func (c environmentControls) changed(current store.Environment) []string {
 	return paths
 }
 
+// patches are the writes that give current c: first what restricts more than
+// current does, and last what restricts less (heldControls). They name only the
+// settings that change, so one another call changed since current was read is
+// kept (w34-routine/632): the other control, and the environment's IP rules,
+// which Render's Blueprint schema does not declare.
+func (c environmentControls) patches(current store.Environment) (first, last store.EnvironmentACLPatch) {
+	of := func(restricts bool) *store.EnvironmentACLPatch {
+		if restricts {
+			return &first
+		}
+		return &last
+	}
+	if c.protectionChanged(current) {
+		of(c.protected()).ProtectedStatus = &c.protectedStatus
+	}
+	if c.isolationChanged(current) {
+		of(c.isolated).NetworkIsolationEnabled = &c.isolated
+	}
+	return first, last
+}
+
 // parsedEnvGroup is a validated envVarGroups[] entry: literal vars keyed to their
 // value, plus the keys whose value the apply mints (generateValue). grouping is set
 // when the group is declared under a projects[].environments[] nesting and carries
@@ -1101,11 +1122,12 @@ func (s *Service) listWorkspaceKeyValues(ctx context.Context, tenantID string) (
 // 3. Refuse another Blueprint's resources, then gate on payment method (paid plans)
 // 4. Resolve cross-references to existing resources (by name → id/CR name)
 // 5. Preflight env-groups, env-vars and protected placement (w3/m281)
-// 6. Apply groupings (projects, environments) — asserts Blueprint execution first
+// 6. Apply groupings (projects, environments), an environment's stricter settings among them — asserts Blueprint execution first
 // 7. Apply env-groups → datastores → services (each family re-asserts); changed groups roll their linked services last (w4/633)
 // 8. Patch the services a fromService reference cycle left unresolved (deferred host slugs)
 // 9. Auto-register Blueprint row (enables subsequent sync operations)
 // 10. Stamp ownership only while the admitted (generation, run) claim still holds
+// 11. Apply the environment settings held until all of that was written (applyHeldControls)
 func (s *Service) deployParsedStack(ctx context.Context, req DeployRequest, st parsedStack, snap *workspaceSnapshot) (res StackResult, err error) {
 	// Every resource created below inherits the Blueprint attribution (w5/m97).
 	// Keyed on the request rather than set by each caller because this is the
@@ -1226,7 +1248,7 @@ func (s *Service) deployParsedStack(ctx context.Context, req DeployRequest, st p
 		return StackResult{}, err
 	}
 	ctx = withDeployAuthority(ctx, req)
-	assignments, err := s.applyBlueprintGroupings(ctx, st.groupings)
+	assignments, held, err := s.applyBlueprintGroupings(ctx, st.groupings)
 	if err != nil {
 		return StackResult{}, err
 	}
@@ -1252,11 +1274,13 @@ func (s *Service) deployParsedStack(ctx context.Context, req DeployRequest, st p
 	rolls, err := s.applyStackEnvGroups(ctx, st, envGroupRenames, assignments, snap, &res)
 	// Each service as its own write left it, by manifest name.
 	serviceApps := make(map[string]*appv1alpha1.App, len(st.services))
+	written := false // set at the end alone: a panic runs the deferred steps too
 	defer func() {
-		for _, roll := range rolls {
-			if rollErr := roll(context.WithoutCancel(ctx), deployed); rollErr != nil && err == nil {
-				err = rollErr
-			}
+		if rollErr := rollStackEnvGroups(context.WithoutCancel(ctx), rolls, deployed); err == nil {
+			err = rollErr
+		}
+		if err == nil && written {
+			err = s.applyHeldControls(ctx, held)
 		}
 		if err != nil {
 			return
@@ -1373,7 +1397,19 @@ func (s *Service) deployParsedStack(ctx context.Context, req DeployRequest, st p
 	if err := s.stampBlueprintOwnership(ctx, req.BlueprintID, req.BlueprintGeneration, req.BlueprintRunID, st, snap); err != nil {
 		return res, err
 	}
+	written = true
 	return res, nil
+}
+
+// rollStackEnvGroups runs every roll the changed groups owe their services, and
+// answers the first that failed.
+func rollStackEnvGroups(ctx context.Context, rolls []func(context.Context, map[string]bool) error, deployed map[string]bool) (failed error) {
+	for _, roll := range rolls {
+		if err := roll(ctx, deployed); err != nil && failed == nil {
+			failed = err
+		}
+	}
+	return failed
 }
 
 // linksEnvGroups reports whether a declared service names a fromGroup group.
@@ -3516,20 +3552,21 @@ func (e blueprintResourceErrors) refuses(kind BlueprintResourceKind, name string
 // applyBlueprintGroupings resolves or creates the Project/Environment rows
 // named by the canonical Render Blueprint nesting. It runs after the stateless
 // parse/preflight gate and before resource writes, so every newborn resource
-// receives the real environment id through its normal create path.
-func (s *Service) applyBlueprintGroupings(ctx context.Context, groupings []parsedGrouping) (map[string]core.EnvironmentAssignment, error) {
+// receives the real environment id through its normal create path. Everything
+// the file changes is authorized here; the settings it returns as held are the
+// caller's to apply once the resources are written (applyHeldControls).
+func (s *Service) applyBlueprintGroupings(ctx context.Context, groupings []parsedGrouping) (map[string]core.EnvironmentAssignment, []heldControls, error) {
 	if len(groupings) == 0 {
-		return map[string]core.EnvironmentAssignment{}, nil
+		return map[string]core.EnvironmentAssignment{}, nil, nil
 	}
 	if s.BlueprintGroups == nil {
-		return nil, core.ErrWorkspacesUnavailable
+		return nil, nil, core.ErrWorkspacesUnavailable
 	}
 	tenantID, ok := s.Tenant(ctx)
 	if !ok {
-		return nil, core.ErrWorkspacesUnavailable
+		return nil, nil, core.ErrWorkspacesUnavailable
 	}
-	var out map[string]core.EnvironmentAssignment
-	var audits []groupingAuditEntry
+	var out appliedGroupings
 	var failed *parsedGrouping
 	var err error
 	tracker := blueprintSyncActionTrackerFrom(ctx)
@@ -3555,7 +3592,7 @@ func (s *Service) applyBlueprintGroupings(ctx context.Context, groupings []parse
 		apply := func(managed func() error) error {
 			return s.BlueprintGroupsTx.RunGroupingTx(ctx, func(groups store.GroupingStore) error {
 				var applyErr error
-				out, audits, failed, applyErr = s.applyBlueprintGroupingsWith(ctx, groups, tenantID, groupings, class, managed)
+				out, failed, applyErr = s.applyBlueprintGroupingsWith(ctx, groups, tenantID, groupings, class, managed)
 				return applyErr
 			})
 		}
@@ -3566,7 +3603,7 @@ func (s *Service) applyBlueprintGroupings(ctx context.Context, groupings []parse
 			}
 		}
 	} else {
-		out, audits, failed, err = s.applyBlueprintGroupingsWith(ctx, s.BlueprintGroups, tenantID, groupings, class, manage)
+		out, failed, err = s.applyBlueprintGroupingsWith(ctx, s.BlueprintGroups, tenantID, groupings, class, manage)
 	}
 	if err != nil {
 		if failed != nil {
@@ -3574,19 +3611,108 @@ func (s *Service) applyBlueprintGroupings(ctx context.Context, groupings []parse
 		} else {
 			tracker.resetEnvironments(ctx)
 		}
-		return nil, err
+		return nil, nil, err
 	}
-	s.emitGroupingAudits(ctx, tenantID, audits)
+	s.emitGroupingAudits(ctx, tenantID, out.audits)
 	// A declared isolation must hold before the sync's resources land in it
 	// (w4/m342), also when an earlier sync saved it and then failed to enforce it
 	// (w34-routine/633).
 	if slices.ContainsFunc(groupings, func(g parsedGrouping) bool { return g.isolationSpecified }) {
 		if err := s.EnforceEnvironmentIsolation(ctx, tenantID); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 	}
-	tracker.succeedEnvironments(ctx)
-	return out, nil
+	tracker.succeedEnvironments(ctx, out.held)
+	return out.assignments, out.held, nil
+}
+
+// appliedGroupings is what applyBlueprintGroupingsWith wrote, and the settings
+// it left for later.
+type appliedGroupings struct {
+	assignments map[string]core.EnvironmentAssignment // by blueprintGroupingKey
+	audits      []groupingAuditEntry
+	held        []heldControls
+}
+
+// heldControls are the settings a file declares for an environment that are
+// less strict than the ones it has. Who may read or reach what the environment
+// holds follows from its settings, so a sync that changes both keeps the
+// stricter ones in force until everything it writes has landed: it applies the
+// others first and these last (w36/064). A sync that fails or stops before that
+// leaves the stricter ones, and the next one finds the same difference.
+type heldControls struct {
+	grouping    parsedGrouping
+	environment store.Environment // as the sync's first write left it
+	patch       store.EnvironmentACLPatch
+}
+
+// applyHeldControls gives each environment in held what its file declares, the
+// last write of a sync. The caller's Admin role was checked before the first
+// write; it is asked again, since the sync may have taken a while.
+func (s *Service) applyHeldControls(ctx context.Context, held []heldControls) (err error) {
+	if len(held) == 0 {
+		return nil
+	}
+	tenantID, ok := s.Tenant(ctx)
+	if !ok {
+		return core.ErrWorkspacesUnavailable
+	}
+	tracker := blueprintSyncActionTrackerFrom(ctx)
+	tracker.startHeldEnvironments(ctx, held)
+	if err := requireDeployAuthority(ctx, s); err != nil {
+		return err
+	}
+	if err := s.AuthorizeFreshOn(ctx, core.RelCanManage, core.WorkspaceObject(tenantID)); err != nil {
+		return err
+	}
+	var audits []groupingAuditEntry
+	apply := func(groups store.GroupingStore) error {
+		audits = nil
+		for _, h := range held {
+			before, after, err := groups.UpdateEnvironmentACL(ctx, h.environment.ID, h.patch)
+			if errors.Is(err, store.ErrNotFound) {
+				continue // deleted since
+			}
+			if err != nil {
+				return fmt.Errorf("applying Blueprint environment %q controls: %w", h.grouping.environmentName, err)
+			}
+			audits = append(audits, environmentControlAudits(before, after)...)
+		}
+		return nil
+	}
+	if s.BlueprintGroupsTx != nil {
+		err = s.BlueprintGroupsTx.RunGroupingTx(ctx, apply)
+	} else {
+		err = apply(s.BlueprintGroups)
+	}
+	if err != nil {
+		return err
+	}
+	s.emitGroupingAudits(ctx, tenantID, audits)
+	return s.enforceHeldIsolation(ctx, tenantID, held)
+}
+
+// enforceHeldIsolation puts the end of an environment's network isolation into
+// effect, on its members too: the sync wrote those it declares while the
+// isolation held.
+func (s *Service) enforceHeldIsolation(ctx context.Context, tenantID string, held []heldControls) error {
+	ended := slices.DeleteFunc(slices.Clone(held), func(h heldControls) bool { return h.patch.NetworkIsolationEnabled == nil })
+	if len(ended) == 0 {
+		return nil
+	}
+	if err := s.EnforceEnvironmentIsolation(ctx, tenantID); err != nil {
+		return err
+	}
+	settler, ok := s.Environments.(core.EnvironmentSettler)
+	if !ok {
+		return nil
+	}
+	for _, h := range ended {
+		if err := settler.SettleMember(ctx, "", h.environment.ID, true, h.environment.MemberRules().IPLayer); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // errGroupingsNeedManage ends a grouping transaction that found a change only an
@@ -3612,6 +3738,20 @@ func projectAudit(verb string, p store.Project) groupingAuditEntry {
 
 func environmentAudit(verb string, e store.Environment) groupingAuditEntry {
 	return groupingAuditEntry{verb: verb, relation: core.RelCanCreate, target: core.EnvironmentTarget(id.EnvironmentPublicID(e.ID)), name: e.Name}
+}
+
+// environmentControlAudits are the records of a sync's change of an existing
+// environment's settings from before to after, one for each that differs.
+func environmentControlAudits(before, after store.Environment) []groupingAuditEntry {
+	changed := environmentControls{protectedStatus: after.ProtectedStatus, isolated: after.NetworkIsolationEnabled}
+	var audits []groupingAuditEntry
+	if changed.protectionChanged(before) {
+		audits = append(audits, environmentControlAudit(core.AuditVerbSetEnvironmentProtection, after))
+	}
+	if changed.isolationChanged(before) {
+		audits = append(audits, environmentControlAudit(core.AuditVerbSetEnvironmentIsolation, after))
+	}
+	return audits
 }
 
 // environmentControlAudit records a Blueprint sync's change to an existing
@@ -3654,21 +3794,20 @@ func (s *Service) blueprintGroupingQuota(projects, environments int) error {
 // caller whose credential may not set an environment's protection or isolation,
 // nil for any other; manage answers whether the caller may change an existing
 // environment's.
-func (s *Service) applyBlueprintGroupingsWith(ctx context.Context, groups BlueprintGroupingStore, tenantID string, groupings []parsedGrouping, class error, manage func() error) (map[string]core.EnvironmentAssignment, []groupingAuditEntry, *parsedGrouping, error) {
-	out := make(map[string]core.EnvironmentAssignment, len(groupings))
-	var audits []groupingAuditEntry
+func (s *Service) applyBlueprintGroupingsWith(ctx context.Context, groups BlueprintGroupingStore, tenantID string, groupings []parsedGrouping, class error, manage func() error) (appliedGroupings, *parsedGrouping, error) {
+	out := appliedGroupings{assignments: make(map[string]core.EnvironmentAssignment, len(groupings))}
 	projectCount, environmentCount, err := groups.CountWorkspaceGroupings(ctx, tenantID)
 	if err != nil {
-		return nil, nil, nil, fmt.Errorf("counting Blueprint groupings: %w", err)
+		return appliedGroupings{}, nil, fmt.Errorf("counting Blueprint groupings: %w", err)
 	}
 	// Where no plan applies it is "", which limits nothing.
 	plan, _, err := s.WorkspacePlanFrom(ctx, groups, tenantID)
 	if err != nil {
-		return nil, nil, nil, err
+		return appliedGroupings{}, nil, err
 	}
 	projects, err := groups.ListProjects(ctx, tenantID)
 	if err != nil {
-		return nil, nil, nil, fmt.Errorf("listing Blueprint projects: %w", err)
+		return appliedGroupings{}, nil, fmt.Errorf("listing Blueprint projects: %w", err)
 	}
 	byName := make(map[string]store.Project, len(projects))
 	for _, project := range projects {
@@ -3680,8 +3819,8 @@ func (s *Service) applyBlueprintGroupingsWith(ctx context.Context, groups Bluepr
 	environmentsByProject := map[string][]store.Environment{}
 	for i := range groupings {
 		grouping := groupings[i]
-		fail := func(err error) (map[string]core.EnvironmentAssignment, []groupingAuditEntry, *parsedGrouping, error) {
-			return nil, nil, &groupings[i], err
+		fail := func(err error) (appliedGroupings, *parsedGrouping, error) {
+			return appliedGroupings{}, &groupings[i], err
 		}
 		project, exists := byName[grouping.projectName]
 		if !exists {
@@ -3694,7 +3833,7 @@ func (s *Service) applyBlueprintGroupingsWith(ctx context.Context, groups Bluepr
 			}
 			projectCount++
 			byName[grouping.projectName] = project
-			audits = append(audits, projectAudit("projects.CreateWithEnvironments", project))
+			out.audits = append(out.audits, projectAudit("projects.CreateWithEnvironments", project))
 		}
 		environments, listed := environmentsByProject[project.ID]
 		if !listed {
@@ -3726,7 +3865,7 @@ func (s *Service) applyBlueprintGroupingsWith(ctx context.Context, groups Bluepr
 			environmentCount++
 			created = true
 			environmentsByProject[project.ID] = append(environmentsByProject[project.ID], environment)
-			audits = append(audits, environmentAudit("environments.Create", environment))
+			out.audits = append(out.audits, environmentAudit("environments.Create", environment))
 		}
 		// An omitted permissions/networking block PRESERVES the environment's
 		// current protected status / isolation rather than forcing it disabled
@@ -3745,9 +3884,7 @@ func (s *Service) applyBlueprintGroupingsWith(ctx context.Context, groups Bluepr
 		if err := core.NetworkIsolationRefusal(plan, desired.isolated, environment.NetworkIsolationEnabled); err != nil {
 			return fail(fmt.Errorf("applying Blueprint environment %q controls: %w", grouping.environmentName, err))
 		}
-		protectionChanged := desired.protectionChanged(environment)
-		isolationChanged := desired.isolationChanged(environment)
-		aclChanged := protectionChanged || isolationChanged
+		aclChanged := len(desired.changed(environment)) > 0
 		// The protected-environment ACL is an admin-classified control
 		// (deploy/gitops/authz/model.fga: can_manage), enforced on the imperative
 		// path by environments.Service.SetACL against the environment's own
@@ -3768,32 +3905,24 @@ func (s *Service) applyBlueprintGroupingsWith(ctx context.Context, groups Bluepr
 				return fail(err)
 			}
 		}
-		// Only the controls this changes are written, so a setting another call
-		// changed since the list above is kept (w34-routine/632): the other
-		// control, and the environment's IP rules, which Render's Blueprint
-		// schema does not declare. An unchanged re-sync writes nothing
-		// (w8/m20 t003).
-		if aclChanged {
-			var patch store.EnvironmentACLPatch
-			if protectionChanged {
-				patch.ProtectedStatus = &desired.protectedStatus
-			}
-			if isolationChanged {
-				patch.NetworkIsolationEnabled = &desired.isolated
-			}
-			_, environment, err = groups.UpdateEnvironmentACL(ctx, environment.ID, patch)
+		// An unchanged re-sync writes nothing (w8/m20 t003), and a setting less
+		// strict than the environment's waits (heldControls).
+		first, last := desired.patches(environment)
+		if first != (store.EnvironmentACLPatch{}) {
+			before, after, err := groups.UpdateEnvironmentACL(ctx, environment.ID, first)
 			if err != nil {
 				return fail(fmt.Errorf("applying Blueprint environment %q controls: %w", grouping.environmentName, err))
 			}
+			environment = after
 			// A new environment's creation is the one event of its controls.
-			if protectionChanged && !created {
-				audits = append(audits, environmentControlAudit(core.AuditVerbSetEnvironmentProtection, environment))
-			}
-			if isolationChanged && !created {
-				audits = append(audits, environmentControlAudit(core.AuditVerbSetEnvironmentIsolation, environment))
+			if !created {
+				out.audits = append(out.audits, environmentControlAudits(before, after)...)
 			}
 		}
-		out[blueprintGroupingKey(grouping.projectName, grouping.environmentName)] = core.EnvironmentAssignment{
+		if last != (store.EnvironmentACLPatch{}) {
+			out.held = append(out.held, heldControls{grouping: grouping, environment: environment, patch: last})
+		}
+		out.assignments[blueprintGroupingKey(grouping.projectName, grouping.environmentName)] = core.EnvironmentAssignment{
 			ID:                      environment.ID,
 			ProjectID:               project.ID,
 			WorkspaceID:             tenantID,
@@ -3801,7 +3930,7 @@ func (s *Service) applyBlueprintGroupingsWith(ctx context.Context, groups Bluepr
 			IPAllowList:             environment.IPAllowList,
 		}
 	}
-	return out, audits, nil, nil
+	return out, nil, nil
 }
 
 // preflightBlueprintEnv validates the blueprint's env-groups + env-vars needs

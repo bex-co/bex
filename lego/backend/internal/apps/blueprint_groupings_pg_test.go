@@ -68,7 +68,7 @@ func TestPGBlueprintGroupingsNeedOneConnection(t *testing.T) {
 		Store: st, Blueprints: st, BlueprintGroups: st, BlueprintGroupsTx: st, MaxGroupings: 1000,
 	}
 	ctx = core.WithIdentity(ctx, core.Identity{Subject: owner, Method: "session"})
-	if _, err := svc.applyBlueprintGroupings(ctx, []parsedGrouping{
+	if _, _, err := svc.applyBlueprintGroupings(ctx, []parsedGrouping{
 		{projectName: "platform", environmentName: "staging"},
 		{projectName: "platform", environmentName: "production", protectedStatus: core.ProtectedStatusProtected, protectionSpecified: true},
 	}); err != nil {

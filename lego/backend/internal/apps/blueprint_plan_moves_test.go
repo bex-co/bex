@@ -237,7 +237,8 @@ func TestBlueprintPlanNamesBothSidesOfAnIsolationChange(t *testing.T) {
 		}
 	}
 
-	svc, base, _, ctx, _ := groupingStackService(t)
+	svc, base, _, ctx, st := groupingStackService(t)
+	svc.Environments = memberSettler{st, base}
 	open := groupedImageService("shop", "production")
 	enabled := isolatingShopProduction(open)
 	disabled := strings.Replace(enabled, "isolation: enabled", "isolation: disabled", 1)

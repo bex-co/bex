@@ -233,20 +233,54 @@ func (t *blueprintSyncActionTracker) startEnvironments(ctx context.Context) {
 	}
 }
 
-func (t *blueprintSyncActionTracker) succeedEnvironments(ctx context.Context) {
+// succeedEnvironments marks the environments applied, but for those the sync
+// comes back to when all else is written: they are planned until then
+// (startHeldEnvironments).
+func (t *blueprintSyncActionTracker) succeedEnvironments(ctx context.Context, held []heldControls) {
 	if t == nil {
 		return
 	}
+	later := t.heldEnvironments(held)
 	changed := false
 	for i, a := range t.actions {
 		if a.Kind == BlueprintResourceEnvironment {
-			t.states[i] = BlueprintSyncActionState{State: store.BlueprintSyncStateSuccess}
+			state := store.BlueprintSyncStateSuccess
+			if later[i] {
+				state = store.BlueprintSyncStateCreated
+			}
+			t.states[i] = BlueprintSyncActionState{State: state}
 			changed = true
 		}
 	}
 	if changed {
 		t.flush(ctx)
 	}
+}
+
+// startHeldEnvironments marks the environments in held as being applied. What
+// ends the sync ends them too (finish).
+func (t *blueprintSyncActionTracker) startHeldEnvironments(ctx context.Context, held []heldControls) {
+	if t == nil {
+		return
+	}
+	later := t.heldEnvironments(held)
+	for i := range later {
+		t.states[i] = BlueprintSyncActionState{State: store.BlueprintSyncStateRunning}
+	}
+	if len(later) > 0 {
+		t.flush(ctx)
+	}
+}
+
+// heldEnvironments are the actions of the environments in held, by index.
+func (t *blueprintSyncActionTracker) heldEnvironments(held []heldControls) map[int]bool {
+	indexes := make(map[int]bool, len(held))
+	for _, h := range held {
+		if i := t.indexOfEnvironment(h.grouping.pointer, h.grouping.environmentName); i >= 0 {
+			indexes[i] = true
+		}
+	}
+	return indexes
 }
 
 func (t *blueprintSyncActionTracker) failEnvironment(ctx context.Context, pointer, name string, err error) {

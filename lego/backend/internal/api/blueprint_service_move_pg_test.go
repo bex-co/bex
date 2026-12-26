@@ -53,8 +53,9 @@ type moveSync struct {
 	onApp, onRow         func(int) error // decide each before it lands
 	after                func(when string)
 
-	// Each write of any service's App or row, or of a group or its variables, is
-	// decided by onWrite before it lands and looked at by landed after.
+	// Each write of any service's App or row, of a group or its variables, of a
+	// Postgres or Key Value, or of the environments' own settings is decided by
+	// onWrite before it lands and looked at by landed after.
 	onWrite func(kind string) error
 	landed  func(kind string)
 	groups  *movingGroups
@@ -85,6 +86,36 @@ func (r movingRows) SetAppEnvironment(ctx context.Context, appID, projectID, env
 	return move, err
 }
 
+// RunGroupingTx is a sync's write of the environments' own settings, which
+// lands when the transaction commits.
+func (r movingRows) RunGroupingTx(ctx context.Context, fn func(store.GroupingStore) error) error {
+	settings := &movingSettings{m: r.m}
+	err := r.PGStore.RunGroupingTx(ctx, func(groups store.GroupingStore) error {
+		settings.GroupingStore = groups
+		return fn(settings)
+	})
+	if err == nil && settings.written && r.m.landed != nil {
+		r.m.landed("settings")
+	}
+	return err
+}
+
+type movingSettings struct {
+	store.GroupingStore
+	m       *moveSync
+	written bool
+}
+
+func (s *movingSettings) UpdateEnvironmentACL(ctx context.Context, id string, patch store.EnvironmentACLPatch) (before, after store.Environment, err error) {
+	if !s.written && s.m.onWrite != nil {
+		if err := s.m.onWrite("settings"); err != nil {
+			return before, after, err
+		}
+	}
+	s.written = true
+	return s.GroupingStore.UpdateEnvironmentACL(ctx, id, patch)
+}
+
 func newMoveSync(t *testing.T) *moveSync {
 	t.Helper()
 	ctx, _, st := ownerGuardPG(t)
@@ -103,11 +134,18 @@ func newMoveSync(t *testing.T) *moveSync {
 	base.Authz, base.KeyCreators = m.role, coretest.KeyCreators{"client-1": "identity-1"}
 	base.Client = interceptor.NewClient(m.inner.(client.WithWatch), interceptor.Funcs{
 		Patch: func(ctx context.Context, cl client.WithWatch, obj client.Object, patch client.Patch, opts ...client.PatchOption) error {
+			patched := func() error { return cl.Patch(ctx, obj, patch, opts...) }
+			switch obj.(type) {
+			case *appv1alpha1.Database:
+				return m.write("Postgres", patched)
+			case *appv1alpha1.KeyValue:
+				return m.write("Key Value", patched)
+			}
 			a, ok := obj.(*appv1alpha1.App)
 			if !ok {
-				return cl.Patch(ctx, obj, patch, opts...)
+				return patched()
 			}
-			write := func() error { return m.write("App", func() error { return cl.Patch(ctx, obj, patch, opts...) }) }
+			write := func() error { return m.write("App", patched) }
 			if a.Labels[core.LabelServiceName] != "api" {
 				return write()
 			}
