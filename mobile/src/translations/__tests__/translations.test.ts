@@ -102,6 +102,22 @@ describe("translations", () => {
       );
     });
 
+    it(`names the dashboard's own page for a sign-out the server missed in ${language}`, () => {
+      const notice = catalog.auth.signOutUnconfirmed;
+      expect(notice).toContain(
+        dashboardMessage(
+          `../dashboard/src/features/auth/locales/${language}.ts`,
+          "auth.settingsTitle",
+        ),
+      );
+      expect(notice).toContain(
+        dashboardMessage(
+          `../dashboard/src/features/connected-agents/locales/${language}.ts`,
+          "connectedAgents.title",
+        ),
+      );
+    });
+
     // The server keeps them, for every phone of the account.
     it(`does not say that alerts belong to one phone in ${language}`, () => {
       const { body, empty } = catalog.notifications;

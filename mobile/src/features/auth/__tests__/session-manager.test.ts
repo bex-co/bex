@@ -5,6 +5,7 @@ import type {
   AuthStorage,
   OAuthTokenSet,
   OAuthTransport,
+  RevocableGrant,
   SessionCleanup,
   StoredSession,
 } from "../types";
@@ -89,13 +90,16 @@ class FakeTransport implements OAuthTransport {
     await Promise.resolve();
     return this.refreshResult;
   }
-  async revoke(accessToken: string) {
+  async revoke({ accessToken, refreshToken }: RevocableGrant) {
     this.revokeCalls += 1;
-    this.revoked.push(accessToken);
+    const whole = refreshToken === `refresh-${accessToken}`;
+    this.revoked.push(whole ? `${accessToken}` : `only ${refreshToken}`);
+    const error = this.revokeError;
     await this.revokeGate;
-    if (this.revokeError) throw this.revokeError;
+    if (error) throw error;
   }
-  held?: string;
+  held?: RevocableGrant;
+  /** The access token of a whole grant, or `only` what else was sent. */
   revoked: string[] = [];
   reset() {
     this.resets += 1;
@@ -585,7 +589,7 @@ describe("SessionManager ends what the session started (w5/m1156)", () => {
       cleanupInto(transport.revoked),
     );
     await subject.signIn();
-    transport.held = "access-held";
+    transport.held = tokens("access-held", 120_000);
     await subject.signOut();
     expect(transport.revoked).toEqual([
       "release:session-123456789:access-held",
@@ -784,7 +788,7 @@ describe("SessionManager when a sign-in overlaps the end of a session", () => {
   it("revokes a held rotation with the session a sign-in replaced", async () => {
     const log: string[] = [];
     const { transport, signIn } = await expired(cleanupInto(log));
-    transport.held = "access-held";
+    transport.held = tokens("access-held", 120_000);
     expect(await signIn()).toBe("signed in");
     await settle();
     expect(log.includes("release:session-123456789:access-held")).toBe(true);
@@ -802,5 +806,117 @@ describe("SessionManager when a sign-in overlaps the end of a session", () => {
     await settle();
     expect(ended).toBe("storage");
     expect(transport.revoked).toEqual(["access-new"]);
+  });
+});
+
+describe("SessionManager when the server misses the end of a session", () => {
+  async function signedIn() {
+    const storage = new MemoryStorage();
+    const transport = new FakeTransport();
+    const subject = manager(storage, transport, () => 0);
+    await subject.signIn();
+    const unrevoked = () => {
+      const state = subject.getState();
+      return state.status === "signedOut"
+        ? Boolean(state.unrevoked)
+        : state.status;
+    };
+    /** What a phone that comes online sends. */
+    const reconnect = async () => {
+      transport.revoked.length = 0;
+      await subject.retryPendingRevocations();
+      return [...transport.revoked];
+    };
+    return { storage, transport, subject, unrevoked, reconnect };
+  }
+
+  it("asks again with the refresh token until the server answers", async () => {
+    for (const code of ["offline", "unavailable"] as const) {
+      const { storage, transport, subject, unrevoked, reconnect } =
+        await signedIn();
+      transport.revokeError = new AuthFailure(code);
+      await subject.signOut();
+      expect(storage.value).toBe(null);
+      expect(unrevoked()).toBe(true);
+      expect(await reconnect()).toEqual(["only refresh-access-a"]);
+      expect(unrevoked()).toBe(true);
+      transport.revokeError = undefined;
+      expect(await reconnect()).toEqual(["only refresh-access-a"]);
+      expect(unrevoked()).toBe(false);
+      expect(await reconnect()).toEqual([]);
+    }
+  });
+
+  it("says nothing when the server answered", async () => {
+    const { subject, unrevoked, reconnect } = await signedIn();
+    await subject.signOut();
+    expect(unrevoked()).toBe(false);
+    expect(await reconnect()).toEqual([]);
+  });
+
+  it("does not repeat a request the server refused, and does not call it done", async () => {
+    const { transport, subject, unrevoked, reconnect } = await signedIn();
+    transport.revokeError = new AuthFailure("invalid_grant");
+    await subject.signOut();
+    expect(unrevoked()).toBe(true);
+    expect(await reconnect()).toEqual([]);
+    expect(unrevoked()).toBe(true);
+  });
+
+  it("asks again when the phone comes online while the first request waits", async () => {
+    const { transport, subject, unrevoked, reconnect } = await signedIn();
+    const first = gate();
+    transport.revokeGate = first.passed;
+    transport.revokeError = new AuthFailure("offline");
+    const signingOut = subject.signOut();
+    await settle();
+    transport.revokeGate = undefined;
+    transport.revokeError = undefined;
+    expect(await reconnect()).toEqual(["only refresh-access-a"]);
+    first.open();
+    await signingOut;
+    expect(unrevoked()).toBe(false);
+    expect(await reconnect()).toEqual([]);
+  });
+
+  it("drops the notice at the next sign-in, and still asks again", async () => {
+    const { transport, subject, unrevoked, reconnect } = await signedIn();
+    transport.revokeError = new AuthFailure("offline");
+    await subject.signOut();
+    transport.authorizeError = new AuthFailure("cancelled");
+    await subject.signIn().catch(() => undefined);
+    expect(unrevoked()).toBe(false);
+    transport.authorizeError = undefined;
+    transport.authorizeResult = tokens("access-new", 120_000);
+    await subject.signIn();
+    transport.revokeError = undefined;
+    expect(await reconnect()).toEqual(["only refresh-access-a"]);
+    expect(unrevoked()).toBe("signedIn");
+  });
+
+  it("asks again for a session nobody signed out of, without a notice", async () => {
+    const { transport, subject, unrevoked, reconnect } = await signedIn();
+    transport.revokeError = new AuthFailure("offline");
+    transport.refreshResult = {
+      ...transport.refreshResult,
+      subject: "identity-b",
+    };
+    await subject.forceRefresh().catch(() => undefined);
+    await settle();
+    expect(unrevoked()).toBe(false);
+    expect(await reconnect()).toEqual(["only refresh-access-b"]);
+  });
+
+  it("remembers the last eight", async () => {
+    const { transport, subject, reconnect } = await signedIn();
+    transport.revokeError = new AuthFailure("offline");
+    for (let each = 1; each <= 9; each += 1) {
+      transport.authorizeResult = tokens(`access-${each}`, 120_000);
+      await subject.signIn();
+      await subject.signOut();
+    }
+    expect(await reconnect()).toEqual(
+      [2, 3, 4, 5, 6, 7, 8, 9].map((each) => `only refresh-access-${each}`),
+    );
   });
 });

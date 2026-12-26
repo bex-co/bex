@@ -892,6 +892,11 @@ for target in "bex-desktop $DESKTOP_REDIRECT $DESKTOP_SCOPE" "bex-mobile $MOBILE
   agent_refresh "$client"
   assert_active "$(token_field access_token)" "$client's refreshed token"
 done
+# bex-mobile's grant, which the app ends with the refresh token alone once its
+# access token has expired (expo-oauth-transport.ts).
+curl -sf -o /dev/null -X POST --data-urlencode "token=$(token_field refresh_token)" -d token_type_hint=refresh_token \
+  -d client_id=bex-mobile "$ISSUER/oauth2/revoke" || { echo "error: Hydra refused the app's revocation" >&2; exit 1; }
+refresh_stopped bex-mobile "a signed-out bex-mobile"
 REMEMBERED_REDIRECT="http://localhost:$(loopback_port)/callback"
 final="$(agent_authorize claude "$REMEMBERED_REDIRECT" "bex.read+offline_access" state-remembered "$JAR_CLAUDE" "&resource=$RESOURCE")"
 expect_at "$DASH/auth/consent" "$final" "claude's remembered approval on a loopback callback was accepted without the member"
@@ -899,7 +904,7 @@ final="$(agent_authorize claude "$REMEMBERED_REDIRECT" "bex.read+offline_access"
 expect_at "$REMEMBERED_REDIRECT" "$final" "prompt=none did not come back to the callback"
 [ "$(qparam "$final" error)" = "consent_required" ] && [ -z "$(qparam "$final" code)" ] ||
   { echo "error: prompt=none was not answered consent_required: $final" >&2; exit 1; }
-echo "  ✓ bex-desktop (127.0.0.1, localhost), bex-mobile and a remembered claude show the consent page; approve -> token -> refresh; prompt=none -> consent_required"
+echo "  ✓ bex-desktop (127.0.0.1, localhost), bex-mobile and a remembered claude show the consent page; approve -> token -> refresh; bex-mobile's refresh token ends its grant; prompt=none -> consent_required"
 
 echo "-> extra/switch another account takes over an authorization..."
 # The page signs the browser out and restarts the request at the URL it was

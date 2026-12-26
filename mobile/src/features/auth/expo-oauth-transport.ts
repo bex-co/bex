@@ -30,6 +30,7 @@ import type {
   OAuthTransport,
   PendingOAuthAuthorization,
   PendingOAuthStorage,
+  RevocableGrant,
 } from "./types";
 
 const AUTHORIZATION_MAX_AGE_MS = 10 * 60 * 1000;
@@ -82,12 +83,24 @@ export function validateDiscovery(
     !discovery.authorizationEndpoint ||
     !discovery.tokenEndpoint ||
     !discovery.userInfoEndpoint ||
+    // Optional: a document stored by an earlier version does not name it.
+    (discovery.revocationEndpoint !== undefined &&
+      endpointOrigin(discovery.revocationEndpoint) !== config.oauthIssuer) ||
     !metadata.code_challenge_methods_supported?.includes(
       CodeChallengeMethod.S256,
     )
   ) {
     throw new AuthFailure("discovery");
   }
+}
+
+function grantOf(token: TokenResponse): RevocableGrant {
+  const { accessToken, refreshToken, issuedAt, expiresIn } = token;
+  return {
+    accessToken,
+    refreshToken,
+    expiresAt: expiresIn && (issuedAt + expiresIn) * 1000,
+  };
 }
 
 function normalizeTokenResponse(
@@ -355,16 +368,16 @@ export class ExpoOAuthTransport implements OAuthTransport {
   }
 
   /** OAuthTransport.reset — see the interface doc. */
-  reset(): string | undefined {
+  reset(): RevocableGrant | undefined {
     this.completions.clear();
     return this.releaseRotation();
   }
 
-  releaseRotation(): string | undefined {
-    const held = this.unconfirmed?.token.accessToken;
+  releaseRotation(): RevocableGrant | undefined {
+    const held = this.unconfirmed?.token;
     this.resets += 1;
     this.unconfirmed = undefined;
-    return held;
+    return held && grantOf(held);
   }
 
   async forgetAuthorization(): Promise<void> {
@@ -553,25 +566,60 @@ export class ExpoOAuthTransport implements OAuthTransport {
     }
   }
 
-  async revoke(accessToken: string): Promise<void> {
-    const response = await withinTimeLimit(
-      (signal) =>
-        fetch(`${this.config.apiOrigin}/v1/oauth/revoke`, {
-          method: "POST",
-          headers: { Authorization: `Bearer ${accessToken}` },
-          signal,
-        }),
-      { limitMs: REVOKE_LIMIT_MS },
-    ).catch(() => {
+  /**
+   * bex-api comes first, because it also stops accepting the access token at
+   * once. It answers only a token that still works, so a grant it does not end
+   * is ended at the issuer, with its refresh token (RFC 7009).
+   */
+  async revoke({
+    accessToken,
+    refreshToken,
+    expiresAt,
+  }: RevocableGrant): Promise<void> {
+    if (accessToken && (expiresAt === undefined || expiresAt > this.now())) {
+      const status = await this.postRevocation(
+        `${this.config.apiOrigin}/v1/oauth/revoke`,
+        { headers: { Authorization: `Bearer ${accessToken}` } },
+      );
+      if (status === 204) return;
+      if (!refreshToken && status !== 401) throw new AuthFailure("unavailable");
+    }
+    if (!refreshToken) return;
+    const discovery = await this.storedDiscovery();
+    const status = await this.postRevocation(
+      discovery?.revocationEndpoint ??
+        `${this.config.oauthIssuer}/oauth2/revoke`,
+      {
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({
+          token: refreshToken,
+          token_type_hint: "refresh_token",
+          client_id: this.config.oauthClientId,
+        }).toString(),
+      },
+    );
+    if (status === 200) return;
+    // The same request would be refused again.
+    throw new AuthFailure(status === 400 ? "invalid_grant" : "unavailable");
+  }
+
+  private async postRevocation(
+    url: string,
+    init: Pick<RequestInit, "headers" | "body">,
+  ): Promise<number> {
+    try {
+      const response = await withinTimeLimit(
+        (signal) => fetch(url, { ...init, method: "POST", signal }),
+        { limitMs: REVOKE_LIMIT_MS },
+      );
+      return response.status;
+    } catch {
       throw new AuthFailure("offline");
-    });
-    if (response.status !== 204 && response.status !== 401) {
-      throw new AuthFailure("unavailable");
     }
   }
 
   /** Ends a token that nothing else knows. */
-  private discard({ accessToken }: TokenResponse): void {
-    void this.revoke(accessToken).catch(() => undefined);
+  private discard(token: TokenResponse): void {
+    void this.revoke(grantOf(token)).catch(() => undefined);
   }
 }

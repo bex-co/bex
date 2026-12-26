@@ -590,6 +590,8 @@ export const zh = {
     expiredTitle: "会话需要网络连接",
     expiredBody: "离线期间访问令牌已过期。重新连接后可安全刷新。",
     retry: "重试",
+    signOutUnconfirmed:
+      "此设备已退出登录，但 bex 未能通知服务器。重新联网后会自动重试。如果在此之前关闭应用，请在 dashboard.bex.co 的“设置 → 已连接的代理”中撤销 bex mobile。",
     signOut: "退出登录",
   },
   invite: {

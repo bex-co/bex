@@ -32,6 +32,7 @@ export default function SignInScreen() {
     <AuthStateScreen
       titleKey="auth.signInTitle"
       bodyKey={failed ? "auth.signInError" : "auth.signInBody"}
+      noticeKey={state.unrevoked ? "auth.signOutUnconfirmed" : undefined}
       actionKey="auth.signInAction"
       busy={busy}
       onAction={() => {

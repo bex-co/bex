@@ -6,12 +6,15 @@ import type {
   AuthStorage,
   OAuthTokenSet,
   OAuthTransport,
+  RevocableGrant,
   SessionCleanup,
   StoredSession,
 } from "./types";
 
 type Listener = (state: AuthState) => void;
 type SessionClearHook = (session: StoredSession | null) => Promise<void> | void;
+
+const MAX_UNREVOKED = 8;
 
 const noCleanup: SessionCleanup = {
   clearLocal: async () => {},
@@ -45,6 +48,12 @@ export class SessionManager {
   private turn: Promise<unknown> = Promise.resolve();
   /** The last removal of stored session data; a new session waits for it. */
   private clearing: Promise<void> = Promise.resolve();
+  /**
+   * Refresh tokens of ended sessions that the server has not confirmed as
+   * revoked. In memory only: a Log out leaves no token on the phone, so what is
+   * still here when the app closes can only be ended from the dashboard.
+   */
+  private unrevoked = new Set<string>();
 
   constructor(
     private readonly storage: AuthStorage,
@@ -133,6 +142,7 @@ export class SessionManager {
   }
 
   async signIn(): Promise<void> {
+    this.showUnrevoked(false);
     await this.establishSession(async () => {
       const chooseAccount = await this.accountChoice.needed();
       return this.transport.authorize({ chooseAccount });
@@ -166,7 +176,7 @@ export class SessionManager {
   ): Promise<void> {
     const dropAfterSignOut = () => {
       if (this.signOuts === signOuts) return;
-      void this.revoke(tokens.accessToken);
+      void this.revoke(tokens);
       throw new AuthFailure("cancelled");
     };
     dropAfterSignOut();
@@ -187,7 +197,7 @@ export class SessionManager {
     try {
       await this.storage.save(session);
     } catch {
-      void this.revoke(tokens.accessToken);
+      void this.revoke(tokens);
       throw new AuthFailure("storage");
     }
     await this.onBoundaryReset();
@@ -200,7 +210,7 @@ export class SessionManager {
     if (previous)
       void this.releaseSession(
         previous,
-        previous.accessToken,
+        previous,
         this.transport.releaseRotation?.(),
       );
   }
@@ -236,10 +246,10 @@ export class SessionManager {
       this.authGeneration !== generation ||
       this.current?.sessionId !== previous.sessionId;
     // Refreshed for this session's subject, and not in use yet.
-    let unused: string | null = null;
+    let unused: OAuthTokenSet | null = null;
     try {
       const tokens = await this.transport.refresh(previous.refreshToken);
-      unused = tokens.accessToken;
+      unused = tokens;
       if (superseded()) {
         void this.revoke(unused);
         return previous; // stale success — touch nothing
@@ -254,7 +264,7 @@ export class SessionManager {
         if (!superseded()) await this.storage.save(session);
         if (superseded()) {
           // What ended the session has a later turn and clears this write.
-          void this.revoke(session.accessToken);
+          void this.revoke(session);
           return previous;
         }
         this.current = session;
@@ -289,22 +299,36 @@ export class SessionManager {
     // is most likely the same person's.
     const marked = this.accountChoice.mark();
     const forgotten = this.transport.forgetAuthorization?.();
-    const { cleared, released } = this.endSession(
-      this.current?.accessToken ?? null,
+    const { cleared, released } = this.endSession(this.current);
+    await Promise.all([marked, forgotten, cleared]);
+    if (!(await released)) this.showUnrevoked(true);
+  }
+
+  /** Asks again for what no answer confirmed, now that the phone is online. */
+  async retryPendingRevocations(): Promise<void> {
+    await Promise.all(
+      [...this.unrevoked].map((refreshToken) => this.revoke({ refreshToken })),
     );
-    await Promise.all([marked, forgotten, cleared, released]);
+  }
+
+  private showUnrevoked(unrevoked: boolean): void {
+    if (
+      this.state.status === "signedOut" &&
+      Boolean(this.state.unrevoked) !== unrevoked
+    )
+      this.setState({ status: "signedOut", unrevoked });
   }
 
   /**
    * Every terminal path crosses the same boundary: invalid_grant,
    * invalid_response and storage failures as well as explicit sign-out.
    * `cleared` is the phone's own part, up to the published sign-out; `released`
-   * is the network's, which nobody has to wait for. `accessToken` is one the
-   * server may still accept, or null.
+   * is the network's, which nobody has to wait for: whether the server ended
+   * the grants. `grant` is one the server may still accept, or null.
    */
-  private endSession(accessToken: string | null): {
+  private endSession(grant: RevocableGrant | null): {
     cleared: Promise<void>;
-    released: Promise<void>;
+    released: Promise<boolean>;
   } {
     const ended = this.current;
     this.authGeneration += 1;
@@ -313,11 +337,11 @@ export class SessionManager {
     // Round-11 #10: drop the transport's memoized callback completion too, so
     // replaying the exact prior OAuth deep link after logout cannot restore the
     // old token set from the memo ahead of any pending-state validation. A
-    // rotation it still holds has replaced `accessToken` on the server.
+    // rotation it still holds has replaced `grant` on the server.
     const held = this.transport.reset?.();
     return {
       cleared: this.clearLocalSession(ended),
-      released: this.releaseSession(ended, accessToken, held),
+      released: this.releaseSession(ended, grant, held),
     };
   }
 
@@ -343,25 +367,49 @@ export class SessionManager {
   }
 
   /**
-   * Stops alerts while a token still works, then revokes. Never rejects.
-   * `held` has replaced `accessToken` on the server.
+   * Stops alerts while a token still works, then revokes, and answers whether
+   * the server ended every grant. Never rejects. `held` has replaced `grant` on
+   * the server.
    */
   private async releaseSession(
     ended: StoredSession | null,
-    accessToken: string | null,
-    held?: string,
-  ): Promise<void> {
+    grant: RevocableGrant | null,
+    held?: RevocableGrant,
+  ): Promise<boolean> {
     if (ended)
       await this.cleanup
-        .release(ended, held ?? accessToken)
+        .release(ended, (held ?? grant)?.accessToken ?? null)
         .catch(() => undefined);
-    await Promise.all(
-      [held, accessToken].map((token) => token && this.revoke(token)),
+    const revoked = await Promise.all(
+      [held, grant].map((each) => !each || this.revoke(each)),
     );
+    return revoked.every(Boolean);
   }
 
-  private async revoke(accessToken: string): Promise<void> {
-    await this.transport.revoke(accessToken).catch(() => undefined);
+  /**
+   * Whether the server ended the grant. Never rejects. The refresh token is
+   * remembered before it is sent, so a phone that comes online while this
+   * request still waits asks again.
+   */
+  private async revoke(grant: RevocableGrant): Promise<boolean> {
+    const { refreshToken } = grant;
+    if (refreshToken) this.unrevoked.add(refreshToken);
+    const [oldest] = this.unrevoked;
+    if (this.unrevoked.size > MAX_UNREVOKED) this.unrevoked.delete(oldest);
+    try {
+      await this.transport.revoke(grant);
+    } catch (error) {
+      if (!refreshToken) return false;
+      // Another request for it was answered while this one waited.
+      if (!this.unrevoked.has(refreshToken)) return true;
+      const code = authFailureCode(error);
+      if (code !== "offline" && code !== "unavailable")
+        this.unrevoked.delete(refreshToken);
+      return false;
+    }
+    if (refreshToken) this.unrevoked.delete(refreshToken);
+    if (this.unrevoked.size === 0) this.showUnrevoked(false);
+    return true;
   }
 
   private async runSessionClearHooks(

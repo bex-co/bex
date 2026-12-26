@@ -20,6 +20,14 @@ export type OAuthTokenSet = {
   scope: string;
 };
 
+/** What ends a grant at the server. Either token ends all of it. */
+export type RevocableGrant = {
+  accessToken?: string;
+  refreshToken?: string;
+  /** When the access token ends. Unknown counts as not yet. */
+  expiresAt?: number;
+};
+
 /**
  * Short-lived PKCE material needed to finish a browser authorization after the
  * OS recreates the app. It is sensitive even though it is not a token, so the
@@ -38,7 +46,8 @@ export type PendingOAuthAuthorization = {
 
 export type AuthState =
   | { status: "loading" }
-  | { status: "signedOut" }
+  /** `unrevoked`: a Log out did not reach the server, which may still accept its tokens. */
+  | { status: "signedOut"; unrevoked?: boolean }
   | { status: "expired" }
   | { status: "signedIn"; session: StoredSession };
 
@@ -77,7 +86,11 @@ export interface OAuthTransport {
   authorize(options?: { chooseAccount?: boolean }): Promise<OAuthTokenSet>;
   completeAuthorization(redirectUrl: string): Promise<OAuthTokenSet>;
   refresh(refreshToken: string): Promise<OAuthTokenSet>;
-  revoke(accessToken: string): Promise<void>;
+  /**
+   * Resolves when the server has ended the grant. Rejects with `offline` or
+   * `unavailable` when asking again can help.
+   */
+  revoke(grant: RevocableGrant): Promise<void>;
   /**
    * Drops any memoized callback completion, and what `releaseRotation` does.
    * Called on every terminal session boundary (sign-out, forced account
@@ -86,13 +99,13 @@ export interface OAuthTransport {
    * must not cancel the sign-in that replaces it. Optional, as the next two
    * are, so test fakes stay minimal.
    */
-  reset?(): string | undefined;
+  reset?(): RevocableGrant | undefined;
   /**
    * Gives up the rotation of a session that ended or was replaced, one still
-   * being answered included. Returns the access token it held, for the caller
-   * to revoke.
+   * being answered included. Returns the grant it held, for the caller to
+   * revoke.
    */
-  releaseRotation?(): string | undefined;
+  releaseRotation?(): RevocableGrant | undefined;
   /**
    * Clears the pending authorization, and one still being prepared never opens
    * the browser. For a Log out, which `reset` alone does not mean.

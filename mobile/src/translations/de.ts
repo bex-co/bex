@@ -633,6 +633,8 @@ export const de = {
     expiredBody:
       "Dein Zugriffstoken ist abgelaufen, während bex offline war. Stelle die Verbindung wieder her, um es sicher zu erneuern.",
     retry: "Erneut versuchen",
+    signOutUnconfirmed:
+      "Dieses Gerät ist abgemeldet, aber bex konnte den Server nicht informieren. Sobald du wieder verbunden bist, versucht bex es erneut. Wenn du die App vorher schließt, widerrufe bex mobile auf dashboard.bex.co unter Einstellungen → Verbundene Agents.",
     signOut: "Abmelden",
   },
   invite: {

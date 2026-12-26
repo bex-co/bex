@@ -619,6 +619,8 @@ export const en = {
     expiredBody:
       "Your access token expired while bex was offline. Reconnect to refresh it safely.",
     retry: "Try again",
+    signOutUnconfirmed:
+      "This device is signed out, but bex could not tell the server. It tries again when you reconnect. If you close the app before that, revoke bex mobile under Settings → Connected agents on dashboard.bex.co.",
     signOut: "Sign out",
   },
   invite: {

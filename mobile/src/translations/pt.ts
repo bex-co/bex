@@ -630,6 +630,8 @@ export const pt = {
     expiredBody:
       "Seu token de acesso expirou enquanto o bex estava offline. Reconecte-se para atualizá-lo com segurança.",
     retry: "Tentar novamente",
+    signOutUnconfirmed:
+      "Você saiu neste dispositivo, mas o bex não conseguiu avisar o servidor. Ele tentará de novo quando você se reconectar. Se fechar o app antes disso, revogue o bex mobile em Configurações → Agentes conectados, em dashboard.bex.co.",
     signOut: "Sair",
   },
   invite: {

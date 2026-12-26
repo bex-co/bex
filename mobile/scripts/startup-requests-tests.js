@@ -343,6 +343,7 @@ const discovery = (changes = {}) => ({
   authorization_endpoint: `${ISSUER}/authorize`,
   token_endpoint: `${ISSUER}/token`,
   userinfo_endpoint: `${ISSUER}/userinfo`,
+  revocation_endpoint: `${ISSUER}/revoke`,
   code_challenge_methods_supported: ["S256"],
   ...changes,
 });
@@ -355,6 +356,7 @@ const storedDiscovery = (changes = {}) =>
     authorizationEndpoint: `${ISSUER}/authorize`,
     tokenEndpoint: `${ISSUER}/token`,
     userInfoEndpoint: `${ISSUER}/userinfo`,
+    revocationEndpoint: `${ISSUER}/revoke`,
     ...changes,
   });
 const workspaces = (...ids) => ({
@@ -421,6 +423,8 @@ function newServer() {
     MobileWorkspaceAccess: () =>
       json({ data: { ...workspaces("tea-a", "tea-b"), ...access() } }),
     "/v1/oauth/revoke": () => new Response(null, { status: 204 }),
+    "/revoke": () => new Response(null, { status: 200 }),
+    "/oauth2/revoke": () => new Response(null, { status: 200 }),
     MobileRevokeNotificationDeviceSession: () =>
       json({ data: { revokeNotificationDeviceSession: 2 } }),
     MobileNotificationDeviceSubscriptions: () =>
@@ -459,6 +463,8 @@ globalThis.fetch = (input, init = {}) => {
   // Expo's own upload of the phone's token.
   if (url.host === "exp.host") return Promise.resolve(json({}));
   const body = url.pathname === "/graphql" ? JSON.parse(init.body) : null;
+  // As Hydra does, read a form only from a request that says it carries one.
+  const type = new Headers(init.headers).get("content-type");
   return new Promise((resolve, reject) => {
     inFlight.push({
       // A request to any other host has no answer here.
@@ -468,7 +474,9 @@ globalThis.fetch = (input, init = {}) => {
           ? (body?.operationName ?? url.pathname)
           : url.href,
       variables: body?.variables,
-      form: body ? null : new URLSearchParams(init.body),
+      form: type?.startsWith("application/x-www-form-urlencoded")
+        ? new URLSearchParams(init.body)
+        : null,
       bearer: init.headers?.Authorization ?? init.headers?.authorization,
       signal: init.signal,
       resolve,
@@ -1354,6 +1362,187 @@ test("signing out during a refresh revokes the new token and keeps none", async 
       assert.equal(rotated.form.get("refresh_token"), "refresh-4");
     });
   }
+});
+
+/** Every request that ends a grant, with what it sent. */
+const revocations = (a) =>
+  a.requests
+    .filter(({ name }) => name.endsWith("/revoke"))
+    .map(({ name, bearer, form }) => `${name} ${form ?? bearer}`);
+const atBexApi = (token) => `/v1/oauth/revoke Bearer ${token}`;
+const atIssuer = (token, path = "/revoke") =>
+  `${path} token=${token}&token_type_hint=refresh_token&client_id=bex-mobile`;
+const status = (code) => () => new Response(null, { status: code });
+
+test("a sign-out ends the grant, whether or not bex-api takes the access token", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  for (const [answer, expected] of [
+    [204, [atBexApi("access-2")]],
+    [401, [atBexApi("access-2"), atIssuer("refresh-2")]],
+    [403, [atBexApi("access-2"), atIssuer("refresh-2")]],
+    [503, [atBexApi("access-2"), atIssuer("refresh-2")]],
+    // The access token ended 15 minutes after the screen that polls nothing.
+    ["expired", [atIssuer("refresh-2")]],
+  ]) {
+    seed();
+    server.MobileWorkspaceAccess = () =>
+      json({ errors: [{ message: "down" }] });
+    if (answer !== "expired") server["/v1/oauth/revoke"] = status(answer);
+    await launched(async (a) => {
+      await a.finish();
+      if (answer === "expired") t.mock.timers.setTime(Date.now() + 900_000);
+      await a.press("Sign out");
+      assert.equal(await a.finish(), "redirect /sign-in");
+      assert.deepEqual(revocations(a), expected, `${answer}`);
+      assert.ok(!auth.state.unrevoked, `${answer}`);
+    });
+  }
+});
+
+test("a sign-in over a session whose tokens expired ends that one's grant", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  for (const [point, expected] of [
+    ["/token", [atIssuer("refresh-1")]],
+    // Its rotation was answered, and UserInfo never confirmed it.
+    ["/userinfo", [atIssuer("refresh-1"), atIssuer("refresh-2")]],
+  ]) {
+    seed({ workspace: null });
+    server[point] = lost;
+    await launched(async (a) => {
+      await a.finish();
+      assert.equal(auth.state.status, "expired");
+      server[point] = newServer()[point];
+      t.mock.timers.setTime(Date.now() + 900_000);
+      await signInAs(a, "user");
+      assert.deepEqual(revocations(a).sort(), expected, point);
+    });
+  }
+});
+
+test("a token answered after the sign-out ends with its refresh token too", async () => {
+  seed();
+  server["/v1/oauth/revoke"] = status(401);
+  await launched(async (a) => {
+    await a.finish();
+    await React.act(async () => void auth.retryRestore());
+    await settle();
+    const [rotation] = inFlight.splice(0);
+    await signOut();
+    await a.finish();
+    a.requests.length = 0;
+    await React.act(async () => rotation.resolve(server["/token"]()));
+    await settle();
+    await a.finish();
+    assert.deepEqual(revocations(a), [
+      atBexApi("access-3"),
+      atIssuer("refresh-3"),
+    ]);
+  });
+});
+
+test("the revocation endpoint is the issuer's: another origin is refused, none is the usual path", async () => {
+  // Stored by an earlier version, and an issuer that does not name it.
+  seed({ document: storedDiscovery({ revocationEndpoint: undefined }) });
+  server[DISCOVER] = () => json(discovery({ revocation_endpoint: undefined }));
+  server["/v1/oauth/revoke"] = status(401);
+  await launched(async (a) => {
+    assert.equal(await a.finish(), "status of tea-b loaded");
+    assert.deepEqual(a.waves, signedIn);
+    await signOut();
+    await a.finish();
+    assert.deepEqual(revocations(a), [
+      atBexApi("access-2"),
+      atIssuer("refresh-2", "/oauth2/revoke"),
+    ]);
+  });
+  const elsewhere = "https://evil.test/revoke";
+  seed({ document: storedDiscovery({ revocationEndpoint: elsewhere }) });
+  server[DISCOVER] = () => json(discovery({ revocation_endpoint: elsewhere }));
+  await launched(async (a) => {
+    await a.finish();
+    assert.equal(auth.state.status, "expired");
+    assert.equal(a.count("/token"), 0, "neither document is used");
+    const refused = auth.signIn().catch((error) => error.code);
+    await settle();
+    await a.finish();
+    assert.equal(await refused, "discovery");
+    server["/v1/oauth/revoke"] = status(401);
+    await signOut();
+    await a.finish();
+    assert.deepEqual(revocations(a), [
+      atBexApi("access-1"),
+      atIssuer("refresh-1", "/oauth2/revoke"),
+    ]);
+  });
+});
+
+test("a sign-out the server missed is sent again online, and the sign-in screen says so until then", async (t) => {
+  t.after(resetRoute);
+  const { signInTitle, signInBody, signInAction, signOutUnconfirmed } =
+    translations.auth;
+  const plain = `${signInTitle} ${signInBody} ${signInAction}`;
+  const noticed = `${signInTitle} ${signInBody} ${signOutUnconfirmed} ${signInAction}`;
+  for (const answer of [lost, status(503)]) {
+    seed();
+    await launched(async (a) => {
+      await a.finish();
+      Screen = require("../app/sign-in").default;
+      await network("offline");
+      server["/v1/oauth/revoke"] = answer;
+      server["/revoke"] = answer;
+      await signOut();
+      assert.equal(a.screen(), plain, "nothing waits for the network");
+      const kept = [...secure.values(), ...preferences.values()].join();
+      assert.ok(!/access-|refresh-/.test(kept), kept);
+      assert.equal(await a.finish(), noticed);
+
+      // Online, and the issuer still does not answer.
+      a.requests.length = 0;
+      await network("online");
+      assert.equal(await a.finish(), noticed);
+      await network("offline");
+      server["/revoke"] = newServer()["/revoke"];
+      await network("online");
+      assert.equal(await a.finish(), plain);
+      const again = atIssuer("refresh-2");
+      assert.deepEqual(revocations(a), [again, again]);
+      await network("offline");
+      await network("online");
+      assert.deepEqual(inFlight, [], "once is enough");
+    });
+    resetRoute();
+  }
+});
+
+test("a revocation the issuer refuses is not sent again, and counts as missed", async () => {
+  seed();
+  server["/v1/oauth/revoke"] = status(401);
+  server["/revoke"] = status(400);
+  await launched(async (a) => {
+    await a.finish();
+    await signOut();
+    await a.finish();
+    assert.equal(auth.state.unrevoked, true);
+    await network("offline");
+    await network("online");
+    assert.deepEqual(inFlight, []);
+    assert.equal(auth.state.unrevoked, true);
+  });
+});
+
+test("a revocation nobody answers gives up after 8 s, and says so", async (t) => {
+  mockClock(t);
+  seed();
+  await launched(async (a) => {
+    await a.finish();
+    await signOut();
+    silence();
+    await pass(t, 7_999);
+    assert.ok(!auth.state.unrevoked);
+    await pass(t, 1);
+    assert.equal(auth.state.status, "signedOut");
+    assert.equal(auth.state.unrevoked, true);
+  });
 });
 
 test("a 401 and a lost refresh keep the session, which opens again online", async () => {

@@ -161,6 +161,7 @@ export class SecureDiscoveryStorage implements DiscoveryStorage {
       authorizationEndpoint: value.authorizationEndpoint,
       tokenEndpoint: value.tokenEndpoint,
       userInfoEndpoint: value.userInfoEndpoint,
+      revocationEndpoint: value.revocationEndpoint,
     };
     await SecureStore.setItemAsync(
       DISCOVERY_STORAGE_KEY,

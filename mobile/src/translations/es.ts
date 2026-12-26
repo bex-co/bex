@@ -637,6 +637,8 @@ export const es = {
     expiredBody:
       "Tu token de acceso caducó mientras bex estaba sin conexión. Vuelve a conectarte para renovarlo de forma segura.",
     retry: "Reintentar",
+    signOutUnconfirmed:
+      "Se cerró la sesión en este dispositivo, pero bex no pudo avisar al servidor. Lo intentará de nuevo cuando recuperes la conexión. Si cierras la app antes, revoca bex mobile en Configuración → Agentes conectados, en dashboard.bex.co.",
     signOut: "Cerrar sesión",
   },
   invite: {

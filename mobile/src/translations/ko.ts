@@ -612,6 +612,8 @@ export const ko = {
     expiredBody:
       "bex가 오프라인인 동안 액세스 토큰이 만료되었습니다. 다시 연결하여 안전하게 갱신하세요.",
     retry: "다시 시도",
+    signOutUnconfirmed:
+      "이 기기는 로그아웃되었지만 bex가 서버에 알리지 못했습니다. 다시 연결되면 자동으로 재시도합니다. 그 전에 앱을 닫는다면 dashboard.bex.co의 설정 → 연결된 에이전트에서 bex mobile의 접근 권한을 취소하세요.",
     signOut: "로그아웃",
   },
   invite: {

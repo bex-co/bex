@@ -55,6 +55,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (network !== "online") return;
     void sessionAlerts.retry();
+    void authManager.retryPendingRevocations();
     // A refresh that lost its connection left the session stored but closed.
     if (authManager.getState().status === "expired")
       void authManager.restore().catch(() => undefined);

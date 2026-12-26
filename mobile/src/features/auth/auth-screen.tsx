@@ -9,6 +9,7 @@ import { MessageScreen } from "@/components/message-screen";
 export function AuthStateScreen({
   titleKey,
   bodyKey,
+  noticeKey,
   actionKey,
   busy = false,
   onAction,
@@ -18,6 +19,7 @@ export function AuthStateScreen({
 }: {
   titleKey: string;
   bodyKey: string;
+  noticeKey?: string;
   actionKey?: string;
   busy?: boolean;
   onAction?: () => void;
@@ -36,6 +38,14 @@ export function AuthStateScreen({
       <Text style={[styles.body, { color: theme.mutedForeground }]}>
         {t(bodyKey)}
       </Text>
+      {noticeKey ? (
+        <Text
+          accessibilityLiveRegion="polite"
+          style={[styles.body, { color: theme.foreground }]}
+        >
+          {t(noticeKey)}
+        </Text>
+      ) : null}
       {children}
       {actionKey && onAction ? (
         <Button
