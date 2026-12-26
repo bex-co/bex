@@ -167,6 +167,19 @@ jobs:
           grep -q $'^HTTP/1.1 403 Forbidden\r$' <<<"$out" && grep -q $'^Connection: keep-alive\r$' <<<"$out" \
             && grep -q $'^Cloudflare encountered an error processing this request: HTTP/1.1 200 OK\r$' <<<"$out" \
             || { echo "an HTTP/1.0 keep-alive connection is not kept after Cloudflare's 403" >&2; exit 1; }
+          # The edge keeps the connection after a transfer coding only for
+          # one "chunked" field: what follows that is served, and what
+          # follows any other is not.
+          for row in '2|Transfer-Encoding: chunked' '1|Transfer-Encoding: chunked\r\nTransfer-Encoding: chunked' '1|Transfer-Encoding: identity'; do
+            body='0\r\n\r\n'; [ "${row#*|}" = 'Transfer-Encoding: identity' ] && body=''
+            exec 3<>/dev/tcp/127.0.0.1/8000
+            printf '%b' "POST /ping HTTP/1.1\r\nHost: probe\r\n${row#*|}\r\n\r\n${body}GET /ping HTTP/1.1\r\nHost: probe\r\nConnection: close\r\n\r\n" >&3
+            out=$(timeout 10 cat <&3)
+            exec 3<&-
+            echo "$out"
+            [ "$(grep -o 'HTTP/1.1 200 OK' <<<"$out" | wc -l)" -eq "${row%%|*}" ] \
+              || { echo "after ${row#*|}, the connection does not serve ${row%%|*} requests in all" >&2; exit 1; }
+          done
           # The file provider's router may load after ping answers.
           for _ in $(seq 10); do
             out=$(curl -sS -H 'Accept-Encoding: gzip' -o "$RUNNER_TEMP/body" -D - http://127.0.0.1:8000/refused)

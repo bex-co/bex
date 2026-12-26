@@ -97,6 +97,12 @@
 # answers still close the connection, as the front's pages do
 # (w8-routine/524).
 #
+# patches/0014-net-http-keep-the-connection-after-a-transfer-coding-only-for-one-chunked-field.patch
+# keeps the connection of a request with a transfer coding only when it has
+# one Transfer-Encoding field, "chunked". Any other the edge serves, with
+# "identity" first or more than one field, gets the answer patch 0010 gives
+# it with "Connection: close", and is the last its connection serves.
+#
 # traefik-patches/ holds bex's patches to Traefik's own source, for an answer
 # Traefik's handlers write, not Go's server:
 #

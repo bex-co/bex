@@ -1,0 +1,283 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Tian Pan <puncsky@gmail.com>
+Date: Sat, 26 Dec 2026 01:00:00 -0800
+Subject: [PATCH 14/14] net/http: keep the connection after a transfer coding
+ only for one "chunked" field
+
+The server keeps the connection of a request with a transfer coding only
+when the request has one Transfer-Encoding field, "chunked". A request
+whose first such field is "identity", or that has more than one, is still
+framed and answered as Render's edge frames and answers it, by the
+Handler or by the edge, but its answer says "Connection: close" and
+nothing behind it on the connection is read. The client gets time to read
+the answer before the connection ends.
+
+Render's edge keeps that connection (bex docs/ADR018/services-lifecycle.md,
+the edge-headers row). A client that follows RFC 9112 sends neither form.
+---
+ src/net/http/edgelast_test.go    | 111 ++++++++++++++++++++++++++++++++++
+ src/net/http/edgerefusal.go      |   2 +-
+ src/net/http/edgerequest.go      |   5 ++
+ src/net/http/edgerequest_test.go |  40 ++++++------
+ src/net/http/request.go          |   5 ++
+ src/net/http/server.go           |   6 +-
+ 6 files changed, 144 insertions(+), 25 deletions(-)
+ create mode 100644 src/net/http/edgelast_test.go
+
+diff --git a/src/net/http/edgelast_test.go b/src/net/http/edgelast_test.go
+new file mode 100644
+index 00000000..827b51af
+--- /dev/null
++++ b/src/net/http/edgelast_test.go
+@@ -0,0 +1,111 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++package http_test
++
++import (
++	"io"
++	. "net/http"
++	"slices"
++	"strings"
++	"sync/atomic"
++	"testing"
++	"time"
++)
++
++// The edge keeps the connection of a request with a transfer coding only
++// when it has one Transfer-Encoding field, "chunked" (bex
++// docs/ADR018/services-lifecycle.md). After any other, "identity" first or
++// more than one field, the request gets the answer it would get, the
++// Handler's or the edge's own, with "Connection: close", and nothing behind
++// it on the connection is read.
++func TestEdgeKeepsConnectionAfterOneChunkedField(t *testing.T) {
++	const chunked = "3\r\nabc\r\n0\r\n\r\n"
++	framings := []struct {
++		what, body string
++		fields     []string
++		kept       bool
++	}{
++		{"identity", "", []string{"Transfer-Encoding: identity"}, false},
++		{"Identity", "", []string{"transfer-encoding: Identity"}, false},
++		{"identity, a chunked body behind it", chunked, []string{"Transfer-Encoding: identity"}, false},
++		{"identity, then chunked", chunked, []string{"Transfer-Encoding: identity", "Transfer-Encoding: chunked"}, false},
++		{"chunked, then identity", chunked, []string{"Transfer-Encoding: chunked", "Transfer-Encoding: identity"}, false},
++		{"chunked twice", chunked, []string{"Transfer-Encoding: chunked", "Transfer-Encoding: chunked"}, false},
++		{"chunked, then an empty one", chunked, []string{"Transfer-Encoding: chunked", "Transfer-Encoding:"}, false},
++		{"chunked", chunked, []string{"Transfer-Encoding: chunked"}, true},
++		{"CHUNKED", chunked, []string{"Transfer-Encoding: CHUNKED"}, true},
++		{"none", "", nil, true},
++	}
++	// Every kind of answer that keeps a connection: the Handler's, the
++	// request's body read or not, with the edge's mark or not, and the
++	// server's own.
++	answers := []struct {
++		what, request, status string
++		tls                   bool // over TLS alone
++	}{
++		{"a Handler that reads the body", "POST /read HTTP/1.1\r\nHost: a.example\r\n", "200", false},
++		{"a Handler that does not", "POST / HTTP/1.1\r\nHost: a.example\r\n", "200", false},
++		{"HEAD", "HEAD / HTTP/1.1\r\nHost: a.example\r\n", "200", false},
++		{"204", "POST /204 HTTP/1.1\r\nHost: a.example\r\n", "204", false},
++		{"the edge's mark", "POST /edge HTTP/1.1\r\nHost: a.example\r\n", "200", false},
++		{"the edge's mark, HTTP/1.0", "POST /edge HTTP/1.0\r\nHost: a.example\r\nConnection: keep-alive\r\n", "200", false},
++		{"HTTP/1.0 with no host", "POST / HTTP/1.0\r\nConnection: keep-alive\r\n", "403", false},
++		{"PURGE of a cut-short escape", "PURGE /%e HTTP/1.1\r\nHost: a.example\r\n", "400", false},
++		{"a cut-short escape", "POST /%e HTTP/1.1\r\nHost: a.example\r\n", "520", true},
++	}
++	for _, l := range []edgeReadListener{edgeReadListeners[0], edgeReadListeners[2]} {
++		var served atomic.Int32 // requests behind another
++		addr := edgeReadServer(t, l, HandlerFunc(func(w ResponseWriter, r *Request) {
++			switch r.URL.Path {
++			case "/read":
++				io.Copy(io.Discard, r.Body)
++			case "/edge":
++				w.Header().Set("Connection", "keep-alive")
++			case "/204":
++				w.WriteHeader(StatusNoContent)
++				return
++			case "/next":
++				served.Add(1)
++			}
++			io.WriteString(w, "ok")
++		}))
++		for _, a := range answers {
++			if a.tls && !l.tls {
++				continue
++			}
++			var keptNames []string // of the header after one chunked field
++			for _, f := range slices.Backward(framings) {
++				what := l.name + ": " + a.what + ": " + f.what
++				request := a.request + strings.Join(append(f.fields, "\r\n"), "\r\n") + f.body
++				if f.fields == nil {
++					request = a.request + "\r\n"
++				}
++				answer, _, closed := edgeReadAll(t, l, addr, request+edgeRequestLine("GET /next HTTP/1.1", "Connection: close"), 10*time.Second)
++				status, header, names, _ := edgeAnswerParts(answer)
++				if keptNames == nil {
++					keptNames = names
++				}
++				want, behind := "close", int32(0)
++				if f.kept {
++					want, behind = "keep-alive", 1
++				}
++				if n := served.Swap(0); !strings.HasPrefix(status, "HTTP/1.1 "+a.status+" ") || header["Connection"] != want || !closed ||
++					n != behind || strings.Count(answer, "HTTP/1.1 ") != int(1+behind) || !slices.Equal(names, keptNames) {
++					t.Errorf("%s: %q, closed %v, %d behind it served; want %s with Connection: %s, its header %q, and %d served", what, answer, closed, n, a.status, want, keptNames, behind)
++				}
++			}
++		}
++
++		// A client that did not ask to close may be sending more: it reads
++		// the whole answer and then the end of the connection.
++		conn := edgeReadDial(t, l, addr)
++		conn.SetDeadline(time.Now().Add(10 * time.Second))
++		io.WriteString(conn, edgeRequestLine("POST / HTTP/1.1", "Transfer-Encoding: identity")+strings.Repeat("a", 64<<10))
++		if answer, err := io.ReadAll(conn); err != nil || !strings.HasSuffix(string(answer), "\r\n\r\nok") {
++			t.Errorf("%s: 64 KiB behind the request: %q, %v; want the whole answer and no error", l.name, answer, err)
++		}
++		conn.Close()
++	}
++}
+diff --git a/src/net/http/edgerefusal.go b/src/net/http/edgerefusal.go
+index e351477e..a5625747 100644
+--- a/src/net/http/edgerefusal.go
++++ b/src/net/http/edgerefusal.go
+@@ -115,7 +115,7 @@ func edgeRefuse(w ResponseWriter, r *Request, refusal httpcommon.EdgeRefusal) {
+ 		order, teardown = edgeFrontOrder, edgeLinger
+ 	case r.edgeNoHost && (r.TLS != nil || !r.edgeBadValue):
+ 		code = StatusForbidden
+-		if r.wantsClose() {
++		if r.wantsClose() || r.edgeLast {
+ 			h.Set("Connection", "close")
+ 		}
+ 		if r.TLS != nil && strings.HasPrefix(r.RequestURI, "/") {
+diff --git a/src/net/http/edgerequest.go b/src/net/http/edgerequest.go
+index d45a83af..36e651ee 100644
+--- a/src/net/http/edgerequest.go
++++ b/src/net/http/edgerequest.go
+@@ -138,6 +138,10 @@ func edgeTarget(target string) (string, bool) {
+ // answers it with its 400 page and a ray of its own, so no Handler ever
+ // sees it, and the body is framed by the length, which is all the edge
+ // waits for before the connection closes.
++//
++// A request whose first field is "identity", or that has more than one, gets
++// the answer it would get and then the connection closes (req.edgeLast),
++// where Render's edge keeps it (bex docs/ADR018/services-lifecycle.md).
+ func edgeFrame(req *Request) (bothLengths bool, err error) {
+ 	te, ok := req.Header["Transfer-Encoding"]
+ 	if !ok {
+@@ -147,6 +151,7 @@ func edgeFrame(req *Request) (bothLengths bool, err error) {
+ 	if !chunked && !ascii.EqualFold(te[0], "identity") {
+ 		return false, &unsupportedTEError{"unsupported transfer encoding: " + strconv.Quote(te[0])}
+ 	}
++	req.edgeLast = !chunked || len(te) > 1
+ 	if _, ok := req.Header["Content-Length"]; ok {
+ 		delete(req.Header, "Transfer-Encoding")
+ 		return true, nil
+diff --git a/src/net/http/edgerequest_test.go b/src/net/http/edgerequest_test.go
+index d6bb1206..bb61c768 100644
+--- a/src/net/http/edgerequest_test.go
++++ b/src/net/http/edgerequest_test.go
+@@ -207,28 +207,30 @@ func TestEdgeFramesBodyAsCloudflare(t *testing.T) {
+ 			body          string
+ 			length        int64
+ 			chunked       bool
++			last          bool // the connection closes after the answer
+ 		}{
+-			{"identity", edgeRequestLine("POST / HTTP/1.1", "Transfer-Encoding: identity"), "", 0, false},
+-			{"Identity", edgeRequestLine("POST / HTTP/1.1", "Transfer-Encoding: Identity"), "", 0, false},
+-			{"identity twice", edgeRequestLine("POST / HTTP/1.1", "Transfer-Encoding: identity", "Transfer-Encoding: identity"), "", 0, false},
+-			{"identity, then chunked", edgeRequestLine("POST / HTTP/1.1", "Transfer-Encoding: identity", "Transfer-Encoding: chunked"), "", 0, false},
+-			{"identity, then gzip", edgeRequestLine("POST / HTTP/1.1", "Transfer-Encoding: identity", "Transfer-Encoding: gzip"), "", 0, false},
+-			{"chunked twice", edgeRequestLine("POST / HTTP/1.1", "Transfer-Encoding: chunked", "Transfer-Encoding: chunked") + chunked, "abc", -1, true},
+-			{"chunked, then identity", edgeRequestLine("POST / HTTP/1.1", "Transfer-Encoding: chunked", "Transfer-Encoding: identity") + chunked, "abc", -1, true},
+-			{"chunked, then gzip", edgeRequestLine("POST / HTTP/1.1", "Transfer-Encoding: chunked", "Transfer-Encoding: gzip") + chunked, "abc", -1, true},
+-			{"CHUNKED", edgeRequestLine("POST / HTTP/1.1", "Transfer-Encoding: CHUNKED") + chunked, "abc", -1, true},
+-			{"chunked", edgeRequestLine("POST / HTTP/1.1", "Transfer-Encoding: chunked") + chunked, "abc", -1, true},
+-			{"HTTP/1.0 identity", edgeRequestLine("POST / HTTP/1.0", "Transfer-Encoding: identity"), "", 0, false},
+-			{"Content-Length", edgeRequestLine("POST / HTTP/1.1", "Content-Length: 3") + "abc", "abc", 3, false},
++			{"identity", edgeRequestLine("POST / HTTP/1.1", "Transfer-Encoding: identity"), "", 0, false, true},
++			{"Identity", edgeRequestLine("POST / HTTP/1.1", "Transfer-Encoding: Identity"), "", 0, false, true},
++			{"identity, a chunked body behind it", edgeRequestLine("POST / HTTP/1.1", "Transfer-Encoding: identity") + chunked, "", 0, false, true},
++			{"identity twice", edgeRequestLine("POST / HTTP/1.1", "Transfer-Encoding: identity", "Transfer-Encoding: identity"), "", 0, false, true},
++			{"identity, then chunked", edgeRequestLine("POST / HTTP/1.1", "Transfer-Encoding: identity", "Transfer-Encoding: chunked"), "", 0, false, true},
++			{"identity, then gzip", edgeRequestLine("POST / HTTP/1.1", "Transfer-Encoding: identity", "Transfer-Encoding: gzip"), "", 0, false, true},
++			{"chunked twice", edgeRequestLine("POST / HTTP/1.1", "Transfer-Encoding: chunked", "Transfer-Encoding: chunked") + chunked, "abc", -1, true, true},
++			{"chunked, then identity", edgeRequestLine("POST / HTTP/1.1", "Transfer-Encoding: chunked", "Transfer-Encoding: identity") + chunked, "abc", -1, true, true},
++			{"chunked, then gzip", edgeRequestLine("POST / HTTP/1.1", "Transfer-Encoding: chunked", "Transfer-Encoding: gzip") + chunked, "abc", -1, true, true},
++			{"CHUNKED", edgeRequestLine("POST / HTTP/1.1", "Transfer-Encoding: CHUNKED") + chunked, "abc", -1, true, false},
++			{"chunked", edgeRequestLine("POST / HTTP/1.1", "Transfer-Encoding: chunked") + chunked, "abc", -1, true, false},
++			{"HTTP/1.0 identity", edgeRequestLine("POST / HTTP/1.0", "Transfer-Encoding: identity"), "", 0, false, true},
++			{"Content-Length", edgeRequestLine("POST / HTTP/1.1", "Content-Length: 3") + "abc", "abc", 3, false, false},
+ 		} {
+ 			what := l.name + ": " + row.what
+ 			answers, _, got := edgeServe(t, l, addr, row.request+edgeRequestLine("GET /next HTTP/1.1", "Connection: close"), &mu, &seen)
+ 			want := []edgeSeen{{"POST", "/", "/", strings.Fields(row.request)[2], row.body, row.length, row.chunked}, {"GET", "/next", "/next", "HTTP/1.1", "", 0, false}}
+-			if strings.Contains(row.request, "HTTP/1.0") {
+-				want = want[:1] // an HTTP/1.0 connection closes after its answer
++			if row.last {
++				want = want[:1]
+ 			}
+-			if len(answers) != len(want) || answers[0].StatusCode != 200 || !slices.Equal(got, want) {
+-				t.Errorf("%s: %d answers, the Handler saw %+v; want %+v", what, len(answers), got, want)
++			if len(answers) != len(want) || answers[0].StatusCode != 200 || answers[0].Close != row.last || !slices.Equal(got, want) {
++				t.Errorf("%s: %d answers, the Handler saw %+v; want %+v and the connection closed after the first: %v", what, len(answers), got, want, row.last)
+ 			}
+ 		}
+ 		// An HTTP/1.0 request's chunked body is read in full before the
+@@ -244,12 +246,6 @@ func TestEdgeFramesBodyAsCloudflare(t *testing.T) {
+ 				t.Errorf("%s: HTTP/1.0 chunked: %d answers, the Handler saw %+v; want %+v and the connection closed", l.name, len(answers), got, want)
+ 			}
+ 		}
+-		// What follows a body "identity" frames as none is the next
+-		// request: a chunked body's size line gets the 400 page.
+-		answers, bodies, got := edgeServe(t, l, addr, edgeRequestLine("POST / HTTP/1.1", "Transfer-Encoding: identity")+chunked, &mu, &seen)
+-		if len(answers) != 2 || answers[0].StatusCode != 200 || answers[1].StatusCode != 400 || bodies[1] != edgeBadRequestPage || len(got) != 1 || got[0].body != "" {
+-			t.Errorf("%s: identity, then a chunked body: %v, the Handler saw %+v; want the Handler's 200 for no body, then the 400 page", l.name, answers, got)
+-		}
+ 		// Any other first coding gets the 501 page, HTTP/1.0's too.
+ 		for _, request := range []string{
+ 			edgeRequestLine("POST / HTTP/1.1", "Transfer-Encoding: gzip", "Transfer-Encoding: chunked") + chunked,
+diff --git a/src/net/http/request.go b/src/net/http/request.go
+index e156b983..a676a1ec 100644
+--- a/src/net/http/request.go
++++ b/src/net/http/request.go
+@@ -372,6 +372,11 @@ type Request struct {
+ 	// edgeFramed reports that the request the edge read declares a body,
+ 	// an empty one too, with a Content-Length or a Transfer-Encoding.
+ 	edgeFramed bool
++
++	// edgeLast reports that the request is the last its connection serves,
++	// whatever answers it: its first Transfer-Encoding field is "identity",
++	// or it has more than one (edgeFrame).
++	edgeLast bool
+ }
+ 
+ // Context returns the request's context. To change the context, use
+diff --git a/src/net/http/server.go b/src/net/http/server.go
+index 259c43c1..2e7d8830 100644
+--- a/src/net/http/server.go
++++ b/src/net/http/server.go
+@@ -1130,7 +1130,7 @@ func (c *conn) readRequest(ctx context.Context) (w *response, err error) {
+ 		// We populate this ahead of time so we're not
+ 		// reading from req.Header after their Handler starts
+ 		// and maybe mutates it (Issue 14940)
+-		wantsClose: req.wantsClose(),
++		wantsClose: req.wantsClose() || req.edgeLast,
+ 	}
+ 	if isH2Upgrade {
+ 		w.closeAfterReply = true
+@@ -2201,7 +2201,9 @@ func (c *conn) serve(ctx context.Context) {
+ 			return
+ 		}
+ 		if !w.shouldReuseConnection() {
+-			if w.requestBodyLimitHit || w.closedRequestBodyEarly() {
++			// bex: a client that did not ask to close may still be
++			// sending, so it gets time to read the answer.
++			if w.requestBodyLimitHit || w.closedRequestBodyEarly() || w.req.edgeLast {
+ 				c.closeWriteAndWait()
+ 			}
+ 			return
