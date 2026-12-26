@@ -27,10 +27,12 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/gorilla/websocket"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
@@ -561,8 +563,8 @@ func TestNegatedInstancePatternFiltersInProjectView(t *testing.T) {
 				projectHistory(t, svc, LogTypeApp, notGQL, start, end),
 				all, tc.want)
 			assertComplement(t, "tail instance "+tc.pattern,
-				projectTail(t, svc, LogTypeApp, isRaw, 400*time.Millisecond),
-				projectTail(t, svc, LogTypeApp, notRaw, 400*time.Millisecond),
+				projectTail(t, svc, LogTypeApp, isRaw),
+				projectTail(t, svc, LogTypeApp, notRaw),
 				all, tc.want)
 		})
 	}
@@ -572,8 +574,6 @@ func TestLiveTailInstancePatternsFollowNewPodsAndDeploys(t *testing.T) {
 	t.Run("followPods relist attaches new matching pod and skips non-matching pod", func(t *testing.T) {
 		resource := "srv-tailpat000000000001"
 		app := logTenantNSApp("web", logTestWS, resource)
-		opened := time.Now().UTC().Truncate(time.Second)
-		stamp := func(d time.Duration) string { return opened.Add(d).Format(time.RFC3339Nano) }
 
 		podInitial := podFor(app.Name, "web-init")
 		podInitial.Namespace = app.Namespace
@@ -584,97 +584,76 @@ func TestLiveTailInstancePatternsFollowNewPodsAndDeploys(t *testing.T) {
 
 		pubMatch := ids.ServiceInstanceID(resource, podMatch.Name)
 		matchPrefix := pubMatch
+		late := []string{"line from late-match"}
 
 		for _, tc := range []struct {
-			name     string
-			selector string
-			wantInit bool
+			name          string
+			selector      string
+			initial, want []string // before the late pods, and once they run
 		}{
-			{"wildcard prefix matching late pod only", matchPrefix + "*", false},
-			{"regex matching late pod only", "/" + matchPrefix + "/", false},
-			{"star matching initial and late pods", "*", true},
-			{"exact id of the late pod only", pubMatch, false},
+			{"wildcard prefix matching late pod only", matchPrefix + "*", nil, late},
+			{"regex matching late pod only", "/" + matchPrefix + "/", nil, late},
+			{"star matching initial and late pods", "*", []string{"line from initial"}, []string{"line from initial", "line from late-match", "line from late-skip"}},
+			{"exact id of the late pod only", pubMatch, nil, late},
 		} {
+			// In a bubble the clock moves only once the tail has nothing left to
+			// do but wait, so ten relists attach every pod they are going to,
+			// however busy the machine is (w36/060).
 			t.Run(tc.name, func(t *testing.T) {
-				lines := map[string][]string{
-					podInitial.Name: {stamp(1*time.Second) + " line from initial"},
-					podMatch.Name:   {stamp(2*time.Second) + " line from late-match"},
-					podSkip.Name:    {stamp(3*time.Second) + " line from late-skip"},
-				}
-				svc := newService(lines, app, podInitial)
-				svc.TailRelistInterval = 15 * time.Millisecond
+				synctest.Test(t, func(t *testing.T) {
+					opened := time.Now().UTC()
+					stamp := func(d time.Duration) string { return opened.Add(d).Format(time.RFC3339Nano) }
+					svc := newService(map[string][]string{
+						podInitial.Name: {stamp(1*time.Second) + " line from initial"},
+						podMatch.Name:   {stamp(2*time.Second) + " line from late-match"},
+						podSkip.Name:    {stamp(3*time.Second) + " line from late-skip"},
+					}, app, podInitial)
+					svc.TailRelistInterval = 15 * time.Millisecond
 
-				var mu sync.Mutex
-				var got []LogEntry
-				ctx, cancel := context.WithCancel(context.Background())
-				defer cancel()
-
-				errCh := make(chan error, 1)
-				go func() {
-					errCh <- svc.FollowLogs(ctx, LogQuery{
-						App:      resource,
-						Types:    []string{LogTypeApp},
-						Instance: []string{tc.selector},
-						Since:    opened,
-					}, func(e LogEntry) error {
-						mu.Lock()
-						got = append(got, e)
-						mu.Unlock()
-						return nil
-					})
-				}()
-
-				// Let the initial attach settle, then create two new pods after subscribe start.
-				time.Sleep(45 * time.Millisecond)
-				if err := svc.Client.Create(context.Background(), podMatch.DeepCopy()); err != nil {
-					t.Fatalf("create podMatch: %v", err)
-				}
-				if err := svc.Client.Create(context.Background(), podSkip.DeepCopy()); err != nil {
-					t.Fatalf("create podSkip: %v", err)
-				}
-
-				deadline := time.Now().Add(2 * time.Second)
-				for time.Now().Before(deadline) {
-					mu.Lock()
-					hasMatch := slices.ContainsFunc(got, func(e LogEntry) bool { return e.Message == "line from late-match" })
-					mu.Unlock()
-					if hasMatch {
-						// Wait two more relist ticks to confirm non-matching pod is still skipped.
-						time.Sleep(50 * time.Millisecond)
-						break
+					var got []string
+					ctx, cancel := context.WithCancel(t.Context())
+					defer cancel()
+					done := make(chan error, 1)
+					go func() {
+						done <- svc.FollowLogs(ctx, LogQuery{
+							App:      resource,
+							Types:    []string{LogTypeApp},
+							Instance: []string{tc.selector},
+							Since:    opened,
+						}, func(e LogEntry) error {
+							got = append(got, e.Message)
+							return nil
+						})
+					}()
+					sentAfterTenRelists := func() []string {
+						time.Sleep(10 * svc.TailRelistInterval)
+						synctest.Wait()
+						return sortedCopy(got)
 					}
-					time.Sleep(15 * time.Millisecond)
-				}
-				cancel()
-				if err := <-errCh; err != nil && !errors.Is(err, context.Canceled) {
-					t.Fatalf("FollowLogs: %v", err)
-				}
 
-				mu.Lock()
-				msgs := make([]string, len(got))
-				for i, e := range got {
-					msgs[i] = e.Message
-				}
-				mu.Unlock()
-
-				if !slices.Contains(msgs, "line from late-match") {
-					t.Fatalf("selector %q missed late matching pod; got %q", tc.selector, msgs)
-				}
-				if tc.wantInit {
-					if !slices.Contains(msgs, "line from initial") || !slices.Contains(msgs, "line from late-skip") {
-						t.Fatalf("selector %q expected all pods; got %q", tc.selector, msgs)
+					if sent := sentAfterTenRelists(); !slices.Equal(sent, tc.initial) {
+						t.Errorf("selector %q sent %q before the late pods, want %q", tc.selector, sent, tc.initial)
 					}
-				} else {
-					if slices.Contains(msgs, "line from initial") || slices.Contains(msgs, "line from late-skip") {
-						t.Fatalf("selector %q leaked non-matching pod; got %q", tc.selector, msgs)
+					for _, pod := range []*corev1.Pod{podMatch, podSkip} {
+						if err := svc.Client.Create(ctx, pod.DeepCopy()); err != nil {
+							t.Fatalf("create %s: %v", pod.Name, err)
+						}
 					}
-				}
+					if sent := sentAfterTenRelists(); !slices.Equal(sent, tc.want) {
+						t.Errorf("selector %q sent %q once the late pods ran, want %q", tc.selector, sent, tc.want)
+					}
+					cancel()
+					if err := <-done; err != nil && !errors.Is(err, context.Canceled) {
+						t.Errorf("FollowLogs: %v", err)
+					}
+				})
 			})
 		}
 	})
 
-	// A build line names no instance (w6/m1163): a star follows the App's
-	// pods, and a deploy created after subscribe narrates nothing onto it.
+	// A deploy's lines, its build's and its rollout's, name no instance
+	// (w6/m1163, w6/m1166): a star follows the App's pods, and a deploy created
+	// after subscribe narrates nothing onto it.
 	t.Run("typeless WebSocket tail with star follows the pods, not a newly created deploy", func(t *testing.T) {
 		app := sampleApp("web")
 		app.Spec.Repo = rolloutRepo
@@ -705,25 +684,10 @@ func TestLiveTailInstancePatternsFollowNewPodsAndDeploys(t *testing.T) {
 		}
 		defer conn.Close()
 
-		// Create a deploy strictly AFTER subscribe opened.
-		go func() {
-			time.Sleep(40 * time.Millisecond)
-			mu.Lock()
-			rows = []DeployProgress{{
-				ID:         "dep-late-wildcard",
-				Generation: 3,
-				Status:     "live",
-				Image:      "docker.io/library/nginx:1.27-alpine",
-				CreatedAt:  opened.Add(2 * time.Second),
-				StartedAt:  opened.Add(3 * time.Second),
-				FinishedAt: opened.Add(4 * time.Second),
-				LiveURLs:   []string{"https://web.onbex.co"},
-			}}
-			mu.Unlock()
-		}()
-
+		// The app line shows the tail is open, however long that took. Only
+		// then is the deploy created, with thirty intervals to narrate a line.
 		var sawApp, sawLive bool
-		_ = conn.SetReadDeadline(time.Now().Add(time.Second))
+		_ = conn.SetReadDeadline(time.Now().Add(30 * time.Second))
 		for {
 			_, payload, err := conn.ReadMessage()
 			if err != nil {
@@ -733,10 +697,23 @@ func TestLiveTailInstancePatternsFollowNewPodsAndDeploys(t *testing.T) {
 			if err := json.Unmarshal(payload, &line); err != nil {
 				t.Fatalf("frame %s: %v", payload, err)
 			}
-			if line.Message == "app stdout" {
+			switch line.Message {
+			case "app stdout":
 				sawApp = true
-			}
-			if line.Message == rendersLive {
+				mu.Lock()
+				rows = []DeployProgress{{
+					ID:         "dep-late-wildcard",
+					Generation: 3,
+					Status:     "live",
+					Image:      "docker.io/library/nginx:1.27-alpine",
+					CreatedAt:  opened.Add(2 * time.Second),
+					StartedAt:  opened.Add(3 * time.Second),
+					FinishedAt: opened.Add(4 * time.Second),
+					LiveURLs:   []string{"https://web.onbex.co"},
+				}}
+				mu.Unlock()
+				_ = conn.SetReadDeadline(time.Now().Add(30 * svc.TailRelistInterval))
+			case rendersLive:
 				sawLive = true
 			}
 		}

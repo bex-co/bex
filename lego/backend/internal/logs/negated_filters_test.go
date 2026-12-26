@@ -164,7 +164,7 @@ func negationProject(t *testing.T) *Service {
 		sampleDatabase(postgresID), databasePod(postgresID, postgresID+"-1"),
 		&appv1alpha1.KeyValue{ObjectMeta: metav1.ObjectMeta{Name: keyValueID, Namespace: "default"}}, keyValuePod(keyValueID, keyValueID+"-0"))
 	f := newFrontendLoki(t, streams...)
-	svc.History = NewLokiSource(f.srv.URL, f.srv.Client())
+	svc.History = NewLokiSource(f.srv.URL, f.client())
 	svc.Projects = &fakeProject{workspace: "tea-home", resources: []savedsearch.Resource{
 		{ID: projectWeb, Name: "storefront", Type: appv1alpha1.TypeWebService},
 		{ID: projectCron, Name: "nightly-report", Type: appv1alpha1.TypeCronJob},
@@ -200,28 +200,19 @@ func projectHistory(t *testing.T, svc *Service, viewType, doc, start, end string
 	return out
 }
 
-// projectTail follows the view on /v1/logs/subscribe?project= for a moment and
-// returns its lines as "resource:message", sorted. The client leaves by
-// cancelling, not by a deadline: a store poll keeps a margin back from a
-// deadline and would read nothing under a short one.
-func projectTail(t *testing.T, svc *Service, viewType, doc string, wait time.Duration) []string {
+// projectTail follows the view on /v1/logs/subscribe?project= until everything
+// due has been sent (serveSubscribe), and returns its lines as
+// "resource:message", sorted.
+func projectTail(t *testing.T, svc *Service, viewType, doc string) []string {
 	t.Helper()
 	mux := http.NewServeMux()
 	svc.RegisterREST(mux)
-	ctx, cancel := context.WithCancel(core.WithIdentity(context.Background(), core.Identity{Subject: "alice", Method: "session"}))
-	defer cancel()
 	q := url.Values{"project": {"prj-observed"}, "type": {viewType}, "filterDocument": {doc}}
-	req := httptest.NewRequest(http.MethodGet, "/v1/logs/subscribe?"+q.Encode(), nil).WithContext(ctx)
+	req := httptest.NewRequest(http.MethodGet, "/v1/logs/subscribe?"+q.Encode(), nil).
+		WithContext(core.WithIdentity(context.Background(), core.Identity{Subject: "alice", Method: "session"}))
 	req.Header.Set("Accept", "text/event-stream")
 	rec := httptest.NewRecorder()
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		mux.ServeHTTP(rec, req)
-	}()
-	time.Sleep(wait)
-	cancel()
-	<-done
+	serveSubscribe(t, mux, rec, req)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("project tail %s => %d %s", doc, rec.Code, rec.Body.String())
 	}
@@ -290,8 +281,8 @@ func TestProjectViewReadsEveryLineButInfo(t *testing.T) {
 	assertComplement(t, "GraphQL level", projectHistory(t, svc, LogTypeApp, isGQL, start, end), history,
 		projectHistory(t, svc, LogTypeApp, `{filters: [], version: 1}`, start, end), want)
 
-	tail := projectTail(t, svc, LogTypeApp, notRaw, 400*time.Millisecond)
-	assertComplement(t, "tail level", projectTail(t, svc, LogTypeApp, isRaw, 400*time.Millisecond), tail, all, want)
+	tail := projectTail(t, svc, LogTypeApp, notRaw)
+	assertComplement(t, "tail level", projectTail(t, svc, LogTypeApp, isRaw), tail, all, want)
 }
 
 // DoD 2: a negated instance excludes its own pod's lines and leaves every
@@ -314,8 +305,8 @@ func TestProjectViewNegatesAnInstanceInItsOwnResourceOnly(t *testing.T) {
 			notGQL, notRaw := viewDocument("INSTANCE", "IS_NOT", tc.instance)
 			assertComplement(t, "GraphQL instance", projectHistory(t, svc, LogTypeApp, isGQL, start, end),
 				projectHistory(t, svc, LogTypeApp, notGQL, start, end), all, tc.want)
-			assertComplement(t, "tail instance", projectTail(t, svc, LogTypeApp, isRaw, 400*time.Millisecond),
-				projectTail(t, svc, LogTypeApp, notRaw, 400*time.Millisecond), all, tc.want)
+			assertComplement(t, "tail instance", projectTail(t, svc, LogTypeApp, isRaw),
+				projectTail(t, svc, LogTypeApp, notRaw), all, tc.want)
 		})
 	}
 }
@@ -351,7 +342,7 @@ func requestProject(t *testing.T) (svc *Service, start, end string) {
 	}
 	svc = newService(nil, sampleApp(projectWeb), podFor(projectWeb, "web-1"))
 	f := newFrontendLoki(t, streams...)
-	svc.History = NewLokiSource(f.srv.URL, f.srv.Client())
+	svc.History = NewLokiSource(f.srv.URL, f.client())
 	svc.RequestPollInterval = 5 * time.Millisecond
 	svc.Projects = &fakeProject{workspace: "tea-home", resources: []savedsearch.Resource{{ID: projectWeb, Name: "storefront", Type: appv1alpha1.TypeWebService}}}
 	return svc, now.Add(-time.Minute).Format(time.RFC3339), now.Add(time.Second).Format(time.RFC3339)
@@ -394,8 +385,8 @@ func TestProjectRequestViewNegatesEveryRequestField(t *testing.T) {
 			notGQL, notRaw := viewDocument(tc.field, "IS_NOT", tc.values...)
 			assertComplement(t, "GraphQL", projectHistory(t, svc, LogTypeRequest, isGQL, start, end),
 				projectHistory(t, svc, LogTypeRequest, notGQL, start, end), all, tc.want)
-			assertComplement(t, "tail", projectTail(t, svc, LogTypeRequest, isRaw, 300*time.Millisecond),
-				projectTail(t, svc, LogTypeRequest, notRaw, 300*time.Millisecond), all, tc.want)
+			assertComplement(t, "tail", projectTail(t, svc, LogTypeRequest, isRaw),
+				projectTail(t, svc, LogTypeRequest, notRaw), all, tc.want)
 		})
 	}
 }

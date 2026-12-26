@@ -481,17 +481,28 @@ test("a full-tier sandbox's terminals and children get the relay's properties, a
   );
 });
 
-// The end state itself, where a JDK is installed (the agent image, CI's
-// runners): a JVM's plain HttpURLConnection and java.net.http.HttpClient,
-// with no Authenticator, reach an HTTPS and an HTTP origin through the relay,
-// and get the 407 straight to the egress proxy.
-test("a JVM's HttpURLConnection and java.net.http.HttpClient reach the egress proxy through the relay", async (t) => {
-  const java = await run("java", ["-version"]).then(
-    () => true,
-    () => false,
+// jdkMajor is the major version of the JDK on PATH, 8 for "1.8.0_504", or
+// undefined where there is none. `java -version` writes to stderr.
+async function jdkMajor(): Promise<number | undefined> {
+  const version = await run("java", ["-version"]).then(
+    ({ stderr }) => / version "(?:1\.)?(\d+)/.exec(stderr)?.[1],
+    () => undefined,
   );
-  if (!java) {
-    t.skip("no JDK here; the JVM clients are not exercised");
+  return version === undefined ? undefined : Number(version);
+}
+
+// The end state itself, where JDK 11 or later is installed (the agent image,
+// CI's runners, where it must run): a JVM's plain HttpURLConnection and
+// java.net.http.HttpClient, with no Authenticator, reach an HTTPS and an HTTP
+// origin through the relay, and get the 407 straight to the egress proxy.
+test("a JVM's HttpURLConnection and java.net.http.HttpClient reach the egress proxy through the relay", async (t) => {
+  // The first JDK with java.net.http, `keytool -groupname` and `java Probe.java`.
+  const needed = 11;
+  const major = await jdkMajor();
+  if (major === undefined || major < needed) {
+    const reason = `needs JDK ${needed} or later, and ${major === undefined ? "none is" : `JDK ${major} is`} on PATH; the JVM clients are not exercised`;
+    assert.ok(!process.env.CI, reason);
+    t.skip(reason);
     return;
   }
   const config = await tempConfig();

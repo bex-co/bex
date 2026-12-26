@@ -459,13 +459,34 @@ const wsProxyHandshake = "GET http://plain.example.com%s HTTP/1.1\r\nHost: plain
 // w8-routine/442: a ws:// handshake sent through HTTP_PROXY reaches the
 // upstream as a handshake, its 101 reaches the sandbox, and the stream then
 // flows both ways, charged to the session, as over direct egress.
+//
+// A busy machine can hold a message up for the whole idle timeout, and the
+// proxy is then right to close the stream. Such a run says nothing about the
+// proxy, so it is repeated with twice the timeout (w36/060).
 func TestPlainHTTPWebSocketUpgradeIsRelayed(t *testing.T) {
+	var heldUp error
+	for idle := 300 * time.Millisecond; idle < 3*time.Second; idle *= 2 {
+		if heldUp = relayWebSocket(t, idle); heldUp == nil {
+			return
+		}
+	}
+	t.Fatalf("every run ended on a message that took the whole idle timeout, the last on %v", heldUp)
+}
+
+// relayWebSocket fails the test unless a proxy with this idle timeout relays a
+// WebSocket as TestPlainHTTPWebSocketUpgradeIsRelayed says. It returns an error
+// when the stream ended, but only once a message had taken the idle timeout.
+func relayWebSocket(t *testing.T, idle time.Duration) error {
 	echo := &gatewaytest.WebSocketEcho{}
 	upstream := httptest.NewServer(echo)
 	t.Cleanup(upstream.Close)
-	h := newHarness(t, upstream.Listener.Addr().String(), func(b *egressproxy.Broker) { b.IdleTimeout = 300 * time.Millisecond })
+	h := newHarness(t, upstream.Listener.Addr().String(), func(b *egressproxy.Broker) { b.IdleTimeout = idle })
 
 	conn := h.dialProxy(t)
+	// Bytes last moved through the proxy at moved or later, so a stream that
+	// ends within the idle timeout of it was not idle.
+	moved := time.Now()
+	wasIdle := func() bool { return time.Since(moved) >= idle }
 	// The first frame rides in the same write as the handshake, so the proxy
 	// must hand bytes it already buffered to the stream.
 	frame := []byte{0x81, 0x85, 1, 2, 3, 4, 'h' ^ 1, 'e' ^ 2, 'l' ^ 3, 'l' ^ 4, 'o' ^ 1}
@@ -482,22 +503,32 @@ func TestPlainHTTPWebSocketUpgradeIsRelayed(t *testing.T) {
 		t.Fatalf("handshake answered %d %v, want the upstream's 101", response.StatusCode, response.Header)
 	}
 	got := make([]byte, len(frame))
-	if _, err := io.ReadFull(reader, got); err != nil || !bytes.Equal(got, frame) {
+	_, err = io.ReadFull(reader, got)
+	if err != nil && wasIdle() {
+		return fmt.Errorf("the first frame: %w", err)
+	}
+	if err != nil || !bytes.Equal(got, frame) {
 		t.Fatalf("frame echo = %v %v, want %v", got, err, frame)
 	}
 	// Traffic for longer than the idle timeout keeps the stream open, and
 	// what follows the 101 is the stream's, even when it reads as HTTP.
 	relayed := 2 * len(frame)
 	for i := range 5 {
-		time.Sleep(100 * time.Millisecond)
+		time.Sleep(idle / 3)
 		message := fmt.Sprintf("GET /next-%d HTTP/1.1\r\nHost: plain.example.com\r\n\r\n", i)
-		if _, err := io.WriteString(conn, message); err != nil {
-			t.Fatal(err)
-		}
+		sent := time.Now()
 		got := make([]byte, len(message))
-		if _, err := io.ReadFull(reader, got); err != nil || string(got) != message {
+		_, err := io.WriteString(conn, message)
+		if err == nil {
+			_, err = io.ReadFull(reader, got)
+		}
+		if err != nil && wasIdle() {
+			return fmt.Errorf("message %d: %w", i, err)
+		}
+		if err != nil || string(got) != message {
 			t.Fatalf("message %d echo = %q %v", i, got, err)
 		}
+		moved = sent
 		relayed += 2 * len(message)
 	}
 	// A stream idle for the idle timeout closes.
@@ -505,8 +536,8 @@ func TestPlainHTTPWebSocketUpgradeIsRelayed(t *testing.T) {
 	if _, err := reader.ReadByte(); err == nil {
 		t.Fatal("an idle stream still delivered bytes")
 	}
-	if waited := time.Since(start); waited > 3*time.Second {
-		t.Fatalf("idle stream closed after %s, want about the 300ms idle timeout", waited)
+	if waited := time.Since(start); waited > idle+3*time.Second {
+		t.Fatalf("idle stream closed after %s, want about the %s idle timeout", waited, idle)
 	}
 
 	seen := echo.Handshakes()
@@ -537,6 +568,7 @@ func TestPlainHTTPWebSocketUpgradeIsRelayed(t *testing.T) {
 		t.Fatalf("refused upgrade: %v %v, want the upstream's 400", response, err)
 	}
 	_ = response.Body.Close()
+	return nil
 }
 
 // A 101 to a request that asked for no upgrade is the proxy's 502, never a

@@ -85,6 +85,17 @@ func newFrontendLoki(t *testing.T, streams ...fakeStream) *frontendLoki {
 	return f
 }
 
+// client answers as f.srv does, without a connection, so a tail that reads f
+// can run in serveSubscribe's bubble: the bubble's clock stands still for as
+// long as a real connection is open.
+func (f *frontendLoki) client() *http.Client {
+	return &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		rec := httptest.NewRecorder()
+		f.handle(rec, r)
+		return rec.Result(), nil
+	})}
+}
+
 func (f *frontendLoki) handle(w http.ResponseWriter, r *http.Request) {
 	v := r.URL.Query()
 	f.mu.Lock()
