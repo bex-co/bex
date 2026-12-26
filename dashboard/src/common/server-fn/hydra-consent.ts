@@ -137,32 +137,43 @@ export type ConsentErrorResult = {
   /** Only set for `scope_required` — the exact capability scopes the client
    * must additionally request (round-14 #1's developer-facing detail). */
   requiredScopes?: string[];
+  /** Only set for `wrong_user`: ConsentView's `switchAccountUrl`. The page
+   * names neither account: the one signed in did not start this. */
+  switchAccountUrl?: string;
 };
 
+/** The codes a URL may name. Not `wrong_user`, whose page needs the request
+ * looked up. */
 const CONSENT_ERROR_CODES = new Set<ConsentErrorCode>([
   "pkce_required",
   "scope_required",
   "not_configured",
   "headless_accept_failed",
-  "wrong_user",
 ]);
 
 function isConsentErrorCode(value: string): value is ConsentErrorCode {
   return CONSENT_ERROR_CODES.has(value as ConsentErrorCode);
 }
 
-/** Redirects a POST failure back to the GET endpoint so it renders inside
- * AuthPageShell — the same shape the existing accept/reject retry redirect
- * below already uses. */
+/** Redirects a POST that decided nothing back to the GET endpoint, which
+ * answers for the browser as it is now. */
+function redirectToConsent(
+  challenge: string,
+  params: Record<string, string> = {},
+): Response {
+  const query = new URLSearchParams({
+    consent_challenge: challenge,
+    ...params,
+  });
+  return localRedirect(`/auth/consent?${query}`, 303);
+}
+
+/** The same for a failure the GET endpoint renders inside AuthPageShell. */
 function redirectToConsentError(
   challenge: string,
   code: ConsentErrorCode,
 ): Response {
-  const query = new URLSearchParams({
-    consent_challenge: challenge,
-    consent_error: code,
-  });
-  return localRedirect(`/auth/consent?${query}`, 303);
+  return redirectToConsent(challenge, { consent_error: code });
 }
 
 /** One comma-separated client-id env registry, parsed per call (the env is
@@ -580,8 +591,9 @@ function switchAccountURL(consent: OAuth2ConsentRequest): string | undefined {
     "prompt",
     asksPrompt(consent.request_url, "consent") ? "login consent" : "login",
   );
-  // The switch is the choice.
+  // The switch is the choice, and `login_hint` names the account it leaves.
   params.delete(SELECT_ACCOUNT_HINT.name);
+  params.delete("login_hint");
   return authorize.toString();
 }
 
@@ -1123,7 +1135,12 @@ export async function handleConsent(
     );
   }
   if (!session) return loginFirst(consentChallenge, aal2Required);
-  if (wrongUser) return { errorCode: "wrong_user" };
+  if (wrongUser) {
+    return {
+      errorCode: "wrong_user",
+      switchAccountUrl: switchAccountURL(consent),
+    };
+  }
 
   // `prompt=none` allows no page (OIDC Core §3.1.2.6).
   const consentRequired = () =>
@@ -1262,15 +1279,19 @@ export async function handleConsentDecision(
     return redirectToConsentError(consentChallenge, "not_configured");
   }
 
-  if (!csrfTokenMatches(csrfToken, consentChallenge, session.id)) {
-    return refuse("consent refused: bad csrf token");
-  }
-
   let consent: OAuth2ConsentRequest;
   try {
     consent = await hydra.getOAuth2ConsentRequest({ consentChallenge });
   } catch {
     return refuse("consent refused: stale or unknown challenge");
+  }
+  // Another account signed in since the page was shown. Before the token, which
+  // covers the session's id and so never matches then.
+  if (consent.subject && consent.subject !== session.identity?.id) {
+    return redirectToConsent(consentChallenge);
+  }
+  if (!csrfTokenMatches(csrfToken, consentChallenge, session.id)) {
+    return refuse("consent refused: bad csrf token");
   }
   if (!pkceSatisfied(consent)) {
     return redirectToConsentError(consentChallenge, "pkce_required");
@@ -1290,20 +1311,12 @@ export async function handleConsentDecision(
   if (!audienceScopeSatisfied(grant)) {
     return redirectToConsentError(consentChallenge, "scope_required");
   }
-  if (consent.subject && consent.subject !== session.identity?.id) {
-    return redirectToConsentError(consentChallenge, "wrong_user");
-  }
 
   // A failed accept/reject bounces back to the consent page with an error the
   // human can see, rather than stranding them on a bare 502 (the challenge is
   // still live — retrying is the right move).
-  const retry = () => {
-    const query = new URLSearchParams({
-      consent_challenge: consentChallenge,
-      [RETRY_PARAM]: "1",
-    });
-    return localRedirect(`/auth/consent?${query}`, 303);
-  };
+  const retry = () =>
+    redirectToConsent(consentChallenge, { [RETRY_PARAM]: "1" });
 
   // docs/ADR088 §4: the ops-workspace gate guards the human path too — the
   // SAME resolveOpsGate the headless path runs (the pkceSatisfied precedent),

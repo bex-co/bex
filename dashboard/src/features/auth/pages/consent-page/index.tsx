@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ComponentProps } from "react";
 import { getRouteApi } from "@tanstack/react-router";
 import {
   AlertTriangle,
@@ -36,7 +36,7 @@ import {
   SCOPE_WRITE,
 } from "@/common/lib/oauth-scopes";
 import type {
-  ConsentErrorCode,
+  ConsentErrorResult,
   ConsentView,
 } from "@/common/server-fn/hydra-consent";
 
@@ -49,11 +49,10 @@ const route = getRouteApi("/auth/consent");
  * (which still renders the full consent card so a human can retry their own
  * approve/deny). */
 function consentErrorCopy(
-  code: ConsentErrorCode | null,
-  requiredScopes: string[] | null,
+  error: ConsentErrorResult | null,
   t: ReturnType<typeof useTranslations>["t"],
 ): { title: string; subtitle: string } {
-  switch (code) {
+  switch (error?.errorCode) {
     case "pkce_required":
       return {
         title: t("auth.consentInvalidRequestTitle"),
@@ -63,7 +62,7 @@ function consentErrorCopy(
       return {
         title: t("auth.consentInvalidRequestTitle"),
         subtitle: t("auth.consentScopeRequiredSubtitle", {
-          scopes: (requiredScopes ?? []).join(", "),
+          scopes: (error.requiredScopes ?? []).join(", "),
         }),
       };
     case "not_configured":
@@ -92,6 +91,28 @@ function useSwitchAccount(url: string | undefined) {
   const { signOut, signingOut } = useSignOutTo(url);
   const hydrated = useIsHydrated();
   return { signOut, signingOut, disabled: signingOut || !hydrated };
+}
+
+function UseAnotherAccountButton({
+  signOut,
+  signingOut,
+  disabled,
+  variant,
+}: ReturnType<typeof useSwitchAccount> &
+  Pick<ComponentProps<typeof Button>, "variant">) {
+  const { t } = useTranslations();
+  return (
+    <Button
+      type="button"
+      variant={variant}
+      aria-busy={signingOut}
+      disabled={disabled}
+      onClick={signOut}
+    >
+      {signingOut && <Loader2 className="animate-spin" />}
+      {t("auth.consentUseAnotherAccount")}
+    </Button>
+  );
 }
 
 /**
@@ -161,9 +182,7 @@ function ChooseAccount({
   onContinue: () => void;
 }) {
   const { t } = useTranslations();
-  const { signOut, signingOut, disabled } = useSwitchAccount(
-    consent.switchAccountUrl,
-  );
+  const switchAccount = useSwitchAccount(consent.switchAccountUrl);
   return (
     <AuthPageShell
       title={t("auth.consentChooseAccountTitle")}
@@ -175,7 +194,7 @@ function ChooseAccount({
         <Button
           type="button"
           className="h-auto min-h-9 whitespace-normal break-all"
-          disabled={disabled}
+          disabled={switchAccount.disabled}
           onClick={onContinue}
         >
           <EmailText>
@@ -184,17 +203,42 @@ function ChooseAccount({
             })}
           </EmailText>
         </Button>
-        <Button
-          type="button"
-          variant="outline"
-          aria-busy={signingOut}
-          disabled={disabled}
-          onClick={signOut}
-        >
-          {signingOut && <Loader2 className="animate-spin" />}
-          {t("auth.consentUseAnotherAccount")}
-        </Button>
+        <UseAnotherAccountButton {...switchAccount} variant="outline" />
       </div>
+    </AuthPageShell>
+  );
+}
+
+/** A request the page cannot decide on (`error`), or one that has no view yet
+ * because the document is about to load again (`loading`). */
+function ConsentError({
+  error,
+  loading,
+}: {
+  error: ConsentErrorResult | null;
+  loading: boolean;
+}) {
+  const { t } = useTranslations();
+  const switchAccount = useSwitchAccount(error?.switchAccountUrl);
+  const { title, subtitle } = consentErrorCopy(error, t);
+  return (
+    <AuthPageShell title={title} subtitle={subtitle}>
+      {!loading && (
+        <div className="flex flex-wrap justify-center gap-3">
+          <Button asChild variant="outline">
+            <a href="/">{t("common.goHome")}</a>
+          </Button>
+          {/* The challenge is still live, so the same URL can answer. */}
+          {error?.errorCode === "session_unavailable" && (
+            <Button onClick={() => window.location.reload()}>
+              {t("common.tryAgain")}
+            </Button>
+          )}
+          {error?.switchAccountUrl && (
+            <UseAnotherAccountButton {...switchAccount} />
+          )}
+        </div>
+      )}
     </AuthPageShell>
   );
 }
@@ -208,8 +252,7 @@ function ChooseAccount({
  * submission carrying the challenge-bound CSRF token.
  */
 export default function ConsentPage() {
-  const { consent, consentErrorCode, consentRequiredScopes } =
-    route.useLoaderData();
+  const { consent, consentError } = route.useLoaderData();
   const { consent_challenge: challenge } = route.useSearch();
   const { t } = useTranslations();
   const [submitting, setSubmitting] = useState(false);
@@ -220,36 +263,15 @@ export default function ConsentPage() {
   // returns (login-page navigates to `next`) — leaves the page with a challenge
   // and no view: reload it as a document so the handler can answer. Terminates
   // after one hop: the document response either renders the view or redirects.
-  // A recovered error code means the handler already answered — never
-  // re-trigger the reload loop for it.
-  const needsDocumentLoad = !consent && !consentErrorCode && !!challenge;
+  // A recovered error means the handler already answered — never re-trigger
+  // the reload loop for it.
+  const needsDocumentLoad = !consent && !consentError && !!challenge;
   useEffect(() => {
     if (needsDocumentLoad) window.location.replace(window.location.href);
   }, [needsDocumentLoad]);
 
   if (!consent) {
-    const { title, subtitle } = consentErrorCopy(
-      consentErrorCode,
-      consentRequiredScopes,
-      t,
-    );
-    return (
-      <AuthPageShell title={title} subtitle={subtitle}>
-        {!needsDocumentLoad && (
-          <div className="flex justify-center gap-3">
-            <Button asChild variant="outline">
-              <a href="/">{t("common.goHome")}</a>
-            </Button>
-            {/* The challenge is still live, so the same URL can answer. */}
-            {consentErrorCode === "session_unavailable" && (
-              <Button onClick={() => window.location.reload()}>
-                {t("common.tryAgain")}
-              </Button>
-            )}
-          </div>
-        )}
-      </AuthPageShell>
-    );
+    return <ConsentError error={consentError} loading={needsDocumentLoad} />;
   }
 
   // A page that comes back after a failed decision was past this step.

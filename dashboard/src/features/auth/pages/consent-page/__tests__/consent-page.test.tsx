@@ -3,6 +3,7 @@ import { renderToString } from "react-dom/server";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import type {
   ConsentErrorCode,
+  ConsentErrorResult,
   ConsentView,
 } from "@/common/server-fn/hydra-consent";
 
@@ -11,8 +12,7 @@ import type {
 // that data directly, with no router mount and no Hydra.
 const routeData = vi.hoisted(() => ({
   consent: null as ConsentView | null,
-  consentErrorCode: null as ConsentErrorCode | null,
-  consentRequiredScopes: null as string[] | null,
+  consentError: null as ConsentErrorResult | null,
   challenge: undefined as string | undefined,
 }));
 vi.mock("@tanstack/react-router", async (orig) => ({
@@ -20,8 +20,7 @@ vi.mock("@tanstack/react-router", async (orig) => ({
   getRouteApi: () => ({
     useLoaderData: () => ({
       consent: routeData.consent,
-      consentErrorCode: routeData.consentErrorCode,
-      consentRequiredScopes: routeData.consentRequiredScopes,
+      consentError: routeData.consentError,
     }),
     useSearch: () => ({ consent_challenge: routeData.challenge }),
   }),
@@ -57,8 +56,7 @@ const assign = vi.fn();
 
 beforeEach(() => {
   routeData.consent = null;
-  routeData.consentErrorCode = null;
-  routeData.consentRequiredScopes = null;
+  routeData.consentError = null;
   routeData.challenge = undefined;
   replace.mockClear();
   reload.mockClear();
@@ -254,7 +252,7 @@ describe("ConsentPage", () => {
     "renders the %s error state with its own copy",
     (code, expectedTitle) => {
       routeData.consent = null;
-      routeData.consentErrorCode = code;
+      routeData.consentError = { errorCode: code };
       routeData.challenge = "challenge-1";
 
       render(<ConsentPage />);
@@ -265,12 +263,10 @@ describe("ConsentPage", () => {
 
   it("names the missing capability scopes on a scope_required refusal (round-14 #1)", () => {
     routeData.consent = null;
-    routeData.consentErrorCode = "scope_required";
-    routeData.consentRequiredScopes = [
-      "bex.read",
-      "bex.write",
-      "bex.sensitive",
-    ];
+    routeData.consentError = {
+      errorCode: "scope_required",
+      requiredScopes: ["bex.read", "bex.write", "bex.sensitive"],
+    };
     routeData.challenge = "challenge-1";
 
     render(<ConsentPage />);
@@ -284,7 +280,7 @@ describe("ConsentPage", () => {
   });
 
   it("offers a retry of the same URL when the session could not be checked (w39/m3)", () => {
-    routeData.consentErrorCode = "session_unavailable";
+    routeData.consentError = { errorCode: "session_unavailable" };
     routeData.challenge = "challenge-1";
 
     render(<ConsentPage />);
@@ -297,13 +293,45 @@ describe("ConsentPage", () => {
 
   it("never reloads a recovered error code — the handler already answered", () => {
     routeData.consent = null;
-    routeData.consentErrorCode = "wrong_user";
+    routeData.consentError = { errorCode: "wrong_user" };
     routeData.challenge = "challenge-1";
 
     render(<ConsentPage />);
 
     expect(replace).not.toHaveBeenCalled();
     expect(screen.getByRole("link")).toHaveAttribute("href", "/");
+  });
+
+  describe("in a browser signed in with another account", () => {
+    const useAnother = () =>
+      screen.queryByRole("button", { name: "Use another account" });
+
+    it("signs the browser out, then restarts the request", async () => {
+      routeData.consentError = {
+        errorCode: "wrong_user",
+        switchAccountUrl: SWITCH_URL,
+      };
+      routeData.challenge = "challenge-1";
+      let signedOut = () => {};
+      endBrowserSession.mockImplementation(
+        () => new Promise<void>((resolve) => (signedOut = resolve)),
+      );
+      render(<ConsentPage />);
+
+      fireEvent.click(useAnother()!);
+      expect(endBrowserSession).toHaveBeenCalledOnce();
+      expect(useAnother()).toBeDisabled();
+      expect(assign).not.toHaveBeenCalled();
+      signedOut();
+      await waitFor(() => expect(assign).toHaveBeenCalledWith(SWITCH_URL));
+    });
+
+    it("has no button for a request that cannot be restarted", () => {
+      routeData.consentError = { errorCode: "wrong_user" };
+      routeData.challenge = "challenge-1";
+      render(<ConsentPage />);
+      expect(useAnother()).not.toBeInTheDocument();
+    });
   });
 
   describe("the account that grants the access", () => {

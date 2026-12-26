@@ -1,7 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { translatedTitleHead } from "@/common/lib/document-head";
 import type {
-  ConsentErrorCode,
+  ConsentErrorResult,
   ConsentView,
 } from "@/common/server-fn/hydra-consent";
 import ConsentPage from "@/features/auth/pages/consent-page";
@@ -32,20 +32,11 @@ export const Route = createFileRoute("/auth/consent")({
             // the first branch's literal shape and rejects the second.
             const context: {
               consent: ConsentView | null;
-              consentErrorCode: ConsentErrorCode | null;
-              consentRequiredScopes: string[] | null;
+              consentError: ConsentErrorResult | null;
             } =
               "errorCode" in result
-                ? {
-                    consent: null,
-                    consentErrorCode: result.errorCode,
-                    consentRequiredScopes: result.requiredScopes ?? null,
-                  }
-                : {
-                    consent: result,
-                    consentErrorCode: null,
-                    consentRequiredScopes: null,
-                  };
+                ? { consent: null, consentError: result }
+                : { consent: result, consentError: null };
             return next({ context });
           });
         },
@@ -74,20 +65,13 @@ export const Route = createFileRoute("/auth/consent")({
     serverContext,
   }): {
     consent: ConsentView | null;
-    consentErrorCode: ConsentErrorCode | null;
-    consentRequiredScopes: string[] | null;
+    consentError: ConsentErrorResult | null;
   } => {
     const ctx = serverContext as
-      | {
-          consent?: ConsentView;
-          consentErrorCode?: ConsentErrorCode;
-          consentRequiredScopes?: string[];
-        }
-      | undefined;
+      { consent?: ConsentView; consentError?: ConsentErrorResult } | undefined;
     return {
       consent: ctx?.consent ?? null,
-      consentErrorCode: ctx?.consentErrorCode ?? null,
-      consentRequiredScopes: ctx?.consentRequiredScopes ?? null,
+      consentError: ctx?.consentError ?? null,
     };
   },
   component: ConsentPage,

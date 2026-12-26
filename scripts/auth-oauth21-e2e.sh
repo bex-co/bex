@@ -63,7 +63,9 @@
 # Leg extra/switch: a signed-in browser hands an authorization to another
 # account. A client that asks (`screen_hint=select_account`, the mobile app's
 # first sign-in after its Log out) gets a choice before Approve; the restarted request
-# reaches an empty sign-in form and finishes at the client's own callback.
+# reaches an empty sign-in form and finishes at the client's own callback. A page
+# whose browser has since signed in as somebody else answers its form with the
+# wrong-account page, which has the same switch.
 #
 # Leg extra/wider: a remembered approval skips the page only for what it covers;
 # anything wider is asked again, is listed under Connected Agents, and stays
@@ -476,6 +478,11 @@ print(parse_qs(urlparse('$1').query).get('$2', [''])[0])
 "
 }
 
+# The dashboard's own redirects name a path, which a browser resolves.
+resolve() { # url location -> absolute url on stdout
+  python3 -c 'import sys, urllib.parse as u; print(u.urljoin(*sys.argv[1:]))' "$1" "$2"
+}
+
 # Walk redirects like a browser would, with a cookie jar, stopping at the agent's
 # callback (a refused loopback — never actually fetched) or at any page that
 # renders (login page, consent page). The final URL lands on stdout; the last
@@ -489,8 +496,7 @@ follow() { # url jar [callback] -> final url on stdout
     curl -s -o "$TMP/page.html" -D "$TMP/page.head" -c "$jar" -b "$jar" "$url"
     loc="$(grep -i '^location:' "$TMP/page.head" | tr -d '\r' | cut -d' ' -f2 | tail -1)"
     [ -z "$loc" ] && break
-    # The dashboard's own redirects name a path; a browser resolves it.
-    url="$(python3 -c 'import sys, urllib.parse as u; print(u.urljoin(*sys.argv[1:]))' "$url" "$loc")"
+    url="$(resolve "$url" "$loc")"
   done
   echo "$url"
 }
@@ -562,14 +568,18 @@ print(next(n['attributes']['value'] for n in f['ui']['nodes'] if n['attributes']
     "$action"
 }
 
-# Sign a fresh browser in the way a person signs in at the dashboard: the login
-# page's own flow, with no login challenge, so Hydra never sees it (w7/079).
-dashboard_sign_in() { # jar
+# Sign a browser in at the dashboard's own login page: no login challenge.
+session_sign_in() { # jar
   local flow submit
   flow="$(curl -s -c "$1" -b "$1" -H 'Accept: application/json' "$KRATOS_PUB/self-service/login/browser?return_to=$DASH/")"
   submit="$(password_submit "$flow" "$1")"
   echo "$submit" | python3 -c "import sys,json; assert json.load(sys.stdin)['session']['active']" ||
     { echo "error: the dashboard sign-in did not yield a session: $(echo "$submit" | head -c 300)" >&2; return 1; }
+}
+
+# The same for a fresh browser, which Hydra has then never seen (w7/079).
+dashboard_sign_in() { # jar
+  session_sign_in "$1" || return 1
   grep -q ory_hydra_session "$1" && { echo "error: a dashboard sign-in left a Hydra login cookie" >&2; return 1; }
   return 0
 }
@@ -623,7 +633,7 @@ consent_decide() { # decision jar [callback] -> final url on stdout (page.html m
     "$DASH/auth/consent"
   loc="$(grep -i '^location:' "$TMP/decide.head" | tr -d '\r' | cut -d' ' -f2 | tail -1)"
   [ -n "$loc" ] || { echo "error: consent decision did not redirect: $(head -1 "$TMP/decide.head")" >&2; return 1; }
-  follow "$loc" "$jar" "$callback"
+  follow "$(resolve "$DASH/auth/consent" "$loc")" "$jar" "$callback"
 }
 
 expect_at() { # expected-url-prefix actual-url what-went-wrong
@@ -929,6 +939,11 @@ a = next(n["attributes"] for n in f["ui"]["nodes"] if n["attributes"].get("name"
 print(bool(f.get("refresh")), a["type"], a.get("value") or "")
 '
 }
+sign_out() { # jar: end the browser's session, as the page's buttons do
+  local url
+  url="$(curl -sf -b "$1" -c "$1" -H 'Accept: application/json' "$KRATOS_PUB/self-service/logout/browser" | python3 -c 'import sys,json; print(json.load(sys.stdin)["logout_url"])')"
+  curl -s -o /dev/null -b "$1" -c "$1" "$url"
+}
 JAR_SWITCH="$TMP/switch.jar"
 dashboard_sign_in "$JAR_SWITCH"
 final="$(agent_authorize bex-mobile "$MOBILE_REDIRECT" "$MOBILE_SCOPE" state-switch "$JAR_SWITCH" "&audience=$RESOURCE$MOBILE_CHOOSE")"
@@ -941,8 +956,7 @@ final="$(follow "$SWITCH_URL" "$JAR_SWITCH" "$MOBILE_REDIRECT")"
 form="$(login_form "$final" "$JAR_SWITCH")"
 [ "${form%% *}" = "True" ] ||
   { echo "error: over a live session the sign-in form is '$form', want one that re-authenticates: the page may no longer need to sign out first" >&2; exit 1; }
-LOGOUT_URL="$(curl -sf -b "$JAR_SWITCH" -c "$JAR_SWITCH" -H 'Accept: application/json' "$KRATOS_PUB/self-service/logout/browser" | python3 -c 'import sys,json; print(json.load(sys.stdin)["logout_url"])')"
-curl -s -o /dev/null -b "$JAR_SWITCH" -c "$JAR_SWITCH" "$LOGOUT_URL"
+sign_out "$JAR_SWITCH"
 final="$(follow "$SWITCH_URL" "$JAR_SWITCH" "$MOBILE_REDIRECT")"
 expect_at "$DASH/auth/login" "$final" "the restarted authorization did not ask for a sign-in"
 form="$(login_form "$final" "$JAR_SWITCH")"
@@ -958,7 +972,27 @@ agent_token "$final" bex-mobile "$MOBILE_REDIRECT"
 curl -sf -X POST --data-urlencode "token=$(token_field access_token)" "$HYDRA_ADM/admin/oauth2/introspect" |
   python3 -c "import sys,json; t=json.load(sys.stdin); assert t['active'] and t['sub'] == '$OTHER_ID', t" ||
   { echo "error: the token is not the second account's" >&2; exit 1; }
-echo "  ✓ a choice before Approve; signed out, an empty form; the second account's token at the app's callback with its state"
+# The second account's page, and the first account signed in from another tab
+# before its Approve.
+final="$(agent_authorize bex-mobile "$MOBILE_REDIRECT" "$MOBILE_SCOPE" state-wrong "$JAR_SWITCH" "&audience=$RESOURCE&login_hint=$OTHER_EMAIL")"
+expect_at "$DASH/auth/consent" "$final" "the second account's authorization did not stop at the consent page"
+sign_out "$JAR_SWITCH"
+session_sign_in "$JAR_SWITCH"
+final="$(consent_decide approve "$JAR_SWITCH" "$MOBILE_REDIRECT")"
+expect_at "$DASH/auth/consent" "$final" "an Approve under another account's session did not come back to the consent page"
+grep -q "Signed in as the wrong account" "$TMP/page.html" && grep -q "Use another account" "$TMP/page.html" &&
+  ! grep -q "${OTHER_EMAIL%@*}" "$TMP/page.html" ||
+  { echo "error: that page is not the wrong-account page with its switch, or it names the account that asked" >&2; exit 1; }
+SWITCH_URL="$(switch_url)"
+sign_out "$JAR_SWITCH"
+final="$(follow "$SWITCH_URL" "$JAR_SWITCH" "$MOBILE_REDIRECT")"
+expect_at "$DASH/auth/login" "$final" "the wrong-account page's switch did not ask for a sign-in"
+final="$(USER_EMAIL="$OTHER_EMAIL" login_if_asked "$final" "$JAR_SWITCH" "$MOBILE_REDIRECT")"
+expect_at "$DASH/auth/consent" "$final" "the account that asked did not get its consent page back"
+final="$(consent_decide approve "$JAR_SWITCH" "$MOBILE_REDIRECT")"
+[ "$(qparam "$final" state)" = "state-wrong" ] && [ -n "$(qparam "$final" code)" ] ||
+  { echo "error: approve did not reach the app's callback with its state: $final" >&2; exit 1; }
+echo "  ✓ a choice before Approve; signed out, an empty form; the second account's token at the app's callback with its state; the wrong-account page switches back"
 
 echo "-> extra/wider a remembered approval answers only for what it covers..."
 JAR_WIDER="$TMP/wider.jar"

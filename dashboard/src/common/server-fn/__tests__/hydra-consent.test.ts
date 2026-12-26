@@ -54,6 +54,7 @@ function consentRequest(overrides: Record<string, unknown> = {}) {
   };
 }
 
+/** The browser's session. Another account's has an id of its own, as at Kratos. */
 function session(
   identityID = SUBJECT,
   authenticationMethods: ReadonlyArray<{
@@ -63,7 +64,7 @@ function session(
   }> = [{ method: "password", aal: "aal1" }],
 ) {
   return {
-    id: SESSION_ID,
+    id: identityID === SUBJECT ? SESSION_ID : `session-of-${identityID}`,
     active: true,
     identity: { id: identityID, schema_id: "default", traits: {} },
     authentication_methods: authenticationMethods,
@@ -365,6 +366,55 @@ describe("handleConsent (GET)", () => {
       },
     );
 
+    it("leaves out the account the request suggested", async () => {
+      const view = await viewOf(`${AUTHORIZE}&login_hint=ada%40example.com`);
+      expect(view.switchAccountUrl).toContain("prompt=login");
+      expect(view.switchAccountUrl).not.toContain("ada");
+    });
+
+    describe("in a browser signed in with another account", () => {
+      const wrongUser = async (requestURL: string, extra = "") => {
+        mockUpstreams({
+          lookupBody: consentRequest({ request_url: requestURL }),
+          sessionBody: {
+            ...session("someone-else"),
+            identity: {
+              id: "someone-else",
+              schema_id: "default",
+              traits: { email: "bob@example.com", name: "Bob" },
+            },
+          },
+        });
+        return handleConsent(req(`?consent_challenge=${CHALLENGE}${extra}`));
+      };
+
+      it("offers the same restart, and names neither account", async () => {
+        const requestURL = `${AUTHORIZE}&login_hint=ada%40example.com`;
+        const { switchAccountUrl } = await viewOf(requestURL);
+        const page = await wrongUser(requestURL);
+        expect(page).toEqual({ errorCode: "wrong_user", switchAccountUrl });
+        expect(switchAccountUrl).toContain("prompt=login");
+        expect(JSON.stringify(page)).not.toMatch(
+          new RegExp(`ada|bob|someone-else|${SUBJECT}`, "i"),
+        );
+      });
+
+      it("offers it at a URL that names the error, as an earlier release's did", async () => {
+        expect(
+          await wrongUser(AUTHORIZE, "&consent_error=wrong_user"),
+        ).toMatchObject({ switchAccountUrl: expect.any(String) });
+      });
+
+      it.each([
+        "https://oauth.bex.co/oauth2/device/verify?device_verifier=v&client_id=bex-mobile",
+        `${AUTHORIZE}&id_token_hint=x`,
+      ])("offers none for %s", async (requestURL) => {
+        expect(await wrongUser(requestURL)).toEqual({
+          errorCode: "wrong_user",
+        });
+      });
+    });
+
     it("shows a device login's account without a switch", async () => {
       const view = await viewOf(
         "https://oauth.bex.co/oauth2/device/verify?device_verifier=v&client_id=bex-mobile",
@@ -646,7 +696,7 @@ describe("handleConsent (GET)", () => {
       sessionBody: session("someone-else"),
     });
     const res = await handleConsent(req(`?consent_challenge=${CHALLENGE}`));
-    expect(res).toEqual({ errorCode: "wrong_user" });
+    expect(res).toMatchObject({ errorCode: "wrong_user" });
     expect(accepts(calls)).toHaveLength(0);
   });
 
@@ -1051,19 +1101,28 @@ describe("handleConsentDecision (POST)", () => {
     expect(accepts(calls)).toHaveLength(0);
   });
 
-  it("refuses when the session's identity is not the challenge's subject", async () => {
-    const calls = mockUpstreams({
-      lookupBody: consentRequest(),
-      sessionBody: session("someone-else"),
-    });
-    const res = await handleConsentDecision(decisionReq(approve));
-    // Redirects back to GET with the error code (w10/m8 t002) instead of a
-    // bare 403 body.
-    expect(res.status).toBe(303);
-    const location = localLocation(res);
-    expect(location.searchParams.get("consent_error")).toBe("wrong_user");
-    expect(accepts(calls)).toHaveLength(0);
-  });
+  it.each(["approve", "deny"])(
+    "answers %s with the wrong-account page once another account has signed in",
+    async (decision) => {
+      const calls = mockUpstreams({
+        lookupBody: consentRequest(),
+        sessionBody: session("someone-else"),
+      });
+      const res = await handleConsentDecision(
+        decisionReq({ ...approve, decision }),
+      );
+      expect(res.status).toBe(303);
+      const { pathname, search } = localLocation(res);
+      expect(pathname).toBe("/auth/consent");
+      expect([...accepts(calls), ...rejects(calls)]).toHaveLength(0);
+
+      // Followed, it looks the request up again, for the switch's address.
+      expect(await handleConsent(req(search))).toEqual({
+        errorCode: "wrong_user",
+        switchAccountUrl: expect.stringContaining("prompt=login"),
+      });
+    },
+  );
 
   it("refuses when there is no session", async () => {
     const calls = mockUpstreams({ lookupBody: consentRequest() });
@@ -2210,7 +2269,7 @@ describe("a consent with no page needs the subject's full session", () => {
       });
       expect(
         await handleConsent(req(`?consent_challenge=${CHALLENGE}`)),
-      ).toEqual({ errorCode: "wrong_user" });
+      ).toMatchObject({ errorCode: "wrong_user" });
       expect([...accepts(calls), ...rejects(calls)]).toHaveLength(0);
     });
 
