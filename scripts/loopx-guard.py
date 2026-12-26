@@ -165,10 +165,11 @@ Modes:
                                 (state=passed, base=origin/main) for the tree
                                 of HEAD; with --hook, for each ref the git
                                 pre-push hook pipes in on stdin that updates
-                                main. A push that changes only .pm/, docs/ or
-                                markdown is exempt (w2/134). Any push that
+                                main. A push of only board, docs or markdown
+                                needs that pass too: the gate checks its links
+                                and owners in seconds (w36/053). A push that
                                 names a private board's path or one of its
-                                items is refused, exempt or not
+                                items is refused even with a pass
     loopx-guard.py settle       clear the in-flight mark by hand
     loopx-guard.py watch <label> <transcript> [--idle MIN] [--poll SEC]
                                 wake the orchestrator when the worker for
@@ -2461,21 +2462,6 @@ def push_git(*args: str) -> subprocess.CompletedProcess:
     return subprocess.run(["git", *args], capture_output=True, text=True, check=False)
 
 
-def exempt_path(path: str) -> bool:
-    """Paths whose change ship-gates.sh sends to no suite: the board, docs and markdown."""
-    return path.startswith((".pm/", "docs/")) or path.endswith(".md")
-
-
-def push_is_exempt(local: str, remote: str) -> bool:
-    """True when every file the push changes is board, docs or markdown (and at least one differs)."""
-    base = remote if remote != ZERO_SHA else "origin/main"
-    diff = push_git("diff", "--name-only", "-z", f"{base}...{local}")
-    if diff.returncode != 0:
-        return False  # cannot tell what changes: gate it
-    paths = [p for p in diff.stdout.split("\0") if p]
-    return bool(paths) and all(exempt_path(p) for p in paths)
-
-
 def gate_status() -> dict[str, str]:
     """ship-gates.sh --status as a dict; its own exit status carries running/none."""
     proc = subprocess.run(["bash", str(SHIP_GATES), "--status"], capture_output=True, text=True, check=False)
@@ -2587,8 +2573,6 @@ def pushcheck_refusal(local: str, remote: str) -> str | None:
             "unpushed commits and lines so they describe the change itself, with no private "
             "path, item id, finding or scan, then push again"
         )
-    if push_is_exempt(local, remote):
-        return None
     body = push_git("log", "-1", "--format=%B", local).stdout
     if any(line.startswith(GATE_WAIVER) for line in body.splitlines()):
         print(f"pushcheck: allowed on the commit body's {GATE_WAIVER!r} line; say so in your notes", file=sys.stderr)
@@ -2598,7 +2582,7 @@ def pushcheck_refusal(local: str, remote: str) -> str | None:
     how = (
         "run `bash scripts/ship-gates.sh --detach origin/main`, then `bash scripts/ship-gates.sh --wait 540` "
         "(exit 2 is still running: wait again) until it exits 0, then push again (a foreground "
-        "`bash scripts/ship-gates.sh origin/main` records the same verdict)"
+        "`bash scripts/ship-gates.sh origin/main` records the same verdict, in seconds when only board, docs or markdown changed)"
     )
     if state == "passed" and facts.get("base") not in GATE_BASES:
         return f"the recorded pass was for base {facts.get('base')!r}, not origin/main, so it proves nothing about a push to main: {how}"

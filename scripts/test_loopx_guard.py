@@ -2865,15 +2865,19 @@ class PushcheckTest(RemoteFixture):
         lines = f"refs/heads/topic {sha} refs/heads/topic {'0' * 40}\nrefs/heads/main {'0' * 40} refs/heads/main {sha}\n"
         self.assertEqual(self.check("--hook", stdin=lines).returncode, 0)
 
-    def test_board_and_docs_only_pushes_are_exempt(self) -> None:
-        self.git(self.repo, "reset", "-q", "--hard", "origin/main")
-        self.local_commit(".pm/w2/134.md", "note\n", push=False)
-        self.local_commit("docs/x.md", "doc\n", push=False)
-        self.local_commit("README.md", "readme\n", push=False)
-        self.assertEqual(self.check().returncode, 0)
-        self.assertEqual(self.check("--hook", stdin=self.hook_line()).returncode, 0)
-        self.local_commit("scripts/tool.sh", "echo\n", push=False)  # one code file ends the exemption
-        self.refused()
+    def test_a_push_of_only_board_docs_or_markdown_needs_a_pass_too(self) -> None:
+        for path in (".pm/w2/134.md", "docs/x.md", "README.md"):
+            with self.subTest(path=path):
+                self.git(self.repo, "reset", "-q", "--hard", "origin/main")
+                self.status.unlink(missing_ok=True)
+                self.local_commit(path, "text\n", push=False)
+                self.assertIn("no gate run is recorded", self.refused())
+                refusal = self.refused("--hook", stdin=self.hook_line())
+                self.assertIn("`bash scripts/ship-gates.sh origin/main`", refusal)
+                self.assertEqual(len(refusal.splitlines()), 1, refusal)
+                self.record()
+                self.assertEqual(self.check().returncode, 0)
+                self.assertEqual(self.check("--hook", stdin=self.hook_line()).returncode, 0)
 
     def test_the_documented_waiver_line_lets_a_push_through(self) -> None:
         self.git(self.repo, "commit", "-q", "--amend", "-m", "x\n\nGate not re-run after rebase: the gate host is offline")
@@ -2920,9 +2924,10 @@ class PushcheckTest(RemoteFixture):
         self.assertIn("'.internal/'", self.leaked())
         self.assertIn("'.internal/'", self.leaked("--hook", stdin=self.hook_line()))
 
-    def test_a_private_board_path_in_an_added_line_is_refused_even_in_an_exempt_push(self) -> None:
+    def test_a_private_board_path_in_an_added_line_is_refused_even_with_a_pass(self) -> None:
         self.git(self.repo, "reset", "-q", "--hard", "origin/main")
         self.local_commit("docs/ADR9.md", "Source: `.internal/w2/plan.md`\n", push=False)
+        self.record()
         self.assertIn("docs/ADR9.md adds '.internal/'", self.leaked())
 
     def test_a_host_name_ending_in_internal_is_not_a_board_path(self) -> None:

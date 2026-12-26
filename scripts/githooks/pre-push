@@ -1,8 +1,9 @@
 #!/bin/sh
 # pre-push (w2/134): refuse a push to main whose tree has no recorded passing
 # `ship-gates.sh` run. Installed by `bash scripts/install-git-hooks.sh`.
-# The refusal names what to run; do not bypass it, run the gate. A push that
-# changes only .pm/, docs/ or markdown, and one whose tip commit body carries
-# the `Gate not re-run after rebase: <why>` line, are let through.
+# The refusal names what to run; do not bypass it, run the gate. A push of only
+# board, docs or markdown needs it too, and takes seconds (w36/053). A push whose
+# tip commit body carries the `Gate not re-run after rebase: <why>` line is let
+# through.
 root=$(git rev-parse --show-toplevel) || exit 0
 exec python3 -B "$root/scripts/loopx-guard.py" pushcheck --hook
