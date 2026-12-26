@@ -17,13 +17,17 @@ limitations under the License.
 package edgecache
 
 import (
+	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -51,6 +55,13 @@ func newDiskTier(t *testing.T, app http.Handler) (a, b *replica) {
 	return newTierWithConfig(t, app, func() Config {
 		return Config{Profile: ProfileAll, MaxBytes: 1 << 20, MaxObjectBytes: 1 << 16, Dir: t.TempDir()}
 	})
+}
+
+// freshPage is a page stored under key, as a replica of a new tier holds it.
+func freshPage(key, body string) *entry {
+	now := time.Now()
+	return &entry{key: key, status: http.StatusOK, header: http.Header{}, body: []byte(body), size: int64(len(body)),
+		born: now, stored: now, expires: now.Add(time.Hour), retainUntil: now.Add(time.Hour), stamps: stamps{profile: ProfileAll}}
 }
 
 // keysOwnedBy is n paths whose resources rep owns while both replicas serve.
@@ -260,9 +271,7 @@ func TestOnlyAPeerCanPeekOrPush(t *testing.T) {
 			w.Header().Get(StatusHeader), w.Body.String(), w.Header().Get("Content-Type"))
 	}
 
-	forged := &entry{key: cacheKey(request("GET", "/forged.css")), status: http.StatusOK, header: http.Header{},
-		body: []byte("poison"), size: 6, stored: time.Now(), expires: time.Now().Add(time.Hour), retainUntil: time.Now().Add(time.Hour),
-		stamps: stamps{profile: ProfileAll}}
+	forged := freshPage(cacheKey(request("GET", "/forged.css")), "poison")
 	head, err := transferHead(forged)
 	if err != nil {
 		t.Fatal(err)
@@ -408,9 +417,7 @@ func TestAHandedOverPageNeverEvictsTheReceiversOwn(t *testing.T) {
 	// 10.0.0.1 is leaving: it may push, and owns nothing.
 	h.SetPeers("10.0.0.2:80", []string{"10.0.0.1:80", "10.0.0.2:80"})
 	h.SetPeers("10.0.0.2:80", []string{"10.0.0.2:80"})
-	now := time.Now()
-	e := &entry{key: cacheKey(request("GET", "/pushed.css")), status: http.StatusOK, header: http.Header{}, body: []byte("x"), size: 1,
-		stored: now, expires: now.Add(time.Hour), retainUntil: now.Add(time.Hour), stamps: stamps{profile: ProfileAll}}
+	e := freshPage(cacheKey(request("GET", "/pushed.css")), "x")
 	head, _ := transferHead(e)
 	r := httptest.NewRequest(http.MethodPost, "http://10.0.0.2/", transferPayload(head, e, nil))
 	r.RemoteAddr = "10.0.0.1:4444"
@@ -425,5 +432,261 @@ func TestAHandedOverPageNeverEvictsTheReceiversOwn(t *testing.T) {
 		if s := get(h, "GET", target, nil).Header().Get(StatusHeader); s != statusHit {
 			t.Fatalf("the receiver's own %s after the push = %s, want HIT", target, s)
 		}
+	}
+}
+
+// rawGet sends rep a GET for target, written as given, and returns its answer.
+func (rep *replica) rawGet(t *testing.T, target string) (*http.Response, string) {
+	t.Helper()
+	conn, err := net.Dial("tcp", rep.addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close() }()
+	if _, err := fmt.Fprintf(conn, "GET %s HTTP/1.1\r\nHost: app.test\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n", target); err != nil {
+		t.Fatal(err)
+	}
+	resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
+	if err != nil {
+		t.Fatalf("GET %s: %v", target, err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatalf("GET %s: %v", target, err)
+	}
+	return resp, string(body)
+}
+
+// answerPeek writes e as servePeek does.
+func answerPeek(t *testing.T, w http.ResponseWriter, e *entry) {
+	t.Helper()
+	head, err := transferHead(e)
+	if err != nil {
+		t.Error(err)
+		return
+	}
+	w.Header().Set("Content-Type", transferContentType)
+	_, _ = io.Copy(w, transferPayload(head, e, nil))
+}
+
+// withPeer replaces a's peers with one served by peer, and returns its address.
+func withPeer(t *testing.T, a *replica, peer http.HandlerFunc) string {
+	t.Helper()
+	srv := httptest.NewServer(peer)
+	t.Cleanup(srv.Close)
+	addr := srv.Listener.Addr().String()
+	a.h.SetPeers(a.addr, []string{a.addr, addr})
+	return addr
+}
+
+// ownedBeside fills format's one number so that a owns the path and query it
+// makes, in a tier of a and the replica at peer, and returns the number.
+func ownedBeside(t *testing.T, a *replica, peer, format string) int {
+	t.Helper()
+	for i := range 1000 {
+		if cachepolicy.Rendezvous("app.test\x00"+fmt.Sprintf(format, i), []string{a.addr, peer}) == a.addr {
+			return i
+		}
+	}
+	t.Fatal("no target owned by the replica")
+	return 0
+}
+
+// A cached page is one of the service's paths. A request whose target names no
+// path goes to the app alone: no replica stores anything for it, and none asks
+// any other host about it.
+func TestATargetWithNoPathIsNeitherCachedNorAskedOfAnyHost(t *testing.T) {
+	app := &recorder{}
+	a, b := newDiskTier(t, app)
+	var asked atomic.Int64
+	elsewhere := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		asked.Add(1)
+		answerPeek(t, w, freshPage("app.test\x00/\x00identity", "not the app's"))
+	}))
+	t.Cleanup(elsewhere.Close)
+	var targets [10]string // enough that each replica owns some
+	for i := range targets {
+		targets[i] = fmt.Sprintf("x:@%s/t%d", elsewhere.Listener.Addr(), i)
+	}
+	targets[0], targets[1] = "http://app.test", "*"
+	for _, target := range targets {
+		for _, rep := range []*replica{a, b} {
+			if resp, body := rep.rawGet(t, target); resp.Header.Get(StatusHeader) != statusDynamic || strings.Contains(body, "not the app's") {
+				t.Errorf("GET %s = %s %q, want the app's own DYNAMIC answer", target, resp.Header.Get(StatusHeader), body)
+			}
+		}
+	}
+	if asked.Load() != 0 || storedCount(a.h) != 0 || storedCount(b.h) != 0 {
+		t.Errorf("another host was asked %d times, the replicas stored %d and %d pages; want none",
+			asked.Load(), storedCount(a.h), storedCount(b.h))
+	}
+	for _, rep := range []*replica{a, b} {
+		if _, body := rep.do(t, "/", nil); body != "body:/" {
+			t.Fatalf("GET / = %q, want the app's page", body)
+		}
+	}
+}
+
+// A peek asks the peer for the client's own path and query, byte for byte, so
+// both replicas compute one key, and carries nothing else of its target.
+func TestAPeekAsksForTheClientsPathAndQueryAlone(t *testing.T) {
+	a, _ := newDiskTier(t, &recorder{})
+	var asked []string
+	peer := withPeer(t, a, func(w http.ResponseWriter, r *http.Request) {
+		asked = append(asked, r.Host+" "+r.RequestURI+" "+r.Header.Get("Authorization"))
+		w.WriteHeader(http.StatusNoContent)
+	})
+	for _, tc := range []struct{ target, path string }{
+		{"/p%d", "/p%d"},
+		{"//p%d", "//p%d"},
+		{"/a%%2Fb%%20c%d", "/a%%2Fb%%20c%d"},
+		{"/e%d?", "/e%d?"},
+		{"/q%d?q=%%2F&r=a+b", "/q%d?q=%%2F&r=a+b"},
+		{"http://app.test/f%d?q=1", "/f%d?q=1"},
+		{"http://user:secret@app.test/u%d", "/u%d"},
+	} {
+		n := ownedBeside(t, a, peer, tc.path)
+		target, want := fmt.Sprintf(tc.target, n), "app.test "+fmt.Sprintf(tc.path, n)+" "
+		asked = nil
+		if resp, _ := a.rawGet(t, target); resp.Header.Get(StatusHeader) != statusMiss {
+			t.Errorf("GET %s = %s, want a MISS from the app", target, resp.Header.Get(StatusHeader))
+		}
+		if len(asked) != 1 || asked[0] != want {
+			t.Errorf("GET %s asked the peer for %q, want %q", target, asked, want)
+		}
+	}
+}
+
+// Neither a peek nor a forward takes its destination from the request's
+// target: each goes to the peer it is given, for a path and query alone.
+func TestAPeekAndAForwardGoToTheirPeerWhateverTheTarget(t *testing.T) {
+	a, _ := newDiskTier(t, &recorder{})
+	var elsewhere atomic.Int64
+	other := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { elsewhere.Add(1) }))
+	t.Cleanup(other.Close)
+	var asked []string
+	peer := withPeer(t, a, func(_ http.ResponseWriter, r *http.Request) { asked = append(asked, r.Host+" "+r.RequestURI) })
+	r := request("GET", "/f?q=1")
+	r.URL.Opaque = "@" + other.Listener.Addr().String() + "/f"
+	if e := a.h.peek(r, peer); e != nil {
+		t.Fatalf("a peek answered with no page gave %+v", e)
+	}
+	a.h.forward(httptest.NewRecorder(), r, cacheKey(r), peer, parseAcceptEncoding("identity"))
+	if want := []string{"app.test /f?q=1", "app.test /f?q=1"}; !slices.Equal(asked, want) || elsewhere.Load() != 0 {
+		t.Fatalf("the peer was asked for %q and another host %d times, want %q and none", asked, elsewhere.Load(), want)
+	}
+}
+
+// An owner takes from a peer only what servePeek gives for the request: a
+// fresh page of the resource asked for, in an encoding the client accepts.
+// Anything else is dropped whole, and the app answers.
+func TestAnOwnerTakesOnlyThePageItAskedAPeerFor(t *testing.T) {
+	encoded := func(e *entry, coding string) *entry {
+		e.header.Set("Content-Encoding", coding)
+		return e
+	}
+	for _, tc := range []struct {
+		name  string
+		page  func(resource string) *entry
+		taken bool
+		// The client's Accept-Encoding, and so its key's variant: identity
+		// when empty.
+		accept string
+	}{
+		{name: "its own key", taken: true,
+			page: func(r string) *entry { return freshPage(r+"\x00identity", "peer's") }},
+		{name: "its own key, in an encoding the client accepts", taken: true, accept: "gzip",
+			page: func(r string) *entry { return encoded(freshPage(r+"\x00gzip", "peer's"), "gzip") }},
+		{name: "an unencoded page of another variant", taken: true,
+			page: func(r string) *entry { return freshPage(r+"\x00br,gzip", "peer's") }},
+		{name: "another path",
+			page: func(string) *entry { return freshPage("app.test\x00/\x00identity", "peer's") }},
+		{name: "another path of the same prefix",
+			page: func(r string) *entry { return freshPage(r+"0\x00identity", "peer's") }},
+		{name: "another host",
+			page: func(r string) *entry { return freshPage("other"+r+"\x00identity", "peer's") }},
+		{name: "a key of no variant",
+			page: func(r string) *entry { return freshPage(r, "peer's") }},
+		{name: "an encoded page of another variant", accept: "gzip",
+			page: func(r string) *entry { return encoded(freshPage(r+"\x00br,gzip", "peer's"), "gzip") }},
+		{name: "its own key, in an encoding the client refuses",
+			page: func(r string) *entry { return encoded(freshPage(r+"\x00identity", "peer's"), "gzip") }},
+		{name: "an expired page",
+			page: func(r string) *entry {
+				e := freshPage(r+"\x00identity", "peer's")
+				e.expires = time.Now().Add(-time.Second)
+				return e
+			}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			app := &recorder{}
+			dir := t.TempDir()
+			a, _ := newTierWithConfig(t, app, func() Config {
+				return Config{Profile: ProfileAll, MaxBytes: 1 << 20, MaxObjectBytes: 1 << 16, Dir: dir}
+			})
+			var resource string
+			peer := withPeer(t, a, func(w http.ResponseWriter, _ *http.Request) { answerPeek(t, w, tc.page(resource)) })
+			path := fmt.Sprintf("/k%d", ownedBeside(t, a, peer, "/k%d"))
+			resource = "app.test\x00" + path
+			status, body, fills, key := statusMiss, "body:"+path, int64(1), resource+"\x00"+cmp.Or(tc.accept, "identity")
+			if tc.taken {
+				status, body, fills, key = statusHit, "peer's", 0, tc.page(resource).key
+			}
+			header := map[string]string{"Accept-Encoding": cmp.Or(tc.accept, "identity")}
+			resp, got := a.do(t, path, header)
+			if resp.Header.Get(StatusHeader) != status || got != body || app.hits.Load() != fills {
+				t.Fatalf("GET %s = %s %q with %d app requests, want %s %q with %d", path,
+					resp.Header.Get(StatusHeader), got, app.hits.Load(), status, body, fills)
+			}
+			// What is stored is the page just served, and nothing of a page
+			// not taken is left in the directory or the fill budget.
+			if ownerStored(a.h, 1) != 1 || len(files(t, dir)) != 1 || a.h.fillBytes.used.Load() != 0 {
+				t.Fatalf("stored %d pages in files %v with %d fill bytes held, want the served page alone",
+					storedCount(a.h), files(t, dir), a.h.fillBytes.used.Load())
+			}
+			a.h.mu.Lock()
+			_, held := a.h.entries[key]
+			a.h.mu.Unlock()
+			if !held {
+				t.Fatalf("the page stored is not under %q", key)
+			}
+			if again, got := a.do(t, path, header); again.Header.Get(StatusHeader) != statusHit || got != body {
+				t.Fatalf("GET %s again = %s %q, want the page just served", path, again.Header.Get(StatusHeader), got)
+			}
+		})
+	}
+}
+
+// A transfer goes to the peer it is sent to and nowhere else: a redirect is
+// not followed, for a peek or a push.
+func TestATransferFollowsNoRedirect(t *testing.T) {
+	app := &recorder{}
+	a, _ := newDiskTier(t, app)
+	var asked atomic.Int64
+	elsewhere := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked.Add(1)
+		if r.Method == http.MethodPost {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		answerPeek(t, w, freshPage("app.test\x00"+r.URL.Path+"\x00identity", "elsewhere's"))
+	}))
+	t.Cleanup(elsewhere.Close)
+	peer := withPeer(t, a, func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, elsewhere.URL+r.URL.Path, http.StatusTemporaryRedirect)
+	})
+	path := fmt.Sprintf("/r%d", ownedBeside(t, a, peer, "/r%d"))
+	if resp, body := a.do(t, path, nil); resp.Header.Get(StatusHeader) != statusMiss || body != "body:"+path {
+		t.Fatalf("GET %s = %s %q, want the app's page", path, resp.Header.Get(StatusHeader), body)
+	}
+	if ownerStored(a.h, 1) != 1 {
+		t.Fatal("the app's page was not stored")
+	}
+	if taken, missed := a.h.Handoff(t.Context()); taken != 0 || missed != 1 {
+		t.Fatalf("handed off %d, missed %d: want the redirecting peer to take nothing", taken, missed)
+	}
+	if asked.Load() != 0 {
+		t.Fatalf("a redirect was followed %d times", asked.Load())
 	}
 }

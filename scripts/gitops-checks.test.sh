@@ -78,6 +78,28 @@ refuses $credentials "must render the bex-operator-exec-namespaces policy" \
   '(select(.kind == "ValidatingAdmissionPolicyBinding" and .metadata.name == "bex-operator-exec-namespaces") | .spec.validationActions) = ["Audit"]' prod-apps
 refuses $credentials "must render the bex-operator-exec-namespaces policy" \
   'select(.metadata.name != "bex-operator-exec-namespaces")' prod-apps
+tier=edge-cache-tier-boundary
+# tier_edit EDIT: the yq edit that changes the tier policy's spec so.
+tier_edit() {
+  printf '(select(.kind == "CiliumClusterwideNetworkPolicy" and .metadata.name == "edge-cache-tier-boundary") | .spec) |= (%s)' "$1"
+}
+for edit in \
+  '.enableDefaultDeny.ingress = true' \
+  '.enableDefaultDeny.egress = true' \
+  '.endpointSelector.matchLabels = {"app.bex.co/edge-cache": "hello"}' \
+  '.ingressDeny[0].fromEndpoints = [{}]' \
+  '.ingressDeny[0].fromEntities = ["host"]' \
+  '.ingressDeny[0].fromEndpoints[0].matchExpressions |= [.[0]]' \
+  '.ingressDeny[0].fromEndpoints[0].matchLabels = {"k8s:io.kubernetes.pod.namespace": "default"}' \
+  '.ingressDeny[0].toPorts = [{"ports": [{"port": "80", "protocol": "TCP"}]}]' \
+  'del(.ingressDeny)' \
+  '.egressDeny[0].toEntities = ["all"]' \
+  '.egressDeny[0].toPorts = [{"ports": [{"port": "80", "protocol": "TCP"}]}]' \
+  'del(.egressDeny)' \
+  '.egress = [{"toEntities": ["world"]}]'; do
+  refuses $tier "edge-cache-tier-boundary must deny" "$(tier_edit "$edit")" prod-apps
+done
+refuses $tier "no such policy" 'select(.metadata.name != "edge-cache-tier-boundary")' prod-apps
 
 while read -r check; do
   [[ "$tested" == *" $check "* ]] || fail "$check has no manifest it must refuse; add one here"

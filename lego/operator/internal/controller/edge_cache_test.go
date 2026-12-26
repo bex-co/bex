@@ -20,6 +20,7 @@ import (
 	"context"
 	"encoding/json"
 	"maps"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -45,9 +46,11 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 	"sigs.k8s.io/controller-runtime/pkg/event"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
+	sigsyaml "sigs.k8s.io/yaml"
 
 	"github.com/bex-co/bex/lego/operator/internal/edgecache"
 	"github.com/bex-co/bex/lego/operator/internal/execution"
+	"github.com/bex-co/bex/lego/operator/internal/predeploy"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
@@ -587,6 +590,80 @@ func tierDeployment(t *testing.T, cl client.Client, app *appv1alpha1.App) *appsv
 		t.Fatal(err)
 	}
 	return dep
+}
+
+// The platform's edge-cache-tier-boundary policy tells pods apart by labels
+// this package stamps: it selects every tier's pods, whatever their environment,
+// and nothing of a workspace's own; the sources it refuses are the workspace's
+// pods and never a tier pod, whose replicas share their cache.
+// scripts/gitops-checks/edge-cache-tier-boundary.sh pins the policy's shape.
+func TestTheTierBoundaryPolicyKnowsTheTiersPods(t *testing.T) {
+	type policy struct {
+		Metadata metav1.ObjectMeta `json:"metadata"`
+		Spec     struct {
+			EndpointSelector metav1.LabelSelector `json:"endpointSelector"`
+			IngressDeny      []struct {
+				FromEndpoints []metav1.LabelSelector `json:"fromEndpoints"`
+			} `json:"ingressDeny"`
+		} `json:"spec"`
+	}
+	raw, err := os.ReadFile("../../../../deploy/gitops/base/tenant-node-egress.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var boundary policy
+	for doc := range strings.SplitSeq(string(raw), "\n---\n") {
+		var p policy
+		if err := sigsyaml.Unmarshal([]byte(doc), &p); err != nil {
+			t.Fatal(err)
+		}
+		if p.Metadata.Name == "edge-cache-tier-boundary" {
+			boundary = p
+		}
+	}
+	if len(boundary.Spec.IngressDeny) != 1 || len(boundary.Spec.IngressDeny[0].FromEndpoints) != 1 {
+		t.Fatalf("edge-cache-tier-boundary denies %+v, want one kind of source", boundary.Spec.IngressDeny)
+	}
+	selects := func(s metav1.LabelSelector, pod map[string]string) bool {
+		t.Helper()
+		selector, err := metav1.LabelSelectorAsSelector(&s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return selector.Matches(labels.Set(pod))
+	}
+	source := boundary.Spec.IngressDeny[0].FromEndpoints[0]
+
+	app := edgeCachedApp(func(a *appv1alpha1.App) {
+		a.Namespace = "tea-a"
+		a.Labels = map[string]string{labelWorkspace: "tea-a", labelEnvironment: "evm-1", labelNetworkIsolation: "evm-1"}
+	})
+	r, cl := tierReconciler(t, app)
+	if err := r.reconcileEdgeCacheTier(t.Context(), app); err != nil {
+		t.Fatal(err)
+	}
+	tier := tierDeployment(t, cl, app).Spec.Template.Labels
+	if !selects(boundary.Spec.EndpointSelector, tier) || selects(source, tier) {
+		t.Errorf("tier pods %v must be selected, and allowed to reach each other", tier)
+	}
+	predeployJob := predeploy.Job(predeploy.Options{Name: app.Name, Namespace: app.Namespace, Workspace: "tea-a", Revision: "gen-1", Command: []string{"true"}})
+	for name, pod := range map[string]map[string]string{
+		"the service's own":  project(app, webParams()).Spec.Template.Labels,
+		"a one-off job's":    r.appJobPodLabels(app, &appv1alpha1.AppJob{ObjectMeta: metav1.ObjectMeta{Name: "job-1"}}),
+		"a pre-deploy Job's": predeployJob.Spec.Template.Labels,
+	} {
+		if selects(boundary.Spec.EndpointSelector, pod) || !selects(source, pod) {
+			t.Errorf("%s pods %v must be refused as a source, and not selected", name, pod)
+		}
+	}
+	for name, pod := range map[string]map[string]string{
+		"Traefik": {"app.kubernetes.io/name": "traefik"},
+		"bex's":   {execution.LabelComponent: "activator"},
+	} {
+		if selects(source, pod) {
+			t.Errorf("%s pods %v are refused as a source", name, pod)
+		}
+	}
 }
 
 // The tier is bex's own workload in the tenant's namespace: no instance of

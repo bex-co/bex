@@ -175,7 +175,8 @@ func newForwarder(h *Handler) *httputil.ReverseProxy {
 	return &httputil.ReverseProxy{
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			fw := pr.In.Context().Value(forwardKey{}).(*forwarding)
-			pr.Out.URL.Scheme, pr.Out.URL.Host = "http", fw.owner
+			// Only a path and query are asked of the owner (requestEligible).
+			pr.Out.URL.Scheme, pr.Out.URL.Host, pr.Out.URL.Opaque = "http", fw.owner, ""
 			pr.Out.Host = pr.In.Host
 			setForwarded(pr)
 			pr.Out.Header.Set(HopHeader, "1")

@@ -101,6 +101,9 @@ func TestHTTPSRedirectReadsTheSchemeAndHostAsTraefikDoes(t *testing.T) {
 		{"https on another port goes to 443", "https://probe.onbex.co:8443/x", "", "", "https://probe.onbex.co/x"},
 		{"an absolute-form target keeps its path", "http://probe.onbex.co/a/b?c=%2F", "", "", "https://probe.onbex.co/a/b?c=%2F"},
 		{"an empty query mark is kept", "/x?", "probe.onbex.co", "", "https://probe.onbex.co/x?"},
+		{"an absolute-form target with no path goes to the root", "http://probe.onbex.co?q=1", "", "", "https://probe.onbex.co/?q=1"},
+		{"a target with no path goes to the root", "x:@other.test/y", "probe.onbex.co", "http", "https://probe.onbex.co/"},
+		{"a target of * goes to the root", "*", "probe.onbex.co", "", "https://probe.onbex.co/"},
 		{"an IPv6 host keeps its brackets", "/x", "[2001:db8::1]:80", "", "https://[2001:db8::1]/x"},
 	} {
 		r := httptest.NewRequest(http.MethodGet, tc.target, nil)

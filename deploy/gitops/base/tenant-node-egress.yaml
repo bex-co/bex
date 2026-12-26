@@ -183,6 +183,45 @@ spec:
             - key: app.bex.co/workspace
               operator: Exists
 ---
+# Edge-cache tier boundary (ADR004 § Edge caching, ADR022 § Edge-cache tier). A
+# caching service's tier pods (app.bex.co/component=edge-cache) carry the App's
+# workspace and environment labels, so the namespace's own policies admit its
+# private network to them and them to the internet. A tier needs neither: Traefik
+# and its own replicas are its only clients, and it opens connections only to
+# cluster DNS, its replicas and its App's Service. Private traffic to a caching
+# service goes to that Service, never the tier.
+#   - Ingress: every workspace-labeled pod but a tier pod is refused, on any
+#     port. Platform sources carry no app.bex.co/workspace label and stay
+#     allowed: kubelet probes (`host`) and Traefik, as for the send-only deny
+#     above.
+#   - Egress: the `world` entity, the internet. In-cluster endpoints are no part
+#     of it.
+# Deny precedence beats the namespace's allows. enableDefaultDeny is false both
+# ways: this policy only subtracts. scripts/gitops-checks/edge-cache-tier-boundary.sh
+# pins its shape.
+apiVersion: cilium.io/v2
+kind: CiliumClusterwideNetworkPolicy
+metadata:
+  name: edge-cache-tier-boundary
+spec:
+  endpointSelector:
+    matchLabels:
+      app.bex.co/component: edge-cache
+  enableDefaultDeny:
+    ingress: false
+    egress: false
+  ingressDeny:
+    - fromEndpoints:
+        - matchExpressions:
+            - key: app.bex.co/workspace
+              operator: Exists
+            - key: app.bex.co/component
+              operator: NotIn
+              values: [edge-cache]
+  egressDeny:
+    - toEntities:
+        - world
+---
 # Structural sandbox egress posture (w3/m35, phase split w3/m40): every
 # OpenSandbox workload is labeled app.bex.co/regime=sandbox by both bex create
 # metadata and the BatchSandbox template. This policy carries only the denies

@@ -755,7 +755,9 @@ func (h *httpsRedirect) redirect(w http.ResponseWriter, r *http.Request, host st
 	}
 	uri := r.RequestURI
 	if !strings.HasPrefix(uri, "/") { // absolute-form: keep its path and query
-		uri = r.URL.RequestURI()
+		if uri = r.URL.RequestURI(); !strings.HasPrefix(uri, "/") {
+			uri = "/" // a target with no path
+		}
 	}
 	target := "https://" + host + uri
 	if u, err := url.Parse(target); err == nil {

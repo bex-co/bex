@@ -24,6 +24,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -77,16 +78,20 @@ const (
 
 // newTransferClient is the client a replica peeks and pushes with: a peer
 // that does not connect within a quarter of a second, or answer within two
-// seconds of the request, is skipped.
+// seconds of the request, is skipped. A peer never redirects a transfer, so no
+// redirect is followed.
 func newTransferClient() *http.Client {
-	return &http.Client{Transport: &http.Transport{
-		DialContext:           (&net.Dialer{Timeout: 250 * time.Millisecond, KeepAlive: 30 * time.Second}).DialContext,
-		DisableCompression:    true,
-		MaxIdleConns:          64,
-		MaxIdleConnsPerHost:   16,
-		IdleConnTimeout:       90 * time.Second,
-		ResponseHeaderTimeout: 2 * time.Second,
-	}}
+	return &http.Client{
+		Transport: &http.Transport{
+			DialContext:           (&net.Dialer{Timeout: 250 * time.Millisecond, KeepAlive: 30 * time.Second}).DialContext,
+			DisableCompression:    true,
+			MaxIdleConns:          64,
+			MaxIdleConnsPerHost:   16,
+			IdleConnTimeout:       90 * time.Second,
+			ResponseHeaderTimeout: 2 * time.Second,
+		},
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
 }
 
 // serveTransfer answers r when it is a transfer from a peer, and reports
@@ -213,11 +218,12 @@ func (h *Handler) admit(e *entry) bool {
 // leads, from a copy another peer holds, when this replica owns r's resource
 // and its peers changed within readThroughWindow. The copy is stored as a fill
 // would be and answered HIT. It reports false, with nothing written and f
-// still open, when no peer holds a copy filled under the stamps the fill began
-// under (filling).
-func (h *Handler) readThrough(w http.ResponseWriter, r *http.Request, f *flight, generation uint64, filling stamps) bool {
+// still open, when no peer holds a copy that answers r and was filled under
+// the stamps the fill began under (filling).
+func (h *Handler) readThrough(w http.ResponseWriter, r *http.Request, f *flight, acceptValues []string, prefs acceptPrefs, generation uint64, filling stamps) bool {
+	resource := resourceKey(r)
 	set := h.peers.Load()
-	if set == nil || h.cfg.Now().Sub(set.changed) >= readThroughWindow || cachepolicy.Rendezvous(resourceKey(r), set.addrs) != set.self {
+	if set == nil || h.cfg.Now().Sub(set.changed) >= readThroughWindow || cachepolicy.Rendezvous(resource, set.addrs) != set.self {
 		return false
 	}
 	for _, peer := range set.others() {
@@ -225,7 +231,7 @@ func (h *Handler) readThrough(w http.ResponseWriter, r *http.Request, f *flight,
 		if e == nil {
 			continue
 		}
-		if e.stamps != filling {
+		if e.stamps != filling || !h.answersPeek(e, resource, f.key, acceptValues, prefs) {
 			discardReceived(e)
 			h.fillBytes.release(e.size)
 			continue
@@ -252,12 +258,25 @@ func (h *Handler) readThrough(w http.ResponseWriter, r *http.Request, f *flight,
 	return false
 }
 
+// answersPeek reports whether e, received from a peer, is a page servePeek
+// gives a request for resource under key: fresh, in an encoding the request
+// accepts, and stored under that key or, unencoded, under another of the same
+// resource's.
+func (h *Handler) answersPeek(e *entry, resource, key string, acceptValues []string, prefs acceptPrefs) bool {
+	return (e.key == key || resourceOf(e.key) == resource && unencoded(e.header)) &&
+		e.isFresh(h.cfg.Now()) &&
+		encodingAcceptedPrefs(prefs, acceptValues, e.header.Values("Content-Encoding"))
+}
+
 // peek asks peer for the page it holds for r, returning it as an entry not
-// yet stored, its size held in the fill budget (receive), or nil.
+// yet stored, its size held in the fill budget (receive), or nil. The peer is
+// asked for r's path and query, and nothing else of r's target is used.
 func (h *Handler) peek(r *http.Request, peer string) *entry {
 	ctx, cancel := context.WithTimeout(r.Context(), peekTimeout)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+peer+r.URL.RequestURI(), nil)
+	target := url.URL{Scheme: "http", Host: peer, Path: r.URL.Path, RawPath: r.URL.RawPath,
+		ForceQuery: r.URL.ForceQuery, RawQuery: r.URL.RawQuery}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target.String(), nil)
 	if err != nil {
 		return nil
 	}

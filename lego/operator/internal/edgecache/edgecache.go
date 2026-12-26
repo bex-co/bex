@@ -906,6 +906,11 @@ func (h *Handler) requestEligible(r *http.Request) bool {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		return false
 	}
+	// A cache key names a path of the service's and its query (resourceKey).
+	// A target with no path is the app's to answer.
+	if r.URL.Opaque != "" || !strings.HasPrefix(r.URL.Path, "/") {
+		return false
+	}
 	// Presence decides, on any line and whatever the value.
 	if len(r.Header.Values("Authorization")) > 0 || len(r.Header.Values("Upgrade")) > 0 {
 		return false
@@ -1172,7 +1177,7 @@ func (h *Handler) fetch(w http.ResponseWriter, r *http.Request, key string, acce
 	}
 	h.unlock()
 	// The resource's owner reads a peer's copy before the app (transfer.go).
-	if stale == nil && h.readThrough(w, r, f, generation, filling) {
+	if stale == nil && h.readThrough(w, r, f, acceptValues, prefs, generation, filling) {
 		return
 	}
 	rr, fallbackStatus := h.runFlight(w, r, key, prefs.bucket, fetched, stale, f, generation, filling, false)
