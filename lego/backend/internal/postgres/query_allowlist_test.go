@@ -42,6 +42,20 @@ const (
 	wantFixedPrefix = "To query it, add the following to the allowlist " +
 		"in the Access control section of the database's page in the bex Dashboard: "
 	wantFixedSuffix = ". The MCP server can connect from any address listed, so add all of them."
+
+	// The same texts for the environment's and the workspace's rules.
+	wantEnvironmentBlocked      = "This database blocks all external connections because its environment's IP allowlist is empty, so this tool can't reach it. "
+	wantEnvironmentRestricted   = "Error connecting to database: refused by the environment's IP allowlist\n\nThis database only accepts external connections from IP addresses on its environment's allowlist, which may not include the address this MCP server connects from. "
+	wantEnvironmentFixedPrefix  = "To query it, add the following to the allowlist in the Networking section of the environment's settings in the bex Dashboard: "
+	wantEnvironmentUnknownAddrs = "To query it, add the IP address this MCP server connects from to the allowlist " +
+		"in the Networking section of the environment's settings in the bex Dashboard. " +
+		"If the MCP server runs on your own machine, that is your public IP address."
+	wantWorkspaceBlocked      = "This database blocks all external connections because its workspace's IP allowlist is empty, so this tool can't reach it. "
+	wantWorkspaceRestricted   = "Error connecting to database: refused by the workspace's IP allowlist\n\nThis database only accepts external connections from IP addresses on its workspace's allowlist, which may not include the address this MCP server connects from. "
+	wantWorkspaceFixedPrefix  = "To query it, add the following to the allowlist on the workspace's Network Access page in the bex Dashboard: "
+	wantWorkspaceUnknownAddrs = "To query it, add the IP address this MCP server connects from to the allowlist " +
+		"on the workspace's Network Access page in the bex Dashboard. " +
+		"If the MCP server runs on your own machine, that is your public IP address."
 )
 
 func addrs(t *testing.T, ips ...string) []netip.Addr {
@@ -122,7 +136,8 @@ func TestMCPAllowlistAdvice(t *testing.T) {
 		{"IPv6 outside an open IPv4 entry", []string{"192.0.2.1", "2001:db8::1"}, allowEntries("0.0.0.0/0"), wantFixedPrefix + "2001:db8::1/128."},
 		{"IPv6 inside bex's unrestricted pair", []string{"192.0.2.1", "2001:db8::1"}, core.UnrestrictedAllowList(), ""},
 	} {
-		if got := mcpAllowlistAdvice(addrs(t, tc.egress...), tc.allowList); got != tc.want {
+		layer := mcpAllowlistLayer{location: "in the Access control section of the database's page in the bex Dashboard", allowList: tc.allowList}
+		if got := layer.advice(addrs(t, tc.egress...)); got != tc.want {
 			t.Errorf("%s\n got %q\nwant %q", tc.name, got, tc.want)
 		}
 	}
@@ -132,13 +147,36 @@ func TestMCPAllowlistAdvice(t *testing.T) {
 // public and ipAllowList leaves it.
 func setDatabaseAccess(t *testing.T, svc *Service, name string, public bool, cidrs ...string) {
 	t.Helper()
+	updateDatabaseSpec(t, svc, name, func(spec *appv1alpha1.DatabaseSpec) {
+		spec.Public = public
+		spec.IPAllowList = core.AllowListToSpec(allowEntries(cidrs...))
+	})
+}
+
+// setDatabaseLayers projects a seeded database's environment and workspace
+// rules as their fan-outs do: nil is no layer, an empty list the placeholder.
+func setDatabaseLayers(t *testing.T, svc *Service, name string, environment, workspace []string) {
+	t.Helper()
+	layer := func(cidrs []string) []string {
+		if cidrs == nil {
+			return nil
+		}
+		return core.EnvironmentLayerCIDRs(allowEntries(cidrs...))
+	}
+	updateDatabaseSpec(t, svc, name, func(spec *appv1alpha1.DatabaseSpec) {
+		spec.EnvironmentIPAllowList = layer(environment)
+		spec.WorkspaceIPAllowList = layer(workspace)
+	})
+}
+
+func updateDatabaseSpec(t *testing.T, svc *Service, name string, change func(*appv1alpha1.DatabaseSpec)) {
+	t.Helper()
 	ctx := context.Background()
 	var db appv1alpha1.Database
 	if err := svc.Client.Get(ctx, types.NamespacedName{Namespace: "default", Name: name}, &db); err != nil {
 		t.Fatal(err)
 	}
-	db.Spec.Public = public
-	db.Spec.IPAllowList = core.AllowListToSpec(allowEntries(cidrs...))
+	change(&db.Spec)
 	if err := svc.Client.Update(ctx, &db); err != nil {
 		t.Fatal(err)
 	}
@@ -148,7 +186,9 @@ func setDatabaseAccess(t *testing.T, svc *Service, name string, public bool, cid
 // registration: an empty served allowlist is refused in Render's words and
 // runs no SQL; with BEX_MCP_EGRESS_IPS set, an allowlist that misses one of
 // its addresses is Render's failed connection naming the missing blocks and
-// runs no SQL; every other database answers rows, as before.
+// runs no SQL; every other database answers rows, as before. The rules of the
+// database's environment and workspace are held to the same, whatever its own
+// allow, and the refusal says whose they are.
 func TestMCPQueryHonorsAllowlist(t *testing.T) {
 	const rows = `[{"one":1}]`
 	both := []string{"203.0.113.7", "2001:db8::7"}
@@ -157,7 +197,10 @@ func TestMCPQueryHonorsAllowlist(t *testing.T) {
 		egress []string
 		public bool
 		cidrs  []string
-		want   string // the tool error, or rows
+		// environment and workspace are those levels' rules: nil when the
+		// database has none from there, empty when they block everyone.
+		environment, workspace []string
+		want                   string // the tool error, or rows
 	}{
 		{name: "private", want: wantBlocked + wantUnknownAdvice},
 		{name: "public with no saved rules", public: true, want: rows},
@@ -176,12 +219,46 @@ func TestMCPQueryHonorsAllowlist(t *testing.T) {
 		{name: "0.0.0.0/0 with an IPv6 address known", egress: both, public: true, cidrs: []string{"0.0.0.0/0"},
 			want: "Error connecting to database: refused by the database's IP allowlist\n\n" + wantRestricted + wantFixedPrefix + "2001:db8::7/128."},
 		{name: "public with no saved rules, addresses known", egress: both, public: true, want: rows},
+
+		{name: "environment blocks everyone", public: true, environment: []string{}, want: wantEnvironmentBlocked + wantEnvironmentUnknownAddrs},
+		{name: "workspace blocks everyone", public: true, workspace: []string{}, want: wantWorkspaceBlocked + wantWorkspaceUnknownAddrs},
+		{
+			name: "environment blocks everyone, addresses known", egress: both, public: true, environment: []string{},
+			want: wantEnvironmentBlocked + wantEnvironmentFixedPrefix + "203.0.113.7/32, 2001:db8::7/128" + wantFixedSuffix,
+		},
+		{
+			name: "workspace blocks everyone, addresses known", egress: both, public: true, workspace: []string{},
+			want: wantWorkspaceBlocked + wantWorkspaceFixedPrefix + "203.0.113.7/32, 2001:db8::7/128" + wantFixedSuffix,
+		},
+		{
+			name: "environment misses one address", egress: both, public: true, environment: []string{"203.0.113.0/24"},
+			want: wantEnvironmentRestricted + wantEnvironmentFixedPrefix + "2001:db8::7/128.",
+		},
+		{
+			name: "workspace misses one address", egress: both, public: true, workspace: []string{"2001:db8::/32"},
+			want: wantWorkspaceRestricted + wantWorkspaceFixedPrefix + "203.0.113.7/32.",
+		},
+		{
+			name: "the database's own rules admit, the workspace's do not", egress: both, public: true, cidrs: []string{"203.0.113.0/24", "2001:db8::/32"},
+			environment: []string{"0.0.0.0/0", "::/0"}, workspace: []string{"198.51.100.0/24"},
+			want: wantWorkspaceRestricted + wantWorkspaceFixedPrefix + "203.0.113.7/32, 2001:db8::7/128" + wantFixedSuffix,
+		},
+		{name: "private is refused for its own list first", environment: []string{}, workspace: []string{}, want: wantBlocked + wantUnknownAdvice},
+		{name: "environment is refused before workspace", public: true, environment: []string{}, workspace: []string{}, want: wantEnvironmentBlocked + wantEnvironmentUnknownAddrs},
+		{name: "both restricted, addresses unknown", public: true, environment: []string{"203.0.113.0/24"}, workspace: []string{"198.51.100.0/24"}, want: rows},
+		{
+			name: "every address covered at each level", egress: both, public: true, cidrs: []string{"203.0.113.7/32", "2001:db8::7/128"},
+			environment: []string{"203.0.113.0/24", "2001:db8::/32"}, workspace: []string{"0.0.0.0/0", "::/0"}, want: rows,
+		},
+		// The front doors let a 0.0.0.0/0 at these levels admit IPv6 too.
+		{name: "0.0.0.0/0 alone at both levels", egress: both, public: true, environment: []string{"0.0.0.0/0"}, workspace: []string{"0.0.0.0/0"}, want: rows},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			svc, _ := newService()
 			svc.MCPEgressIPs = addrs(t, tc.egress...)
 			seedDatabaseAt(t, svc, "acl-db", "postgres://resolved/uri")
 			setDatabaseAccess(t, svc, "acl-db", tc.public, tc.cidrs...)
+			setDatabaseLayers(t, svc, "acl-db", tc.environment, tc.workspace)
 			ran := false
 			svc.queryExecutor = func(context.Context, string, string, queryLimits, bool) (QueryResult, error) {
 				ran = true
@@ -223,21 +300,27 @@ func TestMCPAllowlistRefusalPrecedesAvailability(t *testing.T) {
 
 // TestSQLConsoleIgnoresMCPAllowlist: the dashboard SQL console and its REST
 // and GraphQL backing (ExecuteQuery) are bex extensions with no Render
-// counterpart; they still query a private database and one whose allowlist
-// misses BEX_MCP_EGRESS_IPS.
+// counterpart; they still query a private database, one whose allowlist
+// misses BEX_MCP_EGRESS_IPS, and one whose environment and workspace block
+// everyone.
 func TestSQLConsoleIgnoresMCPAllowlist(t *testing.T) {
-	for _, cidrs := range [][]string{nil, {"198.51.100.0/24"}} {
+	for _, tc := range []struct{ cidrs, environment, workspace []string }{
+		{},
+		{cidrs: []string{"198.51.100.0/24"}},
+		{cidrs: []string{"0.0.0.0/0"}, environment: []string{}, workspace: []string{}},
+	} {
 		svc, _ := newService()
 		svc.MCPEgressIPs = addrs(t, "203.0.113.7")
 		seedDatabaseAt(t, svc, "console-db", "postgres://resolved/uri")
-		setDatabaseAccess(t, svc, "console-db", len(cidrs) > 0, cidrs...)
+		setDatabaseAccess(t, svc, "console-db", len(tc.cidrs) > 0, tc.cidrs...)
+		setDatabaseLayers(t, svc, "console-db", tc.environment, tc.workspace)
 		ran := false
 		svc.queryExecutor = func(context.Context, string, string, queryLimits, bool) (QueryResult, error) {
 			ran = true
 			return QueryResult{Columns: []string{"one"}, Rows: [][]any{{int64(1)}}, RowCount: 1}, nil
 		}
 		if _, err := svc.ExecuteQuery(context.Background(), "console-db", "SELECT 1", false); err != nil || !ran {
-			t.Fatalf("allowlist %v: ExecuteQuery = %v (executor ran=%v), want rows", cidrs, err, ran)
+			t.Fatalf("%+v: ExecuteQuery = %v (executor ran=%v), want rows", tc, err, ran)
 		}
 	}
 }

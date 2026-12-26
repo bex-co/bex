@@ -144,9 +144,10 @@ func (s *Service) SetQueryExecutorForTest(fn func(ctx context.Context, uri, sql 
 // its one caller). It connects over CNPG's internal URI (bex-api runs
 // in-cluster next to the databases) inside a hard read-only envelope; writes, DDL,
 // multi-statement escapes and over-long queries are rejected by Postgres itself.
-// The database's IP allowlist still applies, as it does to Render's server,
-// which queries over the external URL: it is read right after the database,
-// as Render's server reads it before the connection info (w37/m944).
+// The IP allowlists of the database, its environment and its workspace still
+// apply, as they do to Render's server, which queries over the external URL:
+// they are read right after the database, as Render's server reads its list
+// before the connection info (w37/m944).
 func (s *Service) Query(ctx context.Context, dbID, sql string) (QueryResult, error) {
 	// A read replica id resolves to its primary for authorization, as the
 	// insights do, and the query dials the replica itself (never the
