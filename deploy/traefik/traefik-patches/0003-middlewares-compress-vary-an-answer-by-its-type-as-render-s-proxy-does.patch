@@ -1,0 +1,408 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Tian Pan <puncsky@gmail.com>
+Date: Fri, 25 Dec 2026 20:30:00 -0800
+Subject: [PATCH 1/1] middlewares/compress: vary an answer by its type as
+ Render's proxy does
+
+Render's proxy lists Accept-Encoding in the Vary of an answer of a type
+it compresses, after the app's own Vary values and never folded into
+them, whatever the request named (gzip, br, identity, gzip;q=0 or no
+Accept-Encoding), its method (HEAD too), its status (200, 204, 302, 404,
+418, 500) and its size (an empty body too), and in the Vary of no other
+answer: not an image's (image/png, image/jpeg), a byte stream's
+(application/octet-stream, a 206 of one included) or an answer's with no
+Content-Type, such as a 304, uvicorn's empty answers or the proxy's own
+empty 502 (httpbin.onrender.com and httpbin-1.onrender.com, 2026-12-26,
+bex w8-routine/522, docs/render-artifacts/edge-headers.md). The gzip
+handler (klauspost's gzhttp) and the brotli and zstd one added
+"Vary: Accept-Encoding" to every request they took, before the answer
+had a type, and no answer to a request they did not take carried one.
+
+The middleware now hands every request's writer a varyWriter, which
+gives the answer its Vary as the header is about to be written (its
+final WriteHeader, its first Write or Flush, a hijack, or the handler's
+return): it takes out the value the encoding handler added and appends
+Accept-Encoding to the Vary of an answer of a type the middleware
+compresses, by its includedContentTypes, or its excludedContentTypes
+when it has none, and of an answer with no type an encoding handler
+encoded, which the gzip handler does once it sniffs text in the body.
+An interim answer goes out with the header as it stands, and an
+upgrade's 101, written on the hijacked connection, carries none.
+---
+ pkg/middlewares/compress/compress.go  |  28 +++-
+ pkg/middlewares/compress/vary.go      | 111 +++++++++++++++
+ pkg/middlewares/compress/vary_test.go | 194 ++++++++++++++++++++++++++
+ 3 files changed, 330 insertions(+), 3 deletions(-)
+ create mode 100644 pkg/middlewares/compress/vary.go
+ create mode 100644 pkg/middlewares/compress/vary_test.go
+
+diff --git a/pkg/middlewares/compress/compress.go b/pkg/middlewares/compress/compress.go
+index 4b409e6..9457c3b 100644
+--- a/pkg/middlewares/compress/compress.go
++++ b/pkg/middlewares/compress/compress.go
+@@ -132,6 +132,12 @@ func buildSupportedEncodings(encodings []string) map[string]int {
+ func (c *compress) ServeHTTP(rw http.ResponseWriter, req *http.Request) {
+ 	logger := middlewares.GetLogger(req.Context(), c.name, typeName)
+ 
++	// bex: every answer's Vary is its type's, whichever way it goes
++	// (w8-routine/522).
++	vw := newVaryWriter(rw, c.compressible)
++	defer vw.setVary()
++	rw = vw
++
+ 	if req.Method == http.MethodHead {
+ 		c.next.ServeHTTP(rw, req)
+ 		return
+@@ -172,16 +178,32 @@ func (c *compress) GetTracingInformation() (string, string) {
+ }
+ 
+ func (c *compress) chooseHandler(typ string, rw http.ResponseWriter, req *http.Request) {
++	var handler http.Handler
+ 	switch typ {
+ 	case zstdName:
+-		c.zstdHandler.ServeHTTP(rw, req)
++		handler = c.zstdHandler
+ 	case brotliName:
+-		c.brotliHandler.ServeHTTP(rw, req)
++		handler = c.brotliHandler
+ 	case gzipName:
+-		c.gzipHandler.ServeHTTP(rw, req)
++		handler = c.gzipHandler
+ 	default:
+ 		c.next.ServeHTTP(rw, req)
++		return
++	}
++	if vw, ok := rw.(*varyWriter); ok {
++		vw.handled()
++	}
++	handler.ServeHTTP(rw, req)
++}
++
++// compressible reports whether the middleware compresses an answer of
++// mediaType, as its encoding handlers decide by its Content-Type (bex,
++// w8-routine/522).
++func (c *compress) compressible(mediaType string) bool {
++	if len(c.includes) > 0 {
++		return slices.Contains(c.includes, mediaType)
+ 	}
++	return !slices.Contains(c.excludes, mediaType)
+ }
+ 
+ func (c *compress) newGzipHandler() (http.Handler, error) {
+diff --git a/pkg/middlewares/compress/vary.go b/pkg/middlewares/compress/vary.go
+new file mode 100644
+index 0000000..38be6c0
+--- /dev/null
++++ b/pkg/middlewares/compress/vary.go
+@@ -0,0 +1,111 @@
++package compress
++
++import (
++	"bufio"
++	"mime"
++	"net"
++	"net/http"
++	"slices"
++	"sync"
++)
++
++// bex (w8-routine/522): Render's proxy lists Accept-Encoding in the Vary of
++// an answer of a type it compresses, after the app's own values, whatever
++// the request named, its method and its status, an empty body included, and
++// in no other answer's: not an image's, a byte stream's or the Vary of an
++// answer with no Content-Type (httpbin.onrender.com, 2026-12-26). The
++// encoding handlers add theirs to every request they take, before the
++// answer has a type.
++//
++// varyWriter gives the answer that Vary as its header is about to be
++// written: it takes the encoding handler's value out, and appends
++// Accept-Encoding to the Vary of an answer of a type the middleware
++// compresses, and of one with no type that a handler encoded, which the
++// gzip handler does once it sniffs text in its body.
++type varyWriter struct {
++	http.ResponseWriter
++
++	compressible func(mediaType string) bool
++	// handlerVary is where the encoding handler's value sits in Vary, -1
++	// when no handler took the request.
++	handlerVary int
++	once        sync.Once
++}
++
++func newVaryWriter(rw http.ResponseWriter, compressible func(string) bool) *varyWriter {
++	return &varyWriter{ResponseWriter: rw, compressible: compressible, handlerVary: -1}
++}
++
++// handled marks the request as taken by an encoding handler, which adds
++// its Vary value first thing.
++func (w *varyWriter) handled() {
++	w.handlerVary = len(w.ResponseWriter.Header()[vary])
++}
++
++// setVary gives the answer its Vary, once, before its header is written.
++func (w *varyWriter) setVary() {
++	w.once.Do(w.vary)
++}
++
++func (w *varyWriter) vary() {
++	h := w.ResponseWriter.Header()
++	values := slices.Clone(h[vary])
++	if i := w.handlerVary; i >= 0 && i < len(values) && values[i] == acceptEncoding {
++		values = slices.Delete(values, i, i+1)
++	}
++	if w.varies(h) {
++		values = append(values, acceptEncoding)
++	}
++	if len(values) == 0 {
++		delete(h, vary)
++		return
++	}
++	h[vary] = values
++}
++
++// varies reports whether the answer's Vary lists Accept-Encoding.
++func (w *varyWriter) varies(h http.Header) bool {
++	mediaType, _, err := mime.ParseMediaType(h.Get(contentType))
++	if err != nil {
++		// No type, or one no handler compresses by: an encoding handler
++		// encodes it only when it sniffs text in its body.
++		return w.handlerVary >= 0 && h.Get(contentEncoding) != ""
++	}
++	return w.compressible(mediaType)
++}
++
++func (w *varyWriter) WriteHeader(code int) {
++	// An interim answer goes out with the header as it stands.
++	if code >= 100 && code <= 199 && code != http.StatusSwitchingProtocols {
++		w.ResponseWriter.WriteHeader(code)
++		return
++	}
++	w.setVary()
++	w.ResponseWriter.WriteHeader(code)
++}
++
++func (w *varyWriter) Write(p []byte) (int, error) {
++	w.setVary()
++	return w.ResponseWriter.Write(p)
++}
++
++// FlushError writes the header, with its Vary, if nothing has yet.
++func (w *varyWriter) FlushError() error {
++	w.setVary()
++	return http.NewResponseController(w.ResponseWriter).Flush()
++}
++
++func (w *varyWriter) Flush() {
++	_ = w.FlushError()
++}
++
++// Hijack takes the encoding handler's value out before the connection is
++// handed over: an upgrade's 101 has no type.
++func (w *varyWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
++	w.setVary()
++	return http.NewResponseController(w.ResponseWriter).Hijack()
++}
++
++func (w *varyWriter) Unwrap() http.ResponseWriter {
++	return w.ResponseWriter
++}
+diff --git a/pkg/middlewares/compress/vary_test.go b/pkg/middlewares/compress/vary_test.go
+new file mode 100644
+index 0000000..12c9832
+--- /dev/null
++++ b/pkg/middlewares/compress/vary_test.go
+@@ -0,0 +1,194 @@
++package compress
++
++import (
++	"bufio"
++	"cmp"
++	"io"
++	"net"
++	"net/http"
++	"net/http/httptest"
++	"strings"
++	"testing"
++
++	"github.com/stretchr/testify/assert"
++	"github.com/stretchr/testify/require"
++	"github.com/traefik/traefik/v3/pkg/config/dynamic"
++	"github.com/traefik/traefik/v3/pkg/middlewares/contenttype"
++	"github.com/traefik/traefik/v3/pkg/testhelpers"
++)
++
++// bexEdgeCompress is a bex web service's compress middleware: gzip alone,
++// a list of the types Render's edge compresses and a 48-byte floor
++// (lego/operator/internal/controller/edge_compression.go).
++var bexEdgeCompress = dynamic.Compress{
++	Encodings:            []string{gzipName},
++	IncludedContentTypes: []string{"text/html", "text/plain", "application/json", "image/svg+xml"},
++	MinResponseBodyBytes: 48,
++}
++
++// TestVaryByType pins Render's proxy's Vary, read on httpbin.onrender.com
++// and httpbin-1.onrender.com on 2026-12-26 (bex w8-routine/522):
++// Accept-Encoding, after the app's own values, on every answer of a type
++// it compresses, whatever the request named, its method, its status and
++// its size, and on no other answer.
++func TestVaryByType(t *testing.T) {
++	text := strings.Repeat("bex vary probe line\n", 20)
++	testCases := []struct {
++		desc           string
++		conf           dynamic.Compress
++		method         string
++		acceptEncoding string
++		contentType    string
++		vary           []string
++		status         int
++		body           string
++		wantEncoding   string
++		wantVary       []string
++	}{
++		{desc: "text encoded", acceptEncoding: "gzip", contentType: "text/html; charset=utf-8", body: text, wantEncoding: gzipName, wantVary: []string{acceptEncoding}},
++		{desc: "text, no Accept-Encoding", contentType: "text/html; charset=utf-8", body: text, wantVary: []string{acceptEncoding}},
++		{desc: "text, an encoding the edge does not use", acceptEncoding: "br", contentType: "text/plain", body: text, wantVary: []string{acceptEncoding}},
++		{desc: "text, gzip refused", acceptEncoding: "gzip;q=0", contentType: "text/plain", body: text, wantVary: []string{acceptEncoding}},
++		{desc: "text, HEAD", method: http.MethodHead, acceptEncoding: "gzip", contentType: "text/html", wantVary: []string{acceptEncoding}},
++		{desc: "text under the floor", acceptEncoding: "gzip", contentType: "text/plain", status: http.StatusTeapot, body: "I'm a teapot", wantVary: []string{acceptEncoding}},
++		{desc: "text, an empty 204", acceptEncoding: "gzip", contentType: "text/html; charset=utf-8", status: http.StatusNoContent, wantVary: []string{acceptEncoding}},
++		{desc: "text, an empty 500", contentType: "text/html; charset=utf-8", status: http.StatusInternalServerError, wantVary: []string{acceptEncoding}},
++		{desc: "an image", acceptEncoding: "gzip", contentType: "image/png", body: text},
++		{desc: "an image, no Accept-Encoding", contentType: "image/png", body: text},
++		{desc: "an image, HEAD", method: http.MethodHead, acceptEncoding: "gzip", contentType: "image/png"},
++		{desc: "a byte stream", acceptEncoding: "gzip", contentType: "application/octet-stream", body: text},
++		{desc: "an event stream", acceptEncoding: "gzip", contentType: "text/event-stream", body: text},
++		{desc: "no type, empty", acceptEncoding: "gzip"},
++		{desc: "no type, an empty 500", acceptEncoding: "gzip", status: http.StatusInternalServerError},
++		{desc: "no type, a 304", acceptEncoding: "gzip", status: http.StatusNotModified},
++		{desc: "a type that does not parse", acceptEncoding: "gzip", contentType: "text/html;;", body: text},
++		// The gzip handler sniffs text in a body with no type, and encodes it.
++		{desc: "no type, text encoded", acceptEncoding: "gzip", body: text, wantEncoding: gzipName, wantVary: []string{acceptEncoding}},
++		{desc: "no type, text, no Accept-Encoding", body: text},
++		{desc: "the app's Vary first", acceptEncoding: "gzip", contentType: "text/plain", vary: []string{"Origin"}, body: text, wantEncoding: gzipName, wantVary: []string{"Origin", acceptEncoding}},
++		{desc: "the app's Vary, no Accept-Encoding", contentType: "text/plain", vary: []string{"Origin"}, body: text, wantVary: []string{"Origin", acceptEncoding}},
++		{desc: "the app's Accept-Encoding and the edge's", acceptEncoding: "gzip", contentType: "application/json", vary: []string{acceptEncoding}, body: text, wantEncoding: gzipName, wantVary: []string{acceptEncoding, acceptEncoding}},
++		{desc: "the app's Accept-Encoding on an image", acceptEncoding: "gzip", contentType: "image/png", vary: []string{acceptEncoding}, body: text, wantVary: []string{acceptEncoding}},
++		{desc: "the app's Vary on an image", acceptEncoding: "gzip", contentType: "image/png", vary: []string{"Origin"}, body: text, wantVary: []string{"Origin"}},
++		{
++			desc: "brotli, text", conf: dynamic.Compress{Encodings: []string{brotliName, gzipName}, IncludedContentTypes: []string{"text/plain"}, MinResponseBodyBytes: 48},
++			acceptEncoding: "br", contentType: "text/plain", body: text, wantEncoding: brotliName, wantVary: []string{acceptEncoding},
++		},
++		{
++			desc: "brotli, an image", conf: dynamic.Compress{Encodings: []string{brotliName, gzipName}, IncludedContentTypes: []string{"text/plain"}, MinResponseBodyBytes: 48},
++			acceptEncoding: "br", contentType: "image/png", body: text,
++		},
++		{
++			desc: "excluded types: an image is compressed", conf: dynamic.Compress{Encodings: []string{gzipName}, MinResponseBodyBytes: 48},
++			acceptEncoding: "gzip", contentType: "image/png", body: text, wantEncoding: gzipName, wantVary: []string{acceptEncoding},
++		},
++		{
++			desc: "excluded types: an excluded one", conf: dynamic.Compress{Encodings: []string{gzipName}, ExcludedContentTypes: []string{"text/event-stream"}, MinResponseBodyBytes: 48},
++			acceptEncoding: "gzip", contentType: "text/event-stream", body: text,
++		},
++	}
++
++	for _, test := range testCases {
++		t.Run(test.desc, func(t *testing.T) {
++			t.Parallel()
++
++			next := http.HandlerFunc(func(rw http.ResponseWriter, _ *http.Request) {
++				h := rw.Header()
++				if test.contentType != "" {
++					h.Set(contentType, test.contentType)
++				}
++				for _, v := range test.vary {
++					h.Add(vary, v)
++				}
++				if test.status != 0 {
++					rw.WriteHeader(test.status)
++				}
++				if test.body != "" {
++					_, _ = io.WriteString(rw, test.body)
++				}
++			})
++			conf := test.conf
++			if conf.Encodings == nil {
++				conf = bexEdgeCompress
++			}
++			handler, err := New(t.Context(), next, conf, "testing")
++			require.NoError(t, err)
++
++			// As Traefik's entrypoint serves it: Go's server sniffs no type.
++			server := httptest.NewServer(contenttype.DisableAutoDetection(handler))
++			t.Cleanup(server.Close)
++
++			req := testhelpers.MustNewRequest(cmp.Or(test.method, http.MethodGet), server.URL, nil)
++			if test.acceptEncoding != "" {
++				req.Header.Set(acceptEncoding, test.acceptEncoding)
++			}
++			resp, err := (&http.Transport{DisableCompression: true}).RoundTrip(req)
++			require.NoError(t, err)
++			t.Cleanup(func() { _ = resp.Body.Close() })
++
++			assert.Equal(t, test.wantEncoding, resp.Header.Get(contentEncoding))
++			assert.Equal(t, test.wantVary, resp.Header.Values(vary))
++		})
++	}
++}
++
++// TestVaryFlushedHeader reads the Vary of a header the app flushes before
++// any body.
++func TestVaryFlushedHeader(t *testing.T) {
++	for _, acceptEnc := range []string{"", "gzip"} {
++		t.Run("Accept-Encoding "+acceptEnc, func(t *testing.T) {
++			next := http.HandlerFunc(func(rw http.ResponseWriter, _ *http.Request) {
++				rw.Header().Set(contentType, "text/plain")
++				require.NoError(t, http.NewResponseController(rw).Flush())
++				_, _ = io.WriteString(rw, "data: one\n\n")
++			})
++			handler, err := New(t.Context(), next, bexEdgeCompress, "testing")
++			require.NoError(t, err)
++			server := httptest.NewServer(contenttype.DisableAutoDetection(handler))
++			t.Cleanup(server.Close)
++
++			req := testhelpers.MustNewRequest(http.MethodGet, server.URL, nil)
++			if acceptEnc != "" {
++				req.Header.Set(acceptEncoding, acceptEnc)
++			}
++			resp, err := (&http.Transport{DisableCompression: true}).RoundTrip(req)
++			require.NoError(t, err)
++			t.Cleanup(func() { _ = resp.Body.Close() })
++
++			assert.Equal(t, []string{acceptEncoding}, resp.Header.Values(vary))
++		})
++	}
++}
++
++// TestVaryUpgrade reads an upgrade's 101, which the handler writes on the
++// connection it hijacks with the header as it then stands, as Go's
++// httputil.ReverseProxy does: the gzip handler's Vary is gone.
++func TestVaryUpgrade(t *testing.T) {
++	next := http.HandlerFunc(func(rw http.ResponseWriter, _ *http.Request) {
++		conn, brw, err := http.NewResponseController(rw).Hijack()
++		if !assert.NoError(t, err) {
++			return
++		}
++		defer func() { _ = conn.Close() }()
++		res := &http.Response{StatusCode: http.StatusSwitchingProtocols, ProtoMajor: 1, ProtoMinor: 1, Header: rw.Header()}
++		res.Header.Set("Upgrade", "websocket")
++		res.Header.Set("Connection", "Upgrade")
++		_ = res.Write(brw)
++		_ = brw.Flush()
++	})
++	handler, err := New(t.Context(), next, bexEdgeCompress, "testing")
++	require.NoError(t, err)
++	server := httptest.NewServer(contenttype.DisableAutoDetection(handler))
++	t.Cleanup(server.Close)
++
++	conn, err := (&net.Dialer{}).DialContext(t.Context(), "tcp", server.Listener.Addr().String())
++	require.NoError(t, err)
++	t.Cleanup(func() { _ = conn.Close() })
++	_, err = io.WriteString(conn, "GET / HTTP/1.1\r\nHost: probe\r\nAccept-Encoding: gzip\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n")
++	require.NoError(t, err)
++	resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
++	require.NoError(t, err)
++
++	assert.Equal(t, http.StatusSwitchingProtocols, resp.StatusCode)
++	assert.Empty(t, resp.Header.Values(vary))
++}

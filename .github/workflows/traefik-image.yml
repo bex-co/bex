@@ -95,7 +95,8 @@ jobs:
       # release version, answering a target Go cannot parse and OPTIONS *
       # with Cloudflare's 400 page, plain HTTP sent to the HTTPS port with
       # Cloudflare's page for it, a version past 1 with its 505 page, and a
-      # backend that refuses the connection with Render's proxy's empty 502.
+      # backend that refuses the connection with Render's proxy's empty 502,
+      # whose Vary has no Accept-Encoding of the compress middleware's.
       # Each platform is read by its own manifest digest: Docker refuses a
       # second platform of one index digest.
       - name: verify the published image
@@ -121,8 +122,10 @@ jobs:
           version=$(docker run --rm "$IMAGE@$manifest" version)
           echo "$version"
           grep -Eq "^Version: +$UPSTREAM$" <<<"$version" || { echo "traefik version does not report $UPSTREAM" >&2; exit 1; }
-          # /refused routes to a port nothing listens on.
+          # /refused routes to a port nothing listens on, through a
+          # compress middleware, as a web service's router does.
           printf '%s\n' 'http:' '  routers:' '    refused:' '      rule: PathPrefix(`/refused`)' '      service: refused' \
+            '      middlewares: [compress]' '  middlewares:' '    compress:' '      compress:' '        encodings: [gzip]' \
             '  services:' '    refused:' '      loadBalancer:' '        servers:' '          - url: http://127.0.0.1:9' >"$RUNNER_TEMP/dynamic.yml"
           docker run -d --rm --name traefik-probe -p 127.0.0.1:8000:8000 -p 127.0.0.1:8443:8443 \
             -v "$RUNNER_TEMP/dynamic.yml:/dynamic.yml:ro" "$IMAGE@$manifest" \
@@ -154,14 +157,14 @@ jobs:
             || { echo "HTTP/9 is not answered with Cloudflare's 505 page" >&2; exit 1; }
           # The file provider's router may load after ping answers.
           for _ in $(seq 10); do
-            out=$(curl -sS -o "$RUNNER_TEMP/body" -D - http://127.0.0.1:8000/refused)
+            out=$(curl -sS -H 'Accept-Encoding: gzip' -o "$RUNNER_TEMP/body" -D - http://127.0.0.1:8000/refused)
             grep -q '^HTTP/1.1 404' <<<"$out" || break
             sleep 1
           done
           echo "$out"
           grep -q $'^HTTP/1.1 502 Bad Gateway\r$' <<<"$out" && grep -qi $'^content-length: 0\r$' <<<"$out" \
-            && ! grep -qi '^content-type:' <<<"$out" && [ ! -s "$RUNNER_TEMP/body" ] \
-            || { echo "a refused connection is not answered with Render's proxy's empty 502" >&2; exit 1; }
+            && ! grep -qi '^content-type:' <<<"$out" && ! grep -qi '^vary:' <<<"$out" && [ ! -s "$RUNNER_TEMP/body" ] \
+            || { echo "a refused connection is not answered with Render's proxy's empty 502, with no Vary" >&2; exit 1; }
       - uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
         with:
           cosign-release: v3.1.4

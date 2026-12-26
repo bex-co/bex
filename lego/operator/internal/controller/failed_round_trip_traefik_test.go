@@ -42,10 +42,8 @@ const uvicornFinal = "HTTP/1.1 %d Processing\r\nserver: uvicorn\r\ndate: Fri, 25
 // on 2026-12-25 (w8-routine/517): Date, Content-Length: 0, Connection over
 // HTTP/1.1, rndr-id, Server: cloudflare, x-render-origin-server: Render,
 // cf-cache-status: DYNAMIC and CF-RAY. Render's alt-svc is a signed-off
-// difference. The Vary: Accept-Encoding the compress middleware adds to
-// every answer whose request names an encoding is w8-routine/522's: Render's
-// carries none.
-var renderProxyErrorHeader = []string{"Date", "Content-Length", "Connection", "Rndr-Id", "Server", "X-Render-Origin-Server", "Cf-Cache-Status", "Cf-Ray", "Vary"}
+// difference. It has no Content-Type, so no Vary either (w8-routine/522).
+var renderProxyErrorHeader = []string{"Date", "Content-Length", "Connection", "Rndr-Id", "Server", "X-Render-Origin-Server", "Cf-Cache-Status", "Cf-Ray"}
 
 // TestFailedRoundTripsOnTheDeployedTraefik is w8-routine/517's actual-proxy
 // gate. On bex's Traefik build, with the entrypoints and a web service's
@@ -59,7 +57,8 @@ var renderProxyErrorHeader = []string{"Date", "Content-Length", "Connection", "R
 // fails it: Traefik's 502 "Bad Gateway" and 500 "Internal Server Error",
 // each with its phrase as the body. bex.8 fails it without an encoding: the
 // edge plugin flushes the header of an answer of no stated length, and the
-// server sent the empty 502 chunked. Opt-in: needs Docker.
+// server sent the empty 502 chunked. bex.11 fails it with an encoding: the
+// compress middleware's Vary (w8-routine/522). Opt-in: needs Docker.
 func TestFailedRoundTripsOnTheDeployedTraefik(t *testing.T) {
 	if os.Getenv("BEX_TRAEFIK_INTEGRATION") == "" {
 		t.Skip("set BEX_TRAEFIK_INTEGRATION=1 to read the failed round trips of the deployed Traefik build")
@@ -157,9 +156,6 @@ func TestFailedRoundTripsOnTheDeployedTraefik(t *testing.T) {
 					if resp.Header.Get(name) == "" {
 						t.Errorf("%s: no %s: %v", probe.name, name, resp.Header)
 					}
-				}
-				if ep.rt.DisableCompression && resp.Header.Get("Vary") != "" {
-					t.Errorf("%s: Vary %q on a request that names no encoding", probe.name, resp.Header.Values("Vary"))
 				}
 				for name := range resp.Header {
 					if !slices.Contains(renderProxyErrorHeader, name) {

@@ -102,6 +102,14 @@
 # writeCloserWrapper, give the connection each holds with NetConn, so that
 # patch 0011 reaches the socket it resets (w8-routine/m997).
 #
+# traefik-patches/0003-middlewares-compress-vary-an-answer-by-its-type-as-render-s-proxy-does.patch
+# has the compress middleware give an answer the Vary Render's proxy gives
+# it: Accept-Encoding, after the app's own values, on every answer of a type
+# the middleware compresses, whatever the request named, its method or its
+# status, and on no other answer, an image, a byte stream and an answer with
+# no type among them, where the encoding handlers added it to every request
+# they took and to no other (w8-routine/522).
+#
 # Each patch comes out once Go or Traefik lets a server give these answers
 # itself.
 #
@@ -161,8 +169,8 @@ RUN for patch in /bex/traefik-patches/*.patch; do \
       git apply --check "$patch" && git apply "$patch" || { echo "$patch does not apply" >&2; exit 1; }; \
     done
 RUN --mount=type=cache,target=/root/.cache/go-build \
-    go vet ./pkg/proxy/... ./pkg/server/ ./pkg/server/router/tcp/ \
-    && go test ./pkg/proxy/... \
+    go vet ./pkg/proxy/... ./pkg/server/ ./pkg/server/router/tcp/ ./pkg/middlewares/compress/ \
+    && go test ./pkg/proxy/... ./pkg/middlewares/compress/ \
     && go test -run 'TestEntrypointWrappersGiveTheSocket|TestPeekConnGivesTheConnection' ./pkg/server/ ./pkg/server/router/tcp/
 ARG TARGETOS TARGETARCH
 RUN --mount=type=cache,target=/root/.cache/go-build . /bex/UPSTREAM \

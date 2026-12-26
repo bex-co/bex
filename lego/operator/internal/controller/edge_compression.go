@@ -50,9 +50,13 @@ const edgeMinGzipBytes = 48
 // through the pinned v3.7.17) encodes a 206 Range body while Content-Range
 // still counts identity bytes; its gzip writer passes a partial response
 // through untouched. zstd is never sent: from v3.7.9 the gzip writer no
-// longer negotiates it itself (w8/m145). Two differences from Render remain,
-// signed off by the user in ADR018: a Cache-Control: no-transform response is
-// still compressed, and a strong ETag stays strong on the encoded body (w8/m83).
+// longer negotiates it itself (w8/m145). bex's Traefik build lists
+// Accept-Encoding in the Vary of every answer of an edgeCompressedTypes type,
+// whatever the request named, and of no other answer, as Render's proxy does
+// (deploy/traefik/traefik-patches/0003, w8-routine/522). Two differences
+// from Render remain, signed off by the user in ADR018: a Cache-Control:
+// no-transform response is still compressed, and a strong ETag stays strong
+// on the encoded body (w8/m83).
 func edgeCompressionMiddlewares(app *appv1alpha1.App) (names []string, specs []map[string]any) {
 	return []string{app.Name + "-compress"}, []map[string]any{
 		{"compress": map[string]any{"encodings": []any{"gzip"}, "includedContentTypes": edgeCompressedTypes,
