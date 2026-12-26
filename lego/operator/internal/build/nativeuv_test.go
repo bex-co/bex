@@ -143,7 +143,8 @@ func TestResolveNativeBuildAddsUVToPythonUVProjects(t *testing.T) {
 	o := nativeOptions()
 	o.Runtime = "python"
 	const install = "RUN /usr/local/bin/python -m venv /opt/bex/uv && /opt/bex/uv/bin/pip install --no-cache-dir --disable-pip-version-check --no-input uv==0.12.10" +
-		" && ln -s /opt/bex/uv/bin/uv /usr/local/bin/uv && ln -s /opt/bex/uv/bin/uvx /usr/local/bin/uvx\n"
+		" && mkdir -p /opt/render/project/uv/bin && ln -s /opt/bex/uv/bin/uv /usr/local/bin/uv && ln -s /opt/bex/uv/bin/uv /opt/render/project/uv/bin/uv" +
+		" && ln -s /opt/bex/uv/bin/uvx /usr/local/bin/uvx && ln -s /opt/bex/uv/bin/uvx /opt/render/project/uv/bin/uvx\n"
 	for _, line := range nativeToolchains["python"].lines {
 		bundle, dockerfile, src := writeResolveFixture(t, o, map[string]string{"PYTHON_VERSION": line.line, "UV_VERSION": "0.12.10"}, map[string]string{"uv.lock": uvProbeLock})
 		choices, err := resolveNativeBuild("python", bundle, dockerfile, src)
@@ -225,12 +226,52 @@ func TestResolveNativeBuildAddsUVToPythonUVProjects(t *testing.T) {
 	}
 }
 
+// Poetry and uv answer at Render's own directories as well as by name, on a
+// Python service and on a static site, and a static site whose command names
+// those paths gets them (w41/042). Each directory holds only the tool's own
+// commands and stays off PATH, so a bare name and a build that puts the
+// directory first both run what they ran before.
+func TestNativePythonToolsAnswerAtRendersDirectories(t *testing.T) {
+	service := nativeOptions()
+	service.Runtime = nativePythonRuntime
+	static := staticPythonOptions()
+	static.BuildCommand = "/opt/render/project/poetry/bin/poetry install --no-root && /opt/render/project/uv/bin/uv run mkdocs build"
+	for name, c := range map[string]struct {
+		o     Options
+		files map[string]string
+	}{
+		"Python service": {service, map[string]string{"uv.lock": uvProbeLock}},
+		"static site":    {static, map[string]string{"package.json": "{}"}},
+	} {
+		df, _ := resolveFixture(t, c.o, nil, c.files)
+		for pkg, commands := range map[string][]string{"poetry": {"poetry"}, "uv": {"uv", "uvx"}} {
+			layer, render := resolvedPythonToolLayer(t, df, pkg), nativeRenderToolBin(pkg)
+			if !strings.Contains(layer, " && mkdir -p "+render+" && ") || strings.Count(layer, render+"/") != len(commands) {
+				t.Errorf("%s: %s's step does not make %s and link its commands alone into it: %s", name, pkg, render, layer)
+			}
+			for _, command := range commands {
+				for _, link := range []string{"/usr/local/bin/" + command, render + "/" + command} {
+					if !strings.Contains(layer, " && ln -s /opt/bex/"+pkg+"/bin/"+command+" "+link) {
+						t.Errorf("%s: %s is not linked at %s: %s", name, command, link, layer)
+					}
+				}
+			}
+			for line := range strings.SplitSeq(df, "\n") {
+				if strings.HasPrefix(line, "ENV ") && strings.Contains(line, render) {
+					t.Errorf("%s: %s is on the image's environment: %s", name, render, line)
+				}
+			}
+		}
+	}
+}
+
 // TestNativeImageRunsUV is w8/m81's execution gate: for a Python 3.12
 // root-lock project, the authored build runs uv and a real `uv sync --locked`,
 // and the started image runs `uv run` against the synced environment, both on
 // the selected Python with the requested (or default) uv; uvx is on PATH, the
 // application's own interpreter cannot import uv, and Poetry, Node and an
-// opted-in Bun are still there.
+// opted-in Bun are still there. Poetry and uv answer at Render's directories
+// too, which hold nothing else (w41/042).
 // Opt-in: needs Docker and network for PyPI.
 func TestNativeImageRunsUV(t *testing.T) {
 	if os.Getenv("BEX_BUILDKIT_INTEGRATION") == "" {
@@ -250,7 +291,13 @@ func TestNativeImageRunsUV(t *testing.T) {
 			probe := `uv run python -c 'import importlib.util,platform,six; print("app-python=" + platform.python_version() + " six=" + six.__version__ + " app-imports-uv=" + str(importlib.util.find_spec("uv") is not None))'`
 			o.BuildCommand = `uv --version > built.txt && uvx --version >> built.txt && uv sync --locked && ` + probe + ` >> built.txt`
 			o.StartCommand = `echo "runtime $(uv --version)"; ` + probe + `; echo "poetry $(poetry --version)"; echo "node $(node --version)";` +
-				` echo "bun $(bun --version 2>/dev/null || echo absent)"; echo "built $(cat built.txt | tr '\n' ' ')"`
+				` echo "bun $(bun --version 2>/dev/null || echo absent)"; echo "built $(cat built.txt | tr '\n' ' ')";` +
+				// Render's directories answer too, hold only the tools'
+				// commands, and leave python and pip to the virtualenv
+				// when a build puts them first on PATH (w41/042).
+				` echo "render $(/opt/render/project/poetry/bin/poetry --version) $(/opt/render/project/uv/bin/uv --version) $(/opt/render/project/uv/bin/uvx --version)";` +
+				` echo render-dirs $(ls /opt/render/project/poetry/bin) $(ls /opt/render/project/uv/bin);` +
+				` echo "first-on-path $(export PATH=/opt/render/project/poetry/bin:/opt/render/project/uv/bin:$PATH; command -v python pip | tr '\n' ' ')"`
 			env := map[string]string{"PYTHON_VERSION": "3.12"}
 			if tc.request != "" {
 				env["UV_VERSION"] = tc.request
@@ -274,6 +321,9 @@ func TestNativeImageRunsUV(t *testing.T) {
 				wantBun,
 				"built uv " + tc.want,
 				"uvx " + tc.want,
+				"render Poetry (version " + defaultPoetryVersion + ") uv " + tc.want,
+				"render-dirs poetry uv uvx\n",
+				"first-on-path " + nativePythonVenv + "/bin/python " + nativePythonVenv + "/bin/pip \n",
 			} {
 				if err != nil || !strings.Contains(string(out), want) {
 					t.Fatalf("run = %v\n%s; want %q", err, out, want)

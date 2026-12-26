@@ -142,7 +142,7 @@ func assertPoetryToolInstall(t *testing.T, recipe, interpreter, poetry string) {
 		t.Fatalf("legacy-default dependency constraint leaked into another Poetry route: %s", layer)
 	}
 	if !strings.HasPrefix(layer, "RUN "+interpreter+" -m venv /opt/bex/poetry && ") ||
-		!strings.Contains(layer, "--no-input "+requirement+" && ln -s /opt/bex/poetry/bin/poetry /usr/local/bin/poetry") {
+		!strings.Contains(layer, "--no-input "+requirement+" && mkdir -p /opt/render/project/poetry/bin && ln -s /opt/bex/poetry/bin/poetry /usr/local/bin/poetry && ln -s /opt/bex/poetry/bin/poetry /opt/render/project/poetry/bin/poetry") {
 		t.Fatalf("wrong private tool interpreter, exact Poetry release or project-interpreter dependency closure: %s", layer)
 	}
 }

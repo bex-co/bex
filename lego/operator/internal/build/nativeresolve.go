@@ -589,8 +589,15 @@ func nativeUVInstall(version string) string {
 // dependencies never land in the image's site-packages. The step runs under
 // the image's own environment, not the service's, and sits before COPY so a
 // source change reuses it; a changed version is a changed instruction.
+//
+// Each command is linked into Render's own directory for the tool too
+// (nativeRenderToolBin), which is not on PATH, so a bare name runs what it
+// did, and a command that names the directory, as Render's Poetry installer
+// tells the user to, finds it (w41/042). The directory holds only the tool's
+// commands, never its virtualenv's python or pip, so a build that puts it
+// first on PATH still runs the application's own.
 func nativePythonToolInstall(python, pkg, version string, commands ...string) string {
-	home := "/opt/bex/" + pkg
+	home, render := "/opt/bex/"+pkg, nativeRenderToolBin(pkg)
 	requirement := pkg + "==" + version
 	if nativeCommonBase != "" && python == "/usr/bin/python3" && pkg == "poetry" && version == "2.1.3" {
 		// Upstream Poetry 2.1.4 caps this dependency because 20.33+ can
@@ -599,11 +606,28 @@ func nativePythonToolInstall(python, pkg, version string, commands ...string) st
 		requirement += " 'virtualenv<20.33.0'"
 	}
 	var links strings.Builder
+	links.WriteString(" && mkdir -p " + render)
 	for _, command := range commands {
-		fmt.Fprintf(&links, " && ln -s %s/bin/%s /usr/local/bin/%s", home, command, command)
+		fmt.Fprintf(&links, " && ln -s %[1]s/bin/%[2]s /usr/local/bin/%[2]s && ln -s %[1]s/bin/%[2]s %[3]s/%[2]s", home, command, render)
 	}
 	return fmt.Sprintf("RUN %[1]s -m venv %[2]s && %[2]s/bin/pip install --no-cache-dir --disable-pip-version-check --no-input %[3]s%[4]s\n",
 		python, home, requirement, links.String())
+}
+
+// nativeRenderToolBin is where Render keeps a Python tool's commands:
+// /opt/render/project/poetry/bin and /opt/render/project/uv/bin. A static
+// site's build PATH holds both (w6/187, read 2026-11-29). Render's Poetry
+// installer names its directory on a static site and on a Node service's
+// first pip3 (Render community topic 24069, 2024; Jeevan-2275/trading_bot's
+// pasted log, 2026-07-17), and a Python service's build script put it on
+// PATH (LucasPires50/django_project_advanced, 2024-01). A Python service's uv
+// directory is not on record; Render's static PATH joins each native
+// runtime's own entries (Go's /opt/render/project/go/bin, Rust's
+// /opt/render/project/.cargo/bin), and a Python service runs uv through the
+// same /home/render/envwrappers/uv wrapper (tripathiayush8591-lang/Aakaro's
+// deploy notes, 2026-09-28), so it gets the static site's.
+func nativeRenderToolBin(pkg string) string {
+	return "/opt/render/project/" + pkg + "/bin"
 }
 
 // afterNativeBase inserts lines right after the generated Dockerfile's FROM.

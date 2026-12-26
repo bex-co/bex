@@ -894,8 +894,8 @@ func TestNativeStaticInstallReportsAuditAndFunding(t *testing.T) {
 // manager; SKIP_INSTALL_DEPS=true leaves installing to the build command; a
 // project with no package.json keeps its former behavior. A requirements.txt
 // is pip-installed (w41/035), and the command runs Poetry and uv on the
-// site's Python (w41/m16). Opt-in: needs Docker and network for npm,
-// RubyGems and PyPI.
+// site's Python (w41/m16), also at Render's own directories (w41/042).
+// Opt-in: needs Docker and network for npm, RubyGems and PyPI.
 func TestNativeStaticBuildRunsTheInstallStep(t *testing.T) {
 	if os.Getenv("BEX_BUILDKIT_INTEGRATION") == "" {
 		t.Skip("set BEX_BUILDKIT_INTEGRATION=1 to build the generated image")
@@ -961,6 +961,10 @@ func TestNativeStaticBuildRunsTheInstallStep(t *testing.T) {
 	uvSite := map[string]string{"pyproject.toml": staticPyproject, "uv.lock": staticUVLock, "index.md": "# uv\n"}
 	const uvBuild = `uv sync --locked && mkdir -p _site && uv --version | cut -d' ' -f1-2 > _site/index.html && uv run python -c 'import markdown, os, sys; print(markdown.__version__, sys.version.split()[0], sys.prefix, os.environ["UV_NO_MANAGED_PYTHON"])' >> _site/index.html && uv run markdown_py index.md >> _site/index.html`
 	uvBuilt := "uv " + uvDefault(time.Time{}) + "\n3.7 " + pythonDefault.version + " " + nativePythonVenv + " 1\n<h1>uv</h1>"
+	// A command written against Render's own directories, as a 2024 build
+	// script put Poetry's first on PATH, runs both tools there and still the
+	// site's Python (w41/042).
+	const renderDirsBuild = `export PATH="/opt/render/project/poetry/bin:$PATH" && poetry install --no-root && mkdir -p _site && /opt/render/project/poetry/bin/poetry --version > _site/index.html && /opt/render/project/uv/bin/uv --version | cut -d' ' -f1-2 >> _site/index.html && command -v python >> _site/index.html && poetry run markdown_py index.md >> _site/index.html`
 	// The same projects in docs/, whose only Python signal is the command
 	// that changes into it (w41/041). uv syncs docs/.venv, on the site's
 	// Python.
@@ -1029,6 +1033,8 @@ func TestNativeStaticBuildRunsTheInstallStep(t *testing.T) {
 		{name: "a command running Poetry in docs gets it", command: docsBuild(poetryBuild), publish: "_site", src: inDocs(poetrySite),
 			want: poetryBuilt(defaultPoetryVersion)},
 		{name: "a command running uv in docs gets it", command: docsBuild(uvBuild), publish: "_site", src: inDocs(uvSite), want: uvDocsBuilt},
+		{name: "Render's Poetry and uv directories answer the command", command: renderDirsBuild, publish: "_site", src: poetrySite,
+			want: "Poetry (version " + defaultPoetryVersion + ")\nuv " + uvDefault(time.Time{}) + "\n" + nativePythonVenv + "/bin/python\n<h1>poetry</h1>"},
 		{name: "no package.json publishes raw files", command: "mkdir -p _site && printf raw > _site/index.html", src: map[string]string{"index.html": "x"}, want: "raw"},
 		{name: "a failed npm install ends the build", command: "mkdir -p _site && printf ok > _site/index.html",
 			src:   map[string]string{"package.json": `{"name":"x","version":"1.0.0","dependencies":{"bex-no-such-package-m86":"1.0.0"}}`},

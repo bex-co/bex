@@ -709,11 +709,11 @@ func TestResolveNativeBuildRewritesTheBase(t *testing.T) {
 	py311, _ := nativeToolchains["python"].find("3.11")
 	want := strings.Replace(string(before), "FROM "+nativeToolchains["python"].defaultImage()+"\n", "FROM "+expectedNativeBase(py311.image)+"\n"+
 		nativeJSToolLines(nativeToolchains["node"].defaultImage(), nativeToolchains["node"].defaultLine)+
-		"RUN /usr/local/bin/python -m venv /opt/bex/poetry && /opt/bex/poetry/bin/pip install --no-cache-dir --disable-pip-version-check --no-input poetry==2.1.3 && ln -s /opt/bex/poetry/bin/poetry /usr/local/bin/poetry\n", 1)
+		"RUN /usr/local/bin/python -m venv /opt/bex/poetry && /opt/bex/poetry/bin/pip install --no-cache-dir --disable-pip-version-check --no-input poetry==2.1.3 && mkdir -p /opt/render/project/poetry/bin && ln -s /opt/bex/poetry/bin/poetry /usr/local/bin/poetry && ln -s /opt/bex/poetry/bin/poetry /opt/render/project/poetry/bin/poetry\n", 1)
 	if nativeCommonBase != "" {
 		// The common base copies Python 3.11 and the default Node companion
 		// in; Poetry follows them, and the generated lines stay as they were.
-		poetry := "RUN /usr/local/bin/python -m venv /opt/bex/poetry && /opt/bex/poetry/bin/pip install --no-cache-dir --disable-pip-version-check --no-input poetry==2.1.3 && ln -s /opt/bex/poetry/bin/poetry /usr/local/bin/poetry\n"
+		poetry := "RUN /usr/local/bin/python -m venv /opt/bex/poetry && /opt/bex/poetry/bin/pip install --no-cache-dir --disable-pip-version-check --no-input poetry==2.1.3 && mkdir -p /opt/render/project/poetry/bin && ln -s /opt/bex/poetry/bin/poetry /usr/local/bin/poetry && ln -s /opt/bex/poetry/bin/poetry /opt/render/project/poetry/bin/poetry\n"
 		if !commonResolutionKeeps(string(before), string(after), nativeToolchains["python"].defaultImage(), py311.image, nativeToolchains["node"].defaultImage()) ||
 			!strings.Contains(string(after), `ENV PYTHON_VERSION="`+py311.version+`"`) || !strings.Contains(string(after), poetry) {
 			t.Fatalf("Dockerfile =\n%s", after)
@@ -1344,7 +1344,7 @@ func TestResolveNativeBuildAddsPoetryToPython(t *testing.T) {
 		from := strings.Index(string(df), "\nFROM "+expectedNativeBase(line.image)+"\n")
 		poetry := strings.Index(string(df), "\nRUN /usr/local/bin/python -m venv /opt/bex/poetry && ")
 		source, build := strings.Index(string(df), "\nCOPY . .\n"), strings.Index(string(df), "\nRUN --mount=type=secret")
-		if from < 0 || poetry < from || source < poetry || build < source || !strings.Contains(string(df), "poetry==2.1.3 && ln -s /opt/bex/poetry/bin/poetry /usr/local/bin/poetry\n") {
+		if from < 0 || poetry < from || source < poetry || build < source || !strings.Contains(string(df), "poetry==2.1.3 && mkdir -p /opt/render/project/poetry/bin && ln -s /opt/bex/poetry/bin/poetry /usr/local/bin/poetry && ln -s /opt/bex/poetry/bin/poetry /opt/render/project/poetry/bin/poetry\n") {
 			t.Fatalf("python %s: Poetry is not installed between FROM and the source/build:\n%s", line.line, df)
 		}
 	}
