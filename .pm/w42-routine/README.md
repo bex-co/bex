@@ -52,4 +52,5 @@
 - [x] [040](done/040.md) — Mobile: a service's timeline does not say how a cron run ended, and a failed run looks like a successful one (~30m, minor) ← from the 2026-12-25 `mobile-qa` run
 - [x] [041](done/041.md) — Dashboard and mobile: log text on a colored background cannot be read (~45m, minor) ← from the 2026-12-25 `mobile-qa` run
 - [x] [042](done/042.md) — Mobile: a log view with no lines says that request logs were left out, and to search a time range the app does not have (~30m, minor) ← from the 2026-12-25 `mobile-qa` run
-- [x] [043](done/043.md) — Test flake: `TestBrokerLookupClientJoinsConcurrentMisses` fails on a loaded machine, because a late lookup can send a second request (~20m, minor) ← from w42-routine/039's gate run — **promoted 2026-12-26 to [w6/m1172](../w6/m1172/README.md)**
+- [x] [043](done/043.md) — Test flake: `TestBrokerLookupClientJoinsConcurrentMisses` fails on a loaded machine, because a late lookup can send a second request (~20m, minor) ← from w42-routine/039's gate run — **promoted 2026-12-26 to [w6/m1172](../w6/m1172/README.md)**; the fix is written and waits in the stash `loopx/w42-routine/043` for a ship gate that passes
+- [ ] [044](044.md) — Ship gate: on a busy machine `internal/api` needs more than its 30 minutes, so no push that reaches it can land (~1h, major) ← from w42-routine/043's five gate runs
