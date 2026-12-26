@@ -329,9 +329,12 @@ func (ev pushEvent) commitInfo() store.CommitInfo {
 }
 
 // newCommitInfo is a deploy row's provenance from a git event's head commit;
-// an unparsable timestamp is left out, as every CommitInfo source does.
+// an unparsable timestamp is left out, as every CommitInfo source does. The
+// message is bounded as the host reads bound it (core.BoundText): a NUL in the
+// payload's head_commit.message decodes as a NUL rune, which the
+// deploys.commit_message text column refuses (SQLSTATE 22021).
 func newCommitInfo(sha, message, timestamp string) store.CommitInfo {
-	info := store.CommitInfo{Hash: sha, Message: message}
+	info := store.CommitInfo{Hash: sha, Message: core.BoundText(message, len(message))}
 	if at, err := time.Parse(time.RFC3339, timestamp); err == nil {
 		utc := at.UTC()
 		info.AuthorAt = &utc
