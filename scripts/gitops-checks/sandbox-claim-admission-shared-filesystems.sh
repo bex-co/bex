@@ -224,7 +224,9 @@ for required_probe in \
   'lifecycle-server DNS exfiltration' \
   'controller DNS exfiltration' \
   'NamespaceReconciler admission boundary' \
-  'sandbox PSS downgrade' \
+  'sandbox Pod Security change' \
+  'del(.metadata.labels["pod-security.kubernetes.io/enforce"])' \
+  '.metadata.labels["pod-security.kubernetes.io/audit"] = "privileged"' \
   'arbitrary sandbox NetworkPolicy' \
   'sandbox Pod admission allowed non-sandbox node placement' \
   'sandbox Pod admission allowed automatic ServiceAccount-token mounting' \
