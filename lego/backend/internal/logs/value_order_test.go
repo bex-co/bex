@@ -508,6 +508,78 @@ func TestASubDayWindowListsItsWholeDay(t *testing.T) {
 	}
 }
 
+// list_log_label_values' text holds for all six labels in a window shorter
+// than a day (w34-routine/645): it promises a line in the window for each
+// value of host and statusCode, and says list_logs can return none for one of
+// instance and type, where an agent was told a line carries every value and
+// named instances that had stopped before the window.
+func TestMCPLabelValuesTextHoldsInASubDayWindow(t *testing.T) {
+	const service = "srv-c185th5c2rvvnhbfiltg" // the instance filter takes a public id
+	start := orderDay(2).Add(12 * time.Hour)
+	end := start.Add(16 * time.Second)
+	at := func(l storedLine, when time.Time) fakeStream {
+		l.labels["app"] = service
+		return fakeStream{labels: l.labels, stamps: []int64{when.UnixNano()}, text: func(int64) string { return l.message }}
+	}
+	stopped, running := appStored("info", "up"), appStored("info", "up")
+	stopped.labels["pod"], running.labels["pod"] = "web-1", "web-2"
+	build := storedLine{labels: map[string]string{"namespace": "default", "type": LogTypeBuild, "pod": buildPod(1, "aaaaa")}, message: "built"}
+	before, during := start.Add(-time.Hour), start.Add(time.Second)
+	cs := connectTestMCP(t, storeService(newFrontendLoki(t,
+		at(build, before), at(stopped, before), at(requestStored("POST", "500", "old.example.org", "/", "curl/8.5"), before),
+		at(running, during), at(requestStored("GET", "200", "web.onbex.co", "/", "curl/8.5"), during),
+	), sampleApp(service)))
+	read := func(tool, filter string, value any, out any) {
+		t.Helper()
+		args := windowMap(map[string]any{"resource": []string{service}, filter: value}, start.Format(time.RFC3339), end.Format(time.RFC3339))
+		res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: tool, Arguments: args})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.IsError {
+			t.Fatalf("%s %s=%v: %s", tool, filter, value, rendertest.MCPText(t, res))
+		}
+		rendertest.DecodeMCPText(t, res, out)
+	}
+
+	tools, err := cs.ListTools(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	i := slices.IndexFunc(tools.Tools, func(tool *mcp.Tool) bool { return tool.Name == "list_log_label_values" })
+	text := tools.Tools[i].Description
+	const promise = "a value is listed when a line list_logs returns for the same filters carries it"
+	if n := strings.Count(text, promise); n != 1 {
+		t.Errorf("the text promises a line for each value %d times, want once, for host and statusCode: %q", n, text)
+	}
+	for _, c := range []struct {
+		labels   []string
+		says     string
+		lineless bool // a value listed has no line in the window
+	}{
+		{[]string{LabelHost, LabelStatusCode}, "For host and statusCode so does the time range: " + promise, false},
+		{[]string{LabelInstance, LabelType}, "instance and type list the values of every whole UTC day the time range touches, oldest day first, so in a shorter range list_logs can return no line for a value listed here", true},
+		{[]string{LabelLevel, LabelMethod}, "level and method list every value they can take", true},
+	} {
+		if !strings.Contains(text, c.says) {
+			t.Errorf("the text = %q, want it to say %q", text, c.says)
+		}
+		for _, label := range c.labels {
+			var values, lineless []string
+			read("list_log_label_values", "label", label, &values)
+			for _, v := range values {
+				var page renderLogList
+				if read("list_logs", label, []string{v}, &page); len(page.Logs) == 0 {
+					lineless = append(lineless, v)
+				}
+			}
+			if len(values) == len(lineless) || (len(lineless) > 0) != c.lineless {
+				t.Errorf("%s lists %v, of which %v have no line in the window; want one with a line, and one without: %t", label, values, lineless, c.lineless)
+			}
+		}
+	}
+}
+
 // A day widened before the App's creation reads from its creation, and one
 // before BEX_MAX_QUERY_HOURS's floor from that floor: the store is never
 // asked for lines older than a read may return.

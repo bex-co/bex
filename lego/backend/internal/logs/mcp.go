@@ -88,7 +88,10 @@ func (in listLogsArgs) query() (LogQuery, error) {
 // listLogLabelValuesArgs mirrors Render's list_log_label_values: the shared
 // filters plus the label to enumerate. Every filter narrows the values as it
 // narrows list_logs' lines, the line filters (text/path/host) included
-// (w4/m883, docs/ADR010-observability.md § REST surface).
+// (w4/m883, docs/ADR010-observability.md § REST surface), with two
+// exceptions: instance and type read the whole UTC days the window touches
+// (dayLabels, w6/m1162), so list_logs can answer no line for one of their
+// values, and level and method are fixed lists (renderListedValues).
 //
 // The schema checks label's type alone: Render's handler forwards it to
 // /logs/values unchecked, which takes the thirteen labels checkLabel takes
@@ -292,7 +295,10 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 		Title: "List log label values",
 		Description: "List all values a given log label (host | instance | level | method | statusCode | type) takes in the logs matching the provided filters. " +
 			"Use it to discover what values are available for filtering with list_logs, instead of guessing. " +
-			"Every filter narrows the values as it narrows list_logs, text, path and host included: a value is listed when a line list_logs returns for the same filters carries it. " +
+			"Every filter narrows the values as it narrows list_logs, text, path and host included. " +
+			"For host and statusCode so does the time range: a value is listed when a line list_logs returns for the same filters carries it. " +
+			"instance and type list the values of every whole UTC day the time range touches, oldest day first, so in a shorter range list_logs can return no line for a value listed here. " +
+			"To learn which instances logged in a time range, read the instance labels of the lines list_logs returns for it, every page. " +
 			"level and method list every value they can take, for every resource, as Render's do.",
 		InputSchema: mcputil.InputSchema[listLogLabelValuesArgs](
 			mcputil.PropEnum("direction", mcpLogDirections...),
