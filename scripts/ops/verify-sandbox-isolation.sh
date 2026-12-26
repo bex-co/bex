@@ -1901,9 +1901,11 @@ for target in "$group_limit_id" "$unknown_group"; do
   n=$((n + 1))
   expect_status 404 "$fixture_dir/owner-c.curl" GET "/v1/sandbox-groups/$target" "$fixture_dir/xws-group-get-$n.json"
   expect_message "a cross-workspace group retrieve ($target)" "$fixture_dir/xws-group-get-$n.json" '^sandbox group not found$'
-  expect_status 404 "$fixture_dir/owner-c.curl" PATCH "/v1/sandbox-groups/$target" "$fixture_dir/xws-group-patch-$n.json" \
+  # Only an Admin updates a group (w2/143), and owner-c is a Developer of
+  # workspace B, so its update is refused before any lookup: 403 for A's
+  # group as for an id that names none, compared after the loop.
+  expect_status 403 "$fixture_dir/owner-c.curl" PATCH "/v1/sandbox-groups/$target" "$fixture_dir/xws-group-patch-$n.json" \
     --header 'Content-Type: application/json' --data '{"concurrencyLimit":1000}'
-  expect_message "a cross-workspace group update ($target)" "$fixture_dir/xws-group-patch-$n.json" '^sandbox group not found$'
   leak_status="$(api_call "$fixture_dir/owner-c.curl" POST "/v1/sandboxes" "$fixture_dir/xws-group-create-$n.json" \
     --header 'Content-Type: application/json' \
     --data "{\"ownerId\":\"$BEX_WORKSPACE_B\",\"plan\":\"starter\",\"networkPolicy\":{\"type\":\"deny-all\"},\"sandboxGroupId\":\"$target\"}")"
@@ -1917,6 +1919,8 @@ for target in "$group_limit_id" "$unknown_group"; do
   expect_status 404 "$fixture_dir/owner-c.curl" GET "/v1/sandboxes?ownerId=$BEX_WORKSPACE_B&sandboxGroupId=$target" "$fixture_dir/xws-group-list-$n.json"
   expect_message "a cross-workspace list filtered by group $target" "$fixture_dir/xws-group-list-$n.json" '^sandbox group not found$'
 done
+cmp -s <(jq -S '{id, message}' "$fixture_dir/xws-group-patch-1.json") <(jq -S '{id, message}' "$fixture_dir/xws-group-patch-2.json") \
+  || fail "a cross-workspace group update answered A's group unlike an id that names none: $(head -c 300 "$fixture_dir/xws-group-patch-1.json") vs $(head -c 300 "$fixture_dir/xws-group-patch-2.json")"
 expect_status 200 "$fixture_dir/owner-a.curl" GET "/v1/sandbox-groups/$group_limit_id" "$fixture_dir/group-after-xws.json"
 jq -e '.concurrencyLimit == 1' "$fixture_dir/group-after-xws.json" >/dev/null \
   || fail "a principal of another workspace changed workspace A's group: $(head -c 400 "$fixture_dir/group-after-xws.json")"
@@ -1924,7 +1928,7 @@ expect_status 200 "$fixture_dir/owner-c.curl" GET "/v1/sandbox-groups?ownerId=$B
 jq -e --arg first "$group_first_id" --arg limit "$group_limit_id" '
   ([.[].sandboxGroup.id] | index($first)) == null and ([.[].sandboxGroup.id] | index($limit)) == null' "$fixture_dir/groups-b.json" >/dev/null \
   || fail "workspace B lists workspace A's groups: $(head -c 600 "$fixture_dir/groups-b.json")"
-pass "another workspace's principal gets the same sandbox group not found for retrieve, update, create and list, and changes nothing"
+pass "another workspace's principal gets the same answer for A's group as for none: sandbox group not found on retrieve, create and list, a Developer's 403 on update, and changes nothing"
 
 echo "==> a token mint against a suspended sandbox answers at once (w32/m299)"
 for _ in $(seq 1 60); do
