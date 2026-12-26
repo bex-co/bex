@@ -69,8 +69,10 @@ func (s *Service) restartReleasePrecondition(ctx context.Context, a *appv1alpha1
 // same way on a web service, with SetMaintenanceMode's permission (can_create,
 // a service setting since w9/m619), so a Contributor sees the switch disabled
 // and a Developer on a protected member sees it disabled for the reason the
-// verb would refuse it (w4/725); its plan eligibility is the service's plan,
-// which the client already reads. update_ip_allow_list reads the same way on
+// verb would refuse it (w4/725); the row also names the verb's plan gate
+// (paid_plan_required) for the toggle's direction, computed by the verb's own
+// predicates, so a Free or untiered service — or a paid plan still awaiting
+// its deploy — does not offer a switch the click then refuses. update_ip_allow_list reads the same way on
 // a web service or static site (can_create, VerbChangeAccessControl, w6/m815),
 // so a Contributor reads the role reason and a Developer on a protected member
 // reads the admin-only reason before saving. Persistent disk actions
@@ -275,7 +277,22 @@ func (s *Service) ActionCapabilities(ctx context.Context, name string) ([]core.A
 	}
 	if typ == appv1alpha1.TypeWebService {
 		toggle, _ := core.RestrictedDecision(core.VerbToggleMaintenanceMode, create, protected, admin)
-		out = append(out, core.DecideAction(core.ActionToggleMaintenanceMode, toggle, ""))
+		togglePre := ""
+		if toggle.Allowed() {
+			// The verb's plan half, for the payload a toggling client sends
+			// (flipped enabled, current URI kept): turning on needs a paid
+			// saved plan (validateMaintenanceEligibility) and no paid plan
+			// still awaiting its deploy (maintenancePendingPlanError);
+			// turning off is never plan-refused. The URI's own validity is
+			// the settings form's to judge, not a precondition's.
+			current := maintenanceModeView(a.Spec.MaintenanceMode)
+			flipped := MaintenanceModeView{Enabled: !current.Enabled, URI: current.URI}
+			if maintenancePendingPlanError(a, flipped) != nil ||
+				validateMaintenanceEligibility(typ, a.Spec.Tier, &flipped) != nil {
+				togglePre = core.PrecondPaidPlanRequired
+			}
+		}
+		out = append(out, core.DecideAction(core.ActionToggleMaintenanceMode, toggle, togglePre))
 	}
 	if appv1alpha1.TypePubliclyRoutable(typ) {
 		accessControl, _ := core.RestrictedDecision(core.VerbChangeAccessControl, create, protected, admin)

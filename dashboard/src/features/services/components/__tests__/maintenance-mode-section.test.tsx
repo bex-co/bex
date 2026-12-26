@@ -220,6 +220,42 @@ describe("MaintenanceModeSection", () => {
     ).toBeInTheDocument();
   });
 
+  // The toggle row names paid_plan_required in this state, as the verb
+  // refuses it, but that precondition's shared copy is the shell's. The
+  // pending-plan line stays the switch's one explanation.
+  it("gives a switch held for its paid plan's deploy no shell reason", () => {
+    actions = {
+      status: "ready" as const,
+      snapshot: toResourceSnapshot("tea-test", "web", [
+        {
+          action: "toggle_maintenance_mode",
+          outcome: "allowed",
+          reason: null,
+          precondition: "paid_plan_required",
+        },
+      ]),
+      refresh: async () => undefined,
+    };
+    render(
+      <MaintenanceModeSection
+        serviceId="web"
+        serviceName="web"
+        plan="starter"
+        runningPlan="free"
+        maintenanceMode={{ enabled: false, uri: "" }}
+      />,
+    );
+    const toggle = screen.getByRole("switch");
+    expect(toggle).toBeDisabled();
+    expect(toggle.closest('[data-slot="tooltip-trigger"]')).toBeNull();
+    expect(screen.queryByText(/Shell access/)).toBeNull();
+    expect(
+      screen.getByText(
+        "This service still runs Free. Deploy it to apply its saved compute plan, then turn on maintenance mode.",
+      ),
+    ).toBeInTheDocument();
+  });
+
   it("still turns it off on Free-running instances with a paid plan saved", async () => {
     const user = userEvent.setup();
     render(

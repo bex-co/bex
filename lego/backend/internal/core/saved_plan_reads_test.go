@@ -77,7 +77,7 @@ var savedPlanReads = map[string]savedPlanRead{
 	"jobs.resolvePlan":                       {1, "a one-off job needs a paid saved and a paid running plan, and runs on the running one by default (w6/m998)"},
 	"jobs.shellPlan":                         {1, "an ephemeral shell needs a paid saved and a paid running plan, and runs on the running one by default (w6/m1000)"},
 	"apps.validateDisk":                      {3, "a disk needs a paid saved and a paid running plan, and names the saved plan when it awaits deploy (w35/m825)"},
-	"apps.Service.ActionCapabilities":        {3, "the add_disk row mirrors validateDisk: a paid saved and a paid running plan, and the saved plan AddDisk's payment gate is priced on"},
+	"apps.Service.ActionCapabilities":        {4, "the add_disk row mirrors validateDisk (a paid saved and a paid running plan, and the saved plan AddDisk's payment gate is priced on), and the toggle_maintenance_mode row mirrors Maintenance Mode's plan check (a paid saved plan, and no paid plan awaiting its deploy, w5/m928)"},
 	"apps.maintenancePendingPlanError":       {5, "turning Maintenance Mode on needs a paid saved and a paid running plan, and names the saved plan the deploy applies (w5/m928)"},
 	"apps.Service.validateMaintenanceMode":   {1, "the saved half of Maintenance Mode's check: checkMaintenanceMode judges the running plan first (maintenancePendingPlanError), and a new service or a Blueprint sync that deploys runs the plan it declares (w5/m928)"},
 

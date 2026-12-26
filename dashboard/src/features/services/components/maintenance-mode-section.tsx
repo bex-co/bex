@@ -76,16 +76,20 @@ export function MaintenanceModeSection({
   // (w5/m928); turning it off stays open.
   const awaitsPaidDeploy =
     eligible && !enabled && runningPlanOf({ plan, runningPlan }) === "free";
-  // The paid-only footer already explains a free service's disabled switch.
-  const toggleReason = eligible
-    ? projectionReason(
-        serverActions,
-        currentWorkspaceId,
-        serviceId,
-        "toggle_maintenance_mode",
-        t,
-      )
-    : undefined;
+  // The paid-only footer already explains a free service's disabled switch,
+  // and the pending-plan line one held for its deploy. That is the state the
+  // row's paid_plan_required names, whose shared copy is the shell's, so the
+  // projection's reason is read only outside both.
+  const toggleReason =
+    eligible && !awaitsPaidDeploy
+      ? projectionReason(
+          serverActions,
+          currentWorkspaceId,
+          serviceId,
+          "toggle_maintenance_mode",
+          t,
+        )
+      : undefined;
   // A routine re-check disables the switch for a moment; only a settled
   // refusal replaces the hint, so the line does not flicker.
   const refusal =
