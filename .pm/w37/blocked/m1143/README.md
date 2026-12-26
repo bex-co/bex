@@ -1,13 +1,13 @@
 # w37 · m1143 — CI answers a push to main within minutes at peak, not up to 105 minutes later
 
-**Worker:** worker37 **Goal:** a push to `main` gets its checks started within minutes at peak, and a deploy's gates stop waiting an hour or more for a runner, on the free hosted runners and with every push's own verdict kept. **Status:** todo (t001, t003, t004, t006, t007 done; on 2026-12-25 the user chose to turn Code Quality off for pushes to `main`: t002 applies it, then t005's three weekdays)
+**Worker:** worker37 **Goal:** a push to `main` gets its checks started within minutes at peak, and a deploy's gates stop waiting an hour or more for a runner, on the free hosted runners and with every push's own verdict kept. **Status:** blocked (t001 to t004, t006, t007 done; Code Quality has been off since 2026-12-23T07:45Z, as the user chose on 2026-12-25; t005 reads 2026-12-25, 12-28 and 12-29 once they are over, the first already in `### After (t005)`, then t008)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
 | [t001](done/t001.md) | `scripts/ci-runner-load.py`: job-minutes and queue waits from the Actions API, with before figures — **DONE** | 1h | — |
-| [t002](t002.md) | Price GitHub Code Quality on every push to main and put the choice to the user | 30m | t001 |
+| [t002](done/t002.md) | Price GitHub Code Quality on every push to main and put the choice to the user — **DONE** | 30m | t001 |
 | [t003](done/t003.md) | `scripts (test)` from 22 to under 8 minutes a run — **DONE** | 1h | t001 |
 | [t004](done/t004.md) | `test (bex CLI)`: stop re-running bex-api's tests and cut the OpenCode plugin's install — **DONE** | 1h | t001 |
 | [t005](t005.md) | After figures over three weekdays | 30m | t002, t003, t004 |
@@ -78,7 +78,9 @@ Job-minutes by workflow (share of the day):
   - **On without Go:** frees about half of it (the 9.5-minute Go analysis) and keeps the JavaScript/TypeScript and Python findings.
   - **As it is:** frees nothing.
 - **Recommendation:** off, since nobody reads its findings and it is the largest single user of the runners. If its findings are wanted, on without Go.
-- **The user's choice:** not yet made, and nothing has been changed. This is the milestone's gate.
+- **The user's choice:** off, on 2026-12-25 (`/unblock w37` D1, `## 解阻记录 2026-12-25`).
+- **The setting, 2026-12-26:** off already, and no call was needed. `GET repos/bex-co/bex/code-quality/setup` reads `state: not-configured` (`PATCH` on that path, with `state`, is the API's switch). The last `Code Quality: Push on main` run was created at 2026-12-23T07:44:59Z: the six created from 07:40Z ran an hour later and failed at upload with `Code quality is not enabled for this repository`, and none has run since, over the 1,227 commits `main` took up to 2026-12-26T06:30Z. Who switched it off is not recorded: the organization audit log needs GitHub Enterprise Cloud, and no commit or board item says.
+- **Before and after:** 4,553, 8,850 and 2,391 job-minutes on 12-21, 12-22 and 12-23 (25%, 33% and 16%, the last only until 07:45Z); 0 of 3,463 runs and 0 job-minutes on 12-25.
 
 ### scripts (test) and test (bex CLI) (t003, t004)
 
@@ -91,6 +93,24 @@ What changed, and why each was slow:
 - **`alerting-heartbeat.test.sh`:** its leak check ran a machine-wide `pgrep -f '^sleep 300$'`, and its `pkill` ended other tests' stubs: it failed once beside them here. It now checks only the port-forward stubs it started.
 - **The step itself:** `scripts/run_tests.py --shard K/N` splits the tests by their recorded seconds, and scripts.yml runs half in `test` and half in a new job `test-2` beside it, since the step is CPU-bound on the runner's four cores. `test-2` takes shard 1, which holds `ship-gates.test.sh`, since `test` runs its checks first. The production shellcheck runs four file lists at a time (50–80 s before), and its pin moved to the workflow's `env` for both jobs. Locally, before the shards were reweighted, one shard took 118 s and the other 275 s (on a host at load 20 to 28).
 - **`test (bex CLI)`:** the device-flow step runs `./internal/cliauth` and only `./internal/api`'s `TestRenderCLI*` tests (163 of its 235 s were the package's other 1,000-odd tests, which test (backend) runs on every push that changes a file they read). The PTY runner now answers a terminal's cursor-position query: the Render CLI's TUI asks one at start and waited termenv's 5-second timeout without an answer, 5 s on every one of the pgcli suite's runs (72 s to 7 s locally). The OpenCode integration test sets `npm_config_audit=false` (OpenCode's built-in npm audited `@opencode-ai/plugin` for 40 s or more of CPU per config directory) and waits for OpenCode's `listening` line before its first request (one sent earlier went unanswered until its 240 s timeout). Locally 86–336 s to 5 s, every check passing, and a plugin without `bex_validate_blueprint` still failing it.
+
+### After (t005)
+
+The window is the weekdays wholly after all three changes: Code Quality off from 2026-12-23T07:45Z, t003 and t004 on `main` from 2026-12-24T05:13Z. So Fri 12-25, Mon 12-28 and Tue 12-29 UTC, read the same way as the before figures (`--sample 4`).
+
+| UTC day | commits on `main` | pushes | runs | runner-hours | hours with p95 wait > 15 min | worst hour p95 / max | deploys that deployed: p50 / max, over 60 min |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Fri 12-25 | 410 | 373 | 3,463 | 166 | 0 of 24 | 3.5 / 4.8 min (00:00) | 29 / 54 min, 0 of 4 |
+| Mon 12-28 | not read yet | | | | | | |
+| Tue 12-29 | not read yet | | | | | | |
+
+Job-minutes by workflow on 12-25 (share of the day): `Code Quality: Push on main` 0; `scripts (test)` 1,825 (18%, 328 jobs: two jobs a run now, so fewer minutes of wall time and more job-minutes); `test (operator)` 1,245; `go lint` 1,133 (11%); `gitops (render)` 1,117; `test (backend)` 893; `test (dashboard)` 805; `test (bex CLI)` 584 (120 jobs). The longest runner wait of the day was 5.3 minutes (01:00).
+
+Job durations on `main` on 12-25, from the sampled runs' jobs (1 in 4; test counts not read yet):
+
+- `scripts (test)` `test`: p50 4.7, p95 5.2, max 5.3 minutes over 40 jobs.
+- `scripts (test)` `test-2`: p50 6.8, p95 7.5, max 10.9 minutes over 40 jobs. Only one went over 8: run 51739241944 at 06:25Z, 10.9 minutes, a pass. Seven more took 7.1 to 7.6.
+- `test (bex CLI)` `cli`: p50 5.0, p95 5.3, max 5.3 minutes over 29 jobs.
 
 ### Decision record, 2026-12-23 (w37/m1143 worker)
 
@@ -108,3 +128,8 @@ What changed, and why each was slow:
 - **谁来做：** worker 用 `gh` 关闭这项仓库设置。如果 GitHub 的 API 不提供这个开关，worker 不要绕路，停回 `blocked/`，写一张行动卡：用户在仓库 Settings → Code quality 关掉对 `main` 的分析，完成标志同下。
 - **完成标志：** 此后 push 到 `main` 不再出现 `Code Quality: Push on main` 的运行（`gh run list` 或 Actions 页面可查）。
 - **worker 下一步：** t002 按此关闭，并在 README 记下关闭的时间和前后对照；t005 从关闭之后的三个工作日读 `scripts/ci-runner-load.py` 的数据；然后 t008 收尾。
+
+## Park record 2026-12-26 (w37/m1143 worker)
+
+- **t002 done, as already met.** GitHub's API has the switch (`PATCH repos/{owner}/{repo}/code-quality/setup` with `state: not-configured`), and it already reads off: see `### GitHub Code Quality (t002)`. The completion signal holds: no `Code Quality: Push on main` run since 2026-12-23T07:44:59Z. Nothing was changed.
+- **t005 waits for its last two days.** Its window is Fri 2026-12-25, Mon 2026-12-28 and Tue 2026-12-29 UTC; 12-25's figures are in `### After (t005)`. The gate is `date gate: 2026-12-30T03:00Z`, three hours after the window so its last runs have finished. Then a worker runs `python3 -B scripts/ci-runner-load.py --since 2026-12-DD --until 2026-12-DD+1 --sample 4` for 12-28 and 12-29, reads the three days' job durations and test counts (t005 step 4), fills the table, and closes with t008 if the definition of done holds.
