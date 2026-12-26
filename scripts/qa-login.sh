@@ -10,6 +10,10 @@
 #                                           session files over a day old
 #   bash scripts/qa-login.sh --login-challenge CHALLENGE [--cookie-jar PATH] [OUT]
 #                                           finish a CLI device OAuth login
+#   bash scripts/qa-login.sh --device-url URL [OUT]
+#                                           approve a CLI device login with no
+#                                           browser: URL is the one `bex login`
+#                                           prints while it waits
 #   bash scripts/qa-login.sh --type-field email|password
 #                                           type that credential into the focused
 #                                           field of the booted iOS simulator
@@ -30,6 +34,14 @@
 # (Kratos answered that with 400). It decodes until the value stops changing,
 # and a Hydra challenge never contains "%" once decoded, so a second pass is a
 # no-op. Never pass it through any other decoding that maps "+" to a space.
+#
+# --device-url signs the QA user in, confirms the code on the dashboard's device
+# page as its Confirm button does (a same-origin POST of user_code and
+# device_challenge), follows Hydra to the login challenge it then issues, and
+# completes that challenge and consent as --login-challenge does, on the
+# session it just made. Start `bex login` first (with its own HOME, so the
+# user's config is untouched), keep it waiting, and pass the URL it prints; it
+# saves its token once this prints. Never print the URL or its code.
 #
 # Reads QA_EMAIL/QA_PASSWORD from the environment, .env, or muse.env, completes the
 # Kratos password login against $KRATOS_PUB, and writes OUT: a Playwright
@@ -75,6 +87,7 @@ SERVE=0
 OUT=""
 LOGOUT_PATH=""
 LOGIN_CHALLENGE=""
+DEVICE_URL=""
 SEED_JAR=""
 TYPE_FIELD=""
 SINCE=""
@@ -95,6 +108,14 @@ while [ $# -gt 0 ]; do
         exit 2
       fi
       LOGIN_CHALLENGE="$2"
+      shift 2
+      ;;
+    --device-url)
+      if [ -n "$DEVICE_URL" ] || [ $# -lt 2 ] || [ -z "$2" ] || [[ "$2" == --* ]]; then
+        echo "error: --device-url requires one verification URL" >&2
+        exit 2
+      fi
+      DEVICE_URL="$2"
       shift 2
       ;;
     --logout)
@@ -150,6 +171,27 @@ OUT="${OUT:-$DEFAULT_OUT}"
 if [ "$MODE" = logout ] && { [ -n "$LOGIN_CHALLENGE" ] || [ -n "$SEED_JAR" ]; }; then
   echo "error: --login-challenge/--cookie-jar cannot be used with --logout" >&2
   exit 2
+fi
+
+if [ -n "$DEVICE_URL" ]; then
+  if [ "$MODE" != login ] || [ -n "$LOGIN_CHALLENGE" ] || [ -n "$SEED_JAR" ] || [ "$SERVE" = 1 ]; then
+    echo "error: --device-url cannot be used with --login-challenge, --cookie-jar, --serve or a logout" >&2
+    exit 2
+  fi
+  # Only Hydra's own verification page, refused before any request.
+  if ! python3 -c '
+import sys
+from urllib.parse import parse_qs, urlsplit
+url, oauth = (urlsplit(v) for v in sys.argv[1:])
+ok = (url.scheme, url.netloc) == (oauth.scheme, oauth.netloc) and url.scheme == "https" and \
+    url.path == oauth.path.rstrip("/") + "/oauth2/device/verify" and \
+    url.username is None and url.password is None and not url.fragment and \
+    list(parse_qs(url.query, keep_blank_values=True)) == ["user_code"]
+sys.exit(0 if ok else 1)
+' "$DEVICE_URL" "$OAUTH_PUB"; then
+    echo "error: --device-url must be $OAUTH_PUB/oauth2/device/verify?user_code=…, as bex login prints it" >&2
+    exit 2
+  fi
 fi
 
 # The bootstrap URL encodes the challenge once, so it must start decoded (see
@@ -347,7 +389,7 @@ cleanup_login() {
   trap - EXIT
   # A failed challenge may already have created a session. Revoke that session
   # before discarding its only logout handle, while leaving seeded sessions alone.
-  if [ "$status" -ne 0 ] && [ -n "$LOGIN_CHALLENGE" ] && [ "$seeded_session" = 0 ] && has_session_cookie "$jar"; then
+  if [ "$status" -ne 0 ] && { [ -n "$LOGIN_CHALLENGE" ] || [ -n "$DEVICE_URL" ]; } && [ "$seeded_session" = 0 ] && has_session_cookie "$jar"; then
     if logout_jar "$jar" >"$tmp/cleanup-result" 2>/dev/null; then
       echo "error: revoked the temporary QA session after failed OAuth completion" >&2
     else
@@ -509,37 +551,41 @@ json.dump({'method': 'password', 'identifier': os.environ['QA_EMAIL'],
   fi
 }
 
-# 1. Browser-shaped login flow: gives us the form action + the CSRF token, and
-#    seeds the jar with Kratos's CSRF cookie.
-bootstrap="$KRATOS_PUB/self-service/login/browser?return_to=$DASH/"
-if [ -n "$LOGIN_CHALLENGE" ]; then
-  bootstrap="$(python3 -c '
+# login_flow: sign in, or complete $LOGIN_CHALLENGE when it is set, and check
+# the session is real.
+login_flow() {
+  local bootstrap code
+  # 1. Browser-shaped login flow: gives us the form action + the CSRF token, and
+  #    seeds the jar with Kratos's CSRF cookie.
+  bootstrap="$KRATOS_PUB/self-service/login/browser?return_to=$DASH/"
+  if [ -n "$LOGIN_CHALLENGE" ]; then
+    bootstrap="$(python3 -c '
 import sys
 from urllib.parse import urlencode
 print(sys.argv[1].rstrip("/") + "/self-service/login/browser?" +
       urlencode({"return_to": sys.argv[2].rstrip("/") + "/", "login_challenge": sys.argv[3]}))
-' "$KRATOS_PUB" "$DASH" "$LOGIN_CHALLENGE")"
-fi
-code="$(qa_curl -sS -c "$jar" -b "$jar" -H 'Accept: application/json' \
-  -D "$tmp/flow-headers" -o "$tmp/flow.json" -w '%{http_code}' "$bootstrap")" || {
-  echo "error: no login flow from $KRATOS_PUB — is it reachable?" >&2
-  exit 1
-}
+  ' "$KRATOS_PUB" "$DASH" "$LOGIN_CHALLENGE")"
+  fi
+  code="$(qa_curl -sS -c "$jar" -b "$jar" -H 'Accept: application/json' \
+    -D "$tmp/flow-headers" -o "$tmp/flow.json" -w '%{http_code}' "$bootstrap")" || {
+    echo "error: no login flow from $KRATOS_PUB — is it reachable?" >&2
+    exit 1
+  }
 
-if [ -n "$LOGIN_CHALLENGE" ] && ! python3 -c '
+  if [ -n "$LOGIN_CHALLENGE" ] && ! python3 -c '
 import json, sys
 try:
     f = json.load(open(sys.argv[1]))
     sys.exit(0 if isinstance(f, dict) and isinstance(f.get("ui"), dict) else 1)
 except (ValueError, OSError):
     sys.exit(1)
-' "$tmp/flow.json"; then
-  # Kratos can satisfy a challenge without a form. Its JSON answer is `null`,
-  # or `400 session_already_available` for a live session Hydra remembers (the
-  # id may be top-level or under `error`). Either way a browser-shaped request
-  # obtains the provider redirect, as the dashboard hands the challenge back
-  # (use-ory-flow.ts, w8/124).
-  if python3 -c '
+  ' "$tmp/flow.json"; then
+    # Kratos can satisfy a challenge without a form. Its JSON answer is `null`,
+    # or `400 session_already_available` for a live session Hydra remembers (the
+    # id may be top-level or under `error`). Either way a browser-shaped request
+    # obtains the provider redirect, as the dashboard hands the challenge back
+    # (use-ory-flow.ts, w8/124).
+    if python3 -c '
 import json, sys
 try:
     f = json.load(open(sys.argv[1]))
@@ -548,20 +594,84 @@ except (ValueError, OSError):
 error = f.get("error") if isinstance(f, dict) and isinstance(f.get("error"), dict) else f
 sys.exit(0 if (sys.argv[2] == "200" and f is None) or (sys.argv[2] == "400" and
          isinstance(error, dict) and error.get("id") == "session_already_available") else 1)
-' "$tmp/flow.json" "$code"; then
-    code="$(qa_curl -sS -c "$jar" -b "$jar" -D "$tmp/flow-headers" \
-      -o "$tmp/flow.json" -w '%{http_code}' "$bootstrap")"
+  ' "$tmp/flow.json" "$code"; then
+      code="$(qa_curl -sS -c "$jar" -b "$jar" -D "$tmp/flow-headers" \
+        -o "$tmp/flow.json" -w '%{http_code}' "$bootstrap")"
+    fi
+    complete_device_login "$bootstrap" "$code" "$tmp/flow-headers" "$tmp/flow.json"
+  else
+    submit_password_login "$code"
   fi
-  complete_device_login "$bootstrap" "$code" "$tmp/flow-headers" "$tmp/flow.json"
-else
-  submit_password_login "$code"
-fi
 
-# 3. The session is real only if Kratos says so.
-if [ "$(qa_curl -sS -o /dev/null -w '%{http_code}' -b "$jar" "$KRATOS_PUB/sessions/whoami")" != "200" ]; then
-  # A server may echo submitted fields in a failed flow. Never print that body.
-  echo "error: login failed — no session established" >&2
-  exit 1
+  # 3. The session is real only if Kratos says so.
+  if [ "$(qa_curl -sS -o /dev/null -w '%{http_code}' -b "$jar" "$KRATOS_PUB/sessions/whoami")" != "200" ]; then
+    # A server may echo submitted fields in a failed flow. Never print that body.
+    echo "error: login failed — no session established" >&2
+    exit 1
+  fi
+}
+
+# --device-url: confirm the code on the dashboard's device page as the signed-in
+# QA user, as its Confirm button does, then follow Hydra to the login challenge
+# it issues and leave it in $LOGIN_CHALLENGE for login_flow. URLs, the code and
+# the challenge stay private, including on refusal.
+approve_device() {
+  local current code target
+  current="$(login_url "$DEVICE_URL" "$OAUTH_PUB" redirect)" || return 1
+  code="$(qa_curl -sS -o "$tmp/device-body" -D "$tmp/device-headers" \
+    -w '%{http_code}' -c "$jar" -b "$jar" "$current")" || return 1
+  target="$(login_redirect "$tmp/device-headers" "$tmp/device-body" "$code")"
+  if [ -z "$target" ]; then
+    echo "error: the device verification URL did not redirect (HTTP $code; $(describe_login_endpoint "$current"))" >&2
+    return 1
+  fi
+  current="$(login_url "$target" "$current" redirect)" || return 1
+  if ! python3 -c '
+import sys
+from urllib.parse import parse_qs, urlencode, urlsplit
+page, dash = (urlsplit(v) for v in sys.argv[1:3])
+query = parse_qs(page.query)
+if ((page.scheme, page.netloc) != (dash.scheme, dash.netloc) or page.path != dash.path.rstrip("/") + "/auth/device"
+        or [len(query.get(k, [])) for k in ("user_code", "device_challenge")] != [1, 1]):
+    sys.exit(1)
+open(sys.argv[3], "w").write(urlencode({"user_code": query["user_code"][0],
+                                        "device_challenge": query["device_challenge"][0]}))
+' "$current" "$DASH" "$tmp/device-form"; then
+    echo "error: the device verification URL did not lead to the dashboard's device page ($(describe_login_endpoint "$current"))" >&2
+    return 1
+  fi
+  # The same-origin form post the page's Confirm button sends.
+  current="$DASH/auth/device"
+  code="$(qa_curl -sS -o "$tmp/device-body" -D "$tmp/device-headers" -w '%{http_code}' -c "$jar" -b "$jar" \
+    -H "Origin: $DASH" -H 'Content-Type: application/x-www-form-urlencoded' \
+    --data-binary "@$tmp/device-form" "$current")" || return 1
+  for _ in $(seq 1 10); do
+    target="$(login_redirect "$tmp/device-headers" "$tmp/device-body" "$code")"
+    if [ -z "$target" ]; then
+      echo "error: confirming the device code did not continue the OAuth flow (HTTP $code; $(describe_login_endpoint "$current"))" >&2
+      return 1
+    fi
+    current="$(login_url "$target" "$current" redirect)" || return 1
+    LOGIN_CHALLENGE="$(python3 -c '
+import sys
+from urllib.parse import parse_qs, urlsplit
+page, dash = (urlsplit(v) for v in sys.argv[1:])
+challenge = parse_qs(page.query).get("login_challenge", [])
+if (page.scheme, page.netloc) == (dash.scheme, dash.netloc) and page.path == dash.path.rstrip("/") + "/auth/login" and len(challenge) == 1:
+    print(challenge[0])
+' "$current" "$DASH")"
+    [ -z "$LOGIN_CHALLENGE" ] || return 0
+    code="$(qa_curl -sS -o "$tmp/device-body" -D "$tmp/device-headers" \
+      -w '%{http_code}' -c "$jar" -b "$jar" "$current")" || return 1
+  done
+  echo "error: confirming the device code exceeded the redirect limit" >&2
+  return 1
+}
+
+login_flow
+if [ -n "$DEVICE_URL" ]; then
+  approve_device || exit 1
+  login_flow
 fi
 
 if [ "$MODE" = logout-iphone ]; then

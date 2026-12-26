@@ -68,6 +68,9 @@ if step.get("password"):
     body = json.loads(Path(options["--data-binary"][1:]).read_text())
     assert body == {"method": "password", "identifier": os.environ["QA_EMAIL"],
                     "password": os.environ["QA_PASSWORD"], "csrf_token": "test-csrf"}, "wrong body"
+elif "form" in step:
+    assert options.get("--data-binary", "").startswith("@"), "form body must be passed by file"
+    assert Path(options["--data-binary"][1:]).read_text() == step["form"], "unexpected form body"
 else:
     assert "--data-binary" not in options, "redirect forwarded password body"
 assert os.environ["QA_PASSWORD"] not in " ".join(args), "password in argv"
@@ -393,6 +396,67 @@ class QALoginTest(unittest.TestCase):
                      ("--login-challenge", "test", "--logout"),
                      ("--logout", "--login-challenge", "test"),
                      ("--cookie-jar", "seed.jar", "--logout")):
+            with self.subTest(args=args):
+                self.run_login([], *args, ok=False)
+
+    def device_steps(self):
+        """bex login's URL to the challenge Hydra issues once the code is confirmed."""
+        verify = OAUTH + "/oauth2/device/verify?user_code=ABCD-EFGH"
+        page = DASH + "/auth/device?" + urlencode({"device_challenge": "dc/+=", "user_code": "ABCD-EFGH"})
+        return verify, [
+            {"url": verify, "status": 302, "location": page},
+            {"url": DASH + "/auth/device", "status": 302,
+             "headers": ["Origin: " + DASH, "Content-Type: application/x-www-form-urlencoded"],
+             "form": urlencode({"user_code": "ABCD-EFGH", "device_challenge": "dc/+="}),
+             "location": OAUTH + "/oauth2/device/verify?device_verifier=v"},
+            {"url": OAUTH + "/oauth2/device/verify?device_verifier=v", "status": 302,
+             "location": DASH + "/auth/login?login_challenge=lc"},
+        ]
+
+    def test_device_url_confirms_the_code_and_finishes_consent_on_its_own_session(self):
+        verify, device = self.device_steps()
+        bootstrap = challenge_url("lc")
+        success = SUCCESS + "?client_id=429024F5E608930E2A65EF92591A25CC"
+        result = self.run_login([
+            flow(), submit(), whoami(), *device,
+            flow(bootstrap, status=400, body={"error": {"id": "session_already_available"}}),
+            {"url": bootstrap, "status": 303, "location": OAUTH + "/oauth2/auth?login_verifier=x",
+             "required_cookie": "test-session"},
+            {"url": OAUTH + "/oauth2/auth?login_verifier=x", "status": 303,
+             "location": DASH + "/auth/consent?consent_challenge=c"},
+            {"url": DASH + "/auth/consent?consent_challenge=c", "status": 303,
+             "location": OAUTH + "/oauth2/device/verify?consent_verifier=c"},
+            {"url": OAUTH + "/oauth2/device/verify?consent_verifier=c", "status": 302, "location": success},
+            {"url": success, "body": "<html>Authorized</html>"}, whoami(),
+        ], "--device-url", verify)
+        self.assert_state(result)
+        self.assertNotIn("ABCD-EFGH", result.stdout + result.stderr)
+
+    def test_device_url_that_never_reaches_a_challenge_revokes_the_new_session(self):
+        verify, device = self.device_steps()
+        device[-1] = {"url": OAUTH + "/oauth2/device/verify?device_verifier=v",
+                      "body": "<html>device_error</html>"}
+        result = self.run_login([flow(), submit(), whoami(), *device], "--device-url", verify,
+                                ok=False, cleanup=True)
+        self.assertIn("did not continue the OAuth flow", result.stderr)
+        self.assertNotIn("ABCD-EFGH", result.stderr)
+
+    def test_device_url_that_is_not_hydras_verification_page_contacts_nothing(self):
+        for url in ("https://evil.example.test/oauth2/device/verify?user_code=x",
+                    OAUTH + "/oauth2/auth?user_code=x",
+                    OAUTH + "/oauth2/device/verify?user_code=x&redirect=y",
+                    "http://oauth.example.test/oauth2/device/verify?user_code=x"):
+            with self.subTest(url=url):
+                result = self.run_login([], "--device-url", url, ok=False)
+                self.assertIn("--device-url must be", result.stderr)
+
+    def test_device_url_refuses_options_it_cannot_combine_with(self):
+        verify, _ = self.device_steps()
+        for args in (("--device-url",), ("--device-url", ""),
+                     ("--device-url", verify, "--login-challenge", "x"),
+                     ("--device-url", verify, "--cookie-jar", "seed.jar"),
+                     ("--device-url", verify, "--serve"),
+                     ("--device-url", verify, "--logout")):
             with self.subTest(args=args):
                 self.run_login([], *args, ok=False)
 
