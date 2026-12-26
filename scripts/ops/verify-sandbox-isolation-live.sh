@@ -414,6 +414,9 @@ echo "==> open the control-plane forward (tenant create and the operators' works
 # parse it out of the forward's own log. free_port()+bind races with other
 # forwards on the shared runner and was what left this step red after the
 # tenant leg had already proven the same API is reachable.
+# The background job opens the log itself, possibly after the first read below:
+# create it here so that read never fails on a missing file.
+: >"$fixture_dir/cp-forward.log"
 kubectl -n "$api_namespace" port-forward deploy/bex-api ":8091" \
   >"$fixture_dir/cp-forward.log" 2>&1 &
 forward_pids+=("$!")

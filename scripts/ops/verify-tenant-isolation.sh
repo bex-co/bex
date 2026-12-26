@@ -272,6 +272,9 @@ kubectl -n "$BEX_API_NAMESPACE" get secret "$CP_SECRET" >/dev/null \
 
 # An unpinned local port (":8091") lets the kernel pick, so two operators — or a
 # run overlapping some other forward — can never collide on a fixed number.
+# The background job opens the log itself, possibly after the first read below:
+# create it here so that read never fails on a missing file.
+: >"$work_dir/cp-forward.log"
 kubectl -n "$BEX_API_NAMESPACE" port-forward deploy/bex-api ":8091" \
   >"$work_dir/cp-forward.log" 2>&1 &
 forward_pid="$!"
@@ -283,7 +286,11 @@ for _ in $(seq 1 30); do
   [ -n "$cp_port" ] && break
   sleep 1
 done
-[ -n "$cp_port" ] || unusable "the control-plane port-forward never reported a local port"
+[ -n "$cp_port" ] || {
+  echo "---- cp-forward.log ----" >&2
+  cat "$work_dir/cp-forward.log" >&2 || true
+  unusable "the control-plane port-forward never reported a local port"
+}
 cp_base="http://127.0.0.1:$cp_port"
 
 # The bearer lives only in a 0600 curl config file, never in argv or the log.

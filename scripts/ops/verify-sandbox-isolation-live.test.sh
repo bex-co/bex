@@ -37,6 +37,10 @@ case "$args" in
   *" port-forward "*)
     for a in "$@"; do last="$a"; done
     remote="${last##*:}"
+    if [ "$remote" = 8091 ] && [ -e "$STATE/cp-forward-fails" ]; then
+      echo "error: unable to forward port: stub refusal" >&2
+      exit 1
+    fi
     local_port="${last%%:*}"
     [ -n "$local_port" ] || local_port=$((20000 + RANDOM % 10000))
     echo "Forwarding from 127.0.0.1:$local_port -> $remote"
@@ -316,6 +320,36 @@ check "api down: no tuple is left naming an m35 principal" \
   [ "$(jq -s 'map(select(.user | startswith("user:m35-"))) | length' "$s/tuples.jsonl")" = 0 ]
 check "api down: the port-forwards are stopped" \
   bash -c 'for p in $(cat "$1/forwards"); do ! kill -0 "$p" 2>/dev/null || exit 1; done' _ "$s"
+
+# --- 5. A control-plane forward that opens its log late and then fails: the
+# log's first read does not end the script, and the failure prints the log.
+# verify-tenant-isolation.sh opens the same forward, so it is held to the same.
+# Each runs as a copy whose background job waits before it opens the log.
+mkdir -p "$tmp/late/scripts/ops" "$tmp/fast-bin"
+ln -s "$here/lib" "$tmp/late/scripts/ops/lib"
+cat >"$tmp/fast-bin/sleep" <<STUB
+#!/usr/bin/env bash
+# The scripts' one-second polls, shortened.
+[ "\$*" != 1 ] || set -- 0.1
+exec "$(command -v sleep)" "\$@"
+STUB
+chmod +x "$tmp/fast-bin/sleep"
+real_script="$SCRIPT"
+for case in "live $real_script 1" "tenant $here/verify-tenant-isolation.sh 2"; do
+  read -r name source want <<<"$case"
+  s="$(new_state "late-$name")"
+  touch "$s/cp-forward-fails"
+  SCRIPT="$tmp/late/scripts/ops/$name.sh"
+  # shellcheck disable=SC2016 # the script's own text
+  sed 's|^  >"$[a-z_]*/cp-forward.log" 2>&1 &$|  </dev/null$(sleep 0.5)&|' "$source" >"$SCRIPT"
+  check "late forward log, $name: the copy delays the forward" grep -q 'sleep 0\.5' "$SCRIPT"
+  rc="$(run_wrapper "$s" PATH="$tmp/fast-bin:$tmp/bin:$PATH")"
+  check "late forward log, $name: the run fails ($want)" [ "$rc" = "$want" ]
+  check "late forward log, $name: it says the forward never came up" \
+    grep -q 'port-forward never reported a local port' "$s/out.txt"
+  check "late forward log, $name: the forward's log is printed" grep -q 'stub refusal' "$s/out.txt"
+done
+SCRIPT="$real_script"
 
 if [ "$fails" -gt 0 ]; then
   for s in "$tmp"/state-*; do
