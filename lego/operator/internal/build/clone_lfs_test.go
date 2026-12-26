@@ -19,6 +19,7 @@ package build
 import (
 	"bytes"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -27,6 +28,7 @@ import (
 
 	"github.com/bex-co/bex/lego/operator/internal/execution"
 	"github.com/bex-co/bex/lego/operator/internal/execution/githubtest"
+	"github.com/bex-co/bex/lego/types/renderlog"
 )
 
 // clone_lfs_test.go is w41/m12. A repository's Git LFS files reach its build
@@ -50,9 +52,10 @@ func lfsFixture(t *testing.T, token string, lfs githubtest.LFS) *githubtest.Serv
 }
 
 // lfsClone runs the clone step's real script for o against s, with the
-// checkout's time limit at limit, and returns its output, its exit status,
-// the termination message it wrote and how long it ran.
-func lfsClone(t *testing.T, s *githubtest.Server, o Options, dest string, limit time.Duration) (out string, code int, message string, took time.Duration) {
+// checkout's time limit at limit and extra (NAME=value) over its environment,
+// and returns its output, its exit status, the termination message it wrote
+// and how long it ran.
+func lfsClone(t *testing.T, s *githubtest.Server, o Options, dest string, limit time.Duration, extra ...string) (out string, code int, message string, took time.Duration) {
 	t.Helper()
 	term := filepath.Join(t.TempDir(), "termination-log")
 	env := s.Env(t)
@@ -62,7 +65,7 @@ func lfsClone(t *testing.T, s *githubtest.Server, o Options, dest string, limit 
 	rewrite := strings.NewReplacer("/dev/termination-log", term,
 		"bex_within "+execution.LimitSeconds(cloneGitLimit)+" ", "bex_within "+execution.LimitSeconds(limit)+" ")
 	start := time.Now()
-	out, code = runCloneRewritten(t, o, dest, rewrite, env...)
+	out, code = runCloneRewritten(t, o, dest, rewrite, append(env, extra...)...)
 	written, _ := os.ReadFile(term)
 	return out, code, strings.TrimSpace(string(written)), time.Since(start)
 }
@@ -150,6 +153,92 @@ func TestCloneDownloadsAPrivateSubmodulesGitLFSFiles(t *testing.T) {
 				t.Fatalf("lib/data/table.bin = %q (%v), want the submodule's LFS file", got, err)
 			}
 		})
+	}
+}
+
+// w41/025: while a repository's LFS files download, the build log shows git's
+// own meter for them between Render's clone lines, as Render's log does
+// (community.render.com thread 794, 2021-02: `Filtering content:  66% (2/3)`,
+// `Filtering content: 100% (3/3)` and `Filtering content: 100% (3/3), 75.05
+// MiB | 50.26 MiB/s, done.` under one timestamp). It is one line, each update
+// git drew ending in a carriage return, after git's `Updating files` meter,
+// which git draws under the same switch. GIT_PROGRESS_DELAY=0 draws what a
+// download of two seconds or more would. A buildpack build's source Job runs
+// the same clone (w41/m14).
+func TestCloneLogsGitsProgressWhileGitLFSFilesDownload(t *testing.T) {
+	for _, builder := range []string{BuilderNative, BuilderDockerfile, BuilderBuildpack} {
+		t.Run(builder, func(t *testing.T) {
+			t.Parallel()
+			s := githubtest.New(t, lfsToken, githubtest.Serve)
+			head := s.Repo(t, "octo/app", map[string]string{"README": "app\n", "Dockerfile": "FROM scratch\n"},
+				map[string][]byte{"a.bin": []byte("a\n"), "b.bin": []byte("bb\n"), "c.bin": []byte("ccc\n")})
+			o := Options{Builder: builder, Repo: "https://github.com/octo/app", Ref: "main", CloneSecret: "app-clone"}
+			out, code, message, _ := lfsClone(t, s, o, t.TempDir(), cloneGitLimit, "GIT_PROGRESS_DELAY=0")
+			if code != 0 {
+				t.Fatalf("clone exit %d (%q):\n%s", code, message, out)
+			}
+			lines := strings.Split(out, "\n")
+			meter := func(title string) int {
+				at := -1
+				for i, line := range lines {
+					if !strings.HasPrefix(line, title+": ") {
+						continue
+					}
+					updates := strings.Split(line, "\r")
+					for _, update := range updates {
+						if !strings.HasPrefix(update, title+": ") {
+							t.Errorf("%s line holds %q, not one of its updates:\n%q", title, update, line)
+						}
+					}
+					if at >= 0 || len(updates) < 2 || !strings.HasSuffix(line, ", done.") {
+						t.Errorf("%s at lines %d and %d, %d updates; want one line of updates that ends done:\n%q", title, at, i, len(updates), out)
+					}
+					at = i
+				}
+				return at
+			}
+			cloning := lineAt(out, renderlog.BuildShell.Line(renderlog.CloningFrom(renderlog.CloneURL(o.Repo))))
+			updating, filtering := meter("Updating files"), meter("Filtering content")
+			checkout := lineAt(out, renderlog.BuildShell.Line(renderlog.CheckingOutCommit(head, "main")))
+			if cloning < 0 || updating <= cloning || filtering <= updating || checkout <= filtering {
+				t.Fatalf("Cloning from at line %d, Updating files %d, Filtering content %d, Checking out %d; want them in that order:\n%q",
+					cloning, updating, filtering, checkout, out)
+			}
+			if last := lines[filtering][strings.LastIndex(lines[filtering], "\r")+1:]; !strings.HasPrefix(last, "Filtering content: 100% (3/3), ") {
+				t.Errorf("the meter's last update is %q, want all three files", last)
+			}
+			if strings.Contains(out, lfsToken) || strings.Contains(out, githubtest.SignedQuery) {
+				t.Errorf("the log holds the clone's credential or a signed link:\n%s", out)
+			}
+		})
+	}
+}
+
+// A checkout that fails without an LFS download failing keeps git's own words
+// as the failure reason, less git's progress meters, which would otherwise
+// open it: git draws them before a late failure, such as an index it cannot
+// write on a full disk. A git that fails each checkout so stands in for one.
+func TestCloneFailsACheckoutInGitsWordsWithoutItsProgress(t *testing.T) {
+	repo, _ := cloneFixture(t)
+	gitPath, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	stub := "#!/bin/sh\nfor arg; do\n  [ \"$arg\" != checkout ] || {\n" +
+		"    printf 'Updating files:  50%% (1/2)\\rUpdating files: 100%% (2/2)\\rUpdating files: 100%% (2/2), done.\\n' >&2\n" +
+		"    echo 'fatal: unable to write new index file' >&2\n    exit 128\n  }\ndone\nexec '" + gitPath + "' \"$@\"\n"
+	must(t, os.WriteFile(filepath.Join(bin, "git"), []byte(stub), 0o755))
+	term := filepath.Join(t.TempDir(), "termination-log")
+	o := Options{Builder: BuilderNative, Repo: "file://" + repo, Ref: "main"}
+	out, code := runCloneRewritten(t, o, t.TempDir(), strings.NewReplacer("/dev/termination-log", term),
+		"PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	written, _ := os.ReadFile(term)
+	if message := strings.TrimSpace(string(written)); code != 128 || message != "fatal: unable to write new index file" {
+		t.Errorf("exit %d, message %q; want 128 and git's error alone\n%s", code, message, out)
+	}
+	if !strings.Contains(out, "fatal: unable to write new index file") || strings.Contains(out, "Updating files") {
+		t.Errorf("the log lost git's error or kept its meter:\n%q", out)
 	}
 }
 

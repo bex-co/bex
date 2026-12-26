@@ -91,19 +91,32 @@ func LimitSeconds(limit time.Duration) string {
 // the clone's credential over HTTPS, and a GitHub SSH URL's LFS files come
 // over HTTPS too).
 //
+// The checkout prints git's own progress, as Render's clone does (w41/025).
+// A repository's LFS files download behind git's `Filtering content` meter:
+// Render's log showed `Filtering content:  66% (2/3)`, `Filtering content:
+// 100% (3/3)` and `Filtering content: 100% (3/3), 75.05 MiB | 50.26 MiB/s,
+// done.` under one timestamp (community.render.com thread 794, 2021-02), which
+// is one line of git's, each update ending in a carriage return. git draws its
+// `Updating files` meter under the same switch, and each meter only once its
+// step has run for two seconds (GIT_PROGRESS_DELAY). -q keeps out git's
+// detached-HEAD advice, which no Render log shows. The output reaches stderr
+// once the checkout has ended, when the last meter's line is whole.
+//
 // A failure names its cause in bex's words, as "$bex_lfs_said", and runs the
-// caller's statement for its class: tenant for what a retry cannot change (the
-// repository over its LFS quota on GitHub, an LFS object missing there, access
-// refused), transient for a network fault or the time limit, and other for a
-// checkout that failed without an LFS download failing, where "$bex_said" is
-// git's own output and "$bex_checkout_rc" its status. For tenant and transient
-// git's output has already gone to stderr, so the log keeps git's own smudge
-// error as Render's does (community.render.com thread 21668). git-lfs 3.7.0's
-// messages, against GitHub's batch API answers (w41/m12/t001).
+// caller's statement for its class, which ends the script: tenant for what a
+// retry cannot change (the repository over its LFS quota on GitHub, an LFS
+// object missing there, access refused), transient for a network fault or the
+// time limit, and other for a checkout that failed without an LFS download
+// failing, where "$bex_said" is git's own output less its progress meters, so
+// a failure reason does not open with them, and "$bex_checkout_rc" its status.
+// For tenant and transient git's whole output has already gone to stderr, so
+// the log keeps git's own smudge error as Render's does (community.render.com
+// thread 21668). git-lfs 3.7.0's messages, against GitHub's batch API answers
+// (w41/m12/t001).
 func GitLFSCheckout(limit time.Duration, tenant, transient, other string) string {
 	minutes := strconv.Itoa(int(limit / time.Minute))
 	const head = `could not download the repository's Git LFS files: `
-	return `bex_said="$(bex_within ` + LimitSeconds(limit) + ` git "$@" checkout -q FETCH_HEAD)" || {
+	return `bex_said="$(bex_within ` + LimitSeconds(limit) + ` git "$@" checkout -q --progress FETCH_HEAD)" || {
   bex_checkout_rc=$?
   bex_lfs_class=transient
   case "$bex_checkout_rc:$bex_said" in
@@ -126,8 +139,10 @@ func GitLFSCheckout(limit time.Duration, tenant, transient, other string) string
   case "$bex_lfs_class" in
     tenant) ` + tenant + ` ;;
     transient) ` + transient + ` ;;
-    *) ` + other + ` ;;
+    *) bex_said="$(printf '%s\n' "$bex_said" | tr '\r' '\n' | grep -Ev '^(Updating files|Filtering content): +[0-9]+% \(' || :)"
+      ` + other + ` ;;
   esac
 }
+[ -z "$bex_said" ] || printf '%s\n' "$bex_said" >&2
 `
 }

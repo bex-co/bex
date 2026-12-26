@@ -2695,10 +2695,12 @@ var cloneSubmodules = execution.GitSubmoduleUpdate(cloneGitLimit,
 
 // cloneCheckout checks the fetched commit out with the fetch's options, so
 // its Git LFS files download with the clone's credential, over HTTPS, as
-// Render's clone downloads them (w41/m12). An LFS failure retrying cannot
+// Render's clone downloads them (w41/m12), and git's progress meters reach
+// the build log as Render's do (w41/025). An LFS failure retrying cannot
 // change (over the quota, a missing object, access refused) is the tenant's
 // and fails the Job at once; a network fault or the time limit is retried.
-// Any other failure keeps git's own words and status (w6/m771).
+// Any other failure keeps git's own words, less its meters, and its status
+// (w6/m771).
 var cloneCheckout = execution.GitLFSCheckout(cloneGitLimit,
 	`bex_fail `+fmt.Sprint(ExitTenantError)+` "$bex_lfs_said"`,
 	`bex_fail `+fmt.Sprint(ExitTransient)+` "$bex_lfs_said"`,
