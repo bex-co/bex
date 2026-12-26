@@ -207,7 +207,7 @@ exit "$rc"`
 // named here hands back to it before the command starts, so a pod keeps the
 // helper it was created with while bex-api moves to a later contract, and
 // every contract keeps those first two arguments (cmd/bex-exec).
-const execDispatch = `h=$1 c=$2 w=$3
+const execDispatch = sandboxdir.DockerWait + `h=$1 c=$2 w=$3
 shift 3
 [ -x "$h" ] && exec "$h" "$c" "$w" "$@"
 eval "$w"`

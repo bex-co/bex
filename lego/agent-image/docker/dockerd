@@ -3,8 +3,9 @@
 # whose network stack has no nftables and no `addrtype` match, so dockerd cannot
 # program its own firewall rules there and does not start with its defaults.
 # This stands in for dockerd in the default sandbox image (deploy/sandbox-base)
-# and the agent image: the daemon itself is beside it as dockerd.distrib, where
-# the default image's dpkg diversions put it whichever package installs Docker.
+# and the agent image, as /usr/local/libexec/bex-dockerd with /usr/bin/dockerd a
+# link to it: the daemon itself is /usr/bin/dockerd.distrib, where the default
+# image's dpkg diversions put it whichever package installs Docker.
 # It starts that daemon with what gVisor needs:
 #
 #   - iptables off. Published ports still work (docker-proxy serves them), and
@@ -16,7 +17,24 @@
 #     now and then when several containers start at once.
 #
 # A setting in /etc/docker/daemon.json or on the command line wins.
+#
+# /var/lib/docker is a volume that starts empty after a resume, so the wrapper
+# puts back what the sandbox's saved image holds of it before the daemon starts
+# (bex-docker-restore, w9-routine/m1196), and does not start one that would hide
+# a restore that failed. `dockerd --bex-empty` gives the saved data up instead,
+# and ends. Because the wrapper is at its path in /usr/local/libexec, nothing
+# else in such an image waits for the restore (internal/sandboxdir DockerWait).
 set -eu
+# The agent image runs as uid 10001; its helper starts this script again as
+# root (dockerd-root.c).
+helper=/usr/local/libexec/bex-dockerd-root
+as_root() { if [ "$(id -u)" != 0 ] && [ -x "$helper" ]; then exec "$helper" "$@"; fi; }
+restore=/opt/opensandbox/bex-docker-restore
+if [ "${1-}" = --bex-empty ]; then
+  as_root "$@"
+  [ -x "$restore" ] || { echo "dockerd: this sandbox has no Docker data of its own to give up" >&2; exit 1; }
+  exec "$restore" --empty
+fi
 real=/usr/bin/dockerd.distrib
 [ -x "$real" ] || real=/usr/sbin/dockerd.distrib
 if [ ! -x "$real" ]; then
@@ -25,16 +43,17 @@ if [ ! -x "$real" ]; then
 fi
 case " $* " in *" --help "* | *" -h "* | *" --version "* | *" -v "* | *" --validate "*) exec "$real" "$@" ;; esac
 
-# The agent image runs as uid 10001; its helper starts this script again as
-# root (dockerd-root.c).
-helper=/usr/local/libexec/bex-dockerd-root
-if [ "$(id -u)" != 0 ] && [ -x "$helper" ]; then exec "$helper" "$@"; fi
+as_root "$@"
+[ ! -x "$restore" ] || "$restore" || exit 1
 
 # A resumed sandbox keeps its files, not its processes: drop pid files whose
-# process is not the daemon they name.
+# process is not the daemon they name. It can be this script, started by the
+# same commands as the last time.
 for f in /var/run/docker.pid /var/run/docker/containerd/containerd.pid /run/containerd/containerd.pid; do
   [ -f "$f" ] || continue
-  case "$(cat "/proc/$(cat "$f")/comm" 2>/dev/null || true)" in dockerd* | containerd*) ;; *) rm -f "$f" ;; esac
+  pid="$(cat "$f")"
+  [ "$pid" != $$ ] || pid=
+  case "$(cat "/proc/$pid/comm" 2>/dev/null || true)" in dockerd* | containerd*) ;; *) rm -f "$f" ;; esac
 done
 
 dev="$(awk '$2 == "00000000" { print $1; exit }' /proc/net/route)"

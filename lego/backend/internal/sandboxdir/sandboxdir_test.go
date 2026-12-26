@@ -366,3 +366,51 @@ func TestOnlyARegularFileIsARecord(t *testing.T) {
 		t.Fatalf("a directory in the record's place: start = %q, want $HOME %q", got, home)
 	}
 }
+
+// A command waits for the restore only where nothing else will do it, and
+// neither its stdin nor its stdout sees the wait.
+func TestDockerWait(t *testing.T) {
+	const ran = "restored --command"
+	for name, tc := range map[string]struct {
+		without string // what the sandbox lacks
+		with    string // what it has besides
+		want    string
+	}{
+		"data to put back in a customer's image": {want: ran},
+		"no data":                                {without: ".bex/docker.tar.gz"},
+		"data that is back":                      {with: "var/lib/docker/.bex-restored"},
+		"bex's own image":                        {with: "usr/local/libexec/bex-dockerd"},
+		"a pod from before the helper":           {without: "opt/opensandbox/bex-docker-restore"},
+		"a user that cannot put it back":         {without: "/"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			root := tempDir(t)
+			for path, text := range map[string]string{
+				".bex/docker.tar.gz": "", "var/lib/docker/.keep": "", "usr/local/libexec/.keep": "",
+				"opt/opensandbox/bex-docker-restore": "#!/bin/sh\ncat\necho \"restored $*\"\nexit 1\n",
+				tc.with:                              "",
+			} {
+				if path == tc.without || path == "" {
+					continue
+				}
+				if err := errors.Join(os.MkdirAll(filepath.Dir(filepath.Join(root, path)), 0o755), os.WriteFile(filepath.Join(root, path), []byte(text), 0o755)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			owned := root
+			if tc.without == "/" {
+				owned = filepath.Join(root, "not there")
+			}
+			script := strings.NewReplacer(" /.bex/", " "+root+"/.bex/", " /var/", " "+root+"/var/", " /usr/", " "+root+"/usr/",
+				" /opt/", " "+root+"/opt/", "-O / ]", "-O '"+owned+"' ]").Replace(DockerWait)
+			out, code := sh(t, root, nil, "echo input | {\n"+script+"cat\n} 2>stderr")
+			if out != "input\n" || code != 0 {
+				t.Errorf("the command read %q and ended %d", out, code)
+			}
+			said, err := os.ReadFile(filepath.Join(root, "stderr"))
+			if err != nil || strings.TrimSpace(string(said)) != tc.want {
+				t.Errorf("stderr holds %q, want %q (%v)", said, tc.want, err)
+			}
+		})
+	}
+}

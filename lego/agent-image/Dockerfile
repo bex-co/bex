@@ -282,8 +282,9 @@ RUN set -e; \
 # Docker (ADR104 D6, w9-routine/m1116): its static release, Compose and Buildx,
 # refused unless their SHA-256 matches the pin. agent-image/docker holds what
 # makes them work in a sandbox: dockerd is a wrapper around the daemon at
-# dockerd.distrib, /usr/local/bin/docker starts it on first use, and a
-# helper starts it as root from uid 10001. The helper's xattr is what
+# dockerd.distrib, which also puts Docker's data back after a resume,
+# /usr/local/bin/docker starts it on first use, and a helper starts it as root
+# from uid 10001. The helper's xattr is what
 # `setcap cap_setuid,cap_setgid+ep` writes (struct vfs_cap_data, revision 2).
 FROM golang:1.27.5-bookworm@sha256:d4287285014a0f2664e06158c254c19ac707abbdc2120e66cf6a5b6b6d29ed8f AS docker
 ARG TARGETARCH
@@ -312,7 +313,8 @@ RUN set -e; \
     mkdir -p /out/usr/bin /out/usr/local/bin /out/usr/local/libexec /out/etc/docker "$plugins"; \
     tar -xzf docker.tgz -C /out/usr/bin --no-same-owner --strip-components=1 --exclude=docker/ctr; \
     mv /out/usr/bin/dockerd /out/usr/bin/dockerd.distrib; \
-    install -m 0755 dockerd /out/usr/bin/dockerd; \
+    install -m 0755 dockerd /out/usr/local/libexec/bex-dockerd; \
+    ln -s /usr/local/libexec/bex-dockerd /out/usr/bin/dockerd; \
     install -m 0755 docker /out/usr/local/bin/docker; \
     install -m 0755 docker-compose docker-buildx "$plugins/"; \
     echo '{"group": "bex"}' > /out/etc/docker/daemon.json; \
@@ -567,6 +569,7 @@ RUN set -e; \
     [ "$(command -v docker) $(command -v dockerd)" = "/usr/local/bin/docker /usr/bin/dockerd" ]; \
     docker --version | grep -q "^Docker version $DOCKER_VERSION,"; \
     dockerd --version | grep -q "^Docker version $DOCKER_VERSION,"; \
+    [ "$(readlink /usr/bin/dockerd)" = /usr/local/libexec/bex-dockerd ]; \
     /usr/bin/docker compose version --short | grep -qx "$COMPOSE_VERSION"; \
     /usr/bin/docker buildx version | grep -q " v$BUILDX_VERSION "; \
     command -v iptables-legacy ip jq setsid flock >/dev/null; \

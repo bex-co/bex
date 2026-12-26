@@ -2,8 +2,9 @@
 # Checks a built execd image (execd.Dockerfile, w22/m790) from the inside:
 # execd and bootstrap.sh are where the installer copies them from, bex-exec
 # beside them runs a command as the exec wrapper does, execd exits at once
-# without listening on any port (w22/m957), and bootstrap.sh starts the
-# entrypoint whatever the caller's env holds and forwards TERM (w22/m1088).
+# without listening on any port (w22/m957), bootstrap.sh starts the
+# entrypoint whatever the caller's env holds and forwards TERM (w22/m1088), and
+# bex-docker-restore puts Docker's data back before it (w9-routine/m1196).
 # sandbox-execd-image.yml runs it in the pushed digest on each platform:
 #
 #   docker run --rm -i --entrypoint /bin/sh <ref> -s < deploy/opensandbox/execd-check.sh
@@ -115,6 +116,32 @@ elapsed=$(($(date +%s) - start))
 rc=0
 ./bootstrap.sh 2>/dev/null || rc=$?
 [ "$rc" = 64 ] || fail "bootstrap.sh without an entrypoint exited $rc, want 64"
-rm -rf "$work"
 
-echo "execd image OK: execd listens on nothing, bootstrap.sh reads no env and forwards TERM, bex-exec ($size bytes)"
+# Docker's data (w9-routine/m1196). A sandbox with none gets the volume marked,
+# and one with some gets it before the entrypoint, unless bex's dockerd wrapper
+# is there to do it. The archive is deploy/opensandbox/image-committer's: a tar
+# with records of its own, here with one file, v holding "kept".
+[ -x ./bex-docker-restore ] || fail "bex-docker-restore is not in the working directory, executable"
+docker_size=$(wc -c <./bex-docker-restore)
+[ "$docker_size" -lt 3145728 ] || fail "bex-docker-restore is $docker_size bytes, want under 3 MiB"
+mkdir -p /opt/opensandbox /var/lib/docker /.bex /usr/local/libexec
+cp ./bex-docker-restore /opt/opensandbox/
+marker=/var/lib/docker/.bex-restored
+seen='cat /var/lib/docker/v /var/lib/docker/.bex-restored 2>/dev/null || :'
+started() { ./bootstrap.sh /bin/sh -c "$seen" | tr '\n' ' '; }
+[ "$(started)" = "none " ] || fail "a volume with nothing to restore is not marked before the entrypoint"
+rm "$marker"
+base64 -d >/.bex/docker.tar.gz <<'ARCHIVE'
+H4sIAAAAAAAC/+zWsQrCMBAG4Jt9ijxBvGtNM3UR+g5dFQ4pQpUkFh9f0EGw2K2Bkv9benQLx3/8
+Z33S2vjj35e5ku/8/t84YTIXyuAR0ykQM5VJvDl2vZ00xOE2trIjKIndU5b8e1nI/2z2dS1k3Jby
+//u4jZgoz/6bpfvPh9n+nSfD2P/qrnpPuILlQv9D/+t6q2MKg8a2Qv8DACjDKwAA//+KEfbQABIA
+AA==
+ARCHIVE
+touch /usr/local/libexec/bex-dockerd
+[ -z "$(started)" ] || fail "bootstrap.sh restored in an image whose dockerd wrapper does"
+rm /usr/local/libexec/bex-dockerd
+[ "$(started)" = "keptdone " ] || fail "Docker's data was not there before the entrypoint"
+out=$(/opt/opensandbox/bex-docker-restore --command 2>&1) && [ -z "$out" ] || fail "a second restore said '$out'"
+rm -r /opt/opensandbox /var/lib/docker /.bex "$work"
+
+echo "execd image OK: execd listens on nothing, bootstrap.sh reads no env and forwards TERM, bex-exec ($size bytes), bex-docker-restore ($docker_size bytes)"

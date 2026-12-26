@@ -164,6 +164,18 @@ A listed domain is reachable **by name** from ordinary programs (w8-routine/m152
 - **Nothing a caller chooses reaches the Job.** bex sends the substrate the source's substrate id, resolved after the ownership check, and the snapshot's own `snp-` id as a label of the server's record; name, kind and lifetime stay in bex. The server's `SandboxSnapshot` carries only `spec.sandboxName`, and the controller builds the Job from its own flags and the BatchSandbox: the pinned image-committer image, the containerd socket and FIFO mounts, and the arguments `<pod> <namespace> <container>:<image URI>`, all resolved by the controller.
 - **Rate limits.** One capture in flight per sandbox (429 `SANDBOX_SNAPSHOT_LIMIT` naming the capture in flight), at most `BEX_SANDBOX_SNAPSHOT_CAPTURES_IN_FLIGHT` (5) in flight per workspace, Render's 10 a minute per user (the store counts a requester's accepted captures in the last minute, and since w22/m443 the per-user `capture` rate class also counts requests, [D7 § API rate limits](#api-rate-limits-w22m443)), and at most `BEX_SANDBOX_MAX_SNAPSHOTS_PER_GROUP` (100) creating or available snapshots per group, all checked under one workspace lock in the store. A workspace storage cap an operator sets (`BEX_SANDBOX_MAX_STORAGE_GB_PER_WORKSPACE`, none by default since w4/855) refuses a capture once full, as it refuses a suspend. The server itself commits at most two captures at a time across all workspaces.
 - **Time and size bounds.** The commit Job's `activeDeadlineSeconds` is the controller's `--commit-job-timeout` (10 minutes), the server stops waiting at `snapshot_create_timeout_seconds` (900), and bex fails a capture still creating after 20 minutes. A committed image over 40 GB compressed is refused before it is copied, and the copy has a 5-minute bound.
+- **Docker's data is read there and never unpacked** (w9-routine/m1196, [designed, not shipped](#dockers-data-through-a-suspension-and-a-snapshot-w9-routinem1196)). The controller mounts exactly `/var/lib/kubelet/pods/<uid>/volumes/kubernetes.io~empty-dir/bex-docker-data` into the Job, read-only, with the uid read from the Pod, and only for a Pod with the server's mark. The Job gets `DAC_READ_SEARCH`, because root without it cannot read what Docker's containers own; that is less than the containerd socket it holds. The volume is the tenant's, and the Job is root on the node in effect, so nothing privileged follows a link in it or gives a name from it to a filesystem:
+
+  | Threat | What stops it |
+  | --- | --- |
+  | A symlink, or a directory swapped for one, leads out of the volume | The archiver walks from open directory handles, never follows a link, opens only directories and regular files, and checks each again once it is open. A symlink becomes text in the archive. The container is frozen, and a sandbox that cannot be frozen is not archived |
+  | A hard link names a file outside | Links are recorded only among files in the archive, by inode |
+  | A device, a pipe or a socket | Only overlayfs's marker, the character device 0:0, is recorded, as an entry. The rest is left out unopened |
+  | A name with `..`, a newline or 255 bytes; a setuid file | They are bytes inside `docker.tar.gz`. The node's containerd unpacks one directory and one regular file, whose names, owner and modes the committer fixes |
+  | `/.bex` made a symlink to `/etc` before the save | The layer's own directory entry replaces it |
+  | A size that fills the node or never ends | Holes are skipped. 40 GiB of data, 5,000,000 entries, 256 directories of depth, 8 KiB of path and 64 KiB of attributes for one entry, 256 MiB of names in memory, and 18% of the node's disk left free: past any of them the save fails |
+  | Content that attacks the restore | The restore runs in the tenant's own sandbox, under gVisor. It makes every entry by a name without a slash in a directory it made itself, and what it writes counts in that sandbox's 40 GB |
+
 - **No privileged Pod left behind.** The Job has a backoff limit and `ttlSecondsAfterFinished: 300`; on a failed commit the controller runs an unpause Job, and replaces it until one succeeds, before the capture reads failed (w38/m1064); and deleting the `SandboxSnapshot`, which bex does for every settled capture, failed and timed-out ones included, waits for that too and then deletes its commit and unpause Jobs explicitly (the dedicated namespace allows no cross-namespace owner reference, so the controller's deletion handler does it).
 - **Review.** The mechanism is the commit Job w3-routine/m42 and w2/m278 already run on production; what is new is that a user can start it, within the bounds above. The next round of the security review lineage takes this path as an input.
 
@@ -173,7 +185,7 @@ A listed domain is reachable **by name** from ordinary programs (w8-routine/m152
 
 Render's microVM snapshots memory, so suspend and runtime snapshots keep running processes. bex's gVisor/OpenSandbox substrate commits the root filesystem only. This is the largest divergence in what a customer's code observes (the other is D6; the Hobby timeout cap was one until w3-routine/m303 removed it, D2), and it appears in three places: suspend, runtime snapshot, and since 2026-12-23 the URL wake. A request to a suspended sandbox's public URL resumes it on bex as on Render ([§ Ports and public URLs](#ports-and-public-urls-w22m937), [w8-routine/m990](../.pm/w8-routine/done/m990/README.md)), but Render's woken app is still listening, while a woken bex sandbox runs no process. So the request that woke it is served only if something starts the server within the edge's 20 s hold; past it the visitor gets the no-listener 502. Serving the woken request needs the checkpoint. The divergence is already recorded in ADR018 as awaiting sign-off; this ADR does not settle it. It lists the two honest ways to close it so the decision is not an open-ended wait:
 
-1. **Build the checkpoint** (`runsc checkpoint`/CRIU under gVisor; the ADR042 D5 watch item). Full parity; large, with an unproven restore path.
+1. **Build the checkpoint** (`runsc checkpoint`/CRIU under gVisor; the ADR042 D5 watch item). Full parity; large, with an unproven restore path. It does not hold the contents of Docker's volume, and restored processes run at once, so it must fill that volume before the sandbox starts, or keep it in gVisor's memory ([D6](#dockers-data-through-a-suspension-and-a-snapshot-w9-routinem1196)).
 2. **Accept filesystem-only** and document `--idle-timeout 0` as the workaround, with the divergence signed off in ADR018.
 
 Per the parity rule, the board does not wait on this choice: filesystem snapshots and the rest of m285 ship now, and option 1 is filed as a separate follow-up.
@@ -472,6 +484,49 @@ dockerd --iptables=false --ip6tables=false --mtu 1450 \
 - The default network setting of an agent session admits Docker Hub, but not `quay.io`, `ghcr.io` or a distribution's package mirror ([w9-routine/170](../.pm/w9-routine/170.md)).
 - Docker's bridge is no slower than the host network: 10 MB took 0.5 to 1.0 s, against 0.9 to 1.5 s (measured on the test cluster [above](#d6-the-route-gvisors-docker-class-on-the-sandbox-pool-w9-routinem1116-2026-12-24)).
 - On the default image a container's network has Docker's defaults; in a full-tier agent session a container reaches the internet only with the session's proxy passed to it, which the session's instructions say.
+
+##### Docker's data through a suspension and a snapshot (w9-routine/m1196)
+
+**Status: designed and built, not shipped (2026-12-25).** It ships in two steps. The first gives every new sandbox the program that puts the data back, which finds nothing to do. The second makes saves keep the data, once production runs the first. Until then the [divergence in ADR018](ADR018/render-operation-omissions.md) stands.
+
+**Why the data was lost.** `/var/lib/docker` is an `emptyDir` of the sandbox's Pod, and a save commits the root filesystem only. It cannot move there: overlay2 marks a deleted file with a character device 0:0, which gVisor cannot create on the root filesystem.
+
+**The saved image carries it as one layer.** The layer is an uncompressed tar of exactly two entries, both root's: the directory `/.bex` (0700) and the file `/.bex/docker.tar.gz` (0600), which holds the volume. A customer sees `/.bex` in a resumed sandbox. A save replaces the layer an earlier one left and never stacks a second. The bill and the 40 GB snapshot cap need no new code, because both add up the layers of the saved image.
+
+**The archive** is a tar in gzip members of 1 MiB, so that all CPUs compress it and the same volume gives the same bytes. Directories come before what is in them, in name order. It keeps names, owners, modes, times, hard links within the volume, symlinks as text, holes (as segments of offset, length and data), `user.*` attributes, `security.capability` and the 0:0 markers. It leaves out other devices, pipes, sockets and bex's own `.bex-*` names at the volume's root. A version (1) and the number of entries are in it: the restore refuses another version, and an archive that is cut short.
+
+**The marker** is the file `/var/lib/docker/.bex-restored`. It says that the volume, and not the image's layer, is the truth. A restore writes it last: `done`, or `empty` when the customer gave the data up. The sandbox's start writes `none` when the image has no such layer. A save goes by what the marker says and by whether the volume holds anything else:
+
+| Marker | Volume | The save |
+| --- | --- | --- |
+| none there | anything | leaves an earlier layer as it is. Nothing restored the volume, or this sandbox's image cannot |
+| any | holds data | adds the volume's data, in place of an earlier layer |
+| `done` or `empty` | is empty | drops the earlier layer: it was emptied on purpose |
+| `none` | is empty | does nothing more than before this milestone |
+
+The first row is why a sandbox that does not start Docker after a resume, or whose restore failed, loses nothing at its next save. A customer who forges the marker changes only their own data.
+
+**The restore runs inside the sandbox,** as `/opt/opensandbox/bex-docker-restore` (`lego/backend/cmd/bex-docker-restore`), which the execd image brings into every sandbox whatever image it runs. It unpacks beside the data's place, moves the result there when it is whole, and removes `/run/docker`, `/run/docker.pid` and `/run/containerd`, which the save kept and which describe a daemon that is gone. When it cannot, it says why, leaves the saved copy, and names the two ways on.
+
+| Image | What waits for it |
+| --- | --- |
+| The default image and an agent session's | `dockerd` alone, whose wrapper runs it first. A command that does not use Docker never waits |
+| A customer's own, running as root | the image's entrypoint, and each command or shell until the data is back, since nothing of bex's sees such an image start `dockerd` |
+| A customer's own, running as another user | nothing is saved or restored: Docker cannot run there, since gVisor ignores setuid programs |
+
+To start over with an empty Docker, run `dockerd --bex-empty`, or in a customer's own image `/opt/opensandbox/bex-docker-restore --empty`. `rm -rf /var/lib/docker/*` means the same while the sandbox runs.
+
+**What a sandbox needs for its data to be saved.** The lifecycle server marks its Pod (`save_data` in `sandbox-cluster.toml`, the annotation `bex.co/docker-data`), and only the mark makes the controller mount the volume into the save. A caller cannot set it. A sandbox created before the second step has no mark and is saved as before; one restored from its snapshot has it.
+
+**A failed archive is a failed save** ([ADR042 D5](ADR042-sandbox-cluster-substrate.md#d5--snapshot-semantics-v1-is-rootfs-only-memory-hibernation-is-a-watch-item)): the sandbox runs on and its last good save stays. How the save job is kept from a hostile volume is in [D4](#d4--snapshots).
+
+**Checked off production, 2026-12-25,** on x86_64 with the pool's own gVisor and Docker 27, 28 and 29, in the default image, `docker:dind` and the agent image's Docker: images with deleted and replaced files, stopped containers, a Postgres volume and hostile files come back exactly, after one suspension, after three and from a snapshot, and each forced failure leaves the sandbox running with its last good save. 4 GB that does not compress took 39 s to save, 36 s to pull and 17 s to put back. The tables, what was not measured (a volume near 40 GB) and the check that repeats it in CI, which ships with the second step, are in [w9-routine/m1196](../.pm/w9-routine/m1196/README.md).
+
+**The other ways, and why not** (measured 2026-12-25, [w9-routine/m1196](../.pm/w9-routine/m1196/README.md)):
+
+- Docker's `vfs` driver on the root filesystem works, but copies every layer whole: `postgres:17` takes 3.4 GB instead of 498 MB.
+- `fuse-overlayfs` on the root filesystem starts the daemon and pulls, but no container starts.
+- gVisor's own `runsc fscheckpoint` needs the volume in gVisor's memory filesystem, a containerd change on every sandbox node, and a restore that containerd's Kubernetes interface does not reach.
 
 ### D7 — Groups, plans, limits and regions
 

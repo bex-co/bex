@@ -14,10 +14,14 @@ if [ -n "${DOCKER_HOST-}${DOCKER_CONTEXT-}" ]; then exec "$real" "$@"; fi
 
 running() {
   [ -S "$sock" ] && pid=$(cat /var/run/docker.pid 2>/dev/null) || return 1
-  case "$(cat "/proc/$pid/comm" 2>/dev/null)" in dockerd*) ;; *) return 1 ;; esac
+  # Not the wrapper, which is `dockerd` until it becomes the daemon.
+  [ "$(cat "/proc/$pid/comm" 2>/dev/null)" = dockerd.distrib ]
 }
 # The daemon is root's, so kill -0 cannot tell.
 alive() { grep -qs '^State:[[:space:]]*[^Z]' "/proc/$1/status"; }
+# The daemon starts once this sandbox's images and volumes are back
+# (bex-docker-restore), however long that takes.
+restoring() { grep -qsx bex-docker-rest /proc/[0-9]*/comm; }
 answers() { curl -fs -m 5 -o /dev/null --unix-socket "$sock" http://docker/_ping 2>/dev/null; }
 
 if ! running; then
@@ -27,10 +31,16 @@ if ! running; then
     running && exit 0
     setsid dockerd >"$log" 2>&1 </dev/null 9>&- &
     daemon=$!
-    tries=0
+    tries=0 told=
     until answers; do
-      tries=$((tries + 1))
-      if [ "$tries" -gt 150 ] || ! alive "$daemon"; then exit 1; fi
+      alive "$daemon" || exit 1
+      if restoring; then
+        [ -n "$told" ] || echo "docker: putting this session's images, containers and volumes back first" >&2
+        told=1
+      else
+        tries=$((tries + 1))
+        [ "$tries" -le 150 ] || exit 1
+      fi
       sleep 0.2
     done
   ) 9>>/var/tmp/.bex-dockerd.lock || {

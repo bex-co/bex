@@ -4,7 +4,8 @@ name: sandbox execd image (build + verify)
 # (deploy/opensandbox/execd.Dockerfile, w22/m790, ADR104 D7). Every sandbox
 # pod's execd-installer copies it into /opt/opensandbox, and the exec wrapper
 # hands each command to it, so a command costs the sandbox about a quarter of
-# the CPU the shell wrapper does under gVisor.
+# the CPU the shell wrapper does under gVisor. bex-docker-restore, which puts
+# Docker's data back after a resume, comes the same way (w9-routine/m1196).
 #
 # This workflow publishes; it never pins. Pinning the published digest as
 # `execd_image` in deploy/opensandbox/sandbox-cluster.toml (and the pins
@@ -19,6 +20,7 @@ on:
     branches: [main]
     paths:
       - "lego/backend/cmd/bex-exec/**"
+      - "lego/backend/cmd/bex-docker-restore/**"
       - "lego/backend/go.mod"
       - "deploy/opensandbox/execd.Dockerfile"
       - "deploy/opensandbox/execd-check.sh"
@@ -54,6 +56,7 @@ jobs:
             lego/backend/go.mod
             lego/backend/go.sum
             lego/backend/cmd/bex-exec
+            lego/backend/cmd/bex-docker-restore
             deploy/opensandbox
           sparse-checkout-cone-mode: false
           persist-credentials: false

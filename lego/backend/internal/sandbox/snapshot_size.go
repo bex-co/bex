@@ -89,6 +89,12 @@ const (
 // snapshotTag is the controller's tag for a sandbox-owned snapshot.
 var snapshotTag = regexp.MustCompile(`^snap-gen([0-9]{1,18})$`)
 
+// pendingTagPrefix precedes snapshotTag or publicCommitTag on an image whose
+// layer of Docker's data has not been added yet (ADR104 D6,
+// deploy/opensandbox/image-committer/dockersave.go). The save deletes the tag
+// itself and leaves it behind only when it fails. No image is read by one.
+const pendingTagPrefix = "pending-"
+
 // registryRef limits the substrate id interpolated into a repository path.
 var registryRef = regexp.MustCompile(`^[a-z0-9]([a-z0-9._-]{0,200}[a-z0-9])?$`)
 
@@ -412,9 +418,9 @@ type ImageReaper interface {
 }
 
 // RegistryReaper deletes a gone sandbox's images through the distribution API:
-// each of its `snap-gen<N>` tags, by tag, never by digest (a digest delete
-// removes every tag that points at the manifest, including one the controller
-// did not write). Zot then sees untagged manifests and its retention
+// each of its `snap-gen<N>` tags, pending ones included, by tag, never by
+// digest (a digest delete removes every tag that points at the manifest,
+// including one the controller did not write). Zot then sees untagged manifests and its retention
 // (`deleteUntagged`) and blob garbage collection reclaim them after their delay.
 // Zot's retention keeps a repository's five newest tags forever, so a
 // terminated sandbox's images would otherwise stay. It needs a credential with
@@ -431,7 +437,9 @@ func (r *RegistryReaper) DeleteImages(ctx context.Context, workspaceID, ref stri
 	if err != nil {
 		return err
 	}
-	_, err = r.deleteTags(ctx, repo, snapshotTag.MatchString)
+	_, err = r.deleteTags(ctx, repo, func(tag string) bool {
+		return snapshotTag.MatchString(strings.TrimPrefix(tag, pendingTagPrefix))
+	})
 	return err
 }
 
@@ -500,7 +508,8 @@ func (r *RegistryReaper) DeleteCommitTag(ctx context.Context, workspaceID, ref, 
 	if err != nil {
 		return err
 	}
-	return r.deleteTag(ctx, escapeRepository(repo), tag)
+	escaped := escapeRepository(repo)
+	return errors.Join(r.deleteTag(ctx, escaped, tag), r.deleteTag(ctx, escaped, pendingTagPrefix+tag))
 }
 
 // importedRepository is an imported image's repository path in the registry.

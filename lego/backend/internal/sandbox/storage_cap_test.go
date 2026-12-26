@@ -227,7 +227,7 @@ func fakeZotWithRepo(t *testing.T) (*httptest.Server, *[]string) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == repo+"/tags/list":
-			_, _ = fmt.Fprint(w, `{"tags":["snap-gen1","snap-gen2","keep-me"]}`)
+			_, _ = fmt.Fprint(w, `{"tags":["snap-gen1","snap-gen2","pending-snap-gen3","keep-me","pending-keep-me"]}`)
 		case r.Method == http.MethodDelete && strings.HasPrefix(r.URL.Path, repo+"/manifests/"):
 			deleted = append(deleted, strings.TrimPrefix(r.URL.Path, repo+"/manifests/"))
 			w.WriteHeader(http.StatusAccepted)
@@ -246,7 +246,7 @@ func TestRegistryReaperDeletesOnlyTheControllersSnapshotTagsByTag(t *testing.T) 
 		t.Fatal(err)
 	}
 	// By tag, not by digest: a digest delete would take every tag on the manifest.
-	if want := []string{"snap-gen1", "snap-gen2"}; strings.Join(*deleted, ",") != strings.Join(want, ",") {
+	if want := []string{"snap-gen1", "snap-gen2", "pending-snap-gen3"}; strings.Join(*deleted, ",") != strings.Join(want, ",") {
 		t.Errorf("deleted %v, want %v (the tag that is not the controller's must stay)", *deleted, want)
 	}
 	// A repository the registry does not have is success: the image is already gone.
@@ -256,6 +256,22 @@ func TestRegistryReaperDeletesOnlyTheControllersSnapshotTagsByTag(t *testing.T) 
 	// An unsafe sandbox id never reaches the registry.
 	if err := reaper.DeleteImages(context.Background(), "tea-a", "../os-1"); err == nil {
 		t.Error("a path in the sandbox id must be refused")
+	}
+}
+
+// A capture whose save failed half way leaves the image it had not finished.
+func TestRegistryReaperDeletesACapturesTagAndItsPendingOne(t *testing.T) {
+	srv, deleted := fakeZotWithRepo(t)
+	reaper := &RegistryReaper{RegistryConfig{BaseURL: srv.URL}}
+	tag := "snap-" + strings.Repeat("0a", 16)
+	if err := reaper.DeleteCommitTag(context.Background(), "tea-a", "os-1", tag); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{tag, "pending-" + tag}; strings.Join(*deleted, ",") != strings.Join(want, ",") {
+		t.Errorf("deleted %v, want %v", *deleted, want)
+	}
+	if err := reaper.DeleteCommitTag(context.Background(), "tea-a", "os-1", "pending-"+tag); err == nil {
+		t.Error("only a capture's own tag names one")
 	}
 }
 

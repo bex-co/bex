@@ -117,7 +117,7 @@ func TestOrphanSweepDeletesOnlyTheRepositoriesOfDeletedWorkspaces(t *testing.T) 
 	orphans := map[string][]string{
 		ns(gone) + "os-1-sandbox":                            {"snap-gen1", "snap-gen2", "keep-me"},
 		ns(gone) + "images/sbb-aaaaaaaaaaaaaaaaaaag":         {imageTag},
-		ns(alsoGone) + "os-2-sandbox":                        {"snap-gen7"},
+		ns(alsoGone) + "os-2-sandbox":                        {"snap-gen7", "pending-snap-gen8"},
 		ns(alsoGone) + "images/ari-bbbbbbbbbbbbbbbbbbbb":     {imageTag},
 		ns(alsoGone) + "images/arb-dddddddddddddddddddd":     {imageTag, "agent-0123456789abcdef"},
 		ns(live) + "os-3-sandbox":                            nil, // filled below
@@ -169,7 +169,7 @@ func TestOrphanSweepDeletesOnlyTheRepositoriesOfDeletedWorkspaces(t *testing.T) 
 	// digest delete, which would take every tag on the manifest.
 	for _, d := range f.registry.deletes() {
 		tag := d[strings.LastIndex(d, ":")+1:]
-		if tag != imageTag && !snapshotTag.MatchString(tag) && !rebasedTagPattern.MatchString(tag) {
+		if tag != imageTag && !snapshotTag.MatchString(strings.TrimPrefix(tag, pendingTagPrefix)) && !rebasedTagPattern.MatchString(tag) {
 			t.Errorf("unexpected delete %s", d)
 		}
 	}

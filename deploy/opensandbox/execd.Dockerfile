@@ -1,6 +1,6 @@
 # OpenSandbox's execd image with bex's exec helper (w22/m790, ADR104 D7), no
-# running execd (w22/m957) and a bootstrap.sh that reads no environment
-# variable (w22/m1088).
+# running execd (w22/m957), a bootstrap.sh that reads no environment variable
+# (w22/m1088) and the program that puts Docker's data back (w9-routine/m1196).
 #
 # Every sandbox pod's execd-installer init container copies execd and
 # bootstrap.sh out of `execd_image` into /opt/opensandbox, and with bex's
@@ -10,6 +10,14 @@
 # execDispatch), so a command costs the sandbox about a quarter of the CPU the
 # shell wrapper does under gVisor. The helper stays out of the user's image
 # and out of every snapshot of it.
+#
+# bex-docker-restore comes the same way (ADR104 D6 § Docker's data). Docker's
+# volume starts empty after a resume, and the saved image brings its content as
+# /.bex/docker.tar.gz. In bex's own images the dockerd wrapper
+# (/usr/local/libexec/bex-dockerd) restores it before it starts the daemon. In
+# any other image that runs as root nothing of bex's sees dockerd start, so
+# bootstrap.sh restores before the entrypoint, and a command waits for it
+# (internal/sandboxdir DockerWait).
 #
 # execd itself is replaced by a script that exits at once. OpenSandbox's
 # bootstrap.sh starts `$EXECD &` before the user's command, and execd listens
@@ -41,21 +49,23 @@
 # The upstream image is the one sandbox-cluster.toml pinned before; bump the
 # two together, and pin this image's published digest as `execd_image`.
 
-# The helper is a static, standard-library-only binary: it builds from its own
-# source and go.mod with no module download, cross-compiled on the build host.
+# The helpers are static, standard-library-only binaries: they build from their
+# own source and go.mod with no module download, cross-compiled on the build host.
 FROM --platform=$BUILDPLATFORM golang:1.26.12@sha256:2c0eaf6743e8e92dbd002be17345b4abe0579a4c76cb393d2bd7cf1c6d23f8bb AS builder
 ARG TARGETOS
 ARG TARGETARCH
 WORKDIR /workspace/backend
 COPY backend/go.mod backend/go.sum ./
 COPY backend/cmd/bex-exec/main.go ./cmd/bex-exec/
+COPY backend/cmd/bex-docker-restore/ ./cmd/bex-docker-restore/
 RUN CGO_ENABLED=0 GOOS="${TARGETOS:-linux}" GOARCH="${TARGETARCH}" GOPROXY=off \
-    go build -trimpath -ldflags='-s -w' -o /workspace/bex-exec ./cmd/bex-exec
+    go build -trimpath -ldflags='-s -w' -o /workspace/ ./cmd/bex-exec ./cmd/bex-docker-restore
 RUN printf '%s\n' '#!/bin/sh' '# bex starts no command runner in a sandbox (w22/m957).' 'exit 0' >/workspace/execd
 
 FROM opensandbox/execd:v1.0.16@sha256:af7b55c861926c1304371c4578007fbaa424538219154a6a49a5d636217d2a3a
 # execd's working directory, where the installer copies from.
 COPY --from=builder --chmod=0755 /workspace/bex-exec /bex-exec
+COPY --from=builder --chmod=0755 /workspace/bex-docker-restore /bex-docker-restore
 COPY --from=builder --chmod=0755 /workspace/execd /execd
 COPY --chmod=0755 <<'EOF' /bootstrap.sh
 #!/bin/sh
@@ -65,12 +75,26 @@ COPY --chmod=0755 <<'EOF' /bootstrap.sh
 # with (PATH finds the entrypoint, as for any command). The entrypoint's pid is
 # kept in $1, which no caller's variable can hold, and the trap is in place
 # before it starts.
+#
+# Docker's volume (ADR104 D6): with nothing to put back, root marks it, so that
+# the next save takes what Docker writes there. With something to put back, an
+# image without bex's dockerd gets it before its entrypoint. Neither starts a
+# process in a sandbox that never saved Docker's data.
 if [ "$#" -eq 0 ]; then
 	echo "bootstrap.sh: no entrypoint to run" >&2
 	exit 64
 fi
 trap 'kill -TERM "$1" 2>/dev/null; wait "$1" 2>/dev/null; exit 0' TERM
-"$@" &
+if [ ! -O / ] || [ ! -d /var/lib/docker ] || [ -e /var/lib/docker/.bex-restored ]; then
+	"$@" &
+elif [ ! -e /.bex/docker.tar.gz ]; then
+	{ echo none >/var/lib/docker/.bex-restored; } 2>/dev/null
+	"$@" &
+elif [ -e /usr/local/libexec/bex-dockerd ]; then
+	"$@" &
+else
+	{ /opt/opensandbox/bex-docker-restore --start; exec "$@"; } &
+fi
 set -- "$!"
 wait "$1"
 EOF

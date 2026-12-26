@@ -90,8 +90,28 @@ check "a Docker without a flag is not given it" sh -c 'case "$1" in
   sh "$(started '' '')"
 check "a setting in daemon.json is not repeated as a flag, which dockerd refuses" test \
   "$(started "$flags" '{"iptables": true, "ip6tables": true, "mtu": 1400, "default-network-opts": {}, "features": {}}' --debug)" = --debug
+# The same commands give the same process ids after a resume.
+check "dockerd drops a saved pid file that names its own process" sh -c \
+  'sh -c "echo \$\$ >/run/docker.pid; exec dockerd" >/dev/null 2>&1; test ! -e /run/docker.pid'
 check "dockerd --version asks the daemon alone" test "$(started "$flags" '' --version)" = --version
-rm -rf /usr/bin/dockerd.distrib /etc/docker
+# After a resume the wrapper puts Docker's data back first (w9-routine/m1196),
+# with bex-docker-restore, which every sandbox's pod brings: a stand-in here.
+restoring() {
+  mkdir -p /opt/opensandbox
+  printf '#!/bin/sh\necho "restore $*" >>/tmp/restored\nexit %s\n' "$1" >/opt/opensandbox/bex-docker-restore
+  chmod 0755 /opt/opensandbox/bex-docker-restore
+  : >/tmp/restored
+}
+check "a sandbox can tell that dockerd restores" test "$(readlink /usr/bin/dockerd) $(readlink /usr/sbin/dockerd)" = \
+  "/usr/local/libexec/bex-dockerd /usr/local/libexec/bex-dockerd"
+restoring 0
+check "dockerd --version and --help restore nothing" test "$(started '' '' --version)$(started '' '' --help)$(cat /tmp/restored)" = "--version  "
+check "dockerd restores, then starts" test "$(started '' '' --debug | sed 's/.* //') $(cat /tmp/restored)" = "--debug restore "
+restoring 1
+check "dockerd does not start when a restore fails" test "$(started '' '' --debug; echo "$?") $(cat /tmp/restored)" = "1 restore "
+restoring 0
+check "dockerd --bex-empty gives the data up and ends" test "$(started '' '' --bex-empty)$(cat /tmp/restored)" = "restore --empty"
+rm -rf /usr/bin/dockerd.distrib /etc/docker /opt/opensandbox /tmp/restored
 check "TLS roots" test -s /etc/ssl/certs/ca-certificates.crt
 
 if [ "$failures" -ne 0 ]; then

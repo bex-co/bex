@@ -80,6 +80,19 @@ const PickShell = `shell=/bin/sh
 if command -v bash >/dev/null 2>&1; then shell=bash; fi
 `
 
+// DockerWait holds a command or a shell until Docker's data is back after a
+// resume (ADR104 D6 § Docker's data, w9-routine/m1196), so that a dockerd it
+// starts finds it. It matters only in a customer's own image that runs as root:
+// bex's images start Docker through a wrapper that restores first, and then no
+// command waits. Everywhere else it is a few tests by the shell itself. When
+// the restore failed, bootstrap.sh's or this one, the first command to come by
+// says so on its stderr, and runs.
+const DockerWait = `if [ -e /.bex/docker.tar.gz ] && [ ! -e /var/lib/docker/.bex-restored ] && [ ! -e /usr/local/libexec/bex-dockerd ] &&
+  [ -O / ] && [ -x /opt/opensandbox/bex-docker-restore ]; then
+  /opt/opensandbox/bex-docker-restore --command </dev/null >&2
+fi
+`
+
 // SessionWorkdir is where an agent session's sandbox starts a command or a
 // shell: the session's checkout, matching Devin (ADR047).
 const SessionWorkdir = "/workspace"

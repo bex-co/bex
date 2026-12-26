@@ -325,7 +325,7 @@ func BoundedError(err error) string {
 // wrapper does: `<shell> -c <command>` for exec ($1 exec, $3 the command,
 // sshd's form and the exec's), a login shell (`-l`) on a terminal ($1
 // login), and a plain one reading stdin without one.
-const hostedSandboxScript = sandboxdir.Resolve + `if [ -n "$2" ]; then start=$2; else start_dir "` + sandboxdir.Record + `"; fi
+const hostedSandboxScript = sandboxdir.DockerWait + sandboxdir.Resolve + `if [ -n "$2" ]; then start=$2; else start_dir "` + sandboxdir.Record + `"; fi
 cd -- "${start:-/}" 2>/dev/null || cd /
 ` + sandboxdir.PickShell + `case $1 in
 exec) exec "$shell" -c "$3" ;;

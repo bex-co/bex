@@ -45,10 +45,12 @@ RUN apt-get update \
 # its default image, but `apt-get install` of either Docker's own packages or
 # Debian's works and starts with no option. The diversions make those packages
 # put their daemon at dockerd.distrib, beside the wrapper that starts it with
-# what gVisor needs. The wrapper is the agent image's, from the build context
+# what gVisor needs and, after a resume, puts Docker's data back first
+# (w9-routine/m1196). The wrapper is the agent image's, from the build context
 # `docker-wrapper` (lego/agent-image/docker).
-COPY --from=docker-wrapper --chmod=0755 dockerd /usr/bin/dockerd
-RUN ln -s /usr/bin/dockerd /usr/sbin/dockerd \
+COPY --from=docker-wrapper --chmod=0755 dockerd /usr/local/libexec/bex-dockerd
+RUN ln -s /usr/local/libexec/bex-dockerd /usr/bin/dockerd \
+  && ln -s /usr/local/libexec/bex-dockerd /usr/sbin/dockerd \
   && for dir in /usr/bin /usr/sbin; do \
     dpkg-divert --local --no-rename --divert "$dir/dockerd.distrib" --add "$dir/dockerd"; \
   done
