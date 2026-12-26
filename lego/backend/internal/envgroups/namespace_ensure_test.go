@@ -122,7 +122,7 @@ func TestEnvGroupCreatesEnsureABrandNewWorkspacesNamespace(t *testing.T) {
 	t.Run("blueprint", func(t *testing.T) {
 		svc, ctx, ensured := newWorkspaceWithoutNamespaces(t)
 		ctx = core.WithWorkspace(ctx, "tea-a")
-		if _, err := svc.ApplyEnvGroup(ctx, "shared", map[string]string{"A": "1"}, nil); err != nil {
+		if _, err := svc.ApplyEnvGroup(ctx, "shared", map[string]string{"A": "1"}, nil, nil); err != nil {
 			t.Fatalf("blueprint group in a workspace without its namespace: %v", err)
 		}
 		requireProjection(t, svc, "tea-a", idNamed(ctx, svc, "shared"))

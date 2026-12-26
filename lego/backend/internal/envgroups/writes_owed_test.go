@@ -39,7 +39,7 @@ func TestGroupWritesOwedAgreesWithApplyEnvGroup(t *testing.T) {
 	if got, err := owed(ctx, "shared", literals, generates); err != nil || !got {
 		t.Fatalf("an absent group owes = %v, %v; want its creation", got, err)
 	}
-	if _, err := svc.ApplyEnvGroup(ctx, "shared", literals, generates); err != nil {
+	if _, err := svc.ApplyEnvGroup(ctx, "shared", literals, generates, nil); err != nil {
 		t.Fatal(err)
 	}
 	stored := maps.Clone(st.m[st.key(ctx, envPath(idNamed(ctx, svc, "shared")))])
@@ -66,7 +66,7 @@ func TestGroupWritesOwedAgreesWithApplyEnvGroup(t *testing.T) {
 		}
 	}
 	// Owing nothing, the apply writes nothing and owes no roll.
-	roll, err := svc.ApplyEnvGroup(ctx, "shared", literals, generates)
+	roll, err := svc.ApplyEnvGroup(ctx, "shared", literals, generates, nil)
 	if err != nil || roll != nil {
 		t.Fatalf("unchanged apply = roll %v, %v", roll != nil, err)
 	}
@@ -84,7 +84,7 @@ func TestGroupWritesOwedRefusesACallerWhoCannotReadTheValues(t *testing.T) {
 	svc := newService(newFakeStore())
 	ctx := testCtx()
 	literals := map[string]string{"API_KEY": "s3cret"}
-	if _, err := svc.ApplyEnvGroup(ctx, "shared", literals, nil); err != nil {
+	if _, err := svc.ApplyEnvGroup(ctx, "shared", literals, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	svc.Authz = refuseRelation{relation: core.RelCanViewSensitive}

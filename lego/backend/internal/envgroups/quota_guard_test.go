@@ -155,7 +155,7 @@ func TestEveryEnvGroupMapWriterRefusesAnOverQuotaWrite(t *testing.T) {
 			return err
 		},
 		"ApplyEnvGroup": func(s *Service, g EnvGroupView) error {
-			_, err := s.ApplyEnvGroup(ctx, g.Name, map[string]string{"BIG": big}, nil)
+			_, err := s.ApplyEnvGroup(ctx, g.Name, map[string]string{"BIG": big}, nil, nil)
 			return err
 		},
 	}

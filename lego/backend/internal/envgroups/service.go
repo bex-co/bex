@@ -1053,6 +1053,9 @@ func (s *Service) DetachEnvironment(ctx context.Context, gid, expectedEnvironmen
 	return nil
 }
 
+// auditVerbBlueprintMove is the audit verb of a group's move by a sync.
+const auditVerbBlueprintMove = "envgroups.SetGroupEnvironment"
+
 // SetGroupEnvironment assigns the named env group to an Environment, or to
 // workspace scope for "", satisfying the apps.EnvGroupApplier seam called by the
 // Blueprint apply path when a group is declared under
@@ -1071,7 +1074,7 @@ func (s *Service) SetGroupEnvironment(ctx context.Context, name, environmentID s
 	if !found {
 		return fmt.Errorf("%w: env group %q not found", core.ErrNotFound, name)
 	}
-	_, err = s.moveGroup(ctx, "envgroups.SetGroupEnvironment", g.ID, orNone(environmentID), nil)
+	_, err = s.moveGroup(ctx, auditVerbBlueprintMove, g.ID, orNone(environmentID), nil)
 	return err
 }
 
@@ -2285,7 +2288,10 @@ func GroupPlacements(s *Service) func(ctx context.Context) (map[string]string, e
 // one sync opens one deploy per service. It keeps the rest of a group save's
 // roll: the Auto-Deploy gate, suspended services, build sources, stale links.
 // roll is nil when nothing is owed.
-func (s *Service) ApplyEnvGroup(ctx context.Context, name string, literals map[string]string, generates []string) (roll func(ctx context.Context, deployed map[string]bool) error, err error) {
+//
+// entry, when set, is placed before the variables are written (enterFirst), and
+// a group the sync creates is created there.
+func (s *Service) ApplyEnvGroup(ctx context.Context, name string, literals map[string]string, generates []string, entry *core.EnvGroupEntry) (roll func(ctx context.Context, deployed map[string]bool) error, err error) {
 	if err := s.Authorize(ctx, core.RelCanCreate); err != nil {
 		return nil, err
 	}
@@ -2305,6 +2311,13 @@ func (s *Service) ApplyEnvGroup(ctx context.Context, name string, literals map[s
 		if !ok {
 			return nil, core.ErrForbidden
 		}
+		environmentID := ""
+		if entry != nil {
+			environmentID = entry.EnvironmentID
+		}
+		if err := s.validateEnvironment(ctx, environmentID, workspace); err != nil {
+			return nil, err
+		}
 		if err := s.envGroupQuota(ctx, workspace); err != nil {
 			return nil, err
 		}
@@ -2323,7 +2336,7 @@ func (s *Service) ApplyEnvGroup(ctx context.Context, name string, literals map[s
 		// No services to link on a Blueprint-minted group, so nothing can be
 		// auto-deploy-gated here.
 		_, _, err = s.persistCreate(ctx, store.EnvGroup{
-			ID: id.New(id.EnvGroup), TenantID: workspace, Name: name, CreatedAt: now, UpdatedAt: now,
+			ID: id.New(id.EnvGroup), TenantID: workspace, Name: name, EnvironmentID: environmentID, CreatedAt: now, UpdatedAt: now,
 		}, env, map[string]string{}, nil)
 		return nil, err
 	}
@@ -2345,8 +2358,15 @@ func (s *Service) ApplyEnvGroup(ctx context.Context, name string, literals map[s
 		if err != nil {
 			return err
 		}
+		leave, err := s.enterFirst(ctx, g, entry)
+		if err != nil {
+			return err
+		}
 		result, err = s.patchContentsFromSnapshot(ctx, g, groupContents{env: env, files: files}, EnvironmentPatch{EnvVars: writes, SaveMode: SaveModeDeploy})
 		changed = err == nil
+		if err != nil && !core.VariablesKept(err) {
+			leave(ctx)
+		}
 		return err
 	})
 	if err != nil || !changed || len(result.AffectedServiceIDs) == 0 {
@@ -2358,6 +2378,63 @@ func (s *Service) ApplyEnvGroup(ctx context.Context, name string, literals map[s
 		_, err := s.rollGroupPatch(ctx, g.ID, SaveModeDeploy, owed, store.TriggerBlueprintSync)
 		return err
 	}, nil
+}
+
+// enterFirst makes g's variables an Admin's before a sync writes those of the
+// protected environment entry names: it places the services that take g with
+// them and, when none does and g is in no protected environment yet, g itself. A
+// group its services hold moves after them, as ever (SetGroupEnvironment). leave
+// takes back what enterFirst did, for variables that were refused.
+func (s *Service) enterFirst(ctx context.Context, g store.EnvGroup, entry *core.EnvGroupEntry) (leave func(context.Context), err error) {
+	leave = func(context.Context) {}
+	if entry == nil {
+		return leave, nil
+	}
+	if entry.Services != nil {
+		if leave, err = entry.Services(ctx); err != nil {
+			return nil, err
+		}
+	}
+	if entry.EnvironmentID == "" || g.EnvironmentID == entry.EnvironmentID {
+		return leave, nil
+	}
+	protected, err := s.valuesProtected(ctx, g)
+	if err == nil && !protected {
+		_, err = s.moveGroup(ctx, auditVerbBlueprintMove, g.ID, &entry.EnvironmentID, &g.EnvironmentID)
+	}
+	if err != nil {
+		leave(ctx)
+		return nil, err
+	}
+	if protected {
+		return leave, nil
+	}
+	// No service was placed: the group would be protected by its link.
+	return func(ctx context.Context) {
+		ctx, cancel := groupCleanupContext(ctx)
+		defer cancel()
+		if err := s.returnGroup(ctx, g, entry.EnvironmentID); err != nil {
+			log.Printf("envgroups: group %s is not back where it was before its variables were refused, which the next sync finishes: %v", g.ID, err)
+		}
+	}, nil
+}
+
+// returnGroup takes g back from the environment entered to the one it was in,
+// with the contents it had there, unless it has moved on.
+func (s *Service) returnGroup(ctx context.Context, g store.EnvGroup, entered string) error {
+	returned := false
+	next, err := s.mutateGroup(ctx, g.ID, func(cur *store.EnvGroup) error {
+		returned = cur.EnvironmentID == entered
+		if !returned {
+			return errMetaUnchanged
+		}
+		cur.EnvironmentID, cur.UpdatedAt = g.EnvironmentID, s.nowTime()
+		return s.validateLinkedServiceEnvironments(ctx, cur.ServiceLinks, entered, g.EnvironmentID)
+	})
+	if err == nil && returned {
+		s.recordGroupWrite(ctx, auditVerbBlueprintMove, next)
+	}
+	return err
 }
 
 // blueprintVarWrites is the one diff of a Blueprint group declaration against

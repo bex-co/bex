@@ -32,7 +32,7 @@ func linkedBlueprintGroup(t *testing.T) (*Service, *recordingDeploys, context.Co
 	ctx := testCtx()
 	rec := &recordingDeploys{}
 	svc := trackedService(newFakeStore(), rec, "web")
-	if _, err := svc.ApplyEnvGroup(ctx, "shared", map[string]string{"A": "1"}, nil); err != nil {
+	if _, err := svc.ApplyEnvGroup(ctx, "shared", map[string]string{"A": "1"}, nil, nil); err != nil {
 		t.Fatalf("ApplyEnvGroup create: %v", err)
 	}
 	if err := svc.LinkEnvGroup(ctx, "shared", "web"); err != nil {
@@ -50,7 +50,7 @@ func linkedBlueprintGroup(t *testing.T) (*Service, *recordingDeploys, context.Co
 func TestApplyEnvGroupDefersItsRollToTheBlueprint(t *testing.T) {
 	svc, rec, ctx := linkedBlueprintGroup(t)
 	linked := getApp(t, svc.Client, "web").Spec.RestartedAt
-	roll, err := svc.ApplyEnvGroup(ctx, "shared", map[string]string{"A": "2"}, nil)
+	roll, err := svc.ApplyEnvGroup(ctx, "shared", map[string]string{"A": "2"}, nil, nil)
 	if err != nil {
 		t.Fatalf("ApplyEnvGroup: %v", err)
 	}
@@ -75,7 +75,7 @@ func TestApplyEnvGroupDefersItsRollToTheBlueprint(t *testing.T) {
 // release reads the group's new values.
 func TestApplyEnvGroupRollSkipsADeployedService(t *testing.T) {
 	svc, rec, ctx := linkedBlueprintGroup(t)
-	roll, err := svc.ApplyEnvGroup(ctx, "shared", map[string]string{"A": "2"}, nil)
+	roll, err := svc.ApplyEnvGroup(ctx, "shared", map[string]string{"A": "2"}, nil, nil)
 	if err != nil || roll == nil {
 		t.Fatalf("ApplyEnvGroup = %v, %v; want a roll", roll != nil, err)
 	}
@@ -91,7 +91,7 @@ func TestApplyEnvGroupRollSkipsADeployedService(t *testing.T) {
 // its immediate config_change roll.
 func TestApplyEnvGroupUnchangedOwesNoRoll(t *testing.T) {
 	svc, rec, ctx := linkedBlueprintGroup(t)
-	roll, err := svc.ApplyEnvGroup(ctx, "shared", map[string]string{"A": "1"}, nil)
+	roll, err := svc.ApplyEnvGroup(ctx, "shared", map[string]string{"A": "1"}, nil, nil)
 	if err != nil || roll != nil {
 		t.Fatalf("unchanged ApplyEnvGroup = roll %v, err %v; want no roll", roll != nil, err)
 	}

@@ -60,7 +60,7 @@ func TestValueConsumersRefuseAnActiveGroupSaveBeforeReadingOrLinking(t *testing.
 					return nil
 				}, nil)
 			case "blueprint apply":
-				_, err = svc.ApplyEnvGroup(ctx, "shared", map[string]string{"TOKEN": "new"}, nil)
+				_, err = svc.ApplyEnvGroup(ctx, "shared", map[string]string{"TOKEN": "new"}, nil, nil)
 			}
 			want := groupWritesInProgress()
 			if strings.HasSuffix(consumer, "reveal") {

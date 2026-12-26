@@ -226,7 +226,9 @@ type EnvGroupApplier interface {
 	// change returns the roll it owes the group's linked services, run once
 	// the apply's service writes are done (deployed: the services the apply
 	// already deployed, by public id); nil when nothing is owed (w4/633).
-	ApplyEnvGroup(ctx context.Context, name string, literals map[string]string, generates []string) (roll func(ctx context.Context, deployed map[string]bool) error, err error)
+	// entry is what a write into a protected environment places first, nil for
+	// nothing.
+	ApplyEnvGroup(ctx context.Context, name string, literals map[string]string, generates []string, entry *core.EnvGroupEntry) (roll func(ctx context.Context, deployed map[string]bool) error, err error)
 	// LinkedGroupNames is the names of the groups an existing App already links,
 	// in its link order (w8/m64). Group identity only; no values are read.
 	LinkedGroupNames(ctx context.Context, a *appv1alpha1.App) ([]string, error)
@@ -243,9 +245,10 @@ type EnvGroupApplier interface {
 	// release. Idempotent.
 	UnlinkEnvGroup(ctx context.Context, name, service string) error
 	// SetGroupEnvironment assigns the named group to an environment, or to
-	// workspace scope for "". Called after ApplyEnvGroup when a Blueprint env
-	// group is declared under a projects[].environments[] nesting, or under
-	// ungrouped.envVarGroups. Idempotent when already assigned.
+	// workspace scope for "". Called after ApplyEnvGroup, which may have placed
+	// it already, when a Blueprint env group is declared under a
+	// projects[].environments[] nesting, or under ungrouped.envVarGroups.
+	// Idempotent when already assigned.
 	SetGroupEnvironment(ctx context.Context, name, environmentID string) error
 }
 
@@ -1242,7 +1245,11 @@ func (s *Service) deployParsedStack(ctx context.Context, req DeployRequest, st p
 	// changed by both gets one deploy (w4/633). It runs even when a later
 	// step fails: the group's values are already written.
 	ctx, deployed := withBlueprintDeploys(ctx)
-	rolls, groupMoves, err := s.applyStackEnvGroups(ctx, st.envGroups, envGroupRenames, assignments, &res)
+	// A service that leaves an environment is judged by where the sync
+	// leaves the groups that link it (linkedEnvGroupHold).
+	groupMoves := stackEnvGroupMoves(st.envGroups, assignments)
+	ctx = withBlueprintGroupMoves(ctx, groupMoves)
+	rolls, err := s.applyStackEnvGroups(ctx, st, envGroupRenames, assignments, snap, &res)
 	// Each service as its own write left it, by manifest name.
 	serviceApps := make(map[string]*appv1alpha1.App, len(st.services))
 	defer func() {
@@ -1280,9 +1287,6 @@ func (s *Service) deployParsedStack(ctx context.Context, req DeployRequest, st p
 	if err != nil {
 		return res, err
 	}
-	// A service that leaves an environment is judged by where the sync
-	// leaves the groups that link it (linkedEnvGroupHold).
-	ctx = withBlueprintGroupMoves(ctx, groupMoves)
 	var groupLinks []deferredGroupLink
 	if len(st.buildSources) > 0 || st.linksBuildSources() {
 		if err := s.requireBlueprintExecution(ctx, req); err != nil {
@@ -1650,6 +1654,49 @@ func (s *Service) applyDeferredGroupLinks(deferred []deferredGroupLink) error {
 	return nil
 }
 
+// renameStackEnvGroupsBack gives every group renamed outside the file its
+// declared name, before any group is applied: a service that one group's
+// variables wait for may link the others too.
+func (s *Service) renameStackEnvGroupsBack(ctx context.Context, envGroups []parsedEnvGroup, renames map[string]blueprintEnvGroupRename) error {
+	tracker := blueprintSyncActionTrackerFrom(ctx)
+	for _, g := range envGroups {
+		renamed, ok := renames[g.name]
+		if !ok {
+			continue
+		}
+		if err := requireDeployAuthority(ctx, s); err != nil {
+			return err
+		}
+		if !tracker.envGroupMoveOnly(g.name) {
+			tracker.start(ctx, BlueprintResourceEnvVarGroup, g.name)
+		}
+		if err := s.renameBlueprintEnvGroupBack(ctx, g.name, renamed); err != nil {
+			tracker.fail(ctx, BlueprintResourceEnvVarGroup, g.name, err)
+			return err
+		}
+	}
+	return nil
+}
+
+// stackEnvGroupMoves is where the sync places each declared group: its
+// environment, or workspace scope, after the linked services that leave with it,
+// for an ungrouped one (applyStackEnvGroupMoves). A group declared at the top
+// level keeps its scope.
+func stackEnvGroupMoves(envGroups []parsedEnvGroup, assignments map[string]core.EnvironmentAssignment) []envGroupMove {
+	var moves []envGroupMove
+	for _, g := range envGroups {
+		switch {
+		case g.grouping != "":
+			if assignment := assignments[g.grouping]; assignment.ID != "" {
+				moves = append(moves, envGroupMove{name: g.name, environmentID: assignment.ID})
+			}
+		case g.ungrouped:
+			moves = append(moves, envGroupMove{name: g.name})
+		}
+	}
+	return moves
+}
+
 // applyStackEnvGroups applies the stack's env groups, appending each applied
 // group's id+name view onto res (the applyStackDatastores contract, w6/064).
 // Env groups first: a service's fromGroup links one, which needs the group (and
@@ -1657,44 +1704,42 @@ func (s *Service) applyDeferredGroupLinks(deferred []deferredGroupLink) error {
 // own move into its environment waits for applyStackEnvGroupMoves, after the
 // services are placed: Render's scoping rule refuses a group move while a
 // linked service sits elsewhere, so moving the group first strands a sync
-// that moves both — the plan it approved promised the move.
-func (s *Service) applyStackEnvGroups(ctx context.Context, envGroups []parsedEnvGroup, renames map[string]blueprintEnvGroupRename, assignments map[string]core.EnvironmentAssignment, res *StackResult) (rolls []func(context.Context, map[string]bool) error, moves []envGroupMove, err error) {
+// that moves both — the plan it approved promised the move. Variables written
+// for a protected environment go after what makes them an Admin's
+// (stackGroupEntry).
+func (s *Service) applyStackEnvGroups(ctx context.Context, st parsedStack, renames map[string]blueprintEnvGroupRename, assignments map[string]core.EnvironmentAssignment, snap *workspaceSnapshot, res *StackResult) (rolls []func(context.Context, map[string]bool) error, err error) {
+	envGroups := st.envGroups
 	if len(envGroups) == 0 {
-		return nil, nil, nil // nothing declared — and the EnvGroups seam may not be wired
+		return nil, nil // nothing declared — and the EnvGroups seam may not be wired
 	}
 	tracker := blueprintSyncActionTrackerFrom(ctx)
+	if err := s.renameStackEnvGroupsBack(ctx, envGroups, renames); err != nil {
+		return nil, err
+	}
+	entering, err := s.stackServicesEntering(ctx, st, assignments, snap)
+	if err != nil {
+		return nil, err
+	}
 	for _, g := range envGroups {
 		if err := requireDeployAuthority(ctx, s); err != nil {
-			return rolls, moves, err
+			return rolls, err
 		}
 		moveOnly := tracker.envGroupMoveOnly(g.name)
 		if !moveOnly {
 			tracker.start(ctx, BlueprintResourceEnvVarGroup, g.name)
 		}
-		if renamed, ok := renames[g.name]; ok {
-			if err := s.renameBlueprintEnvGroupBack(ctx, g.name, renamed); err != nil {
-				tracker.fail(ctx, BlueprintResourceEnvVarGroup, g.name, err)
-				return rolls, moves, err
-			}
+		entry, err := s.stackGroupEntry(ctx, g, assignments, entering)
+		var roll func(context.Context, map[string]bool) error
+		if err == nil {
+			roll, err = s.EnvGroups.ApplyEnvGroup(ctx, g.name, g.literals, g.generates, entry)
 		}
-		roll, err := s.EnvGroups.ApplyEnvGroup(ctx, g.name, g.literals, g.generates)
 		if err != nil {
 			err = blueprintResourceError{kind: BlueprintResourceEnvVarGroup, name: g.name, err: err}
 			tracker.fail(ctx, BlueprintResourceEnvVarGroup, g.name, err)
-			return rolls, moves, err
+			return rolls, err
 		}
 		if roll != nil {
 			rolls = append(rolls, roll)
-		}
-		switch {
-		case g.grouping != "":
-			if assignment := assignments[g.grouping]; assignment.ID != "" {
-				moves = append(moves, envGroupMove{name: g.name, environmentID: assignment.ID})
-			}
-		case g.ungrouped:
-			// Out of its environment to workspace scope, after the linked
-			// services that leave with it (applyStackEnvGroupMoves).
-			moves = append(moves, envGroupMove{name: g.name})
 		}
 		if !moveOnly {
 			tracker.succeed(ctx, BlueprintResourceEnvVarGroup, g.name)
@@ -1705,12 +1750,12 @@ func (s *Service) applyStackEnvGroups(ctx context.Context, envGroups []parsedEnv
 	// declared group has been applied.
 	ids, err := s.EnvGroups.GroupIDsByName(ctx)
 	if err != nil {
-		return rolls, moves, fmt.Errorf("resolving applied env group ids: %w", err)
+		return rolls, fmt.Errorf("resolving applied env group ids: %w", err)
 	}
 	for _, g := range envGroups {
 		res.EnvGroups = append(res.EnvGroups, StackEnvGroupView{ID: ids[g.name], Name: g.name})
 	}
-	return rolls, moves, nil
+	return rolls, nil
 }
 
 // applyStackEnvGroupMoves places each applied env group in its declared
@@ -1719,7 +1764,8 @@ func (s *Service) applyStackEnvGroups(ctx context.Context, envGroups []parsedEnv
 // Render's scoping rule no longer strands the group's move. A service the
 // sync leaves elsewhere still refuses the move, as it must — the plan named
 // it, the services did not follow, and the error tells which to move next.
-// For a group a release moved already (moveGroupsForRelease) it changes nothing.
+// For a group a release (moveGroupsForRelease) or its own variables
+// (stackGroupEntry) moved already it changes nothing.
 func (s *Service) applyStackEnvGroupMoves(ctx context.Context, moves []envGroupMove) error {
 	tracker := blueprintSyncActionTrackerFrom(ctx)
 	for _, m := range moves {

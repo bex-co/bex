@@ -210,7 +210,7 @@ var overlapping = map[string]struct {
 		return err
 	}},
 	"blueprint apply": {do: func(ctx context.Context, svc *Service, _ EnvGroupView) error {
-		_, err := svc.ApplyEnvGroup(ctx, "shared", map[string]string{"APPLIED": "1"}, nil)
+		_, err := svc.ApplyEnvGroup(ctx, "shared", map[string]string{"APPLIED": "1"}, nil, nil)
 		return err
 	}},
 	"clone": {do: func(ctx context.Context, svc *Service, g EnvGroupView) error {

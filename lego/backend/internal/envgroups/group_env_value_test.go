@@ -31,7 +31,7 @@ import (
 func TestGroupEnvValueIsTheGroupsReveal(t *testing.T) {
 	svc := newService(newFakeStore(), sampleApp("web"))
 	ctx := testCtx()
-	if _, err := svc.ApplyEnvGroup(ctx, "shared", map[string]string{"API_KEY": "s3cret"}, nil); err != nil {
+	if _, err := svc.ApplyEnvGroup(ctx, "shared", map[string]string{"API_KEY": "s3cret"}, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 

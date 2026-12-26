@@ -217,7 +217,7 @@ func TestWriterAndDeleteAreRefusedWhileASharedReadKeepsTheLock(t *testing.T) {
 		_, err = replica.SetEnvGroupVars(ctx, g.ID, []EnvVarView{{Key: "TOKEN", Value: "race", ValueSet: true}})
 		assertRefusal(t, err, groupWritesInProgress())
 
-		_, err = replica.ApplyEnvGroup(ctx, "shared", map[string]string{"TOKEN": "race"}, nil)
+		_, err = replica.ApplyEnvGroup(ctx, "shared", map[string]string{"TOKEN": "race"}, nil, nil)
 		assertRefusal(t, err, groupWritesInProgress())
 
 		_, err = replica.CloneEnvGroup(ctx, g.ID, CloneEnvGroupRequest{Name: "cloned", OwnerID: g.OwnerID})

@@ -154,7 +154,7 @@ func TestProtectedEnvGroupVerbsNeedAnAdmin(t *testing.T) {
 			return err
 		}},
 		{"apply a blueprint", func(s *Service, ctx context.Context, _ string) error {
-			_, err := s.ApplyEnvGroup(ctx, "prod-secrets", map[string]string{"API_KEY": "changed"}, nil)
+			_, err := s.ApplyEnvGroup(ctx, "prod-secrets", map[string]string{"API_KEY": "changed"}, nil, nil)
 			return err
 		}},
 		{"compare with a blueprint", func(s *Service, ctx context.Context, _ string) error {
@@ -366,7 +366,7 @@ func TestProtectedEnvGroupBlueprintApplyStaysOpen(t *testing.T) {
 
 func testProtectedEnvGroupBlueprintApplyStaysOpen(t *testing.T, scope string) {
 	svc, group := protectedGroup(t, scope, true, developer)
-	if _, err := svc.ApplyEnvGroup(testCtx(), "prod-secrets", map[string]string{"API_KEY": "from-dev-deploy"}, nil); !adminOnlyRefusal(err) {
+	if _, err := svc.ApplyEnvGroup(testCtx(), "prod-secrets", map[string]string{"API_KEY": "from-dev-deploy"}, nil, nil); !adminOnlyRefusal(err) {
 		t.Fatalf("Developer's member-authenticated ApplyEnvGroup = %v, want PROTECTED_ENVIRONMENT_ADMIN_REQUIRED", err)
 	}
 	if err := svc.LinkEnvGroup(testCtx(), "prod-secrets", "api"); !adminOnlyRefusal(err) {
@@ -375,7 +375,7 @@ func testProtectedEnvGroupBlueprintApplyStaysOpen(t *testing.T, scope string) {
 	// Automated push auto-sync (core.WithBlueprintSync, no member identity) keeps
 	// Render's render.yaml exception.
 	syncCtx := core.WithBlueprintSync(core.WithActingTenant(context.Background(), group.OwnerID))
-	if _, err := svc.ApplyEnvGroup(syncCtx, "prod-secrets", map[string]string{"API_KEY": "from-render-yaml"}, nil); err != nil {
+	if _, err := svc.ApplyEnvGroup(syncCtx, "prod-secrets", map[string]string{"API_KEY": "from-render-yaml"}, nil, nil); err != nil {
 		t.Fatalf("automated Blueprint sync ApplyEnvGroup on protected group: %v", err)
 	}
 	if err := svc.LinkEnvGroup(syncCtx, "prod-secrets", "api"); err != nil {

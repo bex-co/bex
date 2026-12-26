@@ -32,7 +32,6 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/apps"
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/core/coretest"
-	"github.com/bex-co/bex/lego/backend/internal/envgroups/envgroupstest"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
@@ -53,6 +52,13 @@ type moveSync struct {
 	appWrites, rowWrites int             // of api, by the sync that runs
 	onApp, onRow         func(int) error // decide each before it lands
 	after                func(when string)
+
+	// Each write of any service's App or row, or of a group or its variables, is
+	// decided by onWrite before it lands and looked at by landed after.
+	onWrite func(kind string) error
+	landed  func(kind string)
+	groups  *movingGroups
+	values  *movingValues
 }
 
 // movingRows is the store with the sync's row writes observed.
@@ -68,7 +74,11 @@ func (r movingRows) SetAppEnvironment(ctx context.Context, appID, projectID, env
 			return nil, err
 		}
 	}
-	move, err := r.PGStore.SetAppEnvironment(ctx, appID, projectID, environmentID, exit)
+	var move *core.ServiceMove
+	err := r.m.write("row", func() (err error) {
+		move, err = r.PGStore.SetAppEnvironment(ctx, appID, projectID, environmentID, exit)
+		return err
+	})
 	if err == nil && r.m.after != nil {
 		r.m.after(fmt.Sprintf("row write %d", r.m.rowWrites))
 	}
@@ -87,12 +97,19 @@ func newMoveSync(t *testing.T) *moveSync {
 		t: t, st: st, inner: fakeClient(), owner: owner.ID, role: &placementRoleChecker{admin: true},
 		id: core.Identity{Subject: "client-1", Method: "session"},
 	}
+	m.groups = &movingGroups{GroupStore: st, m: m}
+	m.values = &movingValues{memSecretStore: newMemSecretStore(), m: m}
 	base := serverBase(t, st)
 	base.Authz, base.KeyCreators = m.role, coretest.KeyCreators{"client-1": "identity-1"}
 	base.Client = interceptor.NewClient(m.inner.(client.WithWatch), interceptor.Funcs{
 		Patch: func(ctx context.Context, cl client.WithWatch, obj client.Object, patch client.Patch, opts ...client.PatchOption) error {
-			if a, ok := obj.(*appv1alpha1.App); !ok || a.Labels[core.LabelServiceName] != "api" {
+			a, ok := obj.(*appv1alpha1.App)
+			if !ok {
 				return cl.Patch(ctx, obj, patch, opts...)
+			}
+			write := func() error { return m.write("App", func() error { return cl.Patch(ctx, obj, patch, opts...) }) }
+			if a.Labels[core.LabelServiceName] != "api" {
+				return write()
 			}
 			m.appWrites++
 			if m.onApp != nil {
@@ -100,7 +117,7 @@ func newMoveSync(t *testing.T) *moveSync {
 					return err
 				}
 			}
-			err := cl.Patch(ctx, obj, patch, opts...)
+			err := write()
 			if err == nil && m.after != nil {
 				m.after(fmt.Sprintf("App write %d", m.appWrites))
 			}
@@ -109,9 +126,23 @@ func newMoveSync(t *testing.T) *moveSync {
 	})
 	_, m.srv = serverWith(t, base, Deps{
 		WorkspaceStore: st, Store: movingRows{st, m}, ProjectsStore: st, EnvironmentsStore: st, AppPlacements: st,
-		Secrets: newMemSecretStore(), EnvGroupsStore: envgroupstest.New(),
+		Secrets: m.values, EnvGroupsStore: m.groups,
 	})
 	return m
+}
+
+// write runs one write under onWrite and landed.
+func (m *moveSync) write(kind string, run func() error) error {
+	if m.onWrite != nil {
+		if err := m.onWrite(kind); err != nil {
+			return err
+		}
+	}
+	err := run()
+	if err == nil && m.landed != nil {
+		m.landed(kind)
+	}
+	return err
 }
 
 func (m *moveSync) sync(manifest string) error {
@@ -154,6 +185,18 @@ func (m *moveSync) app() *appv1alpha1.App {
 	return &list.Items[0]
 }
 
+func (m *moveSync) environmentName(environmentID string) string {
+	m.t.Helper()
+	if environmentID == "" {
+		return ""
+	}
+	e, err := m.st.GetEnvironment(context.Background(), environmentID)
+	if err != nil {
+		m.t.Fatal(err)
+	}
+	return e.Name
+}
+
 func (m *moveSync) look() serviceState {
 	m.t.Helper()
 	ctx, a := context.Background(), m.app()
@@ -162,16 +205,7 @@ func (m *moveSync) look() serviceState {
 	if err != nil {
 		m.t.Fatal(err)
 	}
-	name := func(environmentID string) string {
-		if environmentID == "" {
-			return ""
-		}
-		e, err := m.st.GetEnvironment(ctx, environmentID)
-		if err != nil {
-			m.t.Fatal(err)
-		}
-		return e.Name
-	}
+	name := m.environmentName
 	s := serviceState{row: name(row.EnvironmentID), label: name(a.Labels[core.LabelEnvironment]), isolation: name(a.Labels[core.LabelNetworkIsolation]), value: a.Spec.Env[0].Value}
 	admin := m.role.admin
 	m.role.admin = false

@@ -110,11 +110,9 @@ func envGroupUpdateRestored() error {
 	)
 }
 
-const codeRestorationFailed = "ENV_GROUP_RESTORATION_FAILED"
-
 func envGroupRestorationFailed() error {
 	return core.NewConflictError(
-		codeRestorationFailed,
+		core.CodeEnvGroupRestorationFailed,
 		"the environment group update failed and could not be safely restored; an operator must repair it",
 		nil,
 	)

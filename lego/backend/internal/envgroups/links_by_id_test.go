@@ -50,7 +50,7 @@ func TestEnvGroup_PatchSkipsAServiceThatDoesNotMountTheGroup(t *testing.T) {
 	store := newFakeStore()
 	svc := newService(store, apiApp("web", id.New(id.Service)))
 	ctx := testCtx()
-	if _, err := svc.ApplyEnvGroup(ctx, "shared", map[string]string{"A": "1"}, nil); err != nil {
+	if _, err := svc.ApplyEnvGroup(ctx, "shared", map[string]string{"A": "1"}, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	if err := svc.LinkEnvGroup(ctx, "shared", "web"); err != nil {
@@ -65,7 +65,7 @@ func TestEnvGroup_PatchSkipsAServiceThatDoesNotMountTheGroup(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	roll, err := svc.ApplyEnvGroup(ctx, "shared", map[string]string{"A": "2"}, nil)
+	roll, err := svc.ApplyEnvGroup(ctx, "shared", map[string]string{"A": "2"}, nil, nil)
 	if err != nil {
 		t.Fatalf("Blueprint sync: %v", err)
 	}

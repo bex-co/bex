@@ -138,7 +138,7 @@ func (f *fakeEnvGroups) GroupIDsByName(context.Context) (map[string]string, erro
 	return out, nil
 }
 
-func (f *fakeEnvGroups) ApplyEnvGroup(ctx context.Context, name string, literals map[string]string, generates []string) (func(context.Context, map[string]bool) error, error) {
+func (f *fakeEnvGroups) ApplyEnvGroup(ctx context.Context, name string, literals map[string]string, generates []string, _ *core.EnvGroupEntry) (func(context.Context, map[string]bool) error, error) {
 	ids, _ := f.GroupIDsByName(ctx)
 	if _, exists := ids[name]; !exists && f.maxGroups > 0 && len(ids) >= f.maxGroups {
 		return nil, fakeGroupLimit(len(ids), f.maxGroups)
@@ -391,7 +391,7 @@ envVarGroups:
 		t.Fatalf("create action = %+v, want env-var-group create", action)
 	}
 
-	if _, err := groups.ApplyEnvGroup(context.Background(), "shared", map[string]string{"LOG_LEVEL": "info"}, nil); err != nil {
+	if _, err := groups.ApplyEnvGroup(context.Background(), "shared", map[string]string{"LOG_LEVEL": "info"}, nil, nil); err != nil {
 		t.Fatalf("ApplyEnvGroup: %v", err)
 	}
 	updated, err := svc.ValidateBlueprint(context.Background(), "", manifest, "")

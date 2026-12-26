@@ -21,6 +21,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"slices"
 	"time"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
@@ -171,10 +172,124 @@ func (s *Service) moveStackService(ctx context.Context, svc parsedService, liste
 	if undo == nil && enters {
 		undo = s.returnServiceRow(ctx, app, from, assignment)
 	}
+	logServiceNotBack(app, undo)
+	return err
+}
+
+// logServiceNotBack logs why undo, taking back app's refused move, left it.
+func logServiceNotBack(app *appv1alpha1.App, undo error) {
 	if undo != nil && !errors.Is(undo, errStackServiceMoved) {
 		log.Printf("blueprint: service %s is not back where it was before its refused move, which the next sync finishes: %v", app.Name, undo)
 	}
-	return err
+}
+
+// enteringService is an existing service that a sync takes into a protected
+// environment from one that is not, with its row where it was so far.
+type enteringService struct {
+	app        *appv1alpha1.App
+	from       string
+	assignment core.EnvironmentAssignment
+	placed     bool // its row is in the new environment
+}
+
+// stackServicesEntering are the services of st that enter a protected
+// environment, for the groups whose variables they run with (stackGroupEntry).
+func (s *Service) stackServicesEntering(ctx context.Context, st parsedStack, assignments map[string]core.EnvironmentAssignment, snap *workspaceSnapshot) ([]*enteringService, error) {
+	services, err := snap.services(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var entering []*enteringService
+	for _, svc := range st.services {
+		listed, assignment := services[svc.req.Name], assignments[svc.grouping]
+		if listed == nil || assignment.ID == "" || listed.Labels[core.LabelEnvironment] == assignment.ID {
+			continue
+		}
+		app, err := s.currentStackService(ctx, listed)
+		if err != nil {
+			return nil, err
+		}
+		if app == nil || managedAppID(app) == "" || app.Labels[core.LabelEnvironment] == assignment.ID {
+			continue
+		}
+		if enters, err := s.entersProtection(ctx, app, assignment); err != nil {
+			return nil, err
+		} else if !enters {
+			continue
+		}
+		from, err := s.storedEnvironment(ctx, app)
+		if err != nil {
+			return nil, err
+		}
+		entering = append(entering, &enteringService{app: app, from: from, assignment: assignment})
+	}
+	return entering, nil
+}
+
+// stackGroupEntry is what the sync places before it writes g's variables. A
+// linked service runs with them, so they are those of every environment g or
+// its services are in: where the sync takes one of these into a protected
+// environment, its row goes there first, as it does before the service's own
+// settings are written (moveStackService). The group follows its services, or
+// goes first when none holds it.
+func (s *Service) stackGroupEntry(ctx context.Context, g parsedEnvGroup, assignments map[string]core.EnvironmentAssignment, entering []*enteringService) (*core.EnvGroupEntry, error) {
+	var entry core.EnvGroupEntry
+	if g.grouping != "" {
+		target := assignments[g.grouping].ID
+		protected, err := core.EnvironmentProtected(ctx, s.environmentProtectionStore(), target)
+		if err != nil {
+			return nil, err
+		}
+		if protected {
+			entry.EnvironmentID = target
+		}
+	}
+	if len(entering) > 0 {
+		entry.Services = func(ctx context.Context) (func(context.Context), error) {
+			return s.enterGroupServices(ctx, g.name, entering)
+		}
+	}
+	return &entry, nil
+}
+
+// enterGroupServices moves the rows of the services among entering that link
+// group ahead of their Apps. A service whose write is refused later stays there
+// for the next sync, since the group has the new variables by then.
+func (s *Service) enterGroupServices(ctx context.Context, group string, entering []*enteringService) (leave func(context.Context), err error) {
+	var placed []*enteringService
+	leave = func(ctx context.Context) {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), stackServiceUndoTime)
+		defer cancel()
+		for _, e := range placed {
+			undo := requireDeployAuthority(ctx, s)
+			if undo == nil {
+				undo = s.returnServiceRow(ctx, e.app, e.from, e.assignment)
+			}
+			logServiceNotBack(e.app, undo)
+			e.placed = undo != nil
+		}
+	}
+	place := func(e *enteringService) error {
+		linked, err := s.EnvGroups.LinkedGroupNames(ctx, e.app)
+		if err != nil || !slices.Contains(linked, group) {
+			return err
+		}
+		if err := requireDeployAuthority(ctx, s); err != nil {
+			return err
+		}
+		placed, e.placed = append(placed, e), true
+		return s.enterEnvironmentFirst(ctx, e.app, e.from, e.assignment)
+	}
+	for _, e := range entering {
+		if e.placed {
+			continue
+		}
+		if err := place(e); err != nil {
+			leave(ctx)
+			return nil, err
+		}
+	}
+	return leave, nil
 }
 
 // stackServiceUndoTime bounds taking back a move whose write failed, also when

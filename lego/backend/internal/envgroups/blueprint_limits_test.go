@@ -35,7 +35,7 @@ func TestGroupCreatesFitCountsTheFilesGroupsTogether(t *testing.T) {
 	svc := newService(newFakeStore())
 	svc.MaxEnvGroups = 3
 	ctx := testCtx()
-	if _, err := svc.ApplyEnvGroup(ctx, "kept", nil, nil); err != nil {
+	if _, err := svc.ApplyEnvGroup(ctx, "kept", nil, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	fit := GroupCreatesFit(svc)
@@ -51,11 +51,11 @@ func TestGroupCreatesFitCountsTheFilesGroupsTogether(t *testing.T) {
 		t.Fatalf("the question created groups: %d rows", len(rows))
 	}
 	for _, name := range []string{"a", "b"} {
-		if _, err := svc.ApplyEnvGroup(ctx, name, nil, nil); err != nil {
+		if _, err := svc.ApplyEnvGroup(ctx, name, nil, nil, nil); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if _, applied := svc.ApplyEnvGroup(ctx, "c", nil, nil); applied == nil || applied.Error() != err.Error() {
+	if _, applied := svc.ApplyEnvGroup(ctx, "c", nil, nil, nil); applied == nil || applied.Error() != err.Error() {
 		t.Errorf("the apply's refusal of the third = %v, want the plan's %v", applied, err)
 	}
 	unlimited := newService(newFakeStore())
@@ -75,7 +75,7 @@ func TestGroupWritesOwedRefusesWritesPastTheGroupsLimitsOnceMerged(t *testing.T)
 	for i := range 500 {
 		full["KEY_"+strconv.Itoa(i)] = "kept-value-" + strconv.Itoa(i)
 	}
-	if _, err := svc.ApplyEnvGroup(ctx, "full", full, nil); err != nil {
+	if _, err := svc.ApplyEnvGroup(ctx, "full", full, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	stored := maps.Clone(st.m[st.key(ctx, envPath(idNamed(ctx, svc, "full")))])
@@ -92,7 +92,7 @@ func TestGroupWritesOwedRefusesWritesPastTheGroupsLimitsOnceMerged(t *testing.T)
 	if strings.Contains(err.Error(), "kept-value") || strings.Contains(err.Error(), "declared-value") {
 		t.Errorf("the refusal shows a value: %v", err)
 	}
-	if _, applied := svc.ApplyEnvGroup(ctx, "full", extra, nil); applied == nil || applied.Error() != err.Error() {
+	if _, applied := svc.ApplyEnvGroup(ctx, "full", extra, nil, nil); applied == nil || applied.Error() != err.Error() {
 		t.Errorf("the apply's refusal = %v, want the plan's %v", applied, err)
 	}
 	if after := st.m[st.key(ctx, envPath(idNamed(ctx, svc, "full")))]; !maps.Equal(after, stored) {

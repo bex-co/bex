@@ -82,9 +82,12 @@ func EnvVarsFrom(ctx context.Context) (EnvVarReader, bool) {
 // the edit; a nil edit means that write stored nothing new.
 type EnvCopyApply func(edit func(*appv1alpha1.App) error) (bool, error)
 
-// CodeEnvironmentRestorationFailed refuses an environment write that failed
-// halfway and could not be taken back.
-const CodeEnvironmentRestorationFailed = "ENVIRONMENT_RESTORATION_FAILED"
+// The refusals of an environment write, a service's and an environment group's,
+// that failed halfway and could not be taken back.
+const (
+	CodeEnvironmentRestorationFailed = "ENVIRONMENT_RESTORATION_FAILED"
+	CodeEnvGroupRestorationFailed    = "ENV_GROUP_RESTORATION_FAILED"
+)
 
 type keptVariables struct{ error }
 
@@ -95,11 +98,25 @@ func (k keptVariables) Unwrap() error { return k.error }
 func KeepVariables(err error) error { return keptVariables{err} }
 
 // VariablesKept reports whether the environment write that failed with err may
-// have left its variables with the service.
+// have left its variables with the service or the group.
 func VariablesKept(err error) bool {
 	var kept keptVariables
 	var coded *CodedError
-	return errors.As(err, &kept) || errors.As(err, &coded) && coded.Code == CodeEnvironmentRestorationFailed
+	return errors.As(err, &kept) || errors.As(err, &coded) &&
+		(coded.Code == CodeEnvironmentRestorationFailed || coded.Code == CodeEnvGroupRestorationFailed)
+}
+
+// EnvGroupEntry is what a Blueprint sync places before it writes an environment
+// group's variables: they are those of a protected environment that the group,
+// or a service it links, is on its way into.
+type EnvGroupEntry struct {
+	// EnvironmentID is that environment for the group itself, "" when the sync
+	// leaves it in none that is protected.
+	EnvironmentID string
+	// Services places the services that link the group and enter one with it. It
+	// runs only when there are variables to write, and leave takes it back when
+	// they are refused. nil places none.
+	Services func(ctx context.Context) (leave func(ctx context.Context), err error)
 }
 
 // EnvSeeds are the variables a Blueprint gives a service once: each is written
