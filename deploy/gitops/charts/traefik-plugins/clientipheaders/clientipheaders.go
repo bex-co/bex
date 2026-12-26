@@ -699,12 +699,16 @@ func (s *sanitizer) fromCloudflare(ip net.IP) bool {
 
 // peerIP is the request's TCP peer, which Traefik has already replaced with
 // the PROXY-protocol client on the load-balanced entrypoints. nil when
-// RemoteAddr is not an address.
+// RemoteAddr is not an address. A zone names an interface, not a client, as
+// setForwarded already strips it for X-Real-Ip and bex-api's canonicalIP
+// strips it from every header it reads: a zoned peer still names its client
+// here, instead of leaving True-Client-IP and CF-Connecting-IP unset.
 func peerIP(remoteAddr string) net.IP {
 	host, _, err := net.SplitHostPort(remoteAddr)
 	if err != nil {
 		host = remoteAddr
 	}
+	host, _, _ = strings.Cut(host, "%")
 	ip := net.ParseIP(host)
 	if v4 := ip.To4(); v4 != nil {
 		return v4

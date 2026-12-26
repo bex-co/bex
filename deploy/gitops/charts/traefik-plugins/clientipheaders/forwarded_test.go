@@ -79,7 +79,7 @@ func TestForwardedHeaders(t *testing.T) {
 			"X-Forwarded-Proto": "ws", "X-Forwarded-Port": "80",
 		}},
 		{"an IPv6 peer with a zone", "https://web.onbex.co/", "", "[fe80::1%eth0]:443", forgedForwarded(), map[string]string{
-			"X-Real-Ip": "fe80::1",
+			"X-Real-Ip": "fe80::1", "True-Client-Ip": "fe80::1", "Cf-Connecting-Ip": "fe80::1",
 		}},
 		{"an unparseable peer", "https://web.onbex.co/", "", "@unix", forgedForwarded(), map[string]string{
 			"X-Real-Ip": "", "X-Forwarded-For": "203.0.113.7",
