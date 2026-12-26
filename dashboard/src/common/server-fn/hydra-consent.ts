@@ -144,7 +144,7 @@ export type ConsentErrorCode =
   | "headless_accept_failed"
   | "wrong_user"
   | "expired"
-  /** Kratos, or Hydra, could not say: the challenge may still be live. */
+  /** Kratos, Hydra or bex-api could not say: the challenge may still be live. */
   | "session_unavailable"
   | "provider_unavailable";
 
@@ -729,7 +729,8 @@ async function resolveOpsGate(
  * GET one of bex-api's internal subject verbs (`?subject=`, bearer
  * `BEX_OPS_ROLE_TOKEN`) and return its JSON object body. null on every failure
  * (missing URL/token/subject, unparseable URL, network failure or timeout,
- * non-200, non-object body), so callers fail closed by construction.
+ * non-200, non-object body), which is no word about the subject: a caller
+ * grants nothing on it.
  */
 async function fetchInternalVerb(
   verbUrl: string,
@@ -767,8 +768,8 @@ function verifiedEmailRequired(): boolean {
 type SubjectGate =
   /** Refuse: the subject's email is unverified (docs/ADR075 D8 revision). */
   | { verdict: "unverified" }
-  /** Refuse: a profile-claims client whose claims could not be resolved. */
-  | { verdict: "deny" }
+  /** Grant nothing: the lookup failed, which says nothing about the subject. */
+  | { verdict: "unknown" }
   /** Proceed; `idToken` is set only for a profile-claims client. */
   | { verdict: "pass"; idToken?: ProfileIdTokenClaims };
 
@@ -779,12 +780,12 @@ type SubjectGate =
  *
  * - the verified-email gate (w2/m168): a human whose Kratos trait email is
  *   unverified can't use bex, including through an OAuth relying party;
- *   anything short of `email_verified: true` counts as unverified;
  * - for an OAUTH_PROFILE_CLAIMS_CLIENTS client, the id_token claims to stamp.
  *
- * Fails closed: a listed identity client whose lookup fails or lacks an email
- * is refused rather than accepted with a `sub`-only id_token. A client outside
- * the registry with the gate off never fetches at all.
+ * Fails closed: only `email_verified: true` passes the gate, and a listed
+ * client never gets a `sub`-only id_token. An answer without what is needed is
+ * a failed lookup, since the verb always sends every key. A client outside the
+ * registry with the gate off never fetches at all.
  */
 async function resolveSubjectGate(
   consent: OAuth2ConsentRequest,
@@ -799,13 +800,15 @@ async function resolveSubjectGate(
     consent.subject ?? "",
   );
   if (gateOn && claims?.email_verified !== true) {
-    return { verdict: "unverified" };
+    return {
+      verdict: claims?.email_verified === false ? "unverified" : "unknown",
+    };
   }
   if (!profileClaimsClient) return { verdict: "pass" };
   const email = claims?.email;
   const name = claims?.name;
   if (typeof email !== "string" || !email || typeof name !== "string") {
-    return { verdict: "deny" };
+    return { verdict: "unknown" };
   }
   const scopes = consent.requested_scope ?? [];
   const idToken: ProfileIdTokenClaims = {};
@@ -820,6 +823,11 @@ async function resolveSubjectGate(
 /** The error_description an unverified subject's client receives. */
 const UNVERIFIED_EMAIL_DESCRIPTION =
   "Verify your email address before signing in to other apps";
+
+/** The one a client receives, as `temporarily_unavailable`, when the session or
+ * the email could not be checked and no page can offer a retry. */
+const NOT_CHECKED_DESCRIPTION =
+  "bex could not check this account just now. Try again shortly";
 
 /** The error_description a human's own deny click (and the ops gate) sends. */
 const USER_DENIED_DESCRIPTION = "The user denied the request";
@@ -1117,22 +1125,37 @@ export async function handleConsent(
   // For every non-ops client resolveOpsGate is an env-lookup no-op.
   const subjectGate = await resolveSubjectGate(consent);
   const unverified = subjectGate.verdict === "unverified";
-  // The person themselves, unverified in this browser: verification comes
-  // first and returns here, while the challenge is still live. prompt=none
-  // allows no page, so its client gets the refusal below. The lookup asks Kratos
-  // as well: while Kratos cannot say who this is, a failed one is no word about
-  // the email, and the challenge stays live for a retry.
-  if (unverified && !silent) {
+  const notChecked = () =>
+    refuse(
+      rejectConsent(
+        hydra,
+        consentChallenge,
+        NOT_CHECKED_DESCRIPTION,
+        "temporarily_unavailable",
+      ),
+    );
+  // What a page can still settle, while the challenge stays live. The person
+  // themselves, unverified in this browser: verification comes first and
+  // returns here. A failed lookup: the page offers a retry. prompt=none allows
+  // no page, so its client gets the answer below, as does the client of a
+  // browser with no session. A device login has no client to answer.
+  if (subjectGate.verdict !== "pass" && !silent) {
     const state = await sessionFor(request);
     if (state === "unknown") return { errorCode: "session_unavailable" };
-    if (
-      state.session?.identity?.id === consent.subject &&
-      emailVerificationRequired(state.session)
-    ) {
-      const wall = emailVerificationPath(`${url.pathname}${url.search}`);
-      return localRedirect(wall, 302);
+    const { session } = state;
+    if (unverified) {
+      if (
+        session?.identity?.id === consent.subject &&
+        emailVerificationRequired(session)
+      ) {
+        const wall = emailVerificationPath(`${url.pathname}${url.search}`);
+        return localRedirect(wall, 302);
+      }
+    } else if (session || isDeviceLogin(consent.request_url)) {
+      return { errorCode: "provider_unavailable" };
     }
   }
+  if (subjectGate.verdict === "unknown") return notChecked();
   const opsGate: OpsGateResult =
     subjectGate.verdict === "pass"
       ? await resolveOpsGate(consent)
@@ -1152,7 +1175,9 @@ export async function handleConsent(
   // the session still stands, or that it met its second factor. When Kratos
   // cannot say, the challenge stays live for a retry.
   const state = await sessionFor(request);
-  if (state === "unknown") return { errorCode: "session_unavailable" };
+  if (state === "unknown") {
+    return silent ? notChecked() : { errorCode: "session_unavailable" };
+  }
   const { session, aal2Required } = state;
   const wrongUser =
     !!consent.subject && consent.subject !== session?.identity?.id;
@@ -1380,11 +1405,13 @@ export async function handleConsentDecision(
   // produces. Note the subject here is still consent.subject, already proven
   // above to match the session's identity.
   // The verified-email gate (w2/m168) runs first, exactly as on the headless
-  // path; an unverified approve becomes a reject carrying its own reason.
+  // path; an unverified approve becomes a reject carrying its own reason, and
+  // one whose lookup failed decides nothing.
   const subjectGate: SubjectGate =
     decision === "approve"
       ? await resolveSubjectGate(consent)
       : { verdict: "pass" };
+  if (subjectGate.verdict === "unknown") return retry();
   const unverified = subjectGate.verdict === "unverified";
   const opsGate: OpsGateResult =
     decision === "approve" && subjectGate.verdict === "pass"

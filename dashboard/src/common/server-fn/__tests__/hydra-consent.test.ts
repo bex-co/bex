@@ -2045,8 +2045,9 @@ describe("ops-workspace gate (ADR088 §4)", () => {
 // docs/ADR075 D8 revision (2026-10-06, w2/m168): a human whose Kratos trait
 // email is not verified can't use bex — including through an OAuth relying
 // party. Consent resolves consent.subject through bex-api's identity-claims
-// verb before the ops gate and before ANY accept, for every client class, and
-// fails closed when the verb is unwired, unreachable, or malformed.
+// verb before the ops gate and before ANY accept, for every client class. A
+// verb that is unwired, unreachable or malformed grants nothing, and is no word
+// about the email: the request stays open.
 describe("verified-email gate (ADR075 D8 revision, w2/m168)", () => {
   const DENIED = "https://oauth.bex.co/denied";
   const UNVERIFIED = { ...VERIFIED_CLAIMS, email_verified: false };
@@ -2263,7 +2264,8 @@ describe("verified-email gate (ADR075 D8 revision, w2/m168)", () => {
     expect(accepts(calls)).toHaveLength(1);
   });
 
-  // Fail closed: every way the verb can fail to say "verified" is a deny.
+  // Fail closed: no way the verb can fail to answer is a grant. None says the
+  // email is unverified either, so the app is told nothing.
   const failures: Array<
     [string, () => void, Parameters<typeof mockUpstreams>[0]]
   > = [
@@ -2307,31 +2309,121 @@ describe("verified-email gate (ADR075 D8 revision, w2/m168)", () => {
   ];
 
   for (const [label, setup, opts] of failures) {
-    it(`rejects a trusted client when ${label} (fail closed)`, async () => {
+    it(`offers a retry to a trusted client's sign-in when ${label}`, async () => {
       setup();
       const calls = mockUpstreams({
         lookupBody: consentRequest({ skip: true }),
         ...opts,
       });
       const res = await handleConsent(req(`?consent_challenge=${CHALLENGE}`));
-      expectVerificationReject(res, calls);
+      expect(res).toEqual({ errorCode: "provider_unavailable" });
+      expect([...accepts(calls), ...rejects(calls)]).toHaveLength(0);
     });
 
-    it(`rejects a human approve when ${label} (fail closed)`, async () => {
+    it(`counts no approve when ${label}`, async () => {
       setup();
       const calls = mockUpstreams({ lookupBody: consentRequest(), ...opts });
       const res = await handleConsentDecision(decisionReq(approve));
-      expectVerificationReject(res, calls, 303);
+      expect(res.status).toBe(303);
+      const { pathname, search } = localLocation(res);
+      expect(pathname).toBe("/auth/consent");
+      // Unanswered: the next decision on it counts.
+      expect(res.headers.has("Set-Cookie")).toBe(false);
+      expect(await handleConsent(req(search))).toEqual({
+        errorCode: "provider_unavailable",
+      });
+      expect([...accepts(calls), ...rejects(calls)]).toHaveLength(0);
     });
   }
 
-  it("rejects when Hydra bound no subject, without calling the verb", async () => {
+  it("offers a retry when Hydra bound no subject, without calling the verb", async () => {
     const calls = mockUpstreams({
       lookupBody: consentRequest({ skip: true, subject: "" }),
     });
     const res = await handleConsent(req(`?consent_challenge=${CHALLENGE}`));
-    expectVerificationReject(res, calls);
+    expect(res).toEqual({ errorCode: "provider_unavailable" });
+    expect([...accepts(calls), ...rejects(calls)]).toHaveLength(0);
     expect(claimsCalls(calls)).toHaveLength(0);
+  });
+
+  it("brings the page back once the verb answers, with a note after an approve", async () => {
+    mockUpstreams({ lookupBody: consentRequest(), claimsStatus: 503 });
+    const { search } = localLocation(
+      await handleConsentDecision(decisionReq(approve)),
+    );
+
+    mockUpstreams({ lookupBody: consentRequest() });
+    expect(await handleConsent(req(search))).toMatchObject({
+      challenge: CHALLENGE,
+      retryAfterFailure: true,
+    });
+  });
+
+  describe("with prompt=none, or no session", () => {
+    const silent = {
+      request_url: `${consentRequest().request_url}&prompt=none`,
+    };
+    const DOWN = { claimsUnreachable: true };
+
+    /** The app hears of the outage, and nothing about the email. */
+    function expectNotChecked(
+      res: unknown,
+      calls: { url: string; init?: RequestInit }[],
+    ) {
+      expect((res as Response).headers.get("Location")).toBe(DENIED);
+      expect(accepts(calls)).toHaveLength(0);
+      expect(rejectBody(calls)).toEqual({
+        error: "temporarily_unavailable",
+        error_description:
+          "bex could not check this account just now. Try again shortly",
+      });
+    }
+
+    it.each<[string, Parameters<typeof mockUpstreams>[0]]>([
+      ["the verb does not answer", DOWN],
+      ["the session check fails", { sessionUnreachable: true }],
+      ["neither answers", { ...DOWN, sessionUnreachable: true }],
+    ])("tells a prompt=none client when %s", async (_, opts) => {
+      const calls = mockUpstreams({
+        lookupBody: consentRequest({ skip: true, ...silent }),
+        ...opts,
+      });
+      const res = await handleConsent(req(`?consent_challenge=${CHALLENGE}`));
+      expectNotChecked(res, calls);
+    });
+
+    it("tells the client of a browser with no session", async () => {
+      const calls = mockUpstreams({ lookupBody: consentRequest(), ...DOWN });
+      const res = await handleConsent(
+        req(`?consent_challenge=${CHALLENGE}`, null),
+      );
+      expectNotChecked(res, calls);
+    });
+
+    it("keeps a device login, which has no client to tell, on the page", async () => {
+      const calls = mockUpstreams({
+        lookupBody: consentRequest({
+          request_url:
+            "https://oauth.bex.co/oauth2/device/verify?user_code=ABCD1234",
+        }),
+        ...DOWN,
+      });
+      const res = await handleConsent(
+        req(`?consent_challenge=${CHALLENGE}`, null),
+      );
+      expect(res).toEqual({ errorCode: "provider_unavailable" });
+      expect([...accepts(calls), ...rejects(calls)]).toHaveLength(0);
+    });
+
+    it("still tells a prompt=none client to verify an unverified email", async () => {
+      const calls = mockUpstreams({
+        lookupBody: consentRequest(silent),
+        claimsBody: UNVERIFIED,
+        sessionBody: unverifiedSession(),
+      });
+      const res = await handleConsent(req(`?consent_challenge=${CHALLENGE}`));
+      expectVerificationReject(res, calls);
+    });
   });
 
   it("answers headless_accept_failed when the verification reject itself fails (GET)", async () => {
@@ -2415,10 +2507,9 @@ describe("verified-email gate (ADR075 D8 revision, w2/m168)", () => {
 // OAUTH_PROFILE_CLAIMS_CLIENTS (operator-registered first-party relying parties): the same
 // identity-claims lookup the verified-email gate makes also supplies the
 // id_token claims these clients need — scoped to what was requested, on both
-// entry points, and failing closed.
+// entry points, and never accepted without them.
 describe("profile-claims clients", () => {
   const RP_CLIENT = "first-party-rp";
-  const DENIED = "https://oauth.bex.co/denied";
 
   const rpConsent = (overrides: Record<string, unknown> = {}) =>
     consentRequest({
@@ -2517,22 +2608,23 @@ describe("profile-claims clients", () => {
     ],
   ];
   for (const [why, opts] of failures) {
-    it(`rejects with access_denied when ${why}`, async () => {
+    it(`grants nothing and offers a retry when ${why}`, async () => {
       const calls = mockUpstreams({ lookupBody: rpConsent(), ...opts() });
       const res = await handleConsent(req(`?consent_challenge=${CHALLENGE}`));
-      expect((res as Response).headers.get("Location")).toBe(DENIED);
-      expect(accepts(calls)).toHaveLength(0);
-      expect(rejects(calls)).toHaveLength(1);
+      expect(res).toEqual({ errorCode: "provider_unavailable" });
+      expect([...accepts(calls), ...rejects(calls)]).toHaveLength(0);
     });
   }
 
-  it("rejects when the lookup is unreachable with the gate off", async () => {
+  it("does the same when the lookup fails with the gate off", async () => {
     process.env.BEX_REQUIRE_VERIFIED_EMAIL = "0";
-    delete process.env.BEX_IDENTITY_CLAIMS_URL;
-    const calls = mockUpstreams({ lookupBody: rpConsent() });
+    const calls = mockUpstreams({
+      lookupBody: rpConsent(),
+      claimsUnreachable: true,
+    });
     const res = await handleConsent(req(`?consent_challenge=${CHALLENGE}`));
-    expect((res as Response).headers.get("Location")).toBe(DENIED);
-    expect(accepts(calls)).toHaveLength(0);
+    expect(res).toEqual({ errorCode: "provider_unavailable" });
+    expect([...accepts(calls), ...rejects(calls)]).toHaveLength(0);
   });
 
   it("leaves an unlisted client's accept body without id_token claims", async () => {

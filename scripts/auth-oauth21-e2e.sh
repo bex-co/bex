@@ -79,6 +79,11 @@
 # page; signed out and in again as the same account, the page comes back and its
 # next decision counts.
 #
+# Leg extra/unchecked: while bex-api does not say whether the person's email is
+# verified, nothing is granted and the request stays open: the consent page, and
+# Approve on it, end on a page to try again from. prompt=none, and a browser with
+# no session, get their answer at the app.
+#
 # Leg extra/wider: a remembered approval skips the page only on the callback it
 # was given on and for what it covers; another callback of the same client, or
 # anything wider, is asked again. An approval is listed under Connected Agents
@@ -1093,6 +1098,54 @@ for decision in approve deny; do
 done
 expect_expired "$(follow "$DASH/auth/consent?consent_challenge=unknown" "$JAR_OLD")" "a request Hydra does not know"
 echo "  ✓ a used page and an unknown request say to start again from the app; signed out, the sign-in leads back to the page; after a new sign-in the page comes back and counts"
+
+echo "-> extra/unchecked bex-api does not say whether the email is verified..."
+if [ -z "$API_PGID" ]; then
+  echo "  ! skipped: this run did not start the bex-api in use, so it does not stop it"
+else
+  mobile_authorize() { # state -> final url on stdout
+    agent_authorize bex-mobile "$MOBILE_REDIRECT" "$MOBILE_SCOPE" "$1" "$JAR_OLD" "&audience=$RESOURCE"
+  }
+  # Stopped, it takes the connection and never answers.
+  api_signal() { kill -"$1" -- "-$API_PGID"; }
+  expect_unavailable() { # url what
+    expect_at "$DASH/auth/consent" "$1" "$2 did not end on the consent page"
+    grep -q "Authorization unavailable" "$TMP/page.html" && grep -q "Try again" "$TMP/page.html" &&
+      [ -z "$(form_field csrf_token)" ] || { echo "error: $2 did not end on a page that offers to try again" >&2; exit 1; }
+  }
+  expect_told() { # callback url what
+    expect_at "$1" "$2" "$3 was not answered at the app's callback"
+    [ "$(qparam "$2" error)" = "temporarily_unavailable" ] && [ -z "$(qparam "$2" code)" ] ||
+      { echo "error: $3 was not answered temporarily_unavailable: $2" >&2; exit 1; }
+  }
+  api_signal STOP
+  opened="$(mobile_authorize state-unchecked)"
+  expect_unavailable "$opened" "an authorization without bex-api"
+  api_signal CONT
+  final="$(follow "$opened" "$JAR_OLD" "$MOBILE_REDIRECT")"
+  expect_at "$DASH/auth/consent" "$final" "Try again did not lead to the consent page"
+  [ -n "$(form_field csrf_token)" ] || { echo "error: the consent page after Try again has no form" >&2; exit 1; }
+  api_signal STOP
+  final="$(consent_decide approve "$JAR_OLD" "$MOBILE_REDIRECT")"
+  expect_unavailable "$final" "Approve without bex-api"
+  api_signal CONT
+  final="$(follow "$final" "$JAR_OLD" "$MOBILE_REDIRECT")"
+  grep -q "Something went wrong completing that" "$TMP/page.html" ||
+    { echo "error: the page after that does not say the Approve did not count: $final" >&2; exit 1; }
+  final="$(consent_decide approve "$JAR_OLD" "$MOBILE_REDIRECT")"
+  expect_at "$MOBILE_REDIRECT" "$final" "the second Approve did not reach the app's callback"
+  [ -n "$(qparam "$final" code)" ] || { echo "error: the app did not get the second Approve: $final" >&2; exit 1; }
+  api_signal STOP
+  # Hydra answers prompt=none itself for a private-use callback, so not bex-mobile.
+  final="$(agent_authorize claude "$REMEMBERED_REDIRECT" "bex.read+offline_access" state-unchecked-none "$JAR_OLD" "&resource=$RESOURCE&prompt=none")"
+  expect_told "$REMEMBERED_REDIRECT" "$final" "prompt=none without bex-api"
+  opened="$(mobile_authorize state-unchecked-out)"
+  expect_unavailable "$opened" "the next authorization without bex-api"
+  sign_out "$JAR_OLD"
+  expect_told "$MOBILE_REDIRECT" "$(follow "$opened" "$JAR_OLD" "$MOBILE_REDIRECT")" "that request, signed out,"
+  api_signal CONT
+  echo "  ✓ a page to try again from, before and after Approve, and the same request finishes; prompt=none and a signed-out browser -> temporarily_unavailable"
+fi
 
 echo "-> extra/wider a remembered approval answers only for what it covers..."
 JAR_WIDER="$TMP/wider.jar"
