@@ -64,7 +64,7 @@ Render's edge ends a request whose client sends nothing for 15 s. That holds mid
 
 ## What the build copies (w37/m1148)
 
-Measured on 2026-12-26 for [w37/m1148](../../.pm/w37/blocked/m1148/README.md)'s first task, with a second Free web service in the disposable Render test workspace (`qa-20261226-m1148-upload`, (disposable), its ids left out), the same image, script and Docker Command as above. The script also records the framing headers the origin got. The client is the HTTP/1.1 one above, which now notes how the connection ended (`close_notify`, an end without it, or a reset), and a minimal HTTP/2 client that reads every frame while it waits, answering `SETTINGS` and `PING`. A poller read `GET /status` every 60 s.
+Measured on 2026-12-26 for [w37/m1148](../../.pm/w37/m1148/README.md)'s first task, with a second Free web service in the disposable Render test workspace (`qa-20261226-m1148-upload`, (disposable), its ids left out), the same image, script and Docker Command as above. The script also records the framing headers the origin got. The client is the HTTP/1.1 one above, which now notes how the connection ended (`close_notify`, an end without it, or a reset), and a minimal HTTP/2 client that reads every frame while it waits, answering `SETTINGS` and `PING`. A poller read `GET /status` every 60 s.
 
 ### The largest body
 
@@ -136,4 +136,4 @@ The fixture lived 66 minutes, from 14:46Z, and answered `404` once deleted at 15
 3. Render passed on an upload that took 6,235 s. bex's whole-request deadline would cut it at 6,000 s.
 4. An edge roll ends bex's in-flight requests 10 s after the old pod's preStop minute, and the edge rolled five times on 2026-12-26 by 07:30Z.
 
-[w37/m1148](../../.pm/w37/blocked/m1148/README.md) builds items 1–3. [w37/061](../../.pm/w37/061.md) builds item 4.
+[w37/m1148](../../.pm/w37/m1148/README.md) builds items 1–3. [w37/061](../../.pm/w37/061.md) builds item 4.
