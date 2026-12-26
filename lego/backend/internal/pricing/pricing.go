@@ -1351,6 +1351,34 @@ func mustLoad(raw []byte) *Sheet {
 	return s
 }
 
+// parseExactRates loads the exact (rat) forms of the sandbox, sandbox
+// snapshot and storage rates, split out of parseSheet to keep it under the
+// lint complexity ceiling.
+func (s *Sheet) parseExactRates(f sheetFile) error {
+	if rate := f.Sandbox.USDPerWeightedSecond; rate > 0 {
+		r, ok := new(big.Rat).SetString(strconv.FormatFloat(rate, 'f', -1, 64))
+		if !ok {
+			return fmt.Errorf("sandbox has a non-finite rate")
+		}
+		s.sandboxUSD = r
+	}
+	if rate := f.SandboxSnapshot.USDPerGBSecond; rate > 0 {
+		r, ok := new(big.Rat).SetString(strconv.FormatFloat(rate, 'f', -1, 64))
+		if !ok {
+			return fmt.Errorf("sandboxSnapshot has a non-finite rate")
+		}
+		s.sandboxSnapshotUSD = r
+	}
+	if rate := f.Storage.USDPerGBSecond; rate > 0 {
+		r, ok := new(big.Rat).SetString(strconv.FormatFloat(rate, 'f', -1, 64))
+		if !ok {
+			return fmt.Errorf("storage has a non-finite rate")
+		}
+		s.storageUSD = r
+	}
+	return nil
+}
+
 func parseSheet(raw []byte) (*Sheet, error) {
 	var f sheetFile
 	if err := yaml.UnmarshalStrict(raw, &f); err != nil {
@@ -1374,26 +1402,8 @@ func parseSheet(raw []byte) (*Sheet, error) {
 
 		agentModelMarkup: f.AgentModel.Markup,
 	}
-	if rate := f.Sandbox.USDPerWeightedSecond; rate > 0 {
-		r, ok := new(big.Rat).SetString(strconv.FormatFloat(rate, 'f', -1, 64))
-		if !ok {
-			return nil, fmt.Errorf("sandbox has a non-finite rate")
-		}
-		s.sandboxUSD = r
-	}
-	if rate := f.SandboxSnapshot.USDPerGBSecond; rate > 0 {
-		r, ok := new(big.Rat).SetString(strconv.FormatFloat(rate, 'f', -1, 64))
-		if !ok {
-			return nil, fmt.Errorf("sandboxSnapshot has a non-finite rate")
-		}
-		s.sandboxSnapshotUSD = r
-	}
-	if rate := f.Storage.USDPerGBSecond; rate > 0 {
-		r, ok := new(big.Rat).SetString(strconv.FormatFloat(rate, 'f', -1, 64))
-		if !ok {
-			return nil, fmt.Errorf("storage has a non-finite rate")
-		}
-		s.storageUSD = r
+	if err := s.parseExactRates(f); err != nil {
+		return nil, err
 	}
 	if err := s.parseSandboxUsage(f.SandboxUsage); err != nil {
 		return nil, err
