@@ -202,8 +202,8 @@ func TestDisconnectBlueprintSweepsMintedGroupings(t *testing.T) {
 }
 
 // storeGroupingReclaimer reclaims st's groupings as the PG store does: each
-// named environment no service row is placed in, then each named project left
-// with no environment.
+// named environment with no access settings that no service row is placed in,
+// then each named project left with no environment.
 type storeGroupingReclaimer struct{ st *blueprintGroupingTestStore }
 
 func (r storeGroupingReclaimer) ReclaimEmptyBlueprintGroupings(_ context.Context, tenantID string, pairs []store.GroupingPair, _, _ map[string]bool) (environments []store.Environment, projects []store.Project, _ error) {
@@ -223,7 +223,7 @@ func (r storeGroupingReclaimer) ReclaimEmptyBlueprintGroupings(_ context.Context
 			candidates = append(candidates, project)
 		}
 		j := slices.IndexFunc(st.environments, func(e store.Environment) bool { return e.ProjectID == project.ID && e.Name == pair.Environment })
-		if j < 0 || occupied[st.environments[j].ID] {
+		if j < 0 || occupied[st.environments[j].ID] || st.environments[j].ACLBearing() {
 			continue
 		}
 		environments = append(environments, st.environments[j])

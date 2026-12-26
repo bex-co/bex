@@ -80,7 +80,7 @@ func (s *blueprintGroupingTestStore) ListEnvironments(_ context.Context, project
 }
 
 func (s *blueprintGroupingTestStore) CreateEnvironment(_ context.Context, projectID, tenantID, name string) (store.Environment, error) {
-	environment := store.Environment{ID: ids.EnvironmentStorageID(ids.New(ids.Environment)), ProjectID: projectID, TenantID: tenantID, Name: name, ProtectedStatus: core.ProtectedStatusUnprotected}
+	environment := store.Environment{ID: ids.EnvironmentStorageID(ids.New(ids.Environment)), ProjectID: projectID, TenantID: tenantID, Name: name, ProtectedStatus: core.ProtectedStatusUnprotected, IPAllowList: core.DefaultEnvironmentAllowList()}
 	s.environments = append(s.environments, environment)
 	return environment, nil
 }

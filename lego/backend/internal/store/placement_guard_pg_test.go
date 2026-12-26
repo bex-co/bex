@@ -86,6 +86,25 @@ func (f guardFixture) app(t *testing.T, name string) App {
 	return app
 }
 
+// awaitLockWait returns once a statement in the database waits for a lock.
+func (f guardFixture) awaitLockWait(t *testing.T) {
+	t.Helper()
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		var waiting bool
+		if err := f.pool.QueryRow(context.Background(),
+			`SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock')`,
+		).Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+		if waiting {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("no statement ever waited for a lock")
+		}
+	}
+}
+
 // placement is the app row's (project, environment), "" for NULL.
 func (f guardFixture) placement(t *testing.T, appID string) (string, string) {
 	t.Helper()
@@ -275,22 +294,7 @@ func TestPGPlacementFunnelLocksItsRowsAgainstAConcurrentMove(t *testing.T) {
 		done <- err
 	}()
 	// Commit the move only once the funnel is waiting on its row lock.
-	deadline := time.Now().Add(10 * time.Second)
-	for {
-		var waiting int
-		if err := f.pool.QueryRow(ctx,
-			`SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`,
-		).Scan(&waiting); err != nil {
-			t.Fatal(err)
-		}
-		if waiting > 0 {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("the funnel never waited on the moved row")
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
+	f.awaitLockWait(t)
 	if err := mover.Commit(ctx); err != nil {
 		t.Fatal(err)
 	}

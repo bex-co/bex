@@ -186,8 +186,9 @@ type GroupingPair struct {
 // ReclaimEmptyBlueprintGroupings deletes, in ONE transaction, the named
 // grouping rows a disconnected Blueprint minted that nothing still references
 // (w8/m20 t004): an environment goes when no apps row, env group or sandbox
-// group is assigned to it and its id is not in referencedEnvironments (CR-side
-// datastore members); a
+// group is assigned to it, its id is not in referencedEnvironments (CR-side
+// datastore members) and it has no access settings (Environment.ACLBearing:
+// those are an administrator's to remove, by deleting the environment); a
 // candidate project goes when it has no environments left, no apps members,
 // and is not in referencedProjects. Deployed resources are never touched —
 // a populated grouping survives (Render disconnect semantics). Returns the
@@ -197,9 +198,11 @@ func (s *PGStore) ReclaimEmptyBlueprintGroupings(ctx context.Context, tenantID s
 	err = pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
 		var candidateProjects []Project
 		for _, pair := range pairs {
+			// Locked, and before its environments as DeleteEnvironment does: an
+			// environment created meanwhile is counted below, not cascaded away.
 			project := Project{TenantID: tenantID, Name: pair.Project}
 			if err := tx.QueryRow(ctx,
-				`SELECT id FROM projects WHERE tenant_id = $1 AND name = $2`, tenantID, pair.Project,
+				`SELECT id FROM projects WHERE tenant_id = $1 AND name = $2 FOR UPDATE`, tenantID, pair.Project,
 			).Scan(&project.ID); err != nil {
 				if errors.Is(err, pgx.ErrNoRows) {
 					continue
@@ -210,19 +213,19 @@ func (s *PGStore) ReclaimEmptyBlueprintGroupings(ctx context.Context, tenantID s
 			if !slices.ContainsFunc(candidateProjects, func(p Project) bool { return p.ID == projectID }) {
 				candidateProjects = append(candidateProjects, project)
 			}
-			// Locked so nothing joins between the count and the delete: a
-			// joining row's foreign-key check waits on this lock.
-			var envID string
-			if err := tx.QueryRow(ctx,
-				`SELECT id FROM environments WHERE project_id = $1 AND tenant_id = $2 AND name = $3 FOR UPDATE`,
-				projectID, tenantID, pair.Environment,
-			).Scan(&envID); err != nil {
-				if errors.Is(err, pgx.ErrNoRows) {
-					continue
-				}
+			// Locked so nothing joins, and no access setting changes, between
+			// these checks and the delete: a joining row's foreign-key check
+			// waits on this lock.
+			environment, err := scanEnvironment(tx.QueryRow(ctx,
+				`SELECT `+environmentColumns+` FROM environments WHERE project_id = $1 AND tenant_id = $2 AND name = $3 FOR UPDATE`,
+				projectID, tenantID, pair.Environment))
+			if errors.Is(err, ErrNotFound) {
+				continue
+			}
+			if err != nil {
 				return err
 			}
-			if referencedEnvironments[envID] {
+			if referencedEnvironments[environment.ID] || environment.ACLBearing() {
 				continue
 			}
 			// Env groups are members too: their environment_id is ON DELETE
@@ -234,17 +237,17 @@ func (s *PGStore) ReclaimEmptyBlueprintGroupings(ctx context.Context, tenantID s
 			if err := tx.QueryRow(ctx,
 				`SELECT (SELECT count(*) FROM apps WHERE environment_id = $1)
 				      + (SELECT count(*) FROM env_groups WHERE environment_id = $1)
-				      + (SELECT count(*) FROM sandbox_groups WHERE environment_id = $1)`, envID,
+				      + (SELECT count(*) FROM sandbox_groups WHERE environment_id = $1)`, environment.ID,
 			).Scan(&members); err != nil {
 				return err
 			}
 			if members > 0 {
 				continue
 			}
-			if _, err := tx.Exec(ctx, `DELETE FROM environments WHERE id = $1`, envID); err != nil {
+			if _, err := tx.Exec(ctx, `DELETE FROM environments WHERE id = $1`, environment.ID); err != nil {
 				return err
 			}
-			removedEnvironments = append(removedEnvironments, Environment{ID: envID, ProjectID: projectID, TenantID: tenantID, Name: pair.Environment})
+			removedEnvironments = append(removedEnvironments, environment)
 		}
 		for _, project := range candidateProjects {
 			if referencedProjects[project.ID] {

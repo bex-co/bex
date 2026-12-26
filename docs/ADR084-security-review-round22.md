@@ -44,11 +44,10 @@ Two real risks remain explicitly accepted: the standing `onbex.co` Public Suffix
   - Env and project datastore setters: before the first write. The label write refuses a resource that moved since it was listed (`core.PlacementChanged` under the optimistic lock).
   - `MoveEnvGroup`: under its metadata compare-and-swap.
   - Blueprint service regroups (`SetAppEnvironment`, under the row lock) and datastore regroups (an optimistically locked patch).
-- **Blueprint disconnect's grouping reclaim** used to delete an environment with no apps member even when it still held env groups. Their `ON DELETE SET NULL` foreign key moved them out unchecked. Env groups now count as members, and the environment row is locked across the count and the delete.
+- **Blueprint disconnect's grouping reclaim** used to delete an environment with no apps member even when it still held env groups. Their `ON DELETE SET NULL` foreign key moved them out unchecked. Env groups now count as members, and the environment row is locked across the count and the delete. Since 2026-12-26 the reclaim also keeps an empty environment that has access settings (protected, isolated or IP-restricted); an administrator removes it with the environment's own delete.
 - **Accepted residuals:**
   - The ACL state is read when the guard loads. A concurrent `SetACL` that lands before the write commits orders after the move.
   - A refused Blueprint regroup stops the apply, but writes the apply already made stay. Nothing moves out unvetted.
-  - Reclaim can still delete an empty ACL-bearing environment with `can_create`. No resource sheds a restriction that way.
 
 Adding into an ACL-bearing environment stays `can_create`, except env `SetServices` on an ACL-bearing target, which was already admin-only.
 
