@@ -18,6 +18,7 @@ import { invalidateSessionCache } from "@/common/server-fn/session";
 import { getClient } from "@/common/apollo/client";
 import { forgetTabAccount } from "@/common/lib/ory/tab-account";
 import { AuthPageShell } from "@/features/auth/components/auth-page-shell";
+import { AuthorizationUnavailable } from "@/features/auth/components/authorization-unavailable";
 import { useAuthFeatures } from "@/features/auth/components/auth-page-shell/auth-features";
 import { JoinSentence } from "@/features/invites/join-sentence";
 import { useSignedOutInviteName } from "@/features/invites/use-signed-out-invite";
@@ -57,6 +58,10 @@ export default function LoginPage() {
   useEffect(() => {
     stashAuthNext(comeBackTo);
   }, [comeBackTo]);
+
+  if (flow === "unavailable") {
+    return <AuthorizationUnavailable features={authFeatures} />;
+  }
 
   return (
     <AuthPageShell

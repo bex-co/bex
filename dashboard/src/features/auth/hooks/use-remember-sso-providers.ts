@@ -12,10 +12,10 @@ import {
  * lists only the methods it asks for, so it is not read.
  */
 export function useRememberSsoProviders(
-  flow: LoginFlow | RegistrationFlow | null,
+  flow: LoginFlow | RegistrationFlow | "unavailable" | null,
 ): void {
   useEffect(() => {
-    if (!flow) return;
+    if (!flow || flow === "unavailable") return;
     const login = flow as Partial<LoginFlow>;
     if (login.refresh || login.requested_aal === "aal2") return;
     rememberSsoProviders(ssoProvidersOfNodes(flow.ui.nodes));

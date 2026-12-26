@@ -88,6 +88,8 @@
 # page, the consent page, Approve on it and Connected Agents each say so within
 # seconds, and the same request finishes once Hydra answers. An Approve that
 # Hydra took without answering is given again on the page, and reaches the app.
+# Kratos asks Hydra before it gives the login page a form. No answer, or a 5xx,
+# is a request the page offers again; a 400 is one that is over.
 #
 # Leg extra/wider: a remembered approval skips the page only on the callback it
 # was given on and for what it covers; another callback of the same client, or
@@ -1159,14 +1161,24 @@ hydra_answers() { # what: Hydra answers again, and what ran without it had ended
   docker unpause "$HYDRA" >/dev/null
   [ "$SECONDS" -lt 60 ] || { echo "error: without Hydra $1 took $SECONDS seconds" >&2; exit 1; }
 }
+expect_form() { # status login_challenge what: Kratos's answer to the login page (000: none in the page's 10 s)
+  local status
+  status="$(curl -s -m 10 -o /dev/null -w '%{http_code}' -H 'Accept: application/json' \
+    "$KRATOS_PUB/self-service/login/browser?login_challenge=$2&return_to=$DASH/" || true)"
+  [[ "$status" =~ ^($1)$ ]] || { echo "error: Kratos answered $status for $3, want $1" >&2; exit 1; }
+}
 dashboard_sign_in "$JAR_SILENT"
 login="$(curl -s -o /dev/null -w '%{redirect_url}' -c "$JAR_SILENT" -b "$JAR_SILENT" \
   "$ISSUER/oauth2/auth?response_type=code&client_id=bex-mobile&code_challenge=$CHALLENGE&code_challenge_method=S256&redirect_uri=$MOBILE_REDIRECT&state=state-silent&scope=$MOBILE_SCOPE&audience=$RESOURCE")"
 expect_at "$DASH/auth/login?login_challenge=" "$login" "Hydra did not ask the browser to log in"
+challenge="$(qparam "$login" login_challenge)"
 hydra_silent
 final="$(follow "$login" "$JAR_SILENT")"
+expect_form '000|5..' "$challenge" "a challenge while Hydra is silent"
 hydra_answers "the login page"
 [ "$final" = "$login" ] || { echo "error: without Hydra the login page did not render: $final" >&2; exit 1; }
+expect_form 200 "$challenge" "the same challenge once Hydra answered"
+expect_form 400 no-such-challenge "a challenge Hydra does not know"
 final="$(follow "$login" "$JAR_SILENT" "$MOBILE_REDIRECT")"
 expect_at "$DASH/auth/consent" "$final" "the login did not go on to the consent page once Hydra answered"
 hydra_silent

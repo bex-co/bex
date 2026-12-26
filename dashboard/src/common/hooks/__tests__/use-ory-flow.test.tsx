@@ -65,9 +65,11 @@ describe("useOryFlow", () => {
     const { result } = renderHook(() => useOryFlow("login", undefined));
 
     await waitFor(() => expect(result.current).toBe(flow));
-    expect(mockApi.createBrowserLoginFlow).toHaveBeenCalledWith({
-      returnTo: new URL("/", window.location.origin).toString(),
-    });
+    // An ordinary visit has no limit.
+    expect(mockApi.createBrowserLoginFlow).toHaveBeenCalledWith(
+      { returnTo: new URL("/", window.location.origin).toString() },
+      undefined,
+    );
     expect(mockNavigate).not.toHaveBeenCalled();
     expect(window.sessionStorage.getItem(LOGIN_KEY)).toBe("fresh-1");
   });
@@ -155,10 +157,13 @@ describe("useOryFlow", () => {
 
     await waitFor(() => expect(result.current).toBe(flow));
     expect(mockApi.getLoginFlow).not.toHaveBeenCalled(); // stored flow not linked to Hydra
-    expect(mockApi.createBrowserLoginFlow).toHaveBeenCalledWith({
-      returnTo: new URL("/", window.location.origin).toString(),
-      loginChallenge: "challenge-123",
-    });
+    expect(mockApi.createBrowserLoginFlow).toHaveBeenCalledWith(
+      {
+        returnTo: new URL("/", window.location.origin).toString(),
+        loginChallenge: "challenge-123",
+      },
+      { signal: expect.any(AbortSignal) },
+    );
     // OAuth-linked flows are never persisted for later ordinary visits.
     expect(window.sessionStorage.getItem(LOGIN_KEY)).toBe("stored-1");
   });
@@ -256,12 +261,14 @@ describe("useOryFlow", () => {
   });
 
   it("keeps the login_challenge on the fallback bootstrap after an unknown failure", async () => {
-    // Any unhandled Kratos failure falls back to its redirect-based bootstrap.
+    // Any unhandled Kratos refusal falls back to its redirect-based bootstrap.
     // That bootstrap used to drop the challenge, quietly abandoning the
     // authorization the user was in the middle of.
-    mockApi.createBrowserLoginFlow.mockRejectedValue(
-      new Error("kratos is down"),
-    );
+    mockApi.createBrowserLoginFlow.mockRejectedValue({
+      response: new Response(JSON.stringify({ error: { id: "unheard_of" } }), {
+        status: 400,
+      }),
+    });
 
     renderHook(() =>
       useOryFlow("login", undefined, { loginChallenge: "challenge-123" }),
@@ -307,6 +314,7 @@ describe("useOryFlow", () => {
       expect(mockApi.createBrowserLoginFlow).toHaveBeenCalledTimes(1);
       expect(mockApi.createBrowserLoginFlow).toHaveBeenCalledWith(
         expect.objectContaining({ aal: "aal2" }),
+        undefined,
       );
       // The challenge renders rather than bouncing to returnTo...
       expect(mockNavigate).not.toHaveBeenCalled();
@@ -382,6 +390,7 @@ describe("useOryFlow", () => {
     await waitFor(() => expect(result.current).toBe(firstFactor));
     expect(mockApi.createBrowserLoginFlow).toHaveBeenLastCalledWith(
       expect.not.objectContaining({ aal: "aal2" }),
+      undefined,
     );
   });
 

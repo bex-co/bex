@@ -111,6 +111,21 @@ function getFlow<K extends keyof OryFlowMap>(
 type FlowAsk = { returnTo?: string; loginChallenge?: string; aal?: string };
 
 /**
+ * How long Kratos may take to give a flow that carries a challenge. It asks
+ * Hydra first: about 3 s of tries while Hydra refuses connections, 93 s while it
+ * takes them and never answers, and v26.2.0 has no setting for either.
+ */
+const CHALLENGE_DEADLINE_MS = 10_000;
+
+/** Whether nobody answered: no response in time, or a 5xx, which is how Kratos
+ * v26.2.0 says that it got nothing from Hydra. A challenge Hydra does not know,
+ * or no longer takes, is a 400. */
+function isUnanswered(err: unknown): boolean {
+  const status = (err as { response?: Response } | null)?.response?.status;
+  return status === undefined || status >= 500;
+}
+
+/**
  * Creates a fresh flow via AJAX. Kratos's `/self-service/{kind}/browser`
  * endpoints return the flow as JSON (no redirect) when called via fetch —
  * the same call opened as a link would 303 back to us with `?flow=` in the
@@ -125,11 +140,15 @@ function createFlow<K extends keyof OryFlowMap>(
   kind: K,
   { returnTo, loginChallenge, aal }: FlowAsk,
 ): Promise<OryFlowMap[K] | null> {
+  // Kratos stops asking Hydra as soon as the browser hangs up.
+  const limit = loginChallenge
+    ? { signal: AbortSignal.timeout(CHALLENGE_DEADLINE_MS) }
+    : undefined;
   const req =
     kind === "login"
-      ? api.createBrowserLoginFlow({ returnTo, loginChallenge, aal })
+      ? api.createBrowserLoginFlow({ returnTo, loginChallenge, aal }, limit)
       : kind === "registration"
-        ? api.createBrowserRegistrationFlow({ returnTo, loginChallenge })
+        ? api.createBrowserRegistrationFlow({ returnTo, loginChallenge }, limit)
         : kind === "recovery"
           ? api.createBrowserRecoveryFlow({ returnTo })
           : kind === "verification"
@@ -185,6 +204,9 @@ function bootstrapViaKratos(
  *   session already answers the question being asked (an OAuth2 login challenge
  *   it can accept outright) → `bootstrapViaKratos` re-asks as a browser, and
  *   Kratos redirects the flow onward instead of describing it.
+ * - Nobody answers for the `loginChallenge` → `"unavailable"`. The app's request
+ *   is still open, so the page offers the same address again and signs nobody in
+ *   to the dashboard instead.
  *
  * `returnTo` must NOT be this page's own URL: Kratos short-circuits flow
  * creation when a valid session exists (`session_already_available`) and
@@ -203,12 +225,22 @@ export interface UseOryFlowOptions {
   aal?: "aal2";
 }
 
+export function useOryFlow<K extends "login" | "registration">(
+  kind: K,
+  flowIdFromUrl: string | undefined,
+  options?: UseOryFlowOptions,
+): OryFlowMap[K] | "unavailable" | null;
+export function useOryFlow<K extends keyof OryFlowMap>(
+  kind: K,
+  flowIdFromUrl: string | undefined,
+  options?: Pick<UseOryFlowOptions, "returnTo">,
+): OryFlowMap[K] | null;
 export function useOryFlow<K extends keyof OryFlowMap>(
   kind: K,
   flowIdFromUrl: string | undefined,
   { returnTo = "/", loginChallenge, aal }: UseOryFlowOptions = {},
-): OryFlowMap[K] | null {
-  const [flow, setFlow] = useState<OryFlowMap[K] | null>(null);
+): OryFlowMap[K] | "unavailable" | null {
+  const [flow, setFlow] = useState<OryFlowMap[K] | "unavailable" | null>(null);
   const navigate = useNavigate();
 
   useEffect(() => {
@@ -311,7 +343,7 @@ export function useOryFlow<K extends keyof OryFlowMap>(
               ...ask,
               returnTo: undefined,
             });
-          } else if (loginChallenge) {
+          } else if (loginChallenge && !isUnanswered(err)) {
             // Stale/invalid challenge (single-use, short TTL) — the challenge
             // is advisory, never load-bearing: degrade to the ordinary page.
             fresh = await createFlow(api, kind, {
@@ -334,8 +366,12 @@ export function useOryFlow<K extends keyof OryFlowMap>(
         if (!bound) writeStoredFlowId(kind, fresh.id);
         setFlow(fresh);
       } catch (err) {
-        // A *retry* failed (the first attempt's failures are all handled inline).
+        // What is not handled inline: a *retry* failed, or nobody answered.
         if (cancelled) return;
+        if (loginChallenge && isUnanswered(err)) {
+          setFlow("unavailable");
+          return;
+        }
         const { id } = await oryErrorInfo(err);
         if (id === "session_already_available") {
           // The stale-challenge retry, dropped back to an ordinary login flow,

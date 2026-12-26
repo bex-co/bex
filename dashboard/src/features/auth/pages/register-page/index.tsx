@@ -10,6 +10,7 @@ import { RegistrationWidgetSkeleton } from "@/common/components/route-skeletons"
 import { useRememberSsoProviders } from "@/features/auth/hooks/use-remember-sso-providers";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { AuthPageShell } from "@/features/auth/components/auth-page-shell";
+import { AuthorizationUnavailable } from "@/features/auth/components/authorization-unavailable";
 import { useAuthFeatures } from "@/features/auth/components/auth-page-shell/auth-features";
 import { JoinSentence } from "@/features/invites/join-sentence";
 import { useSignedOutInviteName } from "@/features/invites/use-signed-out-invite";
@@ -28,6 +29,10 @@ export default function RegisterPage() {
   // A signed-out invitee's emailed link lands here (w10/m1207); the page
   // names what they were invited to, as Render's sign-up page does.
   const invitedTo = useSignedOutInviteName();
+
+  if (flow === "unavailable") {
+    return <AuthorizationUnavailable features={authFeatures} />;
+  }
 
   return (
     <AuthPageShell

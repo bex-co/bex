@@ -28,6 +28,7 @@ import { useSignOutTo } from "@/common/hooks/use-sign-out";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { cn } from "@/common/lib/utils/utils.ts";
 import { AuthPageShell } from "@/features/auth/components/auth-page-shell";
+import { AuthorizationUnavailable } from "@/features/auth/components/authorization-unavailable";
 import { useDeviceCode } from "@/features/auth/lib/device-code";
 import { UserAvatar } from "@/features/avatars/components/avatar";
 import {
@@ -43,11 +44,11 @@ import type {
 
 const route = getRouteApi("/auth/consent");
 
-/** Title/subtitle for a recoverable consent failure (w10/m8 t002).
- * `not_configured` and the unavailable ones share the same "try again shortly"
- * copy, distinct from the POST decision's own `retryAfterFailure` banner (which
- * still renders the full consent card so a human can retry their own
- * approve/deny). */
+/** Title/subtitle for a recoverable consent failure (w10/m8 t002) that this
+ * address cannot get past. `not_configured` shares AuthorizationUnavailable's
+ * "try again shortly" copy, distinct from the POST decision's own
+ * `retryAfterFailure` banner (which still renders the full consent card so a
+ * human can retry their own approve/deny). */
 function consentErrorCopy(
   error: ConsentErrorResult | null,
   t: ReturnType<typeof useTranslations>["t"],
@@ -66,8 +67,6 @@ function consentErrorCopy(
         }),
       };
     case "not_configured":
-    case "session_unavailable":
-    case "provider_unavailable":
       return {
         title: t("auth.consentUnavailableTitle"),
         subtitle: t("auth.consentUnavailableSubtitle"),
@@ -222,10 +221,12 @@ function ConsentError({
   const { t } = useTranslations();
   const switchAccount = useSwitchAccount(error?.switchAccountUrl);
   const { title, subtitle } = consentErrorCopy(error, t);
-  // The challenge may still be live, so the same URL can answer.
-  const canRetry =
+  if (
     error?.errorCode === "session_unavailable" ||
-    error?.errorCode === "provider_unavailable";
+    error?.errorCode === "provider_unavailable"
+  ) {
+    return <AuthorizationUnavailable />;
+  }
   return (
     <AuthPageShell title={title} subtitle={subtitle}>
       {!loading && (
@@ -233,11 +234,6 @@ function ConsentError({
           <Button asChild variant="outline">
             <a href="/">{t("common.goHome")}</a>
           </Button>
-          {canRetry && (
-            <Button onClick={() => window.location.reload()}>
-              {t("common.tryAgain")}
-            </Button>
-          )}
           {error?.switchAccountUrl && (
             <UseAnotherAccountButton {...switchAccount} />
           )}
