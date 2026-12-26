@@ -1000,18 +1000,31 @@ func (c *TTLCache[V]) DeleteKeyIf(match func(string) bool) {
 	}
 }
 
+// Sweep evicts every expired entry now, for a cache whose values (credentials,
+// say) must not sit in memory until their key is asked for again or the cache
+// fills up. A linear scan, like DeleteIf.
+func (c *TTLCache[V]) Sweep() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.sweepLocked()
+}
+
+func (c *TTLCache[V]) sweepLocked() {
+	now := c.now()
+	for key, entry := range c.m {
+		if !now.Before(entry.expires) {
+			delete(c.m, key)
+		}
+	}
+}
+
 // Put caches v until the given expiry (callers may clamp below PositiveTTL, e.g.
 // to a token's own exp).
 func (c *TTLCache[V]) Put(key string, v V, expires time.Time) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if len(c.m) >= CacheMax {
-		now := c.now()
-		for k, e := range c.m { // sweep the expired before nuking the live
-			if !now.Before(e.expires) {
-				delete(c.m, k)
-			}
-		}
+		c.sweepLocked() // the expired go before the live are nuked
 		if len(c.m) >= CacheMax {
 			c.m = map[string]ttlEntry[V]{}
 		}

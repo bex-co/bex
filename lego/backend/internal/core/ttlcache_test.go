@@ -86,6 +86,29 @@ func TestTTLCacheExpiresOverTime(t *testing.T) {
 	}
 }
 
+// TestTTLCacheSweepDropsOnlyExpired: Sweep empties the cache of values past
+// their expiry though nothing looks their keys up again, and of nothing else.
+func TestTTLCacheSweepDropsOnlyExpired(t *testing.T) {
+	now := time.Now()
+	c := &TTLCache[int]{Now: func() time.Time { return now }}
+	c.Sweep() // the zero value has no map yet
+	c.Put("short", 1, now.Add(time.Minute))
+	c.Put("long", 2, now.Add(time.Hour))
+
+	c.Sweep()
+	if got := ttlLen(c); got != 2 {
+		t.Fatalf("a sweep left %d live entries, want 2", got)
+	}
+	now = now.Add(time.Minute)
+	c.Sweep()
+	if ttlHasKey(c, "short") {
+		t.Error("an expired entry survived the sweep")
+	}
+	if v, ok := c.Get("long"); !ok || v != 2 {
+		t.Errorf("live entry = %v/%v after the sweep, want 2", v, ok)
+	}
+}
+
 func TestTTLCacheDeleteIsExact(t *testing.T) {
 	c := NewTTLCache[int]()
 	future := time.Now().Add(time.Hour)

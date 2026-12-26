@@ -27,7 +27,6 @@ import (
 	mathrand "math/rand/v2"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -1167,12 +1166,13 @@ type PGStore struct {
 	// them.
 	requestLocks requestLocks
 
-	// cliRefreshOnce/cliRefreshLocal back IdempotentCLIRefresh's replica-local
-	// response cache (codex-security 2026-08 F2): token responses are never
-	// persisted, so only a same-replica duplicate can receive the minting
-	// process's response bytes byte-identically.
-	cliRefreshOnce  sync.Once
-	cliRefreshLocal *cliRefreshTTLCache
+	// cliRefreshLocal is IdempotentCLIRefresh's replica-local response cache
+	// (codex-security 2026-08 F2), keyed by the inbound token's digest: token
+	// responses are never persisted, so only a same-replica duplicate can
+	// receive the minting process's response bytes byte-identically. The
+	// durable marker decides whether an entry may be served, and no entry
+	// outlives its marker.
+	cliRefreshLocal core.TTLCache[cliRefreshResponse]
 }
 
 func NewPGStore(pool *pgxpool.Pool) *PGStore {

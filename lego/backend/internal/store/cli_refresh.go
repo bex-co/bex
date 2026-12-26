@@ -20,8 +20,8 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/binary"
+	"errors"
 	"fmt"
-	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -29,36 +29,6 @@ import (
 )
 
 const cliRefreshSweepLimit = 1000
-
-// cliRefreshTTLCache is the process-local half of the CLI refresh idempotency
-// boundary (codex-security 2026-08 F2). The durable row in
-// cli_refresh_idempotency now records ONLY that a mint happened (the inbound
-// token digest + expiry): Hydra's verbatim response — which for the CLI's
-// offline_access grant contains the newly issued access token AND the rotated
-// refresh token — must never sit in Postgres or its backups as plaintext. The
-// response bytes live in this replica-local map for the idempotency TTL. The
-// advisory lock serializes concurrent refreshes; a duplicate arriving on THIS
-// replica within the TTL is served the cached bytes. A duplicate arriving on a
-// DIFFERENT replica re-mints from Hydra — one extra upstream round trip, which
-// the 60s rotation grace period (hydra.values.yaml) explicitly tolerates for
-// exactly this near-simultaneous-refresh shape.
-type cliRefreshTTLCache struct {
-	mu      sync.Mutex
-	entries map[[sha256.Size]byte]cliRefreshResponse
-}
-
-func (c *cliRefreshTTLCache) put(key [sha256.Size]byte, resp cliRefreshResponse) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.entries[key] = resp
-}
-
-func (c *cliRefreshTTLCache) get(key [sha256.Size]byte) (cliRefreshResponse, bool) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	r, ok := c.entries[key]
-	return r, ok
-}
 
 // cliRefreshResponse is the exact successful OAuth response cached for one
 // inbound refresh-token digest. Body deliberately remains opaque: Hydra owns
@@ -77,24 +47,24 @@ type cliRefreshExecer interface {
 	Exec(context.Context, string, ...any) (pgconn.CommandTag, error)
 }
 
-// getCLIRefresh reports whether a live mint marker exists for tokenHash.
-// Expired rows are logical misses even before the bounded opportunistic sweep
-// physically removes them. It returns no response bytes — none are stored
-// (codex-security 2026-08 F2).
-func getCLIRefresh(ctx context.Context, q cliRefreshQuerier, tokenHash [sha256.Size]byte) (bool, error) {
-	var one int
-	err := q.QueryRow(ctx, `
-		SELECT 1
+// getCLIRefresh reports whether a live mint marker exists for tokenHash and how
+// long it still has to live, by Postgres's clock. Expired rows are logical
+// misses even before the bounded opportunistic sweep physically removes them.
+// It returns no response bytes — none are stored (codex-security 2026-08 F2).
+func getCLIRefresh(ctx context.Context, q cliRefreshQuerier, tokenHash [sha256.Size]byte) (hit bool, remaining time.Duration, err error) {
+	var micros int64
+	err = q.QueryRow(ctx, `
+		SELECT (EXTRACT(EPOCH FROM expires_at - clock_timestamp()) * 1000000)::bigint
 		FROM cli_refresh_idempotency
 		WHERE token_hash = $1 AND expires_at > clock_timestamp()`, tokenHash[:],
-	).Scan(&one)
-	if err == nil {
-		return true, nil
+	).Scan(&micros)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, 0, nil
 	}
-	if err == pgx.ErrNoRows {
-		return false, nil
+	if err != nil {
+		return false, 0, err
 	}
-	return false, err
+	return true, time.Duration(micros) * time.Microsecond, nil
 }
 
 // putCLIRefresh records that a successful mint happened for tokenHash. The row
@@ -122,14 +92,18 @@ func putCLIRefresh(ctx context.Context, q cliRefreshExecer, tokenHash [sha256.Si
 // Split storage (codex-security 2026-08 F2): the DURABLE row records only that
 // a successful mint happened for this digest (plus its expiry — the marker is
 // what makes a duplicate re-mint safe to allow, because the 60s rotation grace
-// window is still open); the RESPONSE BYTES stay in this process only. Before
-// this, Hydra's verbatim token response — access token + rotated refresh
-// token, i.e. live credentials carrying bex.read/write/sensitive — was
-// persisted as plaintext bytea, readable by anyone with database or backup
-// access. A duplicate on another replica re-mints (one extra Hydra round trip
-// inside the grace window); a duplicate on this replica within the TTL gets
-// the exact cached bytes, preserving the byte-identical-response contract for
-// the CLI.
+// window (hydra.values.yaml) is still open); the RESPONSE BYTES stay in this
+// process only. Before this, Hydra's verbatim token response — access token +
+// rotated refresh token, i.e. live credentials carrying
+// bex.read/write/sensitive — was persisted as plaintext bytea, readable by
+// anyone with database or backup access. A duplicate on another replica
+// re-mints (one extra Hydra round trip inside the grace window); a duplicate on
+// this replica within the TTL gets the exact cached bytes, preserving the
+// byte-identical-response contract for the CLI.
+//
+// The marker is read first and governs the bytes: they are served only while it
+// lives, and a re-mint under an older marker keeps its bytes only until that
+// marker ends, so the window is always the first mint's.
 func (s *PGStore) IdempotentCLIRefresh(
 	ctx context.Context,
 	tokenHash [sha256.Size]byte,
@@ -140,10 +114,7 @@ func (s *PGStore) IdempotentCLIRefresh(
 		return nil, 0, fmt.Errorf("CLI refresh cache TTL must be positive")
 	}
 
-	s.cliRefreshOnce.Do(func() {
-		s.cliRefreshLocal = &cliRefreshTTLCache{entries: map[[sha256.Size]byte]cliRefreshResponse{}}
-	})
-
+	localKey := string(tokenHash[:])
 	var body []byte
 	var status int
 	err := s.withTx(ctx, func(tx pgx.Tx) error {
@@ -154,38 +125,41 @@ func (s *PGStore) IdempotentCLIRefresh(
 			return err
 		}
 
-		// Replica-local hit: serve the exact bytes the first caller saw.
-		if cached, ok := s.cliRefreshLocal.get(tokenHash); ok {
-			body, status = cached.Body, cached.Status
-			return nil
-		}
-
-		// Durable hit (minted on another replica, or a prior local process):
-		// re-mint rather than return stored bytes — nothing sensitive is
-		// persisted to re-serve. The rotation grace window makes this safe.
-		durableHit, err := getCLIRefresh(ctx, tx, tokenHash)
+		asked := time.Now()
+		marked, remaining, err := getCLIRefresh(ctx, tx, tokenHash)
 		if err != nil {
 			return err
 		}
-		if durableHit {
-			body, status, err = mint(ctx)
-			if err != nil || status < 200 || status >= 300 {
+		if marked {
+			// Same replica: serve the exact bytes the first caller saw. A
+			// marker without bytes here (minted on another replica, or by a
+			// prior local process) re-mints: nothing sensitive is persisted to
+			// re-serve, and the rotation grace window makes this safe.
+			if cached, ok := s.cliRefreshLocal.Get(localKey); ok {
+				body, status = cached.Body, cached.Status
+				return nil
+			}
+		} else {
+			s.cliRefreshLocal.Delete(localKey)
+			if err := sweepExpiredCLIRefreshes(ctx, tx); err != nil {
 				return err
 			}
-			s.cliRefreshLocal.put(tokenHash, cliRefreshResponse{Body: body, Status: status})
-			return nil
 		}
 
-		if err := sweepExpiredCLIRefreshes(ctx, tx); err != nil {
-			return err
-		}
 		body, status, err = mint(ctx)
 		if err != nil || status < 200 || status >= 300 {
 			return err
 		}
-		s.cliRefreshLocal.put(tokenHash, cliRefreshResponse{Body: body, Status: status})
-
-		return putCLIRefresh(ctx, tx, tokenHash, ttl)
+		expires := asked.Add(min(ttl, remaining))
+		if !marked {
+			expires = time.Now().Add(ttl)
+			if err := putCLIRefresh(ctx, tx, tokenHash, ttl); err != nil {
+				return err
+			}
+		}
+		s.cliRefreshLocal.Sweep()
+		s.cliRefreshLocal.Put(localKey, cliRefreshResponse{Body: body, Status: status}, expires)
+		return nil
 	})
 	return body, status, err
 }

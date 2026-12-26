@@ -3453,9 +3453,9 @@ func TestCLIRefreshStore(t *testing.T) {
 	// codex-security 2026-08 F2: the durable row must carry NO token material.
 	// The minted response contains a live access+refresh pair; none of it may
 	// be recoverable from the database.
-	hit, err := getCLIRefresh(ctx, pool, hash)
-	if err != nil || !hit {
-		t.Fatalf("get = (%v, %v), want hit", hit, err)
+	hit, remaining, err := getCLIRefresh(ctx, pool, hash)
+	if err != nil || !hit || remaining <= 0 || remaining > time.Minute {
+		t.Fatalf("get = (%v, %v, %v), want a hit with at most a minute left", hit, remaining, err)
 	}
 	var storedBody []byte
 	if err := pool.QueryRow(ctx,
@@ -3485,7 +3485,7 @@ func TestCLIRefreshStore(t *testing.T) {
 	); err != nil {
 		t.Fatalf("expire: %v", err)
 	}
-	if got, err := getCLIRefresh(ctx, pool, hash); err != nil || got {
+	if got, _, err := getCLIRefresh(ctx, pool, hash); err != nil || got {
 		t.Fatalf("get expired = (%v, %v), want miss", got, err)
 	}
 
@@ -3510,6 +3510,137 @@ func TestCLIRefreshStore(t *testing.T) {
 	if stale != 0 {
 		t.Fatal("expired CLI refresh row survived the bounded sweep")
 	}
+}
+
+// TestCLIRefreshBytesEndWithTheirMarker: this process serves a minted response
+// again only while the durable marker of its first mint lives, and holds it no
+// longer than that.
+func TestCLIRefreshBytesEndWithTheirMarker(t *testing.T) {
+	uri := os.Getenv("BEX_TEST_DB_URI")
+	if uri == "" {
+		testenv.Skip(t, "BEX_TEST_DB_URI not set")
+	}
+	ctx := context.Background()
+	if err := Migrate(uri); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+	pool, err := pgxpool.New(ctx, uri)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+
+	digest := func(t *testing.T, name string) [sha256.Size]byte {
+		t.Helper()
+		hash := sha256.Sum256([]byte(t.Name() + name + time.Now().String()))
+		t.Cleanup(func() {
+			_, _ = pool.Exec(context.Background(),
+				`DELETE FROM cli_refresh_idempotency WHERE token_hash = $1`, hash[:])
+		})
+		return hash
+	}
+	// refresh asks st for hash's response; next is what the token endpoint
+	// answers when it is asked. It returns the body served.
+	refresh := func(t *testing.T, st *PGStore, hash [sha256.Size]byte, next string) string {
+		t.Helper()
+		body, status, err := st.IdempotentCLIRefresh(ctx, hash, time.Minute, func(context.Context) ([]byte, int, error) {
+			return []byte(next), http.StatusOK, nil
+		})
+		if err != nil || status != http.StatusOK {
+			t.Fatalf("refresh = status %d, err %v", status, err)
+		}
+		return string(body)
+	}
+	markerEndsIn := func(t *testing.T, hash [sha256.Size]byte, d time.Duration) {
+		t.Helper()
+		if _, err := pool.Exec(ctx,
+			`UPDATE cli_refresh_idempotency SET expires_at = clock_timestamp() + ($2::bigint * interval '1 microsecond') WHERE token_hash = $1`,
+			hash[:], d.Microseconds(),
+		); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// ahead moves the clock of st's local cache, and not Postgres's.
+	ahead := func(st *PGStore, d time.Duration) {
+		st.cliRefreshLocal.Now = func() time.Time { return time.Now().Add(d) }
+	}
+	held := func(st *PGStore) int {
+		n := 0
+		st.cliRefreshLocal.DeleteIf(func(cliRefreshResponse) bool { n++; return false })
+		return n
+	}
+
+	t.Run("an ended marker asks the token endpoint again", func(t *testing.T) {
+		st, hash := NewPGStore(pool), digest(t, "")
+		refresh(t, st, hash, "first")
+		markerEndsIn(t, hash, -time.Second)
+		if got := refresh(t, st, hash, "second"); got != "second" {
+			t.Fatalf("served %q after its marker ended, want a new answer", got)
+		}
+		if got := refresh(t, st, hash, "third"); got != "second" {
+			t.Fatalf("duplicate of the new mint served %q, want its bytes", got)
+		}
+	})
+
+	t.Run("an ended marker drops the bytes though the mint is refused", func(t *testing.T) {
+		st, hash := NewPGStore(pool), digest(t, "")
+		refresh(t, st, hash, "first")
+		markerEndsIn(t, hash, -time.Second)
+		body, status, err := st.IdempotentCLIRefresh(ctx, hash, time.Minute, func(context.Context) ([]byte, int, error) {
+			return []byte("refused"), http.StatusBadRequest, nil
+		})
+		if err != nil || status != http.StatusBadRequest || string(body) != "refused" {
+			t.Fatalf("refresh = status %d body %q err %v, want the endpoint's refusal", status, body, err)
+		}
+		if n := held(st); n != 0 {
+			t.Fatalf("%d responses still held, want 0", n)
+		}
+	})
+
+	t.Run("the bytes last one TTL here", func(t *testing.T) {
+		st, hash := NewPGStore(pool), digest(t, "")
+		refresh(t, st, hash, "first")
+		ahead(st, 50*time.Second)
+		if got := refresh(t, st, hash, "second"); got != "first" {
+			t.Fatalf("served %q inside the TTL, want the first bytes", got)
+		}
+		ahead(st, 61*time.Second)
+		if got := refresh(t, st, hash, "second"); got != "second" {
+			t.Fatalf("served %q past the TTL, want a new answer", got)
+		}
+	})
+
+	t.Run("a mint under another replica's marker ends with that marker", func(t *testing.T) {
+		first, other, hash := NewPGStore(pool), NewPGStore(pool), digest(t, "")
+		refresh(t, first, hash, "first")
+		markerEndsIn(t, hash, 30*time.Second)
+		if got := refresh(t, other, hash, "second"); got != "second" {
+			t.Fatalf("the other replica served %q, want its own mint", got)
+		}
+		ahead(other, 10*time.Second)
+		if got := refresh(t, other, hash, "third"); got != "second" {
+			t.Fatalf("served %q while the marker lives, want the bytes minted here", got)
+		}
+		ahead(other, 31*time.Second)
+		if got := refresh(t, other, hash, "third"); got != "third" {
+			t.Fatalf("served %q past the marker's end, want a new answer", got)
+		}
+	})
+
+	t.Run("a mint drops every response past its expiry", func(t *testing.T) {
+		st := NewPGStore(pool)
+		for i := range 5 {
+			refresh(t, st, digest(t, fmt.Sprint(i)), "old")
+		}
+		if n := held(st); n != 5 {
+			t.Fatalf("%d live responses held, want 5", n)
+		}
+		ahead(st, 61*time.Second)
+		refresh(t, st, digest(t, "new"), "new")
+		if n := held(st); n != 1 {
+			t.Fatalf("%d responses held, want only the new one", n)
+		}
+	})
 }
 
 // TestCheckOwnership verifies that CheckOwnership returns nil when all
