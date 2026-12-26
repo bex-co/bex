@@ -65,7 +65,7 @@ var billingGateCensus = map[string][]string{
 
 	// Services: create, scale, plan, disks, domains, cron runs, caching, git
 	// pushes, resume, and every write that would roll a release (rollouts, the
-	// tracker's gate, and enforceBilling, which asks it).
+	// tracker's gate, and enforceBilling and DeferServedBuild, which ask it).
 	"apps.DomainVerificationWorker.billingHolds": {bgMutation},
 	"apps.GitWebhook.prepareCheckedPush":         {bgMutation},
 	"apps.GitWebhook.redeployCandidates":         {bgMutation},
@@ -91,6 +91,7 @@ var billingGateCensus = map[string][]string{
 	"apps.Service.rollouts":                      {bgMutation},
 	"apps.Service.scale":                         {bgMutation},
 	"rollout.Tracker.enforceBilling":             {bgMutation},
+	"rollout.Tracker.DeferServedBuild":           {bgMutation},
 
 	// Deploys: every verb, the deploy hook, a finished build's deploys, and a
 	// waiting deploy when it would run.
@@ -162,8 +163,7 @@ var ungatedBillingWriters = map[string]string{
 	"deploys.Service.triggerFetched": "the deploy of a gated verb (trigger, Rebuild, restart, DeployHookHandler, buildLinked, " +
 		"runDeferredDeploy, a resume after resumeLifts); the one ungated caller is platformRebuildOne, the platform's own " +
 		"rebuild of the commit a service already serves",
-	"rollout.Tracker.Open":                   "opens the row of a write Patch and PatchLocked let roll, after enforceBilling",
-	"secrets.Service.deferServedBuildDeploy": "the deploy of an environment save PatchEnvironment let roll, after its gate",
+	"rollout.Tracker.Open": "opens the row of a write Patch and PatchLocked let roll, after enforceBilling",
 }
 
 // billingGateSites is every function outside core and billing that refers to

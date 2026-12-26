@@ -352,9 +352,10 @@ type Service struct {
 	// started time and status follow within a second instead of at the next
 	// 30-second resync (w8/270). nil leaves the rows to the resync.
 	Kick func()
-	// DeployServedBuild runs an environment "Save and deploy" that waited for
-	// the deploy in flight (w4/667): secrets.Service.DeployServedBuild. nil
-	// closes such a deploy unrun.
+	// DeployServedBuild runs an environment "Save and deploy" (w4/667) or an
+	// environment group's deploy (w34-routine/646) that waited for the deploy
+	// in flight: secrets.Service.DeployServedBuild. nil closes such a deploy
+	// unrun.
 	DeployServedBuild func(ctx context.Context, a *appv1alpha1.App) error
 	// Commits resolves the triggering ref to the exact commit a
 	// build-from-git deploy runs (w9/001) — github.Service's

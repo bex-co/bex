@@ -1725,11 +1725,52 @@ func (s *Service) linkFetched(ctx context.Context, gid string, a *appv1alpha1.Ap
 // re-reads the App and applies mutate again.
 //
 // The release reruns the build the service serves now (selectServedBuild).
-func (s *Service) rollLinkedService(ctx context.Context, a *appv1alpha1.App, trigger string, mutate func(*appv1alpha1.App)) error {
-	return s.Rollout.PatchLocked(ctx, s.Client, a, trigger, func(a *appv1alpha1.App) error {
-		mutate(a)
-		return s.selectServedBuild(ctx, a)
-	})
+// Behind a deploy in flight the deploy waits for it instead, and nothing is
+// released yet (deferServedBuild): stage saves on the App what the waiting
+// deploy has to carry, nil when that is all in the group already.
+func (s *Service) rollLinkedService(ctx context.Context, a *appv1alpha1.App, trigger string, stage func(*appv1alpha1.App) error, mutate func(*appv1alpha1.App)) error {
+	waiting, err := s.deferServedBuild(ctx, a, trigger)
+	if err != nil {
+		return err
+	}
+	if waiting == "" {
+		return s.Rollout.PatchLocked(ctx, s.Client, a, trigger, func(a *appv1alpha1.App) error {
+			mutate(a)
+			return s.selectServedBuild(ctx, a)
+		})
+	}
+	if stage == nil {
+		return nil
+	}
+	if err := rollout.PatchAppLocked(ctx, s.Client, a, stage); err != nil {
+		ctx, cancel := groupCleanupContext(ctx)
+		defer cancel()
+		s.Rollout.CancelServedBuild(ctx, waiting)
+		return err
+	}
+	return nil
+}
+
+// deferServedBuild opens a group write's deploy of a as one waiting for the
+// deploy in flight, answering its id, or "" when the write releases at once.
+// Under Render's default overlap policy, Wait, the deploy in progress finishes
+// and the group's then runs what it left live (w34-routine/646): a new image,
+// a rollback's, or the older one when that deploy failed.
+//
+// It releases at once behind a release already written to the App, which waits
+// there: the group's takes its place and runs the same code
+// (selectServedBuild), where a waiting deploy would leave a push out. So does
+// a service with no live build to rerun, which one group write must not fail
+// for.
+func (s *Service) deferServedBuild(ctx context.Context, a *appv1alpha1.App, trigger string) (string, error) {
+	if waits, err := s.Rollout.ReleaseWaits(ctx, a); err != nil || waits {
+		return "", err
+	}
+	waiting, err := s.Rollout.DeferServedBuild(ctx, a, trigger)
+	if errors.Is(err, rollout.ErrNoLiveBuild) {
+		return "", nil
+	}
+	return waiting, err
 }
 
 // selectServedBuild makes a group write's release a deploy, not a rebuild:
@@ -1742,15 +1783,20 @@ func (s *Service) rollLinkedService(ctx context.Context, a *appv1alpha1.App, tri
 //
 // A source-built service with no live build keeps building, since there is
 // nothing to rerun and one such service must not fail the whole group write.
-// So does one with a deploy in flight: the release waits for that deploy, and
-// rerunning the build serving now would roll its older code back over the
-// deploy's. Either build checks out the commit the release pins
-// (spec.buildCommit), so no other code ships.
+//
+// A release written while a deploy is still in flight or waiting
+// (deferServedBuild, or the workspace's Override policy) runs what that deploy
+// runs (rollout.SelectImageAhead): rerunning the build serving now would roll
+// the older code back over it. A source build checks out the commit the
+// release pins (spec.buildCommit), so no other code ships.
 func (s *Service) selectServedBuild(ctx context.Context, a *appv1alpha1.App) error {
-	if a.Spec.Image == "" {
-		if busy, err := s.Rollout.DeployInFlight(ctx, a); err != nil || busy {
-			return err
-		}
+	busy, err := s.Rollout.DeployInFlight(ctx, a)
+	if err != nil {
+		return err
+	}
+	if busy {
+		rollout.SelectImageAhead(a)
+		return nil
 	}
 	if err := s.Rollout.SelectServedBuild(ctx, a); !errors.Is(err, rollout.ErrNoLiveBuild) {
 		return err
@@ -1794,24 +1840,26 @@ func autoDeployGated(a *appv1alpha1.App) bool {
 // recorded rollout of the build it serves, which the rollout tracker holds for
 // the next deploy on a suspended service (w4/m234) and in a workspace under
 // billing enforcement, so an unlink, and a group delete's detach, still stand
-// there (rollout.WithBillingHold, w22/m1211). Any other mode only
-// stages the change (rollout.StageGroupLink): the group's Secret refs are
-// release identity, so writing them would make the operator ship a release no
-// deploy row records. The pod keeps serving its current release, and the next
+// there (rollout.WithBillingHold, w22/m1211). Behind a deploy in flight it
+// stages the change for the deploy that waits for that one
+// (rollLinkedService). Any other mode only stages the change
+// (rollout.StageGroupLink): the group's Secret refs are release identity, so
+// writing them would make the operator ship a release no deploy row records. The pod keeps serving its current release, and the next
 // deploy mints the release that carries the change: the owner's for
 // NO_DEPLOY, the build the caller starts once the link is recorded for
 // BUILD_AND_DEPLOY (rebuildLinked). trigger is the cause a DEPLOY_ONLY
 // rollout's deploy records. It reports whether the change waits for the next
 // deploy, so callers can name those services back to the API client.
 func (s *Service) rollLinked(ctx context.Context, a *appv1alpha1.App, stamp, gid string, link bool, mode DeployMode, trigger string) (bool, error) {
+	stage := func(a *appv1alpha1.App) error {
+		rollout.StageGroupLink(a, envSecretName(gid), filesSecretName(gid), link)
+		return nil
+	}
 	if mode != DeployModeDeployOnly {
-		return mode == DeployModeNoDeploy, rollout.PatchAppLocked(ctx, s.Client, a, func(a *appv1alpha1.App) error {
-			rollout.StageGroupLink(a, envSecretName(gid), filesSecretName(gid), link)
-			return nil
-		})
+		return mode == DeployModeNoDeploy, rollout.PatchAppLocked(ctx, s.Client, a, stage)
 	}
 	ctx, held := rollout.WithBillingHold(ctx)
-	if err := s.rollLinkedService(ctx, a, trigger, func(a *appv1alpha1.App) {
+	if err := s.rollLinkedService(ctx, a, trigger, stage, func(a *appv1alpha1.App) {
 		if link {
 			a.Spec.EnvFromSecrets = rollout.InsertGroupRef(a.Spec.EnvFromSecrets, envSecretName(gid))
 			a.Spec.FilesFromSecrets = rollout.InsertGroupRef(a.Spec.FilesFromSecrets, filesSecretName(gid))
@@ -1986,7 +2034,9 @@ func (s *Service) rollOne(ctx context.Context, a *appv1alpha1.App, stamp, trigge
 	if autoDeployGated(a) {
 		return true, nil
 	}
-	if err := s.rollLinkedService(ctx, a, trigger, func(a *appv1alpha1.App) {
+	// Behind a deploy in flight there is nothing to stage: the group holds the
+	// new values, and the waiting deploy reads them when it runs.
+	if err := s.rollLinkedService(ctx, a, trigger, nil, func(a *appv1alpha1.App) {
 		a.Spec.RestartedAt = stamp
 	}); err != nil {
 		return false, err

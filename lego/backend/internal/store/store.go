@@ -3576,6 +3576,10 @@ type DeferredRequest struct {
 	// other waiting config_change is an environment "Save and deploy" on the
 	// build serving (w4/667).
 	Rebuild bool `json:"rebuild,omitempty"`
+	// ServedBuild marks a deploy that reruns the build serving when it runs
+	// (rollout.Tracker.DeferServedBuild), whichever trigger it records: a
+	// Blueprint sync's environment group deploys too (w34-routine/646).
+	ServedBuild bool `json:"servedBuild,omitempty"`
 }
 
 // CreateDeferredDeploy records a deploy that waits for its app's deploy in
@@ -3594,8 +3598,11 @@ func (s *PGStore) CreateDeferredDeploy(ctx context.Context, d Deploy, req Deferr
 	if req.BuildDeployScope == "" {
 		req.BuildDeployScope = d.BuildDeployScope
 	}
-	if d.Trigger == TriggerRollback {
+	switch d.Trigger {
+	case TriggerRollback:
 		d.ResolvedImage = cmp.Or(d.ResolvedImage, d.Image)
+	case TriggerBlueprintSync:
+		d.BlueprintID, d.BlueprintSyncID = BlueprintSyncOf(ctx)
 	}
 	stampTriggerOrigin(ctx, &d)
 	replaced := supersededByReason(d.ID)
@@ -3623,10 +3630,10 @@ func (s *PGStore) CreateDeferredDeploy(ctx context.Context, d Deploy, req Deferr
 			d.Repo, d.Branch, d.Runtime = deploySourceAndRuntime(ctx, appRepo, appBranch, cmp.Or(d.Image, req.ImageURL), d.Trigger)
 		}
 		return tx.QueryRow(ctx,
-			`INSERT INTO deploys (id, app_id, trigger, image, resolved_image, repo, branch, runtime, rollback_of, generation, triggered_by, clear_cache, status, overlap_pending, restart_deferred, deferred_request, build_deploy_scope, triggered_with_api_key, trigger_user_agent)
-			 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 0, $10, $11, $12, true, true, $13, $14, $15, $16)
+			`INSERT INTO deploys (id, app_id, trigger, image, resolved_image, repo, branch, runtime, rollback_of, generation, triggered_by, clear_cache, status, overlap_pending, restart_deferred, deferred_request, build_deploy_scope, triggered_with_api_key, trigger_user_agent, blueprint_id, blueprint_sync_id)
+			 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 0, $10, $11, $12, true, true, $13, $14, $15, $16, NULLIF($17, ''), NULLIF($18, ''))
 			 RETURNING created_at, updated_at`,
-			d.ID, d.AppID, d.Trigger, d.Image, d.ResolvedImage, d.Repo, d.Branch, d.Runtime, d.RollbackOf, d.TriggeredBy, d.ClearCache, DeployQueued, req, d.BuildDeployScope, d.TriggeredWithAPIKey, d.TriggerUserAgent,
+			d.ID, d.AppID, d.Trigger, d.Image, d.ResolvedImage, d.Repo, d.Branch, d.Runtime, d.RollbackOf, d.TriggeredBy, d.ClearCache, DeployQueued, req, d.BuildDeployScope, d.TriggeredWithAPIKey, d.TriggerUserAgent, d.BlueprintID, d.BlueprintSyncID,
 		).Scan(&d.CreatedAt, &d.UpdatedAt)
 	})
 	if err != nil {

@@ -20,10 +20,12 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"log"
 	"slices"
 
 	"k8s.io/utils/ptr"
 
+	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
@@ -272,17 +274,117 @@ func (t *Tracker) SelectServedBuild(ctx context.Context, a *appv1alpha1.App) err
 	return nil
 }
 
-// DeployInFlight reports whether a deploy of a is executing or queued. A
-// release opened behind it runs after it, on whatever that deploy leaves
-// serving, so selecting the build serving now would roll the older build back
-// over it (w4/667). Unknown history reports none.
+// DeployInFlight reports whether a release written to a now comes after a
+// deploy that is executing, or one already written to a that waits. Rerunning
+// the build serving now would then roll the older build back over that deploy's
+// (w4/667). A deploy that only waits at the row level has released nothing,
+// and the new one replaces it. Unknown history reports none.
 func (t *Tracker) DeployInFlight(ctx context.Context, a *appv1alpha1.App) (bool, error) {
+	executing, released, err := t.deploysAhead(ctx, a)
+	return executing || released, err
+}
+
+// ReleaseWaits reports whether a release already written to a, such as a git
+// push's or a Blueprint sync's, waits behind the deploy in flight. A deploy
+// that waits at the row level instead (DeferServedBuild) replaces that
+// release's row, and then runs the build the deploy in flight left: the push
+// would never ship.
+func (t *Tracker) ReleaseWaits(ctx context.Context, a *appv1alpha1.App) (bool, error) {
+	executing, released, err := t.deploysAhead(ctx, a)
+	return executing && released, err
+}
+
+// deploysAhead reads a's open deploys: whether one is executing, and whether
+// one waits in the latest-pending slot with its release written to a.
+func (t *Tracker) deploysAhead(ctx context.Context, a *appv1alpha1.App) (executing, released bool, err error) {
 	lister, appID := t.history(a)
 	if lister == nil {
-		return false, nil
+		return false, false, nil
 	}
-	rows, err := lister.ListDeploys(ctx, appID, store.DeployFilter{Statuses: store.OpenDeployStatuses(), Limit: 1})
-	return len(rows) > 0, err
+	rows, err := lister.ListDeploys(ctx, appID, store.DeployFilter{Statuses: store.OpenDeployStatuses()})
+	for _, d := range rows {
+		switch {
+		case d.AwaitingBuild:
+		case !d.OverlapPending:
+			executing = true
+		case d.Generation > 0:
+			released = true
+		}
+	}
+	return executing, released, err
+}
+
+// SelectImageAhead makes the release a's locked patch opens run what the
+// release last stamped on a runs: the image that one selects (a rollback, a
+// Restart, an image override), or what the spec names when it selects none. It
+// is for a release that takes the place of a deploy in flight or waiting
+// rather than following it.
+func SelectImageAhead(a *appv1alpha1.App) {
+	stamped, _ := appv1alpha1.GenerationAnnotation(a, appv1alpha1.AnnotationReleaseGeneration)
+	if ref := a.Spec.ReleaseConfig; ref != nil && ref.Image != "" && ref.Generation == stamped && !a.Spec.Suspended {
+		SelectReleaseImage(a, ref.Image)
+	}
+}
+
+// deployDeferrer is the deploy store's waiting-deploy capability
+// (*store.PGStore); without it a served-build deploy opens at once.
+type deployDeferrer interface {
+	CreateDeferredDeploy(ctx context.Context, d store.Deploy, req store.DeferredRequest) (store.Deploy, bool, error)
+	CancelDeferredDeploy(ctx context.Context, id, reason string, by store.DeployCanceler) (bool, error)
+}
+
+// DeferServedBuild opens a deploy of a's saved configuration on the build it
+// serves (an environment "Save and deploy", an environment group's deploy) as
+// one waiting for the deploy in flight, and answers its id, which it also
+// gives WithOpenedDeploy. Under Render's Wait the deploy in progress finishes
+// first, and the saved configuration then runs on the build it leaves serving:
+// selecting the build serving at save time would replace the deploy in flight,
+// or roll the older build back over it (w4/667, w34-routine/646). The build is
+// selected when the deploy runs (secrets.Service.DeployServedBuild), as a
+// waiting Rollback is opened (w4/652).
+//
+// It answers "" when the caller's own write decides: nothing is in flight, the
+// workspace's policy is Override (w4/653), a has no live release to rerun (a
+// source-built one with ErrNoLiveBuild), it is suspended, or billing
+// enforcement stops the deploy, which that write refuses or holds.
+func (t *Tracker) DeferServedBuild(ctx context.Context, a *appv1alpha1.App, trigger string) (string, error) {
+	lister, appID := t.history(a)
+	if lister == nil || a.Spec.Suspended {
+		return "", nil
+	}
+	deferrer, ok := t.Store.(deployDeferrer)
+	if !ok {
+		return "", nil
+	}
+	if image, err := t.ServedArtifact(ctx, a); err != nil || image == "" {
+		return "", err
+	}
+	if t.RequireBillingMutation != nil {
+		if err := t.RequireBillingMutation(ctx, a.Labels[core.LabelTenant]); errors.Is(err, core.ErrBillingEnforced) {
+			return "", nil
+		} else if err != nil {
+			return "", err
+		}
+	}
+	// A waiting deploy the operator already adopted is in flight: this one
+	// waits behind it rather than replacing it (w8/396, w8/397).
+	d, deferred, err := deferrer.CreateDeferredDeploy(store.WithAdoptedRelease(ctx, a),
+		store.Deploy{AppID: appID, Trigger: trigger, TriggeredBy: core.ActingSubject(ctx, t.KeyCreators)},
+		store.DeferredRequest{ServedBuild: true})
+	if err != nil || !deferred {
+		return "", err
+	}
+	reportOpened(ctx, d)
+	return d.ID, nil
+}
+
+// CancelServedBuild closes the waiting deploy id, which DeferServedBuild
+// opened for a change that then did not land. A failure is logged: the deploy
+// then reruns the build serving with nothing new.
+func (t *Tracker) CancelServedBuild(ctx context.Context, id string) {
+	if _, err := t.Store.(deployDeferrer).CancelDeferredDeploy(ctx, id, "", store.DeployCanceler{}); err != nil {
+		log.Printf("rollout: cancel the waiting deploy %s of a change that did not land: %v", id, err)
+	}
 }
 
 // SelectReleaseImage selects image as the runtime image of the release a's

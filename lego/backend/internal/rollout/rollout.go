@@ -290,13 +290,21 @@ func SaveOnly(ctx context.Context) bool {
 type openedDeployKey struct{}
 
 // WithOpenedDeploy gives ctx a slot that Open fills with the id of the deploy
-// row it opens, and returns ctx with a reader for it: "" when no row opened (a
-// held or non-rolling write, or a failed insert). A verb whose dashboard caller
-// then opens that deploy runs its write under it, as a cron job's plan page
-// opens the new build on Render (apps.SetPlan, w3/105).
+// row it opens, and DeferServedBuild with the one it leaves waiting, and
+// returns ctx with a reader for it: "" when no row opened (a held or
+// non-rolling write, or a failed insert). A verb whose dashboard caller then
+// opens that deploy runs its write under it, as a cron job's plan page opens
+// the new build on Render (apps.SetPlan, w3/105).
 func WithOpenedDeploy(ctx context.Context) (context.Context, func() string) {
 	opened := new(string)
 	return context.WithValue(ctx, openedDeployKey{}, opened), func() string { return *opened }
+}
+
+// reportOpened fills WithOpenedDeploy's slot with d.
+func reportOpened(ctx context.Context, d store.Deploy) {
+	if opened, ok := ctx.Value(openedDeployKey{}).(*string); ok {
+		*opened = d.ID
+	}
 }
 
 // beforeIn captures a for a write made under ctx, which may be save-only.
@@ -595,9 +603,7 @@ func (t *Tracker) Open(ctx context.Context, snapshot Snapshot, a *appv1alpha1.Ap
 		log.Printf("rollout: record %s deploy for %s: %v", trigger, a.Name, err)
 		return
 	}
-	if opened, ok := ctx.Value(openedDeployKey{}).(*string); ok {
-		*opened = d.ID
-	}
+	reportOpened(ctx, d)
 }
 
 // releaseSource is what the release a's patch opens was built from, so history

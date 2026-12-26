@@ -18,11 +18,14 @@ package envgroups
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"testing"
 	"time"
 
 	apiequality "k8s.io/apimachinery/pkg/api/equality"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/rollout"
@@ -146,16 +149,6 @@ func TestEnvGroupWritesWithoutTrackerStillApply(t *testing.T) {
 	}
 }
 
-// liveDeploys answers ServedRelease's live-row read.
-type liveDeploys struct {
-	*recordingDeploys
-	live []store.Deploy
-}
-
-func (l *liveDeploys) ListDeploys(_ context.Context, _ string, _ store.DeployFilter) ([]store.Deploy, error) {
-	return l.live, nil
-}
-
 // w4/m418 (round 400): linking a group, editing its variable or secret file,
 // and unlinking it each rolled a linked image service off its imageUrl
 // override (busybox:1.37) back to the saved tag (1.36). Each must rerun the image serving; a service
@@ -172,9 +165,9 @@ func TestEnvGroupRollsKeepTheServedImage(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := testCtx()
-			deploys := &liveDeploys{recordingDeploys: &recordingDeploys{}, live: []store.Deploy{tc.live}}
+			deploys := &recordingDeploys{}
 			svc := newService(newFakeStore(), managedApp("web"))
-			svc.Rollout = &rollout.Tracker{Store: deploys}
+			svc.Rollout = &rollout.Tracker{Store: &deployHistory{recordingDeploys: deploys, rows: []store.Deploy{tc.live}}}
 			g, err := svc.CreateEnvGroup(ctx, CreateEnvGroupRequest{Name: "shared"})
 			if err != nil {
 				t.Fatal(err)
@@ -403,5 +396,184 @@ func TestEnvGroupDeploysStillBuildWithNothingToRerun(t *testing.T) {
 				t.Fatalf("rows = %d, want %d", len(history.recordingDeploys.rows), wantRows)
 			}
 		})
+	}
+}
+
+// deferringHistory adds PGStore's waiting deploys to deployHistory: one waits
+// behind an executing deploy, unless the workspace's policy is Override.
+type deferringHistory struct {
+	*deployHistory
+	override bool
+	waiting  []store.Deploy
+	canceled []string
+}
+
+func (h *deferringHistory) CreateDeferredDeploy(_ context.Context, d store.Deploy, req store.DeferredRequest) (store.Deploy, bool, error) {
+	executing := slices.ContainsFunc(h.rows, func(d store.Deploy) bool { return store.IsOpenDeployStatus(d.Status) && !d.OverlapPending })
+	if h.override || !executing || !req.ServedBuild {
+		return store.Deploy{}, false, nil
+	}
+	d.ID, d.Status, d.OverlapPending, d.Deferred = "dep-waiting", store.DeployQueued, true, true
+	h.waiting = append(h.waiting, d)
+	return d, true, nil
+}
+
+func (h *deferringHistory) CancelDeferredDeploy(_ context.Context, id, _ string, _ store.DeployCanceler) (bool, error) {
+	h.canceled = append(h.canceled, id)
+	return true, nil
+}
+
+// behindDeploy is an App whose release 3 is in flight, selecting image (""
+// when it runs what the spec names), with its deploy history: rows follow the
+// one in flight.
+func behindDeploy(a *appv1alpha1.App, image string, rows ...store.Deploy) (*Service, *deferringHistory) {
+	a.Labels = managedApp(a.Name).Labels
+	a.Generation = 3
+	a.Annotations = map[string]string{appv1alpha1.AnnotationReleaseGeneration: "3"}
+	a.Status.ReleaseGeneration = 3
+	if image != "" {
+		a.Spec.ReleaseConfig = &appv1alpha1.ReleaseConfigReference{Generation: 3, Image: image}
+	}
+	history := &deferringHistory{deployHistory: &deployHistory{recordingDeploys: &recordingDeploys{},
+		rows: append([]store.Deploy{{ID: "dep-ahead", Status: store.DeployUpdateInProgress, Generation: 3}}, rows...)}}
+	svc := newService(newFakeStore(), a)
+	svc.Rollout = &rollout.Tracker{Store: history, AdoptionWait: -1}
+	return svc, history
+}
+
+// linkedBehind links a new group to web with "Link and deploy" and answers
+// what the link started.
+func linkedBehind(t *testing.T, svc *Service) (LinkStarted, string, error) {
+	t.Helper()
+	g, err := svc.CreateEnvGroup(testCtx(), CreateEnvGroupRequest{Name: "shared"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	started, err := svc.LinkService(testCtx(), g.ID, "web", DeployModeDeployOnly)
+	return started, envSecretName(g.ID), err
+}
+
+// w34-routine/646: a link behind a deploy in flight answers the deploy that
+// waits for it, stages the group for that deploy and releases nothing, on
+// every kind of service that reruns a build. A variable changed next waits the
+// same way.
+func TestAGroupChangeWaitsForTheDeployInFlight(t *testing.T) {
+	for _, kind := range []string{appv1alpha1.TypeWebService, appv1alpha1.TypePrivateService, appv1alpha1.TypeBackgroundWorker, appv1alpha1.TypeCronJob} {
+		for source, a := range map[string]*appv1alpha1.App{"image": managedApp("web"), "repository": repoApp("web", true)} {
+			t.Run(kind+" on an "+source, func(t *testing.T) {
+				a.Spec.Type = kind
+				svc, history := behindDeploy(a, "", servedBuild)
+				started, env, err := linkedBehind(t, svc)
+				if err != nil || started.DeployID != "dep-waiting" {
+					t.Fatalf("link = %+v, %v; want the waiting deploy", started, err)
+				}
+				got := getApp(t, svc.Client, "web")
+				effective, _ := rollout.EffectiveGroupSecrets(got)
+				if len(got.Spec.EnvFromSecrets) != 0 || !slices.Contains(effective, env) {
+					t.Fatalf("spec links %v, staged %v; want %s staged", got.Spec.EnvFromSecrets, effective, env)
+				}
+				g := onlyGroup(t, svc)
+				if _, err := svc.SetEnvGroupVar(testCtx(), g, "A", "2"); err != nil {
+					t.Fatal(err)
+				}
+				if len(history.waiting) != 2 || len(history.recordingDeploys.rows) != 0 {
+					t.Fatalf("waiting %+v, released %+v; want two waiting deploys", history.waiting, history.recordingDeploys.rows)
+				}
+			})
+		}
+	}
+}
+
+func onlyGroup(t *testing.T, svc *Service) string {
+	t.Helper()
+	groups, err := svc.ListEnvGroups(testCtx(), "")
+	if err != nil || len(groups) != 1 {
+		t.Fatalf("groups = %+v, %v; want one", groups, err)
+	}
+	return groups[0].ID
+}
+
+// A group's deploy that does not wait behind a deploy in flight runs what the
+// release it takes the place of runs, never the older build live now: behind a
+// push or a settings change already written to the App, and under the
+// workspace's Override policy. Once only a waiting deploy is left, nothing is
+// in flight and the live build reruns.
+func TestAGroupReleaseRunsWhatTheDeployItReplacesRuns(t *testing.T) {
+	const ahead = "docker.io/library/busybox:1.38"
+	written := store.Deploy{ID: "dep-written", Status: store.DeployQueued, OverlapPending: true, Generation: 3}
+	for _, tc := range []struct {
+		name     string
+		app      *appv1alpha1.App
+		selected string // by the release in force
+		rows     []store.Deploy
+		override bool
+		idle     bool // the deploy ahead has ended
+		want     string
+	}{
+		{name: "a waiting push", app: repoApp("web", true), rows: []store.Deploy{written, servedBuild}},
+		{name: "a waiting deploy of the saved image", app: managedApp("web"), rows: []store.Deploy{written, servedBuild}},
+		{name: "a waiting settings change that keeps an override", app: managedApp("web"), selected: ahead, rows: []store.Deploy{written, servedBuild}, want: ahead},
+		{name: "Override, an imageUrl deploy", app: managedApp("web"), selected: ahead, rows: []store.Deploy{servedBuild}, override: true, want: ahead},
+		{name: "Override, a deploy of the saved image", app: managedApp("web"), rows: []store.Deploy{servedBuild}, override: true},
+		{name: "Override, a rollback of a repository", app: repoApp("web", true), selected: ahead, rows: []store.Deploy{servedBuild}, override: true, want: ahead},
+		{name: "only a waiting deploy left", app: managedApp("web"), selected: ahead, idle: true, want: servedBuild.ResolvedImage,
+			rows: []store.Deploy{{ID: "dep-row", Status: store.DeployQueued, OverlapPending: true, Deferred: true}, servedBuild}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc, history := behindDeploy(tc.app, tc.selected, tc.rows...)
+			history.override = tc.override
+			if tc.idle {
+				history.deployHistory.rows[0].Status = store.DeployUpdateFailed
+			}
+			if _, _, err := linkedBehind(t, svc); err != nil {
+				t.Fatal(err)
+			}
+			opened := history.recordingDeploys.rows
+			if len(history.waiting) != 0 || len(opened) != 1 {
+				t.Fatalf("waiting %+v, opened %+v; want one release", history.waiting, opened)
+			}
+			got := ""
+			if ref := getApp(t, svc.Client, "web").Spec.ReleaseConfig; ref != nil && ref.Generation == opened[0].Generation {
+				got = ref.Image
+			}
+			if got != tc.want {
+				t.Fatalf("the release selects %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+// A link whose App write fails closes the deploy it opened to wait.
+func TestAGroupLinkThatDoesNotLandCancelsItsWaitingDeploy(t *testing.T) {
+	svc, history := behindDeploy(managedApp("web"), "", servedBuild)
+	refused := errors.New("the API server refused the patch")
+	svc.Client = interceptor.NewClient(svc.Client.(client.WithWatch), interceptor.Funcs{
+		Patch: func(ctx context.Context, c client.WithWatch, obj client.Object, patch client.Patch, opts ...client.PatchOption) error {
+			if _, ok := obj.(*appv1alpha1.App); ok {
+				return refused
+			}
+			return c.Patch(ctx, obj, patch, opts...)
+		},
+	})
+	if _, _, err := linkedBehind(t, svc); !errors.Is(err, refused) {
+		t.Fatalf("link = %v, want the refused patch", err)
+	}
+	if len(history.waiting) != 1 || !slices.Equal(history.canceled, []string{"dep-waiting"}) {
+		t.Fatalf("waiting %+v, canceled %v; want its one waiting deploy closed", history.waiting, history.canceled)
+	}
+}
+
+// Billing enforcement holds a link behind a deploy in flight as it holds any
+// other: the link stands, the refusal is answered and no deploy waits.
+func TestAGroupLinkUnderBillingEnforcementOpensNoWaitingDeploy(t *testing.T) {
+	svc, history := behindDeploy(managedApp("web"), "", servedBuild)
+	svc.Rollout.RequireBillingMutation = func(context.Context, string) error { return core.ErrBillingEnforced }
+	_, env, err := linkedBehind(t, svc)
+	if !errors.Is(err, core.ErrBillingEnforced) {
+		t.Fatalf("link = %v, want billing enforcement's refusal", err)
+	}
+	links, _ := rollout.EffectiveGroupSecrets(getApp(t, svc.Client, "web"))
+	if len(history.waiting) != 0 || len(history.recordingDeploys.rows) != 0 || !slices.Contains(links, env) {
+		t.Fatalf("waiting %+v, opened %+v, links %v; want the link saved and nothing deployed", history.waiting, history.recordingDeploys.rows, links)
 	}
 }

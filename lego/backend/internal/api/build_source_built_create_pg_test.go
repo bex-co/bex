@@ -49,7 +49,7 @@ type buildSourcePG struct {
 	rec     *store.Reconciler
 }
 
-func newBuildSourcePG(t *testing.T) *buildSourcePG {
+func newBuildSourcePG(t *testing.T, with ...func(*Deps)) *buildSourcePG {
 	t.Helper()
 	ctx, pool, st := ownerGuardPG(t)
 	owner, err := st.CreateWorkspace(ctx, "bds-"+ids.New(ids.Workspace), store.PlanHobby, "client-1")
@@ -64,7 +64,11 @@ func newBuildSourcePG(t *testing.T) *buildSourcePG {
 	base := serverBase(t, st)
 	base.Client = cl
 	base.Authz = &fakeMembershipChecker{memberOf: map[string]string{owner.ID: "user:client-1"}}
-	srv := NewServer(base, Deps{WorkspaceStore: st, Store: st, DeployStore: st, EventFacts: st, EventStore: st})
+	deps := Deps{WorkspaceStore: st, Store: st, DeployStore: st, EventFacts: st, EventStore: st}
+	for _, add := range with {
+		add(&deps)
+	}
+	srv := NewServer(base, deps)
 	srv.HydraAdminURL = fakeHydraURL(t)
 	return &buildSourcePG{ctx: ctx, owner: owner.ID, st: st, cl: cl, srv: srv, h: buildHandler(t, srv), session: mcpSessionAs(t, srv, "client-1"),
 		rec: &store.Reconciler{Store: st, Client: cl, BuildFanout: srv.Deploys, DeployGateTimeout: time.Hour, BuildGateTimeout: time.Hour, PreDeployGateTimeout: time.Hour}}

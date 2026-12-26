@@ -682,47 +682,12 @@ func (s *Service) selectServedBuild(ctx context.Context, a *appv1alpha1.App) err
 	return needsLiveRelease(a, s.Rollout.SelectServedBuild(ctx, a))
 }
 
-// deployDeferrer is the deploy store's waiting-deploy capability
-// (*store.PGStore); without it a "Save and deploy" deploys at once.
-type deployDeferrer interface {
-	CreateDeferredDeploy(ctx context.Context, d store.Deploy, req store.DeferredRequest) (store.Deploy, bool, error)
-	CancelDeferredDeploy(ctx context.Context, id, reason string, by store.DeployCanceler) (bool, error)
-}
-
-func (s *Service) deployDeferrer() deployDeferrer {
-	if s.Rollout == nil {
-		return nil
-	}
-	d, _ := s.Rollout.Store.(deployDeferrer)
-	return d
-}
-
-// deferServedBuildDeploy records an environment "Save and deploy" of a
-// service with a live release (Git-backed, or a prebuilt image, w4/m418) as a
-// deploy waiting for the one in flight, answering its
-// id, or "" when nothing is in flight (or the workspace's policy is Override, w4/653) and
-// the save deploys at once. Under Render's Wait the deploy in progress finishes
-// first, and the saved environment then runs on the build it leaves serving:
-// selecting the build serving at save time would replace the deploy in flight,
-// or roll the older build back over it (w4/667). The build is selected when the
-// deploy runs (DeployServedBuild), as a waiting Rollback is opened (w4/652).
+// deferServedBuildDeploy records an environment "Save and deploy" of a as a
+// deploy waiting for the one in flight (rollout.Tracker.DeferServedBuild),
+// answering its id, or "" when the save deploys at once.
 func (s *Service) deferServedBuildDeploy(ctx context.Context, a *appv1alpha1.App) (string, error) {
-	deferrer, appID := s.deployDeferrer(), store.ManagedAppID(a.Labels)
-	if deferrer == nil || appID == "" {
-		return "", nil
-	}
-	if image, err := s.servedArtifact(ctx, a); err != nil || image == "" {
-		return "", err
-	}
-	// A waiting deploy the operator already adopted is in flight: this one
-	// waits behind it rather than replacing it (w8/396, w8/397).
-	d, deferred, err := deferrer.CreateDeferredDeploy(store.WithAdoptedRelease(ctx, a),
-		store.Deploy{AppID: appID, Trigger: store.TriggerConfigChange, TriggeredBy: s.ActingSubject(ctx)},
-		store.DeferredRequest{})
-	if err != nil || !deferred {
-		return "", err
-	}
-	return d.ID, nil
+	id, err := s.Rollout.DeferServedBuild(ctx, a, store.TriggerConfigChange)
+	return id, needsLiveRelease(a, err)
 }
 
 // cancelWaitingDeploy closes the waiting deploy of a save that did not deploy,
@@ -730,15 +695,14 @@ func (s *Service) deferServedBuildDeploy(ctx context.Context, a *appv1alpha1.App
 func (s *Service) cancelWaitingDeploy(ctx context.Context, id string) {
 	ctx, cancel := compensationContext(ctx)
 	defer cancel()
-	if _, err := s.deployDeferrer().CancelDeferredDeploy(ctx, id, "", store.DeployCanceler{}); err != nil {
-		log.Printf("secrets: cancel the waiting deploy %s of an environment save: %v", id, err)
-	}
+	s.Rollout.CancelServedBuild(ctx, id)
 }
 
-// DeployServedBuild runs an environment "Save and deploy" that waited for the
-// deploy in flight (deferServedBuildDeploy): the saved configuration, on the
-// build serving now. ctx names the waiting row (store.WithDeferredDeploy),
-// which the release opened here promotes in place.
+// DeployServedBuild runs an environment "Save and deploy", or an environment
+// group's deploy, that waited for the deploy in flight
+// (rollout.Tracker.DeferServedBuild): the saved configuration, staged group
+// links included, on the build serving now. ctx names the waiting row
+// (store.WithDeferredDeploy), which the release opened here promotes in place.
 func (s *Service) DeployServedBuild(ctx context.Context, a *appv1alpha1.App) error {
 	return s.rollApp(ctx, a, func(a *appv1alpha1.App) error {
 		if a.Spec.Suspended {

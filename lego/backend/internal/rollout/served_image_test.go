@@ -200,23 +200,38 @@ func TestSelectServedBuild(t *testing.T) {
 	}
 }
 
-// A deploy executing or queued is in flight; a live or finished one is not,
-// and with no history nothing is known to be.
+// A deploy executing, or waiting with its release written to the App, is in
+// flight. A live or finished one is not, nor one that only waits at the row
+// level or for its build source's build, and with no history nothing is known
+// to be. Only a written release behind another deploy waits (ReleaseWaits).
 func TestDeployInFlight(t *testing.T) {
 	live := store.Deploy{Status: store.DeployLive, ResolvedImage: servedBuild}
+	building := store.Deploy{Status: store.DeployBuildInProgress, Generation: 4}
+	written := store.Deploy{Status: store.DeployQueued, OverlapPending: true, Generation: 5}
+	row := store.Deploy{Status: store.DeployQueued, OverlapPending: true, Deferred: true}
 	for _, tc := range []struct {
 		name string
 		rows []store.Deploy
 		want bool
+		// waits is ReleaseWaits' answer.
+		waits bool
 	}{
 		{name: "only a live deploy", rows: []store.Deploy{live, {Status: store.DeployCanceled}}},
-		{name: "a build in progress", rows: []store.Deploy{live, {Status: store.DeployBuildInProgress}}, want: true},
+		{name: "a build in progress", rows: []store.Deploy{live, building}, want: true},
 		{name: "a queued deploy", rows: []store.Deploy{live, {Status: store.DeployQueued}}, want: true},
+		{name: "a release waiting behind it", rows: []store.Deploy{live, written, building}, want: true, waits: true},
+		{name: "that release, next once it ended", rows: []store.Deploy{live, written}, want: true},
+		{name: "a row waiting behind it", rows: []store.Deploy{live, row, building}, want: true},
+		{name: "that row, next once it ended", rows: []store.Deploy{live, row}},
+		{name: "a deploy awaiting its source's build", rows: []store.Deploy{live, {Status: store.DeployQueued, AwaitingBuild: true}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			tr := &Tracker{Store: &liveStore{live: tc.rows}}
 			if got, err := tr.DeployInFlight(context.Background(), sourceApp()); err != nil || got != tc.want {
 				t.Fatalf("DeployInFlight = %v, %v; want %v", got, err, tc.want)
+			}
+			if got, err := tr.ReleaseWaits(context.Background(), sourceApp()); err != nil || got != tc.waits {
+				t.Fatalf("ReleaseWaits = %v, %v; want %v", got, err, tc.waits)
 			}
 		})
 	}

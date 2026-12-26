@@ -66,6 +66,27 @@ func TestPGDeployRowKeepsItsNoticeFacts(t *testing.T) {
 	if d := open(WithReleasePlan(ctx, ontoFree), TriggerSettingsChange, first.Generation+4); !d.FreePlanTransition || d.Plan != "free" || d.BlueprintID != "" {
 		t.Fatalf("plan move deploy = %+v, want only the free plan move, on free", d)
 	}
+	// One that waits for the deploy in flight names its sync at once, and still
+	// does when it runs (w34-routine/646).
+	waiting, deferred, err := st.CreateDeferredDeploy(synced, Deploy{AppID: row.ID, Trigger: TriggerBlueprintSync}, DeferredRequest{ServedBuild: true})
+	if err != nil || !deferred {
+		t.Fatalf("CreateDeferredDeploy = %v, %v; want it waiting", deferred, err)
+	}
+	names := func(when string) {
+		t.Helper()
+		got, err := st.GetDeploy(ctx, row.ID, waiting.ID)
+		if err != nil || got.BlueprintID != blueprint || got.BlueprintSyncID != sync || waiting.BlueprintSyncID != sync {
+			t.Fatalf("%s, the sync deploy names blueprint %q sync %q (%v); want %s %s", when, got.BlueprintID, got.BlueprintSyncID, err, blueprint, sync)
+		}
+	}
+	names("waiting")
+	if _, err := st.CancelDeploy(ctx, first.ID, DeployCanceler{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.CreateDeploy(WithDeferredDeploy(ctx, waiting.ID), row.ID, TriggerConfigChange, "", first.Generation+5, CommitInfo{}, ""); err != nil {
+		t.Fatal(err)
+	}
+	names("running")
 	history, err := st.ListDeploys(ctx, row.ID, DeployFilter{})
 	if err != nil {
 		t.Fatal(err)
@@ -79,7 +100,7 @@ func TestPGDeployRowKeepsItsNoticeFacts(t *testing.T) {
 			moves++
 		}
 	}
-	if syncs != 1 || moves != 1 {
-		t.Fatalf("history carries %d sync deploys and %d plan moves, want one each", syncs, moves)
+	if syncs != 2 || moves != 1 {
+		t.Fatalf("history carries %d sync deploys and %d plan moves, want two and one", syncs, moves)
 	}
 }
