@@ -82,15 +82,51 @@ The 2026-07-18 capture above covered the 31 labels of one supplied dashboard fil
 | Render timeline entry | bex wire type | Source | Detail |
 | --- | --- | --- | --- |
 | Build started | `build_started` | control-plane reconciler observing a repo/Dockerfile-backed deploy's BuildKit build phase (ADR034) | deploy id, image |
-| Build ended | `build_ended` | same, once the deploy leaves the build phase | `details.status` = `succeeded`\|`failed`\|`canceled` |
+| Build ended | `build_ended` | same, once the deploy leaves the build phase | `buildStatus` = `succeeded`\|`failed`\|`canceled`, and Render's integer `status` beside it ([w37/m890](#terminal-outcomes-read-live-on-render-w37m890-2026-12-26)) |
 | Pre-deploy started | `pre_deploy_started` | reconciler observing `App.status.preDeploy` (w1/m33), start stamp | deploy id |
-| Pre-deploy ended | `pre_deploy_ended` | same, terminal state | `details.status` = `succeeded`\|`failed` (in addition to `preDeployStatus` still on `deploy_ended`) |
+| Pre-deploy ended | `pre_deploy_ended` | same, terminal state | `preDeployStatus` = `succeeded`\|`failed`\|`canceled`, and Render's integer `status` beside it ([w37/m890](#terminal-outcomes-read-live-on-render-w37m890-2026-12-26)); `deploy_ended` keeps its own `preDeployStatus` |
 | Initial deploy hook started | `initial_deploy_hook_started` | reconciler observing `App.status.initialDeployHook` (w33/m435, w33/m750), start stamp | `details.deployId` |
 | Initial deploy hook ended | `initial_deploy_hook_ended` | same, terminal state | `details.deployId` (REST/MCP); GraphQL `details.status` = `succeeded`\|`failed` |
 | Job run ended | `job_run_ended` | `internal/jobs` syncing a one-off job to a finished state | `details.status` = `succeeded`\|`failed`\|`canceled` (alongside the existing `job_started`/`job_canceled`) |
 | Branch deleted | `branch_deleted` | the GitHub webhook's branch-delete signal (`push` with `deleted:true`, or the `delete` event) — auto-deploy is disabled | deleted branch in `branchFrom` |
 
 Image-backed services (no build phase) emit no `build_*`; services with no pre-deploy command emit no `pre_deploy_*`; a canceled job records `job_run_ended` with status `canceled` beside its `job_canceled` (w6/264: the pinned OpenAPI types Job Run Ended's `status` as the job status enum, `canceled` included, as Cron Job Run Ended's). Each fact is idempotent by `source_key` (`deploy:<id>:build_started`, `job:<id>:run_ended`, `git:<delivery>:<app>:branch_deleted`), so re-observing across resyncs never double-records. To catch branch deletions made through the GitHub UI (not `git push --delete`), the self-hosted GitHub App must also subscribe to the `delete` event ([docs/ADR026-github-integration.md](../ADR026-github-integration.md)).
+
+### Terminal outcomes, read live on Render (w37/m890, 2026-12-26)
+
+**Captured** on 2026-12-26 from 05:04 to 05:09 UTC through Render's public API, with the API key of a disposable Render test workspace. One disposable Starter web service (Node, Oregon, `autoDeploy: no`, built from the public `render-examples/express-hello-world` repository) was created for the capture, deployed six times and deleted 4 minutes 35 seconds after it was created. `GET /v1/services/<service>` then answered 404 `not found: service: <service>`. Billed by the second at Starter's $7 a month, it cost under one cent. Nothing else in the workspace was changed.
+
+| Deploy | Settings | Deploy status |
+| --- | --- | --- |
+| 1, the create's own | build `yarn`, pre-deploy `echo predeploy-ok`, start `node app.js` | `live` |
+| 2 | pre-deploy `exit 1` | `pre_deploy_failed` |
+| 3 | build `exit 1`, pre-deploy restored | `build_failed` |
+| 4 | start `exit 1`, build restored | `update_failed` |
+| 5 | build `sleep 90 && yarn`, canceled while building (`POST /v1/services/<service>/deploys/<deploy>/cancel`) | `canceled` |
+| 6 | pre-deploy `sleep 90`, canceled while it ran | `canceled` |
+
+Each deploy's window was read with `GET /v1/services/<service>/events?startTime=…&endTime=…&limit=100`, and every listed event again with `GET /v1/events/<event>`. There were 32 events: six each of `build_started`, `build_ended`, `deploy_started` and `deploy_ended`, and four each of `pre_deploy_started` and `pre_deploy_ended` (deploys 3 and 5 never reached the pre-deploy step). Every retrieve answer equals its list item's `event` object. The terminal details, by type and outcome, with ids left out:
+
+| Type | Named outcome | `details.status` | `details.reason` |
+| --- | --- | --- | --- |
+| `build_ended` | `buildStatus: succeeded` | `2` | `{}` |
+| `build_ended` | `buildStatus: failed` | `3` | `{"buildFailed": {"id": "<its bld- id>"}, "failure": {"evicted": false, "nonZeroExit": 1}}` |
+| `build_ended` | `buildStatus: canceled` | `4` | `{}` |
+| `deploy_ended` | `deployStatus: succeeded` | `2` | `{}` |
+| `deploy_ended` | `deployStatus: failed`, the build failed | `4` | `{"buildFailed": {"id": "Exited with status 1"}, "failure": {"evicted": false, "nonZeroExit": 1}}` |
+| `deploy_ended` | `deployStatus: failed`, the pre-deploy command failed | `4` | `{"failure": {"evicted": false, "nonZeroExit": 1}}` |
+| `deploy_ended` | `deployStatus: failed`, the start command exited 1 | `4` | `{"failure": {"evicted": false, "nonZeroExit": 1}}` |
+| `deploy_ended` | `deployStatus: canceled`, in the build or the pre-deploy step | `5` | `{}` |
+| `pre_deploy_ended` | `preDeployStatus: succeeded` | `1` | `{}` |
+| `pre_deploy_ended` | `preDeployStatus: failed` | `2` | `{"failure": {"evicted": false, "nonZeroExit": 1}}` |
+| `pre_deploy_ended` | `preDeployStatus: canceled` | `3` | `{}` |
+
+- **`status` is always there, as an integer.** Every terminal event carried it on both reads, a JSON integer, as the pinned schema's deprecated `"type": "integer"` says. The schema lists no values. Each type numbers its outcomes its own way, so the value is no shared enum, and every kind of deploy failure reads `failed` and `4`. No outcome read `1` on `build_ended` or `deploy_ended`, or `3` on `deploy_ended`.
+- **`pre_deploy_ended` names nothing.** All four sent `deployId: ""` and `deployCommandExecutionId: ""`. Their `pre_deploy_started` named the deploy (`dep-…`) and an execution id of its own kind (`dce-…`, not the deploy's). The schema requires both as strings and says nothing of empty ones.
+- **Only the first deploy's started events carry `trigger`.** The create's deploy sent `trigger` on `deploy_started` and `build_started` (`firstBuild: true`, the five other flags false). The five deploys triggered with `POST /v1/services/<service>/deploys` sent no `trigger`, though both members list it as required.
+- **`timestamp` carries the fraction of a second,** trimmed as Go's RFC3339Nano trims it (`…T05:05:03.536704Z`, `…T05:06:49.5293Z`, `…T05:06:08Z`), on both reads.
+
+**bex (w37/m890):** bex sent no `status` on the three types, an omission the conformance allowlist excused on both reads (w3/m302). It now sends the integer above for each recorded outcome on `list-events`, `retrieve-event` and MCP's `list_events` and `get_service_event` (`renderEndStatuses`, `lego/backend/internal/events/rest.go`; `TestTerminalEventStatusReadsAsRendersOnBothReads`). A deploy's outcome folds every failure status (`build_failed`, `pre_deploy_failed`, `update_failed` and the rest) into `failed` and `deactivated` into `succeeded` (`store.RenderDeployStatus`), so each reads Render's value for its outcome, rows recorded before this change included. GraphQL keeps its own string `status`. The reasons match bex's since w6/396 and w33/m751, except one: bex's rollout that exited 1 also sends `earlyExit: true` ([w37/058](../../.pm/w37/058.md)). The other differences are filed: [w37/057](../../.pm/w37/057.md) (the pre-deploy ids), [w37/059](../../.pm/w37/059.md) (the timestamp fraction) and [w37/060](../../.pm/w37/060.md) (the started events' `trigger`).
 
 ### Node loss: `server_hardware_failure` (w5/m142, 2026-10-25)
 

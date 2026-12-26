@@ -373,11 +373,11 @@ func TestLifecycleFactStatusAcrossSurfaces(t *testing.T) {
 	if err := json.Unmarshal(res.Body.Bytes(), &rest); err != nil || len(rest) != 1 {
 		t.Fatalf("REST events = %s (err %v)", res.Body.String(), err)
 	}
-	// REST and MCP speak Render's buildStatus and never send the string in
-	// status, which Render types as an integer (w3/m302); GraphQL keeps its
-	// own status field.
-	if d := rest[0].Event.Details; rest[0].Event.Type != events.TypeBuildEnded || d["buildStatus"] != "failed" || d["status"] != nil {
-		t.Errorf("REST build_ended details = %+v, want type=build_ended buildStatus=failed and no status", rest[0].Event)
+	// REST and MCP speak Render's buildStatus, with Render's integer status
+	// beside it (3, a failed build, w37/m890) and never the string; GraphQL
+	// keeps its own status field.
+	if d := rest[0].Event.Details; rest[0].Event.Type != events.TypeBuildEnded || d["buildStatus"] != "failed" || d["status"] != float64(3) {
+		t.Errorf("REST build_ended details = %+v, want type=build_ended buildStatus=failed and status 3", rest[0].Event)
 	}
 
 	gqlData := gql(t, h, `{ serviceEvents(serviceId: "web", startTime: "2026-07-01T00:00:00Z") { type details { status } } }`)
@@ -390,8 +390,81 @@ func TestLifecycleFactStatusAcrossSurfaces(t *testing.T) {
 	}
 
 	mcpEvents := callListServiceEvents(t, srv, map[string]any{"serviceId": "web", "startTime": "2026-07-01T00:00:00Z"})
-	if len(mcpEvents) != 1 || mcpEvents[0].Event.Details["buildStatus"] != "failed" || mcpEvents[0].Event.Details["status"] != nil {
-		t.Errorf("MCP build_ended details = %+v, want buildStatus=failed and no status", mcpEvents)
+	if len(mcpEvents) != 1 || mcpEvents[0].Event.Details["buildStatus"] != "failed" || mcpEvents[0].Event.Details["status"] != float64(3) {
+		t.Errorf("MCP build_ended details = %+v, want buildStatus=failed and status 3", mcpEvents)
+	}
+}
+
+// TestTerminalEventStatusReadsAsRendersOnBothReads pins w37/m890: Render's
+// build_ended, deploy_ended and pre_deploy_ended carry a deprecated integer
+// status beside the named outcome, numbered per type, and the same on
+// list-events and retrieve-event (read live 2026-12-26,
+// docs/render-artifacts/service-events.md). bex sends that value for each
+// recorded outcome on REST's two reads and MCP's two tools; every deploy
+// failure kind reads as Render's one failed value, and a deactivated deploy as
+// the success it was. serverWith checks each response against the pinned
+// members, which require status, so a row that lost it fails there too.
+func TestTerminalEventStatusReadsAsRendersOnBothReads(t *testing.T) {
+	baseAt := time.Date(2026, 12, 26, 5, 0, 0, 0, time.UTC)
+	exit1 := int32(1)
+	cases := []struct {
+		row        store.ServiceEventRow
+		wantType   string
+		wantNamed  string // buildStatus, deployStatus or preDeployStatus
+		wantStatus float64
+	}{
+		{row: store.ServiceEventRow{Source: store.EventSourceFact, FactType: string(store.EventFactBuildEnded), FactStatus: store.EventStatusSucceeded}, wantType: events.TypeBuildEnded, wantNamed: "succeeded", wantStatus: 2},
+		{row: store.ServiceEventRow{Source: store.EventSourceFact, FactType: string(store.EventFactBuildEnded), FactStatus: store.EventStatusFailed, FactExitCode: &exit1}, wantType: events.TypeBuildEnded, wantNamed: "failed", wantStatus: 3},
+		{row: store.ServiceEventRow{Source: store.EventSourceFact, FactType: string(store.EventFactBuildEnded), FactStatus: store.EventStatusCanceled}, wantType: events.TypeBuildEnded, wantNamed: "canceled", wantStatus: 4},
+		{row: store.ServiceEventRow{Source: store.EventSourceFact, FactType: string(store.EventFactPreDeployEnded), FactStatus: store.EventStatusSucceeded}, wantType: events.TypePreDeployEnded, wantNamed: "succeeded", wantStatus: 1},
+		{row: store.ServiceEventRow{Source: store.EventSourceFact, FactType: string(store.EventFactPreDeployEnded), FactStatus: store.EventStatusFailed, PreDeployEnd: store.DeployEnd{ExitCode: &exit1}}, wantType: events.TypePreDeployEnded, wantNamed: "failed", wantStatus: 2},
+		{row: store.ServiceEventRow{Source: store.EventSourceFact, FactType: string(store.EventFactPreDeployEnded), FactStatus: store.EventStatusCanceled}, wantType: events.TypePreDeployEnded, wantNamed: "canceled", wantStatus: 3},
+		{row: store.ServiceEventRow{Source: store.EventSourceDeploy, Phase: store.EventPhaseEnded, Status: store.DeployLive}, wantType: events.TypeDeployEnded, wantNamed: "succeeded", wantStatus: 2},
+		{row: store.ServiceEventRow{Source: store.EventSourceDeploy, Phase: store.EventPhaseEnded, Status: store.DeployDeactivated}, wantType: events.TypeDeployEnded, wantNamed: "succeeded", wantStatus: 2},
+		{row: store.ServiceEventRow{Source: store.EventSourceDeploy, Phase: store.EventPhaseEnded, Status: store.DeployBuildFailed, End: store.DeployEnd{ExitCode: &exit1}}, wantType: events.TypeDeployEnded, wantNamed: "failed", wantStatus: 4},
+		{row: store.ServiceEventRow{Source: store.EventSourceDeploy, Phase: store.EventPhaseEnded, Status: store.DeployPreDeployFailed, PreDeployStatus: store.PreDeployFailed, PreDeployEnd: store.DeployEnd{ExitCode: &exit1}}, wantType: events.TypeDeployEnded, wantNamed: "failed", wantStatus: 4},
+		{row: store.ServiceEventRow{Source: store.EventSourceDeploy, Phase: store.EventPhaseEnded, Status: store.DeployUpdateFailed, End: store.DeployEnd{ExitCode: &exit1}}, wantType: events.TypeDeployEnded, wantNamed: "failed", wantStatus: 4},
+		{row: store.ServiceEventRow{Source: store.EventSourceDeploy, Phase: store.EventPhaseEnded, Status: store.DeployCanceled}, wantType: events.TypeDeployEnded, wantNamed: "canceled", wantStatus: 5},
+	}
+	namedKey := map[string]string{events.TypeBuildEnded: "buildStatus", events.TypeDeployEnded: "deployStatus", events.TypePreDeployEnded: "preDeployStatus"}
+	rows := make([]store.ServiceEventRow, 0, len(cases))
+	for i, tc := range cases {
+		row := tc.row
+		// Newest first, as the list answers, and one deploy per row.
+		row.DeployID = fmt.Sprintf("dep-%020d", i+1)
+		row.Key, row.At = fmt.Sprintf("%s:%s:%d", row.Source, tc.wantType, i), baseAt.Add(-time.Duration(i)*time.Minute)
+		rows = append(rows, row)
+	}
+	base := &core.Base{Client: fakeClient(eventsApp()), Namespace: "default", Authz: &fakeChecker{allow: true}}
+	h, srv := serverWith(t, base, Deps{EventStore: &fakeEventStore{rows: rows}})
+
+	check := func(label string, i int, ev wireEvent) {
+		t.Helper()
+		tc := cases[i]
+		if ev.Type != tc.wantType || ev.Details[namedKey[tc.wantType]] != tc.wantNamed || ev.Details["status"] != tc.wantStatus {
+			t.Errorf("%s[%d] = %s %v, want %s %s=%s status=%v", label, i, ev.Type, ev.Details, tc.wantType, namedKey[tc.wantType], tc.wantNamed, tc.wantStatus)
+		}
+	}
+	const types = "build_ended,deploy_ended,pre_deploy_ended"
+	res := do(t, h, "GET", "/v1/services/web/events?type="+types+"&startTime=2026-12-25T00:00:00Z", testToken, "")
+	var list []restEvent
+	if res.Code != http.StatusOK || json.Unmarshal(res.Body.Bytes(), &list) != nil || len(list) != len(cases) {
+		t.Fatalf("REST list-events: %d %s", res.Code, res.Body.String())
+	}
+	mcpList := callListServiceEvents(t, srv, map[string]any{"serviceId": "web", "type": types, "startTime": "2026-12-25T00:00:00Z"})
+	if len(mcpList) != len(cases) {
+		t.Fatalf("MCP list_service_events = %d events, want %d", len(mcpList), len(cases))
+	}
+	for i, item := range list {
+		check("REST list-events", i, item.Event)
+		one := do(t, h, "GET", "/v1/events/"+item.Event.ID, testToken, "")
+		var got wireEvent
+		if one.Code != http.StatusOK || json.Unmarshal(one.Body.Bytes(), &got) != nil {
+			t.Fatalf("REST retrieve-event[%d]: %d %s", i, one.Code, one.Body.String())
+		}
+		check("REST retrieve-event", i, got)
+		check("MCP list_service_events", i, mcpList[i].Event)
+		check("MCP get_service_event", i, callGetServiceEvent(t, srv, item.Event.ID))
 	}
 }
 

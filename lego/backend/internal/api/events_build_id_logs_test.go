@@ -120,8 +120,8 @@ func TestBuildEndedEventBuildIDDrivesBuildLogFilter(t *testing.T) {
 	base := &core.Base{Client: fakeClient(app), Namespace: "default", Authz: &fakeChecker{allow: true}}
 	// serverWith validates every response against Render's pinned OpenAPI spec.
 	// srv.Handler() serves the exact same server for retrieve-event on the
-	// ended members whose only documented omission is Render's deprecated
-	// integer status (pinned per member by TestRenderEventDetailsMatchTheirMember).
+	// ended members, which carry every field Render's members require (pinned
+	// per member by TestRenderEventDetailsMatchTheirMember).
 	h, srv := serverWith(t, base, Deps{
 		EventStore:     evStore,
 		DeployStore:    deployStore,

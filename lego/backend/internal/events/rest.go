@@ -45,11 +45,12 @@ import (
 //	event             id (evt-…), timestamp, serviceId, type, details — all five
 //	                  present on every item, as Render marks them required
 //
+// deploy_ended, build_ended and pre_deploy_ended carry Render's deprecated
+// integer status beside deployStatus / buildStatus / preDeployStatus, with the
+// values Render's own events read (renderEndStatuses, w37/m890).
+//
 // Diverging, deliberately:
 //
-//   - Render's `status` (deprecated integer) is not emitted on deploy_ended,
-//     build_ended or pre_deploy_ended; deployStatus / buildStatus /
-//     preDeployStatus, its replacements, are.
 //   - Required fields bex does not record are omitted, never invented: an
 //     actor's email, a deleted branch's successor, autoscaling criteria of
 //     pre-w4/m335 rows, and the disk, maintenance-mode and auto-deploy facts
@@ -93,11 +94,11 @@ type renderDetails struct {
 	CancelReason string `json:"cancelReason,omitempty"`
 	// StallReason is why an OPEN deploy is not progressing (w4/m112). bex extra.
 	StallReason string `json:"stallReason,omitempty"`
-	// Status is a run's terminal outcome on job_run_ended and
-	// cron_job_run_ended. build_ended and pre_deploy_ended carry theirs as
-	// buildStatus / preDeployStatus, Render's keys; Render's integer status
-	// there is deprecated and not emitted (w3/m302).
-	Status string `json:"status,omitempty"`
+	// Status is a run's terminal outcome, a string, on job_run_ended and
+	// cron_job_run_ended, and Render's deprecated integer beside the named
+	// outcome on deploy_ended, build_ended and pre_deploy_ended
+	// (renderEndStatus, w37/m890). nil omits it.
+	Status any `json:"status,omitempty"`
 	// BuildStatus is build_ended's succeeded|failed|canceled (w7/m66).
 	BuildStatus string `json:"buildStatus,omitempty"`
 	// BuildID is Render's buildId (w9/m345, w4/m510, w4/710): for
@@ -452,6 +453,36 @@ func renderCronRunStatus(status string) string {
 	return status
 }
 
+// renderEndStatuses is Render's deprecated integer status on deploy_ended,
+// build_ended and pre_deploy_ended for each named outcome, as Render's
+// list-events and retrieve-event both read it live (w37/m890, 2026-12-26,
+// docs/render-artifacts/service-events.md). The pinned OpenAPI types it as an
+// integer and lists no values. Each type numbers its outcomes its own way.
+var renderEndStatuses = map[string]map[string]int{
+	TypeBuildEnded:     {store.EventStatusSucceeded: 2, store.EventStatusFailed: 3, store.EventStatusCanceled: 4},
+	TypeDeployEnded:    {store.EventStatusSucceeded: 2, store.EventStatusFailed: 4, store.EventStatusCanceled: 5},
+	TypePreDeployEnded: {store.EventStatusSucceeded: 1, store.EventStatusFailed: 2, store.EventStatusCanceled: 3},
+}
+
+// renderEndStatus is the integer status of an eventType that ended with
+// outcome, or nil, which leaves status out, for an outcome Render's events
+// were not read with.
+func renderEndStatus(eventType, outcome string) any {
+	if n, ok := renderEndStatuses[eventType][outcome]; ok {
+		return n
+	}
+	return nil
+}
+
+// stringStatus is a run's string status, or nil, which leaves status out,
+// when none was recorded.
+func stringStatus(status string) any {
+	if status == "" {
+		return nil
+	}
+	return status
+}
+
 func toRenderEvent(e Event) renderEvent {
 	d := renderDetails{
 		DeployID:                 e.Details.DeployID,
@@ -536,7 +567,7 @@ func renderRunDetails(d *renderDetails, e *Event) {
 		d.Message = cmp.Or(e.Details.Message, store.DefaultArtifactFetchFailedMessage)
 		d.Image, d.ReasonCode, d.DeployID = "", "", ""
 	case TypeJobRunEnded:
-		d.Status, d.JobID = e.Details.Status, e.Details.JobID
+		d.Status, d.JobID = stringStatus(e.Details.Status), e.Details.JobID
 		if reason := toFailureReason(e.Type, e.Details); reason != nil {
 			d.Reason = reason
 		}
@@ -556,12 +587,12 @@ func renderRunDetails(d *renderDetails, e *Event) {
 		d.CronJobRunID = e.Details.CronJobRunID
 	case TypeCronJobRunEnded:
 		d.CronJobRunID = e.Details.CronJobRunID
-		d.Status = renderCronRunStatus(e.Details.Status)
+		d.Status = stringStatus(renderCronRunStatus(e.Details.Status))
 		if reason := toFailureReason(e.Type, e.Details); reason != nil {
 			d.Reason = reason
 		}
 	case TypeBuildEnded:
-		d.BuildStatus = e.Details.Status
+		d.BuildStatus, d.Status = e.Details.Status, renderEndStatus(e.Type, e.Details.Status)
 		if e.Details.EndReason != nil {
 			d.Reason = e.Details.EndReason
 		}
@@ -571,11 +602,12 @@ func renderRunDetails(d *renderDetails, e *Event) {
 			d.ReasonCode = ""
 		}
 	case TypePreDeployEnded:
-		d.PreDeployStatus = e.Details.Status
+		d.PreDeployStatus, d.Status = e.Details.Status, renderEndStatus(e.Type, e.Details.Status)
 		if e.Details.EndReason != nil {
 			d.Reason = e.Details.EndReason
 		}
 	case TypeDeployEnded:
+		d.Status = renderEndStatus(e.Type, e.Details.DeployStatus)
 		if e.Details.EndReason != nil {
 			d.Reason = e.Details.EndReason
 		}

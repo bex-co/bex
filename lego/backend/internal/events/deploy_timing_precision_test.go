@@ -21,7 +21,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -118,12 +117,10 @@ func TestDeployEventTimingPreservesSubSecondPrecision(t *testing.T) {
 		for _, item := range page {
 			assertTiming(t, "REST list "+item.Event.Type, item.Event.Details)
 		}
-		// Pinned Render OpenAPI schema validation: only the known deprecated
-		// integer `status` omission on deploy_ended (row 0) may appear.
-		got := rendertest.Validate(spec.Operation("list-events"), rec.Code, rec.Header(), rec.Body.Bytes())
-		want := []string{"/0/event" + rendertest.MissingEventDetail(TypeDeployEnded, "status")}
-		if !slices.Equal(got, want) {
-			t.Errorf("list-events schema violations = %q, want %q", got, want)
+		// Pinned Render OpenAPI schema validation: deploy_ended carries
+		// Render's integer status since w37/m890, so nothing is missing.
+		if got := rendertest.Validate(spec.Operation("list-events"), rec.Code, rec.Header(), rec.Body.Bytes()); len(got) != 0 {
+			t.Errorf("list-events schema violations = %q, want none", got)
 		}
 	})
 
@@ -142,10 +139,8 @@ func TestDeployEventTimingPreservesSubSecondPrecision(t *testing.T) {
 			t.Fatal(err)
 		}
 		assertTiming(t, "REST retrieve deploy_ended", ev.Details)
-		got := rendertest.Validate(spec.Operation("retrieve-event"), rec.Code, rec.Header(), rec.Body.Bytes())
-		want := []string{rendertest.MissingEventDetail(TypeDeployEnded, "status")}
-		if !slices.Equal(got, want) {
-			t.Errorf("retrieve-event schema violations = %q, want %q", got, want)
+		if got := rendertest.Validate(spec.Operation("retrieve-event"), rec.Code, rec.Header(), rec.Body.Bytes()); len(got) != 0 {
+			t.Errorf("retrieve-event schema violations = %q, want none", got)
 		}
 	})
 

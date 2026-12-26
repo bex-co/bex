@@ -172,7 +172,7 @@ func TestCronJobRunStartedCarriesItsRunID(t *testing.T) {
 // GET /v1/cron-jobs/{id}/runs for the same run; a canceled run keeps
 // "canceled", and job_run_ended keeps succeeded|failed|canceled.
 func TestCronJobRunEndedStatusUsesTheRunEnum(t *testing.T) {
-	status := func(factType, fact string) string {
+	status := func(factType, fact string) any {
 		row := store.ServiceEventRow{
 			Key: "k:" + factType + fact, Source: store.EventSourceFact, FactType: factType, FactStatus: fact, FactRunID: "crr-x",
 		}
@@ -187,16 +187,39 @@ func TestCronJobRunEndedStatusUsesTheRunEnum(t *testing.T) {
 			t.Errorf("cron_job_run_ended %s -> %q, want %q", fact, got, want)
 		}
 	}
-	// build_ended carries its outcome as Render's buildStatus, never as the
-	// integer-typed status (w3/m302).
+	// build_ended carries its outcome as Render's buildStatus, with the
+	// integer Render's own events read in status beside it (w37/m890).
 	built := toRenderEvent(view(store.ServiceEventRow{
 		Key: "k:build", Source: store.EventSourceFact, FactType: TypeBuildEnded, FactStatus: store.EventStatusFailed,
 	}, "srv-1")).Details
-	if built.BuildStatus != store.EventStatusFailed || built.Status != "" {
-		t.Errorf("build_ended failed -> buildStatus %q status %q, want buildStatus failed and no status", built.BuildStatus, built.Status)
+	if built.BuildStatus != store.EventStatusFailed || built.Status != 3 {
+		t.Errorf("build_ended failed -> buildStatus %q status %v, want buildStatus failed and status 3", built.BuildStatus, built.Status)
 	}
 	if got := status(TypeJobRunEnded, store.EventStatusSucceeded); got != store.EventStatusSucceeded {
 		t.Errorf("job_run_ended succeeded -> %q, want it unchanged", got)
+	}
+}
+
+// w37/m890: status is an interface since it carries an integer on the
+// terminal deploy events and a string on run events, so an outcome with no
+// value must still leave the key out, never send `"status":null` or
+// `"status":""`. Render read its integer only for succeeded, failed and
+// canceled; a row with no outcome sends none rather than a guessed one.
+func TestStatusIsLeftOutWhenNoValueIsKnown(t *testing.T) {
+	for _, row := range []store.ServiceEventRow{
+		{Key: "k:build", Source: store.EventSourceFact, FactType: TypeBuildEnded},
+		{Key: "k:pre", Source: store.EventSourceFact, FactType: TypePreDeployEnded, FactStatus: store.PreDeployRunning},
+		{Key: "k:job", Source: store.EventSourceFact, FactType: TypeJobRunEnded, FactRunID: "job-1"},
+		{Key: "k:cron", Source: store.EventSourceFact, FactType: TypeCronJobRunEnded, FactRunID: "crr-1"},
+	} {
+		ev := toRenderEvent(view(row, "srv-1"))
+		body, err := json.Marshal(ev.Details)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(body), `"status"`) {
+			t.Errorf("%s with no outcome: details %s carry status, want it left out", ev.Type, body)
+		}
 	}
 }
 

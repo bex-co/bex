@@ -69,8 +69,10 @@ import (
 // entry that excused every bex-named type now excuses one only in the
 // response to that request. Round 14 (w2/m1156) lowered it to 23: the
 // re-pinned postgresVersion enum lists 19, which drops the three entries that
-// excused it.
-const allowlistSize = 23
+// excused it. w37/m890 lowered it to 18: deploy_ended, build_ended and
+// pre_deploy_ended send the integer status Render's own events read, which
+// retires its three list-events and two retrieve-event entries.
+const allowlistSize = 18
 
 func TestAllowlistOnlyShrinks(t *testing.T) {
 	n := 0
@@ -409,9 +411,9 @@ func TestWrap(t *testing.T) {
 		}
 	})
 	t.Run("an allowlisted divergence does not fail", func(t *testing.T) {
-		// deploy_ended's deprecated integer status is a recorded omission.
-		body := `[{"event":{"id":"evt-00000000000000000001","serviceId":"srv-x","timestamp":"2026-01-02T00:00:00Z","type":"deploy_ended","details":{"deployId":"dep-1","deployStatus":"succeeded","reason":{}}},"cursor":"c"}]`
-		missing := MissingEventDetail("deploy_ended", "status")
+		// disk_snapshot_restored's diskId is a recorded omission.
+		body := `[{"event":{"id":"evt-00000000000000000001","serviceId":"srv-x","timestamp":"2026-01-02T00:00:00Z","type":"disk_snapshot_restored","details":{"snapshotCreatedAt":"2026-01-01T00:00:00Z","triggeredByUser":"usr-1"}},"cursor":"c"}]`
+		missing := MissingEventDetail("disk_snapshot_restored", "diskId")
 		if v := Validate(c.Operation("list-events"), http.StatusOK, jsonHeader, []byte(body)); !slices.ContainsFunc(v, func(e string) bool { return strings.Contains(e, missing) }) {
 			t.Fatalf("Validate = %q, want the omission %q to excuse", v, missing)
 		}

@@ -1,18 +1,18 @@
 # w37 · m890 — Match Render’s terminal deploy-event payloads
 
-**Worker:** worker37 **Goal:** Both service event REST reads match the verified terminal event payload by kind and outcome. **Status:** todo (on 2026-12-25 the user added a disposable Render workspace's `RENDER_API_KEY` to `.env` and allowed a short-lived paid Starter service for the pre-deploy captures)
+**Worker:** worker37 **Goal:** Both service event REST reads match the verified terminal event payload by kind and outcome. **Status:** done (2026-12-26)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| t001 | [Capture terminal build, deploy and pre-deploy events on Render](t001.md) | 45m | — |
-| t002 | [Map confirmed terminal status values from stored outcomes](t002.md) | 65m | t001 |
-| t003 | [Align the event read contracts and conformance fixtures](t003.md) | 40m | t002 |
-| t004 | [Render parity](t004.md) | 30m | t003 |
-| t005 | [Simplify](t005.md) | 20m | t004 |
-| t006 | [Test coverage](t006.md) | 30m | t004 |
-| t007 | [Closeout](t007.md) | 15m | t006 |
+| t001 | [Capture terminal build, deploy and pre-deploy events on Render](done/t001.md) — **DONE** | 45m | — |
+| t002 | [Map confirmed terminal status values from stored outcomes](done/t002.md) — **DONE** | 65m | t001 |
+| t003 | [Align the event read contracts and conformance fixtures](done/t003.md) — **DONE** | 40m | t002 |
+| t004 | [Render parity](done/t004.md) — **DONE** | 30m | t003 |
+| t005 | [Simplify](done/t005.md) — **DONE** | 20m | t004 |
+| t006 | [Test coverage](done/t006.md) — **DONE** | 30m | t004 |
+| t007 | [Closeout](done/t007.md) — **DONE** | 15m | t006 |
 
 ## Definition of done
 
@@ -20,8 +20,8 @@ Both service event REST reads match the verified terminal event payload by kind 
 
 ## Source + Goal linkage
 
-- **Source:** /pm-brainstorm for w37, [ADR018 — Service event types and details](../../../docs/ADR018/api-contract.md#allowlisted-response-schema-divergences-w3-routinem272).
-- **Goal linkage:** [ADR008 Render parity first](../../../docs/ADR008-vision.md#render-parity-first). Includes a Render parity task for REST.
+- **Source:** /pm-brainstorm for w37, [ADR018 — Service event types and details](../../../../docs/ADR018/api-contract.md#allowlisted-response-schema-divergences-w3-routinem272).
+- **Goal linkage:** [ADR008 Render parity first](../../../../docs/ADR008-vision.md#render-parity-first). Includes a Render parity task for REST.
 - **Expected outcome:** Both service event REST reads match the verified terminal event payload by kind and outcome.
 - **Why now:** w33/m750 closed the initial hook event fields. The deprecated integer status is still recorded as missing in the pinned contract.
 
@@ -40,3 +40,7 @@ Both service event REST reads match the verified terminal event payload by kind 
 - **约束：** 只读取 `RENDER_API_KEY` 这一个变量，永远不打印 `.env` 或 key。抓包写进 `docs/render-artifacts/` 前，去掉 Render 的服务 id、工作区 id、邮箱等标识（或换成占位符）。不在这个工作区留下长期运行或付费的资源。
 - **剩余条件：** 无。
 - **worker 下一步与验收：** 从 w37/m890/t001 开始，按抓到的真实负载实现；验收以本里程碑的 Definition of done 为准，服务删除后返回 404。
+
+## Closeout (2026-12-26)
+
+Done. A disposable Starter service's six deploys on Render settled the integer `status` on `build_ended` (2, 3, 4), `deploy_ended` (2, 4, 5) and `pre_deploy_ended` (1, 2, 3) for succeeded, failed and canceled, the same on `list-events` and `retrieve-event` ([capture](../../../../docs/render-artifacts/service-events.md#terminal-outcomes-read-live-on-render-w37m890-2026-12-26)). bex's REST reads and MCP send it from each event's recorded outcome, and the five allowlist entries that excused its absence are gone. The service lived 4 minutes 35 seconds and answered 404 once deleted. The differences the capture found beyond `status` are filed as [w37/057](../../057.md), [w37/058](../../058.md), [w37/059](../../059.md) and [w37/060](../../060.md).

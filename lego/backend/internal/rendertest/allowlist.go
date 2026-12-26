@@ -105,12 +105,11 @@ var Allowlist = map[string][]Divergence{
 	// asks for bex's as well (w22/m984), so a bex-named type is excused only
 	// in the response to that request; each event's details are checked
 	// against the member its type names (w3/m302), and these are the
-	// Render-required fields bex does not record.
+	// Render-required fields bex does not record. The deprecated integer
+	// status of deploy_ended, build_ended and pre_deploy_ended is no longer
+	// one: bex sends the values Render's events read (w37/m890).
 	"list-events": join(
 		[]Divergence{{Contains: `event/type: "`, ADR018: RowEvents, Suite: SuiteAPI, Query: IncludeBexEvents, Extension: true}},
-		eventDetails(SuiteAPI, "deploy_ended", "status"),
-		eventDetails(SuiteAPI, "build_ended", "status"),
-		eventDetails(SuiteAPI, "pre_deploy_ended", "status"),
 		eventDetails(SuiteAPI, "suspender_added", "suspendedByUser/email"),
 		eventDetails(SuiteAPI, "disk_snapshot_restored", "diskId"),
 	),
@@ -118,18 +117,11 @@ var Allowlist = map[string][]Divergence{
 	// in details.oneOf (and list-events lists both in eventTypeParam), yet
 	// retrieve-event's properties.type.enum reuses the 68-value webhook enum
 	// and omits both (w33/m750). Each entry excuses only that value and fails
-	// as unexercised once a re-pin adds it to retrieve-event's enum. The
-	// deprecated integer status on deploy_ended and pre_deploy_ended is the
-	// same already-recorded omission list-events carries (w3/m302, exercised
-	// on retrieve-event since w33/m751).
-	"retrieve-event": join(
-		[]Divergence{
-			{Contains: `/type: "initial_deploy_hook_started" is not in the documented enum`, ADR018: RowEvents, Suite: SuiteAPI},
-			{Contains: `/type: "initial_deploy_hook_ended" is not in the documented enum`, ADR018: RowEvents, Suite: SuiteAPI},
-		},
-		eventDetails(SuiteAPI, "deploy_ended", "status"),
-		eventDetails(SuiteAPI, "pre_deploy_ended", "status"),
-	),
+	// as unexercised once a re-pin adds it to retrieve-event's enum.
+	"retrieve-event": {
+		{Contains: `/type: "initial_deploy_hook_started" is not in the documented enum`, ADR018: RowEvents, Suite: SuiteAPI},
+		{Contains: `/type: "initial_deploy_hook_ended" is not in the documented enum`, ADR018: RowEvents, Suite: SuiteAPI},
+	},
 }
 
 // eventDetails is the missing-field entries for one event type's details.
