@@ -52,7 +52,7 @@ export function SessionSecrets({ session }: { session: AgentSessionView }) {
         <Button
           type="button"
           variant="link"
-          className="text-muted-foreground h-auto gap-1 p-0 text-xs font-normal"
+          className="text-muted-foreground h-auto gap-1 p-0 text-xs font-normal has-[>svg]:px-0"
           title={rows.map((row) => `${row.name} · ${row.source}`).join(", ")}
           data-testid="session-applied-secrets"
         >

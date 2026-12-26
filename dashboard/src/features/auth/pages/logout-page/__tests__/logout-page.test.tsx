@@ -47,6 +47,16 @@ describe("LogoutPage", () => {
     expect(endBrowserSession).not.toHaveBeenCalled();
   });
 
+  it("spaces the Sign out icon by the button's own gap alone", () => {
+    render(<LogoutPage />);
+
+    const button = screen.getByRole("button", { name: "Sign out" });
+    expect(button).toHaveClass("gap-2");
+    expect(button.querySelector("svg")?.getAttribute("class")).not.toMatch(
+      /\bm[lrx]-/,
+    );
+  });
+
   it("ends the session and leaves for login only after a successful provider response", async () => {
     endBrowserSession.mockResolvedValue(undefined);
 

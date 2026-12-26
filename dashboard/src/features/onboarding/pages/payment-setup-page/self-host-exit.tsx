@@ -118,7 +118,7 @@ export function SelfHostExit() {
       <Button
         type="button"
         variant="link"
-        className="h-auto p-0 font-medium text-primary"
+        className="h-auto p-0 font-medium text-primary has-[>svg]:px-0"
         onClick={() => setOpen(true)}
       >
         <GithubIcon aria-hidden="true" className="size-4" />

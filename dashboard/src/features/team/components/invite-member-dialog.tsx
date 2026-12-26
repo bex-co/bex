@@ -217,7 +217,7 @@ export function InviteMemberDialog({
                 <Button
                   type="button"
                   variant="link"
-                  className="h-auto p-0"
+                  className="h-auto p-0 has-[>svg]:px-0"
                   onClick={handleUpgrade}
                 >
                   {t("team.inviteErrorPlanCta")}

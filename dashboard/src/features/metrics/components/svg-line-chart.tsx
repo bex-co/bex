@@ -758,7 +758,7 @@ export function ChartLegend({
         <Button
           type="button"
           variant="link"
-          className="h-auto gap-1.5 p-0 text-xs font-normal"
+          className="h-auto gap-1.5 p-0 text-xs font-normal has-[>svg]:px-0"
           aria-expanded={expanded}
           aria-controls={id}
           onClick={() => setExpanded((open) => !open)}

@@ -311,7 +311,9 @@ describe("InviteMemberDialog seats", () => {
       "Workspace’s seat limit exceeded. Please upgrade or omit an email address.",
     );
 
-    await user.click(screen.getByRole("button", { name: /Change plan/ }));
+    const upgrade = screen.getByRole("button", { name: /Change plan/ });
+    expect(upgrade).toHaveClass("has-[>svg]:px-0");
+    await user.click(upgrade);
     expect(mockNavigate).toHaveBeenCalledWith({
       to: "/billing/update-plan",
       search: { plan: "professional", next: "/" },

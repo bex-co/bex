@@ -135,7 +135,7 @@ export default function LogoutPage() {
                 {t("auth.logoutCancel")}
               </Button>
               <Button onClick={() => void performLogout()}>
-                <LogOut className="mr-2 h-4 w-4" />
+                <LogOut />
                 {t("auth.logoutConfirm")}
               </Button>
             </div>

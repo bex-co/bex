@@ -192,7 +192,7 @@ function AdminAppCard({
           </PermissionTooltip>
         )}
         {copy.docsUrl ? (
-          <Button asChild variant="link" size="sm" className="px-0">
+          <Button asChild variant="link" size="sm" className="has-[>svg]:px-0">
             <a href={copy.docsUrl} target="_blank" rel="noreferrer">
               {t("databases.adminAppDocs")}
               <ExternalLink />

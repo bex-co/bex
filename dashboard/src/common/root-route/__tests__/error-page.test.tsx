@@ -16,6 +16,7 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PRELOAD_RELOAD_KEY } from "@/common/lib/preload-error-reload";
 import ErrorPage from "../error-page";
+import NotFoundPage from "../not-found-page";
 
 describe("route error retry", () => {
   it("retries a failed beforeLoad and preserves the cold destination", async () => {
@@ -199,4 +200,46 @@ describe("route error message", () => {
     expect(await screen.findByText(shown)).toBeVisible();
     expect(screen.getByRole("button", { name: "Try again" })).toBeVisible();
   });
+});
+
+describe("the ways out of a lost page", () => {
+  it.each([
+    ["error", "/lost"],
+    ["not-found", "/nowhere"],
+  ])(
+    "spaces the %s page's icons by the button's own gap alone",
+    async (_, path) => {
+      const root = createRootRoute({ component: Outlet });
+      const lost = createRoute({
+        getParentRoute: () => root,
+        path: "/lost",
+        beforeLoad: () => {
+          throw new Error("Memberships unavailable");
+        },
+      });
+      const router = createRouter({
+        routeTree: root.addChildren([lost]),
+        history: createMemoryHistory({ initialEntries: [path] }),
+        defaultErrorComponent: ErrorPage,
+        defaultNotFoundComponent: NotFoundPage,
+        defaultPendingMinMs: 0,
+      });
+      // React and the router report the intentional boundary failure.
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      vi.spyOn(console, "warn").mockImplementation(() => {});
+      try {
+        render(<RouterProvider router={router} />);
+        const home = await screen.findByRole("link", { name: "Go home" });
+        const back = screen.getByRole("button", { name: "Go back" });
+        for (const way of [home, back]) {
+          expect(way).toHaveClass("gap-2");
+          expect(way.querySelector("svg")?.getAttribute("class")).not.toMatch(
+            /\bm[lrx]-/,
+          );
+        }
+      } finally {
+        vi.restoreAllMocks();
+      }
+    },
+  );
 });

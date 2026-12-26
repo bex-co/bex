@@ -94,7 +94,7 @@ export default function ErrorPage({ error, reset }: ErrorComponentProps) {
               className="min-w-[140px]"
             >
               <Link to="/">
-                <Home className="mr-2 h-4 w-4" />
+                <Home />
                 {t("common.goHome")}
               </Link>
             </Button>
@@ -104,7 +104,7 @@ export default function ErrorPage({ error, reset }: ErrorComponentProps) {
               onClick={handleGoBack}
               className="min-w-[140px]"
             >
-              <ArrowLeft className="mr-2 h-4 w-4" />
+              <ArrowLeft />
               {t("common.goBack")}
             </Button>
             <Button

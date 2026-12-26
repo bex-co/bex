@@ -316,6 +316,7 @@ describe("ChartLegend", () => {
     expect(names()).toEqual(top25);
 
     const more = screen.getByRole("button", { name: "Show 3 more" });
+    expect(more).toHaveClass("has-[>svg]:px-0");
     expect(more).toHaveAttribute("aria-expanded", "false");
     expect(more).toHaveAttribute(
       "aria-controls",

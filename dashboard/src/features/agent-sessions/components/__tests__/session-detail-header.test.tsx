@@ -245,6 +245,7 @@ describe("SessionDetailHeader", () => {
     expect(screen.queryByTestId("session-secret-names")).toBeNull();
     const trigger = screen.getByTestId("session-applied-secrets");
     expect(trigger).toHaveTextContent("4 secrets");
+    expect(trigger).toHaveClass("has-[>svg]:px-0");
     await userEvent.click(trigger);
     const list = await screen.findByRole("list", {
       name: "Secrets in the latest turn",
@@ -1019,7 +1020,9 @@ describe("SessionDetailHeader model cost (ADR091 D6)", () => {
       "$0.0031 total cost",
     );
     expect(screen.queryByText("Billed by your provider")).toBeNull();
-    await user.click(screen.getByRole("button", { name: /total cost/ }));
+    const trigger = screen.getByRole("button", { name: /total cost/ });
+    expect(trigger).toHaveClass("has-[>svg]:px-0");
+    await user.click(trigger);
     expect(
       await screen.findByText("Billed by your provider"),
     ).toBeInTheDocument();

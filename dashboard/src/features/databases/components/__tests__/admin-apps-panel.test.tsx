@@ -112,9 +112,9 @@ describe("AdminAppsPanel", () => {
     expect(
       within(pgadmin).getByText(/manage schemas, tables, and indexes/i),
     ).toBeInTheDocument();
-    expect(
-      within(pgadmin).getByRole("link", { name: /read the docs/i }),
-    ).toHaveAttribute("href", "https://www.pgadmin.org/docs/");
+    const docs = within(pgadmin).getByRole("link", { name: /read the docs/i });
+    expect(docs).toHaveAttribute("href", "https://www.pgadmin.org/docs/");
+    expect(docs).toHaveClass("has-[>svg]:px-0");
     const pghero = screen.getByTestId("admin-app-pghero");
     expect(
       within(pghero).getByText(/performance dashboard/i),

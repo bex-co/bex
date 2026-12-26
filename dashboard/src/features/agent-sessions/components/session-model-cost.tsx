@@ -83,7 +83,7 @@ export function SessionModelCost({ session }: { session: AgentSessionView }) {
         <Button
           type="button"
           variant="link"
-          className="text-muted-foreground h-auto gap-1 p-0 text-xs font-normal"
+          className="text-muted-foreground h-auto gap-1 p-0 text-xs font-normal has-[>svg]:px-0"
         >
           <Coins className="size-3" />
           <span data-testid="session-cost-label">{label}</span>

@@ -53,6 +53,16 @@ describe("SelfHostExit", () => {
     ).toBeInTheDocument();
   });
 
+  // The button's own padding beside an icon pushed it right of its paragraph.
+  it("starts level with the text above it", () => {
+    render(<SelfHostExit />);
+    const exit = screen.getByRole("button", {
+      name: "Delete this account and self-host",
+    });
+    expect(exit).toHaveClass("p-0", "has-[>svg]:px-0");
+    expect(exit).not.toHaveClass("has-[>svg]:px-3");
+  });
+
   it("keeps the confirm disabled until the phrase matches exactly", async () => {
     const user = openDialog();
     render(<SelfHostExit />);
