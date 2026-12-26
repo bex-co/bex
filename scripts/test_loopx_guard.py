@@ -1387,6 +1387,61 @@ class SharedTreeTest(RemoteFixture):
         bad_eq = self.run_guard("start", "w2", "--session=../escape", session=None)
         self.assertEqual(bad_eq.returncode, 2)
 
+    def commit(self, message: str) -> str:
+        """An empty commit made in the loop's checkout, not pushed."""
+        self.git(self.repo, "commit", "-q", "--allow-empty", "-m", message)
+        return self.git(self.repo, "rev-parse", "HEAD").strip()
+
+    def test_a_worker_that_left_commits_and_no_result_block_still_returns_its_decisions(self) -> None:
+        self.commit(
+            "feat(cli): list buckets (w2/007)\n\nWhat it does.\n\n"
+            "Decision: the listing shows system buckets. Instead of: only the user's\n"
+            "own. Change it: the ListBuckets route\n"
+            "- Decision: --json prints one object. Instead of: a list. Change it: list.go\n"
+            "Co-Authored-By: Someone <someone@example.com>"
+        )
+        self.commit("docs(pm): close w2/020\n\nDecision: a teammate's, committed in this checkout")
+        # Another loop's push, which this worker's rebase brings in.
+        self.git(self.other, "commit", "-q", "--allow-empty", "-m", "feat: other\n\nDecision: another clone's")
+        self.git(self.other, "push", "-q", "origin", "HEAD:main")
+        self.pull()
+        self.git(self.repo, "push", "-q", "origin", "HEAD:main")
+        self.commit("fix(cli): a limit\n\nDecision: 50 a page. Instead of: 100. Change it: --limit")
+        expected = [
+            "the listing shows system buckets. Instead of: only the user's own. Change it: the ListBuckets route",
+            "--json prints one object. Instead of: a list. Change it: list.go",
+            "50 a page. Instead of: 100. Change it: --limit",
+        ]
+        result = self.outcome("007")
+        self.assertEqual((result["ok"], result["pushed"], result["decisions"]), (False, False, expected))
+        # The fresh worker that takes over is dispatched with no `settle`: the item's outcome is still the whole one.
+        self.run_guard("dispatch", "w2/007", session=A)
+        self.ship_007()
+        result = self.outcome("007")
+        self.assertEqual((result["ok"], result["decisions"]), (True, expected))
+        self.assertEqual(self.outcome("001")["decisions"], [])  # they belong to the item that was dispatched
+
+    def test_outcome_reads_the_decisions_of_listed_commits_without_a_dispatch(self) -> None:
+        sha = self.commit("fix(ci): retry\n\nDecision: three tries. Instead of: one. Change it: retry.sh\n\nDecision: -")
+        self.git(self.repo, "push", "-q", "origin", "HEAD:main")
+        listed = json.loads(self.run_guard("outcome", "w2", "ci:test-backend", sha[:9]).stdout)
+        self.assertEqual(listed["decisions"], ["three tries. Instead of: one. Change it: retry.sh"])
+        self.assertEqual(self.outcome("007", session=None)["decisions"], [])
+
+    def test_a_mark_and_commits_from_before_decision_lines_still_verify(self) -> None:
+        path = self.repo / ".git" / "loopx" / f"{A}.json"
+        mark = self.mark(A)
+        del mark["baseline"]["head"]  # as an older guard wrote it
+        path.write_text(json.dumps(mark))
+        self.ship_007()
+        result = self.outcome("007")
+        self.assertEqual((result["ok"], result["mark_cleared"], result["decisions"]), (True, True, []))
+        self.assertLessEqual(
+            {"item", "ok", "where", "open_here", "open_paths", "fetched", "pushed", "clean", "leftover",
+             "leftover_count", "missing_commits", "head", "mark_cleared"},
+            set(result),
+        )
+
     def test_an_item_that_exists_only_in_this_checkout_is_still_open(self) -> None:
         # Filed here by a teammate and never committed: origin/main has no trace of it.
         self.ship_007()

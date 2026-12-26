@@ -79,7 +79,9 @@ on a timer.
 `dispatch` also records which paths are already uncommitted. A teammate's
 board filing or a foreign edit that was in the tree before the worker started
 is not that worker's leftover: `outcome` and the Stop hook count only what
-appeared since.
+appeared since. It records the commit the worker started from too, so `outcome`
+can print the choices the worker's commits carry as `Decision:` lines even when
+the worker ended without a result block.
 
 A drained workstream may also run routines listed in
 `.pm/<wN>/routine/README.md` on origin/main. A routine is a named row holding
@@ -154,6 +156,8 @@ Modes:
                                 sits on origin/main, whether the listed
                                 commits are there, nothing unpushed, nothing
                                 left in the tree that was not there at
+                                dispatch, and the `Decision:` lines of the
+                                worker's commits, listed or made here since
                                 dispatch; clears the in-flight mark when it holds.
                                 <id> is an item, `routine:<name>`, or `ci:<slug>`
     loopx-guard.py pushcheck [--hook]
@@ -360,6 +364,15 @@ REMOTE_REF = "origin/main"
 PULL = "git pull --ff-only origin main"
 # `outcome` prints at most this many leftover paths, and always their count.
 LEFTOVER_SHOWN = 50
+# An item named in a commit's subject, such as `close w36/051` or `(w22/m1224)`.
+NAMED_ITEM = re.compile(rf"(?<![\w./-])({WORKSTREAM.pattern}/m?\d[\w-]*)")
+# HEAD's reflog entry for a commit made in this checkout, not one pulled into it.
+MADE_HERE = re.compile(
+    r"(?:commit|cherry-pick|revert|am)\b|(?:pull|rebase)\b.*?\((?:pick|continue|reword|edit|squash|fixup)\):"
+)
+DECISION = re.compile(r"(?:[-*] )?Decision:(.*)")
+# Where a decision that was wrapped over several lines ends: a blank line, a list item, a trailer.
+DECISION_END = re.compile(r"\s*$|[-*] |[A-Z][a-z]+(?:-[A-Za-z]+)+: ")
 
 
 class Limits(NamedTuple):
@@ -1089,6 +1102,58 @@ def dirty_at_dispatch(state: dict, label: object) -> set[str]:
     return set(dirty) if isinstance(dirty, list) else set()
 
 
+def full_shas(shas: list[str]) -> list[str]:
+    """SHAS in full, without those this checkout does not have."""
+    found = (git("rev-parse", "--verify", "-q", f"{sha}^{{commit}}") for sha in shas)
+    return [sha.stdout.strip() for sha in found if sha.returncode == 0 and sha.stdout.strip()]
+
+
+def decision_lines(message: str) -> list[str]:
+    """Each `Decision:` of a commit message on one line, also where the message was wrapped."""
+    found: list[str] = []
+    inside = False
+    for line in message.splitlines():
+        if start := DECISION.match(line):
+            found.append(start[1].strip())
+            inside = True
+        elif inside and not DECISION_END.match(line) and not line.startswith(GATE_WAIVER):
+            found[-1] = f"{found[-1]} {line.strip()}".strip()
+        else:
+            inside = False
+    return [text for text in found if text not in ("", "-")]
+
+
+def item_decisions(state: dict, label: str, shas: list[str]) -> list[str]:
+    """The user-visible choices the commits of LABEL's worker record, oldest first.
+
+    Its commits are the ones it listed (SHAS) and those made in this checkout
+    since STATE dispatched LABEL, so a worker that ended with no result block
+    still tells them. A teammate commits here too: a commit whose subject names
+    only other items is not this worker's, unless it listed it.
+    """
+    listed = full_shas(shas)
+    baseline = state.get("baseline") or {}
+    start = baseline.get("head") if same_item(baseline.get("label"), label) else None
+    made: list[str] = []
+    if start:  # absent from a mark that an older guard wrote
+        entries = git("reflog", "show", "--format=%H %gs", "HEAD").stdout.splitlines()
+        here = {sha for sha, _, action in (entry.partition(" ") for entry in entries) if MADE_HERE.match(action)}
+        since = git("rev-list", "--reverse", "HEAD", REMOTE_REF, f"^{start}").stdout.split()
+        made = [sha for sha in since if sha in here]
+    commits = list(dict.fromkeys([*made, *listed]))
+    if not commits:
+        return []
+    found: list[str] = []
+    log = git("log", "-z", "--no-walk=unsorted", "--format=%H%n%B", *commits).stdout
+    for entry in filter(None, log.split("\0")):
+        sha, _, message = entry.partition("\n")
+        named = NAMED_ITEM.findall(message.split("\n", 1)[0])
+        others = ITEM_LABEL.fullmatch(label) and named and label.removesuffix(".md") not in named
+        if sha in listed or not others:
+            found += decision_lines(message)
+    return list(dict.fromkeys(found))
+
+
 def ship_gates_running() -> bool:
     """True when a detached `ship-gates.sh --detach` run of this repository is alive.
 
@@ -1301,11 +1366,7 @@ def due_routine(workstream: str, limits: Limits = EVERYTHING, ref: str = REMOTE_
 
 def record_pushes(workstream: str, shas: list[str]) -> None:
     """Remember commits this loop pushed, so their CI results get read."""
-    full = []
-    for sha in shas:
-        resolved = git("rev-parse", "--verify", "-q", f"{sha}^{{commit}}")
-        if resolved.returncode == 0 and resolved.stdout.strip():
-            full.append(resolved.stdout.strip())
+    full = full_shas(shas)
     if not full:
         return
     path = ci_state_path(workstream)
@@ -1873,6 +1934,7 @@ def cmd_dispatch(label: str) -> None:
             "label": label,
             "dirty": sorted(dirty_paths() or []),
             "place": place_of(*found.groups()) if found else None,
+            "head": git("rev-parse", "HEAD").stdout.strip(),
         }
     if found:
         hand_over(*found.groups())
@@ -2198,7 +2260,8 @@ def cmd_outcome(workstream: str, item: str, shas: list[str]) -> None:
     pushed = bool(head) and nothing_unpushed()
     label = item if pseudo else f"{workstream}/{item}"
     mark = calling_session()
-    left = leftovers(dirty_at_dispatch(read_json(mark) if mark else {}, label))
+    state = read_json(mark) if mark else {}
+    left = leftovers(dirty_at_dispatch(state, label))
     clean = left == []
     # An item a teammate filed here and nobody committed is absent on
     # origin/main while still open in this checkout: that is not an outcome.
@@ -2223,6 +2286,7 @@ def cmd_outcome(workstream: str, item: str, shas: list[str]) -> None:
                 "missing_commits": missing,
                 "head": head[:12],
                 "mark_cleared": settle_label(label) if ok else False,
+                "decisions": item_decisions(state, label, shas),
             }
         )
     )
