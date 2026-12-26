@@ -53,7 +53,8 @@ WHOLE = re.compile(
 )
 BARE = re.compile(rf"(?<![\w./-])(?:({MILESTONE})(?!\w|\.[A-Za-z0-9])|({TASK})(?!\w))")
 LINK_TARGET = re.compile(r"\]\([^)\n]*\)|^ {0,3}\[[^\]\n]+\]:\s*\S+")
-INDEX_ENTRY = re.compile(rf"^\s*- \[[ xX]\] \*\*{MILESTONE}\*\*")
+INDEX_ENTRY = re.compile(rf"^\s*- \[[ xX]\] \*\*({MILESTONE})\*\*")
+BOARD_PATH = re.compile(rf"^\.pm/({WS})/")
 OWN_MILESTONE = re.compile(rf"^\.pm/{WS}/(?:(?:done|blocked)/)?{MILESTONE}/")
 WORKSTREAM_README = re.compile(rf"^\.pm/{WS}/README\.md$")
 CLOSED_ARCHIVE = re.compile(rf"^\.pm/{WS}/done/closed-\d+\.md$")
@@ -195,32 +196,49 @@ def file_refs(base: str, head: str) -> list[str]:
         if not markdown and comment_marker(path) is None:
             continue
         found = []
+        board = BOARD_PATH.match(path)
+        workstream = board.group(1) if board else ""
         for number, text in lines:
+            entry = INDEX_ENTRY.match(text) if markdown and WORKSTREAM_README.match(path) else None
             if not markdown:
                 text = comment(path, text) or ""
-            elif WORKSTREAM_README.match(path):
+            elif entry:
                 text = blank(INDEX_ENTRY, text)
             for token in bare_ids(text, tasks_are_local=bool(OWN_MILESTONE.match(path))):
                 if token not in removed.get(path, set()):
-                    found.append(f"{path}:{number} names {token} {fix(token)}")
+                    found.append(f"{path}:{number} names {token} {fix(token, workstream, entry.group(1) if entry else '')}")
         if found and (markdown or not generated(head, path)):
             report.extend(found)
     return report
 
 
-def fix(token: str) -> str:
+def fix(token: str, workstream: str = "", milestone: str = "") -> str:
+    """The whole reference to write, filled in as far as where the line sits says.
+
+    A line under .pm/wN/ is in wN's board, and a task on wN's README index line
+    for mN is mN's, so those parts are written out; a milestone in wN's board may
+    still be another workstream's, so it is offered, not asserted.
+    """
     if token.startswith("t"):
-        return f"without its workstream and milestone: write wN/mN/{token}"
+        if workstream and milestone:
+            return f"without its workstream and milestone: write {workstream}/{milestone}/{token}"
+        return f"without its workstream and milestone: write {workstream or 'wN'}/mN/{token}"
+    if workstream:
+        return f"without its workstream: write {workstream}/{token} if it is {workstream}'s, else wN/{token}"
     return f"without its workstream: write wN/{token}"
 
 
 def main(argv: list[str]) -> int:
-    if len(argv) not in (2, 3):
-        print("usage: board_ref_guard.py <base> [<head>]", file=sys.stderr)
+    # --messages reads only the commit messages: loopx-guard.py's pushcheck runs
+    # it on a tree the gate already passed, whose message may have been reworded.
+    messages_only = argv[1:2] == ["--messages"]
+    args = argv[2:] if messages_only else argv[1:]
+    if len(args) not in (1, 2):
+        print("usage: board_ref_guard.py [--messages] <base> [<head>]", file=sys.stderr)
         return 2
-    base, head = argv[1], argv[2] if len(argv) == 3 else "HEAD"
+    base, head = args[0], args[1] if len(args) == 2 else "HEAD"
     try:
-        report = message_refs(base, head) + file_refs(base, head)
+        report = message_refs(base, head) + ([] if messages_only else file_refs(base, head))
     except subprocess.CalledProcessError as err:
         print(f"board_ref_guard: cannot read {base} or {head}: {err.stderr.strip()}", file=sys.stderr)
         return 2

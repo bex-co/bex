@@ -144,6 +144,29 @@ class BoardRefGuardTest(unittest.TestCase):
             f"commit {sha}'s message names t001 without its workstream and milestone: write wN/mN/t001",
         )
 
+    def test_the_hint_fills_in_what_the_line_s_place_says(self):
+        self.write(".pm/w1/README.md", "# w1\n\n- [ ] **m5** — old line, t002 waits, then t003\n")
+        self.write(".pm/w1/007.md", "# 007\n\nWhy: t004 of m6 waits.\n")
+        self.write("docs/ADR001-x.md", "# ADR\n\nShipped in m19.\n\nThen t005.\n")
+        self.commit("docs: notes")
+        self.assertRefused(
+            ".pm/w1/README.md:3 names t003 without its workstream and milestone: write w1/m5/t003",
+            ".pm/w1/007.md:3 names t004 without its workstream and milestone: write w1/mN/t004",
+            ".pm/w1/007.md:3 names m6 without its workstream: write w1/m6 if it is w1's, else wN/m6",
+            "docs/ADR001-x.md:5 names t005 without its workstream and milestone: write wN/mN/t005",
+        )
+
+    def test_messages_only_reads_the_messages_and_not_the_lines(self):
+        self.write(".pm/w2/001.md", "# 001\n\nAs for m1179, t003 waits.\n")
+        sha = self.commit("docs(pm): file w2/001, after t001")[:7]
+        rc, err = self.run_main("--messages", self.base, "HEAD")
+        self.assertEqual(rc, 1, err)
+        self.assertIn(f"commit {sha}'s message names t001", err)
+        self.assertNotIn("m1179", err)
+        self.git("commit", "-q", "--amend", "-m", "docs(pm): file w2/001, after w1/m5/t001")
+        self.assertEqual(self.run_main("--messages", self.base, "HEAD"), (0, ""))
+        self.assertEqual(self.run_main(self.base, "HEAD")[0], 1)  # the lines still count without it
+
     def test_whole_references_in_messages_and_files_pass(self):
         self.write(".pm/w2/001.md", "# 001\n\nWhy: w1/m5/t001 needs it, like w9/m1191–m1195.\n")
         self.write("docs/ADR001-x.md", "# ADR\n\nShipped in m19.\n\nAnd w4/m19 next.\n")

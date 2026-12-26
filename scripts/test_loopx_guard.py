@@ -2879,6 +2879,20 @@ class PushcheckTest(RemoteFixture):
                 self.assertEqual(self.check().returncode, 0)
                 self.assertEqual(self.check("--hook", stdin=self.hook_line()).returncode, 0)
 
+    def test_a_message_reworded_after_the_pass_is_checked_again(self) -> None:
+        # Rewording only a message keeps the tree the pass was recorded for.
+        for message, said in (("fix: the parked item (t003)", "board_ref_guard.py"), ("fix: x [skip ci]", "skip-CI")):
+            with self.subTest(message=message):
+                self.record()
+                self.git(self.repo, "commit", "-q", "--amend", "-m", message)
+                self.assertEqual(self.tree(), self.status.read_text().split("tree=")[1].split("\n")[0])
+                result = self.check()
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn(said, result.stderr)
+                self.assertIn("reword", result.stderr)
+        self.git(self.repo, "commit", "-q", "--amend", "-m", "fix: the parked item (w2/m5/t003)")
+        self.assertEqual(self.check().returncode, 0)
+
     def test_the_documented_waiver_line_lets_a_push_through(self) -> None:
         self.git(self.repo, "commit", "-q", "--amend", "-m", "x\n\nGate not re-run after rebase: the gate host is offline")
         result = self.check()
@@ -2889,7 +2903,7 @@ class PushcheckTest(RemoteFixture):
         install = self.repo / "scripts"
         install.mkdir(exist_ok=True)
         repo_scripts = GUARD.parent
-        for name in ("install-git-hooks.sh", "loopx-guard.py", "pm_gates.py", "ship-gates.sh", "suite_due.py"):
+        for name in ("install-git-hooks.sh", "loopx-guard.py", "pm_gates.py", "ship-gates.sh", "suite_due.py", "board_ref_guard.py"):
             (install / name).write_text((repo_scripts / name).read_text())
         (install / "githooks").mkdir(exist_ok=True)
         hook = install / "githooks" / "pre-push"

@@ -2560,6 +2560,35 @@ def private_leaks(local: str, remote: str) -> list[str]:
     return found
 
 
+BOARD_REF_GUARD = pathlib.Path(__file__).resolve().parent / "board_ref_guard.py"
+SKIP_CI_MARKER = re.compile(r"\[(skip ci|ci skip|no ci|skip actions|actions skip)\]", re.IGNORECASE)
+
+
+def message_refusal(local: str, remote: str) -> str | None:
+    """Why the commit messages LOCAL adds over REMOTE are refused, or None.
+
+    A recorded pass is for a tree, and `git commit --amend` that rewrites only a
+    message keeps the tree, so ship-gates.sh's message checks are run again
+    here: its skip-CI refusal and board_ref_guard.py's message half. Both take
+    milliseconds.
+    """
+    base = remote if remote != ZERO_SHA else "origin/main"
+    messages = push_git("log", "--format=%B", f"{base}..{local}").stdout
+    if SKIP_CI_MARKER.search(messages):
+        return "a commit message carries a skip-CI marker, so GitHub would run no workflow for the push: reword it, then push again"
+    guard = subprocess.run(
+        [sys.executable, "-B", str(BOARD_REF_GUARD), "--messages", base, local],
+        capture_output=True, text=True, check=False,
+    )
+    if guard.returncode != 0:
+        said = (guard.stderr or guard.stdout).strip().splitlines()
+        return (
+            f"board_ref_guard.py refuses a commit message ({said[0] if said else f'exit {guard.returncode}'}); "
+            "the gate passed this tree before the message changed: reword the message, then push again"
+        )
+    return None
+
+
 def pushcheck_refusal(local: str, remote: str) -> str | None:
     """Why pushing LOCAL over REMOTE is refused, or None when it may go."""
     tree = push_git("rev-parse", f"{local}^{{tree}}").stdout.strip()
@@ -2587,7 +2616,7 @@ def pushcheck_refusal(local: str, remote: str) -> str | None:
     if state == "passed" and facts.get("base") not in GATE_BASES:
         return f"the recorded pass was for base {facts.get('base')!r}, not origin/main, so it proves nothing about a push to main: {how}"
     if state == "passed" and facts.get("tree") == tree:
-        return None
+        return message_refusal(local, remote)
     if state == "passed":
         return f"the recorded pass is for tree {facts.get('tree')}, but the push is tree {tree} (HEAD moved or was rebased since): {how}"
     if state == "running":
