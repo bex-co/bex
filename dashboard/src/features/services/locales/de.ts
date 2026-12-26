@@ -1267,6 +1267,7 @@ const deServices: Record<string, string> = {
     "Enthält ein Zeichen, das ein Header-Wert nicht enthalten kann",
   "services.staticRuleCookieDomain":
     "Set-Cookie kann bei geteiltem Hosting keine Domain setzen",
+  "services.staticRulePathControl": "Darf keine Steuerzeichen enthalten",
   "services.staticRoutesSaved": "Routen aktualisiert",
   "services.staticRoutesError": "Die Routen konnten nicht aktualisiert werden",
   "services.headersTitle": "Antwort-Header",

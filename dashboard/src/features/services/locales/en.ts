@@ -4304,6 +4304,11 @@ const enServices: Record<string, TranslationEntry> = {
     description:
       "Inline error under a Set-Cookie value carrying a Domain attribute (w4/402)",
   },
+  "services.staticRulePathControl": {
+    message: "Must not contain control characters",
+    description:
+      "Inline error under a static-site rule path or destination holding a control character, which bex-api refuses on the raw field (w4/145)",
+  },
   "services.staticRoutesSaved": {
     message: "Routes updated",
     description: "Toast after saving routes",

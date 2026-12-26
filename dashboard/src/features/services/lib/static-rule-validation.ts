@@ -14,11 +14,23 @@ import type {
 export type RuleFieldErrors<T> = Partial<Record<keyof T, keyof typeof en>>;
 
 // The server trims surrounding whitespace before checking (w4/136), so the row
-// does too.
+// does too — except control characters, which bex-api refuses on the raw
+// field (hasControlChar(r.Source) / (h.Path) in service.go): a tab a paste
+// leaves at either end refuses the save even though trimming would drop it,
+// so the row checks the raw string the server sees.
+function hasControlChar(value: string): boolean {
+  for (const character of value) {
+    const code = character.codePointAt(0) ?? 0;
+    if (code < 0x20 || code === 0x7f) return true;
+  }
+  return false;
+}
+
 function pathError(raw: string): keyof typeof en | undefined {
   const value = raw.trim();
   if (value === "") return "services.staticRuleRequired";
   if (!value.startsWith("/")) return "services.staticRulePathSlash";
+  if (hasControlChar(raw)) return "services.staticRulePathControl";
   return undefined;
 }
 
@@ -322,7 +334,9 @@ export function routeErrors(
   const trimmedDestination = route.destination.trim();
   const isRewrite = route.type.trim() === "rewrite";
   if (/^https?:\/\//i.test(trimmedDestination)) {
-    if (overPathBudget(trimmedDestination)) {
+    if (hasControlChar(route.destination)) {
+      errors.destination = "services.staticRulePathControl";
+    } else if (overPathBudget(trimmedDestination)) {
       errors.destination = "services.staticRulePathTooLong";
     } else if (isRewrite && privateBracketedIPv6Rewrite(trimmedDestination)) {
       errors.destination = "services.staticRuleRewritePublicHost";
@@ -346,6 +360,10 @@ export function routeErrors(
     // A network-path reference would leave the site (the open-redirect guard,
     // ADR029).
     errors.destination = "services.staticRuleLocalPath";
+  } else if (hasControlChar(route.destination)) {
+    // Trimming already dropped a control at either end from the checks
+    // above; bex-api refuses it on the raw field.
+    errors.destination = "services.staticRulePathControl";
   } else if (undeclaredPlaceholder(trimmedDestination, declared)) {
     errors.destination = "services.staticRuleUndeclaredPlaceholder";
   }

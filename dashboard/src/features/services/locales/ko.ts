@@ -1222,6 +1222,7 @@ const koServices: Record<string, string> = {
     "헤더 값에 사용할 수 없는 문자가 포함되어 있습니다",
   "services.staticRuleCookieDomain":
     "공유 호스팅에서는 Set-Cookie로 Domain을 설정할 수 없습니다",
+  "services.staticRulePathControl": "제어 문자를 포함할 수 없습니다",
   "services.staticRoutesSaved": "경로를 업데이트했습니다",
   "services.staticRoutesError": "경로를 업데이트하지 못했습니다",
   "services.headersTitle": "응답 헤더",

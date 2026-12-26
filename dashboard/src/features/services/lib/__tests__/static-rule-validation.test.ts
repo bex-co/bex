@@ -114,6 +114,33 @@ describe("static-site rule validation", () => {
     ).toEqual({});
   });
 
+  // bex-api refuses control characters on the raw source/path/destination
+  // (hasControlChar in service.go), including a tab a paste leaves at either
+  // end that trimming would drop — the row marks the same fields.
+  it("marks control characters the server refuses on the raw field", () => {
+    for (const source of [
+      "/old\t",
+      "\t/old",
+      "/ol\td",
+      "/old\u0001",
+      "/old\u007f",
+    ]) {
+      expect(
+        routeErrors({ type: "redirect", source, destination: "/new" }),
+      ).toEqual({ source: "services.staticRulePathControl" });
+    }
+    for (const destination of ["\t/new", "/new\t", "\thttps://example.org/x"]) {
+      expect(
+        routeErrors({ type: "redirect", source: "/old", destination }),
+      ).toEqual({ destination: "services.staticRulePathControl" });
+    }
+    for (const path of ["/\t*", "/x\u0001", "/x\u007f"]) {
+      expect(headerErrors({ path, name: "X-Test", value: "v" })).toEqual({
+        path: "services.staticRulePathControl",
+      });
+    }
+  });
+
   it("requires every path and a header name", () => {
     expect(
       routeErrors({ type: "rewrite", source: "", destination: "" }),

@@ -1265,6 +1265,7 @@ const ptServices: Record<string, string> = {
     "Contém um caractere que um valor de cabeçalho não pode ter",
   "services.staticRuleCookieDomain":
     "Set-Cookie não pode definir um Domain em hospedagem compartilhada",
+  "services.staticRulePathControl": "Não deve conter caracteres de controle",
   "services.staticRoutesSaved": "Rotas atualizadas",
   "services.staticRoutesError": "Não foi possível atualizar as rotas",
   "services.headersTitle": "Cabeçalhos de resposta",

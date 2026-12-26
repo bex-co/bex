@@ -1094,6 +1094,7 @@ const zhServices: Record<string, string> = {
   "services.staticRuleHeaderValueTooLong": "最多 4096 字节",
   "services.staticRuleHeaderValueInvalid": "包含标头值不允许的字符",
   "services.staticRuleCookieDomain": "Set-Cookie 在共享托管上不能设置 Domain",
+  "services.staticRulePathControl": "不能包含控制字符",
   "services.staticRoutesSaved": "路由已更新",
   "services.staticRoutesError": "无法更新路由",
   "services.headersTitle": "响应头",

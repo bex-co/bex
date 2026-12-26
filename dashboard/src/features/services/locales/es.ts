@@ -1269,6 +1269,7 @@ const esServices: Record<string, string> = {
     "Contiene un carácter que un valor de encabezado no admite",
   "services.staticRuleCookieDomain":
     "Set-Cookie no puede definir un Domain en alojamiento compartido",
+  "services.staticRulePathControl": "No debe contener caracteres de control",
   "services.staticRoutesSaved": "Rutas actualizadas",
   "services.staticRoutesError": "No se pudieron actualizar las rutas",
   "services.headersTitle": "Encabezados de respuesta",

@@ -1238,6 +1238,7 @@ const ruServices: Record<string, string> = {
     "Содержит символ, недопустимый в значении заголовка",
   "services.staticRuleCookieDomain":
     "Set-Cookie не может задавать Domain на общем хостинге",
+  "services.staticRulePathControl": "Не должно содержать управляющих символов",
   "services.staticRoutesSaved": "Маршруты обновлены",
   "services.staticRoutesError": "Не удалось обновить маршруты",
   "services.headersTitle": "Заголовки ответа",

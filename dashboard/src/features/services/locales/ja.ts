@@ -1244,6 +1244,7 @@ const jaServices: Record<string, string> = {
     "ヘッダー値に使用できない文字が含まれています",
   "services.staticRuleCookieDomain":
     "共有ホスティングでは、Set-Cookie で Domain を設定できません",
+  "services.staticRulePathControl": "制御文字を含んではいけません",
   "services.staticRoutesSaved": "ルートを更新しました",
   "services.staticRoutesError": "ルートを更新できませんでした",
   "services.headersTitle": "レスポンスヘッダー",
