@@ -1329,6 +1329,13 @@ func (s *Service) CreatePostgres(ctx context.Context, req CreatePostgresRequest)
 		// while running (and reading back) as free.
 		req.Plan = tiers.Postgres.Default().ID
 	}
+	// The environment, after the region and before databaseName (read live
+	// 2026-12-26, w6/425).
+	tenantID, tenantOK := s.Tenant(ctx)
+	environment, err := core.ResolveEnvironmentForCreate(ctx, s.Environments, req.EnvironmentID, tenantID)
+	if err != nil {
+		return PostgresView{}, err
+	}
 	if err := req.validatePhysicalIdentifiers(); err != nil {
 		return PostgresView{}, err
 	}
@@ -1339,7 +1346,6 @@ func (s *Service) CreatePostgres(ctx context.Context, req CreatePostgresRequest)
 	if err != nil {
 		return PostgresView{}, err
 	}
-	tenantID, tenantOK := s.Tenant(ctx)
 	if err := s.ensureDatabaseNameAvailable(ctx, tenantID, req.Name, ""); err != nil {
 		return PostgresView{}, err
 	}
@@ -1347,10 +1353,6 @@ func (s *Service) CreatePostgres(ctx context.Context, req CreatePostgresRequest)
 		if err := CheckHighAvailabilityPlan(req.Plan); err != nil {
 			return PostgresView{}, err
 		}
-	}
-	environment, err := core.ResolveEnvironmentForCreate(ctx, s.Environments, req.EnvironmentID, tenantID)
-	if err != nil {
-		return PostgresView{}, err
 	}
 	// Render's postgres object requires version, so a GraphQL create that
 	// names none stores (and answers) the major the operator will run.

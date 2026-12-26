@@ -277,7 +277,7 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 		req.Public, req.IPAllowList = CreateExposure(wire.Public, req.IPAllowList)
 		req.DryRun = core.DryRunRequested(r, req.DryRun)
 		pg, err := s.CreatePostgres(r.Context(), req)
-		err = resourcemeta.RESTDatastoreRegion(err)
+		err = core.RESTEnvironmentNotFound(resourcemeta.RESTDatastoreRegion(err), req.EnvironmentID)
 		status := http.StatusCreated // Render: create => 201
 		if req.DryRun {
 			status = http.StatusOK // dry-run: 200 (nothing created, w2/m29)

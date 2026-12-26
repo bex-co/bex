@@ -165,7 +165,8 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 		if err != nil {
 			return nil, err
 		}
-		return s.committedRevealed(r.Context())(s.CreateEnvGroup(r.Context(), req)) // Render: create => 201
+		group, err := s.CreateEnvGroup(r.Context(), req)
+		return s.committedRevealed(r.Context())(group, core.RESTEnvironmentNotFound(err, req.EnvironmentID)) // Render: create => 201
 	}))
 	mux.HandleFunc("GET /v1/env-groups/{id}", core.HandleByID(func(ctx context.Context, id string) (any, error) {
 		group, err := s.rendered(ctx)(s.GetEnvGroup(ctx, id))

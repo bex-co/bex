@@ -1582,7 +1582,7 @@ func (s *Service) createService(w http.ResponseWriter, r *http.Request) {
 	}
 	app, err := s.Create(r.Context(), req)
 	if err != nil {
-		core.WriteErr(w, err)
+		core.WriteErr(w, core.RESTEnvironmentNotFound(err, req.EnvironmentID))
 		return
 	}
 	if req.DryRun {
@@ -1729,15 +1729,15 @@ func (r createServiceRequest) judgeRegion() error {
 // judgeName is Render's service create's answer to a name left out or sent
 // empty, which it judges after a missing repo, the environment, the env vars
 // and numInstances (read live 2026-12-25, w6/m1169): an environment that
-// names nothing answers first. A name of spaces passes it, and Create refuses
-// it in bex's words.
+// names nothing answers first, in Render's words (w6/425). A name of spaces
+// passes it, and Create refuses it in bex's words.
 func (s *Service) judgeName(ctx context.Context, r createServiceRequest) error {
 	if r.Name != "" {
 		return nil
 	}
 	tenantID, _ := s.Tenant(ctx)
 	if _, err := core.ResolveEnvironmentForCreate(ctx, s.Environments, r.EnvironmentID, tenantID); err != nil {
-		return err
+		return core.RESTEnvironmentNotFound(err, r.EnvironmentID)
 	}
 	return resourcemeta.ServiceCreateNameRequired()
 }

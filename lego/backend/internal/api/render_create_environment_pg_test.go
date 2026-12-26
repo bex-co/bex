@@ -1,0 +1,106 @@
+/*
+Copyright 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package api
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"strings"
+	"testing"
+
+	ids "github.com/bex-co/bex/lego/backend/internal/id"
+)
+
+// TestRenderCreatesAnswerAnEnvironmentThatNamesNothingInRendersWords is
+// Render's live read of its creates (2026-12-25, w6/m1169; 2026-12-26,
+// w6/425, on bodies it refuses before it writes) through the composed server:
+// the service, Postgres, Key Value and env group creates answer an
+// environmentId that names no environment with 404 `not found: environment:
+// <id>`, and one another workspace holds reads the same. The id is repeated
+// only when it is made of an id's characters (ADR006). The Postgres create
+// judges it after the region and before databaseName, the Key Value create
+// after the region, the env group create before its variables and secret
+// files, and the service create before a name left out. GraphQL keeps bex's
+// `environment not found`.
+func TestRenderCreatesAnswerAnEnvironmentThatNamesNothingInRendersWords(t *testing.T) {
+	srv, own, elsewhere := absentIDServer(t, "client-1")
+	srv.HydraAdminURL = fakeHydraURL(t)
+	h := buildHandler(t, srv)
+	const repo = `"repo":"https://github.com/acme/app","serviceDetails":{"runtime":"docker"}`
+	bodies := map[string][]string{
+		"/v1/services": {
+			`{"type":"web_service","name":"web-env","ownerId":"%s",` + repo + `,"environmentId":%q}`,
+			// Before a name left out.
+			`{"type":"web_service","ownerId":"%s",` + repo + `,"environmentId":%q}`,
+		},
+		"/v1/postgres": {
+			`{"name":"db-env","ownerId":"%s","plan":"free","version":"16","region":"oregon","environmentId":%q}`,
+			// Before databaseName.
+			`{"name":"db-env","ownerId":"%s","plan":"free","version":"16","environmentId":%q,"databaseName":"bad name!"}`,
+		},
+		"/v1/key-value": {`{"name":"kv-env","ownerId":"%s","plan":"free","region":"oregon","environmentId":%q}`},
+		"/v1/redis":     {`{"name":"kv-env","ownerId":"%s","plan":"free","region":"oregon","environmentId":%q}`},
+		"/v1/env-groups": {
+			`{"name":"group-env","ownerId":"%s","environmentId":%q}`,
+			// Before an env var with an empty key and a secret file with no
+			// name.
+			`{"name":"group-env","ownerId":"%s","environmentId":%q,"envVars":[{"key":"","value":"x"}],"secretFiles":[{"name":"","content":"x"}]}`,
+		},
+	}
+	absent := ids.New(ids.Environment)
+	for path, shapes := range bodies {
+		for _, shape := range shapes {
+			for environmentID, want := range map[string]string{
+				absent:                     "not found: environment: " + absent,
+				elsewhere[ids.Environment]: "not found: environment: " + elsewhere[ids.Environment],
+				"evm-c0000000000000000000": "not found: environment: evm-c0000000000000000000",
+				"evm bogus!":               "not found: environment",
+			} {
+				body := fmt.Sprintf(shape, own.ID, environmentID)
+				w := do(t, h, http.MethodPost, path, testToken, body)
+				var refused struct{ Message string }
+				_ = json.Unmarshal(w.Body.Bytes(), &refused)
+				if w.Code != http.StatusNotFound || refused.Message != want {
+					t.Errorf("POST %s %s = %d %s, want 404 %q", path, body, w.Code, strings.TrimSpace(w.Body.String()), want)
+				}
+			}
+		}
+	}
+
+	// The region answers before the environment on the datastore creates.
+	for path, version := range map[string]string{"/v1/postgres": `"version":"16",`, "/v1/key-value": "", "/v1/redis": ""} {
+		body := fmt.Sprintf(`{"name":"ds-env","ownerId":"%s","plan":"free",%s"region":"mars","environmentId":%q}`, own.ID, version, absent)
+		w := do(t, h, http.MethodPost, path, testToken, body)
+		if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), `"message":"mars must be one of [`) {
+			t.Errorf("POST %s %s = %d %s, want the region's refusal", path, body, w.Code, strings.TrimSpace(w.Body.String()))
+		}
+	}
+
+	// GraphQL keeps bex's words.
+	for _, mutation := range []string{
+		`createDatabase(name: "g-db", version: "16", environmentId: %q) { id }`,
+		`createKeyValue(name: "g-kv", environmentId: %q) { id }`,
+		`createEnvGroup(name: "g-group", environmentId: %q) { id }`,
+	} {
+		query, _ := json.Marshal(map[string]string{"query": "mutation { " + fmt.Sprintf(mutation, absent) + " }"})
+		w := do(t, h, http.MethodPost, "/graphql", testToken, string(query))
+		if !strings.Contains(w.Body.String(), `"message":"environment not found"`) {
+			t.Errorf("GraphQL %s = %s, want environment not found", mutation, strings.TrimSpace(w.Body.String()))
+		}
+	}
+}

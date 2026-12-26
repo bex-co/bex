@@ -183,6 +183,26 @@ func ResolveEnvironmentMembership(ctx context.Context, resolver EnvironmentResol
 	return resolver.ResolveForCreate(ctx, environmentID, workspaceID)
 }
 
+// RESTEnvironmentNotFound is err in Render's words when it says the
+// environmentId a REST create sent names no environment the caller can find
+// (ResolveEnvironmentForCreate's NotFound("environment")), and any other err
+// as it is. Render's service, Postgres, Key Value and env group creates answer
+// 404 `not found: environment: <id>` (read live 2026-12-25 and 2026-12-26,
+// w6/m1169, w6/425). The id is repeated only when it is made of an id's
+// characters (RepeatedID, ADR006), where Render repeats it as sent. GraphQL
+// and MCP keep `environment not found`.
+func RESTEnvironmentNotFound(err error, environmentID string) error {
+	if NotFoundResource(err) != "environment" {
+		return err
+	}
+	return environmentNotFound(environmentID)
+}
+
+// environmentNotFound is Render's `not found: environment: <id>`.
+func environmentNotFound(environmentID string) error {
+	return NotFoundSentence("not found: environment" + RepeatedID(": ", environmentID))
+}
+
 // EnvironmentSettler is the optional half of an EnvironmentResolver that keeps
 // a member in step with its environment's access settings. Whoever places a
 // resource stamps it with the settings it read before, and a change saved in

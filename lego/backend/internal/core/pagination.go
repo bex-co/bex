@@ -159,7 +159,7 @@ func FirstEnvironmentNotFound(ctx context.Context, pieces []string, workspace fu
 	}
 	for _, piece := range ListValues(pieces) {
 		if _, err := workspace(ctx, ids.EnvironmentPublicID(piece)); CannotFind(err) {
-			return NotFoundSentence("not found: environment" + RepeatedID(": ", piece))
+			return environmentNotFound(piece)
 		}
 	}
 	return nil

@@ -411,7 +411,7 @@ func (s *Service) handleCreateKeyValue(w http.ResponseWriter, r *http.Request) {
 		status = http.StatusOK // dry-run: 200 (nothing created, w2/m29)
 	}
 	kv, err := s.CreateKeyValue(r.Context(), req)
-	s.respondKeyValue(w, r, status, kv, resourcemeta.RESTDatastoreRegion(err))
+	s.respondKeyValue(w, r, status, kv, core.RESTEnvironmentNotFound(resourcemeta.RESTDatastoreRegion(err), req.EnvironmentID))
 }
 
 // judgeRESTCreate judges what Render's REST Key Value create refuses before
