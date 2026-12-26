@@ -439,6 +439,10 @@ jobs:
             # API error body); one failed read is retried, so this is the read,
             # not a stalled feed.
             8) stage="4/4 events (the events read never answered with an events list)" ;;
+            # A paid fixture never sleeps, so it has no wake to report: a
+            # fixture problem too, named as one.
+            9) stage="canary fixture is on a paid plan, which never sleeps (the events stage could not run)"
+               title="Tenant-view canary cannot run" ;;
             *) stage="configuration/probe error" ;;
           esac
           echo "title=$title: $stage" >> "$GITHUB_OUTPUT"

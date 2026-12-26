@@ -68,6 +68,8 @@
 #          8 events unreachable: no events read answered with an events list
 #            within the stage-4 budget (a transport error, an edge's error page
 #            or an API error body; one that fails is retried, w4/704, w4/705)
+#          9 paid fixture: stage 4 could not run because the fixture is on a
+#            paid plan, which never hibernates, so it has no wake to report
 #
 # Nothing secret is printed: the API key is exchanged through a private file and
 # the bearer rides in curl's -K header file (scripts/ops/lib/canary-api.sh).
@@ -429,6 +431,21 @@ held_awake_check() {
   echo "      requesting the canary host, or give it an interval over ${IDLE_WINDOW}s."
   exit 7
 }
+# A paid plan never auto-sleeps (autoSleepWindow, app_controller.go), so a
+# fixture moved off free has no wake for stage 4 to read. On 2026-12-25 hello-go
+# went to starter on purpose while it was the fixture, and the runs said only
+# "held awake by OpenStatus". The plan comes from the service read stage 2 made.
+paid_fixture_check() {
+  local plan
+  plan="$(jq -r '.serviceDetails.plan // empty' "$TMP_DIR/service.json" 2>/dev/null || true)"
+  [ -n "$plan" ] && [ "$plan" != free ] || return 0
+  echo "HELD(4/4 events): no event in the last ${EVENT_WINDOW}s, and the canary fixture"
+  echo "      $SERVICE_ID is on the $plan plan, which never hibernates: it cannot wake,"
+  echo "      so the events stage could not run. This is not an events outage. Point"
+  echo "      BEX_CANARY_SERVICE_ID and BEX_CANARY_URL at a free web service built from"
+  echo "      examples/hello-go, or move this one back to free."
+  exit 9
+}
 if [ "$wake_seconds" -ge "$WAKE_THRESHOLD" ]; then
   # A service this probe had to wake must report that wake as service_woken
   # (w1/m173): any recent event would also pass while the projection had
@@ -462,6 +479,7 @@ else
     # ACME self-check hit its public URL every ~10s; w4/676: from 2026-11-15 an
     # OpenStatus uptime check every 60s. Request logs are trustworthy here:
     # stage 2 already proved they are being recorded.
+    paid_fixture_check
     held_awake_check
     echo "FAIL(4/4 events): no event in the last ${EVENT_WINDOW}s after ${waited}s of polling."
     echo "      Stage 1 answered in ${wake_seconds}s (under the ${WAKE_THRESHOLD}s wake threshold),"

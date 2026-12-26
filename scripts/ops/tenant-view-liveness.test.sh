@@ -39,8 +39,10 @@ if [ -n "$wfmt" ]; then sleep "${STUB_HOLD:-0}"; printf 200; exit 0; fi
 iso() { date -u -d "@$1" +%Y-%m-%dT%H:%M:%S.123Z 2>/dev/null || date -u -r "$1" +%Y-%m-%dT%H:%M:%S.123Z; }
 case "$url" in
   */v1/services/srv-test)
-    # The service names its workspace, unless STUB_NO_OWNER is set (w6/354).
+    # The service names its workspace, unless STUB_NO_OWNER is set (w6/354),
+    # and its plan when STUB_PLAN is set.
     if [ -n "${STUB_NO_OWNER:-}" ]; then body='{"id":"srv-test"}'; else body='{"id":"srv-test","ownerId":"tea-canary"}'; fi
+    if [ -n "${STUB_PLAN:-}" ]; then body="${body%\}},\"serviceDetails\":{\"plan\":\"$STUB_PLAN\"}}"; fi
     ;;
   */v1/logs*)
     # bex-api refuses a log read that names no workspace, as Render's does (w6/354).
@@ -130,6 +132,19 @@ run "fast 200, empty feed, a caller every 60s is held awake" 7 \
   "held awake by OpenStatus/1.0 from 85.239.239.149 every 60s" \
   STUB_HOLD=0 BEX_CANARY_WAKE_THRESHOLD=5 STUB_EVENTS_EMPTY=99 STUB_EVENT_TYPE=x BEX_CANARY_WOKEN_BUDGET=1 \
   STUB_REQ_GAPS="$every60"
+# A paid fixture never sleeps: say so (exit 9), even with a caller every 60s,
+# rather than blaming the caller; on free, the caller is still named.
+run "fast 200, empty feed, a fixture on a paid plan is named" 9 \
+  "is on the starter plan, which never hibernates" \
+  STUB_HOLD=0 BEX_CANARY_WAKE_THRESHOLD=5 STUB_EVENTS_EMPTY=99 STUB_EVENT_TYPE=x BEX_CANARY_WOKEN_BUDGET=1 \
+  STUB_REQ_GAPS="$every60" STUB_PLAN=starter
+run "fast 200, empty feed, a free fixture held by a caller is still exit 7" 7 \
+  "held awake by OpenStatus/1.0" \
+  STUB_HOLD=0 BEX_CANARY_WAKE_THRESHOLD=5 STUB_EVENTS_EMPTY=99 STUB_EVENT_TYPE=x BEX_CANARY_WOKEN_BUDGET=1 \
+  STUB_REQ_GAPS="$every60" STUB_PLAN=free
+run "a paid fixture with a recent event still passes" 0 "ok: newest event" \
+  STUB_HOLD=0 BEX_CANARY_WAKE_THRESHOLD=5 STUB_EVENTS_EMPTY=1 STUB_EVENT_TYPE=server_available BEX_CANARY_WOKEN_BUDGET=10 \
+  STUB_PLAN=starter
 # A caller that began 20 min into the window left an idle stretch before it.
 run "fast 200, empty feed, a caller that started late is a stall" 6 "no event in the last" \
   STUB_HOLD=0 BEX_CANARY_WAKE_THRESHOLD=5 STUB_EVENTS_EMPTY=99 STUB_EVENT_TYPE=x BEX_CANARY_WOKEN_BUDGET=1 \
