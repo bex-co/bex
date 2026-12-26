@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { getRouteApi } from "@tanstack/react-router";
 import { Loader2 } from "lucide-react";
 import { Button } from "@/common/components/ui/button";
@@ -50,7 +50,12 @@ function deviceErrorCopy(
  * names the account and shows the code this page leaves in the tab.
  */
 export default function DeviceConfirmPage() {
-  const { device, deviceErrorCode } = route.useLoaderData();
+  // The answer this document was served with. The browser runs the loaders again
+  // on its own (when its first workspace resolves, or the language changes), and
+  // only a document request has a `device`: following them would reload the page
+  // over its own post.
+  const loaderData = route.useLoaderData();
+  const [{ device, deviceErrorCode }] = useState(loaderData);
   const { user_code: userCode, device_challenge: challenge } =
     route.useSearch();
   const { t } = useTranslations();

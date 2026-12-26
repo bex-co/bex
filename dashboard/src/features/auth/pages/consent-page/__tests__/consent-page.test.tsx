@@ -307,6 +307,19 @@ describe("ConsentPage", () => {
     );
   });
 
+  it("keeps the request on screen when the loaders run again in the browser, where there is no view", () => {
+    // The first workspace a browser resolves invalidates the router.
+    routeData.consent = view();
+    routeData.challenge = "challenge-1";
+
+    const { rerender } = render(<ConsentPage />);
+    routeData.consent = null;
+    rerender(<ConsentPage />);
+
+    expect(replace).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Approve" })).toBeEnabled();
+  });
+
   it("shows the expired state — not a reload loop — when there is no challenge at all", () => {
     routeData.consent = null;
     routeData.challenge = undefined;

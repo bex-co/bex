@@ -107,6 +107,20 @@ describe("DeviceConfirmPage", () => {
     expect(replace).toHaveBeenCalledWith(`https://dashboard.bex.co${PAGE}`);
   });
 
+  it("keeps its post when the loaders run again in the browser, where there is no device view", () => {
+    // The first workspace a browser resolves invalidates the router.
+    routeData.device = view();
+    routeData.userCode = "ABCD-EFGH";
+    routeData.challenge = "challenge-1";
+
+    const { rerender } = render(<DeviceConfirmPage />);
+    routeData.device = null;
+    rerender(<DeviceConfirmPage />);
+
+    expect(replace).not.toHaveBeenCalled();
+    expect(submit).toHaveBeenCalledTimes(1);
+  });
+
   it("shows the expired state — not a reload loop — when there is no code/challenge at all", () => {
     routeData.device = null;
     routeData.userCode = undefined;

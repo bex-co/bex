@@ -256,7 +256,10 @@ function ConsentError({
  * submission carrying the challenge-bound CSRF token.
  */
 export default function ConsentPage() {
-  const { consent, consentError } = route.useLoaderData();
+  // The answer this document was served with, kept as the device page keeps its
+  // own: a reload here could cut off a decision being sent.
+  const loaderData = route.useLoaderData();
+  const [{ consent, consentError }] = useState(loaderData);
   const { consent_challenge: challenge } = route.useSearch();
   const { t } = useTranslations();
   const [submitting, setSubmitting] = useState(false);
