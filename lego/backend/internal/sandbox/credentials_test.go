@@ -107,13 +107,18 @@ func TestValidateCredentialRules(t *testing.T) {
 	}
 
 	// Paths.
-	gotP, err := NormalizeCredentialPaths([]string{"/v1/**", "/v1/*", "/", "/a/b/c"})
-	if err != nil || len(gotP) != 4 {
+	gotP, err := NormalizeCredentialPaths([]string{"/v1/**", "/v1/*", "/", "/a/b/c", "/a/", "/.hidden/b", "/a/.../b"})
+	if err != nil || len(gotP) != 7 {
 		t.Fatalf("NormalizeCredentialPaths valid = (%v, %v)", gotP, err)
 	}
 	for _, bad := range []string{
 		"", "v1/no-slash", "/a?query=1", "/a#frag", `/a\*`, "/a b", "/a\tb",
 		"/a/foo*", "/a/*bar", "/a/***", "/a/*x*",
+		// Never-matchable patterns: the broker cleans request paths and
+		// refuses path-restricted credentials on ambiguous ones (dot
+		// segments, //), and matches the decoded path, so a % can never
+		// appear in a segment it compares.
+		"/a/./b", "/a/../b", "/.", "/..", "/a/..;/b", "/a//b", "//a", "/a//", "/a/%2f",
 	} {
 		if _, err := NormalizeCredentialPaths([]string{bad}); err == nil {
 			t.Errorf("NormalizeCredentialPaths(%q) = nil, want 400", bad)

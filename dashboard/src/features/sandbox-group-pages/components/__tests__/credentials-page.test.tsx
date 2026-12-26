@@ -432,6 +432,12 @@ describe("SandboxGroupCredentialsPage: the rule dialog (w6/m1161 t003)", () => {
     ["/v1?x=1", false],
     ["/v1/%2F", false],
     ["v1", false],
+    ["/a/", true],
+    ["/.hidden/b", true],
+    ["/a/./b", false],
+    ["/a/../b", false],
+    ["/a/..;/b", false],
+    ["/a//b", false],
   ])("checks the path %s as Render does (%s)", (path, ok) => {
     expect(isValidCredentialPaths(path)).toBe(ok);
   });

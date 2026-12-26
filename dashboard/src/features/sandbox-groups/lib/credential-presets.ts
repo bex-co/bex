@@ -202,10 +202,16 @@ export function parsePathsText(pathsText: string): string[] {
     .filter(Boolean);
 }
 
-/** One path segment: a whole `*` or `**`, or text without `/?*\#%`. */
-const PATH_SEGMENT = String.raw`(?:\*\*?|[^/?*\\\r\n#%]*)`;
+/**
+ * One path segment: a whole `*` or `**`, or nonempty text without
+ * `/?*\#%` that is no dot segment (`.`/`..`, with a `;` suffix counting, as
+ * the broker reads them). A single trailing slash is allowed; an empty
+ * segment is not: bex-api refuses both, since the broker can never match a
+ * credential onto a non-canonical path.
+ */
+const PATH_SEGMENT = String.raw`(?:\*\*?|(?!\.\.?(\/|;|$))[^/?*\\\r\n#%]+)`;
 const PATH_PATTERN = new RegExp(
-  String.raw`^\/(?!\/)${PATH_SEGMENT}(?:\/${PATH_SEGMENT})*$`,
+  String.raw`^\/(?:${PATH_SEGMENT}(?:\/${PATH_SEGMENT})*\/?)?$`,
 );
 
 /**

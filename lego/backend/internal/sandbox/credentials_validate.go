@@ -197,8 +197,10 @@ func NormalizeCredentialMethods(methods []string) ([]string, error) {
 
 // NormalizeCredentialPaths validates path patterns per Render's contract:
 // absolute path starting with "/", "*" for one nonempty segment, "**" for one
-// or more segments, whole-segment wildcards only, no "?", "#", "\", or control
-// characters.
+// or more segments, whole-segment wildcards only, no "?", "#", "\", "%", or
+// control characters, and no dot or empty segment: the broker matches the
+// cleaned decoded request path and refuses path-restricted credentials on
+// ambiguous paths, so such a pattern could never match.
 func NormalizeCredentialPaths(paths []string) ([]string, error) {
 	if len(paths) == 0 {
 		return []string{}, nil
@@ -224,8 +226,8 @@ func validateCredentialPathPattern(i int, p string) error {
 	if p == "" || p[0] != '/' {
 		return credEntryBadRequest("paths", i, "must be an absolute path starting with /")
 	}
-	if strings.ContainsAny(p, "?#\\") {
-		return credEntryBadRequest("paths", i, "must not contain ?, # or \\: path patterns do not support query strings, fragments, or escaping")
+	if strings.ContainsAny(p, "?#\\%") {
+		return credEntryBadRequest("paths", i, "must not contain ?, #, \\ or %: path patterns match the decoded request path and do not support query strings, fragments, or escaping")
 	}
 	if strings.ContainsFunc(p, func(r rune) bool { return unicode.IsControl(r) || unicode.IsSpace(r) }) {
 		return credEntryBadRequest("paths", i, "must not contain whitespace or control characters")
@@ -233,12 +235,30 @@ func validateCredentialPathPattern(i int, p string) error {
 	if p == "/" {
 		return nil
 	}
-	for _, seg := range strings.Split(p[1:], "/") {
+	segs := strings.Split(p[1:], "/")
+	for j, seg := range segs {
 		if strings.Contains(seg, "*") && seg != "*" && seg != "**" {
 			return credEntryBadRequest("paths", i, "has a wildcard that does not occupy a whole segment; a wildcard is a segment of its own (* or **)")
 		}
+		if seg == "" && j < len(segs)-1 {
+			return credEntryBadRequest("paths", i, "has an empty segment; the broker cannot match a credential onto a path with an empty segment")
+		}
+		if isCredentialDotSegment(seg) {
+			return credEntryBadRequest("paths", i, "has a dot segment; the broker cannot match a credential onto a non-canonical path")
+		}
 	}
 	return nil
+}
+
+// isCredentialDotSegment mirrors the broker's isDotSegment (sandboxbroker):
+// a segment that is "." or ".." once a ?#; suffix is stripped. A request
+// path with such a segment is ambiguous, so no path-restricted credential
+// matches it, and a pattern naming one could never match either.
+func isCredentialDotSegment(seg string) bool {
+	if i := strings.IndexAny(seg, "?#;"); i >= 0 {
+		seg = seg[:i]
+	}
+	return seg == "." || seg == ".."
 }
 
 // ValidateCredentialInjection validates injection settings and checks the
