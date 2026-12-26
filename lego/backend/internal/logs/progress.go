@@ -164,6 +164,12 @@ type DeployProgress struct {
 	// older operator wrote, which keep d.StartedAt.
 	CloneStartedAt    time.Time
 	CloneCheckedOutAt time.Time
+	// CloneCheckoutOutput is what git printed as a direct static publish's
+	// clone checked out its commit (status.cloneLines.checkoutOutput,
+	// w41/034): its `Updating files` and `Filtering content` meters, each
+	// one line of git's updates. "" when git drew none, for other builds and
+	// for rows an older operator wrote.
+	CloneCheckoutOutput string
 	// PreDeploy is the deploy's pre-deploy step as its row recorded it
 	// (w32/m572); the zero value is no step, or one an older operator ran.
 	PreDeploy PreDeployRun
@@ -716,11 +722,14 @@ func sourceEntries(owner string, d DeployProgress, repo, branch string) []LogEnt
 
 // narratedCloneEntries are Render's clone lines (and empty-build line) for a
 // direct publish: Render's plain lost-access notice when the installation no
-// longer grants the repository (w6/223), the repository it cloned, then the
-// commit it checked out once its row shows the clone got past the checkout
-// (cloneCheckedOut) and records the full commit, and Render's empty-build line
-// unless the checkout had no root directory. Cloning from and Checking out
-// commit carry Render's BuildShell form, as the build's clone writes them.
+// longer grants the repository (w6/223), the repository it cloned, then, once
+// its row shows the clone got past the checkout (cloneCheckedOut), what git
+// printed as it checked out (w41/034), the commit it checked out when the row
+// records the full commit, and Render's empty-build line unless the checkout
+// had no root directory. Cloning from and Checking out commit carry Render's
+// BuildShell form, as the build's clone writes them. git's lines are written
+// as printed, each meter one line of its updates, as a build's clone step
+// prints them between the two (w41/025).
 //
 // They are narrated as the clone runs, once the row records its start, as
 // Render's arrive (w3-routine/259). A root directory holding a dependency
@@ -753,6 +762,11 @@ func narratedCloneEntries(owner string, d DeployProgress, repo, branch string) [
 	}
 	out := cloningEntries(owner, d, repo, cloningAt)
 	if cloneCheckedOut(d) {
+		for line := range strings.SplitSeq(d.CloneCheckoutOutput, "\n") {
+			if line = strings.TrimSpace(line); line != "" {
+				out = append(out, buildWrittenEntry(owner, checkedOutAt, line))
+			}
+		}
 		if core.ValidCommitSHA(d.Commit) {
 			out = append(out, buildWrittenEntry(owner, checkedOutAt, renderlog.BuildShell.Line(renderlog.CheckingOutCommit(d.Commit, cmp.Or(branch, appv1alpha1.DefaultBranch)))))
 		}

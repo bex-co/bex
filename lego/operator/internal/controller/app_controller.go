@@ -2675,9 +2675,9 @@ func cloneNarrated(app *appv1alpha1.App) bool {
 func stampBuildCloneLines(app *appv1alpha1.App, narrated bool) bool {
 	if narrated && cloneNarrated(app) {
 		rec := app.Status.CloneLines
-		return stampCloneLines(app, appv1alpha1.CloneLinesBuild, rec.AccessLost, rec.StartedAt.Time, time.Time{})
+		return stampCloneLines(app, appv1alpha1.CloneLinesBuild, rec.AccessLost, rec.StartedAt.Time, time.Time{}, "")
 	}
-	return stampCloneLines(app, appv1alpha1.CloneLinesBuild, false, time.Time{}, time.Time{})
+	return stampCloneLines(app, appv1alpha1.CloneLinesBuild, false, time.Time{}, time.Time{}, "")
 }
 
 // stampCloneLines records how the current release's source is cloned
@@ -2687,13 +2687,15 @@ func stampBuildCloneLines(app *appv1alpha1.App, narrated bool) bool {
 // Render's lost-access notice when accessLost holds and stamps Cloning from
 // and Checking out commit at startedAt and checkedOutAt. Within one release
 // and writer, already-recorded moments stand so a later pass whose pod was
-// swept never erases them.
-func stampCloneLines(app *appv1alpha1.App, writer string, accessLost bool, startedAt, checkedOutAt time.Time) bool {
+// swept never erases them. checkoutOutput, what git printed as the clone
+// checked out (w41/034), is recorded with checkedOutAt and stands with it.
+func stampCloneLines(app *appv1alpha1.App, writer string, accessLost bool, startedAt, checkedOutAt time.Time, checkoutOutput string) bool {
 	gen := releaseGeneration(app)
 	next := appv1alpha1.CloneLinesStatus{Generation: gen, Writer: writer, AccessLost: accessLost}
 	if rec := app.Status.CloneLines; rec != nil && rec.Generation == gen && rec.Writer == writer {
 		next.StartedAt = rec.StartedAt.DeepCopy()
 		next.CheckedOutAt = rec.CheckedOutAt.DeepCopy()
+		next.CheckoutOutput = rec.CheckoutOutput
 	}
 	if next.StartedAt == nil && !startedAt.IsZero() {
 		t := metav1.NewTime(startedAt)
@@ -2702,6 +2704,7 @@ func stampCloneLines(app *appv1alpha1.App, writer string, accessLost bool, start
 	if next.CheckedOutAt == nil && !checkedOutAt.IsZero() {
 		t := metav1.NewTime(checkedOutAt)
 		next.CheckedOutAt = &t
+		next.CheckoutOutput = checkoutOutput
 	}
 	if sameCloneLinesStatus(app.Status.CloneLines, &next) {
 		return false
@@ -2715,7 +2718,7 @@ func sameCloneLinesStatus(a, b *appv1alpha1.CloneLinesStatus) bool {
 		return a == b
 	}
 	return a.Generation == b.Generation && a.Writer == b.Writer && a.AccessLost == b.AccessLost &&
-		sameMetaTime(a.StartedAt, b.StartedAt) && sameMetaTime(a.CheckedOutAt, b.CheckedOutAt)
+		sameMetaTime(a.StartedAt, b.StartedAt) && sameMetaTime(a.CheckedOutAt, b.CheckedOutAt) && a.CheckoutOutput == b.CheckoutOutput
 }
 
 func sameMetaTime(a, b *metav1.Time) bool {
@@ -5887,7 +5890,7 @@ func (r *AppReconciler) publishStaticRevision(ctx context.Context, app *appv1alp
 			return ctrl.Result{}, err
 		}
 	}
-	cloneStamped := direct && stampCloneLines(app, appv1alpha1.CloneLinesNarration, accessLost, obs.StartedAt, obs.CheckedOutAt)
+	cloneStamped := direct && stampCloneLines(app, appv1alpha1.CloneLinesNarration, accessLost, obs.StartedAt, obs.CheckedOutAt, obs.CheckoutOutput)
 	switch obs.Phase {
 	case publish.PhaseSucceeded:
 		// Rides the status write that records the published revision.

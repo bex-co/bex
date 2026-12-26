@@ -1177,6 +1177,56 @@ func TestDirectPublishEnsureReportsCloneStartAndCheckoutTimes(t *testing.T) {
 	})
 }
 
+// w41/034: Ensure reads what git printed as the clone checked out off a clone
+// step that exited 0, while the site uploads, once it is published and when
+// the upload then fails. A clone that exited otherwise wrote its failure,
+// which is never read as the checkout's output.
+func TestDirectPublishEnsureReadsTheCheckoutsOutput(t *testing.T) {
+	const meters = "Updating files:  50% (1/2)\rUpdating files: 100% (2/2), done.\n" +
+		"Filtering content:  50% (1/2)\rFiltering content: 100% (2/2), 3.00 MiB | 1.50 MiB/s, done.\n"
+	ctx := context.Background()
+	for _, tc := range []struct {
+		name      string
+		exit      int32
+		message   string
+		condition batchv1.JobConditionType // "" while the Job runs
+		phase     Phase
+		want      string
+	}{
+		{"uploading", 0, meters, "", PhasePublishing, strings.TrimSpace(meters)},
+		{"published", 0, meters, batchv1.JobComplete, PhaseSucceeded, strings.TrimSpace(meters)},
+		{"upload failed", 0, meters, batchv1.JobFailed, PhaseFailed, strings.TrimSpace(meters)},
+		{"missing directory", missingDirectoryExit, "Publish directory dist does not exist!\n", batchv1.JobFailed, PhaseFailed, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cl := fake.NewClientBuilder().Build()
+			o := testOptions()
+			o.Image, o.Repo, o.Client = "", "https://github.com/bex-co/site", cl
+			if _, err := Ensure(ctx, o); err != nil {
+				t.Fatalf("dispatch Job: %v", err)
+			}
+			job := &batchv1.Job{}
+			if err := cl.Get(ctx, client.ObjectKeyFromObject(PublishJob(o)), job); err != nil {
+				t.Fatalf("get Job: %v", err)
+			}
+			addJobPod(t, cl, job, "attempt", "node-1", &corev1.ContainerStatus{
+				Name:  cloneStep,
+				State: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{ExitCode: tc.exit, Message: tc.message}},
+			})
+			if tc.condition != "" {
+				job.Status.Conditions = []batchv1.JobCondition{{Type: tc.condition, Status: corev1.ConditionTrue}}
+				if err := cl.Status().Update(ctx, job); err != nil {
+					t.Fatal(err)
+				}
+			}
+			obs, err := Ensure(ctx, o)
+			if err != nil || obs.Phase != tc.phase || obs.CheckoutOutput != tc.want {
+				t.Fatalf("Ensure = %s with checkout output %q (%v); want %s with %q", obs.Phase, obs.CheckoutOutput, err, tc.phase, tc.want)
+			}
+		})
+	}
+}
+
 // dispatchPublish runs Ensure once on a fake client to create the publish Job
 // and stamps the Job's UID, so pods can name it as their controller.
 func dispatchPublish(t *testing.T, o Options) (Options, client.Client, *batchv1.Job) {

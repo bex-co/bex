@@ -87,14 +87,19 @@ func TestReconcilerCopiesTheReleasesCloneLinesOntoItsOwnRow(t *testing.T) {
 	if !got3.CloneAccessLost || got3.CloneStartedAt == nil || !got3.CloneStartedAt.Equal(cloneStart.Time) || got3.CloneCheckedOutAt != nil {
 		t.Fatalf("after clone start = (accessLost=%v, started=%v, checkedOut=%v), want (true, %v, nil)", got3.CloneAccessLost, got3.CloneStartedAt, got3.CloneCheckedOutAt, cloneStart.Time)
 	}
-	app.Status.CloneLines.CheckedOutAt = &cloneCheckout
+	// w41/034: git's meters from the checkout come with its moment.
+	const meter = "Filtering content:  50% (1/2)\rFiltering content: 100% (2/2), done."
+	app.Status.CloneLines.CheckedOutAt, app.Status.CloneLines.CheckoutOutput = &cloneCheckout, meter
 	got3 = pass("dep-3")
 	if !got3.CloneAccessLost || got3.CloneStartedAt == nil || !got3.CloneStartedAt.Equal(cloneStart.Time) || got3.CloneCheckedOutAt == nil || !got3.CloneCheckedOutAt.Equal(cloneCheckout.Time) {
 		t.Fatalf("after checkout = (accessLost=%v, started=%v, checkedOut=%v), want (true, %v, %v)", got3.CloneAccessLost, got3.CloneStartedAt, got3.CloneCheckedOutAt, cloneStart.Time, cloneCheckout.Time)
 	}
+	if got3.CloneCheckoutOutput != meter {
+		t.Fatalf("after checkout the row's checkout output = %q, want %q", got3.CloneCheckoutOutput, meter)
+	}
 	app.Status.CloneLines = &appv1alpha1.CloneLinesStatus{Generation: 3, Writer: appv1alpha1.CloneLinesBuild}
 	got3 = pass("dep-3")
-	if got3.CloneLines != appv1alpha1.CloneLinesBuild || got3.CloneAccessLost || got3.CloneStartedAt != nil || got3.CloneCheckedOutAt != nil {
+	if got3.CloneLines != appv1alpha1.CloneLinesBuild || got3.CloneAccessLost || got3.CloneStartedAt != nil || got3.CloneCheckedOutAt != nil || got3.CloneCheckoutOutput != "" {
 		t.Fatalf("the handed-over row = (%q, accessLost=%v, started=%v, checkedOut=%v), want (%q, false, nil, nil)", got3.CloneLines, got3.CloneAccessLost, got3.CloneStartedAt, got3.CloneCheckedOutAt, appv1alpha1.CloneLinesBuild)
 	}
 

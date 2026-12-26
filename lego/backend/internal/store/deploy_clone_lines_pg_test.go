@@ -98,13 +98,18 @@ func TestPGDeployCloneLinesStampsAnOpenRowOnce(t *testing.T) {
 	if got := read(); !got.CloneAccessLost || got.CloneStartedAt == nil || !got.CloneStartedAt.Equal(cloneStart) || got.CloneCheckedOutAt != nil {
 		t.Fatalf("after start = (accessLost=%v, started=%v, checkedOut=%v), want (true, %v, nil)", got.CloneAccessLost, got.CloneStartedAt, got.CloneCheckedOutAt, cloneStart)
 	}
-	set(DeployCloneLines{Writer: appv1alpha1.CloneLinesNarration, AccessLost: false, StartedAt: &cloneLater, CheckedOutAt: &cloneCheckout})
+	// w41/034: git's meters from the checkout are written with its moment,
+	// storable (no NUL), and stand with it.
+	const meter = "Filtering content:  50% (1/2)\rFiltering content: 100% (2/2), done."
+	set(DeployCloneLines{Writer: appv1alpha1.CloneLinesNarration, AccessLost: false, StartedAt: &cloneLater, CheckedOutAt: &cloneCheckout, CheckoutOutput: meter + "\x00"})
 	if got := read(); !got.CloneAccessLost || got.CloneStartedAt == nil || !got.CloneStartedAt.Equal(cloneStart) || got.CloneCheckedOutAt == nil || !got.CloneCheckedOutAt.Equal(cloneCheckout) {
 		t.Fatalf("after checkout = (accessLost=%v, started=%v, checkedOut=%v), want (true, %v, %v)", got.CloneAccessLost, got.CloneStartedAt, got.CloneCheckedOutAt, cloneStart, cloneCheckout)
+	} else if got.CloneCheckoutOutput != meter {
+		t.Fatalf("after checkout the checkout output = %q, want %q", got.CloneCheckoutOutput, meter)
 	}
-	set(DeployCloneLines{Writer: appv1alpha1.CloneLinesNarration, StartedAt: &cloneLater, CheckedOutAt: &cloneLater})
-	if got := read(); !got.CloneStartedAt.Equal(cloneStart) || !got.CloneCheckedOutAt.Equal(cloneCheckout) {
-		t.Fatalf("a later stamp moved recorded clone moments: started=%v checkedOut=%v", got.CloneStartedAt, got.CloneCheckedOutAt)
+	set(DeployCloneLines{Writer: appv1alpha1.CloneLinesNarration, StartedAt: &cloneLater, CheckedOutAt: &cloneLater, CheckoutOutput: "Updating files: 100% (1/1), done."})
+	if got := read(); !got.CloneStartedAt.Equal(cloneStart) || !got.CloneCheckedOutAt.Equal(cloneCheckout) || got.CloneCheckoutOutput != meter {
+		t.Fatalf("a later stamp moved recorded clone moments: started=%v checkedOut=%v output=%q", got.CloneStartedAt, got.CloneCheckedOutAt, got.CloneCheckoutOutput)
 	}
 	// w6/m786: a direct publish that handed its release to the native build
 	// gives way to the build's record, clearing AccessLost and clone moments,
@@ -112,7 +117,7 @@ func TestPGDeployCloneLinesStampsAnOpenRowOnce(t *testing.T) {
 	set(DeployCloneLines{Writer: appv1alpha1.CloneLinesBuild})
 	set(DeployCloneLines{Writer: appv1alpha1.CloneLinesNarration, AccessLost: true, StartedAt: &cloneStart, CheckedOutAt: &cloneCheckout})
 	d := read()
-	if d.CloneLines != appv1alpha1.CloneLinesBuild || d.CloneAccessLost || d.CloneStartedAt != nil || d.CloneCheckedOutAt != nil {
+	if d.CloneLines != appv1alpha1.CloneLinesBuild || d.CloneAccessLost || d.CloneStartedAt != nil || d.CloneCheckedOutAt != nil || d.CloneCheckoutOutput != "" {
 		t.Fatalf("clone lines = (%q, accessLost=%v, started=%v, checkedOut=%v), want (%q, false, nil, nil)", d.CloneLines, d.CloneAccessLost, d.CloneStartedAt, d.CloneCheckedOutAt, appv1alpha1.CloneLinesBuild)
 	}
 	// w3-routine/259: a build that leaves `==> Cloning from` to the deploy log

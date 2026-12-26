@@ -393,11 +393,12 @@ var _ = Describe("a direct static publish (w32/028)", func() {
 	})
 
 	// w6/225: a direct publish stamps StartedAt when the clone container starts
-	// and CheckedOutAt when it checks out, preserves them if the pod is later
-	// swept, stamps CheckedOutAt on a post-checkout missing-directory failure,
-	// and leaves CheckedOutAt unset on a fetch failure.
+	// and CheckedOutAt when it checks out, with what git printed as it checked
+	// out (w41/034), preserves them if the pod is later swept, stamps
+	// CheckedOutAt on a post-checkout missing-directory failure, and leaves
+	// CheckedOutAt unset on a fetch failure.
 	It("records clone start and checkout moments on status.cloneLines across direct publish outcomes", func() {
-		expectCloneLines := func(nn types.NamespacedName, gen int64, started, checkedOut *metav1.Time) {
+		expectCloneLines := func(nn types.NamespacedName, gen int64, started, checkedOut *metav1.Time, output string) {
 			GinkgoHelper()
 			got := envtestApp(nn).Status.CloneLines
 			Expect(got).NotTo(BeNil())
@@ -406,6 +407,7 @@ var _ = Describe("a direct static publish (w32/028)", func() {
 			Expect(got.AccessLost).To(BeFalse())
 			Expect(got.StartedAt.Equal(started)).To(BeTrue(), "startedAt=%v want %v", got.StartedAt, started)
 			Expect(got.CheckedOutAt.Equal(checkedOut)).To(BeTrue(), "checkedOutAt=%v want %v", got.CheckedOutAt, checkedOut)
+			Expect(got.CheckoutOutput).To(Equal(output))
 		}
 		site := types.NamespacedName{Name: "site-direct-clone-times", Namespace: ns}
 		createSite(site, "main")
@@ -423,13 +425,14 @@ var _ = Describe("a direct static publish (w32/028)", func() {
 		}}
 		Expect(k8sClient.Status().Update(ctx, pod)).To(Succeed())
 		reconcileN(site)
-		expectCloneLines(site, firstGen, &started, nil)
+		expectCloneLines(site, firstGen, &started, nil, "")
 
-		By("stamping CheckedOutAt when clone exits 0 and keeping both if the pod is swept before completion")
+		By("stamping CheckedOutAt and git's meters when clone exits 0 and keeping them if the pod is swept before completion")
 		checkedOut := metav1.NewTime(time.Date(2026, 12, 5, 10, 0, 9, 0, time.UTC))
-		endClone(pod, 0, "", started, checkedOut)
+		const meter = "Filtering content:  50% (1/2)\rFiltering content: 100% (2/2)\rFiltering content: 100% (2/2), 3.00 MiB | 1.50 MiB/s, done."
+		endClone(pod, 0, meter+"\n", started, checkedOut)
 		reconcileN(site)
-		expectCloneLines(site, firstGen, &started, &checkedOut)
+		expectCloneLines(site, firstGen, &started, &checkedOut, meter)
 		Expect(k8sClient.Delete(ctx, pod, client.GracePeriodSeconds(0))).To(Succeed())
 		Eventually(func() bool {
 			return apierrors.IsNotFound(k8sClient.Get(ctx, client.ObjectKeyFromObject(pod), &corev1.Pod{}))
@@ -437,7 +440,7 @@ var _ = Describe("a direct static publish (w32/028)", func() {
 		completeEnvtestJob(firstJob, metav1.Now())
 		reconcileN(site)
 		Expect(envtestApp(site).Status.Phase).To(Equal(appv1alpha1.PhaseRunning))
-		expectCloneLines(site, firstGen, &started, &checkedOut)
+		expectCloneLines(site, firstGen, &started, &checkedOut, meter)
 
 		By("stamping StartedAt only when a replacement release fails to fetch")
 		secondGen := deploy(site, commitB, "2026-12-05T10:05:00Z", nil)
@@ -448,7 +451,7 @@ var _ = Describe("a direct static publish (w32/028)", func() {
 		endClone(placePod(secondJob), 66, said+"\n", fetchStarted, fetchFailed)
 		failEnvtestJob(secondJob, "BackoffLimitExceeded", "")
 		reconcileN(site)
-		expectCloneLines(site, secondGen, &fetchStarted, nil)
+		expectCloneLines(site, secondGen, &fetchStarted, nil, "")
 	})
 
 	// w8-routine/m988: a file whose name the store cannot hold is left out of

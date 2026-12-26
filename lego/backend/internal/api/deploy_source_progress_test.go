@@ -298,6 +298,8 @@ func TestDeployProgressReadsEachDeploysCloneRecord(t *testing.T) {
 	timed := row("dep-timed000000000000000", 120, appv1alpha1.CloneLinesNarration, false)
 	timed.CloneStartedAt = at(125)
 	timed.CloneCheckedOutAt = at(131)
+	const meter = "Filtering content:  50% (1/2)\rFiltering content: 100% (2/2)\rFiltering content: 100% (2/2), 3.00 MiB | 1.50 MiB/s, done."
+	timed.CloneCheckoutOutput = meter
 	ds := &builtConformDeployStore{
 		conformDeployStore: conformDeployStore{byApp: map[string][]store.Deploy{"web": {timed, lostAccess, published, built, older}}},
 		built:              map[string]bool{older.ID: true, built.ID: true, published.ID: true, lostAccess.ID: true, timed.ID: true},
@@ -351,5 +353,9 @@ func TestDeployProgressReadsEachDeploysCloneRecord(t *testing.T) {
 	}
 	if got, want := timedStamps[renderlog.BuildShell.Line("Empty build command; skipping build")], timed.CloneCheckedOutAt.UTC().Format(time.RFC3339Nano); got != want {
 		t.Errorf("dep-timed Empty build command timestamp = %q, want %q", got, want)
+	}
+	// w41/034: git's meter from the checkout reaches it too, at the checkout.
+	if got, want := timedStamps[meter], timed.CloneCheckedOutAt.UTC().Format(time.RFC3339Nano); got != want {
+		t.Errorf("dep-timed git meter timestamp = %q, want %q", got, want)
 	}
 }

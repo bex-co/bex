@@ -345,6 +345,13 @@ type Observation struct {
 	// missingDirectoryExit (reached a post-checkout directory check). Zero
 	// while still cloning or when the fetch/checkout itself failed.
 	CheckedOutAt time.Time
+	// CheckoutOutput is what git printed as a direct publish's clone checked
+	// the commit out (w41/034): its `Updating files` and `Filtering content`
+	// meters, each one line of git's updates, which a build's log shows
+	// between Render's clone lines. Read off a clone step that exited 0
+	// (checkoutSaid); "" for every other clone, and for a checkout quick
+	// enough that git drew no meter.
+	CheckoutOutput string
 	// Created reports that this call created the publish Job.
 	Created bool
 	// Unpublished is what a succeeded publish left out because the store
@@ -412,7 +419,7 @@ func Ensure(ctx context.Context, o Options) (Observation, error) {
 		// changes nothing in the store.
 		obs := Observation{Phase: PhaseSucceeded}
 		if o.Repo != "" {
-			obs.StartedAt, obs.CheckedOutAt = cloneRunTimes(pods)
+			obs.StartedAt, obs.CheckedOutAt, obs.CheckoutOutput = cloneRunTimes(pods)
 		}
 		if stored >= 0 {
 			obs.Unpublished = unpublishedFiles(&pods[stored])
@@ -428,11 +435,11 @@ func Ensure(ctx context.Context, o Options) (Observation, error) {
 		obs := Observation{Phase: PhaseFailed, Message: msg, UserError: userErr}
 		if o.Repo != "" {
 			obs.StartedAt, obs.FinishedAt = cloneWindow(pods)
-			started, checkedOut := cloneRunTimes(pods)
+			started, checkedOut, said := cloneRunTimes(pods)
 			if obs.StartedAt.IsZero() {
 				obs.StartedAt = started
 			}
-			obs.CheckedOutAt = checkedOut
+			obs.CheckedOutAt, obs.CheckoutOutput = checkedOut, said
 		}
 		return obs, nil
 	}
@@ -501,29 +508,31 @@ func cloneProgress(pods []corev1.Pod, err error) Observation {
 	placed := false
 	for i := range pods {
 		for _, cs := range pods[i].Status.InitContainerStatuses {
-			if cs.Name == cloneStep && cs.State.Terminated != nil && cs.State.Terminated.ExitCode == 0 {
+			if term := cs.State.Terminated; cs.Name == cloneStep && term != nil && term.ExitCode == 0 {
 				return Observation{
-					Phase:        PhasePublishing,
-					StartedAt:    cs.State.Terminated.StartedAt.Time,
-					CheckedOutAt: cs.State.Terminated.FinishedAt.Time,
+					Phase:          PhasePublishing,
+					StartedAt:      term.StartedAt.Time,
+					CheckedOutAt:   term.FinishedAt.Time,
+					CheckoutOutput: checkoutSaid(term),
 				}
 			}
 		}
 		placed = placed || pods[i].Spec.NodeName != ""
 	}
 	if placed {
-		started, _ := cloneRunTimes(pods)
+		started, _, _ := cloneRunTimes(pods)
 		return Observation{Phase: PhaseCloning, StartedAt: started}
 	}
 	return Observation{Phase: PhaseWaiting, Message: appv1alpha1.FormatDeployReason(appv1alpha1.DeployReasonQueuedCapacityNoNode)}
 }
 
 // cloneRunTimes extracts when a direct publish's clone step started and
-// checked out (w6/225), read off the pods' own container statuses. A clone
-// container that exited 0 or reached a post-checkout directory check
-// (missingDirectoryExit) provides both moments; an active or fetch-failed
-// clone provides only its start.
-func cloneRunTimes(pods []corev1.Pod) (started, checkedOut time.Time) {
+// checked out (w6/225), and what git printed as it checked out (w41/034),
+// read off the pods' own container statuses. A clone container that exited 0
+// or reached a post-checkout directory check (missingDirectoryExit) provides
+// both moments, and one that exited 0 git's output too; an active or
+// fetch-failed clone provides only its start.
+func cloneRunTimes(pods []corev1.Pod) (started, checkedOut time.Time, said string) {
 	for i := range pods {
 		for _, cs := range pods[i].Status.InitContainerStatuses {
 			if cs.Name != cloneStep {
@@ -531,7 +540,7 @@ func cloneRunTimes(pods []corev1.Pod) (started, checkedOut time.Time) {
 			}
 			if term := cs.State.Terminated; term != nil {
 				if term.ExitCode == 0 || term.ExitCode == missingDirectoryExit {
-					return term.StartedAt.Time, term.FinishedAt.Time
+					return term.StartedAt.Time, term.FinishedAt.Time, checkoutSaid(term)
 				}
 				if !term.StartedAt.IsZero() && (started.IsZero() || term.StartedAt.Time.Before(started)) {
 					started = term.StartedAt.Time
@@ -544,7 +553,33 @@ func cloneRunTimes(pods []corev1.Pod) (started, checkedOut time.Time) {
 			}
 		}
 	}
-	return started, time.Time{}
+	return started, time.Time{}, ""
+}
+
+// checkoutOutputBytes bounds the end of git's checkout output that the clone
+// step writes as its termination message (w41/034), so a long meter keeps its
+// last updates and its `, done.`. It is within both the 4 KiB of the file the
+// kubelet reads and a container's share of a pod's 12 KiB among four, so the
+// kubelet cuts none of it.
+const checkoutOutputBytes = 3072
+
+// checkoutSaid is what git printed as a direct publish's clone checked the
+// commit out, from the termination message of a clone step that exited 0
+// (w41/034); "" for any other exit, whose message is that failure's own. A
+// message the clone cut to checkoutOutputBytes loses the partial update the
+// cut left at its start, so each line opens with its meter's title. The App's
+// status and the deploy row's text column hold neither NUL nor invalid UTF-8.
+func checkoutSaid(term *corev1.ContainerStateTerminated) string {
+	if term.ExitCode != 0 {
+		return ""
+	}
+	said := strings.ToValidUTF8(strings.ReplaceAll(term.Message, "\x00", ""), "")
+	if len(term.Message) >= checkoutOutputBytes {
+		if i := strings.IndexAny(said, "\r\n"); i >= 0 {
+			said = said[i+1:]
+		}
+	}
+	return strings.TrimSpace(said)
 }
 
 // handedOver reports whether a pod's clone step exited with
@@ -1271,6 +1306,13 @@ var directSubmodules = execution.GitSubmoduleUpdate(directGitLimit,
 // no log, so the deploy log writes them from the failure reason
 // (failedContainerDetail). They came through bex_within, which leaves out each
 // URL's credentials and query, so not the signed link a failed download names.
+//
+// A checkout that succeeds keeps git's output as "$bex_checked_out": its
+// progress meters, `Filtering content` among them while the LFS files
+// download (w41/034). The clone writes it as its termination message once
+// everything else has succeeded, so no failure's message holds it, and the
+// deploy log writes it between Render's clone lines (checkoutSaid,
+// Observation.CheckoutOutput), where a build's log shows it.
 var directCheckout = execution.GitLFSCheckout(directGitLimit,
 	failUserSource+` ${bex_said:+"$bex_said"} "$bex_lfs_said"`,
 	`fail "$bex_checkout_rc" "$bex_lfs_said"`,
@@ -1334,13 +1376,14 @@ func cloneContainer(o Options) corev1.Container {
 	//
 	// Each step that can fail on the tenant's own input reports it in words
 	// this operator wrote (w6/038). `clone` carries GIT_AUTH_TOKEN, so unlike
-	// `extract` it must never echo its log tail — but the failures worth
-	// explaining are all known in advance, so nothing needs to be echoed:
-	// writing a fixed line to /dev/termination-log under the DEFAULT
-	// (ReadFile) policy surfaces exactly this text and nothing git printed.
-	// A fetch that fails is the tenant's to fix, whatever git's exit: an
-	// unknown branch or commit, or a repository bex can no longer read. It
-	// fails the build, as a repo build's clone does (w32/028, w7/m82).
+	// `extract` it must never echo its log tail: under the DEFAULT (ReadFile)
+	// policy /dev/termination-log surfaces exactly what the script writes
+	// there, its own sentence, and only git output that came through
+	// bex_within, which leaves out each URL's credentials and query (a failed
+	// LFS download's lines, w41/032; a successful checkout's meters,
+	// w41/034). A fetch that fails is the tenant's to fix, whatever git's
+	// exit: an unknown branch or commit, or a repository bex can no longer
+	// read. It fails the build, as a repo build's clone does (w32/028, w7/m82).
 	script := `set -e
 fail() { fail_code=$1; shift; printf '%s\n' "$@" > /dev/termination-log; exit "$fail_code"; }
 ` + execution.GitWithin + `mkdir -p /work && cd /work
@@ -1349,9 +1392,11 @@ git remote add origin "$REPO"
 set -- ` + execution.GitHTTPSTransport + `
 if [ -n "${GIT_AUTH_TOKEN:-}" ]; then set -- "$@" -c ` + execution.GitHubCredentialHelper + `; fi
 git "$@" fetch -q --depth 1 origin -- "$REF" || ` + failUserSource + ` "could not fetch \"$REF\" from this service's repository — check that the branch or commit exists and that bex still has access to the repo"
-` + directCheckout + directSubmodules + cloneDirectoryChecks + `
+` + directCheckout + `bex_checked_out="$bex_said"
+` + directSubmodules + cloneDirectoryChecks + `
 ` + execution.PruneGitMetadata(".") + ` || fail $? "could not leave the repository's git metadata out of the upload"
-cp -RP . ` + outMount + `/ || fail $? "the publish directory \"$SRC_DIR\" exists but its contents could not be staged for upload"`
+cp -RP . ` + outMount + `/ || fail $? "the publish directory \"$SRC_DIR\" exists but its contents could not be staged for upload"
+[ -z "$bex_checked_out" ] || printf '%s\n' "$bex_checked_out" | tail -c ` + strconv.Itoa(checkoutOutputBytes) + ` > /dev/termination-log || :`
 	env := []corev1.EnvVar{
 		{Name: "REPO", Value: o.Repo},
 		{Name: "REF", Value: ref},

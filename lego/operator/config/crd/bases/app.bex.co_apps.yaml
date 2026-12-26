@@ -1475,6 +1475,18 @@ spec:
                       build`) at this moment.
                     format: date-time
                     type: string
+                  checkoutOutput:
+                    description: |-
+                      CheckoutOutput is what git printed as a direct static publish's clone
+                      step checked out the commit, recorded with CheckedOutAt from a clone
+                      that exited 0 (w41/034): its `Updating files` and `Filtering content`
+                      meters, each one line of git's updates ending in carriage returns, which
+                      git draws once a step has run for two seconds, as while a repository's
+                      Git LFS files download. The deploy log writes each line between `==>
+                      Cloning from` and `==> Checking out commit`, where a build's clone step
+                      prints them. Empty for builds and when git drew no meter.
+                    maxLength: 4096
+                    type: string
                   generation:
                     description: Generation is the release generation the record belongs
                       to.

@@ -1820,10 +1820,11 @@ func cloneLinesFor(app *appv1alpha1.App, generation int64) DeployCloneLines {
 		return &v
 	}
 	return DeployCloneLines{
-		Writer:       rec.Writer,
-		AccessLost:   rec.AccessLost,
-		StartedAt:    moment(rec.StartedAt),
-		CheckedOutAt: moment(rec.CheckedOutAt),
+		Writer:         rec.Writer,
+		AccessLost:     rec.AccessLost,
+		StartedAt:      moment(rec.StartedAt),
+		CheckedOutAt:   moment(rec.CheckedOutAt),
+		CheckoutOutput: rec.CheckoutOutput,
 	}
 }
 

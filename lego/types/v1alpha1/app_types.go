@@ -2406,6 +2406,18 @@ type CloneLinesStatus struct {
 	// build`) at this moment.
 	// +optional
 	CheckedOutAt *metav1.Time `json:"checkedOutAt,omitempty"`
+
+	// CheckoutOutput is what git printed as a direct static publish's clone
+	// step checked out the commit, recorded with CheckedOutAt from a clone
+	// that exited 0 (w41/034): its `Updating files` and `Filtering content`
+	// meters, each one line of git's updates ending in carriage returns, which
+	// git draws once a step has run for two seconds, as while a repository's
+	// Git LFS files download. The deploy log writes each line between `==>
+	// Cloning from` and `==> Checking out commit`, where a build's clone step
+	// prints them. Empty for builds and when git drew no meter.
+	// +kubebuilder:validation:MaxLength=4096
+	// +optional
+	CheckoutOutput string `json:"checkoutOutput,omitempty"`
 }
 
 // Why a static publish left a file out (UnpublishedFile.Reason,

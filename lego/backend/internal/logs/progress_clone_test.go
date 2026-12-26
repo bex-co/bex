@@ -350,6 +350,9 @@ func TestDirectPublishLostAccessNoticeReadsTheSameOnRESTGraphQLAndMCP(t *testing
 // clamps whole-second kubelet timestamps within [CreatedAt+1ms, FinishedAt],
 // keeps d.StartedAt for a row an older operator wrote, and never re-emits
 // `Cloning from` on a live tail when CloneStartedAt arrives after StartedAt.
+// git's meters from the checkout (CloneCheckoutOutput, w41/034) come between
+// `Cloning from` and `Checking out commit` at CloneCheckedOutAt, each one line
+// of its updates as printed, as a build's clone step prints them (w41/025).
 func TestDirectPublishStampsCloneLinesAtCloneStartAndCheckoutMoments(t *testing.T) {
 	const (
 		repo   = "https://github.com/bex-co/site"
@@ -375,11 +378,16 @@ func TestDirectPublishStampsCloneLinesAtCloneStartAndCheckoutMoments(t *testing.
 	t.Run("recorded moments across REST, GraphQL and MCP", func(t *testing.T) {
 		cloneStart := base.Add(4 * time.Second)
 		cloneCheckout := base.Add(11 * time.Second)
+		const (
+			updating  = "Updating files:  50% (1/2)\rUpdating files: 100% (2/2)\rUpdating files: 100% (2/2), done."
+			filtering = "Filtering content:  50% (1/2)\rFiltering content: 100% (2/2)\rFiltering content: 100% (2/2), 3.00 MiB | 1.50 MiB/s, done."
+		)
 		d := DeployProgress{
 			ID: "dep-site", Status: "live", Built: true, Repo: repo, Branch: "main", Commit: commit,
 			CreatedAt: base, StartedAt: base.Add(2 * time.Second), FinishedAt: base.Add(18 * time.Second),
 			CloneLines: appv1alpha1.CloneLinesNarration, CloneAccessLost: true,
 			CloneStartedAt: cloneStart, CloneCheckedOutAt: cloneCheckout,
+			CloneCheckoutOutput: updating + "\n" + filtering,
 		}
 		app := sampleApp("site")
 		app.Spec.Type, app.Spec.Image, app.Spec.Repo = appv1alpha1.TypeStaticSite, "", repo
@@ -402,6 +410,17 @@ func TestDirectPublishStampsCloneLinesAtCloneStartAndCheckoutMoments(t *testing.
 			}
 			if got := stampOf(t, entries, empty); got != fmtTime(cloneCheckout) {
 				t.Errorf("%s Empty build command timestamp = %s, want %s", surface, got, fmtTime(cloneCheckout))
+			}
+			for _, meter := range []string{updating, filtering} {
+				if got := stampOf(t, entries, meter); got != fmtTime(cloneCheckout) {
+					t.Errorf("%s %q timestamp = %s, want %s", surface, meter, got, fmtTime(cloneCheckout))
+				}
+			}
+			at := func(msg string) int {
+				return slices.IndexFunc(entries, func(e LogEntry) bool { return e.Message == msg })
+			}
+			if c, u, f, o := at(cloning), at(updating), at(filtering), at(checkout); c >= u || u >= f || f >= o {
+				t.Errorf("%s has Cloning from at %d, Updating files at %d, Filtering content at %d, Checking out commit at %d; want them in that order", surface, c, u, f, o)
 			}
 		}
 

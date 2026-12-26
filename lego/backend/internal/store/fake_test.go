@@ -1099,7 +1099,7 @@ func (m *memStore) SetDeployRollout(_ context.Context, id string, rollout Deploy
 
 // SetDeployCloneLines mirrors PGStore: open rows only, the first record or
 // a build's over a narration, plus a direct publish's clone start and checkout
-// moments once each as they arrive.
+// moments once each as they arrive, git's checkout output with the latter.
 func (m *memStore) SetDeployCloneLines(_ context.Context, id string, rec DeployCloneLines) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -1112,12 +1112,14 @@ func (m *memStore) SetDeployCloneLines(_ context.Context, id string, rec DeployC
 		d.CloneAccessLost = rec.AccessLost
 		d.CloneStartedAt = cloneTimePtr(rec.StartedAt)
 		d.CloneCheckedOutAt = cloneTimePtr(rec.CheckedOutAt)
+		d.CloneCheckoutOutput = rec.CheckoutOutput
 	} else {
 		if d.CloneStartedAt == nil && rec.StartedAt != nil {
 			d.CloneStartedAt = cloneTimePtr(rec.StartedAt)
 		}
 		if d.CloneCheckedOutAt == nil && rec.CheckedOutAt != nil {
 			d.CloneCheckedOutAt = cloneTimePtr(rec.CheckedOutAt)
+			d.CloneCheckoutOutput = rec.CheckoutOutput
 		}
 	}
 	m.deploys[id] = d

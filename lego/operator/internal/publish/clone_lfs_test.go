@@ -19,8 +19,11 @@ package publish
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -37,9 +40,10 @@ import (
 )
 
 // clone_lfs_test.go is w41/m12's direct-publish half: a static site published
-// straight from its repository gets its Git LFS files, and a failed download
-// names its cause in this operator's words, under git's own lines when the
-// cause is the tenant's (w41/032).
+// straight from its repository gets its Git LFS files, its checkout says
+// git's meters as a build's log does (w41/034), and a failed download names
+// its cause in this operator's words, under git's own lines when the cause is
+// the tenant's (w41/032).
 
 const lfsToken = "ghs_w41m12siteToken"
 
@@ -86,6 +90,121 @@ func TestDirectPublishStagesGitLFSFiles(t *testing.T) {
 				t.Fatalf("staged hero.png = %q (%v), want the LFS file's content", got, err)
 			}
 		})
+	}
+}
+
+// w41/034: while a site's LFS files download, the direct publish's clone
+// writes git's meters as its termination message once it has staged the
+// site, as a build's log prints them (w41/025): `Updating files`, then
+// `Filtering content`, each one line of git's updates that ends done, with no
+// credential or signed link. Ensure reads them back as the checkout's output
+// (checkoutSaid), which the deploy log writes between Render's clone lines.
+// GIT_PROGRESS_DELAY=0 draws what a download of two seconds or more would; a
+// checkout quicker than git's delay draws nothing, and the clone writes
+// nothing.
+func TestDirectPublishSaysGitsProgressWhileGitLFSFilesDownload(t *testing.T) {
+	for _, tc := range []struct {
+		name, delay string
+		meters      bool
+	}{{"drawn", "0", true}, {"under git's delay", "3600", false}} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			s := githubtest.New(t, lfsToken, githubtest.Serve)
+			s.Repo(t, "octo/site", map[string]string{"public/index.html": "<h1>site</h1>\n"},
+				map[string][]byte{"public/a.bin": []byte("a\n"), "public/b.bin": []byte("bb\n"), "public/c.bin": []byte("ccc\n")})
+			o := testOptions()
+			o.Image, o.Repo, o.Ref, o.PublishPath, o.CloneSecret = "", "https://github.com/octo/site", "main", "public", "site-clone"
+			root := t.TempDir()
+			out, msg, code := runCloneOf(t, root, cloneContainer(o), append(s.Env(t), "GIT_AUTH_TOKEN="+lfsToken, "GIT_PROGRESS_DELAY="+tc.delay)...)
+			if code != 0 {
+				t.Fatalf("clone exit %d: %q", code, msg)
+			}
+			if got, err := os.ReadFile(filepath.Join(out, "c.bin")); err != nil || string(got) != "ccc\n" {
+				t.Fatalf("staged c.bin = %q (%v), want the LFS file's content", got, err)
+			}
+			raw, _ := os.ReadFile(filepath.Join(root, "termination-log"))
+			said := checkoutSaid(&corev1.ContainerStateTerminated{Message: string(raw)})
+			if !tc.meters {
+				if len(raw) != 0 {
+					t.Errorf("a checkout git drew no meter for wrote %q", raw)
+				}
+				return
+			}
+			lines := strings.Split(said, "\n")
+			if len(lines) != 2 {
+				t.Fatalf("the checkout's output is %q; want git's two meters, one line each", said)
+			}
+			for i, title := range []string{"Updating files", "Filtering content"} {
+				updates := strings.Split(lines[i], "\r")
+				for _, update := range updates {
+					if !strings.HasPrefix(update, title+": ") {
+						t.Errorf("line %d holds %q, not one of %s's updates:\n%q", i, update, title, said)
+					}
+				}
+				if len(updates) < 2 || !strings.HasSuffix(lines[i], ", done.") {
+					t.Errorf("%s is %q; want its updates in one line that ends done", title, lines[i])
+				}
+			}
+			if last := lines[1][strings.LastIndex(lines[1], "\r")+1:]; !strings.HasPrefix(last, "Filtering content: 100% (3/3), ") {
+				t.Errorf("the meter's last update is %q, want all three files", last)
+			}
+			if strings.Contains(said, lfsToken) || strings.Contains(said, githubtest.SignedQuery) {
+				t.Errorf("the checkout's output holds the clone's credential or a signed link:\n%s", said)
+			}
+		})
+	}
+}
+
+// A long download's meters pass what the clone writes, since git draws an
+// update each second and each percent: the clone writes their end, and
+// checkoutSaid starts it at a whole update, so the last meter keeps its
+// title and its done. A git that prints 400 updates of each before its real
+// checkout stands in for one.
+func TestDirectPublishKeepsTheEndOfALongMeter(t *testing.T) {
+	gitPath, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	meter := func(title, rate string) string {
+		var b strings.Builder
+		for i := 1; i < 400; i++ {
+			fmt.Fprintf(&b, "%s: %3d%% (%d/400)%s\r", title, i/4, i, rate)
+		}
+		fmt.Fprintf(&b, "%s: 100%% (400/400)%s, done.\n", title, rate)
+		return b.String()
+	}
+	bin := t.TempDir()
+	meters := filepath.Join(bin, "meters")
+	if err := os.WriteFile(meters, []byte(meter("Updating files", "")+meter("Filtering content", ", 1.50 MiB | 750.00 KiB/s")), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	stub := "#!/bin/sh\nfor arg; do\n  [ \"$arg\" != checkout ] || cat '" + meters + "' >&2\ndone\nexec '" + gitPath + "' \"$@\"\n"
+	if err := os.WriteFile(filepath.Join(bin, "git"), []byte(stub), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	s := githubtest.New(t, "", githubtest.Serve)
+	s.Repo(t, "octo/site", map[string]string{"public/index.html": "<h1>site</h1>\n"}, nil)
+	o := testOptions()
+	o.Image, o.Repo, o.Ref, o.PublishPath = "", "https://github.com/octo/site", "main", "public"
+	root := t.TempDir()
+	_, msg, code := runCloneOf(t, root, cloneContainer(o), append(s.Env(t), "GIT_PROGRESS_DELAY=3600",
+		"PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"))...)
+	if code != 0 {
+		t.Fatalf("clone exit %d: %q", code, msg)
+	}
+	raw, _ := os.ReadFile(filepath.Join(root, "termination-log"))
+	if len(raw) != checkoutOutputBytes {
+		t.Fatalf("the clone wrote %d bytes; want the last %d of git's output", len(raw), checkoutOutputBytes)
+	}
+	said := checkoutSaid(&corev1.ContainerStateTerminated{Message: string(raw)})
+	if strings.Contains(said, "\n") || !strings.HasSuffix(said, "Filtering content: 100% (400/400), 1.50 MiB | 750.00 KiB/s, done.") {
+		t.Fatalf("the checkout's output is %q; want the end of the Filtering content meter alone", said)
+	}
+	whole := regexp.MustCompile(`^Filtering content: +[0-9]+% \([0-9]+/400\), 1\.50 MiB \| 750\.00 KiB/s(, done\.)?$`)
+	for update := range strings.SplitSeq(said, "\r") {
+		if !whole.MatchString(update) {
+			t.Fatalf("the checkout's output holds %q, not a whole update:\n%q", update, said)
+		}
 	}
 }
 
