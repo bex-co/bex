@@ -219,8 +219,9 @@ type Sandbox struct {
 	// GraphQL alone.
 	details sandboxDetails
 	// sharedFilesystems are the shared filesystems the sandbox mounts
-	// (w6/m888), which REST answers (RESTSandbox). GraphQL and MCP do not
-	// carry them yet (w6/m888 t010 decides), so they are not part of this
+	// (w6/m888), which REST answers (RESTSandbox). GraphQL and MCP neither
+	// take nor answer them, as Render's MCP server has no sandbox tool and its
+	// dashboard creates no mount (w6/m888/t010), so they are not part of this
 	// type's own wire shape.
 	sharedFilesystems []SandboxSharedFilesystem
 }

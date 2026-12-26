@@ -33,6 +33,7 @@ import (
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/core/coretest"
+	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 )
 
@@ -378,6 +379,89 @@ func TestSandboxWithoutSharedFilesystemsMountsNothing(t *testing.T) {
 	f.suspendAndResume(t, created.ID)
 	if calls, _ := f.agent.recorded(); len(calls) != 0 {
 		t.Fatalf("store agent calls = %v, want none", calls)
+	}
+}
+
+// A filesystem snapshot holds none of its source's shared filesystems: the
+// capture commits the root filesystem, and each mount is a volume beside it
+// (ADR104 § Shared filesystems). So a sandbox created from the snapshot
+// mounts only what its own create names: nothing, or another filesystem at
+// another path, never the source's mounts. Only a runtime snapshot's restore
+// must mount its source's again (render.com/docs/shared-filesystems), which
+// bex cannot capture yet (w6/444). w6/m888/t008 walked both restores on
+// production.
+func TestASandboxFromASnapshotMountsOnlyWhatItsCreateNames(t *testing.T) {
+	f := newMountFixture(t)
+	rec := f.create(t, `[{"name":"data","mountPath":"/data"},{"name":"cache","mountPath":"/cache"}]`)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("source create = %d %s, want 201", rec.Code, rec.Body)
+	}
+	var source Sandbox
+	_ = json.Unmarshal(rec.Body.Bytes(), &source)
+	cacheID := ""
+	for _, row := range f.fs.rows {
+		if row.Name == "cache" {
+			cacheID = row.ID
+		}
+	}
+	group := store.SandboxGroup{ID: ids.New(ids.SandboxGroup), WorkspaceID: "tea-a", Name: "default", Region: f.svc.region(), ConcurrencyLimit: RenderMaxGroupConcurrency, IsDefault: true}
+	digest := "sha256:" + strings.Repeat("a", 64)
+	snap := store.SandboxSnapshot{
+		ID: ids.New(ids.SandboxSnapshot), WorkspaceID: "tea-a", SandboxGroupID: group.ID, SourceSandboxID: source.ID,
+		Kind: store.SandboxSnapshotFilesystem, Status: store.SandboxSnapshotAvailable, Plan: "1c-2g", ImageDigest: &digest,
+	}
+	f.svc.Groups = &fakeGroupStore{defaultGroup: group, groups: map[string]store.SandboxGroup{group.ID: group}}
+	f.svc.Snapshots = &Snapshots{Store: &availableSnapshotStore{stubSnapshotStore: &stubSnapshotStore{}, snap: snap}}
+	f.svc.Images = &Images{Registry: RegistryConfig{BaseURL: "https://registry.test", Prefix: DefaultSnapshotRepoPrefix}}
+	baseline, _ := f.agent.recorded()
+	agentCalls := func() []string {
+		calls, _ := f.agent.recorded()
+		return calls[len(baseline):]
+	}
+
+	restore := func(mounts string) (Sandbox, fakeBox, []byte) {
+		t.Helper()
+		body := fmt.Sprintf(`{"ownerId":"tea-a","snapshotId":%q}`, snap.ID)
+		if mounts != "" {
+			body = fmt.Sprintf(`{"ownerId":"tea-a","snapshotId":%q,"sharedFilesystems":%s}`, snap.ID, mounts)
+		}
+		rec := f.serve(http.MethodPost, "/v1/sandboxes", body)
+		f.settleCreates()
+		var sb Sandbox
+		if err := json.Unmarshal(rec.Body.Bytes(), &sb); rec.Code != http.StatusCreated || err != nil {
+			t.Fatalf("restore %s = %d %s, want 201", body, rec.Code, rec.Body)
+		}
+		box := f.os.box(f.os.idOf(sb.ID))
+		if !strings.HasSuffix(box.image, "@"+digest) {
+			t.Fatalf("restore %s started image %q, want the snapshot's", body, box.image)
+		}
+		return sb, box, rec.Body.Bytes()
+	}
+
+	bare, box, raw := restore("")
+	if len(box.volumes) != 0 || len(mountedSharedFilesystemIDs(box.metadata)) != 0 {
+		t.Fatalf("a restore that names no mount was given volumes %+v and stamps %v, want none", box.volumes, box.metadata)
+	}
+	if _, present := mountsOf(t, raw); present {
+		t.Fatalf("a restore that names no mount answered %s with sharedFilesystems, want it absent", raw)
+	}
+	if calls := agentCalls(); len(calls) != 0 {
+		t.Fatalf("a restore that names no mount called the store agent: %v", calls)
+	}
+	f.suspendAndResume(t, bare.ID)
+	if calls := agentCalls(); len(calls) != 0 {
+		t.Fatalf("resuming a restore that names no mount called the store agent: %v", calls)
+	}
+
+	_, box, raw = restore(`[{"name":"cache","mountPath":"/elsewhere"}]`)
+	if len(box.volumes) != 1 || box.volumes[0].SubPath != cacheID || box.volumes[0].MountPath != "/elsewhere" {
+		t.Fatalf("a restore that names cache at /elsewhere was given volumes %+v, want only %s there", box.volumes, cacheID)
+	}
+	if stamped := mountedSharedFilesystemIDs(box.metadata); !slices.Equal(stamped, []string{cacheID}) {
+		t.Fatalf("a restore that names cache stamps %v, want [%s]", stamped, cacheID)
+	}
+	if got, _ := mountsOf(t, raw); !slices.Equal(got, []SandboxSharedFilesystem{{Name: "cache", MountPath: "/elsewhere"}}) {
+		t.Fatalf("a restore that names cache at /elsewhere answered sharedFilesystems %+v", got)
 	}
 }
 

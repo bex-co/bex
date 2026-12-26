@@ -32,8 +32,8 @@ Import `SharedFilesystemMount` from `render.sandbox` in Python. `mount_path` / `
 
 An SFS does **not** automatically lock files across sandboxes:
 
-- **No uncoordinated concurrent appends:** Appending to the same file from multiple sandboxes—even with `O_APPEND`—can lose or corrupt data. Use a single writer per file.
-- **File locks & `flock`:** On bex, a `flock` or `fcntl` lock does not reach across sandboxes yet: a lock held in one sandbox does not block another, so SQLite's locking does not protect a database that two sandboxes write. Give each file a single writer instead of coordinating sandboxes with these locks.
+- **No uncoordinated concurrent appends:** Appending to the same file from multiple sandboxes—even with `O_APPEND`—can lose or corrupt data. Use a single writer per file or coordinate with an exclusive lock.
+- **File locks & `flock`:** Tools using file-based locks (Git, SQLite's default rollback journal mode) work across sandboxes. For custom tooling, coordinate with `flock` using a lockfile **stored on the SFS itself** (local lockfiles are invisible to other sandboxes) and keep lockfiles in place while any sandbox may use them (do not delete/replace active lockfiles).
 - **No shared-memory coordination:** Mechanisms that require shared memory across clients—such as **SQLite WAL mode**—are **not supported** and can corrupt data.
 - **Notifications:** `inotify` reports only changes made by processes inside the same sandbox, not changes from other sandboxes.
 

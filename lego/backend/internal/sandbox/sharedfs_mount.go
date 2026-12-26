@@ -34,13 +34,14 @@ import (
 // SandboxSharedFilesystem, `render sandboxes create --shared-filesystem
 // NAME:MOUNT_PATH`, repeatable since CLI v2.44.0). Render's create-sandbox
 // schema (render-oss/sdk 1f8af44) allows up to four: "Each shared filesystem
-// may appear once, and no mount path may equal or lie inside another." "The first sandbox to use a
-// name creates the filesystem. Other sandboxes in the workspace that use the
-// same name share that filesystem." The mount path is "Absolute path in the
-// sandbox where the filesystem is mounted. Must not be `/` or inside a system
-// directory such as `/proc`, `/etc`, or `/usr`." A sandbox's read answers its
-// mounts, "Absent when there are none". Since Render CLI v2.46.0 and SDK
-// 1.17.0/1.18.0 (2026-12-22, w8-routine/m986) a mount takes `readOnly`:
+// may appear once, and no mount path may equal or lie inside another." "The
+// first sandbox to use a name creates the filesystem. Other sandboxes in the
+// workspace that use the same name share that filesystem." The mount path is
+// "Absolute path in the sandbox where the filesystem is mounted. Must not be
+// `/` or inside a system directory such as `/proc`, `/etc`, or `/usr`." A
+// sandbox's read answers its mounts, "Absent when there are none". Since
+// Render CLI v2.46.0 and SDK 1.17.0/1.18.0 (2026-12-22, w8-routine/m986) a
+// mount takes `readOnly`:
 // "Whether the sandbox can only read the filesystem. Writes to a read-only
 // mount fail. Other sandboxes can still mount the same filesystem read-write.
 // Defaults to false." (CLI pkg/client/sandboxes/sandboxes_gen.go
@@ -140,21 +141,25 @@ var runtimeMounts = []string{"/opt/opensandbox", "/tmp/.bex-keep"}
 // unset): nothing could make the filesystem's directory with its quota.
 var errSharedFilesystemStoreUnset = core.NewUnavailableError(CodeSharedFilesystemsUnavailable,
 	"this deployment runs no shared filesystem store, so no sandbox here can mount a shared filesystem (sharedFilesystems, --shared-filesystem)",
-	map[string]any{"field": "sharedFilesystems", "flag": "--shared-filesystem"})
+	mountParams(nil))
 
-// mountRefusal is a 400 about a create's sharedFilesystems, which names the
-// field and the CLI's flag.
-func mountRefusal(code, message string, params map[string]any) error {
+// mountParams are the params of an answer about a create's sharedFilesystems:
+// the field and the CLI's flag, then extra's.
+func mountParams(extra map[string]any) map[string]any {
 	all := map[string]any{"field": "sharedFilesystems", "flag": "--shared-filesystem"}
-	maps.Copy(all, params)
-	return core.NewBadRequestError(code, message, all)
+	maps.Copy(all, extra)
+	return all
+}
+
+// mountRefusal is a 400 about a create's sharedFilesystems.
+func mountRefusal(code, message string, params map[string]any) error {
+	return core.NewBadRequestError(code, message, mountParams(params))
 }
 
 // validateSharedFilesystemMounts checks a create's sharedFilesystems against
-// Render's rules, before anything is read or written: at most four entries, each filesystem once, no mount path equal to or inside
-// another, a
-// name by the name rule of a shared filesystem create, and an allowed mount
-// path. It returns the entries with each mount path cleaned, which is the
+// Render's rules, before anything is read or written: at most four entries,
+// each filesystem once, no mount path equal to or inside another, a name by
+// the name rule of a shared filesystem create, and an allowed mount path. It returns the entries with each mount path cleaned, which is the
 // path mounted and the one a read answers. A refusal names an entry by its
 // index, never by the name or path it holds (ADR006, w22/m1214).
 func validateSharedFilesystemMounts(mounts []SandboxSharedFilesystem) ([]SandboxSharedFilesystem, error) {
@@ -170,7 +175,7 @@ func validateSharedFilesystemMounts(mounts []SandboxSharedFilesystem) ([]Sandbox
 	for i, m := range mounts {
 		if !sharedFilesystemName.MatchString(m.Name) {
 			return nil, mountRefusal(CodeSharedFilesystemNameInvalid,
-				fmt.Sprintf("sharedFilesystems[%d].name (--shared-filesystem NAME:MOUNT_PATH) must be 1-63 lowercase letters, digits, or hyphens, starting and ending with a letter or digit", i),
+				fmt.Sprintf("sharedFilesystems[%d].name (--shared-filesystem NAME:MOUNT_PATH) must be %s", i, sharedFilesystemNameRule),
 				map[string]any{"index": i, "maxLength": maxSharedFilesystemName})
 		}
 		mountPath, err := cleanMountPath(i, m.MountPath)
@@ -241,7 +246,7 @@ func (s *Service) requireSharedFilesystemMounts() error {
 		return err
 	}
 	if s.Records == nil {
-		return core.NewUnavailableError(CodeSharedFilesystemsUnavailable, "shared filesystems need the control-plane store", nil)
+		return errSharedFilesystemsNeedStore
 	}
 	if s.SharedFilesystemAgent == nil {
 		return errSharedFilesystemStoreUnset
@@ -277,7 +282,7 @@ func (s *Service) resolveSharedFilesystemMounts(ctx context.Context, ws string, 
 			// A sandbox mounts only a filesystem of its own region.
 			return nil, nil, core.NewConflictError(CodeSharedFilesystemRegionConflict,
 				fmt.Sprintf("sharedFilesystems name %q (--shared-filesystem): %s, where this sandbox runs", m.Name, coded.Error()),
-				map[string]any{"field": "sharedFilesystems", "flag": "--shared-filesystem", "region": coded.Params["region"]})
+				mountParams(map[string]any{"region": coded.Params["region"]}))
 		}
 		if err != nil {
 			return nil, nil, err
@@ -349,13 +354,13 @@ func (s *Service) withSharedFilesystems(ctx context.Context, ws string, boxes []
 	return boxes, nil
 }
 
-// ensureMountedSharedFilesystem asks the store's agent for the directory of
+// ensureMountedSharedFilesystems asks the store's agent for the directory of
 // each shared filesystem raw mounts, before OpenSandbox starts raw's pod again
 // (a resume): the controller rebuilds the pod from the BatchSandbox's spec,
 // which carries the volume, and the directory must exist with its quota by
 // then, as at create. The call is idempotent. A sandbox that mounts none needs
 // nothing.
-func (s *Service) ensureMountedSharedFilesystem(ctx context.Context, raw osSandbox) error {
+func (s *Service) ensureMountedSharedFilesystems(ctx context.Context, raw osSandbox) error {
 	ids := mountedSharedFilesystemIDs(raw.Metadata)
 	if len(ids) == 0 {
 		return nil

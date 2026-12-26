@@ -454,16 +454,17 @@ func TestSandboxesSkillRunsAgainstBex(t *testing.T) {
 // or names a ports refusal code, such as the one bex-api answered until then.
 // Shared filesystems are mounted since w6/m888, up to four per sandbox since
 // w2/m1160 (w6/291), so the files that teach a mount teach it and no line
-// says bex refuses one. A flock or fcntl lock does not reach across sandboxes
-// until the sandbox pool runs gVisor -bex.4 (w6/m888's gate), so no line tells
-// an agent that one does, and the shared-filesystem reference says it does not.
+// says bex refuses one. A flock or fcntl lock reaches across sandboxes since
+// the sandbox pool runs gVisor release-20261102.0-bex.1 (w6/m888/t008), so the
+// shared-filesystem reference teaches lock coordination as Render's does and
+// no line says a lock stays inside one sandbox.
 func TestSandboxesSkillSaysWhatBexRefuses(t *testing.T) {
 	portsCall := regexp.MustCompile("expose_ports|exposePorts|--expose-ports|exposed_ports|ports\\.(expose|list|get|hide)\\b|sandboxes ports\\b|`ports`: ")
 	portsRefused := regexp.MustCompile(`\b[A-Z_]*PORTS?_UNSUPPORTED\b|(does not|doesn't) (offer|support) (exposed |public )+ports|without exposed ports`)
 	mount := regexp.MustCompile(`shared_filesystems|sharedFilesystems|--shared-filesystem\b`)
 	mountRefused := regexp.MustCompile(`(?i)(does not|doesn't) mount (one|a shared|shared)|shared filesystems are not available|SHARED_FILESYSTEMS?_UNSUPPORTED|without a mount|max(imum)? 1 SFS|at most 1 shared`)
-	locksCross := regexp.MustCompile(`(?i)locks?\b[^.\n]*\bwork across sandboxes|coordinate with (an exclusive lock|` + "`flock`" + `)`)
-	const noCrossLocks = "lock does not reach across sandboxes yet"
+	locksStayInside := regexp.MustCompile(`(?i)locks?\b[^.\n]*\b(does not|doesn't|do not|don't) (reach|work) across sandboxes`)
+	const locksCross = "Tools using file-based locks (Git, SQLite's default rollback journal mode) work across sandboxes. For custom tooling, coordinate with `flock`"
 	teachesPorts, teachesMount := 0, 0
 	err := fs.WalkDir(pack, "pack/skills/bex-sandboxes", func(path string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() || !strings.HasSuffix(path, ".md") {
@@ -480,8 +481,8 @@ func TestSandboxesSkillSaysWhatBexRefuses(t *testing.T) {
 			if m := mountRefused.FindString(line); m != "" {
 				t.Errorf("%s:%d: %q says bex refuses a shared-filesystem mount, or more than one, which it serves since w6/m888 and w2/m1160", path, n+1, m)
 			}
-			if m := locksCross.FindString(line); m != "" {
-				t.Errorf("%s:%d: %q says a file lock coordinates sandboxes, which it does not on bex yet", path, n+1, m)
+			if m := locksStayInside.FindString(line); m != "" {
+				t.Errorf("%s:%d: %q says a file lock stays inside one sandbox, which it does not on bex since w6/m888", path, n+1, m)
 			}
 		}
 		if portsCall.Match(data) {
@@ -501,8 +502,8 @@ func TestSandboxesSkillSaysWhatBexRefuses(t *testing.T) {
 	if teachesPorts < 6 || teachesMount < 5 {
 		t.Errorf("bex-sandboxes teaches ports in %d files and mounts in %d, want at least 6 and 5", teachesPorts, teachesMount)
 	}
-	if sfs, err := pack.ReadFile("pack/skills/bex-sandboxes/references/shared-filesystems.md"); err != nil || !strings.Contains(string(sfs), noCrossLocks) {
-		t.Errorf("the shared-filesystem reference does not say %q: %v", noCrossLocks, err)
+	if sfs, err := pack.ReadFile("pack/skills/bex-sandboxes/references/shared-filesystems.md"); err != nil || !strings.Contains(string(sfs), locksCross) {
+		t.Errorf("the shared-filesystem reference does not say %q: %v", locksCross, err)
 	}
 }
 

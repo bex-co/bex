@@ -58,7 +58,7 @@ A `$ref`-resolved diff of every operation, descriptions included, changes **17**
 
 - **`logical_replication_unavailable`, `replication_slot_limit_reached`, `logical_replication_operation_in_progress`:** no Render operation yet. The pin has no logical replication operation, and bex's verb is internal (`/internal/postgres-logical-replication`) with its own `LOGICAL_REPLICATION_*` codes.
 - **`maintenance_in_progress`:** no producer. bex schedules no maintenance runs (`.pm/DO_NOT_DO.md`, kept out 2026-12-12).
-- **`shared_filesystem_in_use`:** no operation. Render's description is "A shared filesystem delete failed because the shared filesystem is currently mounted"; neither the pin nor Render's clients carry that delete, and bex serves `GET` and `POST /v1/shared-filesystems`. (The filing said shared filesystems are refused by name; they have been served since [w6/m888](../../../w6/m888/README.md).)
+- **`shared_filesystem_in_use`:** no operation. Render's description is "A shared filesystem delete failed because the shared filesystem is currently mounted"; neither the pin nor Render's clients carry that delete, and bex serves `GET` and `POST /v1/shared-filesystems`. (The filing said shared filesystems are refused by name; they have been served since [w6/m888](../../../w6/done/m888/README.md).)
 
 **Client vocabulary (t004):** the two `exposedPorts` rows go; `connectHost` (`RESTSandbox.ConnectHost`) and `/metrics/filters/path`'s `startTime`, `endTime` and `resolutionSeconds` (`renderRestoredQueryCompatibility`, which the filing called `renderQueryExtensions`) are served rows.
 

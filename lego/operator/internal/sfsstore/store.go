@@ -509,15 +509,8 @@ func (s *Store) Delete(ws string) error {
 			if err != nil {
 				return err
 			}
-			id, err := s.cfg.Kernel.ProjectID(dir)
-			if err != nil {
+			if err := s.clearLimitLocked(ws, sfs, dir); err != nil {
 				return err
-			}
-			if id == 0 {
-				continue
-			}
-			if err := s.cfg.Kernel.SetLimit(id, 0); err != nil {
-				return fmt.Errorf("clear %s/%s's limit: %w", ws, sfs, err)
 			}
 		}
 	}
@@ -548,15 +541,9 @@ func (s *Store) DeleteFilesystem(ws, sfs string) error {
 	if err != nil {
 		return err
 	}
-	if info.IsDir() && s.cfg.Kernel != nil {
-		id, err := s.cfg.Kernel.ProjectID(dir)
-		if err != nil {
+	if info.IsDir() {
+		if err := s.clearLimitLocked(ws, sfs, dir); err != nil {
 			return err
-		}
-		if id != 0 {
-			if err := s.cfg.Kernel.SetLimit(id, 0); err != nil {
-				return fmt.Errorf("clear %s/%s's limit: %w", ws, sfs, err)
-			}
 		}
 	}
 	// RemoveAll drops a stray non-directory without following it.
@@ -567,6 +554,22 @@ func (s *Store) DeleteFilesystem(ws, sfs string) error {
 	if _, err := s.rebalanceLocked(ws); err != nil {
 		s.rebalanceErrors.Add(1)
 		s.log.Error("rebalance after a delete failed; the next pass retries it", "workspace", ws, "error", err)
+	}
+	return nil
+}
+
+// clearLimitLocked clears the project limit of SFS directory dir, if it has a
+// project, before the directory is removed. It needs s.mu.
+func (s *Store) clearLimitLocked(ws, sfs, dir string) error {
+	if s.cfg.Kernel == nil {
+		return nil
+	}
+	id, err := s.cfg.Kernel.ProjectID(dir)
+	if err != nil || id == 0 {
+		return err
+	}
+	if err := s.cfg.Kernel.SetLimit(id, 0); err != nil {
+		return fmt.Errorf("clear %s/%s's limit: %w", ws, sfs, err)
 	}
 	return nil
 }

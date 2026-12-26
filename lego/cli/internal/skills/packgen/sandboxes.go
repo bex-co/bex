@@ -22,14 +22,15 @@ package packgen
 // SDKs and CLI). These patches correct, after the rewrite, what differs: the
 // SDKs call Render unless constructed with bex's API, bex captures filesystem
 // snapshots only until w2/m322, a suspension keeps files (`/tmp` included
-// since w4/m819, ADR104 D4) but not memory (ADR104 D5), and a flock or fcntl
-// lock on a shared filesystem does not reach across sandboxes yet. Shared
-// filesystems are mounted since w6/m888, up to four per sandbox since
-// w2/m1160, and exposed public ports are served since w22/m939, so the skill
-// teaches both as Render's does, less the CLI floors (w9/154, w6/291). The
-// pinned Render CLI's version floors read as bex CLI versions (w8/233), and
-// the bex CLI that installs this pack runs a Render CLI newer than all of them
-// (`bex --version`), so the prose states none.
+// since w4/m819, ADR104 D4) but not memory (ADR104 D5). Shared filesystems
+// are mounted since w6/m888, up to four per sandbox since w2/m1160, with file
+// locks that reach across sandboxes since the pool runs gVisor
+// release-20261102.0-bex.1 (walked by w6/m888/t008), and exposed public ports
+// are served since w22/m939, so the skill teaches all of them as Render's
+// does, less the CLI floors (w9/154, w6/291). The pinned Render CLI's version
+// floors read as bex CLI versions (w8/233), and the bex CLI that installs
+// this pack runs a Render CLI newer than all of them (`bex --version`), so the
+// prose states none.
 
 // pythonClient and typescriptClient are Render's SDK clients pointed at bex:
 // their base URL defaults to api.render.com and their key to RENDER_API_KEY.
@@ -37,14 +38,6 @@ const (
 	pythonClient     = `RenderAsync(base_url="https://api.bex.co", token=os.environ["BEX_API_KEY"])`
 	typescriptClient = `new Render({ baseUrl: "https://api.bex.co", token: process.env.BEX_API_KEY })`
 )
-
-// noCrossSandboxLocks is what the pack says about file locks on a shared
-// filesystem while the sandbox pool runs gVisor release-20260622.0-bex.3,
-// which keeps every flock and fcntl lock inside one sandbox. Its -bex.4
-// mirrors them onto the shared file; rolling the pool to it is w6/m888's
-// gate, and m888's closeout deletes this and the patches that use it.
-const noCrossSandboxLocks = "On bex, a `flock` or `fcntl` lock does not reach across sandboxes yet: a lock held in one sandbox does not block another, " +
-	"so SQLite's locking does not protect a database that two sandboxes write. Give each file a single writer instead of coordinating sandboxes with these locks."
 
 // dockerInSandbox is how the skill tells an agent to run Docker (ADR104 D6
 // "How a customer uses Docker"). Render's skill says nothing of it; the steps
@@ -176,9 +169,6 @@ var (
 		r("bex CLI 2\\.44\\.0\\+ accepts (`--shared-filesystem`) more than once; earlier versions accept the flag more than once but mount only the last one\\.",
 			"The bex CLI accepts ${1} more than once."),
 		r(`\| 2\.4[01]\.0\+ · `, "| "),
-		r(`Use a single writer per file or coordinate with an exclusive lock\.`, "Use a single writer per file."),
-		r("Tools using file-based locks \\(Git, SQLite's default rollback journal mode\\) work across sandboxes\\. For custom tooling, coordinate with `flock`[^\n]*",
-			noCrossSandboxLocks),
 		pythonSFS,
 		typescriptSFS,
 		cliSourceLink,

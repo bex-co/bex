@@ -104,7 +104,7 @@ func (s *Service) prepareCreate(ctx context.Context, req CreateRequest, ws, publ
 		return nil, err
 	}
 	// Once the payment and billing gates have passed, and before anything
-	// else is held: the shared filesystem is resolved (created when the
+	// else is held: each shared filesystem is resolved (created when the
 	// workspace has none by its name) and its directory is made on the store
 	// before OpenSandbox is asked, so the pod's first write is under its
 	// quota. A filesystem stays when the create fails after this, as one

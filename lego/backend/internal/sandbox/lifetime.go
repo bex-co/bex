@@ -236,7 +236,7 @@ func (s *Service) beforeResume(ctx context.Context, key, ws string, raw osSandbo
 	if !idleTracked(raw) || mapOpenSandboxStatus(raw.Status.State) != StatusSuspended {
 		return nil
 	}
-	if err := s.ensureMountedSharedFilesystem(ctx, raw); err != nil {
+	if err := s.ensureMountedSharedFilesystems(ctx, raw); err != nil {
 		return err
 	}
 	patch := map[string]string{metadataResumedAt: stampMetadataTime(s.Now())}

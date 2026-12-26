@@ -30,7 +30,7 @@ var (
 	storeAvailableDesc = prometheus.NewDesc("bex_sfs_store_available_bytes",
 		"Bytes still free in the shared-filesystem store's filesystem.", nil, nil)
 	rebalanceErrorsDesc = prometheus.NewDesc("bex_sfs_rebalance_errors_total",
-		"Workspaces whose periodic limit pass failed.", nil, nil)
+		"Shared-filesystem limit passes that failed: the periodic pass, per workspace or over the store's root, and the pass after a filesystem's delete.", nil, nil)
 )
 
 // NewCollector exports the store's gauges, read at scrape time: one

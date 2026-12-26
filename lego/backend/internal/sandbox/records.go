@@ -119,7 +119,7 @@ func (s *Service) recordCreating(ctx context.Context, ws string, box Sandbox, mo
 		// create resolved it (w8-routine/m986): nothing was started.
 		return core.NewConflictError(CodeSharedFilesystemDeleted,
 			"a shared filesystem this sandbox mounts was deleted while the sandbox was created; create the sandbox again to mount a new, empty filesystem by that name",
-			map[string]any{"field": "sharedFilesystems", "flag": "--shared-filesystem"})
+			mountParams(nil))
 	}
 	return err
 }

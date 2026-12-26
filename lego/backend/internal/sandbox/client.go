@@ -218,7 +218,7 @@ type createRequest struct {
 	Env              map[string]string `json:"env,omitempty"`
 	Metadata         map[string]string `json:"metadata,omitempty"`
 	Timeout          int               `json:"timeout,omitempty"`
-	// Volumes are the sandbox's storage mounts: a shared filesystem
+	// Volumes are the sandbox's storage mounts: one per shared filesystem
 	// (sharedFilesystemVolume, w6/m888). The server adds each to the pod spec
 	// of the BatchSandbox it creates, on the `sandbox` container only
 	// (services/k8s/volume_helper.py apply_volumes_to_pod_spec, 0.2.2), so a

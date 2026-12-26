@@ -105,9 +105,17 @@ func sharedFilesystemView(fs store.SharedFilesystem) SharedFilesystem {
 	return SharedFilesystem{ID: fs.ID, OwnerID: fs.WorkspaceID, Name: fs.Name, Region: fs.Region, CreatedAt: fs.CreatedAt}
 }
 
+// errSharedFilesystemsNeedStore answers a shared-filesystem call in a
+// deployment without the control-plane store, which keeps the filesystems and
+// the sandbox records that mount them.
+var errSharedFilesystemsNeedStore = core.NewUnavailableError(CodeSharedFilesystemsUnavailable, "shared filesystems need the control-plane store", nil)
+
+// sharedFilesystemNameRule is Render's name rule, as each refusal states it.
+const sharedFilesystemNameRule = "1-63 lowercase letters, digits, or hyphens, starting and ending with a letter or digit"
+
 func (s *Service) requireSharedFilesystems() error {
 	if s.SharedFilesystems == nil {
-		return core.NewUnavailableError(CodeSharedFilesystemsUnavailable, "shared filesystems need the control-plane store", nil)
+		return errSharedFilesystemsNeedStore
 	}
 	return nil
 }
@@ -118,7 +126,7 @@ func validateSharedFilesystemName(name string) error {
 		return nil
 	}
 	return core.NewBadRequestError(CodeSharedFilesystemNameInvalid,
-		"a shared filesystem name is 1-63 lowercase letters, digits, or hyphens, starting and ending with a letter or digit",
+		"a shared filesystem name is "+sharedFilesystemNameRule,
 		map[string]any{"field": "name", "maxLength": maxSharedFilesystemName})
 }
 
@@ -290,19 +298,13 @@ func (s *Service) purgeDeleted(ctx context.Context, ws, id string) {
 }
 
 func (s *Service) registerSharedFilesystemREST(mux *http.ServeMux) {
-	s.handle(mux, "GET /v1/shared-filesystems", func(w http.ResponseWriter, r *http.Request) {
+	s.handle(mux, "GET /v1/shared-filesystems", core.HandleJSON(http.StatusOK, func(r *http.Request) (any, error) {
 		owner, err := RequireOwnerID(r.URL.Query()["ownerId"])
 		if err != nil {
-			core.WriteErr(w, err)
-			return
+			return nil, err
 		}
-		out, err := s.ListSharedFilesystems(r.Context(), owner)
-		if err != nil {
-			core.WriteErr(w, err)
-			return
-		}
-		core.WriteJSON(w, http.StatusOK, out)
-	})
+		return s.ListSharedFilesystems(r.Context(), owner)
+	}))
 	s.handle(mux, "POST /v1/shared-filesystems", func(w http.ResponseWriter, r *http.Request) {
 		var body struct {
 			OwnerID string `json:"ownerId"`
@@ -333,20 +335,15 @@ func (s *Service) registerSharedFilesystemREST(mux *http.ServeMux) {
 		}
 		core.WriteJSON(w, status, fs)
 	})
-	s.handle(mux, "DELETE /v1/shared-filesystems/{sharedFilesystemId}", func(w http.ResponseWriter, r *http.Request) {
+	s.handle(mux, "DELETE /v1/shared-filesystems/{sharedFilesystemId}", core.HandleNoBody(http.StatusNoContent, func(r *http.Request) error {
 		// Render's clients send no owner; one sent names the workspace once.
 		var owner string
 		if owners, sent := r.URL.Query()["ownerId"]; sent {
 			var err error
 			if owner, err = RequireOwnerID(owners); err != nil {
-				core.WriteErr(w, err)
-				return
+				return err
 			}
 		}
-		if err := s.DeleteSharedFilesystem(r.Context(), owner, r.PathValue("sharedFilesystemId")); err != nil {
-			core.WriteErr(w, err)
-			return
-		}
-		w.WriteHeader(http.StatusNoContent)
-	})
+		return s.DeleteSharedFilesystem(r.Context(), owner, r.PathValue("sharedFilesystemId"))
+	}))
 }
