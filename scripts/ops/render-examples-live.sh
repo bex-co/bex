@@ -1017,6 +1017,9 @@ checks_for() {
       printf '%s\n' 'http rag-mcp /health {"status":"ok"}' 'status rag-mcp /mcp 401 {"error":"unauthorized"}' \
         'log rag-mcp Application startup complete.' 'peer rag-embeddings 10000/health {"status":"ok"}'
       ;;
+    # The run calls api.render.com with the placeholder key, which refuses it:
+    # its start line shows it read WORKFLOW_TASK_SLUG first.
+    render-postgres-etl) echo 'ran api-sync-trigger starting task=api-sync/run_sync' ;;
     render-ops-agent-ts)
       printf '%s\n' 'http ops-agent /healthz {"ok":true}' 'log ops-agent [ops-agent] listening on' \
         'http ops-target / "service":"ops-target"' 'http ops-target /work?delayMs=0 completed controlled work' \
