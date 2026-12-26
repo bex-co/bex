@@ -1,0 +1,718 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Tian Pan <puncsky@gmail.com>
+Date: Fri, 25 Dec 2026 22:32:03 -0800
+Subject: [PATCH 13/13] net/http: keep an HTTP/1.0 connection that asks for
+ keep-alive after the edge's own answers, as Render's edge does
+
+Render's edge, Cloudflare, keeps an HTTP/1.0 connection whose request
+says "Connection: keep-alive" after an answer of its own, as it keeps
+an HTTP/1.1 one: port 80's redirects, PURGE's 400, error 1000, too many
+header fields, the empty 400 of a control byte in a value, the 520 of a
+cut-short escape and the 403 to a request with no Host. It closes one
+after an answer it passes on, an app's, and after its front's pages
+(bex w8-routine/524, docs/render-artifacts/edge-headers.md). The server
+closed every HTTP/1.0 connection.
+
+chunkWriter.writeHeader now keeps an HTTP/1.0 connection that asks for
+keep-alive when the Handler marks its answer with "Connection:
+keep-alive", Go's own sign for it before bex w8-routine/508, and the
+answer has a length. A Handler behind Traefik's proxy cannot: the proxy
+drops an app's Connection header as hop-by-hop. The mark is written
+where the server names any connection it keeps. A body still on its
+way does not hold such an answer back: it goes out at once, and the
+connection then closes unless the whole body came with the request, as
+Render's edge closes it.
+
+edgeRefuse marks the answers Cloudflare gives itself, and the 403 to an
+HTTP/1.0 request with no Host keeps a connection that asks for
+keep-alive. Over TLS that 403 waits for the rest of a body first, a
+chunked one too (edgeLingerChunked), and the connection is kept once it
+arrives within the linger; otherwise it ends as before. Without
+keep-alive, the 403 over TLS now waits for a chunked body as for a
+declared one. edgeTeardown reports whether the connection serves its
+next request. The upstream tests that send HTTP/1.0 with no Host to a
+Handler now name a host.
+---
+ src/net/http/edgeconnection_test.go |   4 +-
+ src/net/http/edgekeepalive_test.go  | 317 ++++++++++++++++++++++++++++
+ src/net/http/edgeread.go            |  82 ++++---
+ src/net/http/edgerefusal.go         |  19 +-
+ src/net/http/edgerequest_test.go    |   2 +-
+ src/net/http/serve_test.go          |  18 +-
+ src/net/http/server.go              |  34 ++-
+ 7 files changed, 429 insertions(+), 47 deletions(-)
+ create mode 100644 src/net/http/edgekeepalive_test.go
+
+diff --git a/src/net/http/edgeconnection_test.go b/src/net/http/edgeconnection_test.go
+index a7a1cf51..d5972fa8 100644
+--- a/src/net/http/edgeconnection_test.go
++++ b/src/net/http/edgeconnection_test.go
+@@ -71,7 +71,9 @@ func testEdgeConnectionHeader(t *testing.T, mode testMode) {
+ 		{"GET", "/204", "Connection: keep-alive", true, 204, "close"},
+ 		{"GET", "/304", "Connection: keep-alive", true, 304, "close"},
+ 		{"GET", "/stream", "Connection: keep-alive", true, 200, "close"},
+-		{"GET", "/keep-alive", "Connection: keep-alive", true, 200, "close"},
++		// bex: a Handler's own keep-alive is the edge's mark for an answer
++		// of Cloudflare's own, which keeps the connection (w8-routine/524).
++		{"GET", "/keep-alive", "Connection: keep-alive", true, 200, "keep-alive"},
+ 		{"GET", "/%zz", "", true, 400, "close"},
+ 	} {
+ 		version := "HTTP/1.1"
+diff --git a/src/net/http/edgekeepalive_test.go b/src/net/http/edgekeepalive_test.go
+new file mode 100644
+index 00000000..a6c6f0d5
+--- /dev/null
++++ b/src/net/http/edgekeepalive_test.go
+@@ -0,0 +1,317 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++package http_test
++
++import (
++	"bufio"
++	"io"
++	. "net/http"
++	"slices"
++	"strconv"
++	"strings"
++	"testing"
++	"time"
++)
++
++// Render's edge, Cloudflare, keeps an HTTP/1.0 connection whose request asks
++// for keep-alive after an answer of its own, as it keeps an HTTP/1.1 one,
++// and closes it after an answer it passes on (bex w8-routine/524,
++// docs/render-artifacts/edge-headers.md). The edge's Handler marks such an
++// answer with "Connection: keep-alive": the server keeps the connection
++// when the answer has a length, and writes the header where it writes it
++// on any answer that keeps one. A body still on its way does not hold the
++// answer back: it goes out at once, and the connection closes.
++func TestEdgeKeepsHTTP10KeepAliveAfterItsAnswer(t *testing.T) {
++	run(t, testEdgeKeepsHTTP10KeepAliveAfterItsAnswer, []testMode{http1Mode, https1Mode})
++}
++func testEdgeKeepsHTTP10KeepAliveAfterItsAnswer(t *testing.T, mode testMode) {
++	cst := newClientServerTest(t, mode, HandlerFunc(func(w ResponseWriter, r *Request) {
++		path, edge := strings.CutPrefix(r.URL.Path, "/edge")
++		if edge {
++			w.Header().Set("Connection", "keep-alive")
++		}
++		switch path {
++		case "/redirect":
++			io.Copy(io.Discard, r.Body)
++			code := StatusTemporaryRedirect
++			if r.Method == "GET" || r.Method == "HEAD" {
++				code = StatusMovedPermanently
++			}
++			Redirect(w, r, "https://example.com/", code)
++		case "/empty":
++			w.Header().Set("Content-Length", "0")
++			w.WriteHeader(StatusMethodNotAllowed)
++		case "/204":
++			w.WriteHeader(StatusNoContent)
++		case "/stream":
++			io.WriteString(w, "a")
++			w.(Flusher).Flush()
++			io.WriteString(w, "b")
++		default:
++			io.WriteString(w, "ok")
++		}
++	}))
++	for _, tt := range []struct {
++		method, target, header string
++		http10                 bool
++		code                   int
++		connection             string
++	}{
++		{"GET", "/edge", "Connection: keep-alive", true, 200, "keep-alive"},
++		{"GET", "/edge", "Connection: Keep-Alive", true, 200, "keep-alive"},
++		{"HEAD", "/edge", "Connection: keep-alive", true, 200, "keep-alive"},
++		{"GET", "/edge/redirect", "Connection: keep-alive", true, 301, "keep-alive"},
++		{"HEAD", "/edge/redirect", "Connection: keep-alive", true, 301, "keep-alive"},
++		{"POST", "/edge/redirect", "Connection: keep-alive", true, 307, "keep-alive"},
++		{"GET", "/edge/empty", "Connection: keep-alive", true, 405, "keep-alive"},
++		{"POST", "/edge/empty", "Connection: keep-alive", true, 405, "keep-alive"},
++		{"GET", "/edge/204", "Connection: keep-alive", true, 204, "keep-alive"},
++		{"GET", "/edge/redirect", "Connection: keep-alive, foo", true, 301, "keep-alive"},
++		// An answer with no length ends with the connection.
++		{"GET", "/edge/stream", "Connection: keep-alive", true, 200, "close"},
++		// A request that does not ask for keep-alive, or asks to close.
++		{"GET", "/edge/redirect", "", true, 301, "close"},
++		{"GET", "/edge/redirect", "Connection: keep-alive, close", true, 301, "close"},
++		{"GET", "/edge/redirect", "Connection: close", true, 301, "close"},
++		// An answer the edge passes on, an app's.
++		{"GET", "/", "Connection: keep-alive", true, 200, "close"},
++		{"GET", "/redirect", "Connection: keep-alive", true, 301, "close"},
++		// HTTP/1.1, as before.
++		{"GET", "/edge/redirect", "", false, 301, "keep-alive"},
++		{"GET", "/edge/redirect", "Connection: close", false, 301, "close"},
++	} {
++		version := "HTTP/1.1"
++		if tt.http10 {
++			version = "HTTP/1.0"
++		}
++		what := tt.method + " " + tt.target + " " + version + " with " + tt.header
++		res, connection, kept := edgeExchange(t, mode, cst, tt.method, tt.target, version, tt.header)
++		if res.Proto != "HTTP/1.1" || res.StatusCode != tt.code {
++			t.Errorf("%s: %s %d, want HTTP/1.1 %d", what, res.Proto, res.StatusCode, tt.code)
++		}
++		if !slices.Equal(connection, []string{tt.connection}) {
++			t.Errorf("%s: Connection %q, want %q", what, connection, tt.connection)
++		}
++		if want := tt.connection == "keep-alive"; kept != want {
++			t.Errorf("%s: the connection served the next request: %v, want %v", what, kept, want)
++		}
++	}
++
++	// The mark is written where the server names a connection it keeps:
++	// the edge's answer reads as the app's does, field for field.
++	app := edgeHeadNames(t, mode, cst, "GET / HTTP/1.1\r\nHost: example.com\r\n\r\n")
++	for _, req := range []string{
++		"GET /edge HTTP/1.1\r\nHost: example.com\r\n\r\n",
++		"GET /edge HTTP/1.0\r\nHost: example.com\r\nConnection: keep-alive\r\n\r\n",
++	} {
++		if got := edgeHeadNames(t, mode, cst, req); !slices.Equal(got, app) {
++			t.Errorf("%q: header %q, want %q, as the app's answer", strings.SplitN(req, "\r\n", 2)[0], got, app)
++		}
++	}
++
++	// A body still on its way: the answer goes out at once, and the
++	// connection closes; one sent with the request is read, and the
++	// connection kept.
++	for _, tt := range []struct {
++		what, request string
++		kept          bool
++	}{
++		{"a declared body not sent", "POST /edge/empty HTTP/1.0\r\nHost: example.com\r\nConnection: keep-alive\r\nContent-Length: 3\r\n\r\n", false},
++		{"a chunked body not sent", "POST /edge/empty HTTP/1.0\r\nHost: example.com\r\nConnection: keep-alive\r\nTransfer-Encoding: chunked\r\n\r\n", false},
++		{"part of a body", "POST /edge/empty HTTP/1.0\r\nHost: example.com\r\nConnection: keep-alive\r\nContent-Length: 3\r\n\r\nab", false},
++		{"a chunked body sent", "POST /edge/empty HTTP/1.0\r\nHost: example.com\r\nConnection: keep-alive\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n0\r\n\r\n", true},
++	} {
++		conn := edgeDial(t, mode, cst)
++		start := time.Now()
++		io.WriteString(conn, tt.request)
++		br := bufio.NewReader(conn)
++		res, err := ReadResponse(br, &Request{Method: "POST"})
++		if err != nil {
++			t.Fatalf("%s: %v", tt.what, err)
++		}
++		io.Copy(io.Discard, res.Body)
++		if after := time.Since(start); res.StatusCode != 405 || res.Header.Get("Connection") != "keep-alive" || after > time.Second {
++			t.Errorf("%s: %d with Connection %q after %v; want the 405 with keep-alive at once", tt.what, res.StatusCode, res.Header.Get("Connection"), after)
++		}
++		io.WriteString(conn, "GET /edge HTTP/1.1\r\nHost: example.com\r\n\r\n")
++		next, err := ReadResponse(br, &Request{Method: "GET"})
++		if kept := err == nil; kept != tt.kept || time.Since(start) > 3*time.Second {
++			t.Errorf("%s: the next request served: %v (%v) after %v, want %v at once", tt.what, kept, err, time.Since(start), tt.kept)
++		}
++		if next != nil {
++			next.Body.Close()
++		}
++		conn.Close()
++	}
++}
++
++// edgeHeadNames sends request on a new connection to cst's server and
++// returns the names of its answer's header fields, in the order sent.
++func edgeHeadNames(t *testing.T, mode testMode, cst *clientServerTest, request string) []string {
++	t.Helper()
++	conn := edgeDial(t, mode, cst)
++	defer conn.Close()
++	io.WriteString(conn, request)
++	br := bufio.NewReader(conn)
++	var names []string
++	for first := true; ; first = false {
++		line, err := br.ReadString('\n')
++		if err != nil {
++			t.Fatalf("%q: %v", request, err)
++		}
++		if line == "\r\n" {
++			return names
++		}
++		if !first {
++			name, _, _ := strings.Cut(line, ":")
++			names = append(names, name)
++		}
++	}
++}
++
++// The answers the server gives as Cloudflare's own keep an HTTP/1.0
++// connection whose request asks for keep-alive, as Render's hosts keep it:
++// PURGE's 400, error 1000, too many header fields, the empty 400 of a control
++// byte in a value, the 520 of a cut-short escape over TLS, and the 403 to a
++// request with no Host, which over TLS waits for the rest of a body, a
++// chunked one too, and keeps the connection once it arrives. The front's
++// pages and the 400 passed on over plain HTTP close it (bex w8-routine/524).
++func TestEdgeAnswersKeepHTTP10KeepAlive(t *testing.T) {
++	const linger = time.Second
++	SetEdgeLingerTimeout(t, linger)
++	h := HandlerFunc(func(w ResponseWriter, r *Request) {
++		io.WriteString(w, "app")
++	})
++	const next = "GET /next HTTP/1.1\r\nHost: probe.onbex.co\r\n\r\n"
++	many := ""
++	for i := range 256 {
++		many += "X-F" + strconv.Itoa(i) + ": v\r\n"
++	}
++	for _, l := range edgeReadListeners {
++		addr := edgeReadServer(t, l, h)
++		for _, row := range []struct {
++			what, request, status string
++			kept                  bool
++		}{
++			{"PURGE", "PURGE /%e HTTP/1.0\r\nHost: probe.onbex.co\r\nConnection: keep-alive\r\n\r\n", "HTTP/1.1 400 Bad Request", true},
++			{"a CDN-Loop past 16", "GET /%e HTTP/1.0\r\nHost: probe.onbex.co\r\nCDN-Loop: cloudflare; loops=16\r\nConnection: keep-alive\r\n\r\n", "HTTP/1.1 403 Forbidden", true},
++			{"257 header fields", "GET /%e HTTP/1.0\r\nHost: probe.onbex.co\r\n" + many + "Connection: keep-alive\r\n\r\n", "HTTP/1.1 400 Bad Request", true},
++			{"a control byte in a value", "GET / HTTP/1.0\r\nHost: probe.onbex.co\r\nX-V: a\x01b\r\nConnection: keep-alive\r\n\r\n", "HTTP/1.1 400 Bad Request", true},
++			{"a cut-short escape", "GET /%e HTTP/1.0\r\nHost: probe.onbex.co\r\nConnection: keep-alive\r\n\r\n", map[bool]string{true: "HTTP/1.1 520 <none>", false: "HTTP/1.1 400 Bad Request"}[l.tls], l.tls},
++			{"no Host", "GET /headers HTTP/1.0\r\nConnection: keep-alive\r\n\r\n", "HTTP/1.1 403 Forbidden", true},
++			{"no Host, HEAD", "HEAD /headers HTTP/1.0\r\nConnection: keep-alive\r\n\r\n", "HTTP/1.1 403 Forbidden", true},
++			{"no Host, a body sent", "POST /post HTTP/1.0\r\nConnection: keep-alive\r\nContent-Length: 3\r\n\r\nabc", "HTTP/1.1 403 Forbidden", true},
++			{"no Host, a chunked body sent", "POST /post HTTP/1.0\r\nConnection: keep-alive\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n0\r\n\r\n", "HTTP/1.1 403 Forbidden", true},
++			{"no Host, an absolute-form target", "GET http://probe.onbex.co/headers HTTP/1.0\r\nConnection: keep-alive\r\n\r\n", "HTTP/1.1 403 Forbidden", true},
++			{"no Host, keep-alive and close", "GET /headers HTTP/1.0\r\nConnection: keep-alive, close\r\n\r\n", "HTTP/1.1 403 Forbidden", false},
++			{"the 400 page", "GET /%zz HTTP/1.0\r\nHost: probe.onbex.co\r\nConnection: keep-alive\r\n\r\n", "HTTP/1.1 400 Bad Request", false},
++			{"TRACE", "TRACE /%e HTTP/1.0\r\nHost: probe.onbex.co\r\nConnection: keep-alive\r\n\r\n", "HTTP/1.1 405 Method Not Allowed", false},
++		} {
++			what := l.name + ": " + row.what
++			status, kept := row.status, row.kept
++			if l.name == "plain HTTP to port 443" && row.what != "the 400 page" && row.what != "TRACE" {
++				status, kept = "HTTP/1.1 400 Bad Request", false // the plain-HTTP page
++			}
++			conn := edgeReadDial(t, l, addr)
++			conn.SetDeadline(time.Now().Add(10 * time.Second))
++			io.WriteString(conn, row.request)
++			br := bufio.NewReader(conn)
++			res, err := ReadResponse(br, &Request{Method: strings.Fields(row.request)[0]})
++			if err != nil {
++				t.Errorf("%s: %v", what, err)
++				conn.Close()
++				continue
++			}
++			io.Copy(io.Discard, res.Body)
++			connection := "close"
++			if kept {
++				connection = "keep-alive"
++			}
++			if got := res.Proto + " " + res.Status; got != status || res.Header.Get("Connection") != connection && !(connection == "close" && res.Close) {
++				t.Errorf("%s: %s with Connection %q, want %s with %q", what, got, res.Header.Get("Connection"), status, connection)
++			}
++			io.WriteString(conn, next)
++			nextRes, err := ReadResponse(br, &Request{Method: "GET"})
++			if served := err == nil && nextRes.StatusCode == 200; served != kept {
++				t.Errorf("%s: the next request served: %v (%v), want %v", what, served, err, kept)
++			}
++			conn.Close()
++		}
++	}
++
++	// Over TLS the 403 waits for the rest of a body, a chunked one too, and
++	// keeps the connection once it arrives within the linger; otherwise it
++	// ends it after the linger. Over plain HTTP it ends it at once.
++	for _, l := range []edgeReadListener{edgeReadListeners[0], edgeReadListeners[2]} {
++		addr := edgeReadServer(t, l, h)
++		for _, row := range []struct {
++			what, request, rest string
++		}{
++			{"a declared body", "POST /post HTTP/1.0\r\nConnection: keep-alive\r\nContent-Length: 3\r\n\r\n", "abc"},
++			{"a chunked body", "POST /post HTTP/1.0\r\nConnection: keep-alive\r\nTransfer-Encoding: chunked\r\n\r\n", "3\r\nabc\r\n0\r\n\r\n"},
++		} {
++			for _, sent := range []bool{true, false} {
++				what := l.name + ": " + row.what
++				if !sent {
++					what += ", never sent"
++				}
++				conn := edgeReadDial(t, l, addr)
++				conn.SetDeadline(time.Now().Add(10 * time.Second))
++				start := time.Now()
++				io.WriteString(conn, row.request)
++				br := bufio.NewReader(conn)
++				res, err := ReadResponse(br, &Request{Method: "POST"})
++				if err != nil {
++					t.Fatalf("%s: %v", what, err)
++				}
++				io.Copy(io.Discard, res.Body)
++				if res.StatusCode != 403 || res.Header.Get("Connection") != "keep-alive" || time.Since(start) > linger/2 {
++					t.Errorf("%s: %d with Connection %q after %v; want the 403 with keep-alive at once", what, res.StatusCode, res.Header.Get("Connection"), time.Since(start))
++				}
++				if sent {
++					time.Sleep(linger / 4)
++					io.WriteString(conn, row.rest+next)
++				}
++				_, err = ReadResponse(br, &Request{Method: "GET"})
++				after := time.Since(start)
++				switch {
++				case l.tls && sent:
++					if err != nil {
++						t.Errorf("%s: the next request after the rest: %v, want it served", what, err)
++					}
++				case l.tls:
++					if err == nil || after < linger || after > 3*linger {
++						t.Errorf("%s: the connection ended after %v (%v), want after the %v linger", what, after, err, linger)
++					}
++				default:
++					if err == nil || after > linger/2 {
++						t.Errorf("%s: the connection ended after %v (%v), want at once", what, after, err)
++					}
++				}
++				conn.Close()
++			}
++		}
++	}
++
++	// Over TLS, a request that does not ask for keep-alive: the 403 waits
++	// for a chunked body as for a declared one, and closes once it arrives.
++	l := edgeReadListeners[2]
++	addr := edgeReadServer(t, l, h)
++	answer, after, closed := edgeReadAll(t, l, addr, "POST /post HTTP/1.0\r\nTransfer-Encoding: chunked\r\n\r\n", 10*time.Second)
++	if !edgeFrontPage(answer, "HTTP/1.1 403 Forbidden", edgeForbiddenPage, false) || !closed || after < linger || after > 3*linger {
++		t.Errorf("TLS: no chunked body: %q, closed %v after %v; want the 403 page, closed after the %v linger", answer, closed, after, linger)
++	}
++	conn := edgeReadDial(t, l, addr)
++	conn.SetDeadline(time.Now().Add(10 * time.Second))
++	start := time.Now()
++	io.WriteString(conn, "POST /post HTTP/1.0\r\nTransfer-Encoding: chunked\r\n\r\n")
++	time.Sleep(linger / 4)
++	io.WriteString(conn, "3\r\nabc\r\n0\r\n\r\n")
++	b, err := io.ReadAll(conn)
++	if after := time.Since(start); !edgeFrontPage(string(b), "HTTP/1.1 403 Forbidden", edgeForbiddenPage, false) || err != nil || after > linger {
++		t.Errorf("TLS: a chunked body sent: %q, %v after %v; want the 403 page, closed once the body arrived", b, err, after)
++	}
++	conn.Close()
++}
+diff --git a/src/net/http/edgeread.go b/src/net/http/edgeread.go
+index c3c251c0..d512c832 100644
+--- a/src/net/http/edgeread.go
++++ b/src/net/http/edgeread.go
+@@ -223,6 +223,10 @@ const (
+ 	// after its 405 page for TRACE and its page for plain HTTP sent to an
+ 	// HTTPS port. A chunked body is not waited for.
+ 	edgeLinger
++	// edgeLingerChunked: as edgeLinger, a chunked body waited for too, to
++	// its last chunk, as nginx waits after its 403 page to an HTTP/1.0
++	// request with no Host over TLS (bex w8-routine/524).
++	edgeLingerChunked
+ )
+ 
+ // edgeLingerTimeout is how long the edge waits for more of a body it
+@@ -252,21 +256,31 @@ func (w *response) edgeFrontTeardown() int {
+ 	return edgeCloseNow
+ }
+ 
+-// edgeTeardown ends c after w, an answer of Cloudflare's front, as
+-// w.edgeTeardown says, where Go's server would first read up to 256 KB of
+-// a body the answer left unread, waiting as long as the client takes. A
++// edgeTeardown ends c after w, an answer the edge gave in place of the
++// Handler, as w.edgeTeardown says, where Go's server would first read up to
++// 256 KB of a body the answer left unread, waiting as long as the client
++// takes, and reports whether c goes on to serve its next request. A
+ // connection the edge lingered on ends as nginx ends it (bex
+ // w8-routine/m997): with an orderly close once the rest of the declared
+ // body arrives, but with a reset as soon as any of it arrives over plain
+ // HTTP to a port that is not an HTTPS one; and once the linger passes with
+ // the body short, with a reset over plain TCP and over TLS with the TCP
+-// connection closed and no TLS close sent.
+-func (c *conn) edgeTeardown(w *response) {
+-	short := false
+-	if w.edgeTeardown == edgeLinger && w.reqBody != nil {
+-		if lr, ok := w.reqBody.src.(*io.LimitedReader); ok {
+-			short = c.edgeLinger(lr)
+-		}
++// connection closed and no TLS close sent. An answer that keeps the
++// connection, one to an HTTP/1.0 request that asks for keep-alive, keeps it
++// once the whole body has arrived, within the linger or, for an answer that
++// does not linger, with the request, and otherwise ends it as one that
++// closes (bex w8-routine/524).
++func (c *conn) edgeTeardown(w *response) (keep bool) {
++	whole, short := w.reqBody == nil, false
++	switch {
++	case whole:
++	case w.edgeTeardown == edgeCloseNow:
++		whole = !w.closeAfterReply && c.edgeBuffered(w.reqBody)
++	default:
++		whole, short = c.edgeLinger(w.reqBody, w.edgeTeardown == edgeLingerChunked)
++	}
++	if whole && !w.closeAfterReply {
++		return true
+ 	}
+ 	switch {
+ 	case short && c.tlsState != nil:
+@@ -275,32 +289,48 @@ func (c *conn) edgeTeardown(w *response) {
+ 	default:
+ 		c.closeWriteAndWait()
+ 	}
++	return false
+ }
+ 
+-// edgeLinger reads and discards the rest of lr, a body the front's answer
+-// left unread, as nginx does, and reports whether it stopped short: the
+-// linger passed with none of the rest, or, over plain HTTP to a port that
+-// is not an HTTPS one, some of it came after the answer. What came with
+-// the request is read first.
+-func (c *conn) edgeLinger(lr *io.LimitedReader) (short bool) {
+-	if n := min(int64(c.bufr.Buffered()), lr.N); n > 0 {
+-		io.CopyN(io.Discard, lr, n)
++// edgeLinger reads and discards the rest of body, a body the edge's answer
++// left unread, as nginx does, and reports whether it read all of it, and
++// whether it stopped short: the linger passed with none of the rest, or,
++// over plain HTTP to a port that is not an HTTPS one, some of a declared
++// length came after the answer. What came with the request is read first.
++// A chunked body is read only when chunked is set.
++func (c *conn) edgeLinger(body *body, chunked bool) (whole, short bool) {
++	lr, declared := body.src.(*io.LimitedReader)
++	if !declared && !chunked {
++		return false, false
++	}
++	if declared {
++		io.CopyN(io.Discard, lr, min(int64(c.bufr.Buffered()), lr.N))
+ 	}
+ 	end := time.Now().Add(edgeLingerTime)
+ 	buf := make([]byte, 4<<10)
+-	for lr.N > 0 {
++	for {
+ 		deadline := time.Now().Add(edgeLingerTimeout)
+ 		if deadline.After(end) {
+ 			deadline = end
+ 		}
+ 		c.rwc.SetReadDeadline(deadline)
+-		n, err := lr.Read(buf)
+-		if n > 0 && c.tlsState == nil && !c.edgeHTTPSPort {
+-			return true
+-		}
+-		if err != nil {
+-			return errors.Is(err, os.ErrDeadlineExceeded)
++		n, err := body.Read(buf)
++		switch {
++		case declared && n > 0 && c.tlsState == nil && !c.edgeHTTPSPort:
++			return false, true
++		case err == io.EOF:
++			return true, false
++		case err != nil:
++			return false, errors.Is(err, os.ErrDeadlineExceeded)
+ 		}
+ 	}
+-	return false
++}
++
++// edgeBuffered reads and discards what came of body, a body the edge's
++// answer left unread, with the request, never waiting for more, and
++// reports whether that was all of it.
++func (c *conn) edgeBuffered(body *body) bool {
++	c.rwc.SetReadDeadline(aLongTimeAgo)
++	_, err := io.Copy(io.Discard, body)
++	return err == nil
+ }
+diff --git a/src/net/http/edgerefusal.go b/src/net/http/edgerefusal.go
+index 01a8bb9f..e351477e 100644
+--- a/src/net/http/edgerefusal.go
++++ b/src/net/http/edgerefusal.go
+@@ -89,13 +89,20 @@ const (
+ // error text, which a control byte in a value comes ahead of over plain HTTP,
+ // with the connection closed at once (bex w8-routine/m997). The front's pages
+ // and the 403 carry Cloudflare's header in its order.
++//
++// An HTTP/1.0 request that asks for keep-alive keeps its connection after
++// Cloudflare's own answers as an HTTP/1.1 one does, the 403 included, which
++// over TLS waits for the rest of a body, a chunked one too, first; the
++// front's pages and the 400 passed on over plain HTTP close it (bex
++// w8-routine/524). The answers that keep it carry "Connection: keep-alive",
++// the mark the server keeps such a connection on.
+ func edgeRefuse(w ResponseWriter, r *Request, refusal httpcommon.EdgeRefusal) {
+ 	h := w.Header()
+ 	h.Set("Server", "cloudflare")
+ 	code, body := StatusBadRequest, edgeBadRequestPage
+ 	front := refusal == httpcommon.BadTarget || edgeFrontRefuses(r, refusal)
+ 	var order []string
+-	teardown := edgeKeep
++	teardown, kept := edgeKeep, true
+ 	switch {
+ 	case front:
+ 	case r.Method == "TRACE":
+@@ -108,11 +115,13 @@ func edgeRefuse(w ResponseWriter, r *Request, refusal httpcommon.EdgeRefusal) {
+ 		order, teardown = edgeFrontOrder, edgeLinger
+ 	case r.edgeNoHost && (r.TLS != nil || !r.edgeBadValue):
+ 		code = StatusForbidden
+-		h.Set("Connection", "close")
++		if r.wantsClose() {
++			h.Set("Connection", "close")
++		}
+ 		if r.TLS != nil && strings.HasPrefix(r.RequestURI, "/") {
+ 			body = edgeForbiddenPage
+ 			h.Set("Content-Type", "text/html")
+-			order, teardown = edgeFrontOrder, edgeLinger
++			order, teardown = edgeFrontOrder, edgeLingerChunked
+ 		} else {
+ 			body = edgeNoHostBody
+ 			h.Del("Server")
+@@ -144,6 +153,10 @@ func edgeRefuse(w ResponseWriter, r *Request, refusal httpcommon.EdgeRefusal) {
+ 		body = edgeOriginBadRequest
+ 		h.Set("Content-Type", "text/plain; charset=utf-8")
+ 		h.Set("Cf-Cache-Status", "DYNAMIC")
++		kept = false
++	}
++	if kept && !front && r.ProtoMajor == 1 && h.Get("Connection") == "" {
++		h.Set("Connection", "keep-alive")
+ 	}
+ 	if front {
+ 		h.Set("Content-Type", "text/html")
+diff --git a/src/net/http/edgerequest_test.go b/src/net/http/edgerequest_test.go
+index 270928c9..d6bb1206 100644
+--- a/src/net/http/edgerequest_test.go
++++ b/src/net/http/edgerequest_test.go
+@@ -387,12 +387,12 @@ func TestEdgeAnswersHTTP10WithNoHost(t *testing.T) {
+ 			{"HEAD", "HEAD /headers HTTP/1.0\r\n\r\n", false},
+ 			{"POST", "POST /post HTTP/1.0\r\nContent-Length: 3\r\n\r\nabc", false},
+ 			{"POST, no body sent", "POST /post HTTP/1.0\r\nContent-Length: 3\r\n\r\n", false},
+-			{"keep-alive", "GET /headers HTTP/1.0\r\nConnection: keep-alive\r\n\r\n", false},
+ 			{"PURGE", "PURGE / HTTP/1.0\r\n\r\n", false},
+ 			{"FOO", "FOO / HTTP/1.0\r\n\r\n", false},
+ 			{"a cut-short escape", "GET /%e HTTP/1.0\r\n\r\n", false},
+ 			{"a CDN-Loop past 16", "GET / HTTP/1.0\r\nCDN-Loop: cloudflare; loops=16\r\n\r\n", false},
+ 			{"an absolute-form target", "GET http://probe.onbex.co/headers HTTP/1.0\r\n\r\n", true},
++			// keep-alive: TestEdgeAnswersKeepHTTP10KeepAlive (w8-routine/524).
+ 		} {
+ 			what := l.name + ": " + row.what
+ 			answer, after, closed := edgeReadAll(t, l, addr, row.request, 10*time.Second)
+diff --git a/src/net/http/serve_test.go b/src/net/http/serve_test.go
+index 45412697..4f96de5f 100644
+--- a/src/net/http/serve_test.go
++++ b/src/net/http/serve_test.go
+@@ -1446,8 +1446,11 @@ func testTCPConnectionStaysOpen(t *testing.T, req string, handler Handler) {
+ }
+ 
+ // TestServeHTTP10Close verifies that HTTP/1.0 requests won't be kept alive.
++// bex: each HTTP/1.0 request here names its host, which the edge otherwise
++// answers with Cloudflare's 403, a connection that asks for keep-alive kept
++// (w8-routine/m997, w8-routine/524).
+ func TestServeHTTP10Close(t *testing.T) {
+-	testTCPConnectionCloses(t, "GET / HTTP/1.0\r\n\r\n", HandlerFunc(func(w ResponseWriter, r *Request) {
++	testTCPConnectionCloses(t, "GET / HTTP/1.0\r\nHost: foo\r\n\r\n", HandlerFunc(func(w ResponseWriter, r *Request) {
+ 		ServeFile(w, r, "testdata/file")
+ 	}))
+ }
+@@ -1468,7 +1471,7 @@ func TestHandlersCanSetConnectionClose11(t *testing.T) {
+ }
+ 
+ func TestHandlersCanSetConnectionClose10(t *testing.T) {
+-	testTCPConnectionCloses(t, "GET / HTTP/1.0\r\nConnection: keep-alive\r\n\r\n", HandlerFunc(func(w ResponseWriter, r *Request) {
++	testTCPConnectionCloses(t, "GET / HTTP/1.0\r\nHost: foo\r\nConnection: keep-alive\r\n\r\n", HandlerFunc(func(w ResponseWriter, r *Request) {
+ 		w.Header().Set("Connection", "close")
+ 	}))
+ }
+@@ -1487,7 +1490,7 @@ func send304(w ResponseWriter, r *Request) { w.WriteHeader(304) }
+ // bex: Render's edge closes every HTTP/1.0 connection, one asking for
+ // keep-alive included (w8-routine/508).
+ func TestHTTP10KeepAlive204Response(t *testing.T) {
+-	testTCPConnectionCloses(t, "GET / HTTP/1.0\r\nConnection: keep-alive\r\n\r\n", HandlerFunc(send204))
++	testTCPConnectionCloses(t, "GET / HTTP/1.0\r\nHost: foo\r\nConnection: keep-alive\r\n\r\n", HandlerFunc(send204))
+ }
+ 
+ func TestHTTP11KeepAlive204Response(t *testing.T) {
+@@ -1496,7 +1499,7 @@ func TestHTTP11KeepAlive204Response(t *testing.T) {
+ 
+ func TestHTTP10KeepAlive304Response(t *testing.T) {
+ 	testTCPConnectionCloses(t,
+-		"GET / HTTP/1.0\r\nConnection: keep-alive\r\nIf-Modified-Since: Mon, 02 Jan 2006 15:04:05 GMT\r\n\r\n",
++		"GET / HTTP/1.0\r\nHost: foo\r\nConnection: keep-alive\r\nIf-Modified-Since: Mon, 02 Jan 2006 15:04:05 GMT\r\n\r\n",
+ 		HandlerFunc(send304))
+ }
+ 
+@@ -4446,8 +4449,9 @@ func testHTTP10ConnectionHeader(t *testing.T, mode testMode) {
+ 	}{
+ 		{
+ 			// bex: Render's edge answers every HTTP/1.0 request
+-			// "HTTP/1.1" with Connection: close (w8-routine/508).
+-			req:    "GET / HTTP/1.0\r\n\r\n",
++			// "HTTP/1.1" with Connection: close (w8-routine/508),
++			// one that names its host (w8-routine/524).
++			req:    "GET / HTTP/1.0\r\nHost: foo\r\n\r\n",
+ 			expect: []string{"close"},
+ 		},
+ 		{
+@@ -4456,7 +4460,7 @@ func testHTTP10ConnectionHeader(t *testing.T, mode testMode) {
+ 			expect: []string{"close"},
+ 		},
+ 		{
+-			req:    "GET / HTTP/1.0\r\nConnection: keep-alive\r\n\r\n",
++			req:    "GET / HTTP/1.0\r\nHost: foo\r\nConnection: keep-alive\r\n\r\n",
+ 			expect: []string{"close"},
+ 		},
+ 	}
+diff --git a/src/net/http/server.go b/src/net/http/server.go
+index 60f6506c..259c43c1 100644
+--- a/src/net/http/server.go
++++ b/src/net/http/server.go
+@@ -481,7 +481,9 @@ type response struct {
+ 
+ 	// close connection after this reply. set on request and
+ 	// updated as the response's header is written. An HTTP/1.0
+-	// request's connection always closes, as Render's edge closes it.
++	// request's connection closes, as Render's edge closes it, but
++	// after an answer of the edge's own to one that asks for
++	// keep-alive (bex w8-routine/524).
+ 	closeAfterReply bool
+ 
+ 	// When fullDuplex is false (the default), we consume any remaining
+@@ -1410,11 +1412,21 @@ func (cw *chunkWriter) writeHeader(p []byte) {
+ 	// Check for an explicit (and valid) Content-Length header.
+ 	hasCL := w.contentLength != -1
+ 
+-	// Render's edge, Cloudflare, keeps no HTTP/1.0 connection open, not
+-	// even one whose request asks for keep-alive.
+-	if !w.req.ProtoAtLeast(1, 1) || w.wantsClose {
++	// Render's edge, Cloudflare, keeps no HTTP/1.0 connection open after
++	// an answer it passes on, not even one whose request asks for
++	// keep-alive. After an answer of its own, which the edge's Handler
++	// marks with "Connection: keep-alive", it keeps one whose request asks
++	// for it, when the answer has a length, as it keeps an HTTP/1.1 one:
++	// a body still on its way then ends the connection at once, unless the
++	// answer lingers for it (edgeTeardown; bex w8-routine/524).
++	edgeKeeps10 := !w.req.ProtoAtLeast(1, 1) && !w.wantsClose &&
++		header.get("Connection") == "keep-alive" && (isHEAD || hasCL || !bodyAllowedForStatus(w.status))
++	if !w.req.ProtoAtLeast(1, 1) && !edgeKeeps10 || w.wantsClose {
+ 		w.closeAfterReply = true
+ 	}
++	if edgeKeeps10 && w.edgeTeardown == edgeKeep {
++		w.edgeTeardown = edgeCloseNow
++	}
+ 
+ 	if header.get("Connection") == "close" || !keepAlivesEnabled {
+ 		w.closeAfterReply = true
+@@ -1460,7 +1472,10 @@ func (cw *chunkWriter) writeHeader(p []byte) {
+ 	// before reading a response may deadlock in this case.
+ 	// This behavior has been present since CL 5268043 (2011), however,
+ 	// so it doesn't seem to be causing problems.
+-	if w.req.ContentLength != 0 && w.reqBody != nil && !w.closeAfterReply && !w.fullDuplex {
++	//
++	// bex: nor after an answer the edge ends as edgeTeardown says, which
++	// reads the body after the answer, as Cloudflare does (w8-routine/524).
++	if w.req.ContentLength != 0 && w.reqBody != nil && !w.closeAfterReply && !w.fullDuplex && w.edgeTeardown == edgeKeep {
+ 		var discard, tooBig bool
+ 		w.reqBody.mu.Lock()
+ 		switch {
+@@ -1586,10 +1601,12 @@ func (cw *chunkWriter) writeHeader(p []byte) {
+ 		} else {
+ 			setHeader.connection = ""
+ 		}
+-	} else if !w.closeAfterReply && !header.has("Connection") {
++	} else if !w.closeAfterReply && (!header.has("Connection") || w.edgeOrder == nil && header.get("Connection") == "keep-alive") {
+ 		// Render's edge names a connection it keeps open, as
+-		// Cloudflare does in every HTTP/1.1 answer. A Handler's own
++		// Cloudflare does in every HTTP/1.1 answer, where the server
++		// writes it, the edge's own mark included. A Handler's other
+ 		// Connection header, such as a protocol switch's, stands.
++		delHeader("Connection")
+ 		setHeader.connection = "keep-alive"
+ 	}
+ 
+@@ -2180,8 +2197,7 @@ func (c *conn) serve(ctx context.Context) {
+ 		}
+ 		w.finishRequest()
+ 		c.rwc.SetWriteDeadline(time.Time{})
+-		if w.edgeTeardown != edgeKeep {
+-			c.edgeTeardown(w)
++		if w.edgeTeardown != edgeKeep && !c.edgeTeardown(w) {
+ 			return
+ 		}
+ 		if !w.shouldReuseConnection() {

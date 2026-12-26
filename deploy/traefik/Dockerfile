@@ -87,6 +87,16 @@
 # closes the connection: none of them is among the field lines patch 0009
 # leaves out, and a request with more than one Host gets the 400 page.
 #
+# patches/0013-net-http-keep-an-http-1-0-connection-that-asks-for-keep-alive-after-the-edge-s-own-answers-as-render-s-edge-does.patch
+# keeps an HTTP/1.0 connection whose request asks for keep-alive after an
+# answer of Cloudflare's own, as Render's edge keeps it: port 80's redirect,
+# PURGE's 400, error 1000, too many header fields, a control byte's empty
+# 400, the 520 and the 403 to a request with no Host, which over TLS waits
+# for a chunked body too. A Handler marks such an answer with "Connection:
+# keep-alive", which Traefik's proxy never passes on from an app, whose
+# answers still close the connection, as the front's pages do
+# (w8-routine/524).
+#
 # traefik-patches/ holds bex's patches to Traefik's own source, for an answer
 # Traefik's handlers write, not Go's server:
 #

@@ -155,6 +155,17 @@ jobs:
           grep -q $'^HTTP/1.1 505 HTTP Version Not Supported\r$' <<<"$out" && grep -q $'^CF-RAY: -\r$' <<<"$out" \
             && grep -q '<center><h1>505 HTTP Version Not Supported</h1></center>' <<<"$out" \
             || { echo "HTTP/9 is not answered with Cloudflare's 505 page" >&2; exit 1; }
+          # An HTTP/1.0 request with no Host that asks for keep-alive gets
+          # Cloudflare's 403 on a connection the edge keeps, so the request
+          # sent behind it is served (w8-routine/524).
+          exec 3<>/dev/tcp/127.0.0.1/8000
+          printf 'GET / HTTP/1.0\r\nConnection: keep-alive\r\n\r\nGET /ping HTTP/1.1\r\nHost: probe\r\nConnection: close\r\n\r\n' >&3
+          out=$(timeout 10 cat <&3)
+          exec 3<&-
+          echo "$out"
+          grep -q $'^HTTP/1.1 403 Forbidden\r$' <<<"$out" && grep -q $'^Connection: keep-alive\r$' <<<"$out" \
+            && grep -q $'^HTTP/1.1 200 OK\r$' <<<"$out" \
+            || { echo "an HTTP/1.0 keep-alive connection is not kept after Cloudflare's 403" >&2; exit 1; }
           # The file provider's router may load after ping answers.
           for _ in $(seq 10); do
             out=$(curl -sS -H 'Accept-Encoding: gzip' -o "$RUNNER_TEMP/body" -D - http://127.0.0.1:8000/refused)
