@@ -418,6 +418,36 @@ func TestAutomationScheduleValidateDatePinnedTransitionAlignment(t *testing.T) {
 	}
 }
 
+// The 64-fire scan can also miss a pair that only meets across midnight:
+// `1,59 0,23 1 * 0` fires at 00:01, 00:59, 23:01 and 23:59 on the 1st of
+// every month and on every Sunday (robfig ORs the day fields). Two
+// consecutive fires sit 2 minutes apart only when a Sunday is followed by
+// the 1st (2026-05-31, a Sunday, into 2026-06-01) or the 1st is a Saturday
+// followed by a Sunday — the 87th fire from 2026-01-15, past the scan.
+func TestAutomationScheduleValidateAcrossMidnightAlignment(t *testing.T) {
+	now := time.Date(2026, 1, 15, 12, 0, 0, 0, time.UTC)
+	s := AutomationSchedule{Frequency: "custom", Cron: "1,59 0,23 1 * 0", Timezone: "UTC"}
+	if err := s.Validate(now); err == nil {
+		t.Fatal("want TOO_FREQUENT for the across-midnight pair, got valid")
+	} else if got := schedCode(t, err); got != CodeAutomationScheduleTooFrequent {
+		t.Fatalf("code = %s, want %s (%v)", got, CodeAutomationScheduleTooFrequent, err)
+	}
+
+	// Bounded by an EndsAt before the first adjacent alignment, valid.
+	bounded := s
+	bounded.EndsAt = tp(time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC))
+	if err := bounded.Validate(now); err != nil {
+		t.Fatalf("want valid before EndsAt, got %v", err)
+	}
+
+	// The same intraday pair on Mondays only never lands on adjacent days,
+	// so no two fires are ever close: valid.
+	mondays := AutomationSchedule{Frequency: "custom", Cron: "1,59 0,23 * * 1", Timezone: "UTC"}
+	if err := mondays.Validate(now); err != nil {
+		t.Fatalf("want valid for Mondays only, got %v", err)
+	}
+}
+
 func TestAutomationScheduleValidateOnlyFutureFires(t *testing.T) {
 	// Lord Howe jumps from 02:00 to 02:30. At 01:58 only 01:59
 	// remains before the schedule ends at 02:31.
