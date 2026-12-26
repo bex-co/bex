@@ -4,7 +4,7 @@
 
 ## Milestones
 
-- [ ] **m1** — [Every day a browser signs up on production, checks each step and deletes the account](m1/README.md) (7 tasks, ~4h) ← the user, 2026-12-25: a daily sign-up walk as `/qa-find-bugs-sign-up`
+- [x] **m1** — [Every day a browser signs up on production, checks each step and deletes the account](done/m1/README.md) (7 tasks, ~4h) ← the user, 2026-12-25: a daily sign-up walk as `/qa-find-bugs-sign-up`
 
 ## Inbox
 
