@@ -19,6 +19,7 @@ package controller
 import (
 	"context"
 	"errors"
+	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -37,6 +38,12 @@ import (
 // control plane provisions (ADR043; stamped by bex-api's NamespaceReconciler).
 // It aliases the canonical key in lego/types (v1alpha1), shared with bex-api.
 const sandboxRegimeLabel = appv1alpha1.LabelRegime
+
+// snapshotPullGrantGrace is how long a new sandbox namespace may refuse the
+// pull Secret before that counts as an error. bex-api creates the RoleBinding
+// that allows the write just after the namespace, milliseconds behind this
+// reconciler's first pass (w4/879).
+const snapshotPullGrantGrace = time.Minute
 
 // SandboxNamespaceRegistryReconciler provisions per-workspace snapshot
 // resume-pull credentials (w3/m42 t002): for every namespace labeled
@@ -82,6 +89,9 @@ func (r *SandboxNamespaceRegistryReconciler) Reconcile(ctx context.Context, req 
 
 	if err := r.Registry.EnsureSnapshotCreds(ctx, ns.Name); err != nil {
 		if errors.Is(err, registry.ErrConflictRequeue) {
+			return ctrl.Result{RequeueAfter: settleRequeue}, nil
+		}
+		if apierrors.IsForbidden(err) && time.Since(ns.CreationTimestamp.Time) < snapshotPullGrantGrace {
 			return ctrl.Result{RequeueAfter: settleRequeue}, nil
 		}
 		return ctrl.Result{}, err

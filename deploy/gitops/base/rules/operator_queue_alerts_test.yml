@@ -159,3 +159,75 @@ tests:
       - eval_time: 55m
         alertname: BexPlatformContainerCPUThrottled
         exp_alerts: []
+  # w4/879: a controller that fails most of its passes fires, and keeps firing
+  # once backoff has slowed its one stuck object to an error every 1,000 s.
+  - name: a controller failing most of its passes fires and stays firing
+    interval: 1m
+    input_series:
+      # One object: a burst of retries, then one about every 17 minutes.
+      - series: controller_runtime_reconcile_total{job="bex-operator",controller="database",result="error"}
+        values: 0x10 12 14 15 15 16 16x5 17x10 18x16 19x16 20x16 21x16 22x16 23x16 24x16 25x16 26x16
+      - series: controller_runtime_reconcile_total{job="bex-operator",controller="database",result="success"}
+        values: 5x180
+      # Healthy beside it: the alert names one controller.
+      - series: controller_runtime_reconcile_total{job="bex-operator",controller="keyvalue",result="error"}
+        values: 0x180
+      - series: controller_runtime_reconcile_total{job="bex-operator",controller="keyvalue",result="success"}
+        values: 0+8x180
+    alert_rule_test:
+      - eval_time: 35m
+        alertname: BexOperatorControllerFailing
+        exp_alerts: []
+      - eval_time: 50m
+        alertname: BexOperatorControllerFailing
+        exp_alerts: &failing
+          - exp_labels:
+              severity: warning
+              controller: database
+            exp_annotations:
+              summary: "The operator's database controller fails 100% of its passes"
+              description: "Over half of this controller's reconcile passes in the last hour returned an error, and it has gone on for 30 minutes, so what it manages is not converging. The error and the object are in the operator's log: kubectl -n bex-system logs deploy/bex-controller-manager, the lines with \"Reconciler error\" and this controller's name. The same error on many objects is a platform fault (a permission, a missing credential, an API that is down); on one object it may be that object's own spec. Context: w4/879."
+      - eval_time: 120m
+        alertname: BexOperatorControllerFailing
+        exp_alerts: *failing
+      - eval_time: 170m
+        alertname: BexOperatorControllerFailing
+        exp_alerts: *failing
+  - name: a busy controller with a few errors stays quiet
+    interval: 1m
+    input_series:
+      # 75 passes a minute with one error among them, the App controller's shape.
+      - series: controller_runtime_reconcile_total{job="bex-operator",controller="app",result="error"}
+        values: 0+1x120
+      - series: controller_runtime_reconcile_total{job="bex-operator",controller="app",result="success"}
+        values: 0+60x120
+      - series: controller_runtime_reconcile_total{job="bex-operator",controller="app",result="requeue_after"}
+        values: 0+14x120
+    alert_rule_test:
+      - eval_time: 45m
+        alertname: BexOperatorControllerFailing
+        exp_alerts: []
+      - eval_time: 120m
+        alertname: BexOperatorControllerFailing
+        exp_alerts: []
+  - name: a short burst or two errors on a quiet controller stays quiet
+    interval: 1m
+    input_series:
+      # 15 errors in three minutes, one success, then nothing for hours.
+      - series: controller_runtime_reconcile_total{job="bex-operator",controller="sandboxnamespaceregistry",result="error"}
+        values: 0x20 5 10 15x120
+      - series: controller_runtime_reconcile_total{job="bex-operator",controller="sandboxnamespaceregistry",result="success"}
+        values: 0x22 1x120
+      # Two errors and no other pass are too few to judge, 17 minutes apart.
+      - series: controller_runtime_reconcile_total{job="bex-operator",controller="sniproxyrollout",result="error"}
+        values: 0x20 1x16 2x120
+    alert_rule_test:
+      - eval_time: 40m
+        alertname: BexOperatorControllerFailing
+        exp_alerts: []
+      - eval_time: 55m
+        alertname: BexOperatorControllerFailing
+        exp_alerts: []
+      - eval_time: 75m
+        alertname: BexOperatorControllerFailing
+        exp_alerts: []

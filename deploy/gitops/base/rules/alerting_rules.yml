@@ -1107,6 +1107,30 @@ groups:
           summary: "{{ $value | humanizePercentage }} of App reconciles take over 10 s"
           description: "Over a tenth of the operator's App reconcile passes have taken longer than 10 s for 15 minutes. Each such pass holds one of the few App workers, so every other App's deploy, resume and settings change queues behind it (BexOperatorReconcileQueueSlow follows). A pass that long is waiting on something: a port scan, a registry or metrics read, or a Job it should observe instead. Find the step in the operator log around the slow Apps' reconciles and move it off the pass; raising BEX_APP_RECONCILE_WORKERS only spreads the wait. Context: .pm/w4/done/665.md."
 
+      # Any operator controller that fails most of its passes (w4/879): a
+      # backstop for the ones with no alert of their own. The share decides, not
+      # a count: controller-runtime backs off to one retry per 1,000 s, so one
+      # stuck object is only 3 or 4 errors an hour, and the window is an hour
+      # because half of one would hold fewer than 3 and resolve the alert
+      # while the object is still stuck. The last clause ends it 20 minutes
+      # after the last error, so a short burst on a quiet controller never
+      # lasts the 30 minutes. A busy controller (App) hides one failing object.
+      - alert: BexOperatorControllerFailing
+        expr: |
+          (
+            sum by (controller) (increase(controller_runtime_reconcile_total{job="bex-operator",result="error"}[1h]))
+            / sum by (controller) (increase(controller_runtime_reconcile_total{job="bex-operator"}[1h]))
+            > 0.5
+          )
+          and sum by (controller) (increase(controller_runtime_reconcile_total{job="bex-operator",result="error"}[1h])) >= 3
+          and sum by (controller) (increase(controller_runtime_reconcile_total{job="bex-operator",result="error"}[20m])) > 0
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+          summary: "The operator's {{ $labels.controller }} controller fails {{ $value | humanizePercentage }} of its passes"
+          description: "Over half of this controller's reconcile passes in the last hour returned an error, and it has gone on for 30 minutes, so what it manages is not converging. The error and the object are in the operator's log: kubectl -n bex-system logs deploy/bex-controller-manager, the lines with \"Reconciler error\" and this controller's name. The same error on many objects is a platform fault (a permission, a missing credential, an API that is down); on one object it may be that object's own spec. Context: w4/879."
+
       # A queue that stays long with fast passes (w21/m421 t001): a platform
       # container whose CPU limit is below its bursts. The operator ran at
       # limits.cpu 500m with 92-99% of its CFS periods throttled for three days

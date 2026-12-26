@@ -7146,6 +7146,31 @@ dashboards:
                  "legendFormat": "minter ready"
                 }
               ]
+            },
+            {
+             "id": 16,
+             "type": "timeseries",
+             "title": "Operator controllers: share of passes failing",
+             "description": "The share of each operator controller's reconcile passes in the last hour that returned an error. Above the red line for 30 minutes, with at least 3 errors in the hour and one in the last 20 minutes, fires BexOperatorControllerFailing (w4/879). A controller that ran no pass shows no data.",
+             "gridPos": { "h": 8, "w": 12, "x": 12, "y": 59 },
+             "datasource": { "type": "prometheus", "uid": "prometheus" },
+             "fieldConfig": {
+               "defaults": {
+                 "unit": "percentunit",
+                 "min": 0,
+                 "max": 1,
+                 "custom": { "thresholdsStyle": { "mode": "line" } },
+                 "thresholds": { "mode": "absolute", "steps": [ { "color": "green", "value": null }, { "color": "red", "value": 0.5 } ] }
+                },
+               "overrides": []
+              },
+             "targets": [
+                {
+                 "refId": "A",
+                 "expr": "sum by (controller) (increase(controller_runtime_reconcile_total{job=\"bex-operator\",result=\"error\"}[1h])) / sum by (controller) (increase(controller_runtime_reconcile_total{job=\"bex-operator\"}[1h]))",
+                 "legendFormat": "{{controller}}"
+                }
+              ]
             }
           ]
         }

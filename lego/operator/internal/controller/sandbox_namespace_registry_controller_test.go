@@ -20,14 +20,17 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	"github.com/bex-co/bex/lego/operator/internal/registry"
 )
@@ -91,5 +94,64 @@ func TestSandboxNamespaceRegistryProvisionsAndRevokes(t *testing.T) {
 	}
 	if strings.Contains(string(ht.Data["htpasswd"]), "snap-tea-x-sandbox:") {
 		t.Fatal("htpasswd entry should be revoked after namespace deletion")
+	}
+}
+
+// TestSandboxNamespaceRegistryWaitsForTheGrant: bex-api binds the role that
+// lets the operator write the pull Secret just after it creates the namespace.
+// A refusal in a new namespace is that gap and retries quietly; in an older one
+// the binding is missing, and any other error is a fault at any age.
+func TestSandboxNamespaceRegistryWaitsForTheGrant(t *testing.T) {
+	secrets := corev1.Resource("secrets")
+	forbidden := apierrors.NewForbidden(secrets, registry.SnapshotPullSecretName, nil)
+	for _, tc := range []struct {
+		name      string
+		age       time.Duration
+		createErr error
+		wantErr   bool
+	}{
+		{"forbidden in a new namespace", time.Second, forbidden, false},
+		{"forbidden in an old namespace", 2 * time.Minute, forbidden, true},
+		{"another error in a new namespace", time.Second, apierrors.NewServiceUnavailable("etcd is down"), true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{
+				Name:              "tea-x-sandbox",
+				Labels:            map[string]string{sandboxRegimeLabel: "sandbox"},
+				CreationTimestamp: metav1.NewTime(time.Now().Add(-tc.age)),
+			}}
+			r, c := snapshotRegistryTestEnv(t, ns)
+			granted := false
+			r.Registry.Client = interceptor.NewClient(c.(client.WithWatch), interceptor.Funcs{
+				Create: func(ctx context.Context, w client.WithWatch, obj client.Object, opts ...client.CreateOption) error {
+					if !granted && obj.GetName() == registry.SnapshotPullSecretName {
+						return tc.createErr
+					}
+					return w.Create(ctx, obj, opts...)
+				},
+			})
+
+			req := ctrl.Request{NamespacedName: types.NamespacedName{Name: ns.Name}}
+			res, err := r.Reconcile(ctx, req)
+			if tc.wantErr {
+				if err == nil {
+					t.Fatalf("reconcile = %+v, want the error returned", res)
+				}
+				return
+			}
+			if err != nil || res.RequeueAfter != settleRequeue {
+				t.Fatalf("reconcile = %+v, %v; want a requeue after %s and no error", res, err, settleRequeue)
+			}
+
+			// The retry writes the Secret once the role is bound.
+			granted = true
+			if res, err := r.Reconcile(ctx, req); err != nil || res.RequeueAfter != 0 {
+				t.Fatalf("reconcile once granted = %+v, %v", res, err)
+			}
+			if err := c.Get(ctx, client.ObjectKey{Namespace: ns.Name, Name: registry.SnapshotPullSecretName}, &corev1.Secret{}); err != nil {
+				t.Fatalf("pull secret not provisioned: %v", err)
+			}
+		})
 	}
 }
