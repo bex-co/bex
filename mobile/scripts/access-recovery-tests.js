@@ -294,6 +294,9 @@ const {
   NotificationsProvider,
   useNotifications,
 } = require("../src/features/notifications/notifications-provider");
+const {
+  retainRepoFrequency,
+} = require("../src/features/agent-sessions/composer/repo-frequency");
 const { LogSession } = require("../src/features/logs/log-session");
 const { SSEParser } = require("../src/features/logs/sse-parser");
 const { LogViewer } = require("../src/features/logs/log-viewer");
@@ -5429,6 +5432,37 @@ test("a task confirmed again after a timeout is the same create, and a changed o
     await press(f, translate("agentSessions.composer.openSession"));
     assert.deepEqual(routes, ["/sessions/ags-first"]);
   } finally {
+    await app.close();
+  }
+});
+
+test("a new session counts its repository for this sign-in and workspace, and the next composer reads it", async (t) => {
+  const key = "agent-repo-frequency:test-session:tea-a";
+  const app = await openApp(t);
+  const { f } = app;
+  const read = t.mock.method(
+    adapters["@react-native-async-storage/async-storage"],
+    "getItem",
+  );
+  try {
+    await React.act(async () => retainRepoFrequency([key]));
+    await openComposer(app);
+    await React.act(async () => taskInput(f).props.onChangeText("fix it"));
+    await confirmSession(f);
+    await replyNotification(
+      f,
+      "MobileCreateAgentSession",
+      sessionCreated("ags-a"),
+    );
+    const uses = JSON.parse(storage.get(key));
+    assert.equal(uses["acme/web"].count, 1);
+
+    await press(f, translate("agentSessions.composer.openSession"));
+    read.mock.resetCalls();
+    await openComposer(app);
+    assert.ok(read.mock.calls.some((call) => call.arguments[0] === key));
+  } finally {
+    await React.act(async () => retainRepoFrequency([]));
     await app.close();
   }
 });

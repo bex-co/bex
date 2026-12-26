@@ -29,6 +29,7 @@ import {
   useSafeAction,
   type SafeActionFeedbackMessages,
 } from "@/components/safe-action";
+import { useAuth } from "@/features/auth/auth-provider";
 import { useWorkspace } from "@/features/workspaces/workspace-provider";
 import { refetchUnlessSkipped } from "@/common/apollo/refetch-unless-skipped";
 import {
@@ -70,6 +71,7 @@ import {
   loadRepoFrequency,
   rankRepos,
   recordRepoUse,
+  repoFrequencyKey,
   type RepoFrequency,
 } from "./repo-frequency";
 import { isGitHubUrl } from "../detail/github-links";
@@ -103,6 +105,9 @@ export function SessionComposer({ onClose }: { onClose: () => void }) {
   const shortWindow = useShortWindow();
   const { selected } = useWorkspace();
   const ownerId = selected?.id ?? "";
+  const { state: auth } = useAuth();
+  const sessionId = auth.status === "signedIn" ? auth.session.sessionId : "";
+  const repoUses = repoFrequencyKey(sessionId, ownerId);
 
   // The setup needs can_operate, the repository list can_create. An open
   // composer keeps both answers, and its text, while access is checked again.
@@ -175,15 +180,14 @@ export function SessionComposer({ onClose }: { onClose: () => void }) {
 
   // Load this workspace's recorded repo usage for the quick-select pills.
   useEffect(() => {
-    if (!ownerId) return;
     let active = true;
-    void loadRepoFrequency(ownerId).then((freq) => {
+    void loadRepoFrequency(repoUses).then((freq) => {
       if (active) setRepoFreq(freq);
     });
     return () => {
       active = false;
     };
-  }, [ownerId]);
+  }, [repoUses]);
 
   // Up to four most-used repos (recency breaks ties), filled from the list so
   // the row is useful before any history exists.
@@ -242,7 +246,7 @@ export function SessionComposer({ onClose }: { onClose: () => void }) {
       const id = result.data?.createAgentSession?.id ?? null;
       if (!id) throw new Error("no session id");
       setCreatedId(id);
-      void recordRepoUse(ownerId, fields.repo).then(setRepoFreq);
+      void recordRepoUse(repoUses, fields.repo).then(setRepoFreq);
       return { data: { id }, feedback: "accepted-unverified" };
     },
   });

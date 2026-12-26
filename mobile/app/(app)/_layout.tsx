@@ -3,6 +3,7 @@ import { Redirect, Stack } from "expo-router";
 import { useTheme } from "@/common/theme";
 import { AuthStateScreen, OpeningScreen } from "@/features/auth/auth-screen";
 import { useAuth } from "@/features/auth/auth-provider";
+import { useRetainedRepoFrequency } from "@/features/agent-sessions/composer/use-retained-repo-frequency";
 import {
   useWorkspace,
   WorkspaceProvider,
@@ -37,6 +38,7 @@ function WorkspaceStack() {
   const { status, selected, offline, switching, retry } = useWorkspace();
   const { signOut } = useAuth();
   const { generation, opening } = useCapabilities();
+  useRetainedRepoFrequency();
   const switched = useRef(false);
   // Once a workspace's screens are up, a lost connection must not take them,
   // and the link that opened them, away.

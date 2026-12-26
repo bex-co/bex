@@ -8,7 +8,7 @@ import {
 import * as Notifications from "expo-notifications";
 import { print } from "graphql";
 import { withinTimeLimit } from "@/common/time-limit";
-import { clearRepoFrequency } from "@/features/agent-sessions/composer/repo-frequency";
+import { retainRepoFrequency } from "@/features/agent-sessions/composer/repo-frequency";
 import { mobileConfig } from "@/features/auth/config";
 import type { SessionCleanup } from "@/features/auth/types";
 import { workspaceSelectionPrefix } from "@/features/workspaces/workspace-selection";
@@ -74,11 +74,8 @@ async function revokeDeviceSession(
 
 /** Device preferences such as color scheme and language stay. */
 async function clearWorkspaceData(): Promise<void> {
-  const stored = AsyncStorage.getAllKeys();
-  const repositories = clearRepoFrequency(stored);
-  const keys = await stored;
+  const keys = await AsyncStorage.getAllKeys();
   await Promise.all([
-    repositories,
     clearInboxes(AsyncStorage, keys),
     ...keys
       .filter((key) => key.startsWith(workspaceSelectionPrefix))
@@ -92,6 +89,7 @@ export const sessionCleanup: SessionCleanup = {
     void Notifications.dismissAllNotificationsAsync().catch(() => undefined);
     await Promise.all([
       preferences.settlePhoneFlag(session?.subject ?? null),
+      retainRepoFrequency([]),
       clearWorkspaceData(),
     ]);
   },
