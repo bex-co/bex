@@ -77,7 +77,11 @@ func (s *Service) restartReleasePrecondition(ctx context.Context, a *appv1alpha1
 // (add_disk, update_disk, delete_disk, restore_disk_snapshot; w35/m823) appear
 // on disk-eligible service types (web, private, background worker) with
 // can_create, and add/delete/restore carry the protected-environment Admin
-// gate while update stays open to Developers. Restart reads with the wired verb's guards:
+// gate while update stays open to Developers; their rows also name the plan
+// and billing gates the verbs enforce (validateDisk's paid-plan refusal
+// before AddDisk's payment gate, the dunning gate UpdateDisk, a restore and
+// DeleteDisk's rolling detach meet), so a Free or dunning-held workspace
+// reads them disabled instead of ready. Restart reads with the wired verb's guards:
 // a cron job has no restart so the row is absent there, a suspended service
 // reports suspended (a saved paid plan included, w5/m929), an unmanaged
 // service reports unavailable, and otherwise the billing gate; store-off
@@ -232,11 +236,41 @@ func (s *Service) ActionCapabilities(ctx context.Context, name string) ([]core.A
 	}
 	if sshTypeHasInstances(typ) {
 		addDisk, _ := core.RestrictedDecision("create", create, protected, admin)
+		// The disk verbs' plan and billing gates, in the verbs' order:
+		// validateDisk refuses a free saved tier — or a paid plan saved over
+		// a release still running free — before AddDisk's payment gate;
+		// UpdateDisk's change and a valid restore meet the dunning gate
+		// (a grow additionally meets the payment gate, which no row can
+		// name without also blocking the rename the verb allows); a
+		// detach meets it only where it rolls a release (diskDetachRolls,
+		// the rollout gate's own exemptions).
+		addPre := ""
+		if addDisk.Allowed() {
+			switch {
+			case !core.PaidPlan(a.Spec.Tier) ||
+				(a.RunningTier() != a.Spec.Tier && !core.PaidPlan(a.RunningTier())):
+				addPre = core.PrecondPaidPlanRequired
+			default:
+				addPre = core.BillingPrecondition(s.RequirePlanBilling(ctx, a.Labels[core.LabelTenant], a.Spec.Tier))
+			}
+		}
+		updatePre := ""
+		if create.Allowed() {
+			updatePre = billing()
+		}
+		restorePre := ""
+		if remove.Allowed() {
+			restorePre = billing()
+		}
+		deletePre := ""
+		if remove.Allowed() && diskDetachRolls(a) {
+			deletePre = billing()
+		}
 		out = append(out,
-			core.DecideAction(core.ActionAddDisk, addDisk, ""),
-			core.DecideAction(core.ActionUpdateDisk, create, ""),
-			core.DecideAction(core.ActionDeleteDisk, remove, ""),
-			core.DecideAction(core.ActionRestoreDiskSnapshot, remove, ""),
+			core.DecideAction(core.ActionAddDisk, addDisk, addPre),
+			core.DecideAction(core.ActionUpdateDisk, create, updatePre),
+			core.DecideAction(core.ActionDeleteDisk, remove, deletePre),
+			core.DecideAction(core.ActionRestoreDiskSnapshot, remove, restorePre),
 		)
 	}
 	if typ == appv1alpha1.TypeWebService {

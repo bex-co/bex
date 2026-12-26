@@ -302,6 +302,19 @@ func (s *Service) UpdateDisk(ctx context.Context, diskID string, name, mountPath
 	return diskView(updated), nil
 }
 
+// diskDetachRolls reports whether detaching a's disk rolls a release the
+// rollout patch would gate: the spec carries a disk, the service is managed
+// and running, and no empty-repo hold saves the change for the next deploy.
+// It mirrors rollout.enforceBilling's exemptions, so the action projection
+// and DeleteDisk's pre-check ask exactly when the patch would.
+func diskDetachRolls(a *appv1alpha1.App) bool {
+	if a.Spec.Disk == nil || a.Spec.Suspended || managedAppID(a) == "" {
+		return false
+	}
+	_, waiting := a.Annotations[appv1alpha1.AnnotationRepoEmpty]
+	return !waiting || a.Spec.Image != "" || a.Spec.BuildSource != nil
+}
+
 // DeleteDisk detaches and destroys the volume. Render is blunt about this and
 // so is bex: "All data on the disk will be lost. The disk's associated service
 // will immediately lose access to it."
@@ -312,6 +325,16 @@ func (s *Service) DeleteDisk(ctx context.Context, diskID string) error {
 	}
 	if err := s.requireUnprotected(ctx, a, "delete"); err != nil {
 		return err
+	}
+	// The detach patch rolls a release, so the rollout gate refuses it under
+	// enforcement — after the row delete below would have landed, leaving
+	// the row gone and the spec stale behind the refusal. Ask first, as
+	// UpdateDisk's gates ask before its store write, so a refused detach
+	// writes nothing. The patch's own gate stays as the backstop.
+	if diskDetachRolls(a) {
+		if err := s.RequireBillingMutation(ctx, a.Labels[core.LabelTenant]); err != nil {
+			return err
+		}
 	}
 	if err := s.Store.DeleteDisk(ctx, diskID); err != nil {
 		return store.MapError(err)
