@@ -238,6 +238,8 @@ const esAgentSessions: Record<string, string> = {
     "Esta sesión está ocupada con otra operación. Inténtalo de nuevo en breve.",
   "agentSessions.errors.AGENT_SESSION_BRANCH_IN_USE":
     "Otra sesión ya está trabajando en esta rama. Envía un mensaje a esa sesión o usa otra rama bex-agent/.",
+  "agentSessions.errors.AGENT_SESSION_FORK_REVIEW":
+    "Esta sesión revisa la pull request de un fork, así que no admite mensajes. Comenta /bex review en la pull request para iniciar otra revisión.",
   "agentSessions.errors.AGENT_SESSION_NOT_STEERABLE":
     "Esta sesión no se puede orientar en su fase actual ({phase}).",
   "agentSessions.errors.AGENT_SESSION_NOT_RESUMABLE":

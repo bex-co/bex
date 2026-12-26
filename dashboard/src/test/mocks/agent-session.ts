@@ -75,6 +75,7 @@ export function agentSessionView({
     canceledAt: null,
     isTerminal: ["completed", "failed", "canceled"].includes(phase),
     isSteerable: ["completed", "failed"].includes(phase),
+    isForkReview: false,
     ...over,
   };
 }
@@ -166,6 +167,7 @@ export function wireSessionDetail(
       phase: "running",
       state: "running",
       steerable: false,
+      forkReview: false,
       status: "working",
       headSha: null,
       prUrl: "https://github.com/acme/widgets/pull/7",

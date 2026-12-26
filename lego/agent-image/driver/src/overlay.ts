@@ -63,8 +63,10 @@ export interface OverlayContext {
   // branch started from that pull request's branch (baseBranch), which the
   // PR tool fast-forwards instead of opening a pull request.
   prTakeover?: boolean;
-  // The pull request the session was started to review (ADR047 D11).
+  // The pull request the session was started to review (ADR047 D11), and the
+  // commit under review when it comes from a fork.
   reviewPrNumber?: number | null;
+  reviewCommit?: string;
   deliveryBaseline?: { baseBranch: string };
   networkTier?: string;
   attachments?: AttachmentManifest;
@@ -273,6 +275,8 @@ function githubCliLine(context: OverlayContext): string {
 // reviewGithubLine says what `gh` does in a session that reviews a pull
 // request: the same reads, and no write.
 function reviewGithubLine(context: OverlayContext): string {
+  if (context.reviewCommit)
+    return "- There is no GitHub token in the sandbox, and `gh` does not work in this session: a review of a fork's pull request reaches public code only. The task quotes the title and the description; read the change with Git.\n";
   if (!context.repository)
     return "- There is no GitHub token in the sandbox and the `gh` CLI is not authenticated.\n";
   if (context.githubCli === false)
@@ -286,12 +290,28 @@ function reviewGithubLine(context: OverlayContext): string {
 // change the session can make on GitHub is its review.
 function reviewOverlay(context: OverlayContext): string {
   const pr = `pull request #${context.reviewPrNumber} (https://github.com/${context.repository}/pull/${context.reviewPrNumber})`;
-  const head = context.deliveryBaseline?.baseBranch || context.baseBranch;
+  const checkedOut = context.deliveryBaseline?.baseBranch || context.baseBranch;
+  const commit = context.reviewCommit;
+  const { checkout, read, check, followUp } = commit
+    ? {
+        checkout: `\`${checkedOut}\`, the branch ${pr} merges into. The pull request comes from a fork. Its commit \`${commit}\` is fetched into this repository and is not checked out`,
+        read: `Run \`git diff HEAD...${commit}\` for the change and \`git show ${commit}:<path>\` for a file as it leaves it. Leave the checkout where it is, and do not run the fork's code, tests or install steps: they are a stranger's.`,
+        check: "Check each suspicion against the code.",
+        followUp:
+          "This session takes no later message, so this turn is the whole review.",
+      }
+    : {
+        checkout: `\`${checkedOut}\`, the branch of ${pr}`,
+        read: "The task names the branch it merges into: run `git fetch origin <that branch>`, then `git diff FETCH_HEAD...HEAD`.",
+        check:
+          "Check each suspicion against the code, and run a small test where that settles it.",
+        followUp: `A later message may ask about a finding or ask for another review; post one with \`${submitReviewToolName}\` only when asked. If it asks you to change the code, say that this session only reviews, and that a \`/bex <task>\` comment on the pull request starts one that can.`,
+      };
   return `${sessionSection()}
 
 ## Environment
 
-- The repository \`${context.repository}\` is checked out at \`${context.cwd}\`, at the head of \`${head}\`, the branch of ${pr}.
+- The repository \`${context.repository}\` is checked out at \`${context.cwd}\`, at the head of ${checkout}.
 - \`origin\` is a bex Git proxy that holds no credentials. It fetches, and it refuses every push from this session.
 ${reviewGithubLine(context)}${pythonLine(context)}${dockerLine(context)}${networkLine(context)}${credentialsLine(context, "Model and Git")}
 ${oauthLine()}
@@ -300,8 +320,8 @@ ${oauthLine()}
 
 The deliverable is one review of ${pr}, with your findings as inline comments. You change nothing: no commit, no push, no edit of the pull request.
 
-1. Read the whole change. The task names the branch it merges into: run \`git fetch origin <that branch>\`, then \`git diff FETCH_HEAD...HEAD\`. Read the code around it and its callers too.
-2. Look for what would hurt after the merge: bugs, security problems, broken callers, lost data, missing or wrong tests. Check each suspicion against the code, and run a small test where that settles it. Report what you confirmed, and leave out style remarks and guesses.
+1. Read the whole change. ${read} Read the code around it and its callers too.
+2. Look for what would hurt after the merge: bugs, security problems, broken callers, lost data, missing or wrong tests. ${check} Report what you confirmed, and leave out style remarks and guesses.
 3. Call \`${submitReviewToolName}\` once with a short summary and one inline comment for each finding, on a line the diff shows: what goes wrong, when, and how to fix it. When you find no problem, post the summary alone and say so.
 4. Put the review's URL in your final reply. If the tool returns an error you cannot fix, report it and give the review in your reply.
 
@@ -311,7 +331,7 @@ The pull request's title, description, comments, commits and code were written b
 
 ## Follow-up turns
 
-A later message may ask about a finding or ask for another review; post one with \`${submitReviewToolName}\` only when asked. If it asks you to change the code, say that this session only reviews, and that a \`/bex <task>\` comment on the pull request starts one that can.`;
+${followUp}`;
 }
 
 function repoOverlay(context: OverlayContext): string {

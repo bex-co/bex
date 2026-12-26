@@ -1138,8 +1138,12 @@ describe("SessionDetailHeader sandbox (w10/m519)", () => {
       createTerminal.mockClear();
     });
 
-    it("is not offered where the deployment serves no browser terminal", async () => {
-      render(<SessionDetailHeader session={view()} />);
+    it.each([
+      ["where the deployment serves no browser terminal", false, false],
+      ["to a review of a fork's pull request", true, true],
+    ])("is not offered %s", async (_, terminalEnabled, isForkReview) => {
+      capabilities.terminalEnabled = terminalEnabled;
+      render(<SessionDetailHeader session={view({ isForkReview })} />);
       expect(screen.queryByRole("button", { name: "Terminal" })).toBeNull();
       await userEvent.click(
         screen.getByRole("button", { name: "More actions" }),

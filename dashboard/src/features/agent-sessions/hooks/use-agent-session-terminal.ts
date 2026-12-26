@@ -11,13 +11,14 @@ import type { AgentSessionView } from "@/features/agent-sessions/types";
 
 /**
  * Whether this deployment serves the browser terminal (`terminalEnabled`),
- * so the session page offers its Terminal (w10/m615).
+ * so the session page offers its Terminal (w10/m615). A review of a fork's
+ * pull request has none: its sandbox opens for nobody.
  */
 export function useSessionTerminalOffered(
-  session: Pick<AgentSessionView, "ownerId">,
+  session: Pick<AgentSessionView, "ownerId" | "isForkReview">,
 ): boolean {
   const { capabilities } = useAgentSessionCapabilities(session.ownerId);
-  return Boolean(capabilities?.terminalEnabled);
+  return Boolean(capabilities?.terminalEnabled) && !session.isForkReview;
 }
 
 /**

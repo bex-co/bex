@@ -216,7 +216,7 @@ func TestSpawnSessionRefusesAReview(t *testing.T) {
 	e := newLineageEnv(t)
 	req := e.input("")
 	req.Branch = ""
-	req.Review = &PRReview{Number: 8, HeadRef: "feature/x", Origin: store.AgentSessionFeedback{SourceKey: "comment:1", Kind: store.FeedbackPRComment, Author: "alice-gh", Body: "> /bex review"}}
+	req.Review = &PRReview{Number: 8, CheckoutRef: "feature/x", Origin: store.AgentSessionFeedback{SourceKey: "comment:1", Kind: store.FeedbackPRComment, Author: "alice-gh", Body: "> /bex review"}}
 	review, err := e.svc.Create(caller("alice"), req)
 	if err != nil {
 		t.Fatal(err)

@@ -59,7 +59,8 @@ export interface FailureCalloutProps {
  * its heading and names the limit above the recorded sentence.
  * Retry rides the same fast, accept-then-provision path, so the button releases
  * as soon as the new turn is accepted; the header refetch then surfaces the
- * redispatching phase.
+ * redispatching phase. A review of a fork's pull request takes no second turn,
+ * so it offers none; the note under the transcript says how to start another.
  */
 export function FailureCallout({ session, onRetried }: FailureCalloutProps) {
   const { t, i18n } = useTranslations();
@@ -172,18 +173,20 @@ export function FailureCallout({ session, onRetried }: FailureCalloutProps) {
               {t("agentSessions.upgradePlan")}
             </Button>
           ) : null}
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            disabled={retrying}
-            onClick={() => void handleRetry()}
-          >
-            <RotateCcw className="size-4" />
-            {retrying
-              ? t("agentSessions.failureRetrying")
-              : t("agentSessions.failureRetry")}
-          </Button>
+          {session.isForkReview ? null : (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={retrying}
+              onClick={() => void handleRetry()}
+            >
+              <RotateCcw className="size-4" />
+              {retrying
+                ? t("agentSessions.failureRetrying")
+                : t("agentSessions.failureRetry")}
+            </Button>
+          )}
         </div>
       </AlertDescription>
     </Alert>

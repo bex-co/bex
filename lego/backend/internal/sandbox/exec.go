@@ -30,7 +30,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/bex-co/bex/lego/backend/internal/agentsession"
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/sandboxdir"
@@ -508,14 +507,11 @@ func (s *Service) execGate(ctx context.Context, ownerID, sandboxID string, refus
 	// privilege exercise, the round-5 finding-4 class). The dedicated surfaces
 	// (ags-… SSH, agent attach) already enforce exactly this (round-13 #1).
 	if sessionID := raw.Metadata[metadataAgentSession]; sessionID != "" {
-		if err := s.AuthorizeFreshOn(ctx, core.RelCanViewSensitive, agentsession.SessionObject(sessionID)); err != nil {
-			return ctx, "", "", osSandbox{}, err
-		}
 		// w31/168: the session's sandbox is credential-capable, and the key
 		// reaches the relation above through its creator ceiling, so a bex
 		// API key additionally needs agents.manage — the grant the dedicated
 		// session surfaces need — or the generic exec becomes their side door.
-		if err := s.RequireKeyGrant(ctx, core.KeyAgentsManage); err != nil {
+		if err := s.requireAgentSessionAccess(ctx, sessionID); err != nil {
 			return ctx, "", "", osSandbox{}, err
 		}
 	}

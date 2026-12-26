@@ -41,6 +41,9 @@ export interface RepoSetupConfig {
   // The snapshot build this sandbox booted from (ADR111 D4), "" or unset for
   // the plain agent image.
   prebuilt?: string;
+  // The commit of a fork's pull request the session reviews, "" or unset for
+  // every other session.
+  reviewCommit?: string;
 }
 
 export interface EnsureRepoResult {
@@ -409,10 +412,35 @@ export async function ensureRepo(
       baseline.baseOid,
     ]);
   }
+  if (config.reviewCommit) await fetchReviewCommit(config);
   await configureAgentGit(config);
   config.deliveryBaseline = baseline;
   boot?.end("checkout");
   return { baseline, setupBaked: existing && Boolean(config.prebuilt) };
+}
+
+// fetchReviewCommit brings the commit of a fork's pull request into the
+// repository without checking any of it out: GitHub serves the commits of a
+// pull request from the repository it was opened on. It asks for exactly the
+// commit bex-api checked, never the pull request's branch or ref, which its
+// author can move meanwhile, and a session that cannot have that commit does
+// not run. The clone just used the same proxy, so a refusal here is GitHub's
+// answer and is not worth gitRemote's half minute.
+async function fetchReviewCommit(config: RepoSetupConfig): Promise<void> {
+  const commit = objectID(config.reviewCommit ?? "");
+  await withGitAuthRetry(
+    () =>
+      git(config.cwd, [
+        "fetch",
+        "--no-tags",
+        "--no-recurse-submodules",
+        "origin",
+        commit,
+      ]),
+    { attempts: 3, delayMs: 1000 },
+  );
+  if (!(await hasCommit(config.cwd, commit)))
+    throw new Error(`Git remote did not provide commit ${commit}`);
 }
 
 async function configureAgentGit(config: RepoSetupConfig): Promise<void> {

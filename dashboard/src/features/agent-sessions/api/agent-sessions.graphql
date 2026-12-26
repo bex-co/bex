@@ -46,6 +46,9 @@ fragment AgentSessionFields on AgentSession {
   phase
   state
   steerable
+  # A review of a fork's pull request (ADR047 D11): one turn, no message, and
+  # its sandbox opens for nobody.
+  forkReview
   outcome {
     state
     steerable

@@ -152,6 +152,11 @@ export interface AgentDriverConfig {
   // pull request's branch, and it may change nothing on GitHub but the one
   // review a turn its bex MCP tool posts; the platform refuses the rest.
   reviewPrNumber: number | null;
+  // Set when that pull request comes from a fork: the one commit under review.
+  // It is a stranger's code, so the checkout stays on the branch the pull
+  // request merges into (BEX_AGENT_BASE_BRANCH), whose instructions, settings
+  // and hooks are the repository's own, and the commit is only fetched.
+  reviewCommit: string;
   // Driver-owned file where the bex MCP server records the posted review.
   reviewRecordPath: string;
   exitAfterTurn: boolean;
@@ -562,6 +567,7 @@ export function loadConfig(
         env.BEX_AGENT_REVIEW_PR_NUMBER,
         "BEX_AGENT_REVIEW_PR_NUMBER",
       ) || null,
+    reviewCommit: env.BEX_AGENT_REVIEW_COMMIT || "",
     exitAfterTurn: env.BEX_AGENT_EXIT_AFTER_TURN === "1",
     editor: env.BEX_AGENT_EDITOR === "1",
     ...turnBounds(env),

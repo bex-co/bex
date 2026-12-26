@@ -225,8 +225,13 @@ type PullRequestDetail struct {
 	HeadRepo      string
 	BaseRepo      string
 	DefaultBranch string
+	// BasePublic is set when GitHub said in this answer that anyone can read
+	// BaseRepo, and unset for an answer that did not say.
+	BasePublic bool
 	// BaseRef is the branch the pull request merges into.
 	BaseRef string
+	// Body is the pull request's description.
+	Body string
 }
 
 // GetPullRequest reads pull request number of owner/repo.
@@ -235,6 +240,7 @@ func (c *Client) GetPullRequest(ctx context.Context, installationID int64, owner
 		ghPull
 		NodeID string `json:"node_id"`
 		Title  string `json:"title"`
+		Body   string `json:"body"`
 		Merged bool   `json:"merged"`
 		Head   struct {
 			Ref  string  `json:"ref"`
@@ -254,7 +260,7 @@ func (c *Client) GetPullRequest(ctx context.Context, installationID int64, owner
 	detail := PullRequestDetail{
 		PullRequest: out.export(), NodeID: out.NodeID, Title: out.Title, Merged: out.Merged,
 		HeadRef: out.Head.Ref, HeadSHA: out.Head.SHA, BaseRepo: out.Base.Repo.FullName, DefaultBranch: out.Base.Repo.DefaultBranch,
-		BaseRef: out.Base.Ref,
+		BaseRef: out.Base.Ref, BasePublic: out.Base.Repo.public(), Body: out.Body,
 	}
 	if out.Head.Repo != nil {
 		detail.HeadRepo = out.Head.Repo.FullName

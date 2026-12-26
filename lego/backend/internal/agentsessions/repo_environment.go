@@ -286,9 +286,12 @@ func (s *Service) DeleteRepoEnvironment(ctx context.Context, ownerID, repo strin
 // its env, and returns the clone-only version its snapshot builds have
 // (ADR111 D12). So does a session that reviews a pull request (ADR047 D11),
 // whatever its repository configures: a setup step could need a secret the
-// review is not given and would run the pull request's own scripts.
+// review is not given and would run the pull request's own scripts. A review of
+// a fork's pull request gets the zero environment, so it boots from no
+// snapshot either: one was cloned with the workspace's credential and may hold
+// history from before the repository was public.
 func (s *Service) withRepoEnvironment(ctx context.Context, record store.AgentSession, env map[string]string) (map[string]string, store.AgentRepoEnvironment, error) {
-	if s.RepoEnvs == nil || record.Repo == "" {
+	if s.RepoEnvs == nil || record.Repo == "" || record.IsForkReview() {
 		return env, store.AgentRepoEnvironment{}, nil
 	}
 	if record.IsReview() {

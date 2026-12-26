@@ -426,6 +426,7 @@ type AgentSession {
   failureCause: String
   failureReason: String
   failureReasonCode: String
+  forkReview: Boolean!
   headSha: String
   id: String!
   maxSpendUSD: String

@@ -69,9 +69,15 @@ func (s *githubCLISetting) GetAgentEnvironment(_ context.Context, workspaceID st
 
 func githubAPIHarnessWithSetting(t *testing.T, setting *githubCLISetting, handler http.HandlerFunc) (*Broker, string, *credentialGitHub, *githubAPIUpstream) {
 	t.Helper()
+	return githubAPIHarnessOf(t, credentialSessions{}, setting, handler)
+}
+
+// githubAPIHarnessOf is the harness with ags-one's row read from sessions.
+func githubAPIHarnessOf(t *testing.T, sessions agentsession.SessionStore, setting *githubCLISetting, handler http.HandlerFunc) (*Broker, string, *credentialGitHub, *githubAPIUpstream) {
+	t.Helper()
 	secret := []byte("github-api-secret")
 	gh := &credentialGitHub{}
-	minter := &agentsession.Minter{GitHub: gh, Connections: credentialConnections{}, Sessions: credentialSessions{}, Environments: setting}
+	minter := &agentsession.Minter{GitHub: gh, Connections: credentialConnections{}, Sessions: sessions, Environments: setting}
 	gitMint := httptest.NewServer(&agentsession.Handler{Secret: secret, Minter: minter})
 	t.Cleanup(gitMint.Close)
 	readMint := httptest.NewServer(&agentsession.GitHubReadHandler{Secret: secret, Minter: minter})

@@ -45,6 +45,9 @@ func (s *Service) ShareFile(ctx context.Context, envelope agentsession.ShareFile
 	if err != nil || !agentsession.CurrentSandboxCaller(record, envelope.Workspace, envelope.PodName, envelope.PodUID) {
 		return agentsession.ShareFileResponse{}, agentsession.NewShareFileError(agentsession.ShareFileForbidden, "this session is not running a sandbox")
 	}
+	if record.IsForkReview() {
+		return agentsession.ShareFileResponse{}, agentsession.NewShareFileError(agentsession.ShareFileForbidden, "a session that reviews a fork's pull request shares no files")
+	}
 	view, err := s.storeAttachment(ctx, store.AgentAttachment{
 		WorkspaceID: record.WorkspaceID,
 		SessionID:   record.ID,

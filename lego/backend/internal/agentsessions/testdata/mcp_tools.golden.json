@@ -144,6 +144,9 @@
         "failureReasonCode": {
           "type": "string"
         },
+        "forkReview": {
+          "type": "boolean"
+        },
         "headSha": {
           "type": "string"
         },
@@ -806,6 +809,9 @@
         },
         "failureReasonCode": {
           "type": "string"
+        },
+        "forkReview": {
+          "type": "boolean"
         },
         "headSha": {
           "type": "string"
@@ -1588,6 +1594,9 @@
         },
         "failureReasonCode": {
           "type": "string"
+        },
+        "forkReview": {
+          "type": "boolean"
         },
         "headSha": {
           "type": "string"
@@ -2900,6 +2909,9 @@
         },
         "failureReasonCode": {
           "type": "string"
+        },
+        "forkReview": {
+          "type": "boolean"
         },
         "headSha": {
           "type": "string"
@@ -4934,6 +4946,9 @@
         "failureReasonCode": {
           "type": "string"
         },
+        "forkReview": {
+          "type": "boolean"
+        },
         "headSha": {
           "type": "string"
         },
@@ -6176,6 +6191,9 @@
               "failureReasonCode": {
                 "type": "string"
               },
+              "forkReview": {
+                "type": "boolean"
+              },
               "headSha": {
                 "type": "string"
               },
@@ -7008,6 +7026,9 @@
         },
         "failureReasonCode": {
           "type": "string"
+        },
+        "forkReview": {
+          "type": "boolean"
         },
         "headSha": {
           "type": "string"
@@ -8883,6 +8904,9 @@
               "failureReasonCode": {
                 "type": "string"
               },
+              "forkReview": {
+                "type": "boolean"
+              },
               "headSha": {
                 "type": "string"
               },
@@ -10561,6 +10585,9 @@
         "failureReasonCode": {
           "type": "string"
         },
+        "forkReview": {
+          "type": "boolean"
+        },
         "headSha": {
           "type": "string"
         },
@@ -11398,6 +11425,9 @@
         },
         "failureReasonCode": {
           "type": "string"
+        },
+        "forkReview": {
+          "type": "boolean"
         },
         "headSha": {
           "type": "string"
@@ -12369,6 +12399,9 @@
         "failureReasonCode": {
           "type": "string"
         },
+        "forkReview": {
+          "type": "boolean"
+        },
         "headSha": {
           "type": "string"
         },
@@ -13163,6 +13196,9 @@
         "failureReasonCode": {
           "type": "string"
         },
+        "forkReview": {
+          "type": "boolean"
+        },
         "headSha": {
           "type": "string"
         },
@@ -13903,6 +13939,9 @@
         },
         "failureReasonCode": {
           "type": "string"
+        },
+        "forkReview": {
+          "type": "boolean"
         },
         "headSha": {
           "type": "string"
@@ -14882,6 +14921,9 @@
         },
         "failureReasonCode": {
           "type": "string"
+        },
+        "forkReview": {
+          "type": "boolean"
         },
         "headSha": {
           "type": "string"
@@ -16515,6 +16557,9 @@
         },
         "failureReasonCode": {
           "type": "string"
+        },
+        "forkReview": {
+          "type": "boolean"
         },
         "headSha": {
           "type": "string"

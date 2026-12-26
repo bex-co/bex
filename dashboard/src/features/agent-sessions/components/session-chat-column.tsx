@@ -199,8 +199,13 @@ export function SessionChatColumn({
 
       {/* An archived session refuses steer/resume (AGENT_SESSION_ARCHIVED), so
           the composer would be a dead input — the header's Unarchive is the way
-          back (ADR065 D1). */}
-      {session.isArchived ? null : (
+          back (ADR065 D1). A review of a fork's pull request takes no message
+          while it runs either, and says what to do instead. */}
+      {session.isArchived ? null : session.isForkReview ? (
+        <p className="text-muted-foreground mx-auto w-full max-w-3xl shrink-0 px-5 py-3 text-xs">
+          {t("agentSessions.errors.AGENT_SESSION_FORK_REVIEW")}
+        </p>
+      ) : (
         <>
           <QueuedMessageList
             session={session}

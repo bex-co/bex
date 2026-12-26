@@ -473,7 +473,12 @@ func (c *Client) MintGitHubWrite(ctx context.Context, req MintRequest) (MintResp
 
 func (c *Client) mint(ctx context.Context, kind string, req MintRequest) (MintResponse, error) {
 	req.Nonce = newNonce()
-	return postSignedVerb(ctx, c.URL, c.Secret, kind, c.now(), c.HTTP, req, func(out MintResponse) bool { return out.Token != "" })
+	return postSignedVerb(ctx, c.URL, c.Secret, kind, c.now(), c.HTTP, req, func(out MintResponse) bool {
+		if out.Anonymous {
+			return kind == gitCredentialKind && out.Token == ""
+		}
+		return out.Token != ""
+	})
 }
 
 func (c *Client) now() time.Time {

@@ -313,13 +313,19 @@ type AgentSession struct {
 	TakeoverPR      int
 	TakeoverHeadRef string
 	// ReviewPR is the pull request a `/bex review` comment asked the session to
-	// review (ADR047 D11), 0 for every other session, and ReviewHeadRef that
-	// pull request's head branch, which its checkout starts from. The session
-	// changes nothing on GitHub but the one review it posts a turn, and
+	// review (ADR047 D11), 0 for every other session, and ReviewCheckoutRef the
+	// branch its checkout starts from: that pull request's head branch. The
+	// session changes nothing on GitHub but the one review it posts a turn, and
 	// PRNumber stays 0: it owns no pull request. Set at create by the internal
 	// PR intake only, and never changed.
-	ReviewPR      int
-	ReviewHeadRef string
+	ReviewPR          int
+	ReviewCheckoutRef string
+	// ReviewForkSHA is set when the reviewed pull request comes from a fork of
+	// a public repository: the head commit GitHub reported with that answer,
+	// the only one the session reviews. ReviewCheckoutRef is then the pull
+	// request's base branch, since the fork's own is not in the repository.
+	// See IsForkReview.
+	ReviewForkSHA string
 	// InitialOrigin is create-only input: the comment that started a takeover
 	// or review session, stored in the same transaction as PR feedback
 	// delivered by turn 1, so the session's turn origins show it and a
@@ -359,6 +365,14 @@ func (s AgentSession) IsTakeover() bool { return s.TakeoverPR > 0 }
 // IsReview reports whether a `/bex review` comment started the session: it
 // reads its repository and posts reviews on ReviewPR, and may change nothing.
 func (s AgentSession) IsReview() bool { return s.ReviewPR > 0 }
+
+// IsForkReview reports whether the session reviews a fork's pull request
+// (ADR047 D11). Whoever wrote that code is a stranger, so the session is given
+// only what anyone can read: no GitHub credential, no skill, secret or
+// snapshot of its workspace, no network beyond the registries tier, no file
+// sharing, no second turn and no shell. Whatever hands a session something of
+// its workspace, or lets a person into its sandbox, asks this first.
+func (s AgentSession) IsForkReview() bool { return s.IsReview() && s.ReviewForkSHA != "" }
 
 // ErrAgentSessionAdmissionLimit is a create refused at its AdmissionLimit.
 var ErrAgentSessionAdmissionLimit = errors.New("agent session admission limit reached")
@@ -419,7 +433,7 @@ const agentSessionColumns = `id, workspace_id, repo, branch, agent_config, sandb
 	archived_at, title, tags, max_spend_microusd, secret_names, coalesce(automation_id, ''),
 	coalesce(parent_session_id, ''), coalesce(root_session_id, ''), depth, created_by, takeover_pr_number, takeover_head_ref,
 	applied_secrets, pr_state, pr_state_at, environment_build_id, failure_cause, sandbox_wait_since, editor_sandbox_id,
-	pr_auto_merge, pr_merge_queued, review_pr_number, review_head_ref`
+	pr_auto_merge, pr_merge_queued, review_pr_number, review_head_ref, review_fork_sha`
 
 func scanAgentSession(row pgx.Row) (AgentSession, error) {
 	var s AgentSession
@@ -436,7 +450,7 @@ func agentSessionDest(s *AgentSession) []any {
 		&s.CreatedAt, &s.UpdatedAt, &s.CanceledAt, &s.ArchivedAt, &s.Title, &s.Tags, &s.MaxSpendMicroUSD, &s.SecretNames, &s.AutomationID,
 		&s.ParentSessionID, &s.RootSessionID, &s.Depth, &s.CreatedBy, &s.TakeoverPR, &s.TakeoverHeadRef,
 		&s.AppliedSecrets, &s.PRState, &s.PRStateAt, &s.EnvironmentBuildID, &s.FailureCause, &s.SandboxWaitSince, &s.EditorSandboxID,
-		&s.PRAutoMerge, &s.PRMergeQueued, &s.ReviewPR, &s.ReviewHeadRef}
+		&s.PRAutoMerge, &s.PRMergeQueued, &s.ReviewPR, &s.ReviewCheckoutRef, &s.ReviewForkSHA}
 }
 
 // CreateAgentSession mints the only valid agent-session id kind and persists
@@ -455,8 +469,11 @@ func (s *PGStore) CreateAgentSession(ctx context.Context, in AgentSession) (Agen
 		return AgentSession{}, fmt.Errorf("%w: a takeover session needs its repository and pull request", ErrInvalid)
 	}
 	// A review owns no pull request, so nothing on one ever steers it.
-	if in.IsReview() && (in.Repo == "" || in.ReviewHeadRef == "" || in.PRNumber != 0 || in.IsTakeover()) {
+	if in.IsReview() && (in.Repo == "" || in.ReviewCheckoutRef == "" || in.PRNumber != 0 || in.IsTakeover()) {
 		return AgentSession{}, fmt.Errorf("%w: a review session needs its repository and pull request, and owns none", ErrInvalid)
+	}
+	if in.ReviewForkSHA != "" && !in.IsReview() {
+		return AgentSession{}, fmt.Errorf("%w: only a review session records a fork's commit", ErrInvalid)
 	}
 	if len(in.AgentConfig) == 0 {
 		in.AgentConfig = json.RawMessage(`{}`)
@@ -503,11 +520,11 @@ func (s *PGStore) CreateAgentSession(ctx context.Context, in AgentSession) (Agen
 			}
 		}
 		row, err = scanAgentSession(tx.QueryRow(ctx, `
-			INSERT INTO agent_sessions (id, workspace_id, repo, branch, agent_config, phase, status, turns, idempotency_key, idempotency_hash, title, tags, max_spend_microusd, secret_names, automation_id, parent_session_id, root_session_id, depth, created_by, takeover_pr_number, takeover_head_ref, pr_number, pr_url, head_sha, pr_next_check_at, review_pr_number, review_head_ref)
+			INSERT INTO agent_sessions (id, workspace_id, repo, branch, agent_config, phase, status, turns, idempotency_key, idempotency_hash, title, tags, max_spend_microusd, secret_names, automation_id, parent_session_id, root_session_id, depth, created_by, takeover_pr_number, takeover_head_ref, pr_number, pr_url, head_sha, pr_next_check_at, review_pr_number, review_head_ref, review_fork_sha)
 			VALUES ($1, $2, $3, $4, $5, 'creating', '', CASE WHEN $6 <> '' THEN 1 ELSE 0 END, NULLIF($7, ''), NULLIF($8, ''), $9, $10, $11, $12, NULLIF($13, ''), NULLIF($14, ''), NULLIF($15, ''), $16, $17, $18, $19, $20, $21, $22,
-			        CASE WHEN $20 > 0 THEN now() END, $23, $24)
+			        CASE WHEN $20 > 0 THEN now() END, $23, $24, $25)
 			RETURNING `+agentSessionColumns,
-			in.ID, in.WorkspaceID, in.Repo, in.Branch, in.AgentConfig, in.InitialPrompt, in.IdempotencyKey, in.IdempotencyHash, in.Title, nonNil(in.Tags), in.MaxSpendMicroUSD, nonNil(in.SecretNames), in.AutomationID, in.ParentSessionID, in.RootSessionID, in.Depth, in.CreatedBy, in.TakeoverPR, in.TakeoverHeadRef, in.PRNumber, in.PRURL, in.HeadSHA, in.ReviewPR, in.ReviewHeadRef))
+			in.ID, in.WorkspaceID, in.Repo, in.Branch, in.AgentConfig, in.InitialPrompt, in.IdempotencyKey, in.IdempotencyHash, in.Title, nonNil(in.Tags), in.MaxSpendMicroUSD, nonNil(in.SecretNames), in.AutomationID, in.ParentSessionID, in.RootSessionID, in.Depth, in.CreatedBy, in.TakeoverPR, in.TakeoverHeadRef, in.PRNumber, in.PRURL, in.HeadSHA, in.ReviewPR, in.ReviewCheckoutRef, in.ReviewForkSHA))
 		if err != nil {
 			var pgErr *pgconn.PgError
 			if errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == "agent_sessions_idempotency_key_idx" {

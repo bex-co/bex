@@ -402,7 +402,9 @@ func (b *Broker) serveGit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	request.ContentLength = contentLength
-	request.Header.Set("Authorization", "Basic "+base64.StdEncoding.EncodeToString([]byte(credential.Username+":"+credential.Token)))
+	if !credential.Anonymous {
+		request.Header.Set("Authorization", "Basic "+base64.StdEncoding.EncodeToString([]byte(credential.Username+":"+credential.Token)))
+	}
 	request.Header.Set("User-Agent", "bex-agent-git-proxy/1")
 	forwarded := []string{"Accept", "Content-Type", "Git-Protocol"}
 	if service != "git-receive-pack" {

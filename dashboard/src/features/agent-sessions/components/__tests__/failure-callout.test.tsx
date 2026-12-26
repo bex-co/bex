@@ -115,6 +115,22 @@ describe("FailureCallout", () => {
     expect(steer).toHaveBeenCalledWith(detail.id, task);
   });
 
+  it("offers no retry to a review of a fork's pull request, which takes no second turn", () => {
+    render(
+      <FailureCallout
+        session={view("failed", {
+          failureReason: "the turn failed",
+          isSteerable: false,
+          isForkReview: true,
+        })}
+      />,
+    );
+    expect(screen.getByText("the turn failed")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Retry" }),
+    ).not.toBeInTheDocument();
+  });
+
   it("renders nothing for a non-failed session", () => {
     const { container } = render(<FailureCallout session={view("running")} />);
     expect(container).toBeEmptyDOMElement();

@@ -359,6 +359,9 @@ func (m *Minter) mint(ctx context.Context, req MintRequest, kind mintKind) (resp
 	if _, err := sessionRepository(session, req); err != nil {
 		return MintResponse{}, err
 	}
+	if session.IsForkReview() {
+		return m.mintForkReview(ctx, req, kind)
+	}
 	if kind != mintGit {
 		if err := m.githubCLIAllowed(ctx, session); err != nil {
 			return MintResponse{}, err
@@ -378,6 +381,22 @@ func (m *Minter) mint(ctx context.Context, req MintRequest, kind mintKind) (resp
 		}
 	}
 	return m.installationToken(ctx, req.SessionID, req.Workspace, repository, grant)
+}
+
+// mintForkReview answers a session that reviews a fork's pull request (ADR047
+// D11), whose agent reads a stranger's code: Git gets no credential, so GitHub
+// serves it only what anyone can read and refuses it the moment the repository
+// stops being public, and `gh` gets nothing, reads included, because a
+// repository token always reads more than the public does (its collaborators,
+// for one). The workspace must still have the repository's account connected.
+func (m *Minter) mintForkReview(ctx context.Context, req MintRequest, kind mintKind) (MintResponse, error) {
+	if kind != mintGit {
+		return MintResponse{}, fmt.Errorf("%w: a session that reviews a fork's pull request has no gh", ErrForbidden)
+	}
+	if _, err := m.connection(ctx, req.Workspace, req.Repository); err != nil {
+		return MintResponse{}, err
+	}
+	return MintResponse{Anonymous: true}, nil
 }
 
 // githubCLIAllowed refuses the `gh` route's credentials with a
@@ -427,15 +446,9 @@ func (m *Minter) mintBuild(ctx context.Context, req MintRequest) (MintResponse, 
 // the same principal, grant, installation and repository while it has its
 // reuse margin left, or a new one.
 func (m *Minter) installationToken(ctx context.Context, principal, workspace, repository string, grant tokenGrant) (MintResponse, error) {
-	owner, name, _ := strings.Cut(repository, "/")
-	// Resolve the connection that owns THIS repo's account (ADR078 §4). A
-	// no-match — the repo's owner is not one of the workspace's connected
-	// accounts — is a forbidden mint, exactly as the old owner-equality check was.
-	connection, err := m.Connections.GetGitConnectionByOwner(ctx, workspace, owner)
+	_, name, _ := strings.Cut(repository, "/")
+	connection, err := m.connection(ctx, workspace, repository)
 	if err != nil {
-		if errors.Is(err, store.ErrNotFound) {
-			return MintResponse{}, ErrForbidden
-		}
 		return MintResponse{}, err
 	}
 	// A token is reused only for what it was minted for: one principal (a
@@ -455,6 +468,19 @@ func (m *Minter) installationToken(ctx context.Context, principal, workspace, re
 	}
 	m.Metrics.observe(grant.name, reused)
 	return MintResponse{Username: "x-access-token", Token: token.Token, ExpiresAt: token.ExpiresAt.UTC().Format(time.RFC3339)}, nil
+}
+
+// connection is the workspace's Git connection that owns repository's account
+// (ADR078 §4). A no-match — the repo's owner is not one of the workspace's
+// connected accounts — is a forbidden mint, exactly as the old owner-equality
+// check was.
+func (m *Minter) connection(ctx context.Context, workspace, repository string) (store.GitConnection, error) {
+	owner, _, _ := strings.Cut(repository, "/")
+	connection, err := m.Connections.GetGitConnectionByOwner(ctx, workspace, owner)
+	if errors.Is(err, store.ErrNotFound) {
+		return store.GitConnection{}, ErrForbidden
+	}
+	return connection, err
 }
 
 // MintMetrics counts the GitHub tokens the Minter hands out, by grant and by

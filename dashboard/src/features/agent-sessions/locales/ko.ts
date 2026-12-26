@@ -222,6 +222,8 @@ const koAgentSessions: Record<string, string> = {
     "이 세션이 다른 작업을 처리 중입니다. 잠시 후 다시 시도하세요.",
   "agentSessions.errors.AGENT_SESSION_BRANCH_IN_USE":
     "다른 세션이 이미 이 브랜치에서 작업 중입니다. 해당 세션에 메시지를 보내거나 다른 bex-agent/ 브랜치를 사용하세요.",
+  "agentSessions.errors.AGENT_SESSION_FORK_REVIEW":
+    "이 세션은 포크의 풀 리퀘스트를 리뷰하므로 메시지를 받지 않습니다. 다시 리뷰하려면 풀 리퀘스트에 /bex review 댓글을 남기세요.",
   "agentSessions.errors.AGENT_SESSION_NOT_STEERABLE":
     "현재 단계({phase})에서는 이 세션을 조종할 수 없습니다.",
   "agentSessions.errors.AGENT_SESSION_NOT_RESUMABLE":

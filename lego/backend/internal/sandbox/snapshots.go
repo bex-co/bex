@@ -363,12 +363,12 @@ func snapshotTTL(req CreateSnapshotRequest, now time.Time) (int64, error) {
 	return int64(ttl / time.Second), nil
 }
 
-// CreateSnapshot starts capturing a filesystem snapshot of a running sandbox
-// and returns it in `creating`. The sandbox keeps running: the substrate
-// freezes it only while its root filesystem is committed.
-// requireAgentSessionAccess is the gate both directions of a session
-// sandbox's filesystem clone take: fresh can_view_sensitive on the session
-// object, and agents.manage for a bex API key. Capture takes it because the
+// requireAgentSessionAccess is the gate an exec or a file transfer in a
+// session's sandbox and both directions of its filesystem clone take: fresh
+// can_view_sensitive on the session object, and agents.manage for a bex API
+// key. Nobody passes it for a review of a fork's pull request (ADR047 D11),
+// whose agent has read a stranger's code and can post in public: what a person
+// typed or uploaded there would sit beside it. Capture takes it because the
 // snapshot copies the session's whole filesystem; restore takes it because
 // the clone that starts carries those files with none of the binding, so
 // gating capture alone would still let a snapshots-only key launder the
@@ -377,9 +377,29 @@ func (s *Service) requireAgentSessionAccess(ctx context.Context, sessionID strin
 	if err := s.AuthorizeFreshOn(ctx, core.RelCanViewSensitive, agentsession.SessionObject(sessionID)); err != nil {
 		return err
 	}
-	return s.RequireKeyGrant(ctx, core.KeyAgentsManage)
+	if err := s.RequireKeyGrant(ctx, core.KeyAgentsManage); err != nil {
+		return err
+	}
+	if s.AgentSessions == nil {
+		return nil
+	}
+	session, err := s.AgentSessions.GetAgentSession(ctx, sessionID)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil // a snapshot outlives its session, which can post nothing now
+	}
+	if err != nil {
+		return store.MapError(err)
+	}
+	if session.IsForkReview() {
+		return core.NewConflictError(core.CodeAgentSessionNotAttachable,
+			"agent session "+sessionID+" reviews a fork's pull request, so its sandbox opens for nobody", nil)
+	}
+	return nil
 }
 
+// CreateSnapshot starts capturing a filesystem snapshot of a running sandbox
+// and returns it in `creating`. The sandbox keeps running: the substrate
+// freezes it only while its root filesystem is committed.
 func (s *Service) CreateSnapshot(ctx context.Context, sandboxID string, req CreateSnapshotRequest) (Snapshot, error) {
 	ctx, err := s.scopeSandbox(ctx, "", sandboxID)
 	if err != nil {

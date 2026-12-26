@@ -60,7 +60,7 @@ func TestCompleterSettlesAnInterruptedTurnAsCompleted(t *testing.T) {
 	if row.Phase != PhaseCompleted || row.FailureReason != "" || row.FailureReasonCode != "" {
 		t.Fatalf("an interrupted turn settled as %+v, want completed with no failure", row)
 	}
-	if !steerable(row.Phase, false) {
+	if !steerable(row) {
 		t.Fatalf("the session is not steerable after the stop: %+v", row)
 	}
 	if !st.turns[id][1].Interrupted {

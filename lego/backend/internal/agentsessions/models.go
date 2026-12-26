@@ -25,6 +25,8 @@ import (
 	"encoding/json"
 	"strings"
 	"time"
+
+	"github.com/bex-co/bex/lego/backend/internal/store"
 )
 
 const (
@@ -82,10 +84,11 @@ func phasesOfState(state string) ([]string, bool) {
 }
 
 // steerable reports whether a follow-up message is accepted now: the turn has
-// ended (completed or failed), the session is not canceled, and it is not
-// archived. It mirrors the refusals in Steer.
-func steerable(phase string, archived bool) bool {
-	return !archived && (phase == PhaseCompleted || phase == PhaseFailed)
+// ended (completed or failed), the session is not canceled, it is not
+// archived, and it does not review a fork's pull request, which takes one turn
+// (errForkReviewOneTurn). It mirrors the refusals in Steer.
+func steerable(record store.AgentSession) bool {
+	return record.ArchivedAt == nil && !record.IsForkReview() && (record.Phase == PhaseCompleted || record.Phase == PhaseFailed)
 }
 
 // Delivery mode records how a turn's sandbox was obtained (ADR047 D8 phase 1):
@@ -362,6 +365,10 @@ type View struct {
 	// accepted now, so a finished-but-open session is never ambiguous.
 	State     string `json:"state"`
 	Steerable bool   `json:"steerable"`
+	// ForkReview marks a session that reviews a fork's pull request (ADR047
+	// D11): it runs one turn, takes no message, and its sandbox opens for
+	// nobody.
+	ForkReview bool `json:"forkReview,omitempty"`
 	// WaitingFor says what a working session waits for before its turn can
 	// start: "sandbox_capacity" while no sandbox machine has room for it
 	// (ADR047 § w10/m497); absent otherwise. WaitingSince is when it began.

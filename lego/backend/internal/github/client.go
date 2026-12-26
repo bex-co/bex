@@ -962,10 +962,15 @@ type ghRepo struct {
 	ID            int64  `json:"id"`
 	FullName      string `json:"full_name"`
 	Private       bool   `json:"private"`
+	Visibility    string `json:"visibility"`
 	DefaultBranch string `json:"default_branch"`
 	HTMLURL       string `json:"html_url"`
 	CloneURL      string `json:"clone_url"`
 }
+
+// public reports whether GitHub said anyone can read the repository. An
+// internal one, or an answer that does not say, is not public.
+func (r ghRepo) public() bool { return !r.Private && r.Visibility == "public" }
 
 func (r ghRepo) toRepo() Repo {
 	return Repo{

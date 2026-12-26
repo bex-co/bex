@@ -94,7 +94,7 @@ function setup({ refuseCapabilities = false } = {}) {
 }
 
 function Probe({ ownerId }: { ownerId: string }) {
-  return useSessionTerminalOffered({ ownerId }) ? (
+  return useSessionTerminalOffered({ ownerId, isForkReview: false }) ? (
     <button type="button">Terminal</button>
   ) : (
     <span>no terminal</span>

@@ -215,6 +215,22 @@ describe("SessionChatColumn waiting for a sandbox machine (w10/m497)", () => {
 });
 
 describe("SessionChatColumn archived gate (ADR065 D1)", () => {
+  it("replaces the composer of a fork's review with what to do instead", () => {
+    const note = /takes no messages\. Comment \/bex review on the pull request/;
+    const { rerender } = render(<div />);
+    for (const phase of ["running", "completed"] as const) {
+      rerender(column(view(phase, { isSteerable: false, isForkReview: true })));
+      expect(
+        screen.queryByRole("button", { name: "echo" }),
+      ).not.toBeInTheDocument();
+      expect(screen.getByText(note)).toBeInTheDocument();
+      // Any other session that is not steerable now keeps it.
+      rerender(column(view(phase, { isSteerable: false })));
+      expect(screen.getByRole("button", { name: "echo" })).toBeInTheDocument();
+      expect(screen.queryByText(note)).not.toBeInTheDocument();
+    }
+  });
+
   it("hides the steering composer on an archived session", () => {
     const archived = view("completed", {
       sandboxId: null,

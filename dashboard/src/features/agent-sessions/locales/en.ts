@@ -823,6 +823,12 @@ const enAgentSessions: Record<string, TranslationEntry> = {
       "Another session is already working on this branch. Send that session a message, or use another bex-agent/ branch.",
     description: "Mapped message for AGENT_SESSION_BRANCH_IN_USE (w5/m382)",
   },
+  "agentSessions.errors.AGENT_SESSION_FORK_REVIEW": {
+    message:
+      "This session reviews a fork's pull request, so it takes no messages. Comment /bex review on the pull request to start another review.",
+    description:
+      "Mapped message for AGENT_SESSION_FORK_REVIEW, and the note in place of such a session's composer. /bex review is a command: keep it as it is.",
+  },
   "agentSessions.errors.AGENT_SESSION_NOT_STEERABLE": {
     message: "This session can't be steered in its current phase ({phase}).",
     description: "Mapped message for AGENT_SESSION_NOT_STEERABLE",

@@ -219,6 +219,10 @@ type Service struct {
 	// Activity records exec and file activity for idle suspension (w2/m278).
 	// nil (store off) disables idle suspension; wake-on-exec still works.
 	Activity ActivityStore
+	// AgentSessions reads the session a sandbox is bound to, which decides
+	// whether people may use that sandbox (requireAgentSessionAccess); nil
+	// (store off) has no agent sessions.
+	AgentSessions AgentSessionStore
 	// Names holds Render sandbox names (w5/m287); nil (store off) refuses a
 	// named create and lists every sandbox unnamed.
 	Names NameStore
@@ -2150,6 +2154,11 @@ func (s *Service) withGroups(ctx context.Context, workspace string, boxes []Sand
 		boxes[i].SandboxGroupID = defaultID
 	}
 	return boxes, nil
+}
+
+// AgentSessionStore reads agent sessions; *store.PGStore implements it.
+type AgentSessionStore interface {
+	GetAgentSession(ctx context.Context, id string) (store.AgentSession, error)
 }
 
 // NameStore is where Render sandbox names live; *store.PGStore implements it.

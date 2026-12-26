@@ -232,6 +232,8 @@ const jaAgentSessions: Record<string, string> = {
     "このセッションは別の操作を処理中です。しばらくしてからもう一度お試しください。",
   "agentSessions.errors.AGENT_SESSION_BRANCH_IN_USE":
     "別のセッションがすでにこのブランチで作業しています。そのセッションにメッセージを送るか、別の bex-agent/ ブランチを使用してください。",
+  "agentSessions.errors.AGENT_SESSION_FORK_REVIEW":
+    "このセッションはフォークのプルリクエストをレビューするため、メッセージを受け付けません。もう一度レビューするには、プルリクエストに /bex review とコメントしてください。",
   "agentSessions.errors.AGENT_SESSION_NOT_STEERABLE":
     "このセッションは現在のフェーズ（{phase}）では誘導できません。",
   "agentSessions.errors.AGENT_SESSION_NOT_RESUMABLE":

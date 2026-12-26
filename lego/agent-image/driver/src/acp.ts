@@ -165,7 +165,7 @@ export function bexMcpServers(config: BexServerConfig): McpServerStdio[] {
         { name: "BEX_PR_REVIEW_ENDPOINT", value: `${pullRequest}/review` },
         {
           name: "BEX_REVIEW_COMMIT",
-          value: config.deliveryBaseline?.baseOid ?? "",
+          value: config.reviewCommit || config.deliveryBaseline?.baseOid || "",
         },
         {
           name: "BEX_REVIEW_RECORD_PATH",
@@ -226,6 +226,7 @@ type BexServerConfig = Pick<
       | "profile"
       | "toolCallTimeoutMs"
       | "reviewPrNumber"
+      | "reviewCommit"
       | "reviewRecordPath"
       | "deliveryBaseline"
     >

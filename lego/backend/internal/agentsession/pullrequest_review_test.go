@@ -35,7 +35,7 @@ const reviewedCommit = "0123456789abcdef0123456789abcdef01234567"
 // reviewSession is prSession started by `/bex review` on pull request #8.
 func reviewSession() store.AgentSession {
 	session := prSession()
-	session.ReviewPR, session.ReviewHeadRef, session.Turns = 8, "feature/fix-login", 1
+	session.ReviewPR, session.ReviewCheckoutRef, session.Turns = 8, "feature/fix-login", 1
 	return session
 }
 
@@ -104,6 +104,22 @@ func TestReviewPostsOneReviewATurnOnTheReviewedPullRequest(t *testing.T) {
 	sessions.session.Turns = 2
 	if _, err := p.Review(context.Background(), reviewRequest()); err != nil || len(forge.reviews) != 2 {
 		t.Fatalf("the next turn's review = %v, %d posted", err, len(forge.reviews))
+	}
+}
+
+// A fork's review is of the commit GitHub reported when the session started:
+// the sandbox, which read a stranger's code, cannot name another.
+func TestReviewOfAForkIsOfTheCommitItsRowNames(t *testing.T) {
+	const checked = "89abcdef0123456789abcdef0123456789abcdef"
+	session := reviewSession()
+	session.ReviewCheckoutRef, session.ReviewForkSHA = "main", checked
+	forge := reviewForge()
+	forge.existing.HeadRepo = "mallory/repo"
+	if _, err := newPullRequester(forge, &prSessions{session: session}, nil).Review(context.Background(), reviewRequest()); err != nil {
+		t.Fatal(err)
+	}
+	if len(forge.reviews) != 1 || forge.reviews[0].draft.CommitSHA != checked || forge.reviews[0].repo != "repo" || forge.reviews[0].number != 8 {
+		t.Fatalf("reviews = %+v, want one of commit %s", forge.reviews, checked)
 	}
 }
 

@@ -86,6 +86,8 @@ func (s *Service) Resume(ctx context.Context, sessionID string) (View, error) {
 			return View{}, core.NewConflictError("AGENT_SESSION_NOT_RESUMABLE", "agent session cannot be resumed from its current phase", map[string]any{"phase": record.Phase})
 		case liveSandboxPhase(record.Phase) || try > resumeTries:
 			return s.toView(ctx, record)
+		case record.IsForkReview():
+			return View{}, errForkReviewOneTurn(record.Phase)
 		}
 		woken, err := s.wakeFinished(ctx, record)
 		if err == nil {

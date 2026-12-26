@@ -28,7 +28,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/bex-co/bex/lego/backend/internal/agentsession"
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/hmacticket"
 	"github.com/bex-co/bex/lego/backend/internal/id"
@@ -144,12 +143,9 @@ func (s *Service) authorizeFileTarget(ctx context.Context, verb string, req File
 		return "", osSandbox{}, s.endedConflict(ctx, ws, req.SandboxID, err)
 	}
 	if session := raw.Metadata[metadataAgentSession]; session != "" {
-		if err := s.AuthorizeFreshOn(ctx, core.RelCanViewSensitive, agentsession.SessionObject(session)); err != nil {
-			return "", osSandbox{}, err
-		}
-		// w31/168: as in authorizeExecTarget, a bex API key moving files in
-		// or out of a session-bound sandbox additionally needs agents.manage.
-		if err := s.RequireKeyGrant(ctx, core.KeyAgentsManage); err != nil {
+		// w31/168: as in execGate, a bex API key moving files in or out of a
+		// session-bound sandbox additionally needs agents.manage.
+		if err := s.requireAgentSessionAccess(ctx, session); err != nil {
 			return "", osSandbox{}, err
 		}
 	}

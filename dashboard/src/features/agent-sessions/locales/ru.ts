@@ -236,6 +236,8 @@ const ruAgentSessions: Record<string, string> = {
     "Сессия занята другой операцией. Повторите попытку чуть позже.",
   "agentSessions.errors.AGENT_SESSION_BRANCH_IN_USE":
     "Другая сессия уже работает в этой ветке. Отправьте сообщение той сессии или используйте другую ветку bex-agent/.",
+  "agentSessions.errors.AGENT_SESSION_FORK_REVIEW":
+    "Эта сессия проверяет pull request из форка, поэтому не принимает сообщения. Чтобы запустить ещё одну проверку, оставьте в pull request комментарий /bex review.",
   "agentSessions.errors.AGENT_SESSION_NOT_STEERABLE":
     "Эту сессию нельзя скорректировать в её текущей фазе ({phase}).",
   "agentSessions.errors.AGENT_SESSION_NOT_RESUMABLE":

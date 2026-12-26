@@ -378,6 +378,11 @@ export interface AgentSessionView {
    */
   isSteerable: boolean;
   /**
+   * A review of a fork's pull request (ADR047 D11): it runs one turn, takes no
+   * message while it runs or after, and its sandbox opens for nobody.
+   */
+  isForkReview: boolean;
+  /**
    * The server-computed session state (`state`, w21/m257): what a caller should
    * do next. Null on a partial cache entry that predates the field.
    */

@@ -455,7 +455,9 @@ func (c *Completer) idleTTL() time.Duration {
 //     reopen a successful result in an editor; a failed turn has none, so
 //     holding its sandbox only pins plan quota.
 //   - none for a session an automation or a parent session started: no person
-//     opens an editor on it, so the sandbox closes at the harvest.
+//     opens an editor on it, so the sandbox closes at the harvest. None for a
+//     review of a fork's pull request either: it takes no message, and its
+//     sandbox opens for nobody.
 //   - for a session a person started, or a sandbox resume started or kept for
 //     a person's editor whoever started the session (ADR054 D8), its
 //     workspace's own timeout (an Enterprise setting) when set, else IdleTTL.
@@ -466,7 +468,7 @@ func (c *Completer) idleTTL() time.Duration {
 // MinIdleTimeout, so a turn idle for less than that and IdleTTL is kept
 // without reading it.
 func (c *Completer) idleGrace(ctx context.Context, record store.AgentSession, idle time.Duration) (time.Duration, error) {
-	unattended := record.Phase == PhaseFailed || record.AutomationID != "" || record.ParentSessionID != ""
+	unattended := record.Phase == PhaseFailed || record.AutomationID != "" || record.ParentSessionID != "" || record.IsForkReview()
 	if record.ArchivedAt != nil || (unattended && !record.EditorSandbox()) {
 		return 0, nil
 	}

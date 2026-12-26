@@ -233,6 +233,8 @@ const deAgentSessions: Record<string, string> = {
     "Diese Sitzung ist mit einem anderen Vorgang beschäftigt. Versuche es gleich noch einmal.",
   "agentSessions.errors.AGENT_SESSION_BRANCH_IN_USE":
     "Eine andere Sitzung arbeitet bereits auf diesem Branch. Sende dieser Sitzung eine Nachricht oder verwende einen anderen bex-agent/-Branch.",
+  "agentSessions.errors.AGENT_SESSION_FORK_REVIEW":
+    "Diese Sitzung prüft den Pull Request eines Forks und nimmt daher keine Nachrichten an. Kommentieren Sie /bex review im Pull Request, um eine weitere Prüfung zu starten.",
   "agentSessions.errors.AGENT_SESSION_NOT_STEERABLE":
     "Diese Sitzung kann in ihrer aktuellen Phase ({phase}) nicht gesteuert werden.",
   "agentSessions.errors.AGENT_SESSION_NOT_RESUMABLE":

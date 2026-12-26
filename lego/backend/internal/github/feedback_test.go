@@ -161,6 +161,7 @@ func TestBexReviewCommandIsTheCommandAlone(t *testing.T) {
 // belongs to, and reacts to the comment; a repeat reaction is not an error.
 func TestTakeoverEndpoints(t *testing.T) {
 	var reactions []string
+	baseVisibility := ""
 	api := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodPost && r.URL.Path == "/app/installations/42/access_tokens":
@@ -168,6 +169,9 @@ func TestTakeoverEndpoints(t *testing.T) {
 			fmt.Fprint(w, `{"token":"ghs_fb","expires_at":"2026-11-12T13:00:00Z"}`)
 		case r.Header.Get("Authorization") != "token ghs_fb":
 			http.Error(w, "no installation token", http.StatusUnauthorized)
+		case r.URL.Path == "/repos/octo/repo/pulls/10":
+			fmt.Fprintf(w, `{"number":10,"state":"open","body":"what it does","head":{"ref":"patch-1","sha":"ab","repo":{"full_name":"mallory/repo","private":false,"visibility":"public"}},
+				"base":{"ref":"main","repo":{"full_name":"octo/repo","default_branch":"main",%s}}}`, baseVisibility)
 		case r.URL.Path == "/repos/octo/repo/pulls/7":
 			fmt.Fprint(w, `{"number":7,"title":"Fix it","html_url":"https://github.com/octo/repo/pull/7","state":"open","merged":false,
 				"head":{"ref":"feature/x","sha":"0123456789abcdef0123456789abcdef01234567","repo":{"full_name":"octo/repo","default_branch":"main"}},
@@ -203,6 +207,21 @@ func TestTakeoverEndpoints(t *testing.T) {
 	}
 	if fork, err := c.GetPullRequest(ctx, 42, "octo", "repo", 8); err != nil || fork.HeadRepo != "" {
 		t.Fatalf("a deleted fork's head repo = %+v %v, want empty", fork, err)
+	}
+	// The base repository is public only when GitHub says so in full.
+	for answer, public := range map[string]bool{
+		`"private":false,"visibility":"public"`:   true,
+		`"private":true,"visibility":"private"`:   false,
+		`"private":true,"visibility":"internal"`:  false,
+		`"private":false,"visibility":"internal"`: false,
+		`"private":true,"visibility":"public"`:    false,
+		`"private":false`:                         false,
+		`"visibility":null`:                       false,
+	} {
+		baseVisibility = answer
+		if pr, err := c.GetPullRequest(ctx, 42, "octo", "repo", 10); err != nil || pr.BasePublic != public || pr.Body != "what it does" {
+			t.Errorf("a base repository with %s: %+v %v, want public=%v", answer, pr, err, public)
+		}
 	}
 	if review, err := c.GetReview(ctx, 42, "octo", "repo", 7, 55); err != nil || review.State != "changes_requested" || review.Body != "two nits" {
 		t.Fatalf("review = %+v %v, want the webhook's lowercase state", review, err)

@@ -95,9 +95,11 @@ func (s *Service) skillsEnabled() bool { return s.Skills != nil && s.AttachmentC
 // dispatchSkills snapshots what a dispatch delivers: every enabled skill, and
 // any skill the turn invoked even if it was disabled since. An invoked skill
 // that was deleted is skipped; the overlay cannot point at it. A workspace
-// without skills costs one metadata query.
+// without skills costs one metadata query. A review of a fork's pull request
+// gets none: they are the workspace's private text, and its agent reads a
+// stranger's (ADR047 D11).
 func (s *Service) dispatchSkills(ctx context.Context, record store.AgentSession, currentTurn func() (store.AgentSessionTurn, error)) ([]deliveredSkill, error) {
-	if !s.skillsEnabled() {
+	if !s.skillsEnabled() || record.IsForkReview() {
 		return nil, nil
 	}
 	meta, err := s.Skills.ListAgentSkills(ctx, record.WorkspaceID)

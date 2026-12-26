@@ -325,7 +325,7 @@ func TestPGAgentSessionReviewCreate(t *testing.T) {
 	origin := AgentSessionFeedback{SourceKey: "comment:9101", Kind: FeedbackPRComment, Actor: "alice", Author: "alice-gh",
 		URL: "https://github.com/bex-co/reviewed/pull/8#issuecomment-9101", Body: "> /bex review"}
 	in := AgentSession{WorkspaceID: tenant.ID, Repo: "bex-co/reviewed", InitialPrompt: "review it", CreatedBy: "alice",
-		ReviewPR: 8, ReviewHeadRef: "feature/fix-login", InitialOrigin: &origin}
+		ReviewPR: 8, ReviewCheckoutRef: "feature/fix-login", InitialOrigin: &origin}
 	if found, err := s.HasPullRequestReviewFrom(ctx, ws, "bex-co/reviewed", 8, "comment:9101"); err != nil || found {
 		t.Fatalf("before the review: %v %v", found, err)
 	}
@@ -333,7 +333,7 @@ func TestPGAgentSessionReviewCreate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, err := s.GetAgentSession(ctx, session.ID); err != nil || !got.IsReview() || got.ReviewPR != 8 || got.ReviewHeadRef != "feature/fix-login" ||
+	if got, err := s.GetAgentSession(ctx, session.ID); err != nil || !got.IsReview() || got.ReviewPR != 8 || got.ReviewCheckoutRef != "feature/fix-login" ||
 		got.PRNumber != 0 || got.IsTakeover() || got.Branch != DefaultAgentBranchPrefix+got.ID {
 		t.Fatalf("review row = %+v %v", got, err)
 	}
@@ -403,8 +403,33 @@ func TestPGAgentSessionReviewCreate(t *testing.T) {
 	if _, claimed, err := s.ClaimAgentSessionReview(ctx, plain.ID); err != nil || claimed {
 		t.Fatalf("a session that reviews nothing claimed a review: %v %v", claimed, err)
 	}
+	// A fork's review records the one commit it reviews, and only a review may.
+	const forkSHA = "89abcdef0123456789abcdef0123456789abcdef"
+	fork := in
+	fork.InitialOrigin, fork.ReviewCheckoutRef, fork.ReviewForkSHA = nil, "main", forkSHA
+	created, err := s.CreateAgentSession(ctx, fork)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.GetAgentSession(ctx, created.ID); err != nil || !got.IsReview() || !got.IsForkReview() || got.ReviewForkSHA != forkSHA || got.ReviewCheckoutRef != "main" {
+		t.Fatalf("fork review row = %+v %v", got, err)
+	}
+	if session.IsForkReview() || plain.IsForkReview() {
+		t.Fatal("a session that reviews no fork reads as one that does")
+	}
+	fork.ReviewForkSHA = "main"
+	if _, err := s.CreateAgentSession(ctx, fork); err == nil {
+		t.Error("a fork review of a branch name was stored, want a commit alone")
+	}
+	stray := AgentSession{WorkspaceID: tenant.ID, Repo: "bex-co/reviewed", InitialPrompt: "x", ReviewForkSHA: forkSHA}
+	if _, err := s.CreateAgentSession(ctx, stray); !errors.Is(err, ErrInvalid) {
+		t.Errorf("a fork's commit on a session that reviews nothing = %v, want ErrInvalid", err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE agent_sessions SET review_fork_sha=$2 WHERE id=$1`, plain.ID, forkSHA); err == nil {
+		t.Error("the schema accepted a fork's commit on a session that reviews nothing")
+	}
 	for name, mutate := range map[string]func(*AgentSession){
-		"no head ref":        func(in *AgentSession) { in.ReviewHeadRef = "" },
+		"no head ref":        func(in *AgentSession) { in.ReviewCheckoutRef = "" },
 		"no repository":      func(in *AgentSession) { in.Repo = "" },
 		"its own PR":         func(in *AgentSession) { in.PRNumber = 8 },
 		"a takeover as well": func(in *AgentSession) { in.TakeoverPR, in.TakeoverHeadRef, in.PRNumber = 8, "x", 8 },

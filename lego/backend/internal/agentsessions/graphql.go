@@ -555,6 +555,7 @@ var agentSessionGQLType = graphql.NewObject(graphql.ObjectConfig{
 		"phase":         gqlutil.ReqStrField(func(v View) any { return v.Phase }),
 		"state":         gqlutil.ReqStrField(func(v View) any { return v.State }),
 		"steerable":     &graphql.Field{Type: graphql.NewNonNull(graphql.Boolean), Resolve: gqlutil.Field(func(v View) any { return v.Steerable })},
+		"forkReview":    &graphql.Field{Type: graphql.NewNonNull(graphql.Boolean), Description: "Whether the session reviews a fork's pull request: it runs one turn, takes no message, and its sandbox opens for nobody.", Resolve: gqlutil.Field(func(v View) any { return v.ForkReview })},
 		"status":        gqlutil.ReqStrField(func(v View) any { return v.Status }),
 		"headSha":       gqlutil.StrField(func(v View) any { return v.HeadSHA }),
 		"prUrl":         gqlutil.StrField(func(v View) any { return v.PRURL }),

@@ -93,6 +93,12 @@ test("configuration accepts only operator-owned adapter paths", () => {
     loadConfig(hosted({ BEX_AGENT_REVIEW_PR_NUMBER: "7" })).reviewPrNumber,
     7,
   );
+  assert.equal(config.reviewCommit, "");
+  assert.equal(
+    loadConfig(hosted({ BEX_AGENT_REVIEW_COMMIT: "a".repeat(40) }))
+      .reviewCommit,
+    "a".repeat(40),
+  );
   // w10/052: the recorded pull request's state; absent or unknown is open.
   assert.equal(config.existingPrState, "open");
   for (const state of ["open", "merged", "closed"] as const) {

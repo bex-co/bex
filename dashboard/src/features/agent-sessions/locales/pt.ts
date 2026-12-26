@@ -236,6 +236,8 @@ const ptAgentSessions: Record<string, string> = {
     "Esta sessão está ocupada com outra operação. Tente novamente em instantes.",
   "agentSessions.errors.AGENT_SESSION_BRANCH_IN_USE":
     "Outra sessão já está trabalhando nesta branch. Envie uma mensagem a essa sessão ou use outra branch bex-agent/.",
+  "agentSessions.errors.AGENT_SESSION_FORK_REVIEW":
+    "Esta sessão revisa o pull request de um fork, por isso não aceita mensagens. Comente /bex review no pull request para iniciar outra revisão.",
   "agentSessions.errors.AGENT_SESSION_NOT_STEERABLE":
     "Esta sessão não pode ser direcionada na fase atual ({phase}).",
   "agentSessions.errors.AGENT_SESSION_NOT_RESUMABLE":

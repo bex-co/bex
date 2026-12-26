@@ -71,6 +71,8 @@ func TestEgressProxyURLRoundTripsTheSessionClaim(t *testing.T) {
 
 func TestEgressGrantRequiresALiveSandboxInAFullTierWorkspace(t *testing.T) {
 	full := store.AgentEnvironment{WorkspaceID: "tea-a", NetworkTier: "full"}
+	fork := activeSession()
+	fork.ReviewPR, fork.ReviewForkSHA = 8, "89abcdef0123456789abcdef0123456789abcdef"
 	cases := map[string]struct {
 		sessions SessionStore
 		envs     EnvironmentStore
@@ -81,6 +83,7 @@ func TestEgressGrantRequiresALiveSandboxInAFullTierWorkspace(t *testing.T) {
 		"registries tier":     {fakeSessions{session: activeSession()}, fakeEnvironments{row: store.AgentEnvironment{NetworkTier: "registries"}}, grantRequest(), ErrForbidden},
 		"custom tier":         {fakeSessions{session: activeSession()}, fakeEnvironments{row: store.AgentEnvironment{NetworkTier: "custom"}}, grantRequest(), ErrForbidden},
 		"no environment row":  {fakeSessions{session: activeSession()}, fakeEnvironments{err: store.ErrNotFound}, grantRequest(), ErrForbidden},
+		"a fork's review":     {fakeSessions{session: fork}, fakeEnvironments{row: full}, grantRequest(), ErrForbidden},
 		"unknown session":     {fakeSessions{err: store.ErrNotFound}, fakeEnvironments{row: full}, grantRequest(), ErrForbidden},
 		"stale sandbox pod":   {fakeSessions{session: activeSession()}, fakeEnvironments{row: full}, ModelMintRequest{SessionID: "ags-one", Workspace: "tea-a", PodName: "sbx-0-0", PodUID: "uid-1"}, ErrForbidden},
 		"cross workspace":     {fakeSessions{session: activeSession()}, fakeEnvironments{row: full}, ModelMintRequest{SessionID: "ags-one", Workspace: "tea-b", PodName: "sbx-1-0", PodUID: "uid-1"}, ErrForbidden},

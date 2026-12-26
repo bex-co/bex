@@ -211,6 +211,8 @@ const zhAgentSessions: Record<string, string> = {
     "该会话正在执行其他操作，请稍后重试。",
   "agentSessions.errors.AGENT_SESSION_BRANCH_IN_USE":
     "已有另一个会话在此分支上工作。请给那个会话发消息，或改用另一个 bex-agent/ 分支。",
+  "agentSessions.errors.AGENT_SESSION_FORK_REVIEW":
+    "该会话正在审查来自 fork 的拉取请求，因此不接收消息。如需再次审查，请在该拉取请求中评论 /bex review。",
   "agentSessions.errors.AGENT_SESSION_NOT_STEERABLE":
     "该会话在当前阶段（{phase}）无法引导。",
   "agentSessions.errors.AGENT_SESSION_NOT_RESUMABLE":

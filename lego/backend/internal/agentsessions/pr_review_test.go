@@ -74,7 +74,7 @@ func TestBexReviewStartsAReviewAndNoTakeover(t *testing.T) {
 		t.Fatalf("create = %s %+v", create.subject, req)
 	}
 	review := req.Review
-	if review == nil || review.Number != 8 || review.HeadRef != "feature/fix-login" || review.Origin.SourceKey != "comment:9001" ||
+	if review == nil || review.Number != 8 || review.CheckoutRef != "feature/fix-login" || review.Origin.SourceKey != "comment:9001" ||
 		review.Origin.Kind != store.FeedbackPRComment || review.Origin.Author != "alice-gh" {
 		t.Fatalf("review = %+v", review)
 	}
@@ -260,7 +260,7 @@ func reviewCreate() CreateRequest {
 	req := createInput()
 	req.Branch = ""
 	req.IdempotencyKey, req.platformKey = str("github-pr-comment:9001"), true
-	req.Review = &PRReview{Number: 8, HeadRef: "feature/fix-login",
+	req.Review = &PRReview{Number: 8, CheckoutRef: "feature/fix-login",
 		Origin: store.AgentSessionFeedback{SourceKey: "comment:9001", Kind: store.FeedbackPRComment, Author: "alice-gh", URL: "https://github.com/c/9001", Body: "> /bex review"}}
 	return req
 }
@@ -272,7 +272,7 @@ func TestCreateReviewsFromThePullRequestsHead(t *testing.T) {
 		t.Fatal(err)
 	}
 	row := st.rows[view.ID]
-	if view.Branch != "bex-agent/"+view.ID || !row.IsReview() || row.ReviewPR != 8 || row.ReviewHeadRef != "feature/fix-login" ||
+	if view.Branch != "bex-agent/"+view.ID || !row.IsReview() || row.ReviewPR != 8 || row.ReviewCheckoutRef != "feature/fix-login" ||
 		row.PRNumber != 0 || row.PRURL != "" || row.IsTakeover() || row.InitialOrigin == nil ||
 		row.InitialOrigin.Actor != "alice" || row.InitialOrigin.SourceKey != "comment:9001" {
 		t.Fatalf("row = %+v", row)
@@ -291,7 +291,7 @@ func TestCreateReviewsFromThePullRequestsHead(t *testing.T) {
 	}
 
 	for name, mutate := range map[string]func(*CreateRequest){
-		"a head Git refuses": func(r *CreateRequest) { r.Review.HeadRef = "a..b" },
+		"a head Git refuses": func(r *CreateRequest) { r.Review.CheckoutRef = "a..b" },
 		"no pull request":    func(r *CreateRequest) { r.Review.Number = 0 },
 		"no origin":          func(r *CreateRequest) { r.Review.Origin = store.AgentSessionFeedback{} },
 		"no repository":      func(r *CreateRequest) { r.Repo = nil },
@@ -340,7 +340,7 @@ func TestReviewSessionGetsNoScopedSecretAndNoSetup(t *testing.T) {
 	}
 	ordinary := store.AgentSession{ID: "ags-x", WorkspaceID: "tea-a", Repo: "bex-co/app", SecretNames: []string{"NAMED"}}
 	review := ordinary
-	review.ReviewPR, review.ReviewHeadRef = 8, "feature/fix-login"
+	review.ReviewPR, review.ReviewCheckoutRef = 8, "feature/fix-login"
 	if env := resolve(ordinary); env["ORG_TOKEN"] == "" || env["REPO_TOKEN"] == "" || env["NAMED"] == "" || env[repoEnvironmentEnv] == "" {
 		t.Fatalf("an ordinary session's env = %v", env)
 	}

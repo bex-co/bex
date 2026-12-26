@@ -657,6 +657,9 @@ var secretUnavailableFailure = store.AgentSessionFailure{
 // repository. It returns what applied, with
 // each name's source; the error never carries a value.
 func (s *Service) withSessionSecrets(ctx context.Context, record store.AgentSession, env map[string]string) (map[string]string, []store.AppliedSecret, error) {
+	if record.IsForkReview() {
+		return env, nil, nil // no secret ever, named or scoped
+	}
 	var inline map[string]string
 	if len(record.SecretNames) > 0 && s.ModelKeys != nil {
 		var err error

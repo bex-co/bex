@@ -663,6 +663,10 @@ func (s *Service) resolveCreateModel(ctx context.Context, workspaceID string, re
 	if err != nil {
 		return env, nil, err
 	}
+	if req.Review.fork() {
+		// Whatever the workspace opened its own sessions to (ADR047 D11).
+		env.NetworkTier, env.CustomHosts, req.EgressAllowlist = NetworkTierRegistries, nil, nil
+	}
 	if !agentEnabled(env, req.AgentConfig.Agent) {
 		return env, nil, core.NewBadRequestError(AgentDisabledCode,
 			fmt.Sprintf("the %s agent is turned off in this workspace; a workspace admin can turn it on in Settings → Agents", req.AgentConfig.Agent),
@@ -1496,9 +1500,19 @@ func errNotSteerable(phase string) error {
 	return core.NewConflictError(codeNotSteerable, "a canceled agent session cannot be steered", map[string]any{"phase": phase})
 }
 
+// errForkReviewOneTurn refuses every message to a session that reviews a
+// fork's pull request, and every start of its sandbox after the review (ADR047
+// D11): a person's message could tell an agent that has read a stranger's code
+// something private, and the review it can post is public.
+func errForkReviewOneTurn(phase string) error {
+	return core.NewConflictError(codeForkReview,
+		"this session reviews a fork's pull request, so it runs one review and takes no messages; comment `/bex review` on the pull request to start another", map[string]any{"phase": phase})
+}
+
 const (
 	codeArchived     = "AGENT_SESSION_ARCHIVED"
 	codeNotSteerable = "AGENT_SESSION_NOT_STEERABLE"
+	codeForkReview   = "AGENT_SESSION_FORK_REVIEW"
 )
 
 // Archive puts a session out of the working set (ADR065 D1). It is idempotent,
@@ -2048,24 +2062,35 @@ func (s *Service) driverEnv(config AgentConfig, record store.AgentSession, works
 		env[envPRTakeover] = "1"
 		env[envBaseBranch] = record.TakeoverHeadRef
 	}
-	// A review's checkout starts from that head too, and its overlay and
-	// tools are only those of a review. An older driver, which does not know
-	// the variable, still cannot change anything: the platform refuses it.
+	// A review's checkout starts from that head too, or for a fork's pull
+	// request from its base branch, and its overlay and tools are only those
+	// of a review. An older driver, which does not know the variable, still
+	// cannot change anything: the platform refuses it.
 	if deliver == "1" && record.IsReview() {
-		env[envBaseBranch] = record.ReviewHeadRef
+		env[envBaseBranch] = record.ReviewCheckoutRef
 		env[envReviewPRNumber] = strconv.Itoa(record.ReviewPR)
+	}
+	// A fork's change is fetched by the commit that was checked and never
+	// checked out: the checkout, whose instructions and settings the agent
+	// reads, is the pull request's base branch.
+	if record.IsForkReview() {
+		env[envReviewCommit] = record.ReviewForkSHA
 	}
 	// w10/m524, w10/m561: a session whose binding chain has gh off gets no
 	// gh configuration in the sandbox, and the overlay names the level;
 	// absent means on, so a driver never loses gh to an older bex-api. The
-	// github-api mints refuse it either way.
-	if deliver == "1" && githubCLIOff != "" {
+	// github-api mints refuse it either way, and refuse every fork review.
+	switch {
+	case record.IsForkReview():
+		env[envGitHubCLI] = "0"
+	case deliver == "1" && githubCLIOff != "":
 		env[envGitHubCLI] = "0"
 		env[envGitHubCLILevel] = string(githubCLIOff)
 	}
 	// ADR095 D6: every session may hand the user files through its Pod-bound
-	// share URL once the attachments store exists; repo-less sessions too.
-	if s.attachmentsEnabled() {
+	// share URL once the attachments store exists; repo-less sessions too. A
+	// review of a fork's pull request may not (ShareFile).
+	if s.attachmentsEnabled() && !record.IsForkReview() {
 		if url, err := agentsession.ShareFileURL(s.gitProxyURL(), namespace, record.ID); err == nil {
 			env["BEX_AGENT_SHARE_URL"] = url
 		}
@@ -2335,6 +2360,9 @@ func (s *Service) Steer(ctx context.Context, req SteerRequest) (View, error) {
 	}
 	if record.ArchivedAt != nil {
 		return View{}, errArchived(record.Phase) // ADR065 D1: unarchive first
+	}
+	if record.IsForkReview() {
+		return View{}, errForkReviewOneTurn(record.Phase)
 	}
 	if record.Phase == PhaseCanceled || record.Phase == PhaseCanceling {
 		return View{}, errNotSteerable(record.Phase)
@@ -2781,7 +2809,8 @@ func (s *Service) toViews(ctx context.Context, records []store.AgentSession) ([]
 // gets a shell: a valid public host is configured AND the session's sandbox
 // is up, starting, or closed and woken by the login (sshReachable, w10/m597),
 // as Devin offers SSH into a sleeping session. A canceled or archived
-// session has no address, so a surfaced one never dangles.
+// session, or a review of a fork's pull request, has no address, so a surfaced
+// one never dangles.
 func (s *Service) sshAddress(record store.AgentSession) string {
 	host := s.sshHost()
 	if host == "" || !sshReachable(record) {
@@ -2814,7 +2843,7 @@ func viewOf(record store.AgentSession) (View, error) {
 	config.Template = cmp.Or(config.Template, sandbox.DefaultAgentTemplate)
 	view := View{ID: record.ID, OwnerID: record.WorkspaceID, Repo: record.Repo, Branch: record.Branch, Title: record.Title, Tags: record.Tags,
 		AgentConfig: config, SandboxID: record.SandboxID, Phase: record.Phase, Status: record.Status,
-		State: stateOf(record.Phase), Steerable: steerable(record.Phase, record.ArchivedAt != nil),
+		State: stateOf(record.Phase), Steerable: steerable(record), ForkReview: record.IsForkReview(),
 		Outcome: outcomeOf(record),
 		HeadSHA: record.HeadSHA, PRURL: record.PRURL, PRNumber: record.PRNumber, PRState: record.PRState, PRStateAt: record.PRStateAt,
 		PRAutoMerge: prAutoMergeOf(record.PRAutoMerge), PRMergeQueued: record.PRMergeQueued,

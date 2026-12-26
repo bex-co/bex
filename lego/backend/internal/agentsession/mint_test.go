@@ -616,3 +616,75 @@ func TestMinterAuditsMalformedRepositoryWithoutRawInput(t *testing.T) {
 		t.Fatalf("malformed audit = %+v", audit.events)
 	}
 }
+
+// A session that reviews a fork's pull request holds no GitHub credential at
+// all (ADR047 D11, w9-routine/172): its Git requests go to GitHub as anyone's
+// would, for the one repository under review, and `gh` gets nothing.
+func TestMinterGivesAForkReviewNoCredential(t *testing.T) {
+	review := sessionWith(func(s *store.AgentSession) {
+		s.ReviewPR, s.ReviewCheckoutRef, s.ReviewForkSHA = 8, "main", "89abcdef0123456789abcdef0123456789abcdef"
+	})
+	gh, audit := &fakeSessionGitHub{}, &auditRecorder{}
+	minter := &Minter{
+		GitHub: gh, Connections: fakeConnections{store.GitConnection{InstallationID: 42, AccountLogin: "octo"}},
+		Sessions: fakeSessions{session: review}, Environments: noEnvironment, Audit: audit,
+	}
+	secret := []byte("fork-review-secret")
+	server := httptest.NewServer(&Handler{Secret: secret, Minter: minter})
+	defer server.Close()
+	got, err := (&Client{URL: server.URL, Secret: secret, HTTP: server.Client()}).Mint(context.Background(), validMintRequest())
+	if err != nil || got != (MintResponse{Anonymous: true}) {
+		t.Fatalf("the Git mint = %+v %v, want an anonymous answer with no token", got, err)
+	}
+	for name, mint := range map[string]func(context.Context, MintRequest) (MintResponse, error){"read": minter.MintGitHubRead, "write": minter.MintGitHubWrite} {
+		if got, err := mint(context.Background(), validMintRequest()); !errors.Is(err, ErrForbidden) || got != (MintResponse{}) {
+			t.Errorf("the gh %s mint = %+v %v, want forbidden", name, got, err)
+		}
+	}
+	for name, change := range map[string]func(*MintRequest){
+		"another repository":           func(r *MintRequest) { r.Repository = "octo/private" },
+		"another account's repository": func(r *MintRequest) { r.Repository = "someone/else" },
+		"another branch":               func(r *MintRequest) { r.Branch = "bex-agent/other" },
+		"another sandbox":              func(r *MintRequest) { r.PodName = "sbx-2-0" },
+	} {
+		req := validMintRequest()
+		change(&req)
+		if got, err := minter.Mint(context.Background(), req); !errors.Is(err, ErrForbidden) || got != (MintResponse{}) {
+			t.Errorf("%s = %+v %v, want forbidden", name, got, err)
+		}
+	}
+	// Disconnecting GitHub ends it, as it ends every session's Git.
+	minter.Connections = fakeConnections{}
+	if _, err := minter.Mint(context.Background(), validMintRequest()); !errors.Is(err, ErrForbidden) {
+		t.Errorf("with GitHub disconnected = %v, want forbidden", err)
+	}
+	if gh.calls+gh.readCalls+gh.apiCalls+gh.apiWriteCalls != 0 {
+		t.Fatalf("GitHub minted a token for a fork's review: %+v", gh)
+	}
+}
+
+// Only the Git verb may answer with no credential, and then carries none.
+func TestClientRefusesAMisplacedAnonymousAnswer(t *testing.T) {
+	secret := []byte("anonymous-secret")
+	for name, tc := range map[string]struct {
+		answer string
+		mint   func(*Client, context.Context, MintRequest) (MintResponse, error)
+		ok     bool
+	}{
+		"git, anonymous":                {`{"anonymous":true}`, (*Client).Mint, true},
+		"git, anonymous with a token":   {`{"anonymous":true,"token":"ghs_x"}`, (*Client).Mint, false},
+		"git, neither":                  {`{}`, (*Client).Mint, false},
+		"gh read, anonymous":            {`{"anonymous":true}`, (*Client).MintGitHubRead, false},
+		"gh write, anonymous and token": {`{"anonymous":true,"token":"ghs_x"}`, (*Client).MintGitHubWrite, false},
+	} {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(tc.answer))
+		}))
+		_, err := tc.mint(&Client{URL: server.URL, Secret: secret, HTTP: server.Client()}, context.Background(), validMintRequest())
+		server.Close()
+		if (err == nil) != tc.ok {
+			t.Errorf("%s: err = %v, want taken: %v", name, err, tc.ok)
+		}
+	}
+}

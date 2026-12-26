@@ -171,6 +171,7 @@ export function toAgentSessionView(
     // The server computes steerability (w21/m257); the phase table is only the
     // fallback for a partial cache entry that predates the field.
     isSteerable: wire.steerable ?? isSteerablePhase(phase),
+    isForkReview: wire.forkReview ?? false,
     state: wire.state ?? null,
     outcome: wire.outcome
       ? {

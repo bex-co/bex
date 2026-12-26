@@ -20,8 +20,8 @@
 // pull-request/review verb on the session's Pod-bound Git proxy path; the
 // repository and pull request are fixed server-side from the session record,
 // the review never approves or blocks, and a turn posts one. The commit is
-// the pull request's head as this sandbox checked it out. No secret is
-// involved.
+// the pull request's head as this sandbox checked it out, or the commit of a
+// fork's, which the platform fixes too. No secret is involved.
 
 import { describeError } from "./errors.js";
 import { writeJsonAtomic } from "./fs-util.js";

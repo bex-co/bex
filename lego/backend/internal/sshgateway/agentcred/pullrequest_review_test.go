@@ -21,6 +21,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/bex-co/bex/lego/backend/internal/agentsession"
@@ -34,7 +35,7 @@ type reviewSessions struct{ credentialSessions }
 
 func (s reviewSessions) GetAgentSession(ctx context.Context, id string) (store.AgentSession, error) {
 	session, err := s.credentialSessions.GetAgentSession(ctx, id)
-	session.ReviewPR, session.ReviewHeadRef, session.Turns = 8, "feature/x", 1
+	session.ReviewPR, session.ReviewCheckoutRef, session.Turns = 8, "feature/x", 1
 	return session, err
 }
 
@@ -94,5 +95,83 @@ func TestPullRequestReviewRoute(t *testing.T) {
 	broker.PullRequestReviews = nil
 	if reply := postPR(t, broker, review, "10.0.0.1", "application/json", okReview); reply.code != http.StatusServiceUnavailable || reply.error.Code != agentsession.PullRequestUnavailable {
 		t.Fatalf("without the verb: status=%d body=%s", reply.code, reply.raw)
+	}
+}
+
+// forkReviewSessions is reviewSessions with the pull request a fork's.
+type forkReviewSessions struct{ reviewSessions }
+
+func (s forkReviewSessions) GetAgentSession(ctx context.Context, id string) (store.AgentSession, error) {
+	session, err := s.reviewSessions.GetAgentSession(ctx, id)
+	session.ReviewCheckoutRef, session.ReviewForkSHA = "main", "89abcdef0123456789abcdef0123456789abcdef"
+	return session, err
+}
+
+// Everything a session can ask GitHub for goes through the gateway. A review
+// of a fork's pull request, whose agent reads a stranger's code, reads no
+// repository there but the one under review, and that one only as anyone can:
+// its Git requests carry no credential and its `gh` requests go nowhere.
+func TestForkReviewReadsNoRepositoryButTheOneUnderReview(t *testing.T) {
+	broker, repoURL, gh, seen := githubAPIHarnessOf(t, forkReviewSessions{}, &githubCLISetting{}, func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.String(), "git-receive-pack") && r.Header.Get("Authorization") == "" {
+			w.WriteHeader(http.StatusUnauthorized) // GitHub takes no anonymous push
+			return
+		}
+		_, _ = w.Write([]byte("0000"))
+	})
+
+	send := func(method, target, body string) *httptest.ResponseRecorder {
+		request := httptest.NewRequest(method, target, strings.NewReader(body))
+		request.RemoteAddr = "10.0.0.1:43210"
+		if strings.HasSuffix(target, "/git-upload-pack") {
+			request.Header.Set("Content-Type", "application/x-git-upload-pack-request")
+		}
+		// Nor does a credential the sandbox sends of its own pass through.
+		request.Header.Set("Authorization", "Basic c3RvbGVu")
+		recorder := httptest.NewRecorder()
+		broker.Handler().ServeHTTP(recorder, request)
+		return recorder
+	}
+	for _, read := range []struct{ method, target, body, path string }{
+		{http.MethodGet, repoURL + "/info/refs?service=git-upload-pack", "", "/octo/repo.git/info/refs"},
+		{http.MethodPost, repoURL + "/git-upload-pack", "0000", "/octo/repo.git/git-upload-pack"},
+	} {
+		seen.authorization = "unset"
+		recorder := send(read.method, read.target, read.body)
+		if recorder.Code != http.StatusOK || seen.path != read.path || seen.authorization != "" {
+			t.Fatalf("%s %s: status=%d, GitHub saw %q with Authorization %q, want the repository with none", read.method, read.target, recorder.Code, seen.path, seen.authorization)
+		}
+	}
+
+	if rec := send(http.MethodGet, repoURL+"/info/refs?service=git-receive-pack", ""); rec.Code == http.StatusOK {
+		t.Fatalf("a push was offered: %d", rec.Code)
+	}
+
+	calls := seen.calls
+	other, err := agentsession.ProxyRepositoryURL("http://gateway", "tea-a-sandbox", "ags-one", "octo/private", "bex-agent/task-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, tc := range map[string]struct{ method, target, body string }{
+		"another repository's Git":       {http.MethodGet, other + "/info/refs?service=git-upload-pack", ""},
+		"another repository's objects":   {http.MethodPost, other + "/git-upload-pack", "0000"},
+		"gh on the repository":           {http.MethodGet, repoURL + "/github-api/repos/octo/repo/pulls/8", ""},
+		"gh on its collaborators":        {http.MethodGet, repoURL + "/github-api/repos/octo/repo/collaborators", ""},
+		"gh on another repository":       {http.MethodGet, repoURL + "/github-api/repos/octo/private/contents/README.md", ""},
+		"gh through another repository":  {http.MethodGet, other + "/github-api/repos/octo/private", ""},
+		"a comment through gh":           {http.MethodPost, repoURL + "/github-api/repos/octo/repo/issues/8/comments", `{"body":"b"}`},
+		"a GraphQL query of another one": {http.MethodPost, repoURL + "/github-api/graphql", `{"query":"query { repository(owner:\"octo\",name:\"private\") { id } }"}`},
+	} {
+		rec := send(tc.method, tc.target, tc.body)
+		assertNoToken(t, rec)
+		if rec.Code != http.StatusForbidden {
+			t.Errorf("%s: status=%d body=%s, want 403", name, rec.Code, rec.Body.String())
+		}
+	}
+	if seen.calls != calls {
+		t.Errorf("a refused request reached GitHub: %s", seen.path)
+	}
+	if gh.calls+gh.apiCalls+gh.apiWriteCalls != 0 {
+		t.Errorf("a GitHub token was minted for the review: %+v", gh)
 	}
 }

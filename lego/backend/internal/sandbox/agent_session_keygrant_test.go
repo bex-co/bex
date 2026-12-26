@@ -166,6 +166,60 @@ func TestFileAgentSessionSandboxAllowsKeyWithAgentsManage(t *testing.T) {
 	}
 }
 
+// boundSession answers every id with one session.
+type boundSession struct{ store.AgentSession }
+
+func (s boundSession) GetAgentSession(context.Context, string) (store.AgentSession, error) {
+	return s.AgentSession, nil
+}
+
+// A session that reviews a fork's pull request has read a stranger's code and
+// can post in public (ADR047 D11), so nobody runs a command, opens a shell,
+// moves a file or takes a snapshot in its sandbox, a workspace admin included.
+// The same verbs work on every other session's.
+func TestForkReviewSandboxOpensForNobody(t *testing.T) {
+	alice := core.WithIdentity(context.Background(), core.Identity{Subject: "alice", Method: core.MethodSession})
+	for name, tc := range map[string]struct {
+		session store.AgentSession
+		refused bool
+	}{
+		"a fork's review":                  {store.AgentSession{ReviewPR: 8, ReviewForkSHA: "89abcdef0123456789abcdef0123456789abcdef"}, true},
+		"a review of the repository's own": {store.AgentSession{ReviewPR: 8}, false},
+		"a session that reviews nothing":   {store.AgentSession{}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var captured atomic.Bool
+			f := newFileConnectFixture(t, "alice", adminChecker{}, nil)
+			f.svc.Base.Workspace.(fakeWorkspace)["alice"] = "tea-a"
+			f.svc.Client = runningAgentSessionSandboxClient(t, "alice", &captured)
+			f.svc.Snapshots, f.svc.Images, f.svc.Groups = &Snapshots{Store: &stubSnapshotStore{}}, &Images{}, &fakeGroupStore{}
+			f.svc.AgentSessions = boundSession{tc.session}
+			for verb, call := range map[string]func() error{
+				"exec, run and shell": func() error {
+					_, _, err := f.svc.authorizeExecTarget(alice, "tea-a", "os-agent", nil)
+					return err
+				},
+				"ssh": func() error {
+					_, err := f.svc.ResolveSSH(alice, "tea-a", "os-agent", false)
+					return err
+				},
+				"upload": func() error {
+					_, err := f.svc.ConnectFile(alice, FileConnectRequest{OwnerID: "tea-a", SandboxID: "os-agent", Operation: "upload", Path: "/workspace/x"}, f.api.URL)
+					return err
+				},
+				"snapshot": func() error {
+					_, err := f.svc.CreateSnapshot(alice, "os-agent", CreateSnapshotRequest{Kind: store.SandboxSnapshotFilesystem})
+					return err
+				},
+			} {
+				if err := call(); hasCode(err, core.CodeAgentSessionNotAttachable) != tc.refused {
+					t.Errorf("%s = %v, want refused: %v", verb, err, tc.refused)
+				}
+			}
+		})
+	}
+}
+
 // Snapshot capture of a session-bound sandbox copies its whole root
 // filesystem into a cloneable image: a create from that snapshot starts a
 // fresh pod with the session's files and none of its binding

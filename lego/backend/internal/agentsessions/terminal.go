@@ -144,6 +144,8 @@ func (s *Service) CreateShellSession(ctx context.Context, sessionID string) (She
 // closed path's Resume does (w31/168).
 func (s *Service) terminalSandbox(ctx context.Context, record store.AgentSession) (string, error) {
 	switch {
+	case record.IsForkReview():
+		return "", errNoSandboxToOpen(record)
 	case openableSandbox(record) && (liveSandboxPhase(record.Phase) || !s.sandboxClosing(ctx, record)):
 		if err := s.RequireKeyGrant(ctx, core.KeyAgentsManage); err != nil {
 			return "", err
@@ -154,7 +156,7 @@ func (s *Service) terminalSandbox(ctx context.Context, record store.AgentSession
 			return "", err
 		}
 		return ShellSandboxStarting, nil
-	case !steerable(record.Phase, record.ArchivedAt != nil):
+	case !steerable(record):
 		return "", errNoSandboxToOpen(record) // canceled, canceling or archived
 	}
 	// Closed, or closing. A bex API key starts it only when its grant covers

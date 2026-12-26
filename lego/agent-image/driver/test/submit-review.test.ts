@@ -114,6 +114,22 @@ test("a review session posts its review on the checked-out commit and records it
   assert.deepEqual(await owed(record), []);
 });
 
+test("a fork's review names the fetched commit, not the checked-out one", () => {
+  const [server] = bexMcpServers({
+    deliver: true,
+    repoUrl: "http://gw/git/x",
+    prRecordPath: "/run/pr.json",
+    reviewPrNumber: 7,
+    reviewCommit: "d".repeat(40),
+    deliveryBaseline: { baseOid: "c".repeat(40) } as never,
+    shareUrl: "",
+  });
+  assert.equal(
+    server.env.find(({ name }) => name === "BEX_REVIEW_COMMIT")?.value,
+    "d".repeat(40),
+  );
+});
+
 test("a refused review reaches the agent as the gateway said it and is not recorded", async (t) => {
   const refusal = {
     code: "invalid_request",

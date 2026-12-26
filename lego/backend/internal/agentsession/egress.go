@@ -175,7 +175,9 @@ func (g *EgressGranter) currentCaller(ctx context.Context, req ModelMintRequest)
 	if err != nil {
 		return err
 	}
-	if !CurrentSandboxCaller(session, req.Workspace, req.PodName, req.PodUID) {
+	// A review of a fork's pull request keeps the registries tier whatever its
+	// workspace's is.
+	if session.IsForkReview() || !CurrentSandboxCaller(session, req.Workspace, req.PodName, req.PodUID) {
 		return ErrForbidden
 	}
 	return nil

@@ -326,7 +326,7 @@ func TestAStoppedTurnKeepsItsDisk(t *testing.T) {
 	e.settle(t)
 
 	row := e.session(t)
-	if row.Phase != PhaseCompleted || !steerable(row.Phase, false) || !e.turn(t, 1).Interrupted {
+	if row.Phase != PhaseCompleted || !steerable(row) || !e.turn(t, 1).Interrupted {
 		t.Fatalf("the stopped turn settled as %+v", row)
 	}
 	img := e.live(t)

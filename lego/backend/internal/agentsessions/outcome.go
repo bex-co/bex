@@ -24,7 +24,7 @@ const (
 func outcomeOf(record store.AgentSession) *Outcome {
 	out := &Outcome{
 		State:             stateOf(record.Phase),
-		Steerable:         steerable(record.Phase, record.ArchivedAt != nil),
+		Steerable:         steerable(record),
 		Turn:              record.Turns,
 		DeliveryNote:      record.DeliveryNote,
 		FailureReasonCode: record.FailureReasonCode,
@@ -175,7 +175,7 @@ func (o TurnOutcomes) AgentSessionTurnOutcome(ctx context.Context, sessionID str
 	if record.Turns == turn {
 		out = outcomeOf(record)
 		out.State = state
-		out.Steerable = steerable(record.Phase, record.ArchivedAt != nil)
+		out.Steerable = steerable(record)
 		s.fillOutcome(ctx, record, out)
 		out.Summary, out.Files = "", nil
 	}

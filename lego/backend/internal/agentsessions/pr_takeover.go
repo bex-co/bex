@@ -135,6 +135,19 @@ func (s *Service) mayCreate(ctx context.Context, subject, workspaceID string) (b
 // outOfReach is why no session can start from pull request pr of repository:
 // it is not open, or its branch is not in the repository; "" when one can.
 func outOfReach(pr github.PullRequestDetail, repository string) string {
+	if reason := closedOrGone(pr); reason != "" {
+		return reason
+	}
+	if !strings.EqualFold(pr.HeadRepo, repository) || !strings.EqualFold(pr.BaseRepo, repository) {
+		return fmt.Sprintf("its branch is in the fork `%s`, and bex works only on branches of `%s`. Push the branch to `%s` and open the pull request from there.",
+			pr.HeadRepo, repository, repository)
+	}
+	return ""
+}
+
+// closedOrGone is why nothing can be done on pull request pr whichever
+// repository its branch is in; "" while it is open and that repository exists.
+func closedOrGone(pr github.PullRequestDetail) string {
 	switch {
 	case pr.Merged:
 		return "it is already merged."
@@ -142,9 +155,6 @@ func outOfReach(pr github.PullRequestDetail, repository string) string {
 		return "it is closed."
 	case pr.HeadRepo == "":
 		return "the repository its branch came from no longer exists."
-	case !strings.EqualFold(pr.HeadRepo, repository) || !strings.EqualFold(pr.BaseRepo, repository):
-		return fmt.Sprintf("its branch is in the fork `%s`, and bex works only on branches of `%s`. Push the branch to `%s` and open the pull request from there.",
-			pr.HeadRepo, repository, repository)
 	}
 	return ""
 }

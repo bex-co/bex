@@ -138,7 +138,9 @@ func errNoSandboxToOpen(record store.AgentSession) error {
 		msg = session + " was canceled, so it has no sandbox to open and takes no more messages"
 	case record.ArchivedAt != nil:
 		msg = session + " is archived, and its sandbox has closed. Unarchive it on its page in the dashboard, then connect again"
-	case steerable(record.Phase, false):
+	case record.IsForkReview():
+		msg = session + " reviews a fork's pull request, so its sandbox opens for nobody"
+	case steerable(record):
 		msg = session + " is not running, and its sandbox has closed. To start it again, send the session a message, then connect again"
 		params[SSHSandboxParam], params[SSHWorkspaceParam] = SSHSandboxClosed, record.WorkspaceID
 	case liveSandboxPhase(record.Phase):
@@ -153,10 +155,10 @@ func errNoSandboxToOpen(record store.AgentSession) error {
 // sshReachable reports whether an SSH login into the session gets a shell,
 // at once or once its sandbox is up (w10/m597): a turn's live phase or a
 // start under way waits for the sandbox, and a finished, unarchived session
-// is woken. sshAddress shows exactly then. A canceled or archived session
-// has nothing to open.
+// is woken. sshAddress shows exactly then. A canceled or archived session,
+// or a review of a fork's pull request, has nothing to open.
 func sshReachable(record store.AgentSession) bool {
-	return liveSandboxPhase(record.Phase) || steerable(record.Phase, record.ArchivedAt != nil)
+	return !record.IsForkReview() && (liveSandboxPhase(record.Phase) || steerable(record))
 }
 
 // openableSandbox reports whether an editor may open the session's sandbox now
@@ -167,11 +169,15 @@ func sshReachable(record store.AgentSession) bool {
 // ready and the session settles. A canceling or canceled session's pod is
 // gone or going, and an archived finished session's is reclaimed at the next
 // reaper tick, so opening a shell into either fails closed at handshake.
+//
+// A review of a fork's pull request opens for nobody, running or not (ADR047
+// D11): what a person types or forwards there would sit beside an agent that
+// read a stranger's code.
 func openableSandbox(record store.AgentSession) bool {
-	if record.SandboxID == "" || record.Phase == PhaseResuming {
+	if record.SandboxID == "" || record.Phase == PhaseResuming || record.IsForkReview() {
 		return false
 	}
-	return liveSandboxPhase(record.Phase) || steerable(record.Phase, record.ArchivedAt != nil)
+	return liveSandboxPhase(record.Phase) || steerable(record)
 }
 
 // liveSandboxPhase reports whether a session's phase implies a sandbox running

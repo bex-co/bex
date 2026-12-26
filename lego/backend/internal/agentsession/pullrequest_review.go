@@ -208,6 +208,10 @@ func (p *PullRequester) Review(ctx context.Context, req PullRequestReviewRequest
 	}
 	number := session.ReviewPR
 	auditRepository = PullRequestAuditName(target.repository, number)
+	if session.IsForkReview() {
+		// The commit checked when the session started, whatever the sandbox says.
+		req.CommitSHA = session.ReviewForkSHA
+	}
 	pr, err := p.GitHub.GetPullRequest(ctx, target.installationID, target.owner, target.name, number)
 	if err != nil {
 		return PullRequestReviewResponse{}, NewPullRequestReviewError(PullRequestUpstreamError, fmt.Sprintf("GitHub could not read pull request #%d", number))

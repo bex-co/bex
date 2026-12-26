@@ -150,6 +150,10 @@ type MintResponse struct {
 	Username  string `json:"username"`
 	Token     string `json:"token"`
 	ExpiresAt string `json:"expiresAt"`
+	// Anonymous answers a Git mint with no credential: the request goes to
+	// GitHub as anyone's would. Token is then empty, so a gateway that does not
+	// know the field refuses the answer.
+	Anonymous bool `json:"anonymous,omitempty"`
 }
 
 // NormalizeRepository accepts the owner/repo path Git passes to a credential
