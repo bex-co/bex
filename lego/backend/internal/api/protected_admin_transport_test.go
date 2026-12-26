@@ -29,6 +29,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/envgroups/envgroupstest"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
@@ -261,5 +262,108 @@ func TestProtectedLifecycleVerbsRefuseADeveloperWithTheCode(t *testing.T) {
 		}
 		refused("suspend_service", map[string]any{"serviceId": service})
 		refused("resume_service", map[string]any{"serviceId": service})
+	})
+}
+
+// TestLinkedEnvGroupValuesRefuseADeveloperOnEverySurface: a workspace
+// environment group that a service in a protected environment links answers a
+// Developer as a group in that environment does. Its values are withheld from
+// the REST read, every reveal, write and link is refused with the action named
+// (and over GraphQL and MCP the code), envGroupActions says so first, and a
+// Blueprint is told which environment the group reaches.
+func TestLinkedEnvGroupValuesRefuseADeveloperOnEverySurface(t *testing.T) {
+	web, staging := ownedApp("web", "tea-a"), ownedApp("staging", "tea-a")
+	web.Labels[core.LabelAppID], staging.Labels[core.LabelAppID] = ids.New(ids.Service), ids.New(ids.Service)
+	web.Labels[core.LabelEnvironment] = "env-1"
+	base := &core.Base{Client: fakeClient(web, staging), Namespace: "default", Workspace: twoWorkspaceResolver{}, Authz: allowOwnChecker{}}
+	handler, srv := serverWith(t, base, Deps{
+		DeployStore: &conformDeployStore{}, Store: protectedLifecycleStore{status: core.ProtectedStatusProtected},
+		Secrets: newMemSecretStore(), EnvGroupsStore: envgroupstest.New(),
+	})
+	created := do(t, handler, http.MethodPost, "/v1/env-groups", testToken, fmt.Sprintf(
+		`{"name":"shared","ownerId":"tea-a","envVars":[{"key":"API_KEY","value":"s3cret"}],"secretFiles":[{"name":"cert.pem","content":"s3cret"}],"serviceIds":[%q]}`,
+		web.Labels[core.LabelAppID]))
+	var group struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(created.Body.Bytes(), &group); err != nil || created.Code != http.StatusCreated {
+		t.Fatalf("create = %d %s", created.Code, created.Body)
+	}
+	path, service := "/v1/env-groups/"+group.ID, staging.Labels[core.LabelAppID]
+	if res := do(t, handler, http.MethodGet, path, testToken, ""); res.Code != http.StatusOK || !strings.Contains(res.Body.String(), "s3cret") {
+		t.Fatalf("an Admin's GET = %d %s, want the values", res.Code, res.Body)
+	}
+	base.Authz = developerChecker{}
+
+	t.Run("REST", func(t *testing.T) {
+		res := do(t, handler, http.MethodGet, path, testToken, "")
+		if body := res.Body.String(); res.Code != http.StatusOK || strings.Contains(body, "s3cret") || strings.Contains(body, "envVars") || strings.Contains(body, "secretFiles") {
+			t.Errorf("GET = %d %s, want the group without its values", res.Code, body)
+		}
+		for _, call := range []struct{ method, path, body string }{
+			{http.MethodGet, path + "/env-vars/API_KEY", ""},
+			{http.MethodGet, path + "/secret-files/cert.pem", ""},
+			{http.MethodPut, path + "/env-vars/API_KEY", `{"value":"x"}`},
+			{http.MethodDelete, path + "/env-vars/API_KEY", ""},
+			{http.MethodPut, path + "/secret-files/cert.pem", `{"content":"x"}`},
+			{http.MethodDelete, path + "/secret-files/cert.pem", ""},
+			{http.MethodPut, path + "/env-vars", `[{"key":"API_KEY","value":"x"}]`},
+			{http.MethodPatch, path + "/contents", `{"envVars":[{"key":"API_KEY","value":"x"}],"saveMode":"deploy"}`},
+			{http.MethodPost, path + "/clone", `{"name":"copy"}`},
+			{http.MethodPost, path + "/services/" + service, ""},
+			{http.MethodDelete, path, ""},
+		} {
+			res := do(t, handler, call.method, call.path, testToken, call.body)
+			if body := res.Body.String(); res.Code != http.StatusForbidden || !strings.Contains(body, "only workspace Admins can") || strings.Contains(body, "s3cret") {
+				t.Errorf("%s %s = %d %s, want 403 naming the action", call.method, call.path, res.Code, body)
+			}
+		}
+	})
+
+	t.Run("GraphQL", func(t *testing.T) {
+		for _, query := range []string{
+			`{envGroupVar(id:%q,key:"API_KEY"){value}}`,
+			`{envGroupSecretFile(id:%q,name:"cert.pem"){content}}`,
+			`mutation{setEnvGroupVar(id:%q,key:"API_KEY",value:"x")}`,
+			`mutation{deleteEnvGroupSecretFile(id:%q,name:"cert.pem")}`,
+			`mutation{patchEnvGroupEnvironment(id:%q,envVars:[{key:"API_KEY",value:"x"}],saveMode:"deploy"){revision}}`,
+			`mutation{cloneEnvGroup(id:%q,name:"copy"){id}}`,
+			`mutation{linkEnvGroup(id:%q,serviceId:"` + service + `"){deployId}}`,
+		} {
+			out := graphQL(t, handler, fmt.Sprintf(query, group.ID))
+			if raw, _ := json.Marshal(out); graphqlCode(out) != core.ProtectedPlacementCode || strings.Contains(string(raw), "s3cret") {
+				t.Errorf("%s answered %s, want %s", query, raw, core.ProtectedPlacementCode)
+			}
+		}
+		raw, _ := json.Marshal(graphQL(t, handler, fmt.Sprintf(`{envGroupActions(id:%q,ownerId:"tea-a"){action outcome reason}}`, group.ID)))
+		if got := strings.Count(string(raw), core.ReasonProtectedEnvironmentAdmin); got != 3 {
+			t.Errorf("envGroupActions = %s, want its three rows an Admin's", raw)
+		}
+	})
+
+	t.Run("MCP", func(t *testing.T) {
+		id := core.Identity{Subject: "dana", Method: "session"}
+		for tool, args := range map[string]map[string]any{
+			"get_env_group_var":           {"key": "API_KEY"},
+			"get_env_group_secret_file":   {"name": "cert.pem"},
+			"set_env_group_var":           {"key": "API_KEY", "value": "x"},
+			"delete_env_group_var":        {"key": "API_KEY"},
+			"patch_env_group_environment": {"envVars": []map[string]any{{"key": "API_KEY", "value": "x"}}, "saveMode": "deploy"},
+			"clone_env_group":             {"name": "copy", "targetWorkspaceId": "tea-a"},
+			"link_env_group":              {"serviceId": service},
+		} {
+			args["id"] = group.ID
+			res := mcpCall(t, srv, id, tool, args)
+			if text := mcpText(res); !res.IsError || !strings.HasPrefix(text, core.ProtectedPlacementCode+":") || strings.Contains(text, "s3cret") {
+				t.Errorf("%s = %q (error %t), want the %s refusal", tool, text, res.IsError, core.ProtectedPlacementCode)
+			}
+		}
+	})
+
+	t.Run("Blueprint", func(t *testing.T) {
+		ctx := core.WithIdentity(core.WithWorkspace(context.Background(), "tea-a"), core.Identity{Subject: "dana", Method: "session"})
+		if got, err := srv.Apps.EnvGroupProtectedLink(ctx, group.ID); err != nil || got != "env-1" {
+			t.Errorf("the group reaches %q (%v), want env-1", got, err)
+		}
 	})
 }

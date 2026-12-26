@@ -109,7 +109,7 @@ func TestGroupWritesOwedRefusesACallerWhoCannotReadTheValues(t *testing.T) {
 // value matches: a Developer's plan cannot tell, whatever the guess
 // (w34-routine/219).
 func TestGroupWritesOwedWithholdsAProtectedGroupFromANonAdmin(t *testing.T) {
-	svc, _ := protectedGroup(t, true, developer)
+	svc, _ := protectedGroup(t, prodEnv, true, developer)
 	owed := GroupWritesOwed(svc)
 	for _, guess := range []string{"s3cret-value", "wrong-guess"} {
 		if _, err := owed(testCtx(), "prod-secrets", map[string]string{"API_KEY": guess}, nil); !errors.Is(err, core.ErrForbidden) {
@@ -123,7 +123,7 @@ func TestGroupWritesOwedWithholdsAProtectedGroupFromANonAdmin(t *testing.T) {
 	if got, err := owed(testCtx(), "prod-secrets", map[string]string{"API_KEY": "wrong-guess"}, nil); err != nil || !got {
 		t.Errorf("an Admin's wrong guess = %v, %v; want a write owed", got, err)
 	}
-	unprotected, _ := protectedGroup(t, false, developer)
+	unprotected, _ := protectedGroup(t, prodEnv, false, developer)
 	if got, err := GroupWritesOwed(unprotected)(testCtx(), "prod-secrets", map[string]string{"API_KEY": "s3cret-value"}, nil); err != nil || got {
 		t.Errorf("a Developer's question outside a protected environment = %v, %v; want the answer", got, err)
 	}

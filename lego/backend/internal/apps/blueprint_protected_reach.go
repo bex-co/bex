@@ -33,23 +33,29 @@ import (
 // and protected environments).
 //
 // A member reads what the file wires, so the datastores it references are
-// theirs to read (requireReadableDatastoreRefs), and putting a resource of a
-// protected environment under a Blueprint takes an Admin, since every later
-// push may then change it. A push has no member to ask: it keeps what the
-// Blueprint already manages or uses, and whatever it would newly take over or
-// read in a protected environment waits for one Manual sync by an Admin.
+// theirs to read (requireReadableDatastoreRefs) and the groups it links theirs
+// to link (requireLinkableGroups), and putting a resource of a protected
+// environment under a Blueprint takes an Admin, since every later push may
+// then change it. A push has no member to ask: it keeps what the Blueprint
+// already manages or uses, and whatever it would newly take over or read in a
+// protected environment waits for one Manual sync by an Admin.
 //
 // adopts is whether the apply puts the resources it declares under a
 // Blueprint; blueprintID is that Blueprint, "" for one that does not exist yet.
 func (s *Service) requireStackReach(ctx context.Context, st parsedStack, blueprintID string, adopts bool, snap *workspaceSnapshot) error {
 	r := stackReach{s: s, st: st, blueprintID: blueprintID, snap: snap, push: core.BlueprintSync(ctx)}
 	if !r.push {
-		if err := s.requireReadableDatastoreRefs(ctx, st, blueprintID, snap); err != nil || !adopts {
+		if err := s.requireReadableDatastoreRefs(ctx, st, blueprintID, snap); err != nil || !adopts && !st.namesEnvGroups() {
 			return err
 		}
 	}
 	if err := r.read(ctx); err != nil {
 		return err
+	}
+	if !r.push {
+		if err := r.requireLinkableGroups(ctx); err != nil || !adopts {
+			return err
+		}
 	}
 	var reached []reachedResource
 	if adopts {
@@ -75,6 +81,9 @@ type reachedResource struct {
 	kind          BlueprintResourceKind
 	name          string
 	environmentID string
+	// linked says that environmentID is that of a service the env group links,
+	// not the group's own.
+	linked bool
 	// app is the service, whose own row says whether it is protected; nil for
 	// the other kinds.
 	app *appv1alpha1.App
@@ -96,6 +105,8 @@ type stackReach struct {
 	// and groupClaims the ones the Blueprint manages, by declared name. Read
 	// only for a file that names a group.
 	groupIDs, groupEnvironments, groupClaims map[string]string
+	// protectedLinks is protectedLink's answers, by group id.
+	protectedLinks map[string]string
 }
 
 // read loads who manages what. A failed read is the caller's error: taken for
@@ -188,7 +199,11 @@ func (r *stackReach) declared(ctx context.Context) ([]reachedResource, error) {
 		// A group the Blueprint claimed under this name and someone renamed
 		// is not listed by it: the apply renames that one back.
 		if groupID := r.groupIDs[g.name]; groupID != "" && !r.managesGroup(groupID) {
-			out = append(out, r.group(g.name, ""))
+			group, err := r.group(ctx, g.name, "")
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, group)
 		}
 	}
 	return out, nil
@@ -232,7 +247,11 @@ func (r *stackReach) referenced(ctx context.Context) ([]reachedResource, error) 
 			if _, declared := parsedBlueprintEnvGroup(r.st, name); declared || groupID == "" || r.managesGroup(groupID) {
 				continue
 			}
-			out = append(out, r.group(name, groupUse(groupID)))
+			group, err := r.group(ctx, name, groupUse(groupID))
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, group)
 		}
 		for _, c := range svc.generatedCopies {
 			if _, declared := parsedBlueprintService(r.st, c.source); declared {
@@ -253,8 +272,80 @@ func (r *stackReach) referenced(ctx context.Context) ([]reachedResource, error) 
 	return out, nil
 }
 
-func (r *stackReach) group(name, use string) reachedResource {
-	return reachedResource{kind: BlueprintResourceEnvVarGroup, name: name, environmentID: ids.EnvironmentStorageID(r.groupEnvironments[name]), use: use}
+// group is the env group name. A service it links in a protected environment
+// runs with its variables, so the group reaches that environment, whatever its
+// own scope.
+func (r *stackReach) group(ctx context.Context, name, use string) (reachedResource, error) {
+	res := reachedResource{kind: BlueprintResourceEnvVarGroup, name: name, environmentID: ids.EnvironmentStorageID(r.groupEnvironments[name]), use: use}
+	linked, err := r.protectedLink(ctx, name)
+	if linked != "" {
+		res.environmentID, res.linked = linked, true
+	}
+	return res, err
+}
+
+// protectedLink is the protected environment, other than its own, of a service
+// that the env group name links, "" when none is in one.
+func (r *stackReach) protectedLink(ctx context.Context, name string) (string, error) {
+	groupID := r.groupIDs[name]
+	if groupID == "" || r.s.EnvGroupProtectedLink == nil {
+		return "", nil
+	}
+	if environmentID, ok := r.protectedLinks[groupID]; ok {
+		return environmentID, nil
+	}
+	environmentID, err := r.s.EnvGroupProtectedLink(ctx, groupID)
+	if err != nil {
+		return "", err
+	}
+	if r.protectedLinks == nil {
+		r.protectedLinks = map[string]string{}
+	}
+	r.protectedLinks[groupID] = environmentID
+	return environmentID, nil
+}
+
+// requireLinkableGroups refuses, before any write, a member's apply that links
+// a service or build source to an existing env group whose values are an
+// Admin's for the services it already links, as the link itself does
+// (envgroups.Service.LinkEnvGroup). A link the service has stays.
+func (r *stackReach) requireLinkableGroups(ctx context.Context) error {
+	for _, svc := range r.st.envDeclarations() {
+		for _, name := range svc.groupLinks {
+			environmentID, err := r.protectedLink(ctx, name)
+			if err != nil {
+				return err
+			}
+			if environmentID == "" {
+				continue
+			}
+			live, err := r.live(ctx, svc)
+			if err != nil {
+				return err
+			}
+			joins, err := r.s.groupsToJoin(ctx, live, []string{name})
+			if err != nil {
+				return err
+			}
+			if len(joins) == 0 {
+				continue
+			}
+			// One answer for the whole file: the Admin role is the workspace's.
+			return core.ProtectedAdminError(environmentID, core.VerbEnvironmentVariables, r.s.AuthorizeFresh(ctx, core.RelCanManage))
+		}
+	}
+	return nil
+}
+
+// live is the service or build source svc declares, nil when the workspace has
+// none by its name.
+func (r *stackReach) live(ctx context.Context, svc parsedService) (*appv1alpha1.App, error) {
+	if source := svc.req.buildSource; source != nil {
+		carriers, err := r.snap.buildSources(ctx)
+		return carriers[source.name], err
+	}
+	services, err := r.snap.services(ctx)
+	return services[svc.req.Name], err
 }
 
 func (r *stackReach) database(ctx context.Context, name string) (*appv1alpha1.Database, error) {
@@ -384,7 +475,11 @@ func (r *stackReach) protected(ctx context.Context, res reachedResource) (bool, 
 }
 
 func (r *stackReach) refusal(ctx context.Context, res reachedResource) error {
-	what := fmt.Sprintf("%s %q in %s", blueprintKindNoun(res.kind), res.name, r.environmentName(ctx, res.environmentID))
+	in := "in"
+	if res.linked {
+		in = "linked to a service in"
+	}
+	what := fmt.Sprintf("%s %q %s %s", blueprintKindNoun(res.kind), res.name, in, r.environmentName(ctx, res.environmentID))
 	var msg string
 	switch {
 	case !r.push:

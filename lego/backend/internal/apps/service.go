@@ -345,6 +345,11 @@ type Service struct {
 	// envgroups.GroupPlacements; nil counts every declared group as moving,
 	// failing closed.
 	EnvGroupPlacements func(ctx context.Context) (map[string]string, error)
+	// EnvGroupProtectedLink is the protected environment of a service that the
+	// env group groupID links, "" when none is in one, for the Blueprint reach
+	// check (requireStackReach). The composition root wires
+	// envgroups.GroupProtectedLink; nil has no protected environments.
+	EnvGroupProtectedLink func(ctx context.Context, groupID string) (string, error)
 	// EnvGroupWritesOwed reports whether EnvGroups.ApplyEnvGroup would write
 	// any variable of the existing group it names, from the apply's own diff
 	// and without returning values, so a current-state plan of an unchanged

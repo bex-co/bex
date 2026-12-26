@@ -66,18 +66,24 @@ func adminOnlyRefusal(err error) bool {
 		errors.Is(err, core.ErrForbidden) && coded.Params["environmentId"] == id.EnvironmentPublicID(prodEnv)
 }
 
-// protectedGroup is a group scoped to env-production holding one variable and
-// one secret file, linked to web (a service there), with api a second service
-// there it is not linked to. Authz and protection are set after the setup.
-func protectedGroup(t *testing.T, protected bool, authz core.Checker) (*Service, EnvGroupView) {
+// groupScopes are the two scopes a group linked to a service in env-production
+// can have: that environment, or the whole workspace.
+var groupScopes = map[string]string{"environment group": prodEnv, "workspace group": ""}
+
+// protectedGroup is a group scoped to scope (of groupScopes) holding one
+// variable and one secret file, linked to web, a service in env-production.
+// api is a second service there and staging one outside it, neither linked.
+// Authz and protection are set after the setup.
+func protectedGroup(t *testing.T, scope string, protected bool, authz core.Checker) (*Service, EnvGroupView) {
 	t.Helper()
-	web, api := sampleApp("web"), sampleApp("api")
+	web, api, staging := sampleApp("web"), sampleApp("api"), sampleApp("staging")
 	web.Labels[core.LabelEnvironment] = prodEnv
 	api.Labels[core.LabelEnvironment] = prodEnv
-	svc := newService(newFakeStore(), web, api)
+	staging.Labels[core.LabelEnvironment] = "env-staging"
+	svc := newService(newFakeStore(), web, api, staging)
 	svc.EnvironmentWorkspace = environmentResolver(prodEnv, "env-staging")
 	group, err := svc.CreateEnvGroup(testCtx(), CreateEnvGroupRequest{
-		Name: "prod-secrets", EnvironmentID: prodEnv,
+		Name: "prod-secrets", EnvironmentID: scope,
 		EnvVars:     []CreateEnvVarInput{{Key: "API_KEY", Value: "s3cret-value", ValueSet: true}},
 		SecretFiles: []SecretFileView{{Name: "cert.pem", Content: "PEM-BODY"}},
 		ServiceIDs:  []string{"web"},
@@ -97,7 +103,9 @@ func protectedGroup(t *testing.T, protected bool, authz core.Checker) (*Service,
 // Render: "Deleting a group and viewing or changing its variables or secret
 // files are admin-only actions in a protected environment"
 // (render.com/docs/projects; w4/m594). Before, a Developer did all of it, as
-// can_view_sensitive and can_create let them anywhere.
+// can_view_sensitive and can_create let them anywhere. A workspace group's
+// variables are also those of the services it links, so the same holds for one
+// linked to a service in a protected environment.
 func TestProtectedEnvGroupVerbsNeedAnAdmin(t *testing.T) {
 	verbs := []struct {
 		name string
@@ -139,6 +147,24 @@ func TestProtectedEnvGroupVerbsNeedAnAdmin(t *testing.T) {
 			})
 			return err
 		}},
+		{"save and deploy the editor's draft", func(s *Service, ctx context.Context, gid string) error {
+			_, err := s.PatchEnvironment(ctx, gid, EnvironmentPatch{
+				SecretFiles: []SecretFilePatch{{Name: "cert.pem", Content: "CHANGED", ContentSet: true}}, SaveMode: SaveModeDeploy,
+			})
+			return err
+		}},
+		{"apply a blueprint", func(s *Service, ctx context.Context, _ string) error {
+			_, err := s.ApplyEnvGroup(ctx, "prod-secrets", map[string]string{"API_KEY": "changed"}, nil)
+			return err
+		}},
+		{"compare with a blueprint", func(s *Service, ctx context.Context, _ string) error {
+			_, err := GroupWritesOwed(s)(ctx, "prod-secrets", map[string]string{"API_KEY": "guess"}, nil)
+			return err
+		}},
+		{"copy a variable in a blueprint", func(s *Service, ctx context.Context, _ string) error {
+			_, _, err := s.GroupEnvValue(ctx, "prod-secrets", "API_KEY")
+			return err
+		}},
 		{"clone", func(s *Service, ctx context.Context, gid string) error {
 			_, err := s.CloneEnvGroup(ctx, gid, CloneEnvGroupRequest{Name: "copy", EnvironmentID: "env-staging"})
 			return err
@@ -156,44 +182,138 @@ func TestProtectedEnvGroupVerbsNeedAnAdmin(t *testing.T) {
 		}},
 	}
 	for _, verb := range verbs {
-		for _, admin := range []bool{true, false} {
-			for _, protected := range []bool{true, false} {
-				t.Run(fmt.Sprintf("%s/admin=%t/protected=%t", verb.name, admin, protected), func(t *testing.T) {
-					var authz core.Checker = developer
-					if admin {
-						authz = nil // every relation, can_manage included
-					}
-					svc, group := protectedGroup(t, protected, authz)
-					err := verb.run(svc, testCtx(), group.ID)
-					if admin || !protected {
-						if err != nil {
-							t.Fatalf("%s by an allowed caller: %v", verb.name, err)
+		for scopeName, scope := range groupScopes {
+			for _, admin := range []bool{true, false} {
+				for _, protected := range []bool{true, false} {
+					t.Run(fmt.Sprintf("%s/%s/admin=%t/protected=%t", verb.name, scopeName, admin, protected), func(t *testing.T) {
+						var authz core.Checker = developer
+						if admin {
+							authz = nil // every relation, can_manage included
 						}
-						return
-					}
-					if !adminOnlyRefusal(err) {
-						t.Fatalf("%s by a Developer on a protected group = %v, want the coded admin-only refusal", verb.name, err)
-					}
-					for _, secret := range []string{"s3cret-value", "PEM-BODY"} {
-						if strings.Contains(err.Error(), secret) {
-							t.Errorf("the refusal leaked %q: %v", secret, err)
+						svc, group := protectedGroup(t, scope, protected, authz)
+						rolled := getApp(t, svc.Client, "web").Spec.RestartedAt
+						err := verb.run(svc, testCtx(), group.ID)
+						if admin || !protected {
+							if err != nil {
+								t.Fatalf("%s by an allowed caller: %v", verb.name, err)
+							}
+							return
 						}
-					}
-					// Nothing moved: the Admin still reads what was there.
-					svc.Authz = nil
-					if v, err := svc.GetEnvGroupVar(testCtx(), group.ID, "API_KEY"); err != nil || v.Value != "s3cret-value" {
-						t.Errorf("after the refusal the variable reads %+v (%v), want unchanged", v, err)
-					}
-					if f, err := svc.GetEnvGroupFile(testCtx(), group.ID, "cert.pem"); err != nil || f.Content != "PEM-BODY" {
-						t.Errorf("after the refusal the file reads %+v (%v), want unchanged", f, err)
-					}
-					after, err := svc.GetEnvGroup(testCtx(), group.ID)
-					if err != nil || !slices.Equal(after.ServiceLinks, []string{"web"}) {
-						t.Errorf("after the refusal the links read %v (%v), want [web]", after.ServiceLinks, err)
-					}
-				})
+						if !adminOnlyRefusal(err) {
+							t.Fatalf("%s by a Developer on a protected group = %v, want the coded admin-only refusal", verb.name, err)
+						}
+						for _, secret := range []string{"s3cret-value", "PEM-BODY"} {
+							if strings.Contains(err.Error(), secret) {
+								t.Errorf("the refusal leaked %q: %v", secret, err)
+							}
+						}
+						// Nothing moved: the Admin still reads what was there.
+						svc.Authz = nil
+						if v, err := svc.GetEnvGroupVar(testCtx(), group.ID, "API_KEY"); err != nil || v.Value != "s3cret-value" {
+							t.Errorf("after the refusal the variable reads %+v (%v), want unchanged", v, err)
+						}
+						if f, err := svc.GetEnvGroupFile(testCtx(), group.ID, "cert.pem"); err != nil || f.Content != "PEM-BODY" {
+							t.Errorf("after the refusal the file reads %+v (%v), want unchanged", f, err)
+						}
+						after, err := svc.GetEnvGroup(testCtx(), group.ID)
+						if err != nil || !slices.Equal(after.ServiceLinks, []string{"web"}) {
+							t.Errorf("after the refusal the links read %v (%v), want [web]", after.ServiceLinks, err)
+						}
+						if got := getApp(t, svc.Client, "web").Spec.RestartedAt; got != rolled {
+							t.Errorf("the refusal rolled the linked service: %q, want %q", got, rolled)
+						}
+					})
+				}
 			}
 		}
+	}
+}
+
+// A link hands a group's values to the service, so a group whose values only
+// an Admin views is an Admin's to link, to a service that exists or a new one.
+// A link that stands is no one's to give again, and taking one from a service
+// outside the protected environment changes only that service.
+func TestLinkingAGroupTakesWhatViewingItsValuesTakes(t *testing.T) {
+	links := map[string]func(s *Service, gid string) error{
+		"an existing service": func(s *Service, gid string) error {
+			_, err := s.LinkService(testCtx(), gid, "staging", "")
+			return err
+		},
+		"a member's blueprint": func(s *Service, _ string) error {
+			return s.LinkEnvGroup(testCtx(), "prod-secrets", "staging")
+		},
+		"a new service": func(s *Service, gid string) error {
+			return s.WithInitialEnvGroupIDs(testCtx(), []string{gid}, sampleApp("new"), func() error { return s.Client.Create(testCtx(), sampleApp("new")) }, nil)
+		},
+		"a new service's plan": func(s *Service, gid string) error {
+			return s.CheckInitialEnvGroupIDs(testCtx(), []string{gid}, sampleApp("new"))
+		},
+	}
+	for name, link := range links {
+		t.Run(name, func(t *testing.T) {
+			svc, group := protectedGroup(t, "", true, developer)
+			if err := link(svc, group.ID); !adminOnlyRefusal(err) {
+				t.Fatalf("a Developer's link = %v, want the coded admin-only refusal", err)
+			}
+			if got, err := linksOf(svc, group.ID); err != nil || !slices.Equal(got, []string{"web"}) {
+				t.Fatalf("the refused link left %v (%v), want [web]", got, err)
+			}
+			if refs := getApp(t, svc.Client, "staging").Spec.EnvFromSecrets; len(refs) != 0 {
+				t.Fatalf("the refused link mounted %v", refs)
+			}
+			if _, err := svc.GetApp(testCtx(), core.RelCanView, "new"); !errors.Is(err, core.ErrNotFound) {
+				t.Fatalf("the refused link created the service (%v)", err)
+			}
+			svc.Authz = nil
+			if err := link(svc, group.ID); err != nil {
+				t.Fatalf("an Admin's link: %v", err)
+			}
+		})
+	}
+	t.Run("a standing link", func(t *testing.T) {
+		svc, group := protectedGroup(t, "", true, nil)
+		if _, err := svc.LinkService(testCtx(), group.ID, "staging", ""); err != nil {
+			t.Fatal(err)
+		}
+		svc.Authz = developer
+		if err := svc.LinkEnvGroup(testCtx(), "prod-secrets", "staging"); err != nil {
+			t.Fatalf("a Developer's apply over a standing link: %v", err)
+		}
+		if _, err := svc.UnlinkService(testCtx(), group.ID, "staging", ""); err != nil {
+			t.Fatalf("a Developer's unlink of a service outside the environment: %v", err)
+		}
+	})
+}
+
+// The rule follows the links a group has now: once no service in a protected
+// environment links it, its values are a Developer's again.
+func TestAGroupNoProtectedServiceLinksIsNotProtected(t *testing.T) {
+	leave := map[string]func(s *Service, gid string) error{
+		"unlinked": func(s *Service, gid string) error {
+			_, err := s.UnlinkService(testCtx(), gid, "web", "")
+			return err
+		},
+		"deleted": func(s *Service, _ string) error {
+			return s.Client.Delete(testCtx(), getApp(t, s.Client, "web"))
+		},
+	}
+	for name, run := range leave {
+		t.Run(name, func(t *testing.T) {
+			svc, group := protectedGroup(t, "", true, nil)
+			if _, err := svc.LinkService(testCtx(), group.ID, "staging", ""); err != nil {
+				t.Fatal(err)
+			}
+			if err := run(svc, group.ID); err != nil {
+				t.Fatal(err)
+			}
+			svc.Authz = developer
+			if v, err := svc.GetEnvGroupVar(testCtx(), group.ID, "API_KEY"); err != nil || v.Value != "s3cret-value" {
+				t.Fatalf("a Developer's reveal = %+v, %v", v, err)
+			}
+			if _, err := svc.SetEnvGroupVarInput(testCtx(), group.ID, EnvVarView{Key: "API_KEY", Value: "changed", ValueSet: true}); err != nil {
+				t.Fatalf("a Developer's write: %v", err)
+			}
+		})
 	}
 }
 
@@ -204,11 +324,15 @@ func TestProtectedEnvGroupVerbsNeedAnAdmin(t *testing.T) {
 func TestProtectedEnvGroupRESTReadOmitsTheValuesForANonAdmin(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
+		scope  string
 		authz  core.Checker
 		values bool
-	}{{"developer", developer, false}, {"admin", nil, true}} {
+	}{
+		{"developer", prodEnv, developer, false}, {"admin", prodEnv, nil, true},
+		{"developer, workspace group", "", developer, false}, {"admin, workspace group", "", nil, true},
+	} {
 		t.Run(tc.name, func(t *testing.T) {
-			svc, group := protectedGroup(t, true, tc.authz)
+			svc, group := protectedGroup(t, tc.scope, true, tc.authz)
 			rec := serveREST(svc, http.MethodGet, "/v1/env-groups/"+group.ID, "")
 			if rec.Code != http.StatusOK {
 				t.Fatalf("GET = %d %s", rec.Code, rec.Body)
@@ -222,7 +346,8 @@ func TestProtectedEnvGroupRESTReadOmitsTheValuesForANonAdmin(t *testing.T) {
 			if hasVars != tc.values || hasFiles != tc.values || strings.Contains(rec.Body.String(), "s3cret-value") != tc.values {
 				t.Fatalf("the %s's group = %s, want values=%t", tc.name, rec.Body, tc.values)
 			}
-			if body["id"] != group.ID || body["environmentId"] != id.EnvironmentPublicID(prodEnv) {
+			environmentID, _ := body["environmentId"].(string)
+			if links, _ := body["serviceLinks"].([]any); body["id"] != group.ID || environmentID != group.EnvironmentID || len(links) != 1 {
 				t.Errorf("the group lacks its metadata: %s", rec.Body)
 			}
 		})
@@ -234,7 +359,13 @@ func TestProtectedEnvGroupRESTReadOmitsTheValuesForANonAdmin(t *testing.T) {
 // member identity); member-authenticated ad-hoc ApplyEnvGroup / LinkEnvGroup
 // calls enforce PROTECTED_ENVIRONMENT_ADMIN_REQUIRED for non-Admin Developers.
 func TestProtectedEnvGroupBlueprintApplyStaysOpen(t *testing.T) {
-	svc, group := protectedGroup(t, true, developer)
+	for scopeName, scope := range groupScopes {
+		t.Run(scopeName, func(t *testing.T) { testProtectedEnvGroupBlueprintApplyStaysOpen(t, scope) })
+	}
+}
+
+func testProtectedEnvGroupBlueprintApplyStaysOpen(t *testing.T, scope string) {
+	svc, group := protectedGroup(t, scope, true, developer)
 	if _, err := svc.ApplyEnvGroup(testCtx(), "prod-secrets", map[string]string{"API_KEY": "from-dev-deploy"}, nil); !adminOnlyRefusal(err) {
 		t.Fatalf("Developer's member-authenticated ApplyEnvGroup = %v, want PROTECTED_ENVIRONMENT_ADMIN_REQUIRED", err)
 	}
@@ -263,19 +394,47 @@ func TestProtectedEnvGroupBlueprintApplyStaysOpen(t *testing.T) {
 	}
 }
 
-// A protection status that cannot be read refuses rather than reveals.
+// A protection status that cannot be read, or a linked service's environment,
+// refuses rather than reveals.
 func TestProtectedEnvGroupGatesFailClosed(t *testing.T) {
-	svc, group := protectedGroup(t, true, nil)
-	svc.Protection = failingProtection{}
-	if _, err := svc.GetEnvGroupVar(testCtx(), group.ID, "API_KEY"); err == nil {
-		t.Fatal("a reveal with an unreadable protection status succeeded")
-	}
-	if _, err := svc.SetEnvGroupVarInput(testCtx(), group.ID, EnvVarView{Key: "API_KEY", Value: "x", ValueSet: true}); err == nil {
-		t.Fatal("a write with an unreadable protection status succeeded")
+	for scopeName, scope := range groupScopes {
+		for name, fail := range map[string]func(s *Service){
+			"protection": func(s *Service) { s.Protection = failingProtection{} },
+			"service environment": func(s *Service) {
+				s.ServiceEnvironment = func(context.Context, string) (string, error) { return "", errors.New("store down") }
+			},
+		} {
+			if scope != "" && name == "service environment" {
+				continue // its own environment answers first
+			}
+			t.Run(scopeName+"/"+name, func(t *testing.T) {
+				svc, group := protectedGroup(t, scope, true, developer)
+				fail(svc)
+				if _, err := svc.GetEnvGroupVar(testCtx(), group.ID, "API_KEY"); err == nil {
+					t.Error("a reveal succeeded")
+				}
+				if _, err := svc.SetEnvGroupVarInput(testCtx(), group.ID, EnvVarView{Key: "API_KEY", Value: "x", ValueSet: true}); err == nil {
+					t.Error("a write succeeded")
+				}
+				if rec := serveREST(svc, http.MethodGet, "/v1/env-groups/"+group.ID, ""); rec.Code == http.StatusOK || strings.Contains(rec.Body.String(), "s3cret-value") {
+					t.Errorf("a REST read = %d %s", rec.Code, rec.Body)
+				}
+				acts, err := svc.ActionCapabilities(testCtx(), group.ID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, act := range acts {
+					if act.Outcome != core.DecisionUnavailable {
+						t.Errorf("%s = %+v, want unavailable", act.Action, act)
+					}
+				}
+			})
+		}
 	}
 }
 
-// A group with no environment belongs to no protected environment.
+// A group with no environment and no service in a protected one is a
+// Developer's.
 func TestAWorkspaceGroupIsNotProtected(t *testing.T) {
 	svc := newService(newFakeStore())
 	group, err := svc.CreateEnvGroup(testCtx(), CreateEnvGroupRequest{Name: "shared",
@@ -318,35 +477,37 @@ func TestEnvGroupActionsAgreeWithTheVerbs(t *testing.T) {
 		{"viewer", viewer{}, core.ReasonInsufficientPermission},
 	}
 	for _, role := range roles {
-		for _, protected := range []bool{true, false} {
-			for action, verb := range verbs {
-				t.Run(fmt.Sprintf("%s/%s/protected=%t", role.name, action, protected), func(t *testing.T) {
-					svc, group := protectedGroup(t, protected, role.authz)
-					acts, err := svc.ActionCapabilities(testCtx(), group.ID)
-					if err != nil {
-						t.Fatal(err)
-					}
-					var got *core.ActionDecision
-					for i := range acts {
-						if acts[i].Action == action {
-							got = &acts[i]
+		for scopeName, scope := range groupScopes {
+			for _, protected := range []bool{true, false} {
+				for action, verb := range verbs {
+					t.Run(fmt.Sprintf("%s/%s/%s/protected=%t", role.name, action, scopeName, protected), func(t *testing.T) {
+						svc, group := protectedGroup(t, scope, protected, role.authz)
+						acts, err := svc.ActionCapabilities(testCtx(), group.ID)
+						if err != nil {
+							t.Fatal(err)
 						}
-					}
-					if got == nil {
-						t.Fatalf("no %s row in %+v", action, acts)
-					}
-					verbErr := verb(svc, testCtx(), group.ID)
-					if (got.Outcome == core.DecisionAllowed) != (verbErr == nil) {
-						t.Fatalf("projection %+v and verb error %v disagree", *got, verbErr)
-					}
-					want := role.reason
-					if !protected && role.name == "developer" {
-						want = ""
-					}
-					if got.Reason != want {
-						t.Errorf("%s reason = %q, want %q", action, got.Reason, want)
-					}
-				})
+						var got *core.ActionDecision
+						for i := range acts {
+							if acts[i].Action == action {
+								got = &acts[i]
+							}
+						}
+						if got == nil {
+							t.Fatalf("no %s row in %+v", action, acts)
+						}
+						verbErr := verb(svc, testCtx(), group.ID)
+						if (got.Outcome == core.DecisionAllowed) != (verbErr == nil) {
+							t.Fatalf("projection %+v and verb error %v disagree", *got, verbErr)
+						}
+						want := role.reason
+						if !protected && role.name == "developer" {
+							want = ""
+						}
+						if got.Reason != want {
+							t.Errorf("%s reason = %q, want %q", action, got.Reason, want)
+						}
+					})
+				}
 			}
 		}
 	}

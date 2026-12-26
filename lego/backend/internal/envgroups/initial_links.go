@@ -216,14 +216,16 @@ func (s *Service) validateInitialGroup(ctx context.Context, g store.EnvGroup, se
 	if a.Labels[core.LabelTenant] != g.TenantID {
 		return core.ErrForbidden
 	}
-	if err := s.authorizeGroupSensitiveFresh(ctx, g); err != nil {
+	// The new App runs with the group's values, so the link asks what viewing
+	// them does.
+	if err := s.authorizeReveal(ctx, g); err != nil {
 		return err
 	}
 	serviceEnv, err := s.serviceEnvironment(ctx, a)
 	if err != nil {
 		return err
 	}
-	return s.withGroupContentRead(ctx, g.ID, groupWritesInProgress(), s.authorizeGroupSensitiveFresh, func(_ context.Context, fresh store.EnvGroup) error {
+	return s.withGroupContentRead(ctx, g.ID, groupWritesInProgress(), s.authorizeReveal, func(_ context.Context, fresh store.EnvGroup) error {
 		return validateGroupServiceEnvironment(fresh.EnvironmentID, service, serviceEnv)
 	})
 }

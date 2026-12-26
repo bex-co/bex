@@ -75,10 +75,10 @@ type Service struct {
 	// environment or moving one into it needs an Admin, as on Render (w3/m281).
 	// nil keeps the EnvironmentWorkspace same-workspace check alone.
 	Environments core.EnvironmentResolver
-	// Protection reads a group's environment's protectedStatus: in a protected
-	// environment only Admins view or change a group's values, or delete it
-	// (requireGroupAdmin, w4/m594). nil leaves every group unprotected
-	// (environments unwired).
+	// Protection reads an environment's protectedStatus: only Admins view or
+	// change the values of a group in a protected environment, or linked to a
+	// service in one, or delete it (requireValuesAdmin, w4/m594). nil leaves
+	// every group unprotected (environments unwired).
 	Protection core.EnvironmentProtectionStore
 	// RebuildService starts one full rebuild for a linked service. The API
 	// composition root wires deploys.Service.Rebuild, recorded as a
@@ -1295,8 +1295,8 @@ func (s *Service) requireSingleItemRollGrant(ctx context.Context, g store.EnvGro
 }
 
 // authorizeItemWrite is what a single-item or replace-all write asks of g's
-// row, past can_create on its workspace: the Admin role in a protected
-// environment, and the grant to roll its linked services.
+// row, past can_create on its workspace: the Admin role where its values are
+// an Admin's (requireValuesAdmin), and the grant to roll its linked services.
 func (s *Service) authorizeItemWrite(ctx context.Context, g store.EnvGroup) error {
 	if err := s.requireValuesAdmin(ctx, g); err != nil {
 		return err
@@ -1661,6 +1661,10 @@ func (s *Service) linkFetched(ctx context.Context, gid string, a *appv1alpha1.Ap
 	// A link adds the group's values to the service's environment variables,
 	// which a protected environment keeps to Admins (w4/m594).
 	if err := s.requireEnvironmentAdmin(ctx, g.TenantID, serviceEnv, core.VerbEnvironmentVariables); err != nil {
+		return LinkStarted{}, err
+	}
+	// It also hands the service the values, so it asks what viewing them does.
+	if err := s.requireValuesAdmin(ctx, g); err != nil {
 		return LinkStarted{}, err
 	}
 	// A DEPLOY_ONLY roll opens its deploy here (rollout.Tracker.Open).
@@ -2327,10 +2331,10 @@ func blueprintVarWrites(env, literals map[string]string, generates []string) ([]
 // may not read the group's values (no can_view_sensitive, or a key not
 // granted them) is refused with core.ErrForbidden, from a probe that records
 // nothing; the plan then cannot tell, rather than learning whether a guess
-// matched. So is a non-Admin when the group is in a protected environment,
-// where only Admins view its values (requireGroupAdmin, w4/m594). A group
-// that does not exist owes its creation. A function, not a Service method, so
-// the verb sweeps do not take it for a verb.
+// matched. So is a non-Admin when only Admins view the group's values
+// (requireValuesAdmin, w4/m594). A group that does not exist owes its
+// creation. A function, not a Service method, so the verb sweeps do not take
+// it for a verb.
 func GroupWritesOwed(s *Service) func(ctx context.Context, name string, literals map[string]string, generates []string) (bool, error) {
 	return func(ctx context.Context, name string, literals map[string]string, generates []string) (bool, error) {
 		name, err := core.TrimmedLabel(name)
@@ -2512,7 +2516,7 @@ func (s *Service) authorizeGroupSensitiveFresh(ctx context.Context, g store.EnvG
 
 // authorizeReveal is what reading g's values asks of its row, past a cached
 // can_view_sensitive on its workspace: the uncached check, and the Admin role
-// in a protected environment.
+// where they are an Admin's (requireValuesAdmin).
 func (s *Service) authorizeReveal(ctx context.Context, g store.EnvGroup) error {
 	if err := s.authorizeGroupSensitiveFresh(ctx, g); err != nil {
 		return err

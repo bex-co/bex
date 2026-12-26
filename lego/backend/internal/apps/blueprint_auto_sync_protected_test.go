@@ -108,6 +108,7 @@ func newPushWorkspace(t *testing.T) *pushWorkspace {
 	svc.CreateSecrets = secrets.NewCreateSecretsSeeder(env)
 	svc.EnvStoreHeld, svc.EnvSeedsFit = secrets.BlueprintEnvHeld(env), secrets.BlueprintSeedsFit(env)
 	svc.EnvGroupPlacements, svc.EnvGroupWritesOwed, svc.EnvGroupRename = envgroups.GroupPlacements(groups), envgroups.GroupWritesOwed(groups), envgroups.GroupRename(groups)
+	svc.EnvGroupProtectedLink = envgroups.GroupProtectedLink(groups)
 	blueprints := newFakeBlueprintStore(store.Blueprint{ID: pushTestBlueprint, TenantID: "tea-a", Repo: "https://github.com/a/app", Branch: "main",
 		Path: CanonicalBlueprintFilename, Status: "active", Name: "app", AutoSync: true, Manifest: storedFile})
 	svc.Blueprints = blueprints
@@ -279,7 +280,7 @@ const pushFixture = `projects:
             envVars:
               - {key: API_KEY, value: live}
         services:
-          - {name: legacy, type: web, runtime: image, image: {url: "nginx:1"}, plan: starter}
+          - {name: legacy, type: web, runtime: image, image: {url: "nginx:1"}, plan: starter, envVars: [{fromGroup: common}]}
           - {name: sessions, type: keyvalue, plan: starter, ipAllowList: []}
 databases:
   - {name: plain, plan: basic-256mb, ipAllowList: []}
@@ -287,6 +288,9 @@ envVarGroups:
   - name: shared
     envVars:
       - {key: A, value: b}
+  - name: common
+    envVars:
+      - {key: LEVEL, value: live}
 services:
   - {name: cache, type: keyvalue, plan: starter, ipAllowList: []}
   - {name: helper, type: web, runtime: image, image: {url: "nginx:1"}, plan: starter}
@@ -439,7 +443,14 @@ func TestNewReachIntoAProtectedEnvironmentTakesAnAdminOnce(t *testing.T) {
 			"buildSources:\n  - name: mono\n    git:\n      repo: https://github.com/a/app\n      branch: main\n      runtime: node\n      buildCommand: make\n" +
 				"      envVars: [" + ordersURL + "]\n" + webFile("web", "a:1"), `database "orders"`,
 		},
-		"reading an env group":                 {productionFile("web", "a:1", `{fromGroup: prod-secrets}`), `env group "prod-secrets"`},
+		"reading an env group": {productionFile("web", "a:1", `{fromGroup: prod-secrets}`), `env group "prod-secrets"`},
+		"reading an env group a service there links": {
+			webFile("web", "a:1", `{fromGroup: common}`), `env group "common" linked to a service`,
+		},
+		"reading an env group a service there links from a build source": {
+			"buildSources:\n  - name: mono\n    git:\n      repo: https://github.com/a/app\n      branch: main\n      runtime: node\n      buildCommand: make\n" +
+				"      envVars: [{fromGroup: common}]\n" + webFile("web", "a:1"), `env group "common" linked to a service`,
+		},
 		"copying a service's variable":         {webFile("web", "a:1", legacyToken), `service "legacy"`},
 		"managing a service, unchanged":        {productionFile("legacy", "nginx:1"), `service "legacy"`},
 		"managing a service, with a new image": {productionFile("legacy", "a:1"), `service "legacy"`},
@@ -460,6 +471,12 @@ func TestNewReachIntoAProtectedEnvironmentTakesAnAdminOnce(t *testing.T) {
 		},
 		"managing an env group, unchanged": {
 			"envVarGroups:\n  - {name: prod-secrets, envVars: []}\n" + webFile("web", "a:1"), `env group "prod-secrets"`,
+		},
+		"managing an env group a service there links": {
+			"envVarGroups:\n  - {name: common, envVars: [{key: LEVEL, value: other}]}\n" + webFile("web", "a:1"), `env group "common" linked to a service`,
+		},
+		"managing an env group a service there links, unchanged": {
+			"envVarGroups:\n  - {name: common, envVars: []}\n" + webFile("web", "a:1"), `env group "common" linked to a service`,
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -538,6 +555,43 @@ func TestAPushChangesWhatItsBlueprintManagesInAProtectedEnvironment(t *testing.T
 	if value, _, err := w.svc.EnvGroups.GroupEnvValue(asMember("admin"), "prod-secrets", "API_KEY"); err != nil || value != "rotated" {
 		t.Errorf("the group holds %q (%v)", value, err)
 	}
+}
+
+// A member's deploy under no Blueprint takes over nothing, and still writes and
+// links a group a protected service links only as an Admin. A Developer
+// deploys a service that links it already.
+func TestADeployLeavesAGroupAProtectedServiceLinksToAdmins(t *testing.T) {
+	deploy := func(w *pushWorkspace, subject, file string) error {
+		_, err := w.svc.DeployStack(asMember(subject), DeployRequest{OwnerID: "tea-a", Manifest: file})
+		return err
+	}
+	link := webFile("helper", "a:1", `{fromGroup: common}`)
+	for name, file := range map[string]string{
+		"a link":               "envVarGroups:\n  - {name: fresh, envVars: [{key: A, value: b}]}\n" + link,
+		"a new service's link": webFile("helper", "a:1") + webEntry("  ", "web", "a:1", `{fromGroup: common}`),
+		"a changed variable":   "envVarGroups:\n  - {name: common, envVars: [{key: LEVEL, value: other}]}\n" + webFile("helper", "a:1"),
+		"a copied variable":    webFile("web", "a:1", `{key: COPIED, fromService: {type: web, name: legacy, envVarKey: LEVEL}}`),
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newPushWorkspace(t)
+			w.refused(t, "a Developer's deploy", func() error { return deploy(w, "dev", file) })
+			if err := deploy(w, "admin", file); err != nil {
+				t.Fatalf("an Admin's deploy = %v", err)
+			}
+		})
+	}
+	t.Run("a standing link", func(t *testing.T) {
+		w := newPushWorkspace(t)
+		if err := deploy(w, "admin", link); err != nil {
+			t.Fatal(err)
+		}
+		if err := deploy(w, "dev", strings.ReplaceAll(link, "a:1", "a:2")); err != nil {
+			t.Fatalf("a Developer's deploy = %v", err)
+		}
+		if app := w.app(t, "helper"); app.Spec.Image != "a:2" || len(app.Spec.EnvFromSecrets) != 1 {
+			t.Errorf("helper runs %s with groups %v", app.Spec.Image, app.Spec.EnvFromSecrets)
+		}
+	})
 }
 
 // A service's existing connection stays its Blueprint's to deploy with after

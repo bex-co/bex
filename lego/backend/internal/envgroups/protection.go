@@ -50,102 +50,123 @@ func (s *Service) requireGroupAdmin(ctx context.Context, g store.EnvGroup, verb 
 	return s.requireEnvironmentAdmin(ctx, g.TenantID, g.EnvironmentID, verb)
 }
 
-// requireValuesAdmin is requireGroupAdmin for the group's variables and files.
+// requireValuesAdmin is what viewing or changing g's variables and secret files
+// asks. The services g links run with them, so they are an Admin's when any of
+// those is in a protected environment, whatever g's own scope
+// (docs/ADR032-environments.md).
 func (s *Service) requireValuesAdmin(ctx context.Context, g store.EnvGroup) error {
-	return s.requireGroupAdmin(ctx, g, core.VerbEnvironmentVariables)
+	if err := s.requireGroupAdmin(ctx, g, core.VerbEnvironmentVariables); err != nil {
+		return err
+	}
+	return s.requireLinkedServicesAdmin(ctx, g)
 }
 
-// forEachLinkedServiceEnv visits each distinct non-empty environment (other
-// than g.EnvironmentID) of live services linked to g. Already-deleted services
-// are skipped, and returning a non-nil error stops iteration immediately.
-func (s *Service) forEachLinkedServiceEnv(ctx context.Context, g store.EnvGroup, relation string, visit func(envID string) error) error {
-	if len(g.ServiceLinks) == 0 || s.Client == nil {
+// requireLinkedServicesAdmin is requireEnvironmentAdmin on the protected
+// environment of a service g links, if one is in any. Changing g's contents,
+// or deleting it, changes that service's environment variables and rolls it,
+// as UnlinkService does (w31/161).
+func (s *Service) requireLinkedServicesAdmin(ctx context.Context, g store.EnvGroup) error {
+	if len(g.ServiceLinks) == 0 || core.BlueprintSync(ctx) {
 		return nil
 	}
-	checked := make(map[string]bool, 1)
-	if g.EnvironmentID != "" {
-		checked[g.EnvironmentID] = true
+	// The role first: an Admin's call then looks up none of the services.
+	admin := s.AuthorizeFreshOn(ctx, core.RelCanManage, core.WorkspaceObject(g.TenantID))
+	if admin == nil {
+		return nil
 	}
+	environmentID, err := s.protectedLinkEnvironment(ctx, g)
+	if err != nil || environmentID == "" {
+		return err
+	}
+	return core.ProtectedAdminError(environmentID, core.VerbEnvironmentVariables, admin)
+}
+
+// protectedLinkEnvironment is the protected environment, other than g's own,
+// of the first live service g links that is in one; "" when none is. A deleted
+// service is skipped, and any other failed read is an error, never "none".
+func (s *Service) protectedLinkEnvironment(ctx context.Context, g store.EnvGroup) (string, error) {
+	if s.Client == nil {
+		return "", nil
+	}
+	checked := map[string]bool{"": true, g.EnvironmentID: true}
 	appCtx := core.WithBuildSources(core.WithWorkspace(ctx, g.TenantID))
 	for _, svc := range g.ServiceLinks {
-		a, err := s.GetApp(appCtx, relation, svc)
+		a, err := s.GetApp(appCtx, core.RelCanView, svc)
 		if errors.Is(err, core.ErrNotFound) {
 			continue
 		}
 		if err != nil {
-			return err
+			return "", err
 		}
-		serviceEnv, err := s.serviceEnvironment(ctx, a)
+		environmentID, err := s.serviceEnvironment(ctx, a)
 		if err != nil {
-			return err
+			return "", err
 		}
-		if serviceEnv == "" || checked[serviceEnv] {
+		if checked[environmentID] {
 			continue
 		}
-		if err := visit(serviceEnv); err != nil {
-			return err
-		}
-		checked[serviceEnv] = true
-	}
-	return nil
-}
-
-// requireLinkedServicesAdmin enforces requireEnvironmentAdmin(...,
-// core.VerbEnvironmentVariables) for every live service linked to g whose
-// environment differs from g.EnvironmentID (already checked by
-// requireGroupAdmin). Deleting a workspace-scoped group linked to a service in
-// a protected environment unlinks and rolls that service, so it requires a
-// workspace Admin just like UnlinkService (w31/161).
-func (s *Service) requireLinkedServicesAdmin(ctx context.Context, g store.EnvGroup) error {
-	return s.forEachLinkedServiceEnv(ctx, g, core.RelCanCreate, func(serviceEnv string) error {
-		return s.requireEnvironmentAdmin(ctx, g.TenantID, serviceEnv, core.VerbEnvironmentVariables)
-	})
-}
-
-var errLinkedServiceProtected = errors.New("linked service environment protected")
-
-// linkedServiceProtected reports whether any live service linked to g sits in a
-// protected environment. Used by ActionCapabilities so a workspace-scoped
-// group's delete capability agrees with DeleteEnvGroup's refusal (w31/161).
-func (s *Service) linkedServiceProtected(ctx context.Context, g store.EnvGroup) (bool, error) {
-	err := s.forEachLinkedServiceEnv(ctx, g, core.RelCanView, func(serviceEnv string) error {
-		p, err := core.EnvironmentProtected(ctx, s.Protection, serviceEnv)
+		checked[environmentID] = true
+		protected, err := core.EnvironmentProtected(ctx, s.Protection, environmentID)
 		if err != nil {
-			return err
+			return "", err
 		}
-		if p {
-			return errLinkedServiceProtected
+		if protected {
+			return environmentID, nil
 		}
-		return nil
-	})
-	if errors.Is(err, errLinkedServiceProtected) {
-		return true, nil
 	}
-	return false, err
+	return "", nil
+}
+
+// valuesProtected is requireValuesAdmin's condition: whether g's own
+// environment, or that of a service it links, is protected.
+func (s *Service) valuesProtected(ctx context.Context, g store.EnvGroup) (bool, error) {
+	if protected, err := core.EnvironmentProtected(ctx, s.Protection, g.EnvironmentID); err != nil || protected {
+		return protected, err
+	}
+	linked, err := s.protectedLinkEnvironment(ctx, g)
+	return linked != "", err
+}
+
+// GroupProtectedLink is s's answer to a Blueprint's reach check
+// (apps.requireStackReach), which knows a group's own environment but not its
+// services': the protected environment of a service the group gid links, ""
+// when none is in one. A function, not a Service method, so the verb sweeps do
+// not take it for a verb.
+func GroupProtectedLink(s *Service) func(ctx context.Context, gid string) (string, error) {
+	return func(ctx context.Context, gid string) (string, error) {
+		g, err := s.fetchGroup(ctx, core.RelCanView, gid)
+		if err != nil {
+			return "", err
+		}
+		return s.protectedLinkEnvironment(ctx, g)
+	}
 }
 
 // valuesWithheld reports, without recording anything, that a REST read of g
-// answers without its values: g is in a protected environment and the caller
-// is not a workspace Admin (retrieved). A probe that cannot answer withholds
+// answers without its values: they are an Admin's to view (requireValuesAdmin)
+// and the caller is not one (retrieved). A probe that cannot answer withholds
 // nothing, so the read takes the audited, fresh path and fails there.
 func (s *Service) valuesWithheld(ctx context.Context, g renderEnvGroup) bool {
-	// The view spells the environment by its public evm- alias; the
-	// protection store keys the row by its storage id.
-	protected, err := core.EnvironmentProtected(ctx, s.Protection, id.EnvironmentStorageID(g.EnvironmentID))
-	if err != nil || !protected {
+	if s.CanDecisionOn(ctx, core.RelCanManage, core.WorkspaceObject(g.OwnerID)).Outcome != core.DecisionDenied {
 		return false
 	}
-	return s.CanDecisionOn(ctx, core.RelCanManage, core.WorkspaceObject(g.OwnerID)).Outcome == core.DecisionDenied
+	// The view spells the environment by its public evm- alias; the
+	// protection store keys the row by its storage id. The links are the
+	// stored ids, not the rendered ones.
+	protected, err := s.valuesProtected(ctx, store.EnvGroup{
+		TenantID: g.OwnerID, EnvironmentID: id.EnvironmentStorageID(g.EnvironmentID), ServiceLinks: g.EnvGroupView.ServiceLinks,
+	})
+	return err == nil && protected
 }
 
 // ActionCapabilities projects the decisions of an environment group's
 // restricted verbs for ONE group in the acting workspace (ADR087): revealing
 // its values (can_view_sensitive), changing its variables, secret files and
-// links (can_create) and deleting it (can_create). In a protected environment
-// each reads as the verbs' own fresh workspace-manage check
-// (core.RestrictedDecision, w4/m594), so the dashboard says "This action is
-// limited to admins." before the click. Read-only; the verbs re-run their own
-// guards at dispatch.
+// links (can_create) and deleting it (can_create). When its values are an
+// Admin's (requireValuesAdmin) each reads as the verbs' own fresh
+// workspace-manage check (core.RestrictedDecision, w4/m594), so the dashboard
+// says "This action is limited to admins." before the click. Read-only; the
+// verbs re-run their own guards at dispatch.
 func (s *Service) ActionCapabilities(ctx context.Context, gid string) ([]core.ActionDecision, error) {
 	g, err := s.authorizeGroup(ctx, core.RelCanView, gid)
 	if err != nil {
@@ -156,16 +177,7 @@ func (s *Service) ActionCapabilities(ctx context.Context, gid string) ([]core.Ac
 	}
 	workspace := core.WorkspaceObject(g.TenantID)
 	keyGrant := s.KeyGrantIntersector(ctx)
-	protected := sync.OnceValues(func() (bool, error) {
-		return core.EnvironmentProtected(ctx, s.Protection, g.EnvironmentID)
-	})
-	deleteProtected := sync.OnceValues(func() (bool, error) {
-		p, err := protected()
-		if err != nil || p {
-			return p, err
-		}
-		return s.linkedServiceProtected(ctx, g)
-	})
+	protected := sync.OnceValues(func() (bool, error) { return s.valuesProtected(ctx, g) })
 	admin := sync.OnceValue(func() error { return s.AuthorizeFreshOn(ctx, core.RelCanManage, workspace) })
 	create := s.CanDecisionOn(ctx, core.RelCanCreate, workspace)
 	viewBase := keyGrant(s.CanDecisionOn(ctx, core.RelCanViewSensitive, workspace), core.KeyEnvGroupsValues)
@@ -183,7 +195,7 @@ func (s *Service) ActionCapabilities(ctx context.Context, gid string) ([]core.Ac
 			}
 		}
 	}
-	remove, _ := core.RestrictedDecision("delete", deleteBase, deleteProtected, admin)
+	remove, _ := core.RestrictedDecision("delete", deleteBase, protected, admin)
 	return []core.ActionDecision{
 		core.DecideAction(core.ActionViewEnvVars, view, ""),
 		core.DecideAction(core.ActionUpdateEnvVars, update, ""),
