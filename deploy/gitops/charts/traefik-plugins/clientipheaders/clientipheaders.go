@@ -735,9 +735,24 @@ func (h *httpsRedirect) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	h.redirect(w, r, host, false)
 }
 
+// maxRedirectBody is the most of a request body a redirect reads before it
+// answers: Render's edge read a 1 MB body to its end, sent over 4 s, before
+// its 307 (captured 2026-12-25, w8-routine/m997). Past it the redirect
+// goes out and Go's server ends the connection, as for any body a handler
+// leaves unread.
+const maxRedirectBody = 1 << 20
+
 // redirect answers r with Render's redirect to the same path and raw query
 // on https://host; onward marks the hop on to a pair's canonical host.
+//
+// Render's edge reads the request's body before it redirects, and so
+// writes "100 Continue" first to a client that waits for it to send the
+// body (Expect: 100-continue), as Go's server does on the first read
+// (captured 2026-12-25, w8-routine/m997).
 func (h *httpsRedirect) redirect(w http.ResponseWriter, r *http.Request, host string, onward bool) {
+	if r.Body != nil {
+		_, _ = io.Copy(io.Discard, io.LimitReader(r.Body, maxRedirectBody))
+	}
 	uri := r.RequestURI
 	if !strings.HasPrefix(uri, "/") { // absolute-form: keep its path and query
 		uri = r.URL.RequestURI()

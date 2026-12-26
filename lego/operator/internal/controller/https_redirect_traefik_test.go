@@ -17,12 +17,16 @@ limitations under the License.
 package controller
 
 import (
+	"bufio"
 	"crypto/tls"
 	"io"
 	"maps"
+	"net"
 	"net/http"
 	"os"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/bex-co/bex/lego/operator/internal/notserving"
 )
@@ -37,7 +41,9 @@ import (
 // Render's cf-cache-status, the request's cf-ray and no rndr-id (w4/m703): a
 // static site's 301 reads MISS, then HIT with an Age, and BYPASS with a query,
 // every other redirect DYNAMIC; the unknown host's passed-through answer reads
-// DYNAMIC with no rndr-id. Opt-in: needs Docker.
+// DYNAMIC with no rndr-id. A POST that waits to send its body reads 100
+// Continue, then the 307 once it is sent (w8-routine/m997). Opt-in: needs
+// Docker.
 func TestHTTPSRedirectOnTheDeployedTraefik(t *testing.T) {
 	if os.Getenv("BEX_TRAEFIK_INTEGRATION") == "" {
 		t.Skip("set BEX_TRAEFIK_INTEGRATION=1 to run the redirect on the deployed Traefik release")
@@ -153,6 +159,41 @@ func testHTTPSRedirectRoute(t *testing.T, spec map[string]any, status301, passed
 			}
 		}
 	}
+
+	// w8-routine/m997: a client that waits to send its body reads 100
+	// Continue first, and the 307 once the body is sent, on a connection
+	// the edge keeps, as Render's edge reads the body before it redirects.
+	t.Run("POST waiting for 100 Continue", func(t *testing.T) {
+		conn, err := net.Dial("tcp", strings.TrimPrefix(base, "http://"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = conn.Close() }()
+		_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
+		br := bufio.NewReader(conn)
+		_, _ = io.WriteString(conn, "POST "+path+" HTTP/1.1\r\nHost: probe.onbex.co\r\nContent-Length: 3\r\nExpect: 100-continue\r\n\r\n")
+		if line, err := br.ReadString('\n'); err != nil || line != "HTTP/1.1 100 Continue\r\n" {
+			t.Fatalf("%q %v; want 100 Continue before the body is sent", line, err)
+		}
+		if line, _ := br.ReadString('\n'); line != "\r\n" {
+			t.Fatalf("100 Continue carries %q; want no header", line)
+		}
+		_ = conn.SetReadDeadline(time.Now().Add(500 * time.Millisecond))
+		if _, err := br.Peek(1); err == nil {
+			t.Fatal("the redirect came before the body was sent")
+		}
+		_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
+		_, _ = io.WriteString(conn, "a=1")
+		resp, err := http.ReadResponse(br, &http.Request{Method: http.MethodPost})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = io.Copy(io.Discard, resp.Body)
+		if resp.StatusCode != http.StatusTemporaryRedirect || resp.Header.Get("Location") != want || resp.Close {
+			t.Fatalf("%d Location %q Connection %q; want the 307 on a kept connection", resp.StatusCode, resp.Header.Get("Location"), resp.Header.Get("Connection"))
+		}
+		edge(t, resp, "DYNAMIC", false)
+	})
 
 	for _, method := range []string{http.MethodGet, http.MethodPost} {
 		t.Run("HTTPS "+method+" reaches the app", func(t *testing.T) {

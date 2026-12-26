@@ -15,8 +15,10 @@
 package bex_client_ip_headers
 
 import (
+	"bufio"
 	"context"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -439,5 +441,49 @@ func TestStaticSitePutRedirectVariesByEncoding(t *testing.T) {
 				t.Errorf("%s (body %q): passed %v, %d %v; want 307 DYNAMIC with Vary %q", tc.name, body, passed, rec.Code, h, tc.vary)
 			}
 		}
+	}
+}
+
+// w8-routine/m997: Render's edge reads a request's body before its
+// redirect, so a client that waits to send it (Expect: 100-continue) reads
+// "100 Continue" first and the 307 once the body is sent, on a connection
+// it keeps. A request without a body is redirected at once.
+func TestHTTPSRedirectReadsTheBodyFirst(t *testing.T) {
+	h, err := New(context.Background(), http.NotFoundHandler(), &Config{HTTPSRedirect: true}, "https")
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(h)
+	defer srv.Close()
+	conn, err := net.Dial("tcp", srv.Listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close() }()
+	_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
+	br := bufio.NewReader(conn)
+	_, _ = io.WriteString(conn, "POST /p?q=1 HTTP/1.1\r\nHost: probe.onbex.co\r\nContent-Length: 3\r\nExpect: 100-continue\r\n\r\n")
+	if line, err := br.ReadString('\n'); err != nil || line != "HTTP/1.1 100 Continue\r\n" {
+		t.Fatalf("first: %q %v, want 100 Continue before the body is sent", line, err)
+	}
+	if line, _ := br.ReadString('\n'); line != "\r\n" {
+		t.Fatalf("100 Continue carries %q, want no header", line)
+	}
+	_ = conn.SetReadDeadline(time.Now().Add(300 * time.Millisecond))
+	if _, err := br.Peek(1); err == nil {
+		t.Fatal("the redirect came before the body was sent")
+	}
+	_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
+	_, _ = io.WriteString(conn, "abc")
+	res, err := http.ReadResponse(br, &http.Request{Method: http.MethodPost})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.StatusCode != http.StatusTemporaryRedirect || res.Header.Get("Location") != "https://probe.onbex.co/p?q=1" || res.Close {
+		t.Errorf("after the body: %d %q, want the 307 on a kept connection", res.StatusCode, res.Header)
+	}
+	_, _ = io.WriteString(conn, "GET / HTTP/1.1\r\nHost: probe.onbex.co\r\n\r\n")
+	if res, err := http.ReadResponse(br, &http.Request{Method: http.MethodGet}); err != nil || res.StatusCode != http.StatusMovedPermanently {
+		t.Errorf("a GET next on the connection: %v %v, want the 301 at once", res, err)
 	}
 }

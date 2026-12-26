@@ -1,6 +1,6 @@
 # w8-routine · m997 — Requests Cloudflare's front reads one way and Go's server another get Render's answers from a tenant host: spaces in a request line, the framing of a body, HTTP/1.0 with no host, the lingered connection's reset and `100 Continue` before port 80's redirect
 
-**Worker:** worker8 **Goal:** the five request shapes [w8-routine/516](../done/516.md) left (ADR018 edge-headers divergences (14)–(18)) get on a tenant host what they get on Render's. A request line nginx reads and Go's parser does not (`GET  /headers HTTP/1.1`, `GET /headers  HTTP/1.1`, `GET /headers HTTP/1.1 `, `GET /a b HTTP/1.1`, `GET /headers HTTP/1.10`) reaches the app with the target Render's app receives. `Transfer-Encoding: identity` reaches it with no body and two `chunked` lines as one; `chunked` beside a `Content-Length` gets the `400` Render answers; an HTTP/1.0 request's `chunked` body reaches the app and another coding gets the `501` page. HTTP/1.0 with no `Host` gets Cloudflare's `403`. A plain-TCP connection the edge lingered on ends with a reset. A `POST` with `Expect: 100-continue` to port 80 reads `100 Continue` before its `307`. **Status:** in progress (t001–t005, t007 done)
+**Worker:** worker8 **Goal:** the five request shapes [w8-routine/516](../done/516.md) left (ADR018 edge-headers divergences (14)–(18)) get on a tenant host what they get on Render's. A request line nginx reads and Go's parser does not (`GET  /headers HTTP/1.1`, `GET /headers  HTTP/1.1`, `GET /headers HTTP/1.1 `, `GET /a b HTTP/1.1`, `GET /headers HTTP/1.10`) reaches the app with the target Render's app receives. `Transfer-Encoding: identity` reaches it with no body and two `chunked` lines as one; `chunked` beside a `Content-Length` gets the `400` Render answers; an HTTP/1.0 request's `chunked` body reaches the app and another coding gets the `501` page. HTTP/1.0 with no `Host` gets Cloudflare's `403`. A plain-TCP connection the edge lingered on ends with a reset. A `POST` with `Expect: 100-continue` to port 80 reads `100 Continue` before its `307`. **Status:** in progress (t001–t007 done)
 
 ## Tasks (in order)
 
@@ -11,7 +11,7 @@
 | [t003](done/t003.md) | Go's server frames a request body as Cloudflare does: `identity`, repeated `chunked` lines, a transfer coding beside a `Content-Length`, and HTTP/1.0's transfer codings — **DONE** | 1h30m | t001 |
 | [t004](done/t004.md) | An HTTP/1.0 request with no `Host` gets Cloudflare's `403` on every port, in place of the unknown host's `404` — **DONE** | 45m | t001 |
 | [t005](done/t005.md) | Once the edge has lingered for a body it left unread, a plain-TCP connection ends with a reset — **DONE** | 1h | t001 |
-| [t006](t006.md) | Port 80's redirect reads a body the client waits to send, so `100 Continue` comes before the `307` | 45m | t001 |
+| [t006](done/t006.md) | Port 80's redirect reads a body the client waits to send, so `100 Continue` comes before the `307` — **DONE** | 45m | t001 |
 | [t007](done/t007.md) | The deployed-Traefik tests pin each row; the image is built and tested locally, then published and pinned — **DONE** | 1h30m | t002, t003, t004, t005 |
 | [t008](t008.md) | Production walk: each row on a disposable Free web service and a sandbox-shaped host, against `httpbin.onrender.com` in the same minute | 45m | t006, t007 |
 | [t009](t009.md) | Render parity | 20m | t008 |
