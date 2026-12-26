@@ -1,0 +1,164 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Tian Pan <puncsky@gmail.com>
+Date: Sat, 26 Dec 2026 15:40:00 -0800
+Subject: [PATCH 18/18] net/http: keep an HTTP/1.0 connection that asks for
+ keep-alive after the 520 of a malformed interim, as Render's edge does
+
+Render's edge, Cloudflare, keeps an HTTP/1.0 connection whose request
+says "Connection: keep-alive" after an answer with a length or no body,
+its own and one it passes on alike: an app's 204, 304, HEAD, sized
+image or byte stream, the Brotli body it takes from Render's proxy,
+Render's proxy's empty 502, and the 520 it answers itself for an app's
+interim answer that carries a field HTTP/2 forbids, as
+httpbin-1.onrender.com's /status/102 reads. An answer with no length,
+one of a type Render's proxy compresses for Cloudflare, closes it, as
+do the front's pages (bex w8-routine/532,
+docs/render-artifacts/edge-headers.md).
+
+The bex-client-ip-headers plugin marks every answer it passes on to an
+HTTP/1.0 request with "Connection: keep-alive", the sign patch 0013
+keeps such a connection on when the answer has a length. The 520 that
+replaces a backend's malformed interim lost the mark: edgeOriginError
+writes Cloudflare's header in place of the handlers'. The HTTP/1 server
+now marks it as edgeRefuse marks Cloudflare's other own answers, and
+patch 0013's comments say which answers Cloudflare keeps a connection
+after.
+---
+ src/net/http/edgekeepalive_test.go        |  7 ++--
+ src/net/http/httputil/edgeinterim_test.go | 48 +++++++++++++++++++++++
+ src/net/http/server.go                    | 24 +++++++-----
+ 3 files changed, 67 insertions(+), 12 deletions(-)
+
+diff --git a/src/net/http/edgekeepalive_test.go b/src/net/http/edgekeepalive_test.go
+index a6c6f0d5..e068c9ee 100644
+--- a/src/net/http/edgekeepalive_test.go
++++ b/src/net/http/edgekeepalive_test.go
+@@ -16,8 +16,9 @@ import (
+ )
+ 
+ // Render's edge, Cloudflare, keeps an HTTP/1.0 connection whose request asks
+-// for keep-alive after an answer of its own, as it keeps an HTTP/1.1 one,
+-// and closes it after an answer it passes on (bex w8-routine/524,
++// for keep-alive after an answer with a length or no body, its own and one
++// it passes on alike, as it keeps an HTTP/1.1 one, and closes it after its
++// front's pages (bex w8-routine/524, w8-routine/532,
+ // docs/render-artifacts/edge-headers.md). The edge's Handler marks such an
+ // answer with "Connection: keep-alive": the server keeps the connection
+ // when the answer has a length, and writes the header where it writes it
+@@ -75,7 +76,7 @@ func testEdgeKeepsHTTP10KeepAliveAfterItsAnswer(t *testing.T, mode testMode) {
+ 		{"GET", "/edge/redirect", "", true, 301, "close"},
+ 		{"GET", "/edge/redirect", "Connection: keep-alive, close", true, 301, "close"},
+ 		{"GET", "/edge/redirect", "Connection: close", true, 301, "close"},
+-		// An answer the edge passes on, an app's.
++		// An answer the Handler does not mark.
+ 		{"GET", "/", "Connection: keep-alive", true, 200, "close"},
+ 		{"GET", "/redirect", "Connection: keep-alive", true, 301, "close"},
+ 		// HTTP/1.1, as before.
+diff --git a/src/net/http/httputil/edgeinterim_test.go b/src/net/http/httputil/edgeinterim_test.go
+index 59d3b5b9..301aafa7 100644
+--- a/src/net/http/httputil/edgeinterim_test.go
++++ b/src/net/http/httputil/edgeinterim_test.go
+@@ -206,6 +206,54 @@ func testReverseProxyAnswersMalformedInterim(t *testing.T, answer string) {
+ 	})
+ }
+ 
++// TestReverseProxyMalformedInterimKeepsHTTP10KeepAlive: Cloudflare's 520
++// keeps an HTTP/1.0 connection whose request asks for keep-alive, as its
++// other own answers do, and the next request on it is served, as on
++// Render's hosts (bex w8-routine/532); one that does not ask closes.
++func TestReverseProxyMalformedInterimKeepsHTTP10KeepAlive(t *testing.T) {
++	const gunicorn = "HTTP/1.1 102 PROCESSING\r\nServer: gunicorn/19.9.0\r\nConnection: keep-alive\r\n" +
++		"Transfer-Encoding: chunked\r\nContent-Type: text/html; charset=utf-8\r\n\r\n0\r\n\r\n"
++	frontend := edgeInterimFrontend(t, rawBackend(t, gunicorn), false)
++	for _, tt := range []struct {
++		header, connection string
++		http10             bool
++	}{
++		{"Connection: keep-alive\r\n", "keep-alive", true},
++		{"Connection: Keep-Alive\r\n", "keep-alive", true},
++		{"", "close", true},
++		{"Connection: keep-alive, close\r\n", "close", true},
++		{"", "keep-alive", false},
++		{"Connection: close\r\n", "close", false},
++	} {
++		version := "HTTP/1.1"
++		if tt.http10 {
++			version = "HTTP/1.0"
++		}
++		what := version + " with " + strings.TrimSpace(tt.header)
++		conn, err := net.Dial("tcp", frontend.Listener.Addr().String())
++		if err != nil {
++			t.Fatal(err)
++		}
++		conn.SetDeadline(time.Now().Add(10 * time.Second))
++		br := bufio.NewReader(conn)
++		io.WriteString(conn, "GET / "+version+"\r\nHost: example.com\r\n"+tt.header+"\r\n")
++		res, err := http.ReadResponse(br, &http.Request{Method: "GET"})
++		if err != nil {
++			t.Fatalf("%s: %v", what, err)
++		}
++		io.Copy(io.Discard, res.Body)
++		if res.Status != "520 <none>" || res.Header.Get("Connection") != tt.connection && !(tt.connection == "close" && res.Close) {
++			t.Errorf("%s: %s with Connection %q, want 520 <none> with %q", what, res.Status, res.Header.Get("Connection"), tt.connection)
++		}
++		io.WriteString(conn, "GET / HTTP/1.1\r\nHost: example.com\r\n\r\n")
++		next, err := http.ReadResponse(br, &http.Request{Method: "GET"})
++		if served, want := err == nil && next.StatusCode == 520, tt.connection == "keep-alive"; served != want {
++			t.Errorf("%s: the next request on the connection was served: %v (%v), want %v", what, served, err, want)
++		}
++		conn.Close()
++	}
++}
++
+ // TestReverseProxyCleanInterimThenNoAnswer: an interim HTTP/2 accepts,
+ // followed by bytes that are no answer, gets the proxy's own error answer,
+ // as Render's proxy's 502, and no interim.
+diff --git a/src/net/http/server.go b/src/net/http/server.go
+index d1390836..01b5e5d8 100644
+--- a/src/net/http/server.go
++++ b/src/net/http/server.go
+@@ -483,8 +483,9 @@ type response struct {
+ 	// close connection after this reply. set on request and
+ 	// updated as the response's header is written. An HTTP/1.0
+ 	// request's connection closes, as Render's edge closes it, but
+-	// after an answer of the edge's own to one that asks for
+-	// keep-alive (bex w8-routine/524).
++	// after an answer the edge marks as one Cloudflare keeps it after,
++	// to a request that asks for keep-alive (bex w8-routine/524,
++	// w8-routine/532).
+ 	closeAfterReply bool
+ 
+ 	// When fullDuplex is false (the default), we consume any remaining
+@@ -1275,6 +1276,10 @@ func (w *response) WriteHeader(code int) {
+ 
+ 	if w.edge.OriginError {
+ 		code = edgeOriginError(w.handlerHeader)
++		// bex: Cloudflare keeps an HTTP/1.0 connection that asks for
++		// keep-alive after its 520, as after its other own answers
++		// (w8-routine/532).
++		w.handlerHeader.Set("Connection", "keep-alive")
+ 	}
+ 
+ 	w.wroteHeader = true
+@@ -1433,13 +1438,14 @@ func (cw *chunkWriter) writeHeader(p []byte) {
+ 	// Check for an explicit (and valid) Content-Length header.
+ 	hasCL := w.contentLength != -1
+ 
+-	// Render's edge, Cloudflare, keeps no HTTP/1.0 connection open after
+-	// an answer it passes on, not even one whose request asks for
+-	// keep-alive. After an answer of its own, which the edge's Handler
+-	// marks with "Connection: keep-alive", it keeps one whose request asks
+-	// for it, when the answer has a length, as it keeps an HTTP/1.1 one:
+-	// a body still on its way then ends the connection at once, unless the
+-	// answer lingers for it (edgeTeardown; bex w8-routine/524).
++	// Render's edge, Cloudflare, keeps an HTTP/1.0 connection whose
++	// request asks for keep-alive after an answer with a length or no
++	// body, its own and one it passes on alike, as it keeps an HTTP/1.1
++	// one, and closes it after its front's pages. The edge's Handler marks
++	// such an answer with "Connection: keep-alive"; an answer with no
++	// length closes the connection, as on Render. A body still on its way
++	// then ends the connection at once, unless the answer lingers for it
++	// (edgeTeardown; bex w8-routine/524, w8-routine/532).
+ 	edgeKeeps10 := !w.req.ProtoAtLeast(1, 1) && !w.wantsClose &&
+ 		header.get("Connection") == "keep-alive" && (isHEAD || hasCL || !bodyAllowedForStatus(w.status))
+ 	if !w.req.ProtoAtLeast(1, 1) && !edgeKeeps10 || w.wantsClose {

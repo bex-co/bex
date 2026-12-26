@@ -131,6 +131,11 @@
 # it carries the app's Content-Encoding and as decoded once bex's proxy has
 # decoded it (w8-routine/528).
 #
+# patches/0018-net-http-keep-an-http-1-0-connection-that-asks-for-keep-alive-after-the-520-of-a-malformed-interim-as-render-s-edge-does.patch
+# marks the 520 that replaces a backend's malformed interim answer as one
+# of Cloudflare's own, so an HTTP/1.0 connection that asks for keep-alive
+# serves its next request after it, as Render's hosts do (w8-routine/532).
+#
 # traefik-patches/ holds bex's patches to Traefik's own source, for an answer
 # Traefik's handlers write, not Go's server:
 #
