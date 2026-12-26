@@ -195,6 +195,20 @@
 # image, a byte stream, a partial answer, an answer the app encoded and a
 # suspended service's answer keep their length (w8-routine/531).
 #
+# traefik-patches/0009-server-end-an-entrypoint-s-upgraded-connections-early-in-its-drain.patch
+# gives an entrypoint's lifeCycle upgradedGraceTimeOut: in a drain, each
+# connection Go's server hijacked, a WebSocket, is closed that long after
+# the drain began, and one hijacked later at once, while requests keep
+# graceTimeOut, as Cloudflare's code releases end WebSockets and let a
+# request in flight finish (w37/m1149).
+#
+# traefik-patches/0010-server-keep-the-metrics-entrypoint-until-the-others-have-drained.patch
+# shuts the entrypoint that serves the Prometheus metrics down only once
+# the others have drained: bex_edge_drained then reads 1, and the
+# entrypoint serves until a scrape has read it, or 30 s, so what a
+# draining edge pod served is counted where a scrape reads it
+# (w37/m1149).
+#
 # Each patch comes out once Go or Traefik lets a server give these answers
 # itself.
 #
@@ -254,9 +268,9 @@ RUN for patch in /bex/traefik-patches/*.patch; do \
       git apply --check "$patch" && git apply "$patch" || { echo "$patch does not apply" >&2; exit 1; }; \
     done
 RUN --mount=type=cache,target=/root/.cache/go-build \
-    go vet ./pkg/proxy/... ./pkg/server/ ./pkg/server/router/tcp/ ./pkg/middlewares/compress/ \
-    && go test ./pkg/proxy/... ./pkg/middlewares/compress/ \
-    && go test -run 'TestEntrypointWrappersGiveTheSocket|TestPeekConnGivesTheConnection|TestEntrypointReadGapTimeout' ./pkg/server/ ./pkg/server/router/tcp/
+    go vet ./pkg/proxy/... ./pkg/server/ ./pkg/server/router/tcp/ ./pkg/middlewares/compress/ ./pkg/observability/metrics/ \
+    && go test ./pkg/proxy/... ./pkg/middlewares/compress/ ./pkg/observability/metrics/ \
+    && go test -run 'TestEntrypointWrappersGiveTheSocket|TestPeekConnGivesTheConnection|TestEntrypointReadGapTimeout|TestEntrypointUpgradedGraceTimeOut|TestStopLastServesMetricsThroughTheDrain|TestShutdown' ./pkg/server/ ./pkg/server/router/tcp/
 ARG TARGETOS TARGETARCH
 RUN --mount=type=cache,target=/root/.cache/go-build . /bex/UPSTREAM \
     && date="$(TZ=UTC git log -1 --format=%cd --date=format-local:%Y-%m-%dT%H:%M:%SZ "$TRAEFIK_COMMIT")" \

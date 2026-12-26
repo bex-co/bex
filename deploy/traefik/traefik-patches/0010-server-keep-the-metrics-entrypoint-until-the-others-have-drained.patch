@@ -1,0 +1,412 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Tian Pan <puncsky@gmail.com>
+Date: Sat, 26 Dec 2026 13:40:00 -0800
+Subject: [PATCH 10/10] server: keep the metrics entrypoint until the others
+ have drained
+
+At SIGTERM Traefik shut every entrypoint down at once, the one that
+serves the Prometheus metrics included. A request that ended on a
+draining edge pod added its bytes to the router counters after the last
+scrape could read them, so no answer an edge pod finished in its drain
+was ever billed, and once the drain lasts long enough for an upload in
+flight, that is every answer in flight at an edge roll (bex w37/m1149).
+
+The entrypoint that serves the metrics now shuts down after the others.
+When they have drained, bex_edge_drained reads 1, and the entrypoint
+keeps serving until a scrape that began after that has been answered,
+or 30 seconds, two of Prometheus's 15 s scrape intervals, have passed.
+A reader then tells an edge pod whose last scrape read the gauge at 1,
+whose counters are final, from one that vanished with requests in
+flight, as bex's SNI proxies' drained gauges let it (bex w6/155).
+Without Prometheus metrics every entrypoint shuts down at once, as
+before.
+---
+ cmd/traefik/traefik.go                        |   5 +
+ pkg/observability/metrics/prometheus.go       |   9 +-
+ .../metrics/prometheus_drained.go             |  51 +++++++
+ .../metrics/prometheus_drained_test.go        |  60 ++++++++
+ pkg/server/server_entrypoint_stoplast_test.go | 129 ++++++++++++++++++
+ pkg/server/server_entrypoint_tcp.go           |  53 +++++--
+ 6 files changed, 298 insertions(+), 9 deletions(-)
+ create mode 100644 pkg/observability/metrics/prometheus_drained.go
+ create mode 100644 pkg/observability/metrics/prometheus_drained_test.go
+ create mode 100644 pkg/server/server_entrypoint_stoplast_test.go
+
+diff --git a/cmd/traefik/traefik.go b/cmd/traefik/traefik.go
+index 06e95fb..01658e3 100644
+--- a/cmd/traefik/traefik.go
++++ b/cmd/traefik/traefik.go
+@@ -230,6 +230,11 @@ func setupServer(staticConfiguration *static.Configuration) (*server.Server, err
+ 	if err != nil {
+ 		return nil, err
+ 	}
++	// bex: the entrypoint that serves the Prometheus metrics stops after
++	// the others have drained (w37/m1149).
++	if staticConfiguration.Metrics != nil && staticConfiguration.Metrics.Prometheus != nil {
++		serverEntryPointsTCP.StopLast(staticConfiguration.Metrics.Prometheus.EntryPoint)
++	}
+ 
+ 	serverEntryPointsUDP, err := server.NewUDPEntryPoints(staticConfiguration.EntryPoints)
+ 	if err != nil {
+diff --git a/pkg/observability/metrics/prometheus.go b/pkg/observability/metrics/prometheus.go
+index 84b4674..62ef7e4 100644
+--- a/pkg/observability/metrics/prometheus.go
++++ b/pkg/observability/metrics/prometheus.go
+@@ -75,7 +75,7 @@ var promRegistry = stdprometheus.NewRegistry()
+ 
+ // PrometheusHandler exposes Prometheus routes.
+ func PrometheusHandler() http.Handler {
+-	return promhttp.HandlerFor(promRegistry, promhttp.HandlerOpts{})
++	return drainedAware(promhttp.HandlerFor(promRegistry, promhttp.HandlerOpts{})) // bex: w37/m1149
+ }
+ 
+ // RegisterPrometheus registers all Prometheus metrics.
+@@ -95,6 +95,13 @@ func RegisterPrometheus(ctx context.Context, config *otypes.Prometheus) Registry
+ 		}
+ 	}
+ 
++	// bex: the drained gauge (prometheus_drained.go, w37/m1149).
++	if err := promRegistry.Register(edgeDrained); err != nil {
++		if _, ok := errors.AsType[stdprometheus.AlreadyRegisteredError](err); !ok {
++			log.Ctx(ctx).Warn().Msg("bex_edge_drained is already registered")
++		}
++	}
++
+ 	if !registerPromState(ctx) {
+ 		return nil
+ 	}
+diff --git a/pkg/observability/metrics/prometheus_drained.go b/pkg/observability/metrics/prometheus_drained.go
+new file mode 100644
+index 0000000..50bc9a6
+--- /dev/null
++++ b/pkg/observability/metrics/prometheus_drained.go
+@@ -0,0 +1,51 @@
++package metrics
++
++import (
++	"net/http"
++	"sync"
++	"sync/atomic"
++
++	stdprometheus "github.com/prometheus/client_golang/prometheus"
++)
++
++// bex: bex_edge_drained reads 0 while Traefik serves, and 1 once every
++// entrypoint but the one that serves these metrics has shut down, so
++// nothing a router counts moves any more (w37/m1149). A draining edge pod
++// stays scraped until it exits, and a reader of its counters tells a pod
++// that drained, whose last scrape read 1, from one that vanished with
++// requests in flight, as bex's SNI proxies' drained gauges do (w6/155).
++var edgeDrained = stdprometheus.NewGauge(stdprometheus.GaugeOpts{
++	Name: "bex_edge_drained",
++	Help: "1 once every entrypoint but the metrics one has shut down: the router counters are final.",
++})
++
++// drainedMark is one MarkDrained: its channel closes after the first
++// scrape that began once it was made.
++type drainedMark struct {
++	scraped chan struct{}
++	once    sync.Once
++}
++
++var lastDrainedMark atomic.Pointer[drainedMark]
++
++// MarkDrained sets bex_edge_drained to 1. The channel it returns closes
++// once a scrape that began after it has been answered, so that a scrape
++// has read the final counters and the gauge at 1.
++func MarkDrained() <-chan struct{} {
++	edgeDrained.Set(1)
++	mark := &drainedMark{scraped: make(chan struct{})}
++	lastDrainedMark.Store(mark)
++	return mark.scraped
++}
++
++// drainedAware closes the channel of the MarkDrained made before a scrape
++// began, once that scrape has been answered.
++func drainedAware(next http.Handler) http.Handler {
++	return http.HandlerFunc(func(rw http.ResponseWriter, req *http.Request) {
++		mark := lastDrainedMark.Load()
++		next.ServeHTTP(rw, req)
++		if mark != nil {
++			mark.once.Do(func() { close(mark.scraped) })
++		}
++	})
++}
+diff --git a/pkg/observability/metrics/prometheus_drained_test.go b/pkg/observability/metrics/prometheus_drained_test.go
+new file mode 100644
+index 0000000..03139f6
+--- /dev/null
++++ b/pkg/observability/metrics/prometheus_drained_test.go
+@@ -0,0 +1,60 @@
++package metrics
++
++import (
++	"net/http"
++	"net/http/httptest"
++	"testing"
++	"time"
++
++	stdprometheus "github.com/prometheus/client_golang/prometheus"
++	"github.com/prometheus/client_golang/prometheus/promhttp"
++	"github.com/prometheus/client_golang/prometheus/testutil"
++	"github.com/stretchr/testify/assert"
++	"github.com/stretchr/testify/require"
++)
++
++// bex: bex_edge_drained reads 1 after MarkDrained, and its channel closes
++// only once a scrape that began after it was answered, never for one in
++// flight when it was made (w37/m1149).
++func TestMarkDrained(t *testing.T) {
++	registry := stdprometheus.NewRegistry()
++	require.NoError(t, registry.Register(edgeDrained))
++	assert.InDelta(t, 0, testutil.ToFloat64(edgeDrained), 0)
++
++	gathered := make(chan struct{})
++	release := make(chan struct{})
++	handler := drainedAware(http.HandlerFunc(func(rw http.ResponseWriter, req *http.Request) {
++		if req.URL.Path == "/held" {
++			close(gathered)
++			<-release
++		}
++		promhttp.HandlerFor(registry, promhttp.HandlerOpts{}).ServeHTTP(rw, req)
++	}))
++
++	held := make(chan *httptest.ResponseRecorder)
++	go func() {
++		rec := httptest.NewRecorder()
++		handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/held", nil))
++		held <- rec
++	}()
++	<-gathered
++
++	scraped := MarkDrained()
++	assert.InDelta(t, 1, testutil.ToFloat64(edgeDrained), 0)
++	close(release)
++	<-held
++	select {
++	case <-scraped:
++		t.Fatal("a scrape that began before MarkDrained closed its channel")
++	case <-time.After(100 * time.Millisecond):
++	}
++
++	rec := httptest.NewRecorder()
++	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
++	assert.Contains(t, rec.Body.String(), "bex_edge_drained 1")
++	select {
++	case <-scraped:
++	case <-time.After(time.Second):
++		t.Fatal("the scrape after MarkDrained did not close its channel")
++	}
++}
+diff --git a/pkg/server/server_entrypoint_stoplast_test.go b/pkg/server/server_entrypoint_stoplast_test.go
+new file mode 100644
+index 0000000..7559cb5
+--- /dev/null
++++ b/pkg/server/server_entrypoint_stoplast_test.go
+@@ -0,0 +1,129 @@
++package server
++
++import (
++	"bufio"
++	"net"
++	"net/http"
++	"strings"
++	"testing"
++	"time"
++
++	"github.com/stretchr/testify/assert"
++	"github.com/stretchr/testify/require"
++	ptypes "github.com/traefik/paerser/types"
++	"github.com/traefik/traefik/v3/pkg/config/static"
++	"github.com/traefik/traefik/v3/pkg/observability/metrics"
++	tcprouter "github.com/traefik/traefik/v3/pkg/server/router/tcp"
++)
++
++// bex: the entrypoint StopLast names keeps serving while the others
++// drain, and shuts down once a scrape has read the final counters, or
++// drainedScrapeWait after they drained (w37/m1149).
++func TestStopLastServesMetricsThroughTheDrain(t *testing.T) {
++	defer func(wait time.Duration) { drainedScrapeWait = wait }(drainedScrapeWait)
++	drainedScrapeWait = 5 * time.Second
++
++	newEntryPoint := func(handler http.Handler) *TCPEntryPoint {
++		epConfig := &static.EntryPointsTransport{}
++		epConfig.SetDefaults()
++		epConfig.LifeCycle.GraceTimeOut = ptypes.Duration(10 * time.Second)
++		ep, err := NewTCPEntryPoint(t.Context(), "", &static.EntryPoint{
++			Address:          "127.0.0.1:0",
++			Transport:        epConfig,
++			ForwardedHeaders: &static.ForwardedHeaders{},
++			HTTP2:            &static.HTTP2Config{},
++		}, nil, nil)
++		require.NoError(t, err)
++		router, err := tcprouter.NewRouter(nil)
++		require.NoError(t, err)
++		router.SetHTTPHandler(handler)
++		ep.SwitchRouter(router)
++		go ep.Start(t.Context())
++		return ep
++	}
++	get := func(ep *TCPEntryPoint, path string) (int, error) {
++		conn, err := net.DialTimeout("tcp", ep.listener.Addr().String(), time.Second)
++		if err != nil {
++			return 0, err
++		}
++		defer conn.Close()
++		_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
++		if _, err := conn.Write([]byte("GET " + path + " HTTP/1.1\r\nHost: test\r\n\r\n")); err != nil {
++			return 0, err
++		}
++		resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
++		if err != nil {
++			return 0, err
++		}
++		return resp.StatusCode, nil
++	}
++
++	for _, scrape := range []bool{true, false} {
++		name := "a scrape after the drain"
++		if !scrape {
++			name = "no scrape"
++		}
++		t.Run(name, func(t *testing.T) {
++			web := newEntryPoint(http.HandlerFunc(func(rw http.ResponseWriter, req *http.Request) {
++				time.Sleep(1500 * time.Millisecond)
++				rw.WriteHeader(http.StatusOK)
++			}))
++			metricsEP := newEntryPoint(metrics.PrometheusHandler())
++			eps := TCPEntryPoints{"web": web, "metrics": metricsEP}
++			eps.StopLast("metrics")
++
++			answered := make(chan int, 1)
++			go func() {
++				status, _ := get(web, "/slow")
++				answered <- status
++			}()
++			time.Sleep(200 * time.Millisecond)
++
++			start := time.Now()
++			stopped := make(chan time.Duration, 1)
++			go func() {
++				eps.Stop()
++				stopped <- time.Since(start)
++			}()
++
++			time.Sleep(300 * time.Millisecond)
++			_, err := get(web, "/")
++			require.Error(t, err, "a draining entrypoint takes no new connection")
++			status, err := get(metricsEP, "/metrics")
++			require.NoError(t, err, "the metrics entrypoint serves through the drain")
++			assert.Equal(t, http.StatusOK, status)
++
++			assert.Equal(t, http.StatusOK, <-answered)
++			var took time.Duration
++			if scrape {
++				// Scraped every 200 ms, as Prometheus scrapes every 15 s.
++			scraping:
++				for {
++					select {
++					case took = <-stopped:
++						break scraping
++					case <-time.After(200 * time.Millisecond):
++						if _, err := get(metricsEP, "/metrics"); err != nil {
++							// Refused only once a scrape after the drain let Stop go on.
++							select {
++							case took = <-stopped:
++								break scraping
++							case <-time.After(time.Second):
++								t.Fatalf("the metrics entrypoint closed before Stop ended: %v", err)
++							}
++						}
++					}
++				}
++				assert.Less(t, took, 4*time.Second, "a scrape after the drain ends the wait")
++			} else {
++				took = <-stopped
++				assert.Greater(t, took, drainedScrapeWait, "with no scrape, the metrics entrypoint waits drainedScrapeWait")
++				assert.Less(t, took, drainedScrapeWait+3*time.Second)
++			}
++			_, err = get(metricsEP, "/metrics")
++			if assert.Error(t, err) {
++				assert.True(t, strings.Contains(err.Error(), "refused") || strings.Contains(err.Error(), "reset"), err.Error())
++			}
++		})
++	}
++}
+diff --git a/pkg/server/server_entrypoint_tcp.go b/pkg/server/server_entrypoint_tcp.go
+index 12af7d9..27c3f04 100644
+--- a/pkg/server/server_entrypoint_tcp.go
++++ b/pkg/server/server_entrypoint_tcp.go
+@@ -144,20 +144,55 @@ func (eps TCPEntryPoints) Start() {
+ 	}
+ }
+ 
++// drainedScrapeWait bounds how long Stop keeps the entrypoints StopLast
++// names open after the others have drained, for a scrape to read the
++// final counters (bex, w37/m1149): two of Prometheus's 15 s intervals.
++var drainedScrapeWait = 30 * time.Second
++
++// StopLast has Stop shut the named entrypoints down only once every other
++// one has drained and a scrape has read bex_edge_drained at 1, or
++// drainedScrapeWait has passed (bex, w37/m1149). It names the entrypoint
++// that serves the Prometheus metrics, so a draining Traefik's counters
++// stay scraped until they are final.
++func (eps TCPEntryPoints) StopLast(names ...string) {
++	for _, name := range names {
++		if ep, ok := eps[name]; ok {
++			ep.stopLast = true
++		}
++	}
++}
++
+ // Stop the server entry points.
+ func (eps TCPEntryPoints) Stop() {
+-	var wg sync.WaitGroup
++	shutdown := func(last bool) {
++		var wg sync.WaitGroup
+ 
+-	for epn, ep := range eps {
+-		wg.Go(func() {
+-			logger := log.With().Str(logs.EntryPointName, epn).Logger()
+-			ep.Shutdown(logger.WithContext(context.Background()))
++		for epn, ep := range eps {
++			if ep.stopLast != last {
++				continue
++			}
++			wg.Go(func() {
++				logger := log.With().Str(logs.EntryPointName, epn).Logger()
++				ep.Shutdown(logger.WithContext(context.Background()))
+ 
+-			logger.Debug().Msg("Entrypoint closed")
+-		})
++				logger.Debug().Msg("Entrypoint closed")
++			})
++		}
++
++		wg.Wait()
+ 	}
+ 
+-	wg.Wait()
++	shutdown(false)
++	for _, ep := range eps {
++		if ep.stopLast {
++			select {
++			case <-metrics.MarkDrained():
++			case <-time.After(drainedScrapeWait):
++			}
++			shutdown(true)
++			return
++		}
++	}
+ }
+ 
+ // Switch the TCP routers.
+@@ -178,6 +213,8 @@ type TCPEntryPoint struct {
+ 	http3Server            *http3server
+ 	// inShutdown reports whether the Shutdown method has been called.
+ 	inShutdown atomic.Bool
++	// bex: stopLast is set by StopLast (w37/m1149).
++	stopLast bool
+ }
+ 
+ // NewTCPEntryPoint creates a new TCPEntryPoint.

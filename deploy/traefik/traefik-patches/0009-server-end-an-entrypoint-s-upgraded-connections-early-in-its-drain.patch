@@ -1,0 +1,281 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Tian Pan <puncsky@gmail.com>
+Date: Sat, 26 Dec 2026 13:10:00 -0800
+Subject: [PATCH 9/10] server: end an entrypoint's upgraded connections early
+ in its drain
+
+Render's edge, Cloudflare, ends WebSockets when it restarts servers to
+release its code (developers.cloudflare.com/network/websockets), and
+Render tells WebSocket clients to reconnect. An HTTP request in flight
+at such a release still finishes. Traefik's drain gives both one bound:
+the entrypoint's connection tracker waits for every connection it
+accepted, a hijacked WebSocket included, until graceTimeOut. So a drain
+long enough for an upload in flight held every WebSocket on a draining
+edge pod that long too (bex w37/m1149).
+
+lifeCycle gains upgradedGraceTimeOut. In a drain, each connection Go's
+server hijacked, found through the wrappers' NetConn (traefik-patches/
+0002), is closed that long after the drain began, and one hijacked
+after that is closed at once; requests keep graceTimeOut. The close is
+a TCP close under any TLS, with no WebSocket close frame and no TLS
+close_notify, as a server that restarts ends one. Unset, or not under
+graceTimeOut, an upgraded connection keeps graceTimeOut, as before.
+---
+ pkg/config/static/static_config.go            |   3 +
+ pkg/server/server_entrypoint_tcp.go           |  74 ++++++++++++
+ pkg/server/server_entrypoint_upgraded_test.go | 112 ++++++++++++++++++
+ 3 files changed, 189 insertions(+)
+ create mode 100644 pkg/server/server_entrypoint_upgraded_test.go
+
+diff --git a/pkg/config/static/static_config.go b/pkg/config/static/static_config.go
+index 11222ef..2438ad7 100644
+--- a/pkg/config/static/static_config.go
++++ b/pkg/config/static/static_config.go
+@@ -232,6 +232,9 @@ func (f *ForwardingTimeouts) SetDefaults() {
+ type LifeCycle struct {
+ 	RequestAcceptGraceTimeout ptypes.Duration `description:"Duration to keep accepting requests before Traefik initiates the graceful shutdown procedure." json:"requestAcceptGraceTimeout,omitempty" toml:"requestAcceptGraceTimeout,omitempty" yaml:"requestAcceptGraceTimeout,omitempty" export:"true"`
+ 	GraceTimeOut              ptypes.Duration `description:"Duration to give active requests a chance to finish before Traefik stops." json:"graceTimeOut,omitempty" toml:"graceTimeOut,omitempty" yaml:"graceTimeOut,omitempty" export:"true"`
++	// bex: an upgraded connection, such as a WebSocket, ends this far into
++	// a graceful shutdown, while requests keep graceTimeOut (w37/m1149).
++	UpgradedGraceTimeOut ptypes.Duration `description:"Duration to give an upgraded connection, such as a WebSocket, before Traefik closes it in a graceful shutdown. Zero gives it graceTimeOut." json:"upgradedGraceTimeOut,omitempty" toml:"upgradedGraceTimeOut,omitempty" yaml:"upgradedGraceTimeOut,omitempty" export:"true"`
+ }
+ 
+ // SetDefaults sets the default values.
+diff --git a/pkg/server/server_entrypoint_tcp.go b/pkg/server/server_entrypoint_tcp.go
+index 91b48ec..12af7d9 100644
+--- a/pkg/server/server_entrypoint_tcp.go
++++ b/pkg/server/server_entrypoint_tcp.go
+@@ -362,6 +362,19 @@ func (e *TCPEntryPoint) Shutdown(ctx context.Context) {
+ 		}
+ 	}
+ 
++	// bex: the upgraded connections end at their own bound, so a WebSocket
++	// does not hold a draining entrypoint for the requests' (w37/m1149).
++	if upgradedGraceTimeOut := time.Duration(e.transportConfiguration.LifeCycle.UpgradedGraceTimeOut); e.tracker != nil && upgradedGraceTimeOut > 0 && upgradedGraceTimeOut < graceTimeOut {
++		go func() {
++			select {
++			case <-time.After(upgradedGraceTimeOut):
++				logger.Debug().Msgf("Closing the upgraded connections after %s", upgradedGraceTimeOut)
++				e.tracker.CloseUpgraded()
++			case <-ctx.Done():
++			}
++		}()
++	}
++
+ 	if e.tracker != nil {
+ 		wg.Go(func() {
+ 			err := e.tracker.Shutdown(ctx)
+@@ -564,6 +577,11 @@ func newConnectionTracker(openConnectionsGauge gokitmetrics.Gauge) *connectionTr
+ type connectionTracker struct {
+ 	connsMu sync.RWMutex
+ 	conns   map[net.Conn]struct{}
++	// bex: upgraded holds the tracked connections Go's server hijacked, by
++	// the connection each tracks, and upgradedClosed is set once
++	// CloseUpgraded ended them (w37/m1149).
++	upgraded       map[net.Conn]*trackedConnection
++	upgradedClosed bool
+ 
+ 	openConnectionsGauge gokitmetrics.Gauge
+ }
+@@ -583,6 +601,7 @@ func (c *connectionTracker) RemoveConnection(conn net.Conn) {
+ 
+ 	c.connsMu.Lock()
+ 	delete(c.conns, conn)
++	delete(c.upgraded, conn)
+ 	c.connsMu.Unlock()
+ }
+ 
+@@ -614,6 +633,37 @@ func (c *connectionTracker) Close() {
+ 	}
+ }
+ 
++// markUpgraded records that Go's server hijacked conn, and closes it at
++// once when the upgraded connections have already been ended (bex,
++// w37/m1149).
++func (c *connectionTracker) markUpgraded(conn *trackedConnection) {
++	c.connsMu.Lock()
++	closed := c.upgradedClosed
++	if !closed {
++		if c.upgraded == nil {
++			c.upgraded = make(map[net.Conn]*trackedConnection)
++		}
++		c.upgraded[conn.WriteCloser] = conn
++	}
++	c.connsMu.Unlock()
++	if closed {
++		_ = conn.Close()
++	}
++}
++
++// CloseUpgraded closes every upgraded connection, and any connection
++// hijacked after it, while the others keep running (bex, w37/m1149).
++func (c *connectionTracker) CloseUpgraded() {
++	c.connsMu.Lock()
++	c.upgradedClosed = true
++	upgraded := c.upgraded
++	c.upgraded = nil
++	c.connsMu.Unlock()
++	for _, conn := range upgraded {
++		_ = conn.Close()
++	}
++}
++
+ // syncOpenConnectionGauge updates openConnectionsGauge value with the conns map length.
+ func (c *connectionTracker) syncOpenConnectionGauge() {
+ 	if c.openConnectionsGauge == nil {
+@@ -782,6 +832,14 @@ func newHTTPServer(ctx context.Context, ln net.Listener, configuration *static.E
+ 			}
+ 		}
+ 
++		// bex: a hijacked connection ends at the entrypoint's
++		// upgradedGraceTimeOut in a drain (w37/m1149).
++		if state == http.StateHijacked {
++			if tracked := trackedConnectionOf(c); tracked != nil {
++				tracked.tracker.markUpgraded(tracked)
++			}
++		}
++
+ 		if debugConnection {
+ 			clientConnectionStatesMu.Lock()
+ 			if clientConnectionStates[getConnKey(c)] != nil {
+@@ -848,6 +906,22 @@ func (t *trackedConnection) Close() error {
+ 	return t.WriteCloser.Close()
+ }
+ 
++// trackedConnectionOf returns the tracked connection under the one Go's
++// server holds, through each wrapper's NetConn (bex, w37/m1149).
++func trackedConnectionOf(conn net.Conn) *trackedConnection {
++	for conn != nil {
++		if tracked, ok := conn.(*trackedConnection); ok {
++			return tracked
++		}
++		wrapper, ok := conn.(interface{ NetConn() net.Conn })
++		if !ok {
++			return nil
++		}
++		conn = wrapper.NetConn()
++	}
++	return nil
++}
++
+ // NetConn returns the connection tracked, so that bex's Go server can reset
+ // its socket (bex w8-routine/m997).
+ func (t *trackedConnection) NetConn() net.Conn {
+diff --git a/pkg/server/server_entrypoint_upgraded_test.go b/pkg/server/server_entrypoint_upgraded_test.go
+new file mode 100644
+index 0000000..e3805d0
+--- /dev/null
++++ b/pkg/server/server_entrypoint_upgraded_test.go
+@@ -0,0 +1,112 @@
++package server
++
++import (
++	"bufio"
++	"io"
++	"net"
++	"net/http"
++	"testing"
++	"time"
++
++	"github.com/stretchr/testify/assert"
++	"github.com/stretchr/testify/require"
++	ptypes "github.com/traefik/paerser/types"
++	"github.com/traefik/traefik/v3/pkg/config/static"
++	tcprouter "github.com/traefik/traefik/v3/pkg/server/router/tcp"
++)
++
++// bex: in a drain, an entrypoint ends each upgraded connection at its
++// upgradedGraceTimeOut, one hijacked after that bound at once, while a
++// request in flight keeps graceTimeOut and gets its answer (w37/m1149).
++func TestEntrypointUpgradedGraceTimeOut(t *testing.T) {
++	epConfig := &static.EntryPointsTransport{}
++	epConfig.SetDefaults()
++	epConfig.LifeCycle.GraceTimeOut = ptypes.Duration(6 * time.Second)
++	epConfig.LifeCycle.UpgradedGraceTimeOut = ptypes.Duration(time.Second)
++	epConfig.RespondingTimeouts.ReadTimeout = ptypes.Duration(30 * time.Second)
++
++	entryPoint, err := NewTCPEntryPoint(t.Context(), "", &static.EntryPoint{
++		Address:          "127.0.0.1:0",
++		Transport:        epConfig,
++		ForwardedHeaders: &static.ForwardedHeaders{},
++		HTTP2:            &static.HTTP2Config{},
++	}, nil, nil)
++	require.NoError(t, err)
++
++	hijack := func(rw http.ResponseWriter) {
++		conn, _, err := rw.(http.Hijacker).Hijack()
++		if err != nil {
++			return
++		}
++		_, _ = conn.Write([]byte("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n"))
++		// An upgraded connection the app keeps open: it ends only when the
++		// entrypoint closes it.
++		_, _ = io.Copy(io.Discard, conn)
++		_ = conn.Close()
++	}
++	router, err := tcprouter.NewRouter(nil)
++	require.NoError(t, err)
++	router.SetHTTPHandler(http.HandlerFunc(func(rw http.ResponseWriter, req *http.Request) {
++		switch req.URL.Path {
++		case "/ws":
++			hijack(rw)
++		case "/late-ws":
++			time.Sleep(2 * time.Second) // past the upgraded bound
++			hijack(rw)
++		default:
++			time.Sleep(3 * time.Second) // past the upgraded bound, inside graceTimeOut
++			rw.WriteHeader(http.StatusOK)
++		}
++	}))
++
++	open := func(path string) (net.Conn, *bufio.Reader) {
++		conn, err := startEntrypoint(t, entryPoint, router)
++		require.NoError(t, err)
++		t.Cleanup(func() { _ = conn.Close() })
++		_, err = conn.Write([]byte("GET " + path + " HTTP/1.1\r\nHost: test\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n"))
++		require.NoError(t, err)
++		return conn, bufio.NewReader(conn)
++	}
++	// ended reads conn until it closes and reports when, after start.
++	ended := func(conn net.Conn, r *bufio.Reader, start time.Time) <-chan time.Duration {
++		out := make(chan time.Duration, 1)
++		go func() {
++			_ = conn.SetReadDeadline(time.Now().Add(10 * time.Second))
++			_, _ = io.Copy(io.Discard, r)
++			out <- time.Since(start)
++		}()
++		return out
++	}
++
++	ws, wsReader := open("/ws")
++	line, err := wsReader.ReadString('\n')
++	require.NoError(t, err)
++	require.Equal(t, "HTTP/1.1 101 Switching Protocols\r\n", line)
++	lateWS, lateReader := open("/late-ws")
++	slow, slowReader := open("/slow")
++	time.Sleep(100 * time.Millisecond)
++
++	start := time.Now()
++	shutdown := make(chan time.Duration, 1)
++	go func() {
++		entryPoint.Shutdown(t.Context())
++		shutdown <- time.Since(start)
++	}()
++
++	wsEnd := ended(ws, wsReader, start)
++	lateEnd := ended(lateWS, lateReader, start)
++
++	_ = slow.SetReadDeadline(time.Now().Add(10 * time.Second))
++	resp, err := http.ReadResponse(slowReader, nil)
++	require.NoError(t, err)
++	assert.Equal(t, http.StatusOK, resp.StatusCode)
++	answered := time.Since(start)
++
++	wsAfter := <-wsEnd
++	assert.InDelta(t, time.Second.Seconds(), wsAfter.Seconds(), 0.5, "the WebSocket ends at the upgraded bound")
++	lateAfter := <-lateEnd
++	assert.InDelta(t, (2 * time.Second).Seconds(), lateAfter.Seconds(), 0.5, "a connection hijacked after the bound ends at once")
++	assert.Greater(t, answered, 2*time.Second, "the request keeps graceTimeOut")
++	took := <-shutdown
++	assert.Less(t, took, 5*time.Second, "the drain ends with its last request")
++}
