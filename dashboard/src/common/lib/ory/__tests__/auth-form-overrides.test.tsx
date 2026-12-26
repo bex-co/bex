@@ -114,6 +114,33 @@ describe("oryAuthFormOverrides", () => {
     expect(el?.type).toBe("email");
     expect(el?.required).toBe(true);
   });
+
+  // w28-routine/007: Kratos sends these nodes without an `autocomplete`.
+  it.each([
+    ["identifier", undefined, "username"],
+    ["email", undefined, "email"],
+    ["traits.name", undefined, "name"],
+    ["identifier", "username webauthn", "username webauthn"],
+  ])(
+    "tells the browser what %s asks for when Kratos says %s",
+    (name, fromKratos, expected) => {
+      const Input = oryAuthFormOverrides.Node!.Input!;
+      render(
+        <Input
+          {...passwordProps({
+            id: name,
+            name,
+            type: "text",
+            autoComplete: fromKratos,
+          })}
+        />,
+      );
+      expect(screen.getByTestId(`ory/form/node/input/${name}`)).toHaveAttribute(
+        "autocomplete",
+        expected,
+      );
+    },
+  );
 });
 
 function codeProps(

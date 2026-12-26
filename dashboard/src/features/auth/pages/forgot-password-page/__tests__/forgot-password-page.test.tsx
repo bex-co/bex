@@ -40,12 +40,17 @@ function node(
   };
 }
 
-/** The recovery flow once Kratos v26.2.0 has emailed the code. */
-function codeStep(...messages: { id: number; type: string; text: string }[]) {
+type Message = { id: number; type: string; text: string };
+
+function recoveryFlow(
+  state: string,
+  nodes: ReturnType<typeof node>[],
+  messages: Message[],
+) {
   return {
     id: "recovery-1",
     type: "browser",
-    state: "sent_email",
+    state,
     active: "code",
     expires_at: "2030-01-01T00:00:00Z",
     issued_at: "2026-12-26T00:00:00Z",
@@ -53,15 +58,37 @@ function codeStep(...messages: { id: number; type: string; text: string }[]) {
     ui: {
       action: `${KRATOS_PUBLIC_URL}/self-service/recovery?flow=recovery-1`,
       method: "POST",
-      nodes: [
-        node("code", "text", undefined, { id: 1070010, text: "Recovery code" }),
-        node("method", "submit", "code", { id: 1070009, text: "Continue" }),
-        node("email", "submit", EMAIL, { id: 1070008, text: "Resend code" }),
-        node("csrf_token", "hidden", "csrf-1"),
-      ],
+      nodes,
       messages,
     },
   };
+}
+
+/** The recovery flow as it starts: Kratos v26.2.0 asks for the address. */
+function emailStep() {
+  return recoveryFlow(
+    "choose_method",
+    [
+      node("email", "email", undefined, { id: 1070007, text: "Email" }),
+      node("method", "submit", "code", { id: 1070009, text: "Continue" }),
+      node("csrf_token", "hidden", "csrf-1"),
+    ],
+    [],
+  );
+}
+
+/** The recovery flow once Kratos v26.2.0 has emailed the code. */
+function codeStep(...messages: Message[]) {
+  return recoveryFlow(
+    "sent_email",
+    [
+      node("code", "text", undefined, { id: 1070010, text: "Recovery code" }),
+      node("method", "submit", "code", { id: 1070009, text: "Continue" }),
+      node("email", "submit", EMAIL, { id: 1070008, text: "Resend code" }),
+      node("csrf_token", "hidden", "csrf-1"),
+    ],
+    messages,
+  );
 }
 
 const WRONG_CODE = {
@@ -102,6 +129,17 @@ async function codeField() {
   await waitFor(() => expect(field).toBeEnabled());
   return field;
 }
+
+describe("the forgot-password page's email step (w28-routine/007)", () => {
+  it("tells the browser its field takes an email address", async () => {
+    kratos.flow = emailStep();
+    render(<ForgotPasswordPage />);
+    const field = await screen.findByLabelText("Email");
+    expect(field).toHaveAttribute("autocomplete", "email");
+    // Ory focuses the first field through the ref it hands the input.
+    await waitFor(() => expect(field).toHaveFocus());
+  });
+});
 
 describe("the forgot-password page's code step (w28-routine/001)", () => {
   it("submits the code at its sixth digit, and shows a wrong one's error once", async () => {

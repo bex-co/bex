@@ -21,6 +21,16 @@ import { cn } from "@/common/lib/utils/utils.ts";
 
 const emailNodeNames = new Set(["identifier", "email", "traits.email"]);
 
+/**
+ * What a browser or password manager fills a field with (WCAG 1.3.5), for the
+ * nodes Kratos sends without an `autocomplete` of their own.
+ */
+const autoCompleteByNodeName: Partial<Record<string, string>> = {
+  identifier: "username",
+  email: "email",
+  "traits.name": "name",
+};
+
 /** Matches Ory Elements' default text-input chrome (theme DefaultInput). */
 const textInputClassName = cn(
   "w-full rounded-forms border leading-tight antialiased transition-colors focus:ring-0 focus-visible:outline-none",
@@ -239,6 +249,9 @@ function AuthNodeInput(props: OryNodeInputProps) {
       {...inputProps}
       type={isEmail ? "email" : inputProps.type}
       required={isEmail ? true : undefined}
+      autoComplete={
+        inputProps.autoComplete || autoCompleteByNodeName[inputProps.name]
+      }
       className={textInputClassName}
     />
   );
@@ -374,13 +387,13 @@ export const oryAuthFormOverrides: OryFlowComponentOverrides = {
 
 /**
  * The forgot-password page's overrides: Ory's own recovery form without the
- * card logo, with the code field that submits itself, as sign-up's and
- * verification's do (w28-routine/001), and bex's flow messages in the
- * dashboard's language (w7/m1091).
+ * card logo, with sign-in's email field, the code field that submits itself,
+ * as sign-up's and verification's do (w28-routine/001), and bex's flow
+ * messages in the dashboard's language (w7/m1091).
  */
 // eslint-disable-next-line react-refresh/only-export-components -- Ory override map, not a component
 export const oryRecoveryFormOverrides: OryFlowComponentOverrides = {
   ...oryHideCardLogo,
-  Node: { CodeInput: OtpCodeInput },
+  Node: { Input: AuthNodeInput, CodeInput: OtpCodeInput },
   Message: { Content: OryMessageContent },
 };
