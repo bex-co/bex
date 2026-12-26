@@ -523,7 +523,7 @@ export function TrafficRuleDialog({
             ) : null}
 
             <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-              <DialogHeader className="shrink-0 border-b px-6 py-4 pr-12">
+              <DialogHeader className="shrink-0 border-b px-6 py-4">
                 <DialogTitle className="[overflow-wrap:anywhere]">
                   {title}
                 </DialogTitle>

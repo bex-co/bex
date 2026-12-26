@@ -69,7 +69,7 @@ export function RoleChangeDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent closeButtonLabel={t("common.close")}>
         <DialogHeader>
-          <DialogTitle className="pe-6 leading-snug">
+          <DialogTitle className="leading-snug">
             <Trans
               i18nKey={
                 self ? "team.roleChangeTitleSelf" : "team.roleChangeTitleMember"

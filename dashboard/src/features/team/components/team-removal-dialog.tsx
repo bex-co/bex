@@ -90,9 +90,7 @@ export function TeamRemovalDialog({
     >
       <DialogContent closeButtonLabel={t("common.close")}>
         <DialogHeader>
-          <DialogTitle className="pe-6">
-            {t(TITLE_KEYS[removal.kind])}
-          </DialogTitle>
+          <DialogTitle>{t(TITLE_KEYS[removal.kind])}</DialogTitle>
         </DialogHeader>
         <DialogDescription asChild>
           <div className="space-y-4 text-sm">

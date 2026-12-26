@@ -105,7 +105,7 @@ function ImageThumbnail({ item }: { item: AttachmentView }) {
       </button>
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent className="max-w-[min(90vw,64rem)] p-2 sm:max-w-[min(90vw,64rem)]">
-          <DialogTitle className="truncate px-2 pt-1 text-sm">
+          <DialogTitle className="truncate pt-1 pr-10 pl-2 text-sm sm:pl-2">
             {item.name}
           </DialogTitle>
           <DialogDescription className="sr-only">

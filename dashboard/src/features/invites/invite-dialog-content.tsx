@@ -352,7 +352,7 @@ export function InviteModal({
               aria-hidden="true"
             />
             <DialogHeader className="items-center sm:text-center">
-              <DialogTitle className="text-xl font-semibold">
+              <DialogTitle className="px-0 text-xl font-semibold">
                 {t("invites.noLongerValid")}
               </DialogTitle>
               <DialogDescription>

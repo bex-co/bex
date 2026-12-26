@@ -171,6 +171,45 @@ describe("Dialog", () => {
   });
 });
 
+// w28-routine/006: a title that fills its line stops short of the ✕.
+describe("Dialog title beside the close button", () => {
+  function renderTitle({
+    className,
+    showCloseButton,
+  }: {
+    className?: string;
+    showCloseButton?: boolean;
+  } = {}) {
+    render(
+      <Dialog open>
+        <DialogContent showCloseButton={showCloseButton}>
+          <DialogHeader>
+            <DialogTitle className={className}>Title</DialogTitle>
+            <DialogDescription>Body</DialogDescription>
+          </DialogHeader>
+        </DialogContent>
+      </Dialog>,
+    );
+    return screen.getByRole("heading", { name: "Title" });
+  }
+
+  it("keeps the same space on both sides while centered, then on the right alone", () => {
+    expect(renderTitle()).toHaveClass("px-6", "sm:pl-0");
+  });
+
+  it("keeps no space in a dialog without the button", () => {
+    const title = renderTitle({ showCloseButton: false });
+    expect(title).not.toHaveClass("px-6");
+    expect(title).not.toHaveClass("sm:pl-0");
+  });
+
+  it("lets a title that sits below the button take the whole line", () => {
+    const title = renderTitle({ className: "px-0" });
+    expect(title).toHaveClass("px-0");
+    expect(title).not.toHaveClass("px-6");
+  });
+});
+
 // w4/459: a controlled Dialog with no Trigger returns focus to its opener.
 describe("Dialog focus return", () => {
   function Harness({ withTrigger = false }: { withTrigger?: boolean }) {

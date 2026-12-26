@@ -13,6 +13,6 @@
 - [x] [003](done/003.md) — Two buttons of the sign-up walk place their icon wrong ← w28-routine/m1's walk, 2026-12-26
 - [x] [004](done/004.md) — The daily sign-up walk reuses the browser window that is open instead of opening new ones ← the user, 2026-12-26
 - [x] [005](done/005.md) — On a phone the payment step scrolls sideways: at 390 px in Japanese and Russian, at 320 px in six ← the daily sign-up walk, 2026-12-26
-- [ ] [006](006.md) — On a phone a dialog's title runs under its close button ← the daily sign-up walk, 2026-12-26
+- [x] [006](done/006.md) — On a phone a dialog's title runs under its close button ← the daily sign-up walk, 2026-12-26
 - [ ] [007](007.md) — Sign-in, "forgot password" and the sign-up name do not tell the browser what they ask for ← the daily sign-up walk, 2026-12-26
 - [ ] [008](008.md) — On a phone two team dialogs scroll sideways for a long email, and two dialogs have a smaller flaw ← w28-routine/006, 2026-12-26

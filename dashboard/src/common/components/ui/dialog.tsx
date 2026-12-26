@@ -88,6 +88,9 @@ function OpenerSnapshot({
   return null;
 }
 
+// Whether the DialogContent around a title draws the ✕ over its first line.
+const CloseButtonContext = React.createContext(false);
+
 function DialogContent({
   className,
   children,
@@ -135,7 +138,9 @@ function DialogContent({
         {...props}
       >
         <OpenerSnapshot intoRef={openersRef} />
-        {children}
+        <CloseButtonContext.Provider value={showCloseButton}>
+          {children}
+        </CloseButtonContext.Provider>
         {/* The icon is 16 px; its ::after grows the target to 44 px without
             moving anything (WCAG 2.5.8). */}
         {showCloseButton && (
@@ -184,10 +189,18 @@ function DialogTitle({
   className,
   ...props
 }: React.ComponentProps<typeof DialogPrimitive.Title>) {
+  const besideCloseButton = React.useContext(CloseButtonContext);
   return (
     <DialogPrimitive.Title
       data-slot="dialog-title"
-      className={cn("text-lg leading-none font-semibold", className)}
+      className={cn(
+        "text-lg leading-none font-semibold",
+        // Clear of the ✕: on both sides while the header centers the title. A
+        // title under an icon of its own needs none (`px-0`), and one that is
+        // never centered none on the left (`pl-0`).
+        besideCloseButton && "px-6 sm:pl-0",
+        className,
+      )}
       {...props}
     />
   );

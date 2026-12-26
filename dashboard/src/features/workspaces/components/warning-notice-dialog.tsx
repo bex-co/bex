@@ -45,7 +45,7 @@ export function WarningNoticeDialog({
             aria-hidden="true"
             className="text-destructive size-6"
           />
-          <DialogTitle>{title}</DialogTitle>
+          <DialogTitle className="px-0">{title}</DialogTitle>
           <DialogDescription>{description}</DialogDescription>
         </DialogHeader>
         {children}

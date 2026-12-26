@@ -854,7 +854,7 @@ function SourceEditDialog({
         )}
       >
         <DialogHeader className="shrink-0 border-b px-6 pt-6 pb-4 text-left">
-          <DialogTitle className="pr-8">
+          <DialogTitle className="pl-0">
             {t("services.sourceDialogTitle")}
           </DialogTitle>
           <DialogDescription className="text-pretty">
