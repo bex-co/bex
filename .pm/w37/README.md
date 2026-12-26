@@ -106,4 +106,5 @@
 - [ ] **052** — [A POST's refusals before the session check answer in mcp-go's words, as Render's MCP server does](052.md) (~1h) ← w37/m990/t006, 2026-12-26: the go-sdk's content-type, protocol-version, body, `Accept` and client-response answers left on `/mcp` and `/mcp/cloud-agents`
 - [ ] **053** — [`OPTIONS /mcp` answers as Render's hosted MCP server does, not the API's CORS 204](053.md) (~30m) ← w37/m990/t006, 2026-12-26: `mcp.render.com/mcp` answers an unauthenticated `OPTIONS` 401 with an empty body
 - [ ] **054** — [An edge Traefik rollout stops serving every host for about 15 seconds, and Cloudflare answers 525](054.md) (~1h, parity) ← proposed by w37/m1141's 24-hour production read (`924a4747f2`), 2026-12-26
+- [ ] **055** — [bex-api stops logging a canceled request and a deleted service's last observation as failures](055.md) (~1h) ← w37/m1145/t005's production read, 2026-12-26: 59 of bex-api's 60 lines containing `error` in 40 hours
 - [x] **002** — [Name the selected range in empty charts](done/002.md) (~45–60m) ← transferred from w6/259
