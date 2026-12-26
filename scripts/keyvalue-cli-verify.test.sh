@@ -204,11 +204,14 @@ set -e
 }
 grep -Fxq 'DELETE /key-value/red-fixture' "$KV_VERIFY_CALLS"
 
-# An interrupt after creation must take the same exact-id cleanup path.
+# An interrupt after creation must take the same exact-id cleanup path. The
+# verifier waits for readiness far longer than the test takes to interrupt it:
+# at the suite's 2 s, a busy runner let it give up on its own before the TERM
+# landed (w6/m1172).
 rm -f "$KV_VERIFY_DELETED"
 : >"$KV_VERIFY_CALLS"
 export KV_VERIFY_RESOURCE_PENDING=1
-bash "$verify" >"$tmp/interrupt.out" 2>&1 &
+BEX_KV_VERIFY_READY_TIMEOUT_SECONDS=600 bash "$verify" >"$tmp/interrupt.out" 2>&1 &
 verify_pid=$!
 fixture_observed=0
 for _ in {1..50}; do

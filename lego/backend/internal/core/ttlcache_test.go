@@ -347,6 +347,77 @@ func TestTTLCacheLoadNeverCachesAnError(t *testing.T) {
 	}
 }
 
+// A caller that missed the cache while another's load ran, and reaches the
+// flight only after that load ended, takes the value it cached: one load in
+// all (w36/061). An eviction between the two leaves nothing to take, so it
+// loads again.
+func TestTTLCacheLateMissTakesTheValueJustCachedUnlessEvicted(t *testing.T) {
+	evictions := map[string]func(*TTLCache[int]){
+		"none":        nil,
+		"Delete":      func(c *TTLCache[int]) { c.Delete("k") },
+		"DeleteIf":    func(c *TTLCache[int]) { c.DeleteIf(func(v int) bool { return v == 42 }) },
+		"DeleteKeyIf": func(c *TTLCache[int]) { c.DeleteKeyIf(func(k string) bool { return k == "k" }) },
+	}
+	for name, evict := range evictions {
+		t.Run(name, func(t *testing.T) {
+			c := NewTTLCache[int]()
+			var loads atomic.Int32
+			load := func(context.Context) (int, error) { return 40 + int(loads.Add(1)), nil }
+			if v, err := c.Load(context.Background(), "k", time.Minute, load); err != nil || v != 41 {
+				t.Fatalf("first Load = %d, %v", v, err)
+			}
+			want, wantLoads := 41, int32(1)
+			if evict != nil {
+				c.Put("k", 42, time.Now().Add(time.Minute)) // what the eviction matches
+				evict(c)
+				want, wantLoads = 42, 2
+			}
+			// The late caller, past its miss.
+			v, err := c.loadMissed(context.Background(), "k", time.Minute, load)
+			if err != nil || v != want || loads.Load() != wantLoads {
+				t.Fatalf("late caller got %d (%v) after %d loads, want %d after %d", v, err, loads.Load(), want, wantLoads)
+			}
+		})
+	}
+}
+
+// An eviction while a load runs keeps that load's value out of the cache: its
+// callers get it, and the next caller loads again, so a revocation is never
+// undone by a load that began before it.
+func TestTTLCacheEvictionDuringALoadKeepsItsValueOut(t *testing.T) {
+	for name, evict := range map[string]func(*TTLCache[int]){
+		"Delete":      func(c *TTLCache[int]) { c.Delete("k") },
+		"DeleteIf":    func(c *TTLCache[int]) { c.DeleteIf(func(int) bool { return true }) },
+		"DeleteKeyIf": func(c *TTLCache[int]) { c.DeleteKeyIf(func(string) bool { return true }) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := NewTTLCache[int]()
+			entered, release := make(chan struct{}), make(chan struct{})
+			done := make(chan int, 1)
+			go func() {
+				v, _ := c.Load(context.Background(), "k", time.Minute, func(context.Context) (int, error) {
+					close(entered)
+					<-release
+					return 1, nil
+				})
+				done <- v
+			}()
+			<-entered
+			evict(c)
+			close(release)
+			if v := <-done; v != 1 {
+				t.Fatalf("the load's caller got %d, want its value 1", v)
+			}
+			if v, ok := c.Get("k"); ok {
+				t.Fatalf("the cache holds %d from a load the eviction overtook", v)
+			}
+			if v, err := c.Load(context.Background(), "k", time.Minute, func(context.Context) (int, error) { return 2, nil }); err != nil || v != 2 {
+				t.Fatalf("the next Load = %d, %v, want a load of its own", v, err)
+			}
+		})
+	}
+}
+
 // One caller giving up must not fail the callers sharing its flight: the load
 // runs detached from every caller's context, and the one whose own context
 // ended returns promptly with its own error.

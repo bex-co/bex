@@ -307,29 +307,92 @@ func (z *reloadingZot) grant(t *testing.T, app string) {
 }
 
 // waitForIdle waits for Zot's start-up pass to end: the dedupe pass, and the
-// GC and scrub of every repository the store started with. GC waits up to
-// 30 s at random before each repository.
+// GC and scrub of every repository the store started with.
 func (z *reloadingZot) waitForIdle(t *testing.T) {
 	t.Helper()
 	deadline := time.Now().Add(3 * time.Minute)
+	var lines []zotLogLine
+	var left []string
 	for time.Now().Before(deadline) {
-		lines := z.log(t)
-		done := countIn(lines, "no digests left, finished") > 0
-		for _, repo := range z.seeded {
-			done = done && countIn(lines, "gc successfully completed for /var/lib/registry/"+repo) > 0 &&
-				countIn(lines, "scrub successfully completed for /var/lib/registry/"+repo) > 0
-		}
-		if done {
+		lines = z.log(t)
+		if left = startUpPassLeft(lines, z.seeded); len(left) == 0 {
 			return
 		}
 		time.Sleep(time.Second)
 	}
-	t.Fatal("Zot's start-up pass did not end within 3 minutes")
+	var failed []string
+	for _, line := range lines {
+		if line.Level == "error" || strings.Contains(line.Message, "unsuccessfully") {
+			failed = append(failed, strings.TrimSpace(line.Message+" "+line.Error))
+		}
+	}
+	t.Fatalf("Zot's start-up pass did not end within 3 minutes: %d of its tasks left (%s); Zot logged %d errors: %s",
+		len(left), strings.Join(left[:min(len(left), 5)], ", "), len(failed), strings.Join(failed[:min(len(failed), 5)], "; "))
+}
+
+// startUpPassLeft is what Zot's start-up pass has yet to do by lines: the
+// dedupe pass, and the GC and scrub of each of the seeded repositories. A GC
+// or scrub that failed has ended too, as Zot logs it (`gc unsuccessfully
+// completed for …`): the test waits for the pass to be over, not for it to
+// succeed, and a GC that loses a race with the dedupe pass on a busy machine
+// otherwise held it the full 3 minutes (operator runs 51474057148 and
+// 51686907655, w6/m1172).
+func startUpPassLeft(lines []zotLogLine, seeded []string) []string {
+	ended := map[string]bool{}
+	for _, line := range lines {
+		ended[line.Message] = true
+	}
+	var left []string
+	if !ended["no digests left, finished"] {
+		left = append(left, "the dedupe pass")
+	}
+	for _, repo := range seeded {
+		for _, task := range []string{"gc", "scrub"} {
+			at := " completed for /var/lib/registry/" + repo
+			if !ended[task+" successfully"+at] && !ended[task+" unsuccessfully"+at] {
+				left = append(left, task+" of "+repo)
+			}
+		}
+	}
+	return left
+}
+
+// The start-up pass is over once each of its tasks has ended, one that failed
+// too, and a repository's lines are its own: site-10's do not end site-1's.
+func TestZotStartUpPassEndsOnceEveryTaskHasEndedFailedOrNot(t *testing.T) {
+	const at = " completed for /var/lib/registry/"
+	logged := func(messages ...string) []zotLogLine {
+		lines := make([]zotLogLine, len(messages))
+		for i, m := range messages {
+			lines[i] = zotLogLine{Message: m}
+		}
+		return lines
+	}
+	seeded := []string{"w/site-1", "w/site-10"}
+	for _, c := range []struct {
+		name  string
+		lines []zotLogLine
+		left  []string
+	}{
+		{"every task ended, a GC failed", logged("no digests left, finished",
+			"gc unsuccessfully"+at+"w/site-1", "scrub successfully"+at+"w/site-1",
+			"gc successfully"+at+"w/site-10", "scrub successfully"+at+"w/site-10"), nil},
+		{"site-10's scrub is not site-1's", logged("no digests left, finished",
+			"gc successfully"+at+"w/site-1", "gc successfully"+at+"w/site-10", "scrub successfully"+at+"w/site-10"),
+			[]string{"scrub of w/site-1"}},
+		{"nothing yet", nil, []string{"the dedupe pass", "gc of w/site-1", "scrub of w/site-1", "gc of w/site-10", "scrub of w/site-10"}},
+	} {
+		if left := startUpPassLeft(c.lines, seeded); !slices.Equal(left, c.left) {
+			t.Errorf("%s: left %q, want %q", c.name, left, c.left)
+		}
+	}
 }
 
 // zotLogLine is one line of Zot's JSON log.
 type zotLogLine struct {
 	Time      time.Time `json:"time"`
+	Level     string    `json:"level"`
+	Error     string    `json:"error"`
 	Message   string    `json:"message"`
 	Method    string    `json:"method"`
 	Path      string    `json:"path"`

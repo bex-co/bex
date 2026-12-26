@@ -70,10 +70,14 @@ api_json GET /key-value >/dev/null || fail "API/workspace preflight failed"
 fixture_id=""
 fixture_created=0
 cleanup_complete=0
+# The status an interrupt ends the run with, kept by its trap: cleanup exits
+# with it whatever $? reads when the EXIT trap starts.
+interrupted=""
 
 cleanup() {
   local primary_status=$? delete_status=0 poll_status="" deadline
   trap - EXIT INT TERM
+  [[ -z "$interrupted" ]] || primary_status=$interrupted
   if [[ "$fixture_created" == "1" && -n "$fixture_id" && "$cleanup_complete" != "1" ]]; then
     if ! api_json DELETE "/key-value/$fixture_id" >/dev/null 2>&1; then
       delete_status=1
@@ -97,8 +101,8 @@ cleanup() {
   exit "$primary_status"
 }
 trap cleanup EXIT
-trap 'exit 130' INT
-trap 'exit 143' TERM
+trap 'interrupted=130; exit 130' INT
+trap 'interrupted=143; exit 143' TERM
 
 fixture_name="kvcli-m57-$(date +%s)-$$"
 if ! created="$("$RENDER_BIN" keyvalues create --confirm \

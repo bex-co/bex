@@ -883,6 +883,9 @@ type TTLCache[V any] struct {
 	mu     sync.Mutex
 	m      map[string]ttlEntry[V]
 	flight singleflight.Group
+	// evictions counts Delete, DeleteIf and DeleteKeyIf calls: a load that
+	// began before one does not cache its value.
+	evictions uint64
 }
 
 type ttlEntry[V any] struct {
@@ -954,10 +957,30 @@ func (c *TTLCache[V]) Load(ctx context.Context, key string, ttl time.Duration, l
 	if v, ok := c.Get(key); ok {
 		return v, nil
 	}
+	return c.loadMissed(ctx, key, ttl, load)
+}
+
+// loadMissed answers a caller that missed the cache. A caller that missed it
+// while another's load ran, and reaches the flight only after that load
+// ended, takes the value it cached rather than loading again; an entry
+// evicted in between is gone, so it loads. A load that an eviction overtakes
+// answers its callers and caches nothing, so the cache never answers from a
+// load older than the eviction.
+func (c *TTLCache[V]) loadMissed(ctx context.Context, key string, ttl time.Duration, load func(context.Context) (V, error)) (V, error) {
 	return SingleFlight(ctx, &c.flight, key, func(ctx context.Context) (V, error) {
+		if v, ok := c.Get(key); ok {
+			return v, nil
+		}
+		c.mu.Lock()
+		before := c.evictions
+		c.mu.Unlock()
 		v, err := load(ctx)
 		if err == nil {
-			c.Put(key, v, c.now().Add(ttl))
+			c.mu.Lock()
+			if c.evictions == before {
+				c.put(key, v, c.now().Add(ttl))
+			}
+			c.mu.Unlock()
 		}
 		return v, err
 	})
@@ -970,6 +993,7 @@ func (c *TTLCache[V]) Load(ctx context.Context, key string, ttl time.Duration, l
 func (c *TTLCache[V]) Delete(key string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.evictions++
 	delete(c.m, key)
 }
 
@@ -979,6 +1003,7 @@ func (c *TTLCache[V]) Delete(key string) {
 func (c *TTLCache[V]) DeleteIf(match func(V) bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.evictions++
 	for key, entry := range c.m {
 		if match(entry.v) {
 			delete(c.m, key)
@@ -993,6 +1018,7 @@ func (c *TTLCache[V]) DeleteIf(match func(V) bool) {
 func (c *TTLCache[V]) DeleteKeyIf(match func(string) bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.evictions++
 	for key := range c.m {
 		if match(key) {
 			delete(c.m, key)
@@ -1023,6 +1049,11 @@ func (c *TTLCache[V]) sweepLocked() {
 func (c *TTLCache[V]) Put(key string, v V, expires time.Time) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.put(key, v, expires)
+}
+
+// put is Put with c.mu held.
+func (c *TTLCache[V]) put(key string, v V, expires time.Time) {
 	if len(c.m) >= CacheMax {
 		c.sweepLocked() // the expired go before the live are nuked
 		if len(c.m) >= CacheMax {
