@@ -26,7 +26,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgxpool"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
@@ -36,14 +35,6 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/store"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
-
-// interruptible is a project in a workspace of its own, for a test whose calls
-// are interrupted at each step.
-func interruptible(t *testing.T) (*pgxpool.Pool, store.Project) {
-	t.Helper()
-	_, pool, st := ownerGuardPG(t)
-	return pool, projectOfItsOwn(t, st)
-}
 
 // projectOfItsOwn is a project in a new workspace.
 func projectOfItsOwn(t *testing.T, st *store.PGStore) store.Project {
@@ -154,7 +145,7 @@ const (
 // returned, it enforces what the environment it is in reads, or nothing in
 // none.
 func TestAMemberMovedDuringACallEnforcesWhatItsEnvironmentReadsPG(t *testing.T) {
-	pool, project := interruptible(t)
+	_, pool, st := ownerGuardPG(t)
 	// Each reaches member id of from, called name, on the replica that is
 	// interrupted.
 	calls := map[string]func(t *testing.T, f *duringChange, kind, name, id string, from, elsewhere store.Environment) error{
@@ -183,7 +174,7 @@ func TestAMemberMovedDuringACallEnforcesWhatItsEnvironmentReadsPG(t *testing.T) 
 				name := strings.Join([]string{call, kind, target}, " ")
 				t.Run(name, func(t *testing.T) {
 					// Short: a long name in a Blueprint is only its service's label.
-					f := newDuringChange(t, pool, project, "moved-"+uniqueRunSuffix())
+					f := newDuringChange(t, pool, projectOfItsOwn(t, st), "moved-"+uniqueRunSuffix())
 					t.Parallel()
 					for at, last := 0, 0; at <= last; at++ {
 						*f.steps = callSteps{}
@@ -406,7 +397,7 @@ func (s steppedProjector) WorkspaceIPAllowList(ctx context.Context, id string) (
 // of the projector. So has one whose App is created again. A move or another
 // change at any one step of that pass is not undone by it.
 func TestAPassGivesAMemberItsEnvironmentsRulesPG(t *testing.T) {
-	pool, project := interruptible(t)
+	_, pool, st := ownerGuardPG(t)
 	during := map[string]func(t *testing.T, f *duringChange, id string, from, to store.Environment) error{
 		"nothing": func(*testing.T, *duringChange, string, store.Environment, store.Environment) error { return nil },
 		"a settings change": func(t *testing.T, f *duringChange, _ string, from, _ store.Environment) error {
@@ -422,15 +413,15 @@ func TestAPassGivesAMemberItsEnvironmentsRulesPG(t *testing.T) {
 	for what, interrupt := range during {
 		for _, kind := range []string{"service", "service created again", "Postgres", "Key Value"} {
 			t.Run(kind+" and "+what, func(t *testing.T) {
-				f := newDuringChange(t, pool, project, "pass-"+uniqueRunSuffix())
+				f := newDuringChange(t, pool, projectOfItsOwn(t, st), "pass-"+uniqueRunSuffix())
 				t.Parallel()
-				if err := store.NewNamespaceReconciler(f.cl, f.st).EnsureWorkspace(t.Context(), project.TenantID); err != nil {
+				if err := store.NewNamespaceReconciler(f.cl, f.st).EnsureWorkspace(t.Context(), f.project.TenantID); err != nil {
 					t.Fatal(err)
 				}
 				kind, again := strings.CutSuffix(kind, " created again")
 				clear := func() { // the cluster of what is in it
 					for _, obj := range []client.Object{&appv1alpha1.App{}, &appv1alpha1.Database{}, &appv1alpha1.KeyValue{}} {
-						if err := f.cl.DeleteAllOf(t.Context(), obj, client.InNamespace(project.TenantID)); err != nil {
+						if err := f.cl.DeleteAllOf(t.Context(), obj, client.InNamespace(f.project.TenantID)); err != nil {
 							t.Fatal(err)
 						}
 					}

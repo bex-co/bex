@@ -128,6 +128,7 @@ func TestDatastorePlacementAcrossComposedSurfaces(t *testing.T) {
 				continue
 			}
 			t.Run(surface+"/"+operation, func(t *testing.T) {
+				t.Parallel()
 				ws := newFakeWSStore()
 				owner := mustCreate(t, ws, "placement", store.PlanHobby, "client-1")
 				projectA, projectB := id.New(id.Project), id.New(id.Project)

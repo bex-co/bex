@@ -214,6 +214,23 @@ func TestAddToolOpensTheTopLevelOfARenderTool(t *testing.T) {
 	}
 }
 
+// TestAddToolSharesABuiltSchemaBetweenServers: a tool whose feature builds its
+// schema anew for each server hands the SDK the first one again, so the SDK's
+// SchemaCache resolves and keeps one per tool, and a schema that differs from
+// it is registered as it is (w34-routine/641).
+func TestAddToolSharesABuiltSchemaBetweenServers(t *testing.T) {
+	for _, tool := range []string{"list_projects", "list_built_things"} { // Render's name, and bex's own
+		first := registered(tool, mcputil.InputSchema[renderToolArgs]()).InputSchema
+		if again := registered(tool, mcputil.InputSchema[renderToolArgs]()).InputSchema; again != first {
+			t.Errorf("%s: a second server got another copy of the same schema", tool)
+		}
+		other := registered(tool, mcputil.InputSchema[renderToolArgs](mcputil.OmitProps("serviceId"))).InputSchema.(*jsonschema.Schema)
+		if other == first || other.Properties["serviceId"] != nil {
+			t.Errorf("%s: a schema without serviceId was replaced by the first one", tool)
+		}
+	}
+}
+
 // TestAddToolNarrowsRequiredNullableProperties verifies w31/406: both Render
 // and bex-only tools registered with nil InputSchema narrow required slice and
 // pointer fields from ["null", T] to T, narrow optional omitempty slice/pointer

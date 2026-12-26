@@ -126,7 +126,7 @@ func (p *logReadProbe) read(path string) logReading {
 // tail opens /v1/logs/subscribe?query over SSE for a moment.
 func (p *logReadProbe) tail(query string) (int, string) {
 	p.t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
 	defer cancel()
 	req := httptest.NewRequest(http.MethodGet, "/v1/logs/subscribe?"+query, nil).WithContext(ctx)
 	req.Header.Set("Authorization", "Bearer "+testToken)
@@ -230,9 +230,12 @@ func TestRenderLogReadsReadABlankFilterValueAsRendersDo(t *testing.T) {
 			continue
 		}
 		for _, query := range []string{name + "=", name + "=&" + name + "="} {
-			if status, body := tail(query); status != http.StatusOK || strings.Contains(body, "invalid") {
-				t.Errorf("GET /logs/subscribe?%s = %d %s, want it to stream", query, status, body)
-			}
+			t.Run("tail "+query, func(t *testing.T) {
+				t.Parallel()
+				if status, body := tail(query); status != http.StatusOK || strings.Contains(body, "invalid") {
+					t.Errorf("GET /logs/subscribe?%s = %d %s, want it to stream", query, status, body)
+				}
+			})
 		}
 	}
 	if status, body := tail("instance=&instance=bogus"); status != http.StatusBadRequest || !strings.Contains(body, "invalid instance ID bogus") {

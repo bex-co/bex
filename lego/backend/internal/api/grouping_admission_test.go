@@ -213,6 +213,7 @@ func TestGroupingMembershipAdmissionAcrossSurfaces(t *testing.T) {
 			for _, resource := range []string{"postgres", "keyvalue"} {
 				for _, scenario := range []string{"malformed", "missing", "foreign", "mixed-foreign", "mixed-missing", "empty-clear"} {
 					t.Run(strings.Join([]string{surface, grouping, resource, scenario}, "/"), func(t *testing.T) {
+						t.Parallel()
 						f := newGroupingAdmissionFixture(t, false)
 						before, groupingBefore := f.snapshot(t)
 						missing := id.New(id.Postgres)

@@ -22,6 +22,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -92,9 +93,16 @@ var writeMarkerUnreached = func() map[string]string {
 // in front of the value the row's field refuses, so a field any short string
 // passes (a name) is refused too, and looks for it in the refusal.
 func TestWriteRefusalsNeverRepeatTheValue(t *testing.T) {
+	var mu sync.Mutex
 	echoed, unreached := map[string]bool{}, map[string]bool{}
+	// After the parallel subtests, which start once this function returns.
+	t.Cleanup(func() {
+		staleMarkerListings(t, "writeMarkerEchoes", writeMarkerEchoes, echoed)
+		staleMarkerListings(t, "writeMarkerUnreached", writeMarkerUnreached, unreached)
+	})
 	for _, f := range allWriteFields(t) {
 		t.Run(f.name, func(t *testing.T) {
+			t.Parallel()
 			c := newContractHarness(t)
 			c.anyStatus = true
 			in := writeInput{name: "marker", set: true, value: errorMarker + f.unknown, refused: true}
@@ -104,12 +112,16 @@ func TestWriteRefusalsNeverRepeatTheValue(t *testing.T) {
 				switch {
 				case !ok:
 				case !out.refused:
+					mu.Lock()
 					unreached[key] = true
+					mu.Unlock()
 					if writeMarkerUnreached[key] == "" {
 						t.Errorf("%s: accepted %v, so no refusal was inspected: list it in writeMarkerUnreached with why", key, in.value)
 					}
 				case repeatsMarker(out.raw):
+					mu.Lock()
 					echoed[key] = true
+					mu.Unlock()
 					if writeMarkerEchoes[key] == "" {
 						t.Errorf("%s: the refusal repeats the value: %s", key, out.raw)
 					}
@@ -117,8 +129,6 @@ func TestWriteRefusalsNeverRepeatTheValue(t *testing.T) {
 			}
 		})
 	}
-	staleMarkerListings(t, "writeMarkerEchoes", writeMarkerEchoes, echoed)
-	staleMarkerListings(t, "writeMarkerUnreached", writeMarkerUnreached, unreached)
 }
 
 // listMarkerEchoes is every list refusal that may repeat a parameter's value,

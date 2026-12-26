@@ -23,6 +23,7 @@ package gqlutil
 import (
 	"context"
 	"errors"
+	"reflect"
 	"strings"
 	"time"
 
@@ -231,6 +232,11 @@ func PageArgs(args graphql.FieldConfigArgument) graphql.FieldConfigArgument {
 // A resolver that panics is recovered here rather than by graphql-go, which
 // turns the panic into the field's error and forgets its stack: it is logged
 // and counted (panics.Record), and the field fails with errPanicked (w36/016).
+//
+// Features declare their types once per process, so every schema built from
+// them holds the same fields. A field an earlier schema wrapped is left as it
+// is: wrapping it again added a call to each of its resolves, and wrote a field
+// the earlier schema may be serving (w34-routine/641).
 func NilOnError(schema *graphql.Schema) {
 	for name, t := range schema.TypeMap() {
 		obj, ok := t.(*graphql.Object)
@@ -241,22 +247,35 @@ func NilOnError(schema *graphql.Schema) {
 			if f.Resolve == nil {
 				continue // DefaultResolveFn: a struct/map read that returns no error
 			}
-			resolve, field := f.Resolve, name+"."+f.Name
-			f.Resolve = func(p graphql.ResolveParams) (out any, err error) {
-				defer recoverPanic(field, &out, &err)
-				out, err = resolve(p)
-				if err != nil {
-					return nil, err
-				}
-				if thunk, ok := out.(func() (any, error)); ok {
-					return func() (out any, err error) { // graphql-go runs it after this resolver has returned
-						defer recoverPanic(field, &out, &err)
-						return thunk()
-					}, nil
-				}
-				return out, nil
+			if reflect.ValueOf(f.Resolve).Pointer() == nilOnErrorCode {
+				continue
 			}
+			f.Resolve = nilOnError(name+"."+f.Name, f.Resolve)
 		}
+	}
+}
+
+// nilOnErrorCode is the code every function nilOnError returns runs.
+var nilOnErrorCode = reflect.ValueOf(nilOnError("", nil)).Pointer()
+
+// nilOnError is field's resolver with NilOnError's guarantee. Inlined, each
+// call site would compile its own copy of the function nilOnErrorCode names.
+//
+//go:noinline
+func nilOnError(field string, resolve graphql.FieldResolveFn) graphql.FieldResolveFn {
+	return func(p graphql.ResolveParams) (out any, err error) {
+		defer recoverPanic(field, &out, &err)
+		out, err = resolve(p)
+		if err != nil {
+			return nil, err
+		}
+		if thunk, ok := out.(func() (any, error)); ok {
+			return func() (out any, err error) { // graphql-go runs it after this resolver has returned
+				defer recoverPanic(field, &out, &err)
+				return thunk()
+			}, nil
+		}
+		return out, nil
 	}
 }
 

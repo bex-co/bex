@@ -1993,6 +1993,10 @@ func (s *Server) Handler() (http.Handler, error) {
 	if err != nil {
 		return nil, err
 	}
+	// The mounts build their MCP server on first use. Build both here, so a
+	// broken tool schema fails at startup and no request waits for one.
+	s.MCPServer()
+	s.MCPToolsetServer(ToolsetCloudAgents)
 	// withBodyLimit is applied PER ROUTE inside composedMuxes, never as a blanket outer
 	// wrapper (codex F11): buffering every non-GET body at the top read up to
 	// MaxBodyBytes for each request BEFORE the route's cheap admission (the
@@ -3208,7 +3212,7 @@ func (s *Server) MCPToolsetServer(name string) *mcp.Server {
 }
 
 func (s *Server) mcpToolsetHTTPHandler(name string) http.Handler {
-	return mcpStreamableHandler(s.MCPToolsetServer(name), mcpEndpoint{path: "/mcp/" + name, metrics: s.OriginMetrics, goingAway: s.MCPGoingAway})
+	return mcpStreamableHandler(func() *mcp.Server { return s.MCPToolsetServer(name) }, mcpEndpoint{path: "/mcp/" + name, metrics: s.OriginMetrics, goingAway: s.MCPGoingAway})
 }
 
 // RunStdioToolset serves one toolset over stdio (`api mcp-stdio --toolset X`).
@@ -3223,7 +3227,7 @@ func (s *Server) RunStdioToolset(ctx context.Context, name string) error {
 // mcpHTTPHandler serves the MCP streamable-HTTP transport (mounted at /mcp behind
 // the same auth gate as REST/GraphQL).
 func (s *Server) mcpHTTPHandler() http.Handler {
-	return mcpStreamableHandler(s.MCPServer(), mcpEndpoint{path: "/mcp", metrics: s.OriginMetrics, goingAway: s.MCPGoingAway})
+	return mcpStreamableHandler(s.MCPServer, mcpEndpoint{path: "/mcp", metrics: s.OriginMetrics, goingAway: s.MCPGoingAway})
 }
 
 // RunStdio serves the MCP adapter over stdio — the transport a local agent

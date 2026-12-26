@@ -25,6 +25,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -439,8 +440,8 @@ func TestScopeArgScopesOnlyFieldsTakingTheArgument(t *testing.T) {
 
 // TestNilOnErrorRecoversAPanickingResolver: a resolver that panics, and one
 // whose thunk does, each fail their own field with an error that carries
-// nothing of the panic, and are counted once each, though a type two schemas
-// share is wrapped twice (w36/016). Their siblings still resolve.
+// nothing of the panic, and are counted once each, though NilOnError ran for
+// two schemas that share the type (w36/016). Their siblings still resolve.
 func TestNilOnErrorRecoversAPanickingResolver(t *testing.T) {
 	crash := func() any { panic("panic-value-for-the-log-only") }
 	field := func(resolve func() any) *graphql.Field {
@@ -488,5 +489,52 @@ func TestNilOnErrorRecoversAPanickingResolver(t *testing.T) {
 	}
 	if got := counted() - before; got != 2 {
 		t.Errorf("counted %v panics, want 2", got)
+	}
+}
+
+// TestNilOnErrorWrapsASharedFieldOnce: a field of a type that every schema of
+// the process shares is wrapped for the first schema and left alone for each
+// later one, which would otherwise add a call to every resolve and write a
+// field the first may be serving (w34-routine/641). The later schema's own
+// fields are wrapped as the first's are.
+func TestNilOnErrorWrapsASharedFieldOnce(t *testing.T) {
+	var depth int
+	shared := graphql.NewObject(graphql.ObjectConfig{Name: "Shared", Fields: graphql.Fields{
+		"depth": {Type: graphql.Int, Resolve: func(graphql.ResolveParams) (any, error) {
+			depth = runtime.Callers(0, make([]uintptr, 1000))
+			return depth, nil
+		}},
+	}})
+	build := func() graphql.Schema {
+		t.Helper()
+		schema, err := graphql.NewSchema(graphql.SchemaConfig{Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+			"shared": {Type: shared, Resolve: func(graphql.ResolveParams) (any, error) { return struct{}{}, nil }},
+			"value":  {Type: shared, Resolve: func(graphql.ResolveParams) (any, error) { return struct{}{}, errors.New("refused") }},
+		}})})
+		if err != nil {
+			t.Fatal(err)
+		}
+		NilOnError(&schema)
+		return schema
+	}
+	query := func(schema graphql.Schema) int {
+		t.Helper()
+		depth = 0
+		res := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ shared { depth } value { depth } }`})
+		if data := res.Data.(map[string]any); depth == 0 || data["value"] != nil || len(res.Errors) != 1 {
+			t.Fatalf("answered %v %v, want the depth, and null for the refused value", res.Data, res.Errors)
+		}
+		return depth
+	}
+	first := build()
+	once := query(first)
+	for range 3 {
+		later := build()
+		if got := query(later); got != once {
+			t.Fatalf("a later schema resolves the shared field %d calls deep, want %d", got, once)
+		}
+	}
+	if got := query(first); got != once {
+		t.Errorf("building later schemas left the first resolving the shared field %d calls deep, want %d", got, once)
 	}
 }

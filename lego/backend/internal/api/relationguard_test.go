@@ -140,10 +140,14 @@ func TestFetchByNameUsesTheVerbsOwnRelation(t *testing.T) {
 	// single shared fake apiserver would let Delete (early, alphabetically) remove
 	// the very resource every later verb needs — silently emptying the sweep.
 	fixture := func(rec *relationRecorder) []any {
+		// Reconciled: a store that is not makes its connection info wait 5 s
+		// for the operator.
+		kv := ownedKV(name, "tea-b")
+		kv.Status.Phase = appv1alpha1.KVPhaseReady
 		return sweepableServices(&core.Base{
 			// Every named resource lives in tea-b — the caller's OTHER workspace — so
 			// every fetch-by-name takes the cross-workspace path this guard is about.
-			Client:    fakeClient(ownedApp(name, "tea-b"), ownedDB(name, "tea-b"), ownedKV(name, "tea-b")),
+			Client:    fakeClient(ownedApp(name, "tea-b"), ownedDB(name, "tea-b"), kv),
 			Namespace: "default",
 			Authz:     rec,
 			Workspace: twoWorkspaceResolver{},

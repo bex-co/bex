@@ -639,6 +639,11 @@ func toolResourceIsString(tool *mcp.Tool) bool {
 	if tool == nil || tool.InputSchema == nil {
 		return false
 	}
+	// Encoding each schema only to find no such property was most of what
+	// reading the registry cost.
+	if schema, ok := tool.InputSchema.(*jsonschema.Schema); ok && schema.Properties["resource"] == nil {
+		return false
+	}
 	raw, err := json.Marshal(tool.InputSchema)
 	if err != nil {
 		return false

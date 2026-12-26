@@ -469,6 +469,7 @@ func TestEachDeployRowOperationIsRefusedAsTheEleventh(t *testing.T) {
 	}
 	for _, c := range calls {
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
 			_, h, _ := renderRateServer(t, true)
 			if n := limited(t, h, 10, http.MethodPost, "/v1/services/srv-web/deploys", "token-a", `{}`); n != 0 {
 				t.Fatalf("%d of the first 10 deploys were rate limited", n)

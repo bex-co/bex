@@ -55,7 +55,11 @@ import (
 // refusal itself.
 func AddTool[In, Out any](s *mcp.Server, t *mcp.Tool, h mcp.ToolHandlerFor[In, Out], beforeWorkspace ...func(In) error) {
 	annotate(t)
+	built := t.InputSchema != nil
 	prepareInputSchema[In](t)
+	if built {
+		t.InputSchema = sharedInput(t.Name, t.InputSchema)
+	}
 	if rt := reflect.TypeFor[Out](); t.OutputSchema == nil && rt.Kind() != reflect.Pointer && rt != reflect.TypeFor[any]() {
 		t.OutputSchema = outputSchema(t.Name, rt)
 	}
@@ -157,6 +161,21 @@ func MetricsResourcePrefixKind(id string) (ids.Kind, bool) {
 		}
 	}
 	return ids.Kind{}, false
+}
+
+// builtInputs holds, per tool whose feature builds its input schema
+// (InputSchema), the first one it was registered with.
+var builtInputs sync.Map // tool name → *jsonschema.Schema
+
+// sharedInput is the first schema tool was registered with, when schema equals
+// it. A feature builds its schema anew for each server, and the SDK's
+// SchemaCache keys it by pointer: without this, every server a process builds
+// resolved it again and kept another copy for good (w34-routine/641).
+func sharedInput(tool string, schema any) any {
+	if first, _ := builtInputs.LoadOrStore(tool, schema); reflect.DeepEqual(first, schema) {
+		return first
+	}
+	return schema
 }
 
 // outputSchemas memoizes outputSchema per type, so every server built in one

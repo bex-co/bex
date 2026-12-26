@@ -19,6 +19,7 @@ package api
 import (
 	"fmt"
 	"os"
+	"runtime/debug"
 	"slices"
 	"strings"
 	"testing"
@@ -45,7 +46,14 @@ var conformanceRefusalOnly = map[string]string{}
 // unexercised (rendertest.RunSuite) or any served non-streaming Render
 // operation unvalidated: every test building its handler with buildHandler
 // feeds the tally.
+//
+// Collecting garbage was over a third of the package's CPU: each test builds
+// servers and drops them, on a small live heap. A higher GOGC than Go's 100
+// collects a quarter as often; the environment's own GOGC wins.
 func TestMain(m *testing.M) {
+	if os.Getenv("GOGC") == "" {
+		debug.SetGCPercent(400)
+	}
 	code := rendertest.RunSuite(m, rendertest.SuiteAPI)
 	if code == 0 && rendertest.FullPackageRun() {
 		if problems := checkRenderConformanceCoverage(); len(problems) > 0 {

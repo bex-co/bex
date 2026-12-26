@@ -27,6 +27,7 @@ import (
 	"net/http/httptest"
 	"sort"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -71,7 +72,7 @@ const mcpToolsListWireBudget = 256 << 10
 // within the wire budget, and it lists every tool the in-process client sees.
 func TestMCPToolsListIsCompressedJSONWithinBudget(t *testing.T) {
 	srv := fullyWiredServer()
-	h := withGzip(mcpStreamableHandler(srv.MCPServer(), mcpEndpoint{path: "/mcp"}))
+	h := withGzip(mcpStreamableHandler(srv.MCPServer, mcpEndpoint{path: "/mcp"}))
 
 	rec := postMCP(t, h, mcpToolsListBody, map[string]string{"Accept-Encoding": "gzip"})
 	if rec.Code != http.StatusOK {
@@ -138,7 +139,7 @@ func TestMCPToolsListIsCompressedJSONWithinBudget(t *testing.T) {
 // most of a second under bex-api's 200m CPU limit. Built once and served from
 // its encoded bytes it takes about 2,200.
 func TestMCPToolsListWorkIsBounded(t *testing.T) {
-	h := mcpStreamableHandler(fullyWiredServer().MCPServer(), mcpEndpoint{path: "/mcp"})
+	h := mcpStreamableHandler(fullyWiredServer().MCPServer, mcpEndpoint{path: "/mcp"})
 	allocs := testing.AllocsPerRun(5, func() {
 		if rec := postMCP(t, h, mcpToolsListBody, nil); rec.Code != http.StatusOK {
 			t.Fatalf("tools/list => %d", rec.Code)
@@ -153,7 +154,7 @@ func TestMCPToolsListWorkIsBounded(t *testing.T) {
 // answer, and calls a tool through it.
 func TestMCPClientReadsJSONAnswers(t *testing.T) {
 	srv := fullyWiredServer()
-	ts := httptest.NewServer(withGzip(mcpStreamableHandler(srv.MCPServer(), mcpEndpoint{path: "/mcp"})))
+	ts := httptest.NewServer(withGzip(mcpStreamableHandler(srv.MCPServer, mcpEndpoint{path: "/mcp"})))
 	defer ts.Close()
 	ctx := context.Background()
 	cs, err := mcp.NewClient(&mcp.Implementation{Name: "t", Version: "0"}, nil).
@@ -188,7 +189,7 @@ func progressServer() *mcp.Server {
 // lines (wait_agent_sessions') still arrive before the answer. Any other call
 // is one JSON body, as mcp-go answers a call that sends no notification.
 func TestMCPProgressCallKeepsEventStream(t *testing.T) {
-	h := withGzip(mcpStreamableHandler(progressServer(), mcpEndpoint{path: "/mcp"}))
+	h := withGzip(mcpStreamableHandler(sync.OnceValue(progressServer), mcpEndpoint{path: "/mcp"}))
 
 	rec := postMCP(t, h, `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"tick","arguments":{},"_meta":{"progressToken":"p1"}}}`,
 		map[string]string{"Accept-Encoding": "gzip"})
@@ -226,7 +227,7 @@ func TestMCPProgressCallKeepsEventStream(t *testing.T) {
 // predicate is structural, not textual: dropping the parse for the substring
 // prefilter would flip the decoy cells to the uncompressed stream.
 func TestMCPRoutingAgreesWithTheNotifier(t *testing.T) {
-	h := withGzip(mcpStreamableHandler(progressServer(), mcpEndpoint{path: "/mcp"}))
+	h := withGzip(mcpStreamableHandler(sync.OnceValue(progressServer), mcpEndpoint{path: "/mcp"}))
 	bodies := map[string]bool{
 		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"tick","arguments":{},"_meta":{"progressToken":"p1"}}}`:   true,
 		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"tick","arguments":{},"_meta":{"progressToken":7}}}`:      true,
@@ -284,8 +285,8 @@ func TestMCPNotificationReturnsEmpty202WithoutGzip(t *testing.T) {
 		name string
 		h    http.Handler
 	}{
-		{"/mcp", withGzip(mcpStreamableHandler(srv.MCPServer(), mcpEndpoint{path: "/mcp"}))},
-		{"/mcp/cloud-agents", withGzip(mcpStreamableHandler(srv.MCPToolsetServer(ToolsetCloudAgents), mcpEndpoint{path: cloudAgentsMountPath}))},
+		{"/mcp", withGzip(mcpStreamableHandler(srv.MCPServer, mcpEndpoint{path: "/mcp"}))},
+		{"/mcp/cloud-agents", withGzip(mcpStreamableHandler(func() *mcp.Server { return srv.MCPToolsetServer(ToolsetCloudAgents) }, mcpEndpoint{path: cloudAgentsMountPath}))},
 	}
 	notifications := []string{
 		`{"jsonrpc":"2.0","method":"notifications/initialized"}`,
@@ -514,6 +515,7 @@ func TestMCPGetHoldsTheListeningStream(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			t.Parallel()
 			returned := make(chan struct{}, 2)
 			ts := httptest.NewUnstartedServer(metrics.Middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				handler.ServeHTTP(w, r)

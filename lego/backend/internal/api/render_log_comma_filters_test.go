@@ -142,9 +142,12 @@ func TestRenderLogReadsSplitACommaJoinedFilterValueAsRendersDo(t *testing.T) {
 	// The tail splits alike: it streams a list, and judges each part before
 	// it streams.
 	for _, query := range []string{"resource=srv-1,srv-2", "resource=srv-1&type=request,app", "resource=srv-1&level=,", "resource=srv-1&task=,", "resource=srv-1&taskRun=,"} {
-		if status, body := p.tail("ownerId=tea-a&" + query); status != http.StatusOK || strings.Contains(body, "invalid") || strings.Contains(body, "not supported") {
-			t.Errorf("GET /logs/subscribe?%s = %d %s, want it to stream", query, status, body)
-		}
+		t.Run("tail "+query, func(t *testing.T) {
+			t.Parallel()
+			if status, body := p.tail("ownerId=tea-a&" + query); status != http.StatusOK || strings.Contains(body, "invalid") || strings.Contains(body, "not supported") {
+				t.Errorf("GET /logs/subscribe?%s = %d %s, want it to stream", query, status, body)
+			}
+		})
 	}
 	for query, want := range map[string]struct {
 		status int

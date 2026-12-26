@@ -33,7 +33,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-// mcpStreamableHandler serves srv over the stateless streamable-HTTP
+// mcpStreamableHandler serves an MCP server over the stateless streamable-HTTP
 // transport and answers the way Render's MCP server does (w4/779).
 //
 // render-oss/render-mcp-server runs mark3labs/mcp-go, whose POST handler
@@ -51,10 +51,12 @@ import (
 // Cloudflare from compressing it either. Taking 1–12 s to arrive, it was most
 // of the wait that made Claude Code and OpenCode give up on bex's tools.
 // As JSON, withGzip sends it as about 100 KB.
-func mcpStreamableHandler(srv *mcp.Server, at mcpEndpoint) http.Handler {
-	server := func(*http.Request) *mcp.Server { return srv }
-	stream := mcp.NewStreamableHTTPHandler(server, &mcp.StreamableHTTPOptions{Stateless: true})
-	single := mcp.NewStreamableHTTPHandler(server, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
+//
+// Each POST asks server for the server, so mounting the handler builds none.
+func mcpStreamableHandler(server func() *mcp.Server, at mcpEndpoint) http.Handler {
+	get := func(*http.Request) *mcp.Server { return server() }
+	stream := mcp.NewStreamableHTTPHandler(get, &mcp.StreamableHTTPOptions{Stateless: true})
+	single := mcp.NewStreamableHTTPHandler(get, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.Method {
 		case http.MethodPost:

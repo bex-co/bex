@@ -310,8 +310,11 @@ func TestRenderMetricsAndLogReadsReadABlankPaddedOrRepeatedRegionAsRendersDo(t *
 		"resource=" + webA + "&region=oregon&region=",
 		"project=" + prjA + "&filterDocument=" + `%7B%22version%22%3A1%2C%22filters%22%3A%5B%5D%7D` + "&region=mars&region=oregon",
 	} {
-		if status, _, body := read("/v1/logs/subscribe?ownerId=" + ws + "&" + query); status != http.StatusOK || strings.Contains(body, "region") {
-			t.Errorf("GET /logs/subscribe?%s = %d %s, want it to stream", query, status, body)
-		}
+		t.Run("tail "+query, func(t *testing.T) {
+			t.Parallel()
+			if status, _, body := read("/v1/logs/subscribe?ownerId=" + ws + "&" + query); status != http.StatusOK || strings.Contains(body, "region") {
+				t.Errorf("GET /logs/subscribe?%s = %d %s, want it to stream", query, status, body)
+			}
+		})
 	}
 }

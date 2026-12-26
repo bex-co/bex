@@ -120,8 +120,8 @@ func TestCloudAgentsToolsetRefusesToolsOutsideIt(t *testing.T) {
 
 func TestCloudAgentsToolsetWireUnknownToolReturnsInvalidParams(t *testing.T) {
 	srv := fullyWiredServer()
-	mcpHandler := mcpStreamableHandler(srv.MCPServer(), mcpEndpoint{path: "/mcp"})
-	cloudAgentsHandler := mcpStreamableHandler(srv.MCPToolsetServer(ToolsetCloudAgents), mcpEndpoint{path: cloudAgentsMountPath})
+	mcpHandler := mcpStreamableHandler(srv.MCPServer, mcpEndpoint{path: "/mcp"})
+	cloudAgentsHandler := mcpStreamableHandler(func() *mcp.Server { return srv.MCPToolsetServer(ToolsetCloudAgents) }, mcpEndpoint{path: cloudAgentsMountPath})
 
 	cases := []struct {
 		name        string

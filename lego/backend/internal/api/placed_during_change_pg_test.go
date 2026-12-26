@@ -165,6 +165,9 @@ func newDuringChange(t *testing.T, pool *pgxpool.Pool, project store.Project, pr
 	replica := func(cl client.Client, own *store.PGStore, envs environments.EnvironmentStore, rules rulesStore) (http.Handler, *Server) {
 		base := serverBase(t, own)
 		base.Client = cl
+		// The caller owns the other subtests' workspaces too; a call that
+		// names none runs in this one.
+		base.Workspace = fakeWorkspace{"client-1": project.TenantID}
 		base.Authz = &placementRoleChecker{admin: true}
 		base.KeyCreators = coretest.KeyCreators{"client-1": "identity-1"}
 		base.WorkspaceIPRules = rules
@@ -304,7 +307,7 @@ func (f *duringChange) assertEnforced(t *testing.T, kind string, e store.Environ
 // does when the call failed at its next look at the environment and was sent
 // again.
 func TestAMemberPlacedDuringAChangeEnforcesWhatItsEnvironmentReadsPG(t *testing.T) {
-	pool, project := interruptible(t)
+	_, pool, st := ownerGuardPG(t)
 	changes := []struct {
 		what, body string
 		breaks     bool
@@ -361,7 +364,7 @@ func TestAMemberPlacedDuringAChangeEnforcesWhatItsEnvironmentReadsPG(t *testing.
 		for _, kind := range []string{"service", "Postgres", "Key Value"} {
 			name := how + " " + kind
 			t.Run(name, func(t *testing.T) {
-				f := newDuringChange(t, pool, project, strings.ToLower(strings.ReplaceAll(name, " ", "-")))
+				f := newDuringChange(t, pool, projectOfItsOwn(t, st), strings.ToLower(strings.ReplaceAll(name, " ", "-")))
 				t.Parallel()
 				for _, change := range changes {
 					for at, last := 0, 0; at <= last; at++ {

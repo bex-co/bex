@@ -24,6 +24,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -431,7 +432,7 @@ func TestAPanicWritingAnMCPAnswerIsSettled(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			logged := captureLog(t)
 			reg := prometheus.NewRegistry()
-			mcpHandler := mcpStreamableHandler(progressServer(), mcpEndpoint{path: "/mcp"})
+			mcpHandler := mcpStreamableHandler(sync.OnceValue(progressServer), mcpEndpoint{path: "/mcp"})
 			const crash = "Crash" // the header of a request whose answer crashes
 			server := httptest.NewServer(NewOriginMetrics(reg).Middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.Header.Get(crash) != "" {
@@ -490,7 +491,7 @@ func TestAPanicWritingAnMCPAnswerIsSettled(t *testing.T) {
 // this process (w36/029). `go test` runs the seeds, so an SDK upgrade does too.
 func FuzzMCPMessage(f *testing.F) {
 	srv := NewServer(&core.Base{Client: fakeClient(sampleApp("web")), Namespace: "default"}, Deps{})
-	h := mcpStreamableHandler(srv.MCPServer(), mcpEndpoint{path: "/mcp"})
+	h := mcpStreamableHandler(srv.MCPServer, mcpEndpoint{path: "/mcp"})
 	reg := prometheus.NewRegistry()
 	NewOriginMetrics(reg)
 	for _, message := range []string{

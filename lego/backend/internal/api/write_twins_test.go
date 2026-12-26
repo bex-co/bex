@@ -25,6 +25,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -530,10 +531,20 @@ func (c *contractHarness) resource(k resourceKind) (string, map[string]any) {
 var writeCensusPending = map[string]string{}
 
 func TestWriteFieldsMeanTheSameOnEverySurface(t *testing.T) {
+	var mu sync.Mutex
 	seen := map[string]bool{}
+	// After the parallel subtests, which start once this function returns.
+	t.Cleanup(func() {
+		for key, owner := range writeCensusPending {
+			if !seen[key] {
+				t.Errorf("writeCensusPending[%q] (%s) now agrees: remove it", key, owner)
+			}
+		}
+	})
 	for _, f := range allWriteFields(t) {
 		for _, in := range writeInputs(f.unknown) {
 			t.Run(f.name+" | "+in.name, func(t *testing.T) {
+				t.Parallel()
 				c := newContractHarness(t)
 				for _, s := range f.surfaces {
 					key := f.name + " | " + s.name + " | " + in.name
@@ -554,18 +565,15 @@ func TestWriteFieldsMeanTheSameOnEverySurface(t *testing.T) {
 						problem = fmt.Sprintf("omission changed %s from %q to %q", f.name, f.read(docBefore), f.read(docAfter))
 					}
 					if problem != "" {
+						mu.Lock()
 						seen[key] = true
+						mu.Unlock()
 						if _, owned := writeCensusPending[key]; !owned {
 							t.Errorf("%s: %s", key, problem)
 						}
 					}
 				}
 			})
-		}
-	}
-	for key, owner := range writeCensusPending {
-		if !seen[key] {
-			t.Errorf("writeCensusPending[%q] (%s) now agrees: remove it", key, owner)
 		}
 	}
 }
@@ -598,6 +606,7 @@ func TestWrittenValuesReadBackTheSameOnEverySurface(t *testing.T) {
 		for _, valid := range []string{f.valid, f.other} {
 			for _, s := range f.surfaces {
 				t.Run(f.name+" | "+valid+" | "+s.name, func(t *testing.T) {
+					t.Parallel()
 					c := newContractHarness(t)
 					out, _ := s.send(c, writeInput{set: true, value: "VALID"}, valid)
 					if out.refused {

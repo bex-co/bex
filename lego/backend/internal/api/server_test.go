@@ -37,11 +37,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/graphql-go/graphql"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/util/managedfields"
+	"k8s.io/client-go/applyconfigurations"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
@@ -87,19 +90,29 @@ import (
 
 const testToken = "secret-token"
 
-func testScheme() *runtime.Scheme {
+// testScheme is one scheme every test shares: nothing registers a type in it
+// later, and registering client-go's took longer than most fake clients' work.
+var testScheme = sync.OnceValue(func() *runtime.Scheme {
 	scheme := runtime.NewScheme()
 	_ = clientgoscheme.AddToScheme(scheme)
 	_ = appv1alpha1.AddToScheme(scheme)
 	return scheme
-}
+})
+
+// testTypeConverters are the type converters a fake client builds for itself
+// when it is given none, built once.
+var testTypeConverters = sync.OnceValue(func() []managedfields.TypeConverter {
+	scheme := runtime.NewScheme()
+	_ = clientgoscheme.AddToScheme(scheme)
+	return []managedfields.TypeConverter{applyconfigurations.NewTypeConverter(scheme), managedfields.NewDeducedTypeConverter()}
+})
 
 // fakeClient stamps creationTimestamp and managedFields like a real API server
 // (rendertest.Stamped) and returns managedFields as one does, so served
 // responses carry the createdAt and updatedAt Render requires and the response
 // validator in buildHandler sees production shapes.
 func fakeClient(objs ...client.Object) client.Client {
-	return fake.NewClientBuilder().WithScheme(testScheme()).
+	return fake.NewClientBuilder().WithScheme(testScheme()).WithTypeConverters(testTypeConverters()...).
 		WithObjects(rendertest.Stamped(objs...)...).
 		WithInterceptorFuncs(rendertest.StampOnCreate).WithReturnManagedFields().Build()
 }
@@ -180,6 +193,18 @@ func (deployHookStore) InsertServiceEventFact(context.Context, store.ServiceEven
 	return false, errors.New("unexpected InsertServiceEventFact")
 }
 
+// sharedGraphQLTypes are the types of a server with every feature. A feature
+// declares its types once per process, and the first schema that reaches one
+// fills it in. Once this server is composed, its signed-out schema included,
+// composing another only reads them, so parallel tests can do it side by side.
+var sharedGraphQLTypes = sync.OnceValues(func() (graphql.TypeMap, error) {
+	// As matrixServer: only the sandbox feature waits for a dependency.
+	srv := NewServer(&core.Base{Client: fakeClient(), Namespace: "default"}, Deps{SandboxClient: &sandbox.Client{}})
+	srv.HydraAdminURL = "http://hydra.invalid"
+	_, err := srv.composedMuxes()
+	return srv.schema.TypeMap(), err
+})
+
 // serverWith builds a fully wired, auth-gated handler over the given base + deps.
 func serverWith(t *testing.T, base *core.Base, d Deps) (http.Handler, *Server) {
 	t.Helper()
@@ -204,11 +229,21 @@ func serverWithKratos(t *testing.T, base *core.Base, d Deps, hydraURL, kratosURL
 // validated against the pinned schema (validatingRenderResponses): a test that
 // drives a route into a wrong-typed field, a missing required key or an
 // undocumented status fails, whatever the test itself asserts.
+// Parallel tests may call it (sharedGraphQLTypes).
 func buildHandler(t *testing.T, srv *Server) http.Handler {
 	t.Helper()
+	shared, err := sharedGraphQLTypes()
+	if err != nil {
+		t.Fatalf("a server with every feature: %v", err)
+	}
 	muxes, err := srv.composedMuxes()
 	if err != nil {
 		t.Fatalf("Handler: %v", err)
+	}
+	for name := range srv.schema.TypeMap() {
+		if shared[name] == nil {
+			t.Fatalf("GraphQL type %s is not in sharedGraphQLTypes: parallel tests that compose this server would race to fill it in", name)
+		}
 	}
 	return validatingRenderResponses(t, muxes.rest, srv.wrapMuxes(muxes), unconfiguredSources(srv)...)
 }
@@ -663,17 +698,22 @@ func mcpSession(t *testing.T, srv *Server) *mcp.ClientSession {
 }
 
 // TestHandlerBuildsTheOneMCPServerAtStartup (w5/107): Handler builds the MCP
-// server, so a broken tool schema fails at startup rather than on the first
-// /mcp request, and every later caller shares that instance instead of
-// registering every tool again.
+// server of each mount, so a broken tool schema fails at startup rather than
+// on the first request to it, and every later caller shares that instance
+// instead of registering every tool again. buildHandler builds neither, so a
+// test that sends no MCP request does not pay for them.
 func TestHandlerBuildsTheOneMCPServerAtStartup(t *testing.T) {
-	_, srv := serverWith(t, &core.Base{Client: fakeClient(), Namespace: "default"}, Deps{})
-	built := srv.mcpServer
-	if built == nil {
-		t.Fatal("Handler left the MCP server unbuilt")
+	srv := NewServer(&core.Base{Client: fakeClient(), Namespace: "default"}, Deps{})
+	srv.HydraAdminURL = fakeHydraURL(t)
+	if _, err := srv.Handler(); err != nil {
+		t.Fatal(err)
 	}
-	if srv.MCPServer() != built {
-		t.Fatal("MCPServer built another server")
+	built, toolset := srv.mcpServer, srv.toolsetServers[ToolsetCloudAgents]
+	if built == nil || toolset == nil {
+		t.Fatalf("Handler built the MCP server of /mcp: %t, of %s: %t; want both", built != nil, cloudAgentsMountPath, toolset != nil)
+	}
+	if srv.MCPServer() != built || srv.MCPToolsetServer(ToolsetCloudAgents) != toolset {
+		t.Fatal("a later caller got another MCP server")
 	}
 }
 
