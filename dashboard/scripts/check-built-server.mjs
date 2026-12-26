@@ -383,6 +383,11 @@ const ORY_ROUTE_FILES = new Set([
   "src/routes/setup.password.tsx",
 ]);
 
+// What an Ory route's chunks load beyond the eager ones (w22/139): Ory's text
+// in the dashboard's languages, its components and the page's own code. With
+// the package's 83 languages a sign-in page loaded 876 KiB; with 8, 171 to 195.
+const ORY_ROUTE_GZ6_BUDGET_BYTES = 200 * 1024;
+
 // The route files whose page code once sat in the entry because they exported
 // it; each must keep emitting its lazy `?tsr-split` chunk.
 const EXPECTED_SPLIT_ROUTES = [
@@ -446,21 +451,28 @@ function catalogChunks() {
 
 const kib = (bytes) => (bytes / 1024).toFixed(1);
 
+/** The JS files of the manifest records `keys` and every chunk they statically import. */
+function staticJsFiles(manifest, keys) {
+  const visited = new Set();
+  const files = new Set();
+  const walk = (key) => {
+    if (visited.has(key)) return;
+    visited.add(key);
+    const rec = manifest[key];
+    if (!rec) return;
+    if (rec.file?.endsWith(".js")) files.add(rec.file);
+    for (const imp of rec.imports ?? []) walk(imp);
+  };
+  keys.forEach(walk);
+  return files;
+}
+
 test("client entry and eager JS stay within gzip-6 budgets", () => {
   const { manifest, entryKey, entry } = readClientManifest();
 
   // The entry chunk and every chunk it statically imports (the vendor-*
   // chunks) load before hydration.
-  const visited = new Set();
-  const eagerFiles = [];
-  (function walkStatic(key) {
-    if (visited.has(key)) return;
-    visited.add(key);
-    const rec = manifest[key];
-    if (!rec) return;
-    if (rec.file?.endsWith(".js")) eagerFiles.push(rec.file);
-    for (const imp of rec.imports ?? []) walkStatic(imp);
-  })(entryKey);
+  const eagerFiles = [...staticJsFiles(manifest, [entryKey])];
 
   const sizes = new Map(eagerFiles.map((file) => [file, gzip6Length(file)]));
   const entryGz = sizes.get(entry.file);
@@ -528,6 +540,31 @@ test("OryLocales / @ory/elements-react is unreachable from entry and non-Ory rou
         queue.push(from);
       }
     }
+  }
+});
+
+test("each Ory route loads at most 200 KiB gz6 of JS beyond the eager chunks", () => {
+  const { manifest, entryKey } = readClientManifest();
+  const eager = staticJsFiles(manifest, [entryKey]);
+  for (const route of ORY_ROUTE_FILES) {
+    const keys = Object.keys(manifest).filter((key) =>
+      key.startsWith(`${route}?`),
+    );
+    assert.ok(keys.length > 0, `${route} has no chunk in the client manifest`);
+    const sizes = [...staticJsFiles(manifest, keys)]
+      .filter((file) => !eager.has(file))
+      .map((file) => [file, gzip6Length(file)])
+      .sort((a, b) => b[1] - a[1]);
+    const total = sizes.reduce((sum, [, size]) => sum + size, 0);
+    assert.ok(
+      total <= ORY_ROUTE_GZ6_BUDGET_BYTES,
+      `${route} loads ${kib(total)} KiB gz6 of JS beyond the eager chunks, exceeding ${kib(ORY_ROUTE_GZ6_BUDGET_BYTES)} KiB; largest: ${sizes
+        .slice(0, 3)
+        .map(([file, size]) => `${file} ${kib(size)} KiB`)
+        .join(
+          ", ",
+        )}. Ory's catalogs ship in SUPPORTED_LANGUAGES only (server/ory-locales.ts)`,
+    );
   }
 });
 
