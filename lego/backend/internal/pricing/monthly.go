@@ -273,6 +273,15 @@ func (s *Sheet) MonthlyEstimate(resources []MonthlyResource) MonthlyEstimate {
 		// "Instance $4.90 + Disk $0.18" over a $5.07 line. Summing cents
 		// keeps every displayed figure agreeing to the cent.
 		storageCents := int64(math.Round(storageUSD * 100))
+		if r.ResourceKind == store.ResourceKindService && r.StorageGB > 0 {
+			// The disk component bills on the disk_gb_hours meter, so
+			// price it at that basis (exactLineCents): the float product
+			// above lands below the half cent at some sizes (231 GB
+			// read $40.42 against the $40.43 bill).
+			if cents, ok := s.exactLineCents(store.UsageKindDiskGBSeconds, "", store.ResourceKindService, int64(r.StorageGB)*MonthSeconds); ok {
+				storageCents = cents
+			}
+		}
 		lineCents := instanceCents + storageCents
 
 		label := r.TierLabel
