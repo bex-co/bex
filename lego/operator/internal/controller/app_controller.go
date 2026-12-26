@@ -140,8 +140,8 @@ const (
 	// keeps silent on the deploy row.
 	reasonRolloutProgressing = "RolloutProgressing"
 
-	// reasonPublishFailed is a static site's publication failure: on Ready for a
-	// first publish, on ConditionRollout over a served release (w4/m155).
+	// reasonPublishFailed is a static site's publication failure: on
+	// ConditionRollout, and on Ready too for a first publish (failPublish).
 	reasonPublishFailed = "PublishFailed"
 
 	// reasonPublishing is a static site uploading a revision to the object
@@ -1260,7 +1260,8 @@ func (r *AppReconciler) resolveDeployImage(ctx context.Context, app *appv1alpha1
 	if directStaticPublish(app) {
 		// Direct static publishing has no OCI image, but ActiveRevision remains the
 		// success gate. Recording its source identity here is safe: a failed publish
-		// keeps the old ActiveRevision and is retried on the next reconcile.
+		// keeps the old ActiveRevision, and its verdict ends the release
+		// (failedPublish).
 		app.Status.ArtifactFingerprint = decision.desired.artifact
 		app.Status.ArtifactImage = ""
 		if r.Mode != ModeKubernetes {
@@ -4358,9 +4359,8 @@ func (r *AppReconciler) settleReady(ctx context.Context, app *appv1alpha1.App, d
 
 // clearRecoveredRolloutVerdict drops the Rollout verdict a served release
 // recorded against itself (an instance that could not pull its image or crashed
-// on a wake, a restart or a reschedule) once every instance is ready again, as
-// clearPublishVerdict does for a static site that publishes (w32/042). Left
-// behind, the verdict read as a failure of the release that serves, and
+// on a wake, a restart or a reschedule) once every instance is ready again
+// (w32/042). Left behind, the verdict read as a failure of the release that serves, and
 // meta.SetStatusCondition kept its transition time on every later False write,
 // so bex-api, which keys the served release's image_pull_failed by that time,
 // recorded one event for the release, ever. Dropped, the next failure is
@@ -5815,25 +5815,19 @@ func (r *AppReconciler) reconcileHostRedirects(ctx context.Context, app *appv1al
 
 // publishStaticRevision uploads one revision's output to the object store —
 // either extracted from the built image, or (direct publish, w9/010) cloned from
-// the repo when no build ran. It reports its own failure through r.fail, so a
-// non-nil error carries the reconcile result the caller must return; an
+// the repo when no build ran. It records its own failure (failPublish, r.fail,
+// or retryPublish for one that ran no Job), so a non-nil error carries the reconcile result the caller must return; an
 // in-flight publish returns RequeueAfter with a nil error, which the caller
 // treats the same way (round-13 #6: the reconcile NEVER blocks on the Job —
 // two slow tenant publishes must not occupy every App reconciler worker).
 func (r *AppReconciler) publishStaticRevision(ctx context.Context, app *appv1alpha1.App, image, rev string) (ctrl.Result, error) {
 	publishNamespace := r.buildNamespace(app.Namespace)
 	if err := validateAWSCredentialSecret(ctx, r.buildPlaneClient(), publishNamespace, r.StaticStore.Secret); err != nil {
-		return r.fail(ctx, app, "StaticCredentialUnavailable", fmt.Errorf("static publish %w", err))
+		return r.retryPublish(ctx, app, fmt.Errorf("static publish %w", err))
 	}
 	const publishingMessage = "Publishing static output to object store"
 	restore := staticRestoreSelection(app)
 	direct := restore == nil && image == ""
-	// A direct publish's clone is the site's build, so its phase follows the
-	// Job's progress below: a deploy row never moves back from
-	// update_in_progress to build_in_progress.
-	if !direct {
-		r.setPhase(ctx, app, appv1alpha1.PhaseDeploying, reasonPublishing, publishingMessage)
-	}
 	opts := publish.Options{
 		Image:        image,
 		PublishPath:  app.Spec.PublishPath,
@@ -5877,7 +5871,7 @@ func (r *AppReconciler) publishStaticRevision(ctx context.Context, app *appv1alp
 		// same seam the build plane uses).
 		if app.Spec.CloneSecret != "" && opts.Namespace != app.Namespace {
 			if err := r.copyCloneSecret(ctx, app, app.Namespace, opts.Namespace, app.Spec.CloneSecret); err != nil {
-				return r.fail(ctx, app, reasonPublishFailed, fmt.Errorf("relocating clone secret to %s: %w", opts.Namespace, err))
+				return r.retryPublish(ctx, app, fmt.Errorf("relocating clone secret to %s: %w", opts.Namespace, err))
 			}
 		}
 	} else {
@@ -5890,11 +5884,14 @@ func (r *AppReconciler) publishStaticRevision(ctx context.Context, app *appv1alp
 	// treats an App without it (and without any other publish trace) as
 	// having no object-store content to purge.
 	if err := r.markStaticPublishDispatched(ctx, app); err != nil {
-		return r.fail(ctx, app, reasonPublishFailed, fmt.Errorf("recording static publish dispatch: %w", err))
+		return r.retryPublish(ctx, app, fmt.Errorf("recording static publish dispatch: %w", err))
 	}
 	obs, err := publish.Ensure(ctx, opts)
+	if _, invalid := errors.AsType[*publish.InvalidError](err); invalid {
+		return r.failPublish(ctx, app, err)
+	}
 	if err != nil {
-		return r.fail(ctx, app, reasonPublishFailed, err)
+		return r.retryPublish(ctx, app, err)
 	}
 	// A direct publish's clone is the site's build, and its output reaches
 	// no build log: the deploy log writes Render's clone lines for it
@@ -5970,19 +5967,77 @@ const installHandoverRequeue = time.Second
 // rides ConditionRollout, release-scoped and in the same status write, so
 // bex-api still closes the deploy row update_failed with the exact reason —
 // publication is a rollout of the static release, not a build. A first publish
-// has nothing serving and stays a plain failure. Setup and infrastructure
-// exits (credentials, clone-secret relocation, Job creation) keep r.fail.
+// has nothing serving, so it is a plain failure beside the same record. The
+// record makes the release final (failedPublish). An exit before a Job runs is
+// not one: it stays open for a retry (retryPublish).
 func (r *AppReconciler) failPublish(ctx context.Context, app *appv1alpha1.App, err error) (ctrl.Result, error) {
-	if !releaseHasServed(app) {
-		return r.fail(ctx, app, reasonPublishFailed, err)
-	}
 	meta.SetStatusCondition(&app.Status.Conditions, metav1.Condition{
 		Type: appv1alpha1.ConditionRollout, Status: metav1.ConditionFalse, Reason: reasonPublishFailed,
 		Message: err.Error(), ObservedGeneration: releaseGeneration(app),
 	})
+	if !releaseHasServed(app) {
+		return r.fail(ctx, app, reasonPublishFailed, err)
+	}
 	// No Deployment to probe: a static site is parked only by suspension, and
 	// the static-server's resolver keeps a suspended site out of serving.
-	r.settlePriorRelease(ctx, app, "the latest publish failed", app.Spec.Suspended)
+	r.settlePriorRelease(ctx, app, latestPublishFailed, app.Spec.Suspended)
+	return ctrl.Result{}, err
+}
+
+// latestPublishFailed opens the Ready message of a static release whose
+// publish failed while the prior release serves.
+const latestPublishFailed = "the latest publish failed"
+
+// failedPublish is the recorded failure of a static site's current release, nil
+// when it has none: the Build condition for the tenant's own source, the
+// Rollout condition for the rest (failPublish). It is final, as a failed deploy
+// is on Render: the deploy closed on it, and publishing again once the failed
+// Job's TTL removed it ran the clone or the extraction anew and could put the
+// files live under that closed deploy (w4/877). Only a newer release publishes.
+func failedPublish(app *appv1alpha1.App) *metav1.Condition {
+	if c := meta.FindStatusCondition(app.Status.Conditions, appv1alpha1.ConditionBuild); c != nil && terminalBuildFailureRecorded(app) {
+		return c
+	}
+	if c := meta.FindStatusCondition(app.Status.Conditions, appv1alpha1.ConditionRollout); c != nil &&
+		c.Reason == reasonPublishFailed && rolloutFailedFor(app, releaseGeneration(app)) {
+		return c
+	}
+	return nil
+}
+
+// holdFailedPublish is a pass over a release whose publish failed. The release
+// that serves keeps following the App, its hosts, IP allow-list and suspension
+// among it. A first release has none, and its failure is recorded again so that
+// Ready describes the App's newest generation.
+func (r *AppReconciler) holdFailedPublish(ctx context.Context, app *appv1alpha1.App, failure *metav1.Condition) (ctrl.Result, error) {
+	if !releaseHasServed(app) {
+		res, _ := r.fail(ctx, app, failure.Reason, errors.New(failure.Message))
+		return res, nil
+	}
+	if _, _, err := r.holdPendingStaticArtifact(ctx, app, ctrl.Result{}); err != nil {
+		return ctrl.Result{}, err
+	}
+	failed := latestPublishFailed
+	if failure.Type == appv1alpha1.ConditionBuild {
+		failed = latestBuildFailed
+	}
+	r.settlePriorRelease(ctx, app, failed, app.Spec.Suspended)
+	return ctrl.Result{}, nil
+}
+
+// retryPublish keeps a release open whose publish could not start or be read: a
+// missing credential, a clone Secret that did not copy, a Job the API server
+// did not create. No step of the site ran, so the returned error has the
+// controller try again. A Failed phase would close the deploy at once, and the
+// retry would then publish under a deploy that reads failed (w4/877). In
+// Deploying bex-api shows the cause as the deploy's stall, and its gate, which
+// ends the release with the row, bounds the retries.
+func (r *AppReconciler) retryPublish(ctx context.Context, app *appv1alpha1.App, err error) (ctrl.Result, error) {
+	if apierrors.IsConflict(err) {
+		return ctrl.Result{}, err
+	}
+	shown, _ := customerFailure(ctx, app, appv1alpha1.ReasonPublishBlocked, err)
+	r.setPhase(ctx, app, appv1alpha1.PhaseDeploying, appv1alpha1.ReasonPublishBlocked, shown)
 	return ctrl.Result{}, err
 }
 
@@ -5999,7 +6054,6 @@ func recordStaticRevision(app *appv1alpha1.App, rev string, published bool) {
 	app.Status.ActiveRevision = rev
 	if published {
 		app.Status.StaticPrefix = appIdentity(app).StaticPrefix(rev)
-		clearPublishVerdict(app)
 	}
 	if published || (app.Status.ServedSettingsFingerprint == "" && !latestRequestCanceled(app)) {
 		app.Status.ServedSettingsFingerprint = app.Status.ReleaseSettingsFingerprint
@@ -6012,16 +6066,6 @@ func recordStaticRevision(app *appv1alpha1.App, rev string, published bool) {
 // so it holds the site well within it. It was 2 s, a second of every first
 // deploy that no reload needed (w37/m1139); a redeploy never waits on it.
 const staticHandoverDelay = time.Second
-
-// clearPublishVerdict drops a publication verdict for the release that just
-// published, e.g. after a retried publish Job succeeded for the same
-// generation; left behind it would read as this live release's failure.
-func clearPublishVerdict(app *appv1alpha1.App) {
-	if c := meta.FindStatusCondition(app.Status.Conditions, appv1alpha1.ConditionRollout); c != nil &&
-		c.Reason == reasonPublishFailed && c.ObservedGeneration == releaseGeneration(app) {
-		meta.RemoveStatusCondition(&app.Status.Conditions, appv1alpha1.ConditionRollout)
-	}
-}
 
 // reconcileStaticSite materializes a static_site: build → object store (the
 // publish plane), then serve the published revision from the shared
@@ -6060,11 +6104,14 @@ func (r *AppReconciler) reconcileStaticSite(ctx context.Context, app *appv1alpha
 	// would point the static-server at an empty prefix.
 	published, firstPublish := false, app.Status.ActiveRevision == ""
 	if app.Status.ActiveRevision != rev {
+		if failure := failedPublish(app); failure != nil {
+			return r.holdFailedPublish(ctx, app, failure)
+		}
 		res, err := r.publishStaticRevision(ctx, app, image, rev)
 		if err != nil || res.RequeueAfter > 0 {
 			// The revision that serves keeps following the App, its IP
-			// allow-list among it, while this one publishes or after its
-			// publish failed (w8/m460).
+			// allow-list among it, while this one publishes and on the pass
+			// that fails it (w8/m460); holdFailedPublish takes over from there.
 			if _, _, holdErr := r.holdPendingStaticArtifact(ctx, app, ctrl.Result{}); holdErr != nil && err == nil {
 				err = holdErr
 			}
@@ -8761,7 +8808,7 @@ func (r *AppReconciler) fail(ctx context.Context, app *appv1alpha1.App, reason s
 		// Only over a release that actually served; otherwise this is a plain
 		// failure, not a deploy fact on top of a running service (w1/m160).
 		if releaseHasServed(app) {
-			r.settleFailureOverPriorRelease(ctx, app, "the latest build failed")
+			r.settleFailureOverPriorRelease(ctx, app, latestBuildFailed)
 			return ctrl.Result{}, err
 		}
 	}
@@ -8837,6 +8884,10 @@ func (r *AppReconciler) failStep(ctx context.Context, app *appv1alpha1.App, err 
 	}
 	return ctrl.Result{}, err
 }
+
+// latestBuildFailed opens the Ready message of a release whose build failed
+// while the prior release serves.
+const latestBuildFailed = "the latest build failed"
 
 // settleFailureOverPriorRelease stamps the terminal status for a build,
 // pre-deploy or rollout failure while an earlier release is still the truthful
@@ -9457,7 +9508,7 @@ func (r *AppReconciler) holdServingRelease(ctx context.Context, app *appv1alpha1
 	failed := ""
 	switch {
 	case terminalBuildFailureRecorded(app):
-		failed = "the latest build failed"
+		failed = latestBuildFailed
 	case imageReadFailureRecorded(app):
 		failed = imageReadFailed
 	}

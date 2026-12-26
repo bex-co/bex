@@ -229,3 +229,26 @@ func TestDirectPublishFirstSeenFailedReportsTheCloneAsItsBuild(t *testing.T) {
 		}
 	}
 }
+
+// w4/877: a publish that could not start is retried by the operator, so its
+// deploy stays open and says why, and a close at the gate keeps that cause.
+func TestABlockedStaticPublishKeepsItsDeployOpen(t *testing.T) {
+	const gen = int64(3)
+	const cause = "static publish credential Secret bex-build/static-s3 is unavailable"
+	app := republishedStaticSite(gen, "")
+	app.Status.Phase = appv1alpha1.PhaseDeploying
+	app.Status.Conditions = []metav1.Condition{{
+		Type: appv1alpha1.ConditionReady, Status: metav1.ConditionFalse,
+		Reason: appv1alpha1.ReasonPublishBlocked, Message: cause, ObservedGeneration: app.Generation,
+	}}
+	open := Deploy{Generation: gen, Status: DeployUpdateInProgress}
+	if got := observedDeployStatus(open, app, false); got != DeployUpdateInProgress {
+		t.Errorf("status = %q, want the deploy open while the operator retries", got)
+	}
+	if !gateAbandonsRollout(open, app, observedDeployStatus(open, app, true), true) {
+		t.Error("the gate closed the deploy without ending its release, so a later retry could publish it")
+	}
+	if got, _ := deployCloseFailureReason(app, open, DeployUpdateFailed, true); got != cause {
+		t.Errorf("close reason = %q, want %q", got, cause)
+	}
+}

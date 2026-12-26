@@ -3974,6 +3974,7 @@ func TestDeployStallReasonOnlyForActionableDiagnoses(t *testing.T) {
 		// A registry wait is retried, but never silent (w4/m243 t013).
 		{"registry rate limited", appAt(appv1alpha1.ReasonImageRegistryRateLimited, "Waiting for the image registry: it rate-limited", metav1.ConditionFalse, 5), "Waiting for the image registry: it rate-limited"},
 		{"registry unavailable", appAt(appv1alpha1.ReasonImageRegistryUnavailable, "Waiting for the image registry to answer", metav1.ConditionFalse, 5), "Waiting for the image registry to answer"},
+		{"static publish blocked (w4/877)", appAt(appv1alpha1.ReasonPublishBlocked, "static publish credential Secret is unavailable", metav1.ConditionFalse, 5), "static publish credential Secret is unavailable"},
 		// Ordinary progress must stay silent, or every healthy deploy reads
 		// as stalled for its whole rollout.
 		{"progressing", appAt("RolloutProgressing", "waiting for pods", metav1.ConditionFalse, 5), ""},

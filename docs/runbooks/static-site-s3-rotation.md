@@ -31,7 +31,7 @@ Ship through the normal signed `deploy (bex via Argo)` workflow. It rolls the op
 - static-server `envFrom.secretRef=bex-static-read-s3` in `bex-system`;
 - static-server startup list check and pre-Job publisher-Secret validation.
 
-During rollout, the already-published revision stays in the private bucket. If the new reader cannot start, restore the previous deployment digest and its `static-s3` reference before touching the old Secret. If the manager reports `StaticCredentialUnavailable`, restore its prior digest/config and leave the new identities active but unused.
+During rollout, the already-published revision stays in the private bucket. If the new reader cannot start, restore the previous deployment digest and its `static-s3` reference before touching the old Secret. If the manager reports `PublishBlocked`, restore its prior digest/config and leave the new identities active but unused.
 
 After both workloads are Ready:
 

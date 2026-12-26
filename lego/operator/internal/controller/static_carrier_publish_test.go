@@ -90,3 +90,34 @@ func TestOnlyACarriersExtractRunsBesideTheUpload(t *testing.T) {
 		})
 	}
 }
+
+// A publish whose input Ensure refuses ends its release at once: no retry of
+// the same release could start it, so holding the deploy open would only delay
+// its failure (w4/877).
+func TestAPublishThatCannotEverStartEndsItsRelease(t *testing.T) {
+	const namespace = "builds"
+	app := &appv1alpha1.App{
+		ObjectMeta: metav1.ObjectMeta{Name: "site", Namespace: namespace, UID: "uid-site"},
+		Spec: appv1alpha1.AppSpec{Type: appv1alpha1.TypeStaticSite, Repo: "https://github.com/bex-co/site", PublishPath: "dist",
+			ReleaseConfig: &appv1alpha1.ReleaseConfigReference{Generation: 3, StaticPrefix: "other-site/rev-1/"}},
+		Status: appv1alpha1.AppStatus{ReleaseGeneration: 3, ActiveRevision: "rev-2"},
+	}
+	app.Annotations = map[string]string{appv1alpha1.AnnotationReleaseGeneration: "3"}
+	cl := fake.NewClientBuilder().WithScheme(deletionScheme(t)).
+		WithObjects(app, staticPurgeCreds(namespace)).WithStatusSubresource(&appv1alpha1.App{}).Build()
+	r := &AppReconciler{Client: cl, Scheme: cl.Scheme(), Mode: ModeKubernetes,
+		StaticStore: publish.Store{Bucket: "static", Endpoint: "https://s3.example", Secret: "static-creds"}}
+	if err := cl.Get(t.Context(), types.NamespacedName{Namespace: namespace, Name: app.Name}, app); err != nil {
+		t.Fatal(err)
+	}
+	if staticRestoreSelection(app) == nil {
+		t.Fatal("the fixture's release does not restore a publication")
+	}
+
+	if _, err := r.publishStaticRevision(t.Context(), app, "", "rev-3"); err == nil {
+		t.Fatal("a publication of another App's was accepted")
+	}
+	if failure := failedPublish(app); failure == nil || !strings.Contains(failure.Message, "not one of this App's revisions") {
+		t.Fatalf("recorded failure = %+v, want the release ended with the refusal", failure)
+	}
+}

@@ -406,9 +406,9 @@ const ConditionBuild = "Build"
 // ProgressDeadlineExceeded when nothing was found)
 // and its user-facing text as Message. Bounded to one slot like ConditionBuild.
 //
-// A static site's rollout is its publication (w4/m155): a terminal publish
-// failure over a served revision is recorded here with Reason PublishFailed,
-// and a later successful publish of the same generation removes it.
+// A static site's rollout is its publication (w4/m155): a publish that failed,
+// over a served revision or on a first deploy, is recorded here with Reason
+// PublishFailed. It is final: that release is never published again (w4/877).
 //
 // A first release that never served records its failed rollout here too
 // (w1/m179), with the same Reason and Message as its Ready condition. The
@@ -705,6 +705,10 @@ const (
 	// deploy's stall reason, so the wait is never silent (w4/m243 t013).
 	ReasonImageRegistryRateLimited = "ImageRegistryRateLimited"
 	ReasonImageRegistryUnavailable = "ImageRegistryUnavailable"
+	// ReasonPublishBlocked names a static site's deploy whose publish could not
+	// start yet; the operator retries it. bex-api shows the message as the
+	// deploy's stall reason (w4/877).
+	ReasonPublishBlocked = "PublishBlocked"
 	// ReasonDatastorePending holds a deploy before pre-deploy and workload
 	// dispatch while a linked Database or KeyValue created alongside it is
 	// still provisioning (w6/184). bex-api projects it as queued and narrates

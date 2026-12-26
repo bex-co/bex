@@ -706,7 +706,7 @@ var _ = Describe("reconciling a static_site App", func() {
 			Name: appv1alpha1.StaticPublicationRecordName(name, 4), Namespace: ns}, &rec))).To(BeTrue())
 	})
 
-	It("fails before dispatch when the publish credential Secret is missing", func() {
+	It("waits before dispatch when the publish credential Secret is missing", func() {
 		const name = "site-no-publish-credential"
 		nn := types.NamespacedName{Name: name, Namespace: ns}
 		app := &appv1alpha1.App{
@@ -720,10 +720,10 @@ var _ = Describe("reconciling a static_site App", func() {
 		reconcileFailing(staticReconciler(), nn)
 
 		Expect(k8sClient.Get(ctx, nn, app)).To(Succeed())
-		Expect(app.Status.Phase).To(Equal(appv1alpha1.PhaseFailed))
+		Expect(app.Status.Phase).To(Equal(appv1alpha1.PhaseDeploying), "nothing ran, so the deploy stays open for the retry (w4/877)")
 		Expect(app.Status.Conditions).To(ContainElement(And(
 			HaveField("Type", "Ready"),
-			HaveField("Reason", "StaticCredentialUnavailable"),
+			HaveField("Reason", appv1alpha1.ReasonPublishBlocked),
 			HaveField("Message", ContainSubstring("static publish credential Secret default/static-s3 is unavailable")),
 		)))
 		var publishJob batchv1.Job

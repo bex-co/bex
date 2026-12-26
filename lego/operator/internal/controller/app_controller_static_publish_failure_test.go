@@ -17,8 +17,6 @@ limitations under the License.
 package controller
 
 import (
-	"testing"
-
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/meta"
@@ -215,29 +213,3 @@ var _ = Describe("a failed static publish over a served release (w4/m155)", func
 		expectVerdict(platformGen, "could not be uploaded")
 	})
 })
-
-// A retried publish Job that succeeds for the same generation must not leave
-// that generation's failure verdict on the now-live release; another
-// generation's verdict, or a non-publish rollout verdict, is not ours to drop.
-func TestClearPublishVerdictOnlyForThePublishedRelease(t *testing.T) {
-	for _, tc := range []struct {
-		name   string
-		reason string
-		gen    int64
-		kept   bool
-	}{
-		{"same release", reasonPublishFailed, 4, false},
-		{"older release", reasonPublishFailed, 3, true},
-		{"rollout verdict", "ImagePullBackOff", 4, true},
-	} {
-		app := &appv1alpha1.App{}
-		app.Status.ReleaseGeneration = 4
-		app.Status.Conditions = []metav1.Condition{{
-			Type: appv1alpha1.ConditionRollout, Status: metav1.ConditionFalse, Reason: tc.reason, ObservedGeneration: tc.gen,
-		}}
-		clearPublishVerdict(app)
-		if kept := meta.FindStatusCondition(app.Status.Conditions, appv1alpha1.ConditionRollout) != nil; kept != tc.kept {
-			t.Errorf("%s: kept = %v, want %v", tc.name, kept, tc.kept)
-		}
-	}
-}

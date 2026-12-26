@@ -845,7 +845,7 @@ install_zot() {
 # (config/manager BEX_STATIC_S3_*), with a write/delete identity in
 # bex-build/bex-static-publish-s3 and the static-server's read-only identity in
 # bex-system/bex-static-read-s3. The mock had neither a store nor the Secrets,
-# so every dev-N static site failed with StaticCredentialUnavailable and
+# so every dev-N static site failed with an unavailable publish credential and
 # bex-static-server sat at 0/2 (w2/076, w2/m293). This installs a local
 # S3-compatible store in its place: MinIO, digest-pinned (the community image
 # is frozen at Bitnami's legacy archive, built from MinIO's own release), with

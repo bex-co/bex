@@ -384,7 +384,7 @@ func Ensure(ctx context.Context, o Options) (Observation, error) {
 		if escapes, ok := errors.AsType[*escapeError](err); ok {
 			return Observation{Phase: PhaseFailed, Message: escapes.userMessage(), UserError: true}, nil
 		}
-		return Observation{}, err
+		return Observation{}, &InvalidError{err}
 	}
 
 	owned := execution.ArtifactIdentity{Name: o.AppID, UID: o.AppUID, Workspace: o.Workspace, Namespace: o.AppNamespace}
@@ -852,6 +852,13 @@ func (e *escapeError) userMessage() string {
 	}
 	return fmt.Sprintf("the publish directory %q is outside the repository (it is resolved from the Root Directory %q)", e.publishPath, e.rootDir)
 }
+
+// InvalidError is Ensure refusing its input: no retry of the same release can
+// succeed.
+type InvalidError struct{ err error }
+
+func (e *InvalidError) Error() string { return e.err.Error() }
+func (e *InvalidError) Unwrap() error { return e.err }
 
 // validate holds Ensure's input rules (formerly Publish's prologue).
 func validate(o Options) error {

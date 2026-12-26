@@ -3562,7 +3562,7 @@ func stallDiagnosis(reason string) bool {
 		appv1alpha1.ReasonRolloutBlockedByQuota, appv1alpha1.ReasonUnschedulable,
 		appv1alpha1.ReasonContainerCreating, appv1alpha1.ReasonServedReleaseCannotStart,
 		appv1alpha1.ReasonImageRegistryRateLimited, appv1alpha1.ReasonImageRegistryUnavailable,
-		appv1alpha1.ReasonDatastorePending, appv1alpha1.ReasonServicePending:
+		appv1alpha1.ReasonDatastorePending, appv1alpha1.ReasonServicePending, appv1alpha1.ReasonPublishBlocked:
 		return true
 	}
 	return false
