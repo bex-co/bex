@@ -177,6 +177,10 @@ const (
 	ActionViewConnectionInfo = "view_connection_info"
 	ActionManageCredentials  = "manage_credentials"
 	ActionUpdateIPAllowList  = "update_ip_allow_list"
+	// Enabling a Key Value store's internal authentication: its own row,
+	// split from update_ip_allow_list (#633), because the two verbs meet
+	// different gates under dunning enforcement.
+	ActionEnableInternalAuth = "enable_internal_auth"
 	ActionViewEnvVars        = "view_env_vars"
 	ActionUpdateEnvVars      = "update_env_vars"
 	ActionDelete             = "delete"

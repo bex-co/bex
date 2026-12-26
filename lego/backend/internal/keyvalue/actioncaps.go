@@ -33,7 +33,14 @@ import (
 // (can_create, the PATCH's own permission since w9/m619) read the same way as
 // the verbs a protected environment keeps to Admins (w4/m594); the latter also
 // decides EnableInternalAuth, the same verb on the same permission, which the
-// dashboard's control reads (w36/m982). So does
+// dashboard's control reads (w36/m982) — but since the #633 split that control
+// reads its own enable_internal_auth row instead: EnableInternalAuth meets
+// the dunning gate while auth is off, where emptying the allow list
+// (withdrawing external access) stays open under enforcement, so one shared
+// precondition cannot name both. The enable row mirrors the verb's order:
+// already on, it is a no-op before either the protection or the billing
+// gate, so it reads ready there; off, it carries the restricted decision
+// plus the billing precondition. So does
 // delete (can_create, DeleteKeyValue's own permission, w4/724). There is
 // deliberately NO restart row: the verb does not exist for Key Value, and the
 // projection must not invent one (an absent action means "does not exist for
@@ -72,12 +79,24 @@ func (s *Service) ActionCapabilities(ctx context.Context, name string) ([]core.A
 	credentials, _ := core.RestrictedDecision(core.VerbViewCredentials, credentialsBase, protected, admin)
 	create := keyGrant(s.CanDecisionOn(ctx, core.RelCanCreate, workspace), core.KeyKeyValueManage)
 	accessControl, _ := core.RestrictedDecision(core.VerbChangeAccessControl, create, protected, admin)
+	// EnableInternalAuth's own row (#633 split): the verb answers the
+	// current view before either gate once auth is on, so only the off
+	// state carries the restricted decision and the dunning precondition
+	// the verb meets there.
+	enableInternalAuth := accessControl
+	enablePre := ""
+	if kv.Spec.InternalAuth {
+		enableInternalAuth = create
+	} else if enableInternalAuth.Allowed() {
+		enablePre = core.BillingPrecondition(s.RequireBillingMutation(ctx, kv.Labels[core.LabelTenant]))
+	}
 	remove, _ := core.RestrictedDecision("delete", create, protected, admin)
 	return []core.ActionDecision{
 		core.DecideAction(core.ActionSuspend, suspend, suspendPre),
 		core.DecideAction(core.ActionResume, resume, resumePre),
 		core.DecideAction(core.ActionViewConnectionInfo, credentials, ""),
 		core.DecideAction(core.ActionUpdateIPAllowList, accessControl, ""),
+		core.DecideAction(core.ActionEnableInternalAuth, enableInternalAuth, enablePre),
 		core.DecideAction(core.ActionDelete, remove, ""),
 	}, nil
 }
