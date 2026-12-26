@@ -39,7 +39,7 @@ import (
 func (e *retainEnv) sshGateway(t *testing.T) (*SSHResolver, *int) {
 	t.Helper()
 	asked := 0
-	srv := httptest.NewServer(&agentsession.SessionSandboxHandler{Secret: []byte("exec-secret"), Closing: e.svc.SandboxClosing, Nonce: e.pg})
+	srv := httptest.NewServer(e.svc.SessionSandboxHandler([]byte("exec-secret"), e.pg))
 	t.Cleanup(srv.Close)
 	client := &agentsession.SessionSandboxClient{URL: srv.URL, Secret: []byte("exec-secret")}
 	return &SSHResolver{Base: &core.Base{Authz: e.svc.Authz}, Store: e.pg,
@@ -151,7 +151,7 @@ func TestALoginAsksWhetherAFinishedSessionsSandboxIsClosingPG(t *testing.T) {
 	if out := e.wake(t, waker, "alice", keys["alice"]); out.Phase != PhaseResuming || len(*pending) != 1 {
 		t.Fatalf("wake = %+v with %d starts, want resuming with one", out, len(*pending))
 	}
-	if closed, err := e.svc.SandboxClosing(context.Background(), e.id, closing); err != nil || !closed {
+	if closed, err := e.svc.namedSandboxClosing(context.Background(), e.id, closing); err != nil || !closed {
 		t.Fatalf("a sandbox the session no longer names = closing %t / %v, want it closing", closed, err)
 	}
 	if _, err := e.pg.SettleAgentSessionEditorStart(context.Background(), e.id); err != nil {

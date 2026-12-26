@@ -50,8 +50,8 @@ type SessionSandboxResponse struct {
 	Closing   bool   `json:"closing"`
 }
 
-// SessionSandboxHandler serves InternalSessionSandboxPath. Closing is
-// agentsessions.Service.SandboxClosing; nil answers 503.
+// SessionSandboxHandler serves InternalSessionSandboxPath
+// (agentsessions.Service.SessionSandboxHandler). A nil Closing answers 503.
 type SessionSandboxHandler struct {
 	Secret  []byte
 	Closing func(ctx context.Context, sessionID, sandboxID string) (bool, error)

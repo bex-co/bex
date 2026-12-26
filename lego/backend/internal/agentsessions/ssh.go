@@ -53,8 +53,9 @@ type SSHResolver struct {
 	*core.Base
 	Store SSHSessionReader
 	// Closing asks bex-api whether the sandbox a finished session names is
-	// closing (Service.SandboxClosing, agentsession.SessionSandboxClient). nil,
-	// or no answer, opens the sandbox the session names.
+	// closing (Service.SessionSandboxHandler, through
+	// agentsession.SessionSandboxClient). nil, or no answer, opens the sandbox
+	// the session names.
 	Closing func(ctx context.Context, sessionID, sandboxID string) (bool, error)
 }
 

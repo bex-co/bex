@@ -568,7 +568,7 @@ func main() {
 				view, err := agents.Resume(ctx, sessionID)
 				return view.Phase, err
 			}})
-		sessionSandboxes.set(&agentsession.SessionSandboxHandler{Secret: []byte(cfg.SandboxExecSecret), Closing: agents.SandboxClosing, Nonce: st})
+		sessionSandboxes.set(agents.SessionSandboxHandler([]byte(cfg.SandboxExecSecret), st))
 	}
 	wireSandboxSSH(sandboxSSH, cfg, srv, st)
 	if st != nil && cfg.SandboxExecSecret != "" {

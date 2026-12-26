@@ -25,6 +25,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/bex-co/bex/lego/backend/internal/agentsession"
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 )
@@ -146,12 +147,17 @@ func (s *Service) sandboxClosing(ctx context.Context, record store.AgentSession)
 	return saving[record.ID]
 }
 
-// SandboxClosing answers the SSH gateway (agentsession.SessionSandboxHandler),
-// which reads a session but reaches no runtime: whether sandboxID, which it
-// read the session naming, is closing (sandboxClosing) or no longer the
-// session's. It starts nothing; a login that may wake the session does that
-// through Resume, as its caller.
-func (s *Service) SandboxClosing(ctx context.Context, sessionID, sandboxID string) (bool, error) {
+// SessionSandboxHandler answers the SSH gateway, which reads a session but
+// reaches no runtime, whether the sandbox a session names is closing. It
+// starts nothing; a login that may wake the session does that through Resume,
+// as its caller.
+func (s *Service) SessionSandboxHandler(secret []byte, nonce agentsession.NonceClaimer) *agentsession.SessionSandboxHandler {
+	return &agentsession.SessionSandboxHandler{Secret: secret, Closing: s.namedSandboxClosing, Nonce: nonce}
+}
+
+// namedSandboxClosing reports whether sandboxID, which the gateway read the
+// session naming, is closing (sandboxClosing) or no longer the session's.
+func (s *Service) namedSandboxClosing(ctx context.Context, sessionID, sandboxID string) (bool, error) {
 	if !s.enabled() {
 		return false, core.ErrAgentSessionsUnavailable
 	}
