@@ -309,16 +309,10 @@ func savedChangePending(app *appv1alpha1.App) bool {
 	return app.Status.UndeployedChanges || app.Annotations[appv1alpha1.AnnotationSavedConfigRevision] != ""
 }
 
-// servingConfigurationDiffers reports whether the serving release's
-// configuration differs from the saved one, and whether the container image
-// is the ONLY difference (w4/414's image_override reason).
-func (r *AppReconciler) servingConfigurationDiffers(ctx context.Context, app *appv1alpha1.App) (different, imageOnly bool, err error) {
-	different, imageOnly, _, err = r.servingConfiguration(ctx, app)
-	return different, imageOnly, err
-}
-
-// servingConfiguration is servingConfigurationDiffers, and the serving
-// release's record it compared, nil when it read none.
+// servingConfiguration reports whether the serving release's configuration
+// differs from the saved one, whether the container image is the ONLY
+// difference (w4/414's image_override reason), and the serving release's
+// record it compared, nil when it read none.
 func (r *AppReconciler) servingConfiguration(ctx context.Context, app *appv1alpha1.App) (different, imageOnly bool, rec *runtimeConfigRecord, err error) {
 	gen := successfulReleaseGeneration(app)
 	if gen <= 0 || !releaseHasServed(app) {

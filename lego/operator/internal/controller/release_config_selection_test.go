@@ -1133,3 +1133,10 @@ func TestRuntimeRecordOfASelectionHaltedBeforeDispatch(t *testing.T) {
 		t.Fatalf("registry wait: rec=%v err=%v, want the saved spec", rec, err)
 	}
 }
+
+// servingConfigurationDiffers is servingConfiguration without the record, for
+// the tests that read only the two answers.
+func (r *AppReconciler) servingConfigurationDiffers(ctx context.Context, app *appv1alpha1.App) (different, imageOnly bool, err error) {
+	different, imageOnly, _, err = r.servingConfiguration(ctx, app)
+	return different, imageOnly, err
+}
