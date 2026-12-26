@@ -970,11 +970,16 @@ func TestDelete_PurgerPhaseOrdering(t *testing.T) {
 // right subjects' cached resolutions without a real tenancy.Service.
 type fakeInvalidatingResolver struct {
 	fakeResolver
-	invalidated []string
+	invalidated            []string
+	invalidatedMemberships []string
 }
 
 func (r *fakeInvalidatingResolver) InvalidateTenant(subject string) {
 	r.invalidated = append(r.invalidated, subject)
+}
+
+func (r *fakeInvalidatingResolver) InvalidateMembership(subject, tenantID string) {
+	r.invalidatedMemberships = append(r.invalidatedMemberships, subject+":"+tenantID)
 }
 
 // TestDelete_InvalidatesEveryMemberTenantResolution guards the m13 live-verify
@@ -1005,6 +1010,15 @@ func TestDelete_InvalidatesEveryMemberTenantResolution(t *testing.T) {
 	}
 	if got := inv.invalidated; len(got) != 2 || got[0] != "user-a" || got[1] != "user-b" {
 		t.Fatalf("invalidated = %v, want [user-a user-b]", got)
+	}
+	// Delete ends every member's membership in the deleted workspace, so it
+	// evicts the positive membership cache too — otherwise IsMember keeps
+	// answering true for the deleted tenant for the rest of the TTL and a
+	// request naming it still resolves into a workspace that no longer
+	// exists (the cache invalidateResolution clears on every other exit).
+	wantMemberships := []string{"user-a:" + w.ID, "user-b:" + w.ID}
+	if got := inv.invalidatedMemberships; len(got) != 2 || got[0] != wantMemberships[0] || got[1] != wantMemberships[1] {
+		t.Fatalf("invalidatedMemberships = %v, want %v", got, wantMemberships)
 	}
 }
 

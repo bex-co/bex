@@ -848,6 +848,50 @@ func TestInvalidateTenantEvictsStaleCachedResolution(t *testing.T) {
 	}
 }
 
+// UnbindKey ends a key's membership in its workspace, so it evicts both
+// resolution caches like every other membership exit (members'
+// invalidateResolution): tenant resolution and the positive membership
+// entry. Without the eviction a synthetic subject whose client was just
+// unbound keeps resolving — TenantForKey and IsMember both answer from
+// the stale positives for the rest of core.PositiveTTL even though the
+// binding row is gone. The FGA tuple revoke still denies every verb; this
+// is about resolving to a workspace the key no longer belongs to.
+func TestUnbindKeyEvictsResolutionCaches(t *testing.T) {
+	st := newFakeTenantStore()
+	ts := NewTenantService(st, nil)
+	ctx := context.Background()
+
+	ten, err := st.CreateTenantWithMember(ctx, "identity-owner", store.PlanHobby)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ts.BindKey(ctx, "client-1", ten.ID, ""); err != nil {
+		t.Fatalf("BindKey: %v", err)
+	}
+	// Prime both caches the way live traffic does.
+	if tid, ok := ts.TenantForKey(ctx, "client-1"); !ok || tid != ten.ID {
+		t.Fatalf("prime TenantForKey: %q %v", tid, ok)
+	}
+	member, err := ts.IsMember(ctx, core.Identity{Subject: "client-1", Method: methodOAuth2}, ten.ID)
+	if err != nil || !member {
+		t.Fatalf("prime IsMember: %v %v", member, err)
+	}
+
+	if err := ts.UnbindKey(ctx, "client-1"); err != nil {
+		t.Fatalf("UnbindKey: %v", err)
+	}
+	if tid, ok := ts.TenantForKey(ctx, "client-1"); ok {
+		t.Errorf("TenantForKey after UnbindKey = %q true, want unbound (ok=false)", tid)
+	}
+	member, err = ts.IsMember(ctx, core.Identity{Subject: "client-1", Method: methodOAuth2}, ten.ID)
+	if err != nil {
+		t.Fatalf("IsMember after UnbindKey: %v", err)
+	}
+	if member {
+		t.Error("IsMember after UnbindKey = true, want false (membership ended)")
+	}
+}
+
 // --- Store-off fallback: NewTenantService(nil, ...) must be inert ---
 
 func TestNewTenantServiceNilStoreReturnsNilResolver(t *testing.T) {

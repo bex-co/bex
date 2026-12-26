@@ -351,6 +351,29 @@ func TestAccountOffboarderStopsTheMembersAgentSessions(t *testing.T) {
 	}
 }
 
+// The account offboarder ends a membership like Remove and Leave do, so it
+// evicts both resolution caches invalidateResolution clears: the tenant
+// resolution AND the positive membership entry. Evicting only the first
+// leaves IsMember answering true for a workspace the subject just left,
+// so a request naming it still resolves into it for the rest of the TTL
+// (the w5/m102 symptom the leave path was fixed for).
+func TestAccountOffboarderEvictsBothResolutionCaches(t *testing.T) {
+	st := leaveFixture(t)
+	g := newFakeGranter()
+	g.tuples[key("developer", "tea-1", "user:dev-1")] = true
+	resolver := &recordingResolver{}
+	off := AccountOffboarder{Store: accountStoreOver{st}, Revoker: g, Workspace: resolver}
+	if err := off.Remove(context.Background(), "tea-1", "dev-1"); err != nil {
+		t.Fatalf("offboard: %v", err)
+	}
+	if !reflect.DeepEqual(resolver.invalidatedTenants, []string{"dev-1"}) {
+		t.Errorf("tenant resolutions evicted = %v, want [dev-1]", resolver.invalidatedTenants)
+	}
+	if !reflect.DeepEqual(resolver.invalidatedMemberships, []string{"dev-1:tea-1"}) {
+		t.Errorf("memberships evicted = %v, want [dev-1:tea-1]", resolver.invalidatedMemberships)
+	}
+}
+
 // refusingTwoFactorGate stands in for a workspace that requires 2FA and a
 // member who has none: it refuses every workspace.
 type refusingTwoFactorGate struct{}

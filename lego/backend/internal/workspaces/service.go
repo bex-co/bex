@@ -319,9 +319,14 @@ type EnterpriseEntitlement interface {
 // the delete re-resolves instead of riding a stale positive TTL entry that
 // still names the just-deleted tenant (core.PositiveTTL, up to 30s) — the
 // window that made List (below) 403 immediately after a self-delete even
-// though the caller still owned another workspace.
+// though the caller still owned another workspace. Delete ends every
+// member's membership in the tenant, so it evicts the positive membership
+// cache too (InvalidateMembership), as members' invalidateResolution does
+// on every other exit — otherwise IsMember keeps answering true for the
+// deleted tenant for the rest of the TTL.
 type TenantResolutionInvalidator interface {
 	InvalidateTenant(subject string)
+	InvalidateMembership(subject, tenantID string)
 }
 
 // WorkspacePurger tears down one class of a deleted workspace's resources that
@@ -2099,6 +2104,7 @@ func (s *Service) deleteWorkspace(ctx context.Context, id string) error {
 			}
 			if inv != nil {
 				inv.InvalidateTenant(m.Subject)
+				inv.InvalidateMembership(m.Subject, id)
 			}
 		}
 	}
