@@ -1033,7 +1033,7 @@ func TestExtractStepFailsAUserErrorForAMissingPublishDirectory(t *testing.T) {
 	o.PublishPath = "/app/dist"
 	for _, beside := range []bool{false, true} {
 		script := extractContainer(o, beside).Command[2]
-		for _, frag := range []string{`[ ! -d "$PUBLISH_PATH" ]`, "/dev/termination-log", "exit 65", `cp -a "$PUBLISH_PATH"/.`} {
+		for _, frag := range []string{`[ ! -d "$PUBLISH_PATH" ]`, "/dev/termination-log", "exit 65", `cp $keep "$PUBLISH_PATH"/.`} {
 			if !strings.Contains(script, frag) {
 				t.Errorf("extract script missing %q:\n%s", frag, script)
 			}

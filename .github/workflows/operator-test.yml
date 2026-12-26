@@ -150,6 +150,8 @@ jobs:
       # Push to the pinned Zot with the pinned skopeo under the operator's own
       # registry configuration (w8-routine/m985).
       BEX_TEST_ZOT: "1"
+      # Stage a static site from Debian and busybox images in Docker.
+      BEX_TEST_PUBLISH: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -177,9 +179,10 @@ jobs:
       # was killed at its 240s budget while the runner's Docker Hub pull stalled
       # (run 39524511518). Pull the exact pins the operator ships, read from its
       # source so they cannot drift, with retries, so the test starts from cache.
-      - name: pull pinned Valkey images (with retries)
+      # The publish test's base images, pinned in the test, likewise.
+      - name: pull pinned Valkey and publish test images (with retries)
         run: |
-          for image in $(grep -oE 'valkey/valkey:[0-9]+-alpine@sha256:[0-9a-f]{64}' lego/operator/internal/controller/keyvalue_controller.go | sort -u); do
+          for image in $(grep -ohE '(valkey/valkey:[0-9]+-alpine|debian:12-slim|busybox:[0-9.]+)@sha256:[0-9a-f]{64}' lego/operator/internal/controller/keyvalue_controller.go lego/operator/internal/publish/extract_image_test.go | sort -u); do
             for i in 1 2 3 4 5; do
               docker pull "$image" && break
               [ "$i" -lt 5 ] || exit 1

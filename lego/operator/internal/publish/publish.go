@@ -1193,10 +1193,18 @@ aws s3 sync "$SOURCE_URI" ` + outMount + ` --endpoint-url "$ENDPOINT" --no-progr
 // extractContainer stages the site from the built OCI image: run the image and
 // copy PublishPath's contents into the shared emptyDir. PublishPath is passed
 // via env (not the command string) so a hostile spec.publishPath can't inject
-// shell. cp -a preserves the tree; the trailing /. copies contents, not the
-// dir itself. A directory the build left no such path for fails in Render's
-// sentence (w8/395): a native build checks it first (w8/291), so this is the
-// backstop for a command that skipped that check, and for a Dockerfile build.
+// shell. The trailing /. copies contents, not the dir itself.
+//
+// cp -a also gives the volume's own directory PublishPath's times, owner and
+// mode, which only root may set there. For an image whose USER is another,
+// GNU cp (Debian) fails on that and busybox's (Alpine) goes on, so that user
+// copies with -RP, which sets nothing on a directory it did not make; the
+// files it makes are its own under either. Root keeps -a: the owners and
+// modes it copies decide which files the variants step can read.
+//
+// A directory the build left no such path for fails in Render's sentence
+// (w8/395): a native build checks it first (w8/291), so this is the backstop
+// for a command that skipped that check, and for a Dockerfile build.
 //
 // No git metadata is staged (w41/m11): a native build's source carries the
 // checkout's .git, so a site publishing an ancestor of it, or a command that
@@ -1218,7 +1226,8 @@ func extractContainer(o Options, beside bool) corev1.Container {
 		script += stagesignal.Open(signals)
 	}
 	script += `if [ ! -d "$PUBLISH_PATH" ]; then printf '` + renderlog.MissingPublishDirectoryHead + `%s` + renderlog.MissingPublishDirectoryEnd + `\n' "$PUBLISH_PATH" > /dev/termination-log; exit ` + strconv.Itoa(missingDirectoryExit) + `; fi
-cp -a "$PUBLISH_PATH"/. ` + outMount + `/
+keep=-a; [ "$(id -u)" = 0 ] || keep=-RP
+cp $keep "$PUBLISH_PATH"/. ` + outMount + `/
 ! command -v find >/dev/null 2>&1 || ` + execution.PruneGitMetadata(outMount+"/")
 	mounts := []corev1.VolumeMount{{Name: outVolume, MountPath: outMount}}
 	if beside {

@@ -1278,7 +1278,7 @@ run_operator_checks() {
   trap 'exit 143' TERM
   # As CI's jobs run them: no cluster of the caller's, no opt-in Docker
   # tests, and the module built standalone as the image builds it.
-  unset KUBECONFIG BEX_TEST_VALKEY BEX_TEST_ZOT
+  unset KUBECONFIG BEX_TEST_VALKEY BEX_TEST_ZOT BEX_TEST_PUBLISH
   export GOWORK=off LC_ALL=C
   plan=$(python3 -B scripts/operator_gate.py "$(git merge-base "$base" "$head")" "$head")
   controller=0 packages=""

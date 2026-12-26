@@ -410,12 +410,12 @@ func TestTheExtractBesideTheUploadSignalsOnceTheCopySucceeded(t *testing.T) {
 	o.HelperImage = testHelperImage
 	job := PublishJob(o)
 	script := job.Spec.Template.Spec.Containers[0].Command[2]
-	for _, want := range []string{stagedForVariants, stagedForUpload, `cp -a "$PUBLISH_PATH"/.`} {
+	for _, want := range []string{stagedForVariants, stagedForUpload, `cp $keep "$PUBLISH_PATH"/.`} {
 		if !strings.Contains(script, want) {
 			t.Errorf("extract script lacks %q:\n%s", want, script)
 		}
 	}
-	opened, copied := strings.Index(script, "exec 3>"), strings.Index(script, "cp -a")
+	opened, copied := strings.Index(script, "exec 3>"), strings.Index(script, "cp $keep")
 	if opened < 0 || opened > strings.Index(script, "[ ! -d") || copied > strings.LastIndex(script, "printf k") {
 		t.Errorf("extract must open the FIFOs before anything it can fail at, and write Staged after the copy:\n%s", script)
 	}
