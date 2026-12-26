@@ -85,13 +85,20 @@ done
 # w32/027), no policy admits the platform taint, and a host port is refused in
 # containers, init containers and ephemeral containers of all three. The one
 # capability a static site's publish adds is pinned the same way, in the two
-# policies that judge its Job.
+# policies that judge its Job. So is what a restricted container says of itself,
+# once for containers and once for init containers in each of the three: no
+# escalation, ALL dropped (and once more in each siteReaders), and RuntimeDefault
+# as its effective seccomp, which a container's own profile decides over the
+# pod's.
 for required_privilege_clause in \
-  "2|v.projected.?sources.orValue([]).all(s, !has(s.secret) || !(s.secret.name in variables.crownSecrets))" \
+  "2|has(s.secret) ? !(s.secret.name in variables.crownSecrets) : (has(s.configMap) || has(s.downwardAPI))" \
   "1|v.projected.?sources.orValue([]).all(s, has(s.secret) && !(s.secret.name in variables.crownSecrets))" \
   "3|t.key != 'bex.co/platform'" \
   "9|p.?hostPort.orValue(0) == 0" \
-  "2|c.?securityContext.?capabilities.?add.orValue([]) == ['DAC_OVERRIDE']).map(c, c.name)"; do
+  "2|c.?securityContext.?capabilities.?add.orValue([]) == ['DAC_OVERRIDE']).map(c, c.name)" \
+  "6|c.?securityContext.?allowPrivilegeEscalation.orValue(true) == false" \
+  "8|c.?securityContext.?capabilities.?drop.orValue([]) == ['ALL'] &&" \
+  "6|variables.pod.?securityContext.?seccompProfile.?type.orValue('')) == 'RuntimeDefault'"; do
   clause_count="${required_privilege_clause%%|*}"
   clause_text="${required_privilege_clause#*|}"
   clause_found="$(grep -Fc "$clause_text" deploy/gitops/base/operator-workload-admission.yaml || true)"

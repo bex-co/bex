@@ -233,9 +233,10 @@ spec:
          !has(variables.pod.nodeName) &&
          (!has(variables.pod.volumes) || variables.pod.volumes.all(v,
            !has(v.hostPath) && (!has(v.secret) || !(v.secret.secretName in variables.crownSecrets)) &&
-           (!has(v.projected) || v.projected.?sources.orValue([]).all(s, !has(s.secret) || !(s.secret.name in variables.crownSecrets))))))
+           (!has(v.projected) || v.projected.?sources.orValue([]).all(s,
+             has(s.secret) ? !(s.secret.name in variables.crownSecrets) : (has(s.configMap) || has(s.downwardAPI)))))))
       reason: Forbidden
-      message: operator-authored workloads may not join host namespaces, pin a node directly, mount host paths, or mount CAPI administrator Secrets directly or through a projected volume
+      message: operator-authored workloads may not join host namespaces, pin a node directly, mount host paths, mount CAPI administrator Secrets directly or through a projected volume, or project any source but a Secret, a ConfigMap or the downward API
     # Managed OIDC per-instance tokens (docs/ADR116-managed-oidc.md D9,
     # w41/m9): the one inline CSI volume an operator-authored workload may
     # carry is the node driver managed-oidc.csi.bex.co's, read-only. Another
@@ -312,13 +313,13 @@ spec:
       reason: Forbidden
       message: operator-authored workloads in isolated execution namespaces must run in a pod user namespace (hostUsers=false)
     # Outside the execution boundary (tenant hosting + legacy bootstrap), every
-    # container is restricted: no added capabilities, its own explicit
-    # no-escalation, RuntimeDefault seccomp at the container or pod level. Disk
-    # snapshots and restores retain their DAC-bypass set, and a static site's
-    # publish the one capability it reads the site with (siteReaders). App
-    # image-v1/render-v1 workloads additionally require drop ALL and effective
-    # RuntimeDefault seccomp (render-v1 may instead run its own Localhost
-    # profile, w6/m150); init containers never inherit either exception.
+    # container is restricted: its own explicit no-escalation and drop ALL, no
+    # added capabilities, effective RuntimeDefault seccomp (its own, or the
+    # pod's when it sets none). Disk snapshots and restores add their
+    # DAC-bypass set back, and a static site's publish the one capability it
+    # reads the site with (siteReaders). App image-v1/render-v1 workloads add
+    # their policy's set (render-v1 may also run its own Localhost profile,
+    # w6/m150); init containers never inherit either exception.
     # Only the tenant image's own container (app, or the predeploy Job's
     # predeploy) takes the policy's capabilities and Localhost profile: the
     # edge-cache sidecar such a Deployment may carry keeps drop ALL and
@@ -328,12 +329,11 @@ spec:
         variables.untrustedExecutionNamespace ||
         (variables.pod.containers.all(c,
            c.?securityContext.?allowPrivilegeEscalation.orValue(true) == false &&
+           c.?securityContext.?capabilities.?drop.orValue([]) == ['ALL'] &&
            (variables.imageCompatibilityWorkload ?
-             (c.?securityContext.?allowPrivilegeEscalation.orValue(true) == false &&
-              c.?securityContext.?capabilities.?drop.orValue([]) == ['ALL'] &&
-              (c.name in ['app', 'predeploy'] ?
-                c.?securityContext.?capabilities.?add.orValue([]).all(cap, cap in variables.containerPolicyCaps[variables.containerPolicy]) :
-                c.?securityContext.?capabilities.?add.orValue([]).size() == 0)) :
+             (c.name in ['app', 'predeploy'] ?
+               c.?securityContext.?capabilities.?add.orValue([]).all(cap, cap in variables.containerPolicyCaps[variables.containerPolicy]) :
+               c.?securityContext.?capabilities.?add.orValue([]).size() == 0) :
             variables.diskSnapshotVolumeWorkload ?
              c.?securityContext.?capabilities.?add.orValue([]).all(cap, cap in variables.diskSnapshotCaps) :
              (c.name in variables.siteReaders || c.?securityContext.?capabilities.?add.orValue([]).size() == 0)) &&
@@ -345,13 +345,9 @@ spec:
              c.?securityContext.?seccompProfile.?localhostProfile.orValue('') ==
                variables.containerPolicySeccomp[variables.containerPolicy]))) &&
          (!has(variables.pod.initContainers) || variables.pod.initContainers.all(c,
-           (!variables.imageCompatibilityWorkload ||
-             (c.?securityContext.?capabilities.?drop.orValue([]) == ['ALL'] &&
-              c.?securityContext.?allowPrivilegeEscalation.orValue(true) == false)) &&
            c.?securityContext.?allowPrivilegeEscalation.orValue(true) == false &&
+           c.?securityContext.?capabilities.?drop.orValue([]) == ['ALL'] &&
            ((variables.diskChownWorkload && c.name == 'bex-disk-chown' &&
-             c.?securityContext.?capabilities.?drop.orValue([]) == ['ALL'] &&
-             c.?securityContext.?allowPrivilegeEscalation.orValue(true) == false &&
              c.?securityContext.?readOnlyRootFilesystem.orValue(false) == true &&
              c.?securityContext.?capabilities.?add.orValue([]).all(cap, cap == 'CHOWN')) ||
             c.name in variables.siteReaders ||
@@ -359,7 +355,7 @@ spec:
            c.?securityContext.?seccompProfile.?type.orValue(
              variables.pod.?securityContext.?seccompProfile.?type.orValue('')) == 'RuntimeDefault')))
       reason: Forbidden
-      message: operator-authored containers outside the execution boundary must be restricted (allowPrivilegeEscalation set to false, RuntimeDefault seccomp; only App-owned image-v1/render-v1 workloads, disk snapshot/restore Jobs and a static site's publish Job may add their bounded capability sets)
+      message: operator-authored containers outside the execution boundary must be restricted (allowPrivilegeEscalation set to false, ALL capabilities dropped, RuntimeDefault seccomp; only App-owned image-v1/render-v1 workloads, disk snapshot/restore Jobs and a static site's publish Job may add their bounded capability sets)
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding
@@ -677,9 +673,10 @@ spec:
          !has(variables.pod.nodeName) &&
          (!has(variables.pod.volumes) || variables.pod.volumes.all(v,
            !has(v.hostPath) && (!has(v.secret) || !(v.secret.secretName in variables.crownSecrets)) &&
-           (!has(v.projected) || v.projected.?sources.orValue([]).all(s, !has(s.secret) || !(s.secret.name in variables.crownSecrets))))))
+           (!has(v.projected) || v.projected.?sources.orValue([]).all(s,
+             has(s.secret) ? !(s.secret.name in variables.crownSecrets) : (has(s.configMap) || has(s.downwardAPI)))))))
       reason: Forbidden
-      message: day-to-day-authored workloads may not join host namespaces, pin a node directly, mount host paths, or mount CAPI administrator Secrets directly or through a projected volume
+      message: day-to-day-authored workloads may not join host namespaces, pin a node directly, mount host paths, mount CAPI administrator Secrets directly or through a projected volume, or project any source but a Secret, a ConfigMap or the downward API
     - expression: >-
         !has(variables.pod.volumes) ||
         variables.pod.volumes.all(v, !has(v.csi) ||
@@ -721,16 +718,18 @@ spec:
         variables.untrustedExecutionNamespace ||
         (variables.pod.containers.all(c,
            c.?securityContext.?allowPrivilegeEscalation.orValue(true) == false &&
+           c.?securityContext.?capabilities.?drop.orValue([]) == ['ALL'] &&
            c.?securityContext.?capabilities.?add.orValue([]).size() == 0 &&
-           (c.?securityContext.?seccompProfile.?type.orValue('') == 'RuntimeDefault' ||
-            variables.pod.?securityContext.?seccompProfile.?type.orValue('') == 'RuntimeDefault')) &&
+           c.?securityContext.?seccompProfile.?type.orValue(
+             variables.pod.?securityContext.?seccompProfile.?type.orValue('')) == 'RuntimeDefault') &&
          (!has(variables.pod.initContainers) || variables.pod.initContainers.all(c,
            c.?securityContext.?allowPrivilegeEscalation.orValue(true) == false &&
+           c.?securityContext.?capabilities.?drop.orValue([]) == ['ALL'] &&
            c.?securityContext.?capabilities.?add.orValue([]).size() == 0 &&
-           (c.?securityContext.?seccompProfile.?type.orValue('') == 'RuntimeDefault' ||
-            variables.pod.?securityContext.?seccompProfile.?type.orValue('') == 'RuntimeDefault'))))
+           c.?securityContext.?seccompProfile.?type.orValue(
+             variables.pod.?securityContext.?seccompProfile.?type.orValue('')) == 'RuntimeDefault')))
       reason: Forbidden
-      message: day-to-day-authored containers outside the execution boundary must be restricted (no added capabilities, allowPrivilegeEscalation set to false, RuntimeDefault seccomp)
+      message: day-to-day-authored containers outside the execution boundary must be restricted (allowPrivilegeEscalation set to false, ALL capabilities dropped and none added, RuntimeDefault seccomp)
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding
@@ -752,7 +751,8 @@ spec:
 # container split where only the `buildkit` container may be powerful — and only
 # with the exact capability set lego/operator/internal/build/build.go mints —
 # while every other container (clone, cache-restore, native-preparer, push,
-# sign) is restricted, adding nothing but the DAC_OVERRIDE a static site's
+# sign) is restricted: no escalation, ALL capabilities dropped, effective
+# RuntimeDefault seccomp, adding nothing but the DAC_OVERRIDE a static site's
 # publish reads files with (siteReaders). Fail-closed on purpose: a legitimate
 # template change (new volume type, new capability) must update this policy in
 # the same commit.
@@ -844,9 +844,10 @@ spec:
             (!c.?securityContext.?privileged.orValue(false) &&
              c.?securityContext.?allowPrivilegeEscalation.orValue(true) == false &&
              c.?securityContext.?procMount.orValue('Default') != 'Unmasked' &&
+             c.?securityContext.?capabilities.?drop.orValue([]) == ['ALL'] &&
              (c.name in variables.siteReaders || c.?securityContext.?capabilities.?add.orValue([]).size() == 0) &&
-             (c.?securityContext.?seccompProfile.?type.orValue('') == 'RuntimeDefault' ||
-              variables.pod.?securityContext.?seccompProfile.?type.orValue('') == 'RuntimeDefault')))) &&
+             c.?securityContext.?seccompProfile.?type.orValue(
+               variables.pod.?securityContext.?seccompProfile.?type.orValue('')) == 'RuntimeDefault'))) &&
         variables.pod.containers.all(c,
           c.name == 'buildkit' ?
             (has(c.securityContext) &&
@@ -862,11 +863,12 @@ spec:
             (!c.?securityContext.?privileged.orValue(false) &&
              c.?securityContext.?allowPrivilegeEscalation.orValue(true) == false &&
              c.?securityContext.?procMount.orValue('Default') != 'Unmasked' &&
+             c.?securityContext.?capabilities.?drop.orValue([]) == ['ALL'] &&
              (c.name in variables.siteReaders || c.?securityContext.?capabilities.?add.orValue([]).size() == 0) &&
-             (c.?securityContext.?seccompProfile.?type.orValue('') == 'RuntimeDefault' ||
-              variables.pod.?securityContext.?seccompProfile.?type.orValue('') == 'RuntimeDefault')))
+             c.?securityContext.?seccompProfile.?type.orValue(
+               variables.pod.?securityContext.?seccompProfile.?type.orValue('')) == 'RuntimeDefault'))
       reason: Forbidden
-      message: in bex-build Jobs only the buildkit container may be powerful, and only with the exact template shape (uid/gid 0, privilege escalation, the pinned capability set, Unconfined seccomp); every other container must be restricted, with allowPrivilegeEscalation set to false
+      message: in bex-build Jobs only the buildkit container may be powerful, and only with the exact template shape (uid/gid 0, privilege escalation, the pinned capability set, Unconfined seccomp); every other container must be restricted, with allowPrivilegeEscalation set to false, ALL capabilities dropped and RuntimeDefault seccomp
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding

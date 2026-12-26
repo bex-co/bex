@@ -440,7 +440,8 @@ for required_guard in \
   "object.spec.runtimeClassName in ['gvisor', variables.dockerRuntimeClass]" \
   "(variables.docker && c.name == 'sandbox' && cap in variables.dockerCapabilities)" \
   "variables.securityContexts.all(s," \
-  "v.projected.?sources.orValue([]).all(s, !has(s.secret))" \
+  "v.projected.?sources.orValue([]).all(s, has(s.configMap) || has(s.downwardAPI))" \
+  "object.spec.?serviceAccountName.orValue('') in ['', 'default']" \
   "c.?envFrom.orValue([]).all(e, !has(e.secretRef))" \
   "c.?env.orValue([]).all(e, !e.?valueFrom.?secretKeyRef.hasValue())" \
   "!object.spec.?hostNetwork.orValue(false)" \

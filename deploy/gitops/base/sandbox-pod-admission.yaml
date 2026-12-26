@@ -75,11 +75,12 @@ spec:
         object.metadata.?labels['app.bex.co/regime'].orValue('') == 'sandbox' &&
         has(object.spec.runtimeClassName) && object.spec.runtimeClassName in ['gvisor', variables.dockerRuntimeClass] &&
         has(object.spec.automountServiceAccountToken) && object.spec.automountServiceAccountToken == false &&
+        object.spec.?serviceAccountName.orValue('') in ['', 'default'] &&
         has(object.spec.nodeSelector) &&
         'bex.co/pool' in object.spec.nodeSelector && object.spec.nodeSelector['bex.co/pool'] == 'sandbox' &&
         (request.operation != 'CREATE' || !has(object.spec.nodeName) || object.spec.nodeName == '')
       reason: Forbidden
-      message: sandbox Pods must retain the gVisor (or Docker sandbox) runtime, scheduler-enforced sandbox placement, regime identity, and disabled ServiceAccount token
+      message: sandbox Pods must retain the gVisor (or Docker sandbox) runtime, scheduler-enforced sandbox placement, regime identity, the default ServiceAccount, and disabled ServiceAccount token
     # The baseline floor (w9/m1116). Host volumes are refused by the volume
     # rule below; everything else baseline checks is here.
     - expression: >-
@@ -156,10 +157,10 @@ spec:
     - expression: >-
         object.spec.?volumes.orValue([]).all(v,
           has(v.emptyDir) || has(v.configMap) || has(v.downwardAPI) ||
-          (has(v.projected) && v.projected.?sources.orValue([]).all(s, !has(s.secret))) ||
+          (has(v.projected) && v.projected.?sources.orValue([]).all(s, has(s.configMap) || has(s.downwardAPI))) ||
           (has(v.persistentVolumeClaim) && v.persistentVolumeClaim.claimName == 'shared-filesystems'))
       reason: Forbidden
-      message: sandbox Pods may mount only emptyDir, configMap, downwardAPI and Secret-free projected volumes and their namespace's shared-filesystems claim; never a host path, a Secret, another claim, or an inline network or CSI volume
+      message: sandbox Pods may mount only emptyDir, configMap and downwardAPI volumes, projections of the last two, and their namespace's shared-filesystems claim; never a host path, a Secret, a ServiceAccount token, another claim, or an inline network or CSI volume
     # The rule above keeps Secrets out of a sandbox Pod's volumes, and this one
     # out of its environment. imagePullSecrets stays: only the kubelet reads it.
     - expression: >-

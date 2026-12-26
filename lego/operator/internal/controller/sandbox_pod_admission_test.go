@@ -252,23 +252,24 @@ var _ = Describe("Sandbox Pod admission labels", func() {
 })
 
 // bex-sandbox-pods keeps Secrets out of a sandbox Pod's volumes and out of the
-// environment of its containers, init and ephemeral ones included. The
-// kubelet's imagePullSecrets and every source that is not a Secret stay.
-var _ = Describe("Sandbox Pod admission Secrets", func() {
-	It("admits the Pods sandboxes and agent sessions run as, and no Secret in a volume or a container's environment", func() {
+// environment of its containers, init and ephemeral ones included, and holds
+// the Pod to its namespace's default ServiceAccount with no token of it in a
+// volume. The kubelet's imagePullSecrets, ConfigMaps and the downward API stay.
+var _ = Describe("Sandbox Pod admission credentials", func() {
+	It("admits the Pods sandboxes and agent sessions run as, and no Secret or ServiceAccount token in them", func() {
 		admin := sandboxPodAdmission()
 		offer := func(p *corev1.Pod) error { return admin.Create(ctx, p, client.DryRunAll) }
 		settings := corev1.LocalObjectReference{Name: "settings"}
 		secret := corev1.LocalObjectReference{Name: "a-secret"}
-		tokenSource := corev1.VolumeProjection{ServiceAccountToken: &corev1.ServiceAccountTokenProjection{Path: "token"}}
+		projecting := func(sources ...corev1.VolumeProjection) corev1.VolumeSource {
+			return corev1.VolumeSource{Projected: &corev1.ProjectedVolumeSource{Sources: append(admissionPlainProjections(), sources...)}}
+		}
 
 		// A Pod with every source a sandbox may use, in each of its containers.
 		sandboxPod := func(class string) *corev1.Pod {
 			volumes := []corev1.Volume{
 				{Name: "settings", VolumeSource: corev1.VolumeSource{ConfigMap: &corev1.ConfigMapVolumeSource{LocalObjectReference: settings}}},
-				{Name: "projected", VolumeSource: corev1.VolumeSource{Projected: &corev1.ProjectedVolumeSource{Sources: []corev1.VolumeProjection{
-					tokenSource, {ConfigMap: &corev1.ConfigMapProjection{LocalObjectReference: settings}},
-				}}}},
+				{Name: "projected", VolumeSource: projecting()},
 				{Name: "sfs", VolumeSource: corev1.VolumeSource{
 					PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: "shared-filesystems"},
 				}},
@@ -278,7 +279,7 @@ var _ = Describe("Sandbox Pod admission Secrets", func() {
 				[]corev1.VolumeMount{{Name: "opensandbox-bin", MountPath: "/opt/opensandbox"}})
 			p.Spec.RuntimeClassName = &class
 			p.Spec.ImagePullSecrets = []corev1.LocalObjectReference{secret}
-			p.Spec.ServiceAccountName = "default" // a token source needs one
+			p.Spec.ServiceAccountName = "default" // as the API server's ServiceAccount admission sets it
 			for _, c := range []*corev1.Container{&p.Spec.InitContainers[0], &p.Spec.Containers[0]} {
 				c.EnvFrom = []corev1.EnvFromSource{{ConfigMapRef: &corev1.ConfigMapEnvSource{LocalObjectReference: settings}}}
 				c.Env = []corev1.EnvVar{
@@ -288,11 +289,10 @@ var _ = Describe("Sandbox Pod admission Secrets", func() {
 			}
 			return p
 		}
-		secretVolumes := map[string]corev1.VolumeSource{
-			"a Secret volume": {Secret: &corev1.SecretVolumeSource{SecretName: secret.Name}},
-			"a projected Secret": {Projected: &corev1.ProjectedVolumeSource{Sources: []corev1.VolumeProjection{
-				tokenSource, {Secret: &corev1.SecretProjection{LocalObjectReference: secret}},
-			}}},
+		credentialVolumes := map[string]corev1.VolumeSource{
+			"a Secret volume":                  {Secret: &corev1.SecretVolumeSource{SecretName: secret.Name}},
+			"a projected Secret":               projecting(admissionSecretProjection(secret.Name)),
+			"a projected ServiceAccount token": projecting(corev1.VolumeProjection{ServiceAccountToken: &corev1.ServiceAccountTokenProjection{Path: "token"}}),
 		}
 		secretEnvironments := map[string]func(*corev1.Container){
 			"envFrom a Secret": func(c *corev1.Container) {
@@ -312,11 +312,18 @@ var _ = Describe("Sandbox Pod admission Secrets", func() {
 			Expect(offer(session)).To(Succeed(), "an agent session on %s", class)
 
 			// A volume belongs to the Pod: refused there, no container mounts it.
-			for name, source := range secretVolumes {
+			for name, source := range credentialVolumes {
 				p := sandboxPod(class)
 				p.Spec.Volumes = append(p.Spec.Volumes, corev1.Volume{Name: "extra", VolumeSource: source})
 				Expect(deniedBySandboxPods(offer(p))).To(BeTrue(), "%s on %s", name, class)
 			}
+
+			unnamed := sandboxPod(class)
+			unnamed.Spec.ServiceAccountName = ""
+			Expect(offer(unnamed)).To(Succeed(), "no ServiceAccount named on %s", class)
+			other := sandboxPod(class)
+			other.Spec.ServiceAccountName = "another"
+			Expect(deniedBySandboxPods(offer(other))).To(BeTrue(), "another ServiceAccount on %s", class)
 
 			live := sandboxPod(class)
 			Expect(admin.Create(ctx, live)).To(Succeed())

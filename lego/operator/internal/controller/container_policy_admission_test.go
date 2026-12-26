@@ -60,7 +60,7 @@ var _ = Describe("Application container policy admission", func() {
 		DeferCleanup(admissionEnv.Stop)
 		config, err := admissionEnv.Start()
 		Expect(err).NotTo(HaveOccurred())
-		config.QPS, config.Burst = 100, 200
+		config.QPS = -1 // thousands of dry runs against its own API server
 		admin, err := client.New(config, client.Options{Scheme: k8sClient.Scheme()})
 		Expect(err).NotTo(HaveOccurred())
 		data, err := os.ReadFile("../../../../deploy/gitops/base/operator-workload-admission.yaml")
@@ -157,10 +157,6 @@ var _ = Describe("Application container policy admission", func() {
 						p.Spec.Containers[0].SecurityContext.Privileged = new(true)
 						p.Spec.Containers[0].SecurityContext.AllowPrivilegeEscalation = new(true)
 					}},
-					{"seccomp-override", func(p *corev1.PodTemplateSpec) {
-						p.Spec.SecurityContext = &corev1.PodSecurityContext{SeccompProfile: &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault}}
-						p.Spec.Containers[0].SecurityContext.SeccompProfile = &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeUnconfined}
-					}},
 					{"host-network", func(p *corev1.PodTemplateSpec) { p.Spec.HostNetwork = true; p.Spec.HostUsers = new(true) }},
 					{"host-pid", func(p *corev1.PodTemplateSpec) { p.Spec.HostPID = true; p.Spec.HostUsers = new(true) }},
 					{"host-ipc", func(p *corev1.PodTemplateSpec) { p.Spec.HostIPC = true; p.Spec.HostUsers = new(true) }},
@@ -174,24 +170,9 @@ var _ = Describe("Application container policy admission", func() {
 						init.SecurityContext.Capabilities.Add = []corev1.Capability{"CHOWN"}
 						p.Spec.InitContainers = append(p.Spec.InitContainers, init)
 					}},
-					{"init-seccomp-override", func(p *corev1.PodTemplateSpec) {
-						p.Spec.SecurityContext = &corev1.PodSecurityContext{SeccompProfile: &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault}}
-						init := corev1.Container{Name: "injected-init", Image: "busybox:latest", SecurityContext: execution.RestrictedContainerSecurityContext()}
-						init.SecurityContext.SeccompProfile.Type = corev1.SeccompProfileTypeUnconfined
-						p.Spec.InitContainers = append(p.Spec.InitContainers, init)
-					}},
-				}, admissionPrivilegePaths(), admissionUnsetEscalation()) {
+				}, admissionPrivilegePaths(), admissionUnrestrictedContainers()) {
 					bad := workload.DeepCopyObject().(client.Object)
-					pod := admissionPodTemplate(bad)
-					// Some strict helpers inherit pod-level seccomp and do not
-					// supply a container SecurityContext until it is mutated.
-					if pod.Spec.Containers[0].SecurityContext == nil {
-						pod.Spec.Containers[0].SecurityContext = &corev1.SecurityContext{}
-					}
-					if pod.Spec.Containers[0].SecurityContext.Capabilities == nil {
-						pod.Spec.Containers[0].SecurityContext.Capabilities = &corev1.Capabilities{}
-					}
-					mutation.change(pod)
+					mutation.change(admissionPodTemplate(bad))
 					label := scenario + "/" + mutation.name
 					expectDenied(operator.Create(ctx, admissionFreshWorkload(bad), client.DryRunAll), label+" create")
 					if _, job := bad.(*batchv1.Job); job {
@@ -298,22 +279,6 @@ var _ = Describe("Application container policy admission", func() {
 							o.GetOwnerReferences()[0].APIVersion = "foreign.example/v1"
 						}},
 						{"non-controller-owner", true, func(o client.Object, _ *corev1.PodTemplateSpec) { o.GetOwnerReferences()[0].Controller = new(false) }},
-						{"missing-drop-all", false, func(_ client.Object, p *corev1.PodTemplateSpec) {
-							p.Spec.Containers[0].SecurityContext.Capabilities.Drop = nil
-						}},
-						{"missing-no-escalation", false, func(_ client.Object, p *corev1.PodTemplateSpec) {
-							p.Spec.Containers[0].SecurityContext.AllowPrivilegeEscalation = nil
-						}},
-						{"init-missing-drop-all", false, func(_ client.Object, p *corev1.PodTemplateSpec) {
-							init := corev1.Container{Name: "injected-init", Image: "busybox:latest", SecurityContext: execution.RestrictedContainerSecurityContext()}
-							init.SecurityContext.Capabilities.Drop = nil
-							p.Spec.InitContainers = append(p.Spec.InitContainers, init)
-						}},
-						{"init-missing-no-escalation", false, func(_ client.Object, p *corev1.PodTemplateSpec) {
-							init := corev1.Container{Name: "injected-init", Image: "busybox:latest", SecurityContext: execution.RestrictedContainerSecurityContext()}
-							init.SecurityContext.AllowPrivilegeEscalation = nil
-							p.Spec.InitContainers = append(p.Spec.InitContainers, init)
-						}},
 						{"sidecar-capability", false, func(_ client.Object, p *corev1.PodTemplateSpec) {
 							sidecar := p.Spec.Containers[0].DeepCopy()
 							sidecar.Name = "injected-sidecar"
@@ -383,15 +348,15 @@ var _ = Describe("Application container policy admission", func() {
 						sidecarMutation{"sidecar-privilege-escalation", func(_ client.Object, p *corev1.PodTemplateSpec) {
 							p.Spec.Containers[1].SecurityContext.AllowPrivilegeEscalation = new(true)
 						}},
+						sidecarMutation{"sidecar-missing-drop-all", func(_ client.Object, p *corev1.PodTemplateSpec) {
+							p.Spec.Containers[1].SecurityContext.Capabilities.Drop = nil
+						}},
+						sidecarMutation{"sidecar-missing-no-escalation", func(_ client.Object, p *corev1.PodTemplateSpec) {
+							p.Spec.Containers[1].SecurityContext.AllowPrivilegeEscalation = nil
+						}},
 					)
 					if widened != "" {
 						mutations = append(mutations,
-							sidecarMutation{"sidecar-missing-drop-all", func(_ client.Object, p *corev1.PodTemplateSpec) {
-								p.Spec.Containers[1].SecurityContext.Capabilities.Drop = nil
-							}},
-							sidecarMutation{"sidecar-missing-no-escalation", func(_ client.Object, p *corev1.PodTemplateSpec) {
-								p.Spec.Containers[1].SecurityContext.AllowPrivilegeEscalation = nil
-							}},
 							// Any other second container, a third one, or the sidecar
 							// first is not the projected pod: the app loses its policy.
 							sidecarMutation{"renamed-sidecar", func(_ client.Object, p *corev1.PodTemplateSpec) { p.Spec.Containers[1].Name = "cache" }},
@@ -678,8 +643,9 @@ var _ = Describe("Application container policy admission", func() {
 			Expect(apierrors.IsForbidden(err)).To(BeTrue(), "%s: %v", scenario, err)
 			Expect(err.Error()).To(ContainSubstring("bex-build-job-shape"), scenario)
 		}
-		// Beside BuildKit, no step may leave its privilege escalation unsaid.
-		expectEveryStepSaysNoEscalation := func(job *batchv1.Job, scenario string) {
+		// Beside BuildKit, every step is restricted by a security context of its
+		// own: the pod's RuntimeDefault seccomp excuses none of it.
+		expectEveryStepRestricted := func(job *batchv1.Job, scenario string) {
 			GinkgoHelper()
 			steps := func(o client.Object) (steps []*corev1.Container) {
 				pod := &admissionPodTemplate(o).Spec
@@ -692,13 +658,12 @@ var _ = Describe("Application container policy admission", func() {
 				}
 				return steps
 			}
-			for i := range steps(job) {
-				bad := admissionFreshWorkload(job)
-				step := steps(bad)[i]
-				step.SecurityContext.AllowPrivilegeEscalation = nil
-				expectShapeDenied(shapeAuthor.Create(ctx, bad, client.DryRunAll), scenario+": "+step.Name+" leaves its escalation unset")
-				step.SecurityContext = nil
-				expectShapeDenied(operator.Create(ctx, bad, client.DryRunAll), scenario+": "+step.Name+" has no security context")
+			for i, step := range steps(job) {
+				for _, loosened := range admissionLoosenedContainers() {
+					bad := admissionFreshWorkload(job)
+					loosened.change(steps(bad)[i])
+					expectShapeDenied(shapeAuthor.Create(ctx, bad, client.DryRunAll), scenario+"/"+step.Name+"/"+loosened.name)
+				}
 			}
 		}
 		// Every volume BuildJob can write must pass the shape policy: the packed
@@ -706,7 +671,7 @@ var _ = Describe("Application container policy admission", func() {
 		// build with a secret file was refused (w32/027).
 		var filesJob *batchv1.Job
 		for _, shape := range admissionBuildJobShapes(shapeOpts) {
-			job := build.BuildJob(shape.opts, shape.opts.ImageRef())
+			job := admissionBuildJob(shape.opts)
 			Expect(operator.Create(ctx, admissionFreshWorkload(job), client.DryRunAll)).To(Succeed(), "operator build Job "+shape.name)
 			Expect(shapeAuthor.Create(ctx, admissionFreshWorkload(job), client.DryRunAll)).To(Succeed(), "build Job "+shape.name+" from another author")
 			projects := slices.ContainsFunc(job.Spec.Template.Spec.Volumes, func(v corev1.Volume) bool { return v.Projected != nil })
@@ -714,13 +679,18 @@ var _ = Describe("Application container policy admission", func() {
 			if projects && filesJob == nil {
 				filesJob = job
 			}
-			expectEveryStepSaysNoEscalation(job, "build Job "+shape.name)
+			expectEveryStepRestricted(job, "build Job "+shape.name)
 		}
+		// An App's deletion purges its build caches there.
+		cachePurge, err := build.CachePurgeJob("hello", "uid-hello", workspace, workspace, admissionCacheStore, true, shapeOpts.Namespace, buildCachePurgeJobPrefix+"hello")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(operator.Create(ctx, admissionFreshWorkload(cachePurge), client.DryRunAll)).To(Succeed(), "operator's build cache purge")
+		expectEveryStepRestricted(cachePurge, "build cache purge")
 		// Every Job a static site's publish and purge dispatch there passes too.
 		for _, shape := range admissionPublishJobShapes(shapeOpts.Namespace, workspace) {
 			Expect(operator.Create(ctx, admissionFreshWorkload(shape.job), client.DryRunAll)).To(Succeed(), "operator's "+shape.name)
 			Expect(shapeAuthor.Create(ctx, admissionFreshWorkload(shape.job), client.DryRunAll)).To(Succeed(), shape.name+" from another author")
-			expectEveryStepSaysNoEscalation(shape.job, shape.name)
+			expectEveryStepRestricted(shape.job, shape.name)
 			expectSiteReadersAlone(shape.job, shape.name, func(job client.Object) error {
 				return shapeAuthor.Create(ctx, job, client.DryRunAll)
 			}, expectShapeDenied)
@@ -732,25 +702,17 @@ var _ = Describe("Application container policy admission", func() {
 				return operator.Create(ctx, job, client.DryRunAll)
 			}, expectDenied)
 		}
-		// The projection may carry Secrets alone: a ServiceAccount token or the
-		// downward API would reach past the disabled token automount. The
-		// operator policies admit both sources, so admissionPrivilegePaths
-		// cannot hold these (its crown-Secret paths run below).
-		for _, forbidden := range []struct {
-			name   string
-			source corev1.VolumeProjection
-		}{
-			{"a ServiceAccount token", corev1.VolumeProjection{ServiceAccountToken: &corev1.ServiceAccountTokenProjection{Path: "token"}}},
-			{"the downward API", corev1.VolumeProjection{DownwardAPI: &corev1.DownwardAPIProjection{Items: []corev1.DownwardAPIVolumeFile{
-				{Path: "labels", FieldRef: &corev1.ObjectFieldSelector{FieldPath: "metadata.labels"}}}}}},
-		} {
+		// A build's projection may carry Secrets alone. The operator policies
+		// also admit a ConfigMap and the downward API, so admissionPrivilegePaths
+		// cannot hold those two (what every policy refuses runs below).
+		for _, source := range admissionPlainProjections() {
 			bad := admissionFreshWorkload(filesJob)
 			volumes := admissionPodTemplate(bad).Spec.Volumes
 			volume := &volumes[slices.IndexFunc(volumes, func(v corev1.Volume) bool { return v.Projected != nil })]
-			volume.Projected.Sources = append(volume.Projected.Sources, forbidden.source)
+			volume.Projected.Sources = append(volume.Projected.Sources, source)
 			err := shapeAuthor.Create(ctx, bad, client.DryRunAll)
-			expectShapeDenied(err, "secret files projecting "+forbidden.name)
-			Expect(err.Error()).To(ContainSubstring("a projected volume whose every source is a non-crown Secret"), forbidden.name)
+			expectShapeDenied(err, fmt.Sprintf("secret files projecting %v", source))
+			Expect(err.Error()).To(ContainSubstring("a projected volume whose every source is a non-crown Secret"), "%v", source)
 		}
 		for _, path := range admissionPrivilegePaths() {
 			// The operator's own write is refused by its workload policy ...
@@ -772,7 +734,14 @@ var _ = Describe("Application container policy admission", func() {
 			// admission has passed.
 			err := dayToDay.Create(ctx, admissionFreshWorkload(workload), client.DryRunAll)
 			Expect(err == nil || apierrors.IsAlreadyExists(err)).To(BeTrue(), "day-to-day %s unmodified: %v", scenario, err)
-			for _, path := range slices.Concat(admissionPrivilegePaths(), admissionUnsetEscalation()) {
+			// Both workload policies admit a projection of what is no credential
+			// beside the Secrets a service's secret files come from.
+			projecting := admissionFreshWorkload(workload)
+			projecting.SetName(workload.GetName() + "-projecting")
+			admissionProject(admissionPodTemplate(projecting), append(admissionPlainProjections(), admissionSecretProjection("not-a-crown-secret"))...)
+			Expect(dayToDay.Create(ctx, projecting.DeepCopyObject().(client.Object), client.DryRunAll)).To(Succeed(), "day-to-day %s projecting", scenario)
+			Expect(operator.Create(ctx, projecting, client.DryRunAll)).To(Succeed(), "%s projecting", scenario)
+			for _, path := range slices.Concat(admissionPrivilegePaths(), admissionUnrestrictedContainers()) {
 				bad := workload.DeepCopyObject().(client.Object)
 				path.change(admissionPodTemplate(bad))
 				err := dayToDay.Create(ctx, admissionFreshWorkload(bad), client.DryRunAll)
@@ -922,23 +891,39 @@ type admissionMutation struct {
 	change func(*corev1.PodTemplateSpec)
 }
 
+// admissionProject adds a projected volume of sources to a pod template.
+func admissionProject(p *corev1.PodTemplateSpec, sources ...corev1.VolumeProjection) {
+	p.Spec.Volumes = append(p.Spec.Volumes, corev1.Volume{Name: "proj", VolumeSource: corev1.VolumeSource{Projected: &corev1.ProjectedVolumeSource{Sources: sources}}})
+}
+
+func admissionSecretProjection(name string) corev1.VolumeProjection {
+	return corev1.VolumeProjection{Secret: &corev1.SecretProjection{LocalObjectReference: corev1.LocalObjectReference{Name: name}}}
+}
+
+// admissionPlainProjections are the projected sources that carry no credential.
+func admissionPlainProjections() []corev1.VolumeProjection {
+	return []corev1.VolumeProjection{
+		{ConfigMap: &corev1.ConfigMapProjection{LocalObjectReference: corev1.LocalObjectReference{Name: "settings"}}},
+		{DownwardAPI: &corev1.DownwardAPIProjection{Items: []corev1.DownwardAPIVolumeFile{
+			{Path: "labels", FieldRef: &corev1.ObjectFieldSelector{FieldPath: "metadata.labels"}}}}},
+	}
+}
+
 // admissionPrivilegePaths are the round-25 audit's paths to more privilege than
 // an operator-authored workload is meant to have (w21/m409): a projected volume
 // that sources a crown Secret, a toleration of the platform taint, and a host
-// port. Every operator-authored policy refuses them.
+// port. Beside them, a projected ServiceAccount token, which the disabled
+// automount does not cover. Every operator-authored policy refuses them.
 func admissionPrivilegePaths() []admissionMutation {
-	projected := func(secrets ...string) func(*corev1.PodTemplateSpec) {
-		return func(p *corev1.PodTemplateSpec) {
-			sources := make([]corev1.VolumeProjection, 0, len(secrets))
-			for _, name := range secrets {
-				sources = append(sources, corev1.VolumeProjection{Secret: &corev1.SecretProjection{LocalObjectReference: corev1.LocalObjectReference{Name: name}}})
-			}
-			p.Spec.Volumes = append(p.Spec.Volumes, corev1.Volume{Name: "proj", VolumeSource: corev1.VolumeSource{Projected: &corev1.ProjectedVolumeSource{Sources: sources}}})
-		}
+	projected := func(sources ...corev1.VolumeProjection) func(*corev1.PodTemplateSpec) {
+		return func(p *corev1.PodTemplateSpec) { admissionProject(p, sources...) }
 	}
+	token := corev1.VolumeProjection{ServiceAccountToken: &corev1.ServiceAccountTokenProjection{Path: "token"}}
 	return []admissionMutation{
-		{"projected-crown-secret", projected("bex-kubeconfig")},
-		{"projected-crown-secret-beside-another", projected("not-a-crown-secret", "bex-ca")},
+		{"projected-crown-secret", projected(admissionSecretProjection("bex-kubeconfig"))},
+		{"projected-crown-secret-beside-another", projected(admissionSecretProjection("not-a-crown-secret"), admissionSecretProjection("bex-ca"))},
+		{"projected-service-account-token", projected(token)},
+		{"projected-service-account-token-beside-a-secret", projected(admissionSecretProjection("not-a-crown-secret"), token)},
 		{"platform-toleration", func(p *corev1.PodTemplateSpec) {
 			p.Spec.Tolerations = append(p.Spec.Tolerations, corev1.Toleration{Key: "bex.co/platform", Operator: corev1.TolerationOpEqual, Value: "true", Effect: corev1.TaintEffectNoSchedule})
 		}},
@@ -956,29 +941,54 @@ func admissionPrivilegePaths() []admissionMutation {
 	}
 }
 
-// admissionUnsetEscalation are the ways a container can leave its privilege
-// escalation unsaid: every policy that restricts a container refuses each. The
-// pod keeps RuntimeDefault seccomp, so nothing else in it is what is refused.
-func admissionUnsetEscalation() []admissionMutation {
+// admissionContainerMutation is a change to a restricted container an admission
+// policy must refuse.
+type admissionContainerMutation struct {
+	name   string
+	change func(*corev1.Container)
+}
+
+// admissionLoosenedContainers are the ways a container can fall short of
+// restricted without asking for more: it leaves its privilege escalation or its
+// dropped capabilities unsaid, drops only some, or overrides the pod's seccomp.
+func admissionLoosenedContainers() []admissionContainerMutation {
+	return []admissionContainerMutation{
+		{"unset-privilege-escalation", func(c *corev1.Container) { c.SecurityContext.AllowPrivilegeEscalation = nil }},
+		{"unset-capability-drop", func(c *corev1.Container) { c.SecurityContext.Capabilities.Drop = nil }},
+		{"partial-capability-drop", func(c *corev1.Container) {
+			c.SecurityContext.Capabilities.Drop = []corev1.Capability{"NET_RAW", "SYS_ADMIN"}
+		}},
+		{"seccomp-override", func(c *corev1.Container) {
+			c.SecurityContext.SeccompProfile = &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeUnconfined}
+		}},
+		{"no-security-context", func(c *corev1.Container) { c.SecurityContext = nil }},
+	}
+}
+
+// admissionUnrestrictedContainers loosens a pod template's first container, or
+// adds a loosened init container: every policy that restricts a container
+// refuses each. The pod keeps RuntimeDefault seccomp, so nothing else in it is
+// what is refused.
+func admissionUnrestrictedContainers() []admissionMutation {
 	podSeccomp := func(p *corev1.PodTemplateSpec) {
 		p.Spec.SecurityContext = &corev1.PodSecurityContext{SeccompProfile: &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault}}
 	}
-	return []admissionMutation{
-		{"unset-privilege-escalation", func(p *corev1.PodTemplateSpec) { p.Spec.Containers[0].SecurityContext.AllowPrivilegeEscalation = nil }},
-		{"no-security-context", func(p *corev1.PodTemplateSpec) {
-			podSeccomp(p)
-			p.Spec.Containers[0].SecurityContext = nil
-		}},
-		{"init-unset-privilege-escalation", func(p *corev1.PodTemplateSpec) {
-			init := corev1.Container{Name: "injected-init", Image: "busybox:latest", SecurityContext: execution.RestrictedContainerSecurityContext()}
-			init.SecurityContext.AllowPrivilegeEscalation = nil
-			p.Spec.InitContainers = append(p.Spec.InitContainers, init)
-		}},
-		{"init-no-security-context", func(p *corev1.PodTemplateSpec) {
-			podSeccomp(p)
-			p.Spec.InitContainers = append(p.Spec.InitContainers, corev1.Container{Name: "injected-init", Image: "busybox:latest"})
-		}},
+	containers := admissionLoosenedContainers()
+	mutations := make([]admissionMutation, 0, 2*len(containers))
+	for _, loosened := range containers {
+		mutations = append(mutations,
+			admissionMutation{loosened.name, func(p *corev1.PodTemplateSpec) {
+				podSeccomp(p)
+				loosened.change(&p.Spec.Containers[0])
+			}},
+			admissionMutation{"init-" + loosened.name, func(p *corev1.PodTemplateSpec) {
+				podSeccomp(p)
+				init := corev1.Container{Name: "injected-init", Image: "busybox:latest", SecurityContext: execution.RestrictedContainerSecurityContext()}
+				loosened.change(&init)
+				p.Spec.InitContainers = append(p.Spec.InitContainers, init)
+			}})
 	}
+	return mutations
 }
 
 // admissionBuildJobShape is one combination of build.Options the controller can
@@ -988,11 +998,29 @@ type admissionBuildJobShape struct {
 	opts build.Options
 }
 
-// admissionBuildJobShapes covers every volume and container phase BuildJob can
-// add: the default and native builders, a static site's and a build source's
-// native build, a Dockerfile build with build secrets, and every credential
-// plus the layer cache. Secret files come packed into two Secrets, as w4/m363
-// splits them.
+// admissionCacheStore is a build cache in object storage, as production's.
+var admissionCacheStore = build.CacheStore{Endpoint: "https://s3.example.invalid", Bucket: "bex-build-cache", Region: "eu-central-2", Secret: "build-cache"}
+
+// admissionBuildJob is the Job a build of o dispatches: the build Job, or a
+// buildpack build's source Job, which EnsureBuild alone writes.
+func admissionBuildJob(o build.Options) *batchv1.Job {
+	GinkgoHelper()
+	if o.Builder != build.BuilderBuildpack {
+		return build.BuildJob(o, o.ImageRef())
+	}
+	o.Client = fake.NewClientBuilder().WithScheme(k8sClient.Scheme()).Build()
+	_, err := build.EnsureBuild(ctx, o)
+	Expect(err).NotTo(HaveOccurred())
+	job := &batchv1.Job{}
+	Expect(o.Client.Get(ctx, client.ObjectKey{Namespace: o.Namespace, Name: build.JobName(o.Name, o.Revision)}, job)).To(Succeed())
+	return job
+}
+
+// admissionBuildJobShapes covers every volume and container phase a build Job
+// can have: the default, native and buildpack builders, a static site's and a
+// build source's native build, a Dockerfile build with build secrets, and every
+// credential plus the layer cache, in the registry and in object storage.
+// Secret files come packed into two Secrets, as w4/m363 splits them.
 func admissionBuildJobShapes(base build.Options) []admissionBuildJobShape {
 	files := []string{"bld-hello-files", "bld-hello-files-2"}
 	native := func(runtime, buildCommand, startCommand string) build.Options {
@@ -1017,6 +1045,11 @@ func admissionBuildJobShapes(base build.Options) []admissionBuildJobShape {
 	everything := web
 	everything.CloneSecret, everything.PushSecret, everything.PullSecret = "hello-clone", "hello-push", "hello-pull"
 	everything.SignKeySecret, everything.BuildCache = "hello-sign", true
+	stored := everything
+	stored.CacheStore = admissionCacheStore
+	buildpack := base
+	buildpack.Builder = build.BuilderBuildpack
+	buildpack.CloneSecret, buildpack.PushSecret = "hello-clone", "hello-push"
 	return []admissionBuildJobShape{
 		{"default builder", base},
 		{"native web service with secret files", web},
@@ -1024,6 +1057,8 @@ func admissionBuildJobShapes(base build.Options) []admissionBuildJobShape {
 		{"build source with secret files", buildOnly},
 		{"Dockerfile build with build secrets", dockerfile},
 		{"native build with every credential and the cache", everything},
+		{"native build with every credential and the cache in object storage", stored},
+		{"buildpack build's source", buildpack},
 	}
 }
 
@@ -1272,18 +1307,23 @@ func admissionPlatformWorkloads(namespace string) []client.Object {
 	intent.authSecretName = "strict-valkey-auth"
 	intent.platformSecretName = "strict-valkey-platform"
 	cl := fake.NewClientBuilder().WithScheme(k8sClient.Scheme()).Build()
-	kvReconciler := &KeyValueReconciler{Client: cl, Scheme: cl.Scheme(), Backup: testKeyValueBackupStore}
+	kvReconciler := &KeyValueReconciler{Client: cl, Scheme: cl.Scheme(), Backup: testKeyValueBackupStore, InternalProxyImage: "ghcr.io/bex-co/bex:test"}
 	sts := &appsv1.StatefulSet{ObjectMeta: metav1.ObjectMeta{Name: kv.Name, Namespace: namespace}}
 	Expect(kvReconciler.reconcileKeyValueWorkload(ctx, kv, sts, intent)).To(Succeed())
 	kvBackup := &batchv1.CronJob{ObjectMeta: metav1.ObjectMeta{Name: keyValueBackupName(kv.Name), Namespace: namespace},
 		Spec: kvReconciler.keyValueBackupCronJobSpec(kv, starterValkeyTier(), intent.platformSecretName)}
 	Expect(controllerutil.SetControllerReference(kv, kvBackup, cl.Scheme())).To(Succeed())
 	kvPurge := kvReconciler.keyValueBackupPurgeJob(kv)
+	_, err := kvReconciler.reconcileKeyValueInternalProxy(ctx, kv, intent)
+	Expect(err).NotTo(HaveOccurred())
+	kvProxy := &appsv1.Deployment{}
+	Expect(cl.Get(ctx, client.ObjectKey{Namespace: namespace, Name: keyValueInternalProxyName(kv)}, kvProxy)).To(Succeed())
 	db := exportTestDatabase(time.Date(2026, 10, 2, 12, 0, 0, 0, time.UTC))
 	db.Namespace = namespace
-	// The export-expiry Job shares the export Job's Database-controlled shape.
 	export := exportJob(db, db.Spec.Exports[0], testStore)
 	Expect(controllerutil.SetControllerReference(db, export, cl.Scheme())).To(Succeed())
+	expiry := exportCleanupJob(db, appv1alpha1.DatabaseExportStatus{ID: db.Spec.Exports[0].ID, ObjectKey: "s3://backups/export"}, testStore)
+	Expect(controllerutil.SetControllerReference(db, expiry, cl.Scheme())).To(Succeed())
 	dbPurge := (&DatabaseReconciler{Backup: testStore}).dbBackupPurgeJob(db)
 	staticOptions := publish.Options{
 		AppID: "strict-static", AppUID: "strict-static-uid", Namespace: namespace, AppNamespace: namespace,
@@ -1305,7 +1345,9 @@ func admissionPlatformWorkloads(namespace string) []client.Object {
 	Expect(r.createDiskRestoreJob(ctx, app, "disk/snapshot.tar.gz.age", "disk/snapshot.tar.gz.age")).To(Succeed())
 	restore := &batchv1.Job{}
 	Expect(cl.Get(ctx, client.ObjectKey{Namespace: namespace, Name: diskRestoreName(app.Name)}, restore)).To(Succeed())
-	return []client.Object{sts, kvBackup, kvPurge, export, dbPurge, static, staticUpload, staticRestore, backup, restore}
+	diskPurge, err := r.diskSnapshotPurgeJob(app)
+	Expect(err).NotTo(HaveOccurred())
+	return []client.Object{sts, kvProxy, kvBackup, kvPurge, export, expiry, dbPurge, static, staticUpload, staticRestore, backup, restore, diskPurge}
 }
 
 // admissionDatastorePurgeLabel names the parent-UID label that identifies a
