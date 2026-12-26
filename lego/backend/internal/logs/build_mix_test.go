@@ -450,8 +450,9 @@ func TestWebSocketBuildTailNarratesEachBuildOnce(t *testing.T) {
 	svc.BuildNamespace = "builds"
 	svc.BuildPodWaitInterval = 10 * time.Millisecond
 	var mu sync.Mutex
-	rows := []DeployProgress{{ID: "dep-old", Status: "live", Built: true, Commit: "0000000aaaa",
-		CreatedAt: opened.Add(-time.Hour), StartedAt: opened.Add(-time.Hour), FinishedAt: opened.Add(-50 * time.Minute)}}
+	old := DeployProgress{ID: "dep-old", Status: "live", Built: true, Commit: "0000000aaaa",
+		CreatedAt: opened.Add(-time.Hour), StartedAt: opened.Add(-time.Hour), FinishedAt: opened.Add(-50 * time.Minute)}
+	rows := []DeployProgress{old}
 	setRows := func(r ...DeployProgress) { mu.Lock(); rows = r; mu.Unlock() }
 	svc.DeployProgress = func(context.Context, string, time.Time) ([]DeployProgress, error) {
 		mu.Lock()
@@ -483,26 +484,33 @@ func TestWebSocketBuildTailNarratesEachBuildOnce(t *testing.T) {
 		}
 	}
 
+	const narrationA, narrationB = "==> Building from https://github.com/x/y@aaaaaaa", "==> Building from https://github.com/x/y@bbbbbbb"
 	first := DeployProgress{ID: "dep-a", Status: "build_in_progress", Built: true, Commit: "aaaaaaa1111",
 		CreatedAt: opened.Add(30 * time.Minute), StartedAt: opened.Add(31 * time.Minute)}
-	setRows(first, rows[0])
+	setRows(first, old)
+	// The pod comes once the tail has read its row: a pass that found the pod
+	// first would follow it as the old deploy's.
+	readUntil(narrationA)
 	if err := svc.Client.Create(context.Background(), buildPodFor("web", "bld-web-gen-2-a", "builds", "buildkit", opened)); err != nil {
 		t.Fatal(err)
 	}
 	readUntil("first build line")
 	first.Status, first.FinishedAt = "live", opened.Add(90*time.Minute)
-	setRows(first, rows[0])
+	setRows(first, old)
 	// The live close is the rollout's, which a build tail does not send
 	// (w6/m1166): let its pass read the close before the next build starts.
 	time.Sleep(100 * time.Millisecond)
 
 	second := DeployProgress{ID: "dep-b", Status: "build_in_progress", Built: true, Commit: "bbbbbbb2222",
 		CreatedAt: opened.Add(100 * time.Minute), StartedAt: opened.Add(101 * time.Minute)}
-	setRows(second, first, rows[0])
+	// Here the pod comes first: the first build's still runs, and a pass that
+	// read this row without the new pod would follow that one as this deploy's.
 	if err := svc.Client.Create(context.Background(), buildPodFor("web", "bld-web-gen-3-b", "builds", "buildkit", opened.Add(time.Second))); err != nil {
 		t.Fatal(err)
 	}
+	setRows(second, first, old)
 	readUntil("second build line")
+	readUntil(narrationB)
 	// Let a few more passes read the same pods again.
 	_ = conn.SetReadDeadline(time.Now().Add(150 * time.Millisecond))
 	for {
@@ -535,7 +543,7 @@ func TestWebSocketBuildTailNarratesEachBuildOnce(t *testing.T) {
 			t.Errorf("the deploy that finished before the tail opened was replayed: %q", m)
 		}
 	}
-	if counts["==> Building from https://github.com/x/y@aaaaaaa"] != 1 || counts["==> Building from https://github.com/x/y@bbbbbbb"] != 1 {
+	if counts[narrationA] != 1 || counts[narrationB] != 1 {
 		t.Errorf("each build's narration once, got %v", got)
 	}
 	// The first deploy's live line is its rollout's, an app line (w6/m1166).
