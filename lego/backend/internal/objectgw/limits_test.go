@@ -167,6 +167,44 @@ func TestTheRequestRateCaps(t *testing.T) {
 	}
 }
 
+// TestAWorkspaceRefusalSpendsNoBucketToken: admission is all-or-nothing, as
+// core.ReserveEach contracts for every multi-bucket limiter. A request the
+// workspace cap refuses must leave the bucket's budget untouched, so once the
+// workspace refills (fast) the bucket (slow) still serves its last token.
+func TestAWorkspaceRefusalSpendsNoBucketToken(t *testing.T) {
+	lim := NewLimits(LimitConfig{
+		BucketRequestsPerSecond: 0.1, BucketRequestBurst: 3,
+		WorkspaceRequestsPerSecond: 10, WorkspaceRequestBurst: 2,
+		BucketBytesPerSecond: 1 << 20, BucketByteBurst: 1 << 20,
+		WorkspaceBytesPerSecond: 1 << 20, WorkspaceByteBurst: 1 << 20,
+		BucketInFlight: 32, WorkspaceInFlight: 64, MaxInFlight: 128,
+	})
+	base := time.Now()
+	offset := time.Duration(0)
+	lim.now = func() time.Time { return base.Add(offset) }
+	admit := func() bool {
+		release, refusal := lim.Admit("b", "w")
+		if refusal != nil {
+			return false
+		}
+		release()
+		return true
+	}
+	if !admit() || !admit() {
+		t.Fatal("the workspace burst of 2 should be admitted")
+	}
+	// The workspace is empty; this refusal must not spend the bucket's last token.
+	if admit() {
+		t.Fatal("a third request against an empty workspace burst should be refused")
+	}
+	// The workspace refills one token in 100ms; the bucket (0.1/s) has refilled
+	// almost nothing. The bucket's remaining token serves this one.
+	offset = 100 * time.Millisecond
+	if !admit() {
+		t.Error("after the workspace refilled: refused, want admitted — the earlier refusal spent the bucket's token")
+	}
+}
+
 func TestTheInFlightCapRefusesWith503(t *testing.T) {
 	lim := NewLimits(LimitConfig{
 		BucketRequestsPerSecond: 100, BucketRequestBurst: 100, WorkspaceRequestsPerSecond: 100, WorkspaceRequestBurst: 100,
