@@ -269,7 +269,7 @@ jobs:
           scripts/ops/bex-cli-release-notes.sh scripts/ops/bex-cli-release-notes.test.sh
           scripts/ops/sign-image.sh scripts/ops/sign-image.test.sh
           scripts/ops/deploy-canary.sh
-          scripts/funnel-counters.sh
+          scripts/funnel-counters.sh scripts/qa-sign-up-code.sh
           | xargs -P4 -n8 shellcheck --severity=warning
       # A script nothing runs rots unseen: it is deleted, or registered with a
       # review date in scripts/manual-scripts.txt.
