@@ -3,6 +3,7 @@ import { getRouteRules } from "nitro/app";
 
 import {
   CSP_NONCE_HEADER,
+  NEVER_STORED,
   SECURITY_HEADER_NAMES,
   withScriptNonce,
 } from "../security-headers";
@@ -11,8 +12,9 @@ import {
 // them on `event.res`, which h3 merges into a rendered page but not into a
 // `Response` a handler returns itself, so a redirect, a 401, a 403 or a 404
 // answered by a server function left without them (w21/m410 t003). Only the
-// SECURITY_HEADER_NAMES are copied: the rule's cache policy is for rendered
-// pages and is set where it belongs (`html-never-public.ts`, `assets-miss.ts`).
+// SECURITY_HEADER_NAMES are copied: the rule's cache policy is for the path's ok
+// answer, so an immutable asset's would keep an error for a year. A response
+// that names no cache policy of its own is `NEVER_STORED` instead.
 // h3 refuses a malformed URL before it matches a rule; that answer takes the
 // rules of `/`, whose security headers are every path's. A response with
 // immutable headers arrives here as a copy (`middleware/own-response.ts`).
@@ -46,6 +48,9 @@ export default definePlugin((nitroApp) => {
       if (SECURITY_HEADER_NAMES.has(lower) && !response.headers.has(lower)) {
         response.headers.set(lower, value);
       }
+    }
+    if (!response.headers.has("cache-control")) {
+      response.headers.set("cache-control", NEVER_STORED);
     }
     const nonce = response.headers.get(CSP_NONCE_HEADER);
     if (nonce === null) return;

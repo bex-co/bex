@@ -1,6 +1,7 @@
 import { definePlugin } from "nitro";
 
 import { isAssetsPath } from "../assets-paths";
+import { NEVER_STORED } from "../security-headers";
 
 // Runs after route-rule headers. HTML embeds the visitor's Kratos session, so
 // it is never `public`; a missing asset file (`isAssetsPath`) must not keep
@@ -14,7 +15,7 @@ export default definePlugin((nitroApp) => {
       isHTML &&
       /\bpublic\b/i.test(response.headers.get("cache-control") ?? "")
     ) {
-      response.headers.set("cache-control", "private, no-store");
+      response.headers.set("cache-control", NEVER_STORED);
     } else if (
       response.status === 404 &&
       isAssetsPath(new URL(event.req.url).pathname)

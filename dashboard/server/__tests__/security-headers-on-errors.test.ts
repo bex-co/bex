@@ -99,8 +99,22 @@ describe("the security headers on every response", () => {
     );
   });
 
-  it("copies only the security headers, not the rule's cache policy", () => {
-    expect(respond({ status: 404 }).headers.get("cache-control")).toBeNull();
+  // Not the matched rule's policy, which is for the path's ok answer.
+  it.each([302, 303, 307, 401, 403, 404, 500, 503])(
+    "a %i response that names no cache policy is never stored",
+    (status) => {
+      const res = respond({ status, headers: { location: "/auth/login" } });
+      expect(res.headers.get("cache-control")).toBe("private, no-store");
+    },
+  );
+
+  it.each([
+    [200, "private, no-cache"],
+    [200, "public, max-age=31536000, immutable"],
+    [302, "no-store"],
+  ])("a %i response keeps its own %s", (status, policy) => {
+    const res = respond({ status, headers: { "cache-control": policy } });
+    expect(res.headers.get("cache-control")).toBe(policy);
   });
 
   it("gives a request refused before any rule matched the rules of /", () => {
@@ -110,7 +124,7 @@ describe("the security headers on every response", () => {
         Object.entries(rules).find(([key]) => key.toLowerCase() === name) ?? [];
       expect(res.headers.get(name), name).toBe(value ?? null);
     }
-    expect(res.headers.get("cache-control")).toBeNull();
+    expect(res.headers.get("cache-control")).toBe("private, no-store");
   });
 });
 
@@ -125,6 +139,7 @@ describe("the own-response middleware", () => {
     const res = finish((await run(redirect)) as Response);
     expect(res.status).toBe(302);
     expect(res.headers.get("location")).toBe("https://oauth.bex.co/next?a=b");
+    expect(res.headers.get("cache-control")).toBe("private, no-store");
     expect(res.headers.get("x-frame-options")).toBe("DENY");
     expect(res.headers.get("content-security-policy")).toContain(
       "frame-ancestors 'none'",

@@ -21,6 +21,9 @@ export const SECURITY_HEADER_NAMES: ReadonlySet<string> = new Set([
   "strict-transport-security",
 ]);
 
+/** The `Cache-Control` that no cache stores, the browser's own included. */
+export const NEVER_STORED = "private, no-store";
+
 /** The response header through which the SSR renderer (`src/start.ts`) hands
  * the response-header plugin the nonce its document's scripts carry. The
  * plugin removes it and writes the nonce into the response's policy. */
@@ -205,9 +208,11 @@ export function buildSecurityHeaders(
  * policy. Pages are server-rendered for the signed-in user, so they are
  * `private, no-cache` — no shared cache keeps them, and the browser revalidates
  * every load (w4/526; `no-store` would also keep them out of the back/forward
- * cache). Hashed build assets never change, so they are immutable; a miss
- * answers 404 `no-store` (`middleware/assets-miss.ts`). The two
- * app-association documents keep their short public lifetime.
+ * cache). The server routes under `/api` answer data and are `NEVER_STORED`,
+ * said here because h3 writes a rule's headers over an ok `Response`'s own.
+ * Hashed build assets never change, so they are immutable; a miss answers 404
+ * `no-store` (`middleware/assets-miss.ts`). The two app-association documents
+ * keep their short public lifetime.
  */
 export function buildRouteRules(
   securityHeaders: Record<string, string>,
@@ -220,6 +225,9 @@ export function buildRouteRules(
   return {
     "/**": {
       headers: { ...securityHeaders, "Cache-Control": "private, no-cache" },
+    },
+    "/api/**": {
+      headers: { ...securityHeaders, "Cache-Control": NEVER_STORED },
     },
     [`/${ASSETS_DIR}/**`]: {
       headers: {

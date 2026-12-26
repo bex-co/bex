@@ -25,6 +25,7 @@ const AUTH_ZH = new URL("../src/features/auth/locales/zh.ts", import.meta.url);
 // `ASSETS_DIR` in server/assets-paths.ts; a drift fails `builtFile`.
 const ASSETS = "_assets";
 const IMMUTABLE = "public, max-age=31536000, immutable";
+const NEVER_STORED = "private, no-store";
 const PUBLIC_ORIGIN = "https://dashboard.example.test";
 const SECURITY_HEADERS = [
   "content-security-policy",
@@ -128,6 +129,15 @@ test("a built chunk and stylesheet are immutable", async () => {
     assert.equal(res.status, 200, path);
     assert.match(res.headers.get("content-type"), new RegExp(`^${type}`));
     assert.equal(res.headers.get("cache-control"), IMMUTABLE, path);
+    // A 304's policy replaces the stored copy's.
+    const fresh = await fetch(origin + path, {
+      headers: {
+        "Accept-Encoding": "identity",
+        "If-None-Match": res.headers.get("etag"),
+      },
+    });
+    assert.equal(fresh.status, 304, path);
+    assert.equal(fresh.headers.get("cache-control"), IMMUTABLE, path);
   }
 });
 
@@ -155,6 +165,24 @@ test("a page stays private and revalidated", async () => {
   const res = await head("/auth/error");
   assert.equal(res.status, 200);
   assert.equal(res.headers.get("cache-control"), "private, no-cache");
+});
+
+// h3 writes the matched route rule's headers over an ok Response's own, so only
+// the built server shows which cache policy a server route's answer leaves with.
+test("no cache stores an answer of the server routes under /api", async () => {
+  for (const path of ["/api/sessions", "/api/connected-agents"]) {
+    const res = await fetch(origin + path);
+    assert.equal(res.status, 200, path);
+    assert.deepEqual(await res.json(), [], path);
+    assert.equal(res.headers.get("cache-control"), NEVER_STORED, path);
+    // h3 leaves the rule's headers off a refusal.
+    const refused = await fetch(origin + path, {
+      method: "POST",
+      headers: { Origin: "https://other.example" },
+    });
+    assert.equal(refused.status, 403, path);
+    assert.equal(refused.headers.get("cache-control"), NEVER_STORED, path);
+  }
 });
 
 // Each document's scripts carry a nonce of its own, and its policy names it
@@ -204,20 +232,23 @@ test("the association documents keep their public lifetime", async () => {
   }
 });
 
-test("every redirect and refusal carries the security headers and no http: address", async () => {
-  for (const [path, status, location] of [
-    ["/auth/consent", 302, /^\/$/],
+test("every redirect and refusal carries the security headers and no http: address, and is never stored", async () => {
+  for (const [path, status, location, cachePolicy = NEVER_STORED] of [
+    ["/auth/consent", 302, /^\/$/, "no-store"],
     [
       "/auth/device?user_code=ABCD",
       302,
       /^https:\/\/oauth\.example\.test\/oauth2\/device\/verify\?/,
     ],
+    ["/team-invite/qa-token", 307, /^\/invite#/],
+    ["/org-invite/qa-token", 307, /^\/invite#/],
     ["//auth/login", 308, /^\/auth\/login$/],
     ["/%ZZ", 400, null],
   ]) {
     const res = await head(path);
     assert.equal(res.status, status, path);
     if (location) assert.match(res.headers.get("location"), location, path);
+    assert.equal(res.headers.get("cache-control"), cachePolicy, path);
   }
 });
 

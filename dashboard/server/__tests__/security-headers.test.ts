@@ -160,6 +160,13 @@ describe("buildRouteRules", () => {
     expect(rules["/**"].headers["X-Frame-Options"]).toBe("DENY");
   });
 
+  it("stores no answer of the server routes under /api", () => {
+    expect(rules["/api/**"].headers).toEqual({
+      ...security,
+      "Cache-Control": "private, no-store",
+    });
+  });
+
   it("caches hashed assets and keeps the association documents' own policy", () => {
     expect(rules[`/${ASSETS_DIR}/**`].headers["Cache-Control"]).toBe(
       "public, max-age=31536000, immutable",
