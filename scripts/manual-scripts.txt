@@ -32,7 +32,6 @@
 2027-04-30 scripts/verify-elastic.sh After an autoscaler or scheduler change
 2027-04-30 scripts/verify-per-app-registry-isolation.sh After a registry auth or pull-policy change
 2027-04-30 scripts/verify-registry-auth.sh After a Zot auth, credential or network-policy change
-2027-04-30 scripts/verify-sandbox-pause-resume-live.sh After an OpenSandbox controller, runsc or snapshot change
 2027-05-31 scripts/sandbox-probe.sh To compare sandbox substrates while ADR105 is undecided
 
 # Drills on a disposable cluster.
