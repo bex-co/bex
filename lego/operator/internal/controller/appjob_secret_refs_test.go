@@ -89,7 +89,7 @@ func newJobSecrets(t *testing.T, run jobRun, configure func(*appv1alpha1.App), s
 	if run.kind == appv1alpha1.AppJobKindCommand {
 		h.job.Spec.Command = "true"
 	}
-	objects := []client.Object{h.app, h.job}
+	objects := append(make([]client.Object, 0, 2+len(secrets)), h.app, h.job)
 	for _, secret := range secrets {
 		objects = append(objects, secret)
 	}
@@ -238,14 +238,16 @@ func ordinaryApp(a *appv1alpha1.App) {
 // ordinarySecrets are ordinaryApp's Secrets beside the platform's own, as a
 // workspace namespace holds them.
 func ordinarySecrets() []*corev1.Secret {
-	var out []*corev1.Secret
-	for _, name := range []string{"web-env", "evg-1-env", "evg-1-files", "web-files", "dpg-1-app", "red-1"} {
-		out = append(out, jobSecret(name, false))
-	}
-	for _, name := range []string{
+	named := []string{"web-env", "evg-1-env", "evg-1-files", "web-files", "dpg-1-app", "red-1"}
+	platform := []string{
 		appv1alpha1.CloneSecretName("web"), ordinaryPullSecret, "web-oidc", "red-1-platform",
 		"bex-disk-snapshot", "bex-disk-snapshot-age", "bex-db-backup-s3", "bex-kv-backup-s3",
-	} {
+	}
+	out := make([]*corev1.Secret, 0, len(named)+len(platform))
+	for _, name := range named {
+		out = append(out, jobSecret(name, false))
+	}
+	for _, name := range platform {
 		out = append(out, jobSecret(name, true))
 	}
 	return out
@@ -271,8 +273,10 @@ func (h *jobSecrets) expectOrdinaryRun() {
 		return string(secret.Data["value"])
 	}
 	pod := run.Spec.Template.Spec
-	var config, refs, pulls []string
-	for _, name := range podSecretNames(&pod) {
+	names := podSecretNames(&pod)
+	config := make([]string, 0, len(names))
+	var refs []string
+	for _, name := range names {
 		config = append(config, source(name))
 	}
 	for _, variable := range pod.Containers[0].Env {
@@ -280,6 +284,7 @@ func (h *jobSecrets) expectOrdinaryRun() {
 			refs = append(refs, variable.ValueFrom.SecretKeyRef.Name)
 		}
 	}
+	pulls := make([]string, 0, len(pod.ImagePullSecrets))
 	for _, pull := range pod.ImagePullSecrets {
 		pulls = append(pulls, pull.Name)
 	}
