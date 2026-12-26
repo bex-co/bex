@@ -625,6 +625,17 @@ Run on 2026-12-14 between 14:55 and 15:08 UTC in `bex-canary`, on production pin
 - **The host:** while the run was up, `GET /v1/postgres/{id}/connection-info` for its `ragtime-db` (disposable) answered an `internalConnectionString` whose host was `dpg-dcg06vfe138c73c1dlbg-a`, with no dot. `fromDatabase` `connectionString` reads the same host, so the template's `defaultSslMode` treated it as a private-network endpoint, as it does on Render.
 - **Cleanup:** the script deleted the Blueprint, the service and the database (each `404` afterwards), and a listing of `bex-canary` showed only the services and Key Value it held before the run. The run's API key `qa-20261214-w22-072-live` was revoked (`204`) and the QA session logged out.
 
+### Three asked-for-values templates the weekly run met as changed (2026-12-26)
+
+The weekly run met `render-ecr-oidc` (read at `e072daf9dc87`), `render-maintenance-scheduler` (`b09cd65ad62e`) and `screenshot-to-code-render` (`d2d6cacddff9`) as changed templates that ask for values, skipped each, and kept an issue open per template naming the keys (#563, #494, #495). `24504bcf74` gave each a values file under the value rule above: `bex-placeholder-not-a-key` for the third-party keys and `RENDER_API_KEY`, the render.yaml's own examples for configuration (`sat,sun 02:00-05:00`, `America/New_York`, `MODE=notify`, `us-west-2`, `tea-bexplaceholder000000`), and `SLACK_BOT_TOKEN` and `SLACK_CHANNEL` empty in both cron templates, whose render.yaml says "leave both empty for off".
+
+The checks:
+
+- `screenshot-to-code-render`: Caddy asks for the password on every path but `/healthz`, so the default check of `/` would read `401`. `http screenshot-to-code /healthz` "Your backend is running correctly"; `status screenshot-to-code / 401`.
+- The two cron jobs call `api.render.com` with the placeholder key, which refuses it, so a `cron` check (a triggered run ends `successful`) cannot pass. A new check kind, `ran <service> <text>`, triggers a run, accepts it ending successful or not, and requires the line the job logs once it has read its values: `ran maintenance-scheduler mode: notify` and `ran ecr-token-refresh [ecr-refresh] FAILED while`.
+
+Run [51869205884](https://github.com/bex-co/bex/actions/runs/51869205884), dispatched on `main` at that commit with the three templates, on production pin `bcce2314e232`, logged "live - … resource(s) up with 4 (6, 6) asked-for value(s) given, and every check passed" for each and closed #495, #494 and #563. The same run's `open-notebook-render` failed again ([w22/138](../../.pm/w22/138.md)).
+
 ## Guides and templates without a Blueprint (w6/m718)
 
 Of the 240 unarchived `render-examples` repositories fetched on 2026-11-29, 185 carry a `render.yaml` (or `render.yml`) and 55 do not. None of the 185 Blueprints declares a native `rust` or `elixir` service, so the Blueprint runs above ([w6/m644](../../.pm/w6/done/m644/README.md), [w6/m653](../../.pm/w6/done/m653/README.md), [w6/m654](../../.pm/w6/done/m654/README.md)) never reached either runtime.
