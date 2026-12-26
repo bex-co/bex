@@ -106,6 +106,10 @@ class BaoK8sAuthTest(unittest.TestCase):
     def setUpClass(cls):
         cls.roles, cls.policies = production()
 
+    def test_only_bex_api_reads_and_writes_every_secret(self):
+        holders = {name: role for name, role in self.roles.items() if "tenants-rw" in role[2]}
+        self.assertEqual(holders, {"bex-api": ("bex-api", "bex-system", "tenants-rw")})
+
     def test_the_s3_gateway_role_reads_access_key_secrets_only(self):
         self.assertEqual(self.roles["bex-s3gw"], ("bex-s3gw", "bex-system", "object-storage-keys-read"))
         self.assertEqual(self.policies["object-storage-keys-read"], 'path "tenants/data/+/object-storage/keys/+" { capabilities = ["read"] }')
