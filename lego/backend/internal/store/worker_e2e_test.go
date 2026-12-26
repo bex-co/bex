@@ -270,10 +270,17 @@ func TestServiceEventsReachTheirReceiverAndHydrate(t *testing.T) {
 	if _, err := s.TransitionDeploy(ctx, deploys[0].ID, store.DeployLive, store.RanImage{}, "", "", "", nil); err != nil {
 		t.Fatalf("close the deploy: %v", err)
 	}
-	// What deploys.Restart records for a restart it accepted.
+	// What deploys.Restart records for a restart it accepted, at the
+	// database's time: the endpoint's eligibility began on Postgres's clock,
+	// and a Docker VM's clock can run ahead of the host's by more than the
+	// milliseconds since, which made a host time.Now() read as before it.
+	var restartedAt time.Time
+	if err := pool.QueryRow(ctx, `SELECT clock_timestamp()`).Scan(&restartedAt); err != nil {
+		t.Fatal(err)
+	}
 	if err := s.Record(ctx, core.AuditEvent{
 		Caller: "user-1", Verb: core.AuditVerbDeploysRestart, Resource: core.WorkspaceObject(ten.ID),
-		Target: core.ServiceTarget(app.ID), Outcome: core.AuditAllowed, At: time.Now().UTC(),
+		Target: core.ServiceTarget(app.ID), Outcome: core.AuditAllowed, At: restartedAt.UTC(),
 	}); err != nil {
 		t.Fatalf("record the restart: %v", err)
 	}
