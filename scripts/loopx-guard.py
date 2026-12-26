@@ -1252,8 +1252,9 @@ def due_routine(workstream: str, limits: Limits = EVERYTHING, ref: str = REMOTE_
             "due": None,
             "reason": f"daily budget of {budget} routine runs is spent",
             "problems": problems,
-            # The budget frees up as the oldest run in the window ages out.
-            "next_in": max(min(runs) + 86400 - now, 0.0),
+            # The budget frees up as the oldest run in the window ages out;
+            # a zero budget has no run to age out, so it never frees up.
+            "next_in": max(min(runs) + 86400 - now, 0.0) if runs else None,
         }
 
     entries = state.get("routines", {}) if isinstance(state.get("routines"), dict) else {}
