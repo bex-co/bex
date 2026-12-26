@@ -315,6 +315,9 @@ describe("SandboxGroupSettingsPage: the name row (w1/m760)", () => {
       screen.getByText("Your role can view this workspace but not change it."),
     ).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Make default" })).toBeDisabled();
+    expect(
+      screen.getByRole("button", { name: "Delete sandbox group" }),
+    ).toBeDisabled();
     // The limit reads as it does for everyone.
     expect(
       screen.getByRole("textbox", { name: "Concurrency limit" }),
