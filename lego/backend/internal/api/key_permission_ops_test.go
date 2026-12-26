@@ -118,7 +118,14 @@ var sensitiveWithoutASecretView = map[string]string{
 	"GQL Mutation.createSandboxSnapshot": "Render's API-keys table places Sandbox lifecycle and snapshots under " +
 		"sandboxes: read_write (KeySandboxesSnapshots, w36/m1044); human OAuth tokens still require bex.sensitive " +
 		"and agent-session sandboxes additionally require agents.manage + fresh session can_view_sensitive (w33/m1061)",
+	"REST POST /v1/services/{id}/jobs": oneOffJobKeyReason,
+	"GQL Mutation.createJob":           oneOffJobKeyReason,
+	"MCP create_job":                   oneOffJobKeyReason,
 }
+
+const oneOffJobKeyReason = "Render's API-keys table places one-off jobs under services: read_write, " +
+	"\"Manage preview environments and one-off jobs\" (KeyServicesJobs; ADR118 § Accepted, by design); " +
+	"human OAuth tokens still require bex.sensitive"
 
 // sensitiveLackingASecretView is the guard's comparison: the sensitive
 // operations in actions whose row needs no secret view, is not KeyNoGrant

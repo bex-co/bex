@@ -212,7 +212,9 @@ var apiActions = []apiAction{
 	// of the list is this row's (apps.Service.ListInstanceDeploys).
 	{class: core.OpClassRead, key: []core.KeyAction{core.KeyServicesView}, ops: []string{"REST GET /v1/services/{id}/instances", "GQL Query.serviceInstances"}},
 	{class: core.OpClassRead, key: []core.KeyAction{core.KeyServicesView}, ops: []string{"REST GET /v1/services/{id}/jobs", "GQL Query.jobs", "MCP list_jobs"}},
-	{class: core.OpClassWrite, key: []core.KeyAction{core.KeyServicesJobs}, ops: []string{"REST POST /v1/services/{id}/jobs", "GQL Mutation.createJob", "MCP create_job"}},
+	// A job's command runs with the service's variables and secret files, so a person's
+	// token needs bex.sensitive. A key needs services.jobs alone, as Render's table says (ADR118).
+	{class: core.OpClassSensitive, key: []core.KeyAction{core.KeyServicesJobs}, ops: []string{"REST POST /v1/services/{id}/jobs", "GQL Mutation.createJob", "MCP create_job"}},
 	{class: core.OpClassRead, key: []core.KeyAction{core.KeyServicesView}, ops: []string{"REST GET /v1/services/{id}/jobs/{jobId}", "GQL Query.job", "MCP get_job"}},
 	{class: core.OpClassWrite, key: []core.KeyAction{core.KeyServicesJobs}, ops: []string{"REST POST /v1/services/{id}/jobs/{jobId}/cancel", "GQL Mutation.cancelJob", "MCP cancel_job"}},
 	{class: core.OpClassRead, key: []core.KeyAction{core.KeyServicesView}, ops: []string{"REST GET /v1/services/{id}/outbound-ips", "MCP get_service_outbound_ips"}},

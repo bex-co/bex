@@ -20,6 +20,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -441,6 +442,60 @@ func TestCreateRefusalComesAfterAuthorization(t *testing.T) {
 	h := newJobsHarness(t, allowAllChecker{}, nil)
 	if rec := h.do(t, http.MethodPost, "/v1/services/nope/jobs", `{"startCommand":"true"}`); rec.Code != http.StatusNotFound {
 		t.Errorf("create on a missing service = %d, want 404 (body: %s)", rec.Code, rec.Body.String())
+	}
+}
+
+// TestCreateAsksForBothItsRelations: a job runs a command with the service's
+// variables and secret files, so Create itself asks for can_create and
+// can_view_sensitive, uncached, whatever surface or caller reaches it. A caller
+// missing either starts nothing and records no job as started.
+func TestCreateAsksForBothItsRelations(t *testing.T) {
+	session := core.Identity{Subject: "user-a", Method: "session", Human: true}
+	token := func(scopes string) core.Identity {
+		return core.Identity{Subject: "user-a", Method: core.MethodOAuth2, ClientID: "app", Human: true, CanonicalScopes: scopes}
+	}
+	// The cache still allows both relations; OpenFGA itself holds these.
+	holds := func(relations ...string) core.Checker {
+		c := &relationFreshChecker{cached: map[string]bool{core.RelCanCreate: true, core.RelCanViewSensitive: true}, fresh: map[string]bool{}}
+		for _, relation := range relations {
+			c.fresh[relation] = true
+		}
+		return c
+	}
+	missing := func(scope string) func(error) bool {
+		return func(err error) bool {
+			var coded *core.CodedError
+			return errors.As(err, &coded) && coded.Code == core.InsufficientScopeCode && coded.Params["required"] == scope
+		}
+	}
+	forbidden := func(err error) bool { return errors.Is(err, core.ErrForbidden) }
+	allowed := func(err error) bool { return err == nil }
+	for _, tc := range []struct {
+		name  string
+		authz core.Checker
+		id    core.Identity
+		want  func(error) bool
+		jobs  int
+	}{
+		{"can_create revoked", holds(core.RelCanViewSensitive), session, forbidden, 0},
+		{"can_view_sensitive revoked", holds(core.RelCanCreate), session, forbidden, 0},
+		{"only bex.write", allowAllChecker{}, token(core.ScopeWrite), missing(core.ScopeSensitive), 0},
+		{"only bex.sensitive", allowAllChecker{}, token(core.ScopeSensitive), missing(core.ScopeWrite), 0},
+		{"both relations", holds(core.RelCanCreate, core.RelCanViewSensitive), session, allowed, 1},
+		{"both scopes", allowAllChecker{}, token(core.ScopeSensitive + " " + core.ScopeWrite), allowed, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newJobsHarness(t, tc.authz, nil)
+			rows := &shellAuditRows{}
+			h.svc.Audit = rows
+			_, err := h.svc.Create(core.WithIdentity(t.Context(), tc.id), jobsServiceID, "echo hi", "")
+			if !tc.want(err) {
+				t.Errorf("Create = %v", err)
+			}
+			if len(h.store.jobs) != tc.jobs || len(h.appJobs(t)) != tc.jobs || len(rows.allowed()) != tc.jobs {
+				t.Errorf("jobs = %d, AppJobs = %d, started = %d, want %d of each", len(h.store.jobs), len(h.appJobs(t)), len(rows.allowed()), tc.jobs)
+			}
+		})
 	}
 }
 

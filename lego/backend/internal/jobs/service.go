@@ -299,6 +299,11 @@ func (s *Service) Create(ctx context.Context, serviceID, startCommand, planID st
 	if err != nil {
 		return JobView{}, err
 	}
+	// The command runs with the service's variables and secret files, so a
+	// create also needs what reading them needs.
+	if err := s.AuthorizeAppFresh(ctx, core.RelCanViewSensitive, a); err != nil {
+		return JobView{}, err
+	}
 	if s.Store == nil {
 		return JobView{}, ErrJobsUnavailable
 	}

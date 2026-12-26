@@ -50,6 +50,19 @@ func (c apiRoleChecker) CheckFresh(_ context.Context, _, relation, _ string) (bo
 	return c.allow[relation], nil
 }
 
+// releasedWeb is a Starter web service of workspace ws whose release 3 serves,
+// so a shell or a job can start on it.
+func releasedWeb(ws, id string) *appv1alpha1.App {
+	web := ownedApp("web", ws)
+	web.Labels[core.LabelAppID] = id
+	web.Labels[store.LabelManagedBy] = store.ManagedByValue
+	web.Spec.Type = appv1alpha1.TypeWebService
+	web.Spec.Tier = "starter"
+	web.Status.ActiveRevision = "rev-3"
+	web.Status.Image = "registry.test/web@sha256:3"
+	return web
+}
+
 func runAppJobShells(t *testing.T, cl client.Client) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
@@ -90,13 +103,7 @@ func TestEphemeralShellComposedServerGates(t *testing.T) {
 	})
 
 	t.Run("scoped API key requires both services.jobs and services.env.view", func(t *testing.T) {
-		web := ownedApp("web", "tea-a")
-		web.Labels[core.LabelAppID] = ids.New(ids.Service)
-		web.Labels[store.LabelManagedBy] = store.ManagedByValue
-		web.Spec.Type = appv1alpha1.TypeWebService
-		web.Spec.Tier = "starter"
-		web.Status.ActiveRevision = "rev-3"
-		web.Status.Image = "registry.test/web@sha256:3"
+		web := releasedWeb("tea-a", ids.New(ids.Service))
 
 		cl := fake.NewClientBuilder().WithScheme(testScheme()).WithObjects(web).
 			WithStatusSubresource(&appv1alpha1.AppJob{}).Build()
@@ -147,14 +154,8 @@ func TestEphemeralShellComposedServerGates(t *testing.T) {
 		ws := "tea-a"
 		srvID := ids.New(ids.Service)
 		newEnv := func(authz core.Checker) (http.Handler, *conformJobStore, client.Client) {
-			web := ownedApp("web", ws)
-			web.Labels[core.LabelAppID] = srvID
+			web := releasedWeb(ws, srvID)
 			web.Labels[core.LabelEnvironment] = "env-prod00000000000000"
-			web.Labels[store.LabelManagedBy] = store.ManagedByValue
-			web.Spec.Type = appv1alpha1.TypeWebService
-			web.Spec.Tier = "starter"
-			web.Status.ActiveRevision = "rev-3"
-			web.Status.Image = "registry.test/web@sha256:3"
 
 			cl := fake.NewClientBuilder().WithScheme(testScheme()).WithObjects(web).
 				WithStatusSubresource(&appv1alpha1.AppJob{}).Build()
@@ -214,6 +215,130 @@ func TestEphemeralShellComposedServerGates(t *testing.T) {
 	})
 }
 
+// TestCreateJobScopesAcrossSurfaces holds a one-off job's create to the scopes
+// and grants it needs, through the composed Server on REST, GraphQL and MCP: a
+// person's OAuth token needs both bex.write and bex.sensitive, since the command
+// runs with the service's variables and secret files, while a scoped API key
+// needs Services Read & write alone, as in Render's API-keys table (ADR118).
+func TestCreateJobScopesAcrossSurfaces(t *testing.T) {
+	const ws = "tea-a"
+	type fixture struct {
+		srv    *Server
+		grants *grantStore
+		sink   *fakeAuditSink
+		jobs   *conformJobStore
+		cl     client.Client
+		webID  string
+	}
+	setup := func(t *testing.T) fixture {
+		t.Helper()
+		f := fixture{
+			grants: &grantStore{grants: map[string]core.KeyGrant{}},
+			sink:   &fakeAuditSink{},
+			jobs:   &conformJobStore{jobs: map[string]store.Job{}},
+			webID:  ids.New(ids.Service),
+		}
+		web := releasedWeb(ws, f.webID)
+		f.cl = fake.NewClientBuilder().WithScheme(testScheme()).WithObjects(web).
+			WithStatusSubresource(&appv1alpha1.AppJob{}).Build()
+		f.srv = NewServer(&core.Base{
+			Client:    f.cl,
+			Namespace: "default",
+			Workspace: fixedWorkspaceResolver{tenant: ws},
+			Authz:     allowAllChecker{},
+			KeyGrants: f.grants,
+			Audit:     f.sink,
+		}, Deps{JobStore: f.jobs})
+		schema, err := f.srv.newSchema()
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.srv.schema = schema
+		return f
+	}
+	// create asks for one job on each surface and returns the three answers.
+	create := func(t *testing.T, f fixture, id core.Identity) (int, map[string]any, map[string]any, *mcp.CallToolResult) {
+		t.Helper()
+		status, rest := restAs(t, f.srv, id, http.MethodPost, "/v1/services/"+f.webID+"/jobs", `{"startCommand":"echo hi"}`)
+		gql := graphqlDo(t, f.srv, id, `mutation { createJob(serviceId: "`+f.webID+`", startCommand: "echo hi") { id } }`)
+		tool := mcpCall(t, f.srv, id, "create_job", map[string]any{"serviceId": f.webID, "startCommand": "echo hi"})
+		return status, rest, gql, tool
+	}
+	wantJobs := func(t *testing.T, f fixture, want int) {
+		t.Helper()
+		var appJobs appv1alpha1.AppJobList
+		if err := f.cl.List(context.Background(), &appJobs); err != nil {
+			t.Fatal(err)
+		}
+		if len(f.jobs.jobs) != want || len(appJobs.Items) != want {
+			t.Errorf("jobs = %d, AppJobs = %d, want %d of each", len(f.jobs.jobs), len(appJobs.Items), want)
+		}
+	}
+	token := func(scopes ...string) core.Identity {
+		return core.Identity{
+			Subject: "identity-1", Method: "oauth2", ClientID: "dcr-client", Human: true,
+			CanonicalScopes: strings.Join(scopes, " "), AcceptedAudience: bexResource,
+		}
+	}
+
+	for _, tc := range []struct {
+		held, missing string
+		atDispatch    int // refused before the verb runs
+	}{
+		{core.ScopeWrite, core.ScopeSensitive, 3},
+		{core.ScopeSensitive, core.ScopeWrite, 0},
+	} {
+		t.Run(tc.held+" alone needs "+tc.missing, func(t *testing.T) {
+			f := setup(t)
+			status, rest, gql, tool := create(t, f, token(tc.held))
+			params, _ := rest["params"].(map[string]any)
+			if status != http.StatusForbidden || rest["code"] != core.InsufficientScopeCode || params["required"] != tc.missing {
+				t.Errorf("REST = %d %v, want 403 %s requiring %s", status, rest, core.InsufficientScopeCode, tc.missing)
+			}
+			errs, _ := gql["errors"].([]any)
+			if len(errs) == 0 {
+				t.Fatalf("GraphQL = %v, want a refusal", gql)
+			}
+			ext, _ := errs[0].(map[string]any)["extensions"].(map[string]any)
+			if ext["code"] != core.InsufficientScopeCode || ext["required"] != tc.missing {
+				t.Errorf("GraphQL extensions = %v, want %s requiring %s", ext, core.InsufficientScopeCode, tc.missing)
+			}
+			if text := mcpText(tool); !tool.IsError || !strings.Contains(text, core.InsufficientScopeCode) || !strings.Contains(text, tc.missing) {
+				t.Errorf("MCP = isError=%v %q, want %s naming %s", tool.IsError, text, core.InsufficientScopeCode, tc.missing)
+			}
+			wantJobs(t, f, 0)
+			if denied := auditOfVerb(f.sink.events, core.AuditVerbScopeClass); len(denied) != tc.atDispatch {
+				t.Errorf("dispatch denials = %+v, want %d", denied, tc.atDispatch)
+			}
+		})
+	}
+
+	admitted := func(name string, id core.Identity, grant ...string) {
+		t.Run(name, func(t *testing.T) {
+			f := setup(t)
+			if grant != nil {
+				f.grants.set(id.Subject, grantOf(grant...))
+			}
+			status, rest, gql, tool := create(t, f, id)
+			if status != http.StatusCreated {
+				t.Errorf("REST = %d %v, want 201", status, rest)
+			}
+			if gql["errors"] != nil {
+				t.Errorf("GraphQL = %v, want a job", gql)
+			}
+			if tool.IsError {
+				t.Errorf("MCP = %q, want a job", mcpText(tool))
+			}
+			wantJobs(t, f, 3)
+			if denied := auditOfVerb(f.sink.events, core.AuditVerbScopeClass); len(denied) != 0 {
+				t.Errorf("dispatch denials = %+v, want none", denied)
+			}
+		})
+	}
+	admitted("both scopes", token(core.ScopeWrite, core.ScopeSensitive))
+	admitted("a key with Services Read & write", keyOf("key-services"), "services:read_write")
+}
+
 // TestJobsAndShellsBillingGatesAcrossSurfaces (w38/m1051): through the composed
 // Server, billing enforcement (409 BILLING_ENFORCED) and missing payment method
 // (402 PAYMENT_REQUIRED) refuse before writing any store.Job, AppJob, or shell
@@ -250,13 +375,7 @@ func TestJobsAndShellsBillingGatesAcrossSurfaces(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			webID := ids.New(ids.Service)
-			web := ownedApp("web", ws)
-			web.Labels[core.LabelAppID] = webID
-			web.Labels[store.LabelManagedBy] = store.ManagedByValue
-			web.Spec.Type = appv1alpha1.TypeWebService
-			web.Spec.Tier = "starter"
-			web.Status.ActiveRevision = "rev-3"
-			web.Status.Image = "registry.test/web@sha256:3"
+			web := releasedWeb(ws, webID)
 
 			cronID := ids.New(ids.Service)
 			cron := ownedApp("nightly", ws)

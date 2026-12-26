@@ -201,6 +201,9 @@ func heuristicRequiredClass(op string) (want string, ok bool) {
 	case strings.Contains(op, "shell-ticket") || strings.Contains(op, "ephemeral-shell") ||
 		strings.Contains(op, "ShellSession") || strings.Contains(op, "create_shell_session"):
 		return core.OpClassSensitive, true
+	// A one-off job's command runs with the service's variables and secret files.
+	case op == "REST POST /v1/services/{id}/jobs" || op == "GQL Mutation.createJob" || op == "MCP create_job":
+		return core.OpClassSensitive, true
 	// Sandbox command execution, file transfer, execution stop, and snapshot
 	// capture require bex.sensitive, matching shell tickets (w33/m1061).
 	case op == "MCP sandbox_exec" ||
