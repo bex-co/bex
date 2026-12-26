@@ -302,9 +302,6 @@ func (s *Service) UpdateDisk(ctx context.Context, diskID string, name, mountPath
 	return diskView(updated), nil
 }
 
-// DeleteDisk detaches and destroys the volume. Render is blunt about this and
-// so is bex: "All data on the disk will be lost. The disk's associated service
-// will immediately lose access to it."
 // diskDetachRolls reports whether detaching a's disk rolls a release the
 // rollout patch would gate: the spec carries a disk, the service is managed
 // and running, and no empty-repo hold saves the change for the next deploy.
@@ -318,6 +315,9 @@ func diskDetachRolls(a *appv1alpha1.App) bool {
 	return !waiting || a.Spec.Image != "" || a.Spec.BuildSource != nil
 }
 
+// DeleteDisk detaches and destroys the volume. Render is blunt about this and
+// so is bex: "All data on the disk will be lost. The disk's associated service
+// will immediately lose access to it."
 func (s *Service) DeleteDisk(ctx context.Context, diskID string) error {
 	disk, a, err := s.authorizeDisk(core.WithDeferredAllowedWriteAudit(ctx), core.RelCanCreate, diskID)
 	if err != nil {
