@@ -1,0 +1,25 @@
+# What the isolation matrix (.github/workflows/isolation-matrix.yml) re-proves on
+# production. A deploy whose range, from the previous pin's producer to its own,
+# changes one of these runs the matrix once that deploy has gone live, beside
+# the weekly schedule (scripts/ops/isolation_matrix_due.py). Between 2026-12-21
+# and 12-25, parity changes to these paths left six of the matrix's assertions
+# stale, and only the weekly run could see it. One git glob per line; `!` excludes.
+lego/backend/internal/sandbox/**
+lego/backend/internal/sshgateway/sandboxbroker/**
+# The NamespaceReconciler: tenant and sandbox namespaces, their labels and
+# their default-deny NetworkPolicy.
+lego/backend/internal/store/namespaces.go
+# bex-api's own settings, such as the Pod Security level it gives sandbox
+# namespaces.
+lego/operator/config/api/**
+deploy/gitops/base/*admission*.yaml
+deploy/gitops/base/network-policies.yaml
+deploy/gitops/base/sandbox-*.yaml
+deploy/gitops/base/opensandbox-*.yaml
+deploy/gitops/base/bex-api-*-rbac.yaml
+scripts/ops/verify-sandbox-*.sh
+scripts/ops/verify-tenant-isolation.sh
+scripts/ops/lib/verify-*
+.github/workflows/isolation-matrix.yml
+!**/*_test.go
+!**/*.md

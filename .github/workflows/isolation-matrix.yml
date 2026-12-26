@@ -1,4 +1,4 @@
-name: Isolation matrix (weekly)
+name: Isolation matrix (weekly and after deploys)
 
 # w3/m83/t005. Re-prove the security invariants that were verified once and then
 # never again: ADR043's tenant namespace reachability matrix and ADR042/w3/m35's
@@ -10,7 +10,11 @@ name: Isolation matrix (weekly)
 # CEL-vs-native-selector admission gap found late in m35, where a policy that
 # read correctly did not select the pods it was meant to. Nothing in unit CI can
 # see that — it needs real pods on real nodes under the real CNI. So the matrix
-# runs weekly against production and opens an issue when a DENY stops denying.
+# runs against production and opens an issue when a DENY stops denying: weekly,
+# and once a deploy whose range changes what it re-proves has gone live
+# (.github/isolation-matrix-paths). Between 2026-12-21 and 12-25 parity changes
+# to those paths made six of its assertions stale, and the weekly run alone
+# left them red for days.
 #
 # Both scripts create disposable fixtures and clean up after themselves; the
 # leftover audit at the end is the check on that promise, not a substitute for
@@ -45,6 +49,12 @@ on:
     # these probes and that one both touch the production substrate, and a
     # concurrent build + probe-pod sweep makes a red run ambiguous.
     - cron: "41 3 * * 2"
+  # The due job reads the deploy's range; a deploy that pinned nothing, or one
+  # that changed none of the listed paths, runs nothing.
+  workflow_run:
+    workflows: ["deploy (bex via Argo)"]
+    types: [completed]
+    branches: [main]
 
 permissions:
   contents: read
@@ -56,7 +66,49 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  due:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      due: ${{ steps.due.outputs.due }}
+    steps:
+      # Commits and trees only: the range is read with git diff --name-only.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: github.event_name == 'workflow_run'
+        with:
+          fetch-depth: 0
+          filter: blob:none
+          sparse-checkout: |
+            scripts/ops
+            .github
+          persist-credentials: false
+      - id: due
+        env:
+          EVENT: ${{ github.event_name }}
+          CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+          DEPLOYED: ${{ github.event.workflow_run.head_sha }}
+          SAME_REPO: ${{ github.event.workflow_run.head_repository.full_name == github.repository }}
+        run: |
+          if [ "$EVENT" != workflow_run ]; then
+            echo "due=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ "$CONCLUSION" != success ] || [ "$SAME_REPO" != true ]; then
+            echo "::notice::the deploy run concluded ${CONCLUSION:-unknown}; nothing new went live to verify"
+            echo "due=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # actions/checkout points origin/main at the deploy's own commit; the
+          # deploy's pin write-back is newer.
+          git fetch --no-tags --filter=blob:none origin +refs/heads/main:refs/remotes/origin/main
+          # A history that cannot answer runs the matrix (exit 2 writes no verdict).
+          python3 -B scripts/ops/isolation_matrix_due.py "$DEPLOYED" || echo "due=true" >> "$GITHUB_OUTPUT"
+
   isolation-matrix:
+    needs: due
+    if: needs.due.outputs.due == 'true'
     runs-on: ubuntu-24.04-arm
     # Main-only and reviewer-free, so the schedule never waits for a human.
     environment: production-observe
