@@ -520,9 +520,9 @@ To start over with an empty Docker, run `dockerd --bex-empty`, or in a customer'
 
 **A failed archive is a failed save** ([ADR042 D5](ADR042-sandbox-cluster-substrate.md#d5--snapshot-semantics-v1-is-rootfs-only-memory-hibernation-is-a-watch-item)): the sandbox runs on and its last good save stays. How the save job is kept from a hostile volume is in [D4](#d4--snapshots).
 
-**Checked off production, 2026-12-25,** on x86_64 with the pool's own gVisor and Docker 27, 28 and 29, in the default image, `docker:dind` and the agent image's Docker: images with deleted and replaced files, stopped containers, a Postgres volume and hostile files come back exactly, after one suspension, after three and from a snapshot, and each forced failure leaves the sandbox running with its last good save. 4 GB that does not compress took 39 s to save, 36 s to pull and 17 s to put back. The tables, what was not measured (a volume near 40 GB) and the check that repeats it in CI, which ships with the second step, are in [w9-routine/m1196](../.pm/w9-routine/m1196/README.md).
+**Checked off production, 2026-12-25,** on x86_64 with the pool's own gVisor and Docker 27, 28 and 29, in the default image, `docker:dind` and the agent image's Docker: images with deleted and replaced files, stopped containers, a Postgres volume and hostile files come back exactly, after one suspension, after three and from a snapshot, and each forced failure leaves the sandbox running with its last good save. 4 GB that does not compress took 39 s to save, 36 s to pull and 17 s to put back. The tables, what was not measured (a volume near 40 GB) and the check that repeats it in CI, which ships with the second step, are in [w9-routine/m1196](../.pm/w9-routine/blocked/m1196/README.md).
 
-**The other ways, and why not** (measured 2026-12-25, [w9-routine/m1196](../.pm/w9-routine/m1196/README.md)):
+**The other ways, and why not** (measured 2026-12-25, [w9-routine/m1196](../.pm/w9-routine/blocked/m1196/README.md)):
 
 - Docker's `vfs` driver on the root filesystem works, but copies every layer whole: `postgres:17` takes 3.4 GB instead of 498 MB.
 - `fuse-overlayfs` on the root filesystem starts the daemon and pulls, but no container starts.

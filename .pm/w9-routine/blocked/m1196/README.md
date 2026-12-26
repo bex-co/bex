@@ -1,6 +1,6 @@
 # w9-routine · m1196 — Docker's images, containers and volumes are kept when a sandbox is suspended, and in its snapshots
 
-**Worker:** worker9 **Goal:** a customer who builds an image or fills a Compose database in a sandbox finds both again after a suspension, after a restore from a filesystem snapshot, and in the next agent session of a repository whose setup commands pulled the image. The save adds Docker's data to the saved image as one more layer, and bex puts it back inside the sandbox before `dockerd` starts. **Status:** in progress (t001, t005 and t006 done; t002, t003, t004 and the check of t007 are built and wait for the second push of t008)
+**Worker:** worker9 **Goal:** a customer who builds an image or fills a Compose database in a sandbox finds both again after a suspension, after a restore from a filesystem snapshot, and in the next agent session of a repository whose setup commands pulled the image. The save adds Docker's data to the saved image as one more layer, and bex puts it back inside the sandbox before `dockerd` starts. **Status:** blocked until production runs t008's first push (`517e1978bc`, pinned by `f1024ce60b`). t001, t005 and t006 are done. t002, t003, t004 and the check of t007 are built and wait in the stash `loopx/w9-routine/m1196` for [t008's second push](t008.md)
 
 ## Tasks (in order)
 
@@ -27,25 +27,25 @@ Total: **13 tasks, about 13h**.
 1. On production, in `bex-canary`, a sandbox with no options that built an image and wrote a row to a Compose Postgres volume is suspended and resumed. `docker images` lists the image and the row reads back once `dockerd` starts. The same holds after a second suspension, and in a sandbox restored from a filesystem snapshot of it.
 2. On production, an image pulled by an environment's setup commands is in `docker images` in the next session of that repository, with no pull.
 3. Nothing in Docker's volume reaches the node or another sandbox: no privileged component unpacks it or follows a link in it. t007's hostile volume proves it, and a test pins each rule.
-4. Data is never replaced by an empty volume. A sandbox that never started Docker after a resume, or whose restore failed, keeps the earlier copy at its next save. A save that fails follows [ADR042 § When a save fails](../../../docs/ADR042-sandbox-cluster-substrate.md#d5--snapshot-semantics-v1-is-rootfs-only-memory-hibernation-is-a-watch-item).
+4. Data is never replaced by an empty volume. A sandbox that never started Docker after a resume, or whose restore failed, keeps the earlier copy at its next save. A save that fails follows [ADR042 § When a save fails](../../../../docs/ADR042-sandbox-cluster-substrate.md#d5--snapshot-semantics-v1-is-rootfs-only-memory-hibernation-is-a-watch-item).
 5. Docker's data counts in the sandbox's 40 GB disk limit while it runs, and its layer in the bytes a suspended sandbox and a snapshot bill and in the 40 GB snapshot cap, with no new meter.
 6. No sandbox that does not use Docker is slower to suspend or resume.
 7. ADR018's Docker row no longer lists this divergence, and no customer text still says that Docker's data is lost.
 
 ## Source + Goal linkage
 
-- **Source:** promoted from [w9-routine/168](../done/168.md) on 2026-12-25 by `/loopx w9-routine`. [w9-routine/m1116](../done/m1116/README.md) found it when it turned Docker on.
-- **Goal linkage:** Render parity first ([ADR008](../../../docs/ADR008-vision.md#render-parity-first)). After a suspension on Render "its files, memory, and running processes are intact", and bex has found no page that excepts Docker's data. Devin parity for agent sessions: an environment snapshot keeps a pulled image ([Template library](https://docs.devin.ai/onboard-devin/environment/templates), read 2026-12-25).
+- **Source:** promoted from [w9-routine/168](../../done/168.md) on 2026-12-25 by `/loopx w9-routine`. [w9-routine/m1116](../../done/m1116/README.md) found it when it turned Docker on.
+- **Goal linkage:** Render parity first ([ADR008](../../../../docs/ADR008-vision.md#render-parity-first)). After a suspension on Render "its files, memory, and running processes are intact", and bex has found no page that excepts Docker's data. Devin parity for agent sessions: an environment snapshot keeps a pulled image ([Template library](https://docs.devin.ai/onboard-devin/environment/templates), read 2026-12-25).
 - **Expected outcome:** Docker's data behaves as the rest of the sandbox's disk does. A customer starts `dockerd` after a resume and carries on.
 - **Why now:** every sandbox can run Docker since 2026-12-25, and by default is suspended after 15 idle minutes. A Compose database is then lost with no message.
 - **Render parity is included** because customers see the change in every sandbox and snapshot, on the REST, GraphQL, MCP, CLI and dashboard paths that suspend, resume and restore.
-- **An unsigned divergence until it ships:** [ADR018 § Render operation omissions](../../../docs/ADR018/render-operation-omissions.md), the Docker row. Only the user can sign it off, and this milestone does not ask for that.
+- **An unsigned divergence until it ships:** [ADR018 § Render operation omissions](../../../../docs/ADR018/render-operation-omissions.md), the Docker row. Only the user can sign it off, and this milestone does not ask for that.
 
 ## The design
 
 **No node roll, no gVisor change, and no change to admission, Pod Security or a runtime class.** What changes is images: the OpenSandbox controller, the committer, execd, the default sandbox image and the agent image. If a task finds that a node roll or a push to the `bex-co/gvisor` fork is needed after all, it stops there: each needs the user's go-ahead.
 
-**Why the data is lost.** `/var/lib/docker` is an `emptyDir` (`bex-docker-data`), and a save commits the root filesystem only. It cannot move back to the root filesystem: overlay2 marks a deletion with a character device 0:0, which gVisor cannot create there, and the first one ends the sandbox ([ADR104 D6](../../../docs/ADR104-sandbox-render-parity.md#d6-the-route-gvisors-docker-class-on-the-sandbox-pool-w9-routinem1116-2026-12-24)). On the volume, plain node disk, it works.
+**Why the data is lost.** `/var/lib/docker` is an `emptyDir` (`bex-docker-data`), and a save commits the root filesystem only. It cannot move back to the root filesystem: overlay2 marks a deletion with a character device 0:0, which gVisor cannot create there, and the first one ends the sandbox ([ADR104 D6](../../../../docs/ADR104-sandbox-render-parity.md#d6-the-route-gvisors-docker-class-on-the-sandbox-pool-w9-routinem1116-2026-12-24)). On the volume, plain node disk, it works.
 
 1. **The save reads the volume on the node.** The controller mounts exactly `/var/lib/kubelet/pods/<source Pod's uid>/volumes/kubernetes.io~empty-dir/bex-docker-data`, read-only, into the save Job, with the uid read from the Pod object. The committer archives it after the freeze, so `suspend --wait` returns as early as today.
 2. **One layer with one file.** The archive becomes `/.bex/docker.tar.gz` in a layer of its own, whose only other entry is the directory `/.bex`.
@@ -71,12 +71,12 @@ The Job gains one capability, `DAC_READ_SEARCH`, because without it root cannot 
 
 ### What it must fit
 
-- **[w2/m322](../../w2/blocked/m322/README.md) (memory and processes), parked on the user's decision.** A runtime checkpoint does not hold the contents of this volume, and restored processes run at once. So that milestone must fill the volume before the sandbox starts, or make it gVisor's own tmpfs. This layer stays for filesystem snapshots, environment snapshots and a files-only fallback.
-- **[w38/m1064](../../w38/done/m1064/README.md) (failed saves).** An archive or a push that fails is a failed save: the container is thawed and the last good save is untouched. A pause's save has 20 minutes and a live snapshot's has 10. A 6.1 GB environment build already takes about 9 min 45 s, so Docker's data must not push it past 20.
+- **[w2/m322](../../../w2/blocked/m322/README.md) (memory and processes), parked on the user's decision.** A runtime checkpoint does not hold the contents of this volume, and restored processes run at once. So that milestone must fill the volume before the sandbox starts, or make it gVisor's own tmpfs. This layer stays for filesystem snapshots, environment snapshots and a files-only fallback.
+- **[w38/m1064](../../../w38/done/m1064/README.md) (failed saves).** An archive or a push that fails is a failed save: the container is thawed and the last good save is untouched. A pause's save has 20 minutes and a live snapshot's has 10. A 6.1 GB environment build already takes about 9 min 45 s, so Docker's data must not push it past 20.
 - **A builder is deleted as soon as its image is in the registry** (`awaitSnapshotImage`, `lego/backend/internal/sandbox/agent_build.go`). So the tag a reader waits for must appear once, with Docker's layer already in it.
-- **[w9-routine/169](../169.md)** (a customer's own image starts Docker with no option) changes the same start-up path as t006. Whichever lands second reuses the first's hook.
+- **[w9-routine/169](../../169.md)** (a customer's own image starts Docker with no option) changes the same start-up path as t006. Whichever lands second reuses the first's hook.
 
-The contract as it was built, with the marker's table, the archive's format and the bounds, is in [ADR104 D6](../../../docs/ADR104-sandbox-render-parity.md#dockers-data-through-a-suspension-and-a-snapshot-w9-routinem1196) and [D4](../../../docs/ADR104-sandbox-render-parity.md#d4--snapshots), and the save's order in [ADR042 D5](../../../docs/ADR042-sandbox-cluster-substrate.md#d5--snapshot-semantics-v1-is-rootfs-only-memory-hibernation-is-a-watch-item).
+The contract as it was built, with the marker's table, the archive's format and the bounds, is in [ADR104 D6](../../../../docs/ADR104-sandbox-render-parity.md#dockers-data-through-a-suspension-and-a-snapshot-w9-routinem1196) and [D4](../../../../docs/ADR104-sandbox-render-parity.md#d4--snapshots), and the save's order in [ADR042 D5](../../../../docs/ADR042-sandbox-cluster-substrate.md#d5--snapshot-semantics-v1-is-rootfs-only-memory-hibernation-is-a-watch-item).
 
 ### Decided while building it
 
@@ -109,9 +109,9 @@ The contract as it was built, with the marker's table, the archive's format and 
 | 4 GB | 14.0 s | 39 s | 36 s | 17 s |
 | 6 GB (arm64, a busy computer) | 18.6 s | 51 s | 50 s | 38 s |
 
-At those rates 40 GB takes about 6 minutes to save and 6 to pull. Production's registry is slower: 10 GiB took it 2 min 44 s ([ADR042 D5](../../../docs/ADR042-sandbox-cluster-substrate.md#d5--snapshot-semantics-v1-is-rootfs-only-memory-hibernation-is-a-watch-item)), so about 10 minutes for 40 GB. Many small files cost more than their size: 46,134 entries (380 MB) took 1 to 5 s to archive and 18 s to put back.
+At those rates 40 GB takes about 6 minutes to save and 6 to pull. Production's registry is slower: 10 GiB took it 2 min 44 s ([ADR042 D5](../../../../docs/ADR042-sandbox-cluster-substrate.md#d5--snapshot-semantics-v1-is-rootfs-only-memory-hibernation-is-a-watch-item)), so about 10 minutes for 40 GB. Many small files cost more than their size: 46,134 entries (380 MB) took 1 to 5 s to archive and 18 s to put back.
 
-**Not measured:** a volume near 40 GB. It needs about 200 GB of free disk, which neither this computer nor a GitHub runner has. `bash scripts/sandbox-docker-save-check.sh --measure 38` does it in under an hour on one Hetzner `cpx42` (8 vCPUs, 16 GB, 320 GB, x86_64), at about $0.12 an hour ([ADR105](../../../docs/ADR105-agent-sandbox-hetzner-bare-metal.md)). It needs the user's go-ahead. Shipping does not wait for it: a save that fails leaves the sandbox running with its last good save.
+**Not measured:** a volume near 40 GB. It needs about 200 GB of free disk, which neither this computer nor a GitHub runner has. `bash scripts/sandbox-docker-save-check.sh --measure 38` does it in under an hour on one Hetzner `cpx42` (8 vCPUs, 16 GB, 320 GB, x86_64), at about $0.12 an hour ([ADR105](../../../../docs/ADR105-agent-sandbox-hetzner-bare-metal.md)). It needs the user's go-ahead. Shipping does not wait for it: a save that fails leaves the sandbox running with its last good save.
 
 **Known risk:** on one node a resumed sandbox's Docker data can stand four times (the pulled blob, the unpacked layer, the volume, and the next archive), so two sandboxes near 40 GB can fill a 320 GB node. A save stops at 18% free; a pull does not.
 
