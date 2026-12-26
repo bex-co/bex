@@ -5075,6 +5075,247 @@ test("the composer reads nothing unconfirmed, keeps its form, and reads once whe
   }
 });
 
+// --- The access poll is refused, or its answer runs out ---
+const { useLogSession } = require("../src/features/logs/use-log-session");
+const accessRefused = (code = "FORBIDDEN", ids) => ({
+  data: { ...(ids ? workspaceData(ids) : {}), viewerCapabilities: null },
+  errors: [refusal("viewerCapabilities", code)],
+});
+const ACCESS_READS = ["MobileViewerCapabilities", "MobileWorkspaceAccess"];
+/**
+ * The whole app with a task typed in the session composer and a live log on
+ * top. `poll` goes on to the next access poll, which stays unanswered.
+ */
+async function openWork(t) {
+  const reads = { histories: 0, open: 0 };
+  const session = new LogSession({
+    history: async () => {
+      reads.histories += 1;
+      return {
+        logs: [
+          {
+            id: "line-a",
+            message: "private line",
+            timestamp: "2026-12-21T12:00:00Z",
+            labels: [],
+          },
+        ],
+        hasMore: false,
+      };
+    },
+    subscribe: async () => {
+      reads.open += 1;
+      return { close: () => (reads.open -= 1) };
+    },
+  });
+  const filters = { resource: "srv-a" };
+  const app = await openApp(t, {
+    extra: () => {
+      useLogSession(session, filters);
+      return null;
+    },
+  });
+  const { f } = app;
+  await openComposer(app);
+  await React.act(async () => taskInput(f).props.onChangeText("fix it"));
+  await app.push("logs");
+  await app.answer();
+  assert.equal(session.snapshot().lines.length, 1);
+  assert.equal(reads.open, 1);
+  const waiting = () =>
+    operations(f).filter((name) => ACCESS_READS.includes(name));
+  return {
+    ...app,
+    session,
+    reads,
+    /** The access questions that wait for an answer. */
+    waiting,
+    poll: async () => {
+      // Half a second at a time, and no answer to the poll itself.
+      for (let i = 0; !waiting().length; i += 1) {
+        assert.ok(i < 60, "the access poll ran");
+        await React.act(async () => t.mock.timers.tick(500));
+        for (const request of [...f.requests]) {
+          const { operationName: name, variables } = request.operation;
+          if (!ACCESS_READS.includes(name))
+            await replyNotification(f, name, app.answers[name](variables));
+        }
+      }
+      assert.deepEqual(waiting(), ["MobileViewerCapabilities"]);
+    },
+    say: async (name, answer) => {
+      const [request] = pendingReads(f, name);
+      assert.ok(request, `Missing ${name}: ${operations(f)}`);
+      f.requests.splice(f.requests.indexOf(request), 1);
+      await React.act(async () => {
+        if (answer instanceof Error) return request.observer.error(answer);
+        request.observer.next(answer);
+        request.observer.complete();
+      });
+    },
+  };
+}
+
+test("a refused access poll reads the membership, and a workspace that is gone leaves nothing behind", async (t) => {
+  const inbox = "bex.notifications.inbox.v1:test-session:tea-a";
+  for (const [left, status] of [
+    [[], "empty"],
+    [["tea-b"], "choose"],
+  ]) {
+    const app = await openWork(t);
+    const { f, session, reads } = app;
+    const forget = dataBoundary.registerResetHandler(() =>
+      f.client.clearStore(),
+    );
+    try {
+      await React.act(async () => {
+        for (const listener of notificationReceived)
+          listener(pushResponse("tea-a").notification);
+      });
+      assert.ok(storage.has(inbox));
+      assert.notDeepEqual(f.client.cache.extract(), {});
+      const generation = dataBoundary.getGeneration();
+
+      await app.poll();
+      await app.say("MobileViewerCapabilities", accessRefused());
+      // Closed at once; what is held waits for the membership.
+      assert.deepEqual(app.waiting(), ["MobileWorkspaceAccess"]);
+      assert.equal(f.observed.access.state.status, "unavailable");
+      assert.equal(f.observed.access.allows("can_view"), false);
+      assert.equal(reads.open, 0);
+      assert.equal(f.observed.workspace.selected.id, "tea-a");
+      assert.equal(dataBoundary.getGeneration(), generation);
+      assert.equal(taskInput(f).props.value, "fix it");
+
+      await app.say("MobileWorkspaceAccess", accessRefused("FORBIDDEN", left));
+      assert.equal(f.observed.workspace.selected, null);
+      assert.equal(f.observed.workspace.status, status);
+      assert.equal(dataBoundary.getGeneration(), generation + 1);
+      assert.deepEqual(f.client.cache.extract(), {});
+      assert.deepEqual(session.snapshot().lines, []);
+      assert.ok(!storage.has(inbox));
+      assert.equal(modals(f), 0);
+      assert.deepEqual(app.waiting(), []);
+    } finally {
+      forget();
+      await app.close();
+    }
+  }
+});
+
+test("an access poll that fails for another reason does not read the membership", async (t) => {
+  for (const answer of [
+    new TypeError("Network request failed"),
+    new Error("Response not successful: Received status code 503"),
+    ...[
+      "NOT_FOUND",
+      "AUTHZ_UNAVAILABLE",
+      "WORKSPACE_2FA_REQUIRED",
+      "WORKSPACE_GOOGLE_LOGIN_REQUIRED",
+      "WORKSPACE_LOGIN_METHOD_REQUIRED",
+      "insufficient_token_scope",
+    ].map((code) => accessRefused(code)),
+  ]) {
+    const app = await openWork(t);
+    const { f, session } = app;
+    try {
+      const generation = dataBoundary.getGeneration();
+      await app.poll();
+      await app.say("MobileViewerCapabilities", answer);
+      assert.deepEqual(app.waiting(), []);
+      assert.equal(f.observed.access.state.status, "unavailable");
+      assert.equal(f.observed.workspace.selected.id, "tea-a");
+      assert.equal(dataBoundary.getGeneration(), generation);
+      assert.equal(session.snapshot().lines.length, 1);
+      assert.equal(taskInput(f).props.value, "fix it");
+    } finally {
+      await app.close();
+    }
+  }
+});
+
+test("a refused access poll of someone who is still a member takes nothing away, and asks once", async (t) => {
+  const app = await openWork(t);
+  const { f } = app;
+  const kept = () => {
+    assert.equal(f.observed.workspace.selected.id, "tea-a");
+    assert.equal(taskInput(f).props.value, "fix it");
+    assert.equal(app.session.snapshot().lines.length, 1);
+  };
+  const refusedPoll = async () => {
+    await app.poll();
+    await app.say("MobileViewerCapabilities", accessRefused());
+    assert.deepEqual(app.waiting(), ["MobileWorkspaceAccess"]);
+  };
+  const member = { data: { ...workspaceData(), ...everyGrant() } };
+  try {
+    // The same refusal again, or no answer at all: not before the next poll.
+    for (const answer of [
+      accessRefused("FORBIDDEN", ["tea-a"]),
+      new TypeError("Network request failed"),
+    ]) {
+      await refusedPoll();
+      await app.say("MobileWorkspaceAccess", answer);
+      assert.deepEqual(app.waiting(), []);
+      assert.equal(f.observed.access.state.status, "unavailable");
+      kept();
+    }
+
+    // The membership check brings the access with it.
+    await refusedPoll();
+    await app.say("MobileWorkspaceAccess", member);
+    assert.deepEqual(app.waiting(), []);
+    assert.equal(f.observed.access.allows("can_view_logs"), true);
+    assert.equal(app.reads.open, 1);
+    kept();
+
+    // Unless that was asked before the refusal.
+    await app.poll();
+    await React.act(async () => void f.observed.workspace.retry());
+    await React.act(async () => t.mock.timers.tick(1));
+    await app.say("MobileViewerCapabilities", accessRefused());
+    await app.say("MobileWorkspaceAccess", member);
+    assert.equal(f.observed.access.allows("can_view_logs"), false);
+    assert.deepEqual(app.waiting(), ["MobileViewerCapabilities"]);
+    assert.equal(
+      pendingReads(f, "MobileViewerCapabilities")[0].operation.variables.fresh,
+      true,
+    );
+    await app.say("MobileViewerCapabilities", accessRefused());
+    assert.deepEqual(app.waiting(), []);
+    assert.equal(f.observed.access.state.status, "unavailable");
+    kept();
+  } finally {
+    await app.close();
+  }
+});
+
+test("an answer about access runs out after 30 seconds, whatever the phone's clock says", async (t) => {
+  for (const offset of [-1, -60_000]) {
+    const app = await openWork(t);
+    const { f } = app;
+    const now = Date.now;
+    try {
+      await app.poll();
+      await app.say("MobileViewerCapabilities", { data: everyGrant() });
+      await app.poll();
+      assert.equal(f.observed.access.state.status, "ready");
+      assert.equal(app.reads.open, 1);
+      Date.now = () => now() + offset;
+      await React.act(async () => t.mock.timers.tick(5_000));
+      assert.equal(f.observed.access.state.status, "checking", `${offset}`);
+      assert.equal(app.reads.open, 0);
+
+      await app.say("MobileViewerCapabilities", { data: everyGrant() });
+      assert.equal(f.observed.access.state.status, "ready");
+      assert.equal(app.reads.open, 1);
+    } finally {
+      Date.now = now;
+      await app.close();
+    }
+  }
+});
+
 /** Confirms the typed task, and hands back the one create that was sent. */
 async function confirmSession(f) {
   await press(f, translate("agentSessions.composer.submit"));

@@ -15,17 +15,25 @@ export function errorCodeOf(record: Record<string, unknown>): string | null {
   return null;
 }
 
+const hasCode = (error: unknown, ...codes: string[]): boolean =>
+  CombinedGraphQLErrors.is(error) &&
+  error.errors.some(({ extensions }) =>
+    codes.includes(errorCodeOf(extensions ?? {}) ?? ""),
+  );
+
 /**
  * The server's own answer that the caller has no such item, not an outage. An
  * id from a workspace the caller is not in, and a session that does not exist,
  * read as FORBIDDEN.
  */
 export function isUnavailableItemError(error: unknown): boolean {
-  return (
-    CombinedGraphQLErrors.is(error) &&
-    error.errors.some(({ extensions }) => {
-      const code = errorCodeOf(extensions ?? {});
-      return code === "NOT_FOUND" || code === "FORBIDDEN";
-    })
-  );
+  return hasCode(error, "NOT_FOUND", "FORBIDDEN");
+}
+
+/**
+ * The server's own refusal of the caller. A missing token scope and a sign-in
+ * that the workspace does not accept have codes of their own.
+ */
+export function isForbiddenError(error: unknown): boolean {
+  return hasCode(error, "FORBIDDEN");
 }

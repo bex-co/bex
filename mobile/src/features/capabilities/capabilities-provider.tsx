@@ -12,6 +12,7 @@ import {
 } from "react";
 import { AccessibilityInfo, AppState } from "react-native";
 import { installAccessCheck } from "@/common/apollo/access-link";
+import { isForbiddenError } from "@/common/apollo/error-code";
 import { recoveryAvailable } from "@/common/hooks/recovery-coordinator";
 import { useApolloClient } from "@apollo/client/react";
 import { MobileViewerCapabilitiesDocument } from "@/generated-graphql";
@@ -26,7 +27,6 @@ import {
 } from "@/common/hooks/use-recovery";
 import { backToStatus } from "@/features/navigation/open-page";
 import { useWorkspace } from "@/features/workspaces/workspace-provider";
-import type { WorkspaceAccess } from "@/features/workspaces/workspace-selection";
 import {
   allowsAction,
   CAPABILITY_ACTIONS,
@@ -100,13 +100,13 @@ export function CapabilitiesProvider({ children }: { children: ReactNode }) {
     dataBoundary.getGeneration,
   );
   const [state, setState] = useState<CapabilityState>(checkingCapabilities);
-  // When the latest answer arrived. Apart from the state: an answer that
-  // changes nothing renders this provider alone.
-  const [receivedAt, setReceivedAt] = useState(0);
-  const [clock, setClock] = useState(Date.now);
+  // When the latest answer arrived; null once it has expired. Apart from the
+  // state: an answer that changes nothing renders this provider alone.
+  const [receipt, setReceipt] = useState<number | null>(null);
   const lastResolved = useRef(nothingResolved);
-  // Access asked for before the app was left is not a check of the return.
-  const leftAt = useRef(0);
+  // Access asked for before this does not count: the app was left since, or
+  // the server refused the caller.
+  const askedSince = useRef(0);
   // Dispatch can occur between a recovery event and React's next commit.
   const eligibility = useRef({ state: checkingCapabilities, generation: -1 });
   const currentWorkspace = useRef(workspaceId);
@@ -139,32 +139,51 @@ export function CapabilitiesProvider({ children }: { children: ReactNode }) {
         !signal.aborted &&
         lease.isCurrent() &&
         currentWorkspace.current === workspaceId;
-      try {
-        if (reason !== "poll") {
+      const close = () => {
+        eligibility.current = {
+          state: unavailableCapabilities,
+          generation: -1,
+        };
+        setState(unavailableCapabilities);
+      };
+      /** Null: the workspace is gone, or no longer the one to answer for. */
+      const ask = async (membershipFirst: boolean) => {
+        if (membershipFirst) {
           const verified = await refreshMembership();
-          if (!current() || verified?.id !== workspaceId) return;
+          if (!current() || verified?.id !== workspaceId) return null;
         }
         const firstHand =
-          reason !== "poll" || lastResolved.current.state.status !== "ready";
+          membershipFirst || lastResolved.current.state.status !== "ready";
         // The membership check usually asked already. A running poll asks here.
         const asked = firstHand ? takeAccess(workspaceId) : null;
-        let capabilities: WorkspaceAccess["capabilities"] | undefined;
-        let receivedAt: number | undefined;
-        if (asked && asked.askedAt >= leftAt.current) {
-          ({ capabilities, receivedAt } = asked);
-        } else {
-          const result = await client.query({
-            query: MobileViewerCapabilitiesDocument,
-            variables: { ownerId: workspaceId, fresh: firstHand },
-            // A successful response renews receipt time even for identical
-            // grants. Apollo's structural sharing must not stand in for
-            // response freshness.
-            fetchPolicy: "no-cache",
-            context: { fetchOptions: { signal } },
-          });
-          if (!current()) return;
-          capabilities = result.data?.viewerCapabilities;
-        }
+        if (asked && asked.askedAt >= askedSince.current) return asked;
+        const { data } = await client.query({
+          query: MobileViewerCapabilitiesDocument,
+          variables: { ownerId: workspaceId, fresh: firstHand },
+          // A successful response renews receipt time even for identical
+          // grants. Apollo's structural sharing must not stand in for
+          // response freshness.
+          fetchPolicy: "no-cache",
+          context: { fetchOptions: { signal } },
+        });
+        if (!current()) return null;
+        return {
+          capabilities: data?.viewerCapabilities,
+          receivedAt: Date.now(),
+        };
+      };
+      try {
+        const answer = await ask(reason !== "poll").catch((error) => {
+          if (reason !== "poll" || !current() || !isForbiddenError(error))
+            throw error;
+          // Refused, not unanswered: the caller may be out of the workspace.
+          // WorkspaceProvider finds out, and then clears all that is held.
+          close();
+          askedSince.current = Date.now();
+          return ask(true);
+        });
+        if (!answer) return;
+        const { capabilities, receivedAt } = answer;
         if (!capabilities) throw new Error("capability check unavailable");
         const next: CapabilityState = {
           status: "ready",
@@ -221,20 +240,14 @@ export function CapabilitiesProvider({ children }: { children: ReactNode }) {
           state: next,
           generation: dataBoundary.getGeneration(),
         };
-        setReceivedAt(next.snapshot.receivedAt);
+        setReceipt(next.snapshot.receivedAt);
         setState((shown) =>
           shown.status === "ready" && sameGrants(shown.snapshot, next.snapshot)
             ? shown
             : next,
         );
       } catch (error) {
-        if (current()) {
-          eligibility.current = {
-            state: unavailableCapabilities,
-            generation: -1,
-          };
-          setState(unavailableCapabilities);
-        }
+        if (current()) close();
         throw error;
       } finally {
         lease.finish();
@@ -263,7 +276,7 @@ export function CapabilitiesProvider({ children }: { children: ReactNode }) {
   const left =
     environment.appState !== "active" || environment.connectivity === "offline";
   useEffect(() => {
-    if (left) leftAt.current = Date.now();
+    if (left) askedSince.current = Date.now();
   }, [left]);
 
   useEffect(() => {
@@ -279,20 +292,22 @@ export function CapabilitiesProvider({ children }: { children: ReactNode }) {
     return () => clearInterval(interval);
   }, [available, recovery.poll]);
 
+  // The timer alone ends an answer. It may fire early, and the phone's clock
+  // may be set back, so nothing is compared with that clock when it fires.
   useEffect(() => {
-    if (state.status !== "ready") return;
+    if (receipt === null) return;
+    const remaining = receipt + CAPABILITY_FRESHNESS_MS - Date.now();
     const timeout = setTimeout(
-      () => setClock(Date.now()),
-      Math.max(0, receivedAt + CAPABILITY_FRESHNESS_MS - Date.now()),
+      () => setReceipt((latest) => (latest === receipt ? null : latest)),
+      Math.min(CAPABILITY_FRESHNESS_MS, Math.max(0, remaining)),
     );
     return () => clearTimeout(timeout);
-  }, [state, receivedAt]);
+  }, [receipt]);
 
   const resolved = !available
     ? unavailableCapabilities
     : state.status === "ready" &&
-        (state.snapshot.workspaceId !== workspaceId ||
-          clock - receivedAt >= CAPABILITY_FRESHNESS_MS)
+        (state.snapshot.workspaceId !== workspaceId || receipt === null)
       ? checkingCapabilities
       : state;
   const { state: navigation, generation: navigationGeneration } =
@@ -321,6 +336,8 @@ export function CapabilitiesProvider({ children }: { children: ReactNode }) {
         shows(action) && navigationGeneration === dataBoundary.getGeneration(),
       allows: (action) =>
         available &&
+        // Expired by the timer, when the clock may not say so yet.
+        resolved.status === "ready" &&
         AppState.currentState === "active" &&
         eligibility.current.generation === dataBoundary.getGeneration() &&
         allowsAction(eligibility.current.state, workspaceId, action),
