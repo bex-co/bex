@@ -40,10 +40,6 @@ function allowedDeviceClients(): Set<string> {
 // #11): request.formData() has no ceiling and Content-Length can be omitted.
 const DEVICE_BODY_MAX = 1 << 14; // 16 KiB
 
-/** How long Hydra may take to pair a code. Node's fetch waits 300 s on its own,
- * and the person looks at a spinner meanwhile. */
-const HYDRA_DEADLINE_MS = 5_000;
-
 type Hydra = { admin: OAuth2Api; public: string };
 
 function hydraFromEnv(): Hydra | null {
@@ -261,13 +257,10 @@ async function acceptDevicePairing(
 ): Promise<Response> {
   let redirect: URL;
   try {
-    const { redirect_to } = await hydra.admin.acceptUserCodeRequest(
-      {
-        deviceChallenge: code.challenge,
-        acceptDeviceUserCodeRequest: { user_code: code.userCode },
-      },
-      { signal: AbortSignal.timeout(HYDRA_DEADLINE_MS) },
-    );
+    const { redirect_to } = await hydra.admin.acceptUserCodeRequest({
+      deviceChallenge: code.challenge,
+      acceptDeviceUserCodeRequest: { user_code: code.userCode },
+    });
     redirect = new URL(redirect_to);
   } catch (err) {
     return lookupFailure(err) === "expired"

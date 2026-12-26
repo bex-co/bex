@@ -19,6 +19,7 @@ import {
   RENDER_CLI_CLIENT_ID,
 } from "@/common/server-fn/hydra-device";
 import { localLocation } from "@/test/local-redirect";
+import { withholdAnswers } from "@/test/withhold-answers";
 
 const DASHBOARD = "https://dashboard.bex.co";
 const ADMIN = "http://hydra-admin.test:4445";
@@ -368,8 +369,8 @@ describe("a post whose code is not paired", () => {
       new Request(`${DASHBOARD}${pathname}${search}`),
     );
   };
-  const stubHydra = (answer: (init?: RequestInit) => Promise<Response>) => {
-    const fetchMock = vi.fn((_: unknown, init?: RequestInit) => answer(init));
+  const stubHydra = (answer: () => Promise<Response>) => {
+    const fetchMock = vi.fn(answer);
     vi.stubGlobal("fetch", fetchMock);
     return fetchMock;
   };
@@ -451,7 +452,7 @@ describe("a post whose code is not paired", () => {
     });
   });
 
-  it.each<[string, (init?: RequestInit) => Promise<Response>]>([
+  it.each<[string, (() => Promise<Response>) | null]>([
     ["is down", () => Promise.reject(new TypeError("fetch failed"))],
     [
       "fails",
@@ -459,30 +460,13 @@ describe("a post whose code is not paired", () => {
     ],
     ["answers nonsense", async () => new Response("<html>")],
     ["names no next step", async () => Response.json({})],
-    [
-      "never answers",
-      (init) =>
-        new Promise((_, reject) => {
-          init!.signal!.addEventListener("abort", () =>
-            reject(new DOMException("timed out", "TimeoutError")),
-          );
-        }),
-    ],
+    ["never answers", null],
   ])("ends on a page that keeps the code when Hydra %s", async (_, answer) => {
     fetchSessionMock.mockResolvedValue(signedIn());
-    // The deadline, without its 5 seconds.
-    const deadline = new AbortController();
-    const timeout = vi
-      .spyOn(AbortSignal, "timeout")
-      .mockReturnValue(deadline.signal);
-    const hydra = stubHydra(answer);
+    const hydra = stubHydra(answer ?? (async () => Response.json({})));
+    if (!answer) withholdAnswers("/auth/requests/device/accept");
 
-    const confirming = handleDeviceConfirm(post());
-    await vi.waitFor(() => expect(hydra).toHaveBeenCalledOnce());
-    deadline.abort();
-    const response = await confirming;
-
-    timeout.mockRestore();
+    const response = await handleDeviceConfirm(post());
     expect(
       Object.fromEntries(localLocation(response).searchParams),
     ).toMatchObject(CODE);

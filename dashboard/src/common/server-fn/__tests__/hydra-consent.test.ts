@@ -10,6 +10,7 @@ import {
   type ConsentView,
 } from "@/common/server-fn/hydra-consent";
 import { localLocation } from "@/test/local-redirect";
+import { withholdAnswers } from "@/test/withhold-answers";
 
 const ADMIN = "http://hydra-admin.test:4445";
 const DASHBOARD = "https://dashboard.bex.co";
@@ -1033,7 +1034,7 @@ describe("handleConsent (GET)", () => {
       acceptOk: false,
     });
     const res = await handleConsent(req(`?consent_challenge=${CHALLENGE}`));
-    expect(res).toEqual({ errorCode: "headless_accept_failed" });
+    expect(res).toEqual({ errorCode: "provider_unavailable" });
   });
 
   it("renders a recovered error code from a POST-decision redirect, without re-checking scope (round-14 #1)", async () => {
@@ -1487,6 +1488,88 @@ describe("handleConsentDecision (POST)", () => {
     expect(location.searchParams.get("consent_challenge")).toBe(CHALLENGE);
     // Unanswered: the next decision on it counts.
     expect(res.headers.has("Set-Cookie")).toBe(false);
+  });
+});
+
+describe("a Hydra that takes a call and never answers", () => {
+  const page = `?consent_challenge=${CHALLENGE}`;
+  const decide = (decision: string) =>
+    handleConsentDecision(
+      decisionReq({
+        consent_challenge: CHALLENGE,
+        decision,
+        csrf_token: csrf(),
+      }),
+    );
+
+  it("says so on the page, which can be tried again", async () => {
+    mockUpstreams({ lookupBody: consentRequest() });
+    withholdAnswers("/auth/requests/consent");
+    expect(await handleConsent(req(page))).toEqual({
+      errorCode: "provider_unavailable",
+    });
+  });
+
+  it.each(["approve", "deny"])(
+    "leads %s to that page and decides nothing",
+    async (decision) => {
+      const calls = mockUpstreams({ lookupBody: consentRequest() });
+      withholdAnswers("/auth/requests/consent");
+      const res = await decide(decision);
+      expect(res.status).toBe(303);
+      expect(await handleConsent(req(localLocation(res).search))).toEqual({
+        errorCode: "provider_unavailable",
+      });
+      expect([...accepts(calls), ...rejects(calls)]).toHaveLength(0);
+    },
+  );
+
+  // Hydra may have taken it, so only the person sends it again.
+  it.each([
+    ["approve", "/consent/accept", "https://oauth.bex.co/continue"],
+    ["deny", "/consent/reject", "https://oauth.bex.co/denied"],
+  ])(
+    "sends %s once, says it did not complete, and takes the next one",
+    async (decision, path, next) => {
+      const sent = mockUpstreams({ lookupBody: consentRequest() });
+      withholdAnswers(path);
+      const res = await decide(decision);
+      expect(sent.filter(({ url }) => url.includes(path))).toHaveLength(1);
+      expect(grantReports(sent)).toHaveLength(0);
+      expect(res.headers.has("Set-Cookie")).toBe(false);
+
+      mockUpstreams({ lookupBody: consentRequest() });
+      expect(await handleConsent(req(localLocation(res).search))).toMatchObject(
+        { challenge: CHALLENGE, retryAfterFailure: true },
+      );
+      expect((await decide(decision)).headers.get("Location")).toBe(next);
+    },
+  );
+
+  it.each([
+    ["an accept", "/consent/accept", true],
+    ["a refusal", "/consent/reject", false],
+  ])(
+    "sends %s with no page once, and offers to try again",
+    async (_, path, verified) => {
+      const calls = mockUpstreams({
+        lookupBody: consentRequest({ skip: true }),
+        claimsBody: { ...VERIFIED_CLAIMS, email_verified: verified },
+      });
+      withholdAnswers(path);
+      expect(await handleConsent(req(page))).toEqual({
+        errorCode: "provider_unavailable",
+      });
+      expect(calls.filter(({ url }) => url.includes(path))).toHaveLength(1);
+    },
+  );
+
+  it("asks again when it does not say what was approved before", async () => {
+    const calls = mockUpstreams({
+      lookupBody: consentRequest({ skip: true }),
+    });
+    withholdAnswers("/auth/sessions/consent");
+    expectAskedAgain(await handleConsent(req(page)), calls);
   });
 });
 
@@ -2426,14 +2509,14 @@ describe("verified-email gate (ADR075 D8 revision, w2/m168)", () => {
     });
   });
 
-  it("answers headless_accept_failed when the verification reject itself fails (GET)", async () => {
+  it("answers provider_unavailable when the verification reject itself fails (GET)", async () => {
     const calls = mockUpstreams({
       lookupBody: consentRequest({ skip: true }),
       claimsBody: UNVERIFIED,
       rejectOk: false,
     });
     const res = await handleConsent(req(`?consent_challenge=${CHALLENGE}`));
-    expect(res).toEqual({ errorCode: "headless_accept_failed" });
+    expect(res).toEqual({ errorCode: "provider_unavailable" });
     expect(accepts(calls)).toHaveLength(0);
   });
 
@@ -2980,7 +3063,7 @@ describe("the coding agents' client ids (w4/m743, w4/m629)", () => {
     const res = await handleConsentDecision(decisionReq(approve));
     expect(res.status).toBe(303);
     expect(await handleConsent(req(localLocation(res).search))).toEqual({
-      errorCode: "headless_accept_failed",
+      errorCode: "provider_unavailable",
     });
     expect(accepts(calls)).toHaveLength(0);
   });

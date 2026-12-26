@@ -6,6 +6,7 @@ import {
   handleLoginChallenge,
   sessionLoginAccept,
 } from "@/common/server-fn/hydra-login";
+import { withholdAnswers } from "@/test/withhold-answers";
 
 const ADMIN = "http://hydra-admin.test:4445";
 const DASHBOARD = "https://dashboard.bex.co";
@@ -511,4 +512,17 @@ describe("handleLoginChallenge", () => {
     mockUpstreams({ acceptStatus: 409 });
     expect(await handleLoginChallenge(req())).toBeNull();
   });
+
+  it.each([
+    ["the lookup", "/requests/login?", 0],
+    ["the accept, which is sent once", "/requests/login/accept", 1],
+  ])(
+    "falls back to the page when Hydra never answers %s",
+    async (_what, path, accepted) => {
+      const calls = mockUpstreams();
+      withholdAnswers(path);
+      expect(await handleLoginChallenge(req())).toBeNull();
+      expect(acceptCalls(calls)).toHaveLength(accepted);
+    },
+  );
 });

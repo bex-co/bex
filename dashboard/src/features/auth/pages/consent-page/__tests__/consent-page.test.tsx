@@ -323,7 +323,6 @@ describe("ConsentPage", () => {
   it.each([
     ["pkce_required", "Invalid authorization request"],
     ["not_configured", "Authorization unavailable"],
-    ["headless_accept_failed", "Authorization unavailable"],
     ["wrong_user", "Signed in as the wrong account"],
     ["expired", "Authorization expired"],
   ] satisfies [ConsentErrorCode, string][])(

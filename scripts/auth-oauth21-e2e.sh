@@ -84,6 +84,11 @@
 # Approve on it, end on a page to try again from. prompt=none, and a browser with
 # no session, get their answer at the app.
 #
+# Leg extra/silent: while Hydra takes connections and never answers, the login
+# page, the consent page, Approve on it and Connected Agents each say so within
+# seconds, and the same request finishes once Hydra answers. An Approve that
+# Hydra took without answering is given again on the page, and reaches the app.
+#
 # Leg extra/wider: a remembered approval skips the page only on the callback it
 # was given on and for what it covers; another callback of the same client, or
 # anything wider, is asked again. An approval is listed under Connected Agents
@@ -1100,18 +1105,18 @@ expect_expired "$(follow "$DASH/auth/consent?consent_challenge=unknown" "$JAR_OL
 echo "  ✓ a used page and an unknown request say to start again from the app; signed out, the sign-in leads back to the page; after a new sign-in the page comes back and counts"
 
 echo "-> extra/unchecked bex-api does not say whether the email is verified..."
+# Stopped, it takes the connection and never answers.
+api_signal() { kill -"$1" -- "-$API_PGID"; }
+expect_unavailable() { # url what
+  expect_at "$DASH/auth/consent" "$1" "$2 did not end on the consent page"
+  grep -q "Authorization unavailable" "$TMP/page.html" && grep -q "Try again" "$TMP/page.html" &&
+    [ -z "$(form_field csrf_token)" ] || { echo "error: $2 did not end on a page that offers to try again" >&2; exit 1; }
+}
 if [ -z "$API_PGID" ]; then
   echo "  ! skipped: this run did not start the bex-api in use, so it does not stop it"
 else
   mobile_authorize() { # state -> final url on stdout
     agent_authorize bex-mobile "$MOBILE_REDIRECT" "$MOBILE_SCOPE" "$1" "$JAR_OLD" "&audience=$RESOURCE"
-  }
-  # Stopped, it takes the connection and never answers.
-  api_signal() { kill -"$1" -- "-$API_PGID"; }
-  expect_unavailable() { # url what
-    expect_at "$DASH/auth/consent" "$1" "$2 did not end on the consent page"
-    grep -q "Authorization unavailable" "$TMP/page.html" && grep -q "Try again" "$TMP/page.html" &&
-      [ -z "$(form_field csrf_token)" ] || { echo "error: $2 did not end on a page that offers to try again" >&2; exit 1; }
   }
   expect_told() { # callback url what
     expect_at "$1" "$2" "$3 was not answered at the app's callback"
@@ -1146,6 +1151,52 @@ else
   api_signal CONT
   echo "  ✓ a page to try again from, before and after Approve, and the same request finishes; prompt=none and a signed-out browser -> temporarily_unavailable"
 fi
+
+echo "-> extra/silent Hydra takes the connection and never answers..."
+JAR_SILENT="$TMP/silent.jar"
+hydra_silent() { docker pause "$HYDRA" >/dev/null; SECONDS=0; }
+hydra_answers() { # what: Hydra answers again, and what ran without it had ended in time
+  docker unpause "$HYDRA" >/dev/null
+  [ "$SECONDS" -lt 60 ] || { echo "error: without Hydra $1 took $SECONDS seconds" >&2; exit 1; }
+}
+dashboard_sign_in "$JAR_SILENT"
+login="$(curl -s -o /dev/null -w '%{redirect_url}' -c "$JAR_SILENT" -b "$JAR_SILENT" \
+  "$ISSUER/oauth2/auth?response_type=code&client_id=bex-mobile&code_challenge=$CHALLENGE&code_challenge_method=S256&redirect_uri=$MOBILE_REDIRECT&state=state-silent&scope=$MOBILE_SCOPE&audience=$RESOURCE")"
+expect_at "$DASH/auth/login?login_challenge=" "$login" "Hydra did not ask the browser to log in"
+hydra_silent
+final="$(follow "$login" "$JAR_SILENT")"
+hydra_answers "the login page"
+[ "$final" = "$login" ] || { echo "error: without Hydra the login page did not render: $final" >&2; exit 1; }
+final="$(follow "$login" "$JAR_SILENT" "$MOBILE_REDIRECT")"
+expect_at "$DASH/auth/consent" "$final" "the login did not go on to the consent page once Hydra answered"
+hydra_silent
+final="$(consent_decide approve "$JAR_SILENT" "$MOBILE_REDIRECT")"
+agents="$(curl -s -o /dev/null -w '%{http_code}' -b "$JAR_SILENT" "$DASH/api/connected-agents")"
+hydra_answers "Approve"
+expect_unavailable "$final" "Approve without Hydra"
+[ "$agents" = "502" ] || { echo "error: without Hydra, Connected Agents answered $agents, want 502" >&2; exit 1; }
+final="$(follow "$final" "$JAR_SILENT" "$MOBILE_REDIRECT")"
+expect_at "$DASH/auth/consent" "$final" "Try again did not lead to the consent page"
+if [ -n "$API_PGID" ]; then
+  # Approve asks bex-api between its two calls to Hydra, so the pause meets the
+  # second one, the accept. Hydra then takes it when nobody waits any more.
+  api_signal STOP
+  (set +e; consent_decide approve "$JAR_SILENT" "$MOBILE_REDIRECT") >"$TMP/silent.url" & # +e, as in $(...)
+  sleep 2
+  hydra_silent
+  api_signal CONT
+  wait $!
+  hydra_answers "the accept"
+  final="$(cat "$TMP/silent.url")"
+  expect_unavailable "$final" "an Approve that Hydra did not answer"
+  final="$(follow "$final" "$JAR_SILENT" "$MOBILE_REDIRECT")"
+  grep -q "Something went wrong completing that" "$TMP/page.html" ||
+    { echo "error: the page after that does not say the Approve did not complete: $final" >&2; exit 1; }
+fi
+final="$(consent_decide approve "$JAR_SILENT" "$MOBILE_REDIRECT")"
+expect_at "$MOBILE_REDIRECT" "$final" "the last Approve did not reach the app's callback"
+[ -n "$(qparam "$final" code)" ] || { echo "error: the app did not get the last Approve: $final" >&2; exit 1; }
+echo "  ✓ the login page, a page to try again from and a 502 within seconds; then the same request finishes, also after an Approve that Hydra took and did not answer"
 
 echo "-> extra/wider a remembered approval answers only for what it covers..."
 JAR_WIDER="$TMP/wider.jar"

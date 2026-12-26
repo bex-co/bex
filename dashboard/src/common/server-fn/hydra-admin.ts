@@ -5,17 +5,32 @@ import {
   type OAuth2ConsentSession,
 } from "@ory/client-fetch";
 
+/** How long Hydra may take for one call, its body included. Node's fetch waits
+ * 300 s on its own, and the person looks at a blank tab meanwhile. */
+const HYDRA_DEADLINE_MS = 5_000;
+
 /**
  * Hydra's admin API (`HYDRA_ADMIN_URL`, e.g. in-cluster
  * http://hydra-admin.auth.svc:4445), or null when the deployment has not set
  * it. SERVER-ONLY: imported by the OAuth2 server modules (login, consent,
- * connected agents), which their routes load with a dynamic import inside a
- * server handler, so neither the client nor the env reaches the browser.
+ * device, connected agents), which their routes load with a dynamic import
+ * inside a server handler, so neither the client nor the env reaches the
+ * browser.
+ *
+ * An accept or a reject that runs out of time may have reached Hydra. That
+ * decides nothing by itself: Hydra v26.2.0 records a decision only when the
+ * browser follows the redirect it answers with, so the person may decide again.
  */
 export function hydraAdmin(): OAuth2Api | null {
   const admin = process.env.HYDRA_ADMIN_URL?.replace(/\/$/, "");
   if (!admin) return null;
-  return new OAuth2Api(new Configuration({ basePath: admin }));
+  return new OAuth2Api(
+    new Configuration({
+      basePath: admin,
+      fetchApi: (url, init) =>
+        fetch(url, { ...init, signal: AbortSignal.timeout(HYDRA_DEADLINE_MS) }),
+    }),
+  );
 }
 
 /** Why Hydra did not answer for a challenge or a device code. Hydra v26.2.0

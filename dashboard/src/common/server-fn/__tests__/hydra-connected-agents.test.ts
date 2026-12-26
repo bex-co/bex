@@ -3,6 +3,7 @@ import {
   listConnectedAgents,
   revokeConnectedAgent,
 } from "@/common/server-fn/hydra-connected-agents";
+import { withholdAnswers } from "@/test/withhold-answers";
 
 const ADMIN = "http://hydra-admin.test:4445";
 const DASHBOARD = "https://dashboard.bex.co";
@@ -269,6 +270,18 @@ describe("a listing Hydra pages", () => {
     });
     expect((await listConnectedAgents(req())).status).toBe(502);
   });
+
+  it.each([
+    ["the first page", "/auth/sessions/consent"],
+    ["a later one", "page_token="],
+  ])("answers 502 when %s never comes", async (_, path) => {
+    mockUpstreams({
+      consentSessions: [client("a")],
+      nextPages: [[client("b")]],
+    });
+    withholdAnswers(path);
+    expect((await listConnectedAgents(req())).status).toBe(502);
+  });
 });
 
 /** What was asked of bex-api, and any other write as its URL, in order. */
@@ -343,15 +356,18 @@ describe("revokeConnectedAgent", () => {
     },
   );
 
+  // 504: the access may have ended all the same.
   it.each([
-    ["refuses it", 503],
-    ["does not know the member", 401],
-    ["does not say that access has ended", 204],
-    ["does not answer", 0],
-  ])("answers 502 when bex-api %s", async (_, revokeStatus) => {
-    mockUpstreams({ revokeStatus });
+    ["refuses it", 400, 502],
+    ["does not know the member", 401, 502],
+    ["could not finish it", 503, 504],
+    ["does not say that access has ended", 204, 504],
+    ["does not answer", 0, 504],
+  ])("when bex-api %s (%i) answers %i", async (_, revokeStatus, status) => {
     for (const body of [{ clientId: "some-client" }, { allClients: true }]) {
-      expect((await revokeConnectedAgent(postReq(body))).status).toBe(502);
+      const calls = mockUpstreams({ revokeStatus });
+      expect((await revokeConnectedAgent(postReq(body))).status).toBe(status);
+      expect(writes(calls)).toEqual([body]);
     }
   });
 

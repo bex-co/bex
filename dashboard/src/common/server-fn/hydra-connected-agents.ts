@@ -143,7 +143,9 @@ function revokeRequest(body: {
  * `{ allClients: true }`. bex-api does it: it deletes the consent sessions at
  * Hydra, which invalidates all of their outstanding tokens, moves every
  * replica's revocation marker and records Render's RevokeOAuthAccessEvent in
- * each of the member's workspaces (w4/m454).
+ * each of the member's workspaces (w4/m454). A refusal is answered 502,
+ * and a revoke that bex-api neither refused nor confirmed 504: Hydra can carry
+ * out a delete after bex-api has stopped waiting for it.
  */
 export async function revokeConnectedAgent(
   request: Request,
@@ -181,10 +183,12 @@ export async function revokeConnectedAgent(
     });
     // 200 is the one answer that says access has ended; an older bex-api, during
     // a deploy, answers 204.
-    return answer.status === 200
-      ? new Response(null, { status: 204 })
-      : new Response("revoke failed", { status: 502 });
+    if (answer.status === 200) return new Response(null, { status: 204 });
+    if (answer.status >= 400 && answer.status < 500) {
+      return new Response("revoke failed", { status: 502 });
+    }
   } catch {
-    return new Response("revoke failed", { status: 502 });
+    // No answer says no more than a 5xx.
   }
+  return new Response("revoke not confirmed", { status: 504 });
 }

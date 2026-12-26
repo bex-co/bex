@@ -129,11 +129,11 @@ export type ConsentView = {
 
 /** Recoverable consent failures (w10/m8 t002): each renders inside
  * AuthPageShell instead of the bare text body the checks used to return
- * directly. `headless_accept_failed` is the GET path's own auto-accept
- * failure (a trusted/skip client) — distinct from the POST decision's
- * existing `retryAfterFailure` banner, which still renders the full consent
- * card so the human can retry their own decision. A person reaches `expired`
- * from a page left open too long, or with Back after a decision.
+ * directly. An accept or a refusal of the GET's own that Hydra did not take is
+ * `provider_unavailable` — distinct from the POST decision's
+ * `retryAfterFailure` banner, which still renders the full consent card so the
+ * human can retry their own decision. A person reaches `expired` from a page
+ * left open too long, or with Back after a decision.
  * Adversarial/technical refusals (cross-site, a malformed or oversized body,
  * no session and no challenge in the address) stay as plain-text responses:
  * the page's own form produces none of them. */
@@ -141,7 +141,6 @@ export type ConsentErrorCode =
   | "pkce_required"
   | "scope_required"
   | "not_configured"
-  | "headless_accept_failed"
   | "wrong_user"
   | "expired"
   /** Kratos, Hydra or bex-api could not say: the challenge may still be live. */
@@ -164,7 +163,6 @@ const CONSENT_ERROR_CODES = new Set<ConsentErrorCode>([
   "pkce_required",
   "scope_required",
   "not_configured",
-  "headless_accept_failed",
 ]);
 
 function isConsentErrorCode(value: string): value is ConsentErrorCode {
@@ -1091,7 +1089,7 @@ export async function handleConsent(
     try {
       return Response.redirect(await rejected, 302);
     } catch {
-      return { errorCode: "headless_accept_failed" };
+      return { errorCode: "provider_unavailable" };
     }
   };
 
@@ -1235,7 +1233,7 @@ export async function handleConsent(
         consentSignIn(consent, session),
       );
     } catch {
-      return { errorCode: "headless_accept_failed" };
+      return { errorCode: "provider_unavailable" };
     }
     // Only an operator-trusted third-party client's first grant is reported
     // here: every other trusted consent is a remembered or a platform one.

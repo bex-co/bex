@@ -69,20 +69,38 @@ describe("useConnectedAgents", () => {
     });
   });
 
-  it("revoke resolves false on failure and keeps the row", async () => {
-    stubFetch((_, init) => {
-      if (init?.method === "POST") return new Response("boom", { status: 500 });
-      return Response.json([AGENT]);
-    });
-    const { result } = renderHook(() => useConnectedAgents());
-    await waitFor(() => expect(result.current.loading).toBe(false));
+  const UNKNOWN =
+    "No answer came back in time. This may still have gone through, so refresh the page to check before you try again.";
 
-    let ok = true;
-    await act(async () => {
-      ok = await result.current.revoke("agent-1", "Claude Code");
-    });
-    expect(ok).toBe(false);
-  });
+  it.each([
+    ["was refused", 502, 'Couldn\'t revoke access for "Claude Code"', [AGENT]],
+    ["may have ended the access, and did", 504, UNKNOWN, []],
+    ["may have ended the access, and did not", 504, UNKNOWN, [AGENT]],
+  ])(
+    "a revoke that %s is sent once, says so and reads the list again",
+    async (_, status, says, after) => {
+      let posts = 0;
+      stubFetch((_url, init) => {
+        if (init?.method === "POST") {
+          posts += 1;
+          return new Response("", { status });
+        }
+        return Response.json(posts ? after : [AGENT]);
+      });
+      const { result } = renderHook(() => useConnectedAgents());
+      await waitFor(() => expect(result.current.loading).toBe(false));
+
+      let ok = true;
+      await act(async () => {
+        ok = await result.current.revoke("agent-1", "Claude Code");
+      });
+      await waitFor(() => expect(result.current.loading).toBe(false));
+      expect(ok).toBe(false);
+      expect(posts).toBe(1);
+      expect(result.current.agents).toEqual(after);
+      expect(toasts.error).toHaveBeenCalledWith(says);
+    },
+  );
 
   it.each([
     ["a loaded list", () => Response.json([AGENT])],
@@ -114,20 +132,30 @@ describe("useConnectedAgents", () => {
     },
   );
 
-  it("a failed disconnectAll shows the failure, keeps the list and claims nothing", async () => {
-    stubFetch((_, init) =>
-      init?.method === "POST"
-        ? new Response("revoke failed", { status: 502 })
-        : Response.json([AGENT]),
-    );
-    const { result } = renderHook(() => useConnectedAgents());
-    await waitFor(() => expect(result.current.loading).toBe(false));
+  it.each([
+    ["was refused", 502, "Couldn't disconnect everything. Try again."],
+    ["may have gone through", 504, UNKNOWN],
+  ])(
+    "a disconnectAll that %s is sent once, says so and reads the list again",
+    async (_, status, says) => {
+      const OTHER = { ...AGENT, clientId: "agent-2" };
+      let posts = 0;
+      stubFetch((_url, init) => {
+        if (init?.method === "POST") {
+          posts += 1;
+          return new Response("", { status });
+        }
+        return Response.json(posts ? [AGENT] : [AGENT, OTHER]);
+      });
+      const { result } = renderHook(() => useConnectedAgents());
+      await waitFor(() => expect(result.current.loading).toBe(false));
 
-    await act(() => result.current.disconnectAll());
-    expect(result.current.agents).toEqual([AGENT]);
-    expect(toasts.error).toHaveBeenCalledWith(
-      "Couldn't disconnect everything. Try again.",
-    );
-    expect(toasts.success).not.toHaveBeenCalled();
-  });
+      await act(() => result.current.disconnectAll());
+      await waitFor(() => expect(result.current.loading).toBe(false));
+      expect(posts).toBe(1);
+      expect(result.current.agents).toEqual([AGENT]);
+      expect(toasts.error).toHaveBeenCalledWith(says);
+      expect(toasts.success).not.toHaveBeenCalled();
+    },
+  );
 });

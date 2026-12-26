@@ -44,10 +44,9 @@ import type {
 const route = getRouteApi("/auth/consent");
 
 /** Title/subtitle for a recoverable consent failure (w10/m8 t002).
- * `not_configured` and `headless_accept_failed` share the same "try again
- * shortly" copy — both are ops-flavored failures with identical actionable
- * advice, distinct from the POST decision's own `retryAfterFailure` banner
- * (which still renders the full consent card so a human can retry their own
+ * `not_configured` and the unavailable ones share the same "try again shortly"
+ * copy, distinct from the POST decision's own `retryAfterFailure` banner (which
+ * still renders the full consent card so a human can retry their own
  * approve/deny). */
 function consentErrorCopy(
   error: ConsentErrorResult | null,
@@ -67,7 +66,6 @@ function consentErrorCopy(
         }),
       };
     case "not_configured":
-    case "headless_accept_failed":
     case "session_unavailable":
     case "provider_unavailable":
       return {
