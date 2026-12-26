@@ -34,6 +34,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	corev1 "k8s.io/api/core/v1"
 )
@@ -891,8 +892,10 @@ func TestNativeStaticInstallReportsAuditAndFunding(t *testing.T) {
 // and pnpm installs beside one (w41/037),
 // and a failed install ends the build before its command, whatever the
 // manager; SKIP_INSTALL_DEPS=true leaves installing to the build command; a
-// project with no package.json keeps its former behavior. Opt-in: needs Docker
-// and network for npm and RubyGems.
+// project with no package.json keeps its former behavior. A requirements.txt
+// is pip-installed (w41/035), and the command runs Poetry and uv on the
+// site's Python (w41/m16). Opt-in: needs Docker and network for npm,
+// RubyGems and PyPI.
 func TestNativeStaticBuildRunsTheInstallStep(t *testing.T) {
 	if os.Getenv("BEX_BUILDKIT_INTEGRATION") == "" {
 		t.Skip("set BEX_BUILDKIT_INTEGRATION=1 to build the generated image")
@@ -946,6 +949,18 @@ func TestNativeStaticBuildRunsTheInstallStep(t *testing.T) {
 	pipBuilt := func(python string) string { return "3.7 " + python + " " + nativePythonVenv + "\n<h1>pip</h1>" }
 	pipWithNpm := maps.Clone(withLock)
 	maps.Copy(pipWithNpm, pipSite)
+	// A Poetry project and a uv project in the root, each installed by the
+	// command with the tool the resolve phase added, into the site's
+	// virtualenv on its Python, and a site whose only Python signal is
+	// PYTHON_VERSION, whose command runs pip itself (w41/m16).
+	poetrySite := map[string]string{"pyproject.toml": staticPyproject + "\n[tool.poetry]\npackage-mode = false\n", "index.md": "# poetry\n"}
+	const poetryBuild = `poetry install --no-root && mkdir -p _site && poetry --version > _site/index.html && poetry run python -c 'import markdown, sys; print(markdown.__version__, sys.version.split()[0], sys.prefix)' >> _site/index.html && poetry run markdown_py index.md >> _site/index.html`
+	poetryBuilt := func(poetry string) string {
+		return "Poetry (version " + poetry + ")\n3.7 " + pythonDefault.version + " " + nativePythonVenv + "\n<h1>poetry</h1>"
+	}
+	uvSite := map[string]string{"pyproject.toml": staticPyproject, "uv.lock": staticUVLock, "index.md": "# uv\n"}
+	const uvBuild = `uv sync --locked && mkdir -p _site && uv --version | cut -d' ' -f1-2 > _site/index.html && uv run python -c 'import markdown, os, sys; print(markdown.__version__, sys.version.split()[0], sys.prefix, os.environ["UV_NO_MANAGED_PYTHON"])' >> _site/index.html && uv run markdown_py index.md >> _site/index.html`
+	uvBuilt := "uv " + uvDefault(time.Time{}) + "\n3.7 " + pythonDefault.version + " " + nativePythonVenv + " 1\n<h1>uv</h1>"
 	for i, tc := range []struct {
 		name, command, publish string
 		env, src               map[string]string
@@ -990,6 +1005,13 @@ func TestNativeStaticBuildRunsTheInstallStep(t *testing.T) {
 		{name: "a failed pip install ends the build", command: "mkdir -p _site && printf ok > _site/index.html", publish: "_site",
 			src:   map[string]string{"requirements.txt": "bex-no-such-package-w41-035==1.0\n"},
 			fails: "No matching distribution found for bex-no-such-package-w41-035", installFails: true},
+		{name: "Poetry installs a pyproject.toml project in the command", command: poetryBuild, publish: "_site", src: poetrySite,
+			want: poetryBuilt(defaultPoetryVersion)},
+		{name: "Poetry on the release POETRY_VERSION names", command: poetryBuild, publish: "_site", src: poetrySite,
+			env: map[string]string{"POETRY_VERSION": "2.0.1"}, want: poetryBuilt("2.0.1")},
+		{name: "uv syncs a uv.lock project on the site's Python", command: uvBuild, publish: "_site", src: uvSite, want: uvBuilt},
+		{name: "PYTHON_VERSION alone gives the command pip", command: "pip install Markdown==3.7 && " + pipBuild, publish: "_site",
+			src: map[string]string{"index.md": "# pip\n"}, env: map[string]string{"PYTHON_VERSION": python312.version}, want: pipBuilt(python312.version)},
 		{name: "no package.json publishes raw files", command: "mkdir -p _site && printf raw > _site/index.html", src: map[string]string{"index.html": "x"}, want: "raw"},
 		{name: "a failed npm install ends the build", command: "mkdir -p _site && printf ok > _site/index.html",
 			src:   map[string]string{"package.json": `{"name":"x","version":"1.0.0","dependencies":{"bex-no-such-package-m86":"1.0.0"}}`},
@@ -1072,6 +1094,36 @@ func TestNativeStaticBuildRunsTheInstallStep(t *testing.T) {
 	}
 }
 
+// staticPyproject is a Python project needing Markdown, and staticUVLock its
+// uv.lock, written by uv 0.9.5's `uv lock` (w41/m16).
+const (
+	staticPyproject = "[project]\nname = \"site\"\nversion = \"0\"\nrequires-python = \">=3.10\"\ndependencies = [\"Markdown==3.7\"]\n"
+	staticUVLock    = `version = 1
+revision = 3
+requires-python = ">=3.10"
+
+[[package]]
+name = "markdown"
+version = "3.7"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/54/28/3af612670f82f4c056911fbbbb42760255801b3068c48de792d354ff4472/markdown-3.7.tar.gz", hash = "sha256:2ae2471477cfd02dbbf038d5d9bc226d40def84b4fe2986e49b59b6b472bbed2", size = 357086, upload-time = "2024-08-16T15:55:17.812Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/3f/08/83871f3c50fc983b88547c196d11cf8c3340e37c32d2e9d6152abe2c61f7/Markdown-3.7-py3-none-any.whl", hash = "sha256:7eb6df5690b81a1d7942992c97fad2938e956e79df20cbc6186e9c3a77b1c803", size = 106349, upload-time = "2024-08-16T15:55:16.176Z" },
+]
+
+[[package]]
+name = "site"
+version = "0"
+source = { virtual = "." }
+dependencies = [
+    { name = "markdown" },
+]
+
+[package.metadata]
+requires-dist = [{ name = "markdown", specifier = "==3.7" }]
+`
+)
+
 // staticGemfile pins a newer rake than the Ruby images carry and a bigdecimal
 // that compiles a native extension, so a build shows whether Bundler installed
 // the locked gems (w8/m105).
@@ -1142,76 +1194,167 @@ func TestNativeStaticGemfileAddsRuby(t *testing.T) {
 	}
 }
 
-// A static Node build whose root has a requirements.txt gets the Python a
-// Python service's precedence picks — PYTHON_VERSION, then .python-version,
-// then the default — and a virtualenv made with it, after any Gemfile's Ruby,
-// and the narration names it; one without a requirements.txt, a compute Node
-// service and a static site publishing its root (no install step) do not
-// (w41/035).
+// staticPythonOptions is a native Node static site that installs its
+// dependencies, publishing site.
+func staticPythonOptions() Options {
+	o := nativeOptions()
+	o.StaticSite, o.Runtime, o.StartCommand, o.StaticPublishPath = true, "", "", "site"
+	return o
+}
+
+// staticPythonAdded reports whether choices[i:] are Python on line, then
+// Poetry, then uv when uv is set, each narrated apart (NativeChoice.pip), and
+// df installs them in that order after the Python tree and its one
+// virtualenv, with UV_NO_MANAGED_PYTHON last.
+func staticPythonAdded(df string, choices []NativeChoice, i int, line nativeLine, poetry, uv string) bool {
+	want := i + 2
+	if uv != "" {
+		want++
+	}
+	if len(choices) != want {
+		return false
+	}
+	python, gotPoetry := choices[i], choices[i+1]
+	tree := strings.Index(df, "\nCOPY --link --from="+python.Image+" /usr/local/ /usr/local/\n")
+	venv := strings.Index(df, nativeStaticPythonVenv)
+	poetryAt := strings.Index(df, nativePythonToolInstall("/usr/local/bin/python", "poetry", poetry, "poetry"))
+	env := strings.Index(df, nativeStaticUVEnv)
+	ok := python.Label == nativeToolchains[nativePythonRuntime].label && python.Line == line.line && python.pip &&
+		strings.HasPrefix(python.Image, "python:") && strings.Count(df, "-m venv "+nativePythonVenv) == 1 &&
+		gotPoetry.Label == "Poetry" && gotPoetry.Line == poetry && gotPoetry.pip &&
+		tree >= 0 && tree < venv && venv < poetryAt && poetryAt < env && strings.Count(df, nativeStaticUVEnv) == 1
+	if uv == "" {
+		return ok && !strings.Contains(df, "/opt/bex/uv")
+	}
+	uvAt := strings.Index(df, nativeUVInstall(uv))
+	return ok && choices[i+2].Label == "uv" && choices[i+2].Line == uv && choices[i+2].pip && poetryAt < uvAt && uvAt < env
+}
+
+// staticPythonNarrated reports whether the narration names Python's version,
+// then Poetry's, then uv's when uv is set, all apart from the other versions.
+func staticPythonNarrated(choices []NativeChoice, python, poetry, uv string) bool {
+	narration, pip := NarrateNativeChoices(choices, NativeWorkdir, time.Time{}, false)
+	poetryAt, uvAt := strings.Index(pip, "\n==> Using Poetry version "+poetry+" "), strings.Index(pip, "\n==> Using uv ")
+	if !strings.HasPrefix(pip, "==> Using Python version "+python) || poetryAt < 0 || strings.Contains(narration, "Python") {
+		return false
+	}
+	if uv == "" {
+		return uvAt < 0
+	}
+	return uvAt > poetryAt && strings.Contains(pip[uvAt:], " "+uv+" ")
+}
+
+// A static Node build whose project asks for Python — a requirements.txt,
+// pyproject.toml, poetry.lock, uv.lock or .python-version in its root, or a
+// PYTHON_VERSION or POETRY_VERSION (w41/m16) — gets the Python a Python
+// service's precedence picks (PYTHON_VERSION, then .python-version, then the
+// default) and a virtualenv made with it, after any Gemfile's Ruby (w41/035),
+// then that service's Poetry, its uv for a uv.lock, and Render's
+// UV_NO_MANAGED_PYTHON, and the narration names each.
 func TestNativeStaticRequirementsAddsPython(t *testing.T) {
-	static := nativeOptions()
-	static.StaticSite, static.Runtime, static.StartCommand, static.StaticPublishPath = true, "", "", "site"
+	static := staticPythonOptions()
 	python312, _ := nativeToolchains[nativePythonRuntime].find("3.12")
 	python313, _ := nativeToolchains[nativePythonRuntime].find("3.13")
 	requirements := map[string]string{"requirements.txt": "mkdocs==1.6.1\n"}
-	adds := func(df string, choice NativeChoice, line nativeLine) bool {
-		return choice.Label == nativeToolchains[nativePythonRuntime].label && choice.Line == line.line &&
-			strings.HasPrefix(choice.Image, "python:") &&
-			strings.Contains(df, "\nCOPY --link --from="+choice.Image+" /usr/local/ /usr/local/\n") &&
-			strings.Contains(df, nativeStaticPythonVenv) && strings.Count(df, "-m venv ") == 1
-	}
 	for name, c := range map[string]struct {
 		env, files map[string]string
 		line       nativeLine
+		poetry, uv string
 	}{
-		"the default":         {nil, requirements, python313},
-		"PYTHON_VERSION":      {map[string]string{"PYTHON_VERSION": python312.version}, requirements, python312},
-		".python-version":     {nil, map[string]string{"requirements.txt": "", ".python-version": "3.12\n"}, python312},
-		"PYTHON_VERSION wins": {map[string]string{"PYTHON_VERSION": python312.version}, map[string]string{"requirements.txt": "", ".python-version": "3.13\n"}, python312},
+		"the default":           {nil, requirements, python313, defaultPoetryVersion, ""},
+		"PYTHON_VERSION":        {map[string]string{"PYTHON_VERSION": python312.version}, requirements, python312, defaultPoetryVersion, ""},
+		".python-version":       {nil, map[string]string{"requirements.txt": "", ".python-version": "3.12\n"}, python312, defaultPoetryVersion, ""},
+		"PYTHON_VERSION wins":   {map[string]string{"PYTHON_VERSION": python312.version}, map[string]string{"requirements.txt": "", ".python-version": "3.13\n"}, python312, defaultPoetryVersion, ""},
+		"POETRY_VERSION":        {map[string]string{"POETRY_VERSION": "1.8.3"}, requirements, python313, "1.8.3", ""},
+		"a pyproject.toml":      {nil, map[string]string{"pyproject.toml": "[project]\n"}, python313, defaultPoetryVersion, ""},
+		"a poetry.lock":         {nil, map[string]string{"poetry.lock": ""}, python313, defaultPoetryVersion, ""},
+		"a uv.lock":             {nil, map[string]string{"uv.lock": ""}, python313, defaultPoetryVersion, uvDefault(time.Time{})},
+		"UV_VERSION":            {map[string]string{"UV_VERSION": "0.13.10"}, map[string]string{"uv.lock": "", "pyproject.toml": ""}, python313, defaultPoetryVersion, "0.13.10"},
+		".python-version alone": {nil, map[string]string{".python-version": "3.12\n"}, python312, defaultPoetryVersion, ""},
+		"PYTHON_VERSION alone":  {map[string]string{"PYTHON_VERSION": python312.version}, nil, python312, defaultPoetryVersion, ""},
+		"POETRY_VERSION alone":  {map[string]string{"POETRY_VERSION": "2.1.3"}, nil, python313, "2.1.3", ""},
 	} {
 		df, choices := resolveFixture(t, static, c.env, c.files)
-		if len(choices) != 2 || !adds(df, choices[1], c.line) {
-			t.Errorf("%s: a requirements.txt static build lacks Python %s (choices %+v):\n%s", name, c.line.version, choices, df)
-		}
-		if narration := shown(choices[len(choices)-1].Narration()); !strings.HasPrefix(narration, "==> Using Python version "+c.line.version) {
-			t.Errorf("%s: Python's narration = %q", name, narration)
+		if !staticPythonAdded(df, choices, 1, c.line, c.poetry, c.uv) {
+			t.Errorf("%s: the static build lacks Python %s, Poetry %s and uv %q (choices %+v):\n%s", name, c.line.version, c.poetry, c.uv, choices, df)
+		} else if !staticPythonNarrated(choices, c.line.version, c.poetry, c.uv) {
+			t.Errorf("%s: Python, Poetry and uv are not narrated apart, in that order: %+v", name, choices)
 		}
 	}
 	// Ruby for the Gemfile, then Python for requirements.txt.
 	both := map[string]string{"requirements.txt": "", "Gemfile": staticGemfile, ".ruby-version": "3.3.5\n"}
-	if df, choices := resolveFixture(t, static, nil, both); len(choices) != 3 || choices[1].Label != nativeToolchains[nativeRubyRuntime].label ||
-		!adds(df, choices[2], python313) {
+	if df, choices := resolveFixture(t, static, nil, both); len(choices) < 2 || choices[1].Label != nativeToolchains[nativeRubyRuntime].label ||
+		!staticPythonAdded(df, choices, 2, python313, defaultPoetryVersion, "") {
 		t.Errorf("a Gemfile and a requirements.txt: choices %+v:\n%s", choices, df)
-	}
-	rootPublish := static
-	rootPublish.StaticPublishPath = "."
-	compute := nativeOptions()
-	compute.Runtime = nativeNodeRuntime
-	for name, c := range map[string]struct {
-		o     Options
-		files map[string]string
-	}{
-		"no requirements.txt":          {static, map[string]string{".python-version": "3.12\n"}},
-		"a requirements.txt directory": {static, map[string]string{"requirements.txt/x": ""}},
-		"a compute build":              {compute, requirements},
-		"a root publish":               {rootPublish, requirements},
-	} {
-		if df, choices := resolveFixture(t, c.o, nil, c.files); strings.Contains(df, "-m venv ") || len(choices) != 1 {
-			t.Errorf("%s gained Python (choices %+v):\n%s", name, choices, df)
-		}
-	}
-	// A Python no line serves (a backend's pin in the same repository, say)
-	// leaves Python out and says so; the step then says it is not installing.
-	df, choices := resolveFixture(t, static, map[string]string{"PYTHON_VERSION": "2.7.18"}, requirements)
-	if strings.Contains(df, "-m venv ") || len(choices) != 2 || !strings.HasPrefix(shown(choices[1].Narration()), "==> Not adding Python: ") {
-		t.Fatalf("Python 2.7 choices %+v, want Python declined and absent:\n%s", choices, df)
 	}
 	// Without the common base, the selected image's tree is copied as it is.
 	original := nativeCommonBase
 	t.Cleanup(func() { nativeCommonBase = original })
 	nativeCommonBase = ""
-	if df, choices := resolveFixture(t, static, nil, requirements); len(choices) != 2 || !adds(df, choices[1], python313) ||
+	if df, choices := resolveFixture(t, static, nil, requirements); !staticPythonAdded(df, choices, 1, python313, defaultPoetryVersion, "") ||
 		!strings.Contains(df, nativeStaticPythonToolLines(choices[1].Image, "")) {
 		t.Errorf("without the common base, choices %+v:\n%s", choices, df)
+	}
+}
+
+// A static site whose project does not ask for Python, a compute Node service
+// and a static site publishing its root (no install step) get no Python,
+// Poetry or uv (w41/035, w41/m16).
+func TestNativeStaticSiteWithoutAPythonSignalGetsNoPython(t *testing.T) {
+	static := staticPythonOptions()
+	rootPublish := static
+	rootPublish.StaticPublishPath = "."
+	compute := nativeOptions()
+	compute.Runtime = nativeNodeRuntime
+	requirements := map[string]string{"requirements.txt": "mkdocs==1.6.1\n"}
+	for name, c := range map[string]struct {
+		o          Options
+		files, env map[string]string
+	}{
+		"no Python signal":             {static, map[string]string{"package.json": "{}", "docs/pyproject.toml": ""}, map[string]string{"PYTHON_VERSION": " "}},
+		"UV_VERSION alone":             {static, map[string]string{"package.json": "{}"}, map[string]string{"UV_VERSION": "0.13.7"}},
+		"a requirements.txt directory": {static, map[string]string{"requirements.txt/x": ""}, nil},
+		"a compute build":              {compute, requirements, map[string]string{"POETRY_VERSION": "2.1.3"}},
+		"a root publish":               {rootPublish, requirements, map[string]string{"PYTHON_VERSION": "3.12"}},
+	} {
+		df, choices := resolveFixture(t, c.o, c.env, c.files)
+		if strings.Contains(df, "-m venv ") || strings.Contains(df, nativeStaticUVEnv) || len(choices) != 1 {
+			t.Errorf("%s gained Python (choices %+v):\n%s", name, choices, df)
+		}
+		if name == "no Python signal" && !strings.Contains(df, nativeStaticInstallCopy) {
+			t.Errorf("the site with no Python signal lost its install step:\n%s", df)
+		}
+	}
+	// A pyproject.toml that is a symbolic link is not a regular file in the
+	// root, as w41/035 reads a requirements.txt.
+	link := filepath.Join(t.TempDir(), "pyproject.toml")
+	writeFile(t, link, "")
+	bundle, dockerfile, src := writeResolveFixture(t, static, nil, nil)
+	must(t, os.Symlink(link, filepath.Join(src, "pyproject.toml")))
+	if _, err := resolveNativeBuild(nativeRuntime(static), bundle, dockerfile, src); err != nil {
+		t.Fatal(err)
+	}
+	if raw, err := os.ReadFile(dockerfile); err != nil || strings.Contains(string(raw), "-m venv ") {
+		t.Errorf("a symlinked pyproject.toml added Python (%v):\n%s", err, raw)
+	}
+}
+
+// A Python, Poetry or uv release bex cannot install is left out of a static
+// site with a line saying so, and the site builds with the rest: a backend's
+// pin in the same repository need not be the site's (w41/035, w41/m16).
+func TestNativeStaticPythonDeclinesWhatItCannotInstall(t *testing.T) {
+	static := staticPythonOptions()
+	requirements := map[string]string{"requirements.txt": "mkdocs==1.6.1\n"}
+	df, choices := resolveFixture(t, static, map[string]string{"PYTHON_VERSION": "2.7.18"}, requirements)
+	if strings.Contains(df, "-m venv ") || strings.Contains(df, "/opt/bex/poetry") || len(choices) != 2 ||
+		!strings.HasPrefix(shown(choices[1].Narration()), "==> Not adding Python: ") {
+		t.Fatalf("Python 2.7 choices %+v, want Python and its tools declined and absent:\n%s", choices, df)
+	}
+	df, choices = resolveFixture(t, static, map[string]string{"POETRY_VERSION": "latest", "UV_VERSION": "0.13"}, map[string]string{"uv.lock": ""})
+	if len(choices) != 4 || !strings.Contains(df, nativeStaticPythonVenv) || strings.Contains(df, "/opt/bex/poetry") || strings.Contains(df, "/opt/bex/uv") ||
+		!strings.Contains(df, nativeStaticUVEnv) || !choices[2].pip || !choices[3].pip ||
+		!strings.HasPrefix(shown(choices[2].Narration()), "==> Not adding Poetry: POETRY_VERSION=latest is not a supported Poetry version") ||
+		!strings.HasPrefix(shown(choices[3].Narration()), "==> Not adding uv: UV_VERSION=0.13 is not a supported uv version") {
+		t.Fatalf("an unsupported Poetry and uv: choices %+v:\n%s", choices, df)
 	}
 }

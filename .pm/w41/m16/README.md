@@ -1,19 +1,19 @@
 # w41 · m16 — A static site's build command can run `poetry` and `uv`, as Render's static image provides them
 
-**Worker:** worker41 **Goal:** a static site whose project asks for Python builds with the Python, Poetry and uv a Python service gets, so a docs site whose command runs `poetry install && poetry run mkdocs build` or `uv sync && uv run mkdocs build` builds on bex as it does on Render. **Status:** todo
+**Worker:** worker41 **Goal:** a static site whose project asks for Python builds with the Python, Poetry and uv a Python service gets, so a docs site whose command runs `poetry install && poetry run mkdocs build` or `uv sync && uv run mkdocs build` builds on bex as it does on Render. **Status:** todo (t001 to t008 done)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | A static site that asks for Python gets it | 45m | — |
-| [t002](t002.md) | That site gets a Python service's Poetry and uv, and Render's `UV_NO_MANAGED_PYTHON` | 1h15m | t001 |
-| [t003](t003.md) | Poetry's and uv's lines follow Python's, and a site with no pip install prints them at its command | 45m | t002 |
-| [t004](t004.md) | Docker gate: Poetry, uv and a version-only site build on the production common base | 1h | t003 |
-| [t005](t005.md) | ADR029, ADR018 and the narration record say what a static site's Python carries | 30m | t004 |
-| [t006](t006.md) | Render parity | 20m | t005 |
-| [t007](t007.md) | Simplify | 15m | t006 |
-| [t008](t008.md) | Test coverage | 30m | t006 |
+| [t001](done/t001.md) | A static site that asks for Python gets it — **DONE** | 45m | — |
+| [t002](done/t002.md) | That site gets a Python service's Poetry and uv, and Render's `UV_NO_MANAGED_PYTHON` — **DONE** | 1h15m | t001 |
+| [t003](done/t003.md) | Poetry's and uv's lines follow Python's, and a site with no pip install prints them at its command — **DONE** | 45m | t002 |
+| [t004](done/t004.md) | Docker gate: Poetry, uv and a version-only site build on the production common base — **DONE** | 1h | t003 |
+| [t005](done/t005.md) | ADR029, ADR018 and the narration record say what a static site's Python carries — **DONE** | 30m | t004 |
+| [t006](done/t006.md) | Render parity — **DONE** | 20m | t005 |
+| [t007](done/t007.md) | Simplify — **DONE** | 15m | t006 |
+| [t008](done/t008.md) | Test coverage — **DONE** | 30m | t006 |
 | [t009](t009.md) | Production walk | 45m | t007, t008 |
 | [t010](t010.md) | Closeout | 10m | t009 |
 
@@ -40,8 +40,8 @@ Total: **10 tasks, about 6h15m**.
   - In 2026 the static image's `python3` wrapper installs Python and Poetry 2.1.3 on first use and prints it (`Installing Poetry (2.1.3)`), and the image sets `UV_NO_MANAGED_PYTHON`, which uv refused beside `UV_PYTHON_PREFERENCE` (farevalon/hv_game#25 and #26, 2026-12-21; a static site with a root `uv.lock`).
   - A static site whose root holds no Python file runs `pip install "uv==0.13.10" && uv venv --python "$PYTHON_VERSION" … && uv sync` (mikewcasale/agent-k's `render.yaml`, 2026-11-26).
 - **Design:**
-  - Render installs on first use. bex cannot install a pinned Python mid-command, and installing Python, Poetry and uv into every static site's build would cost every site's build and its layer cache. So the resolve phase adds them when the project asks for Python: a regular root `requirements.txt`, `pyproject.toml`, `poetry.lock`, `uv.lock` or `.python-version`, or a `PYTHON_VERSION`, `POETRY_VERSION` or `UV_VERSION` in the build's environment.
-  - Poetry and uv come from the Python service's own path, unchanged: `ResolveNativePoetry`, `ResolveNativeUV` (a `uv.lock` or `UV_VERSION`) and `nativePythonToolInstall`.
+  - Render installs on first use. bex cannot install a pinned Python mid-command, and installing Python, Poetry and uv into every static site's build would cost every site's build and its layer cache. So the resolve phase adds them when the project asks for Python: a regular root `requirements.txt`, `pyproject.toml`, `poetry.lock`, `uv.lock` or `.python-version`, or a `PYTHON_VERSION` or `POETRY_VERSION` in the build's environment. `UV_VERSION` alone is not one: as for a Python service, only a `uv.lock` adds uv, and `UV_VERSION` picks its release.
+  - Poetry and uv come from the Python service's own path, unchanged: `ResolveNativePoetry`, `ResolveNativeUV` (a `uv.lock`, on `UV_VERSION`'s release or the dated default) and `nativePythonToolInstall`.
   - A site whose only Python signal is its build command (`cd docs && poetry install`, with no root file or version variable) is follow-up work, filed by t005, because the resolve phase does not see the command.
 - **Goal linkage:** Render parity first ([ADR008](../../../docs/ADR008-vision.md#render-parity-first)).
 - **Expected outcome:** MkDocs and Sphinx sites managed with Poetry or uv deploy on bex with Render's build command unchanged.

@@ -97,8 +97,9 @@ type NativeChoice struct {
 	// requested is the Node range or alias the service asked for, as it wrote
 	// it, which Render's log echoes before the version line (w9/141).
 	requested string
-	// pip marks a static site's Python for its requirements.txt (w41/035),
-	// whose lines the log prints at the pip install (w41/039).
+	// pip marks a static site's Python (w41/035) and its Poetry and uv
+	// (w41/m16), whose lines the log prints where the site first runs Python:
+	// at the pip install (w41/039), else after the build command's line.
 	pip bool
 }
 
@@ -129,8 +130,9 @@ func (c NativeChoice) NarrationIn(dir string, now time.Time) string {
 // no build-time fallback note is omitted so a no-build static site logs
 // `==> Installing dependencies with npm...` directly after checkout, as
 // Render's does, while explicit Node pins, companions (Bun, Gemfile Ruby) and
-// fallback notes stay. A static site's Python for its requirements.txt is
-// narrated apart, in pip, for the log to print at the pip install (w41/039).
+// fallback notes stay. A static site's Python, Poetry and uv are narrated
+// apart, in pip, for the log to print where the site first runs Python
+// (w41/039, w41/m16).
 func NarrateNativeChoices(choices []NativeChoice, dir string, now time.Time, quietDefaultNode bool) (narration, pip string) {
 	var lines, pipLines strings.Builder
 	for _, choice := range choices {
@@ -258,7 +260,7 @@ var renderSignals = map[string]map[string]renderSignalFrom{
 	"Ruby":   {"": renderFromDefault, "Gemfile.lock": renderFromFile, ".ruby-version": renderFromFile, "Gemfile": renderFromFile},
 	"Elixir": {"": renderFromDefault},
 	"Bun":    {"bun.lock": renderFromDefault, "bun.lockb": renderFromDefault},
-	"Poetry": {"": renderFromDefault},
+	"Poetry": {"": renderFromDefault, "POETRY_VERSION": renderFromEnv},
 	"uv":     {"uv.lock": renderFromDefault},
 }
 

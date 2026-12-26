@@ -34,8 +34,9 @@ limitations under the License.
 // (w8/429, build.SayNativeNarration). With BEX_NATIVE_INSTALL_NARRATION naming
 // a file, a static site's build that installs its dependencies, it leaves its
 // narration there instead, for the buildkit phase to print after the
-// install's opening line (w41/029), and the Python lines for its
-// requirements.txt beside it, to follow the pip install's line (w41/039).
+// install's opening line (w41/029), and its Python, Poetry and uv lines
+// beside it, to follow the pip install's line (w41/039) or the build
+// command's (w41/m16).
 // With BEX_NATIVE_QUIET_DEFAULT_NODE=1 it
 // omits the unpinned default Node.js version and docs lines, matching Render's
 // no-build static site logs (w6/231).
@@ -79,8 +80,8 @@ func main() {
 // (w8/175); tests replace it so no unit test reaches the registry.
 var exactImages build.ExactImageResolver = build.NewDockerHubResolver()
 
-// run writes the narration to stdout, and a static site's Python lines for
-// its requirements.txt to pip (build.NarrateNativeChoices).
+// run writes the narration to stdout, and a static site's Python, Poetry and
+// uv lines to pip (build.NarrateNativeChoices).
 func run(created, now time.Time, runtime, sourceDir, projectDir, bundle, dockerfile string,
 	quietDefaultNode bool, stdout, pip, stderr io.Writer) int {
 	choices, err := build.ResolveNativeBuildExact(context.Background(), exactImages, created, runtime,

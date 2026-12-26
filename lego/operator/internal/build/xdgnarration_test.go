@@ -497,9 +497,11 @@ func TestNoBuildStaticSiteOmitsDefaultNodeLinesBetweenCheckoutAndInstall(t *test
 // failure before the step still name the versions once, before what
 // follows, as the resolve phase did.
 //
-// A requirements.txt's Python lines follow the pip install's line, after any
-// install before it, as Render's static image prints a runtime's lines when an
-// install first runs it (w41/039). A step that ends without that line, a
+// A static site's Python lines, and its Poetry's, follow the pip install's
+// line, after any install before it, as Render's static image prints a
+// runtime's lines when it is first run (w41/039). A step that ends without
+// that line (a pyproject.toml site, SKIP_INSTALL_DEPS=true) names them after
+// the build command's line, where the command first runs Python (w41/m16). A
 // cached step and a failure before the step name them with the rest; an
 // install that ends the build before pip does not name them.
 func TestAStaticSiteNamesItsNodeVersionAfterTheInstallLine(t *testing.T) {
@@ -536,9 +538,15 @@ func TestAStaticSiteNamesItsNodeVersionAfterTheInstallLine(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	python.pip = true
-	_, pipNarration := NarrateNativeChoices([]NativeChoice{python}, NativeWorkdir, time.Time{}, false)
-	pyUsing, pyDocs := "==> Using Python version ", "==> Docs on specifying a Python version: https://render.com/docs/python-version"
+	poetry, err := ResolveNativePoetry(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	python.pip, poetry.pip = true, true
+	_, pipNarration := NarrateNativeChoices([]NativeChoice{python, poetry}, NativeWorkdir, time.Time{}, false)
+	pyUsing := "==> Using Python version "
+	py := []string{pyUsing, "==> Docs on specifying a Python version: https://render.com/docs/python-version",
+		"==> Using Poetry version 2.1.3 (default)", "==> Docs on specifying a Poetry version: https://render.com/docs/poetry-version"}
 	pipLine, pipRan := nativeStaticInstallOpening+nativeStaticPipInstall+"...", "pip ran"
 	checkout := []string{"==> Cloning from file://" + repo, "==> Checking out commit " + head + " in branch main"}
 	warm := []string{"==> Downloading cache...", checkout[0], checkout[1], "==> Downloaded "}
@@ -557,7 +565,7 @@ func TestAStaticSiteNamesItsNodeVersionAfterTheInstallLine(t *testing.T) {
 		end    string   // how the step ends (nativeRunTranscript), or "" for a failure before it
 		want   []string // the log's lines from the first, each by its start: `==>` lines and the tools' own
 		fails  bool     // the phase fails
-		pip    bool     // the site has a requirements.txt, whose Python the resolve phase narrates apart
+		pip    bool     // the site asks for Python, which the resolve phase narrates apart with its Poetry
 	}{
 		{name: "npm", output: installed(t, "0", nil, npm...), end: "DONE",
 			want: append(checkout, "==> Installing dependencies with npm...", using, docs, "npm ran", command, "built", uploading)},
@@ -570,21 +578,25 @@ func TestAStaticSiteNamesItsNodeVersionAfterTheInstallLine(t *testing.T) {
 		{name: "Bundler alone", output: installed(t, "0", nil, "Gemfile"), end: "DONE",
 			want: append(checkout, using, docs, "==> Installing dependencies with bundler...", "bundle ran", command, "built", uploading)},
 		{name: "pip alone", pip: true, output: []string{pipLine, pipRan, nativeStaticInstallDone}, end: "DONE",
-			want: append(checkout, using, docs, pipLine, pyUsing, pyDocs, pipRan, command, "built", uploading)},
+			want: slices.Concat(checkout, []string{using, docs, pipLine}, py, []string{pipRan, command, "built", uploading})},
 		{name: "pip after npm", pip: true, output: npmThen("0", pipLine, pipRan, nativeStaticInstallDone), end: "DONE",
-			want: append(checkout, "==> Installing dependencies with npm...", using, docs, "npm ran", pipLine, pyUsing, pyDocs, pipRan, command, "built", uploading)},
+			want: slices.Concat(checkout, []string{"==> Installing dependencies with npm...", using, docs, "npm ran", pipLine}, py, []string{pipRan, command, "built", uploading})},
 		{name: "pip after Bundler", pip: true, output: []string{"==> Installing dependencies with bundler...", "bundle ran", pipLine, pipRan, nativeStaticInstallDone}, end: "DONE",
-			want: append(checkout, using, docs, "==> Installing dependencies with bundler...", "bundle ran", pipLine, pyUsing, pyDocs, pipRan, command, "built", uploading)},
+			want: slices.Concat(checkout, []string{using, docs, "==> Installing dependencies with bundler...", "bundle ran", pipLine}, py, []string{pipRan, command, "built", uploading})},
+		{name: "a pyproject.toml site", pip: true, output: installed(t, "0", nil, "pyproject.toml"), end: "DONE",
+			want: slices.Concat(checkout, []string{using, docs, command}, py, []string{"built", uploading})},
+		{name: "a pyproject.toml site after npm", pip: true, output: installed(t, "0", nil, "package.json", "package-lock.json", "pyproject.toml"), end: "DONE",
+			want: slices.Concat(checkout, []string{"==> Installing dependencies with npm...", using, docs, "npm ran", command}, py, []string{"built", uploading})},
 		{name: "SKIP_INSTALL_DEPS=true beside a requirements.txt", pip: true, output: installed(t, "0", []string{"SKIP_INSTALL_DEPS=true"}, npm...), end: "DONE",
-			want: append(checkout, using, docs, "==> Skipping dependency installation (SKIP_INSTALL_DEPS=true)", pyUsing, pyDocs, command, "built", uploading)},
+			want: slices.Concat(checkout, []string{using, docs, "==> Skipping dependency installation (SKIP_INSTALL_DEPS=true)", command}, py, []string{"built", uploading})},
 		{name: "a failed pip install after npm", pip: true, output: npmThen("0", pipLine, pipRan, nativeStaticInstallFailed), end: "1", fails: true,
-			want: append(checkout, "==> Installing dependencies with npm...", using, docs, "npm ran", pipLine, pyUsing, pyDocs, pipRan)},
+			want: slices.Concat(checkout, []string{"==> Installing dependencies with npm...", using, docs, "npm ran", pipLine}, py, []string{pipRan})},
 		{name: "an npm install that ends the build before pip", pip: true, output: installed(t, "1", nil, npm...), end: "1", fails: true,
 			want: append(checkout, "==> Installing dependencies with npm...", using, docs, "npm ran")},
 		{name: "a cached step beside a requirements.txt", pip: true, end: "CACHED",
-			want: append(checkout, using, docs, pyUsing, pyDocs, command, "==> Reusing the cached result", uploading)},
+			want: slices.Concat(checkout, []string{using, docs}, py, []string{command, "==> Reusing the cached result", uploading})},
 		{name: "a failure before the step beside a requirements.txt", pip: true, fails: true,
-			want: append(checkout, using, docs, pyUsing, pyDocs, "==> Preparing the build failed: digest mismatch", "==> error: failed to solve: digest mismatch")},
+			want: slices.Concat(checkout, []string{using, docs}, py, []string{"==> Preparing the build failed: digest mismatch", "==> error: failed to solve: digest mismatch"})},
 		{name: "a cached step", end: "CACHED",
 			want: append(checkout, using, docs, command, "==> Reusing the cached result", uploading)},
 		{name: "an install that ends the build", output: installed(t, "1", nil, npm...), end: "1", fails: true,

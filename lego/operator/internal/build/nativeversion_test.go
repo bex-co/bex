@@ -456,6 +456,8 @@ func TestNativeChoiceNarration(t *testing.T) {
 		{"bun binary lockfile", bun(nil, map[string]string{"bun.lockb": "\x00"}),
 			"==> Using Bun version " + nativeBun.lines[len(nativeBun.lines)-1].version + " (default)" + bunDocs},
 		{"poetry default", poetry(nil), "==> Using Poetry version " + defaultPoetryVersion + " (default)" + poetryDocs},
+		// A static site's log (Render community topic 24069, 2024; w41/m16).
+		{"poetry env", poetry(map[string]string{"POETRY_VERSION": "1.8.4"}), "==> Using Poetry version 1.8.4 via environment variable POETRY_VERSION" + poetryDocs},
 		{"uv lockfile", uv(nil), "==> Using uv version " + legacyUVVersion + " (default)" + uvDocs},
 		// bex's own note about the image comes after Render's lines, where
 		// Render's install line would be.
@@ -475,7 +477,6 @@ func TestNativeChoiceNarration(t *testing.T) {
 			"==> Using Elixir 1.18.4 on Erlang/OTP 28.0.2 (from ERLANG_VERSION=28.0)" + elixirDocs},
 		{"bun env", bun(map[string]string{"BUN_VERSION": "1.3"}, nil), "==> Using Bun 1.3.14 (from BUN_VERSION=1.3)" + bunDocs},
 		{"bun file", bun(nil, map[string]string{".bun-version": "1.3\n"}), "==> Using Bun 1.3.14 (from .bun-version)" + bunDocs},
-		{"poetry env", poetry(map[string]string{"POETRY_VERSION": "1.8.4"}), "==> Using Poetry 1.8.4 (from POETRY_VERSION=1.8.4)" + poetryDocs},
 		{"uv env", uv(map[string]string{"UV_VERSION": "0.9.0"}), "==> Using uv 0.9.0 (from UV_VERSION=0.9.0)" + uvDocs},
 		// Render's Go line has no docs line after it; no Rust line is on record.
 		{"go", primary("go", nil, nil), "==> Using Go " + nativeToolchains["go"].defaultLine + " (default)"},
@@ -1322,7 +1323,7 @@ func TestResolveNativePoetry(t *testing.T) {
 		})
 	}
 	choice, _ := ResolveNativePoetry(map[string]string{"POETRY_VERSION": "2.1.3"})
-	if got := shown(choice.Narration()); got != "==> Using Poetry 2.1.3 (from POETRY_VERSION=2.1.3)"+poetryDocs {
+	if got := shown(choice.Narration()); got != "==> Using Poetry version 2.1.3 via environment variable POETRY_VERSION"+poetryDocs {
 		t.Errorf("narration = %q", got)
 	}
 }

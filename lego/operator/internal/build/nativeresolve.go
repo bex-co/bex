@@ -86,11 +86,12 @@ const (
 	// NativeInstallNarrationFile is that file.
 	NativeInstallNarrationFile = "/native/install-narration"
 	// nativePipNarrationSuffix names, after that file's path, the file where
-	// the resolve phase leaves a static site's Python lines for its
-	// requirements.txt, for nativeLogDisplay to print after the pip install's
-	// opening line (w41/039). Render's static image sets a runtime up on its
-	// first use and prints its lines then, as the Node.js lines follow npm's
-	// line, so no Render log has them before a JavaScript install's output.
+	// the resolve phase leaves a static site's Python, Poetry and uv lines,
+	// for nativeLogDisplay to print after the pip install's opening line
+	// (w41/039), or the build command's (w41/m16). Render's static image sets
+	// a runtime up on its first use and prints its lines then, as the Node.js
+	// lines follow npm's line, so no Render log has them before a JavaScript
+	// install's output.
 	nativePipNarrationSuffix = "-pip"
 	// nativePipNarrationFile is that file beside NativeInstallNarrationFile.
 	nativePipNarrationFile = NativeInstallNarrationFile + nativePipNarrationSuffix
@@ -101,8 +102,9 @@ const (
 // phase to print later. On a static site's build that installs its
 // dependencies, install names that file, and the narration follows the
 // install's opening line (NativeInstallNarrationEnv); pip, a static site's
-// Python lines for its requirements.txt, goes beside it and follows the pip
-// install's line (nativePipNarrationFile), or the rest when it cannot.
+// Python, Poetry and uv lines, goes beside it and follows the pip install's
+// line or the build command's (nativePipNarrationFile), or the rest when it
+// cannot.
 // Otherwise, when transfer names a file that exists, the narration goes to
 // file and follows the cache's line (NativeCacheTransferEnv). A failed phase
 // prints it at once, before its error, and so does a phase that cannot write
@@ -232,30 +234,33 @@ func ResolveNativeBuildExact(ctx context.Context, exact ExactImageResolver, crea
 
 // addNativeStaticCompanions gives a static site whose dependencies bex
 // installs (its Dockerfile carries the install step) the Ruby its Gemfile asks for, chosen as a Ruby service's would be
-// (w8/m105), and the Python a Python service's precedence picks for its
-// requirements.txt (w41/035), each copied in right after baseImage's FROM.
-// Neither file need be the site's — a mobile app's CocoaPods Gemfile pins its
-// own Ruby, a backend in the same repository its own Python — so a version no
-// line serves is left out with a line saying so, and the site builds as it did
-// before the runtime was supplied. Whether Render's dated Ruby defaults reach
-// a static site is unmeasured, so Ruby's default stays the line's reviewed
-// patch (w8/370). Python's dated defaults do: Render's static sites logged
-// 3.7.10 in 2022 and 2023, 3.11.8 in 2024 and 3.14 in 2026, each the default
-// for a service created then. The Python it picks is narrated at the pip
-// install (NativeChoice.pip, w41/039).
+// (w8/m105), and, when its project asks for Python (nativeStaticWantsPython),
+// the Python a Python service's precedence picks (w41/035) with that
+// service's Poetry and uv (w41/m16), each copied in right after baseImage's
+// FROM. Neither file need be the site's — a mobile app's CocoaPods Gemfile
+// pins its own Ruby, a backend in the same repository its own Python — so a
+// version no line serves is left out with a line saying so, and the site
+// builds as it did before the runtime was supplied. Whether Render's dated
+// Ruby defaults reach a static site is unmeasured, so Ruby's default stays
+// the line's reviewed patch (w8/370). Python's dated defaults do: Render's
+// static sites logged 3.7.10 in 2022 and 2023, 3.11.8 in 2024 and 3.14 in
+// 2026, each the default for a service created then. Python and its tools
+// are narrated where Render's static image sets them up, at their first use
+// (NativeChoice.pip, w41/039).
 func addNativeStaticCompanions(ctx context.Context, exact ExactImageResolver, created time.Time, dockerfile, baseImage, sourceDir string, env map[string]string, readFile func(string) ([]byte, bool), nodePackage string) (string, []NativeChoice, error) {
 	if !strings.Contains(dockerfile, nativeStaticInstallCopy) {
 		return dockerfile, nil, nil
 	}
 	var choices []NativeChoice
 	for _, companion := range []struct {
-		manifest, runtime string
-		created           time.Time
+		runtime string
+		wanted  bool
+		created time.Time
 	}{
-		{"Gemfile", nativeRubyRuntime, time.Time{}},
-		{"requirements.txt", nativePythonRuntime, created},
+		{nativeRubyRuntime, hasRootFile(sourceDir, "Gemfile"), time.Time{}},
+		{nativePythonRuntime, nativeStaticWantsPython(sourceDir, env), created},
 	} {
-		if !hasRootFile(sourceDir, companion.manifest) {
+		if !companion.wanted {
 			continue
 		}
 		picked, lines, err := resolveNativeCompanion(ctx, exact, companion.created, companion.runtime, env, readFile, nodePackage)
@@ -263,18 +268,100 @@ func addNativeStaticCompanions(ctx context.Context, exact ExactImageResolver, cr
 		switch {
 		case errors.As(err, &unsupported):
 			choices = append(choices, NativeChoice{Label: nativeToolchains[companion.runtime].label, declined: unsupported.Error()})
+			continue
 		case err != nil:
 			return "", nil, err
-		default:
-			if dockerfile, err = afterNativeBase(dockerfile, baseImage, lines); err != nil {
+		}
+		var tools []NativeChoice
+		if companion.runtime == nativePythonRuntime {
+			var toolLines string
+			if toolLines, tools, err = nativeStaticPythonTools(picked, created, env, readFile); err != nil {
 				return "", nil, err
 			}
-			picked.pip = companion.runtime == nativePythonRuntime
-			choices = append(choices, picked)
+			lines += toolLines
+			picked.pip = true
 		}
+		if dockerfile, err = afterNativeBase(dockerfile, baseImage, lines); err != nil {
+			return "", nil, err
+		}
+		choices = append(append(choices, picked), tools...)
 	}
 	return dockerfile, choices, nil
 }
+
+// nativeStaticPythonFiles and nativeStaticPythonVars are what asks a static
+// site's build for Python (w41/m16): a Python project file in its root
+// directory, or a Python or Poetry version in its environment. Render's
+// static image has Python, pip, Poetry and uv on every site's PATH and sets
+// each up when the command first runs it (Render community topic 24069,
+// 2024; farevalon/hv_game#25, 2026), which bex cannot do with a pinned
+// Python mid-command; supplying them to every static site would cost every
+// site's build and layer cache. A site with none of these builds as before.
+// UV_VERSION alone is not one: as for a Python service, only a uv.lock adds
+// uv, and UV_VERSION then picks its release (ResolveNativeUV).
+var (
+	nativeStaticPythonFiles = []string{"requirements.txt", "pyproject.toml", "poetry.lock", "uv.lock", ".python-version"}
+	nativeStaticPythonVars  = []string{"PYTHON_VERSION", "POETRY_VERSION"}
+)
+
+// nativeStaticWantsPython reports whether a static site's project asks for
+// Python: a regular nativeStaticPythonFiles file in sourceDir, or a
+// nativeStaticPythonVars variable that is not blank.
+func nativeStaticWantsPython(sourceDir string, env map[string]string) bool {
+	return slices.ContainsFunc(nativeStaticPythonVars, func(name string) bool { return strings.TrimSpace(env[name]) != "" }) ||
+		slices.ContainsFunc(nativeStaticPythonFiles, func(name string) bool { return hasRootFile(sourceDir, name) })
+}
+
+// nativeStaticPythonTools are the lines that give a static site's Python the
+// Poetry and uv a Python service gets (ResolveNativePoetry, ResolveNativeUV),
+// installed as that service's are, after the Python tree and its virtualenv,
+// and Render's UV_NO_MANAGED_PYTHON, which its static image sets
+// (farevalon/hv_game#26, 2026-12-21: uv refused it beside a
+// UV_PYTHON_PREFERENCE), so uv runs the site's Python rather than one it
+// downloads. A POETRY_VERSION or UV_VERSION bex cannot install is left out
+// with a line saying so, as an unsupported Python is. Each choice is
+// narrated with Python's.
+func nativeStaticPythonTools(python NativeChoice, created time.Time, env map[string]string, readFile func(string) ([]byte, bool)) (string, []NativeChoice, error) {
+	lines := ""
+	poetry, err := ResolveNativePoetry(env)
+	if err == nil {
+		var line string
+		if line, err = nativePoetryInstall(python, poetry); err != nil {
+			return "", nil, err
+		}
+		lines += line
+	}
+	if poetry, err = declineUnsupported("Poetry", poetry, err); err != nil {
+		return "", nil, err
+	}
+	choices := []NativeChoice{poetry}
+	uv, withUV, err := ResolveNativeUV(created, env, readFile)
+	if withUV {
+		lines += nativeUVInstall(uv.Line)
+	}
+	if withUV || err != nil {
+		if uv, err = declineUnsupported("uv", uv, err); err != nil {
+			return "", nil, err
+		}
+		choices = append(choices, uv)
+	}
+	for i := range choices {
+		choices[i].pip = true
+	}
+	return lines + nativeStaticUVEnv, choices, nil
+}
+
+// declineUnsupported turns a release bex cannot install into a choice that
+// says so; any other error stays one.
+func declineUnsupported(label string, choice NativeChoice, err error) (NativeChoice, error) {
+	if unsupported, ok := errors.AsType[*UnsupportedVersionError](err); ok {
+		return NativeChoice{Label: label, declined: unsupported.Error()}, nil
+	}
+	return choice, err
+}
+
+// nativeStaticUVEnv is the UV_NO_MANAGED_PYTHON Render's static image sets.
+const nativeStaticUVEnv = "ENV UV_NO_MANAGED_PYTHON=1\n"
 
 func writeResolvedNativeDockerfile(dockerfilePath, rewritten, runtime string, reviewed, choice NativeChoice) error {
 	if err := os.WriteFile(dockerfilePath, []byte(rewritten), 0o600); err != nil {
@@ -421,17 +508,27 @@ const nativeStaticPythonVenv = "RUN --network=none /usr/local/bin/python3 -m ven
 // would fail even a pip-only build before its authored command. Explicit Poetry
 // choices keep their existing compatible-version requirement.
 func addNativePoetry(dockerfile string, primary, poetry NativeChoice) (string, error) {
-	python := "/usr/local/bin/python"
+	line, err := nativePoetryInstall(primary, poetry)
+	if err != nil {
+		return "", err
+	}
+	return afterNativeBase(dockerfile, primary.Image, line)
+}
+
+// nativePoetryInstall is the step that installs poetry beside the selected
+// python, a Python service's primary or a static site's Python (w41/m16).
+func nativePoetryInstall(python, poetry NativeChoice) (string, error) {
+	interpreter := "/usr/local/bin/python"
 	if nativeCommonBase != "" && poetry.Source == "" && poetry.Line == "2.1.3" {
-		version, err := commonImageVariable(primary.imageEnv, "PYTHON_VERSION")
+		version, err := commonImageVariable(python.imageEnv, "PYTHON_VERSION")
 		if err != nil {
 			return "", err
 		}
 		if strings.HasPrefix(version, "3.7.") || strings.HasPrefix(version, "3.8.") {
-			python = "/usr/bin/python3"
+			interpreter = "/usr/bin/python3"
 		}
 	}
-	return afterNativeBase(dockerfile, primary.Image, nativePythonToolInstall(python, "poetry", poetry.Line, "poetry"))
+	return nativePythonToolInstall(interpreter, "poetry", poetry.Line, "poetry"), nil
 }
 
 // addNativeUV installs the chosen uv, with uvx (w8/m81); see
@@ -440,7 +537,13 @@ func addNativePoetry(dockerfile string, primary, poetry NativeChoice) (string, e
 // project pinning another patch (bex builds a line's reviewed patch) gets the
 // CPython uv downloads for it, as uv does anywhere.
 func addNativeUV(dockerfile, baseImage, version string) (string, error) {
-	return afterNativeBase(dockerfile, baseImage, nativePythonToolInstall("/usr/local/bin/python", "uv", version, "uv", "uvx"))
+	return afterNativeBase(dockerfile, baseImage, nativeUVInstall(version))
+}
+
+// nativeUVInstall is the step that installs the chosen uv on the image's
+// selected Python.
+func nativeUVInstall(version string) string {
+	return nativePythonToolInstall("/usr/local/bin/python", "uv", version, "uv", "uvx")
 }
 
 // nativePythonToolInstall is the step that installs an exact PyPI release of a

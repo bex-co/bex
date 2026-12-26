@@ -310,12 +310,14 @@ const monotonicNowCommand = `if [ -r /proc/uptime ] && read -r bex_up _ < /proc/
 // filter prints them right after that line (w41/029). A step that opens with
 // any other line, or ends or fails first, has them printed before that, and a
 // phase that never reaches the step at its end, so the log always names the
-// versions. A requirements.txt's Python lines wait longer
-// (nativePipNarrationFile): Render's static image sets a runtime up as its
-// install first runs it, so they follow the pip install's opening line, after
-// any JavaScript or Gemfile install's output (w41/039). A step that ends
-// without that line, or a failure, has them printed with the rest, unless an
-// install ended the build first, which on Render never runs Python.
+// versions. A static site's Python lines, with its Poetry's and uv's, wait
+// longer (nativePipNarrationFile): Render's static image sets a runtime up
+// when it is first run, so they follow the pip install's opening line, after
+// any JavaScript or Gemfile install's output (w41/039). An install step that
+// ends without that line has them follow the build command's line, where the
+// command first runs Python (w41/m16; Render community topic 24069, 2024). A
+// failure has them printed with the rest, unless an install ended the build
+// first, which on Render never runs Python.
 //
 // The filter also keeps what the export cost, for the operator and never for
 // the log (w33/m571): the seconds of the image's export and of its layers'
@@ -487,8 +489,9 @@ bex_display() {
           sub(/^#[0-9]+ [0-9]+\.[0-9]+ ?/, "", line)
           if (installing && line == "` + nativeStaticInstallDone + `") {
             installing = 0
-            pip_versions()
+            versions()
             announce()
+            pip_versions()
             fflush()
             next
           }
