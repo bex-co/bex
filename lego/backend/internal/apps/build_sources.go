@@ -612,16 +612,15 @@ func parseBuildSourceFilter(names []string, get func(string) *string) (BuildSour
 	if p := get("projectId"); p != nil {
 		f.ProjectID = *p
 	}
-	for field, dst := range map[string]*time.Time{
-		"createdBefore": &f.CreatedBefore, "createdAfter": &f.CreatedAfter,
-		"updatedBefore": &f.UpdatedBefore, "updatedAfter": &f.UpdatedAfter,
-	} {
-		t, err := core.ParseTimeArg(field, get(field))
-		if err != nil {
-			return BuildSourceFilter{}, err
-		}
-		*dst = t
+	// Render's filter parser words a time that does not parse
+	// (core.FilterFieldTimes, w6/417).
+	parsed, err := core.FilterFieldTimes.ParseArgs(
+		[]string{"createdBefore", "createdAfter", "updatedBefore", "updatedAfter"},
+		[]*string{get("createdBefore"), get("createdAfter"), get("updatedBefore"), get("updatedAfter")})
+	if err != nil {
+		return BuildSourceFilter{}, err
 	}
+	f.CreatedBefore, f.CreatedAfter, f.UpdatedBefore, f.UpdatedAfter = parsed[0], parsed[1], parsed[2], parsed[3]
 	if err := validateBuildSourceFilter(f); err != nil {
 		return BuildSourceFilter{}, err
 	}

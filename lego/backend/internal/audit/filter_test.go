@@ -204,7 +204,7 @@ func TestFilterOfIsTheOneTranslator(t *testing.T) {
 	wantSince, _ := time.Parse(time.RFC3339, start)
 	wantUntil, _ := time.Parse(time.RFC3339, end)
 
-	f, err := FilterOf(start, end, core.DirectionForward, "aud-7", 42)
+	f, err := FilterOf(&start, &end, core.DirectionForward, "aud-7", 42)
 	if err != nil {
 		t.Fatalf("FilterOf: %v", err)
 	}
@@ -222,7 +222,7 @@ func TestFilterOfIsTheOneTranslator(t *testing.T) {
 	// the store would read as its empty end: refused as REST's gate refuses a
 	// cursor it did not issue (w6/392).
 	for _, cursor := range []string{"zzz", "srv-d0000000000000000000"} {
-		if _, err := FilterOf(start, end, "", cursor, 0); err == nil || err.Error() != `invalid cursor: "`+cursor+`"` {
+		if _, err := FilterOf(&start, &end, "", cursor, 0); err == nil || err.Error() != `invalid cursor: "`+cursor+`"` {
 			t.Errorf("FilterOf cursor %q: err = %v, want invalid cursor", cursor, err)
 		}
 	}

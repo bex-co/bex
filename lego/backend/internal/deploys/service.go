@@ -579,8 +579,16 @@ type ListFilter struct {
 // and every status is one of Render's: a status outside them would answer an
 // empty list as if no deploy had it (w37/m978).
 func FilterOf(statuses []string, createdBefore, createdAfter, updatedBefore, updatedAfter, finishedBefore, finishedAfter *string, cursor string, limit int) (ListFilter, error) {
-	// A cursor no list issued is judged before the status and the limit, as
-	// REST's gate judges it (w6/m1165): a deploy's cursor is its dep- id.
+	// A time that does not parse is judged first, in Render's filter parser's
+	// words (core.FilterFieldTimes, w6/417), and a cursor no list issued
+	// before the status and the limit, as REST's gate judges them (w6/m1165):
+	// a deploy's cursor is its dep- id.
+	times, err := core.FilterFieldTimes.ParseArgs(
+		[]string{"createdBefore", "createdAfter", "updatedBefore", "updatedAfter", "finishedBefore", "finishedAfter"},
+		[]*string{createdBefore, createdAfter, updatedBefore, updatedAfter, finishedBefore, finishedAfter})
+	if err != nil {
+		return ListFilter{}, err
+	}
 	if err := core.CheckBareCursor(cursor, nil, ids.Deploy); err != nil {
 		return ListFilter{}, err
 	}
@@ -590,26 +598,9 @@ func FilterOf(statuses []string, createdBefore, createdAfter, updatedBefore, upd
 	if known := store.DeployStatuses(); slices.ContainsFunc(statuses, func(status string) bool { return !slices.Contains(known, status) }) {
 		return ListFilter{}, errUnknownDeployStatus
 	}
-	f := ListFilter{Statuses: statuses, Cursor: cursor, Limit: limit}
-	var err error
-	if f.CreatedBefore, err = core.ParseTimeArg("createdBefore", createdBefore); err != nil {
-		return ListFilter{}, err
-	}
-	if f.CreatedAfter, err = core.ParseTimeArg("createdAfter", createdAfter); err != nil {
-		return ListFilter{}, err
-	}
-	if f.UpdatedBefore, err = core.ParseTimeArg("updatedBefore", updatedBefore); err != nil {
-		return ListFilter{}, err
-	}
-	if f.UpdatedAfter, err = core.ParseTimeArg("updatedAfter", updatedAfter); err != nil {
-		return ListFilter{}, err
-	}
-	if f.FinishedBefore, err = core.ParseTimeArg("finishedBefore", finishedBefore); err != nil {
-		return ListFilter{}, err
-	}
-	if f.FinishedAfter, err = core.ParseTimeArg("finishedAfter", finishedAfter); err != nil {
-		return ListFilter{}, err
-	}
+	f := ListFilter{Statuses: statuses, Cursor: cursor, Limit: limit,
+		CreatedBefore: times[0], CreatedAfter: times[1], UpdatedBefore: times[2], UpdatedAfter: times[3],
+		FinishedBefore: times[4], FinishedAfter: times[5]}
 	for _, w := range []struct {
 		name          string
 		before, after time.Time

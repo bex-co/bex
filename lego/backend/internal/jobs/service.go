@@ -729,31 +729,23 @@ func StatusValid(s string) bool {
 // (core.ZeroFirstThousand). See core.ErrLimitNotPositive for why these lists
 // reject rather than clamp.
 func FilterFromStrings(statuses []string, createdBefore, createdAfter, startedBefore, startedAfter, finishedBefore, finishedAfter *string, cursor string, limit int) (ListFilter, error) {
+	// A time that does not parse is judged first, in Render's filter parser's
+	// words, as REST's gate judges it (core.FilterFieldTimes, w6/417).
+	times, err := core.FilterFieldTimes.ParseArgs(
+		[]string{"createdBefore", "createdAfter", "startedBefore", "startedAfter", "finishedBefore", "finishedAfter"},
+		[]*string{createdBefore, createdAfter, startedBefore, startedAfter, finishedBefore, finishedAfter})
+	if err != nil {
+		return ListFilter{}, err
+	}
 	if err := core.CheckBareCursor(cursor, nil, ids.Job); err != nil {
 		return ListFilter{}, err
 	}
 	if limit < 0 {
 		return ListFilter{}, core.ErrLimitNotPositive
 	}
-	f := ListFilter{Cursor: cursor, Limit: limit}
-	var err error
-	pairs := []struct {
-		name string
-		val  *string
-		dst  *time.Time
-	}{
-		{"createdBefore", createdBefore, &f.CreatedBefore},
-		{"createdAfter", createdAfter, &f.CreatedAfter},
-		{"startedBefore", startedBefore, &f.StartedBefore},
-		{"startedAfter", startedAfter, &f.StartedAfter},
-		{"finishedBefore", finishedBefore, &f.FinishedBefore},
-		{"finishedAfter", finishedAfter, &f.FinishedAfter},
-	}
-	for _, p := range pairs {
-		if *p.dst, err = core.ParseTimeArg(p.name, p.val); err != nil {
-			return ListFilter{}, err
-		}
-	}
+	f := ListFilter{Cursor: cursor, Limit: limit,
+		CreatedBefore: times[0], CreatedAfter: times[1], StartedBefore: times[2], StartedAfter: times[3],
+		FinishedBefore: times[4], FinishedAfter: times[5]}
 	for _, w := range []struct {
 		name          string
 		before, after time.Time

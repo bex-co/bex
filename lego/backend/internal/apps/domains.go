@@ -1332,6 +1332,12 @@ type domainFilter struct {
 // accepted vocabulary, its 400 and the rows it keeps cannot drift between the
 // three surfaces.
 func filterDomains(domains []DomainView, f domainFilter) ([]DomainView, error) {
+	// Render's filter parser judges the window first, in its words
+	// (core.FilterFieldTimes, w6/417).
+	created, err := core.FilterFieldTimes.ParseWindowArgs("createdBefore", f.CreatedBefore, "createdAfter", f.CreatedAfter)
+	if err != nil {
+		return nil, err
+	}
 	// Render's public API calls the pre-verification value "unverified" — the
 	// wire spelling bex now emits. Keep bex's established "pending" as an
 	// additive alias so older bex clients keep filtering.
@@ -1345,16 +1351,6 @@ func filterDomains(domains []DomainView, f domainFilter) ([]DomainView, error) {
 	}
 	dtype, err := core.ParseEnum("domainType", f.DomainType, "apex", "subdomain")
 	if err != nil {
-		return nil, err
-	}
-	var created core.TimeWindow
-	if created.Before, err = core.ParseTimeArg("createdBefore", f.CreatedBefore); err != nil {
-		return nil, err
-	}
-	if created.After, err = core.ParseTimeArg("createdAfter", f.CreatedAfter); err != nil {
-		return nil, err
-	}
-	if err := created.Validate("createdBefore", "createdAfter"); err != nil {
 		return nil, err
 	}
 	return core.Filter(domains, func(d DomainView) bool {

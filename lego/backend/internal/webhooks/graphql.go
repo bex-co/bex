@@ -136,21 +136,17 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 				if err != nil {
 					return nil, err
 				}
+				sent, err := deliveryWindow(gqlutil.StrPtr(p.Args, "sentBefore"), gqlutil.StrPtr(p.Args, "sentAfter"))
+				if err != nil {
+					return nil, err
+				}
 				limit, err := gqlutil.PageLimitOrDefault(p.Args, core.ZeroFirstThousand)
-				if err != nil {
-					return nil, err
-				}
-				sentAfter, err := core.ParseTimeArg("sentAfter", gqlutil.StrPtr(p.Args, "sentAfter"))
-				if err != nil {
-					return nil, err
-				}
-				sentBefore, err := core.ParseTimeArg("sentBefore", gqlutil.StrPtr(p.Args, "sentBefore"))
 				if err != nil {
 					return nil, err
 				}
 				return s.listDeliveriesFetched(ctx, ep, DeliveryFilter{
 					Cursor: gqlutil.Str(p.Args, "cursor"), Limit: limit,
-					SentAfter: sentAfter, SentBefore: sentBefore, Status: gqlutil.Str(p.Args, "status"),
+					SentAfter: sent.After, SentBefore: sent.Before, Status: gqlutil.Str(p.Args, "status"),
 				})
 			},
 		},

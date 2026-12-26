@@ -337,7 +337,9 @@ func TestRenderRequestValidatorRejectsBeforeSideEffects(t *testing.T) {
 		{name: "required", method: http.MethodPost, target: "/v1/services", body: `{}`},
 		{name: "body type", method: http.MethodPost, target: "/v1/services", body: `{"ownerId":"tea-a","name":{"private":"secret-type-marker"}}`, secret: "secret-type-marker"},
 		{name: "enum", method: http.MethodPost, target: "/v1/services", body: `{"name":"web","ownerId":"tea-a","type":"web_service","autoDeployTrigger":"secret-enum-marker"}`, secret: "secret-enum-marker"},
-		{name: "format", method: http.MethodGet, target: "/v1/services?createdAfter=secret-format-marker", secret: "secret-format-marker"},
+		// A value of an id's characters is repeated, as Render repeats it
+		// (ADR006); this marker is not one.
+		{name: "format", method: http.MethodGet, target: "/v1/services?createdAfter=secret_format_marker", secret: "secret_format_marker"},
 		{name: "range", method: http.MethodGet, target: "/v1/services?limit=9999", secret: "9999"},
 		{name: "path pattern", method: http.MethodDelete, target: "/v1/webhooks/secret-pattern-marker", secret: "secret-pattern-marker"},
 		// A read looks any id up, as Render does (renderAnyIDReads); a write's

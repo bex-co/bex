@@ -1289,15 +1289,13 @@ const typeArg = "type"
 // hands an explicit zero as the first 1000, core.ZeroFirstThousand) and a
 // startTime after endTime.
 func FilterOf(arg string, eventTypes []string, startTime, endTime *string, cursor string, limit int) (Filter, error) {
-	since, err := core.ParseTimeArg("startTime", startTime)
+	// Render's filter parser words a bound that does not parse
+	// (core.FilterFieldTimes, w6/417).
+	bounds, err := core.FilterFieldTimes.ParseArgs([]string{"startTime", "endTime"}, []*string{startTime, endTime})
 	if err != nil {
 		return Filter{}, err
 	}
-	until, err := core.ParseTimeArg("endTime", endTime)
-	if err != nil {
-		return Filter{}, err
-	}
-	return filterOf(arg, eventTypes, since, until, cursor, limit)
+	return filterOf(arg, eventTypes, bounds[0], bounds[1], cursor, limit)
 }
 
 // filterOf is FilterOf past reading the bounds, for list_events, which reads

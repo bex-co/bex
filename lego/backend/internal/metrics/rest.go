@@ -529,9 +529,10 @@ func parseTimeWindow(v url.Values) (start, end time.Time, resolution time.Durati
 
 // parseRESTWindow reads startTime and endTime as Render's live /metrics reads
 // do, every one of the 26 that take a window alike (read 2026-12-25, w6/407):
-// one value each (restSingleValue), and an RFC 3339 time as Go's time.Parse reads it, so a
-// blank one, a date alone, a time with no zone or a day the month does not
-// have does not parse (UnparsedInput). An absent bound is open.
+// one value each (core.FilterSingleValue), and an RFC 3339 time as Go's
+// time.Parse reads it, so a blank one, a date alone, a time with no zone or a
+// day the month does not have does not parse (core.UnparsedFilterInput). An
+// absent bound is open.
 func parseRESTWindow(v url.Values) (start, end time.Time, err error) {
 	if start, err = parseRESTTime(v, "startTime"); err != nil {
 		return time.Time{}, time.Time{}, err
@@ -543,13 +544,13 @@ func parseRESTWindow(v url.Values) (start, end time.Time, err error) {
 }
 
 func parseRESTTime(v url.Values, field string) (time.Time, error) {
-	value, ok, err := restSingleValue(v, field)
+	value, ok, err := core.FilterSingleValue(v, field)
 	if !ok || err != nil {
 		return time.Time{}, err
 	}
 	t, err := time.Parse(time.RFC3339, value)
 	if err != nil {
-		return time.Time{}, UnparsedInput(field, value)
+		return time.Time{}, core.UnparsedFilterInput(field, value)
 	}
 	return t, nil
 }
@@ -561,44 +562,29 @@ func CheckRESTWindow(v url.Values) error {
 	return err
 }
 
-// restSingleValue is the one value a REST /metrics read takes of field; ok is
-// false when the read names none. Render refuses one sent more than once,
-// repeated or comma-separated, as `field <name> only accepts one value` (read
-// live 2026-12-22 to 2026-12-25, w6/342, w6/388, w6/407).
-func restSingleValue(v url.Values, field string) (value string, ok bool, err error) {
-	values, ok := v[field]
-	switch {
-	case !ok:
-		return "", false, nil
-	case len(values) > 1 || strings.Contains(values[0], ","):
-		return "", true, core.BadRequestSentence("field " + field + " only accepts one value")
-	}
-	return values[0], true, nil
-}
-
 // Render's REST refusal of a resolutionSeconds under 30 (read live
 // 2026-12-24, w6/388).
 var errResolutionUnder30 = core.BadRequestSentence("resolutionSeconds must be >= 30")
 
 // parseRESTResolution reads resolutionSeconds as Render's live /metrics reads
 // do, bandwidth's and bandwidth-sources' included (read 2026-12-24, w6/388):
-// one value (restSingleValue), and a base-10 integer of 64 bits with no `+`,
-// so a blank one, a decimal point (60.0), an exponent (1e2) or a space does
-// not parse (UnparsedInput). Render makes the step a 64-bit count of nanoseconds,
-// which wraps past about 292 years, and refuses one under 30 seconds
-// (errResolutionUnder30): -1 and 9223372036854775807 alike, while
-// 18446744104 wraps to 30.29 seconds and reads. Go's multiplication wraps as
+// one value (core.FilterSingleValue), and a base-10 integer of 64 bits with
+// no `+`, so a blank one, a decimal point (60.0), an exponent (1e2) or a space
+// does not parse (core.UnparsedFilterInput). Render makes the step a 64-bit
+// count of nanoseconds, which wraps past about 292 years, and refuses one
+// under 30 seconds (errResolutionUnder30): -1 and 9223372036854775807 alike,
+// while 18446744104 wraps to 30.29 seconds and reads. Go's multiplication wraps as
 // Render's does. A step is clamped to maxResolutionSeconds and rounded to
 // whole seconds (stepSeconds). It answers 0, the read's default, when the
 // read names none.
 func parseRESTResolution(v url.Values) (time.Duration, error) {
-	value, ok, err := restSingleValue(v, "resolutionSeconds")
+	value, ok, err := core.FilterSingleValue(v, "resolutionSeconds")
 	if !ok || err != nil {
 		return 0, err
 	}
 	n, err := strconv.ParseInt(value, 10, 64)
 	if err != nil || strings.HasPrefix(value, "+") {
-		return 0, UnparsedInput("resolutionSeconds", value)
+		return 0, core.UnparsedFilterInput("resolutionSeconds", value)
 	}
 	step := time.Duration(n) * time.Second
 	if step < minResolutionSeconds*time.Second {
@@ -690,29 +676,18 @@ func nonEmptyValues(values []string) []string {
 // (pkg/metrics/repo.go), and GraphQL keeps that default.
 var errQuantileRequired = core.BadRequestSentence("required parameter [quantile] not present")
 
-// UnparsedInput is Render's REST refusal of a /metrics parameter whose value
-// does not parse (read live 2026-12-22, w6/342). It repeats the value only
-// when it is made of an id's characters (core.IDCharacters, ADR006).
-func UnparsedInput(field, value string) error {
-	input := "input"
-	if core.IDCharacters.MatchString(value) {
-		input += " " + value
-	}
-	return core.BadRequestSentence("invalid filter parameter: could not parse " + input + " for field " + field)
-}
-
 // parseRESTStatusCode reads statusCode as Render's live http-requests and
 // http-latency take it (read 2026-12-22, w6/342): one value, a base-10
 // integer, which Render judges before any other parameter. A code outside
 // 100-599, which no response carries, matches nothing (none).
 func parseRESTStatusCode(v url.Values) (codes []string, none bool, err error) {
-	value, ok, err := restSingleValue(v, "statusCode")
+	value, ok, err := core.FilterSingleValue(v, "statusCode")
 	if !ok || err != nil {
 		return nil, false, err
 	}
 	code, parseErr := strconv.ParseInt(value, 10, 64)
 	if parseErr != nil || strings.HasPrefix(value, "+") {
-		return nil, false, UnparsedInput("statusCode", value)
+		return nil, false, core.UnparsedFilterInput("statusCode", value)
 	}
 	if code < 100 || code > 599 {
 		return nil, true, nil
@@ -812,7 +787,7 @@ var errQuantileOutOfRange = core.BadRequestSentence("quantile must be between 0 
 func CheckRESTQuantilesParse(v url.Values) error {
 	for _, ql := range v["quantile"] {
 		if _, err := strconv.ParseFloat(ql, 64); err != nil {
-			return UnparsedInput("quantile", ql)
+			return core.UnparsedFilterInput("quantile", ql)
 		}
 	}
 	return nil

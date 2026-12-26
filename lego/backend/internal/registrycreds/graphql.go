@@ -182,7 +182,7 @@ func filterCredentialViews(args map[string]any, views []CredentialView) ([]Crede
 		}
 	}
 	usernames := gqlutil.StringList(args["username"])
-	f, err := gqlutil.ListFilterOf(args)
+	f, err := gqlutil.ListFilterOf(args, core.FilterFieldTimes)
 	if err != nil {
 		return nil, err
 	}

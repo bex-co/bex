@@ -699,22 +699,38 @@ func admitListFilters(operationID string, validationRequest *http.Request) {
 	}
 }
 
-// renderSchemaDecodedLists are the lists whose Render handler decodes its
-// query in one pass that answers one refusal and counts the others, `(and N
-// other errors)`: an undeclared parameter, a time filter that does not parse
-// and Postgres' includeReplicas (read live 2026-12-25, w6/401). Render names
-// whichever its map of them yields first; bex names an undeclared parameter
-// first, then includeReplicas.
-var renderSchemaDecodedLists = map[string]bool{"list-postgres": true, "list-key-value": true, "list-redis": true}
-
-// renderSchemaDecodeRefusals counts the refusals of a renderSchemaDecodedLists
-// pass other than its undeclared parameters.
-func renderSchemaDecodeRefusals(operationID string, route *routers.Route, query url.Values) int {
-	if !renderSchemaDecodedLists[operationID] {
+// listTimesOf is how a Render list reads its time filters (core.ListTimes):
+// with the decoder its answer to an undeclared parameter names (read live
+// 2026-12-25, w6/417). It is 0 for a read that declares none, one whose
+// answer is not one of the two, and the /metrics and log reads, whose times
+// the gate judges elsewhere (judgeMetricWindow) or leaves to the document.
+func (c *renderOpenAPIContract) listTimesOf(operationID string, route *routers.Route) core.ListTimes {
+	if strings.HasPrefix(route.Path, "/metrics/") || renderLogReads[operationID] || len(renderTimeFilterNames(route)) == 0 {
 		return 0
 	}
-	n := renderTimeFilterRefusals(route, query)
+	switch c.undeclaredQuery[route.Operation] {
+	case undeclaredQueryFilterField:
+		return core.FilterFieldTimes
+	case undeclaredQuerySchemaPath:
+		return core.SchemaDecodedTimes
+	}
+	return 0
+}
+
+// renderSchemaDecodeRefusals counts the refusals of a schema-decoded list's
+// pass other than its undeclared parameters, which Render's decoder answers
+// in one sentence that names one and counts the others, `(and N other
+// errors)`: a time filter that does not parse (w6/417) and Postgres'
+// includeReplicas (w6/401). Render names whichever its map of them yields
+// first; bex names an undeclared parameter first, then includeReplicas, then
+// the time filters.
+func (c *renderOpenAPIContract) renderSchemaDecodeRefusals(operationID string, route *routers.Route, rawQuery string) int {
+	n := 0
+	if c.listTimesOf(operationID, route) == core.SchemaDecodedTimes {
+		n = len(renderUnparsedTimes(route, rawQuery))
+	}
 	if operationID == "list-postgres" {
+		query, _ := url.ParseQuery(rawQuery)
 		if _, err := postgres.ParseIncludeReplicas(query); err != nil {
 			n++
 		}
@@ -726,26 +742,66 @@ func renderSchemaDecodeRefusals(operationID string, route *routers.Route, query 
 // cannot convert, beside no undeclared parameter: Render's sentence
 // (postgres.IncludeReplicasRefusal), counting a time filter that does not
 // parse as another error, before the cursor and the limit (w6/401).
-func judgeIncludeReplicas(operationID string, route *routers.Route, query url.Values) error {
+func judgeIncludeReplicas(operationID string, route *routers.Route, r *http.Request) error {
 	if operationID != "list-postgres" {
 		return nil
 	}
-	if _, err := postgres.ParseIncludeReplicas(query); err != nil {
-		return core.BadRequestSentence(postgres.IncludeReplicasRefusal + otherErrors(renderTimeFilterRefusals(route, query)))
+	if _, err := postgres.ParseIncludeReplicas(r.URL.Query()); err != nil {
+		return core.BadRequestSentence(postgres.IncludeReplicasRefusal + core.SchemaOtherErrors(len(renderUnparsedTimes(route, r.URL.RawQuery))))
 	}
 	return nil
 }
 
-// otherErrors is Render's schema decoder's count of the refusals it does not
-// name.
-func otherErrors(n int) string {
-	switch {
-	case n == 1:
-		return " (and 1 other error)"
-	case n > 1:
-		return fmt.Sprintf(" (and %d other errors)", n)
+// judgeListTimeFilters answers a Render list's time filters as its handler's
+// decoder reads them (core.ListTimes, read live 2026-12-25, w6/417), where
+// the document's date-time format answered core.TimeRefusalSentence: after an
+// undeclared parameter and Postgres' includeReplicas, and before every other
+// parameter, the limit and the cursor included, and the path's id. The filter
+// parser judges each in the order the query names it; the schema decoder
+// names the first that does not parse and counts the others, and the handler
+// is handed the one value it reads of each. What is left for the document to
+// validate are RFC 3339 times.
+func (c *renderOpenAPIContract) judgeListTimeFilters(operationID string, route *routers.Route, r, validationRequest *http.Request) (*http.Request, error) {
+	times := c.listTimesOf(operationID, route)
+	if times == 0 {
+		return r, nil
 	}
-	return ""
+	names := renderTimeFilterNames(route)
+	query := r.URL.Query()
+	if times == core.FilterFieldTimes {
+		for _, name := range queryOrder(r.URL.RawQuery, names) {
+			value, _, err := core.FilterSingleValue(query, name)
+			if err != nil {
+				return r, err
+			}
+			if _, err := time.Parse(time.RFC3339, value); err != nil {
+				return r, times.Refusal(name, value, 0)
+			}
+		}
+		return r, nil
+	}
+	if unparsed := renderUnparsedTimes(route, r.URL.RawQuery); len(unparsed) > 0 {
+		return r, times.Refusal(unparsed[0], core.LastListedPiece(query[unparsed[0]]), len(unparsed)-1)
+	}
+	for _, name := range names {
+		if sent := query[name]; len(sent) > 0 {
+			r = withReadValue(r, validationRequest, name, sent, core.LastListedPiece(sent))
+		}
+	}
+	return r, nil
+}
+
+// queryOrder is names in the order rawQuery first names each, the ones it
+// does not name left out.
+func queryOrder(rawQuery string, names []string) []string {
+	var out []string
+	for pair := range strings.SplitSeq(rawQuery, "&") {
+		key, _, _ := strings.Cut(pair, "=")
+		if name, err := url.QueryUnescape(key); err == nil && slices.Contains(names, name) && !slices.Contains(out, name) {
+			out = append(out, name)
+		}
+	}
+	return out
 }
 
 // admitAggregationMethod leaves cpu's aggregationMethod to its handler, as
@@ -1772,14 +1828,19 @@ func (v *renderRequestValidator) ServeHTTP(w http.ResponseWriter, r *http.Reques
 	if unknown := v.contract.unknownRenderQuery(route, r); len(unknown) > 0 {
 		answer := v.contract.undeclaredQuery[route.Operation]
 		if answer != undeclaredQueryIgnored {
-			others := renderSchemaDecodeRefusals(operationID, route, r.URL.Query())
+			others := v.contract.renderSchemaDecodeRefusals(operationID, route, r.URL.RawQuery)
 			core.WriteErrStatus(w, http.StatusBadRequest, undeclaredQueryMessage(answer, unknown, route, others))
 			return
 		}
 		// The handler reads the request as though they were absent, as Render's does.
 		r = withoutQuery(r, validationRequest, unknown)
 	}
-	if err := judgeIncludeReplicas(operationID, route, r.URL.Query()); err != nil {
+	if err := judgeIncludeReplicas(operationID, route, r); err != nil {
+		core.WriteErr(w, err)
+		return
+	}
+	r, err := v.contract.judgeListTimeFilters(operationID, route, r, validationRequest)
+	if err != nil {
 		core.WriteErr(w, err)
 		return
 	}
@@ -1798,7 +1859,7 @@ func (v *renderRequestValidator) ServeHTTP(w http.ResponseWriter, r *http.Reques
 		}
 		r = withReadValue(r, validationRequest, "ownerId", owners, owner)
 	}
-	r, err := judgeSandboxListFilters(operationID, r, validationRequest)
+	r, err = judgeSandboxListFilters(operationID, r, validationRequest)
 	if err != nil {
 		core.WriteErr(w, err)
 		return
@@ -1810,12 +1871,12 @@ func (v *renderRequestValidator) ServeHTTP(w http.ResponseWriter, r *http.Reques
 	case "list-postgres":
 		_, suspendedRefusal = resourcemeta.PostgresListSuspended(core.ListedValues(r.URL.Query(), "suspended"))
 	}
-	if filterRefusal != nil && renderTimeFiltersParse(route, r.URL.Query()) {
+	if filterRefusal != nil {
 		core.WriteErr(w, filterRefusal)
 		return
 	}
 	r, cursor := judgeRenderCursor(operationID, r, validationRequest)
-	if cursor.refusal != nil && renderTimeFiltersParse(route, r.URL.Query()) {
+	if cursor.refusal != nil {
 		core.WriteErr(w, cursor.refusal)
 		return
 	}
@@ -1901,16 +1962,8 @@ func (v *renderRequestValidator) ServeHTTP(w http.ResponseWriter, r *http.Reques
 		core.WriteErr(w, resolutionRefusal)
 		return
 	}
-	if filterRefusal != nil {
-		core.WriteErr(w, filterRefusal)
-		return
-	}
 	if ownerRefusal != nil {
 		core.WriteErr(w, ownerRefusal)
-		return
-	}
-	if cursor.refusal != nil {
-		core.WriteErr(w, cursor.refusal)
 		return
 	}
 	if suspendedRefusal != nil {
@@ -2099,7 +2152,7 @@ func undeclaredQueryMessage(answer undeclaredQueryAnswer, unknown []string, rout
 		quoted := quoteQueryName(unknown[0])
 		return fmt.Sprintf("invalid filter parameter: %s is not a valid field", quoted[1:len(quoted)-1])
 	case undeclaredQuerySchemaPath:
-		return "could not parse filter parameters: schema: invalid path " + quoteQueryName(unknown[0]) + otherErrors(len(unknown)-1+others)
+		return "could not parse filter parameters: schema: invalid path " + quoteQueryName(unknown[0]) + core.SchemaOtherErrors(len(unknown)-1+others)
 	}
 	named := unknown[:min(len(unknown), maxNamedUnknownQuery)]
 	quoted := make([]string, 0, len(named))

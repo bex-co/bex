@@ -201,7 +201,7 @@ func (s *Service) auditLogsField(key string, authorize func(context.Context, str
 				return nil, err
 			}
 			f, err := FilterOf(
-				gqlutil.Str(p.Args, "startTime"), gqlutil.Str(p.Args, "endTime"),
+				gqlutil.StrPtr(p.Args, "startTime"), gqlutil.StrPtr(p.Args, "endTime"),
 				gqlutil.Str(p.Args, "direction"), gqlutil.Str(p.Args, "cursor"), gqlutil.Int(p.Args, "limit"),
 			)
 			if err != nil {

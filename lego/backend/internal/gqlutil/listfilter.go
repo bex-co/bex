@@ -53,28 +53,27 @@ type ListFilter struct {
 }
 
 // ListFilterOf reads ListFilterArgs' arguments, refusing a time REST would
-// refuse with the same sentence.
-func ListFilterOf(args map[string]any) (ListFilter, error) {
+// refuse with the same sentence: the one times words for the list's REST
+// twin (core.ListTimes).
+func ListFilterOf(args map[string]any, times core.ListTimes) (ListFilter, error) {
 	names := StringList(args["name"])
 	f := ListFilter{Names: core.ListValues(names), NamesNothing: core.ListNamesNothing(names)}
-	for i, field := range []string{"created", "updated"} {
-		before, err := core.ParseTimeArg(field+"Before", StrPtr(args, field+"Before"))
-		if err != nil {
-			return ListFilter{}, err
-		}
-		after, err := core.ParseTimeArg(field+"After", StrPtr(args, field+"After"))
-		if err != nil {
-			return ListFilter{}, err
-		}
-		w := core.TimeWindow{Before: before, After: after}
-		if err := w.Validate(field+"Before", field+"After"); err != nil {
-			return ListFilter{}, err
-		}
-		if i == 0 {
-			f.Created = w
-		} else {
-			f.Updated = w
-		}
+	fields := []string{"createdBefore", "createdAfter", "updatedBefore", "updatedAfter"}
+	values := make([]*string, len(fields))
+	for i, field := range fields {
+		values[i] = StrPtr(args, field)
+	}
+	parsed, err := times.ParseArgs(fields, values)
+	if err != nil {
+		return ListFilter{}, err
+	}
+	f.Created = core.TimeWindow{Before: parsed[0], After: parsed[1]}
+	f.Updated = core.TimeWindow{Before: parsed[2], After: parsed[3]}
+	if err := f.Created.Validate("createdBefore", "createdAfter"); err != nil {
+		return ListFilter{}, err
+	}
+	if err := f.Updated.Validate("updatedBefore", "updatedAfter"); err != nil {
+		return ListFilter{}, err
 	}
 	return f, nil
 }
@@ -114,11 +113,12 @@ func DatastoreFilterArgs(args graphql.FieldConfigArgument) graphql.FieldConfigAr
 }
 
 // DatastoreFilterOf reads DatastoreFilterArgs' arguments as REST's predicate:
+// a time is refused in the schema decoder's words (core.SchemaDecodedTimes),
 // a name matches the row's name or id, a timestamp it cannot place passes,
 // and suspended reads the suspended argument as the list's REST filter does,
 // returning the values a row may hold (none for every row).
 func DatastoreFilterOf(args map[string]any, readSuspended func([]string) ([]string, error)) (func(DatastoreRow) bool, error) {
-	f, err := ListFilterOf(args)
+	f, err := ListFilterOf(args, core.SchemaDecodedTimes)
 	if err != nil {
 		return nil, err
 	}

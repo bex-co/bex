@@ -105,7 +105,7 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 				if _, _, err := gqlutil.PageLimitRange(p.Args, core.ZeroEveryRow); err != nil {
 					return nil, err
 				}
-				keep, err := gqlutil.ListFilterOf(p.Args)
+				keep, err := gqlutil.ListFilterOf(p.Args, core.FilterFieldTimes)
 				if err != nil {
 					return nil, err
 				}

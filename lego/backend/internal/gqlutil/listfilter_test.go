@@ -17,8 +17,11 @@ limitations under the License.
 package gqlutil
 
 import (
+	"errors"
 	"testing"
 	"time"
+
+	"github.com/bex-co/bex/lego/backend/internal/core"
 )
 
 func TestListFilterOfWindowsAndNames(t *testing.T) {
@@ -26,7 +29,7 @@ func TestListFilterOfWindowsAndNames(t *testing.T) {
 	f, err := ListFilterOf(map[string]any{
 		"name":         []any{"a", "b"},
 		"createdAfter": "2026-07-01T00:00:00Z", "updatedBefore": "2026-08-01T00:00:00Z",
-	})
+	}, core.FilterFieldTimes)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -35,14 +38,38 @@ func TestListFilterOfWindowsAndNames(t *testing.T) {
 	}
 }
 
+// TestListFilterOfRefusesWhatRESTRefuses holds each refusal to the sentence
+// REST's gate answers for the list's decoder (w6/417).
 func TestListFilterOfRefusesWhatRESTRefuses(t *testing.T) {
-	for name, args := range map[string]map[string]any{
-		"an unparseable time": {"createdAfter": "yesterday"},
-		"an empty time":       {"updatedBefore": ""},
-		"an inverted window":  {"createdAfter": "2026-08-01T00:00:00Z", "createdBefore": "2026-07-01T00:00:00Z"},
+	const schema = `could not parse filter parameters: schema: error converting value for `
+	for _, tc := range []struct {
+		name  string
+		args  map[string]any
+		times core.ListTimes
+		want  string
+	}{
+		{"an unparseable time", map[string]any{"createdAfter": "yesterday"}, core.FilterFieldTimes,
+			"invalid filter parameter: could not parse input yesterday for field createdAfter"},
+		{"an empty time", map[string]any{"updatedBefore": ""}, core.FilterFieldTimes,
+			"invalid filter parameter: could not parse input  for field updatedBefore"},
+		{"a time not made of an id's characters", map[string]any{"createdBefore": "2026-02-30T00:00:00Z"}, core.FilterFieldTimes,
+			"invalid filter parameter: could not parse input for field createdBefore"},
+		{"two unparseable times", map[string]any{"createdAfter": "x", "updatedBefore": "y"}, core.FilterFieldTimes,
+			"invalid filter parameter: could not parse input x for field createdAfter"},
+		{"an unparseable time", map[string]any{"createdAfter": "yesterday"}, core.SchemaDecodedTimes,
+			schema + `"createdAfter". Details: parsing time "yesterday" as "2006-01-02T15:04:05Z07:00": cannot parse "yesterday" as "2006"`},
+		{"an empty time", map[string]any{"updatedBefore": ""}, core.SchemaDecodedTimes,
+			schema + `"updatedBefore". Details: parsing time "" as "2006-01-02T15:04:05Z07:00": cannot parse "" as "2006"`},
+		{"a time not made of an id's characters", map[string]any{"createdBefore": "2026-02-30T00:00:00Z"}, core.SchemaDecodedTimes,
+			schema + `"createdBefore"`},
+		{"two unparseable times", map[string]any{"createdBefore": "x", "updatedAfter": "y"}, core.SchemaDecodedTimes,
+			schema + `"createdBefore". Details: parsing time "x" as "2006-01-02T15:04:05Z07:00": cannot parse "x" as "2006" (and 1 other error)`},
+		{"an inverted window", map[string]any{"createdAfter": "2026-08-01T00:00:00Z", "createdBefore": "2026-07-01T00:00:00Z"},
+			core.SchemaDecodedTimes, "bad request: createdAfter must be before or equal to createdBefore"},
 	} {
-		if _, err := ListFilterOf(args); err == nil {
-			t.Errorf("%s: no refusal", name)
+		_, err := ListFilterOf(tc.args, tc.times)
+		if err == nil || err.Error() != tc.want || !errors.Is(err, core.ErrBadRequest) {
+			t.Errorf("%s (%d): err = %v, want %q", tc.name, tc.times, err, tc.want)
 		}
 	}
 }

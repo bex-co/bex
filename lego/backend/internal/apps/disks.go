@@ -741,7 +741,7 @@ func (s *Service) diskGQLQueryFields() graphql.Fields {
 				}
 				// REST's list-disks filters (diskId, name, created*, updated*)
 				// and page, on the rows the caller may read (w2/117).
-				f, err := gqlutil.ListFilterOf(p.Args)
+				f, err := gqlutil.ListFilterOf(p.Args, core.SchemaDecodedTimes)
 				if err != nil {
 					return nil, err
 				}

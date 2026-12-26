@@ -255,7 +255,7 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 			core.WriteErr(w, err)
 			return
 		}
-		window, err := core.QueryTimeWindow(q, "sentBefore", "sentAfter")
+		window, err := deliveryWindow(core.QueryArg(q, "sentBefore"), core.QueryArg(q, "sentAfter"))
 		if err != nil {
 			core.WriteErr(w, err)
 			return

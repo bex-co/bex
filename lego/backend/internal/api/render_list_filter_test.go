@@ -20,6 +20,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"slices"
+	"strings"
 	"testing"
 
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
@@ -293,4 +294,162 @@ func TestRenderServiceAndPostgresListsJudgeTheirFiltersAsRendersDo(t *testing.T)
 		answers(list, "bogus=1&createdBefore=yesterday", http.StatusBadRequest, `could not parse filter parameters: schema: invalid path "bogus" (and 1 other error)`)
 		answers(list, "bogus=1&includeReplicas=maybe", http.StatusBadRequest, `could not parse filter parameters: schema: invalid path "bogus" (and 1 other error)`)
 	}
+}
+
+// TestRenderListsRefuseATimeFilterInRendersWords is Render's live answer to a
+// list's time filter that does not parse, read with the reference account's
+// Render CLI login (2026-12-25, w6/417). Each list's handler decodes its
+// query with the decoder its answer to an undeclared parameter names
+// (core.ListTimes):
+//   - Render's filter parser takes one value of each, refusing a repeated or
+//     comma-joined one, valid ones too, with `field <f> only accepts one
+//     value`, and one that does not parse, a blank one included, with
+//     `invalid filter parameter: could not parse input <v> for field <f>`,
+//     judged in the order the query names them;
+//   - Render's schema decoder reads the last comma piece of the last value,
+//     refuses one that does not parse with `could not parse filter
+//     parameters: schema: error converting value for "<f>". Details: <Go's
+//     parse error>` and counts the other refusals of its pass.
+//
+// Both answer before the limit, the cursor and every other filter, and each
+// repeats the value only when it is made of an id's characters (ADR006).
+func TestRenderListsRefuseATimeFilterInRendersWords(t *testing.T) {
+	env := newCensusEnv(t)
+	env.t = t
+	// Each list's first time filter and another it declares.
+	filterParser := map[string][2]string{
+		"list-services": {"createdBefore", "updatedAfter"}, "list-deploys": {"createdBefore", "finishedAfter"},
+		"list-job": {"createdBefore", "startedAfter"}, "list-custom-domains": {"createdBefore", "createdAfter"},
+		"list-events": {"startTime", "endTime"}, "list-env-groups": {"createdBefore", "updatedAfter"},
+		"list-projects": {"createdBefore", "updatedAfter"}, "list-registry-credentials": {"createdBefore", "updatedAfter"},
+		"list-build-sources": {"createdBefore", "updatedAfter"},
+	}
+	schemaDecoder := map[string][2]string{
+		"list-postgres": {"createdBefore", "updatedAfter"}, "list-key-value": {"createdBefore", "updatedAfter"},
+		"list-redis": {"createdBefore", "updatedAfter"}, "list-disks": {"createdBefore", "updatedAfter"},
+		"list-environments": {"createdBefore", "updatedAfter"}, "list-webhook-events": {"sentBefore", "sentAfter"},
+		"list-owner-audit-logs": {"startTime", "endTime"}, "list-organization-audit-logs": {"startTime", "endTime"},
+	}
+	const valid, other = "2026-07-05T00:00:00Z", "2999-01-01T00:00:00Z"
+	check := func(tw listTwin, query string, status int, message string) {
+		t.Helper()
+		query += fixedQuery(tw)
+		got := env.restRaw(tw.rest, query)
+		if got.status != status || (message != "" && got.message != message) {
+			t.Errorf("GET /v1/%s?%s = %d %s, want %d %q", tw.rest, query, got.status, got.body, status, message)
+		}
+	}
+	unparsed := func(field, value string) string {
+		return "invalid filter parameter: could not parse input " + value + " for field " + field
+	}
+	unechoed := func(field string) string {
+		return "invalid filter parameter: could not parse input for field " + field
+	}
+	for op, fields := range filterParser {
+		tw, f, g := env.twin(op), fields[0], fields[1]
+		oneValue := "field " + f + " only accepts one value"
+		for query, message := range map[string]string{
+			f + "=yesterday": unparsed(f, "yesterday"), f + "=": unparsed(f, ""), f + "=2026-07-01": unparsed(f, "2026-07-01"),
+			f + "=YESTERDAY": unechoed(f), f + "=a%20b": unechoed(f), f + "=2026-02-30T00:00:00Z": unechoed(f),
+			f + "=sk-live-M1214MARKER": unechoed(f), f + "=2026-07-01T00:00:00+01:00": unechoed(f),
+			f + "=" + valid + "," + other: oneValue, f + "=" + valid + "&" + f + "=" + valid: oneValue,
+			f + "=" + valid + ",": oneValue, f + "=,": oneValue, f + "=yesterday&" + f + "=" + valid: oneValue,
+			f + "=bad&" + g + "=worse": unparsed(f, "bad"), g + "=worse&" + f + "=bad": unparsed(g, "worse"),
+			f + "=yesterday&" + g + "=a,b": unparsed(f, "yesterday"), g + "=a,b&" + f + "=yesterday": "field " + g + " only accepts one value",
+			"bogus=1&" + f + "=yesterday": "invalid filter parameter: bogus is not a valid field",
+			f + "=yesterday&bogus=1":      "invalid filter parameter: bogus is not a valid field",
+		} {
+			check(tw, query, http.StatusBadRequest, message)
+		}
+		for _, beside := range declaredOf(t, op, "limit=abc", "limit=-1", "cursor=zzz", "name=x", "status=bogus", "type=bogus", "ownerId=tea-bogus") {
+			check(tw, f+"=yesterday&"+beside, http.StatusBadRequest, unparsed(f, "yesterday"))
+			check(tw, beside+"&"+f+"=yesterday", http.StatusBadRequest, unparsed(f, "yesterday"))
+		}
+		check(tw, f+"=2026-07-05T00:00:00.123Z", http.StatusOK, "")
+	}
+	schema := func(field, details string) string {
+		sentence := `could not parse filter parameters: schema: error converting value for "` + field + `"`
+		if details != "" {
+			sentence += `. Details: parsing time "` + details + `" as "2006-01-02T15:04:05Z07:00": cannot parse "` + details + `" as "2006"`
+		}
+		return sentence
+	}
+	for op, fields := range schemaDecoder {
+		tw, f, g := env.twin(op), fields[0], fields[1]
+		for query, message := range map[string]string{
+			f + "=yesterday": schema(f, "yesterday"), f + "=" + valid + ",yesterday": schema(f, "yesterday"),
+			f + "=" + valid + "&" + f + "=yesterday": schema(f, "yesterday"),
+			f + "=":                                  `could not parse filter parameters: schema: error converting value for "` + f + `". Details: parsing time "" as "2006-01-02T15:04:05Z07:00": cannot parse "" as "2006"`,
+			f + "=" + valid + ",":                    `could not parse filter parameters: schema: error converting value for "` + f + `". Details: parsing time "" as "2006-01-02T15:04:05Z07:00": cannot parse "" as "2006"`,
+			f + "=" + valid + "&" + f + "=":          `could not parse filter parameters: schema: error converting value for "` + f + `". Details: parsing time "" as "2006-01-02T15:04:05Z07:00": cannot parse "" as "2006"`,
+			f + "=2026-07-01":                        `could not parse filter parameters: schema: error converting value for "` + f + `". Details: parsing time "2026-07-01" as "2006-01-02T15:04:05Z07:00": cannot parse "" as "T"`,
+			f + "=YESTERDAY":                         schema(f, ""), f + "=a%20b": schema(f, ""), f + "=2026-02-30T00:00:00Z": schema(f, ""),
+			f + "=sk-live-M1214MARKER":           schema(f, ""),
+			f + "=bad&" + g + "=worse":           schema(f, "bad") + " (and 1 other error)",
+			g + "=worse&" + f + "=bad":           schema(g, "worse") + " (and 1 other error)",
+			"bogus=1&" + f + "=yesterday":        `could not parse filter parameters: schema: invalid path "bogus" (and 1 other error)`,
+			f + "=yesterday&bogus=1&" + g + "=x": `could not parse filter parameters: schema: invalid path "bogus" (and 2 other errors)`,
+		} {
+			check(tw, query, http.StatusBadRequest, message)
+		}
+		for _, beside := range declaredOf(t, op, "limit=abc", "limit=-1", "cursor=zzz", "name=x", "region=mars", "suspended=bogus", "status=bogus") {
+			check(tw, f+"=yesterday&"+beside, http.StatusBadRequest, schema(f, "yesterday"))
+			check(tw, beside+"&"+f+"=yesterday", http.StatusBadRequest, schema(f, "yesterday"))
+		}
+		// Read past the gate as the last piece alone is: the audit logs have
+		// no store in this server, so their handler answers 503.
+		taken := env.restRaw(tw.rest, f+"="+valid+fixedQuery(tw)).status
+		if taken == http.StatusBadRequest {
+			t.Fatalf("GET /v1/%s?%s=%s = 400, want it taken", tw.rest, f, valid)
+		}
+		for _, query := range []string{f + "=yesterday," + valid, f + "=yesterday&" + f + "=" + valid, f + "=" + valid + "," + other} {
+			check(tw, query, taken, "")
+		}
+	}
+	// The schema decoder's handler reads the last piece: of the two
+	// databases, created on 1 and 8 July, the one before the 5th.
+	rows := func(query string) int {
+		t.Helper()
+		got := env.restRaw("postgres", query)
+		if got.status != http.StatusOK {
+			t.Fatalf("GET /v1/postgres?%s = %d %s, want 200", query, got.status, got.body)
+		}
+		var doc any
+		if err := json.Unmarshal([]byte(got.body), &doc); err != nil {
+			t.Fatal(err)
+		}
+		return len(rowIDs(t, doc))
+	}
+	for query, want := range map[string]int{
+		"createdBefore=" + other:                                       2,
+		"createdBefore=yesterday," + valid:                             1,
+		"createdBefore=" + other + "&createdBefore=yesterday," + valid: 1,
+		"createdBefore=" + valid + "," + other:                         2,
+		"createdBefore=" + valid + "&createdBefore=" + other:           2,
+	} {
+		if got := rows(query); got != want {
+			t.Errorf("GET /v1/postgres?%s = %d rows, want %d", query, got, want)
+		}
+	}
+}
+
+// declaredOf is each name=value pair whose name op's pinned operation
+// declares.
+func declaredOf(t *testing.T, op string, pairs ...string) []string {
+	t.Helper()
+	declared := restFilterParams(t, op)
+	return slices.DeleteFunc(pairs, func(pair string) bool {
+		name, _, _ := strings.Cut(pair, "=")
+		_, ok := declared[name]
+		return !ok
+	})
+}
+
+// fixedQuery is the twin's fixed query parameters, each after an `&`.
+func fixedQuery(tw listTwin) string {
+	var out string
+	for k, v := range tw.restFixed {
+		out += "&" + k + "=" + v
+	}
+	return out
 }

@@ -1005,6 +1005,19 @@ func (s *Service) scopeDeliveries(ctx context.Context, verb, ownerID, endpointID
 	return ctx, ep, nil
 }
 
+// deliveryWindow parses a webhook's events list's sentBefore and sentAfter as
+// Render's schema decoder reads them: nil is open, and one that does not
+// parse, "" included, is refused in its words, counting the other
+// (core.SchemaDecodedTimes, read live 2026-12-25, w6/417).
+// listDeliveriesFetched judges their order.
+func deliveryWindow(sentBefore, sentAfter *string) (core.TimeWindow, error) {
+	sent, err := core.SchemaDecodedTimes.ParseArgs([]string{"sentBefore", "sentAfter"}, []*string{sentBefore, sentAfter})
+	if err != nil {
+		return core.TimeWindow{}, err
+	}
+	return core.TimeWindow{Before: sent[0], After: sent[1]}, nil
+}
+
 // listDeliveriesFetched is ListDeliveriesFiltered past scope, authorization,
 // and endpoint lookup: filter validation and the paged history read.
 func (s *Service) listDeliveriesFetched(ctx context.Context, ep store.WebhookEndpoint, filter DeliveryFilter) ([]DeliveryView, error) {

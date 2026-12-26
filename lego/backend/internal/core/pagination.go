@@ -278,6 +278,139 @@ func TimeRefusalSentence(field string) string {
 	return field + " must be an RFC3339 timestamp (e.g. 2026-01-02T15:04:05Z)"
 }
 
+// ListTimes is how a Render list reads its time filters (createdBefore,
+// finishedAfter, sentBefore, startTime, ...) and words its refusal of one
+// that does not parse. Each list's REST handler decodes its query with one of
+// two decoders, the one its answer to an undeclared parameter names (read
+// live 2026-12-25, w6/417).
+type ListTimes uint8
+
+const (
+	// FilterFieldTimes is Render's filter parser, which answers an undeclared
+	// parameter `invalid filter parameter: <p> is not a valid field`
+	// (/services, a service's deploys, jobs, custom domains and events, env
+	// groups, projects, registry credentials, build sources): one value each,
+	// a repeated or comma-joined one refused (FilterSingleValue), valid ones
+	// too, and one that does not parse refused by UnparsedFilterInput, a blank
+	// one included, judged in the order the query names them.
+	FilterFieldTimes ListTimes = iota + 1
+	// SchemaDecodedTimes is Render's schema decoder, which answers an
+	// undeclared parameter `could not parse filter parameters: schema:
+	// invalid path "<p>"` (Postgres, Key Value, disks, environments, a
+	// webhook's events, the audit logs): it reads the last comma piece of the
+	// last value (LastListedPiece), a blank one included, refuses one that
+	// does not parse with `could not parse filter parameters: schema: error
+	// converting value for "<f>". Details: <Go's parse error>`, and counts the
+	// other refusals of its pass (SchemaOtherErrors).
+	SchemaDecodedTimes
+)
+
+// Refusal is lt's 400 for field's value that does not parse, beside others
+// other refusals of the same pass, which only the schema decoder counts. It
+// repeats the value only when it is made of an id's characters (IDCharacters,
+// ADR006): otherwise the filter parser's sentence leaves it out and the
+// schema decoder's drops its details.
+func (lt ListTimes) Refusal(field, value string, others int) error {
+	if lt != SchemaDecodedTimes {
+		return UnparsedFilterInput(field, value)
+	}
+	sentence := `could not parse filter parameters: schema: error converting value for "` + field + `"`
+	if _, err := time.Parse(time.RFC3339, value); err != nil && IDCharacters.MatchString(value) {
+		sentence += ". Details: " + err.Error()
+	}
+	return BadRequestSentence(sentence + SchemaOtherErrors(others))
+}
+
+// ParseArgs parses a GraphQL or MCP list's time arguments, fields and values
+// in step, as its REST twin refuses the one value of each it reads: nil is an
+// open bound, and a value time.Parse(time.RFC3339) refuses, "" included, is
+// refused in lt's words, the first named and, by the schema decoder, the
+// others counted.
+func (lt ListTimes) ParseArgs(fields []string, values []*string) ([]time.Time, error) {
+	parsed := make([]time.Time, len(fields))
+	refused := -1
+	others := 0
+	for i, value := range values {
+		if value == nil {
+			continue
+		}
+		t, err := time.Parse(time.RFC3339, *value)
+		switch {
+		case err == nil:
+			parsed[i] = t
+		case refused < 0:
+			refused = i
+		default:
+			others++
+		}
+	}
+	if refused >= 0 {
+		return nil, lt.Refusal(fields[refused], *values[refused], others)
+	}
+	return parsed, nil
+}
+
+// ParseWindowArgs is ParseArgs for one before/after pair, which it also
+// refuses when after lies after before (TimeWindow.Validate).
+func (lt ListTimes) ParseWindowArgs(beforeKey string, before *string, afterKey string, after *string) (TimeWindow, error) {
+	parsed, err := lt.ParseArgs([]string{beforeKey, afterKey}, []*string{before, after})
+	if err != nil {
+		return TimeWindow{}, err
+	}
+	w := TimeWindow{Before: parsed[0], After: parsed[1]}
+	return w, w.Validate(beforeKey, afterKey)
+}
+
+// LastListedPiece is the value Render's schema decoder reads of a query
+// parameter sent as values: the last comma piece of the last one.
+func LastListedPiece(values []string) string {
+	if len(values) == 0 {
+		return ""
+	}
+	last := values[len(values)-1]
+	return last[strings.LastIndex(last, ",")+1:]
+}
+
+// SchemaOtherErrors is Render's schema decoder's count of the n refusals of
+// its pass it does not name, gorilla/schema's ` (and 1 other error)`.
+func SchemaOtherErrors(n int) string {
+	switch {
+	case n == 1:
+		return " (and 1 other error)"
+	case n > 1:
+		return fmt.Sprintf(" (and %d other errors)", n)
+	}
+	return ""
+}
+
+// FilterSingleValue is the one value of field a read that decodes its query
+// with Render's filter parser takes; ok is false when the read names none. It
+// refuses one sent more than once, repeated or comma-separated, as `field
+// <name> only accepts one value` (read live 2026-12-22 to 2026-12-25, w6/342,
+// w6/388, w6/407 on /metrics, w6/417 on the lists).
+func FilterSingleValue(v url.Values, field string) (value string, ok bool, err error) {
+	values, ok := v[field]
+	switch {
+	case !ok:
+		return "", false, nil
+	case len(values) > 1 || strings.Contains(values[0], ","):
+		return "", true, BadRequestSentence("field " + field + " only accepts one value")
+	}
+	return values[0], true, nil
+}
+
+// UnparsedFilterInput is Render's filter parser's refusal of a value that does
+// not parse, a blank one included (read live 2026-12-22, w6/342, and
+// 2026-12-25, w6/417). It repeats the value only when it is made of an id's
+// characters (IDCharacters, ADR006).
+func UnparsedFilterInput(field, value string) error {
+	input := "input"
+	if IDCharacters.MatchString(value) {
+		input += " " + value
+	}
+	return BadRequestSentence("invalid filter parameter: could not parse " + input + " for field " + field)
+}
+
 // QueryTime parses one optional RFC3339 list-filter boundary and returns a
 // named bad request for malformed input, so adapters never silently ignore it.
 func QueryTime(q url.Values, key string) (time.Time, error) {

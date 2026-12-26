@@ -63,7 +63,7 @@ func environmentFilterArgs(args graphql.FieldConfigArgument) graphql.FieldConfig
 
 // environmentFilterOf is filterEnvironmentList's predicate over GraphQL arguments.
 func environmentFilterOf(args map[string]any) (func([]EnvironmentView) []EnvironmentView, error) {
-	f, err := gqlutil.ListFilterOf(args)
+	f, err := gqlutil.ListFilterOf(args, core.SchemaDecodedTimes)
 	if err != nil {
 		return nil, err
 	}

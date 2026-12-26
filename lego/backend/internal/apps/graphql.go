@@ -1630,7 +1630,7 @@ var syncBlueprintResultGQLType = graphql.NewObject(graphql.ObjectConfig{
 // Render's in Render's REST sentence (w6/385, w6/401), judged in that order
 // where REST follows its query's, and a type Render does not know dropped.
 func gqlServiceFilter(args map[string]any) (func(AppView) bool, error) {
-	f, err := gqlutil.ListFilterOf(args)
+	f, err := gqlutil.ListFilterOf(args, core.FilterFieldTimes)
 	if err != nil {
 		return nil, err
 	}

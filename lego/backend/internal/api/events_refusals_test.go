@@ -95,8 +95,11 @@ func TestServiceEventListsRefuseWhatTheRESTGateRefuses(t *testing.T) {
 		// the first 1000 events (w6/m1164).
 		negative = "invalid limit: negative"
 		tooLarge = "invalid limit: too large"
-		start    = "startTime must be an RFC3339 timestamp (e.g. 2026-01-02T15:04:05Z)"
-		end      = "endTime must be an RFC3339 timestamp (e.g. 2026-01-02T15:04:05Z)"
+		// Render's filter parser's sentence for a bound that does not parse
+		// (w6/417).
+		start    = "invalid filter parameter: could not parse input yesterday for field startTime"
+		blank    = "invalid filter parameter: could not parse input  for field startTime"
+		end      = "invalid filter parameter: could not parse input tomorrow for field endTime"
 		inverted = "startTime must be before or equal to endTime"
 	)
 	early, late := "2026-07-01T00:00:00Z", "2026-07-10T00:00:00Z"
@@ -121,7 +124,7 @@ func TestServiceEventListsRefuseWhatTheRESTGateRefuses(t *testing.T) {
 		{"malformed startTime", url.Values{"startTime": {"yesterday"}}, `, startTime: "yesterday"`,
 			nil, map[string]any{"startTime": "yesterday"}, start, ""},
 		{"empty startTime", url.Values{"startTime": {""}}, `, startTime: ""`,
-			nil, map[string]any{"startTime": ""}, start, ""},
+			nil, map[string]any{"startTime": ""}, blank, ""},
 		{"malformed endTime", url.Values{"endTime": {"tomorrow"}}, `, endTime: "tomorrow"`,
 			nil, map[string]any{"endTime": "tomorrow"}, end, ""},
 		{"inverted window", url.Values{"startTime": {late}, "endTime": {early}}, `, startTime: "` + late + `", endTime: "` + early + `"`,

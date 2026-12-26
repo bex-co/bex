@@ -977,8 +977,9 @@ func TestFilterOfRefusesWhatRESTRefuses(t *testing.T) {
 		{name: "blank type", types: []string{"  "}, refusal: "type must be one of "},
 		{name: "empty type beside a known one", types: []string{"", TypeDeployEnded}, refusal: "type must be one of "},
 		{name: "stray comma", types: []string{"deploy_ended,"}, refusal: "type must be one of "},
-		{name: "malformed start", start: str("yesterday"), refusal: "startTime must be an RFC3339 timestamp"},
-		{name: "empty end", end: str(""), refusal: "endTime must be an RFC3339 timestamp"},
+		{name: "malformed start", start: str("yesterday"), refusal: "invalid filter parameter: could not parse input yesterday for field startTime"},
+		{name: "empty end", end: str(""), refusal: "invalid filter parameter: could not parse input  for field endTime"},
+		{name: "malformed start and end", start: str("x"), end: str(""), refusal: "invalid filter parameter: could not parse input x for field startTime"},
 		{name: "inverted", start: str(t1), end: str(t0), refusal: "startTime must be before or equal to endTime"},
 		{name: "one instant", start: str(t0), end: str(t0), wantSince: t0},
 		{name: "limit 101", limit: 101, refusal: "invalid limit: too large"},
@@ -988,7 +989,7 @@ func TestFilterOfRefusesWhatRESTRefuses(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			f, err := FilterOf(typeArg, tc.types, tc.start, tc.end, "", tc.limit)
 			if tc.refusal != "" {
-				if !errors.Is(err, core.ErrBadRequest) || !strings.HasPrefix(err.Error(), "bad request: "+tc.refusal) {
+				if !errors.Is(err, core.ErrBadRequest) || !strings.HasPrefix(strings.TrimPrefix(err.Error(), "bad request: "), tc.refusal) {
 					t.Fatalf("FilterOf = %+v, %v; want a 400 starting %q", f, err, tc.refusal)
 				}
 				return

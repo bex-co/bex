@@ -124,20 +124,16 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 		if err != nil {
 			return nil, listDeliveriesResult{}, err
 		}
+		sent, err := deliveryWindow(in.SentBefore, in.SentAfter)
+		if err != nil {
+			return nil, listDeliveriesResult{}, err
+		}
 		limit, err := core.ZeroFirstThousand.PageLimitOrDefault(in.Limit)
 		if err != nil {
 			return nil, listDeliveriesResult{}, err
 		}
-		sentAfter, err := core.ParseTimeArg("sentAfter", in.SentAfter)
-		if err != nil {
-			return nil, listDeliveriesResult{}, err
-		}
-		sentBefore, err := core.ParseTimeArg("sentBefore", in.SentBefore)
-		if err != nil {
-			return nil, listDeliveriesResult{}, err
-		}
 		views, err := s.listDeliveriesFetched(ctx, ep, DeliveryFilter{
-			Cursor: in.Cursor, Limit: limit, SentAfter: sentAfter, SentBefore: sentBefore, Status: in.Status,
+			Cursor: in.Cursor, Limit: limit, SentAfter: sent.After, SentBefore: sent.Before, Status: in.Status,
 		})
 		if err != nil {
 			return nil, listDeliveriesResult{}, err

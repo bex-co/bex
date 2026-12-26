@@ -271,19 +271,18 @@ func TestPositiveLimitReachesTheStoreOnEverySurface(t *testing.T) {
 
 // TestListFilterRejectsMalformedTimeOnEverySurface guards the other half of
 // FilterFromStrings that only REST covered. deploys and jobs each carried a
-// private parseTime; both now call core.ParseTime, and this pins that a
-// malformed bound is still a 400 rather than a silently dropped filter (which
-// would return unfiltered history looking like a filtered page).
-// (REST's arm is already tabled in TestListJobsFilterEdgeCases.)
+// private parseTime; this pins that a malformed bound is still a 400 rather
+// than a silently dropped filter (which would return unfiltered history
+// looking like a filtered page), in the sentence Render's jobs list answers
+// on REST (core.FilterFieldTimes, w6/417), judged before a cursor no list
+// issued. (REST's arm is already tabled in TestListJobsFilterEdgeCases.)
 func TestListFilterRejectsMalformedTimeOnEverySurface(t *testing.T) {
-	_, err := FilterFromStrings(nil, bound("not-a-time"), nil, nil, nil, nil, nil, "", 0)
+	_, err := FilterFromStrings(nil, nil, nil, bound("not-a-time"), nil, nil, bound("x"), "zzz", 0)
 	if !errors.Is(err, core.ErrBadRequest) {
 		t.Fatalf("err = %v, want a core.ErrBadRequest", err)
 	}
-	// The worked example is the reason core.ParseTime's message reads the way it
-	// does; a caller who spelled a timestamp wrong has nothing else to go on.
-	if got := err.Error(); !strings.Contains(got, "createdBefore") || !strings.Contains(got, "2026-01-02T15:04:05Z") {
-		t.Fatalf("message = %q, want the field name and a worked example", got)
+	if got, want := err.Error(), "invalid filter parameter: could not parse input not-a-time for field startedBefore"; got != want {
+		t.Fatalf("message = %q, want %q", got, want)
 	}
 }
 

@@ -180,11 +180,11 @@ func TestServiceEventsAuthorizeBeforeJudgingArguments(t *testing.T) {
 		}
 		return res.Errors[0].Message
 	}
-	for _, bad := range []struct{ query, args string }{
-		{"startTime=yesterday", `, startTime: "yesterday"`},
-		{"type=not_a_type", `, type: "not_a_type"`},
-		{"limit=-1", `, limit: -1`},
-		{"startTime=2026-07-10T00:00:00Z&endTime=2026-07-01T00:00:00Z", `, startTime: "2026-07-10T00:00:00Z", endTime: "2026-07-01T00:00:00Z"`},
+	for _, bad := range []struct{ query, args, refusal string }{
+		{"startTime=yesterday", `, startTime: "yesterday"`, "invalid filter parameter: could not parse input yesterday for field startTime"},
+		{"type=not_a_type", `, type: "not_a_type"`, "bad request: "},
+		{"limit=-1", `, limit: -1`, "bad request: "},
+		{"startTime=2026-07-10T00:00:00Z&endTime=2026-07-01T00:00:00Z", `, startTime: "2026-07-10T00:00:00Z", endTime: "2026-07-01T00:00:00Z"`, "bad request: "},
 	} {
 		if code := drive("mallory", "/v1/services/web/events?"+bad.query); code != http.StatusForbidden && code != http.StatusNotFound {
 			t.Errorf("denied GET events?%s = %d, want 403 or 404", bad.query, code)
@@ -195,7 +195,7 @@ func TestServiceEventsAuthorizeBeforeJudgingArguments(t *testing.T) {
 		if msg := gql("mallory", bad.args); !strings.Contains(msg, "forbidden") && !strings.Contains(msg, "not found") {
 			t.Errorf("denied serviceEvents(%s) = %q, want the authz refusal", bad.args, msg)
 		}
-		if msg := gql("alice", bad.args); !strings.HasPrefix(msg, "bad request: ") {
+		if msg := gql("alice", bad.args); !strings.HasPrefix(msg, bad.refusal) {
 			t.Errorf("member serviceEvents(%s) = %q, want the argument's 400", bad.args, msg)
 		}
 	}

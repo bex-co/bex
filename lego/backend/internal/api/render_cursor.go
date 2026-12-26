@@ -235,31 +235,29 @@ func withQueryValue(r, validationRequest *http.Request, name, value string) *htt
 	return r
 }
 
-// renderTimeFiltersParse reports whether every date-time query parameter the
-// operation declares, where sent, is an RFC 3339 time. Render judges one that
-// is not before the cursor, so the gate holds a cursor's refusal until the
-// document has been validated.
-func renderTimeFiltersParse(route *routers.Route, query url.Values) bool {
-	return renderTimeFilterRefusals(route, query) == 0
-}
-
-// renderTimeFilterRefusals counts the date-time query parameters the
-// operation declares that are sent with a value that is not an RFC 3339 time.
-func renderTimeFilterRefusals(route *routers.Route, query url.Values) int {
-	n := 0
+// renderTimeFilterNames are the date-time query parameters the operation
+// declares: a list's time filters.
+func renderTimeFilterNames(route *routers.Route) []string {
+	var names []string
 	for _, p := range route.Operation.Parameters {
-		if p.Value == nil || p.Value.In != "query" || p.Value.Schema == nil || p.Value.Schema.Value == nil ||
-			p.Value.Schema.Value.Format != "date-time" {
-			continue
-		}
-		if slices.ContainsFunc(query[p.Value.Name], func(v string) bool {
-			_, err := time.Parse(time.RFC3339, v)
-			return err != nil
-		}) {
-			n++
+		if p.Value != nil && p.Value.In == "query" && p.Value.Schema != nil && p.Value.Schema.Value != nil &&
+			p.Value.Schema.Value.Format == "date-time" {
+			names = append(names, p.Value.Name)
 		}
 	}
-	return n
+	return names
+}
+
+// renderUnparsedTimes names, in the order rawQuery names them, the time
+// filters (renderTimeFilterNames) whose value Render's schema decoder reads,
+// the last comma piece of the last one (core.LastListedPiece), is not an RFC
+// 3339 time.
+func renderUnparsedTimes(route *routers.Route, rawQuery string) []string {
+	query, _ := url.ParseQuery(rawQuery)
+	return slices.DeleteFunc(queryOrder(rawQuery, renderTimeFilterNames(route)), func(name string) bool {
+		_, err := time.Parse(time.RFC3339, core.LastListedPiece(query[name]))
+		return err == nil
+	})
 }
 
 // cursorResponse holds a list's answer so the gate can wrap the cursors it

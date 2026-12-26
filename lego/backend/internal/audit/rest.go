@@ -437,7 +437,7 @@ func filterFromQuery(q url.Values) (Filter, error) {
 			limit = n
 		}
 	}
-	f, err := FilterOf(q.Get("startTime"), q.Get("endTime"), q.Get("direction"), q.Get("cursor"), limit)
+	f, err := FilterOf(core.QueryArg(q, "startTime"), core.QueryArg(q, "endTime"), q.Get("direction"), q.Get("cursor"), limit)
 	if err != nil {
 		return Filter{}, err
 	}

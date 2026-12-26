@@ -349,8 +349,8 @@ func callRenderEvents(t *testing.T, cs *mcp.ClientSession, args map[string]any) 
 // TestListEventsRejectsInvalidTimesBeforeReading: a present bound that is
 // not RFC3339, "" included, is refused before the store is read, on
 // list_events in Render's handler sentence (pkg/event/tools.go
-// optionalTimeParam) and on the list_service_events alias in REST's
-// (w2/m1008; the alias used to read it as omitted).
+// optionalTimeParam) and on the list_service_events alias in REST's, Render's
+// filter parser's (w2/m1008, w6/417; the alias used to read it as omitted).
 func TestListEventsRejectsInvalidTimesBeforeReading(t *testing.T) {
 	fake := eventFixture(time.Now())
 	base := &core.Base{Client: fakeClient(eventsApp()), Namespace: "default", Authz: &fakeChecker{allow: true}}
@@ -363,7 +363,7 @@ func TestListEventsRejectsInvalidTimesBeforeReading(t *testing.T) {
 			t.Run(field+"/"+value, func(t *testing.T) {
 				for tool, want := range map[string]string{
 					"list_events":         "invalid " + field + ", expected RFC3339 (e.g. 2024-01-01T12:00:00Z): " + render,
-					"list_service_events": "bad request: " + field + " must be an RFC3339 timestamp (e.g. 2026-01-02T15:04:05Z)",
+					"list_service_events": "invalid filter parameter: could not parse input " + value + " for field " + field,
 				} {
 					fake.gotFil = store.ServiceEventFilter{}
 					res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: tool, Arguments: map[string]any{"serviceId": "web", field: value}})

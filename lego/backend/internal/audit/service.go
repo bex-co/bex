@@ -483,18 +483,18 @@ type Filter struct {
 //
 // That is w3/m8's rule, "nothing accepted is ignored", applied to the time
 // bounds.
-func FilterOf(startTime, endTime, direction, cursor string, limit int) (Filter, error) {
+func FilterOf(startTime, endTime *string, direction, cursor string, limit int) (Filter, error) {
+	// A bound that does not parse, "" included (nil is omitted), is judged
+	// before the cursor in Render's schema decoder's words, which count the
+	// other (core.SchemaDecodedTimes, read live 2026-12-25, w6/417).
+	bounds, err := core.SchemaDecodedTimes.ParseArgs([]string{"startTime", "endTime"}, []*string{startTime, endTime})
+	if err != nil {
+		return Filter{}, err
+	}
 	if err := core.CheckBareCursor(cursor, nil, ids.Audit); err != nil {
 		return Filter{}, err
 	}
-	f := Filter{Direction: direction, Cursor: cursor, Limit: limit}
-	var err error
-	if f.Since, err = core.ParseTime("startTime", startTime); err != nil {
-		return Filter{}, err
-	}
-	if f.Until, err = core.ParseTime("endTime", endTime); err != nil {
-		return Filter{}, err
-	}
+	f := Filter{Direction: direction, Cursor: cursor, Limit: limit, Since: bounds[0], Until: bounds[1]}
 	if err := core.ValidateInclusiveQueryRange(f.Since, f.Until); err != nil {
 		return Filter{}, err
 	}

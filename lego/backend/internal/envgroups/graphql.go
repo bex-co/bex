@@ -283,7 +283,7 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 				if _, _, err := gqlutil.PageLimitRange(p.Args, core.ZeroEveryRow); err != nil {
 					return nil, err
 				}
-				rows, err := gqlutil.ListFilterOf(p.Args)
+				rows, err := gqlutil.ListFilterOf(p.Args, core.FilterFieldTimes)
 				if err != nil {
 					return nil, err
 				}
