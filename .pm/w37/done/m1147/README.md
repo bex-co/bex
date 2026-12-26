@@ -1,6 +1,6 @@
 # w37 · m1147 — A static site's cached redeploy goes live within 5 s of its build command
 
-**Worker:** worker37 **Goal:** a cached redeploy of the 30-byte static site stops waiting on three container ends that the API learns of a second late each, so both cached redeploys of a walk go live within 5 s of their build command, where on production pin `21240698efad` they took 4.4 s and 5.1 s (Render's public log: 4 s). **Status:** blocked (t001, t002, t005, t006 done in `99bb6bd78e`; t004 waits for a production pin carrying it)
+**Worker:** worker37 **Goal:** a cached redeploy of the 30-byte static site stops waiting on three container ends that the API learns of a second late each, so both cached redeploys of a walk go live within 5 s of their build command, where on production pin `21240698efad` they took 4.4 s and 5.1 s (Render's public log: 4 s). **Status:** done (t001, t002, t005, t006 in `99bb6bd78e`; t004 walked on pin `86912a58e32f` 2026-12-26; t003 not needed)
 
 ## Tasks (in order)
 
@@ -8,11 +8,11 @@
 | --- | --- | --- | --- |
 | [t001](done/t001.md) | Find what each container end on the path costs, and which cuts to take — **DONE** | 1h | — |
 | [t002](done/t002.md) | The publish pod stages the site beside the upload, with no init container before it — **DONE** | 2h | t001 |
-| [t003](t003.md) | The publish pod starts while the build's push is still being reported (only if t004's walk misses the bar) | 3h | t001, t004 |
-| [t004](t004.md) | Live check in `bex-canary` | 45m | t002 |
+| [t003](done/t003.md) | The publish pod starts while the build's push is still being reported (only if t004's walk misses the bar) — **ABANDONED** | 3h | t001, t004 |
+| [t004](done/t004.md) | Live check in `bex-canary` — **DONE** | 45m | t002 |
 | [t005](done/t005.md) | Simplify — **DONE** | 20m | t002 |
 | [t006](done/t006.md) | Test coverage — **DONE** | 45m | t002 |
-| [t007](t007.md) | Closeout | 10m | t003, t004, t005, t006 |
+| [t007](done/t007.md) | Closeout — **DONE** | 10m | t004, t005, t006 |
 
 Total: **7 tasks, ~8h**.
 
@@ -45,6 +45,40 @@ Total: **7 tasks, ~8h**.
 - **Next, once it does:** run t004. As the QA user in `bex-canary`, create a disposable free static site of w37/m1139's 30-byte shape, and give it a first deploy and two cached redeploys. Record each deploy's build command's end, `Uploaded in` and live, and each publish pod's step times: `extract`, `variants` and `upload` should all start in the pod's first second. Delete the site and confirm `404`.
   - If both cached redeploys are live within 5 s of their build command, close t003 as not needed with the walk as its evidence, record the figures here and in ADR029, and run t007.
   - If one is not, record the breakdown and take t003.
+
+## Unblocked (2026-12-26)
+
+- **Affected:** t004, and through its verdict t003 and t007.
+- **Source:** verified finding, the gate's own form. The newest `chore(deploy): pin platform images to 86912a58e32f` (`50ad679e85`) carries `99bb6bd78e`: `git merge-base --is-ancestor 99bb6bd78e 86912a58e32f` succeeds. `bex-controller-manager` and `bex-api` run the pin's operator digest (`sha256:241f9a951485…`), rolled out at 03:00–03:02 UTC.
+- **Decisions applied:** the user's of 2026-12-25 ([w37/051](../051.md), `/unblock w37` D8) keeps `EventedPLEG` off unless this walk, or t003 after it, still misses 5 s.
+- **Next:** t004's walk, then t003 or its close, then t007. Done below the same day.
+
+## Evidence (2026-12-26, pin `86912a58e32f`)
+
+Taken in `bex-canary` with one free static site, `qa-20261226-w37-m1147` (`srv-dcnja6g07rvc73b53dfg`) (disposable), created through the QA user's API key (revoked after the run) at 03:31:38 UTC and deleted at 03:37:01 UTC. It lived 5 minutes on the free plan ($0), and after it `GET /v1/services/srv-dcnja6g07rvc73b53dfg` and its host both answer 404. It is w37/m1139's 30-byte site: `render-examples/express-hello-world@039c347`, publish directory `out`, the same build command. Times are UTC. The build command's end is the build log's `==> Uploading build...` line, and live is the REST deploy row's `finishedAt`, which equals the log's `==> Your site is live` line. Pod times are the kubelet's, in whole seconds. "Seen" is when a watch of `bex-build` (`kubectl get pods -w -o json --output-watch-events`) on this workstation received the change.
+
+| deploy | build command's end | `Uploaded in` | `push` exit seen | publish pod | `extract`, `variants`, `upload` | their exits seen | live | build command → live |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| first, cold (`dep-dcnja6g07rvc73b53dg0`) | 03:32:44.823 | `0.8s` | 03:32:47.04 | :47 | :48, :48, :48–:49 | 03:32:50.47 | 03:32:51.733 | 6.9 s |
+| redeploy 1, cached (`dep-dcnjb3g07rvc73b53dkg`) | 03:34:29.236 | `0.6s` | 03:34:30.59 | :30 | :31, :31, :31–:31 | 03:34:32.86 | 03:34:33.001 | **3.8 s** |
+| redeploy 2, cached (`dep-dcnjbrkve2fs73dpdof0`) | 03:36:06.973 | `0.7s` | 03:36:09.25 | :08 | :09, :09, :09–:10 | 03:36:11.30 | 03:36:11.350 | **4.4 s** |
+
+- **Verdict: the 5 s bar holds.** Both cached redeploys went live within 5 s of their build command, 3.8 s and 4.4 s, where on pin `21240698efad` they took 4.4 s and 5.1 s (w37/045) and t001 projected about 3.9 s and 4.6 s. Render's public log reads 4 s. The first deploy took 6.9 s, inside w37/m1139's 8 s bar for it.
+- **t002 works as meant.** No publish pod had an init container. `extract`, `variants` and `upload` all started in the second after the pod's creation, and the watch received their three exits in one update. On pin `21240698efad`, `extract`'s exit came 1.16–1.78 s after the pod's creation and the other two a second after that.
+- **Where each cached redeploy went.**
+
+  | stretch | redeploy 1 | redeploy 2 |
+  | --- | --- | --- |
+  | build command's end → `Uploaded in` (the push) | 0.61 s | 0.73 s |
+  | → the build pod's `push` exit seen | 0.75 s | 1.55 s |
+  | → the publish pod seen | 0.03 s | 0.00 s |
+  | → `extract`'s, `variants`' and `upload`'s exits seen | 2.25 s | 2.05 s |
+  | → live | 0.14 s | 0.06 s |
+
+  The watch's own way to this workstation is in these figures. Redeploy 2's publish pod carries the API's creation time :08, but the watch received it at 09.25, 3 ms after the push's exit. The row read `live` 0.06–0.14 s after the watch saw `upload` exit, before the pod's `Succeeded`. The operator logged `static site running` at 03:32:51, 03:34:32 and 03:36:11.
+
+- **t003: not needed.** The bar holds without it, so it closed as abandoned with this walk as its evidence. What it would hide, the 0.75–1.55 s before the API reads the push's end, stays.
+- **`EventedPLEG` stays off.** The walk met 5 s without it, so the question in w37/051 does not go back to the user.
 
 ## Source + Goal linkage
 
