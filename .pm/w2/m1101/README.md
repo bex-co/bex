@@ -1,6 +1,6 @@
 # w2 · m1101 — Every syslog provider Render documents reads the log stream token where its own docs put it
 
-**Worker:** worker2 **Goal:** a log stream to New Relic, Sumo Logic, SolarWinds, Coralogix or LaunchDarkly, set up as Render's page for that provider says, delivers lines the provider accepts: the forwarder places the token (or ID) where that provider's published syslog format reads it, chosen by the endpoint's host, and no token is cut or rewritten. Papertrail and every other host get the bytes they get today. **Status:** blocked (t005: dev-2 has no default StorageClass; see the workstream README)
+**Worker:** worker2 **Goal:** a log stream to New Relic, Sumo Logic, SolarWinds, Coralogix or LaunchDarkly, set up as Render's page for that provider says, delivers lines the provider accepts: the forwarder places the token (or ID) where that provider's published syslog format reads it, chosen by the endpoint's host, and no token is cut or rewritten. Papertrail and every other host get the bytes they get today. **Status:** todo (t005 walks dev-2, which is up with no FAIL since 2026-12-26; then t010)
 
 ## Tasks (in order)
 
@@ -42,3 +42,9 @@ Total: **10 tasks, ~6h20m**.
 
 - **Source:** existing rule, not a user decision. AGENTS.md pre-approves local dev environments, `scripts/dev-env.sh <N>` and `scripts/mock-cluster.sh`, destructive recovery included, so this gate was never the user's: a worker runs `bash scripts/dev-env.sh 2 up` until `bash scripts/dev-env.sh 2 status` shows no FAIL, then walks.
 - **State on 2026-12-26:** the shared kind cluster `bex` was up with a default StorageClass (`local-path`, `[ok]` in the status), and `dev-env.sh 2 up` refreshed dev-2's kubeconfig, whose stale API port had caused the earlier `cluster API not answering` FAIL. Its remaining FAILs were the cluster's API server timing out while the host's load average was about 150; rerun `up` when the host is quieter.
+
+## Unblock record (2026-12-26)
+
+- **Source:** verified finding, not a user decision. `bash scripts/dev-env.sh 2 up` exited 0, and `bash scripts/dev-env.sh 2 status` shows no FAIL: the cluster answers with every node Ready, the default StorageClass is present, and CNPG, Loki, Prometheus and bex-api are ready.
+- **Decision:** none needed, and no scope change.
+- **Next:** t005's walk, then t010, on dev-2. If dev-2 fails again before the walk, run `bash scripts/dev-env.sh 2 up` (pre-approved) before parking.
