@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { useState } from "react";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import i18n, { ensureLanguage } from "@/i18n/init";
+import i18n, { ensureLanguage, switchLanguage } from "@/i18n/init";
 import {
   RouterProvider,
   createRouter,
@@ -2773,28 +2773,93 @@ describe("ServiceSettingsPage", () => {
   });
 });
 
-// w4/m727: Render's Settings → General points a Free service at its remaining
-// free usage, under its compute plan, and its loading frame reserves the
-// notice's box so General does not grow when the page arrives.
-describe("Settings → General's free usage notice (w4/m727)", () => {
-  const NOTICE = "See remaining free usage.";
+// w4/m727, w37/m889: Render's Settings → General points a Free service at its
+// remaining free usage and its Free docs page, under its compute plan, and its
+// loading frame reserves the notice's box so General does not grow when the
+// page arrives.
+describe("Settings → General's free usage notice (w4/m727, w37/m889)", () => {
+  const NOTICE =
+    "See remaining free usage, or learn about free service limits.";
+  const DOCS = "https://bex.co/docs/platform/free-and-plan-limits";
+  const usageNotice = () =>
+    document.querySelector<HTMLElement>('[data-free-notice="usage"]');
 
-  it("shows under a Free service's plan, linking the Billing page's included usage", async () => {
+  /** The notice's two links, checked where each one goes. */
+  function expectBothLinks(notice: HTMLElement, usage: string, limits: string) {
+    expect(within(notice).getByRole("link", { name: usage })).toHaveAttribute(
+      "href",
+      "/billing#free-usage",
+    );
+    const docs = within(notice).getByRole("link", { name: limits });
+    expect(docs).toHaveAttribute("href", DOCS);
+    expect(docs).toHaveAttribute("target", "_blank");
+    expect(docs).toHaveAttribute("rel", "noreferrer");
+  }
+
+  it("shows under a Free service's plan, linking the Billing page's included usage and the Free docs page", async () => {
     serverState.service = svc({ plan: "free" });
     renderSettings();
 
     const notice = (
       await screen.findByRole("link", { name: "remaining free usage" })
-    ).closest('[data-free-notice="usage"]');
+    ).closest<HTMLElement>('[data-free-notice="usage"]');
     expect(notice).toHaveTextContent(NOTICE);
-    expect(
-      within(notice as HTMLElement).getByRole("link", {
-        name: "remaining free usage",
-      }),
-    ).toHaveAttribute("href", "/billing#free-usage");
-    // Render's sentence links its Free docs page too, which bex's docs lack.
-    expect(screen.queryByText(/free service limits/)).toBeNull();
+    expectBothLinks(
+      notice as HTMLElement,
+      "remaining free usage",
+      "free service limits",
+    );
   });
+
+  // Render shows the notice with no suspension check (w4/m727), so a Free
+  // service suspended by its owner or for spent Free hours keeps both links.
+  it.each([
+    ["by its owner", { manuallySuspended: true }],
+    [
+      "for spent Free instance hours",
+      {
+        billingSuspended: true,
+        billingSuspension: "free_tier_usage_exceeded",
+      },
+    ],
+  ])("keeps both links on a Free service suspended %s", async (_, over) => {
+    serverState.service = svc({ plan: "free", suspended: true, ...over });
+    renderSettings();
+
+    await screen.findByRole("link", { name: "free service limits" });
+    const notice = usageNotice() as HTMLElement;
+    expect(notice).toHaveTextContent(NOTICE);
+    expectBothLinks(notice, "remaining free usage", "free service limits");
+  });
+
+  it("links both in every language, the sentence whole around them", async () => {
+    const LINKS = {
+      en: ["remaining free usage", "free service limits"],
+      de: ["verbleibende kostenlose Nutzung", "Limits für kostenlose Dienste"],
+      es: ["uso gratuito restante", "límites de los servicios gratuitos"],
+      ja: ["残りの無料利用枠", "無料サービスの制限"],
+      ko: ["남은 무료 사용량", "무료 서비스 한도"],
+      pt: ["uso gratuito restante", "limites dos serviços gratuitos"],
+      ru: ["оставшийся бесплатный лимит", "ограничениях бесплатных сервисов"],
+      zh: ["剩余免费额度", "免费服务限制"],
+    };
+    serverState.service = svc({ plan: "free" });
+    try {
+      for (const [lang, [usage, limits]] of Object.entries(LINKS)) {
+        await switchLanguage(lang);
+        const { unmount } = renderSettings();
+        await screen.findByRole("link", { name: limits });
+        const notice = usageNotice() as HTMLElement;
+        expectBothLinks(notice, usage, limits);
+        expect(notice).toHaveTextContent(
+          i18n.t("services.freeUsageNotice", { usage, limits }),
+        );
+        unmount();
+      }
+    } finally {
+      await i18n.changeLanguage("en");
+    }
+  }, 60_000);
 
   it.each([
     ["a paid service", { plan: "starter" }],
@@ -2804,7 +2869,10 @@ describe("Settings → General's free usage notice (w4/m727)", () => {
     renderSettings();
 
     await screen.findByText("Compute Plan");
-    expect(screen.queryByText(NOTICE)).toBeNull();
+    expect(usageNotice()).toBeNull();
+    expect(
+      screen.queryByRole("link", { name: "free service limits" }),
+    ).toBeNull();
   });
 
   // w5/m928: the notice is about the Free hours the instances use, so it
@@ -2825,9 +2893,7 @@ describe("Settings → General's free usage notice (w4/m727)", () => {
     renderSettings();
 
     await screen.findByText("Compute Plan");
-    expect(
-      screen.queryByRole("link", { name: "remaining free usage" }),
-    ).toBeNull();
+    expect(usageNotice()).toBeNull();
   });
 
   it.each([
@@ -2847,6 +2913,7 @@ describe("Settings → General's free usage notice (w4/m727)", () => {
       expect(
         general?.querySelectorAll('[data-skeleton-item="free-usage-notice"]'),
       ).toHaveLength(count);
+      // Both labels are laid out, so the frame wraps where the notice does.
       if (count) expect(general).toHaveTextContent(NOTICE);
     },
   );

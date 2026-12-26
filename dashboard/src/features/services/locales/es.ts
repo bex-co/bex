@@ -566,8 +566,10 @@ const esServices: Record<string, string> = {
   "services.freeSpinDownNotice":
     "Tu instancia gratuita entrará en reposo por inactividad, lo que puede retrasar las solicitudes 50 segundos o más.",
   "services.freeSpinDownUpgrade": "Mejorar ahora",
-  "services.freeUsageNotice": "Consulta tu {link}.",
+  "services.freeUsageNotice":
+    "Consulta tu {usage} o infórmate sobre los {limits}.",
   "services.freeUsageNoticeLink": "uso gratuito restante",
+  "services.freeUsageNoticeLimitsLink": "límites de los servicios gratuitos",
   "services.planPickerPaidSmtp":
     "Los servicios de pago pueden enviar correo por el puerto 587 o 2525 con STARTTLS. Los puertos 25 y 465 no están disponibles en ningún plan.",
   "services.planPickerLegacyFreeWorker":

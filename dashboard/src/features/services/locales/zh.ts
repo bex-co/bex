@@ -499,8 +499,9 @@ const zhServices: Record<string, string> = {
   "services.freeSpinDownNotice":
     "你的免费实例会在闲置时休眠，这可能使请求延迟 50 秒或更久。",
   "services.freeSpinDownUpgrade": "立即升级",
-  "services.freeUsageNotice": "查看{link}。",
+  "services.freeUsageNotice": "查看{usage}，或了解{limits}。",
   "services.freeUsageNoticeLink": "剩余免费额度",
+  "services.freeUsageNoticeLimitsLink": "免费服务限制",
   "services.planPickerPaidSmtp":
     "付费服务可以通过端口 587 或 2525（使用 STARTTLS）发送邮件。所有规格均无法使用端口 25 和 465。",
   "services.planPickerLegacyFreeWorker":

@@ -553,8 +553,9 @@ const jaServices: Record<string, string> = {
   "services.freeSpinDownNotice":
     "Free インスタンスは非アクティブ時にスリープするため、リクエストが 50 秒以上遅れることがあります。",
   "services.freeSpinDownUpgrade": "今すぐアップグレード",
-  "services.freeUsageNotice": "{link}を確認してください。",
+  "services.freeUsageNotice": "{usage}を確認するか、{limits}をご覧ください。",
   "services.freeUsageNoticeLink": "残りの無料利用枠",
+  "services.freeUsageNoticeLimitsLink": "無料サービスの制限",
   "services.planPickerPaidSmtp":
     "有料サービスは、STARTTLS を使用してポート 587 または 2525 でメールを送信できます。ポート 25 と 465 は、どのプランでも利用できません。",
   "services.planPickerLegacyFreeWorker":

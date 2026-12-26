@@ -1997,14 +1997,19 @@ const enServices: Record<string, TranslationEntry> = {
       "The spin-down notice's action, Render's \"Upgrade now\": opens the service's Compute page (w4/m727)",
   },
   "services.freeUsageNotice": {
-    message: "See {link}.",
+    message: "See {usage}, or learn about {limits}.",
     description:
-      "Render's notice on a Free service's Settings → General, under its compute plan. {link} is services.freeUsageNoticeLink, a link to the Billing page's included usage. Render's sentence goes on \", or learn about free service limits\" with a link to its Free docs page, which bex's docs do not have yet (w4/m727)",
+      "Render's notice on a Free service's Settings → General, under its compute plan (w4/m727). {usage} is services.freeUsageNoticeLink, a link to the Billing page's included usage; {limits} is services.freeUsageNoticeLimitsLink, a link to bex's Free docs page (w37/m889)",
   },
   "services.freeUsageNoticeLink": {
     message: "remaining free usage",
     description:
-      "The link in services.freeUsageNotice, Render's \"remaining free usage\": the Billing page's included usage (w4/m727)",
+      "The first link in services.freeUsageNotice, Render's \"remaining free usage\": the Billing page's included usage (w4/m727)",
+  },
+  "services.freeUsageNoticeLimitsLink": {
+    message: "free service limits",
+    description:
+      'The second link in services.freeUsageNotice, Render\'s "free service limits": opens bex.co/docs on Free instances and plan limits in a new tab (w37/m889)',
   },
   "services.planPickerPaidSmtp": {
     message:

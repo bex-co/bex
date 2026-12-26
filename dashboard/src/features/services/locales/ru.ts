@@ -561,8 +561,9 @@ const ruServices: Record<string, string> = {
   "services.freeSpinDownNotice":
     "Ваш бесплатный инстанс засыпает при простое, из-за чего запросы могут задерживаться на 50 секунд и более.",
   "services.freeSpinDownUpgrade": "Повысить тариф",
-  "services.freeUsageNotice": "Посмотрите {link}.",
+  "services.freeUsageNotice": "Посмотрите {usage} или узнайте об {limits}.",
   "services.freeUsageNoticeLink": "оставшийся бесплатный лимит",
+  "services.freeUsageNoticeLimitsLink": "ограничениях бесплатных сервисов",
   "services.planPickerPaidSmtp":
     "Платные сервисы могут отправлять почту через порт 587 или 2525 с STARTTLS. Порты 25 и 465 недоступны ни на одном тарифе.",
   "services.planPickerLegacyFreeWorker":

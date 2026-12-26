@@ -566,8 +566,10 @@ const ptServices: Record<string, string> = {
   "services.freeSpinDownNotice":
     "Sua instância gratuita entrará em repouso por inatividade, o que pode atrasar requisições em 50 segundos ou mais.",
   "services.freeSpinDownUpgrade": "Fazer upgrade agora",
-  "services.freeUsageNotice": "Veja seu {link}.",
+  "services.freeUsageNotice":
+    "Veja seu {usage} ou saiba mais sobre os {limits}.",
   "services.freeUsageNoticeLink": "uso gratuito restante",
+  "services.freeUsageNoticeLimitsLink": "limites dos serviços gratuitos",
   "services.planPickerPaidSmtp":
     "Serviços pagos podem enviar e-mail pela porta 587 ou 2525 com STARTTLS. As portas 25 e 465 não estão disponíveis em nenhum plano.",
   "services.planPickerLegacyFreeWorker":

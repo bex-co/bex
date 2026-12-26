@@ -544,8 +544,10 @@ const koServices: Record<string, string> = {
   "services.freeSpinDownNotice":
     "무료 인스턴스는 비활성 상태일 때 절전 상태가 되므로 요청이 50초 이상 지연될 수 있습니다.",
   "services.freeSpinDownUpgrade": "지금 업그레이드",
-  "services.freeUsageNotice": "{link}을 확인하세요.",
+  "services.freeUsageNotice":
+    "{usage}을 확인하거나 {limits}에 대해 알아보세요.",
   "services.freeUsageNoticeLink": "남은 무료 사용량",
+  "services.freeUsageNoticeLimitsLink": "무료 서비스 한도",
   "services.planPickerPaidSmtp":
     "유료 서비스는 STARTTLS를 사용하여 587 또는 2525 포트로 이메일을 보낼 수 있습니다. 25번과 465번 포트는 모든 요금제에서 사용할 수 없습니다.",
   "services.planPickerLegacyFreeWorker":

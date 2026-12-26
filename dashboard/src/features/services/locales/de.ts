@@ -575,8 +575,10 @@ const deServices: Record<string, string> = {
   "services.freeSpinDownNotice":
     "Deine kostenlose Instanz geht bei Inaktivität in den Ruhezustand, wodurch sich Anfragen um 50 Sekunden oder mehr verzögern können.",
   "services.freeSpinDownUpgrade": "Jetzt upgraden",
-  "services.freeUsageNotice": "Sieh dir deine {link} an.",
+  "services.freeUsageNotice":
+    "Sieh dir deine {usage} an oder erfahre mehr über die {limits}.",
   "services.freeUsageNoticeLink": "verbleibende kostenlose Nutzung",
+  "services.freeUsageNoticeLimitsLink": "Limits für kostenlose Dienste",
   "services.planPickerPaidSmtp":
     "Kostenpflichtige Services können E-Mails über Port 587 oder 2525 mit STARTTLS senden. Die Ports 25 und 465 sind in jedem Tarif nicht verfügbar.",
   "services.planPickerLegacyFreeWorker":

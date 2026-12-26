@@ -43,33 +43,54 @@ export function FreeSpinDownNotice({ serviceId }: { serviceId: string }) {
   );
 }
 
-/** "See remaining free usage.", its link in place wherever the language puts
- *  it. */
-function useFreeUsageSentence(link: (label: string) => React.ReactNode) {
+/** bex's page on what Free can and can't do, Render's `/docs/free`
+ *  (w37/m889). */
+const FREE_LIMITS_DOCS_URL =
+  "https://bex.co/docs/platform/free-and-plan-limits";
+
+const LINK_CLASS =
+  "text-foreground font-medium underline underline-offset-4 hover:text-primary";
+
+/** "See remaining free usage, or learn about free service limits.", each link
+ *  in place wherever the language puts it. */
+function useFreeUsageSentence(link: {
+  usage: (label: string) => React.ReactNode;
+  limits: (label: string) => React.ReactNode;
+}) {
   const { t } = useTranslations();
   return withNodes(
-    { link: link(t("services.freeUsageNoticeLink")) },
+    {
+      usage: link.usage(t("services.freeUsageNoticeLink")),
+      limits: link.limits(t("services.freeUsageNoticeLimitsLink")),
+    },
     (values) => t("services.freeUsageNotice", values),
   );
 }
 
 /**
  * Render's notice under a Free service's compute plan on Settings → General
- * (w4/m727): its link opens the Billing page's included usage, Render's
- * `/billing#free-usage`. Render's sentence goes on to link its Free docs page
- * ("or learn about free service limits"), which bex's docs do not have yet,
- * so that half is left out.
+ * (w4/m727): its first link opens the Billing page's included usage, Render's
+ * `/billing#free-usage`, and its second the Free docs page in a new tab
+ * (w37/m889).
  */
 export function FreeUsageNotice() {
-  const sentence = useFreeUsageSentence((label) => (
-    <Link
-      to="/billing"
-      hash="free-usage"
-      className="text-foreground font-medium underline underline-offset-4 hover:text-primary"
-    >
-      {label}
-    </Link>
-  ));
+  const sentence = useFreeUsageSentence({
+    usage: (label) => (
+      <Link to="/billing" hash="free-usage" className={LINK_CLASS}>
+        {label}
+      </Link>
+    ),
+    limits: (label) => (
+      <a
+        href={FREE_LIMITS_DOCS_URL}
+        target="_blank"
+        rel="noreferrer"
+        className={LINK_CLASS}
+      >
+        {label}
+      </a>
+    ),
+  });
   return (
     <div role="note" data-free-notice="usage" className={INLINE_NOTICE_CLASS}>
       <Info aria-hidden="true" className={ICON_CLASS} />
@@ -81,9 +102,8 @@ export function FreeUsageNotice() {
 /** FreeUsageNotice's loading frame: its box with the sentence laid out
  *  invisibly, so it wraps where the ready one does in every language. */
 export function FreeUsageNoticeSkeleton() {
-  const sentence = useFreeUsageSentence((label) => (
-    <span className="font-medium">{label}</span>
-  ));
+  const label = (text: string) => <span className="font-medium">{text}</span>;
+  const sentence = useFreeUsageSentence({ usage: label, limits: label });
   return (
     <div data-skeleton-item="free-usage-notice" className={INLINE_NOTICE_CLASS}>
       <Skeleton className="size-4 shrink-0 rounded-full" />

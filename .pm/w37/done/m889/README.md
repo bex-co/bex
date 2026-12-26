@@ -1,18 +1,18 @@
 # w37 · m889 — Publish Free limits and link them from service settings
 
-**Worker:** worker37 **Goal:** Free service owners can find usage and limits in Settings, and see the Free notice above the applicable create plan rows. **Status:** todo (t007 done; on 2026-12-25 the user allowed a worker to push the Free limits guide and its sidebar entry to `bex-co/eden-cms-v2`)
+**Worker:** worker37 **Goal:** Free service owners can find usage and limits in Settings, and see the Free notice above the applicable create plan rows. **Status:** done
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| t001 | [Publish the Free limits guide](t001.md) | 75m | — |
-| t002 | [Link Free settings to the guide](t002.md) | 45m | t001 |
+| t001 | [Publish the Free limits guide](done/t001.md) — **DONE** | 75m | — |
+| t002 | [Link Free settings to the guide](done/t002.md) — **DONE** | 45m | t001 |
 | t007 | [Move the Free notice before the Create plan rows](done/t007.md) — **DONE** | 30m | — |
-| t003 | [Render parity](t003.md) | 30m | t002, t007 |
-| t004 | [Simplify](t004.md) | 20m | t003 |
-| t005 | [Test coverage](t005.md) | 30m | t003 |
-| t006 | [Closeout](t006.md) | 15m | t005 |
+| t003 | [Render parity](done/t003.md) — **DONE** | 30m | t002, t007 |
+| t004 | [Simplify](done/t004.md) — **DONE** | 20m | t003 |
+| t005 | [Test coverage](done/t005.md) — **DONE** | 30m | t003 |
+| t006 | [Closeout](done/t006.md) — **DONE** | 15m | t005 |
 
 ## Definition of done
 
@@ -40,3 +40,10 @@ The independent Create picker placement is implemented for web services and Post
 - **推送前先做：** 对照最新 `main` 的代码和 ADR030 核对草稿里的每个 Free 限制数字（实例小时、带宽、构建分钟、休眠规则等）；两者不一致时以代码为准并改草稿。草稿不得含其他租户的信息。
 - **剩余条件：** 无。宿主机 `gh` 登录对该仓库有 ADMIN 权限（w4/760 2026-12-21 的记录；只查了权限，未试推送）。如果推送被拒，停回 `blocked/` 并写明拒绝的原因。
 - **worker 下一步与验收：** t001 发布页面和侧栏条目，`https://bex.co/docs/platform/free` 返回 200；t002 再在 Free 服务的 Settings 加链接，8 种语言下都在新标签页打开，并有测试。
+
+## Done (2026-12-25, `/loopx w37`)
+
+- **The guide was already published, so nothing was pushed to `bex-co/eden-cms-v2`.** That repository's `819a471aa` (2026-12-25) published "Free instances and plan limits", `https://bex.co/docs/platform/free-and-plan-limits`, with its sidebar entry and seven translations, all eight locales answering 200. It covers everything t001's draft does, and its Free numbers still match `origin/main` (t001). A second page at `docs/platform/free` would have repeated it, so D4's permission to push was not used.
+- **Settings:** a Free service's notice under its compute plan reads Render's "See remaining free usage, or learn about free service limits.", the second link opening that page in a new tab, in eight languages and on a suspended Free service too (t002, t005).
+- **Parity:** ADR018 services-lifecycle "Free instance notices" closes difference (a). Render's plan list also puts the Free note above the rows of a database's Plan page, which bex does not yet do, so that is filed as [w37/056](../../056.md) (t003).
+- **Not checked on production:** the link ships with the next dashboard deploy.
