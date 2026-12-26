@@ -1,6 +1,6 @@
 # w22 · m1225 — A Blueprint reader of a private service's address starts on the port that service listens on, as on Render: `open-notebook-render` goes live
 
-**Worker:** worker22 **Goal:** a service that reads a private service's `hostport` or `port` through `fromService` runs its first deploy against the port that service was detected on, so Render's own `open-notebook-render` template (and `librechat-render` and `open-archiver`, which read Meilisearch's 7700 and Tika's 9998 the same way) goes live on bex with one deploy per service. **Status:** todo (t001, t002, t003 done)
+**Worker:** worker22 **Goal:** a service that reads a private service's `hostport` or `port` through `fromService` runs its first deploy against the port that service was detected on, so Render's own `open-notebook-render` template (and `librechat-render` and `open-archiver`, which read Meilisearch's 7700 and Tika's 9998 the same way) goes live on bex with one deploy per service. **Status:** blocked (t001, t002, t003 done in `8fa10be4e1`; t004 waits for production to run them)
 
 ## Tasks (in order)
 
@@ -22,12 +22,12 @@ Total: **8 tasks, ~6h55m**.
 1. In one Blueprint sync, a service whose env reads a new private service's `hostport` or `port`, where that service's image listens on a port other than 10000 and sets no `PORT`, runs its first release with the detected port. Its env view shows `<slug>:<detected port>`, and its deploy history has one deploy for the sync: no superseded first deploy and no `config_change` behind it. This holds for a source-built reader (held in `prepareSourceBuildEnv`) and a prebuilt-image reader (held in `deployServiceGate`). A test of each fails on today's code (t001).
 2. A deploy that waits behind a release in flight runs its own rollout once that release fails, and ends on its own result, under the default overlap policy. A test fails on today's code (t002).
 3. `scripts/ops/render-examples-live.sh` reads its deploys and deletes what it created on a run that lasts longer than the 15-minute bearer it starts with. An answer of 401 is never reported as `no deploy yet` (t003).
-4. On production, `open-notebook-render` ends `live` with every check passing and `cleanup: ok`. `open-notebook` reads `SURREAL_ADDRESS=<slug>:8000` from its first deploy, each service has one deploy, and the app logs no `Connect call failed` line. [render-examples-live.md](../../../docs/render-artifacts/render-examples-live.md) has its row, and #500 is closed (t004).
-5. [ADR049](../../../docs/ADR049-render-yaml-parity.md) § `fromService` port references (First provisioning in bex) and [ADR089](../../../docs/ADR089-render-container-compatibility.md) § Port slice decisions item 4 describe the behavior shipped and cite the Render evidence below.
+4. On production, `open-notebook-render` ends `live` with every check passing and `cleanup: ok`. `open-notebook` reads `SURREAL_ADDRESS=<slug>:8000` from its first deploy, each service has one deploy, and the app logs no `Connect call failed` line. [render-examples-live.md](../../../../docs/render-artifacts/render-examples-live.md) has its row, and #500 is closed (t004).
+5. [ADR049](../../../../docs/ADR049-render-yaml-parity.md) § `fromService` port references (First provisioning in bex) and [ADR089](../../../../docs/ADR089-render-container-compatibility.md) § Port slice decisions item 4 describe the behavior shipped and cite the Render evidence below.
 
 ## What happened on production (2026-12-26, pin `bcce2314e232`, `bex-canary`)
 
-From [w22/138](../done/138.md) and the platform logs (Loki, `bex-system` and the workspace's namespace, read 2026-12-26T03:05Z):
+From [w22/138](../../done/138.md) and the platform logs (Loki, `bex-system` and the workspace's namespace, read 2026-12-26T03:05Z):
 
 - **00:21:58Z:** the sync created `surrealdb` (a private service, `FROM surrealdb/surrealdb:v2.7.0`, no `PORT`) and `open-notebook` (a web service with a disk, built from its Dockerfile). `SURREAL_ADDRESS` (`fromService` `hostport`) was seeded with `<slug>:10000`, Render's default for a target whose port is not known yet (w6/188).
 - **00:21:59Z to 00:23:26Z:** `open-notebook`'s first release waited for `surrealdb` to go live (w6/189's `wait-for-services`). No build pod ran.
@@ -40,7 +40,7 @@ From [w22/138](../done/138.md) and the platform logs (Loki, `bex-system` and the
 
 ## Triage findings (2026-12-26, `/loopx w22`, `main` at `472acd4c14`)
 
-**What Render's reader gets.** Render gives the reader the port it detected on the private service, not 10000. No Render account is available ([w10/002](../../w10/blocked/002.md)), so this rests on Render's docs and on templates Render published and deployed:
+**What Render's reader gets.** Render gives the reader the port it detected on the private service, not 10000. No Render account is available ([w10/002](../../../w10/blocked/002.md)), so this rests on Render's docs and on templates Render published and deployed:
 
 - Render's [private network](https://render.com/docs/private-network) page, read 2026-12-26: a private service's internal address in the Connect menu is the detected port ("The private service above has the internal address `elasticsearch-2j3e:9200`").
 - `render-examples/firecrawl`'s `render.yaml` (2026-05-20) hardcodes RabbitMQ's port in its wrapper "because Render's pserv port detection picks 15672 (mgmt UI) on the rabbitmq image, which would make the api speak AMQP to the HTTP port". So a `fromService` port or `hostport` follows Render's detection.
@@ -63,8 +63,8 @@ So the note's second branch applies: the reader's deploy uses the detected port.
 
 ## Source + Goal linkage
 
-- **Source:** promoted from [w22/138](../done/138.md) on 2026-12-26. That note was filed in `a248ee8224` from the dispatched Render-examples run [51869205884](https://github.com/bex-co/bex/actions/runs/51869205884), the second weekly failure of this template (#500).
-- **Goal linkage:** Render parity first ([ADR008](../../../docs/ADR008-vision.md#render-parity-first)). A Render Blueprint deploys on bex unchanged, and its services reach each other at the addresses Render would give them ([ADR049](../../../docs/ADR049-render-yaml-parity.md)).
+- **Source:** promoted from [w22/138](../../done/138.md) on 2026-12-26. That note was filed in `a248ee8224` from the dispatched Render-examples run [51869205884](https://github.com/bex-co/bex/actions/runs/51869205884), the second weekly failure of this template (#500).
+- **Goal linkage:** Render parity first ([ADR008](../../../../docs/ADR008-vision.md#render-parity-first)). A Render Blueprint deploys on bex unchanged, and its services reach each other at the addresses Render would give them ([ADR049](../../../../docs/ADR049-render-yaml-parity.md)).
 - **Expected outcome:** a customer who deploys `open-notebook-render`, `librechat-render`, `open-archiver` or any Blueprint that reads a private service's detected port gets a reader that starts on that port and goes live with its first deploy. A deploy queued behind a failed one still runs. The weekly Render-examples run stops failing on this template.
 - **Why now:** the weekly run has failed this template twice and stays red until it passes. Every such Blueprint costs its customer a 15-minute failed first deploy today, and with t002's defect the corrected address never runs at all.
 - **Render parity included:** the env view, the deploy history and the deploy log of the reader change on REST, GraphQL, MCP and the dashboard (t005).
