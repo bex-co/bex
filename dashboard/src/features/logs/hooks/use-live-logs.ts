@@ -234,6 +234,77 @@ const RETRY_MAX_MS = 30 * 1000;
 const EVENT_SOURCE_CLOSED = 2;
 
 /**
+ * Handles the end of one stream (w4/875): `reopen` runs after the delay when
+ * trying again may mend it, `onRefusal` when bex-api will not serve the URL.
+ * `streak` counts the streams that ended in a row and outlives this one.
+ * Returns the cleanup, which drops a pending reopen.
+ */
+function handleStreamEnd(
+  es: EventSourceLike,
+  url: string,
+  {
+    streak,
+    retryDelayMs,
+    onOpen,
+    onDown,
+    onRefusal,
+    reopen,
+  }: {
+    streak: { failures: number };
+    retryDelayMs?: number;
+    onOpen?: () => void;
+    onDown?: () => void;
+    onRefusal: (refusal: TailRefusal) => void;
+    reopen: () => void;
+  },
+): () => void {
+  const asking = new AbortController();
+  let retryTimer: ReturnType<typeof setTimeout> | undefined;
+  let openedAt: number | undefined;
+
+  es.onopen = () => {
+    openedAt = Date.now();
+    onOpen?.();
+  };
+
+  const reopenLater = () => {
+    if (openedAt !== undefined && Date.now() - openedAt >= RETRY_MAX_MS)
+      streak.failures = 0;
+    const delay =
+      retryDelayMs ??
+      Math.min(RETRY_MIN_MS * 2 ** streak.failures, RETRY_MAX_MS);
+    streak.failures += 1;
+    retryTimer = setTimeout(reopen, delay);
+  };
+
+  es.onerror = (ev) => {
+    onDown?.();
+    // bex-api ends an open stream with an `event: error` frame carrying
+    // `data`. It names no code, but its cause may have passed, and a lasting
+    // one refuses the next stream before it opens, which is read below.
+    if (ev && typeof ev.data !== "undefined") {
+      es.close();
+      reopenLater();
+      return;
+    }
+    // Any other error is a transport drop, which the browser reconnects by
+    // itself (`onopen` follows), unless the answer was no stream: then it
+    // gives up and hides that answer, so ask bex-api for it.
+    if (es.readyState !== EVENT_SOURCE_CLOSED) return;
+    void readTailRefusal(url, asking.signal).then((lasting) => {
+      if (asking.signal.aborted) return;
+      if (lasting) onRefusal(lasting);
+      else reopenLater();
+    });
+  };
+
+  return () => {
+    asking.abort();
+    if (retryTimer !== undefined) clearTimeout(retryTimer);
+  };
+}
+
+/**
  * Subscribes to bex-api's SSE log stream for one App and accumulates new lines
  * into a capped, deduped ring buffer. Reopening on any filter change (fresh
  * buffer) keeps the live view consistent with the historical query beside it;
@@ -360,9 +431,8 @@ export function useLiveLogs({
   useEffect(() => {
     if (!enabled || !currentWorkspaceId) return;
 
-    let retryTimer: ReturnType<typeof setTimeout> | undefined;
-    // Frames received since the last flush; a short timer (same pattern as
-    // retryTimer below) batches a burst of frames into one state update.
+    // Frames received since the last flush; a short timer batches a burst of
+    // frames into one state update.
     let pending: LogLine[] = [];
     let flushTimer: ReturnType<typeof setTimeout> | undefined;
     if (readerRef.current.epoch !== epochRef.current) {
@@ -400,8 +470,14 @@ export function useLiveLogs({
       },
     });
     const es = createEventSource(url);
-    const asking = new AbortController();
-    let streamOpenedAt: number | undefined;
+    const stopHandlingEnd = handleStreamEnd(es, url, {
+      streak: reader,
+      retryDelayMs,
+      onOpen: () => setStatus("open"),
+      onDown: () => setStatus("error"),
+      onRefusal: setRefusal,
+      reopen: () => setAttempt((a) => a + 1),
+    });
 
     // Flush the pending batch into the ring buffer: dedupe against the key
     // set (O(1) per line), append, and cap oldest-first — the same merge the
@@ -437,24 +513,6 @@ export function useLiveLogs({
       }, FLUSH_MS);
     };
 
-    es.onopen = () => {
-      streamOpenedAt = Date.now();
-      setStatus("open");
-    };
-
-    const reopenLater = () => {
-      if (
-        streamOpenedAt !== undefined &&
-        Date.now() - streamOpenedAt >= RETRY_MAX_MS
-      )
-        reader.failures = 0;
-      const delay =
-        retryDelayMs ??
-        Math.min(RETRY_MIN_MS * 2 ** reader.failures, RETRY_MAX_MS);
-      reader.failures += 1;
-      retryTimer = setTimeout(() => setAttempt((a) => a + 1), delay);
-    };
-
     es.onmessage = (ev) => {
       let line: LogLine;
       try {
@@ -470,30 +528,8 @@ export function useLiveLogs({
       scheduleFlush();
     };
 
-    es.onerror = (ev) => {
-      setStatus("error");
-      // bex-api ends an open stream with an `event: error` frame carrying
-      // `data`. It names no code, but its cause may have passed, and a lasting
-      // one refuses the next stream before it opens, which is read below.
-      if (ev && typeof ev.data !== "undefined") {
-        es.close();
-        reopenLater();
-        return;
-      }
-      // Any other error is a transport drop, which the browser reconnects by
-      // itself (`onopen` clears the status), unless the answer was no stream:
-      // then it gives up and hides that answer, so ask bex-api for it.
-      if (es.readyState !== EVENT_SOURCE_CLOSED) return;
-      void readTailRefusal(url, asking.signal).then((lasting) => {
-        if (asking.signal.aborted) return;
-        if (lasting) setRefusal(lasting);
-        else reopenLater();
-      });
-    };
-
     return () => {
-      asking.abort();
-      if (retryTimer !== undefined) clearTimeout(retryTimer);
+      stopHandlingEnd();
       if (flushTimer !== undefined) clearTimeout(flushTimer);
       // Don't lose the trailing batch: on a retry or pause it belongs to the
       // same reader and must land; on a filter switch flushPending's stale
@@ -580,6 +616,29 @@ function newLogsWatchStart(lines: readonly LogLine[], since: string): string {
     : new Date(end - EMPTY_WATCH_LOOKBACK_MS).toISOString();
 }
 
+interface LogsWatch {
+  key: string;
+  found: boolean;
+  dismissed: boolean;
+  /** bex-api will not serve this watch: no more streams until the key changes. */
+  refused: boolean;
+  /** How many streams were opened again after one ended. */
+  reopened: number;
+}
+
+const NEW_WATCH: Omit<LogsWatch, "key"> = {
+  found: false,
+  dismissed: false,
+  refused: false,
+  reopened: 0,
+};
+
+/** A state update for the watch `key` names, ignored once another began. */
+const changeWatch =
+  (key: string, change: Partial<LogsWatch>) =>
+  (watch: LogsWatch): LogsWatch =>
+    watch.key === key ? { ...watch, ...change } : watch;
+
 /**
  * Render's "New logs in Live Tail" for bex's Live switch (w3/m528). Render
  * keeps a `logAdded` subscription open on a relative range and flags its
@@ -587,7 +646,9 @@ function newLogsWatchStart(lines: readonly LogLine[], since: string): string {
  * newest line on screen and closes it at the first line newer than its frozen
  * window's end. The lines on screen are never touched, and the API carries
  * only what came after them. `available` holds until Live, the range or a
- * filter changes, or `dismiss` hides it.
+ * filter changes, or `dismiss` hides it. A stream that ends reopens as the
+ * tail's does, and a lasting refusal ends the watch without a word: nobody
+ * picked Live tail (w4/876).
  */
 export function useNewLogsWatch({
   enabled,
@@ -599,28 +660,35 @@ export function useNewLogsWatch({
 }: UseNewLogsWatchOptions): { available: boolean; dismiss: () => void } {
   const { currentWorkspaceId } = useWorkspace();
   const start = newLogsWatchStart(lines, since);
-  const watched = (startTime: string) =>
+  const watched = (startTime: string, requestsFrom?: string) =>
     currentWorkspaceId
       ? subscribeUrl({
           ...subscription,
           ownerId: currentWorkspaceId,
           startTime,
+          requestsFrom,
         })
       : null;
-  const url = watched(start);
+  const firstUrl = watched(start);
+  // A reopened stream asks for the request lines of the gap, as the tail's
+  // does: the new line may be one of them.
+  const reopenUrl = watched(start, start);
   // The start is where the tail picks up, not what is watched: a Dismiss
   // outlives it.
   const key = JSON.stringify([enabled, resetKey, watched(""), since]);
-  const [watch, setWatch] = useState({ key, found: false, dismissed: false });
+  const [watch, setWatch] = useState<LogsWatch>({ key, ...NEW_WATCH });
   let current = watch;
   if (watch.key !== key) {
-    current = { key, found: false, dismissed: false };
+    current = { key, ...NEW_WATCH };
     setWatch(current);
   }
-  const { found, dismissed } = current;
+  const { found, dismissed, refused, reopened } = current;
+  const url = reopened > 0 ? reopenUrl : firstUrl;
+  const streakRef = useRef({ failures: 0 });
 
   useEffect(() => {
-    if (!enabled || !url || found || dismissed) return;
+    if (!enabled || !url || found || dismissed || refused) return;
+    if (reopened === 0) streakRef.current = { failures: 0 };
     let es: EventSourceLike;
     try {
       es = createEventSource(url);
@@ -629,6 +697,11 @@ export function useNewLogsWatch({
       // view is unaffected.
       return;
     }
+    const stopHandlingEnd = handleStreamEnd(es, url, {
+      streak: streakRef.current,
+      onRefusal: () => setWatch(changeWatch(key, { refused: true })),
+      reopen: () => setWatch(changeWatch(key, { reopened: reopened + 1 })),
+    });
     es.onmessage = (ev) => {
       let line: LogLine;
       try {
@@ -644,23 +717,27 @@ export function useNewLogsWatch({
       )
         return;
       es.close();
-      setWatch((previous) =>
-        previous.key === key ? { ...previous, found: true } : previous,
-      );
+      setWatch(changeWatch(key, { found: true }));
     };
-    // A terminal reason (an `event: error` frame with data) ends the watch;
-    // a bare transport drop reconnects on its own.
-    es.onerror = (ev) => {
-      if (ev && typeof ev.data !== "undefined") es.close();
+    return () => {
+      stopHandlingEnd();
+      es.close();
     };
-    return () => es.close();
-  }, [enabled, found, dismissed, url, key, since, start, createEventSource]);
+  }, [
+    enabled,
+    found,
+    dismissed,
+    refused,
+    reopened,
+    url,
+    key,
+    since,
+    start,
+    createEventSource,
+  ]);
 
   const dismiss = useCallback(
-    () =>
-      setWatch((previous) =>
-        previous.key === key ? { ...previous, dismissed: true } : previous,
-      ),
+    () => setWatch(changeWatch(key, { dismissed: true })),
     [key],
   );
   return { available: enabled && found && !dismissed, dismiss };

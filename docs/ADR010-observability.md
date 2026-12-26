@@ -37,6 +37,7 @@ Two backends sit behind the read verbs, each an injected source so the domain st
 
 - **After an error frame** the view opens the stream again after 1 second, doubling to at most 30 while streams keep ending, and starts over once one has stayed open for 30 seconds. A build's tail keeps its fixed 5 seconds. The lines on screen stay, and the reopened stream asks for the request lines of the gap as above.
 - **When no stream is answered** the `EventSource` hides the status, so the view asks the same URL once more with `fetch`. A 4xx other than 408 and 429 (access lost, a resource gone, a plan without the lines, a scope over the cap) stops the tail: "Live tail stopped: …" with the reason, until Live tail is picked again or the filters change. Anything else is tried again as above.
+- **A paused view's watch for "New logs in Live Tail" follows the same rule (w4/876, 2026-12-25),** and a refusal that stops it shows nothing, since the reader did not pick Live tail.
 - **The error frame carries no code.** Every lasting refusal also refuses the next stream before it opens, so its status is enough, and the frame other clients parse stays as it was.
 - **Render:** its dashboard's log socket reconnects with a growing delay and no attempt limit, and names no reason (public bundle, read 2026-12-25). The delays and the message are bex's choice.
 

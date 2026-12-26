@@ -821,10 +821,93 @@ describe("useNewLogsWatch", () => {
     expect(streams).toHaveLength(2);
   });
 
-  it("ends on a terminal error frame and survives a missing EventSource", () => {
-    renderHook(() => useNewLogsWatch(opts()));
-    act(() => streams[0].terminate("logs unavailable"));
-    expect(streams[0].closed).toBe(true);
+  describe("a stream the server ended", () => {
+    const fetchMock = vi.fn();
+    const wait = (ms: number) =>
+      act(async () => {
+        await vi.advanceTimersByTimeAsync(ms);
+      });
+    beforeEach(() => {
+      vi.useFakeTimers();
+      fetchMock.mockReset();
+      vi.stubGlobal("fetch", fetchMock);
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+    });
+
+    it("opens again after a passing error, and still brings the offer", async () => {
+      const { result } = renderHook(() => useNewLogsWatch(opts()));
+      act(() => streams[0].terminate("logs unavailable"));
+      expect(streams[0].closed).toBe(true);
+      await wait(1000);
+      expect(streams).toHaveLength(2);
+      // The request lines of the gap are asked for: one may be the new line.
+      const replay = (stream: FakeEventSource) =>
+        new URL(stream.url, "http://x").searchParams.get("replayRequests");
+      expect(replay(streams[0])).toBe("false");
+      expect(replay(streams[1])).toBe(startOf(streams[1]));
+
+      fetchMock.mockResolvedValue(new Response(null, { status: 503 }));
+      act(() => streams[1].refuse());
+      await wait(1999);
+      expect(streams).toHaveLength(2);
+      await wait(1);
+      expect(streams).toHaveLength(3);
+      act(() => streams[2].frame(renderLog("30")));
+      expect(result.current.available).toBe(false);
+      act(() => streams[2].frame(renderLog("31")));
+      expect(result.current.available).toBe(true);
+    });
+
+    it("opens no more after a lasting refusal, until the range changes", async () => {
+      const { result, rerender } = renderHook(
+        (props: Partial<UseNewLogsWatchOptions>) =>
+          useNewLogsWatch(opts(props)),
+        { initialProps: {} },
+      );
+      fetchMock.mockResolvedValue(
+        Response.json({ message: "forbidden" }, { status: 403 }),
+      );
+      act(() => streams[0].refuse());
+      await wait(10 * 60_000);
+      rerender({ lines: [shown("2026-07-05T10:36:20.000Z")] });
+      expect(streams).toHaveLength(1);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(result.current.available).toBe(false);
+      rerender({ resetKey: "4h" });
+      expect(streams).toHaveLength(2);
+    });
+
+    it("keeps a Dismiss across a reopened stream", async () => {
+      const { result } = renderHook(() => useNewLogsWatch(opts()));
+      act(() => streams[0].terminate("logs unavailable"));
+      await wait(1000);
+      act(() => streams[1].frame(renderLog("31")));
+      act(() => result.current.dismiss());
+      await wait(10 * 60_000);
+      expect(result.current.available).toBe(false);
+      expect(streams).toHaveLength(2);
+    });
+
+    it("opens none after a Dismiss or an unmount while it waits", async () => {
+      const { result, unmount } = renderHook(() => useNewLogsWatch(opts()));
+      act(() => streams[0].terminate("logs unavailable"));
+      act(() => result.current.dismiss());
+      await wait(10 * 60_000);
+      expect(streams).toHaveLength(1);
+      unmount();
+
+      const other = renderHook(() => useNewLogsWatch(opts()));
+      act(() => streams[1].terminate("logs unavailable"));
+      other.unmount();
+      await wait(10 * 60_000);
+      expect(streams).toHaveLength(2);
+    });
+  });
+
+  it("survives a missing EventSource", () => {
     const { result } = renderHook(() =>
       useNewLogsWatch(
         opts({
