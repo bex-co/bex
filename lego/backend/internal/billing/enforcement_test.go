@@ -491,3 +491,62 @@ func TestEnforceStacksDunningBesideExistingHolds(t *testing.T) {
 		t.Fatalf("platform-only: suspenders=%v after the turn, want [billing]", suspends)
 	}
 }
+
+// A datastore's suspension is a set of platform holds, as an App's is:
+// recovering dunning's hold resumes the database only when no other hold
+// (the free-plan expiry's, storage-full's) remains, and lifts only its own
+// mark either way.
+func TestRecoveryKeepsAnotherDatastoreHold(t *testing.T) {
+	ctx := context.Background()
+	scheme := runtime.NewScheme()
+	_ = appv1alpha1.AddToScheme(scheme)
+	labels := map[string]string{core.LabelTenant: "tea-a"}
+	cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(
+		&appv1alpha1.Database{ObjectMeta: metav1.ObjectMeta{Name: "expired", Namespace: "apps", Labels: labels}},
+		&appv1alpha1.Database{ObjectMeta: metav1.ObjectMeta{Name: "full", Namespace: "apps", Labels: labels}},
+	).Build()
+	capture := &enforcementCapture{entries: map[string]store.BillingEnforcement{}}
+	enforcer := &KubernetesEnforcer{Client: cl, Store: capture, Namespace: "apps", Clock: func() time.Time {
+		return time.Date(2026, 12, 4, 1, 0, 0, 0, time.UTC)
+	}}
+	if err := enforcer.Enforce(ctx, store.BillingLifecycle{WorkspaceID: "tea-a", TransitionVersion: 1}); err != nil {
+		t.Fatal(err)
+	}
+	// The free-plan expiry and the storage-full operator land their holds
+	// beside dunning's.
+	for name, mark := range map[string]string{
+		"expired": core.AnnotFreeExpirySuspended,
+		"full":    appv1alpha1.AnnotationStorageFullSuspended,
+	} {
+		var db appv1alpha1.Database
+		if err := cl.Get(ctx, client.ObjectKey{Namespace: "apps", Name: name}, &db); err != nil {
+			t.Fatal(err)
+		}
+		base := db.DeepCopy()
+		db.Annotations[mark] = "hold"
+		if err := cl.Patch(ctx, &db, client.MergeFrom(base)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := enforcer.Recover(ctx, store.BillingLifecycle{WorkspaceID: "tea-a"}); err != nil {
+		t.Fatal(err)
+	}
+	for name, mark := range map[string]string{
+		"expired": core.AnnotFreeExpirySuspended,
+		"full":    appv1alpha1.AnnotationStorageFullSuspended,
+	} {
+		var db appv1alpha1.Database
+		if err := cl.Get(ctx, client.ObjectKey{Namespace: "apps", Name: name}, &db); err != nil {
+			t.Fatal(err)
+		}
+		if !db.Spec.Suspended {
+			t.Errorf("%s: recovery resumed a database %s still suspends", name, mark)
+		}
+		if db.Annotations[BillingEnforcementAnnotation] != "" {
+			t.Errorf("%s: recovery left its own mark %q", name, db.Annotations[BillingEnforcementAnnotation])
+		}
+		if db.Annotations[mark] == "" {
+			t.Errorf("%s: recovery dropped the other hold's mark", name)
+		}
+	}
+}

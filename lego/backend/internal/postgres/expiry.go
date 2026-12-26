@@ -182,16 +182,40 @@ func freeExpiredReason(expiresAt time.Time) string {
 		expiresAt.Format(time.RFC3339), expiresAt.Add(FreeExpiryGrace).Format(time.RFC3339))
 }
 
+// otherPlatformHoldMarks are a Database's platform suspension holds besides
+// the free-plan expiry's own: billing enforcement's and the operator's
+// storage-full suspension. A Database's suspension is a set of holds, as an
+// App's is (appv1alpha1.LiftSuspension): lifting one hold resumes the
+// database only when no other remains. The owner's hold carries no mark and
+// is never in this set, so it is kept by the absence of the expiry's mark
+// where a lift site tests it, never by these marks.
+var otherPlatformHoldMarks = []string{
+	core.AnnotBillingEnforcement,
+	appv1alpha1.AnnotationStorageFullSuspended,
+}
+
+// heldByOtherPlatformHold reports whether a platform hold besides the
+// free-plan expiry's suspends d.
+func heldByOtherPlatformHold(d *appv1alpha1.Database) bool {
+	for _, mark := range otherPlatformHoldMarks {
+		if d.Annotations[mark] != "" {
+			return true
+		}
+	}
+	return false
+}
+
 // SyncFreeClock applies a plan change to the expiry state, inside the same
 // write as the plan. A change to a paid plan drops the clock and the stages,
-// and resumes a suspension the expiry made; a change from paid to free starts
-// a new 30-day clock at now.
+// and resumes a suspension the expiry made unless another platform hold
+// still suspends the database; a change from paid to free starts a new
+// 30-day clock at now.
 func SyncFreeClock(fromPlan string, d *appv1alpha1.Database, now time.Time) {
 	wasFree, isFree := isFreePlan(fromPlan), isFreePlan(d.Spec.Plan)
 	if wasFree == isFree {
 		return
 	}
-	if d.Annotations[annotationFreeExpirySuspended] != "" {
+	if d.Annotations[annotationFreeExpirySuspended] != "" && !heldByOtherPlatformHold(d) {
 		d.Spec.Suspended = false
 	}
 	delete(d.Annotations, annotationFreeExpiry)
@@ -287,7 +311,12 @@ func (w *FreeExpirySweeper) advance(ctx context.Context, d *appv1alpha1.Database
 		return w.delete(ctx, d, expiresAt)
 	}
 	metav1.SetMetaDataAnnotation(&d.ObjectMeta, annotationFreeExpiry, freeExpiryStageNames[due]+"@"+expiresAt.Format(time.RFC3339))
-	if due >= stageExpired && !d.Spec.Suspended {
+	// The expired stage lands its hold beside another platform hold's, so
+	// lifting that hold cannot resume an expired database: the stage claim
+	// above is what later sweeps compare against, and a mark skipped here
+	// would never be written again. A suspension no mark explains is the
+	// owner's, and takes no expiry mark: an upgrade must not resume it.
+	if due >= stageExpired && (!d.Spec.Suspended || heldByOtherPlatformHold(d)) {
 		d.Spec.Suspended = true
 		metav1.SetMetaDataAnnotation(&d.ObjectMeta, annotationFreeExpirySuspended, "true")
 	}

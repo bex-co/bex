@@ -154,6 +154,21 @@ func setSuspended(obj client.Object, suspended bool) {
 	}
 }
 
+// heldByOtherDatastoreHold reports whether a platform hold besides billing
+// enforcement's suspends obj: the free-plan expiry's or the operator's
+// storage-full suspension, both Database marks. A Key Value has no other
+// platform hold. The owner's mark-less suspension is not read here:
+// enforcement never claims a datastore suspended without its marker (the
+// enforceOne early return), so no recovery of its own runs against one.
+func heldByOtherDatastoreHold(obj client.Object) bool {
+	if _, ok := obj.(*appv1alpha1.Database); !ok {
+		return false
+	}
+	annotations := obj.GetAnnotations()
+	return annotations[core.AnnotFreeExpirySuspended] != "" ||
+		annotations[appv1alpha1.AnnotationStorageFullSuspended] != ""
+}
+
 // enforceOne applies suspended intent to one CR under the marker protocol: a
 // datastore the tenant or operator suspended themselves carries no marker and
 // is left alone (one boolean holds no second mark to stack), one already
@@ -327,10 +342,18 @@ func (e *KubernetesEnforcer) recoverOne(ctx context.Context, entry store.Billing
 		}
 		a.LiftSuspension(BillingEnforcementAnnotation)
 	} else {
+		// A datastore's suspension is a set of platform holds, as an
+		// App's is: recovery lifts only its own mark, and resumes the
+		// datastore only when no other hold remains — a free-plan
+		// expiry's or the operator's storage-full suspension on a
+		// Database (a Key Value has no other platform hold). Deleting
+		// its own mark makes the test below read the remaining holds.
 		annotations := obj.GetAnnotations()
 		delete(annotations, BillingEnforcementAnnotation)
 		obj.SetAnnotations(annotations)
-		setSuspended(obj, false)
+		if !heldByOtherDatastoreHold(obj) {
+			setSuspended(obj, false)
+		}
 	}
 	if err := e.Client.Patch(ctx, obj, base); err != nil {
 		return err
