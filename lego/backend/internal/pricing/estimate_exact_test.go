@@ -195,6 +195,27 @@ func TestEstimateExactRateHalfCentLines(t *testing.T) {
 			wantTotal: "0.00",
 		},
 		{
+			// A Postgres instance bills its per-tier Stripe meter: the
+			// q12 price times the seconds. At 131400 s the float product
+			// lands over the half cent and read 67c; the meter bills 66c.
+			name: "postgres instances the float product reads over",
+			rows: []store.UsageSummaryRow{
+				{ServiceID: "db", Kind: store.UsageKindInstanceSeconds, Tier: "basic-1gb", ResourceKind: store.ResourceKindPostgres, Total: 131400},
+			},
+			want:      map[string]string{store.UsageKindInstanceSeconds: "0.66"},
+			wantTotal: "0.66",
+		},
+		{
+			// At 26280 s the float product lands under the half cent and
+			// read 38c; the meter bills 39c.
+			name: "postgres instances the float product reads under",
+			rows: []store.UsageSummaryRow{
+				{ServiceID: "db", Kind: store.UsageKindInstanceSeconds, Tier: "pro-4gb", ResourceKind: store.ResourceKindPostgres, Total: 26280},
+			},
+			want:      map[string]string{store.UsageKindInstanceSeconds: "0.39"},
+			wantTotal: "0.39",
+		},
+		{
 			name: "sandbox cpu at an exact half cent",
 			rows: []store.UsageSummaryRow{
 				{ServiceID: "sbx", Kind: store.UsageKindSandboxCPUSeconds, ResourceKind: store.ResourceKindSandbox, Total: 1500},

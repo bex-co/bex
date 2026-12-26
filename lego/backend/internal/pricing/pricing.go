@@ -68,7 +68,13 @@ type Sheet struct {
 	// computeMicroUSD is the same for each paid App service tier, for the
 	// cron job minimum (ServiceInstanceMicroUSD).
 	computeMicroUSD map[string]*big.Rat
-	bandwidth       float64 // $/byte for egress_bytes
+	// postgresUSD is each paid Postgres tier's rate in USD per second,
+	// exact, for pricing instance_seconds estimate lines at the basis
+	// their per-tier Stripe meter charges (the q12 unit_amount_decimal),
+	// as buildUSD does for build_seconds. No micro-USD consumer prices a
+	// Postgres instance, so the meter price is the bill.
+	postgresUSD map[string]*big.Rat
+	bandwidth   float64 // $/byte for egress_bytes
 	// bandwidthPerGiB is the bandwidth rate in $/GiB on its shortest decimal
 	// spelling ($0.015), exact, for pricing egress estimate lines and
 	// BandwidthCents. The per-byte float's shortest spelling truncates the
@@ -1180,9 +1186,10 @@ func MicroUSDLineCents(micro int64) int64 {
 // instances, the sandbox kinds, datastore storage, and egress, which
 // rounds direct instead: a byte is finer than the micro-USD window, so
 // snapping would round up quantities a byte under a half-cent boundary
-// that the bill rounds down; build, disk and custom-domain seconds round
-// direct at their Stripe meters' q12 basis instead (stripeLineCents),
-// the two-stage snap reading a cent over the bill they charge); ok is
+// that the bill rounds down; build, disk and custom-domain seconds and
+// a Postgres's instance seconds round direct at their Stripe meters' q12
+// basis instead (stripeLineCents), the two-stage snap reading a cent over
+// the bill they charge); ok is
 // false for a
 // kind with no exact
 // rate, a non-positive quantity, or a sheet that prices none, and the
@@ -1215,6 +1222,13 @@ func (s *Sheet) exactLineCents(kind, tier, resourceKind string, qty int64) (int6
 			rateMicro = s.computeMicroUSD[tier]
 		case store.ResourceKindKeyValue:
 			rateMicro = s.keyvalueMicroUSD[tier]
+		case store.ResourceKindPostgres:
+			// Mirrors the meter: a Postgres instance bills its per-tier
+			// Stripe meter (seconds at the q12 price), as build_seconds
+			// does; the float product lands on the wrong side of
+			// half-cent boundaries (131400 basic-1gb seconds read 67c
+			// for a 66c bill, 26280 pro-4gb seconds 38c for 39c).
+			return s.stripeLineCents(s.postgresUSD[tier], qty, 1)
 		}
 	case store.UsageKindCronInstanceSeconds:
 		if resourceKind == store.ResourceKindService {
@@ -1613,6 +1627,16 @@ func parseSheet(raw []byte) (*Sheet, error) {
 			return nil, fmt.Errorf("postgres entry has empty tier")
 		}
 		s.postgres[e.Tier] = e.USDPerSecond
+		if e.USDPerSecond > 0 {
+			r, ok := new(big.Rat).SetString(strconv.FormatFloat(e.USDPerSecond, 'f', -1, 64))
+			if !ok {
+				return nil, fmt.Errorf("postgres tier %s has a non-finite rate", e.Tier)
+			}
+			if s.postgresUSD == nil {
+				s.postgresUSD = map[string]*big.Rat{}
+			}
+			s.postgresUSD[e.Tier] = r
+		}
 	}
 	for _, e := range f.KeyValue {
 		if e.Tier == "" {
