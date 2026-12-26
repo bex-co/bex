@@ -18,7 +18,10 @@ package store
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
 	"crypto/subtle"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -118,6 +121,7 @@ type MembershipGranter interface {
 //	POST /v1/tenants  GET /v1/tenants
 //	POST /v1/apps     GET /v1/apps   GET|DELETE /v1/apps/{id}
 //	POST /v1/domains
+//	GET  /v1/sandbox-tenants         (lookup bearer or the control-plane token)
 func (a *API) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
@@ -148,11 +152,11 @@ func (a *API) Handler() http.Handler {
 	v1.HandleFunc("GET /v1/apps/{id}", a.getApp)
 	v1.HandleFunc("DELETE /v1/apps/{id}", a.deleteApp)
 	v1.HandleFunc("POST /v1/domains", a.createDomain)
-	// The OpenSandbox HTTP tenant provider (w3/m32 t006): the server presents the
-	// CP bearer as its Authorization auth_token (passing a.bearer) plus the
-	// caller's OPEN-SANDBOX-API-KEY, and this resolves the key to its namespace.
-	v1.HandleFunc("GET /v1/sandbox-tenants", a.sandboxTenant)
 	mux.Handle("/v1/", a.bearer(v1))
+	// The OpenSandbox HTTP tenant provider (w3/m32 t006): the server presents
+	// its lookup bearer as its Authorization auth_token plus the caller's
+	// OPEN-SANDBOX-API-KEY, and this resolves the key to its namespace.
+	mux.Handle("GET /v1/sandbox-tenants", a.lookupBearer(http.HandlerFunc(a.sandboxTenant)))
 	return mux
 }
 
@@ -683,11 +687,11 @@ func (a *API) kick() {
 
 // sandboxTenant is the OpenSandbox HTTP tenant provider endpoint (OSEP-0014,
 // w3/m32 t006, ADR042 D4). The server GETs this with the caller's per-workspace
-// key in the OPEN-SANDBOX-API-KEY header; it is already behind a.bearer (the
-// server sends the CP token as its Authorization auth_token), so this trusts the
-// header and resolves the key to the workspace's `<ws>-sandbox` namespace. The
-// server then auto-scopes every lifecycle op to that namespace — a stolen key
-// cannot cross tenants even if bex-api mis-stamps a request.
+// key in the OPEN-SANDBOX-API-KEY header; it is already behind a.lookupBearer
+// (the server sends its lookup bearer as its Authorization auth_token), so this
+// trusts the header and resolves the key to the workspace's `<ws>-sandbox`
+// namespace. The server then auto-scopes every lifecycle op to that namespace —
+// a stolen key cannot cross tenants even if bex-api mis-stamps a request.
 //
 // Contract (matches opensandbox_server/tenants/http_provider.py): 200
 // {"namespace","ttl"}; 401 {"code":"UNAUTHORIZED"} for an unknown key.
@@ -721,6 +725,43 @@ func (a *API) bearer(h http.Handler) http.Handler {
 		got := []byte(r.Header.Get("Authorization"))
 		want := []byte("Bearer " + a.Token)
 		if subtle.ConstantTimeCompare(got, want) != 1 {
+			core.WriteJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
+			return
+		}
+		h.ServeHTTP(w, r)
+	})
+}
+
+// sandboxTenantLookupPurpose separates the lookup bearer from every other value
+// derived from BEX_CP_TOKEN. scripts/ops/lib/opensandbox_lookup_token.py
+// derives the same bearer with the same string; change both together.
+const sandboxTenantLookupPurpose = "bex-opensandbox-tenant-lookup-v1"
+
+// SandboxTenantLookupToken is the bearer the OpenSandbox lifecycle server
+// presents on GET /v1/sandbox-tenants: hex(HMAC-SHA256(cpToken, purpose)). It
+// opens that one read and nothing else, and the control-plane token cannot be
+// recovered from it, so the third-party server never holds BEX_CP_TOKEN
+// (ADR042 § Security principals and fail-closed rules).
+func SandboxTenantLookupToken(cpToken string) string {
+	mac := hmac.New(sha256.New, []byte(cpToken))
+	mac.Write([]byte(sandboxTenantLookupPurpose))
+	return hex.EncodeToString(mac.Sum(nil))
+}
+
+// lookupBearer gates the tenant lookup behind the lookup bearer or the
+// control-plane token itself. The control-plane token is still accepted here
+// because a server that has not yet been handed the lookup bearer, or one put
+// back by a revert, presents it; that grants its holder nothing it lacks. Open
+// when Token is empty, like a.bearer (the BEX_CP_INSECURE=1 dev override).
+func (a *API) lookupBearer(h http.Handler) http.Handler {
+	if a.Token == "" {
+		return h
+	}
+	lookup := []byte("Bearer " + SandboxTenantLookupToken(a.Token))
+	cp := []byte("Bearer " + a.Token)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got := []byte(r.Header.Get("Authorization"))
+		if subtle.ConstantTimeCompare(got, lookup)|subtle.ConstantTimeCompare(got, cp) != 1 {
 			core.WriteJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
 			return
 		}

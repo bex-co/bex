@@ -1239,14 +1239,17 @@ jobs:
       - name: install shared-filesystems store volume key
         run: bash scripts/ops/sfs-store-secret.sh
 
-      # The lifecycle server reuses the already-custodied internal control-plane
-      # bearer, but receives it through a namespace-local out-of-band Secret.
-      # Git owns the Secret reference and all non-secret config; CI never prints
-      # or commits the token bytes.
+      # The lifecycle server presents a tenant-lookup bearer derived from the
+      # internal control-plane token, through a namespace-local out-of-band
+      # Secret. Git owns the Secret reference and all non-secret config; CI never
+      # prints or commits either value. Here it is only created on a fresh
+      # cluster, so the server can start: an existing Secret is rewritten after
+      # "roll bex onto the freshly-pushed image", once bex-api runs a release
+      # that accepts what it holds (scripts/gitops-checks pins the order).
       - name: mirror OpenSandbox control-plane credential
         run: |
           timeout 300 bash -c 'until kubectl get namespace opensandbox-system >/dev/null 2>&1; do sleep 5; done'
-          bash scripts/ops/opensandbox-server-secret.sh
+          bash scripts/ops/opensandbox-server-secret.sh --if-absent
 
       # The OpenSandbox Applications are independent Argo children, so waiting
       # only for bex/dashboard can report a green deployment while the sandbox
@@ -1482,6 +1485,7 @@ jobs:
       # if: always(): the rollout must be checked even when earlier idempotent
       # steps fail (e.g. kubelet TLS cert expiry blocking exec/port-forward).
       - name: roll bex onto the freshly-pushed image
+        id: roll_bex
         if: ${{ always() && steps.app_kubeconfig.outcome == 'success' && env.SUPERSEDED != 'true' }}
         run: |
           bash scripts/ops/operator-pins.sh operator \
@@ -1511,6 +1515,17 @@ jobs:
           # replace the Machine (docs/runbooks/node-fence.md). Argo moves it
           # to the new digest itself, as drain-guard.
           kubectl -n bex-capi rollout status deploy/bex-node-fence --timeout=600s
+
+      # The lifecycle server's Secret is rewritten only now that bex-api runs
+      # this release, so the server never holds a bearer the running bex-api
+      # refuses. The Secret changes only when its value does; then the stamp on
+      # the pod template rolls the server once, and this waits for it.
+      - name: write the OpenSandbox tenant-lookup credential
+        if: ${{ always() && steps.roll_bex.outcome == 'success' }}
+        timeout-minutes: 8
+        run: |
+          bash scripts/ops/opensandbox-server-secret.sh
+          kubectl -n opensandbox-system rollout status deploy/opensandbox-server --timeout=300s
 
       # The infra workflow may be waiting to enable PROXY protocol on the two
       # raw datastore listeners. Do not report this deploy successful until

@@ -704,6 +704,15 @@ agent_secret() {
   cat "$f"
 }
 
+# agent_sandbox_lookup_token — the tenant-lookup bearer the OpenSandbox server
+# presents to bex-api, derived from cp.token as on a cluster
+# (scripts/ops/opensandbox-server-secret.sh). It opens GET /v1/sandbox-tenants
+# and nothing else.
+agent_sandbox_lookup_token() {
+  agent_secret cp.token >/dev/null
+  python3 -I scripts/ops/lib/opensandbox_lookup_token.py "$AGENTDIR/cp.token"
+}
+
 # Resolve the host-reachable IPv4 from the CAPD control-plane container. A
 # host-network proxy on that node can reach it even though ordinary Pods cannot;
 # those Pods use the proxy's stable kube-system Service instead.
@@ -783,7 +792,8 @@ start_api() {
     # calls requiredEnv("BEX_OPENFGA_URL") and re-checks the session relation at
     # ticket redemption, so bex-api must write its tuples to the SAME store or
     # every attach is denied. Likewise BEX_CP_TOKEN, because the OpenSandbox
-    # tenant provider authenticates to the control-plane API with it.
+    # tenant provider authenticates to the control-plane API with the lookup
+    # bearer derived from it (agent_sandbox_lookup_token).
     env_args+=(
       BEX_CP_TOKEN="$(agent_secret cp.token)"
       BEX_OPENFGA_URL="http://localhost:$OPENFGA_PORT"
@@ -1395,11 +1405,11 @@ cmd_agent_up() {
   echo "==> snapshot registry (the shared Zot: a paused sandbox's disk, a stopped turn's retained image)"
   agent_snapshot_registry
   kubectl label ns opensandbox-system "app.bex.co/dev-env=$DEV_NS" --overwrite >/dev/null
-  # The control-plane token is substituted here rather than in render() so it
+  # The tenant-lookup bearer is substituted here rather than in render() so it
   # never reaches a template that any other manifest path renders.
   kubectl -n opensandbox-system create configmap opensandbox-config \
     --from-file=sandbox-local.toml=<(render "$AGENT_TEMPLATES/sandbox-local.toml" |
-      sed "s|__BEX_CP_TOKEN__|$(agent_secret cp.token)|g") \
+      sed "s|__BEX_CP_TOKEN__|$(agent_sandbox_lookup_token)|g") \
     --from-file=batchsandbox-template.yaml="$AGENT_TEMPLATES/batchsandbox-template.local.yaml" \
     --dry-run=client -o yaml | kubectl apply -f - >/dev/null
   render "$AGENT_TEMPLATES/opensandbox-server.yaml" | kubectl apply -f - >/dev/null

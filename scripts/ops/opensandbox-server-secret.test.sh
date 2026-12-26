@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
-# Tests for the two scripted restarts of the OpenSandbox lifecycle server that
-# a deploy used to make unconditionally (w8/248). The server is one Recreate
-# replica, so each restart is a window with no sandbox API. No cluster: kubectl
-# is a stub on PATH.
+# Tests for the lifecycle server's Secret mirror: it hands the server the
+# tenant-lookup bearer derived from the control-plane token, never the token
+# itself, and --if-absent leaves an existing Secret alone. Also tests the two
+# scripted restarts of the server that a deploy used to make unconditionally
+# (w8/248): the server is one Recreate replica, so each restart is a window
+# with no sandbox API. No cluster: kubectl is a stub on PATH.
 #
 #   bash scripts/ops/opensandbox-server-secret.test.sh
 set -uo pipefail
@@ -14,6 +16,10 @@ STUBS="$(mktemp -d)"
 trap 'rm -rf "$STUBS"' EXIT
 LOG="$STUBS/calls.log"
 TOKEN="stub-control-plane-token-0123456789abcdef"
+# hex(HMAC-SHA256(TOKEN, "bex-opensandbox-tenant-lookup-v1")), the vector
+# lego/backend/internal/store's TestSandboxTenantLookupTokenVector pins too.
+LOOKUP="73e41bc43c69f5266c515b6a6ec17d22133976dcec9d67e5d5d2ddd4494f2481"
+MIRRORED="$STUBS/mirrored"
 
 cat >"$STUBS/kubectl" <<'EOF_STUB'
 #!/usr/bin/env bash
@@ -21,7 +27,12 @@ printf '%s\n' "$*" >>"$STUB_LOG"
 case "$*" in
   "get namespace "*) exit 0 ;;
   *"get secret bex-control-plane"*) printf '%s' "$STUB_TOKEN" | base64 | tr -d '\n'; exit 0 ;;
-  *"create secret generic"*) echo "kind: Secret"; exit 0 ;;
+  *"get secret opensandbox-server-auth --ignore-not-found -o name") [ "${STUB_SECRET_EXISTS:-0}" = 1 ] && echo secret/opensandbox-server-auth; exit 0 ;;
+  *"create secret generic"*)
+    for arg in "$@"; do
+      case "$arg" in --from-file=cp_token=*) cat "${arg#--from-file=cp_token=}" >"$STUB_MIRRORED" ;; esac
+    done
+    echo "kind: Secret"; exit 0 ;;
   "apply -f -") cat >/dev/null; exit 0 ;;
   *"get secret opensandbox-server-auth -o jsonpath={.data.api_key}") printf '%s' "${STUB_LEGACY_KEY:-}"; exit 0 ;;
   *"patch secret opensandbox-server-auth"*) exit 0 ;;
@@ -42,16 +53,53 @@ bad() {
   FAILURES=$((FAILURES + 1))
 }
 
-# mirror [ENV=VALUE ...]: run the script against the stub; sets $out and $rc.
+# mirror [ENV=VALUE ...] [-- ARG ...]: run the script against the stub; sets
+# $out and $rc.
 mirror() {
+  local envs=()
+  while [ $# -gt 0 ] && [ "$1" != -- ]; do envs+=("$1"); shift; done
+  [ "${1:-}" = -- ] && shift
   : >"$LOG"
-  out="$(env PATH="$STUBS:$PATH" STUB_LOG="$LOG" STUB_TOKEN="$TOKEN" "$@" bash "$SCRIPT" 2>&1)"
+  : >"$MIRRORED"
+  out="$(env PATH="$STUBS:$PATH" STUB_LOG="$LOG" STUB_TOKEN="$TOKEN" STUB_MIRRORED="$MIRRORED" ${envs[@]+"${envs[@]}"} bash "$SCRIPT" "$@" 2>&1)"
   rc=$?
 }
 
-# --- the Secret mirror stamps the pod template; it never restarts the server ---
+# --- the Secret holds the lookup bearer, never the control-plane token ---
 mirror
 [ "$rc" -eq 0 ] && ok "mirrors the credential" || bad "mirror exited $rc: $out"
+[ "$(cat "$MIRRORED")" = "$LOOKUP" ] \
+  && ok "the Secret holds the lookup bearer derived from the token" \
+  || bad "the Secret does not hold the lookup bearer"
+grep -qF "$TOKEN" "$MIRRORED" \
+  && bad "the Secret holds the control-plane token" \
+  || ok "the Secret does not hold the control-plane token"
+{ grep -qF "$LOOKUP" "$LOG" || grep -qF "$LOOKUP" <<<"$out"; } \
+  && bad "the lookup bearer reached a command line or the output" \
+  || ok "the lookup bearer stays off command lines and output"
+
+# --- --if-absent: a fresh cluster gets the bearer; an existing Secret is kept ---
+mirror -- --if-absent
+[ "$rc" -eq 0 ] && [ "$(cat "$MIRRORED")" = "$LOOKUP" ] \
+  && ok "--if-absent writes the lookup bearer when the Secret is missing" \
+  || bad "--if-absent did not write a missing Secret (exit $rc): $out"
+mirror STUB_SECRET_EXISTS=1 -- --if-absent
+if [ "$rc" -eq 0 ] && ! grep -qE 'create secret|apply -f|patch |get secret bex-control-plane' "$LOG" && [ ! -s "$MIRRORED" ]; then
+  ok "--if-absent leaves an existing Secret and the server untouched"
+else
+  bad "--if-absent touched an existing Secret (exit $rc): $(cat "$LOG")"
+fi
+mirror STUB_TOKEN=short-token
+[ "$rc" -ne 0 ] && grep -qF 'unsupported format' <<<"$out" && ! grep -q 'create secret' "$LOG" \
+  && ok "a control-plane token of an unsupported format is refused" \
+  || bad "a control-plane token of an unsupported format was not refused (exit $rc)"
+mirror -- --rotate
+[ "$rc" -eq 2 ] && ! grep -q 'secret' "$LOG" \
+  && ok "an unknown argument is refused before any change" \
+  || bad "an unknown argument was not refused (exit $rc)"
+
+# --- the Secret mirror stamps the pod template; it never restarts the server ---
+mirror
 grep -qF 'patch deployment/opensandbox-server --type=merge' "$LOG" \
   && grep -qF '"bex.co/cp-token-secret-version":"4711"' "$LOG" \
   && ok "stamps the Secret's version on the pod template" \

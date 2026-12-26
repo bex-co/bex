@@ -163,6 +163,8 @@ assert "reverse-hop bridge is control-plane host-networked" \
   "grep -q 'hostNetwork: true' scripts/dev-env/agent/host-api.yaml"
 assert "OpenSandbox uses the in-cluster reverse-hop Service" \
   "grep -q '__AGENT_HOST_API_HOST__:__AGENT_HOST_API_PORT__' scripts/dev-env/agent/sandbox-local.toml"
+assert "OpenSandbox is handed the tenant-lookup bearer, never the control-plane token" \
+  "grep -qF 's|__BEX_CP_TOKEN__|\$(agent_sandbox_lookup_token)|g' scripts/dev-env.sh && ! grep -qF 's|__BEX_CP_TOKEN__|\$(agent_secret' scripts/dev-env.sh"
 assert "ssh-gateway uses the in-cluster reverse-hop Service" \
   "grep -q '__AGENT_HOST_API_HOST__:__AGENT_HOST_API_PORT__' scripts/dev-env/agent/ssh-gateway.yaml"
 # w22/m402 t006, w22/141: bex-api is a host process here, so a verb the gateway

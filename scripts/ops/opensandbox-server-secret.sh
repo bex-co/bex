@@ -1,33 +1,60 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Mirror the internal bex-api control-plane bearer into the lifecycle server's
-# namespace without printing it or committing it to Git. The source Secret is
-# the canonical credential installed by cp-token-secret.sh; this copy exists so
-# opensandbox-system cannot read any Secret from bex-system at runtime.
+# Install the lifecycle server's tenant-lookup bearer in its own namespace
+# without printing it or committing it to Git. The bearer is derived from the
+# canonical control-plane token that cp-token-secret.sh installs
+# (lib/opensandbox_lookup_token.py): it opens GET /v1/sandbox-tenants and no
+# other control-plane route, and the token cannot be recovered from it. The
+# Secret's key and the config marker keep their old names, cp_token and
+# __BEX_CP_TOKEN__.
+#
+#   opensandbox-server-secret.sh              write the bearer (run once bex-api
+#                                             runs a release that accepts it)
+#   opensandbox-server-secret.sh --if-absent  write it only when the Secret does
+#                                             not exist yet (a fresh cluster)
+#
+# A bex-api built before the lookup bearer refuses it, so pinning bex-api back
+# by hand to such an image breaks every sandbox lookup: revert the change
+# through Git instead, whose deploy writes back what that release accepts
+# (ADR042 § Security principals and fail-closed rules).
 
 source_namespace="${BEX_SYSTEM_NAMESPACE:-bex-system}"
 target_namespace="${BEX_OPENSANDBOX_NAMESPACE:-opensandbox-system}"
 source_secret="${BEX_CP_SECRET:-bex-control-plane}"
 target_secret="${BEX_OPENSANDBOX_AUTH_SECRET:-opensandbox-server-auth}"
 
-command -v kubectl >/dev/null || { echo "missing required command: kubectl" >&2; exit 1; }
+if_absent=0
+case "${1:-}" in
+  "") ;;
+  --if-absent) if_absent=1 ;;
+  *) echo "usage: $0 [--if-absent]" >&2; exit 2 ;;
+esac
+
+for command in kubectl python3; do
+  command -v "$command" >/dev/null || { echo "missing required command: $command" >&2; exit 1; }
+done
 
 kubectl get namespace "$target_namespace" >/dev/null
-token_file="$(mktemp)"
-trap 'rm -f "$token_file"' EXIT
-chmod 600 "$token_file"
+if [ "$if_absent" = 1 ] \
+  && [ -n "$(kubectl -n "$target_namespace" get secret "$target_secret" --ignore-not-found -o name)" ]; then
+  echo "kept $target_secret in namespace $target_namespace"
+  exit 0
+fi
+
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+token_file="$work/token"
+lookup_file="$work/lookup"
 
 kubectl -n "$source_namespace" get secret "$source_secret" \
   -o jsonpath='{.data.token}' | base64 --decode >"$token_file"
 
-if ! grep -Eq '^[A-Za-z0-9._~-]{32,256}$' "$token_file"; then
-  echo "source control-plane token has an unsupported format" >&2
-  exit 1
-fi
+# Both values stay in files: neither reaches a command line or the output.
+python3 -I "$(dirname -- "${BASH_SOURCE[0]}")/lib/opensandbox_lookup_token.py" "$token_file" >"$lookup_file"
 
 kubectl -n "$target_namespace" create secret generic "$target_secret" \
-  --from-file=cp_token="$token_file" \
+  --from-file=cp_token="$lookup_file" \
   --dry-run=client -o yaml | kubectl apply -f - >/dev/null
 
 # The hand-applied pre-m35 Secret also carried one shared lifecycle api_key.

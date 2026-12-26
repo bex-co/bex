@@ -342,7 +342,7 @@ spec:
 # bex-api, so without this the tenant lookup times out and every sandbox op fails
 # TENANT_PROVIDER_UNAVAILABLE. Scoped tightly: only the opensandbox-server pod in
 # opensandbox-system, only the CP port. It does NOT open :8090 (the public API)
-# to the sandbox server — only the bearer-gated CP lookup.
+# to the sandbox server — only the CP lookup, which its own lookup bearer opens.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:

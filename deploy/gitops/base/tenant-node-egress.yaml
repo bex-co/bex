@@ -897,8 +897,8 @@ spec:
             - port: "8087"
               protocol: TCP
 ---
-# A lifecycle-server compromise must not turn its control-plane bearer into an
-# unrestricted exfiltration primitive. Its only outbound dependencies are the
+# A lifecycle-server compromise must not turn its tenant-lookup bearer into an
+# unrestricted exfiltration primitive (it holds no control-plane token, ADR042). Its only outbound dependencies are the
 # Kubernetes API, the bex-api tenant-key resolver and cluster DNS; it never
 # calls into a sandbox Pod (w22/m957 t001). Selecting the server in a Cilium
 # policy makes every other egress destination default-denied.

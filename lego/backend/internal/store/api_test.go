@@ -362,6 +362,78 @@ func TestSandboxTenantLookup(t *testing.T) {
 	}
 }
 
+// The lookup bearer is pinned to one vector, which
+// scripts/ops/opensandbox-server-secret.test.sh pins too: bex-api and the
+// script that hands the bearer to the lifecycle server derive the same value.
+func TestSandboxTenantLookupTokenVector(t *testing.T) {
+	const want = "73e41bc43c69f5266c515b6a6ec17d22133976dcec9d67e5d5d2ddd4494f2481"
+	if got := SandboxTenantLookupToken("stub-control-plane-token-0123456789abcdef"); got != want {
+		t.Fatalf("SandboxTenantLookupToken = %s, want %s", got, want)
+	}
+}
+
+// The lookup bearer opens GET /v1/sandbox-tenants and no other control-plane
+// route; the control-plane token keeps opening the lookup and every route.
+func TestSandboxTenantLookupBearerOpensOnlyTheLookup(t *testing.T) {
+	api, mem, _ := newTestAPI(t)
+	api.Token = "cp-secret"
+	api.SandboxTenants = fakeSandboxTenants{"osk-good": "tea-a"}
+	api.Billing = &billingAdminCapture{}
+	ten, _ := mem.CreateTenant(context.Background(), "victim", PlanPro)
+	h := api.Handler()
+	lookup := "Bearer " + SandboxTenantLookupToken(api.Token)
+
+	send := func(method, path, auth string) int {
+		t.Helper()
+		req := httptest.NewRequest(method, path, strings.NewReader(`{}`))
+		req.Header.Set("Authorization", auth)
+		req.Header.Set("OPEN-SANDBOX-API-KEY", "osk-good")
+		rr := httptest.NewRecorder()
+		h.ServeHTTP(rr, req)
+		return rr.Code
+	}
+
+	if code := send(http.MethodGet, "/v1/sandbox-tenants", lookup); code != http.StatusOK {
+		t.Errorf("lookup with the lookup bearer: got %d want 200", code)
+	}
+	if code := send(http.MethodGet, "/v1/sandbox-tenants", "Bearer cp-secret"); code != http.StatusOK {
+		t.Errorf("lookup with the control-plane token: got %d want 200", code)
+	}
+	for _, auth := range []string{"", "Bearer " + SandboxTenantLookupToken("other-cp"), lookup + "x", "Bearer " + SandboxTenantLookupToken("")} {
+		if code := send(http.MethodGet, "/v1/sandbox-tenants", auth); code != http.StatusUnauthorized {
+			t.Errorf("lookup with a wrong bearer %q: got %d want 401", auth, code)
+		}
+	}
+
+	id := ten.ID
+	for _, route := range []struct{ method, path string }{
+		{http.MethodPost, "/v1/sandbox-tenants"},
+		{http.MethodPost, "/v1/tenants"},
+		{http.MethodGet, "/v1/tenants"},
+		{http.MethodPatch, "/v1/tenants/" + id + "/billing-excluded"},
+		{http.MethodPost, "/v1/tenants/" + id + "/billing-override"},
+		{http.MethodGet, "/v1/tenants/" + id + "/billing-export"},
+		{http.MethodPost, "/v1/tenants/" + id + "/egress-attack-windows"},
+		{http.MethodGet, "/v1/tenants/" + id + "/egress-attack-windows"},
+		{http.MethodPatch, "/v1/tenants/" + id + "/egress-attack-windows/w1"},
+		{http.MethodDelete, "/v1/tenants/" + id + "/egress-attack-windows/w1"},
+		{http.MethodGet, "/v1/billing/export-issues"},
+		{http.MethodPost, "/v1/billing/export-issues/i1/resolve"},
+		{http.MethodPost, "/v1/apps"},
+		{http.MethodGet, "/v1/apps"},
+		{http.MethodGet, "/v1/apps/a1"},
+		{http.MethodDelete, "/v1/apps/a1"},
+		{http.MethodPost, "/v1/domains"},
+	} {
+		if code := send(route.method, route.path, lookup); code != http.StatusUnauthorized {
+			t.Errorf("%s %s with the lookup bearer: got %d want 401", route.method, route.path, code)
+		}
+		if code := send(route.method, route.path, "Bearer cp-secret"); code == http.StatusUnauthorized {
+			t.Errorf("%s %s with the control-plane token: got 401", route.method, route.path)
+		}
+	}
+}
+
 func TestSandboxTenantUnconfiguredIs503(t *testing.T) {
 	api, _, _ := newTestAPI(t)
 	api.Token = "cp-secret"

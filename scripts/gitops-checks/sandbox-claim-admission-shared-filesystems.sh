@@ -199,6 +199,26 @@ if grep -q 'rollout restart' scripts/ops/opensandbox-server-secret.sh; then
 fi
 grep -qF 'opensandbox_converged "$deployment" 180 && continue' .github/workflows/deploy.yml \
   || { echo "FAIL: deploy workflow restarts the OpenSandbox control plane without first checking that it converged (w8/248)" >&2; fail=1; }
+# The lifecycle server's Secret holds the tenant-lookup bearer, which only a
+# bex-api of this release accepts. So before "roll bex onto the freshly-pushed
+# image" the deploy may only create a missing Secret (--if-absent, a fresh
+# cluster), and the call that rewrites it comes after that step.
+opensandbox_mirror_order="$(awk '
+  /^      - name: roll bex onto the freshly-pushed image$/ { rolled = 1 }
+  /bash scripts\/ops\/opensandbox-server-secret\.sh/ {
+    if ($0 ~ /--if-absent/) { if (!rolled) early = 1 }
+    else if (rolled) late = 1
+    else print "the Secret is rewritten before bex-api rolls"
+  }
+  END {
+    if (!rolled) print "no step named \"roll bex onto the freshly-pushed image\""
+    if (!early) print "no --if-absent call creates the Secret before bex-api rolls"
+    if (!late) print "no call rewrites the Secret after bex-api rolls"
+  }' .github/workflows/deploy.yml)"
+[ -z "$opensandbox_mirror_order" ] || {
+  echo "FAIL: deploy workflow writes the OpenSandbox lookup credential out of order: ${opensandbox_mirror_order//$'\n'/; }" >&2
+  fail=1
+}
 bash -n scripts/ops/verify-sandbox-isolation.sh \
   || { echo "FAIL: verify-sandbox-isolation.sh is not valid shell" >&2; fail=1; }
 for required_probe in \
