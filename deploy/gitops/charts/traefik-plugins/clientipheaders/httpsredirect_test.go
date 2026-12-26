@@ -153,6 +153,39 @@ func TestHTTPSRedirectAnswersRendersEdgeHeaders(t *testing.T) {
 	}
 }
 
+// w8-routine/524: Render's edge keeps an HTTP/1.0 connection that asks for
+// keep-alive after its redirect, as it keeps an HTTP/1.1 one, so every
+// redirect over HTTP/1, a static site's and a pair's onward hop included,
+// carries the mark bex's Traefik build keeps such a connection on. HTTP/2
+// has no Connection header, and an answer passed on carries none.
+func TestHTTPSRedirectMarksTheConnectionItKeeps(t *testing.T) {
+	pair := &Config{HTTPSRedirect: true, RedirectHosts: map[string]string{"www.probe.onbex.co": "probe.onbex.co"}}
+	for _, tc := range []struct {
+		name, method, target string
+		config               *Config
+		http2                bool
+		want                 string
+	}{
+		{"GET", http.MethodGet, "http://probe.onbex.co/x", &Config{HTTPSRedirect: true}, false, "keep-alive"},
+		{"HEAD", http.MethodHead, "http://probe.onbex.co/x", &Config{HTTPSRedirect: true}, false, "keep-alive"},
+		{"POST", http.MethodPost, "http://probe.onbex.co/x", &Config{HTTPSRedirect: true}, false, "keep-alive"},
+		{"a static site's", http.MethodGet, "http://site.onbex.co/x", &Config{HTTPSRedirect: true, StaticSite: true}, false, "keep-alive"},
+		{"the unknown host's", http.MethodGet, "http://none.onbex.co/x", &Config{HTTPSRedirect: true, PlatformFallback: true}, false, "keep-alive"},
+		{"a pair's onward hop", http.MethodGet, "https://www.probe.onbex.co/x", pair, false, "keep-alive"},
+		{"a pair's onward hop over HTTP/2", http.MethodGet, "https://www.probe.onbex.co/x", pair, true, ""},
+		{"an answer passed on", http.MethodGet, "https://probe.onbex.co/x", &Config{HTTPSRedirect: true}, false, ""},
+	} {
+		r := httptest.NewRequest(tc.method, tc.target, nil)
+		if tc.http2 {
+			r.Proto, r.ProtoMajor, r.ProtoMinor = "HTTP/2.0", 2, 0
+		}
+		rec, _ := serveRedirectWith(t, tc.config, r)
+		if got := rec.Header().Values("Connection"); tc.want == "" && len(got) != 0 || tc.want != "" && (len(got) != 1 || got[0] != tc.want) {
+			t.Errorf("%s: %d with Connection %q, want %q", tc.name, rec.Code, got, tc.want)
+		}
+	}
+}
+
 // w4/m703: a static site's GET and HEAD redirect read what Render's CDN
 // reported for its stored copy: MISS the first time, then HIT with an Age, the
 // two methods sharing the copy, and BYPASS with a query, which stores none.

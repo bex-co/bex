@@ -517,10 +517,10 @@ func TestCloudflareRefusesMethodsItDoesNotPass(t *testing.T) {
 		return map[string]string{
 			"Content-Type": contentType, "Content-Length": strconv.Itoa(length), "Cf-Ray": "ray",
 			"Cache-Control": noStore, "Expires": "Thu, 01 Jan 1970 00:00:01 GMT", "Referrer-Policy": "same-origin",
-			"X-Frame-Options": "SAMEORIGIN", "Connection": "",
+			"X-Frame-Options": "SAMEORIGIN", "Connection": "keep-alive",
 		}
 	}
-	empty405 := map[string]string{"Content-Length": "0", "Cf-Cache-Status": "DYNAMIC", "Cf-Ray": "ray", "Content-Type": "", "Connection": ""}
+	empty405 := map[string]string{"Content-Length": "0", "Cf-Cache-Status": "DYNAMIC", "Cf-Ray": "ray", "Content-Type": "", "Connection": "keep-alive"}
 	loop := http.Header{"Cdn-Loop": {"cloudflare; loops=16"}}
 	for _, tc := range []struct {
 		method string
@@ -538,10 +538,13 @@ func TestCloudflareRefusesMethodsItDoesNotPass(t *testing.T) {
 		{"X_Y", http.Header{}, http.StatusMethodNotAllowed, "", empty405},
 		{"M-SEARCH", http.Header{}, http.StatusMethodNotAllowed, "", empty405},
 		{"FOO", loop, http.StatusForbidden, "error code: 1000\n", refusal("text/plain; charset=UTF-8", 17)},
-		{"FOO", headerFields(300), http.StatusBadRequest, "", map[string]string{"Content-Length": "0", "Cache-Control": "private, no-store", "Cf-Ray": "ray"}},
+		{"FOO", headerFields(300), http.StatusBadRequest, "", map[string]string{"Content-Length": "0", "Cache-Control": "private, no-store", "Cf-Ray": "ray", "Connection": "keep-alive"}},
 	} {
 		res := serveEdge(t, CreateConfig(), edgeRequest(tc.method, "/", "web.onbex.co", 1, tc.header))
 		wantEdgeAnswer(t, tc.method, res, tc.code, tc.body, tc.want)
+		// HTTP/2 has no Connection header (w8-routine/524).
+		res = serveEdge(t, CreateConfig(), edgeRequest(tc.method, "/", "web.onbex.co", 2, tc.header))
+		wantEdgeAnswer(t, tc.method+" over HTTP/2", res, tc.code, tc.body, map[string]string{"Connection": ""})
 	}
 	for method := range passedMethods {
 		res := serveEdge(t, CreateConfig(), edgeRequest(method, "/", "web.onbex.co", 2, http.Header{}))
@@ -597,8 +600,8 @@ func TestTooManyHeaderFieldsAreRefused(t *testing.T) {
 	for _, name := range traefikAdded {
 		withTraefiks[name] = []string{"traefik"}
 	}
-	web := map[string]string{"Content-Length": "0", "Cache-Control": "private, no-store", "Cf-Ray": "ray", "Vary": "", "Content-Type": ""}
-	static := map[string]string{"Content-Length": "0", "Cache-Control": "private, no-store", "Cf-Ray": "ray", "Vary": "accept-encoding", "Content-Type": ""}
+	web := map[string]string{"Content-Length": "0", "Cache-Control": "private, no-store", "Cf-Ray": "ray", "Vary": "", "Content-Type": "", "Connection": "keep-alive"}
+	static := map[string]string{"Content-Length": "0", "Cache-Control": "private, no-store", "Cf-Ray": "ray", "Vary": "accept-encoding", "Content-Type": "", "Connection": "keep-alive"}
 	staticRedirect := &Config{HTTPSRedirect: true, StaticSite: true}
 	webRedirect := &Config{HTTPSRedirect: true}
 	marker := &Config{StaticSite: true}

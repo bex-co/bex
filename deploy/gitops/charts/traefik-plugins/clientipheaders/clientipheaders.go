@@ -375,13 +375,17 @@ func edgeRefusal(w http.ResponseWriter, r *http.Request, ray string, looped bool
 	}
 	switch {
 	case r.Method == "PURGE":
+		keepAlive(w, r)
 		refuse(w, http.StatusBadRequest, "text/html; charset=UTF-8", badRequestBody)
 	case looped:
+		keepAlive(w, r)
 		refuse(w, http.StatusForbidden, "text/plain; charset=UTF-8", refusalBody)
 	case fields > maxHeaderFields:
+		keepAlive(w, r)
 		tooManyFields(w, false)
 	case !passed:
 		// Cloudflare's cache answers it, so it reads DYNAMIC.
+		keepAlive(w, r)
 		h.Set("Content-Length", "0")
 		h.Set("Cf-Cache-Status", "DYNAMIC")
 		w.WriteHeader(http.StatusMethodNotAllowed)
@@ -389,6 +393,19 @@ func edgeRefusal(w http.ResponseWriter, r *http.Request, ray string, looped bool
 		return false
 	}
 	return true
+}
+
+// keepAlive marks an answer of Cloudflare's own over HTTP/1 with the
+// Connection header bex's Traefik build keeps an HTTP/1.0 connection on:
+// Render's edge keeps one whose request asks for keep-alive after these
+// answers, as it keeps an HTTP/1.1 one, and closes it after an app's
+// (captured 2026-12-26, w8-routine/524). The server writes the header where
+// it names any connection it keeps, and writes "close" in its place on one
+// it closes. HTTP/2 has no Connection header.
+func keepAlive(w http.ResponseWriter, r *http.Request) {
+	if r.ProtoMajor == 1 {
+		w.Header().Set("Connection", "keep-alive")
+	}
 }
 
 // cloudflareMethod reports whether Cloudflare's front reads method as a
@@ -461,6 +478,7 @@ func staticSiteFieldsRefused(w http.ResponseWriter, r *http.Request) bool {
 	}
 	delete(w.Header(), "Rndr-Id")
 	r.Header.Set(edgeRefusalHeader, "1")
+	keepAlive(w, r)
 	tooManyFields(w, true)
 	return true
 }
@@ -797,6 +815,9 @@ func (h *httpsRedirect) redirect(w http.ResponseWriter, r *http.Request, host st
 		hdr["Vary"] = []string{"accept-encoding"}
 	}
 	hdr["Cf-Cache-Status"] = []string{status}
+	// Render's edge keeps an HTTP/1.0 connection that asks for keep-alive
+	// after its redirect (captured 2026-12-26, w8-routine/524).
+	keepAlive(w, r)
 	http.Redirect(w, r, target, code)
 }
 
