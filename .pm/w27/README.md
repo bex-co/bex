@@ -7,6 +7,7 @@
 
 ## Inbox
 
+- [ ] **014** — [A deploy that fails because the platform's own image pull path is down blames the user's registry, and a failed deploy still says the pull is retried](014.md) (~1h) ← found on production after w41/030, 2026-12-25
 
 ## Closed
 
