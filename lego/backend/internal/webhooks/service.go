@@ -826,13 +826,12 @@ func (s *Service) authorizeListOwners(ctx context.Context, ownerIDs []string) ([
 	}
 	tenantSet := make(map[string]bool, len(normalizedOwners))
 	for _, ownerID := range normalizedOwners {
-		scoped := core.WithWorkspace(ctx, ownerID)
-		if err := s.AuthorizeAs(scoped, "webhooks.ListPage", core.RelCanView); err != nil {
+		if err := s.authorizeListOwner(ctx, ownerID); err != nil {
 			return nil, err
 		}
 		tenantID := ownerID
 		if tenantID == "" {
-			tenantID = s.WorkspaceOrDefault(scoped)
+			tenantID = s.WorkspaceOrDefault(core.WithWorkspace(ctx, ownerID))
 		}
 		tenantSet[tenantID] = true
 	}
@@ -845,6 +844,12 @@ func (s *Service) authorizeListOwners(ctx context.Context, ownerIDs []string) ([
 			map[string]any{"limit": core.MaxPageLimit})
 	}
 	return slices.Sorted(maps.Keys(tenantSet)), nil
+}
+
+// authorizeListOwner authorizes the list's can_view in one workspace, "" the
+// caller's default, under ListPage's audit verb.
+func (s *Service) authorizeListOwner(ctx context.Context, ownerID string) error {
+	return s.AuthorizeAs(core.WithWorkspace(ctx, ownerID), "webhooks.ListPage", core.RelCanView)
 }
 
 // listTenantsPage is one page of the endpoints of the workspaces

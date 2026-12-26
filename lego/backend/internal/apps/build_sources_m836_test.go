@@ -1151,12 +1151,21 @@ func TestListBuildSourcesAuthorizesBeforeFilterValidationAndRejectsInvertedRange
 	cli := m836MCPClient(t, ctx, svc)
 
 	// 1. Foreign ownerId with malformed timestamp / inverted range / invalid limit
-	//    must return 403 (never 400) across REST, GraphQL, and MCP.
+	//    must return 403 (never 400) across GraphQL and MCP, whose ownerId
+	//    names the one workspace they read. REST's is Render's list filter,
+	//    which lists no row of an owner it cannot find, a workspace the
+	//    caller is not in as one that exists nowhere, and judges the filter
+	//    as it does without one (w6/421).
 	rec := httptest.NewRecorder()
 	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet,
 		"/v1/build-sources?ownerId=tea-foreign&createdAfter=not-a-date", nil).WithContext(ctx))
-	if rec.Code != http.StatusForbidden {
-		t.Fatalf("REST foreign ownerId + bad date = %d %s, want 403", rec.Code, rec.Body.String())
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("REST foreign ownerId + bad date = %d %s, want 400", rec.Code, rec.Body.String())
+	}
+	rec = httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/build-sources?ownerId=tea-foreign", nil).WithContext(ctx))
+	if rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != "[]" {
+		t.Fatalf("REST foreign ownerId = %d %s, want 200 []", rec.Code, rec.Body.String())
 	}
 
 	gqlRes := graphql.Do(graphql.Params{

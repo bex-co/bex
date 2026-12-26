@@ -1328,10 +1328,17 @@ func (s *Service) registerBuildSourceRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/build-sources", core.HandleJSON(http.StatusOK, func(r *http.Request) (any, error) {
 		q := r.URL.Query()
 		names := core.QueryList(q, "name")
-		views, err := core.ListForCaller(r.Context(), s.Base, core.QueryList(q, "ownerId"), func(ctx context.Context, owner string) ([]BuildSourceView, error) {
-			return s.listBuildSourcesRaw(ctx, owner, names, func(k string) *string { return core.QueryArg(q, k) })
+		// An owner the caller cannot find lists no row (read live 2026-12-25,
+		// w6/421).
+		get := func(k string) *string { return core.QueryArg(q, k) }
+		views, err := core.ListForCaller(r.Context(), s.Base, core.OwnersSkipped, core.ListedValues(q, "ownerId"), func(ctx context.Context, owner string) ([]BuildSourceView, error) {
+			return s.listBuildSourcesRaw(ctx, owner, names, get)
 		})
 		if err != nil {
+			return nil, err
+		}
+		// The filters are judged when no owner named is found too.
+		if _, err := parseBuildSourceFilter(names, get); err != nil {
 			return nil, err
 		}
 		after, limit := core.ZeroEveryRow.PageParams(q)

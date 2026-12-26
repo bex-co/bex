@@ -21,6 +21,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
@@ -73,7 +74,9 @@ func TestUnfilteredOverridesSpanTheCallersWorkspaces(t *testing.T) {
 	}
 	rec := httptest.NewRecorder()
 	validated(t, mux).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/notification-settings/overrides?ownerId=tea-a,tea-foreign", nil).WithContext(ctxAs("id-a")))
-	if rec.Code != http.StatusForbidden {
-		t.Errorf("foreign ownerId in comma list = %d %s, want 403", rec.Code, rec.Body)
+	// A workspace the caller is not in is one Render's list cannot find
+	// (read live 2026-12-25, w6/421).
+	if rec.Code != http.StatusNotFound || !strings.Contains(rec.Body.String(), `"message":"not found: owners tea-foreign"`) {
+		t.Errorf("foreign ownerId in comma list = %d %s, want 404 not found: owners tea-foreign", rec.Code, rec.Body)
 	}
 }

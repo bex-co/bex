@@ -90,7 +90,8 @@ func TestToRenderProjectOmitsUnresolvedOwner(t *testing.T) {
 }
 
 // w4/475: Render marks ownerId optional on GET /projects, so an unfiltered list
-// answers 200 with the caller's workspace instead of a 400.
+// answers 200 with the caller's workspace instead of a 400. A blank one is a
+// workspace it cannot find (read live 2026-12-25, w6/421).
 func TestProjectsRESTListWithoutOwnerIDResolvesTheCallersWorkspace(t *testing.T) {
 	created := time.Date(2026, 7, 14, 12, 0, 0, 0, time.UTC)
 	st := newFakeProjectStore(store.Project{ID: "prj-1", TenantID: core.DefaultTenant, Name: "a", CreatedAt: created, UpdatedAt: created})
@@ -98,13 +99,18 @@ func TestProjectsRESTListWithoutOwnerIDResolvesTheCallersWorkspace(t *testing.T)
 	mux := http.NewServeMux()
 	svc.RegisterREST(mux)
 
-	for _, target := range []string{"/v1/projects", "/v1/projects?limit=5", "/v1/projects?ownerId="} {
+	for _, target := range []string{"/v1/projects", "/v1/projects?limit=5"} {
 		rec := httptest.NewRecorder()
 		req := httptest.NewRequest(http.MethodGet, target, nil)
 		mux.ServeHTTP(rec, req.WithContext(ctxAs("user-a")))
 		if rec.Code != http.StatusOK {
 			t.Fatalf("GET %s = %d, want 200: %s", target, rec.Code, rec.Body.String())
 		}
+	}
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/projects?ownerId=", nil).WithContext(ctxAs("user-a")))
+	if rec.Code != http.StatusNotFound || !strings.Contains(rec.Body.String(), `"message":"not found: owners "`) {
+		t.Fatalf("GET /v1/projects?ownerId= = %d, want 404 not found: owners : %s", rec.Code, rec.Body.String())
 	}
 }
 

@@ -315,12 +315,6 @@ func (s *Service) handleListKeyValues(w http.ResponseWriter, r *http.Request, d 
 	for i := range envIDs {
 		envIDs[i] = id.EnvironmentPublicID(envIDs[i])
 	}
-	owners := core.EnvironmentOwners(r.Context(), core.QueryList(q, "ownerId"), envIDs, s.EnvironmentWorkspace)
-	out, err := core.ListForCaller(r.Context(), s.Base, owners, s.ListKeyValues)
-	if err != nil {
-		core.WriteErr(w, err)
-		return
-	}
 	// name filters by exact name, OR'd across repeated ?name= values (Render's
 	// documented "Filter by name" — the official CLI resolves a bare
 	// name/id argument to a key-value id by calling this with ?name=, and
@@ -348,9 +342,21 @@ func (s *Service) handleListKeyValues(w http.ResponseWriter, r *http.Request, d 
 		core.WriteErr(w, err)
 		return
 	}
-	// A region outside Render's is Render's 404, after the workspace and every
-	// filter that does not parse (w6/385).
+	// After the filters that do not parse, the first owner the caller cannot
+	// find is 404 `not found: owner: <id>`, then a region outside Render's is
+	// `not found: region: <r>`, then the first environment it cannot find is
+	// `not found: environment: <id>` (read live 2026-12-25, w6/385, w6/421).
+	owners := core.EnvironmentOwners(r.Context(), core.ListedValues(q, "ownerId"), envIDs, s.EnvironmentWorkspace)
+	out, err := core.ListForCaller(r.Context(), s.Base, core.FirstOwnerNotFound, owners, s.ListKeyValues)
+	if err != nil {
+		core.WriteErr(w, err)
+		return
+	}
 	if err := resourcemeta.DatastoreListRegionError(core.ListedValues(q, "region")); err != nil {
+		core.WriteErr(w, err)
+		return
+	}
+	if err := core.FirstEnvironmentNotFound(r.Context(), core.ListedValues(q, "environmentId"), s.EnvironmentWorkspace); err != nil {
 		core.WriteErr(w, err)
 		return
 	}

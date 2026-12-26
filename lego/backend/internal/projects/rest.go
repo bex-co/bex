@@ -120,8 +120,19 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 		// spans every workspace the caller belongs to, as Render's does — the
 		// pinned CLI resolves --project/--environment names through it (w8/m149).
 		// Render's project shape carries no membership, so the page is filtered
-		// and rendered from bare rows without reading any (w5/155).
-		ps, err := core.ListForCaller(r.Context(), s.Base, core.QueryList(q, "ownerId"), func(ctx context.Context, owner string) ([]ProjectView, error) {
+		// and rendered from bare rows without reading any (w5/155). The owners
+		// it cannot find, a blank one included, are 404 `not found: owners
+		// <ids>` (read live 2026-12-25, w6/421).
+		// The time filters are judged first, as Render's list judges them.
+		created, err := core.QueryTimeWindow(q, "createdBefore", "createdAfter")
+		if err != nil {
+			return nil, err
+		}
+		updated, err := core.QueryTimeWindow(q, "updatedBefore", "updatedAfter")
+		if err != nil {
+			return nil, err
+		}
+		ps, err := core.ListForCaller(r.Context(), s.Base, core.OwnersNotFoundBlankToo, core.ListedValues(q, "ownerId"), func(ctx context.Context, owner string) ([]ProjectView, error) {
 			_, ps, err := s.listBare(ctx, owner)
 			return ps, err
 		})
@@ -131,14 +142,6 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 		// A blank name is one no project holds, so a name sent with blank
 		// pieces alone lists none (read live 2026-12-25, w6/414).
 		names, none := core.QueryList(q, "name"), core.QueryListNamesNothing(q, "name")
-		created, err := core.QueryTimeWindow(q, "createdBefore", "createdAfter")
-		if err != nil {
-			return nil, err
-		}
-		updated, err := core.QueryTimeWindow(q, "updatedBefore", "updatedAfter")
-		if err != nil {
-			return nil, err
-		}
 		ps = core.Filter(ps, func(p ProjectView) bool {
 			return !none && (len(names) == 0 || slices.Contains(names, p.Name)) &&
 				created.ContainsTime(p.CreatedAt) && updated.ContainsTime(p.UpdatedAt)

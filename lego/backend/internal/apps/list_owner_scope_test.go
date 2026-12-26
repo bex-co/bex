@@ -93,11 +93,14 @@ func TestRESTListsScopeByOwnerID(t *testing.T) {
 			t.Errorf("GET %s = %d %v, want %v", tc.path, code, got, tc.want)
 		}
 	}
-	// A workspace the caller is not in is refused on disks, as on services.
-	for _, path := range []string{"/v1/disks?ownerId=tea-zzz", "/v1/services?ownerId=tea-zzz"} {
-		if code, _ := get(spanning, path); code != http.StatusForbidden {
-			t.Errorf("GET %s = %d, want 403", path, code)
-		}
+	// A workspace the caller is not in is one Render's lists cannot find:
+	// disks answer 404 `not found: owners <ids>`, services list no row of it
+	// (read live 2026-12-25, w6/421).
+	if code, _ := get(spanning, "/v1/disks?ownerId=tea-zzz"); code != http.StatusNotFound {
+		t.Errorf("GET /v1/disks?ownerId=tea-zzz = %d, want 404", code)
+	}
+	if code, got := get(spanning, "/v1/services?ownerId=tea-zzz"); code != http.StatusOK || len(got) != 0 {
+		t.Errorf("GET /v1/services?ownerId=tea-zzz = %d %v, want 200 and no row", code, got)
 	}
 
 	// A caller with no membership lookup keeps its single workspace.

@@ -38,7 +38,7 @@ import (
 // /projects (name), and is dropped as though it were absent on the others,
 // a filter of blank pieces alone included.
 func TestRenderListsSplitACommaJoinedFilterValueAsRendersDo(t *testing.T) {
-	const evm = "evm-aaaaaaaaaaaaaaaaaaaa"
+	const evm = censusStagedEnvironment
 	staged := tenantWebApp("tea-a", "srv-cccccccccccccccccccc", "staged")
 	staged.Labels[core.LabelEnvironment] = ids.EnvironmentStorageID(evm)
 	kv, db := censusDatastore("tea-a", "staged", time.Date(2026, 7, 9, 0, 0, 0, 0, time.UTC))

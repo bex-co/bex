@@ -106,6 +106,21 @@ type censusEnv struct {
 	foreign map[string]string
 }
 
+// censusChecker is the census caller's OpenFGA: every relation, but on no
+// workspace other than its own, tea-a, as a member of tea-a alone is
+// answered. A list that authorizes a named workspace directly then refuses
+// tea-b and one that exists nowhere alike (w6/421).
+type censusChecker struct{}
+
+func (censusChecker) Check(_ context.Context, _, _, object string) (bool, error) {
+	workspace, ok := strings.CutPrefix(object, core.WorkspaceObjectPrefix)
+	return !ok || workspace == "tea-a", nil
+}
+
+// censusStagedEnvironment is tea-a's environment a test may label its extra
+// rows with (newCensusEnv).
+const censusStagedEnvironment = "evm-aaaaaaaaaaaaaaaaaaaa"
+
 // censusDatastore is a ready Key Value store and a ready database of
 // tenant's, named name and created at created.
 func censusDatastore(tenant, name string, created time.Time) (*appv1alpha1.KeyValue, *appv1alpha1.Database) {
@@ -136,7 +151,7 @@ func newCensusEnv(t *testing.T, extra ...client.Object) *censusEnv {
 			tenantBuildSource("tea-a", "bds-bbbbbbbbbbbbbbbbbbbb", "beta"),
 			tenantBuildSource("tea-a", "bds-cccccccccccccccccccc", "gamma"),
 			tenantWebApp("tea-a", "srv-aaaaaaaaaaaaaaaaaaaa", "api"),
-			tenantWebApp("tea-a", "srv-bbbbbbbbbbbbbbbbbbbb", "worker")}, extra...)...), Namespace: "default", Authz: &fakeChecker{allow: true},
+			tenantWebApp("tea-a", "srv-bbbbbbbbbbbbbbbbbbbb", "worker")}, extra...)...), Namespace: "default", Authz: censusChecker{},
 		Workspace: coretest.Workspaces{"tea-a"},
 		Clock:     func() time.Time { return at },
 	}
@@ -182,6 +197,12 @@ func newCensusEnv(t *testing.T, extra ...client.Object) *censusEnv {
 	pes.projects[foreignPrj] = store.Project{ID: foreignPrj, TenantID: "tea-b", Name: "other", CreatedAt: at, UpdatedAt: at}
 	foreignEvm := ids.New(ids.Environment)
 	pes.envs[foreignEvm] = store.Environment{ID: foreignEvm, ProjectID: foreignPrj, TenantID: "tea-b", Name: "other", CreatedAt: at, UpdatedAt: at, ProtectedStatus: "unprotected"}
+	fixture["evm-foreign"] = foreignEvm
+	// The environment a test's extra rows are staged in, a project's that no
+	// list holds, so a list that looks its environmentId up finds it (w6/421)
+	// and no other list's rows change.
+	stagedEvm := ids.EnvironmentStorageID(censusStagedEnvironment)
+	pes.envs[stagedEvm] = store.Environment{ID: stagedEvm, ProjectID: ids.New(ids.Project), TenantID: "tea-a", Name: "staged", CreatedAt: at, UpdatedAt: at, ProtectedStatus: "unprotected"}
 	// The sandbox lists read the group, image, snapshot and execution stores
 	// the conformance suite's fake provides; the sandbox listed by id has ended,
 	// so its record answers where the runtime has none.

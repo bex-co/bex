@@ -32,12 +32,14 @@ import (
 // authz_order_test.go pins the authorize-before-judging contract for the
 // registry-credential adapters: REST, GraphQL and MCP defer registry-enum,
 // host, and expiresAt validation into the service verbs (after authorization
-// and existing-credential lookup) and run core.ListForCaller before filter
-// validation on REST GET, so a caller the verb would refuse — a viewer on a
-// create/update/preview, a nonmember on a list — reads the authz refusal, and
-// an authorized caller naming a nonexistent credential ID reads 404/NOT_FOUND,
+// and existing-credential lookup), so a caller the verb would refuse — a
+// viewer on a create/update/preview — reads the authz refusal, and an
+// authorized caller naming a nonexistent credential ID reads 404/NOT_FOUND,
 // never a 400 naming the bad argument. An authorized caller targeting a live
-// credential still reads today's 400s unchanged.
+// credential still reads today's 400s unchanged. REST GET runs
+// core.ListForCaller before filter validation, and an owner it cannot find,
+// a workspace the caller is not in as one that exists nowhere, lists no row
+// as Render's does (w6/421), so the filters are judged alike for both.
 func authzOrderService(t *testing.T) (*Service, string, context.Context, context.Context) {
 	t.Helper()
 	svc, _, _ := newTestService()
@@ -92,10 +94,11 @@ func TestRegistryCredAdaptersAuthorizeBeforeJudgingArguments(t *testing.T) {
 	mustRefuse("REST patch expiresAt", rest(reader, http.MethodPatch, "/v1/registrycredentials/"+id, `{"expiresAt":"bogus"}`), "expiresAt")
 	mustJudge("REST patch expiresAt", rest(admin, http.MethodPatch, "/v1/registrycredentials/"+id, `{"expiresAt":"bogus"}`), "expiresAt")
 
-	// REST list: a nonmember naming a bad type filter — whether as the sole
-	// ownerId or alongside an allowed one.
-	mustRefuse("REST list type", rest(admin, http.MethodGet, "/v1/registrycredentials?ownerId=tea-foreign&type=NOPE", ""), "must be one of")
-	mustRefuse("REST list second ownerId type", rest(admin, http.MethodGet, "/v1/registrycredentials?ownerId=tea-a&ownerId=tea-foreign&type=NOPE", ""), "must be one of")
+	// REST list: a workspace the caller is not in lists no row, as one that
+	// exists nowhere does, so a bad type filter beside it is judged as it is
+	// without it (w6/421).
+	mustJudge("REST list foreign type", rest(admin, http.MethodGet, "/v1/registrycredentials?ownerId=tea-foreign&type=NOPE", ""), "must be one of")
+	mustJudge("REST list second ownerId type", rest(admin, http.MethodGet, "/v1/registrycredentials?ownerId=tea-a&ownerId=tea-foreign&type=NOPE", ""), "must be one of")
 	mustJudge("REST list type", rest(admin, http.MethodGet, "/v1/registrycredentials?type=NOPE", ""), "must be one of")
 
 	schema := testSchema(svc)
@@ -350,16 +353,21 @@ func TestRegistryCredNonexistentIDAndForeignWorkspaceAuthzOrder(t *testing.T) {
 		t.Errorf("MCP update_registry_credential foreign nonexistent = %s, want forbidden", body)
 	}
 
-	// REST GET list with foreign ownerId + malformed time windows -> 403 before filter parsing.
+	// REST GET list with foreign ownerId + malformed time windows -> the
+	// window's 400, as Render's list answers it beside an owner it cannot
+	// find (w6/421); with a well-formed window, no row.
 	for _, qs := range []string{"createdBefore=not-a-timestamp", "updatedAfter=not-a-timestamp"} {
 		rec := rest(admin, http.MethodGet, "/v1/registrycredentials?ownerId="+foreignWS+"&"+qs, "")
-		if rec.Code != http.StatusForbidden {
-			t.Errorf("REST GET foreign (%s) = %d %s, want 403", qs, rec.Code, rec.Body.String())
+		if rec.Code != http.StatusBadRequest {
+			t.Errorf("REST GET foreign (%s) = %d %s, want 400", qs, rec.Code, rec.Body.String())
 		}
 		ctrl := rest(admin, http.MethodGet, "/v1/registrycredentials?"+qs, "")
 		if ctrl.Code != http.StatusBadRequest {
 			t.Errorf("REST GET authorized (%s) = %d %s, want 400", qs, ctrl.Code, ctrl.Body.String())
 		}
+	}
+	if rec := rest(admin, http.MethodGet, "/v1/registrycredentials?ownerId="+foreignWS, ""); rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != "[]" {
+		t.Errorf("REST GET foreign = %d %s, want 200 []", rec.Code, rec.Body.String())
 	}
 
 	// 3. REST PATCH with `registry`: never calls Service.Get (RelCanView) before

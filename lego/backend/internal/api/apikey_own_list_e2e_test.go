@@ -307,8 +307,9 @@ func TestEveryRoleListsItsOwnAPIKeysE2E(t *testing.T) {
 				t.Errorf("%s: the key %s still holds %s", why, id, role)
 			}
 		}
-		if rec := rest(keyOf(id), http.MethodGet, "/v1/services?ownerId="+ws.ID, ""); rec.Code != http.StatusForbidden {
-			t.Errorf("%s: the key %s lists services: %d", why, id, rec.Code)
+		// A list answers the workspace as one it cannot find (w6/421).
+		if rec := rest(keyOf(id), http.MethodGet, "/v1/postgres?ownerId="+ws.ID, ""); rec.Code != http.StatusNotFound {
+			t.Errorf("%s: the key %s lists databases: %d", why, id, rec.Code)
 		}
 	}
 	// The creator still edits and revokes their own, on each surface.

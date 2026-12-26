@@ -239,8 +239,9 @@ func TestAPIKeyBearerOnEverySurface(t *testing.T) {
 	if w := request(h, http.MethodGet, "/v1/services/beta", "", bearer); w.Code != http.StatusForbidden && w.Code != http.StatusNotFound {
 		t.Errorf("the key read another workspace's service: %d %s", w.Code, w.Body.String())
 	}
-	if w := request(h, http.MethodGet, "/v1/services?ownerId=tea-b", "", bearer); w.Code != http.StatusForbidden {
-		t.Errorf("the key listed another workspace: %d %s, want 403", w.Code, w.Body.String())
+	// A list answers another workspace as one it cannot find (w6/421).
+	if w := request(h, http.MethodGet, "/v1/postgres?ownerId=tea-b", "", bearer); w.Code != http.StatusNotFound || !strings.Contains(w.Body.String(), "not found: owner: tea-b") {
+		t.Errorf("the key listed another workspace: %d %s, want 404 not found: owner: tea-b", w.Code, w.Body.String())
 	}
 
 	// A write is audited under the key's id, and nothing in the trail holds the

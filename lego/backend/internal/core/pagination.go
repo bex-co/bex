@@ -27,6 +27,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	ids "github.com/bex-co/bex/lego/backend/internal/id"
 )
 
 // QueryList is a REST list filter's values as Render's lists read them
@@ -112,16 +114,17 @@ func AppendListValue(out []string, value string) []string {
 // environmentId: an environment id already names its workspace, so a caller that
 // omitted ownerId gets the workspaces its environments live in instead of a
 // confident empty list from the default workspace (w4/500). An explicit owners
-// list is returned unchanged (the filters then intersect, as before).
-// workspace resolves one environment under can_view authorization. An
-// environment that does not exist or that the caller cannot view contributes no
-// workspace, so the answer is the same empty list either way and the filter is
-// no existence oracle. Any other error (the environments store is unwired or
-// down) leaves the caller on the single-workspace default it had before this
-// helper, so the list never gets worse than it was. With nothing resolved the
-// caller keeps that default as well.
+// list, one with a piece that is not blank, is returned unchanged (the filters
+// then intersect, as before). workspace resolves one environment under
+// can_view authorization. An environment that does not exist or that the
+// caller cannot view contributes no workspace, the same either way, and the
+// list answers it afterwards (FirstEnvironmentNotFound) or reads no row of it.
+// Any other error (the environments store is unwired or down) leaves the
+// caller on the single-workspace default it had before this helper, so the
+// list never gets worse than it was. With nothing resolved the caller keeps
+// that default as well.
 func EnvironmentOwners(ctx context.Context, owners, environmentIDs []string, workspace func(context.Context, string) (string, error)) []string {
-	if len(owners) > 0 || len(environmentIDs) == 0 || workspace == nil {
+	if len(ListValues(owners)) > 0 || len(environmentIDs) == 0 || workspace == nil {
 		return owners
 	}
 	var out []string
@@ -140,37 +143,142 @@ func EnvironmentOwners(ctx context.Context, owners, environmentIDs []string, wor
 	return out
 }
 
-// ListOwners is Render's multi-workspace list filter (`ownerId` may repeat or be
-// comma-separated; QueryList normalizes and deduplicates it): list runs once
-// per requested owner through the caller's existing single-workspace list,
-// which authorizes that workspace, and the results are concatenated in request
-// order. Each list is scoped to its own workspace, so distinct owners never
-// return the same resource. Any owner's error fails the whole request, so a
-// forbidden owner mixed into an allowed one discloses nothing. No owner keeps
-// the single-workspace default: one list call with "".
-func ListOwners[T any](ctx context.Context, owners []string, list func(context.Context, string) ([]T, error)) ([]T, error) {
-	if len(owners) == 0 {
-		return list(ctx, "")
+// FirstEnvironmentNotFound is GET /postgres', /key-value's and /redis' answer
+// to the first environmentId piece the caller cannot find, after the owners
+// and the region (read live 2026-12-25, w6/421): 404 `not found: environment:
+// <id>`, the id repeated only when it is made of an id's characters
+// (IDCharacters, ADR006), where Render repeats it as sent. An environment that
+// exists nowhere and one in a workspace the caller is not in answer alike, so
+// the answer is no existence oracle. A blank piece is dropped, and an error
+// that does not say the environment cannot be found leaves the filter to read
+// no row of it, as before. workspace is EnvironmentOwners', asked for each
+// environment by its public evm- id, a legacy env- one respelled.
+func FirstEnvironmentNotFound(ctx context.Context, pieces []string, workspace func(context.Context, string) (string, error)) error {
+	if workspace == nil {
+		return nil
 	}
-	var out []T
-	for _, owner := range owners {
-		items, err := list(ctx, owner)
-		if err != nil {
-			return nil, err
+	for _, piece := range ListValues(pieces) {
+		if _, err := workspace(ctx, ids.EnvironmentPublicID(piece)); cannotFind(err) {
+			return NotFoundSentence("not found: environment" + RepeatedID(": ", piece))
 		}
-		out = append(out, items...)
 	}
-	return out, nil
+	return nil
 }
 
-// ListForCaller is ListOwners over the workspaces a Render list answers for
-// (Base.ListOwnerIDs, w8/m149): the named owners, each of which must be
-// readable, or — when none are named — every workspace the caller belongs to.
-// A member workspace the caller cannot read is skipped rather than failing an
-// unfiltered list that used to answer from one workspace.
-func ListForCaller[T any](ctx context.Context, b *Base, owners []string, list func(context.Context, string) ([]T, error)) ([]T, error) {
-	if len(owners) > 0 {
-		return ListOwners(ctx, owners, list)
+// cannotFind reports whether err says a workspace or an environment is one
+// the caller cannot find: it exists nowhere, or the caller holds no role in
+// it. A refusal with a cause of its own (an OAuth scope, a login requirement,
+// a key's grant) is not, and keeps its answer.
+func cannotFind(err error) bool {
+	return errors.Is(err, ErrNotFound) || IsRoleRefusal(err)
+}
+
+// OwnerAnswer is how a Render list answers an ownerId piece it cannot find:
+// a workspace that exists nowhere or one the caller is not in, alike, so the
+// answer is no existence oracle (read live 2026-12-25, w6/421).
+type OwnerAnswer int
+
+const (
+	// OwnersSkipped lists no row of it: GET /services, /env-groups,
+	// /registrycredentials and /build-sources.
+	OwnersSkipped OwnerAnswer = iota
+	// FirstOwnerNotFound answers the first with 404 `not found: owner: <id>`,
+	// a blank piece dropped: GET /postgres, /key-value and /redis.
+	FirstOwnerNotFound
+	// OwnersNotFound answers 404 `not found: owners <ids>`, every piece it
+	// cannot find in the order sent, a repeated one repeated, joined by `, `,
+	// a blank piece dropped: GET /disks, /webhooks, /environments,
+	// /notification-settings/overrides and /logs/streams/resource.
+	OwnersNotFound
+	// OwnersNotFoundBlankToo is OwnersNotFound with a blank piece one it
+	// cannot find, so `ownerId=` answers `not found: owners `: GET /projects
+	// and /blueprints.
+	OwnersNotFoundBlankToo
+)
+
+// FindOwners reads a REST list's ownerId pieces (ListedValues) as answer
+// says: found is the owners find admits, each once in the order sent, and
+// named reports whether the pieces name any owner at all, a blank piece being
+// none unless answer reads it as one. find authorizes one owner (a list's own
+// per-workspace read or authorization); a refusal that says the caller cannot
+// find the workspace (cannotFind) is answered as answer says, and any other
+// error is returned as it is. A refusal repeats the ids only when each is
+// made of an id's characters (IDCharacters, ADR006), and says `not found:
+// owner` or `not found: owners` otherwise, where Render repeats any value.
+func FindOwners(ctx context.Context, answer OwnerAnswer, pieces []string, find func(context.Context, string) error) (found []string, named bool, err error) {
+	var missing []string
+	unfound := map[string]bool{}
+	for _, piece := range pieces {
+		if piece == "" {
+			if answer == OwnersNotFoundBlankToo {
+				named = true
+				missing = append(missing, piece)
+			}
+			continue
+		}
+		named = true
+		if slices.Contains(found, piece) {
+			continue
+		}
+		if !unfound[piece] {
+			err := find(ctx, piece)
+			if err == nil {
+				found = append(found, piece)
+				continue
+			}
+			if !cannotFind(err) {
+				return nil, true, err
+			}
+			unfound[piece] = true
+		}
+		switch answer {
+		case OwnersSkipped:
+		case FirstOwnerNotFound:
+			return nil, true, NotFoundSentence("not found: owner" + RepeatedID(": ", piece))
+		default:
+			missing = append(missing, piece)
+		}
+	}
+	if len(missing) > 0 {
+		return nil, true, ownersNotFound(missing)
+	}
+	return found, named, nil
+}
+
+func ownersNotFound(missing []string) error {
+	for _, owner := range missing {
+		if !IDCharacters.MatchString(owner) {
+			return NotFoundSentence("not found: owners")
+		}
+	}
+	return NotFoundSentence("not found: owners " + strings.Join(missing, ", "))
+}
+
+// ListForCaller is a Render list over the workspaces it answers for
+// (Base.ListOwnerIDs, w8/m149): the owners its ownerId pieces name, read as
+// answer says (FindOwners), list running once for each it finds, the rows
+// concatenated in the order sent; or, when the pieces name none, every
+// workspace the caller belongs to. Each list is scoped to its own workspace,
+// so distinct owners never return the same resource. A member workspace the
+// caller cannot read is skipped rather than failing an unfiltered list that
+// used to answer from one workspace, and a caller with no membership of its
+// own keeps the single-workspace default: one list call with "".
+func ListForCaller[T any](ctx context.Context, b *Base, answer OwnerAnswer, pieces []string, list func(context.Context, string) ([]T, error)) ([]T, error) {
+	listed := map[string][]T{}
+	found, named, err := FindOwners(ctx, answer, pieces, func(ctx context.Context, owner string) error {
+		items, err := list(ctx, owner)
+		listed[owner] = items
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	if named {
+		var out []T
+		for _, owner := range found {
+			out = append(out, listed[owner]...)
+		}
+		return out, nil
 	}
 	members, err := b.ListOwnerIDs(ctx, nil)
 	if err != nil || len(members) == 0 {

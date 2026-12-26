@@ -78,7 +78,9 @@ func TestKeyValueListHonorsOwnerArrays(t *testing.T) {
 			t.Errorf("%s = %d %v: %s", query, code, got, body)
 		}
 	}
-	if code, _, body := list("ownerId=tea-1,tea-3"); code != http.StatusForbidden || strings.Contains(body, "red-") {
-		t.Errorf("a forbidden owner in the mix = %d, want 403 with nothing disclosed: %s", code, body)
+	// An owner the caller is not in is one Render's list cannot find, the
+	// first answered 404 with nothing else disclosed (w6/421).
+	if code, _, body := list("ownerId=tea-1,tea-3"); code != http.StatusNotFound || !strings.Contains(body, `"message":"not found: owner: tea-3"`) || strings.Contains(body, "red-") {
+		t.Errorf("a foreign owner in the mix = %d, want 404 not found: owner: tea-3 with nothing disclosed: %s", code, body)
 	}
 }

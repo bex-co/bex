@@ -214,14 +214,12 @@ func TestServicePlacementMissingForeignAndUnavailable(t *testing.T) {
 			} else if response.Code != http.StatusNotFound {
 				t.Fatalf("missing/foreign get: %d %s", response.Code, response.Body.String())
 			}
+			// A foreign workspace lists no row, as one that exists nowhere
+			// does (w6/421).
 			response = do(t, h, http.MethodGet, "/v1/services?ownerId="+owner.ID, testToken, "")
 			if scenario == "unavailable" {
 				if response.Code < 500 {
 					t.Fatalf("list store error swallowed: %d", response.Code)
-				}
-			} else if scenario == "foreign" {
-				if response.Code != http.StatusForbidden {
-					t.Fatalf("foreign list: %d", response.Code)
 				}
 			} else {
 				var list []any
@@ -301,8 +299,11 @@ func TestServicePlacementLegacyFallbackAndAuthorization(t *testing.T) {
 			for _, path := range []string{"/v1/services/" + app.Name, "/v1/services?ownerId=" + owner.ID} {
 				response := do(t, h, http.MethodGet, path, testToken, "")
 				if scenario == "denied" {
-					if response.Code != http.StatusForbidden {
-						t.Fatalf("denied %s: %d", path, response.Code)
+					// The list answers a workspace the caller cannot read
+					// with no row of it (w6/421).
+					if list := strings.HasPrefix(path, "/v1/services?"); !list && response.Code != http.StatusForbidden ||
+						list && (response.Code != http.StatusOK || strings.TrimSpace(response.Body.String()) != "[]") {
+						t.Fatalf("denied %s: %d %s", path, response.Code, response.Body.String())
 					}
 				} else if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), project) || !strings.Contains(response.Body.String(), environment) {
 					t.Fatalf("fallback %s: %d %s", path, response.Code, response.Body.String())

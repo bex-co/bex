@@ -108,8 +108,23 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 		q := r.URL.Query()
 		// Omitted ownerId spans the caller's workspaces, as Render's list does
 		// (w8/m149); an environmentId filter then narrows within them. Both
-		// resolutions are 400-free.
-		ownerIDs, err := s.ListOwnerIDs(r.Context(), core.QueryList(q, "ownerId"))
+		// resolutions are 400-free. An owner the caller cannot find lists no
+		// row, so naming only such owners lists none once the filters parse
+		// (read live 2026-12-25, w6/421).
+		found, named, err := core.FindOwners(r.Context(), core.OwnersSkipped, core.ListedValues(q, "ownerId"), func(ctx context.Context, owner string) error {
+			_, err := s.authorizeGroupsOwner(ctx, owner)
+			return err
+		})
+		if err != nil {
+			return nil, err
+		}
+		if named && len(found) == 0 {
+			if _, err := envGroupListFilter(r.URL); err != nil {
+				return nil, err
+			}
+			return envGroupMetaList(nil), nil
+		}
+		ownerIDs, err := s.ListOwnerIDs(r.Context(), found)
 		if err != nil {
 			return nil, err
 		}

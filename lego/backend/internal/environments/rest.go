@@ -17,6 +17,7 @@ limitations under the License.
 package environments
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -119,6 +120,18 @@ const maxListProjectIDs = 20
 func (s *Service) RegisterREST(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/environments", core.HandleJSON(http.StatusOK, func(r *http.Request) (any, error) {
 		q := r.URL.Query()
+		// After the time filters, the owners it cannot find are 404 `not
+		// found: owners <ids>`, before the projects are read or asked for
+		// (read live 2026-12-25, w6/421).
+		if _, err := filterEnvironmentList(nil, r.URL); err != nil {
+			return nil, err
+		}
+		if _, _, err := core.FindOwners(r.Context(), core.OwnersNotFound, core.ListedValues(q, "ownerId"), func(ctx context.Context, owner string) error {
+			_, err := s.authorizeWorkspaceEnvironmentsList(ctx, owner)
+			return err
+		}); err != nil {
+			return nil, err
+		}
 		projectIDs := core.QueryList(q, "projectId")
 		if len(projectIDs) == 0 {
 			return nil, fmt.Errorf("%w: query parameter %q is required", core.ErrBadRequest, "projectId")

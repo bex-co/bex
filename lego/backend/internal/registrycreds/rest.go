@@ -111,8 +111,9 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/registrycredentials", core.HandleJSON(http.StatusOK, func(r *http.Request) (any, error) {
 		q := r.URL.Query()
 		// Authorize and list before judging filters, matching GET /v1/services,
-		// GET /v1/postgres, and GET /v1/key-value.
-		views, err := core.ListForCaller(r.Context(), s.Base, core.QueryList(q, "ownerId"), s.List)
+		// GET /v1/postgres, and GET /v1/key-value. An owner the caller cannot
+		// find lists no row (read live 2026-12-25, w6/421).
+		views, err := core.ListForCaller(r.Context(), s.Base, core.OwnersSkipped, core.ListedValues(q, "ownerId"), s.List)
 		if err != nil {
 			return nil, err
 		}

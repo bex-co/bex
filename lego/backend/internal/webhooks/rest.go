@@ -168,7 +168,14 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 	listHandler := func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
 		cursor, limit := core.ZeroEveryRow.PageParams(q)
-		ownerIDs, err := s.ListOwnerIDs(r.Context(), append(core.QueryList(q, "ownerId"), core.QueryList(q, "ownerId[]")...))
+		// The owners it cannot find are 404 `not found: owners <ids>` (read
+		// live 2026-12-25, w6/421), before the list authorizes the others.
+		pieces := append(core.ListedValues(q, "ownerId"), core.ListedValues(q, "ownerId[]")...)
+		if _, _, err := core.FindOwners(r.Context(), core.OwnersNotFound, pieces, s.authorizeListOwner); err != nil {
+			core.WriteErr(w, err)
+			return
+		}
+		ownerIDs, err := s.ListOwnerIDs(r.Context(), core.ListValues(pieces))
 		if err != nil {
 			core.WriteErr(w, err)
 			return

@@ -392,7 +392,8 @@ func TestBelowDeveloperAPIKeysE2E(t *testing.T) {
 	if tupleHeld(keyOfRole["viewer"], "viewer") {
 		t.Error("the removed Viewer's key still holds its tuple")
 	}
-	if rec := rest(vk, http.MethodGet, "/v1/services?ownerId="+ws.ID, ""); rec.Code != http.StatusForbidden {
-		t.Errorf("the removed Viewer's key lists services: %d", rec.Code)
+	// A list answers the workspace as one it cannot find (w6/421).
+	if rec := rest(vk, http.MethodGet, "/v1/postgres?ownerId="+ws.ID, ""); rec.Code != http.StatusNotFound {
+		t.Errorf("the removed Viewer's key lists databases: %d", rec.Code)
 	}
 }

@@ -163,7 +163,6 @@ var listMarkerUnreached = map[string]string{
 	"list-organization-audit-logs | direction": directionNeverRefused,
 	"list-owner-audit-logs | direction":        directionNeverRefused,
 	"list-resource-log-streams | logStreamId":  notWired,
-	"list-resource-log-streams | ownerId":      notWired,
 	"list-resource-log-streams | resourceId":   notWired,
 }
 
@@ -221,26 +220,22 @@ var deadIDMarkerEchoes = map[string]string{
 // deadIDMarkerUnreached is every by-id read that answers the marker id with no
 // refusal to inspect, or before it judges the id, keyed as above, with why.
 var deadIDMarkerUnreached = map[string]string{
-	"GraphQL agentAttachment | id":                               notWired,
-	"GraphQL agentSession | id":                                  notWired,
-	"GraphQL agentSessionAttachments | id":                       notWired,
-	"GraphQL agentSessionModelCost | id":                         notWired,
-	"GraphQL agentSessionTranscript | id":                        notWired,
-	"GraphQL agentSessionTree | id":                              notWired,
-	"GraphQL organization | id":                                  notWired,
-	"GraphQL savedSearch | id":                                   notWired,
-	"MCP get_agent_attachment | id":                              notWired,
-	"MCP get_agent_repo_environment_build | id":                  notWired,
-	"MCP get_agent_session | id":                                 notWired,
-	"MCP get_agent_session_model_cost | id":                      notWired,
-	"MCP get_agent_session_transcript | id":                      notWired,
-	"MCP get_agent_session_tree | id":                            notWired,
-	"MCP get_organization | organizationId":                      notWired,
-	"REST GET /logs/streams/owner/{ownerId} | ownerId":           notWired,
-	"REST GET /metrics-stream/{ownerId} | ownerId":               notWired,
-	"REST GET /notification-settings/owners/{ownerId} | ownerId": notWired,
-	"REST GET /organizations/{orgId}/audit-logs | orgId":         notWired,
-	"REST GET /owners/{ownerId}/audit-logs | ownerId":            notWired,
+	"GraphQL agentAttachment | id":                       notWired,
+	"GraphQL agentSession | id":                          notWired,
+	"GraphQL agentSessionAttachments | id":               notWired,
+	"GraphQL agentSessionModelCost | id":                 notWired,
+	"GraphQL agentSessionTranscript | id":                notWired,
+	"GraphQL agentSessionTree | id":                      notWired,
+	"GraphQL organization | id":                          notWired,
+	"GraphQL savedSearch | id":                           notWired,
+	"MCP get_agent_attachment | id":                      notWired,
+	"MCP get_agent_repo_environment_build | id":          notWired,
+	"MCP get_agent_session | id":                         notWired,
+	"MCP get_agent_session_model_cost | id":              notWired,
+	"MCP get_agent_session_transcript | id":              notWired,
+	"MCP get_agent_session_tree | id":                    notWired,
+	"MCP get_organization | organizationId":              notWired,
+	"REST GET /organizations/{orgId}/audit-logs | orgId": notWired,
 }
 
 // TestDeadIDRefusalsNeverRepeatTheID asks every by-id read for the marker as

@@ -21,7 +21,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
-	"strings"
 	"testing"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
@@ -97,17 +96,21 @@ func TestServiceListUnionsEveryRequestedWorkspace(t *testing.T) {
 	}
 }
 
-// A workspace the caller cannot see fails the whole request: nothing from the
-// workspaces it CAN see leaks out alongside the refusal.
-func TestServiceListFailsClosedOnAnyForbiddenWorkspace(t *testing.T) {
+// A workspace the caller cannot see lists no row, as one that exists nowhere
+// does, beside the workspaces it CAN see (Render's GET /services, read live
+// 2026-12-25, w6/421): nothing of it leaks, and naming it alone lists none.
+func TestServiceListSkipsAWorkspaceTheCallerCannotSee(t *testing.T) {
 	svc := multiOwnerService(coretest.Members{"user-a": {"tea-1", "tea-2"}})
-	for _, query := range []string{"ownerId=tea-1,tea-3", "ownerId=tea-3&ownerId=tea-1"} {
-		code, _, body := listServices(t, svc, "user-a", query)
-		if code != http.StatusForbidden {
-			t.Errorf("%s = %d, want 403: %s", query, code, body)
+	own, ownRows, _ := listServices(t, svc, "user-a", "ownerId=tea-1")
+	for _, query := range []string{"ownerId=tea-1,tea-3", "ownerId=tea-3&ownerId=tea-1", "ownerId=tea-1,tea-nowhere"} {
+		code, got, body := listServices(t, svc, "user-a", query)
+		if code != own || !slices.Equal(listedIDs(got), listedIDs(ownRows)) {
+			t.Errorf("%s = %d %v, want tea-1's %v alone: %s", query, code, listedIDs(got), listedIDs(ownRows), body)
 		}
-		if strings.Contains(body, "srv-") {
-			t.Errorf("%s disclosed resources with its refusal: %s", query, body)
+	}
+	for _, query := range []string{"ownerId=tea-3", "ownerId=tea-nowhere"} {
+		if code, got, body := listServices(t, svc, "user-a", query); code != http.StatusOK || len(got) != 0 {
+			t.Errorf("%s = %d %v, want 200 and no row: %s", query, code, listedIDs(got), body)
 		}
 	}
 }

@@ -36,8 +36,10 @@ import (
 // unauthorized caller naming a bad limit or time bound reads 403/404, never
 // the argument's 400 — otherwise the 400/403 split tells an unauthorized
 // caller which argument was wrong. An authorized caller still reads each
-// argument's 400. REST already authorizes first (List before
-// filterEnvironmentList/PageParams); GraphQL and MCP must too.
+// argument's 400. GraphQL and MCP authorize first. REST judges its time
+// filters first, as Render's list does before it reads an owner or a project
+// (read live 2026-12-25, w6/421): their answer is the same whichever project
+// is named, so it tells the caller nothing of one.
 
 // deniedListService is the environments Service behind an authz checker that
 // refuses every relation: the unauthorized caller for these cells.
@@ -59,9 +61,10 @@ func environmentsSchema(t *testing.T, svc *Service) *graphql.Schema {
 	return &schema
 }
 
-// TestRESTEnvironmentListAuthorizesBeforeJudgingFilter pins the invariant
-// through the real REST verb: denied + bad argument => 403/404, never 400.
-func TestRESTEnvironmentListAuthorizesBeforeJudgingFilter(t *testing.T) {
+// TestRESTEnvironmentListJudgesTimeFiltersBeforeTheProject pins REST's order:
+// a bad time filter is the same 400 for a denied caller as for an authorized
+// one, and a denied caller with valid filters reads the refusal.
+func TestRESTEnvironmentListJudgesTimeFiltersBeforeTheProject(t *testing.T) {
 	svc := deniedListService()
 	mux := http.NewServeMux()
 	svc.RegisterREST(mux)
@@ -75,12 +78,8 @@ func TestRESTEnvironmentListAuthorizesBeforeJudgingFilter(t *testing.T) {
 	ran := 0
 	for _, path := range badPaths {
 		ran++
-		rec := doREST(t, mux, http.MethodGet, path, "")
-		if rec.Code == http.StatusBadRequest {
-			t.Errorf("denied GET %s = 400 (%s), want the authz refusal, never 400", path, rec.Body.String())
-		}
-		if rec.Code != http.StatusForbidden && rec.Code != http.StatusNotFound {
-			t.Errorf("denied GET %s = %d (%s), want 403 or 404", path, rec.Code, rec.Body.String())
+		if rec := doREST(t, mux, http.MethodGet, path, ""); rec.Code != http.StatusBadRequest {
+			t.Errorf("denied GET %s = %d (%s), want the filter's 400", path, rec.Code, rec.Body.String())
 		}
 	}
 	if ran != len(badPaths) {
@@ -92,8 +91,7 @@ func TestRESTEnvironmentListAuthorizesBeforeJudgingFilter(t *testing.T) {
 		t.Errorf("denied valid list = %d, want 403 or 404", rec.Code)
 	}
 
-	// Control: an authorized caller still reads each argument's 400 — the
-	// ordering changes nothing past authorization.
+	// Control: an authorized caller reads each argument's 400 too.
 	allowed, allowedMux := restHarness(t)
 	ran = 0
 	for _, path := range badPaths {

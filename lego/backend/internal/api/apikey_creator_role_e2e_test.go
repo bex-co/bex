@@ -373,8 +373,9 @@ func TestAPIKeyActsWithItsCreatorsRoleE2E(t *testing.T) {
 	expect("an Admin's key", keyOf(keyA), true)
 	expect("a Developer's key", keyOf(keyD), false)
 
-	// I2: the Admin is an Admin of another workspace too; their key is not.
-	if rec := rest(keyOf(keyA), http.MethodGet, "/v1/services?ownerId="+other.ID, ""); rec.Code != http.StatusForbidden {
+	// I2: the Admin is an Admin of another workspace too; their key is not,
+	// so a list answers it as a workspace it cannot find (w6/421).
+	if rec := rest(keyOf(keyA), http.MethodGet, "/v1/postgres?ownerId="+other.ID, ""); rec.Code != http.StatusNotFound {
 		t.Errorf("the key listed its creator's other workspace: %d %s", rec.Code, rec.Body)
 	}
 	// Nor may it read a service there, which its creator reads: by id it is

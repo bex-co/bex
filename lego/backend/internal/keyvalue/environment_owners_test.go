@@ -19,15 +19,18 @@ package keyvalue
 import (
 	"context"
 	"net/http"
+	"net/http/httptest"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 )
 
 // w4/500: the environmentId filter asks the environment for its workspace
-// (public spelling) when ownerId is omitted, and an environment that is not
-// viewable is the same empty list as one with no Key Value instances.
+// (public spelling) when ownerId is omitted. An environment that is not
+// viewable is Render's 404 for one the list cannot find, the same as one that
+// exists nowhere, the id repeated as sent (read live 2026-12-25, w6/421).
 func TestRESTListKeyValueEnvironmentFilterResolvesTheEnvironmentsWorkspace(t *testing.T) {
 	svc, _ := newService()
 	var asked []string
@@ -38,10 +41,12 @@ func TestRESTListKeyValueEnvironmentFilterResolvesTheEnvironmentsWorkspace(t *te
 	mux := http.NewServeMux()
 	svc.RegisterREST(mux)
 
-	if got := listKVNames(t, mux, "?environmentId=env-d98210cbbpdc73dcrkvg"); len(got) != 0 {
-		t.Fatalf("instances = %v, want none", got)
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/key-value?environmentId=env-d98210cbbpdc73dcrkvg", nil))
+	if rec.Code != http.StatusNotFound || !strings.Contains(rec.Body.String(), `"message":"not found: environment: env-d98210cbbpdc73dcrkvg"`) {
+		t.Fatalf("GET /v1/key-value?environmentId=env-… = %d %s, want 404 not found: environment", rec.Code, rec.Body.String())
 	}
-	if !slices.Equal(asked, []string{"evm-d98210cbbpdc73dcrkvg"}) {
+	if len(asked) == 0 || slices.ContainsFunc(asked, func(id string) bool { return id != "evm-d98210cbbpdc73dcrkvg" }) {
 		t.Fatalf("resolver asked for %v, want the public environment id", asked)
 	}
 }

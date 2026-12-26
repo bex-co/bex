@@ -922,9 +922,10 @@ func (c ownWorkspaceChecker) Check(_ context.Context, _, _, object string) (bool
 	return object == c.workspace, nil
 }
 
-// GET /v1/disks must authorize workspaces and single serviceId targets before
-// validating createdBefore/createdAfter/updatedBefore/updatedAfter (w35/m823).
-func TestListDisksRESTAuthorizesBeforeTimeWindowValidation(t *testing.T) {
+// GET /v1/disks judges createdBefore/createdAfter/updatedBefore/updatedAfter
+// before the owners it cannot find and a service, as Render's list does (read
+// live 2026-12-25, w6/421; it authorized first under w35/m823).
+func TestListDisksRESTJudgesTimeWindowsBeforeOwnersAndServices(t *testing.T) {
 	app := diskEligibleApp("web")
 	svc, _, _ := newDiskService(app)
 	svc.Workspace = fakeWorkspace{"user-a": "tea-disks"}
@@ -940,9 +941,12 @@ func TestListDisksRESTAuthorizesBeforeTimeWindowValidation(t *testing.T) {
 		url      string
 		wantCode int
 	}{
-		{"foreign ownerId beats bad createdBefore", "/v1/disks?ownerId=tea-foreign&createdBefore=not-a-timestamp", http.StatusForbidden},
-		{"foreign ownerId beats bad updatedAfter", "/v1/disks?ownerId=tea-foreign&updatedAfter=not-a-timestamp", http.StatusForbidden},
-		{"nonexistent serviceId beats bad createdBefore", "/v1/disks?serviceId=srv-00000000000000000000&createdBefore=not-a-timestamp", http.StatusNotFound},
+		{"bad createdBefore beats a foreign ownerId", "/v1/disks?ownerId=tea-foreign&createdBefore=not-a-timestamp", http.StatusBadRequest},
+		{"bad updatedAfter beats a foreign ownerId", "/v1/disks?ownerId=tea-foreign&updatedAfter=not-a-timestamp", http.StatusBadRequest},
+		{"a foreign ownerId is one it cannot find", "/v1/disks?ownerId=tea-foreign", http.StatusNotFound},
+		{"a foreign ownerId beats a serviceId", "/v1/disks?ownerId=tea-foreign&serviceId=srv-web", http.StatusNotFound},
+		{"bad createdBefore beats a nonexistent serviceId", "/v1/disks?serviceId=srv-00000000000000000000&createdBefore=not-a-timestamp", http.StatusBadRequest},
+		{"a nonexistent serviceId", "/v1/disks?serviceId=srv-00000000000000000000", http.StatusNotFound},
 		{"authorized existing service still validates createdBefore", "/v1/disks?serviceId=srv-web&createdBefore=not-a-timestamp", http.StatusBadRequest},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

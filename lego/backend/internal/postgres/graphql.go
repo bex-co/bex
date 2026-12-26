@@ -628,6 +628,11 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 				if err != nil {
 					return nil, err
 				}
+				// An environment the caller cannot find, as REST answers it
+				// (w6/421).
+				if err := core.FirstEnvironmentNotFound(p.Context, gqlutil.StringList(p.Args["environmentId"]), s.EnvironmentWorkspace); err != nil {
+					return nil, err
+				}
 				out = core.Filter(out, func(pg PostgresView) bool {
 					return keep(gqlutil.DatastoreRow{ID: pg.ID, Name: pg.Name, EnvironmentID: pg.EnvironmentID, Region: pg.Region,
 						Suspended: pg.Suspended, CreatedAt: pg.CreatedAt, UpdatedAt: pg.UpdatedAt})

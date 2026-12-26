@@ -462,27 +462,28 @@ func (s *Service) DeleteResource(ctx context.Context, resourceID string) error {
 // that judges the setting filter before listing (the REST resource list): it
 // authorizes canView on every workspace the list will read before the adapter
 // judges anything, so an unauthorized caller reads the authz refusal, never
-// the filter's 400. Named owners fail the request on the first refusal, as
-// the fan-out does; with no owners the fan-out skips what the caller cannot
+// the filter's 400. The owners its ownerId pieces name are read as the
+// fan-out reads them: those it cannot find are 404 `not found: owners <ids>`
+// (core.OwnersNotFound, read live 2026-12-25, w6/421), and any other refusal
+// fails the request. With no owners the fan-out skips what the caller cannot
 // read, so there is nothing to refuse and the head only surfaces a fan-out
 // failure. Reads record no allowed row, so the head needs no deferral and
 // every path audits as ListResources does.
-func (s *Service) authorizeResourcesList(ctx context.Context, owners []string) error {
-	if len(owners) == 0 {
-		members, err := s.Base.ListOwnerIDs(ctx, nil)
-		if err != nil {
-			return err
-		}
-		if len(members) == 0 {
-			_, err := s.AuthorizeWorkspaceAs(ctx, AuditVerbListResources, core.RelCanView, "")
-			return err
-		}
-		return nil
+func (s *Service) authorizeResourcesList(ctx context.Context, pieces []string) error {
+	_, named, err := core.FindOwners(ctx, core.OwnersNotFound, pieces, func(ctx context.Context, owner string) error {
+		_, err := s.AuthorizeWorkspaceAs(ctx, AuditVerbListResources, core.RelCanView, owner)
+		return err
+	})
+	if err != nil || named {
+		return err
 	}
-	for _, owner := range owners {
-		if _, err := s.AuthorizeWorkspaceAs(ctx, AuditVerbListResources, core.RelCanView, owner); err != nil {
-			return err
-		}
+	members, err := s.Base.ListOwnerIDs(ctx, nil)
+	if err != nil {
+		return err
+	}
+	if len(members) == 0 {
+		_, err := s.AuthorizeWorkspaceAs(ctx, AuditVerbListResources, core.RelCanView, "")
+		return err
 	}
 	return nil
 }

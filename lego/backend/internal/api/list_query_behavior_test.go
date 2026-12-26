@@ -197,8 +197,8 @@ func TestListNotificationOverridesMultiOwnerComposed(t *testing.T) {
 	if got := listIDs("?ownerId=tea-aaaaaaaaaaaaaaaaaaaa"); !slices.Equal(got, []string{"srv-aaaaaaaaaaaaaaaaaaaa"}) {
 		t.Errorf("single ownerId = %v, want [srv-aaaaaaaaaaaaaaaaaaaa]", got)
 	}
-	if rec := do(t, h, http.MethodGet, "/v1/notification-settings/overrides?ownerId=tea-aaaaaaaaaaaaaaaaaaaa,tea-cccccccccccccccccccc", testToken, ""); rec.Code != http.StatusForbidden {
-		t.Errorf("unauthorized ownerId in comma list = %d %s, want 403", rec.Code, rec.Body.String())
+	if rec := do(t, h, http.MethodGet, "/v1/notification-settings/overrides?ownerId=tea-aaaaaaaaaaaaaaaaaaaa,tea-cccccccccccccccccccc", testToken, ""); rec.Code != http.StatusNotFound || !strings.Contains(rec.Body.String(), "not found: owners tea-cccccccccccccccccccc") {
+		t.Errorf("unauthorized ownerId in comma list = %d %s, want 404 not found: owners (w6/421)", rec.Code, rec.Body.String())
 	}
 }
 

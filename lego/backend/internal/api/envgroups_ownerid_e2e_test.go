@@ -145,9 +145,11 @@ func TestEnvGroupReadSideOwnerIDTargetingE2E(t *testing.T) {
 		t.Errorf("GET /v1/env-groups?ownerId=bravo = %+v, want exactly [%s]", idsOfGroups(bravoList), groupB.ID)
 	}
 
-	// erin, a member of neither workspace, cannot list bravo's groups.
-	if resp := call(erin, "GET", "/v1/env-groups?ownerId="+wsB.ID, ""); resp.StatusCode != http.StatusForbidden {
-		t.Errorf("erin GET /v1/env-groups?ownerId=bravo: %d, want 403", resp.StatusCode)
+	// erin, a member of neither workspace, cannot list bravo's groups: the
+	// list answers bravo as a workspace it cannot find, with no row of it, as
+	// Render's does (w6/421).
+	if got := idsOfGroups(decodeJSON[[]envGroupCursorPage](t, call(erin, "GET", "/v1/env-groups?ownerId="+wsB.ID, ""))); len(got) != 0 {
+		t.Errorf("erin GET /v1/env-groups?ownerId=bravo = %v, want no group", got)
 	}
 
 	// --- get/reveal: erin cannot reach bravo's group by id at all, even

@@ -123,9 +123,10 @@ func ParseIncludeReplicas(q url.Values) (bool, error) {
 // postgresListFilter parses GET /v1/postgres' query filters into one
 // predicate, so the route registers its paging and rendering alone (the
 // envGroupListFilter precedent). A malformed filter is a named 400 before
-// anything is listed: the time filters, then suspended, then the region, the
-// order Render's list judges them in (w6/385, w6/401). The request gate has
-// answered includeReplicas and suspended before the workspace.
+// anything is listed: the time filters, then suspended, the order Render's
+// list judges them in, before the owners (w6/401, w6/421). The request gate
+// has answered includeReplicas and suspended before the workspace. A region
+// it does not know is answered after the owners (w6/385).
 func postgresListFilter(u *url.URL) (func(PostgresView) bool, error) {
 	q := u.Query()
 	includeReplicas, err := ParseIncludeReplicas(q)
@@ -153,11 +154,6 @@ func postgresListFilter(u *url.URL) (func(PostgresView) bool, error) {
 	// Render's list takes exactly one value (resourcemeta.PostgresListSuspended).
 	suspended, err := resourcemeta.PostgresListSuspended(core.ListedValues(q, "suspended"))
 	if err != nil {
-		return nil, err
-	}
-	// A region outside Render's is Render's 404, after the workspace and every
-	// filter that does not parse (w6/385).
-	if err := resourcemeta.DatastoreListRegionError(core.ListedValues(q, "region")); err != nil {
 		return nil, err
 	}
 	return func(p PostgresView) bool {
@@ -222,15 +218,26 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 	const base = "/v1/postgres"
 	mux.HandleFunc("GET "+base, core.HandleJSON(http.StatusOK, func(r *http.Request) (any, error) {
 		q := r.URL.Query()
-		owners := core.EnvironmentOwners(r.Context(), core.QueryList(q, "ownerId"), environmentPublicIDs(q), s.EnvironmentWorkspace)
-		out, err := core.ListForCaller(r.Context(), s.Base, owners, func(ctx context.Context, ownerID string) ([]PostgresView, error) {
+		keep, err := postgresListFilter(r.URL)
+		if err != nil {
+			return nil, err
+		}
+		// After the filters that do not parse, the first owner the caller
+		// cannot find is 404 `not found: owner: <id>`, then a region outside
+		// Render's is `not found: region: <r>`, then the first environment it
+		// cannot find is `not found: environment: <id>` (read live
+		// 2026-12-25, w6/385, w6/421).
+		owners := core.EnvironmentOwners(r.Context(), core.ListedValues(q, "ownerId"), environmentPublicIDs(q), s.EnvironmentWorkspace)
+		out, err := core.ListForCaller(r.Context(), s.Base, core.FirstOwnerNotFound, owners, func(ctx context.Context, ownerID string) ([]PostgresView, error) {
 			return s.listPostgres(ctx, ownerID, true)
 		})
 		if err != nil {
 			return nil, err
 		}
-		keep, err := postgresListFilter(r.URL)
-		if err != nil {
+		if err := resourcemeta.DatastoreListRegionError(core.ListedValues(q, "region")); err != nil {
+			return nil, err
+		}
+		if err := core.FirstEnvironmentNotFound(r.Context(), core.ListedValues(q, "environmentId"), s.EnvironmentWorkspace); err != nil {
 			return nil, err
 		}
 		// Render's cursor-pagination envelope (components.schemas.postgresWithCursor),

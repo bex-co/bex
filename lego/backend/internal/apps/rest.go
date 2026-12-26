@@ -1104,8 +1104,10 @@ func (s *Service) registerServiceRoutes(mux *http.ServeMux) {
 		for i := range environmentIDs {
 			environmentIDs[i] = ids.EnvironmentPublicID(environmentIDs[i])
 		}
-		owners := core.EnvironmentOwners(r.Context(), core.QueryList(q, "ownerId"), environmentIDs, s.EnvironmentWorkspace)
-		apps, err := core.ListForCaller(r.Context(), s.Base, owners, s.List)
+		// An owner the caller cannot find lists no row (read live 2026-12-25,
+		// w6/421), as an environment it cannot find does.
+		owners := core.EnvironmentOwners(r.Context(), core.ListedValues(q, "ownerId"), environmentIDs, s.EnvironmentWorkspace)
+		apps, err := core.ListForCaller(r.Context(), s.Base, core.OwnersSkipped, owners, s.List)
 		if err != nil {
 			return nil, err
 		}
@@ -2296,7 +2298,9 @@ func (s *Service) registerBlueprintRoutes(mux *http.ServeMux) {
 	}))
 	mux.HandleFunc("GET /v1/blueprints", core.HandleJSON(http.StatusOK, func(r *http.Request) (any, error) {
 		q := r.URL.Query()
-		views, err := core.ListForCaller(r.Context(), s.Base, core.QueryList(q, "ownerId"), s.listApprovedBlueprintViews)
+		// The owners it cannot find, a blank one included, are 404 `not found:
+		// owners <ids>` (read live 2026-12-25, w6/421).
+		views, err := core.ListForCaller(r.Context(), s.Base, core.OwnersNotFoundBlankToo, core.ListedValues(q, "ownerId"), s.listApprovedBlueprintViews)
 		if err != nil {
 			return nil, err
 		}
@@ -2380,9 +2384,10 @@ func (s *Service) registerNotificationOverrideRoutes(mux *http.ServeMux) {
 		q := r.URL.Query()
 		// Workspace scoping is s.List's, so this route cannot see further than
 		// any other list: the named workspaces when the caller belongs to them,
-		// nothing at all for a foreign one — and, when unnamed, every
-		// workspace the caller belongs to, as Render documents (w8/191).
-		apps, err := core.ListForCaller(r.Context(), s.Base, core.QueryList(q, "ownerId"), s.List)
+		// 404 `not found: owners <ids>` for those it cannot find (read live
+		// 2026-12-25, w6/421) — and, when unnamed, every workspace the caller
+		// belongs to, as Render documents (w8/191).
+		apps, err := core.ListForCaller(r.Context(), s.Base, core.OwnersNotFound, core.ListedValues(q, "ownerId"), s.List)
 		if err != nil {
 			return nil, err
 		}

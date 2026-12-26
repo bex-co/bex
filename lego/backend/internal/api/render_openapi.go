@@ -180,25 +180,29 @@ var renderOpenQueryCompatibility = map[string][]string{
 // /services and /projects read it as a value no row holds
 // (core.QueryListNamesNothing) and the others as though it were absent
 // (core.QueryList), or hold no row the reference account could read it on.
-// The two lists that look a blank ownerId up as a workspace (GET /projects
-// and /blueprints, 404 `not found: owners `) and GET /environments'
-// projectId (400 `at least one projectID is required`) still meet the
-// document.
+// GET /projects and /blueprints look a blank ownerId up as a workspace they
+// cannot find, 404 `not found: owners ` (core.OwnersNotFoundBlankToo), and
+// the notification override and resource log stream lists drop it (read live
+// 2026-12-25, w6/421). GET /environments' projectId (400 `at least one
+// projectID is required`) still meets the document.
 var renderEmptyQueryCompatibility = map[string][]string{
-	"list-logs":                 logs.RenderListFilters,
-	"list-logs-values":          logs.RenderListFilters,
-	"subscribe-logs":            logs.RenderListFilters,
-	"list-services":             {"name", "ownerId", "environmentId"},
-	"list-postgres":             {"name", "ownerId", "environmentId"},
-	"list-key-value":            {"name", "ownerId", "environmentId"},
-	"list-redis":                {"name", "ownerId", "environmentId"},
-	"list-projects":             {"name"},
-	"list-environments":         {"name", "ownerId", "environmentId"},
-	"list-env-groups":           {"name", "ownerId", "environmentId"},
-	"list-disks":                {"name", "ownerId", "serviceId", "diskId"},
-	"list-webhooks":             {"ownerId"},
-	"list-registry-credentials": {"name", "username", "type", "ownerId"},
-	"list-build-sources":        {"name", "ownerId"},
+	"list-logs":                   logs.RenderListFilters,
+	"list-logs-values":            logs.RenderListFilters,
+	"subscribe-logs":              logs.RenderListFilters,
+	"list-services":               {"name", "ownerId", "environmentId"},
+	"list-postgres":               {"name", "ownerId", "environmentId"},
+	"list-key-value":              {"name", "ownerId", "environmentId"},
+	"list-redis":                  {"name", "ownerId", "environmentId"},
+	"list-projects":               {"name", "ownerId"},
+	"list-blueprints":             {"ownerId"},
+	"list-environments":           {"name", "ownerId", "environmentId"},
+	"list-env-groups":             {"name", "ownerId", "environmentId"},
+	"list-disks":                  {"name", "ownerId", "serviceId", "diskId"},
+	"list-webhooks":               {"ownerId"},
+	"list-registry-credentials":   {"name", "username", "type", "ownerId"},
+	"list-build-sources":          {"name", "ownerId"},
+	"list-notification-overrides": {"ownerId"},
+	"list-resource-log-streams":   {"ownerId"},
 }
 
 // renderLiveQueryRefusals names query parameters the pinned document declares
@@ -328,6 +332,10 @@ var renderOptionalParameterCompatibility = map[string][]string{
 	// list-logs-values' label is judged before the gate (judgeLogLabel).
 	"list-logs-values": {"ownerId", "label"},
 	"subscribe-logs":   {"ownerId"},
+	// list-environments answers an ownerId it cannot find before it asks for
+	// a projectId (read live 2026-12-25, w6/421), so the handler asks for
+	// one, sent blank or left out alike, as Render's does.
+	"list-environments": {"projectId"},
 }
 
 // renderPathParameterPatternCompatibility widens a path parameter's id-shape

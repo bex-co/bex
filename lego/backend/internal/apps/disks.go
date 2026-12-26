@@ -564,25 +564,35 @@ func (s *Service) registerDiskRoutes(mux *http.ServeMux) {
 		// would risk.
 		//
 		// Without a serviceId the list spans the named workspaces, each
-		// authorized by its own list (a workspace the caller is not in is a
-		// 403, as on /v1/services), or every workspace the caller belongs to,
-		// as Render's lists do (w8/m149 — it used to ignore ownerId and answer
-		// from the default workspace). With one, ownerId narrows the services'
-		// disks to the named workspaces below.
-		//
-		// Authorization runs before time-window parsing so unauthorized callers
-		// and nonexistent single-service queries get 403/404 instead of 400
-		// (matching GET /v1/services).
+		// authorized by its own list, or every workspace the caller belongs
+		// to, as Render's lists do (w8/m149 — it used to ignore ownerId and
+		// answer from the default workspace). With one, ownerId narrows the
+		// services' disks to the named workspaces below. Either way the time
+		// windows are judged first, and then the owners it cannot find, a
+		// workspace the caller is not in and one that exists nowhere alike,
+		// are 404 `not found: owners <ids>`, before a service is read (read
+		// live 2026-12-25, w6/421).
+		created, err := core.QueryTimeWindow(q, "createdBefore", "createdAfter")
+		if err != nil {
+			return nil, err
+		}
+		updated, err := core.QueryTimeWindow(q, "updatedBefore", "updatedAfter")
+		if err != nil {
+			return nil, err
+		}
 		owners := core.QueryList(q, "ownerId")
-		var (
-			disks []DiskView
-			err   error
-		)
+		var disks []DiskView
 		if len(serviceIDs) == 0 {
-			if disks, err = core.ListForCaller(r.Context(), s.Base, owners, s.workspaceDisks); err != nil {
+			if disks, err = core.ListForCaller(r.Context(), s.Base, core.OwnersNotFound, core.ListedValues(q, "ownerId"), s.workspaceDisks); err != nil {
 				return nil, err
 			}
 		} else {
+			if _, _, err := core.FindOwners(r.Context(), core.OwnersNotFound, core.ListedValues(q, "ownerId"), func(ctx context.Context, owner string) error {
+				_, err := s.workspaceDisks(ctx, owner)
+				return err
+			}); err != nil {
+				return nil, err
+			}
 			seen := make(map[string]struct{}, len(serviceIDs))
 			for _, id := range serviceIDs {
 				found, err := s.ListDisks(r.Context(), id)
@@ -607,14 +617,6 @@ func (s *Service) registerDiskRoutes(mux *http.ServeMux) {
 					disks = append(disks, d)
 				}
 			}
-		}
-		created, err := core.QueryTimeWindow(q, "createdBefore", "createdAfter")
-		if err != nil {
-			return nil, err
-		}
-		updated, err := core.QueryTimeWindow(q, "updatedBefore", "updatedAfter")
-		if err != nil {
-			return nil, err
 		}
 		disks = core.Filter(disks, func(d DiskView) bool {
 			return (len(owners) == 0 || slices.Contains(owners, d.tenantID)) &&
