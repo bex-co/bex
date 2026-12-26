@@ -298,10 +298,10 @@ spec:
       reason: Forbidden
       message: operator-authored workloads in isolated execution namespaces must run in a pod user namespace (hostUsers=false)
     # Outside the execution boundary (tenant hosting + legacy bootstrap), every
-    # container is restricted: no added capabilities, no privilege escalation,
-    # RuntimeDefault seccomp at the container or pod level. Disk snapshots and
-    # restores retain their DAC-bypass set. App image-v1/render-v1 workloads
-    # additionally require drop ALL, explicit no-escalation and effective
+    # container is restricted: no added capabilities, its own explicit
+    # no-escalation, RuntimeDefault seccomp at the container or pod level. Disk
+    # snapshots and restores retain their DAC-bypass set. App
+    # image-v1/render-v1 workloads additionally require drop ALL and effective
     # RuntimeDefault seccomp (render-v1 may instead run its own Localhost
     # profile, w6/m150); init containers never inherit either exception.
     # Only the tenant image's own container (app, or the predeploy Job's
@@ -312,7 +312,7 @@ spec:
         request.operation == 'DELETE' ||
         variables.untrustedExecutionNamespace ||
         (variables.pod.containers.all(c,
-           !c.?securityContext.?allowPrivilegeEscalation.orValue(false) &&
+           c.?securityContext.?allowPrivilegeEscalation.orValue(true) == false &&
            (variables.imageCompatibilityWorkload ?
              (c.?securityContext.?allowPrivilegeEscalation.orValue(true) == false &&
               c.?securityContext.?capabilities.?drop.orValue([]) == ['ALL'] &&
@@ -333,7 +333,7 @@ spec:
            (!variables.imageCompatibilityWorkload ||
              (c.?securityContext.?capabilities.?drop.orValue([]) == ['ALL'] &&
               c.?securityContext.?allowPrivilegeEscalation.orValue(true) == false)) &&
-           !c.?securityContext.?allowPrivilegeEscalation.orValue(false) &&
+           c.?securityContext.?allowPrivilegeEscalation.orValue(true) == false &&
            ((variables.diskChownWorkload && c.name == 'bex-disk-chown' &&
              c.?securityContext.?capabilities.?drop.orValue([]) == ['ALL'] &&
              c.?securityContext.?allowPrivilegeEscalation.orValue(true) == false &&
@@ -343,7 +343,7 @@ spec:
            c.?securityContext.?seccompProfile.?type.orValue(
              variables.pod.?securityContext.?seccompProfile.?type.orValue('')) == 'RuntimeDefault')))
       reason: Forbidden
-      message: operator-authored containers outside the execution boundary must be restricted (no privilege escalation, RuntimeDefault seccomp; only App-owned image-v1/render-v1 workloads and disk snapshot/restore Jobs may add their bounded capability sets)
+      message: operator-authored containers outside the execution boundary must be restricted (allowPrivilegeEscalation set to false, RuntimeDefault seccomp; only App-owned image-v1/render-v1 workloads and disk snapshot/restore Jobs may add their bounded capability sets)
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding
@@ -704,17 +704,17 @@ spec:
     - expression: >-
         variables.untrustedExecutionNamespace ||
         (variables.pod.containers.all(c,
-           !c.?securityContext.?allowPrivilegeEscalation.orValue(false) &&
+           c.?securityContext.?allowPrivilegeEscalation.orValue(true) == false &&
            c.?securityContext.?capabilities.?add.orValue([]).size() == 0 &&
            (c.?securityContext.?seccompProfile.?type.orValue('') == 'RuntimeDefault' ||
             variables.pod.?securityContext.?seccompProfile.?type.orValue('') == 'RuntimeDefault')) &&
          (!has(variables.pod.initContainers) || variables.pod.initContainers.all(c,
-           !c.?securityContext.?allowPrivilegeEscalation.orValue(false) &&
+           c.?securityContext.?allowPrivilegeEscalation.orValue(true) == false &&
            c.?securityContext.?capabilities.?add.orValue([]).size() == 0 &&
            (c.?securityContext.?seccompProfile.?type.orValue('') == 'RuntimeDefault' ||
             variables.pod.?securityContext.?seccompProfile.?type.orValue('') == 'RuntimeDefault'))))
       reason: Forbidden
-      message: day-to-day-authored containers outside the execution boundary must be restricted (no added capabilities, no privilege escalation, RuntimeDefault seccomp)
+      message: day-to-day-authored containers outside the execution boundary must be restricted (no added capabilities, allowPrivilegeEscalation set to false, RuntimeDefault seccomp)
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding
@@ -815,7 +815,7 @@ spec:
              c.securityContext.?capabilities.?drop.orValue([]).size() == 0 &&
              c.securityContext.?seccompProfile.?type.orValue('') == 'Unconfined') :
             (!c.?securityContext.?privileged.orValue(false) &&
-             !c.?securityContext.?allowPrivilegeEscalation.orValue(false) &&
+             c.?securityContext.?allowPrivilegeEscalation.orValue(true) == false &&
              c.?securityContext.?procMount.orValue('Default') != 'Unmasked' &&
              c.?securityContext.?capabilities.?add.orValue([]).size() == 0 &&
              (c.?securityContext.?seccompProfile.?type.orValue('') == 'RuntimeDefault' ||
@@ -833,13 +833,13 @@ spec:
              c.securityContext.?capabilities.?drop.orValue([]).size() == 0 &&
              c.securityContext.?seccompProfile.?type.orValue('') == 'Unconfined') :
             (!c.?securityContext.?privileged.orValue(false) &&
-             !c.?securityContext.?allowPrivilegeEscalation.orValue(false) &&
+             c.?securityContext.?allowPrivilegeEscalation.orValue(true) == false &&
              c.?securityContext.?procMount.orValue('Default') != 'Unmasked' &&
              c.?securityContext.?capabilities.?add.orValue([]).size() == 0 &&
              (c.?securityContext.?seccompProfile.?type.orValue('') == 'RuntimeDefault' ||
               variables.pod.?securityContext.?seccompProfile.?type.orValue('') == 'RuntimeDefault')))
       reason: Forbidden
-      message: in bex-build Jobs only the buildkit container may be powerful, and only with the exact template shape (uid/gid 0, privilege escalation, the pinned capability set, Unconfined seccomp); every other container must be restricted
+      message: in bex-build Jobs only the buildkit container may be powerful, and only with the exact template shape (uid/gid 0, privilege escalation, the pinned capability set, Unconfined seccomp); every other container must be restricted, with allowPrivilegeEscalation set to false
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding

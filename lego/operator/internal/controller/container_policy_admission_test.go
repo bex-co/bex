@@ -180,7 +180,7 @@ var _ = Describe("Application container policy admission", func() {
 						init.SecurityContext.SeccompProfile.Type = corev1.SeccompProfileTypeUnconfined
 						p.Spec.InitContainers = append(p.Spec.InitContainers, init)
 					}},
-				}, admissionPrivilegePaths()) {
+				}, admissionPrivilegePaths(), admissionUnsetEscalation()) {
 					bad := workload.DeepCopyObject().(client.Object)
 					pod := admissionPodTemplate(bad)
 					// Some strict helpers inherit pod-level seccomp and do not
@@ -678,6 +678,29 @@ var _ = Describe("Application container policy admission", func() {
 			Expect(apierrors.IsForbidden(err)).To(BeTrue(), "%s: %v", scenario, err)
 			Expect(err.Error()).To(ContainSubstring("bex-build-job-shape"), scenario)
 		}
+		// Beside BuildKit, no step may leave its privilege escalation unsaid.
+		expectEveryStepSaysNoEscalation := func(job *batchv1.Job, scenario string) {
+			GinkgoHelper()
+			steps := func(o client.Object) (steps []*corev1.Container) {
+				pod := &admissionPodTemplate(o).Spec
+				for _, containers := range [][]corev1.Container{pod.InitContainers, pod.Containers} {
+					for i := range containers {
+						if containers[i].Name != "buildkit" {
+							steps = append(steps, &containers[i])
+						}
+					}
+				}
+				return steps
+			}
+			for i := range steps(job) {
+				bad := admissionFreshWorkload(job)
+				step := steps(bad)[i]
+				step.SecurityContext.AllowPrivilegeEscalation = nil
+				expectShapeDenied(shapeAuthor.Create(ctx, bad, client.DryRunAll), scenario+": "+step.Name+" leaves its escalation unset")
+				step.SecurityContext = nil
+				expectShapeDenied(operator.Create(ctx, bad, client.DryRunAll), scenario+": "+step.Name+" has no security context")
+			}
+		}
 		// Every volume BuildJob can write must pass the shape policy: the packed
 		// secret files' projected volume once shipped without it, and every
 		// build with a secret file was refused (w32/027).
@@ -691,11 +714,13 @@ var _ = Describe("Application container policy admission", func() {
 			if projects && filesJob == nil {
 				filesJob = job
 			}
+			expectEveryStepSaysNoEscalation(job, "build Job "+shape.name)
 		}
 		// Every Job a static site's publish and purge dispatch there passes too.
 		for _, shape := range admissionPublishJobShapes(shapeOpts.Namespace, workspace) {
 			Expect(operator.Create(ctx, admissionFreshWorkload(shape.job), client.DryRunAll)).To(Succeed(), "operator's "+shape.name)
 			Expect(shapeAuthor.Create(ctx, admissionFreshWorkload(shape.job), client.DryRunAll)).To(Succeed(), shape.name+" from another author")
+			expectEveryStepSaysNoEscalation(shape.job, shape.name)
 		}
 		// The projection may carry Secrets alone: a ServiceAccount token or the
 		// downward API would reach past the disabled token automount. The
@@ -737,7 +762,7 @@ var _ = Describe("Application container policy admission", func() {
 			// admission has passed.
 			err := dayToDay.Create(ctx, admissionFreshWorkload(workload), client.DryRunAll)
 			Expect(err == nil || apierrors.IsAlreadyExists(err)).To(BeTrue(), "day-to-day %s unmodified: %v", scenario, err)
-			for _, path := range admissionPrivilegePaths() {
+			for _, path := range slices.Concat(admissionPrivilegePaths(), admissionUnsetEscalation()) {
 				bad := workload.DeepCopyObject().(client.Object)
 				path.change(admissionPodTemplate(bad))
 				err := dayToDay.Create(ctx, admissionFreshWorkload(bad), client.DryRunAll)
@@ -917,6 +942,31 @@ func admissionPrivilegePaths() []admissionMutation {
 			init := corev1.Container{Name: "injected-init", Image: "busybox:latest", SecurityContext: execution.RestrictedContainerSecurityContext(),
 				Ports: []corev1.ContainerPort{{ContainerPort: 8082, HostPort: 8082}}}
 			p.Spec.InitContainers = append(p.Spec.InitContainers, init)
+		}},
+	}
+}
+
+// admissionUnsetEscalation are the ways a container can leave its privilege
+// escalation unsaid: every policy that restricts a container refuses each. The
+// pod keeps RuntimeDefault seccomp, so nothing else in it is what is refused.
+func admissionUnsetEscalation() []admissionMutation {
+	podSeccomp := func(p *corev1.PodTemplateSpec) {
+		p.Spec.SecurityContext = &corev1.PodSecurityContext{SeccompProfile: &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault}}
+	}
+	return []admissionMutation{
+		{"unset-privilege-escalation", func(p *corev1.PodTemplateSpec) { p.Spec.Containers[0].SecurityContext.AllowPrivilegeEscalation = nil }},
+		{"no-security-context", func(p *corev1.PodTemplateSpec) {
+			podSeccomp(p)
+			p.Spec.Containers[0].SecurityContext = nil
+		}},
+		{"init-unset-privilege-escalation", func(p *corev1.PodTemplateSpec) {
+			init := corev1.Container{Name: "injected-init", Image: "busybox:latest", SecurityContext: execution.RestrictedContainerSecurityContext()}
+			init.SecurityContext.AllowPrivilegeEscalation = nil
+			p.Spec.InitContainers = append(p.Spec.InitContainers, init)
+		}},
+		{"init-no-security-context", func(p *corev1.PodTemplateSpec) {
+			podSeccomp(p)
+			p.Spec.InitContainers = append(p.Spec.InitContainers, corev1.Container{Name: "injected-init", Image: "busybox:latest"})
 		}},
 	}
 }
