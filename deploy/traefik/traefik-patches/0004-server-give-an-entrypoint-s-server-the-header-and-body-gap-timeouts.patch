@@ -1,0 +1,147 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Tian Pan <puncsky@gmail.com>
+Date: Sat, 26 Dec 2026 01:30:00 -0800
+Subject: [PATCH 4/4] server: give an entrypoint's server the header and
+ body-gap timeouts
+
+Render's edge, Cloudflare, gives a request's headers 15 seconds in all,
+and ends a request whose body goes 15 seconds without a byte, with no
+answer: it closes an HTTP/1.1 connection and resets an HTTP/2 stream
+with PROTOCOL_ERROR. A body that keeps coming is not cut (bex w37/m1148,
+docs/render-artifacts/slow-uploads.md).
+
+respondingTimeouts gains readHeaderTimeout, Go's
+Server.ReadHeaderTimeout, and readGapTimeout, the Server.ReadGapTimeout
+bex's patched net/http adds, and the entrypoint's HTTP server takes
+both. Neither is set by default, so an entrypoint that names neither
+reads as before.
+---
+ pkg/config/static/static_config.go           |  4 +
+ pkg/server/server_entrypoint_readgap_test.go | 86 ++++++++++++++++++++
+ pkg/server/server_entrypoint_tcp.go          |  2 +
+ 3 files changed, 92 insertions(+)
+ create mode 100644 pkg/server/server_entrypoint_readgap_test.go
+
+diff --git a/pkg/config/static/static_config.go b/pkg/config/static/static_config.go
+index de1263e..11222ef 100644
+--- a/pkg/config/static/static_config.go
++++ b/pkg/config/static/static_config.go
+@@ -203,6 +203,10 @@ type RespondingTimeouts struct {
+ 	ReadTimeout  ptypes.Duration `description:"ReadTimeout is the maximum duration for reading the entire request, including the body. If zero, no timeout is set." json:"readTimeout,omitempty" toml:"readTimeout,omitempty" yaml:"readTimeout,omitempty" export:"true"`
+ 	WriteTimeout ptypes.Duration `description:"WriteTimeout is the maximum duration before timing out writes of the response. If zero, no timeout is set." json:"writeTimeout,omitempty" toml:"writeTimeout,omitempty" yaml:"writeTimeout,omitempty" export:"true"`
+ 	IdleTimeout  ptypes.Duration `description:"IdleTimeout is the maximum amount duration an idle (keep-alive) connection will remain idle before closing itself. If zero, no timeout is set." json:"idleTimeout,omitempty" toml:"idleTimeout,omitempty" yaml:"idleTimeout,omitempty" export:"true"`
++	// bex: Go's Server.ReadHeaderTimeout, and the Server.ReadGapTimeout
++	// bex's patched net/http adds.
++	ReadHeaderTimeout ptypes.Duration `description:"ReadHeaderTimeout is the maximum duration for reading a request's headers. If zero, ReadTimeout is used." json:"readHeaderTimeout,omitempty" toml:"readHeaderTimeout,omitempty" yaml:"readHeaderTimeout,omitempty" export:"true"`
++	ReadGapTimeout    ptypes.Duration `description:"ReadGapTimeout is the longest a request's body may go without a byte arriving. When it passes, the request ends with no answer: an HTTP/1 connection closes and an HTTP/2 stream is reset. If zero, there is none." json:"readGapTimeout,omitempty" toml:"readGapTimeout,omitempty" yaml:"readGapTimeout,omitempty" export:"true"`
+ }
+ 
+ // SetDefaults sets the default values.
+diff --git a/pkg/server/server_entrypoint_readgap_test.go b/pkg/server/server_entrypoint_readgap_test.go
+new file mode 100644
+index 0000000..9ea0000
+--- /dev/null
++++ b/pkg/server/server_entrypoint_readgap_test.go
+@@ -0,0 +1,86 @@
++package server
++
++import (
++	"bufio"
++	"io"
++	"net"
++	"net/http"
++	"testing"
++	"time"
++
++	"github.com/stretchr/testify/assert"
++	"github.com/stretchr/testify/require"
++	ptypes "github.com/traefik/paerser/types"
++	"github.com/traefik/traefik/v3/pkg/config/static"
++	tcprouter "github.com/traefik/traefik/v3/pkg/server/router/tcp"
++)
++
++// bex: an entrypoint's readHeaderTimeout bounds a request's headers in
++// all, and its readGapTimeout each wait of its body for the next bytes;
++// either ends the request with no answer, while a body that keeps
++// coming and the wait for the answer are not cut (w37/m1148).
++func TestEntrypointReadGapTimeout(t *testing.T) {
++	epConfig := &static.EntryPointsTransport{}
++	epConfig.SetDefaults()
++	epConfig.RespondingTimeouts.ReadTimeout = ptypes.Duration(30 * time.Second)
++	epConfig.RespondingTimeouts.ReadHeaderTimeout = ptypes.Duration(time.Second)
++	epConfig.RespondingTimeouts.ReadGapTimeout = ptypes.Duration(500 * time.Millisecond)
++
++	entryPoint, err := NewTCPEntryPoint(t.Context(), "", &static.EntryPoint{
++		Address:          ":0",
++		Transport:        epConfig,
++		ForwardedHeaders: &static.ForwardedHeaders{},
++		HTTP2:            &static.HTTP2Config{},
++	}, nil, nil)
++	require.NoError(t, err)
++
++	router, err := tcprouter.NewRouter(nil)
++	require.NoError(t, err)
++	router.SetHTTPHandler(http.HandlerFunc(func(rw http.ResponseWriter, req *http.Request) {
++		if _, err := io.ReadAll(req.Body); err != nil {
++			rw.WriteHeader(http.StatusBadGateway)
++			return
++		}
++		time.Sleep(time.Second) // the wait for the answer has no gap
++		rw.WriteHeader(http.StatusOK)
++	}))
++
++	steps := func(conn net.Conn, pieces []string, pause time.Duration) (string, error) {
++		for i, piece := range pieces {
++			if i > 0 {
++				time.Sleep(pause)
++			}
++			if _, err := conn.Write([]byte(piece)); err != nil {
++				return "", err
++			}
++		}
++		require.NoError(t, conn.SetReadDeadline(time.Now().Add(5*time.Second)))
++		line, err := bufio.NewReader(conn).ReadString('\n')
++		return line, err
++	}
++	const head = "POST / HTTP/1.1\r\nHost: test\r\nContent-Length: 4\r\n\r\n"
++
++	for _, tt := range []struct {
++		name   string
++		pieces []string
++		pause  time.Duration
++		answer string
++	}{
++		{"pauses under the gap", []string{head + "a", "b", "c", "d"}, 300 * time.Millisecond, "HTTP/1.1 200 OK\r\n"},
++		{"a silent body", []string{head + "a", "bcd"}, 2 * time.Second, ""},
++		{"headers past their budget", []string{"POST / HTTP/1.1\r\n", "Host: test\r\n", "Content-Length: 0\r\n", "\r\n"}, 400 * time.Millisecond, ""},
++	} {
++		t.Run(tt.name, func(t *testing.T) {
++			conn, err := startEntrypoint(t, entryPoint, router)
++			require.NoError(t, err)
++			line, err := steps(conn, tt.pieces, tt.pause)
++			if tt.answer != "" {
++				require.NoError(t, err)
++			} else {
++				// Closed by the entrypoint, well inside the client's 5 s wait.
++				require.ErrorIs(t, err, io.EOF)
++			}
++			assert.Equal(t, tt.answer, line)
++		})
++	}
++}
+diff --git a/pkg/server/server_entrypoint_tcp.go b/pkg/server/server_entrypoint_tcp.go
+index b630273..91b48ec 100644
+--- a/pkg/server/server_entrypoint_tcp.go
++++ b/pkg/server/server_entrypoint_tcp.go
+@@ -798,6 +798,8 @@ func newHTTPServer(ctx context.Context, ln net.Listener, configuration *static.E
+ 		ReadTimeout:         time.Duration(configuration.Transport.RespondingTimeouts.ReadTimeout),
+ 		WriteTimeout:        time.Duration(configuration.Transport.RespondingTimeouts.WriteTimeout),
+ 		IdleTimeout:         time.Duration(configuration.Transport.RespondingTimeouts.IdleTimeout),
++		ReadHeaderTimeout:   time.Duration(configuration.Transport.RespondingTimeouts.ReadHeaderTimeout),
++		ReadGapTimeout:      time.Duration(configuration.Transport.RespondingTimeouts.ReadGapTimeout),
+ 		MaxHeaderBytes:      configuration.HTTP.MaxHeaderBytes,
+ 		MaxHeaderValueCount: configuration.HTTP.MaxHeaderValueCount,
+ 		HTTP2: &http.HTTP2Config{
+-- 
+2.43.0
+

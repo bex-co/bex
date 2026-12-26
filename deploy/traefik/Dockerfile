@@ -103,6 +103,16 @@
 # "identity" first or more than one field, gets the answer patch 0010 gives
 # it with "Connection: close", and is the last its connection serves.
 #
+# patches/0015-net-http-end-a-request-whose-body-stops-coming-as-render-s-edge-does.patch
+# adds Server.ReadGapTimeout: each read of a request's body waits that long
+# for its next bytes, and when one runs out the request ends with no answer,
+# an HTTP/1 connection closed with an orderly TLS close and an HTTP/2 stream
+# reset with PROTOCOL_ERROR, as Render's edge ends a request whose client
+# sends nothing for 15 seconds; a body that keeps coming is not cut, and the
+# wait for the answer, the keep-alive wait and a hijacked connection keep no
+# gap. With it set, a request ReadTimeout cuts gets no answer either
+# (w37/m1148).
+#
 # traefik-patches/ holds bex's patches to Traefik's own source, for an answer
 # Traefik's handlers write, not Go's server:
 #
@@ -125,6 +135,12 @@
 # status, and on no other answer, an image, a byte stream and an answer with
 # no type among them, where the encoding handlers added it to every request
 # they took and to no other (w8-routine/522).
+#
+# traefik-patches/0004-server-give-an-entrypoint-s-server-the-header-and-body-gap-timeouts.patch
+# gives an entrypoint's respondingTimeouts readHeaderTimeout, Go's
+# Server.ReadHeaderTimeout, and readGapTimeout, patch 0015's
+# Server.ReadGapTimeout, which the tenant entrypoints set to Render's 15
+# seconds (w37/m1148).
 #
 # Each patch comes out once Go or Traefik lets a server give these answers
 # itself.
@@ -187,7 +203,7 @@ RUN for patch in /bex/traefik-patches/*.patch; do \
 RUN --mount=type=cache,target=/root/.cache/go-build \
     go vet ./pkg/proxy/... ./pkg/server/ ./pkg/server/router/tcp/ ./pkg/middlewares/compress/ \
     && go test ./pkg/proxy/... ./pkg/middlewares/compress/ \
-    && go test -run 'TestEntrypointWrappersGiveTheSocket|TestPeekConnGivesTheConnection' ./pkg/server/ ./pkg/server/router/tcp/
+    && go test -run 'TestEntrypointWrappersGiveTheSocket|TestPeekConnGivesTheConnection|TestEntrypointReadGapTimeout' ./pkg/server/ ./pkg/server/router/tcp/
 ARG TARGETOS TARGETARCH
 RUN --mount=type=cache,target=/root/.cache/go-build . /bex/UPSTREAM \
     && date="$(TZ=UTC git log -1 --format=%cd --date=format-local:%Y-%m-%dT%H:%M:%SZ "$TRAEFIK_COMMIT")" \

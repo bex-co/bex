@@ -1,0 +1,661 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Tian Pan <puncsky@gmail.com>
+Date: Sat, 26 Dec 2026 01:20:00 -0800
+Subject: [PATCH 15/15] net/http: end a request whose body stops coming as
+ Render's edge does
+
+Render's edge, Cloudflare, ends a request whose client sends nothing
+for 15 seconds while its body is on its way, with no answer: it closes
+an HTTP/1.1 connection with an orderly TLS close, and resets an HTTP/2
+stream with PROTOCOL_ERROR, the connection's other streams served. A
+body that keeps coming is not cut: a 1 KiB every 5 seconds upload
+passed after 6,235 seconds (bex w37/m1148,
+docs/render-artifacts/slow-uploads.md). The server had only
+ReadTimeout, one deadline for the whole request, and when it passed
+the Handler could still answer.
+
+Server.ReadGapTimeout, when positive, is how long each read of a
+request's body waits for its next bytes, never past ReadTimeout's
+deadline. Over HTTP/1 the connection reader sets that deadline before
+each read while the body is read, and closes the connection when one
+runs out, so nothing the Handler writes reaches the client; the wait
+for the answer once the body is read, the keep-alive wait and a
+hijacked connection keep no gap. Over HTTP/2 each stream with a body
+gets a timer that each DATA frame moves on and the body's end stops;
+when it fires, the Handler's reads fail and the stream is reset with
+PROTOCOL_ERROR, as nginx resets a stream whose client timed out. With
+the gap set, a request ReadTimeout cuts gets no answer either. The
+headers keep ReadHeaderTimeout, which bounds them in all, as Render's
+edge does.
+---
+ src/net/http/edgegap.go                |  54 +++++
+ src/net/http/edgegap_test.go           | 285 +++++++++++++++++++++++++
+ src/net/http/http2.go                  |   1 +
+ src/net/http/internal/http2/api.go     |   1 +
+ src/net/http/internal/http2/edgegap.go |  82 +++++++
+ src/net/http/internal/http2/server.go  |  13 ++
+ src/net/http/server.go                 |  33 +++
+ 7 files changed, 469 insertions(+)
+ create mode 100644 src/net/http/edgegap.go
+ create mode 100644 src/net/http/edgegap_test.go
+ create mode 100644 src/net/http/internal/http2/edgegap.go
+
+diff --git a/src/net/http/edgegap.go b/src/net/http/edgegap.go
+new file mode 100644
+index 00000000..2ed8bfdf
+--- /dev/null
++++ b/src/net/http/edgegap.go
+@@ -0,0 +1,54 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++package http
++
++import (
++	"net"
++	"time"
++)
++
++// bex: Render's edge, Cloudflare, ends a request whose client sends
++// nothing for 15 seconds while its body is on its way, with no answer:
++// it closes an HTTP/1.1 connection and resets an HTTP/2 stream with
++// PROTOCOL_ERROR. A client that keeps sending is not cut (bex w37/m1148,
++// docs/render-artifacts/slow-uploads.md). Server.ReadGapTimeout gives
++// this server the same wait.
++
++// armGap starts the gap for the reads of a request's body: each waits
++// at most gap for its next bytes, and never past limit when that is
++// set.
++func (cr *connReader) armGap(gap time.Duration, limit time.Time) {
++	cr.lock()
++	defer cr.unlock()
++	cr.gap, cr.gapLimit = gap, limit
++}
++
++// disarmGap ends it: the reads that come next wait as the server's
++// other deadlines say.
++func (cr *connReader) disarmGap() {
++	cr.lock()
++	defer cr.unlock()
++	cr.gap, cr.gapLimit = 0, time.Time{}
++}
++
++// edgeGapDeadline sets rwc's read deadline gap from now, or at limit
++// when that comes first.
++func edgeGapDeadline(rwc net.Conn, gap time.Duration, limit time.Time) {
++	deadline := time.Now().Add(gap)
++	if !limit.IsZero() && limit.Before(deadline) {
++		deadline = limit
++	}
++	rwc.SetReadDeadline(deadline)
++}
++
++// edgeGapCut ends the connection when a read of a request's body ran
++// out of time, so that nothing the Handler writes afterwards reaches
++// the client: Render's edge answers such a request with nothing. Over
++// TLS the close is an orderly one, with close_notify, as Render's.
++func edgeGapCut(rwc net.Conn, err error) {
++	if ne, ok := err.(net.Error); ok && ne.Timeout() {
++		rwc.Close()
++	}
++}
+diff --git a/src/net/http/edgegap_test.go b/src/net/http/edgegap_test.go
+new file mode 100644
+index 00000000..0b1ec8fa
+--- /dev/null
++++ b/src/net/http/edgegap_test.go
+@@ -0,0 +1,285 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++package http_test
++
++import (
++	"bufio"
++	"crypto/tls"
++	"errors"
++	"fmt"
++	"io"
++	"net"
++	. "net/http"
++	"os"
++	"strings"
++	"sync"
++	"testing"
++	"time"
++)
++
++// edgeGap is the tests' ReadGapTimeout: long enough that a loaded
++// machine keeps a pause under half of it, short enough to wait out.
++const edgeGap = 400 * time.Millisecond
++
++// edgeGapServer answers with the bytes of the body it read, or, when a
++// read of it failed, sends that error to reads and answers 502, which
++// must never reach a client the gap cut.
++func edgeGapServer(t *testing.T, mode testMode, readTimeout time.Duration) (*clientServerTest, chan error) {
++	reads := make(chan error, 16)
++	cst := newClientServerTest(t, mode, HandlerFunc(func(w ResponseWriter, r *Request) {
++		body, err := io.ReadAll(r.Body)
++		reads <- err
++		if err != nil {
++			w.WriteHeader(StatusBadGateway)
++			return
++		}
++		fmt.Fprintf(w, "got=%s", body)
++	}), func(s *Server) {
++		s.ReadGapTimeout = edgeGap
++		s.ReadTimeout = readTimeout
++	})
++	return cst, reads
++}
++
++func edgeGapDial(t *testing.T, cst *clientServerTest, mode testMode) net.Conn {
++	c, err := net.Dial("tcp", cst.ts.Listener.Addr().String())
++	if err != nil {
++		t.Fatal(err)
++	}
++	if mode == https1Mode {
++		c = tls.Client(c, &tls.Config{InsecureSkipVerify: true, NextProtos: []string{"http/1.1"}})
++	}
++	t.Cleanup(func() { c.Close() })
++	return c
++}
++
++// edgeGapSend writes each piece after waiting the pause before it.
++type edgeGapStep struct {
++	pause time.Duration
++	data  string
++}
++
++// edgeGapExchange sends steps and reads until the server closes: what
++// it answered, and how long after the last write it closed.
++func edgeGapExchange(t *testing.T, c net.Conn, steps []edgeGapStep) (string, time.Duration) {
++	var last time.Time
++	for _, s := range steps {
++		time.Sleep(s.pause)
++		if _, err := io.WriteString(c, s.data); err != nil {
++			t.Fatalf("write %q: %v", s.data, err)
++		}
++		last = time.Now()
++	}
++	c.SetReadDeadline(time.Now().Add(10 * time.Second))
++	answer, err := io.ReadAll(c)
++	if err != nil && !errors.Is(err, net.ErrClosed) && !strings.Contains(err.Error(), "reset") {
++		t.Fatalf("reading the answer: %v (after %q)", err, answer)
++	}
++	return string(answer), time.Since(last)
++}
++
++// A request whose body goes ReadGapTimeout without a byte ends with no
++// answer and the connection closed, mid-body, with its headers sent and
++// no body yet, and for a chunked body; pauses under the gap pass, and so
++// does a body that keeps coming for many gaps (bex w37/m1148).
++func TestEdgeGapCutsSilentBody(t *testing.T) {
++	run(t, testEdgeGapCutsSilentBody, []testMode{http1Mode, https1Mode})
++}
++func testEdgeGapCutsSilentBody(t *testing.T, mode testMode) {
++	cst, reads := edgeGapServer(t, mode, 0)
++	head := func(framing string) string {
++		return "POST / HTTP/1.1\r\nHost: edge.test\r\nConnection: close\r\n" + framing + "\r\n\r\n"
++	}
++	trickle := []edgeGapStep{{0, head("Content-Length: 10")}}
++	for range 10 {
++		trickle = append(trickle, edgeGapStep{edgeGap / 4, "x"})
++	}
++	for _, tt := range []struct {
++		name  string
++		steps []edgeGapStep
++		cut   bool
++	}{
++		{"pause under the gap", []edgeGapStep{{0, head("Content-Length: 4") + "ab"}, {edgeGap / 2, "cd"}}, false},
++		{"a trickle past many gaps", trickle, false},
++		{"silent mid-body", []edgeGapStep{{0, head("Content-Length: 4") + "ab"}}, true},
++		{"silent after the headers", []edgeGapStep{{0, head("Content-Length: 4")}}, true},
++		{"silent mid-chunked body", []edgeGapStep{{0, head("Transfer-Encoding: chunked") + "2\r\nab\r\n"}}, true},
++		{"chunked pause under the gap", []edgeGapStep{{0, head("Transfer-Encoding: chunked") + "2\r\nab\r\n"}, {edgeGap / 2, "2\r\ncd\r\n0\r\n\r\n"}}, false},
++	} {
++		t.Run(tt.name, func(t *testing.T) {
++			c := edgeGapDial(t, cst, mode)
++			answer, closed := edgeGapExchange(t, c, tt.steps)
++			err := <-reads
++			if !tt.cut {
++				if err != nil || !strings.HasPrefix(answer, "HTTP/1.1 200 ") {
++					t.Fatalf("answer %q, body read error %v; want 200", answer, err)
++				}
++				return
++			}
++			if answer != "" {
++				t.Errorf("answer %q; want none", answer)
++			}
++			if !errors.Is(err, os.ErrDeadlineExceeded) {
++				t.Errorf("body read error %v; want a deadline", err)
++			}
++			if closed < edgeGap-50*time.Millisecond || closed > edgeGap+time.Second {
++				t.Errorf("closed %v after the last byte; want about %v", closed, edgeGap)
++			}
++		})
++	}
++}
++
++// The wait for the Handler's answer once the body is read, and the
++// keep-alive wait for the next request, have no gap.
++func TestEdgeGapSparesTheWaitForAnswers(t *testing.T) {
++	run(t, testEdgeGapSparesTheWaitForAnswers, []testMode{http1Mode})
++}
++func testEdgeGapSparesTheWaitForAnswers(t *testing.T, mode testMode) {
++	cst := newClientServerTest(t, mode, HandlerFunc(func(w ResponseWriter, r *Request) {
++		body, _ := io.ReadAll(r.Body)
++		if r.URL.Path == "/slow" {
++			time.Sleep(3 * edgeGap)
++		}
++		fmt.Fprintf(w, "got=%s", body)
++	}), func(s *Server) { s.ReadGapTimeout = edgeGap })
++	c := edgeGapDial(t, cst, mode)
++	br := bufio.NewReader(c)
++	for i, target := range []string{"/slow", "/after-idle"} {
++		if i > 0 {
++			time.Sleep(3 * edgeGap)
++		}
++		fmt.Fprintf(c, "POST %s HTTP/1.1\r\nHost: edge.test\r\nContent-Length: 2\r\n\r\nok", target)
++		res, err := ReadResponse(br, nil)
++		if err != nil {
++			t.Fatalf("POST %s: %v", target, err)
++		}
++		body, _ := io.ReadAll(res.Body)
++		if res.StatusCode != 200 || string(body) != "got=ok" {
++			t.Fatalf("POST %s: %d %q; want 200 got=ok", target, res.StatusCode, body)
++		}
++	}
++}
++
++// A read of the body that runs into ReadTimeout's deadline ends the
++// request with no answer too, however steadily the body comes.
++func TestEdgeGapCutsAtReadTimeout(t *testing.T) {
++	run(t, testEdgeGapCutsAtReadTimeout, []testMode{http1Mode})
++}
++func testEdgeGapCutsAtReadTimeout(t *testing.T, mode testMode) {
++	cst, reads := edgeGapServer(t, mode, 3*edgeGap)
++	c := edgeGapDial(t, cst, mode)
++	start := time.Now()
++	io.WriteString(c, "POST / HTTP/1.1\r\nHost: edge.test\r\nContent-Length: 100\r\n\r\n")
++	for range 100 {
++		time.Sleep(edgeGap / 4)
++		if _, err := io.WriteString(c, "x"); err != nil {
++			break
++		}
++	}
++	c.SetReadDeadline(time.Now().Add(5 * time.Second))
++	answer, _ := io.ReadAll(c)
++	if len(answer) != 0 {
++		t.Errorf("answer %q; want none", answer)
++	}
++	if err := <-reads; !errors.Is(err, os.ErrDeadlineExceeded) {
++		t.Errorf("body read error %v; want a deadline", err)
++	}
++	if took := time.Since(start); took > 3*edgeGap+2*time.Second {
++		t.Errorf("the trickle ran %v; want it cut near ReadTimeout's %v", took, 3*edgeGap)
++	}
++}
++
++// A connection the Handler hijacks before it reads the body keeps no
++// gap: the Handler reads the rest of it as slowly as it comes.
++func TestEdgeGapSparesHijacked(t *testing.T) {
++	run(t, testEdgeGapSparesHijacked, []testMode{http1Mode})
++}
++func testEdgeGapSparesHijacked(t *testing.T, mode testMode) {
++	cst := newClientServerTest(t, mode, HandlerFunc(func(w ResponseWriter, r *Request) {
++		c, rw, err := NewResponseController(w).Hijack()
++		if err != nil {
++			t.Error(err)
++			return
++		}
++		defer c.Close()
++		line, err := rw.ReadString('\n')
++		if err != nil {
++			t.Errorf("hijacked read: %v", err)
++			return
++		}
++		rw.WriteString("echo " + line)
++		rw.Flush()
++	}), func(s *Server) { s.ReadGapTimeout = edgeGap })
++	c := edgeGapDial(t, cst, mode)
++	io.WriteString(c, "POST / HTTP/1.1\r\nHost: edge.test\r\nContent-Length: 100\r\n\r\n")
++	time.Sleep(3 * edgeGap)
++	io.WriteString(c, "late\n")
++	c.SetReadDeadline(time.Now().Add(5 * time.Second))
++	got, err := bufio.NewReader(c).ReadString('\n')
++	if got != "echo late\n" {
++		t.Fatalf("read %q, %v; want the echo", got, err)
++	}
++}
++
++// Over HTTP/2 a body that goes ReadGapTimeout without a DATA frame resets
++// its stream with PROTOCOL_ERROR, and the client gets no status; the
++// server goes on serving (Go's client drops a connection that carried
++// such a reset, so the next request comes on a new one). Pauses under
++// the gap pass.
++func TestEdgeGapResetsSilentHTTP2Stream(t *testing.T) {
++	run(t, testEdgeGapResetsSilentHTTP2Stream, []testMode{http2Mode})
++}
++func testEdgeGapResetsSilentHTTP2Stream(t *testing.T, mode testMode) {
++	cst, reads := edgeGapServer(t, mode, 0)
++	var writers sync.WaitGroup
++	defer writers.Wait()
++	post := func(pauses ...time.Duration) (*Response, error) {
++		pr, pw := io.Pipe()
++		writers.Go(func() {
++			for _, pause := range pauses {
++				time.Sleep(pause)
++				if _, err := pw.Write([]byte("ab")); err != nil {
++					return
++				}
++			}
++			pw.Close()
++		})
++		req, _ := NewRequest("POST", cst.ts.URL, pr)
++		return cst.c.Do(req)
++	}
++	res, err := post(0, edgeGap/2, edgeGap/2, edgeGap/2)
++	if err != nil {
++		t.Fatalf("pauses under the gap: %v", err)
++	}
++	body, _ := io.ReadAll(res.Body)
++	res.Body.Close()
++	if res.StatusCode != 200 || string(body) != "got=abababab" {
++		t.Fatalf("pauses under the gap: %d %q", res.StatusCode, body)
++	}
++	if err := <-reads; err != nil {
++		t.Fatalf("pauses under the gap: body read error %v", err)
++	}
++
++	res, err = post(0, 3*edgeGap)
++	if err == nil {
++		res.Body.Close()
++		t.Fatalf("a silent body got %d; want its stream reset", res.StatusCode)
++	}
++	if !strings.Contains(err.Error(), "PROTOCOL_ERROR") {
++		t.Errorf("a silent body: %v; want a PROTOCOL_ERROR reset", err)
++	}
++	if err := <-reads; !errors.Is(err, os.ErrDeadlineExceeded) {
++		t.Errorf("body read error %v; want a deadline", err)
++	}
++
++	res, err = post(0)
++	if err != nil {
++		t.Fatalf("the next stream: %v", err)
++	}
++	res.Body.Close()
++	if err := <-reads; err != nil || res.StatusCode != 200 {
++		t.Errorf("the next stream: %d, body read error %v", res.StatusCode, err)
++	}
++}
+diff --git a/src/net/http/http2.go b/src/net/http/http2.go
+index 72888e71..b444aa76 100644
+--- a/src/net/http/http2.go
++++ b/src/net/http/http2.go
+@@ -217,6 +217,7 @@ func (s http2ServerConfig) WriteTimeout() time.Duration    { return s.s.WriteTim
+ func (s http2ServerConfig) SendPingTimeout() time.Duration { return s.s.ReadTimeout }
+ func (s http2ServerConfig) ErrorLog() *log.Logger          { return s.s.ErrorLog }
+ func (s http2ServerConfig) ReadTimeout() time.Duration     { return s.s.ReadTimeout }
++func (s http2ServerConfig) ReadGapTimeout() time.Duration  { return s.s.ReadGapTimeout }
+ func (s http2ServerConfig) DisableClientPriority() bool    { return s.s.DisableClientPriority }
+ 
+ func (s http2ServerConfig) IdleTimeout() time.Duration {
+diff --git a/src/net/http/internal/http2/api.go b/src/net/http/internal/http2/api.go
+index 54d2fddc..141acf1c 100644
+--- a/src/net/http/internal/http2/api.go
++++ b/src/net/http/internal/http2/api.go
+@@ -115,6 +115,7 @@ type ServerConfig interface {
+ 	SendPingTimeout() time.Duration
+ 	ErrorLog() *log.Logger
+ 	ReadTimeout() time.Duration
++	ReadGapTimeout() time.Duration // bex: Server.ReadGapTimeout
+ 	HTTP2Config() Config
+ 	DisableClientPriority() bool
+ 	IdleTimeout() time.Duration
+diff --git a/src/net/http/internal/http2/edgegap.go b/src/net/http/internal/http2/edgegap.go
+new file mode 100644
+index 00000000..707963af
+--- /dev/null
++++ b/src/net/http/internal/http2/edgegap.go
+@@ -0,0 +1,82 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++package http2
++
++import (
++	"fmt"
++	"os"
++	"time"
++)
++
++// bex: Render's edge, Cloudflare, resets an HTTP/2 stream with
++// PROTOCOL_ERROR 15 seconds after the last DATA of a request body still
++// on its way, and the client gets no status; the connection's other
++// streams are served (bex w37/m1148, docs/render-artifacts/slow-uploads.md).
++// ServerConfig.ReadGapTimeout gives the server the same wait: from a
++// request's HEADERS to its first DATA, between two DATA frames, and from
++// the last DATA to the END_STREAM that never came.
++
++// startGap starts st's wait for its body's first DATA.
++func (sc *serverConn) startGap(st *stream) {
++	sc.serveG.check()
++	gap := sc.hs.ReadGapTimeout()
++	if gap <= 0 {
++		return
++	}
++	st.gapDeadline = time.Now().Add(gap)
++	st.gapTimer = time.AfterFunc(gap, st.onGapTimeout)
++}
++
++// restartGap moves st's wait on: a DATA frame of its body arrived.
++func (st *stream) restartGap() {
++	st.sc.serveG.check()
++	if st.gapTimer != nil {
++		st.gapDeadline = time.Now().Add(st.sc.hs.ReadGapTimeout())
++	}
++}
++
++// stopGap ends st's wait: its body is whole, or it is closed.
++func (st *stream) stopGap() {
++	if st.gapTimer != nil {
++		st.gapTimer.Stop()
++		st.gapTimer = nil
++	}
++}
++
++// onGapTimeout runs on its own goroutine when st's timer fires.
++func (st *stream) onGapTimeout() {
++	st.sc.sendServeMsg(func(sc *serverConn) { sc.gapTimedOut(st) })
++}
++
++// gapTimedOut cuts st when its body's next DATA is overdue, and
++// otherwise waits on for it: a DATA frame moved the deadline on.
++func (sc *serverConn) gapTimedOut(st *stream) {
++	sc.serveG.check()
++	if st.gapTimer == nil {
++		return
++	}
++	if left := time.Until(st.gapDeadline); left > 0 {
++		st.gapTimer.Reset(left)
++		return
++	}
++	st.gapTimer = nil
++	sc.cutRequest(st)
++}
++
++// cutRequest ends a request whose body did not arrive in time: the
++// Handler's reads of it fail, and the stream is reset with
++// PROTOCOL_ERROR before anything the Handler writes is sent, as nginx
++// resets a stream whose client timed out.
++func (sc *serverConn) cutRequest(st *stream) {
++	sc.serveG.check()
++	if st.state != stateOpen || st.resetQueued {
++		return
++	}
++	st.stopGap()
++	if st.body != nil {
++		st.body.CloseWithError(fmt.Errorf("%w", os.ErrDeadlineExceeded))
++	}
++	sc.resetStream(streamError(st.id, ErrCodeProtocol))
++}
+diff --git a/src/net/http/internal/http2/server.go b/src/net/http/internal/http2/server.go
+index 602c2d6e..e14f0aa3 100644
+--- a/src/net/http/internal/http2/server.go
++++ b/src/net/http/internal/http2/server.go
+@@ -530,6 +530,8 @@ type stream struct {
+ 	wroteHeaders     bool        // whether we wrote headers (not status 100)
+ 	readDeadline     *time.Timer // nil if unused
+ 	writeDeadline    *time.Timer // nil if unused
++	gapTimer         *time.Timer // bex: nil if unused (edgegap.go)
++	gapDeadline      time.Time   // bex: when the body's next DATA is due
+ 	closeErr         error       // set before cw is closed
+ 
+ 	trailer    Header // accumulated trailers
+@@ -1578,6 +1580,7 @@ func (sc *serverConn) closeStream(st *stream, err error) {
+ 	if st.readDeadline != nil {
+ 		st.readDeadline.Stop()
+ 	}
++	st.stopGap() // bex
+ 	if st.writeDeadline != nil {
+ 		st.writeDeadline.Stop()
+ 	}
+@@ -1746,6 +1749,7 @@ func (sc *serverConn) processData(f *DataFrame) error {
+ 	if st.body == nil {
+ 		panic("internal error: should have a body in this state")
+ 	}
++	st.restartGap() // bex: the body's next DATA is due a gap from now
+ 
+ 	// Sender sending more than they'd declared?
+ 	if st.declBodyBytes != -1 && st.bodyBytes+int64(len(data)) > st.declBodyBytes {
+@@ -1829,6 +1833,7 @@ func (st *stream) endStream() {
+ 		st.body.CloseWithError(io.EOF)
+ 	}
+ 	st.state = stateHalfClosedRemote
++	st.stopGap() // bex: the body is whole
+ }
+ 
+ // copyTrailersToHandlerRequest is run in the Handler's goroutine in
+@@ -1845,6 +1850,11 @@ func (st *stream) copyTrailersToHandlerRequest() {
+ // onReadTimeout is run on its own goroutine (from time.AfterFunc)
+ // when the stream's ReadTimeout has fired.
+ func (st *stream) onReadTimeout() {
++	if st.sc.hs.ReadGapTimeout() > 0 {
++		// bex: a request ReadTimeout cuts gets no answer either.
++		st.sc.sendServeMsg(func(sc *serverConn) { sc.cutRequest(st) })
++		return
++	}
+ 	if st.body != nil {
+ 		// Wrap the ErrDeadlineExceeded to avoid callers depending on us
+ 		// returning the bare error.
+@@ -1981,6 +1991,9 @@ func (sc *serverConn) processHeaders(f *MetaHeadersFrame) error {
+ 	if sc.hs.ReadTimeout() > 0 {
+ 		st.readDeadline = time.AfterFunc(sc.hs.ReadTimeout(), st.onReadTimeout)
+ 	}
++	if st.body != nil {
++		sc.startGap(st) // bex
++	}
+ 
+ 	return sc.scheduleHandler(st, rw, req, handler)
+ }
+diff --git a/src/net/http/server.go b/src/net/http/server.go
+index 2e7d8830..3b4b024e 100644
+--- a/src/net/http/server.go
++++ b/src/net/http/server.go
+@@ -330,6 +330,7 @@ func (c *conn) hijackLocked() (rwc net.Conn, buf *bufio.ReadWriter, err error) {
+ 
+ 	c.hijackedv = true
+ 	rwc = c.rwc
++	c.r.disarmGap() // bex: reads of a hijacked connection keep no gap
+ 	rwc.SetDeadline(time.Time{})
+ 
+ 	if c.r.hasByte {
+@@ -733,6 +734,12 @@ type connReader struct {
+ 	inRead  bool
+ 	aborted bool  // set true before conn.rwc deadline is set to past
+ 	remain  int64 // bytes remaining
++
++	// bex: gap is Server.ReadGapTimeout while a request's body is
++	// read, and zero otherwise; gapLimit is that request's
++	// ReadTimeout deadline, or zero.
++	gap      time.Duration
++	gapLimit time.Time
+ }
+ 
+ func (cr *connReader) lock() {
+@@ -760,6 +767,7 @@ func (cr *connReader) startBackgroundRead() {
+ 		return
+ 	}
+ 	cr.inRead = true
++	cr.gap = 0 // bex: the body is read; the wait for the answer has no gap
+ 	cr.rwc.SetReadDeadline(time.Time{})
+ 	go cr.backgroundRead()
+ }
+@@ -874,7 +882,11 @@ func (cr *connReader) Read(p []byte) (n int, err error) {
+ 		return 1, nil
+ 	}
+ 	cr.inRead = true
++	gap, gapLimit := cr.gap, cr.gapLimit
+ 	cr.unlock()
++	if gap > 0 {
++		edgeGapDeadline(cr.rwc, gap, gapLimit)
++	}
+ 	n, err = cr.rwc.Read(p)
+ 
+ 	cr.lock()
+@@ -885,6 +897,9 @@ func (cr *connReader) Read(p []byte) (n int, err error) {
+ 	cr.remain -= int64(n)
+ 	cr.unlock()
+ 
++	if gap > 0 && err != nil {
++		edgeGapCut(cr.rwc, err)
++	}
+ 	cr.cond.Broadcast()
+ 	return n, err
+ }
+@@ -1118,6 +1133,10 @@ func (c *conn) readRequest(ctx context.Context) (w *response, err error) {
+ 	}
+ 
+ 	c.rwc.SetReadDeadline(wholeReqDeadline)
++	// bex: the body's reads wait at most ReadGapTimeout for each byte.
++	if reqBody != nil && c.server.ReadGapTimeout > 0 {
++		c.r.armGap(c.server.ReadGapTimeout, wholeReqDeadline)
++	}
+ 
+ 	w = &response{
+ 		conn:          c,
+@@ -2196,6 +2215,7 @@ func (c *conn) serve(ctx context.Context) {
+ 			return
+ 		}
+ 		w.finishRequest()
++		c.r.disarmGap() // bex: the wait for the next request has no gap
+ 		c.rwc.SetWriteDeadline(time.Time{})
+ 		if w.edgeTeardown != edgeKeep && !c.edgeTeardown(w) {
+ 			return
+@@ -3146,6 +3166,19 @@ type Server struct {
+ 	// is zero or negative, there is no timeout.
+ 	ReadHeaderTimeout time.Duration
+ 
++	// ReadGapTimeout, when positive, is the longest a request's
++	// body may go without a byte arriving, as nginx's
++	// client_body_timeout: each read of the body waits that long for
++	// the next bytes, never past ReadTimeout's deadline. When it
++	// passes, the request ends with no answer: over HTTP/1 the
++	// connection closes, and over HTTP/2 the stream is reset with
++	// PROTOCOL_ERROR, and the Handler's reads of the body fail. A
++	// read of the request that runs into ReadTimeout's deadline ends
++	// it the same way. It does not apply to request headers
++	// (ReadHeaderTimeout), to the wait for the Handler's answer once
++	// the body is read, or to a hijacked connection (bex).
++	ReadGapTimeout time.Duration
++
+ 	// WriteTimeout is the maximum duration before timing out
+ 	// writes of the response. It is reset whenever a new
+ 	// request's header is read. Like ReadTimeout, it does not
+-- 
+2.43.0
+
