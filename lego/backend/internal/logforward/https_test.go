@@ -396,8 +396,10 @@ func TestARefusedBatchIsLoggedAndCountedByClassWithoutTheTokenOrBody(t *testing.
 			s := httpsSender(t, tc.endpoint, "TOKEN-SECRET", client, 100, NewMetrics(reg))
 			s.Enqueue(Encode(s.spec, httpsLine))
 			in.wait(t, 1)
+			// The sender counts the refusal and then logs it.
+			want := "status " + strconv.Itoa(tc.status) + " (" + tc.class + ")"
 			deadline := time.Now().Add(3 * time.Second)
-			for counter(t, reg, "bex_log_forwarder_https_refusals_total") == 0 && time.Now().Before(deadline) {
+			for !strings.Contains(buf.String(), want) && time.Now().Before(deadline) {
 				time.Sleep(5 * time.Millisecond)
 			}
 			mfs, _ := reg.Gather()
@@ -417,7 +419,6 @@ func TestARefusedBatchIsLoggedAndCountedByClassWithoutTheTokenOrBody(t *testing.
 			if got != tc.class {
 				t.Errorf("status_class = %q, want %q", got, tc.class)
 			}
-			want := "status " + strconv.Itoa(tc.status) + " (" + tc.class + ")"
 			if out := buf.String(); !strings.Contains(out, want) || !strings.Contains(out, "tea-a") {
 				t.Errorf("log lacks %q and the workspace:\n%s", want, out)
 			}
