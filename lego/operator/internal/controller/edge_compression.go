@@ -53,7 +53,9 @@ const edgeMinGzipBytes = 48
 // longer negotiates it itself (w8/m145). bex's Traefik build lists
 // Accept-Encoding in the Vary of every answer of an edgeCompressedTypes type,
 // whatever the request named, and of no other answer, as Render's proxy does
-// (deploy/traefik/traefik-patches/0003, w8-routine/522). Two differences
+// (deploy/traefik/traefik-patches/0003, w8-routine/522), and gzips only an
+// answer whose status is 200, 403 or 404, as Render's edge, Cloudflare, does
+// (deploy/traefik/traefik-patches/0006, w8-routine/529). Two differences
 // from Render remain, signed off by the user in ADR018: a Cache-Control:
 // no-transform response is still compressed, and a strong ETag stays strong
 // on the encoded body (w8/m83).

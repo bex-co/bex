@@ -41,7 +41,7 @@ import (
 // edgeTraefikImage is the Traefik the deployed chart runs: the `image` pin in
 // deploy/gitops/base/values/traefik.values.yaml (w8/m145), bex's own build
 // since w8-routine/m993.
-const edgeTraefikImage = "ghcr.io/bex-co/bex-operator:v3.7.17@sha256:070ec2a78d8aeaacfbbf017f4c02c6774f087a47b9c8f128b00ee4ce528619f0"
+const edgeTraefikImage = "ghcr.io/bex-co/bex-operator:v3.7.17@sha256:3f285bb0b54093051a7627658b4b33ca1a1826a3f0f9cbe6f56d327367040724"
 
 // edgeTraefikRunImage is the image the actual-proxy gates run:
 // edgeTraefikImage, or BEX_TRAEFIK_IMAGE, as scripts/test_edge_websocket.py
@@ -55,7 +55,9 @@ func edgeTraefikRunImage() string {
 // gzips eligible responses that decode byte for byte, leaves partial, encoded,
 // excluded and refused responses as the origin wrote them, and does not
 // buffer a stream. The no-transform and strong-ETag rows pin the two
-// differences from Render signed off in ADR018. Opt-in: needs Docker.
+// differences from Render signed off in ADR018. The status rows pin the
+// statuses Render's edge, Cloudflare, gzips at, 200, 403 and 404 and no
+// other (w8-routine/529), which bex.17 fails. Opt-in: needs Docker.
 func TestEdgeCompressionOnTheDeployedTraefik(t *testing.T) {
 	if os.Getenv("BEX_TRAEFIK_INTEGRATION") == "" {
 		t.Skip("set BEX_TRAEFIK_INTEGRATION=1 to run the chain on the deployed Traefik release")
@@ -102,6 +104,10 @@ func TestEdgeCompressionOnTheDeployedTraefik(t *testing.T) {
 			h.Set("Content-Type", "text/plain")
 			http.ServeContent(rw, req, "probe.txt", time.Time{}, bytes.NewReader(text))
 			return
+		case "/status":
+			h.Set("Content-Type", "text/html; charset=utf-8")
+			code, _ := strconv.Atoi(req.URL.Query().Get("code"))
+			rw.WriteHeader(code)
 		}
 		_, _ = rw.Write(text)
 	})
@@ -140,6 +146,19 @@ func TestEdgeCompressionOnTheDeployedTraefik(t *testing.T) {
 		// w8/403: Render's edge gzips small API answers; the floor is 48 bytes.
 		{name: "a 48-byte body is gzip", path: "/small?n=48", acceptEncoding: "gzip", wantStatus: 200, wantEncoding: "gzip", want: edgeSmallBody(48)},
 		{name: "a 47-byte body is identity", path: "/small?n=47", acceptEncoding: "gzip", wantStatus: 200, want: edgeSmallBody(47)},
+		// w8-routine/529: Render's edge gzips a 200, a 403 and a 404 alone, and
+		// passes a redirect's or an error page's body on as the app wrote it.
+		{name: "a 403 is gzip", path: "/status?code=403", acceptEncoding: "gzip", wantStatus: 403, wantEncoding: "gzip", want: text},
+		{name: "a 404 is gzip", path: "/status?code=404", acceptEncoding: "gzip", wantStatus: 404, wantEncoding: "gzip", want: text},
+		{name: "a 201 is identity", path: "/status?code=201", acceptEncoding: "gzip", wantStatus: 201, want: text},
+		{name: "a 302 is identity", path: "/status?code=302", acceptEncoding: "gzip", wantStatus: 302, want: text},
+		{name: "a 401 is identity", path: "/status?code=401", acceptEncoding: "gzip", wantStatus: 401, want: text},
+		{name: "a 405 is identity", path: "/status?code=405", acceptEncoding: "gzip", wantStatus: 405, want: text},
+		{name: "a 406 is identity", path: "/status?code=406", acceptEncoding: "gzip", wantStatus: 406, want: text},
+		{name: "a 410 is identity", path: "/status?code=410", acceptEncoding: "gzip", wantStatus: 410, want: text},
+		{name: "a 418 is identity", path: "/status?code=418", acceptEncoding: "gzip", wantStatus: 418, want: text},
+		{name: "a 500 is identity", path: "/status?code=500", acceptEncoding: "gzip", wantStatus: 500, want: text},
+		{name: "a 503 to a browser offer is identity", path: "/status?code=503", acceptEncoding: "gzip, deflate, br, zstd", wantStatus: 503, want: text},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			req, _ := http.NewRequest(http.MethodGet, base+tc.path, nil)

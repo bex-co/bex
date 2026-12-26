@@ -78,7 +78,7 @@ func TestVaryOnTheDeployedTraefik(t *testing.T) {
 		{http.MethodGet, "/app-gzip-vary-accept-encoding", edge, false, true, false},
 		{http.MethodGet, "/418", edge, false, false, false},
 		{http.MethodGet, "/500", edge, false, false, false},
-		{http.MethodGet, "/302", edge, true, false, false},
+		{http.MethodGet, "/302", edge, false, false, false},
 		{http.MethodHead, "/html", edge, false, false, false},
 		{http.MethodPost, "/500", edge, false, false, false},
 		{http.MethodGet, "/png", nil, false, false, false},
