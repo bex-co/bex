@@ -81,6 +81,12 @@
 # nginx does, with a reset over plain TCP and with no TLS close over TLS,
 # reaching the socket through each wrapper's NetConn (w8-routine/m997).
 #
+# patches/0012-net-http-read-the-fields-that-frame-a-request-whole-or-refuse-it.patch
+# reads Content-Length, Transfer-Encoding, Host and Connection, which say
+# where a request ends and where it goes, whole or refuses the request and
+# closes the connection: none of them is among the field lines patch 0009
+# leaves out, and a request with more than one Host gets the 400 page.
+#
 # traefik-patches/ holds bex's patches to Traefik's own source, for an answer
 # Traefik's handlers write, not Go's server:
 #

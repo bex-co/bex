@@ -1,0 +1,389 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Tian Pan <puncsky@gmail.com>
+Date: Fri, 25 Dec 2026 19:45:00 -0800
+Subject: [PATCH 12/12] net/http: read the fields that frame a request whole,
+ or refuse it
+
+Content-Length, Transfer-Encoding, Host and Connection say where a
+request ends and where it goes. The server now reads each of them whole
+or refuses the request and closes the connection; it never serves a
+request with one of them left out:
+
+- A line that names one of them in a form that is no field, such as with
+  a space before its colon or at its start, and a line folded onto one,
+  get the 400 page.
+- A control byte in the value of one gets what Render's hosts answer:
+  the 400 page for a Content-Length or a Host, the 501 page for a
+  Transfer-Encoding, and for a Connection the empty 400, after which
+  the connection closes.
+- More than one Host field gets the 400 page, as RFC 9112 section 3.2
+  asks.
+- The empty 400 a control byte gets in any other value, or in the
+  target, closes the connection when the request declares a body.
+
+Every other line Cloudflare's front leaves out is still left out (bex
+docs/ADR018/services-lifecycle.md, the edge-headers row).
+---
+ src/net/http/edgefields_test.go | 119 +++++++++++++++++++++++++++++++++++
+ src/net/http/edgeread.go        |  54 +++++++++++-----
+ src/net/http/edgeread_test.go   |  10 ++-
+ src/net/http/edgerefusal.go     |  22 ++++---
+ src/net/http/request.go         |  10 ++-
+ src/net/http/serve_test.go      |   6 +-
+ 6 files changed, 185 insertions(+), 36 deletions(-)
+ create mode 100644 src/net/http/edgefields_test.go
+
+diff --git a/src/net/http/edgefields_test.go b/src/net/http/edgefields_test.go
+new file mode 100644
+index 00000000..8ba72292
+--- /dev/null
++++ b/src/net/http/edgefields_test.go
+@@ -0,0 +1,119 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++package http_test
++
++import (
++	. "net/http"
++	"strings"
++	"sync/atomic"
++	"testing"
++	"time"
++)
++
++// A field that says where a request's body ends or where the request goes
++// (Content-Length, Transfer-Encoding, Host, Connection) is read whole or
++// the request is refused: the front's 400 page, or its 501 page for a
++// transfer coding it reads and does not know, the connection closed and
++// nothing served, on every listener, never the request without the field.
++func TestEdgeRefusesFramingFieldItCannotRead(t *testing.T) {
++	const chunked = "3\r\nabc\r\n0\r\n\r\n"
++	post := func(body string, header ...string) string {
++		return edgeRequestLine("POST / HTTP/1.1", header...) + body
++	}
++	rows := []struct{ what, request, page string }{
++		{"a control byte in Content-Length", post("abc", "Content-Length: 3\x0b"), edgeBadRequestPage},
++		{"a control byte ahead of Content-Length", post("abc", "Content-Length: \x0c3"), edgeBadRequestPage},
++		{"a control byte in a second Content-Length", post("abc", "Content-Length: 3", "Content-Length: 4\x0b"), edgeBadRequestPage},
++		{"a control byte in Host", "GET / HTTP/1.1\r\nHost: probe.onbex.co\x01\r\n\r\n", edgeBadRequestPage},
++		{"a control byte in HTTP/1.0's Host", "GET / HTTP/1.0\r\nHost: probe.onbex.co\x01\r\n\r\n", edgeBadRequestPage},
++		{"a space after Content-Length", post("abc", "Content-Length : 3"), edgeBadRequestPage},
++		{"a tab after content-length", post("abc", "content-length\t: 3"), edgeBadRequestPage},
++		{"a control byte after Content-Length", post("abc", "Content-Length\x0b: 3"), edgeBadRequestPage},
++		{"a control byte ahead of Content-Length's name", post("abc", "\x01Content-Length: 3"), edgeBadRequestPage},
++		{"a space after a second Content-Length", post("abc", "Content-Length: 3", "Content-Length : 4"), edgeBadRequestPage},
++		{"a space after Transfer-Encoding", post(chunked, "Transfer-Encoding : chunked"), edgeBadRequestPage},
++		{"a space after Transfer-Encoding beside a length", post("abc", "Content-Length: 3", "Transfer-Encoding : chunked"), edgeBadRequestPage},
++		{"a space after Connection", post("", "Connection : close"), edgeBadRequestPage},
++		{"a space after a second Host", "GET / HTTP/1.1\r\nHost: probe.onbex.co\r\nHost : b.example\r\n\r\n", edgeBadRequestPage},
++		{"a folded Content-Length", post("abc", "Content-Length: 3", " 4"), edgeBadRequestPage},
++		{"a folded, empty Content-Length", post("abc", "Content-Length:", "\t3"), edgeBadRequestPage},
++		{"a folded Transfer-Encoding", post(chunked, "Transfer-Encoding: chunked", " , identity"), edgeBadRequestPage},
++		{"a folded, empty Transfer-Encoding", post(chunked, "Transfer-Encoding:", " chunked"), edgeBadRequestPage},
++		{"a folded Host", "GET / HTTP/1.1\r\nHost: probe.onbex.co\r\n .example\r\n\r\n", edgeBadRequestPage},
++		{"a folded Connection", post("", "Connection: keep-alive", " , close"), edgeBadRequestPage},
++		{"a length in a folded line", post("abc", "X-V: a", " Content-Length: 3"), edgeBadRequestPage},
++		{"a coding in a line folded twice", post(chunked, "X-V: a", " b", "\tTransfer-Encoding: chunked"), edgeBadRequestPage},
++		{"a first line that begins with a space", "GET / HTTP/1.1\r\n Host: b.example\r\nHost: probe.onbex.co\r\n\r\n", edgeBadRequestPage},
++		{"two hosts", "GET / HTTP/1.1\r\nHost: probe.onbex.co\r\nHost: b.example\r\n\r\n", edgeBadRequestPage},
++		{"one host twice", "GET / HTTP/1.1\r\nHost: probe.onbex.co\r\nhost: probe.onbex.co\r\n\r\n", edgeBadRequestPage},
++		{"two hosts, HTTP/1.0", "GET / HTTP/1.0\r\nHost: probe.onbex.co\r\nHost: b.example\r\n\r\n", edgeBadRequestPage},
++		{"two hosts and a target that names one", "GET http://probe.onbex.co/ HTTP/1.1\r\nHost: probe.onbex.co\r\nHost: b.example\r\n\r\n", edgeBadRequestPage},
++		{"a control byte in Transfer-Encoding", post(chunked, "Transfer-Encoding: chunked\x0b"), edgeNotImplementedPage},
++		{"a control byte in a second Transfer-Encoding", post(chunked, "Transfer-Encoding: chunked", "Transfer-Encoding: \x7f"), edgeNotImplementedPage},
++		{"a control byte in Transfer-Encoding beside a length", post("abc", "Content-Length: 3", "Transfer-Encoding: chunked\x0b"), edgeNotImplementedPage},
++	}
++	status := map[string]string{edgeBadRequestPage: "HTTP/1.1 400 Bad Request", edgeNotImplementedPage: "HTTP/1.1 501 Not Implemented"}
++	for _, l := range edgeReadListeners {
++		var served atomic.Int32
++		addr := edgeReadServer(t, l, HandlerFunc(func(w ResponseWriter, r *Request) { served.Add(1) }))
++		for _, row := range rows {
++			answer, _, closed := edgeReadAll(t, l, addr, row.request+edgeRequestLine("GET /next HTTP/1.1"), 10*time.Second)
++			got, header, _, body := edgeAnswerParts(answer)
++			if got != status[row.page] || header["Connection"] != "close" || header["CF-RAY"] != "-" || body != row.page || !closed {
++				t.Errorf("%s: %s: %q, closed %v; want %q with the front's page alone and the connection closed", l.name, row.what, answer, closed, status[row.page])
++			}
++			if n := served.Swap(0); n != 0 {
++				t.Errorf("%s: %s: the Handler served %d requests, want none", l.name, row.what, n)
++			}
++		}
++	}
++}
++
++// Cloudflare's empty 400 to a control byte ends the connection when the
++// request declares a body, an empty one too, so none of the body is read as
++// a request, and when the byte is in its Connection field. With neither the
++// connection is kept, as on Render's hosts (TestEdgeAnswersControlByteInValue).
++func TestEdgeClosesAfterControlByte(t *testing.T) {
++	const chunked = "3\r\nabc\r\n0\r\n\r\n"
++	for _, l := range []edgeReadListener{edgeReadListeners[0], edgeReadListeners[2]} {
++		var served atomic.Int32
++		addr := edgeReadServer(t, l, HandlerFunc(func(w ResponseWriter, r *Request) { served.Add(1) }))
++		for _, request := range []string{
++			edgeRequestLine("POST / HTTP/1.1", "X-V: a\x01b", "Content-Length: 3") + "abc",
++			edgeRequestLine("POST / HTTP/1.1", "Content-Length: 0", "X-V: a\x01b"),
++			edgeRequestLine("POST / HTTP/1.1", "X-V: a\x01b", "Transfer-Encoding: chunked") + chunked,
++			edgeRequestLine("POST / HTTP/1.1", "X-V: a\x01b", "Transfer-Encoding: identity"),
++			edgeRequestLine("POST /a\x01b HTTP/1.1", "Content-Length: 3") + "abc",
++			edgeRequestLine("GET / HTTP/1.1", "Connection: close\x01"),
++			edgeRequestLine("GET / HTTP/1.1", "Connection: \x01", "Connection: keep-alive"),
++			edgeRequestLine("POST /a?x=1 y HTTP/1.1", "Transfer-Encoding: chunked") + chunked,
++		} {
++			answer, _, closed := edgeReadAll(t, l, addr, request+edgeRequestLine("GET /next HTTP/1.1"), 10*time.Second)
++			status, header, _, body := edgeAnswerParts(answer)
++			if status != "HTTP/1.1 400 Bad Request" || header["Connection"] != "close" || header["Content-Length"] != "0" ||
++				!edgeRayShape.MatchString(header["Cf-Ray"]) || body != "" || !closed {
++				t.Errorf("%s: %.60q: %q, closed %v; want Cloudflare's empty 400 alone and the connection closed", l.name, request, answer, closed)
++			}
++			if n := served.Swap(0); n != 0 {
++				t.Errorf("%s: %.60q: the Handler served %d requests, want none", l.name, request, n)
++			}
++		}
++	}
++}
++
++// Lines that only resemble a framing field are left out as Cloudflare's
++// front leaves them out, and the request is served.
++func TestEdgeLeavesOutOtherFieldsItCannotRead(t *testing.T) {
++	for _, l := range []edgeReadListener{edgeReadListeners[0], edgeReadListeners[2]} {
++		var served atomic.Int32
++		addr := edgeReadServer(t, l, HandlerFunc(func(w ResponseWriter, r *Request) { served.Add(1) }))
++		for _, line := range []string{"X-Host : a", "X-Content-Length\x01: 3", "Host Name: a", "X-V: a\r\n folded", "X-V: a\r\n X-Host: a", " X-Lead: 1"} {
++			request := "GET / HTTP/1.1\r\n" + line + "\r\nHost: probe.onbex.co\r\nConnection: close\r\n\r\n"
++			if answer, _, _ := edgeReadAll(t, l, addr, request, 10*time.Second); !strings.HasPrefix(answer, "HTTP/1.1 200 ") || served.Swap(0) != 1 {
++				t.Errorf("%s: %q: %q; want the Handler's 200", l.name, line, answer)
++			}
++		}
++	}
++}
+diff --git a/src/net/http/edgeread.go b/src/net/http/edgeread.go
+index 76004d2b..c3c251c0 100644
+--- a/src/net/http/edgeread.go
++++ b/src/net/http/edgeread.go
+@@ -7,9 +7,11 @@ package http
+ import (
+ 	"errors"
+ 	"io"
++	"net/http/internal/ascii"
+ 	"net/textproto"
+ 	"net/url"
+ 	"os"
++	"slices"
+ 	"strconv"
+ 	"strings"
+ 	"time"
+@@ -99,9 +101,17 @@ func edgeHTTP09Target(target string) bool {
+ //     badValue reports it: Cloudflare answers the request with an empty 400
+ //     and keeps the connection (edgeRefuse).
+ //
++// No line that names an edgeFramingField, or continues one, is left out, so
++// a request is never served as if that field had not been sent. The request
++// gets the 400 page, or for a value holding a control byte what Cloudflare
++// answers: the 400 page for a Content-Length or a Host, the 501 page for a
++// Transfer-Encoding, and for a Connection the empty 400, after which the
++// connection closes.
++//
+ // maxHeaders bounds the fields read, as textproto's reader bounds them.
+ func readEdgeHeader(tp *textproto.Reader, maxHeaders int64) (h Header, badValue bool, err error) {
+ 	h = make(Header)
++	framing := false // whether the last line names, or continues, an edgeFramingField
+ 	for {
+ 		line, err := tp.ReadLine()
+ 		if err != nil {
+@@ -116,37 +126,53 @@ func readEdgeHeader(tp *textproto.Reader, maxHeaders int64) (h Header, badValue
+ 		if maxHeaders--; maxHeaders < 0 {
+ 			return nil, false, errTooLarge
+ 		}
+-		if line[0] == ' ' || line[0] == '\t' {
+-			continue
+-		}
+ 		name, value, _ := strings.Cut(line, ":")
++		framing = edgeFramingField(name) || framing && (line[0] == ' ' || line[0] == '\t')
+ 		if !httpguts.ValidHeaderFieldName(name) {
++			if framing {
++				return nil, false, badStringError("unreadable framing field", name)
++			}
+ 			continue
+ 		}
++		key := textproto.CanonicalMIMEHeaderKey(name)
+ 		value = textproto.TrimString(value)
+ 		if !httpguts.ValidHeaderFieldValue(value) {
++			switch key {
++			case "Content-Length", "Host":
++				return nil, false, badStringError("unreadable framing field", name)
++			case "Transfer-Encoding":
++				return nil, false, &unsupportedTEError{"unsupported transfer encoding: " + strconv.Quote(value)}
++			case "Connection":
++				h[key] = []string{"close"}
++			}
+ 			badValue = true
+ 			continue
+ 		}
+-		key := textproto.CanonicalMIMEHeaderKey(name)
+ 		h[key] = append(h[key], value)
+ 	}
+ }
+ 
+-// edgeHostRefused reports whether Cloudflare's front refuses a request for
+-// hosts, its Host fields: an HTTP/1.1 request, needed, with none, and any
+-// request with an empty one or one that is not a host. Of several hosts
+-// the first is the request's, as Render's hosts read it.
++// edgeFramingFields are the fields that say where a request ends or where
++// it goes.
++var edgeFramingFields = [...]string{"Content-Length", "Transfer-Encoding", "Host", "Connection"}
++
++// edgeFramingField reports whether name is one of edgeFramingFields, less
++// any bytes around it that a field name may not hold.
++func edgeFramingField(name string) bool {
++	name = strings.TrimFunc(name, func(r rune) bool { return !httpguts.IsTokenRune(r) })
++	return slices.ContainsFunc(edgeFramingFields[:], func(field string) bool { return ascii.EqualFold(field, name) })
++}
++
++// edgeHostRefused reports whether the edge refuses a request for hosts, its
++// Host fields: an HTTP/1.1 request, needed, with none, and any request with
++// an empty one, one that is not a host, or more than one. Cloudflare's front
++// serves the first of several; bex refuses them, as RFC 9112 section 3.2
++// asks (bex docs/ADR018/services-lifecycle.md).
+ func edgeHostRefused(hosts []string, needed bool) bool {
+ 	if len(hosts) == 0 {
+ 		return needed
+ 	}
+-	for _, host := range hosts {
+-		if host == "" || !httpguts.ValidHostHeader(host) {
+-			return true
+-		}
+-	}
+-	return false
++	return len(hosts) > 1 || hosts[0] == "" || !httpguts.ValidHostHeader(hosts[0])
+ }
+ 
+ // answer is the bytes the server writes for e on c: a status line, the
+diff --git a/src/net/http/edgeread_test.go b/src/net/http/edgeread_test.go
+index 29960650..e1a0e382 100644
+--- a/src/net/http/edgeread_test.go
++++ b/src/net/http/edgeread_test.go
+@@ -231,10 +231,10 @@ func TestEdgeAnswersHTTP09Request(t *testing.T) {
+ }
+ 
+ // What Cloudflare's front reads and Go's server refused reaches the
+-// Handler as Render's services see it: a request after empty lines, the
+-// first of several hosts, a field line it leaves out left out, and a line
+-// with no colon as a field with an empty value. On an HTTPS port each gets
+-// the plain-HTTP page, as every request the front reads does there.
++// Handler as Render's services see it: a request after empty lines, a
++// field line it leaves out left out, and a line with no colon as a field
++// with an empty value. On an HTTPS port each gets the plain-HTTP page, as
++// every request the front reads does there.
+ func TestEdgeReadsWhatCloudflareReads(t *testing.T) {
+ 	var mu sync.Mutex
+ 	var got []*Request
+@@ -251,8 +251,6 @@ func TestEdgeReadsWhatCloudflareReads(t *testing.T) {
+ 		header        Header
+ 	}{
+ 		{"empty lines first", "\r\n\r\n\n\r\nGET / HTTP/1.1\r\nHost: a.example\r\n\r\n", "a.example", Header{}},
+-		{"two hosts", "GET / HTTP/1.1\r\nHost: a.example\r\nHost: b.example\r\n\r\n", "a.example", Header{}},
+-		{"two hosts, HTTP/1.0", "GET / HTTP/1.0\r\nHost: a.example\r\nHost: b.example\r\n\r\n", "a.example", Header{}},
+ 		{"a space in a name", "GET / HTTP/1.1\r\nHost: a.example\r\nX Y: z\r\nX-After: 1\r\n\r\n", "a.example", Header{"X-After": {"1"}}},
+ 		{"a space before the colon", "GET / HTTP/1.1\r\nHost: a.example\r\nX-Foo : bar\r\nX-Foo\t: bar\r\n\r\n", "a.example", Header{}},
+ 		{"bytes a name may not hold", "GET / HTTP/1.1\r\nHost: a.example\r\nX@Y: z\r\nX(Y: z\r\nX\x01Y: z\r\nfoo\xffbar: z\r\n: empty\r\n\r\n", "a.example", Header{}},
+diff --git a/src/net/http/edgerefusal.go b/src/net/http/edgerefusal.go
+index 45424695..01a8bb9f 100644
+--- a/src/net/http/edgerefusal.go
++++ b/src/net/http/edgerefusal.go
+@@ -80,15 +80,15 @@ const (
+ // field whose value held a control byte gets Cloudflare's empty 400, with
+ // neither Server nor Content-Type, after those and ahead of PURGE (bex
+ // w8-routine/516), as does a control byte in the target or a space in its
+-// query. Ahead of that, once the front's refusals, TRACE's 405 and the
+-// plain-HTTP page are past, a transfer coding beside a Content-Length gets
+-// the front's 400 page with a ray of its own, the declared length waited
+-// for, and then an HTTP/1.0 request with no Host gets Cloudflare's 403:
+-// its 403 page in its front's header over TLS for a path, the declared body
+-// waited for, and otherwise its error text, which a control byte in a
+-// value comes ahead of over plain HTTP, with the connection closed at once
+-// (bex w8-routine/m997). The front's pages and the 403 carry Cloudflare's
+-// header in its order.
++// query; the connection closes when the request declares a body. Ahead of
++// that, once the front's refusals, TRACE's 405 and the plain-HTTP page are
++// past, a transfer coding beside a Content-Length gets the front's 400 page
++// with a ray of its own, the declared length waited for, and then an HTTP/1.0
++// request with no Host gets Cloudflare's 403: its 403 page in its front's
++// header over TLS for a path, the declared body waited for, and otherwise its
++// error text, which a control byte in a value comes ahead of over plain HTTP,
++// with the connection closed at once (bex w8-routine/m997). The front's pages
++// and the 403 carry Cloudflare's header in its order.
+ func edgeRefuse(w ResponseWriter, r *Request, refusal httpcommon.EdgeRefusal) {
+ 	h := w.Header()
+ 	h.Set("Server", "cloudflare")
+@@ -125,6 +125,10 @@ func edgeRefuse(w ResponseWriter, r *Request, refusal httpcommon.EdgeRefusal) {
+ 	case r.edgeBadValue:
+ 		body = ""
+ 		h.Del("Server")
++		if r.edgeFramed {
++			h.Set("Connection", "close")
++			teardown = edgeCloseNow
++		}
+ 	case r.Method == "PURGE":
+ 		edgeCodedRefusal(h, "text/html; charset=UTF-8")
+ 	case edgeLooped(r.Header.Values("CDN-Loop")):
+diff --git a/src/net/http/request.go b/src/net/http/request.go
+index 5e9ed85c..e156b983 100644
+--- a/src/net/http/request.go
++++ b/src/net/http/request.go
+@@ -368,6 +368,10 @@ type Request struct {
+ 	edgeChunked     bool
+ 	edgeBothLengths bool
+ 	edgeNoHost      bool
++
++	// edgeFramed reports that the request the edge read declares a body,
++	// an empty one too, with a Content-Length or a Transfer-Encoding.
++	edgeFramed bool
+ }
+ 
+ // Context returns the request's context. To change the context, use
+@@ -1223,9 +1227,8 @@ func readRequestLimit(b *bufio.Reader, maxHeaders int64, edge bool) (req *Reques
+ 
+ 	// Subsequent lines: Key: value.
+ 	if edge {
+-		// bex: as Cloudflare's front reads them, which also reads the
+-		// first of several Host fields and refuses a repeated
+-		// Content-Length, even one that agrees (w8-routine/516).
++		// bex: as Cloudflare's front reads them, which also refuses a
++		// repeated Content-Length, even one that agrees (w8-routine/516).
+ 		var badValue bool
+ 		if req.Header, badValue, err = readEdgeHeader(tp, maxHeaders); err != nil {
+ 			return nil, err
+@@ -1267,6 +1270,7 @@ func readRequestLimit(b *bufio.Reader, maxHeaders int64, edge bool) (req *Reques
+ 
+ 	// bex: the body as Cloudflare's front frames it (w8-routine/m997).
+ 	if edge {
++		req.edgeFramed = req.Header.has("Content-Length") || req.Header.has("Transfer-Encoding")
+ 		if req.edgeBothLengths, err = edgeFrame(req); err != nil {
+ 			return nil, err
+ 		}
+diff --git a/src/net/http/serve_test.go b/src/net/http/serve_test.go
+index 54781293..45412697 100644
+--- a/src/net/http/serve_test.go
++++ b/src/net/http/serve_test.go
+@@ -5313,9 +5313,7 @@ func TestServerValidatesHostHeader(t *testing.T) {
+ 		{"HTTP/1.1", "Host: \xff\r\n", 400},
+ 		{"HTTP/1.1", "Host: {\r\n", 400},
+ 		{"HTTP/1.1", "Host: }\r\n", 400},
+-		// bex: Cloudflare's front reads the first of several hosts
+-		// (w8-routine/516).
+-		{"HTTP/1.1", "Host: first\r\nHost: second\r\n", 200},
++		{"HTTP/1.1", "Host: first\r\nHost: second\r\n", 400},
+ 		{"HTTP/1.1", "Host: first\r\nHost: {\r\n", 400},
+ 
+ 		// HTTP/1.0 can lack a host header, but if present
+@@ -5324,7 +5322,7 @@ func TestServerValidatesHostHeader(t *testing.T) {
+ 		// bex: Cloudflare's front, which Render's hosts sit behind,
+ 		// answers one with none with its 403 (w8-routine/m997).
+ 		{"HTTP/1.0", "", 403},
+-		{"HTTP/1.0", "Host: first\r\nHost: second\r\n", 200},
++		{"HTTP/1.0", "Host: first\r\nHost: second\r\n", 400},
+ 		{"HTTP/1.0", "Host: \xff\r\n", 400},
+ 
+ 		// Make an exception for HTTP upgrade requests:

@@ -67,7 +67,12 @@ const (
 // Content-Length gets the front's 400 page with a ray of its own, an
 // HTTP/1.0 request with no Host gets Cloudflare's 403, and a connection the
 // edge lingered on ends as nginx ends it, with a reset over plain TCP. The
-// bex.9 build fails those rows. Opt-in: needs Docker.
+// bex.9 build fails those rows.
+//
+// A field that says where a request ends or where it goes (Content-Length,
+// Transfer-Encoding, Host, Connection) is read whole, or the request is
+// refused, the connection closed and nothing after it on the connection
+// read. The bex.10 build fails those rows. Opt-in: needs Docker.
 func TestUnreadRequestsOnTheDeployedTraefik(t *testing.T) {
 	if os.Getenv("BEX_TRAEFIK_INTEGRATION") == "" {
 		t.Skip("set BEX_TRAEFIK_INTEGRATION=1 to send requests Go cannot read to the deployed Traefik build")
@@ -100,6 +105,7 @@ func TestUnreadRequestsOnTheDeployedTraefik(t *testing.T) {
 	t.Run("HTTP/0.9", e.testHTTP09)
 	t.Run("read as Cloudflare reads it", e.testReadAsCloudflare)
 	t.Run("a control byte in a value", e.testControlByte)
+	t.Run("a framing field the edge cannot read", e.testFramingFields)
 	t.Run("a body the front leaves unread", e.testUnreadBody)
 	t.Run("a request line nginx reads", e.testNginxLines)
 	t.Run("a body framed as Cloudflare frames it", e.testFraming)
@@ -193,7 +199,6 @@ func (e *unreadEdge) testHTTP09(t *testing.T) {
 func (e *unreadEdge) testReadAsCloudflare(t *testing.T) {
 	for _, row := range []struct{ what, request, after string }{
 		{"empty lines first", "\r\n\r\nGET /seen HTTP/1.1\r\nHost: probe.onbex.co\r\n\r\n", ""},
-		{"two hosts", "GET /seen HTTP/1.1\r\nHost: probe.onbex.co\r\nHost: other.onbex.co\r\n\r\n", ""},
 		{"field names Cloudflare leaves out", "GET /seen HTTP/1.1\r\nHost: probe.onbex.co\r\nX Y: z\r\nX-Foo : bar\r\nX@Y: z\r\n folded\r\nX-After: 1\r\n\r\n", "1"},
 	} {
 		for _, l := range e.listeners {
@@ -236,6 +241,42 @@ func (e *unreadEdge) testControlByte(t *testing.T) {
 			t.Errorf("%s: the next request on the connection: %v %v; want the app's 200", l.name, next, err)
 		}
 		_ = conn.Close()
+
+		// Beside a body, the connection closes after it.
+		before = e.reached.Load()
+		answer, closed := rawExchange(t, l.addr, l.tls, unreadRequest("POST /post HTTP/1.1", "X-V: a\x01b", "Content-Length: 3")+"a=1"+unreadRequest("GET /next HTTP/1.1"))
+		status, _, header, body := rawAnswerParts(answer)
+		if status != "HTTP/1.1 400 Bad Request" || header["Connection"] != "close" || body != "" || !closed || e.reached.Load() != before {
+			t.Errorf("%s: a control byte beside a body: %q, closed %v; want Cloudflare's empty 400 alone and the connection closed", l.name, answer, closed)
+		}
+	}
+}
+
+// testFramingFields sends each request with another behind it on the same
+// connection: the edge answers the first alone, closes the connection, and
+// passes neither to the app.
+func (e *unreadEdge) testFramingFields(t *testing.T) {
+	const chunked = "3\r\na=1\r\n0\r\n\r\n"
+	post := func(body string, header ...string) string {
+		return unreadRequest("POST /post HTTP/1.1", header...) + body
+	}
+	for _, row := range []struct{ what, request, status, page string }{
+		{"a control byte in Content-Length", post("a=1", "Content-Length: 3\x0b"), "400 Bad Request", badRequestPage},
+		{"a space after Content-Length", post("a=1", "Content-Length : 3"), "400 Bad Request", badRequestPage},
+		{"a folded Content-Length", post("a=1", "Content-Length: 3", " 4"), "400 Bad Request", badRequestPage},
+		{"a control byte in Transfer-Encoding", post(chunked, "Transfer-Encoding: chunked\x0b"), "501 Not Implemented", notImplementedPage},
+		{"a space after Transfer-Encoding", post(chunked, "Transfer-Encoding : chunked"), "400 Bad Request", badRequestPage},
+		{"a folded Transfer-Encoding", post(chunked, "Transfer-Encoding: chunked", " , identity"), "400 Bad Request", badRequestPage},
+		{"a space after Connection", post("", "Connection : close"), "400 Bad Request", badRequestPage},
+		{"two hosts", "GET /seen HTTP/1.1\r\nHost: probe.onbex.co\r\nHost: other.onbex.co\r\n\r\n", "400 Bad Request", badRequestPage},
+	} {
+		for _, l := range e.listeners {
+			before := e.reached.Load()
+			answer, closed := rawExchange(t, l.addr, l.tls, row.request+unreadRequest("GET /next HTTP/1.1"))
+			if !isFrontPage(answer, "HTTP/1.1 "+row.status, row.page) || !closed || e.reached.Load() != before {
+				t.Errorf("%s: %s: %q, closed %v, %d requests reached the app; want %s alone, the connection closed and none", l.name, row.what, answer, closed, e.reached.Load()-before, row.status)
+			}
+		}
 	}
 }
 
