@@ -185,8 +185,11 @@ func (s *Service) valuesWithheld(ctx context.Context, g renderEnvGroup) bool {
 // links (can_create) and deleting it (can_create). When its values are an
 // Admin's (requireValuesAdmin) each reads as the verbs' own fresh
 // workspace-manage check (core.RestrictedDecision, w4/m594), so the dashboard
-// says "This action is limited to admins." before the click. Read-only; the
-// verbs re-run their own guards at dispatch.
+// says "This action is limited to admins." before the click. The update row
+// also intersects deploys.run while the group links a service: every
+// content-write verb requires it there (authorizeItemWrite's
+// requireSingleItemRollGrant), because the write rolls the linked services.
+// Read-only; the verbs re-run their own guards at dispatch.
 func (s *Service) ActionCapabilities(ctx context.Context, gid string) ([]core.ActionDecision, error) {
 	g, err := s.authorizeGroup(ctx, core.RelCanView, gid)
 	if err != nil {
@@ -202,7 +205,13 @@ func (s *Service) ActionCapabilities(ctx context.Context, gid string) ([]core.Ac
 	create := s.CanDecisionOn(ctx, core.RelCanCreate, workspace)
 	viewBase := keyGrant(s.CanDecisionOn(ctx, core.RelCanViewSensitive, workspace), core.KeyEnvGroupsValues)
 	view, _ := core.RestrictedDecision(core.VerbEnvironmentVariables, viewBase, protected, admin)
-	update, _ := core.RestrictedDecision(core.VerbEnvironmentVariables, keyGrant(create, core.KeyEnvGroupsValuesSet), protected, admin)
+	updateBase := keyGrant(create, core.KeyEnvGroupsValuesSet)
+	if len(g.ServiceLinks) > 0 {
+		// Mirrors requireSingleItemRollGrant, the verb-side check this row
+		// projects: a content write on a linked group rolls its services.
+		updateBase = keyGrant(updateBase, core.KeyDeploysRun)
+	}
+	update, _ := core.RestrictedDecision(core.VerbEnvironmentVariables, updateBase, protected, admin)
 	deleteBase := keyGrant(create, core.KeyEnvGroupsManage)
 	if deleteBase.Outcome == core.DecisionAllowed && len(g.ServiceLinks) > 0 {
 		if grant, err := s.KeyGrant(ctx); err != nil {
