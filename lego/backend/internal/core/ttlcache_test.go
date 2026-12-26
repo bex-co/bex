@@ -336,6 +336,79 @@ func TestTTLCacheLoadRunsOncePerKeyAcrossConcurrentCallersAndCachesSuccess(t *te
 	}
 }
 
+// A delete that completes while a Load for the key is in flight must not be
+// undone by that load's Put: the loader's answer predates the state change
+// the delete answers (a revoked access key's row or secret, say), so caching
+// it resurrects what the delete evicted until the TTL runs out. A Load that
+// starts after the delete must not join the pre-delete flight either — it
+// loads again and gets the post-delete answer.
+func TestTTLCacheLoadDoesNotResurrectDeletedKey(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		evict func(c *TTLCache[int])
+	}{
+		{"Delete", func(c *TTLCache[int]) { c.Delete("k") }},
+		{"DeleteIf", func(c *TTLCache[int]) { c.DeleteIf(func(int) bool { return true }) }},
+		{"DeleteKeyIf", func(c *TTLCache[int]) { c.DeleteKeyIf(func(string) bool { return true }) }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := NewTTLCache[int]()
+			release := make(chan struct{})
+			entered := make(chan struct{}, 1)
+			var loads atomic.Int32
+			load := func(context.Context) (int, error) {
+				n := loads.Add(1)
+				select {
+				case entered <- struct{}{}:
+				default:
+				}
+				<-release
+				return int(n), nil
+			}
+			ctx := context.Background()
+			first := make(chan int, 1)
+			go func() {
+				v, err := c.Load(ctx, "k", time.Minute, load)
+				if err != nil {
+					t.Errorf("first Load: %v", err)
+				}
+				first <- v
+			}()
+			<-entered // the first load is in flight
+			tc.evict(c)
+
+			second := make(chan int, 1)
+			go func() {
+				v, err := c.Load(ctx, "k", time.Minute, load)
+				if err != nil {
+					t.Errorf("second Load: %v", err)
+				}
+				second <- v
+			}()
+			// Let the second caller reach its flight (join the first, or
+			// start its own) before the loaders finish.
+			for deadline := time.Now().Add(200 * time.Millisecond); loads.Load() == 1 && time.Now().Before(deadline); {
+				time.Sleep(time.Millisecond)
+			}
+			time.Sleep(20 * time.Millisecond)
+			close(release)
+
+			if v := <-first; v != 1 {
+				t.Fatalf("load started before the delete = %d, want its own in-flight answer 1", v)
+			}
+			if v := <-second; v != 2 {
+				t.Fatalf("load started after the delete = %d, want a fresh load's 2 (it joined the pre-delete flight)", v)
+			}
+			if v, ok := c.Get("k"); !ok || v != 2 {
+				t.Fatalf("cached = %d/%v, want the post-delete answer 2 (the pre-delete load resurrected the entry)", v, ok)
+			}
+			if got := loads.Load(); got != 2 {
+				t.Fatalf("loads = %d, want 2", got)
+			}
+		})
+	}
+}
+
 func TestTTLCacheLoadNeverCachesAnError(t *testing.T) {
 	c := NewTTLCache[int]()
 	boom := errors.New("upstream down")

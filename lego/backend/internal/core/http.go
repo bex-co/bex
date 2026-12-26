@@ -883,6 +883,14 @@ type TTLCache[V any] struct {
 	mu     sync.Mutex
 	m      map[string]ttlEntry[V]
 	flight singleflight.Group
+	// gen counts completed evictions (Delete, DeleteIf, DeleteKeyIf). A Load
+	// snapshots it before its flight and may cache its answer only while it
+	// is unchanged, so a load in flight across an eviction cannot resurrect
+	// the entry the eviction removed — the same epoch guard the OpenFGA
+	// checker's positive cache and the auth gate's identity cache apply to
+	// their own Puts. An unrelated eviction only costs one missed cache
+	// entry, never a wrong answer.
+	gen uint64
 }
 
 type ttlEntry[V any] struct {
@@ -949,18 +957,38 @@ func SingleFlight[V any](ctx context.Context, g *singleflight.Group, key string,
 
 // Load returns the live value for key or, on a miss, runs load once for all
 // concurrent callers of the key (SingleFlight) and caches a success for ttl.
-// An error is returned and never cached, so the next call asks again.
+// An error is returned and never cached, so the next call asks again. The
+// generation is part of the flight key and guards the Put, so a caller that
+// starts after an eviction never joins a flight issued before it, and that
+// flight's answer — computed from the pre-eviction state — is handed only to
+// the callers who started before the eviction, never cached over it.
 func (c *TTLCache[V]) Load(ctx context.Context, key string, ttl time.Duration, load func(context.Context) (V, error)) (V, error) {
 	if v, ok := c.Get(key); ok {
 		return v, nil
 	}
-	return SingleFlight(ctx, &c.flight, key, func(ctx context.Context) (V, error) {
+	c.mu.Lock()
+	gen := c.gen
+	c.mu.Unlock()
+	return SingleFlight(ctx, &c.flight, key+"\x00"+strconv.FormatUint(gen, 10), func(ctx context.Context) (V, error) {
 		v, err := load(ctx)
 		if err == nil {
-			c.Put(key, v, c.now().Add(ttl))
+			c.putUnlessEvicted(key, v, c.now().Add(ttl), gen)
 		}
 		return v, err
 	})
+}
+
+// putUnlessEvicted caches v only when no eviction completed since gen. The
+// compare and the Put share mu with the evictions' increment, so an answer
+// computed before an eviction can neither be written after it nor slip in
+// between the increment and the deletion.
+func (c *TTLCache[V]) putUnlessEvicted(key string, v V, expires time.Time, gen uint64) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.gen != gen {
+		return
+	}
+	c.putLocked(key, v, expires)
 }
 
 // Delete evicts key immediately, regardless of its expiry — the counterpart to
@@ -970,6 +998,7 @@ func (c *TTLCache[V]) Load(ctx context.Context, key string, ttl time.Duration, l
 func (c *TTLCache[V]) Delete(key string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.gen++
 	delete(c.m, key)
 }
 
@@ -979,6 +1008,7 @@ func (c *TTLCache[V]) Delete(key string) {
 func (c *TTLCache[V]) DeleteIf(match func(V) bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.gen++
 	for key, entry := range c.m {
 		if match(entry.v) {
 			delete(c.m, key)
@@ -993,6 +1023,7 @@ func (c *TTLCache[V]) DeleteIf(match func(V) bool) {
 func (c *TTLCache[V]) DeleteKeyIf(match func(string) bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.gen++
 	for key := range c.m {
 		if match(key) {
 			delete(c.m, key)
@@ -1023,6 +1054,11 @@ func (c *TTLCache[V]) sweepLocked() {
 func (c *TTLCache[V]) Put(key string, v V, expires time.Time) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.putLocked(key, v, expires)
+}
+
+// putLocked is Put's body for callers already holding mu.
+func (c *TTLCache[V]) putLocked(key string, v V, expires time.Time) {
 	if len(c.m) >= CacheMax {
 		c.sweepLocked() // the expired go before the live are nuked
 		if len(c.m) >= CacheMax {
