@@ -55,3 +55,5 @@
 - [x] [043](done/043.md) — Test flake: `TestBrokerLookupClientJoinsConcurrentMisses` fails on a loaded machine, because a late lookup can send a second request (~20m, minor) ← from w42-routine/039's gate run — **promoted 2026-12-26 to [w6/m1172](../w6/done/m1172/README.md)**; the fix shipped with 044
 - [x] [044](done/044.md) — Ship gate: on a busy machine `internal/api` needs more than its 30 minutes, so no push that reaches it can land (~1h, major) ← from w42-routine/043's five gate runs
 - [ ] [045](045.md) — Mobile: at large text, full-screen messages break their words, and "This screen does not exist" touches the screen's edge (~40m, minor) ← from the 2026-12-26 `mobile-qa` run
+- [ ] [046](046.md) — Mobile: the iOS app still starts the old way, and a build made with Xcode 27 does not launch correctly on iOS 27 (~1h, minor today) ← from the 2026-12-26 `mobile-qa` run
+- [ ] [047](blocked/047.md) — **BLOCKED (needs the user: unlock the Mac, so that the QA run can sign in)** — Mobile: look at the fixes of 040, 041 and 042 and at five more changes in the signed-in app (~1h) ← from the 2026-12-26 `mobile-qa` run
