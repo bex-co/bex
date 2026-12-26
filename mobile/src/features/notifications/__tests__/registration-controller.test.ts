@@ -29,6 +29,7 @@ class Native implements NotificationNativeAdapter {
 class Subscriptions implements DeviceSubscriptionClient {
   calls: string[] = [];
   available = true;
+  registerError?: Error;
   unregisterError?: Error;
   async list() {
     this.calls.push("list");
@@ -36,6 +37,7 @@ class Subscriptions implements DeviceSubscriptionClient {
   }
   async register(input: { deviceId: string; sessionId: string }) {
     this.calls.push(`register:${input.deviceId}:${input.sessionId}`);
+    if (this.registerError) throw this.registerError;
   }
   async unregister(deviceId: string) {
     this.calls.push(`unregister:${deviceId}`);
@@ -46,6 +48,9 @@ class Subscriptions implements DeviceSubscriptionClient {
 function setup(projectId: string | null = "project-1") {
   const native = new Native();
   const subscriptions = new Subscriptions();
+  /** What each registration said before it read the token. */
+  const optIns: boolean[] = [];
+  const access = { ready: true };
   let enabled = false;
   const controller = new NotificationRegistrationController(
     projectId,
@@ -60,18 +65,29 @@ function setup(projectId: string | null = "project-1") {
       },
     },
     () => true,
-    () => true,
+    () => access.ready,
     () => {},
     () => ({
       subject: "identity-1",
       sessionId: "session-1",
       workspaceId: "tea-1",
     }),
+    async (register) => {
+      const registered = await register(async (optIn) => {
+        optIns.push(optIn);
+        native.calls.push("before token");
+      });
+      // Lost during a registration, it is back when the turn ends.
+      access.ready = true;
+      return registered;
+    },
   );
   return {
     controller,
     native,
     subscriptions,
+    optIns,
+    access,
     setEnabled: (value: boolean) => {
       enabled = value;
     },
@@ -103,6 +119,7 @@ describe("NotificationRegistrationController", () => {
       "channel",
       "request",
       "channel",
+      "before token",
       "token:project-1",
     ]);
     expect(subscriptions.calls).toEqual([
@@ -153,6 +170,53 @@ describe("NotificationRegistrationController", () => {
     ]);
   });
 
+  it("does not take the token a registration asked for as a new one", async () => {
+    const { controller, native, subscriptions, setEnabled } = setup();
+    setEnabled(true);
+    native.current = "granted";
+    const read = native.expoToken.bind(native);
+    let repaired: Promise<void> | undefined;
+    native.expoToken = async (projectId) => {
+      repaired ??= controller.repairAfterTokenRotation();
+      return read(projectId);
+    };
+    await controller.inspectAndRepair();
+    await repaired;
+    expect(subscriptions.calls.length).toBe(2);
+    await controller.repairAfterTokenRotation();
+    expect(subscriptions.calls.length).toBe(4);
+  });
+
+  it("keeps alerts off when they could not be turned on", async () => {
+    const { controller, native, subscriptions, optIns, isEnabled } = setup();
+    subscriptions.registerError = new Error("PUSH_DEVICE_SUBJECT_LIMIT");
+    await controller.enableFromUserGesture();
+    expect(controller.state).toBe("error");
+    expect(isEnabled()).toBe(false);
+    native.current = "granted";
+    await controller.inspectAndRepair();
+    expect(controller.state).toBe("disabled");
+
+    subscriptions.registerError = undefined;
+    await controller.enableFromUserGesture();
+    expect(controller.state).toBe("enabled");
+    // No longer the first time.
+    await controller.enableFromUserGesture();
+    await controller.inspectAndRepair();
+    expect(optIns).toEqual([true, true, false, false]);
+  });
+
+  it("does not say enabled for a registration that access cut off", async () => {
+    const { controller, native, subscriptions, access } = setup();
+    native.expoToken = async () => {
+      access.ready = false;
+      return "ExponentPushToken[token]";
+    };
+    await controller.enableFromUserGesture();
+    expect(subscriptions.calls).toEqual(["list"]);
+    expect(controller.state).toBe("enabling");
+  });
+
   it("registers the captured session", async () => {
     const { controller, subscriptions } = setup();
     await controller.enableFromUserGesture();
@@ -190,7 +254,7 @@ describe("NotificationRegistrationController", () => {
     ]);
   });
   it("does not register after disposal during token lookup", async () => {
-    const { controller, native, subscriptions } = setup();
+    const { controller, native, subscriptions, isEnabled } = setup();
     let release: (value: string) => void = () => undefined;
     let started: () => void = () => undefined;
     const waiting = new Promise<void>((resolve) => {
@@ -208,10 +272,11 @@ describe("NotificationRegistrationController", () => {
     release("ExponentPushToken[late]");
     await enabling;
     expect(subscriptions.calls).toEqual(["list"]);
+    expect(isEnabled()).toBe(false);
   });
 
   it("does not publish enabled state from a late registration result", async () => {
-    const { controller, subscriptions } = setup();
+    const { controller, subscriptions, isEnabled } = setup();
     let release: () => void = () => undefined;
     let started: () => void = () => undefined;
     const waiting = new Promise<void>((resolve) => {
@@ -229,5 +294,7 @@ describe("NotificationRegistrationController", () => {
     release();
     await enabling;
     expect(controller.state).toBe("enabling");
+    // The phone is registered, so the account's next start says so.
+    expect(isEnabled()).toBe(true);
   });
 });

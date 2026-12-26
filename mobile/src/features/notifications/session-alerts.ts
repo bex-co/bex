@@ -2,9 +2,22 @@ import { withinTimeLimit } from "../../common/time-limit";
 import type { KeyValueStorage } from "./inbox-store";
 
 /** Set while an ended session may still reach this phone. */
-const pendingKey = "bex.notifications.release.v1";
-/** Longer than an end takes; a native call that never answers ends here. */
-const TURN_LIMIT_MS = 20_000;
+const pendingFlag = "bex.notifications.release.v1";
+/**
+ * Set from when the phone's token was dropped until a registration replaces
+ * what the server may still have for it.
+ */
+const unclaimedFlag = "bex.notifications.unclaimed.v1";
+/**
+ * Longer than a registration and its undoing take: a drop must not meet what
+ * the next turn registers. A native call that never answers ends here.
+ */
+const TURN_LIMIT_MS = 60_000;
+
+/**
+ * To call before the phone's token is read. `optIn`: alerts were off until now.
+ */
+export type BeforeToken = (optIn: boolean) => Promise<void>;
 
 export type SessionAlertsDeps = {
   storage: KeyValueStorage;
@@ -32,17 +45,40 @@ export class SessionAlerts {
 
   constructor(private readonly deps: SessionAlertsDeps) {}
 
-  /** `work` answers whether it registered. */
-  register(work: () => Promise<boolean>): Promise<void> {
-    return this.inTurn(async () => {
-      this.registering = true;
-      try {
-        // A token has one active registration, so this one replaced whatever
-        // an ended session left.
-        if (await work()) await this.setPending(false);
-      } finally {
+  /**
+   * `work` answers whether it registered. When it read the token and did not,
+   * the phone goes back to receiving nothing, unless it was registered before:
+   * then it keeps what it has. The caller gets the answer before that drop.
+   */
+  register(
+    work: (beforeToken: BeforeToken) => Promise<boolean>,
+  ): Promise<boolean> {
+    return new Promise((answer) => {
+      void this.inTurn(async () => {
+        this.registering = true;
+        let undo = false;
+        const registration = work(async (optIn) => {
+          undo =
+            optIn ||
+            (await this.isSet(pendingFlag)) ||
+            (await this.isSet(unclaimedFlag));
+          // First, so an app closed before the answer drops at its next start.
+          if (undo) await this.set(pendingFlag, true);
+        }).then(async (registered) => {
+          if (registered) {
+            // A token has one active registration, so this one replaced
+            // whatever an ended session left.
+            undo = false;
+            await this.set(unclaimedFlag, false);
+            await this.set(pendingFlag, false);
+          }
+          return registered;
+        });
+        answer(registration);
+        await registration.catch(() => undefined);
+        if (undo) await this.drop();
         this.registering = false;
-      }
+      });
     });
   }
 
@@ -55,7 +91,7 @@ export class SessionAlerts {
     const uncertain = this.registering;
     const revoked = this.revoke(sessionId, accessToken);
     void this.inTurn(async () => {
-      if ((await revoked) && !uncertain) await this.setPending(false);
+      if ((await revoked) && !uncertain) await this.set(pendingFlag, false);
       else await this.drop();
     });
     await revoked;
@@ -64,7 +100,7 @@ export class SessionAlerts {
   /** Drops the token an earlier end could not, for example offline. */
   retry(): Promise<void> {
     return this.inTurn(async () => {
-      if (await this.isPending()) await this.drop();
+      if (await this.isSet(pendingFlag)) await this.drop();
     });
   }
 
@@ -76,9 +112,9 @@ export class SessionAlerts {
     try {
       const deviceId = await this.deps.installationId();
       if (!deviceId) return true;
-      const earlier = await this.isPending();
+      const earlier = await this.isSet(pendingFlag);
       // First, so an app closed before the answer finishes at its next start.
-      await this.setPending(true);
+      await this.set(pendingFlag, true);
       if (!accessToken) return false;
       await this.deps.revoke(deviceId, sessionId, accessToken);
       return !earlier;
@@ -88,26 +124,25 @@ export class SessionAlerts {
   }
 
   private async drop(): Promise<void> {
-    await this.setPending(true);
+    await this.set(pendingFlag, true);
+    await this.set(unclaimedFlag, true);
     try {
       await this.deps.dropToken();
     } catch {
       return; // still pending
     }
-    await this.setPending(false);
+    await this.set(pendingFlag, false);
   }
 
-  private async isPending(): Promise<boolean> {
-    return (
-      (await this.deps.storage.getItem(pendingKey).catch(() => null)) === "1"
-    );
+  private async isSet(key: string): Promise<boolean> {
+    return (await this.deps.storage.getItem(key).catch(() => null)) === "1";
   }
 
-  private setPending(value: boolean): Promise<void> {
+  private set(key: string, value: boolean): Promise<void> {
     const { storage } = this.deps;
-    return (
-      value ? storage.setItem(pendingKey, "1") : storage.removeItem(pendingKey)
-    ).catch(() => undefined);
+    return (value ? storage.setItem(key, "1") : storage.removeItem(key)).catch(
+      () => undefined,
+    );
   }
 
   private inTurn(work: () => Promise<void>): Promise<void> {

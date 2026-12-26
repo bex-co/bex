@@ -32,6 +32,7 @@ const keychain = async (key, use) => {
 const preferences = new Map();
 const appListeners = new Set();
 const networkListeners = new Set();
+const tokenListeners = new Set();
 let connectivity = "online";
 let auth;
 let uuids = 0;
@@ -68,10 +69,18 @@ const nativeModules = {
     },
   },
   ExpoPushTokenManager: {
-    addListener: () => ({ remove: () => undefined }),
+    addListener: (_, listener) => {
+      tokenListeners.add(listener);
+      return { remove: () => tokenListeners.delete(listener) };
+    },
     getDevicePushTokenAsync: async () => {
       push.registered = true;
       native.push("register");
+      // As on both systems, a token that was asked for is an event too.
+      setImmediate(() => {
+        for (const listener of [...tokenListeners])
+          listener({ devicePushToken: "device-token" });
+      });
       return "device-token";
     },
     unregisterForNotificationsAsync: async () => {
@@ -188,6 +197,7 @@ const adapters = {
     requireNativeModule,
   },
   expo: { isRunningInExpoGo: () => false, requireNativeModule },
+  "expo-constants": { __esModule: true, default: {} },
   "expo-application": {
     applicationId: "co.bex.mobile",
     getIosPushNotificationServiceEnvironmentAsync: async () => "production",
@@ -208,6 +218,8 @@ const adapters = {
     return {
       ...automatic,
       ...expoNotifications("unregisterForNotificationsAsync"),
+      ...expoNotifications("getExpoPushTokenAsync"),
+      ...expoNotifications("TokenEmitter"),
       AndroidImportance: { HIGH: 4 },
       setNotificationHandler: () => undefined,
       setNotificationChannelAsync: async () => undefined,
@@ -221,16 +233,8 @@ const adapters = {
       addNotificationResponseReceivedListener: () => ({
         remove: () => undefined,
       }),
-      addPushTokenListener: () => ({ remove: () => undefined }),
       getPermissionsAsync: async () => ({ status: "granted" }),
       requestPermissionsAsync: async () => ({ status: "granted" }),
-      getExpoPushTokenAsync: async () => {
-        await server.expoToken;
-        await automatic.setAutoServerRegistrationEnabledAsync(true);
-        push.registered = true;
-        native.push("token");
-        return { data: "ExponentPushToken[synthetic]" };
-      },
     };
   },
   "@react-native-async-storage/async-storage": {
@@ -461,8 +465,16 @@ function newServer() {
 let inFlight = [];
 globalThis.fetch = (input, init = {}) => {
   const url = new URL(input);
-  // Expo's own upload of the phone's token.
-  if (url.host === "exp.host") return Promise.resolve(json({}));
+  // Expo's own server: the Expo token, and uploads of the phone's token. Its
+  // answer comes after the event for the token that was sent.
+  if (url.host === "exp.host") {
+    const hold = url.pathname.endsWith("/getExpoPushToken")
+      ? server.expoToken
+      : undefined;
+    return new Promise((resolve) => setImmediate(resolve, hold)).then(() =>
+      json({ data: { expoPushToken: "ExponentPushToken[synthetic]" } }),
+    );
+  }
   const body = url.pathname === "/graphql" ? JSON.parse(init.body) : null;
   // As Hydra does, read a form only from a request that says it carries one.
   const type = new Headers(init.headers).get("content-type");
@@ -507,6 +519,7 @@ async function launch() {
     )
       delete require.cache[file];
   inFlight = [];
+  tokenListeners.clear();
   AppState.currentState = "active";
   const {
     AuthProvider,
@@ -1232,7 +1245,11 @@ test("a session refused at start-up stops alerts on the phone and leaves nothing
     assert.equal(await a.finish(), "redirect /sign-in");
     assert.deepEqual(names(a).sort(), [DISCOVER, "/token"].sort());
     assert.deepEqual(native, ["upload false", "unregister"]);
-    assert.deepEqual([...preferences.keys()], ["bex.theme-mode"]);
+    assert.deepEqual(
+      [...preferences.keys()].sort(),
+      // The server was not told, which the next registration has to know.
+      ["bex.notifications.unclaimed.v1", "bex.theme-mode"],
+    );
   });
 });
 
@@ -1298,8 +1315,8 @@ test("a sign-in during the cleanup registers after it and keeps its alerts", asy
     assert.deepEqual(native, [
       "upload false",
       "unregister",
+      "register",
       "upload true",
-      "token",
     ]);
     assert.equal(alerts.state, "enabled");
   });
@@ -1322,10 +1339,206 @@ test("opting in again after a refused start obtains a token and registers", asyn
     assert.deepEqual(native, [
       "upload false",
       "unregister",
+      "register",
       "upload true",
-      "token",
     ]);
     assert.equal(a.count("MobileRegisterNotificationDeviceSubscription"), 1);
+  });
+});
+
+const REGISTER = "MobileRegisterNotificationDeviceSubscription";
+const receives = () => ({
+  now: push.registered,
+  // What Expo's own code reads at a launch.
+  next: Boolean(push.info && JSON.parse(push.info).isEnabled),
+});
+const nothing = { now: false, next: false };
+const everything = { now: true, next: true };
+async function tapEnable(a) {
+  await React.act(async () => void alerts.enable());
+  await settle();
+  await a?.finish();
+}
+/** Turns alerts on and signs out; the server hears only of the first. */
+async function leaveUnheard(a) {
+  await a.finish();
+  await tapEnable(a);
+  assert.equal(alerts.state, "enabled");
+  server.MobileRevokeNotificationDeviceSession = lost;
+  await signOut();
+  await a.finish();
+  assert.deepEqual(receives(), nothing);
+}
+
+test("alerts that could not be turned on stay off, on the phone and for the account", async () => {
+  for (const os of ["ios", "android"])
+    for (const refusal of [
+      () => json({ errors: [refused("PUSH_DEVICE_SUBJECT_LIMIT")] }),
+      () => html(502),
+      lost,
+    ]) {
+      seed();
+      Platform.OS = os;
+      withNotifications = true;
+      const accept = server[REGISTER];
+      await launched(async (a) => {
+        await leaveUnheard(a);
+        await signInAs(a, "someone-else");
+        server[REGISTER] = refusal;
+        await tapEnable(a);
+        assert.equal(alerts.state, "error");
+        assert.deepEqual(receives(), nothing, os);
+      });
+      native.length = 0;
+      await launched(async (a) => {
+        await a.finish();
+        assert.equal(alerts.state, "disabled");
+        assert.equal(a.count(REGISTER), 0);
+        assert.deepEqual(native, []);
+
+        server[REGISTER] = accept;
+        await tapEnable(a);
+        assert.equal(alerts.state, "enabled");
+        assert.deepEqual(receives(), everything);
+      });
+    }
+});
+
+test("a phone that is registered keeps its alerts through a failed repair", async () => {
+  seed();
+  withNotifications = true;
+  await launched(async (a) => {
+    await leaveUnheard(a);
+    await signInAs(a, "someone-else");
+    await tapEnable(a);
+    assert.equal(alerts.state, "enabled");
+    const accept = server[REGISTER];
+    server[REGISTER] = () => html(502);
+    native.length = 0;
+    await network("offline");
+    await network("online");
+    await a.finish();
+    assert.equal(alerts.state, "error");
+    await React.act(async () => void workspace.switchWorkspace("tea-a"));
+    await settle();
+    await a.finish();
+    assert.equal(alerts.state, "error");
+    // Also when the person answers the error with Enable.
+    await tapEnable(a);
+    assert.equal(alerts.state, "error");
+    assert.ok(!native.includes("unregister"));
+    assert.deepEqual(receives(), everything);
+    server[REGISTER] = accept;
+    await tapEnable(a);
+    assert.equal(alerts.state, "enabled");
+  });
+});
+
+test("an account that had alerts on gets none until its registration is accepted", async () => {
+  seed();
+  withNotifications = true;
+  await launched(async (a) => {
+    await leaveUnheard(a);
+    const accept = server[REGISTER];
+    server[REGISTER] = () => html(502);
+    a.requests.length = 0;
+    await signInAs(a, "user");
+    assert.equal(alerts.state, "error");
+    assert.deepEqual(receives(), nothing);
+    assert.equal(a.count(REGISTER), 1);
+
+    server[REGISTER] = accept;
+    await network("offline");
+    await network("online");
+    await a.finish();
+    assert.equal(alerts.state, "enabled", "without a tap");
+    assert.deepEqual(receives(), everything);
+  });
+});
+
+test("a registration that a workspace switch cuts off is undone before the next one", async () => {
+  for (const subject of ["user", "someone-else"]) {
+    seed();
+    withNotifications = true;
+    await launched(async (a) => {
+      await leaveUnheard(a);
+      let answerToken;
+      server.expoToken = new Promise((resolve) => (answerToken = resolve));
+      await signInAs(a, subject);
+      const before = workspace.selected.id;
+      if (subject !== "user") await tapEnable(a);
+      a.requests.length = 0;
+      native.length = 0;
+      await React.act(
+        async () =>
+          void workspace.switchWorkspace(
+            before === "tea-a" ? "tea-b" : "tea-a",
+          ),
+      );
+      await settle();
+      await a.finish();
+      assert.equal(a.count(REGISTER), 0);
+      answerToken();
+      await settle();
+      await a.finish();
+      const undone = ["upload true", "upload false", "unregister"];
+      if (subject === "user") {
+        // On for this account: the next workspace registers.
+        assert.deepEqual(native, [...undone, "register", "upload true"]);
+        assert.equal(alerts.state, "enabled");
+        assert.equal(a.count(REGISTER), 1);
+      } else {
+        assert.deepEqual(native, undone);
+        assert.equal(alerts.state, "disabled");
+        assert.equal(a.count(REGISTER), 0);
+      }
+    });
+  }
+});
+
+test("an app closed while it registers stops the phone at its next start", async () => {
+  seed();
+  withNotifications = true;
+  await launched(async (a) => {
+    await leaveUnheard(a);
+    await signInAs(a, "someone-else");
+    await tapEnable();
+    await a.answer();
+    assert.deepEqual(
+      inFlight.map(({ name }) => name),
+      [REGISTER],
+    );
+    assert.deepEqual(receives(), everything);
+  });
+  await launched(async (a) => {
+    await a.finish();
+    assert.deepEqual(receives(), nothing);
+    assert.equal(alerts.state, "disabled");
+  });
+});
+
+test("one registration reads one token, which the phone reports as a new one", async () => {
+  seed();
+  withNotifications = true;
+  await launched(async (a) => {
+    await a.finish();
+    await tapEnable(a);
+  });
+  await launched(async (a) => {
+    await a.finish();
+    a.requests.length = 0;
+    await network("offline");
+    await network("online");
+    await a.finish();
+    assert.equal(a.count(REGISTER), 1);
+    // The system replaces the token while the app runs.
+    await React.act(async () => {
+      for (const listener of [...tokenListeners])
+        listener({ devicePushToken: "another-token" });
+    });
+    await settle();
+    await a.finish();
+    assert.equal(a.count(REGISTER), 2);
   });
 });
 
@@ -2528,13 +2741,71 @@ test("alerts nobody answers for say so, and a sign-out still stops the phone", a
     assert.deepEqual(native, []);
     answerToken();
     await settle();
-    assert.deepEqual(native, [
-      "upload true",
-      "token",
-      "upload false",
-      "unregister",
-    ]);
+    assert.deepEqual(native, ["upload true", "upload false", "unregister"]);
     assert.equal(push.registered, false);
     assert.equal(a.count("MobileRegisterNotificationDeviceSubscription"), 0);
+  });
+});
+
+test("alerts nobody answers for while they are turned on stay off", async (t) => {
+  mockClock(t);
+  for (const waited of [0, 2 * LIMIT]) {
+    seed();
+    withNotifications = true;
+    await launched(async (a) => {
+      await leaveUnheard(a);
+      await signInAs(a, "someone-else");
+      let answerToken;
+      server.expoToken = new Promise((resolve) => (answerToken = resolve));
+      await tapEnable(a);
+      assert.equal(alerts.state, "enabling");
+      await pass(t, LIMIT);
+      assert.equal(alerts.state, "error", "the drop is not waited for");
+      await pass(t, waited);
+      answerToken();
+      await settle();
+      if (waited) {
+        // Too late for that drop, so the next one takes it back.
+        assert.equal(receives().next, true);
+        await network("offline");
+        await network("online");
+        await a.finish();
+      }
+      assert.deepEqual(receives(), nothing);
+      assert.equal(a.count(REGISTER), 1, "the first account's");
+      assert.equal(alerts.state, waited ? "disabled" : "error");
+    });
+  }
+});
+
+test("a registration waits until a slow one before it is undone", async (t) => {
+  mockClock(t);
+  seed();
+  withNotifications = true;
+  await launched(async (a) => {
+    await leaveUnheard(a);
+    let answerToken;
+    server.expoToken = new Promise((resolve) => (answerToken = resolve));
+    await signInAs(a, "user");
+    server.expoToken = undefined;
+    await React.act(async () => void workspace.switchWorkspace("tea-b"));
+    await settle();
+    await a.finish();
+    native.length = 0;
+    await pass(t, LIMIT);
+    await pass(t, LIMIT / 2);
+    assert.deepEqual(native, []);
+    answerToken();
+    await settle();
+    await a.finish();
+    assert.deepEqual(native, [
+      "upload true",
+      "upload false",
+      "unregister",
+      "register",
+      "upload true",
+    ]);
+    assert.deepEqual(receives(), everything);
+    assert.equal(alerts.state, "enabled");
   });
 });

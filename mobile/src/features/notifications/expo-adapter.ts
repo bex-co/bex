@@ -21,12 +21,17 @@ let tokenRead: Promise<unknown> = Promise.resolve();
  * Android asks Firebase to delete the token, which fails without a network.
  */
 export async function dropPushToken(): Promise<void> {
-  await withinTimeLimit(() => tokenRead).catch(() => undefined);
+  const timedOut = await withinTimeLimit(() => tokenRead).then(
+    () => null,
+    (error: unknown) => error,
+  );
   // The package's call also aborts an upload in flight, so it goes first.
   await Notifications.setAutoServerRegistrationEnabledAsync(false).catch(
     turnOffAutoRegistration,
   );
   await Notifications.unregisterForNotificationsAsync();
+  // A read that ends after this turns the phone on again: drop once more later.
+  if (timedOut) throw timedOut;
 }
 
 /**

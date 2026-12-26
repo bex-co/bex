@@ -1,3 +1,5 @@
+import type { BeforeToken } from "./session-alerts";
+
 export type NotificationRegistrationState =
   | "checking"
   | "unconfigured"
@@ -47,6 +49,7 @@ export interface RegistrationPreference {
 export class NotificationRegistrationController {
   state: NotificationRegistrationState = "checking";
   private active = true;
+  private registering = false;
 
   constructor(
     private readonly projectId: string | null,
@@ -65,10 +68,13 @@ export class NotificationRegistrationController {
       sessionId: "test-session",
       workspaceId: "test-workspace",
     }),
-    /** Keeps a registration apart from the end of an earlier session. */
+    /**
+     * Keeps a registration apart from the end of an earlier session. Both
+     * answer whether it registered.
+     */
     private readonly exclusively: (
-      register: () => Promise<boolean>,
-    ) => Promise<void> = async (register) => void (await register()),
+      register: (beforeToken: BeforeToken) => Promise<boolean>,
+    ) => Promise<boolean> = (register) => register(async () => undefined),
   ) {}
 
   async inspectAndRepair(): Promise<void> {
@@ -100,16 +106,17 @@ export class NotificationRegistrationController {
       if (permission !== "granted") {
         return this.setState(permission === "denied" ? "denied" : "disabled");
       }
-      await this.preference.setEnabled(true);
+      const optIn = !(await this.preference.wasEnabled());
       if (!this.current()) return;
-      await this.registerCurrent(true);
+      await this.registerCurrent(true, optIn);
     } catch {
       this.setState("error");
     }
   }
 
   async repairAfterTokenRotation(): Promise<void> {
-    if (!this.current() || !this.online()) return;
+    // A registration reads the token, which the system reports as a new one too.
+    if (this.registering || !this.current() || !this.online()) return;
     try {
       if ((await this.native.permission()) !== "granted" || !this.current())
         return;
@@ -138,15 +145,20 @@ export class NotificationRegistrationController {
     this.active = false;
   }
 
-  private async registerCurrent(serverAvailable = false): Promise<void> {
+  private async registerCurrent(
+    serverAvailable = false,
+    optIn = false,
+  ): Promise<void> {
     if (!this.projectId || !this.current()) return;
     const binding = this.binding();
     if (!serverAvailable && !(await this.pushAvailable())) return;
     const projectId = this.projectId;
-    await this.exclusively(async () => {
+    this.registering = true;
+    const registered = await this.exclusively(async (beforeToken) => {
       if (!this.current()) return false;
       await this.native.ensureAndroidChannel();
       if (!this.current()) return false;
+      await beforeToken(optIn);
       const token = await this.native.expoToken(projectId);
       if (!this.current()) return false;
       const deviceId = await this.installationId();
@@ -158,11 +170,13 @@ export class NotificationRegistrationController {
         platform: this.platform,
         token,
       });
+      // The account's choice, whatever became of this workspace meanwhile.
+      await this.preference.setEnabled(true);
       return true;
+    }).finally(() => {
+      this.registering = false;
     });
-    if (!this.current()) return;
-    await this.preference.setEnabled(true);
-    this.setState("enabled");
+    if (registered && this.current()) this.setState("enabled");
   }
 
   private async pushAvailable(): Promise<boolean> {
