@@ -23,6 +23,11 @@
 #     Pod's containers, whichever attempt froze them, and never kills one: at
 #     the deadline the container holds the only copy of the newest files. It
 #     waits for a pause of its own that is still in flight.
+#   - A Job that reaches its deadline (SNAPSHOT_DEADLINE) has failed even when
+#     its image is saved, so in its last minute the committer leaves a saved
+#     container frozen: the controller ends it if the Job succeeded, and thaws
+#     it if not (w9-routine/m1196).
+#   - A container whose task is gone has ended, and needs no thaw.
 #   - A failed attempt leaves the container paused for the next attempt; when
 #     none is left the controller runs `unpause`
 #     (patches/controller-save-failure.patch), which, like `stop`, retries and
@@ -36,7 +41,7 @@
 #
 # git apply runs from the upstream repo root (paths are kubernetes/...).
 diff --git a/kubernetes/cmd/image-committer/main.go b/kubernetes/cmd/image-committer/main.go
-index 7717fdf..2793ca7 100644
+index 7717fdf..03ba418 100644
 --- a/kubernetes/cmd/image-committer/main.go
 +++ b/kubernetes/cmd/image-committer/main.go
 @@ -15,6 +15,7 @@
@@ -105,7 +110,7 @@ index 7717fdf..2793ca7 100644
  }
  
  var terminationMessagePath = "/dev/termination-log"
-@@ -77,18 +122,199 @@ type snapshotContainerResult struct {
+@@ -77,18 +122,221 @@ type snapshotContainerResult struct {
  }
  
  // Global tracking of paused containers for cleanup
@@ -123,9 +128,9 @@ index 7717fdf..2793ca7 100644
 +	jobPodNamespace   string
 +	jobContainerNames []string
 +
-+	// pauseMu is held while this process pauses a container. An abort takes it
-+	// and keeps it, so a pause in flight ends before the abort looks and none
-+	// starts after it.
++	// pauseMu is held while this process pauses a container, or ends one it has
++	// saved. An abort takes it and keeps it, so what is in flight ends before the
++	// abort looks and nothing starts after it.
 +	pauseMu sync.Mutex
 +	// abortPauseWait bounds how long an abort waits for a pause in flight.
 +	abortPauseWait = 10 * time.Second
@@ -141,6 +146,18 @@ index 7717fdf..2793ca7 100644
 +var settleRetryDelay = 2 * time.Second
 +
 +const settleAttempts = 4
++
++// stopMargin is how long before the Job's deadline this process no longer ends
++// the containers it saved.
++const stopMargin = time.Minute
++
++// deadlineNear reports whether the Job could reach its deadline
++// (SNAPSHOT_DEADLINE) before its success counts. A Job that reaches it has
++// failed, however far its save came, and its containers must be able to run on.
++func deadlineNear() bool {
++	deadline, err := time.Parse(time.RFC3339, os.Getenv("SNAPSHOT_DEADLINE"))
++	return err == nil && time.Until(deadline) < stopMargin
++}
 +
 +var errContainerNotFound = errors.New("not found")
 +
@@ -181,7 +198,17 @@ index 7717fdf..2793ca7 100644
 +	if err != nil {
 +		return ""
 +	}
-+	return parseContainerStatus(output)
++	if status := parseContainerStatus(output); status != "" {
++		return status
++	}
++	// containerd's CRI deletes the task of a container that ended. inspect then
++	// says nothing, as it does when it cannot read the task; ps tells the two
++	// apart, as Created and Unknown.
++	args = append(nerdctlBaseArgs(), "ps", "-a", "--filter", "id="+containerID, "--format", "{{.Status}}")
++	if output, err = commandStdout("nerdctl", args...); err == nil && parseContainerStatus(output) == "created" {
++		return "created"
++	}
++	return ""
 +}
 +
 +func isStoppedStatus(status string) bool {
@@ -220,7 +247,7 @@ index 7717fdf..2793ca7 100644
 +func cleanupPausedContainersOnAbort() {
 +	for deadline := time.Now().Add(abortPauseWait); !pauseMu.TryLock(); time.Sleep(50 * time.Millisecond) {
 +		if time.Now().After(deadline) {
-+			fmt.Fprintln(os.Stderr, "WARNING: A pause is still in flight; cleaning up without waiting for it")
++			fmt.Fprintln(os.Stderr, "WARNING: A pause or a stop is still in flight; cleaning up without waiting for it")
 +			break
 +		}
 +	}
@@ -308,7 +335,7 @@ index 7717fdf..2793ca7 100644
  		os.Exit(1)
  	}()
  
-@@ -96,13 +322,23 @@ func main() {
+@@ -96,13 +344,23 @@ func main() {
  	defer func() {
  		if r := recover(); r != nil {
  			fmt.Fprintf(os.Stderr, "Panic occurred: %v\n", r)
@@ -334,7 +361,7 @@ index 7717fdf..2793ca7 100644
  		return
  	}
  
-@@ -146,6 +382,21 @@ func main() {
+@@ -146,6 +404,21 @@ func main() {
  		os.Exit(1)
  	}
  
@@ -356,7 +383,7 @@ index 7717fdf..2793ca7 100644
  	fmt.Println("=== Commit Snapshot Go Program ===")
  	fmt.Printf("Pod: %s\n", podName)
  	fmt.Printf("Namespace: %s\n", namespace)
-@@ -159,9 +410,9 @@ func main() {
+@@ -159,9 +432,9 @@ func main() {
  	for _, spec := range containerSpecs {
  		container, err := getContainerByNerdctl(podName, namespace, spec.Name)
  		if err != nil {
@@ -369,7 +396,7 @@ index 7717fdf..2793ca7 100644
  		}
  
  		fmt.Printf("Container '%s' -> ID: %s (running: %t)\n", spec.Name, container.ID, container.Running)
-@@ -178,16 +429,30 @@ func main() {
+@@ -178,16 +451,30 @@ func main() {
  
  	// Step 3: Pause all containers
  	fmt.Println("\n=== Step 3: Pause all containers ===")
@@ -403,7 +430,7 @@ index 7717fdf..2793ca7 100644
  		}
  	}
  
-@@ -206,14 +471,20 @@ func main() {
+@@ -206,14 +493,20 @@ func main() {
  		}
  	}
  
@@ -429,7 +456,7 @@ index 7717fdf..2793ca7 100644
  	}
  
  	// Step 6: Push all committed images
-@@ -231,8 +502,7 @@ func main() {
+@@ -231,8 +524,7 @@ func main() {
  	}
  
  	if pushErrors > 0 {
@@ -439,7 +466,7 @@ index 7717fdf..2793ca7 100644
  	}
  
  	// Step 7: Extract digests and output results
-@@ -244,8 +514,7 @@ func main() {
+@@ -244,8 +536,7 @@ func main() {
  		if _, ok := committedImages[spec.Name]; ok {
  			digest, err := getImageDigest(spec.URI)
  			if err != nil {
@@ -449,7 +476,7 @@ index 7717fdf..2793ca7 100644
  			}
  
  			digests[spec.Name] = digest
-@@ -269,12 +538,23 @@ func main() {
+@@ -269,12 +560,27 @@ func main() {
  		}
  	}
  
@@ -460,7 +487,11 @@ index 7717fdf..2793ca7 100644
 +	// deleted source Pod wedged in Terminating forever.
 +	if keepPaused {
 +		fmt.Println("\n=== Step 8: Stopping frozen containers (SNAPSHOT_KEEP_PAUSED=true) ===")
-+		stopAllPausedContainers()
++		if deadlineNear() {
++			fmt.Println("The Job's time is nearly up: the controller ends them once the save counts")
++		} else {
++			stopAllPausedContainers()
++		}
 +	}
 +
  	if err := writeSnapshotResult(containerSpecs, digests); err != nil {
@@ -473,7 +504,7 @@ index 7717fdf..2793ca7 100644
  }
  
  func writeSnapshotResult(containerSpecs []ContainerSpec, digests map[string]string) error {
-@@ -299,34 +579,39 @@ func writeSnapshotResult(containerSpecs []ContainerSpec, digests map[string]stri
+@@ -299,34 +605,39 @@ func writeSnapshotResult(containerSpecs []ContainerSpec, digests map[string]stri
  	return os.WriteFile(terminationMessagePath, append(data, '\n'), 0644)
  }
  
@@ -526,7 +557,7 @@ index 7717fdf..2793ca7 100644
  }
  
  // parseContainerSpec parses a "container:uri" string into ContainerSpec
-@@ -375,8 +660,9 @@ func getContainerByNerdctl(podName, podNamespace, containerName string) (discove
+@@ -375,8 +686,9 @@ func getContainerByNerdctl(podName, podNamespace, containerName string) (discove
  	}
  
  	return discoveredContainer{}, fmt.Errorf(
@@ -537,7 +568,7 @@ index 7717fdf..2793ca7 100644
  		podNamespace,
  		podName,
  	)
-@@ -462,10 +748,11 @@ func syncContainerFilesystem(containerID string) error {
+@@ -462,10 +774,11 @@ func syncContainerFilesystem(containerID string) error {
  
  // pauseContainer uses nerdctl to pause a container
  func pauseContainer(containerID string) error {
@@ -551,7 +582,7 @@ index 7717fdf..2793ca7 100644
  	if err != nil {
  		return fmt.Errorf("failed to pause container %s: %v, output: %s", containerID, err, string(output))
  	}
-@@ -477,8 +764,7 @@ func pauseContainer(containerID string) error {
+@@ -477,8 +790,7 @@ func pauseContainer(containerID string) error {
  func resumeContainer(containerID string) error {
  	fmt.Printf("Resuming container %s...\n", containerID)
  	args := append(nerdctlBaseArgs(), "unpause", containerID)
@@ -561,7 +592,7 @@ index 7717fdf..2793ca7 100644
  	if err != nil {
  		return fmt.Errorf("failed to resume container %s: %v, output: %s", containerID, err, string(output))
  	}
-@@ -486,33 +772,92 @@ func resumeContainer(containerID string) error {
+@@ -486,33 +798,94 @@ func resumeContainer(containerID string) error {
  	return nil
  }
  
@@ -611,6 +642,8 @@ index 7717fdf..2793ca7 100644
 +
 +// stopAllPausedContainers stops all tracked paused containers in reverse order.
 +func stopAllPausedContainers() {
++	pauseMu.Lock()
++	defer pauseMu.Unlock()
 +	ids := takePausedContainers()
 +	if len(ids) == 0 {
 +		return
@@ -664,7 +697,7 @@ index 7717fdf..2793ca7 100644
  	if err != nil {
  		return fmt.Errorf("failed to commit container %s to %s: %v, output: %s", containerID, targetImage, err, string(output))
  	}
-@@ -547,19 +892,26 @@ func pushImage(targetImage string) error {
+@@ -547,19 +920,26 @@ func pushImage(targetImage string) error {
  	}
  
  	// Build push options
@@ -698,7 +731,7 @@ index 7717fdf..2793ca7 100644
  }
  
  // nerdctlLogin extracts credentials from a Docker config.json and runs nerdctl login.
-@@ -618,8 +970,7 @@ func nerdctlLogin(configPath, registryHost string, insecure bool) error {
+@@ -618,8 +998,7 @@ func nerdctlLogin(configPath, registryHost string, insecure bool) error {
  	}
  	loginOpts = append(loginOpts, registryHost)
  
@@ -709,7 +742,7 @@ index 7717fdf..2793ca7 100644
  		return fmt.Errorf("nerdctl login failed: %v, output: %s", err, string(output))
  	}
 diff --git a/kubernetes/cmd/image-committer/main_test.go b/kubernetes/cmd/image-committer/main_test.go
-index df9add3..d9e5d00 100644
+index df9add3..869f978 100644
 --- a/kubernetes/cmd/image-committer/main_test.go
 +++ b/kubernetes/cmd/image-committer/main_test.go
 @@ -20,7 +20,9 @@ import (
@@ -722,7 +755,7 @@ index df9add3..d9e5d00 100644
  )
  
  func TestGetImageDigestReturnsErrorOnInspectFailure(t *testing.T) {
-@@ -256,3 +258,581 @@ func TestWriteSnapshotResultWritesTerminationMessage(t *testing.T) {
+@@ -256,3 +258,663 @@ func TestWriteSnapshotResultWritesTerminationMessage(t *testing.T) {
  		t.Fatalf("unexpected second result: %#v", result.Containers[1])
  	}
  }
@@ -959,13 +992,13 @@ index df9add3..d9e5d00 100644
 +// rules: a paused container refuses a second pause, an exec and a signal.
 +type fakeContainerd struct {
 +	mu        sync.Mutex
-+	status    string // "" once the container is gone
++	status    string // "" once the container is gone, "no task" once it has ended
 +	ops       []string
 +	pushFails int
 +	// failures makes the next calls of a subcommand fail.
 +	failures map[string]int
-+	// onPause runs while a pause is in flight.
-+	onPause func()
++	// onPause runs while a pause is in flight, onKill while a kill is.
++	onPause, onKill func()
 +}
 +
 +func useFakeContainerd(t *testing.T, f *fakeContainerd) {
@@ -998,6 +1031,9 @@ index df9add3..d9e5d00 100644
 +	if subcmd == "pause" && f.onPause != nil {
 +		f.onPause()
 +	}
++	if subcmd == "kill" && f.onKill != nil {
++		f.onKill()
++	}
 +	f.mu.Lock()
 +	defer f.mu.Unlock()
 +	f.ops = append(f.ops, subcmd)
@@ -1008,12 +1044,18 @@ index df9add3..d9e5d00 100644
 +	}
 +	switch subcmd {
 +	case "ps":
++		if contains(args, "{{.Status}}") {
++			return []byte(map[string]string{"no task": "Created", "unreadable": "Unknown"}[f.status] + "\n"), nil
++		}
 +		if f.status == "" || (f.status != "running" && !contains(args, "-a")) {
 +			return []byte("\n"), nil
 +		}
 +		return []byte("ctr-1\n"), nil
 +	case "inspect":
 +		if contains(args, "{{.State.Status}}") {
++			if f.status == "no task" || f.status == "unreadable" {
++				return []byte("\n"), nil
++			}
 +			return []byte(f.status + "\n"), nil
 +		}
 +		return []byte("sha256:ok\n"), nil
@@ -1111,6 +1153,79 @@ index df9add3..d9e5d00 100644
 +	<-aborted
 +	if f.status != "running" {
 +		t.Fatalf("status = %q, want running", f.status)
++	}
++}
++
++// The Job's deadline can strike during the save's last step. A stop that lands
++// first leaves the container running; one that lands later finds it ended, which
++// needs no thaw.
++func TestAbortAndTheLastStepNeverMix(t *testing.T) {
++	f := &fakeContainerd{status: "running"}
++	useFakeContainerd(t, f)
++	abortTargets("pod-1", "tenant-a", []string{"sandbox"})
++	aborted := make(chan struct{})
++	f.onKill = func() {
++		go func() { cleanupPausedContainersOnAbort(); close(aborted) }()
++		time.Sleep(100 * time.Millisecond)
++	}
++	if err := runCommit("pod-1", "tenant-a", sandboxSpecs); err != nil {
++		t.Fatal(err)
++	}
++	<-aborted
++	if f.status != "exited" || f.count("unpause") != 1 {
++		t.Fatalf("status = %q after %v, want the kill to end before the abort looks", f.status, f.ops)
++	}
++
++	f = &fakeContainerd{status: "paused"}
++	useFakeContainerd(t, f)
++	abortTargets("pod-1", "tenant-a", []string{"sandbox"})
++	trackPausedContainer("ctr-1")
++	cleanupPausedContainersOnAbort()
++	stopped := make(chan struct{})
++	go func() { stopAllPausedContainers(); close(stopped) }()
++	time.Sleep(100 * time.Millisecond)
++	f.mu.Lock()
++	status, kills := f.status, f.count("kill")
++	f.mu.Unlock()
++	pauseMu.Unlock() // outside a test the process ends instead
++	<-stopped
++	if status != "running" || kills != 0 {
++		t.Fatalf("status = %q after %d kills, want none once the Job was told to stop", status, kills)
++	}
++}
++
++// Near the Job's deadline a saved container stays frozen: the controller ends
++// it when the Job succeeded, and thaws it when the deadline came first.
++func TestRunCommitLeavesTheContainerFrozenNearTheDeadline(t *testing.T) {
++	for left, want := range map[time.Duration]string{stopMargin / 2: "paused", 2 * stopMargin: "exited"} {
++		f := &fakeContainerd{status: "running"}
++		useFakeContainerd(t, f)
++		t.Setenv("SNAPSHOT_DEADLINE", time.Now().Add(left).UTC().Format(time.RFC3339))
++		if err := runCommit("pod-1", "tenant-a", sandboxSpecs); err != nil {
++			t.Fatal(err)
++		}
++		if f.status != want {
++			t.Errorf("%s before the deadline: status = %q, want %q", left, f.status, want)
++		}
++		if result, err := os.ReadFile(terminationMessagePath); err != nil || !strings.Contains(string(result), "sha256:ok") {
++			t.Errorf("%s before the deadline: result = %q, %v, want the digest", left, result, err)
++		}
++	}
++}
++
++// A container whose task is gone needs neither a thaw nor a stop. One whose
++// task cannot be read counts as paused, so the Job fails and runs again.
++func TestAContainerWithoutATaskIsSettled(t *testing.T) {
++	for _, run := range []func([]string) error{runUnpause, runStop} {
++		f := &fakeContainerd{status: "no task"}
++		useFakeContainerd(t, f)
++		if err := run([]string{"pod-1", "tenant-a", "sandbox"}); err != nil || f.count("unpause")+f.count("kill") != 0 {
++			t.Errorf("ended: %v after %v, want nothing to do", err, f.ops)
++		}
++		f.status = "unreadable"
++		if err := run([]string{"pod-1", "tenant-a", "sandbox"}); err == nil || f.count("unpause") == 0 {
++			t.Errorf("unreadable: %v after %v, want a thaw to be tried and to fail", err, f.ops)
++		}
 +	}
 +}
 +
