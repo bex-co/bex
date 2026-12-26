@@ -585,7 +585,9 @@ pass "public create returns each Render network policy durably for distinct prin
 echo "==> verify owner/member/admin and cross-workspace behavior"
 expect_status 200 "$fixture_dir/owner-a.curl" GET "/v1/sandboxes/$sandbox_a_id?ownerId=$BEX_WORKSPACE_A" "$fixture_dir/get-own.json"
 expect_status 404 "$fixture_dir/member-b.curl" GET "/v1/sandboxes/$sandbox_a_id?ownerId=$BEX_WORKSPACE_A" "$fixture_dir/get-cross-owner.json"
-expect_message "cross-owner lookup" "$fixture_dir/get-cross-owner.json" '^sandbox not found$'
+# A sandbox read answers Render's bare `not found`; writes keep `sandbox not
+# found` (w6/411, lego/backend/internal/api/render_not_found.go).
+expect_message "cross-owner lookup" "$fixture_dir/get-cross-owner.json" '^not found$'
 expect_status 404 "$fixture_dir/member-b.curl" POST "/v1/sandboxes/$sandbox_a_id/terminate?ownerId=$BEX_WORKSPACE_A" "$fixture_dir/stop-cross-owner.json"
 expect_status 200 "$fixture_dir/admin-a.curl" GET "/v1/sandboxes/$sandbox_a_id?ownerId=$BEX_WORKSPACE_A" "$fixture_dir/get-admin.json"
 expect_status 404 "$fixture_dir/owner-c.curl" GET "/v1/sandboxes/$sandbox_a_id?ownerId=$BEX_WORKSPACE_B" "$fixture_dir/get-cross-workspace.json"
@@ -1794,16 +1796,21 @@ expect_status 400 "$fixture_dir/owner-a.curl" GET "/v1/sandboxes?ownerId=$BEX_WO
 expect_code "a malformed sandboxGroupId filter" "$fixture_dir/list-group-malformed.json" invalid_sandbox_group_id
 pass "sandboxes are placed in, read with, and filtered by their group"
 
+# Only a workspace Admin updates a group, as Render's SDK references say of
+# updateGroup (w2/143): owner-a, an ordinary member, is refused and changes
+# nothing, so the workspace admin sends the updates below.
+expect_status 403 "$fixture_dir/owner-a.curl" PATCH "/v1/sandbox-groups/$group_limit_id" "$fixture_dir/group-patch-member.json" \
+  --header 'Content-Type: application/json' --data '{"concurrencyLimit":1000}'
 # A limit above the workspace's per-group number (Pro's 5,000, w41/002) is
 # capped, not refused; one below 1 is refused by name.
-expect_status 200 "$fixture_dir/owner-a.curl" PATCH "/v1/sandbox-groups/$group_limit_id" "$fixture_dir/group-patch-cap.json" \
+expect_status 200 "$fixture_dir/admin-a.curl" PATCH "/v1/sandbox-groups/$group_limit_id" "$fixture_dir/group-patch-cap.json" \
   --header 'Content-Type: application/json' --data '{"concurrencyLimit":20000}'
 jq -e '.concurrencyLimit == 5000' "$fixture_dir/group-patch-cap.json" >/dev/null \
   || fail "a limit of 20000 was not capped to Pro's 5000: $(head -c 400 "$fixture_dir/group-patch-cap.json")"
-expect_status 400 "$fixture_dir/owner-a.curl" PATCH "/v1/sandbox-groups/$group_limit_id" "$fixture_dir/group-patch-zero.json" \
+expect_status 400 "$fixture_dir/admin-a.curl" PATCH "/v1/sandbox-groups/$group_limit_id" "$fixture_dir/group-patch-zero.json" \
   --header 'Content-Type: application/json' --data '{"concurrencyLimit":0}'
 expect_message "a concurrencyLimit of 0" "$fixture_dir/group-patch-zero.json" 'concurrencyLimit'
-expect_status 200 "$fixture_dir/owner-a.curl" PATCH "/v1/sandbox-groups/$group_limit_id" "$fixture_dir/group-patch-one.json" \
+expect_status 200 "$fixture_dir/admin-a.curl" PATCH "/v1/sandbox-groups/$group_limit_id" "$fixture_dir/group-patch-one.json" \
   --header 'Content-Type: application/json' --data '{"concurrencyLimit":1}'
 jq -e --arg g "$group_limit_id" '.id == $g and .concurrencyLimit == 1' "$fixture_dir/group-patch-one.json" >/dev/null \
   || fail "PATCH concurrencyLimit=1 did not answer the group with limit 1: $(head -c 400 "$fixture_dir/group-patch-one.json")"
