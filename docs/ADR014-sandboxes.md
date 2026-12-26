@@ -240,7 +240,7 @@ Security decisions this raises (to settle when the milestone lands):
 
 ## Verification (when m3 lands)
 
-Against a local Docker-runtime opensandbox (`bash scripts/up.sh` / `scripts/start-opensandbox.sh`, :8077) — the DoD loop from `.pm/w2/m3/README.md`:
+Against a local Docker-runtime opensandbox (`scripts/start-opensandbox.sh`, :8077) — the DoD loop from `.pm/w2/m3/README.md`:
 
 1. MCP `spawn_sandbox` returns a sandbox id + reachable endpoint.
 2. `sandbox_exec` runs a command and returns its stdout.
