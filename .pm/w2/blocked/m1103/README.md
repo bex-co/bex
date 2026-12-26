@@ -33,3 +33,8 @@ Total: **8 tasks, ~4h40m**.
 - **Why now:** w6/m1005 shipped the Datadog intake on 2026-12-12; users build monitors on tags, so the tag set should be Render's before streams carry real traffic, not changed under them later.
 - **Risk:** the deploy lookup per line must not slow the forwarder or go stale mid-rollout; t001 weighs both before any code.
 - **Render parity task:** included (t005). The JSON Datadog receives changes; REST, GraphQL, MCP and the dashboard do not.
+
+## Gate correction (2026-12-26)
+
+- **Source:** existing rule, not a user decision. AGENTS.md pre-approves local dev environments, `scripts/dev-env.sh <N>` and `scripts/mock-cluster.sh`, destructive recovery included, so this gate was never the user's: a worker runs `bash scripts/dev-env.sh 2 up` until `bash scripts/dev-env.sh 2 status` shows no FAIL, then walks.
+- **State on 2026-12-26:** the shared kind cluster `bex` was up with a default StorageClass (`local-path`, `[ok]` in the status), and `dev-env.sh 2 up` refreshed dev-2's kubeconfig, whose stale API port had caused the earlier `cluster API not answering` FAIL. Its remaining FAILs were the cluster's API server timing out while the host's load average was about 150; rerun `up` when the host is quieter.

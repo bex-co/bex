@@ -36,3 +36,8 @@ Total: **10 tasks, ~5h40m**.
 - **Expected outcome:** every override bex stores can be seen and changed where Render's dashboard puts it.
 - **Why now:** Render's Terraform provider sets `log_stream_override` on datastores against bex already (ADR129, Run Q), so such overrides exist with no dashboard home; the stale omissions would make a later brainstorm reject this as a non-goal.
 - **Render parity task:** included (t007). The dashboard changes; the GraphQL, REST and MCP override surfaces it reads must agree with it.
+
+## Gate correction (2026-12-26)
+
+- **Source:** existing rule, not a user decision. AGENTS.md pre-approves local dev environments, `scripts/dev-env.sh <N>` and `scripts/mock-cluster.sh`, destructive recovery included, so this gate was never the user's: a worker runs `bash scripts/dev-env.sh 2 up` until `bash scripts/dev-env.sh 2 status` shows no FAIL, then walks.
+- **State on 2026-12-26:** the shared kind cluster `bex` was up with a default StorageClass (`local-path`, `[ok]` in the status), and `dev-env.sh 2 up` refreshed dev-2's kubeconfig, whose stale API port had caused the earlier `cluster API not answering` FAIL. Its remaining FAILs were the cluster's API server timing out while the host's load average was about 150; rerun `up` when the host is quieter.

@@ -37,3 +37,8 @@ Total: **10 tasks, ~6h20m**.
 - **Why now:** w6/m1002 is waiting for its production walk, and tenants will set streams up from Render's provider pages; the failure is silent, so it is cheapest to fix before any tenant has a stream that never arrived.
 - **Decision state:** each provider's format is its own published one, so this needs no sign-off. Coralogix's `application_name` and `subsystem_name` values follow Render's coralogix page if it names any, else t001 records bex's choice.
 - **Render parity task:** included (t007). The bytes a tenant's provider receives change; REST, GraphQL, MCP and the dashboard do not.
+
+## Gate correction (2026-12-26)
+
+- **Source:** existing rule, not a user decision. AGENTS.md pre-approves local dev environments, `scripts/dev-env.sh <N>` and `scripts/mock-cluster.sh`, destructive recovery included, so this gate was never the user's: a worker runs `bash scripts/dev-env.sh 2 up` until `bash scripts/dev-env.sh 2 status` shows no FAIL, then walks.
+- **State on 2026-12-26:** the shared kind cluster `bex` was up with a default StorageClass (`local-path`, `[ok]` in the status), and `dev-env.sh 2 up` refreshed dev-2's kubeconfig, whose stale API port had caused the earlier `cluster API not answering` FAIL. Its remaining FAILs were the cluster's API server timing out while the host's load average was about 150; rerun `up` when the host is quieter.
