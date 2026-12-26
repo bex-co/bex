@@ -329,7 +329,7 @@ Over HTTP/1.1 every `vary` field line reads its name in lower case, the app's ow
 - An app's `deflate`, `br` or `zstd` answer passes on as the app encoded it to a client that names no encoding or only `gzip`, and a `HEAD`'s `gzip` to one that names no encoding, where Cloudflare decodes them ([w8-routine/540](../../.pm/w8-routine/540.md)).
 - ~~A `302`, `405` or `418` with a body is gzipped where Render's proxy gzips only at `200` and `404`~~ closed by [w8-routine/529](../../.pm/w8-routine/done/529.md) ([§ The statuses an answer is gzipped at](#the-statuses-an-answer-is-gzipped-at-w8-routine529)).
 - ~~An answer with a body and no type passes on with no `Content-Type` and, unless the edge gzipped it, no `Vary`, where Render's proxy gives it the type Go's server sniffs and that type's `Vary` (`/status/418`)~~ closed by [w8-routine/530](../../.pm/w8-routine/done/530.md) ([§ An answer with no type](#an-answer-with-no-type-w8-routine530)).
-- An answer of a listed type the edge does not encode keeps the app's `Content-Length`, where Render's proxy passes every one on chunked, by the same line as its `Vary`: over HTTP/1.1 `/html`, `/json`, `/robots.txt`, the empty `/status/200` and `/status/404` and the teapot read `Transfer-Encoding: chunked`, encoded or not, and `/image/png` and `/bytes/10` keep `Content-Length` ([w8-routine/531](../../.pm/w8-routine/531.md)).
+- ~~An answer of a listed type the edge does not encode keeps the app's `Content-Length`, where Render's proxy passes every one on chunked, by the same line as its `Vary`~~ closed by [w8-routine/531](../../.pm/w8-routine/done/531.md) ([§ An answer's framing](#an-answers-framing-w8-routine531)).
 
 ## The statuses an answer is gzipped at (w8-routine/529)
 
@@ -363,6 +363,27 @@ Render's proxy is a Go server. It gives an answer with a body and no `Content-Ty
 
 - A stream's header, which the edge flushes before any body, goes out with no type in every read, where Render's types it in most ([w8-routine/541](../../.pm/w8-routine/541.md)).
 - To a client that takes gzip, the gzip handler encodes such a stream with `Vary: Accept-Encoding` ([w8-routine/541](../../.pm/w8-routine/541.md)).
+
+## An answer's framing (w8-routine/531)
+
+**Captured:** 2026-12-26 20:50–21:22 UTC on `httpbin-1.onrender.com` (gunicorn), `httpbin.onrender.com` (uvicorn), `go-httpbin.onrender.com` and `maintenance-mode-example.onrender.com`, `curl` 8.5.0 over HTTP/1.1, HTTP/2 and HTTP/1.0, with `Accept-Encoding: gzip`, a browser's `gzip, deflate, br, zstd` and none.
+
+Render's proxy compresses every answer of a type it compresses with Brotli for Cloudflare, which decodes it for a client that does not take Brotli, so that client reads no length. The framing follows the same line as the answer's `Vary`:
+
+| Answer | Render |
+| --- | --- |
+| a type the proxy compresses (`/html`, `/json`, the empty `text/html` `/status/200` and `/status/404`, a `POST`'s empty `/status/500`, the teapot, which the proxy types `text/plain`), to `gzip` or no `Accept-Encoding`, encoded or not | `Transfer-Encoding: chunked` and no `Content-Length` over HTTP/1.1, no `content-length` over HTTP/2, and over HTTP/1.0 neither, with `Connection: close` |
+| the same to a `HEAD` (`/html`) | neither a length nor a transfer coding, over HTTP/1.1, HTTP/2 and HTTP/1.0 |
+| the same to a client that takes Brotli (`/html` and `go-httpbin.onrender.com/json` to a browser's `gzip, deflate, br, zstd`) | the proxy's Brotli body as it came, with its `Content-Length`, over HTTP/1.1, HTTP/2 and HTTP/1.0 |
+| an image, a byte stream (`/image/png`, 8090 bytes, its `HEAD` too, `/bytes/10`), to any `Accept-Encoding` | the app's `Content-Length` |
+| an answer the app gzipped (`/gzip`) | its `Content-Length` to a client that takes gzip, and chunked to one that names no encoding, which Cloudflare decodes it for |
+| an answer the app sent with no length (uvicorn's empty `/status/200` and `/status/500`, no type) | chunked over HTTP/1.1 to `gzip` and to none |
+| a `204` and a `304` | neither a length nor a transfer coding |
+| Render's maintenance page (`503`, `text/html`, no `rndr-id`) | chunked over HTTP/1.1, its `HEAD` neither |
+
+A suspended web service's `503` read `content-length: 256` over HTTP/2 on 2026-12-05 ([suspended-response.md](suspended-response.md)). Render's framing of a partial (`206`) answer of a listed type and of its `no-deploy` `502` is unread.
+
+**bex answered** with the app's framing on every answer the compress middleware did not encode, and Go's server gave a short answer it gzipped a `Content-Length` of its own; the gzip handler (`gzhttp`), which passes no flush on before it has a body, held an app's empty chunked answer until Go's server gave it `Content-Length: 0`. **bex answers** as Render's edge does since the tenant edge runs the build's `bex.20` index, whose Traefik patch `traefik-patches/0008` ([ADR022 § The tenant edge's own Traefik build](../ADR022-tenant-isolation.md#the-tenant-edges-own-traefik-build-w8-routinem993-2026-12-24)) has `varyWriter` set the `Content-Length` key of an answer that carries the edge plugin's `Rndr-Id` to no value, so that Go's server writes no length of its own: on an answer whose `Vary` it gives the type's `Accept-Encoding` when the request does not name `br` with a weight above zero, as bex's Go reads it (`patches/0017`), and on an app's answer of no length and no coding. A partial answer keeps its length, and a suspended service's `503`, which carries no `Rndr-Id`, the activator's. To a client that takes Brotli bex's edge gzips (signed-off difference (3) of [ADR018 § Deploys](../ADR018/deploys.md)), and a short gzipped body then reads Go's `Content-Length`, as Render's Brotli body reads its own. `TestFramingOnTheDeployedTraefik` pins it on a web service's chain. **Walked on production** on 2026-12-26 ([w8-routine/531](../../.pm/w8-routine/done/531.md)): disposable Free web services of the `kennethreitz/httpbin` and `dmuth1/fastapi-httpbin` images in `bex-canary`, read beside `httpbin-1.onrender.com` and `httpbin.onrender.com` in the same minute, read Render's framing in 17 of 42 rows (18 paths and encodings over HTTP/1.1 and HTTP/2, 6 over HTTP/1.0) on `bex.19` (21:20–21:22 UTC) and in 42 of 42 once Argo rolled the tenant Traefik onto `bex.20` (22:59–23:01 UTC). A browser's rows read gzip on bex and `br` on Render, each with its length. An owner-suspended fixture's `503` kept `content-length: 256`, and carries a `vary: Accept-Encoding` Render's does not ([w8-routine/542](../../.pm/w8-routine/542.md)). A new service's `no-deploy` `502`, once its own route serves it, reads chunked with `Rndr-Id` and `vary: Accept-Encoding`, the line of an answer through Render's proxy; Render's own was not read.
 
 ## A request the edge cannot read (w8-routine/516)
 
@@ -487,7 +508,7 @@ Render's `cf-cache-status` read among the app's fields by its name in lower case
 - An app's field names: Render's proxy sends them in lower case (`rndr-id`, `etag`, `location`), and Cloudflare writes a few it knows in its own spelling (`Server`, `Set-Cookie`, `Content-Encoding`, `Cache-Control`, `Age`, `Accept-Ranges`); bex writes Go's (`Rndr-Id`, `Etag`). `vary` reads in lower case since `bex.17` ([w8-routine/528](../../.pm/w8-routine/done/528.md)); the rest is [w8-routine/538](../../.pm/w8-routine/538.md)'s.
 - A static site's answers, which Cloudflare's cache writes: `Cache-Control` leads a file's fields, and a stored copy (`HIT`) reads `Age` after it, `Accept-Ranges` and `cf-cache-status` after its fields; a static site's own answers with no `server` (a route redirect, a bare `404`, `POST`'s `200`) end with `cf-cache-status` and `Server`, where bex's carry a `rndr-id` and read as an app's ([w8-routine/537](../../.pm/w8-routine/537.md)).
 - HTTP/2, whose fields are in lower case: Render writes `date`, `content-type`, `content-length` first and `cf-cache-status`, `cf-ray`, `alt-svc` last, and bex Go's sorted order with `content-length` last ([w8-routine/536](../../.pm/w8-routine/536.md)).
-- The framing an app's answer reads, `Transfer-Encoding: chunked` on Render where bex keeps the app's `Content-Length` or gzips a small body whole ([w8-routine/531](../../.pm/w8-routine/531.md)).
+- ~~The framing an app's answer reads, `Transfer-Encoding: chunked` on Render where bex keeps the app's `Content-Length` or gzips a small body whole~~ closed by [w8-routine/531](../../.pm/w8-routine/done/531.md) ([§ An answer's framing](#an-answers-framing-w8-routine531)): an answer Cloudflare decodes leads with `Transfer-Encoding`, and a `HEAD`'s with no framing field.
 - `alt-svc` ([ADR018 deploys](../ADR018/deploys.md), w8-routine/211).
 
 ## Left for later decisions

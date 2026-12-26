@@ -50,3 +50,5 @@ Until a live `no-deploy` body capture is available, bex's activator answers ever
 - **`Retry-After`:** absent
 
 This aligns status code, routing tag, and absence of `Retry-After` with Render's documented and observed `502` + `x-render-routing: no-deploy` contract, matching the plain-text structure of `writeUnknownHostResponse` (`404 Not Found\n`, `w8-routine/320`).
+
+**At the edge (2026-12-26, [w8-routine/531](../../.pm/w8-routine/done/531.md)):** once a service's own route serves the activator's answer, it passes the web service's compress middleware with the edge's `Rndr-Id`, so it reads as an answer through Render's proxy of a type it compresses: `vary: Accept-Encoding` since `bex.12`, and since `bex.20` no `Content-Length` to a client that does not take Brotli, chunked over HTTP/1.1. Render's framing and `vary` of its own `no-deploy` answer are still unread; [§ An answer's framing](edge-headers.md#an-answers-framing-w8-routine531) records Render's for an app's answers.
