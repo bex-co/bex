@@ -6,22 +6,13 @@ set -Eeuo pipefail
 cd "$(dirname "$0")/.."
 
 DEV_NUMBER="${1:-6}"
-if [[ ! "$DEV_NUMBER" =~ ^([1-9]|10)$ ]]; then
-  echo "usage: scripts/postgres-create-cli-smoke.sh [1-10]" >&2
+# dev-env.sh owns the range of N, the dev-N directory and the ports.
+dev_env="$(bash scripts/dev-env.sh "$DEV_NUMBER" env)" || {
+  echo "usage: scripts/postgres-create-cli-smoke.sh [N]" >&2
   exit 2
-fi
-
-# A renamed workstream keeps its number as the prefix (w8 -> w8-routine).
-WS_DIR=".pm/w$DEV_NUMBER"
-if [ ! -d "$WS_DIR" ]; then
-  for d in "$WS_DIR"-*; do
-    if [ -d "$d" ]; then WS_DIR="$d"; break; fi
-  done
-fi
-ENV_DIR="$WS_DIR/dev-$DEV_NUMBER"
-# shellcheck disable=SC1090
-source "$ENV_DIR/ports.env"
-KUBECONFIG_FILE="$PWD/$ENV_DIR/.kubeconfig"
+}
+eval "$dev_env"
+KUBECONFIG_FILE="$PWD/$KUBECONFIG_FILE"
 RENDER_BIN="${RENDER_BIN:-$PWD/.pm/w9-routine/dev-9/bin/render}"
 WORK_DIR="$(mktemp -d)"
 DATABASE_ID=""
@@ -43,7 +34,7 @@ db_namespace() {
 }
 trap 'echo "error: dev-$DEV_NUMBER postgres-create smoke failed during $PHASE" >&2' ERR
 
-[ -f "$KUBECONFIG_FILE" ] || { echo "error: $ENV_DIR is not up (missing generated kubeconfig)" >&2; exit 1; }
+[ -f "$KUBECONFIG_FILE" ] || { echo "error: $ENVDIR is not up (missing generated kubeconfig)" >&2; exit 1; }
 [ -x "$RENDER_BIN" ] || { echo "error: render binary missing at $RENDER_BIN" >&2; exit 1; }
 for command_name in curl jq kubectl openssl; do
   command -v "$command_name" >/dev/null || { echo "error: $command_name is required" >&2; exit 1; }

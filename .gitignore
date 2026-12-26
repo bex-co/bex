@@ -26,6 +26,14 @@ projects-to-deploy
 # EXCEPT the dev-N harness port maps: documented non-secret config that
 # up.sh/down.sh/status.sh source (see .pm/wN/dev-N/ports.env headers).
 !ports.env
+# What scripts/dev-env.sh writes in a dev-N directory, generated keys included.
+# Here rather than in each directory, because `up` creates a new one.
+/.pm/w*/dev-*/.pids/
+/.pm/w*/dev-*/logs/
+/.pm/w*/dev-*/bin/
+/.pm/w*/dev-*/.agent/
+/.pm/w*/dev-*/.rendered-*.yaml
+/.pm/w*/dev-*/.github-app-dev.pem
 .playwright-mcp
 # stray screenshots dropped at repo root (should live under .playwright-mcp/)
 /*.png

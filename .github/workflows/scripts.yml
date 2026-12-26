@@ -29,6 +29,8 @@ on:
       - ".gitleaks.toml"
       # npx.test.sh runs the Playwright MCP launch this names.
       - ".mcp.json"
+      # dev-env.test.sh asks git whether a new dev-N directory is ignored.
+      - ".gitignore"
       - ".github/**"
       - "skills-lock.json"
       # github-actions-validate.test.sh checks the mobile release's eas-cli lock
@@ -73,6 +75,8 @@ on:
       - ".gitleaks.toml"
       # npx.test.sh runs the Playwright MCP launch this names.
       - ".mcp.json"
+      # dev-env.test.sh asks git whether a new dev-N directory is ignored.
+      - ".gitignore"
       - ".github/**"
       - "skills-lock.json"
       # github-actions-validate.test.sh checks the mobile release's eas-cli lock

@@ -47,7 +47,7 @@ print_usage() {
 usage: bash scripts/dev-env.sh <N> {up|down|status|clean|env|agent-up|agent-down|agent-netpol|agent-stub|agent-stub-off|agent-openrouter|agent-openrouter-off}
        bash scripts/dev-env.sh <N> down --dry-run
        bash scripts/dev-env.sh <N> {agent-netpol|agent-openrouter} <workspaceId>
-  N   workstream number 1-10 (dev-N under .pm/wN/dev-N, or .pm/wN-<name>/dev-N
+  N   workstream number 1-53 (dev-N under .pm/wN/dev-N, or .pm/wN-<name>/dev-N
       once the workstream is renamed, as w8 became w8-routine)
 
 agent-up adds the ADR047 cloud coding-agent-session leg on top of `up`:
@@ -70,13 +70,15 @@ usage() {
 # BEX_CP_IDENTITY is the highest-consequence value here: two harnesses sharing
 # the CAPD cluster under one identity delete each other's tenant namespaces
 # (.pm/w3/017.md, ControlPlaneLabel in lego/backend/internal/store/reconciler.go).
+#
+# MAX_N is where the port scheme ends: the highest block is 65000 + N*10, and
+# TCP ports stop at 65535.
+MAX_N=53
 derive() {
   local n="$1"
-  case "$n" in
-  '' | *[!0-9]*) echo "error: N must be a number 1-10, got '${n:-<empty>}'" >&2; exit 2 ;;
-  esac
-  if [ "$n" -lt 1 ] || [ "$n" -gt 10 ]; then
-    echo "error: N must be 1-10 (one per workstream), got '$n'" >&2
+  # No leading zero: bash would read 036 as octal and give it dev-30's ports.
+  if [[ ! "$n" =~ ^[1-9][0-9]?$ ]] || [ "$n" -gt "$MAX_N" ]; then
+    echo "error: N must be a number 1-$MAX_N (one per workstream), got '${n:-<empty>}'" >&2
     exit 2
   fi
   N="$n"

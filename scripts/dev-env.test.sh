@@ -43,32 +43,69 @@ case "$selfcheck" in
     fails=$((fails + 1)) ;;
 esac
 
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+
 devenv() { bash scripts/dev-env.sh "$@"; }
+# Every stack number there is, each derived once into $envs/<N>.
+max_n=53
+envs="$tmp/envs"
+mkdir "$envs"
+for ((n = 1; n <= max_n; n++)); do devenv "$n" env >"$envs/$n"; done
 value_of() { # N KEY
-  devenv "$1" env | sed -n "s/^$2=//p"
+  sed -n "s/^$2=//p" "$envs/$1"
 }
 
-echo "==> per-N derivation is distinct for N=1..10"
-for key in DEV_NS DEV_AUTH_NS BEX_CP_IDENTITY KUBECONFIG_FILE \
-  DASHBOARD_PORT KRATOS_PUBLIC_PORT KRATOS_ADMIN_PORT HYDRA_ADMIN_PORT \
-  HYDRA_PUBLIC_PORT MAILPIT_HTTP_PORT MAILPIT_SMTP_PORT BEX_API_PORT \
-  BEX_DB_PORT BEX_CP_PORT LOKI_PORT PROM_PORT \
-  OPENSANDBOX_PORT AGENT_ATTACH_PORT OPENFGA_PORT OPENBAO_PORT SANDBOX_EXEC_PORT ZOT_PORT; do
-  values=""
-  for n in 1 2 3 4 5 6 7 8 9 10; do values+="$(value_of "$n" "$key")"$'\n'; done
-  distinct="$(printf '%s' "$values" | sort -u | wc -l | tr -d ' ')"
-  assert "$key is distinct across all ten workstreams" "[ '$distinct' -eq 10 ]"
+echo "==> per-N derivation is distinct for N=1..$max_n"
+for key in DEV_NS DEV_AUTH_NS BEX_CP_IDENTITY ENVDIR KUBECONFIG_FILE; do
+  distinct="$(sed -n "s/^$key=//p" "$envs"/* | sort -u | wc -l | tr -d ' ')"
+  assert "$key is distinct across all $max_n workstreams" "[ '$distinct' -eq $max_n ]"
 done
 
-echo "==> no two settings collide on one port for a given N"
+echo "==> no port is used twice, within one N or across them"
 # The retired copies collided here twice: w5's LOKI_PORT and w3/w9's
 # HYDRA_PUBLIC_PORT both claimed 58000+N*10, and w1's Mailpit SMTP forward
-# claimed the same slot again.
-for n in 1 5 10; do
-  ports="$(devenv "$n" env | sed -n 's/^[A-Z_]*PORT=//p')"
-  total="$(printf '%s\n' "$ports" | wc -l | tr -d ' ')"
-  uniq_total="$(printf '%s\n' "$ports" | sort -u | wc -l | tr -d ' ')"
-  assert "dev-$n's ports are mutually distinct ($total settings)" "[ '$total' -eq '$uniq_total' ]"
+# claimed the same slot again. AGENT_HOST_API_PORT is an in-cluster Service's
+# port, the same for every N, and never a listener on the host.
+ports="$(sed -n '/^AGENT_HOST_API_PORT=/d; s/^[A-Z_]*PORT=//p' "$envs"/*)"
+per_n="$(sed -n '/^AGENT_HOST_API_PORT=/d; /^[A-Z_]*PORT=/p' "$envs/1" | wc -l | tr -d ' ')"
+total="$(printf '%s\n' "$ports" | wc -l | tr -d ' ')"
+distinct="$(printf '%s\n' "$ports" | sort -u | wc -l | tr -d ' ')"
+assert "every N derives its $per_n ports" "[ '$per_n' -ge 18 ] && [ '$total' -eq $((per_n * max_n)) ]"
+assert "all $total ports are distinct" "[ '$distinct' -eq '$total' ]"
+assert "every port is a valid unprivileged TCP port" \
+  "[ '$(printf '%s\n' "$ports" | sort -n | head -1)' -ge 1024 ] && [ '$(printf '%s\n' "$ports" | sort -n | tail -1)' -le 65535 ]"
+
+echo "==> a stack above 10 can be signed in to"
+# Kratos and Hydra send the browser only to origins on their lists, so a port
+# written into a template would leave a stack that starts and refuses sign-in.
+eval "$(sed -n '/^render()/,/^}/p' scripts/dev-env.sh)"
+for n in 10 36 53; do
+  dash="http://localhost:$(value_of "$n" DASHBOARD_PORT)"
+  issuer="http://localhost:$(value_of "$n" HYDRA_PUBLIC_PORT)"
+  for f in kratos hydra; do
+    # shellcheck disable=SC1090 # the derived values written above
+    (. "$envs/$n" && render "scripts/dev-env/values/$f.values.yaml") >"$tmp/$f.yaml"
+    # shellcheck disable=SC2034 # read inside the eval'd assert condition below
+    foreign="$(grep -v '^ *#' "$tmp/$f.yaml" | grep -oE 'localhost:[0-9]+|__[A-Z_]+__' |
+      grep -vxF -e "${dash#http://}" -e "${issuer#http://}" -e "localhost:$(value_of "$n" KRATOS_PUBLIC_PORT)" || true)"
+    assert "dev-$n's $f values name only its own ports" "[ -z \"\$foreign\" ]"
+  done
+  assert "dev-$n's Kratos accepts the dashboard's origin" \
+    "[ \"\$(yq -r '.kratos.config.serve.public.cors.allowed_origins[]' '$tmp/kratos.yaml')\" = '$dash' ]"
+  assert "dev-$n's Kratos returns to the dashboard and to Hydra" \
+    "[ \"\$(yq -r '.kratos.config.selfservice.allowed_return_urls | join(\" \")' '$tmp/kratos.yaml')\" = '$dash $issuer' ]"
+  assert "dev-$n's Hydra issues as itself and logs in on the dashboard" \
+    "[ \"\$(yq -r '.hydra.config.urls | .self.issuer + \" \" + .login' '$tmp/hydra.yaml')\" = '$issuer $dash/auth/login' ]"
+done
+assert "bex-api answers the per-N dashboard's origin" \
+  "sed -n '/^start_api()/,/^}/p' scripts/dev-env.sh | grep -q 'BEX_API_CORS_ORIGIN=\"http://localhost:\$DASHBOARD_PORT\"'"
+
+echo "==> what up writes in a new dev-N directory is never committable"
+# dev-1 to dev-10 carry a .gitignore of their own; a directory up creates does not.
+for f in .kubeconfig .pids/bex-api.pid logs/bex-api.log bin/bex-api .agent/ssh_host_ed25519_key \
+  .rendered-kratos.values.yaml .github-app-dev.pem override.env; do
+  assert "git ignores dev-36/$f" "git check-ignore -q '.pm/w36/dev-36/$f'"
 done
 
 echo "==> the agent overlay wires derived ports and removes insecure authz"
@@ -164,8 +201,6 @@ assert "the live verifier supports the local gateway stream origin" \
 
 echo "==> Prometheus feeds the disk-usage sweeper (w2/m255 t009)"
 prom_tmpl="scripts/dev-env/prometheus/prometheus.yaml"
-assert "every port stays a valid TCP port (dev-10's highest)" \
-  "[ \"\$(devenv 10 env | sed -n 's/^[A-Z_]*PORT=//p' | sort -n | tail -1)\" -le 65535 ]"
 assert "up installs Prometheus after Loki" \
   "sed -n '/^cmd_up()/,/^}/p' scripts/dev-env.sh | grep -A1 '^  ensure_observability$' | grep -q '^  ensure_prometheus$'"
 assert "up forwards the shared prometheus-server to the per-N port" \
@@ -214,14 +249,14 @@ assert "an empty root still yields a valid exposition" \
 rm -rf "$vu_root"
 
 echo "==> the identity every prune is scoped by is per-N"
-for n in 1 2 3 4 5 6 7 8 9 10; do
+for ((n = 1; n <= max_n; n++)); do
   assert "dev-$n's BEX_CP_IDENTITY is dev-$n" "[ \"$(value_of "$n" BEX_CP_IDENTITY)\" = 'dev-$n' ]"
 done
 
 echo "==> the checked-in ports.env records agree with the derivation"
 # ports.env is generated from the same derivation; a drift between the two is
 # how the values files ended up documenting ports nothing listened on.
-for n in 1 2 3 4 5 6 7 8 9 10; do
+for ((n = 1; n <= max_n; n++)); do
   f=".pm/w$n/dev-$n/ports.env"
   # A renamed workstream keeps its number as the prefix (w8 -> w8-routine).
   for g in .pm/w"$n"-*/dev-"$n"/ports.env; do
@@ -244,7 +279,7 @@ for n in 1 2 3 4 5 6 7 8 9 10; do
 done
 
 echo "==> a renamed workstream keeps its dev-N directory (w8 -> w8-routine)"
-for n in 1 2 3 4 5 6 7 8 9 10; do
+for ((n = 1; n <= max_n; n++)); do
   for d in .pm/w"$n"/dev-"$n" .pm/w"$n"-*/dev-"$n"; do
     if [ -d "$d" ]; then
       assert "dev-$n's ENVDIR is $d" "[ \"$(value_of "$n" ENVDIR)\" = '$d' ]"
@@ -253,12 +288,8 @@ for n in 1 2 3 4 5 6 7 8 9 10; do
   done
 done
 
-echo "==> Kratos can return native OAuth login flows to dev-N Hydra"
-assert "Kratos allowlists the rendered Hydra public origin" \
-  "grep -q 'http://localhost:__HYDRA_PUBLIC_PORT__' scripts/dev-env/values/kratos.values.yaml"
-
 echo "==> invalid N fails loudly with no side effect"
-for bad in "" 0 11 -1 abc 1.5 "2; rm -rf /"; do
+for bad in "" 0 $((max_n + 1)) 100 036 -1 abc 1.5 "2; rm -rf /"; do
   set +e
   out="$(devenv "$bad" env 2>&1)"
   rc=$?
@@ -268,14 +299,17 @@ for bad in "" 0 11 -1 abc 1.5 "2; rm -rf /"; do
   assert "N='$label' prints an actionable error" "printf '%s' \"\$out\" | grep -q 'error: N must be'"
 done
 
+assert "the usage names the range that is accepted" \
+  "devenv --help | grep -q 'workstream number 1-$max_n '"
+
 echo "==> down targets only its own N"
-for n in 2 7; do
+for n in 2 7 36; do
   # shellcheck disable=SC2034 # read inside the eval'd assert conditions below
   plan="$(devenv "$n" down --dry-run)"
   assert "dev-$n down names its own namespaces" "printf '%s' \"\$plan\" | grep -q 'would delete namespaces: dev-$n-auth dev-$n$'"
   # Nothing shared, and no other workstream's namespace, may appear anywhere in
   # the plan — this is the cross-N leakage guard.
-  for other in 1 3 5 9 10; do
+  for other in 1 3 5 6 9 10; do
     [ "$other" = "$n" ] && continue
     assert "dev-$n down does not mention dev-$other" "! printf '%s' \"\$plan\" | grep -qE '(^| )dev-$other( |-auth|$)'"
   done
@@ -286,8 +320,6 @@ for n in 2 7; do
 done
 
 echo "==> clean refuses while the environment is up"
-tmp="$(mktemp -d)"
-trap 'rm -rf "$tmp"' EXIT
 # Stand in for a live environment: a pid file pointing at a real running process
 # (this shell), in a throwaway dev-N tree: a copy of the harness under $tmp,
 # never this checkout's own .pm/w10/dev-10. That one is often a live stack,
