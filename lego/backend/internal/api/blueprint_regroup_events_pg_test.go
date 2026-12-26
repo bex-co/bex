@@ -30,6 +30,7 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/apps"
 	"github.com/bex-co/bex/lego/backend/internal/audit"
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/core/coretest"
 	"github.com/bex-co/bex/lego/backend/internal/events"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/store"
@@ -84,6 +85,7 @@ func newRegroupPG(t *testing.T, name string) regroupPG {
 	base := serverBase(t, st)
 	base.Client = fakeClient()
 	base.Authz = &placementRoleChecker{admin: true}
+	base.KeyCreators = coretest.KeyCreators{"client-1": "identity-1"} // the export class asks who a key acts for
 	base.Audit = st
 	handler, srv := serverWith(t, base, Deps{
 		WorkspaceStore: st, Store: st, ProjectsStore: st, EnvironmentsStore: st, AppPlacements: st, EventStore: st,

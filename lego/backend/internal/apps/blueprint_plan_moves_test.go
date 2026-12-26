@@ -130,7 +130,7 @@ func TestApprovalModeBlueprintPlansAndAppliesAMoveAlone(t *testing.T) {
 	svc.GitFetcher = fakeBlueprintFetcher{contents: groupedImageService("shop", "staging")}
 	sink := &captureAuditSink{}
 	svc.Audit = sink
-	creator := core.WithIdentity(context.Background(), core.Identity{Subject: "user-a", Method: "oauth2"})
+	creator := core.WithIdentity(context.Background(), core.Identity{Subject: "user-a", Method: "session"})
 	approver := core.WithIdentity(context.Background(), core.Identity{Subject: "approver", Method: "session"})
 	res, err := svc.CreatePlannedBlueprint(creator, RenderCreateBlueprintRequest{
 		Name: "stack", OwnerID: "tea-a", Source: RenderBlueprintSource{Repo: "https://github.com/a/app"},

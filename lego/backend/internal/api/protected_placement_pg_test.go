@@ -18,6 +18,7 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -271,6 +272,154 @@ func TestBlueprintPlacementIntoAProtectedEnvironmentNeedsAnAdminPG(t *testing.T)
 	marked := core.WithBlueprintSync(caller)
 	if _, err := srv.Apps.DeployStack(marked, apps.DeployRequest{OwnerID: owner.ID, Manifest: pushed}); !isPlacementRefusal(err) {
 		t.Fatalf("a member's marked apply = %v, want %s", err, core.ProtectedPlacementCode)
+	}
+}
+
+// An app an Admin connected is not the Admin where a protected environment is
+// concerned: placing a resource in it, taking one out, renaming it and changing
+// its settings each answer the credential class's refusal, in one code and one
+// sentence on REST, GraphQL and MCP, and change nothing. The same calls by the
+// Admin's own API key apply, and what is outside the environment stays open to
+// the app.
+func TestAConnectedAppLeavesAProtectedEnvironmentAsItIsOnEverySurfacePG(t *testing.T) {
+	ctx, pool, st := ownerGuardPG(t)
+	owner, err := st.CreateWorkspace(ctx, "connected-"+ids.New(ids.Workspace), store.PlanPro, "client-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.DeleteTenant(context.Background(), owner.ID) })
+	project, err := st.CreateProject(ctx, owner.ID, "shop")
+	if err != nil {
+		t.Fatal(err)
+	}
+	environment := func(name, protectedStatus string) store.Environment {
+		e, err := st.CreateEnvironment(ctx, project.ID, owner.ID, name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := st.SetEnvironmentACL(ctx, e.ID, protectedStatus, false, e.IPAllowList); err != nil {
+			t.Fatal(err)
+		}
+		return e
+	}
+	prodRow := environment("production", "protected")
+	prod, staging := ids.EnvironmentPublicID(prodRow.ID), ids.EnvironmentPublicID(environment("staging", "unprotected").ID)
+
+	base := serverBase(t, st)
+	base.Client = fakeClient()
+	base.Authz = &placementRoleChecker{admin: true}
+	base.PlatformClients = coretest.PlatformClients{}
+	base.KeyCreators = coretest.KeyCreators{"client-1": "identity-1"}
+	handler, srv := serverWith(t, base, Deps{
+		WorkspaceStore: st, Store: st, ProjectsStore: st, EnvironmentsStore: st, AppPlacements: st,
+		EnvGroupsStore: st, Secrets: newMemSecretStore(),
+	})
+	withSchema(t, srv)
+	app := connectedAgent()
+	app.Subject = "client-1"
+	member := func(environmentID, name string) string {
+		t.Helper()
+		body := fmt.Sprintf(`{"type":"web_service","name":%q,"ownerId":%q,"environmentId":%q,"image":{"ownerId":%q,"imagePath":"nginx"}}`, name, owner.ID, environmentID, owner.ID)
+		rec := do(t, handler, http.MethodPost, "/v1/services", testToken, body)
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("the Admin's create of %s = %d %s", name, rec.Code, rec.Body)
+		}
+		return decodeObject(t, rec.Body.Bytes())["service"].(map[string]any)["id"].(string)
+	}
+	web, loose := member(prod, "web"), member(staging, "loose")
+	stack := func(setting, services string) string {
+		return "projects:\n  - name: shop\n    environments:\n      - name: production\n" + setting + services
+	}
+	unprotect := stack("        permissions: {protection: disabled}\n", "") + "envVarGroups:\n  - {name: conf, envVars: [{key: A, value: b}]}\n"
+	place := stack("", "        services:\n          - {name: api, type: web, runtime: image, image: {url: \"docker.io/library/nginx:alpine\"}, plan: starter}\n")
+	quoted := func(v any) string {
+		raw, err := json.Marshal(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(raw)
+	}
+
+	const says = "apps connected with OAuth cannot do this; use the bex dashboard or CLI"
+	for _, c := range []struct{ method, path, body string }{
+		{http.MethodPost, "/v1/services", fmt.Sprintf(`{"type":"web_service","name":"api","ownerId":%q,"environmentId":%q,"image":{"ownerId":%q,"imagePath":"nginx"}}`, owner.ID, prod, owner.ID)},
+		{http.MethodPost, "/v1/postgres", fmt.Sprintf(`{"name":"orders","plan":"free","ownerId":%q,"environmentId":%q}`, owner.ID, prod)},
+		{http.MethodPost, "/v1/key-value", fmt.Sprintf(`{"name":"cache","plan":"free","ownerId":%q,"environmentId":%q}`, owner.ID, prod)},
+		{http.MethodPost, "/v1/env-groups", fmt.Sprintf(`{"name":"shared","ownerId":%q,"environmentId":%q}`, owner.ID, prod)},
+		{http.MethodPost, "/v1/environments/" + staging + "/resources", fmt.Sprintf(`{"resourceIds":[%q]}`, web)},
+		{http.MethodPost, "/v1/environments/" + prod + "/resources", fmt.Sprintf(`{"resourceIds":[%q]}`, loose)},
+		{http.MethodDelete, "/v1/environments/" + prod + "/resources?resourceIds=" + web, ""},
+		{http.MethodPut, "/v1/environments/" + staging + "/service-links", fmt.Sprintf(`{"serviceIds":[%q,%q]}`, loose, web)},
+		{http.MethodPut, "/v1/projects/" + project.ID + "/service-links", fmt.Sprintf(`{"serviceIds":[%q]}`, loose)},
+		{http.MethodPatch, "/v1/environments/" + prod, `{"name":"live"}`},
+		{http.MethodPost, "/v1/blueprints/deploy", fmt.Sprintf(`{"ownerId":%q,"bexYaml":%s}`, owner.ID, quoted(unprotect))},
+		{http.MethodPost, "/v1/blueprints/deploy", fmt.Sprintf(`{"ownerId":%q,"bexYaml":%s}`, owner.ID, quoted(place))},
+	} {
+		if status, body := restAs(t, srv, app, c.method, c.path, c.body); status != http.StatusForbidden || !strings.Contains(fmt.Sprint(body["message"]), says) {
+			t.Errorf("REST %s %s = %d %v, want 403 %q", c.method, c.path, status, body, says)
+		}
+	}
+	for _, doc := range []string{
+		fmt.Sprintf(`mutation { createService(name: "api", image: "nginx", ownerId: %q, environmentId: %q) { id } }`, owner.ID, prod),
+		fmt.Sprintf(`mutation { moveEnvironmentResources(environmentId: %q, resourceIds: [%q]) { id } }`, staging, web),
+		fmt.Sprintf(`mutation { setEnvironmentServices(id: %q, serviceIds: [%q, %q]) { id } }`, staging, loose, web),
+		fmt.Sprintf(`mutation { setProjectServices(id: %q, serviceIds: [%q]) { id } }`, project.ID, loose),
+		fmt.Sprintf(`mutation { updateEnvironment(id: %q, name: "live") { id } }`, prod),
+	} {
+		out := graphqlDo(t, srv, app, doc)
+		if graphqlCode(out) != "FORBIDDEN" || !strings.Contains(quoted(out), says) {
+			t.Errorf("GraphQL %s = %v, want FORBIDDEN %q", doc, out, says)
+		}
+	}
+	for _, c := range []struct {
+		tool string
+		args map[string]any
+	}{
+		{"create_web_service", map[string]any{"name": "api", "image": "nginx", "runtime": "image", "workspaceId": owner.ID, "environmentId": prod}},
+		{"update_environment", map[string]any{"id": staging, "serviceIds": []string{loose, web}}},
+		{"update_environment", map[string]any{"id": prod, "name": "live"}},
+		{"update_project", map[string]any{"id": project.ID, "serviceIds": []string{loose}}},
+		{"deploy", map[string]any{"bexYaml": unprotect}},
+		{"deploy", map[string]any{"bexYaml": place}},
+	} {
+		if res := mcpCall(t, srv, app, c.tool, c.args); !res.IsError || !strings.Contains(mcpText(res), "FORBIDDEN: ") || !strings.Contains(mcpText(res), says) {
+			t.Errorf("MCP %s %v = isError=%v %q, want FORBIDDEN %q", c.tool, c.args, res.IsError, mcpText(res), says)
+		}
+	}
+	// Validation says so first, located, on each surface alike.
+	for name, file := range map[string]string{"unprotect": unprotect, "place": place} {
+		out := graphqlDoVars(t, srv, app, `query($y: String!, $o: String) { validateBlueprint(bexYaml: $y, ownerId: $o) { valid errors } }`, map[string]any{"y": file, "o": owner.ID})
+		if text := quoted(out); !strings.Contains(text, `"valid":false`) || !strings.Contains(text, says) {
+			t.Errorf("GraphQL validate %s = %s, want refused with %q", name, text, says)
+		}
+	}
+
+	// Nothing changed.
+	placed, err := st.GetAppPlacements(ctx, []string{web, loose})
+	if err != nil || ids.EnvironmentPublicID(placed[web].EnvironmentID) != prod || ids.EnvironmentPublicID(placed[loose].EnvironmentID) != staging {
+		t.Fatalf("after the refused calls the services are at %+v, %v", placed, err)
+	}
+	if e, err := st.GetEnvironment(ctx, prodRow.ID); err != nil || e.Name != "production" || e.ProtectedStatus != "protected" {
+		t.Fatalf("after the refused calls the environment = %+v, %v", e, err)
+	}
+	if n := serviceRows(t, pool, owner.ID); n != 2 {
+		t.Fatalf("after the refused calls the workspace has %d services, want the 2 there were", n)
+	}
+
+	// Outside the environment the app still works; the Admin's key works in it.
+	if status, body := restAs(t, srv, app, http.MethodDelete, "/v1/environments/"+staging+"/resources?resourceIds="+loose, ""); status != http.StatusNoContent {
+		t.Errorf("the app's move out of staging = %d %v, want 204", status, body)
+	}
+	for _, c := range []struct {
+		method, path, body string
+		want               int
+	}{
+		{http.MethodPost, "/v1/environments/" + staging + "/resources", fmt.Sprintf(`{"resourceIds":[%q]}`, web), http.StatusCreated},
+		{http.MethodPatch, "/v1/environments/" + prod, `{"name":"live"}`, http.StatusOK},
+	} {
+		if rec := do(t, handler, c.method, c.path, testToken, c.body); rec.Code != c.want {
+			t.Errorf("the Admin's key %s %s = %d %s, want %d", c.method, c.path, rec.Code, rec.Body, c.want)
+		}
 	}
 }
 

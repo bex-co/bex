@@ -259,13 +259,14 @@ func (r createResolver) ResolveForCreate(ctx context.Context, environmentID, wor
 
 // RequirePlacement is the protected-environment placement gate every
 // core.ResolveEnvironmentForCreate caller inherits: creating a resource in a
-// protected environment, or moving one into it, needs the workspace's fresh
-// can_manage — an Admin or Owner, as on Render (w3/m281).
+// protected environment, or moving one into it, needs what changing the
+// environment's access settings needs (authorizeWorkspaceACLPolicy) — an Admin
+// or Owner, as on Render (w3/m281).
 func (r createResolver) RequirePlacement(ctx context.Context, assignment core.EnvironmentAssignment) error {
 	if !assignment.Protected || core.BlueprintSync(ctx) || core.PlacementCleared(ctx, assignment.WorkspaceID) {
 		return nil
 	}
-	return core.PlacementRefusal(assignment.ID, r.service.AuthorizeFreshOn(ctx, core.RelCanManage, core.WorkspaceObject(assignment.WorkspaceID)))
+	return core.PlacementRefusal(assignment.ID, r.service.authorizeWorkspaceACLPolicy(ctx, assignment.WorkspaceID))
 }
 
 // SettleMember implements core.EnvironmentSettler for the creates and the
@@ -2252,10 +2253,13 @@ func membershipInterrupted(environmentID string, changed []string, failed string
 // ACL-bearing environment strips its protected status, isolation and inbound-IP
 // layer from the resource — that environment's administrator action on every
 // call path (round 9 #5, round 22 #3), whichever verb, resource or destination
-// names the move. The workspace's environments and the caller's fresh
-// can_manage are read here, before the write, so the guard needs neither the
-// database nor OpenFGA while the write holds its row locks. An environment the
-// load did not see counts as ACL-bearing, failing closed.
+// names the move, so it takes the check a change to those settings takes
+// (authorizeWorkspaceACLPolicy). The workspace's environments and that check are
+// read here, before the write, so the guard needs neither the database, OpenFGA
+// nor Hydra while the write holds its row locks. A workspace with no ACL-bearing
+// environment skips the check. An environment the load did not see counts as
+// ACL-bearing, failing closed: with no check to answer for it, the move is
+// refused as one to try again.
 func (s *Service) loadExitGuard(ctx context.Context, workspaceID string) (core.EnvironmentExitGuard, error) {
 	if s.Store == nil {
 		return core.ExitGuardLoader(nil).Load(ctx, workspaceID) // CR-only mode has no environments to leave
@@ -2270,7 +2274,10 @@ func (s *Service) loadExitGuard(ctx context.Context, workspaceID string) (core.E
 		bare[e.ID] = !aclBearing(e)
 		protected[e.ID] = e.ProtectedStatus == ProtectedStatusProtected
 	}
-	admin := s.AuthorizeFreshOn(ctx, core.RelCanManage, core.WorkspaceObject(workspaceID))
+	admin := errLeftUnseenEnvironment
+	if slices.ContainsFunc(environments, aclBearing) {
+		admin = s.authorizeWorkspaceACLPolicy(ctx, workspaceID)
+	}
 	return func(environmentIDs ...string) error {
 		for _, raw := range environmentIDs {
 			if eid := ids.EnvironmentStorageID(raw); eid != "" && !bare[eid] {
@@ -2292,28 +2299,25 @@ func (s *Service) loadExitGuard(ctx context.Context, workspaceID string) (core.E
 	}, nil
 }
 
+// errLeftUnseenEnvironment refuses leaving an environment that a workspace with
+// no ACL-bearing one gained after loadExitGuard read it.
+var errLeftUnseenEnvironment error = core.NewConflictError("RESOURCE_PLACEMENT_CHANGED",
+	"this resource's environment was created while the change was being made; reload and try again", nil)
+
 // ExitGuards is s's exit check as the loader the projects, env groups and
 // Blueprint writers are wired with (w4/m232).
 func ExitGuards(s *Service) core.ExitGuardLoader {
 	return s.loadExitGuard
 }
 
-// authorizeProtectedModify requires a fresh workspace-manage check when
-// modifying a protected environment itself (render.com/docs/team-members
-// "Modify/delete environments", w6/m815). AuthorizeOnAs checks can_manage
-// uncached (writeRelations) and records a denial row under verb; a plain role
-// refusal answers PROTECTED_ENVIRONMENT_ADMIN_REQUIRED so every surface names
-// the reason.
+// authorizeProtectedModify is authorizeACLBearingMutationAs for modifying a
+// protected environment itself (render.com/docs/team-members "Modify/delete
+// environments", w6/m815): a plain role refusal answers
+// PROTECTED_ENVIRONMENT_ADMIN_REQUIRED so every surface names the reason.
 func (s *Service) authorizeProtectedModify(ctx context.Context, verb string, e store.Environment) error {
-	return core.ProtectedAdminError(e.ID, core.VerbModifyEnvironment,
-		s.AuthorizeOnAs(ctx, verb, core.RelCanManage, core.WorkspaceObject(e.TenantID)))
+	return core.ProtectedAdminError(e.ID, core.VerbModifyEnvironment, s.authorizeACLBearingMutationAs(ctx, verb, e))
 }
 
-// authorizeACLBearingMutation protects the administrator-owned ACL boundary at
-// the shared mutation seams rather than at individual public verbs. A fresh
-// check is required immediately before destructive membership work so a stale
-// cached can_manage decision cannot dismantle protected status, network
-// isolation, or the projected inbound-IP layer.
 // authorizeWorkspaceACLPolicy enforces the uncached Admin and export-class
 // credential checks shared by every environment ACL/security-policy mutation
 // (w31/276, w34-routine/234).
@@ -2324,6 +2328,11 @@ func (s *Service) authorizeWorkspaceACLPolicy(ctx context.Context, workspaceID s
 	return s.AuthorizeExportClass(ctx)
 }
 
+// authorizeACLBearingMutation protects the administrator-owned ACL boundary at
+// the shared mutation seams rather than at individual public verbs. A fresh
+// check is required immediately before destructive membership work so a stale
+// cached can_manage decision cannot dismantle protected status, network
+// isolation, or the projected inbound-IP layer.
 func (s *Service) authorizeACLBearingMutation(ctx context.Context, e store.Environment) error {
 	if !aclBearing(e) {
 		return nil

@@ -201,3 +201,26 @@ func TestRequireAppAdmin(t *testing.T) {
 		t.Fatalf("reader error = %v, want %v", err, readErr)
 	}
 }
+
+// PlacementRefusal and ProtectedAdminError name the Admin rule only for a role
+// refusal. A refusal with a cause of its own (the credential's class, a
+// missing scope), an outage and nil pass through, so an Admin whose connected
+// app is refused is not told that only Admins may.
+func TestOnlyARoleRefusalReadsAsTheAdminRule(t *testing.T) {
+	for name, code := range map[string]func(error) error{
+		"PlacementRefusal":    func(err error) error { return PlacementRefusal("env-1", err) },
+		"ProtectedAdminError": func(err error) error { return ProtectedAdminError("env-1", "delete", err) },
+	} {
+		for _, role := range []error{ErrForbidden, fmt.Errorf("web: %w", ErrForbidden)} {
+			var coded *CodedError
+			if err := code(role); !errors.As(err, &coded) || coded.Code != ProtectedPlacementCode {
+				t.Errorf("%s(%v) = %v, want %s", name, role, err, ProtectedPlacementCode)
+			}
+		}
+		for _, other := range []error{nil, errConnectedApp, errUnattributedKey, ErrAPIKeyRefused, NewInsufficientScopeError(ScopeWrite), ErrAuthzUnavailable} {
+			if err := code(other); err != other { //nolint:errorlint // the very error, not one wrapping it
+				t.Errorf("%s(%v) = %v, want it unchanged", name, other, err)
+			}
+		}
+	}
+}

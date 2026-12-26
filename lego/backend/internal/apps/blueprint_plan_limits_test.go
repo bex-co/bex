@@ -54,7 +54,7 @@ func TestBlueprintValidateReportsHobbyPlanLimits(t *testing.T) {
 			svc.BlueprintGroups = st
 			svc.Environments = st
 			withWorkspacePlan(svc, plan)
-			ctx := core.WithIdentity(context.Background(), core.Identity{Subject: "id-a", Method: "oauth2"})
+			ctx := core.WithIdentity(context.Background(), core.Identity{Subject: "id-a", Method: "session"})
 
 			v, err := svc.ValidateBlueprint(ctx, "tea-a", threeEnvironmentManifest, "")
 			if err != nil {
@@ -142,7 +142,7 @@ func TestBlueprintValidateReportsHobbyProtection(t *testing.T) {
 			svc.BlueprintGroups = st
 			svc.Environments = st
 			withWorkspacePlan(svc, plan)
-			ctx := core.WithIdentity(context.Background(), core.Identity{Subject: "id-a", Method: "oauth2"})
+			ctx := core.WithIdentity(context.Background(), core.Identity{Subject: "id-a", Method: "session"})
 
 			v, err := svc.ValidateBlueprint(ctx, "tea-a", protectedEnvironmentManifest, "")
 			if err != nil {
@@ -193,7 +193,7 @@ func TestBlueprintValidateKeepsLegacyProtection(t *testing.T) {
 			svc.BlueprintGroups = st
 			svc.Environments = st
 			withWorkspacePlan(svc, "hobby")
-			ctx := core.WithIdentity(context.Background(), core.Identity{Subject: "id-a", Method: "oauth2"})
+			ctx := core.WithIdentity(context.Background(), core.Identity{Subject: "id-a", Method: "session"})
 
 			manifest := strings.Replace(protectedEnvironmentManifest, "protection: enabled", "protection: "+protection, 1)
 			v, err := svc.ValidateBlueprint(ctx, "tea-a", manifest, "")

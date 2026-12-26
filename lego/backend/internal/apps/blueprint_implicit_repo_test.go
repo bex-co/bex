@@ -136,7 +136,7 @@ func TestValidateBlueprintImplicitRepositoryInventsNoSource(t *testing.T) {
 // The CLI's multipart upload, GraphQL and MCP share the decision: valid for
 // the implicit repository, the same located refusal for a missing image.
 func TestImplicitRepositoryAgreesAcrossValidationSurfaces(t *testing.T) {
-	validate := validationSurfaces(t, workspaceValidator(t))
+	validate := validationSurfaces(t, ownershipCtx(), workspaceValidator(t))
 	for _, tc := range []struct {
 		kind  string
 		valid bool

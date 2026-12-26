@@ -31,6 +31,7 @@ import (
 	"testing"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/core/coretest"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 )
@@ -98,7 +99,7 @@ func TestBlueprintGroupingQuotaRefusesWithCodedError(t *testing.T) {
 	// The workspace already holds one project — creating the manifest's new
 	// project would exceed the cap.
 	st.projects = append(st.projects, store.Project{ID: "prj-existing", TenantID: "tea-a", Name: "held"})
-	ctx := core.WithIdentity(context.Background(), core.Identity{Subject: "id-a", Method: "oauth2"})
+	ctx := core.WithIdentity(context.Background(), core.Identity{Subject: "id-a", Method: "session"})
 
 	_, err := svc.DeployStack(ctx, DeployRequest{OwnerID: "tea-a", Manifest: groupedManifest})
 	var coded *core.CodedError
@@ -123,7 +124,7 @@ func TestBlueprintGroupingAuditAndIdempotentResync(t *testing.T) {
 	svc.Environments = st
 	sink := &groupingAuditSink{}
 	svc.Audit = sink
-	ctx := core.WithIdentity(context.Background(), core.Identity{Subject: "id-a", Method: "oauth2"})
+	ctx := core.WithIdentity(context.Background(), core.Identity{Subject: "id-a", Method: "session"})
 
 	if _, err := svc.DeployStack(ctx, DeployRequest{OwnerID: "tea-a", Manifest: groupedManifest}); err != nil {
 		t.Fatal(err)
@@ -385,7 +386,7 @@ func TestBlueprintKeepsIPRulesSavedDuringTheSync(t *testing.T) {
 			svc, _ := newTenantStoreService(fakeWorkspace{"id-a": "tea-a"}, st)
 			svc.BlueprintGroups = st
 			svc.Environments = st
-			ctx := core.WithIdentity(context.Background(), core.Identity{Subject: "id-a", Method: "oauth2"})
+			ctx := core.WithIdentity(context.Background(), core.Identity{Subject: "id-a", Method: "session"})
 			if _, err := svc.DeployStack(ctx, DeployRequest{OwnerID: "tea-a", Manifest: base}); err != nil {
 				t.Fatalf("initial deploy: %v", err)
 			}
@@ -417,7 +418,7 @@ func TestBlueprintSyncEnforcesTheIsolationItDeclares(t *testing.T) {
 		enforced = append(enforced, storedEnvironment(t, st, "shop", "staging").NetworkIsolationEnabled)
 		return down
 	}
-	ctx := core.WithIdentity(context.Background(), core.Identity{Subject: "id-a", Method: "oauth2"})
+	ctx := core.WithIdentity(context.Background(), core.Identity{Subject: "id-a", Method: "session"})
 	sync := func(manifest string) error {
 		_, err := svc.DeployStack(ctx, DeployRequest{OwnerID: "tea-a", Manifest: manifest})
 		return err
@@ -456,7 +457,7 @@ func TestBlueprintEnvironmentControlsRecordRenderEvents(t *testing.T) {
 	svc.Environments = st
 	sink := &groupingAuditSink{}
 	svc.Audit = sink
-	ctx := core.WithIdentity(context.Background(), core.Identity{Subject: "id-a", Method: "oauth2"})
+	ctx := core.WithIdentity(context.Background(), core.Identity{Subject: "id-a", Method: "session"})
 
 	if _, err := svc.DeployStack(ctx, DeployRequest{OwnerID: "tea-a", Manifest: base}); err != nil {
 		t.Fatalf("initial deploy: %v", err)
@@ -556,6 +557,95 @@ func TestBlueprintEnvironmentControlsRecordRenderEvents(t *testing.T) {
 	for _, ev := range sink.events {
 		if strings.HasPrefix(ev.Verb, "apps.BlueprintGrouping.") {
 			t.Errorf("recorded bex-only grouping row %+v", ev)
+		}
+	}
+}
+
+// A Blueprint sets an environment's protection and isolation only for a
+// credential the environment API lets set them, on a new environment as on an
+// existing one, whether or not the store applies groupings in a transaction. A
+// grouping that sets neither, or repeats what the environment has, asks nothing
+// of it, and a push's own sync, which carries no credential, keeps what its
+// relation check gives it.
+func TestBlueprintEnvironmentSettingsAskTheCredentialClass(t *testing.T) {
+	keyOf := func(id string) context.Context {
+		return core.WithIdentity(context.Background(), core.Identity{Subject: id, ClientID: id, Method: core.MethodOAuth2})
+	}
+	appOf := func(client string) context.Context {
+		return core.WithIdentity(context.Background(), core.Identity{Subject: "id-a", Method: core.MethodOAuth2, Human: true, ClientID: client,
+			CanonicalScopes: core.ScopeRead + " " + core.ScopeWrite})
+	}
+	type caller struct {
+		name     string
+		ctx      context.Context
+		classed  bool // its class may set them
+		existing bool // it may change an existing environment's
+	}
+	callers := []caller{
+		{"a session", asMember("id-a"), true, true},
+		{"the bex CLI", appOf(cliClient), true, true},
+		{"an Admin's API key", keyOf("key-a"), true, true},
+		{"a connected app", appOf("claude"), false, false},
+		{"an API key with no creator", keyOf("key-old"), false, false},
+		{"a push's own sync", core.WithBlueprintSync(core.WithActingTenant(context.Background(), "tea-a")), true, false},
+	}
+	production := parsedGrouping{projectName: "platform", environmentName: "production"}
+	with := func(g parsedGrouping, set func(*parsedGrouping)) parsedGrouping {
+		set(&g)
+		return g
+	}
+	protection := func(status string) func(*parsedGrouping) {
+		return func(g *parsedGrouping) { g.protectionSpecified, g.protectedStatus = true, status }
+	}
+	isolation := func(on bool) func(*parsedGrouping) {
+		return func(g *parsedGrouping) { g.isolationSpecified, g.networkIsolationEnabled = true, on }
+	}
+	created := parsedGrouping{projectName: "platform", environmentName: "new"}
+	for _, tc := range []struct {
+		name     string
+		grouping parsedGrouping
+		asks     func(caller) bool // nil when it changes no setting
+	}{
+		{"ends protection", with(production, protection(core.ProtectedStatusUnprotected)), func(c caller) bool { return c.existing }},
+		{"ends isolation", with(production, isolation(false)), func(c caller) bool { return c.existing }},
+		{"creates a protected environment", with(created, protection(core.ProtectedStatusProtected)), func(c caller) bool { return c.classed }},
+		{"creates an isolated environment", with(created, isolation(true)), func(c caller) bool { return c.classed }},
+		{"repeats protection", with(production, protection(core.ProtectedStatusProtected)), nil},
+		{"repeats isolation", with(production, isolation(true)), nil},
+		{"sets neither", production, nil},
+		{"creates a default environment", with(created, isolation(false)), nil},
+	} {
+		for _, c := range callers {
+			for _, transactional := range []bool{false, true} {
+				t.Run(fmt.Sprintf("%s/%s/transaction=%v", tc.name, c.name, transactional), func(t *testing.T) {
+					st, _ := seededProtectedEnvironmentStore()
+					svc, _ := newTenantStoreService(fakeWorkspace{"id-a": "tea-a", "key-a": "tea-a", "key-old": "tea-a"}, st)
+					svc.Authz = allowAllRelations{}
+					svc.PlatformClients = coretest.PlatformClients{cliClient: true}
+					svc.KeyCreators = coretest.KeyCreators{"key-a": "id-a", "key-old": ""}
+					svc.BlueprintGroups = st
+					if transactional {
+						svc.BlueprintGroupsTx = passThroughGroupingTx{groups: st}
+					}
+					_, err := svc.applyBlueprintGroupings(c.ctx, []parsedGrouping{tc.grouping})
+					wrote := 0
+					if tc.asks != nil {
+						wrote = 1
+					}
+					if tc.asks == nil || tc.asks(c) {
+						if err != nil || st.aclWrites != wrote {
+							t.Fatalf("apply = %v with %d setting writes, want applied with %d", err, st.aclWrites, wrote)
+						}
+						return
+					}
+					if !errors.Is(err, core.ErrForbidden) || st.aclWrites != 0 {
+						t.Fatalf("apply = %v with %d setting writes, want refused with none", err, st.aclWrites)
+					}
+					if class := svc.AuthorizeExportClass(c.ctx); (class == nil) != c.classed || class != nil && !errors.Is(err, class) {
+						t.Fatalf("apply = %v, want the credential class's refusal %v", err, class)
+					}
+				})
+			}
 		}
 	}
 }

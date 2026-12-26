@@ -31,6 +31,7 @@ import (
 
 	"github.com/bex-co/bex/lego/backend/internal/apps"
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/core/coretest"
 	"github.com/bex-co/bex/lego/backend/internal/environments"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/store"
@@ -74,7 +75,8 @@ func TestEnvironmentAliasesPreserveDurableMembershipPG(t *testing.T) {
 	}
 	base := serverBase(t, st)
 	base.Client = fakeClient(app, pg, kv)
-	base.Authz = &fakeMembershipChecker{memberOf: map[string]string{owner.ID: "user:client-1"}}
+	base.Authz = &placementRoleChecker{admin: true}
+	base.KeyCreators = coretest.KeyCreators{"client-1": "identity-1"} // the export class asks who a key acts for
 	handler, srv := serverWith(t, base, Deps{WorkspaceStore: st, Store: st, ProjectsStore: st, EnvironmentsStore: st, AppPlacements: st})
 	session := mcpSessionAs(t, srv, "client-1")
 	request := func(method, path, body string, status int) []byte {

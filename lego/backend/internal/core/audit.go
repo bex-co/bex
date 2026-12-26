@@ -1444,7 +1444,8 @@ type ServicePlacementChange struct {
 
 // EnvironmentExitGuard authorizes taking resources out of the named
 // environments: each one that is ACL-bearing (protected, isolated or
-// allow-listed) needs its workspace's fresh can_manage (w4/m232). An
+// allow-listed) needs what changing its access settings needs, its workspace's
+// fresh can_manage and a credential that may (w4/m232). An
 // ExitGuardLoader builds it with every read already done, so a writer may call
 // it inside its own transaction, after its rows are locked and before commit,
 // with no second connection or network call; an error rolls the write back.

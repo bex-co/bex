@@ -688,6 +688,12 @@ func (g parsedGrouping) desiredIsolation(current bool) bool {
 	return current
 }
 
+// declaresControls reports whether the file sets the environment's protection
+// or isolation; one that does neither changes neither (controls).
+func (g parsedGrouping) declaresControls() bool {
+	return g.protectionSpecified || g.isolationSpecified
+}
+
 // environmentControls are an environment's own settings a Blueprint declares:
 // its permissions.protection and networking.isolation.
 type environmentControls struct {
@@ -3470,6 +3476,13 @@ func (s *Service) applyBlueprintGroupings(ctx context.Context, groupings []parse
 	// Authorized once for the workspace, where no transaction is open: the check
 	// reads and records through the store's pool.
 	manage := func() error { return s.AuthorizeOn(ctx, core.RelCanManage, core.WorkspaceObject(tenantID)) }
+	// The credential class the environment API asks of the same settings, on a
+	// new environment too. It is asked here for the same reason, and refuses
+	// only a grouping that changes one.
+	var class error
+	if slices.ContainsFunc(groupings, parsedGrouping.declaresControls) {
+		class = s.AuthorizeExportClass(ctx)
+	}
 	// manage is a closure, which names no verb: hand it the verb this apply
 	// records under (SyncBlueprint, ApproveBlueprint, the auto-sync worker's)
 	// instead of "apps.applyBlueprintGroupings.func1" (w21/093).
@@ -3481,7 +3494,7 @@ func (s *Service) applyBlueprintGroupings(ctx context.Context, groupings []parse
 		apply := func(managed func() error) error {
 			return s.BlueprintGroupsTx.RunGroupingTx(ctx, func(groups store.GroupingStore) error {
 				var applyErr error
-				out, audits, failed, applyErr = s.applyBlueprintGroupingsWith(ctx, groups, tenantID, groupings, managed)
+				out, audits, failed, applyErr = s.applyBlueprintGroupingsWith(ctx, groups, tenantID, groupings, class, managed)
 				return applyErr
 			})
 		}
@@ -3492,7 +3505,7 @@ func (s *Service) applyBlueprintGroupings(ctx context.Context, groupings []parse
 			}
 		}
 	} else {
-		out, audits, failed, err = s.applyBlueprintGroupingsWith(ctx, s.BlueprintGroups, tenantID, groupings, manage)
+		out, audits, failed, err = s.applyBlueprintGroupingsWith(ctx, s.BlueprintGroups, tenantID, groupings, class, manage)
 	}
 	if err != nil {
 		if failed != nil {
@@ -3576,9 +3589,11 @@ func (s *Service) blueprintGroupingQuota(projects, environments int) error {
 }
 
 // applyBlueprintGroupingsWith is applyBlueprintGroupings through groups, which may
-// be a transaction: it reads through groups alone. manage answers whether the
-// caller may change an existing environment's protection or isolation.
-func (s *Service) applyBlueprintGroupingsWith(ctx context.Context, groups BlueprintGroupingStore, tenantID string, groupings []parsedGrouping, manage func() error) (map[string]core.EnvironmentAssignment, []groupingAuditEntry, *parsedGrouping, error) {
+// be a transaction: it reads through groups alone. class is the refusal of a
+// caller whose credential may not set an environment's protection or isolation,
+// nil for any other; manage answers whether the caller may change an existing
+// environment's.
+func (s *Service) applyBlueprintGroupingsWith(ctx context.Context, groups BlueprintGroupingStore, tenantID string, groupings []parsedGrouping, class error, manage func() error) (map[string]core.EnvironmentAssignment, []groupingAuditEntry, *parsedGrouping, error) {
 	out := make(map[string]core.EnvironmentAssignment, len(groupings))
 	var audits []groupingAuditEntry
 	projectCount, environmentCount, err := groups.CountWorkspaceGroupings(ctx, tenantID)
@@ -3682,6 +3697,11 @@ func (s *Service) applyBlueprintGroupingsWith(ctx context.Context, groups Bluepr
 		// finding 1). A newly created environment is exempt: establishing its
 		// initial (default or more-restrictive) state is within the create
 		// authority already held, and there is no prior control to downgrade.
+		// The credential class is asked of both, as environments.Service's
+		// create and SetACL ask it.
+		if aclChanged && class != nil {
+			return fail(class)
+		}
 		if aclChanged && !created {
 			if err := manage(); err != nil {
 				return fail(err)

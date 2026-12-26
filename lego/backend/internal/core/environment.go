@@ -124,8 +124,8 @@ func admitBlueprintSync(ctx context.Context, relation, object string) error {
 
 type placementClearedKey struct{}
 
-// WithPlacementCleared records that this request already passed a fresh
-// workspace-manage check for workspaceID's protected placements — a Blueprint
+// WithPlacementCleared records that this request already passed what a
+// protected placement in workspaceID asks (EnvironmentPlacementGuard) — a Blueprint
 // apply's whole-manifest pre-check — so the per-resource creates that follow
 // need not repeat it (w3/m292).
 func WithPlacementCleared(ctx context.Context, workspaceID string) context.Context {

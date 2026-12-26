@@ -29,9 +29,10 @@ import (
 // refusal applyBlueprintGroupingsWith would hit, with the refusal's machine
 // code: an environment past the plan's per-project cap (Hobby: two), network
 // isolation turned on below Pro (w8/m138 t013), protection turned on below Pro
-// (w41/m3), a project or environment past the workspace's grouping limit, and
-// a non-Admin's change to an existing environment's protection or isolation
-// (w22/m1210). It counts existing projects and environments first and the
+// (w41/m3), a project or environment past the workspace's grouping limit, a
+// non-Admin's change to an existing environment's protection or isolation
+// (w22/m1210), and either setting from a credential whose class may not set
+// it. It counts existing projects and environments first and the
 // manifest's new ones in document order, as the apply does. A store or
 // authorization read failure leaves the check to the apply, as
 // validateWorkspaceReferences does.
@@ -73,6 +74,8 @@ func (s *Service) blueprintPlanLimitErrors(ctx context.Context, source *Blueprin
 	admin := sync.OnceValue(func() error {
 		return s.AuthorizeFreshOn(ctx, core.RelCanManage, core.WorkspaceObject(tenantID))
 	})
+	// Its credential-class check, of a new environment's controls too.
+	class := sync.OnceValue(func() error { return s.AuthorizeExportClass(ctx) })
 	for _, grouping := range groupings {
 		projectID, projectExists := projectIDs[grouping.projectName]
 		if !projectExists {
@@ -115,10 +118,14 @@ func (s *Service) blueprintPlanLimitErrors(ctx context.Context, source *Blueprin
 			}
 		}
 		protectionChanged, isolationChanged := desired.protectionChanged(current), desired.isolationChanged(current)
-		if !exists || len(out) > refused || !(protectionChanged || isolationChanged) {
+		if len(out) > refused || !(protectionChanged || isolationChanged) {
 			continue
 		}
-		if err := admin(); errors.Is(err, core.ErrForbidden) {
+		err := class()
+		if err == nil && exists {
+			err = admin()
+		}
+		if errors.Is(err, core.ErrForbidden) {
 			pointer := grouping.pointer + "/networking/isolation"
 			if protectionChanged {
 				pointer = grouping.pointer + "/permissions/protection"

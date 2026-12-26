@@ -29,6 +29,7 @@ import (
 	"time"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/core/coretest"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/sandbox"
 	"github.com/bex-co/bex/lego/backend/internal/store"
@@ -105,6 +106,7 @@ func TestSandboxGroupPlacementThroughTheComposedAPIPG(t *testing.T) {
 	base := serverBase(t, st)
 	base.Client = fakeClient()
 	base.Authz = role
+	base.KeyCreators = coretest.KeyCreators{"client-1": "identity-1"} // the export class asks who a key acts for
 	handler, srv := serverWith(t, base, Deps{
 		WorkspaceStore: st, Store: st, ProjectsStore: st, EnvironmentsStore: st,
 		SandboxClient: sandbox.NewClient(upstream.URL), SandboxGroups: st,

@@ -172,7 +172,7 @@ func TestDeployStackUsesCanonicalBlueprintEnvironmentNesting(t *testing.T) {
 	svc, cl := newTenantStoreService(fakeWorkspace{"id-a": "tea-a"}, st)
 	svc.BlueprintGroups = st
 	svc.Environments = st
-	ctx := core.WithIdentity(context.Background(), core.Identity{Subject: "id-a", Method: "oauth2"})
+	ctx := core.WithIdentity(context.Background(), core.Identity{Subject: "id-a", Method: "session"})
 	manifest := `version: "1"
 projects:
   - name: platform
@@ -264,7 +264,7 @@ func TestBlueprintSyncPreservesOmittedEnvironmentControls(t *testing.T) {
 	svc, cl := newTenantStoreService(fakeWorkspace{"id-a": "tea-a"}, st)
 	svc.BlueprintGroups = st
 	svc.Environments = st
-	ctx := core.WithIdentity(context.Background(), core.Identity{Subject: "id-a", Method: "oauth2"})
+	ctx := core.WithIdentity(context.Background(), core.Identity{Subject: "id-a", Method: "session"})
 	manifest := `version: "1"
 projects:
   - name: platform

@@ -492,7 +492,7 @@ func managedStackService(t *testing.T, rec IntentStore) (*Service, client.Client
 	svc.DomainTraffic = allowDomainTraffic{}
 	sink := &captureAuditSink{}
 	svc.Audit = sink
-	return svc, base, sink, core.WithIdentity(context.Background(), core.Identity{Subject: "id-a", Method: "oauth2"})
+	return svc, base, sink, core.WithIdentity(context.Background(), core.Identity{Subject: "id-a", Method: "session"})
 }
 
 // refusingSpecPatches is base with every App patch that writes the spec

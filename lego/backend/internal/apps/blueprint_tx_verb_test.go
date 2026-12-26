@@ -69,7 +69,7 @@ projects:
 			}
 			sink := &captureAuditSink{}
 			svc.Audit = sink
-			ctx := core.WithIdentity(context.Background(), core.Identity{Subject: "id-a", Method: "oauth2"})
+			ctx := core.WithIdentity(context.Background(), core.Identity{Subject: "id-a", Method: "session"})
 
 			if _, err := svc.DeployStack(ctx, DeployRequest{OwnerID: "tea-a", Manifest: manifest}); err != nil {
 				t.Fatal(err)

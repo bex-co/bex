@@ -125,12 +125,22 @@ func (s *Service) blueprintProtectedPlacementProblems(ctx context.Context, st pa
 	if len(candidates) == 0 {
 		return nil, false, nil
 	}
-	err = s.AuthorizeFreshOn(ctx, core.RelCanManage, core.WorkspaceObject(tenantID))
-	if err == nil {
-		return nil, true, nil
+	// What environments.Service asks of one placement (RequirePlacement), since
+	// a cleared apply skips that check.
+	if err = s.AuthorizeFreshOn(ctx, core.RelCanManage, core.WorkspaceObject(tenantID)); err == nil {
+		err = s.AuthorizeExportClass(ctx)
 	}
-	if !errors.Is(err, core.ErrForbidden) {
+	switch {
+	case err == nil:
+		return nil, true, nil
+	case !errors.Is(err, core.ErrForbidden):
 		return nil, false, err
+	case !core.IsRoleRefusal(err):
+		// Refused for a cause of its own, such as the credential: say so, as
+		// core.PlacementRefusal does.
+		for i := range candidates {
+			candidates[i].err = err
+		}
 	}
 	return candidates, false, nil
 }

@@ -30,6 +30,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/core/coretest"
 	"github.com/bex-co/bex/lego/backend/internal/secrets"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
@@ -106,6 +107,11 @@ type refusedApplyWorkspace struct {
 func newRefusedApplyWorkspace(t *testing.T) refusedApplyWorkspace {
 	t.Helper()
 	svc, _, _, ctx, st := groupingStackService(t)
+	// The member uses the bex CLI. Taking its client out of the platform's
+	// (asConnectedApp) makes the same caller an app a person connected.
+	asTheCLI(svc)
+	ctx = core.WithIdentity(ctx, core.Identity{Subject: "id-a", Method: core.MethodOAuth2, Human: true, ClientID: cliClient,
+		CanonicalScopes: strings.Join([]string{core.ScopeRead, core.ScopeWrite, core.ScopeSensitive}, " ")})
 	groups := newFakeEnvGroups("cfg")
 	svc.EnvGroups = groups
 	svc.EnvGroupPlacements = func(context.Context) (map[string]string, error) { return groups.environments, nil }
@@ -116,6 +122,7 @@ func newRefusedApplyWorkspace(t *testing.T) refusedApplyWorkspace {
 	svc.RegistryCreds = hostBoundCredentials{"rcr-hub": "docker.io"}
 	svc.ExitGuards = refusedApplyExitGuards(svc, st)
 	svc.EnvironmentProtection = groupingProtection{st}
+	svc.BlueprintGroupsTx = rollbackGroupingTx{st}
 	if _, err := svc.DeployStack(ctx, DeployRequest{OwnerID: "tea-a", Manifest: refusedApplyFixture}); err != nil {
 		t.Fatalf("deploy the fixture: %v", err)
 	}
@@ -183,8 +190,19 @@ type refusedApplyCase struct {
 
 const (
 	anAdmin      = "an Admin"
+	theCLI       = "the bex CLI"
 	aPushOwnSync = "a push's own sync"
 )
+
+// cliClient is the client id newRefusedApplyWorkspace's caller signs in with.
+const cliClient = "bex-cli"
+
+func asTheCLI(svc *Service)       { svc.PlatformClients = coretest.PlatformClients{cliClient: true} }
+func asConnectedApp(svc *Service) { svc.PlatformClients = coretest.PlatformClients{} }
+
+// connectedAppRefusal is in the credential class's refusal of a connected app
+// (core.AuthorizeExportClass).
+const connectedAppRefusal = "apps connected with OAuth cannot do this"
 
 func refusedApplyCases() []refusedApplyCase {
 	return []refusedApplyCase{
@@ -349,6 +367,65 @@ func refusedApplyCases() []refusedApplyCase {
 			exempt: []string{anAdmin},
 		},
 		{
+			// the class the environment API asks of the same settings.
+			name: "a connected app's change to an existing environment's isolation",
+			manifest: "projects:\n  - name: ops\n    environments:\n      - name: prod\n        networking: {isolation: enabled}\n" +
+				strings.TrimPrefix(refusedApplyResources, "projects:\n"),
+			change:  func(_ *testing.T, w refusedApplyWorkspace) { asConnectedApp(w.svc) },
+			refusal: connectedAppRefusal, path: "projects[0].environments[0].networking.isolation",
+			exempt:              []string{theCLI},
+			writeCheckElsewhere: classCheckedBeforeTheTransaction,
+		},
+		{
+			name: "a connected app's end to an environment's protection",
+			manifest: "projects:\n  - name: ops\n    environments:\n      - name: prod\n        permissions: {protection: disabled}\n" +
+				strings.TrimPrefix(refusedApplyResources, "projects:\n"),
+			change: func(t *testing.T, w refusedApplyWorkspace) {
+				t.Helper()
+				w.setOpsACL(t, core.ProtectedStatusProtected, false)
+				asConnectedApp(w.svc)
+			},
+			refusal: connectedAppRefusal, path: "projects[0].environments[0].permissions.protection",
+			exempt:              []string{theCLI},
+			writeCheckElsewhere: classCheckedBeforeTheTransaction,
+		},
+		{
+			name: "a connected app's new protected environment",
+			manifest: "projects:\n  - name: lab\n    environments:\n      - name: trial\n        permissions: {protection: enabled}\n" +
+				strings.TrimPrefix(refusedApplyResources, "projects:\n"),
+			change:  func(_ *testing.T, w refusedApplyWorkspace) { asConnectedApp(w.svc) },
+			refusal: connectedAppRefusal, path: "projects[0].environments[0].permissions.protection",
+			exempt:              []string{theCLI, aPushOwnSync},
+			writeCheckElsewhere: classCheckedBeforeTheTransaction,
+		},
+		{
+			name: "a connected app's create in a protected environment",
+			manifest: "projects:\n  - name: ops\n    environments:\n      - name: prod\n        services:\n          - {name: api, type: web, runtime: image, image: {url: nginx:1}, plan: starter}\n" +
+				strings.TrimPrefix(refusedApplyResources, "projects:\n"),
+			change: func(t *testing.T, w refusedApplyWorkspace) {
+				t.Helper()
+				w.setOpsACL(t, core.ProtectedStatusProtected, false)
+				asConnectedApp(w.svc)
+			},
+			refusal: connectedAppRefusal, path: "projects[0].environments[0].services[0]",
+			exempt:              []string{theCLI, aPushOwnSync},
+			writeCheckElsewhere: "TestEnvironmentACLMutationsEnforceAuthorizeExportClass (environments' RequirePlacement)",
+		},
+		{
+			name: "a connected app's move out of a protected environment",
+			manifest: refusedApplyResources + `ungrouped:
+  services:
+    - {name: legacy, type: web, runtime: image, image: {url: nginx:1}, plan: starter}
+`,
+			change: func(t *testing.T, w refusedApplyWorkspace) {
+				t.Helper()
+				w.setOpsACL(t, core.ProtectedStatusProtected, false)
+				asConnectedApp(w.svc)
+			},
+			refusal: connectedAppRefusal, path: "ungrouped.services[0]",
+			exempt: []string{theCLI, aPushOwnSync},
+		},
+		{
 			// the workspace's grouping limit, over the whole file.
 			name: "a project past the workspace's grouping limit",
 			manifest: refusedApplyResources + `  - {name: api, type: web, runtime: image, image: {url: nginx:1}, plan: starter}
@@ -456,6 +533,10 @@ func refusedApplyCases() []refusedApplyCase {
 		},
 	}
 }
+
+// classCheckedBeforeTheTransaction is why a case about an environment's own
+// settings is not refused at the write by a change made inside its transaction.
+const classCheckedBeforeTheTransaction = "TestBlueprintEnvironmentSettingsAskTheCredentialClass (the class is read before the transaction)"
 
 // protectOps makes ops/prod protected and the caller a Developer.
 func protectOps(t *testing.T, w refusedApplyWorkspace) {
@@ -601,11 +682,14 @@ func (hostBoundCredentials) FindCredentialIDByName(context.Context, string, stri
 
 // refusedApplyExitGuards is environments.loadExitGuard over the grouping
 // store: leaving a protected, isolated or allow-listed environment needs the
-// workspace's fresh can_manage, a protected one's waived in a Blueprint's own
-// sync.
+// workspace's fresh can_manage and a credential of the export class, a
+// protected one's waived in a Blueprint's own sync.
 func refusedApplyExitGuards(svc *Service, st *blueprintGroupingTestStore) core.ExitGuardLoader {
 	return func(ctx context.Context, workspaceID string) (core.EnvironmentExitGuard, error) {
 		admin := svc.AuthorizeFreshOn(ctx, core.RelCanManage, core.WorkspaceObject(workspaceID))
+		if admin == nil {
+			admin = svc.AuthorizeExportClass(ctx)
+		}
 		return func(environmentIDs ...string) error {
 			for _, id := range environmentIDs {
 				for _, e := range st.environments {
@@ -678,7 +762,10 @@ func TestEveryBlueprintApplyRefusesWhatValidateRefusesBeforeItWrites(t *testing.
 				sentence = got.Error
 				// REST POST /v1/blueprints/validate, GraphQL validateBlueprint
 				// and MCP validate_bex_yml answer the same located refusal.
-				direct, surfaces := validationSurfaces(t, w.svc)(t, tc.manifest)
+				direct, surfaces := validationSurfaces(t, w.ctx, w.svc)(t, tc.manifest)
+				if len(direct.Errors) != 1 || direct.Errors[0].Error != sentence {
+					t.Errorf("a second validation = %+v, want %q", direct, sentence)
+				}
 				for surface, answer := range surfaces {
 					if fmt.Sprint(answer) != fmt.Sprint(direct) {
 						t.Errorf("%s = %+v, want %+v", surface, answer, direct)
@@ -757,8 +844,9 @@ func TestTheCallersABlueprintRefusalExemptsStillApply(t *testing.T) {
 				switch caller {
 				default:
 					t.Fatalf("unknown caller %q", caller)
-				case anAdmin:
+				case anAdmin, theCLI:
 					asAdmin(w.svc)
+					asTheCLI(w.svc)
 					if v, err := w.svc.ValidateBlueprint(ctx, "tea-a", tc.manifest, ""); err != nil || !v.Valid {
 						t.Fatalf("validate = %+v, %v; want valid", v.Errors, err)
 					}
@@ -808,6 +896,19 @@ func (c changeOnGroupingTx) RunGroupingTx(ctx context.Context, fn func(store.Gro
 		c.change()
 	}
 	return c.passThroughGroupingTx.RunGroupingTx(ctx, fn)
+}
+
+// rollbackGroupingTx keeps nothing of a grouping transaction that fails, as the
+// production store does.
+type rollbackGroupingTx struct{ st *blueprintGroupingTestStore }
+
+func (r rollbackGroupingTx) RunGroupingTx(_ context.Context, fn func(store.GroupingStore) error) error {
+	projects, environments := slices.Clone(r.st.projects), slices.Clone(r.st.environments)
+	err := fn(r.st)
+	if err != nil {
+		r.st.projects, r.st.environments = projects, environments
+	}
+	return err
 }
 
 func assertUnwritten(t *testing.T, w refusedApplyWorkspace, before string) {

@@ -175,7 +175,7 @@ func newContractHarness(t *testing.T) *contractHarness {
 	pes := newConformProjectEnvStore()
 	pes.projects[fixtureIDs[kindProject]] = store.Project{ID: fixtureIDs[kindProject], TenantID: "tea-cli", Name: "alpha", CreatedAt: at, UpdatedAt: at}
 	pes.envs[envStorageID] = store.Environment{ID: envStorageID, ProjectID: fixtureIDs[kindProject], TenantID: "tea-cli",
-		Name: "prod", CreatedAt: at, UpdatedAt: at, ProtectedStatus: "unprotected"}
+		Name: "prod", CreatedAt: at, UpdatedAt: at, ProtectedStatus: "unprotected", IPAllowList: core.DefaultEnvironmentAllowList()}
 	whs := newConformWebhookStore()
 	whs.endpoints[fixtureIDs[kindWebhook]] = store.WebhookEndpoint{ID: fixtureIDs[kindWebhook], TenantID: "tea-cli", Name: "hook",
 		URL: "https://example.com/hook", Secret: "whsec_a", Enabled: true, CreatedAt: at, UpdatedAt: at}

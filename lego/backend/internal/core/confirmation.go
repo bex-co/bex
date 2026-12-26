@@ -140,12 +140,11 @@ func ProtectedPlacementRefusal(environmentID string) *CodedError {
 }
 
 // PlacementRefusal is err, a fresh workspace-manage check's answer for a
-// "create" or "move" in the protected environment environmentID, with its role
-// refusal coded as ProtectedPlacementRefusal. nil and any other error (an
-// unreachable authorizer) pass through, so an outage never reads as a role
-// refusal.
+// "create" or "move" in the protected environment environmentID, with a plain
+// role refusal coded as ProtectedPlacementRefusal. nil, a refusal coded with its
+// own cause and an outage pass through, as in ProtectedAdminError.
 func PlacementRefusal(environmentID string, err error) error {
-	if errors.Is(err, ErrForbidden) {
+	if IsRoleRefusal(err) {
 		return ProtectedPlacementRefusal(environmentID)
 	}
 	return err

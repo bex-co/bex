@@ -187,7 +187,7 @@ func newOnboardingService(t *testing.T, manifest string) (*Service, *fakeBluepri
 	svc := newBlueprintService(st, fakeWorkspace{"user-a": "tea-a"})
 	svc.GitFetcher = fakeBlueprintFetcher{contents: manifest}
 	svc.EnvSeeder = &fakeSeeder{}
-	ctx := core.WithIdentity(context.Background(), core.Identity{Subject: "user-a", Method: "oauth2"})
+	ctx := core.WithIdentity(context.Background(), core.Identity{Subject: "user-a", Method: "session"})
 	return svc, st, ctx
 }
 

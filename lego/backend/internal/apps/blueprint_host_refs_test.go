@@ -608,7 +608,7 @@ func TestBlueprintCopiesAnExistingServicesPlatformVariable(t *testing.T) {
 // errors and errorDetails) and MCP validate_bex_yml return the same located
 // host-reference refusals as the shared core, with REST answering 200.
 func TestHostReferenceRefusalsAgreeAcrossValidationSurfaces(t *testing.T) {
-	validate := validationSurfaces(t, existingHostService(t))
+	validate := validationSurfaces(t, ownershipCtx(), existingHostService(t))
 	for name, doc := range map[string]string{
 		"missing twice": `services:
   - type: web
@@ -659,7 +659,7 @@ type surfaceValidation struct {
 // upload (which must answer 200), the dashboard's GraphQL validateBlueprint
 // (errorDetails, and the legacy errors strings as messages only) and MCP
 // validate_bex_yml.
-func validationSurfaces(t *testing.T, svc *Service) func(*testing.T, string) (surfaceValidation, map[string]surfaceValidation) {
+func validationSurfaces(t *testing.T, ctx context.Context, svc *Service) func(*testing.T, string) (surfaceValidation, map[string]surfaceValidation) {
 	t.Helper()
 	mux := http.NewServeMux()
 	svc.RegisterREST(mux)
@@ -667,7 +667,7 @@ func validationSurfaces(t *testing.T, svc *Service) func(*testing.T, string) (su
 	srv := mcp.NewServer(&mcp.Implementation{Name: "test", Version: "0"}, nil)
 	svc.RegisterMCP(srv)
 	serverT, clientT := mcp.NewInMemoryTransports()
-	if _, err := srv.Connect(ownershipCtx(), serverT, nil); err != nil {
+	if _, err := srv.Connect(ctx, serverT, nil); err != nil {
 		t.Fatal(err)
 	}
 	mc, err := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "0"}, nil).Connect(context.Background(), clientT, nil)
@@ -685,7 +685,7 @@ func validationSurfaces(t *testing.T, svc *Service) func(*testing.T, string) (su
 	}
 	return func(t *testing.T, doc string) (surfaceValidation, map[string]surfaceValidation) {
 		t.Helper()
-		v, err := svc.ValidateBlueprint(ownershipCtx(), connOwner, doc, "")
+		v, err := svc.ValidateBlueprint(ctx, connOwner, doc, "")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -694,13 +694,13 @@ func validationSurfaces(t *testing.T, svc *Service) func(*testing.T, string) (su
 		surfaces := map[string]surfaceValidation{}
 
 		rec := httptest.NewRecorder()
-		validated(t, mux).ServeHTTP(rec, multipartBlueprintRequest(t, connOwner, "render.yaml", doc).WithContext(ownershipCtx()))
+		validated(t, mux).ServeHTTP(rec, multipartBlueprintRequest(t, connOwner, "render.yaml", doc).WithContext(ctx))
 		if rec.Code != http.StatusOK {
 			t.Fatalf("REST %d %s", rec.Code, rec.Body)
 		}
 		surfaces["REST"] = decode(t, rec.Body.Bytes())
 
-		res := graphql.Do(graphql.Params{Schema: schema, Context: ownershipCtx(), RequestString: `query($y: String!, $o: String) { validateBlueprint(bexYaml: $y, ownerId: $o) { valid errors errorDetails { error path line column } } }`,
+		res := graphql.Do(graphql.Params{Schema: schema, Context: ctx, RequestString: `query($y: String!, $o: String) { validateBlueprint(bexYaml: $y, ownerId: $o) { valid errors errorDetails { error path line column } } }`,
 			VariableValues: map[string]any{"y": doc, "o": connOwner}})
 		if len(res.Errors) > 0 {
 			t.Fatalf("GraphQL: %v", res.Errors)

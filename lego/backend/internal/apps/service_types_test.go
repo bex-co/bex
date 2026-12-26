@@ -423,7 +423,7 @@ func TestBlueprintPlanRefusesEveryServiceTypeChange(t *testing.T) {
 				w.svc.GitFetcher = fakeBlueprintFetcher{contents: manifest}
 				before := w.state(t)
 
-				direct, surfaces := validationSurfaces(t, w.svc)(t, manifest)
+				direct, surfaces := validationSurfaces(t, w.ctx, w.svc)(t, manifest)
 				surfaces["core"] = direct
 				session := blueprintMCPSession(t, w.svc, w.ctx)
 				var preview struct {

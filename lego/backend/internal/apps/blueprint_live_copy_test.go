@@ -558,7 +558,7 @@ envVarGroups:
 				if !declared {
 					manifest, _, _ = strings.Cut(manifest, "  - {name: api,")
 				}
-				direct, surfaces := validationSurfaces(t, svc)(t, manifest)
+				direct, surfaces := validationSurfaces(t, ownershipCtx(), svc)(t, manifest)
 				surfaces["direct"] = direct
 				for name, v := range surfaces {
 					if tc.want != "" {

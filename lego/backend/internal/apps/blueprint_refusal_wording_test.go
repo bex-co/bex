@@ -83,7 +83,7 @@ func TestARefusedBlueprintReadsTheSameFromValidateDeployAndSyncHistory(t *testin
 			if tc.change != nil {
 				tc.change(t, w)
 			}
-			direct, surfaces := validationSurfaces(t, w.svc)(t, tc.manifest)
+			direct, surfaces := validationSurfaces(t, w.ctx, w.svc)(t, tc.manifest)
 			surfaces["core"] = direct
 			for surface, answer := range surfaces {
 				if len(answer.Errors) != 1 || answer.Errors[0].Error != tc.sentence || answer.Errors[0].Path != tc.path {
