@@ -1,6 +1,6 @@
 # w22 · m1224 — A backend migration is one file: the down migrations are gone
 
-**Worker:** worker22 **Goal:** nobody writes, tests or reviews SQL that production never runs. **Status:** blocked (t001 to t005 done and shipped in `60f0182180`; t006 waits for a production pin that carries it)
+**Worker:** worker22 **Goal:** nobody writes, tests or reviews SQL that production never runs. **Status:** done
 
 ## Tasks (in order)
 
@@ -11,7 +11,7 @@
 | [t003](done/t003.md) | Update ADR078, `/land` and the comments that describe pairs — **DONE** | 20m | t002 |
 | [t004](done/t004.md) | Simplify — **DONE** | 10m | t003 |
 | [t005](done/t005.md) | Test coverage — **DONE** | 15m | t003 |
-| [t006](t006.md) | Closeout | 10m | t004, t005 |
+| [t006](done/t006.md) | Closeout — **DONE** | 10m | t004, t005 |
 
 Total: **6 tasks, ~2h35m**.
 
@@ -59,3 +59,18 @@ Squashing the old migrations into one baseline file, the other half of the origi
 - `60f0182180` carries t001 to t005: the down files are gone, the guard refuses a new one, the rewritten tests pass. The ship gate passed on it with the whole backend suite.
 - `f9f3d039e1`, shipped beside it, fixes `TestServiceEventsReachTheirReceiverAndHydrate`, which failed on every run on this Mac whether or not this change was in (checked on a clone of `e11ce2ddb7`): it recorded a restart on the host's clock while the endpoint's eligibility begins on Postgres's, and Colima's clock runs 30 to 60 ms ahead of the host's.
 - Parked on ``pin must carry `60f0182180` ``: t006 then reads, read-only on production, that both bex-api pods are Ready and `schema_migrations` reads the newest version with `dirty = false`, and closes the milestone.
+
+## Unblocked (2026-12-26, pin carries the commit)
+
+- **Affected:** w22/m1224/t006.
+- **Source:** verified evidence. `5d93698979` (2026-12-26T09:26:56Z) pinned production to `6be27bb9d852`, and `git merge-base --is-ancestor 60f0182180 6be27bb9d852` holds. The roll finished: bex-api's ReplicaSet `bex-api-77d946db66` and the controller-manager's `bex-controller-manager-69f57dd494` were created 09:30 to 09:31Z with that pin's image.
+- **Remaining gates:** none.
+- **Next:** t006's read-only production check, then close.
+
+## Closed (2026-12-26)
+
+Definition of done point 4 holds, read at 2026-12-26T09:44Z (read-only, `BEGIN READ ONLY` on `bex-db`):
+
+- Both bex-api pods (`bex-api-77d946db66-*`) are Ready since 09:31:51Z and 09:32:01Z, 0 restarts, on `bex-operator@sha256:f1843dc40a43…`, the digest `5d93698979` pins.
+- `schema_migrations` on `bex-db` holds one row: version 459, `dirty = false`. 459 (`0459_git_webhook_redelivery_rejected`) is the newest migration at the pin and on `origin/main` (`1e0283472c`).
+- Points 1 and 2 still hold on `origin/main`: no `.down.sql` is tracked, and `scripts/test_migration_order_guard.py` keeps its refusal case. Point 3 held at the ship (`60f0182180`).
