@@ -47,3 +47,8 @@
 - [x] [035](done/035.md) — Mobile QA: a signed-in look at what 028, 029, 030 and 033 changed
 - [x] [036](done/036.md) — Dashboard: look at the new grey Restart sentence on production
 - [x] [037](done/037.md) — Mobile QA tooling: `tap` and `drag` can fail every time, with no reason, until the simulator's test daemon restarts
+- [ ] [038](038.md) — Mobile: every release build says "Push is not configured for this build", so nobody can turn alerts on (~45m, major) ← from the 2026-12-25 `mobile-qa` run
+- [ ] [039](039.md) — Production sends no phone alerts: the Secret `bex-push` is missing since the 2026-12-18 rebuild, and nothing reports it (~1h, major; the last step is the user's) ← from the 2026-12-25 `mobile-qa` run
+- [ ] [040](040.md) — Mobile: a service's timeline does not say how a cron run ended, and a failed run looks like a successful one (~30m, minor) ← from the 2026-12-25 `mobile-qa` run
+- [ ] [041](041.md) — Dashboard and mobile: log text on a colored background cannot be read (~45m, minor) ← from the 2026-12-25 `mobile-qa` run
+- [ ] [042](042.md) — Mobile: a log view with no lines says that request logs were left out, and to search a time range the app does not have (~30m, minor) ← from the 2026-12-25 `mobile-qa` run
