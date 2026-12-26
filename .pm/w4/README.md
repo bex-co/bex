@@ -231,6 +231,7 @@ Completed: **m7 → (m10 ∥ m11) → m13 → m12.** m7 gates m12 (invites need 
 - [x] **873** — **DONE 2026-12-25** — [A log store that hangs answers "logs are unavailable", not "narrow the range"](done/873.md) (~1h; minor) ← `/recap-fix-by-the-way`, 2026-12-25.
 - [x] **874** — **DONE 2026-12-25** — [The ADR registry check reads only this repository's files, not what git ignores](done/874.md) (~30m; minor) ← `/recap-fix-by-the-way`, 2026-12-25.
 - [x] **875** — **DONE 2026-12-25** — [A live tail the server ended says "reconnecting…" and never reconnects](done/875.md) (~1h; minor) ← w4/872's worker, 2026-12-25.
+- [ ] **876** — [A paused log view still offers "New logs in Live Tail" after its watch ends on an error](876.md) (~30m; minor) ← w4/875's worker, 2026-12-25.
 - [x] **861** — **DONE 2026-12-23** — [bex.co's MCP page says Zed cannot connect and VS Code needs an API key, after both got OAuth client ids](done/861.md) (~45m; minor; docs) ← w4/m629/t003, 2026-12-22.
 - [x] **863** — **DONE 2026-12-23** — [A bex.co docs page answers `Accept: text/markdown` with its markdown, as Render's docs do](done/863.md) (~45m; minor; parity) ← w4/m629/t008, 2026-12-23.
 - [x] **862** — [The next bex CLI release updates Homebrew: the tap has a write deploy key again](done/862.md) (~20m) ← w4/785's worker, 2026-12-23. Done 2026-12-23: the tap has one write deploy key, `production-release` holds `BEX_TAP_PUSH_KEY`, and a release without it fails before it publishes. — DONE 2026-12-25: `bex-cli/v0.10.1` published the formula through the new key
