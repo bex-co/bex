@@ -1,5 +1,6 @@
 import { useCallback, useState } from "react";
 import { useIsHydrated } from "@/common/hooks/use-is-hydrated";
+import { forgetStorageKeys } from "@/common/lib/forget-storage-keys";
 
 /** The sheet a session's page holds open beside the conversation. */
 export type SessionPane = "files" | "terminal";
@@ -63,6 +64,11 @@ export function writeSessionPane(
   } catch {
     // Storage refused: nothing is remembered.
   }
+}
+
+/** Forgets every session's sheet: a sign-out, since the ids are the account's. */
+export function forgetSessionPanes(): void {
+  forgetStorageKeys(() => window.localStorage, [SESSION_PANES_KEY]);
 }
 
 interface PaneState {

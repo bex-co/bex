@@ -1,4 +1,5 @@
 import { useCallback, useSyncExternalStore } from "react";
+import { forgetStorageKeys } from "@/common/lib/forget-storage-keys";
 import {
   parseEnvironmentResourceFilter,
   type EnvironmentResourceFilter,
@@ -75,6 +76,13 @@ function write(environmentId: string, filter: EnvironmentResourceFilter) {
   } catch {
     unsaved.set(environmentId, filter);
   }
+  for (const listener of listeners) listener();
+}
+
+/** Forgets every environment's choice, as Render's sign-out does. */
+export function forgetSectionFilters(): void {
+  unsaved.clear();
+  forgetStorageKeys(() => window.localStorage, [SECTION_FILTER_STORAGE_KEY]);
   for (const listener of listeners) listener();
 }
 

@@ -149,6 +149,11 @@ export function rememberUpgradeClone(
   );
 }
 
+/** Forgets every pairing, which names databases, as Render's sign-out does. */
+export function forgetUpgradeClones(): void {
+  cloneInfoSetting.forget();
+}
+
 // Render's Info banner that announces a newer major can be dismissed, per
 // database, in this browser.
 const dismissedAvailableSetting = createLocalSetting<string>(

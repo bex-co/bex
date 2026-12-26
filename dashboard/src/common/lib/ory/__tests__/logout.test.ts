@@ -143,7 +143,7 @@ describe("endBrowserSession", () => {
 
     await endBrowserSession();
 
-    expect(localStorage.getItem("bex-required-2fa-dismissed")).toBe("");
+    expect(localStorage.getItem("bex-required-2fa-dismissed")).toBeNull();
   });
 
   it("forgets what this account typed in the tab and keeps the rest", async () => {
@@ -166,6 +166,42 @@ describe("endBrowserSession", () => {
     expect(result.current.consumeRestored()).toBeNull();
     expect(sessionStorage.getItem(`${SQL_HISTORY_PREFIX}dpg-1`)).toBeNull();
     expect(sessionStorage.getItem("bex.ory-flow.login")).toBe("flow-1");
+  });
+
+  // sign-out-storage.test.ts lists every key a sign-out may leave.
+  it("forgets the keys that name the account or its resources, and keeps its preferences", async () => {
+    vi.stubGlobal("localStorage", memoryStorage());
+    createBrowserLogoutFlow.mockRejectedValue({
+      response: new Response(null, { status: 401 }),
+    });
+    const account = {
+      local: [
+        "bex.telemetry.session",
+        "bex.webpush.pending",
+        "bex-agent-session-panes",
+        "bex-project-environment-filters",
+        "postgres-upgrade-clone-info",
+      ],
+      session: [
+        "bex.telemetry.checkout",
+        "bex.workspaceCreation.displayName.attempt-1",
+      ],
+    };
+    for (const key of account.local) localStorage.setItem(key, "1");
+    for (const key of account.session) sessionStorage.setItem(key, "1");
+    localStorage.setItem("bex-user-settings", "1");
+    localStorage.setItem("bex.webpush.on:usr-a", "1");
+
+    await endBrowserSession();
+
+    expect(account.local.filter((key) => localStorage.getItem(key))).toEqual(
+      [],
+    );
+    expect(
+      account.session.filter((key) => sessionStorage.getItem(key)),
+    ).toEqual([]);
+    expect(localStorage.getItem("bex-user-settings")).toBe("1");
+    expect(localStorage.getItem("bex.webpush.on:usr-a")).toBe("1");
   });
 
   it("forgets handed variables and the workspace's shape, and keeps the selection", async () => {

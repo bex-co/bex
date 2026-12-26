@@ -89,9 +89,12 @@ function forgetLocal(key: string): void {
 const registeredUnder = ({ account, session }: SignIn) =>
   readLocal(HOLDER_KEY) === account && readLocal(SESSION_KEY) === session;
 
+/** Forget whose the subscription is, and what was still to be registered for
+ *  them: without a holder, every chosen workspace is registered again. */
 function forgetHolder(): void {
   forgetLocal(HOLDER_KEY);
   forgetLocal(SESSION_KEY);
+  forgetLocal(PENDING_KEY);
 }
 
 function browserId(): string {
@@ -416,8 +419,8 @@ export function releaseBrowserPush(): string | null {
  */
 export async function dropBrowserPush(): Promise<void> {
   matched = null;
-  if (!browserSupportsPush()) return;
   forgetHolder();
+  if (!browserSupportsPush()) return;
   let timer: ReturnType<typeof setTimeout> | undefined;
   await Promise.race([
     Promise.allSettled([

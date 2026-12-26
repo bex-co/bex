@@ -12,6 +12,10 @@ import { fetchSession, type SessionState } from "@/common/server-fn/session";
 import { newEnvGroupWith } from "@/features/env-groups/hooks/use-handed-env-group-contents";
 import { handedFor } from "@/test/handed-env-group";
 import { SQL_HISTORY_PREFIX } from "@/features/databases/lib/sql";
+import {
+  readPendingDisplayName,
+  rememberPendingDisplayName,
+} from "@/features/workspaces/lib/pending-display-name";
 
 vi.mock("@/common/apollo/auth-redirect", () => ({
   resetAuthRedirect: vi.fn(),
@@ -77,6 +81,7 @@ describe("a tab's account", () => {
     await holdTabToAccount(signedIn("usr-a"), "/services/srv-1");
     sessionStorage.setItem(DRAFT_KEY, '{"at":0,"value":"typed"}');
     sessionStorage.setItem(HISTORY_KEY, '["select 1"]');
+    rememberPendingDisplayName("attempt-1", "Acme");
     sessionStorage.setItem("bex.ory-flow.login", "flow-1");
 
     otherTab.postMessage({ account: null });
@@ -86,6 +91,7 @@ describe("a tab's account", () => {
     );
     expect(sessionStorage.getItem(DRAFT_KEY)).toBeNull();
     expect(sessionStorage.getItem(HISTORY_KEY)).toBeNull();
+    expect(readPendingDisplayName("attempt-1")).toBeNull();
     expect(sessionStorage.getItem("bex.ory-flow.login")).toBe("flow-1");
   });
 

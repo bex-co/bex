@@ -96,11 +96,21 @@ export function rememberCheckout(): void {
   write("sessionStorage", CHECKOUT_KEY, "1");
 }
 
+export function forgetCheckout(): void {
+  write("sessionStorage", CHECKOUT_KEY, null);
+}
+
+/** Forgets the session last reported. The next sign-in's has another id, so
+ * no session is counted twice. */
+export function forgetReportedSession(): void {
+  write("localStorage", SESSION_KEY, null);
+}
+
 function reportCheckoutReturn(search: string): void {
   const billing = new URLSearchParams(search).get("billing");
   if (billing !== "success" && billing !== "cancelled") return;
   if (!read("sessionStorage", CHECKOUT_KEY)) return;
-  write("sessionStorage", CHECKOUT_KEY, null);
+  forgetCheckout();
   trackEvent(billing === "success" ? "add_payment_info" : "checkout_cancelled");
 }
 

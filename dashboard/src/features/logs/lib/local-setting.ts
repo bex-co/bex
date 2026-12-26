@@ -52,9 +52,20 @@ export function createLocalSetting<T extends string>(
     for (const listener of listeners) listener();
   }
 
+  /** Back to `fallback`, with nothing left in the browser. */
+  function forget() {
+    unsaved = null;
+    try {
+      window.localStorage.removeItem(key);
+    } catch {
+      // Storage blocked: nothing was kept.
+    }
+    for (const listener of listeners) listener();
+  }
+
   function useValue(): T {
     return useSyncExternalStore(subscribe, read, () => fallback);
   }
 
-  return { useValue, read, write };
+  return { useValue, read, write, forget };
 }

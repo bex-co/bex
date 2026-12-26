@@ -1,4 +1,3 @@
-import { forgetOAuthContinue } from "@/features/onboarding/lib/password-setup";
 import type { FrontendApi } from "@ory/client-fetch";
 import { createFrontendApi } from "@/common/lib/ory/frontend";
 import { invalidateSessionCache } from "@/common/server-fn/session";
@@ -7,12 +6,17 @@ import { reportSignOut } from "@/common/lib/ory/report-sign-out";
 import { clearLoginBlocks } from "@/features/workspaces/lib/workspace-login-block";
 import { forgetTwoFactorSetupDismissal } from "@/features/workspaces/lib/two-factor-setup-dismissal";
 import { forgetInviteDismissals } from "@/features/invites/invite-dismissal";
-import { forgetReauthDrafts } from "@/common/hooks/use-reauth-draft";
 import { dropBrowserPush } from "@/features/notifications/lib/browser-push";
-import { forgetSqlHistory } from "@/features/databases/lib/sql";
+import { forgetReportedSession } from "@/common/lib/telemetry-router";
+import { forgetSessionPanes } from "@/features/agent-sessions/hooks/use-session-pane";
+import { forgetUpgradeClones } from "@/features/databases/lib/version-upgrade";
+import { forgetSectionFilters } from "@/features/environments/lib/section-filter";
 import { forgetHandedEnvGroupContents } from "@/features/env-groups/hooks/use-handed-env-group-contents";
 import { clearPersistedWorkspaceShape } from "@/features/workspaces/lib/selection";
-import { announceSignOut } from "@/common/lib/ory/tab-account";
+import {
+  announceSignOut,
+  forgetTabRecords,
+} from "@/common/lib/ory/tab-account";
 
 /**
  * True when Kratos refuses the logout flow because there is already no
@@ -44,19 +48,25 @@ export async function clearBrowserAccountState(): Promise<void> {
   // render-team-invite-dismissed-<id> keys too, so the next account is
   // offered its own invites afresh.
   forgetInviteDismissals();
-  // And what this account typed in the tab: unsaved editor drafts (secret
-  // values included) and SQL console history stay with it, never with the
-  // next account signed in here.
-  forgetReauthDrafts();
-  forgetSqlHistory();
+  // And what this account left in the tab: unsaved editor drafts (secret
+  // values included), SQL console history, the client sign-in its sign-up was
+  // to go on to and the workspace it was creating stay with it, never with
+  // the next account signed in here.
+  forgetTabRecords();
+  // And what this browser keeps by the account's own ids and names: its last
+  // reported session, the sheets of its agent sessions, its environments'
+  // filters and its databases' upgrade clones. The keys a sign-out leaves are
+  // listed, each with its reason, in __tests__/sign-out-storage.test.ts.
+  forgetReportedSession();
+  forgetSessionPanes();
+  forgetSectionFilters();
+  forgetUpgradeClones();
   // And the variables and secret files it handed to New Environment Group,
   // which Back would open again.
   forgetHandedEnvGroupContents();
   // And its workspace's shape, which names the organization. The selection
   // itself stays, so the same person returns to the same workspace.
   clearPersistedWorkspaceShape();
-  // And the client sign-in its sign-up was to go on to.
-  forgetOAuthContinue();
   // And the browser's other tabs: each one still showing this account reloads
   // as signed out (tab-account.ts).
   announceSignOut();

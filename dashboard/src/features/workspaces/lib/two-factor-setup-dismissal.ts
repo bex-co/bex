@@ -22,5 +22,5 @@ export function dismissTwoFactorSetup(): void {
 }
 
 export function forgetTwoFactorSetupDismissal(): void {
-  dismissal.write("");
+  dismissal.forget();
 }

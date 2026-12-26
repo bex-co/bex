@@ -7,7 +7,9 @@ import {
   invalidateSessionCache,
 } from "@/common/server-fn/session";
 import { forgetReauthDrafts } from "@/common/hooks/use-reauth-draft";
+import { forgetCheckout } from "@/common/lib/telemetry-router";
 import { forgetSqlHistory } from "@/features/databases/lib/sql";
+import { forgetPendingDisplayNames } from "@/features/workspaces/lib/pending-display-name";
 import { forgetHandedEnvGroupContents } from "@/features/env-groups/hooks/use-handed-env-group-contents";
 
 /**
@@ -81,17 +83,26 @@ function sameOriginHref(href: string): string {
 }
 
 /**
+ * Forget what the tab's sessionStorage holds for its account. The rest of the
+ * tab's state lives in memory and goes with the document; these survive a
+ * reload.
+ */
+export function forgetTabRecords(): void {
+  forgetReauthDrafts();
+  forgetSqlHistory();
+  forgetOAuthContinue();
+  forgetPendingDisplayNames();
+  forgetCheckout();
+}
+
+/**
  * Forget what the tab holds for its account and load `href` as a new document.
  * Never resolves: the caller holds while the document is replaced.
  */
 function leaveAccount(href: string): Promise<never> {
   if (!leaving) {
     leaving = true;
-    // The rest of the tab's state lives in memory and goes with the document;
-    // these survive a reload in the tab's sessionStorage.
-    forgetReauthDrafts();
-    forgetSqlHistory();
-    forgetOAuthContinue();
+    forgetTabRecords();
     reloadDocument(sameOriginHref(href));
   }
   return new Promise<never>(() => {});

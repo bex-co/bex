@@ -26,6 +26,11 @@ import { useWorkspaceCreationBilling } from "@/features/workspaces/hooks/use-wor
 import { useWorkspace } from "@/features/workspaces/context/hooks";
 import { PlanPicker } from "@/features/workspaces/components/plan-picker";
 import { CreateWorkspacePaymentPanel } from "@/features/workspaces/components/create-workspace-payment-panel";
+import {
+  forgetPendingDisplayName,
+  readPendingDisplayName,
+  rememberPendingDisplayName,
+} from "@/features/workspaces/lib/pending-display-name";
 import { type SelectableWorkspacePlanId } from "@/features/workspaces/types";
 
 /**
@@ -293,34 +298,4 @@ export function NewWorkspacePage({
       </PageFrame>
     </DashboardLayout>
   );
-}
-
-// The chosen name rides sessionStorage across the payment step's redirect: the
-// creation attempt stores only the slug, and the name is applied with
-// renameWorkspace once the workspace exists.
-const pendingDisplayNameKey = (attemptId: string) =>
-  `bex.workspaceCreation.displayName.${attemptId}`;
-
-function rememberPendingDisplayName(attemptId: string, name: string) {
-  try {
-    window.sessionStorage.setItem(pendingDisplayNameKey(attemptId), name);
-  } catch {
-    // storage blocked: a resumed attempt falls back to its slug
-  }
-}
-
-function readPendingDisplayName(attemptId: string): string | null {
-  try {
-    return window.sessionStorage.getItem(pendingDisplayNameKey(attemptId));
-  } catch {
-    return null;
-  }
-}
-
-function forgetPendingDisplayName(attemptId: string) {
-  try {
-    window.sessionStorage.removeItem(pendingDisplayNameKey(attemptId));
-  } catch {
-    // nothing stored
-  }
 }
