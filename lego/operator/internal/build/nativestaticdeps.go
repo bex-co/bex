@@ -48,6 +48,11 @@ const (
 	// nativeStaticInstallEnv tells the filter that the build's command step
 	// carries the install, so it waits for nativeStaticInstallDone.
 	nativeStaticInstallEnv = "BEX_BUILD_INSTALLS_DEPS"
+	// nativeStaticInstallOpening opens each install's first line, Render's
+	// `==> Installing dependencies with <manager>...`. The filter prints the
+	// resolve phase's narration after an npm, Yarn or pnpm one, where Render's
+	// log has the Node.js version lines (NativeInstallNarrationEnv, w41/029).
+	nativeStaticInstallOpening = "==> Installing dependencies with "
 	// nativeStaticInstallVerdict is the failure reason's verdict on an
 	// install that ended the build, a format of its exit code. The log does
 	// not print it: Render's goes from the manager's error to `==> Build
@@ -98,7 +103,7 @@ tools="${PATH:+$PATH:}/usr/local/bin:/usr/bin:/bin"
 run_install() {
   local manager=$1
   shift
-  echo "==> Installing dependencies with $manager..."
+  echo "` + nativeStaticInstallOpening + `$manager..."
   PATH=$tools "$@"
   local status=$?
   [ "$status" -eq 0 ] && return

@@ -301,7 +301,14 @@ const monotonicNowCommand = `if [ -r /proc/uptime ] && read -r bex_up _ < /proc/
 // On a build whose cache restore left the wrapper its totals, the resolve
 // phase keeps its version lines back (NativeNarrationFile), and the filter
 // prints them where the wrapper says, right after the cache's own line, as
-// Render's log has them (w8/429).
+// Render's log has them (w8/429). A static site's build that installs its
+// dependencies keeps them back longer (NativeInstallNarrationFile): Render
+// prints the Node.js version lines after `==> Installing dependencies with
+// npm...` (or Yarn's or pnpm's) and before the install's output, so the
+// filter prints them right after that line (w41/029). A step that opens with
+// any other line, or ends or fails first, has them printed before that, and a
+// phase that never reaches the step at its end, so the log always names the
+// versions.
 //
 // The filter also keeps what the export cost, for the operator and never for
 // the log (w33/m571): the seconds of the image's export and of its layers'
@@ -354,6 +361,21 @@ bex_display() {
     }
     BEGIN {
       t0 = now()
+      held = ENVIRON["` + nativeStaticInstallEnv + `"] != ""
+    }
+    # The version lines the resolve phase left in file.
+    function narrate(file,  line) {
+      while ((getline line < file) > 0) {
+        print line
+      }
+      close(file)
+    }
+    # The version lines a static site keeps for its install (w41/029).
+    function versions() {
+      if (held) {
+        held = 0
+        narrate("` + NativeInstallNarrationFile + `")
+      }
     }
     function announce() {
       if (ENVIRON["BEX_BUILD_COMMAND"] != "" && !announced) {
@@ -426,6 +448,7 @@ bex_display() {
         next
       }
       if (n == step && ($2 == "DONE" || $2 == "CACHED")) {
+        versions()
         announce()
         if ($2 == "CACHED" && ENVIRON["BEX_BUILD_COMMAND"] != "") {
           print "==> Reusing the cached result: nothing the build command reads has changed since an earlier build"
@@ -447,6 +470,7 @@ bex_display() {
           sub(/^#[0-9]+ [0-9]+\.[0-9]+ ?/, "", line)
           if (installing && line == "` + nativeStaticInstallDone + `") {
             installing = 0
+            versions()
             announce()
             fflush()
             next
@@ -455,6 +479,13 @@ bex_display() {
             installfailed = 1
             next
           }
+          if (held && line ~ /^` + nativeStaticInstallOpening + `(npm|Yarn|pnpm)\.\.\.$/) {
+            print line
+            versions()
+            fflush()
+            next
+          }
+          versions()
           if (index(line, "==> ` + nativePublishMissing + `") == 1) {
             nopublish = 1
             skipped_build()
@@ -464,6 +495,7 @@ bex_display() {
         }
         next
       }
+      versions()
       line = $0
       sub(/^#[0-9]+ ERROR: /, "", line)
       code = ""
@@ -497,16 +529,14 @@ bex_display() {
       next
     }
     /^` + nativeNarrationLine + `$/ {
-      while ((getline line < "` + NativeNarrationFile + `") > 0) {
-        print line
-      }
-      close("` + NativeNarrationFile + `")
+      narrate("` + NativeNarrationFile + `")
       fflush()
       said = now()
       next
     }
     /^(error|ERROR): / {
       if (!failed && !uploading) {
+        versions()
         print "==> " $0
         fflush()
       }
@@ -517,6 +547,7 @@ bex_display() {
       fflush()
     }
     END {
+      versions()
       if (uploading && ((getline rc < rc_file) <= 0 || rc != "0")) {
         print "==> Uploading build failed"
       }

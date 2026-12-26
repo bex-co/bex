@@ -31,7 +31,10 @@ limitations under the License.
 // /native-init there for the build (w8/m88). With BEX_NATIVE_CACHE_TRANSFER
 // naming a file cache-restore left, it leaves its narration in
 // /native/narration for the buildkit phase to print after the cache's line
-// (w8/429, build.SayNativeNarration). With BEX_NATIVE_QUIET_DEFAULT_NODE=1 it
+// (w8/429, build.SayNativeNarration). With BEX_NATIVE_INSTALL_NARRATION naming
+// a file, a static site's build that installs its dependencies, it leaves its
+// narration there instead, for the buildkit phase to print after the
+// install's opening line (w41/029). With BEX_NATIVE_QUIET_DEFAULT_NODE=1 it
 // omits the unpinned default Node.js version and docs lines, matching Render's
 // no-build static site logs (w6/231).
 package main
@@ -62,8 +65,8 @@ func main() {
 			code = 1
 		}
 	}
-	build.SayNativeNarration(narration.String(), code == 0, os.Getenv(build.NativeCacheTransferEnv),
-		build.NativeNarrationFile, os.Stdout)
+	build.SayNativeNarration(narration.String(), code == 0, os.Getenv(build.NativeInstallNarrationEnv),
+		os.Getenv(build.NativeCacheTransferEnv), build.NativeNarrationFile, os.Stdout)
 	if staged != nil {
 		_, _ = fmt.Fprintf(os.Stderr, "native-resolve: %v\n", staged)
 	}

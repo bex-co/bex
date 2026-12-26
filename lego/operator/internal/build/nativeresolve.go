@@ -74,15 +74,32 @@ const (
 	// dukens11-create/Flupflap#8/#9) and on non-static Node services with no
 	// build command (nickmora38-blip/My-CRM#24).
 	NativeQuietDefaultNodeEnv = "BEX_NATIVE_QUIET_DEFAULT_NODE"
+	// NativeInstallNarrationEnv names, on a static site's build that installs
+	// its dependencies (nativeStaticInstall), the file where the resolve phase
+	// leaves its narration for nativeLogDisplay to print after the install's
+	// opening line: Render's log has `==> Installing dependencies with
+	// pnpm...` before `==> Using Node.js version 22.16.0 (default)` and the
+	// docs line, then the install's output (Roman-De-Las-Heras/Portfolio#19,
+	// failagainfailbetter/beatflow#4), and npm's the same
+	// (Dmengine/multivendorBackendAPI#16, dukens11-create/Flupflap#8; w41/029).
+	NativeInstallNarrationEnv = "BEX_NATIVE_INSTALL_NARRATION"
+	// NativeInstallNarrationFile is that file.
+	NativeInstallNarrationFile = "/native/install-narration"
 )
 
 // SayNativeNarration ends the resolve phase's narration: it prints it to
-// stdout, or, when the phase succeeded and transfer names a file that exists,
-// leaves it in file for the buildkit phase to print after the cache's line
-// (NativeCacheTransferEnv). A failed phase prints it at once, before its
+// stdout, or, when the phase succeeded, leaves it in a file for the buildkit
+// phase to print later. On a static site's build that installs its
+// dependencies, install names that file, and the narration follows the
+// install's opening line (NativeInstallNarrationEnv). Otherwise, when
+// transfer names a file that exists, it goes to file and follows the cache's
+// line (NativeCacheTransferEnv). A failed phase prints it at once, before its
 // error, and so does a phase that cannot write the file, so the log always
 // names the versions.
-func SayNativeNarration(narration string, ok bool, transfer, file string, stdout io.Writer) {
+func SayNativeNarration(narration string, ok bool, install, transfer, file string, stdout io.Writer) {
+	if ok && install != "" && os.WriteFile(install, []byte(narration), 0o600) == nil {
+		return
+	}
 	if ok && transfer != "" {
 		if _, err := os.Stat(transfer); err == nil && os.WriteFile(file, []byte(narration), 0o600) == nil {
 			return
@@ -523,6 +540,9 @@ func nativeVersionResolver(o Options) corev1.Container {
 	}
 	if quietDefaultNodeNarration(o) {
 		env = append(env, corev1.EnvVar{Name: NativeQuietDefaultNodeEnv, Value: "1"})
+	}
+	if nativeStaticInstalls(o) {
+		env = append(env, corev1.EnvVar{Name: NativeInstallNarrationEnv, Value: NativeInstallNarrationFile})
 	}
 	mounts := []corev1.VolumeMount{
 		{Name: "native-build", MountPath: "/native"},

@@ -80,8 +80,8 @@ func nativePodLog(t *testing.T, o Options, cache *cacheScriptRig, narration, tra
 
 	resolver := containerByName(spec.InitContainers, nativeResolveContainer)
 	var resolved bytes.Buffer
-	SayNativeNarration(narration, true, retarget.Replace(envValue(resolver.Env, NativeCacheTransferEnv)),
-		retarget.Replace(NativeNarrationFile), &resolved)
+	SayNativeNarration(narration, true, retarget.Replace(envValue(resolver.Env, NativeInstallNarrationEnv)),
+		retarget.Replace(envValue(resolver.Env, NativeCacheTransferEnv)), retarget.Replace(NativeNarrationFile), &resolved)
 
 	bk := cachePhaseIn(&spec, buildkitPhase)
 	script := retarget.Replace(scriptOf(t, bk))
@@ -276,35 +276,45 @@ func TestADeferredNarrationNeverClassifiesAFailure(t *testing.T) {
 }
 
 // SayNativeNarration leaves the narration for the buildkit phase only when
-// cache-restore left its totals and the phase succeeded; otherwise the
-// resolve phase prints it, as before w8/429.
+// the phase succeeded and either the build installs a static site's
+// dependencies (w41/029), which takes it to the install's file, or
+// cache-restore left its totals; otherwise the resolve phase prints it, as
+// before w8/429.
 func TestSayNativeNarrationWaitsOnlyForARestoredCache(t *testing.T) {
 	const narration = "==> Using Node.js version 24.22.1 (default)\n"
 	dir := t.TempDir()
-	transfer, file := filepath.Join(dir, "transfer"), filepath.Join(dir, "narration")
+	transfer, file, install := filepath.Join(dir, "transfer"), filepath.Join(dir, "narration"), filepath.Join(dir, "install-narration")
 	writeFile(t, transfer, "0 13 1\n")
+	unwritable := filepath.Join(dir, "absent", "install-narration")
 	for _, tc := range []struct {
-		name           string
-		ok             bool
-		transfer, file string
-		deferred       bool
+		name                    string
+		ok                      bool
+		install, transfer, file string
+		left                    string // the file the narration is left in, or "" when printed now
 	}{
-		{"a restored cache", true, transfer, file, true},
-		{"a first build", true, filepath.Join(dir, "absent"), file, false},
-		{"a build that keeps no cache", true, "", file, false},
-		{"a failed phase", false, transfer, file, false},
-		{"a file that cannot be written", true, transfer, filepath.Join(dir, "absent", "narration"), false},
+		{"a restored cache", true, "", transfer, file, file},
+		{"a first build", true, "", filepath.Join(dir, "absent"), file, ""},
+		{"a build that keeps no cache", true, "", "", file, ""},
+		{"a failed phase", false, "", transfer, file, ""},
+		{"a file that cannot be written", true, "", transfer, filepath.Join(dir, "absent", "narration"), ""},
+		{"a static site's install", true, install, "", file, install},
+		{"a static site's install after a restored cache", true, install, transfer, file, install},
+		{"a static site's failed phase", false, install, transfer, file, ""},
+		{"an install file that cannot be written", true, unwritable, "", file, ""},
+		{"an install file that cannot be written after a restored cache", true, unwritable, transfer, file, file},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			_ = os.Remove(file)
+			_, _ = os.Remove(file), os.Remove(install)
 			var stdout bytes.Buffer
-			SayNativeNarration(narration, tc.ok, tc.transfer, tc.file, &stdout)
-			left, _ := os.ReadFile(file)
-			if tc.deferred && (stdout.Len() != 0 || string(left) != narration) {
-				t.Errorf("stdout %q, file %q; want the narration left in the file alone", stdout.String(), left)
+			SayNativeNarration(narration, tc.ok, tc.install, tc.transfer, tc.file, &stdout)
+			for _, f := range []string{file, install} {
+				left, _ := os.ReadFile(f)
+				if want := map[bool]string{true: narration}[f == tc.left]; string(left) != want {
+					t.Errorf("%s holds %q, want %q", filepath.Base(f), left, want)
+				}
 			}
-			if !tc.deferred && (stdout.String() != narration || len(left) != 0) {
-				t.Errorf("stdout %q, file %q; want the narration printed now", stdout.String(), left)
+			if want := map[bool]string{true: narration}[tc.left == ""]; stdout.String() != want {
+				t.Errorf("stdout %q, want %q", stdout.String(), want)
 			}
 		})
 	}
@@ -345,7 +355,7 @@ func TestTheResolvePhaseSeesOnlyWhetherTheCacheWasRestored(t *testing.T) {
 // cached), with no Node.js version or docs lines, matching Render's
 // Anaxagorius/S.I.R.E.#24 and Ali5829511/N-M#17/#19/#22. A static site with a
 // build command, or a no-build static site with an explicit Node pin, keeps
-// the Node.js version and docs lines.
+// the Node.js version and docs lines, after the install's line (w41/029).
 func TestNoBuildStaticSiteOmitsDefaultNodeLinesBetweenCheckoutAndInstall(t *testing.T) {
 	repo, head := cloneFixture(t)
 	install := []string{"==> Installing dependencies with npm...", "added 3 packages, and audited 4 packages in 1s", nativeStaticInstallDone}
@@ -407,7 +417,9 @@ func TestNoBuildStaticSiteOmitsDefaultNodeLinesBetweenCheckoutAndInstall(t *test
 		t.Fatalf("warm unpinned no-build static site:\n got: %q", gotWarm)
 	}
 
-	// Explicit Node pin on a no-build static site keeps the version and docs lines.
+	// Explicit Node pin on a no-build static site keeps the version and docs
+	// lines, after the install's line, where a build command's site has them
+	// (w41/029).
 	nodeVersion := func(line string) string {
 		l, _ := nativeToolchains[nativeNodeRuntime].find(line)
 		return l.version
@@ -416,9 +428,9 @@ func TestNoBuildStaticSiteOmitsDefaultNodeLinesBetweenCheckoutAndInstall(t *test
 	wantPinned := []string{
 		"==> Cloning from file://" + repo,
 		"==> Checking out commit " + head + " in branch main",
+		"==> Installing dependencies with npm...",
 		"==> Using Node.js version " + nodeVersion("22") + " via environment variable NODE_VERSION",
 		"==> Docs on specifying a Node.js version: https://render.com/docs/node-version",
-		"==> Installing dependencies with npm...",
 		"==> Empty build command; skipping build",
 		"==> Uploading build...",
 	}
@@ -426,20 +438,153 @@ func TestNoBuildStaticSiteOmitsDefaultNodeLinesBetweenCheckoutAndInstall(t *test
 		t.Fatalf("pinned no-build static site:\n got: %q\nwant: %q", gotPinned, wantPinned)
 	}
 
-	// Static site WITH a build command keeps the default Node.js version and docs lines.
+	// Static site WITH a build command keeps the default Node.js version and
+	// docs lines, after the install's line (w41/029).
 	withBuild := noBuild
 	withBuild.BuildCommand = "npm run build"
 	gotWithBuild := runCase(t, withBuild, nil, false)
 	wantWithBuild := []string{
 		"==> Cloning from file://" + repo,
 		"==> Checking out commit " + head + " in branch main",
+		"==> Installing dependencies with npm...",
 		"==> Using Node.js version " + nodeVersion("24") + " (default)",
 		"==> Docs on specifying a Node.js version: https://render.com/docs/node-version",
-		"==> Installing dependencies with npm...",
 		"==> Running build command 'npm run build'...",
 		"==> Uploading build...",
 	}
 	if !slices.Equal(gotWithBuild, wantWithBuild) {
 		t.Fatalf("static site with build command:\n got: %q\nwant: %q", gotWithBuild, wantWithBuild)
+	}
+}
+
+// w41/029: a static site's build that installs its dependencies names its
+// Node.js version where Render's log does, after the install's opening line
+// and before the manager's output: `==> Installing dependencies with pnpm...`,
+// then `==> Using Node.js version 22.16.0 (default)` and the docs line
+// (Roman-De-Las-Heras/Portfolio#19, after a restored cache's line;
+// failagainfailbetter/beatflow#4), and npm's the same
+// (Dmengine/multivendorBackendAPI#16, dukens11-create/Flupflap#8). The
+// install step's real output, run with stand-in managers, goes through the
+// whole pod. A step that opens with another line (SKIP_INSTALL_DEPS=true,
+// Bundler alone), a cached step, an install that ends the build and a
+// failure before the step still name the versions once, before what
+// follows, as the resolve phase did.
+func TestAStaticSiteNamesItsNodeVersionAfterTheInstallLine(t *testing.T) {
+	if exec.Command("bash", "-c", "type mapfile").Run() != nil {
+		t.Skip("needs bash 4 or later, as every toolchain image has")
+	}
+	repo, head := cloneFixture(t)
+	script := filepath.Join(t.TempDir(), "install-deps")
+	writeFile(t, script, nativeStaticInstallScript)
+	// installed is the install step's output in a tree of files, each tool a
+	// stand-in that says it ran and exits with status.
+	installed := func(t *testing.T, status string, env []string, files ...string) []string {
+		t.Helper()
+		stubs, src := t.TempDir(), t.TempDir()
+		for _, tool := range []string{"npm", "yarn", "pnpm", "bundle"} {
+			if err := os.WriteFile(filepath.Join(stubs, tool), []byte("#!/bin/sh\necho '"+tool+" ran'\nexit "+status+"\n"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for _, name := range files {
+			writeFile(t, filepath.Join(src, name), "{}")
+		}
+		cmd := exec.Command("bash", script)
+		cmd.Dir, cmd.Env = src, append([]string{"PATH=" + stubs + ":/usr/bin:/bin"}, env...)
+		out, err := cmd.CombinedOutput()
+		if (err == nil) != (status == "0") {
+			t.Fatalf("install step = %v, want its tools' status %s:\n%s", err, status, out)
+		}
+		return strings.Split(strings.TrimSuffix(string(out), "\n"), "\n")
+	}
+	narration := nodeNarration(t)
+	using, docs := "==> Using Node.js version ", "==> Docs on specifying a Node.js version: https://render.com/docs/node-version"
+	checkout := []string{"==> Cloning from file://" + repo, "==> Checking out commit " + head + " in branch main"}
+	warm := []string{"==> Downloading cache...", checkout[0], checkout[1], "==> Downloaded "}
+	command := "==> Running build command 'npm run build'..."
+	uploading := "==> Uploading build..."
+	npm, pnpm, yarn := []string{"package.json", "package-lock.json"}, []string{"package.json", "pnpm-lock.yaml"}, []string{"package.json", "yarn.lock"}
+	for _, tc := range []struct {
+		name   string
+		warm   bool
+		output []string // the step's output, before the command's
+		end    string   // how the step ends (nativeRunTranscript), or "" for a failure before it
+		want   []string // the log's lines from the first, each by its start: `==>` lines and the tools' own
+		fails  bool     // the phase fails
+	}{
+		{name: "npm", output: installed(t, "0", nil, npm...), end: "DONE",
+			want: append(checkout, "==> Installing dependencies with npm...", using, docs, "npm ran", command, "built", uploading)},
+		{name: "pnpm after a restored cache", warm: true, output: installed(t, "0", nil, pnpm...), end: "DONE",
+			want: append(warm, "==> Installing dependencies with pnpm...", using, docs, "pnpm ran", command, "built", uploading)},
+		{name: "Yarn", output: installed(t, "0", nil, yarn...), end: "DONE",
+			want: append(checkout, "==> Installing dependencies with Yarn...", using, docs, "yarn ran", command, "built", uploading)},
+		{name: "SKIP_INSTALL_DEPS=true", output: installed(t, "0", []string{"SKIP_INSTALL_DEPS=true"}, npm...), end: "DONE",
+			want: append(checkout, using, docs, "==> Skipping dependency installation (SKIP_INSTALL_DEPS=true)", command, "built", uploading)},
+		{name: "Bundler alone", output: installed(t, "0", nil, "Gemfile"), end: "DONE",
+			want: append(checkout, using, docs, "==> Installing dependencies with bundler...", "bundle ran", command, "built", uploading)},
+		{name: "a cached step", end: "CACHED",
+			want: append(checkout, using, docs, command, "==> Reusing the cached result", uploading)},
+		{name: "an install that ends the build", output: installed(t, "1", nil, npm...), end: "1", fails: true,
+			want: append(checkout, "==> Installing dependencies with npm...", using, docs, "npm ran")},
+		{name: "a failure before the step", fails: true,
+			want: append(checkout, using, docs, "==> Preparing the build failed: digest mismatch", "==> error: failed to solve: digest mismatch")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			o := cachedNativeOptions(repo)
+			o.StaticSite, o.Runtime, o.StartCommand, o.BuildCommand, o.StaticPublishPath = true, "", "", "npm run build", "dist"
+			if !nativeStaticInstalls(o) {
+				t.Fatal("the site no longer installs its dependencies")
+			}
+			cache := newCacheScriptRig(t)
+			if tc.warm {
+				spec := s3Spec(o)
+				cache.writeLayout(cache.out)
+				writeFile(t, filepath.Join(cache.xout, xdgCacheObject), "archive bytes")
+				if out, err := cache.run(cachePhaseIn(&spec, cacheSavePhase)); err != nil {
+					t.Fatalf("an earlier build's cache-save: %v\n%s", err, out)
+				}
+			}
+			transcript := hugoDigestMismatch + "\n"
+			if tc.end != "" {
+				output := tc.output
+				if tc.end == "DONE" {
+					output = append(slices.Clone(output), "built")
+				}
+				transcript = nativeRunTranscript(o, output, tc.end)
+			}
+			var env []string
+			if tc.fails {
+				env = append(env, "FAKE_BUILD_RC=1")
+			}
+			log, exit := nativePodLog(t, o, cache, narration, transcript, env...)
+			if (exit != 0) != tc.fails {
+				t.Fatalf("exit %d, want a failure: %v:\n%s", exit, tc.fails, log)
+			}
+			var got []string
+			for line := range strings.SplitSeq(shown(log), "\n") {
+				if strings.HasPrefix(line, "==> ") || strings.HasSuffix(line, " ran") || line == "built" {
+					got = append(got, line)
+				}
+			}
+			if len(got) != len(tc.want) {
+				t.Fatalf("the log's lines are\n%q\nwant them to start with\n%q", got, tc.want)
+			}
+			for i, want := range tc.want {
+				if !strings.HasPrefix(got[i], want) {
+					t.Fatalf("line %d is %q, want %q; the log's lines:\n%s", i, got[i], want, strings.Join(got, "\n"))
+				}
+			}
+			if n := strings.Count(log, narration); n != 1 {
+				t.Errorf("the narration is in the log %d times:\n%s", n, log)
+			}
+		})
+	}
+
+	// A service installs nothing first, and its resolve phase is told of no
+	// install to wait for.
+	service := cachedNativeOptions(repo)
+	spec := s3Spec(service)
+	if got := envValue(containerByName(spec.InitContainers, nativeResolveContainer).Env, NativeInstallNarrationEnv); got != "" {
+		t.Errorf("a service's resolve phase leaves its narration for an install, in %q", got)
 	}
 }
