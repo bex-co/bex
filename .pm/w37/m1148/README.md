@@ -1,6 +1,6 @@
 # w37 · m1148 — A web service's upload is held at the edge until it is whole, and cut after 15 seconds of silence, as on Render
 
-**Worker:** worker37 **Goal:** a client uploading to a web service meets Render's edge on bex. The app receives the request only once the whole body has arrived. A client that sends nothing for 15 seconds, mid-headers or mid-body, loses the connection with no answer. A steady upload is not cut at 6,000 seconds: Render's edge passed on one that took 6,235. Today bex streams the body to the app as it arrives, keeps a silent upload open for up to an hour, and ends every request at 6,000 seconds. **Status:** todo (t001, t002, t005 done; t003's hold ships, its alert follows)
+**Worker:** worker37 **Goal:** a client uploading to a web service meets Render's edge on bex. The app receives the request only once the whole body has arrived. A client that sends nothing for 15 seconds, mid-headers or mid-body, loses the connection with no answer. A steady upload is not cut at 6,000 seconds: Render's edge passed on one that took 6,235. Today bex streams the body to the app as it arrives, keeps a silent upload open for up to an hour, and ends every request at 6,000 seconds. **Status:** todo (t001, t002, t003, t005, t006 done)
 
 ## Tasks (in order)
 
@@ -8,10 +8,10 @@
 | ----------------- | -------------------------------------------------------------------- | ----- | ---------------- |
 | [t001](done/t001.md) | Measure the rest of Render's upload edge that the build needs — **DONE** | 1h    | —                |
 | [t002](done/t002.md) | The tenant edge cuts a request whose client is silent for 15 seconds — **DONE** | 1h30m | t001             |
-| [t003](t003.md) | The tenant edge holds a request until its body is whole | 2h    | t001             |
+| [t003](done/t003.md) | The tenant edge holds a request until its body is whole — **DONE** | 2h    | t001             |
 | [t004](t004.md) | Live check in `bex-canary`                                           | 30m   | t002, t003       |
 | [t005](done/t005.md) | Simplify — **DONE** | 20m   | t002, t003       |
-| [t006](t006.md) | Test coverage | 45m   | t002, t003       |
+| [t006](done/t006.md) | Test coverage — **DONE** | 45m   | t002, t003       |
 | [t007](t007.md) | Closeout                                                             | 10m   | t004, t005, t006 |
 
 Total: **7 tasks, ~6h15m** (t001's 3-hour Render run in the background).

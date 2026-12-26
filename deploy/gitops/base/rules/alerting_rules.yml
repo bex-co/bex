@@ -3259,6 +3259,29 @@ groups:
         annotations:
           summary: "Traefik is serving >5% 5xx responses"
           description: "Over 5% of edge requests have been 5xx for >10m (with meaningful traffic). Debug: kubectl -n traefik logs deploy/traefik; check upstream service health and recent deploys."
+      # The edge holds a request body until it is whole, as Render's edge does,
+      # in memory and on each edge pod's 3Gi scratch volume (w37/m1148, the
+      # edge plugin's hold.go). The plugin keeps under 2 GiB on the volume, so
+      # it cannot fill; what fills is that room, and past it a body goes on to
+      # its app as it arrives, as before the hold.
+      - alert: EdgeRequestHoldNearlyFull
+        expr: |
+          max by (pod, store) (bex_edge_hold_bytes / on (pod, store) bex_edge_hold_limit_bytes) > 0.8
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "An edge pod's room for held request bodies is over 80% full"
+          description: "Edge pod {{ $labels.pod }} has held more than 80% of its {{ $labels.store }} room for request bodies for 10m. Past it, uploads reach their apps before they are whole. Debug: kubectl -n traefik get pods -o wide; sum by (pod) (rate(traefik_service_requests_total[5m])); raise holdPodDisk and the bex-request-hold sizeLimit together, within the platform nodes' disk margin."
+      - alert: EdgeRequestHoldOverflowing
+        expr: |
+          sum by (pod) (increase(bex_edge_hold_overflows_total[30m])) > 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "The edge passed request bodies on before they were whole"
+          description: "Edge pod {{ $labels.pod }} ran out of room for held request bodies, a workspace's share or the pod's, and sent {{ $value }} bodies on as they arrived in the last 30m. Render's edge holds every body up to 5000 MiB. Debug: bex_edge_hold_bytes by pod and store; kubectl -n traefik logs -l app.kubernetes.io/name=traefik."
   - name: log-delivery
     rules:
       # Independent node inventory: a disappeared collector must remain expected.

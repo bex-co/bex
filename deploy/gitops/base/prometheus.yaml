@@ -626,6 +626,30 @@ spec:
                   - source_labels: [__name__]
                     regex: bex_websocket_(egress_bytes_total|ingress_bytes_total|meter_healthy|meter_process_start_time_seconds)|bex_http_request_starts_total
                     action: keep
+              # The edge plugin's room for held request bodies (w37/m1148):
+              # what each edge pod holds against its room, read by the
+              # EdgeRequestHold* alerts.
+              - job_name: traefik-request-hold
+                scrape_interval: 30s
+                kubernetes_sd_configs:
+                  - role: pod
+                    namespaces:
+                      names: [traefik]
+                relabel_configs:
+                  - source_labels:
+                      - __meta_kubernetes_pod_label_app_kubernetes_io_name
+                      - __meta_kubernetes_pod_ready
+                    action: keep
+                    regex: traefik;true
+                  - source_labels: [__meta_kubernetes_pod_ip]
+                    target_label: __address__
+                    replacement: ${1}:9102
+                  - source_labels: [__meta_kubernetes_pod_name]
+                    target_label: pod
+                metric_relabel_configs:
+                  - source_labels: [__name__]
+                    regex: bex_edge_hold_(bytes|limit_bytes|overflows_total)
+                    action: keep
               # cAdvisor: the raw series behind bex-api's cpu/memory/instance-count
               # history. Node SD, scraped THROUGH the apiserver proxy
               # (/api/v1/nodes/<node>/proxy/metrics/cadvisor) rather than the

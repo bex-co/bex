@@ -4575,6 +4575,44 @@ dashboards:
                  "legendFormat": "disk service images pulled ahead"
                 }
               ]
+            },
+            {
+             "id": 40,
+             "type": "timeseries",
+             "title": "Edge request-body hold",
+             "description": "Each edge pod's room for request bodies it holds until they are whole, as Render's edge does (w37/m1148, the edge plugin's hold.go): the share of its memory and disk room in use, against EdgeRequestHoldNearlyFull's 80% line.",
+             "gridPos": { "h": 8, "w": 12, "x": 0, "y": 196 },
+             "datasource": { "type": "prometheus", "uid": "prometheus" },
+             "fieldConfig": {
+               "defaults": { "unit": "percentunit", "min": 0, "max": 1 },
+               "overrides": []
+              },
+             "targets": [
+                {
+                 "refId": "A",
+                 "expr": "max by (pod, store) (bex_edge_hold_bytes / on (pod, store) bex_edge_hold_limit_bytes)",
+                 "legendFormat": "{{pod}} {{store}} room in use"
+                }
+              ]
+            },
+            {
+             "id": 41,
+             "type": "timeseries",
+             "title": "Edge request bodies passed on before whole",
+             "description": "Bodies each edge pod sent on to their apps as they arrived because a room ran out, a workspace's share or the pod's, over 30m (EdgeRequestHoldOverflowing). Render's edge holds every body to 5,000 MiB.",
+             "gridPos": { "h": 8, "w": 12, "x": 12, "y": 196 },
+             "datasource": { "type": "prometheus", "uid": "prometheus" },
+             "fieldConfig": {
+               "defaults": { "unit": "short", "min": 0 },
+               "overrides": []
+              },
+             "targets": [
+                {
+                 "refId": "A",
+                 "expr": "sum by (pod) (increase(bex_edge_hold_overflows_total[30m]))",
+                 "legendFormat": "{{pod}}"
+                }
+              ]
             }
           ]
         }
