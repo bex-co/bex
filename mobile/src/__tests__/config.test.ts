@@ -1,3 +1,7 @@
+import { execFileSync } from "child_process";
+import fs from "fs";
+import path from "path";
+
 import appConfig from "../../app.json";
 import packageJson from "../../package.json";
 
@@ -57,5 +61,34 @@ describe("mobile configuration", () => {
     expect(association).not.toContain("http:");
     expect(association).not.toContain("bex:");
     expect(association).not.toContain("*");
+  });
+
+  it("keeps the app out of Android backups and its data out of a phone transfer", () => {
+    // What `expo prebuild` writes into the manifest, every plugin included.
+    const { _internal } = JSON.parse(
+      execFileSync(
+        process.execPath,
+        ["node_modules/expo/bin/cli", "config", "--type=introspect", "--json"],
+        { encoding: "utf8", env: { ...process.env, EXPO_OFFLINE: "1" } },
+      ),
+    );
+    const application =
+      _internal.modResults.android.manifest.manifest.application[0].$;
+    expect(application["android:allowBackup"]).toBe("false");
+    // From Android 12 on, these rules from expo-secure-store, not `allowBackup`,
+    // decide what a transfer to a new phone copies.
+    expect(application["android:dataExtractionRules"]).toBe(
+      "@xml/secure_store_data_extraction_rules",
+    );
+    const rules = fs.readFileSync(
+      path.resolve(
+        "node_modules/expo-secure-store/android/src/main/res/xml/secure_store_data_extraction_rules.xml",
+      ),
+      "utf8",
+    );
+    const transfer = rules.split("<device-transfer>")[1] ?? "";
+    expect(transfer.match(/<include [^>]*>/g)).toEqual([
+      '<include domain="sharedpref" path="."/>',
+    ]);
   });
 });

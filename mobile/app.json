@@ -22,6 +22,7 @@
       "package": "co.bex.mobile",
       "googleServicesFile": "./google-services.json",
       "versionCode": 4,
+      "allowBackup": false,
       "adaptiveIcon": {
         "foregroundImage": "./src/assets/images/icon.png",
         "backgroundColor": "#000000"
