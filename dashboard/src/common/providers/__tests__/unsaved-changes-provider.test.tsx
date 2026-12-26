@@ -1,4 +1,4 @@
-import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import {
@@ -11,8 +11,9 @@ import {
   createRouter,
   type RouterHistory,
 } from "@tanstack/react-router";
-import i18n, { ensureLanguage } from "@/i18n/init";
+import i18n from "@/i18n/init";
 import { EditableFieldRow } from "@/features/services/components/editable-field-row";
+import { loadLanguagesBeforeAll } from "@/test/languages";
 import { editedFieldsPhrase } from "../unsaved-changes-context";
 import { UnsavedChangesProvider } from "../unsaved-changes-provider";
 
@@ -333,11 +334,7 @@ describe("Discard unsaved changes? (w3/118)", () => {
 });
 
 describe("the edited fields, as each language names them (w3/118)", () => {
-  beforeAll(async () => {
-    for (const lang of ["de", "es", "ja", "ko", "pt", "ru"]) {
-      await ensureLanguage(lang);
-    }
-  });
+  loadLanguagesBeforeAll(["de", "es", "ja", "ko", "pt", "ru"]);
 
   const phrase = (lng: string, labels: string[]) =>
     editedFieldsPhrase(

@@ -1,7 +1,8 @@
-import { beforeAll, describe, expect, it } from "vitest";
-import i18n, { ensureLanguage } from "@/i18n/init";
+import { describe, expect, it } from "vitest";
+import i18n from "@/i18n/init";
 import { SUPPORTED_LANGUAGES } from "@/i18n/config";
 import { goPackageConstants, goStringConstant } from "@/test/go-source";
+import { loadLanguagesBeforeAll } from "@/test/languages";
 import {
   CATEGORY_LABEL_KEYS,
   CHARGE_LABEL_KEYS,
@@ -63,12 +64,7 @@ describe("the kinds bex-api declares", () => {
 });
 
 describe("the charge tree's labels", () => {
-  // Eight languages' catalogs, hundreds of modules each, go through the
-  // transform here: about 9s on its own on an arm64 dev host, so the default
-  // 10s hook budget timed it out whenever the host was busy (w37/035's gate).
-  beforeAll(async () => {
-    for (const lang of SUPPORTED_LANGUAGES) await ensureLanguage(lang);
-  }, 60_000);
+  loadLanguagesBeforeAll();
 
   it("name every usage kind", () => {
     for (const [name, { value }] of usageKinds) {

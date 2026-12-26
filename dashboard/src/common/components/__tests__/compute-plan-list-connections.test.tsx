@@ -1,7 +1,8 @@
-import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { act, render, screen } from "@testing-library/react";
-import i18n, { ensureLanguage } from "@/i18n/init";
+import i18n from "@/i18n/init";
 import { SUPPORTED_LANGUAGES } from "@/i18n/config";
+import { loadLanguagesBeforeAll } from "@/test/languages";
 import { ComputePlanList, type ComputePlanTier } from "../compute-plan-list";
 
 // w6/m459: a Key Value plan card states its connection limit on a line of its
@@ -48,9 +49,7 @@ function renderGrid() {
 const card = (name: RegExp) => screen.getByRole("radio", { name });
 
 describe("ComputePlanList connection limit", () => {
-  beforeAll(async () => {
-    for (const lang of SUPPORTED_LANGUAGES) await ensureLanguage(lang);
-  });
+  loadLanguagesBeforeAll();
   afterEach(async () => {
     await act(() => i18n.changeLanguage("en"));
   });

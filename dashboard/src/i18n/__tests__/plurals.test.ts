@@ -1,5 +1,6 @@
-import { describe, it, expect, afterEach, beforeAll } from "vitest";
-import i18n, { ensureLanguage } from "@/i18n/init";
+import { describe, it, expect, afterEach } from "vitest";
+import i18n from "@/i18n/init";
+import { loadLanguagesBeforeAll } from "@/test/languages";
 
 // THE pluralization convention (w6/062) — copy this pattern for any new
 // count-bearing string:
@@ -55,11 +56,7 @@ describe("pluralization convention (native _one/_other)", () => {
 // enforces the key shapes); these prove i18next selects them from the real
 // catalogs. Each is a lazy chunk, registered the way the app does it.
 describe("pluralization in languages with other plural categories", () => {
-  beforeAll(async () => {
-    for (const lang of ["ru", "es", "pt", "de", "ja", "ko"]) {
-      await ensureLanguage(lang);
-    }
-  });
+  loadLanguagesBeforeAll(["ru", "es", "pt", "de", "ja", "ko"]);
 
   const count = (lng: string, n: number) =>
     i18n.t("deploys.listCount", { count: n, lng });

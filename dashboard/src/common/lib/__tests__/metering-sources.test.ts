@@ -1,16 +1,15 @@
-import { beforeAll, describe, expect, it } from "vitest";
-import i18n, { ensureLanguage } from "@/i18n/init";
+import { describe, expect, it } from "vitest";
+import i18n from "@/i18n/init";
 import { SUPPORTED_LANGUAGES } from "@/i18n/config";
 import { goStringConstantsWithPrefix, readRepoText } from "@/test/go-source";
+import { loadLanguagesBeforeAll } from "@/test/languages";
 import {
   METERING_SOURCE_LABEL_KEYS,
   meteringSourceNames,
 } from "@/common/lib/metering-sources";
 
 describe("metering source names", () => {
-  beforeAll(async () => {
-    for (const lang of SUPPORTED_LANGUAGES) await ensureLanguage(lang);
-  }, 60_000);
+  loadLanguagesBeforeAll();
 
   it("cover every source bex-api can report, and no other", () => {
     // The rest of the prefix is a source's health, which no client is sent.
