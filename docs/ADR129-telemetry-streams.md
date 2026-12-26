@@ -54,7 +54,26 @@ bex already holds the data per workspace: Alloy ships every pod's lines into Lok
 | LaunchDarkly | `syslog.observability.app.launchdarkly.com`, `syslog.observability.app.eu.launchdarkly.com` (34302) | The client-side ID as APP-NAME and as MSGID, as Render's own example line is quoted there (`<0>1 … test-service YOUR_CLIENT_SIDE_ID 74440 YOUR_CLIENT_SIDE_ID - hello`); no structured data. | [LaunchDarkly syslog drain](https://launchdarkly.com/docs/home/observability/syslog-log-drain) |
 | Papertrail and every other host | any | A token of 32 or fewer SD-safe bytes (printable ASCII but space, `=`, `]`, `"`) is the structured-data element `[<token>]` as before; any other token goes whole in front of the message after a `-` structured data, never cut or stripped. Papertrail takes no token. | RFC 5424 |
 
-`TestEachProviderReadsTheTokenWhereItsFormatPutsIt` sends a line to each host through a `Sender` and a recording TLS receiver and compares the bytes; `TestDefaultDialectKeepsItsBytes` pins the default line. **Not verified:** a live account at any of the five (w6/266 keeps that), whether New Relic and Sumo Logic keep the key out of the stored message, and that Sumo Logic accepts `@41123` appended by bex. The forwarder was not walked on dev-2 against a local receiver (t005): see the milestone.
+`TestEachProviderReadsTheTokenWhereItsFormatPutsIt` sends a line to each host through a `Sender` and a recording TLS receiver and compares the bytes; `TestDefaultDialectKeepsItsBytes` pins the default line. **Not verified:** a live account at any of the five (w6/266 keeps that), whether New Relic and Sumo Logic keep the key out of the stored message, and that Sumo Logic accepts `@41123` appended by bex.
+
+**Walked on dev-2 (w2/m1101/t005, 2026-12-26).** The `cmd/log-forwarder` binary built at `2862080eb1` read dev-2's settings from Postgres, each token from OpenBao as its own `bex-log-forwarder` role, a busybox web service's lines from Loki and its App object, and sent them to a recording TLS receiver under each provider's host. bex-api (`133d325958`; its log stream and forwarder code is the same at `2862080eb1`) took each endpoint and a dummy token of the provider's length on the owner `PUT`, one after another. The forwarder ran unchanged in a Linux container whose hosts file put every provider host on the receiver, at an address in a public range on a Docker network of the walk's own, so its public-only dialer (D3) dialed it, and it checked the receiver's certificate for each host against the walk's CA given as `SSL_CERT_FILE`. The one change from production: it read App objects with dev-2's own kubeconfig, since the shared cluster has no `bex-log-forwarder-read` binding. 59 lines arrived, every one octet-counted and every token whole: New Relic's 40 bytes, Sumo Logic's 64 with `@41123` appended, SolarWinds' 43 with `@41058` appended, Coralogix's 35 and LaunchDarkly's 24. One captured line per host, with the token replaced by its length, the service's name by `<service>` and the busybox line by `<line N>`:
+
+```text
+logs7.papertrailapp.com:12345 (no token)
+<6>1 2026-12-26T14:42:11.288918179Z <service> web-jgx8s - srv-dcnrmp9jg4r7qg0bg430 - <line 4>
+newrelic.syslog.nr-data.net:6514
+<6>1 2026-12-26T14:42:41.395531263Z <service> web-jgx8s - srv-dcnrmp9jg4r7qg0bg430 - nrLicenseKey=<40 bytes> <line 14>
+syslog.collection.us2.sumologic.com:6514
+<6>1 2026-12-26T14:43:11.416073179Z <service> web-jgx8s - srv-dcnrmp9jg4r7qg0bg430 - <64 bytes>@41123 <line 24>
+syslog.collector.na-01.cloud.solarwinds.com:6514
+<6>1 2026-12-26T14:43:41.539317054Z <service> web-jgx8s - srv-dcnrmp9jg4r7qg0bg430 [<43 bytes>@41058] <line 34>
+syslog.eu2.coralogix.com:6514
+<6>1 2026-12-26T14:44:11.600629596Z <service> web-jgx8s - srv-dcnrmp9jg4r7qg0bg430 [coralogix@1 private_key="<35 bytes>" application_name="<service>" subsystem_name="web"] <line 44>
+syslog.observability.app.launchdarkly.com:34302
+<6>1 2026-12-26T14:44:41.693874679Z <service> <24 bytes> - <24 bytes> - <line 54>
+```
+
+The service, its workspace and the user the walk signed in as were dev-2's own `(disposable)` fixtures, each deleted afterwards and checked gone (`404`).
 
 **Checked against Render's Terraform provider (w22/m1041).** `TestTerraformProviderTelemetryReplay` (`internal/api`) replays the bodies the pinned provider sends for `render_log_stream`, `log_stream_override` (a service, a Key Value, a Postgres and its read replica) and `render_metrics_stream`, and compares each answer with the provider's recording of Render. The provider's own tests grade it live: on dev-10 at `f797d0b59c` the log stream and metrics stream tests pass, and every test that sets `log_stream_override` gets past it ([checklist § Runs](terraform-compatibility-checklist.md#runs), Run Q).
 
