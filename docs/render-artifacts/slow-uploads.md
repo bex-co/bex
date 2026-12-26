@@ -64,7 +64,7 @@ Render's edge ends a request whose client sends nothing for 15 s. That holds mid
 
 ## What the build copies (w37/m1148)
 
-Measured on 2026-12-26 for [w37/m1148](../../.pm/w37/m1148/README.md)'s first task, with a second Free web service in the disposable Render test workspace (`qa-20261226-m1148-upload`, (disposable), its ids left out), the same image, script and Docker Command as above. The script also records the framing headers the origin got. The client is the HTTP/1.1 one above, which now notes how the connection ended (`close_notify`, an end without it, or a reset), and a minimal HTTP/2 client that reads every frame while it waits, answering `SETTINGS` and `PING`. A poller read `GET /status` every 60 s.
+Measured on 2026-12-26 for [w37/m1148](../../.pm/w37/blocked/m1148/README.md)'s first task, with a second Free web service in the disposable Render test workspace (`qa-20261226-m1148-upload`, (disposable), its ids left out), the same image, script and Docker Command as above. The script also records the framing headers the origin got. The client is the HTTP/1.1 one above, which now notes how the connection ended (`close_notify`, an end without it, or a reset), and a minimal HTTP/2 client that reads every frame while it waits, answering `SETTINGS` and `PING`. A poller read `GET /status` every 60 s.
 
 ### The largest body
 
@@ -129,6 +129,16 @@ A 1 KiB/5 s trickle sized for 6,600 s started at 14:56:26Z. An edge roll, someon
 
 The fixture lived 66 minutes, from 14:46Z, and answered `404` once deleted at 15:52Z.
 
+### The rerun (2026-12-26, 19:23Z)
+
+Production's pin `774949a27ce0` carried `138b5afdcb`, so the fixture's redirect named its workspace for its share of the hold. No deploy was queued, and the next push deploy could start no earlier than 22:01Z. The run waited for the edge change that was pending, bex.18, whose pods started at 19:21:57Z. The fixture was `srv-dco17009uhjc73bt7rkg` ((disposable), Free, the same image and script), created 19:20:32Z.
+
+A 1 KiB/5 s trickle sized for 6,600 s (`Content-Length` 1,352,704) started at 19:23:57Z, with `GET /status` every 60 s on its own connection. It ended at 4,520.16 s (20:39:17Z) with an EOF and no answer, 0.16 s after its last byte, with 926,720 B sent. All 77 polls showed no record of it at the origin, and the instance never restarted.
+
+The cause was another edge roll, bex.19 (w8-routine/530), committed at 20:21:53Z. Its pods started at 20:37:59Z and were Ready by 20:38:10Z, and the old pods were stopped from 20:38:07Z. Their 60 s `preStop` and 10 s HTTP drain ended at 20:39:17Z. bex held this upload 4,520 s, which still falls short of 6,000 s. A 6,600 s upload waits for [w37/061](../../.pm/w37/061.md): the edge rolled at 14:50Z, 15:31Z, 19:21Z and 20:37Z that day.
+
+The fixture lived 80 minutes and answered `404` once deleted at 20:40:31Z.
+
 ## What differs, and who builds it
 
 1. Render's edge holds a body until it is whole, and the app then reads it at once. bex streams it to the app as it arrives. An app whose own body read has a deadline (Gunicorn's sync worker, 30 s by default) meets a slow client only on bex.
@@ -136,4 +146,4 @@ The fixture lived 66 minutes, from 14:46Z, and answered `404` once deleted at 15
 3. Render passed on an upload that took 6,235 s. bex's whole-request deadline would cut it at 6,000 s.
 4. An edge roll ends bex's in-flight requests 10 s after the old pod's preStop minute, and the edge rolled five times on 2026-12-26 by 07:30Z.
 
-[w37/m1148](../../.pm/w37/m1148/README.md) builds items 1–3. [w37/061](../../.pm/w37/061.md) builds item 4.
+[w37/m1148](../../.pm/w37/blocked/m1148/README.md) builds items 1–3. [w37/061](../../.pm/w37/061.md) builds item 4.
