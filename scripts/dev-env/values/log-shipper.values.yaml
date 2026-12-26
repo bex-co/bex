@@ -60,6 +60,13 @@ alloy:
           source_labels = ["__meta_kubernetes_pod_name"]
           target_label  = "pod"
         }
+        // The release the pod runs (`rev-<generation>`), as the prod shipper
+        // labels it: the log forwarder maps it to a Datadog line's deploy
+        // (w2/m1103).
+        rule {
+          source_labels = ["__meta_kubernetes_pod_label_app_bex_co_revision"]
+          target_label  = "revision"
+        }
         rule {
           source_labels = ["__meta_kubernetes_pod_container_name"]
           target_label  = "container"
