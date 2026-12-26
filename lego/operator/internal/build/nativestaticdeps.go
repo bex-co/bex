@@ -75,14 +75,15 @@ const (
 // environment would otherwise omit. Yarn and pnpm also refuse a stale
 // lockfile (--frozen-lockfile, given only when there is one; Yarn since
 // w41/028), and pnpm runs the version packageManager names, which bex's pnpm
-// switches to. An npm lockfile beside yarn.lock names Yarn, as Render installs
-// such a project with Yarn (w41/028). A Bun project, a Yarn 2+ project (its
-// lockfile, or packageManager naming it, which the installed Yarn 1 refuses),
-// and one whose signals name more than one manager are left to the build
-// command, with a line saying so. A Gemfile gets `bundle
-// install` from the Ruby the resolve phase adds for it (w8/m105), as Render's
-// Jekyll quickstart builds with a bare `bundle exec jekyll build`. A
-// requirements.txt gets `pip install -r requirements.txt` last, into the
+// switches to. An npm lockfile beside yarn.lock names Yarn, and beside
+// pnpm-lock.yaml pnpm, as Render installs such a project with that manager
+// (w41/028, w41/037); yarn.lock beside pnpm-lock.yaml still names two. A Bun
+// project, a Yarn 2+ project (its lockfile, or packageManager naming it, which
+// the installed Yarn 1 refuses), and one whose signals name more than one
+// manager are left to the build command, with a line saying so. A Gemfile
+// gets `bundle install` from the Ruby the resolve phase adds for it (w8/m105),
+// as Render's Jekyll quickstart builds with a bare `bundle exec jekyll build`.
+// A requirements.txt gets `pip install -r requirements.txt` last, into the
 // virtualenv the resolve phase makes with the Python it adds for it (w41/035),
 // as Render's pre-build phase installs one after the package.json and Gemfile
 // dependencies (Render community topics 417, 2021, and 6768, 2022).
@@ -125,8 +126,10 @@ javascript() {
     [[ " $managers " == *" $1 "* ]] || managers="$managers $1"
   }
   # Render installs with Yarn when yarn.lock sits beside an npm lockfile,
-  # which Yarn warns about (w41/028).
+  # which Yarn warns about (w41/028), and with pnpm when pnpm-lock.yaml does
+  # (w41/037).
   [ -e yarn.lock ] && npm_lock=yarn
+  [ -e pnpm-lock.yaml ] && npm_lock=pnpm
   for lock in npm-shrinkwrap.json package-lock.json; do [ -e "$lock" ] && signal "$npm_lock" "$lock"; done
   [ -e yarn.lock ] && signal yarn yarn.lock
   [ -e pnpm-lock.yaml ] && signal pnpm pnpm-lock.yaml

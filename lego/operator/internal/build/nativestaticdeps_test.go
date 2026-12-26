@@ -347,7 +347,8 @@ func declaringManager(t *testing.T, manager string) string {
 
 // The install step runs the one manager a project names, Yarn Classic and
 // pnpm included (w8/m90, w41/m13), Yarn for an npm lockfile beside yarn.lock
-// and frozen when locked (w41/028), and names why it leaves any other project
+// and frozen when locked (w41/028), pnpm for one beside pnpm-lock.yaml
+// (w41/037), and names why it leaves any other project
 // to the build command. A failed install, whatever its manager, ends the step
 // with its own status (w41/m13, w41/027). It runs the step's
 // own bash, with recording npm, yarn, pnpm and bundle first on PATH, so every
@@ -419,7 +420,11 @@ func TestNativeStaticInstallChoosesTheManager(t *testing.T) {
 		{name: "pnpm declared without a lockfile", files: map[string]string{"package.json": declaringManager(t, "pnpm@10.34.9")}, ran: pnpmNoLock},
 		{name: "skip true with pnpm", skip: "true", files: map[string]string{"package.json": "{}", "pnpm-lock.yaml": ""}, log: "Skipping dependency installation"},
 		{name: "pnpm and npm lockfiles", files: map[string]string{"package.json": "{}", "package-lock.json": "{}", "pnpm-lock.yaml": ""},
-			log: "more than one package manager is named (package-lock.json pnpm-lock.yaml)"},
+			ran: pnpm, log: "==> Installing dependencies with pnpm...\n"},
+		{name: "an npm shrinkwrap beside pnpm declared", files: map[string]string{"package.json": declaringManager(t, "pnpm@10.34.7"), "npm-shrinkwrap.json": "{}", "pnpm-lock.yaml": ""},
+			ran: pnpm},
+		{name: "npm declared against pnpm-lock.yaml", files: map[string]string{"package.json": declaringManager(t, "npm@10.9.0"), "package-lock.json": "{}", "pnpm-lock.yaml": ""},
+			log: "more than one package manager is named (package-lock.json pnpm-lock.yaml packageManager npm@10.9.0)"},
 		{name: "Bun", files: map[string]string{"package.json": "{}", "bun.lock": ""}, log: "this is a bun project (bun.lock)"},
 		{name: "a locked Gemfile", files: map[string]string{"Gemfile": "", "Gemfile.lock": ""}, ran: "bundle install", log: "==> Installing dependencies with bundler...\n"},
 		{name: "a Gemfile beside a skipped manager", files: map[string]string{"Gemfile": "", "package.json": "{}", "bun.lock": ""},
@@ -882,7 +887,8 @@ func TestNativeStaticInstallReportsAuditAndFunding(t *testing.T) {
 // included whatever NODE_ENV, and a Gemfile project's gems with the Ruby it
 // selects (w8/m105), before the unchanged build command — Render's Jekyll
 // quickstart included; pnpm runs the version packageManager names and
-// refuses a stale lockfile, as Yarn does beside an npm lockfile too (w41/028),
+// refuses a stale lockfile, as Yarn does beside an npm lockfile too (w41/028)
+// and pnpm installs beside one (w41/037),
 // and a failed install ends the build before its command, whatever the
 // manager; SKIP_INSTALL_DEPS=true leaves installing to the build command; a
 // project with no package.json keeps its former behavior. Opt-in: needs Docker
@@ -912,6 +918,13 @@ func TestNativeStaticBuildRunsTheInstallStep(t *testing.T) {
 	staleYarnBesideNpm := maps.Clone(yarnBesideNpm)
 	staleYarnBesideNpm["package.json"] = stalePackage
 	const pnpmBuilt = "<p>built 7.0.3 true</p>"
+	// Render's pnpm install beside an npm lockfile (w41/037): npm's lockfile
+	// pins cross-spawn 7.0.6 and pnpm's 7.0.3, and the stale case runs
+	// Roman-De-Las-Heras/Portfolio's build command, which never starts.
+	pnpmBesideNpm := withPnpm("")
+	pnpmBesideNpm["package-lock.json"] = staticDepsLock
+	stalePnpmBesideNpm := maps.Clone(pnpmBesideNpm)
+	stalePnpmBesideNpm["package.json"] = stalePackage
 	gems := map[string]string{"Gemfile": staticGemfile, "Gemfile.lock": staticGemfileLock, "committed.lock": staticGemfileLock,
 		"build.rb": staticGemBuild, ".ruby-version": "3.3.5\n"}
 	// The exact release .ruby-version names (w8/m91).
@@ -1000,6 +1013,10 @@ func TestNativeStaticBuildRunsTheInstallStep(t *testing.T) {
 		{name: "pnpm 12.0 refuses Render's flag", command: "pnpm build", src: withPnpm("pnpm@12.0.0"),
 			fails: "unexpected value 'false' for '--prod' found", installFails: true},
 		{name: "a stale pnpm lockfile is refused", command: "pnpm build", src: stalePnpm,
+			fails: `Cannot install with "frozen-lockfile" because pnpm-lock.yaml is not up to date`, installFails: true},
+		{name: "pnpm installs beside an npm lockfile", command: "npm run build", src: pnpmBesideNpm, want: pnpmBuilt,
+			log: "==> Installing dependencies with pnpm...\n"},
+		{name: "a stale pnpm lockfile beside an npm lockfile is refused", command: "npm install; npm run build", src: stalePnpmBesideNpm,
 			fails: `Cannot install with "frozen-lockfile" because pnpm-lock.yaml is not up to date`, installFails: true},
 		{name: "skip leaves pnpm to the build command", command: "pnpm build", env: map[string]string{"SKIP_INSTALL_DEPS": "true"}, src: withPnpm(""),
 			fails: "cross-env: not found"},
