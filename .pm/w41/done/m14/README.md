@@ -1,6 +1,6 @@
 # w41 · m14 — A buildpack service's Git LFS files and submodules reach its build, as a native build's do
 
-**Worker:** worker41 **Goal:** a `builder: buildpack` service builds from the same checkout as a native, static or Dockerfile build: its Git LFS files and submodules arrive, and a failed LFS download says why. **Status:** blocked (t001–t009 done in `1eb2b130f0`; t010 walks it on production once the pin carries that commit)
+**Worker:** worker41 **Goal:** a `builder: buildpack` service builds from the same checkout as a native, static or Dockerfile build: its Git LFS files and submodules arrive, and a failed LFS download says why. **Status:** done
 
 ## Tasks (in order)
 
@@ -15,8 +15,8 @@
 | [t007](done/t007.md) | Render parity — **DONE** | 30m | t006 |
 | [t008](done/t008.md) | Simplify — **DONE** | 15m | t007 |
 | [t009](done/t009.md) | Test coverage — **DONE** | 45m | t007 |
-| [t010](t010.md) | Production walk | 45m | t008, t009 |
-| [t011](t011.md) | Closeout | 10m | t010 |
+| [t010](done/t010.md) | Production walk — **DONE** | 45m | t008, t009 |
+| [t011](done/t011.md) | Closeout — **DONE** | 10m | t010 |
 
 Total: **11 tasks, about 7h55m**.
 
@@ -41,3 +41,8 @@ Total: **11 tasks, about 7h55m**.
 - **Why now:** w41/m12 closed the gap for every other builder the same day. The buildpack path is the last one that builds from LFS pointers and builds without submodules, and nothing fails to tell the user.
 - **Render parity:** included. The build's failure reason and build log are customer-facing.
 - **Re-plan after t001 (2026-12-25):** kpack's registry fetch keeps only a layer's directories and regular files, so a symbolic link would vanish from the build. t002's pack step makes each link a copy of what it points to in the repository and leaves out one that points outside it or nowhere, saying how many in the build log. t001 records the evidence; the rest of the plan stood.
+
+## Unblock and close (2026-12-26)
+
+- **Gate cleared, verified evidence.** Production's pin `86912a58e32f` (`50ad679e85`) carries `1eb2b130f0` (`git merge-base --is-ancestor 1eb2b130f0 86912a58e32f` succeeds), and `bex-api` and `bex-controller-manager` ran that pin's `bex-operator@sha256:241f9a951485…`. No decision was needed: the gate was the pin alone.
+- **Next action taken.** t010 walked production the same day: a private repository with an LFS file and a private submodule, and the same repository public and written `git@github.com:…`, reached Free `builder: buildpack` services byte for byte, with every source Job in a user namespace; a missing LFS object failed once, naming the file, and REST, GraphQL, MCP and the dashboard read it as a native build's. Every fixture is gone. t011 closed the milestone.
