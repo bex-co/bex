@@ -256,6 +256,11 @@ type Snapshot struct {
 	// held holds a rolling change billing enforcement stopped
 	// (enforceBilling under WithBillingHold).
 	held bool
+	// builds is chooseBuild's verdict: the release builds the service's
+	// repository. commit is the commit it checks out, zero when it is not
+	// known, and nil when chooseBuild did not say (releaseSource does then).
+	builds bool
+	commit *store.CommitInfo
 }
 
 type saveOnlyKey struct{}
@@ -380,11 +385,16 @@ func (s *Snapshot) Stamp(ctx context.Context, a *appv1alpha1.App, lister DeployL
 // Render it runs whatever they add up to, the running configuration included.
 // A write that stamps its own restart keeps it.
 func restampHeldSaveRelease(a *appv1alpha1.App, before appv1alpha1.AppSpec) {
-	pending, held := appv1alpha1.GenerationAnnotation(a, appv1alpha1.AnnotationPendingSourceGeneration)
-	stamped, _ := appv1alpha1.GenerationAnnotation(a, appv1alpha1.AnnotationReleaseGeneration)
-	if held && pending > stamped && a.Spec.RestartedAt == before.RestartedAt {
+	if holdsSave(a) && a.Spec.RestartedAt == before.RestartedAt {
 		a.Spec.RestartedAt = time.Now().UTC().Format(time.RFC3339Nano)
 	}
+}
+
+// holdsSave reports whether a carries a save held for the next deploy.
+func holdsSave(a *appv1alpha1.App) bool {
+	pending, held := appv1alpha1.GenerationAnnotation(a, appv1alpha1.AnnotationPendingSourceGeneration)
+	stamped, _ := appv1alpha1.GenerationAnnotation(a, appv1alpha1.AnnotationReleaseGeneration)
+	return held && pending > stamped
 }
 
 // restampRacingRelease gives the release a write stamps while the operator has
@@ -437,7 +447,8 @@ func ActivatePendingProjectionReferences(a *appv1alpha1.App) {
 // A rolling patch of a repo-backed App refreshes its clone credential first
 // (refresh); a mint failure fails the write before anything is patched. A
 // settings_change of a prebuilt image keeps the image its release in force
-// selected (keepSelectedImage).
+// selected (keepSelectedImage), and a change that reaches the build of a
+// service's own repository keeps the code the service runs (chooseBuild).
 //
 // A rolling patch in a workspace under billing enforcement is refused before
 // anything is patched, or held under WithBillingHold (enforceBilling).
@@ -449,30 +460,38 @@ func (t *Tracker) Patch(ctx context.Context, cl client.Client, a *appv1alpha1.Ap
 	if err := mutate(a); err != nil {
 		return err
 	}
-	if err := t.keepSelectedImage(ctx, trigger, before, a); err != nil {
-		return err
-	}
-	if err := t.enforceBilling(ctx, &before, a); err != nil {
-		return err
-	}
-	lister, _ := t.history(a)
-	tracked, err := before.Stamp(ctx, a, lister)
-	if err != nil {
-		return err
-	}
-	if err := t.refresh(ctx, &cloneRefresh{}, before, a); err != nil {
-		return err
-	}
-	if err := t.awaitAdoption(ctx, cl, a, &before, new(time.Duration)); err != nil {
+	if err := t.settle(ctx, cl, a, trigger, &before, &cloneRefresh{}, new(time.Duration)); err != nil {
 		return err
 	}
 	if err := cl.Patch(ctx, a, base); err != nil {
 		return err
 	}
-	if tracked {
-		t.Open(ctx, before, a, trigger)
-	}
+	t.Open(ctx, before, a, trigger)
 	return nil
+}
+
+// settle completes the change a now carries for the write that follows: it
+// stamps the release the change rolls and chooses what that release runs, or
+// holds the change for the next deploy (Snapshot.Stamp).
+func (t *Tracker) settle(ctx context.Context, cl client.Reader, a *appv1alpha1.App, trigger string, before *Snapshot, clone *cloneRefresh, waited *time.Duration) error {
+	if err := t.keepSelectedImage(ctx, trigger, *before, a); err != nil {
+		return err
+	}
+	if err := t.enforceBilling(ctx, before, a); err != nil {
+		return err
+	}
+	held := holdsSave(a)
+	lister, _ := t.history(a)
+	if _, err := before.Stamp(ctx, a, lister); err != nil {
+		return err
+	}
+	if err := t.chooseBuild(ctx, trigger, held, before, a); err != nil {
+		return err
+	}
+	if err := t.refresh(ctx, clone, *before, a); err != nil {
+		return err
+	}
+	return t.awaitAdoption(ctx, cl, a, before, waited)
 }
 
 // PatchLocked is Patch under an optimistic lock (w5/m131), through
@@ -483,35 +502,18 @@ func (t *Tracker) PatchLocked(ctx context.Context, cl client.Client, a *appv1alp
 	var before Snapshot
 	var clone cloneRefresh
 	var waited time.Duration
-	tracked := false
 	if err := PatchAppLocked(ctx, cl, a, func(a *appv1alpha1.App) error {
 		before = beforeIn(ctx, a)
 		if err := mutate(a); err != nil {
 			return err
 		}
-		if err := t.keepSelectedImage(ctx, trigger, before, a); err != nil {
-			return err
-		}
-		if err := t.enforceBilling(ctx, &before, a); err != nil {
-			return err
-		}
-		var err error
-		lister, _ := t.history(a)
-		if tracked, err = before.Stamp(ctx, a, lister); err != nil {
-			return err
-		}
-		if err := t.refresh(ctx, &clone, before, a); err != nil {
-			return err
-		}
 		// A wait that ends on the operator's adoption loses this patch's
 		// resourceVersion race, so the mutation runs again on the adopted App.
-		return t.awaitAdoption(ctx, cl, a, &before, &waited)
+		return t.settle(ctx, cl, a, trigger, &before, &clone, &waited)
 	}); err != nil {
 		return err
 	}
-	if tracked {
-		t.Open(ctx, before, a, trigger)
-	}
+	t.Open(ctx, before, a, trigger)
 	return nil
 }
 
@@ -566,7 +568,15 @@ func (t *Tracker) Open(ctx context.Context, snapshot Snapshot, a *appv1alpha1.Ap
 	if ref := a.Spec.ReleaseConfig; ref != nil && ref.Generation == generation && ref.Image != "" {
 		image, selected = ref.Image, ref.Image
 	}
-	commit := t.releaseSource(ctx, snapshot.appID, a, selected)
+	var commit store.CommitInfo
+	if snapshot.commit != nil {
+		commit = *snapshot.commit
+	} else {
+		commit = t.releaseSource(ctx, snapshot.appID, a, selected)
+	}
+	if snapshot.builds {
+		ctx = store.WithDeployRuntime(ctx, core.EffectiveRuntime(a.Spec, a.Spec.Type))
+	}
 	// The plan the release runs, and whether it moves the service off the
 	// paid plan its instances ran: the deploy page's "Updated to a free
 	// compute plan" (w1/m659, w5/m930).

@@ -36,6 +36,7 @@ import (
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 
 	"github.com/bex-co/bex/lego/operator/internal/build"
+	"github.com/bex-co/bex/lego/operator/internal/registry"
 )
 
 // runtimeConfigRecord keeps the selected input description beside the template
@@ -510,24 +511,54 @@ func servedBuildRerun(app *appv1alpha1.App) *appv1alpha1.ReleaseConfigReference 
 	return ref
 }
 
-// rerunBuildSettings is the build settings of the image the current release
-// runs when it reruns the served build (servedBuildRerun): the ones the served
-// release's record names, when that release runs the selected image. Render's
-// "Save and deploy" deploys the existing build, so a build command, branch or
-// root directory saved since that build applies at the next deploy that builds
-// (render.com/docs/configure-environment-variables). The rerun's own record
-// carries them once written, and so does a rerun of it once it serves. ok is
-// false for any other release, and for a served record that names no build
-// settings or only an older form of them: the release then names the saved
-// ones, as before (w32/060).
-func (r *AppReconciler) rerunBuildSettings(ctx context.Context, app *appv1alpha1.App) (built string, ok bool, err error) {
-	ref := servedBuildRerun(app)
-	if ref == nil || ref.Generation != app.Status.ReleaseGeneration {
-		return "", false, nil
+// reusedBuild is the image of an earlier release's build that a release of a
+// repo-backed service runs because it changes no build input and selects no
+// image: a Settings save of a health check path or a shutdown delay. "" for
+// any other release. One that built its own image is told by the image's tag,
+// so the passes of most services read no other release's record.
+func reusedBuild(app *appv1alpha1.App) string {
+	image := app.Status.ArtifactImage
+	if app.ActiveReleaseConfig() != nil || app.Spec.Repo == "" || app.Spec.Image != "" || app.Spec.Type == appv1alpha1.TypeStaticSite ||
+		canceledOverServed(app) || app.Status.ArtifactFingerprint != app.Status.ReleaseArtifactFingerprint {
+		return ""
+	}
+	if _, _, tag, _, _ := registry.ParseImageRef(image); tag == appv1alpha1.BuildRevision(app.Status.ReleaseGeneration) {
+		return ""
+	}
+	return image
+}
+
+// servedBuildRecord is the served release's record when the current release
+// runs that release's build: it selects it (servedBuildRerun) or reuses it
+// (reusedBuild). nil for any other release.
+func (r *AppReconciler) servedBuildRecord(ctx context.Context, app *appv1alpha1.App) (*runtimeConfigRecord, error) {
+	image := reusedBuild(app)
+	if ref := servedBuildRerun(app); ref != nil && ref.Generation == app.Status.ReleaseGeneration {
+		image = ref.Image
+	}
+	if image == "" {
+		return nil, nil
 	}
 	rec, err := r.servedRecord(ctx, app)
-	if err != nil || rec == nil || appContainerImage(rec.template) != ref.Image ||
-		!strings.HasPrefix(rec.spec.BuildSettingsFingerprint, buildSettingsIdentityVersion+":") {
+	if err != nil || rec == nil || appContainerImage(rec.template) != image {
+		return nil, err
+	}
+	return rec, nil
+}
+
+// rerunBuildSettings is the build settings of the image the current release
+// runs when that is the served release's build (servedBuildRecord): the ones
+// the served release's record names. Render's "Save and deploy" deploys the
+// existing build, so a build command, branch or root directory saved since
+// that build applies at the next deploy that builds
+// (render.com/docs/configure-environment-variables). The rerun's own record
+// carries them once written, and so does a release that runs the same build
+// after it (w34-routine/642). ok is false for any other release, and for a
+// served record that names no build settings or only an older form of them:
+// the release then names the saved ones, as before (w32/060).
+func (r *AppReconciler) rerunBuildSettings(ctx context.Context, app *appv1alpha1.App) (built string, ok bool, err error) {
+	rec, err := r.servedBuildRecord(ctx, app)
+	if err != nil || rec == nil || !strings.HasPrefix(rec.spec.BuildSettingsFingerprint, buildSettingsIdentityVersion+":") {
 		return "", false, err
 	}
 	return rec.spec.BuildSettingsFingerprint, true, nil
@@ -540,28 +571,59 @@ func (r *AppReconciler) rerunBuildSettings(ctx context.Context, app *appv1alpha1
 // build source's image does. Render's "Save and deploy" redeploys the existing
 // build, which runs the saved start command (w32/048).
 //
+// A release that reuses that build with no selection (reusedBuild) runs the
+// same image, so it passes its start command too when the served release did,
+// or ran another one (w34-routine/642).
+//
 // Two releases keep their launch. One already rendered keeps the launch its
 // record shows, so an operator upgrade re-templates no running release. And
 // only an artifact the served release ran with a native launch qualifies: a
 // Docker image still served after a staged switch to a native runtime keeps
 // the builder's decision. launchUnknown otherwise.
 func (r *AppReconciler) servedBuildRerunLaunch(ctx context.Context, app *appv1alpha1.App) (launchMode, error) {
-	ref := servedBuildRerun(app)
-	if ref == nil || effectiveBuilder(app.Spec) != build.BuilderNative {
+	if effectiveBuilder(app.Spec) != build.BuilderNative {
 		return launchUnknown, nil
 	}
-	own, err := r.readRuntimeConfigRecord(ctx, app, ref.Generation)
-	if err != nil && !apierrors.IsNotFound(err) {
-		return launchUnknown, err
+	ref := servedBuildRerun(app)
+	if ref == nil {
+		return r.reusedBuildLaunch(ctx, app)
 	}
-	if err == nil && appContainerImage(own.template) != "" {
-		return own.launch(app), nil
+	if launch, rendered, err := r.renderedLaunch(ctx, app, ref.Generation); err != nil || rendered {
+		return launch, err
 	}
 	launch, err := r.servedLaunch(ctx, app)
 	if err != nil || (launch != launchImage && launch != launchNativeArgs) {
 		return launchUnknown, err
 	}
 	return launchNativeArgs, nil
+}
+
+// reusedBuildLaunch is servedBuildRerunLaunch for a release that selects
+// nothing.
+func (r *AppReconciler) reusedBuildLaunch(ctx context.Context, app *appv1alpha1.App) (launchMode, error) {
+	served, err := r.servedBuildRecord(ctx, app)
+	if err != nil || served == nil {
+		return launchUnknown, err
+	}
+	launch := served.launch(app)
+	if launch != launchNativeArgs && (launch != launchImage || served.spec.StartCommand == app.Spec.StartCommand) {
+		return launchUnknown, nil
+	}
+	launch, rendered, err := r.renderedLaunch(ctx, app, app.Status.ReleaseGeneration)
+	if err != nil || (rendered && launch != launchNativeArgs) {
+		return launchUnknown, err
+	}
+	return launchNativeArgs, nil
+}
+
+// renderedLaunch is the launch generation's own record shows. rendered is
+// false until the release has a pod template.
+func (r *AppReconciler) renderedLaunch(ctx context.Context, app *appv1alpha1.App, generation int64) (launch launchMode, rendered bool, err error) {
+	own, err := r.readRuntimeConfigRecord(ctx, app, generation)
+	if err != nil || appContainerImage(own.template) == "" {
+		return launchUnknown, false, client.IgnoreNotFound(err)
+	}
+	return own.launch(app), true, nil
 }
 
 // launch reads how the release launched its StartCommand back from its recorded

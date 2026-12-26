@@ -1,0 +1,184 @@
+/*
+Copyright 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package rollout
+
+import (
+	"cmp"
+	"context"
+	"slices"
+
+	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/store"
+	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
+)
+
+// chooseBuild decides which build a saved change that rolls a release runs, on
+// a service built from its own repository, when the change reaches the build
+// (w34-routine/642). held is whether the write also releases a save held for
+// the next deploy.
+//
+// A Settings save that changes a native service's start command and no build
+// setting reruns the live build with it (rerunnableBuild), as an environment
+// "Save and deploy" does (SelectServedBuild): on Render, "updating a service's
+// start command in the Render Dashboard can trigger a new deploy for the
+// service without rebuilding it" (render.com/docs/rollbacks).
+//
+// Any other change builds, and builds the commit savedCommit names, which the
+// deploy row then records.
+func (t *Tracker) chooseBuild(ctx context.Context, trigger string, held bool, before *Snapshot, a *appv1alpha1.App) error {
+	if t == nil || !before.rolls || a.Spec.Repo == "" || a.Spec.Image != "" || rerunsArtifact(*before, a) ||
+		!appv1alpha1.SpecBuilds(before.spec, a.Spec) {
+		return nil
+	}
+	before.builds = true
+	lister, appID := t.history(a)
+	if lister == nil {
+		return nil
+	}
+	rows, err := lister.ListDeploys(ctx, appID, store.DeployFilter{})
+	if err != nil {
+		return err
+	}
+	if trigger == store.TriggerSettingsChange && a.Spec.StartCommand != before.spec.StartCommand &&
+		appv1alpha1.EffectiveBuilder(a.Spec) == appv1alpha1.BuilderNative && !appv1alpha1.SpecChangesBuildSettings(before.spec, a.Spec) {
+		if image := rerunnableBuild(rows, a, held); image != "" {
+			before.builds = false
+			SelectReleaseImage(a, image)
+			return nil
+		}
+	}
+	if held && a.Spec.BuildCommit == "" {
+		// The held save may have moved the service to another repository or
+		// branch: this builds its head, a commit no deploy has named.
+		before.commit = &store.CommitInfo{}
+		return nil
+	}
+	if before.commit = savedCommit(rows, a); before.commit != nil && before.commit.Hash != "" {
+		a.Spec.BuildCommit = before.commit.Hash
+	}
+	return nil
+}
+
+// rerunnableBuild is the live build of a, for a release that changes only how
+// it starts, or "" when that release must build. It builds behind a deploy in
+// flight, which the older build would be put back over (w4/667), and after a
+// deploy that ran something else and did not go live: the start command may be
+// the one its code needs. It builds too when the live build was made for
+// another runtime, which cannot run the saved command, or for one the history
+// does not name while a held save may have changed it.
+func rerunnableBuild(rows []store.Deploy, a *appv1alpha1.App, held bool) string {
+	if slices.ContainsFunc(rows, func(d store.Deploy) bool { return store.IsOpenDeployStatus(d.Status) }) {
+		return ""
+	}
+	i := slices.IndexFunc(rows, func(d store.Deploy) bool { return d.Status == store.DeployLive })
+	if i < 0 || rows[i].ResolvedImage == "" {
+		return ""
+	}
+	image := rows[i].ResolvedImage
+	for _, d := range rows[:i] {
+		if d.Generation > 0 && d.RollbackOf == "" && d.Trigger != store.TriggerRestart && d.Image != image {
+			return ""
+		}
+	}
+	runtime := builtRuntime(rows, image)
+	if (runtime == "" && held) || (runtime != "" && runtime != core.EffectiveRuntime(a.Spec, a.Spec.Type)) {
+		return ""
+	}
+	return image
+}
+
+// builtRuntime is the runtime image was built for, as the deploy that built it
+// recorded it, or "" when none in rows did. A rollback records none and can
+// run its target's build under an image of its own (w35/m1080), so its
+// target is asked.
+func builtRuntime(rows []store.Deploy, image string) string {
+	for _, d := range rows {
+		if d.ResolvedImage != image {
+			continue
+		}
+		if d.Runtime != "" {
+			return d.Runtime
+		}
+		if i := deployIndex(rows, d.RollbackOf); i >= 0 && rows[i].ResolvedImage != image {
+			return builtRuntime(rows[i:], rows[i].ResolvedImage)
+		}
+	}
+	return ""
+}
+
+func deployIndex(rows []store.Deploy, id string) int {
+	return slices.IndexFunc(rows, func(d store.Deploy) bool { return id != "" && d.ID == id })
+}
+
+// savedCommit is the commit a build of a's saved settings checks out: the one
+// of the last standard deploy, which spec.buildCommit pins, so a setting
+// corrected after a failed deploy builds that deploy's code. A rollback that
+// did not fail since then replaces it with its target's. It leaves the pin on
+// the commit it was meant to undo, and the service runs the target's until the
+// next standard deploy. The zero CommitInfo is a commit no deploy named, and
+// nil a history that does not say: both leave the pin alone.
+func savedCommit(rows []store.Deploy, a *appv1alpha1.App) *store.CommitInfo {
+	pin, repo := a.Spec.BuildCommit, a.Spec.Repo
+	if i := slices.IndexFunc(rows, func(d store.Deploy) bool { return pin != "" && d.Commit == pin && d.Repo != "" }); i >= 0 {
+		repo = rows[i].Repo // what the repository was called then
+	}
+	var canceled *store.CommitInfo
+	for _, d := range rows { // the newest first
+		commit := d.CommitInfo()
+		switch {
+		case d.RollbackOf != "":
+			commit = rollbackCommit(rows, d, repo)
+			if commit.Hash != "" && !store.DeployFailureStatus(d.Status) && d.Status != store.DeployCanceled {
+				return &commit
+			}
+		case d.Generation <= 0, carriesCode(d, pin):
+		case d.Status == store.DeployCanceled:
+			// It pinned its commit and never ran it, so a rollback before it
+			// still stands.
+			if canceled == nil && commit.Hash == pin {
+				canceled = &commit
+			}
+		default:
+			return cmp.Or(canceled, &commit)
+		}
+	}
+	return canceled
+}
+
+// carriesCode reports that d ran the code of the deploy before it: a Restart,
+// a rerun of a stored build (which records its image), or a saved change, but
+// not one that names the pinned commit, which "Save, rebuild, and deploy" does.
+func carriesCode(d store.Deploy, pin string) bool {
+	saved := d.Trigger == store.TriggerSettingsChange || d.Trigger == store.TriggerConfigChange
+	return d.Trigger == store.TriggerRestart || d.Image != "" || (saved && d.Commit != pin)
+}
+
+// rollbackCommit is the commit rollback d of a service built from repo runs. A
+// rollback still waiting names only its target. The zero CommitInfo when it is
+// not known to be a commit of repo: the target ran before the service moved
+// there, or ran a build source's build.
+func rollbackCommit(rows []store.Deploy, d store.Deploy, repo string) store.CommitInfo {
+	if i := deployIndex(rows, d.RollbackOf); d.Commit == "" && i >= 0 {
+		d = rows[i]
+	}
+	if d.BuildID != "" || slices.ContainsFunc(rows, func(o store.Deploy) bool {
+		return o.Commit == d.Commit && o.Repo != "" && o.Repo != repo
+	}) {
+		return store.CommitInfo{}
+	}
+	return d.CommitInfo()
+}

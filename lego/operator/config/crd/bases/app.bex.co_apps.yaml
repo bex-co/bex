@@ -164,7 +164,9 @@ spec:
                   webhook push, a deploy trigger or a Blueprint redeploy resolves, or the
                   CreateDeploy API's commitId. An unresolved tip leaves it empty, and a
                   saved repo or branch change clears it, so the next build follows Branch
-                  HEAD; a configuration-only rollout keeps it. Only meaningful for
+                  HEAD. A configuration-only rollout keeps it, and so does a rollback, which
+                  builds nothing; the first saved change that builds after a rollback pins
+                  the commit the rollback runs. Only meaningful for
                   repo-backed services; ignored for image-backed ones. A cron_job rejects
                   commitId at the API layer before this field is set.
                   The pattern is Branch's own (codex-security 2026-08 F5): this value

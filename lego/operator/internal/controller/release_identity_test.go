@@ -27,6 +27,8 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
+
+	"github.com/bex-co/bex/lego/operator/internal/build"
 )
 
 func TestAppSpecIdentityClassificationIsExhaustive(t *testing.T) {
@@ -1066,5 +1068,54 @@ func TestStampReadersAgreeWithTheBackend(t *testing.T) {
 				t.Fatalf("%s \"7\" = (%d, %v), want (7, true)", key, generation, ok)
 			}
 		})
+	}
+}
+
+// TestSpecBuildsMatchesTheArtifactFingerprint is the same guard for the build
+// (w34-routine/642): bex-api asks appv1alpha1.SpecBuilds whether a saved change
+// builds, and SpecChangesBuildSettings whether only a build can apply it, while
+// the operator decides by its artifact fingerprint and records its build
+// settings one. A field the two sides read apart would build the wrong commit,
+// or force a build no setting asked for.
+func TestSpecBuildsMatchesTheArtifactFingerprint(t *testing.T) {
+	base := appv1alpha1.AppSpec{
+		Repo: "https://github.com/bex-co/bex.git", Branch: "main", RootDir: "web", BuildCommand: "make", StartCommand: "./app", Port: 3000,
+	}
+	builders := map[string]func(*appv1alpha1.AppSpec){
+		"native":      func(s *appv1alpha1.AppSpec) { s.Runtime = "go" },
+		"dockerfile":  func(s *appv1alpha1.AppSpec) { s.Runtime = "docker" },
+		"auto":        func(s *appv1alpha1.AppSpec) { s.Builder = build.BuilderAuto },
+		"buildpack":   func(s *appv1alpha1.AppSpec) { s.Builder = build.BuilderBuildpack },
+		"static site": func(s *appv1alpha1.AppSpec) { s.Type = appv1alpha1.TypeStaticSite },
+	}
+	changes := map[string]func(*appv1alpha1.AppSpec){
+		"nothing":             func(*appv1alpha1.AppSpec) {},
+		"the default branch":  func(s *appv1alpha1.AppSpec) { s.Branch = "" },
+		"a literal variable":  func(s *appv1alpha1.AppSpec) { s.Env = []appv1alpha1.EnvVar{{Name: "MODE", Value: "a"}} },
+		"a buildpack setting": func(s *appv1alpha1.AppSpec) { s.Env = []appv1alpha1.EnvVar{{Name: "BP_NODE_VERSION", Value: "24"}} },
+		"a variable from a Secret": func(s *appv1alpha1.AppSpec) {
+			s.Env = []appv1alpha1.EnvVar{{Name: "URL", ValueFrom: &appv1alpha1.EnvVarSource{SecretKeyRef: &appv1alpha1.SecretKeySelector{Name: "db", Key: "uri"}}}}
+		},
+	}
+	for field := range appSpecIdentityClasses {
+		changes[field] = func(s *appv1alpha1.AppSpec) {
+			mutateIdentityTestField(reflect.ValueOf(s).Elem().FieldByName(field))
+		}
+	}
+	for kind, builtBy := range builders {
+		before := base
+		builtBy(&before)
+		for name, change := range changes {
+			after := before
+			change(&after)
+			if got, want := appv1alpha1.SpecBuilds(before, after),
+				desiredAppReleaseIdentity(after).artifact != desiredAppReleaseIdentity(before).artifact; got != want {
+				t.Errorf("%s, %s: SpecBuilds = %v, the artifact fingerprint changed = %v", kind, name, got, want)
+			}
+			if got, want := appv1alpha1.SpecChangesBuildSettings(before, after),
+				buildSettingsFingerprint(after) != buildSettingsFingerprint(before); got != want {
+				t.Errorf("%s, %s: SpecChangesBuildSettings = %v, the build settings fingerprint changed = %v", kind, name, got, want)
+			}
+		}
 	}
 }

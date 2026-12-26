@@ -2106,28 +2106,9 @@ func handOverInstall(app *appv1alpha1.App, cloneStarted time.Time) {
 	app.Status.ArtifactFingerprint, app.Status.ArtifactImage = "", ""
 }
 
-// effectiveBuilder keeps the App CR itself Render-compatible: direct CR users
-// may set runtime/build/start without knowing bex's internal builder enum. The
-// API performs the same projection before persistence, while this final mapping
-// makes the mechanism robust for hand-applied Apps and older control planes.
-func effectiveBuilder(spec appv1alpha1.AppSpec) string {
-	// A static site with a declared buildCommand and no other strategy input
-	// builds natively so the command actually runs — the auto/CNB path would
-	// silently ignore it (ADR029; the API performs the same projection).
-	if spec.Type == appv1alpha1.TypeStaticSite && strings.TrimSpace(spec.BuildCommand) != "" &&
-		strings.TrimSpace(spec.DockerfilePath) == "" && spec.Runtime == "" &&
-		(spec.Builder == "" || spec.Builder == build.BuilderAuto) {
-		return build.BuilderNative
-	}
-	switch spec.Runtime {
-	case runtimeDocker:
-		return build.BuilderDockerfile
-	case "elixir", "go", "node", "python", "ruby", "rust":
-		return build.BuilderNative
-	default:
-		return spec.Builder
-	}
-}
+// effectiveBuilder is the shared resolution of a spec's builder, which bex-api
+// reads too (appv1alpha1.SpecBuilds).
+var effectiveBuilder = appv1alpha1.EffectiveBuilder
 
 // prepareSourceBuildEnv assembles what a source build receives beside its
 // source: the literal env, the projected Secret inputs, and — for native and

@@ -209,6 +209,53 @@ var _ = Describe("An environment Save and deploy keeps a saved build setting und
 		expectUndeployed(false, "", "the deploy built the saved settings")
 	})
 
+	// A start command saved in Settings reruns the serving build, whose image
+	// keeps the command it was built with, so the next Settings save that
+	// builds nothing has to pass the saved one again (w34-routine/642).
+	It("runs a saved start command through the next Settings save on the same build", func() {
+		Expect(k8sClient.Create(ctx, &appv1alpha1.App{
+			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "default",
+				Annotations: map[string]string{appv1alpha1.AnnotationReleaseGeneration: "1"}},
+			Spec: appv1alpha1.AppSpec{Repo: "https://github.com/bex-co/hello", Branch: "main", Runtime: "node", Builder: build.BuilderNative,
+				BuildCommand: "npm ci", StartCommand: "node server.js", Port: 3000, Replicas: 1, Tier: "starter"},
+		})).To(Succeed())
+		serve(1, true)
+		// settings is a Settings save that changes no build input: bex-api
+		// stamps its release and selects no image for it.
+		settings := func(mutate func(*appv1alpha1.AppSpec)) int64 {
+			GinkgoHelper()
+			update(func(app *appv1alpha1.App) {
+				mutate(&app.Spec)
+				metav1.SetMetaDataAnnotation(&app.ObjectMeta, appv1alpha1.AnnotationReleaseGeneration, fmt.Sprint(app.Generation+1))
+			})
+			return getApp().Generation
+		}
+		args := func() []string {
+			GinkgoHelper()
+			return envtestDeployment(nn).Spec.Template.Spec.Containers[0].Args
+		}
+
+		serve(settings(func(s *appv1alpha1.AppSpec) { s.MaxShutdownDelaySeconds = new(int32(40)) }), false)
+		Expect(args()).To(BeEmpty(), "the image's own command is the saved one")
+
+		By("a saved start command, over a build command saved for the next deploy")
+		saveOnly(func(s *appv1alpha1.AppSpec) { s.BuildCommand = "npm run build" })
+		serve(rerun(func(s *appv1alpha1.AppSpec) { s.StartCommand = "node other.js" }), false)
+		Expect(args()).To(Equal(nativeStartArgs("node other.js")))
+
+		By("the next saves run the same image")
+		for _, seconds := range []int32{50, 60} {
+			serve(settings(func(s *appv1alpha1.AppSpec) { s.MaxShutdownDelaySeconds = &seconds }), false)
+			Expect(args()).To(Equal(nativeStartArgs("node other.js")), "the image's own command is the one it was built with")
+			expectUndeployed(true, appv1alpha1.UndeployedReasonSaved, "nothing has built the saved build command")
+		}
+
+		By("a deploy that builds bakes the start command in")
+		serve(deploy(), true)
+		Expect(args()).To(BeEmpty())
+		expectUndeployed(false, "", "the deploy built the saved settings")
+	})
+
 	// The dashboard creates a repository Docker service binding no registry
 	// credential explicitly (registryCredentialId "", Render's explicit clear).
 	// The release record cannot spell that binding apart from none, and the

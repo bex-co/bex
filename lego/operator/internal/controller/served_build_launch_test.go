@@ -193,6 +193,62 @@ func TestServedBuildRerunRunsTheSavedStartCommand(t *testing.T) {
 	})
 }
 
+// reusedBuildApp is generation 8 of the service servedBuildRerunApp reran at 7:
+// a Settings save that is no build input, a shutdown delay, so the release
+// selects nothing and reuses the image the rerun serves.
+func reusedBuildApp(mutate ...func(*appv1alpha1.App)) *appv1alpha1.App {
+	return servedBuildRerunApp(append([]func(*appv1alpha1.App){func(a *appv1alpha1.App) {
+		a.Generation = 8
+		a.Annotations[appv1alpha1.AnnotationReleaseGeneration] = "8"
+		a.Status.ReleaseGeneration, a.Status.SelectedReleaseGeneration = 8, 7
+		a.Status.ActiveRevision = "rev-7"
+		a.Status.ArtifactImage = w32048Image
+		a.Status.ArtifactFingerprint, a.Status.ReleaseArtifactFingerprint = "artifact-v1:x", "artifact-v1:x"
+	}}, mutate...)...)
+}
+
+// TestAReleaseThatReusesAnEarlierBuildRunsItsStartCommand is w34-routine/642: a
+// start command saved in Settings reruns the served build and reaches it as
+// arguments, and the image's CMD stays the one it was built with. The next save
+// that builds nothing runs the same image, so without the arguments it would
+// put the old command back and record the new one.
+func TestAReleaseThatReusesAnEarlierBuildRunsItsStartCommand(t *testing.T) {
+	built := m202Record(w32048Old, w32048Image, nil)
+	rerun := nativeArgsRecord(w32048New, w32048Image)
+	adopted := &runtimeConfigRecord{spec: appv1alpha1.ReleaseRecordSpec{Version: 1, StartCommand: w32048New}}
+	const newerBuild = "zot.local:5000/tea-x/qa-env:gen-8@sha256:9f1c0d6e3f4a5b6c7d8e9f00112233445566778899aabbccddeeff0011223344"
+	for _, tc := range []struct {
+		name    string
+		mutate  func(*appv1alpha1.App)
+		records map[int64]*runtimeConfigRecord
+		args    []string
+	}{
+		{"after the rerun", nil, map[int64]*runtimeConfigRecord{7: rerun, 8: adopted}, nativeStartArgs(w32048New)},
+		{"once it serves itself", func(a *appv1alpha1.App) { a.Status.ActiveRevision = "rev-8" },
+			map[int64]*runtimeConfigRecord{7: rerun, 8: rerun}, nativeStartArgs(w32048New)},
+		{"after a rerun that never served", func(a *appv1alpha1.App) { a.Status.ActiveRevision = "rev-5" },
+			map[int64]*runtimeConfigRecord{5: built, 7: rerun, 8: adopted}, nativeStartArgs(w32048New)},
+		{"on a build whose own command is the saved one", func(a *appv1alpha1.App) { a.Status.ActiveRevision, a.Spec.StartCommand = "rev-5", w32048Old },
+			map[int64]*runtimeConfigRecord{5: built}, nil},
+		{"on a newer build", func(a *appv1alpha1.App) { a.Status.ArtifactImage = newerBuild }, map[int64]*runtimeConfigRecord{7: rerun}, nil},
+		{"while its own build runs", func(a *appv1alpha1.App) { a.Status.ReleaseArtifactFingerprint = "artifact-v1:y" },
+			map[int64]*runtimeConfigRecord{7: rerun}, nil},
+		{"already rendered without them", func(a *appv1alpha1.App) { a.Status.ActiveRevision = "rev-5" },
+			map[int64]*runtimeConfigRecord{5: built, 8: m202Record(w32048New, w32048Image, nil)}, nil},
+		{"on a Dockerfile service", func(a *appv1alpha1.App) { a.Spec.Runtime = "docker" }, map[int64]*runtimeConfigRecord{7: rerun}, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			app := reusedBuildApp()
+			if tc.mutate != nil {
+				tc.mutate(app)
+			}
+			if _, c := launchedContainer(t, recordsReconciler(t, app, tc.records), app); !slices.Equal(c.Args, tc.args) {
+				t.Fatalf("args %q, want %q", c.Args, tc.args)
+			}
+		})
+	}
+}
+
 // TestServedBuildRerunTemplateIsStable: the first pass renders the args and
 // records them, and every later pass of the same release renders the same
 // template, so the rerun rolls once.
@@ -364,6 +420,27 @@ func TestARerunOfTheServedBuildKeepsSavedBuildSettingsUndeployed(t *testing.T) {
 			}
 		})
 	}
+
+	// A Settings save that builds nothing runs the rerun's image too, so the
+	// build command the rerun left waiting still waits (w34-routine/642).
+	t.Run("a release that reuses the rerun's build keeps them undeployed too", func(t *testing.T) {
+		r, app := rerun(t, builtSpec(builds["a native service"]), nil, func(s *appv1alpha1.AppSpec) { s.BuildCommand = "npm run build" })
+		app.Annotations[appv1alpha1.AnnotationReleaseGeneration] = "8"
+		app.Spec.MaxShutdownDelaySeconds = new(int32(60))
+		if err := r.Update(ctx, app); err != nil {
+			t.Fatal(err)
+		}
+		app.Status.ArtifactImage = w32048Image
+		app.Status.ArtifactFingerprint, app.Status.ReleaseArtifactFingerprint = "artifact-v1:x", "artifact-v1:x"
+		serveRerun(t, r, app, 8)
+		if different, reason := undeployed(t, r, app); !different || reason != appv1alpha1.UndeployedReasonSaved {
+			t.Fatalf("undeployedChanges = %v (%q), want the saved build command still waiting", different, reason)
+		}
+		app.Spec.BuildCommand = "npm ci"
+		if different, _ := undeployed(t, r, app); different {
+			t.Fatal("the build command the image was built with, put back, still reads undeployed")
+		}
+	})
 
 	// Controls: a served record that names no build settings this operator
 	// can compare, or runs another image, keeps the saved comparison.

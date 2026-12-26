@@ -59,10 +59,10 @@ const buildComponent = "build"
 
 // Builder strategies (mirror App.spec.builder).
 const (
-	BuilderAuto       = "auto"
-	BuilderDockerfile = "dockerfile"
-	BuilderBuildpack  = "buildpack"
-	BuilderNative     = "native"
+	BuilderAuto       = appv1alpha1.BuilderAuto
+	BuilderDockerfile = appv1alpha1.BuilderDockerfile
+	BuilderBuildpack  = appv1alpha1.BuilderBuildpack
+	BuilderNative     = appv1alpha1.BuilderNative
 	defaultRevision   = appv1alpha1.DefaultRevision
 )
 
