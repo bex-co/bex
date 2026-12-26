@@ -273,8 +273,10 @@ func TestASyncMovesAGroupWithItsVariablesPG(t *testing.T) {
 			}
 
 			var writes []string
+			ran := false
 			t.Run("every write lands", func(t *testing.T) {
 				m, _ := start(t)
+				ran = true
 				m.onWrite = func(kind string) error { writes = append(writes, kind); return nil }
 				m.landed = func(kind string) {
 					if m.groups.saving {
@@ -290,6 +292,9 @@ func TestASyncMovesAGroupWithItsVariablesPG(t *testing.T) {
 				}
 				finish(t, m)
 			})
+			if !ran {
+				return // start skipped the subtest: no database to sync into
+			}
 			if !slices.Contains(writes, "variables") {
 				t.Fatalf("the sync wrote %v, want the group's variables among them", writes)
 			}
