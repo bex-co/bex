@@ -36,6 +36,7 @@ export const en = {
     markAllRead: "Mark all read",
     empty:
       "With push notifications on, service and deployment updates appear here.",
+    emptyWithoutPush: "Service and deployment updates appear here.",
     open: "Open notification: %{title}",
     states: {
       checking: "Checking permission…",

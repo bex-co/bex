@@ -114,7 +114,11 @@ export function NotificationInboxScreen() {
               <Text
                 style={[styles.emptyBody, { color: theme.mutedForeground }]}
               >
-                {t("notifications.empty")}
+                {t(
+                  configurable
+                    ? "notifications.empty"
+                    : "notifications.emptyWithoutPush",
+                )}
               </Text>
             </View>
           </DashboardCard>

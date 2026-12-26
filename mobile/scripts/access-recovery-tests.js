@@ -203,6 +203,7 @@ const adapters = {
       return { remove: () => notificationTapped.delete(listener) };
     },
     addPushTokenListener: () => ({ remove: () => undefined }),
+    getPermissionsAsync: async () => ({ status: "undetermined" }),
   },
   "@/features/auth/config": {
     mobileConfig: {
@@ -1471,6 +1472,42 @@ test("refresh failure preserves authorized local history and reports recovery in
     assert.equal(notificationBadges.at(-1), 1);
   } finally {
     await f.close();
+  }
+});
+
+test("an empty Alerts list names push notifications only where they can be turned on", async () => {
+  const {
+    NotificationInboxScreen,
+  } = require("../src/features/notifications/notifications-screen");
+  const { mobileConfig } = adapters["@/features/auth/config"];
+  const words = translations.en.notifications;
+  initialNotification = null;
+  for (const [projectId, state, namesPush] of [
+    [null, "unconfigured", false],
+    ["project", "unavailable", false],
+    ["project", "disabled", true],
+  ]) {
+    mobileConfig.easProjectId = projectId;
+    const f = await fixture(
+      () => React.createElement(NotificationInboxScreen),
+      true,
+    );
+    try {
+      await f.reply("MobileWorkspaces", workspaceData());
+      await f.reply("MobileViewerCapabilities", capabilityData());
+      await replyNotification(f, "MobileNotificationInbox", inboxData());
+      if (projectId)
+        await replyNotification(f, "MobileNotificationDeviceSubscriptions", {
+          pushNotificationsAvailable: namesPush,
+        });
+      const text = treeText(f.root);
+      assert.ok(text.includes(words.states[state]), `${state}: ${text}`);
+      assert.equal(text.includes(words.empty), namesPush, text);
+      assert.equal(text.includes(words.emptyWithoutPush), !namesPush, text);
+    } finally {
+      await f.close();
+      mobileConfig.easProjectId = null;
+    }
   }
 });
 

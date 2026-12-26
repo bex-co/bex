@@ -35,6 +35,7 @@ export const zh = {
     recent: "最近通知（%{count}）",
     markAllRead: "全部标为已读",
     empty: "开启推送通知后，服务和部署动态将显示在这里。",
+    emptyWithoutPush: "服务和部署动态将显示在这里。",
     open: "打开通知：%{title}",
     states: {
       checking: "正在检查权限…",

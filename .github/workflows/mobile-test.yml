@@ -102,9 +102,20 @@ jobs:
       - name: format, typecheck, lint, unit tests, Expo config
         working-directory: mobile
         run: yarn test
-      - name: bundle iOS and Android
+      # As a release build does, with the id from eas.json: without it in the
+      # bundle nobody can turn alerts on (src/features/auth/config.ts).
+      - name: bundle iOS and Android, each with the push project id
         working-directory: mobile
-        run: yarn bundle:ios && yarn bundle:android
+        run: |
+          id=$(jq -er .build.production.env.EXPO_PUBLIC_EAS_PROJECT_ID eas.json)
+          export EXPO_PUBLIC_EAS_PROJECT_ID="$id"
+          yarn bundle:ios && yarn bundle:android
+          for platform in ios android; do
+            if ! grep -rqF "$id" "dist/$platform"; then
+              echo "::error::the $platform bundle does not contain EXPO_PUBLIC_EAS_PROJECT_ID; read it as the literal process.env.EXPO_PUBLIC_EAS_PROJECT_ID"
+              exit 1
+            fi
+          done
       # One icon font per app. Android's second font is Material
       # Symbols, which expo-router's native tabs load.
       - name: check each bundle ships only the fonts it uses

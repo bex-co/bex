@@ -36,8 +36,12 @@ Sync and record as the CLI skill's § 0 does, plus the deployed pin as `../qa-fi
 3. **Build.** Test this checkout's code. A release build needs no Metro and has no development overlay:
 
    ```sh
-   cd mobile && yarn install --frozen-lockfile && npx expo run:ios --configuration Release --device <udid>
+   cd mobile && yarn install --frozen-lockfile &&
+     EXPO_PUBLIC_EAS_PROJECT_ID=$(jq -er .build.production.env.EXPO_PUBLIC_EAS_PROJECT_ID eas.json) \
+     npx expo run:ios --configuration Release --no-bundler --device <udid>
    ```
+
+   The variable is what `eas.json` gives a release. Without it **Alerts** says "Push is not configured for this build.", which is then the build's fault and not a bug.
 
    Reuse an installed build only when no commit has touched `mobile/` since it was built. Expo Go is not valid: it does not own the OAuth redirect. A stale binary's missing module or old behavior is not a bug. Customers run the last released version, so record it too (`git tag -l 'bex-mobile/v*'`): a bug fixed on `main` since is release lag.
 

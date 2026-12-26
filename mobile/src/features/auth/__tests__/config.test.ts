@@ -1,9 +1,30 @@
+import fs from "fs";
+import path from "path";
+import { compileFunction } from "vm";
 import {
   DEFAULT_OAUTH_AUDIENCE,
   MOBILE_CLIENT_ID,
   MOBILE_REDIRECT_URI,
   readMobileConfig,
 } from "../config";
+
+const { transformFileSync } = require("@babel/core");
+
+/** A file as the bundle of a release build made with `env` has it. */
+function releaseCode(
+  file: string,
+  platform: "ios" | "android",
+  env: Record<string, string>,
+): string {
+  Object.assign(process.env, env);
+  try {
+    return transformFileSync(file, {
+      caller: { name: "metro", platform, isDev: false },
+    }).code;
+  } finally {
+    for (const name of Object.keys(env)) delete process.env[name];
+  }
+}
 
 describe("mobile auth configuration", () => {
   it("defaults to the fixed first-party public client", () => {
@@ -63,5 +84,46 @@ describe("mobile auth configuration", () => {
         false,
       ).oauthAudience,
     ).toBe("https://api.example.test/mcp");
+  });
+});
+
+describe("a release build", () => {
+  const env = {
+    EXPO_PUBLIC_BEX_API_URL: "https://api.example.test",
+    EXPO_PUBLIC_BEX_DASHBOARD_URL: "https://dashboard.example.test",
+    EXPO_PUBLIC_BEX_OAUTH_ISSUER: "https://oauth.example.test",
+    EXPO_PUBLIC_BEX_OAUTH_CLIENT_ID: "example-client",
+    EXPO_PUBLIC_BEX_OAUTH_AUDIENCE: "https://audience.example.test",
+    EXPO_PUBLIC_EAS_PROJECT_ID: "example-project",
+  };
+
+  for (const platform of ["ios", "android"] as const) {
+    it(`keeps every setting it was built with on ${platform}`, () => {
+      const code = releaseCode("src/features/auth/config.ts", platform, env);
+      const built = {} as typeof import("../config");
+      // On a phone, `process.env` has none of the names.
+      compileFunction(code, ["exports", "process"])(built, { env: {} });
+      expect(built.mobileConfig).toEqual(readMobileConfig(env, false));
+    });
+  }
+
+  it("holds the value of every public variable the app names", () => {
+    const missing: string[] = [];
+    const sources = ["src", "app"].flatMap((root) =>
+      fs
+        .readdirSync(root, { recursive: true })
+        .map((entry) => path.join(root, String(entry)))
+        .filter((file) => /\.tsx?$/.test(file) && !file.includes("__tests__")),
+    );
+    for (const file of sources) {
+      const source = fs.readFileSync(file, "utf8");
+      const names = [...new Set(source.match(/\bEXPO_PUBLIC_\w+/g))];
+      if (names.length === 0) continue;
+      const values = names.map((name) => [name, `${name} value`]);
+      const code = releaseCode(file, "ios", Object.fromEntries(values));
+      for (const [name, value] of values)
+        if (!code.includes(value)) missing.push(`${file}: ${name}`);
+    }
+    expect(missing).toEqual([]);
   });
 });

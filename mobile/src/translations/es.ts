@@ -37,6 +37,8 @@ export const es = {
     markAllRead: "Marcar todo como leído",
     empty:
       "Con las notificaciones push activadas, las actualizaciones de servicios y despliegues aparecen aquí.",
+    emptyWithoutPush:
+      "Las actualizaciones de servicios y despliegues aparecen aquí.",
     open: "Abrir notificación: %{title}",
     states: {
       checking: "Comprobando permiso…",

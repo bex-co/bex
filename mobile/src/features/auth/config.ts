@@ -27,7 +27,18 @@ export type MobileConfig = {
   easProjectId?: string | null;
 };
 
-type Environment = Record<string, string | undefined>;
+// Each name is read as a literal `process.env.NAME`: a release build replaces
+// exactly that with the value, and at run time its `process.env` has none.
+const buildEnvironment = {
+  EXPO_PUBLIC_BEX_API_URL: process.env.EXPO_PUBLIC_BEX_API_URL,
+  EXPO_PUBLIC_BEX_DASHBOARD_URL: process.env.EXPO_PUBLIC_BEX_DASHBOARD_URL,
+  EXPO_PUBLIC_BEX_OAUTH_ISSUER: process.env.EXPO_PUBLIC_BEX_OAUTH_ISSUER,
+  EXPO_PUBLIC_BEX_OAUTH_CLIENT_ID: process.env.EXPO_PUBLIC_BEX_OAUTH_CLIENT_ID,
+  EXPO_PUBLIC_BEX_OAUTH_AUDIENCE: process.env.EXPO_PUBLIC_BEX_OAUTH_AUDIENCE,
+  EXPO_PUBLIC_EAS_PROJECT_ID: process.env.EXPO_PUBLIC_EAS_PROJECT_ID,
+};
+
+type Environment = Partial<typeof buildEnvironment>;
 
 function parseOrigin(
   name: string,
@@ -68,7 +79,7 @@ function parseResource(name: string, raw: string, allowLocalHttp: boolean) {
 }
 
 export function readMobileConfig(
-  env: Environment = process.env,
+  env: Environment = buildEnvironment,
   allowLocalHttp = typeof __DEV__ !== "undefined" && __DEV__,
 ): MobileConfig {
   const apiOrigin = parseOrigin(
