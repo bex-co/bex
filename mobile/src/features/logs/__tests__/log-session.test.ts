@@ -500,6 +500,56 @@ describe("LogSession", () => {
     expect(transport.subscriptions[0].startTime).toBe(numbered(55).timestamp);
   });
 
+  describe("with bex-api's line for a removed container, which has no time", () => {
+    const gone: LogLine = { ...numbered(0), id: "line-99", timestamp: "" };
+    const tailed = async (capacity: number, logs: LogLine[]) => {
+      const transport = new FakeTransport();
+      transport.page = pageOf(logs);
+      let reconnect: (() => void) | undefined;
+      const subject = new LogSession(
+        transport,
+        capacity,
+        () => new Date(boundary),
+        (callback) => {
+          reconnect = callback;
+          return () => {};
+        },
+      );
+      await subject.start({ resource: "srv-1" });
+      const reopen = async () => {
+        transport.callbacks?.onClose();
+        reconnect?.();
+        await settle();
+      };
+      const starts = () => transport.subscriptions.map((s) => s.startTime);
+      return { transport, subject, reopen, starts };
+    };
+
+    it("reopens a full buffer's stream from its oldest line that has a time", async () => {
+      const { transport, subject, reopen, starts } = await tailed(3, [
+        numbered(50),
+      ]);
+      for (const line of [gone, numbered(61), numbered(62)])
+        transport.callbacks?.onLine(line);
+      expect(shown(subject)).toEqual([99, 61, 62]);
+      await reopen();
+      expect(starts()[1]).toBe(numbered(61).timestamp);
+      // A line it dropped stays out.
+      transport.callbacks?.onLine(numbered(50));
+      expect(shown(subject)).toEqual([99, 61, 62]);
+    });
+
+    it("tails from the newest line that has a time", async () => {
+      const { starts } = await tailed(5, [gone, numbered(10)]);
+      expect(starts()).toEqual([numbered(10).timestamp]);
+    });
+
+    it("tails from the overlap when no line has a time", async () => {
+      const { starts } = await tailed(1, [gone]);
+      expect(starts()).toEqual([numbered(30).timestamp]);
+    });
+  });
+
   it("does not ask for lines from before those that fit", async () => {
     const transport = new FakeTransport();
     const message = "x".repeat(1024 * 1024);

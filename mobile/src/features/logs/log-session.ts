@@ -243,18 +243,17 @@ export class LogSession {
 
   /**
    * The overlap before `boundary`: from the newest line when that is older, and
-   * never from before a full buffer, which would drop those lines.
+   * never from before a full buffer, which would drop those lines. Always a
+   * time: bex-api sends a stream without a start each pod's whole log.
    */
   private tailStart(boundary: string): string {
-    const { lines } = this.buffer;
     const overlap = overlapped(boundary);
-    const isBefore = (line: LogLine) =>
-      Date.parse(line.timestamp) < Date.parse(overlap);
-    const newest = lines.at(-1);
-    if (newest && isBefore(newest)) return newest.timestamp;
-    return this.buffer.full && !isBefore(lines[0])
-      ? lines[0].timestamp
-      : overlap;
+    const isBefore = (timestamp: string) =>
+      Date.parse(timestamp) < Date.parse(overlap);
+    const newest = this.newestTimestamp();
+    if (newest && isBefore(newest)) return newest;
+    const oldest = this.buffer.full ? this.buffer.oldestTimestamp : undefined;
+    return oldest && !isBefore(oldest) ? oldest : overlap;
   }
 
   setPaused(paused: boolean): void {

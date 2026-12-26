@@ -97,6 +97,21 @@ describe("LogBuffer", () => {
     expect(subject.snapshot().lines.map(({ id }) => id)).toEqual(["2", "3"]);
   });
 
+  it("does not take back a line it dropped when its oldest line has no time", () => {
+    const untimed = (id: string): LogLine => ({ ...line(id), timestamp: "" });
+    const subject = new LogBuffer(3);
+    subject.replace([line("1"), line("2"), untimed("3"), line("4"), line("5")]);
+    expect(view(subject).ids).toBe("345");
+    expect(subject.append([line("1"), line("2")])).toBe(0);
+    expect(view(subject).ids).toBe("345");
+    // Newer lines still come in, and with no time to compare with, any do.
+    expect(subject.append([line("6")])).toBe(1);
+    expect(view(subject).ids).toBe("456");
+    subject.replace(["1", "2", "3"].map(untimed));
+    expect(subject.append([line("4")])).toBe(1);
+    expect(view(subject).ids).toBe("234");
+  });
+
   describe("with lines that hold more than 4 MiB", () => {
     const MIB = 1024 * 1024;
     /** Of about 1 MiB, or with the text in a label. */

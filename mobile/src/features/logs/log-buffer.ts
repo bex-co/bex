@@ -64,6 +64,16 @@ export class LogBuffer {
     return this.trimmed || this.entries.length >= this.capacity;
   }
 
+  /** Of the oldest line that has a time: bex-api's own line for a removed
+   * container has none. */
+  get oldestTimestamp(): string | undefined {
+    return this.oldestTimed()?.line.timestamp;
+  }
+
+  private oldestTimed() {
+    return this.entries.find(({ at }) => !Number.isNaN(at.milliseconds));
+  }
+
   /** Other results: they are shown at once, also while paused. */
   replace(lines: readonly LogLine[]): void {
     this.load(lines);
@@ -96,7 +106,8 @@ export class LogBuffer {
       if (this.ids.has(line.id)) continue;
       const at = instant(line.timestamp);
       // Older than everything a full buffer kept: it was dropped before.
-      if (this.full && isLater(entries[0].at, at)) continue;
+      const first = this.full ? this.oldestTimed() : undefined;
+      if (first && isLater(first.at, at)) continue;
       // Lines arrive nearly in order, so the place is close to the end.
       let index = entries.length;
       while (index > 0 && isLater(entries[index - 1].at, at)) index -= 1;
