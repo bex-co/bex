@@ -221,7 +221,7 @@ Read 2026-12-14 from Render's public dashboard bundle, without sign-in: `index-C
 
 ### Still apart
 
-- Access control is still one card. Render's Credential Rotation and Networking cards are [w6/m1096](../../.pm/w6/blocked/m1096/README.md) t003, after [w6/m1093](../../.pm/w6/m1093/README.md) t004 rewrites the credentials section.
+- Access control is still one card. Render's Credential Rotation and Networking cards are [w6/m1096](../../.pm/w6/blocked/m1096/README.md) t003, after [w6/m1093](../../.pm/w6/blocked/m1093/README.md) t004 rewrites the credentials section.
 - Render's switch reads "Enabled" or "Disabled" beside it; bex's switch carries no state text, as its HA and Storage Autoscaling switches do not.
 - Render's confirmation asks the user to type a sudo command and warns of a restart or switchover; bex's asks for one click and says direct connections are unaffected ([bex ahead of Render](../ADR018/bex-ahead-of-render.md), w6/m1093).
 - A read replica's own Info has Render's read-only switch with Render's tooltip ([Read replica pages](#read-replica-pages-w6m1158)). The primary's Connections card still lists each replica's pooled URLs after its own, where Render's lists only the primary's; each replica's are on its own Connections card too.
