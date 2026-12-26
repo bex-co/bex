@@ -438,7 +438,7 @@ func TestOmittedPlanDefaultsToFreeAndEnforcesFreeLimitAcrossSurfaces(t *testing.
 		baseLock := mutexLock()
 		svc.Workspace = &lockingWorkspace{
 			fakeWorkspace: fakeWorkspace{"user-a": "tea-a"},
-			lock: func(ctx context.Context, tenantID string, fn func() error) error {
+			lock: func(ctx context.Context, tenantID string, fn func(context.Context) error) error {
 				locks.Add(1)
 				return baseLock(ctx, tenantID, fn)
 			},

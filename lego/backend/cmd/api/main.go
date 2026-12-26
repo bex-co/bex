@@ -247,6 +247,7 @@ func main() {
 	metricRegistry.MustRegister(prometheus.NewGoCollector(), prometheus.NewProcessCollector(prometheus.ProcessCollectorOpts{}))
 	billingMetrics := billing.NewMetrics(metricRegistry)
 	store.RegisterUsageWriteMetrics(metricRegistry)
+	store.RegisterLockMetrics(metricRegistry)
 	pushMetrics := notifications.NewPushMetrics(metricRegistry)
 	webhookMetrics := webhooks.NewMetrics(metricRegistry)
 	// Shared by Completer, Service, and ModelAuthFailer (w5/m81 + w5/m88). Created

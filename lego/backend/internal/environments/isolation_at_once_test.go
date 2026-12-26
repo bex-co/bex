@@ -220,7 +220,7 @@ type refusedIsolationStore struct {
 	refused func()
 }
 
-func (s refusedIsolationStore) WithIsolationLock(ctx context.Context, workspaceID string, fn func() error) error {
+func (s refusedIsolationStore) WithIsolationLock(ctx context.Context, workspaceID string, fn func(context.Context) error) error {
 	err := s.PGStore.WithIsolationLock(ctx, workspaceID, fn)
 	if errors.Is(err, store.ErrIsolationLocked) {
 		s.refused()

@@ -176,10 +176,10 @@ type lockingBinder struct {
 	mu sync.Mutex
 }
 
-func (b *lockingBinder) WithTenantAdvisoryLock(_ context.Context, _ string, fn func() error) error {
+func (b *lockingBinder) WithTenantAdvisoryLock(ctx context.Context, _ string, fn func(context.Context) error) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return fn()
+	return fn(ctx)
 }
 
 func TestAccountTeardownUnbindsOwnedKeysBeforeDelete(t *testing.T) {

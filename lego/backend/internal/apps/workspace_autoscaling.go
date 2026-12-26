@@ -32,16 +32,16 @@ import (
 // Hold the plan lock only for the final plan read and App admission. If the
 // plan changed during preparation, the normal create rollback removes the seeds.
 func (s *Service) createAppWithAutoscalingGate(ctx context.Context, a *appv1alpha1.App) error {
-	create := func() error { return serviceCountCap.CreateError(s.Client.Create(ctx, a)) }
+	create := func(ctx context.Context) error { return serviceCountCap.CreateError(s.Client.Create(ctx, a)) }
 	tenantID := a.Labels[core.LabelTenant]
 	if !autoscalingOn(a.Spec.Autoscaling) || tenantID == "" {
-		return create()
+		return create(ctx)
 	}
-	return core.WithTenantAdvisoryLock(ctx, s.Workspace, tenantID, func() error {
+	return core.WithTenantAdvisoryLock(ctx, s.Workspace, tenantID, func(ctx context.Context) error {
 		if err := s.RequirePlanFeature(ctx, tenantID, core.FeatureAutoscaling); err != nil {
 			return err
 		}
-		return create()
+		return create(ctx)
 	})
 }
 

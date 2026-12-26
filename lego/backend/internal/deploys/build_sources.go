@@ -432,7 +432,7 @@ func (s *Service) buildsBranchHead(ctx context.Context, carrier *appv1alpha1.App
 // lock as a waiting specific-commit deploy does (disableAutoDeployWhenWaiting).
 func (s *Service) disableAutoDeployForCommitBuild(ctx context.Context, target *appv1alpha1.App) error {
 	a := target.DeepCopy()
-	return s.withTriggerLock(ctx, appStoreID(a), func() error {
+	return s.withTriggerLock(ctx, appStoreID(a), func(ctx context.Context) error {
 		if err := core.RereadApp(ctx, s.Client, a); err != nil {
 			return err
 		}

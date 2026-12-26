@@ -93,7 +93,7 @@ func environmentLayer(member client.Object) *[]string {
 // environmentRulesStore is what the repair needs of the store; *PGStore has it.
 type environmentRulesStore interface {
 	GetEnvironment(ctx context.Context, id string) (Environment, error)
-	WithEnvironmentLock(ctx context.Context, id string, fn func() error) error
+	WithEnvironmentLock(ctx context.Context, id string, fn func(context.Context) error) error
 }
 
 // Without it no pass would repair a member.
@@ -125,7 +125,7 @@ func (r *Reconciler) repairRules(ctx context.Context, strays strayMembers) error
 	defer cancel()
 	repaired := 0
 	var errs []error
-	repair := func(environmentID string, rules MemberRules) {
+	repair := func(ctx context.Context, environmentID string, rules MemberRules) {
 		for _, member := range strays[environmentID] {
 			changed, err := r.repairMember(ctx, member, environmentID, rules)
 			if err != nil {
@@ -138,15 +138,15 @@ func (r *Reconciler) repairRules(ctx context.Context, strays strayMembers) error
 	}
 	for environmentID := range strays {
 		if environmentID == "" {
-			repair("", MemberRules{})
+			repair(ctx, "", MemberRules{})
 			continue
 		}
-		err := st.WithEnvironmentLock(ctx, environmentID, func() error {
+		err := st.WithEnvironmentLock(ctx, environmentID, func(ctx context.Context) error {
 			e, err := st.GetEnvironment(ctx, environmentID)
 			if err != nil {
 				return err
 			}
-			repair(environmentID, e.MemberRules())
+			repair(ctx, environmentID, e.MemberRules())
 			return nil
 		})
 		// One deleted since has no members: the next pass finds them in none.

@@ -332,8 +332,8 @@ func (f *fakeStore) UpdateEnvironmentACL(_ context.Context, id string, patch sto
 	return before, after, nil
 }
 
-func (f *fakeStore) WithEnvironmentLock(_ context.Context, _ string, fn func() error) error {
-	return fn()
+func (f *fakeStore) WithEnvironmentLock(ctx context.Context, _ string, fn func(context.Context) error) error {
+	return fn(ctx)
 }
 
 // allowChecker allows every authz check — exercises the store/view logic

@@ -1157,8 +1157,9 @@ type PGStore struct {
 	// gitWebhookReplayInstance identifies this API process's signing-epoch
 	// leases. It is process-local and never exposed as a public resource id.
 	gitWebhookReplayInstance string
-	// requestLocks bounds the connections request-path locks open.
-	requestLocks requestLockConns
+	// requestLocks bounds the connections request-path locks open, and orders
+	// them.
+	requestLocks requestLocks
 
 	// cliRefreshOnce/cliRefreshLocal back IdempotentCLIRefresh's replica-local
 	// response cache (codex-security 2026-08 F2): token responses are never
@@ -1169,7 +1170,7 @@ type PGStore struct {
 }
 
 func NewPGStore(pool *pgxpool.Pool) *PGStore {
-	return &PGStore{Pool: pool, gitWebhookReplayInstance: ids.New(ids.WebhookReplayLease), requestLocks: newRequestLockConns()}
+	return &PGStore{Pool: pool, gitWebhookReplayInstance: ids.New(ids.WebhookReplayLease), requestLocks: newRequestLocks()}
 }
 
 // The query pool of each process on bex-db. Set, because pgx otherwise takes one
@@ -1415,7 +1416,7 @@ var ErrRoleUnsettled = errors.New("the creator's workspace role change is still 
 // is ErrRoleUnsettled.
 //
 // The mint calls it under the workspace advisory lock UpdateMemberRole also
-// takes (apikeys.KeyQuotaLocker), so a role change and a mint in one workspace
+// takes (core.TenantAdvisoryLocker), so a role change and a mint in one workspace
 // never interleave: either the key is seated at the new role, or the change
 // re-seats the key it finds bound (enqueueRoleReconciliation).
 func (s *PGStore) BindClientForCreator(ctx context.Context, clientID, tenantID, creator string) (string, error) {

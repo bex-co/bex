@@ -20,12 +20,16 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"os"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/testutil"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/testenv"
@@ -38,7 +42,7 @@ func TestWithTenantAdvisoryLockSerializesSameWorkspace(t *testing.T) {
 	releaseFirst := make(chan struct{})
 	firstDone := make(chan error, 1)
 	go func() {
-		firstDone <- st.WithTenantAdvisoryLock(ctx, "tea-api-key-quota", func() error {
+		firstDone <- st.WithTenantAdvisoryLock(ctx, "tea-api-key-quota", func(context.Context) error {
 			close(firstEntered)
 			<-releaseFirst
 			return nil
@@ -49,7 +53,7 @@ func TestWithTenantAdvisoryLockSerializesSameWorkspace(t *testing.T) {
 	secondEntered := make(chan struct{})
 	secondDone := make(chan error, 1)
 	go func() {
-		secondDone <- st.WithTenantAdvisoryLock(ctx, "tea-api-key-quota", func() error {
+		secondDone <- st.WithTenantAdvisoryLock(ctx, "tea-api-key-quota", func(context.Context) error {
 			close(secondEntered)
 			return nil
 		})
@@ -81,7 +85,7 @@ func TestWithAppAdvisoryLockSerializesOneApp(t *testing.T) {
 	firstEntered, releaseFirst := make(chan struct{}), make(chan struct{})
 	firstDone := make(chan error, 1)
 	go func() {
-		firstDone <- st.WithAppAdvisoryLock(ctx, "srv-race", func() error {
+		firstDone <- st.WithAppAdvisoryLock(ctx, "srv-race", func(context.Context) error {
 			close(firstEntered)
 			<-releaseFirst
 			return nil
@@ -89,13 +93,13 @@ func TestWithAppAdvisoryLockSerializesOneApp(t *testing.T) {
 	}()
 	<-firstEntered
 
-	if err := st.WithAppAdvisoryLock(ctx, "srv-other", func() error { return nil }); err != nil {
+	if err := st.WithAppAdvisoryLock(ctx, "srv-other", func(context.Context) error { return nil }); err != nil {
 		t.Fatalf("another app's trigger: %v", err)
 	}
 	secondEntered := make(chan struct{})
 	secondDone := make(chan error, 1)
 	go func() {
-		secondDone <- st.WithAppAdvisoryLock(ctx, "srv-race", func() error {
+		secondDone <- st.WithAppAdvisoryLock(ctx, "srv-race", func(context.Context) error {
 			close(secondEntered)
 			return nil
 		})
@@ -215,6 +219,9 @@ func TestRunExclusiveRunsOneNameAtATime(t *testing.T) {
 	}
 }
 
+// takeRequestLock is a request-path lock's method.
+type takeRequestLock func(st *PGStore, ctx context.Context, id string, fn func(context.Context) error) error
+
 // w36/015: a request holds its lock while its reads and writes ask the query
 // pool for connections. Callers past the pool's size must finish, one lock
 // held inside another included (a Blueprint apply holds the workspace's, then
@@ -224,22 +231,21 @@ func TestRunExclusiveRunsOneNameAtATime(t *testing.T) {
 // each take one cannot run out of connections and wait on each other.
 func TestRequestLocksLeaveTheQueryPoolFree(t *testing.T) {
 	const callers = 8
-	type lock func(st *PGStore, ctx context.Context, id string, fn func() error) error
-	nested := func(st *PGStore, ctx context.Context, id string, fn func() error) error {
-		return st.WithTenantAdvisoryLock(ctx, id, func() error {
-			return st.WithServingDomainLock(ctx, id, func() error {
+	nested := func(st *PGStore, ctx context.Context, id string, fn func(context.Context) error) error {
+		return st.WithTenantAdvisoryLock(ctx, id, func(ctx context.Context) error {
+			return st.WithServingDomainLock(ctx, id, func(ctx context.Context) error {
 				return st.WithAppAdvisoryLock(ctx, id, fn)
 			})
 		})
 	}
-	group := func(take func(*PGStore, context.Context, string, func(context.Context) error) error) lock {
-		return func(st *PGStore, ctx context.Context, id string, fn func() error) error {
+	group := func(take takeRequestLock) takeRequestLock {
+		return func(st *PGStore, ctx context.Context, id string, fn func(context.Context) error) error {
 			return take(st, ctx, id, func(ctx context.Context) error {
-				return take(st, ctx, id+"-second", func(context.Context) error { return fn() })
+				return take(st, ctx, id+"-second", fn)
 			})
 		}
 	}
-	for name, take := range map[string]lock{
+	for name, take := range map[string]takeRequestLock{
 		"workspace":                 (*PGStore).WithTenantAdvisoryLock,
 		"serving domain":            (*PGStore).WithServingDomainLock,
 		"trigger":                   (*PGStore).WithAppAdvisoryLock,
@@ -264,7 +270,7 @@ func TestRequestLocksLeaveTheQueryPoolFree(t *testing.T) {
 						id = fmt.Sprintf("w36-015-%d", i)
 					}
 					wg.Go(func() {
-						if err := take(st, ctx, id, func() error {
+						if err := take(st, ctx, id, func(ctx context.Context) error {
 							// Time for the other callers to reach their locks.
 							time.Sleep(50 * time.Millisecond)
 							return queryPool(ctx, st)
@@ -279,6 +285,106 @@ func TestRequestLocksLeaveTheQueryPoolFree(t *testing.T) {
 				}
 				wg.Wait()
 			})
+		}
+	}
+}
+
+// w36/058: under a request-path lock, only one of a later rank may be taken.
+// Any other is refused before it waits for anything, naming both. A group's
+// content lock under another group's stays on its connection, so it is no
+// second one.
+func TestRequestLocksAreTakenInOrder(t *testing.T) {
+	st, ctx := newPoolTestStore(t, 4)
+	locks := []struct {
+		name string
+		rank int
+		take takeRequestLock
+	}{
+		{"workspace", 1, (*PGStore).WithTenantAdvisoryLock},
+		{"serving domain", 2, (*PGStore).WithServingDomainLock},
+		{"deploy trigger", 3, (*PGStore).WithAppAdvisoryLock},
+		{"environment group content", 3, (*PGStore).WithEnvGroupContentLock},
+		{"environment group content", 3, (*PGStore).WithEnvGroupContentReadLock},
+		{"environment access", 3, (*PGStore).WithEnvironmentLock},
+		{"network isolation", 3, (*PGStore).WithIsolationLock},
+	}
+	for i, held := range locks {
+		for j, wanted := range locks {
+			t.Run(fmt.Sprintf("%s (%d) then %s (%d)", held.name, i, wanted.name, j), func(t *testing.T) {
+				// A lock that waited would end with this instead of its refusal.
+				ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+				defer cancel()
+				ran := false
+				err := held.take(st, ctx, "w36-058-held", func(ctx context.Context) error {
+					return wanted.take(st, ctx, "w36-058-wanted", func(context.Context) error {
+						ran = true
+						return nil
+					})
+				})
+				if held.rank < wanted.rank || held.name == wanted.name && held.name == "environment group content" {
+					if err != nil || !ran {
+						t.Fatalf("in order: ran %v, %v", ran, err)
+					}
+					return
+				}
+				want := fmt.Sprintf("%v: %s while holding %s", errRequestLockOrder, wanted.name, held.name)
+				if ran || !errors.Is(err, errRequestLockOrder) || err.Error() != want {
+					t.Fatalf("out of order: ran %v, %v; want %q", ran, err, want)
+				}
+			})
+		}
+	}
+
+	// The context of a callback that has returned holds nothing.
+	var kept context.Context
+	nothing := func(context.Context) error { return nil }
+	if err := st.WithAppAdvisoryLock(ctx, "w36-058-kept", func(ctx context.Context) error {
+		kept = ctx
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.WithTenantAdvisoryLock(kept, "w36-058-kept", nothing); err != nil {
+		t.Errorf("a lock taken after the one before it was released: %v", err)
+	}
+}
+
+// Outside tests a wrong order is logged and counted, and the lock is taken: the
+// call may well finish. Each lock is compared with every one held, not only
+// with the last.
+func TestAWrongLockOrderInProductionIsCountedAndRuns(t *testing.T) {
+	st, ctx := newPoolTestStore(t, 4)
+	if !st.requestLocks.refuseWrongOrder {
+		t.Fatal("a store in a test refuses no wrong order")
+	}
+	st.requestLocks.refuseWrongOrder = false
+	var logged strings.Builder
+	log.SetOutput(&logged)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	registry := prometheus.NewRegistry()
+	RegisterLockMetrics(registry)
+	// The name BexApiLockOrderWrong reads, there before the first wrong order.
+	if n, err := testutil.GatherAndCount(registry, "bex_api_lock_order_violations_total"); err != nil || n != 1 {
+		t.Fatalf("registered %d series, %v; want 1", n, err)
+	}
+	before := testutil.ToFloat64(requestLockOrderViolations)
+	ran := false
+	if err := st.WithAppAdvisoryLock(ctx, "w36-058-production", func(ctx context.Context) error {
+		return st.WithTenantAdvisoryLock(ctx, "w36-058-production", func(ctx context.Context) error {
+			return st.WithServingDomainLock(ctx, "w36-058-production", func(context.Context) error {
+				ran = true
+				return nil
+			})
+		})
+	}); err != nil || !ran {
+		t.Fatalf("a wrong order in production: ran %v, %v; want it to finish", ran, err)
+	}
+	if n := testutil.ToFloat64(requestLockOrderViolations) - before; n != 2 {
+		t.Errorf("counted %v wrong orders, want 2", n)
+	}
+	for _, want := range []string{"workspace while holding deploy trigger", "serving domain while holding deploy trigger", "TestAWrongLockOrderInProductionIsCountedAndRuns"} {
+		if !strings.Contains(logged.String(), want) {
+			t.Errorf("the log does not name %q:\n%s", want, logged.String())
 		}
 	}
 }
@@ -314,7 +420,7 @@ func TestWorkspaceLockWaitsAreBounded(t *testing.T) {
 			return err
 		},
 	} {
-		if err := st.WithTenantAdvisoryLock(ctx, ws.ID, func() error {
+		if err := st.WithTenantAdvisoryLock(ctx, ws.ID, func(context.Context) error {
 			err := write()
 			var coded *core.CodedError
 			if !errors.As(err, &coded) || coded.Code != WorkspaceBusyCode || !errors.Is(err, core.ErrUnavailable) {

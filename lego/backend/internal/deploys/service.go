@@ -449,10 +449,10 @@ type Service struct {
 //     (w8/396).
 //
 // a is updated in place with the patched CR.
-func (s *Service) openRelease(ctx context.Context, a *appv1alpha1.App, appID string, rowWrite func() error,
-	mutate func(a *appv1alpha1.App, release int64) error, open func(ctx context.Context, release int64) (store.Deploy, error)) (store.Deploy, error) {
+func (s *Service) openRelease(ctx context.Context, a *appv1alpha1.App, appID string, rowWrite func(context.Context) error,
+	mutate func(ctx context.Context, a *appv1alpha1.App, release int64) error, open func(ctx context.Context, release int64) (store.Deploy, error)) (store.Deploy, error) {
 	var d store.Deploy
-	err := s.withTriggerLock(ctx, appID, func() error {
+	err := s.withTriggerLock(ctx, appID, func(ctx context.Context) error {
 		// Deleted and recreated under its name while the trigger waited for
 		// the lock, the App there is another service's (w5/157).
 		if err := core.RereadApp(ctx, s.Client, a); err != nil {
@@ -481,14 +481,14 @@ func (s *Service) openRelease(ctx context.Context, a *appv1alpha1.App, appID str
 			}
 		}
 		if rowWrite != nil {
-			if err := rowWrite(); err != nil {
+			if err := rowWrite(ctx); err != nil {
 				return err
 			}
 		}
 		var previous int64
 		if err := rollout.PatchAppLocked(ctx, s.Client, a, func(a *appv1alpha1.App) error {
 			previous = a.Generation
-			return mutate(a, previous+1)
+			return mutate(ctx, a, previous+1)
 		}); err != nil {
 			return err
 		}
@@ -514,19 +514,19 @@ var _ AppLocker = (*store.PGStore)(nil)
 // AppLocker is the optional store capability openRelease serializes on across
 // replicas; *store.PGStore provides it.
 type AppLocker interface {
-	WithAppAdvisoryLock(ctx context.Context, appID string, fn func() error) error
+	WithAppAdvisoryLock(ctx context.Context, appID string, fn func(context.Context) error) error
 }
 
 // withTriggerLock runs fn holding the per-app trigger lock. A hand-applied App
 // (no row id) still serializes in-process on its object name.
-func (s *Service) withTriggerLock(ctx context.Context, appID string, fn func() error) error {
+func (s *Service) withTriggerLock(ctx context.Context, appID string, fn func(context.Context) error) error {
 	if locker, ok := s.Store.(AppLocker); ok && appID != "" {
 		return locker.WithAppAdvisoryLock(ctx, appID, fn)
 	}
 	mu, _ := s.triggerLocks.LoadOrStore(appID, &sync.Mutex{})
 	mu.(*sync.Mutex).Lock()
 	defer mu.(*sync.Mutex).Unlock()
-	return fn()
+	return fn(ctx)
 }
 
 // appStoreID resolves an already-fetched App CR to its control-plane row id
@@ -1360,7 +1360,7 @@ func (s *Service) triggerFetched(ctx context.Context, service string, a *appv1al
 	if !p.restart && !p.firstBuild && p.resume == nil {
 		req := store.DeferredRequest{ImageURL: p.ImageURL, CommitID: p.CommitID, BuildID: p.BuildID, BuildDeployScope: store.BuildDeployScopeFrom(ctx), DeployMode: p.DeployMode, ClearCache: p.ClearCache,
 			DisableAutoDeploy: p.DisableAutoDeploy, Rebuild: trigger == store.TriggerConfigChange}
-		waits := func(a *appv1alpha1.App) (bool, error) {
+		waits := func(ctx context.Context, a *appv1alpha1.App) (bool, error) {
 			if p.ImageURL != "" || a.ActiveReleaseConfig() != nil {
 				return true, nil
 			}
@@ -1368,7 +1368,7 @@ func (s *Service) triggerFetched(ctx context.Context, service string, a *appv1al
 		}
 		if p.build != nil {
 			req = store.DeferredRequest{BuildID: p.build.id}
-			waits = func(a *appv1alpha1.App) (bool, error) { return s.deployAheadUnadopted(ctx, a) }
+			waits = s.deployAheadUnadopted
 		}
 		if a.Spec.Repo != "" {
 			ctx = store.WithDeployRuntime(ctx, core.EffectiveRuntime(a.Spec, a.Spec.Type))
@@ -1404,7 +1404,7 @@ func (s *Service) triggerFetched(ctx context.Context, service string, a *appv1al
 	if build != nil && build.commit.Hash != "" {
 		commit = build.commit
 	}
-	rowWrite := func() error {
+	rowWrite := func(ctx context.Context) error {
 		// Rollback temporarily points a repo-backed service at the selected
 		// deploy's resolved image so that exact artifact can run without
 		// rebuilding it. A subsequent source deploy must leave that override
@@ -1430,17 +1430,17 @@ func (s *Service) triggerFetched(ctx context.Context, service string, a *appv1al
 	lift := p.resume == nil && core.DeployLiftsFreePlanSuspension(a)
 	if lift {
 		writeRow := rowWrite
-		rowWrite = func() error {
+		rowWrite = func(ctx context.Context) error {
 			if err := s.Store.SetAppSuspended(ctx, appID, false); err != nil {
 				return err
 			}
-			return writeRow()
+			return writeRow(ctx)
 		}
 	}
 	// The trigger auto-deploy was on with, read under the lock from the App
 	// the release write changes; "" when this write leaves auto-deploy alone.
 	disabledTrigger := ""
-	d, err := s.openRelease(ctx, a, appID, rowWrite, func(a *appv1alpha1.App, release int64) error {
+	d, err := s.openRelease(ctx, a, appID, rowWrite, func(_ context.Context, a *appv1alpha1.App, release int64) error {
 		if lift {
 			a.LiftSuspension(core.FreePlanHolds()...)
 		}
@@ -1934,7 +1934,7 @@ func (s *Service) rollbackFetched(ctx context.Context, service string, a *appv1a
 	// cannot take an expired or mismatched build onto the service. A save that
 	// lands after the write is held for the next deploy, and the operator runs
 	// this release on the spec it was requested with (w22/m787, w5/m930).
-	d, err := s.openSelectedRelease(ctx, a, func(a *appv1alpha1.App) (store.Deploy, *appv1alpha1.ReleaseConfigReference, error) {
+	d, err := s.openSelectedRelease(ctx, a, func(ctx context.Context, a *appv1alpha1.App) (store.Deploy, *appv1alpha1.ReleaseConfigReference, error) {
 		return target, selected, restoreRefusal(a, target, origins, s.Now())
 	}, selectedOpening{rowTrigger: store.TriggerRollback, refreshed: refreshed})
 	if err != nil {

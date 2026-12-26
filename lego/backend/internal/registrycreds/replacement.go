@@ -235,7 +235,7 @@ func (s *Service) UpdateRegistryCredentialOnServices(ctx context.Context, oldID,
 			"the replacement registry credential cannot pull all affected images", nil)
 	}
 	validated := bindingImages(bindings)
-	return core.WithTenantAdvisoryLock(ctx, s.Workspace, row.WorkspaceID, func() error {
+	return core.WithTenantAdvisoryLock(ctx, s.Workspace, row.WorkspaceID, func(ctx context.Context) error {
 		if err := s.AuthorizeFresh(ctx, core.RelCanManage); err != nil {
 			return err
 		}

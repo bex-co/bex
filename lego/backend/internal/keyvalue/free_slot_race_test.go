@@ -47,7 +47,7 @@ import (
 // test helper errors.
 type kvLockingWorkspace struct {
 	fakeWorkspace
-	lock func(ctx context.Context, tenantID string, fn func() error) error
+	lock func(ctx context.Context, tenantID string, fn func(context.Context) error) error
 	// barrier counts the callers that reached the lock, before they wait
 	// there; held reports a caller running under it.
 	barrier *kvArrivals
@@ -55,7 +55,7 @@ type kvLockingWorkspace struct {
 	mu      sync.Mutex
 }
 
-func (w *kvLockingWorkspace) WithTenantAdvisoryLock(_ context.Context, _ string, fn func() error) error {
+func (w *kvLockingWorkspace) WithTenantAdvisoryLock(ctx context.Context, tenantID string, fn func(context.Context) error) error {
 	if w.barrier != nil {
 		w.barrier.arrive()
 	}
@@ -67,7 +67,7 @@ func (w *kvLockingWorkspace) WithTenantAdvisoryLock(_ context.Context, _ string,
 		w.held = false
 		w.mu.Unlock()
 	}()
-	return w.lock(context.Background(), "", fn)
+	return w.lock(ctx, tenantID, fn)
 }
 
 // kvArrivals releases its waiters once want callers have arrived.
@@ -92,12 +92,12 @@ func (a *kvArrivals) wait() {
 	}
 }
 
-func kvMutexLock() func(context.Context, string, func() error) error {
+func kvMutexLock() func(context.Context, string, func(context.Context) error) error {
 	var mu sync.Mutex
-	return func(_ context.Context, _ string, fn func() error) error {
+	return func(ctx context.Context, _ string, fn func(context.Context) error) error {
 		mu.Lock()
 		defer mu.Unlock()
-		return fn()
+		return fn(ctx)
 	}
 }
 

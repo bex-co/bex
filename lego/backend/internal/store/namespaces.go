@@ -377,7 +377,7 @@ func (r *NamespaceReconciler) ensureNamespace(ctx context.Context, snap *managed
 func (r *NamespaceReconciler) EnsureEnvironmentIsolation(ctx context.Context, workspaceID string) error {
 	outlasted := fmt.Errorf("%w: the change was saved, but the workspace's network isolation does not follow it yet, because other changes to it were being applied at the same time; it will within about a minute", core.ErrConflict)
 	err := r.isolationTurns.Take(ctx, workspaceID, time.Now().Add(IsolationTurnWait), ErrIsolationLocked, outlasted, func() error {
-		return r.withIsolationLock(ctx, workspaceID, func() error {
+		return r.withIsolationLock(ctx, workspaceID, func(ctx context.Context) error {
 			return startOverOnConflict(ctx, func() error { return r.convergeIsolation(ctx, workspaceID) })
 		})
 	})
@@ -393,7 +393,7 @@ func (r *NamespaceReconciler) EnsureEnvironmentIsolation(ctx context.Context, wo
 const IsolationTurnWait = 10 * time.Second
 
 type isolationLocker interface {
-	WithIsolationLock(context.Context, string, func() error) error
+	WithIsolationLock(context.Context, string, func(context.Context) error) error
 }
 
 // The production store must lock, or two replicas would apply a workspace's
@@ -402,11 +402,11 @@ var _ isolationLocker = (*PGStore)(nil)
 
 // withIsolationLock runs fn under the workspace's isolation lock. A store
 // without one (test fakes) has no other replica.
-func (r *NamespaceReconciler) withIsolationLock(ctx context.Context, workspaceID string, fn func() error) error {
+func (r *NamespaceReconciler) withIsolationLock(ctx context.Context, workspaceID string, fn func(context.Context) error) error {
 	if locker, ok := r.Store.(isolationLocker); ok {
 		return locker.WithIsolationLock(ctx, workspaceID, fn)
 	}
-	return fn()
+	return fn(ctx)
 }
 
 // convergeIsolation is one try of EnsureEnvironmentIsolation. It reads the

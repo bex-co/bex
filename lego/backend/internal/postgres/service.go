@@ -1385,7 +1385,7 @@ func (s *Service) CreatePostgres(ctx context.Context, req CreatePostgresRequest)
 		d.CreationTimestamp = metav1.NewTime(now.UTC())
 		return s.view(d), nil
 	}
-	create := func() error {
+	create := func(ctx context.Context) error {
 		if req.Plan == core.FreePlanID {
 			if err := s.refuseSecondFreeDatabase(ctx, tenantID, ""); err != nil {
 				return err
@@ -2995,7 +2995,7 @@ func (s *Service) patchDatabaseToPlan(ctx context.Context, d *appv1alpha1.Databa
 	tenantID := d.Labels[core.LabelTenant]
 	claimsFree := !dryRun && plan == core.FreePlanID && d.Spec.Plan != core.FreePlanID
 	var view PostgresView
-	err := core.WithFreeSlotLock(ctx, s.Workspace, tenantID, claimsFree, func() error {
+	err := core.WithFreeSlotLock(ctx, s.Workspace, tenantID, claimsFree, func(ctx context.Context) error {
 		if claimsFree {
 			if err := s.refuseSecondFreeDatabase(ctx, tenantID, d.Name); err != nil {
 				return err

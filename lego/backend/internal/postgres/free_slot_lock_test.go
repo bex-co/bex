@@ -43,30 +43,30 @@ import (
 // as it reaches the lock, before it waits there.
 type lockingWorkspace struct {
 	fakeWorkspace
-	lock    func(ctx context.Context, tenantID string, fn func() error) error
+	lock    func(ctx context.Context, tenantID string, fn func(context.Context) error) error
 	barrier *arrivals
 	// held reports a caller running under the lock.
 	held atomic.Bool
 }
 
-func (w *lockingWorkspace) WithTenantAdvisoryLock(ctx context.Context, tenantID string, fn func() error) error {
+func (w *lockingWorkspace) WithTenantAdvisoryLock(ctx context.Context, tenantID string, fn func(context.Context) error) error {
 	if w.barrier != nil {
 		w.barrier.arrive()
 	}
-	return w.lock(ctx, tenantID, func() error {
+	return w.lock(ctx, tenantID, func(ctx context.Context) error {
 		w.held.Store(true)
 		defer w.held.Store(false)
-		return fn()
+		return fn(ctx)
 	})
 }
 
 // mutexLock is an in-process tenant lock: one holder at a time.
-func mutexLock() func(context.Context, string, func() error) error {
+func mutexLock() func(context.Context, string, func(context.Context) error) error {
 	var mu sync.Mutex
-	return func(_ context.Context, _ string, fn func() error) error {
+	return func(ctx context.Context, _ string, fn func(context.Context) error) error {
 		mu.Lock()
 		defer mu.Unlock()
-		return fn()
+		return fn(ctx)
 	}
 }
 
@@ -99,7 +99,7 @@ func (a *arrivals) wait() {
 // requests have passed their pre-check, which each has once it reaches the
 // tenant lock or, writing without it, its patch. It returns the two requests'
 // errors and how many databases end up free.
-func racePlanChangesOntoFree(t *testing.T, lock func(context.Context, string, func() error) error, tenantID string, change func(svc *Service, ctx context.Context, name string) error) ([]error, int) {
+func racePlanChangesOntoFree(t *testing.T, lock func(context.Context, string, func(context.Context) error) error, tenantID string, change func(svc *Service, ctx context.Context, name string) error) ([]error, int) {
 	t.Helper()
 	scheme := runtime.NewScheme()
 	_ = clientgoscheme.AddToScheme(scheme)

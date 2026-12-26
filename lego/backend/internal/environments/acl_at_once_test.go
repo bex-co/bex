@@ -54,7 +54,7 @@ func (s *atOnceStore) UpdateEnvironmentACL(ctx context.Context, id string, patch
 	return before, after, err
 }
 
-func (s *atOnceStore) WithEnvironmentLock(ctx context.Context, id string, fn func() error) error {
+func (s *atOnceStore) WithEnvironmentLock(ctx context.Context, id string, fn func(context.Context) error) error {
 	err := s.EnvironmentStore.WithEnvironmentLock(ctx, id, fn)
 	if errors.Is(err, store.ErrEnvironmentLocked) && s.refused != nil {
 		s.refused()
@@ -324,7 +324,7 @@ func TestTheSameUpdateAppliesSettingsThatWereOnlySaved(t *testing.T) {
 // lockedStore is a store whose environments another replica never lets go.
 type lockedStore struct{ EnvironmentStore }
 
-func (lockedStore) WithEnvironmentLock(context.Context, string, func() error) error {
+func (lockedStore) WithEnvironmentLock(context.Context, string, func(context.Context) error) error {
 	return store.ErrEnvironmentLocked
 }
 

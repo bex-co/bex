@@ -5601,7 +5601,7 @@ func (s *Service) applyStackService(ctx context.Context, req CreateRequest, fiel
 	var v AppView
 	if autoscalingOn(desired.Autoscaling) {
 		tenantID := existing.Labels[core.LabelTenant]
-		err = core.WithTenantAdvisoryLock(ctx, s.Workspace, tenantID, func() error {
+		err = core.WithTenantAdvisoryLock(ctx, s.Workspace, tenantID, func(ctx context.Context) error {
 			if err := core.RereadApp(ctx, s.Client, existing); err != nil {
 				return err
 			}
@@ -5730,7 +5730,7 @@ func (s *Service) updateStackService(ctx context.Context, req CreateRequest, fie
 		return s.updateStackServiceIntent(ctx, req, fields, desired, existing, false)
 	}
 	var view AppView
-	err := s.withServingDomainLock(ctx, existing, func(fresh *appv1alpha1.App) error {
+	err := s.withServingDomainLock(ctx, existing, func(ctx context.Context, fresh *appv1alpha1.App) error {
 		var err error
 		view, err = s.updateStackServiceIntent(ctx, req, fields, desired, fresh, true)
 		return err
@@ -6908,7 +6908,7 @@ func (s *Service) applyDatabase(ctx context.Context, db parsedDatabase, assignme
 		// the tenant lock with the write: the plan judged the whole file, and
 		// this catches a free database another writer made since.
 		claimsFree := existing.Spec.Plan == core.FreePlanID && before.Spec.Plan != core.FreePlanID
-		if err := core.WithFreeSlotLock(ctx, s.Workspace, tenantID, claimsFree, func() error {
+		if err := core.WithFreeSlotLock(ctx, s.Workspace, tenantID, claimsFree, func(ctx context.Context) error {
 			if claimsFree {
 				if err := postgres.CheckFreeLimit(ctx, s.Base, tenantID, existing.Name, core.FreePlanID); err != nil {
 					return err
@@ -6924,7 +6924,7 @@ func (s *Service) applyDatabase(ctx context.Context, db parsedDatabase, assignme
 	if err != nil {
 		return StackDatabaseView{}, err
 	}
-	if err := core.WithFreeSlotLock(ctx, s.Workspace, tenantID, d.Spec.Plan == core.FreePlanID, func() error {
+	if err := core.WithFreeSlotLock(ctx, s.Workspace, tenantID, d.Spec.Plan == core.FreePlanID, func(ctx context.Context) error {
 		return postgres.CreateResource(ctx, s.Base, tenantID, d)
 	}); err != nil {
 		return StackDatabaseView{}, err
@@ -7030,7 +7030,7 @@ func (s *Service) applyKeyValue(ctx context.Context, kv parsedKeyValue, assignme
 		// the whole file, and this catches a free store another writer made
 		// since.
 		claimsFree := existing.Spec.Plan == core.FreePlanID && current != core.FreePlanID
-		if err := core.WithFreeSlotLock(ctx, s.Workspace, tenantID, claimsFree, func() error {
+		if err := core.WithFreeSlotLock(ctx, s.Workspace, tenantID, claimsFree, func(ctx context.Context) error {
 			if claimsFree {
 				if err := keyvalue.CheckFreeLimit(ctx, s.Base, tenantID, existing.Name, core.FreePlanID); err != nil {
 					return err
@@ -7046,7 +7046,7 @@ func (s *Service) applyKeyValue(ctx context.Context, kv parsedKeyValue, assignme
 	if err != nil {
 		return StackKeyValueView{}, err
 	}
-	if err := core.WithFreeSlotLock(ctx, s.Workspace, tenantID, resource.Spec.Plan == core.FreePlanID, func() error {
+	if err := core.WithFreeSlotLock(ctx, s.Workspace, tenantID, resource.Spec.Plan == core.FreePlanID, func(ctx context.Context) error {
 		return keyvalue.CreateResource(ctx, s.Base, tenantID, resource)
 	}); err != nil {
 		return StackKeyValueView{}, err

@@ -541,7 +541,7 @@ func TestAConvergeStartsOverWhenAnotherWriterCameFirst(t *testing.T) {
 // lets go.
 type heldIsolationStore struct{ *environmentsStore }
 
-func (heldIsolationStore) WithIsolationLock(context.Context, string, func() error) error {
+func (heldIsolationStore) WithIsolationLock(context.Context, string, func(context.Context) error) error {
 	return ErrIsolationLocked
 }
 

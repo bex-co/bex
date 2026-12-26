@@ -146,17 +146,17 @@ func FreeInstanceLimitError(noun, existingName string, terminating bool) error {
 // TenantAdvisoryLocker is the optional cross-replica lock a workspace
 // resolver may offer (production: a Postgres advisory lock, store/advisory.go).
 type TenantAdvisoryLocker interface {
-	WithTenantAdvisoryLock(ctx context.Context, tenantID string, fn func() error) error
+	WithTenantAdvisoryLock(ctx context.Context, tenantID string, fn func(context.Context) error) error
 }
 
 // WithTenantAdvisoryLock runs fn under the resolver's tenant lock when it
 // offers one; otherwise fn runs directly (store-off/test wiring, where the
 // caller's post-write recheck remains the race guard).
-func WithTenantAdvisoryLock(ctx context.Context, resolver WorkspaceResolver, tenantID string, fn func() error) error {
+func WithTenantAdvisoryLock(ctx context.Context, resolver WorkspaceResolver, tenantID string, fn func(context.Context) error) error {
 	if locker, ok := resolver.(TenantAdvisoryLocker); ok {
 		return locker.WithTenantAdvisoryLock(ctx, tenantID, fn)
 	}
-	return fn()
+	return fn(ctx)
 }
 
 // WithFreeSlotLock runs write under the tenant lock when claimsFree: write puts
@@ -164,12 +164,12 @@ func WithTenantAdvisoryLock(ctx context.Context, resolver WorkspaceResolver, ten
 // and checks the one-free rule (w4/m241) first. Every such writer takes this
 // lock, the interactive and Blueprint ones alike, so the check inside it is
 // sound and two writers cannot both pass it before either writes. The lock is
-// not re-entrant (each hold is its own database transaction), so nothing write
+// not re-entrant (each hold is its own database session), so nothing write
 // calls may take it again; the datastores' CreateResource, which every free
 // create runs under it, takes none itself.
-func WithFreeSlotLock(ctx context.Context, resolver WorkspaceResolver, tenantID string, claimsFree bool, write func() error) error {
+func WithFreeSlotLock(ctx context.Context, resolver WorkspaceResolver, tenantID string, claimsFree bool, write func(context.Context) error) error {
 	if !claimsFree {
-		return write()
+		return write(ctx)
 	}
 	return WithTenantAdvisoryLock(ctx, resolver, tenantID, write)
 }

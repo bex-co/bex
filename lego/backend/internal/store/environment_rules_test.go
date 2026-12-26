@@ -50,11 +50,11 @@ func (s *rulesStore) ListDesiredApps(ctx context.Context) ([]DesiredApp, error) 
 	return desired, err
 }
 
-func (s *rulesStore) WithEnvironmentLock(_ context.Context, id string, fn func() error) error {
+func (s *rulesStore) WithEnvironmentLock(ctx context.Context, id string, fn func(context.Context) error) error {
 	if s.busy[id] {
 		return ErrEnvironmentLocked
 	}
-	return fn()
+	return fn(ctx)
 }
 
 var (

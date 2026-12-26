@@ -912,7 +912,7 @@ func (s *Service) CreateKeyValue(ctx context.Context, req CreateKeyValueRequest)
 		}
 		return s.view(kv), nil
 	}
-	create := func() error {
+	create := func(ctx context.Context) error {
 		if req.Plan == core.FreePlanID {
 			if err := s.refuseSecondFreeKeyValue(ctx, tenantID, ""); err != nil {
 				return err
@@ -1424,7 +1424,7 @@ func (s *Service) setPlan(ctx context.Context, name, plan string, dryRun bool) (
 	claimsFree := !dryRun && plan == core.FreePlanID && kv.Spec.Plan != core.FreePlanID
 	from := kv.Spec.Plan
 	var view KeyValueView
-	err = core.WithFreeSlotLock(ctx, s.Workspace, kv.Labels[core.LabelTenant], claimsFree, func() error {
+	err = core.WithFreeSlotLock(ctx, s.Workspace, kv.Labels[core.LabelTenant], claimsFree, func(ctx context.Context) error {
 		if claimsFree {
 			if err := s.refuseSecondFreeKeyValue(ctx, kv.Labels[core.LabelTenant], kv.Name); err != nil {
 				return err
@@ -1740,7 +1740,7 @@ func (s *Service) updateKeyValue(ctx context.Context, name string, patch KeyValu
 	var before appv1alpha1.KeyValueSpec
 	var view KeyValueView
 	var changed bool
-	err = core.WithFreeSlotLock(ctx, s.Workspace, kv.Labels[core.LabelTenant], claimsFree, func() error {
+	err = core.WithFreeSlotLock(ctx, s.Workspace, kv.Labels[core.LabelTenant], claimsFree, func(ctx context.Context) error {
 		if claimsFree {
 			if err := s.refuseSecondFreeKeyValue(ctx, kv.Labels[core.LabelTenant], kv.Name); err != nil {
 				return err

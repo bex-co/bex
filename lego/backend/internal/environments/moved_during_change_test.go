@@ -62,7 +62,7 @@ func (s *movingStore) ServiceEnvironments(ctx context.Context, serviceIDs []stri
 	return s.fakeStore.ServiceEnvironments(ctx, serviceIDs)
 }
 
-func (s *movingStore) WithEnvironmentLock(ctx context.Context, id string, fn func() error) error {
+func (s *movingStore) WithEnvironmentLock(ctx context.Context, id string, fn func(context.Context) error) error {
 	if s.taken[id] {
 		return store.ErrEnvironmentLocked
 	}

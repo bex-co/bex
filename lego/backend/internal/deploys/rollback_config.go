@@ -236,7 +236,7 @@ func (s *Service) retainedStaticPublication(ctx context.Context, a *appv1alpha1.
 // from the App as re-read under the trigger lock. openRelease runs it again on
 // every optimistic-conflict re-read, so a selection is never frozen from an App
 // state that has since moved on.
-type releaseSelector func(a *appv1alpha1.App) (store.Deploy, *appv1alpha1.ReleaseConfigReference, error)
+type releaseSelector func(ctx context.Context, a *appv1alpha1.App) (store.Deploy, *appv1alpha1.ReleaseConfigReference, error)
 
 // selectedOpening is how openSelectedRelease opens its release: the deploy
 // row's trigger (a rollback's release write also turns auto-deploy off).
@@ -272,9 +272,9 @@ func (s *Service) openSelectedRelease(ctx context.Context, a *appv1alpha1.App, s
 	// Decided once, like triggerFetched's lift: the store write below may
 	// reach the App before the release write re-reads it.
 	lift := o.liftSuspension && core.DeployLiftsFreePlanSuspension(a)
-	var rowWrite func() error
+	var rowWrite func(context.Context) error
 	if lift {
-		rowWrite = func() error {
+		rowWrite = func(ctx context.Context) error {
 			return s.Store.SetAppSuspended(ctx, appID, false)
 		}
 	}
@@ -283,9 +283,9 @@ func (s *Service) openSelectedRelease(ctx context.Context, a *appv1alpha1.App, s
 	// A rollback turns it off in the same write that pins its release, so a
 	// later failure of the rollback deploy leaves it off (Rollback, w41/004).
 	disabledTrigger := ""
-	d, err := s.openRelease(ctx, a, appID, rowWrite, func(a *appv1alpha1.App, release int64) error {
+	d, err := s.openRelease(ctx, a, appID, rowWrite, func(ctx context.Context, a *appv1alpha1.App, release int64) error {
 		var err error
-		if target, selected, err = selectRelease(a); err != nil {
+		if target, selected, err = selectRelease(ctx, a); err != nil {
 			return err
 		}
 		if lift {
@@ -383,7 +383,7 @@ func (s *Service) selectServing(ctx context.Context, service string, a *appv1alp
 // openServing opens a new release of the artifact and configuration serving
 // now, selected again under the trigger lock, recorded as a restart.
 func (s *Service) openServing(ctx context.Context, service string, a *appv1alpha1.App, refreshed refreshedCredentials) (*DeployView, error) {
-	d, err := s.openSelectedRelease(ctx, a, func(a *appv1alpha1.App) (store.Deploy, *appv1alpha1.ReleaseConfigReference, error) {
+	d, err := s.openSelectedRelease(ctx, a, func(ctx context.Context, a *appv1alpha1.App) (store.Deploy, *appv1alpha1.ReleaseConfigReference, error) {
 		target, selected, err := s.restartSelection(ctx, service, a)
 		if err == nil && selected == nil {
 			err = fmt.Errorf("%w: service %q changed its running release during the restart; retry", core.ErrConflict, service)

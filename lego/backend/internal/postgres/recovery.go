@@ -744,7 +744,7 @@ func (s *Service) Recover(ctx context.Context, name string, req RecoverRequest) 
 	// the write, and rolled back if a create that held no lock landed beside
 	// it.
 	free := plan == core.FreePlanID
-	if err := core.WithFreeSlotLock(ctx, s.Workspace, tenantID, free, func() error {
+	if err := core.WithFreeSlotLock(ctx, s.Workspace, tenantID, free, func(ctx context.Context) error {
 		return CreateResource(ctx, s.Base, tenantID, newDB)
 	}); err != nil {
 		if recoveredSecret != nil {

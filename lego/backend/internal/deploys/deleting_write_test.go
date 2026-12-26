@@ -80,12 +80,12 @@ type lockWaitStore struct {
 	whileWaiting func()
 }
 
-func (l *lockWaitStore) WithAppAdvisoryLock(_ context.Context, _ string, fn func() error) error {
+func (l *lockWaitStore) WithAppAdvisoryLock(ctx context.Context, _ string, fn func(context.Context) error) error {
 	if hook := l.whileWaiting; hook != nil {
 		l.whileWaiting = nil
 		hook()
 	}
-	return fn()
+	return fn(ctx)
 }
 
 // TestADeployForARecreatedServiceLeavesItsNamesakeAlone (w5/157): a trigger

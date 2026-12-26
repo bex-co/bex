@@ -524,16 +524,20 @@ func (t *Service) BindKey(ctx context.Context, clientID, tenantID, createdBy str
 	return nil
 }
 
-// WithTenantAdvisoryLock implements apikeys.KeyQuotaLocker. Production's
+// A store or a service that stopped matching would run without the lock.
+var (
+	_ core.TenantAdvisoryLocker = (*store.PGStore)(nil)
+	_ core.TenantAdvisoryLocker = (*Service)(nil)
+)
+
+// WithTenantAdvisoryLock implements core.TenantAdvisoryLocker. Production's
 // *store.PGStore holds the lock across the API-key count→Hydra-create→bind
 // sequence; non-Postgres stores preserve the legacy in-process behavior.
-func (t *Service) WithTenantAdvisoryLock(ctx context.Context, tenantID string, fn func() error) error {
-	if locker, ok := t.store.(interface {
-		WithTenantAdvisoryLock(context.Context, string, func() error) error
-	}); ok {
+func (t *Service) WithTenantAdvisoryLock(ctx context.Context, tenantID string, fn func(context.Context) error) error {
+	if locker, ok := t.store.(core.TenantAdvisoryLocker); ok {
 		return locker.WithTenantAdvisoryLock(ctx, tenantID, fn)
 	}
-	return fn()
+	return fn(ctx)
 }
 
 // TenantForKey implements apikeys.KeyBinder: resolves the workspace a bound

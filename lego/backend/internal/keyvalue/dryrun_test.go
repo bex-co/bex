@@ -616,7 +616,7 @@ func TestOmittedPlanAndOptionsDefaultsAcrossSurfaces(t *testing.T) {
 		baseLock := kvMutexLock()
 		svc.Workspace = &kvLockingWorkspace{
 			fakeWorkspace: fakeWorkspace{"user-a": "tea-a"},
-			lock: func(ctx context.Context, tenantID string, fn func() error) error {
+			lock: func(ctx context.Context, tenantID string, fn func(context.Context) error) error {
 				locks.Add(1)
 				return baseLock(ctx, tenantID, fn)
 			},

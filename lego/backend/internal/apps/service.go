@@ -6329,7 +6329,7 @@ func (s *Service) Scale(ctx context.Context, name string, replicas int32) (AppVi
 	// Serialize direct Scale calls through both the saved intent and its CR
 	// patch. The row independently guards reductions against a stale CR.
 	var result AppView
-	err = core.WithTenantAdvisoryLock(ctx, s.Workspace, tenantID, func() error {
+	err = core.WithTenantAdvisoryLock(ctx, s.Workspace, tenantID, func(ctx context.Context) error {
 		if err := core.RereadApp(ctx, s.Client, a); err != nil {
 			return err
 		}
@@ -7507,7 +7507,7 @@ func (s *Service) SetSubdomainPolicy(ctx context.Context, name, policy string) (
 		return AppView{}, err
 	}
 	var view AppView
-	err = s.withServingDomainLock(ctx, a, func(fresh *appv1alpha1.App) error {
+	err = s.withServingDomainLock(ctx, a, func(ctx context.Context, fresh *appv1alpha1.App) error {
 		normalized, err := s.checkSubdomainPolicy(ctx, fresh, policy)
 		if err != nil {
 			return err
@@ -8989,7 +8989,7 @@ func (s *Service) SetAutoscaling(ctx context.Context, name string, req SetAutosc
 	}
 	var result AutoscalingView
 	tenantID := a.Labels[core.LabelTenant]
-	err = core.WithTenantAdvisoryLock(ctx, s.Workspace, tenantID, func() error {
+	err = core.WithTenantAdvisoryLock(ctx, s.Workspace, tenantID, func(ctx context.Context) error {
 		if err := core.RereadApp(ctx, s.Client, a); err != nil {
 			return err
 		}

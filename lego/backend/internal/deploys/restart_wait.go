@@ -90,7 +90,7 @@ var (
 // deferred=false means nothing is in flight, waits declined, or the deploy is
 // a deferred one already running (the worker's own call), and the caller
 // deploys now.
-func (s *Service) deferDeploy(ctx context.Context, a *appv1alpha1.App, d store.Deploy, req store.DeferredRequest, waits func(*appv1alpha1.App) (bool, error)) (DeployView, bool, error) {
+func (s *Service) deferDeploy(ctx context.Context, a *appv1alpha1.App, d store.Deploy, req store.DeferredRequest, waits func(context.Context, *appv1alpha1.App) (bool, error)) (DeployView, bool, error) {
 	d.AppID = appStoreID(a)
 	if d.AppID == "" || store.DeferredDeployID(ctx) != "" {
 		return DeployView{}, false, nil
@@ -101,14 +101,14 @@ func (s *Service) deferDeploy(ctx context.Context, a *appv1alpha1.App, d store.D
 			return DeployView{}, false, nil
 		}
 		var deferred bool
-		err := s.withTriggerLock(ctx, d.AppID, func() error {
+		err := s.withTriggerLock(ctx, d.AppID, func(ctx context.Context) error {
 			if err := core.RereadApp(ctx, s.Client, a); err != nil {
 				return err
 			}
 			if err := core.NotFoundIfDeleting(a); err != nil {
 				return err
 			}
-			if wait, err := waits(a); err != nil || !wait {
+			if wait, err := waits(ctx, a); err != nil || !wait {
 				return err
 			}
 			var err error
@@ -128,14 +128,14 @@ func (s *Service) deferDeploy(ctx context.Context, a *appv1alpha1.App, d store.D
 		return DeployView{}, false, nil
 	}
 	var deferred bool
-	err := s.withTriggerLock(ctx, d.AppID, func() error {
+	err := s.withTriggerLock(ctx, d.AppID, func(ctx context.Context) error {
 		if err := core.RereadApp(ctx, s.Client, a); err != nil {
 			return err
 		}
 		if err := core.NotFoundIfDeleting(a); err != nil {
 			return err
 		}
-		if wait, err := waits(a); err != nil || !wait {
+		if wait, err := waits(ctx, a); err != nil || !wait {
 			return err
 		}
 		// A waiting deploy whose deploy ahead has ended is the one in
@@ -232,7 +232,7 @@ func (s *Service) recordAutoDeployDisabled(ctx context.Context, a *appv1alpha1.A
 
 // alwaysWaits is deferDeploy's rule for a deploy that selects its own release
 // (Restart, Rollback): it waits behind whatever is in flight.
-func alwaysWaits(*appv1alpha1.App) (bool, error) { return true, nil }
+func alwaysWaits(context.Context, *appv1alpha1.App) (bool, error) { return true, nil }
 
 // deployAheadUnadopted reports that the deploy in progress for a carries a
 // release the operator has not adopted yet (w8/387): the deploy executing, or
@@ -250,8 +250,7 @@ func (s *Service) deployAheadUnadopted(ctx context.Context, a *appv1alpha1.App) 
 // deploys replace each other, so a newer push replaces this one alone.
 // false means nothing waits ahead, and the push writes through.
 func (s *Service) DeferNewCommit(ctx context.Context, a *appv1alpha1.App, commit store.CommitInfo) (bool, error) {
-	_, deferred, err := s.deferDeploy(ctx, a, store.Deploy{Trigger: store.TriggerNewCommit}, store.DeferredRequest{CommitID: commit.Hash},
-		func(a *appv1alpha1.App) (bool, error) { return s.deployAheadUnadopted(ctx, a) })
+	_, deferred, err := s.deferDeploy(ctx, a, store.Deploy{Trigger: store.TriggerNewCommit}, store.DeferredRequest{CommitID: commit.Hash}, s.deployAheadUnadopted)
 	return deferred, err
 }
 
@@ -405,7 +404,7 @@ func (s *Service) deployServedBuild(ctx context.Context, a *appv1alpha1.App, r s
 	if s.DeployServedBuild == nil {
 		return fmt.Errorf("%w: environment deploys are unavailable", core.ErrBadRequest)
 	}
-	return s.withTriggerLock(ctx, r.AppID, func() error {
+	return s.withTriggerLock(ctx, r.AppID, func(ctx context.Context) error {
 		if checker, ok := s.Store.(deferredDeployChecker); ok {
 			if err := checker.CheckDeferredDeploy(ctx, r.ID, r.AppID); err != nil {
 				return err

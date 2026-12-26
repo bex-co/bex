@@ -1971,6 +1971,18 @@ groups:
           summary: "bex-api panicked on its {{ $labels.surface }} surface"
           description: "A handler crashed on bex-api's {{ $labels.surface }} surface. The caller got a 500 or an internal error, and the same request will crash again until the code is fixed. Find the panic and its stack in Loki: {namespace=\"bex-system\", service=\"bex-api\"} |= \"bex-api: panic: {{ $labels.surface }}\", then the lines after it. The line names the route, field or tool. The value and the stack can carry customer data, so keep them out of tickets and the board. Runbook: docs/ADR088-platform-observability-ui.md"
 
+      # w36/058. bex-api logs and counts a wrong lock order instead of
+      # refusing it, so this is how anyone learns of one. Held for 25h, as
+      # BexApiPanic is, for the next morning's warning digest.
+      - alert: BexApiLockOrderWrong
+        expr: sum(increase(bex_api_lock_order_violations_total[15m])) > 0
+        keep_firing_for: 25h
+        labels:
+          severity: warning
+        annotations:
+          summary: "bex-api took a lock out of order"
+          description: "bex-api took one of its request-path advisory locks while the same request held one of the same or a later rank. The request went on, but two that hold what the other waits for would wait for good, and each keeps one of the few lock connections. Find both locks and the stack in Loki: {namespace=\"bex-system\", service=\"bex-api\"} |= \"request-path lock taken out of order\", then the lines after it. Take the locks in the order lego/backend/internal/store/advisory.go states, or the inner one after the outer is released. Runbook: docs/ADR088-platform-observability-ui.md"
+
       # w3/m84. Latency, not errors: a p95 this far out means callers
       # are timing out even though every response is nominally a 200.
       # 2.5s is the recorded baseline (ADR088 §6) — roughly an order

@@ -2568,7 +2568,7 @@ func (s *Service) DeleteDomain(ctx context.Context, appName, hostname string) (e
 	if err != nil {
 		return err
 	}
-	return s.withServingDomainLock(ctx, app, func(fresh *appv1alpha1.App) error {
+	return s.withServingDomainLock(ctx, app, func(ctx context.Context, fresh *appv1alpha1.App) error {
 		return s.deleteDomain(ctx, fresh, hostname)
 	})
 }
@@ -2578,19 +2578,19 @@ var _ servingDomainLocker = (*store.PGStore)(nil)
 // servingDomainLocker is the optional store capability withServingDomainLock
 // serializes on across replicas; *store.PGStore provides it.
 type servingDomainLocker interface {
-	WithServingDomainLock(ctx context.Context, appID string, fn func() error) error
+	WithServingDomainLock(ctx context.Context, appID string, fn func(context.Context) error) error
 }
 
 // Domain removal, policy changes, and Blueprint replacement all consume the
 // same custom-domain set. Read fresh intent while holding the per-service lock
 // so two replicas cannot independently remove the last custom domain.
-func (s *Service) withServingDomainLock(ctx context.Context, app *appv1alpha1.App, fn func(*appv1alpha1.App) error) error {
+func (s *Service) withServingDomainLock(ctx context.Context, app *appv1alpha1.App, fn func(context.Context, *appv1alpha1.App) error) error {
 	locker, ok := s.Store.(servingDomainLocker)
 	id := managedAppID(app)
 	if !ok || id == "" {
-		return fn(app)
+		return fn(ctx, app)
 	}
-	return locker.WithServingDomainLock(ctx, id, func() error {
+	return locker.WithServingDomainLock(ctx, id, func(ctx context.Context) error {
 		var fresh appv1alpha1.App
 		if err := s.Client.Get(ctx, client.ObjectKeyFromObject(app), &fresh); err != nil {
 			if apierrors.IsNotFound(err) {
@@ -2601,7 +2601,7 @@ func (s *Service) withServingDomainLock(ctx context.Context, app *appv1alpha1.Ap
 		if managedAppID(&fresh) != id || !fresh.DeletionTimestamp.IsZero() {
 			return core.NotFound("service")
 		}
-		return fn(&fresh)
+		return fn(ctx, &fresh)
 	})
 }
 

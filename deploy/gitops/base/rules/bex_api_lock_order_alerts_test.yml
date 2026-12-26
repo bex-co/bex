@@ -1,0 +1,33 @@
+# promtool unit tests for BexApiLockOrderWrong: one lock taken out of order
+# alerts, and the next morning's warning digest still lists it (w36/058).
+# Run: promtool test rules bex_api_lock_order_alerts_test.yml (alerting_rules.yml alongside).
+rule_files:
+  - alerting_rules.yml
+
+evaluation_interval: 1m
+
+tests:
+  - name: one wrong order on one replica alerts, and stays a day
+    interval: 1m
+    input_series:
+      - series: 'bex_api_lock_order_violations_total{job="bex-api",instance="10.244.1.5:8091",pod="bex-api-a"}'
+        values: "0x19 1x1700"
+      - series: 'bex_api_lock_order_violations_total{job="bex-api",instance="10.244.2.7:8091",pod="bex-api-b"}'
+        values: "0x1720"
+    alert_rule_test:
+      - eval_time: 19m
+        alertname: BexApiLockOrderWrong
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: BexApiLockOrderWrong
+        exp_alerts: &wrong
+          - exp_labels: { severity: warning }
+            exp_annotations:
+              summary: "bex-api took a lock out of order"
+              description: "bex-api took one of its request-path advisory locks while the same request held one of the same or a later rank. The request went on, but two that hold what the other waits for would wait for good, and each keeps one of the few lock connections. Find both locks and the stack in Loki: {namespace=\"bex-system\", service=\"bex-api\"} |= \"request-path lock taken out of order\", then the lines after it. Take the locks in the order lego/backend/internal/store/advisory.go states, or the inner one after the outer is released. Runbook: docs/ADR088-platform-observability-ui.md"
+      - eval_time: 24h
+        alertname: BexApiLockOrderWrong
+        exp_alerts: *wrong
+      - eval_time: 26h
+        alertname: BexApiLockOrderWrong
+        exp_alerts: []

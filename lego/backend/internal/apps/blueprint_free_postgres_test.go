@@ -253,11 +253,11 @@ type lockingFakeWorkspace struct {
 	spy *tenantLockSpy
 }
 
-func (w *lockingFakeWorkspace) WithTenantAdvisoryLock(_ context.Context, _ string, fn func() error) error {
+func (w *lockingFakeWorkspace) WithTenantAdvisoryLock(ctx context.Context, _ string, fn func(context.Context) error) error {
 	if !w.spy.mu.TryLock() {
 		return errors.New("tenant lock taken again while held")
 	}
 	defer w.spy.mu.Unlock()
 	w.spy.holds++
-	return fn()
+	return fn(ctx)
 }

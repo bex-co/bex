@@ -152,14 +152,6 @@ type KeyGrantBinder interface {
 // (the store-off mode, or a binder that records no grants).
 var errCannotScope = fmt.Errorf("%w: permissions: this deployment cannot scope an API key", core.ErrBadRequest)
 
-// KeyQuotaLocker serializes one workspace's count→Hydra-create→bind sequence
-// across bex-api replicas. The Postgres-backed tenant service implements it
-// with a transaction-scoped advisory lock; non-Postgres test/legacy binders may
-// omit it and retain the process-local lock.
-type KeyQuotaLocker interface {
-	WithTenantAdvisoryLock(ctx context.Context, tenantID string, fn func() error) error
-}
-
 // AccountDeletionReader lets credential issuance close the race with account
 // deletion. Production's tenant binding implements it from the same Postgres
 // tombstone used by onboarding; legacy/in-memory binders may omit it.
@@ -461,7 +453,7 @@ func (s *Service) CreateAPIKey(ctx context.Context, ownerID, name string, permis
 			map[string]any{"ownerId": tenantID},
 		)
 	}
-	create := func() error {
+	create := func(ctx context.Context) error {
 		var err error
 		if key, err = s.createBoundAPIKey(ctx, tenantID, name, createdBy); err != nil {
 			return err
@@ -477,11 +469,12 @@ func (s *Service) CreateAPIKey(ctx context.Context, ownerID, name string, permis
 		key.Permissions = grant
 		return nil
 	}
-	if locker, ok := s.Binding.(KeyQuotaLocker); ok {
+	// Across replicas too, where the binder offers the workspace's lock.
+	if locker, ok := s.Binding.(core.TenantAdvisoryLocker); ok {
 		if err := locker.WithTenantAdvisoryLock(ctx, tenantID, create); err != nil {
 			return APIKey{}, err
 		}
-	} else if err := create(); err != nil {
+	} else if err := create(ctx); err != nil {
 		return APIKey{}, err
 	}
 	return withBearerKey(key), nil

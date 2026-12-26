@@ -1640,7 +1640,7 @@ func (s *Service) ChangePlan(ctx context.Context, id, plan string) (WorkspaceVie
 		return WorkspaceView{}, err
 	}
 	var result WorkspaceView
-	err = core.WithTenantAdvisoryLock(ctx, s.Workspace, id, func() error {
+	err = core.WithTenantAdvisoryLock(ctx, s.Workspace, id, func(ctx context.Context) error {
 		var err error
 		result, err = s.changeWorkspacePlan(ctx, id, plan)
 		return err

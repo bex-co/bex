@@ -87,7 +87,7 @@ func (*datastorePlacementStore) UpdateEnvironmentACL(context.Context, string, st
 	return store.Environment{}, store.Environment{}, errors.New("unexpected UpdateEnvironmentACL")
 }
 
-func (*datastorePlacementStore) WithEnvironmentLock(context.Context, string, func() error) error {
+func (*datastorePlacementStore) WithEnvironmentLock(context.Context, string, func(context.Context) error) error {
 	return errors.New("unexpected WithEnvironmentLock")
 }
 

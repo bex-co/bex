@@ -861,7 +861,7 @@ func (s *Service) ApplyServicePatch(ctx context.Context, id string, p ServicePat
 	}
 	var result AppView
 	tenantID := read.Labels[core.LabelTenant]
-	err = core.WithTenantAdvisoryLock(ctx, s.Workspace, tenantID, func() error {
+	err = core.WithTenantAdvisoryLock(ctx, s.Workspace, tenantID, func(ctx context.Context) error {
 		if err := s.RequirePlanFeature(ctx, tenantID, core.FeatureAutoscaling); err != nil {
 			return err
 		}

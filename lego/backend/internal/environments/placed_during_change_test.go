@@ -56,7 +56,7 @@ func (s *changingStore) GetEnvironment(ctx context.Context, id string) (store.En
 	return e, err
 }
 
-func (s *changingStore) WithEnvironmentLock(ctx context.Context, id string, fn func() error) error {
+func (s *changingStore) WithEnvironmentLock(ctx context.Context, id string, fn func(context.Context) error) error {
 	s.turn = true
 	err := s.EnvironmentStore.WithEnvironmentLock(ctx, id, fn)
 	s.turn = false

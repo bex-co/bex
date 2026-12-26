@@ -61,7 +61,7 @@ func (s *Service) deployStoredBuild(ctx context.Context, a *appv1alpha1.App, tri
 		store.DeferredRequest{DeployMode: "deploy_only"}, alwaysWaits); deferred || err != nil {
 		return d, err
 	}
-	d, err := s.openSelectedRelease(ctx, a, func(a *appv1alpha1.App) (store.Deploy, *appv1alpha1.ReleaseConfigReference, error) {
+	d, err := s.openSelectedRelease(ctx, a, func(ctx context.Context, a *appv1alpha1.App) (store.Deploy, *appv1alpha1.ReleaseConfigReference, error) {
 		return s.storedBuild(ctx, a)
 	}, selectedOpening{
 		rowTrigger:         trigger,

@@ -715,8 +715,8 @@ func (s *conformProjectEnvStore) UpdateEnvironmentACL(_ context.Context, id stri
 	return before, s.envs[id], nil
 }
 
-func (*conformProjectEnvStore) WithEnvironmentLock(_ context.Context, _ string, fn func() error) error {
-	return fn()
+func (*conformProjectEnvStore) WithEnvironmentLock(ctx context.Context, _ string, fn func(context.Context) error) error {
+	return fn(ctx)
 }
 
 func (s *conformProjectEnvStore) CreateProject(_ context.Context, tenantID, name string) (store.Project, error) {

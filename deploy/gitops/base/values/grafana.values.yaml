@@ -5409,8 +5409,8 @@ dashboards:
             {
              "id": 59,
              "type": "timeseries",
-             "title": "Panics by surface (15m)",
-             "description": "Panics recovered in a bex-api request: an HTTP handler on any surface, a GraphQL resolver, or an MCP tool (w36/016). Zero in steady state; BexApiPanic fires on any increase and holds for 25h, so the next morning's digest lists it. The stack is in bex-api's log, at 'bex-api: panic:'.",
+             "title": "Panics by surface, and locks out of order (15m)",
+             "description": "Panics recovered in a bex-api request: an HTTP handler on any surface, a GraphQL resolver, or an MCP tool (w36/016). Zero in steady state; BexApiPanic fires on any increase and holds for 25h, so the next morning's digest lists it. The stack is in bex-api's log, at 'bex-api: panic:'. Locks out of order are request-path advisory locks taken while the request held a later one (w36/058, BexApiLockOrderWrong), logged at 'request-path lock taken out of order'.",
              "gridPos": { "h": 9, "w": 12, "x": 12, "y": 80 },
              "datasource": { "type": "prometheus", "uid": "prometheus" },
              "fieldConfig": {
@@ -5422,6 +5422,11 @@ dashboards:
                  "refId": "A",
                  "expr": "sum by (surface) (increase(bex_api_panics_total[15m]))",
                  "legendFormat": "{{surface}}"
+                },
+                {
+                 "refId": "B",
+                 "expr": "sum(increase(bex_api_lock_order_violations_total[15m]))",
+                 "legendFormat": "locks out of order"
                 }
               ]
             },

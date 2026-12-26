@@ -84,7 +84,7 @@ func (s *PGStore) withEnvGroupContentLock(ctx context.Context, id string, shared
 	if session, ok := ctx.Value(envGroupSessionKey{}).(*envGroupSession); ok && session.store == s {
 		return session.withLock(ctx, id, shared, fn)
 	}
-	return s.withRequestLockConn(ctx, s.requestLocks.innermost, func(conn *pgx.Conn) error {
+	return s.withRequestLockConn(ctx, s.requestLocks.envGroupContent, func(ctx context.Context, conn *pgx.Conn) error {
 		session := &envGroupSession{store: s, conn: conn, held: map[string]envGroupLockMode{}}
 		return session.withLock(context.WithValue(ctx, envGroupSessionKey{}, session), id, shared, fn)
 	})

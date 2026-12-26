@@ -20,9 +20,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
+	"runtime/debug"
+	"sync/atomic"
+	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/prometheus/client_golang/prometheus"
 	"golang.org/x/sync/semaphore"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
@@ -117,26 +122,89 @@ func refuseDeletingSubject(ctx context.Context, tx pgx.Tx, subject string) error
 // A lock held while its caller works sits on a connection outside the query
 // pool: the work asks the pool for connections of its own, so MaxConns holders
 // on the pool's would wait on each other for good, and everyone else with them
-// (w36/015). requestLockConns bounds how many a process opens for request-path
-// locks, by kind, so a burst queues here instead of filling bex-db. A caller
-// may hold one kind while it takes a later one, never an earlier or the same:
-// a workspace's, then a service's serving domains, then an innermost one: a
-// service's deploy trigger, an environment group's content (w36/027), an
-// environment's access settings (w34-routine/632), or a workspace's network
-// isolation (w34-routine/633). Those share a limit because bex-db has no
-// connections left for another.
-type requestLockConns struct {
-	workspace, servingDomain, innermost *semaphore.Weighted
+// (w36/015). requestLocks bounds how many a process opens for request-path
+// locks, so a burst queues here instead of filling bex-db. A caller may hold
+// one lock while it takes one of a later rank, never of an earlier or the same:
+// two callers that hold what the other waits for would never finish.
+// withRequestLockConn checks it.
+type requestLocks struct {
+	workspace, servingDomain requestLock
+	// The innermost ones share a limit, because bex-db has no connections left
+	// for another: a service's deploy trigger, an environment group's content
+	// (w36/027), an environment's access settings (w34-routine/632) and a
+	// workspace's network isolation (w34-routine/633).
+	deployTrigger, envGroupContent, environmentAccess, networkIsolation requestLock
+
+	// refuseWrongOrder is set in tests, where a lock taken out of order fails.
+	// bex-api logs and counts it, and takes the lock: most such calls finish, and
+	// one that no test met must not become a customer's error.
+	refuseWrongOrder bool
 }
 
-// newRequestLockConns allows 6 connections in all, which the count at
-// APIPoolConns includes.
-func newRequestLockConns() requestLockConns {
-	return requestLockConns{
-		workspace:     semaphore.NewWeighted(2),
-		servingDomain: semaphore.NewWeighted(1),
-		innermost:     semaphore.NewWeighted(3),
+// requestLock is one kind of request-path lock.
+type requestLock struct {
+	name  string
+	rank  int
+	conns *semaphore.Weighted
+}
+
+// newRequestLocks allows 6 connections in all, which the count at APIPoolConns
+// includes.
+func newRequestLocks() requestLocks {
+	innermost := semaphore.NewWeighted(3)
+	return requestLocks{
+		workspace:         requestLock{"workspace", 1, semaphore.NewWeighted(2)},
+		servingDomain:     requestLock{"serving domain", 2, semaphore.NewWeighted(1)},
+		deployTrigger:     requestLock{"deploy trigger", 3, innermost},
+		envGroupContent:   requestLock{"environment group content", 3, innermost},
+		environmentAccess: requestLock{"environment access", 3, innermost},
+		networkIsolation:  requestLock{"network isolation", 3, innermost},
+		refuseWrongOrder:  testing.Testing(),
 	}
+}
+
+// heldRequestLock is what the context of a lock's callback carries, by store:
+// the lock, and the one its caller held already.
+type heldRequestLock struct {
+	requestLock
+	outer    *heldRequestLock
+	released atomic.Bool // a context can outlive the callback it was given to
+}
+
+type heldRequestLockKey struct{ store *PGStore }
+
+// errRequestLockOrder is a request-path lock taken while its caller held one of
+// the same or a later rank.
+var errRequestLockOrder = errors.New("request-path lock taken out of order")
+
+// requestLockOrderViolations has no labels, so that it starts at 0 in every
+// replica and increase() sees the first; the log line names the locks.
+var requestLockOrderViolations = prometheus.NewCounter(prometheus.CounterOpts{
+	Namespace: "bex", Subsystem: "api", Name: "lock_order_violations_total",
+	Help: "Request-path advisory locks taken while the caller held one of the same or a later rank, which can leave callers waiting on each other for good. Zero in steady state.",
+})
+
+// RegisterLockMetrics registers bex_api_lock_order_violations_total.
+func RegisterLockMetrics(registerer prometheus.Registerer) {
+	registerer.MustRegister(requestLockOrderViolations)
+}
+
+// checkOrder reports wanted taken while held, or a lock around it, does not
+// come before it.
+func (l *requestLocks) checkOrder(held *heldRequestLock, wanted requestLock) error {
+	for ; held != nil; held = held.outer {
+		if held.rank < wanted.rank || held.released.Load() {
+			continue
+		}
+		err := fmt.Errorf("%w: %s while holding %s", errRequestLockOrder, wanted.name, held.name)
+		if l.refuseWrongOrder {
+			return err
+		}
+		requestLockOrderViolations.Inc()
+		log.Printf("WARNING: store: %v\n%s", err, debug.Stack())
+		return nil
+	}
+	return nil
 }
 
 // connectOutsidePool opens a connection the query pool does not count, for a
@@ -155,29 +223,35 @@ func closeLockConn(conn *pgx.Conn) {
 	_ = conn.Close(ctx)
 }
 
-// withRequestLockConn runs fn with one of the connections conns allows, and
-// releases the locks fn took on it.
-func (s *PGStore) withRequestLockConn(ctx context.Context, conns *semaphore.Weighted, fn func(*pgx.Conn) error) error {
-	if err := conns.Acquire(ctx, 1); err != nil {
+// withRequestLockConn runs fn with one of the connections lock allows, and
+// releases the locks fn took on it. The context fn gets says that lock is held.
+func (s *PGStore) withRequestLockConn(ctx context.Context, lock requestLock, fn func(context.Context, *pgx.Conn) error) error {
+	outer, _ := ctx.Value(heldRequestLockKey{s}).(*heldRequestLock)
+	if err := s.requestLocks.checkOrder(outer, lock); err != nil {
 		return err
 	}
-	defer conns.Release(1)
+	if err := lock.conns.Acquire(ctx, 1); err != nil {
+		return err
+	}
+	defer lock.conns.Release(1)
 	conn, err := s.connectOutsidePool(ctx)
 	if err != nil {
 		return err
 	}
 	defer closeLockConn(conn)
-	return fn(conn)
+	held := &heldRequestLock{requestLock: lock, outer: outer}
+	defer held.released.Store(true)
+	return fn(context.WithValue(ctx, heldRequestLockKey{s}, held), conn)
 }
 
 // withRequestLock runs fn holding the advisory lock lockSQL takes for key, on
-// one of the connections conns allows.
-func (s *PGStore) withRequestLock(ctx context.Context, conns *semaphore.Weighted, lockSQL, key string, fn func() error) error {
-	return s.withRequestLockConn(ctx, conns, func(conn *pgx.Conn) error {
+// one of the connections lock allows.
+func (s *PGStore) withRequestLock(ctx context.Context, lock requestLock, lockSQL, key string, fn func(context.Context) error) error {
+	return s.withRequestLockConn(ctx, lock, func(ctx context.Context, conn *pgx.Conn) error {
 		if _, err := conn.Exec(ctx, lockSQL, key); err != nil {
 			return err
 		}
-		return fn()
+		return fn(ctx)
 	})
 }
 
@@ -185,7 +259,7 @@ func (s *PGStore) withRequestLock(ctx context.Context, conns *semaphore.Weighted
 // tenantID. It coordinates count-then-write admission paths across bex-api
 // replicas even when the write itself reaches an external provider before
 // persisting its tenant binding.
-func (s *PGStore) WithTenantAdvisoryLock(ctx context.Context, tenantID string, fn func() error) error {
+func (s *PGStore) WithTenantAdvisoryLock(ctx context.Context, tenantID string, fn func(context.Context) error) error {
 	return s.withRequestLock(ctx, s.requestLocks.workspace, `SELECT pg_advisory_lock(hashtext($1))`, tenantID, fn)
 }
 
@@ -196,14 +270,14 @@ const appLockSQL = `SELECT pg_advisory_lock(hashtextextended($1, 0))`
 // WithAppAdvisoryLock runs fn while holding a Postgres advisory lock for one
 // app's deploy triggers (w8/m46), so two bex-api replicas cannot interleave a
 // trigger's row image, CR patch and deploy-row open.
-func (s *PGStore) WithAppAdvisoryLock(ctx context.Context, appID string, fn func() error) error {
-	return s.withRequestLock(ctx, s.requestLocks.innermost, appLockSQL, "deploy-trigger:"+appID, fn)
+func (s *PGStore) WithAppAdvisoryLock(ctx context.Context, appID string, fn func(context.Context) error) error {
+	return s.withRequestLock(ctx, s.requestLocks.deployTrigger, appLockSQL, "deploy-trigger:"+appID, fn)
 }
 
 // WithServingDomainLock runs fn while holding a Postgres advisory lock for the
 // hostnames one app serves, so two replicas cannot each remove what the other
 // left as its last.
-func (s *PGStore) WithServingDomainLock(ctx context.Context, appID string, fn func() error) error {
+func (s *PGStore) WithServingDomainLock(ctx context.Context, appID string, fn func(context.Context) error) error {
 	// Its key keeps the name it had as a WithAppAdvisoryLock, which a replica
 	// of the release before still takes during a rollout.
 	return s.withRequestLock(ctx, s.requestLocks.servingDomain, appLockSQL, "deploy-trigger:serving-domain:"+appID, fn)
@@ -220,21 +294,21 @@ var ErrIsolationLocked = errors.New("network isolation is locked by another call
 // applying one environment's access settings to its members. A lock another call
 // holds answers ErrEnvironmentLocked at once, before fn runs: waiting here would
 // keep one of the few connections request locks may open.
-func (s *PGStore) WithEnvironmentLock(ctx context.Context, id string, fn func() error) error {
-	return s.tryInnermostLock(ctx, "environment-acl:"+id, ErrEnvironmentLocked, fn)
+func (s *PGStore) WithEnvironmentLock(ctx context.Context, id string, fn func(context.Context) error) error {
+	return s.tryRequestLock(ctx, s.requestLocks.environmentAccess, "environment-acl:"+id, ErrEnvironmentLocked, fn)
 }
 
 // WithIsolationLock runs fn while holding a Postgres advisory lock for writing
 // one workspace's network isolation policies. A lock another call holds answers
 // ErrIsolationLocked at once, as WithEnvironmentLock answers.
-func (s *PGStore) WithIsolationLock(ctx context.Context, workspaceID string, fn func() error) error {
-	return s.tryInnermostLock(ctx, "workspace-isolation:"+workspaceID, ErrIsolationLocked, fn)
+func (s *PGStore) WithIsolationLock(ctx context.Context, workspaceID string, fn func(context.Context) error) error {
+	return s.tryRequestLock(ctx, s.requestLocks.networkIsolation, "workspace-isolation:"+workspaceID, ErrIsolationLocked, fn)
 }
 
-// tryInnermostLock runs fn holding key's advisory lock, or answers held when
+// tryRequestLock runs fn holding key's advisory lock, or answers held when
 // another call holds it.
-func (s *PGStore) tryInnermostLock(ctx context.Context, key string, held error, fn func() error) error {
-	return s.withRequestLockConn(ctx, s.requestLocks.innermost, func(conn *pgx.Conn) error {
+func (s *PGStore) tryRequestLock(ctx context.Context, lock requestLock, key string, held error, fn func(context.Context) error) error {
+	return s.withRequestLockConn(ctx, lock, func(ctx context.Context, conn *pgx.Conn) error {
 		ran, err := tryLocked(ctx, conn, key, fn)
 		if err == nil && !ran {
 			return held
@@ -245,11 +319,11 @@ func (s *PGStore) tryInnermostLock(ctx context.Context, key string, held error, 
 
 // tryLocked runs fn holding key's advisory lock on conn, unless another session
 // holds it.
-func tryLocked(ctx context.Context, conn *pgx.Conn, key string, fn func() error) (ran bool, err error) {
+func tryLocked(ctx context.Context, conn *pgx.Conn, key string, fn func(context.Context) error) (ran bool, err error) {
 	if err := conn.QueryRow(ctx, `SELECT pg_try_advisory_lock(hashtextextended($1, 0))`, key).Scan(&ran); err != nil || !ran {
 		return false, err
 	}
-	return true, fn()
+	return true, fn(ctx)
 }
 
 // RunExclusive runs fn only if no other session holds the named advisory lock,
@@ -264,5 +338,5 @@ func (s *PGStore) RunExclusive(ctx context.Context, name string, fn func(context
 		return false, err
 	}
 	defer closeLockConn(conn)
-	return tryLocked(ctx, conn, name, func() error { return fn(ctx) })
+	return tryLocked(ctx, conn, name, fn)
 }

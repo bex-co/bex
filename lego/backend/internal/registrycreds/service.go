@@ -490,7 +490,7 @@ func (s *Service) Delete(ctx context.Context, id string) error {
 		return core.ErrRegistryCredentialsUnavailable
 	}
 	workspaceID := s.WorkspaceOrDefault(ctx)
-	return core.WithTenantAdvisoryLock(ctx, s.Workspace, workspaceID, func() error {
+	return core.WithTenantAdvisoryLock(ctx, s.Workspace, workspaceID, func(ctx context.Context) error {
 		return s.deleteCredential(ctx, workspaceID, id)
 	})
 }

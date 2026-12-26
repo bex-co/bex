@@ -404,7 +404,7 @@ func TestAccountDeletionSeatsNoOneInItsWorkspacesPG(t *testing.T) {
 		t.Cleanup(func() { admissionLockWait = wait })
 		o := newAccountOrg(t, "alice:owner", "alice:admin", "alice:admin")
 		ref, email := invite(o, o.beta)
-		o.must(o.st.WithTenantAdvisoryLock(o.ctx, o.beta, func() error {
+		o.must(o.st.WithTenantAdvisoryLock(o.ctx, o.beta, func(context.Context) error {
 			// Someone else's invite is refused without waiting.
 			if _, err := o.st.AcceptInvite(o.ctx, ref, o.id("erin"), "erin@example.com"); !errors.Is(err, ErrInviteEmailMismatch) {
 				t.Errorf("the invite for someone else = %v, want ErrInviteEmailMismatch", err)

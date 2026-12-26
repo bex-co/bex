@@ -81,7 +81,7 @@ type EnvironmentStore interface {
 	// WithEnvironmentLock runs fn under the lock for applying the environment's
 	// access settings, or answers store.ErrEnvironmentLocked at once while
 	// another call holds it.
-	WithEnvironmentLock(ctx context.Context, id string, fn func() error) error
+	WithEnvironmentLock(ctx context.Context, id string, fn func(context.Context) error) error
 }
 
 // DatabaseIndex is the narrow contract environments needs from managed
@@ -2514,7 +2514,7 @@ func (s *Service) projectACL(ctx context.Context, id string, until time.Time) (e
 func (s *Service) applyInTurn(ctx context.Context, id string, until time.Time) (e store.Environment, sids []string, err error) {
 	// The turn runs a closure, which names no verb.
 	ctx = core.WithAuditVerb(ctx, core.CurrentVerb(ctx))
-	apply := func() (err error) {
+	apply := func(ctx context.Context) (err error) {
 		if e, err = s.Store.GetEnvironment(ctx, id); err != nil {
 			return err
 		}
