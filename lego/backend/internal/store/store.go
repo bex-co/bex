@@ -3760,7 +3760,12 @@ func (s *PGStore) CheckDeferredDeploy(ctx context.Context, id, appID string) err
 
 // CancelDeferredDeploy closes a deferred deploy only while it still waits,
 // recording who asked for the cancel; false means it already ran or closed.
+// The reason is a text column Postgres refuses NUL or invalid UTF-8 in, and
+// a deferred deploy that could not run passes an error's own text (which
+// can quote build output), so the write makes it storable first
+// (core.BoundText) or the row stays queued on every pass.
 func (s *PGStore) CancelDeferredDeploy(ctx context.Context, id, reason string, by DeployCanceler) (bool, error) {
+	reason = core.BoundText(reason, len(reason))
 	tag, err := s.Pool.Exec(ctx,
 		`UPDATE deploys
 		 SET status = $2, cancel_reason = $3, overlap_pending = false,
