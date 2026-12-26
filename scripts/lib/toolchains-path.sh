@@ -11,10 +11,11 @@
 #
 # toolchains_path TOOL... appends to PATH, and exports it, the newest
 # node-*/bin holding npx or yarn (natural version order, so v22.10.0 beats
-# v22.9.0; node/bin when there is none), the shared bin/, go/bin and ~/go/bin,
-# each that exists and is not on PATH yet. It does so only when one of TOOL is
-# missing from PATH, and only after what PATH holds, so a caller's own tool
-# still wins.
+# v22.9.0; node/bin when there is none), the shared bin/ when it holds npx,
+# yarn, go or a TOOL (kubectl, helm, yq and promtool live there, w37/040),
+# go/bin and ~/go/bin (kind), each that exists and is not on PATH yet. It does
+# so only when one of TOOL is missing from PATH, and only after what PATH
+# holds, so a caller's own tool still wins.
 toolchains_path() {
   local tool missing=0 toolchain_bin
   [ -n "${HOME:-}" ] && [ -d "$HOME/.local/toolchains" ] || return 0
@@ -29,10 +30,10 @@ toolchains_path() {
       *) PATH="${PATH:+${PATH}:}$toolchain_bin" ;;
     esac
   done < <(
-    python3 -B - "$HOME/.local/toolchains" "$HOME/go/bin" <<'PY'
+    python3 -B - "$HOME/.local/toolchains" "$HOME/go/bin" "$@" <<'PY'
 import os, re, sys
 
-root, user_gobin = sys.argv[1], sys.argv[2]
+root, user_gobin, wanted = sys.argv[1], sys.argv[2], tuple(sys.argv[3:])
 
 def has_tool(bindir, tools=("npx", "yarn")):
     return any(
@@ -62,7 +63,7 @@ else:
         print(fallback)
 
 shared_bin = os.path.join(root, "bin")
-if os.path.isdir(shared_bin) and has_tool(shared_bin, ("npx", "yarn", "go")):
+if os.path.isdir(shared_bin) and has_tool(shared_bin, ("npx", "yarn", "go") + wanted):
     print(shared_bin)
 
 go_bin = os.path.join(root, "go", "bin")

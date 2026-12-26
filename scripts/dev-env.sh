@@ -27,6 +27,10 @@
 # Requires: kind, kubectl, helm, go, openssl.
 set -euo pipefail
 cd "$(dirname "$0")/.." # repo root
+# A dev host's ~/.local/toolchains and ~/go/bin copies, when PATH lacks them (w37/040).
+# shellcheck source=lib/toolchains-path.sh
+. scripts/lib/toolchains-path.sh
+toolchains_path kind kubectl helm go yq
 
 TEMPLATES="scripts/dev-env"
 

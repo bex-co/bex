@@ -10,9 +10,13 @@
 #      one file per promtool side by side (scripts/promtool-test-rules.sh).
 # Run locally before pushing gitops changes; CI runs it via .github/workflows/gitops.yml.
 # Requires: kubectl (built-in kustomize), helm, yq v4, ssh-keygen. Optional: fga, promtool
-# (steps skipped with a WARN when absent; CI installs both).
+# (steps skipped with a WARN when absent; CI installs both). A dev host's
+# ~/.local/toolchains/bin copies are used when PATH lacks them (w37/040).
 set -euo pipefail
 cd "$(dirname "$0")/.."
+# shellcheck source=lib/toolchains-path.sh
+. scripts/lib/toolchains-path.sh
+toolchains_path kubectl helm yq promtool
 # 5: promtool-test-rules.sh, below, times each file with $EPOCHREALTIME.
 . scripts/ops/lib/require-bash.sh
 require_bash 5

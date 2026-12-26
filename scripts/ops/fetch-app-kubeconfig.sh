@@ -42,6 +42,15 @@ set -euo pipefail
 
 OUT="${1:?usage: fetch-app-kubeconfig.sh <output-path>}"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# A dev host keeps kubectl in ~/.local/toolchains/bin, off a non-interactive
+# shell's PATH (w37/040); the success line then says where it is. Inline, not
+# scripts/lib/toolchains-path.sh: jobs holding credentials run this file, and
+# they run only scripts/ops/ (scripts/ops_boundary_guard.py).
+toolchains_kubectl=""
+if ! command -v kubectl >/dev/null 2>&1 && [ -x "${HOME:-}/.local/toolchains/bin/kubectl" ]; then
+  toolchains_kubectl="$HOME/.local/toolchains/bin/kubectl"
+  PATH="$PATH:$HOME/.local/toolchains/bin"
+fi
 
 # bex_fetch_env_inputs: fill in this script's own inputs from the repository
 # root's .env (resolved from this file's location, not the cwd) for the ones
@@ -151,6 +160,7 @@ while :; do
       mv "$TMP" "$OUT"
       TMP=""
       echo "app kubeconfig -> $OUT (via CP $CP_IP)"
+      [ -z "$toolchains_kubectl" ] || echo "kubectl is not on your PATH: run $toolchains_kubectl"
       exit 0
     fi
     cat "$SSH_ERR" >&2

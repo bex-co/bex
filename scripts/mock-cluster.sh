@@ -14,6 +14,10 @@
 # recover_after_docker_restart) or names the reprovision command.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+# A dev host's ~/.local/toolchains and ~/go/bin copies, when PATH lacks them (w37/040).
+# shellcheck source=lib/toolchains-path.sh
+. scripts/lib/toolchains-path.sh
+toolchains_path kind kubectl clusterctl helm yq go
 export CLUSTER_TOPOLOGY=true                 # CAPD's flavor uses ClusterClass/topology
 MGMT="kind-bex-mgmt"
 WL_KUBECONFIG=infra/local/bex.kubeconfig
