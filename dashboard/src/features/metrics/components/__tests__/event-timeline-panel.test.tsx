@@ -25,19 +25,26 @@ const MARKERS: ChartEventMarker[] = Array.from(
   }),
 );
 
+// Two and a half pages, for the test that mounts a whole list: a role query
+// reads every mounted row, and with 2,000 of them that test took ten seconds on
+// a machine other test runs share.
+const FEW = MARKERS.slice(0, 2.5 * EVENT_TIMELINE_ROWS);
+
 function Timeline({
+  markers = MARKERS,
   initial,
   onHover,
 }: {
+  markers?: ChartEventMarker[];
   initial?: number;
   onHover?: (marker: ChartEventMarker | undefined) => void;
 }) {
   const [selected, setSelected] = useState(initial);
   return (
     <EventTimelinePanel
-      markers={MARKERS}
+      markers={markers}
       loading={false}
-      loadedFrom={T0 - MAX_EVENT_TIMELINE_EVENTS * 60_000}
+      loadedFrom={T0 - markers.length * 60_000}
       quiet=""
       selectedTime={selected}
       onSelect={(marker) => setSelected(marker?.time)}
@@ -59,7 +66,7 @@ function scrollList(fromEnd: number) {
   fireEvent.scroll(list);
 }
 
-describe("EventTimelinePanel with 2,000 events", () => {
+describe("EventTimelinePanel with more events than it mounts", () => {
   it("mounts the first hundred rows under their day headings", () => {
     render(<Timeline />);
     expect(rows()).toHaveLength(EVENT_TIMELINE_ROWS);
@@ -74,17 +81,17 @@ describe("EventTimelinePanel with 2,000 events", () => {
   });
 
   it("mounts the next hundred as a scroll nears the end, and the note at the very end", () => {
-    render(<Timeline />);
+    render(<Timeline markers={FEW} />);
     scrollList(5_000);
     expect(rows()).toHaveLength(EVENT_TIMELINE_ROWS);
     scrollList(400);
     expect(rows()).toHaveLength(2 * EVENT_TIMELINE_ROWS);
-    for (let i = 0; i < 30; i++) scrollList(100);
-    expect(rows()).toHaveLength(MAX_EVENT_TIMELINE_EVENTS);
-    expect(rows().at(-1)).toHaveTextContent(
-      `Event ${MAX_EVENT_TIMELINE_EVENTS - 1}`,
-    );
-    expect(panel().querySelector("p")).toBeInTheDocument();
+    expect(within(panel()).queryByText(/^Events before/)).toBeNull();
+    scrollList(100);
+    scrollList(100);
+    expect(rows()).toHaveLength(FEW.length);
+    expect(rows().at(-1)).toHaveTextContent(`Event ${FEW.length - 1}`);
+    expect(within(panel()).getByText(/^Events before/)).toBeInTheDocument();
   });
 
   it("mounts the next rows before a keyboard reader tabs to the end", () => {
@@ -93,21 +100,19 @@ describe("EventTimelinePanel with 2,000 events", () => {
     expect(rows()).toHaveLength(2 * EVENT_TIMELINE_ROWS);
   });
 
-  // Back mounts 1,300 rows, and each role query reads every one of them: about
-  // 20 s on a host other test runs share, past the 10 s default.
   it("returns Back to an event past the mounted rows, focused", async () => {
-    render(<Timeline initial={MARKERS[1_234].time} />);
+    render(<Timeline initial={MARKERS[134].time} />);
     expect(
-      within(panel()).getByRole("heading", { level: 3, name: "Event 1234" }),
+      within(panel()).getByRole("heading", { level: 3, name: "Event 134" }),
     ).toBeVisible();
 
     await userEvent.keyboard("{Escape}");
 
-    const row = within(panel()).getByRole("button", { name: /Event 1234$/ });
+    const row = within(panel()).getByRole("button", { name: /Event 134$/ });
     expect(row).toHaveFocus();
-    expect(rows().length).toBeLessThan(MAX_EVENT_TIMELINE_EVENTS);
-    expect(rows().length).toBeGreaterThan(1_234);
-  }, 60_000);
+    // As many pages as reach the event, not the whole list.
+    expect(rows()).toHaveLength(2 * EVENT_TIMELINE_ROWS);
+  });
 
   it("names a hovered row's event and clears it on leaving the panel", async () => {
     const onHover = vi.fn();

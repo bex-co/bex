@@ -7,16 +7,20 @@ import { graphqlCodegen } from "./server/graphql-codegen.ts";
 
 // Cap local worker concurrency so parallel agent sessions on one host do not
 // oversubscribe CPU and trigger unrelated RTL timeouts (CI runs alone on a
-// dedicated runner; override explicitly with BEX_VITEST_MAX_WORKERS).
+// dedicated runner; override explicitly with BEX_VITEST_MAX_WORKERS). At most
+// eight, and four on a machine that is already busy: on 20 cores at a load of
+// about 60, the same 511 tests took 143 s with eight, one of them past
+// testTimeout, and 92 s with four; at a load of 33, 35 s and 41 s.
 const maxWorkers = (() => {
   const raw = process.env.BEX_VITEST_MAX_WORKERS?.trim();
   if (raw) {
     const parsed = Number.parseInt(raw, 10);
     if (Number.isFinite(parsed) && parsed > 0) return parsed;
   }
-  return process.env.CI
-    ? undefined
-    : Math.min(8, Math.max(4, Math.floor(os.cpus().length / 2)));
+  if (process.env.CI) return undefined;
+  const cores = os.cpus().length;
+  const idle = cores - os.loadavg()[0];
+  return Math.max(4, Math.floor(Math.min(8, cores / 2, idle)));
 })();
 
 export default defineConfig({
