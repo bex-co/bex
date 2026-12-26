@@ -24,13 +24,12 @@ package uimessagetest
 
 import (
 	"bufio"
+	"bytes"
 	"compress/gzip"
+	_ "embed"
 	"encoding/json"
 	"fmt"
-	"os"
-	"path/filepath"
 	"regexp"
-	"runtime"
 	"strings"
 
 	"github.com/bex-co/bex/lego/backend/internal/agenttranscript"
@@ -244,22 +243,16 @@ func (m *merger) apply(chunk map[string]any) error {
 	return nil
 }
 
-// FixturePath is the recorded production turn: every stored UI-message chunk of
-// ags-dbf8nggkbcjs73a5r3u0 turn 1 (5,602 rows, 2.9 MB), one JSON per line, in
-// seq order (w10/m16).
-func FixturePath() string {
-	_, file, _, _ := runtime.Caller(0)
-	return filepath.Join(filepath.Dir(file), "..", "testdata", "ags-dbf8nggkbcjs73a5r3u0-turn1.jsonl.gz")
-}
+// recordedTurn is the recorded production turn: every stored UI-message chunk
+// of ags-dbf8nggkbcjs73a5r3u0 turn 1 (5,602 rows, 2.9 MB), one JSON per line,
+// in seq order (w10/m16).
+//
+//go:embed testdata/ags-dbf8nggkbcjs73a5r3u0-turn1.jsonl.gz
+var recordedTurn []byte
 
 // LoadFixture reads the recorded production turn's raw chunks.
 func LoadFixture() ([]json.RawMessage, error) {
-	f, err := os.Open(FixturePath())
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = f.Close() }()
-	gz, err := gzip.NewReader(f)
+	gz, err := gzip.NewReader(bytes.NewReader(recordedTurn))
 	if err != nil {
 		return nil, err
 	}

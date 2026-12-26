@@ -22,7 +22,6 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -50,11 +49,7 @@ type renderVocabularyFixture struct {
 
 func loadRenderVocabularyFixture(t *testing.T) renderVocabularyFixture {
 	t.Helper()
-	_, source, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("resolve vocabulary test source")
-	}
-	path := filepath.Join(filepath.Dir(source), "..", "..", "..", "..", "docs", "render-artifacts", "fixtures", "render-webhook-vocabulary-2026-12-10.json")
+	path := filepath.Join("..", "..", "..", "..", "docs", "render-artifacts", "fixtures", "render-webhook-vocabulary-2026-12-10.json")
 	contents, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)

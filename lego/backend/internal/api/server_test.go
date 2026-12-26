@@ -30,7 +30,6 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"reflect"
-	goruntime "runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -1241,19 +1240,9 @@ func TestSweepCoversEveryWiredService(t *testing.T) {
 // reflect type's PkgPath onto a source directory under this checkout.
 const backendModulePath = "github.com/bex-co/bex/lego/backend"
 
-// serverTestFile is this source file's path, captured in init so AST scans can
-// resolve lego/backend/ without depending on the test process cwd.
-var serverTestFile string
-
-func init() {
-	_, serverTestFile, _, _ = goruntime.Caller(0)
-}
-
-// backendRoot is lego/backend on disk (parent of internal/).
-var backendRoot = sync.OnceValue(func() string {
-	// server_test.go lives in internal/api/ → two levels up is lego/backend/.
-	return filepath.Clean(filepath.Join(filepath.Dir(serverTestFile), "..", ".."))
-})
+// backendRoot is lego/backend on disk, from the package directory
+// (internal/api) go test runs these tests in.
+var backendRoot = filepath.Join("..", "..")
 
 // declaredMethodsCache keys "PkgPath.TypeName" → method names declared on that
 // named type in non-test source (promoted embedded methods are absent).
@@ -1284,7 +1273,7 @@ func parseDeclaredMethods(pkgPath, typeName string) map[string]bool {
 	if rel == pkgPath {
 		return map[string]bool{}
 	}
-	dir := filepath.Join(backendRoot(), rel)
+	dir := filepath.Join(backendRoot, rel)
 	fset := token.NewFileSet()
 	pkgs, err := parser.ParseDir(fset, dir, func(fi fs.FileInfo) bool {
 		return !strings.HasSuffix(fi.Name(), "_test.go")

@@ -33,11 +33,15 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 	"unicode"
 )
+
+// dir holds the corpus files, from the package directory (an internal/<name>)
+// go test runs a test binary in. Not runtime.Caller: under -trimpath, which the
+// ship gate builds with, a source path names no file on disk.
+const dir = "../../testdata/validation"
 
 // Case is one corpus entry.
 type Case struct {
@@ -103,8 +107,7 @@ func Check(t *testing.T, family string, accepts func(c Case) error) {
 
 func load(t testing.TB, family string) []Case {
 	t.Helper()
-	_, here, _, _ := runtime.Caller(0)
-	path := filepath.Join(filepath.Dir(here), "..", "..", "testdata", "validation", family+".json")
+	path := filepath.Join(dir, family+".json")
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)

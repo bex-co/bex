@@ -22,7 +22,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime"
 	"sort"
 	"strings"
 	"testing"
@@ -59,11 +58,7 @@ func TestRenderBlueprintCapabilityRegistryFixturesExist(t *testing.T) {
 	if err != nil {
 		t.Fatalf("RenderBlueprintCapabilityRegistry(): %v", err)
 	}
-	_, thisFile, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("resolve test source path")
-	}
-	backendRoot := filepath.Clean(filepath.Join(filepath.Dir(thisFile), "..", ".."))
+	backendRoot := filepath.Join("..", "..")
 	fixtures := map[string]struct{}{}
 	for _, alias := range registry.Aliases {
 		fixtures[alias.Fixture] = struct{}{}

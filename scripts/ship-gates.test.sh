@@ -22,6 +22,7 @@ export BEX_SHIP_GATES_STATUS_FILE="$tmp/detach/gates.status"
 # here (scripts/heavy_lock.py).
 export BEX_HEAVY_LOCK_FILE="$tmp/heavy.lock"
 unset BEX_HEAVY_LOCK_HELD
+unset GOFLAGS # the gate sets it
 
 fail() {
   echo "FAIL: $*" >&2
@@ -346,7 +347,7 @@ JSON
         cp "$tmp/fake-controller-test" "\$4"
         exit 0 ;;
       "test "*)
-        echo "packages GOWORK=\$GOWORK KUBECONFIG=\${KUBECONFIG:-} VALKEY=\${BEX_TEST_VALKEY:-} ASSETS=\$KUBEBUILDER_ASSETS \$*" >>"$tmp/operator.log"
+        echo "packages GOFLAGS=\$GOFLAGS GOWORK=\$GOWORK KUBECONFIG=\${KUBECONFIG:-} VALKEY=\${BEX_TEST_VALKEY:-} ASSETS=\$KUBEBUILDER_ASSETS \$*" >>"$tmp/operator.log"
         if [ -e "$tmp/operator-blocks" ]; then
           trap 'echo "packages stopped" >>"$tmp/operator.log"; exit 143' TERM
           "$tmp/fake-control-plane" &
@@ -1047,7 +1048,7 @@ op_push lego/operator/internal/other/other.go "// other edit"
 op_gate HEAD~1 || fail "a passing operator push failed the gate: $(cat "$tmp/err")"
 grep -qxF "make operator ENVTEST_ASSETS_DIR=${XDG_CACHE_HOME:-$HOME/.cache}/bex-envtest -s setup-envtest" "$tmp/operator.log" \
   || fail "envtest did not come from the shared cache: $(cat "$tmp/operator.log")"
-grep -qxF "packages GOWORK=off KUBECONFIG= VALKEY= ASSETS=$tmp/envtest-assets test -count=1 -timeout 30m -skip ^TestControllers\$ github.com/bex-co/bex/lego/operator/internal/other" "$tmp/operator.log" \
+grep -qxF "packages GOFLAGS=-trimpath GOWORK=off KUBECONFIG= VALKEY= ASSETS=$tmp/envtest-assets test -count=1 -timeout 30m -skip ^TestControllers\$ github.com/bex-co/bex/lego/operator/internal/other" "$tmp/operator.log" \
   || fail "the other package's tests did not run alone, as CI runs them: $(cat "$tmp/operator.log")"
 [ "$(op_ran build)$(op_ran shard)" = 00 ] || fail "a push that reaches no controller ran its suite: $(cat "$tmp/operator.log")"
 op_push lego/operator/internal/leaf/leaf.go "// leaf edit"
@@ -1102,7 +1103,7 @@ op_control_planes() { # those still running; a zombie has ended
 lock_free() {
   python3 -c 'import fcntl, sys; fcntl.flock(open(sys.argv[1]), fcntl.LOCK_EX | fcntl.LOCK_NB)' "$BEX_HEAVY_LOCK_FILE" 2>/dev/null
 }
-op_started() { [ "$(op_ran "shard lego")$(op_ran "packages GOWORK")$(op_ran control-plane)" = 415 ]; }
+op_started() { [ "$(op_ran "shard lego")$(op_ran "packages GOFLAGS")$(op_ran control-plane)" = 415 ]; }
 op_ended() { [ -z "$(op_control_planes)" ] && lock_free && [ -z "$(find "$tmp/op-tmp" -name controller.test)" ]; }
 within() { # <seconds> <command>
   local end=$((SECONDS + $1))

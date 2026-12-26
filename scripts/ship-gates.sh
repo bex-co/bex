@@ -199,6 +199,11 @@
 # commit changes the own change, and every suite it reaches runs again.
 # A gate already running from this checkout makes the next one use a
 # throwaway worktree.
+# Every Go command here builds with -trimpath, which leaves the checkout's
+# directory out of a build's cache key, so the gate of one checkout reuses what
+# another's compiled (w36/055). A test finds its files from its package
+# directory, which go test runs it in: under -trimpath, runtime.Caller names no
+# file on disk.
 # BEX_SHIP_GATES_TREE overrides the worktree path.
 #
 #   bash scripts/ship-gates.sh [--fixes-red-main] <base-ref>   # e.g. origin/main
@@ -251,6 +256,11 @@
 # whose tree= is that of the pushed commit; a run with another base proves
 # nothing about a push to main and does not count.
 set -euo pipefail
+
+case " ${GOFLAGS:-} " in
+  *" -trimpath "*) ;;
+  *) export GOFLAGS="${GOFLAGS:+$GOFLAGS }-trimpath" ;;
+esac
 
 fixes_red_main=0
 detach=0

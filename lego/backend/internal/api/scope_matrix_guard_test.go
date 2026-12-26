@@ -24,7 +24,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -234,11 +233,7 @@ func TestMintAndSensitiveHeuristics(t *testing.T) {
 // nested resolver is added under Service without registering its field name in
 // graphQLSensitiveNestedFields (w4/m106/t002). Keys-only resolvers must stay out.
 func TestGraphQLSensitiveNestedFieldsPinned(t *testing.T) {
-	_, file, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("runtime.Caller")
-	}
-	src, err := os.ReadFile(filepath.Join(filepath.Dir(file), "..", "apps", "graphql.go"))
+	src, err := os.ReadFile(filepath.Join("..", "apps", "graphql.go"))
 	if err != nil {
 		t.Fatalf("read apps/graphql.go: %v", err)
 	}

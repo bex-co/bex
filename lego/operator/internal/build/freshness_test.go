@@ -19,7 +19,6 @@ package build
 import (
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -65,22 +64,15 @@ func TestParseToolchainInventoryFailsClosed(t *testing.T) {
 	}
 }
 
-// repoRoot is the repository checkout this test file sits in.
-func repoRoot(t *testing.T) string {
-	t.Helper()
-	_, thisFile, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("runtime.Caller failed")
-	}
-	return filepath.Clean(filepath.Join(filepath.Dir(thisFile), "..", "..", "..", ".."))
-}
+// repoRoot is the repository checkout, from the package directory
+// (lego/operator/internal/build) go test runs these tests in.
+var repoRoot = filepath.Join("..", "..", "..", "..")
 
 func TestToolchainInventoryMatchesCommittedPins(t *testing.T) {
 	inv, err := LoadToolchainInventory()
 	if err != nil {
 		t.Fatal(err)
 	}
-	root := repoRoot(t)
 	for _, img := range inv.Images {
 		digest := img.Digest()
 		if digest == "" {
@@ -88,7 +80,7 @@ func TestToolchainInventoryMatchesCommittedPins(t *testing.T) {
 			continue
 		}
 		for _, rel := range img.Files {
-			body, err := os.ReadFile(filepath.Join(root, rel))
+			body, err := os.ReadFile(filepath.Join(repoRoot, rel))
 			if err != nil {
 				t.Errorf("%s: %s: %v", img.ID, rel, err)
 				continue
@@ -111,8 +103,7 @@ func TestToolchainPinSitesRunThisSuite(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	root := repoRoot(t)
-	raw, err := os.ReadFile(filepath.Join(root, ".github", "workflows", "operator-test.yml"))
+	raw, err := os.ReadFile(filepath.Join(repoRoot, ".github", "workflows", "operator-test.yml"))
 	if err != nil {
 		t.Fatal(err)
 	}
