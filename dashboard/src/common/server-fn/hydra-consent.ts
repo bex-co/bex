@@ -44,8 +44,8 @@ import { ssrForwardedHeaders } from "@/common/apollo/factory.server";
 //     operator's OAUTH_TRUSTED_CLIENTS allowlist) auto-accept headlessly, no UI,
 //     when the client's identity is assured (clientIdentityAssured) and the
 //     browser holds the challenge's own full session. A remembered consent
-//     counts only while a recent approval covers the whole grant
-//     (recentlyApproved);
+//     counts only while a recent approval on the same callback covers the whole
+//     grant (recentlyApproved);
 //   * every other consent — a coding agent's, or any RFC 8628 device login
 //     (`bex login`) — renders a consent page and the signed-in human approves
 //     or denies it themselves (w4/m16). Approval grants exactly the requested
@@ -114,9 +114,9 @@ export type ConsentView = {
    * comes from a third-party client), so nothing from the query string is ever
    * rendered as copy. */
   retryAfterFailure: boolean;
-  /** Approving is remembered: Hydra's next authorization inside the window is
-   * accepted with no page. False for a client whose identity is not assured,
-   * which asks every time. */
+  /** Approving is remembered: the next authorization to this callback inside the
+   * window is accepted with no page. False for a client whose identity is not
+   * assured, which asks every time. */
   remembered: boolean;
   /** Whose access is granted: the account this browser is signed in with. */
   account: { email?: string; name?: string };
@@ -556,10 +556,12 @@ function clientIdentityAssured(consent: OAuth2ConsentRequest): boolean {
 }
 
 /**
- * Whether an approval the member gave this client inside the remember window
- * covers everything this authorization would grant. Hydra's `skip` alone does
- * not say so: it compares only the scopes the request names, and a grant can
- * hold more (agentScopes). False when Hydra cannot say.
+ * Whether an approval the member gave this client inside the remember window,
+ * on the callback this authorization names, covers everything it would grant.
+ * Hydra's `skip` alone does not say so: it holds for every callback of the
+ * client and compares only the scopes the request names, and a grant can hold
+ * more (agentScopes). An approval counts only where its page said that it is
+ * remembered (clientIdentityAssured). False when Hydra cannot say.
  */
 async function recentlyApproved(
   hydra: OAuth2Api,
@@ -567,13 +569,16 @@ async function recentlyApproved(
   grant: ConsentGrant,
 ): Promise<boolean> {
   const clientId = consent.client?.client_id;
-  if (!consent.subject || !clientId) return false;
+  const callback = consentRedirect(consent)?.href;
+  if (!consent.subject || !clientId || !callback) return false;
   const oldest = Date.now() - REMEMBER_FOR_SECONDS * 1000;
   try {
     const sessions = await listConsentSessions(hydra, consent.subject);
     return sessions.some(
       (s) =>
         s.consent_request?.client?.client_id === clientId &&
+        clientIdentityAssured(s.consent_request) &&
+        consentRedirect(s.consent_request)?.href === callback &&
         (s.handled_at?.getTime() ?? 0) > oldest &&
         grant.scope.every((scope) => s.grant_scope?.includes(scope)) &&
         grant.audience.every((aud) =>
@@ -1188,13 +1193,16 @@ export async function handleConsent(
       ),
     );
 
-  // Before the page too: a grant approved there on a skipped consent would be
-  // missing from Connected agents and the audit log. A platform client's
-  // consent never rests on `skip`.
+  // A skipped consent is accepted here or asked again, never shown: a grant
+  // approved on its page would be missing from Connected agents and the audit
+  // log. A platform client's consent never rests on `skip`.
   if (
     consent.skip === true &&
     consent.client?.skip_consent !== true &&
-    !(await recentlyApproved(hydra, consent, grant))
+    !(
+      clientIdentityAssured(consent) &&
+      (await recentlyApproved(hydra, consent, grant))
+    )
   ) {
     return silent ? consentRequired() : askAgain(consent);
   }

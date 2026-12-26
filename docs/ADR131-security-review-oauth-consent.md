@@ -23,7 +23,7 @@ Every case was reproduced on bex's Hydra v26.2.0 build and Kratos v26.2.0 in thr
 | Render CLI `429024F5E608930E2A65EF92591A25CC` | public, device grant | no page, after the member's Authorize on the device page | unchanged by this fix; since 2026-12-26 the consent page on every login | whoever started the device flow, after the member's Approve |
 | `bex-desktop` | public, loopback on any port | no page (`skip_consent`) | the consent page on every authorization | a program listening on a loopback port |
 | `bex-mobile` | public, private-use scheme `co.bex.mobile:/oauth2redirect` | no page (`skip_consent`) | the consent page on every authorization | an app that handles the scheme |
-| `claude`, `codex`, `cursor`, `pi` | public; loopback, vendor https or custom-scheme callbacks | the page, then none for 1 hour after an approval (Hydra's `skip`) | the page every time on loopback and custom-scheme callbacks; the 1-hour memory kept on https callbacks | loopback: a local program; https: the vendor |
+| `claude`, `codex`, `cursor`, `pi` | public; loopback, vendor https or custom-scheme callbacks | the page, then none for 1 hour after an approval (Hydra's `skip`) | the page every time on loopback and custom-scheme callbacks; the 1-hour memory kept on https callbacks, since 2026-12-26 for each callback on its own | loopback: a local program; https: the vendor |
 | registered clients (public registration was closed on 2026-12-22, ADR012 §7) | the registrant's choice | as the agent ids | as the agent ids | the registrant |
 | `bex-obs`, `bex-openstatus` | confidential, exact https callback | no page, behind the ops-workspace check | unchanged | the holder of the secret |
 
@@ -40,7 +40,7 @@ Every case was reproduced on bex's Hydra v26.2.0 build and Kratos v26.2.0 in thr
 | I7 | A consent decision needs a same-origin POST, the session that owns the challenge and the CSRF token | Holds | a cross-site POST, a wrong token, and another person's session presenting the member's token are each refused with 403 |
 | I8 | A login challenge answered by a browser that did not start it goes nowhere | Holds | Hydra refuses the login verifier (`request_forbidden`, no CSRF value), so no code is issued, and the starting browser is back on the login page |
 | I9 | `auth-bootstrap-client.sh` said the mobile client keeps explicit consent | Was stale; corrected | it registered `bex-mobile` with `skip_consent: true` and the private-use scheme since the https callback was reverted (ADR012 §8b) |
-| I10 | A remembered consent is safe to accept headless | **Fixed** (F2) for public clients without an https callback | Hydra v26.2.0 marks a public loopback client's consent skippable for an hour after an approval, with and without `prompt=none`. Since 2026-12-23 the dashboard also checks the approval itself ([ADR012 §7](ADR012-auth.md#7-oauth-21-provider-for-agents-one-dashboard-login-first-party-sessions--third-party-clients-w4m9)) |
+| I10 | A remembered consent is safe to accept headless | **Fixed** (F2) for public clients without an https callback | Hydra v26.2.0 marks a public loopback client's consent skippable for an hour after an approval, with and without `prompt=none`. Since 2026-12-23 the dashboard also checks the approval itself, and since 2026-12-26 that it was given on the same callback ([ADR012 §7](ADR012-auth.md#7-oauth-21-provider-for-agents-one-dashboard-login-first-party-sessions--third-party-clients-w4m9)) |
 
 ## Findings
 
@@ -67,6 +67,7 @@ Registration changes alone would not have fixed F2, which is why the fix is a ga
 - A device login is approved on the consent page (user decision 2026-12-26, [ADR012 §8a](ADR012-auth.md#8a-official-render-cli-device-login-w4m27)). `clientIdentityAssured` no longer counts it, the consent page names the account and shows the code, and the device page pairs the code without a click of its own.
 - `vscode` and `zed` joined the fixed agent ids (w4/m629). VS Code's `https://vscode.dev/redirect` hands the code on to a `vscode://` address, so the gate treats it as a private-use callback and shows the page every time.
 - A session Kratos cannot check grants nothing on the headless path either, and the page offers a retry while the challenge is live (w39/m3).
+- A remembered approval answers only for the callback it was given on, and a consent Hydra would skip is accepted or asked again, never shown as it is, so every approval of an agent on the page is listed and audited (2026-12-26, [ADR012 §7](ADR012-auth.md#7-oauth-21-provider-for-agents-one-dashboard-login-first-party-sessions--third-party-clients-w4m9)).
 - Public client registration is closed, so every client is one the operator seeded (ADR012 §7).
 
 Each narrows the gate; none reopens F1 or F2.
@@ -80,7 +81,7 @@ Each narrows the gate; none reopens F1 or F2.
 
 ## Render parity
 
-What a person sees changes: bex Desktop and bex mobile sign-ins, and every authorization of an agent on a loopback or custom-scheme callback, show bex's consent page. The one-hour remembered approval stays for https callbacks and confidential clients. Render shows its own authorization page to agent clients ([ADR018](ADR018/identity-workspaces-account.md), "Agent sign-in to the MCP server"), and no Render evidence says it remembers an approval, so showing the page each time is not recorded as a divergence. bex Desktop and bex mobile have no Render counterpart.
+What a person sees changes: bex Desktop and bex mobile sign-ins, and every authorization of an agent on a loopback or custom-scheme callback, show bex's consent page. The one-hour remembered approval stays for https callbacks and confidential clients, and since 2026-12-26 covers only the callback it was given on. Render shows its own authorization page to agent clients ([ADR018](ADR018/identity-workspaces-account.md), "Agent sign-in to the MCP server"), and no Render evidence says it remembers an approval, so showing the page each time is not recorded as a divergence. bex Desktop and bex mobile have no Render counterpart.
 
 ## Verification
 

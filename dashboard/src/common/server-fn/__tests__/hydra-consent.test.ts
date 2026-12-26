@@ -76,11 +76,11 @@ function session(
  * (w7/m465): bex-api reads it back as `ext.bex_sign_in`. */
 const PASSWORD_SIGN_IN = { access_token: { bex_sign_in: "password" } };
 
-/** An approval as Hydra lists it: by default a minute old and as wide as any
- * grant here. */
-function approval(clientId: string, overrides: Record<string, unknown> = {}) {
+/** The approval of `consent` as Hydra lists it: by default a minute old and as
+ * wide as any grant here. */
+function approval(consent: unknown, overrides: Record<string, unknown> = {}) {
   return {
-    consent_request: { client: { client_id: clientId } },
+    consent_request: consent,
     grant_scope: [
       "openid",
       "offline_access",
@@ -109,7 +109,7 @@ function mockUpstreams(opts: {
   /** Simulates a network-level failure reaching Hydra's lookup. */
   lookupUnreachable?: boolean;
   lookupBody?: unknown;
-  /** The approvals Hydra lists (default: one covering the lookup's client). */
+  /** The approvals Hydra lists (default: one of the lookup's own request). */
   approvals?: unknown[];
   /** Overrides the listing's status — e.g. 500, Hydra erroring. */
   approvalsStatus?: number;
@@ -171,11 +171,8 @@ function mockUpstreams(opts: {
         return new Response(null, { status: opts.grantStatus ?? 204 });
       }
       if (url.includes("/auth/sessions/consent")) {
-        const { client } = (opts.lookupBody ?? {}) as {
-          client?: { client_id: string };
-        };
         return new Response(
-          JSON.stringify(opts.approvals ?? [approval(client?.client_id ?? "")]),
+          JSON.stringify(opts.approvals ?? [approval(opts.lookupBody)]),
           { status: opts.approvalsStatus ?? 200 },
         );
       }
@@ -210,6 +207,20 @@ const acceptBody = (calls: { url: string; init?: RequestInit }[]) =>
   JSON.parse(accepts(calls)[0].init?.body as string);
 const rejectBody = (calls: { url: string; init?: RequestInit }[]) =>
   JSON.parse(rejects(calls)[0].init?.body as string);
+
+/** Nothing was decided: the browser goes through the same authorization again,
+ * which Hydra then asks about (`prompt=consent`). */
+function expectAskedAgain(
+  res: Awaited<ReturnType<typeof handleConsent>>,
+  calls: { url: string; init?: RequestInit }[],
+) {
+  expect(res).toBeInstanceOf(Response);
+  expect((res as Response).status).toBe(302);
+  const location = new URL((res as Response).headers.get("Location")!);
+  expect(location.pathname).toBe("/oauth2/auth");
+  expect(location.searchParams.get("prompt")).toBe("consent");
+  expect([...accepts(calls), ...rejects(calls)]).toHaveLength(0);
+}
 
 /** How Hydra v26.2.0 answers the lookup of a request nobody can decide. */
 const GONE = [
@@ -488,7 +499,7 @@ describe("handleConsent (GET)", () => {
       },
     );
 
-    it("asks the member for a remembered consent whose redirect is loopback", async () => {
+    it("asks again for a consent on a loopback redirect the member just approved", async () => {
       const calls = mockUpstreams({
         lookupBody: native(
           "http://localhost:54321/callback",
@@ -496,9 +507,10 @@ describe("handleConsent (GET)", () => {
           { skip: true },
         ),
       });
-      const view = await handleConsent(req(`?consent_challenge=${CHALLENGE}`));
-      expect(view).toMatchObject({ clientId: "some-agent", remembered: false });
-      expect(accepts(calls)).toHaveLength(0);
+      expectAskedAgain(
+        await handleConsent(req(`?consent_challenge=${CHALLENGE}`)),
+        calls,
+      );
     });
 
     it("asks the member for an OAUTH_TRUSTED_CLIENTS public client with a loopback redirect", async () => {
@@ -2947,7 +2959,7 @@ describe("the coding agents' client ids (w4/m743, w4/m629)", () => {
     it("accepts with no page when the earlier approval covers the grant", async () => {
       const calls = mockUpstreams({
         lookupBody: remembered(),
-        approvals: [approval("claude", { handled_at: minutesAgo(59) })],
+        approvals: [approval(remembered(), { handled_at: minutesAgo(59) })],
       });
       expect(((await get()) as Response).headers.get("Location")).toBe(
         "https://oauth.bex.co/continue",
@@ -2971,7 +2983,9 @@ describe("the coding agents' client ids (w4/m743, w4/m629)", () => {
         "a narrower approval",
         {
           approvals: [
-            approval("claude", { grant_scope: ["offline_access", "bex.read"] }),
+            approval(remembered(), {
+              grant_scope: ["offline_access", "bex.read"],
+            }),
           ],
         },
       ],
@@ -2979,10 +2993,10 @@ describe("the coding agents' client ids (w4/m743, w4/m629)", () => {
         "two approvals that cover it only together",
         {
           approvals: [
-            approval("claude", {
+            approval(remembered(), {
               grant_scope: ["offline_access", "bex.read", "bex.write"],
             }),
-            approval("claude", {
+            approval(remembered(), {
               grant_scope: ["bex.sensitive", "bex.cloud_agents"],
             }),
           ],
@@ -2991,14 +3005,52 @@ describe("the coding agents' client ids (w4/m743, w4/m629)", () => {
       [
         "an approval for no audience",
         {
-          approvals: [approval("claude", { grant_access_token_audience: [] })],
+          approvals: [
+            approval(remembered(), { grant_access_token_audience: [] }),
+          ],
         },
       ],
       [
         "an approval over an hour old",
-        { approvals: [approval("claude", { handled_at: minutesAgo(61) })] },
+        {
+          approvals: [approval(remembered(), { handled_at: minutesAgo(61) })],
+        },
       ],
-      ["another client's approval", { approvals: [approval("cursor")] }],
+      [
+        "another client's approval",
+        {
+          approvals: [
+            approval(agentConsent({ clientId: "cursor", redirect: HTTPS })),
+          ],
+        },
+      ],
+      [
+        "an approval on the client's loopback callback",
+        { approvals: [approval(remembered(LOOPBACK))] },
+      ],
+      [
+        "an approval on another path of the callback's origin",
+        { approvals: [approval(remembered(`${HTTPS}/other`))] },
+      ],
+      [
+        "an approval of a device login",
+        {
+          approvals: [
+            approval({
+              ...remembered(),
+              client: { client_id: "claude", redirect_uris: [HTTPS] },
+              request_url:
+                "https://oauth.bex.co/oauth2/device/verify?client_id=claude",
+            }),
+          ],
+        },
+      ],
+      [
+        "an approval whose callback Hydra does not say",
+        {
+          approvals: [approval({ ...remembered(), request_url: undefined })],
+        },
+      ],
       ["no approval", { approvals: [] }],
       ["a listing that fails", { approvalsStatus: 500 }],
     ];
@@ -3006,19 +3058,15 @@ describe("the coding agents' client ids (w4/m743, w4/m629)", () => {
     it.each(uncovered)(
       "restarts the authorization with prompt=consent for %s",
       async (_, opts) => {
-        // The loopback page included: its approval must be listed at Hydra.
-        for (const redirect of [HTTPS, LOOPBACK]) {
-          const consent = withPrompt(remembered(redirect), "login");
-          const calls = mockUpstreams({ lookupBody: consent, ...opts });
+        const consent = withPrompt(remembered(), "login");
+        const calls = mockUpstreams({ lookupBody: consent, ...opts });
 
-          const res = (await get()) as Response;
+        const res = await get();
 
-          expect(res.status).toBe(302);
-          const want = new URL(consent.request_url);
-          want.searchParams.set("prompt", "consent");
-          expect(res.headers.get("Location")).toBe(want.toString());
-          expect([...accepts(calls), ...rejects(calls)]).toHaveLength(0);
-        }
+        expectAskedAgain(res, calls);
+        const want = new URL(consent.request_url);
+        want.searchParams.set("prompt", "consent");
+        expect((res as Response).headers.get("Location")).toBe(want.toString());
       },
     );
 
@@ -3037,20 +3085,24 @@ describe("the coding agents' client ids (w4/m743, w4/m629)", () => {
       },
     );
 
-    it("shows the page on the second pass, and reports what it grants", async () => {
-      const calls = mockUpstreams({
-        lookupBody: withPrompt(
-          agentConsent({ scope: [], redirect: HTTPS }),
-          "consent",
-        ),
-        approvals: [],
-      });
-      expect(await get()).toMatchObject({
-        scopes: ["offline_access", ...ALL_CAPABILITIES],
-      });
-      await handleConsentDecision(decisionReq(approve));
-      expect(grantReports(calls)).toHaveLength(1);
-    });
+    it.each([HTTPS, LOOPBACK])(
+      "shows the page for %s on the second pass, and reports what it grants",
+      async (redirect) => {
+        const calls = mockUpstreams({
+          lookupBody: withPrompt(
+            agentConsent({ scope: [], redirect }),
+            "consent",
+          ),
+        });
+        expect(await get()).toMatchObject({
+          scopes: ["offline_access", ...ALL_CAPABILITIES],
+          remembered: redirect === HTTPS,
+        });
+        await handleConsentDecision(decisionReq(approve));
+        expect(accepts(calls)).toHaveLength(1);
+        expect(grantReports(calls)).toHaveLength(1);
+      },
+    );
 
     it("never looks up approvals for a platform client", async () => {
       const calls = mockUpstreams({
@@ -3162,9 +3214,10 @@ describe("the coding agents' client ids (w4/m743, w4/m629)", () => {
       const calls = mockUpstreams({
         lookupBody: agentConsent({ clientId: "vscode", skip: true, redirect }),
       });
-      const view = await handleConsent(req(`?consent_challenge=${CHALLENGE}`));
-      expect(view).toMatchObject({ clientId: "vscode", remembered: false });
-      expect(accepts(calls)).toHaveLength(0);
+      expectAskedAgain(
+        await handleConsent(req(`?consent_challenge=${CHALLENGE}`)),
+        calls,
+      );
     },
   );
 

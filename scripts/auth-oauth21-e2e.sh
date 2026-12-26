@@ -61,7 +61,8 @@
 # Leg extra/native: a public client whose callback is a loopback port or a
 # private-use scheme is asked about on every authorization, the platform's own
 # bex-desktop and bex-mobile and a remembered claude approval included, and
-# prompt=none is answered consent_required (docs/ADR012-auth.md §7).
+# prompt=none is answered consent_required (docs/ADR012-auth.md §7). Approving
+# that claude page again is audited like the first approval.
 #
 # Leg extra/switch: a signed-in browser hands an authorization to another
 # account. A client that asks (`screen_hint=select_account`, the mobile app's
@@ -76,9 +77,10 @@
 # page; signed out and in again as the same account, the page comes back and its
 # next decision counts.
 #
-# Leg extra/wider: a remembered approval skips the page only for what it covers;
-# anything wider is asked again, is listed under Connected Agents, and stays
-# listed for as long as its tokens refresh (docs/ADR012-auth.md §7).
+# Leg extra/wider: a remembered approval skips the page only on the callback it
+# was given on and for what it covers; another callback of the same client, or
+# anything wider, is asked again. An approval is listed under Connected Agents
+# for as long as its tokens refresh (docs/ADR012-auth.md §7).
 #
 # Leg extra/all: "Disconnect all" under Connected Agents, and the operator's
 # `revoke-oauth-grant --all-clients`, end an approval Hydra no longer lists as
@@ -741,11 +743,13 @@ echo "  ✓ claude, codex, cursor, pi, vscode and zed are public PKCE clients of
 # on stdout: the authorize request a Render-id client builds (no `audience`),
 # then login if Hydra asks, then wherever consent sends the browser.
 agent_authorize() {
-  local client="$1" redirect="$2" scope="$3" state="$4" jar="$5" extra="${6:-}" url
+  local client="$1" redirect="$2" scope="$3" state="$4" jar="$5" extra="${6:-}" url final
   url="$ISSUER/oauth2/auth?response_type=code&client_id=$client&code_challenge=$CHALLENGE&code_challenge_method=S256"
   url+="&redirect_uri=$(python3 -c 'import sys,urllib.parse; print(urllib.parse.quote(sys.argv[1], safe=""))' "$redirect")"
   url+="&state=$state&scope=$scope$extra"
-  login_if_asked "$(follow "$url" "$jar" "$redirect")" "$jar" "$redirect"
+  final="$(login_if_asked "$(follow "$url" "$jar" "$redirect")" "$jar" "$redirect")" || return 1
+  # An authorization the consent route restarts passes the login page again.
+  login_if_asked "$final" "$jar" "$redirect"
 }
 
 # agent_token <callback url> <client> <redirect> -> the token response's JSON in
@@ -802,6 +806,29 @@ assert_active() { # access_token what
   curl -sf -X POST --data-urlencode "token=$1" "$HYDRA_ADM/admin/oauth2/introspect" |
     python3 -c "import sys,json; assert json.load(sys.stdin).get('active')" ||
     { echo "error: $2 is not active" >&2; return 1; }
+}
+
+claude_grants() { # scope -> how many approvals of claude with it the audit log holds
+  docker exec "$DB" psql -U postgres -At -c "SELECT count(*) FROM audit_events WHERE verb = 'oauth.GrantAccess' AND target = 'oauth-client:claude' AND '$1' = ANY (oauth_grant_scopes)"
+}
+
+# approve_audited <jar> <callback> <scope> -> final url on stdout: approve
+# claude's consent page, and see one more approval with that scope audited.
+# Hydra lists a consent only once the browser is back there, after the approval
+# was reported, so the row can follow it by a few seconds. A bex-api this run did
+# not start keeps its rows elsewhere.
+approve_audited() {
+  local before final
+  [ -z "$API_PGID" ] || before="$(claude_grants "$3")"
+  final="$(consent_decide approve "$1" "$2")" || return 1
+  echo "$final"
+  [ -n "$API_PGID" ] || return 0
+  for _ in $(seq 1 20); do
+    [ "$(claude_grants "$3")" -gt "$before" ] && return 0
+    sleep 1
+  done
+  echo "error: claude's approval on $2 is not in the audit log" >&2
+  return 1
 }
 
 # A random port each, as each client listens on one.
@@ -935,11 +962,13 @@ refresh_stopped bex-mobile "a signed-out bex-mobile"
 REMEMBERED_REDIRECT="http://localhost:$(loopback_port)/callback"
 final="$(agent_authorize claude "$REMEMBERED_REDIRECT" "bex.read+offline_access" state-remembered "$JAR_CLAUDE" "&resource=$RESOURCE")"
 expect_at "$DASH/auth/consent" "$final" "claude's remembered approval on a loopback callback was accepted without the member"
+final="$(approve_audited "$JAR_CLAUDE" "$REMEMBERED_REDIRECT" bex.read)"
+expect_at "$REMEMBERED_REDIRECT" "$final" "approving claude again did not reach its callback"
 final="$(agent_authorize claude "$REMEMBERED_REDIRECT" "bex.read+offline_access" state-none "$JAR_CLAUDE" "&resource=$RESOURCE&prompt=none")"
 expect_at "$REMEMBERED_REDIRECT" "$final" "prompt=none did not come back to the callback"
 [ "$(qparam "$final" error)" = "consent_required" ] && [ -z "$(qparam "$final" code)" ] ||
   { echo "error: prompt=none was not answered consent_required: $final" >&2; exit 1; }
-echo "  ✓ bex-desktop (127.0.0.1, localhost), bex-mobile and a remembered claude show the consent page; approve -> token, whose ID token and UserInfo name one subject -> refresh; bex-mobile's refresh token ends its grant; prompt=none -> consent_required"
+echo "  ✓ bex-desktop (127.0.0.1, localhost), bex-mobile and a remembered claude show the consent page; approve -> token, whose ID token and UserInfo name one subject -> refresh; bex-mobile's refresh token ends its grant; claude's second approval is audited; prompt=none -> consent_required"
 
 echo "-> extra/switch another account takes over an authorization..."
 # The page signs the browser out and restarts the request at the URL it was
@@ -1083,35 +1112,25 @@ expect_at "$DASH/auth/consent" "$final" "claude's first authorization did not re
 final="$(consent_decide approve "$JAR_WIDER" "$CLAUDE_REDIRECT")"
 expect_at "$CLAUDE_REDIRECT" "$final" "approve did not reach claude's callback"
 [ "$(connected_scopes claude)" = "bex.read" ] || { echo "error: claude is listed with '$(connected_scopes claude)', want bex.read" >&2; exit 1; }
+final="$(agent_authorize claude "$CLAUDE_WEB" "bex.read" state-callback "$JAR_WIDER" "&resource=$RESOURCE")"
+expect_at "$DASH/auth/consent" "$final" "an approval on claude's loopback callback answered for its web callback"
+final="$(consent_decide approve "$JAR_WIDER" "$CLAUDE_WEB")"
+expect_at "$CLAUDE_WEB" "$final" "approve did not reach claude's web callback"
 final="$(agent_authorize claude "$CLAUDE_WEB" "bex.read" state-same "$JAR_WIDER" "&resource=$RESOURCE")"
-expect_at "$CLAUDE_WEB" "$final" "the scope just approved was asked about again"
+expect_at "$CLAUDE_WEB" "$final" "the scope just approved on this callback was asked about again"
 # No scope at all is granted every capability: more than the approval.
 : >"$TMP/follow.chain"
 final="$(agent_authorize claude "$CLAUDE_WEB" "" state-wider "$JAR_WIDER" "&resource=$RESOURCE")"
-# The restarted authorization passes the login page too, as every one does.
-final="$(login_if_asked "$final" "$JAR_WIDER" "$CLAUDE_WEB")"
 expect_at "$DASH/auth/consent" "$final" "a wider grant was accepted without the member"
 [ "$(grep -c "^$ISSUER/oauth2/auth?response_type=" "$TMP/follow.chain")" = "2" ] ||
   { echo "error: the wider grant was not restarted exactly once: $(cat "$TMP/follow.chain")" >&2; exit 1; }
 grep -q 'bex.sensitive' "$TMP/page.html" || { echo "error: the consent page does not list the wider grant" >&2; exit 1; }
-final="$(consent_decide approve "$JAR_WIDER" "$CLAUDE_WEB")"
+final="$(approve_audited "$JAR_WIDER" "$CLAUDE_WEB" bex.sensitive)"
 expect_at "$CLAUDE_WEB" "$final" "approve did not reach claude's web callback"
 [ "$(qparam "$final" state)" = "state-wider" ] || { echo "error: state mismatch: $final" >&2; exit 1; }
 agent_token "$final" claude "$CLAUDE_WEB"
 assert_agent_token "$(token_field access_token)" "claude's wider approval"
 case " $(connected_scopes claude) " in *" bex.sensitive "*) ;; *) echo "error: the wider approval is not listed: $(connected_scopes claude)" >&2; exit 1 ;; esac
-# Hydra lists a consent only once the browser is back there, after the approval
-# was reported, so the audit row can follow it by a few seconds. A bex-api this
-# run did not start keeps its rows elsewhere.
-if [ -n "$API_PGID" ]; then
-  audited=""
-  for _ in $(seq 1 20); do
-    audited="$(docker exec "$DB" psql -U postgres -At -c "SELECT EXISTS (SELECT 1 FROM audit_events WHERE verb = 'oauth.GrantAccess' AND target = 'oauth-client:claude' AND 'bex.sensitive' = ANY (oauth_grant_scopes))")"
-    [ "$audited" = "t" ] && break
-    sleep 1
-  done
-  [ "$audited" = "t" ] || { echo "error: the wider approval is not in the audit log" >&2; exit 1; }
-fi
 final="$(agent_authorize claude "$CLAUDE_WEB" "" state-covered "$JAR_WIDER" "&resource=$RESOURCE")"
 expect_at "$CLAUDE_WEB" "$final" "a grant approved a moment ago was asked about again"
 # Hydra stops listing a consent once a positive remember_for passes.
@@ -1124,7 +1143,7 @@ assert s and all(c.get('remember') and not c.get('remember_for') for c in s), s
 revoke_access "$JAR_WIDER" '{"clientId":"claude"}'
 refresh_stopped claude "a revoked claude"
 [ -z "$(connected_scopes claude)" ] || { echo "error: a revoked claude is still listed" >&2; exit 1; }
-echo "  ✓ the same scope skips the page; a wider grant is asked once, listed, audited and then remembered; revoking it stops its refresh token"
+echo "  ✓ the same scope skips the page on the callback it was approved on, and no other; a wider grant is asked once, listed, audited and then remembered; revoking it stops its refresh token"
 
 echo "-> extra/all ending every client's access reaches an approval Hydra does not list..."
 disconnect_all() { revoke_access "$1" '{"allClients":true}'; } # jar
