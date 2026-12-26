@@ -96,7 +96,7 @@ func TestCommonNodeQualificationDonorCells(t *testing.T) {
 				fake.digests["node:14.21.2-bullseye"] = "sha256:cc748803fe49871926c433ae6aafbfd59b765eed6005dc0843b916eb74f67b12"
 				fake.envByImage["node:14.21.2-bullseye@sha256:cc748803fe49871926c433ae6aafbfd59b765eed6005dc0843b916eb74f67b12"] = fake.envByImage["node:14.21.2-bullseye@"+exactDigest]
 			}
-			choices, err := ResolveNativeBuildExact(context.Background(), fake, time.Time{}, tc.runtime, bundle, path, source)
+			choices, err := ResolveNativeBuildExact(context.Background(), fake, time.Time{}, tc.runtime, bundle, path, source, "")
 			must(t, err)
 			expected, node, err := commonNodeQualificationExpectations(tc, choices)
 			must(t, err)
@@ -159,7 +159,7 @@ func TestCommonNodeQualificationDonorRequiresExactArtifact(t *testing.T) {
 				o := nativeOptions()
 				o.Runtime = runtime
 				bundle, path, source := writeResolveFixture(t, o, nil, commonNodeQualificationFiles(t, tc))
-				choices, err := ResolveNativeBuildExact(context.Background(), commonNodeQualificationFake(), time.Time{}, runtime, bundle, path, source)
+				choices, err := ResolveNativeBuildExact(context.Background(), commonNodeQualificationFake(), time.Time{}, runtime, bundle, path, source, "")
 				must(t, err)
 				_, node, err := commonNodeQualificationExpectations(tc, choices)
 				must(t, err)
@@ -199,7 +199,7 @@ func TestCommonNodeQualificationCanonicalCells(t *testing.T) {
 			o.BuildCommand, o.StartCommand = "/usr/bin/python3 check.py build", "/usr/bin/python3 check.py runtime"
 			bundle, path, source := writeResolveFixture(t, o, nil, commonNodeQualificationFiles(t, tc))
 			fake := commonNodeQualificationFake()
-			choices, err := ResolveNativeBuildExact(context.Background(), fake, time.Time{}, tc.runtime, bundle, path, source)
+			choices, err := ResolveNativeBuildExact(context.Background(), fake, time.Time{}, tc.runtime, bundle, path, source, "")
 			must(t, err)
 			expected, node, err := commonNodeQualificationExpectations(tc, choices)
 			must(t, err)
@@ -399,7 +399,7 @@ func TestCommonNodeDonorMatchesDatedPrimaryRecipe(t *testing.T) {
 	o.Runtime, o.BuildEnv, o.RuntimeEnvSecret = nativeNodeRuntime, nil, ""
 	o.BuildCommand, o.StartCommand = "/usr/bin/python3 check.py build", "/usr/bin/python3 check.py runtime"
 	bundle, path, source := writeResolveFixture(t, o, nil, commonNodeQualificationFiles(t, commonNodeCase{"node-exact14212", "14.21.2", nativeNodeRuntime}))
-	choices, err := ResolveNativeBuildExact(t.Context(), fake, time.Time{}, nativeNodeRuntime, bundle, path, source)
+	choices, err := ResolveNativeBuildExact(t.Context(), fake, time.Time{}, nativeNodeRuntime, bundle, path, source, "")
 	must(t, err)
 	_, node, err := commonNodeQualificationExpectations(commonNodeCase{"node-exact14212", "14.21.2", nativeNodeRuntime}, choices)
 	must(t, err)

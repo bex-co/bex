@@ -285,7 +285,7 @@ func TestStaticSiteInstallsAnyNodeRelease(t *testing.T) {
 	const image = "node:21.7.3-bookworm@" + exactDigest
 	bundle, dockerfile, src := writeResolveFixture(t, o, nil, map[string]string{"package.json": `{"engines":{"node":">=20 <22"}}`})
 	fake := &fakeExact{digests: map[string]string{"node:21.7.3-bookworm": exactDigest}}
-	choices, err := ResolveNativeBuildExact(t.Context(), fake, time.Time{}, nativeRuntime(o), bundle, dockerfile, src)
+	choices, err := ResolveNativeBuildExact(t.Context(), fake, time.Time{}, nativeRuntime(o), bundle, dockerfile, src, "")
 	if err != nil || choices[0].Image != image || !strings.Contains(shown(choices[0].Narration()), "==> Using Node.js version 21.7.3 via /opt/render/project/src/package.json") {
 		t.Fatalf("choices %+v, %v; want the static site's Node 21.7.3", choices, err)
 	}
@@ -319,7 +319,7 @@ func TestNodeReleaseWithoutAnImageFailsByName(t *testing.T) {
 			bundle, dockerfile, src := writeResolveFixture(t, o, tc.env, tc.files)
 			before, _ := os.ReadFile(dockerfile)
 			fake := &fakeExact{digests: map[string]string{"node:21.6.2-bookworm": exactDigest, "node:21.7.3-bookworm": exactDigest}}
-			_, err := ResolveNativeBuildExact(t.Context(), fake, time.Time{}, nativeNodeRuntime, bundle, dockerfile, src)
+			_, err := ResolveNativeBuildExact(t.Context(), fake, time.Time{}, nativeNodeRuntime, bundle, dockerfile, src, "")
 			if _, tenant := errors.AsType[*UnsupportedVersionError](err); !tenant || err.Error() != tc.want {
 				t.Fatalf("err = %v, want the tenant error %q", err, tc.want)
 			}
@@ -334,7 +334,7 @@ func TestNodeReleaseWithoutAnImageFailsByName(t *testing.T) {
 	} {
 		t.Run("registry down/"+name, func(t *testing.T) {
 			bundle, dockerfile, src := writeResolveFixture(t, o, env, nil)
-			_, err := ResolveNativeBuildExact(t.Context(), &fakeExact{err: errors.New("registry down")}, time.Time{}, nativeNodeRuntime, bundle, dockerfile, src)
+			_, err := ResolveNativeBuildExact(t.Context(), &fakeExact{err: errors.New("registry down")}, time.Time{}, nativeNodeRuntime, bundle, dockerfile, src, "")
 			if _, tenant := errors.AsType[*UnsupportedVersionError](err); err == nil || tenant || !strings.Contains(err.Error(), "registry down") || !strings.Contains(err.Error(), "Node 25") {
 				t.Fatalf("err = %v, want a platform error naming the lookup", err)
 			}

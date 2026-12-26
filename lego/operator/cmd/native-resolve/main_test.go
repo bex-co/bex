@@ -95,7 +95,7 @@ func TestRunNarratesOrRefusesAsTenantError(t *testing.T) {
 
 	write("3.11.9")
 	var out, errOut bytes.Buffer
-	if code := run(time.Time{}, time.Time{}, "python", dir, build.NativeWorkdir, bundle, dockerfile,
+	if code := run(time.Time{}, time.Time{}, "python", dir, build.NativeWorkdir, bundle, dockerfile, "",
 		false, &out, io.Discard, &errOut); code != 0 {
 		t.Fatalf("exit %d: %s", code, errOut.String())
 	}
@@ -112,7 +112,7 @@ func TestRunNarratesOrRefusesAsTenantError(t *testing.T) {
 	write("2.7.18")
 	out.Reset()
 	errOut.Reset()
-	code := run(time.Time{}, time.Time{}, "python", dir, build.NativeWorkdir, bundle, dockerfile,
+	code := run(time.Time{}, time.Time{}, "python", dir, build.NativeWorkdir, bundle, dockerfile, "",
 		false, &out, io.Discard, &errOut)
 	if code != build.ExitTenantError {
 		t.Fatalf("unsupported exit = %d, want ExitTenantError", code)
@@ -124,6 +124,47 @@ func TestRunNarratesOrRefusesAsTenantError(t *testing.T) {
 	}
 	if got, _ := os.ReadFile(dockerfile); string(got) != base {
 		t.Error("a refused request must leave the Dockerfile untouched")
+	}
+}
+
+// A static site's build command reaches the resolve phase: one that runs
+// Poetry gives the site Python and Poetry, narrated apart for the log to print
+// where the command first runs them, and one that runs neither gives it none
+// (w41/041).
+func TestRunReadsAStaticSitesBuildCommand(t *testing.T) {
+	for command, want := range map[string]string{
+		"cd docs && poetry install --no-root && poetry run mkdocs build": "==> Using Python version 3.13.",
+		"npm run build": "",
+	} {
+		dir := t.TempDir()
+		dockerfile, bundle := filepath.Join(dir, "Dockerfile"), filepath.Join(dir, "render-env")
+		// The static install step's COPY is what marks a static site's build.
+		base := "# syntax=docker/dockerfile:1.7\n" +
+			"FROM node:24-bookworm@sha256:49f7adaf9f1574bc45c20ea317139b39a59d7e758d0e93745e112fd85cb42623\n" +
+			"COPY --chmod=0755 <<'BEX_INSTALL_DEPS' /opt/bex/install-deps\n#!/bin/bash\nBEX_INSTALL_DEPS\n" +
+			"RUN true\n"
+		files := map[string]string{"Dockerfile": base, "render-env": "", "docs/pyproject.toml": "[project]\n"}
+		for name, content := range files {
+			if err := os.MkdirAll(filepath.Dir(filepath.Join(dir, name)), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		var out, pip, errOut bytes.Buffer
+		if code := run(time.Time{}, time.Time{}, "node", dir, build.NativeWorkdir, bundle, dockerfile, command,
+			false, &out, &pip, &errOut); code != 0 {
+			t.Fatalf("%q: exit %d: %s", command, code, errOut.String())
+		}
+		got := pip.String()
+		withPoetry := strings.HasPrefix(got, want) && strings.Contains(got, "\n==> Using Poetry version 2.1.3 (default)\n")
+		if want == "" && got != "" || want != "" && !withPoetry {
+			t.Errorf("%q: Python's narration = %q, want it to start %q", command, got, want)
+		}
+		if strings.Contains(out.String(), "Python") {
+			t.Errorf("%q: Python is narrated with the other versions: %q", command, out.String())
+		}
 	}
 }
 
@@ -142,7 +183,7 @@ func TestRunNarratesAnOptedInBun(t *testing.T) {
 		t.Fatal(err)
 	}
 	var out, errOut bytes.Buffer
-	code := run(time.Time{}, time.Time{}, "node", dir, build.NativeWorkdir, bundle, dockerfile,
+	code := run(time.Time{}, time.Time{}, "node", dir, build.NativeWorkdir, bundle, dockerfile, "",
 		false, &out, io.Discard, &errOut)
 	if code != 0 {
 		t.Fatalf("exit %d: %s", code, errOut.String())
@@ -171,7 +212,7 @@ func TestRunNamesAVersionFileUnderTheProjectDir(t *testing.T) {
 	}
 	var out, errOut bytes.Buffer
 	projectDir := build.NativeWorkdir + "/apps/web"
-	if code := run(time.Time{}, time.Time{}, "node", dir, projectDir, bundle, dockerfile,
+	if code := run(time.Time{}, time.Time{}, "node", dir, projectDir, bundle, dockerfile, "",
 		false, &out, io.Discard, &errOut); code != 0 {
 		t.Fatalf("exit %d: %s", code, errOut.String())
 	}
@@ -199,7 +240,7 @@ func TestRunEchoesANodeRangeBeforeItsVersion(t *testing.T) {
 		}
 	}
 	var out, errOut bytes.Buffer
-	code := run(time.Time{}, time.Time{}, "node", dir, build.NativeWorkdir, bundle, dockerfile,
+	code := run(time.Time{}, time.Time{}, "node", dir, build.NativeWorkdir, bundle, dockerfile, "",
 		false, &out, io.Discard, &errOut)
 	if code != 0 {
 		t.Fatalf("exit %d: %s", code, errOut.String())
@@ -252,7 +293,7 @@ func TestRunWarnsOfANodeReleasePastItsEndOfLife(t *testing.T) {
 				}
 			}
 			var out, errOut bytes.Buffer
-			if code := run(time.Time{}, built, "node", dir, build.NativeWorkdir, bundle, dockerfile,
+			if code := run(time.Time{}, built, "node", dir, build.NativeWorkdir, bundle, dockerfile, "",
 				false, &out, io.Discard, &errOut); code != 0 {
 				t.Fatalf("exit %d: %s", code, errOut.String())
 			}
@@ -348,7 +389,7 @@ func TestRunOmitsDefaultNodeNarrationWhenQuiet(t *testing.T) {
 				}
 			}
 			var out, errOut bytes.Buffer
-			if code := run(time.Time{}, time.Time{}, "node", dir, build.NativeWorkdir, bundle, dockerfile,
+			if code := run(time.Time{}, time.Time{}, "node", dir, build.NativeWorkdir, bundle, dockerfile, "",
 				tc.quiet, &out, io.Discard, &errOut); code != 0 {
 				t.Fatalf("exit %d: %s", code, errOut.String())
 			}

@@ -56,7 +56,7 @@ func TestNativeLegacyWheelRecipesUseActualCanonicalSystemToolSolve(t *testing.T)
 			o.Runtime, o.BuildCommand = nativePythonRuntime, "unchanged-legacy-authored-command"
 			files := nativeLegacyPythonFiles(t, selected.version)
 			bundle, path, source := writeResolveFixture(t, o, map[string]string{"PYTHON_VERSION": selected.version}, files)
-			choices, err := ResolveNativeBuildExact(t.Context(), fake, time.Time{}, o.Runtime, bundle, path, source)
+			choices, err := ResolveNativeBuildExact(t.Context(), fake, time.Time{}, o.Runtime, bundle, path, source, "")
 			must(t, err)
 			raw, err := os.ReadFile(path)
 			must(t, err)

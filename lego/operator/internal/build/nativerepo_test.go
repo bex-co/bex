@@ -239,7 +239,7 @@ func buildCheckoutImage(t *testing.T, o Options, src string, secretFiles map[str
 		must(t, os.WriteFile(filepath.Join(secrets, name), []byte(content), 0o644))
 	}
 	runPreparer(t, o, native, secrets)
-	if _, err := resolveNativeBuild(nativeRuntime(o), filepath.Join(native, "render-env"), filepath.Join(native, "Dockerfile"),
+	if _, err := resolveNativeBuildOf(o, filepath.Join(native, "render-env"), filepath.Join(native, "Dockerfile"),
 		filepath.Join(src, repoRelative(o.RootDir))); err != nil {
 		t.Fatal(err)
 	}

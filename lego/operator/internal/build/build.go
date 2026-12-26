@@ -596,13 +596,14 @@ bex_display() {
 }
 `
 
-// buildCommandEnv carries the build command to nativeLogDisplay. A blank one
-// runs nothing, so it reads as an empty one (w6/m782).
+// buildCommandEnv carries the build command to nativeLogDisplay, and to a
+// static site's resolve phase (NativeBuildCommandEnv). A blank one runs
+// nothing, so it reads as an empty one (w6/m782).
 func buildCommandEnv(command string) corev1.EnvVar {
 	if strings.TrimSpace(command) == "" {
 		command = ""
 	}
-	return corev1.EnvVar{Name: "BEX_BUILD_COMMAND", Value: execution.KubernetesLiteral(command)}
+	return corev1.EnvVar{Name: NativeBuildCommandEnv, Value: execution.KubernetesLiteral(command)}
 }
 
 // nativeBuildkitEnv is a native build's buildkit phase environment: the

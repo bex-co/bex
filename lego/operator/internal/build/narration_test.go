@@ -309,7 +309,7 @@ func TestNativeResolveOmitsInstallingLineAndUsesPrebuiltOCIImages(t *testing.T) 
 				t.Fatal(err)
 			}
 
-			choices, err := ResolveNativeBuildExact(context.Background(), exact, time.Time{}, tc.runtime, bundlePath, dockerfilePath, srcDir)
+			choices, err := ResolveNativeBuildExact(context.Background(), exact, time.Time{}, tc.runtime, bundlePath, dockerfilePath, srcDir, "")
 			if err != nil {
 				t.Fatalf("ResolveNativeBuildExact: %v", err)
 			}

@@ -961,6 +961,20 @@ func TestNativeStaticBuildRunsTheInstallStep(t *testing.T) {
 	uvSite := map[string]string{"pyproject.toml": staticPyproject, "uv.lock": staticUVLock, "index.md": "# uv\n"}
 	const uvBuild = `uv sync --locked && mkdir -p _site && uv --version | cut -d' ' -f1-2 > _site/index.html && uv run python -c 'import markdown, os, sys; print(markdown.__version__, sys.version.split()[0], sys.prefix, os.environ["UV_NO_MANAGED_PYTHON"])' >> _site/index.html && uv run markdown_py index.md >> _site/index.html`
 	uvBuilt := "uv " + uvDefault(time.Time{}) + "\n3.7 " + pythonDefault.version + " " + nativePythonVenv + " 1\n<h1>uv</h1>"
+	// The same projects in docs/, whose only Python signal is the command
+	// that changes into it (w41/041). uv syncs docs/.venv, on the site's
+	// Python.
+	inDocs := func(src map[string]string) map[string]string {
+		docs := map[string]string{}
+		for name, content := range src {
+			docs["docs/"+name] = content
+		}
+		return docs
+	}
+	docsBuild := func(build string) string {
+		return "cd docs && " + strings.ReplaceAll(build, "_site", "../_site")
+	}
+	uvDocsBuilt := strings.Replace(uvBuilt, nativePythonVenv, NativeWorkdir+"/docs/.venv", 1)
 	for i, tc := range []struct {
 		name, command, publish string
 		env, src               map[string]string
@@ -1012,6 +1026,9 @@ func TestNativeStaticBuildRunsTheInstallStep(t *testing.T) {
 		{name: "uv syncs a uv.lock project on the site's Python", command: uvBuild, publish: "_site", src: uvSite, want: uvBuilt},
 		{name: "PYTHON_VERSION alone gives the command pip", command: "pip install Markdown==3.7 && " + pipBuild, publish: "_site",
 			src: map[string]string{"index.md": "# pip\n"}, env: map[string]string{"PYTHON_VERSION": python312.version}, want: pipBuilt(python312.version)},
+		{name: "a command running Poetry in docs gets it", command: docsBuild(poetryBuild), publish: "_site", src: inDocs(poetrySite),
+			want: poetryBuilt(defaultPoetryVersion)},
+		{name: "a command running uv in docs gets it", command: docsBuild(uvBuild), publish: "_site", src: inDocs(uvSite), want: uvDocsBuilt},
 		{name: "no package.json publishes raw files", command: "mkdir -p _site && printf raw > _site/index.html", src: map[string]string{"index.html": "x"}, want: "raw"},
 		{name: "a failed npm install ends the build", command: "mkdir -p _site && printf ok > _site/index.html",
 			src:   map[string]string{"package.json": `{"name":"x","version":"1.0.0","dependencies":{"bex-no-such-package-m86":"1.0.0"}}`},
@@ -1331,11 +1348,79 @@ func TestNativeStaticSiteWithoutAPythonSignalGetsNoPython(t *testing.T) {
 	writeFile(t, link, "")
 	bundle, dockerfile, src := writeResolveFixture(t, static, nil, nil)
 	must(t, os.Symlink(link, filepath.Join(src, "pyproject.toml")))
-	if _, err := resolveNativeBuild(nativeRuntime(static), bundle, dockerfile, src); err != nil {
+	if _, err := resolveNativeBuildOf(static, bundle, dockerfile, src); err != nil {
 		t.Fatal(err)
 	}
 	if raw, err := os.ReadFile(dockerfile); err != nil || strings.Contains(string(raw), "-m venv ") {
 		t.Errorf("a symlinked pyproject.toml added Python (%v):\n%s", err, raw)
+	}
+}
+
+// A static site whose only Python signal is its build command, one of whose
+// words runs python, python3, pip, pip3, poetry, uv or uvx, gets Python and
+// Poetry, and for uv or uvx uv too, on UV_VERSION's release or the dated
+// default, as Render's static image sets each up when the command first runs
+// it (w41/041). A command that runs none of them, or runs them only from a
+// script, gets none, and so do a compute service and a root publish.
+func TestNativeStaticBuildCommandAsksForPython(t *testing.T) {
+	static := staticPythonOptions()
+	python313, _ := nativeToolchains[nativePythonRuntime].find("3.13")
+	docs := map[string]string{"package.json": "{}", "docs/pyproject.toml": "[project]\n", "docs/uv.lock": "", "build.sh": "poetry install\n"}
+	uv := uvDefault(time.Time{})
+	for command, c := range map[string]struct {
+		env map[string]string
+		uv  string
+	}{
+		"cd docs && poetry install --no-root && poetry run mkdocs build":          {},
+		"pip install -r docs/requirements.txt && mkdocs build -f docs/mkdocs.yml": {},
+		"npm ci;python3 -m mkdocs build":                                          {},
+		`bash -c "pip3 install mkdocs&&mkdocs build"`:                             {},
+		"test -x .venv/bin/python || exit 1":                                      {},
+		"echo $(python --version)":                                                {},
+		"cd docs && uv sync && uv run mkdocs build":                               {uv: uv},
+		"uvx --from mkdocs mkdocs build":                                          {uv: uv},
+		"cd docs && uv sync --locked":                                             {env: map[string]string{"UV_VERSION": "0.13.10"}, uv: "0.13.10"},
+	} {
+		o := static
+		o.BuildCommand = command
+		df, choices := resolveFixture(t, o, c.env, docs)
+		if !staticPythonAdded(df, choices, 1, python313, defaultPoetryVersion, c.uv) {
+			t.Errorf("%q: the static build lacks Python %s, Poetry and uv %q (choices %+v):\n%s", command, python313.version, c.uv, choices, df)
+		} else if !staticPythonNarrated(choices, python313.version, defaultPoetryVersion, c.uv) {
+			t.Errorf("%q: Python, Poetry and uv are not narrated apart, in that order: %+v", command, choices)
+		}
+	}
+	// uv's default reads in Render's words, as for a uv.lock.
+	o := static
+	o.BuildCommand = "cd docs && uv sync"
+	if _, choices := resolveFixture(t, o, nil, docs); len(choices) != 4 || !strings.HasPrefix(shown(choices[3].Narration()), "==> Using uv version "+uv+" (default)\n==> Docs on specifying a uv version") {
+		t.Errorf("uv's line for a command that runs it: %+v", choices)
+	}
+	// A UV_VERSION bex cannot install is left out with a line.
+	if df, choices := resolveFixture(t, o, map[string]string{"UV_VERSION": "0.13"}, docs); len(choices) != 4 || strings.Contains(df, "/opt/bex/uv") ||
+		!strings.HasPrefix(shown(choices[3].Narration()), "==> Not adding uv: UV_VERSION=0.13 is not a supported uv version") {
+		t.Errorf("an unsupported uv for a command that runs it: choices %+v:\n%s", choices, df)
+	}
+	rootPublish := static
+	rootPublish.StaticPublishPath = "."
+	compute := nativeOptions()
+	compute.Runtime = nativeNodeRuntime
+	for _, c := range []struct {
+		o       Options
+		command string
+	}{
+		{static, "npm run build"},
+		{static, "./build.sh"},
+		{static, "bash build.sh && mkdocs build"},
+		{static, "pipx run mkdocs build"},
+		{static, "npm run uv:docs -- --python=3.12"},
+		{compute, "cd docs && poetry install"},
+		{rootPublish, "cd docs && uv sync"},
+	} {
+		c.o.BuildCommand = c.command
+		if df, choices := resolveFixture(t, c.o, nil, docs); strings.Contains(df, "-m venv ") || strings.Contains(df, nativeStaticUVEnv) || len(choices) != 1 {
+			t.Errorf("%q gained Python (choices %+v):\n%s", c.command, choices, df)
+		}
 	}
 }
 

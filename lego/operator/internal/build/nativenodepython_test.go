@@ -53,7 +53,7 @@ func TestHistoricalLegacyNodeAddonPythonIsPrivateForPrimaryAndCompanion(t *testi
 				env["PYTHON_VERSION"] = tc.python
 			}
 			bundle, path, source := writeResolveFixture(t, o, env, nil)
-			choices, err := ResolveNativeBuildExact(context.Background(), &fakeExact{}, time.Time{}, tc.runtime, bundle, path, source)
+			choices, err := ResolveNativeBuildExact(context.Background(), &fakeExact{}, time.Time{}, tc.runtime, bundle, path, source, "")
 			must(t, err)
 			raw, err := os.ReadFile(path)
 			must(t, err)

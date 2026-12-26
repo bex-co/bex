@@ -145,7 +145,7 @@ func nativeRubyQualificationImage(t *testing.T, docker nativeUtilityDocker, outp
 	t.Helper()
 	o, files := nativeRubyQualificationFixture(t, tc)
 	bundle, path, source := writeResolveFixture(t, o, nil, files)
-	choices, err := ResolveNativeBuildExact(t.Context(), NewDockerHubResolver(), tc.created, o.Runtime, bundle, path, source)
+	choices, err := ResolveNativeBuildExact(t.Context(), NewDockerHubResolver(), tc.created, o.Runtime, bundle, path, source, "")
 	must(t, err)
 	rubyIndex := 0
 	if tc.static {
@@ -273,7 +273,7 @@ func TestCommonRubyQualificationCanonicalRecipes(t *testing.T) {
 				fake.digests["ruby:"+tc.version+"-bookworm"] = exactDigest
 				fake.envByImage[primary] = fakeExactMetadata{env: []string{"RUBY_VERSION=" + tc.version, "PATH=/usr/local/bin:/usr/bin"}, history: commonOTPSyntheticHistory("bookworm")}
 			}
-			choices, err := ResolveNativeBuildExact(context.Background(), fake, tc.created, o.Runtime, bundle, path, source)
+			choices, err := ResolveNativeBuildExact(context.Background(), fake, tc.created, o.Runtime, bundle, path, source, "")
 			must(t, err)
 			raw, err := os.ReadFile(path)
 			must(t, err)

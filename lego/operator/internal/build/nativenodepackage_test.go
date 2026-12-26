@@ -131,7 +131,7 @@ func TestNodeReadsTheFirstSubdirectoryPackageJSON(t *testing.T) {
 func TestNodeSubdirectoryPackageJSONRefusalNamesIt(t *testing.T) {
 	o := nativeOptions()
 	bundle, dockerfile, src := writeResolveFixture(t, o, nil, map[string]string{"backend/package.json": enginesNode(">=27")})
-	_, err := ResolveNativeBuildExact(context.Background(), &fakeExact{}, time.Time{}, nativeNodeRuntime, bundle, dockerfile, src)
+	_, err := ResolveNativeBuildExact(context.Background(), &fakeExact{}, time.Time{}, nativeNodeRuntime, bundle, dockerfile, src, "")
 	var unsupported *UnsupportedVersionError
 	if !errors.As(err, &unsupported) || !strings.HasPrefix(unsupported.Error(), `backend/package.json engines.node ">=27" is not a supported Node version`) {
 		t.Fatalf("err = %v, want a refusal naming backend/package.json", err)
@@ -162,7 +162,7 @@ func TestNodeCompanionFallsBackOnARequestBexCannotInstall(t *testing.T) {
 		o := nativeOptions()
 		o.Runtime = nativeNodeRuntime
 		bundle, dockerfile, src := writeResolveFixture(t, o, tc.env, tc.files)
-		_, refusal := ResolveNativeBuildExact(context.Background(), fake, created, nativeNodeRuntime, bundle, dockerfile, src)
+		_, refusal := ResolveNativeBuildExact(context.Background(), fake, created, nativeNodeRuntime, bundle, dockerfile, src, "")
 		if _, tenant := errors.AsType[*UnsupportedVersionError](refusal); !tenant {
 			t.Fatalf("%s: a Node service resolved with err %v, want the w8/398 refusal", name, refusal)
 		}
@@ -188,7 +188,7 @@ func TestNodeCompanionRegistryErrorStillFails(t *testing.T) {
 	o := nativeOptions()
 	o.Runtime = nativePythonRuntime
 	bundle, dockerfile, src := writeResolveFixture(t, o, map[string]string{"NODE_VERSION": "25.8.1"}, nil)
-	_, err := ResolveNativeBuildExact(context.Background(), &fakeExact{err: errors.New("registry down")}, time.Time{}, nativePythonRuntime, bundle, dockerfile, src)
+	_, err := ResolveNativeBuildExact(context.Background(), &fakeExact{err: errors.New("registry down")}, time.Time{}, nativePythonRuntime, bundle, dockerfile, src, "")
 	if _, tenant := errors.AsType[*UnsupportedVersionError](err); err == nil || tenant || !strings.Contains(err.Error(), "registry down") {
 		t.Fatalf("err = %v, want the platform error", err)
 	}

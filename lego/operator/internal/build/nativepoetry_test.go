@@ -86,7 +86,7 @@ func TestCommonLegacyPythonDefaultPoetryBootstrap(t *testing.T) {
 				sourceFiles["uv.lock"] = ""
 			}
 			bundle, path, source := writeResolveFixture(t, o, env, sourceFiles)
-			choices, err := ResolveNativeBuildExact(context.Background(), fake, time.Time{}, o.Runtime, bundle, path, source)
+			choices, err := ResolveNativeBuildExact(context.Background(), fake, time.Time{}, o.Runtime, bundle, path, source, "")
 			must(t, err)
 			raw, err := os.ReadFile(path)
 			must(t, err)

@@ -265,7 +265,7 @@ func TestStaticSiteInstallsANodeReleaseBefore14(t *testing.T) {
 			o.StaticSite, o.Runtime, o.StartCommand = true, "", ""
 			bundle, dockerfile, src := writeResolveFixture(t, o, tc.env, tc.files)
 			fake := &fakeExact{digests: map[string]string{tc.donor: exactDigest}}
-			choices, err := ResolveNativeBuildExact(t.Context(), fake, time.Time{}, nativeRuntime(o), bundle, dockerfile, src)
+			choices, err := ResolveNativeBuildExact(t.Context(), fake, time.Time{}, nativeRuntime(o), bundle, dockerfile, src, "")
 			release := strings.TrimPrefix(strings.Split(tc.donor, "-")[0], "node:")
 			if err != nil || choices[0].Line != release || !strings.Contains(shown(choices[0].Narration()), tc.log) {
 				t.Fatalf("choices %+v, %v; want the static site's Node %s from %s", choices, err, release, tc.donor)
@@ -308,7 +308,7 @@ func TestNodeReleaseBefore14ThatCannotBePulledFailsByName(t *testing.T) {
 				digests: map[string]string{"node:5.10.0-wheezy": exactDigest, "node:5.10.1-wheezy": exactDigest, "node:0.10.48-wheezy": exactDigest},
 				v1:      map[string]bool{"node:6.0.0-wheezy": true, "node:5.10.1-wheezy": true},
 			}
-			_, err := ResolveNativeBuildExact(t.Context(), fake, time.Time{}, nativeNodeRuntime, bundle, dockerfile, src)
+			_, err := ResolveNativeBuildExact(t.Context(), fake, time.Time{}, nativeNodeRuntime, bundle, dockerfile, src, "")
 			if _, tenant := errors.AsType[*UnsupportedVersionError](err); !tenant || err.Error() != tc.want {
 				t.Fatalf("err = %v, want the tenant error %q", err, tc.want)
 			}

@@ -251,8 +251,10 @@ const (
 // docs/render-artifacts/native-version-narration.md). A signal is "" for no
 // signal, an environment variable's name, or a version file's name. A
 // lockfile that only opts a companion in names no version, so Render's line
-// says its default. A signal missing here has no Render log on record and
-// keeps bex's own line (bexNarration).
+// says its default, and so does a static site's command that runs uv with no
+// uv.lock (w41/041), whose signal is "": Render's default line names no
+// trigger. A signal missing here has no Render log on record and keeps bex's
+// own line (bexNarration).
 var renderSignals = map[string]map[string]renderSignalFrom{
 	"Node": {"": renderFromDefault, "NODE_VERSION": renderFromEnv,
 		".node-version": renderFromFile, ".nvmrc": renderFromFile, "package.json": renderFromFile},
@@ -261,7 +263,7 @@ var renderSignals = map[string]map[string]renderSignalFrom{
 	"Elixir": {"": renderFromDefault},
 	"Bun":    {"bun.lock": renderFromDefault, "bun.lockb": renderFromDefault},
 	"Poetry": {"": renderFromDefault, "POETRY_VERSION": renderFromEnv},
-	"uv":     {"uv.lock": renderFromDefault},
+	"uv":     {"": renderFromDefault, "uv.lock": renderFromDefault},
 }
 
 // renderNames are Render's names for the toolchains whose label differs.
@@ -702,24 +704,31 @@ var uvRelease = regexp.MustCompile(`^\d+\.\d+\.\d+$`)
 
 // ResolveNativeUV picks the uv a native Python build adds. As on Render, a
 // uv.lock in the service's root directory opts in, and UV_VERSION then picks
-// the release (else the default for a service created at created); without the
-// lockfile the build is exactly as before and UV_VERSION is not read (w8/m81).
-// Like Poetry it is an exact PyPI release, so Line is the version itself, and
-// an incompatible Python fails the install step by name.
+// the release (nativeUVRelease); without the lockfile the build is exactly as
+// before and UV_VERSION is not read (w8/m81).
 func ResolveNativeUV(created time.Time, env map[string]string, readFile func(string) ([]byte, bool)) (choice NativeChoice, found bool, err error) {
 	if _, locked := readFile("uv.lock"); !locked {
 		return NativeChoice{}, false, nil
 	}
+	choice, err = nativeUVRelease(created, env, "uv.lock")
+	return choice, err == nil, err
+}
+
+// nativeUVRelease is the uv release UV_VERSION names, else the default for a
+// service created at created, from source, what added uv. Like Poetry it is
+// an exact PyPI release, so Line is the version itself, and an incompatible
+// Python fails the install step by name.
+func nativeUVRelease(created time.Time, env map[string]string, source string) (NativeChoice, error) {
 	request := strings.TrimSpace(env["UV_VERSION"])
 	if request == "" {
-		return NativeChoice{Label: "uv", Line: uvDefault(created), Source: "uv.lock"}, true, nil
+		return NativeChoice{Label: "uv", Line: uvDefault(created), Source: source}, nil
 	}
 	version := strings.TrimPrefix(strings.ToLower(request), "v")
 	if !uvRelease.MatchString(version) {
-		return NativeChoice{}, false, &UnsupportedVersionError{Msg: fmt.Sprintf(
+		return NativeChoice{}, &UnsupportedVersionError{Msg: fmt.Sprintf(
 			"%s is not a supported uv version; set an exact uv release such as %s", toolchains.BoundedRequest("UV_VERSION="+request), defaultUVVersion)}
 	}
-	return NativeChoice{Label: "uv", Line: version, Source: "UV_VERSION=" + request}, true, nil
+	return NativeChoice{Label: "uv", Line: version, Source: "UV_VERSION=" + request}, nil
 }
 
 // bunRequest maps a Bun version request: floating tags (`latest`, `canary`),

@@ -30,9 +30,18 @@ import (
 // and uv's default (w8/328) still vary by creation date; the exact-created
 // tests drive those through ResolveNativeBuildExact.
 func resolveNativeBuild(runtime, bundlePath, dockerfilePath, sourceDir string) ([]NativeChoice, error) {
-	var resolver ExactImageResolver = &fakeExact{}
+	return ResolveNativeBuildExact(context.Background(), fixtureResolver(), time.Time{}, runtime, bundlePath, dockerfilePath, sourceDir, "")
+}
+
+// resolveNativeBuildOf is resolveNativeBuild for o's runtime and build
+// command, as nativeVersionResolver hands them to the resolve phase.
+func resolveNativeBuildOf(o Options, bundlePath, dockerfilePath, sourceDir string) ([]NativeChoice, error) {
+	return ResolveNativeBuildExact(context.Background(), fixtureResolver(), time.Time{}, nativeRuntime(o), bundlePath, dockerfilePath, sourceDir, o.BuildCommand)
+}
+
+func fixtureResolver() ExactImageResolver {
 	if os.Getenv("BEX_BUILDKIT_INTEGRATION") == "1" {
-		resolver = NewDockerHubResolver()
+		return NewDockerHubResolver()
 	}
-	return ResolveNativeBuildExact(context.Background(), resolver, time.Time{}, runtime, bundlePath, dockerfilePath, sourceDir)
+	return &fakeExact{}
 }

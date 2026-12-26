@@ -569,7 +569,7 @@ func TestNativeUtilityWheelPreparationAcceptsActualResolvedPythonRecipes(t *test
 			o := nativeOptions()
 			o.Runtime = nativePythonRuntime
 			bundle, path, source := writeResolveFixture(t, o, tc.env, nil)
-			choices, err := ResolveNativeBuildExact(t.Context(), fake, tc.created, o.Runtime, bundle, path, source)
+			choices, err := ResolveNativeBuildExact(t.Context(), fake, tc.created, o.Runtime, bundle, path, source, "")
 			must(t, err)
 			if choices[0].Line != tc.version {
 				t.Fatalf("fixture changed its selected runtime: %+v", choices[0])
@@ -616,7 +616,7 @@ func TestNativeUtilityExactDefaultSelectionKeepsLookupEvidence(t *testing.T) {
 			o := nativeOptions()
 			o.Runtime = nativePythonRuntime
 			bundle, path, source := writeResolveFixture(t, o, nil, nil)
-			choices, err := ResolveNativeBuildExact(t.Context(), fake, toolchains.RenderDefaults20261012.Add(time.Second), o.Runtime, bundle, path, source)
+			choices, err := ResolveNativeBuildExact(t.Context(), fake, toolchains.RenderDefaults20261012.Add(time.Second), o.Runtime, bundle, path, source, "")
 			must(t, err) // Existing exact-lookup fallback still resolves a build.
 			if !slices.Contains(fake.asked, "python:3.14.8-bookworm") || choices[0].Exact != "3.14.8" {
 				t.Fatalf("creation-date exact lookup changed: %+v; queries=%v", choices[0], fake.asked)

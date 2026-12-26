@@ -58,7 +58,7 @@ func TestCommonElixirKeepsExactOTPAndFullRuntimeFeatures(t *testing.T) {
 			o := nativeOptions()
 			o.Runtime = nativeElixirRuntime
 			bundle, path, source := writeResolveFixture(t, o, env, nil)
-			choices, err := ResolveNativeBuildExact(context.Background(), fake, time.Time{}, o.Runtime, bundle, path, source)
+			choices, err := ResolveNativeBuildExact(context.Background(), fake, time.Time{}, o.Runtime, bundle, path, source, "")
 			must(t, err)
 			raw, err := os.ReadFile(path)
 			must(t, err)
@@ -111,7 +111,7 @@ func TestCommonBookwormExactOTP280NeedsNoReplacement(t *testing.T) {
 	o := nativeOptions()
 	o.Runtime = nativeElixirRuntime
 	bundle, path, source := writeResolveFixture(t, o, map[string]string{"ELIXIR_VERSION": "1.18.4", "ERLANG_VERSION": "28.0"}, nil)
-	choices, err := ResolveNativeBuildExact(context.Background(), fake, time.Time{}, o.Runtime, bundle, path, source)
+	choices, err := ResolveNativeBuildExact(context.Background(), fake, time.Time{}, o.Runtime, bundle, path, source, "")
 	must(t, err)
 	raw, err := os.ReadFile(path)
 	must(t, err)

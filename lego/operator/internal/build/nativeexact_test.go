@@ -161,7 +161,7 @@ func resolveExactAt(t *testing.T, fake *fakeExact, created time.Time, runtime st
 	o := nativeOptions()
 	o.Runtime = runtime
 	bundle, dockerfile, src := writeResolveFixture(t, o, env, files)
-	choices, err := ResolveNativeBuildExact(context.Background(), fake, created, runtime, bundle, dockerfile, src)
+	choices, err := ResolveNativeBuildExact(context.Background(), fake, created, runtime, bundle, dockerfile, src, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -339,7 +339,7 @@ func TestRubyDefaultIsRendersExactPatch(t *testing.T) {
 		o := nativeOptions()
 		o.Runtime = "ruby"
 		bundle, dockerfile, src := writeResolveFixture(t, o, nil, files)
-		choices, err := ResolveNativeBuildExact(context.Background(), fake, created, "ruby", bundle, dockerfile, src)
+		choices, err := ResolveNativeBuildExact(context.Background(), fake, created, "ruby", bundle, dockerfile, src, "")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -397,7 +397,7 @@ func TestRubyDefaultIsRendersExactPatch(t *testing.T) {
 		o := nativeOptions()
 		o.Runtime = "ruby"
 		bundle, dockerfile, src := writeResolveFixture(t, o, nil, nil)
-		choices, err := ResolveNativeBuildExact(context.Background(), missing, created, "ruby", bundle, dockerfile, src)
+		choices, err := ResolveNativeBuildExact(context.Background(), missing, created, "ruby", bundle, dockerfile, src, "")
 		if err != nil || choices[0].Line != "3.4" || choices[0].Image != reviewed.image || !strings.Contains(shown(choices[0].Narration()), "No official image ruby:"+version+"-bookworm") {
 			t.Errorf("a missing %s tag must fall back to the reviewed patch and say so: %+v %v", version, choices[0], err)
 		}
@@ -484,7 +484,7 @@ func TestPythonDefaultIsRendersExactPatch(t *testing.T) {
 		o := nativeOptions()
 		o.Runtime = "python"
 		bundle, dockerfile, src := writeResolveFixture(t, o, env, nil)
-		choices, err := ResolveNativeBuildExact(context.Background(), fake, created, "python", bundle, dockerfile, src)
+		choices, err := ResolveNativeBuildExact(context.Background(), fake, created, "python", bundle, dockerfile, src, "")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -536,7 +536,7 @@ func TestPythonDefaultIsRendersExactPatch(t *testing.T) {
 	o := nativeOptions()
 	o.Runtime = "python"
 	bundle, dockerfile, src := writeResolveFixture(t, o, nil, nil)
-	choices, err := ResolveNativeBuildExact(context.Background(), missing, toolchains.RenderDefaults20261012.Add(time.Hour), "python", bundle, dockerfile, src)
+	choices, err := ResolveNativeBuildExact(context.Background(), missing, toolchains.RenderDefaults20261012.Add(time.Hour), "python", bundle, dockerfile, src, "")
 	if err != nil || choices[0].Line != "3.14" || !strings.Contains(shown(choices[0].Narration()), "No official image python:3.14.8-bookworm") {
 		t.Errorf("a missing tag must fall back to the reviewed patch and say so: %+v %v", choices[0], err)
 	}
@@ -731,7 +731,7 @@ func TestOlderNodeReleaseRunsOnTheLineImage(t *testing.T) {
 	o.StartCommand = `/bin/sh -c 'echo node=$(node -v) npm=$(npm -v) npx=$(npx -v) pnpm=$(pnpm -v) corepack=$(corepack -v) env=$NODE_VERSION'`
 	env := map[string]string{"NODE_VERSION": "16.13.2"}
 	bundle, dockerfile, src := writeResolveFixture(t, o, env, map[string]string{"package.json": `{"name":"it","version":"1.0.0"}`})
-	choices, err := ResolveNativeBuildExact(context.Background(), NewDockerHubResolver(), time.Time{}, "node", bundle, dockerfile, src)
+	choices, err := ResolveNativeBuildExact(context.Background(), NewDockerHubResolver(), time.Time{}, "node", bundle, dockerfile, src, "")
 	if err != nil {
 		t.Fatal(err)
 	}

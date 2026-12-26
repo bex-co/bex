@@ -264,7 +264,7 @@ func TestNativeRubyImageStartsOnTheLockedBundler(t *testing.T) {
 func dockerBuildResolvedWith(t *testing.T, o Options, env, src map[string]string, tag string, edit func(string) string) ([]byte, error) {
 	t.Helper()
 	bundle, dockerfile, dir := writeResolveFixture(t, o, env, src)
-	if _, err := resolveNativeBuild(nativeRuntime(o), bundle, dockerfile, dir); err != nil {
+	if _, err := resolveNativeBuildOf(o, bundle, dockerfile, dir); err != nil {
 		t.Fatal(err)
 	}
 	raw, err := os.ReadFile(dockerfile)

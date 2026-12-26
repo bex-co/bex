@@ -30,6 +30,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
@@ -85,6 +86,11 @@ const (
 	NativeInstallNarrationEnv = "BEX_NATIVE_INSTALL_NARRATION"
 	// NativeInstallNarrationFile is that file.
 	NativeInstallNarrationFile = "/native/install-narration"
+	// NativeBuildCommandEnv carries the build command, to the buildkit
+	// phase's log filter (buildCommandEnv) and, on a static site's build that
+	// installs its dependencies, to the resolve phase, where a command that
+	// runs Python, pip, Poetry or uv asks for them (w41/041).
+	NativeBuildCommandEnv = "BEX_BUILD_COMMAND"
 	// nativePipNarrationSuffix names, after that file's path, the file where
 	// the resolve phase leaves a static site's Python, Poetry and uv lines,
 	// for nativeLogDisplay to print after the pip install's opening line
@@ -130,13 +136,14 @@ func SayNativeNarration(narration, pip string, ok bool, install, transfer, file 
 }
 
 // ResolveNativeBuildExact is the resolve phase: env bundle and Dockerfile
-// paths, the service's root directory in the checkout, the runtime, and the
+// paths, the service's root directory in the checkout, the runtime, the build
+// command (a static site's, which can ask for Python, w41/041), and the
 // registry that resolves a service's exact pinned version (w8/175). It returns
 // the choices it applied, the primary toolchain first, then Python's Poetry
 // (w8/m72) and, for a uv project, uv (w8/m81), Ruby's and Python's Node
 // (w8/m77), a Gemfile static site's Ruby (w8/m105) and any opted-in companion
 // (Bun); an *UnsupportedVersionError is tenant input.
-func ResolveNativeBuildExact(ctx context.Context, exact ExactImageResolver, created time.Time, runtime, bundlePath, dockerfilePath, sourceDir string) ([]NativeChoice, error) {
+func ResolveNativeBuildExact(ctx context.Context, exact ExactImageResolver, created time.Time, runtime, bundlePath, dockerfilePath, sourceDir, buildCommand string) ([]NativeChoice, error) {
 	env, err := readEnvBundle(bundlePath)
 	if err != nil {
 		return nil, err
@@ -213,7 +220,7 @@ func ResolveNativeBuildExact(ctx context.Context, exact ExactImageResolver, crea
 		choices = append(choices, node)
 	}
 	var companions []NativeChoice
-	if rewritten, companions, err = addNativeStaticCompanions(ctx, exact, created, rewritten, choice.Image, sourceDir, env, readFile, nodePackage); err != nil {
+	if rewritten, companions, err = addNativeStaticCompanions(ctx, exact, created, rewritten, choice.Image, sourceDir, buildCommand, env, readFile, nodePackage); err != nil {
 		return nil, err
 	}
 	choices = append(choices, companions...)
@@ -247,7 +254,7 @@ func ResolveNativeBuildExact(ctx context.Context, exact ExactImageResolver, crea
 // 2026, each the default for a service created then. Python and its tools
 // are narrated where Render's static image sets them up, at their first use
 // (NativeChoice.pip, w41/039).
-func addNativeStaticCompanions(ctx context.Context, exact ExactImageResolver, created time.Time, dockerfile, baseImage, sourceDir string, env map[string]string, readFile func(string) ([]byte, bool), nodePackage string) (string, []NativeChoice, error) {
+func addNativeStaticCompanions(ctx context.Context, exact ExactImageResolver, created time.Time, dockerfile, baseImage, sourceDir, buildCommand string, env map[string]string, readFile func(string) ([]byte, bool), nodePackage string) (string, []NativeChoice, error) {
 	if !strings.Contains(dockerfile, nativeStaticInstallCopy) {
 		return dockerfile, nil, nil
 	}
@@ -258,7 +265,7 @@ func addNativeStaticCompanions(ctx context.Context, exact ExactImageResolver, cr
 		created time.Time
 	}{
 		{nativeRubyRuntime, hasRootFile(sourceDir, "Gemfile"), time.Time{}},
-		{nativePythonRuntime, nativeStaticWantsPython(sourceDir, env), created},
+		{nativePythonRuntime, nativeStaticWantsPython(sourceDir, buildCommand, env), created},
 	} {
 		if !companion.wanted {
 			continue
@@ -275,7 +282,7 @@ func addNativeStaticCompanions(ctx context.Context, exact ExactImageResolver, cr
 		var tools []NativeChoice
 		if companion.runtime == nativePythonRuntime {
 			var toolLines string
-			if toolLines, tools, err = nativeStaticPythonTools(picked, created, env, readFile); err != nil {
+			if toolLines, tools, err = nativeStaticPythonTools(picked, created, env, readFile, commandRuns(buildCommand, nativeStaticUVCommands...)); err != nil {
 				return "", nil, err
 			}
 			lines += toolLines
@@ -289,27 +296,48 @@ func addNativeStaticCompanions(ctx context.Context, exact ExactImageResolver, cr
 	return dockerfile, choices, nil
 }
 
-// nativeStaticPythonFiles and nativeStaticPythonVars are what asks a static
-// site's build for Python (w41/m16): a Python project file in its root
-// directory, or a Python or Poetry version in its environment. Render's
-// static image has Python, pip, Poetry and uv on every site's PATH and sets
-// each up when the command first runs it (Render community topic 24069,
-// 2024; farevalon/hv_game#25, 2026), which bex cannot do with a pinned
-// Python mid-command; supplying them to every static site would cost every
-// site's build and layer cache. A site with none of these builds as before.
-// UV_VERSION alone is not one: as for a Python service, only a uv.lock adds
-// uv, and UV_VERSION then picks its release (ResolveNativeUV).
+// nativeStaticPythonFiles, nativeStaticPythonVars and
+// nativeStaticPythonCommands are what asks a static site's build for Python
+// (w41/m16): a Python project file in its root directory, a Python or Poetry
+// version in its environment, or a build command that runs Python, pip,
+// Poetry or uv itself, as `cd docs && poetry install` does for a project
+// below the root (w41/041). Render's static image has Python, pip, Poetry and
+// uv on every site's PATH and sets each up when the command first runs it
+// (Render community topic 24069, 2024; farevalon/hv_game#25, 2026), which
+// bex cannot do with a pinned Python mid-command; supplying them to every
+// static site would cost every site's build and layer cache. A script the
+// command runs (./build.sh, an npm script) is not read, so a site whose
+// Python runs only there, with none of these, builds as before. UV_VERSION
+// alone is not one: as for a Python service, a uv.lock adds uv, and so, on a
+// static site, does a command that runs uv or uvx (nativeStaticUVCommands);
+// UV_VERSION then picks its release (nativeUVRelease).
 var (
-	nativeStaticPythonFiles = []string{"requirements.txt", "pyproject.toml", "poetry.lock", "uv.lock", ".python-version"}
-	nativeStaticPythonVars  = []string{"PYTHON_VERSION", "POETRY_VERSION"}
+	nativeStaticPythonFiles    = []string{"requirements.txt", "pyproject.toml", "poetry.lock", "uv.lock", ".python-version"}
+	nativeStaticPythonVars     = []string{"PYTHON_VERSION", "POETRY_VERSION"}
+	nativeStaticPythonCommands = []string{"python", "python3", "pip", "pip3", "poetry", "uv", "uvx"}
+	nativeStaticUVCommands     = []string{"uv", "uvx"}
 )
 
 // nativeStaticWantsPython reports whether a static site's project asks for
-// Python: a regular nativeStaticPythonFiles file in sourceDir, or a
-// nativeStaticPythonVars variable that is not blank.
-func nativeStaticWantsPython(sourceDir string, env map[string]string) bool {
+// Python: a regular nativeStaticPythonFiles file in sourceDir, a
+// nativeStaticPythonVars variable that is not blank, or a build command that
+// runs one of nativeStaticPythonCommands.
+func nativeStaticWantsPython(sourceDir, buildCommand string, env map[string]string) bool {
 	return slices.ContainsFunc(nativeStaticPythonVars, func(name string) bool { return strings.TrimSpace(env[name]) != "" }) ||
-		slices.ContainsFunc(nativeStaticPythonFiles, func(name string) bool { return hasRootFile(sourceDir, name) })
+		slices.ContainsFunc(nativeStaticPythonFiles, func(name string) bool { return hasRootFile(sourceDir, name) }) ||
+		commandRuns(buildCommand, nativeStaticPythonCommands...)
+}
+
+// commandRuns reports whether one of command's words is one of programs, by
+// itself or as a path's last element (.venv/bin/python). Words are split at
+// blanks, quotes, backquotes and the shell's ;, &, |, <, >, ( and ), so
+// `cd docs && poetry install`, `bash -c "pip install mkdocs"` and
+// `$(python3 -c …)` each run theirs; a word that only names a program
+// (`echo pip`) counts too, which costs that site the tools' layers and
+// nothing else.
+func commandRuns(command string, programs ...string) bool {
+	words := strings.FieldsFunc(command, func(r rune) bool { return unicode.IsSpace(r) || strings.ContainsRune(";&|<>()`'\"", r) })
+	return slices.ContainsFunc(words, func(word string) bool { return slices.Contains(programs, word[strings.LastIndex(word, "/")+1:]) })
 }
 
 // nativeStaticPythonTools are the lines that give a static site's Python the
@@ -318,10 +346,12 @@ func nativeStaticWantsPython(sourceDir string, env map[string]string) bool {
 // and Render's UV_NO_MANAGED_PYTHON, which its static image sets
 // (farevalon/hv_game#26, 2026-12-21: uv refused it beside a
 // UV_PYTHON_PREFERENCE), so uv runs the site's Python rather than one it
-// downloads. A POETRY_VERSION or UV_VERSION bex cannot install is left out
-// with a line saying so, as an unsupported Python is. Each choice is
-// narrated with Python's.
-func nativeStaticPythonTools(python NativeChoice, created time.Time, env map[string]string, readFile func(string) ([]byte, bool)) (string, []NativeChoice, error) {
+// downloads. uv comes for a uv.lock in the root directory, as a Python
+// service's does, or, with runsUV, for a command that runs it (w41/041). A
+// POETRY_VERSION or UV_VERSION bex cannot install is left out with a line
+// saying so, as an unsupported Python is. Each choice is narrated with
+// Python's.
+func nativeStaticPythonTools(python NativeChoice, created time.Time, env map[string]string, readFile func(string) ([]byte, bool), runsUV bool) (string, []NativeChoice, error) {
 	lines := ""
 	poetry, err := ResolveNativePoetry(env)
 	if err == nil {
@@ -336,6 +366,10 @@ func nativeStaticPythonTools(python NativeChoice, created time.Time, env map[str
 	}
 	choices := []NativeChoice{poetry}
 	uv, withUV, err := ResolveNativeUV(created, env, readFile)
+	if runsUV && !withUV && err == nil {
+		uv, err = nativeUVRelease(created, env, "")
+		withUV = err == nil
+	}
 	if withUV {
 		lines += nativeUVInstall(uv.Line)
 	}
@@ -694,6 +728,8 @@ func quietDefaultNodeNarration(o Options) bool {
 // nativeVersionResolver is the resolve phase's container: bex's own image,
 // the preparer's non-root identity (it rewrites the 0600 Dockerfile the
 // preparer wrote), the checkout read-only, no service account token. On a
+// static site's build that installs its dependencies it also reads the build
+// command, which can ask for Python (NativeBuildCommandEnv, w41/041). On a
 // build that may restore $XDG_CACHE_HOME it also reads, read-only, whether
 // cache-restore restored one (NativeCacheTransferEnv).
 func nativeVersionResolver(o Options) corev1.Container {
@@ -712,7 +748,7 @@ func nativeVersionResolver(o Options) corev1.Container {
 		env = append(env, corev1.EnvVar{Name: NativeQuietDefaultNodeEnv, Value: "1"})
 	}
 	if nativeStaticInstalls(o) {
-		env = append(env, corev1.EnvVar{Name: NativeInstallNarrationEnv, Value: NativeInstallNarrationFile})
+		env = append(env, corev1.EnvVar{Name: NativeInstallNarrationEnv, Value: NativeInstallNarrationFile}, buildCommandEnv(o.BuildCommand))
 	}
 	mounts := []corev1.VolumeMount{
 		{Name: "native-build", MountPath: "/native"},

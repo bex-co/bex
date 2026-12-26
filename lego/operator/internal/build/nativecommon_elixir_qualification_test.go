@@ -285,7 +285,7 @@ func TestCommonElixirQualificationCanonicalRecipes(t *testing.T) {
 			o := nativeOptions()
 			o.Runtime, o.BuildCommand, o.StartCommand = nativeElixirRuntime, "/usr/bin/python3 check.py build", "/usr/bin/python3 check.py runtime"
 			bundle, path, source := writeResolveFixture(t, o, commonElixirEnvironment(tc), commonElixirFixtureFiles(t))
-			choices, err := ResolveNativeBuildExact(t.Context(), fake, time.Time{}, o.Runtime, bundle, path, source)
+			choices, err := ResolveNativeBuildExact(t.Context(), fake, time.Time{}, o.Runtime, bundle, path, source, "")
 			must(t, err)
 			_, err = commonElixirExpectations(choices, tc)
 			must(t, err)

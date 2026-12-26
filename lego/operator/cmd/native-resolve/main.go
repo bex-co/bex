@@ -36,7 +36,8 @@ limitations under the License.
 // narration there instead, for the buildkit phase to print after the
 // install's opening line (w41/029), and its Python, Poetry and uv lines
 // beside it, to follow the pip install's line (w41/039) or the build
-// command's (w41/m16).
+// command's (w41/m16); there BEX_BUILD_COMMAND carries the build command,
+// which asks for Python when it runs Python, pip, Poetry or uv (w41/041).
 // With BEX_NATIVE_QUIET_DEFAULT_NODE=1 it
 // omits the unpinned default Node.js version and docs lines, matching Render's
 // no-build static site logs (w6/231).
@@ -61,7 +62,8 @@ func main() {
 	quietDefaultNode := os.Getenv(build.NativeQuietDefaultNodeEnv) == "1"
 	var narration, pip strings.Builder
 	code := run(created, time.Now(), os.Getenv("BEX_NATIVE_RUNTIME"), os.Getenv("BEX_NATIVE_SOURCE_DIR"), projectDir,
-		"/native/render-env", "/native/Dockerfile", quietDefaultNode, &narration, &pip, os.Stderr)
+		"/native/render-env", "/native/Dockerfile", os.Getenv(build.NativeBuildCommandEnv), quietDefaultNode,
+		&narration, &pip, os.Stderr)
 	var staged error
 	if dest := os.Getenv(build.NativeInitEnv); code == 0 && dest != "" {
 		if staged = build.StageNativeInit(build.NativeInitBinary, dest); staged != nil {
@@ -82,10 +84,10 @@ var exactImages build.ExactImageResolver = build.NewDockerHubResolver()
 
 // run writes the narration to stdout, and a static site's Python, Poetry and
 // uv lines to pip (build.NarrateNativeChoices).
-func run(created, now time.Time, runtime, sourceDir, projectDir, bundle, dockerfile string,
+func run(created, now time.Time, runtime, sourceDir, projectDir, bundle, dockerfile, buildCommand string,
 	quietDefaultNode bool, stdout, pip, stderr io.Writer) int {
 	choices, err := build.ResolveNativeBuildExact(context.Background(), exactImages, created, runtime,
-		bundle, dockerfile, sourceDir)
+		bundle, dockerfile, sourceDir, buildCommand)
 	var unsupported *build.UnsupportedVersionError
 	switch {
 	case errors.As(err, &unsupported):

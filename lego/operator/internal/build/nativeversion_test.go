@@ -655,7 +655,7 @@ func nativeLineSignal(runtime, line string) (env, files map[string]string) {
 func resolveFixture(t *testing.T, o Options, env, files map[string]string) (string, []NativeChoice) {
 	t.Helper()
 	bundle, dockerfile, src := writeResolveFixture(t, o, env, files)
-	choices, err := resolveNativeBuild(nativeRuntime(o), bundle, dockerfile, src)
+	choices, err := resolveNativeBuildOf(o, bundle, dockerfile, src)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -701,7 +701,7 @@ func TestResolveNativeBuildRewritesTheBase(t *testing.T) {
 	before, _ := os.ReadFile(dockerfile)
 	// The exact 3.11.9 tag is looked up; here the registry has none, so the
 	// line's reviewed image is the base (the exact case: nativeexact_test.go).
-	choices, err := ResolveNativeBuildExact(context.Background(), &fakeExact{}, time.Time{}, "python", bundle, dockerfile, src)
+	choices, err := ResolveNativeBuildExact(context.Background(), &fakeExact{}, time.Time{}, "python", bundle, dockerfile, src, "")
 	if err != nil || len(choices) != 3 || choices[0].Line != "3.11" || choices[1].Label != "Poetry" || choices[2].Label != "Node" {
 		t.Fatalf("resolve = %+v, %v", choices, err)
 	}
@@ -973,7 +973,7 @@ func TestResolveNativeBuildPinsBunCanary(t *testing.T) {
 	o.Runtime = "node"
 	exact := &fakeExact{digests: map[string]string{bunRepo + ":canary": exactDigest}}
 	bundle, dockerfile, src := writeResolveFixture(t, o, map[string]string{"BUN_VERSION": "canary"}, map[string]string{".nvmrc": "22\n"})
-	choices, err := ResolveNativeBuildExact(t.Context(), exact, time.Time{}, "node", bundle, dockerfile, src)
+	choices, err := ResolveNativeBuildExact(t.Context(), exact, time.Time{}, "node", bundle, dockerfile, src, "")
 	if err != nil || len(choices) != 2 || choices[1].Line != "canary" || choices[1].Image != "oven/bun:canary@"+exactDigest {
 		t.Fatalf("choices = %+v, %v; want Bun canary pinned to its digest", choices, err)
 	}
@@ -986,7 +986,7 @@ func TestResolveNativeBuildPinsBunCanary(t *testing.T) {
 
 	offline := &fakeExact{err: errors.New("registry down")}
 	bundle, dockerfile, src = writeResolveFixture(t, o, map[string]string{"BUN_VERSION": "canary"}, nil)
-	choices, err = ResolveNativeBuildExact(t.Context(), offline, time.Time{}, "node", bundle, dockerfile, src)
+	choices, err = ResolveNativeBuildExact(t.Context(), offline, time.Time{}, "node", bundle, dockerfile, src, "")
 	reviewed, _ := nativeBun.find(nativeBun.defaultLine)
 	if err != nil || len(choices) != 2 || choices[1].Image != reviewed.image {
 		t.Fatalf("offline choices = %+v, %v; want the reviewed default Bun", choices, err)
@@ -997,7 +997,7 @@ func TestResolveNativeBuildPinsBunCanary(t *testing.T) {
 
 	missing := &fakeExact{}
 	bundle, dockerfile, src = writeResolveFixture(t, o, map[string]string{"BUN_VERSION": "canary"}, nil)
-	choices, err = ResolveNativeBuildExact(t.Context(), missing, time.Time{}, "node", bundle, dockerfile, src)
+	choices, err = ResolveNativeBuildExact(t.Context(), missing, time.Time{}, "node", bundle, dockerfile, src, "")
 	if err != nil || len(choices) != 2 || choices[1].Image != reviewed.image || !strings.Contains(shown(choices[1].Narration()), "No official image oven/bun:canary") {
 		t.Fatalf("missing tag choices = %+v, %v", choices, err)
 	}
@@ -1021,7 +1021,7 @@ func TestResolveNativeBuildPinsBunLatest(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			bundle, dockerfile, src := writeResolveFixture(t, o, tc.env, tc.files)
-			choices, err := ResolveNativeBuildExact(t.Context(), exact, time.Time{}, "node", bundle, dockerfile, src)
+			choices, err := ResolveNativeBuildExact(t.Context(), exact, time.Time{}, "node", bundle, dockerfile, src, "")
 			if err != nil || len(choices) != 2 || choices[1].Line != "latest" || choices[1].Image != "oven/bun:latest@"+exactDigest {
 				t.Fatalf("choices = %+v, %v; want Bun latest pinned to its digest", choices, err)
 			}
@@ -1037,7 +1037,7 @@ func TestResolveNativeBuildPinsBunLatest(t *testing.T) {
 
 	offline := &fakeExact{err: errors.New("registry down")}
 	bundle, dockerfile, src := writeResolveFixture(t, o, map[string]string{"BUN_VERSION": "latest"}, nil)
-	choices, err := ResolveNativeBuildExact(t.Context(), offline, time.Time{}, "node", bundle, dockerfile, src)
+	choices, err := ResolveNativeBuildExact(t.Context(), offline, time.Time{}, "node", bundle, dockerfile, src, "")
 	reviewed, _ := nativeBun.find(nativeBun.defaultLine)
 	if err != nil || len(choices) != 2 || choices[1].Image != reviewed.image {
 		t.Fatalf("offline choices = %+v, %v; want the reviewed default Bun", choices, err)
@@ -1048,7 +1048,7 @@ func TestResolveNativeBuildPinsBunLatest(t *testing.T) {
 
 	missing := &fakeExact{}
 	bundle, dockerfile, src = writeResolveFixture(t, o, map[string]string{"BUN_VERSION": "latest"}, nil)
-	choices, err = ResolveNativeBuildExact(t.Context(), missing, time.Time{}, "node", bundle, dockerfile, src)
+	choices, err = ResolveNativeBuildExact(t.Context(), missing, time.Time{}, "node", bundle, dockerfile, src, "")
 	if err != nil || len(choices) != 2 || choices[1].Image != reviewed.image || !strings.Contains(shown(choices[1].Narration()), "No official image oven/bun:latest") {
 		t.Fatalf("missing tag choices = %+v, %v", choices, err)
 	}
@@ -1062,7 +1062,7 @@ func TestResolveNativeBuildPinsAnExactBun(t *testing.T) {
 	o.Runtime = "node"
 	exact := &fakeExact{digests: map[string]string{bunRepo + ":1.3.0": exactDigest}}
 	bundle, dockerfile, src := writeResolveFixture(t, o, map[string]string{"BUN_VERSION": "1.3.0"}, map[string]string{".nvmrc": "22\n"})
-	choices, err := ResolveNativeBuildExact(t.Context(), exact, time.Time{}, "node", bundle, dockerfile, src)
+	choices, err := ResolveNativeBuildExact(t.Context(), exact, time.Time{}, "node", bundle, dockerfile, src, "")
 	if err != nil || len(choices) != 2 || choices[1].Line != "1.3.0" || choices[1].Image != "oven/bun:1.3.0@"+exactDigest {
 		t.Fatalf("choices = %+v, %v; want Bun 1.3.0 pinned to its digest", choices, err)
 	}
@@ -1074,7 +1074,7 @@ func TestResolveNativeBuildPinsAnExactBun(t *testing.T) {
 	}
 
 	bundle, dockerfile, src = writeResolveFixture(t, o, map[string]string{"BUN_VERSION": "1.3.0"}, nil)
-	choices, err = ResolveNativeBuildExact(t.Context(), &fakeExact{}, time.Time{}, "node", bundle, dockerfile, src)
+	choices, err = ResolveNativeBuildExact(t.Context(), &fakeExact{}, time.Time{}, "node", bundle, dockerfile, src, "")
 	reviewed, _ := nativeBun.find("1.3")
 	if err != nil || len(choices) != 2 || choices[1].Image != reviewed.image || !strings.Contains(shown(choices[1].Narration()), "No official image oven/bun:1.3.0") {
 		t.Fatalf("missing tag choices = %+v, %v; want the reviewed 1.3 line, said", choices, err)
@@ -1102,7 +1102,7 @@ func TestResolveNativeBuildInstallsAnyBunRelease(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			exact := &fakeExact{digests: map[string]string{bunRepo + ":" + tc.release: exactDigest}}
 			bundle, dockerfile, src := writeResolveFixture(t, o, tc.env, tc.files)
-			choices, err := ResolveNativeBuildExact(t.Context(), exact, time.Time{}, "node", bundle, dockerfile, src)
+			choices, err := ResolveNativeBuildExact(t.Context(), exact, time.Time{}, "node", bundle, dockerfile, src, "")
 			image := "oven/bun:" + tc.release + "@" + exactDigest
 			if err != nil || len(choices) != 2 || choices[1].Line != tc.release || choices[1].Image != image {
 				t.Fatalf("choices = %+v, %v; want Bun %s pinned to its digest", choices, err, tc.release)
@@ -1130,7 +1130,7 @@ func TestResolveNativeBuildInstallsAnyBunRelease(t *testing.T) {
 			}
 			bundle, dockerfile, src := writeResolveFixture(t, o, env, files)
 			before, _ := os.ReadFile(dockerfile)
-			_, err := ResolveNativeBuildExact(t.Context(), &fakeExact{}, time.Time{}, "node", bundle, dockerfile, src)
+			_, err := ResolveNativeBuildExact(t.Context(), &fakeExact{}, time.Time{}, "node", bundle, dockerfile, src, "")
 			var unsupported *UnsupportedVersionError
 			if !errors.As(err, &unsupported) || err.Error() != tc.wantErr {
 				t.Fatalf("err = %v, want the tenant error %q", err, tc.wantErr)
@@ -1142,7 +1142,7 @@ func TestResolveNativeBuildInstallsAnyBunRelease(t *testing.T) {
 	}
 
 	bundle, dockerfile, src := writeResolveFixture(t, o, map[string]string{"BUN_VERSION": "1.1.38"}, nil)
-	_, err := ResolveNativeBuildExact(t.Context(), &fakeExact{err: errors.New("registry down")}, time.Time{}, "node", bundle, dockerfile, src)
+	_, err := ResolveNativeBuildExact(t.Context(), &fakeExact{err: errors.New("registry down")}, time.Time{}, "node", bundle, dockerfile, src, "")
 	if _, tenant := errors.AsType[*UnsupportedVersionError](err); err == nil || tenant || !strings.Contains(err.Error(), "look up Bun 1.1.38 (oven/bun:1.1.38): registry down") {
 		t.Fatalf("offline err = %v, want a platform error naming the lookup", err)
 	}
@@ -1231,7 +1231,7 @@ func TestResolveNativeBuildPinsTheDatedDefaultBun(t *testing.T) {
 	created := time.Date(2026, time.October, 15, 8, 59, 23, 0, time.UTC)
 	exact := &fakeExact{digests: map[string]string{bunRepo + ":1.4.3": exactDigest}}
 	bundle, dockerfile, src := writeResolveFixture(t, o, nil, map[string]string{".nvmrc": "22\n", "bun.lock": "{}"})
-	choices, err := ResolveNativeBuildExact(t.Context(), exact, created, "node", bundle, dockerfile, src)
+	choices, err := ResolveNativeBuildExact(t.Context(), exact, created, "node", bundle, dockerfile, src, "")
 	if err != nil || len(choices) != 2 || choices[1].Line != "1.4.3" || choices[1].Image != "oven/bun:1.4.3@"+exactDigest {
 		t.Fatalf("choices = %+v, %v; want Bun 1.4.3 pinned to its digest", choices, err)
 	}
@@ -1244,7 +1244,7 @@ func TestResolveNativeBuildPinsTheDatedDefaultBun(t *testing.T) {
 	}
 
 	bundle, dockerfile, src = writeResolveFixture(t, o, nil, map[string]string{".nvmrc": "22\n", "bun.lock": "{}"})
-	choices, err = ResolveNativeBuildExact(t.Context(), &fakeExact{}, created, "node", bundle, dockerfile, src)
+	choices, err = ResolveNativeBuildExact(t.Context(), &fakeExact{}, created, "node", bundle, dockerfile, src, "")
 	reviewed, _ := nativeBun.find("1.4")
 	if err != nil || len(choices) != 2 || choices[1].Image != reviewed.image ||
 		shown(choices[1].Narration()) != "==> Using Bun version "+reviewed.version+" (default)"+bunDocs+"\n==> No official image oven/bun:1.4.3; using the reviewed Bun 1.4 image" {
@@ -1255,12 +1255,12 @@ func TestResolveNativeBuildPinsTheDatedDefaultBun(t *testing.T) {
 	// line (w8/372): installed exactly, and as a default it falls back.
 	old := time.Date(2025, time.January, 1, 0, 0, 0, 0, time.UTC)
 	bundle, dockerfile, src = writeResolveFixture(t, o, nil, map[string]string{".nvmrc": "22\n", "bun.lock": "{}"})
-	choices, err = ResolveNativeBuildExact(t.Context(), &fakeExact{digests: map[string]string{bunRepo + ":1.1.0": exactDigest}}, old, "node", bundle, dockerfile, src)
+	choices, err = ResolveNativeBuildExact(t.Context(), &fakeExact{digests: map[string]string{bunRepo + ":1.1.0": exactDigest}}, old, "node", bundle, dockerfile, src, "")
 	if err != nil || len(choices) != 2 || choices[1].Image != "oven/bun:1.1.0@"+exactDigest || shown(choices[1].Narration()) != "==> Using Bun version 1.1.0 (default)"+bunDocs {
 		t.Fatalf("pre-2025-08-18 choices = %+v, %v; want Bun 1.1.0 pinned to its digest", choices, err)
 	}
 	bundle, dockerfile, src = writeResolveFixture(t, o, nil, map[string]string{".nvmrc": "22\n", "bun.lock": "{}"})
-	choices, err = ResolveNativeBuildExact(t.Context(), &fakeExact{}, old, "node", bundle, dockerfile, src)
+	choices, err = ResolveNativeBuildExact(t.Context(), &fakeExact{}, old, "node", bundle, dockerfile, src, "")
 	fallback, _ := nativeBun.find(nativeBun.defaultLine)
 	if err != nil || len(choices) != 2 || choices[1].Image != fallback.image ||
 		shown(choices[1].Narration()) != "==> Using Bun version "+fallback.version+" (default)"+bunDocs+"\n==> No official image oven/bun:1.1.0; using the reviewed Bun "+nativeBun.defaultLine+" image" {
@@ -1277,7 +1277,7 @@ func TestResolveNativeBuildBun150(t *testing.T) {
 	bundle, dockerfile, src := writeResolveFixture(t, o, nil, map[string]string{".nvmrc": "22\n", "bun.lock": "{}"})
 	created := time.Date(2026, time.December, 21, 23, 15, 56, 0, time.UTC)
 	exact := &fakeExact{digests: map[string]string{bunRepo + ":1.5.0": exactDigest}}
-	choices, err := ResolveNativeBuildExact(t.Context(), exact, created, "node", bundle, dockerfile, src)
+	choices, err := ResolveNativeBuildExact(t.Context(), exact, created, "node", bundle, dockerfile, src, "")
 	image := "oven/bun:1.5.0@" + exactDigest
 	if reviewed, _ := nativeBun.find("1.5"); reviewed.version == "1.5.0" {
 		image = reviewed.image
@@ -1472,6 +1472,25 @@ func TestNativeResolverCarriesServiceCreationTime(t *testing.T) {
 		}
 	}
 	t.Errorf("resolver env = %v, want %s", c.Env, NativeServiceCreatedEnv)
+}
+
+// A static site's resolve phase reads its build command as the service wrote
+// it, kubelet's $(VAR) expansion undone, since the command can ask for Python
+// (w41/041); a build with no install step is handed none.
+func TestNativeResolverCarriesAStaticSitesBuildCommand(t *testing.T) {
+	static := nativeInitOptions()
+	static.StaticSite, static.Runtime, static.StartCommand, static.StaticPublishPath = true, "", "", "site"
+	static.BuildCommand = `cd docs && poetry install && poetry run mkdocs build -d "$(pwd)/../site" $(HOME)`
+	if got := expandedBuildValues(nativeVersionResolver(static).Env)[NativeBuildCommandEnv]; got != static.BuildCommand {
+		t.Errorf("%s = %q, want %q", NativeBuildCommandEnv, got, static.BuildCommand)
+	}
+	rootPublish := static
+	rootPublish.StaticPublishPath = "."
+	for name, o := range map[string]Options{"a compute service": nativeInitOptions(), "a root publish": rootPublish} {
+		if slices.ContainsFunc(nativeVersionResolver(o).Env, func(e corev1.EnvVar) bool { return e.Name == NativeBuildCommandEnv }) {
+			t.Errorf("%s's resolve phase is handed its build command", name)
+		}
+	}
 }
 
 // w8/373: Render sets Elixir and Erlang/OTP independently and builds any

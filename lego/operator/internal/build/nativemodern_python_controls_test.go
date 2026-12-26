@@ -70,7 +70,7 @@ func TestNativeModernPythonWheelRecipesPreserveActualSelectedPrefix(t *testing.T
 			o.Runtime, o.BuildCommand = nativePythonRuntime, "unchanged-modern-authored-command"
 			files := nativeModernPythonFiles(t, selected.version)
 			bundle, path, source := writeResolveFixture(t, o, map[string]string{"PYTHON_VERSION": selected.version}, files)
-			choices, err := ResolveNativeBuildExact(t.Context(), fake, time.Time{}, o.Runtime, bundle, path, source)
+			choices, err := ResolveNativeBuildExact(t.Context(), fake, time.Time{}, o.Runtime, bundle, path, source, "")
 			must(t, err)
 			canonical, err := os.ReadFile(path)
 			must(t, err)

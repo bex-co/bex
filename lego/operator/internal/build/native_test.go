@@ -1334,7 +1334,7 @@ func buildResolvedImage(t *testing.T, o Options, env, src map[string]string, tag
 func dockerBuildResolved(t *testing.T, o Options, env, src map[string]string, tag string) ([]byte, error) {
 	t.Helper()
 	bundle, dockerfile, dir := writeResolveFixture(t, o, env, src)
-	if _, err := resolveNativeBuild(nativeRuntime(o), bundle, dockerfile, dir); err != nil {
+	if _, err := resolveNativeBuildOf(o, bundle, dockerfile, dir); err != nil {
 		t.Fatal(err)
 	}
 	must(t, os.Rename(dockerfile, filepath.Join(dir, "Dockerfile")))

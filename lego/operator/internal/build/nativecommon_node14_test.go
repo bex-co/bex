@@ -50,7 +50,7 @@ func TestCommonNode14AddonPythonIsPrivateForPrimaryAndCompanion(t *testing.T) {
 			}
 			fake.envByImage["node:14.21.2-bullseye@"+exactDigest] = fakeExactMetadata{env: []string{"NODE_VERSION=14.21.2", "PATH=/usr/local/bin:/usr/bin"}}
 			bundle, path, source := writeResolveFixture(t, o, env, nil)
-			_, err := ResolveNativeBuildExact(context.Background(), fake, time.Time{}, tc.runtime, bundle, path, source)
+			_, err := ResolveNativeBuildExact(context.Background(), fake, time.Time{}, tc.runtime, bundle, path, source, "")
 			must(t, err)
 			raw, err := os.ReadFile(path)
 			must(t, err)

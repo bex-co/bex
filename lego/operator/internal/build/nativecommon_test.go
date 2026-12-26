@@ -67,7 +67,7 @@ func TestCommonFoundationPreservesDefaultAndExactSelections(t *testing.T) {
 				node, _ := nativeToolchains[nativeNodeRuntime].find("24")
 				fake.envByImage = map[string]fakeExactMetadata{node.image: {env: []string{"NODE_VERSION=" + node.version, "PATH=/usr/local/bin:/usr/bin"}}}
 			}
-			choices, err := ResolveNativeBuildExact(context.Background(), fake, tc.created, tc.runtime, bundle, path, source)
+			choices, err := ResolveNativeBuildExact(context.Background(), fake, tc.created, tc.runtime, bundle, path, source, "")
 			must(t, err)
 			data, err := os.ReadFile(path)
 			must(t, err)
@@ -139,7 +139,7 @@ func TestCommonMetadataFailureNeverSubstitutesAnotherRuntime(t *testing.T) {
 	before, err := os.ReadFile(path)
 	must(t, err)
 	fake := &fakeExact{digests: map[string]string{"python:3.14.8-bookworm": exactDigest}, envErr: errors.New("metadata transport unavailable")}
-	_, err = ResolveNativeBuildExact(context.Background(), fake, toolchains.RenderDefaults20261012.Add(time.Second), o.Runtime, bundle, path, source)
+	_, err = ResolveNativeBuildExact(context.Background(), fake, toolchains.RenderDefaults20261012.Add(time.Second), o.Runtime, bundle, path, source, "")
 	if err == nil || !strings.Contains(err.Error(), "read selected native primary environment") {
 		t.Fatalf("metadata failure was hidden: %v", err)
 	}
@@ -180,7 +180,7 @@ func TestCommonFoundationCoversEveryExistingReviewedChoice(t *testing.T) {
 				o := nativeOptions()
 				o.Runtime = runtime
 				bundle, path, source := writeResolveFixture(t, o, env, sourceFiles)
-				choices, err := ResolveNativeBuildExact(context.Background(), fake, time.Time{}, runtime, bundle, path, source)
+				choices, err := ResolveNativeBuildExact(context.Background(), fake, time.Time{}, runtime, bundle, path, source, "")
 				must(t, err)
 				raw, err := os.ReadFile(path)
 				must(t, err)
@@ -235,7 +235,7 @@ func TestCommonRuntimeArtifactsNeverChangeExactIdentity(t *testing.T) {
 			fake.env = []string{"NODE_VERSION=" + version, "PATH=/usr/local/bin:/usr/bin"}
 			o := nativeOptions()
 			bundle, path, source := writeResolveFixture(t, o, env, nil)
-			choices, err := ResolveNativeBuildExact(context.Background(), fake, time.Time{}, o.Runtime, bundle, path, source)
+			choices, err := ResolveNativeBuildExact(context.Background(), fake, time.Time{}, o.Runtime, bundle, path, source, "")
 			must(t, err)
 			raw, err := os.ReadFile(path)
 			must(t, err)
@@ -274,7 +274,7 @@ func TestCommonExactCompanionsPreservePatchAndHeaders(t *testing.T) {
 		node:         {env: []string{"NODE_VERSION=14.21.2", "PATH=/usr/local/bin:/usr/bin"}},
 	}}
 	bundle, path, source := writeResolveFixture(t, o, map[string]string{"PYTHON_VERSION": "3.13", "NODE_VERSION": "14.21.2"}, nil)
-	choices, err := ResolveNativeBuildExact(context.Background(), fake, time.Time{}, o.Runtime, bundle, path, source)
+	choices, err := ResolveNativeBuildExact(context.Background(), fake, time.Time{}, o.Runtime, bundle, path, source, "")
 	must(t, err)
 	raw, err := os.ReadFile(path)
 	must(t, err)
@@ -357,7 +357,7 @@ func TestCommonNodeBuildPythonNeverReachesRuntimeTree(t *testing.T) {
 			fake := &fakeExact{digests: map[string]string{"node:" + version + "-bullseye": exactDigest}, env: []string{"NODE_VERSION=" + version, "PATH=/usr/local/bin:/usr/bin"}}
 			o := nativeOptions()
 			bundle, path, source := writeResolveFixture(t, o, map[string]string{"NODE_VERSION": version}, nil)
-			_, err := ResolveNativeBuildExact(context.Background(), fake, time.Time{}, nativeNodeRuntime, bundle, path, source)
+			_, err := ResolveNativeBuildExact(context.Background(), fake, time.Time{}, nativeNodeRuntime, bundle, path, source, "")
 			must(t, err)
 			raw, err := os.ReadFile(path)
 			must(t, err)
@@ -446,7 +446,7 @@ func TestCommonNodeRuntimeArtifactPolicy(t *testing.T) {
 				o := nativeOptions()
 				o.Runtime = runtime
 				bundle, path, source := writeResolveFixture(t, o, nil, commonNodeQualificationFiles(t, commonNodeCase{tc.name, tc.request, runtime}))
-				choices, err := ResolveNativeBuildExact(t.Context(), fake, time.Time{}, runtime, bundle, path, source)
+				choices, err := ResolveNativeBuildExact(t.Context(), fake, time.Time{}, runtime, bundle, path, source, "")
 				must(t, err)
 				index := 0
 				if runtime == nativeRubyRuntime {

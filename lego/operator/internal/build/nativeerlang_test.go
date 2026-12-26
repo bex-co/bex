@@ -187,7 +187,7 @@ func TestExactErlangUnavailableFailsByName(t *testing.T) {
 			o.Runtime = "elixir"
 			bundle, dockerfile, src := writeResolveFixture(t, o, tc.env, nil)
 			before, _ := os.ReadFile(dockerfile)
-			_, err := ResolveNativeBuildExact(context.Background(), erlangFake(tc.erlangTags...), time.Time{}, "elixir", bundle, dockerfile, src)
+			_, err := ResolveNativeBuildExact(context.Background(), erlangFake(tc.erlangTags...), time.Time{}, "elixir", bundle, dockerfile, src, "")
 			var unsupported *UnsupportedVersionError
 			if !errors.As(err, &unsupported) || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("err = %v, want an UnsupportedVersionError containing %q", err, tc.want)
@@ -204,7 +204,7 @@ func TestExactErlangUnavailableFailsByName(t *testing.T) {
 		bundle, dockerfile, src := writeResolveFixture(t, o, map[string]string{"ELIXIR_VERSION": "1.19.5", "ERLANG_VERSION": "28.3"}, nil)
 		fake := erlangFake("28.3.3.0")
 		fake.err = errors.New("registry answered 500")
-		_, err := ResolveNativeBuildExact(context.Background(), fake, time.Time{}, "elixir", bundle, dockerfile, src)
+		_, err := ResolveNativeBuildExact(context.Background(), fake, time.Time{}, "elixir", bundle, dockerfile, src, "")
 		var unsupported *UnsupportedVersionError
 		if err == nil || errors.As(err, &unsupported) || !strings.Contains(err.Error(), "Erlang/OTP 28.3") {
 			t.Fatalf("err = %v, want a platform error naming the lookup", err)

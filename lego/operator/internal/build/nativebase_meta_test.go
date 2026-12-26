@@ -139,7 +139,7 @@ func TestResolveNativeBuildExactWritesBaseAnnotationsAndBoundary(t *testing.T) {
 					line24.image: {"NODE_VERSION=" + line24.version, "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"},
 				},
 			}
-			if _, err := ResolveNativeBuildExact(context.Background(), exact, time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC), "node", bundlePath, dockerfilePath, srcDir); err != nil {
+			if _, err := ResolveNativeBuildExact(context.Background(), exact, time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC), "node", bundlePath, dockerfilePath, srcDir, ""); err != nil {
 				t.Fatalf("ResolveNativeBuildExact: %v", err)
 			}
 

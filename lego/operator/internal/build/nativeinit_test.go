@@ -124,7 +124,7 @@ func TestNativeNodeServiceDrainsUnderNpm(t *testing.T) {
 	o.BuildCommand, o.StartCommand, o.BuildEnv = "node --version", "npm --prefix qa start", nil
 	bundle, dockerfile, src := writeResolveFixture(t, o, nil, nil)
 	native := filepath.Dir(dockerfile)
-	if _, err := resolveNativeBuild(nativeRuntime(o), bundle, dockerfile, src); err != nil {
+	if _, err := resolveNativeBuildOf(o, bundle, dockerfile, src); err != nil {
 		t.Fatal(err)
 	}
 	must(t, os.MkdirAll(filepath.Join(src, "qa"), 0o755))
@@ -210,7 +210,7 @@ func TestNativePythonServiceStopsOnSIGTERM(t *testing.T) {
 	o.BuildCommand, o.StartCommand, o.BuildEnv = "python3 --version", "./start.sh", nil
 	bundle, dockerfile, src := writeResolveFixture(t, o, nil, nil)
 	native := filepath.Dir(dockerfile)
-	if _, err := resolveNativeBuild(nativeRuntime(o), bundle, dockerfile, src); err != nil {
+	if _, err := resolveNativeBuildOf(o, bundle, dockerfile, src); err != nil {
 		t.Fatal(err)
 	}
 	must(t, os.WriteFile(filepath.Join(src, "start.sh"), []byte("#!/bin/bash\necho \"script pid=$$\"\npython3 app.py\n"), 0o755))
@@ -481,7 +481,7 @@ func TestNativeNodeBunWritesStartLinesForNativeInit(t *testing.T) {
 			}
 			bundle, dockerfile, src := writeResolveFixture(t, o, tc.env, tc.files)
 			fake := &fakeExact{digests: tc.digests, err: tc.exactErr}
-			choices, err := ResolveNativeBuildExact(t.Context(), fake, tc.created, o.Runtime, bundle, dockerfile, src)
+			choices, err := ResolveNativeBuildExact(t.Context(), fake, tc.created, o.Runtime, bundle, dockerfile, src, "")
 			must(t, err)
 			if len(choices) != 2 || choices[1].Label != "Bun" {
 				t.Fatalf("choices = %+v, want Node + Bun", choices)
@@ -518,7 +518,7 @@ func TestNativeNodeBunWritesStartLinesForNativeInit(t *testing.T) {
 		o := nativeInitOptions()
 		o.StaticSite, o.Runtime, o.StartCommand = true, "", ""
 		bundle, dockerfile, src := writeResolveFixture(t, o, nil, map[string]string{"bun.lock": "{}"})
-		_, err := ResolveNativeBuildExact(t.Context(), &fakeExact{}, time.Time{}, nativeRuntime(o), bundle, dockerfile, src)
+		_, err := ResolveNativeBuildExact(t.Context(), &fakeExact{}, time.Time{}, nativeRuntime(o), bundle, dockerfile, src, "")
 		must(t, err)
 		raw, err := os.ReadFile(dockerfile)
 		must(t, err)

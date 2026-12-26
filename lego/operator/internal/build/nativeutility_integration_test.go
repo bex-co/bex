@@ -84,7 +84,7 @@ func TestNativeUtilityGeneratedImages(t *testing.T) {
 				env = nil // Genuine creation-date default: no primary version signal.
 			}
 			bundle, dockerfile, source := writeResolveFixture(t, o, env, files)
-			choices, err := ResolveNativeBuildExact(t.Context(), resolver, tc.created, tc.runtime, bundle, dockerfile, source)
+			choices, err := ResolveNativeBuildExact(t.Context(), resolver, tc.created, tc.runtime, bundle, dockerfile, source, "")
 			must(t, err)
 			recipe, err := os.ReadFile(dockerfile)
 			must(t, err)

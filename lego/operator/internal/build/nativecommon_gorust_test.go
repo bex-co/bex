@@ -263,7 +263,7 @@ func TestNativeGoRustCanonicalRecipesAndContracts(t *testing.T) {
 			o.Runtime, o.BuildEnv, o.RuntimeEnvSecret = runtime, nil, ""
 			o.BuildCommand, o.StartCommand = "/usr/bin/python3 check.py build "+runtime, "/usr/bin/python3 check.py runtime "+runtime
 			bundle, path, source := writeResolveFixture(t, o, nil, nativeGoRustFiles(t))
-			choices, err := ResolveNativeBuildExact(t.Context(), fake, time.Time{}, runtime, bundle, path, source)
+			choices, err := ResolveNativeBuildExact(t.Context(), fake, time.Time{}, runtime, bundle, path, source, "")
 			must(t, err)
 			primary, err := nativeGoRustPrimaryContract(runtime, choices[0])
 			must(t, err)

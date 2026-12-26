@@ -232,7 +232,7 @@ func TestCommonNativeInitQualification(t *testing.T) {
 	t.Logf("retained native-init evidence: %s", output)
 	o, files := nativeInitQualificationFixture(t)
 	bundle, path, source := writeResolveFixture(t, o, nil, files)
-	choices, err := ResolveNativeBuildExact(t.Context(), NewDockerHubResolver(), time.Time{}, nativeNodeRuntime, bundle, path, source)
+	choices, err := ResolveNativeBuildExact(t.Context(), NewDockerHubResolver(), time.Time{}, nativeNodeRuntime, bundle, path, source, "")
 	must(t, err)
 	compiled := compileNativeInitForArch(t, arch)
 	before, err := nativeInitQualificationELF(compiled, docker.platform)
@@ -558,7 +558,7 @@ func TestNativeInitQualificationCanonicalRecipe(t *testing.T) {
 		}
 	}
 	bundle, path, source := writeResolveFixture(t, o, nil, files)
-	choices, err := ResolveNativeBuildExact(t.Context(), fake, time.Time{}, nativeNodeRuntime, bundle, path, source)
+	choices, err := ResolveNativeBuildExact(t.Context(), fake, time.Time{}, nativeNodeRuntime, bundle, path, source, "")
 	must(t, err)
 	expected, err := nativeInitQualificationExpect(choices, "arm64", "synthetic-only", nativeInitQualificationBinary{})
 	must(t, err)
