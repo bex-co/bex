@@ -87,16 +87,5 @@ describe("mobile invite operation", () => {
         category: ["BROWSABLE", "DEFAULT"],
       },
     ]);
-
-    const screen = fs.readFileSync(
-      path.resolve(process.cwd(), "src/features/invites/invite-screen.tsx"),
-      "utf8",
-    );
-    expect(screen.includes("useLinkingURL()")).toBe(true);
-    // Replacing the route remounts the screen, which captured the link forever.
-    expect(screen.includes('replace("/invite")')).toBe(false);
-    expect(screen.includes("verifiedInvite(linkingURL, parameters)")).toBe(
-      true,
-    );
   });
 });

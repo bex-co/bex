@@ -1,5 +1,4 @@
 import {
-  bootstrapInviteLink,
   inviteRouteAddress,
   isInviteLink,
   verifiedInvite,
@@ -8,73 +7,51 @@ import {
 const token = "0123456789abcdef0123456789abcdef";
 
 describe("invite link bootstrap", () => {
-  it("accepts only the exact verified URL matching the router parameter", () => {
-    expect(
-      verifiedInvite(`https://dashboard.bex.co/invite?invite=${token}`, {
-        invite: token,
-      }),
-    ).toEqual({ kind: "workspace", token });
+  it("accepts only the exact verified URL with the token as its one parameter", () => {
+    for (const [name, kind] of [
+      ["invite", "workspace"],
+      ["org-invite", "organization"],
+    ] as const)
+      for (const mark of ["?", "#"]) {
+        const link = `https://dashboard.bex.co/invite${mark}${name}=${token}`;
+        expect(verifiedInvite(link)).toEqual({ kind, token });
+        expect(isInviteLink(link)).toBe(true);
+      }
 
-    expect(
-      verifiedInvite(`https://dashboard.bex.co/invite#invite=${token}`, {}),
-    ).toEqual({ kind: "workspace", token });
-
-    for (const [url, parameter] of [
-      [`http://dashboard.bex.co/invite?invite=${token}`, token],
-      [`bex://invite?invite=${token}`, token],
-      [`co.bex.mobile://invite?invite=${token}`, token],
-      [`https://dashboard.bex.co.evil/invite?invite=${token}`, token],
-      [`https://dashboard.bex.co./invite?invite=${token}`, token],
-      [`https://dashboard.bex.co:444/invite?invite=${token}`, token],
-      [`https://user@dashboard.bex.co/invite?invite=${token}`, token],
-      [`https://dashboard.bex.co/invite/?invite=${token}`, token],
-      [`https://dashboard.bex.co/other?invite=${token}`, token],
-      [`https://dashboard.bex.co/invite?invite=${token}&utm=x`, token],
-      [
-        `https://dashboard.bex.co/invite?invite=${token}&invite=${token}`,
-        token,
-      ],
-      [`https://dashboard.bex.co/invite?invite=${token}#fragment`, token],
-      [`https://dashboard.bex.co/invite?invite=${token}#`, token],
-      [`https://dashboard.bex.co/invite#invite=${token}&utm=x`, undefined],
-      [
-        `https://dashboard.bex.co/invite?invite=${token}`,
-        "abcdef0123456789abcdef0123456789",
-      ],
-      [`https://dashboard.bex.co/invite?invite=${token}`, [token]],
-      [null, token],
-    ] as const) {
-      expect(verifiedInvite(url, { invite: parameter as string })).toBe(null);
+    for (const url of [
+      `http://dashboard.bex.co/invite?invite=${token}`,
+      `bex://invite?invite=${token}`,
+      `co.bex.mobile://invite?invite=${token}`,
+      `https://dashboard.bex.co.evil/invite?invite=${token}`,
+      `https://dashboard.bex.co./invite?invite=${token}`,
+      `https://dashboard.bex.co:444/invite?invite=${token}`,
+      `https://user@dashboard.bex.co/invite?invite=${token}`,
+      `https://dashboard.bex.co/invite/?invite=${token}`,
+      `https://dashboard.bex.co/invite?invite=${token}&utm=x`,
+      `https://dashboard.bex.co/invite?invite=${token}&invite=${token}`,
+      `https://dashboard.bex.co/invite?invite=${token.slice(1)}`,
+      `https://dashboard.bex.co/invite#invite=${token}&utm=x`,
+      // One link names one invite.
+      `https://dashboard.bex.co/invite#invite=${token}&org-invite=${token}`,
+      // The query and the fragment together, whatever either holds.
+      `https://dashboard.bex.co/invite?invite=${token}#fragment`,
+      `https://dashboard.bex.co/invite?invite=${token}#`,
+      `https://dashboard.bex.co/invite?utm=x#invite=${token}`,
+      `https://dashboard.bex.co/invite?invite=bogus#invite=${token}`,
+      `https://dashboard.bex.co/invite?#invite=${token}`,
+    ]) {
+      expect(verifiedInvite(url)).toBe(null);
+      // Still an invite link, so the screen says it is not valid.
+      expect(isInviteLink(url)).toBe(true);
     }
-  });
-
-  it("reads an organization link as an organization invite", () => {
-    const organization = { kind: "organization", token };
-    expect(
-      verifiedInvite(`https://dashboard.bex.co/invite#org-invite=${token}`, {}),
-    ).toEqual(organization);
-    expect(
-      verifiedInvite(`https://dashboard.bex.co/invite?org-invite=${token}`, {
-        "org-invite": token,
-      }),
-    ).toEqual(organization);
-    expect(
-      isInviteLink(`https://dashboard.bex.co/invite#org-invite=${token}`),
-    ).toBe(true);
-    // One link names one invite, and the router must agree on which.
-    for (const [url, parameters] of [
-      [
-        `https://dashboard.bex.co/invite#invite=${token}&org-invite=${token}`,
-        {},
-      ],
-      [
-        `https://dashboard.bex.co/invite#org-invite=${token}`,
-        { invite: token },
-      ],
-      [`https://dashboard.bex.co/invite#team-invite=${token}`, {}],
-    ] as const) {
-      expect(verifiedInvite(url, parameters)).toBe(null);
+    for (const url of [
+      `https://dashboard.bex.co/other?invite=${token}`,
+      `https://dashboard.bex.co/invite#team-invite=${token}`,
+    ]) {
+      expect(verifiedInvite(url)).toBe(null);
+      expect(isInviteLink(url)).toBe(false);
     }
+    expect(isInviteLink(null)).toBe(false);
   });
 
   it("reads an emailed link's invite from its path", () => {
@@ -83,7 +60,7 @@ describe("invite link bootstrap", () => {
       ["org-invite", "organization"],
     ] as const) {
       const link = `https://dashboard.bex.co/${path}/${token}`;
-      expect(verifiedInvite(link, {})).toEqual({ kind, token });
+      expect(verifiedInvite(link)).toEqual({ kind, token });
       expect(isInviteLink(link)).toBe(true);
       for (const url of [
         `http://dashboard.bex.co/${path}/${token}`,
@@ -101,15 +78,14 @@ describe("invite link bootstrap", () => {
         `https://dashboard.bex.co/${path}/${token.slice(1)}`,
         `https://dashboard.bex.co/${path}/${token}0`,
       ]) {
-        expect(verifiedInvite(url, {})).toBe(null);
+        expect(verifiedInvite(url)).toBe(null);
         // Still an invite link, so the screen says it is not valid.
         expect(isInviteLink(url)).toBe(true);
       }
-      expect(verifiedInvite(link, { invite: token })).toBe(null);
     }
   });
 
-  it("opens an emailed link on the invite screen without its token", () => {
+  it("opens every invite link on the invite screen without its token", () => {
     for (const address of [
       `https://dashboard.bex.co/team-invite/${token}`,
       `https://dashboard.bex.co/org-invite/${token}`,
@@ -118,83 +94,42 @@ describe("invite link bootstrap", () => {
       `bex:///team-invite/${token}`,
       `co.bex.mobile:/org-invite/${token}`,
       `/team-invite/${token}`,
+      `https://dashboard.bex.co/invite?invite=${token}`,
+      `https://dashboard.bex.co/invite#invite=${token}`,
+      `https://dashboard.bex.co/invite#org-invite=${token}`,
+      `https://dashboard.bex.co/invite?utm=x#invite=${token}`,
+      `https://dashboard.bex.co/invite/?invite=${token}`,
+      `bex://invite?invite=${token}`,
+      `co.bex.mobile:/invite?invite=${token}`,
+      `/invite?invite=${token}`,
+      `/invite#invite=${token}`,
     ]) {
       expect(inviteRouteAddress(address)).toBe("/invite");
+      expect(isInviteLink(address)).toBe(true);
     }
-    // Every other address is the router's own business.
+    // The screen itself, without an invite.
     for (const address of [
-      `https://dashboard.bex.co/invite#invite=${token}`,
+      "https://dashboard.bex.co/invite",
+      "https://dashboard.bex.co/invite#safe",
+    ]) {
+      expect(inviteRouteAddress(address)).toBe("/invite");
+      expect(isInviteLink(address)).toBe(false);
+    }
+    // Every other address is the router's own business. A sign-in callback
+    // stays with its screen whatever else it carries.
+    for (const address of [
       "co.bex.mobile:/oauth2redirect?code=c&state=s",
+      `bex://oauth2redirect?code=c&state=s&invite=${token}`,
+      `bex://oauth2redirect?next=/invite#invite=${token}`,
       "bex://services/team-invite/logs",
+      "bex://services/invite",
       "bex://team-invites",
+      "bex://invites?invite=x",
       "/",
       "",
     ]) {
       expect(inviteRouteAddress(address)).toBe(address);
-      expect(isInviteLink(address)).toBe(address.includes("#invite="));
+      expect(isInviteLink(address)).toBe(false);
     }
-  });
-
-  it("detects query and fragment candidates before route parsing", () => {
-    expect(
-      isInviteLink(`https://dashboard.bex.co/invite?invite=${token}`),
-    ).toBe(true);
-    expect(
-      isInviteLink(`https://dashboard.bex.co/invite#invite=${token}`),
-    ).toBe(true);
-    expect(isInviteLink("https://dashboard.bex.co/invite#safe")).toBe(false);
-    expect(isInviteLink(null)).toBe(false);
-  });
-
-  it("scrubs the visible route before unresolved secure storage", async () => {
-    const calls: string[] = [];
-    let resolve = (_accepted: boolean) => {};
-    const pending = bootstrapInviteLink(
-      { kind: "workspace", token },
-      () => calls.push("scrub"),
-      async () => {
-        calls.push("capture");
-        return new Promise<boolean>((done) => {
-          resolve = done;
-        });
-      },
-    );
-
-    expect(calls).toEqual(["scrub", "capture"]);
-    resolve(true);
-    expect(await pending).toBe(true);
-  });
-
-  it("scrubs an unverified link and never captures it", async () => {
-    const calls: string[] = [];
-    const accepted = await bootstrapInviteLink(
-      verifiedInvite(`bex://invite?invite=${token}`, { invite: token }),
-      () => calls.push("scrub"),
-      async () => {
-        calls.push("capture");
-        return true;
-      },
-    );
-    expect(calls).toEqual(["scrub"]);
-    expect(accepted).toBe(false);
-  });
-
-  it("scrubs before a capture/storage rejection escapes", async () => {
-    const calls: string[] = [];
-    let failed = false;
-    try {
-      await bootstrapInviteLink(
-        { kind: "workspace", token },
-        () => calls.push("scrub"),
-        async () => {
-          calls.push("capture");
-          throw new Error("storage unavailable");
-        },
-      );
-    } catch {
-      failed = true;
-    }
-    expect(failed).toBe(true);
-    expect(calls).toEqual(["scrub", "capture"]);
   });
 });

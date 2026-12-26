@@ -67,6 +67,7 @@ do not satisfy this gate.
 | App installed, valid `/invite#org-invite=<token>`       | The same flow, titled as an organization invitation; accepting joins the organization, not a workspace.                                                  |
 | App installed, emailed `/team-invite/<token>`           | The app opens the workspace invitation; the token is in no visible URL.                                                                                  |
 | App installed, emailed `/org-invite/<token>`            | The app opens the organization invitation; accepting joins the organization.                                                                             |
+| App running, invite link opened after another link      | The app offers the invitation of the last link, also after going back from an earlier one or after a `bex://` link; accepting joins that one.            |
 | Signed in with another email                            | Accepting reports that the invite was sent to a different address; nothing is joined.                                                                    |
 | App absent                                              | The same HTTPS URL opens the dashboard invitation fallback and supports sign-up/sign-in.                                                                 |
 | Wrong path, subpath, HTTP, or custom scheme             | It does not enter the production invite flow. An invite already waiting stays, one button away.                                                          |

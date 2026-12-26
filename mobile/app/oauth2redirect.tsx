@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useLinkingURL } from "expo-linking";
+import { clearInitialURL, useLinkingURL } from "expo-linking";
 import { Redirect, useLocalSearchParams, useRouter } from "expo-router";
 import { AuthStateScreen } from "@/features/auth/auth-screen";
 import { useAuth } from "@/features/auth/auth-provider";
@@ -59,10 +59,13 @@ export default function OAuthRedirect() {
       else router.replace("/sign-in");
     });
   }, [completeSignIn, redirectUrl, router, state.status]);
-  // Once this screen is left, its answer moves nobody.
+  // Once this screen is left, its answer moves nobody, and the platform forgets
+  // the address. Not earlier: another reader without an address would take the
+  // configured one, and the transport's check would prove nothing.
   useEffect(
     () => () => {
       handled.current = null;
+      clearInitialURL();
     },
     [],
   );

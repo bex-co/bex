@@ -9,7 +9,9 @@ import {
   type ReactNode,
 } from "react";
 import { useApolloClient } from "@apollo/client/react";
+import { addEventListener, clearInitialURL, getLinkingURL } from "expo-linking";
 import { authManager, useAuth } from "@/features/auth/auth-provider";
+import type { AuthState } from "@/features/auth/types";
 import { refreshMountedWorkspaces } from "@/features/workspaces/workspace-provider";
 import {
   InviteFlowController,
@@ -17,14 +19,20 @@ import {
 } from "./invite-controller";
 import { ApolloInviteAcceptanceClient } from "./graphql-client";
 import { createExpoInviteStore } from "./expo-invite-storage";
+import { isInviteLink, verifiedInvite } from "./invite-link-bootstrap";
 
 type InviteContextValue = {
   state: InviteFlowState;
-  capture: (value: unknown) => Promise<boolean>;
+  /** The last link was not a genuine invite, whatever else is waiting. */
+  badLink: boolean;
+  dismissBadLink: () => void;
   accept: () => Promise<void>;
 };
 
 const InviteContext = createContext<InviteContextValue | null>(null);
+
+const subjectOf = (auth: AuthState) =>
+  auth.status === "signedIn" ? auth.session.subject : null;
 
 export function InviteProvider({ children }: { children: ReactNode }) {
   const apollo = useApolloClient();
@@ -40,30 +48,55 @@ export function InviteProvider({ children }: { children: ReactNode }) {
     );
   }
   const controller = controllerRef.current;
-  const subject = auth.status === "signedIn" ? auth.session.subject : null;
+  const subject = subjectOf(auth);
+  // Who was signed in when it was opened: null for nobody.
+  const [badLink, setBadLink] = useState<{ subject: string | null } | null>(
+    null,
+  );
 
   useEffect(() => {
     void controller.bootstrap(subject);
   }, [controller, subject]);
 
+  // Here and not on the invite screen, which is not open yet when a link comes
+  // to the running app.
+  useEffect(() => {
+    const open = (url: string | null) => {
+      if (!isInviteLink(url)) return;
+      // First: iOS keeps the address it has over every later https link.
+      clearInitialURL();
+      const opener = subjectOf(authManager.getState());
+      const invite = verifiedInvite(url);
+      setBadLink(invite ? null : { subject: opener });
+      // A bad link is never captured: another invite may be waiting.
+      if (invite)
+        void controller.capture(invite, opener).catch(() => undefined);
+    };
+    const subscription = addEventListener("url", ({ url }) => open(url));
+    open(getLinkingURL());
+    return () => subscription.remove();
+  }, [controller]);
+
   useEffect(
     () =>
-      authManager.registerSessionClearHook(() =>
-        controller.endSession().catch(() => undefined),
-      ),
+      authManager.registerSessionClearHook(() => {
+        // Like an invite, a link opened while no one was signed in stays.
+        setBadLink((bad) => (bad?.subject ? null : bad));
+        // A sign-in callback stays for its own screen, which checks the address
+        // it came at (ADR012 §8b).
+        if (!getLinkingURL()?.includes("oauth2redirect")) clearInitialURL();
+        return controller.endSession().catch(() => undefined);
+      }),
     [controller],
   );
 
-  const capture = useCallback(
-    (value: unknown) => controller.capture(value, subject),
-    [controller, subject],
-  );
+  const dismissBadLink = useCallback(() => setBadLink(null), []);
   const accept = useCallback(async () => {
     if (subject) await controller.accept(subject);
   }, [controller, subject]);
   const value = useMemo(
-    () => ({ state, capture, accept }),
-    [accept, capture, state],
+    () => ({ state, badLink: badLink !== null, dismissBadLink, accept }),
+    [accept, badLink, dismissBadLink, state],
   );
   return (
     <InviteContext.Provider value={value}>{children}</InviteContext.Provider>

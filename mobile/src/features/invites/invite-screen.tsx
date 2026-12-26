@@ -1,6 +1,5 @@
-import { useEffect, useRef, useState } from "react";
-import { useLinkingURL } from "expo-linking";
-import { useLocalSearchParams, useNavigation, useRouter } from "expo-router";
+import { useEffect, useState } from "react";
+import { useRouter } from "expo-router";
 import { ActivityIndicator, StyleSheet } from "react-native";
 import { Text } from "@/components/text";
 import { Button } from "@/components/button";
@@ -12,70 +11,19 @@ import { useAuth } from "@/features/auth/auth-provider";
 import { authFailureCode } from "@/features/auth/errors";
 import { useInvite } from "./invite-provider";
 import { inviteFailureKey, type InviteFlowState } from "./invite-controller";
-import {
-  bootstrapInviteLink,
-  hasInviteRouteParameter,
-  isInviteLink,
-  verifiedInvite,
-  type InviteRouteParameters,
-} from "./invite-link-bootstrap";
-
-type InviteNavigation = {
-  setParams: (parameters: InviteRouteParameters & { "#"?: string }) => void;
-};
 
 export function InviteScreen() {
   const { t } = useTranslations();
   const theme = useTheme().colorTheme;
   const router = useRouter();
-  const navigation = useNavigation<InviteNavigation>();
-  const params = useLocalSearchParams<InviteRouteParameters>();
-  const { invite: workspaceParam, "org-invite": organizationParam } = params;
-  const linkingURL = useLinkingURL();
   const { state: auth, signIn } = useAuth();
   const invite = useInvite();
-  const captured = useRef<string | undefined>(undefined);
+  const { badLink, dismissBadLink } = invite;
   const [signingIn, setSigningIn] = useState(false);
   const [signInFailed, setSignInFailed] = useState(false);
-  // The last link was not a genuine invite, whatever else is waiting.
-  const [badLink, setBadLink] = useState(false);
 
-  useEffect(() => {
-    const parameters: InviteRouteParameters = {
-      invite: workspaceParam,
-      "org-invite": organizationParam,
-    };
-    if (!hasInviteRouteParameter(parameters) && !isInviteLink(linkingURL)) {
-      captured.current = undefined;
-      return;
-    }
-    // The OS URL outlives the scrub below, so one delivered link is captured
-    // once, whatever the route parameters become.
-    const captureKey = linkingURL ?? JSON.stringify(parameters);
-    if (captured.current === captureKey) return;
-    captured.current = captureKey;
-    const verified = verifiedInvite(linkingURL, parameters);
-    setBadLink(verified === null);
-    void bootstrapInviteLink(
-      verified,
-      // In place: a replace mounts a new screen, which would capture the same
-      // link again without end. The screen's own navigation, because a link
-      // that starts the app arrives before the root router accepts calls.
-      () =>
-        navigation.setParams({
-          invite: undefined,
-          "org-invite": undefined,
-          "#": undefined,
-        }),
-      invite.capture,
-    ).catch(() => undefined);
-  }, [
-    invite.capture,
-    linkingURL,
-    navigation,
-    organizationParam,
-    workspaceParam,
-  ]);
+  // What this screen says about a bad link ends with it.
+  useEffect(() => dismissBadLink, [dismissBadLink]);
 
   // An invite of its own: the bad link neither shows it nor ends it.
   const waiting =
@@ -105,7 +53,7 @@ export function InviteScreen() {
       auth.status === "loading" ||
       signingIn);
   const action = waiting
-    ? () => setBadLink(false)
+    ? dismissBadLink
     : invite.state.status === "ready" && auth.status === "signedIn"
       ? () => void invite.accept()
       : invite.state.status === "retryable" && auth.status === "signedIn"

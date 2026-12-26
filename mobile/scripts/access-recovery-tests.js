@@ -138,7 +138,6 @@ const adapters = {
     router: appRouter,
     useRouter: () => appRouter,
     useNavigationContainerRef: () => container,
-    useNavigation: () => ({ setParams: () => undefined }),
     useLocalSearchParams: () =>
       React.useContext(navigation.NavigationRouteContext)?.params ?? {},
     Redirect: () => null,
@@ -173,7 +172,10 @@ const adapters = {
     getItemAsync: async () => null,
     setItemAsync: async () => undefined,
   },
-  "expo-linking": { useLinkingURL: () => null },
+  "expo-linking": {
+    useLinkingURL: () => null,
+    clearInitialURL: () => undefined,
+  },
   "./invite-provider": {
     useInvite: () => ({ state: inviteState }),
   },
@@ -5332,74 +5334,23 @@ test("a page keeps its item and the result of an action when it cannot be read a
   }
 });
 
-test("an invalid invite link says so, and the waiting invite is one step away", async () => {
-  const { InviteScreen } = require("../src/features/invites/invite-screen");
+test("the router opens the invite screen for an invite link and never holds its token", () => {
+  const { redirectSystemPath } = require("../app/+native-intent");
   const token = "a".repeat(32);
-  const showWaiting = translate("invite.showWaiting");
-  let url = `bex://invite?invite=${token}`;
-  const captured = [];
-  let scrubs = 0;
-  const router = adapters["expo-router"];
-  const { useNavigation } = router;
-  adapters["expo-linking"].useLinkingURL = () => url;
-  router.useNavigation = () => ({ setParams: () => (scrubs += 1) });
-  const { useInvite } = adapters["./invite-provider"];
-  const capture = async (value) => {
-    captured.push(value);
-    return true;
-  };
-  adapters["./invite-provider"].useInvite = () => ({
-    state: inviteState,
-    capture,
-  });
-  const invalid = translate("invite.failures.invalid");
-  try {
-    for (const [state, next] of [
-      [readyInvite, "invite.readyBody"],
-      [{ status: "accepting", kind: "workspace" }, "invite.accepting"],
-    ]) {
-      inviteState = state;
-      const f = await fixture(() => React.createElement(InviteScreen));
-      try {
-        assert.ok(treeText(f.root).includes(invalid), state.status);
-        assert.ok(!treeText(f.root).includes(translate(next)), state.status);
-        await press(f, showWaiting);
-        assert.ok(treeText(f.root).includes(translate(next)), state.status);
-        assert.ok(!treeText(f.root).includes(invalid), state.status);
-      } finally {
-        await f.close();
-      }
-    }
-    inviteState = { status: "empty" };
-    const f = await fixture(() => React.createElement(InviteScreen));
-    try {
-      assert.ok(treeText(f.root).includes(invalid));
-      assert.equal(action(f, showWaiting), undefined);
-      assert.ok(action(f, translate("common.backToStatus")));
-      assert.deepEqual(captured, [], "a bad link is never captured");
-      assert.equal(scrubs, 3);
-
-      // A genuine link after it is taken as before.
-      url = `https://dashboard.bex.co/invite#invite=${token}`;
-      inviteState = readyInvite;
-      await f.update(() => React.createElement(InviteScreen));
-      assert.deepEqual(captured, [{ kind: "workspace", token }]);
-      assert.ok(treeText(f.root).includes(translate("invite.readyBody")));
-
-      // So is an emailed link, whose token only the OS URL carries.
-      url = `https://dashboard.bex.co/org-invite/${token}`;
-      const { redirectSystemPath } = require("../app/+native-intent");
-      assert.equal(redirectSystemPath({ path: url, initial: true }), "/invite");
-      await f.update(() => React.createElement(InviteScreen));
-      assert.deepEqual(captured.slice(1), [{ kind: "organization", token }]);
-    } finally {
-      await f.close();
-    }
-  } finally {
-    inviteState = readyInvite;
-    router.useNavigation = useNavigation;
-    adapters["expo-linking"].useLinkingURL = () => null;
-    adapters["./invite-provider"].useInvite = useInvite;
+  const config = linking();
+  for (const link of [
+    `https://dashboard.bex.co/invite?invite=${token}`,
+    `https://dashboard.bex.co/invite#invite=${token}`,
+    `https://dashboard.bex.co/invite?a=b#org-invite=${token}`,
+    `https://dashboard.bex.co/team-invite/${token}`,
+    `https://dashboard.bex.co/org-invite/${token}`,
+    `bex://invite?invite=${token}`,
+  ]) {
+    const path = redirectSystemPath({ path: link, initial: true });
+    let state = getStateFromPath(path, config, []);
+    assert.ok(!JSON.stringify(state).includes(token), link);
+    while (state.routes.at(-1).state) state = state.routes.at(-1).state;
+    assert.equal(state.routes.at(-1).name, "invite", link);
   }
 });
 
@@ -5411,9 +5362,12 @@ test("the sign-in callback hands on the address that arrived", async () => {
   const params = { code: "c", state: "s" };
   const right = "co.bex.mobile:/oauth2redirect";
   let url;
+  let cleared = 0;
   const completed = [];
+  const { useLinkingURL, clearInitialURL } = linking;
   router.useLocalSearchParams = () => params;
   linking.useLinkingURL = () => url;
+  linking.clearInitialURL = () => (cleared += 1);
   auth = {
     state: { status: "signedOut" },
     completeSignIn: async (address) => {
@@ -5433,9 +5387,11 @@ test("the sign-in callback hands on the address that arrived", async () => {
       await f.update(() => React.createElement(OAuthRedirect));
       assert.deepEqual(completed.slice(1), [url]);
       assert.ok(treeText(f.root).includes(translate("auth.callbackTitle")));
+      assert.equal(cleared, 0, "the open screen still checks it");
     } finally {
       await f.close();
     }
+    assert.equal(cleared, 1);
     // A platform that gives no address does not break sign-in.
     completed.length = 0;
     url = null;
@@ -5448,7 +5404,7 @@ test("the sign-in callback hands on the address that arrived", async () => {
   } finally {
     auth = {};
     router.useLocalSearchParams = useLocalSearchParams;
-    linking.useLinkingURL = () => null;
+    Object.assign(linking, { useLinkingURL, clearInitialURL });
   }
 });
 

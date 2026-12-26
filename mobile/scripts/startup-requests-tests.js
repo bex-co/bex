@@ -131,8 +131,10 @@ class AuthRequest {
 
 let authSession;
 const router = { push: () => undefined };
-const navigation = { setParams: () => undefined };
+/** The address iOS keeps: see `openLink` for what replaces it. */
 let linkingURL = null;
+const urlListeners = new Set();
+const linkingReaders = new Set();
 const adapters = {
   "react-native": {
     Platform,
@@ -160,7 +162,6 @@ const adapters = {
     router: { replace: () => undefined },
     useRouter: () => router,
     useLocalSearchParams: () => ({}),
-    useNavigation: () => navigation,
     useIsFocused: () => true,
     Redirect: ({ href }) => h("Text", null, `redirect ${href}`),
     Stack: Object.assign(Screens, { Screen: () => null }),
@@ -168,7 +169,22 @@ const adapters = {
   "expo-router/build/react-navigation/bottom-tabs": {
     BottomTabBarHeightContext: React.createContext(undefined),
   },
-  "expo-linking": { useLinkingURL: () => linkingURL },
+  "expo-linking": {
+    getLinkingURL: () => linkingURL,
+    clearInitialURL: () => void (linkingURL = null),
+    addEventListener: (_, listener) => {
+      urlListeners.add(listener);
+      return { remove: () => urlListeners.delete(listener) };
+    },
+    useLinkingURL: () => {
+      const [url, setUrl] = React.useState(linkingURL);
+      React.useEffect(() => {
+        linkingReaders.add(setUrl);
+        return () => linkingReaders.delete(setUrl);
+      }, []);
+      return url;
+    },
+  },
   "expo-secure-store": {
     isAvailableAsync: async () => true,
     getItemAsync: (key) => keychain(key, () => secure.get(key) ?? null),
@@ -1849,6 +1865,7 @@ test("one callback seen by two observers redeems its code once, whatever else it
 function resetRoute() {
   Screen = undefined;
   linkingURL = null;
+  inviteOpen = false;
   delete router.replace;
   delete router.canGoBack;
   delete router.back;
@@ -2166,7 +2183,11 @@ test("a sign-in over a session with an unconfirmed rotation revokes that too", a
   }
 });
 
+const { redirectSystemPath } = require("../app/+native-intent");
+const opensInvite = (url) =>
+  !!url && redirectSystemPath({ path: url }) === "/invite";
 let redraw;
+let inviteOpen = false;
 /** The invite screen opens over the app, which stays mounted behind it. */
 function AppBehindInvite() {
   [, redraw] = React.useReducer((count) => count + 1, 0);
@@ -2174,15 +2195,24 @@ function AppBehindInvite() {
     React.Fragment,
     null,
     h(app.AppLayout),
-    linkingURL && h(app.InviteScreen),
+    inviteOpen && h(app.InviteScreen),
   );
 }
 const inviteLink = (digit) =>
   `https://dashboard.bex.co/team-invite/${digit.repeat(32)}`;
-/** Opens an invite link over the app, or goes back to the app with null. */
+/** A link opens in the running app, or null goes back to the app. */
 async function openLink(url) {
-  linkingURL = url;
-  await React.act(async () => redraw());
+  await React.act(async () => {
+    if (url) {
+      // As expo-linking's LinkingAppDelegateSubscriber.swift: an https link does
+      // not replace the address that is kept.
+      if (linkingURL === null || !url.startsWith("https:")) linkingURL = url;
+      for (const read of linkingReaders) read(url);
+      for (const listener of urlListeners) listener({ url });
+    }
+    inviteOpen = opensInvite(url);
+    redraw();
+  });
   await settle();
 }
 /** Accepting adds the workspace to every list the server is asked for later. */
@@ -2326,6 +2356,171 @@ test("signing out during the read after a join asks for no list again", async (t
     await signOut();
     await a.finish();
     assert.equal(query.mock.callCount(), 0);
+  });
+});
+
+const INVITE_KEY = "bex.mobile.invite.v1";
+const storedInvite = () => JSON.parse(secure.get(INVITE_KEY) ?? "null");
+const redeemed = (a) =>
+  a.requests
+    .filter(({ name }) => name === "MobileAcceptWorkspaceInvite")
+    .map(({ variables }) => variables.token);
+/** Launches with the app behind the invite screen, by `link` if there is one. */
+async function launchedBy(link, run) {
+  Screen = AppBehindInvite;
+  seed();
+  joinable(["tea-b"]);
+  linkingURL = link;
+  inviteOpen = opensInvite(link);
+  await launched(run);
+}
+
+test("accepting takes the invite link opened last, whatever link came before it", async (t) => {
+  t.after(resetRoute);
+  const { accept } = translations.invite;
+  for (const [cold, warm] of [
+    [inviteLink("1"), null],
+    [null, inviteLink("1")],
+    [`https://dashboard.bex.co/invite?invite=${"1".repeat(32)}`, null],
+    // Not an invite: it stays for the screen it opened.
+    ["bex://services/srv-1", null],
+    ["https://dashboard.bex.co/invite", null],
+  ])
+    await launchedBy(cold, async (a) => {
+      const name = `${cold}, ${warm}`;
+      const isInvite = cold?.includes("1".repeat(32));
+      assert.equal(linkingURL, isInvite ? null : cold, name);
+      await a.finish();
+      if (warm) await openLink(warm);
+      assert.equal(
+        storedInvite()?.token,
+        isInvite || warm ? "1".repeat(32) : undefined,
+        name,
+      );
+      // Declined: the person goes back, and the invite screen is gone.
+      await openLink(null);
+      for (const [mark, digit] of [
+        ["#invite=", "2"],
+        ["?invite=", "3"],
+      ]) {
+        const token = digit.repeat(32);
+        await openLink(`https://dashboard.bex.co/invite${mark}${token}`);
+        assert.equal(storedInvite().token, token, name);
+        await openLink(null);
+      }
+      await openLink(inviteLink("4"));
+      assert.equal(linkingURL, null, name);
+      await a.press(accept);
+      const shown = await a.finish();
+      assert.ok(shown.includes(translations.invite.acceptedTitle), shown);
+      assert.deepEqual(redeemed(a), ["4".repeat(32)], name);
+    });
+});
+
+test("signing out leaves no opened link for the next person", async (t) => {
+  t.after(resetRoute);
+  await launchedBy(inviteLink("1"), async (a) => {
+    await a.finish();
+    await openLink(null);
+    await openLink("bex://services/srv-1");
+    await signOut();
+    assert.equal(linkingURL, null);
+    assert.equal(storedInvite(), null);
+    await a.finish();
+    await signInAs(a, "someone-else");
+    await openLink(inviteLink("2"));
+    const { token, subject } = storedInvite();
+    assert.deepEqual([token, subject], ["2".repeat(32), "someone-else"]);
+    await a.press(translations.invite.accept);
+    await a.finish();
+    assert.deepEqual(redeemed(a), ["2".repeat(32)]);
+  });
+});
+
+test("a bad invite link says so once, and the waiting invite is one step away", async (t) => {
+  t.after(resetRoute);
+  const { accept, accepting, showWaiting, failures, empty } =
+    translations.invite;
+  const { backToStatus } = translations.common;
+  const token = "1".repeat(32);
+  const bad = `bex://invite?invite=${token}`;
+  await launchedBy(bad, async (a) => {
+    await a.finish();
+    assert.ok(a.screen().endsWith(`${failures.invalid} ${backToStatus}`));
+    assert.equal(linkingURL, null);
+    assert.equal(storedInvite(), null, "a bad link is never captured");
+    await openLink(null);
+    await openLink("https://dashboard.bex.co/invite");
+    assert.ok(a.screen().endsWith(`${empty} ${backToStatus}`), a.screen());
+
+    await openLink(inviteLink("1"));
+    assert.ok(a.screen().endsWith(accept));
+    const waits = async (link, next) => {
+      await openLink(link);
+      assert.equal(linkingURL, null);
+      assert.ok(a.screen().endsWith(`${failures.invalid} ${showWaiting}`));
+      await a.press(showWaiting);
+      assert.ok(a.screen().endsWith(next), a.screen());
+      assert.ok(!a.screen().includes(failures.invalid));
+    };
+    await waits(bad, accept);
+    await a.press(accept);
+    await waits(
+      `https://dashboard.bex.co/invite?a=b#invite=${token}`,
+      accepting,
+    );
+    // A genuine link after a bad one is taken as before.
+    await openLink(bad);
+    await openLink(inviteLink("2"));
+    assert.ok(a.screen().endsWith(accept));
+    await a.finish();
+  });
+});
+
+test("a bad invite link belongs to the session it was opened in", async (t) => {
+  t.after(resetRoute);
+  const { failures, empty } = translations.invite;
+  const bad = inviteLink("x");
+  // The stored session is refused after the link has opened the app.
+  await launchedBy(bad, async (a) => {
+    server["/token"] = refusing(server["/token"]);
+    await a.finish();
+    assert.equal(auth.state.status, "signedOut");
+    assert.ok(a.screen().includes(failures.invalid), a.screen());
+    server["/token"] = newServer()["/token"];
+    await signInAs(a, "user");
+    await openLink(bad);
+    assert.ok(a.screen().includes(failures.invalid), a.screen());
+    await signOut();
+    assert.ok(a.screen().includes(empty), a.screen());
+    await a.finish();
+  });
+});
+
+test("a sign-in callback keeps its address until its screen is left", async (t) => {
+  t.after(resetRoute);
+  const callback = await killedInTheBrowser();
+  // Everything but the address is right, and a parameter names an invite.
+  const elsewhere = `${callback.replace("co.bex.mobile:/", "bex://")}&invite=${"1".repeat(32)}`;
+  server["/token"] = refusing(server["/token"]);
+  linkingURL = elsewhere;
+  await launched(async (a) => {
+    // On Android the screen may open after the stored session was refused.
+    await a.finish();
+    assert.equal(auth.state.status, "signedOut");
+    assert.equal(linkingURL, elsewhere);
+    const show = async (screen) => {
+      Screen = screen;
+      await React.act(async () => auth.retryRestore());
+      return a.finish();
+    };
+    const { default: OAuthRedirect } = require("../app/oauth2redirect");
+    const shown = await show(OAuthRedirect);
+    assert.ok(shown.includes(translations.auth.signInError), shown);
+    assert.ok(!a.requests.some(isExchange));
+    assert.equal(linkingURL, elsewhere);
+    await show(undefined);
+    assert.equal(linkingURL, null);
   });
 });
 
