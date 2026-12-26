@@ -29,7 +29,7 @@ import {
   type NotificationEnvelope,
   type NotificationRoute,
 } from "./deep-link";
-import { ExpoNotificationAdapter } from "./expo-adapter";
+import { dismissAlerts, ExpoNotificationAdapter } from "./expo-adapter";
 import { ApolloNotificationSubscriptionClient } from "./graphql-client";
 import {
   clearInboxes,
@@ -75,6 +75,10 @@ const native = new ExpoNotificationAdapter();
 // new workspace's count is applied, and queued obsolete writes are skipped.
 let badgeQueue: Promise<unknown> = Promise.resolve();
 function writeBadge(count: number, current: () => boolean = () => true) {
+  // expo-notifications removes every shown alert for a 0 on Android, unread
+  // ones and other workspaces' included. There an alert goes when its item is
+  // read (dismissAlerts) or its session ends (session-cleanup.ts).
+  if (count === 0 && Platform.OS === "android") return badgeQueue;
   badgeQueue = badgeQueue
     .catch(() => undefined)
     .then(() => {
@@ -444,6 +448,7 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
     const next = await scope.store.markAllRead();
     if (!scope.ready()) return;
     setLocal({ scope, items: next });
+    void dismissAlerts(ids).catch(() => undefined);
     await Promise.allSettled(
       ids.map((id) => scope.subscriptions.markNotificationRead(id)),
     );
@@ -455,6 +460,7 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
     const next = await scope.store.markRead(item.id);
     if (!scope.allowed(item)) return;
     setLocal({ scope, items: next });
+    void dismissAlerts([item.id]).catch(() => undefined);
     void scope.subscriptions
       .markNotificationRead(item.id)
       .catch(() => undefined);

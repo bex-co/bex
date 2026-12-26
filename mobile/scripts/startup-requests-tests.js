@@ -40,8 +40,11 @@ let uuids = 0;
 let native;
 /** What the phone keeps about push, through a relaunch too. */
 let push;
-/** Shown alerts, removed. */
-let dismissals;
+/**
+ * The alerts the phone shows: what each is kept under, and its data. An alert
+ * that Android itself showed, while the app was closed, has none (`null`).
+ */
+let shade;
 let withNotifications = false;
 let withReceivedInvites = false;
 const AppState = {
@@ -55,6 +58,8 @@ const Platform = {
   OS: "ios",
   select: (values) => values[Platform.OS] ?? values.default,
 };
+/** ExpoPresentationDelegate.kt: names an alert that Expo did not show. */
+const FOREIGN = "expo-notifications://foreign_notifications";
 /** The native modules behind push, with the argument types they declare. */
 const nativeModules = {
   NotificationsServerRegistrationModule: {
@@ -88,6 +93,30 @@ const nativeModules = {
         throw new Error("no network");
       push.registered = false;
       native.push("unregister");
+    },
+  },
+  ExpoBadgeModule: {
+    setBadgeCountAsync: async (count) => {
+      // BadgeHelper.kt: NotificationManager.cancelAll().
+      if (Platform.OS === "android" && count === 0) shade.clear();
+      return true;
+    },
+  },
+  ExpoNotificationPresenter: {
+    getPresentedNotificationsAsync: async () =>
+      [...shade].map(([key, data]) => ({
+        date: 0,
+        request: {
+          identifier: data ? key : `${FOREIGN}?tag=${key}&id=0`,
+          content: data ? { dataString: JSON.stringify(data) } : { data: {} },
+          trigger: null,
+        },
+      })),
+    dismissNotificationAsync: async (identifier) =>
+      void shade.delete(identifier),
+    dismissAllNotificationsAsync: () => {
+      shade.clear();
+      return server.dismissed ?? Promise.resolve();
     },
   },
 };
@@ -159,7 +188,7 @@ const adapters = {
   "react-native-safe-area-context": { SafeAreaView: "SafeAreaView" },
   "@expo/vector-icons/Ionicons": { __esModule: true, default: "Ionicons" },
   "expo-router": {
-    router: { replace: () => undefined },
+    router: { replace: () => undefined, navigate: () => undefined },
     useRouter: () => router,
     useLocalSearchParams: () => ({}),
     useIsFocused: () => true,
@@ -236,14 +265,13 @@ const adapters = {
       ...expoNotifications("unregisterForNotificationsAsync"),
       ...expoNotifications("getExpoPushTokenAsync"),
       ...expoNotifications("TokenEmitter"),
+      ...expoNotifications("setBadgeCountAsync"),
+      ...expoNotifications("getPresentedNotificationsAsync"),
+      ...expoNotifications("dismissNotificationAsync"),
+      ...expoNotifications("dismissAllNotificationsAsync"),
       AndroidImportance: { HIGH: 4 },
       setNotificationHandler: () => undefined,
       setNotificationChannelAsync: async () => undefined,
-      setBadgeCountAsync: async () => undefined,
-      dismissAllNotificationsAsync: () => {
-        dismissals += 1;
-        return server.dismissed ?? Promise.resolve();
-      },
       getLastNotificationResponse: () => null,
       addNotificationReceivedListener: () => ({ remove: () => undefined }),
       addNotificationResponseReceivedListener: () => ({
@@ -472,6 +500,8 @@ function newServer() {
       }),
     MobileNotificationInbox: () =>
       json({ data: { notificationInbox: [], unreadPushNotificationCount: 0 } }),
+    MobileMarkPushNotificationRead: () =>
+      json({ data: { markPushNotificationRead: true } }),
     MobileResourceStatus: () =>
       json({
         data: { services: [], databases: [], keyValues: [], projects: [] },
@@ -638,7 +668,7 @@ function seed({ workspace = "tea-b", document = storedDiscovery() } = {}) {
   preferences.clear();
   native = [];
   push = { info: null, registered: false };
-  dismissals = 0;
+  shade = new Map();
   Platform.OS = "ios";
   withNotifications = false;
   secure.set(
@@ -1197,33 +1227,135 @@ test("signed out without a network, the phone stops receiving and a relaunch doe
   }
 });
 
-test("shown alerts go when a session ends, and stay at a launch and a workspace switch", async () => {
-  // The phone never answers: nothing waits for it.
-  const dismissed = new Promise(() => undefined);
-  seed();
-  server.dismissed = dismissed;
-  withNotifications = true;
-  await launched(async (a) => {
-    await a.finish();
+/** The phone shows an alert of each workspace, one by itself and one by the app. */
+const showAlerts = () => {
+  shade = new Map([
+    ["ntf-a", null],
+    ["ntf-b", envelope("ntf-b")],
+  ]);
+};
+const envelope = (notificationId) => ({
+  schema: "bex.notification.v1",
+  notificationId,
+  event: "deploy_failed",
+  route: "/services/srv-b",
+  subject: "user",
+  workspaceId: "tea-b",
+  sessionId: "session-0000000001",
+});
+for (const [when, happens] of Object.entries({
+  "a launch": async () => undefined,
+  "a workspace switch": async (a) => {
+    showAlerts();
     await React.act(async () => void workspace.switchWorkspace("tea-a"));
     await settle();
     assert.equal(await a.finish(), "status of tea-a loaded");
-    assert.equal(dismissals, 0);
-    await signOut();
-    assert.equal(a.screen(), "redirect /sign-in");
-    assert.equal(dismissals, 1);
-    await a.finish();
-    await signInAs(a, "user");
-    assert.equal(dismissals, 1);
+  },
+  "an unconfirmed access": async (a) => {
+    showAlerts();
+    server.MobileWorkspaceAccess = () =>
+      json({ errors: [{ message: "down" }] });
+    await appState("inactive", "background", "active");
+    assert.match(await a.finish(), /Try again/);
+  },
+}))
+  test(`${when} leaves the alerts the phone shows`, async () => {
+    for (const os of ["ios", "android"]) {
+      seed();
+      Platform.OS = os;
+      withNotifications = true;
+      showAlerts();
+      await launched(async (a) => {
+        await a.finish();
+        await happens(a);
+        assert.deepEqual([...shade.keys()], ["ntf-a", "ntf-b"], os);
+      });
+    }
   });
+
+test("shown alerts go when a session ends, and a sign-in leaves them", async () => {
+  // The phone never answers: nothing waits for it.
+  const dismissed = new Promise(() => undefined);
+  for (const os of ["ios", "android"]) {
+    seed();
+    Platform.OS = os;
+    server.dismissed = dismissed;
+    withNotifications = true;
+    await launched(async (a) => {
+      await a.finish();
+      showAlerts();
+      await signOut();
+      assert.equal(a.screen(), "redirect /sign-in");
+      assert.equal(shade.size, 0, os);
+      await a.finish();
+      showAlerts();
+      await signInAs(a, "user");
+      assert.equal(shade.size, 2, os);
+    });
+    seed();
+    Platform.OS = os;
+    server.dismissed = dismissed;
+    server["/token"] = () => json({ error: "invalid_grant" }, 400);
+    withNotifications = true;
+    showAlerts();
+    await launched(async (a) => {
+      assert.equal(await a.finish(), "redirect /sign-in");
+      assert.equal(shade.size, 0, os);
+      server["/token"] = newServer()["/token"];
+      await signInAs(a, "user");
+    });
+  }
+});
+
+test("on Android, reading an item in the app removes its alert and no other", async () => {
   seed();
-  server.dismissed = dismissed;
-  server["/token"] = () => json({ error: "invalid_grant" }, 400);
+  Platform.OS = "android";
+  withNotifications = true;
+  server.MobileNotificationInbox = () =>
+    json({
+      data: {
+        notificationInbox: ["ntf-1", "ntf-2", "ntf-3", "ntf-4"].map((id) => ({
+          __typename: "PushNotification",
+          id,
+          event: "deploy_failed",
+          title: "Deploy failed",
+          body: "web",
+          deepLink: "/services/srv-b",
+          occurredAt: "2026-12-25T00:00:00Z",
+          readAt: null,
+        })),
+        unreadPushNotificationCount: 4,
+      },
+    });
   await launched(async (a) => {
-    assert.equal(await a.finish(), "redirect /sign-in");
-    assert.equal(dismissals, 1);
-    server["/token"] = newServer()["/token"];
-    await signInAs(a, "user");
+    await a.finish();
+    shade = new Map([
+      ["ntf-1", null],
+      ["ntf-2", null],
+      // Shown while the app was open, under the id Firebase gave the message.
+      ["0:1735~1", envelope("ntf-3")],
+      ["0:1735~2", envelope("ntf-4")],
+      ["ntf-a", null],
+      ["0:1735~3", envelope("ntf-b")],
+    ]);
+    const read = async (id) => {
+      await React.act(
+        async () =>
+          void alerts.open(alerts.items.find((item) => item.id === id)),
+      );
+      await settle();
+    };
+    await read("ntf-1");
+    await read("ntf-3");
+    assert.deepEqual(
+      [...shade.keys()],
+      ["ntf-2", "0:1735~2", "ntf-a", "0:1735~3"],
+    );
+    await React.act(async () => void alerts.markAllRead());
+    await settle();
+    assert.equal(alerts.unread, 0);
+    assert.deepEqual([...shade.keys()], ["ntf-a", "0:1735~3"]);
+    await a.finish();
   });
 });
 

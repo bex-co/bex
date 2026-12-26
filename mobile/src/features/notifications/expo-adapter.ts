@@ -6,6 +6,7 @@ import type {
   PermissionState,
 } from "./registration-controller";
 import { withinTimeLimit } from "@/common/time-limit";
+import { parseNotificationEnvelope } from "./deep-link";
 import { notificationPermissionState } from "./permission-state";
 
 export const notificationChannelId = "bex-alerts";
@@ -44,6 +45,29 @@ function turnOffAutoRegistration(): Promise<void> {
     setRegistrationInfoAsync(info: string): Promise<void>;
   }>("NotificationsServerRegistrationModule").setRegistrationInfoAsync(
     JSON.stringify({ isEnabled: false }),
+  );
+}
+
+/**
+ * Removes the alerts of these inbox items, on Android only. bex-api sends the
+ * item's id as the alert's tag, and Android keeps an alert it showed itself
+ * under that. One the app showed may be kept under Firebase's message id, so it
+ * is found by its data.
+ */
+export async function dismissAlerts(ids: readonly string[]): Promise<void> {
+  if (Platform.OS !== "android") return;
+  const shown = await Notifications.getPresentedNotificationsAsync();
+  const byApp = shown
+    .map(({ request }) => request)
+    .filter(({ content }) => {
+      const envelope = parseNotificationEnvelope(content.data);
+      return envelope !== null && ids.includes(envelope.notificationId);
+    })
+    .map(({ identifier }) => identifier);
+  await Promise.all(
+    [...ids, ...byApp].map((identifier) =>
+      Notifications.dismissNotificationAsync(identifier),
+    ),
   );
 }
 

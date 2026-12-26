@@ -105,6 +105,8 @@ Remote notifications require a native development or release build after adding 
 
 Denial is normal. A denied device remains usable, shows the disabled state, and can open OS settings later. The choice belongs to the account: the same person keeps alerts after signing back in, and another account on the same phone starts with them off.
 
+While somebody is signed in, an Android phone keeps an alert until it is tapped or swiped away, or until its item is read in the app: opened there, or read with **Mark all read**. A launch, a workspace switch and an access check that gets no answer leave every alert, those of other workspaces included, and so does reading the item on the dashboard or on another phone. For this the app never writes a badge of 0 on Android, because `expo-notifications` answers one by removing every alert the app shows. On iOS the badge is the open workspace's unread count, 0 included.
+
 Logout clears the local inbox, the badge and the alerts the phone still shows first, and never waits for the network. A session refused at start-up clears the same. Then it stops the alerts, before the token is revoked:
 
 1. The app calls `revokeNotificationDeviceSession(deviceId, sessionId)` (REST `DELETE /v1/notification-device-subscriptions/{deviceId}/sessions/{id}`), which revokes what this installation registered during this login session in every workspace. A registration by a newer session of the same phone stays.
