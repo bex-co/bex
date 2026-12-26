@@ -127,7 +127,7 @@ export default function LogoutPage() {
             </div>
           </div>
           {status === "confirm" && (
-            <div className="flex items-center justify-center gap-3">
+            <div className="flex flex-wrap items-center justify-center gap-3">
               <Button
                 variant="outline"
                 onClick={() => void navigate({ to: "/" })}

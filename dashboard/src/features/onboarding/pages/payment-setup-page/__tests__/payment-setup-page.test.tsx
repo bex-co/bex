@@ -244,6 +244,21 @@ describe("PaymentSetupPage", () => {
     expect(screen.queryByText("Stripe Test Mode")).not.toBeInTheDocument();
   });
 
+  it.each([
+    ["live", "Add payment method"],
+    ["test", "Add test payment method"],
+  ])(
+    "wraps a long %s-mode label inside the button, which stays 40 px tall on one line",
+    async (mode, name) => {
+      billing.readiness = readiness({ mode });
+      renderWall();
+      const button = await screen.findByRole("button", { name });
+      expect(button).toHaveClass("h-auto", "min-h-10", "whitespace-normal");
+      expect(button).not.toHaveClass("whitespace-nowrap");
+      expect(button).not.toHaveClass("h-10");
+    },
+  );
+
   it("explains a canceled Checkout without leaving the wall", async () => {
     billing.readiness = readiness();
     renderWall("/setup/payment?billing=cancelled");

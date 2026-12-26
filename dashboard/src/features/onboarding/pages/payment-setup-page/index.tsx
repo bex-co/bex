@@ -139,7 +139,7 @@ export default function PaymentSetupPage() {
                 </Alert>
               ) : null}
               <Button
-                className="w-full"
+                className="h-auto min-h-10 w-full py-2 whitespace-normal"
                 size="lg"
                 loading={billing.checkoutBusy}
                 onClick={() => void billing.openCheckout()}

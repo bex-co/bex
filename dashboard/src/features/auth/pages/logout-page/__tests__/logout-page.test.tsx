@@ -57,6 +57,16 @@ describe("LogoutPage", () => {
     );
   });
 
+  it("puts the two buttons on two lines when a phone cannot hold both", () => {
+    render(<LogoutPage />);
+
+    const row = screen.getByRole("button", { name: "Cancel" }).parentElement;
+    expect(row).toContainElement(
+      screen.getByRole("button", { name: "Sign out" }),
+    );
+    expect(row).toHaveClass("flex", "flex-wrap");
+  });
+
   it("ends the session and leaves for login only after a successful provider response", async () => {
     endBrowserSession.mockResolvedValue(undefined);
 

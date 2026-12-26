@@ -63,6 +63,23 @@ describe("SelfHostExit", () => {
     expect(exit).not.toHaveClass("has-[>svg]:px-3");
   });
 
+  // A label that cannot wrap is the button's narrowest width: in Japanese and
+  // Russian it made the page wider than a phone.
+  it("wraps a long label inside the button instead of widening the page", () => {
+    render(<SelfHostExit />);
+    const exit = screen.getByRole("button", {
+      name: "Delete this account and self-host",
+    });
+    expect(exit).toHaveClass(
+      "h-auto",
+      "min-w-0",
+      "shrink",
+      "whitespace-normal",
+    );
+    expect(exit).not.toHaveClass("whitespace-nowrap");
+    expect(exit).not.toHaveClass("shrink-0");
+  });
+
   it("keeps the confirm disabled until the phrase matches exactly", async () => {
     const user = openDialog();
     render(<SelfHostExit />);
