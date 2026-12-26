@@ -169,6 +169,14 @@
 # Server.ReadGapTimeout, which the tenant entrypoints set to Render's 15
 # seconds (w37/m1148).
 #
+# traefik-patches/0006-middlewares-compress-gzip-an-answer-only-at-the-statuses-render-s-edge-gzips.patch
+# has the gzip handler encode an answer only when its status is 200, 403 or
+# 404, as Render's edge, Cloudflare, gzips, so a 302, 401, 405, 406, 418 or
+# 500 with a body reaches a client that takes gzip as the app wrote it; the
+# answer's first final WriteHeader decides, through gzhttp's
+# No-Gzip-Compression, which the gzip handler takes out of the header
+# (w8-routine/529).
+#
 # Each patch comes out once Go or Traefik lets a server give these answers
 # itself.
 #

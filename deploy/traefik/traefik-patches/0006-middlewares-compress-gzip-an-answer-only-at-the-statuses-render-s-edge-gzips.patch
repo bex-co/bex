@@ -1,0 +1,319 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Tian Pan <puncsky@gmail.com>
+Date: Sat, 26 Dec 2026 07:50:00 -0800
+Subject: [PATCH 6/6] middlewares/compress: gzip an answer only at the statuses
+ Render's edge gzips
+
+Render's edge, Cloudflare, gzips an answer only when its status is 200,
+403 or 404, as its compression documentation says
+(developers.cloudflare.com/speed/optimization/content/compression/) and
+nginx's gzip filter decides: to a client that takes gzip,
+httpbin-1.onrender.com and go-httpbin.onrender.com gzip /html (200) and
+a 404 page, and pass on as the app wrote them /redirect/1 and /links/3
+(302), POST /get (405), /status/406 (406), /status/418 and a 500 page,
+each of a type it compresses and over its 48-byte floor, with its Vary
+(2026-12-26, bex w8-routine/529). Render's proxy's own Brotli, which
+Cloudflare passes on to a client that takes it, goes by no status: a
+302 reads br there. The gzip handler (klauspost's gzhttp) encoded an
+answer of a listed type over the floor whatever its status.
+
+gzhttp has no status option, but it passes on as it came an answer
+whose header carries HeaderNoCompression, and takes the field out
+before the header is written. The gzip handler now hands the app a
+gzipStatusWriter, which sets that field when the answer's first final
+WriteHeader names a status Cloudflare does not gzip; an interim answer
+decides nothing, and a Write or Flush before any WriteHeader is a 200.
+Only a writer that may gzip gets it: gzhttp's NoGzipResponseWriter
+takes the field out only at its first write, which an interim answer
+can be. The Brotli and zstd handlers are left as they were.
+
+Upstream's TestIntegrationShouldCompress gzipped a 201; its case now
+reads a 404.
+---
+ pkg/middlewares/compress/compress.go      |   4 +-
+ pkg/middlewares/compress/compress_test.go |   8 +-
+ pkg/middlewares/compress/status.go        |  83 +++++++++++++
+ pkg/middlewares/compress/status_test.go   | 144 ++++++++++++++++++++++
+ 4 files changed, 235 insertions(+), 4 deletions(-)
+ create mode 100644 pkg/middlewares/compress/status.go
+ create mode 100644 pkg/middlewares/compress/status_test.go
+
+diff --git a/pkg/middlewares/compress/compress.go b/pkg/middlewares/compress/compress.go
+index e02e9d6..68831ae 100644
+--- a/pkg/middlewares/compress/compress.go
++++ b/pkg/middlewares/compress/compress.go
+@@ -229,7 +229,9 @@ func (c *compress) newGzipHandler() (http.Handler, error) {
+ 		return nil, fmt.Errorf("new gzip wrapper: %w", err)
+ 	}
+ 
+-	return wrapper(c.next), nil
++	// bex: gzip only an answer whose status Render's edge gzips
++	// (w8-routine/529).
++	return wrapper(gzipStatuses(c.next)), nil
+ }
+ 
+ func (c *compress) newBrotliHandler(middlewareName string) (http.Handler, error) {
+diff --git a/pkg/middlewares/compress/compress_test.go b/pkg/middlewares/compress/compress_test.go
+index c766ab3..e44da5e 100644
+--- a/pkg/middlewares/compress/compress_test.go
++++ b/pkg/middlewares/compress/compress_test.go
+@@ -544,15 +544,17 @@ func TestIntegrationShouldCompress(t *testing.T) {
+ 			expectedStatusCode: http.StatusOK,
+ 		},
+ 		{
+-			name: "when AcceptEncoding header is present and status code Created",
++			// bex: the gzip handler encodes only a 200, a 403 and a 404, as
++			// Render's edge does (w8-routine/529, status_test.go).
++			name: "when AcceptEncoding header is present and status code Not Found",
+ 			handler: http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+-				rw.WriteHeader(http.StatusCreated)
++				rw.WriteHeader(http.StatusNotFound)
+ 				_, err := rw.Write(fakeBody)
+ 				if err != nil {
+ 					http.Error(rw, err.Error(), http.StatusInternalServerError)
+ 				}
+ 			}),
+-			expectedStatusCode: http.StatusCreated,
++			expectedStatusCode: http.StatusNotFound,
+ 		},
+ 	}
+ 
+diff --git a/pkg/middlewares/compress/status.go b/pkg/middlewares/compress/status.go
+new file mode 100644
+index 0000000..462c6e7
+--- /dev/null
++++ b/pkg/middlewares/compress/status.go
+@@ -0,0 +1,83 @@
++package compress
++
++import (
++	"bufio"
++	"net"
++	"net/http"
++
++	"github.com/klauspost/compress/gzhttp"
++)
++
++// bex (w8-routine/529): Render's edge, Cloudflare, gzips an answer only when
++// its status is 200, 403 or 404, as its compression documentation says
++// (developers.cloudflare.com/speed/optimization/content/compression/) and
++// nginx's gzip filter decides, so a client that takes gzip reads a 302, 401,
++// 405, 406, 418 or 500 with a body as the app wrote it
++// (httpbin-1.onrender.com and go-httpbin.onrender.com, 2026-12-26). Render's
++// proxy's own Brotli, which Cloudflare passes on to a client that takes it,
++// goes by no status: a 302 reads br there.
++//
++// gzipStatusWriter sits between the gzip handler and the app. When the
++// app's final status is one Cloudflare does not gzip, it marks the answer
++// with gzhttp.HeaderNoCompression, which the gzip handler reads as an
++// answer to pass on as it came and takes out of the header before it is
++// written.
++type gzipStatusWriter struct {
++	http.ResponseWriter
++
++	// decided is set once the answer's final status is known: its first
++	// final WriteHeader, or a Write or Flush before one, which is a 200.
++	decided bool
++}
++
++// gzipStatuses has next answer through a gzipStatusWriter when the gzip
++// handler may encode the answer. The writer it hands a request it does not
++// encode, gzhttp's NoGzipResponseWriter, takes the mark out only at its
++// first write, which an interim answer can be, so it gets none.
++func gzipStatuses(next http.Handler) http.Handler {
++	return http.HandlerFunc(func(rw http.ResponseWriter, req *http.Request) {
++		switch rw.(type) {
++		case *gzhttp.GzipResponseWriter, gzhttp.GzipResponseWriterWithCloseNotify:
++			rw = &gzipStatusWriter{ResponseWriter: rw}
++		}
++		next.ServeHTTP(rw, req)
++	})
++}
++
++// gzippedStatus reports whether Render's edge gzips an answer with code.
++func gzippedStatus(code int) bool {
++	return code == http.StatusOK || code == http.StatusForbidden || code == http.StatusNotFound
++}
++
++func (w *gzipStatusWriter) WriteHeader(code int) {
++	// An interim answer goes out as it is, before the final one.
++	if !w.decided && (code < 100 || code > 199) {
++		w.decided = true
++		if !gzippedStatus(code) {
++			w.Header()[gzhttp.HeaderNoCompression] = []string{"1"}
++		}
++	}
++	w.ResponseWriter.WriteHeader(code)
++}
++
++func (w *gzipStatusWriter) Write(p []byte) (int, error) {
++	w.decided = true
++	return w.ResponseWriter.Write(p)
++}
++
++func (w *gzipStatusWriter) FlushError() error {
++	w.decided = true
++	return http.NewResponseController(w.ResponseWriter).Flush()
++}
++
++func (w *gzipStatusWriter) Flush() {
++	_ = w.FlushError()
++}
++
++func (w *gzipStatusWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
++	return http.NewResponseController(w.ResponseWriter).Hijack()
++}
++
++func (w *gzipStatusWriter) Unwrap() http.ResponseWriter {
++	return w.ResponseWriter
++}
+diff --git a/pkg/middlewares/compress/status_test.go b/pkg/middlewares/compress/status_test.go
+new file mode 100644
+index 0000000..c6149b5
+--- /dev/null
++++ b/pkg/middlewares/compress/status_test.go
+@@ -0,0 +1,144 @@
++package compress
++
++import (
++	"cmp"
++	"compress/gzip"
++	"io"
++	"net/http"
++	"net/http/httptest"
++	"strconv"
++	"strings"
++	"testing"
++
++	"github.com/andybalholm/brotli"
++	"github.com/klauspost/compress/gzhttp"
++	"github.com/stretchr/testify/assert"
++	"github.com/stretchr/testify/require"
++	"github.com/traefik/traefik/v3/pkg/config/dynamic"
++	"github.com/traefik/traefik/v3/pkg/middlewares/contenttype"
++	"github.com/traefik/traefik/v3/pkg/testhelpers"
++)
++
++// TestGzipByStatus pins the statuses Render's edge gzips an answer at, read
++// on httpbin-1.onrender.com and go-httpbin.onrender.com on 2026-12-26 (bex
++// w8-routine/529) and named in Cloudflare's compression documentation: 200,
++// 403 and 404, and no other, so a 302, 401, 405, 406, 418 or 500 with a body
++// reaches a client that takes gzip as the app wrote it, with its Vary.
++// Render's proxy's Brotli goes by no status.
++func TestGzipByStatus(t *testing.T) {
++	text := strings.Repeat("bex status probe line\n", 20)
++	brotliGzip := dynamic.Compress{Encodings: []string{brotliName, gzipName}, IncludedContentTypes: []string{"text/html"}, MinResponseBodyBytes: 48}
++	testCases := []struct {
++		desc           string
++		conf           dynamic.Compress
++		acceptEncoding string
++		noOffer        bool
++		// status is the app's WriteHeader, none when 0.
++		status        int
++		interim       int
++		contentLength bool
++		flush         bool
++		body          string
++		wantStatus    int
++		wantEncoding  string
++	}{
++		{desc: "a 200", status: http.StatusOK, wantEncoding: gzipName},
++		{desc: "a body with no WriteHeader", wantStatus: http.StatusOK, wantEncoding: gzipName},
++		{desc: "a 403", status: http.StatusForbidden, wantEncoding: gzipName},
++		{desc: "a 404", status: http.StatusNotFound, wantEncoding: gzipName},
++		{desc: "a 404 with its Content-Length", status: http.StatusNotFound, contentLength: true, wantEncoding: gzipName},
++		{desc: "a 201", status: http.StatusCreated},
++		{desc: "a 202", status: http.StatusAccepted},
++		{desc: "a 301", status: http.StatusMovedPermanently},
++		{desc: "a 302", status: http.StatusFound},
++		{desc: "a 302 with its Content-Length", status: http.StatusFound, contentLength: true},
++		{desc: "a 307", status: http.StatusTemporaryRedirect},
++		{desc: "a 400", status: http.StatusBadRequest},
++		{desc: "a 401", status: http.StatusUnauthorized},
++		{desc: "a 405", status: http.StatusMethodNotAllowed},
++		{desc: "a 406", status: http.StatusNotAcceptable},
++		{desc: "a 410", status: http.StatusGone},
++		{desc: "a 418", status: http.StatusTeapot},
++		{desc: "a 422", status: http.StatusUnprocessableEntity},
++		{desc: "a 500", status: http.StatusInternalServerError},
++		{desc: "a 502", status: http.StatusBadGateway},
++		{desc: "a 503", status: http.StatusServiceUnavailable},
++		{desc: "a 500, flushed", status: http.StatusInternalServerError, flush: true},
++		{desc: "a 200, flushed", status: http.StatusOK, flush: true, wantEncoding: gzipName},
++		{desc: "a 302 after a 103", interim: http.StatusEarlyHints, status: http.StatusFound},
++		{desc: "a 200 after a 103", interim: http.StatusEarlyHints, status: http.StatusOK, wantEncoding: gzipName},
++		{desc: "a 404 under the floor", status: http.StatusNotFound, body: "not found"},
++		{desc: "a 302, no Accept-Encoding", noOffer: true, status: http.StatusFound},
++		{desc: "a 302 to a client that takes Brotli", conf: brotliGzip, acceptEncoding: brotliName, status: http.StatusFound, wantEncoding: brotliName},
++		{desc: "a 302, Brotli configured, to a client that takes gzip", conf: brotliGzip, status: http.StatusFound},
++	}
++
++	for _, test := range testCases {
++		t.Run(test.desc, func(t *testing.T) {
++			t.Parallel()
++
++			body := cmp.Or(test.body, text)
++			next := http.HandlerFunc(func(rw http.ResponseWriter, _ *http.Request) {
++				h := rw.Header()
++				h.Set(contentType, "text/html; charset=utf-8")
++				if test.contentLength {
++					h.Set(contentLength, strconv.Itoa(len(body)))
++				}
++				if test.interim != 0 {
++					rw.WriteHeader(test.interim)
++				}
++				if test.status != 0 {
++					rw.WriteHeader(test.status)
++				}
++				if test.flush {
++					require.NoError(t, http.NewResponseController(rw).Flush())
++					for chunk := range strings.Lines(body) {
++						_, _ = io.WriteString(rw, chunk)
++						require.NoError(t, http.NewResponseController(rw).Flush())
++					}
++					return
++				}
++				_, _ = io.WriteString(rw, body)
++			})
++			conf := test.conf
++			if conf.Encodings == nil {
++				conf = bexEdgeCompress
++			}
++			handler, err := New(t.Context(), next, conf, "testing")
++			require.NoError(t, err)
++			server := httptest.NewServer(contenttype.DisableAutoDetection(handler))
++			t.Cleanup(server.Close)
++
++			req := testhelpers.MustNewRequest(http.MethodGet, server.URL, nil)
++			if !test.noOffer {
++				req.Header.Set(acceptEncoding, cmp.Or(test.acceptEncoding, gzipName))
++			}
++			resp, err := (&http.Transport{DisableCompression: true}).RoundTrip(req)
++			require.NoError(t, err)
++			t.Cleanup(func() { _ = resp.Body.Close() })
++
++			assert.Equal(t, cmp.Or(test.wantStatus, test.status), resp.StatusCode)
++			assert.Equal(t, test.wantEncoding, resp.Header.Get(contentEncoding))
++			assert.Equal(t, []string{acceptEncoding}, resp.Header.Values(vary))
++			assert.NotContains(t, resp.Header, gzhttp.HeaderNoCompression)
++
++			var got io.Reader = resp.Body
++			switch test.wantEncoding {
++			case gzipName:
++				assert.NotEqual(t, strconv.Itoa(len(body)), resp.Header.Get(contentLength))
++				gr, err := gzip.NewReader(resp.Body)
++				require.NoError(t, err)
++				got = gr
++			case brotliName:
++				got = brotli.NewReader(resp.Body)
++			default:
++				if test.contentLength {
++					assert.Equal(t, strconv.Itoa(len(body)), resp.Header.Get(contentLength))
++				}
++			}
++			decoded, err := io.ReadAll(got)
++			require.NoError(t, err)
++			assert.Equal(t, body, string(decoded), "the app's body")
++		})
++	}
++}
