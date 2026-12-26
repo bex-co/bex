@@ -47,7 +47,8 @@ type keyValueOptionsView struct {
 }
 
 // renderKeyValue is the Render-shaped wire response for a single KeyValue —
-// every REST handler below returns this, not a bare KeyValueView, and so does
+// every REST handler below that answers a store returns this, not a bare
+// KeyValueView, and so does
 // every MCP tool that answers one store: the ones Render's MCP server shares
 // (w4/m378) and bex's mutation tools beside them (w36/m981). Verified against the
 // render-oss/cli generated KeyValueDetail type: bex's flat
@@ -294,14 +295,14 @@ func (s *Service) registerDialectREST(mux *http.ServeMux, d restDialect) {
 		return s.KeyValueConnectionInfo(r.Context(), r.PathValue("id"))
 	}, d.connection))
 
-	// Lifecycle verbs return the updated object with 202 Accepted (the operator
-	// converges asynchronously) — matching the App suspend/resume surface.
+	// Lifecycle verbs give Render's answer: 202 Accepted with no body (the pinned
+	// spec declares no content for either, w1/314), as Postgres and services do.
 	lifecycle := func(path string, verb func(context.Context, string) (KeyValueView, error)) {
-		mux.HandleFunc("POST "+base+"/{id}"+path, func(w http.ResponseWriter, r *http.Request) {
+		mux.HandleFunc("POST "+base+"/{id}"+path, core.HandleNoBody(http.StatusAccepted, func(r *http.Request) error {
 			ctx := core.WithConfirm(r.Context(), r.URL.Query().Get("confirm"))
-			kv, err := verb(ctx, r.PathValue("id"))
-			s.respondKeyValue(w, r, http.StatusAccepted, kv, err)
-		})
+			_, err := verb(ctx, r.PathValue("id"))
+			return err
+		}))
 	}
 	lifecycle("/suspend", s.Suspend)
 	lifecycle("/resume", s.Resume)

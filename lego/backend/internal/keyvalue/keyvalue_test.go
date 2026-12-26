@@ -949,51 +949,57 @@ func TestRESTKeyValueConnectionInfoRejectsMissingPublicEdge(t *testing.T) {
 	}
 }
 
+// TestRESTKeyValueSuspendResume: both verbs, on /v1/key-value and its /v1/redis
+// alias, answer Render's empty 202, and the read that follows shows the state.
 func TestRESTKeyValueSuspendResume(t *testing.T) {
-	svc, cl := newService()
-	seedKeyValue(t, cl, "life")
+	for _, base := range []string{"/v1/key-value", "/v1/redis"} {
+		t.Run(base, func(t *testing.T) {
+			svc, cl := newService()
+			seedKeyValue(t, cl, "life")
 
-	w := serveREST(svc, "POST", "/v1/key-value/life/suspend", "")
-	if w.Code != 202 {
-		t.Fatalf("suspend => 202, got %d", w.Code)
-	}
-	var v KeyValueView
-	_ = json.Unmarshal(w.Body.Bytes(), &v)
-	if v.Suspended != core.RenderSuspended {
-		t.Errorf("suspended enum = %q, want %q", v.Suspended, core.RenderSuspended)
-	}
-	if v.Status != "suspended" {
-		t.Errorf("suspend status = %q, want suspended (Render databaseStatus / CLI Status)", v.Status)
-	}
-	var got appv1alpha1.KeyValue
-	_ = cl.Get(context.Background(), client.ObjectKey{Namespace: "default", Name: "life"}, &got)
-	if !got.Spec.Suspended {
-		t.Error("suspend must set spec.suspended on the CR")
-	}
-	// GET must agree with the suspend response — the CLI reads Status here.
-	get := serveREST(svc, "GET", "/v1/key-value/life", "")
-	if get.Code != 200 {
-		t.Fatalf("GET after suspend => 200, got %d", get.Code)
-	}
-	_ = json.Unmarshal(get.Body.Bytes(), &v)
-	if v.Status != "suspended" || v.Suspended != core.RenderSuspended {
-		t.Errorf("GET after suspend status=%q suspended=%q", v.Status, v.Suspended)
-	}
+			verb := func(name string) KeyValueView {
+				t.Helper()
+				w := serveREST(svc, "POST", base+"/life/"+name, "")
+				if w.Code != http.StatusAccepted || w.Body.Len() != 0 || w.Header().Get("Content-Type") != "" {
+					t.Fatalf("%s = %d %q (Content-Type %q), want an empty 202", name, w.Code, w.Body.String(), w.Header().Get("Content-Type"))
+				}
+				// The CLI reads Status here.
+				get := serveREST(svc, "GET", base+"/life", "")
+				if get.Code != http.StatusOK {
+					t.Fatalf("GET after %s = %d, want 200", name, get.Code)
+				}
+				var v KeyValueView
+				if err := json.Unmarshal(get.Body.Bytes(), &v); err != nil {
+					t.Fatalf("GET after %s: %v", name, err)
+				}
+				return v
+			}
 
-	w = serveREST(svc, "POST", "/v1/key-value/life/resume", "")
-	if w.Code != 202 {
-		t.Fatalf("resume => 202, got %d", w.Code)
-	}
-	_ = json.Unmarshal(w.Body.Bytes(), &v)
-	if v.Suspended != core.RenderNotSuspended {
-		t.Errorf("resumed enum = %q, want %q", v.Suspended, core.RenderNotSuspended)
-	}
-	if v.Status == "suspended" {
-		t.Errorf("resume must clear status suspended, got %q", v.Status)
-	}
-	// unknown store => 404.
-	if serveREST(svc, "POST", "/v1/key-value/nope/suspend", "").Code != 404 {
-		t.Error("suspend unknown => 404")
+			if v := verb("suspend"); v.Status != "suspended" || v.Suspended != core.RenderSuspended {
+				t.Errorf("GET after suspend: status=%q suspended=%q", v.Status, v.Suspended)
+			}
+			var got appv1alpha1.KeyValue
+			if err := cl.Get(context.Background(), client.ObjectKey{Namespace: "default", Name: "life"}, &got); err != nil {
+				t.Fatal(err)
+			}
+			if !got.Spec.Suspended {
+				t.Error("suspend must set spec.suspended on the CR")
+			}
+			if v := verb("resume"); v.Status == "suspended" || v.Suspended != core.RenderNotSuspended {
+				t.Errorf("GET after resume: status=%q suspended=%q", v.Status, v.Suspended)
+			}
+
+			// An unknown store keeps the JSON 404.
+			for _, name := range []string{"suspend", "resume"} {
+				w := serveREST(svc, "POST", base+"/nope/"+name, "")
+				var body struct {
+					Message string `json:"message"`
+				}
+				if err := json.Unmarshal(w.Body.Bytes(), &body); w.Code != http.StatusNotFound || err != nil || body.Message == "" {
+					t.Errorf("%s unknown = %d %q, want a JSON 404", name, w.Code, w.Body.String())
+				}
+			}
+		})
 	}
 }
 

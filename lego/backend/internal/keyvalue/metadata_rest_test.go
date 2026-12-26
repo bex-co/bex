@@ -103,7 +103,8 @@ func assertNonEmptyString(t *testing.T, step string, body map[string]any, key st
 
 // TestRESTKeyValueMetadataParity_Present exercises create/list/get/update/
 // suspend/resume with a resolvable owner and a configured region + dashboard
-// base URL, and checks owner/region/dashboardUrl/updatedAt on every one.
+// base URL, and checks owner/region/dashboardUrl/updatedAt on every one (after
+// suspend and resume, which answer no body, on the read that follows).
 func TestRESTKeyValueMetadataParity_Present(t *testing.T) {
 	svc, _ := newService()
 	svc.Workspace = fakeWorkspace{"user-a": "tea-a"}
@@ -159,13 +160,13 @@ func TestRESTKeyValueMetadataParity_Present(t *testing.T) {
 	if suspendRec.Code != http.StatusAccepted {
 		t.Fatalf("suspend => %d: %s", suspendRec.Code, suspendRec.Body.String())
 	}
-	check("suspend", decodeMap(t, suspendRec.Body.Bytes()))
+	check("get after suspend", decodeMap(t, serveREST(svc, "GET", "/v1/key-value/"+id, "").Body.Bytes()))
 
 	resumeRec := serveREST(svc, "POST", "/v1/key-value/"+id+"/resume", "")
 	if resumeRec.Code != http.StatusAccepted {
 		t.Fatalf("resume => %d: %s", resumeRec.Code, resumeRec.Body.String())
 	}
-	check("resume", decodeMap(t, resumeRec.Body.Bytes()))
+	check("get after resume", decodeMap(t, serveREST(svc, "GET", "/v1/key-value/"+id, "").Body.Bytes()))
 }
 
 // TestRESTKeyValueMetadataParity_OmittedWhenUnresolved is the omission half:
@@ -217,11 +218,11 @@ func TestRESTKeyValueMetadataParity_OmittedWhenUnresolved(t *testing.T) {
 	if suspendRec.Code != http.StatusAccepted {
 		t.Fatalf("suspend => %d: %s", suspendRec.Code, suspendRec.Body.String())
 	}
-	check("suspend", decodeMap(t, suspendRec.Body.Bytes()))
+	check("get after suspend", decodeMap(t, serveREST(svc, "GET", "/v1/key-value/"+id, "").Body.Bytes()))
 
 	resumeRec := serveREST(svc, "POST", "/v1/key-value/"+id+"/resume", "")
 	if resumeRec.Code != http.StatusAccepted {
 		t.Fatalf("resume => %d: %s", resumeRec.Code, resumeRec.Body.String())
 	}
-	check("resume", decodeMap(t, resumeRec.Body.Bytes()))
+	check("get after resume", decodeMap(t, serveREST(svc, "GET", "/v1/key-value/"+id, "").Body.Bytes()))
 }

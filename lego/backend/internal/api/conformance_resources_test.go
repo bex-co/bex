@@ -47,11 +47,15 @@ import (
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/postgres"
 	"github.com/bex-co/bex/lego/backend/internal/projects"
+	"github.com/bex-co/bex/lego/backend/internal/rendertest"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 	"github.com/bex-co/bex/lego/backend/internal/webhooks"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
+// conformDo serves one request, checks its status, and fails a success that
+// carries a body where Render's operation documents none. rendertest.Validate
+// allows such a body on purpose (w1/314).
 func conformDo(t *testing.T, h http.Handler, method, path, body string, wantStatus int) *httptest.ResponseRecorder {
 	t.Helper()
 	var req *http.Request
@@ -66,6 +70,12 @@ func conformDo(t *testing.T, h http.Handler, method, path, body string, wantStat
 	h.ServeHTTP(w, req)
 	if w.Code != wantStatus {
 		t.Fatalf("%s %s = %d (want %d): %s", method, path, w.Code, wantStatus, w.Body.String())
+	}
+	if route := rendertest.Load(t).Route(req); route != nil && w.Code >= 200 && w.Code < 300 && w.Body.Len() > 0 {
+		if documented := route.Operation.Responses.Status(w.Code); documented != nil && len(documented.Value.Content) == 0 {
+			t.Fatalf("%s %s = %d with a %d-byte body, but Render's %s documents none: %s",
+				method, path, w.Code, w.Body.Len(), route.Operation.OperationID, w.Body.String())
+		}
 	}
 	return w
 }
@@ -1462,6 +1472,8 @@ func TestRenderConformanceCoreWritesAndDatastores(t *testing.T) {
 	// Key Value suspend, resume, delete.
 	conformDo(t, h, http.MethodPost, "/v1/key-value/kv-ops/suspend", "", http.StatusAccepted)
 	conformDo(t, h, http.MethodPost, "/v1/key-value/kv-ops/resume", "", http.StatusAccepted)
+	conformDo(t, h, http.MethodPost, "/v1/redis/kv-ops/suspend", "", http.StatusAccepted)
+	conformDo(t, h, http.MethodPost, "/v1/redis/kv-ops/resume", "", http.StatusAccepted)
 	conformDo(t, h, http.MethodDelete, "/v1/key-value/kv-ops", "", http.StatusNoContent)
 
 	// Postgres insights, export, failover, restart, suspend, resume, delete.
