@@ -953,7 +953,8 @@ func stagedPod(o Options, awsImage string, uploadEnv []corev1.EnvVar, stage core
 		VolumeMounts: []corev1.VolumeMount{
 			{Name: outVolume, MountPath: outMount, ReadOnly: true},
 		},
-		Resources: modestResources(),
+		SecurityContext: siteSecurityContext(),
+		Resources:       modestResources(),
 	}
 	podSpec := corev1.PodSpec{
 		// No legacy Docker-link env vars (w4/m123) — a platform maintenance pod.
@@ -1130,11 +1131,34 @@ func uploadSecurityContext() *corev1.SecurityContext {
 		RunAsGroup:               new(int64(0)),
 		AllowPrivilegeEscalation: new(false),
 		ReadOnlyRootFilesystem:   new(true),
-		Capabilities: &corev1.Capabilities{Drop: []corev1.Capability{
-			"AUDIT_WRITE", "CHOWN", "FOWNER", "FSETID", "KILL", "MKNOD", "NET_BIND_SERVICE",
-			"NET_RAW", "SETFCAP", "SETGID", "SETPCAP", "SETUID", "SYS_CHROOT",
-		}},
+		Capabilities:             keepCapabilities("DAC_OVERRIDE"),
 	}
+}
+
+// siteSecurityContext is the context of the steps that run a shell or CLI
+// from an image not bex's own: extract, clone, fetch and aws-cli's upload.
+// None may gain privileges past those it starts with, and each keeps only
+// the default capabilities that copying a site needs whatever its files'
+// owners and modes: CHOWN and FOWNER, without which cp -a run as root fails
+// on a file another user owns, and DAC_OVERRIDE, which reads it. The user is
+// the image's own, which for extract is the tenant's to name; one that is
+// not root holds no capability at all.
+func siteSecurityContext() *corev1.SecurityContext {
+	return &corev1.SecurityContext{
+		AllowPrivilegeEscalation: new(false),
+		Capabilities:             keepCapabilities("CHOWN", "DAC_OVERRIDE", "FOWNER"),
+	}
+}
+
+// keepCapabilities drops every capability a container runtime grants by
+// default but kept. The dropped ones are named, not ALL with kept added back:
+// bex-build-job-shape admits no added capability.
+func keepCapabilities(kept ...corev1.Capability) *corev1.Capabilities {
+	drop := []corev1.Capability{
+		"AUDIT_WRITE", "CHOWN", "DAC_OVERRIDE", "FOWNER", "FSETID", "KILL", "MKNOD",
+		"NET_BIND_SERVICE", "NET_RAW", "SETFCAP", "SETGID", "SETPCAP", "SETUID", "SYS_CHROOT",
+	}
+	return &corev1.Capabilities{Drop: slices.DeleteFunc(drop, func(c corev1.Capability) bool { return slices.Contains(kept, c) })}
 }
 
 // fetchContainer stages a retained publication (w4/m197): download the
@@ -1164,7 +1188,8 @@ aws s3 sync "$SOURCE_URI" ` + outMount + ` --endpoint-url "$ENDPOINT" --no-progr
 		VolumeMounts: []corev1.VolumeMount{
 			{Name: outVolume, MountPath: outMount},
 		},
-		Resources: modestResources(),
+		SecurityContext: siteSecurityContext(),
+		Resources:       modestResources(),
 	}
 }
 
@@ -1209,6 +1234,7 @@ cp -a "$PUBLISH_PATH"/. ` + outMount + `/
 		Command:                  []string{"sh", "-c", script},
 		Env:                      []corev1.EnvVar{{Name: "PUBLISH_PATH", Value: o.PublishPath}},
 		VolumeMounts:             mounts,
+		SecurityContext:          siteSecurityContext(),
 		Resources:                modestResources(),
 		TerminationMessagePolicy: extractTerminationPolicy,
 	}
@@ -1364,7 +1390,8 @@ cp -a . ` + outMount + `/ || fail $? "the publish directory \"$SRC_DIR\" exists 
 		VolumeMounts: []corev1.VolumeMount{
 			{Name: outVolume, MountPath: outMount},
 		},
-		Resources: modestResources(),
+		SecurityContext: siteSecurityContext(),
+		Resources:       modestResources(),
 	}
 }
 

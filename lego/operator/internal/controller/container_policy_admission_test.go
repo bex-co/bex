@@ -692,6 +692,11 @@ var _ = Describe("Application container policy admission", func() {
 				filesJob = job
 			}
 		}
+		// Every Job a static site's publish and purge dispatch there passes too.
+		for _, shape := range admissionPublishJobShapes(shapeOpts.Namespace, workspace) {
+			Expect(operator.Create(ctx, admissionFreshWorkload(shape.job), client.DryRunAll)).To(Succeed(), "operator's "+shape.name)
+			Expect(shapeAuthor.Create(ctx, admissionFreshWorkload(shape.job), client.DryRunAll)).To(Succeed(), shape.name+" from another author")
+		}
 		// The projection may carry Secrets alone: a ServiceAccount token or the
 		// downward API would reach past the disabled token automount. The
 		// operator policies admit both sources, so admissionPrivilegePaths
@@ -959,6 +964,39 @@ func admissionBuildJobShapes(base build.Options) []admissionBuildJobShape {
 		{"build source with secret files", buildOnly},
 		{"Dockerfile build with build secrets", dockerfile},
 		{"native build with every credential and the cache", everything},
+	}
+}
+
+// admissionPublishJobShape is one Job the static-site publish plane dispatches.
+type admissionPublishJobShape struct {
+	name string
+	job  *batchv1.Job
+}
+
+// admissionPublishJobShapes covers every source a publish stages a site from
+// (the built image, a clone, a retained publication), each with bex's own
+// image and with aws-cli alone, and the purge.
+func admissionPublishJobShapes(namespace, workspace string) []admissionPublishJobShape {
+	base := publish.Options{
+		AppID: "site", AppUID: "uid-site", Workspace: workspace, AppNamespace: workspace, Namespace: namespace, Revision: "rev-2", PublishPath: "out",
+		Store: publish.Store{Bucket: "static", Endpoint: "https://s3.example.invalid", Region: "eu-central-2", Secret: "static-upload"},
+	}
+	built, cloned, retained := base, base, base
+	built.Image, built.PullSecret, built.VerifyImage = "zot.bex-registry.svc:5000/site:gen-2", "bex-registry-pull", true
+	cloned.Repo, cloned.CloneSecret = "https://github.com/bex-co/site", "site-clone"
+	retained.SourcePrefix = workspace + "/site/rev-1/"
+	withHelper := func(o publish.Options) *batchv1.Job {
+		o.HelperImage = "ghcr.io/bex-co/bex:test"
+		return publish.PublishJob(o)
+	}
+	return []admissionPublishJobShape{
+		{"publish of a built image", withHelper(built)},
+		{"publish of a clone", withHelper(cloned)},
+		{"restore of a retained publication", withHelper(retained)},
+		{"publish of a built image with aws-cli", publish.PublishJob(built)},
+		{"publish of a clone with aws-cli", publish.PublishJob(cloned)},
+		{"restore of a retained publication with aws-cli", publish.PublishJob(retained)},
+		{"purge", publish.PurgeJob("site", "uid-site", workspace, workspace, base.Store, namespace, "bex-registry-pull", "")},
 	}
 }
 

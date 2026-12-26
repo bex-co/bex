@@ -204,24 +204,82 @@ func TestNoHelperImageLeavesThePublishJobAsItWas(t *testing.T) {
 	}
 }
 
-// The step keeps the bex-build Job admission shape (deploy/gitops/base/
-// operator-workload-admission.yaml): emptyDir volumes only, no escalation, no
-// added capability.
-func TestTheVariantsStepSatisfiesTheBuildJobShapePolicy(t *testing.T) {
-	pod := variantsJob(testOptions())
-	for _, v := range pod.Volumes {
-		if v.EmptyDir == nil {
-			t.Errorf("volume %q is not an emptyDir", v.Name)
+// publishPods is the pod of every Job a publish can dispatch, by source and
+// uploader, and the purge's.
+func publishPods() map[string]corev1.PodSpec {
+	clone := testOptions()
+	clone.Image, clone.Repo, clone.CloneSecret = "", "https://github.com/bex-co/site", "web-clone"
+	pods := map[string]corev1.PodSpec{
+		"purge": PurgeJob("mysite", "uid-mysite", "", "", testOptions().Store, "bex-build", "", "").Spec.Template.Spec,
+	}
+	for source, o := range map[string]Options{"extract": testOptions(), "clone": clone, "retained": retainedOptions()} {
+		pods[source] = PublishJob(o).Spec.Template.Spec
+		pods[source+" with bex's image"] = variantsJob(o)
+	}
+	return pods
+}
+
+// Every step of every publish pod keeps the bex-build Job admission shape
+// (deploy/gitops/base/operator-workload-admission.yaml): emptyDir volumes
+// only, the pod user namespace, RuntimeDefault seccomp, and in each step a
+// context of its own that refuses privilege escalation and adds nothing.
+func TestEveryPublishStepIsRestricted(t *testing.T) {
+	for name, pod := range publishPods() {
+		t.Run(name, func(t *testing.T) {
+			for _, v := range pod.Volumes {
+				if v.EmptyDir == nil {
+					t.Errorf("volume %q is not an emptyDir", v.Name)
+				}
+			}
+			if pod.HostUsers == nil || *pod.HostUsers || pod.SecurityContext == nil || pod.SecurityContext.SeccompProfile == nil {
+				t.Error("the pod lost its user namespace or RuntimeDefault seccomp")
+			}
+			for _, c := range append(slices.Clone(pod.InitContainers), pod.Containers...) {
+				sc := c.SecurityContext
+				if sc == nil || sc.AllowPrivilegeEscalation == nil || *sc.AllowPrivilegeEscalation {
+					t.Errorf("container %q does not refuse privilege escalation: %+v", c.Name, sc)
+					continue
+				}
+				if sc.Privileged != nil && *sc.Privileged || sc.Capabilities == nil || len(sc.Capabilities.Add) > 0 || len(sc.Capabilities.Drop) == 0 {
+					t.Errorf("container %q is privileged, adds capabilities or drops none: %+v", c.Name, sc)
+				}
+			}
+		})
+	}
+}
+
+// The steps that copy a site in an image not bex's own run as that image's
+// user and keep the three default capabilities the copy needs, whoever owns
+// the site's files: without CHOWN or FOWNER, cp -a run as root fails on
+// another user's file (COPY --chown), and without DAC_OVERRIDE neither it nor
+// aws-cli reads one only its owner may.
+func TestTheStepsThatCopyASiteKeepWhatACopyNeeds(t *testing.T) {
+	kept := []corev1.Capability{"CHOWN", "DAC_OVERRIDE", "FOWNER"}
+	steps := 0
+	for name, pod := range publishPods() {
+		for _, c := range append(slices.Clone(pod.InitContainers), pod.Containers...) {
+			if c.Image == testHelperImage || name == "purge" {
+				continue
+			}
+			steps++
+			sc := c.SecurityContext
+			if sc == nil || sc.Capabilities == nil {
+				t.Errorf("%s: container %q has no context of its own", name, c.Name)
+				continue
+			}
+			if sc.RunAsUser != nil || sc.RunAsGroup != nil || sc.RunAsNonRoot != nil {
+				t.Errorf("%s: container %q overrides its image's user: %+v", name, c.Name, sc)
+			}
+			drop := sc.Capabilities.Drop
+			if len(drop) != 11 || slices.Contains(drop, "ALL") || slices.ContainsFunc(kept, func(k corev1.Capability) bool { return slices.Contains(drop, k) }) {
+				t.Errorf("%s: container %q drops %v, want every default capability but %v", name, c.Name, drop, kept)
+			}
 		}
 	}
-	if pod.HostUsers == nil || *pod.HostUsers || pod.SecurityContext == nil || pod.SecurityContext.SeccompProfile == nil {
-		t.Error("the publish pod lost its user namespace or RuntimeDefault seccomp")
-	}
-	for _, c := range append(slices.Clone(pod.InitContainers), pod.Containers...) {
-		if sc := c.SecurityContext; sc != nil && (sc.Privileged != nil && *sc.Privileged ||
-			sc.AllowPrivilegeEscalation != nil && *sc.AllowPrivilegeEscalation || sc.Capabilities != nil && len(sc.Capabilities.Add) > 0) {
-			t.Errorf("container %q is privileged, escalates or adds capabilities", c.Name)
-		}
+	// extract, clone and fetch, each with its upload, then extract and clone
+	// before bex's steps.
+	if steps != 8 {
+		t.Errorf("checked %d steps, want 8", steps)
 	}
 }
 
