@@ -54,6 +54,9 @@ describe("isNavItemActive", () => {
     it.each([
       "/billing",
       "/billing/update-plan",
+      "/i",
+      "/usage",
+      "/pending-invoice",
       "/i/in_123/view",
       "/usage/in_123/view",
       "/pending-invoice/November/2026/view",

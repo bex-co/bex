@@ -4,6 +4,23 @@
 
 import { isFailedDeployStatus } from "@/features/deploys/lib/deploy-status";
 
+const FAILED_TYPES = new Set([
+  "image_pull_failed",
+  "artifact_fetch_failed",
+  "pipeline_minutes_exhausted",
+  "server_failed",
+  "server_hardware_failure",
+  "service_disk_usage_high",
+]);
+const SUCCEEDED_TYPES = new Set(["zero_downtime_redeploy_ended"]);
+const STARTED_TYPES = new Set([
+  "deploy_started",
+  "zero_downtime_redeploy_started",
+  "build_started",
+  "pre_deploy_started",
+  "initial_deploy_hook_started",
+]);
+
 export function eventIconClass(
   type: string,
   status: string,
@@ -12,30 +29,19 @@ export function eventIconClass(
   if (
     isFailedDeployStatus(status) ||
     factStatus === "failed" ||
-    type === "image_pull_failed" ||
-    type === "artifact_fetch_failed" ||
-    type === "pipeline_minutes_exhausted" ||
-    type === "server_failed" ||
-    type === "server_hardware_failure" ||
-    type === "service_disk_usage_high"
+    FAILED_TYPES.has(type)
   ) {
     return "bg-destructive/10 text-destructive";
   }
   if (
     factStatus === "succeeded" ||
     (type === "deploy_ended" && status === "live") ||
-    type === "zero_downtime_redeploy_ended"
+    SUCCEEDED_TYPES.has(type)
   ) {
     // The Live badge's own green, so a success reads in one colour.
     return "bg-primary/10 text-primary";
   }
-  if (
-    type === "deploy_started" ||
-    type === "zero_downtime_redeploy_started" ||
-    type === "build_started" ||
-    type === "pre_deploy_started" ||
-    type === "initial_deploy_hook_started"
-  ) {
+  if (STARTED_TYPES.has(type)) {
     // Under way, not yet a success: the foreground, not green.
     return "bg-muted text-foreground";
   }
