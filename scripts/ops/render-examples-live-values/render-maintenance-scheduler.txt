@@ -1,0 +1,12 @@
+# render-examples/render-maintenance-scheduler at b09cd65ad62e (main), read 2026-12-25.
+# Placeholders and harmless configuration only, never a real credential: the
+# value rule in docs/render-artifacts/render-examples-live.md, section "How the
+# 20 templates were chosen and how values are assigned".
+# render.yaml's own examples for the window, its default mode, and Slack left
+# off ("Set both to turn Slack on; leave both empty for off").
+maintenance-scheduler:RENDER_API_KEY=bex-placeholder-not-a-key
+maintenance-scheduler:MAINTENANCE_WINDOW=sat,sun 02:00-05:00
+maintenance-scheduler:MAINTENANCE_TIMEZONE=America/New_York
+maintenance-scheduler:MODE=notify
+maintenance-scheduler:SLACK_BOT_TOKEN=
+maintenance-scheduler:SLACK_CHANNEL=

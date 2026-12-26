@@ -1,0 +1,11 @@
+# render-examples/render-ecr-oidc at e072daf9dc87 (main), read 2026-12-25.
+# Placeholders and harmless configuration only, never a real credential: the
+# value rule in docs/render-artifacts/render-examples-live.md, section "How the
+# 20 templates were chosen and how values are assigned".
+# render.yaml: "Set both to turn Slack on; leave both empty for off."
+ecr-token-refresh:AWS_ROLE_ARN=arn:aws:iam::000000000000:role/bex-placeholder
+ecr-token-refresh:AWS_REGION=us-west-2
+ecr-token-refresh:RENDER_API_KEY=bex-placeholder-not-a-key
+ecr-token-refresh:RENDER_WORKSPACE_ID=tea-bexplaceholder000000
+ecr-token-refresh:SLACK_BOT_TOKEN=
+ecr-token-refresh:SLACK_CHANNEL=

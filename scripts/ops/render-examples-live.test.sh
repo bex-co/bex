@@ -78,6 +78,8 @@ if scenario == "long-name":
     resources[0]["name"] = "wrapped-for-linkedin-sc-74a57f"
 if scenario.startswith("searxng"):
     resources[0]["name"] = "searxng"
+if scenario.startswith("ran"):
+    resources.append({"id": "crn-job", "name": "job", "type": "cron_job"})
 code, body, headers = 404, {"message": "not found"}, {}
 
 if method == "DELETE":
@@ -158,6 +160,12 @@ elif path == "/v1/cron-jobs/crn-guide/runs" and method == "POST":
     code, body = 200, {"id": "crnrun-1", "status": "pending"}
 elif path == "/v1/cron-jobs/crn-guide/runs/crnrun-1":
     code, body = 200, {"id": "crnrun-1", "status": "successful"}
+elif path == "/v1/cron-jobs/crn-job/runs" and method == "POST":
+    code, body = 200, {"id": "crnrun-2", "status": "pending"}
+elif path == "/v1/cron-jobs/crn-job/runs/crnrun-2":
+    # A run that needs the credential a placeholder stands in for fails.
+    st = "canceled" if scenario == "ran-canceled" else "unsuccessful"
+    code, body = 200, {"id": "crnrun-2", "status": st if count("crnrun-2") > 1 else "running"}
 elif path.endswith("/events"):
     code, body = 200, [{"event": {"type": "deploy_ended",
                                   "details": {"failureReason": "Container exited shortly after start (last exit code 1)"}}}]
@@ -197,6 +205,8 @@ elif path == "/v1/logs":
         logs = {"worker": ["worker ready."], "deploy-failed": ["== Sinatra has ended his set (crowd applauds)"],
                 "values-leak": ["Error: the provider refused key bex-test-value-0001 (401)"],
                 "guide-cron": ["Hello World from Render!"],
+                "ran": ["INFO mode: notify", "ERROR GET /maintenance -> HTTP 401"],
+                "ran-canceled": ["INFO mode: notify"],
                 "guide-db-leak": ["Error: password authentication failed for bex-db-secret-9999"]}
         code, body = 200, {"logs": [{"message": m} for m in logs.get(scenario, [])]}
 elif url == "https://web.test/":
@@ -301,6 +311,16 @@ expect "an http and a log check pass" 0 "fixture-w live - 2 resource(s)" "type=a
 CHECKS='log wrk never logged' run worker fixture-w
 expect "a log line that never comes fails the check" 1 'fixture-w failed check wrk: the app log never showed "never logged"'
 cleaned "a failed log check"
+
+CHECKS='ran job mode: notify' run ran fixture-r
+expect "a ran check passes on a run that ended unsuccessful once its log shows the text" 0 "fixture-r live - 2 resource(s)" \
+  "POST https://api.test/v1/cron-jobs/crn-job/runs" "type=app&text=mode%3A%20notify"
+CHECKS='ran job never logged' run ran fixture-r
+expect "a ran check fails when the run never logs the text" 1 'fixture-r failed check job: the app log never showed "never logged"'
+CHECKS='ran job mode: notify' run ran-canceled fixture-r
+expect "a ran check fails on a canceled run" 1 'fixture-r failed check job: /v1/cron-jobs/crn-job/runs/crnrun-2 ended canceled'
+CHECKS='cron job' run ran fixture-r
+expect "a cron check still fails on a run that ended unsuccessful" 1 'fixture-r failed check job: /v1/cron-jobs/crn-job/runs/crnrun-2 ended unsuccessful'
 
 CHECKS='http web / Hello' run shared-name fixture-s
 expect "a check finds the service when a database shares its name" 0 "fixture-s live - 2 resource(s)" \

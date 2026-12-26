@@ -1,0 +1,8 @@
+# render-examples/screenshot-to-code-render at d2d6cacddff9 (main), read 2026-12-25.
+# Placeholders and harmless configuration only, never a real credential: the
+# value rule in docs/render-artifacts/render-examples-live.md, section "How the
+# 20 templates were chosen and how values are assigned".
+screenshot-to-code:OPENAI_API_KEY=bex-placeholder-not-a-key
+screenshot-to-code:ANTHROPIC_API_KEY=bex-placeholder-not-a-key
+screenshot-to-code:GEMINI_API_KEY=bex-placeholder-not-a-key
+screenshot-to-code:REPLICATE_API_KEY=bex-placeholder-not-a-key

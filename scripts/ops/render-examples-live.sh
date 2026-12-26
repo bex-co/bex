@@ -513,6 +513,12 @@ fi
 #                                  rule took effect
 #   log <service> <text>           the service's app log shows text
 #   cron <service>                 a triggered run ends successful
+#   ran <service> <text>           a triggered run ends, successful or not,
+#                                  and the service's app log shows text: a
+#                                  cron job whose run needs the third-party
+#                                  credential a placeholder stands in for, so
+#                                  the check is that it started and read its
+#                                  values
 #   peer <service> [<protocol>:]<port>[/<path>] [text]
 #                                  a peer in the same workspace connects to the
 #                                  private service's internal host on port, and
@@ -728,6 +734,16 @@ checks_for() {
     # /healthz. It is on only once the app reached its Key Value at boot, so the
     # 429 is the template working: without the Key Value, / answers 200.
     searxng-render) printf '%s\n' 'http searxng /healthz OK' 'status searxng / 429 Too Many Requests' ;;
+    # --- asked-for-values templates the weekly run met as changed ---------
+    # Caddy asks for the password on every path but /healthz, which reaches
+    # the backend's status page.
+    screenshot-to-code-render)
+      printf '%s\n' 'http screenshot-to-code /healthz Your backend is running correctly' 'status screenshot-to-code / 401'
+      ;;
+    # Both runs call api.render.com with the placeholder RENDER_API_KEY, which
+    # it refuses, so the check is the line each logs once it read its values.
+    render-maintenance-scheduler) echo 'ran maintenance-scheduler mode: notify' ;;
+    render-ecr-oidc) echo 'ran ecr-token-refresh [ecr-refresh] FAILED while' ;;
     # --- asked-for-values templates that opt out of previews, and older ones (w22/m962)
     9router-render-template)
       # Remote API calls without a dashboard key are refused (README).
@@ -1356,10 +1372,14 @@ peer_check() {
 
 run_until_done() {
   # run_until_done GET-PATH OK-STATUS: poll a cron run to a terminal state.
+  # OK-STATUS `ended` accepts a run that finished, successful or not.
   local st
   while :; do
     api GET "$1"
     st="$(body '.status // empty')"
+    if [ "$2" = ended ]; then
+      case "$st" in successful | unsuccessful | failed) return 0 ;; esac
+    fi
     case "$st" in
       "$2") return 0 ;;
       unsuccessful | failed | canceled)
@@ -1466,6 +1486,15 @@ while IFS= read -r check; do
         fail check "$svc: triggering a run answered $status: $(error_text)"
       fi
       run_until_done "/v1/cron-jobs/$id/runs/$run_id" successful || fail check "$svc: $check_detail"
+      ;;
+    ran)
+      api POST "/v1/cron-jobs/$id/runs"
+      run_id="$(body '.id // empty')"
+      if [[ "$status" != 2* ]] || [ -z "$run_id" ]; then
+        fail check "$svc: triggering a run answered $status: $(error_text)"
+      fi
+      run_until_done "/v1/cron-jobs/$id/runs/$run_id" ended || fail check "$svc: $check_detail"
+      retry "$check_window" log_check "$id" "$rest" || fail check "$svc: $check_detail"
       ;;
     peer)
       read -r target text <<<"$rest"
