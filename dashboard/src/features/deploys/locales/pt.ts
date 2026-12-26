@@ -378,6 +378,8 @@ const ptDeploys: Record<string, string> = {
   "deploys.noticeRolledBackTo": "Rollback para {deploy}",
   "deploys.noticeBuildGone":
     "O rollback não está disponível porque este build não existe mais.",
+  "deploys.noticeSettingsGone":
+    "O rollback não está disponível porque as variáveis de ambiente, os arquivos secretos e os comandos deste deploy não estão mais armazenados.",
   "deploys.noticeSyncedFrom": "Sincronizado de {blueprint}",
   "deploys.noticeCanceledByYou": "Cancelado por você",
   "deploys.noticeCanceledByYouViaApi": "Cancelado por você via API",

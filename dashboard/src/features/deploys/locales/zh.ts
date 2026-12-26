@@ -345,6 +345,8 @@ const zhDeploys: Record<string, string> = {
   "deploys.noticeMaintenance": "bex 会定期执行零停机维护，以确保平台的可靠性。",
   "deploys.noticeRolledBackTo": "已回滚至 {deploy}",
   "deploys.noticeBuildGone": "此构建已不存在，无法回滚。",
+  "deploys.noticeSettingsGone":
+    "此部署的环境变量、机密文件和命令已不再保存，无法回滚。",
   "deploys.noticeSyncedFrom": "同步自 {blueprint}",
   "deploys.noticeCanceledByYou": "已由你取消",
   "deploys.noticeCanceledByYouViaApi": "已由你通过 API 取消",

@@ -66,11 +66,11 @@ type RollbackComparison struct {
 // ComparedDeploy is one side of the comparison.
 type ComparedDeploy struct {
 	ID string
-	// Snapshot is nil when the release's record is missing (reclaimed past the
-	// retained window, or older than the records) or predates record version
-	// 1. Render shows "Unable to load configuration…" then, as bex does. A
-	// static site's side is the environment its published files were built
-	// with (staticBuildGeneration).
+	// Snapshot is nil when the release's record is missing (no longer kept, or
+	// older than the records) or predates record version 1. Render shows
+	// "Unable to load configuration…" then, as bex does. A static site's side
+	// is the environment its published files were built with
+	// (staticBuildGeneration).
 	Snapshot *ServiceConfigSnapshot
 }
 

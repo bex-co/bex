@@ -1311,6 +1311,12 @@ const enDeploys: Record<string, TranslationEntry> = {
     description:
       "Deploy page Notices (w1/m659, Render's DeployContainer): a past deploy whose build is no longer stored",
   },
+  "deploys.noticeSettingsGone": {
+    message:
+      "Rollback is not available because this deploy's environment variables, secret files and commands are no longer stored.",
+    description:
+      "Deploy page Notices: a past deploy whose build is stored and whose settings are not (bex's own entry, w34-routine/653)",
+  },
   "deploys.noticeSyncedFrom": {
     message: "Synced from {blueprint}",
     description:

@@ -175,6 +175,7 @@ func TestRollbackCopiesCommitFromTarget(t *testing.T) {
 	svc, _ := newService(ds, repoApp("web", "srv-1", "main"))
 	svc.Commits = resolver
 
+	recordLiveReleases(t, svc)
 	rb, err := svc.Rollback(context.Background(), "web", target.ID)
 	if err != nil {
 		t.Fatalf("Rollback: %v", err)

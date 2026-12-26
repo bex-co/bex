@@ -282,12 +282,14 @@ var _ = Describe("Server pod-template defaults (w7/m84)", func() {
 		// trigger waits behind its rollout (w4/635), then the pod template it runs, so a
 		// later cancel can restore it verbatim instead of re-projecting the saved spec
 		// (w1/m152 t002). It is one Secret per release — never per reconcile, which the
-		// steady-state check below pins.
+		// steady-state check below pins. The outgoing release's record is marked once as
+		// one that went live, a rollback target (markServedRecord, w34-routine/653).
 		Expect(rec.sorted()).To(Equal([]string{
 			"create Secret/" + name + "-podtemplate-r2",
+			"patch Secret/" + name + "-podtemplate-r1",
 			"update Deployment/" + name,
 			"update Secret/" + name + "-podtemplate-r2",
-		}), "a real image change must produce one Deployment write, plus that release's record, and nothing else")
+		}), "a real image change must produce one Deployment write, plus the two releases' records, and nothing else")
 
 		rec.reset()
 		_, err = run()

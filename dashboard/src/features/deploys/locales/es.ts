@@ -377,6 +377,8 @@ const esDeploys: Record<string, string> = {
   "deploys.noticeRolledBackTo": "Revertido a {deploy}",
   "deploys.noticeBuildGone":
     "La reversión no está disponible porque este build ya no existe.",
+  "deploys.noticeSettingsGone":
+    "La reversión no está disponible porque las variables de entorno, los archivos secretos y los comandos de este despliegue ya no están almacenados.",
   "deploys.noticeSyncedFrom": "Sincronizado desde {blueprint}",
   "deploys.noticeCanceledByYou": "Cancelado por ti",
   "deploys.noticeCanceledByYouViaApi": "Cancelado por ti mediante la API",

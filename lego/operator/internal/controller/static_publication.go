@@ -180,8 +180,8 @@ func (r *AppReconciler) writeStaticPublicationRecord(ctx context.Context, app *a
 		if rec.Labels == nil {
 			rec.Labels = map[string]string{}
 		}
-		rec.Labels[snapshotOfLabel] = k8sname.Fit(app.Name + "-static")
-		rec.Labels[snapshotGenerationLabel] = strconv.FormatInt(generation, 10)
+		rec.Labels[appv1alpha1.ReleaseSnapshotOfLabel] = k8sname.Fit(app.Name + "-static")
+		rec.Labels[appv1alpha1.ReleaseSnapshotGenerationLabel] = strconv.FormatInt(generation, 10)
 		rec.Data = map[string][]byte{appv1alpha1.StaticPublicationPrefixKey: []byte(prefix)}
 		if settings != "" {
 			rec.Data[staticPublicationSettingsKey] = []byte(settings)
@@ -221,7 +221,7 @@ func (r *AppReconciler) latchStaticPublishEvidence(ctx context.Context, app *app
 	}
 	var records corev1.SecretList
 	if err := r.uncachedSecretClient().List(ctx, &records, client.InNamespace(app.Namespace),
-		client.MatchingLabels{snapshotOfLabel: k8sname.Fit(app.Name + "-static")}); err != nil {
+		client.MatchingLabels{appv1alpha1.ReleaseSnapshotOfLabel: k8sname.Fit(app.Name + "-static")}); err != nil {
 		return fmt.Errorf("list static publication records: %w", err)
 	}
 	traced := slices.ContainsFunc(records.Items, func(rec corev1.Secret) bool { return metav1.IsControlledBy(&rec, app) })

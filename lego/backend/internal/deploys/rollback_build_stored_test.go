@@ -54,6 +54,7 @@ func storedBuildFixture(t *testing.T) (svc *Service, ds *fakeStore, app *appv1al
 	prev = liveDeploy(t, ds, "srv-1", "", 2, clusterRepo+":gen-2@"+digestPrev)
 	live = liveDeploy(t, ds, "srv-1", "", 3, clusterRepo+":gen-3@"+digestLive)
 	svc, _ = newService(ds, app)
+	recordLiveReleases(t, svc)
 	return svc, ds, app, mustDeploy(t, ds, "srv-1", old.ID), mustDeploy(t, ds, "srv-1", prev.ID), mustDeploy(t, ds, "srv-1", live.ID)
 }
 

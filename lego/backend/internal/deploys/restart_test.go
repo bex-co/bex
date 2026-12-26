@@ -18,15 +18,12 @@ package deploys
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/graphql-go/graphql"
-	corev1 "k8s.io/api/core/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
@@ -397,11 +394,7 @@ const servingImage = "python@sha256:5e1f" // same image, configuration-only rele
 
 // servingRecord writes the operator's release record for generation.
 func servingRecord(name string, generation int64, command string) client.Object {
-	raw, _ := json.Marshal(appv1alpha1.ReleaseRecordSpec{StartCommand: command})
-	return &corev1.Secret{
-		ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: appv1alpha1.ReleaseRecordName(name, generation)},
-		Data:       map[string][]byte{appv1alpha1.ReleaseRecordSpecKey: raw},
-	}
+	return releaseRecord(name, generation, appv1alpha1.ReleaseRecordSpec{StartCommand: command})
 }
 
 // servingFixture: A (generation 1) settled Live; B (generation 2, trigger

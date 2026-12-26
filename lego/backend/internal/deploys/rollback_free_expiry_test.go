@@ -64,6 +64,7 @@ func freeHistory(t *testing.T, saved, running, svcType string, ages ...time.Dura
 	last := rows[len(rows)-1]
 	app.Status.ImageDigest = &appv1alpha1.ImageDigestStatus{Generation: last.Generation, Digest: last.PulledDigest()}
 	svc, _ := newService(ds, app)
+	recordLiveReleases(t, svc)
 	return svc, ds, rows
 }
 
@@ -206,6 +207,7 @@ func TestAFreeBuildsAgeCountsFromItsFirstDeploy(t *testing.T) {
 	app.Status.ImageDigest = &appv1alpha1.ImageDigestStatus{Generation: 4, Digest: digestLive}
 	svc, _ := newService(ds, app)
 
+	recordLiveReleases(t, svc)
 	gone := goneByID(t, svc)
 	if !gone[built.ID] || !gone[reused.ID] || gone[kept.ID] || gone[live.ID] {
 		t.Errorf("BuildGone = %v, want the 9-day-old build gone under both of its deploys", gone)
@@ -323,6 +325,7 @@ func upgradedService(t *testing.T, builtOn string) (svc *Service, ds *fakeStore,
 	}
 	app.Status.ImageDigest = &appv1alpha1.ImageDigestStatus{Generation: 3, Digest: serving}
 	svc, _ = newService(ds, app)
+	recordLiveReleases(t, svc)
 	return svc, ds, mustDeploy(t, ds, "srv-1", built.ID), mustDeploy(t, ds, "srv-1", moved.ID)
 }
 
@@ -409,6 +412,7 @@ func fourLiveDeploysOn(t *testing.T, saved, running, svcType string) (svc *Servi
 	}
 	d1, d2, d3, d4 = mk(1, "v1.10.1", "1"), mk(2, "v1.10.2", "2"), mk(3, "v1.10.3", "3"), mk(4, "v1.10.4", "4")
 	svc, _ = newService(ds, app)
+	recordLiveReleases(t, svc)
 	return svc, ds, d1, d2, d3, d4
 }
 
@@ -489,6 +493,7 @@ func TestAPlanSavedWhileARollbackOpensCannotTakeAnExpiredBuildOntoFree(t *testin
 		},
 	})
 	svc := &Service{Base: &core.Base{Client: cl, Namespace: "default", Clock: fixedNow}, Store: ds}
+	recordLiveReleases(t, svc)
 	before, _ := ds.ListDeploys(ctx, "srv-1", store.DeployFilter{Limit: 50})
 	_, err := svc.Rollback(ctx, "web", old.ID)
 	if !errors.Is(err, core.ErrConflict) || !strings.Contains(err.Error(), "kept for 7 days") {

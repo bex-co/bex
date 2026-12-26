@@ -4,10 +4,8 @@ import { DeployBuildAvailabilityDocument } from "@/graphql/definitions";
 import { rollbackBuildAvailable } from "../lib/deploy-status";
 
 /**
- * The ids of a service's recent deploys whose build cannot be rolled back
- * to: the registry no longer holds it (w8/m156), or it is a Free web
- * service's build 7 days old or one built for another runtime (w41/m5,
- * rollbackBuildAvailable). The Events feed carries no per-deploy build state,
+ * The ids of a service's recent deploys that cannot be rolled back to, by
+ * their build or their settings (rollbackBuildAvailable). The Events feed carries no per-deploy build state,
  * so its rows hide Rollback for these. A deploy that is not in the set, because it
  * is older than the newest 100 or the read has not answered, keeps its
  * action: the server refuses a missing build when the rollback is requested.

@@ -22,9 +22,7 @@ import (
 	"slices"
 	"testing"
 
-	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/equality"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/bex-co/bex/lego/backend/internal/store"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
@@ -92,12 +90,11 @@ func TestReleaseSelectionCarriesTheRecordedRegistryBinding(t *testing.T) {
 			if tc.restart {
 				generation = 2
 			}
-			raw, _ := json.Marshal(appv1alpha1.ReleaseRecordSpec{StartCommand: "./server", Registry: tc.recorded})
-			data := map[string][]byte{appv1alpha1.ReleaseRecordSpecKey: raw}
+			rec := releaseRecord("web", generation, appv1alpha1.ReleaseRecordSpec{StartCommand: "./server", Runtime: &appv1alpha1.ReleaseRuntimeSettings{}, Registry: tc.recorded})
 			if tc.adopted != nil {
-				data[appv1alpha1.ReleaseRecordAdoptedSpecKey], _ = json.Marshal(tc.adopted)
+				rec.Data[appv1alpha1.ReleaseRecordAdoptedSpecKey], _ = json.Marshal(tc.adopted)
 			}
-			if err := cl.Create(ctx, &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: appv1alpha1.ReleaseRecordName("web", generation)}, Data: data}); err != nil {
+			if err := cl.Create(ctx, rec); err != nil {
 				t.Fatal(err)
 			}
 			var opened DeployView
@@ -149,9 +146,7 @@ func TestRestartOfARestartKeepsTheOriginalBinding(t *testing.T) {
 	svc, cl, _ := rollbackFixture(t, false)
 	svc.PullSecrets = &fakePullSecretPreparer{credentials: map[string]string{"rgc-b": "web-registry-pull-rgc-b"}}
 	for _, gen := range []int64{2, 3} {
-		raw, _ := json.Marshal(appv1alpha1.ReleaseRecordSpec{Registry: &appv1alpha1.ReleaseRegistryBinding{}})
-		if err := cl.Create(ctx, &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: appv1alpha1.ReleaseRecordName("web", gen)},
-			Data: map[string][]byte{appv1alpha1.ReleaseRecordSpecKey: raw}}); err != nil {
+		if err := cl.Create(ctx, releaseRecord("web", gen, appv1alpha1.ReleaseRecordSpec{Registry: &appv1alpha1.ReleaseRegistryBinding{}})); err != nil {
 			t.Fatal(err)
 		}
 	}

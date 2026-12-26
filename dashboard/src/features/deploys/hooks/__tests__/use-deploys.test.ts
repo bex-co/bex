@@ -22,6 +22,7 @@ function row(partial: Partial<DeployRow> & { id: string }): DeployRow {
     rollbackOf: "",
     buildAvailable: null,
     runtimeChanged: null,
+    settingsAvailable: null,
     commitId: "",
     commitMessage: "",
     commitCreatedAt: null,

@@ -38,6 +38,7 @@ query Deploys(
     rollbackOf
     buildAvailable
     runtimeChanged
+    settingsAvailable
     commitId
     commitMessage
     commitCreatedAt
@@ -145,6 +146,7 @@ query DeployBuildAvailability($serviceId: String!) {
     ...CachedDeploy
     buildAvailable
     runtimeChanged
+    settingsAvailable
   }
 }
 

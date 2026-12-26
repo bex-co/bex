@@ -368,6 +368,8 @@ const jaDeploys: Record<string, string> = {
   "deploys.noticeRolledBackTo": "{deploy} にロールバックしました",
   "deploys.noticeBuildGone":
     "このビルドはもう存在しないため、ロールバックできません。",
+  "deploys.noticeSettingsGone":
+    "このデプロイの環境変数、シークレットファイル、コマンドはもう保存されていないため、ロールバックできません。",
   "deploys.noticeSyncedFrom": "{blueprint} から同期しました",
   "deploys.noticeCanceledByYou": "あなたがキャンセル",
   "deploys.noticeCanceledByYouViaApi": "あなたが API 経由でキャンセル",

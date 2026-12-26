@@ -22,6 +22,7 @@ function deploy(over: Partial<DeployView> = {}): DeployView {
     rollbackOf: "",
     buildAvailable: null,
     runtimeChanged: null,
+    settingsAvailable: null,
     commitId: "",
     commitMessage: "",
     commitCreatedAt: null,
@@ -194,6 +195,26 @@ describe("deployNotices", () => {
         }),
       ),
     ).toEqual([]);
+  });
+
+  // w34-routine/653: one reason is enough, and a gone build comes first.
+  it("names settings no longer stored only on a past deploy whose build is", () => {
+    for (const [fields, want] of [
+      [{ status: "deactivated", settingsAvailable: false }, ["settingsGone"]],
+      [{ status: "deactivated", settingsAvailable: true }, []],
+      [{ status: "deactivated", settingsAvailable: null }, []],
+      [{ status: "live", settingsAvailable: false }, []],
+      [
+        {
+          status: "deactivated",
+          buildAvailable: false,
+          settingsAvailable: false,
+        },
+        ["buildGone"],
+      ],
+    ] as const) {
+      expect(kinds(deploy(fields))).toEqual(want);
+    }
   });
 
   it("names a sync only on a sync's deploy that recorded its Blueprint", () => {

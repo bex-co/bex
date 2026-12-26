@@ -37,6 +37,7 @@ const deployState: {
     rollbackOf: "",
     buildAvailable: null,
     runtimeChanged: null,
+    settingsAvailable: null,
     commitId: "",
     commitMessage: "",
     commitCreatedAt: null,
@@ -254,6 +255,7 @@ beforeEach(() => {
     initialDeployHookFinishedAt: null,
     buildAvailable: null,
     runtimeChanged: null,
+    settingsAvailable: null,
   };
   deployState.loading = false;
   deployState.error = undefined;
@@ -351,17 +353,20 @@ describe("DeployDetailPage", () => {
   // w41/m5: a deploy built for another runtime is no rollback target, so the
   // page's Rollback control and its Confirm Rollback route read it as one
   // whose build cannot be rolled back to; Render draws the disabled Rollback
-  // and sends its /rollback route back to the deploy.
-  it("offers no Rollback for a deploy built for another runtime", () => {
+  // and sends its /rollback route back to the deploy. One whose settings are
+  // no longer stored reads the same (w34-routine/653).
+  it("offers no Rollback for a deploy built for another runtime or with its settings gone", () => {
     for (const [fields, want] of [
       [{ buildAvailable: true, runtimeChanged: true }, "false"],
       [{ buildAvailable: false, runtimeChanged: false }, "false"],
       [{ buildAvailable: true, runtimeChanged: false }, "true"],
+      [{ buildAvailable: true, settingsAvailable: false }, "false"],
       [{ buildAvailable: null, runtimeChanged: null }, "null"],
     ] as const) {
       deployState.deploy = {
         ...deployState.deploy,
         status: "deactivated",
+        settingsAvailable: null,
         ...fields,
       };
       for (const rollback of [false, true]) {

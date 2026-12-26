@@ -1726,6 +1726,7 @@ type Deploy {
   rollbackOf: String
   runtimeChanged: Boolean
   serviceId: String
+  settingsAvailable: Boolean
   stallReason: String
   stallReasonTemplate: DeployReason
   startedAt: String

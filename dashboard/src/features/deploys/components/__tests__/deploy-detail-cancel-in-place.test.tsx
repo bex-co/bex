@@ -70,6 +70,7 @@ function deployRow(canceled: boolean): NonNullable<DeployQuery["deploy"]> {
     rollbackOf: "",
     buildAvailable: null,
     runtimeChanged: null,
+    settingsAvailable: null,
     buildId: "",
     commitId: "",
     commitMessage: "",

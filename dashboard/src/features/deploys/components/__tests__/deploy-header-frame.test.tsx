@@ -65,6 +65,7 @@ function deployView(over: Partial<DeployView> = {}): DeployView {
     rollbackOf: "",
     buildAvailable: true,
     runtimeChanged: null,
+    settingsAvailable: null,
     commitId: "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
     commitMessage: `${SUBJECT}\n\nThe body never titles the page.`,
     commitCreatedAt: null,

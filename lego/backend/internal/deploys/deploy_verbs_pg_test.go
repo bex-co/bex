@@ -116,6 +116,7 @@ func TestPGRollbackAndCancelThroughTheReconciler(t *testing.T) {
 	observe("")
 	newest(2, store.DeployUpdateFailed)
 
+	recordLiveReleases(t, svc)
 	rolled, err := svc.Rollback(ctx, row.ID, good.ID)
 	if err != nil {
 		t.Fatal(err)

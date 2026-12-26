@@ -159,24 +159,15 @@ func (s *Service) rollbackChangesRelease(ctx context.Context, a *appv1alpha1.App
 //   - a deploy with no image of its own, or one recorded by tag alone, which
 //     names no manifest to look for.
 func BuildStored(a *appv1alpha1.App, d store.Deploy) bool {
-	stored := a.Status.StoredImages
-	if stored == nil || !strings.Contains(d.ResolvedImage, "@") {
-		return true
-	}
-	if d.Generation <= 0 || d.Generation > stored.Generation {
-		return true
-	}
-	if servesBuild(a, d) {
+	if !a.Status.StoredImages.Dropped(d.ResolvedImage, d.Generation) || servesBuild(a, d) {
 		return true
 	}
 	theirs, err := store.ImageRepository(d.ResolvedImage)
 	if err != nil {
 		return true
 	}
-	if own, err := store.ImageRepository(a.Status.Image); err != nil || own != theirs {
-		return true
-	}
-	return stored.HoldsImage(d.ResolvedImage)
+	own, err := store.ImageRepository(a.Status.Image)
+	return err != nil || own != theirs
 }
 
 // freeBuildLifetime is how long a Free web service keeps a build it replaced.
@@ -348,13 +339,14 @@ func restoreRefusal(a *appv1alpha1.App, target store.Deploy, origins map[string]
 
 // restorableRollbackTarget is rollbackChangesRelease plus the refusals the verb
 // makes before dispatch: a build it can no longer restore (restoreRefusal),
-// and a static-site target whose publication was never recorded, which has
-// nothing retained to restore (w4/m197). Unreadable evidence is not a target
-// either; the verb surfaces that error itself. origins is buildOrigins over
+// settings no longer stored (settingsNotStored), and a static-site target whose
+// publication was never recorded, which has nothing retained to restore
+// (w4/m197). Unreadable evidence is not a target either; the verb surfaces that
+// error itself. origins and records are buildOrigins and releaseRecords over
 // the rows the caller judges.
-func (s *Service) restorableRollbackTarget(ctx context.Context, a *appv1alpha1.App, d store.Deploy, origins map[string]store.BuildOrigin) bool {
+func (s *Service) restorableRollbackTarget(ctx context.Context, a *appv1alpha1.App, d store.Deploy, origins map[string]store.BuildOrigin, records map[int64]bool) bool {
 	changes, err := s.rollbackChangesRelease(ctx, a, d)
-	if err != nil || !changes || restoreRefusal(a, d, origins, s.Now()) != nil {
+	if err != nil || !changes || restoreRefusal(a, d, origins, s.Now()) != nil || settingsGone(a, d, records) {
 		return false
 	}
 	if a.Spec.Type != appv1alpha1.TypeStaticSite {
@@ -475,12 +467,13 @@ func (s *Service) deployPreconditions(ctx context.Context, a *appv1alpha1.App) (
 	}
 	if rollbackPre == "" {
 		rollbackPre = core.PrecondNoEligibleRollbackTarget
-		// Unreadable origins leave each row to its own record, as the reads
-		// do; the verb surfaces the error itself.
+		// Unreadable origins or records leave each row to its own record, as
+		// the reads do; the verb surfaces the error itself.
 		origins, _ := s.buildOrigins(ctx, a, rows...)
+		records, _ := s.releaseRecords(ctx, a, rows...)
 		for _, d := range rows {
 			// The projection shares the verb's live-target refusal (w4/110).
-			if s.restorableRollbackTarget(ctx, a, d, origins) {
+			if s.restorableRollbackTarget(ctx, a, d, origins, records) {
 				rollbackPre = ""
 				break
 			}

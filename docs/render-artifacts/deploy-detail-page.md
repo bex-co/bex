@@ -65,7 +65,10 @@ Render's deploy page puts a **Notices** section between the deploy header and th
 | 12 | "Another deploy is in progress", then " . To avoid queuing deploys, adjust your overlapping deploy policy." | status `QUEUED` and a deploy of the service's list is in progress; the policy sentence only under `QUEUE_AND_UPDATE` and not on a preview | "Another deploy" → that deploy; the policy link as in 11 | status `queued`; the in-progress deploy is found in the service's `deploys` list on the client, as Render does, so no new field; `Workspace.overlappingDeployPolicy` | ✓, the policy sentence under Wait, on a line of its own as in 11 |
 | 13 | "Waiting for internal health check to return a successful response code at: {host}:{port}{path}" while in progress; "Timed out after waiting for internal health check …" when the deploy timed out | the service has a Health Check Path | "health check" → `/deploys#zero-downtime-deploys` | the service's `healthCheckPath` and `port`; a timeout is a failed deploy with a rollout budget it ran out of (the deploy row's `end_timed_out_seconds`, w8-routine/m146), served as GraphQL `Deploy.timedOutSeconds`, Render's `reason.timedOutSeconds` | ✓ while the deploy is `update_in_progress` (Render's `IN_PROGRESS`) or failed with a timeout, at `0.0.0.0:{port}{path}`, "health check" linking bex's [Health checks](https://bex.co/docs/platform/health-checks) |
 
-bex adds one entry Render has no counterpart for: the operator's live diagnosis of an open deploy (`stallReason`, w4/m112), last, as it was under the header before.
+bex adds two entries Render has no counterpart for:
+
+- After entry 8, and only when that one does not show: "Rollback is not available because this deploy's environment variables, secret files and commands are no longer stored." (status `deactivated` and `settingsAvailable: false`, w34-routine/653).
+- Last, as it was under the header before, the operator's live diagnosis of an open deploy (`stallReason`, w4/m112).
 
 bex has no service previews (`.pm/DO_NOT_DO.md`), so Render's "not on a preview" condition always holds.
 

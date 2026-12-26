@@ -179,6 +179,7 @@ function actionTargets(
             rollbackOf: deploy.rollbackOf,
             buildAvailable: deploy.buildAvailable,
             runtimeChanged: deploy.runtimeChanged,
+            settingsAvailable: deploy.settingsAvailable,
             time: deployTime(deploy),
             version: deployVersion(deploy),
           },

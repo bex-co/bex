@@ -80,6 +80,7 @@ func TestRollbackToTheLiveDeployIsRefusedHoweverItsImageIsSpelled(t *testing.T) 
 		first := liveDeploy(t, ds, "srv-1", "", 1, "zot.bex-registry.svc:5000/ws/web:gen-1@sha256:aaaa")
 		second := liveDeploy(t, ds, "srv-1", "", 2, "zot.bex-registry.svc:5000/ws/web:gen-2@sha256:bbbb")
 		svc, _ := newService(ds, app)
+		recordLiveReleases(t, svc)
 		wantAlreadyLive(t, svc, ds, "web", "srv-1", second.ID)
 		// The previous build is still a target, so the action stays offered.
 		if !RollbackActionable(app, mustDeploy(t, ds, "srv-1", first.ID)) {

@@ -84,10 +84,19 @@ describe("deployStatusKey", () => {
 });
 
 // w41/m5: a build no longer kept and one built for another runtime are both
-// no rollback target; an older server's answer, null, leaves the deploy to
-// its status.
+// no rollback target, nor is a deploy whose settings are no longer stored
+// (w34-routine/653); an older server's answer, null, leaves the deploy to its
+// status.
 describe("rollbackBuildAvailable", () => {
-  it("is false for a build gone or built for another runtime", () => {
+  it("is false for a build gone or built for another runtime, or settings gone", () => {
+    for (const buildAvailable of [true, null]) {
+      expect(
+        rollbackBuildAvailable({ buildAvailable, settingsAvailable: false }),
+      ).toBe(false);
+    }
+    expect(
+      rollbackBuildAvailable({ buildAvailable: true, settingsAvailable: true }),
+    ).toBe(true);
     expect(rollbackBuildAvailable({ buildAvailable: false })).toBe(false);
     expect(
       rollbackBuildAvailable({ buildAvailable: true, runtimeChanged: true }),

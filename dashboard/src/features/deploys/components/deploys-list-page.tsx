@@ -301,10 +301,10 @@ export function DeploysListPage({
             const commitUrl =
               repo && d.commitId ? repoCommitUrl(repo, d.commitId) : null;
             const triggerLabel = deployTriggerLabel(d, t);
-            // A previous deploy whose build is no longer kept (w8/m156,
-            // w41/m5) or was built for another runtime (w41/m5) cannot be
-            // rolled back to, so it gets no action, nor does a cron job's
-            // (w1/157).
+            // A previous deploy whose build or settings are no longer kept
+            // (w8/m156, w41/m5, w34-routine/653) or that was built for another
+            // runtime (w41/m5) cannot be rolled back to, so it gets no action,
+            // nor does a cron job's (w1/157).
             const buildAvailable = rollbackBuildAvailable(d);
             const hasRowAction =
               (cancelOffered && isCancelableDeployStatus(d.status)) ||

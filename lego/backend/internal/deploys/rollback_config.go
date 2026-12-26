@@ -22,6 +22,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -39,9 +41,13 @@ import (
 
 // targetReleaseConfig selects immutable runtime inputs without writing any saved
 // configuration: the target's record, the port, shutdown delay and pre-deploy
-// command it recorded, and the registry credential it pulled with. A legacy
-// target with no record explicitly selects only its image; this is a
-// compatibility fallback, not full Render configuration parity.
+// command it recorded, and the registry credential it pulled with.
+//
+// A rollback to a target with no such record is refused (settingsNotStored,
+// w34-routine/653). It used to run the target's image with the settings saved
+// now, which are often what it was meant to undo, and read as any other
+// rollback. A Restart of a release that has none, from before records, still
+// selects its image alone.
 func (s *Service) targetReleaseConfig(ctx context.Context, a *appv1alpha1.App, target store.Deploy, restart bool) (*appv1alpha1.ReleaseConfigReference, error) {
 	image := target.ResolvedImage
 	if !restart {
@@ -52,6 +58,9 @@ func (s *Service) targetReleaseConfig(ctx context.Context, a *appv1alpha1.App, t
 	}
 	selected := &appv1alpha1.ReleaseConfigReference{Image: image, PreserveGroupValues: restart}
 	if target.Generation <= 0 {
+		if !restart {
+			return nil, settingsNotStored(a, target)
+		}
 		return selected, nil
 	}
 	note := func(what string) {
@@ -60,6 +69,9 @@ func (s *Service) targetReleaseConfig(ctx context.Context, a *appv1alpha1.App, t
 	rec := &corev1.Secret{}
 	err := s.Client.Get(ctx, client.ObjectKey{Namespace: a.Namespace, Name: appv1alpha1.ReleaseRecordName(a.Name, target.Generation)}, rec)
 	if apierrors.IsNotFound(err) {
+		if !restart {
+			return nil, settingsNotStored(a, target)
+		}
 		note("selects image only: target configuration record is unavailable")
 		return selected, nil
 	}
@@ -74,10 +86,13 @@ func (s *Service) targetReleaseConfig(ctx context.Context, a *appv1alpha1.App, t
 	}
 	selected.SourceGeneration = target.Generation
 	// The record's port, shutdown delay and pre-deploy command, as Render's
-	// Restart keeps the running configuration (w4/m433). A record written
-	// before them leaves those to the saved spec.
+	// Restart keeps the running configuration (w4/m433). A Restart of a record
+	// written before them leaves those to the saved spec.
 	selected.Runtime = spec.Runtime
 	if spec.Runtime == nil {
+		if !restart {
+			return nil, settingsNotStored(a, target)
+		}
 		note("runs the saved port, shutdown delay and pre-deploy command: target record predates them")
 	}
 	selected.Registry = recordedRegistryBinding(a, spec, rec)
@@ -85,6 +100,46 @@ func (s *Service) targetReleaseConfig(ctx context.Context, a *appv1alpha1.App, t
 		note("pulls with the saved registry credential: target record predates its binding")
 	}
 	return selected, nil
+}
+
+// settingsNotStored refuses a rollback to target, whose release left no record
+// of the settings it ran with: it predates the records, or the operator let it
+// go (release_snapshot_retention.go). Render answers a target it cannot restore
+// with "a 400-level error" (render.com/docs/rollbacks, read 2026-12-26); it is
+// a 409 like every other refused target (restoreRefusal).
+func settingsNotStored(a *appv1alpha1.App, target store.Deploy) error {
+	return fmt.Errorf("%w: the settings deploy %q ran with (its commands, environment variables and secret files) are no longer stored, so a rollback cannot bring them back. %s instead, with the service's current settings",
+		core.ErrConflict, target.ID, redeployHint(a, target, true))
+}
+
+// releaseRecords is which of a's releases still have the record a rollback to
+// them runs, by generation. It reads one list of metadata, which carries no
+// value. nil, which refuses nothing, when no row is a target or the type keeps
+// no such record: a static site restores a publication (staticPublicationGone).
+func (s *Service) releaseRecords(ctx context.Context, a *appv1alpha1.App, rows ...store.Deploy) (map[int64]bool, error) {
+	if a.Spec.Type == appv1alpha1.TypeStaticSite || s.Client == nil ||
+		!slices.ContainsFunc(rows, func(d store.Deploy) bool { return RollbackEligible(a, d) }) {
+		return nil, nil
+	}
+	var list metav1.PartialObjectMetadataList
+	list.SetGroupVersionKind(corev1.SchemeGroupVersion.WithKind("SecretList"))
+	if err := s.Client.List(ctx, &list, client.InNamespace(a.Namespace),
+		client.MatchingLabels{appv1alpha1.ReleaseSnapshotOfLabel: appv1alpha1.ReleaseRecordOf(a.Name)}); err != nil {
+		return nil, err
+	}
+	records := make(map[int64]bool, len(list.Items))
+	for _, rec := range list.Items {
+		if generation, err := strconv.ParseInt(rec.Labels[appv1alpha1.ReleaseSnapshotGenerationLabel], 10, 64); err == nil {
+			records[generation] = true
+		}
+	}
+	return records, nil
+}
+
+// settingsGone reports whether d is a deploy a rollback could target but for
+// its settings, by the records releaseRecords read.
+func settingsGone(a *appv1alpha1.App, d store.Deploy, records map[int64]bool) bool {
+	return records != nil && RollbackEligible(a, d) && !records[d.Generation]
 }
 
 // recordedRegistryBinding is the registry credential a release pulled its image

@@ -27,6 +27,7 @@ import (
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/bex-co/bex/lego/backend/internal/apikeys"
 	"github.com/bex-co/bex/lego/backend/internal/authz"
@@ -34,6 +35,7 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/store"
 	"github.com/bex-co/bex/lego/backend/internal/tenancy"
 	"github.com/bex-co/bex/lego/backend/internal/testenv"
+	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
 // contributor_deploys_e2e_test.go is w9/m622's proof against REAL Postgres and
@@ -135,6 +137,15 @@ func TestAContributorDeploysAndRollsBackE2E(t *testing.T) {
 		if ok, err := st.CloseDeploy(ctx, created.DeployID, store.DeployLive, resolved); err != nil || !ok {
 			t.Fatalf("settle %s live: %v %v", created.DeployID, ok, err)
 		}
+		var apps appv1alpha1.AppList
+		if err := base.Client.List(ctx, &apps, client.MatchingLabels{core.LabelAppID: created.Service.ID}); err != nil || len(apps.Items) != 1 {
+			t.Fatalf("CRs of %s = %d, %v; want 1", created.Service.ID, len(apps.Items), err)
+		}
+		settled, err := st.GetDeploy(ctx, created.Service.ID, created.DeployID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		leaveReleaseRecord(t, base.Client, &apps.Items[0], settled.Generation)
 		return created.Service.ID, created.DeployID
 	}
 	digest := func(c string) string { return "docker.io/library/nginx@sha256:" + strings.Repeat(c, 64) }

@@ -18,6 +18,7 @@ export type DeployNotice =
   | { kind: "maintenance" }
   | { kind: "rolledBackTo"; deployId: string }
   | { kind: "buildGone" }
+  | { kind: "settingsGone" }
   | { kind: "syncedFrom"; blueprintId: string }
   | { kind: "canceledBy"; user: DeployUser; viaApi: boolean }
   | { kind: "cancel"; supersede: boolean; policyLink: boolean }
@@ -175,6 +176,12 @@ export function deployNotices(
   }
   if (deploy.status === "deactivated" && deploy.buildAvailable === false) {
     notices.push({ kind: "buildGone" });
+  } else if (
+    deploy.status === "deactivated" &&
+    deploy.settingsAvailable === false
+  ) {
+    // bex's own entry (w34-routine/653), as Render's says why it offers none.
+    notices.push({ kind: "settingsGone" });
   }
   if (deploy.trigger === "blueprint" && deploy.blueprintId) {
     notices.push({ kind: "syncedFrom", blueprintId: deploy.blueprintId });

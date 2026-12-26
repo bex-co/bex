@@ -75,21 +75,8 @@ import (
 //     source list keep their existing order with snapshot names substituted, so
 //     "groups first, the service's own last" stays a property of list order and
 //     the existing precedence tests keep covering it.
-const (
-	// releaseSnapshotRetention is how many recent release generations keep their
-	// snapshots. It matches deploys.eligibilityScanLimit, which is what the product
-	// actually OFFERS as a rollback target — Rollback's verb accepts any named
-	// deployId with no age window, so retention cannot match the verb. Every
-	// rollback the product offers therefore restores configuration exactly; an
-	// explicitly named older target restores the image only, and says so (t009).
-	releaseSnapshotRetention = 20
-
-	// snapshotOfLabel records which source a snapshot copies, and
-	// snapshotGenerationLabel its release generation, so garbage collection can
-	// select an App's snapshots without parsing names.
-	snapshotOfLabel         = "app.bex.co/config-snapshot-of"
-	snapshotGenerationLabel = "app.bex.co/config-snapshot-generation"
-)
+//
+// How long the copies are kept is release_snapshot_retention.go's.
 
 // snapshotOrSource maps a mutable source name to the snapshot of whichever
 // generation the App is currently projecting, and returns it unchanged otherwise.
@@ -157,7 +144,7 @@ func (r *AppReconciler) inFlightRelease(ctx context.Context, app *appv1alpha1.Ap
 
 // settleConfigSnapshotTo points the projection at an earlier release's snapshot,
 // for the canceled path. It refuses to point at a generation whose snapshot is no
-// longer on the cluster — GC keeps only the retained window, and referencing a
+// longer on the cluster — GC lets old ones go, and referencing a
 // reclaimed copy would leave pods with an unresolvable optional Secret, silently
 // dropping the release's environment. Reports whether the projection moved.
 func (r *AppReconciler) settleConfigSnapshotTo(ctx context.Context, app *appv1alpha1.App, gen int64) (bool, error) {
@@ -381,85 +368,18 @@ func (r *AppReconciler) copyConfigSecret(ctx context.Context, app *appv1alpha1.A
 		if snapshot.Labels == nil {
 			snapshot.Labels = map[string]string{}
 		}
-		snapshot.Labels[snapshotOfLabel] = k8sname.Fit(source)
-		snapshot.Labels[snapshotGenerationLabel] = strconv.FormatInt(gen, 10)
+		snapshot.Labels[appv1alpha1.ReleaseSnapshotOfLabel] = k8sname.Fit(source)
+		snapshot.Labels[appv1alpha1.ReleaseSnapshotGenerationLabel] = strconv.FormatInt(gen, 10)
 		snapshot.Type = src.Type
 		snapshot.Data = make(map[string][]byte, len(src.Data))
 		for k, v := range src.Data {
 			snapshot.Data[k] = append([]byte(nil), v...)
 		}
+		stampSnapshotSize(snapshot)
 		// Owned by the App so deleting the service reclaims every snapshot, and so
 		// a snapshot can never outlive the thing it describes.
 		return controllerutil.SetControllerReference(app, snapshot, r.Scheme)
 	}); err != nil {
-		return err
-	}
-	return nil
-}
-
-// gcReleaseConfigSnapshots deletes snapshots older than the retained window.
-//
-// The window is counted in GENERATIONS BEHIND the current release, not by sorting
-// what exists: a fleet that has been running since before snapshots shipped has
-// sparse generations, and "keep the newest 20 objects" would retain a snapshot
-// from an arbitrarily old release while dropping a recent one. It never deletes
-// the current generation's snapshots or the served release's, so the serving
-// template's references always resolve.
-func (r *AppReconciler) gcReleaseConfigSnapshots(ctx context.Context, app *appv1alpha1.App) error {
-	gen := app.Status.ReleaseGeneration
-	if gen <= 0 {
-		return nil
-	}
-	cutoff := gen - releaseSnapshotRetention
-	// The release being rolled is not the serving one until it serves. A failed or
-	// canceled rollout goes back to the served release (w1/m152, w1/m172), and
-	// operational edits can put it any number of generations behind, so its record
-	// and snapshots are kept until a newer release serves (w1/123).
-	if served := successfulReleaseGeneration(app); served > 0 && served < gen && cutoff >= served {
-		cutoff = served - 1
-	}
-	if cutoff <= 0 {
-		return nil
-	}
-	var owned corev1.SecretList
-	if err := r.uncachedSecretClient().List(ctx, &owned, client.InNamespace(app.Namespace),
-		client.HasLabels{snapshotGenerationLabel}); err != nil {
-		return err
-	}
-	for i := range owned.Items {
-		s := &owned.Items[i]
-		at, err := strconv.ParseInt(s.Labels[snapshotGenerationLabel], 10, 64)
-		if err != nil || at > cutoff {
-			continue
-		}
-		if err := r.releaseSnapshot(ctx, app, s); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-// releaseSnapshot gives up app's hold on an expired snapshot. An unscoped group
-// copy can be co-owned (adoptUnscopedSnapshots): a co-owner only drops its
-// reference, and the controller deletes it once nobody else still holds it.
-// Retention by generation number stays sound for co-owned copies — they collided
-// precisely because both services were at that same generation.
-func (r *AppReconciler) releaseSnapshot(ctx context.Context, app *appv1alpha1.App, s *corev1.Secret) error {
-	controlled := metav1.IsControlledBy(s, app)
-	refs := slices.DeleteFunc(slices.Clone(s.OwnerReferences), func(o metav1.OwnerReference) bool { return o.UID == app.UID })
-	switch {
-	case len(refs) == len(s.OwnerReferences):
-		return nil // not ours
-	case controlled && len(refs) == 0:
-		if err := r.uncachedSecretClient().Delete(ctx, s); err != nil && !apierrors.IsNotFound(err) {
-			return err
-		}
-		return nil
-	case controlled:
-		return nil // still read by a co-owner; it drops its reference when it expires
-	}
-	s.OwnerReferences = refs
-	if err := r.uncachedSecretClient().Update(ctx, s); err != nil && !apierrors.IsNotFound(err) {
 		return err
 	}
 	return nil

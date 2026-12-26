@@ -63,6 +63,7 @@ func runtimeHistory(t *testing.T) (svc *Service, ds *fakeStore, node, reused, do
 	app.Status.Image = clusterRepo + ":gen-3@" + digestLive
 	app.Status.ImageDigest = &appv1alpha1.ImageDigestStatus{Generation: 3, Digest: digestLive}
 	svc, _ = newService(ds, app)
+	recordLiveReleases(t, svc)
 	return svc, ds, node, reused, docker
 }
 
@@ -182,6 +183,7 @@ func TestADeployWithNoRecordedRuntimeIsNotRefused(t *testing.T) {
 	builtDeploy(t, ds, "docker", 2, clusterRepo+":gen-2@"+digestLive)
 	app.Status.ImageDigest = &appv1alpha1.ImageDigestStatus{Generation: 2, Digest: digestLive}
 	svc, _ := newService(ds, app)
+	recordLiveReleases(t, svc)
 	if changed := runtimeChangedByID(t, svc); changed[unrecorded.ID] {
 		t.Error("a deploy with no recorded runtime reads as built for another runtime")
 	}

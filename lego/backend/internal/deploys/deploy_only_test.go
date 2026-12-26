@@ -569,6 +569,7 @@ func TestDeployOnlyActivatesSavedRuntimeProjectionsAndGroupLinks(t *testing.T) {
 		ds, _, app, _ := repoServiceBuiltTwice(t)
 		stagePending(app)
 		svc, cl := newService(ds, app)
+		recordLiveReleases(t, svc)
 		// Roll back to generation 1 (deactivated).
 		var gen1ID string
 		for _, r := range ds.byApp["srv-1"] {

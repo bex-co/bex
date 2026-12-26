@@ -70,6 +70,7 @@ func rollbackImageFixture(t *testing.T, image, resolved, sha string) (*Service, 
 	app.Generation = 2
 	app.Spec.Image = "docker.io/acme/web:v2"
 	svc, _ := newService(ds, app)
+	recordLiveReleases(t, svc)
 	target, _ = ds.GetDeploy(ctx, "srv-1", target.ID)
 	return svc, ds, target
 }
@@ -164,6 +165,7 @@ func TestRollbackOfATagRunsTheFirstImageAfterThePushMovedTheTag(t *testing.T) {
 	app.Generation = 2
 	app.Spec.Image = "docker.io/acme/web:v2"
 	svc, _ := newService(ds, app)
+	recordLiveReleases(t, svc)
 	rolled, err := svc.Rollback(ctx, "web", first.ID)
 	if err != nil {
 		t.Fatal(err)
@@ -220,6 +222,7 @@ func TestWaitingRollbackOfATagRunsTheDigestWhenItOpens(t *testing.T) {
 	app.Status.ReleaseGeneration = 2
 	svc := &Service{Base: &core.Base{Client: generationBumpingClient(app), Namespace: "default", Clock: fixedNow}, Store: ds}
 
+	recordLiveReleases(t, svc)
 	d, err := svc.Rollback(ctx, "web", first.ID)
 	if err != nil {
 		t.Fatal(err)

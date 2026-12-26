@@ -378,6 +378,8 @@ function NoticeText({
       );
     case "buildGone":
       return <p>{t("deploys.noticeBuildGone")}</p>;
+    case "settingsGone":
+      return <p>{t("deploys.noticeSettingsGone")}</p>;
     case "syncedFrom":
       return (
         <p>

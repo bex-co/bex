@@ -121,6 +121,7 @@ function makeDeploy(
     rollbackOf: null,
     buildAvailable: true,
     runtimeChanged: false,
+    settingsAvailable: true,
     buildId: null,
     commitId: "abcdef1234567890",
     commitMessage: "Fix health check timeout",

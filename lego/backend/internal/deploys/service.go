@@ -154,10 +154,13 @@ type DeployView struct {
 	// deploy has no retained publication to restore (staticPublicationGone,
 	// w4/m197). RuntimeChanged reports that the deploy was built for a runtime
 	// other than the service's current one, which no rollback runs
-	// (otherRuntime, w41/m5). Both are set by List and Get, which have the
-	// service at hand; false wherever that is unknown.
+	// (otherRuntime, w41/m5). SettingsGone reports that the settings the deploy
+	// ran with are no longer stored (settingsNotStored, w34-routine/653). All
+	// are set by List and Get, which have the service at hand; false wherever
+	// that is unknown.
 	BuildGone      bool
 	RuntimeChanged bool
+	SettingsGone   bool
 	CommitAuthorAt *time.Time
 	CreatedAt      time.Time
 	UpdatedAt      time.Time
@@ -667,9 +670,11 @@ func (s *Service) listFetched(ctx context.Context, a *appv1alpha1.App, filter Li
 	if err != nil {
 		return nil, err
 	}
-	// A read that cannot learn where the builds came from still answers: each
-	// row is judged on its own record, and the verb decides.
+	// A read that cannot learn where the builds came from, or which settings
+	// are stored, still answers: each row is judged on its own record, and the
+	// verb decides.
 	origins, _ := s.buildOrigins(ctx, a, deploys...)
+	records, _ := s.releaseRecords(ctx, a, deploys...)
 	out := make([]DeployView, len(deploys))
 	// A static site reads each row's retained publication from the cluster,
 	// up to a zero limit's 1000 rows (core.ZeroFirstThousand), so the reads
@@ -678,7 +683,7 @@ func (s *Service) listFetched(ctx context.Context, a *appv1alpha1.App, filter Li
 	rows.SetLimit(restoreViewReads)
 	for i, d := range deploys {
 		rows.Go(func() error {
-			out[i] = s.restoreView(ctx, a, d, origins)
+			out[i] = s.restoreView(ctx, a, d, origins, records)
 			return nil
 		})
 	}
@@ -689,11 +694,12 @@ func (s *Service) listFetched(ctx context.Context, a *appv1alpha1.App, filter Li
 // restoreViewReads is how many rows' static publications a list reads at once.
 const restoreViewReads = 8
 
-// restoreView is view with whether d's build can still be rolled back to, as
-// the verb judges it (restoreRefusal, and a static site's retained
-// publication).
-func (s *Service) restoreView(ctx context.Context, a *appv1alpha1.App, d store.Deploy, origins map[string]store.BuildOrigin) DeployView {
+// restoreView is view with whether d can still be rolled back to, as the verb
+// judges it: its build (restoreRefusal, and a static site's retained
+// publication) and its settings (settingsNotStored).
+func (s *Service) restoreView(ctx context.Context, a *appv1alpha1.App, d store.Deploy, origins map[string]store.BuildOrigin, records map[int64]bool) DeployView {
 	v := view(a, d)
+	v.SettingsGone = settingsGone(a, d, records)
 	v.BuildGone = !BuildStored(a, d) || freeBuildExpired(a, d, origins, s.Now()) || s.staticPublicationGone(ctx, a, d)
 	v.RuntimeChanged = otherRuntime(a, d, origins) != ""
 	return v
@@ -729,7 +735,8 @@ func (s *Service) getFetched(ctx context.Context, a *appv1alpha1.App, deployID s
 		return DeployView{}, err
 	}
 	origins, _ := s.buildOrigins(ctx, a, d)
-	return s.restoreView(ctx, a, d, origins), nil
+	records, _ := s.releaseRecords(ctx, a, d)
+	return s.restoreView(ctx, a, d, origins, records), nil
 }
 
 // TriggerParams carries the optional body fields of Render's CreateDeploy

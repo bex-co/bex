@@ -26,6 +26,8 @@ import (
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -98,6 +100,39 @@ func (f *buildSourcePG) adopt(t *testing.T, id, image string) {
 	if err := f.cl.Update(f.ctx, a); err != nil {
 		t.Fatal(err)
 	}
+	leaveReleaseRecord(t, f.cl, a, a.Generation)
+}
+
+// leaveReleaseRecord is the operator recording what a's release at generation
+// runs: its commands, health check path and copies of its variables and files,
+// which a rollback to it restores. It keeps a record that exists.
+func leaveReleaseRecord(t *testing.T, cl client.Client, a *appv1alpha1.App, generation int64) {
+	t.Helper()
+	ctx := context.Background()
+	create := func(name, of string, data map[string][]byte) {
+		t.Helper()
+		s := &corev1.Secret{Data: data, ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: a.Namespace, Labels: map[string]string{
+			appv1alpha1.ReleaseSnapshotOfLabel: of, appv1alpha1.ReleaseSnapshotGenerationLabel: fmt.Sprint(generation)}}}
+		if err := cl.Create(ctx, s); err != nil && !apierrors.IsAlreadyExists(err) {
+			t.Fatal(err)
+		}
+	}
+	for _, source := range append([]string{a.Spec.EnvFromSecret}, a.Spec.FilesFromSecrets...) {
+		if source == "" {
+			continue
+		}
+		saved := &corev1.Secret{}
+		if err := cl.Get(ctx, client.ObjectKey{Namespace: a.Namespace, Name: source}, saved); err != nil {
+			t.Fatal(err)
+		}
+		create(appv1alpha1.AppReleaseSnapshotName(a.Name, source, generation), source, saved.Data)
+	}
+	spec, err := json.Marshal(appv1alpha1.ReleaseRecordSpec{Version: 1, StartCommand: a.Spec.StartCommand, Command: &a.Spec.Command, HealthCheckPath: &a.Spec.HealthCheckPath,
+		Env: a.Spec.Env, EnvFromSecret: a.Spec.EnvFromSecret, FilesFromSecrets: a.Spec.FilesFromSecrets, Runtime: a.Spec.RuntimeSettings(), Registry: a.Spec.RegistryBinding()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	create(appv1alpha1.ReleaseRecordName(a.Name, generation), appv1alpha1.ReleaseRecordOf(a.Name), map[string][]byte{appv1alpha1.ReleaseRecordSpecKey: spec})
 }
 
 // serve is adopt and the control plane closing the release's row.

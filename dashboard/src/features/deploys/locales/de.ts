@@ -376,6 +376,8 @@ const deDeploys: Record<string, string> = {
   "deploys.noticeRolledBackTo": "Rollback auf {deploy}",
   "deploys.noticeBuildGone":
     "Ein Rollback ist nicht möglich, weil dieser Build nicht mehr existiert.",
+  "deploys.noticeSettingsGone":
+    "Ein Rollback ist nicht möglich, weil die Umgebungsvariablen, Secret-Dateien und Befehle dieses Deploys nicht mehr gespeichert sind.",
   "deploys.noticeSyncedFrom": "Synchronisiert aus {blueprint}",
   "deploys.noticeCanceledByYou": "Von dir abgebrochen",
   "deploys.noticeCanceledByYouViaApi": "Von dir über die API abgebrochen",

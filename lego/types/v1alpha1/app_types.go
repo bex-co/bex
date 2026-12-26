@@ -2358,6 +2358,15 @@ func (s *StoredImagesStatus) HoldsImage(image string) bool {
 	return s != nil && pinned && slices.Contains(s.Digests, digest)
 }
 
+// Dropped reports that this reading proves the registry no longer holds image,
+// which the release of generation ran. It proves nothing of what it does not
+// cover: no reading yet, a release newer than the reading or with no
+// generation, an unpinned image. The caller knows whether image is of the
+// App's own repository, the only one that was read.
+func (s *StoredImagesStatus) Dropped(image string, generation int64) bool {
+	return s != nil && strings.Contains(image, "@") && generation > 0 && generation <= s.Generation && !s.HoldsImage(image)
+}
+
 // ImageDigestStatus is the digest of the image a serving release's app
 // container runs (w8/m122): Render's deploy image.sha, "the SHA that the image
 // reference was resolved to". It is the digest the reference itself pins or,
@@ -3325,8 +3334,8 @@ type AppStatus struct {
 	//
 	// It records a generation only, never Secret contents. See
 	// docs/ADR004-app-deployment.md §Per-release configuration snapshots for the
-	// per-source (never flattened) shape, the 20-generation retention window, and
-	// why flattening would breach Kubernetes' 1 MiB Secret ceiling.
+	// per-source (never flattened) shape, how long they are kept, and why
+	// flattening would breach Kubernetes' 1 MiB Secret ceiling.
 	// +optional
 	ConfigSnapshotGeneration int64 `json:"configSnapshotGeneration,omitempty"`
 

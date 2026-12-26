@@ -39,6 +39,8 @@ export interface DeployRow {
   buildAvailable: boolean | null;
   /** True when it was built for another runtime than the service's (w41/m5). */
   runtimeChanged: boolean | null;
+  /** False when the settings it ran with are no longer stored (w34-routine/653). */
+  settingsAvailable: boolean | null;
   commitId: string;
   commitMessage: string;
   commitCreatedAt: string | null;
@@ -93,6 +95,7 @@ function toRows(raw: DeploysQuery["deploys"] | undefined): DeployRow[] {
       rollbackOf: d.rollbackOf ?? "",
       buildAvailable: d.buildAvailable ?? null,
       runtimeChanged: d.runtimeChanged ?? null,
+      settingsAvailable: d.settingsAvailable ?? null,
       commitId: d.commitId ?? "",
       commitMessage: d.commitMessage ?? "",
       commitCreatedAt: d.commitCreatedAt || null,

@@ -409,6 +409,7 @@ func TestRollbackRestoresPreviousLiveImage(t *testing.T) {
 	app.Spec.Image = "web:bad"
 	svc, cl := newService(ds, app)
 
+	recordLiveReleases(t, svc)
 	rolled, err := svc.Rollback(context.Background(), "web", first.ID)
 	if err != nil {
 		t.Fatalf("Rollback: %v", err)
@@ -450,6 +451,7 @@ func TestRollbackLeavesGroupRefOrderAlone(t *testing.T) {
 	app.Spec.EnvFromSecrets = slices.Clone(legacy)
 	svc, cl := newService(ds, app)
 
+	recordLiveReleases(t, svc)
 	if _, err := svc.Rollback(context.Background(), "web", first.ID); err != nil {
 		t.Fatalf("Rollback: %v", err)
 	}
@@ -491,6 +493,7 @@ func TestRollbackToLiveDeployRecoversDriftedImage(t *testing.T) {
 	app.Spec.Image = "web:bad"
 	svc, _ := newService(ds, app)
 
+	recordLiveReleases(t, svc)
 	rolled, err := svc.Rollback(context.Background(), "web", first.ID)
 	if err != nil {
 		t.Fatalf("rollback to still-live last-good deploy (drifted image): %v", err)
@@ -611,6 +614,7 @@ func TestRollbackToLiveAfterCancel(t *testing.T) {
 				t.Fatal(err)
 			}
 			svc, cl := newService(ds, app)
+			recordLiveReleases(t, svc)
 			if tc.failLatest {
 				if won, err := ds.CloseDeploy(ctx, latest.ID, store.DeployUpdateFailed, ""); err != nil || !won {
 					t.Fatalf("fail latest deploy: won=%v err=%v", won, err)
@@ -681,6 +685,7 @@ func TestRESTCancelAndRollback(t *testing.T) {
 		t.Fatalf("close live (supersedes old): won=%v err=%v", won, err)
 	}
 
+	recordLiveReleases(t, svc)
 	rec = httptest.NewRecorder()
 	body := strings.NewReader(`{"deployId":"` + old.ID + `"}`)
 	mux.ServeHTTP(rec, httptest.NewRequest("POST", "/v1/services/web/rollback", body))
@@ -758,6 +763,7 @@ func TestMCPRegistersCancelAndRollback(t *testing.T) {
 
 	second, _ := ds.CreateDeploy(context.Background(), "srv-1", "api", "web:v2", 2, store.CommitInfo{}, "")
 	_, _ = ds.CloseDeploy(context.Background(), second.ID, store.DeployLive, "web:v2")
+	recordLiveReleases(t, svc)
 	res, err = cs.CallTool(ctx, &mcp.CallToolParams{Name: "rollback_deploy", Arguments: map[string]any{"serviceId": "web", "deployId": first.ID}})
 	if err != nil || res.IsError {
 		t.Fatalf("rollback_deploy: %v isErr=%v", err, res.IsError)

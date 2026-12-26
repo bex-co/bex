@@ -79,6 +79,7 @@ func (s *saveTable) live(t *testing.T, d store.Deploy, image string) {
 	if err := s.cl.Update(s.ctx, a); err != nil {
 		t.Fatal(err)
 	}
+	leaveReleaseRecord(t, s.cl, a, d.Generation)
 	s.reportRelease(t, appv1alpha1.PhaseRunning, d.Generation, metav1.ConditionTrue)
 	if d := s.deploy(t, d.ID); d.Status != store.DeployLive {
 		t.Fatalf("deploy %s is %s (%s), want it live", d.ID, d.Status, d.CancelReason)

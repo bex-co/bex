@@ -57,6 +57,7 @@ const view = (over: Partial<DeployView>): DeployView => ({
   rollbackOf: "",
   buildAvailable: null,
   runtimeChanged: null,
+  settingsAvailable: null,
   commitId: "",
   commitMessage: "",
   commitCreatedAt: null,

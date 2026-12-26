@@ -633,7 +633,7 @@ var _ = Describe("App Controller", func() {
 				Name:      appv1alpha1.ReleaseSnapshotName(name+"-env", fresh.Status.ReleaseGeneration),
 				Namespace: "default",
 			}, snap)).To(Succeed())
-			Expect(snap.Labels).To(HaveKeyWithValue(snapshotOfLabel, name+"-env"))
+			Expect(snap.Labels).To(HaveKeyWithValue(appv1alpha1.ReleaseSnapshotOfLabel, name+"-env"))
 			Expect(snap.Data).To(HaveKeyWithValue("FROM_SECRET", []byte("v1")),
 				"the snapshot must carry the values, not just the name")
 

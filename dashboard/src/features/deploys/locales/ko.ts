@@ -364,6 +364,8 @@ const koDeploys: Record<string, string> = {
   "deploys.noticeRolledBackTo": "{deploy}(으)로 롤백했습니다",
   "deploys.noticeBuildGone":
     "이 빌드가 더 이상 존재하지 않아 롤백할 수 없습니다.",
+  "deploys.noticeSettingsGone":
+    "이 배포의 환경 변수, 시크릿 파일, 명령이 더 이상 저장되어 있지 않아 롤백할 수 없습니다.",
   "deploys.noticeSyncedFrom": "{blueprint}에서 동기화했습니다",
   "deploys.noticeCanceledByYou": "내가 취소함",
   "deploys.noticeCanceledByYouViaApi": "내가 API로 취소함",

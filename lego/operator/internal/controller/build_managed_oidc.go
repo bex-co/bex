@@ -189,8 +189,9 @@ func (r *AppReconciler) spendBuildManagedOIDC(ctx context.Context, app *appv1alp
 	return r.removeEarlierBuildTokens(ctx, app, buildNs, st)
 }
 
-// ownedByApp reports that bex-api wrote s for this App lifetime: the App
-// owns it (not as controller, so its refreshes do not wake the App watch).
+// ownedByApp reports that s belongs to this App lifetime, as its controller or
+// not: a Secret bex-api wrote for it (not as controller, so its refreshes do
+// not wake the App watch), a copy it shares (adoptUnscopedSnapshots).
 func ownedByApp(s *corev1.Secret, app *appv1alpha1.App) bool {
 	return slices.ContainsFunc(s.OwnerReferences, func(o metav1.OwnerReference) bool { return o.UID == app.UID })
 }

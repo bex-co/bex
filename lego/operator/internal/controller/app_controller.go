@@ -387,6 +387,10 @@ type AppReconciler struct {
 	// storedImagesRead is when each App's repository is next due to be read
 	// (refreshStoredImages): "<ns>/<name>" -> time.Time.
 	storedImagesRead sync.Map
+	// snapshotsCollected is what decided each App's last finished collection of
+	// its releases' records and copies (gcReleaseConfigSnapshots): App UID ->
+	// string.
+	snapshotsCollected sync.Map
 	// nativeRollbackRebase overrides build.NativeRollbackRebase in controller
 	// unit tests; nil runs build.NativeRollbackRebase.
 	nativeRollbackRebase func(context.Context, build.RebaseNativeOptions) build.RebaseNativeResult
@@ -3486,8 +3490,8 @@ func (r *AppReconciler) reconcileKubernetesRuntime(ctx context.Context, app *app
 		return res, err
 	}
 
-	// Reclaim snapshots outside the retained window only after the Deployment is in
-	// place, so a reference the live template still needs is never deleted first. A
+	// Reclaim expired snapshots only after the Deployment is in place, so a
+	// reference the live template still needs is never deleted first. A
 	// failure here is logged, not returned: losing an old copy must not fail a
 	// release that is otherwise healthy.
 	if err := r.gcReleaseConfigSnapshots(ctx, app); err != nil {
@@ -6559,6 +6563,10 @@ func (r *AppReconciler) reconcileCronJob(ctx context.Context, app *appv1alpha1.A
 	app.Status.RunningReplicas = nil
 	if err := updateStatusIfChanged(ctx, r.Client, app); err != nil {
 		return ctrl.Result{}, err
+	}
+	// As on the Deployment path, and as little a reason to fail.
+	if err := r.gcReleaseConfigSnapshots(ctx, app); err != nil {
+		logf.FromContext(ctx).Error(err, "reclaiming release config snapshots", "app", app.Name)
 	}
 	logf.FromContext(ctx).Info("cron reconciled (kubernetes)", "name", app.Name, "schedule", app.Spec.Schedule, "runs", len(app.Status.Runs))
 	return res, nil
@@ -10011,6 +10019,7 @@ func (r *AppReconciler) handleAppDeletion(ctx context.Context, app *appv1alpha1.
 			return ctrl.Result{}, err
 		}
 		r.stoppedCanceledBuilds.Delete(app.UID)
+		r.snapshotsCollected.Delete(app.UID)
 	}
 	return ctrl.Result{}, nil
 }
@@ -10437,7 +10446,8 @@ func (r *AppReconciler) deleteTLSSecrets(ctx context.Context, app *appv1alpha1.A
 	names := r.tlsSecretNameSet(app)
 	// Migration safety for Apps whose custom host was removed before m61 wrote
 	// the history annotation. These names are operator-reserved for this App.
-	var secrets corev1.SecretList
+	var secrets metav1.PartialObjectMetadataList // names alone; the namespace's records can be large
+	secrets.SetGroupVersionKind(corev1.SchemeGroupVersion.WithKind("SecretList"))
 	if err := secretClient.List(ctx, &secrets, client.InNamespace(app.Namespace)); err != nil {
 		return false, fmt.Errorf("list TLS Secrets: %w", err)
 	}

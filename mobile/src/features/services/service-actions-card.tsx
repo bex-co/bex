@@ -61,6 +61,7 @@ export type MobileDeployActionTarget = {
   rollbackOf?: string | null;
   buildAvailable?: boolean | null;
   runtimeChanged?: boolean | null;
+  settingsAvailable?: boolean | null;
   /** What tells it from the others: when it was made and what it runs. */
   time: string | null;
   version: string | null;

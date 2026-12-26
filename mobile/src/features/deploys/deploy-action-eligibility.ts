@@ -27,19 +27,22 @@ export function isCancelableDeployStatus(status: string): boolean {
  * A rollback target is a PREVIOUS deploy whose build can still be rolled back
  * to. The server refuses the live one ("already live — nothing to roll back
  * to"), one whose build is no longer kept (`buildAvailable` false: gone from
- * the registry, or a Free web service's build 7 days old) and one built for a
- * runtime other than the service's current one (`runtimeChanged`, w41/m5), so
- * none of them may be picked (dashboard parity).
+ * the registry, or a Free web service's build 7 days old), one built for a
+ * runtime other than the service's current one (`runtimeChanged`, w41/m5) and
+ * one whose settings are no longer stored (`settingsAvailable` false,
+ * w34-routine/653), so none of them may be picked (dashboard parity).
  */
 export function isRollbackTarget(deploy: {
   status: string;
   buildAvailable?: boolean | null;
   runtimeChanged?: boolean | null;
+  settingsAvailable?: boolean | null;
 }): boolean {
   return (
     deploy.status === "deactivated" &&
     deploy.buildAvailable !== false &&
-    deploy.runtimeChanged !== true
+    deploy.runtimeChanged !== true &&
+    deploy.settingsAvailable !== false
   );
 }
 

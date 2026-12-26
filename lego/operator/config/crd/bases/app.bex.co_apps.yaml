@@ -926,8 +926,10 @@ spec:
                     type: object
                   sourceGeneration:
                     description: |-
-                      SourceGeneration zero explicitly requests the legacy image-only fallback.
-                      A positive generation must have a release record; its loss is an error.
+                      SourceGeneration zero explicitly selects the image alone, with the saved
+                      configuration: a rerun of a build, or a static site's publication, never
+                      a runtime service's rollback. A positive generation must have a release
+                      record; its loss is an error.
                     format: int64
                     minimum: 0
                     type: integer
@@ -1587,8 +1589,8 @@ spec:
 
                   It records a generation only, never Secret contents. See
                   docs/ADR004-app-deployment.md §Per-release configuration snapshots for the
-                  per-source (never flattened) shape, the 20-generation retention window, and
-                  why flattening would breach Kubernetes' 1 MiB Secret ceiling.
+                  per-source (never flattened) shape, how long they are kept, and why
+                  flattening would breach Kubernetes' 1 MiB Secret ceiling.
                 format: int64
                 type: integer
               detectedPort:

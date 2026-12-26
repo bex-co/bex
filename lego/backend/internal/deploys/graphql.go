@@ -76,6 +76,14 @@ var deployGQLType = graphql.NewObject(graphql.ObjectConfig{
 			Type:    graphql.Boolean,
 			Resolve: gqlutil.Field(func(d DeployView) any { return d.RuntimeChanged }),
 		},
+		// settingsAvailable is false when the settings this deploy ran with
+		// (its commands, env vars and secret files) are no longer stored, so
+		// a rollback to it is refused (w34-routine/653). The dashboard offers
+		// no Rollback where it is false. A bex extension like buildAvailable.
+		"settingsAvailable": &graphql.Field{
+			Type:    graphql.Boolean,
+			Resolve: gqlutil.Field(func(d DeployView) any { return !d.SettingsGone }),
+		},
 		// The resolved commit this deploy ran (w9/001 + w2/m42) — flat fields,
 		// the fragment's existing style (REST nests them as Render's commit
 		// object). Empty/nil when unresolved; clients omit rather than fake.

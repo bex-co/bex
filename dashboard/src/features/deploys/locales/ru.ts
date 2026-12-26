@@ -373,6 +373,8 @@ const ruDeploys: Record<string, string> = {
   "deploys.noticeRolledBackTo": "Откат к {deploy}",
   "deploys.noticeBuildGone":
     "Откат недоступен, потому что эта сборка больше не существует.",
+  "deploys.noticeSettingsGone":
+    "Откат недоступен, потому что переменные окружения, секретные файлы и команды этого деплоя больше не хранятся.",
   "deploys.noticeSyncedFrom": "Синхронизировано из {blueprint}",
   "deploys.noticeCanceledByYou": "Отменён вами",
   "deploys.noticeCanceledByYouViaApi": "Отменён вами через API",

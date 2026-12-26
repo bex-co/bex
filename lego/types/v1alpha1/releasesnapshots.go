@@ -21,6 +21,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+
+	"github.com/bex-co/bex/lego/types/k8sname"
 )
 
 // releasesnapshots.go is the cross-boundary contract for per-release configuration
@@ -82,7 +84,23 @@ func IsReleaseSnapshotName(name string) bool {
 // verbatim when a cancel settles back onto that release) and the release's
 // restorable spec fields (selected for runtime by a rollback to it).
 func ReleaseRecordName(app string, generation int64) string {
-	return ReleaseSnapshotName(app+"-podtemplate", generation)
+	return ReleaseSnapshotName(app+releaseRecordSuffix, generation)
+}
+
+const releaseRecordSuffix = "-podtemplate"
+
+const (
+	// ReleaseSnapshotOfLabel records which source a per-release Secret copies
+	// (k8sname.Fit of its name), and ReleaseSnapshotGenerationLabel its release
+	// generation, so both sides find an App's records without parsing names.
+	ReleaseSnapshotOfLabel         = "app.bex.co/config-snapshot-of"
+	ReleaseSnapshotGenerationLabel = "app.bex.co/config-snapshot-generation"
+)
+
+// ReleaseRecordOf is the ReleaseSnapshotOfLabel value of app's release records
+// (ReleaseRecordName).
+func ReleaseRecordOf(app string) string {
+	return k8sname.Fit(app + releaseRecordSuffix)
 }
 
 const (
@@ -146,8 +164,8 @@ type ReleaseRecordSpec struct {
 	// (w4/531). Empty in older records and for images run as written.
 	ImageSource string `json:"imageSource,omitempty"`
 	// Runtime is the port, shutdown delay and pre-deploy command the release
-	// ran with (w4/m433). nil in records written before them: a Restart or
-	// rollback to such a record runs the saved values.
+	// ran with (w4/m433). nil in records written before them: a Restart of
+	// such a release runs the saved values, and a rollback to it is refused.
 	Runtime *ReleaseRuntimeSettings `json:"runtime,omitempty"`
 	// Registry is the registry credential the release pulled its image with
 	// (w8/m529). nil in records written before it.
@@ -309,8 +327,10 @@ func StaticPrefixGeneration(prefix string) (int64, bool) {
 type ReleaseConfigReference struct {
 	// +kubebuilder:validation:Minimum=1
 	Generation int64 `json:"generation"`
-	// SourceGeneration zero explicitly requests the legacy image-only fallback.
-	// A positive generation must have a release record; its loss is an error.
+	// SourceGeneration zero explicitly selects the image alone, with the saved
+	// configuration: a rerun of a build, or a static site's publication, never
+	// a runtime service's rollback. A positive generation must have a release
+	// record; its loss is an error.
 	// +kubebuilder:validation:Minimum=0
 	SourceGeneration int64 `json:"sourceGeneration"`
 	// +optional

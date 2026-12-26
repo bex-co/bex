@@ -61,18 +61,22 @@ export function isRollbackableDeployStatus(status: string): boolean {
 }
 
 /**
- * Whether a deploy's build can still be rolled back to, as bex-api judges
- * it: false when the build is no longer kept (`buildAvailable` false: gone
- * from the registry, w8/m156, or a Free web service's build 7 days old,
- * w41/m5) or was built for a runtime other than the service's current one
- * (`runtimeChanged`, Render's ROLLBACK_UNSUPPORTED_RUNTIME_CHANGE, w41/m5);
- * null while unknown, which leaves the deploy to its status.
+ * Whether a deploy can still be rolled back to, as bex-api judges it: false
+ * when its build is no longer kept (`buildAvailable` false: gone from the
+ * registry, w8/m156, or a Free web service's build 7 days old, w41/m5) or was
+ * built for a runtime other than the service's current one (`runtimeChanged`,
+ * Render's ROLLBACK_UNSUPPORTED_RUNTIME_CHANGE, w41/m5), or when the settings
+ * the deploy ran with are no longer stored (`settingsAvailable` false,
+ * w34-routine/653); null while unknown, which leaves the deploy to its status.
  */
 export function rollbackBuildAvailable(deploy: {
   buildAvailable?: boolean | null;
   runtimeChanged?: boolean | null;
+  settingsAvailable?: boolean | null;
 }): boolean | null {
-  if (deploy.runtimeChanged === true) return false;
+  if (deploy.runtimeChanged === true || deploy.settingsAvailable === false) {
+    return false;
+  }
   return deploy.buildAvailable ?? null;
 }
 

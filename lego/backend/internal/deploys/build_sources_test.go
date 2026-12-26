@@ -554,6 +554,7 @@ func TestRollbackCarriesTheRestoredBuildID(t *testing.T) {
 	app.Spec.Image = "web:bad"
 	svc, _ := newService(ds, app)
 
+	recordLiveReleases(t, svc)
 	rolled, err := svc.Rollback(ctx, "web", first.ID)
 	if err != nil || rolled.BuildID != buildID || ds.byApp["srv-1"][0].BuildID != buildID {
 		t.Fatalf("rollback = %+v, %v; want buildId %s on the view and the row", rolled, err, buildID)
@@ -824,6 +825,7 @@ func TestBuildSourceLinkedServiceRefusesInvalidTriggerParams(t *testing.T) {
 	if won, err := ds.CloseDeploy(ctx, failed.ID, store.DeployUpdateFailed, ""); err != nil || !won {
 		t.Fatalf("close failed: won=%v err=%v", won, err)
 	}
+	recordLiveReleases(t, svc)
 	if _, err := svc.Rollback(ctx, "web", live.ID); err != nil {
 		t.Fatalf("Rollback on build-source-linked service failed: %v", err)
 	}

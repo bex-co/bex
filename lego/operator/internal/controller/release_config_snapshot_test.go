@@ -172,7 +172,7 @@ func TestGCReleaseConfigSnapshotsKeepsWindowAndOwnership(t *testing.T) {
 	owned := func(name string, gen string, owner *appv1alpha1.App) *corev1.Secret {
 		s := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{
 			Name: name, Namespace: ns,
-			Labels: map[string]string{snapshotGenerationLabel: gen, snapshotOfLabel: "api-env"},
+			Labels: map[string]string{appv1alpha1.ReleaseSnapshotGenerationLabel: gen, appv1alpha1.ReleaseSnapshotOfLabel: "api-env"},
 		}}
 		truth := true
 		s.OwnerReferences = []metav1.OwnerReference{{
@@ -219,7 +219,7 @@ func TestGCReleaseConfigSnapshotsKeepsServedReleaseBeyondWindow(t *testing.T) {
 		truth := true
 		return &corev1.Secret{ObjectMeta: metav1.ObjectMeta{
 			Name: name, Namespace: ns,
-			Labels: map[string]string{snapshotGenerationLabel: gen, snapshotOfLabel: "api-env"},
+			Labels: map[string]string{appv1alpha1.ReleaseSnapshotGenerationLabel: gen, appv1alpha1.ReleaseSnapshotOfLabel: "api-env"},
 			OwnerReferences: []metav1.OwnerReference{{
 				APIVersion: "app.bex.co/v1alpha1", Kind: "App", Name: app.Name, UID: app.UID, Controller: &truth,
 			}},
@@ -350,7 +350,7 @@ func TestAdoptUnscopedSnapshotsKeepsTheTemplateAndCoOwns(t *testing.T) {
 	app.UID = "uid-api"
 	other := &appv1alpha1.App{ObjectMeta: metav1.ObjectMeta{Name: "worker", Namespace: snapshotTestNS, UID: "uid-worker"}}
 	legacy := secret("evg-shared-env-r5", "running")
-	legacy.Labels = map[string]string{snapshotOfLabel: "evg-shared-env", snapshotGenerationLabel: "5"}
+	legacy.Labels = map[string]string{appv1alpha1.ReleaseSnapshotOfLabel: "evg-shared-env", appv1alpha1.ReleaseSnapshotGenerationLabel: "5"}
 	sch := deletionScheme(t)
 	if err := controllerutil.SetControllerReference(other, legacy, sch); err != nil {
 		t.Fatal(err)

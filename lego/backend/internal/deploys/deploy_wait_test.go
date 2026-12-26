@@ -44,6 +44,7 @@ func imageServiceRollingOut(t *testing.T) (deferringStore, *Service, string) {
 	app.Generation = 2
 	app.Status.ReleaseGeneration = 2
 	svc := &Service{Base: &core.Base{Client: generationBumpingClient(app), Namespace: "default", Clock: fixedNow}, Store: ds}
+	recordLiveReleases(t, svc)
 	return ds, svc, first.ID
 }
 

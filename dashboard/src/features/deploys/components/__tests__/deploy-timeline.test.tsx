@@ -32,6 +32,7 @@ function deploy(over: Partial<DeployView> = {}): DeployView {
     rollbackOf: "",
     buildAvailable: true,
     runtimeChanged: null,
+    settingsAvailable: null,
     commitId: "abc1234",
     commitMessage: "fix: deploy",
     commitCreatedAt: null,

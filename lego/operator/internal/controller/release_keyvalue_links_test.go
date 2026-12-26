@@ -128,9 +128,9 @@ func TestAReleaseReadsItsOwnCopyOfAKeyValueConnection(t *testing.T) {
 	if err := cl.Get(ctx, client.ObjectKey{Namespace: snapshotTestNS, Name: copy4}, copied); err != nil {
 		t.Fatal(err)
 	}
-	if !metav1.IsControlledBy(copied, app) || copied.Labels[snapshotGenerationLabel] != "4" {
+	if !metav1.IsControlledBy(copied, app) || copied.Labels[appv1alpha1.ReleaseSnapshotGenerationLabel] != "4" {
 		t.Errorf("copy %s: owner %v, generation label %q; want the App's, \"4\", so the release window reclaims it",
-			copy4, copied.OwnerReferences, copied.Labels[snapshotGenerationLabel])
+			copy4, copied.OwnerReferences, copied.Labels[appv1alpha1.ReleaseSnapshotGenerationLabel])
 	}
 
 	// Enable Internal Authentication: the Key Value operator writes `<id>`

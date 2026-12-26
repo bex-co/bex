@@ -111,7 +111,7 @@ A static site has its own wording:
 ## States
 
 - **Loading** (no data yet): a centered spinner in a frame of `min-h-[9.25rem]`.
-- **Unavailable**: on a query error, and whenever **either** snapshot (live or target) is missing: "Unable to load configuration for the current live deploy. Rolling back to this deploy could cause unanticipated configuration changes." Render has one sentence for both cases. It has no separate state for a target whose configuration is gone.
+- **Unavailable**: on a query error, and whenever **either** snapshot (live or target) is missing: "Unable to load configuration for the current live deploy. Rolling back to this deploy could cause unanticipated configuration changes." Render has one sentence for both cases. It has no separate state for a target whose configuration is gone. bex refuses such a rollback, and its route returns to the deploy page (w34-routine/653), so on bex the sentence is left for the live side, a static site and a failed read.
 - **Empty** (no row's condition holds): "No configuration changes since this deploy."
 
 ## Notices below the block

@@ -85,9 +85,10 @@ func TestActionCapabilities_RollbackEligibilityMatchesVerb(t *testing.T) {
 
 	// A live deploy with a resolved image: rollback ready, and the verb accepts.
 	ds.byApp["srv-1"] = append([]store.Deploy{{
-		ID: "dep-live", AppID: "srv-1", Status: store.DeployLive, ResolvedImage: "img:1",
+		ID: "dep-live", AppID: "srv-1", Status: store.DeployLive, ResolvedImage: "img:1", Generation: 1,
 		CreatedAt: now, UpdatedAt: now, FinishedAt: &now,
 	}}, ds.byApp["srv-1"]...)
+	recordLiveReleases(t, svc)
 	acts, err = svc.ActionCapabilities(ctx, "web")
 	if err != nil {
 		t.Fatalf("ActionCapabilities: %v", err)
@@ -127,12 +128,13 @@ func TestActionCapabilities_CronRollbackMatchesVerb(t *testing.T) {
 	now := fixedNow()
 
 	ds.byApp["srv-1"] = []store.Deploy{{
-		ID: "dep-live", AppID: "srv-1", Status: store.DeployLive, ResolvedImage: "img:1",
+		ID: "dep-live", AppID: "srv-1", Status: store.DeployLive, ResolvedImage: "img:1", Generation: 1,
 		CreatedAt: now, UpdatedAt: now, FinishedAt: &now,
 	}, {
 		ID: "dep-open", AppID: "srv-1", Status: store.DeployBuildInProgress,
 		CreatedAt: now.Add(time.Second), UpdatedAt: now.Add(time.Second),
 	}}
+	recordLiveReleases(t, svc)
 	acts, err := svc.ActionCapabilities(ctx, "cron")
 	if err != nil {
 		t.Fatalf("ActionCapabilities: %v", err)
@@ -182,6 +184,7 @@ func TestActionCapabilities_RollbackPerRoleAgreesWithTheVerb(t *testing.T) {
 				Generation: 1, CreatedAt: now, UpdatedAt: now, FinishedAt: &now,
 			}}
 			svc, cl := newService(ds, sampleApp("web", "srv-1"))
+			recordLiveReleases(t, svc)
 			grants := roleRelations{}
 			for _, rel := range role.rels {
 				grants[rel] = true
@@ -234,7 +237,7 @@ func TestActionCapabilities_SuspendedAndUnmanagedPreconditions(t *testing.T) {
 	suspended.Spec.Suspended = true
 	now := fixedNow()
 	ds.byApp["srv-2"] = []store.Deploy{{
-		ID: "dep-live", AppID: "srv-2", Status: store.DeployLive, ResolvedImage: "img:1",
+		ID: "dep-live", AppID: "srv-2", Status: store.DeployLive, ResolvedImage: "img:1", Generation: 1,
 		CreatedAt: now, UpdatedAt: now, FinishedAt: &now,
 	}}
 	svc, _ := newService(ds, suspended, sampleApp("bare", ""))
@@ -300,10 +303,11 @@ func TestActionCapabilities_FreshServiceCannotRollBack(t *testing.T) {
 	now := fixedNow()
 	ds.byApp["srv-1"] = []store.Deploy{{
 		ID: "dep-first", AppID: "srv-1", Status: store.DeployLive,
-		ResolvedImage: app.Spec.Image,
-		CreatedAt:     now, UpdatedAt: now, FinishedAt: &now,
+		ResolvedImage: app.Spec.Image, Generation: 1,
+		CreatedAt: now, UpdatedAt: now, FinishedAt: &now,
 	}}
 
+	recordLiveReleases(t, svc)
 	acts, err := svc.ActionCapabilities(ctx, "web")
 	if err != nil {
 		t.Fatalf("ActionCapabilities: %v", err)

@@ -113,6 +113,7 @@ function deploy(over: Partial<DeployView> = {}): DeployView {
     rollbackOf: "",
     buildAvailable: null,
     runtimeChanged: null,
+    settingsAvailable: null,
     commitId: "",
     commitMessage: "",
     commitCreatedAt: null,
@@ -239,6 +240,13 @@ describe("DeployNotices", () => {
     renderNotices(deploy({ status: "deactivated", buildAvailable: false }));
     expect(notices()).toEqual([
       "Rollback is not available because this build no longer exists.",
+    ]);
+  });
+
+  it("says a past deploy cannot be rolled back to once its settings are gone", () => {
+    renderNotices(deploy({ status: "deactivated", settingsAvailable: false }));
+    expect(notices()).toEqual([
+      "Rollback is not available because this deploy's environment variables, secret files and commands are no longer stored.",
     ]);
   });
 

@@ -303,7 +303,8 @@ func (r *AppReconciler) copySelectedSource(ctx context.Context, app *appv1alpha1
 // gen, keeping a copy that already exists.
 func (r *AppReconciler) createReleaseSnapshot(ctx context.Context, app *appv1alpha1.App, source string, gen int64, src *corev1.Secret) error {
 	snapshot := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: appv1alpha1.AppReleaseSnapshotName(app.Name, source, gen), Namespace: app.Namespace,
-		Labels: map[string]string{snapshotOfLabel: k8sname.Fit(source), snapshotGenerationLabel: strconv.FormatInt(gen, 10)}}, Type: src.Type, Data: src.DeepCopy().Data}
+		Labels: map[string]string{appv1alpha1.ReleaseSnapshotOfLabel: k8sname.Fit(source), appv1alpha1.ReleaseSnapshotGenerationLabel: strconv.FormatInt(gen, 10)}}, Type: src.Type, Data: src.DeepCopy().Data}
+	stampSnapshotSize(snapshot)
 	if err := controllerutil.SetControllerReference(app, snapshot, r.Scheme); err != nil {
 		return err
 	}
@@ -760,8 +761,8 @@ func (r *AppReconciler) persistRuntimeConfigRecord(ctx context.Context, app *app
 		if rec.Labels == nil {
 			rec.Labels = map[string]string{}
 		}
-		rec.Labels[snapshotOfLabel] = k8sname.Fit(app.Name + "-podtemplate")
-		rec.Labels[snapshotGenerationLabel] = strconv.FormatInt(generation, 10)
+		rec.Labels[appv1alpha1.ReleaseSnapshotOfLabel] = appv1alpha1.ReleaseRecordOf(app.Name)
+		rec.Labels[appv1alpha1.ReleaseSnapshotGenerationLabel] = strconv.FormatInt(generation, 10)
 		data := map[string][]byte{appv1alpha1.ReleaseRecordPodTemplateKey: raw, appv1alpha1.ReleaseRecordSpecKey: spec}
 		if adopted == nil {
 			adopted = rec.Data[appv1alpha1.ReleaseRecordAdoptedSpecKey]
@@ -776,6 +777,8 @@ func (r *AppReconciler) persistRuntimeConfigRecord(ctx context.Context, app *app
 			data[appv1alpha1.ReleaseRecordAdoptedSpecKey] = adopted
 		}
 		rec.Data = data
+		stampSnapshotSize(rec)
+		metav1.SetMetaDataAnnotation(&rec.ObjectMeta, snapshotImageAnnotation, appContainerImage(record.template))
 		return controllerutil.SetControllerReference(app, rec, r.Scheme)
 	})
 	return err

@@ -133,6 +133,11 @@ func TestPGADeployMovesTheServicesUpdatedAt(t *testing.T) {
 			if _, err := st.TransitionDeploy(ctx, d.ID, store.DeployLive, store.RanImage{Ref: image}, "", "", "", nil); err != nil {
 				t.Fatal(err)
 			}
+			var a appv1alpha1.App
+			if err := base.Client.Get(ctx, client.ObjectKey{Namespace: owner.ID, Name: store.CRName(owner.ID, name)}, &a); err != nil {
+				t.Fatal(err)
+			}
+			leaveReleaseRecord(t, base.Client, &a, d.Generation)
 		}
 	}
 	// age puts name's update time back in July, as no write moved it since.

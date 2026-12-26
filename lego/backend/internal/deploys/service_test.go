@@ -25,12 +25,15 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
@@ -73,6 +76,46 @@ func fixedNow() time.Time { return time.Unix(1_700_000_000, 0).UTC() }
 func newService(ds DeployStore, objs ...client.Object) (*Service, client.Client) {
 	cl := fakeClient(objs...)
 	return &Service{Base: &core.Base{Client: cl, Namespace: "default", Clock: fixedNow}, Store: ds}, cl
+}
+
+// recordLiveReleases plays the operator for the deploys svc's store holds: each
+// release that went live left the record a rollback to it runs. It keeps a
+// record that exists.
+func recordLiveReleases(t *testing.T, svc *Service) {
+	t.Helper()
+	ctx := context.Background()
+	var apps appv1alpha1.AppList
+	if err := svc.Client.List(ctx, &apps); err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range apps.Items {
+		if appStoreID(&a) == "" {
+			continue
+		}
+		live, err := svc.Store.ListDeploys(ctx, appStoreID(&a), store.DeployFilter{Statuses: []string{store.DeployLive, store.DeployDeactivated}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, d := range live {
+			rec := releaseRecord(a.Name, d.Generation, appv1alpha1.ReleaseRecordSpec{Version: 1, Runtime: &appv1alpha1.ReleaseRuntimeSettings{}})
+			rec.Namespace = a.Namespace
+			if err := svc.Client.Create(ctx, rec); err != nil && !apierrors.IsAlreadyExists(err) {
+				t.Fatal(err)
+			}
+		}
+	}
+}
+
+// releaseRecord is the record the operator keeps of app's release at generation.
+func releaseRecord(app string, generation int64, spec appv1alpha1.ReleaseRecordSpec) *corev1.Secret {
+	raw, _ := json.Marshal(spec)
+	return &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: appv1alpha1.ReleaseRecordName(app, generation), Labels: map[string]string{
+			appv1alpha1.ReleaseSnapshotOfLabel:         appv1alpha1.ReleaseRecordOf(app),
+			appv1alpha1.ReleaseSnapshotGenerationLabel: strconv.FormatInt(generation, 10),
+		}},
+		Data: map[string][]byte{appv1alpha1.ReleaseRecordSpecKey: raw},
+	}
 }
 
 // fakeStore is an in-memory DeployStore, newest-first like PGStore/memStore.

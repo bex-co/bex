@@ -1370,6 +1370,7 @@ func TestRenderConformanceCoreWritesAndDatastores(t *testing.T) {
 	liveDep.Status = store.DeployDeactivated
 	liveDep.Image = "core-web:v1"
 	liveDep.ResolvedImage = "core-web:v1"
+	liveDep.Generation = 1
 	liveDep.UpdatedAt = conformEpoch
 	activeDep := conformDeploy(ids.New(ids.Deploy), webID)
 	activeDep.Status = store.DeployBuildInProgress
@@ -1445,6 +1446,7 @@ func TestRenderConformanceCoreWritesAndDatastores(t *testing.T) {
 
 	// Deploys cancel & rollback.
 	conformDo(t, h, http.MethodPost, "/v1/services/"+webID+"/deploys/"+activeDep.ID+"/cancel", "", http.StatusOK)
+	leaveReleaseRecord(t, srv.Deploys.Client, web, liveDep.Generation)
 	conformDo(t, h, http.MethodPost, "/v1/services/"+webID+"/rollback", `{"deployId":"`+liveDep.ID+`"}`, http.StatusCreated)
 
 	// Custom domains CRUD + verify.

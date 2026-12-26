@@ -83,6 +83,7 @@ const canceled = (over: Partial<DeployView> = {}): DeployView => ({
   rollbackOf: "",
   buildAvailable: null,
   runtimeChanged: null,
+  settingsAvailable: null,
   commitId: "",
   commitMessage: "",
   commitCreatedAt: null,

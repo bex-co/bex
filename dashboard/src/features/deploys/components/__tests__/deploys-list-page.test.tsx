@@ -183,6 +183,7 @@ function row(overrides: Partial<DeployRow> = {}): DeployRow {
     rollbackOf: "",
     buildAvailable: null,
     runtimeChanged: null,
+    settingsAvailable: null,
     commitId: "abc1234def5678",
     commitMessage: "Ship searchable deploy history",
     commitCreatedAt: "2026-07-15T23:59:00Z",
@@ -1731,9 +1732,10 @@ describe("DeploysListPage deploy history as Render's (w4/m994)", () => {
 
   // w41/m5: a deploy built for a runtime other than the service's current one
   // cannot be rolled back to, as Render's ROLLBACK_UNSUPPORTED_RUNTIME_CHANGE
-  // row draws it: the disabled Rollback. One with the current runtime keeps
-  // its Rollback.
-  it("shows a disabled Rollback on a deploy built for another runtime", async () => {
+  // row draws it: the disabled Rollback. So does one whose settings are no
+  // longer stored (w34-routine/653). One with the current runtime keeps its
+  // Rollback.
+  it("shows a disabled Rollback on a deploy built for another runtime or with its settings gone", async () => {
     state.deploys = [
       row({
         id: "dep-current",
@@ -1745,6 +1747,7 @@ describe("DeploysListPage deploy history as Render's (w4/m994)", () => {
         status: "deactivated",
         buildAvailable: true,
         runtimeChanged: false,
+        settingsAvailable: true,
         createdAt: "2026-07-15T00:00:00Z",
       }),
       row({
@@ -1754,11 +1757,21 @@ describe("DeploysListPage deploy history as Render's (w4/m994)", () => {
         runtimeChanged: true,
         createdAt: "2026-07-14T00:00:00Z",
       }),
+      row({
+        id: "dep-unset",
+        status: "deactivated",
+        buildAvailable: true,
+        settingsAvailable: false,
+        createdAt: "2026-07-13T00:00:00Z",
+      }),
     ];
     renderPage();
 
     expect(
       await screen.findByRole("button", { name: "Disabled Rollback dep-node" }),
+    ).toBeDisabled();
+    expect(
+      screen.getByRole("button", { name: "Disabled Rollback dep-unset" }),
     ).toBeDisabled();
     expect(
       screen.queryByRole("button", { name: "Rollback dep-node" }),

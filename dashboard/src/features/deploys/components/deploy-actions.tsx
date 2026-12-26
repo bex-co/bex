@@ -49,10 +49,9 @@ export interface DeployActionsProps {
    */
   trigger?: string | null;
   /**
-   * False when this deploy's build cannot be rolled back to
-   * (rollbackBuildAvailable): no longer kept (w8/m156, w41/m5) or built for
-   * another runtime (w41/m5), so Rollback is not offered. Absent or true
-   * leaves the row to its status.
+   * False when this deploy cannot be rolled back to by its build or its
+   * settings (rollbackBuildAvailable), so Rollback is not offered. Absent or
+   * true leaves the row to its status.
    */
   buildAvailable?: boolean | null;
   /**

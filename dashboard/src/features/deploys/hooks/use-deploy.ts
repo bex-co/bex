@@ -47,6 +47,12 @@ export interface DeployView {
    * server.
    */
   runtimeChanged: boolean | null;
+  /**
+   * False when the commands, env vars and secret files the deploy ran with are
+   * no longer stored, so it cannot be rolled back to (w34-routine/653). Null
+   * from an older server.
+   */
+  settingsAvailable: boolean | null;
   /** The Build Source build (`bld-…`) this deploy ran, or "" when not from a Build Source. */
   buildId?: string;
   /** The resolved commit this deploy ran (w9/001 + w2/m42); "" when unresolved. */
@@ -226,6 +232,7 @@ function toDeployView(
     rollbackOf: d.rollbackOf ?? "",
     buildAvailable: d.buildAvailable ?? null,
     runtimeChanged: d.runtimeChanged ?? null,
+    settingsAvailable: d.settingsAvailable ?? null,
     buildId: d.buildId ?? "",
     commitId: d.commitId ?? "",
     commitMessage: d.commitMessage ?? "",

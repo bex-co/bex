@@ -303,7 +303,7 @@ func TestRollbackToAServiceResumedDeployRunsItsRecordedImage(t *testing.T) {
 			app.Spec.Image = "web:v2"
 			app.Spec.StartCommand = "./server --v2"
 			app.Spec.Tier = "standard"
-			svc, cl := newService(ds, app, servingRecord("web", 1, "./server --v1"))
+			svc, cl := newService(ds, app, releaseRecord("web", 1, appv1alpha1.ReleaseRecordSpec{StartCommand: "./server --v1", Runtime: &appv1alpha1.ReleaseRuntimeSettings{}}))
 			rolled, err := svc.Rollback(ctx, "web", "dep-target")
 			if err != nil {
 				t.Fatalf("Rollback to a %s deploy: %v", trigger, err)

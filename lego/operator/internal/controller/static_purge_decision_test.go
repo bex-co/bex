@@ -70,7 +70,7 @@ func staticPurgeEvidence() map[string]func(*appv1alpha1.App) []client.Object {
 		"publication record": func(a *appv1alpha1.App) []client.Object {
 			rec := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{
 				Name: appv1alpha1.StaticPublicationRecordName(a.Name, 1), Namespace: a.Namespace,
-				Labels: map[string]string{snapshotOfLabel: k8sname.Fit(a.Name + "-static")},
+				Labels: map[string]string{appv1alpha1.ReleaseSnapshotOfLabel: k8sname.Fit(a.Name + "-static")},
 				OwnerReferences: []metav1.OwnerReference{{
 					APIVersion: appv1alpha1.SchemeGroupVersion.String(), Kind: "App", Name: a.Name, UID: a.UID,
 					Controller: new(true),

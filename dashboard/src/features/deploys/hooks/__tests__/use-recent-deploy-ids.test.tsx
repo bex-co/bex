@@ -26,6 +26,7 @@ function deploy(n: number) {
     rollbackOf: "",
     buildAvailable: true,
     runtimeChanged: false,
+    settingsAvailable: true,
     commitId: "",
     commitMessage: "",
     commitCreatedAt: null,

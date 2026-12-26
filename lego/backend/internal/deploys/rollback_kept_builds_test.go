@@ -62,6 +62,7 @@ func TestRollbackOffersExactlyTheBuildsThePlanKeeps(t *testing.T) {
 			app.Status.StoredImages = &appv1alpha1.StoredImagesStatus{Generation: releases, Digests: held}
 			svc, _ := newService(ds, app)
 
+			recordLiveReleases(t, svc)
 			rows, err := svc.List(ctx, "web", ListFilter{Limit: 100})
 			if err != nil {
 				t.Fatal(err)

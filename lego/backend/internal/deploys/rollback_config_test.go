@@ -19,7 +19,6 @@ package deploys
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -74,11 +73,7 @@ func rollbackFixture(t *testing.T, withRecord bool) (*Service, client.Client, st
 		},
 	}
 	if withRecord {
-		spec, _ := json.Marshal(appv1alpha1.ReleaseRecordSpec{StartCommand: "./server --v1"})
-		objs = append(objs, &corev1.Secret{
-			ObjectMeta: metav1.ObjectMeta{Name: appv1alpha1.ReleaseRecordName("web", 1), Namespace: "default"},
-			Data:       map[string][]byte{appv1alpha1.ReleaseRecordSpecKey: spec},
-		})
+		objs = append(objs, releaseRecord("web", 1, appv1alpha1.ReleaseRecordSpec{StartCommand: "./server --v1", Runtime: &appv1alpha1.ReleaseRuntimeSettings{}}))
 	}
 	svc, cl := newService(ds, objs...)
 	return svc, cl, d1
@@ -133,8 +128,7 @@ func TestRollbackRestartAndNextDeployKeepSeparateConfigurations(t *testing.T) {
 	if err := cl.Update(ctx, app); err != nil {
 		t.Fatal(err)
 	}
-	raw, _ := json.Marshal(appv1alpha1.ReleaseRecordSpec{StartCommand: "./server --v1"})
-	if err := cl.Create(ctx, &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: appv1alpha1.ReleaseRecordName("web", 3)}, Data: map[string][]byte{appv1alpha1.ReleaseRecordSpecKey: raw}}); err != nil {
+	if err := cl.Create(ctx, servingRecord("web", 3, "./server --v1")); err != nil {
 		t.Fatal(err)
 	}
 	restarted, err := svc.Restart(ctx, "web")
@@ -181,43 +175,142 @@ func TestRollbackTurnsAutoDeployOff(t *testing.T) {
 	}
 }
 
-// No record: the target predates snapshots or was reclaimed. The rollback still
-// restores the image — it must not fail — but it must not invent a configuration.
-func TestRollbackWithoutARecordSelectsOnlyTheImage(t *testing.T) {
-	svc, cl, d1 := rollbackFixture(t, false)
-	if _, err := svc.Rollback(context.Background(), "web", d1.ID); err != nil {
+// w34-routine/653: Render runs a target's command, variables and secret files
+// (render.com/docs/rollbacks) and answers a target it cannot restore with "a
+// 400-level error". A rollback whose target's settings are no longer stored ran
+// its image with today's, went live and said nothing. It is refused on every
+// surface, before it opens a deploy or turns auto-deploy off, and the deploy
+// reads settingsAvailable false, counted as no target.
+func TestRollbackWithoutItsTargetsSettingsIsRefusedOnEverySurface(t *testing.T) {
+	ctx := context.Background()
+	for _, tc := range []struct {
+		name string
+		// record is what the target's release left, nil for nothing.
+		record *appv1alpha1.ReleaseRecordSpec
+		// generation is the target row's: 0 is one from before releases were numbered.
+		generation int64
+		// listed is the reads' answer. They list metadata, so a record that
+		// lacks a setting still counts and only the verb finds it out.
+		listed bool
+	}{
+		{"no record", nil, 1, false},
+		{"no generation", nil, 0, false},
+		{"a record from before the pre-deploy command was kept", &appv1alpha1.ReleaseRecordSpec{StartCommand: "./server --v1"}, 1, true},
+	} {
+		for _, surface := range rollbackSurfaces() {
+			t.Run(tc.name+"/"+surface.name, func(t *testing.T) {
+				svc, cl, d1 := rollbackFixture(t, false)
+				ds := svc.Store.(*fakeStore)
+				for i := range ds.byApp["srv-1"] {
+					if ds.byApp["srv-1"][i].ID == d1.ID {
+						ds.byApp["srv-1"][i].Generation = tc.generation
+					}
+				}
+				if tc.record != nil {
+					if err := cl.Create(ctx, releaseRecord("web", 1, *tc.record)); err != nil {
+						t.Fatal(err)
+					}
+				}
+				accepted, body := surface.roll(t, svc, d1.ID)
+				if accepted {
+					t.Fatal("the rollback was accepted")
+				}
+				for _, want := range []string{d1.ID, "environment variables and secret files", "no longer stored", "Deploy its image again", "current settings"} {
+					if !strings.Contains(body, want) {
+						t.Errorf("refusal %q does not say %q", body, want)
+					}
+				}
+				if rows := len(ds.byApp["srv-1"]); rows != 2 {
+					t.Errorf("the refused rollback left %d deploys, want 2", rows)
+				}
+				assertSavedRollbackSettings(t, cl)
+				if app := getApp(t, cl, "web"); app.Spec.ReleaseConfig != nil || !app.Spec.AutoDeploy {
+					t.Errorf("the refused rollback wrote the App: selection %+v, auto-deploy %v", app.Spec.ReleaseConfig, app.Spec.AutoDeploy)
+				}
+
+				if got := settingsAvailableByID(t, svc)[d1.ID]; got != tc.listed {
+					t.Errorf("settingsAvailable = %v, want %v", got, tc.listed)
+				}
+				wantPre := core.PrecondNoEligibleRollbackTarget
+				if tc.listed {
+					wantPre = ""
+				}
+				if pre := rollbackPrecondition(t, svc, "web"); pre != wantPre {
+					t.Errorf("deployActions rollback precondition = %q, want %q", pre, wantPre)
+				}
+			})
+		}
+	}
+}
+
+// A deploy whose settings are stored reads so, as does one no rollback could
+// target anyway, whose own status says why.
+func TestSettingsAvailableFollowsTheReleaseRecords(t *testing.T) {
+	svc, _, d1 := rollbackFixture(t, true)
+	ds := svc.Store.(*fakeStore)
+	failed, _ := ds.CreateDeploy(context.Background(), "srv-1", "api", "web:v3", 9, store.CommitInfo{}, "")
+	if _, err := ds.CloseDeploy(context.Background(), failed.ID, store.DeployUpdateFailed, ""); err != nil {
 		t.Fatal(err)
 	}
-	assertSavedRollbackSettings(t, cl)
-	selected := getApp(t, cl, "web").Spec.ReleaseConfig
-	if selected == nil || selected.SourceGeneration != 0 || selected.Image != "web:v1" {
-		t.Fatalf("legacy selection = %+v", selected)
+	if got := settingsAvailableByID(t, svc); !got[d1.ID] || !got[failed.ID] {
+		t.Errorf("settingsAvailable = %v, want true for %s and %s", got, d1.ID, failed.ID)
 	}
+}
+
+// settingsAvailableByID is each listed deploy's GraphQL settingsAvailable,
+// which the single read agrees with.
+func settingsAvailableByID(t *testing.T, svc *Service) map[string]bool {
+	t.Helper()
+	read := func(query string) map[string]any {
+		res := graphql.Do(graphql.Params{Schema: testSchema(t, svc), Context: context.Background(), RequestString: query})
+		if len(res.Errors) > 0 {
+			t.Fatalf("%s: %v", query, res.Errors)
+		}
+		return res.Data.(map[string]any)
+	}
+	out := map[string]bool{}
+	for _, row := range read(`{ deploys(serviceId: "web") { id settingsAvailable } }`)["deploys"].([]any) {
+		listed := row.(map[string]any)
+		id := listed["id"].(string)
+		one := read(`{ deploy(serviceId: "web", deployId: "` + id + `") { settingsAvailable } }`)["deploy"].(map[string]any)
+		if one["settingsAvailable"] != listed["settingsAvailable"] {
+			t.Errorf("deploy %s: deploy says settingsAvailable %v, deploys %v", id, one["settingsAvailable"], listed["settingsAvailable"])
+		}
+		out[id] = listed["settingsAvailable"].(bool)
+	}
+	return out
 }
 
 // w37/m1145: these lines went through controller-runtime's logger, which
 // bex-api never set, so each was dropped after a stack dump. They print
 // through bex-api's own log, naming the service, the target and its release.
-func TestARollbackSaysWhatItCannotRestoreInBexAPIsLog(t *testing.T) {
+func TestARestartSaysWhatItCannotKeepInBexAPIsLog(t *testing.T) {
 	for _, tc := range []struct {
-		name       string
-		withRecord bool
-		want       string
+		name   string
+		record *appv1alpha1.ReleaseRecordSpec
+		want   string
 	}{
-		{"no record", false, "selects image only: target configuration record is unavailable"},
-		{"a record from before runtime settings", true, "runs the saved port, shutdown delay and pre-deploy command: target record predates them"},
+		{"no record", nil, "selects image only: target configuration record is unavailable"},
+		{"a record from before runtime settings", &appv1alpha1.ReleaseRecordSpec{StartCommand: "./server --v2"},
+			"runs the saved port, shutdown delay and pre-deploy command: target record predates them"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			svc, _, d1 := rollbackFixture(t, tc.withRecord)
+			svc, cl, _ := rollbackFixture(t, false)
+			if tc.record != nil {
+				if err := cl.Create(context.Background(), releaseRecord("web", 2, *tc.record)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			live := svc.Store.(*fakeStore).byApp["srv-1"][0]
 			var logged bytes.Buffer
 			previous := log.Writer()
 			log.SetOutput(&logged)
-			_, err := svc.Rollback(context.Background(), "web", d1.ID)
+			_, err := svc.Restart(context.Background(), "web")
 			log.SetOutput(previous)
 			if err != nil {
 				t.Fatal(err)
 			}
-			want := fmt.Sprintf("deploys: release of web to %s (generation 1) %s", d1.ID, tc.want)
+			want := fmt.Sprintf("deploys: release of web to %s (generation 2) %s", live.ID, tc.want)
 			if !strings.Contains(logged.String(), want) {
 				t.Fatalf("bex-api's log = %q, want a line with %q", logged.String(), want)
 			}
@@ -390,33 +483,23 @@ func TestRollbackCapabilitiesFollowSelectedReleaseAndConfigGeneration(t *testing
 }
 
 // A Restart and a rollback carry their selected release's recorded port,
-// shutdown delay and pre-deploy command to the operator; a record written
-// before them carries none, and the release runs the saved values (w4/m433).
+// shutdown delay and pre-deploy command to the operator (w4/m433).
 func TestReleaseSelectionCarriesTheRecordedRuntimeSettings(t *testing.T) {
 	ctx := context.Background()
 	recorded := &appv1alpha1.ReleaseRuntimeSettings{Port: 3000, MaxShutdownDelaySeconds: new(int32(45)), PreDeployCommand: "./migrate --v1"}
-	for _, tc := range []struct {
-		name    string
-		runtime *appv1alpha1.ReleaseRuntimeSettings
-	}{{"recorded", recorded}, {"legacy record", nil}} {
-		t.Run(tc.name, func(t *testing.T) {
-			svc, cl, d1 := rollbackFixture(t, false)
-			spec, _ := json.Marshal(appv1alpha1.ReleaseRecordSpec{StartCommand: "./server --v1", Runtime: tc.runtime})
-			if err := cl.Create(ctx, &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: appv1alpha1.ReleaseRecordName("web", 1)},
-				Data: map[string][]byte{appv1alpha1.ReleaseRecordSpecKey: spec}}); err != nil {
-				t.Fatal(err)
-			}
-			if _, err := svc.Rollback(ctx, "web", d1.ID); err != nil {
-				t.Fatal(err)
-			}
-			got := getApp(t, cl, "web")
-			if selected := got.Spec.ReleaseConfig; selected == nil || selected.SourceGeneration != 1 || !equality.Semantic.DeepEqual(selected.Runtime, tc.runtime) {
-				t.Fatalf("selection = %+v, want runtime %+v", selected, tc.runtime)
-			}
-			if got.Spec.Port == 3000 || got.Spec.PreDeployCommand != "" {
-				t.Fatalf("the selection rewrote saved settings: port %d, pre-deploy %q", got.Spec.Port, got.Spec.PreDeployCommand)
-			}
-		})
+	svc, cl, d1 := rollbackFixture(t, false)
+	if err := cl.Create(ctx, releaseRecord("web", 1, appv1alpha1.ReleaseRecordSpec{StartCommand: "./server --v1", Runtime: recorded})); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.Rollback(ctx, "web", d1.ID); err != nil {
+		t.Fatal(err)
+	}
+	got := getApp(t, cl, "web")
+	if selected := got.Spec.ReleaseConfig; selected == nil || selected.SourceGeneration != 1 || !equality.Semantic.DeepEqual(selected.Runtime, recorded) {
+		t.Fatalf("selection = %+v, want runtime %+v", selected, recorded)
+	}
+	if got.Spec.Port == 3000 || got.Spec.PreDeployCommand != "" {
+		t.Fatalf("the selection rewrote saved settings: port %d, pre-deploy %q", got.Spec.Port, got.Spec.PreDeployCommand)
 	}
 }
 

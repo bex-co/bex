@@ -44,6 +44,7 @@ func imageServiceLive(t *testing.T) (deferringStore, *Service, string) {
 	var tick atomic.Int64
 	clock := func() time.Time { return fixedNow().Add(time.Duration(tick.Add(1)) * time.Second) }
 	svc := &Service{Base: &core.Base{Client: generationBumpingClient(app), Namespace: "default", Clock: clock}, Store: ds}
+	recordLiveReleases(t, svc)
 	return ds, svc, first.ID
 }
 
