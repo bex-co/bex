@@ -452,6 +452,24 @@ var _ = Describe("a direct static publish (w32/028)", func() {
 		failEnvtestJob(secondJob, "BackoffLimitExceeded", "")
 		reconcileN(site)
 		expectCloneLines(site, secondGen, &fetchStarted, nil, "")
+
+		By("stamping CheckedOutAt and git's meters when a release fails on its submodule after the checkout")
+		thirdGen := deploy(site, commitA, "2026-12-05T10:10:00Z", nil)
+		reconcileN(site)
+		thirdJob := job(site)
+		submoduleStarted := metav1.NewTime(time.Date(2026, 12, 5, 10, 10, 3, 0, time.UTC))
+		submoduleFailed := metav1.NewTime(time.Date(2026, 12, 5, 10, 10, 8, 0, time.UTC))
+		const submodule = `could not fetch the submodule "theme" — check that its repository exists and that bex has access to it`
+		// The clone's failure, its mark that the checkout came first, then
+		// git's output from that checkout (w41/038).
+		endClone(placePod(thirdJob), 66, submodule+"\n\x1e"+meter+"\n", submoduleStarted, submoduleFailed)
+		failEnvtestJob(thirdJob, "BackoffLimitExceeded", "")
+		reconcileN(site)
+		expectCloneLines(site, thirdGen, &submoduleStarted, &submoduleFailed, meter)
+		build := meta.FindStatusCondition(envtestApp(site).Status.Conditions, appv1alpha1.ConditionBuild)
+		Expect(build).NotTo(BeNil())
+		Expect(build.Reason).To(Equal(appv1alpha1.ReasonBuildFailedUserError))
+		Expect(build.Message).To(Equal(submodule), "git's output stays out of the failure reason")
 	})
 
 	// w8-routine/m988: a file whose name the store cannot hold is left out of

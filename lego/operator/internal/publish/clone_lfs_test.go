@@ -37,13 +37,15 @@ import (
 
 	"github.com/bex-co/bex/lego/operator/internal/execution"
 	"github.com/bex-co/bex/lego/operator/internal/execution/githubtest"
+	"github.com/bex-co/bex/lego/types/renderlog"
+	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
 // clone_lfs_test.go is w41/m12's direct-publish half: a static site published
 // straight from its repository gets its Git LFS files, its checkout says
-// git's meters as a build's log does (w41/034), and a failed download names
-// its cause in this operator's words, under git's own lines when the cause is
-// the tenant's (w41/032).
+// git's meters as a build's log does (w41/034), above a failure after it
+// (w41/038), and a failed download names its cause in this operator's words,
+// under git's own lines when the cause is the tenant's (w41/032).
 
 const lfsToken = "ghs_w41m12siteToken"
 
@@ -109,11 +111,7 @@ func TestDirectPublishSaysGitsProgressWhileGitLFSFilesDownload(t *testing.T) {
 	}{{"drawn", "0", true}, {"under git's delay", "3600", false}} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			s := githubtest.New(t, lfsToken, githubtest.Serve)
-			s.Repo(t, "octo/site", map[string]string{"public/index.html": "<h1>site</h1>\n"},
-				map[string][]byte{"public/a.bin": []byte("a\n"), "public/b.bin": []byte("bb\n"), "public/c.bin": []byte("ccc\n")})
-			o := testOptions()
-			o.Image, o.Repo, o.Ref, o.PublishPath, o.CloneSecret = "", "https://github.com/octo/site", "main", "public", "site-clone"
+			s, o := threeFileSite(t, "", "public")
 			root := t.TempDir()
 			out, msg, code := runCloneOf(t, root, cloneContainer(o), append(s.Env(t), "GIT_AUTH_TOKEN="+lfsToken, "GIT_PROGRESS_DELAY="+tc.delay)...)
 			if code != 0 {
@@ -123,34 +121,84 @@ func TestDirectPublishSaysGitsProgressWhileGitLFSFilesDownload(t *testing.T) {
 				t.Fatalf("staged c.bin = %q (%v), want the LFS file's content", got, err)
 			}
 			raw, _ := os.ReadFile(filepath.Join(root, "termination-log"))
-			said := checkoutSaid(&corev1.ContainerStateTerminated{Message: string(raw)})
 			if !tc.meters {
 				if len(raw) != 0 {
 					t.Errorf("a checkout git drew no meter for wrote %q", raw)
 				}
 				return
 			}
-			lines := strings.Split(said, "\n")
-			if len(lines) != 2 {
-				t.Fatalf("the checkout's output is %q; want git's two meters, one line each", said)
+			assertThreeFileMeters(t, checkoutSaid(&corev1.ContainerStateTerminated{Message: string(raw)}))
+		})
+	}
+}
+
+// threeFileSite is a private repository on the fake github.com whose public/
+// holds index.html and three files in Git LFS, and Options publishing it with
+// rootDir and publishPath.
+func threeFileSite(t *testing.T, rootDir, publishPath string) (*githubtest.Server, Options) {
+	t.Helper()
+	s := githubtest.New(t, lfsToken, githubtest.Serve)
+	s.Repo(t, "octo/site", map[string]string{"public/index.html": "<h1>site</h1>\n"},
+		map[string][]byte{"public/a.bin": []byte("a\n"), "public/b.bin": []byte("bb\n"), "public/c.bin": []byte("ccc\n")})
+	o := testOptions()
+	o.Image, o.Repo, o.Ref, o.RootDir, o.PublishPath, o.CloneSecret = "", "https://github.com/octo/site", "main", rootDir, publishPath, "site-clone"
+	return s, o
+}
+
+// assertThreeFileMeters fails unless said, the checkout's output of a
+// threeFileSite, is git's two meters, one line of updates each that ends
+// done, the last counting all three files, with no credential or signed link.
+func assertThreeFileMeters(t *testing.T, said string) {
+	t.Helper()
+	lines := strings.Split(said, "\n")
+	if len(lines) != 2 {
+		t.Fatalf("the checkout's output is %q; want git's two meters, one line each", said)
+	}
+	for i, title := range []string{"Updating files", "Filtering content"} {
+		updates := strings.Split(lines[i], "\r")
+		for _, update := range updates {
+			if !strings.HasPrefix(update, title+": ") {
+				t.Errorf("line %d holds %q, not one of %s's updates:\n%q", i, update, title, said)
 			}
-			for i, title := range []string{"Updating files", "Filtering content"} {
-				updates := strings.Split(lines[i], "\r")
-				for _, update := range updates {
-					if !strings.HasPrefix(update, title+": ") {
-						t.Errorf("line %d holds %q, not one of %s's updates:\n%q", i, update, title, said)
-					}
-				}
-				if len(updates) < 2 || !strings.HasSuffix(lines[i], ", done.") {
-					t.Errorf("%s is %q; want its updates in one line that ends done", title, lines[i])
-				}
+		}
+		if len(updates) < 2 || !strings.HasSuffix(lines[i], ", done.") {
+			t.Errorf("%s is %q; want its updates in one line that ends done", title, lines[i])
+		}
+	}
+	if last := lines[1][strings.LastIndex(lines[1], "\r")+1:]; !strings.HasPrefix(last, "Filtering content: 100% (3/3), ") {
+		t.Errorf("the meter's last update is %q, want all three files", last)
+	}
+	if strings.Contains(said, lfsToken) || strings.Contains(said, githubtest.SignedQuery) {
+		t.Errorf("the checkout's output holds the clone's credential or a signed link:\n%s", said)
+	}
+}
+
+// w41/038: a direct publish that fails after its checkout writes its failure,
+// then checkedOutMark and git's meters from the checkout, as a build's log
+// shows them above its failure. The failure reason reads as it did with no
+// meters, and Ensure reads the meters as the checkout's output, which the
+// deploy log writes between Render's clone lines.
+func TestDirectPublishSaysGitsMetersAboveAFailureAfterItsCheckout(t *testing.T) {
+	for _, tc := range []struct {
+		name, rootDir, publishPath string
+		failure                    string
+	}{
+		{"missing publish directory", "", "nope", "Publish directory nope does not exist!"},
+		{"missing root directory", "gone", "public", renderlog.MissingRootDirectory("gone") + "\n" + renderlog.RootDirectoryCdFailure("gone")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			s, o := threeFileSite(t, tc.rootDir, tc.publishPath)
+			_, msg, code := runCloneOf(t, t.TempDir(), cloneContainer(o), append(s.Env(t), "GIT_AUTH_TOKEN="+lfsToken, "GIT_PROGRESS_DELAY=0")...)
+			failure, _, marked := strings.Cut(msg, checkedOutMark)
+			if code != missingDirectoryExit || failure != tc.failure || !marked {
+				t.Fatalf("clone exit %d, message %q; want exit %d with %q, then the checkout's mark", code, msg, missingDirectoryExit, tc.failure)
 			}
-			if last := lines[1][strings.LastIndex(lines[1], "\r")+1:]; !strings.HasPrefix(last, "Filtering content: 100% (3/3), ") {
-				t.Errorf("the meter's last update is %q, want all three files", last)
+			obs := failedPublishObservation(t, cloneStep, int32(code), msg)
+			if !obs.UserError || obs.Message != appv1alpha1.FormatBuildFailed(appv1alpha1.PublishStep, tc.failure) {
+				t.Errorf("observation = %+v, want the publish step's failure in Render's lines alone", obs)
 			}
-			if strings.Contains(said, lfsToken) || strings.Contains(said, githubtest.SignedQuery) {
-				t.Errorf("the checkout's output holds the clone's credential or a signed link:\n%s", said)
-			}
+			assertThreeFileMeters(t, obs.CheckoutOutput)
 		})
 	}
 }
@@ -158,8 +206,10 @@ func TestDirectPublishSaysGitsProgressWhileGitLFSFilesDownload(t *testing.T) {
 // A long download's meters pass what the clone writes, since git draws an
 // update each second and each percent: the clone writes their end, and
 // checkoutSaid starts it at a whole update, so the last meter keeps its
-// title and its done. A git that prints 400 updates of each before its real
-// checkout stands in for one.
+// title and its done. A failure after the checkout keeps its whole sentence
+// within the same bound, and its meters lose what does not fit after it
+// (w41/038). A git that prints 400 updates of each before its real checkout
+// stands in for one.
 func TestDirectPublishKeepsTheEndOfALongMeter(t *testing.T) {
 	gitPath, err := exec.LookPath("git")
 	if err != nil {
@@ -184,26 +234,34 @@ func TestDirectPublishKeepsTheEndOfALongMeter(t *testing.T) {
 	}
 	s := githubtest.New(t, "", githubtest.Serve)
 	s.Repo(t, "octo/site", map[string]string{"public/index.html": "<h1>site</h1>\n"}, nil)
-	o := testOptions()
-	o.Image, o.Repo, o.Ref, o.PublishPath = "", "https://github.com/octo/site", "main", "public"
-	root := t.TempDir()
-	_, msg, code := runCloneOf(t, root, cloneContainer(o), append(s.Env(t), "GIT_PROGRESS_DELAY=3600",
-		"PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"))...)
-	if code != 0 {
-		t.Fatalf("clone exit %d: %q", code, msg)
-	}
-	raw, _ := os.ReadFile(filepath.Join(root, "termination-log"))
-	if len(raw) != checkoutOutputBytes {
-		t.Fatalf("the clone wrote %d bytes; want the last %d of git's output", len(raw), checkoutOutputBytes)
-	}
-	said := checkoutSaid(&corev1.ContainerStateTerminated{Message: string(raw)})
-	if strings.Contains(said, "\n") || !strings.HasSuffix(said, "Filtering content: 100% (400/400), 1.50 MiB | 750.00 KiB/s, done.") {
-		t.Fatalf("the checkout's output is %q; want the end of the Filtering content meter alone", said)
-	}
 	whole := regexp.MustCompile(`^Filtering content: +[0-9]+% \([0-9]+/400\), 1\.50 MiB \| 750\.00 KiB/s(, done\.)?$`)
-	for update := range strings.SplitSeq(said, "\r") {
-		if !whole.MatchString(update) {
-			t.Fatalf("the checkout's output holds %q, not a whole update:\n%q", update, said)
+	for _, tc := range []struct {
+		publishPath, failure string
+		code                 int
+	}{{"public", "", 0}, {"nope", "Publish directory nope does not exist!", missingDirectoryExit}} {
+		o := testOptions()
+		o.Image, o.Repo, o.Ref, o.PublishPath = "", "https://github.com/octo/site", "main", tc.publishPath
+		root := t.TempDir()
+		_, msg, code := runCloneOf(t, root, cloneContainer(o), append(s.Env(t), "GIT_PROGRESS_DELAY=3600",
+			"PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"))...)
+		if code != tc.code {
+			t.Fatalf("%s: clone exit %d (%q), want %d", tc.publishPath, code, msg, tc.code)
+		}
+		raw, _ := os.ReadFile(filepath.Join(root, "termination-log"))
+		if len(raw) != checkoutOutputBytes {
+			t.Fatalf("%s: the clone wrote %d bytes; want %d, the end of git's output filling what its failure leaves", tc.publishPath, len(raw), checkoutOutputBytes)
+		}
+		if failure, _, _ := strings.Cut(string(raw), checkedOutMark); tc.failure != "" && failure != tc.failure {
+			t.Fatalf("%s: the message opens %q; want the whole failure %q", tc.publishPath, failure, tc.failure)
+		}
+		said := checkoutSaid(&corev1.ContainerStateTerminated{ExitCode: int32(code), Message: string(raw)})
+		if strings.Contains(said, "\n") || !strings.HasSuffix(said, "Filtering content: 100% (400/400), 1.50 MiB | 750.00 KiB/s, done.") {
+			t.Fatalf("%s: the checkout's output is %q; want the end of the Filtering content meter alone", tc.publishPath, said)
+		}
+		for update := range strings.SplitSeq(said, "\r") {
+			if !whole.MatchString(update) {
+				t.Fatalf("%s: the checkout's output holds %q, not a whole update:\n%q", tc.publishPath, update, said)
+			}
 		}
 	}
 }

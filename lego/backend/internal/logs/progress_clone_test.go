@@ -43,7 +43,10 @@ import (
 // build` follows, before the publish step's failure or the live line; a
 // clone still running, a fetch failure, a cancel, a build and a root
 // directory the checkout did not hold (w6/219) write none, and a checkout a
-// Git LFS download failed (w41/032) writes neither line.
+// Git LFS download failed (w41/032) writes neither line. w41/038: a clone
+// that failed after its checkout, on a submodule it could not fetch, writes
+// the checkout and no empty-build line, as a build's clone ends there, and
+// git's meters from a checkout come above whatever failure followed it.
 func TestProgressLinesFollowHowTheReleaseWasCloned(t *testing.T) {
 	const (
 		repo   = "https://github.com/bex-co/hello-go.git"
@@ -58,6 +61,8 @@ func TestProgressLinesFollowHowTheReleaseWasCloned(t *testing.T) {
 	missingRoot := appv1alpha1.FormatBuildFailed(appv1alpha1.PublishStep, renderlog.MissingRootDirectory("web")+"\n"+renderlog.RootDirectoryCdFailure("web"))
 	lfsFailed := appv1alpha1.FormatBuildFailed(appv1alpha1.PublishStep, "fatal: model.bin: smudge filter lfs failed\n"+
 		`could not download the repository's Git LFS files: a file this commit stores in Git LFS does not exist on GitHub: "model.bin"`)
+	submoduleFailed := `could not fetch the submodule "theme" — check that its repository exists and that bex has access to it`
+	const meter = "Filtering content:  50% (1/2)\rFiltering content: 100% (2/2)\rFiltering content: 100% (2/2), 3.00 MiB | 1.50 MiB/s, done."
 	// The native static build's own check, whose line its build log carries.
 	handedOverMissingDir := appv1alpha1.FormatBuildFailed("publish directory", "Publish directory dist does not exist!")
 	row := func(writer, status, reason, sha string) DeployProgress {
@@ -74,6 +79,12 @@ func TestProgressLinesFollowHowTheReleaseWasCloned(t *testing.T) {
 	}
 	cloneStarted := func(d DeployProgress) DeployProgress {
 		d.CloneStartedAt = d.StartedAt
+		return d
+	}
+	// checkedOut is d with its clone's moments recorded and git's output from
+	// its checkout as the operator read it.
+	checkedOut := func(d DeployProgress, said string) DeployProgress {
+		d.CloneStartedAt, d.CloneCheckedOutAt, d.CloneCheckoutOutput = d.StartedAt, d.StartedAt, said
 		return d
 	}
 	at := func(lines []LogEntry, msg string) int {
@@ -104,6 +115,16 @@ func TestProgressLinesFollowHowTheReleaseWasCloned(t *testing.T) {
 			row(appv1alpha1.CloneLinesNarration, "build_failed", lfsFailed, commit), []string{cloning}},
 		"a direct publish that could not fetch": {appv1alpha1.TypeStaticSite,
 			row(appv1alpha1.CloneLinesNarration, "build_failed", `could not fetch "nope" from this service's repository`, commit), []string{cloning}},
+		// w41/038: what followed the checkout failed, so git's meters from it
+		// come first, and a failure of the clone's own reaches no build command.
+		"a direct publish whose submodule could not be fetched": {appv1alpha1.TypeStaticSite,
+			checkedOut(row(appv1alpha1.CloneLinesNarration, "build_failed", submoduleFailed, commit), ""), []string{cloning, checkout}},
+		"a direct publish whose submodule could not be fetched after git's meters": {appv1alpha1.TypeStaticSite,
+			checkedOut(row(appv1alpha1.CloneLinesNarration, "build_failed", submoduleFailed, commit), meter), []string{cloning, meter, checkout}},
+		"a direct publish missing its publish directory after git's meters": {appv1alpha1.TypeStaticSite,
+			checkedOut(row(appv1alpha1.CloneLinesNarration, "build_failed", missingDir, commit), meter), []string{cloning, meter, checkout, empty}},
+		"a direct publish missing its root directory after git's meters": {appv1alpha1.TypeStaticSite,
+			checkedOut(row(appv1alpha1.CloneLinesNarration, "build_failed", missingRoot, commit), meter), []string{cloning, meter, checkout}},
 		// w3-routine/259: a clone narrates its start once the row records it.
 		// Without that moment a build it hands over to (w6/m786) writes the
 		// lines, so narration waits until the clone has settled (w6/229).
@@ -184,6 +205,9 @@ func TestProgressLinesFollowHowTheReleaseWasCloned(t *testing.T) {
 			}
 			if tc.d.FailureReason == handedOverMissingDir && slices.ContainsFunc(lines, func(e LogEntry) bool { return strings.Contains(e.Message, "Publish directory") }) {
 				t.Fatalf("the build's own publish directory line is written again: %q", lines)
+			}
+			if failed := slices.IndexFunc(lines, func(e LogEntry) bool { return strings.Contains(e.Message, "Build failed") }); tc.d.CloneCheckoutOutput != "" && (failed < 0 || at(lines, meter) > failed) {
+				t.Fatalf("git's meters must come before the build's failure: %q", lines)
 			}
 			if tc.d.Status == "live" && slices.Contains(tc.want, empty) && at(lines, empty) > at(lines, "==> Your site is live 🎉") {
 				t.Fatalf("the empty build command line must come before the live line: %q", lines)

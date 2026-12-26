@@ -705,8 +705,9 @@ func deploySource(d DeployProgress, pc progressContext) (repo, branch string) {
 // rows an older operator wrote keep d.StartedAt), then Render's `==> Empty build command; skipping build` once
 // the clone checked out: a direct publish is a site with no build command, and
 // runs none (w6/m782). A root directory the checkout did not hold stops
-// Render's build before that line (w6/219). A row an older operator built keeps
-// bex's own `==> Building from`.
+// Render's build before that line (w6/219), and so does a clone that failed
+// after its checkout on a submodule or a link (w41/038). A row an older
+// operator built keeps bex's own `==> Building from`.
 func sourceEntries(owner string, d DeployProgress, repo, branch string) []LogEntry {
 	switch d.CloneLines {
 	case appv1alpha1.CloneLinesBuild:
@@ -725,11 +726,11 @@ func sourceEntries(owner string, d DeployProgress, repo, branch string) []LogEnt
 // longer grants the repository (w6/223), the repository it cloned, then, once
 // its row shows the clone got past the checkout (cloneCheckedOut), what git
 // printed as it checked out (w41/034), the commit it checked out when the row
-// records the full commit, and Render's empty-build line unless the checkout
-// had no root directory. Cloning from and Checking out commit carry Render's
-// BuildShell form, as the build's clone writes them. git's lines are written
-// as printed, each meter one line of its updates, as a build's clone step
-// prints them between the two (w41/025).
+// records the full commit, and Render's empty-build line once the clone got as
+// far as the build command (reachedBuildCommand). Cloning from and Checking
+// out commit carry Render's BuildShell form, as the build's clone writes
+// them. git's lines are written as printed, each meter one line of its
+// updates, as a build's clone step prints them between the two (w41/025).
 //
 // They are narrated as the clone runs, once the row records its start, as
 // Render's arrive (w3-routine/259). A root directory holding a dependency
@@ -770,7 +771,7 @@ func narratedCloneEntries(owner string, d DeployProgress, repo, branch string) [
 		if core.ValidCommitSHA(d.Commit) {
 			out = append(out, buildWrittenEntry(owner, checkedOutAt, renderlog.BuildShell.Line(renderlog.CheckingOutCommit(d.Commit, cmp.Or(branch, appv1alpha1.DefaultBranch)))))
 		}
-		if !missingRootDirectory(d) {
+		if reachedBuildCommand(d) {
 			out = append(out, buildWrittenEntry(owner, checkedOutAt, renderlog.BuildShell.Line(renderlog.EmptyBuildCommand)))
 		}
 	}
@@ -854,10 +855,20 @@ func missingDirectory(d DeployProgress) bool {
 	return missingDirectoryLine(publishFailureLine(d))
 }
 
-// missingRootDirectory reports a direct publish that failed on a root
-// directory its checkout did not hold, in Render's line (w6/219).
-func missingRootDirectory(d DeployProgress) bool {
-	return renderlog.IsMissingRootDirectory(publishFailureLine(d))
+// reachedBuildCommand reports whether a direct publish whose clone checked
+// out got as far as Render's build command, which its log then says it
+// skipped. Not when the checkout held no root directory, which Render's log
+// reports before that line (w6/219), and not when the clone itself then
+// failed on the tenant's source, on a submodule it could not fetch or a
+// directory that leaves the repository, whose reason is the clone's own
+// sentence and not the publish step's output (w41/038): a build's log ends
+// at its clone's failure there too.
+func reachedBuildCommand(d DeployProgress) bool {
+	if d.Status != "build_failed" {
+		return true
+	}
+	line := publishFailureLine(d)
+	return line != "" && !renderlog.IsMissingRootDirectory(line)
 }
 
 // publishFailureLine is the first line a direct publish's failing step said

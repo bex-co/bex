@@ -528,10 +528,9 @@ func cloneProgress(pods []corev1.Pod, err error) Observation {
 
 // cloneRunTimes extracts when a direct publish's clone step started and
 // checked out (w6/225), and what git printed as it checked out (w41/034),
-// read off the pods' own container statuses. A clone container that exited 0
-// or reached a post-checkout directory check (missingDirectoryExit) provides
-// both moments, and one that exited 0 git's output too; an active or
-// fetch-failed clone provides only its start.
+// read off the pods' own container statuses. A clone container that got past
+// its checkout (pastCheckout) provides both moments and git's output; an
+// active or fetch-failed clone provides only its start.
 func cloneRunTimes(pods []corev1.Pod) (started, checkedOut time.Time, said string) {
 	for i := range pods {
 		for _, cs := range pods[i].Status.InitContainerStatuses {
@@ -539,7 +538,7 @@ func cloneRunTimes(pods []corev1.Pod) (started, checkedOut time.Time, said strin
 				continue
 			}
 			if term := cs.State.Terminated; term != nil {
-				if term.ExitCode == 0 || term.ExitCode == missingDirectoryExit {
+				if pastCheckout(term) {
 					return term.StartedAt.Time, term.FinishedAt.Time, checkoutSaid(term)
 				}
 				if !term.StartedAt.IsZero() && (started.IsZero() || term.StartedAt.Time.Before(started)) {
@@ -556,24 +555,47 @@ func cloneRunTimes(pods []corev1.Pod) (started, checkedOut time.Time, said strin
 	return started, time.Time{}, ""
 }
 
-// checkoutOutputBytes bounds the end of git's checkout output that the clone
-// step writes as its termination message (w41/034), so a long meter keeps its
-// last updates and its `, done.`. It is within both the 4 KiB of the file the
-// kubelet reads and a container's share of a pod's 12 KiB among four, so the
-// kubelet cuts none of it.
+// checkoutOutputBytes bounds the clone step's termination message when it
+// holds git's checkout output (w41/034): the end of that output alone, or a
+// failure after the checkout with as much of that end as fits after it
+// (checkedOutMark, w41/038). A long meter keeps its last updates and its `,
+// done.`. It is within both the 4 KiB of the file the kubelet reads and a
+// container's share of a pod's 12 KiB among four, so the kubelet cuts none
+// of it.
 const checkoutOutputBytes = 3072
 
+// checkedOutMark is what the direct publish's clone writes after the failure
+// of a step that ran once its checkout had succeeded, before git's output
+// from that checkout (w41/038): a newline, then ASCII's record separator,
+// which none of the clone's sentences holds. The failure comes first, so the
+// first line the deploy log reads Render's root and publish directory lines
+// from is the same with or without it.
+const checkedOutMark = "\n\x1e"
+
+// pastCheckout reports whether a direct publish's clone step got past its
+// checkout: it exited 0, reached a post-checkout directory check
+// (missingDirectoryExit), or failed after the checkout (checkedOutMark), on a
+// submodule it could not fetch among others.
+func pastCheckout(term *corev1.ContainerStateTerminated) bool {
+	return term.ExitCode == 0 || term.ExitCode == missingDirectoryExit || strings.Contains(term.Message, checkedOutMark)
+}
+
 // checkoutSaid is what git printed as a direct publish's clone checked the
-// commit out, from the termination message of a clone step that exited 0
-// (w41/034); "" for any other exit, whose message is that failure's own. A
+// commit out: the termination message of a clone step that exited 0
+// (w41/034), or what follows checkedOutMark on one that failed after the
+// checkout (w41/038); "" for any other, whose message is its failure alone. A
 // message the clone cut to checkoutOutputBytes loses the partial update the
 // cut left at its start, so each line opens with its meter's title. The App's
 // status and the deploy row's text column hold neither NUL nor invalid UTF-8.
 func checkoutSaid(term *corev1.ContainerStateTerminated) string {
-	if term.ExitCode != 0 {
+	said, ok := term.Message, term.ExitCode == 0
+	if !ok {
+		_, said, ok = strings.Cut(term.Message, checkedOutMark)
+	}
+	if !ok {
 		return ""
 	}
-	said := strings.ToValidUTF8(strings.ReplaceAll(term.Message, "\x00", ""), "")
+	said = strings.ToValidUTF8(strings.ReplaceAll(said, "\x00", ""), "")
 	if len(term.Message) >= checkoutOutputBytes {
 		if i := strings.IndexAny(said, "\r\n"); i >= 0 {
 			said = said[i+1:]
@@ -721,8 +743,10 @@ var failUserSource = "fail " + strconv.Itoa(userSourceExit)
 // staging step's own failure is read instead, and with none recorded (it
 // never ran, its image unpulled) the staging step's fallback sentence. A root or publish directory that does not
 // exist (exit missingDirectoryExit) reads as the build's own failure, with
-// Render's lines as the publish step's output (w8/395, w6/219). Best effort
-// by construction: no pods (a listing error, or pods already swept) leaves the
+// Render's lines as the publish step's output (w8/395, w6/219). A clone that
+// failed after its checkout is read up to checkedOutMark, so git's output from
+// the checkout stays out of the reason (w41/038). Best effort by
+// construction: no pods (a listing error, or pods already swept) leaves the
 // caller on the Job-level reason rather than failing the observation.
 func failedContainerDetail(pods []corev1.Pod) (detail string, userErr bool) {
 	waited := false
@@ -740,7 +764,13 @@ func failedContainerDetail(pods []corev1.Pod) (detail string, userErr bool) {
 				waited = true
 				continue
 			}
-			said := strings.TrimSpace(term.Message)
+			said := term.Message
+			if cs.Name == cloneStep {
+				// What follows the mark is git's output from the checkout,
+				// the clone's line before its failure (checkoutSaid).
+				said, _, _ = strings.Cut(said, checkedOutMark)
+			}
+			said = strings.TrimSpace(said)
 			if said == "" {
 				said = stepFailureFallback(cs.Name)
 			}
@@ -1310,9 +1340,10 @@ var directSubmodules = execution.GitSubmoduleUpdate(directGitLimit,
 // A checkout that succeeds keeps git's output as "$bex_checked_out": its
 // progress meters, `Filtering content` among them while the LFS files
 // download (w41/034). The clone writes it as its termination message once
-// everything else has succeeded, so no failure's message holds it, and the
-// deploy log writes it between Render's clone lines (checkoutSaid,
-// Observation.CheckoutOutput), where a build's log shows it.
+// everything else has succeeded, or after the failure of a step that came
+// later (checkedOutMark, w41/038), and the deploy log writes it between
+// Render's clone lines (checkoutSaid, Observation.CheckoutOutput), where a
+// build's log shows it above the failure.
 var directCheckout = execution.GitLFSCheckout(directGitLimit,
 	failUserSource+` ${bex_said:+"$bex_said"} "$bex_lfs_said"`,
 	`fail "$bex_checkout_rc" "$bex_lfs_said"`,
@@ -1384,8 +1415,20 @@ func cloneContainer(o Options) corev1.Container {
 	// w41/034). A fetch that fails is the tenant's to fix, whatever git's
 	// exit: an unknown branch or commit, or a repository bex can no longer
 	// read. It fails the build, as a repo build's clone does (w32/028, w7/m82).
+	//
+	// Once "$bex_checked_out" is set, the checkout has succeeded, and a later
+	// failure writes checkedOutMark after its own lines, then as much of the
+	// end of git's output as keeps the message within checkoutOutputBytes
+	// (w41/038). A hand-over is no failure: its build clones again, and says
+	// git's output itself.
 	script := `set -e
-fail() { fail_code=$1; shift; printf '%s\n' "$@" > /dev/termination-log; exit "$fail_code"; }
+fail() { fail_code=$1; shift; printf '%s\n' "$@" > /dev/termination-log; [ -z "${bex_checked_out+set}" ] || [ "$fail_code" -eq ` + strconv.Itoa(installHandoverExit) + ` ] || bex_say_checkout || :; exit "$fail_code"; }
+bex_say_checkout() {
+  printf '\036' >> /dev/termination-log
+  [ -n "$bex_checked_out" ] || return 0
+  bex_room=$((` + strconv.Itoa(checkoutOutputBytes) + ` - $(wc -c < /dev/termination-log)))
+  [ "$bex_room" -le 0 ] || printf '%s\n' "$bex_checked_out" | tail -c "$bex_room" >> /dev/termination-log
+}
 ` + execution.GitWithin + `mkdir -p /work && cd /work
 git init -q .
 git remote add origin "$REPO"

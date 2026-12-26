@@ -84,6 +84,11 @@ func TestDirectPublishHandsAManifestSiteToTheBuild(t *testing.T) {
 			t.Errorf("%s: exit %d (%q), want %d", tc.name, code, msg, tc.code)
 			continue
 		}
+		// A hand-over is no failure after the checkout: its build clones
+		// again and says git's output itself (w41/038).
+		if code == installHandoverExit && strings.Contains(msg, checkedOutMark) {
+			t.Errorf("%s: the hand-over's message %q marks the checkout", tc.name, msg)
+		}
 		entries, err := os.ReadDir(out)
 		if err != nil {
 			t.Fatal(err)

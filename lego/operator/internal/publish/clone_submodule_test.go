@@ -31,6 +31,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 
 	"github.com/bex-co/bex/lego/operator/internal/stagesignal"
+	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
 func fixtureGit(t *testing.T, dir string, args ...string) string {
@@ -64,9 +65,10 @@ func fixtureRepo(t *testing.T, dir, branch string, files map[string]string) {
 }
 
 // directPublish runs the direct publish's real clone script for a parent
-// whose site/theme is a submodule pinned behind the child's tip at url, and
-// returns the staged tree, the termination message and the exit status.
-func directPublish(t *testing.T, url func(root string) string) (out, msg string, code int) {
+// whose site/theme is a submodule pinned behind the child's tip at url, with
+// extra as runCloneOf takes it, and returns the staged tree, the termination
+// message and the exit status.
+func directPublish(t *testing.T, url func(root string) string, extra ...string) (out, msg string, code int) {
 	t.Helper()
 	root := t.TempDir()
 	child, parent := filepath.Join(root, "child"), filepath.Join(root, "parent")
@@ -98,7 +100,7 @@ func directPublish(t *testing.T, url func(root string) string) (out, msg string,
 
 	o := testOptions()
 	o.Image, o.Repo, o.Ref, o.PublishPath = "", "file://"+parent, "main", "site"
-	return runClone(t, root, o)
+	return runCloneOf(t, root, cloneContainer(o), extra...)
 }
 
 // runClone runs the direct publish's real clone script for o under root and
@@ -157,12 +159,25 @@ func TestDirectPublishIncludesPinnedSubmodules(t *testing.T) {
 }
 
 // A submodule that cannot be fetched fails the build as the tenant's source
-// (w32/028), in this operator's words, naming it, and stages nothing.
+// (w32/028), in this operator's words, naming it, and stages nothing. It
+// comes after the parent's checkout, so the message marks that and says
+// git's meter from it (w41/038), which Ensure reads as the checkout's output,
+// and the reason stays the sentence alone. GIT_PROGRESS_DELAY=0 draws what a
+// checkout of two seconds or more would.
 func TestDirectPublishFailsOnAnUnreachableSubmodule(t *testing.T) {
-	out, msg, code := directPublish(t, func(root string) string { return "file://" + filepath.Join(root, "missing") })
+	out, msg, code := directPublish(t, func(root string) string { return "file://" + filepath.Join(root, "missing") }, "GIT_PROGRESS_DELAY=0")
 	entries, _ := os.ReadDir(out)
-	if code != userSourceExit || !strings.Contains(msg, `could not fetch the submodule "site/theme"`) || len(entries) != 0 {
-		t.Fatalf("exit %d, message %q, staged %v; want a named failure and nothing staged", code, msg, entries)
+	const want = `could not fetch the submodule "site/theme" — check that its repository exists and that bex has access to it`
+	failure, _, marked := strings.Cut(msg, checkedOutMark)
+	if code != userSourceExit || failure != want || !marked || len(entries) != 0 {
+		t.Fatalf("exit %d, message %q, staged %v; want a named failure, the checkout's mark and nothing staged", code, msg, entries)
+	}
+	obs := failedPublishObservation(t, cloneStep, int32(code), msg)
+	if !obs.UserError || obs.Message != want {
+		t.Errorf("observation = %+v, want the bare sentence flagged as a user error", obs)
+	}
+	if said := obs.CheckoutOutput; !strings.HasPrefix(said, "Updating files: ") || !strings.HasSuffix(said, ", done.") || strings.Contains(said, "\n") {
+		t.Errorf("the checkout's output is %q; want the parent checkout's Updating files meter, ending done", said)
 	}
 }
 
@@ -232,7 +247,9 @@ func TestDirectPublishOfAnUnfetchableRefIsAUserSourceError(t *testing.T) {
 // directory, and reads as the publish step's build failure. w6/219: a root
 // directory that does not exist, or is a file, fails in Render's line and its
 // native builder's, as a static site's log on Render reads
-// (wbdream10-cpu/master7#3), with no bex sentence.
+// (wbdream10-cpu/master7#3), with no bex sentence. Each comes after the
+// checkout, so its message marks that (checkedOutMark, w41/038), and the
+// failure reason reads the lines above the mark alone.
 func TestDirectPublishOfAMissingPublishDirectoryFailsInRendersWords(t *testing.T) {
 	root := t.TempDir()
 	repo := filepath.Join(root, "repo")
@@ -259,8 +276,12 @@ func TestDirectPublishOfAMissingPublishDirectoryFailsInRendersWords(t *testing.T
 			t.Fatal(err)
 		}
 		_, msg, code := runClone(t, run, o)
-		if code != tc.code || msg != tc.msg {
-			t.Errorf("%s: exit %d, message %q; want exit %d with %q", tc.name, code, msg, tc.code, tc.msg)
+		failure, _, marked := strings.Cut(msg, checkedOutMark)
+		if code != tc.code || failure != tc.msg || !marked {
+			t.Errorf("%s: exit %d, message %q; want exit %d with %q, then the checkout's mark", tc.name, code, msg, tc.code, tc.msg)
+		}
+		if obs := failedPublishObservation(t, cloneStep, int32(code), msg); !obs.UserError || obs.Message != appv1alpha1.FormatBuildFailed(appv1alpha1.PublishStep, tc.msg) {
+			t.Errorf("%s: observation = %+v, want the publish step's failure in Render's lines alone", tc.name, obs)
 		}
 	}
 }
@@ -445,7 +466,7 @@ func TestDirectPublishRefusesPublishPathLinkOutOfRepo(t *testing.T) {
 	} {
 		out, msg, code := directPublishFrom(t, repo, tc.rootDir, tc.publishPath)
 		want := `the publish directory "` + tc.publishPath + `" is a link that leaves the repository`
-		if code != userSourceExit || msg != want {
+		if failure, _, marked := strings.Cut(msg, checkedOutMark); code != userSourceExit || failure != want || !marked {
 			t.Errorf("%s: exit %d, message %q; want exit %d with %q", tc.name, code, msg, userSourceExit, want)
 		}
 		assertStagedNothing(t, tc.name, out)
@@ -479,7 +500,7 @@ func TestDirectPublishRefusesRootDirLinkOutOfRepo(t *testing.T) {
 	} {
 		out, msg, code := directPublishFrom(t, repo, tc.rootDir, tc.publishPath)
 		want := `the root directory "` + tc.rootDir + `" is a link that leaves the repository`
-		if code != userSourceExit || msg != want {
+		if failure, _, marked := strings.Cut(msg, checkedOutMark); code != userSourceExit || failure != want || !marked {
 			t.Errorf("%s: exit %d, message %q; want exit %d with %q", tc.name, code, msg, userSourceExit, want)
 		}
 		assertStagedNothing(t, tc.name, out)

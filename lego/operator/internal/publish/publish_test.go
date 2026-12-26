@@ -732,7 +732,7 @@ func TestCloneStepsExplainTheirOwnFailures(t *testing.T) {
 
 	// Every step that can fail on the tenant's own input routes through fail().
 	for _, frag := range []string{
-		`fail() { fail_code=$1; shift; printf '%s\n' "$@" > /dev/termination-log; exit "$fail_code"; }`,
+		`fail() { fail_code=$1; shift; printf '%s\n' "$@" > /dev/termination-log;`,
 		`fetch -q --depth 1 origin -- "$REF" || fail 66`,
 		`fail "$bex_checkout_rc" "fetched \"$REF\" but could not check it out"`,
 		`cd "/work/$ROOT_DIR" || fail 65`,
@@ -1179,24 +1179,43 @@ func TestDirectPublishEnsureReportsCloneStartAndCheckoutTimes(t *testing.T) {
 
 // w41/034: Ensure reads what git printed as the clone checked out off a clone
 // step that exited 0, while the site uploads, once it is published and when
-// the upload then fails. A clone that exited otherwise wrote its failure,
-// which is never read as the checkout's output.
+// the upload then fails. w41/038: a clone that failed after its checkout
+// wrote its failure, then checkedOutMark and git's output: Ensure reads the
+// output after the mark, the checkout's moment as the clone's end, and the
+// failure reason from the lines above it alone, as with no output. A
+// submodule failure under git's delay marks the checkout with nothing after
+// it, and a fetch failure, which no checkout came before, marks nothing.
 func TestDirectPublishEnsureReadsTheCheckoutsOutput(t *testing.T) {
-	const meters = "Updating files:  50% (1/2)\rUpdating files: 100% (2/2), done.\n" +
-		"Filtering content:  50% (1/2)\rFiltering content: 100% (2/2), 3.00 MiB | 1.50 MiB/s, done.\n"
+	const (
+		meters = "Updating files:  50% (1/2)\rUpdating files: 100% (2/2), done.\n" +
+			"Filtering content:  50% (1/2)\rFiltering content: 100% (2/2), 3.00 MiB | 1.50 MiB/s, done.\n"
+		missingDir = "Publish directory dist does not exist!"
+		submodule  = `could not fetch the submodule "theme" — check that its repository exists and that bex has access to it`
+		fetch      = `could not fetch "main" from this service's repository — check that the branch or commit exists and that bex still has access to the repo`
+	)
+	started := metav1.NewTime(time.Date(2026, 12, 26, 10, 0, 4, 0, time.UTC))
+	ended := metav1.NewTime(time.Date(2026, 12, 26, 10, 0, 9, 0, time.UTC))
 	ctx := context.Background()
 	for _, tc := range []struct {
-		name      string
-		exit      int32
-		message   string
-		condition batchv1.JobConditionType // "" while the Job runs
-		phase     Phase
-		want      string
+		name       string
+		exit       int32
+		message    string
+		condition  batchv1.JobConditionType // "" while the Job runs
+		phase      Phase
+		want       string
+		reason     string // the failure reason, "" for none to check
+		checkedOut bool
 	}{
-		{"uploading", 0, meters, "", PhasePublishing, strings.TrimSpace(meters)},
-		{"published", 0, meters, batchv1.JobComplete, PhaseSucceeded, strings.TrimSpace(meters)},
-		{"upload failed", 0, meters, batchv1.JobFailed, PhaseFailed, strings.TrimSpace(meters)},
-		{"missing directory", missingDirectoryExit, "Publish directory dist does not exist!\n", batchv1.JobFailed, PhaseFailed, ""},
+		{"uploading", 0, meters, "", PhasePublishing, strings.TrimSpace(meters), "", true},
+		{"published", 0, meters, batchv1.JobComplete, PhaseSucceeded, strings.TrimSpace(meters), "", true},
+		{"upload failed", 0, meters, batchv1.JobFailed, PhaseFailed, strings.TrimSpace(meters), "", true},
+		{"missing directory", missingDirectoryExit, missingDir + "\n", batchv1.JobFailed, PhaseFailed, "",
+			appv1alpha1.FormatBuildFailed(appv1alpha1.PublishStep, missingDir), true},
+		{"missing directory after git's meters", missingDirectoryExit, missingDir + checkedOutMark + meters, batchv1.JobFailed, PhaseFailed, strings.TrimSpace(meters),
+			appv1alpha1.FormatBuildFailed(appv1alpha1.PublishStep, missingDir), true},
+		{"submodule after git's meters", userSourceExit, submodule + checkedOutMark + meters, batchv1.JobFailed, PhaseFailed, strings.TrimSpace(meters), submodule, true},
+		{"submodule under git's delay", userSourceExit, submodule + checkedOutMark, batchv1.JobFailed, PhaseFailed, "", submodule, true},
+		{"fetch failed", userSourceExit, fetch + "\n", batchv1.JobFailed, PhaseFailed, "", fetch, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cl := fake.NewClientBuilder().Build()
@@ -1210,8 +1229,10 @@ func TestDirectPublishEnsureReadsTheCheckoutsOutput(t *testing.T) {
 				t.Fatalf("get Job: %v", err)
 			}
 			addJobPod(t, cl, job, "attempt", "node-1", &corev1.ContainerStatus{
-				Name:  cloneStep,
-				State: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{ExitCode: tc.exit, Message: tc.message}},
+				Name: cloneStep,
+				State: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{
+					ExitCode: tc.exit, Message: tc.message, StartedAt: started, FinishedAt: ended,
+				}},
 			})
 			if tc.condition != "" {
 				job.Status.Conditions = []batchv1.JobCondition{{Type: tc.condition, Status: corev1.ConditionTrue}}
@@ -1222,6 +1243,12 @@ func TestDirectPublishEnsureReadsTheCheckoutsOutput(t *testing.T) {
 			obs, err := Ensure(ctx, o)
 			if err != nil || obs.Phase != tc.phase || obs.CheckoutOutput != tc.want {
 				t.Fatalf("Ensure = %s with checkout output %q (%v); want %s with %q", obs.Phase, obs.CheckoutOutput, err, tc.phase, tc.want)
+			}
+			if tc.reason != "" && (obs.Message != tc.reason || !obs.UserError) {
+				t.Errorf("failure reason = %q (user error %v); want the tenant's %q", obs.Message, obs.UserError, tc.reason)
+			}
+			if obs.CheckedOutAt.Equal(ended.Time) != tc.checkedOut || (!tc.checkedOut && !obs.CheckedOutAt.IsZero()) {
+				t.Errorf("checked out at %v; want the clone's end only when it got past its checkout (%v)", obs.CheckedOutAt, tc.checkedOut)
 			}
 		})
 	}
