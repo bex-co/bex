@@ -37,7 +37,10 @@ import (
 // reads its own enable_internal_auth row instead: EnableInternalAuth meets
 // the dunning gate while auth is off, where emptying the allow list
 // (withdrawing external access) stays open under enforcement, so one shared
-// precondition cannot name both. The enable row mirrors the verb's order:
+// precondition cannot name both. The allow-list row itself names that gate
+// on a private store, whose only meaningful save — rules that publish it —
+// DunningHolds holds; a public store's row stays ready, because emptying
+// its list stays open. The enable row mirrors the verb's order:
 // already on, it is a no-op before either the protection or the billing
 // gate, so it reads ready there; off, it carries the restricted decision
 // plus the billing precondition. So does
@@ -90,12 +93,20 @@ func (s *Service) ActionCapabilities(ctx context.Context, name string) ([]core.A
 	} else if enableInternalAuth.Allowed() {
 		enablePre = core.BillingPrecondition(s.RequireBillingMutation(ctx, kv.Labels[core.LabelTenant]))
 	}
+	// A private store's allow-list save publishes it, which DunningHolds
+	// holds under enforcement, so the row names the gate the verb meets;
+	// a public store's row stays ready, because emptying its list
+	// (withdrawing access) stays open there (#633's private cell, #655).
+	accessPre := ""
+	if accessControl.Allowed() && !kv.Spec.Public {
+		accessPre = core.BillingPrecondition(s.RequireBillingMutation(ctx, kv.Labels[core.LabelTenant]))
+	}
 	remove, _ := core.RestrictedDecision("delete", create, protected, admin)
 	return []core.ActionDecision{
 		core.DecideAction(core.ActionSuspend, suspend, suspendPre),
 		core.DecideAction(core.ActionResume, resume, resumePre),
 		core.DecideAction(core.ActionViewConnectionInfo, credentials, ""),
-		core.DecideAction(core.ActionUpdateIPAllowList, accessControl, ""),
+		core.DecideAction(core.ActionUpdateIPAllowList, accessControl, accessPre),
 		core.DecideAction(core.ActionEnableInternalAuth, enableInternalAuth, enablePre),
 		core.DecideAction(core.ActionDelete, remove, ""),
 	}, nil
