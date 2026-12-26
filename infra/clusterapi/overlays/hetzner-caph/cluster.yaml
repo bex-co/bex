@@ -119,6 +119,53 @@ spec:
             systemctl daemon-reload
             systemctl restart containerd
             systemctl show -p Environment containerd | grep -q "HTTPS_PROXY=${PROXY_URL}"
+
+            # w41/m15: the curl above runs outside containerd's cgroup, so it never meets
+            # bex_containerd_egress, which refused containerd's pulls on a node that
+            # stayed Ready for 12 hours (w41/030). Here containerd itself pulls an
+            # external image through the proxy (ctr's pull runs in the daemon, through
+            # its transfer service; the snapshot has no crictl), and the answer becomes
+            # the Node condition BexImagePullReady, written with the kubelet's own
+            # credentials (they reach this Node's status only). The tenant pools' joined
+            # MachineHealthChecks replace a node False for 300s. A False written again
+            # keeps the time it first went False, which that timeout counts from, also
+            # across the remediation's reboot, which runs this script again.
+            PROBE_IMAGE="registry.k8s.io/pause:3.10.2"
+            CONDITION="BexImagePullReady"
+            KUBELET_CONF="/etc/kubernetes/kubelet.conf"
+            CTR=(ctr --address /run/containerd/containerd.sock --namespace k8s.io)
+            kube() { kubectl --kubeconfig "${KUBELET_CONF}" --request-timeout=10s "$@"; }
+            # kubectl patch --subresource=status reads nodes/status first, which the Node
+            # authorizer refuses a kubelet; the PATCH itself is allowed, so curl sends it.
+            set_condition() { # status reason message
+              local now current since=""
+              now="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+              current="$(kube get node "${NODE}" -o jsonpath="{.status.conditions[?(@.type==\"${CONDITION}\")].status}")" || return 1
+              [ "${current}" = "$1" ] || since=",\"lastTransitionTime\":\"${now}\""
+              curl -fsS --max-time 10 --cacert /etc/kubernetes/pki/ca.crt --cert "${CERT}" --key "${KEY}" \
+                -X PATCH -H 'Content-Type: application/strategic-merge-patch+json' \
+                --data "{\"status\":{\"conditions\":[{\"type\":\"${CONDITION}\",\"status\":\"$1\",\"reason\":\"$2\",\"message\":\"$3\",\"lastHeartbeatTime\":\"${now}\"${since}}]}}" \
+                "${SERVER}/api/v1/nodes/${NODE}/status" >/dev/null
+            }
+
+            until user="$(kube auth whoami -o jsonpath='{.status.userInfo.username}')" && [[ "${user}" == system:node:?* ]]; do
+              sleep 5
+            done
+            NODE="${user#system:node:}"
+            SERVER="$(kube config view --raw -o jsonpath='{.clusters[0].cluster.server}')"
+            CERT="$(kube config view --raw -o jsonpath='{.users[0].user.client-certificate}')"
+            KEY="$(kube config view --raw -o jsonpath='{.users[0].user.client-key}')"
+            until "${CTR[@]}" version >/dev/null 2>&1; do
+              sleep 1
+            done
+            while ! out="$(timeout 90 "${CTR[@]}" images pull "${PROBE_IMAGE}" 2>&1)"; do
+              out="$(printf '%s' "${out}" | tr '\n\t' '  ' | LC_ALL=C tr -cd '[:print:]' | tr -d '"\\' | tail -c 200)"
+              set_condition False ProxyPullFailed "containerd could not pull ${PROBE_IMAGE} through ${PROXY_URL}: ${out}" || true
+              sleep 10
+            done
+            until set_condition True PulledThroughProxy "containerd pulled ${PROBE_IMAGE} through ${PROXY_URL}"; do
+              sleep 5
+            done
           owner: root:root
           path: /usr/local/sbin/bex-image-proxy-activate.sh
           permissions: "0755"
@@ -354,6 +401,53 @@ spec:
             systemctl daemon-reload
             systemctl restart containerd
             systemctl show -p Environment containerd | grep -q "HTTPS_PROXY=${PROXY_URL}"
+
+            # w41/m15: the curl above runs outside containerd's cgroup, so it never meets
+            # bex_containerd_egress, which refused containerd's pulls on a node that
+            # stayed Ready for 12 hours (w41/030). Here containerd itself pulls an
+            # external image through the proxy (ctr's pull runs in the daemon, through
+            # its transfer service; the snapshot has no crictl), and the answer becomes
+            # the Node condition BexImagePullReady, written with the kubelet's own
+            # credentials (they reach this Node's status only). The tenant pools' joined
+            # MachineHealthChecks replace a node False for 300s. A False written again
+            # keeps the time it first went False, which that timeout counts from, also
+            # across the remediation's reboot, which runs this script again.
+            PROBE_IMAGE="registry.k8s.io/pause:3.10.2"
+            CONDITION="BexImagePullReady"
+            KUBELET_CONF="/etc/kubernetes/kubelet.conf"
+            CTR=(ctr --address /run/containerd/containerd.sock --namespace k8s.io)
+            kube() { kubectl --kubeconfig "${KUBELET_CONF}" --request-timeout=10s "$@"; }
+            # kubectl patch --subresource=status reads nodes/status first, which the Node
+            # authorizer refuses a kubelet; the PATCH itself is allowed, so curl sends it.
+            set_condition() { # status reason message
+              local now current since=""
+              now="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+              current="$(kube get node "${NODE}" -o jsonpath="{.status.conditions[?(@.type==\"${CONDITION}\")].status}")" || return 1
+              [ "${current}" = "$1" ] || since=",\"lastTransitionTime\":\"${now}\""
+              curl -fsS --max-time 10 --cacert /etc/kubernetes/pki/ca.crt --cert "${CERT}" --key "${KEY}" \
+                -X PATCH -H 'Content-Type: application/strategic-merge-patch+json' \
+                --data "{\"status\":{\"conditions\":[{\"type\":\"${CONDITION}\",\"status\":\"$1\",\"reason\":\"$2\",\"message\":\"$3\",\"lastHeartbeatTime\":\"${now}\"${since}}]}}" \
+                "${SERVER}/api/v1/nodes/${NODE}/status" >/dev/null
+            }
+
+            until user="$(kube auth whoami -o jsonpath='{.status.userInfo.username}')" && [[ "${user}" == system:node:?* ]]; do
+              sleep 5
+            done
+            NODE="${user#system:node:}"
+            SERVER="$(kube config view --raw -o jsonpath='{.clusters[0].cluster.server}')"
+            CERT="$(kube config view --raw -o jsonpath='{.users[0].user.client-certificate}')"
+            KEY="$(kube config view --raw -o jsonpath='{.users[0].user.client-key}')"
+            until "${CTR[@]}" version >/dev/null 2>&1; do
+              sleep 1
+            done
+            while ! out="$(timeout 90 "${CTR[@]}" images pull "${PROBE_IMAGE}" 2>&1)"; do
+              out="$(printf '%s' "${out}" | tr '\n\t' '  ' | LC_ALL=C tr -cd '[:print:]' | tr -d '"\\' | tail -c 200)"
+              set_condition False ProxyPullFailed "containerd could not pull ${PROBE_IMAGE} through ${PROXY_URL}: ${out}" || true
+              sleep 10
+            done
+            until set_condition True PulledThroughProxy "containerd pulled ${PROBE_IMAGE} through ${PROXY_URL}"; do
+              sleep 5
+            done
           owner: root:root
           path: /usr/local/sbin/bex-image-proxy-activate.sh
           permissions: "0755"
@@ -604,6 +698,53 @@ spec:
             systemctl daemon-reload
             systemctl restart containerd
             systemctl show -p Environment containerd | grep -q "HTTPS_PROXY=${PROXY_URL}"
+
+            # w41/m15: the curl above runs outside containerd's cgroup, so it never meets
+            # bex_containerd_egress, which refused containerd's pulls on a node that
+            # stayed Ready for 12 hours (w41/030). Here containerd itself pulls an
+            # external image through the proxy (ctr's pull runs in the daemon, through
+            # its transfer service; the snapshot has no crictl), and the answer becomes
+            # the Node condition BexImagePullReady, written with the kubelet's own
+            # credentials (they reach this Node's status only). The tenant pools' joined
+            # MachineHealthChecks replace a node False for 300s. A False written again
+            # keeps the time it first went False, which that timeout counts from, also
+            # across the remediation's reboot, which runs this script again.
+            PROBE_IMAGE="registry.k8s.io/pause:3.10.2"
+            CONDITION="BexImagePullReady"
+            KUBELET_CONF="/etc/kubernetes/kubelet.conf"
+            CTR=(ctr --address /run/containerd/containerd.sock --namespace k8s.io)
+            kube() { kubectl --kubeconfig "${KUBELET_CONF}" --request-timeout=10s "$@"; }
+            # kubectl patch --subresource=status reads nodes/status first, which the Node
+            # authorizer refuses a kubelet; the PATCH itself is allowed, so curl sends it.
+            set_condition() { # status reason message
+              local now current since=""
+              now="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+              current="$(kube get node "${NODE}" -o jsonpath="{.status.conditions[?(@.type==\"${CONDITION}\")].status}")" || return 1
+              [ "${current}" = "$1" ] || since=",\"lastTransitionTime\":\"${now}\""
+              curl -fsS --max-time 10 --cacert /etc/kubernetes/pki/ca.crt --cert "${CERT}" --key "${KEY}" \
+                -X PATCH -H 'Content-Type: application/strategic-merge-patch+json' \
+                --data "{\"status\":{\"conditions\":[{\"type\":\"${CONDITION}\",\"status\":\"$1\",\"reason\":\"$2\",\"message\":\"$3\",\"lastHeartbeatTime\":\"${now}\"${since}}]}}" \
+                "${SERVER}/api/v1/nodes/${NODE}/status" >/dev/null
+            }
+
+            until user="$(kube auth whoami -o jsonpath='{.status.userInfo.username}')" && [[ "${user}" == system:node:?* ]]; do
+              sleep 5
+            done
+            NODE="${user#system:node:}"
+            SERVER="$(kube config view --raw -o jsonpath='{.clusters[0].cluster.server}')"
+            CERT="$(kube config view --raw -o jsonpath='{.users[0].user.client-certificate}')"
+            KEY="$(kube config view --raw -o jsonpath='{.users[0].user.client-key}')"
+            until "${CTR[@]}" version >/dev/null 2>&1; do
+              sleep 1
+            done
+            while ! out="$(timeout 90 "${CTR[@]}" images pull "${PROBE_IMAGE}" 2>&1)"; do
+              out="$(printf '%s' "${out}" | tr '\n\t' '  ' | LC_ALL=C tr -cd '[:print:]' | tr -d '"\\' | tail -c 200)"
+              set_condition False ProxyPullFailed "containerd could not pull ${PROBE_IMAGE} through ${PROXY_URL}: ${out}" || true
+              sleep 10
+            done
+            until set_condition True PulledThroughProxy "containerd pulled ${PROBE_IMAGE} through ${PROXY_URL}"; do
+              sleep 5
+            done
           owner: root:root
           path: /usr/local/sbin/bex-image-proxy-activate.sh
           permissions: "0755"
@@ -854,6 +995,53 @@ spec:
             systemctl daemon-reload
             systemctl restart containerd
             systemctl show -p Environment containerd | grep -q "HTTPS_PROXY=${PROXY_URL}"
+
+            # w41/m15: the curl above runs outside containerd's cgroup, so it never meets
+            # bex_containerd_egress, which refused containerd's pulls on a node that
+            # stayed Ready for 12 hours (w41/030). Here containerd itself pulls an
+            # external image through the proxy (ctr's pull runs in the daemon, through
+            # its transfer service; the snapshot has no crictl), and the answer becomes
+            # the Node condition BexImagePullReady, written with the kubelet's own
+            # credentials (they reach this Node's status only). The tenant pools' joined
+            # MachineHealthChecks replace a node False for 300s. A False written again
+            # keeps the time it first went False, which that timeout counts from, also
+            # across the remediation's reboot, which runs this script again.
+            PROBE_IMAGE="registry.k8s.io/pause:3.10.2"
+            CONDITION="BexImagePullReady"
+            KUBELET_CONF="/etc/kubernetes/kubelet.conf"
+            CTR=(ctr --address /run/containerd/containerd.sock --namespace k8s.io)
+            kube() { kubectl --kubeconfig "${KUBELET_CONF}" --request-timeout=10s "$@"; }
+            # kubectl patch --subresource=status reads nodes/status first, which the Node
+            # authorizer refuses a kubelet; the PATCH itself is allowed, so curl sends it.
+            set_condition() { # status reason message
+              local now current since=""
+              now="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+              current="$(kube get node "${NODE}" -o jsonpath="{.status.conditions[?(@.type==\"${CONDITION}\")].status}")" || return 1
+              [ "${current}" = "$1" ] || since=",\"lastTransitionTime\":\"${now}\""
+              curl -fsS --max-time 10 --cacert /etc/kubernetes/pki/ca.crt --cert "${CERT}" --key "${KEY}" \
+                -X PATCH -H 'Content-Type: application/strategic-merge-patch+json' \
+                --data "{\"status\":{\"conditions\":[{\"type\":\"${CONDITION}\",\"status\":\"$1\",\"reason\":\"$2\",\"message\":\"$3\",\"lastHeartbeatTime\":\"${now}\"${since}}]}}" \
+                "${SERVER}/api/v1/nodes/${NODE}/status" >/dev/null
+            }
+
+            until user="$(kube auth whoami -o jsonpath='{.status.userInfo.username}')" && [[ "${user}" == system:node:?* ]]; do
+              sleep 5
+            done
+            NODE="${user#system:node:}"
+            SERVER="$(kube config view --raw -o jsonpath='{.clusters[0].cluster.server}')"
+            CERT="$(kube config view --raw -o jsonpath='{.users[0].user.client-certificate}')"
+            KEY="$(kube config view --raw -o jsonpath='{.users[0].user.client-key}')"
+            until "${CTR[@]}" version >/dev/null 2>&1; do
+              sleep 1
+            done
+            while ! out="$(timeout 90 "${CTR[@]}" images pull "${PROBE_IMAGE}" 2>&1)"; do
+              out="$(printf '%s' "${out}" | tr '\n\t' '  ' | LC_ALL=C tr -cd '[:print:]' | tr -d '"\\' | tail -c 200)"
+              set_condition False ProxyPullFailed "containerd could not pull ${PROBE_IMAGE} through ${PROXY_URL}: ${out}" || true
+              sleep 10
+            done
+            until set_condition True PulledThroughProxy "containerd pulled ${PROBE_IMAGE} through ${PROXY_URL}"; do
+              sleep 5
+            done
           owner: root:root
           path: /usr/local/sbin/bex-image-proxy-activate.sh
           permissions: "0755"
@@ -1407,6 +1595,14 @@ spec:
     - status: "False"
       timeout: 120s
       type: Ready
+    # w41/m15: bex-image-proxy-activate.sh writes this False while containerd
+    # cannot pull through the image pull proxy. A node whose condition stays
+    # False five minutes is rebooted, then replaced; maxUnhealthy: 2 holds a
+    # fault on more nodes at once (a template bug, a proxy that relays
+    # nothing) for a person. Nodes without the condition are never matched.
+    - status: "False"
+      timeout: 300s
+      type: BexImagePullReady
 ---
 apiVersion: cluster.x-k8s.io/v1beta1
 kind: MachineHealthCheck
@@ -1463,6 +1659,14 @@ spec:
     - status: "False"
       timeout: 120s
       type: Ready
+    # w41/m15: bex-image-proxy-activate.sh writes this False while containerd
+    # cannot pull through the image pull proxy. A node whose condition stays
+    # False five minutes is rebooted, then replaced; maxUnhealthy: 2 holds a
+    # fault on more nodes at once (a template bug, a proxy that relays
+    # nothing) for a person. Nodes without the condition are never matched.
+    - status: "False"
+      timeout: 300s
+      type: BexImagePullReady
 ---
 apiVersion: cluster.x-k8s.io/v1beta1
 kind: MachineHealthCheck
@@ -1522,6 +1726,14 @@ spec:
     - status: "False"
       timeout: 120s
       type: Ready
+    # w41/m15: bex-image-proxy-activate.sh writes this False while containerd
+    # cannot pull through the image pull proxy. A node whose condition stays
+    # False five minutes is rebooted, then replaced; maxUnhealthy: 2 holds a
+    # fault on more nodes at once (a template bug, a proxy that relays
+    # nothing) for a person. Nodes without the condition are never matched.
+    - status: "False"
+      timeout: 300s
+      type: BexImagePullReady
 ---
 apiVersion: cluster.x-k8s.io/v1beta1
 kind: MachineHealthCheck
@@ -1579,6 +1791,14 @@ spec:
     - status: "False"
       timeout: 120s
       type: Ready
+    # w41/m15: bex-image-proxy-activate.sh writes this False while containerd
+    # cannot pull through the image pull proxy. A node whose condition stays
+    # False five minutes is rebooted, then replaced; maxUnhealthy: 2 holds a
+    # fault on more nodes at once (a template bug, a proxy that relays
+    # nothing) for a person. Nodes without the condition are never matched.
+    - status: "False"
+      timeout: 300s
+      type: BexImagePullReady
 ---
 apiVersion: cluster.x-k8s.io/v1beta1
 kind: MachineHealthCheck
@@ -1636,6 +1856,14 @@ spec:
     - status: "False"
       timeout: 120s
       type: Ready
+    # w41/m15: bex-image-proxy-activate.sh writes this False while containerd
+    # cannot pull through the image pull proxy. A node whose condition stays
+    # False five minutes is rebooted, then replaced; maxUnhealthy: 2 holds a
+    # fault on more nodes at once (a template bug, a proxy that relays
+    # nothing) for a person. Nodes without the condition are never matched.
+    - status: "False"
+      timeout: 300s
+      type: BexImagePullReady
 ---
 apiVersion: controlplane.cluster.x-k8s.io/v1beta1
 kind: KubeadmControlPlane

@@ -518,6 +518,34 @@ d="$(fixture retired-check)"
 yq -i '(select(.kind=="MachineHealthCheck" and .metadata.name=="bex-control-plane-ready-10m") | .metadata.name) = "bex-control-plane-unhealthy-5m"' "$d/cluster.yaml"
 assert "a retired MachineHealthCheck name" 1 "$d" "retired MachineHealthCheck names are back"
 
+# ── RED (w41/m15): a tenant node containerd cannot pull on is replaced, two at most ──
+activator='.spec.template.spec.files[] | select(.path == "/usr/local/sbin/bex-image-proxy-activate.sh") | .content'
+d="$(fixture pull-probe-dropped)"
+yq -i "(select(.kind==\"KubeadmConfigTemplate\" and .metadata.name==\"bex-tenant-xl\") | $activator) |= sub(\"(?s)\n# w41/m15.*\", \"\n\")" "$d/cluster.yaml"
+assert "a tenant activator that never asks containerd to pull" 1 "$d" \
+  "KubeadmConfigTemplate/bex-tenant-xl's bex-image-proxy-activate.sh must pull through the proxy with ctr" \
+  "KubeadmConfigTemplate/bex-tenant-xl's bex-image-proxy-activate.sh differs from bex-tenant-0's"
+d="$(fixture pull-probe-admin)"
+yq -i "(select(.kind==\"KubeadmConfigTemplate\") | $activator) |= sub(\"/etc/kubernetes/kubelet.conf\", \"/etc/kubernetes/admin.conf\")" "$d/cluster.yaml"
+assert "a condition written with other credentials than the kubelet's" 1 "$d" \
+  "KubeadmConfigTemplate/bex-tenant-0's bex-image-proxy-activate.sh must pull through the proxy with ctr (the snapshot has no crictl) and write BexImagePullReady with the kubelet's credentials"
+d="$(fixture pull-probe-crictl)"
+yq -i "(select(.kind==\"KubeadmConfigTemplate\") | $activator) |= sub(\"version >/dev/null\", \"version >/dev/null && crictl info >/dev/null\")" "$d/cluster.yaml"
+assert "a probe that calls crictl, which the snapshot does not have" 1 "$d" \
+  "KubeadmConfigTemplate/bex-tenant-xxl's bex-image-proxy-activate.sh must pull through the proxy with ctr (the snapshot has no crictl)"
+d="$(fixture pull-probe-drift)"
+yq -i "(select(.kind==\"KubeadmConfigTemplate\" and .metadata.name==\"bex-tenant-xxl\") | $activator) |= sub(\"sleep 10\", \"sleep 30\")" "$d/cluster.yaml"
+assert "tenant activators that drift apart" 1 "$d" "KubeadmConfigTemplate/bex-tenant-xxl's bex-image-proxy-activate.sh differs from bex-tenant-0's"
+d="$(fixture pull-check-dropped)"
+yq -i '(select(.kind=="MachineHealthCheck" and .metadata.name=="bex-tenant-lg-joined-ready-2m") | .spec.unhealthyConditions) |= map(select(.type != "BexImagePullReady"))' "$d/cluster.yaml"
+assert "a tenant joined check that ignores BexImagePullReady" 1 "$d" "bex-tenant-lg's MachineHealthChecks are not the joining/joined split"
+d="$(fixture pull-check-joining)"
+yq -i '(select(.kind=="MachineHealthCheck" and .metadata.name=="bex-tenant-0-joining-ready-10m") | .spec.unhealthyConditions) += [{"type": "BexImagePullReady", "status": "False", "timeout": "300s"}]' "$d/cluster.yaml"
+assert "BexImagePullReady on a joining check, whose 100% would replace every new node" 1 "$d" "bex-tenant-0's MachineHealthChecks are not the joining/joined split"
+d="$(fixture pull-check-platform)"
+yq -i '(select(.kind=="MachineHealthCheck" and .metadata.name=="bex-platform-joined-ready-2m") | .spec.unhealthyConditions) += [{"type": "BexImagePullReady", "status": "False", "timeout": "300s"}]' "$d/cluster.yaml"
+assert "BexImagePullReady on the platform pool, which boots without the proxy" 1 "$d" "bex-platform's MachineHealthChecks are not the joining/joined split"
+
 # ── A one-minor hop lands in stages (w5/m974 t004) ───────────────────────────
 # The bake, the control plane and each pool move in separate commits, because a
 # change under the overlay reconciles production at once. Every stage must pass,

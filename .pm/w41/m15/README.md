@@ -1,18 +1,18 @@
 # w41 · m15 — A tenant node that cannot pull through the image pull proxy at boot is replaced without a person
 
-**Worker:** worker41 **Goal:** a new tenant node whose containerd cannot pull through `bex-image-pull-proxy` reports it on its own Node, and Cluster API replaces it within minutes, while a fault that hits many nodes at once replaces at most two. **Status:** todo
+**Worker:** worker41 **Goal:** a new tenant node whose containerd cannot pull through `bex-image-pull-proxy` reports it on its own Node, and Cluster API replaces it within minutes, while a fault that hits many nodes at once replaces at most two. **Status:** todo (t001 to t007 done)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | The proxy activator asks containerd to pull through the proxy and writes `BexImagePullReady` on its own Node | 1h | — |
-| [t002](t002.md) | The tenant pools' joined MachineHealthChecks replace a node whose `BexImagePullReady` stays False | 20m | t001 |
-| [t003](t003.md) | `scripts/clusterapi-validate.sh` pins the check in every tenant template and MachineHealthCheck | 45m | t002 |
-| [t004](t004.md) | Prove it on CAPD: a refused node is replaced, a healthy one is not, and a fault on three is held | 2h | t003 |
-| [t005](t005.md) | ADR125, ADR022 and the node-fence runbook say the node is replaced | 30m | t004 |
-| [t006](t006.md) | Simplify | 15m | t005 |
-| [t007](t007.md) | Test coverage | 30m | t005 |
+| [t001](done/t001.md) | The proxy activator asks containerd to pull through the proxy and writes `BexImagePullReady` on its own Node — **DONE** | 1h | — |
+| [t002](done/t002.md) | The tenant pools' joined MachineHealthChecks replace a node whose `BexImagePullReady` stays False — **DONE** | 20m | t001 |
+| [t003](done/t003.md) | `scripts/clusterapi-validate.sh` pins the check in every tenant template and MachineHealthCheck — **DONE** | 45m | t002 |
+| [t004](done/t004.md) | Prove it on CAPD: a refused node is replaced, a healthy one is not, and a fault on three is held — **DONE** | 2h | t003 |
+| [t005](done/t005.md) | ADR125, ADR022 and the node-fence runbook say the node is replaced — **DONE** | 30m | t004 |
+| [t006](done/t006.md) | Simplify — **DONE** | 15m | t005 |
+| [t007](done/t007.md) | Test coverage — **DONE** | 30m | t005 |
 | [t008](t008.md) | Production: the next new tenant node reports `BexImagePullReady=True`, and no Machine is remediated by it | 30m | t006, t007 |
 | [t009](t009.md) | Closeout | 10m | t008 |
 
@@ -20,7 +20,7 @@ Total: **9 tasks, about 6h**.
 
 ## Definition of done
 
-- **Probe.** Every tenant `KubeadmConfigTemplate` (`bex-tenant-0`, `bex-tenant-build`, `bex-tenant-xl`, `bex-tenant-xxl`) has `bex-image-proxy-activate.sh` ask containerd itself, over CRI, to pull an external image once containerd runs with the proxy, so the request leaves from containerd's cgroup through `bex_containerd_egress`. It writes `BexImagePullReady` on its own Node with the kubelet's credentials: `True` on success, `False` with the error while it keeps retrying.
+- **Probe.** Every tenant `KubeadmConfigTemplate` (`bex-tenant-0`, `bex-tenant-build`, `bex-tenant-xl`, `bex-tenant-xxl`) has `bex-image-proxy-activate.sh` ask containerd's daemon to pull an external image once containerd runs with the proxy, so the request leaves from containerd's cgroup through `bex_containerd_egress`. It writes `BexImagePullReady` on its own Node with the kubelet's credentials: `True` on success, `False` with the error while it keeps retrying.
 - **Remediation.** Every tenant pool's `*-joined-ready-2m` MachineHealthCheck lists `BexImagePullReady` `False` with a timeout of a few minutes and keeps `maxUnhealthy: 2`. The platform pool and the control plane are unchanged. A node that has no such condition (every node created before this lands) is never remediated for it.
 - **CAPD.** On the CAPD mock or a CAPD cluster on a GitHub runner: a worker whose containerd chain refuses its proxy traffic gets the condition `False` and Cluster API replaces it; a healthy worker and the replacement get `True`; three workers `False` at once (a proxy that answers `/readyz` but relays nothing) are not remediated.
 - **Pinned.** `scripts/clusterapi-validate.sh` fails when a tenant template loses the probe or the condition write, when the four templates' activators drift apart, or when a tenant pool's joined check loses the condition or its brake.

@@ -39,7 +39,22 @@ The fence never covers the control plane (etcd quorum recovers on its own path) 
 
 ## A Ready node that cannot pull images
 
-A node can stay `Ready` while its containerd pulls nothing. The fence and the MachineHealthChecks look only at `Ready`, so nothing replaces it. On 2026-12-25 `bex-tenant-0-gk6gs-2rmhl` ran 12 hours this way (w41/030). Its containerd egress chain refused the VXLAN packet around each pull, which 91d0af6df2 fixed in the tenant templates. Every DaemonSet pod on it waited in `ErrImagePull`: the egress meter, `hcloud-csi-node`, the log shipper. A tenant instance placed there could not have started. Argo's syncs wait for those DaemonSets, so no deploy rolled either.
+A node can stay `Ready` while its containerd pulls nothing. On 2026-12-25 `bex-tenant-0-gk6gs-2rmhl` ran 12 hours this way (w41/030). Its containerd egress chain refused the VXLAN packet around each pull, which 91d0af6df2 fixed in the tenant templates. Every DaemonSet pod on it waited in `ErrImagePull`: the egress meter, `hcloud-csi-node`, the log shipper. A tenant instance placed there could not have started. Argo's syncs wait for those DaemonSets, so no deploy rolled either.
+
+**On the tenant pools this now heals itself (w41/m15).** Once containerd runs with the image-pull proxy, `bex-image-proxy-activate.sh` has containerd's daemon pull `registry.k8s.io/pause:3.10.2` through it and writes the Node condition `BexImagePullReady`. Each tenant pool's joined MachineHealthCheck reboots a node `False` for five minutes and replaces it if it is still `False` 180 s later ([ADR125](../ADR125-stable-tenant-egress.md) D12). Read it:
+
+```bash
+kubectl get node <node> -o jsonpath='{.status.conditions[?(@.type=="BexImagePullReady")]}'   # status, reason, lastTransitionTime, containerd's error
+ssh root@<node-ip> journalctl -u bex-image-proxy-activate.service                           # each try
+kubectl -n bex-capi get mhc <pool>-joined-ready-2m -o jsonpath='{.status}'                   # expectedMachines, currentHealthy, remediationsAllowed
+```
+
+Nothing replaces the node, and the steps below apply, when:
+
+- three or more nodes of one pool are `False` at once: `maxUnhealthy: 2` holds them, because a template bug or a proxy that answers `/readyz` but relays nothing would otherwise replace node after node. Fix the cause first.
+- the node is on `bex-platform` or the control plane, which boot without the proxy, or the fence never stamped its Machine `bex.co/node-joined`.
+- the node lost its pulls after the probe passed: the activator runs once per boot.
+- the node was created before w41/m15 and carries no condition.
 
 **`NodeCannotPullImages`** (critical) fires when two or more platform containers on one node have waited on a pull for 10 minutes, and another pod has pulled each of those images. Confirm it:
 

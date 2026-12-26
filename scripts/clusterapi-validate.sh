@@ -1023,13 +1023,21 @@ if [ -z "$worker_pools" ] || [ "$fence_pools" != "$worker_pools" ]; then
   echo "FAIL: node-fence covers '$fence_pools' but the worker pools are '$worker_pools'" >&2
   fail=1
 fi
+# A tenant node whose containerd cannot pull through the image pull proxy is
+# replaced once BexImagePullReady, which bex-image-proxy-activate.sh writes,
+# stays False five minutes (w41/m15). Only the joined check reads it: its
+# maxUnhealthy: 2 holds a template bug or a proxy that relays nothing, where
+# the joining check's 100% would replace every new node. The platform pool
+# boots without the proxy, so its checks read Ready alone.
 for pool in $worker_pools; do
   checks="$(yq -N "select(.kind == \"MachineHealthCheck\" and .spec.selector.matchLabels.nodepool == \"$pool\")
     | [.metadata.name, (.spec.maxUnhealthy | tostring), (.spec.selector.matchLabels[\"bex.co/node-joined\"] // \"-\"),
        ((.spec.selector.matchExpressions // []) | map(.key + \":\" + .operator) | join(\",\")),
        ((.spec.unhealthyConditions // []) | map(.type + \"/\" + .status + \"=\" + .timeout) | sort | join(\",\"))] | join(\" \")" "$OVERLAY" | sed '/^$/d')"
+  pull=""
+  [ "$pool" = bex-platform ] || pull="BexImagePullReady/False=300s,"
   want="$pool-joining-ready-10m 100% - bex.co/node-joined:DoesNotExist Ready/False=600s,Ready/Unknown=600s
-$pool-joined-ready-2m 2 true  Ready/False=120s,Ready/Unknown=120s"
+$pool-joined-ready-2m 2 true  ${pull}Ready/False=120s,Ready/Unknown=120s"
   if [ "$checks" != "$want" ]; then
     echo "FAIL: $pool's MachineHealthChecks are not the joining/joined split:" >&2
     printf '%s\n' "$checks" | sed 's/^/    got:  /' >&2
@@ -1299,8 +1307,30 @@ done
 # keeping Zot + private CIDRs in NO_PROXY and leaving platform/CP/sandbox pools
 # untouched so the proxy itself has no circular dependency.
 echo "==> $OVERLAY routes tenant-node containerd external pulls via NodePort 30501 without touching platform/CP"
+first_proxy_script=""
 for tenant_kct in bex-tenant-0 bex-tenant-build bex-tenant-xl bex-tenant-xxl; do
   proxy_script="$(yq -N "select(.kind==\"KubeadmConfigTemplate\" and .metadata.name==\"$tenant_kct\") | .spec.template.spec.files[] | select(.path == \"/usr/local/sbin/bex-image-proxy-activate.sh\") | .content" "$OVERLAY")"
+  # w41/m15: once containerd runs with the proxy, containerd's daemon pulls
+  # through it (ctr's transfer service), from its own cgroup and so through
+  # bex_containerd_egress, and the answer becomes the Node condition the
+  # tenant pools' joined MachineHealthChecks read, written with the kubelet's
+  # own credentials. The worker snapshot has no crictl: kubeadm 1.35 no longer
+  # installs cri-tools. scripts/image-proxy-activate.test.sh runs the script.
+  if ! grep -qF 'timeout 90 "${CTR[@]}" images pull "${PROBE_IMAGE}"' <<<"$proxy_script" \
+    || ! grep -qF 'CONDITION="BexImagePullReady"' <<<"$proxy_script" \
+    || ! grep -qF 'KUBELET_CONF="/etc/kubernetes/kubelet.conf"' <<<"$proxy_script" \
+    || ! grep -qF 'set_condition True PulledThroughProxy' <<<"$proxy_script" \
+    || ! grep -qF 'set_condition False ProxyPullFailed' <<<"$proxy_script" \
+    || grep -v '^[[:space:]]*#' <<<"$proxy_script" | grep -q 'crictl'; then
+    echo "FAIL: KubeadmConfigTemplate/$tenant_kct's bex-image-proxy-activate.sh must pull through the proxy with ctr (the snapshot has no crictl) and write BexImagePullReady with the kubelet's credentials (w41/m15)" >&2
+    fail=1
+  fi
+  if [ -z "$first_proxy_script" ]; then
+    first_proxy_script="$proxy_script"
+  elif [ "$proxy_script" != "$first_proxy_script" ]; then
+    echo "FAIL: KubeadmConfigTemplate/$tenant_kct's bex-image-proxy-activate.sh differs from bex-tenant-0's; keep the four tenant activators identical (w41/m15)" >&2
+    fail=1
+  fi
   proxy_unit="$(yq -N "select(.kind==\"KubeadmConfigTemplate\" and .metadata.name==\"$tenant_kct\") | .spec.template.spec.files[] | select(.path == \"/etc/systemd/system/bex-image-proxy-activate.service\") | .content" "$OVERLAY")"
   proxy_prek="$(yq -N "select(.kind==\"KubeadmConfigTemplate\" and .metadata.name==\"$tenant_kct\") | .spec.template.spec.preKubeadmCommands[]" "$OVERLAY")"
   if ! grep -qF 'PROXY_URL="http://127.0.0.1:30501"' <<<"$proxy_script" \
