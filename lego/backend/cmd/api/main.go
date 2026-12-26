@@ -341,7 +341,7 @@ func main() {
 	if cfg.OpenBaoURL != "" {
 		deps.Secrets = secrets.NewOpenBaoStore(cfg.OpenBaoURL, cfg.OpenBaoJWTPath)
 	}
-	ghClient := wireGitHubApp(&deps, cfg)
+	ghClient := wireGitHubApp(&deps, cfg, metricRegistry)
 	// Owner/member identity attributes (w6/m2): Kratos' admin API, distinct from
 	// the public BEX_KRATOS_URL session whoami above — looking up OTHER members'
 	// email/MFA needs the admin API, not a session. Unset => those fields omitted.
@@ -1107,7 +1107,7 @@ func validateWebhookReplayConfig(manualSecret, githubSecret string, durableRepla
 // zero-config push-to-deploy. Wired only when all three BEX_GITHUB_APP_* vars
 // are set (and the key parses) — else the git-connect verbs 503. The store
 // half (git_connections) is wired inside the BEX_CP_DB_URI block below.
-func wireGitHubApp(deps *api.Deps, cfg *Config) *github.Client {
+func wireGitHubApp(deps *api.Deps, cfg *Config, registerer prometheus.Registerer) *github.Client {
 	var ghClient *github.Client
 	if appID, key, slug := cfg.GitHubAppID, cfg.GitHubAppPrivateKey, cfg.GitHubAppSlug; appID != "" && key != "" && slug != "" {
 		var err error
@@ -1118,6 +1118,7 @@ func wireGitHubApp(deps *api.Deps, cfg *Config) *github.Client {
 			// usable but makes every callback fail closed; a partial pair is fatal.
 			ClientID:     cfg.GitHubAppClientID,
 			ClientSecret: cfg.GitHubAppClientSecret,
+			Registerer:   registerer,
 		})
 		if err != nil {
 			log.Fatalf("bex-api: github app config: %v", err)
@@ -1615,7 +1616,7 @@ func startControlPlaneServer(ctx context.Context, cfg *Config, st *store.PGStore
 	// sandbox-exec HMAC secret is reused with protocol domain separation; the
 	// route is not mounted on :8090 and never enters the public surface.
 	if cfg.SandboxExecSecret != "" {
-		minter := &agentsession.Minter{GitHub: ghClient, Connections: st, Sessions: st, Builds: st, Environments: st, Automations: st, Logins: st, Audit: st}
+		minter := &agentsession.Minter{GitHub: ghClient, Connections: st, Sessions: st, Builds: st, Environments: st, Automations: st, Logins: st, Audit: st, Metrics: agentsession.NewMintMetrics(metricRegistry)}
 		internalRoot.Handle(agentsession.InternalMintPath, &agentsession.Handler{
 			Secret: []byte(cfg.SandboxExecSecret),
 			Minter: minter,

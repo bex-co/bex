@@ -35,6 +35,7 @@ import (
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
+	"github.com/prometheus/client_golang/prometheus"
 )
 
 // testKeyPEM generates an RSA key and returns its PKCS1 PEM plus the key.
@@ -231,6 +232,63 @@ func TestMintSessionInstallationTokenFallsBackWithoutWorkflows(t *testing.T) {
 	}
 	if len(requested) != 2 {
 		t.Fatalf("mints = %v, want the workflows mint and one retry", requested)
+	}
+}
+
+// w22/133: each access-token POST is timed by its answer, so a mint that
+// falls back shows as a 422 and a 201, and a POST that got no answer as an
+// error.
+func TestMintTimesEachAccessTokenRequest(t *testing.T) {
+	keyPEM, _ := testKeyPEM(t)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Permissions map[string]string `json:"permissions"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Fatal(err)
+		}
+		switch {
+		case body.Permissions["workflows"] != "":
+			http.Error(w, `{"message":"The permissions requested are not granted to this installation."}`, http.StatusUnprocessableEntity)
+		case body.Permissions["contents"] == "read":
+			http.Error(w, `{"message":"Bad credentials"}`, http.StatusUnauthorized)
+		default:
+			w.WriteHeader(http.StatusCreated)
+			fmt.Fprint(w, `{"token":"ghs_contents","expires_at":"2026-08-01T13:00:00Z"}`)
+		}
+	}))
+	registry := prometheus.NewRegistry()
+	client, err := NewClient(Config{AppID: "1", PrivateKey: keyPEM, Slug: "bex", Registerer: registry})
+	if err != nil {
+		t.Fatal(err)
+	}
+	client.baseURL = server.URL
+	if _, err := client.MintSessionInstallationToken(context.Background(), 42, "repo"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.MintRepositoryReadToken(context.Background(), 42, "repo"); err == nil {
+		t.Fatal("a refused mint answered")
+	}
+	server.Close()
+	if _, err := client.MintSessionInstallationToken(context.Background(), 42, "repo"); err == nil {
+		t.Fatal("a mint with no server answered")
+	}
+
+	families, err := registry.Gather()
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]uint64{}
+	for _, family := range families {
+		if family.GetName() != "bex_github_installation_token_request_seconds" {
+			continue
+		}
+		for _, metric := range family.GetMetric() {
+			got[metric.GetLabel()[0].GetValue()] = metric.GetHistogram().GetSampleCount()
+		}
+	}
+	if want := map[string]uint64{"201": 1, "422": 1, "4xx": 1, "error": 1}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("timed requests = %v, want %v", got, want)
 	}
 }
 

@@ -73,26 +73,32 @@ func (credentialSessions) ClaimAgentSessionReview(context.Context, string) (int,
 
 func (credentialSessions) ReleaseAgentSessionReview(context.Context, string, int) error { return nil }
 
+// credentialGitHub counts the tokens bex-api's Minter asks GitHub for. Each one
+// has credentialLifetime left, under the Minter's reuse margin (w22/133), so
+// the Minter hands none of them out twice: every credential request the
+// gateway sends mints here, and the counts are the gateway's requests.
 type credentialGitHub struct{ calls, apiCalls, apiWriteCalls int }
+
+const credentialLifetime = 5 * time.Minute
 
 func (g *credentialGitHub) MintRepositoryAPIWriteToken(context.Context, int64, string) (github.InstallationToken, error) {
 	g.apiWriteCalls++
-	return github.InstallationToken{Token: "ghs_gateway_api_write", ExpiresAt: time.Now().Add(time.Hour)}, nil
+	return github.InstallationToken{Token: "ghs_gateway_api_write", ExpiresAt: time.Now().Add(credentialLifetime)}, nil
 }
 
 func (g *credentialGitHub) MintRepositoryAPIReadToken(context.Context, int64, string) (github.InstallationToken, error) {
 	g.apiCalls++
-	return github.InstallationToken{Token: "ghs_gateway_api_read", ExpiresAt: time.Now().Add(time.Hour)}, nil
+	return github.InstallationToken{Token: "ghs_gateway_api_read", ExpiresAt: time.Now().Add(credentialLifetime)}, nil
 }
 
 func (g *credentialGitHub) MintRepositoryReadToken(context.Context, int64, string) (github.InstallationToken, error) {
 	g.calls++
-	return github.InstallationToken{Token: "ghs_gateway_read", ExpiresAt: time.Now().Add(time.Hour)}, nil
+	return github.InstallationToken{Token: "ghs_gateway_read", ExpiresAt: time.Now().Add(credentialLifetime)}, nil
 }
 
 func (g *credentialGitHub) MintSessionInstallationToken(context.Context, int64, string) (github.InstallationToken, error) {
 	g.calls++
-	return github.InstallationToken{Token: "ghs_gateway_secret", ExpiresAt: time.Now().Add(time.Hour)}, nil
+	return github.InstallationToken{Token: "ghs_gateway_secret", ExpiresAt: time.Now().Add(credentialLifetime)}, nil
 }
 
 type credentialAudit struct{ events []core.AuditEvent }

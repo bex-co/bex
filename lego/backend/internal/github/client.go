@@ -37,6 +37,7 @@ import (
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
+	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 )
@@ -84,6 +85,8 @@ type Config struct {
 	// authorization (OAuth) during installation" so the callback carries a code.
 	ClientID     string
 	ClientSecret string
+	// Registerer, when set, gets bex_github_installation_token_request_seconds.
+	Registerer prometheus.Registerer
 }
 
 // Client talks to the GitHub REST API as a GitHub App. It is safe for
@@ -102,6 +105,9 @@ type Client struct {
 	// mergeWait and mergePause bound and space the polls of an asynchronous
 	// merge's result; zero is AsyncMergeWait and asyncMergePause.
 	mergeWait, mergePause time.Duration
+	// tokenRequests times each installation access-token POST; nil without
+	// Config.Registerer.
+	tokenRequests *prometheus.HistogramVec
 }
 
 // NewClient parses the config (numeric app id, PEM private key) and returns a
@@ -121,7 +127,7 @@ func NewClient(cfg Config) (*Client, error) {
 	if err != nil {
 		return nil, fmt.Errorf("github: invalid private key: %w", err)
 	}
-	return &Client{
+	c := &Client{
 		appID:        appID,
 		privateKey:   key,
 		slug:         strings.TrimSpace(cfg.Slug),
@@ -132,7 +138,36 @@ func NewClient(cfg Config) (*Client, error) {
 		clientSecret: strings.TrimSpace(cfg.ClientSecret),
 		httpClient:   &http.Client{Timeout: 30 * time.Second, Transport: retryTransport{base: http.DefaultTransport}},
 		now:          time.Now,
-	}, nil
+	}
+	if cfg.Registerer != nil {
+		c.tokenRequests = prometheus.NewHistogramVec(prometheus.HistogramOpts{
+			Namespace: "bex", Subsystem: "github", Name: "installation_token_request_seconds",
+			Help:    "Round trips of GitHub's installation access-token POST, by its HTTP status (error when no answer came).",
+			Buckets: []float64{0.05, 0.1, 0.25, 0.5, 0.75, 1, 1.5, 2.5, 5, 10},
+		}, []string{"status"})
+		cfg.Registerer.MustRegister(c.tokenRequests)
+	}
+	return c, nil
+}
+
+// observeTokenRequest times one access-token POST that started at start.
+// GitHub answers it 201, or 422 when the installation has not granted a
+// permission and the mint falls back to fewer; every other answer is a
+// refusal or a fault, counted by its class.
+func (c *Client) observeTokenRequest(start time.Time, status int) {
+	if c.tokenRequests == nil {
+		return
+	}
+	label := "error"
+	switch {
+	case status == http.StatusCreated || status == http.StatusUnprocessableEntity:
+		label = strconv.Itoa(status)
+	case status >= 400 && status < 600:
+		label = strconv.Itoa(status/100) + "xx"
+	case status > 0:
+		label = "other"
+	}
+	c.tokenRequests.WithLabelValues(label).Observe(time.Since(start).Seconds())
 }
 
 // InstallVerificationConfigured reports whether the OAuth credentials needed to
@@ -401,12 +436,15 @@ func (c *Client) mintInstallationToken(ctx context.Context, installationID int64
 	if payload != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
+	start := time.Now()
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
+		c.observeTokenRequest(start, 0)
 		return InstallationToken{}, fmt.Errorf("github: mint token: %w", err)
 	}
 	defer resp.Body.Close()
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	c.observeTokenRequest(start, resp.StatusCode)
 	if resp.StatusCode != http.StatusCreated {
 		return InstallationToken{}, newAPIError(resp, body)
 	}

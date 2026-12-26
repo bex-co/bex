@@ -21,8 +21,12 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
+
+	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/github"
@@ -185,8 +189,47 @@ type Minter struct {
 	// person's SSH login into the session is open (w6/175); nil admits none.
 	Logins SSHLoginStore
 	Audit  core.AuditSink
-	Now    func() time.Time
+	// Metrics counts the tokens handed out, minted or reused; nil counts
+	// nothing.
+	Metrics *MintMetrics
+	Now     func() time.Time
+
+	tokensOnce sync.Once
+	tokens     *core.TTLCache[github.InstallationToken]
 }
+
+// tokenReuseMargin is how much of its hour a GitHub token must have left for
+// the Minter to hand it out again (w22/133). The gateway injects a credential
+// on one Git or GitHub request and GitHub authenticates that request when it
+// starts, so ten minutes covers the request and any clock skew.
+const tokenReuseMargin = 10 * time.Minute
+
+// issued is the GitHub tokens this replica minted, each kept until its reuse
+// margin, so a principal's next request of the same grant gets the same token
+// instead of a new GitHub round trip (w22/133): a session asks again for each
+// Git operation, and GitHub took 0.25 to 1 s to mint each one from
+// production. installationToken reads it only after every per-request check,
+// so a reused token goes only where a new one would, and reaches the same
+// repository with the same permissions.
+func (m *Minter) issued() *core.TTLCache[github.InstallationToken] {
+	m.tokensOnce.Do(func() { m.tokens = &core.TTLCache[github.InstallationToken]{Now: m.now} })
+	return m.tokens
+}
+
+// tokenGrant is one permission set a mint asks GitHub for: its name keys a
+// reused token, and mint asks GitHub for a new one.
+type tokenGrant struct {
+	name string
+	mint func(context.Context, int64, string) (github.InstallationToken, error)
+}
+
+// The grant names, also the `grant` label of MintMetrics.
+const (
+	grantGitWrite    = "git_write"
+	grantGitRead     = "git_read"
+	grantGitHubRead  = "github_read"
+	grantGitHubWrite = "github_write"
+)
 
 func (m *Minter) Mint(ctx context.Context, req MintRequest) (MintResponse, error) {
 	return m.mint(ctx, req, mintGit)
@@ -229,15 +272,21 @@ func (k mintKind) auditVerb() string {
 	return AuditVerbMintCredential
 }
 
-// token is the kind's GitHub mint.
-func (k mintKind) token(gh GitHubClient) func(context.Context, int64, string) (github.InstallationToken, error) {
+// grant is the kind's GitHub permission set.
+func (k mintKind) grant(gh GitHubClient) tokenGrant {
 	switch k {
 	case mintGitHubRead:
-		return gh.MintRepositoryAPIReadToken
+		return tokenGrant{grantGitHubRead, gh.MintRepositoryAPIReadToken}
 	case mintGitHubWrite:
-		return gh.MintRepositoryAPIWriteToken
+		return tokenGrant{grantGitHubWrite, gh.MintRepositoryAPIWriteToken}
 	}
-	return gh.MintSessionInstallationToken
+	return tokenGrant{grantGitWrite, gh.MintSessionInstallationToken}
+}
+
+// gitReadGrant is the contents-read clone credential of a review session and
+// a repository environment build.
+func gitReadGrant(gh GitHubClient) tokenGrant {
+	return tokenGrant{grantGitRead, gh.MintRepositoryReadToken}
 }
 
 func (m *Minter) mint(ctx context.Context, req MintRequest, kind mintKind) (response MintResponse, err error) {
@@ -315,7 +364,7 @@ func (m *Minter) mint(ctx context.Context, req MintRequest, kind mintKind) (resp
 			return MintResponse{}, err
 		}
 	}
-	token := kind.token(m.GitHub)
+	grant := kind.grant(m.GitHub)
 	if session.IsReview() {
 		// A session that reviews a pull request changes nothing on GitHub
 		// but the review its own verb posts (ADR047 D11), whatever its agent
@@ -323,12 +372,12 @@ func (m *Minter) mint(ctx context.Context, req MintRequest, kind mintKind) (resp
 		// push, and no `gh` write gets a credential at all.
 		switch kind {
 		case mintGit:
-			token = m.GitHub.MintRepositoryReadToken
+			grant = gitReadGrant(m.GitHub)
 		case mintGitHubWrite:
 			return MintResponse{}, fmt.Errorf("%w: a session that reviews a pull request makes no gh writes", ErrForbidden)
 		}
 	}
-	return m.installationToken(ctx, req.Workspace, repository, token)
+	return m.installationToken(ctx, req.SessionID, req.Workspace, repository, grant)
 }
 
 // githubCLIAllowed refuses the `gh` route's credentials with a
@@ -370,12 +419,14 @@ func (m *Minter) mintBuild(ctx context.Context, req MintRequest) (MintResponse, 
 	if req.Repository != build.Repo || req.Branch != BuildBranch(build.ID) {
 		return MintResponse{}, ErrForbidden
 	}
-	return m.installationToken(ctx, req.Workspace, req.Repository, m.GitHub.MintRepositoryReadToken)
+	return m.installationToken(ctx, req.SessionID, req.Workspace, req.Repository, gitReadGrant(m.GitHub))
 }
 
-// installationToken mints a token for repository from the workspace
-// connection that owns its account.
-func (m *Minter) installationToken(ctx context.Context, workspace, repository string, mint func(context.Context, int64, string) (github.InstallationToken, error)) (MintResponse, error) {
+// installationToken hands principal a grant token for repository from the
+// workspace connection that owns its account: the one this replica minted for
+// the same principal, grant, installation and repository while it has its
+// reuse margin left, or a new one.
+func (m *Minter) installationToken(ctx context.Context, principal, workspace, repository string, grant tokenGrant) (MintResponse, error) {
 	owner, name, _ := strings.Cut(repository, "/")
 	// Resolve the connection that owns THIS repo's account (ADR078 §4). A
 	// no-match — the repo's owner is not one of the workspace's connected
@@ -387,14 +438,57 @@ func (m *Minter) installationToken(ctx context.Context, workspace, repository st
 		}
 		return MintResponse{}, err
 	}
-	token, err := mint(ctx, connection.InstallationID, name)
-	if err != nil {
-		return MintResponse{}, err
+	// A token is reused only for what it was minted for: one principal (a
+	// session or a build), one permission set, from one installation, for one
+	// repository.
+	key := strings.Join([]string{principal, grant.name, strconv.FormatInt(connection.InstallationID, 10), repository}, "\x00")
+	token, reused := m.issued().Get(key)
+	if !reused {
+		token, err = grant.mint(ctx, connection.InstallationID, name)
+		if err != nil {
+			return MintResponse{}, err
+		}
+		if token.Token == "" || token.ExpiresAt.IsZero() {
+			return MintResponse{}, fmt.Errorf("github returned an incomplete installation token")
+		}
+		m.issued().Put(key, token, token.ExpiresAt.Add(-tokenReuseMargin))
 	}
-	if token.Token == "" || token.ExpiresAt.IsZero() {
-		return MintResponse{}, fmt.Errorf("github returned an incomplete installation token")
-	}
+	m.Metrics.observe(grant.name, reused)
 	return MintResponse{Username: "x-access-token", Token: token.Token, ExpiresAt: token.ExpiresAt.UTC().Format(time.RFC3339)}, nil
+}
+
+// MintMetrics counts the GitHub tokens the Minter hands out, by grant and by
+// whether this replica minted the token for the request or reused one it had
+// minted (w22/133). The labels are closed sets.
+type MintMetrics struct {
+	tokens *prometheus.CounterVec
+}
+
+// NewMintMetrics registers bex_agent_session_github_tokens_total with every
+// series at zero.
+func NewMintMetrics(registerer prometheus.Registerer) *MintMetrics {
+	m := &MintMetrics{tokens: prometheus.NewCounterVec(prometheus.CounterOpts{
+		Namespace: "bex", Subsystem: "agent_session", Name: "github_tokens_total",
+		Help: "GitHub tokens handed to agent sessions and repository environment builds, by grant and by whether this replica minted the token for the request or reused one it had minted.",
+	}, []string{"grant", "source"})}
+	for _, grant := range []string{grantGitWrite, grantGitRead, grantGitHubRead, grantGitHubWrite} {
+		for _, source := range []string{"minted", "reused"} {
+			m.tokens.WithLabelValues(grant, source)
+		}
+	}
+	registerer.MustRegister(m.tokens)
+	return m
+}
+
+func (m *MintMetrics) observe(grant string, reused bool) {
+	if m == nil {
+		return
+	}
+	source := "minted"
+	if reused {
+		source = "reused"
+	}
+	m.tokens.WithLabelValues(grant, source).Inc()
 }
 
 // principalTarget is the audit target of a gateway principal: a session, or a
