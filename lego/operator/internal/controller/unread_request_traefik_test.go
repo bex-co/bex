@@ -21,14 +21,17 @@ import (
 	"crypto/tls"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/url"
 	"os"
+	"os/exec"
 	"slices"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -57,7 +60,14 @@ const (
 // Cloudflare's empty 400 on a kept connection, and the front's own answers
 // do not wait for a body they leave unread. The bex.6 build fails it: Go's
 // plain-text answers, a 400 for two Host fields, and a connection held open.
-// Opt-in: needs Docker.
+//
+// Since w8-routine/m997, a request line nginx reads and Go's parser does
+// not reaches the app with the target Render's app receives, a body is
+// framed as Cloudflare's front frames it, a transfer coding beside a
+// Content-Length gets the front's 400 page with a ray of its own, an
+// HTTP/1.0 request with no Host gets Cloudflare's 403, and a connection the
+// edge lingered on ends as nginx ends it, with a reset over plain TCP. The
+// bex.9 build fails those rows. Opt-in: needs Docker.
 func TestUnreadRequestsOnTheDeployedTraefik(t *testing.T) {
 	if os.Getenv("BEX_TRAEFIK_INTEGRATION") == "" {
 		t.Skip("set BEX_TRAEFIK_INTEGRATION=1 to send requests Go cannot read to the deployed Traefik build")
@@ -65,7 +75,10 @@ func TestUnreadRequestsOnTheDeployedTraefik(t *testing.T) {
 	e := &unreadEdge{}
 	origin := http.HandlerFunc(func(rw http.ResponseWriter, req *http.Request) {
 		e.reached.Add(1)
+		body, _ := io.ReadAll(req.Body)
 		rw.Header().Set("X-Probe-Host", req.Host)
+		rw.Header().Set("X-Probe-Uri", req.RequestURI)
+		rw.Header().Set("X-Probe-Body", string(body))
 		_ = json.NewEncoder(rw).Encode(req.Header)
 	})
 	dockerArgs, traefikArgs := tenantEdgeArgs(t)
@@ -88,6 +101,12 @@ func TestUnreadRequestsOnTheDeployedTraefik(t *testing.T) {
 	t.Run("read as Cloudflare reads it", e.testReadAsCloudflare)
 	t.Run("a control byte in a value", e.testControlByte)
 	t.Run("a body the front leaves unread", e.testUnreadBody)
+	t.Run("a request line nginx reads", e.testNginxLines)
+	t.Run("a body framed as Cloudflare frames it", e.testFraming)
+	t.Run("HTTP/1.0 with no host", e.testNoHost)
+	t.Run("the end of a lingered connection", func(t *testing.T) {
+		e.testLingerEnd(t, fmt.Sprintf("bex-%s-it-%d", "unread-request", os.Getpid()))
+	})
 }
 
 // unreadEdge is TestUnreadRequestsOnTheDeployedTraefik's Traefik: its three
@@ -287,4 +306,229 @@ func rawAnswerParts(answer string) (status string, names []string, header map[st
 		header[name] = value
 	}
 	return lines[0], names, header, body
+}
+
+// unreadExchange writes request to l and reads the answers until the
+// connection closes, or 10 seconds pass, with the app's view of each.
+func unreadExchange(t *testing.T, l unreadListener, request string) []*http.Response {
+	t.Helper()
+	conn := rawDial(t, l.addr, l.tls)
+	defer func() { _ = conn.Close() }()
+	_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
+	_, _ = io.WriteString(conn, request)
+	br := bufio.NewReader(conn)
+	var answers []*http.Response
+	for {
+		resp, err := http.ReadResponse(br, &http.Request{Method: strings.Fields(request)[0]})
+		if err != nil {
+			return answers
+		}
+		_, _ = io.Copy(io.Discard, resp.Body)
+		answers = append(answers, resp)
+		if resp.Close {
+			return answers
+		}
+	}
+}
+
+func (e *unreadEdge) testNginxLines(t *testing.T) {
+	for _, row := range []struct{ line, uri string }{
+		{"GET  /seen HTTP/1.1", "/seen"},
+		{"GET /seen  HTTP/1.1", "/seen"},
+		{"GET /seen HTTP/1.1 ", "/seen"},
+		{"GET /seen/a b HTTP/1.1", "/seen/a%20b"},
+		{"GET /seen/a b?x=1 HTTP/1.1", "/seen/a%20b?x=1"},
+		{"GET /seen HTTP/1.10", "/seen"},
+		{"GET /seen HTTP/1.01", "/seen"},
+	} {
+		for _, l := range e.listeners[:2] {
+			before := e.reached.Load()
+			answers := unreadExchange(t, l, unreadRequest(row.line)+unreadRequest("GET /next HTTP/1.1", "Connection: close"))
+			if len(answers) != 2 || answers[0].StatusCode != http.StatusOK || answers[0].Close ||
+				answers[0].Header.Get("X-Probe-Uri") != row.uri || answers[1].Header.Get("X-Probe-Uri") != "/next" || e.reached.Load() != before+2 {
+				t.Errorf("%s: %q: %v; want the app's 200 for %s on a kept connection, then /next", l.name, row.line, answers, row.uri)
+			}
+		}
+	}
+	// A space in the query or a control byte in the target gets
+	// Cloudflare's empty 400 once its front has read it.
+	for _, line := range []string{"GET /seen?x=1 y HTTP/1.1", "GET /seen/a\tb HTTP/1.1"} {
+		for _, l := range e.listeners[:2] {
+			before := e.reached.Load()
+			answers := unreadExchange(t, l, unreadRequest(line)+unreadRequest("GET /next HTTP/1.1", "Connection: close"))
+			if len(answers) != 2 || answers[0].StatusCode != http.StatusBadRequest || answers[0].ContentLength != 0 || answers[0].Close ||
+				answers[0].Header.Get("Cf-Ray") == "-" || e.reached.Load() != before+1 {
+				t.Errorf("%s: %q: %v; want Cloudflare's empty 400 on a kept connection, then /next", l.name, line, answers)
+			}
+		}
+	}
+}
+
+func (e *unreadEdge) testFraming(t *testing.T) {
+	const chunked = "3\r\na=1\r\n0\r\n\r\n"
+	for _, row := range []struct {
+		what, request, body string
+	}{
+		{"identity", unreadRequest("POST /seen HTTP/1.1", "Transfer-Encoding: identity", "Connection: close"), ""},
+		{"two chunked lines", unreadRequest("POST /seen HTTP/1.1", "Transfer-Encoding: chunked", "Transfer-Encoding: chunked", "Connection: close") + chunked, "a=1"},
+		{"Chunked", unreadRequest("POST /seen HTTP/1.1", "Transfer-Encoding: Chunked", "Connection: close") + chunked, "a=1"},
+		{"HTTP/1.0 chunked", unreadRequest("POST /seen HTTP/1.0", "Transfer-Encoding: chunked") + chunked, "a=1"},
+	} {
+		for _, l := range e.listeners[:2] {
+			before := e.reached.Load()
+			answers := unreadExchange(t, l, row.request)
+			if len(answers) != 1 || answers[0].StatusCode != http.StatusOK || answers[0].Header.Get("X-Probe-Body") != row.body || e.reached.Load() != before+1 {
+				t.Errorf("%s: %s: %v; want the app's 200 for the body %q", l.name, row.what, answers, row.body)
+			}
+		}
+	}
+	// A transfer coding beside a Content-Length never reaches the app: the
+	// front's 400 page, with a ray of its own. HTTP/1.0's gzip gets the 501
+	// page.
+	for _, l := range e.listeners {
+		for _, row := range []struct{ request, status, page string }{
+			{unreadRequest("POST /seen HTTP/1.1", "Transfer-Encoding: chunked", "Content-Length: 3") + chunked, "HTTP/1.1 400 Bad Request", badRequestPage},
+			{unreadRequest("POST /seen HTTP/1.1", "Content-Length: 3", "Transfer-Encoding: identity") + "a=1", "HTTP/1.1 400 Bad Request", badRequestPage},
+			{unreadRequest("POST /seen HTTP/1.0", "Transfer-Encoding: gzip"), "HTTP/1.1 501 Not Implemented", notImplementedPage},
+		} {
+			before := e.reached.Load()
+			answer, closed := rawExchange(t, l.addr, l.tls, row.request)
+			got, names, header, body := rawAnswerParts(answer)
+			switch {
+			case l.name == "plain HTTP to websecure" && row.page == badRequestPage:
+				if body != plainHTTPPage || !closed {
+					t.Errorf("%s: %q; want the plain-HTTP page", l.name, answer)
+				}
+			case row.page == notImplementedPage:
+				if !isFrontPage(answer, row.status, row.page) || !closed {
+					t.Errorf("%s: %q; want the 501 page", l.name, answer)
+				}
+			case got != row.status || body != row.page || !closed || header["CF-RAY"] == "-" || header["CF-RAY"] == "" ||
+				!slices.Equal(names, []string{"Server", "Date", "Content-Type", "Content-Length", "Connection", "CF-RAY"}):
+				t.Errorf("%s: %q, closed %v; want the front's 400 page with a ray of its own", l.name, answer, closed)
+			}
+			if e.reached.Load() != before {
+				t.Errorf("%s: %q reached the app", l.name, strings.SplitN(row.request, "\r\n", 2)[0])
+			}
+		}
+	}
+}
+
+func (e *unreadEdge) testNoHost(t *testing.T) {
+	for _, l := range e.listeners {
+		for _, request := range []string{"GET /seen HTTP/1.0\r\n\r\n", "HEAD /seen HTTP/1.0\r\n\r\n", "POST /seen HTTP/1.0\r\nContent-Length: 3\r\n\r\na=1"} {
+			head := strings.HasPrefix(request, "HEAD")
+			before := e.reached.Load()
+			answer, closed := rawExchange(t, l.addr, l.tls, request)
+			got, names, header, body := rawAnswerParts(answer)
+			switch l.name {
+			case "plain HTTP to websecure":
+				if !strings.HasPrefix(got, "HTTP/1.1 400") || !head && body != plainHTTPPage {
+					t.Errorf("%s: %q: %q; want the plain-HTTP page", l.name, request, answer)
+				}
+			case "websecure":
+				want := forbiddenPage
+				if head {
+					want = ""
+				}
+				if got != "HTTP/1.1 403 Forbidden" || body != want || header["CF-RAY"] == "-" ||
+					!slices.Equal(names, []string{"Server", "Date", "Content-Type", "Content-Length", "Connection", "CF-RAY"}) {
+					t.Errorf("%s: %q: %q; want Cloudflare's 403 page with a ray", l.name, request, answer)
+				}
+			default:
+				want := "Cloudflare encountered an error processing this request: "
+				if head {
+					want = ""
+				}
+				if got != "HTTP/1.1 403 Forbidden" || body != want || header["CF-RAY"] == "-" || header["Content-Length"] != "57" ||
+					!slices.Equal(names, []string{"Date", "Content-Length", "Connection", "Cache-Control", "Referrer-Policy", "Expires", "CF-RAY"}) {
+					t.Errorf("%s: %q: %q; want Cloudflare's 403 with its error text", l.name, request, answer)
+				}
+			}
+			if !closed || e.reached.Load() != before {
+				t.Errorf("%s: %q: closed %v, reached the app %v; want the connection closed and the app unreached", l.name, request, closed, e.reached.Load() != before)
+			}
+		}
+	}
+}
+
+// testLingerEnd reads, on the container's own address so that Docker's
+// port proxy does not stand between, how a connection the edge lingered
+// on for a body that did not come ends: with a reset over plain TCP, and
+// over TLS with no TLS close.
+func (e *unreadEdge) testLingerEnd(t *testing.T, container string) {
+	out, err := exec.Command("docker", "inspect", "-f", "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}", container).Output()
+	ip := strings.TrimSpace(string(out))
+	if err != nil || ip == "" {
+		t.Fatalf("the container's address: %v %q", err, out)
+	}
+	for _, row := range []struct {
+		what, addr string
+		tls        bool
+		request    string
+	}{
+		{"web: TRACE", ip + ":8000", false, unreadRequest("TRACE / HTTP/1.1", "Content-Length: 3")},
+		{"websecure: plain HTTP", ip + ":8443", false, unreadRequest("POST / HTTP/1.1", "Content-Length: 3")},
+		{"web: a coding beside a length", ip + ":8000", false, unreadRequest("POST / HTTP/1.1", "Transfer-Encoding: chunked", "Content-Length: 3")},
+		{"websecure: TRACE", ip + ":8443", true, unreadRequest("TRACE / HTTP/1.1", "Content-Length: 3")},
+	} {
+		start := time.Now()
+		var conn net.Conn
+		var raw *recordingConn
+		if row.tls {
+			tcp, err := net.Dial("tcp", row.addr)
+			if err != nil {
+				t.Fatal(err)
+			}
+			raw = &recordingConn{Conn: tcp}
+			conn = tls.Client(raw, &tls.Config{InsecureSkipVerify: true, MaxVersion: tls.VersionTLS12, NextProtos: []string{"http/1.1"}})
+		} else if conn, err = net.Dial("tcp", row.addr); err != nil {
+			t.Fatal(err)
+		}
+		_ = conn.SetDeadline(time.Now().Add(12 * time.Second))
+		_, _ = io.WriteString(conn, row.request)
+		answer, err := io.ReadAll(conn)
+		took := time.Since(start)
+		_ = conn.Close()
+		end := fmt.Sprint(err)
+		switch {
+		case errors.Is(err, syscall.ECONNRESET):
+			end = "reset"
+		case err == nil && raw != nil && !raw.alerted():
+			end = "no TLS close"
+		case err == nil:
+			end = "orderly"
+		}
+		want := "reset"
+		if row.tls {
+			want = "no TLS close"
+		}
+		if !strings.HasPrefix(string(answer), "HTTP/1.1 4") || end != want || took < 4*time.Second || took > 8*time.Second {
+			t.Errorf("%s: %.40q, ended %s after %v; want the edge's answer, then %s after nginx's five-second linger", row.what, answer, end, took, want)
+		}
+	}
+}
+
+// recordingConn is a client's TCP connection that keeps what it reads.
+type recordingConn struct {
+	net.Conn
+	read []byte
+}
+
+func (c *recordingConn) Read(p []byte) (int, error) {
+	n, err := c.Conn.Read(p)
+	c.read = append(c.read, p[:n]...)
+	return n, err
+}
+
+// alerted reports whether the TLS 1.2 records c read hold an alert, as a
+// TLS close is.
+func (c *recordingConn) alerted() bool {
+	for rec := c.read; len(rec) >= 5; {
+		if rec[0] == 21 {
+			return true
+		}
+		rec = rec[min(5+(int(rec[3])<<8|int(rec[4])), len(rec)):]
+	}
+	return false
 }

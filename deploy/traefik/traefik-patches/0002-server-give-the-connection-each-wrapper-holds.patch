@@ -1,0 +1,168 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Tian Pan <puncsky@gmail.com>
+Date: Fri, 25 Dec 2026 16:30:00 -0800
+Subject: [PATCH 2/2] server: give the connection each wrapper holds
+
+bex's Go server (deploy/traefik/patches/0011) resets a plain-TCP
+connection its edge lingered on for a body that did not come, as
+Render's hosts do, and that needs the socket under Traefik's wrappers:
+the router's peekConn, the entrypoint's trackedConnection and, on an
+entrypoint that reads the PROXY protocol, writeCloserWrapper. Each now
+gives the connection it wraps with NetConn, as tls.Conn does (bex
+w8-routine/m997, docs/render-artifacts/edge-headers.md). Nothing in
+Traefik calls it.
+---
+ pkg/server/edgeconn_test.go            | 56 ++++++++++++++++++++++++++
+ pkg/server/router/tcp/edgeconn_test.go | 30 ++++++++++++++
+ pkg/server/router/tcp/router.go        |  6 +++
+ pkg/server/server_entrypoint_tcp.go    | 13 ++++++
+ 4 files changed, 105 insertions(+)
+ create mode 100644 pkg/server/edgeconn_test.go
+ create mode 100644 pkg/server/router/tcp/edgeconn_test.go
+
+diff --git a/pkg/server/edgeconn_test.go b/pkg/server/edgeconn_test.go
+new file mode 100644
+index 0000000..1318571
+--- /dev/null
++++ b/pkg/server/edgeconn_test.go
+@@ -0,0 +1,56 @@
++package server
++
++import (
++	"net"
++	"testing"
++
++	"github.com/pires/go-proxyproto"
++	"github.com/stretchr/testify/assert"
++	"github.com/stretchr/testify/require"
++)
++
++// edgeSocket is the TCP connection under c, reached as bex's Go server
++// reaches it to reset a connection its edge lingered on: through each
++// wrapper's NetConn (bex w8-routine/m997).
++func edgeSocket(c net.Conn) net.Conn {
++	for {
++		switch t := c.(type) {
++		case *net.TCPConn:
++			return t
++		case interface{ NetConn() net.Conn }:
++			c = t.NetConn()
++		default:
++			return nil
++		}
++	}
++}
++
++// edgeTCPPair is the two ends of a TCP connection, the server's first.
++func edgeTCPPair(t *testing.T) (*net.TCPConn, net.Conn) {
++	t.Helper()
++	ln, err := net.Listen("tcp", "127.0.0.1:0")
++	require.NoError(t, err)
++	t.Cleanup(func() { _ = ln.Close() })
++	client, err := net.Dial("tcp", ln.Addr().String())
++	require.NoError(t, err)
++	t.Cleanup(func() { _ = client.Close() })
++	server, err := ln.Accept()
++	require.NoError(t, err)
++	t.Cleanup(func() { _ = server.Close() })
++	return server.(*net.TCPConn), client
++}
++
++// The entrypoint's wrappers, the PROXY protocol's included, give the
++// socket they wrap.
++func TestEntrypointWrappersGiveTheSocket(t *testing.T) {
++	server, _ := edgeTCPPair(t)
++	tracker := newConnectionTracker(nil)
++
++	wc, err := writeCloser(server)
++	require.NoError(t, err)
++	assert.Same(t, server, edgeSocket(newTrackedConnection(wc, tracker)))
++
++	wc, err = writeCloser(proxyproto.NewConn(server))
++	require.NoError(t, err)
++	assert.Same(t, server, edgeSocket(newTrackedConnection(wc, tracker)))
++}
+diff --git a/pkg/server/router/tcp/edgeconn_test.go b/pkg/server/router/tcp/edgeconn_test.go
+new file mode 100644
+index 0000000..2c2613b
+--- /dev/null
++++ b/pkg/server/router/tcp/edgeconn_test.go
+@@ -0,0 +1,30 @@
++package tcp
++
++import (
++	"net"
++	"testing"
++
++	"github.com/stretchr/testify/assert"
++	"github.com/stretchr/testify/require"
++	traefiktcp "github.com/traefik/traefik/v3/pkg/tcp"
++)
++
++// The router's peeking wrapper gives the connection it wraps, as bex's Go
++// server reaches it to reset a connection its edge lingered on (bex
++// w8-routine/m997).
++func TestPeekConnGivesTheConnection(t *testing.T) {
++	ln, err := net.Listen("tcp", "127.0.0.1:0")
++	require.NoError(t, err)
++	defer func() { _ = ln.Close() }()
++	client, err := net.Dial("tcp", ln.Addr().String())
++	require.NoError(t, err)
++	defer func() { _ = client.Close() }()
++	server, err := ln.Accept()
++	require.NoError(t, err)
++	defer func() { _ = server.Close() }()
++
++	var conn net.Conn = newPeekConn(server.(traefiktcp.WriteCloser))
++	unwrapper, ok := conn.(interface{ NetConn() net.Conn })
++	require.True(t, ok)
++	assert.Same(t, server, unwrapper.NetConn())
++}
+diff --git a/pkg/server/router/tcp/router.go b/pkg/server/router/tcp/router.go
+index 19ecd59..b1d6957 100644
+--- a/pkg/server/router/tcp/router.go
++++ b/pkg/server/router/tcp/router.go
+@@ -372,6 +372,12 @@ func newPeekConn(conn tcp.WriteCloser) *peekConn {
+ 	}
+ }
+ 
++// NetConn returns the connection peeked into, so that bex's Go server can
++// reset its socket (bex w8-routine/m997). Bytes peeked stay in c.
++func (c *peekConn) NetConn() net.Conn {
++	return c.WriteCloser
++}
++
+ // Peek allows peeking into the connection without consuming bytes, by using the bufio.Reader's Peek method.
+ func (c *peekConn) Peek(n int) ([]byte, error) {
+ 	return c.reader.Peek(n)
+diff --git a/pkg/server/server_entrypoint_tcp.go b/pkg/server/server_entrypoint_tcp.go
+index 6e4ad22..b630273 100644
+--- a/pkg/server/server_entrypoint_tcp.go
++++ b/pkg/server/server_entrypoint_tcp.go
+@@ -418,6 +418,13 @@ func (c *writeCloserWrapper) CloseWrite() error {
+ 	return c.writeCloser.CloseWrite()
+ }
+ 
++// NetConn returns the TCP connection under the PROXY protocol's, as
++// tls.Conn's NetConn does, so that bex's Go server can reset it (bex
++// w8-routine/m997).
++func (c *writeCloserWrapper) NetConn() net.Conn {
++	return c.writeCloser
++}
++
+ // writeCloser returns the given connection, augmented with the WriteCloser
+ // implementation, if any was found within the underlying conn.
+ func writeCloser(conn net.Conn) (tcp.WriteCloser, error) {
+@@ -839,6 +846,12 @@ func (t *trackedConnection) Close() error {
+ 	return t.WriteCloser.Close()
+ }
+ 
++// NetConn returns the connection tracked, so that bex's Go server can reset
++// its socket (bex w8-routine/m997).
++func (t *trackedConnection) NetConn() net.Conn {
++	return t.WriteCloser
++}
++
+ // denyOpaque rejects the request if the URL is opaque.
+ // Go only populates URL.Opaque for a request target which is none of the four forms allowed by RFC 9112 section 3.2:
+ // origin-form and absolute-form both leave a rest starting with a slash after the scheme,

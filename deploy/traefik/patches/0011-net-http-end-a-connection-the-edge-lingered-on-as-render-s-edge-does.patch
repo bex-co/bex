@@ -1,0 +1,371 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Tian Pan <puncsky@gmail.com>
+Date: Fri, 25 Dec 2026 16:30:00 -0800
+Subject: [PATCH 11/11] net/http: end a connection the edge lingered on as
+ Render's edge does
+
+After its 405 for TRACE, its page for plain HTTP sent to an HTTPS
+port, its 400 for a transfer coding beside a Content-Length and its
+403 over TLS for an HTTP/1.0 request with no Host, Cloudflare's front
+waits up to five seconds for the rest of a declared body. When none
+comes, Render's hosts reset a plain-TCP connection and close a TLS one
+with no TLS close, and over plain HTTP to a port that is not an HTTPS
+one they reset it as soon as any of the body arrives. This server
+ended each with an orderly close (bex w8-routine/m997,
+docs/render-artifacts/edge-headers.md).
+
+It now ends them so; once the rest arrives within the five seconds
+elsewhere, the close stays orderly. A reset needs the socket: the
+server reaches it through each connection wrapper that gives the
+connection it wraps with a NetConn method, as tls.Conn does, which bex's
+Traefik build adds to Traefik's, and keeps the orderly close when it
+finds none.
+---
+ src/net/http/edgeread.go       |  60 ++++++++---
+ src/net/http/edgeread_test.go  |   4 +-
+ src/net/http/edgereset.go      |  38 +++++++
+ src/net/http/edgereset_test.go | 191 +++++++++++++++++++++++++++++++++
+ 4 files changed, 278 insertions(+), 15 deletions(-)
+ create mode 100644 src/net/http/edgereset.go
+ create mode 100644 src/net/http/edgereset_test.go
+
+diff --git a/src/net/http/edgeread.go b/src/net/http/edgeread.go
+index 8d262fa7..76004d2b 100644
+--- a/src/net/http/edgeread.go
++++ b/src/net/http/edgeread.go
+@@ -5,9 +5,11 @@
+ package http
+ 
+ import (
++	"errors"
+ 	"io"
+ 	"net/textproto"
+ 	"net/url"
++	"os"
+ 	"strconv"
+ 	"strings"
+ 	"time"
+@@ -226,23 +228,53 @@ func (w *response) edgeFrontTeardown() int {
+ 
+ // edgeTeardown ends c after w, an answer of Cloudflare's front, as
+ // w.edgeTeardown says, where Go's server would first read up to 256 KB of
+-// a body the answer left unread, waiting as long as the client takes.
++// a body the answer left unread, waiting as long as the client takes. A
++// connection the edge lingered on ends as nginx ends it (bex
++// w8-routine/m997): with an orderly close once the rest of the declared
++// body arrives, but with a reset as soon as any of it arrives over plain
++// HTTP to a port that is not an HTTPS one; and once the linger passes with
++// the body short, with a reset over plain TCP and over TLS with the TCP
++// connection closed and no TLS close sent.
+ func (c *conn) edgeTeardown(w *response) {
++	short := false
+ 	if w.edgeTeardown == edgeLinger && w.reqBody != nil {
+ 		if lr, ok := w.reqBody.src.(*io.LimitedReader); ok {
+-			end := time.Now().Add(edgeLingerTime)
+-			buf := make([]byte, 4<<10)
+-			for lr.N > 0 {
+-				deadline := time.Now().Add(edgeLingerTimeout)
+-				if deadline.After(end) {
+-					deadline = end
+-				}
+-				c.rwc.SetReadDeadline(deadline)
+-				if _, err := lr.Read(buf); err != nil {
+-					break
+-				}
+-			}
++			short = c.edgeLinger(lr)
+ 		}
+ 	}
+-	c.closeWriteAndWait()
++	switch {
++	case short && c.tlsState != nil:
++		c.edgeDropTLS()
++	case short && c.edgeReset():
++	default:
++		c.closeWriteAndWait()
++	}
++}
++
++// edgeLinger reads and discards the rest of lr, a body the front's answer
++// left unread, as nginx does, and reports whether it stopped short: the
++// linger passed with none of the rest, or, over plain HTTP to a port that
++// is not an HTTPS one, some of it came after the answer. What came with
++// the request is read first.
++func (c *conn) edgeLinger(lr *io.LimitedReader) (short bool) {
++	if n := min(int64(c.bufr.Buffered()), lr.N); n > 0 {
++		io.CopyN(io.Discard, lr, n)
++	}
++	end := time.Now().Add(edgeLingerTime)
++	buf := make([]byte, 4<<10)
++	for lr.N > 0 {
++		deadline := time.Now().Add(edgeLingerTimeout)
++		if deadline.After(end) {
++			deadline = end
++		}
++		c.rwc.SetReadDeadline(deadline)
++		n, err := lr.Read(buf)
++		if n > 0 && c.tlsState == nil && !c.edgeHTTPSPort {
++			return true
++		}
++		if err != nil {
++			return errors.Is(err, os.ErrDeadlineExceeded)
++		}
++	}
++	return false
+ }
+diff --git a/src/net/http/edgeread_test.go b/src/net/http/edgeread_test.go
+index db9cbf92..29960650 100644
+--- a/src/net/http/edgeread_test.go
++++ b/src/net/http/edgeread_test.go
+@@ -431,7 +431,9 @@ func TestEdgeTeardownAfterTheFrontsAnswer(t *testing.T) {
+ 		io.WriteString(conn, edgeRequestLine("TRACE / HTTP/1.1", "Content-Length: 3")+"a")
+ 		time.Sleep(linger / 2)
+ 		io.WriteString(conn, "bc")
+-		if _, err := io.ReadAll(conn); err != nil || time.Since(start) >= linger {
++		// bex: over plain HTTP to a port that is not an HTTPS one, with a
++		// reset (w8-routine/m997).
++		if _, err := io.ReadAll(conn); (err != nil) != (l.name == "plain HTTP") || time.Since(start) >= linger {
+ 			t.Errorf("%s: the body's rest sent at %v: closed after %v (%v), want at once", l.name, linger/2, time.Since(start), err)
+ 		}
+ 		conn.Close()
+diff --git a/src/net/http/edgereset.go b/src/net/http/edgereset.go
+new file mode 100644
+index 00000000..f870f24e
+--- /dev/null
++++ b/src/net/http/edgereset.go
+@@ -0,0 +1,38 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++package http
++
++import (
++	"crypto/tls"
++	"net"
++)
++
++// edgeReset ends c with a reset, as nginx ends a plain-TCP connection it
++// lingered on for a body that did not come, and reports whether it could
++// (bex docs/render-artifacts/edge-headers.md, w8-routine/m997). The socket
++// sits under the wrappers of the server that hands c over, Traefik's among
++// them, each of which gives the connection it wraps with NetConn, as
++// tls.Conn does; the server's own close, which follows, closes it.
++func (c *conn) edgeReset() bool {
++	for nc := c.rwc; ; {
++		switch t := nc.(type) {
++		case *net.TCPConn:
++			return t.SetLinger(0) == nil
++		case interface{ NetConn() net.Conn }:
++			nc = t.NetConn()
++		default:
++			return false
++		}
++	}
++}
++
++// edgeDropTLS ends c, a TLS connection the edge lingered on for a body that
++// did not come, as nginx ends one: the TCP connection closed with no TLS
++// close sent first.
++func (c *conn) edgeDropTLS() {
++	if tc, ok := c.rwc.(*tls.Conn); ok {
++		tc.NetConn().Close()
++	}
++}
+diff --git a/src/net/http/edgereset_test.go b/src/net/http/edgereset_test.go
+new file mode 100644
+index 00000000..3c96aa6f
+--- /dev/null
++++ b/src/net/http/edgereset_test.go
+@@ -0,0 +1,191 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++package http_test
++
++import (
++	"crypto/tls"
++	"errors"
++	"io"
++	"net"
++	. "net/http"
++	"net/http/internal/testcert"
++	"strings"
++	"syscall"
++	"testing"
++	"time"
++)
++
++// edgeWrapped is a connection inside a wrapper that gives it with NetConn,
++// as Traefik's do.
++type edgeWrapped struct{ net.Conn }
++
++func (c edgeWrapped) NetConn() net.Conn { return c.Conn }
++
++// edgeWrappingListener hands the server each connection inside two
++// wrappers.
++type edgeWrappingListener struct{ net.Listener }
++
++func (l edgeWrappingListener) Accept() (net.Conn, error) {
++	c, err := l.Listener.Accept()
++	if err != nil {
++		return nil, err
++	}
++	return edgeWrapped{edgeWrapped{c}}, nil
++}
++
++// edgeEnd reads conn to its end, and says how it ended: "fin" for an
++// orderly close, "reset" for ECONNRESET, or the error. Go's TLS client
++// takes a TCP close at a record's end for an orderly one, so whether the
++// server sent a TLS close is edgeRecording's to say.
++func edgeEnd(conn net.Conn) (string, time.Duration) {
++	start := time.Now()
++	_, err := io.ReadAll(conn)
++	took := time.Since(start)
++	switch {
++	case err == nil:
++		return "fin", took
++	case errors.Is(err, syscall.ECONNRESET):
++		return "reset", took
++	}
++	return err.Error(), took
++}
++
++// Once the edge has lingered for a body the front's answer left unread,
++// the connection ends as nginx ends it on Render's hosts: once the linger
++// passes with the body short, with a reset over plain TCP and over TLS
++// with no TLS close; once the rest arrives, with an orderly close, but
++// over plain HTTP to a port that is not an HTTPS one with a reset as soon
++// as any of it arrives. Bytes sent with the request count as read. The
++// socket is reached through wrappers that give it with NetConn.
++func TestEdgeEndsALingeredConnection(t *testing.T) {
++	const linger = time.Second
++	SetEdgeLingerTimeout(t, linger)
++	h := HandlerFunc(func(w ResponseWriter, r *Request) {
++		if !edgePluginFront(w, r) {
++			t.Errorf("the Handler served %s %s", r.Method, r.RequestURI)
++		}
++	})
++	trace := edgeRequestLine("TRACE / HTTP/1.1", "Content-Length: 3")
++	post := edgeRequestLine("POST / HTTP/1.1", "Content-Length: 3")
++	both := edgeRequestLine("POST / HTTP/1.1", "Transfer-Encoding: chunked", "Content-Length: 3")
++	type row struct {
++		what, request, later string
++		end                  string
++		lingers              bool
++	}
++	for _, l := range edgeReadListeners {
++		addr := edgePortServer(t, l.port, h, func(ln net.Listener) net.Listener {
++			ln = edgeWrappingListener{ln}
++			if l.tls {
++				return edgeTLSListener(t, ln)
++			}
++			return ln
++		})
++		var rows []row
++		switch l.name {
++		case "plain HTTP":
++			rows = []row{
++				{"TRACE, no body", trace, "", "reset", true},
++				{"TRACE, a byte with the request", trace + "a", "", "reset", true},
++				{"TRACE, the body later", trace, "abc", "reset", false},
++				{"TRACE, a byte later", trace, "a", "reset", false},
++				{"TRACE, the body with the request", trace + "abc", "", "fin", false},
++				{"a coding beside a length, no body", both, "", "reset", true},
++				{"TRACE with no body", edgeRequestLine("TRACE / HTTP/1.1"), "", "fin", false},
++			}
++		case "plain HTTP to port 443":
++			rows = []row{
++				{"TRACE, no body", trace, "", "reset", true},
++				{"TRACE, the body later", trace, "abc", "fin", false},
++				{"the plain-HTTP page, no body", post, "", "reset", true},
++				{"the plain-HTTP page, a byte with the request", post + "a", "", "reset", true},
++				{"the plain-HTTP page, the body later", post, "abc", "fin", false},
++			}
++		case "TLS":
++			rows = []row{
++				{"TRACE, no body", trace, "", "no close_notify", true},
++				{"TRACE, the body later", trace, "abc", "fin", false},
++				{"a coding beside a length, no body", both, "", "no close_notify", true},
++				{"no host, no body", "POST / HTTP/1.0\r\nContent-Length: 3\r\n\r\n", "", "no close_notify", true},
++			}
++		}
++		for _, row := range rows {
++			what := l.name + ": " + row.what
++			conn, raw := edgeRecordingDial(t, l, addr)
++			conn.SetDeadline(time.Now().Add(10 * time.Second))
++			io.WriteString(conn, row.request)
++			var head [64]byte
++			if _, err := io.ReadAtLeast(conn, head[:], len("HTTP/1.1 4")); err != nil || !strings.HasPrefix(string(head[:]), "HTTP/1.1 4") {
++				t.Errorf("%s: %q %v, want the edge's answer", what, head, err)
++				conn.Close()
++				continue
++			}
++			if row.later != "" {
++				time.Sleep(linger / 2)
++				io.WriteString(conn, row.later)
++			}
++			end, took := edgeEnd(conn)
++			conn.Close()
++			if end == "fin" && raw != nil && !raw.closeNotified() {
++				end = "no close_notify"
++			}
++			if row.later != "" {
++				took += linger / 2
++			}
++			if end != row.end || row.lingers != (took >= linger) || took > 3*linger {
++				t.Errorf("%s: ended with %s after %v, want %s %s", what, end, took, row.end, map[bool]string{true: "after the linger", false: "before it"}[row.lingers])
++			}
++		}
++	}
++}
++
++// edgeTLSListener is ln with TLS on it, the test certificate's.
++func edgeTLSListener(t *testing.T, ln net.Listener) net.Listener {
++	t.Helper()
++	cert, err := tls.X509KeyPair(testcert.LocalhostCert, testcert.LocalhostKey)
++	if err != nil {
++		t.Fatal(err)
++	}
++	return tls.NewListener(ln, &tls.Config{Certificates: []tls.Certificate{cert}})
++}
++
++// edgeRecording is a client's TCP connection that keeps what it reads.
++type edgeRecording struct {
++	net.Conn
++	read []byte
++}
++
++func (c *edgeRecording) Read(p []byte) (int, error) {
++	n, err := c.Conn.Read(p)
++	c.read = append(c.read, p[:n]...)
++	return n, err
++}
++
++// closeNotified reports whether the TLS 1.2 records c read hold an alert,
++// as the server's close_notify is.
++func (c *edgeRecording) closeNotified() bool {
++	for rec := c.read; len(rec) >= 5; {
++		n := 5 + (int(rec[3])<<8 | int(rec[4]))
++		if rec[0] == 21 {
++			return true
++		}
++		rec = rec[min(n, len(rec)):]
++	}
++	return false
++}
++
++// edgeRecordingDial is edgeReadDial, over TLS 1.2 on an edgeRecording.
++func edgeRecordingDial(t *testing.T, l edgeReadListener, addr string) (net.Conn, *edgeRecording) {
++	t.Helper()
++	if !l.tls {
++		return edgeReadDial(t, l, addr), nil
++	}
++	tcp, err := net.Dial("tcp", addr)
++	if err != nil {
++		t.Fatal(err)
++	}
++	raw := &edgeRecording{Conn: tcp}
++	return tls.Client(raw, &tls.Config{InsecureSkipVerify: true, MaxVersion: tls.VersionTLS12}), raw
++}

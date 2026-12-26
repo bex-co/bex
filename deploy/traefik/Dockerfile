@@ -66,6 +66,21 @@
 # the connection after the front's own answers as nginx does, never waiting
 # on a body they leave unread (w8-routine/516).
 #
+# patches/0010-net-http-read-a-request-line-a-body-s-framing-and-a-request-with-no-host-as-render-s-edge-does.patch
+# reads what nginx reads and Go's parser refused as Render's hosts read it:
+# a request line with runs of spaces, a space in its target, sent on as
+# %20, or a version such as HTTP/1.10; a body framed by its first
+# Transfer-Encoding field, "identity" as none and an HTTP/1.0 request's
+# "chunked" too; a transfer coding beside a Content-Length, which gets the
+# front's 400 page with a ray of its own and never reaches a handler; and
+# an HTTP/1.0 request with no Host, which gets Cloudflare's 403
+# (w8-routine/m997).
+#
+# patches/0011-net-http-end-a-connection-the-edge-lingered-on-as-render-s-edge-does.patch
+# ends a connection the edge lingered on for a body that did not come as
+# nginx does, with a reset over plain TCP and with no TLS close over TLS,
+# reaching the socket through each wrapper's NetConn (w8-routine/m997).
+#
 # traefik-patches/ holds bex's patches to Traefik's own source, for an answer
 # Traefik's handlers write, not Go's server:
 #
@@ -74,6 +89,12 @@
 # proxy, Go's httputil.ReverseProxy with its default, does: an empty 502, in
 # place of Traefik's 500, 502 or 504 with its reason phrase as the body. A
 # client that went away keeps 499 (w8-routine/517).
+#
+# traefik-patches/0002-server-give-the-connection-each-wrapper-holds.patch
+# has the connection wrappers Traefik hands Go's server, the router's
+# peekConn, the entrypoint's trackedConnection and the PROXY protocol's
+# writeCloserWrapper, give the connection each holds with NetConn, so that
+# patch 0011 reaches the socket it resets (w8-routine/m997).
 #
 # Each patch comes out once Go or Traefik lets a server give these answers
 # itself.
@@ -134,7 +155,9 @@ RUN for patch in /bex/traefik-patches/*.patch; do \
       git apply --check "$patch" && git apply "$patch" || { echo "$patch does not apply" >&2; exit 1; }; \
     done
 RUN --mount=type=cache,target=/root/.cache/go-build \
-    go vet ./pkg/proxy/... && go test ./pkg/proxy/...
+    go vet ./pkg/proxy/... ./pkg/server/ ./pkg/server/router/tcp/ \
+    && go test ./pkg/proxy/... \
+    && go test -run 'TestEntrypointWrappersGiveTheSocket|TestPeekConnGivesTheConnection' ./pkg/server/ ./pkg/server/router/tcp/
 ARG TARGETOS TARGETARCH
 RUN --mount=type=cache,target=/root/.cache/go-build . /bex/UPSTREAM \
     && date="$(TZ=UTC git log -1 --format=%cd --date=format-local:%Y-%m-%dT%H:%M:%SZ "$TRAEFIK_COMMIT")" \
