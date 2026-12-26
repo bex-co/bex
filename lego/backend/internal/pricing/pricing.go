@@ -1343,6 +1343,38 @@ func (s *Sheet) parseCronJob(f cronJobFile) error {
 	return nil
 }
 
+// exactRateRat converts a positive float rate to its exact rat from the
+// rate's shortest spelling, or returns nil for a non-positive rate (the
+// sheet prices that kind with no exact rate). name labels the non-finite
+// error, matching the messages parseSheet has always produced.
+func exactRateRat(rate float64, name string) (*big.Rat, error) {
+	if !(rate > 0) {
+		return nil, nil
+	}
+	r, ok := new(big.Rat).SetString(strconv.FormatFloat(rate, 'f', -1, 64))
+	if !ok {
+		return nil, fmt.Errorf("%s has a non-finite rate", name)
+	}
+	return r, nil
+}
+
+// parseExactRates loads the three sheet-level exact rates (sandbox,
+// sandbox snapshot, storage) that parseSheet priced inline before the
+// storage rate pushed it past the gocyclo ceiling.
+func (s *Sheet) parseExactRates(f sheetFile) error {
+	var err error
+	if s.sandboxUSD, err = exactRateRat(f.Sandbox.USDPerWeightedSecond, "sandbox"); err != nil {
+		return err
+	}
+	if s.sandboxSnapshotUSD, err = exactRateRat(f.SandboxSnapshot.USDPerGBSecond, "sandboxSnapshot"); err != nil {
+		return err
+	}
+	if s.storageUSD, err = exactRateRat(f.Storage.USDPerGBSecond, "storage"); err != nil {
+		return err
+	}
+	return nil
+}
+
 func mustLoad(raw []byte) *Sheet {
 	s, err := parseSheet(raw)
 	if err != nil {
@@ -1374,26 +1406,8 @@ func parseSheet(raw []byte) (*Sheet, error) {
 
 		agentModelMarkup: f.AgentModel.Markup,
 	}
-	if rate := f.Sandbox.USDPerWeightedSecond; rate > 0 {
-		r, ok := new(big.Rat).SetString(strconv.FormatFloat(rate, 'f', -1, 64))
-		if !ok {
-			return nil, fmt.Errorf("sandbox has a non-finite rate")
-		}
-		s.sandboxUSD = r
-	}
-	if rate := f.SandboxSnapshot.USDPerGBSecond; rate > 0 {
-		r, ok := new(big.Rat).SetString(strconv.FormatFloat(rate, 'f', -1, 64))
-		if !ok {
-			return nil, fmt.Errorf("sandboxSnapshot has a non-finite rate")
-		}
-		s.sandboxSnapshotUSD = r
-	}
-	if rate := f.Storage.USDPerGBSecond; rate > 0 {
-		r, ok := new(big.Rat).SetString(strconv.FormatFloat(rate, 'f', -1, 64))
-		if !ok {
-			return nil, fmt.Errorf("storage has a non-finite rate")
-		}
-		s.storageUSD = r
+	if err := s.parseExactRates(f); err != nil {
+		return nil, err
 	}
 	if err := s.parseSandboxUsage(f.SandboxUsage); err != nil {
 		return nil, err
