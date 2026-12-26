@@ -31,6 +31,12 @@ export type LogFilters = {
   path?: string[];
 };
 
+export type LogTailFilters = LogFilters & {
+  /** History holds the request lines before this time: the stream leaves them
+   * out, also when it starts earlier. */
+  requestsFrom?: string;
+};
+
 export type LogHistoryPage = {
   hasMore: boolean;
   nextStartTime: string;
@@ -72,7 +78,7 @@ export type LogTailConnection = {
 export interface LogTransport {
   history(filters: LogFilters, signal: AbortSignal): Promise<LogHistoryPage>;
   subscribe(
-    filters: LogFilters,
+    filters: LogTailFilters,
     callbacks: LogTailCallbacks,
     signal: AbortSignal,
   ): Promise<LogTailConnection>;

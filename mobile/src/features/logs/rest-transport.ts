@@ -1,4 +1,4 @@
-import { buildLogQuery } from "./query";
+import { buildLogQuery, buildTailQuery } from "./query";
 import { assertCurrentAccess } from "../../common/apollo/access-link";
 import { RequestTimeoutError, withinTimeLimit } from "../../common/time-limit";
 import { classifyLogError, SSEParser } from "./sse-parser";
@@ -7,6 +7,7 @@ import type {
   LogHistoryPage,
   LogTailCallbacks,
   LogTailConnection,
+  LogTailFilters,
   LogTransport,
 } from "./types";
 import { LogApiError } from "./types";
@@ -134,7 +135,7 @@ export class RestLogTransport implements LogTransport {
   }
 
   async subscribe(
-    filters: LogFilters,
+    filters: LogTailFilters,
     callbacks: LogTailCallbacks,
     signal: AbortSignal,
   ): Promise<LogTailConnection> {
@@ -143,7 +144,7 @@ export class RestLogTransport implements LogTransport {
     assertCurrentAccess("can_view_logs");
     let refreshing = false;
     return openXHRStream(
-      `${this.apiOrigin}/v1/logs/subscribe?${buildLogQuery(filters, this.ownerId)}`,
+      `${this.apiOrigin}/v1/logs/subscribe?${buildTailQuery(filters, this.ownerId)}`,
       accessToken,
       {
         ...callbacks,

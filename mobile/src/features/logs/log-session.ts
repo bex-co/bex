@@ -5,6 +5,7 @@ import {
   type LogFilters,
   type LogLine,
   type LogTailConnection,
+  type LogTailFilters,
   type LogTransport,
 } from "./types";
 
@@ -37,6 +38,12 @@ type Listener = (snapshot: LogSessionSnapshot) => void;
 // several instances arrive out of order. The tail therefore starts before the
 // last line on screen; LogBuffer drops the repeats and sorts the late ones in.
 const TAIL_OVERLAP_MS = 30_000;
+
+// Of the request lines since a stream's start, bex-api sends the last hour and
+// a line that names the span it left out. History has that span, so the stream
+// asks for request lines from this long before the history read: that is by the
+// device's clock, which can run ahead of bex-api's.
+const REQUEST_OVERLAP_MS = 5 * 60_000;
 
 // A burst is shown 10 times a second: drawing every line took three times the
 // processor time.
@@ -150,6 +157,7 @@ export class LogSession {
           ...filters,
           startTime:
             this.buffer.lines.length > 0 ? this.tailStart(handoff) : emptyStart,
+          requestsFrom: overlapped(handoff, REQUEST_OVERLAP_MS),
         },
         generation,
       );
@@ -270,7 +278,7 @@ export class LogSession {
   }
 
   private async connect(
-    filters: LogFilters,
+    filters: LogTailFilters,
     generation: number,
   ): Promise<void> {
     const abort = this.abort;
@@ -335,7 +343,7 @@ export class LogSession {
   }
 
   private queueReconnect(
-    filters: LogFilters,
+    filters: LogTailFilters,
     generation: number,
     cause: unknown,
   ): void {
@@ -361,7 +369,12 @@ export class LogSession {
     }, delay);
   }
 
-  private reconnect(filters: LogFilters, generation: number): Promise<void> {
+  /** `requestsFrom` stays where history ended, so the request lines written
+   * while there was no stream come with the next one. */
+  private reconnect(
+    filters: LogTailFilters,
+    generation: number,
+  ): Promise<void> {
     const newest = this.newestTimestamp();
     const startTime = newest ? this.tailStart(newest) : filters.startTime;
     return this.connect({ ...filters, startTime }, generation);
@@ -424,8 +437,8 @@ function differOnlyInText(left: LogFilters, right: LogFilters): boolean {
   return rest(left) === rest(right);
 }
 
-function overlapped(timestamp: string): string {
-  return new Date(Date.parse(timestamp) - TAIL_OVERLAP_MS).toISOString();
+function overlapped(timestamp: string, overlapMs = TAIL_OVERLAP_MS): string {
+  return new Date(Date.parse(timestamp) - overlapMs).toISOString();
 }
 
 /** A backward page (the default) lists the most recent line first (Render's

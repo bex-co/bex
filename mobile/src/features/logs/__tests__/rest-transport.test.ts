@@ -170,6 +170,43 @@ describe("RestLogTransport history", () => {
     connection.close();
   });
 
+  it("names where the request lines begin to the live stream alone", async () => {
+    let read = "";
+    const transport = new RestLogTransport(
+      "https://api.bex.co",
+      "tea-a",
+      {
+        getAccessToken: async () => "token",
+        forceRefresh: async () => undefined,
+      },
+      (async (input) => {
+        read = String(input);
+        return new Response(JSON.stringify(emptyPage), { status: 200 });
+      }) as typeof fetch,
+    );
+    (globalThis as { XMLHttpRequest?: unknown }).XMLHttpRequest =
+      FakeXHR as unknown;
+    const { signal } = new AbortController();
+    const callbacks = {
+      onLine: () => undefined,
+      onError: () => undefined,
+      onClose: () => undefined,
+    };
+    // A build's stream hands its filters on to the reads between streams.
+    const filters = {
+      resource: "srv-1",
+      requestsFrom: "2026-08-02T09:55:00.000Z",
+    };
+    await transport.subscribe(filters, callbacks, signal);
+    expect(new URL(FakeXHR.last!.url!).searchParams.get("replayRequests")).toBe(
+      filters.requestsFrom,
+    );
+    await transport.history(filters, signal);
+    expect(read).toBe(
+      "https://api.bex.co/v1/logs?resource=srv-1&ownerId=tea-a",
+    );
+  });
+
   it("does not collapse a store-only 503 into a generic network error", async () => {
     const transport = new RestLogTransport(
       "https://api.bex.co",

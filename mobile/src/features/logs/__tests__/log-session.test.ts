@@ -6,6 +6,7 @@ import {
   type LogHistoryPage,
   type LogLine,
   type LogTailCallbacks,
+  type LogTailFilters,
   type LogTransport,
 } from "../types";
 
@@ -22,7 +23,7 @@ class FakeTransport implements LogTransport {
   /** Answers for the next reads, before `page`. */
   pages: LogHistoryPage[] = [];
   histories = 0;
-  subscriptions: LogFilters[] = [];
+  subscriptions: LogTailFilters[] = [];
   callbacks?: LogTailCallbacks;
   closed = 0;
   page: LogHistoryPage = {
@@ -39,7 +40,7 @@ class FakeTransport implements LogTransport {
   }
 
   async subscribe(
-    filters: LogFilters,
+    filters: LogTailFilters,
     callbacks: LogTailCallbacks,
   ): Promise<{ close: () => void }> {
     this.subscriptions.push(filters);
@@ -50,8 +51,8 @@ class FakeTransport implements LogTransport {
 
 /**
  * bex-api with its own clock over the lines it has `stored`: a read with no
- * end reads up to that clock, a read with no start the hour before, and an
- * empty page's cursor names that start to the second (resolveWindow,
+ * end reads up to that clock, a read with no start the 7 days before, and an
+ * empty page's cursor names that start to the second (renderWindow,
  * pageCursors). A window that ends before it starts is a 400, and so is a tail
  * start ahead of that clock once the request is out (checkWindowShape,
  * w6/338).
@@ -59,7 +60,7 @@ class FakeTransport implements LogTransport {
 class ClockedTransport extends FakeTransport {
   stored: LogLine[] = [];
 
-  constructor(private readonly apiNow: number) {
+  constructor(public apiNow: number) {
     super();
   }
 
@@ -69,7 +70,7 @@ class ClockedTransport extends FakeTransport {
     if (startTime && endTime && Date.parse(startTime) >= Date.parse(endTime))
       throw classifyLogError(400, "start time must be before end time");
     const end = Math.min(endTime ? Date.parse(endTime) : Infinity, this.apiNow);
-    const start = startTime ? Date.parse(startTime) : end - 3_600_000;
+    const start = startTime ? Date.parse(startTime) : end - 7 * 86_400_000;
     const at = ({ timestamp }: LogLine) => Date.parse(timestamp);
     return {
       hasMore: false,
@@ -82,7 +83,7 @@ class ClockedTransport extends FakeTransport {
   }
 
   override async subscribe(
-    filters: LogFilters,
+    filters: LogTailFilters,
     callbacks: LogTailCallbacks,
   ): Promise<{ close: () => void }> {
     const connection = await super.subscribe(filters, callbacks);
@@ -91,6 +92,70 @@ class ClockedTransport extends FakeTransport {
       setTimeout(() => callbacks.onError(classifyLogError(400, refusal)), 0);
     }
     return connection;
+  }
+}
+
+const MINUTE = 60_000;
+
+/**
+ * bex-api's tail of request lines. It goes back to the stream's start or, when
+ * `requestsFrom` is later, to that, but at least a minute. It sends the last
+ * hour of that and names the span before (newRequestTailState,
+ * missedRequestsEntry).
+ */
+class RequestTransport extends ClockedTransport {
+  whileReading?: () => void;
+  private following = false;
+
+  override async history(filters: LogFilters): Promise<LogHistoryPage> {
+    const page = await super.history(filters);
+    this.whileReading?.();
+    return page;
+  }
+
+  override async subscribe(
+    filters: LogTailFilters,
+    callbacks: LogTailCallbacks,
+  ): Promise<{ close: () => void }> {
+    const connection = await super.subscribe(filters, callbacks);
+    const { apiNow } = this;
+    const asked = Math.max(
+      Date.parse(filters.startTime ?? ""),
+      filters.requestsFrom
+        ? Math.min(apiNow - MINUTE, Date.parse(filters.requestsFrom))
+        : -Infinity,
+    );
+    const from = Math.max(asked, apiNow - 60 * MINUTE);
+    const lines = this.stored.filter(
+      ({ timestamp }) => Date.parse(timestamp) >= from,
+    );
+    if (asked < from)
+      lines.unshift({
+        id: "left-out",
+        message: "==> This live tail leaves out request logs",
+        timestamp: new Date(from).toISOString(),
+        labels: [],
+      });
+    this.following = true;
+    setTimeout(() => lines.forEach(callbacks.onLine), 0);
+    return connection;
+  }
+
+  pass(ms: number): void {
+    this.apiNow += ms;
+  }
+
+  /** A request now. */
+  request(id: string): void {
+    const timestamp = new Date(this.apiNow).toISOString();
+    const line: LogLine = { id, message: id, timestamp, labels: [] };
+    this.stored.push(line);
+    if (this.following) this.callbacks?.onLine(line);
+  }
+
+  drop(): void {
+    this.following = false;
+    this.callbacks?.onClose();
   }
 }
 
@@ -578,16 +643,92 @@ describe("LogSession", () => {
     await settle();
     expect(subject.snapshot().phase).toBe("live");
     expect(subject.snapshot().error).toBe(undefined);
-    expect(transport.subscriptions[0].startTime).toBe("2026-08-02T09:00:00Z");
+    expect(transport.subscriptions[0].startTime).toBe("2026-07-26T10:00:00Z");
 
     transport.callbacks?.onClose();
     reconnect();
     await settle();
-    expect(transport.subscriptions[1].startTime).toBe("2026-08-02T09:00:00Z");
+    expect(transport.subscriptions[1].startTime).toBe("2026-07-26T10:00:00Z");
     transport.callbacks?.onLine(historyLine);
     expect(subject.snapshot().phase).toBe("live");
     expect(subject.snapshot().error).toBe(undefined);
     expect(subject.snapshot().lines.map(({ id }) => id)).toEqual(["same"]);
+  });
+
+  describe("with bex-api's tail of request lines", () => {
+    const opened = async (
+      clockAhead: number,
+      setUp?: (api: RequestTransport) => void,
+    ) => {
+      const api = new RequestTransport(Date.parse(boundary));
+      setUp?.(api);
+      let reconnect = () => {};
+      const subject = new LogSession(
+        api,
+        50,
+        () => new Date(api.apiNow + clockAhead),
+        (callback) => {
+          reconnect = callback;
+          return () => {};
+        },
+      );
+      await subject.start({ resource: "srv-1" });
+      await settle();
+      /** The stream is down for 10 minutes. */
+      const drop = async (meanwhile?: () => void) => {
+        api.drop();
+        meanwhile?.();
+        api.pass(10 * MINUTE);
+        reconnect();
+        await settle();
+        await settle();
+        expect(subject.snapshot().phase).toBe("live");
+      };
+      const ids = () => subject.snapshot().lines.map(({ id }) => id);
+      return { api, drop, ids };
+    };
+
+    for (const clockAhead of [0, MINUTE, -MINUTE]) {
+      const clock = `the device's clock ${clockAhead / 1_000} s ahead`;
+
+      it(`stays empty until there is a request, ${clock}`, async () => {
+        const { api, drop, ids } = await opened(clockAhead);
+        expect(ids()).toEqual([]);
+        await drop();
+        expect(ids()).toEqual([]);
+        await drop(() => api.request("while down"));
+        expect(ids()).toEqual(["while down"]);
+        api.request("live");
+        await drop();
+        expect(ids()).toEqual(["while down", "live"]);
+      });
+
+      it(`shows a request from around the history read once, ${clock}`, async () => {
+        const { ids } = await opened(clockAhead, (api) => {
+          api.pass(-50_000);
+          api.request("before");
+          api.pass(50_000);
+          api.whileReading = () => {
+            api.pass(10_000);
+            api.request("during");
+            api.pass(10_000);
+          };
+        });
+        expect(ids()).toEqual(["before", "during"]);
+      });
+    }
+
+    it("shows no more than a line of days ago", async () => {
+      const { api, drop, ids } = await opened(0, (api) =>
+        api.stored.push({
+          ...historyLine,
+          timestamp: "2026-07-30T10:00:00.000Z",
+        }),
+      );
+      expect(ids()).toEqual([historyLine.id]);
+      await drop(() => api.request("while down"));
+      expect(ids()).toEqual([historyLine.id, "while down"]);
+    });
   });
 
   it("catches a view up when the device's clock runs a minute behind its newest line (w6/357)", async () => {

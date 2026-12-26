@@ -1,4 +1,4 @@
-import type { LogFilters } from "./types";
+import type { LogFilters, LogTailFilters } from "./types";
 
 const repeatedKeys = [
   "types",
@@ -32,6 +32,16 @@ export function buildLogQuery(filters: LogFilters, ownerId: string): string {
     for (const value of values) params.append(wireKey, value);
   }
   return params.toString();
+}
+
+export function buildTailQuery(
+  filters: LogTailFilters,
+  ownerId: string,
+): string {
+  const query = buildLogQuery(filters, ownerId);
+  return filters.requestsFrom
+    ? `${query}&replayRequests=${encodeURIComponent(filters.requestsFrom)}`
+    : query;
 }
 
 /**
