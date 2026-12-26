@@ -32,7 +32,8 @@ are counted, and each failure's output is kept.
       passes of go test with -json, each test binary under exec (an -exec in
       ARGS, such as testdb, runs inside it), counted per top-level test
   test-under-load.py run --suite NAME --out DIR [...] -- CMD...
-      passes of any other command, all of it under exec, counted as one test
+      passes of any other command, all of it under exec, counted as one test;
+      --plain runs either with no cgroup, counted the same (scripts/run-at-date.sh)
   test-under-load.py scripts --out DIR [--minutes M] [--jobs N] [FILTER...]
       passes of the tests scripts/run_tests.py runs, each file under exec
   test-under-load.py revert COMMIT...
@@ -282,7 +283,7 @@ def go_command(command: list[str], exec_prefix: list[str], skipped: list[str]) -
     patterns = [skip] if skip else []
     if skipped:
         patterns.append("^(" + "|".join(re.escape(name) for name in skipped) + ")$")
-    extra = ["-json", "-exec", " ".join(shlex.quote(part) for part in xprog)]
+    extra = ["-json"] + (["-exec", " ".join(shlex.quote(part) for part in xprog)] if xprog else [])
     if flag(args, "count")[0] < 0:
         extra.append("-count=1")  # a cached result is no run
     if flag(args, "timeout")[0] < 0:
@@ -457,6 +458,8 @@ def passes(tally: Tally, minutes: float, max_passes: int, one_pass) -> None:
 
 
 def exec_prefix(args) -> list[str]:
+    if getattr(args, "plain", False):
+        return []
     return [sys.executable, "-B", str(SELF), "exec", "--quota", str(args.quota), "--period-ms", str(args.period_ms),
             "--burners", str(args.burners), "--"]
 
@@ -645,6 +648,8 @@ def main(argv: list[str]) -> int:
         p.add_argument("--skip-file", default=str(SKIP_FILE))
         if name == "run":
             p.add_argument("--suite", required=True, help="the suite's name in reports and the skip list")
+            p.add_argument("--plain", action="store_true",
+                           help="count and report as usual, with no cgroup (a run at another date)")
             p.add_argument("command", nargs=argparse.REMAINDER)
         else:
             p.add_argument("--jobs", type=int, default=3 * (os.cpu_count() or 1),
@@ -666,7 +671,7 @@ def main(argv: list[str]) -> int:
         print("test-under-load: --quota takes 0 < PCT <= 100, --period-ms a positive number and --burners 0 or more",
               file=sys.stderr)
         return 2
-    if "TEST_UNDER_LOAD_CGROUP" not in os.environ and (problem := cgroup_problem()):
+    if not getattr(args, "plain", False) and CGROUP_ENV not in os.environ and (problem := cgroup_problem()):
         print(f"test-under-load: {problem}", file=sys.stderr)
         return 2
     try:

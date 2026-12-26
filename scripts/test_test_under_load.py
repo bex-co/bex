@@ -76,6 +76,11 @@ class GoCommandTest(unittest.TestCase):
             self.assertEqual(full.count("-exec"), 1)
             self.assertNotIn("-exec=/bin/testdb", full)
 
+    def test_plain_wraps_nothing_but_keeps_an_exec_given(self):
+        self.assertNotIn("-exec", tul.go_command(["go", "test", "./..."], [], []))
+        full = tul.go_command(["go", "test", "-exec", "/bin/testdb", "./..."], [], [])
+        self.assertEqual(full[full.index("-exec") + 1], "/bin/testdb")
+
     def test_keeps_a_count_and_timeout_given(self):
         full = tul.go_command(["go", "test", "-count=3", "-timeout", "5m", "./..."], self.PREFIX, [])
         self.assertNotIn("-count=1", full)

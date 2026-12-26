@@ -9,12 +9,17 @@ name: test under load
 #
 # To chase one flake, name its packages and test, and the commits whose fix it
 # should fail without: packages=./internal/api run=TestX revert="<sha> ...".
+#
+# suites=clock runs the backend, the operator (TestControllers too) and the CLI
+# once at each of three dates instead, with the machine's clock moved after
+# everything is pulled and compiled (scripts/run-at-date.sh): 60 days ahead, a
+# month's last ten minutes and a leap day.
 
 on:
   workflow_dispatch:
     inputs:
       suites:
-        description: "Suites, comma-separated: backend-unit, backend-integration, operator, scripts"
+        description: "Suites, comma-separated: backend-unit, backend-integration, operator, scripts, clock"
         default: backend-unit,backend-integration,operator,scripts
       minutes:
         description: Minutes of passes in each job
@@ -34,6 +39,12 @@ on:
       revert:
         description: Commits to undo first, newest first
         default: ""
+      dates:
+        description: "With clock: the dates, a JSON list of +Nd or UTC times"
+        default: '["+60d", "2027-01-31T23:50:00Z", "2028-02-29T12:00:00Z"]'
+      clock_suites:
+        description: "With clock: the suites, a JSON list"
+        default: '["backend-unit", "backend-integration-1", "backend-integration-2", "backend-integration-3", "operator", "cli"]'
 
 permissions:
   contents: read
@@ -298,6 +309,130 @@ jobs:
         if: always()
         with:
           name: load-scripts
+          path: ${{ runner.temp }}/load
+          if-no-files-found: ignore
+          retention-days: 14
+
+  # w6/m1172/t003: each suite once at each date. The clock moves only once the
+  # images are pulled and the tests compiled, and goes back before any upload.
+  # The operator's Docker-backed tests stay off: they pull from a registry,
+  # whose certificate a clock past its expiry refuses.
+  clock:
+    if: inputs.packages == '' && contains(format(',{0},', inputs.suites), ',clock,')
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        date: ${{ fromJSON(inputs.dates || '["+60d", "2027-01-31T23:50:00Z", "2028-02-29T12:00:00Z"]') }}
+        suite: ${{ fromJSON(inputs.clock_suites || '["backend-unit", "backend-integration-1", "backend-integration-2", "backend-integration-3", "operator", "cli"]') }}
+    env:
+      GOWORK: "off"
+      DATE: ${{ matrix.date }}
+      SUITE: ${{ matrix.suite }}
+      MODULE: ${{ startsWith(matrix.suite, 'backend') && 'backend' || matrix.suite }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          filter: blob:none
+          fetch-depth: 0
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/.pm/
+      - name: undo the commits named
+        if: env.REVERT != ''
+        run: python3 -B scripts/test-under-load.py revert $REVERT
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: lego/${{ env.MODULE }}/go.mod
+          cache-dependency-path: |
+            lego/${{ env.MODULE }}/go.sum
+            lego/types/go.sum
+      - name: pull the services' images (with retries)
+        if: startsWith(matrix.suite, 'backend-integration')
+        run: |
+          for image in $(grep -ohE '[a-z0-9./_-]+:[A-Za-z0-9._-]+@sha256:[0-9a-f]{64}' \
+              .github/workflows/backend-test.yml scripts/backend-test-deps.sh | sort -u); do
+            for i in 1 2 3 4 5; do
+              docker pull -q "$image" && break
+              [ "$i" -lt 5 ] || exit 1
+              sleep $((i * 20))
+            done
+          done
+          mkdir -p "$RUNNER_TEMP/bin"
+          image=$(grep -ohE 'postgres:17@sha256:[0-9a-f]{64}' .github/workflows/backend-test.yml | head -1)
+          printf '#!/bin/sh\nexec docker run --rm --network host --user "$(id -u):$(id -g)" -v /tmp:/tmp --entrypoint pg_dump %s "$@"\n' \
+            "$image" >"$RUNNER_TEMP/bin/pg_dump"
+          chmod +x "$RUNNER_TEMP/bin/pg_dump"
+          echo "$RUNNER_TEMP/bin" >>"$GITHUB_PATH"
+      - name: restore envtest binaries
+        if: matrix.suite == 'operator'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/bex-envtest
+          key: bex-envtest-operator-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('lego/operator/go.mod') }}
+      - name: compile the tests at the real date
+        working-directory: lego/${{ env.MODULE }}
+        run: |
+          case "$SUITE" in
+            backend-unit) (cd ../.. && python3 -B scripts/backend_gate.py --ci unit) ;;
+            backend-integration-[123]) (cd ../.. && python3 -B scripts/backend_gate.py --ci integration "${SUITE##*-}" 3) ;;
+            operator) go list ./... | grep -v /e2e ;;
+            cli) go list ./... ;;
+            *) echo "::error::no clock suite $SUITE"; exit 1 ;;
+          esac >"$RUNNER_TEMP/packages"
+          mapfile -t packages <"$RUNNER_TEMP/packages"
+          go test -count=1 -run '^$' "${packages[@]}" >/dev/null
+          if [ "$SUITE" = operator ]; then
+            ENVTEST_ASSETS_DIR="$HOME/.cache/bex-envtest" make -s setup-envtest | tail -n1 >"$RUNNER_TEMP/assets"
+            for shard in 1 2 3 4; do python3 -B hack/controller_shard.py "$shard" 4 >"$RUNNER_TEMP/focus-$shard"; done
+          fi
+      # Every suite runs as its own job does, each test counted
+      # (test-under-load.py run --plain), with its services started at the date.
+      - name: the tests at ${{ matrix.date }}
+        working-directory: lego/${{ env.MODULE }}
+        run: |
+          tag=$(tr -d ':' <<<"$DATE" | tr '+' 'p')
+          run=(python3 -B ../../scripts/test-under-load.py run --plain --max-passes 1 --out "$RUNNER_TEMP/load")
+          cat >"$RUNNER_TEMP/at-date.sh" <<EOF
+          set -uo pipefail
+          mapfile -t packages <"$RUNNER_TEMP/packages"
+          case "$SUITE" in
+            backend-unit)
+              BEX_TEST_REQUIRE_DEPS=1 ${run[*]} --suite "clock-$SUITE-$tag" -- go test -p 4 "\${packages[@]}" ;;
+            backend-integration-*)
+              bash ../../scripts/backend-test-deps.sh up || exit 1
+              eval "\$(bash ../../scripts/backend-test-deps.sh env)"
+              BEX_TEST_REQUIRE_DEPS=1 ${run[*]} --suite "clock-$SUITE-$tag" -- \
+                go test -p 4 -exec "\$BEX_TEST_DB_EXEC" "\${packages[@]}" ;;
+            operator)
+              export KUBEBUILDER_ASSETS="\$(cat "$RUNNER_TEMP/assets")" LC_ALL=C
+              ${run[*]} --suite "clock-operator-$tag" -- go test -skip '^TestControllers\$' "\${packages[@]}" &
+              for shard in 1 2 3 4; do
+                mapfile -t focus <"$RUNNER_TEMP/focus-\$shard"
+                ${run[*]} --suite "clock-operator-controller-\$shard-$tag" -- \
+                  go test -timeout 30m ./internal/controller -run '^TestControllers\$' -args "\${focus[@]}" &
+              done
+              wait ;;
+            cli)
+              ${run[*]} --suite "clock-cli-$tag" -- go test "\${packages[@]}" ;;
+          esac
+          EOF
+          bash ../../scripts/run-at-date.sh "$DATE" -- bash "$RUNNER_TEMP/at-date.sh"
+      - name: put the clock back
+        if: always()
+        run: bash scripts/run-at-date.sh restore
+      - name: name what failed
+        if: always()
+        run: |
+          ls "$RUNNER_TEMP"/load/*.json >/dev/null 2>&1 || exit 0  # the step before failed first
+          python3 -B scripts/test-under-load.py report --min-runs 1 --summary "$GITHUB_STEP_SUMMARY" "$RUNNER_TEMP"/load/*.json ||
+            echo "::warning title=test at a date::a test failed at $DATE: the job summary names it"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: clock-${{ matrix.suite }}-${{ strategy.job-index }}
           path: ${{ runner.temp }}/load
           if-no-files-found: ignore
           retention-days: 14
