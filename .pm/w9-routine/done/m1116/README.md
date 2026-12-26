@@ -116,4 +116,4 @@
   3. The isolation checks with a second node in the path: [t003](done/t003.md).
   4. The admission refusals: [t004](done/t004.md).
   5. ADR018's Docker row reads ✅, and ADR104 D6 has the route, the measurements and what a customer still notices.
-- **Follow-ups:** [w9-routine/168](../168.md), [w9-routine/169](../../blocked/169.md) and [w9-routine/170](../../blocked/170.md) from the switch; [w9-routine/173](../../173.md), [w9-routine/174](../../174.md), [w9-routine/175](../../175.md) and [w9-routine/176](../../176.md) from the walk.
+- **Follow-ups:** [w9-routine/168](../168.md), [w9-routine/169](../../blocked/169.md) and [w9-routine/170](../../blocked/170.md) from the switch; [w9-routine/173](../../blocked/173.md), [w9-routine/174](../../174.md), [w9-routine/175](../../175.md) and [w9-routine/176](../../176.md) from the walk.
