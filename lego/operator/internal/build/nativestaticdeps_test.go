@@ -343,7 +343,8 @@ func declaringManager(t *testing.T, manager string) string {
 }
 
 // The install step runs the one manager a project names, Yarn Classic and
-// pnpm included (w8/m90, w41/m13), and names why it leaves any other project
+// pnpm included (w8/m90, w41/m13), Yarn for an npm lockfile beside yarn.lock
+// and frozen when locked (w41/028), and names why it leaves any other project
 // to the build command. A failed install, whatever its manager, ends the step
 // with its own status (w41/m13, w41/027). It runs the step's
 // own bash, with recording npm, yarn, pnpm and bundle first on PATH, so every
@@ -360,7 +361,8 @@ func TestNativeStaticInstallChoosesTheManager(t *testing.T) {
 	must(t, os.WriteFile(script, []byte(nativeStaticInstallScript), 0o644))
 	const (
 		npm        = "npm install --include=dev"
-		yarn       = "yarn install --production=false --non-interactive"
+		yarn       = "yarn install --frozen-lockfile --production=false --non-interactive"
+		yarnNoLock = "yarn install --production=false --non-interactive"
 		pnpm       = "pnpm install --frozen-lockfile --prod=false"
 		pnpmNoLock = "pnpm install --prod=false"
 	)
@@ -380,14 +382,24 @@ func TestNativeStaticInstallChoosesTheManager(t *testing.T) {
 			ran: npm, log: "==> Installing dependencies with npm...\n"},
 		{name: "Yarn Classic lockfile", files: map[string]string{"package.json": "{}", "yarn.lock": staticYarnLock}, ran: yarn, log: "==> Installing dependencies with Yarn...\n"},
 		{name: "Yarn 1 declared", files: map[string]string{"package.json": declaringManager(t, "yarn@1.22.19"), "yarn.lock": staticYarnLock}, ran: yarn},
-		{name: "a bare Yarn 1 major", files: map[string]string{"package.json": declaringManager(t, "yarn@1")}, ran: yarn},
+		{name: "a bare Yarn 1 major", files: map[string]string{"package.json": declaringManager(t, "yarn@1")}, ran: yarnNoLock},
 		{name: "explicit false", skip: "false", files: map[string]string{"package.json": "{}", "yarn.lock": staticYarnLock}, ran: yarn},
 		{name: "skip true", skip: "True", files: map[string]string{"package.json": "{}", "yarn.lock": staticYarnLock}, log: "Skipping dependency installation"},
 		{name: "a Yarn 2+ lockfile", files: map[string]string{"package.json": "{}", "yarn.lock": berryLock}, log: "this is a Yarn 2+ project (yarn.lock)"},
 		{name: "Yarn 2+ declared", files: map[string]string{"package.json": declaringManager(t, "yarn@4.5.0"), "yarn.lock": staticYarnLock},
 			log: "this is a Yarn 2+ project (yarn.lock packageManager yarn@4.5.0)"},
 		{name: "npm and Yarn lockfiles", files: map[string]string{"package.json": "{}", "package-lock.json": "{}", "yarn.lock": staticYarnLock},
-			log: "more than one package manager is named (package-lock.json yarn.lock)"},
+			ran: yarn, log: "==> Installing dependencies with Yarn...\n"},
+		{name: "an npm shrinkwrap beside Yarn 1 declared", files: map[string]string{"package.json": declaringManager(t, "yarn@1.22.22"), "npm-shrinkwrap.json": "{}", "yarn.lock": staticYarnLock},
+			ran: yarn},
+		{name: "a Yarn 2+ lockfile beside an npm lockfile", files: map[string]string{"package.json": "{}", "package-lock.json": "{}", "yarn.lock": berryLock},
+			log: "this is a Yarn 2+ project (package-lock.json yarn.lock)"},
+		{name: "npm declared against yarn.lock", files: map[string]string{"package.json": declaringManager(t, "npm@10.9.0"), "package-lock.json": "{}", "yarn.lock": staticYarnLock},
+			log: "more than one package manager is named (package-lock.json yarn.lock packageManager npm@10.9.0)"},
+		{name: "npm, Yarn and pnpm lockfiles", files: map[string]string{"package.json": "{}", "package-lock.json": "{}", "yarn.lock": staticYarnLock, "pnpm-lock.yaml": ""},
+			log: "more than one package manager is named (package-lock.json yarn.lock pnpm-lock.yaml)"},
+		{name: "Yarn and pnpm lockfiles", files: map[string]string{"package.json": "{}", "yarn.lock": staticYarnLock, "pnpm-lock.yaml": ""},
+			log: "more than one package manager is named (yarn.lock pnpm-lock.yaml)"},
 		{name: "a lockfile another manager declares against", files: map[string]string{"package.json": declaringManager(t, "pnpm@10.34.7"), "package-lock.json": "{}"},
 			log: "more than one package manager is named (package-lock.json packageManager pnpm@10.34.7)"},
 		{name: "a pnpm lockfile", files: map[string]string{"package.json": "{}", "pnpm-lock.yaml": ""}, ran: pnpm, log: "==> Installing dependencies with pnpm...\n"},
@@ -744,11 +756,11 @@ func TestNativeStaticInstallReportsAuditAndFunding(t *testing.T) {
 // included whatever NODE_ENV, and a Gemfile project's gems with the Ruby it
 // selects (w8/m105), before the unchanged build command — Render's Jekyll
 // quickstart included; pnpm runs the version packageManager names and
-// refuses a stale lockfile, and a failed install ends the build before its
-// command, whatever the manager; SKIP_INSTALL_DEPS=true leaves installing to the build
-// command; another manager's project and a project with no package.json keep
-// their former behavior. Opt-in: needs Docker and network for npm and
-// RubyGems.
+// refuses a stale lockfile, as Yarn does beside an npm lockfile too (w41/028),
+// and a failed install ends the build before its command, whatever the
+// manager; SKIP_INSTALL_DEPS=true leaves installing to the build command; a
+// project with no package.json keeps its former behavior. Opt-in: needs Docker
+// and network for npm and RubyGems.
 func TestNativeStaticBuildRunsTheInstallStep(t *testing.T) {
 	if os.Getenv("BEX_BUILDKIT_INTEGRATION") == "" {
 		t.Skip("set BEX_BUILDKIT_INTEGRATION=1 to build the generated image")
@@ -763,8 +775,16 @@ func TestNativeStaticBuildRunsTheInstallStep(t *testing.T) {
 		}
 		return src
 	}
+	stalePackage := strings.Replace(staticDepsPackage, `"cross-env": "7.0.3"`, `"cross-env": "7.0.3",`+"\n    \"is-number\": \"7.0.0\"", 1)
 	stalePnpm := withPnpm("")
-	stalePnpm["package.json"] = strings.Replace(staticDepsPackage, `"cross-env": "7.0.3"`, `"cross-env": "7.0.3",`+"\n    \"is-number\": \"7.0.0\"", 1)
+	stalePnpm["package.json"] = stalePackage
+	// Render's Yarn install beside an npm lockfile (w41/028): the lockfiles
+	// pin different cross-spawn versions, so the published one names the
+	// manager that installed.
+	yarnBesideNpm := maps.Clone(withYarnLock)
+	yarnBesideNpm["package-lock.json"] = staticDepsLock
+	staleYarnBesideNpm := maps.Clone(yarnBesideNpm)
+	staleYarnBesideNpm["package.json"] = stalePackage
 	const pnpmBuilt = "<p>built 7.0.3 true</p>"
 	gems := map[string]string{"Gemfile": staticGemfile, "Gemfile.lock": staticGemfileLock, "committed.lock": staticGemfileLock,
 		"build.rb": staticGemBuild, ".ruby-version": "3.3.5\n"}
@@ -792,7 +812,9 @@ func TestNativeStaticBuildRunsTheInstallStep(t *testing.T) {
 		{name: "explicit false installs", command: "npm run build", env: map[string]string{"SKIP_INSTALL_DEPS": "false"}, src: withLock, want: "<p>built</p>"},
 		{name: "skip leaves the build command to install", command: "npm run build", env: map[string]string{"SKIP_INSTALL_DEPS": "true"}, src: withLock},
 		{name: "skip with the build command installing", command: "npm ci --no-audit --no-fund && npm run build", env: map[string]string{"SKIP_INSTALL_DEPS": "TRUE"}, src: withLock, want: "<p>built</p>"},
-		{name: "competing lockfiles are left alone", command: "npm run build", src: map[string]string{"package.json": staticDepsPackage, "package-lock.json": staticDepsLock, "build.js": staticDepsBuild, "yarn.lock": staticYarnLock}},
+		{name: "Yarn installs beside an npm lockfile", command: "npm run build", src: yarnBesideNpm, want: yarnBuilt, log: "warning package-lock.json found."},
+		{name: "a stale yarn.lock beside an npm lockfile is refused", command: "npm ci && npm run build", src: staleYarnBesideNpm,
+			fails: "Your lockfile needs to be updated, but yarn was run with `--frozen-lockfile`.", installFails: true},
 		{name: "locked Yarn Classic project", command: "yarn build", src: withYarnLock, want: yarnBuilt, log: "==> Installing dependencies with Yarn...\n"},
 		{name: "Yarn under NODE_ENV production keeps build tools", command: "yarn build", env: map[string]string{"NODE_ENV": "production", "SKIP_INSTALL_DEPS": ""}, src: withYarnLock, want: yarnBuilt},
 		{name: "Yarn 1 packageManager without a lockfile", command: "yarn build",

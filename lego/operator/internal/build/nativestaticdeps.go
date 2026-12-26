@@ -65,12 +65,14 @@ const (
 // a Yarn Classic one with `yarn install --production=false`, and a pnpm one
 // (w41/m13) with `pnpm install --prod=false`, each keeping a current
 // lockfile's versions and adding the build tools a NODE_ENV=production
-// environment would otherwise omit. pnpm also refuses a stale pnpm-lock.yaml
-// (--frozen-lockfile, given only when there is one) and runs the version
-// packageManager names, which bex's pnpm switches to. A Bun project, a Yarn 2+
-// project (its lockfile, or packageManager naming it, which the installed
-// Yarn 1 refuses), and one whose signals name more than one manager are left
-// to the build command, with a line saying so. A Gemfile gets `bundle
+// environment would otherwise omit. Yarn and pnpm also refuse a stale
+// lockfile (--frozen-lockfile, given only when there is one; Yarn since
+// w41/028), and pnpm runs the version packageManager names, which bex's pnpm
+// switches to. An npm lockfile beside yarn.lock names Yarn, as Render installs
+// such a project with Yarn (w41/028). A Bun project, a Yarn 2+ project (its
+// lockfile, or packageManager naming it, which the installed Yarn 1 refuses),
+// and one whose signals name more than one manager are left to the build
+// command, with a line saying so. A Gemfile gets `bundle
 // install` from the Ruby the resolve phase adds for it (w8/m105), as Render's
 // Jekyll quickstart builds with a bare `bundle exec jekyll build`.
 //
@@ -104,12 +106,15 @@ run_install() {
   exit "$status"
 }
 javascript() {
-  local signals= managers= yarn_declared= manifest head
+  local signals= managers= yarn_declared= npm_lock=npm frozen= manifest head
   signal() {
     signals="$signals $2"
     [[ " $managers " == *" $1 "* ]] || managers="$managers $1"
   }
-  for lock in npm-shrinkwrap.json package-lock.json; do [ -e "$lock" ] && signal npm "$lock"; done
+  # Render installs with Yarn when yarn.lock sits beside an npm lockfile,
+  # which Yarn warns about (w41/028).
+  [ -e yarn.lock ] && npm_lock=yarn
+  for lock in npm-shrinkwrap.json package-lock.json; do [ -e "$lock" ] && signal "$npm_lock" "$lock"; done
   [ -e yarn.lock ] && signal yarn yarn.lock
   [ -e pnpm-lock.yaml ] && signal pnpm pnpm-lock.yaml
   for lock in ` + strings.Join(nativeBunLockfiles, " ") + `; do [ -e "$lock" ] && signal bun "$lock"; done
@@ -137,14 +142,12 @@ javascript() {
           skip "this is a Yarn 2+ project"
           return
         fi
+        frozen=--frozen-lockfile
       fi
-      run_install Yarn yarn install --production=false --non-interactive ;;
+      run_install Yarn yarn install $frozen --production=false --non-interactive ;;
     " pnpm")
-      if [ -f pnpm-lock.yaml ]; then
-        run_install pnpm pnpm install --frozen-lockfile --prod=false
-      else
-        run_install pnpm pnpm install --prod=false
-      fi ;;
+      [ -f pnpm-lock.yaml ] && frozen=--frozen-lockfile
+      run_install pnpm pnpm install $frozen --prod=false ;;
     " "*" "*) skip "more than one package manager is named" ;;
     *) skip "this is a${managers} project" ;;
   esac
