@@ -68,6 +68,42 @@ describe("UI-message-stream v1", () => {
       { type: "text-delta", id: "t", delta: "a", at: "2026-12-14T00:00:00Z" },
       { type: "message-metadata" },
       { type: "error", errorText: "cut" },
+      {
+        type: "steering-message",
+        id: "s",
+        parts: [
+          { type: "text", text: "also check the logs", at: "x" },
+          {
+            type: "file",
+            mediaType: "text/plain",
+            url: "data:,",
+            filename: "notes.txt",
+            providerReference: { bex: "f1" },
+            providerMetadata: { bex: {} },
+          },
+        ],
+      },
+      { type: "steering-message", id: "s", parts: [] },
+      { type: "steering-message", id: "s" },
+      { type: "steering-message", id: "s", parts: [{ type: "text" }] },
+      {
+        type: "steering-message",
+        id: "s",
+        parts: [
+          {
+            type: "file",
+            mediaType: "text/plain",
+            url: "data:,",
+            providerReference: { bex: 1 },
+          },
+        ],
+      },
+      {
+        type: "steering-message",
+        id: "s",
+        parts: [{ type: "image", url: "data:," }],
+      },
+      { type: "finish", finishReason: "interrupted" },
       { type: "finish", finishReason: "bad" },
       { type: "toString" },
       null,

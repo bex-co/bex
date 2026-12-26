@@ -43,8 +43,32 @@ const finishReasons = new Set([
   "content-filter",
   "tool-calls",
   "error",
+  "interrupted",
   "other",
 ]);
+
+function stringValues(value: unknown) {
+  const record = asRecord(value);
+  return (
+    record !== null &&
+    Object.values(record).every((entry) => typeof entry === "string")
+  );
+}
+
+// A steering message's parts: text, or a file the provider may reference.
+function steeringPart(value: unknown) {
+  const part = asRecord(value);
+  if (!part) return false;
+  if (part.type === "text") return strings(part, "text") && metadata(part);
+  return (
+    part.type === "file" &&
+    strings(part, "mediaType", "url") &&
+    optional(part.filename, "string") &&
+    (part.providerReference === undefined ||
+      stringValues(part.providerReference)) &&
+    metadata(part)
+  );
+}
 
 // UI-message-stream v1 uses loose objects. Preserve extension fields (the
 // driver stamps timestamps) and arbitrary data, input and output payloads.
@@ -86,6 +110,8 @@ const valid: Record<Kind, (chunk: Chunk) => boolean> = {
     metadata(c),
   file: (c) => strings(c, "url", "mediaType") && metadata(c),
   "reasoning-file": (c) => strings(c, "url", "mediaType") && metadata(c),
+  "steering-message": (c) =>
+    strings(c, "id") && Array.isArray(c.parts) && c.parts.every(steeringPart),
   "start-step": () => true,
   "finish-step": () => true,
   "reset-step": () => true,
