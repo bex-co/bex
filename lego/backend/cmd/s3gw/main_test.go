@@ -18,21 +18,26 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/objectstorage"
 	"github.com/bex-co/bex/lego/backend/internal/s3gw"
 	"github.com/bex-co/bex/lego/backend/internal/serve"
+	"github.com/bex-co/bex/lego/backend/internal/store"
 )
 
 func env(m map[string]string) func(string) string { return func(k string) string { return m[k] } }
@@ -83,6 +88,51 @@ func TestWithoutACredentialTheSurfaceIsDegradedNotCrashed(t *testing.T) {
 	}))
 	if err != nil || full.degradedReason() != "" {
 		t.Errorf("a complete environment = %v, %q, want it to serve", err, full.degradedReason())
+	}
+}
+
+// oneKey is a repository that holds one access key.
+type oneKey struct {
+	objectstorage.AccessKeyRepository
+	key store.ObjectAccessKey
+}
+
+func (r oneKey) GetObjectAccessKey(context.Context, string) (store.ObjectAccessKey, error) {
+	return r.key, nil
+}
+func (oneKey) TouchObjectAccessKey(context.Context, string, time.Time) error { return nil }
+
+// The role bex-s3gw may read tenants/data/<workspace>/object-storage/keys/<id>
+// and nothing else (scripts/ops/bao-k8s-auth.sh), so authenticating a key must
+// log in as it and ask OpenBao for that path alone.
+func TestAnAccessKeysSecretIsReadWithTheGatewaysOwnOpenBaoRole(t *testing.T) {
+	key := store.ObjectAccessKey{ID: ids.New(ids.ObjectAccessKey), WorkspaceID: "tea-1"}
+	jwt := filepath.Join(t.TempDir(), "token")
+	if err := os.WriteFile(jwt, []byte("a-pod-token"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var asked []string
+	bao := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked = append(asked, r.Method+" "+r.URL.Path)
+		if r.URL.Path != "/v1/auth/kubernetes/login" {
+			_, _ = io.WriteString(w, `{"data":{"data":{"secret":"the-secret"},"metadata":{"version":1}}}`)
+			return
+		}
+		var login struct{ Role, JWT string }
+		if err := json.NewDecoder(r.Body).Decode(&login); err != nil || login.Role != "bex-s3gw" || login.JWT != "a-pod-token" {
+			t.Errorf("login = %+v, %v, want the pod's token and role bex-s3gw", login, err)
+		}
+		_, _ = io.WriteString(w, `{"auth":{"client_token":"t","lease_duration":3600}}`)
+	}))
+	defer bao.Close()
+
+	got, err := accessKeys(&config{OpenBaoURL: bao.URL, OpenBaoJWTPath: jwt}, oneKey{key: key}).Authenticate(t.Context(), key.ID)
+	if err != nil || got.Secret != "the-secret" {
+		t.Fatalf("Authenticate = %+v, %v, want the key's secret", got, err)
+	}
+	want := []string{"POST /v1/auth/kubernetes/login", "GET /v1/tenants/data/tea-1/object-storage/keys/" + key.ID}
+	if !slices.Equal(asked, want) {
+		t.Errorf("OpenBao was asked %q, want %q", asked, want)
 	}
 }
 

@@ -118,6 +118,10 @@ const (
 	shutdownMargin = 60 * time.Second
 )
 
+// openBaoRole reads the access keys' secrets and nothing else
+// (scripts/ops/bao-k8s-auth.sh, ADR112 D3).
+const openBaoRole = "bex-s3gw"
+
 // build wires the S3 surface over the control plane, OpenFGA, OpenBao, Kratos
 // and Wasabi. It returns the closer of the database pool.
 func build(ctx context.Context, cfg *config, registry *prometheus.Registry) (*s3gw.Gateway, func()) {
@@ -153,9 +157,15 @@ func build(ctx context.Context, cfg *config, registry *prometheus.Registry) (*s3
 	svc := objectstorage.NewService(st, objectstorage.NewStores(cfg.ObjectStorage))
 	svc.SetUsageSink(st)
 	go svc.RunMeter(ctx, objectstorage.TransferFlushInterval)
-	keys := objectstorage.NewAccessKeys(st, secrets.NewOpenBaoStore(cfg.OpenBaoURL, cfg.OpenBaoJWTPath))
+	keys := accessKeys(cfg, st)
 	metrics := s3gw.NewMetrics(registry, svc.StreamLoad)
 	return s3gw.New(s3gw.Config{Service: svc, Keys: keys, Base: base, EmailVerification: emailVerification, TrustedProxies: cfg.TrustedProxies, Metrics: metrics}), pool.Close
+}
+
+// accessKeys reads the S3 access keys: the rows from repo, the secrets from
+// OpenBao as openBaoRole.
+func accessKeys(cfg *config, repo objectstorage.AccessKeyRepository) *objectstorage.AccessKeys {
+	return objectstorage.NewAccessKeys(repo, secrets.NewOpenBaoStoreAs(cfg.OpenBaoURL, cfg.OpenBaoJWTPath, openBaoRole))
 }
 
 // probeServer serves /healthz (liveness, always 200 once the process is up),
