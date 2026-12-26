@@ -500,6 +500,18 @@ describe("LogSession", () => {
     expect(transport.subscriptions[0].startTime).toBe(numbered(55).timestamp);
   });
 
+  it("does not ask for lines from before those that fit", async () => {
+    const transport = new FakeTransport();
+    const message = "x".repeat(1024 * 1024);
+    transport.page = pageOf(
+      newestFirst(59, 50).map((line) => ({ ...line, message })),
+    );
+    const subject = new LogSession(transport, 500, () => new Date(boundary));
+    await subject.start({ resource: "srv-1" });
+    expect(shown(subject)).toEqual([57, 58, 59]);
+    expect(transport.subscriptions[0].startTime).toBe(numbered(57).timestamp);
+  });
+
   it("tails an empty view from the start bex-api named when the device's clock runs a minute ahead (w6/349)", async () => {
     const transport = new ClockedTransport(Date.parse(boundary));
     let reconnect = () => {};

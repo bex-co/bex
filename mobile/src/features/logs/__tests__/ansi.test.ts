@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import {
   ansiSpanStyle,
+  MAX_STYLED_SPANS,
   needsAnsiParse,
   parseAnsi,
   stripAnsi,
@@ -315,5 +316,32 @@ describe("Render's `==>` forms (w32/m576, w32/094)", () => {
     expect(text(spans)).toBe("==> ");
     expect(styleOf(spans, "==>", false)?.color).toBe("#15803d");
     expect(styleOf(spans, "==>", false)?.fontWeight).toBe("600");
+  });
+});
+
+describe("parseAnsi bounds the spans of a line", () => {
+  const colored = (runs: number) =>
+    Array.from({ length: runs }, (_, i) => `${ESC}[${31 + (i % 2)}m${i} `).join(
+      "",
+    );
+  const words = (runs: number) =>
+    Array.from({ length: runs }, (_, i) => `${i} `).join("");
+
+  it("styles every span up to the limit", () => {
+    const spans = parseAnsi(colored(MAX_STYLED_SPANS));
+    expect(spans.length).toBe(MAX_STYLED_SPANS);
+    expect(spans.every((span) => ansiSpanStyle(span, false))).toBe(true);
+  });
+
+  it("draws the rest of the text without a style, as one span", () => {
+    const line = colored(10_000);
+    const spans = parseAnsi(line);
+    expect(spans.length).toBe(MAX_STYLED_SPANS + 1);
+    expect(text(spans)).toBe(words(10_000));
+    expect(stripAnsi(line)).toBe(words(10_000));
+    expect(ansiSpanStyle(spans[MAX_STYLED_SPANS - 1], false)).toEqual({
+      color: "#15803d",
+    });
+    expect(ansiSpanStyle(spans[MAX_STYLED_SPANS], false)).toBe(undefined);
   });
 });

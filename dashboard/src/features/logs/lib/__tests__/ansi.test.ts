@@ -1,6 +1,12 @@
 import { readRepoVectors } from "@/test/repo-vectors";
 import { describe, it, expect } from "vitest";
-import { needsAnsiParse, parseAnsi, stripAnsi, type AnsiSpan } from "../ansi";
+import {
+  MAX_STYLED_SPANS,
+  needsAnsiParse,
+  parseAnsi,
+  stripAnsi,
+  type AnsiSpan,
+} from "../ansi";
 
 const ESC = "\u001b";
 const BEL = "\u0007";
@@ -367,5 +373,33 @@ describe("parseAnsi stays linear in the message's length", () => {
     const spans = parseAnsi(message);
     expect(performance.now() - started).toBeLessThan(1_000);
     expect(text(spans)).toHaveLength(60_000);
+  });
+});
+
+describe("parseAnsi bounds the spans of a line", () => {
+  const colored = (runs: number) =>
+    Array.from({ length: runs }, (_, i) => `${ESC}[${31 + (i % 2)}m${i} `).join(
+      "",
+    );
+  const words = (runs: number) =>
+    Array.from({ length: runs }, (_, i) => `${i} `).join("");
+
+  it("styles every span up to the limit", () => {
+    const spans = parseAnsi(colored(MAX_STYLED_SPANS));
+    expect(spans).toHaveLength(MAX_STYLED_SPANS);
+    expect(spans.every((span) => span.className)).toBe(true);
+  });
+
+  it("draws the rest of the text without a style, as one span", () => {
+    const line = colored(10_000);
+    const spans = parseAnsi(line);
+    expect(spans).toHaveLength(MAX_STYLED_SPANS + 1);
+    expect(text(spans)).toBe(words(10_000));
+    expect(stripAnsi(line)).toBe(words(10_000));
+    expect(spans[MAX_STYLED_SPANS - 1].className).toContain("text-green-700");
+    expect(spans[MAX_STYLED_SPANS]).toEqual({
+      text: text(spans).slice(words(MAX_STYLED_SPANS).length),
+      className: "",
+    });
   });
 });

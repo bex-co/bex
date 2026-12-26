@@ -15,6 +15,11 @@ export type AnsiColor =
   | { kind: "basic"; index: number }
   | { kind: "rgb"; r: number; g: number; b: number };
 
+/** How many styled spans a line has at most, so that a row's element count is
+ * bounded whatever its message holds. The text after them is all there, in one
+ * more span without a style. The dashboard has the same limit. */
+export const MAX_STYLED_SPANS = 512;
+
 /** One run of text sharing a single resolved SGR state. */
 export interface AnsiSpan {
   text: string;
@@ -405,22 +410,24 @@ function sameSgr(a: Sgr, b: Sgr): boolean {
 
 function coalesce(cells: Cell[]): AnsiSpan[] {
   const spans: AnsiSpan[] = [];
-  for (const cell of cells) {
-    const last = spans[spans.length - 1];
-    if (last && sameSgr(last, cell.sgr)) {
-      last.text += cell.ch;
-    } else {
-      spans.push({
-        text: cell.ch,
-        fg: cell.sgr.fg,
-        bg: cell.sgr.bg,
-        bold: cell.sgr.bold,
-        dim: cell.sgr.dim,
-        italic: cell.sgr.italic,
-        underline: cell.sgr.underline,
-        strike: cell.sgr.strike,
-      });
-    }
+  let start = 0;
+  while (start < cells.length && spans.length < MAX_STYLED_SPANS) {
+    const { sgr } = cells[start];
+    let end = start + 1;
+    while (end < cells.length && sameSgr(cells[end].sgr, sgr)) end++;
+    spans.push({ text: textOf(cells, start, end), ...sgr });
+    start = end;
   }
+  if (start < cells.length)
+    spans.push({ text: textOf(cells, start), ...RESET });
   return spans;
+}
+
+/** Joined in one go: a string grown a character at a time can keep an object
+ * for each of them. */
+function textOf(cells: Cell[], start: number, end?: number): string {
+  return cells
+    .slice(start, end)
+    .map(({ ch }) => ch)
+    .join("");
 }

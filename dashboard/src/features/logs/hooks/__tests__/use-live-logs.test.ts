@@ -196,6 +196,37 @@ describe("useLiveLogs", () => {
     expect(result.current.lines.map((l) => l.message)).toEqual(["3", "1"]);
   });
 
+  it("keeps the newest lines whose text fits, and always the last", () => {
+    const { result } = renderHook(() => useLiveLogs(baseOpts()));
+    const MIB = 1024 * 1024;
+    const send = (id: string, mib: number, path = "") =>
+      last!.frame({
+        ...renderLog("x".repeat(mib * MIB)),
+        id,
+        labels: [{ name: "path", value: path }],
+      });
+    const kept = () =>
+      result.current.lines.map(({ key }) => key.replace("id:", ""));
+    act(() => {
+      for (const id of ["1", "2", "3", "4"]) send(id, 4);
+    });
+    flush();
+    expect(kept()).toEqual(["1", "2", "3", "4"]); // 16 MiB, the limit
+    act(() => send("5", 0, "/a"));
+    flush();
+    expect(kept()).toEqual(["2", "3", "4", "5"]);
+    // An evicted line does not count as shown, as with the line cap.
+    act(() => send("1", 4));
+    flush();
+    expect(kept()).toEqual(["3", "4", "5", "1"]);
+    act(() => send("6", 17));
+    flush();
+    expect(kept()).toEqual(["6"]);
+    act(() => send("7", 1));
+    flush();
+    expect(kept()).toEqual(["7"]);
+  });
+
   it("surfaces a transport drop as error but leaves the stream to reconnect", () => {
     const { result } = renderHook(() => useLiveLogs(baseOpts()));
     act(() => last!.drop());

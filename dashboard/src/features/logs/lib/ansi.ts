@@ -28,6 +28,12 @@ export interface AnsiStyle {
   textDecorationLine?: string;
 }
 
+/** How many styled spans a line has at most, so that a row's element count is
+ * bounded whatever its message holds. The text after them is all there, in one
+ * more span without a style. Render's viewer has no such limit (ADR018, Logs);
+ * the mobile app has the same one. */
+export const MAX_STYLED_SPANS = 512;
+
 /** One run of text sharing a single resolved style. */
 export interface AnsiSpan {
   text: string;
@@ -396,37 +402,38 @@ function attrsFor(sgr: Sgr): { className: string; style?: AnsiStyle } {
   return attrs;
 }
 
-function sameStyle(
-  a: AnsiStyle | undefined,
-  b: AnsiStyle | undefined,
-): boolean {
+function sameLook(a: Sgr, b: Sgr): boolean {
   if (a === b) return true;
-  if (!a || !b) return false;
+  const [left, right] = [attrsFor(a), attrsFor(b)];
   return (
-    a.color === b.color &&
-    a.backgroundColor === b.backgroundColor &&
-    a.textDecorationLine === b.textDecorationLine
+    left.className === right.className &&
+    left.style?.color === right.style?.color &&
+    left.style?.backgroundColor === right.style?.backgroundColor &&
+    left.style?.textDecorationLine === right.style?.textDecorationLine
   );
 }
 
 function coalesce(cells: Cell[]): AnsiSpan[] {
   const spans: AnsiSpan[] = [];
-  for (const cell of cells) {
-    const attrs = attrsFor(cell.sgr);
-    const last = spans[spans.length - 1];
-    if (
-      last &&
-      last.className === attrs.className &&
-      sameStyle(last.style, attrs.style)
-    ) {
-      last.text += cell.ch;
-    } else {
-      spans.push({
-        text: cell.ch,
-        className: attrs.className,
-        style: attrs.style,
-      });
-    }
+  let start = 0;
+  while (start < cells.length && spans.length < MAX_STYLED_SPANS) {
+    const { sgr } = cells[start];
+    const attrs = attrsFor(sgr);
+    let end = start + 1;
+    while (end < cells.length && sameLook(cells[end].sgr, sgr)) end++;
+    spans.push({ text: textOf(cells, start, end), ...attrs });
+    start = end;
   }
+  if (start < cells.length)
+    spans.push({ text: textOf(cells, start), className: "" });
   return spans;
+}
+
+/** Joined in one go: grown a character at a time, a string keeps an object of
+ * 20 to 32 bytes for each of them until something reads it. */
+function textOf(cells: Cell[], start: number, end?: number): string {
+  return cells
+    .slice(start, end)
+    .map(({ ch }) => ch)
+    .join("");
 }

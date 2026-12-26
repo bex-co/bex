@@ -77,4 +77,54 @@ describe("SSEParser", () => {
     );
     expect(next[0].type).toBe("line");
   });
+
+  const frame = (id: string, message = "ok", labels: unknown = []) =>
+    `data: ${JSON.stringify({ id, message, timestamp: "2026-08-02T00:00:00Z", labels })}\n\n`;
+  const outcomes = (subject: SSEParser, chunk: string) =>
+    subject
+      .feed(chunk)
+      .map((event) =>
+        event.type === "line" ? event.line.id : event.error.message,
+      );
+  const OVERSIZED = "The log stream sent an oversized event frame.";
+
+  it("holds every frame to the size limit, wherever it ends", () => {
+    const long = "x".repeat(maxPendingFrameBytes);
+    for (const [name, chunk] of [
+      ["with its end", frame("big", long)],
+      ["with its end, after another", frame("a") + frame("big", long)],
+      ["without its end, after another", `${frame("a")}data: ${long}`],
+    ]) {
+      const subject = new SSEParser();
+      const before = name.includes("after") ? ["a"] : [];
+      expect(outcomes(subject, chunk)).toEqual([...before, OVERSIZED]);
+      expect(outcomes(subject, frame("next"))).toEqual(["next"]);
+    }
+  });
+
+  it("limits each frame, not the chunk they arrive in", () => {
+    const half = "x".repeat(maxPendingFrameBytes / 2);
+    expect(
+      outcomes(
+        new SSEParser(),
+        frame("a", half) + frame("b", half) + frame("c", half),
+      ),
+    ).toEqual(["a", "b", "c"]);
+  });
+
+  it("takes only lines whose labels all have a name and a value", () => {
+    for (const label of [null, "type", {}, { name: "type" }, { value: "app" }])
+      expect(
+        outcomes(
+          new SSEParser(),
+          frame("a", "ok", [{ name: "type", value: "app" }, label]),
+        ),
+      ).toEqual(["The log stream sent an invalid line."]);
+    expect(
+      outcomes(
+        new SSEParser(),
+        frame("a", "ok", [{ name: "type", value: "" }]),
+      ),
+    ).toEqual(["a"]);
+  });
 });

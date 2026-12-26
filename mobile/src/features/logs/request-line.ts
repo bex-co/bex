@@ -6,7 +6,7 @@ import type { LogLine } from "./types";
 // any other line.
 export function requestLead(line: LogLine): string {
   const label = (name: string) =>
-    line.labels.find((l) => l.name === name)?.value ?? "";
+    line.labels.find((l) => l?.name === name)?.value ?? "";
   if (label("type") !== "request") return "";
   const parts = [
     label("method") && `[${label("method")}]`,

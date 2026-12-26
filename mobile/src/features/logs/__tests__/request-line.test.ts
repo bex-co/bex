@@ -23,6 +23,12 @@ describe("requestLead", () => {
     ).toBe("[GET] 503 example.com/api/orders ");
   });
 
+  it("reads past a label that is not there", () => {
+    const { labels, ...rest } = line({ type: "request", method: "GET" });
+    const read = { ...rest, labels: [null, ...labels] } as unknown as LogLine;
+    expect(requestLead(read)).toBe("[GET] ");
+  });
+
   it("is empty for an app line", () => {
     expect(requestLead(line({ type: "app", instance: "web-1" }))).toBe("");
   });

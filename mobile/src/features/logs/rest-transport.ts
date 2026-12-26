@@ -207,8 +207,13 @@ function openXHRStream(
     const chunk = xhr.responseText.slice(consumed);
     consumed = xhr.responseText.length;
     for (const event of parser.feed(chunk)) {
+      // An error, or a callback, may have ended the stream before this event.
+      if (terminal) return;
       if (event.type === "line") callbacks.onLine(event.line);
-      else callbacks.onError(event.error);
+      else {
+        close();
+        callbacks.onError(event.error);
+      }
     }
   };
   xhr.onerror = () => {

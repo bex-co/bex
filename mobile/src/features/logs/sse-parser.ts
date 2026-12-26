@@ -1,4 +1,4 @@
-import { LogApiError, type LogLine } from "./types";
+import { LogApiError, type LogLabel, type LogLine } from "./types";
 
 /** How bex-api ends a build's stream when no build runs (ErrBuildNotRunning). */
 const noBuildMessage = "no running build is available to follow";
@@ -14,6 +14,21 @@ export type SSEEvent =
 // timestamp on a fresh connection.
 export const maxPendingFrameBytes = 1024 * 1024;
 
+function isLogLine(value: unknown): value is LogLine {
+  if (typeof value !== "object" || value === null) return false;
+  const line = value as Partial<LogLine>;
+  return (
+    typeof line.id === "string" &&
+    typeof line.message === "string" &&
+    typeof line.timestamp === "string" &&
+    Array.isArray(line.labels) &&
+    line.labels.every(
+      (label: Partial<LogLabel> | null) =>
+        typeof label?.name === "string" && typeof label.value === "string",
+    )
+  );
+}
+
 function parseLine(raw: string): SSEEvent {
   let value: unknown;
   try {
@@ -24,20 +39,13 @@ function parseLine(raw: string): SSEEvent {
       error: new LogApiError("unknown", "The log stream sent invalid data."),
     };
   }
-  if (
-    typeof value !== "object" ||
-    value === null ||
-    typeof (value as Partial<LogLine>).id !== "string" ||
-    typeof (value as Partial<LogLine>).message !== "string" ||
-    typeof (value as Partial<LogLine>).timestamp !== "string" ||
-    !Array.isArray((value as Partial<LogLine>).labels)
-  ) {
+  if (!isLogLine(value)) {
     return {
       type: "error",
       error: new LogApiError("unknown", "The log stream sent an invalid line."),
     };
   }
-  return { type: "line", line: value as LogLine };
+  return { type: "line", line: value };
 }
 
 export class SSEParser {
@@ -47,31 +55,26 @@ export class SSEParser {
     // Normalize after concatenating so a CRLF split across two network chunks
     // is still recognized as one line ending.
     this.pending = (this.pending + chunk).replace(/\r\n/g, "\n");
-    if (
-      this.pending.length > maxPendingFrameBytes &&
-      this.pending.indexOf("\n\n") === -1
-    ) {
-      this.pending = "";
-      return [
-        {
+    const events: SSEEvent[] = [];
+    for (;;) {
+      const boundary = this.pending.indexOf("\n\n");
+      const ended = boundary >= 0;
+      if ((ended ? boundary : this.pending.length) > maxPendingFrameBytes) {
+        this.pending = "";
+        events.push({
           type: "error",
           error: new LogApiError(
             "unknown",
             "The log stream sent an oversized event frame.",
           ),
-        },
-      ];
-    }
-    const events: SSEEvent[] = [];
-    let boundary = this.pending.indexOf("\n\n");
-    while (boundary >= 0) {
-      const block = this.pending.slice(0, boundary);
+        });
+        return events;
+      }
+      if (!ended) return events;
+      const event = this.parseBlock(this.pending.slice(0, boundary));
       this.pending = this.pending.slice(boundary + 2);
-      const event = this.parseBlock(block);
       if (event) events.push(event);
-      boundary = this.pending.indexOf("\n\n");
     }
-    return events;
   }
 
   private parseBlock(block: string): SSEEvent | undefined {

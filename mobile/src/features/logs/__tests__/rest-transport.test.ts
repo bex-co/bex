@@ -407,6 +407,66 @@ describe("RestLogTransport live tail bounds (round-9 #11)", () => {
     });
   }
 
+  it("ends the stream at an error, also for the events that came with it", async () => {
+    const { signal } = new AbortController();
+    const transport = new RestLogTransport("https://api.bex.co", "tea-a", {
+      getAccessToken: async () => "synthetic-token",
+      forceRefresh: async () => undefined,
+    });
+    const frame = (id: string) =>
+      `data: {"id":"${id}","message":"ok","timestamp":"2026-08-02T00:00:00Z","labels":[]}\n\n`;
+    for (const failure of [
+      'event: error\ndata: "invalid filter"\n\n',
+      "data: not JSON\n\n",
+    ]) {
+      const calls: string[] = [];
+      await transport.subscribe(
+        { resource: "srv-1" },
+        {
+          onLine: ({ id }) => calls.push(id),
+          onError: () => calls.push("error"),
+          onClose: () => calls.push("close"),
+        },
+        signal,
+      );
+      const xhr = FakeXHR.last!;
+      xhr.deliver(frame("before") + failure + frame("after") + failure);
+      expect(calls).toEqual(["before", "error"]);
+      expect(xhr.isAborted).toBe(true);
+      expect(getEventListeners(signal, "abort").length).toBe(0);
+    }
+  });
+
+  it("delivers nothing more once a line's receiver has closed the stream", async () => {
+    const controller = new AbortController();
+    const transport = new RestLogTransport("https://api.bex.co", "tea-a", {
+      getAccessToken: async () => "synthetic-token",
+      forceRefresh: async () => undefined,
+    });
+    const lines: string[] = [];
+    await transport.subscribe(
+      { resource: "srv-1" },
+      {
+        onLine: ({ id }) => {
+          lines.push(id);
+          controller.abort();
+        },
+        onError: () => undefined,
+        onClose: () => undefined,
+      },
+      controller.signal,
+    );
+    FakeXHR.last!.deliver(
+      ["a", "b"]
+        .map(
+          (id) =>
+            `data: {"id":"${id}","message":"ok","timestamp":"2026-08-02T00:00:00Z","labels":[]}\n\n`,
+        )
+        .join(""),
+    );
+    expect(lines).toEqual(["a"]);
+  });
+
   it("recycles the stream when the cumulative response budget is exceeded", async () => {
     const transport = new RestLogTransport(
       "https://api.bex.co",

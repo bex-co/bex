@@ -252,7 +252,7 @@ export class LogSession {
       Date.parse(line.timestamp) < Date.parse(overlap);
     const newest = lines.at(-1);
     if (newest && isBefore(newest)) return newest.timestamp;
-    return lines.length >= this.buffer.capacity && !isBefore(lines[0])
+    return this.buffer.full && !isBefore(lines[0])
       ? lines[0].timestamp
       : overlap;
   }

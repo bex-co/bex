@@ -96,4 +96,64 @@ describe("LogBuffer", () => {
     expect(subject.snapshot().unseen).toBe(0);
     expect(subject.snapshot().lines.map(({ id }) => id)).toEqual(["2", "3"]);
   });
+
+  describe("with lines that hold more than 4 MiB", () => {
+    const MIB = 1024 * 1024;
+    /** Of about 1 MiB, or with the text in a label. */
+    const long = (id: string): LogLine => ({
+      ...line(id),
+      message: "x".repeat(MIB),
+    });
+    const inLabel = (id: string): LogLine => ({
+      ...line(id),
+      labels: [{ name: "path", value: "x".repeat(MIB) }],
+    });
+
+    it("keeps the newest that fit", () => {
+      const subject = new LogBuffer(500);
+      expect(subject.full).toBe(false);
+      subject.replace([line("0"), ...["1", "2", "3"].map(long)]);
+      expect(view(subject).ids).toBe("0123");
+      expect(subject.full).toBe(false);
+      subject.append([inLabel("4"), long("5")]);
+      expect(view(subject).ids).toBe("345");
+      expect(subject.full).toBe(true);
+      // Room again, for other results.
+      subject.replace(["1", "2", "3"].map(long));
+      expect(view(subject).ids).toBe("123");
+      expect(subject.full).toBe(false);
+    });
+
+    it("keeps the newest line whatever its size", () => {
+      const subject = new LogBuffer(500);
+      subject.replace([line("1")]);
+      subject.append([{ ...line("2"), message: "x".repeat(5 * MIB) }]);
+      expect(view(subject).ids).toBe("2");
+      subject.append([line("3")]);
+      expect(view(subject).ids).toBe("3");
+    });
+
+    it("does not take back a line it dropped, though a short one would fit", () => {
+      const subject = new LogBuffer(500);
+      subject.replace([line("1"), ...["2", "3", "4", "5", "6"].map(long)]);
+      expect(view(subject).ids).toBe("456");
+      expect(subject.append([line("1"), long("2")])).toBe(0);
+      expect(view(subject).ids).toBe("456");
+    });
+
+    it("says so when a pause lost some of them", () => {
+      const subject = new LogBuffer(500);
+      subject.replace([long("1"), long("2")]);
+      subject.setPaused(true);
+      subject.append([long("3"), long("4"), long("5")]);
+      subject.setPaused(false);
+      // Only lines that had been shown left.
+      expect(view(subject)).toEqual({ ids: "345", unseen: 0, skipped: false });
+      subject.setPaused(true);
+      subject.append(["6", "7", "8", "9"].map(long));
+      expect(view(subject)).toEqual({ ids: "345", unseen: 4, skipped: false });
+      subject.setPaused(false);
+      expect(view(subject)).toEqual({ ids: "789", unseen: 0, skipped: true });
+    });
+  });
 });

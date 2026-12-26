@@ -27,9 +27,18 @@ function isLater(left: Instant, right: Instant): boolean {
     : left.milliseconds > right.milliseconds;
 }
 
-/** Log lines in time order, each id once, the newest `capacity` of them. */
+// How much the kept lines may hold, counted as the JSON they arrive in. A
+// reconnect can read a full buffer again, and a stream ends at 32 MiB
+// (rest-transport): even with every character escaped as six, this fits.
+const MAX_SIZE = 4 * 1024 * 1024;
+
+/** Log lines in time order, each id once: the newest `capacity` of them, or
+ * fewer when those hold more than 4 MiB. The newest line always stays. */
 export class LogBuffer {
-  private entries: { line: LogLine; at: Instant }[] = [];
+  private entries: { line: LogLine; at: Instant; size: number }[] = [];
+  private size = 0;
+  /** Newer lines have pushed older ones out. */
+  private trimmed = false;
   private newest: readonly LogLine[] = [];
   /** Set while paused. `newest` is never mutated, so holding it is enough. */
   private held?: readonly LogLine[];
@@ -48,6 +57,11 @@ export class LogBuffer {
   /** The newest lines, also while paused. */
   get lines(): readonly LogLine[] {
     return this.newest;
+  }
+
+  /** Whether it takes no more lines from before its oldest one. */
+  get full(): boolean {
+    return this.trimmed || this.entries.length >= this.capacity;
   }
 
   /** Other results: they are shown at once, also while paused. */
@@ -69,6 +83,8 @@ export class LogBuffer {
   private load(lines: readonly LogLine[]): void {
     this.entries = [];
     this.newest = [];
+    this.size = 0;
+    this.trimmed = false;
     this.ids.clear();
     this.append(lines);
   }
@@ -80,16 +96,24 @@ export class LogBuffer {
       if (this.ids.has(line.id)) continue;
       const at = instant(line.timestamp);
       // Older than everything a full buffer kept: it was dropped before.
-      if (entries.length >= this.capacity && isLater(entries[0].at, at))
-        continue;
+      if (this.full && isLater(entries[0].at, at)) continue;
       // Lines arrive nearly in order, so the place is close to the end.
       let index = entries.length;
       while (index > 0 && isLater(entries[index - 1].at, at)) index -= 1;
-      entries.splice(index, 0, { line, at });
+      const size = JSON.stringify(line).length;
+      entries.splice(index, 0, { line, at, size });
+      this.size += size;
       this.ids.add(line.id);
       added += 1;
-      if (entries.length > this.capacity)
-        this.ids.delete(entries.shift()!.line.id);
+      while (
+        entries.length > this.capacity ||
+        (this.size > MAX_SIZE && entries.length > 1)
+      ) {
+        const oldest = entries.shift()!;
+        this.size -= oldest.size;
+        this.ids.delete(oldest.line.id);
+        this.trimmed = true;
+      }
     }
     // A new array: a list that was handed the previous one sees the change.
     if (added > 0) this.newest = entries.map(({ line }) => line);
@@ -99,8 +123,11 @@ export class LogBuffer {
 
   setPaused(paused: boolean): void {
     if (paused === (this.held !== undefined)) return;
+    // Fewer new lines are left than came: the others were pushed out unseen.
+    const seen = new Set(this.held);
+    const left = this.newest.filter((line) => !seen.has(line)).length;
+    this.skipped = !paused && (this.gap || this.unseen > left);
     this.held = paused ? this.newest : undefined;
-    this.skipped = !paused && (this.gap || this.unseen > this.capacity);
     this.gap = false;
     this.unseen = 0;
   }

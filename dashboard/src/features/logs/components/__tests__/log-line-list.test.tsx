@@ -2,7 +2,8 @@ import { createRef } from "react";
 import { describe, it, expect, vi } from "vitest";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { LogLineList, type LogLineListHandle } from "../log-line-list";
-import { needsAnsiParse, parseAnsi } from "../../lib/ansi";
+import { MAX_STYLED_SPANS, needsAnsiParse, parseAnsi } from "../../lib/ansi";
+import { MAX_LINKS } from "../../lib/linkify";
 import type { LogLine } from "../../types";
 import {
   scrollViewport,
@@ -678,6 +679,36 @@ describe("LogLineList URL linkification (w32/095)", () => {
     expect(link).toHaveAttribute("target", "_blank");
     expect(link).toHaveAttribute("rel", "noopener noreferrer");
     expect(within(link).getByText("5173").className).toContain("font-semibold");
+  });
+
+  it("draws a bounded number of elements for a line, and copies all of it", () => {
+    const esc = "\u001b";
+    const handle = createRef<LogLineListHandle>();
+    const runs = 3_000;
+    const { container } = render(
+      <LogLineList
+        handleRef={handle}
+        lines={[
+          line({
+            message: Array.from(
+              { length: runs },
+              (_, i) => `${esc}[${31 + (i % 2)}mhttp://a/${i} `,
+            ).join(""),
+          }),
+        ]}
+      />,
+    );
+
+    const shown = Array.from({ length: runs }, (_, i) => `http://a/${i} `).join(
+      "",
+    );
+    expect(container.textContent).toContain(shown);
+    expect(handle.current?.text()).toContain(shown.trimEnd());
+    expect(screen.getAllByRole("link")).toHaveLength(MAX_LINKS);
+    // A link splits a span at each of its ends at most, and is one element.
+    expect(
+      container.querySelectorAll("[data-index] *").length,
+    ).toBeLessThanOrEqual(MAX_STYLED_SPANS + 3 * MAX_LINKS + 50);
   });
 
   it("keeps non-http(s) schemes as plain text", () => {

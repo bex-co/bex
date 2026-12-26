@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { parseAnsi } from "../ansi";
-import { linkifySpans, linkifyText } from "../linkify";
+import { linkifySpans, linkifyText, MAX_LINKS } from "../linkify";
 
 const ESC = "\u001b";
 
@@ -187,5 +187,35 @@ describe("linkifyText stays linear in the URL's length", () => {
     expect(performance.now() - started).toBeLessThan(1_000);
     const link = segments?.find((s) => s.kind === "link");
     expect(link?.kind === "link" && link.href).toBe(url);
+  });
+});
+
+describe("linkify bounds the links of a line", () => {
+  const urls = (count: number) =>
+    Array.from({ length: count }, (_, i) => `https://example.com/${i}`).join(
+      " ",
+    );
+
+  it("links the first URLs and keeps the others as text", () => {
+    const line = urls(MAX_LINKS + 50);
+    const plain = linkifyText(line)!;
+    expect(plain.filter(({ kind }) => kind === "link")).toHaveLength(MAX_LINKS);
+    expect(plain.map(({ text }) => text).join("")).toBe(line);
+
+    const styled = linkifySpans(parseAnsi(`${ESC}[36m${line}`))!;
+    expect(styled.filter(({ kind }) => kind === "link")).toHaveLength(
+      MAX_LINKS,
+    );
+    expect(
+      styled.flatMap(({ spans }) => spans.map(({ text }) => text)).join(""),
+    ).toBe(line);
+  });
+
+  it("links every URL up to the limit", () => {
+    const segments = linkifyText(urls(MAX_LINKS))!;
+    expect(segments.at(-1)).toMatchObject({
+      kind: "link",
+      href: `https://example.com/${MAX_LINKS - 1}`,
+    });
   });
 });

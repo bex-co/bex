@@ -9,6 +9,10 @@ const HAS_HTTP_URL = /https?:\/\//i;
 // at whitespace, quotes, angle brackets, backticks, or backslashes.
 const HTTP_URL_RE = /(?<![A-Za-z0-9+.-])https?:\/\/[^\s<>"'`\\]+/gi;
 
+/** How many URLs of a line are links, so that a row's element count is bounded
+ * whatever its message holds. The URLs after them stay text. */
+export const MAX_LINKS = 256;
+
 const TRAILING_PUNCTUATION = new Set([".", ",", ";", ":", "!", "?"]);
 const CLOSING_DELIMITERS: Record<string, string> = {
   ")": "(",
@@ -91,7 +95,10 @@ function findHttpUrls(text: string): UrlRange[] {
   HTTP_URL_RE.lastIndex = 0;
   const ranges: UrlRange[] = [];
   let match: RegExpExecArray | null;
-  while ((match = HTTP_URL_RE.exec(text)) !== null) {
+  while (
+    ranges.length < MAX_LINKS &&
+    (match = HTTP_URL_RE.exec(text)) !== null
+  ) {
     const candidate = trimTrailingSyntax(match[0]);
     if (!isSafeHttpUrl(candidate)) continue;
     ranges.push({

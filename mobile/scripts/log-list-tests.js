@@ -190,14 +190,18 @@ requestLine.requestLead = (line) => {
   rowsDrawn += 1;
   return requestLead(line);
 };
+const { MAX_STYLED_SPANS } = require("../src/features/logs/ansi");
 const { LogSession } = require("../src/features/logs/log-session");
 const { LogViewer } = require("../src/features/logs/log-viewer");
 const { ThemeProvider, themes } = require("../src/common/theme");
 const { FontScaleProvider } = require("../src/components/text");
 
+const plainMessage = (number) => `\u001b[32mINFO\u001b[0m request ${number}`;
+/** What a line says. Set before the viewer opens. */
+let messageOf = plainMessage;
 const line = (number) => ({
   id: `line-${number}`,
-  message: `\u001b[32mINFO\u001b[0m request ${number}`,
+  message: messageOf(number),
   timestamp: new Date(1_800_000_000_000 + number * 10).toISOString(),
   labels: [],
 });
@@ -298,6 +302,21 @@ for (const [name, capacity] of [
     assert.equal(viewer.shown().includes(0), capacity > 100);
     viewer.root.unmount();
   });
+
+test("a row draws a bounded number of texts, and all of its line", async (t) => {
+  messageOf = (number) =>
+    `request ${number} ${"\u001b[31ma\u001b[32mb".repeat(5_000)}`;
+  t.after(() => (messageOf = plainMessage));
+  const viewer = await openViewer(500, () => range(0, 3));
+  assert.deepEqual(viewer.shown(), [0, 1, 2]);
+  for (const [index, node] of viewer.messages().entries()) {
+    assert.equal(text(node), `request ${index} ${"ab".repeat(5_000)}`);
+    const texts = node.queryAll(({ type }) => type === "Text");
+    assert.ok(texts.length > 500, "coloured");
+    assert.ok(texts.length <= MAX_STYLED_SPANS + 1, `${texts.length} texts`);
+  }
+  viewer.root.unmount();
+});
 
 test("a theme change restyles the mounted rows", async () => {
   const viewer = await openViewer(500);

@@ -189,7 +189,8 @@ export interface UseLiveLogsOptions {
    * and an established tail keeps streaming. Omitted => no bound.
    */
   startTime?: string;
-  /** Ring-buffer cap on retained live lines; oldest drop first. */
+  /** Ring-buffer cap on retained live lines; oldest drop first. Very long lines
+   *  reach MAX_TEXT before it. */
   maxLines?: number;
   /** Reopen an ended stream after this many ms every time, like a build tail
    *  opened before the build pod exists. Omitted = a growing delay. */
@@ -213,6 +214,26 @@ export interface UseLiveLogsResult {
 // frame) is gone, so a longer scrollback costs memory + one ANSI parse per line
 // at ingest, not per-frame rendering work.
 const DEFAULT_MAX_LINES = 5000;
+
+// The text the retained lines may hold between them, in characters: a longer
+// buffer drops its oldest lines before it reaches the line cap. It holds 255
+// lines of the longest message bex-api sends (64 KiB), where Render's live tail
+// keeps 250 lines of any length, and 5,000 lines of 3,300 characters.
+const MAX_TEXT = 16 * 1024 * 1024;
+
+/** Where the lines to keep start: the newest that fit both caps, and always
+ *  the last one. */
+function firstKept(lines: readonly LogLine[], maxLines: number): number {
+  let first = lines.length - 1;
+  let text = 0;
+  while (first >= 0 && lines.length - first <= maxLines) {
+    const { message, host, path } = lines[first];
+    text += message.length + host.length + path.length;
+    if (text > MAX_TEXT) break;
+    first--;
+  }
+  return Math.min(first + 1, lines.length - 1);
+}
 
 // How long incoming frames accumulate before one flush to state. A busy tail
 // can deliver a frame per log line; flushing each one re-renders the whole
@@ -494,14 +515,13 @@ export function useLiveLogs({
         // batch instead of resurrecting the old filter's lines.
         if (prev.key !== subKey) return prev;
         const next = [...prev.lines, ...batch];
-        if (next.length <= maxLines) return { key: prev.key, lines: next };
-        const kept = next.slice(next.length - maxLines);
+        const first = firstKept(next, maxLines);
+        if (first === 0) return { key: prev.key, lines: next };
         // Keep the dedupe set in sync with the ring buffer: evicted lines no
         // longer dedupe (idempotent under StrictMode's double-invoked
         // updater — same prev computes the same evictions).
-        for (const line of next.slice(0, next.length - maxLines))
-          keys.forget(line);
-        return { key: prev.key, lines: kept };
+        for (const line of next.slice(0, first)) keys.forget(line);
+        return { key: prev.key, lines: next.slice(first) };
       });
     };
 
