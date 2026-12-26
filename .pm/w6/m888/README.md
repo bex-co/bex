@@ -1,6 +1,6 @@
 # w6 · m888 — Every workspace creates, lists and mounts shared filesystems in its sandboxes, as on Render's public alpha
 
-**Worker:** worker6 **Goal:** bex serves Render's shared-filesystem contract in every workspace: `GET`/`POST /v1/shared-filesystems`, `sharedFilesystems` on a sandbox create, and the Shared filesystems API-key area. A read-write-many store under the sandbox pool's gVisor backs it, so the pinned Render CLI and SDK v1.13.0 work unmodified, as they do against Render. **Status:** blocked (t001–t007 done; t008 walked on production except cross-sandbox `flock`, which waits for the sandbox pool to run gVisor `-bex.4`)
+**Worker:** worker6 **Goal:** bex serves Render's shared-filesystem contract in every workspace: `GET`/`POST /v1/shared-filesystems`, `sharedFilesystems` on a sandbox create, and the Shared filesystems API-key area. A read-write-many store under the sandbox pool's gVisor backs it, so the pinned Render CLI and SDK v1.13.0 work unmodified, as they do against Render. **Status:** todo (t001–t007 done; t008 walked on production except cross-sandbox `flock`, to rerun now that the sandbox pool runs gVisor `release-20261102.0-bex.1`, which mirrors locks)
 
 ## Tasks (in order)
 
@@ -29,10 +29,10 @@
 
 ## Source + Goal linkage
 
-- **Source:** Promoted from [w6/245](../../done/245.md) on 2026-12-09 at `dde563d7a6` by `/loopx w6`. The note was found by [w6/m864](../../done/m864/README.md) t003 that day.
+- **Source:** Promoted from [w6/245](../done/245.md) on 2026-12-09 at `dde563d7a6` by `/loopx w6`. The note was found by [w6/m864](../done/m864/README.md) t003 that day.
   - **Render:** `render.com/docs/shared-filesystems` (hash `acd5fce2f552`), `sandboxes-files` (`ddb958d477fe`) and both sandbox SDK reference pages (`f06201832142`, `9a5bc14677cf`) now say "public alpha" with no step that admits a workspace first. Every Render workspace can use shared filesystems, and "Render does not bill for shared filesystems at this time".
-  - **bex at `dde563d7a6`:** `lego/backend/internal/sandbox/notoffered.go:55-56` mounts both routes as `404 SHARED_FILESYSTEMS_UNSUPPORTED`, and `rest.go:79` refuses `sharedFilesystems` with a 400 before authorization (the `w34-routine/431` defect). `core/keygrant.go`'s `KeyPermissionCatalog` has no Shared filesystems area. Production has no read-write-many storage: Hetzner CSI is ReadWriteOnce only ([ADR082](../../../../docs/ADR082-persistent-disks.md)).
-- **Goal linkage:** [ADR008 § Render parity first](../../../../docs/ADR008-vision.md#render-parity-first). [ADR104 § Out of scope](../../../../docs/ADR104-sandbox-render-parity.md#out-of-scope) kept shared filesystems outside the parity bar only while Render gated them by workspace. That was the proposal's recommendation, never a user sign-off, and its basis is gone.
+  - **bex at `dde563d7a6`:** `lego/backend/internal/sandbox/notoffered.go:55-56` mounts both routes as `404 SHARED_FILESYSTEMS_UNSUPPORTED`, and `rest.go:79` refuses `sharedFilesystems` with a 400 before authorization (the `w34-routine/431` defect). `core/keygrant.go`'s `KeyPermissionCatalog` has no Shared filesystems area. Production has no read-write-many storage: Hetzner CSI is ReadWriteOnce only ([ADR082](../../../docs/ADR082-persistent-disks.md)).
+- **Goal linkage:** [ADR008 § Render parity first](../../../docs/ADR008-vision.md#render-parity-first). [ADR104 § Out of scope](../../../docs/ADR104-sandbox-render-parity.md#out-of-scope) kept shared filesystems outside the parity bar only while Render gated them by workspace. That was the proposal's recommendation, never a user sign-off, and its basis is gone.
 - **Expected outcome:** an agent workflow that runs on Render's sandboxes with a shared filesystem runs on bex with only the endpoint changed. Several sandboxes share one workspace-scoped directory that outlives them and coordinate through file locks.
 - **Why now:** Render opened the feature to every workspace on 2026-12-09. bex refuses it by name, so every pinned CLI and SDK call fails, and the API-key form lacks an area Render's has. The storage backend gates everything else, which is why it comes first (t001).
 - **Folds in:** `w34-routine/431` (authorization runs after the create-field refusal). t004 moves both create-field checks after `s.Authorize`. Its worker names that commit in `notes`, so 431's own queue closes it as already fixed.
@@ -43,7 +43,7 @@
 
 - **Affected:** t002, t004 and every task after them.
 - **Source:** verified finding. The parked gate was not external: the previous worker ran out of room after t001, t003 and part of t002/t004, and its handoff (t002's and t004's `## Progress`) names what is left. Nothing outside this repository gates the rest.
-- **Decision:** resume with a fresh `/loopx w6` worker on the design already decided in [ADR104 § Shared filesystems](../../../../docs/ADR104-sandbox-render-parity.md#shared-filesystems-w6m888). No scope change.
+- **Decision:** resume with a fresh `/loopx w6` worker on the design already decided in [ADR104 § Shared filesystems](../../../docs/ADR104-sandbox-render-parity.md#shared-filesystems-w6m888). No scope change.
 - **Next:** t002's NFS store (the `sfs-store` image with the kernel's NFS server and the quota agent, its build workflow and pin, the StatefulSet, `csi-driver-nfs` and the `bex-sfs` StorageClass, the Cilium policy, the OpenSandbox server's right to create the claim, and the local proof), then t004 steps 2–5, t005–t007 and t008's production walk. Acceptance stays as each task states it.
 
 ## Park record (2026-12-10)
@@ -57,7 +57,7 @@
      - `sfs-store-0` is Ready (the `nfsd` module loads, and XFS with `prjquota` mounts on the LUKS volume; the agent exits on a root without enforced project quotas);
      - the `csi-nfs-node` pods run on the sandbox pool;
      - a claim on `bex-sfs` binds.
-  3. Walk t008. That walk includes t002's network check (a sandbox cannot reach `sfs-store:2049`) and t004's and t005's live acceptance lines. Then do t009–t013. t009 also covers the skill text `44bb6e4f0c` wrote ("say what bex refuses in its sandbox ports and mounts"), and t010 covers Render's new `snapshot_mount_mismatch` error code ([ADR018 § surface pins](../../../../docs/ADR018/surface-pins-and-corrections.md)).
+  3. Walk t008. That walk includes t002's network check (a sandbox cannot reach `sfs-store:2049`) and t004's and t005's live acceptance lines. Then do t009–t013. t009 also covers the skill text `44bb6e4f0c` wrote ("say what bex refuses in its sandbox ports and mounts"), and t010 covers Render's new `snapshot_mount_mismatch` error code ([ADR018 § surface pins](../../../docs/ADR018/surface-pins-and-corrections.md)).
 
 ## Unblock record (2026-12-10)
 
@@ -73,3 +73,11 @@
 - **Failed:** an exclusive `flock` in one sandbox did not block the other. The sandbox node runs gVisor `release-20260622.0-bex.3`, which keeps locks inside one sandbox; `-bex.4` (pinned in `sandbox-pool.yaml` by t002, live in `KubeadmConfigTemplate/bex-sandbox` since this run) mirrors them onto the host file.
 - **Gate (needs the user):** the surge-first roll of the one sandbox node failed. The surge machine was refused with Hetzner's `shared core limit exceeded (resource_limit_exceeded)` for a cpx42 in fsn1, so it was withdrawn. The runbook (`infra/clusterapi/overlays/hetzner-caph/README.md`) forbids deleting the old machine first, and the node runs other workspaces' sandboxes. Either raise the Hetzner project's shared vCPU limit, or approve replacing `bex-sandbox-mzp4j-7mcj4` in place, which ends the sandboxes running on it.
 - **Next, once a node can be added:** scale `MachineDeployment/bex-sandbox` to 2, check that the new node's sandboxes run `-bex.4`, cordon the old node, annotate its Machine `cluster.x-k8s.io/delete-machine=yes`, and scale back to 1. Then rerun t008 step 2's lock line in a disposable workspace (hold `flock -x` in one sandbox; `flock -n` must fail in the other), and do t009–t013.
+
+## Unblock record (2026-12-26)
+
+- **Affected:** t008 (its cross-sandbox `flock` line) and t009–t013.
+- **Source:** verified finding, not a user decision. The gate asked for a sandbox pool on a gVisor build that mirrors file locks onto the host file, after Hetzner refused the surge roll to `-bex.4` on 2026-12-10. It cleared by another route: w9-routine/m1116/t003 rolled the sandbox pool on 2026-12-25, 02:08 to 02:44 UTC, onto `release-20261102.0-bex.1` (branch `bex/release-20261102.0` of `bex-co/gvisor`), which carries bex's shared-filesystem lock patch beside the terminal patches, with 0 sandboxes ended. `infra/clusterapi/overlays/hetzner-caph/sandbox-pool.yaml` says so in its gVisor comment ("w6/m888: and file locks on a shared mount reach the host file") and pins that archive on its `GVURL` line. Production read on 2026-12-26: the only sandbox node is `bex-sandbox-2rntg-6hhdw`, created 2026-12-25T02:09:04Z, the node that roll brought up.
+- **Decision:** none needed, and no scope change. The Hetzner limit and the in-place replacement are no longer asked of the user.
+- **Next:** rerun t008 step 2's lock line in a disposable workspace (hold `flock -x` in one sandbox; `flock -n` on the same file must fail in a sandbox of another group), then finish t008 and do t009–t013. If the lock line still fails on `-bex.1`, park again with the `runsc --version` the node reports and the probe's output.
+- **Found by:** `/recap-fix-by-the-way` on 2026-12-26, from the w2/m322 watch check.
