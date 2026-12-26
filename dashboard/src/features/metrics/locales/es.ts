@@ -524,7 +524,8 @@ const esMetrics: Record<string, string> = {
     "bex realiza periódicamente mantenimiento sin tiempo de inactividad para garantizar la fiabilidad de la plataforma.",
   "metrics.eventDetailSkippedCommit": "Commit omitido",
   "metrics.eventDetailCommitIgnoredAbout":
-    "Se encontró una frase de omisión en el mensaje del commit, por lo que este commit no se desplegó.",
+    "Se encontró una {link} en el mensaje del commit, por lo que este commit no se desplegó.",
+  "metrics.eventDetailCommitIgnoredSkipPhrase": "frase de omisión",
   "metrics.eventDetailManageSettings": "Gestionar ajustes",
   "metrics.eventDetailViewDocs": "Ver documentación",
   "metrics.eventDetailInstances_one": "{count} instancia",

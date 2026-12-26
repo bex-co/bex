@@ -78,6 +78,8 @@ import {
 
 const AUTOSCALING_DOCS_URL =
   "https://bex.co/docs/platform/scaling#enable-autoscaling";
+const SKIP_PHRASE_DOCS_URL =
+  "https://bex.co/docs/platform/github-integration#deploy-and-enable-automatic-updates";
 const MAINTENANCE_ANCHOR = "maintenance";
 const EMPTY_INSTANCES = new Set<string>();
 const INLINE_CODE_CLASS = "rounded bg-muted px-1 py-0.5 font-mono text-xs";
@@ -175,7 +177,21 @@ export function serviceEventDetails(
       }
       rows.push({
         label: t("metrics.eventDetailAbout"),
-        value: t("metrics.eventDetailCommitIgnoredAbout"),
+        value: withNodes(
+          {
+            link: (
+              <a
+                href={SKIP_PHRASE_DOCS_URL}
+                target="_blank"
+                rel="noreferrer"
+                className="underline underline-offset-2"
+              >
+                {t("metrics.eventDetailCommitIgnoredSkipPhrase")}
+              </a>
+            ),
+          },
+          (values) => t("metrics.eventDetailCommitIgnoredAbout", values),
+        ),
       });
       return { details: rows };
     }

@@ -1967,9 +1967,14 @@ const enMetrics: Record<string, TranslationEntry> = {
   },
   "metrics.eventDetailCommitIgnoredAbout": {
     message:
-      "A skip phrase was found in the commit message, so this commit was not deployed.",
+      "A {link} was found in the commit message, so this commit was not deployed.",
     description:
-      "About text for a selected Commit ignored event in the event timeline (Render's wording, w37/m1064)",
+      "About text for a selected Commit ignored event in the event timeline (Render's wording, w37/m1064); {link} is a link whose text is metrics.eventDetailCommitIgnoredSkipPhrase, to bex's docs listing the skip phrases (w2/147)",
+  },
+  "metrics.eventDetailCommitIgnoredSkipPhrase": {
+    message: "skip phrase",
+    description:
+      "Link text inside metrics.eventDetailCommitIgnoredAbout, opening bex's docs that list the commit-message phrases which skip an auto-deploy (Render's wording, w2/147)",
   },
   "metrics.eventDetailManageSettings": {
     message: "Manage settings",

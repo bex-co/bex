@@ -17,6 +17,7 @@ import {
   AutoscalingDirection,
   AutoscalingResource,
 } from "@/graphql/definitions";
+import { SUPPORTED_LANGUAGES } from "@/i18n/config";
 import { EventTimelinePanel } from "../event-timeline-panel";
 import { serviceEventDetails } from "../service-event-details";
 import {
@@ -75,6 +76,8 @@ vi.mock("@tanstack/react-router", async (importOriginal) => {
 });
 
 const AT = "2026-12-12T10:30:00.000Z";
+const SKIP_PHRASE_DOCS_URL =
+  "https://bex.co/docs/platform/github-integration#deploy-and-enable-automatic-updates";
 const WEB_SERVICE = {
   type: "web_service",
   slug: "my-web",
@@ -721,7 +724,7 @@ describe("serviceEventDetails", () => {
       ).toBeNull();
     });
 
-    it("renders commit_ignored Skipped Commit link and plain-text About", () => {
+    it("renders commit_ignored Skipped Commit link and an About that links skip phrase to the docs", () => {
       const event = makeEvent("commit_ignored", {
         commitId: "deadbeef123456",
         commitUrl: "https://github.com/acme/web/commit/deadbeef123456",
@@ -732,12 +735,28 @@ describe("serviceEventDetails", () => {
         "href",
         "https://github.com/acme/web/commit/deadbeef123456",
       );
-      expect(
-        screen.getByText(
-          "A skip phrase was found in the commit message, so this commit was not deployed.",
-        ),
-      ).toBeVisible();
+      const skipPhrase = screen.getByRole("link", { name: "skip phrase" });
+      expect(skipPhrase).toHaveAttribute("href", SKIP_PHRASE_DOCS_URL);
+      expect(skipPhrase).toHaveAttribute("target", "_blank");
+      expect(skipPhrase.parentElement).toHaveTextContent(
+        "A skip phrase was found in the commit message, so this commit was not deployed.",
+      );
     });
+
+    it.each(SUPPORTED_LANGUAGES)(
+      "links commit_ignored's skip phrase to the docs inside the %s sentence (w2/147)",
+      async (language) => {
+        await i18n.changeLanguage(language);
+        render(<SelectedEventHost event={makeEvent("commit_ignored")} />);
+        const words = i18n.t("metrics.eventDetailCommitIgnoredSkipPhrase");
+        const skipPhrase = screen.getByRole("link", { name: words });
+        expect(skipPhrase).toHaveAttribute("href", SKIP_PHRASE_DOCS_URL);
+        expect(skipPhrase.parentElement).toHaveTextContent(
+          i18n.t("metrics.eventDetailCommitIgnoredAbout", { link: words }),
+        );
+        expect(skipPhrase.parentElement!.textContent).not.toMatch(/[{}]/);
+      },
+    );
 
     it("renders maintenance_mode_uri_updated and maintenance_mode_enabled with #maintenance links", () => {
       const uriEvent = makeEvent("maintenance_mode_uri_updated", {

@@ -463,7 +463,8 @@ const jaMetrics: Record<string, string> = {
     "bex はプラットフォームの信頼性を確保するため、ゼロダウンタイムのメンテナンスを定期的に実施しています。",
   "metrics.eventDetailSkippedCommit": "スキップされたコミット",
   "metrics.eventDetailCommitIgnoredAbout":
-    "コミットメッセージにスキップフレーズが含まれていたため、このコミットはデプロイされませんでした。",
+    "コミットメッセージに{link}が含まれていたため、このコミットはデプロイされませんでした。",
+  "metrics.eventDetailCommitIgnoredSkipPhrase": "スキップフレーズ",
   "metrics.eventDetailManageSettings": "設定を管理",
   "metrics.eventDetailViewDocs": "ドキュメントを見る",
   "metrics.eventDetailInstances_other": "{count} インスタンス",

@@ -444,7 +444,8 @@ const koMetrics: Record<string, string> = {
     "bex는 플랫폼 안정성을 유지하기 위해 주기적으로 무중단 유지보수를 실행합니다.",
   "metrics.eventDetailSkippedCommit": "건너뛴 커밋",
   "metrics.eventDetailCommitIgnoredAbout":
-    "커밋 메시지에서 건너뛰기 문구가 발견되어 이 커밋은 배포되지 않았습니다.",
+    "커밋 메시지에서 {link}가 발견되어 이 커밋은 배포되지 않았습니다.",
+  "metrics.eventDetailCommitIgnoredSkipPhrase": "건너뛰기 문구",
   "metrics.eventDetailManageSettings": "설정 관리",
   "metrics.eventDetailViewDocs": "문서 보기",
   "metrics.eventDetailInstances_other": "인스턴스 {count}개",

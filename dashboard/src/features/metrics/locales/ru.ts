@@ -518,7 +518,8 @@ const ruMetrics: Record<string, string> = {
     "bex периодически выполняет обслуживание без простоев для обеспечения надёжности платформы.",
   "metrics.eventDetailSkippedCommit": "Пропущенный коммит",
   "metrics.eventDetailCommitIgnoredAbout":
-    "В сообщении коммита обнаружена фраза пропуска, поэтому этот коммит не был развёрнут.",
+    "В сообщении коммита обнаружена {link}, поэтому этот коммит не был развёрнут.",
+  "metrics.eventDetailCommitIgnoredSkipPhrase": "фраза пропуска",
   "metrics.eventDetailManageSettings": "Настройки",
   "metrics.eventDetailViewDocs": "Открыть документацию",
   "metrics.eventDetailInstances_one": "{count} экземпляр",

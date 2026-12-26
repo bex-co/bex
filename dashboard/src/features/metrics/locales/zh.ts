@@ -422,7 +422,8 @@ const zhMetrics: Record<string, string> = {
     "bex 定期执行零停机维护以确保平台可靠性。",
   "metrics.eventDetailSkippedCommit": "已跳过的提交",
   "metrics.eventDetailCommitIgnoredAbout":
-    "提交消息中包含跳过短语，因此未部署此提交。",
+    "提交消息中包含{link}，因此未部署此提交。",
+  "metrics.eventDetailCommitIgnoredSkipPhrase": "跳过短语",
   "metrics.eventDetailManageSettings": "管理设置",
   "metrics.eventDetailViewDocs": "查看文档",
   "metrics.eventDetailInstances_other": "{count} 个实例",

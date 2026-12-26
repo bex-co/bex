@@ -490,7 +490,8 @@ const deMetrics: Record<string, string> = {
     "bex führt regelmäßig Wartungsarbeiten ohne Ausfallzeit durch, um die Zuverlässigkeit der Plattform sicherzustellen.",
   "metrics.eventDetailSkippedCommit": "Übersprungener Commit",
   "metrics.eventDetailCommitIgnoredAbout":
-    "In der Commit-Nachricht wurde ein Überspring-Hinweis gefunden, daher wurde dieser Commit nicht bereitgestellt.",
+    "In der Commit-Nachricht wurde ein {link} gefunden, daher wurde dieser Commit nicht bereitgestellt.",
+  "metrics.eventDetailCommitIgnoredSkipPhrase": "Überspring-Hinweis",
   "metrics.eventDetailManageSettings": "Einstellungen verwalten",
   "metrics.eventDetailViewDocs": "Dokumentation ansehen",
   "metrics.eventDetailInstances_one": "{count} Instanz",

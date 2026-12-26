@@ -509,7 +509,8 @@ const ptMetrics: Record<string, string> = {
     "O bex executa periodicamente manutenção sem tempo de inatividade para garantir a confiabilidade da plataforma.",
   "metrics.eventDetailSkippedCommit": "Commit ignorado",
   "metrics.eventDetailCommitIgnoredAbout":
-    "Uma frase de omissão foi encontrada na mensagem do commit, portanto este commit não foi implantado.",
+    "Uma {link} foi encontrada na mensagem do commit, portanto este commit não foi implantado.",
+  "metrics.eventDetailCommitIgnoredSkipPhrase": "frase de omissão",
   "metrics.eventDetailManageSettings": "Gerenciar configurações",
   "metrics.eventDetailViewDocs": "Ver documentação",
   "metrics.eventDetailInstances_one": "{count} instância",
