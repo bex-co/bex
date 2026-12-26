@@ -543,6 +543,7 @@ func setupAppReconciler(
 			// BackupSourceNamespace uses below.
 			SourceNamespace: appsNamespace,
 		},
+		DatastoreBackupSecrets:  []string{os.Getenv("BEX_DB_BACKUP_S3_SECRET"), os.Getenv("BEX_KV_BACKUP_S3_SECRET")},
 		MaxConcurrentBuilds:     envInt("BEX_MAX_CONCURRENT_BUILDS", 0),
 		MaxActiveBuilds:         envInt("BEX_MAX_ACTIVE_BUILDS", 0),
 		MaxConcurrentReconciles: positiveEnvInt("BEX_APP_RECONCILE_WORKERS", 1),

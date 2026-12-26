@@ -483,6 +483,11 @@ type AppReconciler struct {
 	// is created and no disk is backed up, the same way unset backup vars
 	// disable the KeyValue backups.
 	DiskSnapshots DiskSnapshotStore
+	// DatastoreBackupSecrets names the Secrets the Postgres and Key Value
+	// backups write with (BEX_DB_BACKUP_S3_SECRET, BEX_KV_BACKUP_S3_SECRET).
+	// The datastore reconcilers use them; an App may not name them
+	// (rejectProtectedSecretRefs).
+	DatastoreBackupSecrets []string
 	// BackupHelperImage is the image the disk snapshot Job runs (bex's own, for
 	// its /disk-snapshot entrypoint). Resolved from the operator's own Pod so
 	// the Job always matches the digest the operator was rolled out with.
@@ -2856,6 +2861,10 @@ func (r *AppReconciler) platformPullSecrets(app *appv1alpha1.App, image string) 
 	return nil
 }
 
+// errProtectedSecretRef marks a reference rejectProtectedSecretRefs refuses, as
+// opposed to one it could not check because a read failed.
+var errProtectedSecretRef = errors.New("refused Secret reference")
+
 // rejectProtectedSecretRefs fails the reconcile when a tenant App names an
 // operational Secret marked LabelProtectedFromTenantMount in any of its
 // secret-name fields (codex F1), or names an operator-configured operational
@@ -2951,15 +2960,20 @@ func (r *AppReconciler) rejectProtectedSecretRefs(ctx context.Context, app *appv
 	}
 	// Operator-configured operational Secrets (shared pull/push credentials,
 	// build-ns pull credential, tenant signing key, static-site publish
-	// credential) are created out of band by scripts, so no code path stamps
-	// the protected label on them — deny them by NAME, without a lookup,
-	// whether or not the Secret exists yet. They normally live in the build
-	// namespace, but with BEX_BUILD_NAMESPACE unset that IS the App namespace.
-	// Only an actual App-side reference is denied; configuring the name alone
-	// changes nothing.
-	for _, n := range []string{r.RegistryPullSecret, r.RegistryPushSecret, r.RegistryBuildPullSecret, r.TenantSignKeySecret, r.StaticStore.Secret} {
+	// credential, disk-snapshot and datastore backup credentials) are created
+	// out of band by scripts, so a copy may lack the protected label — deny
+	// them by NAME, without a lookup, whether or not the Secret exists yet.
+	// The build credentials normally live in the build namespace, but with
+	// BEX_BUILD_NAMESPACE unset that IS the App namespace. Only an actual
+	// App-side reference is denied; configuring the name alone changes nothing,
+	// and the operator's own backup, restore and purge Jobs never pass here.
+	operational := append([]string{
+		r.RegistryPullSecret, r.RegistryPushSecret, r.RegistryBuildPullSecret, r.TenantSignKeySecret,
+		r.StaticStore.Secret, r.DiskSnapshots.S3Secret, r.DiskSnapshots.AgeSecret,
+	}, r.DatastoreBackupSecrets...)
+	for _, n := range operational {
 		if n != "" && names[n] {
-			return fmt.Errorf("app references operational Secret %q which tenant workloads may not mount (round-11 #1)", n)
+			return fmt.Errorf("%w: app references operational Secret %q which tenant workloads may not mount", errProtectedSecretRef, n)
 		}
 	}
 	cl := r.buildPlaneClient()
@@ -2972,7 +2986,7 @@ func (r *AppReconciler) rejectProtectedSecretRefs(ctx context.Context, app *appv
 			return fmt.Errorf("validating secret reference %s/%s: %w", app.Namespace, name, err)
 		}
 		if sec.Labels[execution.LabelProtectedFromTenantMount] == execution.ProtectedFromTenantMount {
-			return fmt.Errorf("app references protected operator Secret %q which tenant workloads may not mount (codex F1)", name)
+			return fmt.Errorf("%w: app references protected operator Secret %q which tenant workloads may not mount", errProtectedSecretRef, name)
 		}
 	}
 	return nil

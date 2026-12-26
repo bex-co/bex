@@ -18,6 +18,8 @@ package controller
 
 import (
 	"context"
+	"errors"
+	"maps"
 	"strings"
 	"testing"
 
@@ -45,6 +47,32 @@ func protectedSecretScheme(t *testing.T) *runtime.Scheme {
 	return scheme
 }
 
+// secretMountFields are the ways an App names a Secret its own pods read.
+var secretMountFields = map[string]func(*appv1alpha1.App, string){
+	"envFromSecret":    func(a *appv1alpha1.App, n string) { a.Spec.EnvFromSecret = n },
+	"envFromSecrets":   func(a *appv1alpha1.App, n string) { a.Spec.EnvFromSecrets = []string{n} },
+	"filesFromSecrets": func(a *appv1alpha1.App, n string) { a.Spec.FilesFromSecrets = []string{n} },
+	"env secretKeyRef": func(a *appv1alpha1.App, n string) {
+		a.Spec.Env = []appv1alpha1.EnvVar{secretKeyRef("X", n)}
+	},
+	// The pending-projection annotations are runtime Secret
+	// references exactly like the spec fields (runtimeEnvSecret projects
+	// pending-env-secret into envFrom; secretFileMounts projects
+	// pending-files-secret into the /etc/secrets volume) — the validator
+	// must refuse them too.
+	"pending-env annotation": func(a *appv1alpha1.App, n string) {
+		a.Annotations = map[string]string{appv1alpha1.PendingEnvSecretAnnotation: n}
+	},
+	"pending-files annotation": func(a *appv1alpha1.App, n string) {
+		a.Annotations = map[string]string{appv1alpha1.PendingFilesSecretAnnotation: n}
+	},
+}
+
+func secretKeyRef(variable, secret string) appv1alpha1.EnvVar {
+	return appv1alpha1.EnvVar{Name: variable, ValueFrom: &appv1alpha1.EnvVarSource{
+		SecretKeyRef: &appv1alpha1.SecretKeySelector{Name: secret, Key: "value"}}}
+}
+
 // TestRejectProtectedSecretRefs is the codex F1 guard: a tenant App may not wire
 // an operator-managed protected Secret (the shared S3 backup credential) into any
 // kubelet-projected reference. A reference to an ordinary Secret still passes.
@@ -68,43 +96,21 @@ func TestRejectProtectedSecretRefs(t *testing.T) {
 	}
 
 	// Every projection field that names the protected Secret must be refused.
-	for name, mutate := range map[string]func(*appv1alpha1.App){
-		"envFromSecret":  func(a *appv1alpha1.App) { a.Spec.EnvFromSecret = "bex-tenant-postgres" },
-		"envFromSecrets": func(a *appv1alpha1.App) { a.Spec.EnvFromSecrets = []string{"bex-tenant-postgres"} },
-		"filesFromSecrets": func(a *appv1alpha1.App) {
-			a.Spec.FilesFromSecrets = []string{"bex-tenant-postgres"}
-		},
-		"env secretKeyRef": func(a *appv1alpha1.App) {
-			a.Spec.Env = []appv1alpha1.EnvVar{{Name: "X", ValueFrom: &appv1alpha1.EnvVarSource{
-				SecretKeyRef: &appv1alpha1.SecretKeySelector{Name: "bex-tenant-postgres", Key: "AWS_SECRET_ACCESS_KEY"}}}}
-		},
-		// Round-11 #1: the pending-projection annotations are runtime Secret
-		// references exactly like the spec fields (runtimeEnvSecret projects
-		// pending-env-secret into envFrom; secretFileMounts projects
-		// pending-files-secret into the /etc/secrets volume) — the validator
-		// must refuse them too.
-		"pending-env annotation": func(a *appv1alpha1.App) {
-			a.Annotations = map[string]string{appv1alpha1.PendingEnvSecretAnnotation: "bex-tenant-postgres"}
-		},
-		"pending-files annotation": func(a *appv1alpha1.App) {
-			a.Annotations = map[string]string{appv1alpha1.PendingFilesSecretAnnotation: "bex-tenant-postgres"}
-		},
-		// codex-security 2026-08 F7: the two remaining tenant-settable
-		// Secret-name fields. copyCloneSecret resolves spec.cloneSecret by name
-		// and relocates the Secret into the shared build namespace (stripping its
-		// labels on the old code); the kubelet resolves
-		// spec.externalRegistryPullSecret by name. Both belong in the same
-		// denylist as the mount fields.
-		"cloneSecret": func(a *appv1alpha1.App) { a.Spec.CloneSecret = "bex-tenant-postgres" },
-		"externalRegistryPullSecret": func(a *appv1alpha1.App) {
-			a.Spec.ExternalRegistryPullSecret = "bex-tenant-postgres"
-		},
-	} {
+	fields := maps.Clone(secretMountFields)
+	// The two remaining tenant-settable
+	// Secret-name fields. copyCloneSecret resolves spec.cloneSecret by name
+	// and relocates the Secret into the shared build namespace (stripping its
+	// labels on the old code); the kubelet resolves
+	// spec.externalRegistryPullSecret by name. Both belong in the same
+	// denylist as the mount fields.
+	fields["cloneSecret"] = func(a *appv1alpha1.App, n string) { a.Spec.CloneSecret = n }
+	fields["externalRegistryPullSecret"] = func(a *appv1alpha1.App, n string) { a.Spec.ExternalRegistryPullSecret = n }
+	for name, mutate := range fields {
 		t.Run("rejects "+name, func(t *testing.T) {
 			app := base()
-			mutate(app)
-			if err := r.rejectProtectedSecretRefs(context.Background(), app); err == nil {
-				t.Fatalf("%s referencing a protected Secret was ACCEPTED — backup credential exfil", name)
+			mutate(app, "bex-tenant-postgres")
+			if err := r.rejectProtectedSecretRefs(context.Background(), app); !errors.Is(err, errProtectedSecretRef) {
+				t.Fatalf("%s referencing a protected Secret = %v, want a refusal", name, err)
 			}
 		})
 	}
@@ -122,10 +128,11 @@ func TestRejectProtectedSecretRefs(t *testing.T) {
 
 // TestRejectConfiguredOperationalSecretNames is the round-11 #1 guard for the
 // out-of-band operational Secrets: the shared registry pull/push credentials,
-// build-namespace pull credential, tenant signing key, and static-site publish
-// credential are created by scripts, so nothing stamps the protected label on
-// them. The operator knows their configured names and refuses them by name —
-// no Secret lookup needed, so the denial holds even before the Secret exists.
+// build-namespace pull credential, tenant signing key, static-site publish
+// credential, and disk-snapshot and datastore backup credentials are created by
+// scripts, so a copy may lack the protected label. The operator knows their
+// configured names and refuses them by name — no Secret lookup needed, so the
+// denial holds even before the Secret exists.
 func TestRejectConfiguredOperationalSecretNames(t *testing.T) {
 	scheme := protectedSecretScheme(t)
 	buildClient := fake.NewClientBuilder().WithScheme(scheme).Build()
@@ -136,6 +143,9 @@ func TestRejectConfiguredOperationalSecretNames(t *testing.T) {
 		RegistryPushSecret:  "bex-registry-push",
 		TenantSignKeySecret: "bex-tenant-sign",
 		StaticStore:         publish.Store{Secret: "bex-static-publish-s3"},
+		DiskSnapshots:       DiskSnapshotStore{S3Secret: "bex-disk-snapshot", AgeSecret: "bex-disk-snapshot-age"},
+
+		DatastoreBackupSecrets: []string{"bex-db-backup-s3", "bex-kv-backup-s3"},
 	}
 	app := func(field func(*appv1alpha1.App)) *appv1alpha1.App {
 		a := &appv1alpha1.App{ObjectMeta: metav1.ObjectMeta{Name: "web", Namespace: "tea-a", UID: "uid-web"}}
@@ -164,30 +174,19 @@ func TestRejectConfiguredOperationalSecretNames(t *testing.T) {
 		})
 	}
 
-	// Round-18 sweep: the static publish credential must be refused through
-	// EVERY projection field the validator covers, not just one.
-	for name, mutate := range map[string]func(*appv1alpha1.App){
-		"envFromSecret":  func(a *appv1alpha1.App) { a.Spec.EnvFromSecret = "bex-static-publish-s3" },
-		"envFromSecrets": func(a *appv1alpha1.App) { a.Spec.EnvFromSecrets = []string{"bex-static-publish-s3"} },
-		"filesFromSecrets": func(a *appv1alpha1.App) {
-			a.Spec.FilesFromSecrets = []string{"bex-static-publish-s3"}
-		},
-		"env secretKeyRef": func(a *appv1alpha1.App) {
-			a.Spec.Env = []appv1alpha1.EnvVar{{Name: "X", ValueFrom: &appv1alpha1.EnvVarSource{
-				SecretKeyRef: &appv1alpha1.SecretKeySelector{Name: "bex-static-publish-s3", Key: "AWS_SECRET_ACCESS_KEY"}}}}
-		},
-		"pending-env annotation": func(a *appv1alpha1.App) {
-			a.Annotations = map[string]string{appv1alpha1.PendingEnvSecretAnnotation: "bex-static-publish-s3"}
-		},
-		"pending-files annotation": func(a *appv1alpha1.App) {
-			a.Annotations = map[string]string{appv1alpha1.PendingFilesSecretAnnotation: "bex-static-publish-s3"}
-		},
+	// Each script-made credential must be refused through EVERY
+	// projection field the validator covers, not just one.
+	for _, secret := range []string{
+		"bex-static-publish-s3", "bex-disk-snapshot", "bex-disk-snapshot-age", "bex-db-backup-s3", "bex-kv-backup-s3",
 	} {
-		t.Run("rejects static publish credential via "+name, func(t *testing.T) {
-			if err := r.rejectProtectedSecretRefs(context.Background(), app(mutate)); err == nil {
-				t.Fatalf("static publish credential via %s was ACCEPTED — cross-tenant static-content exfil", name)
-			}
-		})
+		for field, mutate := range secretMountFields {
+			t.Run("rejects "+secret+" via "+field, func(t *testing.T) {
+				a := app(func(a *appv1alpha1.App) { mutate(a, secret) })
+				if err := r.rejectProtectedSecretRefs(context.Background(), a); !errors.Is(err, errProtectedSecretRef) {
+					t.Fatalf("%s via %s = %v, want a refusal", secret, field, err)
+				}
+			})
+		}
 	}
 }
 
@@ -318,34 +317,19 @@ func TestAllowsOwnBuildPlaneSecretRefs(t *testing.T) {
 	// GitHub installation token and registry password to tenant code at
 	// runtime. Every field the validator covers, both self-names.
 	for _, self := range []string{webClone, webPull, webCredentialPull} {
-		for field, mutate := range map[string]func(*appv1alpha1.App, string){
-			"envFromSecret":  func(a *appv1alpha1.App, n string) { a.Spec.EnvFromSecret = n },
-			"envFromSecrets": func(a *appv1alpha1.App, n string) { a.Spec.EnvFromSecrets = []string{n} },
-			"filesFromSecrets": func(a *appv1alpha1.App, n string) {
-				a.Spec.FilesFromSecrets = []string{n}
-			},
-			"env secretKeyRef": func(a *appv1alpha1.App, n string) {
-				a.Spec.Env = []appv1alpha1.EnvVar{{Name: "TOKEN", ValueFrom: &appv1alpha1.EnvVarSource{
-					SecretKeyRef: &appv1alpha1.SecretKeySelector{Name: n, Key: "token"}}}}
-			},
-			"pending-env annotation": func(a *appv1alpha1.App, n string) {
-				a.Annotations = map[string]string{appv1alpha1.PendingEnvSecretAnnotation: n}
-			},
-			"pending-files annotation": func(a *appv1alpha1.App, n string) {
-				a.Annotations = map[string]string{appv1alpha1.PendingFilesSecretAnnotation: n}
-			},
-			// The build-plane field AND a mount field naming the same
-			// self-secret: the mount reference must still sink it, or the
-			// carve-out becomes a laundering channel for the token.
-			"cloneSecret + envFromSecret": func(a *appv1alpha1.App, n string) {
-				a.Spec.CloneSecret = n
-				a.Spec.EnvFromSecret = n
-			},
-			"externalRegistryPullSecret + filesFromSecrets": func(a *appv1alpha1.App, n string) {
-				a.Spec.ExternalRegistryPullSecret = n
-				a.Spec.FilesFromSecrets = []string{n}
-			},
-		} {
+		fields := maps.Clone(secretMountFields)
+		// The build-plane field AND a mount field naming the same
+		// self-secret: the mount reference must still sink it, or the
+		// carve-out becomes a laundering channel for the token.
+		fields["cloneSecret + envFromSecret"] = func(a *appv1alpha1.App, n string) {
+			a.Spec.CloneSecret = n
+			a.Spec.EnvFromSecret = n
+		}
+		fields["externalRegistryPullSecret + filesFromSecrets"] = func(a *appv1alpha1.App, n string) {
+			a.Spec.ExternalRegistryPullSecret = n
+			a.Spec.FilesFromSecrets = []string{n}
+		}
+		for field, mutate := range fields {
 			t.Run("refuses own "+self+" mounted via "+field, func(t *testing.T) {
 				a := app("web", func(a *appv1alpha1.App) { mutate(a, self) })
 				if err := r.rejectProtectedSecretRefs(context.Background(), a); err == nil {

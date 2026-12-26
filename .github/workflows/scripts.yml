@@ -256,6 +256,7 @@ jobs:
           scripts/gitleaks.sh scripts/gitleaks.test.sh scripts/secret-scan-alert.sh
           scripts/lib/image-digest-exists.sh
           scripts/disk-snapshot-secret.sh scripts/disk-snapshot-secret.test.sh
+          scripts/backup-s3-credentials.sh scripts/backup-s3-credentials.test.sh
           scripts/ops/sfs-store-secret.sh scripts/ops/sfs-store-secret.test.sh
           scripts/object-storage-s3-credentials.sh scripts/object-storage-s3-credentials.test.sh
           scripts/build-cache-s3-credentials.sh scripts/build-cache-s3-credentials.test.sh

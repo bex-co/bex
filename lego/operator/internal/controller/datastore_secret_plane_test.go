@@ -341,9 +341,11 @@ func TestKeyValueTenantBackupCredentialProjected(t *testing.T) {
 	scheme := datastoreSecretScheme(t)
 	const src, tenant = "default", "tea-backup"
 
+	// scripts/backup-s3-credentials.sh labels the source too.
 	credential := &corev1.Secret{
-		ObjectMeta: metav1.ObjectMeta{Name: "bex-kv-backup-s3", Namespace: src},
-		Data:       map[string][]byte{"AWS_ACCESS_KEY_ID": []byte("k")},
+		ObjectMeta: metav1.ObjectMeta{Name: "bex-kv-backup-s3", Namespace: src,
+			Labels: map[string]string{appv1alpha1.LabelProtectedFromTenantMount: appv1alpha1.ProtectedFromTenantMount}},
+		Data: map[string][]byte{"AWS_ACCESS_KEY_ID": []byte("k")},
 	}
 	cl := fake.NewClientBuilder().WithScheme(scheme).Build()
 	secretCl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(credential).Build()
@@ -359,6 +361,9 @@ func TestKeyValueTenantBackupCredentialProjected(t *testing.T) {
 	var projected corev1.Secret
 	if err := secretCl.Get(ctx, client.ObjectKey{Namespace: tenant, Name: "bex-kv-backup-s3"}, &projected); err != nil {
 		t.Fatalf("KeyValue backup credential not projected: %v", err)
+	}
+	if string(projected.Data["AWS_ACCESS_KEY_ID"]) != "k" {
+		t.Fatalf("the projected credential holds %q, want the source's key", projected.Data)
 	}
 }
 
@@ -384,7 +389,10 @@ func TestLastTenantDatastoreRemovesOnlyItsProjectedBackupResources(t *testing.T)
 	store.SetGroupVersionKind(barmanCloudObjectStoreGVK)
 	store.SetNamespace(tenant)
 	store.SetName(tenantBackupObjectStoreName)
-	cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(db, sibling, kv, dbSecret, kvSecret, store).Build()
+	// The sources carry the label too and outlive every projected copy.
+	dbSource, kvSource := dbSecret.DeepCopy(), kvSecret.DeepCopy()
+	dbSource.Namespace, kvSource.Namespace = "default", "default"
+	cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(db, sibling, kv, dbSecret, kvSecret, dbSource, kvSource, store).Build()
 	databases := &DatabaseReconciler{Client: cl, BackupSourceNamespace: "default",
 		Backup: BackupStore{DestinationPath: "s3://example/postgres", EndpointURL: "https://s3.example.test", S3Secret: dbSecretName}}
 	keyValues := &KeyValueReconciler{Client: cl, BackupSourceNamespace: "default",
@@ -415,6 +423,8 @@ func TestLastTenantDatastoreRemovesOnlyItsProjectedBackupResources(t *testing.T)
 		t.Fatal(err)
 	}
 	assertPresent(kvSecret, false)
+	assertPresent(dbSource, true)
+	assertPresent(kvSource, true)
 }
 
 // --- Workspace backup keys: a tenant namespace never receives the shared key ---

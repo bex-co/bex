@@ -117,7 +117,9 @@ else
   fail "operator Secret must carry AWS_ACCESS_KEY_ID/AWS_SECRET_ACCESS_KEY"
 fi
 
-# 2. The Job runs beside its App (ADR043 D8). Three destinations are all
+# 2. Both Secrets carry the label that keeps them out of services and jobs,
+#    and an age Secret from before the label gets it on the next run.
+# 2a. The Job runs beside its App (ADR043 D8). Three destinations are all
 #    load-bearing: bex-system (the manager manifest's secretKeyRef reads the
 #    age recipient from it — w2/m86: tenant-only left DiskSnapshots
 #    unconfigured on every manifest-armed cluster), the APPS namespace (the
@@ -138,11 +140,14 @@ case "$*" in
   "get namespace "*) ;;
   "get ns "*) printf '%s\n' bex-system default kube-system tea-a tea-a-sandbox tea-b tea-b-sandbox ;;
   *" get secret bex-disk-snapshot-age "*) exit 1 ;;
+  "get secrets -A "*"metadata.name=bex-disk-snapshot-age -l !app.bex.co/protected-from-tenant-mount")
+    [ -z "${STUB_AGE_UNLABELED:-}" ] || printf '%s bex-disk-snapshot-age Opaque 1 9d\n' $STUB_AGE_UNLABELED ;;
+  "-n "*" label secret "*) echo "$2/$5 $7" >>"$STUB_LABELED" ;;
   "get secrets -A "*metadata.name=bex-disk-snapshot) [ -z "${STUB_NO_LIST:-}" ] || exit 1
     printf '%s bex-disk-snapshot Opaque 3 9d\n' default tea-a tea-a-sandbox ;;
   "get secrets -A "*metadata.name=bex-disk-snapshot-age) printf '%s bex-disk-snapshot-age Opaque 1 9d\n' tea-b tea-a-sandbox tea-b-sandbox ;;
-  "-n "*" create secret generic "*) echo "$2/$6" ;;
-  "apply -f -") cat >>"$STUB_APPLIED" ;;
+  "-n "*" create secret generic "*) printf '{"metadata":{"namespace":"%s","name":"%s"}}\n' "$2" "$6" ;;
+  "apply -f -") jq -r '"\(.metadata.namespace)/\(.metadata.name)\(if .metadata.labels == {"app.bex.co/protected-from-tenant-mount":"true"} then "" else " UNLABELED" end)"' >>"$STUB_APPLIED" ;;
   *) echo "stub kubectl: unexpected call: $*" >&2; exit 99 ;;
 esac
 EOF_STUB
@@ -160,19 +165,23 @@ printf '# public key: age1stub\nAGE-SECRET-KEY-1STUB\n' >"$2"
 EOF_STUB
 chmod +x "$STUBS"/bin/*
 
-# seed <command> [ENV=VALUE ...]: sets $out, $rc and $applied, the
-# namespace/name of every Secret applied.
+# seed <command> [ENV=VALUE ...]: sets $out, $rc, $labeled, the Secrets given
+# a label in place, and $applied, the namespace/name of every Secret applied,
+# marked when it lacks the protected label.
 seed() {
   local command="$1"
   shift
   : >"$STUBS/applied"
+  : >"$STUBS/labeled"
   rc=0
-  out="$(env -i PATH="$STUBS/bin:$PATH" HOME="$HOME" BEX_ENV_FILE=/dev/null STUB_APPLIED="$STUBS/applied" "$@" \
+  out="$(env -i PATH="$STUBS/bin:$PATH" HOME="$HOME" BEX_ENV_FILE=/dev/null STUB_APPLIED="$STUBS/applied" STUB_LABELED="$STUBS/labeled" "$@" \
     bash "$STUBS/repo/scripts/disk-snapshot-secret.sh" "$command" 2>&1)" || rc=$?
   applied="$(LC_ALL=C sort "$STUBS/applied" | paste -sd ' ' -)"
+  labeled="$(LC_ALL=C sort "$STUBS/labeled" | paste -sd ' ' -)"
 }
-write_copies="bex-system/bex-disk-snapshot bex-system/bex-disk-snapshot-read default/bex-disk-snapshot tea-a/bex-disk-snapshot tea-b/bex-disk-snapshot"
-all_copies="bex-system/bex-disk-snapshot bex-system/bex-disk-snapshot-age bex-system/bex-disk-snapshot-read default/bex-disk-snapshot default/bex-disk-snapshot-age tea-a/bex-disk-snapshot tea-a/bex-disk-snapshot-age tea-b/bex-disk-snapshot tea-b/bex-disk-snapshot-age"
+# bex-api's read-only Secret is in bex-system alone, where no service runs.
+write_copies="bex-system/bex-disk-snapshot bex-system/bex-disk-snapshot-read UNLABELED default/bex-disk-snapshot tea-a/bex-disk-snapshot tea-b/bex-disk-snapshot"
+all_copies="bex-system/bex-disk-snapshot bex-system/bex-disk-snapshot-age bex-system/bex-disk-snapshot-read UNLABELED default/bex-disk-snapshot default/bex-disk-snapshot-age tea-a/bex-disk-snapshot tea-a/bex-disk-snapshot-age tea-b/bex-disk-snapshot tea-b/bex-disk-snapshot-age"
 pair=(BEX_DISK_SNAPSHOT_ACCESS_KEY=a BEX_DISK_SNAPSHOT_SECRET_KEY=b BEX_DISK_SNAPSHOT_READ_ACCESS_KEY=c
   BEX_DISK_SNAPSHOT_READ_SECRET_KEY=d BEX_DISK_SNAPSHOT_AGE_PUBLIC_KEY=age1test)
 
@@ -184,10 +193,17 @@ else
   fail "provision (exit $rc) applied '$applied', want '$all_copies': $out"
 fi
 seed install "${pair[@]}"
-if [ "$rc" = 0 ] && [ "$applied" = "$write_copies" ]; then
+if [ "$rc" = 0 ] && [ "$applied" = "$write_copies" ] && [ -z "$labeled" ]; then
   pass "install rotates the operator Secret in the same namespaces"
 else
-  fail "install (exit $rc) applied '$applied', want '$write_copies': $out"
+  fail "install (exit $rc) applied '$applied', want '$write_copies', labeled '$labeled': $out"
+fi
+seed install "${pair[@]}" STUB_AGE_UNLABELED="default tea-b tea-b-sandbox"
+want="default/bex-disk-snapshot-age app.bex.co/protected-from-tenant-mount=true tea-b/bex-disk-snapshot-age app.bex.co/protected-from-tenant-mount=true"
+if [ "$rc" = 0 ] && [ "$applied" = "$write_copies" ] && [ "$labeled" = "$want" ]; then
+  pass "install labels the age Secrets that lack the label and rewrites none"
+else
+  fail "install (exit $rc) labeled '$labeled', want '$want'; applied '$applied': $out"
 fi
 grep -q 'sandbox namespaces holding a copy, which none needs: 2$' <<<"$out" \
   && pass "install counts the sandbox namespaces that hold either Secret" \

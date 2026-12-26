@@ -141,6 +141,20 @@ credential_s3() {
   )
 }
 
+# The operator refuses a service or job that names a Secret with this label
+# (LabelProtectedFromTenantMount in lego/types).
+PROTECTED_LABEL=app.bex.co/protected-from-tenant-mount
+
+# install_protected <namespace> <name> <kubectl create flags...> installs one
+# labeled Secret. Its values pass through the pipe only.
+install_protected() {
+  local ns="$1" name="$2"
+  shift 2
+  "${KUBE[@]}" -n "$ns" create secret generic "$name" "$@" --dry-run=client -o json \
+    | jq -c --arg label "$PROTECTED_LABEL" '.metadata.labels[$label] = "true"' \
+    | "${KUBE[@]}" apply -f - >/dev/null
+}
+
 # tenant_namespaces lists the workspace namespaces an App can live in. A disk's
 # backup Job runs beside its App (ADR043 D8), so its credential has to be there.
 # A workspace's `<ws>-sandbox` namespace holds no App and no disk, so it gets
@@ -300,9 +314,7 @@ ensure_age_keypair() {
   printf '%s' "$private" >"$keydir/private"
   unset private
   for ns in "$namespace" "$apps_namespace" $(tenant_namespaces); do
-    "${KUBE[@]}" -n "$ns" create secret generic "$age_secret_name" \
-      --from-file=private="$keydir/private" \
-      --dry-run=client -o yaml | "${KUBE[@]}" apply -f - >/dev/null
+    install_protected "$ns" "$age_secret_name" --from-file=private="$keydir/private"
   done
   rm -rf "$keydir"
   trap - EXIT
@@ -343,9 +355,13 @@ install_secrets() {
   # repair; a Secret reachable nowhere leaves every backup Job in
   # CreateContainerConfigError — found by the w1/m87 drill).
   for ns in "$namespace" "$apps_namespace" $(tenant_namespaces); do
-    "${KUBE[@]}" -n "$ns" create secret generic "$write_secret_name" \
-      --from-env-file="$env_file" \
-      --dry-run=client -o yaml | "${KUBE[@]}" apply -f - >/dev/null
+    install_protected "$ns" "$write_secret_name" --from-env-file="$env_file"
+  done
+  # install never rewrites an age Secret, so one from before the label gets it
+  # here. kubectl's own table asks the API server for names only.
+  for ns in $("${KUBE[@]}" get secrets -A --no-headers --field-selector "metadata.name=$age_secret_name" \
+      -l "!$PROTECTED_LABEL" | awk '$1 !~ /-sandbox$/ {print $1}'); do
+    "${KUBE[@]}" -n "$ns" label secret "$age_secret_name" --overwrite "$PROTECTED_LABEL=true" >/dev/null
   done
   echo "installed $write_secret_name (operator: write + purge + age recipient) into bex-system, the apps namespace, and every tenant namespace"
 

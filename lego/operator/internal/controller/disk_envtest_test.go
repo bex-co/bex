@@ -1129,6 +1129,8 @@ var _ = Describe("Disk snapshot credential projection", func() {
 		for _, name := range []string{store.S3Secret, store.AgeSecret} {
 			secret := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: srcNS}}
 			_, err := controllerutil.CreateOrUpdate(ctx, k8sClient, secret, func() error {
+				// scripts/disk-snapshot-secret.sh labels the source as well.
+				metav1.SetMetaDataLabel(&secret.ObjectMeta, appv1alpha1.LabelProtectedFromTenantMount, appv1alpha1.ProtectedFromTenantMount)
 				secret.Data = map[string][]byte{"AWS_ACCESS_KEY_ID": []byte(data)}
 				return nil
 			})

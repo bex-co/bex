@@ -138,6 +138,9 @@ func (r *AppJobReconciler) start(ctx context.Context, job *appv1alpha1.AppJob) (
 		return ctrl.Result{}, r.end(ctx, job, appv1alpha1.AppJobFailed, appv1alpha1.AppJobReasonServiceNotFound, "The job's service no longer exists.", nil)
 	}
 	tmpl, image, err := r.Apps.appJobPodTemplate(ctx, app, job)
+	if errors.Is(err, errProtectedSecretRef) {
+		return ctrl.Result{}, r.end(ctx, job, appv1alpha1.AppJobFailed, appv1alpha1.AppJobReasonProtectedSecretReference, "The job's service names a Secret that services and jobs may not use.", nil)
+	}
 	if errors.Is(err, errJobConfigPending) {
 		// A submitter that died before committing the snapshot must never
 		// leave a pending job (or its partial inputs) indefinitely.
@@ -445,6 +448,9 @@ func appJobKubernetesJob(app *appv1alpha1.App, job *appv1alpha1.AppJob, tmpl cor
 //   - no disk ("A one-off job cannot access its base service's persistent
 //     disk"), no port, probe or Service label, and the send-only label a
 //     pre-deploy step carries, since a job receives no traffic (w6/m640).
+//
+// Neither the App nor the job's saved configuration may name a Secret the
+// App's own reconcile refuses (errProtectedSecretRef).
 func (r *AppReconciler) appJobPodTemplate(ctx context.Context, app *appv1alpha1.App, job *appv1alpha1.AppJob) (corev1.PodTemplateSpec, string, error) {
 	// Keep the saved service view for the service's own live OIDC decision.
 	// The job's historical inputs must never change the service's binding.
@@ -457,6 +463,11 @@ func (r *AppReconciler) appJobPodTemplate(ctx context.Context, app *appv1alpha1.
 		if err := r.loadAppJobConfig(ctx, job, view); err != nil {
 			return corev1.PodTemplateSpec{}, "", err
 		}
+	}
+	// After the load: a job waiting for its configuration comes back every
+	// second, and this reads each Secret the App names.
+	if err := r.rejectProtectedSecretRefs(ctx, app); err != nil {
+		return corev1.PodTemplateSpec{}, "", err
 	}
 	image, launch, err := r.appJobRelease(ctx, app, job)
 	if err != nil {
@@ -583,8 +594,9 @@ func (r *AppReconciler) appJobPodLabels(app *appv1alpha1.App, job *appv1alpha1.A
 
 var errJobConfigPending = errors.New("job configuration not yet available")
 
-// loadAppJobConfig never consults a mutable source, even on a retry. The
-// record is written last. Verify every copy before using it, as missing group
+// loadAppJobConfig never takes a value from a mutable source, even on a retry:
+// it reads the sources only for the label that refuses them. The record is
+// written last. Verify every copy before using it, as missing group
 // and file projections would otherwise be optional to the kubelet.
 func (r *AppReconciler) loadAppJobConfig(ctx context.Context, job *appv1alpha1.AppJob, view *appv1alpha1.App) error {
 	cl := r.uncachedSecretClient()
@@ -610,15 +622,25 @@ func (r *AppReconciler) loadAppJobConfig(ctx context.Context, job *appv1alpha1.A
 	if json.Unmarshal(record.Data[appv1alpha1.AppJobConfigKey], &config) != nil {
 		return errJobConfigPending
 	}
+	delete(view.Annotations, appv1alpha1.PendingEnvSecretAnnotation)
+	delete(view.Annotations, appv1alpha1.PendingFilesSecretAnnotation)
+	applyConfig := func() {
+		view.Spec.Env, view.Spec.EnvFromSecret = config.Env, config.EnvFromSecret
+		view.Spec.EnvFromSecrets, view.Spec.FilesFromSecrets = config.EnvFromSecrets, config.FilesFromSecrets
+	}
+	// The App may have changed since the job was created, so the Secrets the
+	// job itself names are checked too, by the names they had before the
+	// copies replaced them.
+	applyConfig()
+	if err := r.rejectProtectedSecretRefs(ctx, view); err != nil {
+		return err
+	}
 	for _, name := range config.PinSources(job) {
 		if _, err := get(name); err != nil {
 			return err
 		}
 	}
-	view.Spec.Env, view.Spec.EnvFromSecret = config.Env, config.EnvFromSecret
-	view.Spec.EnvFromSecrets, view.Spec.FilesFromSecrets = config.EnvFromSecrets, config.FilesFromSecrets
-	delete(view.Annotations, appv1alpha1.PendingEnvSecretAnnotation)
-	delete(view.Annotations, appv1alpha1.PendingFilesSecretAnnotation)
+	applyConfig()
 	return nil
 }
 

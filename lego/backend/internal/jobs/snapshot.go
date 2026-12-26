@@ -42,6 +42,7 @@ import (
 var (
 	errSnapshotUnknown = errors.New("could not confirm job creation")
 	errSnapshotFailed  = errors.New("could not save the job configuration")
+	errSnapshotRefused = fmt.Errorf("%w: the service names a Secret that services and jobs may not use", core.ErrConflict)
 	errSnapshotChanged = fmt.Errorf("%w: the service configuration changed while creating the job, try again", core.ErrConflict)
 )
 
@@ -101,6 +102,11 @@ func (s *Service) captureConfig(ctx context.Context, app *appv1alpha1.App, job *
 			key := client.ObjectKey{Namespace: app.Namespace, Name: source}
 			if err := s.Client.Get(writeCtx, key, &secret); err != nil && !apierrors.IsNotFound(err) {
 				return errSnapshotFailed
+			}
+			// The copy would not carry the label, so it is refused here, as the
+			// operator refuses the service that names it.
+			if secret.Labels[appv1alpha1.LabelProtectedFromTenantMount] == appv1alpha1.ProtectedFromTenantMount {
+				return errSnapshotRefused
 			}
 			// Absent optional sources contribute nothing, even if created later.
 			versions[i] = secret.ResourceVersion

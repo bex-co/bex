@@ -72,12 +72,13 @@ func (p AppJobPhase) Terminal() bool {
 // run that ended on its own takes a cron run's reasons (CronRunReason*):
 // NonZeroExit, OOMKilled, Evicted, DeadlineExceeded.
 const (
-	AppJobReasonServiceNotFound    = "ServiceNotFound"
-	AppJobReasonConfigUnavailable  = "ConfigUnavailable"
-	AppJobReasonReleaseUnavailable = "ReleaseUnavailable"
-	AppJobReasonJobLost            = "JobLost"
-	AppJobReasonImagePullFailed    = "ImagePullFailed"
-	AppJobReasonCanceled           = "Canceled"
+	AppJobReasonServiceNotFound          = "ServiceNotFound"
+	AppJobReasonConfigUnavailable        = "ConfigUnavailable"
+	AppJobReasonReleaseUnavailable       = "ReleaseUnavailable"
+	AppJobReasonProtectedSecretReference = "ProtectedSecretReference"
+	AppJobReasonJobLost                  = "JobLost"
+	AppJobReasonImagePullFailed          = "ImagePullFailed"
+	AppJobReasonCanceled                 = "Canceled"
 )
 
 // AppJobFinalizer lets the operator stop a run and remove its configuration

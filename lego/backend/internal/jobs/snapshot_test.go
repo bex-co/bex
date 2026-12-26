@@ -181,3 +181,45 @@ func TestInterruptedCommandCapture(t *testing.T) {
 		})
 	}
 }
+
+// TestCaptureRefusesAProtectedSource pins that no copy is made of a Secret
+// labeled protected, whichever way the service names it, and that the job ends.
+func TestCaptureRefusesAProtectedSource(t *testing.T) {
+	for field, set := range map[string]func(*appv1alpha1.App){
+		"envFromSecret":    func(a *appv1alpha1.App) { a.Spec.EnvFromSecret = "platform" },
+		"envFromSecrets":   func(a *appv1alpha1.App) { a.Spec.EnvFromSecrets = []string{"platform"} },
+		"filesFromSecrets": func(a *appv1alpha1.App) { a.Spec.FilesFromSecrets = []string{"platform"} },
+		"pending env": func(a *appv1alpha1.App) {
+			a.Annotations = map[string]string{appv1alpha1.PendingEnvSecretAnnotation: "platform"}
+		},
+		"pending files": func(a *appv1alpha1.App) {
+			a.Annotations = map[string]string{appv1alpha1.PendingFilesSecretAnnotation: "platform"}
+		},
+	} {
+		t.Run(field, func(t *testing.T) {
+			h := newJobsHarness(t, allowAllChecker{}, set)
+			if err := h.cl.Create(t.Context(), &corev1.Secret{
+				ObjectMeta: metav1.ObjectMeta{Namespace: h.namespace, Name: "platform",
+					Labels: map[string]string{appv1alpha1.LabelProtectedFromTenantMount: appv1alpha1.ProtectedFromTenantMount}},
+				Data: map[string][]byte{"key": []byte("platform-private")},
+			}); err != nil {
+				t.Fatal(err)
+			}
+			rec := h.do(t, http.MethodPost, "/v1/services/"+jobsServiceID+"/jobs", `{"startCommand":"true"}`)
+			if rec.Code != http.StatusConflict || strings.Contains(rec.Body.String(), "platform") {
+				t.Fatalf("create = %d %s, want 409 that does not name the Secret", rec.Code, rec.Body)
+			}
+			job := h.appJobs(t)[0]
+			if row := h.store.jobs[job.Name]; row.Status != store.JobFailed || job.DeletionTimestamp.IsZero() {
+				t.Fatalf("job %s deleting=%t, want a failed job deleting", row.Status, !job.DeletionTimestamp.IsZero())
+			}
+			var copies corev1.SecretList
+			if err := h.cl.List(t.Context(), &copies, client.MatchingLabels{appv1alpha1.LabelJob: job.Name}); err != nil {
+				t.Fatal(err)
+			}
+			if len(copies.Items) != 0 {
+				t.Fatalf("the refused job has %d configuration Secrets, want none", len(copies.Items))
+			}
+		})
+	}
+}

@@ -229,16 +229,20 @@ mint_access_key() {
   printf '%s %s' "$access" "$secret"
 }
 
+# The operator refuses a service or job that names a Secret with this label
+# (LabelProtectedFromTenantMount in lego/types).
+PROTECTED_LABEL=app.bex.co/protected-from-tenant-mount
+
 install_writer_secret() {
   local namespace="$1" name="$2" shape="$3" access="$4" secret="$5" existing doc
   existing="$(kubectl -n "$namespace" get secret "$name" --ignore-not-found -o name)"
   doc="$(printf '%s\n%s\n' "$access" "$secret" | jq -cRn \
     --arg ns "$namespace" --arg name "$name" --arg shape "$shape" \
     --arg endpoint "$S3_ENDPOINT" --arg bucket "$BUCKET" --arg region "$S3_REGION" \
-    --arg iamEndpoint "$IAM_ENDPOINT" --arg policyArn "${6:-}" \
+    --arg iamEndpoint "$IAM_ENDPOINT" --arg policyArn "${6:-}" --arg protected "$PROTECTED_LABEL" \
     '[inputs] as [$access, $secret] |
     {apiVersion:"v1",kind:"Secret",type:"Opaque",
-      metadata:{namespace:$ns,name:$name,labels:{"app.kubernetes.io/managed-by":"backup-s3-credentials"}},
+      metadata:{namespace:$ns,name:$name,labels:{"app.kubernetes.io/managed-by":"backup-s3-credentials",($protected):"true"}},
       stringData:({AWS_ACCESS_KEY_ID:$access,AWS_SECRET_ACCESS_KEY:$secret}
         + if $shape == "endpoint" then
             {S3_ENDPOINT:$endpoint,S3_BUCKET:$bucket,AWS_DEFAULT_REGION:$region}
@@ -375,6 +379,9 @@ provision_tenant_store() {
      BEX_BACKUP_INSTALLED_ACCESS="$access" jq -e \
        'any(.AccessKeyMetadata[]; .AccessKeyId == env.BEX_BACKUP_INSTALLED_ACCESS and .Status == "Active")' \
        <<<"$keys" >/dev/null; then
+    # The key stays, so a Secret from before the label gets it here.
+    kubectl -n "${STORE_SECRET_NS[$store]}" label secret "${STORE_SECRET_NAME[$store]}" \
+      --overwrite "$PROTECTED_LABEL=true" >/dev/null
     verify_tenant_store "$store" "$access" "$secret"
     return
   fi
@@ -545,7 +552,9 @@ case "$COMMAND" in
         remaining+=("$store (${STORE_SECRET_NS[$store]}/${STORE_SECRET_NAME[$store]})")
       fi
     done
-    projected="$(kubectl get secrets -A -l app.bex.co/protected-from-tenant-mount=true -o json)"
+    # The stores' own Secrets, checked above, carry the label too.
+    projected="$(kubectl get secrets -A -o json \
+      -l "$PROTECTED_LABEL=true,app.kubernetes.io/managed-by!=backup-s3-credentials")"
     projected_count="$(BEX_BACKUP_ROOT_ACCESS="$ROOT_ACCESS" jq '
       [.items[]
        | select(.metadata.name == "bex-db-backup-s3" or .metadata.name == "bex-kv-backup-s3")
