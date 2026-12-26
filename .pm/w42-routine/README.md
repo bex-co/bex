@@ -52,4 +52,4 @@
 - [x] [040](done/040.md) — Mobile: a service's timeline does not say how a cron run ended, and a failed run looks like a successful one (~30m, minor) ← from the 2026-12-25 `mobile-qa` run
 - [x] [041](done/041.md) — Dashboard and mobile: log text on a colored background cannot be read (~45m, minor) ← from the 2026-12-25 `mobile-qa` run
 - [x] [042](done/042.md) — Mobile: a log view with no lines says that request logs were left out, and to search a time range the app does not have (~30m, minor) ← from the 2026-12-25 `mobile-qa` run
-- [ ] [043](043.md) — Test flake: `TestBrokerLookupClientJoinsConcurrentMisses` fails on a loaded machine, because a late lookup can send a second request (~20m, minor) ← from w42-routine/039's gate run
+- [x] [043](done/043.md) — Test flake: `TestBrokerLookupClientJoinsConcurrentMisses` fails on a loaded machine, because a late lookup can send a second request (~20m, minor) ← from w42-routine/039's gate run — **promoted 2026-12-26 to [w6/m1172](../w6/m1172/README.md)**
