@@ -1,5 +1,5 @@
 import { CombinedGraphQLErrors } from "@apollo/client/errors";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -122,6 +122,21 @@ describe("pending invite dialog", () => {
           el.textContent === "You’re officially part of Acme!",
       ),
     ).toBeVisible();
+  });
+
+  // w28-routine/008: `break-words` replaces the body's `overflow-wrap:
+  // anywhere`, and then the longest name or address is the narrowest the
+  // dialog can be: on a phone it ran past the screen.
+  it("lets a long name or address wrap anywhere instead of widening the dialog", async () => {
+    renderDialog();
+    const dialog = await screen.findByRole("dialog");
+    const shown = ["Acme", "alex@example.com", "bob@example.com"].flatMap(
+      (text) => within(dialog).getAllByText(text),
+    );
+    expect(shown).toHaveLength(5);
+    for (const element of shown) {
+      expect(element.closest(".break-words, .wrap-break-word")).toBeNull();
+    }
   });
 
   it("Go to workspace selects the joined workspace once the switcher lists it", async () => {

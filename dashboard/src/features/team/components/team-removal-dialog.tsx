@@ -206,7 +206,7 @@ function Who({
   return (
     <div className="flex items-center gap-2 rounded-md border p-3">
       <span className="flex shrink-0">{avatar}</span>
-      <span className="min-w-0 flex-1 break-words text-foreground">{name}</span>
+      <span className="min-w-0 flex-1 text-foreground">{name}</span>
       {detail ? <span className="shrink-0">{detail}</span> : null}
     </div>
   );

@@ -89,9 +89,7 @@ export function RoleChangeDialog({
                     imageURL={member.avatarURL}
                     size="small"
                   />
-                  <span className="min-w-0 break-words text-foreground">
-                    {identity}
-                  </span>
+                  <span className="min-w-0 text-foreground">{identity}</span>
                 </div>
                 <p>
                   <Trans

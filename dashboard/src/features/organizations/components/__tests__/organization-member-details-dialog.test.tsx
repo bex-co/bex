@@ -130,6 +130,15 @@ describe("OrganizationMemberDetailsDialog", () => {
     ]);
   });
 
+  // The address is truncated, which clips it to its line: at the title's
+  // default `leading-none` that cut the lower part of "y" and "g".
+  it("gives the address a line tall enough for its descenders", () => {
+    renderDetails(false, member(), {});
+    const title = screen.getByRole("heading", { name: /ada@example\.com/ });
+    expect(title).toHaveClass("leading-snug");
+    expect(title).not.toHaveClass("leading-none");
+  });
+
   // On production the section said "Loading login status…" on one line, so
   // the dialog grew from 288 to 457 px when the status landed (t007).
   it("holds each status row while the status loads", async () => {

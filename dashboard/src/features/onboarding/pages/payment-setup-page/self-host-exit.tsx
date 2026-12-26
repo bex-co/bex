@@ -165,6 +165,7 @@ export function SelfHostExit() {
             <Button
               type="button"
               variant="destructive"
+              className="h-auto min-h-9 whitespace-normal"
               disabled={!matches || busy}
               onClick={() => void handleDelete()}
             >

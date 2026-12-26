@@ -80,6 +80,20 @@ describe("SelfHostExit", () => {
     expect(exit).not.toHaveClass("shrink-0");
   });
 
+  // In Russian the confirm's label is wider than the dialog's column at 320 px.
+  it("wraps a long confirm label instead of widening the dialog", async () => {
+    const user = openDialog();
+    render(<SelfHostExit />);
+    await user.click(
+      screen.getByRole("button", { name: "Delete this account and self-host" }),
+    );
+    const confirm = screen.getByRole("button", {
+      name: "Delete account and continue",
+    });
+    expect(confirm).toHaveClass("h-auto", "min-h-9", "whitespace-normal");
+    expect(confirm).not.toHaveClass("whitespace-nowrap");
+  });
+
   it("keeps the confirm disabled until the phrase matches exactly", async () => {
     const user = openDialog();
     render(<SelfHostExit />);

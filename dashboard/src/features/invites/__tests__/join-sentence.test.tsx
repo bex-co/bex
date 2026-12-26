@@ -13,3 +13,10 @@ it.each(["signUp", "signIn"] as const)(
     expect(marks[0].textContent).toBe(name);
   },
 );
+
+// w28-routine/008: `break-words` would replace the body's `overflow-wrap:
+// anywhere`, and a long name then widens the page past a phone's screen.
+it("lets a long name wrap anywhere", () => {
+  const { container } = render(<JoinSentence action="signIn" name="Acme" />);
+  expect(container.querySelector("strong")).not.toHaveClass("break-words");
+});

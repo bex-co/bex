@@ -80,7 +80,7 @@ export function OrganizationMemberDetailsDialog({
         }}
       >
         <DialogHeader>
-          <DialogTitle className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-1 pl-0 text-left">
+          <DialogTitle className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-1 pl-0 text-left leading-snug">
             <UserAvatar
               email={member.email}
               imageURL={member.avatarDownload?.url}

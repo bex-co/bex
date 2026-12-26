@@ -34,7 +34,7 @@ export type InviteDialogInvite = {
  * catch-all, or one of bex's own explanatory keys. */
 export type InviteJoinError = "email-mismatch" | "failed" | string;
 
-const BOLD = { b: <strong className="break-words" /> };
+const BOLD = { b: <strong /> };
 
 /** How Render names the inviter (w10/m1115): the title reads their name, or
  * their email when they have none; the body reads "<name> (<email>)", or
@@ -130,7 +130,7 @@ function InviteDialogAccount({
       {email && (
         <div className="flex items-center gap-3 p-3">
           <UserAvatar email={email} />
-          <EmailText className="min-w-0 break-words">{email}</EmailText>
+          <EmailText className="min-w-0">{email}</EmailText>
         </div>
       )}
       <div className="flex flex-wrap items-center justify-between gap-2 p-3">

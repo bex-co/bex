@@ -188,6 +188,21 @@ const otherAdmin = member({
 });
 const dev = member({ userId: "usr-dev", email: "dev@example.com" });
 
+/** The address, wherever the dialog shows it, keeps the body's
+ *  `overflow-wrap: anywhere`. `break-words` would replace it, and then the
+ *  whole address is the narrowest the dialog's column can be. */
+function expectWrapsAnywhere(
+  dialog: HTMLElement,
+  address: string,
+  times: number,
+) {
+  const shown = within(dialog).getAllByText(address);
+  expect(shown).toHaveLength(times);
+  for (const element of shown) {
+    expect(element.closest(".break-words, .wrap-break-word")).toBeNull();
+  }
+}
+
 /** The table's body rows' identity cells, in order, less the avatars'
  *  monogram letters. */
 function shownEmails(): string[] {
@@ -815,6 +830,19 @@ describe("row menus and their dialogs (w10/m1107)", () => {
     expect(refetch).toHaveBeenCalled();
   });
 
+  // w28-routine/008: on a phone a long address widened the dialog past the
+  // screen.
+  it("lets a long address wrap anywhere in the Remove team member dialog", async () => {
+    teamState.members = [me, dev];
+    render(<TeamPanel />);
+
+    const user = await openMenu("dev@example.com");
+    await user.click(
+      screen.getByRole("menuitem", { name: "Remove team member" }),
+    );
+    expectWrapsAnywhere(screen.getByRole("dialog"), "dev@example.com", 2);
+  });
+
   it("leaves from your own row after Render's Leave workspace dialog", async () => {
     teamState.members = [me, otherAdmin];
     render(<TeamPanel />);
@@ -920,6 +948,14 @@ describe("role changes follow Render's dialogs (w10/m1106)", () => {
 
     await user.click(within(dialog).getByRole("button", { name: "Update" }));
     expect(changeRole).toHaveBeenCalledWith(dev, "ADMIN");
+  });
+
+  it("lets a long address wrap anywhere in the role dialog", async () => {
+    teamState.members = [me, dev];
+    render(<TeamPanel />);
+
+    await choose("dev@example.com", "Admin");
+    expectWrapsAnywhere(screen.getByRole("dialog"), "dev@example.com", 1);
   });
 
   it("asks before you step down, and warns it cannot be undone", async () => {
