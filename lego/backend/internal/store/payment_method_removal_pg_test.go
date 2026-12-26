@@ -192,6 +192,70 @@ func TestPGStorePaymentMethodRemovalWait(t *testing.T) {
 	}
 }
 
+// MonthUsage.CanPay is the payment gate's answer (AllowsPaidIntent), not
+// only a recorded removal's lock: a card Stripe reports absent
+// (SetPaymentMethodPresent(false), which stamps no lock) and a removal
+// lease in flight both refuse paid intent, so the allowance sweepers must
+// read them as unable to pay for more than the plan includes too.
+func TestPGStoreMonthUsageCanPayFollowsPaymentEligibility(t *testing.T) {
+	s, ctx := newBillingTestStore(t)
+	ws := removalWorkspace(t, s, ctx, "observed")
+	now := time.Now().UTC()
+	if err := s.UpsertUsageHourly(ctx, HourlyRow{WorkspaceID: ws, ServiceID: "srv-observed", Kind: UsageKindEgressBytes,
+		Tier: "starter", ResourceKind: ResourceKindService, WindowStart: now.Add(-72 * time.Hour), Quantity: 3600}); err != nil {
+		t.Fatal(err)
+	}
+	canPay := func() (build, egress bool) {
+		t.Helper()
+		rows, err := s.BuildSecondsByWorkspace(ctx, now.Add(-100*time.Hour), now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		i := slices.IndexFunc(rows, func(r MonthUsage) bool { return r.WorkspaceID == ws })
+		if i < 0 {
+			t.Fatalf("no build usage of %s in %+v", ws, rows)
+		}
+		build = rows[i].CanPay
+		one, err := s.EgressBytesForWorkspace(ctx, ws, now.Add(-100*time.Hour), now)
+		if err != nil || one.WorkspaceID != ws {
+			t.Fatalf("egress usage = %+v, %v", one, err)
+		}
+		return build, one.CanPay
+	}
+	if build, egress := canPay(); !build || !egress {
+		t.Fatalf("bound: build can pay %t, egress %t", build, egress)
+	}
+	if err := s.SetPaymentMethodPresent(ctx, ws, false, now); err != nil {
+		t.Fatal(err)
+	}
+	if got := paymentEligibility(t, s, ctx, ws); !got.Removed || got.AllowsPaidIntent() {
+		t.Fatalf("observed absent = %+v, want removed and refused paid intent", got)
+	}
+	if build, egress := canPay(); build || egress {
+		t.Fatalf("observed absent: build can pay %t, egress %t; want neither, as the gate refuses", build, egress)
+	}
+	if err := s.SetPaymentMethodPresent(ctx, ws, true, now); err != nil {
+		t.Fatal(err)
+	}
+	if build, egress := canPay(); !build || !egress {
+		t.Fatalf("card back: build can pay %t, egress %t", build, egress)
+	}
+	lease := now.Add(time.Minute).Truncate(time.Microsecond)
+	taken, err := s.BeginPaymentMethodRemoval(ctx, ws, lease)
+	if err != nil || !taken {
+		t.Fatalf("begin removal = %t, %v", taken, err)
+	}
+	if build, egress := canPay(); build || egress {
+		t.Fatalf("removal leased: build can pay %t, egress %t; want neither, as the gate refuses", build, egress)
+	}
+	if err := s.EndPaymentMethodRemoval(ctx, ws, lease); err != nil {
+		t.Fatal(err)
+	}
+	if build, egress := canPay(); !build || !egress {
+		t.Fatalf("removal given up: build can pay %t, egress %t", build, egress)
+	}
+}
+
 func TestPGStoreBilledSandboxes(t *testing.T) {
 	s, ctx := newBillingTestStore(t)
 	ws := removalWorkspace(t, s, ctx, "boxes")

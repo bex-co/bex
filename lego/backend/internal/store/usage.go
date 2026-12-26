@@ -1096,9 +1096,14 @@ const freeInstanceUsageRows = `
 			  AND quantity > 0 AND month = ($1::timestamptz AT TIME ZONE 'UTC')::date`
 
 // MonthUsage is one workspace's month-to-date quantity of a metered kind and
-// whether it can buy more than its plan includes: a payment method the customer
-// has not removed (RecordPaymentMethodRemoval), or comped (the outbox read's
-// selectPendingUsage applies the same rule).
+// whether it can buy more than its plan includes, by the payment gate's rule
+// (PaymentEligibility.AllowsPaidIntent): a bound payment method the customer
+// has not removed — neither by a recorded removal nor one Stripe reports
+// absent (SetPaymentMethodPresent) — with no removal running, or comped.
+// The outbox read withholds a narrower set (only a recorded removal's lock),
+// so usage already incurred on an observed-absent card still bills; the
+// allowance sweepers and the manual-resume meter read this wider rule, so
+// they stop and refuse a workspace the gate refuses.
 type MonthUsage struct {
 	WorkspaceID string
 	Quantity    int64
@@ -1203,7 +1208,7 @@ func monthUsageQuery(kind, workspaceHourly string) string {
 	}
 	return `
 		SELECT u.workspace_id, u.quantity,
-		       (t.billing_comped OR (m.payment_method_bound_at IS NOT NULL AND m.payment_method_locked_until IS NULL)), t.pipeline_spend_limit_cents
+		       (t.billing_comped OR (m.payment_method_bound_at IS NOT NULL AND m.payment_method_removed_at IS NULL AND (m.payment_method_removing_until IS NULL OR m.payment_method_removing_until <= now()))), t.pipeline_spend_limit_cents
 		FROM (
 			SELECT workspace_id, SUM(quantity)::bigint AS quantity
 			FROM (
