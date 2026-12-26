@@ -19,8 +19,10 @@ package renderlog
 import "testing"
 
 // w6/219: a root directory the checkout does not hold reads as Render's logs
-// show it (officechbusinessservices-creator/CompliCore#10, 2026-02-28), and
-// the builder's own line is told apart from a `==>` line.
+// show it (officechbusinessservices-creator/CompliCore#10, 2026-02-28). Its
+// line and a missing publish directory's are told apart from each other and
+// from the builder's own line, which the log writes with no `==>` marker
+// (w41/032).
 func TestMissingRootDirectoryReadsAsRendersLog(t *testing.T) {
 	const (
 		line = `Root directory "backend" does not exist. Verify the Root Directory configured in your service settings.`
@@ -42,8 +44,16 @@ func TestMissingRootDirectoryReadsAsRendersLog(t *testing.T) {
 			t.Errorf("IsMissingRootDirectory(%q) = true", s)
 		}
 	}
-	if !IsBuilderOutput(cd) || IsBuilderOutput(line) || IsBuilderOutput("==> Publish directory dist does not exist!") {
-		t.Error("IsBuilderOutput tells the builder's line from a `==>` line wrongly")
+	for s, want := range map[string]bool{
+		"Publish directory dist does not exist!":            true,
+		" Publish directory apps/web/out does not exist!\n": true,
+		"==> Publish directory dist does not exist!":        false,
+		line: false, cd: false,
+		"Publish directory dist could not be staged": false,
+	} {
+		if got := IsMissingPublishDirectory(s); got != want {
+			t.Errorf("IsMissingPublishDirectory(%q) = %v, want %v", s, got, want)
+		}
 	}
 }
 

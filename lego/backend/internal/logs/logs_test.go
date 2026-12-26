@@ -1360,6 +1360,14 @@ func TestClosingLinesCloseAFailedBuildAndAnExitAsRendersDo(t *testing.T) {
 				`==> Root directory "nope" does not exist. Verify the Root Directory configured in your service settings.`,
 				"builder.sh: line 51: cd: /opt/render/project/src/nope: No such file or directory",
 			}, rendersBuildFailed...)},
+		// w41/032: git's lines and bex's sentence for a failed Git LFS
+		// download, as the publish step printed them.
+		{"a publish whose Git LFS download failed", DeployProgress{Status: "build_failed",
+			FailureReason: appv1alpha1.FormatBuildFailed(appv1alpha1.PublishStep, "fatal: model.bin: smudge filter lfs failed\ncould not download the repository's Git LFS files: GitHub says the repository is over its Git LFS data quota")},
+			append([]string{
+				"fatal: model.bin: smudge filter lfs failed",
+				"could not download the repository's Git LFS files: GitHub says the repository is over its Git LFS data quota",
+			}, rendersBuildFailed...)},
 		// A row an operator recorded before w6/219 keeps the line it closed with.
 		{"an older publish's root directory that does not exist", DeployProgress{Status: "build_failed",
 			FailureReason: `the publish directory "nope/dist" does not exist in the repository at "main"`},
@@ -1479,6 +1487,55 @@ func TestNoBuildPublishOfAMissingRootDirectoryReadsAsRendersLog(t *testing.T) {
 		"==> Build failed 😞",
 		rendersTroubleshoot,
 	}
+	got := make([]string, len(entries))
+	for i, e := range entries {
+		got[i] = e.Message
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("build log = %q, want %q", got, want)
+	}
+}
+
+// TestNoBuildPublishOfAFailedGitLFSDownloadReadsAsABuildsLog is w41/032
+// through a read: a static site with no build command whose checkout could
+// not download a Git LFS file reads Render's first clone line, then git's own
+// lines and bex's sentence as the step printed them, then the verdict and
+// troubleshooting line, as a build's log on the same commit reads. Its
+// checkout never finished, so no `Checking out commit` or `Empty build
+// command` comes between.
+func TestNoBuildPublishOfAFailedGitLFSDownloadReadsAsABuildsLog(t *testing.T) {
+	const (
+		commit = "4b399e3bd8e0af88da4a16bd20bcb827e78dda3b"
+		said   = `could not download the repository's Git LFS files: a file this commit stores in Git LFS does not exist on GitHub: "model.bin"`
+	)
+	git := []string{
+		"Downloading model.bin (12 B)",
+		"Error downloading object: model.bin (ad45bbf): Smudge error: Error downloading model.bin (ad45bbf): [ad45bbf] Object does not exist on the server: [404] Object does not exist on the server",
+		"Errors logged to '/work/.git/lfs/logs/20261225T212557.607358.log'.",
+		"Use `git lfs logs last` to view the log.",
+		"error: external filter 'git-lfs filter-process' failed",
+		"fatal: model.bin: smudge filter lfs failed",
+	}
+	app := sampleApp("site")
+	app.Spec.Type, app.Spec.Repo = appv1alpha1.TypeStaticSite, "https://github.com/x/site"
+	svc := newService(nil, app)
+	svc.History = func(context.Context, string, LogQuery) ([]LogEntry, error) { return nil, nil }
+	failed := inFlightDeploy()
+	failed.Status, failed.Built, failed.Commit, failed.Repo, failed.Branch = "build_failed", true, commit, app.Spec.Repo, "main"
+	failed.CloneLines = appv1alpha1.CloneLinesNarration
+	failed.CloneStartedAt = failed.StartedAt
+	failed.FailureReason = appv1alpha1.FormatBuildFailed(appv1alpha1.PublishStep, strings.Join(append(slices.Clone(git), said), "\n"))
+	failed.FinishedAt = failed.StartedAt.Add(20 * time.Second)
+	svc.DeployProgress = func(context.Context, string, time.Time) ([]DeployProgress, error) {
+		return []DeployProgress{failed}, nil
+	}
+	entries, err := svc.QueryLogs(context.Background(), LogQuery{App: "site", Types: []string{LogTypeBuild},
+		Since: failed.CreatedAt, End: failed.FinishedAt})
+	if err != nil {
+		t.Fatalf("QueryLogs: %v", err)
+	}
+	want := append(append([]string{"==> Build queued", renderlog.BuildShell.Line("Cloning from https://github.com/x/site")}, git...),
+		said, "==> Build failed 😞", rendersTroubleshoot)
 	got := make([]string, len(entries))
 	for i, e := range entries {
 		got[i] = e.Message

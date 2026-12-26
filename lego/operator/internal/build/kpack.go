@@ -239,7 +239,7 @@ func observeKpackImage(ctx context.Context, o Options, cur *unstructured.Unstruc
 			// the composed failure reason keeps showing it (w6/m123).
 			msg := kpackFailureMessage(ctx, o.Client, cur, condition)
 			return Observation{Phase: PhaseFailed, Message: msg,
-				FailedStep: "buildpack build", Tail: failureTail(msg)}, nil
+				FailedStep: "buildpack build", Tail: execution.FailureTail(msg)}, nil
 		}
 	}
 	return Observation{Phase: PhaseBuilding}, nil

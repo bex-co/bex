@@ -42,7 +42,8 @@ import (
 // publish's clone checked out, Render's `==> Empty build command; skipping
 // build` follows, before the publish step's failure or the live line; a
 // clone still running, a fetch failure, a cancel, a build and a root
-// directory the checkout did not hold (w6/219) write none.
+// directory the checkout did not hold (w6/219) write none, and a checkout a
+// Git LFS download failed (w41/032) writes neither line.
 func TestProgressLinesFollowHowTheReleaseWasCloned(t *testing.T) {
 	const (
 		repo   = "https://github.com/bex-co/hello-go.git"
@@ -55,6 +56,8 @@ func TestProgressLinesFollowHowTheReleaseWasCloned(t *testing.T) {
 	empty := "\x1b[34m\x1b[1m==>\x1b(B\x1b[m \x1b[1mEmpty build command; skipping build\x1b(B\x1b[m"
 	missingDir := appv1alpha1.FormatBuildFailed(appv1alpha1.PublishStep, "Publish directory dist does not exist!")
 	missingRoot := appv1alpha1.FormatBuildFailed(appv1alpha1.PublishStep, renderlog.MissingRootDirectory("web")+"\n"+renderlog.RootDirectoryCdFailure("web"))
+	lfsFailed := appv1alpha1.FormatBuildFailed(appv1alpha1.PublishStep, "fatal: model.bin: smudge filter lfs failed\n"+
+		`could not download the repository's Git LFS files: a file this commit stores in Git LFS does not exist on GitHub: "model.bin"`)
 	// The native static build's own check, whose line its build log carries.
 	handedOverMissingDir := appv1alpha1.FormatBuildFailed("publish directory", "Publish directory dist does not exist!")
 	row := func(writer, status, reason, sha string) DeployProgress {
@@ -95,6 +98,10 @@ func TestProgressLinesFollowHowTheReleaseWasCloned(t *testing.T) {
 			row(appv1alpha1.CloneLinesNarration, "build_failed", missingRoot, commit), []string{cloning, checkout}},
 		"a direct publish since replaced": {appv1alpha1.TypeStaticSite,
 			row(appv1alpha1.CloneLinesNarration, "deactivated", "", commit), []string{cloning, checkout, empty}},
+		// w41/032: the checkout stopped on a Git LFS download, so it checked
+		// nothing out, whatever the publish step said.
+		"a direct publish whose Git LFS download failed": {appv1alpha1.TypeStaticSite,
+			row(appv1alpha1.CloneLinesNarration, "build_failed", lfsFailed, commit), []string{cloning}},
 		"a direct publish that could not fetch": {appv1alpha1.TypeStaticSite,
 			row(appv1alpha1.CloneLinesNarration, "build_failed", `could not fetch "nope" from this service's repository`, commit), []string{cloning}},
 		// w3-routine/259: a clone narrates its start once the row records it.

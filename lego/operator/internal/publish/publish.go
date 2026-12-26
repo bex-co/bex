@@ -667,15 +667,6 @@ const installHandoverExit = 67
 // EX_DATAERR, which no tool the steps run exits with either.
 const missingDirectoryExit = 65
 
-// Render's sentence for a static site's publish directory that does not
-// exist, naming the path as configured: `Publish directory <dir> does not
-// exist!`, after its build command (w8/291) or with none (w8/395). The publish
-// steps and the native build's check print it around the path.
-const (
-	MissingDirectoryHead = "Publish directory "
-	MissingDirectoryEnd  = " does not exist!"
-)
-
 // failUserSource is the clone script's fail() call for a user-source failure.
 var failUserSource = "fail " + strconv.Itoa(userSourceExit)
 
@@ -683,8 +674,11 @@ var failUserSource = "fail " + strconv.Itoa(userSourceExit)
 // the first container of the Job's pods that terminated non-zero, or "" when
 // nothing usable is recorded. A failure the tenant's source caused (exit
 // userSourceExit) returns just what the step said, with no container name or
-// exit code, and reports userErr. A step beside the staging step that exited
-// stagesignal.NotStagedExit only waited for a site that never came: the
+// exit code, and reports userErr; when it said more than one line, its output
+// and then its sentence (a failed Git LFS download's, w41/032), it reads as
+// the build's own failure with those lines as the publish step's output, cut
+// to their end so the sentence survives. A step beside the staging step that
+// exited stagesignal.NotStagedExit only waited for a site that never came: the
 // staging step's own failure is read instead, and with none recorded (it
 // never ran, its image unpulled) the staging step's fallback sentence. A root or publish directory that does not
 // exist (exit missingDirectoryExit) reads as the build's own failure, with
@@ -710,6 +704,9 @@ func failedContainerDetail(pods []corev1.Pod) (detail string, userErr bool) {
 			said := strings.TrimSpace(term.Message)
 			if said == "" {
 				said = stepFailureFallback(cs.Name)
+			}
+			if term.ExitCode == userSourceExit && strings.Contains(said, "\n") {
+				return appv1alpha1.FormatBuildFailed(appv1alpha1.PublishStep, execution.FailureTail(said)), true
 			}
 			// The detail is copied onto the deploy row's failure_reason
 			// text column, which Postgres refuses to hold NUL or invalid
@@ -1220,7 +1217,7 @@ func extractContainer(o Options, beside bool) corev1.Container {
 	if beside {
 		script += stagesignal.Open(signals)
 	}
-	script += `if [ ! -d "$PUBLISH_PATH" ]; then printf '` + MissingDirectoryHead + `%s` + MissingDirectoryEnd + `\n' "$PUBLISH_PATH" > /dev/termination-log; exit ` + strconv.Itoa(missingDirectoryExit) + `; fi
+	script += `if [ ! -d "$PUBLISH_PATH" ]; then printf '` + renderlog.MissingPublishDirectoryHead + `%s` + renderlog.MissingPublishDirectoryEnd + `\n' "$PUBLISH_PATH" > /dev/termination-log; exit ` + strconv.Itoa(missingDirectoryExit) + `; fi
 cp -a "$PUBLISH_PATH"/. ` + outMount + `/
 ! command -v find >/dev/null 2>&1 || ` + execution.PruneGitMetadata(outMount+"/")
 	mounts := []corev1.VolumeMount{{Name: outVolume, MountPath: outMount}}
@@ -1273,12 +1270,15 @@ var directSubmodules = execution.GitSubmoduleUpdate(directGitLimit,
 // directCheckout checks the fetched commit out with the fetch's options, so
 // its Git LFS files download with the clone's credential, over HTTPS, as
 // Render's clone downloads them (w41/m12). An LFS failure names its cause in
-// this operator's words and never quotes git, whose output may name the
-// signed link it was given: one retrying cannot change is the tenant's
-// source, a network fault or the time limit the platform's, which the Job's
-// second attempt retries.
+// this operator's words: one retrying cannot change is the tenant's source, a
+// network fault or the time limit the platform's, which the Job's second
+// attempt retries. The tenant's also says git's own lines above that
+// sentence, as a build's log shows them (w41/032): this step's stderr reaches
+// no log, so the deploy log writes them from the failure reason
+// (failedContainerDetail). They came through bex_within, which leaves out each
+// URL's credentials and query, so not the signed link a failed download names.
 var directCheckout = execution.GitLFSCheckout(directGitLimit,
-	failUserSource+` "$bex_lfs_said"`,
+	failUserSource+` ${bex_said:+"$bex_said"} "$bex_lfs_said"`,
 	`fail "$bex_checkout_rc" "$bex_lfs_said"`,
 	`printf '%s\n' "$bex_said" >&2; fail "$bex_checkout_rc" "fetched \"$REF\" but could not check it out"`)
 
@@ -1308,7 +1308,7 @@ contained() { case "$(pwd -P)/" in "$checkout"/*) ;; *) ` + failUserSource + ` "
 cd "/work/$ROOT_DIR" || fail ` + strconv.Itoa(missingDirectoryExit) + ` "` + doubleQuoted(renderlog.MissingRootDirectory("$ROOT_DIR")) + `" "` + doubleQuoted(renderlog.RootDirectoryCdFailure("$ROOT_DIR")) + `"
 contained "root directory" "$ROOT_DIR"
 if [ -n "$INSTALL_HANDOVER" ] && { [ -f package.json ] || [ -f Gemfile ]; }; then fail ` + strconv.Itoa(installHandoverExit) + ` "the root directory holds a dependency manifest, so the site builds to install its dependencies"; fi
-cd "/work/$SRC_DIR" || fail ` + strconv.Itoa(missingDirectoryExit) + ` "` + MissingDirectoryHead + `$PUBLISH_PATH` + MissingDirectoryEnd + `"
+cd "/work/$SRC_DIR" || fail ` + strconv.Itoa(missingDirectoryExit) + ` "` + renderlog.MissingPublishDirectoryHead + `$PUBLISH_PATH` + renderlog.MissingPublishDirectoryEnd + `"
 contained "publish directory" "$PUBLISH_PATH"`
 
 // doubleQuoted is text as the inside of a double-quoted shell word: its

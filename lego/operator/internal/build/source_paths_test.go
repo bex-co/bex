@@ -22,6 +22,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/bex-co/bex/lego/operator/internal/execution"
 )
 
 // runSourceChecks executes the clone script's post-checkout path checks (the
@@ -154,7 +156,7 @@ func TestCloneFailsAMissingRootDirectoryInRendersLines(t *testing.T) {
 		if code != ExitTenantError || out != tc.want {
 			t.Errorf("%s rootDir %q: exit %d\n%s\nwant ExitTenantError with\n%s", tc.o.Builder, tc.o.RootDir, code, out, tc.want)
 		}
-		if tail := failureTail(buildkitFailureSummary(unmarked(out))); tail != strings.TrimPrefix(tc.want, plainMarker) {
+		if tail := execution.FailureTail(buildkitFailureSummary(unmarked(out))); tail != strings.TrimPrefix(tc.want, plainMarker) {
 			t.Errorf("%s rootDir %q: failure tail %q", tc.o.Builder, tc.o.RootDir, tail)
 		}
 	}
@@ -197,7 +199,7 @@ func TestCloneFailsAMissingDockerfileInRendersLines(t *testing.T) {
 			t.Errorf("rootDir %q dockerfilePath %q: exit %d\n%s\nwant ExitTenantError with\n%s", tc.o.RootDir, tc.o.DockerfilePath, code, out, renders(tc.name))
 		}
 		// The failure reason carries the same lines, BuildKit's verdict last.
-		if tail := failureTail(buildkitFailureSummary(out)); tail != renders(tc.name) {
+		if tail := execution.FailureTail(buildkitFailureSummary(out)); tail != renders(tc.name) {
 			t.Errorf("rootDir %q dockerfilePath %q: failure tail %q", tc.o.RootDir, tc.o.DockerfilePath, tail)
 		}
 	}

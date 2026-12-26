@@ -38,7 +38,8 @@ import (
 
 // clone_lfs_test.go is w41/m12's direct-publish half: a static site published
 // straight from its repository gets its Git LFS files, and a failed download
-// names its cause in this operator's words, never git's.
+// names its cause in this operator's words, under git's own lines when the
+// cause is the tenant's (w41/032).
 
 const lfsToken = "ghs_w41m12siteToken"
 
@@ -88,11 +89,15 @@ func TestDirectPublishStagesGitLFSFiles(t *testing.T) {
 	}
 }
 
-// Each failed LFS download names its cause in this operator's words, never
-// quoting git, whose output names the signed link it was given. What a
+// Each failed LFS download names its cause in this operator's words. What a
 // retry cannot change is the tenant's source (userSourceExit, which the pod
-// failure policy fails at once); a network fault or the time limit is the
-// platform's, which the Job's second attempt retries.
+// failure policy fails at once), and the message says git's own lines above
+// the sentence, as a build's log shows them (w41/032): this step's stderr
+// reaches no log, so the deploy log writes them from the failure reason. A
+// network fault or the time limit is the platform's, which the Job's second
+// attempt retries, and says the sentence alone. No message holds a carriage
+// return or a blank line of git's, the signed link the download was given or
+// the clone's credential.
 func TestDirectPublishNamesTheCauseOfAFailedGitLFSDownload(t *testing.T) {
 	const head = "could not download the repository's Git LFS files: "
 	for _, tc := range []struct {
@@ -100,12 +105,16 @@ func TestDirectPublishNamesTheCauseOfAFailedGitLFSDownload(t *testing.T) {
 		lfs  githubtest.LFS
 		code int
 		said string
+		git  []string // git's own lines above the sentence, in order
 	}{
-		{"over the quota", githubtest.OverQuota, userSourceExit, head + "GitHub says the repository is over its Git LFS data quota"},
-		{"missing object", githubtest.Missing, userSourceExit, head + `a file this commit stores in Git LFS does not exist on GitHub: "public/hero.png"`},
-		{"refused credential", githubtest.Refused, userSourceExit, head + "GitHub refused access to them — check that bex still has access to the repository"},
-		{"network fault", githubtest.Unreachable, 128, head + "the connection to GitHub failed"},
-		{"stalled download", githubtest.Stalled, 124, head + "the download did not finish within " + strconv.Itoa(int(directGitLimit/time.Minute)) + " minutes"},
+		{"over the quota", githubtest.OverQuota, userSourceExit, head + "GitHub says the repository is over its Git LFS data quota",
+			[]string{"Error downloading object: public/hero.png (", "This repository is over its data quota", "fatal: public/hero.png: smudge filter lfs failed"}},
+		{"missing object", githubtest.Missing, userSourceExit, head + `a file this commit stores in Git LFS does not exist on GitHub: "public/hero.png"`,
+			[]string{"Error downloading object: public/hero.png (", "Object does not exist on the server", "fatal: public/hero.png: smudge filter lfs failed"}},
+		{"refused credential", githubtest.Refused, userSourceExit, head + "GitHub refused access to them — check that bex still has access to the repository",
+			[]string{"Error downloading object: public/hero.png (", "Git credentials for https://github.com/octo/site not found", "fatal: public/hero.png: smudge filter lfs failed"}},
+		{"network fault", githubtest.Unreachable, 128, head + "the connection to GitHub failed", nil},
+		{"stalled download", githubtest.Stalled, 124, head + "the download did not finish within " + strconv.Itoa(int(directGitLimit/time.Minute)) + " minutes", nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -115,8 +124,25 @@ func TestDirectPublishNamesTheCauseOfAFailedGitLFSDownload(t *testing.T) {
 			}
 			_, msg, code, took := lfsSite(t, "https://github.com/octo/site", lfsToken, tc.lfs, limit)
 			// git-lfs's own stall timeout is 30 s.
-			if code != tc.code || msg != tc.said || tc.lfs == githubtest.Stalled && took > limit+20*time.Second {
-				t.Errorf("exit %d after %s, message %q; want %d, %q", code, took, msg, tc.code, tc.said)
+			if code != tc.code || tc.lfs == githubtest.Stalled && took > limit+20*time.Second {
+				t.Errorf("exit %d after %s, message %q; want %d", code, took, msg, tc.code)
+			}
+			git, ok := strings.CutSuffix(msg, tc.said)
+			if !ok || tc.git == nil && git != "" {
+				t.Fatalf("message %q; want it to end with %q, alone for a platform fault", msg, tc.said)
+			}
+			rest := git
+			for _, line := range tc.git {
+				i := strings.Index(rest, line)
+				if i < 0 {
+					t.Fatalf("message %q lost git's %q above the sentence, or has it out of order", msg, line)
+				}
+				rest = rest[i+len(line):]
+			}
+			for _, kept := range []string{"\r", "\n\n", lfsToken, githubtest.SignedQuery, "X-Amz"} {
+				if strings.Contains(msg, kept) {
+					t.Errorf("message holds %q:\n%s", kept, msg)
+				}
 			}
 		})
 	}

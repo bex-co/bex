@@ -107,11 +107,13 @@ func LimitSeconds(limit time.Duration) string {
 // retry cannot change (the repository over its LFS quota on GitHub, an LFS
 // object missing there, access refused), transient for a network fault or the
 // time limit, and other for a checkout that failed without an LFS download
-// failing, where "$bex_said" is git's own output less its progress meters, so
-// a failure reason does not open with them, and "$bex_checkout_rc" its status.
-// For tenant and transient git's whole output has already gone to stderr, so
-// the log keeps git's own smudge error as Render's does (community.render.com
-// thread 21668). git-lfs 3.7.0's messages, against GitHub's batch API answers
+// failing. Each statement reads "$bex_said", git's own output less its
+// progress meters and blank lines, so a failure reason does not open with
+// them, and "$bex_checkout_rc", its status. For tenant and transient git's
+// whole output has already gone to stderr, so a build's log keeps git's own
+// smudge error as Render's does (community.render.com thread 21668); a direct
+// publish, whose stderr reaches no log, quotes "$bex_said" instead (w41/032).
+// git-lfs 3.7.0's messages, against GitHub's batch API answers
 // (w41/m12/t001).
 func GitLFSCheckout(limit time.Duration, tenant, transient, other string) string {
 	minutes := strconv.Itoa(int(limit / time.Minute))
@@ -136,11 +138,11 @@ func GitLFSCheckout(limit time.Duration, tenant, transient, other string) string
     *) bex_lfs_class= ;;
   esac
   [ -z "$bex_lfs_class" ] || printf '%s\n' "$bex_said" >&2
+  bex_said="$(printf '%s\n' "$bex_said" | tr '\r' '\n' | grep -Ev '^((Updating files|Filtering content): +[0-9]+% \(.*)?$' || :)"
   case "$bex_lfs_class" in
     tenant) ` + tenant + ` ;;
     transient) ` + transient + ` ;;
-    *) bex_said="$(printf '%s\n' "$bex_said" | tr '\r' '\n' | grep -Ev '^(Updating files|Filtering content): +[0-9]+% \(' || :)"
-      ` + other + ` ;;
+    *) ` + other + ` ;;
   esac
 }
 [ -z "$bex_said" ] || printf '%s\n' "$bex_said" >&2

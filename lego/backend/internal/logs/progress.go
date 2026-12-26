@@ -814,9 +814,10 @@ func directCloneSettled(d DeployProgress) bool {
 // cloneCheckedOut reports whether a direct publish's row shows its clone
 // checked the commit out: the row records when, or the deploy went on to
 // publish, or failed on a root or publish directory the checkout did not hold
-// (appv1alpha1.PublishOutput).
+// (missingDirectory).
 // A clone still running, one that failed on the tenant's source (a branch or
-// commit it could not fetch among them) and a cancel say nothing about it.
+// commit it could not fetch, or a Git LFS download its checkout failed on,
+// w41/032, among them) and a cancel say nothing about it.
 // An update failure before the clone checked out (infrastructure that killed
 // the publish first) recorded no checkout moment, and the log must not
 // narrate a checkout that never ran; a failure after it recorded when it did.
@@ -828,18 +829,39 @@ func cloneCheckedOut(d DeployProgress) bool {
 	case deployStatusCreated, deployStatusQueued, deployStatusBuildInProgress, deployStatusCanceled, "update_failed":
 		return false
 	case "build_failed":
-		_, ok := appv1alpha1.PublishOutput(strings.TrimSpace(d.FailureReason))
-		return ok
+		return missingDirectory(d)
 	}
 	return true
+}
+
+// missingDirectory reports a direct publish that failed on a root or publish
+// directory its checkout did not hold (w6/219, w8/395).
+func missingDirectory(d DeployProgress) bool {
+	return missingDirectoryLine(publishFailureLine(d))
 }
 
 // missingRootDirectory reports a direct publish that failed on a root
 // directory its checkout did not hold, in Render's line (w6/219).
 func missingRootDirectory(d DeployProgress) bool {
+	return renderlog.IsMissingRootDirectory(publishFailureLine(d))
+}
+
+// publishFailureLine is the first line a direct publish's failing step said
+// (appv1alpha1.PublishOutput), "" for any other failure.
+func publishFailureLine(d DeployProgress) string {
 	output, ok := appv1alpha1.PublishOutput(strings.TrimSpace(d.FailureReason))
+	if !ok {
+		return ""
+	}
 	first, _, _ := strings.Cut(output, "\n")
-	return ok && renderlog.IsMissingRootDirectory(first)
+	return first
+}
+
+// missingDirectoryLine reports Render's line for a root or publish directory
+// that does not exist, its marker dropped: the publish step's only lines
+// Render's log writes as narration.
+func missingDirectoryLine(line string) bool {
+	return renderlog.IsMissingRootDirectory(line) || renderlog.IsMissingPublishDirectory(line)
 }
 
 func buildingFromLine(repo, branch, commit string) string {
@@ -1654,7 +1676,9 @@ func primaryURLLines(d DeployProgress) []string {
 // failing step said comes first, as Render's log carries `==> Publish
 // directory <dir> does not exist!` before its verdict (EthanM32122/cloaket#1;
 // w8/395), or `==> Root directory "<dir>" does not exist. …` and its
-// builder's line (w6/219). A build's own output is in the log already, but
+// builder's line (w6/219), or git's own smudge error and bex's sentence for a
+// Git LFS download the checkout failed on, as a build's log shows them
+// (w41/032). A build's own output is in the log already, but
 // the output of one that ran out of memory stops where the kernel killed it,
 // so its reason, Render's "Ran out of memory (used over 8GB) while building
 // your code", comes first too (w33/m590).
@@ -1811,16 +1835,19 @@ func terminalLines(status, serviceType, reason string) []string {
 }
 
 // publishOutputLines is what a static site's publish step said, each line as
-// Render's log writes it: a narration line, but for the line Render's builder
-// writes itself, which carries no marker (renderlog.IsBuilderOutput, w6/219).
+// Render's log writes it: Render's own lines for a root or publish directory
+// that does not exist as narration lines, and every other line as the step
+// printed it, with no marker, as a build's log carries its output: the line
+// Render's builder writes after a missing root directory (w6/219), and git's
+// own lines over bex's sentence for a failed Git LFS download (w41/032).
 func publishOutputLines(output string) []string {
 	var out []string
 	for _, line := range strings.Split(output, "\n") {
-		if renderlog.IsBuilderOutput(line) {
-			out = append(out, strings.TrimSpace(line))
-			continue
+		if shown := unmarked(line); missingDirectoryLine(shown) {
+			out = append(out, "==> "+shown)
+		} else if line = strings.TrimSpace(line); line != "" {
+			out = append(out, line)
 		}
-		out = append(out, narrated([]string{line})...)
 	}
 	return out
 }

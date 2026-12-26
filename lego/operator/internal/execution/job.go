@@ -19,7 +19,9 @@ package execution
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -142,4 +144,33 @@ func JobFailedAt(j *batchv1.Job) time.Time {
 		}
 	}
 	return time.Time{}
+}
+
+// FailureTailBytes bounds how much of a failing container's output enters a
+// tenant-facing failure reason. The termination message itself is already
+// capped at the container's share of the pod's 12 KiB (at most 4 KiB); the
+// failure reason is a sentence surfaced on the deploy row, the dashboard and
+// the failure email, so it keeps only the end: errors conclude output, they
+// don't open it.
+const FailureTailBytes = 800
+
+// FailureTail is the end of msg, a failing container's output, as a failure
+// reason carries it: at most FailureTailBytes, without the partial line a byte
+// cut leaves at its start. The reason is copied onto the deploy row's
+// failure_reason text column, which Postgres refuses to hold NUL or invalid
+// UTF-8, so both are dropped before any cut (core.BoundText's rule in bex-api).
+func FailureTail(msg string) string {
+	msg = strings.ToValidUTF8(strings.ReplaceAll(msg, "\x00", ""), "")
+	msg = strings.TrimSpace(msg)
+	if len(msg) <= FailureTailBytes {
+		return msg
+	}
+	msg = msg[len(msg)-FailureTailBytes:]
+	if i := strings.IndexByte(msg, '\n'); i >= 0 && i < len(msg)-1 {
+		msg = msg[i+1:] // drop the partial first line the cut left behind
+	}
+	for len(msg) > 0 && !utf8.RuneStart(msg[0]) {
+		msg = msg[1:]
+	}
+	return msg
 }

@@ -265,7 +265,7 @@ func kpackSourceDigest(ctx context.Context, o Options, jobName string) (string, 
 			}
 			digest := strings.TrimSpace(t.Message)
 			if !registry.IsDigest(digest) {
-				return "", len(pods), fmt.Errorf("the source push of pod %s reported %q, not a digest", pods[i].Name, failureTail(digest))
+				return "", len(pods), fmt.Errorf("the source push of pod %s reported %q, not a digest", pods[i].Name, execution.FailureTail(digest))
 			}
 			return digest, len(pods), nil
 		}

@@ -34,7 +34,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -1168,8 +1167,9 @@ type Observation struct {
 	// failed container was found.
 	FailedStep string
 	// Tail is the failing container's own captured output (bounded; see
-	// failureTail) from the termination message captureFailureTail arranges.
-	// Empty when unavailable — the failure message must stand without it.
+	// execution.FailureTail) from the termination message captureFailureTail
+	// arranges. Empty when unavailable — the failure message must stand
+	// without it.
 	Tail string
 	// PlatformFetch is the fetch a native build's failed step was making when
 	// it fetched something bex supplies (platformFetchFailure); nil otherwise.
@@ -1650,7 +1650,7 @@ func failureDetail(o Options, pods []corev1.Pod) Observation {
 			detail = Observation{FailedStep: cmp.Or(buildStepNames[cs.Name], cs.Name)}
 			ran, said := phaseExit(t.Message)
 			msg, failed := nativeCommandFailure(said)
-			detail.Tail = failureTail(buildkitFailureSummary(msg))
+			detail.Tail = execution.FailureTail(buildkitFailureSummary(msg))
 			detail.ExitCode = failureExit(cs.Name, t, failed, ran)
 			if cs.Name != buildkitPhase {
 				continue
@@ -1893,32 +1893,6 @@ func buildkitFailureSummary(msg string) string {
 	}
 	out := append(append([]string{}, body...), lines[closing+1:]...)
 	return strings.TrimSpace(strings.Join(out, "\n"))
-}
-
-// failureTailBytes bounds how much of the failing container's output enters
-// the tenant-facing failure reason. The termination message itself is already
-// capped at the phase's share of the pod's 12 KiB (at most 4 KiB); the failure reason is a sentence
-// surfaced on the deploy row, the dashboard, and the failure email, so it
-// keeps only the end — errors conclude output, they don't open it.
-const failureTailBytes = 800
-
-func failureTail(msg string) string {
-	// The tail is copied onto the deploy row's failure_reason text column,
-	// which Postgres refuses to hold NUL or invalid UTF-8: make it storable
-	// before any cut (core.BoundText's rule in bex-api), under the cap too.
-	msg = strings.ToValidUTF8(strings.ReplaceAll(msg, "\x00", ""), "")
-	msg = strings.TrimSpace(msg)
-	if len(msg) <= failureTailBytes {
-		return msg
-	}
-	msg = msg[len(msg)-failureTailBytes:]
-	if i := strings.IndexByte(msg, '\n'); i >= 0 && i < len(msg)-1 {
-		msg = msg[i+1:] // drop the partial first line the cut left behind
-	}
-	for len(msg) > 0 && !utf8.RuneStart(msg[0]) {
-		msg = msg[1:]
-	}
-	return msg
 }
 
 // jobNameLabel is the label the Job controller stamps on every pod it creates.

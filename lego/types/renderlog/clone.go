@@ -64,20 +64,28 @@ func IsMissingRootDirectory(line string) bool {
 	return strings.HasPrefix(line, missingRootDirectoryHead) && strings.HasSuffix(line, missingRootDirectoryEnd)
 }
 
-// rootDirectoryCdHead opens RootDirectoryCdFailure: Render's native builder's
-// own shell error, with no `==>` marker.
-const rootDirectoryCdHead = "builder.sh: line 51: cd: "
+// Render's line for a static site's publish directory that does not exist,
+// naming the directory as configured: `==> Publish directory <dir> does not
+// exist!`, after its build command (w8/291) or with none (w8/395,
+// EthanM32122/cloaket#1). The publish Job's steps and a native build's check
+// print it around the directory.
+const (
+	MissingPublishDirectoryHead = "Publish directory "
+	MissingPublishDirectoryEnd  = " does not exist!"
+)
 
-// RootDirectoryCdFailure is the line Render's native builder writes after
-// MissingRootDirectory, when its `cd` into dir under the checkout fails.
-func RootDirectoryCdFailure(dir string) string {
-	return rootDirectoryCdHead + "/opt/render/project/src/" + dir + ": No such file or directory"
+// IsMissingPublishDirectory reports a missing publish directory's line, its
+// marker dropped.
+func IsMissingPublishDirectory(line string) bool {
+	line = strings.TrimSpace(line)
+	return strings.HasPrefix(line, MissingPublishDirectoryHead) && strings.HasSuffix(line, MissingPublishDirectoryEnd)
 }
 
-// IsBuilderOutput reports a line Render's builder writes itself, which its
-// log shows with no `==>` marker: RootDirectoryCdFailure.
-func IsBuilderOutput(line string) bool {
-	return strings.HasPrefix(strings.TrimSpace(line), rootDirectoryCdHead)
+// RootDirectoryCdFailure is the line Render's native builder writes after
+// MissingRootDirectory, when its `cd` into dir under the checkout fails: its
+// own shell error, with no `==>` marker.
+func RootDirectoryCdFailure(dir string) string {
+	return "builder.sh: line 51: cd: /opt/render/project/src/" + dir + ": No such file or directory"
 }
 
 // CloneURL is the address `==> Cloning from` names for repo: its https form,

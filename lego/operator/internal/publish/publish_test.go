@@ -33,6 +33,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
+	"github.com/bex-co/bex/lego/operator/internal/execution"
 	"github.com/bex-co/bex/lego/operator/internal/identity"
 	"github.com/bex-co/bex/lego/types/renderlog"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
@@ -933,6 +934,30 @@ func TestMissingPublishDirectoryIsAUserSourceError(t *testing.T) {
 	killed := failedPublishObservation(t, cloneStep, 137, "")
 	if killed.UserError || !strings.Contains(killed.Message, "(exit 137)") {
 		t.Errorf("killed clone = %+v, want an unflagged platform message", killed)
+	}
+}
+
+// w41/032: a direct publish whose Git LFS download failed on the tenant's
+// source says git's own lines and then its sentence. It reads as the build's
+// own failure with those lines as the publish step's output, so the deploy's
+// log writes them above Render's verdict as a build's log shows them. Output
+// past the reason's bound keeps its end, whole lines and the sentence.
+func TestAFailedGitLFSDownloadSaysGitsLinesAsThePublishStepsOutput(t *testing.T) {
+	const said = `could not download the repository's Git LFS files: a file this commit stores in Git LFS does not exist on GitHub: "model.bin"`
+	const git = "Downloading model.bin (12 B)\n" +
+		"Error downloading object: model.bin (ad45bbf): Smudge error: Error downloading model.bin (ad45bbf): [ad45bbf] Object does not exist on the server: [404] Object does not exist on the server\n" +
+		"error: external filter 'git-lfs filter-process' failed\n" +
+		"fatal: model.bin: smudge filter lfs failed"
+	obs := failedPublishObservation(t, cloneStep, userSourceExit, git+"\n"+said+"\n")
+	if output, ok := appv1alpha1.PublishOutput(obs.Message); !obs.UserError || !appv1alpha1.IsBuildFailed(obs.Message) || !ok || output != git+"\n"+said {
+		t.Errorf("observation = %+v, want the publish step's build failure saying git's lines and then %q, flagged as a user error", obs, said)
+	}
+
+	many := strings.Repeat("Downloading asset.bin (1.2 MB)\n", 100) + git + "\n" + said
+	obs = failedPublishObservation(t, cloneStep, userSourceExit, many)
+	output, ok := appv1alpha1.PublishOutput(obs.Message)
+	if !ok || !obs.UserError || len(output) > execution.FailureTailBytes || !strings.HasSuffix(output, git+"\n"+said) || !strings.HasPrefix(output, "Downloading asset.bin (1.2 MB)\n") {
+		t.Errorf("long output read as %q (%d bytes); want its whole last lines within %d bytes, ending with git's error and the sentence", output, len(output), execution.FailureTailBytes)
 	}
 }
 

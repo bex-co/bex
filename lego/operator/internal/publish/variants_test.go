@@ -28,6 +28,7 @@ import (
 
 	"github.com/bex-co/bex/lego/operator/internal/identity"
 	"github.com/bex-co/bex/lego/operator/internal/stagesignal"
+	"github.com/bex-co/bex/lego/types/renderlog"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
@@ -440,8 +441,8 @@ func TestAStagingStepBesideTheUploadFailsUnderItsOwnName(t *testing.T) {
 		want    string
 		userErr bool
 	}{
-		"no publish directory": {ended(extractStep, missingDirectoryExit, MissingDirectoryHead+"out"+MissingDirectoryEnd),
-			appv1alpha1.FormatBuildFailed(appv1alpha1.PublishStep, MissingDirectoryHead+"out"+MissingDirectoryEnd), true},
+		"no publish directory": {ended(extractStep, missingDirectoryExit, renderlog.MissingPublishDirectoryHead+"out"+renderlog.MissingPublishDirectoryEnd),
+			appv1alpha1.FormatBuildFailed(appv1alpha1.PublishStep, renderlog.MissingPublishDirectoryHead+"out"+renderlog.MissingPublishDirectoryEnd), true},
 		"killed mid-copy": {ended(extractStep, 137, ""), extractStep + ": " + stepFailureFallback(extractStep) + " (exit 137)", false},
 		"never ran":       {waiting, extractStep + ": " + stepFailureFallback(extractStep), false},
 	} {
