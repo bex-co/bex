@@ -29,6 +29,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/bex-co/bex/lego/backend/internal/agentsession"
@@ -657,7 +658,6 @@ type brokerStub struct {
 	requests     atomic.Int32
 	hits, misses atomic.Int32
 	status       atomic.Int32
-	arrived      chan struct{}
 	release      chan struct{}
 	releaseOnce  sync.Once
 	// takes moves clock this far while a request is being answered.
@@ -675,10 +675,21 @@ func (c *stubClock) Now() time.Time          { return time.Unix(0, c.nanos.Load(
 func (c *stubClock) Set(t time.Time)         { c.nanos.Store(t.UnixNano()) }
 func (c *stubClock) Advance(d time.Duration) { c.nanos.Add(int64(d)) }
 
+// handlerTransport answers a request by calling its handler in process. A
+// goroutine that waits on a real connection never counts as blocked in a
+// synctest bubble, and one that waits in the handler does.
+type handlerTransport func(http.ResponseWriter, *http.Request)
+
+func (h handlerTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	w := httptest.NewRecorder()
+	h(w, r)
+	return w.Result(), nil
+}
+
 func newBrokerStub(t *testing.T, clock *stubClock) (*brokerStub, *BrokerLookupClient) {
 	t.Helper()
-	stub := &brokerStub{arrived: make(chan struct{}, 64), release: make(chan struct{}), clock: clock}
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	stub := &brokerStub{release: make(chan struct{}), clock: clock}
+	transport := handlerTransport(func(w http.ResponseWriter, r *http.Request) {
 		stub.requests.Add(1)
 		var req BrokerLookupRequest
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -688,7 +699,6 @@ func newBrokerStub(t *testing.T, clock *stubClock) (*brokerStub, *BrokerLookupCl
 		if d := stub.takes.Load(); d != 0 {
 			stub.clock.Advance(time.Duration(d))
 		}
-		stub.arrived <- struct{}{}
 		<-stub.release
 		if status := int(stub.status.Load()); status != 0 && status != http.StatusOK {
 			http.Error(w, http.StatusText(status), status)
@@ -709,12 +719,12 @@ func newBrokerStub(t *testing.T, clock *stubClock) (*brokerStub, *BrokerLookupCl
 			}},
 			VersionStamp: "v1",
 		})
-	}))
-	t.Cleanup(srv.Close)
-	t.Cleanup(stub.answer) // before srv.Close, which waits for held requests
+	})
+	t.Cleanup(stub.answer) // a test that fails early leaves no lookup held
 	client := &BrokerLookupClient{
-		URL:    srv.URL,
+		URL:    "http://bex-api.test" + InternalBrokerLookupPath,
 		Secret: []byte("0123456789abcdef0123456789abcdef"),
+		HTTP:   &http.Client{Transport: transport},
 		OnCacheEvent: func(hit bool) {
 			if hit {
 				stub.hits.Add(1)
@@ -729,18 +739,6 @@ func newBrokerStub(t *testing.T, clock *stubClock) (*brokerStub, *BrokerLookupCl
 	return stub, client
 }
 
-// awaitArrivals waits until n requests have reached the stub.
-func (s *brokerStub) awaitArrivals(t *testing.T, n int) {
-	t.Helper()
-	for range n {
-		select {
-		case <-s.arrived:
-		case <-time.After(10 * time.Second):
-			t.Fatalf("only %d lookup requests reached bex-api", s.requests.Load())
-		}
-	}
-}
-
 func brokerStubRequest(sandboxID string) BrokerLookupRequest {
 	return BrokerLookupRequest{
 		WorkspaceID: "tea-1", SandboxID: sandboxID, SandboxGroupID: "sbg-12345",
@@ -753,26 +751,20 @@ type brokerLookupResult struct {
 	err  error
 }
 
-// lookupTogether starts n lookups of req at once, lets them reach the
-// client's in-flight request, releases bex-api's answer and returns each
-// caller's result.
+// lookupTogether starts n lookups of each req, waits until every one of them
+// waits on a request in flight, releases bex-api's answer and returns each
+// caller's result. It must run in a synctest bubble.
 func lookupTogether(t *testing.T, stub *brokerStub, client *BrokerLookupClient, n int, reqs ...BrokerLookupRequest) []brokerLookupResult {
 	t.Helper()
 	results := make([]brokerLookupResult, n*len(reqs))
-	var started, done sync.WaitGroup
+	var done sync.WaitGroup
 	for i := range results {
-		started.Add(1)
-		done.Add(1)
-		go func() {
-			defer done.Done()
-			started.Done()
+		done.Go(func() {
 			resp, err := client.Lookup(context.Background(), reqs[i%len(reqs)])
 			results[i] = brokerLookupResult{resp, err}
-		}()
+		})
 	}
-	started.Wait()
-	stub.awaitArrivals(t, len(reqs))
-	time.Sleep(50 * time.Millisecond) // the rest join the requests in flight
+	synctest.Wait()
 	stub.answer()
 	done.Wait()
 	return results
@@ -781,87 +773,129 @@ func lookupTogether(t *testing.T, stub *brokerStub, client *BrokerLookupClient, 
 // A burst of lookups for one sandbox sends bex-api one request, and each
 // sandbox gets its own; the cache metric counts one miss per request sent.
 func TestBrokerLookupClientJoinsConcurrentMisses(t *testing.T) {
-	stub, client := newBrokerStub(t, nil)
-	a, b := brokerStubRequest("sbx-a"), brokerStubRequest("sbx-b")
-	results := lookupTogether(t, stub, client, 20, a, b)
+	synctest.Test(t, func(t *testing.T) {
+		stub, client := newBrokerStub(t, nil)
+		a, b := brokerStubRequest("sbx-a"), brokerStubRequest("sbx-b")
+		results := lookupTogether(t, stub, client, 20, a, b)
 
-	if got := stub.requests.Load(); got != 2 {
-		t.Fatalf("40 concurrent lookups for 2 sandboxes sent %d requests, want 2", got)
-	}
-	if misses, hits := stub.misses.Load(), stub.hits.Load(); misses != 2 || hits != 38 {
-		t.Fatalf("cache events: %d misses and %d hits, want 2 and 38", misses, hits)
-	}
-	for i, r := range results {
-		want := []BrokerLookupRequest{a, b}[i%2].SandboxID
-		if r.err != nil {
-			t.Fatalf("lookup %d: %v", i, r.err)
+		if got := stub.requests.Load(); got != 2 {
+			t.Fatalf("40 concurrent lookups for 2 sandboxes sent %d requests, want 2", got)
 		}
-		if r.resp.SandboxID != want || len(r.resp.Credentials) != 1 || r.resp.Credentials[0].Value != "secret-"+want {
-			t.Fatalf("lookup %d for %s got sandbox %s and %v", i, want, r.resp.SandboxID, r.resp.Credentials)
+		if misses, hits := stub.misses.Load(), stub.hits.Load(); misses != 2 || hits != 38 {
+			t.Fatalf("cache events: %d misses and %d hits, want 2 and 38", misses, hits)
 		}
+		for i, r := range results {
+			want := []BrokerLookupRequest{a, b}[i%2].SandboxID
+			if r.err != nil {
+				t.Fatalf("lookup %d: %v", i, r.err)
+			}
+			if r.resp.SandboxID != want || len(r.resp.Credentials) != 1 || r.resp.Credentials[0].Value != "secret-"+want {
+				t.Fatalf("lookup %d for %s got sandbox %s and %v", i, want, r.resp.SandboxID, r.resp.Credentials)
+			}
+		}
+	})
+}
+
+// A lookup that misses the cache, but gets to the request in flight only after
+// it has ended, is answered from the cache and sends no request of its own.
+func TestBrokerLookupClientLateMissSendsNoRequest(t *testing.T) {
+	clock := &stubClock{}
+	clock.Set(time.Date(2026, 12, 26, 2, 30, 0, 0, time.UTC))
+	stub, client := newBrokerStub(t, clock)
+	stub.answer()
+	req := brokerStubRequest("sbx-a")
+	if _, err := client.Lookup(context.Background(), req); err != nil {
+		t.Fatalf("first lookup: %v", err)
+	}
+	clock.Advance(BrokerLookupMaxCacheTTL) // the next lookup misses
+
+	// A lookup reads the clock, under the client's lock, once it has found an
+	// answer in the cache. Another request's answer replaces that one here, so
+	// this lookup misses and finds no request to join.
+	key := brokerCacheKey(req)
+	other := client.cache[key]
+	other.expires = clock.Now().Add(BrokerLookupMaxCacheTTL)
+	var once sync.Once
+	client.Now = func() time.Time {
+		once.Do(func() { client.cache[key] = other })
+		return clock.Now()
+	}
+	resp, err := client.Lookup(context.Background(), req)
+	if err != nil || len(resp.Credentials) != 1 || resp.Credentials[0].Value != "secret-sbx-a" {
+		t.Fatalf("late lookup: %v, %v", resp.Credentials, err)
+	}
+	if got := stub.requests.Load(); got != 1 {
+		t.Fatalf("sent %d requests, want only the first lookup's", got)
+	}
+	if misses, hits := stub.misses.Load(), stub.hits.Load(); misses != 1 || hits != 1 {
+		t.Fatalf("cache events: %d misses and %d hits, want 1 and 1", misses, hits)
 	}
 }
 
 // Callers that shared one request each get an answer of their own.
 func TestBrokerLookupClientCallersGetTheirOwnCopy(t *testing.T) {
-	stub, client := newBrokerStub(t, nil)
-	req := brokerStubRequest("sbx-a")
-	results := lookupTogether(t, stub, client, 2, req)
-	if got := stub.requests.Load(); got != 1 {
-		t.Fatalf("2 concurrent lookups sent %d requests, want 1", got)
-	}
-	first, second := results[0], results[1]
-	if first.err != nil || second.err != nil {
-		t.Fatalf("lookups: %v, %v", first.err, second.err)
-	}
-	first.resp.NetworkPolicy.Rules[0].Domain = "evil.example.com"
-	first.resp.Credentials[0].Value = "changed"
-	first.resp.Credentials[0].Methods[0] = "DELETE"
-	first.resp.Credentials[0].Paths[0] = "/admin"
-
-	cached, err := client.Lookup(context.Background(), req)
-	if err != nil {
-		t.Fatalf("cached lookup: %v", err)
-	}
-	for name, got := range map[string]BrokerLookupResponse{"other caller": second.resp, "cache": cached} {
-		cred := got.Credentials[0]
-		if got.NetworkPolicy.Rules[0].Domain != "api.example.com" || cred.Value != "secret-sbx-a" || cred.Methods[0] != "GET" || cred.Paths[0] != "/v1" {
-			t.Fatalf("%s's answer changed with the first caller's: rules %v, credential %s %v %v", name, got.NetworkPolicy.Rules, cred, cred.Methods, cred.Paths)
+	synctest.Test(t, func(t *testing.T) {
+		stub, client := newBrokerStub(t, nil)
+		req := brokerStubRequest("sbx-a")
+		results := lookupTogether(t, stub, client, 2, req)
+		if got := stub.requests.Load(); got != 1 {
+			t.Fatalf("2 concurrent lookups sent %d requests, want 1", got)
 		}
-	}
+		first, second := results[0], results[1]
+		if first.err != nil || second.err != nil {
+			t.Fatalf("lookups: %v, %v", first.err, second.err)
+		}
+		first.resp.NetworkPolicy.Rules[0].Domain = "evil.example.com"
+		first.resp.Credentials[0].Value = "changed"
+		first.resp.Credentials[0].Methods[0] = "DELETE"
+		first.resp.Credentials[0].Paths[0] = "/admin"
+
+		cached, err := client.Lookup(context.Background(), req)
+		if err != nil {
+			t.Fatalf("cached lookup: %v", err)
+		}
+		for name, got := range map[string]BrokerLookupResponse{"other caller": second.resp, "cache": cached} {
+			cred := got.Credentials[0]
+			if got.NetworkPolicy.Rules[0].Domain != "api.example.com" || cred.Value != "secret-sbx-a" || cred.Methods[0] != "GET" || cred.Paths[0] != "/v1" {
+				t.Fatalf("%s's answer changed with the first caller's: rules %v, credential %s %v %v", name, got.NetworkPolicy.Rules, cred, cred.Methods, cred.Paths)
+			}
+		}
+	})
 }
 
 // The caller whose lookup sent the request can go away without failing the
 // callers waiting on it.
 func TestBrokerLookupClientCanceledCallerDoesNotFailOthers(t *testing.T) {
-	stub, client := newBrokerStub(t, nil)
-	req := brokerStubRequest("sbx-a")
+	synctest.Test(t, func(t *testing.T) {
+		stub, client := newBrokerStub(t, nil)
+		req := brokerStubRequest("sbx-a")
 
-	ctx, cancel := context.WithCancel(context.Background())
-	firstDone := make(chan error, 1)
-	go func() {
-		_, err := client.Lookup(ctx, req)
-		firstDone <- err
-	}()
-	stub.awaitArrivals(t, 1)
-	secondDone := make(chan brokerLookupResult, 1)
-	go func() {
-		resp, err := client.Lookup(context.Background(), req)
-		secondDone <- brokerLookupResult{resp, err}
-	}()
-	time.Sleep(50 * time.Millisecond) // the second caller joins the request in flight
-	cancel()
-	if err := <-firstDone; !errors.Is(err, context.Canceled) {
-		t.Fatalf("canceled caller's lookup = %v, want context.Canceled", err)
-	}
-	stub.answer()
-	second := <-secondDone
-	if second.err != nil || second.resp.Credentials[0].Value != "secret-sbx-a" {
-		t.Fatalf("waiting caller got %v, %v after the first caller was canceled", second.resp.Credentials, second.err)
-	}
-	if got := stub.requests.Load(); got != 1 {
-		t.Fatalf("sent %d requests, want 1", got)
-	}
+		ctx, cancel := context.WithCancel(context.Background())
+		firstDone := make(chan error, 1)
+		go func() {
+			_, err := client.Lookup(ctx, req)
+			firstDone <- err
+		}()
+		synctest.Wait() // its request is in flight
+		secondDone := make(chan brokerLookupResult, 1)
+		go func() {
+			resp, err := client.Lookup(context.Background(), req)
+			secondDone <- brokerLookupResult{resp, err}
+		}()
+		synctest.Wait() // the second caller has joined it
+		cancel()
+		if err := <-firstDone; !errors.Is(err, context.Canceled) {
+			t.Fatalf("canceled caller's lookup = %v, want context.Canceled", err)
+		}
+		stub.answer()
+		second := <-secondDone
+		if second.err != nil || second.resp.Credentials[0].Value != "secret-sbx-a" {
+			t.Fatalf("waiting caller got %v, %v after the first caller was canceled", second.resp.Credentials, second.err)
+		}
+		if got := stub.requests.Load(); got != 1 {
+			t.Fatalf("sent %d requests, want 1", got)
+		}
+	})
 }
 
 // A refusal or failure reaches every caller waiting on its request, grants
@@ -872,29 +906,31 @@ func TestBrokerLookupClientSharedFailureIsNotCached(t *testing.T) {
 		http.StatusServiceUnavailable: ErrBrokerUnavailable,
 	} {
 		t.Run(http.StatusText(status), func(t *testing.T) {
-			stub, client := newBrokerStub(t, nil)
-			stub.status.Store(int32(status))
-			req := brokerStubRequest("sbx-a")
-			for i, r := range lookupTogether(t, stub, client, 5, req) {
-				if !errors.Is(r.err, want) {
-					t.Fatalf("lookup %d = %v, want %v", i, r.err, want)
+			synctest.Test(t, func(t *testing.T) {
+				stub, client := newBrokerStub(t, nil)
+				stub.status.Store(int32(status))
+				req := brokerStubRequest("sbx-a")
+				for i, r := range lookupTogether(t, stub, client, 5, req) {
+					if !errors.Is(r.err, want) {
+						t.Fatalf("lookup %d = %v, want %v", i, r.err, want)
+					}
+					if len(r.resp.Credentials) != 0 || r.resp.NetworkPolicy.Default != "" {
+						t.Fatalf("lookup %d failed but carried a grant: %+v", i, r.resp.NetworkPolicy)
+					}
 				}
-				if len(r.resp.Credentials) != 0 || r.resp.NetworkPolicy.Default != "" {
-					t.Fatalf("lookup %d failed but carried a grant: %+v", i, r.resp.NetworkPolicy)
+				if got := stub.requests.Load(); got != 1 {
+					t.Fatalf("5 concurrent lookups sent %d requests, want 1", got)
 				}
-			}
-			if got := stub.requests.Load(); got != 1 {
-				t.Fatalf("5 concurrent lookups sent %d requests, want 1", got)
-			}
 
-			stub.status.Store(http.StatusOK)
-			resp, err := client.Lookup(context.Background(), req)
-			if err != nil || len(resp.Credentials) != 1 {
-				t.Fatalf("lookup after the failure: %v, %v", resp.Credentials, err)
-			}
-			if got := stub.requests.Load(); got != 2 {
-				t.Fatalf("the failure was cached: %d requests, want 2", got)
-			}
+				stub.status.Store(http.StatusOK)
+				resp, err := client.Lookup(context.Background(), req)
+				if err != nil || len(resp.Credentials) != 1 {
+					t.Fatalf("lookup after the failure: %v, %v", resp.Credentials, err)
+				}
+				if got := stub.requests.Load(); got != 2 {
+					t.Fatalf("the failure was cached: %d requests, want 2", got)
+				}
+			})
 		})
 	}
 }

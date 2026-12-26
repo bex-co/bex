@@ -488,6 +488,18 @@ func cloneBrokerLookupResponse(resp BrokerLookupResponse) BrokerLookupResponse {
 	return out
 }
 
+// cached returns a copy of key's cached answer, or false when there is none
+// or its TTL has passed.
+func (c *BrokerLookupClient) cached(key string) (BrokerLookupResponse, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	entry, ok := c.cache[key]
+	if !ok || !c.now().Before(entry.expires) {
+		return BrokerLookupResponse{}, false
+	}
+	return cloneBrokerLookupResponse(entry.resp), true
+}
+
 func (c *BrokerLookupClient) cacheEvent(hit bool) {
 	if c.OnCacheEvent != nil {
 		c.OnCacheEvent(hit)
@@ -505,18 +517,18 @@ func (c *BrokerLookupClient) Lookup(ctx context.Context, req BrokerLookupRequest
 	}
 	key := brokerCacheKey(req)
 
-	c.mu.Lock()
-	if entry, ok := c.cache[key]; ok && c.now().Before(entry.expires) {
-		cloned := cloneBrokerLookupResponse(entry.resp)
-		c.mu.Unlock()
+	if resp, ok := c.cached(key); ok {
 		c.cacheEvent(true)
-		return cloned, nil
+		return resp, nil
 	}
-	c.mu.Unlock()
 
 	// Only the caller whose load runs sends the request; the others join it.
 	var sent atomic.Bool
 	resp, err := core.SingleFlight(ctx, &c.flight, key, func(ctx context.Context) (BrokerLookupResponse, error) {
+		// A request that ended since the check above has cached its answer.
+		if resp, ok := c.cached(key); ok {
+			return resp, nil
+		}
 		sent.Store(true)
 		c.cacheEvent(false)
 		return c.fetch(ctx, key, req)
