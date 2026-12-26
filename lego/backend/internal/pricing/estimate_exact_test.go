@@ -115,6 +115,30 @@ func TestEstimateExactRateHalfCentLines(t *testing.T) {
 			wantTotal: "0.00",
 		},
 		{
+			name: "egress at an exact half cent",
+			rows: []store.UsageSummaryRow{
+				{ServiceID: "svc", Kind: store.UsageKindEgressBytes, ResourceKind: store.ResourceKindService, Total: 11 * BytesPerGiB},
+			},
+			want:      map[string]string{store.UsageKindEgressBytes: "0.17"},
+			wantTotal: "0.17",
+		},
+		{
+			name: "egress at another exact half cent",
+			rows: []store.UsageSummaryRow{
+				{ServiceID: "svc", Kind: store.UsageKindEgressBytes, ResourceKind: store.ResourceKindService, Total: 15 * BytesPerGiB},
+			},
+			want:      map[string]string{store.UsageKindEgressBytes: "0.23"},
+			wantTotal: "0.23",
+		},
+		{
+			name: "egress one byte under an exact half cent",
+			rows: []store.UsageSummaryRow{
+				{ServiceID: "svc", Kind: store.UsageKindEgressBytes, ResourceKind: store.ResourceKindService, Total: 11*BytesPerGiB - 1},
+			},
+			want:      map[string]string{store.UsageKindEgressBytes: "0.16"},
+			wantTotal: "0.16",
+		},
+		{
 			name: "sandbox cpu at an exact half cent",
 			rows: []store.UsageSummaryRow{
 				{ServiceID: "sbx", Kind: store.UsageKindSandboxCPUSeconds, ResourceKind: store.ResourceKindSandbox, Total: 1500},
@@ -138,5 +162,25 @@ func TestEstimateExactRateHalfCentLines(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestBandwidthCentsExactHalfCent pins the attack-credit reader of the same
+// egress rate: bytes whose exact cost sits on a half-cent boundary credit
+// the billed cent, and a debit reverses it. The float product lands below
+// the boundary at odd GiB counts (11 GiB = $0.165 exactly).
+func TestBandwidthCentsExactHalfCent(t *testing.T) {
+	for _, tt := range []struct {
+		bytes int64
+		want  int64
+	}{
+		{11 * BytesPerGiB, 17},
+		{11*BytesPerGiB - 1, 16},
+		{-11 * BytesPerGiB, -17},
+		{BytesPerGiB, 2},
+	} {
+		if got := Default.BandwidthCents(tt.bytes); got != tt.want {
+			t.Errorf("BandwidthCents(%d) = %d, want %d", tt.bytes, got, tt.want)
+		}
 	}
 }

@@ -69,6 +69,13 @@ type Sheet struct {
 	// cron job minimum (ServiceInstanceMicroUSD).
 	computeMicroUSD map[string]*big.Rat
 	bandwidth       float64 // $/byte for egress_bytes
+	// bandwidthPerGiB is the bandwidth rate in $/GiB on its shortest decimal
+	// spelling ($0.015), exact, for pricing egress estimate lines and
+	// BandwidthCents. The per-byte float's shortest spelling truncates the
+	// yaml literal, so pricing bytes through it — or through the float —
+	// lands below the half-cent boundary at odd GiB counts (11 GiB bills
+	// $0.17, not $0.16).
+	bandwidthPerGiB *big.Rat
 	build           float64 // $/second for build_seconds
 	// buildIncluded is plan → build_seconds a month the plan includes before
 	// build_seconds is charged (docs/ADR030 §13).
@@ -647,9 +654,31 @@ func (s *Sheet) BuildCentsAbove(seconds, includedSeconds int64) int64 {
 
 // BandwidthCents is what bytes of outbound bandwidth bill at the bandwidth
 // rate, to the nearest cent: the amount an attack window's credit gives back
-// for hours Stripe already billed (w4/m709).
+// for hours Stripe already billed (w4/m709). Priced from the exact per-GiB
+// rate when the sheet has one (half away from zero, as a debit reverses a
+// credit), so it agrees with the estimate's egress line for the same bytes.
 func (s *Sheet) BandwidthCents(bytes int64) int64 {
+	if s != nil && s.bandwidthPerGiB != nil {
+		return s.egressCents(bytes)
+	}
 	return int64(math.Round(float64(bytes) * s.bandwidth * 100))
+}
+
+// egressCents prices bytes at the exact per-GiB rate, in cents rounded half
+// away from zero. Callers must have checked bandwidthPerGiB is set.
+func (s *Sheet) egressCents(bytes int64) int64 {
+	v := new(big.Rat).Mul(s.bandwidthPerGiB, big.NewRat(bytes, BytesPerGiB))
+	v.Mul(v, big.NewRat(100, 1))
+	neg := v.Sign() < 0
+	if neg {
+		v.Neg(v)
+	}
+	v.Add(v, big.NewRat(1, 2))
+	n := new(big.Int).Quo(v.Num(), v.Denom())
+	if neg {
+		n.Neg(n)
+	}
+	return n.Int64()
 }
 
 // BytesPerGiB is the gigabyte bandwidth is billed, shown and included in: the
@@ -1084,7 +1113,10 @@ func MicroUSDLineCents(micro int64) int64 {
 // (MicroUSDLineCents) — the same two-stage rounding the cron minimum's
 // top-up credits and the sandbox cost sum use. It covers the kinds the
 // bill computes from an exact rate (service and Key Value instances, cron
-// instances, the sandbox kinds, and datastore storage); ok is false for a
+// instances, the sandbox kinds, datastore storage, and egress, which
+// rounds direct instead: a byte is finer than the micro-USD window, so
+// snapping would round up quantities a byte under a half-cent boundary
+// that the bill rounds down); ok is false for a
 // kind with no exact
 // rate, a non-positive quantity, or a sheet that prices none, and the
 // caller falls back to the float rate. Pricing these through the float64
@@ -1106,6 +1138,10 @@ func (s *Sheet) exactLineCents(kind, tier, resourceKind string, qty int64) (int6
 		return new(big.Rat).Mul(usd, big.NewRat(microUSDPerUSD, 1))
 	}
 	switch kind {
+	case store.UsageKindEgressBytes:
+		if s.bandwidthPerGiB != nil {
+			return s.egressCents(qty), true
+		}
 	case store.UsageKindInstanceSeconds:
 		switch resourceKind {
 		case store.ResourceKindService:
@@ -1375,6 +1411,16 @@ func (s *Sheet) parseExactRates(f sheetFile) error {
 			return fmt.Errorf("storage has a non-finite rate")
 		}
 		s.storageUSD = r
+	}
+	if rate := f.Bandwidth.USDPerByte; rate > 0 {
+		// Per GiB, not per byte: the per-byte float's shortest spelling
+		// truncates the last digits the yaml literal carries, while the
+		// per-GiB product spells exactly ($0.015).
+		r, ok := new(big.Rat).SetString(strconv.FormatFloat(rate*BytesPerGiB, 'f', -1, 64))
+		if !ok {
+			return fmt.Errorf("bandwidth has a non-finite rate")
+		}
+		s.bandwidthPerGiB = r
 	}
 	return nil
 }
