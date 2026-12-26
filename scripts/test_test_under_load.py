@@ -310,9 +310,13 @@ class ExecTest(unittest.TestCase):
     def test_puts_the_command_in_its_own_capped_cgroup_and_exits_as_it_did(self):
         self.assertEqual(tul.execute(30, 300, ["sh", "-c", "exit 3"]), 3)
         (seen,) = self.base.glob("run-*.seen")
-        limit, pid = seen.read_text().split("\n")[:2]
+        limit, pid, *burners = seen.read_text().splitlines()
         self.assertEqual(limit, "90000 300000")
         self.assertTrue(seen.name.startswith(f"run-{pid}-"))
+        self.assertEqual(len(burners), 2)  # beside it in its cgroup, and gone once it ended
+        for burner in burners:
+            with self.assertRaises(ProcessLookupError):
+                os.kill(int(burner), 0)
         self.assertEqual((self.base / "cgroup.subtree_control").read_text().strip(), "+cpu")
         self.assertEqual(list(self.base.glob("run-*[0-9]")), [])  # removed
 

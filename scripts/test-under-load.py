@@ -86,14 +86,15 @@ SUMMARY_FAILURES = 40  # failures shown with their output; the rest are counted
 # Make the run's cgroup and move the stopped process into it. The parent gets the cpu
 # controller first: a cgroup enables for its children only what its own parent enabled.
 SETUP = r"""
-base=$1 dir=$2 max=$3 pid=$4
+base=$1 dir=$2 max=$3
+shift 3
 mkdir -p "$base"
 parent=$(dirname "$base")
 grep -qsw cpu "$parent/cgroup.subtree_control" || echo +cpu >"$parent/cgroup.subtree_control"
 grep -qsw cpu "$base/cgroup.subtree_control" || echo +cpu >"$base/cgroup.subtree_control"
 mkdir "$dir"
 echo "$max" >"$dir/cpu.max"
-echo "$pid" >"$dir/cgroup.procs"
+for pid; do echo "$pid"; done >"$dir/cgroup.procs"
 """
 
 # Remove it once the command has ended, ending what it left running first.
@@ -134,8 +135,43 @@ def cpu_stat(directory: pathlib.Path) -> dict[str, int]:
     return {name: int(value) for name, value in (line.split() for line in text.splitlines() if line.strip())}
 
 
-def execute(quota: float, period_ms: int, command: list[str]) -> int:
-    """Run command in a cgroup of its own at quota percent of one CPU, and return its exit status."""
+def stopped_fork() -> int:
+    """fork, with the child stopped before it does anything; returns 0 in the child once continued."""
+    pid = os.fork()
+    if pid == 0:
+        os.kill(os.getpid(), signal.SIGSTOP)
+        return 0
+    os.waitpid(pid, os.WUNTRACED)
+    return pid
+
+
+def burn() -> None:
+    """A busy loop that holds none of the command's files (go test reads its output to EOF) and dies with
+    its parent."""
+    for sig in FORWARDED:
+        signal.signal(sig, signal.SIG_DFL)
+    null = os.open(os.devnull, os.O_RDWR)
+    for fd in (0, 1, 2):
+        os.dup2(null, fd)
+    os.closerange(3, os.sysconf("SC_OPEN_MAX") if hasattr(os, "sysconf") else 1024)
+    try:
+        import ctypes
+        ctypes.CDLL(None).prctl(1, signal.SIGKILL)  # PR_SET_PDEATHSIG
+    except (OSError, AttributeError):
+        pass
+    if os.getppid() == 1:
+        os._exit(0)
+    while True:
+        pass
+
+
+def execute(quota: float, period_ms: int, command: list[str], burners: int = 2) -> int:
+    """Run command in a cgroup of its own at quota percent of one CPU, beside burners busy loops,
+    and return its exit status.
+
+    The busy loops keep the cgroup out of quota, so every thread of the command waits most of each
+    period as on a loaded host, however little CPU it wants: alone, a test that sleeps and answers
+    is rarely throttled (w5/226 ran two beside each test)."""
     limit = cpu_max(quota, period_ms)
     if os.environ.get(CGROUP_ENV) == "off":
         return subprocess.run(command).returncode
@@ -151,30 +187,39 @@ def execute(quota: float, period_ms: int, command: list[str]) -> int:
     # Installed before the fork, so a signal never leaves the child stopped and alone.
     for sig in FORWARDED:
         signal.signal(sig, forward)
-    # The child stops itself before exec, so not one instruction of the command runs outside the cgroup.
-    pid = os.fork()
+    # Each child stops itself first, so not one instruction of the command runs outside the cgroup.
+    pid = stopped_fork()
     if pid == 0:
         try:
-            os.kill(os.getpid(), signal.SIGSTOP)
             os.execvp(command[0], command)
         except OSError as exc:
             print(f"test-under-load: cannot run {command[0]}: {exc}", file=sys.stderr)
         os._exit(127)
     child.append(pid)
-    os.waitpid(pid, os.WUNTRACED)
+    busy = []
+    for _ in range(burners):
+        burner = stopped_fork()
+        if burner == 0:
+            burn()
+        busy.append(burner)
     directory = CGROUP / f"run-{pid}-{time.time_ns()}"
     started = time.monotonic()
     try:
-        as_root(SETUP, CGROUP, directory, limit, pid)
+        as_root(SETUP, CGROUP, directory, limit, pid, *busy)
     except (OSError, subprocess.CalledProcessError) as exc:
-        os.kill(pid, signal.SIGKILL)
-        os.waitpid(pid, 0)
+        for stray in (pid, *busy):
+            os.kill(stray, signal.SIGKILL)
+            os.waitpid(stray, 0)
         print(f"test-under-load: cannot put {command[0]} in {directory}: {exc}", file=sys.stderr)
         return 125
-    os.kill(pid, signal.SIGCONT)
+    for each in (*busy, pid):
+        os.kill(each, signal.SIGCONT)
     _, status = os.waitpid(pid, 0)
     wall = time.monotonic() - started
     stat = cpu_stat(directory)
+    for burner in busy:
+        os.kill(burner, signal.SIGKILL)
+        os.waitpid(burner, 0)
     try:
         as_root(TEARDOWN, directory)
     except (OSError, subprocess.CalledProcessError) as exc:
@@ -182,7 +227,7 @@ def execute(quota: float, period_ms: int, command: list[str]) -> int:
     if os.environ.get(STATS_ENV) and stat:
         line = {"command": command[0], "wall_s": round(wall, 3), "usage_us": stat.get("usage_usec", 0),
                 "periods": stat.get("nr_periods", 0), "throttled": stat.get("nr_throttled", 0),
-                "throttled_us": stat.get("throttled_usec", 0)}
+                "throttled_us": stat.get("throttled_usec", 0), "burners": burners}
         with open(os.environ[STATS_ENV], "a", encoding="utf-8") as out:
             out.write(json.dumps(line) + "\n")
     code = os.waitstatus_to_exitcode(status)
@@ -413,7 +458,7 @@ def passes(tally: Tally, minutes: float, max_passes: int, one_pass) -> None:
 
 def exec_prefix(args) -> list[str]:
     return [sys.executable, "-B", str(SELF), "exec", "--quota", str(args.quota), "--period-ms", str(args.period_ms),
-            "--"]
+            "--burners", str(args.burners), "--"]
 
 
 def cpu_max(quota: float, period_ms: int) -> str:
@@ -585,6 +630,8 @@ def main(argv: list[str]) -> int:
     def starve(p):
         p.add_argument("--quota", type=float, default=30.0, help="percent of one CPU per period (30)")
         p.add_argument("--period-ms", type=int, default=300, help="the cgroup's CPU period (300 ms)")
+        p.add_argument("--burners", type=int, default=2,
+                       help="busy loops beside each test process, in its cgroup, that keep it out of quota (2)")
 
     p_exec = sub.add_parser("exec", help="run a command in a starved cgroup of its own")
     starve(p_exec)
@@ -615,8 +662,9 @@ def main(argv: list[str]) -> int:
         return report(args)
     if args.mode == "revert":
         return revert(args.commits)
-    if not 0 < args.quota <= 100 or args.period_ms < 1:
-        print("test-under-load: --quota takes 0 < PCT <= 100 and --period-ms a positive number", file=sys.stderr)
+    if not 0 < args.quota <= 100 or args.period_ms < 1 or args.burners < 0:
+        print("test-under-load: --quota takes 0 < PCT <= 100, --period-ms a positive number and --burners 0 or more",
+              file=sys.stderr)
         return 2
     if "TEST_UNDER_LOAD_CGROUP" not in os.environ and (problem := cgroup_problem()):
         print(f"test-under-load: {problem}", file=sys.stderr)
@@ -627,7 +675,7 @@ def main(argv: list[str]) -> int:
             if not command:
                 print("test-under-load: exec needs a command", file=sys.stderr)
                 return 2
-            return execute(args.quota, args.period_ms, command)
+            return execute(args.quota, args.period_ms, command, args.burners)
         if args.mode == "run":
             return run_command(args)
         return run_scripts(args)
