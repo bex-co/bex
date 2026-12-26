@@ -111,6 +111,13 @@ API key (`EXPO_ASC_API_KEY_P8`, `EXPO_ASC_KEY_ID`, `EXPO_ASC_ISSUER_ID`) on the
 `production-release` environment. Without the ASC key a non-interactive build
 cannot regenerate an expired or outgrown provisioning profile.
 
+Every iOS build names its image, and with it its Xcode, in `eas.json`
+(`build.base.ios.image`, from
+[Expo's list](https://docs.expo.dev/build-reference/infrastructure/#ios-server-images)),
+so a new Xcode comes with a commit. Keep it on Xcode 26 until the app starts
+with scenes: built with Xcode 27 as it is, it does not launch on iOS 27. The
+board item w42-routine/046 says what that change waits for.
+
 The same build runs from a logged-in checkout. eas-cli is not a `mobile/`
 dependency: it lives in `tools/eas/`, whose `package-lock.json` locks it at
 exactly `24.14.0` with its whole dependency graph. eas-cli pins its own

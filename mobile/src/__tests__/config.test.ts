@@ -3,6 +3,7 @@ import fs from "fs";
 import path from "path";
 
 import appConfig from "../../app.json";
+import easConfig from "../../eas.json";
 import packageJson from "../../package.json";
 
 describe("mobile configuration", () => {
@@ -90,5 +91,19 @@ describe("mobile configuration", () => {
     expect(transfer.match(/<include [^>]*>/g)).toEqual([
       '<include domain="sharedpref" path="."/>',
     ]);
+  });
+
+  it("names the Xcode of every iOS build, and not yet Xcode 27", () => {
+    // By name: an alias (auto, latest, sdk-57) moves to a new Xcode by itself.
+    const image = easConfig.build.base.ios.image;
+    const xcode = /^macos-[a-z]+-[\d.]+-xcode-(\d+)\.\d+$/.exec(image)?.[1];
+    // Built with 27, an app that starts without scenes does not launch on iOS
+    // 27, and Expo's own scene support has a fault: read w42-routine/046 first.
+    expect(xcode).toBe("26");
+    for (const [name, profile] of Object.entries(easConfig.build)) {
+      if (name === "base") continue;
+      expect("extends" in profile && profile.extends).toBe("base");
+      expect("ios" in profile).toBe(false);
+    }
   });
 });

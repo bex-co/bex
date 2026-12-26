@@ -4,7 +4,13 @@
     "appVersionSource": "remote"
   },
   "build": {
+    "base": {
+      "ios": {
+        "image": "macos-tahoe-26.5-xcode-26.6"
+      }
+    },
     "development": {
+      "extends": "base",
       "developmentClient": true,
       "distribution": "internal",
       "env": {
@@ -12,12 +18,14 @@
       }
     },
     "preview": {
+      "extends": "base",
       "distribution": "internal",
       "env": {
         "EXPO_PUBLIC_EAS_PROJECT_ID": "dba70c4b-4aae-4bf9-a461-a19bcae69b3a"
       }
     },
     "production": {
+      "extends": "base",
       "autoIncrement": true,
       "env": {
         "EXPO_PUBLIC_EAS_PROJECT_ID": "dba70c4b-4aae-4bf9-a461-a19bcae69b3a"
