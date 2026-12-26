@@ -151,7 +151,11 @@ func (s *Service) ListS3(ctx context.Context, workspaceID string, b store.Object
 		// a page ended on; a key that equals the prefix is a key.
 		after, skip = startAfter(isCommonPrefix(req.Marker, req.Prefix, req.Delimiter), req.Marker, req.Delimiter)
 	}
-	if len(after) > MaxKeyBytes+1 {
+	// The bound admits the max rune startAfter appends past a common prefix:
+	// a prefix of MaxKeyBytes-2 bytes (a key under it can still be
+	// MaxKeyBytes) resumes after a key MaxKeyBytes+2 bytes long, and refusing
+	// it would end that listing mid-page with an invalid cursor.
+	if len(after) > MaxKeyBytes+len(maxRune) {
 		return ListResult{}, ErrInvalidCursor
 	}
 	if after != "" {

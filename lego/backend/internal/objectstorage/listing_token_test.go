@@ -124,3 +124,56 @@ func TestListS3TokenPastAMaxRuneKeyDoesNotWalkBackwards(t *testing.T) {
 		}
 	}
 }
+
+// A common prefix so long that appending the largest code point to resume
+// past it crosses the key-length bound must still page: the bound judges the
+// resumed-after key the listing itself builds (the prefix plus the max rune),
+// not only a client's own key. Keys of MaxKeyBytes can sit under such a
+// prefix, and a listing that answered the prefix on one page must answer the
+// rest on the next instead of ending in an invalid-cursor refusal.
+func TestListS3TokenPastALongCommonPrefixStillPages(t *testing.T) {
+	const ws, bucketID = "tea-list", "obk-list"
+	base := objectstorage.Prefix(ws, bucketID)
+	bucket := store.ObjectBucket{ID: bucketID, WorkspaceID: ws, Region: string(objectstorage.Oregon)}
+	for _, segment := range []int{objectstorage.MaxKeyBytes - 3, objectstorage.MaxKeyBytes - 2} {
+		prefix := strings.Repeat("a", segment) + "/"
+		longKey := prefix + "x"
+		if len(longKey) > objectstorage.MaxKeyBytes {
+			t.Fatalf("key %d bytes over the %d-byte limit", len(longKey), objectstorage.MaxKeyBytes)
+		}
+		stub := &delimitedStubStore{keys: []string{base + longKey, base + "zz"}}
+		svc := objectstorage.NewService(nil, map[objectstorage.Region]objectstorage.Store{objectstorage.Oregon: stub})
+		for _, v2 := range []bool{true, false} {
+			token := ""
+			var got []string
+			for page := 0; page < 10; page++ {
+				res, err := svc.ListS3(context.Background(), ws, bucket, objectstorage.ListRequest{
+					V2: v2, Delimiter: "/", MaxKeys: 1, Token: token, Marker: token,
+				})
+				if err != nil {
+					t.Fatalf("segment %d v2=%v page %d: %v", segment, v2, page, err)
+				}
+				for _, o := range res.Objects {
+					got = append(got, o.Key)
+				}
+				got = append(got, res.CommonPrefixes...)
+				if !res.Truncated {
+					if want := []string{prefix, "zz"}; strings.Join(got, "\x00") != strings.Join(want, "\x00") {
+						t.Fatalf("segment %d v2=%v listing = %v, want %v", segment, v2, got, want)
+					}
+					break
+				}
+				token = res.NextToken
+				if !v2 {
+					token = res.NextMarker
+				}
+				if token == "" {
+					t.Fatalf("segment %d v2=%v page %d truncated with no next token", segment, v2, page)
+				}
+				if page == 9 {
+					t.Fatalf("segment %d v2=%v listing did not terminate in 10 pages, got %v", segment, v2, got)
+				}
+			}
+		}
+	}
+}
