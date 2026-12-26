@@ -414,7 +414,9 @@ export default function ConsentPage() {
         <CardFooter>
           <form
             method="post"
-            action="/auth/consent"
+            // The challenge is in the address too: without a session the server
+            // answers before it reads the body, and leads back to this page.
+            action={`/auth/consent?consent_challenge=${encodeURIComponent(consent.challenge)}`}
             // The decision rides on the submit button that was pressed, and the
             // browser builds this form's entry list *after* this handler returns
             // — so the buttons must NOT be `disabled` while submitting: React's

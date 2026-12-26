@@ -128,8 +128,9 @@ export type ConsentView = {
  * existing `retryAfterFailure` banner, which still renders the full consent
  * card so the human can retry their own decision. A person reaches `expired`
  * from a page left open too long, or with Back after a decision.
- * Adversarial/technical refusals (cross-site, a malformed or oversized body)
- * stay as plain-text responses — not a state a legitimate user recovers from. */
+ * Adversarial/technical refusals (cross-site, a malformed or oversized body,
+ * no session and no challenge in the address) stay as plain-text responses:
+ * the page's own form produces none of them. */
 export type ConsentErrorCode =
   | "pkce_required"
   | "scope_required"
@@ -1121,11 +1122,13 @@ export async function handleConsent(
   const unverified = subjectGate.verdict === "unverified";
   // The person themselves, unverified in this browser: verification comes
   // first and returns here, while the challenge is still live. prompt=none
-  // allows no page, so its client gets the refusal below.
+  // allows no page, so its client gets the refusal below. The lookup asks Kratos
+  // as well: while Kratos cannot say who this is, a failed one is no word about
+  // the email, and the challenge stays live for a retry.
   if (unverified && !silent) {
     const state = await sessionFor(request);
+    if (state === "unknown") return { errorCode: "session_unavailable" };
     if (
-      state !== "unknown" &&
       state.session?.identity?.id === consent.subject &&
       emailVerificationRequired(state.session)
     ) {
@@ -1272,12 +1275,21 @@ export async function handleConsentDecision(
 
   // Authenticate before buffering the body: an unauthenticated request is
   // refused before request.formData() allocates anything (codex-security #11).
+  // The form's address names the challenge too, so the person still gets back to
+  // the page: the GET asks for the sign-in, or says that nobody can check it.
+  const shown = url.searchParams.get("consent_challenge");
   const state = await sessionFor(request);
   if (state === "unknown") {
-    return refuse("consent refused: could not check session");
+    return shown
+      ? redirectToConsent(shown, { [RETRY_PARAM]: "1" })
+      : refuse("consent refused: could not check session");
   }
   const { session } = state;
-  if (!session) return refuse("consent refused: no session");
+  if (!session) {
+    return shown
+      ? redirectToConsent(shown)
+      : refuse("consent refused: no session");
+  }
 
   // Early fast-reject on a declared oversize, then stream-bound the real read:
   // a chunked/HTTP-2 body omits Content-Length (a length-only guard would see 0
@@ -1349,7 +1361,8 @@ export async function handleConsentDecision(
         303,
       );
     } catch {
-      return refuse("consent refused: the reject failed upstream");
+      // The GET refuses it again, and says so when it cannot.
+      return redirectToConsent(consentChallenge);
     }
   }
   const { grant } = granted;

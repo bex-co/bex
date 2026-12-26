@@ -163,7 +163,9 @@ describe("ConsentPage", () => {
 
     const form = container.querySelector("form")!;
     expect(form.getAttribute("method")).toBe("post");
-    expect(form.getAttribute("action")).toBe("/auth/consent");
+    expect(form.getAttribute("action")).toBe(
+      "/auth/consent?consent_challenge=challenge-1",
+    );
     expect(
       container.querySelector('input[name="consent_challenge"]'),
     ).toHaveValue("challenge-1");

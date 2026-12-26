@@ -256,10 +256,12 @@ const req = (qs: string, cookie: string | null = "ory_kratos_session=live") =>
     headers: cookie ? { cookie } : {},
   });
 
-/** The consent POST the page's form makes: same-origin, form-encoded decision. */
+/** The consent POST the page's form makes: same-origin, form-encoded decision,
+ * at an address that names the challenge too. */
 const decisionReq = (
   fields: Record<string, string>,
   opts: {
+    search?: string;
     origin?: string | null;
     cookie?: string | null;
     headers?: Record<string, string>;
@@ -275,7 +277,10 @@ const decisionReq = (
   const cookie =
     opts.cookie === undefined ? "ory_kratos_session=live" : opts.cookie;
   if (cookie) headers.cookie = cookie;
-  return new Request(`${DASHBOARD}/auth/consent`, {
+  const search =
+    opts.search ??
+    `?${new URLSearchParams({ consent_challenge: fields.consent_challenge })}`;
+  return new Request(`${DASHBOARD}/auth/consent${search}`, {
     method: "POST",
     headers,
     body,
@@ -1029,14 +1034,20 @@ describe("handleConsentDecision (POST)", () => {
     expect(body.error).toBe("access_denied");
   });
 
-  it("refuses a cross-site POST (foreign Origin) without touching Hydra", async () => {
-    const calls = mockUpstreams({ lookupBody: consentRequest() });
-    const res = await handleConsentDecision(
-      decisionReq(approve, { origin: "https://evil.example" }),
-    );
-    expect(res.status).toBe(403);
-    expect(calls).toHaveLength(0);
-  });
+  it.each([
+    ["signed in", undefined],
+    ["signed out", null],
+  ])(
+    "refuses a cross-site POST (foreign Origin) without touching Hydra, %s",
+    async (_, cookie) => {
+      const calls = mockUpstreams({ lookupBody: consentRequest() });
+      const res = await handleConsentDecision(
+        decisionReq(approve, { origin: "https://evil.example", cookie }),
+      );
+      expect(res.status).toBe(403);
+      expect(calls).toHaveLength(0);
+    },
+  );
 
   it("refuses a POST with no Origin header at all", async () => {
     const calls = mockUpstreams({ lookupBody: consentRequest() });
@@ -1193,13 +1204,94 @@ describe("handleConsentDecision (POST)", () => {
     },
   );
 
-  it("refuses when there is no session", async () => {
-    const calls = mockUpstreams({ lookupBody: consentRequest() });
-    const res = await handleConsentDecision(
-      decisionReq(approve, { cookie: null }),
+  describe.each(["approve", "deny"])("%s without a session", (decision) => {
+    type Upstreams = Parameters<typeof mockUpstreams>[0];
+
+    /** Answered before the body is read, and before Hydra hears of it. */
+    const decide = async (
+      upstreams: Upstreams,
+      opts: Parameters<typeof decisionReq>[1] = {},
+    ) => {
+      const calls = mockUpstreams({
+        lookupBody: consentRequest(),
+        ...upstreams,
+      });
+      const request = decisionReq({ ...approve, decision }, opts);
+      const res = await handleConsentDecision(request);
+      expect(request.bodyUsed).toBe(false);
+      expect(calls.filter((c) => c.url.startsWith(ADMIN))).toHaveLength(0);
+      return res;
+    };
+
+    it.each<[string, Upstreams, string | null | undefined, string | null]>([
+      ["no session cookie", {}, null, null],
+      ["a session that has ended", { sessionStatus: 401 }, undefined, null],
+      [
+        "a session that owes its second factor",
+        {
+          sessionStatus: 403,
+          sessionBody: { error: { id: "session_aal2_required" } },
+        },
+        undefined,
+        "aal2",
+      ],
+    ])(
+      "leads to the sign-in and back to the page, with %s",
+      async (_, upstreams, cookie, aal) => {
+        const res = await decide(upstreams, { cookie });
+        expect(res.status).toBe(303);
+        const { pathname, search } = localLocation(res);
+        expect(pathname).toBe("/auth/consent");
+
+        const followed = await handleConsent(req(search, cookie));
+        const login = localLocation(followed as Response);
+        expect(login.pathname).toBe("/auth/login");
+        expect(login.searchParams.get("aal")).toBe(aal);
+        expect(login.searchParams.get("next")).toBe(
+          `/auth/consent?consent_challenge=${CHALLENGE}`,
+        );
+      },
     );
-    expect(res.status).toBe(403);
-    expect(accepts(calls)).toHaveLength(0);
+
+    // bex-api asks Kratos too, for the email's verification.
+    it.each<[string, Upstreams]>([
+      ["fails to check it", { sessionStatus: 503 }],
+      ["is down", { sessionUnreachable: true, claimsStatus: 503 }],
+    ])(
+      "ends on a page that can be tried again while Kratos %s",
+      async (_, upstreams) => {
+        const res = await decide(upstreams);
+        expect(res.status).toBe(303);
+        const { search } = localLocation(res);
+        const calls = mockUpstreams({
+          lookupBody: consentRequest(),
+          ...upstreams,
+        });
+        expect(await handleConsent(req(search))).toEqual({
+          errorCode: "session_unavailable",
+        });
+        expect([...accepts(calls), ...rejects(calls)]).toHaveLength(0);
+
+        // Try again, once Kratos answers: the page says the decision did not
+        // count.
+        mockUpstreams({ lookupBody: consentRequest() });
+        expect(await handleConsent(req(search))).toMatchObject({
+          challenge: CHALLENGE,
+          retryAfterFailure: true,
+        });
+      },
+    );
+
+    it.each<[string, Upstreams, string | null | undefined]>([
+      ["signed out", {}, null],
+      ["with Kratos out of reach", { sessionUnreachable: true }, undefined],
+    ])(
+      "is refused at an address that names no request, %s",
+      async (_, upstreams, cookie) => {
+        const res = await decide(upstreams, { cookie, search: "" });
+        expect(res.status).toBe(403);
+      },
+    );
   });
 
   describe.each(["approve", "deny"])("%s on an old page", (decision) => {
@@ -2535,8 +2627,7 @@ describe("sign-in stamp (w7/m465)", () => {
         await handleConsent(req(`?consent_challenge=${CHALLENGE}`)),
       ).toEqual({ errorCode: "session_unavailable" });
       const decided = await handleConsentDecision(decisionReq(approve));
-      expect(decided.status).toBe(403);
-      expect(await decided.text()).toContain("could not check session");
+      expect(localLocation(decided).searchParams.has("retry")).toBe(true);
       expect([...accepts(calls), ...rejects(calls)]).toHaveLength(0);
     }
   });
@@ -2695,6 +2786,19 @@ describe("the coding agents' client ids (w4/m743, w4/m629)", () => {
     expect(res.status).toBe(303);
     expect(accepts(calls)).toHaveLength(0);
     expect(rejectBody(calls).error).toBe("invalid_target");
+  });
+
+  it("ends on a page when Hydra does not take that refusal", async () => {
+    const calls = mockUpstreams({
+      lookupBody: agentConsent({ resources: ["https://evil.example/mcp"] }),
+      rejectOk: false,
+    });
+    const res = await handleConsentDecision(decisionReq(approve));
+    expect(res.status).toBe(303);
+    expect(await handleConsent(req(localLocation(res).search))).toEqual({
+      errorCode: "headless_accept_failed",
+    });
+    expect(accepts(calls)).toHaveLength(0);
   });
 
   it("answers invalid_target on a remembered consent instead of re-granting", async () => {
