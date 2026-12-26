@@ -63,9 +63,6 @@ func TestAPatchAnswersEveryNameOnlyToACallerThatMayReadThem(t *testing.T) {
 		return coretest.KeyGrants{"key-1": core.KeyGrantFromEntries(entries)}
 	}
 	key := core.WithIdentity(context.Background(), core.Identity{Subject: "key-1", ClientID: "key-1", Method: core.MethodOAuth2})
-	unreadable := keyGrantsFunc(func(context.Context, string) (core.KeyGrant, error) {
-		return core.KeyGrant{}, errors.New("grant store down")
-	})
 	person := func(method, scopes string) context.Context {
 		return core.WithIdentity(context.Background(), core.Identity{
 			Subject: "person-1", ClientID: "client-1", Method: method, Human: true, CanonicalScopes: scopes,
@@ -85,7 +82,6 @@ func TestAPatchAnswersEveryNameOnlyToACallerThatMayReadThem(t *testing.T) {
 		"values read_write":  {caller: key, grants: grantOf("services_env:read_write", "build_source_env:read_write"), shown: shown{true, true}},
 		"build source write": {caller: key, grants: grantOf("services_env:read_write", "build_source_env:write"), shown: shown{service: true}},
 		"service write":      {caller: key, grants: grantOf("services_env:write", "build_source_env:read_write"), shown: shown{buildSource: true}},
-		"grant unreadable":   {caller: key, grants: unreadable},
 		"unscoped key":       {caller: key, shown: shown{true, true}},
 		"OAuth write": {
 			caller: person(core.MethodOAuth2, core.ScopeWrite),
@@ -187,6 +183,45 @@ func TestAPatchAnswersEveryNameOnlyToACallerThatMayReadThem(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// A grant that cannot be read refuses the patch before it writes, and one that
+// stops being readable after the write answers only the names the patch wrote.
+func TestAPatchUnderAnUnreadableGrant(t *testing.T) {
+	key := core.WithIdentity(context.Background(), core.Identity{Subject: "key-1", ClientID: "key-1", Method: core.MethodOAuth2})
+	for name, tc := range map[string]struct {
+		answers int // how many reads of the grant succeed
+		wantErr error
+		stored  []string
+	}{
+		"before the write": {0, core.ErrAuthzUnavailable, []string{"HELD_VAR"}},
+		"after the write":  {1, nil, []string{"HELD_VAR", "NEW_VAR"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			secretStore := newFakeSecretStore()
+			secretStore.m[envPath("web")] = map[string]string{"HELD_VAR": "h"}
+			svc := newService(secretStore, sampleApp("web"))
+			reads := 0
+			svc.KeyGrants = keyGrantsFunc(func(context.Context, string) (core.KeyGrant, error) {
+				if reads++; reads > tc.answers {
+					return core.KeyGrant{}, errors.New("grant store down")
+				}
+				return core.KeyGrantFromEntries([]string{"services_env:read_write"}), nil
+			})
+			res, err := svc.PatchEnvironment(key, "web", EnvironmentPatch{
+				SaveMode: SaveModeOnly, EnvVars: []EnvVarPatch{{Key: "NEW_VAR", Value: "v"}},
+			})
+			if !errors.Is(err, tc.wantErr) {
+				t.Fatalf("PatchEnvironment = %v, want %v", err, tc.wantErr)
+			}
+			if err == nil && !slices.Equal(res.EnvVarKeys, []string{"NEW_VAR"}) {
+				t.Errorf("answered envVarKeys %v, want the name the patch wrote alone", res.EnvVarKeys)
+			}
+			if got := core.SortedKeys(secretStore.m[envPath("web")]); !slices.Equal(got, tc.stored) {
+				t.Errorf("stored %v, want %v", got, tc.stored)
+			}
+		})
 	}
 }
 

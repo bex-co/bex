@@ -23,6 +23,7 @@ import (
 	"go/token"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -169,10 +170,11 @@ func TestEveryStoreKeyIsCanonicalized(t *testing.T) {
 			ast.Inspect(fn.Body, func(n ast.Node) bool {
 				if assign, ok := n.(*ast.AssignStmt); ok && len(assign.Rhs) == 1 && len(assign.Lhs) == 4 {
 					if call, ok := assign.Rhs[0].(*ast.CallExpr); ok {
-						// scopeForWrite is scope with the allowed-write audit
-						// deferred (w4/m122); it returns the same four results,
-						// so it canonicalizes identically and must be swept too.
-						if sel, ok := call.Fun.(*ast.SelectorExpr); ok && (sel.Sel.Name == "scope" || sel.Sel.Name == "scopeAs" || sel.Sel.Name == "scopeForWrite") {
+						// scope's siblings (a deferred allowed-write audit, w4/m122;
+						// a view's key permission) return the same four results, so
+						// they canonicalize identically and must be swept too.
+						if sel, ok := call.Fun.(*ast.SelectorExpr); ok &&
+							slices.Contains([]string{"scope", "scopeAs", "scopeForWrite", "scopeForView", "scopeForViewAs"}, sel.Sel.Name) {
 							authorizes = true
 							if id, ok := assign.Lhs[2].(*ast.Ident); ok && id.Name == "service" {
 								canonicalizes = true

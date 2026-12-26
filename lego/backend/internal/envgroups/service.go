@@ -1213,7 +1213,7 @@ func (s *Service) deleteEnvGroupKeyActions(ctx context.Context, g store.EnvGroup
 	var needServices, needBuildSources, needDeploys bool
 	if s.Client == nil {
 		for _, svc := range g.ServiceLinks {
-			if k, ok := id.KindOf(svc); ok && k == id.BuildSource {
+			if id.IsBuildSourceID(svc) {
 				needBuildSources = true
 			} else {
 				needServices = true
@@ -1587,6 +1587,9 @@ func (s *Service) LinkService(ctx context.Context, gid, service string, mode Dep
 	if err != nil {
 		return LinkStarted{}, err
 	}
+	if err := s.requireLinkKeyGrant(ctx, a); err != nil {
+		return LinkStarted{}, err
+	}
 	return s.linkFetched(ctx, gid, a, true, mode)
 }
 
@@ -1844,6 +1847,9 @@ func (s *Service) UnlinkService(ctx context.Context, gid, service string, mode D
 		return LinkStarted{}, s.dropDeletedLink(ctx, gid, service, err)
 	}
 	if err != nil {
+		return LinkStarted{}, err
+	}
+	if err := s.requireLinkKeyGrant(ctx, a); err != nil {
 		return LinkStarted{}, err
 	}
 	g, err := s.fetchGroup(ctx, core.RelCanCreate, gid)

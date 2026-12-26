@@ -123,7 +123,7 @@ var missingBuildSource = missingKind("build source")
 // a missing build source for a build source's id (bds-…) under
 // WithBuildSources, and a missing service for any other.
 func missingApp(ctx context.Context, id string) missing {
-	if kind, ok := ids.KindOf(id); ok && kind == ids.BuildSource && buildSourcesAllowed(ctx) {
+	if ids.IsBuildSourceID(id) && buildSourcesAllowed(ctx) {
 		return missingBuildSource
 	}
 	return missingService
@@ -166,7 +166,7 @@ func (b *Base) BuildSourceScope(ctx context.Context, id string) (context.Context
 // source's build-time environment through the service verbs' serviceId
 // argument; REST keeps its own /v1/build-sources routes (ADR097).
 func (b *Base) ScopeBuildSourceID(ctx context.Context, id string) (context.Context, error) {
-	if k, ok := ids.KindOf(id); ok && k == ids.BuildSource {
+	if ids.IsBuildSourceID(id) {
 		return b.BuildSourceScope(ctx, id)
 	}
 	return ctx, nil

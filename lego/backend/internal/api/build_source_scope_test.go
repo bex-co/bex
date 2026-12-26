@@ -19,6 +19,8 @@ package api
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -29,7 +31,10 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/envgroups"
+	"github.com/bex-co/bex/lego/backend/internal/envgroups/envgroupstest"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
+	"github.com/bex-co/bex/lego/backend/internal/secrets"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
@@ -289,6 +294,150 @@ func TestBuildSourceEnvAndGroupScopedKeyParity(t *testing.T) {
 		}
 		if out := graphqlDoVars(t, srv, tc.bdsKey, q, map[string]any{"s": srvID}); graphqlCode(out) != core.KeyPermissionDeniedCode || !slices.Equal(graphqlRequiredGrants(out), tc.wantSvc) {
 			t.Errorf("bdsKey on GQL %s(srv) = %v, want %v denial", tc.field, out, tc.wantSvc)
+		}
+	}
+}
+
+// TestKeyGrantCheckReadsAServiceIDAsItsResolverDoes: the dispatch gate asks for
+// a build source's permissions exactly when core.Base.ScopeBuildSourceID would
+// resolve the same argument as a build source, and for a service's otherwise.
+func TestKeyGrantCheckReadsAServiceIDAsItsResolverDoes(t *testing.T) {
+	bds := ids.New(ids.BuildSource)
+	checked := 0
+	for op, action := range actionsByOp {
+		if action.buildSourceKey == nil {
+			continue
+		}
+		checked++
+		if got := newKeyGrantCheck(op, bds).action.key; !slices.Equal(got, action.buildSourceKey) {
+			t.Errorf("%s on %q asks %v, want %v", op, bds, got, action.buildSourceKey)
+		}
+		for _, service := range []string{"", ids.New(ids.Service), "web", "bds-api", "bds-x", " " + bds, bds + " "} {
+			if got := newKeyGrantCheck(op, service).action.key; !slices.Equal(got, action.key) {
+				t.Errorf("%s on %q asks %v, want %v", op, service, got, action.key)
+			}
+		}
+	}
+	if checked < 20 {
+		t.Fatalf("checked %d operations, want every GraphQL and MCP one that takes either target", checked)
+	}
+}
+
+// TestServiceEnvironmentNeedsServicePermissionsWhateverItIsCalled: on GraphQL and
+// MCP a scoped API key's build-source permissions cover build sources alone, and
+// its service permissions every service, however the call names it. The refusal
+// is REST's: api_key_permission_denied naming what the service's action needs.
+func TestServiceEnvironmentNeedsServicePermissionsWhateverItIsCalled(t *testing.T) {
+	idShaped := ids.New(ids.BuildSource)
+	namespace := (&core.Base{Namespace: "default"}).AppNamespace("tea-a")
+	service := func(name, displayName string) *appv1alpha1.App {
+		id := ids.New(ids.Service)
+		return &appv1alpha1.App{
+			ObjectMeta: metav1.ObjectMeta{
+				Name: id, Namespace: namespace, UID: types.UID("uid-" + id),
+				Labels: map[string]string{core.LabelTenant: "tea-a", core.LabelAppID: id, core.LabelServiceName: name},
+			},
+			Spec: appv1alpha1.AppSpec{Type: appv1alpha1.TypeWebService, Image: "nginx:1.27", DisplayName: displayName},
+		}
+	}
+	apps := []*appv1alpha1.App{service("bds-api", ""), service("payments", "bds-x"), service(idShaped, "")}
+	grants := &grantStore{grants: map[string]core.KeyGrant{}}
+	held := newMemSecretStore()
+	base := &core.Base{Client: fakeClient(apps[0], apps[1], apps[2]), Namespace: "default", Workspace: twoWorkspaceResolver{}, KeyGrants: grants}
+	srv := NewServer(base, Deps{
+		Secrets: held, EnvGroupsStore: envgroupstest.New(),
+		DeployStore: &conformMCPDeployStore{conformMutableDeployStore: newConformMutableDeployStore()},
+	})
+	schema, err := srv.newSchema()
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv.schema = schema
+
+	seed := core.WithIdentity(t.Context(), core.Identity{Subject: "seed-human", Method: core.MethodSession})
+	for _, a := range apps {
+		if _, err := srv.Secrets.SetEnvVar(seed, a.Name, "HELD", secrets.EnvVarWrite{Value: "held-value"}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := srv.Secrets.SetSecretFile(seed, a.Name, "held.pem", "held-value"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	group, err := srv.EnvGroups.CreateEnvGroup(seed, envgroups.CreateEnvGroupRequest{Name: "shared", OwnerID: "tea-a"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	common := []string{"env_groups:read_write", "env_group_values:read", "deploys_run:run"}
+	buildSources := keyOf("key-build-sources")
+	grants.set(buildSources.Subject, grantOf(append([]string{"build_sources:read_write", "build_source_env:read_write"}, common...)...))
+	services := keyOf("key-services")
+	grants.set(services.Subject, grantOf(append([]string{"services:read_write", "services_env:read_write"}, common...)...))
+
+	view, set, manage := string(core.KeyServicesEnv), string(core.KeyServicesEnvSet), string(core.KeyServicesManage)
+	calls := []struct {
+		tool, field string
+		args        map[string]any // the tool's, beside serviceId
+		needs       string
+	}{
+		{"list_env_vars", `query($s: String!) { envVars(serviceId: $s) { envVar { key value } } }`, nil, view},
+		{"get_env_var", "", map[string]any{"key": "HELD"}, view},
+		{"list_secret_files", `query($s: String!) { secretFiles(serviceId: $s) { secretFile { name } } }`, nil, view},
+		{"get_secret_file", "", map[string]any{"name": "held.pem"}, view},
+		{"patch_service_environment", `mutation($s: String!) { patchServiceEnvironment(serviceId: $s, saveMode: "save_only", envVars: [{key: "NEW", value: "1"}]) { rolledOut } }`,
+			map[string]any{"saveMode": "save_only", "envVars": []map[string]any{{"key": "NEW", "value": "1"}}}, set},
+		{"set_env_var", `mutation($s: String!) { setEnvVar(serviceId: $s, key: "NEW", value: "1") }`, map[string]any{"key": "NEW", "value": "1"}, set},
+		{"update_env_vars", `mutation($s: String!) { setEnvVars(serviceId: $s, envVars: [{key: "HELD", value: "1"}]) }`,
+			map[string]any{"envVars": []map[string]any{{"key": "HELD", "value": "1"}}}, set},
+		{"set_secret_file", `mutation($s: String!) { setSecretFile(serviceId: $s, name: "new.pem", content: "1") }`, map[string]any{"name": "new.pem", "content": "1"}, set},
+		{"link_env_group", `mutation($s: String!) { linkEnvGroup(id: "` + group.ID + `", serviceId: $s, deployMode: "NO_DEPLOY") { deployId } }`,
+			map[string]any{"id": group.ID, "deployMode": "NO_DEPLOY"}, manage},
+		{"unlink_env_group", `mutation($s: String!) { unlinkEnvGroup(id: "` + group.ID + `", serviceId: $s, deployMode: "NO_DEPLOY") { deployId } }`,
+			map[string]any{"id": group.ID, "deployMode": "NO_DEPLOY"}, manage},
+		{"delete_secret_file", `mutation($s: String!) { deleteSecretFile(serviceId: $s, name: "held.pem") }`, map[string]any{"name": "held.pem"}, set},
+		{"delete_env_var", `mutation($s: String!) { deleteEnvVar(serviceId: $s, key: "HELD") }`, map[string]any{"key": "HELD"}, set},
+	}
+	storeBefore := fmt.Sprint(held.m)
+	for _, target := range []string{"bds-api", "bds-x"} {
+		for _, tc := range calls {
+			args := map[string]any{"serviceId": target}
+			maps.Copy(args, tc.args)
+			if res := mcpCall(t, srv, buildSources, tc.tool, args); !res.IsError || !strings.Contains(mcpText(res), core.KeyPermissionDeniedCode) || strings.Contains(mcpText(res), "held-value") {
+				t.Errorf("MCP %s(%s) with build-source permissions = isError=%v %q, want %s", tc.tool, target, res.IsError, mcpText(res), core.KeyPermissionDeniedCode)
+			}
+			if tc.field == "" {
+				continue
+			}
+			out := graphqlDoVars(t, srv, buildSources, tc.field, map[string]any{"s": target})
+			if graphqlCode(out) != core.KeyPermissionDeniedCode || !slices.Contains(graphqlRequiredGrants(out), tc.needs) {
+				t.Errorf("GraphQL %s(%s) with build-source permissions = %v, want %s naming %s", tc.tool, target, out, core.KeyPermissionDeniedCode, tc.needs)
+			}
+		}
+	}
+	// A name shaped like a build source's id reaches no service here, and a
+	// service's nested key names ask the service's permission under any name.
+	if res := mcpCall(t, srv, buildSources, "list_env_vars", map[string]any{"serviceId": idShaped}); !res.IsError || strings.Contains(mcpText(res), "held-value") {
+		t.Errorf("MCP list_env_vars(%s) = isError=%v %q, want no service", idShaped, res.IsError, mcpText(res))
+	}
+	named := keyOf("key-named")
+	grants.set(named.Subject, grantOf("services:read", "build_source_env:read"))
+	for _, field := range []string{"envVarKeys { key }", "secretFileNames { name }"} {
+		out := graphqlDoVars(t, srv, named, `query($s: String!) { service(id: $s) { `+field+` } }`, map[string]any{"s": apps[2].Name})
+		if graphqlCode(out) != core.KeyPermissionDeniedCode || !slices.Equal(graphqlRequiredGrants(out), []string{view}) {
+			t.Errorf("GraphQL service { %s } = %v, want %s naming %s", field, out, core.KeyPermissionDeniedCode, view)
+		}
+	}
+	if after := fmt.Sprint(held.m); after != storeBefore {
+		t.Errorf("refused calls changed the store: %s, want %s", after, storeBefore)
+	}
+
+	for _, target := range []string{"bds-api", "bds-x"} {
+		for _, tc := range calls {
+			args := map[string]any{"serviceId": target}
+			maps.Copy(args, tc.args)
+			if res := mcpCall(t, srv, services, tc.tool, args); res.IsError {
+				t.Errorf("MCP %s(%s) with service permissions: %s", tc.tool, target, mcpText(res))
+			}
 		}
 	}
 }

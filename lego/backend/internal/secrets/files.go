@@ -83,7 +83,7 @@ func filesSecretName(service string) string { return service + "-files" }
 // ListSecretFiles returns a service's secret-file names, sorted (Render's GET
 // .../secret-files). Names only — contents are fetched per file. Sensitive read.
 func (s *Service) ListSecretFiles(ctx context.Context, service string) ([]SecretFileName, error) {
-	_, ctx, service, err := s.scope(ctx, core.RelCanViewSensitive, service)
+	_, ctx, service, err := s.scopeForView(ctx, service)
 	if err != nil {
 		return nil, err
 	}
@@ -146,7 +146,7 @@ func (s *Service) listSecretFilesPageFetched(ctx context.Context, storeName, aft
 // can_view_sensitive authorization the names list takes, re-asserted uncached as
 // every content reveal is.
 func (s *Service) ListSecretFilesWithContentPage(ctx context.Context, service, after string, limit int) ([]SecretFileView, error) {
-	a, ctx, service, err := s.scope(ctx, core.RelCanViewSensitive, service)
+	a, ctx, service, err := s.scopeForView(ctx, service)
 	if err != nil {
 		return nil, err
 	}
@@ -167,7 +167,7 @@ func (s *Service) ListSecretFilesWithContentPage(ctx context.Context, service, a
 // GetSecretFile returns one file's name + content (Render's GET
 // .../secret-files/{name}). Unknown service or file => core.ErrNotFound. Sensitive.
 func (s *Service) GetSecretFile(ctx context.Context, service, name string) (SecretFileView, error) {
-	a, ctx, service, err := s.scope(ctx, core.RelCanViewSensitive, service)
+	a, ctx, service, err := s.scopeForView(ctx, service)
 	if err != nil {
 		return SecretFileView{}, err
 	}
@@ -205,7 +205,7 @@ func (s *Service) authorizeSetSecretFile(ctx context.Context, service string) er
 	if err != nil {
 		return err
 	}
-	if err := s.requireUnstagedRolloutKeyGrant(ctx, a); err != nil {
+	if err := s.requireEnvWriteKeyGrant(ctx, a); err != nil {
 		return err
 	}
 	return core.CheckBuildSourceEnvWrite(a)
@@ -223,7 +223,7 @@ func (s *Service) SetSecretFile(ctx context.Context, service, name, content stri
 	if err != nil {
 		return SecretFileView{}, err
 	}
-	if err := s.requireUnstagedRolloutKeyGrant(ctx, a); err != nil {
+	if err := s.requireEnvWriteKeyGrant(ctx, a); err != nil {
 		return SecretFileView{}, err
 	}
 	if err := core.CheckBuildSourceEnvWrite(a); err != nil {
@@ -288,7 +288,7 @@ func (s *Service) SetSecretFiles(ctx context.Context, service string, in []Secre
 	if err != nil {
 		return nil, err
 	}
-	if err := s.requireUnstagedRolloutKeyGrant(ctx, a); err != nil {
+	if err := s.requireEnvWriteKeyGrant(ctx, a); err != nil {
 		return nil, err
 	}
 	if err := core.CheckBuildSourceEnvWrite(a); err != nil {
@@ -777,7 +777,7 @@ func (s *Service) DeleteSecretFile(ctx context.Context, service, name string) er
 	if err != nil {
 		return err
 	}
-	if err := s.requireUnstagedRolloutKeyGrant(ctx, a); err != nil {
+	if err := s.requireEnvWriteKeyGrant(ctx, a); err != nil {
 		return err
 	}
 	nameFound, err := s.deleteMapKeyAfterProjection(ctx, a, filesProjection, filesPath(service), name, false, func(current map[string]string, revision sourceRevision) error {
@@ -800,9 +800,6 @@ func (s *Service) DeleteSecretFile(ctx context.Context, service, name string) er
 // the same key grant as SecretFileContent, checked before any store read
 // (w36/m921).
 func (s *Service) SecretFileNames(ctx context.Context, service string) ([]core.SecretFile, error) {
-	if err := s.RequireKeyGrant(ctx, envValueKeyGrant(service)); err != nil {
-		return nil, err
-	}
 	files, err := s.ListSecretFiles(ctx, service)
 	if err != nil {
 		return nil, err
@@ -817,9 +814,6 @@ func (s *Service) SecretFileNames(ctx context.Context, service string) ([]core.S
 // SecretFileContent reads one file's content (the dashboard's "Show contents"),
 // under the same key grant as EnvVarValue.
 func (s *Service) SecretFileContent(ctx context.Context, service, name string) (core.SecretFile, error) {
-	if err := s.RequireKeyGrant(ctx, envValueKeyGrant(service)); err != nil {
-		return core.SecretFile{}, err
-	}
 	f, err := s.GetSecretFile(ctx, service, name)
 	if err != nil {
 		return core.SecretFile{}, err

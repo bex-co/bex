@@ -328,6 +328,14 @@ func IsServiceID(s string) bool {
 	return ok && IsServiceKind(kind)
 }
 
+// IsBuildSourceID reports whether s is a well-formed build source id (bds-),
+// exactly as sent: s is not trimmed, so the permission an operation asks for and
+// the lookup it makes read the same id alike.
+func IsBuildSourceID(s string) bool {
+	kind, ok := KindOf(s)
+	return ok && kind == BuildSource
+}
+
 // KindOf returns the registered Kind an id belongs to (ok=false if the shape is
 // wrong or the prefix isn't a registered kind). Lets an adapter route or reject
 // an id by type without string-slicing prefixes itself.

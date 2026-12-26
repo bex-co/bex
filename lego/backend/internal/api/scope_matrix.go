@@ -27,6 +27,7 @@ import (
 
 	"github.com/bex-co/bex/lego/backend/internal/agentsessions"
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	ids "github.com/bex-co/bex/lego/backend/internal/id"
 )
 
 // The gates the three surfaces hold a caller to before a handler runs. What each
@@ -100,11 +101,12 @@ func (c keyGrantCheck) required() []core.KeyAction {
 	return out
 }
 
-// newKeyGrantCheck is op's check. serviceID is the call's serviceId argument,
-// "" when it has none: GraphQL and MCP name a build source by one too.
+// newKeyGrantCheck is op's check. serviceID is the call's serviceId argument as
+// sent, "" when it has none: GraphQL and MCP name a build source by one too, and
+// ids.IsBuildSourceID is how their resolvers tell (core.Base.ScopeBuildSourceID).
 func newKeyGrantCheck(op, serviceID string) keyGrantCheck {
 	action, _ := actionOf(op)
-	action.key = action.keyFor(isBuildSourceTargetID(serviceID))
+	action.key = action.keyFor(ids.IsBuildSourceID(serviceID))
 	return keyGrantCheck{op: op, action: action}
 }
 
@@ -117,10 +119,6 @@ var (
 	buildSourceSecretCheck = keyGrantCheck{op: graphQLBuildSourceSensitiveNestedOp, action: apiAction{key: []core.KeyAction{core.KeyBuildSourcesEnv}}}
 	repositoryReadCheck    = keyGrantCheck{op: graphQLGitNestedOp, action: apiAction{key: []core.KeyAction{core.KeyGitView}}}
 )
-
-func isBuildSourceTargetID(raw string) bool {
-	return strings.HasPrefix(strings.TrimSpace(raw), "bds-")
-}
 
 // requireKeyGrant holds an API key to its grant (w9/m496, I6, I7): every op
 // must be covered, an op no row of apiActions lists is refused, and a

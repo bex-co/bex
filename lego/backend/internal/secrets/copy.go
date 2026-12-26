@@ -46,7 +46,7 @@ func NewEnvCopier(service *Service) EnvCopier {
 func (c envCopier) CopiedEnvValues(ctx context.Context, copies []core.EnvVarCopy) (map[string]string, error) {
 	values := make(map[string]string, len(copies))
 	for _, want := range copies {
-		source, _, err := c.service.envVarValue(ctx, want.From, want.FromKey)
+		source, err := c.service.envVarValue(ctx, want.From, want.FromKey)
 		if want.Optional && errors.Is(err, core.ErrNotFound) {
 			continue
 		}

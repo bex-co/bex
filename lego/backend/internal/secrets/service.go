@@ -264,7 +264,37 @@ func (s *Service) scopeAs(ctx context.Context, verb, relation, service string) (
 	return s.scopeAuthorized(ctx, a, service)
 }
 
-// scopeAuthorized is what scope and scopeAs do once a is authorized. Its
+// scopeForView is scope for a verb that shows its caller the environment: it
+// authorizes can_view_sensitive and asks a scoped API key for envViewKey, both
+// before the store is looked at (w36/m921).
+func (s *Service) scopeForView(ctx context.Context, service string) (*appv1alpha1.App, context.Context, string, error) {
+	a, err := s.AuthorizeApp(ctx, core.RelCanViewSensitive, service)
+	if err != nil {
+		return nil, nil, "", err
+	}
+	return s.scopeViewed(ctx, a, service)
+}
+
+// scopeForViewAs is scopeForView with the audit verb named by the caller; see
+// scopeAs.
+func (s *Service) scopeForViewAs(ctx context.Context, verb, service string) (*appv1alpha1.App, context.Context, string, error) {
+	a, err := s.AuthorizeAppAs(ctx, verb, core.RelCanViewSensitive, service)
+	if err != nil {
+		return nil, nil, "", err
+	}
+	return s.scopeViewed(ctx, a, service)
+}
+
+// scopeViewed is what scopeForView and scopeForViewAs do once a is authorized.
+// Its last parameter is scopeAuthorized's.
+func (s *Service) scopeViewed(ctx context.Context, a *appv1alpha1.App, requested string) (*appv1alpha1.App, context.Context, string, error) {
+	if err := s.RequireKeyGrant(ctx, envViewKey(a)); err != nil {
+		return nil, nil, "", err
+	}
+	return s.scopeAuthorized(ctx, a, requested)
+}
+
+// scopeAuthorized is what scope and its siblings do once a is authorized. Its
 // service-named result is the store's canonical name for the service, so its
 // parameter is not named service: the key-canonicalization sweep reads that name
 // as the caller's raw token.
@@ -300,11 +330,8 @@ func (s *Service) scopeAuthorized(ctx context.Context, a *appv1alpha1.App, reque
 // check belongs to the verb that asks.
 func EnvironmentKeysAccess(s *Service) func(ctx context.Context, service string) error {
 	return func(ctx context.Context, service string) error {
-		if err := s.RequireKeyGrant(ctx, envValueKeyGrant(service)); err != nil {
-			return err
-		}
 		// A closure names no verb, so the check records this function's name (w21/093).
-		_, _, _, err := s.scope(core.WithAuditVerb(ctx, AuditVerbEnvironmentKeysAccess), core.RelCanViewSensitive, service)
+		_, _, _, err := s.scopeForView(core.WithAuditVerb(ctx, AuditVerbEnvironmentKeysAccess), service)
 		return err
 	}
 }
@@ -549,7 +576,7 @@ func (s *Service) recordValuesViewed(ctx context.Context, a *appv1alpha1.App) {
 // and references on spec.Env that every read must also report (w4/m120,
 // w8/299, see manifestEnv).
 func (s *Service) readAuthorizedEnv(ctx context.Context, service string) (map[string]string, *appv1alpha1.App, string, error) {
-	a, ctx, service, err := s.scope(ctx, core.RelCanViewSensitive, service)
+	a, ctx, service, err := s.scopeForView(ctx, service)
 	if err != nil {
 		return nil, nil, "", err
 	}
@@ -557,9 +584,9 @@ func (s *Service) readAuthorizedEnv(ctx context.Context, service string) (map[st
 }
 
 // readAuthorizedEnvAs is readAuthorizedEnv with the audit verb named by the
-// caller; see scopeAs.
+// caller; see scopeForViewAs.
 func (s *Service) readAuthorizedEnvAs(ctx context.Context, verb, service string) (map[string]string, *appv1alpha1.App, string, error) {
-	a, ctx, service, err := s.scopeAs(ctx, verb, core.RelCanViewSensitive, service)
+	a, ctx, service, err := s.scopeForViewAs(ctx, verb, service)
 	if err != nil {
 		return nil, nil, "", err
 	}
@@ -639,13 +666,13 @@ func (s *Service) listEnvVarsPage(ctx context.Context, service, after string, li
 }
 
 // authorizeEnvPage is a paged env-var/secret-file read's head: it authorizes
-// can_view_sensitive on the service (verb) before the adapter judges any
-// paging argument, returning the scoped context, app and canonical store
-// name the fetched tail reads. Adapters run it first so an unauthorized
-// caller reads the authz refusal, never the argument's 400. The verb is
-// explicit so every path audits as the service verb recorded.
+// can_view_sensitive on the service (verb), and a scoped API key's envViewKey,
+// before the adapter judges any paging argument, returning the scoped context,
+// app and canonical store name the fetched tail reads. Adapters run it first so
+// an unauthorized caller reads the authz refusal, never the argument's 400. The
+// verb is explicit so every path audits as the service verb recorded.
 func (s *Service) authorizeEnvPage(ctx context.Context, verb, service string) (context.Context, *appv1alpha1.App, string, error) {
-	a, sctx, storeName, err := s.scopeAs(ctx, verb, core.RelCanViewSensitive, service)
+	a, sctx, storeName, err := s.scopeForViewAs(ctx, verb, service)
 	return sctx, a, storeName, err
 }
 
@@ -748,7 +775,7 @@ func (s *Service) SetEnvVars(ctx context.Context, service string, vars []EnvVarV
 	if err != nil {
 		return nil, err
 	}
-	if err := s.requireUnstagedRolloutKeyGrant(ctx, a); err != nil {
+	if err := s.requireEnvWriteKeyGrant(ctx, a); err != nil {
 		return nil, err
 	}
 	if err := core.CheckBuildSourceEnvWrite(a); err != nil {
@@ -868,7 +895,7 @@ func (s *Service) SetEnvVar(ctx context.Context, service, key string, write EnvV
 	if err != nil {
 		return EnvVarView{}, err
 	}
-	if err := s.requireUnstagedRolloutKeyGrant(ctx, a); err != nil {
+	if err := s.requireEnvWriteKeyGrant(ctx, a); err != nil {
 		return EnvVarView{}, err
 	}
 	if err := core.CheckBuildSourceEnvWrite(a); err != nil {
@@ -951,7 +978,7 @@ func (s *Service) DeleteEnvVar(ctx context.Context, service, key string) error {
 	if err != nil {
 		return err
 	}
-	if err := s.requireUnstagedRolloutKeyGrant(ctx, a); err != nil {
+	if err := s.requireEnvWriteKeyGrant(ctx, a); err != nil {
 		return err
 	}
 	// A spec.Env variable of this name, declared by a Blueprint or retained, is
@@ -1070,9 +1097,6 @@ func seedEnv(current, spec map[string]string, seeds core.EnvSeeds) (bool, error)
 // Service method, so the verb sweeps do not take it for a verb.
 func BlueprintEnvHeld(s *Service) func(ctx context.Context, service string, literals map[string]string) (matches, names map[string]bool, err error) {
 	return func(ctx context.Context, service string, literals map[string]string) (matches, names map[string]bool, err error) {
-		if err := s.RequireKeyGrant(ctx, envValueKeyGrant(service)); err != nil {
-			return nil, nil, err
-		}
 		env, app, _, err := s.readAuthorizedEnvAs(ctx, AuditVerbBlueprintEnvHeld, service)
 		if err != nil {
 			return nil, nil, err
@@ -1111,9 +1135,6 @@ const AuditVerbBlueprintEnvHeld = "secrets.BlueprintEnvHeld"
 // sweeps do not take it for a verb.
 func BlueprintSeedsFit(s *Service) func(ctx context.Context, service string, literals map[string]string, generates []string) error {
 	return func(ctx context.Context, service string, literals map[string]string, generates []string) error {
-		if err := s.RequireKeyGrant(ctx, envValueKeyGrant(service)); err != nil {
-			return err
-		}
 		env, app, _, err := s.readAuthorizedEnvAs(ctx, AuditVerbBlueprintSeedsFit, service)
 		if err != nil {
 			return err
@@ -1141,9 +1162,6 @@ const AuditVerbBlueprintSeedsFit = "secrets.BlueprintSeedsFit"
 // values are, so a scoped API key needs the same grant as EnvVarValue, checked
 // before any store read (w36/m921).
 func (s *Service) EnvVarKeys(ctx context.Context, service string) ([]core.EnvVar, error) {
-	if err := s.RequireKeyGrant(ctx, envValueKeyGrant(service)); err != nil {
-		return nil, err
-	}
 	env, a, revision, err := s.readAuthorizedEnv(ctx, service)
 	if err != nil {
 		return nil, err
@@ -1168,10 +1186,11 @@ func (s *Service) EnvVarKeys(ctx context.Context, service string) ([]core.EnvVar
 // scoped API key needs its grant to cover the values read here as well as at
 // the GraphQL gate, as an env group's values do (envgroups.retrieved).
 func (s *Service) EnvVarValue(ctx context.Context, service, key string) (core.EnvVar, error) {
-	if err := s.RequireKeyGrant(ctx, envValueKeyGrant(service)); err != nil {
+	env, a, revision, err := s.readAuthorizedEnv(ctx, service)
+	if err != nil {
 		return core.EnvVar{}, err
 	}
-	v, a, err := s.envVarValue(ctx, service, key)
+	v, err := s.envVarNamed(ctx, env, a, revision, key)
 	if err != nil {
 		return core.EnvVar{}, err
 	}
@@ -1181,20 +1200,30 @@ func (s *Service) EnvVarValue(ctx context.Context, service, key string) (core.En
 
 // envVarValue is EnvVarValue without the view record, for a copy between
 // services (envCopier) that shows no one the value.
-func (s *Service) envVarValue(ctx context.Context, service, key string) (core.EnvVar, *appv1alpha1.App, error) {
-	env, a, revision, err := s.readAuthorizedEnv(ctx, service)
+func (s *Service) envVarValue(ctx context.Context, service, key string) (core.EnvVar, error) {
+	a, ctx, service, err := s.scope(ctx, core.RelCanViewSensitive, service)
 	if err != nil {
-		return core.EnvVar{}, nil, err
+		return core.EnvVar{}, err
 	}
+	env, a, revision, err := s.readScopedEnv(ctx, a, service)
+	if err != nil {
+		return core.EnvVar{}, err
+	}
+	return s.envVarNamed(ctx, env, a, revision, key)
+}
+
+// envVarNamed is key's entry in a's environment, env being the store's map read
+// at revision.
+func (s *Service) envVarNamed(ctx context.Context, env map[string]string, a *appv1alpha1.App, revision, key string) (core.EnvVar, error) {
 	merged, owned, err := s.mergeManifestEnv(ctx, env, a, true)
 	if err != nil {
-		return core.EnvVar{}, nil, err
+		return core.EnvVar{}, err
 	}
 	value, ok := merged[key]
 	if !ok {
-		return core.EnvVar{}, nil, core.NotFound("env var")
+		return core.EnvVar{}, core.NotFound("env var")
 	}
-	return core.EnvVar{ID: key, Key: key, Value: value, Revision: revision, ManagedBy: managedBy(owned, key)}, a, nil
+	return core.EnvVar{ID: key, Key: key, Value: value, Revision: revision, ManagedBy: managedBy(owned, key)}, nil
 }
 
 // storeMap writes the whole map to the source of truth at path, an empty set
@@ -1715,9 +1744,6 @@ var (
 // MCP list_environment_variables answers these names too (w5/205). A scoped
 // API key needs EnvVarKeys' grant for them (w36/m921).
 func (s *Service) ListEnvVarNames(ctx context.Context, service string) ([]string, error) {
-	if err := s.RequireKeyGrant(ctx, envValueKeyGrant(service)); err != nil {
-		return nil, err
-	}
 	vars, _, err := s.listEnvVars(ctx, service, false)
 	if err != nil {
 		return nil, err

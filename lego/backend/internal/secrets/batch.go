@@ -103,11 +103,11 @@ type EnvironmentPatchResult struct {
 
 // environmentReadable reports whether the caller of a write on a may also read
 // a's environment, as the env reads decide: the relation, unaudited, and a
-// scoped API key's grant (envValueKeyGrant). A write's answer adds what only a
+// scoped API key's grant (envViewKey). A write's answer adds what only a
 // read shows (the names the write did not send, the revision) for such a caller
 // alone. A check that cannot be made is a no.
 func (s *Service) environmentReadable(ctx context.Context, a *appv1alpha1.App) bool {
-	granted, err := s.KeyGrantAllows(ctx, envValueKeyGrant(core.AppPublicID(a)))
+	granted, err := s.KeyGrantAllows(ctx, envViewKey(a))
 	return err == nil && granted && s.AuthorizeAppFresh(ctx, core.RelCanViewSensitive, a) == nil
 }
 
@@ -152,6 +152,9 @@ func (s *Service) PatchEnvironment(ctx context.Context, service string, patch En
 	}
 	a, ctx, service, err := s.scopeForWrite(ctx, core.RelCanCreate, service)
 	if err != nil {
+		return EnvironmentPatchResult{}, err
+	}
+	if err := s.RequireKeyGrant(ctx, envSetKey(a)); err != nil {
 		return EnvironmentPatchResult{}, err
 	}
 	if patch.SaveMode != SaveModeOnly && patch.SaveMode != SaveModeDeploy && !rebuild {

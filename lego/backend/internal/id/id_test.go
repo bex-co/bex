@@ -229,6 +229,19 @@ func TestIsServiceKind(t *testing.T) {
 	}
 }
 
+func TestIsBuildSourceID(t *testing.T) {
+	bds := New(BuildSource)
+	if !IsBuildSourceID(bds) {
+		t.Errorf("IsBuildSourceID(%q) = false, want true", bds)
+	}
+	// Exactly as sent: a padded id is no id here, as it is none to KindOf.
+	for _, bad := range []string{"", "bds-", "bds-api", " " + bds, bds + " ", bds + "0", New(Service), "web"} {
+		if IsBuildSourceID(bad) {
+			t.Errorf("IsBuildSourceID(%q) = true, want false", bad)
+		}
+	}
+}
+
 func TestRekindKeepsTheXidAndRoundTrips(t *testing.T) {
 	dep := New(Deploy)
 	bld, ok := Rekind(Build, dep)

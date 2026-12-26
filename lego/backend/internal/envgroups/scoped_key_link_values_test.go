@@ -24,6 +24,7 @@ import (
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/core/coretest"
+	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
@@ -136,5 +137,80 @@ func TestLinkEnvGroupDirectScopedKeyValuesGrant(t *testing.T) {
 	}
 	if err := svc.CheckInitialEnvGroupIDs(seedCtx, []string{g.ID}, &appv1alpha1.App{ObjectMeta: freshApp.ObjectMeta}); err != nil {
 		t.Fatalf("human CheckInitialEnvGroupIDs failed: %v", err)
+	}
+}
+
+// TestLinkAndUnlinkAskTheResolvedAppsKeyPermission: linking and unlinking need a
+// scoped API key's permission to manage what the App is, a service or a build
+// source, whatever it is called. A refusal names that permission and leaves the
+// link as it was.
+func TestLinkAndUnlinkAskTheResolvedAppsKeyPermission(t *testing.T) {
+	group := []string{"env_groups:read_write", "env_group_values:read"}
+	grants := coretest.KeyGrants{
+		"services":      core.KeyGrantFromEntries(append([]string{"services:read_write"}, group...)),
+		"build-sources": core.KeyGrantFromEntries(append([]string{"build_sources:read_write"}, group...)),
+	}
+	idShaped, bds := ids.New(ids.BuildSource), ids.New(ids.BuildSource)
+	shown := sampleApp("payments")
+	shown.Spec.DisplayName = "bds-x"
+	shownAsID := sampleApp("ledger")
+	shownAsID.Spec.DisplayName = idShaped
+	carrier := buildSourceCarrier(bds, "https://github.com/acme/mono", "")
+	carrier.Labels[core.LabelTenant] = core.DefaultTenant
+	for name, tc := range map[string]struct {
+		app             *appv1alpha1.App
+		target          string
+		allowed, denied string
+		want            core.KeyAction
+	}{
+		"service by name":           {sampleApp("bds-api"), "bds-api", "services", "build-sources", core.KeyServicesManage},
+		"service by displayed name": {shown, "bds-x", "services", "build-sources", core.KeyServicesManage},
+		"service by id-shaped name": {shownAsID, idShaped, "services", "build-sources", core.KeyServicesManage},
+		"build source by id":        {carrier, bds, "build-sources", "services", core.KeyBuildSourcesManage},
+	} {
+		t.Run(name, func(t *testing.T) {
+			svc := newService(newFakeStore(), tc.app)
+			svc.Workspace = coretest.Members{"tester": {core.DefaultTenant}, "services": {core.DefaultTenant}, "build-sources": {core.DefaultTenant}}
+			g, err := svc.CreateEnvGroup(testCtx(), CreateEnvGroupRequest{Name: "shared", EnvVars: []CreateEnvVarInput{{Key: "K", Value: "v", ValueSet: true}}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			svc.KeyGrants = grants
+			keyCtx := func(id string) context.Context {
+				ctx := core.WithIdentity(context.Background(), core.Identity{Subject: id, ClientID: id, Method: core.MethodOAuth2})
+				if core.IsBuildSource(tc.app) {
+					ctx = core.WithBuildSources(ctx)
+				}
+				return ctx
+			}
+			linked := func() bool {
+				t.Helper()
+				row, err := svc.Groups.GetEnvGroup(testCtx(), g.ID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return len(row.ServiceLinks) == 1
+			}
+			want := []string{string(tc.want)}
+
+			if _, err := svc.LinkService(keyCtx(tc.denied), g.ID, tc.target, DeployModeNoDeploy); !slices.Equal(missingGrantActions(t, err), want) {
+				t.Errorf("LinkService with the %s key = %v, want %v refused", tc.denied, err, want)
+			}
+			if linked() {
+				t.Fatal("a refused link was recorded")
+			}
+			if _, err := svc.LinkService(keyCtx(tc.allowed), g.ID, tc.target, DeployModeNoDeploy); err != nil || !linked() {
+				t.Fatalf("LinkService with the %s key = %v, linked %v", tc.allowed, err, linked())
+			}
+			if _, err := svc.UnlinkService(keyCtx(tc.denied), g.ID, tc.target, DeployModeNoDeploy); !slices.Equal(missingGrantActions(t, err), want) {
+				t.Errorf("UnlinkService with the %s key = %v, want %v refused", tc.denied, err, want)
+			}
+			if !linked() {
+				t.Fatal("a refused unlink was recorded")
+			}
+			if _, err := svc.UnlinkService(keyCtx(tc.allowed), g.ID, tc.target, DeployModeNoDeploy); err != nil || linked() {
+				t.Fatalf("UnlinkService with the %s key = %v, linked %v", tc.allowed, err, linked())
+			}
+		})
 	}
 }

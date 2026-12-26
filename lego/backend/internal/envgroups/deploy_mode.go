@@ -121,6 +121,16 @@ type LinkStarted struct {
 	BuildID string
 }
 
+// requireLinkKeyGrant holds a scoped API key to the permission to manage what an
+// owner's link or unlink changes, by the kind of the App it resolved: a build
+// source's, or a service's.
+func (s *Service) requireLinkKeyGrant(ctx context.Context, a *appv1alpha1.App) error {
+	if core.IsBuildSource(a) {
+		return s.RequireKeyGrant(ctx, core.KeyBuildSourcesManage)
+	}
+	return s.RequireKeyGrant(ctx, core.KeyServicesManage)
+}
+
 // requireLinkDeployKeyGrant enforces the deploy/build grant for a link or
 // unlink whose resolved mode rolls or rebuilds the target (w34-routine/078),
 // ahead of mutating the App CR or group links.

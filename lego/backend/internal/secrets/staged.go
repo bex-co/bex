@@ -121,18 +121,40 @@ func notifySavedConfig(a *appv1alpha1.App) {
 // staged, saved without building as on REST's /v1/build-sources routes and
 // on Render (ADR097); any other id acts in ctx.
 func (s *Service) envScope(ctx context.Context, id string) (context.Context, error) {
-	if k, ok := ids.KindOf(id); !ok || k != ids.BuildSource {
+	if !ids.IsBuildSourceID(id) {
 		return ctx, nil
 	}
 	ctx, err := s.BuildSourceScope(ctx, id)
 	return WithStagedWrite(ctx), err
 }
 
-// envValueKeyGrant picks the scoped API key permission for single-item secret
-// reads (GraphQL envVar/secretFile nested under Service vs BuildSource).
-func envValueKeyGrant(service string) core.KeyAction {
-	if k, ok := ids.KindOf(service); ok && k == ids.BuildSource {
+// envViewKey is the scoped API key permission to view a's environment: a build
+// source's, or a service's. Like envSetKey it reads the App the verb resolved,
+// never the id or name it was asked for, so a key always needs the permission
+// of what it reaches.
+func envViewKey(a *appv1alpha1.App) core.KeyAction {
+	if core.IsBuildSource(a) {
 		return core.KeyBuildSourcesEnv
 	}
 	return core.KeyServicesEnv
+}
+
+// envSetKey is envViewKey for a write.
+func envSetKey(a *appv1alpha1.App) core.KeyAction {
+	if core.IsBuildSource(a) {
+		return core.KeyBuildSourcesEnvSet
+	}
+	return core.KeyServicesEnvSet
+}
+
+// requireEnvWriteKeyGrant is what a single-item or replace-all write of a's
+// environment asks of a scoped API key once a is resolved: envSetKey, and
+// deploys.run where the write rolls a (requireUnstagedRolloutKeyGrant). The
+// refusal names only what the key lacks.
+func (s *Service) requireEnvWriteKeyGrant(ctx context.Context, a *appv1alpha1.App) error {
+	needed := []core.KeyAction{envSetKey(a)}
+	if !stagedWrite(ctx) && !core.IsBuildSource(a) {
+		needed = append(needed, core.KeyDeploysRun)
+	}
+	return s.RequireMissingKeyGrants(ctx, needed...)
 }
