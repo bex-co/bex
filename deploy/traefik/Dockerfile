@@ -113,6 +113,16 @@
 # gap. With it set, a request ReadTimeout cuts gets no answer either
 # (w37/m1148).
 #
+# patches/0016-net-http-write-an-answer-s-header-in-the-order-render-s-edge-writes-it.patch
+# writes every HTTP/1.x answer's header in the order Render's hosts write
+# it, in place of Go's sorted order: Date, Content-Type, the length or
+# Transfer-Encoding and Connection first, then the app's fields by name in
+# lower case, Server among them, and cf-cache-status and CF-RAY last, or
+# cf-cache-status among them where Cloudflare decodes Render's proxy's
+# Brotli. An answer of Cloudflare's own lists its order under the key "Edge
+# Order", which no client or app can send and no writer sends on
+# (w8-routine/526).
+#
 # traefik-patches/ holds bex's patches to Traefik's own source, for an answer
 # Traefik's handlers write, not Go's server:
 #

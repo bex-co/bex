@@ -96,7 +96,8 @@ jobs:
       # with Cloudflare's 400 page, plain HTTP sent to the HTTPS port with
       # Cloudflare's page for it, a version past 1 with its 505 page, and a
       # backend that refuses the connection with Render's proxy's empty 502,
-      # whose Vary has no Accept-Encoding of the compress middleware's.
+      # whose Vary has no Accept-Encoding of the compress middleware's and
+      # whose header reads in the order Render's hosts write it.
       # Each platform is read by its own manifest digest: Docker refuses a
       # second platform of one index digest.
       - name: verify the published image
@@ -190,6 +191,12 @@ jobs:
           grep -q $'^HTTP/1.1 502 Bad Gateway\r$' <<<"$out" && grep -qi $'^content-length: 0\r$' <<<"$out" \
             && ! grep -qi '^content-type:' <<<"$out" && ! grep -qi '^vary:' <<<"$out" && [ ! -s "$RUNNER_TEMP/body" ] \
             || { echo "a refused connection is not answered with Render's proxy's empty 502, with no Vary" >&2; exit 1; }
+          # Its header reads in the order Render's hosts write it, Date first
+          # and Connection after its length, not Go's sorted order
+          # (w8-routine/526).
+          names=$(tr -d '\r' <<<"$out" | sed '1d;/^$/d' | cut -d: -f1 | paste -sd, -)
+          [ "$names" = "Date,Content-Length,Connection" ] \
+            || { echo "the empty 502's header reads $names, not in the order Render's hosts write it" >&2; exit 1; }
       - uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
         with:
           cosign-release: v3.1.4
