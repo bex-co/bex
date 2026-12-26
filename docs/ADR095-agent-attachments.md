@@ -137,7 +137,7 @@ Binding happens in the same transaction that records the turn:
 
 ### D4 — Inputs are copied into every dispatch, outside the repository
 
-Sandboxes are fresh per dispatch (ADR059), so dispatch copies **all** of the session's input attachments, not only the current turn's. Without that, "look at the log I sent earlier" breaks on turn 3. The copy:
+Every dispatch starts a new sandbox (ADR059), from a clean image or from the disk a turn left (ADR047 D12), so dispatch copies **all** of the session's input attachments, not only the current turn's. Without that, "look at the log I sent earlier" breaks on turn 3. The copy:
 
 1. Runs after the sandbox is created and before the driver's turn starts, as part of the existing dispatch sequence (`runSteerDispatch` / create dispatch).
 2. Streams each object from the bucket through the existing gateway sandbox-files upload, using a ticket minted for an exact path. Nothing new is opened into the sandbox.
@@ -319,12 +319,12 @@ Each phase ships end to end on its surfaces. Phase 1 alone already lets REST cal
 
 Where phase 1 differs from the decisions above, and why:
 
-- **One archive per dispatch, through a platform ticket.** Dispatch streams every input as one tar of `<turn>/<att-id>-<name>` entries and extracts it at `/var/lib/bex-agent/attachments`. The image links `/attachments` to that directory, which must not exist before the copy, as the gateway's new-directory rule requires.
+- **One archive per dispatch, through a platform ticket.** Dispatch streams every input as one tar of `<turn>/<att-id>-<name>` entries and extracts it at `/var/lib/bex-agent/attachments`. The image links `/attachments` to that directory. The copy replaces what is there ([below](#w9-routine174--a-second-turn-gets-its-files-on-a-kept-disk-2026-12-26)); any other upload is still refused a directory that exists.
   - **Ticket.** The `/sandbox-files` ticket carries `sandboxexec.SystemSubject`, the Completer's platform principal, whose authority is the HMAC only bex-api holds. A ticket in the submitter's name would fail for most users, because agent-session file transfer re-checks `can_view_sensitive`.
   - **Scope.** Both bex-api (at mint) and the gateway (at redeem) refuse any platform ticket that is not an upload to exactly that path for an agent session.
   - **Limits.** The gateway keys its concurrency limit for platform tickets by session, so concurrent dispatches never queue behind one shared subject. The copier retries a `429` up to four times.
-  - **Waiting.** The driver gets the manifest in `BEX_AGENT_ATTACHMENTS` and waits in setup, up to the manifest's `waitMs` (the gateway transfer bound plus two minutes), for every file at its recorded size. The copy therefore never races the turn.
-- **The inputs are not root-owned.** The gateway extracts as the sandbox user (uid 10001), the same user as the agent, so it cannot make a tree the agent cannot change. Files arrive mode `0444`, and the overlay tells the agent not to modify them. Every dispatch starts from a fresh copy, so a modified file never outlives its sandbox.
+  - **Waiting.** The driver gets the manifest in `BEX_AGENT_ATTACHMENTS` and waits in setup, up to the manifest's `waitMs` (the gateway transfer bound plus two minutes), for this dispatch's copy with every file at its recorded size. The copy therefore never races the turn.
+- **The inputs are not root-owned.** The gateway extracts as the sandbox user (uid 10001), the same user as the agent, so it cannot make a tree the agent cannot change. Files arrive mode `0444`, and the overlay tells the agent not to modify them. Every dispatch brings a new copy, so a modified file never outlives its turn.
 - **Current files are marked per dispatch.** The manifest marks each file `current` when the dispatching turn attached it, including a file attached again from an earlier turn. The driver inlines images only for current files, up to 20 MiB per prompt, and labels the others with the turn that first attached them.
 - **Names fit a sandbox file name.** The sanitizer caps a name at 230 bytes, so `<att-id>-<name>` stays within the 255-byte file-name limit. It also drops Unicode format characters such as bidi overrides.
 - **Uploads are recorded before they are stored.** A row is written `pending` before the PUT and becomes `ready` after it. Any failure retires the row, and a row a crash leaves pending expires after an hour. Either way the sweep removes the object, so no object exists without a row. Object keys are `<workspace>/<att-id>`.
@@ -346,6 +346,19 @@ Where phase 1 differs from the decisions above, and why:
 - **Idempotency covers attachments.** ADR094's create digest includes `attachmentIds` (omitted when empty, so earlier digests are unchanged), so a retry with different files is a key reuse, not a replay.
 - **Account deletion anonymizes the uploader.** `CleanupAccountSubject` anonymizes `agent_session_attachments.created_by` (ADR086 inventory).
 - **New `413` error class.** `core.ErrTooLarge` lets `AGENT_ATTACHMENT_TOO_LARGE` answer 413 on every surface.
+
+### w9-routine/174 — a second turn gets its files on a kept disk (2026-12-26)
+
+Phase 1 took every sandbox to be fresh. Since ADR047 D12 a turn can start from the disk the turn before left, which holds that turn's copy. The gateway refused the directory (`409`), so the second message of a session with an attached file and undelivered work failed with `ATTACHMENT_COPY_FAILED`. Workspace skills (ADR099 D5) failed the same way, with `SKILL_COPY_FAILED`.
+
+- **The platform's own upload replaces what is at its path.** Only a ticket in the platform's name does (`Claims.ReplacesDestination`), at the two paths such a ticket may name. A customer's upload keeps the refusal there and everywhere.
+- **The new copy is staged beside the old one, and the old one goes only when the new one is whole.** Then it is removed and the new one is renamed into place. A copy that fails before that leaves the old one, one that fails after leaves nothing, and either fails the turn. The kept disk stays kept, so the next message can use it.
+- **Why the old copy is not renamed aside.** On a kept disk it is in a lower layer of the root filesystem, where renaming a directory answers `EXDEV` and `mv` copies the whole tree instead, or half of it when it meets a file it cannot read. Measured on Docker's overlayfs and in a production sandbox.
+- **What is there is the agent's to have changed.** A link at the path or below it is removed as a link. Read-only and closed directories are opened first. A mount at the path or below it refuses the copy, because removing a tree empties what is mounted in it. So do files the sandbox's user cannot remove, which a container running as root can leave in a bind mount: the turn fails, and its reason says to remove them in the session's terminal. No process of the earlier turn runs in the new sandbox, and a link or a directory put at the path between the removal and the rename fails the publish.
+- **The driver waits for this dispatch's copy, not for files of the right size.** On a kept disk the old files are there at once, so the turn could start on them while they were being replaced. Both manifests name a marker, an empty file at the root of the copy with a name made for the dispatch, and the driver waits for it first.
+- **An edit the agent made to an attached file ends with the turn.** This is what this ADR promised ("a modified file never outlives its sandbox") and what every session with a clean checkout has always done. A message that starts from a kept disk now does the same: `/attachments` holds the originals again, and a file the agent put there is gone. The overlay tells the agent to keep its own files elsewhere, and `bex agent run --help` tells the customer. Work in `/workspace` and the rest of the disk is kept.
+- **Compared with Devin.** Devin's machine is one for the session: "sending a message wakes it with the files on disk intact" ([environment](https://docs.devin.ai/onboard-devin/environment), read 2026-12-26). Its documentation does not say where an attached file is on that machine, or what becomes of an edit to one, so whether an edit survives there is not verified.
+- **An editor's sandbox gets no copy** (ADR054 D8). It shows the files as the turn left them, and the next message replaces them.
 
 ## Implementation notes (w9-routine/m170, phase 3)
 

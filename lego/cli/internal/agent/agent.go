@@ -755,9 +755,11 @@ func runCommand(d deps) *cobra.Command {
 		Short: "Start an agent session on a task",
 		Long: "Starts a Cloud Agent session in the active workspace. Without --repo it\n" +
 			"runs in an empty sandbox. --attach uploads files the agent finds under\n" +
-			"/attachments; --output-schema asks for a result matching a JSON Schema\n" +
-			"(read it from outcome.result). The create is idempotent: a retry after a\n" +
-			"network error returns the same session, never a second one.\n\n" +
+			"/attachments. Each message puts the files there again as you sent them,\n" +
+			"so a change the agent makes to one is not kept. --output-schema asks\n" +
+			"for a result matching a JSON Schema (read it from outcome.result). The\n" +
+			"create is idempotent: a retry after a network error returns the same\n" +
+			"session, never a second one.\n\n" +
 			"Only a workspace admin may pass --github-cli on or off\n" +
 			"(AGENT_SESSION_GITHUB_CLI_LOCKED, reason admin_required). --github-cli off\n" +
 			"turns gh off for this session alone; Git pushes to its branch and the bex\n" +

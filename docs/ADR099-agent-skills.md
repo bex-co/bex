@@ -126,7 +126,7 @@ Create and steer take `skills: [{name, arguments?}]`, at most 5 per turn. This i
 
 At every dispatch, bex-api snapshots the workspace's **enabled** skills, plus any skill invoked this turn even if it was disabled since, and delivers them into the sandbox. A `["user"]` skill is delivered too, so a prompt can invoke it inline; its delivered copy carries Claude Code's `disable-model-invocation: true`, forced true whatever the stored frontmatter says, so that engine does not apply it on its own. An invoked skill that was deleted since is skipped.
 
-Delivery reuses ADR095 D5: one tar of `<name>/SKILL.md` entries, copied through a platform ticket bound to `/var/lib/bex-agent/skills` (`sandboxfiles.AgentSkillsPath`, the second destination such a ticket may name). The image links `/bex/skills` to that path. `BEX_AGENT_SKILLS` lists the names, the user-only flags, this turn's invocations with their arguments, and each skill's description for the overlay index, shortened to 200 characters and to 8 KiB across all skills (later skills go without one). That keeps the env var far under the kernel's per-string limit, and the driver never parses YAML. A workspace without skills costs the dispatch one metadata query; the turn row is read only when a skill exists, and once for attachments and skills together.
+Delivery reuses ADR095 D5: one tar of `<name>/SKILL.md` entries, copied through a platform ticket bound to `/var/lib/bex-agent/skills` (`sandboxfiles.AgentSkillsPath`, the second destination such a ticket may name). The copy replaces the one a kept disk holds, and the driver waits for this dispatch's ([ADR095](ADR095-agent-attachments.md#w9-routine174--a-second-turn-gets-its-files-on-a-kept-disk-2026-12-26)). The image links `/bex/skills` to that path. `BEX_AGENT_SKILLS` lists the names, the user-only flags, this turn's invocations with their arguments, and each skill's description for the overlay index, shortened to 200 characters and to 8 KiB across all skills (later skills go without one). That keeps the env var far under the kernel's per-string limit, and the driver never parses YAML. A workspace without skills costs the dispatch one metadata query; the turn row is read only when a skill exists, and once for attachments and skills together.
 
 bex-api substitutes `$ARGUMENTS` and `$1`–`$9` in the delivered copy of each skill this turn invokes, so engines that do not substitute still see the values. A skill the turn does not invoke keeps its placeholders.
 
@@ -136,7 +136,7 @@ The driver then:
 2. Adds an overlay section listing each delivered skill's name, description and path, at most 8 KiB. An engine without native skill support can still read the file on demand, which keeps the format's progressive disclosure: names up front, body when used. Claude Code and Codex already see the descriptions through their own loaders, so for them the section lists names and paths only.
 3. For each skill invoked this turn (D4), prepends one line to the dispatching turn's prompt: "Use the skill `<name>` (`/bex/skills/<name>/SKILL.md`) with arguments `"<args>"`", the arguments quoted as one JSON string.
 
-The snapshot is taken per dispatch, so an edit applies from the next turn. A running turn keeps its copy.
+The snapshot is taken per dispatch, so an edit applies from the next turn. A running turn keeps its copy. On a kept disk (ADR047 D12) the driver also drops the links to skills this turn does not have, and removes the old copy when the turn has none, since no copy is made then.
 
 ### D6 — Dashboard
 

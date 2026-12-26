@@ -478,9 +478,9 @@ COPY --link --from=node-24 /usr/local/bin/node /opt/node24/bin/node
 # pip and pip3 (w4/m544), and an exact patch the image lacks is fetched into
 # /opt/bex-python/<version>.
 # /attachments is where the agent finds the session's uploaded files
-# (ADR095 D4). bex-api extracts them through the gateway as one new directory,
-# /var/lib/bex-agent/attachments, which must not exist beforehand; the link
-# dangles until then. It sits outside /workspace so the files are never
+# (ADR095 D4). bex-api extracts them through the gateway as one directory,
+# /var/lib/bex-agent/attachments, replacing the one a kept disk holds; the link
+# dangles until the first copy. It sits outside /workspace so the files are never
 # committed. /bex/skills is the workspace's skills (ADR099 D5), extracted the
 # same way into /var/lib/bex-agent/skills. ~/.cargo and ~/.rustup point at the
 # Rust homes, so the usual `. "$HOME/.cargo/env"` works, and interactive

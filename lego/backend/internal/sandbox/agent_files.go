@@ -18,6 +18,7 @@ package sandbox
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -28,13 +29,19 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/sandboxfiles"
 )
 
+// ErrAgentCopyRefused marks a copy the sandbox's own disk refused: what is at
+// the path cannot be replaced (files another user owns, a mount), so another
+// attempt on the same disk is refused too.
+var ErrAgentCopyRefused = errors.New("what is at the copy's path in the sandbox cannot be replaced")
+
 // UploadAgentSessionFiles extracts one tar archive at path, which must be
 // sandboxfiles.AgentAttachmentsPath (ADR095 D4) or sandboxfiles.AgentSkillsPath
 // (ADR099 D5), in an agent session's own sandbox over the gateway's
 // /sandbox-files path. It is platform-initiated
 // like the Completer's status read: the ticket carries
 // sandboxexec.SystemSubject, whose authority is the HMAC only bex-api holds,
-// and the gateway admits that subject for this one destination only.
+// and the gateway admits that subject for this one destination only. The copy
+// replaces the one an earlier turn left there.
 //
 // The archive is read once, so a gateway that sheds the transfer as busy
 // (429) before reading it gets it again; the caller supplies a fresh archive
@@ -67,6 +74,9 @@ func (l *AgentSessionLifecycle) UploadAgentSessionFiles(ctx context.Context, wor
 				return ctx.Err()
 			case <-time.After(time.Duration(attempt) * 2 * time.Second):
 			}
+		case status == http.StatusConflict:
+			log.Printf("agent session files: the sandbox refused the copy (session=%s path=%s)", sessionID, path)
+			return ErrAgentCopyRefused
 		default:
 			log.Printf("agent session files: sandbox file gateway answered %d (session=%s path=%s)", status, sessionID, path)
 			return unreachable(fmt.Sprintf("the file gateway answered %d", status))

@@ -68,6 +68,7 @@ var (
 // each engine's skills folder and indexes in the overlay.
 type skillManifest struct {
 	WaitMs int64                `json:"waitMs"`
+	Marker string               `json:"marker"`
 	Root   string               `json:"root"`
 	Skills []skillManifestSkill `json:"skills"`
 }
@@ -228,8 +229,8 @@ func substituteSkillArguments(body, arguments string) (string, bool) {
 	}), true
 }
 
-func withSkillManifest(env map[string]string, skills []deliveredSkill) map[string]string {
-	manifest := skillManifest{WaitMs: attachmentWait.Milliseconds(), Root: skillsRoot, Skills: make([]skillManifestSkill, len(skills))}
+func withSkillManifest(env map[string]string, marker string, skills []deliveredSkill) map[string]string {
+	manifest := skillManifest{WaitMs: attachmentWait.Milliseconds(), Marker: marker, Root: skillsRoot, Skills: make([]skillManifestSkill, len(skills))}
 	for i, skill := range skills {
 		manifest.Skills[i] = skill.manifest
 	}
@@ -238,13 +239,15 @@ func withSkillManifest(env map[string]string, skills []deliveredSkill) map[strin
 }
 
 // copySkills writes the skills into the sandbox as one tar archive of
-// `<name>/SKILL.md` entries, each directory before its file.
-func (s *Service) copySkills(ctx context.Context, workspaceID, sessionID, sandboxID string, skills []deliveredSkill) error {
+// `<name>/SKILL.md` entries, each directory before its file. It replaces the
+// copy a kept disk holds, so a skill changed or removed since is not left
+// behind; when no skill is left there is no copy, and the driver removes it.
+func (s *Service) copySkills(ctx context.Context, workspaceID, sessionID, sandboxID, marker string, skills []deliveredSkill) error {
 	if len(skills) == 0 {
 		return nil
 	}
 	var archive bytes.Buffer
-	if err := writeSkillTar(&archive, skills, time.Now()); err != nil {
+	if err := writeSkillTar(&archive, marker, skills, time.Now()); err != nil {
 		return err
 	}
 	data := archive.Bytes()
@@ -253,8 +256,11 @@ func (s *Service) copySkills(ctx context.Context, workspaceID, sessionID, sandbo
 	})
 }
 
-func writeSkillTar(w io.Writer, skills []deliveredSkill, at time.Time) error {
+func writeSkillTar(w io.Writer, marker string, skills []deliveredSkill, at time.Time) error {
 	archive := tar.NewWriter(w)
+	if err := tarFile(archive, marker, 0, at); err != nil {
+		return err
+	}
 	for _, skill := range skills {
 		if err := tarDir(archive, skill.manifest.Name, at); err != nil {
 			return err

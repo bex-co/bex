@@ -19,6 +19,7 @@ import {
   lstat,
   mkdir,
   readFile,
+  readdir,
   readlink,
   symlink,
   writeFile,
@@ -30,6 +31,7 @@ import { runHeadlessTurn } from "../src/session.js";
 import {
   installSkills,
   parseSkillManifest,
+  removeSkills,
   skillsRoot,
   skillsSection,
   waitForSkills,
@@ -153,6 +155,74 @@ test("installSkills skips a skills folder that is a symlink or a file", async ()
     await readlink(path.join(home, ".codex", "skills", "deploy-staging")),
     path.dirname(manifest.skills[0].path),
   );
+});
+
+// earlier leaves what a turn on this disk did: a link to each of its skills in
+// every engine folder, beside entries of the user's own.
+async function earlier(home: string, ...names: string[]): Promise<void> {
+  for (const dir of [".agents", ".claude", ".codex"]) {
+    const folder = path.join(home, dir, "skills");
+    await mkdir(path.join(folder, "mine"), { recursive: true });
+    await symlink("/somewhere/else", path.join(folder, "linked"));
+    await symlink(path.join(skillsRoot, "other"), path.join(folder, "alias"));
+    for (const name of names) {
+      await symlink(path.join(skillsRoot, name), path.join(folder, name));
+    }
+  }
+}
+
+test("installSkills waits for this turn's copy and drops the links to skills that are gone", async () => {
+  const config = await tempConfig();
+  const manifest = await local(config.root);
+  const home = path.join(config.root, "home");
+  await earlier(home, "deploy-staging", "retired");
+  manifest.marker = path.join(config.root, "skills", ".bex-delivered-NEW");
+  manifest.waitMs = 60;
+  await assert.rejects(
+    installSkills(manifest, { home, intervalMs: 10 }),
+    /did not arrive in the sandbox: deploy-staging, release/,
+  );
+  await writeFile(manifest.marker, "");
+  await installSkills(manifest, { home, intervalMs: 10 });
+  for (const dir of [".agents", ".claude", ".codex"]) {
+    assert.deepEqual((await readdir(path.join(home, dir, "skills"))).sort(), [
+      "alias",
+      "deploy-staging",
+      "linked",
+      "mine",
+      "release",
+    ]);
+  }
+});
+
+test("removeSkills clears an earlier turn's skills and nothing of the user's", async () => {
+  const config = await tempConfig();
+  const home = path.join(config.root, "home");
+  const copy = path.join(config.root, "skills");
+  // Without an earlier copy there is nothing to clear, and nothing is made.
+  await removeSkills({ home, copy });
+  await assert.rejects(lstat(home));
+
+  await local(config.root);
+  await earlier(home, "deploy-staging", "release");
+  await removeSkills({ home, copy });
+  await assert.rejects(lstat(copy));
+  for (const dir of [".agents", ".claude", ".codex"]) {
+    assert.deepEqual((await readdir(path.join(home, dir, "skills"))).sort(), [
+      "alias",
+      "linked",
+      "mine",
+    ]);
+  }
+
+  // A link the agent put in the copy's place goes; what it names stays.
+  const elsewhere = path.join(config.root, "elsewhere");
+  await mkdir(elsewhere);
+  await writeFile(path.join(elsewhere, "keep"), "mine");
+  await symlink(elsewhere, copy);
+  await removeSkills({ home, copy });
+  await assert.rejects(lstat(copy));
+  assert.equal(await readFile(path.join(elsewhere, "keep"), "utf8"), "mine");
 });
 
 test("skillsSection drops descriptions for native loaders and stays bounded", () => {

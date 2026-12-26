@@ -47,7 +47,7 @@ func TestAttachmentTarIsAcceptedByTheGatewayExtractor(t *testing.T) {
 		{ID: "att-three", Turn: 1, Name: "again.txt", ObjectKey: "tea-a/att-three", SizeBytes: 17, CreatedAt: now},
 	}
 	var buf bytes.Buffer
-	if err := s.writeAttachmentTar(context.Background(), &buf, files); err != nil {
+	if err := s.writeAttachmentTar(context.Background(), &buf, ".marker", files); err != nil {
 		t.Fatal(err)
 	}
 	if err := sandboxfiles.ValidateArchive(bytes.NewReader(buf.Bytes())); err != nil {
@@ -73,6 +73,7 @@ func TestAttachmentTarIsAcceptedByTheGatewayExtractor(t *testing.T) {
 		got[h.Name] = string(body)
 	}
 	want := map[string]string{
+		".marker":               "",
 		"1/att-one-build.log":   "first log\n",
 		"2/att-two-next.txt":    "second turn\n",
 		"1/att-three-again.txt": "first turn again\n",
@@ -94,7 +95,7 @@ func TestSkillTarIsAcceptedByTheGatewayExtractor(t *testing.T) {
 		{manifest: skillManifestSkill{Name: "release"}, document: "---\nname: release\n---\nother\n"},
 	}
 	var buf bytes.Buffer
-	if err := writeSkillTar(&buf, skills, time.Now()); err != nil {
+	if err := writeSkillTar(&buf, ".marker", skills, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	if err := sandboxfiles.ValidateArchive(bytes.NewReader(buf.Bytes())); err != nil {

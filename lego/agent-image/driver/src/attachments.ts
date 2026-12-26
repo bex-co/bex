@@ -25,7 +25,7 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import type { ContentBlock } from "@agentclientprotocol/sdk/unstable";
 
-import { manifestWaitMs, waitForFiles } from "./fs-util.js";
+import { manifestMarker, manifestWaitMs, waitForFiles } from "./fs-util.js";
 
 export const attachmentsRoot = "/attachments";
 
@@ -42,6 +42,9 @@ export interface AttachmentFile {
 
 export interface AttachmentManifest {
   waitMs: number;
+  // marker is the path of the file that shows the copy is this dispatch's; ""
+  // from a bex-api that names none.
+  marker?: string;
   files: AttachmentFile[];
 }
 
@@ -80,11 +83,13 @@ export function parseAttachmentManifest(
     file.current = file.current === true;
   }
   parsed.waitMs = manifestWaitMs(parsed.waitMs);
+  parsed.marker = manifestMarker(parsed.marker, attachmentsRoot);
   return parsed;
 }
 
-// waitForAttachments resolves once every listed file exists at its recorded
-// size, so the agent can never start on a partly copied input.
+// waitForAttachments resolves once this dispatch's copy is there with every
+// listed file at its recorded size, so the agent can never start on a partly
+// copied input or on an earlier turn's copy.
 export async function waitForAttachments(
   manifest: AttachmentManifest,
   options: { intervalMs?: number } = {},
@@ -95,6 +100,7 @@ export async function waitForAttachments(
     ready: (info, file) => Number(info.size) === file.size,
     label: (file) => file.name,
     what: "attached files",
+    marker: manifest.marker,
     intervalMs: options.intervalMs,
   });
 }

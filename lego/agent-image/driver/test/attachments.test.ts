@@ -15,7 +15,7 @@
  */
 
 import assert from "node:assert/strict";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import test from "node:test";
 import {
@@ -103,6 +103,20 @@ test("parseAttachmentManifest refuses files outside /attachments", () => {
   assert.throws(() => parseAttachmentManifest(JSON.stringify({ waitMs: 1 })));
 });
 
+test("a manifest's marker is a file at the root of the copy, or refused", () => {
+  const marker = (name?: string) =>
+    parseAttachmentManifest(JSON.stringify({ files: [], marker: name }))
+      ?.marker;
+  assert.equal(
+    marker(".bex-delivered-ABC234"),
+    "/attachments/.bex-delivered-ABC234",
+  );
+  assert.equal(marker(undefined), "", "an older bex-api names none");
+  for (const bad of ["x", "../x", ".bex-delivered-", ".bex-delivered-a/../b"]) {
+    assert.throws(() => marker(bad), /marker is malformed/);
+  }
+});
+
 test("waitForAttachments waits for every file at its recorded size", async () => {
   const { root } = await tempConfig();
   const manifest = await files(root);
@@ -115,6 +129,32 @@ test("waitForAttachments waits for every file at its recorded size", async () =>
     waitForAttachments(partial, { intervalMs: 10 }),
     /did not arrive in the sandbox: build\.log/,
   );
+});
+
+// A sandbox that starts from a kept disk holds the copy of the turn before,
+// with every file at its recorded size.
+test("waitForAttachments does not take an earlier turn's copy for this one's", async () => {
+  const { root } = await tempConfig();
+  const manifest = await files(root);
+  manifest.marker = path.join(root, "attachments", ".bex-delivered-NEW");
+  await writeFile(path.join(root, "attachments", ".bex-delivered-OLD"), "");
+  manifest.waitMs = 100;
+  await assert.rejects(
+    waitForAttachments(manifest, { intervalMs: 10 }),
+    /did not arrive in the sandbox: old\.txt, shot\.png, build\.log/,
+  );
+
+  manifest.waitMs = 5000;
+  let arrived = false;
+  const waiting = waitForAttachments(manifest, { intervalMs: 10 }).then(() => {
+    assert.ok(arrived, "the wait ended before this turn's copy arrived");
+  });
+  await unlink(manifest.files[2].path);
+  await writeFile(manifest.marker, "");
+  await new Promise((resolve) => setTimeout(resolve, 60));
+  arrived = true; // the marker alone is not the copy: a file is still missing
+  await writeFile(manifest.files[2].path, "error: boom\n");
+  await waiting;
 });
 
 test("attachmentBlocks links every file and inlines this turn's images only for image-capable agents", async () => {

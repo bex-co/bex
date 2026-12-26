@@ -106,6 +106,14 @@ func (c Claims) PlatformUploadAllowed(platformSubject string) bool {
 		(c.Operation == OperationUpload && c.AgentSessionID != "" && (c.Path == AgentAttachmentsPath || c.Path == AgentSkillsPath))
 }
 
+// ReplacesDestination reports whether the transfer replaces the directory at
+// its path. Only the platform's own upload does: a sandbox that starts from a
+// kept disk (ADR047 D12) holds the copy of an earlier turn, and each turn gets
+// its own. Any other upload is refused a directory that exists.
+func (c Claims) ReplacesDestination(platformSubject string) bool {
+	return c.Subject == platformSubject && c.PlatformUploadAllowed(platformSubject)
+}
+
 // LimitKey is the concurrency-limiter key: the user for a user's transfer,
 // the session for a platform one, so platform copies for different sessions
 // never queue behind each other.

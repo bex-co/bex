@@ -55,10 +55,27 @@ export function manifestWaitMs(raw: unknown): number {
     : defaultManifestWaitMs;
 }
 
+// copyMarker matches the name of the empty file bex-api puts at the root of
+// each copy it makes for this dispatch.
+const copyMarker = /^\.bex-delivered-[A-Za-z0-9]+$/;
+
+// manifestMarker is the path of a manifest's marker in the copy at root, ""
+// from a bex-api that names none. A name that is not a marker could point
+// anywhere, so it is refused.
+export function manifestMarker(raw: unknown, root: string): string {
+  if (raw === undefined || raw === "") return "";
+  if (typeof raw !== "string" || !copyMarker.test(raw)) {
+    throw new Error("the copy's marker is malformed");
+  }
+  return path.posix.join(root, raw);
+}
+
 // waitForFiles resolves once every item's file is ready by ready(stat), and
 // fails after waitMs naming the items still missing. bex-api's copies land
 // whole (the gateway extracts into staging and moves the tree into place), so
-// a ready file is a complete one.
+// a ready file is a complete one. It is this turn's only once marker is there:
+// a sandbox that starts from a kept disk holds an earlier turn's copy, which
+// the new one replaces while the driver starts (w9-routine/174).
 export async function waitForFiles<T>(
   items: readonly T[],
   options: {
@@ -67,13 +84,20 @@ export async function waitForFiles<T>(
     ready: (info: Awaited<ReturnType<typeof stat>>, item: T) => boolean;
     label: (item: T) => string;
     what: string;
+    // The path of the copy's marker; "" to go by the files alone.
+    marker?: string;
     intervalMs?: number;
   },
 ): Promise<void> {
   const deadline = Date.now() + options.waitMs;
   const pending = new Set(items);
+  let arrived = !options.marker;
   while (pending.size > 0) {
-    for (const item of [...pending]) {
+    arrived ||= await stat(options.marker!).then(
+      () => true,
+      () => false,
+    );
+    for (const item of arrived ? [...pending] : []) {
       const info = await stat(options.file(item)).catch(() => undefined);
       if (info?.isFile() && options.ready(info, item)) pending.delete(item);
     }

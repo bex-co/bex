@@ -22,13 +22,24 @@
 // without a loader, which keeps the Agent Skills format's progressive
 // disclosure.
 
-import { lstat, mkdir, symlink } from "node:fs/promises";
+import {
+  lstat,
+  mkdir,
+  readdir,
+  readlink,
+  rm,
+  symlink,
+  unlink,
+} from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
-import { manifestWaitMs, waitForFiles } from "./fs-util.js";
+import { describeError } from "./errors.js";
+import { manifestMarker, manifestWaitMs, waitForFiles } from "./fs-util.js";
 
 export const skillsRoot = "/bex/skills";
+// skillsCopy is the directory skillsRoot links to, where bex-api's copy lands.
+const skillsCopy = "/var/lib/bex-agent/skills";
 
 export interface SkillEntry {
   name: string;
@@ -45,6 +56,9 @@ export interface SkillEntry {
 
 export interface SkillManifest {
   waitMs: number;
+  // marker is the path of the file that shows the copy is this dispatch's; ""
+  // from a bex-api that names none.
+  marker?: string;
   root: string;
   skills: SkillEntry[];
 }
@@ -88,10 +102,16 @@ export function parseSkillManifest(
       path: path.posix.join(skillsRoot, name, "SKILL.md"),
     };
   });
-  return { waitMs: manifestWaitMs(parsed.waitMs), root: skillsRoot, skills };
+  return {
+    waitMs: manifestWaitMs(parsed.waitMs),
+    marker: manifestMarker(parsed.marker, skillsRoot),
+    root: skillsRoot,
+    skills,
+  };
 }
 
-// waitForSkills resolves once every listed SKILL.md exists.
+// waitForSkills resolves once this dispatch's copy is there with every listed
+// SKILL.md.
 export async function waitForSkills(
   manifest: SkillManifest,
   options: { intervalMs?: number } = {},
@@ -102,6 +122,7 @@ export async function waitForSkills(
     ready: () => true,
     label: (skill) => skill.name,
     what: "workspace skills",
+    marker: manifest.marker,
     intervalMs: options.intervalMs,
   });
 }
@@ -129,9 +150,47 @@ async function usableSkillsDir(dir: string): Promise<boolean> {
   }
 }
 
+// unlinkSkills removes from dir the links an earlier turn on this disk made to
+// skills this turn does not have. Only a link to that very skill's own copy is
+// the driver's; anything else in the folder is the user's.
+async function unlinkSkills(
+  dir: string,
+  keep: ReadonlySet<string>,
+): Promise<void> {
+  for (const name of await readdir(dir).catch(() => [])) {
+    if (keep.has(name)) continue;
+    const link = path.join(dir, name);
+    const target = await readlink(link).catch(() => "");
+    if (target === path.posix.join(skillsRoot, name)) {
+      await unlink(link).catch(() => undefined);
+    }
+  }
+}
+
+// removeSkills clears what an earlier turn's skills left on a kept disk, for a
+// turn with none: bex-api makes no copy then, so nothing else replaces the
+// old one. A sandbox that never had skills pays one lstat. What cannot be
+// removed is logged; it does not cost the turn.
+export async function removeSkills(
+  options: { home?: string; copy?: string } = {},
+): Promise<void> {
+  const copy = options.copy ?? skillsCopy;
+  if (!(await lstat(copy).catch(() => undefined))) return;
+  for (const dir of engineSkillDirs(options.home)) {
+    const folder = await lstat(dir).catch(() => undefined);
+    if (folder?.isDirectory()) await unlinkSkills(dir, new Set());
+  }
+  await rm(copy, { recursive: true, force: true }).catch((error) =>
+    console.error(
+      `earlier skills could not be removed: ${describeError(error)}`,
+    ),
+  );
+}
+
 // installSkills waits for the copy, then links each skill into every usable
-// engine folder, never replacing an entry already there. One unusable folder
-// or failed link skips that link, not the turn.
+// engine folder, never replacing an entry already there, and drops the links
+// to skills that are gone. One unusable folder or failed link skips that link,
+// not the turn.
 export async function installSkills(
   manifest: SkillManifest,
   options: { home?: string; intervalMs?: number } = {},
@@ -141,6 +200,8 @@ export async function installSkills(
   for (const dir of engineSkillDirs(options.home)) {
     if (await usableSkillsDir(dir)) dirs.push(dir);
   }
+  const names = new Set(manifest.skills.map((skill) => skill.name));
+  for (const dir of dirs) await unlinkSkills(dir, names);
   for (const skill of manifest.skills) {
     for (const dir of dirs) {
       const link = path.join(dir, skill.name);

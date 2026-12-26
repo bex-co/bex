@@ -961,9 +961,11 @@ func (s *Service) dispatch(ctx context.Context, record store.AgentSession, spec 
 	// CreateAgentSessionSandbox blocks until the pod is Running with an IP (or
 	// fails/times out), so its wall-clock is the provisioning latency the user
 	// waits through after the fast create-accept (w5/m81 t002).
-	// Every dispatch is a fresh sandbox (ADR059), so each one receives all of
-	// the session's input files (ADR095 D4). The driver waits for the manifest
-	// before its turn, so the copy below cannot race the agent.
+	// Every dispatch is a new sandbox (ADR059), from a clean image or the kept
+	// disk, so each one receives all of the session's input files (ADR095 D4).
+	// The driver waits for this dispatch's copy, by its marker, before its
+	// turn, so the copy below cannot race the agent.
+	marker := newCopyMarker()
 	currentTurn := s.turnLoader(ctx, record.ID, spec.turn)
 	inputs, current, err := s.dispatchAttachments(ctx, record.ID, currentTurn)
 	if err != nil {
@@ -971,7 +973,7 @@ func (s *Service) dispatch(ctx context.Context, record store.AgentSession, spec 
 		return s.failDispatch(ctx, record, spec.turn, attachmentListFailure, err)
 	}
 	if len(inputs) > 0 {
-		spec.env = withAttachmentManifest(spec.env, current, inputs)
+		spec.env = withAttachmentManifest(spec.env, marker, current, inputs)
 	}
 	// Skills are snapshotted per dispatch too (ADR099 D5): an edit applies
 	// from the next turn.
@@ -985,7 +987,7 @@ func (s *Service) dispatch(ctx context.Context, record store.AgentSession, spec 
 		return s.failDispatch(ctx, record, spec.turn, failure, err)
 	}
 	if len(skills) > 0 {
-		spec.env = withSkillManifest(spec.env, skills)
+		spec.env = withSkillManifest(spec.env, marker, skills)
 	}
 	// Secrets are resolved per dispatch (ADR098 D5), so a rotated workspace
 	// secret applies from the next turn and a deleted one fails it.
@@ -1041,13 +1043,13 @@ func (s *Service) dispatch(ctx context.Context, record store.AgentSession, spec 
 	s.Metrics.observeProvision(provisionRunning, provisioned)
 	s.recordEnvironmentBuild(ctx, record, buildOf(image, retained))
 	s.firstUseBuild(ctx, record, image, retained)
-	if err := s.copyAttachments(ctx, ws, record.ID, sb.ID, inputs); err != nil {
+	if err := s.copyAttachments(ctx, ws, record.ID, sb.ID, marker, inputs); err != nil {
 		log.Printf("agent-session dispatch: attachment copy failed (session=%s): %v", record.ID, err)
-		return s.failDispatch(ctx, record, spec.turn, attachmentCopyFailure, err)
+		return s.failDispatch(ctx, record, spec.turn, copyFailure(attachmentCopyFailure, attachmentsRoot, err), err)
 	}
-	if err := s.copySkills(ctx, ws, record.ID, sb.ID, skills); err != nil {
+	if err := s.copySkills(ctx, ws, record.ID, sb.ID, marker, skills); err != nil {
 		log.Printf("agent-session dispatch: skill copy failed (session=%s): %v", record.ID, err)
-		return s.failDispatch(ctx, record, spec.turn, skillCopyFailure, err)
+		return s.failDispatch(ctx, record, spec.turn, copyFailure(skillCopyFailure, skillsRoot, err), err)
 	}
 	if err := s.Sandbox.EnterAgentSessionPhase(ctx, ws, record.ID, sb.ID, spec.modelEndpoint, spec.egress); err != nil {
 		log.Printf("agent-session dispatch: egress phase transition failed (session=%s): %v", record.ID, err)

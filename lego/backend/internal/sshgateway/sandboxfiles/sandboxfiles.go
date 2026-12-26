@@ -166,7 +166,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 	target := apps.SSHInstanceTarget{PodName: c.PodName(), Namespace: c.Namespace,
 		Container: sandboxexec.SandboxContainer, ServiceID: c.SandboxID, OwnerID: c.Workspace}
 	if c.Operation == files.OperationUpload {
-		if err := revoked(s.upload(ctx, target, c.Path, r)); err != nil {
+		if err := revoked(s.upload(ctx, target, c.Path, c.ReplacesDestination(sandboxexec.SystemSubject), r)); err != nil {
 			writeError(w, target.ServiceID, err)
 			return
 		}
@@ -308,6 +308,8 @@ func executionError(code int, err error) error {
 		return &statusError{status: http.StatusConflict, message: "sandbox destination exists or is not a supported file target"}
 	case 74:
 		return &statusError{status: http.StatusConflict, message: "sandbox upload path passes through a symlink"}
+	case 75:
+		return &statusError{status: http.StatusConflict, message: "what is at the sandbox destination cannot be removed"}
 	default:
 		return errOperationFailed
 	}
@@ -370,9 +372,11 @@ cd_parent() {
 
 // destinationFree succeeds when entry $name may be published as $kind: a
 // directory only where nothing is, a file over nothing or a regular file, and
-// never through a symlink.
+// never through a symlink. A replacing upload (clearDestination) asks for
+// neither.
 const destinationFree = `destination_free() {
   if [ "$kind" = directory ]; then
+    [ -n "$mounts" ] && return
     [ ! -e "$name" ] && [ ! -L "$name" ]
   else
     [ ! -L "$name" ] && { [ ! -e "$name" ] || [ -f "$name" ]; }
@@ -380,12 +384,53 @@ const destinationFree = `destination_free() {
 }
 `
 
+// clearDestination removes what is at $name in the current directory, for an
+// upload that replaces its destination (files.Claims.ReplacesDestination).
+// Those scripts are given the path of the sandbox's mount table as $mounts;
+// every other upload is given none.
+//
+// The path is the platform's, but what is there is the agent's: the copy of an
+// earlier turn as that turn left it, or anything it put in its place. So:
+//
+//   - The new tree is staged beside the old one and checked whole first, and
+//     the old one goes only then. An upload that fails before leaves the old
+//     tree, one that fails after leaves nothing, and either is an error.
+//   - The old tree is removed, not renamed aside. On a kept disk it is in a
+//     lower layer of the sandbox's root filesystem, where a rename of a
+//     directory answers EXDEV and mv copies the whole tree instead.
+//   - rm removes a symlink, not its target, at the path and below it, and
+//     opens each directory it enters without following one, so a link put
+//     there meanwhile is not followed either.
+//   - rm would empty a filesystem mounted there, so a mount refuses (75).
+//   - A directory without its owner's bits keeps rm out: those bits are given
+//     back, the tree entered first and named only by the entered directory.
+//     What still cannot be removed, another user's files, refuses (75).
+//   - Something put at the path between the removal and the publish makes the
+//     publish fail: mv -T replaces no more than an empty directory.
+const clearDestination = `clear_destination() {
+  dest=${here%?.}/$name
+  while read -r _ _ _ _ at _; do
+    case $at in "$dest" | "$dest"/*) exit 75 ;; esac
+  done <"$mounts"
+  rm -rf -- "$name" 2>/dev/null && return
+  if [ -d "$name" ] && [ ! -L "$name" ]; then
+    chmod u+rwx -- "$name" 2>/dev/null || :
+    (cd -P -- "./$name" && [ "$(pwd -P)" = "$dest" ] && chmod -R u+rwX .) 2>/dev/null || :
+  fi
+  rm -rf -- "$name" 2>/dev/null || exit 75
+}
+`
+
+// mountTable is where a replacing upload reads the sandbox's mounts. A
+// variable so this package's tests can point it at a file.
+var mountTable = "/proc/self/mountinfo"
+
 // checkScript refuses an upload's destination before any of its body is sent:
 // it runs without stdin, so a refusal never leaves an upload streaming into an
 // exec that will not read it (w8/313).
 const checkScript = cdParent + destinationFree + `set -eu
 cd_parent "$1"
-name=$2 kind=$3
+name=$2 kind=$3 mounts=${4:-}
 destination_free || exit 73
 `
 
@@ -393,14 +438,15 @@ destination_free || exit 73
 // chmod and Linux mv.
 // Untrusted paths are positional argv, never interpolated into shell source.
 // Extraction always starts in an empty private staging tree; existing target
-// trees are never merged, so their symlinks cannot redirect archive writes.
+// trees are never merged, so their symlinks cannot redirect archive writes: a
+// customer's upload is refused one, and the platform's own replaces it.
 // Every exit reads the rest of stdin first: the upload streams into it, and a
 // pods/exec stdin stream the remote stops reading stalls the exec rather than
 // ending it (w8/313).
 const stageScript = cdParent + destinationFree + `set -eu
 trap 'cat >/dev/null || :' EXIT
 cd_parent "$1"
-name=$2 stage=$3 kind=$4
+name=$2 stage=$3 kind=$4 mounts=${5:-}
 destination_free || exit 73
 umask 077
 mkdir "$stage" || exit 73
@@ -422,13 +468,14 @@ complete=1
 // file publishes only if its stage holds exactly those, so a stream the exec
 // cut short is never installed. The stage cannot check it: a gzipped file's
 // length is known only once its trailer has been read (w32/045).
-const publishScript = cdParent + destinationFree + `set -eu
+const publishScript = cdParent + destinationFree + clearDestination + `set -eu
 cd_parent "$1"
-name=$2 stage=$3 kind=$4 mode=$5 size=$6
+name=$2 stage=$3 kind=$4 mode=$5 size=$6 mounts=${7:-}
 [ -d "$stage" ] && [ ! -L "$stage" ] || exit 73
 destination_free || exit 73
 if [ "$kind" = directory ]; then
   chmod -- "$mode" "$stage/tree"
+  [ -z "$mounts" ] || clear_destination
   mv -T -- "$stage/tree" "$name"
 else
   [ "$(wc -c < "$stage/data" | tr -d ' ')" = "$size" ] || exit 65
@@ -448,7 +495,7 @@ func shell(script string, args ...string) []string {
 	return append([]string{"/bin/sh", "-c", script, "bex-sandbox-files", startDirRecord}, args...)
 }
 
-func (s *Server) upload(ctx context.Context, target apps.SSHInstanceTarget, destination string, r *http.Request) error {
+func (s *Server) upload(ctx context.Context, target apps.SSHInstanceTarget, destination string, replace bool, r *http.Request) error {
 	mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if err != nil {
 		return errUploadContentType
@@ -488,7 +535,11 @@ func (s *Server) upload(ctx context.Context, target apps.SSHInstanceTarget, dest
 		return errTooLarge
 	}
 	parent, name := path.Dir(destination), path.Base(destination)
-	if err := s.execute(ctx, target, shell(checkScript, parent, name, kind), nil, io.Discard); err != nil {
+	mounts := ""
+	if replace {
+		mounts = mountTable
+	}
+	if err := s.execute(ctx, target, shell(checkScript, parent, name, kind, mounts), nil, io.Discard); err != nil {
 		return err
 	}
 	input := io.Reader(&boundedReader{reader: r.Body, remaining: files.MaxTransferBytes})
@@ -549,7 +600,7 @@ func (s *Server) upload(ctx context.Context, target apps.SSHInstanceTarget, dest
 		_ = writer.CloseWithError(err)
 		validated <- err
 	}()
-	err = s.execute(ctx, target, shell(stageScript, parent, name, stage, kind), reader, io.Discard)
+	err = s.execute(ctx, target, shell(stageScript, parent, name, stage, kind, mounts), reader, io.Discard)
 	_ = reader.CloseWithError(err)
 	// An executor can refuse before reading any input. Close the request body
 	// too so a stalled uploader cannot retain the validation goroutine.
@@ -567,7 +618,7 @@ func (s *Server) upload(ctx context.Context, target apps.SSHInstanceTarget, dest
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	err = s.execute(ctx, target, shell(publishScript, parent, name, stage, kind, strconv.FormatInt(mode, 8), strconv.FormatInt(sent, 10)), nil, io.Discard)
+	err = s.execute(ctx, target, shell(publishScript, parent, name, stage, kind, strconv.FormatInt(mode, 8), strconv.FormatInt(sent, 10), mounts), nil, io.Discard)
 	published = err == nil
 	return err
 }

@@ -20,7 +20,7 @@ import { agentEnvironment } from "./credentials.js";
 import { runBuild } from "./build.js";
 import { driverMode, loadBuildConfig, loadConfig } from "./config.js";
 import { waitForAttachments } from "./attachments.js";
-import { installSkills } from "./skills.js";
+import { installSkills, removeSkills } from "./skills.js";
 import { useJavaProxyRelay } from "./java-proxy.js";
 import { ensureRepo } from "./git-setup.js";
 import { sandboxRunsDocker } from "./docker.js";
@@ -91,7 +91,9 @@ async function main(): Promise<void> {
     if (config.attachments) await waitForAttachments(config.attachments);
     // The workspace's skills arrive the same way (ADR099 D5); linking them
     // before the turn lets each engine's own loader find them.
+    // An editor's sandbox gets no copy: it shows the disk as the turn left it.
     if (config.skills) await installSkills(config.skills);
+    else if (!config.editor) await removeSkills();
     config.python = await python;
     config.docker = await sandboxRunsDocker();
   })();
