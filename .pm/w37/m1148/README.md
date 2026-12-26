@@ -1,20 +1,31 @@
 # w37 · m1148 — A web service's upload is held at the edge until it is whole, and cut after 15 seconds of silence, as on Render
 
-**Worker:** worker37 **Goal:** a client uploading to a web service meets Render's edge on bex. The app receives the request only once the whole body has arrived. A client that sends nothing for 15 seconds, mid-headers or mid-body, loses the connection with no answer. A steady upload is not cut at 6,000 seconds: Render's edge passed on one that took 6,235. Today bex streams the body to the app as it arrives, keeps a silent upload open for up to an hour, and ends every request at 6,000 seconds. **Status:** todo
+**Worker:** worker37 **Goal:** a client uploading to a web service meets Render's edge on bex. The app receives the request only once the whole body has arrived. A client that sends nothing for 15 seconds, mid-headers or mid-body, loses the connection with no answer. A steady upload is not cut at 6,000 seconds: Render's edge passed on one that took 6,235. Today bex streams the body to the app as it arrives, keeps a silent upload open for up to an hour, and ends every request at 6,000 seconds. **Status:** todo (t001, t002, t005 done; t003's hold ships, its alert follows)
 
 ## Tasks (in order)
 
 | id                | title                                                                | est   | depends_on       |
 | ----------------- | -------------------------------------------------------------------- | ----- | ---------------- |
-| [t001](t001.md) | Measure the rest of Render's upload edge that the build needs        | 1h    | —                |
-| [t002](t002.md) | The tenant edge cuts a request whose client is silent for 15 seconds | 1h30m | t001             |
-| [t003](t003.md) | The tenant edge holds a request until its body is whole              | 2h    | t001             |
+| [t001](done/t001.md) | Measure the rest of Render's upload edge that the build needs — **DONE** | 1h    | —                |
+| [t002](done/t002.md) | The tenant edge cuts a request whose client is silent for 15 seconds — **DONE** | 1h30m | t001             |
+| [t003](t003.md) | The tenant edge holds a request until its body is whole | 2h    | t001             |
 | [t004](t004.md) | Live check in `bex-canary`                                           | 30m   | t002, t003       |
-| [t005](t005.md) | Simplify                                                             | 20m   | t002, t003       |
-| [t006](t006.md) | Test coverage                                                        | 45m   | t002, t003       |
+| [t005](done/t005.md) | Simplify — **DONE** | 20m   | t002, t003       |
+| [t006](t006.md) | Test coverage | 45m   | t002, t003       |
 | [t007](t007.md) | Closeout                                                             | 10m   | t004, t005, t006 |
 
 Total: **7 tasks, ~6h15m** (t001's 3-hour Render run in the background).
+
+## The limits t002 and t003 take (t001, 2026-12-26)
+
+Measured on Render's edge ([slow-uploads.md § What the build copies](../../../docs/render-artifacts/slow-uploads.md#what-the-build-copies-w37m1148)), with the choice the evidence did not settle marked:
+
+- **The headers:** 15 s in all, from the end of the TLS handshake. A byte every 5 s was cut at 14.98 s and 14.97 s, with no answer. bex sets Go's `ReadHeaderTimeout` to 15 s on `web` and `websecure` (`readHeaderTimeout`).
+- **The body:** 15 s for each silence, at any stage: after `100 Continue`, in a chunked body, over HTTP/2. A body that keeps coming is not cut: a 1 KiB/5 s trickle passed after 10,827 s. bex sets `readGapTimeout` to 15 s. The whole-request `readTimeout` becomes 10,800 s, the longest trickle measured, as Render cut none.
+- **The cut:** over HTTP/1.1, no status line and an orderly TLS close (`close_notify`) about 15.0 s after the last byte. Over HTTP/2, `RST_STREAM` with `PROTOCOL_ERROR` 15.01 s after the last `DATA`, no `HEADERS`, and no `GOAWAY`: the connection serves on.
+- **The hold:** every body is held until it is whole. 128 MiB to 5,000 MiB at full speed reached the origin 0.06–0.14 s after the client's last byte. A chunked body and one with no length over HTTP/2 reach the origin with `Content-Length`. `Expect: 100-continue` is answered by the edge at once and never reaches the origin.
+- **The largest body:** 5,242,880,000 B (5,000 MiB) passed, and 5,242,880,001 B got Cloudflare's 167-byte `413 Payload Too Large` page 0.37 s after the last byte, never at once from the declared length. Render documents no limit.
+- **The room (a bex choice, bounded as the dispatch required):** an edge pod holds at most 256 MiB of bodies in memory (8 MiB of one body) and 2 GiB on its 3 GiB scratch volume, and a workspace at most a quarter of each. A body past its workspace's share or the pod's room goes on to its app with what is held and the rest as it arrives, as before the hold. The platform nodes had 14.5–28.7 GiB of disk free on 2026-12-26, and the kubelet evicts below 10%.
 
 ## Definition of done
 

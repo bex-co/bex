@@ -114,4 +114,5 @@
 - [ ] **059** — [An event's `timestamp` keeps the fraction of a second, as Render's does](059.md) (~45m, parity) ← w37/m890/t004's parity check, 2026-12-26
 - [ ] **060** — [An API-triggered deploy's started events carry `trigger` only where Render's do](060.md) (~1h, parity) ← w37/m890/t004's parity check, 2026-12-26: needs Render reads of the other trigger kinds first
 - [ ] **061** — [An edge roll lets an HTTP request in flight finish within its 100 minutes](061.md) (~1h, parity) ← w37/001's paired run, 2026-12-26: an edge roll's 10 s HTTP drain cut a bex upload at 3,127.8 s that Render's edge kept
+- [ ] **062** — [Give the edge room to hold every body Render holds, or sign off its bound](062.md) (~1h+, parity) ← w37/m1148's hold, 2026-12-26: an edge pod holds 256 MiB in memory and 2 GiB on disk, a workspace a quarter of each, where Render holds every body to 5,000 MiB
 - [x] **002** — [Name the selected range in empty charts](done/002.md) (~45–60m) ← transferred from w6/259

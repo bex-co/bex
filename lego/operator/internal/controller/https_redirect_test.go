@@ -24,6 +24,7 @@ import (
 
 	networkingv1 "k8s.io/api/networking/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
@@ -72,9 +73,9 @@ func TestWebServiceIngressRedirectsHTTPToHTTPS(t *testing.T) {
 		t.Fatalf("the HTTPS redirect middleware was not created: %v", err)
 	}
 	if spec, _, _ := unstructured.NestedMap(mw.Object, "spec"); !reflect.DeepEqual(spec, map[string]any{
-		"plugin": map[string]any{"bexClientIPHeaders": map[string]any{"httpsRedirect": true}},
+		"plugin": map[string]any{"bexClientIPHeaders": map[string]any{"httpsRedirect": true, "workspace": "default"}},
 	}) {
-		t.Errorf("redirect spec = %v, want only the edge plugin's httpsRedirect instance", spec)
+		t.Errorf("redirect spec = %v, want only the edge plugin's httpsRedirect instance, in the App's workspace", spec)
 	}
 	if owners := mw.GetOwnerReferences(); len(owners) != 1 || owners[0].Name != "plain" || owners[0].Controller == nil || !*owners[0].Controller {
 		t.Errorf("owners = %+v, want the App as controller", owners)
@@ -151,8 +152,8 @@ func TestAnEarlierRedirectSchemeBecomesThePluginRedirect(t *testing.T) {
 		if err := cl.Get(ctx, types.NamespacedName{Name: "web-https", Namespace: "default"}, got); err != nil {
 			t.Fatal(err)
 		}
-		if spec, _, _ := unstructured.NestedMap(got.Object, "spec"); !reflect.DeepEqual(spec, httpsRedirectSpec) {
-			t.Errorf("projected %q: spec = %v, want only %v", projected, spec, httpsRedirectSpec)
+		if spec, _, _ := unstructured.NestedMap(got.Object, "spec"); !reflect.DeepEqual(spec, inWorkspace(httpsRedirectSpec, "default")) {
+			t.Errorf("projected %q: spec = %v, want only %v in workspace default", projected, spec, httpsRedirectSpec)
 		}
 	}
 }
@@ -189,8 +190,8 @@ func TestAStaticSiteGetsTheStaticSiteRedirect(t *testing.T) {
 		if err := cl.Get(ctx, types.NamespacedName{Name: "site-https", Namespace: "default"}, got); err != nil {
 			t.Fatal(err)
 		}
-		if spec, _, _ := unstructured.NestedMap(got.Object, "spec"); !reflect.DeepEqual(spec, tc.want) {
-			t.Errorf("%s behind %s: spec = %v, want %v", tc.typ, tc.svc, spec, tc.want)
+		if spec, _, _ := unstructured.NestedMap(got.Object, "spec"); !reflect.DeepEqual(spec, inWorkspace(tc.want, "default")) {
+			t.Errorf("%s behind %s: spec = %v, want %v in workspace default", tc.typ, tc.svc, spec, tc.want)
 		}
 	}
 }
@@ -326,8 +327,9 @@ func TestSuspendedRoutesSelectRndrIDAndOriginServer(t *testing.T) {
 			if err := cl.Get(ctx, types.NamespacedName{Name: "svc-https", Namespace: "default"}, redir); err != nil {
 				t.Fatalf("get redirect middleware: %v", err)
 			}
-			if spec, _, _ := unstructured.NestedMap(redir.Object, "spec"); !reflect.DeepEqual(spec, tc.wantRedirectSpec) {
-				t.Errorf("redirect spec = %v, want %v", spec, tc.wantRedirectSpec)
+			// The workspace takes the room the redirect's held bodies need (w37/m1148).
+			if spec, _, _ := unstructured.NestedMap(redir.Object, "spec"); !reflect.DeepEqual(spec, inWorkspace(tc.wantRedirectSpec, "default")) {
+				t.Errorf("redirect spec = %v, want %v in workspace default", spec, tc.wantRedirectSpec)
 			}
 
 			ing := &networkingv1.Ingress{}
@@ -377,8 +379,8 @@ func TestSuspendedWebServiceTransitionRestoresOriginServer(t *testing.T) {
 		if err := cl.Get(ctx, types.NamespacedName{Name: "web-https", Namespace: "default"}, redir); err != nil {
 			t.Fatal(err)
 		}
-		if spec, _, _ := unstructured.NestedMap(redir.Object, "spec"); !reflect.DeepEqual(spec, wantRedirect) {
-			t.Fatalf("redirect spec = %v, want %v", spec, wantRedirect)
+		if spec, _, _ := unstructured.NestedMap(redir.Object, "spec"); !reflect.DeepEqual(spec, inWorkspace(wantRedirect, "default")) {
+			t.Fatalf("redirect spec = %v, want %v in workspace default", spec, wantRedirect)
 		}
 		origin := &unstructured.Unstructured{}
 		origin.SetGroupVersionKind(traefikHTTPMiddlewareGVK)
@@ -402,4 +404,25 @@ func TestSuspendedWebServiceTransitionRestoresOriginServer(t *testing.T) {
 	app.Spec.Suspended = false
 	app.Annotations = nil
 	assertState(httpsRedirectSpec, true)
+}
+
+// w37/m1148: every App's redirect names its workspace, whose share of the
+// edge pod's room the bodies it holds take; the shared specs stay as they
+// are.
+func TestRedirectNamesTheAppsWorkspace(t *testing.T) {
+	for _, app := range []*appv1alpha1.App{
+		{ObjectMeta: metav1.ObjectMeta{Name: "web", Namespace: "tea-one"}, Spec: appv1alpha1.AppSpec{Type: appv1alpha1.TypeWebService}},
+		{ObjectMeta: metav1.ObjectMeta{Name: "site", Namespace: "tea-two"}, Spec: appv1alpha1.AppSpec{Type: appv1alpha1.TypeStaticSite, Suspended: true}},
+	} {
+		spec := httpsRedirectSpecFor(app)
+		config := spec[traefikPluginKey].(map[string]any)[clientIPHeadersPluginKey].(map[string]any)
+		if config["workspace"] != app.Namespace || config[pluginHTTPSRedirect] != true {
+			t.Errorf("%s: redirect config %v, want httpsRedirect in workspace %s", app.Name, config, app.Namespace)
+		}
+	}
+	for _, shared := range []map[string]any{httpsRedirectSpec, staticSiteRedirectSpec, suspendedWebRedirectSpec, suspendedStaticSiteRedirectSpec} {
+		if _, named := shared[traefikPluginKey].(map[string]any)[clientIPHeadersPluginKey].(map[string]any)["workspace"]; named {
+			t.Errorf("a shared redirect spec took a workspace: %v", shared)
+		}
+	}
 }

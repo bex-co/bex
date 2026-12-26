@@ -1,0 +1,330 @@
+// Copyright 2026.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package bex_client_ip_headers
+
+import (
+	"bufio"
+	"context"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+// holdApp is the app behind a holding route: it records, for each request,
+// when it arrived, the framing it saw and the body it read.
+type holdApp struct {
+	mu   sync.Mutex
+	seen []holdSeen
+	// proxied counts the requests the route passed on to its proxy.
+	proxied int
+}
+
+type holdSeen struct {
+	at            time.Time
+	contentLength int64
+	chunked       bool
+	body          string
+}
+
+func (a *holdApp) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	s := holdSeen{at: time.Now(), contentLength: r.ContentLength, chunked: len(r.TransferEncoding) > 0}
+	body, _ := io.ReadAll(r.Body)
+	s.body = string(body)
+	a.mu.Lock()
+	a.seen = append(a.seen, s)
+	a.mu.Unlock()
+	_, _ = io.WriteString(w, "got="+strconv.Itoa(len(body)))
+}
+
+func (a *holdApp) requests() []holdSeen {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return append([]holdSeen(nil), a.seen...)
+}
+
+// holdRooms replaces the edge pod's rooms and the hold's limits for one
+// test: memory and disk bytes, a share and the largest body.
+func holdRooms(t *testing.T, memory, disk, share, maxBody int64) {
+	t.Helper()
+	savedMemory, savedDisk, savedLimit := holdMemory, holdDisk, holdLimit
+	holdMemory = &holdPool{limit: memory, byWorkspace: map[string]int64{}}
+	holdDisk = &holdPool{limit: disk, byWorkspace: map[string]int64{}}
+	holdLimit = holdLimits{dir: t.TempDir(), maxBody: maxBody, share: share}
+	t.Cleanup(func() { holdMemory, holdDisk, holdLimit = savedMemory, savedDisk, savedLimit })
+}
+
+// holdEdge is a tenant route's redirect instance for workspace, in front of
+// a reverse proxy to app.
+func holdEdge(t *testing.T, app http.Handler, workspace string) *httptest.Server {
+	t.Helper()
+	backend := httptest.NewServer(app)
+	t.Cleanup(backend.Close)
+	target, err := url.Parse(backend.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	proxy := httputil.NewSingleHostReverseProxy(target)
+	counter, _ := app.(*holdApp)
+	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if counter != nil {
+			counter.mu.Lock()
+			counter.proxied++
+			counter.mu.Unlock()
+		}
+		proxy.ServeHTTP(w, r)
+	})
+	h, err := New(context.Background(), next, &Config{HTTPSRedirect: true, Workspace: workspace}, "https")
+	if err != nil {
+		t.Fatal(err)
+	}
+	edge := httptest.NewServer(h)
+	t.Cleanup(edge.Close)
+	return edge
+}
+
+// holdSend writes pieces to edge with pause between them and returns the
+// answer's status line and body, and when the last piece started out.
+func holdSend(t *testing.T, edge *httptest.Server, pause time.Duration, pieces ...string) (string, string, time.Time) {
+	t.Helper()
+	conn, err := net.Dial("tcp", edge.Listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close() }()
+	var last time.Time
+	for i, piece := range pieces {
+		if i > 0 {
+			time.Sleep(pause)
+		}
+		last = time.Now() // the moment before it, so a quick app cannot seem early
+		if _, err := io.WriteString(conn, piece); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+	res, err := http.ReadResponse(bufio.NewReader(conn), nil)
+	if err != nil {
+		return "", "", last
+	}
+	defer func() { _ = res.Body.Close() }()
+	body, _ := io.ReadAll(res.Body)
+	return res.Status, string(body), last
+}
+
+func holdHead(framing string) string {
+	return "POST /upload HTTP/1.1\r\nHost: probe.onbex.co\r\nX-Forwarded-Proto: https\r\nConnection: close\r\n" + framing + "\r\n\r\n"
+}
+
+func holdIdle(t *testing.T) {
+	t.Helper()
+	if m, d := holdMemory.held(), holdDisk.held(); m != 0 || d != 0 {
+		t.Errorf("once answered, the pod still holds %d B in memory and %d B on disk", m, d)
+	}
+}
+
+// The app gets the request only once its last byte has arrived, held in
+// memory or past it on disk, framed by its length (w37/m1148).
+func TestHoldHandsTheAppAWholeBody(t *testing.T) {
+	a, b, c := strings.Repeat("a", 1000), strings.Repeat("b", 1000), strings.Repeat("c", 1000)
+	for _, tc := range []struct {
+		name   string
+		memory int64
+		pieces []string
+		body   string
+	}{
+		{"in memory", 1 << 20, []string{holdHead("Content-Length: 6") + "ab", "cd", "ef"}, "abcdef"},
+		{"past memory, on disk", 1 << 10, []string{holdHead("Content-Length: 3000") + a, b, c}, a + b + c},
+		{"chunked", 1 << 20, []string{holdHead("Transfer-Encoding: chunked") + "2\r\nab\r\n", "2\r\ncd\r\n", "0\r\n\r\n"}, "abcd"},
+		{"chunked, on disk", 1 << 10, []string{holdHead("Transfer-Encoding: chunked") + "bb8\r\n" + a + b, c + "\r\n", "0\r\n\r\n"}, a + b + c},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			holdRooms(t, tc.memory, 1<<20, 1, 1<<20)
+			app := &holdApp{}
+			edge := holdEdge(t, app, "tea-test")
+			status, answer, last := holdSend(t, edge, 200*time.Millisecond, tc.pieces...)
+			if status != "200 OK" || answer != "got="+strconv.Itoa(len(tc.body)) {
+				t.Fatalf("answer %q %q", status, answer)
+			}
+			seen := app.requests()
+			if len(seen) != 1 {
+				t.Fatalf("the app saw %d requests", len(seen))
+			}
+			if seen[0].at.Before(last) {
+				t.Errorf("the app got the request %v before the last byte", last.Sub(seen[0].at))
+			}
+			if seen[0].body != tc.body || seen[0].contentLength != int64(len(tc.body)) || seen[0].chunked {
+				t.Errorf("the app read %d B framed by length %d, chunked %v; want %d B by its length", len(seen[0].body), seen[0].contentLength, seen[0].chunked, len(tc.body))
+			}
+			holdIdle(t)
+		})
+	}
+}
+
+// A client that stops before its body is whole never reaches the app, from
+// memory or from disk.
+func TestHoldKeepsAnUnfinishedBodyFromTheApp(t *testing.T) {
+	holdRooms(t, 1<<10, 1<<20, 1, 1<<20)
+	app := &holdApp{}
+	edge := holdEdge(t, app, "tea-test")
+	for _, size := range []int{10, 3000} {
+		conn, err := net.Dial("tcp", edge.Listener.Addr().String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = io.WriteString(conn, holdHead("Content-Length: "+strconv.Itoa(size+1))+strings.Repeat("x", size))
+		time.Sleep(100 * time.Millisecond)
+		_ = conn.Close()
+	}
+	time.Sleep(300 * time.Millisecond)
+	app.mu.Lock()
+	proxied := app.proxied
+	app.mu.Unlock()
+	if seen := app.requests(); len(seen) != 0 || proxied != 0 {
+		t.Errorf("the app saw %d unfinished requests, the proxy %d", len(seen), proxied)
+	}
+	holdIdle(t)
+}
+
+// A body of the largest Render passes on reaches the app; one byte more,
+// declared or chunked, gets Cloudflare's 413 page once that much has come,
+// and never reaches the app.
+func TestHoldRefusesABodyPastTheLargest(t *testing.T) {
+	holdRooms(t, 1<<10, 1<<20, 1, 2500)
+	app := &holdApp{}
+	edge := holdEdge(t, app, "tea-test")
+	if status, _, _ := holdSend(t, edge, 0, holdHead("Content-Length: 2500")+strings.Repeat("a", 2500)); status != "200 OK" {
+		t.Fatalf("a body of the largest: %q", status)
+	}
+	for _, request := range []string{
+		holdHead("Content-Length: 2501") + strings.Repeat("a", 2501),
+		holdHead("Transfer-Encoding: chunked") + "9c5\r\n" + strings.Repeat("a", 2501) + "\r\n0\r\n\r\n",
+	} {
+		conn, err := net.Dial("tcp", edge.Listener.Addr().String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = io.WriteString(conn, request)
+		_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+		res, err := http.ReadResponse(bufio.NewReader(conn), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, _ := io.ReadAll(res.Body)
+		_ = conn.Close()
+		if res.StatusCode != http.StatusRequestEntityTooLarge || string(body) != tooLargeBody || len(tooLargeBody) != 167 {
+			t.Errorf("answer %q %q; want Cloudflare's 167-byte 413 page", res.Status, body)
+		}
+		if res.Header.Get("Content-Type") != "text/html; charset=UTF-8" || !res.Close || res.Header.Get("Rndr-Id") != "" {
+			t.Errorf("413 header %v; want text/html; charset=UTF-8, the connection closed and no Rndr-Id", res.Header)
+		}
+	}
+	if seen := app.requests(); len(seen) != 1 {
+		t.Errorf("the app saw %d requests; want only the body of the largest", len(seen))
+	}
+	holdIdle(t)
+}
+
+// A body that would pass its workspace's share goes on with what is held
+// and the rest as it arrives, every byte in order, while another
+// workspace's body on the same pod is still held whole.
+func TestHoldSharesThePodsRoom(t *testing.T) {
+	holdRooms(t, 1<<10, 8<<10, 4, 1<<20) // a workspace's share: 256 B of memory and 2 KiB of disk
+	app := &holdApp{}
+	greedy, other := holdEdge(t, app, "tea-greedy"), holdEdge(t, app, "tea-other")
+	before := holdOverflows.Load()
+	a, b := strings.Repeat("a", 3000), strings.Repeat("b", 3000)
+	status, answer, last := holdSend(t, greedy, 500*time.Millisecond, holdHead("Content-Length: 6000")+a, b)
+	if status != "200 OK" || answer != "got=6000" {
+		t.Fatalf("answer %q %q", status, answer)
+	}
+	seen := app.requests()
+	if len(seen) != 1 || seen[0].body != a+b {
+		t.Fatalf("the app saw %d requests", len(seen))
+	}
+	if !seen[0].at.Before(last) {
+		t.Error("the app got the body past the share only once it was whole; want it passed on")
+	}
+	if holdOverflows.Load() != before+1 {
+		t.Errorf("overflows %d; want one more than %d", holdOverflows.Load(), before)
+	}
+	// The greedy workspace keeps its share full; the other's body is held.
+	holdDisk.take("tea-greedy", 2<<10, 4)
+	defer holdDisk.give("tea-greedy", 2<<10)
+	status, _, last = holdSend(t, other, 200*time.Millisecond, holdHead("Content-Length: 1200")+a[:600], b[:600])
+	if seen = app.requests(); status != "200 OK" || len(seen) != 2 || seen[1].at.Before(last) || seen[1].body != a[:600]+b[:600] {
+		t.Errorf("another workspace's body: %q, the app saw %d requests; want it held whole", status, len(seen))
+	}
+}
+
+// Without its scratch volume the edge holds what memory takes and passes
+// the rest on as it arrives.
+func TestHoldPassesOnWithoutTheVolume(t *testing.T) {
+	holdRooms(t, 1<<10, 1<<20, 1, 1<<20)
+	holdLimit.dir = "/nonexistent/bex-hold"
+	app := &holdApp{}
+	edge := holdEdge(t, app, "tea-test")
+	status, _, last := holdSend(t, edge, 300*time.Millisecond, holdHead("Content-Length: 3000")+strings.Repeat("a", 1500), strings.Repeat("b", 1500))
+	if seen := app.requests(); status != "200 OK" || len(seen) != 1 || !seen[0].at.Before(last) || len(seen[0].body) != 3000 {
+		t.Errorf("%q, the app saw %v; want the body passed on as it arrived", status, seen)
+	}
+	holdIdle(t)
+}
+
+// A workspace holds at most its share of a room, and what it gives back is
+// free for the others.
+func TestHoldPoolShares(t *testing.T) {
+	p := &holdPool{limit: 100, byWorkspace: map[string]int64{}}
+	if !p.take("a", 25, 4) || p.take("a", 1, 4) {
+		t.Error("a workspace took past its quarter")
+	}
+	if !p.take("b", 25, 4) || !p.take("c", 25, 4) || !p.take("d", 25, 4) || p.take("e", 1, 4) {
+		t.Error("the room did not hold four quarters and refuse a fifth")
+	}
+	p.give("a", 25)
+	if !p.take("e", 25, 4) {
+		t.Error("what a gave back was not free for e")
+	}
+	if p.held() != 100 || len(p.byWorkspace) != 4 {
+		t.Errorf("held %d across %d workspaces; want 100 across 4", p.held(), len(p.byWorkspace))
+	}
+}
+
+// The gauges name what the pod holds against its room.
+func TestHoldMetrics(t *testing.T) {
+	holdRooms(t, 1<<10, 4<<20, 1, 1<<20)
+	holdDisk.take("tea-test", 4096, 1)
+	defer holdDisk.give("tea-test", 4096)
+	body := holdMetricsBody()
+	for _, want := range []string{
+		`bex_edge_hold_bytes{store="disk"} 4096`,
+		`bex_edge_hold_limit_bytes{store="disk"} 4194304`,
+		`bex_edge_hold_bytes{store="memory"} 0`,
+		`bex_edge_hold_limit_bytes{store="memory"} 1024`,
+		"bex_edge_hold_overflows_total ",
+		"bex_edge_hold_refusals_total ",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("metrics lack %q:\n%s", want, body)
+		}
+	}
+}

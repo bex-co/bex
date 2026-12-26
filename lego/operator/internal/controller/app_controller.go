@@ -5607,19 +5607,33 @@ func dropsRndrID(app *appv1alpha1.App) bool {
 	return app.Spec.Suspended && !maintenanceEnabled(app)
 }
 
+// httpsRedirectSpecFor is app's redirect, naming app's workspace: the
+// redirect holds an HTTPS request's body until it is whole, as Render's
+// edge does, and the body takes that workspace's share of the edge pod's
+// room, so one workspace's uploads cannot fill it for the others
+// (w37/m1148, the plugin's hold.go). A plugin from before the field
+// ignores it, so the two roll out in either order.
 func httpsRedirectSpecFor(app *appv1alpha1.App) map[string]any {
 	static := app.Spec.Type == appv1alpha1.TypeStaticSite
 	drop := dropsRndrID(app)
+	spec := httpsRedirectSpec
 	switch {
 	case static && drop:
-		return suspendedStaticSiteRedirectSpec
+		spec = suspendedStaticSiteRedirectSpec
 	case static:
-		return staticSiteRedirectSpec
+		spec = staticSiteRedirectSpec
 	case drop:
-		return suspendedWebRedirectSpec
-	default:
-		return httpsRedirectSpec
+		spec = suspendedWebRedirectSpec
 	}
+	return inWorkspace(spec, app.Namespace)
+}
+
+// inWorkspace is a redirect spec with the workspace its held bodies count
+// against.
+func inWorkspace(spec map[string]any, workspace string) map[string]any {
+	config := maps.Clone(spec[traefikPluginKey].(map[string]any)[clientIPHeadersPluginKey].(map[string]any))
+	config["workspace"] = workspace
+	return map[string]any{traefikPluginKey: map[string]any{clientIPHeadersPluginKey: config}}
 }
 
 func httpsRedirectName(app *appv1alpha1.App) string { return app.Name + "-https" }

@@ -19,12 +19,24 @@ deployment:
     - name: bex-client-ip-headers-plugin
       configMap:
         # Content-hashed like the egress plugin above (w8/m123).
-        name: bex-client-ip-headers-plugin-kh482hd87f
+        name: bex-client-ip-headers-plugin-mt9f78bbbd
     - name: bex-s3-metadata-case-plugin
       configMap:
         # Content-hashed like the two above (w21/113): the S3 gateway's route
         # runs it to send user-metadata names in lowercase.
         name: bex-s3-metadata-case-plugin-k6d529fbhb
+    # The scratch volume the edge plugin holds request bodies on until they
+    # are whole, as Render's edge does (w37/m1148, the plugin's hold.go). The
+    # plugin keeps at most 2 GiB of bodies on it at once, a workspace at most
+    # a quarter of that, so the sizeLimit, past which the kubelet would evict
+    # the pod, is never reached; the platform nodes' disks keep their margin
+    # above the kubelet's eviction threshold.
+    - name: bex-request-hold
+      emptyDir:
+        sizeLimit: 3Gi
+additionalVolumeMounts:
+  - name: bex-request-hold
+    mountPath: /var/lib/bex-hold
 # A second pod cannot bind the same host ports on the pinned edge node, so a
 # rolling update deadlocks with the new pod Pending. Recreate gives restarts
 # a deterministic metering-counter reset and a brief, explicit edge
@@ -89,12 +101,26 @@ securityContext:
 # for an untrusted caller. Nothing bex trusts reads the caller's entries: the
 # inbound-IP allowlist matches the TCP source, and bex-api, the gateways and
 # the static server read True-Client-IP, else walk X-Forwarded-For from the right.
+# Render's edge gives a request's headers 15 s in all and ends a request whose
+# body goes 15 s without a byte, with no answer, while a body that keeps
+# coming is not cut (w37/m1148, docs/render-artifacts/slow-uploads.md). The
+# chart passes only readTimeout, writeTimeout and idleTimeout, so these flags
+# name the two that bex's Traefik build adds (deploy/traefik, ADR022 § Bounded
+# request reading at the tenant edge).
+additionalArguments:
+  - --entryPoints.web.transport.respondingTimeouts.readHeaderTimeout=15s
+  - --entryPoints.web.transport.respondingTimeouts.readGapTimeout=15s
+  - --entryPoints.websecure.transport.respondingTimeouts.readHeaderTimeout=15s
+  - --entryPoints.websecure.transport.respondingTimeouts.readGapTimeout=15s
 ports:
   web:
-    # Bounded long uploads (w8/207): the upstream 60s default truncates slow bodies.
+    # Bounded long uploads (w8/207): the upstream 60s default truncates slow
+    # bodies. Render passed on a steady upload of 6,235 s and one of
+    # 10,800 s (w37/m1148), so the whole request gets 3 h; readGapTimeout
+    # above cuts a client that stops sending.
     transport:
       respondingTimeouts:
-        readTimeout: 6000s
+        readTimeout: 10800s
     port: 80 # host :80 (HTTP + ACME HTTP-01 challenge)
     forwardedHeaders:
       insecure: true
@@ -103,7 +129,7 @@ ports:
   websecure:
     transport:
       respondingTimeouts:
-        readTimeout: 6000s
+        readTimeout: 10800s
     port: 443 # host :443 (HTTPS)
     forwardedHeaders:
       insecure: true
@@ -156,8 +182,10 @@ image:
   # a request are read whole or the request refused, an HTTP/1.0 connection
   # that asks for keep-alive is kept after the edge's own answers, the
   # connection of a request with a transfer coding only after one "chunked",
-  # and every HTTP/1.x answer's header reads in the order Render's edge
-  # writes it;
+  # every HTTP/1.x answer's header reads in the order Render's edge
+  # writes it, and a request whose body goes readGapTimeout without a byte
+  # ends with no answer, with headers bounded by readHeaderTimeout
+  # (w37/m1148);
   # and with Traefik's proxy patched, so an app's answer the edge cannot pass
   # on gets Render's proxy's empty 502, and its connection wrappers give the
   # socket, and its compress middleware, so an answer's Vary is the one

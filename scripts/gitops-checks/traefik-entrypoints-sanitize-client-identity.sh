@@ -14,10 +14,18 @@ for render in base prod; do
   for ep in web websecure; do
     # Check the rendered chart, including prod deep-merges: an ignored/moved
     # values key must not restore Traefik's 60-second whole-body read deadline.
-    if ! grep -qxF -- "--entryPoints.$ep.transport.respondingTimeouts.readTimeout=6000s" <<<"$traefik_args"; then
-      echo "FAIL: $render Traefik entrypoint $ep must allow 6000s to read request headers/body (w8/207)" >&2
+    if ! grep -qxF -- "--entryPoints.$ep.transport.respondingTimeouts.readTimeout=10800s" <<<"$traefik_args"; then
+      echo "FAIL: $render Traefik entrypoint $ep must allow 10800s to read a request whole, as Render passed on a 3 h upload (w8/207, w37/m1148)" >&2
       fail=1
     fi
+    # Render's edge gives the headers 15 s in all and cuts a body silent for
+    # 15 s, with no answer (w37/m1148); bex's Traefik build reads both flags.
+    for timeout in readHeaderTimeout readGapTimeout; do
+      if ! grep -qxF -- "--entryPoints.$ep.transport.respondingTimeouts.$timeout=15s" <<<"$traefik_args"; then
+        echo "FAIL: $render Traefik entrypoint $ep must set respondingTimeouts.$timeout=15s, Render's (w37/m1148)" >&2
+        fail=1
+      fi
+    done
     if ! grep -qxF -- "--entryPoints.$ep.http.middlewares=traefik-bex-edge-headers@kubernetescrd,traefik-bex-client-ip-headers@kubernetescrd" <<<"$traefik_args"; then
       echo "FAIL: $render Traefik entrypoint $ep does not run traefik-bex-edge-headers@kubernetescrd then traefik-bex-client-ip-headers@kubernetescrd first" >&2
       fail=1
@@ -29,6 +37,16 @@ for render in base prod; do
       fail=1
     fi
   done
+  # The edge plugin holds request bodies on its scratch volume (w37/m1148,
+  # hold.go's holdDir): mounted there, with a sizeLimit above the plugin's
+  # 2 GiB so the kubelet never evicts an edge pod for it.
+  hold_mount="$(yq -N 'select(.kind == "Deployment") | .spec.template.spec.containers[] | select(.name == "traefik") | .volumeMounts[] | select(.name == "bex-request-hold") | .mountPath' "$tmp/traefik-$render.yaml")"
+  hold_limit="$(yq -N 'select(.kind == "Deployment") | .spec.template.spec.volumes[] | select(.name == "bex-request-hold") | .emptyDir.sizeLimit' "$tmp/traefik-$render.yaml")"
+  hold_dir="$(grep -oE '^	holdDir = "[^"]+"' deploy/gitops/charts/traefik-plugins/clientipheaders/hold.go | cut -d'"' -f2)"
+  if [ -z "$hold_dir" ] || [ "$hold_mount" != "$hold_dir" ] || [ "$hold_limit" != 3Gi ]; then
+    echo "FAIL: $render Traefik must mount the bex-request-hold emptyDir (sizeLimit 3Gi, got '$hold_limit') at the plugin's holdDir '$hold_dir' (got '$hold_mount')" >&2
+    fail=1
+  fi
   sanitizer="$(yq -N 'select(.kind == "Middleware" and .metadata.name == "bex-client-ip-headers" and .metadata.namespace == "traefik") | .spec.plugin | keys | .[]' "$tmp/traefik-$render.yaml")"
   if [ "$sanitizer" != bexClientIPHeaders ]; then
     echo "FAIL: $render Traefik release lacks the traefik/bex-client-ip-headers Middleware using plugin bexClientIPHeaders (got '$sanitizer')" >&2

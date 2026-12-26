@@ -62,6 +62,51 @@ Render's edge ends a request whose client sends nothing for 15 s. That holds mid
 - **Render** kept a steady upload open for 6,235 s, past bex's 6,000 s whole-request read deadline, and passed it on whole. The upload phase did not seem to count against the 100 minutes Render documents for an answer. 6,235 s is a lower bound: the run stopped there.
 - **bex's cut was an edge roll, not its deadline.** The production edge's Traefik ReplicaSet rolled at 07:26:30Z, when all three new pods started. Once they are Ready, an old pod sleeps 60 s in `preStop`, then its HTTP entrypoints drain for Traefik's default 10 s (`deploy/gitops/overlays/prod/values/traefik.values.yaml`; only the `ssh` entrypoint drains for an hour). That accounts for the cut 73 s after the roll began. The edge's ReplicaSets that day were created at 02:33Z, 03:14Z, 04:22Z, 05:19Z and 07:26Z. bex held the trickle for at least 3,127 s before the roll. Its 6,000 s whole-request deadline is the configured `readTimeout` that `scripts/gitops-validate.sh` checks and `scripts/test_edge_websocket.py` proves at 3 s. It was not reached live, and the run was not repeated to reach it.
 
+## What the build copies (w37/m1148)
+
+Measured on 2026-12-26 for [w37/m1148](../../.pm/w37/m1148/README.md)'s first task, with a second Free web service in the disposable Render test workspace (`qa-20261226-m1148-upload`, (disposable), its ids left out), the same image, script and Docker Command as above. The script also records the framing headers the origin got. The client is the HTTP/1.1 one above, which now notes how the connection ended (`close_notify`, an end without it, or a reset), and a minimal HTTP/2 client that reads every frame while it waits, answering `SETTINGS` and `PING`. A poller read `GET /status` every 60 s.
+
+### The largest body
+
+| Body at full speed (`Content-Length`) | Answer | When the origin saw the request |
+| --- | --- | --- |
+| 128 MiB, 256 MiB, 512 MiB, 1 GiB, 2 GiB | 200, every byte | 0.06–0.10 s after the client's last byte (it then read for 1.4–25.9 s) |
+| 5,242,880,000 B (5,000 MiB) | 200, every byte | 0.14 s after the last byte; its read lasted 179 s |
+| 5,242,880,001 B | Cloudflare's `413 Payload Too Large`, 0.37 s after the last byte, then `close_notify` | never |
+| 5 GiB (twice) | the same `413`, once the client had sent about 5,000 MiB | never |
+
+Render documents no limit, and Cloudflare's documents up to 5 GB on its Enterprise plan. The `413` comes only once the limit has been read, whatever length the client declared. It is 167 bytes of `text/html; charset=UTF-8` with `Connection: close`, Cloudflare's never-cache headers and a `cf-ray`, and no `rndr-id`.
+
+### Framing, headers and HTTP/2
+
+| Probe | Render |
+| --- | --- |
+| chunked body, 1 KiB, 10 s, 1 KiB | 200. The origin got `Content-Length: 2048` and no `Transfer-Encoding`, at once after the last chunk |
+| chunked body, 1 KiB, then 20 s | closed 15.02 s after the last byte, with `close_notify` and no answer |
+| `Expect: 100-continue` | `100 Continue` from the edge in 0.01 s. After 10 s and a second KiB, 200, and the origin saw no `Expect`. After 20 s of silence, closed 15.00 s after the last byte |
+| 1 KiB then 16 s; headers only then 20 s; half a header block then 20 s | closed at 15.01, 15.01 and 14.99 s, each with `close_notify` and no answer |
+| half a header block, 14 s, the rest | 200 |
+| the headers one byte every 5 s for 60 s, after the request line; and from the first byte | closed at 14.98 s and 14.97 s from the end of the TLS handshake, 5 s after the last byte, with no answer |
+| HTTP/2: 1 KiB of a 2,048 B body, then 14 s | 200 |
+| HTTP/2: 1 KiB of a 2,048 B body, then 16 s or 20 s; and with no `content-length`, then 20 s | `RST_STREAM` `PROTOCOL_ERROR` on the stream 15.01 s after the last `DATA`, no `HEADERS` and no `GOAWAY`. The origin saw nothing |
+| HTTP/2: no `content-length`, 1 KiB, 10 s, 1 KiB | 200. The origin got `Content-Length: 2048` |
+
+So the headers get 15 s in all, counted from the end of the TLS handshake for a connection's first request, and the body gets 15 s for each silence. The cut sends no status line. Over TLS it is an orderly close. Over HTTP/2 only the stream ends.
+
+### A steady upload
+
+1,024 B every 5 s from 08:35:55Z, `Content-Length` 2,211,840, sized to end at 10,800 s (3 h). The client then waited at most 300 s for an answer, so nothing stayed open past 11,400 s.
+
+|  | Render |
+| --- | --- |
+| Client | sent every byte, the last at 10,826.9 s, and got 200 at 10,827.4 s |
+| Origin | saw nothing until then, then read all 2,211,840 B in 0.297 s (`complete`) |
+| Instance | never restarted: its start time was unchanged for the whole run |
+
+Render's edge cut no steady upload in 3 h. 10,827 s is a lower bound: the run stopped there. Two shorter probes agree: a 1 KiB/5 s trickle of 30 s, polled every second, never showed on the origin until its last byte, and a client that sent 1 KiB of a 4 KiB body and went away never reached it.
+
+The service lived 183 minutes, from 08:33Z, and answered `404` once deleted at 11:37Z.
+
 ## What differs, and who builds it
 
 1. Render's edge holds a body until it is whole, and the app then reads it at once. bex streams it to the app as it arrives. An app whose own body read has a deadline (Gunicorn's sync worker, 30 s by default) meets a slow client only on bex.

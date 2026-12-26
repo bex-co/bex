@@ -82,7 +82,6 @@ package bex_client_ip_headers
 
 import (
 	"bufio"
-	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -218,6 +217,11 @@ type Config struct {
 	// a plain redirect and passes HTTPS on to the operator's redirectRegex
 	// behind it.
 	RedirectHosts map[string]string `json:"redirectHosts,omitempty"`
+	// Workspace, with HTTPSRedirect, is the workspace whose share of the
+	// edge pod's room a body held on this route takes (hold.go, w37/m1148).
+	// A route that names none shares one share with every other such route;
+	// a plugin from before this field ignores it.
+	Workspace string `json:"workspace,omitempty"`
 }
 
 // defaultColo is Frankfurt, Cloudflare's nearest data center to bex's
@@ -234,12 +238,14 @@ type sanitizer struct {
 
 func New(_ context.Context, next http.Handler, config *Config, _ string) (http.Handler, error) {
 	if config != nil && config.HTTPSRedirect {
+		startHold()
 		return &httpsRedirect{
 			next:       next,
 			staticSite: config.StaticSite,
 			fallback:   config.PlatformFallback,
 			dropRndrID: config.DropRndrID,
 			canonical:  lowerHosts(config.RedirectHosts),
+			workspace:  config.Workspace,
 		}, nil
 	}
 	if config != nil && config.OriginServer {
@@ -742,6 +748,8 @@ type httpsRedirect struct {
 	// canonical maps a redirecting host, in lower case, to the host its
 	// HTTPS requests go on to.
 	canonical map[string]string
+	// workspace takes the room a held body needs (holdBody).
+	workspace string
 }
 
 // lowerHosts is hosts with every name in lower case.
@@ -776,103 +784,15 @@ func (h *httpsRedirect) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		} else if h.dropRndrID {
 			delete(w.Header(), "Rndr-Id")
 		}
-		defer holdBody(r)()
+		release, ok := holdBody(w, r, h.workspace)
+		if !ok {
+			return
+		}
+		defer release()
 		h.next.ServeHTTP(w, r)
 		return
 	}
 	h.redirect(w, r, host, false)
-}
-
-// maxHeldBody is the most of a request body the edge reads before it
-// answers or passes the request on. Render's edge reads a body to its end
-// first: its redirect came after the last byte of a 1 MB body sent over
-// 4 s (captured 2026-12-25, w8-routine/m997), and an app that never reads
-// answered after the last byte of a 128 MiB body sent over 11 s, over
-// HTTP/1.1 and HTTP/2 (captured 2026-12-26, w8-routine/525). Past it a
-// redirect goes out, Go's server ending the connection as for any body a
-// handler leaves unread, and a request passes on as the rest arrives.
-const maxHeldBody = 8 << 20
-
-// maxHeldBodies is the most of all bodies the edge holds at once. Past it
-// a request passes on as its body arrives, so clients that send most of a
-// body and never the rest cannot fill the edge's memory.
-const maxHeldBodies = 256 << 20
-
-// holdStep is the most of a body the edge makes room for at a time, so a
-// body takes memory only as it arrives.
-const holdStep = 64 << 10
-
-// heldBodies counts the bytes holdBody has made room for.
-var heldBodies atomic.Int64
-
-// holdBody reads r's body before r passes on, as Render's edge holds a
-// request until its body has arrived (captured 2026-12-26, w8-routine/525):
-// the app reads the request only once the client has sent all of it, and
-// gets the body with its Content-Length, a chunked one too. The first read
-// has Go's server write "100 Continue" at once to a client that waits for
-// it, as Render's edge writes it whatever the app does, and the app gets no
-// Expect, which Render's edge answers itself. A body past maxHeldBody, or
-// past the room maxHeldBodies leaves, or one whose read fails, passes on as
-// it arrives, its framing unchanged, after what was read. X-Request-Start
-// names the moment the request passes on, as Render's proxy stamps it once
-// the edge has held the body (3.2 s after the header, for a body sent 3 s
-// after it). It returns what gives the room back once the request is
-// answered.
-func holdBody(r *http.Request) (release func()) {
-	delete(r.Header, "Expect")
-	if r.Body == nil || r.ContentLength == 0 {
-		return func() {}
-	}
-	var parts []io.Reader
-	var room int64
-	held, ended := 0, false
-	for !ended && held < maxHeldBody {
-		size := holdStep
-		if r.ContentLength >= 0 && r.ContentLength-int64(held) < holdStep {
-			size = int(r.ContentLength) - held + 1 // the rest, and a byte to read its end
-		}
-		if size > maxHeldBody-held {
-			size = maxHeldBody - held
-		}
-		if heldBodies.Add(int64(size)) > maxHeldBodies {
-			heldBodies.Add(-int64(size))
-			break
-		}
-		room += int64(size)
-		buf := make([]byte, size)
-		n, err := fill(r.Body, buf)
-		parts = append(parts, bytes.NewReader(buf[:n]))
-		held += n
-		ended = err == io.EOF
-		if err != nil && !ended {
-			break
-		}
-	}
-	if ended {
-		r.ContentLength = int64(held)
-		r.TransferEncoding = nil
-		r.Body = io.NopCloser(io.MultiReader(parts...))
-	} else {
-		r.Body = io.NopCloser(io.MultiReader(append(parts, r.Body)...))
-	}
-	r.Header.Set("X-Request-Start", strconv.FormatInt(time.Now().UnixMicro(), 10))
-	return func() { heldBodies.Add(-room) }
-}
-
-// fill reads body into buf until buf is full or a read fails, and returns
-// the bytes read and the read's error, io.EOF at the body's end. io.ReadFull
-// would report a body that ended early and one cut short alike, as
-// io.ErrUnexpectedEOF.
-func fill(body io.Reader, buf []byte) (int, error) {
-	n := 0
-	for n < len(buf) {
-		m, err := body.Read(buf[n:])
-		n += m
-		if err != nil {
-			return n, err
-		}
-	}
-	return n, nil
 }
 
 // redirect answers r with Render's redirect to the same path and raw query

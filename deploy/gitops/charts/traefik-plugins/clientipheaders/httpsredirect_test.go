@@ -551,16 +551,22 @@ func TestHTTPSHoldsTheBody(t *testing.T) {
 			first: "3\r\nabc\r\n", rest: "0\r\n\r\n", cont: true, held: true, length: 3, n: 3},
 		{name: "an empty chunked body", head: "Transfer-Encoding: chunked\r\n", first: "0\r\n", rest: "\r\n", held: true},
 		{name: "no body", head: "Expect: 100-continue\r\n"},
-		{name: "a body past the hold", head: "Transfer-Encoding: chunked\r\n",
+		// Past what memory holds, the rest waits on disk (w37/m1148).
+		{name: "a body past memory", head: "Transfer-Encoding: chunked\r\n",
 			first: strconv.FormatInt(int64(len(big)), 16) + "\r\n" + big + "\r\n", rest: "0\r\n\r\n",
-			length: -1, chunked: true, n: len(big)},
+			held: true, length: int64(len(big)), n: len(big)},
 		{name: "no room left", head: "Transfer-Encoding: chunked\r\n", first: "3\r\nabc\r\n", rest: "0\r\n\r\n",
 			full: true, length: -1, chunked: true, n: 3},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			holdLimit.dir = t.TempDir()
+			defer func() { holdLimit.dir = holdDir }()
 			if tc.full {
-				heldBodies.Add(maxHeldBodies)
-				defer heldBodies.Add(-maxHeldBodies)
+				// Another workspace holds both rooms whole.
+				holdMemory.take("other", holdMemory.limit, 1)
+				holdDisk.take("other", holdDisk.limit, 1)
+				defer holdMemory.give("other", holdMemory.limit)
+				defer holdDisk.give("other", holdDisk.limit)
 			}
 			called := make(chan struct{}, 1)
 			got := make(chan string, 1)
@@ -625,12 +631,12 @@ func TestHTTPSHoldsTheBody(t *testing.T) {
 			if want := fmt.Sprintf("%d %s \"\" %d <nil>", tc.length, te, tc.n); res.StatusCode != http.StatusOK || seen != want {
 				t.Errorf("%d, the app read %q; want %q", res.StatusCode, seen, want)
 			}
-			room := int64(0)
+			memory, disk := int64(0), int64(0)
 			if tc.full {
-				room = maxHeldBodies
+				memory, disk = holdMemory.limit, holdDisk.limit
 			}
-			if n := heldBodies.Load(); n != room {
-				t.Errorf("%d bytes of room taken once the request was answered, want %d", n, room)
+			if m, d := holdMemory.held(), holdDisk.held(); m != memory || d != disk {
+				t.Errorf("%d and %d bytes of room taken once the request was answered, want %d and %d", m, d, memory, disk)
 			}
 		})
 	}

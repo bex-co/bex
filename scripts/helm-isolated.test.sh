@@ -25,7 +25,8 @@ scripts/rust-line-smoke.sh
 scripts/s3-contract.sh
 scripts/ship-gates.sh"
 # The Python ones isolate docker as they load (scripts/docker_isolated.py).
-ISOLATED_PY="scripts/test_edge_websocket.py
+ISOLATED_PY="scripts/test_edge_upload.py
+scripts/test_edge_websocket.py
 scripts/test_log_delivery.py
 scripts/test_log_shipper.py
 scripts/test_platform_metrics.py
