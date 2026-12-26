@@ -252,7 +252,7 @@ type ServiceEventRow struct {
 	// same column.
 	ServerFailedMessage string
 	// ImagePullMessage is an image_pull_failed fact's cause, one of Render's
-	// four (w4/m669); empty on a fact recorded before it was kept. Attached
+	// four (w4/m669) or the platform's own failure; empty on a fact recorded before it was kept. Attached
 	// like ArtifactMessage, from the same column.
 	ImagePullMessage string
 	// BuildMemoryLimit is the memory limit ("8G") of a build_ended fact whose

@@ -18,7 +18,14 @@ package predeploy
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"maps"
+	"net"
 	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -26,6 +33,7 @@ import (
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 
+	"github.com/bex-co/bex/lego/operator/internal/imagepullproxy"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
@@ -141,6 +149,19 @@ func TestUserPullFailureNamesRendersCause(t *testing.T) {
 			kubelet: "image pull failed for " + hub + " because the registry is unavailable",
 			code:    appv1alpha1.DeployReasonImageRegistryUnavailable,
 		},
+		{
+			name:    "a registry that times out, asked without the platform's proxy",
+			image:   ghcr,
+			kubelet: pull(ghcr, `failed to do request: Head "https://ghcr.io/v2/acme/private/manifests/v1": dial tcp 140.82.112.33:443: i/o timeout`),
+			code:    appv1alpha1.DeployReasonImageRegistryUnavailable,
+			want:    []string{"The registry ghcr.io is unavailable"},
+		},
+		{
+			name:    "an image named after the proxy's error keeps its registry's answer",
+			image:   "ghcr.io/acme/proxyconnect:tcp",
+			kubelet: pull("ghcr.io/acme/proxyconnect:tcp", "unexpected status from HEAD request to https://ghcr.io/v2/acme/proxyconnect/manifests/tcp: 503 Service Unavailable"),
+			code:    appv1alpha1.DeployReasonImageRegistryUnavailable,
+		},
 	} {
 		got, ok := UserPullFailure(tc.image, tc.kubelet, tc.credentialed)
 		if !ok {
@@ -161,14 +182,93 @@ func TestUserPullFailureNamesRendersCause(t *testing.T) {
 	}
 }
 
+// proxyDown is containerd's error on a tenant node that cannot reach bex's
+// image pull proxy, as production logged it for every image (w27/014).
+const proxyDown = `failed to do request: Head "https://ghcr.io/v2/acme/web/manifests/v1": proxyconnect tcp: dial tcp 127.0.0.1:30501: i/o timeout`
+
+// A pull that fails at the platform's own proxy asked no registry: it reads as
+// the platform's failure, names no address, sends nobody to a registry's
+// status page, and is never a permanent refusal.
+func TestAPullThatFailsAtThePlatformsProxyIsThePlatforms(t *testing.T) {
+	const image = "ghcr.io/acme/web:v1"
+	want := appv1alpha1.FormatDeployReason(appv1alpha1.DeployReasonImagePullInternalRetrying, appv1alpha1.DeployReasonParam{Name: "image", Value: image})
+	lines := map[string]string{
+		"the manifest read": proxyDown,
+		"the token read":    `failed to authorize: failed to fetch anonymous token: Get "https://ghcr.io/token?scope=repository%3Aacme%2Fweb%3Apull": proxyconnect tcp: dial tcp 127.0.0.1:30501: connect: connection refused`,
+		"the back-off line": `Back-off pulling image "` + image + `": ErrImagePull: failed to pull and unpack image "` + image + `": failed to resolve reference "` + image + `": ` + proxyDown,
+	}
+	maps.Copy(lines, realProxyFailures(t))
+	for name, line := range lines {
+		got, ok := UserPullFailure(image, line, true)
+		if !ok || got != want {
+			t.Errorf("%s: %q reads %q (ok %v), want %q", name, line, got, ok, want)
+		}
+		if PermanentPullStatus(line) {
+			t.Errorf("%s: %q is read as a permanent refusal", name, line)
+		}
+		w := &corev1.ContainerStateWaiting{Reason: "ErrImagePull", Message: line}
+		step := pullFailureMessage(context.Background(), w, image, nil, false)
+		if step != appv1alpha1.TerminalStallText(want)+"; the pre-deploy command never ran" || strings.Contains(step, "retried") {
+			t.Errorf("%s: pre-deploy message = %q", name, step)
+		}
+		for _, text := range []string{got, step} {
+			if leak := regexp.MustCompile(`127\.0\.0\.1|30501|proxy|registry|status page`).FindString(text); leak != "" {
+				t.Errorf("%s: %q names %q", name, text, leak)
+			}
+		}
+	}
+}
+
+// realProxyFailures are the errors net/http, containerd's client, words for a
+// request bex's proxy did not carry: nothing listens there, and it has no
+// tunnel left.
+func realProxyFailures(t *testing.T) map[string]string {
+	t.Helper()
+	closed := httptest.NewServer(http.NotFoundHandler())
+	closed.Close()
+	dialing, release := make(chan struct{}), make(chan struct{})
+	full := httptest.NewServer(imagepullproxy.New(imagepullproxy.Config{
+		AllowedPorts:         map[int]struct{}{443: {}},
+		MaxConcurrentTunnels: 1,
+		DialContext: func(context.Context, string, string) (net.Conn, error) {
+			close(dialing)
+			<-release
+			return nil, errors.New("not dialed")
+		},
+	}))
+	head := func(proxy string) string {
+		u, err := url.Parse(proxy)
+		if err != nil {
+			t.Error(err)
+			return ""
+		}
+		resp, err := (&http.Client{Transport: &http.Transport{Proxy: http.ProxyURL(u)}}).Head("https://registry.example.test/v2/acme/web/manifests/v1")
+		if err == nil {
+			_ = resp.Body.Close()
+			t.Errorf("a request through %s succeeded", proxy)
+		}
+		return fmt.Sprintf("failed to do request: %v", err)
+	}
+	// The first request holds the proxy's only tunnel while the others fail.
+	held := make(chan struct{})
+	go func() { defer close(held); head(full.URL) }()
+	defer func() { close(release); <-held; full.Close() }()
+	select {
+	case <-dialing:
+	case <-held:
+		t.Fatal("the first request never reached the proxy's dialer")
+	}
+	return map[string]string{"a proxy nothing listens on": head(closed.URL), "a proxy at capacity": head(full.URL)}
+}
+
 // A kubelet line that names no registry answer, the back-off line of a
 // kubelet older than 1.30 or an error bex has no words for, names no cause:
 // the pre-deploy step answers one fixed sentence, and the kubelet's own text,
 // with the requests and digests it quotes, stays out of it.
 func TestAPullErrorWithoutACauseIsOneSentence(t *testing.T) {
 	const image = "docker.io/x/y:1"
-	want := UnnamedPullFailure(image) + "; the pre-deploy command never ran"
-	if want != "image pull is failing: the image docker.io/x/y:1 could not be downloaded or unpacked; check that it can be pulled from its registry; the pre-deploy command never ran" {
+	want := appv1alpha1.TerminalStallText(UnnamedPullFailure(image)) + "; the pre-deploy command never ran"
+	if want != "image pull failed: the image docker.io/x/y:1 could not be downloaded or unpacked; check that it can be pulled from its registry; the pre-deploy command never ran" {
 		t.Errorf("sentence = %q", want)
 	}
 	for _, kubelet := range []string{

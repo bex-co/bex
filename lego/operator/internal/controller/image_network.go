@@ -815,12 +815,7 @@ func (r *AppReconciler) imageRegistryWait(ctx context.Context, app *appv1alpha1.
 	// long: the registry is being read, or backing off (registry_read_gate.go).
 	if busy, ok := errors.AsType[*registryBusyError](err); ok {
 		logf.FromContext(ctx).Info("image registry read deferred", "app", app.Name, "registry", busy.host)
-		// It learns nothing about the registry either, so a wait whose last
-		// read was rate-limited keeps saying so, as a save's pass restamps it.
-		reason, msg := reasonImageRegistryUnavailable, imageRegistryWaitMessage
-		if registryWaitRateLimited(app, err) {
-			reason, msg = reasonImageRegistryRateLimited, imageRegistryRateLimitedMessage
-		}
+		reason, msg := registryWaitStall(app, err)
 		r.setPhaseWith(ctx, app, appv1alpha1.PhaseDeploying, reason, msg, startRegistryWait(app, now))
 		return ctrl.Result{RequeueAfter: min(busy.busyRequeue(), registryWaitLeft(app, now))}, true
 	}
@@ -832,10 +827,7 @@ func (r *AppReconciler) imageRegistryWait(ctx context.Context, app *appv1alpha1.
 		return ctrl.Result{}, false
 	}
 	logf.FromContext(ctx).Info("image registry read failed; retrying", "app", app.Name, "error", err.Error())
-	reason, msg := reasonImageRegistryUnavailable, imageRegistryWaitMessage
-	if transient.Status == http.StatusTooManyRequests {
-		reason, msg = reasonImageRegistryRateLimited, imageRegistryRateLimitedMessage
-	}
+	reason, msg := registryWaitStall(app, err)
 	r.setPhaseWith(ctx, app, appv1alpha1.PhaseDeploying, reason, msg, startRegistryWait(app, now))
 	// A credential the registry has not loaded yet is no failure of the
 	// registry's: it is re-probed as often as the pull-credential gate does
@@ -847,6 +839,40 @@ func (r *AppReconciler) imageRegistryWait(ctx context.Context, app *appv1alpha1.
 	// whatever the registry's own Retry-After asks for within that range.
 	failures := r.registryReads().appFailed(app.Namespace + "/" + app.Name)
 	return ctrl.Result{RequeueAfter: min(max(transient.RetryAfter, registryRetryDelay(failures)), imageRegistryRetryMax, registryWaitLeft(app, now))}, true
+}
+
+// registryWaitStall is the Ready reason and message of a registry wait whose
+// last read ended in err. A read the gate turned away learns nothing about the
+// registry, so the wait keeps saying what its own last read met, unless bex's
+// egress proxy is what stops the host's reads (registryBusyError.atProxy).
+func registryWaitStall(app *appv1alpha1.App, err error) (reason, msg string) {
+	if transient, ok := errors.AsType[*registry.TransientError](err); ok {
+		switch {
+		case transient.Status == http.StatusTooManyRequests:
+			return reasonImageRegistryRateLimited, imageRegistryRateLimitedMessage
+		case netutil.ProxyFailed(transient):
+			return reasonImageRegistryUnavailable, imageProxyWaitMessage
+		}
+		return reasonImageRegistryUnavailable, imageRegistryWaitMessage
+	}
+	if busy, ok := errors.AsType[*registryBusyError](err); ok && busy.atProxy {
+		return reasonImageRegistryUnavailable, imageProxyWaitMessage
+	}
+	if ready := registryWaitReady(app); ready != nil {
+		return ready.Reason, ready.Message
+	}
+	return reasonImageRegistryUnavailable, imageRegistryWaitMessage
+}
+
+// registryWaitReady is the Ready condition a registry wait wrote
+// (imageRegistryWait), or nil when the App is in none.
+func registryWaitReady(app *appv1alpha1.App) *metav1.Condition {
+	ready := meta.FindStatusCondition(app.Status.Conditions, appv1alpha1.ConditionReady)
+	if app.Status.Phase != appv1alpha1.PhaseDeploying || ready == nil ||
+		(ready.Reason != reasonImageRegistryUnavailable && ready.Reason != reasonImageRegistryRateLimited) {
+		return nil
+	}
+	return ready
 }
 
 // registryWaitBound is how long a release waits on a registry that fails or
@@ -908,28 +934,23 @@ func registryWaitExpired(app *appv1alpha1.App, err error, now time.Time) bool {
 // could not be pulled, so it fails under ReasonImagePullFailed
 // (imageMetadataFailureReason), as a refused read does. A wait whose last read
 // the registry rate-limited fails as Render's "Rate limited (429 error)", with
-// its remedies, rather than as a registry that did not answer (w4/m669).
+// its remedies, rather than as a registry that did not answer (w4/m669), and
+// one whose last read never got past bex's proxy as the platform's failure, as
+// a node's pull does (w27/014).
 func registryUnreachableError(app *appv1alpha1.App, image string, err error) error {
-	if registryWaitRateLimited(app, err) {
+	reason, wait := registryWaitStall(app, err)
+	if reason == reasonImageRegistryRateLimited {
 		return &unreachableRegistryError{msg: predeploy.RegistryRefusal(image, http.StatusTooManyRequests, false)}
+	}
+	if wait == imageProxyWaitMessage {
+		return &unreachableRegistryError{msg: appv1alpha1.FormatDeployReason(appv1alpha1.DeployReasonImagePullInternalFailed,
+			appv1alpha1.DeployReasonParam{Name: "image", Value: image})}
 	}
 	return &unreachableRegistryError{msg: appv1alpha1.FormatDeployReason(appv1alpha1.DeployReasonImageRegistryUnreachable,
 		appv1alpha1.DeployReasonParam{Name: "host", Value: predeploy.RegistryHost(image)},
 		appv1alpha1.DeployReasonParam{Name: "image", Value: image},
 		appv1alpha1.DeployReasonParam{Name: "minutes", Value: strconv.Itoa(int(registryWaitBound / time.Minute))},
 	)}
-}
-
-// registryWaitRateLimited reports a registry wait whose last read the registry
-// answered with 429: err is that read's, or a read the gate turned away, which
-// learns nothing new, so the wait's own rate-limited Ready reason still stands
-// for it (imageRegistryWait).
-func registryWaitRateLimited(app *appv1alpha1.App, err error) bool {
-	if transient, ok := errors.AsType[*registry.TransientError](err); ok {
-		return transient.Status == http.StatusTooManyRequests
-	}
-	ready := meta.FindStatusCondition(app.Status.Conditions, appv1alpha1.ConditionReady)
-	return app.Status.Phase == appv1alpha1.PhaseDeploying && ready != nil && ready.Reason == reasonImageRegistryRateLimited
 }
 
 type unreachableRegistryError struct{ msg string }
@@ -943,6 +964,7 @@ const (
 	imageRegistryRetryMax = 5 * time.Minute
 
 	imageRegistryWaitMessage        = "Waiting for the image registry to answer the image metadata read; bex retries it automatically"
+	imageProxyWaitMessage           = "Waiting to read the image metadata: an internal system error stopped the read, not a problem with your code or settings; bex retries it automatically"
 	imageRegistryRateLimitedMessage = "Waiting for the image registry: it rate-limited the image metadata read (HTTP 429); bex retries it automatically"
 )
 
@@ -1032,26 +1054,25 @@ func imageRefusalError(image string, err error, credentialed bool) error {
 
 // platformPullFailure is the stall text for a pull failure of an image in the
 // platform's own registry: a build. own is false for any other image, whose
-// failure keeps naming the image and the registry's answer, since those are
-// the user's to fix.
+// failure names the image and its registry's answer (predeploy.UserPullFailure),
+// since those are the user's to fix.
 //
 // A build's failure used to print the kubelet's line verbatim, cluster-internal
 // registry host and containerd error included, and for a missing manifest it
 // never said the one thing that matters: retention removed the build, so no
 // retry will find it (w8/m156). The registry keeps a bounded history; a
 // release whose build fell out of it has to be built again. The cause is
-// shared with the pre-deploy plane; the rollout's own end is that the pull is
-// retried, unless the build is gone.
+// shared with the pre-deploy plane.
 func (r *AppReconciler) platformPullFailure(image, kubelet string) (msg string, own bool) {
 	build, own := r.platformBuild(image)
 	if !own {
 		return "", false
 	}
 	cause, advice := predeploy.BuildPullCause(build, kubelet)
-	if advice == "" {
-		advice = "The pull is retried."
+	if advice != "" {
+		cause += ". " + advice
 	}
-	return cause + ". " + advice, true
+	return cause, true
 }
 
 // platformBuild is image's short form when it is a build in the platform's

@@ -674,6 +674,18 @@ const enDeploys: Record<string, TranslationEntry> = {
     description:
       "A deploy failure or in-progress reason by its code (bex-api DeployReason image_registry_rate_limited, w4/m669): Render's Rate limited (429 error) cause with its three remedies; params are the sentence's values",
   },
+  "deploys.reason.image_pull_internal_retrying": {
+    message:
+      "The image {image} could not be pulled because of an internal system error, not a problem with your code or settings. The pull is retried",
+    description:
+      "An open deploy's reason by its code (bex-api DeployReason image_pull_internal_retrying, w27/014): the platform itself could not pull the image, in Render's words for a failure of its own; {image} is the image, shown as-is",
+  },
+  "deploys.reason.image_pull_internal_failed": {
+    message:
+      "The image {image} could not be pulled because of an internal system error, not a problem with your code or settings. Deploy again to retry",
+    description:
+      "A deploy failure reason by its code (bex-api DeployReason image_pull_internal_failed, w27/014): the platform itself could not pull the image, in Render's words for a failure of its own; {image} is the image, shown as-is",
+  },
   "deploys.reason.image_too_large": {
     message:
       "The image {image} is {size} GB compressed, over the 10 GB limit on an image's compressed size. Reduce the image's size, for example with a multi-stage build or a smaller base image, then deploy again",

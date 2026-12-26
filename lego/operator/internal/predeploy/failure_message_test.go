@@ -128,7 +128,7 @@ func TestFailureMessageNamesAFailingImagePull(t *testing.T) {
 	for _, reason := range []string{"ImagePullBackOff", "ErrImagePull"} {
 		job := failedJob(batchv1.JobReasonDeadlineExceeded)
 		got := FailureMessage(context.Background(), fakeClient(job, jobPod(jobUID, job.Namespace, pullWaiting(reason))), job, nil)
-		if !strings.HasPrefix(got, UnnamedPullFailure("")) || !strings.Contains(got, "never ran") ||
+		if !strings.HasPrefix(got, appv1alpha1.TerminalStallText(UnnamedPullFailure(""))) || !strings.Contains(got, "never ran") ||
 			strings.Contains(got, "check the pre-deploy logs") || strings.Contains(got, "did not finish") {
 			t.Errorf("%s: message = %q", reason, got)
 		}
@@ -163,7 +163,7 @@ func TestPullFailureAfterGrace(t *testing.T) {
 		if (got != "") != tc.fail {
 			t.Errorf("%s: PullFailure = %q, want fail=%v", name, got, tc.fail)
 		}
-		if tc.fail && !strings.HasPrefix(got, "image pull is failing: ") {
+		if tc.fail && !strings.HasPrefix(got, "image pull failed: ") {
 			t.Errorf("%s: message = %q", name, got)
 		}
 	}

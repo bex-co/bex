@@ -48,7 +48,7 @@ var buildPullImage = buildPullRegistry + "/tea-ws/tea-ws-web@sha256:" + strings.
 var buildGoneKubelet = `Failed to pull image "` + buildPullImage + `": rpc error: code = NotFound desc = failed to pull and unpack image "` +
 	buildPullImage + `": failed to resolve reference "` + buildPullImage + `": ` + buildPullImage + `: not found`
 
-const buildGoneMessage = "image pull is failing: the build this release runs on (tea-ws/tea-ws-web) is no longer stored," +
+const buildGoneMessage = "image pull failed: the build this release runs on (tea-ws/tea-ws-web) is no longer stored," +
 	" so its image cannot be pulled; the pre-deploy command never ran." +
 	" Only a service's recent builds are kept. Deploy the commit again to build it."
 

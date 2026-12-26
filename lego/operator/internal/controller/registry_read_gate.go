@@ -26,6 +26,7 @@ import (
 	"time"
 
 	"github.com/bex-co/bex/lego/operator/internal/registry"
+	"github.com/bex-co/bex/lego/types/netutil"
 )
 
 const (
@@ -63,6 +64,8 @@ type registryHost struct {
 	inflight  int
 	failures  int
 	openUntil time.Time
+	// atProxy says the last failed read never got past bex's egress proxy.
+	atProxy bool
 }
 
 func newRegistryReadGate() *registryReadGate {
@@ -83,9 +86,10 @@ func registryRetryDelay(failures int) time.Duration {
 }
 
 // acquire admits one read of host by workspace, or says how long to wait. The
-// caller reports the outcome through release: failed is true only for a read
-// that did not get an answer (a timeout or a transient status).
-func (g *registryReadGate) acquire(host, workspace string) (release func(failed bool), retryAfter time.Duration, ok bool) {
+// caller reports the outcome through release: failure is the error of a read
+// that did not get an answer (a timeout or a transient status), nil for any
+// other.
+func (g *registryReadGate) acquire(host, workspace string) (release func(failure error), retryAfter time.Duration, ok bool) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	now := g.now()
@@ -111,10 +115,10 @@ func (g *registryReadGate) acquire(host, workspace string) (release func(failed 
 	h.inflight++
 	g.workspaces[workspace]++
 	var once sync.Once
-	return func(failed bool) { once.Do(func() { g.finish(host, workspace, failed) }) }, 0, true
+	return func(failure error) { once.Do(func() { g.finish(host, workspace, failure) }) }, 0, true
 }
 
-func (g *registryReadGate) finish(host, workspace string, failed bool) {
+func (g *registryReadGate) finish(host, workspace string, failure error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if g.workspaces[workspace] <= 1 {
@@ -127,7 +131,8 @@ func (g *registryReadGate) finish(host, workspace string, failed bool) {
 		return
 	}
 	h.inflight--
-	if failed {
+	h.atProxy = netutil.ProxyFailed(failure)
+	if failure != nil {
 		h.failures++
 		h.openUntil = g.now().Add(registryRetryDelay(h.failures))
 		return
@@ -136,6 +141,16 @@ func (g *registryReadGate) finish(host, workspace string, failed bool) {
 	if h.inflight == 0 {
 		delete(g.hosts, host)
 	}
+}
+
+// stoppedAtProxy reports whether bex's egress proxy stopped the last read of
+// host. No App's read gets past it then, so it holds for an App whose own reads
+// were all turned away.
+func (g *registryReadGate) stoppedAtProxy(host string) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	h := g.hosts[host]
+	return h != nil && h.atProxy
 }
 
 // sweep forgets failing hosts past their window and memory once the gate holds
@@ -173,6 +188,7 @@ func (g *registryReadGate) appSucceeded(app string) {
 type registryBusyError struct {
 	host       string
 	retryAfter time.Duration
+	atProxy    bool // registryReadGate.stoppedAtProxy
 }
 
 func (e *registryBusyError) Error() string {
@@ -229,10 +245,13 @@ func (r *AppReconciler) readExternalImageUser(ctx context.Context, namespace, ho
 func gatedRegistryRead(ctx context.Context, gate *registryReadGate, host, namespace string, read func() error) error {
 	release, wait, ok := gate.acquire(host, namespace)
 	if !ok {
-		return &registryBusyError{host: host, retryAfter: wait}
+		return &registryBusyError{host: host, retryAfter: wait, atProxy: gate.stoppedAtProxy(host)}
 	}
 	err := read()
-	var transient *registry.TransientError
-	release(errors.As(err, &transient) && ctx.Err() == nil)
+	var failure error
+	if transient, ok := errors.AsType[*registry.TransientError](err); ok && ctx.Err() == nil {
+		failure = transient
+	}
+	release(failure)
 	return err
 }

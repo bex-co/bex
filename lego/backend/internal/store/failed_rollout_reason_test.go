@@ -145,6 +145,25 @@ func TestStallReasonClearsOnProgressAndReadyDiagnosisWins(t *testing.T) {
 	}
 }
 
+// w27/014: a row the gate closes from a pull the platform failed, worded while
+// the rollout was open, asks for a new deploy: nothing retries a failed one.
+func TestAFailedRowsPlatformPullAsksForANewDeploy(t *testing.T) {
+	image := appv1alpha1.DeployReasonParam{Name: "image", Value: "ghcr.io/acme/web:v1"}
+	stall := appv1alpha1.FormatDeployReason(appv1alpha1.DeployReasonImagePullInternalRetrying, image)
+	want := appv1alpha1.FormatDeployReason(appv1alpha1.DeployReasonImagePullInternalFailed, image)
+	app := &appv1alpha1.App{Status: appv1alpha1.AppStatus{ReleaseGeneration: 3}}
+	app.Generation = 3
+	app.Status.Conditions = []metav1.Condition{{Type: appv1alpha1.ConditionReady, Status: metav1.ConditionFalse,
+		Reason: "ImagePullBackOff", Message: stall, ObservedGeneration: 3}}
+	open := Deploy{Generation: 3, Status: DeployUpdateInProgress, StallReason: stall}
+	if got, code := deployCloseFailureReason(app, open, DeployUpdateFailed, true); got != want || code != EventReasonImagePullBackoff {
+		t.Errorf("from Ready: reason = (%q, %q), want %q as an image pull failure", got, code, want)
+	}
+	if got, _ := deployCloseFailureReason(app, open, DeployUpdateFailed, false); got != want {
+		t.Errorf("from the row's stall: reason = %q, want %q", got, want)
+	}
+}
+
 // A later deploy that times out while the previous release keeps serving closes
 // from its last stall diagnosis, which was worded while the rollout was still
 // open; the closed row must read as the failure it is (w8/219, the 2026-10-29

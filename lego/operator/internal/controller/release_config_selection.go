@@ -28,7 +28,6 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
@@ -384,9 +383,7 @@ func selectionHaltedBeforeDispatch(app *appv1alpha1.App) bool {
 	if imageReadFailureRecorded(app) {
 		return true
 	}
-	ready := meta.FindStatusCondition(app.Status.Conditions, appv1alpha1.ConditionReady)
-	return app.Status.Phase == appv1alpha1.PhaseDeploying && ready != nil &&
-		(ready.Reason == reasonImageRegistryUnavailable || ready.Reason == reasonImageRegistryRateLimited)
+	return registryWaitReady(app) != nil
 }
 
 // heldReleaseRecord is the record a held release (heldRelease) renders from:

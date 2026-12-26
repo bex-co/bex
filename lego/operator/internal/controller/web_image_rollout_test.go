@@ -22,6 +22,7 @@ import (
 	"io"
 	"maps"
 	"net/http"
+	"net/http/httptest"
 	"reflect"
 	"strings"
 	"testing"
@@ -37,6 +38,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
+	boundedhttp "github.com/bex-co/bex/lego/operator/internal/httpclient"
 	"github.com/bex-co/bex/lego/operator/internal/predeploy"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
@@ -135,6 +137,35 @@ func TestImageRegistryThrottleWaitsInsteadOfFailing(t *testing.T) {
 				t.Fatalf("requeue=%v phase=%q ready=%+v, want %v Deploying %s", res.RequeueAfter, app.Status.Phase, ready, tc.requeue, tc.reason)
 			}
 		})
+	}
+}
+
+// A metadata read that cannot reach bex's own egress proxy waits as any failed
+// read does, but as the platform's failure: neither the wait nor the deploy it
+// fails blames the image's registry (w27/014).
+func TestAnImageReadTheProxyStopsIsThePlatformsFailure(t *testing.T) {
+	scheme := runtime.NewScheme()
+	_ = corev1.AddToScheme(scheme)
+	_ = appv1alpha1.AddToScheme(scheme)
+	proxy := httptest.NewServer(http.NotFoundHandler())
+	proxy.Close()
+	external, err := boundedhttp.NewExternalRegistryClient(boundedhttp.RequestTimeout, proxy.URL, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := webImageApp(1)
+	cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(app).WithStatusSubresource(app).Build()
+	r := &AppReconciler{Client: cl, Scheme: scheme, ExternalRegistryHTTPClient: external}
+	_, _, err = r.resolveImageNetwork(t.Context(), app, app.Spec.Image)
+	if _, waiting := r.imageRegistryWait(t.Context(), app, err); !waiting {
+		t.Fatalf("the read did not wait: %v", err)
+	}
+	if ready := meta.FindStatusCondition(app.Status.Conditions, appv1alpha1.ConditionReady); ready == nil || ready.Message != imageProxyWaitMessage {
+		t.Errorf("Ready = %+v, want the platform's wait %q", ready, imageProxyWaitMessage)
+	}
+	want := appv1alpha1.FormatDeployReason(appv1alpha1.DeployReasonImagePullInternalFailed, appv1alpha1.DeployReasonParam{Name: "image", Value: app.Spec.Image})
+	if got := registryUnreachableError(app, app.Spec.Image, err).Error(); got != want {
+		t.Errorf("failure = %q, want %q", got, want)
 	}
 }
 

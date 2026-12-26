@@ -125,6 +125,46 @@ func TestNewGuardedProxyTransportPropagatesBlockedAddress(t *testing.T) {
 	}
 }
 
+// A proxy that nothing answers on, or that has no tunnel left, is told apart
+// from a proxy that answered for its destination and from a direct dial that
+// failed: only the first two say nothing about the destination.
+func TestProxyFailed(t *testing.T) {
+	closed := httptest.NewServer(http.NotFoundHandler())
+	closed.Close()
+	answers := func(status int) string {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(status) }))
+		t.Cleanup(srv.Close)
+		return srv.URL
+	}
+	through := func(raw string) http.RoundTripper {
+		u, err := url.Parse(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return NewGuardedProxyTransport(nil, u, 2*time.Second)
+	}
+	for _, tc := range []struct {
+		name   string
+		tr     http.RoundTripper
+		target string
+		want   bool
+	}{
+		{"no proxy there", through(closed.URL), "https://registry.example.test/v2/", true},
+		{"a proxy at capacity", through(answers(http.StatusServiceUnavailable)), "https://registry.example.test/v2/", true},
+		{"the proxy could not reach the destination", through(answers(http.StatusBadGateway)), "https://registry.example.test/v2/", false},
+		{"a direct dial refused", &http.Transport{}, closed.URL, false},
+	} {
+		resp, err := (&http.Client{Transport: tc.tr}).Get(tc.target)
+		if err == nil {
+			_ = resp.Body.Close()
+			t.Fatalf("%s: the request succeeded", tc.name)
+		}
+		if got := ProxyFailed(err); got != tc.want {
+			t.Errorf("%s: ProxyFailed(%v) = %v, want %v", tc.name, err, got, tc.want)
+		}
+	}
+}
+
 func TestProxyConnectErrorTranslatesDefinitiveRefusals(t *testing.T) {
 	res := func(status int, header string) *http.Response {
 		res := &http.Response{StatusCode: status, Header: http.Header{}}
@@ -142,6 +182,7 @@ func TestProxyConnectErrorTranslatesDefinitiveRefusals(t *testing.T) {
 		{"disallowed port", res(http.StatusForbidden, ProxyErrorDisallowedPort), ErrDisallowedPort},
 		{"forbidden without header", res(http.StatusForbidden, ""), nil},
 		{"forbidden with unknown header", res(http.StatusForbidden, "other"), nil},
+		{"at capacity", res(http.StatusServiceUnavailable, ""), ErrProxyAtCapacity},
 		{"bad gateway", res(http.StatusBadGateway, ProxyErrorDisallowedPort), nil},
 		{"ok", res(http.StatusOK, ""), nil},
 		{"nil response", nil, nil},

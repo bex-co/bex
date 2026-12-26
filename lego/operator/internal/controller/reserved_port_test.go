@@ -96,8 +96,8 @@ func TestDetectBoundPortNamesAReservedHTTPListener(t *testing.T) {
 		t.Fatalf("ReservedPortListener(stall) = %d, want %d", got, reserved)
 	}
 	r.portScanned.Delete(app.Namespace + "/" + app.Name)
-	reason, msg := r.rolloutStallDiagnosis(t.Context(), app, dep, 10000)
-	if failure := terminalStallMessage(reason, msg); appv1alpha1.ReservedPortListener(failure) != int32(reserved) {
+	_, msg := r.rolloutStallDiagnosis(t.Context(), app, dep, 10000)
+	if failure := appv1alpha1.TerminalStallText(msg); appv1alpha1.ReservedPortListener(failure) != int32(reserved) {
 		t.Fatalf("the failure reason %q names no reserved listener", failure)
 	}
 }

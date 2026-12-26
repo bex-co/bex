@@ -51,6 +51,8 @@ func TestAKubeletPullFailureNamesRendersCause(t *testing.T) {
 		digest   = `failed to pull and unpack image "docker.io/acme/private:v1": failed commit on ref "layer-sha256:11": unexpected commit digest sha256:aaaa, expected sha256:1111: failed precondition`
 		status   = `failed to pull and unpack image "docker.io/acme/private:v1": failed to copy: httpReadSeeker: failed open: unexpected status from GET request to https://cdn.example/x: 400 Bad Request`
 		token    = `failed to authorize: failed to fetch anonymous token: invalid character '#' looking for beginning of value`
+		proxy    = `failed to pull and unpack image "docker.io/acme/private:v1": failed to resolve reference "docker.io/acme/private:v1": failed to do request: Head "https://registry-1.docker.io/v2/acme/private/manifests/v1": proxyconnect tcp: dial tcp 127.0.0.1:30501: i/o timeout`
+		timeout  = `failed to pull and unpack image "docker.io/acme/private:v1": failed to resolve reference "docker.io/acme/private:v1": failed to do request: Head "https://registry-1.docker.io/v2/acme/private/manifests/v1": dial tcp 98.85.153.80:443: i/o timeout`
 	)
 	dep := &appsv1.Deployment{
 		ObjectMeta: metav1.ObjectMeta{Name: "web", Namespace: "default"},
@@ -80,6 +82,10 @@ func TestAKubeletPullFailureNamesRendersCause(t *testing.T) {
 			appv1alpha1.FormatDeployReason(appv1alpha1.DeployReasonImageRegistryRateLimited, param("host", "docker.io"), param("image", image)), false},
 		{"a registry down", "ErrImagePull", "unexpected status from HEAD request: 502 Bad Gateway", false,
 			appv1alpha1.FormatDeployReason(appv1alpha1.DeployReasonImageRegistryUnavailable, param("host", "docker.io"), param("image", image)), false},
+		{"a registry that times out", "ErrImagePull", timeout, false,
+			appv1alpha1.FormatDeployReason(appv1alpha1.DeployReasonImageRegistryUnavailable, param("host", "docker.io"), param("image", image)), false},
+		{"the platform's own proxy unreachable", "ErrImagePull", proxy, false,
+			appv1alpha1.FormatDeployReason(appv1alpha1.DeployReasonImagePullInternalRetrying, param("image", image)), false},
 		{"no cause named", imagePullBackOff, bare, false, predeploy.UnnamedPullFailure(image), false},
 		{"a layer that is not what its digest says", "ErrImagePull", digest, false, predeploy.UnnamedPullFailure(image), false},
 		{"an answer with no cause of its own", "ErrImagePull", status, false, predeploy.UnnamedPullFailure(image), false},
@@ -107,14 +113,10 @@ func TestAKubeletPullFailureNamesRendersCause(t *testing.T) {
 			}
 			reason, msg = r.permanentRolloutPullFailure(context.Background(), dep, time.Now())
 			switch {
-			case tc.permanent && (reason != imagePullBackOff || msg != tc.want):
-				t.Errorf("settled = (%q, %q), want (%q, %q)", reason, msg, imagePullBackOff, tc.want)
+			case tc.permanent && (reason != imagePullBackOff || msg != appv1alpha1.TerminalStallText(tc.want)):
+				t.Errorf("settled = (%q, %q), want (%q, %q)", reason, msg, imagePullBackOff, appv1alpha1.TerminalStallText(tc.want))
 			case !tc.permanent && msg != "":
 				t.Errorf("a pull that may recover settled the rollout: %q", msg)
-			}
-			// The settled verdict reads the same once restated as the outcome.
-			if tc.permanent && terminalStallMessage(imagePullBackOff, tc.want) != tc.want {
-				t.Errorf("restated = %q, want it unchanged", terminalStallMessage(imagePullBackOff, tc.want))
 			}
 		})
 	}
@@ -177,7 +179,7 @@ func TestAppJobPullFailureNamesTheDeploysCause(t *testing.T) {
 			head + "the build this release runs on (tea-ws/web:gen-8) is no longer stored, so its image cannot be pulled. " +
 				"Only a service's recent builds are kept. Deploy the commit again to build it."},
 		{"a build's refused pull", build, "ErrImagePull", "401 Unauthorized",
-			head + "the platform could not pull this release's build (tea-ws/web:gen-8)"},
+			head + appv1alpha1.FormatDeployReason(appv1alpha1.DeployReasonImagePullInternalFailed, appv1alpha1.DeployReasonParam{Name: "image", Value: "tea-ws/web:gen-8"})},
 	} {
 		cs := corev1.ContainerStatus{Name: appContainerName, Image: tc.image,
 			State: corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{Reason: tc.reason, Message: tc.kubelet}}}

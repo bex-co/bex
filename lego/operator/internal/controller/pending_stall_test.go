@@ -80,7 +80,7 @@ func TestPendingPodMessage(t *testing.T) {
 	if !strings.Contains(msg, "not enough cpu, memory free") || strings.Contains(msg, "taint") || strings.Contains(msg, "bex.co/pool") {
 		t.Fatalf("unschedulable message must keep the resource verdict and drop platform layout: %q", msg)
 	}
-	if final := terminalStallMessage(appv1alpha1.ReasonUnschedulable, msg); strings.Contains(final, unschedulableWaiting) || !strings.Contains(final, unschedulableFailed) {
+	if final := appv1alpha1.TerminalStallText(msg); strings.Contains(final, unschedulableWaiting) || !strings.Contains(final, unschedulableFailed) {
 		t.Fatalf("the failed deploy's record still promises a start: %q", final)
 	}
 }

@@ -4876,7 +4876,7 @@ func (r *AppReconciler) settleFailedRollout(ctx context.Context, app *appv1alpha
 			msg = appv1alpha1.FormatDeployReason(appv1alpha1.DeployReasonRolloutDeadline)
 		}
 	}
-	msg = terminalStallMessage(reason, msg)
+	msg = appv1alpha1.TerminalStallText(msg)
 	rolloutFailureFor(app).TimedOutSeconds = rolloutBudgetSeconds
 	return r.settleFailedRolloutMessage(ctx, app, dep, reason, msg)
 }
@@ -5096,7 +5096,7 @@ func (r *AppReconciler) permanentRolloutPullFailure(ctx context.Context, dep *ap
 				if cs.State.Waiting.Reason == reasonInvalidImageName {
 					return reasonInvalidImageName, fmt.Sprintf("image reference is invalid: %s: %s", cs.Image, cs.State.Waiting.Message)
 				}
-				return imagePullBackOff, r.pullFailureMessage(ctx, &pod, cs)
+				return imagePullBackOff, appv1alpha1.TerminalStallText(r.pullFailureMessage(ctx, &pod, cs))
 			}
 		}
 	}
@@ -5203,7 +5203,7 @@ func (r *AppReconciler) permanentRolloutCrash(ctx context.Context, dep *appsv1.D
 	}
 	// The settle stops the release's instance (stopsFirstRelease), or puts the
 	// Deployment back on the served one: the reason says it has stopped.
-	return crashLoopBackOff, terminalStallMessage(crashLoopBackOff, msg)
+	return crashLoopBackOff, appv1alpha1.TerminalStallText(msg)
 }
 
 // podEverReady reports whether the pod may ever have been Ready: its Ready
@@ -7945,6 +7945,9 @@ func (r *AppReconciler) stuckPodMessage(ctx context.Context, dep *appsv1.Deploym
 		return "", ""
 	}
 	pods.Items = instancePods(pods.Items)
+	// The cache lists in no fixed order: two pods stuck for different reasons
+	// must not swap the stall text on every pass.
+	slices.SortFunc(pods.Items, func(a, b corev1.Pod) int { return strings.Compare(a.Name, b.Name) })
 	for i := range pods.Items {
 		p := &pods.Items[i]
 		for _, cs := range p.Status.ContainerStatuses {
@@ -7995,7 +7998,7 @@ func (r *AppReconciler) stuckPodMessage(ctx context.Context, dep *appsv1.Deploym
 
 // crashLoopMessage words a crash-looping container's diagnosis while the
 // rollout is in flight; the terminal deploy reason (permanentRolloutCrash, the
-// deadline) restates it as the instance that stopped (terminalStallMessage,
+// deadline) restates it as the instance that stopped (appv1alpha1.TerminalStallText,
 // w8/386). A container the kernel killed for exceeding its memory limit reads
 // as Render's "Out of memory", naming the pod's limit (its instance type's,
 // resourcesForTier): it printed nothing and bound no port, so neither the
@@ -8091,7 +8094,7 @@ func unschedulableMessage(scheduler string) string {
 }
 
 // unschedulableWaiting is the in-flight half of an unschedulable diagnosis;
-// terminalStallMessage swaps it for unschedulableFailed.
+// TerminalStallText swaps it for unschedulableFailed.
 const (
 	unschedulableWaiting = appv1alpha1.UnschedulableStallWaiting
 	unschedulableFailed  = appv1alpha1.UnschedulableStallFailed
@@ -8244,30 +8247,11 @@ func probeStallText(kind string, probe *corev1.Probe, restarts int32) string {
 }
 
 // probeStallWaiting is the in-flight half of a probe stall message;
-// terminalStallMessage swaps it for probeStallFailed once the deploy has given up.
+// TerminalStallText swaps it for probeStallFailed once the deploy has given up.
 const (
 	probeStallWaiting = appv1alpha1.ProbeStallWaiting
 	probeStallFailed  = appv1alpha1.ProbeStallFailed
 )
-
-// terminalStallMessage restates an in-flight stall diagnosis as the outcome
-// for the failed deploy's record, which is read long after the rollout gave up
-// (w4/202). The reason stays as-is: it is a wire contract.
-func terminalStallMessage(reason, msg string) string {
-	switch reason {
-	case reasonHealthCheckFailing:
-		return strings.Replace(msg, probeStallWaiting, probeStallFailed, 1)
-	case imagePullBackOff:
-		return strings.Replace(msg, appv1alpha1.ImagePullStallWaiting, appv1alpha1.ImagePullStallFailed, 1)
-	case appv1alpha1.ReasonUnschedulable:
-		return strings.Replace(msg, unschedulableWaiting, unschedulableFailed, 1)
-	case reasonRolloutBlockedByQuota:
-		return strings.Replace(msg, appv1alpha1.QuotaStallWaiting, appv1alpha1.QuotaStallFailed, 1)
-	case crashLoopBackOff:
-		return strings.Replace(msg, appv1alpha1.CrashStallWaiting, appv1alpha1.CrashStallFailed, 1)
-	}
-	return msg
-}
 
 // reasonHealthCheckFailing is probeStallMessage's Ready-condition reason. It
 // is also the wire value the control plane projects and the dashboard renders,

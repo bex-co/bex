@@ -23,7 +23,7 @@ The result supports **19 of the 31 supplied labels** truthfully: 10 existing sou
 | --- | --- | --- | --- |
 | Deploy | Deploy Started | `deploy_started` | Existing: deploy row `created_at` |
 | Deploy | Deploy Ended | `deploy_ended` | Existing: deploy row terminal `finished_at` |
-| Deploy | Image Pull Failed | `image_pull_failed` | Added: current-release `ImagePullBackOff` observation with bounded reason, deploy id, and image; emitted immediately while deploy retry/timeout policy remains unchanged. Its `message` names one of Render's four causes since w4/m669 (below) |
+| Deploy | Image Pull Failed | `image_pull_failed` | Added: current-release `ImagePullBackOff` observation with bounded reason, deploy id, and image; emitted immediately while deploy retry/timeout policy remains unchanged. Its `message` names one of Render's four causes since w4/m669, or the platform's own failure since w27/014 (below) |
 | Deploy | Initial Deploy Hook Started | — | Omitted: Render preview-initialization mechanism; preview environments are a rejected product anti-goal |
 | Deploy | Initial Deploy Hook Ended | — | Omitted: same preview-only source boundary |
 | Deploy | Pipeline Minutes Exhausted | `pipeline_minutes_exhausted` | Added (w9-routine/m345): a deploy whose build the operator refused because the workspace used its plan's pipeline minutes (w6/m308), one fact per refused deploy beside its failed `deploy_ended`; details `buildId` (the deploy) and the deploy's `trigger` |
@@ -144,6 +144,12 @@ Render's Image Pull Failed details require `imageURL` and `message` (`render-pub
 | Authentication error | `image_credential_refused` / `image_access_refused` | a 401 or 403 with or without the service's registry credential (Docker Hub's "pull access denied … insufficient_scope" included, as its metadata read answers 401) |
 | Registry unavailable | `image_registry_unavailable` / `image_registry_unreachable` | the kubelet's pull met a 5xx or a network error; the metadata read failed for the whole 15-minute registry wait |
 | Rate limited (`429` error) | `image_registry_rate_limited` | the kubelet's pull or the registry wait's last read answered 429 |
+
+**A pull that fails on bex's own side (w27/014, 2026-12-25)** is none of the four. Render's docs name no such cause. Its public dashboard bundle (entry `index-D8BgFBVb.js`, read 2026-12-25) words a failure whose step is `INTERNAL` "because of an internal system error. Our team has been notified.", ends an interruption of its own host with "Please retry.", and leaves the troubleshooting docs off (`FailureReasonFragment`, `DeployContainer`). bex says "The image … could not be pulled because of an internal system error, not a problem with your code or settings.", then "The pull is retried" while the deploy is open (`image_pull_internal_retrying`) or "Deploy again to retry" once it failed (`image_pull_internal_failed`). It does not say that the team was notified: the two pull alerts (`NodeCannotPullImages`, `TenantRegistryImagePullFailing`) fire after 10 minutes, and neither covers every such pull. The codes cover:
+
+- a node's pull that could not reach `bex-image-pull-proxy` (`proxyconnect`) or that the proxy had no tunnel for. No registry was asked, so none is named;
+- the operator's metadata read, when the deploy's registry wait ends while that proxy stops the reads of the image's registry in either way;
+- any failed pull of a service's own build except one that is no longer stored, which still asks to deploy the commit again.
 
 A prebuilt image whose compressed layers total more than 10 GB, Render's documented limit ("The Docker image's compressed size cannot exceed 10 GB"), fails at the metadata read as `image_pull_failed` with the cause `image_too_large`, naming the image and its compressed size, before any node pulls it (w4/734).
 

@@ -45,6 +45,12 @@ const (
 // part of the transport contract; match it with errors.Is.
 var ErrDisallowedPort = errors.New("destination port is not allowed by the egress proxy")
 
+// ErrProxyAtCapacity is the error a guarded proxy transport returns when the
+// egress proxy has no tunnel left for the CONNECT. It passes on a retry, and
+// like a proxy nobody could reach it says nothing about the destination
+// (ProxyFailed).
+var ErrProxyAtCapacity = errors.New("the egress proxy has no tunnel left")
+
 // ParseHTTPProxyURL validates a configured cluster-internal HTTP CONNECT proxy
 // URL (such as BEX_IMAGE_REGISTRY_PROXY_URL). An empty string returns (nil, nil)
 // meaning direct dialing is used. Non-empty values must be plain http://<host>[:port]
@@ -110,8 +116,12 @@ func ValidateExternalProxyTarget(req *http.Request) error {
 // identically whether or not the egress proxy is configured. A refusal the
 // proxy repeats on every retry must never surface as a bare transport error:
 // without the header translation the RoundTrip fails with an untyped
-// "Forbidden" that callers misread as a transient upstream failure.
+// "Forbidden" that callers misread as a transient upstream failure. The
+// proxy's own 503 is ErrProxyAtCapacity, for the same reason.
 func ProxyConnectError(res *http.Response) error {
+	if res != nil && res.StatusCode == http.StatusServiceUnavailable {
+		return ErrProxyAtCapacity
+	}
 	if res == nil || res.StatusCode != http.StatusForbidden {
 		return nil
 	}
@@ -123,6 +133,18 @@ func ProxyConnectError(res *http.Response) error {
 	default:
 		return nil
 	}
+}
+
+// ProxyFailed reports a request its own proxy did not carry: the proxy could
+// not be reached (net/http names that dial "proxyconnect" and any other
+// "dial") or had no tunnel left. No destination was asked, so the failure says
+// nothing about it.
+func ProxyFailed(err error) bool {
+	if errors.Is(err, ErrProxyAtCapacity) {
+		return true
+	}
+	op, ok := errors.AsType[*net.OpError](err)
+	return ok && op.Op == "proxyconnect"
 }
 
 // NewGuardedProxyTransport returns an http.RoundTripper that routes external

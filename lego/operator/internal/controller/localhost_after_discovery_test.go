@@ -103,8 +103,8 @@ func TestStallKeepsTheLocalhostFindingAfterHTTPDiscovery(t *testing.T) {
 
 	// The verdict at the budget scans afresh (settleFailedRollout) and names it too.
 	r.portScanned.Delete(app.Namespace + "/" + app.Name)
-	reason, msg := r.rolloutStallDiagnosis(t.Context(), app, dep, 10000)
-	failure := terminalStallMessage(reason, msg)
+	_, msg := r.rolloutStallDiagnosis(t.Context(), app, dep, 10000)
+	failure := appv1alpha1.TerminalStallText(msg)
 	if !strings.Contains(failure, "never succeeded within the rollout window") || !strings.HasSuffix(failure, localhost+" No port answered HTTP during startup discovery.") {
 		t.Fatalf("failure reason = %q", failure)
 	}

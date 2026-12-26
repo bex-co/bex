@@ -17,8 +17,18 @@ limitations under the License.
 package controller
 
 import (
+	"context"
+	"slices"
 	"strings"
 	"testing"
+	"time"
+
+	appsv1 "k8s.io/api/apps/v1"
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
@@ -58,22 +68,79 @@ func TestPlatformPullFailureReadsInProductTerms(t *testing.T) {
 		t.Errorf("missing build message = %q, want %q", msg, want)
 	}
 	// The terminal form swaps the same prefix every stall message uses.
-	if got := terminalStallMessage(imagePullBackOff, msg); !strings.HasPrefix(got, appv1alpha1.ImagePullStallFailed+": the build") {
+	if got := appv1alpha1.TerminalStallText(msg); !strings.HasPrefix(got, appv1alpha1.ImagePullStallFailed+": the build") {
 		t.Errorf("terminal message = %q", got)
 	}
 
 	// Any other failure of a build is the platform's to fix, and says so
-	// without the registry's host or the runtime's error.
-	msg, own = r.platformPullFailure(build, `Back-off pulling image "`+build+`": dial tcp 10.0.0.1:5000: i/o timeout`)
-	if !own || !strings.Contains(msg, "could not pull this release's build (ws-1/web:gen-8)") || strings.Contains(msg, "zot.bex-registry.svc") || strings.Contains(msg, "dial tcp") {
-		t.Errorf("a transient build pull failure reads %q", msg)
-	}
-	if want := "image pull is failing: the platform could not pull this release's build (ws-1/web:gen-8). The pull is retried."; msg != want {
-		t.Errorf("transient build pull message = %q, want %q", msg, want)
+	// without the registry's host or the runtime's error. Once the deploy has
+	// failed nothing retries the pull: it asks for a new deploy (w27/014).
+	const head = "The image ws-1/web:gen-8 could not be pulled because of an internal system error, not a problem with your code or settings. "
+	for _, kubelet := range []string{"dial tcp 10.0.0.1:5000: i/o timeout", "proxyconnect tcp: dial tcp 127.0.0.1:30501: i/o timeout"} {
+		msg, own = r.platformPullFailure(build, `Back-off pulling image "`+build+`": `+kubelet)
+		if want := head + "The pull is retried"; !own || msg != want {
+			t.Errorf("%s: in-flight message = %q (own %v), want %q", kubelet, msg, own, want)
+		}
+		if got, want := appv1alpha1.TerminalStallText(msg), head+"Deploy again to retry"; got != want {
+			t.Errorf("%s: failed message = %q, want %q", kubelet, got, want)
+		}
 	}
 
 	// An image the user names keeps naming itself and the registry's answer.
 	if _, own := r.platformPullFailure("docker.io/acme/private:v1", "pull access denied"); own {
 		t.Error("an external image was treated as a platform build")
+	}
+}
+
+// A build's pull that can never succeed settles the rollout at once, as an
+// outcome: the failed deploy neither says that the image pull is failing nor
+// that the pull is retried (w27/014). Two pods stuck for different reasons
+// always read as the first by name, whatever order the cache lists them in.
+func TestABuildsPermanentPullFailureSettlesAsTheOutcome(t *testing.T) {
+	const (
+		host     = "zot.bex-registry.svc:5000"
+		revision = "rev-3"
+	)
+	dep := &appsv1.Deployment{
+		ObjectMeta: metav1.ObjectMeta{Name: "web", Namespace: "ws-1"},
+		Spec: appsv1.DeploymentSpec{
+			Selector: &metav1.LabelSelector{MatchLabels: map[string]string{"app": "web"}},
+			Template: corev1.PodTemplateSpec{ObjectMeta: metav1.ObjectMeta{Labels: map[string]string{labelRevision: revision}}},
+		},
+	}
+	stuck := func(name, kubelet string) corev1.Pod {
+		return corev1.Pod{
+			ObjectMeta: metav1.ObjectMeta{
+				Name: name, Namespace: "ws-1", Labels: map[string]string{"app": "web", labelRevision: revision},
+				CreationTimestamp: metav1.NewTime(time.Now().Add(-5 * time.Minute)),
+			},
+			Status: corev1.PodStatus{ContainerStatuses: []corev1.ContainerStatus{{
+				Name: appContainerName, Image: host + "/ws-1/web:gen-8",
+				State: corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{Reason: "ErrImagePull", Message: kubelet}},
+			}}},
+		}
+	}
+	listing := func(pods ...corev1.Pod) *AppReconciler {
+		return &AppReconciler{Registry: host, Client: interceptor.NewClient(fake.NewClientBuilder().Build(), interceptor.Funcs{
+			List: func(_ context.Context, _ client.WithWatch, list client.ObjectList, _ ...client.ListOption) error {
+				list.(*corev1.PodList).Items = slices.Clone(pods)
+				return nil
+			},
+		})}
+	}
+	refused, gone := stuck("web-a", "401 Unauthorized"), stuck("web-b", host+"/ws-1/web:gen-8: not found")
+	for want, pod := range map[string]corev1.Pod{
+		appv1alpha1.FormatDeployReason(appv1alpha1.DeployReasonImagePullInternalFailed, appv1alpha1.DeployReasonParam{Name: "image", Value: "ws-1/web:gen-8"}): refused,
+		"image pull failed: the build this release runs on (ws-1/web:gen-8) is no longer stored, so its image cannot be pulled." +
+			" Only a service's recent builds are kept. Deploy the commit again to build it.": gone,
+	} {
+		if reason, msg := listing(pod).permanentRolloutPullFailure(t.Context(), dep, time.Now()); reason != imagePullBackOff || msg != want {
+			t.Errorf("settled = (%q, %q), want (%q, %q)", reason, msg, imagePullBackOff, want)
+		}
+	}
+	_, one := listing(refused, gone).stuckPodMessage(t.Context(), dep, 0)
+	_, other := listing(gone, refused).stuckPodMessage(t.Context(), dep, 0)
+	if one != other || !strings.Contains(one, "internal system error") {
+		t.Errorf("stall text depends on the listing order: %q, then %q", one, other)
 	}
 }

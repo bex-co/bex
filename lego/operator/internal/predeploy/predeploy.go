@@ -579,24 +579,25 @@ type BuildImage func(image string) (build string, ok bool)
 // it names the cluster-internal registry host, the digest and the runtime's
 // error, none of them the owner's to act on. advice is the step a missing
 // build needs, since retention removed it and no retry can find it; it is ""
-// for any other failure. Each caller words its own end: the rollout retries
-// the pull, a pre-deploy step has ended.
+// for any other failure, the platform's own (internalPullFailure), which says
+// what to do itself.
 func BuildPullCause(build, kubelet string) (cause, advice string) {
 	lower := strings.ToLower(kubelet)
 	if strings.Contains(lower, "not found") || strings.Contains(lower, "manifest unknown") {
 		return fmt.Sprintf("%s: the build this release runs on (%s) is no longer stored, so its image cannot be pulled", appv1alpha1.ImagePullStallWaiting, build),
 			"Only a service's recent builds are kept. Deploy the commit again to build it."
 	}
-	return fmt.Sprintf("%s: the platform could not pull this release's build (%s)", appv1alpha1.ImagePullStallWaiting, build), ""
+	return internalPullFailure(build), ""
 }
 
 // Image failures cannot be diagnosed from command logs: the command never ran.
 // A build's pull failure reads as the rollout's does; an image the user
 // supplied is worded as the Render cause the registry's answer names, as the
 // rollout's is (UserPullFailure), or as one fixed sentence when it names none
-// (UnnamedPullFailure), with the kubelet's line in the log. credentialed says
-// the Job pulls with the service's registry credential. The tail keeps "the
-// pre-deploy command" for hookWording.
+// (UnnamedPullFailure), with the kubelet's line in the log. The step has
+// ended, so a stall text reads as its outcome. credentialed says the Job pulls
+// with the service's registry credential. The tail keeps "the pre-deploy
+// command" for hookWording.
 func pullFailureMessage(ctx context.Context, w *corev1.ContainerStateWaiting, image string, builds BuildImage, credentialed bool) string {
 	const neverRan = "; the pre-deploy command never ran"
 	if w.Reason == appv1alpha1.ReasonInvalidImageName {
@@ -608,14 +609,14 @@ func pullFailureMessage(ctx context.Context, w *corev1.ContainerStateWaiting, im
 			if advice != "" {
 				advice = ". " + advice
 			}
-			return cause + neverRan + advice
+			return appv1alpha1.TerminalStallText(cause) + neverRan + advice
 		}
 	}
 	if cause, ok := UserPullFailure(image, w.Message, credentialed); ok {
-		return cause + neverRan
+		return appv1alpha1.TerminalStallText(cause) + neverRan
 	}
 	logf.FromContext(ctx).Info("an image pull failed with an error that names no cause", "image", image, "kubelet", w.Message)
-	return UnnamedPullFailure(image) + neverRan
+	return appv1alpha1.TerminalStallText(UnnamedPullFailure(image)) + neverRan
 }
 
 // pullFailure is the pre-deploy container's image-pull wait on the Job's pod,

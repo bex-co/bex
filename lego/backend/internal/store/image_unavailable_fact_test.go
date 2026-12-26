@@ -221,8 +221,8 @@ func TestImagePullFactMessagesAreStorable(t *testing.T) {
 	if got := imagePullFailedCause(msg); got != want {
 		t.Fatalf("imagePullFailedCause = %q, want %q", got, want)
 	}
-	if got := artifactFetchFailedMessage(msg); got != "image pull is failing: registry said not found" {
-		t.Fatalf("artifactFetchFailedMessage = %q, want the message without the unstorable bytes", got)
+	if got := artifactFetchFailedMessage(msg); got != want {
+		t.Fatalf("artifactFetchFailedMessage = %q, want %q", got, want)
 	}
 
 	at := metav1.NewTime(time.Date(2026, 11, 26, 14, 15, 0, 0, time.UTC))

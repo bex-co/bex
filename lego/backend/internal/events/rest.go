@@ -528,7 +528,7 @@ func renderRunDetails(d *renderDetails, e *Event) {
 		}
 		d.ReasonCode = ""
 	case TypeImagePullFailed:
-		// The cause the deploy failed with, one of Render's four (w4/m669).
+		// The cause the deploy failed with (store.ServiceEventRow.ImagePullMessage).
 		d.ImageURL, d.Message = e.Details.Image, cmp.Or(e.Details.Message, imagePullFailedMessage)
 		d.Image, d.ReasonCode = "", ""
 	case TypeArtifactFetchFailed:

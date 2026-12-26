@@ -161,6 +161,10 @@ const koDeploys: Record<string, string> = {
     "레지스트리 {host}를 사용할 수 없어 {image} 이미지를 제공하지 못했습니다. 잠시 기다렸다가 다시 배포하거나 레지스트리 제공업체의 상태 페이지를 확인하세요",
   "deploys.reason.image_registry_rate_limited":
     "레지스트리 {host}가 요청 한도 때문에 {image} 이미지 pull을 거부했습니다(HTTP 429). 요청 한도가 초기화될 때까지 기다리거나, 한도가 더 높은 계정의 레지스트리 자격 증명을 사용하거나, 이미지를 다른 레지스트리로 미러링하세요",
+  "deploys.reason.image_pull_internal_retrying":
+    "코드나 설정의 문제가 아니라 내부 시스템 오류 때문에 {image} 이미지를 pull하지 못했습니다. pull을 다시 시도합니다",
+  "deploys.reason.image_pull_internal_failed":
+    "코드나 설정의 문제가 아니라 내부 시스템 오류 때문에 {image} 이미지를 pull하지 못했습니다. 다시 배포하여 재시도하세요",
   "deploys.reason.image_too_large":
     "{image} 이미지의 압축 크기가 {size} GB로, 이미지 압축 크기 한도인 10 GB를 초과합니다. 멀티 스테이지 빌드나 더 작은 베이스 이미지 등으로 이미지 크기를 줄인 뒤 다시 배포하세요",
   "deploys.reason.image_user_unknown":

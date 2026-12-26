@@ -36,6 +36,11 @@ const (
 	// (w4/m351), so its outcome no longer says it restarts (w8/386).
 	CrashStallWaiting = "shortly after start and is restarting repeatedly"
 	CrashStallFailed  = "shortly after start and its instance has stopped"
+
+	// A pull the platform failed is retried only while the deploy is open
+	// (w27/014). "Please retry." is Render's remedy when its own host fails.
+	ImagePullRetryWaiting = "The pull is retried"
+	ImagePullRetryFailed  = "Deploy again to retry"
 )
 
 // TerminalStallText restates an in-flight stall diagnosis as the outcome of a
@@ -47,5 +52,6 @@ func TerminalStallText(msg string) string {
 		UnschedulableStallWaiting, UnschedulableStallFailed,
 		QuotaStallWaiting, QuotaStallFailed,
 		CrashStallWaiting, CrashStallFailed,
+		ImagePullRetryWaiting, ImagePullRetryFailed,
 	).Replace(msg)
 }

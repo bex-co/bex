@@ -17,6 +17,7 @@ limitations under the License.
 package store
 
 import (
+	"cmp"
 	"context"
 	"testing"
 	"time"
@@ -82,6 +83,9 @@ func TestImagePullFailedFactKeepsItsCause(t *testing.T) {
 	for _, tc := range []struct{ name, condition, want string }{
 		{"a cause", notFound, notFound},
 		{"the kubelet's line, in flight", "image pull is failing: docker.io/library/nginx:missing: Back-off pulling image", "image pull failed: docker.io/library/nginx:missing: Back-off pulling image"},
+		{"the platform's own failure, in flight",
+			appv1alpha1.FormatDeployReason(appv1alpha1.DeployReasonImagePullInternalRetrying, appv1alpha1.DeployReasonParam{Name: "image", Value: deploy.Image}),
+			appv1alpha1.FormatDeployReason(appv1alpha1.DeployReasonImagePullInternalFailed, appv1alpha1.DeployReasonParam{Name: "image", Value: deploy.Image})},
 		{"nothing named", "  ", ""},
 	} {
 		ready := &appv1alpha1.App{
@@ -93,6 +97,11 @@ func TestImagePullFailedFactKeepsItsCause(t *testing.T) {
 		}
 		if fact, ok := observedImagePullFailure(deploy, ready); !ok || fact.Type != EventFactImagePullFailed || fact.Message != tc.want {
 			t.Errorf("%s: deploy fact = %+v (%v), want message %q", tc.name, fact, ok, tc.want)
+		}
+		built, wantBuilt := deploy, cmp.Or(tc.want, DefaultArtifactFetchFailedMessage)
+		built.BuildID = "bld-0123456789abcdefghij"
+		if fact, ok := observedImagePullFailure(built, ready); !ok || fact.Type != EventFactArtifactFetchFailed || fact.Message != wantBuilt {
+			t.Errorf("%s: build-source deploy fact = %+v (%v), want message %q", tc.name, fact, ok, wantBuilt)
 		}
 		served := &appv1alpha1.App{
 			ObjectMeta: metav1.ObjectMeta{Name: "web", Generation: 3},

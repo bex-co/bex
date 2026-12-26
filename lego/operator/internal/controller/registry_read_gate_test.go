@@ -20,7 +20,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -35,9 +37,13 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	"github.com/bex-co/bex/lego/operator/internal/registry"
+	"github.com/bex-co/bex/lego/types/netutil"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 	corev1 "k8s.io/api/core/v1"
 )
+
+// errNoAnswer is a read that got no answer from its registry.
+var errNoAnswer = errors.New("i/o timeout")
 
 // w21/m394 t014 (R25-04): a tenant's registry that accepts a connection and
 // never answers holds the reconcile worker that reads it for the whole 5 s
@@ -73,8 +79,8 @@ func TestRegistryReadGateCapsReadsPerHostAndPerWorkspace(t *testing.T) {
 	if !ok {
 		t.Fatal("an unrelated host and workspace was refused")
 	}
-	releaseA(false)
-	releaseB(false)
+	releaseA(nil)
+	releaseB(nil)
 	if _, _, ok := g.acquire("tarpit.example", "ws-1"); !ok {
 		t.Fatal("a released host stayed busy")
 	}
@@ -88,7 +94,7 @@ func TestRegistryReadGateBreaksAFailingHostWithBackoff(t *testing.T) {
 		if !ok {
 			t.Fatalf("read of %s refused", host)
 		}
-		release(true)
+		release(errNoAnswer)
 	}
 	fail("tarpit.example")
 	if _, wait, ok := g.acquire("tarpit.example", "ws-1"); ok || wait != 30*time.Second {
@@ -100,7 +106,7 @@ func TestRegistryReadGateBreaksAFailingHostWithBackoff(t *testing.T) {
 		if !ok {
 			t.Fatalf("%s refused while another host's breaker is open", host)
 		}
-		release(false)
+		release(nil)
 	}
 	clock.Advance(31 * time.Second)
 	fail("tarpit.example")
@@ -122,11 +128,11 @@ func TestRegistryReadGateBreaksAFailingHostWithBackoff(t *testing.T) {
 	if !ok {
 		t.Fatal("the breaker did not close after its window")
 	}
-	release(false)
+	release(nil)
 	if release, _, ok := g.acquire("tarpit.example", "ws-1"); !ok {
 		t.Fatal("a host that answered is still broken")
 	} else {
-		release(false)
+		release(nil)
 	}
 }
 
@@ -138,7 +144,7 @@ func TestRegistryReadGateForgetsAHostThatStayedQuiet(t *testing.T) {
 		if !ok {
 			t.Fatal("read refused")
 		}
-		release(true)
+		release(errNoAnswer)
 	}
 	fail()
 	clock.Advance(31 * time.Second)
@@ -160,12 +166,12 @@ func TestRegistryReadGateForgetsIdleHosts(t *testing.T) {
 		if !ok {
 			t.Fatal("refused")
 		}
-		release(true)
+		release(errNoAnswer)
 		clock.Advance(time.Second)
 	}
 	clock.Advance(time.Hour)
 	release, _, _ := g.acquire("fresh.example", "ws-fresh")
-	release(false)
+	release(nil)
 	if n := len(g.hosts); n > 600 {
 		t.Fatalf("the gate remembers %d hosts, want old failures forgotten", n)
 	}
@@ -387,7 +393,7 @@ func TestACancelledReadDoesNotOpenTheBreaker(t *testing.T) {
 	if release, wait, ok := r.registryReads().acquire("tarpit.example", "ws-b"); !ok {
 		t.Fatalf("the host is closed for %v after a read this process cancelled", wait)
 	} else {
-		release(false)
+		release(nil)
 	}
 }
 
@@ -439,36 +445,79 @@ func TestRegistryWaitExpiresAtTheRolloutBudget(t *testing.T) {
 	}
 }
 
+// The gate remembers that bex's proxy stopped a host's last read, for the Apps
+// whose own reads it turns away, until a read of that host ends otherwise.
+func TestABusyReadSaysWhetherTheProxyStoppedTheLastOne(t *testing.T) {
+	clock := &fakeClock{now: time.Date(2026, 12, 25, 8, 0, 0, 0, time.UTC)}
+	g := newRegistryReadGate()
+	g.now = clock.Now
+	read := func(err error) error {
+		return gatedRegistryRead(t.Context(), g, "ghcr.io", "ws-1", func() error { return err })
+	}
+	atProxy := registry.NewTransientError(fmt.Errorf("get: %w", netutil.ErrProxyAtCapacity), 0)
+	for _, tc := range []struct {
+		failure error
+		want    bool
+	}{{atProxy, true}, {registry.NewTransientError(errNoAnswer, 0), false}, {atProxy, true}} {
+		if err := read(tc.failure); !errors.Is(err, tc.failure) {
+			t.Fatalf("the gate turned away a read past its window: %v", err)
+		}
+		busy, ok := errors.AsType[*registryBusyError](read(nil))
+		if !ok || busy.atProxy != tc.want {
+			t.Errorf("after %v: busy = %+v, want atProxy %v", tc.failure, busy, tc.want)
+		}
+		clock.Advance(imageRegistryRetryMax)
+	}
+	if err := read(nil); err != nil || g.stoppedAtProxy("ghcr.io") {
+		t.Errorf("after an answered read: err = %v, stoppedAtProxy = %v", err, g.stoppedAtProxy("ghcr.io"))
+	}
+}
+
 // A registry wait that expires on a 429 fails as Render's "Rate limited (429
-// error)" with its remedies, whether the last read was the 429 itself or one
-// the gate turned away after it; any other wait still fails as unreachable,
-// and both fail under ImagePullFailed (w4/m669).
-func TestAnExpiredRegistryWaitNamesARateLimit(t *testing.T) {
+// error)" with its remedies, and one that expires on a read bex's own proxy
+// stopped as the platform's failure (w27/014), whether the last read was that
+// one or one the gate turned away after it; any other wait still fails as
+// unreachable, and all fail under ImagePullFailed (w4/m669).
+func TestAnExpiredRegistryWaitNamesItsLastRead(t *testing.T) {
 	const image = "docker.io/library/nginx:1.27"
 	throttled := registry.NewTransientError(errors.New("rate limited"), 0)
 	throttled.Status = http.StatusTooManyRequests
 	refused := registry.NewTransientError(errors.New("connection refused"), 0)
+	atProxy := registry.NewTransientError(&url.Error{Op: "Get", URL: "https://docker.io/v2/", Err: &net.OpError{Op: "proxyconnect", Net: "tcp",
+		Err: &net.OpError{Op: "dial", Net: "tcp", Err: errors.New("i/o timeout")}}}, 0)
+	timedOut := registry.NewTransientError(&url.Error{Op: "Get", URL: "https://docker.io/v2/", Err: &net.OpError{Op: "dial", Net: "tcp", Err: errors.New("i/o timeout")}}, 0)
 	busy := &registryBusyError{host: "docker.io", retryAfter: time.Minute}
-	waiting := func(reason string) *appv1alpha1.App {
+	// after is an App whose wait recorded reads that ended in errs, in order.
+	after := func(errs ...error) *appv1alpha1.App {
 		a := webImageApp(1)
 		a.Status.Phase = appv1alpha1.PhaseDeploying
-		a.Status.Conditions = []metav1.Condition{{Type: appv1alpha1.ConditionReady, Status: metav1.ConditionFalse, Reason: reason}}
+		for _, err := range errs {
+			reason, msg := registryWaitStall(a, err)
+			a.Status.Conditions = []metav1.Condition{{Type: appv1alpha1.ConditionReady, Status: metav1.ConditionFalse, Reason: reason, Message: msg}}
+		}
 		return a
 	}
 	const rateLimited = "The registry docker.io rate-limited the pull of the image " + image + " (HTTP 429). Wait for the rate limit to reset, " +
 		"use a registry credential for an account with a higher rate limit, or mirror the image to another registry"
 	const unreachable = "The registry docker.io did not answer the read of the image " + image + " for 15 minutes. " +
 		"Wait and deploy again, or check the registry provider's status page"
+	const platform = "The image " + image + " could not be pulled because of an internal system error, not a problem with your code or settings. Deploy again to retry"
 	for _, tc := range []struct {
 		name string
 		app  *appv1alpha1.App
 		err  error
 		want string
 	}{
-		{"the last read answered 429", waiting(reasonImageRegistryUnavailable), throttled, rateLimited},
-		{"a read turned away after a 429", waiting(reasonImageRegistryRateLimited), busy, rateLimited},
-		{"the last read was refused a connection after a 429", waiting(reasonImageRegistryRateLimited), refused, unreachable},
-		{"a read turned away after an unanswered one", waiting(reasonImageRegistryUnavailable), busy, unreachable},
+		{"the last read answered 429", after(refused), throttled, rateLimited},
+		{"a read turned away after a 429", after(throttled), busy, rateLimited},
+		{"the last read was refused a connection after a 429", after(throttled), refused, unreachable},
+		{"a read turned away after an unanswered one", after(refused), busy, unreachable},
+		{"the last read could not reach bex's proxy", after(refused), atProxy, platform},
+		{"a read turned away after one that could not reach bex's proxy", after(atProxy), busy, platform},
+		{"two reads turned away after it", after(atProxy, busy), busy, platform},
+		{"every read turned away while bex's proxy is down", after(), &registryBusyError{host: "docker.io", retryAfter: time.Minute, atProxy: true}, platform},
+		{"the registry timed out after bex's proxy came back", after(atProxy), timedOut, unreachable},
+		{"a read turned away after the registry timed out", after(timedOut), busy, unreachable},
 	} {
 		err := registryUnreachableError(tc.app, image, tc.err)
 		if err.Error() != tc.want {

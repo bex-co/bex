@@ -164,6 +164,10 @@ const jaDeploys: Record<string, string> = {
     "レジストリ {host} が利用できず、イメージ {image} を提供できませんでした。しばらく待ってからもう一度デプロイするか、レジストリ提供元のステータスページを確認してください",
   "deploys.reason.image_registry_rate_limited":
     "レジストリ {host} がレート制限によりイメージ {image} の pull を拒否しました (HTTP 429)。レート制限がリセットされるまで待つか、レート制限の高いアカウントのレジストリ認証情報を使うか、イメージを別のレジストリにミラーしてください",
+  "deploys.reason.image_pull_internal_retrying":
+    "コードや設定の問題ではなく、内部システムエラーにより、イメージ {image} を pull できませんでした。pull は再試行されます",
+  "deploys.reason.image_pull_internal_failed":
+    "コードや設定の問題ではなく、内部システムエラーにより、イメージ {image} を pull できませんでした。もう一度デプロイして再試行してください",
   "deploys.reason.image_too_large":
     "イメージ {image} の圧縮後のサイズは {size} GB で、イメージの圧縮サイズの上限 10 GB を超えています。マルチステージビルドやより小さなベースイメージを使うなどしてイメージのサイズを減らし、もう一度デプロイしてください",
   "deploys.reason.image_user_unknown":

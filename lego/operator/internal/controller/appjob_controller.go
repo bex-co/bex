@@ -355,19 +355,14 @@ func observeAppJob(kj *batchv1.Job, pods []corev1.Pod, now time.Time, shell bool
 }
 
 // appJobPullFailure says why a job's image can never be pulled, with the cause
-// a deploy of the same image names (pullFailureMessage). The job has ended, so
-// a build's failure says nothing about a retry.
+// a deploy of the same image names (pullFailureMessage), as the outcome of a
+// job that has ended.
 func (r *AppReconciler) appJobPullFailure(ctx context.Context, pod *corev1.Pod, cs corev1.ContainerStatus) string {
 	cause := cs.State.Waiting.Message
-	if build, own := r.platformBuild(cs.Image); own {
-		var advice string
-		if cause, advice = predeploy.BuildPullCause(build, cause); advice != "" {
-			cause += ". " + advice
-		}
-	} else if cs.State.Waiting.Reason != reasonInvalidImageName {
+	if cs.State.Waiting.Reason != reasonInvalidImageName {
 		cause = r.pullFailureMessage(ctx, pod, cs)
 	}
-	return "The job's image could not be pulled: " + strings.TrimPrefix(cause, appv1alpha1.ImagePullStallWaiting+": ")
+	return "The job's image could not be pulled: " + strings.TrimPrefix(appv1alpha1.TerminalStallText(cause), appv1alpha1.ImagePullStallFailed+": ")
 }
 
 // appJobFailure explains a failed job in the service owner's terms, in a

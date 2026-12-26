@@ -411,7 +411,8 @@ func TestCronPodPullFailureTransientAndConfig(t *testing.T) {
 		}{
 			{"429 rate limit", "429 Too Many Requests: toomanyrequests", appv1alpha1.FormatDeployReason(appv1alpha1.DeployReasonImageRegistryRateLimited, host, image)},
 			{"503 unavailable", "503 Service Unavailable", appv1alpha1.FormatDeployReason(appv1alpha1.DeployReasonImageRegistryUnavailable, host, image)},
-			{"no cause", "unexpected status from GET request to https://cdn.example/x: 400 Bad Request", predeploy.UnnamedPullFailure(img)},
+			{"the platform's proxy", "proxyconnect tcp: dial tcp 127.0.0.1:30501: i/o timeout", appv1alpha1.FormatDeployReason(appv1alpha1.DeployReasonImagePullInternalFailed, image)},
+			{"no cause", "unexpected status from GET request to https://cdn.example/x: 400 Bad Request", appv1alpha1.TerminalStallText(predeploy.UnnamedPullFailure(img))},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				pod := waitingCronPod(img, "ImagePullBackOff", tc.kubelet, created, "")

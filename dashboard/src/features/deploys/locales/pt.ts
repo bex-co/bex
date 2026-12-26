@@ -173,6 +173,10 @@ const ptDeploys: Record<string, string> = {
     "O registry {host} está indisponível e não conseguiu servir a imagem {image}. Aguarde e faça o deploy novamente, ou verifique a página de status do provedor do registry",
   "deploys.reason.image_registry_rate_limited":
     "O registry {host} limitou o pull da imagem {image} pelo limite de requisições (HTTP 429). Aguarde o limite ser redefinido, use uma credencial de registry de uma conta com limite maior ou espelhe a imagem em outro registry",
+  "deploys.reason.image_pull_internal_retrying":
+    "Não foi possível fazer o pull da imagem {image} por um erro interno do sistema, não por um problema no seu código ou nas suas configurações. O pull é tentado novamente",
+  "deploys.reason.image_pull_internal_failed":
+    "Não foi possível fazer o pull da imagem {image} por um erro interno do sistema, não por um problema no seu código ou nas suas configurações. Faça o deploy novamente para tentar outra vez",
   "deploys.reason.image_too_large":
     "A imagem {image} tem {size} GB compactada, acima do limite de 10 GB para o tamanho compactado de uma imagem. Reduza o tamanho da imagem, por exemplo com um build multiestágio ou uma imagem base menor, e faça o deploy novamente",
   "deploys.reason.image_user_unknown":

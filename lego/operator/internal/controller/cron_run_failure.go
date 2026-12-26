@@ -192,7 +192,7 @@ func (r *AppReconciler) cronPodPullFailure(ctx context.Context, pod *corev1.Pod,
 			}
 			withImage := cs
 			withImage.Image = image
-			return cronPullCheck{failed: true, message: truncateCronFailureMessage(r.pullFailureMessage(ctx, pod, withImage)), image: image}
+			return cronPullCheck{failed: true, message: truncateCronFailureMessage(appv1alpha1.TerminalStallText(r.pullFailureMessage(ctx, pod, withImage))), image: image}
 		}
 	}
 	return cronPullCheck{}

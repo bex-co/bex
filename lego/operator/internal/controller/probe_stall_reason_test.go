@@ -115,12 +115,9 @@ func TestProbeStallMessageParsesAsItsTemplate(t *testing.T) {
 			}}},
 		}
 		_, waiting := probeStallMessage([]corev1.Pod{pod})
-		failed := terminalStallMessage(reasonHealthCheckFailing, waiting)
+		failed := appv1alpha1.TerminalStallText(waiting)
 		if waiting != tc.waiting || failed != tc.failed {
 			t.Errorf("%s:\n waiting %q\n want    %q\n failed  %q\n want    %q", name, waiting, tc.waiting, failed, tc.failed)
-		}
-		if shared := appv1alpha1.TerminalStallText(waiting); shared != failed {
-			t.Errorf("%s: bex-api restates it as %q, the operator as %q", name, shared, failed)
 		}
 		// A port hint rolloutStallDiagnosis appends on a scanning pass keeps
 		// the sentence's code, so its language does not flip between passes.
@@ -169,7 +166,7 @@ func TestProbeStallOfAnotherCheckParsesAsItsTemplate(t *testing.T) {
 		},
 	} {
 		waiting := probeStallText("readiness", grpc, tc.restarts)
-		failed := terminalStallMessage(reasonHealthCheckFailing, waiting)
+		failed := appv1alpha1.TerminalStallText(waiting)
 		if waiting != tc.waiting || failed != tc.failed {
 			t.Errorf("%s:\n waiting %q\n want    %q\n failed  %q\n want    %q", name, waiting, tc.waiting, failed, tc.failed)
 		}

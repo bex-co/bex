@@ -192,19 +192,15 @@ func TestRolloutQuotaBlockMessage(t *testing.T) {
 
 // TestQuotaStallMessageTerminal pins both halves of the quota diagnosis: the
 // in-flight line says the instance starts once capacity frees, and the failed
-// deploy's record restates it as the outcome, through the operator's
-// terminalStallMessage and bex-api's TerminalStallText alike.
+// deploy's record restates it as the outcome.
 func TestQuotaStallMessageTerminal(t *testing.T) {
 	msg := quotaStallMessage(memoryQuotaVerdict)
 	if !strings.Contains(msg, appv1alpha1.QuotaStallWaiting) {
 		t.Fatalf("in-flight message %q lacks the waiting phrase", msg)
 	}
-	final := terminalStallMessage(reasonRolloutBlockedByQuota, msg)
+	final := appv1alpha1.TerminalStallText(msg)
 	if strings.Contains(final, appv1alpha1.QuotaStallWaiting) || !strings.Contains(final, appv1alpha1.QuotaStallFailed) {
 		t.Fatalf("terminal message = %q", final)
-	}
-	if shared := appv1alpha1.TerminalStallText(msg); shared != final {
-		t.Fatalf("TerminalStallText = %q, want the operator's %q", shared, final)
 	}
 	// An unparseable verdict still names the cause, without the raw text.
 	if got := quotaStallMessage(`exceeded quota: tenant-quota`); !strings.HasPrefix(got, "the workspace's resource quota is full: ") {

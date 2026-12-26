@@ -2411,8 +2411,8 @@ func observedImagePullFailure(open Deploy, app *appv1alpha1.App) (ServiceEventFa
 
 // imagePullFailedCause is an image_pull_failed fact's message: the cause the
 // operator named, one of Render's four (image not found, authentication
-// error, registry unavailable, rate limited; w4/m669), restated as the
-// outcome it is, as the deploy's failure reason is. "" when the condition
+// error, registry unavailable, rate limited; w4/m669) or the platform's own
+// failure, restated as the outcome it is, as the deploy's failure reason is. "" when the condition
 // named none; the events surfaces answer their generic sentence for it.
 func imagePullFailedCause(msg string) string {
 	// The fact's message is a text column: bound the copied condition (or
@@ -2423,11 +2423,7 @@ func imagePullFailedCause(msg string) string {
 }
 
 func artifactFetchFailedMessage(msg string) string {
-	if trimmed := strings.TrimSpace(msg); trimmed != "" {
-		// Storable in the fact's message text column, as imagePullFailedCause.
-		return core.BoundText(trimmed, len(trimmed))
-	}
-	return DefaultArtifactFetchFailedMessage
+	return cmp.Or(imagePullFailedCause(msg), DefaultArtifactFetchFailedMessage)
 }
 
 // instanceExitFacts turns the exits the operator recorded for the serving

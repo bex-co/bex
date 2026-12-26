@@ -171,6 +171,10 @@ const deDeploys: Record<string, string> = {
     "Die Registry {host} ist nicht verfügbar und konnte das Image {image} nicht ausliefern. Warte und deploye erneut, oder prüfe die Statusseite des Registry-Anbieters",
   "deploys.reason.image_registry_rate_limited":
     "Die Registry {host} hat das Pullen des Images {image} wegen ihres Ratenlimits abgelehnt (HTTP 429). Warte, bis das Ratenlimit zurückgesetzt ist, verwende eine Registry-Zugangsberechtigung für ein Konto mit höherem Ratenlimit, oder spiegle das Image in eine andere Registry",
+  "deploys.reason.image_pull_internal_retrying":
+    "Das Image {image} konnte wegen eines internen Systemfehlers nicht gepullt werden, nicht wegen deines Codes oder deiner Einstellungen. Der Pull wird wiederholt",
+  "deploys.reason.image_pull_internal_failed":
+    "Das Image {image} konnte wegen eines internen Systemfehlers nicht gepullt werden, nicht wegen deines Codes oder deiner Einstellungen. Deploye erneut, um es noch einmal zu versuchen",
   "deploys.reason.image_too_large":
     "Das Image {image} ist komprimiert {size} GB groß und überschreitet das Limit von 10 GB für die komprimierte Größe eines Images. Verkleinere das Image, etwa mit einem Multi-Stage-Build oder einem kleineren Basis-Image, und deploye dann erneut",
   "deploys.reason.image_user_unknown":

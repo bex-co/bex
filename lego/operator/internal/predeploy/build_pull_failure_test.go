@@ -57,10 +57,10 @@ func TestBuildPullFailureReadsInProductTerms(t *testing.T) {
 	manifest := "https://" + testRegistry + "/v2/tea-ws/tea-ws-web/manifests/sha256:" + strings.Repeat("0123abcd", 8)
 	pulling := `Failed to pull image "` + image + `": rpc error: `
 	const (
-		gone = "image pull is failing: the build this release runs on (tea-ws/tea-ws-web) is no longer stored," +
+		gone = "image pull failed: the build this release runs on (tea-ws/tea-ws-web) is no longer stored," +
 			" so its image cannot be pulled; the pre-deploy command never ran." +
 			" Only a service's recent builds are kept. Deploy the commit again to build it."
-		unpulled = "image pull is failing: the platform could not pull this release's build (tea-ws/tea-ws-web); the pre-deploy command never ran"
+		unpulled = "The image tea-ws/tea-ws-web could not be pulled because of an internal system error, not a problem with your code or settings. Deploy again to retry; the pre-deploy command never ran"
 	)
 	for _, tc := range []struct {
 		name    string
@@ -81,6 +81,7 @@ func TestBuildPullFailureReadsInProductTerms(t *testing.T) {
 			pulling + `code = Unavailable desc = failed to pull and unpack image "` + image + `": failed to resolve reference "` + image +
 				`": failed to do request: Head "https://127.0.0.1:30500/v2/tea-ws/tea-ws-web/manifests/sha256:0123abcd": dial tcp 127.0.0.1:30500: connect: connection refused`,
 			unpulled, false},
+		{"the platform's proxy unreachable", pulling + proxyDown, unpulled, false},
 	} {
 		for _, hook := range []bool{false, true} {
 			want := tc.want
@@ -111,7 +112,7 @@ func TestBuildPullFailureReadsInProductTerms(t *testing.T) {
 				if leak := internalText.FindString(got); leak != "" {
 					t.Errorf("%s (hook %v) %s prints %q: %q", tc.name, hook, how, leak, got)
 				}
-				if strings.Contains(got, "The pull is retried") {
+				if strings.Contains(got, "retried") {
 					t.Errorf("%s (hook %v) %s says an ended step retries: %q", tc.name, hook, how, got)
 				}
 			}

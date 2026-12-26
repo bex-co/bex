@@ -144,7 +144,7 @@ describe("deployNotices", () => {
     ]);
   });
 
-  it("leaves the troubleshooting docs off a platform error", () => {
+  it("leaves the troubleshooting docs off the platform's own failures", () => {
     const failure = (code: string) =>
       deployNotices(
         deploy({
@@ -154,9 +154,15 @@ describe("deployNotices", () => {
         }),
         none,
       )[0];
-    expect(failure("platform_error")).toEqual({
+    for (const code of ["platform_error", "image_pull_internal_failed"]) {
+      expect(failure(code), code).toEqual({
+        kind: "failure",
+        troubleshoot: false,
+      });
+    }
+    expect(failure("image_registry_unavailable")).toEqual({
       kind: "failure",
-      troubleshoot: false,
+      troubleshoot: true,
     });
     expect(failure("health_timed_out")).toEqual({
       kind: "failure",

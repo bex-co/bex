@@ -66,15 +66,19 @@ func ECRRefusedLogin(image string, status int, credentialed bool) bool {
 // UserPullFailure is a node's failed pull of an image the user supplied,
 // worded as the Render cause the kubelet's message names, as a refused image
 // metadata read is (RegistryRefusal). A registry that answered 5xx or could
-// not be reached is Render's "Registry unavailable". ok is false when the
-// message names no cause (a back-off line without the error behind it), or
-// the pod reports no image to name: the caller answers UnnamedPullFailure.
-// credentialed is RegistryRefusal's.
+// not be reached is Render's "Registry unavailable"; a pull the platform's
+// own proxy stopped asked no registry, and is the platform's failure
+// (internalPullFailure). ok is false when the message names no cause (a
+// back-off line without the error behind it), or the pod reports no image to
+// name: the caller answers UnnamedPullFailure. credentialed is
+// RegistryRefusal's.
 func UserPullFailure(image, kubelet string, credentialed bool) (msg string, ok bool) {
 	status := kubeletPullStatus(kubelet)
 	switch {
 	case status == 0 || image == "":
 		return "", false
+	case status == pullProxyFailed:
+		return internalPullFailure(image), true
 	case status == http.StatusServiceUnavailable:
 		return appv1alpha1.FormatDeployReason(appv1alpha1.DeployReasonImageRegistryUnavailable,
 			appv1alpha1.DeployReasonParam{Name: "host", Value: RegistryHost(image)},
@@ -92,10 +96,24 @@ func UnnamedPullFailure(image string) string {
 		appv1alpha1.ImagePullStallWaiting, cmp.Or(image, "of this release"))
 }
 
+// internalPullFailure is the stall text of a pull the platform itself failed,
+// worded for a node that still retries it; a caller whose step has ended
+// restates it (appv1alpha1.TerminalStallText).
+func internalPullFailure(image string) string {
+	return appv1alpha1.FormatDeployReason(appv1alpha1.DeployReasonImagePullInternalRetrying,
+		appv1alpha1.DeployReasonParam{Name: "image", Value: image})
+}
+
+// pullProxyFailed stands, among the HTTP statuses of kubeletPullAnswers, for a
+// pull that never left the platform (w27/014): containerd on a tenant node asks
+// every outside registry through bex-image-pull-proxy.
+const pullProxyFailed = -1
+
 // kubeletPullAnswers are the registry answers a kubelet's pull error carries
 // (containerd's resolver and fetcher wording, the CRI's "registry is
 // unavailable", and Docker Hub's and GHCR's own codes), by the HTTP status
-// each stands for; 503 stands for every 5xx and network failure. The first
+// each stands for; 503 stands for every 5xx and network failure, and
+// pullProxyFailed for a pull that asked no registry. The first
 // family that matches wins, so a throttled pull is never read as a refusal.
 // A refusal is also what makes a pull failure permanent
 // (PermanentPullFailure).
@@ -103,6 +121,12 @@ var kubeletPullAnswers = []struct {
 	status  int
 	answers []string
 }{
+	// net/http's names for a proxy it could not reach, and for the proxy's own
+	// 503 to a CONNECT it has no room for: a bare status text after the quoted
+	// URL, where a registry's answer keeps its number. First, since the dial's
+	// "i/o timeout" would read as the registry's. No image reference holds a
+	// space, so an image's name never matches.
+	{pullProxyFailed, []string{"proxyconnect tcp", `": service unavailable`}},
 	{http.StatusTooManyRequests, []string{"429 too many requests", "toomanyrequests", "rate limit"}},
 	{http.StatusNotFound, []string{"code = notfound", "manifest unknown", "manifest_unknown", ": not found", "404 not found"}},
 	{http.StatusForbidden, []string{"403 forbidden", "denied:"}},
@@ -117,8 +141,8 @@ var kubeletPullAnswers = []struct {
 		"connection reset", "tls handshake timeout", "network is unreachable", "context deadline exceeded", "server misbehaving"}},
 }
 
-// kubeletPullStatus is the registry answer a kubelet's pull error names
-// (kubeletPullAnswers), or 0 when it names none.
+// kubeletPullStatus is the registry answer a kubelet's pull error names, or
+// pullProxyFailed (kubeletPullAnswers); 0 when it names neither.
 func kubeletPullStatus(kubelet string) int {
 	lower := strings.ToLower(kubelet)
 	for _, family := range kubeletPullAnswers {

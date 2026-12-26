@@ -139,7 +139,7 @@ func TestImagePortStallHint(t *testing.T) {
 		}
 	}
 	msg := "The container is running but its readiness health check " + probeStallWaiting + ": a TCP connect to port 8123." + hint
-	if got := terminalStallMessage(reasonHealthCheckFailing, msg); !strings.Contains(got, probeStallFailed) || !strings.Contains(got, "(8123, 9000, 9009)") {
+	if got := appv1alpha1.TerminalStallText(msg); !strings.Contains(got, probeStallFailed) || !strings.Contains(got, "(8123, 9000, 9009)") {
 		t.Fatalf("terminal diagnosis lost the outcome or the ports: %q", got)
 	}
 	// A private service's stored path has no effect (w8/406), so its TCP

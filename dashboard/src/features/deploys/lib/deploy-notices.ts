@@ -141,6 +141,9 @@ export function rebuildLinkedSource(
   return { id: source.id, name: source.name };
 }
 
+/** The reasons that are bex's own failure, Render's `INTERNAL` step. */
+const INTERNAL_FAILURES = ["platform_error", "image_pull_internal_failed"];
+
 /**
  * The Notices for deploy, in Render's order. Each entry stands only when its
  * fact does; an empty list is a page with no Notices section.
@@ -154,7 +157,9 @@ export function deployNotices(
     // Render leaves its troubleshooting docs off an internal failure.
     notices.push({
       kind: "failure",
-      troubleshoot: deploy.failureReasonTemplate?.code !== "platform_error",
+      troubleshoot: !INTERNAL_FAILURES.includes(
+        deploy.failureReasonTemplate?.code ?? "",
+      ),
     });
   }
   if (facts.rebuildSource) {

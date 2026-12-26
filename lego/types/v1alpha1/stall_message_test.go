@@ -29,6 +29,7 @@ func TestTerminalStallTextRestatesEachInFlightPhrase(t *testing.T) {
 		UnschedulableStallWaiting: UnschedulableStallFailed,
 		QuotaStallWaiting:         QuotaStallFailed,
 		CrashStallWaiting:         CrashStallFailed,
+		ImagePullRetryWaiting:     ImagePullRetryFailed,
 	} {
 		if got := TerminalStallText("x " + waiting + " y"); got != "x "+failed+" y" {
 			t.Errorf("TerminalStallText(%q) = %q", waiting, got)
@@ -36,6 +37,28 @@ func TestTerminalStallTextRestatesEachInFlightPhrase(t *testing.T) {
 	}
 	if got := TerminalStallText("build failed: exit 1"); got != "build failed: exit 1" {
 		t.Errorf("unrelated text changed: %q", got)
+	}
+}
+
+// w27/014: a pull the platform failed parses as its in-flight code, and once
+// the deploy failed as the failed one, which asks for a new deploy and no
+// longer says the pull is retried.
+func TestAPlatformPullFailureRestatesAsFailed(t *testing.T) {
+	for _, image := range []string{"ghcr.io/acme/web:v1", "tea-ws/tea-ws-web:gen-8"} {
+		param := DeployReasonParam{Name: "image", Value: image}
+		waiting := FormatDeployReason(DeployReasonImagePullInternalRetrying, param)
+		failed := TerminalStallText(waiting)
+		for text, want := range map[string]string{waiting: DeployReasonImagePullInternalRetrying, failed: DeployReasonImagePullInternalFailed} {
+			if code, params, ok := ParseDeployReason(text); !ok || code != want || !slices.Equal(params, []DeployReasonParam{param}) {
+				t.Errorf("%q parses as %s %v (ok=%v), want %s for %s", text, code, params, ok, want, image)
+			}
+		}
+		if want := "The image " + image + " could not be pulled because of an internal system error, not a problem with your code or settings. Deploy again to retry"; failed != want {
+			t.Errorf("failed = %q, want %q", failed, want)
+		}
+		if !strings.Contains(waiting, "The pull is retried") {
+			t.Errorf("waiting = %q, want it to say the pull is retried", waiting)
+		}
 	}
 }
 

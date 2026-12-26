@@ -155,6 +155,10 @@ const zhDeploys: Record<string, string> = {
     "镜像仓库 {host} 不可用，无法提供镜像 {image}。请稍候重新部署，或查看镜像仓库服务商的状态页面",
   "deploys.reason.image_registry_rate_limited":
     "镜像仓库 {host} 因速率限制拒绝了镜像 {image} 的拉取（HTTP 429）。请等待速率限制重置，使用速率限制更高的账号的镜像仓库凭据，或将镜像镜像到其他镜像仓库",
+  "deploys.reason.image_pull_internal_retrying":
+    "由于内部系统错误，无法拉取镜像 {image}；这不是你的代码或设置的问题。系统会重试拉取",
+  "deploys.reason.image_pull_internal_failed":
+    "由于内部系统错误，无法拉取镜像 {image}；这不是你的代码或设置的问题。请重新部署以重试",
   "deploys.reason.image_too_large":
     "镜像 {image} 压缩后大小为 {size} GB，超过了镜像压缩大小 10 GB 的上限。请减小镜像大小（例如使用多阶段构建或更小的基础镜像），然后重新部署",
   "deploys.reason.image_user_unknown":

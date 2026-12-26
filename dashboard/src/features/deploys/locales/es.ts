@@ -172,6 +172,10 @@ const esDeploys: Record<string, string> = {
     "El registro {host} no está disponible y no pudo servir la imagen {image}. Espera y vuelve a desplegar, o consulta la página de estado del proveedor del registro",
   "deploys.reason.image_registry_rate_limited":
     "El registro {host} limitó la descarga de la imagen {image} por su límite de solicitudes (HTTP 429). Espera a que se restablezca el límite, usa una credencial de registro de una cuenta con un límite más alto o replica la imagen en otro registro",
+  "deploys.reason.image_pull_internal_retrying":
+    "No se pudo descargar la imagen {image} debido a un error interno del sistema, no a un problema con tu código o configuración. La descarga se reintenta",
+  "deploys.reason.image_pull_internal_failed":
+    "No se pudo descargar la imagen {image} debido a un error interno del sistema, no a un problema con tu código o configuración. Vuelve a desplegar para reintentarlo",
   "deploys.reason.image_too_large":
     "La imagen {image} ocupa {size} GB comprimida, por encima del límite de 10 GB para el tamaño comprimido de una imagen. Reduce el tamaño de la imagen, por ejemplo con una compilación multietapa o una imagen base más pequeña, y vuelve a desplegar",
   "deploys.reason.image_user_unknown":

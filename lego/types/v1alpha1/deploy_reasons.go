@@ -56,6 +56,14 @@ const (
 	// a network error stopped.
 	DeployReasonImageRegistryRateLimited = "image_registry_rate_limited"
 	DeployReasonImageRegistryUnavailable = "image_registry_unavailable"
+	// w27/014: a pull the platform itself failed, such as one that never got
+	// past bex's image pull proxy, while the node retries it and once the
+	// deploy failed (ImagePullRetryWaiting and ImagePullRetryFailed). Render
+	// words its INTERNAL failure step "because of an internal system error"
+	// (docs/render-artifacts/service-events.md). {image} is the image as the
+	// user names it, or a build's repository and tag.
+	DeployReasonImagePullInternalRetrying = "image_pull_internal_retrying"
+	DeployReasonImagePullInternalFailed   = "image_pull_internal_failed"
 	// w4/734: a prebuilt image whose compressed layers total more than
 	// MaxImageCompressedBytes, refused before any node pulls it. {size} is
 	// its compressed size in decimal GB, rounded up to the hundredth.
@@ -257,6 +265,9 @@ const (
 	crashStopped   = crashHead + CrashStallFailed
 )
 
+// imagePullInternal opens the sentence of a pull the platform itself failed.
+const imagePullInternal = "The image {image} could not be pulled because of an internal system error, not a problem with your code or settings. "
+
 // deployReasonTemplates are the sentences, {name} marking a parameter. A
 // reason stands on its own in the deploy page's Notices, the deploys list,
 // Events, REST, MCP and the failure email, so each opens with a capital
@@ -288,6 +299,9 @@ var deployReasonTemplates = map[string]string{
 	DeployReasonPreDeployTimedOut:        "The pre-deploy command did not finish within its window; check the pre-deploy logs",
 	DeployReasonHealthTimedOut:           "The deploy did not become healthy within the health-gate window; check the service logs",
 	DeployReasonStartupOutOfMemory:       "The instance ran out of memory during startup ({memory} limit on its compute plan; exit code {code}) — reduce memory use or choose a larger compute plan",
+
+	DeployReasonImagePullInternalRetrying: imagePullInternal + ImagePullRetryWaiting,
+	DeployReasonImagePullInternalFailed:   imagePullInternal + ImagePullRetryFailed,
 
 	DeployReasonStartupCrashRestarting:     crashRestarted + crashCodeTail,
 	DeployReasonStartupCrashStopped:        crashStopped + crashCodeTail,

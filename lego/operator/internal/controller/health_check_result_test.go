@@ -295,7 +295,7 @@ func TestFailedDeployReasonEndsWithTheLastResult(t *testing.T) {
 		}
 		return ready.Message
 	}
-	sentence := terminalStallMessage(reasonHealthCheckFailing, appv1alpha1.ProbeStallReason("readiness", false, "/healthz", "8080", 0))
+	sentence := appv1alpha1.TerminalStallText(appv1alpha1.ProbeStallReason("readiness", false, "/healthz", "8080", 0))
 
 	r, app, dep, lists := healthCheckFixture(t, unhealthyEvent("web-1.a", "web-1", "Readiness probe failed: HTTP health check failed with status code 503"))
 	// An earlier read of the same instance is no reason to skip the final one.
