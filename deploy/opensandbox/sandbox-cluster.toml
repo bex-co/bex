@@ -37,7 +37,7 @@ type = "kubernetes"
 # sandbox run session's command (w22/m1208); a Pod with an older helper runs
 # sessions through the shell wrapper.
 # Published by sandbox-execd-image.yml; pinned here by digest.
-execd_image = "ghcr.io/bex-co/bex-operator:sandbox-execd-913b1e4cc0b5925405a222eed9eb042a2261eb62@sha256:11adb4d433b48dbf51de0f2dc19d8198d8c042041618514902adcc004320edfa"
+execd_image = "ghcr.io/bex-co/bex-operator:sandbox-execd-517e1978bc02783be8448c5f0ecd2f41ff760db5@sha256:c6af695844cbb3ecd576fe51d743feb932b2f919bb71cfacbd2eaf83c81642dd"
 
 # gVisor is the host/kernel boundary. A missing RuntimeClass fails scheduling
 # rather than falling back to runc. `gvisor-docker` is gVisor with the raw
