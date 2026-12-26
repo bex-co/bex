@@ -26,7 +26,6 @@ import (
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/fields"
 	"k8s.io/client-go/kubernetes"
 
 	"github.com/bex-co/bex/lego/backend/internal/agentsession"
@@ -267,7 +266,6 @@ func (r *KubeSandboxPodResolver) scanNamespaces(ctx context.Context, namespaces 
 	if len(namespaces) == 0 {
 		return false, SandboxPod{}, nil
 	}
-	selector := fields.OneTermEqualSelector("status.podIP", sourceIP).String()
 	sem := make(chan struct{}, maxConcurrentPodScans)
 	var (
 		wg        sync.WaitGroup
@@ -286,14 +284,11 @@ func (r *KubeSandboxPodResolver) scanNamespaces(ctx context.Context, namespaces 
 		go func(namespace string) {
 			defer wg.Done()
 			defer func() { <-sem }()
-			pods, err := r.Client.CoreV1().Pods(namespace).List(ctx, metav1.ListOptions{
-				FieldSelector: selector,
-				Limit:         2,
-			})
+			pods, err := sshgateway.LivePodsAtIP(ctx, r.Client, namespace, sourceIP)
 			if err != nil {
 				// Ignore unprovisioned sandbox namespaces; fail closed on
-				// transient apiserver errors so a partial scan cannot
-				// misattribute a recycled IP.
+				// transient apiserver errors and lists cut short, so a
+				// partial scan cannot misattribute a recycled IP.
 				if apierrors.IsNotFound(err) || apierrors.IsForbidden(err) {
 					return
 				}
@@ -302,11 +297,7 @@ func (r *KubeSandboxPodResolver) scanNamespaces(ctx context.Context, namespaces 
 				mu.Unlock()
 				return
 			}
-			for i := range pods.Items {
-				p := &pods.Items[i]
-				if !sshgateway.LivePodAtIP(p, sourceIP) {
-					continue
-				}
+			for _, p := range pods {
 				verified, authErr := AuthorizeSandboxPod(namespace, p.Name, string(p.UID), p.Labels)
 				verified.NodeName = p.Spec.NodeName
 				mu.Lock()

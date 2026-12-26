@@ -18,6 +18,7 @@ package sshgateway
 
 import (
 	"context"
+	"errors"
 	"net"
 	"strings"
 
@@ -35,6 +36,8 @@ import (
 // toward it, so it leaves room for them; a list the API server cuts short at
 // it is refused rather than read as complete.
 const sessionPodListLimit = 16
+
+var errPodListCut = errors.New("pod list cut short at its limit")
 
 // SessionPod is the sandbox Pod a gateway source IP resolves to. It lives in
 // the kernel (not agentcred) so every transport that gates on the direct
@@ -64,36 +67,43 @@ func LivePodAtIP(p *corev1.Pod, ip string) bool {
 		!TargetTerminated(p, sandboxexec.SandboxContainer)
 }
 
+// LivePodsAtIP lists the Pods in namespace that hold ip now (LivePodAtIP),
+// skipping those at the IP that are no longer live. A list cut short at its
+// limit is an error, since another live Pod may be past it. Every resolver
+// that looks a gateway caller up by its source IP lists through it.
+func LivePodsAtIP(ctx context.Context, client kubernetes.Interface, namespace, ip string) ([]*corev1.Pod, error) {
+	pods, err := client.CoreV1().Pods(namespace).List(ctx, metav1.ListOptions{
+		FieldSelector: fields.OneTermEqualSelector("status.podIP", ip).String(),
+		Limit:         sessionPodListLimit,
+	})
+	if err != nil {
+		return nil, err
+	}
+	if pods.Continue != "" {
+		return nil, errPodListCut
+	}
+	var live []*corev1.Pod
+	for i := range pods.Items {
+		if LivePodAtIP(&pods.Items[i], ip) {
+			live = append(live, &pods.Items[i])
+		}
+	}
+	return live, nil
+}
+
 type KubeSessionPodResolver struct{ Client kubernetes.Interface }
 
 // ResolveSessionPod binds sourceIP to the one live Pod in namespace that holds
-// it (LivePodAtIP). Pods at the IP that are no longer live are skipped; none,
-// more than one, a list error or a list cut short at its limit is refused.
+// it. None, more than one or a failed lookup (LivePodsAtIP) is refused.
 func (r KubeSessionPodResolver) ResolveSessionPod(ctx context.Context, namespace, sourceIP string) (SessionPod, error) {
 	if r.Client == nil || namespace == "" || net.ParseIP(sourceIP) == nil {
 		return SessionPod{}, agentsession.ErrForbidden
 	}
-	pods, err := r.Client.CoreV1().Pods(namespace).List(ctx, metav1.ListOptions{
-		FieldSelector: fields.OneTermEqualSelector("status.podIP", sourceIP).String(),
-		Limit:         sessionPodListLimit,
-	})
-	if err != nil || pods.Continue != "" {
+	live, err := LivePodsAtIP(ctx, r.Client, namespace, sourceIP)
+	if err != nil || len(live) != 1 {
 		return SessionPod{}, agentsession.ErrForbidden
 	}
-	var live *corev1.Pod
-	for i := range pods.Items {
-		if !LivePodAtIP(&pods.Items[i], sourceIP) {
-			continue
-		}
-		if live != nil {
-			return SessionPod{}, agentsession.ErrForbidden
-		}
-		live = &pods.Items[i]
-	}
-	if live == nil {
-		return SessionPod{}, agentsession.ErrForbidden
-	}
-	return SessionPod{Name: live.Name, UID: string(live.UID), Labels: live.Labels}, nil
+	return SessionPod{Name: live[0].Name, UID: string(live[0].UID), Labels: live[0].Labels}, nil
 }
 
 // RemoteIP extracts the validated source IP from a request RemoteAddr. The

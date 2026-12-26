@@ -278,6 +278,71 @@ func TestKubeSandboxPodResolverRejectsNonRunningHostNetworkAndTransientErrors(t 
 	}
 }
 
+// Exited Pods keep their Status.PodIP until they are deleted, so a recycled
+// address names several Pods. The resolver finds the live one behind them, and
+// binds nothing from a list the API server cut short, which may leave out
+// another live Pod at the address.
+func TestKubeSandboxPodResolverReadsEveryPodAtTheAddress(t *testing.T) {
+	const ip = "10.244.2.20"
+	exited := func(name string, phase corev1.PodPhase) corev1.Pod {
+		pod := validSandboxPodObj("tea-1-sandbox", "tea-1", name+"-0", "uid-"+name, ip, name, "sbg-1")
+		pod.Status.Phase = phase
+		return *pod
+	}
+	live := *validSandboxPodObj("tea-1-sandbox", "tea-1", "sbx-live-0", "uid-live", ip, "sbx-live", "sbg-1")
+
+	for _, tc := range []struct {
+		name string
+		pods []corev1.Pod
+		more bool // the API server holds Pods past these
+		want string
+	}{
+		{
+			name: "a live Pod behind two exited ones",
+			pods: []corev1.Pod{exited("sbx-a", corev1.PodFailed), exited("sbx-b", corev1.PodSucceeded), live},
+			want: "uid-live",
+		},
+		{
+			name: "a list cut short after a live Pod",
+			pods: []corev1.Pod{exited("sbx-a", corev1.PodSucceeded), live},
+			more: true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			client := fake.NewSimpleClientset()
+			// The fake client ignores Limit, so page as the API server does.
+			client.PrependReactor("list", "pods", func(action k8stesting.Action) (bool, runtime.Object, error) {
+				pods, more := tc.pods, tc.more
+				if limit := int(action.(k8stesting.ListActionImpl).ListOptions.Limit); limit > 0 && len(pods) > limit {
+					pods, more = pods[:limit], true
+				}
+				list := &corev1.PodList{Items: pods}
+				if more {
+					list.Continue = "more"
+				}
+				return true, list, nil
+			})
+			resolver := &KubeSandboxPodResolver{
+				Client:     client,
+				Namespaces: func(context.Context) ([]string, error) { return []string{"tea-1-sandbox"}, nil },
+			}
+			got, err := resolver.ResolveSandboxPod(context.Background(), ip)
+			if tc.want != "" {
+				if err != nil || got.UID != tc.want {
+					t.Fatalf("ResolveSandboxPod = (%+v, %v), want %s", got, err, tc.want)
+				}
+				return
+			}
+			if !errors.Is(err, ErrPodForbidden) {
+				t.Fatalf("ResolveSandboxPod = (%+v, %v), want ErrPodForbidden", got, err)
+			}
+			if hint, ok := resolver.getHint(ip); ok {
+				t.Fatalf("the refused address left the hint %+v", hint)
+			}
+		})
+	}
+}
+
 type staticPodResolver map[string]SandboxPod
 
 func (r staticPodResolver) ResolveSandboxPod(_ context.Context, ip string) (SandboxPod, error) {
