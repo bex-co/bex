@@ -21,7 +21,7 @@
 -- satisfies it, so this is a constraint swap with no dedup, no backfill, and no
 -- row rewrite. It is also forward-compatible with the pre-revision binary (which
 -- simply never inserts a second row for an installation), so it may land ahead of
--- the deploy. Reverting is NOT symmetric — see the down migration.
+-- the deploy. Reverting is NOT symmetric — see ADR078 §2.
 ALTER TABLE git_connections DROP CONSTRAINT git_connections_pkey;
 ALTER TABLE git_connections ADD PRIMARY KEY (workspace_id, installation_id);
 

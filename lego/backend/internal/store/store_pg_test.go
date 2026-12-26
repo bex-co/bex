@@ -857,30 +857,28 @@ func assertRegistryCredentials(ctx context.Context, t *testing.T, s *PGStore, te
 // assertWorkspaceEnvironmentReadsUseTheirIndex (w5/154): a workspace's
 // environment reads filtered by tenant_id, which no index covered, so each
 // scanned every workspace's environments. The planner, told to avoid a
-// sequential scan, now reads them through environments_tenant_id_idx, which
-// 0145's down migration drops again.
+// sequential scan, now reads them through environments_tenant_id_idx (0145).
 func assertWorkspaceEnvironmentReadsUseTheirIndex(ctx context.Context, t *testing.T, pool *pgxpool.Pool) {
 	t.Helper()
-	assertPlansUseIndex(ctx, t, pool, "environments_tenant_id_idx", "0145_environments_tenant_id_index",
+	assertPlansUseIndex(ctx, t, pool, "environments_tenant_id_idx",
 		`EXPLAIN SELECT `+environmentColumns+` FROM environments WHERE tenant_id = $1 ORDER BY created_at, id`,
 		`EXPLAIN SELECT count(*) FROM environments WHERE tenant_id = $1`,
 	)
 }
 
 // assertProjectServicesReadUsesItsIndex (w5/155): a page of projects reads its
-// services by apps.project_id, which 0146 indexes and its down migration
-// drops again.
+// services by apps.project_id, which 0146 indexes.
 func assertProjectServicesReadUsesItsIndex(ctx context.Context, t *testing.T, pool *pgxpool.Pool) {
 	t.Helper()
-	assertPlansUseIndex(ctx, t, pool, "apps_project_id_idx", "0146_apps_project_id_index",
+	assertPlansUseIndex(ctx, t, pool, "apps_project_id_idx",
 		`EXPLAIN SELECT project_id, id FROM apps WHERE project_id = ANY(ARRAY[$1]) ORDER BY name`,
 	)
 }
 
 // assertPlansUseIndex asserts that, with sequential scans off, each query
-// (bound to one text argument) plans through index, and that migration's down
-// file drops it. Everything runs in a rolled-back transaction.
-func assertPlansUseIndex(ctx context.Context, t *testing.T, pool *pgxpool.Pool, index, migration string, queries ...string) {
+// (bound to one text argument) plans through index. Everything runs in a
+// rolled-back transaction.
+func assertPlansUseIndex(ctx context.Context, t *testing.T, pool *pgxpool.Pool, index string, queries ...string) {
 	t.Helper()
 	tx, err := pool.Begin(ctx)
 	if err != nil {
@@ -902,17 +900,6 @@ func assertPlansUseIndex(ctx context.Context, t *testing.T, pool *pgxpool.Pool, 
 		if plan := strings.Join(lines, "\n"); !strings.Contains(plan, index) {
 			t.Fatalf("%s plans as\n%s\nwant %s", query, plan, index)
 		}
-	}
-	down, err := migrationsFS.ReadFile("migrations/" + migration + ".down.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := tx.Exec(ctx, string(down)); err != nil {
-		t.Fatal(err)
-	}
-	var dropped bool
-	if err := tx.QueryRow(ctx, `SELECT to_regclass($1) IS NULL`, index).Scan(&dropped); err != nil || !dropped {
-		t.Fatalf("after %s's down migration %s is dropped = %v (%v), want it dropped", migration, index, dropped, err)
 	}
 }
 

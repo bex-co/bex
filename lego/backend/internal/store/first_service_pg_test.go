@@ -18,15 +18,9 @@ package store
 import (
 	"context"
 	"errors"
-	"os"
 	"testing"
 
-	"github.com/golang-migrate/migrate/v4"
-	"github.com/golang-migrate/migrate/v4/source/iofs"
-	"github.com/jackc/pgx/v5/pgxpool"
-
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
-	"github.com/bex-co/bex/lego/backend/internal/testenv"
 )
 
 // The record starts false, is written once and survives the resource, and a
@@ -83,30 +77,9 @@ func TestPGFirstServiceCreatedIsWrittenOnceAndKept(t *testing.T) {
 // wrong false would put an existing customer's next resource in a "My project"
 // nobody made.
 func TestFirstServiceMigrationKeepsEveryExistingWorkspaceAsItIs(t *testing.T) {
-	uri := os.Getenv("BEX_TEST_DB_URI")
-	if uri == "" {
-		testenv.Skip(t, "BEX_TEST_DB_URI not set")
-	}
 	ctx := context.Background()
-	dbURI := throwawayDatabase(t, ctx, uri)
-	src, err := iofs.New(migrationsFS, "migrations")
-	if err != nil {
-		t.Fatal(err)
-	}
-	m, err := migrate.NewWithSourceInstance("iofs", src, pgx5URL(dbURI))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _, _ = m.Close() })
 	const migration = 358
-	if err := m.Migrate(migration - 1); err != nil {
-		t.Fatalf("migrate to just before %d: %v", migration, err)
-	}
-	pool, err := pgxpool.New(ctx, dbURI)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(pool.Close)
+	pool, m := databaseAt(t, ctx, migration-1)
 	st := NewPGStore(pool)
 
 	// Rows are written with the old schema's own SQL: this package's writes
@@ -151,32 +124,21 @@ func TestFirstServiceMigrationKeepsEveryExistingWorkspaceAsItIs(t *testing.T) {
 	}
 	exec(`INSERT INTO projects (id, tenant_id, name) VALUES ($1, $2, 'Site')`, ids.New(ids.Project), existing["with only an empty project"])
 
-	answers := func(when string, workspaces map[string]string, want bool) {
+	answers := func(workspaces map[string]string, want bool) {
 		t.Helper()
 		for what, id := range workspaces {
 			if got, err := st.FirstServiceCreated(ctx, id); err != nil || got != want {
-				t.Errorf("%s, a workspace %s answers %v, %v; want %v", when, what, got, err, want)
+				t.Errorf("after the migration, a workspace %s answers %v, %v; want %v", what, got, err, want)
 			}
 		}
 	}
 	if err := m.Migrate(migration); err != nil {
 		t.Fatalf("apply %d: %v", migration, err)
 	}
-	answers("after the migration", existing, true)
+	answers(existing, true)
 
 	// A workspace created from now on starts false, by a bex-api replica still
 	// on the previous release too: its INSERT does not name the column.
 	created := map[string]string{"created after it": workspace("new")}
-	answers("after the migration", created, false)
-
-	// Down and up again, as a rolled-back release would: what exists by then
-	// is existing, and answers true.
-	if err := m.Migrate(migration - 1); err != nil {
-		t.Fatalf("roll back %d: %v", migration, err)
-	}
-	if err := m.Migrate(migration); err != nil {
-		t.Fatalf("apply %d again: %v", migration, err)
-	}
-	answers("after a rollback", existing, true)
-	answers("after a rollback", created, true)
+	answers(created, false)
 }

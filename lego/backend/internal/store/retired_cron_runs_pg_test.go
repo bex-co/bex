@@ -128,36 +128,3 @@ func TestRetiredCronRunsPG(t *testing.T) {
 		t.Fatalf("%d runs of a deleted workspace survived the prune", n)
 	}
 }
-
-// Migration 0450 down and up again, with a delete working on both sides.
-func TestRetiredCronRunsMigrationDownUpPG(t *testing.T) {
-	st, pool, tenant := openDatastoreTestStore(t)
-	ctx := context.Background()
-	app, err := st.CreateApp(ctx, App{TenantID: tenant.ID, Name: "cron", Type: appv1alpha1.TypeCronJob, Image: "busybox:1", Replicas: 1, Tier: "starter"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	tx, err := pool.Begin(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-	for _, step := range []string{"down", "up"} {
-		sql, err := migrationsFS.ReadFile("migrations/0450_retired_cron_runs." + step + ".sql")
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := tx.Exec(ctx, string(sql)); err != nil {
-			t.Fatalf("%s: %v", step, err)
-		}
-		if _, err := tx.Exec(ctx, `SAVEPOINT before_delete`); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := tx.Exec(ctx, `DELETE FROM apps WHERE id = $1`, app.ID); err != nil {
-			t.Fatalf("delete after %s: %v", step, err)
-		}
-		if _, err := tx.Exec(ctx, `ROLLBACK TO SAVEPOINT before_delete`); err != nil {
-			t.Fatal(err)
-		}
-	}
-}

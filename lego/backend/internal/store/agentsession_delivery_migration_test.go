@@ -27,11 +27,10 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/testenv"
 )
 
-// TestAgentSessionDeliveryMigrationsRoundTrip pins 0159 (delivery_note) and
-// 0160 (drop evidence) in both directions on a scratch copy of the 0066 shape:
-// a pre-existing row survives, reads an empty note, loses the digest, and the
-// down path restores a column an older binary can read and write again.
-func TestAgentSessionDeliveryMigrationsRoundTrip(t *testing.T) {
+// TestAgentSessionDeliveryMigrationsKeepExistingRows pins 0159 (delivery_note)
+// and 0160 (drop evidence) on a scratch copy of the 0066 shape: a pre-existing
+// row survives, reads an empty note and loses the digest.
+func TestAgentSessionDeliveryMigrationsKeepExistingRows(t *testing.T) {
 	uri := os.Getenv("BEX_TEST_DB_URI")
 	if uri == "" {
 		testenv.Skip(t, "BEX_TEST_DB_URI not set")
@@ -91,27 +90,5 @@ func TestAgentSessionDeliveryMigrationsRoundTrip(t *testing.T) {
 	}
 	if hasColumn("evidence") {
 		t.Fatal("evidence survived 0160")
-	}
-
-	exec(tx, "roll back 0160", read("0160_drop_agent_session_evidence.down.sql"))
-	exec(tx, "roll back 0159", read("0159_agent_session_delivery_note.down.sql"))
-	if hasColumn("delivery_note") {
-		t.Fatal("delivery_note survived the 0159 down migration")
-	}
-	if !hasColumn("evidence") {
-		t.Fatal("0160 down did not restore evidence")
-	}
-	// An older binary inserts without naming evidence and reads it back as the
-	// empty object it treats as "no evidence"; the column is nullable now.
-	exec(tx, "old-binary insert", `INSERT INTO agent_sessions (id) VALUES ('ags-old')`)
-	var evidence string
-	if err := tx.QueryRow(ctx, `SELECT evidence::text FROM agent_sessions WHERE id='ags-old'`).Scan(&evidence); err != nil || evidence != "{}" {
-		t.Fatalf("restored evidence default = %q err=%v, want {}", evidence, err)
-	}
-	var nullable string
-	if err := tx.QueryRow(ctx, `
-		SELECT is_nullable FROM information_schema.columns
-		WHERE table_schema='migration_0160_agent_evidence' AND table_name='agent_sessions' AND column_name='evidence'`).Scan(&nullable); err != nil || nullable != "YES" {
-		t.Fatalf("restored evidence is_nullable = %q err=%v, want YES", nullable, err)
 	}
 }

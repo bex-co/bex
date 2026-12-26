@@ -372,14 +372,27 @@ class ProductAnalyticsTest(unittest.TestCase):
         """)
         self.assertEqual(result.stdout.strip(), "t")
 
-    def test_migration_down_up_and_legacy_backfill(self):
+    def test_legacy_backfill(self):
+        # 0114 records a legacy 'created' event for every service that existed
+        # before it. The schema only moves forward, so this runs on a database
+        # of its own, migrated to just before 0114.
         migrations = ROOT / "lego/backend/internal/store/migrations"
-        result = self.psql("BEGIN; DROP SCHEMA product_analytics CASCADE; "
-            + (migrations / "0115_product_inventory.down.sql").read_text()
-            + (migrations / "0114_product_analytics.down.sql").read_text()
-            + (migrations / "0114_product_analytics.up.sql").read_text()
-            + (migrations / "0115_product_inventory.up.sql").read_text()
-            + "SELECT count(*) FROM product_activity_events WHERE event_type='created' AND resource_type='static_site' AND provenance='legacy' AND actor_type='unknown'; ROLLBACK;")
+        database = "bex_product_test_" + uuid.uuid4().hex
+        self.psql(f'CREATE DATABASE "{database}"', "postgres")
+        self.addCleanup(self.psql, f'DROP DATABASE "{database}" WITH (FORCE)', "postgres")
+
+        def up(name):
+            return (migrations / (name + ".up.sql")).read_text()
+
+        self.psql("\n".join([*map(up, MIGRATIONS[:MIGRATIONS.index("0114_product_analytics")]), """
+          INSERT INTO tenants(id,name,created_at) VALUES ('w1','one','2026-09-01'),('internal','internal','2026-09-01');
+          INSERT INTO apps(id,tenant_id,name,repo,type,created_at) VALUES
+            ('a1','w1','static','repo','static_site','2026-09-03'),
+            ('a2','w1','web','repo','web_service','2026-09-04'),
+            ('qa-app','internal','qa','repo','static_site','2026-09-04');""",
+            up("0114_product_analytics"), up("0115_product_inventory")]), database)
+        result = self.psql("SELECT count(*) FROM product_activity_events WHERE event_type='created' AND resource_type='static_site' "
+                           "AND provenance='legacy' AND actor_type='unknown'", database)
         self.assertEqual(result.stdout.strip(), "2")
 
     def test_reader_denies_raw_data_and_writes(self):

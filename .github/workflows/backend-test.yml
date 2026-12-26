@@ -252,7 +252,7 @@ jobs:
       # pushes batched since are checked too. Only in this workflow's
       # own runs, like the trigger-path check: deploy.yml's call carries no
       # range of its own.
-      - name: new migrations number above the base's highest
+      - name: new migrations number above the base's highest, and none is a down
         if: github.workflow == 'test (backend)'
         env:
           BASE: ${{ github.event.pull_request.base.sha || needs.gate.outputs.base || github.event.before }}

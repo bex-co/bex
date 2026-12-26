@@ -21,7 +21,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"sync"
 	"testing"
 	"time"
@@ -29,7 +28,6 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
-	"github.com/bex-co/bex/lego/backend/internal/testenv"
 )
 
 func newAutomation(ws, name string, next *time.Time) AgentAutomation {
@@ -551,67 +549,6 @@ func TestPGAgentAutomationStaleRunsAndSettle(t *testing.T) {
 		if !order[i].Before(order[i-1]) {
 			t.Fatalf("runs not strictly newest first: %v", order)
 		}
-	}
-}
-
-// The 0209 migration applies, reverses and re-applies cleanly.
-func TestAgentAutomationsMigrationRoundTrip(t *testing.T) {
-	uri := os.Getenv("BEX_TEST_DB_URI")
-	if uri == "" {
-		testenv.Skip(t, "BEX_TEST_DB_URI not set")
-	}
-	ctx := context.Background()
-	pool, err := pgxpool.New(ctx, uri)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer pool.Close()
-	read := func(name string) string {
-		raw, err := migrationsFS.ReadFile("migrations/" + name)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return string(raw)
-	}
-	tx, err := pool.Begin(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-	exists := func(rel string) bool {
-		var ok bool
-		if err := tx.QueryRow(ctx, `SELECT to_regclass($1) IS NOT NULL`, rel).Scan(&ok); err != nil {
-			t.Fatal(err)
-		}
-		return ok
-	}
-	hasColumn := func() bool {
-		var ok bool
-		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM information_schema.columns
-			WHERE table_name='agent_sessions' AND column_name='automation_id')`).Scan(&ok); err != nil {
-			t.Fatal(err)
-		}
-		return ok
-	}
-	exec := func(sql string) {
-		t.Helper()
-		if _, err := tx.Exec(ctx, sql); err != nil {
-			t.Fatal(err)
-		}
-	}
-	// Whatever state the database is in (migrated already), go down, up, down, up.
-	exec(read("0209_agent_automations.down.sql"))
-	if exists("agent_automations") || exists("agent_automation_runs") || hasColumn() {
-		t.Fatal("down left objects behind")
-	}
-	exec(read("0209_agent_automations.up.sql"))
-	if !exists("agent_automations") || !exists("agent_automation_runs") || !hasColumn() || !exists("agent_automations_due_idx") {
-		t.Fatal("up did not create objects")
-	}
-	exec(read("0209_agent_automations.down.sql"))
-	exec(read("0209_agent_automations.up.sql"))
-	if !exists("agent_automations") || !hasColumn() {
-		t.Fatal("second up failed")
 	}
 }
 

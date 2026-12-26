@@ -31,29 +31,11 @@ import (
 // w7/m464 (docs/ADR115-organizations.md D9): migration 0293 makes every
 // existing Scale and Enterprise workspace the primary of its own org, with its
 // admins as Owners and its other people as Members, and leaves Hobby and Pro
-// workspaces standalone. API keys' machine rows join no org. The down
-// migration removes the schema.
+// workspaces standalone. API keys' machine rows join no org.
 func TestOrganizationBackfillMigrationPG(t *testing.T) {
 	ctx := context.Background()
-	st, pool := webhookPGStore(t, ctx)
-	defer pool.Close()
-	up, err := migrationsFS.ReadFile("migrations/0293_organizations.up.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
-	down, err := migrationsFS.ReadFile("migrations/0293_organizations.down.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
+	db, m := databaseAt(t, ctx, 292)
 	stamp := fmt.Sprintf("%d", time.Now().UnixNano())
-	tx, err := pool.Begin(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-	if _, err := tx.Exec(ctx, string(down)); err != nil {
-		t.Fatalf("0293 down: %v", err)
-	}
 	seed := map[string]string{} // plan -> tenant id
 	for _, plan := range []string{PlanHobby, PlanPro, PlanScale, PlanEnterprise} {
 		id := ids.New(ids.Workspace)
@@ -62,26 +44,26 @@ func TestOrganizationBackfillMigrationPG(t *testing.T) {
 		if plan == PlanScale {
 			display = "Acme Scale"
 		}
-		if _, err := tx.Exec(ctx, `INSERT INTO tenants (id, name, plan, display_name) VALUES ($1, $2, $3, $4)`, id, "bf-"+plan+"-"+stamp, plan, display); err != nil {
+		if _, err := db.Exec(ctx, `INSERT INTO tenants (id, name, plan, display_name) VALUES ($1, $2, $3, $4)`, id, "bf-"+plan+"-"+stamp, plan, display); err != nil {
 			t.Fatalf("seed %s: %v", plan, err)
 		}
-		for _, m := range []struct{ subject, role, kind string }{
+		for _, member := range []struct{ subject, role, kind string }{
 			{"admin-" + plan + stamp, "admin", "user"},
 			{"admin2-" + plan + stamp, "admin", "user"},
 			{"dev-" + plan + stamp, "developer", "user"},
 			{"key-" + plan + stamp, "developer", "machine"},
 		} {
-			if _, err := tx.Exec(ctx, `INSERT INTO tenant_members (tenant_id, subject, role, kind) VALUES ($1, $2, $3, $4)`, id, m.subject, m.role, m.kind); err != nil {
+			if _, err := db.Exec(ctx, `INSERT INTO tenant_members (tenant_id, subject, role, kind) VALUES ($1, $2, $3, $4)`, id, member.subject, member.role, member.kind); err != nil {
 				t.Fatalf("seed member: %v", err)
 			}
 		}
 	}
-	if _, err := tx.Exec(ctx, string(up)); err != nil {
+	if err := m.Migrate(293); err != nil {
 		t.Fatalf("0293 up: %v", err)
 	}
 	for plan, id := range seed {
 		var orgID *string
-		if err := tx.QueryRow(ctx, `SELECT organization_id FROM tenants WHERE id = $1`, id).Scan(&orgID); err != nil {
+		if err := db.QueryRow(ctx, `SELECT organization_id FROM tenants WHERE id = $1`, id).Scan(&orgID); err != nil {
 			t.Fatal(err)
 		}
 		inOrg := plan == PlanScale || plan == PlanEnterprise
@@ -95,7 +77,7 @@ func TestOrganizationBackfillMigrationPG(t *testing.T) {
 			t.Errorf("%s org id %q is not an org- id", plan, *orgID)
 		}
 		var name, primary string
-		if err := tx.QueryRow(ctx, `SELECT name, primary_workspace_id FROM organizations WHERE id = $1`, *orgID).Scan(&name, &primary); err != nil {
+		if err := db.QueryRow(ctx, `SELECT name, primary_workspace_id FROM organizations WHERE id = $1`, *orgID).Scan(&name, &primary); err != nil {
 			t.Fatal(err)
 		}
 		wantName := "bf-" + plan + "-" + stamp
@@ -105,7 +87,7 @@ func TestOrganizationBackfillMigrationPG(t *testing.T) {
 		if primary != id || name != wantName {
 			t.Errorf("%s org = (%q, primary %s), want (%q, %s)", plan, name, primary, wantName, id)
 		}
-		rows, err := tx.Query(ctx, `SELECT subject, role FROM organization_members WHERE organization_id = $1 ORDER BY subject`, *orgID)
+		rows, err := db.Query(ctx, `SELECT subject, role FROM organization_members WHERE organization_id = $1 ORDER BY subject`, *orgID)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -125,17 +107,6 @@ func TestOrganizationBackfillMigrationPG(t *testing.T) {
 			t.Errorf("%s org members = %v, want %v (an API key joins no org)", plan, got, want)
 		}
 	}
-	if _, err := tx.Exec(ctx, string(down)); err != nil {
-		t.Fatalf("0293 down after up: %v", err)
-	}
-	var orgs, privacy *string
-	if err := tx.QueryRow(ctx, `SELECT to_regclass('organizations')::text, (SELECT column_name::text FROM information_schema.columns WHERE table_name = 'tenants' AND column_name = 'privacy')`).Scan(&orgs, &privacy); err != nil {
-		t.Fatal(err)
-	}
-	if orgs != nil || privacy != nil {
-		t.Fatalf("down migration left organizations=%v tenants.privacy=%v", orgs, privacy)
-	}
-	_ = st
 }
 
 // orgFixture is a Scale workspace upgraded into an org by its creator.

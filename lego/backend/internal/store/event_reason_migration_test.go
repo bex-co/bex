@@ -93,36 +93,24 @@ func TestSupersededReasonMigrationPreservesVocabularyAndFacts(t *testing.T) {
 	}
 	rejected(EventReasonSuperseded)
 	migration("0138_service_event_superseded_reason.up.sql")
+	var kept int
+	if err := tx.QueryRow(ctx, `SELECT count(*) FROM service_event_facts WHERE source_key LIKE 'old-%'`).Scan(&kept); err != nil {
+		t.Fatal(err)
+	}
+	if kept != len(reasonCodes0138)-1 {
+		t.Fatalf("facts recorded before 0138 = %d, want %d", kept, len(reasonCodes0138)-1)
+	}
 	for _, reason := range reasonCodes0138 {
 		if err := insert("new-"+reason, reason); err != nil {
 			t.Fatalf("migrated vocabulary %q: %v", reason, err)
 		}
 	}
 	rejected("untyped-reason")
-	migration("0138_service_event_superseded_reason.down.sql")
-	var count int
-	if err := tx.QueryRow(ctx, `SELECT count(*) FROM service_event_facts`).Scan(&count); err != nil {
-		t.Fatal(err)
-	}
-	if want := 2*len(reasonCodes0138) - 1; count != want {
-		t.Fatalf("rollback retained %d facts, want %d", count, want)
-	}
-	var reason string
-	if err := tx.QueryRow(ctx, `SELECT reason_code FROM service_event_facts WHERE source_key=$1`, "new-"+EventReasonSuperseded).Scan(&reason); err != nil || reason != EventReasonSuperseded {
-		t.Fatalf("rollback erased superseded attribution: %q %v", reason, err)
-	}
-	if err := insert("old-binary-after-down", EventReasonSuperseded); err != nil {
-		t.Fatalf("rollback rejected existing producer vocabulary: %v", err)
-	}
-	rejected("untyped-reason")
-	// Re-upgrading after the non-lossy rollback remains safe with retained rows.
-	migration("0138_service_event_superseded_reason.up.sql")
 }
 
 // w4/m114: migration 0141 admits the cron-run failure reasons and adds the
 // exit_code / run_id columns. Only the reason CHECK and the new columns are
-// under test, so the fixture uses the 0043 fact type the 0138 test uses. Its rollback is non-lossy, so a fact written with
-// a cron reason survives a downgrade and the re-upgrade is safe.
+// under test, so the fixture uses the 0043 fact type the 0138 test uses.
 func TestCronRunReasonMigrationAdmitsFailureReasons(t *testing.T) {
 	uri := os.Getenv("BEX_TEST_DB_URI")
 	if uri == "" {
@@ -172,12 +160,4 @@ VALUES ($1,'app','server_failed',now(),$2,3,'crr-run')`, "cron-"+reason, reason)
 			t.Fatalf("0141 rejected %q: %v", reason, err)
 		}
 	}
-	migration("0141_cron_run_failure_reason.down.sql")
-	var exit int32
-	var runID, reason string
-	if err := tx.QueryRow(ctx, `SELECT exit_code, run_id, reason_code FROM service_event_facts WHERE source_key='cron-non_zero_exit'`).Scan(&exit, &runID, &reason); err != nil ||
-		exit != 3 || runID != "crr-run" || reason != EventReasonNonZeroExit {
-		t.Fatalf("rollback lost the cron failure fact: %d %q %q %v", exit, runID, reason, err)
-	}
-	migration("0141_cron_run_failure_reason.up.sql")
 }

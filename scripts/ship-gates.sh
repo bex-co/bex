@@ -63,7 +63,9 @@
 #      on the base (scripts/migration_order_guard.py). Blocks: a database
 #      already past that number, production included, skips it for good while
 #      every fresh CI database applies it (0283 landed below a live 0284, and
-#      the audit log answered 500 until a repair migration, w4/701).
+#      the audit log answered 500 until a repair migration, w4/701), or HEAD
+#      holds a `.down.sql`. Blocks: the schema only moves forward, and nothing
+#      runs a down migration (w22/m1224).
 #  11. A tracked shell script at HEAD passes a production credential in a
 #      curl header, user or request body argument
 #      (scripts/secret-argv-validate.sh), where `ps` shows it to every local

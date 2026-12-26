@@ -32,7 +32,7 @@ import (
 // completed/failed phase with no sandbox, a rehydrate orphaned in `resuming`
 // (the ags-dbdh96fsf6rc738q771g shape) is failed with its never-run turn
 // settled, a live plain Resume and ordinary rows are untouched, updated_at is
-// kept, and the down path restores columns and phases an older binary reads.
+// kept.
 func TestRetireAgentSessionHibernationMigration(t *testing.T) {
 	uri := os.Getenv("BEX_TEST_DB_URI")
 	if uri == "" {
@@ -157,23 +157,7 @@ func TestRetireAgentSessionHibernationMigration(t *testing.T) {
 	if n := countColumns(); n != 0 {
 		t.Errorf("%d hibernation columns survived the up migration", n)
 	}
-	if _, err := tx.Exec(ctx, `SAVEPOINT phase_check`); err != nil {
-		t.Fatal(err)
-	}
 	if _, err := tx.Exec(ctx, `UPDATE agent_sessions SET phase = 'hibernated' WHERE id = 'ags-done'`); err == nil {
 		t.Error("the phase check still admits 'hibernated'")
-	}
-	if _, err := tx.Exec(ctx, `ROLLBACK TO SAVEPOINT phase_check`); err != nil {
-		t.Fatal(err)
-	}
-
-	if _, err := tx.Exec(ctx, read("0162_retire_agent_session_hibernation.down.sql")); err != nil {
-		t.Fatalf("roll back migration 0162: %v", err)
-	}
-	if n := countColumns(); n != 6 {
-		t.Errorf("down migration restored %d of 6 hibernation columns", n)
-	}
-	if _, err := tx.Exec(ctx, `UPDATE agent_sessions SET phase = 'hibernated', snapshot_ref = 'x', pinned = true WHERE id = 'ags-done'`); err != nil {
-		t.Errorf("an older binary cannot write its hibernation state after the down migration: %v", err)
 	}
 }

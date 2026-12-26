@@ -186,17 +186,12 @@ func TestProjectionTombstonesPG(t *testing.T) {
 	})
 }
 
-// The migration's down half removes everything its up half adds, and the up
-// half applies again after it: run in a throwaway schema with just the two
-// tables the triggers hang on.
-func TestProjectionTombstonesMigrationRoundTrip(t *testing.T) {
+// The migration's triggers record a deleted service and a deleted workspace's
+// cascade: run in a throwaway schema with just the two tables they hang on.
+func TestProjectionTombstonesMigrationRecordsDeletes(t *testing.T) {
 	_, pool, _ := openDatastoreTestStore(t)
 	ctx := context.Background()
 	up, err := migrationsFS.ReadFile("migrations/0364_projection_tombstones.up.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
-	down, err := migrationsFS.ReadFile("migrations/0364_projection_tombstones.down.sql")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -235,35 +230,5 @@ func TestProjectionTombstonesMigrationRoundTrip(t *testing.T) {
 	}
 	if got := fmt.Sprint(tombstones(t)); got != "[app/srv-1 app/srv-2 workspace/tea-b]" {
 		t.Fatalf("tombstones after a delete and a cascade = %s", got)
-	}
-	if _, err := tx.Exec(ctx, string(down)); err != nil {
-		t.Fatalf("apply down: %v", err)
-	}
-	var leftovers int
-	if err := tx.QueryRow(ctx, `
-		SELECT (SELECT count(*) FROM pg_tables WHERE schemaname = 'migration_0364_tombstones' AND tablename = 'projection_tombstones')
-		     + (SELECT count(*) FROM pg_trigger WHERE tgname LIKE '%record_projection_tombstone')
-		     + (SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
-		        WHERE n.nspname = 'migration_0364_tombstones' AND p.proname = 'bex_record_projection_tombstone')`).Scan(&leftovers); err != nil {
-		t.Fatal(err)
-	}
-	// The public schema's own triggers stay: only this schema's must be gone.
-	var publicTriggers int
-	if err := tx.QueryRow(ctx, `
-		SELECT count(*) FROM pg_trigger tg JOIN pg_class c ON c.oid = tg.tgrelid JOIN pg_namespace n ON n.oid = c.relnamespace
-		WHERE tg.tgname LIKE '%record_projection_tombstone' AND n.nspname <> 'migration_0364_tombstones'`).Scan(&publicTriggers); err != nil {
-		t.Fatal(err)
-	}
-	if leftovers != publicTriggers {
-		t.Fatalf("down left %d objects of the migration behind", leftovers-publicTriggers)
-	}
-	if _, err := tx.Exec(ctx, string(up)); err != nil {
-		t.Fatalf("re-apply up: %v", err)
-	}
-	if _, err := tx.Exec(ctx, `DELETE FROM tenants WHERE id = 'tea-a'`); err != nil {
-		t.Fatal(err)
-	}
-	if got := fmt.Sprint(tombstones(t)); got != "[workspace/tea-a]" {
-		t.Fatalf("tombstones after re-applying up = %s", got)
 	}
 }

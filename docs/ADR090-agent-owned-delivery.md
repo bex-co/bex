@@ -220,7 +220,7 @@ These go away, end to end:
 
 | Removed | Why it is dead |
 | --- | --- |
-| Evidence surface: REST/GraphQL/MCP `evidence` field and the `evidence` column (down-migratable drop) | No renderer since w5/m65. The ADR051 transcript carries the narrative; the digest was lossy and mislabelled. |
+| Evidence surface: REST/GraphQL/MCP `evidence` field and the `evidence` column (dropped) | No renderer since w5/m65. The ADR051 transcript carries the narrative; the digest was lossy and mislabelled. |
 | Driver credential scrub, Git-object scan, secret-form (encoded) needles, redaction | Protects only the ADR062 placeholder. The agent can push mid-turn regardless (ADR084 #17). |
 | Standalone real-key driver mode (no model proxy) | The model proxy is mandatory (ADR062/ADR064). The mode existed only for a verify script. |
 | `POST /snapshot/scrub`, `bex-pre-snapshot`, the single-use snapshot grant | The OpenSandbox tenant key is never injected (ADR047 D2), and the Git and model credentials live in gateway proxies. The snapshot holds no live secret to scrub. |

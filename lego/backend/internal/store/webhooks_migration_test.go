@@ -47,10 +47,6 @@ func TestWebhookAttemptMigrationBackfillsAndGuardsEvidence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	down, err := migrationsFS.ReadFile("migrations/0084_webhook_attempts.down.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
 	tx, err := pool.Begin(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -195,21 +191,6 @@ func TestWebhookAttemptMigrationBackfillsAndGuardsEvidence(t *testing.T) {
 		UPDATE webhook_delivery_attempts SET response_body='rewritten'
 		WHERE id='whd-00000000000000000003'
 	`, "23514")
-
-	if _, err := tx.Exec(ctx, string(down)); err != nil {
-		t.Fatalf("apply lossy down: %v", err)
-	}
-	var childExists, compositeExists bool
-	if err := tx.QueryRow(ctx, `
-		SELECT to_regclass('webhook_delivery_attempts') IS NOT NULL,
-		       EXISTS (
-		           SELECT 1 FROM pg_constraint
-		           WHERE conname='webhook_deliveries_id_endpoint_uniq'
-		             AND conrelid='webhook_deliveries'::regclass
-		       )
-	`).Scan(&childExists, &compositeExists); err != nil || childExists || compositeExists {
-		t.Fatalf("down boundary = child:%v composite:%v err:%v", childExists, compositeExists, err)
-	}
 }
 
 // TestDiskEventTypeRenameMigration rewrites live webhook subscription filters

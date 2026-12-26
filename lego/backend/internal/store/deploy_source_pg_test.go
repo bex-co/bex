@@ -353,35 +353,6 @@ func TestPGDeploySourceRecordsAndSurvivesSourceSwitches(t *testing.T) {
 		t.Fatalf("ListDeploys source mismatch: d1=%q d2=%q promoted=%q repoC=%q prebuilt=%q",
 			byID[d1.ID].Repo, byID[d2.ID].Repo, byID[promotedGit.ID].Repo, byID[dRepoC.ID].Repo, byID[dPrebuilt.ID].Repo)
 	}
-
-	// 10. Migration 0342 applies cleanly down and back up (verified inside a
-	// rolled-back transaction so the shared test database is untouched).
-	downSQL, err := migrationsFS.ReadFile("migrations/0342_deploy_source.down.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
-	upSQL, err := migrationsFS.ReadFile("migrations/0342_deploy_source.up.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
-	tx, err := pool.Begin(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-	if _, err := tx.Exec(ctx, string(downSQL)); err != nil {
-		t.Fatalf("migration 0342 down: %v", err)
-	}
-	if _, err := tx.Exec(ctx, string(upSQL)); err != nil {
-		t.Fatalf("migration 0342 up: %v", err)
-	}
-	var reAddedRepo, reAddedBranch string
-	if err := tx.QueryRow(ctx, `SELECT repo, branch FROM deploys WHERE id = $1`, d2.ID).Scan(&reAddedRepo, &reAddedBranch); err != nil {
-		t.Fatalf("select after migration 0342 round-trip: %v", err)
-	}
-	if reAddedRepo != "" || reAddedBranch != "" {
-		t.Fatalf("re-added columns default = (%q, %q), want empty", reAddedRepo, reAddedBranch)
-	}
 }
 
 // w4/865: a deploy opened from a commit proves its repository is not empty,

@@ -20,7 +20,6 @@ import (
 	"context"
 	"errors"
 	"reflect"
-	"strings"
 	"testing"
 	"time"
 
@@ -120,20 +119,6 @@ func TestPGDeletedServiceRetainsRequestedDiskBilling(t *testing.T) {
 			newDisks, err := s.ListDisks(ctx, tenantID, recreated.ID)
 			if err != nil || len(newDisks) != 1 || newDisks[0].ID == disk.ID || newDisks[0].SizeGB != 1 {
 				t.Fatalf("replacement inherited deleted disk: %+v, err=%v", newDisks, err)
-			}
-			// Downgrade must refuse rather than cascade away retained financial history.
-			down, err := migrationsFS.ReadFile("migrations/0175_disk_billing_retention.down.sql")
-			if err != nil {
-				t.Fatal(err)
-			}
-			tx, err := s.Pool.Begin(ctx)
-			if err != nil {
-				t.Fatal(err)
-			}
-			_, err = tx.Exec(ctx, string(down))
-			_ = tx.Rollback(ctx)
-			if err == nil || !strings.Contains(err.Error(), "retained disk billing history") {
-				t.Fatalf("downgrade = %v, want explicit financial-history refusal", err)
 			}
 		})
 	}

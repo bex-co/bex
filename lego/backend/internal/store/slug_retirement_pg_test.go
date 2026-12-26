@@ -119,8 +119,7 @@ func TestPGADeletedServicesSlugIsNeverMintedAgain(t *testing.T) {
 // creation name from usage_retired_resources and the last shown name from
 // resource_display_names. A live service's display name, a build source
 // carrier's and a name that is no DNS label are not retired slugs. Every later
-// insert into apps is recorded, whichever release wrote it, and the down
-// migration removes all of it.
+// insert into apps is recorded, whichever release wrote it.
 func TestServiceSlugsMigrationBackfill(t *testing.T) {
 	uri := os.Getenv("BEX_TEST_DB_URI")
 	if uri == "" {
@@ -133,10 +132,6 @@ func TestServiceSlugsMigrationBackfill(t *testing.T) {
 	}
 	defer pool.Close()
 	up, err := migrationsFS.ReadFile("migrations/0278_service_slugs.up.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
-	down, err := migrationsFS.ReadFile("migrations/0278_service_slugs.down.sql")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -184,16 +179,5 @@ func TestServiceSlugsMigrationBackfill(t *testing.T) {
 	}
 	if want := []string{"api-ab12", "cron", "static-site", "web", "worker"}; !slices.Equal(got, want) {
 		t.Errorf("service_slugs after 0278 = %v, want %v", got, want)
-	}
-	if _, err := tx.Exec(ctx, string(down)); err != nil {
-		t.Fatalf("roll back 0278: %v", err)
-	}
-	var left bool
-	if err := tx.QueryRow(ctx, `SELECT to_regclass('service_slugs') IS NOT NULL OR to_regprocedure('bex_record_service_slug()') IS NOT NULL
-		OR EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid = 'apps'::regclass AND tgname = 'apps_record_service_slug')`).Scan(&left); err != nil {
-		t.Fatal(err)
-	}
-	if left {
-		t.Error("the down migration left the ledger, its function or its trigger behind")
 	}
 }

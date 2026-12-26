@@ -19,44 +19,25 @@ package store
 import (
 	"context"
 	"errors"
-	"os"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/jackc/pgx/v5"
 
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
-	"github.com/bex-co/bex/lego/backend/internal/testenv"
 )
 
-func TestObjectStorageMetersMigrationRoundTrip(t *testing.T) {
-	uri := os.Getenv("BEX_TEST_DB_URI")
-	if uri == "" {
-		testenv.Skip(t, "BEX_TEST_DB_URI not set")
-	}
-	if err := Migrate(uri); err != nil {
-		t.Fatal(err)
-	}
+// Migration 0274 admits the object storage meters and adds gb_remainder.
+func TestObjectStorageMetersMigrationAdmitsTheMeters(t *testing.T) {
 	ctx := context.Background()
-	pool, err := pgxpool.New(ctx, uri)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer pool.Close()
+	pool := newReplayTestStore(t).Pool
 	tx, err := pool.Begin(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	read := func(name string) string {
-		raw, err := migrationsFS.ReadFile("migrations/" + name)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return string(raw)
-	}
 	hasColumn := func() bool {
 		var ok bool
 		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM information_schema.columns
@@ -82,12 +63,6 @@ func TestObjectStorageMetersMigrationRoundTrip(t *testing.T) {
 			VALUES ($1, $1, $2, 'object_storage', '2026-01-01', 1)`, ws, kind)
 		return err == nil
 	}
-	exec := func(sql string) {
-		t.Helper()
-		if _, err := tx.Exec(ctx, sql); err != nil {
-			t.Fatal(err)
-		}
-	}
 	kinds := []string{"object_storage_gb_seconds", "object_storage_ingress_bytes", "object_storage_egress_bytes"}
 
 	for _, k := range kinds {
@@ -100,29 +75,6 @@ func TestObjectStorageMetersMigrationRoundTrip(t *testing.T) {
 	}
 	if !hasColumn() {
 		t.Fatal("0274 left object_storage_usage without gb_remainder")
-	}
-
-	exec(read("0274_object_storage_meters.down.sql"))
-	for _, k := range kinds {
-		if accepts(k) {
-			t.Fatalf("the down migration left usage_hourly accepting %s", k)
-		}
-	}
-	if !accepts("sandbox_snapshot_gb_seconds") {
-		t.Fatal("the down migration narrowed the kind list below 0227's")
-	}
-	if hasColumn() {
-		t.Fatal("the down migration left gb_remainder behind")
-	}
-
-	exec(read("0274_object_storage_meters.up.sql"))
-	for _, k := range kinds {
-		if !accepts(k) {
-			t.Fatalf("the up migration did not restore %s after a down", k)
-		}
-	}
-	if !hasColumn() {
-		t.Fatal("the up migration did not restore gb_remainder")
 	}
 }
 
@@ -678,64 +630,23 @@ func TestObjectStorageEgressSinceSumsEveryWorkspaceFromTheGivenHour(t *testing.T
 	}
 }
 
-// TestEgressSumHasAnIndexAndItsDownMigrationRemovesIt: the month-to-date egress
-// gauge reads one kind across workspaces by window every minute on every
-// replica, and no other usage_hourly index serves that (0275). The index is
-// partial, so it holds only the egress rows, and the sum can be answered from it.
-func TestEgressSumHasAnIndexAndItsDownMigrationRemovesIt(t *testing.T) {
-	uri := os.Getenv("BEX_TEST_DB_URI")
-	if uri == "" {
-		testenv.Skip(t, "BEX_TEST_DB_URI not set")
-	}
-	if err := Migrate(uri); err != nil {
-		t.Fatal(err)
-	}
+// TestEgressSumHasAnIndex: the month-to-date egress gauge reads one kind
+// across workspaces by window every minute on every replica, and no other
+// usage_hourly index serves that (0275). The index is partial, so it holds only
+// the egress rows, and the sum can be answered from it.
+func TestEgressSumHasAnIndex(t *testing.T) {
 	ctx := context.Background()
-	pool, err := pgxpool.New(ctx, uri)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer pool.Close()
-	tx, err := pool.Begin(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
+	pool := newReplayTestStore(t).Pool
 	const name = "usage_hourly_object_storage_egress_idx"
-	exists := func() bool {
-		t.Helper()
-		var ok bool
-		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_indexes WHERE tablename = 'usage_hourly' AND indexname = $1)`, name).Scan(&ok); err != nil {
-			t.Fatal(err)
-		}
-		return ok
-	}
-	read := func(file string) string {
-		raw, err := migrationsFS.ReadFile("migrations/" + file)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return string(raw)
-	}
-	if !exists() {
-		t.Fatal("0275 left no index for the egress sum")
-	}
 	var def string
-	if err := tx.QueryRow(ctx, `SELECT indexdef FROM pg_indexes WHERE indexname = $1`, name).Scan(&def); err != nil {
+	if err := pool.QueryRow(ctx, `SELECT indexdef FROM pg_indexes WHERE tablename = 'usage_hourly' AND indexname = $1`, name).Scan(&def); errors.Is(err, pgx.ErrNoRows) {
+		t.Fatal("0275 left no index for the egress sum")
+	} else if err != nil {
 		t.Fatal(err)
 	}
 	for _, want := range []string{"window_start", "INCLUDE (quantity)", "object_storage_egress_bytes", "object_storage"} {
 		if !strings.Contains(def, want) {
 			t.Errorf("the index is %q, want it to name %q", def, want)
 		}
-	}
-	if _, err := tx.Exec(ctx, read("0275_object_storage_egress_index.down.sql")); err != nil {
-		t.Fatal(err)
-	}
-	if exists() {
-		t.Fatal("the down migration left the index")
-	}
-	if _, err := tx.Exec(ctx, read("0275_object_storage_egress_index.up.sql")); err != nil || !exists() {
-		t.Fatalf("the up migration did not restore the index after a down: %v", err)
 	}
 }

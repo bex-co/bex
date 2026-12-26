@@ -1,16 +1,16 @@
 # w22 · m1224 — A backend migration is one file: the down migrations are gone
 
-**Worker:** worker22 **Goal:** nobody writes, tests or reviews SQL that production never runs. **Status:** todo (t001, t002 and t003 written and kept in the stash `loopx/w22/m1224`, not yet run against Postgres; t005's name comparison and guard mutation check done; nothing shipped)
+**Worker:** worker22 **Goal:** nobody writes, tests or reviews SQL that production never runs. **Status:** todo (t001 to t005 done; t006 waits for a production pin that carries them)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | Take the rollback half out of the migration tests | 1h15m | — |
-| [t002](t002.md) | Delete the down files, and refuse a new one | 25m | t001 |
-| [t003](t003.md) | Update ADR078, `/land` and the comments that describe pairs | 20m | t002 |
-| [t004](t004.md) | Simplify | 10m | t003 |
-| [t005](t005.md) | Test coverage | 15m | t003 |
+| [t001](done/t001.md) | Take the rollback half out of the migration tests — **DONE** | 1h15m | — |
+| [t002](done/t002.md) | Delete the down files, and refuse a new one — **DONE** | 25m | t001 |
+| [t003](done/t003.md) | Update ADR078, `/land` and the comments that describe pairs — **DONE** | 20m | t002 |
+| [t004](done/t004.md) | Simplify — **DONE** | 10m | t003 |
+| [t005](done/t005.md) | Test coverage — **DONE** | 15m | t003 |
 | [t006](t006.md) | Closeout | 10m | t004, t005 |
 
 Total: **6 tasks, ~2h35m**.

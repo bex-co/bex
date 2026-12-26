@@ -95,9 +95,8 @@ func TestPGPlanChangesKeepThePITRFloor(t *testing.T) {
 }
 
 // Migration 0290 adds the nullable column without touching existing rows (a
-// workspace from before it reads as having no kept floor), and its down path
-// removes it.
-func TestWorkspacePITRVisibleFromMigrationAppliesAndRollsBack(t *testing.T) {
+// workspace from before it reads as having no kept floor).
+func TestWorkspacePITRVisibleFromMigrationKeepsExistingWorkspaces(t *testing.T) {
 	uri := os.Getenv("BEX_TEST_DB_URI")
 	if uri == "" {
 		testenv.Skip(t, "BEX_TEST_DB_URI not set")
@@ -110,10 +109,6 @@ func TestWorkspacePITRVisibleFromMigrationAppliesAndRollsBack(t *testing.T) {
 	defer pool.Close()
 
 	up, err := migrationsFS.ReadFile("migrations/0290_workspace_pitr_visible_from.up.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
-	down, err := migrationsFS.ReadFile("migrations/0290_workspace_pitr_visible_from.down.sql")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -139,21 +134,5 @@ func TestWorkspacePITRVisibleFromMigrationAppliesAndRollsBack(t *testing.T) {
 	}
 	if visibleFrom != nil {
 		t.Errorf("a workspace from before 0290 keeps floor %s, want NULL", visibleFrom)
-	}
-	if _, err := tx.Exec(ctx, string(down)); err != nil {
-		t.Fatalf("roll back migration 0290: %v", err)
-	}
-	var stillThere bool
-	if err := tx.QueryRow(ctx, `
-		SELECT EXISTS (
-			SELECT 1 FROM information_schema.columns
-			WHERE table_schema='migration_0290_pitr_visible_from'
-			  AND table_name='tenants'
-			  AND column_name='pitr_visible_from'
-		)`).Scan(&stillThere); err != nil {
-		t.Fatal(err)
-	}
-	if stillThere {
-		t.Error("pitr_visible_from survived the down migration")
 	}
 }

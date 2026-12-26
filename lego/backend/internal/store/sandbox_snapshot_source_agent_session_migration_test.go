@@ -98,15 +98,6 @@ func TestSnapshotSourceAgentSessionMigrationBackfills(t *testing.T) {
 			t.Errorf("%s source_agent_session_id = %q, want %q", id, got, want)
 		}
 	}
-	// Idempotent, and its rollback removes the column.
+	// Idempotent.
 	migration("0418_sandbox_snapshot_source_agent_session.up.sql")
-	migration("0418_sandbox_snapshot_source_agent_session.down.sql")
-	var columns int
-	if err := tx.QueryRow(ctx, `SELECT count(*) FROM information_schema.columns
-		WHERE table_schema = 'migration_0418_snapshot_source_agent_session' AND table_name = 'sandbox_snapshots' AND column_name = 'source_agent_session_id'`).Scan(&columns); err != nil {
-		t.Fatal(err)
-	}
-	if columns != 0 {
-		t.Error("the down migration left source_agent_session_id")
-	}
 }

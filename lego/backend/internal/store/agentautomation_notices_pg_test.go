@@ -323,39 +323,59 @@ func TestPGAutomationNotifyEmailIsStored(t *testing.T) {
 }
 
 // The migration's backfill: runs settled before it are not mailed, except a
-// started run whose session is still working.
-func TestAgentAutomationNotificationsMigrationRoundTrip(t *testing.T) {
+// started run whose session is still working; a run still claimed has not
+// settled. Run on stand-ins for the tables 0236 reads.
+func TestAgentAutomationNotificationsMigrationBackfill(t *testing.T) {
 	uri := os.Getenv("BEX_TEST_DB_URI")
 	if uri == "" {
 		testenv.Skip(t, "BEX_TEST_DB_URI not set")
 	}
-	f := newNoticeFixture(t, "automation-notify-migration")
-	finished := f.settle(AutomationRunStarted, "completed")
-	working := f.settle(AutomationRunStarted, "running")
-	f.settle(AutomationRunFailedCreate, "")
 	ctx := context.Background()
-	read := func(name string) string {
-		raw, err := migrationsFS.ReadFile("migrations/" + name)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return string(raw)
+	pool, err := pgxpool.New(ctx, uri)
+	if err != nil {
+		t.Fatal(err)
 	}
-	tx, err := f.pool.Begin(ctx)
+	defer pool.Close()
+	tx, err := pool.Begin(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	exec := func(sql string) {
+	exec := func(sql string, args ...any) {
 		t.Helper()
-		if _, err := tx.Exec(ctx, sql); err != nil {
+		if _, err := tx.Exec(ctx, sql, args...); err != nil {
 			t.Fatal(err)
 		}
 	}
-	exec(read("0236_agent_automation_notifications.down.sql"))
-	exec(read("0236_agent_automation_notifications.up.sql"))
+	exec(`CREATE SCHEMA migration_0236_automation_notifications;
+		SET LOCAL search_path TO migration_0236_automation_notifications;
+		CREATE TABLE agent_automations (id text PRIMARY KEY, paused_reason text, updated_at timestamptz NOT NULL DEFAULT now());
+		CREATE TABLE agent_sessions (id text PRIMARY KEY, phase text NOT NULL);
+		CREATE TABLE agent_automation_runs (automation_id text NOT NULL, fire_at timestamptz NOT NULL, outcome text NOT NULL,
+			session_id text, settled_at timestamptz, PRIMARY KEY (automation_id, fire_at));
+		CREATE TABLE push_notifications (event_type text, resource_kind text, resource_id text, deep_link text,
+			CONSTRAINT push_notifications_event_type_check CHECK (true),
+			CONSTRAINT push_notifications_resource_check CHECK (true),
+			CONSTRAINT push_notifications_deep_link_check CHECK (true));
+		INSERT INTO agent_automations (id) VALUES ('aut-notify');
+		INSERT INTO agent_sessions VALUES ('ags-finished', 'completed'), ('ags-working', 'running');`)
+	for i, run := range []struct{ outcome, session string }{
+		{AutomationRunStarted, "ags-finished"},
+		{AutomationRunStarted, "ags-working"},
+		{AutomationRunFailedCreate, ""},
+		{AutomationRunClaimed, ""},
+	} {
+		exec(`INSERT INTO agent_automation_runs (automation_id, fire_at, outcome, session_id, settled_at)
+			VALUES ('aut-notify', $1, $2, NULLIF($3, ''), CASE WHEN $2 <> 'claimed' THEN now() END)`,
+			time.Date(2026, 11, 1, 0, i, 0, 0, time.UTC), run.outcome, run.session)
+	}
+	sql, err := migrationsFS.ReadFile("migrations/0236_agent_automation_notifications.up.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	exec(string(sql))
 	pending := map[string]bool{}
-	rows, err := tx.Query(ctx, `SELECT coalesce(session_id, outcome) FROM agent_automation_runs WHERE automation_id=$1 AND notified_at IS NULL`, f.a.ID)
+	rows, err := tx.Query(ctx, `SELECT coalesce(session_id, outcome) FROM agent_automation_runs WHERE notified_at IS NULL`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -367,15 +387,13 @@ func TestAgentAutomationNotificationsMigrationRoundTrip(t *testing.T) {
 		pending[key] = true
 	}
 	rows.Close()
-	if len(pending) != 1 || !pending[working] || pending[finished] {
-		t.Fatalf("after the backfill, pending runs = %v, want only the working session %s", pending, working)
+	if len(pending) != 2 || !pending["ags-working"] || !pending[AutomationRunClaimed] {
+		t.Fatalf("after the backfill, pending runs = %v, want only the working session and the claimed run", pending)
 	}
 	var notify string
-	if err := tx.QueryRow(ctx, `SELECT notify_email FROM agent_automations WHERE id=$1`, f.a.ID).Scan(&notify); err != nil || notify != AutomationNotifyOnFailure {
+	if err := tx.QueryRow(ctx, `SELECT notify_email FROM agent_automations WHERE id='aut-notify'`).Scan(&notify); err != nil || notify != AutomationNotifyOnFailure {
 		t.Fatalf("backfilled notify_email = %q err=%v", notify, err)
 	}
-	exec(read("0236_agent_automation_notifications.down.sql"))
-	exec(read("0236_agent_automation_notifications.up.sql"))
 }
 
 // notify_include_final_response (ADR101 D7, Devin's include_final_response) is
@@ -411,36 +429,38 @@ func TestPGAutomationNotifyIncludeFinalResponseIsStored(t *testing.T) {
 	}
 }
 
-// Migration 0447 adds the column with false for every existing automation, and
-// its down migration removes it.
-func TestAgentAutomationFinalResponseMigrationRoundTrip(t *testing.T) {
+// Migration 0447 adds the column with false for every existing automation.
+func TestAgentAutomationFinalResponseMigrationDefaultsExistingAutomations(t *testing.T) {
 	uri := os.Getenv("BEX_TEST_DB_URI")
 	if uri == "" {
 		testenv.Skip(t, "BEX_TEST_DB_URI not set")
 	}
-	f := newNoticeFixture(t, "automation-final-response-migration")
 	ctx := context.Background()
-	row := f.a
-	row.NotifyIncludeFinalResponse = true
-	if _, err := f.s.UpdateAgentAutomation(ctx, row, row.Version); err != nil {
+	pool, err := pgxpool.New(ctx, uri)
+	if err != nil {
 		t.Fatal(err)
 	}
-	tx, err := f.pool.Begin(ctx)
+	defer pool.Close()
+	tx, err := pool.Begin(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	for _, name := range []string{"0447_agent_automation_final_response.down.sql", "0447_agent_automation_final_response.up.sql"} {
-		raw, err := migrationsFS.ReadFile("migrations/" + name)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := tx.Exec(ctx, string(raw)); err != nil {
-			t.Fatalf("%s: %v", name, err)
-		}
+	if _, err := tx.Exec(ctx, `CREATE SCHEMA migration_0447_final_response;
+		SET LOCAL search_path TO migration_0447_final_response;
+		CREATE TABLE agent_automations (id text PRIMARY KEY);
+		INSERT INTO agent_automations VALUES ('aut-existing');`); err != nil {
+		t.Fatal(err)
+	}
+	sql, err := migrationsFS.ReadFile("migrations/0447_agent_automation_final_response.up.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(ctx, string(sql)); err != nil {
+		t.Fatalf("0447: %v", err)
 	}
 	var include bool
-	if err := tx.QueryRow(ctx, `SELECT notify_include_final_response FROM agent_automations WHERE id=$1`, f.a.ID).Scan(&include); err != nil || include {
+	if err := tx.QueryRow(ctx, `SELECT notify_include_final_response FROM agent_automations WHERE id='aut-existing'`).Scan(&include); err != nil || include {
 		t.Fatalf("after the migration an existing automation includes the final response = %v err=%v, want false", include, err)
 	}
 }

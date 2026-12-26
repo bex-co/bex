@@ -458,44 +458,15 @@ func TestSandboxGroupBrokeredBackfill(t *testing.T) {
 			t.Errorf("%s: brokered_at = %s, want %s", id, got.UTC().Format(time.RFC3339), w)
 		}
 	}
-	down, err := migrationsFS.ReadFile("migrations/0453_sandbox_group_brokered.down.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
-	exec(string(down))
-	var n int
-	if err := tx.QueryRow(ctx, `SELECT count(*) FROM information_schema.columns
-		WHERE table_schema = 'migration_0453_brokered' AND table_name = 'sandbox_groups' AND column_name = 'brokered_at'`).Scan(&n); err != nil {
-		t.Fatal(err)
-	}
-	if n != 0 {
-		t.Fatal("the down migration left brokered_at")
-	}
 }
 
-func TestSandboxGroupCredentialsMigrationDownUpPG(t *testing.T) {
-	uri := os.Getenv("BEX_TEST_DB_URI")
-	if uri == "" {
-		testenv.Skip(t, "BEX_TEST_DB_URI not set")
-	}
-	if err := Migrate(uri); err != nil {
-		t.Fatal(err)
-	}
+// Migration 0318 creates the credential tables and the groups' fingerprint salt.
+func TestSandboxGroupCredentialsMigrationCreatesItsSchemaPG(t *testing.T) {
 	ctx := context.Background()
-	pool, err := pgxpool.New(ctx, uri)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer pool.Close()
-	tx, err := pool.Begin(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-
+	pool := newReplayTestStore(t).Pool
 	hasTable := func(name string) bool {
 		var n int
-		if err := tx.QueryRow(ctx, `SELECT count(*) FROM information_schema.tables
+		if err := pool.QueryRow(ctx, `SELECT count(*) FROM information_schema.tables
 			WHERE table_schema = current_schema() AND table_name = $1`, name).Scan(&n); err != nil {
 			t.Fatal(err)
 		}
@@ -503,34 +474,14 @@ func TestSandboxGroupCredentialsMigrationDownUpPG(t *testing.T) {
 	}
 	hasSaltCol := func() bool {
 		var n int
-		if err := tx.QueryRow(ctx, `SELECT count(*) FROM information_schema.columns
+		if err := pool.QueryRow(ctx, `SELECT count(*) FROM information_schema.columns
 			WHERE table_schema = current_schema() AND table_name = 'sandbox_groups' AND column_name = 'credential_fingerprint_salt'`).Scan(&n); err != nil {
 			t.Fatal(err)
 		}
 		return n == 1
 	}
-	readMigration := func(name string) string {
-		raw, err := migrationsFS.ReadFile("migrations/" + name)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return string(raw)
-	}
-
 	if !hasTable("sandbox_group_credentials") || !hasTable("sandbox_group_credential_versions") || !hasSaltCol() {
 		t.Fatal("0318 schema objects missing after Migrate")
-	}
-	if _, err := tx.Exec(ctx, readMigration("0318_sandbox_group_credentials.down.sql")); err != nil {
-		t.Fatalf("down migration: %v", err)
-	}
-	if hasTable("sandbox_group_credentials") || hasTable("sandbox_group_credential_versions") || hasSaltCol() {
-		t.Fatal("down migration left 0318 schema objects behind")
-	}
-	if _, err := tx.Exec(ctx, readMigration("0318_sandbox_group_credentials.up.sql")); err != nil {
-		t.Fatalf("up migration reapply: %v", err)
-	}
-	if !hasTable("sandbox_group_credentials") || !hasTable("sandbox_group_credential_versions") || !hasSaltCol() {
-		t.Fatal("up migration reapply did not restore 0318 schema objects")
 	}
 }
 

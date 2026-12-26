@@ -155,15 +155,6 @@ func TestSandboxRecordAgentSessionMigrationBackfills(t *testing.T) {
 			t.Errorf("%s/%s agent session = %q, want %q", key[0], key[1], got, want)
 		}
 	}
-	// Idempotent, and its rollback removes the column.
+	// Idempotent.
 	migration("0402_sandbox_record_agent_session.up.sql")
-	migration("0402_sandbox_record_agent_session.down.sql")
-	var columns int
-	if err := tx.QueryRow(ctx, `SELECT count(*) FROM information_schema.columns
-		WHERE table_schema = 'migration_0402_sandbox_record_agent_session' AND table_name = 'sandbox_records' AND column_name = 'agent_session_id'`).Scan(&columns); err != nil {
-		t.Fatal(err)
-	}
-	if columns != 0 {
-		t.Error("the down migration left agent_session_id")
-	}
 }

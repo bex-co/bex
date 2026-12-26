@@ -149,10 +149,10 @@ func TestCreateAppMintsCronJobPrefixAndMigration0419PG(t *testing.T) {
 	}
 }
 
-// TestMigration0419CronJobServiceIDsUpDown exercises 0419 up and down inside an
-// isolated schema transaction so push_notifications accepts crn- after up,
-// still refuses malformed/wrong-kind ids, and rolls back cleanly.
-func TestMigration0419CronJobServiceIDsUpDown(t *testing.T) {
+// TestMigration0419AdmitsCronJobServiceIDs applies 0419 inside an isolated
+// schema transaction: push_notifications accepts crn- after it and still
+// refuses malformed ids.
+func TestMigration0419AdmitsCronJobServiceIDs(t *testing.T) {
 	uri := os.Getenv("BEX_TEST_DB_URI")
 	if uri == "" {
 		testenv.Skip(t, "BEX_TEST_DB_URI not set")
@@ -165,10 +165,6 @@ func TestMigration0419CronJobServiceIDsUpDown(t *testing.T) {
 	defer pool.Close()
 
 	up, err := migrationsFS.ReadFile("migrations/0419_cron_job_service_ids.up.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
-	down, err := migrationsFS.ReadFile("migrations/0419_cron_job_service_ids.down.sql")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -238,12 +234,4 @@ func TestMigration0419CronJobServiceIDsUpDown(t *testing.T) {
 		t.Fatalf("srv rejected after 0419 up: %v", err)
 	}
 	rejects("short crn after 0419 up", insertBadCron)
-
-	if _, err := tx.Exec(ctx, string(down)); err != nil {
-		t.Fatalf("apply 0419 down: %v", err)
-	}
-	rejects("crn after 0419 down", insertCron)
-	if _, err := tx.Exec(ctx, insertSrv); err != nil {
-		t.Fatalf("srv rejected after 0419 down: %v", err)
-	}
 }

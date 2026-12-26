@@ -186,14 +186,12 @@ func TestWebhookAttemptsAccountCleanupPreservesEvidencePG(t *testing.T) {
 	}
 }
 
-func TestWebhookRequesterAnonymizationMigrationRoundTripPG(t *testing.T) {
+// Migration 0134 lets account cleanup anonymize who requested a delivery
+// attempt, and nothing else about it.
+func TestWebhookRequesterAnonymizationMigrationPG(t *testing.T) {
 	st := newReplayTestStore(t)
 	ctx := context.Background()
 	up, err := migrationsFS.ReadFile("migrations/0134_webhook_requester_anonymization.up.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
-	down, err := migrationsFS.ReadFile("migrations/0134_webhook_requester_anonymization.down.sql")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -225,15 +223,13 @@ func TestWebhookRequesterAnonymizationMigrationRoundTripPG(t *testing.T) {
 	`); err != nil {
 		t.Fatal(err)
 	}
-	first, second := ids.New(ids.WebhookDelivery), ids.New(ids.WebhookDelivery)
-	for _, id := range []string{first, second} {
-		if _, err := tx.Exec(ctx, `
-			INSERT INTO webhook_delivery_attempts
-			    (id, notification_id, endpoint_id, attempt_number, status, origin,
-			     requested_by, idempotency_key, available_at, sent_at, status_code, response_body)
-			VALUES ($1,$1,'endpoint',1,'delivered','manual','departing',$1,now(),now(),202,'evidence')`, id); err != nil {
-			t.Fatal(err)
-		}
+	id := ids.New(ids.WebhookDelivery)
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO webhook_delivery_attempts
+		    (id, notification_id, endpoint_id, attempt_number, status, origin,
+		     requested_by, idempotency_key, available_at, sent_at, status_code, response_body)
+		VALUES ($1,$1,'endpoint',1,'delivered','manual','departing',$1,now(),now(),202,'evidence')`, id); err != nil {
+		t.Fatal(err)
 	}
 	reject := func(query string, args ...any) {
 		t.Helper()
@@ -250,24 +246,14 @@ func TestWebhookRequesterAnonymizationMigrationRoundTripPG(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	reject(`UPDATE webhook_delivery_attempts SET requested_by='deleted:recorded', future_evidence='rewritten' WHERE id=$1`, first)
-	if _, err := tx.Exec(ctx, `UPDATE webhook_delivery_attempts SET requested_by='deleted:recorded' WHERE id=$1`, first); err != nil {
+	reject(`UPDATE webhook_delivery_attempts SET requested_by='deleted:recorded', future_evidence='rewritten' WHERE id=$1`, id)
+	if _, err := tx.Exec(ctx, `UPDATE webhook_delivery_attempts SET requested_by='deleted:recorded' WHERE id=$1`, id); err != nil {
 		t.Fatalf("anonymize after up: %v", err)
 	}
-	if _, err := tx.Exec(ctx, string(down)); err != nil {
-		t.Fatalf("rollback 0134: %v", err)
-	}
-	reject(`UPDATE webhook_delivery_attempts SET requested_by='deleted:recorded' WHERE id=$1`, second)
-	reject(`UPDATE webhook_delivery_attempts SET response_body='rewritten' WHERE id=$1`, first)
-	if _, err := tx.Exec(ctx, string(up)); err != nil {
-		t.Fatalf("reapply 0134: %v", err)
-	}
-	if _, err := tx.Exec(ctx, `UPDATE webhook_delivery_attempts SET requested_by='deleted:recorded' WHERE id=$1`, second); err != nil {
-		t.Fatalf("anonymize after reapply: %v", err)
-	}
+	reject(`UPDATE webhook_delivery_attempts SET response_body='rewritten' WHERE id=$1`, id)
 	var preserved int
 	if err := tx.QueryRow(ctx, `SELECT count(*) FROM webhook_delivery_attempts
-		WHERE requested_by='deleted:recorded' AND response_body='evidence' AND future_evidence='preserved'`).Scan(&preserved); err != nil || preserved != 2 {
-		t.Fatalf("round trip evidence: rows=%d err=%v", preserved, err)
+		WHERE requested_by='deleted:recorded' AND response_body='evidence' AND future_evidence='preserved'`).Scan(&preserved); err != nil || preserved != 1 {
+		t.Fatalf("anonymized evidence: rows=%d err=%v", preserved, err)
 	}
 }

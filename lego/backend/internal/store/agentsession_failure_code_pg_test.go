@@ -148,7 +148,7 @@ func TestPGAgentSessionFailureCode(t *testing.T) {
 // TestAgentSessionFailureReasonCodeMigration pins migration 0144 (w5/m132):
 // sessions refused for sandbox capacity before it are coded, whether the
 // sentence sits in failure_reason or, before w5/m80, in status. Every other
-// row stays uncoded, and the down path drops the column.
+// row stays uncoded.
 func TestAgentSessionFailureReasonCodeMigration(t *testing.T) {
 	uri := os.Getenv("BEX_TEST_DB_URI")
 	if uri == "" {
@@ -161,10 +161,6 @@ func TestAgentSessionFailureReasonCodeMigration(t *testing.T) {
 	}
 	defer pool.Close()
 	up, err := migrationsFS.ReadFile("migrations/0144_agent_session_failure_reason_code.up.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
-	down, err := migrationsFS.ReadFile("migrations/0144_agent_session_failure_reason_code.down.sql")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -203,16 +199,5 @@ func TestAgentSessionFailureReasonCodeMigration(t *testing.T) {
 		if got != code {
 			t.Errorf("%s failure_reason_code = %q, want %q", id, got, code)
 		}
-	}
-	if _, err := tx.Exec(ctx, string(down)); err != nil {
-		t.Fatalf("roll back migration 0144: %v", err)
-	}
-	var columns int
-	if err := tx.QueryRow(ctx, `SELECT count(*) FROM information_schema.columns
-		WHERE table_schema = 'migration_0144_failure_reason_code' AND column_name = 'failure_reason_code'`).Scan(&columns); err != nil {
-		t.Fatal(err)
-	}
-	if columns != 0 {
-		t.Error("the down migration left failure_reason_code in place")
 	}
 }

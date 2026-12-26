@@ -21,68 +21,26 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgxpool"
-
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
-	"github.com/bex-co/bex/lego/backend/internal/testenv"
 )
 
-func TestObjectStorageMigrationRoundTrip(t *testing.T) {
-	uri := os.Getenv("BEX_TEST_DB_URI")
-	if uri == "" {
-		testenv.Skip(t, "BEX_TEST_DB_URI not set")
-	}
-	if err := Migrate(uri); err != nil {
-		t.Fatal(err)
-	}
+// Migration 0273 creates the bucket and usage tables and the live-name index.
+func TestObjectStorageMigrationCreatesItsTables(t *testing.T) {
 	ctx := context.Background()
-	pool, err := pgxpool.New(ctx, uri)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer pool.Close()
-	tx, err := pool.Begin(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-	read := func(name string) string {
-		raw, err := migrationsFS.ReadFile("migrations/" + name)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return string(raw)
-	}
-	exists := func(rel string) bool {
+	pool := newReplayTestStore(t).Pool
+	for _, rel := range []string{"object_buckets", "object_storage_usage", "object_buckets_live_name"} {
 		var ok bool
-		if err := tx.QueryRow(ctx, `SELECT to_regclass($1) IS NOT NULL`, rel).Scan(&ok); err != nil {
+		if err := pool.QueryRow(ctx, `SELECT to_regclass($1) IS NOT NULL`, rel).Scan(&ok); err != nil {
 			t.Fatal(err)
 		}
-		return ok
-	}
-	exec := func(sql string) {
-		t.Helper()
-		if _, err := tx.Exec(ctx, sql); err != nil {
-			t.Fatal(err)
+		if !ok {
+			t.Fatalf("0273 left %s out", rel)
 		}
-	}
-
-	if !exists("object_buckets") || !exists("object_storage_usage") || !exists("object_buckets_live_name") {
-		t.Fatal("0273 left its tables or the live-name index out")
-	}
-	exec(read("0273_object_storage.down.sql"))
-	if exists("object_buckets") || exists("object_storage_usage") {
-		t.Fatal("the down migration left a table behind")
-	}
-	exec(read("0273_object_storage.up.sql"))
-	if !exists("object_buckets") || !exists("object_storage_usage") || !exists("object_buckets_live_name") {
-		t.Fatal("the up migration did not recreate the tables after a down")
 	}
 }
 
@@ -489,55 +447,16 @@ func TestObjectBucketDeleteShutsOutAPutUntilItDecides(t *testing.T) {
 
 // ADR112 D3: the location hint a Cloudflare-shaped bucket create asked for was
 // the only content of object_buckets.location_hint (w21/m500). Migration 0309
-// drops it once no replica reads it; its down migration restores the column for
-// a rollback to a binary that still does.
-func TestObjectBucketsLocationHintColumnIsDroppedAndComesBackOnADown(t *testing.T) {
-	uri := os.Getenv("BEX_TEST_DB_URI")
-	if uri == "" {
-		testenv.Skip(t, "BEX_TEST_DB_URI not set")
-	}
-	if err := Migrate(uri); err != nil {
-		t.Fatal(err)
-	}
+// drops it once no replica reads it.
+func TestObjectBucketsLocationHintColumnIsDropped(t *testing.T) {
 	ctx := context.Background()
-	pool, err := pgxpool.New(ctx, uri)
-	if err != nil {
+	pool := newReplayTestStore(t).Pool
+	var n int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM information_schema.columns
+		WHERE table_schema = current_schema() AND table_name = 'object_buckets' AND column_name = 'location_hint'`).Scan(&n); err != nil {
 		t.Fatal(err)
 	}
-	defer pool.Close()
-	tx, err := pool.Begin(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-	hasColumn := func() bool {
-		var n int
-		if err := tx.QueryRow(ctx, `SELECT count(*) FROM information_schema.columns
-			WHERE table_schema = current_schema() AND table_name = 'object_buckets' AND column_name = 'location_hint'`).Scan(&n); err != nil {
-			t.Fatal(err)
-		}
-		return n == 1
-	}
-	read := func(name string) string {
-		raw, err := migrationsFS.ReadFile("migrations/" + name)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return string(raw)
-	}
-	if hasColumn() {
+	if n != 0 {
 		t.Fatal("object_buckets.location_hint still exists after 0309")
-	}
-	if _, err := tx.Exec(ctx, read("0309_object_buckets_drop_location_hint.down.sql")); err != nil {
-		t.Fatal(err)
-	}
-	if !hasColumn() {
-		t.Fatal("the down migration did not restore object_buckets.location_hint")
-	}
-	if _, err := tx.Exec(ctx, read("0309_object_buckets_drop_location_hint.up.sql")); err != nil {
-		t.Fatal(err)
-	}
-	if hasColumn() {
-		t.Fatal("the up migration did not drop object_buckets.location_hint again")
 	}
 }

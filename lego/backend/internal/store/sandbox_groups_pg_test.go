@@ -26,8 +26,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5"
-
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
 )
 
@@ -893,8 +891,7 @@ func TestDeletingAnEnvironmentKeepsItsSandboxGroupsPG(t *testing.T) {
 
 // w22/m412: the database refuses a group in an environment that does not exist,
 // and the migration declares the column as nullable, ON DELETE SET NULL, with a
-// partial index that holds only the placed groups. It reverts and reapplies
-// cleanly (the transaction rolls both directions back).
+// partial index that holds only the placed groups.
 func TestSandboxGroupEnvironmentMigrationPG(t *testing.T) {
 	ctx := context.Background()
 	st := openLifecyclePG(t)
@@ -907,66 +904,21 @@ func TestSandboxGroupEnvironmentMigrationPG(t *testing.T) {
 		t.Fatalf("a refused create left %d groups", len(list))
 	}
 
-	up, err := migrationsFS.ReadFile("migrations/0270_sandbox_group_environment.up.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
-	down, err := migrationsFS.ReadFile("migrations/0270_sandbox_group_environment.down.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
-	tx, err := st.Pool.Begin(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-	column := func() (exists bool, nullable string) {
-		t.Helper()
-		err := tx.QueryRow(ctx, `SELECT true, is_nullable FROM information_schema.columns
-			WHERE table_schema = current_schema() AND table_name = 'sandbox_groups' AND column_name = 'environment_id'`).Scan(&exists, &nullable)
-		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-			t.Fatal(err)
-		}
-		return exists, nullable
-	}
-	index := func() (def string, exists bool) {
-		t.Helper()
-		err := tx.QueryRow(ctx, `SELECT indexdef FROM pg_indexes
-			WHERE schemaname = current_schema() AND tablename = 'sandbox_groups' AND indexname = 'sandbox_groups_environment_idx'`).Scan(&def)
-		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-			t.Fatal(err)
-		}
-		return def, err == nil
-	}
-	if exists, _ := column(); !exists {
-		t.Fatal("Migrate left sandbox_groups without environment_id")
-	}
-
-	// Down removes the column and its index; up restores them, and it is the
-	// freshly applied up that is checked, not whatever this database was
-	// migrated with earlier.
-	if _, err := tx.Exec(ctx, string(down)); err != nil {
-		t.Fatalf("revert migration 0270: %v", err)
-	}
-	if exists, _ := column(); exists {
-		t.Fatal("environment_id is still there after the down migration")
-	}
-	if def, exists := index(); exists {
-		t.Fatalf("index %q is still there after the down migration", def)
-	}
-	if _, err := tx.Exec(ctx, string(up)); err != nil {
-		t.Fatalf("reapply migration 0270: %v", err)
-	}
-	if exists, nullable := column(); !exists || nullable != "YES" {
-		t.Fatalf("sandbox_groups.environment_id exists=%v nullable=%q after the up migration, want a nullable column", exists, nullable)
+	var nullable string
+	if err := st.Pool.QueryRow(ctx, `SELECT is_nullable FROM information_schema.columns
+		WHERE table_schema = current_schema() AND table_name = 'sandbox_groups' AND column_name = 'environment_id'`).Scan(&nullable); err != nil || nullable != "YES" {
+		t.Fatalf("sandbox_groups.environment_id nullable = %q (%v), want a nullable column", nullable, err)
 	}
 	var onDelete string
-	if err := tx.QueryRow(ctx, `SELECT c.confdeltype::text FROM pg_constraint c
+	if err := st.Pool.QueryRow(ctx, `SELECT c.confdeltype::text FROM pg_constraint c
 		WHERE c.conrelid = 'sandbox_groups'::regclass AND c.contype = 'f' AND c.confrelid = 'environments'::regclass`).Scan(&onDelete); err != nil || onDelete != "n" {
 		t.Fatalf("foreign key to environments has ON DELETE %q (%v), want SET NULL (n)", onDelete, err)
 	}
-	if def, exists := index(); !exists || !strings.Contains(def, "(environment_id)") || !strings.Contains(def, "WHERE (environment_id IS NOT NULL)") {
-		t.Fatalf("index = %q, want a partial index on environment_id IS NOT NULL", def)
+	var def string
+	if err := st.Pool.QueryRow(ctx, `SELECT indexdef FROM pg_indexes
+		WHERE schemaname = current_schema() AND tablename = 'sandbox_groups' AND indexname = 'sandbox_groups_environment_idx'`).Scan(&def); err != nil ||
+		!strings.Contains(def, "(environment_id)") || !strings.Contains(def, "WHERE (environment_id IS NOT NULL)") {
+		t.Fatalf("index = %q (%v), want a partial index on environment_id IS NOT NULL", def, err)
 	}
 }
 

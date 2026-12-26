@@ -34,7 +34,7 @@ import (
 // each org's Google login flag into its allowed login methods without
 // changing what any org enforces: {google} where the flag was on, {} where it
 // was off. The CHECK admits only the four sorted subsets of {google, pwd},
-// and the down migration puts the flag back.
+// and 0386 drops the flag without changing any org's methods.
 func TestOrganizationAllowedLoginMethodsMigrationKeepsEveryOrgsRequirement(t *testing.T) {
 	uri := os.Getenv("BEX_TEST_DB_URI")
 	if uri == "" {
@@ -148,30 +148,6 @@ func TestOrganizationAllowedLoginMethodsMigrationKeepsEveryOrgsRequirement(t *te
 		if !exists || !slices.Equal(before, after) {
 			t.Errorf("%s allows %v after 0386 up, want %v", id, after, before)
 		}
-	}
-
-	assertLegacyFlags := func(stage string) {
-		t.Helper()
-		wantFlags := map[string]bool{"org-google": true, "org-none": false, "org-2fa": true, "org-both": false}
-		for id, wantFlag := range wantFlags {
-			var flag bool
-			err := tx.QueryRow(ctx, `SELECT require_google_login FROM organizations WHERE id = $1`, id).Scan(&flag)
-			if err != nil || flag != wantFlag {
-				t.Errorf("%s require_google_login after %s = %v, err = %v, want %v", id, stage, flag, err, wantFlag)
-			}
-		}
-	}
-	migration("0386_drop_organization_require_google_login.down.sql")
-	assertLegacyFlags("0386 down")
-	if err := exec(`UPDATE organizations SET require_google_login = NOT require_google_login`); err != nil {
-		t.Fatal(err)
-	}
-	migration("0373_organization_allowed_login_methods.down.sql")
-	assertLegacyFlags("0373 down")
-	var columns int
-	if err := tx.QueryRow(ctx, `SELECT count(*) FROM information_schema.columns
-		WHERE table_schema = 'migration_0373_login_methods' AND column_name IN ('allowed_login_methods', 'login_methods_from', 'login_methods_to')`).Scan(&columns); err != nil || columns != 0 {
-		t.Fatalf("columns left after down = %d, %v", columns, err)
 	}
 }
 

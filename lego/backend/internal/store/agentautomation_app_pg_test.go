@@ -25,9 +25,8 @@ import (
 )
 
 // Account cleanup moves an automation's recorded app and its consent marker to
-// the same deleted marker, so the two still match, and rolling migration 0435
-// back keeps an app_disconnected automation paused.
-func TestAgentAutomationAppCleanupAndMigrationPG(t *testing.T) {
+// the same deleted marker, so the two still match.
+func TestAgentAutomationAppCleanupPG(t *testing.T) {
 	s := newReplayTestStore(t)
 	ctx := context.Background()
 	tenant, err := s.CreateTenant(ctx, "automation-app", PlanPro)
@@ -57,29 +56,5 @@ func TestAgentAutomationAppCleanupAndMigrationPG(t *testing.T) {
 	}
 	if at, revoked, err := s.OAuthRevokedAt(ctx, a.App.Subject, a.App.ClientID); err != nil || !revoked || at.Before(app.AuthorizedAt) {
 		t.Fatalf("consent marker after cleanup = %v %v %v", at, revoked, err)
-	}
-
-	if _, err := s.SetAgentAutomationPaused(ctx, a.ID, true, AutomationPausedAppDisconnected); err != nil {
-		t.Fatal(err)
-	}
-	tx, err := s.Pool.Begin(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-	for _, step := range []string{"down", "up"} {
-		sql, err := migrationsFS.ReadFile("migrations/0435_agent_automation_app." + step + ".sql")
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := tx.Exec(ctx, string(sql)); err != nil {
-			t.Fatalf("%s: %v", step, err)
-		}
-		var enabled bool
-		var reason string
-		if err := tx.QueryRow(ctx, `SELECT enabled, paused_reason FROM agent_automations WHERE id=$1`, a.ID).Scan(&enabled, &reason); err != nil ||
-			enabled || reason != AutomationPausedTemplateInvalid {
-			t.Fatalf("after %s: enabled=%v reason=%q %v", step, enabled, reason, err)
-		}
 	}
 }

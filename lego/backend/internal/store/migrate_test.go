@@ -37,7 +37,7 @@ import (
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
-func TestDomainClaimMigrationRoundTrip(t *testing.T) {
+func TestDomainClaimMigrationVerifiesExistingDomains(t *testing.T) {
 	uri := os.Getenv("BEX_TEST_DB_URI")
 	if uri == "" {
 		testenv.Skip(t, "BEX_TEST_DB_URI not set")
@@ -49,10 +49,6 @@ func TestDomainClaimMigrationRoundTrip(t *testing.T) {
 	}
 	defer pool.Close()
 	up, err := migrationsFS.ReadFile("migrations/0086_domain_claim_state.up.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
-	down, err := migrationsFS.ReadFile("migrations/0086_domain_claim_state.down.sql")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -99,28 +95,12 @@ func TestDomainClaimMigrationRoundTrip(t *testing.T) {
 	if _, err := tx.Exec(ctx, `INSERT INTO domains (id, app_id, host, claim_state, challenge) VALUES ('new', 'app', 'pending.example.com', 'pending', 'proof')`); err != nil {
 		t.Fatalf("insert pending row: %v", err)
 	}
-	if _, err := tx.Exec(ctx, `SAVEPOINT before_unsafe_down`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := tx.Exec(ctx, string(down)); err == nil {
-		t.Fatal("0086 down migration accepted a pending claim")
-	}
-	if _, err := tx.Exec(ctx, `ROLLBACK TO SAVEPOINT before_unsafe_down`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := tx.Exec(ctx, `DELETE FROM domains WHERE claim_state = 'pending'`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := tx.Exec(ctx, string(down)); err != nil {
-		t.Fatalf("safe 0086 rollback: %v", err)
-	}
 }
 
-// TestCLIRefreshMigrationRoundTrip applies and rolls back 0082 in an isolated
-// schema against real Postgres. It also guards the credential boundary: the
-// request key is fixed-width bytea and no raw inbound refresh-token column
-// exists.
-func TestCLIRefreshMigrationRoundTrip(t *testing.T) {
+// TestCLIRefreshMigrationKeepsNoRawToken applies 0082 in an isolated schema
+// against real Postgres and guards the credential boundary: the request key is
+// fixed-width bytea and no raw inbound refresh-token column exists.
+func TestCLIRefreshMigrationKeepsNoRawToken(t *testing.T) {
 	uri := os.Getenv("BEX_TEST_DB_URI")
 	if uri == "" {
 		testenv.Skip(t, "BEX_TEST_DB_URI not set")
@@ -133,10 +113,6 @@ func TestCLIRefreshMigrationRoundTrip(t *testing.T) {
 	defer pool.Close()
 
 	up, err := migrationsFS.ReadFile("migrations/0082_cli_refresh_idempotency.up.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
-	down, err := migrationsFS.ReadFile("migrations/0082_cli_refresh_idempotency.down.sql")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -168,23 +144,6 @@ func TestCLIRefreshMigrationRoundTrip(t *testing.T) {
 	}
 	if hashColumns != 1 || rawTokenColumns != 0 {
 		t.Fatalf("0082 columns: hash(bytea)=%d raw-token=%d, want 1 and 0", hashColumns, rawTokenColumns)
-	}
-
-	if _, err := tx.Exec(ctx, string(down)); err != nil {
-		t.Fatalf("roll back 0082: %v", err)
-	}
-	var remains bool
-	if err := tx.QueryRow(ctx, `
-		SELECT EXISTS (
-			SELECT 1 FROM information_schema.tables
-			WHERE table_schema = 'migration_0082_roundtrip'
-			  AND table_name = 'cli_refresh_idempotency'
-		)
-	`).Scan(&remains); err != nil {
-		t.Fatal(err)
-	}
-	if remains {
-		t.Fatal("0082 down migration left cli_refresh_idempotency behind")
 	}
 }
 
@@ -380,7 +339,8 @@ func TestDeployLifecycleMigrationBackfillsOldRows(t *testing.T) {
 	}
 }
 
-func TestDeployOverlapQueueMigrationPreservesActiveOnDown(t *testing.T) {
+// Migration 0080 lets one app hold an active deploy and a queued one at once.
+func TestDeployOverlapQueueMigrationAdmitsAQueuedDeployBesideTheActiveOne(t *testing.T) {
 	uri := os.Getenv("BEX_TEST_DB_URI")
 	if uri == "" {
 		testenv.Skip(t, "BEX_TEST_DB_URI not set")
@@ -395,10 +355,6 @@ func TestDeployOverlapQueueMigrationPreservesActiveOnDown(t *testing.T) {
 	up, err := migrationsFS.ReadFile("migrations/0080_deploy_overlap_queue.up.sql")
 	if err != nil {
 		t.Fatalf("read up migration: %v", err)
-	}
-	down, err := migrationsFS.ReadFile("migrations/0080_deploy_overlap_queue.down.sql")
-	if err != nil {
-		t.Fatalf("read down migration: %v", err)
 	}
 	tx, err := pool.Begin(ctx)
 	if err != nil {
@@ -432,21 +388,6 @@ func TestDeployOverlapQueueMigrationPreservesActiveOnDown(t *testing.T) {
 	`); err != nil {
 		t.Fatalf("active plus queued should satisfy new indexes: %v", err)
 	}
-	if _, err := tx.Exec(ctx, string(down)); err != nil {
-		t.Fatalf("apply down migration: %v", err)
-	}
-
-	var activeStatus, queuedStatus string
-	var queuedFinished *time.Time
-	if err := tx.QueryRow(ctx, `SELECT status FROM deploys WHERE id = 'dep-active'`).Scan(&activeStatus); err != nil {
-		t.Fatal(err)
-	}
-	if err := tx.QueryRow(ctx, `SELECT status, finished_at FROM deploys WHERE id = 'dep-queued'`).Scan(&queuedStatus, &queuedFinished); err != nil {
-		t.Fatal(err)
-	}
-	if activeStatus != DeployQueued || queuedStatus != DeployCanceled || queuedFinished == nil {
-		t.Fatalf("down-migrated active/queued = %q / %q finished=%v, want queued-active / canceled+finished", activeStatus, queuedStatus, queuedFinished)
-	}
 }
 
 func TestAgentSessionTurnPersistenceMigrationBackfillsRecoverableIntent(t *testing.T) {
@@ -463,10 +404,6 @@ func TestAgentSessionTurnPersistenceMigrationBackfillsRecoverableIntent(t *testi
 	up, err := migrationsFS.ReadFile("migrations/0081_agent_session_turn_persistence.up.sql")
 	if err != nil {
 		t.Fatalf("read up migration: %v", err)
-	}
-	down, err := migrationsFS.ReadFile("migrations/0081_agent_session_turn_persistence.down.sql")
-	if err != nil {
-		t.Fatalf("read down migration: %v", err)
 	}
 	tx, err := pool.Begin(ctx)
 	if err != nil {
@@ -522,17 +459,8 @@ func TestAgentSessionTurnPersistenceMigrationBackfillsRecoverableIntent(t *testi
 	if len(indexes) != 3 || indexes[0] != 0 || indexes[1] != 1 || indexes[2] != 0 {
 		t.Fatalf("turn-local backfill indexes=%v, want [0 1 0]", indexes)
 	}
-	if _, err := tx.Exec(ctx, `SAVEPOINT duplicate_part_index`); err != nil {
-		t.Fatal(err)
-	}
 	if _, err := tx.Exec(ctx, `INSERT INTO agent_session_transcripts (session_id, seq, turn, part_index, part) VALUES ('ags-steered', 10, 2, 0, '{}')`); err == nil {
 		t.Fatal("turn-local transcript identity accepted a duplicate part index")
-	}
-	if _, err := tx.Exec(ctx, `ROLLBACK TO SAVEPOINT duplicate_part_index`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := tx.Exec(ctx, string(down)); err != nil {
-		t.Fatalf("apply down migration: %v", err)
 	}
 }
 
@@ -551,10 +479,6 @@ func TestServiceEventIndexMigrationBackfillsAndMaintainsEverySource(t *testing.T
 	up, err := migrationsFS.ReadFile("migrations/0083_service_event_index.up.sql")
 	if err != nil {
 		t.Fatalf("read up migration: %v", err)
-	}
-	down, err := migrationsFS.ReadFile("migrations/0083_service_event_index.down.sql")
-	if err != nil {
-		t.Fatalf("read down migration: %v", err)
 	}
 	tx, err := pool.Begin(ctx)
 	if err != nil {
@@ -712,10 +636,6 @@ func TestServiceEventIndexMigrationBackfillsAndMaintainsEverySource(t *testing.T
 	if err := tx.QueryRow(ctx, `SELECT count(*) FROM service_event_index WHERE source='audit' AND source_row_id='aud-new-kv'`).Scan(&kvEntries); err != nil || kvEntries != 0 {
 		t.Fatalf("deleted audit index rows = %d (err %v), want 0", kvEntries, err)
 	}
-
-	if _, err := tx.Exec(ctx, string(down)); err != nil {
-		t.Fatalf("apply down migration: %v", err)
-	}
 }
 
 func TestEnvironmentAllowListMigrationNormalizesLegacyRows(t *testing.T) {
@@ -781,9 +701,9 @@ func TestEnvironmentAllowListMigrationNormalizesLegacyRows(t *testing.T) {
 	}
 }
 
-// TestPaymentMethodBoundMigrationAppliesAndRollsBack verifies the isolated
-// ADR046 schema change in both directions against real Postgres.
-func TestPaymentMethodBoundMigrationAppliesAndRollsBack(t *testing.T) {
+// TestPaymentMethodBoundMigrationAddsTheMarker verifies the isolated ADR046
+// schema change against real Postgres.
+func TestPaymentMethodBoundMigrationAddsTheMarker(t *testing.T) {
 	uri := os.Getenv("BEX_TEST_DB_URI")
 	if uri == "" {
 		testenv.Skip(t, "BEX_TEST_DB_URI not set")
@@ -796,10 +716,6 @@ func TestPaymentMethodBoundMigrationAppliesAndRollsBack(t *testing.T) {
 	defer pool.Close()
 
 	up, err := migrationsFS.ReadFile("migrations/0058_payment_method_bound.up.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
-	down, err := migrationsFS.ReadFile("migrations/0058_payment_method_bound.down.sql")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -829,27 +745,15 @@ func TestPaymentMethodBoundMigrationAppliesAndRollsBack(t *testing.T) {
 		)`).Scan(&exists); err != nil || !exists {
 		t.Fatalf("column after up exists=%v err=%v", exists, err)
 	}
-	if _, err := tx.Exec(ctx, string(down)); err != nil {
-		t.Fatalf("roll back migration 0058: %v", err)
-	}
-	if err := tx.QueryRow(ctx, `
-		SELECT EXISTS (
-			SELECT 1 FROM information_schema.columns
-			WHERE table_schema='migration_0058_payment_marker'
-			  AND table_name='billing_provider_mappings'
-			  AND column_name='payment_method_bound_at'
-		)`).Scan(&exists); err != nil || exists {
-		t.Fatalf("column after down exists=%v err=%v", exists, err)
-	}
 }
 
-// TestPushDatastoreEventsMigrationRoundTrips applies and rolls back 0109 in an
+// TestPushDatastoreEventsMigrationAdmitsDatastoreRows applies 0109 in an
 // isolated schema. m78 shipped its lifecycle events without widening the
 // persisted CHECK and the integration test caught it at enqueue time, so the
-// probe here is a real INSERT in each direction rather than a catalog lookup:
-// after up, a datastore-routed row is accepted; after down, the same row is
-// rejected while a service row still lands.
-func TestPushDatastoreEventsMigrationRoundTrips(t *testing.T) {
+// probe here is a real INSERT on each side of the migration rather than a
+// catalog lookup: before it a datastore-routed row is rejected, after it the
+// same row is accepted and a service row still lands.
+func TestPushDatastoreEventsMigrationAdmitsDatastoreRows(t *testing.T) {
 	uri := os.Getenv("BEX_TEST_DB_URI")
 	if uri == "" {
 		testenv.Skip(t, "BEX_TEST_DB_URI not set")
@@ -862,10 +766,6 @@ func TestPushDatastoreEventsMigrationRoundTrips(t *testing.T) {
 	defer pool.Close()
 
 	up, err := migrationsFS.ReadFile("migrations/0109_push_datastore_events.up.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
-	down, err := migrationsFS.ReadFile("migrations/0109_push_datastore_events.down.sql")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -947,24 +847,6 @@ func TestPushDatastoreEventsMigrationRoundTrips(t *testing.T) {
 	if _, err := tx.Exec(ctx, insertService); err != nil {
 		t.Fatalf("service row rejected after 0109: %v", err)
 	}
-
-	if _, err := tx.Exec(ctx, string(down)); err != nil {
-		t.Fatalf("roll back migration 0109: %v", err)
-	}
-	var remaining int
-	if err := tx.QueryRow(ctx,
-		`SELECT count(*) FROM push_notifications WHERE resource_kind IN ('database', 'keyValue')`).Scan(&remaining); err != nil {
-		t.Fatal(err)
-	}
-	if remaining != 0 {
-		t.Fatalf("%d datastore rows survived the down migration — the narrowed CHECK could not have been restored", remaining)
-	}
-	for name, statement := range datastoreRows {
-		rejects(name+" after the down migration", statement)
-	}
-	if _, err := tx.Exec(ctx, insertService); err != nil {
-		t.Fatalf("service row rejected after the down migration: %v", err)
-	}
 }
 
 // TestMigrationNumbersAreUnique guards against a bug class that has bitten
@@ -999,8 +881,8 @@ func TestMigrationNumbersAreUnique(t *testing.T) {
 	numberRE := regexp.MustCompile(`^(\d+)_`)
 	seen := map[string]string{} // version -> the first filename that claimed it
 	for _, e := range entries {
-		// Each migration is a .up/.down PAIR sharing one version by design —
-		// count the version once per migration, not once per file.
+		// A migration is one .up.sql file: the schema only moves forward, and
+		// scripts/migration_order_guard.py refuses a .down.sql.
 		if !strings.HasSuffix(e.Name(), ".up.sql") {
 			continue
 		}
@@ -1031,29 +913,8 @@ func TestMigrationNumbersAreUnique(t *testing.T) {
 // back), then the real Migrate() must leave a row recorded with its origin
 // readable through the audit log.
 func TestAuditOriginReachesADatabaseThatSkipped0283(t *testing.T) {
-	uri := os.Getenv("BEX_TEST_DB_URI")
-	if uri == "" {
-		testenv.Skip(t, "BEX_TEST_DB_URI not set")
-	}
 	ctx := context.Background()
-	dbURI := throwawayDatabase(t, ctx, uri)
-
-	src, err := iofs.New(migrationsFS, "migrations")
-	if err != nil {
-		t.Fatal(err)
-	}
-	m, err := migrate.NewWithSourceInstance("iofs", src, pgx5URL(dbURI))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := m.Migrate(282); err != nil {
-		t.Fatalf("migrate to 0282: %v", err)
-	}
-	pool, err := pgxpool.New(ctx, dbURI)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(pool.Close)
+	pool, m := databaseAt(t, ctx, 282)
 	up0284, err := migrationsFS.ReadFile("migrations/0284_cron_minimum.up.sql")
 	if err != nil {
 		t.Fatal(err)
@@ -1068,7 +929,7 @@ func TestAuditOriginReachesADatabaseThatSkipped0283(t *testing.T) {
 		t.Fatalf("close migrate: %v, %v", srcErr, dbErr)
 	}
 
-	if err := Migrate(dbURI); err != nil {
+	if err := Migrate(pool.Config().ConnString()); err != nil {
 		t.Fatalf("Migrate() past 284: %v", err)
 	}
 	st := &PGStore{Pool: pool}
@@ -1087,6 +948,38 @@ func TestAuditOriginReachesADatabaseThatSkipped0283(t *testing.T) {
 	if len(rows) != 1 || rows[0].SourceIP != "198.51.100.23" || rows[0].UserAgent != "render-cli/2.27.0" {
 		t.Fatalf("audit rows = %+v, want one from 198.51.100.23 / render-cli/2.27.0", rows)
 	}
+}
+
+// databaseAt migrates a throwaway database to version and returns a pool on
+// it and the migrator. A test of a migration's backfill seeds rows there the
+// way the schema stood before the migration, then applies it with
+// m.Migrate(version + 1): the schema only moves forward, so the shared test
+// database cannot go back to that state.
+func databaseAt(t *testing.T, ctx context.Context, version uint) (*pgxpool.Pool, *migrate.Migrate) {
+	t.Helper()
+	uri := os.Getenv("BEX_TEST_DB_URI")
+	if uri == "" {
+		testenv.Skip(t, "BEX_TEST_DB_URI not set")
+	}
+	dbURI := throwawayDatabase(t, ctx, uri)
+	src, err := iofs.New(migrationsFS, "migrations")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := migrate.NewWithSourceInstance("iofs", src, pgx5URL(dbURI))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = m.Close() })
+	if err := m.Migrate(version); err != nil {
+		t.Fatalf("migrate to %04d: %v", version, err)
+	}
+	pool, err := pgxpool.New(ctx, dbURI)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	return pool, m
 }
 
 // throwawayDatabase creates an empty database beside the one uri names, drops
@@ -1124,20 +1017,12 @@ func TestBlueprintPathDefaultMigrationUsesCanonicalRenderFilename(t *testing.T) 
 	if !strings.Contains(string(up), "ALTER COLUMN path SET DEFAULT 'render.yaml'") {
 		t.Fatalf("Blueprint path migration = %q, want render.yaml default", up)
 	}
-	down, err := migrationsFS.ReadFile("migrations/0068_blueprint_render_yaml_default.down.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(down), "ALTER COLUMN path SET DEFAULT 'bex.yml'") {
-		t.Fatalf("Blueprint path down migration = %q, want legacy default restoration", down)
-	}
 }
 
-// TestCLITelemetryBexVersionMigrationAppliesAndRollsBack pins migration 0116
-// in both directions: the column lands with a safe default so existing rows
-// stay valid (an unmodified upstream CLI sends no header), and the down path
-// removes it cleanly.
-func TestCLITelemetryBexVersionMigrationAppliesAndRollsBack(t *testing.T) {
+// TestCLITelemetryBexVersionMigrationKeepsExistingRows pins migration 0116: the
+// column lands with a safe default so existing rows stay valid (an unmodified
+// upstream CLI sends no header).
+func TestCLITelemetryBexVersionMigrationKeepsExistingRows(t *testing.T) {
 	uri := os.Getenv("BEX_TEST_DB_URI")
 	if uri == "" {
 		testenv.Skip(t, "BEX_TEST_DB_URI not set")
@@ -1150,10 +1035,6 @@ func TestCLITelemetryBexVersionMigrationAppliesAndRollsBack(t *testing.T) {
 	defer pool.Close()
 
 	up, err := migrationsFS.ReadFile("migrations/0116_cli_telemetry_bex_version.up.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
-	down, err := migrationsFS.ReadFile("migrations/0116_cli_telemetry_bex_version.down.sql")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1182,29 +1063,12 @@ func TestCLITelemetryBexVersionMigrationAppliesAndRollsBack(t *testing.T) {
 	if existing != "" {
 		t.Errorf("pre-existing row bex_version = %q, want the empty default", existing)
 	}
-	if _, err := tx.Exec(ctx, string(down)); err != nil {
-		t.Fatalf("roll back migration 0116: %v", err)
-	}
-	var stillThere bool
-	if err := tx.QueryRow(ctx, `
-		SELECT EXISTS (
-			SELECT 1 FROM information_schema.columns
-			WHERE table_schema='migration_0116_bex_version'
-			  AND table_name='cli_telemetry_events'
-			  AND column_name='bex_version'
-		)`).Scan(&stillThere); err != nil {
-		t.Fatal(err)
-	}
-	if stillThere {
-		t.Error("bex_version survived the down migration")
-	}
 }
 
-// TestProductActivitySurfaceMigrationAppliesAndRollsBack pins migration 0117 in
-// both directions: rows written before the column existed stay valid and read
-// as unknown, the CHECK refuses anything outside the closed set, and the down
-// path removes it cleanly.
-func TestProductActivitySurfaceMigrationAppliesAndRollsBack(t *testing.T) {
+// TestProductActivitySurfaceMigrationReadsOldRowsAsUnknown pins migration
+// 0117: rows written before the column existed stay valid and read as unknown,
+// and the CHECK refuses anything outside the closed set.
+func TestProductActivitySurfaceMigrationReadsOldRowsAsUnknown(t *testing.T) {
 	uri := os.Getenv("BEX_TEST_DB_URI")
 	if uri == "" {
 		testenv.Skip(t, "BEX_TEST_DB_URI not set")
@@ -1217,10 +1081,6 @@ func TestProductActivitySurfaceMigrationAppliesAndRollsBack(t *testing.T) {
 	defer pool.Close()
 
 	up, err := migrationsFS.ReadFile("migrations/0117_product_activity_surface.up.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
-	down, err := migrationsFS.ReadFile("migrations/0117_product_activity_surface.down.sql")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1264,42 +1124,17 @@ func TestProductActivitySurfaceMigrationAppliesAndRollsBack(t *testing.T) {
 	if !watermarked {
 		t.Error("surface_started_at watermark was not added")
 	}
-	// The closed set is enforced by the database, not only by the recorder. The
-	// savepoint keeps the expected failure from poisoning the transaction the
-	// down-migration check still needs.
-	if _, err := tx.Exec(ctx, `SAVEPOINT check_probe`); err != nil {
-		t.Fatal(err)
-	}
+	// The closed set is enforced by the database, not only by the recorder.
 	if _, err := tx.Exec(ctx, `INSERT INTO product_activity_events VALUES ('created:srv-bad', 'srv-bad', 'tenant-chosen')`); err == nil {
 		t.Error("an out-of-set surface was accepted; the CHECK constraint is not enforcing the closed set")
 	}
-	if _, err := tx.Exec(ctx, `ROLLBACK TO SAVEPOINT check_probe`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := tx.Exec(ctx, string(down)); err != nil {
-		t.Fatalf("roll back migration 0117: %v", err)
-	}
-	var stillThere bool
-	if err := tx.QueryRow(ctx, `
-		SELECT EXISTS (
-			SELECT 1 FROM information_schema.columns
-			WHERE table_schema='migration_0117_surface'
-			  AND table_name='product_activity_events'
-			  AND column_name='surface'
-		)`).Scan(&stillThere); err != nil {
-		t.Fatal(err)
-	}
-	if stillThere {
-		t.Error("surface survived the down migration")
-	}
 }
 
-// TestProductActivityExtendedProductsMigrationAppliesAndRollsBack pins
-// migration 0291 (ADR113 D7) in both directions: the up path admits agent
-// sessions, automations and sandboxes and the 'automation' surface while still
-// refusing anything outside the closed sets, and the down path drops the facts
-// the older sets cannot hold before restoring them.
-func TestProductActivityExtendedProductsMigrationAppliesAndRollsBack(t *testing.T) {
+// TestProductActivityExtendedProductsMigrationAdmitsTheNewProducts pins
+// migration 0291 (ADR113 D7): it admits agent sessions, automations and
+// sandboxes and the 'automation' surface while still refusing anything outside
+// the closed sets.
+func TestProductActivityExtendedProductsMigrationAdmitsTheNewProducts(t *testing.T) {
 	uri := os.Getenv("BEX_TEST_DB_URI")
 	if uri == "" {
 		testenv.Skip(t, "BEX_TEST_DB_URI not set")
@@ -1311,10 +1146,6 @@ func TestProductActivityExtendedProductsMigrationAppliesAndRollsBack(t *testing.
 	}
 	defer pool.Close()
 	up, err := migrationsFS.ReadFile("migrations/0291_product_activity_extended_products.up.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
-	down, err := migrationsFS.ReadFile("migrations/0291_product_activity_extended_products.down.sql")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1361,37 +1192,12 @@ func TestProductActivityExtendedProductsMigrationAppliesAndRollsBack(t *testing.
 			t.Fatal(err)
 		}
 	}
-
-	if _, err := tx.Exec(ctx, string(down)); err != nil {
-		t.Fatalf("roll back migration 0291: %v", err)
-	}
-	var kept string
-	if err := tx.QueryRow(ctx, `SELECT string_agg(source_key || '=' || surface, ' ' ORDER BY source_key) FROM product_activity_events`).Scan(&kept); err != nil {
-		t.Fatal(err)
-	}
-	// Only the hosting facts survive, and one the older surface set cannot
-	// name reads as the honest unknown rather than blocking the rollback.
-	if kept != "created:bld-1=dashboard created:srv-1=cli created:srv-3=unknown" {
-		t.Errorf("rows after the down migration = %q, want the hosting facts with automation read as unknown", kept)
-	}
-	if _, err := tx.Exec(ctx, `SAVEPOINT down_probe`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := tx.Exec(ctx, `INSERT INTO product_activity_events VALUES ('created:sbx-2', 'sandbox', 'cli')`); err == nil {
-		t.Error("a sandbox fact was accepted after the down migration")
-	}
-	if _, err := tx.Exec(ctx, `ROLLBACK TO SAVEPOINT down_probe`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := tx.Exec(ctx, `INSERT INTO product_activity_events VALUES ('created:srv-2', 'web_service', 'automation')`); err == nil {
-		t.Error("the automation surface was accepted after the down migration")
-	}
 }
 
 // TestClosedDeployPreDeploySettledMigration pins migration 0142 (w5/m114):
 // rows closed while their pre-deploy step still read 'running' settle by the
 // deploy's own outcome, open rows keep theirs, the CHECK then refuses a closed
-// row that claims a running step, and the down path removes only the CHECK.
+// row that claims a running step.
 func TestClosedDeployPreDeploySettledMigration(t *testing.T) {
 	uri := os.Getenv("BEX_TEST_DB_URI")
 	if uri == "" {
@@ -1404,10 +1210,6 @@ func TestClosedDeployPreDeploySettledMigration(t *testing.T) {
 	}
 	defer pool.Close()
 	up, err := migrationsFS.ReadFile("migrations/0142_closed_deploy_pre_deploy_settled.up.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
-	down, err := migrationsFS.ReadFile("migrations/0142_closed_deploy_pre_deploy_settled.down.sql")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1482,18 +1284,11 @@ func TestClosedDeployPreDeploySettledMigration(t *testing.T) {
 	if err := tx.QueryRow(ctx, `SELECT count(*) FROM replayed WHERE id = 'dep-after'`).Scan(&replayed); err != nil || replayed != 1 {
 		t.Fatalf("analytics trigger after the migration fired %d times (err %v), want it re-enabled", replayed, err)
 	}
-	if _, err := tx.Exec(ctx, string(down)); err != nil {
-		t.Fatalf("roll back migration 0142: %v", err)
-	}
-	if _, err := tx.Exec(ctx, `INSERT INTO deploys (id, status, pre_deploy_status, finished_at) VALUES ('dep-old-binary', 'canceled', 'running', now())`); err != nil {
-		t.Fatalf("down migration left the CHECK in place: %v", err)
-	}
 }
 
 // Migration 0377 (w1/232) rewrites a suspend's cancel stored before to
 // Render's sentence, the one bex-api writes now, without replaying the
-// analytics trigger, and leaves every other cancel_reason as it was. Its down
-// puts the old sentence back for a bex-api older than it.
+// analytics trigger, and leaves every other cancel_reason as it was.
 func TestSuspendCancelReasonMigrationRewritesTheOldSentence(t *testing.T) {
 	uri := os.Getenv("BEX_TEST_DB_URI")
 	if uri == "" {
@@ -1506,10 +1301,6 @@ func TestSuspendCancelReasonMigrationRewritesTheOldSentence(t *testing.T) {
 	}
 	defer pool.Close()
 	up, err := migrationsFS.ReadFile("migrations/0377_suspend_cancel_reason.up.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
-	down, err := migrationsFS.ReadFile("migrations/0377_suspend_cancel_reason.down.sql")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1577,12 +1368,6 @@ func TestSuspendCancelReasonMigrationRewritesTheOldSentence(t *testing.T) {
 	if err := tx.QueryRow(ctx, `SELECT count(*) FROM replayed WHERE id = 'dep-after'`).Scan(&replayed); err != nil || replayed != 1 {
 		t.Fatalf("analytics trigger after the migration fired %d times (err %v), want it re-enabled", replayed, err)
 	}
-	if _, err := tx.Exec(ctx, string(down)); err != nil {
-		t.Fatalf("roll back migration 0377: %v", err)
-	}
-	rolledBack := maps.Clone(stored)
-	rolledBack["dep-current"] = appv1alpha1.LegacyCanceledSuspendedReason
-	read(rolledBack)
 }
 
 // TestFreeStorageTierBackfillMigration pins migration 0171 (w4/431):

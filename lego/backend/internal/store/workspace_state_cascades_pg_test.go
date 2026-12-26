@@ -28,27 +28,17 @@ import (
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
 )
 
-func TestPGWorkspaceStateCascadeMigrationRoundTrip(t *testing.T) {
-	st := newReplayTestStore(t)
+// Migration 0133 removes the workspace state rows whose workspace is gone and
+// makes four tables cascade from tenants, while audit rows and agent session
+// dispatches outlive their workspace.
+func TestPGWorkspaceStateCascadeMigrationRemovesOrphansAndCascades(t *testing.T) {
 	ctx := context.Background()
-	tx, err := st.Pool.Begin(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
+	db, m := databaseAt(t, ctx, 132)
 	exec := func(query string, args ...any) {
 		t.Helper()
-		if _, err := tx.Exec(ctx, query, args...); err != nil {
+		if _, err := db.Exec(ctx, query, args...); err != nil {
 			t.Fatal(err)
 		}
-	}
-	migrate := func(direction string) {
-		t.Helper()
-		migration, err := migrationsFS.ReadFile("migrations/0133_workspace_state_cascades." + direction + ".sql")
-		if err != nil {
-			t.Fatal(err)
-		}
-		exec(string(migration))
 	}
 	audit := func(workspaceID string) {
 		t.Helper()
@@ -70,7 +60,7 @@ func TestPGWorkspaceStateCascadeMigrationRoundTrip(t *testing.T) {
 			{"agent_session_dispatches", "workspace_id", dispatchRows},
 		} {
 			var count int
-			if err := tx.QueryRow(ctx, "SELECT count(*) FROM "+pgx.Identifier{table.name}.Sanitize()+
+			if err := db.QueryRow(ctx, "SELECT count(*) FROM "+pgx.Identifier{table.name}.Sanitize()+
 				" WHERE "+pgx.Identifier{table.column}.Sanitize()+" = $1", workspaceID).Scan(&count); err != nil {
 				t.Fatal(err)
 			}
@@ -80,9 +70,7 @@ func TestPGWorkspaceStateCascadeMigrationRoundTrip(t *testing.T) {
 		}
 	}
 
-	// Execute both directions inside a transaction: fixtures and schema changes
-	// roll back together, including if an assertion fails halfway through.
-	migrate("down")
+	// The rows as a database before 0133 could hold them: an orphan's too.
 	departing, remaining, orphan := ids.New(ids.Workspace), ids.New(ids.Workspace), ids.New(ids.Workspace)
 	for _, workspaceID := range []string{departing, remaining} {
 		exec(`INSERT INTO tenants (id, name, plan) VALUES ($1, $1, 'hobby')`, workspaceID)
@@ -98,7 +86,9 @@ func TestPGWorkspaceStateCascadeMigrationRoundTrip(t *testing.T) {
 		assertRows(workspaceID, 1, 1, 1)
 	}
 
-	migrate("up")
+	if err := m.Migrate(133); err != nil {
+		t.Fatalf("apply 0133: %v", err)
+	}
 	assertRows(orphan, 0, 1, 1)
 	assertRows(departing, 1, 1, 1)
 	assertRows(remaining, 1, 1, 1)
@@ -109,13 +99,6 @@ func TestPGWorkspaceStateCascadeMigrationRoundTrip(t *testing.T) {
 	// after deletion. Their derived event projection must not resurrect it.
 	audit(departing)
 	assertRows(departing, 0, 2, 1)
-
-	migrate("down")
-	exec(`DELETE FROM tenants WHERE id = $1`, remaining)
-	assertRows(remaining, 1, 1, 1)
-	migrate("up")
-	assertRows(remaining, 0, 1, 1)
-	t.Log("0133 down/up/down/up: legacy orphans removed, four workspace tables cascade, remaining workspace survives, audit/dispatch retention preserved")
 }
 
 func TestPGAuditSurvivesConcurrentWorkspaceDeletion(t *testing.T) {

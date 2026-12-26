@@ -24,59 +24,6 @@ import (
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
-// w4/m715 t002: migration 0356 adds cron_instance_seconds and
-// usage_retired_resources.service_type; its down migration removes both cleanly
-// and its up migration re-applies cleanly.
-func TestCronInstanceMigrationDownUpPG(t *testing.T) {
-	s, ws := sandboxCPUTestStore(t, "cron-instance-migration")
-	ctx := context.Background()
-	window := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
-	row := HourlyRow{
-		WorkspaceID: ws, ServiceID: "crn-1", ResourceKind: ResourceKindService,
-		Kind: UsageKindCronInstanceSeconds, Tier: "starter", WindowStart: window, Quantity: 120,
-		SourceHealth: []UsageSourceObservation{{Source: UsageSourceInstance, State: UsageSourceHealthy, ExpectedFrom: window}},
-	}
-	if err := s.UpsertUsageHourly(ctx, row); err != nil {
-		t.Fatal(err)
-	}
-	read := func(name string) string {
-		t.Helper()
-		b, err := migrationsFS.ReadFile("migrations/0356_cron_instance_meter." + name + ".sql")
-		if err != nil {
-			t.Fatal(err)
-		}
-		return string(b)
-	}
-	tx, err := s.Pool.Begin(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-	if _, err := tx.Exec(ctx, read("down")); err != nil {
-		t.Fatalf("down: %v", err)
-	}
-	var left int
-	if err := tx.QueryRow(ctx, `SELECT (SELECT count(*) FROM usage_hourly WHERE kind = $1) + (SELECT count(*) FROM usage_source_streams WHERE kind = $1)`,
-		UsageKindCronInstanceSeconds).Scan(&left); err != nil || left != 0 {
-		t.Fatalf("after down %d cron_instance_seconds rows/streams remain (%v)", left, err)
-	}
-	if _, err := tx.Exec(ctx, `SAVEPOINT refused`); err != nil {
-		t.Fatal(err)
-	}
-	if err := upsertUsageHourly(ctx, tx, row); err == nil {
-		t.Fatal("after down cron_instance_seconds was accepted")
-	}
-	if _, err := tx.Exec(ctx, `ROLLBACK TO SAVEPOINT refused`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := tx.Exec(ctx, read("up")); err != nil {
-		t.Fatalf("re-apply up: %v", err)
-	}
-	if err := upsertUsageHourly(ctx, tx, row); err != nil {
-		t.Fatalf("after re-apply cron_instance_seconds was refused: %v", err)
-	}
-}
-
 // w4/m715 t002: a deleted cron job retains service_type = 'cron_job' in
 // usage_retired_resources, its coverage transitions cleanly from
 // instance_seconds to cron_instance_seconds across the cutover with no holes,

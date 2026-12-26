@@ -1,2 +1,0 @@
-ALTER TABLE deploys
-    DROP COLUMN IF EXISTS runtime;

@@ -29,8 +29,7 @@ import (
 
 // w3/083: migration 0316 moves every stored view's filter document to
 // Render's shape, TEXT_SEARCH with CONTAINS and the time range as the
-// top-level timeRange.relative, and its rollback restores the shape the
-// earlier bex-api reads.
+// top-level timeRange.relative.
 func TestSavedSearchDocumentMigrationMovesViewsToRenderShape(t *testing.T) {
 	uri := os.Getenv("BEX_TEST_DB_URI")
 	if uri == "" {
@@ -112,54 +111,36 @@ func TestSavedSearchDocumentMigrationMovesViewsToRenderShape(t *testing.T) {
 		}
 		return out
 	}
-	want := func(stage string, got map[string]any, id, doc string) {
+	want := func(got map[string]any, id, doc string) {
 		t.Helper()
 		var w any
 		if err := json.Unmarshal([]byte(doc), &w); err != nil {
 			t.Fatal(err)
 		}
 		if !reflect.DeepEqual(got[id], w) {
-			t.Errorf("%s: %s = %v, want %v", stage, id, got[id], w)
+			t.Errorf("%s = %v, want %v", id, got[id], w)
 		}
 	}
 	defaultDoc := `{"filters": [], "version": 1}`
 
 	migration("0316_saved_search_render_document.up.sql")
 	got := docs()
-	want("up", got, textAndRange, `{"version": 1, "filters": [
+	want(got, textAndRange, `{"version": 1, "filters": [
 		{"field": "LEVEL", "operator": "IS_NOT", "values": ["info"]},
 		{"field": "TEXT_SEARCH", "operator": "CONTAINS", "values": ["timeout", "refused"]}],
 		"timeRange": {"relative": "4h"}}`)
-	want("up", got, rangeOnly, `{"version": 1, "filters": [], "timeRange": {"relative": "7d"}}`)
-	want("up", got, untouched, `{"version": 1, "filters": [{"field": "PATH", "operator": "IS", "values": ["/api/*"]}]}`)
-	want("up", got, renderShaped, `{"version": 1, "filters": [], "timeRange": {"relative": "24h"}, "display": {"requestGroupBy": "STATUS_CODE"}}`)
+	want(got, rangeOnly, `{"version": 1, "filters": [], "timeRange": {"relative": "7d"}}`)
+	want(got, untouched, `{"version": 1, "filters": [{"field": "PATH", "operator": "IS", "values": ["/api/*"]}]}`)
+	want(got, renderShaped, `{"version": 1, "filters": [], "timeRange": {"relative": "24h"}, "display": {"requestGroupBy": "STATUS_CODE"}}`)
 	var defaults int
 	if err := tx.QueryRow(ctx, `SELECT count(*) FROM saved_searches WHERE filters = $1::jsonb`, defaultDoc).Scan(&defaults); err != nil || defaults != 3 {
 		t.Fatalf("the project's three default views read %d empty documents (%v), want 3 untouched", defaults, err)
 	}
-
-	migration("0316_saved_search_render_document.down.sql")
-	got = docs()
-	want("down", got, textAndRange, `{"version": 1, "filters": [
-		{"field": "LEVEL", "operator": "IS_NOT", "values": ["info"]},
-		{"field": "TEXT", "operator": "IS", "values": ["timeout", "refused"]},
-		{"field": "TIME_RANGE", "operator": "IS", "values": ["4h"]}]}`)
-	want("down", got, rangeOnly, `{"version": 1, "filters": [{"field": "TIME_RANGE", "operator": "IS", "values": ["7d"]}]}`)
-	want("down", got, untouched, `{"version": 1, "filters": [{"field": "PATH", "operator": "IS", "values": ["/api/*"]}]}`)
-	// The earlier bex-api refuses display, so the rollback drops it.
-	want("down", got, renderShaped, `{"version": 1, "filters": [{"field": "TIME_RANGE", "operator": "IS", "values": ["24h"]}]}`)
-
-	// Re-upgrading after the rollback is safe.
-	migration("0316_saved_search_render_document.up.sql")
-	got = docs()
-	want("re-up", got, rangeOnly, `{"version": 1, "filters": [], "timeRange": {"relative": "7d"}}`)
-	want("re-up", got, renderShaped, `{"version": 1, "filters": [], "timeRange": {"relative": "24h"}}`)
 }
 
 // w2/088: migration 0385 moves every stored view's Resource Types to Render's
 // spellings, server, cron_job, postgres and redis, keeping their order and
-// every other row; its rollback leaves them, as the earlier bex-api reads
-// both.
+// every other row, and applies again without changing them.
 func TestSavedSearchResourceTypeMigrationWritesRendersSpelling(t *testing.T) {
 	uri := os.Getenv("BEX_TEST_DB_URI")
 	if uri == "" {
@@ -254,8 +235,6 @@ func TestSavedSearchResourceTypeMigrationWritesRendersSpelling(t *testing.T) {
 	if err := tx.QueryRow(ctx, `SELECT count(*) FROM saved_searches WHERE filters = '{"filters": [], "version": 1}'::jsonb`).Scan(&defaults); err != nil || defaults != 3 {
 		t.Fatalf("the project's three default views read %d empty documents (%v), want 3 untouched", defaults, err)
 	}
-	migration("0385_saved_search_render_resource_types.down.sql")
-	check("down", 1)
 	migration("0385_saved_search_render_resource_types.up.sql")
-	check("re-up", 1)
+	check("again", 1)
 }

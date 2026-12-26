@@ -28,7 +28,6 @@ import (
 // w41/002: migration 0434 moves a group at the old 1,000 ceiling to the new
 // 10,000 one, so an existing group follows Render's raised per-group number
 // (its plan caps it on read), and leaves a lower limit and updated_at alone.
-// The down migration puts every row back under 1,000.
 func TestSandboxGroupConcurrencyCeilingMigration(t *testing.T) {
 	uri := os.Getenv("BEX_TEST_DB_URI")
 	if uri == "" {
@@ -90,9 +89,5 @@ func TestSandboxGroupConcurrencyCeilingMigration(t *testing.T) {
 	migration("0434_sandbox_group_concurrency_ceiling.up.sql")
 	if got := limits(); got["default"] != 10000 || got["lowered"] != 7 || got["below"] != 999 || len(got) != 3 {
 		t.Fatalf("after 0434 up, limits = %v; want default 10000, lowered 7, below 999 and updated_at kept", got)
-	}
-	migration("0434_sandbox_group_concurrency_ceiling.down.sql")
-	if got := limits(); got["default"] != 1000 || got["lowered"] != 7 || got["below"] != 999 || len(got) != 3 {
-		t.Fatalf("after 0434 down, limits = %v; want default 1000, lowered 7, below 999", got)
 	}
 }

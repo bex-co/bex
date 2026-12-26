@@ -40,6 +40,11 @@ var migrationsFS embed.FS
 // Migrate applies all pending schema migrations to the database at uri
 // (postgres:// or postgresql://). The schema ships embedded in the binary so
 // a deploy always carries the schema it expects; a no-op when already current.
+//
+// The schema only moves forward: a migration is one NNNN_name.up.sql, and a
+// bad one is repaired by a newer one, never undone (w22/m1224). To read the
+// schema the migrations add up to, run pg_dump --schema-only against a
+// database they migrated, such as the one BEX_TEST_DB_URI names.
 func Migrate(uri string) error {
 	src, err := iofs.New(migrationsFS, "migrations")
 	if err != nil {

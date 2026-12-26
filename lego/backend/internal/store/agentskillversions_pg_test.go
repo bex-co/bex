@@ -209,7 +209,7 @@ func TestPGAgentSkillVersionPagingRetentionAndDelete(t *testing.T) {
 }
 
 // 0210 gives every existing skill a version row for its current version, with
-// the content rendered in SQL, and rolls back by dropping the table.
+// the content rendered in SQL.
 func TestAgentSkillVersionsMigrationBackfillsExistingSkills(t *testing.T) {
 	uri := os.Getenv("BEX_TEST_DB_URI")
 	if uri == "" {
@@ -296,12 +296,6 @@ func TestAgentSkillVersionsMigrationBackfillsExistingSkills(t *testing.T) {
 		if got != want {
 			t.Errorf("backfilled description %q = %q, want %q", c.description, got, want)
 		}
-	}
-
-	exec("roll back 0210", read("0210_agent_skill_versions.down.sql"))
-	var exists bool
-	if err := tx.QueryRow(ctx, `SELECT to_regclass('migration_0210_skill_versions.agent_skill_versions') IS NOT NULL`).Scan(&exists); err != nil || exists {
-		t.Fatalf("agent_skill_versions survived the down migration (err=%v)", err)
 	}
 }
 

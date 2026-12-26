@@ -482,33 +482,42 @@ func TestPGStoreCompletedPushDeliveryIsNeverClaimedAgain(t *testing.T) {
 	})
 
 	t.Run("completed before the migration", func(t *testing.T) {
+		// 0452 on a stand-in for the table, holding what a bex-api from
+		// before it left: a delivered row it never accepted, one a receipt
+		// accepted first, and one still pending.
 		tx, err := pool.Begin(ctx)
 		if err != nil {
 			t.Fatal(err)
 		}
 		defer func() { _ = tx.Rollback(ctx) }()
-		run := func(file string) {
-			t.Helper()
-			sql, err := migrationsFS.ReadFile("migrations/" + file)
-			if err != nil {
+		if _, err := tx.Exec(ctx, `
+			CREATE SCHEMA migration_0452_push_closed;
+			SET LOCAL search_path TO migration_0452_push_closed;
+			CREATE TABLE push_deliveries (device_id text PRIMARY KEY, accepted_at timestamptz, delivered_at timestamptz);
+			INSERT INTO push_deliveries VALUES
+				('web', NULL, '2026-12-20T10:00:00Z'),
+				('phone', '2026-12-20T09:59:00Z', '2026-12-20T10:00:00Z'),
+				('pending', NULL, NULL);
+		`); err != nil {
+			t.Fatal(err)
+		}
+		sql, err := migrationsFS.ReadFile("migrations/0452_push_delivery_closed.up.sql")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tx.Exec(ctx, string(sql)); err != nil {
+			t.Fatalf("0452: %v", err)
+		}
+		delivered := time.Date(2026, 12, 20, 10, 0, 0, 0, time.UTC)
+		receipt := delivered.Add(-time.Minute)
+		for device, want := range map[string]*time.Time{"web": &delivered, "phone": &receipt, "pending": nil} {
+			var got *time.Time
+			if err := tx.QueryRow(ctx, `SELECT accepted_at FROM push_deliveries WHERE device_id = $1`, device).Scan(&got); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := tx.Exec(ctx, string(sql)); err != nil {
-				t.Fatalf("%s: %v", file, err)
+			if (got == nil) != (want == nil) || got != nil && !got.Equal(*want) {
+				t.Errorf("%s accepted_at = %v after the migration, want %v", device, got, want)
 			}
-		}
-		run("0452_push_delivery_closed.down.sql")
-		if _, err := tx.Exec(ctx, `UPDATE push_deliveries SET accepted_at = NULL WHERE tenant_id = $1`, tenant.ID); err != nil {
-			t.Fatal(err)
-		}
-		run("0452_push_delivery_closed.up.sql")
-		var closed int
-		if err := tx.QueryRow(ctx, `SELECT count(*) FROM push_deliveries
-			WHERE tenant_id = $1 AND accepted_at = delivered_at`, tenant.ID).Scan(&closed); err != nil {
-			t.Fatal(err)
-		}
-		if closed != 4 {
-			t.Errorf("the migration closed %d of 4 delivered rows", closed)
 		}
 	})
 

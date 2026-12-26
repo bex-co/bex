@@ -213,10 +213,6 @@ func TestWebhookEligibilityMigrationBackfill(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	down, err := migrationsFS.ReadFile("migrations/0148_webhook_endpoint_eligibility.down.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
 	tx, err := st.Pool.Begin(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -254,8 +250,5 @@ func TestWebhookEligibilityMigrationBackfill(t *testing.T) {
 	}
 	if got := read("whk-off"); len(got) != 2 || got[1].DisabledAt != nil {
 		t.Fatalf("trigger after migration = %+v", got)
-	}
-	if _, err := tx.Exec(ctx, string(down)); err != nil {
-		t.Fatalf("apply down: %v", err)
 	}
 }
