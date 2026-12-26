@@ -454,21 +454,23 @@ const addedGroupHolder = `  - name: api
     envVars: [{fromGroup: shared}]
 `
 
+// shopFile is the project shop with what each of its environments holds.
+func shopFile(staging, production string) string {
+	indented := func(environment string) string {
+		return strings.TrimSuffix(strings.ReplaceAll("        "+environment, "\n", "\n        "), "        ")
+	}
+	return "projects:\n  - name: shop\n    environments:\n      - name: staging\n" + indented(staging) + "      - name: production\n" + indented(production)
+}
+
 // w36/036: a group cannot leave its environment while a service it links sits
 // there. A sync that moves both writes that service before the one it adds the
 // group to, whatever the file's order, so the group is there for the release.
 // A service whose domains the file declares keeps its place, and has the group
 // in a second deploy.
 func TestABlueprintSyncThatMovesAGroupWithItsServiceDeploysTheOneItAddsOnce(t *testing.T) {
-	shop := func(staging, production string) string {
-		indented := func(resources string) string {
-			return strings.TrimSuffix(strings.ReplaceAll("        "+resources, "\n", "\n        "), "        ")
-		}
-		return "projects:\n  - name: shop\n    environments:\n      - name: staging\n" + indented(staging) + "      - name: production\n" + indented(production)
-	}
-	before := func(web string) string { return shop(declareShared+"services:\n"+addedGroupHolder, web) }
+	before := func(web string) string { return shopFile(declareShared+"services:\n"+addedGroupHolder, web) }
 	after := func(web string) string {
-		return shop("", declareShared+strings.Replace(web, "old.js", "new.js", 1)+addsShared+addedGroupHolder)
+		return shopFile("", declareShared+strings.Replace(web, "old.js", "new.js", 1)+addsShared+addedGroupHolder)
 	}
 	gated := strings.Replace(addedGroupRepo, "autoDeploy: true", "autoDeploy: false", 1)
 	withDomain := addedGroupImage + "    domains: [www.example.com]\n"
@@ -496,6 +498,72 @@ func TestABlueprintSyncThatMovesAGroupWithItsServiceDeploysTheOneItAddsOnce(t *t
 			g, err := s.groups.GetEnvGroup(s.ctx, s.shared)
 			if want := storageEnvID(t, s.st, "shop", "production"); err != nil || ids.EnvironmentStorageID(g.EnvironmentID) != want || len(g.ServiceLinks) != 2 {
 				t.Errorf("the group = %+v, %v; want it in %s with web and api", g, err, want)
+			}
+		})
+	}
+}
+
+// A service reaches its new environment in the one write that gives it the file's
+// settings for it. It is never there with the settings it had before, between two
+// writes or once a sibling's write is refused, though placing it earlier would
+// free its group for a sibling written first (w36/059).
+func TestABlueprintSyncPlacesAServiceWithItsSettings(t *testing.T) {
+	const (
+		protected = "permissions: {protection: enabled}\n"
+		isolated  = "networking: {isolation: enabled}\n"
+	)
+	web := addedGroupImage + "    domains: [www.example.com]\n"
+	api := func(value string) string {
+		return strings.Replace(addedGroupHolder, "[{fromGroup: shared}]", "[{fromGroup: shared}, {key: DB_URL, value: "+value+"}]", 1)
+	}
+	for name, tc := range map[string]struct{ from, to string }{
+		"out of a protected environment": {from: protected},
+		"into an isolated environment":   {to: isolated},
+	} {
+		t.Run(name, func(t *testing.T) {
+			before := shopFile(tc.from+declareShared+web+api("before"), tc.to)
+			after := shopFile(tc.from, tc.to+declareShared+strings.Replace(web, "old.js", "new.js", 1)+addsShared+api("after"))
+			// refused is which of web's writes the API server refuses, 0 for none.
+			for refused, writes := 0, 0; refused <= writes; refused++ {
+				s := newAddedGroupStack(t)
+				s.sync(t, before)
+				production := storageEnvID(t, s.st, "shop", "production")
+				check := func() {
+					a := getTenantApp(t, s.base, "tea-a", "api")
+					row, err := s.st.serviceEnvironment(s.ctx, managedAppID(a))
+					if err != nil {
+						t.Fatal(err)
+					}
+					want := "before"
+					if row == production || a.Labels[core.LabelEnvironment] == production {
+						want = "after"
+					}
+					if got := a.Spec.Env[0].Value; got != want {
+						t.Errorf("refusing write %d of web (0: none): api's row is in %q and its App in %q with DB_URL %q, want %q", refused, row, a.Labels[core.LabelEnvironment], got, want)
+					}
+				}
+				webWrites := 0
+				s.svc.Client = interceptor.NewClient(s.base.(client.WithWatch), interceptor.Funcs{
+					Patch: func(ctx context.Context, cl client.WithWatch, obj client.Object, patch client.Patch, opts ...client.PatchOption) error {
+						if a, ok := obj.(*appv1alpha1.App); ok && a.Labels[core.LabelServiceName] == "web" {
+							if webWrites++; webWrites == refused {
+								return errors.New("the API server refused the patch")
+							}
+						}
+						defer check()
+						return cl.Patch(ctx, obj, patch, opts...)
+					},
+				})
+				_, err := s.svc.DeployStack(s.ctx, DeployRequest{OwnerID: "tea-a", Manifest: after})
+				if (err != nil) != (refused > 0) {
+					t.Fatalf("refusing write %d of web (0: none): sync = %v", refused, err)
+				}
+				check()
+				if refused == 0 {
+					if writes = webWrites; writes == 0 {
+						t.Fatal("the sync never wrote web")
+					}
+				}
 			}
 		})
 	}
