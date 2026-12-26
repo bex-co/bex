@@ -1,6 +1,6 @@
 # w37 · m1142 — Dependabot's critical and high alerts close, and the three red group updates land
 
-**Worker:** worker37 **Goal:** no shipped critical or high advisory stays open, Dependabot's three group updates are on `main`, and every tree with an alert gets its next security PR. **Status:** todo (t001–t004, t007 and t008 done; on 2026-12-25 the user allowed the 20 dismissals and wants no triage routine: t005 reads the native image qualification, t006 confirms the owner comment)
+**Worker:** worker37 **Goal:** no shipped critical or high advisory stays open, Dependabot's three group updates are on `main`, and every tree with an alert gets its next security PR. **Status:** blocked (t001–t008 done; the 20 approved dismissals are made. t009 waits for the user's OK to dismiss tar #689–#692 in `tools/eas`, which GitHub opened on 2026-12-24, after `## Triage`)
 
 ## Tasks (in order)
 
@@ -10,8 +10,8 @@
 | [t002](done/t002.md) | Land the dashboard group (#575): a storage mock jsdom 30 accepts, and its lint — **DONE** | 1h | t001 |
 | [t003](done/t003.md) | Land the Go group (#588): find the update that breaks unit, integration, lint, govulncheck and the broker matrix — **DONE** | 1h30m | t001 |
 | [t004](done/t004.md) | Land the Actions group (#572): review the five upstream diffs and update `expected_actions` — **DONE** | 30m | — |
-| [t005](t005.md) | Bump the trees Dependabot does not watch, and add them to `.github/dependabot.yml` | 1h30m | t001 |
-| [t006](t006.md) | Name a live owner in `.github/dependabot.yml` | 15m | t002, t003, t004, t005 |
+| [t005](done/t005.md) | Bump the trees Dependabot does not watch, and add them to `.github/dependabot.yml` — **DONE** | 1h30m | t001 |
+| [t006](done/t006.md) | Name a live owner in `.github/dependabot.yml` — **DONE** | 15m | t002, t003, t004, t005 |
 | [t007](done/t007.md) | Simplify — **DONE** | 15m | t006 |
 | [t008](done/t008.md) | Test coverage — **DONE** | 30m | t006 |
 | [t009](t009.md) | Closeout | 10m | t007, t008 |
@@ -41,17 +41,18 @@ Read 2026-12-23 with `gh api repos/bex-co/bex/dependabot/alerts?state=open`: 117
 | `plugins/pi/bex` | minimatch, vitest, @vitest/mocker | #632 h, #634 m, #629 m, #628 m, #630 m | dev: the Pi host the tests load, and the test runner | t005 | 11.0.22, 4.1.12, closed |
 | `plugins/opencode/bex` | cross-spawn, toml, effect, vitest, @vitest/mocker | #648 c, #651 h, #656 h, #643 h, #644 h, #647 h, #646 m, #640 m, #639 m, #641 m | dev: every dependency is a devDependency; OpenCode supplies `@opencode-ai/plugin` at run time | t005 | 7.1.2, 5.0.1, 4.0.0-beta.103, 4.1.12, closed |
 | `mobile` | cross-spawn, ws, terser, semver, node-forge | #582 c, #650 h, #655 h, #606 h, #607 h, #608 m, #673 m, #677 m, #609 l | dev: Expo CLI, Metro and React Native's dev middleware; the app's WebSocket is native and Metro's minifier runs at bundle time | t005 | 7.1.2, 7.5.16 and 8.23.4, 5.51.4, 6.3.2 and 7.8.6, 1.4.5, closed |
-| `mobile` | domutils, css-what | #686 h, #687 h, #682–#685 m, #667–#669 m | n/a: in the bundle through react-native-svg's css-select, but the app draws only `Svg`, `Path`, `Circle`, `G`, `Line`, `Rect` and `Text` and never calls `SvgXml`, `SvgCss` or `SvgUri`, the only callers of the XML and CSS parsers. The fix is domutils 4 and css-what 8 (ESM-only, domhandler 6), which css-select 5 does not accept | — | open: dismiss as not used |
+| `mobile` | domutils, css-what | #686 h, #687 h, #682–#685 m, #667–#669 m | n/a: in the bundle through react-native-svg's css-select, but the app draws only `Svg`, `Path`, `Circle`, `G`, `Line`, `Rect` and `Text` and never calls `SvgXml`, `SvgCss` or `SvgUri`, the only callers of the XML and CSS parsers. The fix is domutils 4 and css-what 8 (ESM-only, domhandler 6), which css-select 5 does not accept | — | dismissed 2026-12-25 as not used |
 | `mobile` | plist | #680 h | dev: Expo prebuild's Xcode project tooling (`xcode` → `simple-plist`), reading the repository's own plists. The fix is plist 5, ESM-only, which `simple-plist` (`^3.0.5`) does not accept | — | withdrawn by GitHub on 2026-12-23 |
 | `mobile` | minimatch 10 | #605 m | dev: Expo and Metro tooling; the fix is minimatch 11, a major its parents do not accept | — | open (moderate) |
 | `tools/eas` | cross-spawn, joi, minimatch 5, nanoid, node-forge, ws, semver, ajv, yaml | #583 c, #653 h, #658 h, #551 h, #566 h, #543 m, #553 m, #549 l, #550 l, #538–#540 h, #546–#548 h, 22 node-forge (#554–#576, #610, #613), #612 h, #674 m, #675 m, #537 m, #541 m | dev: the release job's eas-cli, on a Linux runner, archiving this repository and talking to Expo's servers. eas-cli pins its dependencies exactly, so `package.json` `overrides` lift each to its security release in the same major; eas-cli 24.11.0 → 24.14.0 (#221) | t005 | closed |
 | `tools/eas` | tar | #545 h, #620 h | dev, as above | t005 | 7.5.24, closed |
-| `tools/eas` | tar | #614–#619 h, #621–#623 h, #625–#627 h, #637 h, #638 h, #662 h, #665 h, #666 h, #624 m | dev: the fixes are only in tar 8, a rewritten API (promises and web streams, no `onWriteEntry`) that no eas-cli uses: 28.5.0 still pins tar 7.5.22. The release job (`eas build --platform all`, store profiles only, none for a simulator) only creates the project archive (`tar.create`). eas-cli extracts with tar only to run a simulator build, from Expo's own artifact, and then only after the system `tar` fails (`utils/download.js`) | — | open: dismiss as not used with untrusted input |
+| `tools/eas` | tar | #614–#619 h, #621–#623 h, #625–#627 h, #637 h, #638 h, #662 h, #665 h, #666 h, #624 m | dev: the fixes are only in tar 8, a rewritten API (promises and web streams, no `onWriteEntry`) that no eas-cli uses: 28.5.0 still pins tar 7.5.22. The release job (`eas build --platform all`, store profiles only, none for a simulator) only creates the project archive (`tar.create`). eas-cli extracts with tar only to run a simulator build, from Expo's own artifact, and then only after the system `tar` fails (`utils/download.js`) | — | highs dismissed 2026-12-25 as not used; #624 open (moderate) |
+| `tools/eas` | tar | #689–#692 h, opened 2026-12-24 | dev, as above: each is on the extraction side (`UnpackSync`, async extraction, symlink targets, a zstd header), and its range starts at 7.5.22, so the lift from 7.5.19 to 7.5.24 brought it in. No tar 7 after 7.5.24 exists, and each fix is in tar 8 | — | open: not on the list the user approved; waits for their OK |
 | `tools/eas` | plist | #681 h | dev: as for `mobile`, on the repository's own plists | — | withdrawn by GitHub on 2026-12-23 |
 | `tools/eas` | glob, minimatch 9/10, uuid 7/8, ts-deepmerge, diff | #578 m, #580 m, #567 m, #611 m, #542 m, #544 m, #536 l | dev: each fix is a major its eas-cli parent does not accept | — | open (moderate and low) |
-| `scripts/seccomp-render-v1` | containerd | #535 h | n/a: the generator calls only `contrib/seccomp.DefaultProfile`; the advisory is the containerd daemon's image handling, which it never runs. v2.3.7 also rewrites the generated profile's `socket(2)` rules, so containerd moves only with a reviewed regeneration (go.mod comment, and a Dependabot `ignore`) | — | open: dismiss as not applicable |
+| `scripts/seccomp-render-v1` | containerd | #535 h | n/a: the generator calls only `contrib/seccomp.DefaultProfile`; the advisory is the containerd daemon's image handling, which it never runs. v2.3.7 also rewrites the generated profile's `socket(2)` rules, so containerd moves only with a reviewed regeneration (go.mod comment, and a Dependabot `ignore`) | — | dismissed 2026-12-25 as not used |
 
-After this milestone's commits: 79 of the 117 close and 38 stay open, none critical: 22 high (tar 17, plist 2, domutils 2, containerd 1), 15 moderate and 1 low. By the end of the day GitHub had withdrawn the plist advisory (#680, #681) and #550, and opened #688 (joi, low, which the joi override clears): 20 open highs are left, each a dismissal for the user to approve ([`.github/dependabot.yml`](../../../.github/dependabot.yml): dismissing is the maintainer's call).
+After this milestone's commits: 79 of the 117 close and 38 stay open, none critical: 22 high (tar 17, plist 2, domutils 2, containerd 1), 15 moderate and 1 low. By the end of the day GitHub had withdrawn the plist advisory (#680, #681) and #550, and opened #688 (joi, low, which the joi override clears): 20 open highs are left, each a dismissal for the user to approve ([`.github/dependabot.yml`](../../../../.github/dependabot.yml): dismissing is the maintainer's call).
 
 ## Action review (t004)
 
@@ -78,8 +79,8 @@ Each of #572's five bumps, diffed upstream between the pinned SHAs (`gh api repo
 - **Evidence** (2026-12-23, `gh api repos/bex-co/bex/dependabot/alerts`, `gh pr checks`):
   - 117 open alerts: 6 critical, 58 high, 42 medium, 11 low. The oldest critical (`cross-spawn`) opened 2026-12-01, Vite's dev-server one (#670) 2026-12-17.
   - All three group PRs opened 2026-12-22 are red: #575 (dashboard, 58 updates, jsdom 30 breaks `dashboard/src/test/setup.ts:374`), #588 (Go, 17 updates, 7 checks fail), #572 (Actions, 5 updates, `scripts/github-actions-validate.sh`).
-  - Five trees with alerts are not in `.github/dependabot.yml`, and its triage owner, [w1/006](../../w1/done/006.md), is closed.
-- **Goal linkage:** the supply chain of code bex ships: the native-base image every native build runs, the plugins users install, the mobile app and the dashboard bundle ([w7/m65](../../w7/done/m65/README.md) set up the lanes; [w1/m39](../../w1/done/m39/README.md) last cleared a spike).
+  - Five trees with alerts are not in `.github/dependabot.yml`, and its triage owner, [w1/006](../../../w1/done/006.md), is closed.
+- **Goal linkage:** the supply chain of code bex ships: the native-base image every native build runs, the plugins users install, the mobile app and the dashboard bundle ([w7/m65](../../../w7/done/m65/README.md) set up the lanes; [w1/m39](../../../w1/done/m39/README.md) last cleared a spike).
 - **Expected outcome:** the alert list holds only what has just been published, and each tree gets a PR when an advisory lands.
 - **Why now:** Dependabot's quarterly batch opens on 2027-01-01 on top of three red PRs, and nobody owns them.
 - **Render parity omitted:** dependency versions and tests only, with no REST, GraphQL, MCP or dashboard behavior change.
@@ -92,3 +93,10 @@ Each of #572's five bumps, diffed upstream between the pinned SHAs (`gh api repo
 - **D7 采用：** 不加定时 Dependabot 分诊 routine。用户接受的取舍：没有东西定期去查，告警可能再次积攒，直到有人顺手处理；`.github/dependabot.yml` 的 Owner 注释照现状写明责任人即可（w37/m1142/t006 无需再问用户）。
 - **剩余条件：** 无。
 - **worker 下一步与验收：** dismiss 这 20 条后，`gh api` 读到的 open critical/high 中不再有它们；w37/m1142/t005 读 `native-common-image.yml` 在带 `deploy/native-base/package-lock.json` 的那次 push 上的运行结果；w37/m1142/t006 确认 Owner 注释；然后 w37/m1142/t009 收尾。
+
+## Outcome (2026-12-25)
+
+- **Dismissed with the user's OK (D2):** the 20 highs `## Triage` marks dismissable, re-read with `gh api` first and each still open with no fix its parent accepts: no tar 7 after 7.5.24 (eas-cli 28.5.0 still pins 7.5.22), react-native-svg 15.16.2 still takes css-select `^5.1.0` (domutils `^3`), and containerd's fix is still v2.3.7's profile rewrite. Each is dismissed as `not_used`, with its triage reason and the user's OK as the comment: tar #614–#619, #621–#623, #625–#627, #637, #638, #662, #665, #666; domutils #686, #687; containerd #535.
+- **Definition of done 2–5 hold:** the three group PRs are closed as superseded and `main` is green; every manifest with an alert has a Dependabot entry; `native-common-image.yml` run 51481224088 qualified the image built from the new native-base lock; the Owner comment names the maintainer, and no triage routine is added (D7).
+- **Definition of done 1 does not:** GitHub opened four more tar highs in `tools/eas` on 2026-12-24 (#689–#692, `## Triage`'s last tar row), after the triage the user approved. They share the 17's reason, but the user's OK covered only the 20, so they wait for theirs (`/unblock w37`). Open after this: those 4 highs, 15 moderate and 1 low, none critical.
+- **Next:** with the user's OK, dismiss #689–#692 as the 17 were, re-read the open critical and high alerts, then w37/m1142/t009 closes the milestone.
