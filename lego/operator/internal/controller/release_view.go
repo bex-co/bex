@@ -90,15 +90,26 @@ func (r *AppReconciler) decideRelease(ctx context.Context, app *appv1alpha1.App)
 // a newer release: that overrides the release in flight rather than waiting
 // behind it. bex-api writes a Rollback, Restart or image override only once
 // nothing is in flight (w5/m284, w4/652), so that is a direct CR edit or an
-// environment save that reuses the served build.
+// environment save that reuses the served build. A settings change behind a
+// selected release in flight waits, as one that selects nothing does: it
+// selects that release's image, to run after it (w34-routine/643).
 func (r *AppReconciler) heldReleaseView(ctx context.Context, app *appv1alpha1.App) (*appv1alpha1.AppSpec, error) {
 	if app.Status.Phase != appv1alpha1.PhaseBuilding && app.Status.Phase != appv1alpha1.PhaseDeploying {
 		return nil, nil
 	}
-	if ref := app.ActiveReleaseConfig(); ref != nil && ref.Generation != app.Status.ReleaseGeneration {
+	newer := app.ActiveReleaseConfig()
+	selects := newer != nil && newer.Generation != app.Status.ReleaseGeneration
+	if selects && (newer.SourceGeneration > 0 || newer.StaticPrefix != "") {
 		return nil, nil
 	}
-	return r.pendingReleaseView(ctx, app)
+	view, err := r.pendingReleaseView(ctx, app)
+	if err != nil || view == nil || !selects {
+		return view, err
+	}
+	if ref := view.ReleaseConfig; ref == nil || ref.Generation != app.Status.ReleaseGeneration || ref.Image != newer.Image {
+		return nil, nil
+	}
+	return view, nil
 }
 
 // pendingReleaseView is the spec the current release was adopted with, viewed

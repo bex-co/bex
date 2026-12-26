@@ -135,11 +135,11 @@ func (f *buildSourcePG) shippedDeploys(t *testing.T, service string) map[string]
 	var page []struct {
 		Deploy wire `json:"deploy"`
 	}
-	f.rest(t, http.MethodGet, "/v1/services/"+service+"/deploys", "", http.StatusOK, &page)
+	f.rest(t, http.MethodGet, "/v1/services/"+service+"/deploys?limit=100", "", http.StatusOK, &page)
 	for _, d := range page {
 		out["REST"][d.Deploy.ID] = shippedDeploy{d.Deploy.BuildID, d.Deploy.Commit.ID, d.Deploy.Image.Ref}
 	}
-	listed, err := f.session.CallTool(f.ctx, &mcp.CallToolParams{Name: "list_deploys", Arguments: map[string]any{"serviceId": service}})
+	listed, err := f.session.CallTool(f.ctx, &mcp.CallToolParams{Name: "list_deploys", Arguments: map[string]any{"serviceId": service, "limit": 100}})
 	if err != nil || listed.IsError {
 		t.Fatalf("list_deploys = %+v, %v", listed, err)
 	}
@@ -167,7 +167,7 @@ func (f *buildSourcePG) shippedDeploys(t *testing.T, service string) map[string]
 			} `json:"details"`
 		} `json:"event"`
 	}
-	f.rest(t, http.MethodGet, "/v1/services/"+service+"/events", "", http.StatusOK, &events)
+	f.rest(t, http.MethodGet, "/v1/services/"+service+"/events?limit=100", "", http.StatusOK, &events)
 	for _, e := range events {
 		if d := e.Event.Details; e.Event.Type == "deploy_started" || e.Event.Type == "deploy_ended" {
 			got := shippedDeploy{d.BuildID, d.CommitID, d.Image}

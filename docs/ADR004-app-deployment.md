@@ -262,6 +262,8 @@ New release records include the source membership, literal environment, start an
 - **Everything else is the saved configuration,** as after any deploy that is not itself a rollback: the environment, health check path and start command saved now, not the target's. The operator therefore passes a native service's saved start command to the image as arguments in every release that runs an earlier build, and not only in the one that selects it (`reusedBuildLaunch`): the image's own command is the one it was built with.
 - **The deploy names the commit its release runs.** Before, these saves built the commit the rollback undid and named the other one. A save that builds a branch changed since the last deploy names none, where it named the former branch's.
 
+A service linked to a build source builds nothing itself, so a setting saved after a rollback reruns the build the rollback brought back, and its deploy names that build ([ADR097](ADR097-build-sources.md#linking-several-services-in-one-call-2026-12-10-w2m914), w34-routine/643).
+
 #### Native runtime base on rollback (w35/m1080)
 
 Render's [rollback documentation](https://render.com/docs/rollbacks) places "Runtime updates" under platform-level configuration that always uses the current configuration rather than reverting to an older base. On bex, native builds bake the language base into an OCI image, so rolling back straight to the target deploy's stored digest used to revert OS and runtime security fixes too.

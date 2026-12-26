@@ -28,6 +28,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
+	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
@@ -366,6 +367,96 @@ func TestASettingsReleaseKeepsTheSelectedImage(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// w34-routine/643: a settings release of a service linked to a build source
+// keeps the build its release in force selected, and its row names that build:
+// the operator runs it, while the link still names the one a rollback undid.
+// The row reads the deploy whose image was kept, since an image source records
+// its builds by tag, which no digest finds. A standard deploy in force selects
+// nothing, and a link saved for the next deploy ships, whatever is in force.
+func TestASettingsReleaseKeepsTheLinkedBuild(t *testing.T) {
+	const (
+		link    = "docker.io/acme/web:v2"
+		ran1    = "docker.io/acme/web@sha256:1111"
+		ran2    = "docker.io/acme/web@sha256:2222"
+		relink  = "docker.io/acme/web:v3"
+		ownCopy = "zot/ws/web@sha256:9999"
+	)
+	first := store.CommitInfo{Hash: "aaa", BuildID: "bld-1"}
+	second := store.CommitInfo{Hash: "bbb", BuildID: "bld-2"}
+	third := store.CommitInfo{Hash: "ccc", BuildID: "bld-3"}
+	selects := func(image string) *appv1alpha1.ReleaseConfigReference {
+		return &appv1alpha1.ReleaseConfigReference{Generation: 4, SourceGeneration: 2, Image: image}
+	}
+	row := func(generation int64, trigger, status, image string, ships store.CommitInfo) store.Deploy {
+		return store.Deploy{Generation: generation, Trigger: trigger, Status: status, ResolvedImage: image, Commit: ships.Hash, BuildID: ships.BuildID}
+	}
+	deployed := row(3, store.TriggerAPI, store.DeployDeactivated, ran2, second)
+	rolledBack := row(4, store.TriggerRollback, store.DeployLive, ran1, first)
+	hold := func(a *appv1alpha1.App) { a.Annotations[appv1alpha1.AnnotationPendingSourceGeneration] = "5" }
+	holdLink := func(a *appv1alpha1.App) { hold(a); a.Spec.BuildSource.Image = relink }
+	for _, tc := range []struct {
+		name  string
+		ref   *appv1alpha1.ReleaseConfigReference
+		rows  []store.Deploy
+		tweak func(*appv1alpha1.App)
+		plan  func(*appv1alpha1.App)
+		want  string // the selected image; "" selects nothing
+		ships store.CommitInfo
+	}{
+		{name: "a rollback serves", ref: selects(ran1), rows: []store.Deploy{rolledBack, deployed}, want: ran1, ships: first},
+		{name: "a settings change that kept the rollback's build serves", ref: &appv1alpha1.ReleaseConfigReference{Generation: 4, Image: ran1},
+			rows: []store.Deploy{row(4, store.TriggerSettingsChange, store.DeployLive, ran1, first), deployed}, want: ran1, ships: first},
+		{name: "a rollback is still rolling out", ref: selects(ran1),
+			rows: []store.Deploy{row(4, store.TriggerRollback, store.DeployUpdateInProgress, "", first), row(3, store.TriggerAPI, store.DeployLive, ran2, second)}, want: ran1, ships: first},
+		{name: "a rollback failed", ref: selects(ran1),
+			rows: []store.Deploy{row(4, store.TriggerRollback, store.DeployUpdateFailed, "", first), row(3, store.TriggerAPI, store.DeployLive, ran2, second)}, want: ran2, ships: second},
+		{name: "a rollback to the service's own build from before the link", ref: selects(ownCopy),
+			rows: []store.Deploy{row(4, store.TriggerRollback, store.DeployLive, ownCopy, store.CommitInfo{Hash: "own"}), deployed}, want: ownCopy, ships: store.CommitInfo{Hash: "own"}},
+		{name: "a standard deploy serves", rows: []store.Deploy{row(4, store.TriggerAPI, store.DeployLive, ran2, second), deployed}, ships: second},
+		{name: "another setting saved for the next deploy", ref: selects(ran1), rows: []store.Deploy{rolledBack, deployed}, tweak: hold, want: ran1, ships: first},
+		{name: "a link saved for the next deploy", ref: selects(ran1), rows: []store.Deploy{rolledBack, deployed}, tweak: holdLink, ships: third},
+		{name: "a link saved back to a build from before the last deploy", ref: selects(ran1),
+			rows:  []store.Deploy{rolledBack, deployed, row(2, store.TriggerAPI, store.DeployDeactivated, "docker.io/acme/web@sha256:3333", third)},
+			tweak: holdLink, ships: third},
+		{name: "a write that changes the link", ref: selects(ran1), rows: []store.Deploy{rolledBack, deployed},
+			plan: func(a *appv1alpha1.App) { a.Spec.BuildSource.Image = relink }, ships: third},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cl, a := selectedImageFixture(t, tc.ref, 4, func(a *appv1alpha1.App) {
+				a.Labels[core.LabelTenant] = "tea-1"
+				a.Spec.Image, a.Spec.BuildSource = "", &appv1alpha1.BuildSourceLink{Name: "tea-1-bds-src", Image: link}
+				if tc.tweak != nil {
+					tc.tweak(a)
+				}
+			})
+			ds := &linkedStore{liveStore: liveStore{live: tc.rows}, builds: map[string]store.CommitInfo{link: second, relink: third}}
+			tr := &Tracker{Store: ds, AdoptionWait: -1}
+			if err := tr.PatchLocked(context.Background(), cl, a, store.TriggerSettingsChange, func(a *appv1alpha1.App) error {
+				a.Spec.Tier = "standard"
+				if tc.plan != nil {
+					tc.plan(a)
+				}
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			selected := ""
+			if ref := a.Spec.ReleaseConfig; ref != nil && ref.Generation == 6 {
+				selected = ref.Image
+			}
+			if selected != tc.want {
+				t.Errorf("selected %q, want %q", selected, tc.want)
+			}
+			if len(ds.created) != 1 {
+				t.Fatalf("deploy rows %+v, want one", ds.created)
+			}
+			if got := (store.CommitInfo{Hash: ds.created[0].Commit, BuildID: ds.created[0].BuildID}); got != tc.ships || ds.created[0].Image != tc.want {
+				t.Errorf("the row names %+v of image %q, want %+v of %q", got, ds.created[0].Image, tc.ships, tc.want)
+			}
+		})
 	}
 }
 

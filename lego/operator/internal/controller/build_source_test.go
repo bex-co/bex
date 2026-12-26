@@ -1108,6 +1108,163 @@ func TestLinkedServiceReadsUndeployedOnlyWhenItsBuildDiffers(t *testing.T) {
 	}
 }
 
+// w34-routine/643: which build a linked service runs once a rollback has left
+// its link on the build it undid. A settings change selects the build the
+// rollback runs, as bex-api writes it (rollout keepSelectedImage), and runs it
+// with the new setting: behind a rollback still rolling out only once that has
+// gone live, and again for the next change. A Blueprint sync, like any deploy
+// that restamps the release, runs the link's build. After a rollback that never
+// went live the selection is what keeps the serving build: with none, the
+// change would run the build the rollback failed on.
+func TestLinkedServiceBuildAfterARollback(t *testing.T) {
+	src := appIdentity(carrierApp("")).Repo()
+	manifest := `{"config":{"digest":"` + digestCfg + `"},"layers":[]}`
+	srv := httptest.NewServer(&linkRegistry{manifests: map[string]string{src + "@" + digestA: manifest, src + "@" + digestB: manifest}})
+	defer srv.Close()
+	host := strings.TrimPrefix(srv.URL, "http://")
+	images := newMovableTagRegistry()
+	images.push("v1", "first")
+	images.push("v2", "second")
+
+	for _, tc := range []struct {
+		name, kind, portMode string
+		builds               [2]string
+	}{
+		{"worker on a Git source", appv1alpha1.TypeBackgroundWorker, "", [2]string{host + "/" + src + ":gen-1@" + digestA, host + "/" + src + ":gen-2@" + digestB}},
+		{"web service on an image source", appv1alpha1.TypeWebService, appv1alpha1.PortModeWebImageConfiguredV1, [2]string{"ghcr.io/acme/web:v1", "ghcr.io/acme/web:v2"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			app := workerLinkedTo(tc.builds[0])
+			app.Generation = 1
+			app.Annotations[appv1alpha1.AnnotationReleaseGeneration] = "1"
+			app.Spec.Type, app.Spec.PortMode = tc.kind, tc.portMode
+			carrier := carrierApp("")
+			if tc.kind == appv1alpha1.TypeWebService {
+				carrier = carrierApp(tc.builds[1])
+			}
+			r, cl, nn := buildSourceReconciler(t, app, carrier)
+			r.Registry = host
+			if tc.kind == appv1alpha1.TypeWebService {
+				r.HTTPClient = images.client()
+			}
+			d := linkedDeploys{r, cl, nn}
+			// request writes the release change describes, without serving it.
+			request := func(generation int64, change func(*appv1alpha1.App)) {
+				t.Helper()
+				updateApp(t, cl, nn, func(a *appv1alpha1.App) {
+					a.Generation = generation
+					a.Annotations[appv1alpha1.AnnotationReleaseGeneration] = strconv.FormatInt(generation, 10)
+					change(a)
+				})
+			}
+			rollback := func(generation int64, image string) {
+				t.Helper()
+				request(generation, func(a *appv1alpha1.App) {
+					a.Spec.RestartedAt = fmt.Sprintf("2026-12-24T00:00:%02dZ", generation)
+					a.Spec.ReleaseConfig = &appv1alpha1.ReleaseConfigReference{Generation: generation, SourceGeneration: 1, Image: image}
+				})
+				rolling := statusRollingSlowly(2, 2, 1)
+				setDeploymentStatus(t, cl, nn, rolling)
+				reconcileTwice(t, r, nn)
+				setDeploymentStatus(t, cl, nn, rolling)
+			}
+			command := func(generation int64) string { return fmt.Sprintf("serve-%d", generation) }
+			setting := func(generation int64, selected string) {
+				t.Helper()
+				request(generation, func(a *appv1alpha1.App) {
+					a.Spec.StartCommand = command(generation)
+					a.Spec.ReleaseConfig = &appv1alpha1.ReleaseConfigReference{Generation: generation, Image: selected}
+				})
+			}
+			runs := func(after, image, command string) {
+				t.Helper()
+				c := workloadPod(t, cl, nn, tc.kind).Containers[0]
+				if c.Image != image || strings.Contains(strings.Join(c.Command, " "), "serve-") != (command != "") || !strings.Contains(strings.Join(c.Command, " "), command) {
+					t.Fatalf("after %s the pods run %q on %s, want %q on %s", after, c.Command, c.Image, command, image)
+				}
+			}
+
+			d.serve(t, 1)
+			first := workloadPod(t, cl, nn, tc.kind).Containers[0].Image
+			d.release(t, 2, func(a *appv1alpha1.App) { a.Spec.BuildSource.Image = tc.builds[1] })
+			second := workloadPod(t, cl, nn, tc.kind).Containers[0].Image
+			if first == second {
+				t.Fatalf("both builds run %s: the fixture proves nothing", first)
+			}
+
+			rollback(3, first)
+			setting(4, first)
+			reconcileTwice(t, r, nn)
+			runs("a settings change behind the rollback", first, "")
+			if live := liveApp(t, cl, nn).Status; live.ReleaseGeneration != 3 || live.PendingReleaseGeneration != 4 {
+				t.Fatalf("release %d in flight with %d pending, want the rollback with the settings change behind it", live.ReleaseGeneration, live.PendingReleaseGeneration)
+			}
+			setDeploymentStatus(t, cl, nn, statusRolledOut)
+			d.serve(t, 4)
+			runs("the settings change", first, command(4))
+			setting(5, first)
+			d.serve(t, 5)
+			runs("a second settings change", first, command(5))
+
+			request(6, func(a *appv1alpha1.App) { a.Spec.RestartedAt = "2026-12-24T00:00:06Z" })
+			d.serve(t, 6)
+			runs("a Blueprint sync", second, command(5))
+
+			rollback(7, first)
+			startRolloutAt(t, cl, nn, pastReleaseWindow())
+			reconcileTwice(t, r, nn)
+			if live := liveApp(t, cl, nn).Status; live.ActiveRevision != "rev-6" || live.ArtifactImage != first {
+				t.Fatalf("the rollback left %s serving with artifact %s, want it failed over rev-6", live.ActiveRevision, live.ArtifactImage)
+			}
+			setting(8, second)
+			d.serve(t, 8)
+			runs("a settings change after a failed rollback", second, command(8))
+		})
+	}
+}
+
+// A settings change of a prebuilt image behind an imageUrl deploy selects that
+// deploy's image, and waits for it to go live as Render's Wait has it
+// (w34-routine/643). A newer selection of another image still replaces it.
+func TestSettingsChangeWaitsForTheImageOverrideItKeeps(t *testing.T) {
+	const override = "docker.io/library/busybox:1.37"
+	for _, tc := range []struct {
+		name, selected string
+		release        int64
+	}{
+		{"the override's image", override, 2},
+		{"another image", "docker.io/library/busybox:1.38", 3},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			app := heldWorkerApp("tea-bsrc")
+			app.Generation = 1
+			app.Annotations[appv1alpha1.AnnotationReleaseGeneration] = "1"
+			r, cl, nn := buildSourceReconciler(t, app)
+			linkedDeploys{r, cl, nn}.serve(t, 1)
+			setDeploymentStatus(t, cl, nn, statusRollingSlowly(2, 2, 1))
+			for i, image := range []string{override, tc.selected} {
+				generation := int64(i + 2)
+				updateApp(t, cl, nn, func(a *appv1alpha1.App) {
+					a.Generation = generation
+					a.Annotations[appv1alpha1.AnnotationReleaseGeneration] = strconv.FormatInt(generation, 10)
+					a.Spec.StartCommand = fmt.Sprintf("serve-%d", generation)
+					a.Spec.ReleaseConfig = &appv1alpha1.ReleaseConfigReference{Generation: generation, Image: image}
+				})
+				reconcileTwice(t, r, nn)
+				setDeploymentStatus(t, cl, nn, statusRollingSlowly(2, 2, 1))
+			}
+			if got := liveApp(t, cl, nn).Status; got.ReleaseGeneration != tc.release || got.ActiveRevision != "rev-1" {
+				t.Fatalf("release %d in flight over %s, want release %d over rev-1", got.ReleaseGeneration, got.ActiveRevision, tc.release)
+			}
+			setDeploymentStatus(t, cl, nn, statusRolledOut)
+			linkedDeploys{r, cl, nn}.serve(t, 3)
+			if got := deploymentImage(t, cl, nn); got != tc.selected {
+				t.Fatalf("the settings change runs %s, want %s", got, tc.selected)
+			}
+		})
+	}
+}
+
 // w34-routine/616: an owner who moved a source to another image could deploy
 // no linked service again: the operator admitted only the source's image as
 // written, and a deploy named the one before. An edit reaches a service with

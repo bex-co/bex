@@ -26,11 +26,12 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/store"
 )
 
-// w34-routine/640: a settings change and a Blueprint sync of a service linked
-// to a build source name the build whose image their release runs, and a Git
-// build's commit: the one the service last deployed, neither a newer build of
-// the source nor, after a rollback, the older one the newest deploy ran. Every
-// deploy of an image source says which image it ran.
+// w34-routine/640, w34-routine/643: a settings change and a Blueprint sync of a
+// service linked to a build source name the build whose image their release
+// runs, and a Git build's commit: the one the service last deployed, not a newer
+// build of the source. After a rollback the settings changes keep the build it
+// brought back, and a sync, a standard deploy, runs the last deployed one again.
+// Every deploy of an image source says which image it ran.
 func TestPGSettingsAndBlueprintDeploysNameTheBuildTheyShip(t *testing.T) {
 	f := newBuildSourcePG(t)
 	digest := func(build int) string { return "@sha256:" + strings.Repeat(fmt.Sprint(build), 64) }
@@ -163,31 +164,57 @@ func TestPGSettingsAndBlueprintDeploysNameTheBuildTheyShip(t *testing.T) {
 				t.Errorf("the triggered deploy answers %+v, want build %s of image %q", triggered, builds[2], wantRef)
 			}
 			did("a deploy", 2)
-			for _, after := range []struct {
-				what   string
-				change func()
-			}{
-				{"a settings change after a rollback", func() { settings("serve-e") }},
-				{"a Blueprint sync after a rollback", func() { sync("serve-f") }},
-			} {
-				rollback(first)
-				did("a rollback", 1)
-				after.change()
-				if a := f.app(t, service); a.ActiveReleaseConfig() != nil || a.Spec.BuildSource.Image != source.built(sourceID, 2) {
-					t.Fatalf("%s runs %+v of %+v, want the second build", after.what, a.Spec.ReleaseConfig, a.Spec.BuildSource)
+			// opens checks which build the release of what selects, "" for the
+			// link's, which a rollback leaves on the second.
+			opens := func(what, selected string) {
+				t.Helper()
+				a, got := f.app(t, service), ""
+				if ref := a.ActiveReleaseConfig(); ref != nil {
+					got = ref.Image
 				}
-				did(after.what, 2)
+				if got != selected || a.Spec.BuildSource.Image != source.built(sourceID, 2) {
+					t.Fatalf("%s selects %q over the link %+v, want %q over the second build", what, got, a.Spec.BuildSource, selected)
+				}
 			}
+			settings("serve-e")
+			opens("a settings change after a deploy", "")
+			did("a settings change after a deploy", 2)
+			rollback(first)
+			did("a rollback", 1)
+			for _, command := range []string{"serve-f", "serve-g"} {
+				settings(command)
+				opens("a settings change after a rollback", source.ran(name, 1))
+				did("a settings change after a rollback", 1)
+			}
+			f.rest(t, http.MethodPatch, "/v1/services/"+service, `{"serviceDetails":{"maxShutdownDelaySeconds":45}}`, http.StatusOK, &answer)
+			settings("serve-h")
+			opens("a settings change over a setting saved before it", source.ran(name, 1))
+			did("a settings change over a setting saved before it", 1)
+			sync("serve-i")
+			opens("a Blueprint sync after a rollback", "")
+			did("a Blueprint sync after a rollback", 2)
+			settings("serve-j")
+			opens("a settings change after the sync", "")
+			did("a settings change after the sync", 2)
 
 			// A service linked from its own repository ships the source's current
 			// build, which none of its deploys has named, whether a sync links
-			// it or a settings change deploys a link saved before.
+			// it or a settings change deploys a link saved before, after a
+			// Restart too, whose build the change would keep without the link.
 			own := store.CommitInfo{Hash: strings.Repeat("c", 40), Message: "its own"}
+			saveLink := func(service string) {
+				gql(t, f.h, fmt.Sprintf(`mutation { linkBuildSource(serviceId:%q, buildSourceId:%q) { id } }`, service, sourceID))
+				gql(t, f.h, fmt.Sprintf(`mutation { setStartCommand(id:%q, command:"serve-l") { id } }`, service))
+			}
 			for what, link := range map[string]func(service string){
-				"sync": func(string) { sync("serve-g") },
-				"settings": func(service string) {
-					gql(t, f.h, fmt.Sprintf(`mutation { linkBuildSource(serviceId:%q, buildSourceId:%q) { id } }`, service, sourceID))
-					gql(t, f.h, fmt.Sprintf(`mutation { setStartCommand(id:%q, command:"serve-h") { id } }`, service))
+				"sync":     func(string) { sync("serve-k") },
+				"settings": saveLink,
+				"settings-after-a-restart": func(service string) {
+					if got := do(t, f.h, http.MethodPost, "/v1/services/"+service+"/restart", testToken, ""); got.Code != http.StatusOK {
+						t.Fatalf("restart = %d %s", got.Code, got.Body.String())
+					}
+					f.serve(t, service, platformImage(name, 9))
+					saveLink(service)
 				},
 			} {
 				name = "own-" + source.name + "-" + what
@@ -201,7 +228,7 @@ func TestPGSettingsAndBlueprintDeploysNameTheBuildTheyShip(t *testing.T) {
 					want = commits[2].Hash
 				}
 				rows, err := f.st.ListDeploys(f.ctx, created.Service.ID, store.DeployFilter{})
-				if err != nil || len(rows) != 2 || rows[1].Commit != own.Hash || rows[0].BuildID != builds[2] || rows[0].Commit != want {
+				if err != nil || len(rows) < 2 || rows[1].Commit != own.Hash || rows[0].BuildID != builds[2] || rows[0].Commit != want {
 					t.Errorf("deploys of a service linked by a %s = %+v, %v; want the newest of build %s at %q", what, rows, err, builds[2], want)
 				}
 			}

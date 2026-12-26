@@ -19,6 +19,9 @@ package rollout
 import (
 	"context"
 	"errors"
+	"slices"
+
+	"k8s.io/utils/ptr"
 
 	"github.com/bex-co/bex/lego/backend/internal/store"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
@@ -53,32 +56,38 @@ func (t *Tracker) SelectServedImage(ctx context.Context, a *appv1alpha1.App) err
 	return nil
 }
 
-// keepSelectedImage makes the release a settings write opens on a
-// prebuilt-image service (a plan change, a Settings save that deploys, a
-// container-policy migration) keep the image the release in force runs when
-// that release runs a selected image rather than the saved one: an imageUrl /
-// imgURL override, a Restart or rollback, or a configuration-only release that
-// kept one (w6/159). Those leave spec.image alone (w4/414), so without a
-// selection a plan change after an override rolled the service back to the
-// tag it was created with. A settings change redeploys what is live, as
-// Restart and an environment "Save and deploy" (w4/m418) do.
+// keepSelectedImage makes the release a settings write opens (a plan change, a
+// Settings save that deploys, a container-policy migration) keep the image the
+// release in force runs when that release runs a selected image rather than the
+// saved one: an imageUrl / imgURL override, a Restart or rollback, or a
+// configuration-only release that kept one (w6/159). Those leave spec.image
+// alone (w4/414), so without a selection a plan change after an override rolled
+// the service back to the tag it was created with. A settings change redeploys
+// what is live, as Restart and an environment "Save and deploy" (w4/m418) do.
+//
+// It applies to a prebuilt-image service and to one linked to a build source.
+// The operator reruns the artifact a linked service has whether or not the
+// release selects it, so there the selection is what tells the deploy row which
+// build runs (w34-routine/643): the link still names the one a rollback undid.
 //
 // The selection is the digest the live deploy pulled when the selected
 // release serves, so a rollback's older digest of the saved tag stays until
 // the next standard deploy (w41/014), and the selected image itself while that
 // release is still rolling, so a plan change behind an override in flight runs
 // after it on the same image. A selected release that ended without serving
-// leaves the live deploy's digest, as SelectServedImage would.
+// leaves the live deploy's digest, as SelectServedImage would. before.ran is
+// the deploy whose image it is.
 //
 // A standard deploy in force selected nothing, and neither does this write, so
 // a saved change held for the next deploy (w8/m135), a new image included,
 // ships with the settings release as before. Nor do a selection of the saved
 // image however spelled (an imageUrl deploy of it, w34-routine/382), a write
-// that changes the image itself, a save-only or suspended write (nothing
-// rolls), and unknown history.
-func (t *Tracker) keepSelectedImage(ctx context.Context, trigger string, before Snapshot, a *appv1alpha1.App) error {
-	if trigger != store.TriggerSettingsChange || before.saveOnly || !runsPrebuiltImage(a) || a.Spec.Suspended ||
-		a.Spec.Image != before.spec.Image {
+// that changes the image or link itself, a link held for the next deploy
+// (linkHeld), a save-only or suspended write (nothing rolls), and unknown
+// history.
+func (t *Tracker) keepSelectedImage(ctx context.Context, trigger string, before *Snapshot, a *appv1alpha1.App) error {
+	if trigger != store.TriggerSettingsChange || before.saveOnly || !(runsPrebuiltImage(a) || runsLinkedBuild(a)) || a.Spec.Suspended ||
+		a.Spec.Image != before.spec.Image || !ptr.Equal(a.Spec.BuildSource, before.spec.BuildSource) {
 		return nil
 	}
 	ref := a.ActiveReleaseConfig()
@@ -89,6 +98,9 @@ func (t *Tracker) keepSelectedImage(ctx context.Context, trigger string, before 
 	if lister == nil {
 		return nil
 	}
+	if held, err := t.linkHeld(ctx, lister, appID, a); err != nil || held {
+		return err
+	}
 	live, err := t.ServedRelease(ctx, a)
 	if err != nil {
 		return err
@@ -98,14 +110,16 @@ func (t *Tracker) keepSelectedImage(ctx context.Context, trigger string, before 
 		if err != nil {
 			return err
 		}
-		for _, d := range open {
+		for i, d := range open {
 			if d.Generation == ref.Generation {
 				SelectReleaseImage(a, ref.Image)
+				before.ran = &open[i]
 				return nil
 			}
 		}
 	}
 	selectLiveImage(a, live)
+	before.ran = live
 	return nil
 }
 
@@ -113,6 +127,37 @@ func (t *Tracker) keepSelectedImage(ctx context.Context, trigger string, before 
 // served-image selection applies to.
 func runsPrebuiltImage(a *appv1alpha1.App) bool {
 	return a != nil && a.Spec.Image != "" && a.Spec.Repo == "" && a.Spec.Type != appv1alpha1.TypeStaticSite
+}
+
+// runsLinkedBuild reports whether a runs a build of the build source it is
+// linked to.
+func runsLinkedBuild(a *appv1alpha1.App) bool {
+	return a.Spec.BuildSource != nil && a.Spec.Repo == "" && a.Spec.Image == ""
+}
+
+// linkHeld reports whether the build source link of a waits for the next
+// deploy: a holds a save, and no deploy has shipped the build the link names
+// since the last one that took the saved configuration. The settings release
+// ships such a link, as it does a repository saved the same way (chooseBuild).
+func (t *Tracker) linkHeld(ctx context.Context, lister DeployLister, appID string, a *appv1alpha1.App) (bool, error) {
+	if !runsLinkedBuild(a) || !holdsSave(a) {
+		return false, nil
+	}
+	rows, err := lister.ListDeploys(ctx, appID, store.DeployFilter{})
+	if err != nil {
+		return false, err
+	}
+	linked := LinkedBuild(ctx, t.Store, appID, a, a.Spec.BuildSource.Image).BuildID
+	keeps := []string{store.TriggerRollback, store.TriggerRestart, store.TriggerSettingsChange, store.TriggerConfigChange}
+	for _, d := range rows { // the newest first
+		switch {
+		case linked != "" && d.BuildID == linked:
+			return false, nil
+		case !slices.Contains(keeps, d.Trigger):
+			return true, nil
+		}
+	}
+	return true, nil
 }
 
 // selectLiveImage selects for a's release the image the live deploy runs, at

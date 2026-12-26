@@ -261,6 +261,9 @@ type Snapshot struct {
 	// known, and nil when chooseBuild did not say (releaseSource does then).
 	builds bool
 	commit *store.CommitInfo
+	// ran is the deploy whose image keepSelectedImage kept, nil when it kept
+	// none.
+	ran *store.Deploy
 }
 
 type saveOnlyKey struct{}
@@ -446,9 +449,10 @@ func ActivatePendingProjectionReferences(a *appv1alpha1.App) {
 //
 // A rolling patch of a repo-backed App refreshes its clone credential first
 // (refresh); a mint failure fails the write before anything is patched. A
-// settings_change of a prebuilt image keeps the image its release in force
-// selected (keepSelectedImage), and a change that reaches the build of a
-// service's own repository keeps the code the service runs (chooseBuild).
+// settings_change of a prebuilt image or a build source's build keeps the image
+// its release in force selected (keepSelectedImage), and a change that reaches
+// the build of a service's own repository keeps the code the service runs
+// (chooseBuild).
 //
 // A rolling patch in a workspace under billing enforcement is refused before
 // anything is patched, or held under WithBillingHold (enforceBilling).
@@ -474,7 +478,7 @@ func (t *Tracker) Patch(ctx context.Context, cl client.Client, a *appv1alpha1.Ap
 // stamps the release the change rolls and chooses what that release runs, or
 // holds the change for the next deploy (Snapshot.Stamp).
 func (t *Tracker) settle(ctx context.Context, cl client.Reader, a *appv1alpha1.App, trigger string, before *Snapshot, clone *cloneRefresh, waited *time.Duration) error {
-	if err := t.keepSelectedImage(ctx, trigger, *before, a); err != nil {
+	if err := t.keepSelectedImage(ctx, trigger, before, a); err != nil {
 		return err
 	}
 	if err := t.enforceBilling(ctx, before, a); err != nil {
@@ -572,7 +576,7 @@ func (t *Tracker) Open(ctx context.Context, snapshot Snapshot, a *appv1alpha1.Ap
 	if snapshot.commit != nil {
 		commit = *snapshot.commit
 	} else {
-		commit = t.releaseSource(ctx, snapshot.appID, a, selected)
+		commit = t.releaseSource(ctx, snapshot, a, selected)
 	}
 	if snapshot.builds {
 		ctx = store.WithDeployRuntime(ctx, core.EffectiveRuntime(a.Spec, a.Spec.Type))
@@ -602,30 +606,36 @@ func (t *Tracker) Open(ctx context.Context, snapshot Snapshot, a *appv1alpha1.Ap
 // release reruns, "" for the image a's spec names. Open reads it, not
 // CreateDeploy, so callers that pass an empty commit intentionally keep "none".
 //
-// An artifact the live deploy runs was built from what that deploy names. A
-// linked service otherwise ships the build whose image its spec names, which
-// is neither always the source's current build nor, after a rollback, the
-// newest deploy's (w34-routine/640). Any other release carries the newest
-// commit; an image-backed App with none stays empty, never synthesized.
-func (t *Tracker) releaseSource(ctx context.Context, appID string, a *appv1alpha1.App, selected string) store.CommitInfo {
-	link := a.Spec.BuildSource
+// An artifact of an earlier deploy, the one it was kept from (Snapshot.ran) or
+// the live one, was built from what that deploy names. A linked service
+// otherwise ships the build whose image its spec names, which is neither always
+// the source's current build nor, after a rollback, the newest deploy's
+// (w34-routine/640). Any other release carries the newest commit; an
+// image-backed App with none stays empty, never synthesized.
+func (t *Tracker) releaseSource(ctx context.Context, before Snapshot, a *appv1alpha1.App, selected string) store.CommitInfo {
+	link, ran := a.Spec.BuildSource, before.ran
 	var commit store.CommitInfo
 	if selected != "" {
-		if live, err := t.ServedRelease(ctx, a); err == nil && live != nil && live.ResolvedImage == selected {
-			commit = live.CommitInfo()
-			commit.BuildID = live.BuildID
+		if ran == nil {
+			if live, err := t.ServedRelease(ctx, a); err == nil && live != nil && live.ResolvedImage == selected {
+				ran = live
+			}
+		}
+		if ran != nil {
+			commit = ran.CommitInfo()
+			commit.BuildID = ran.BuildID
 		}
 		if commit.BuildID != "" || (commit.Hash != "" && link == nil) {
 			return commit
 		}
 	}
 	if link != nil {
-		if build := LinkedBuild(ctx, t.Store, appID, a, cmp.Or(selected, link.Image)); build.BuildID != "" {
+		if build := LinkedBuild(ctx, t.Store, before.appID, a, cmp.Or(selected, link.Image)); build.BuildID != "" {
 			return build
 		}
 		return commit
 	}
-	prior, err := t.Store.LatestDeployCommit(ctx, appID)
+	prior, err := t.Store.LatestDeployCommit(ctx, before.appID)
 	if err != nil {
 		log.Printf("rollout: prior commit for %s: %v", a.Name, err)
 	}
