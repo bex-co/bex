@@ -21,17 +21,9 @@ import { Input } from "@/common/components/ui/input";
 import { Badge } from "@/common/components/ui/badge";
 import { Skeleton } from "@/common/components/ui/skeleton";
 import { ConfirmDialog } from "@/common/components/confirm-dialog";
-import { IPAllowListEditor } from "@/common/components/ip-allow-list-editor";
-import { ResourceLoadError } from "@/common/components/resource-load-error";
-import { InboundIPLevels } from "@/common/components/inbound-ip-levels";
-import { InboundIPLevelsSkeleton } from "@/common/components/inbound-ip-levels-skeleton";
-import {
-  ipAllowListEntryKey,
-  type IPAllowListEntryDraft,
-} from "@/common/lib/ip-allow-list";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { withNodes } from "@/common/lib/i18n-placeholder";
-import { useAccessControl } from "@/features/databases/hooks/use-access-control";
+import { useDatabaseCredentials } from "@/features/databases/hooks/use-access-control";
 import {
   MAX_TYPED_CREDENTIAL_USERNAME,
   generatedCredentialUsername,
@@ -44,150 +36,37 @@ import { useAdminOnlyActions } from "@/features/capabilities/hooks/use-admin-onl
 import { useCapabilityGate } from "@/features/capabilities/hooks/use-capability-gate";
 import type { DatabaseDetailView } from "@/features/databases/types";
 
-export interface AccessControlPanelProps {
+export interface DatabaseCredentialsCardProps {
   database: Pick<DatabaseDetailView, "id" | "databaseUser" | "suspended">;
   /** Called after a credential rotation, to re-read the page (w5/m1056). */
   onChanged: () => void;
 }
 
+type Credentials = ReturnType<typeof useDatabaseCredentials>;
+
 /**
- * The database detail's Access Control section: the external-endpoint IP
- * allowlist (editable CIDR list) and Render's credentials (a new one becomes
- * the default; the default can't be deleted). Mirrors the services env-vars
- * panel shape. The Connection Pool switch is General's and the pooled URLs
- * are Connections', as on Render (w6/m1096).
+ * Render's Credential Rotation card on a Postgres's Info page (w6/m1096,
+ * docs/render-artifacts/postgres-dashboard.md § Info cards): Render's title
+ * and description over the credentials. A new one becomes the default and
+ * the default can't be deleted (w5/m265); passwords are read through the
+ * Connections card, never shown here. The IP allow list is the Networking
+ * card's.
  */
-export function AccessControlPanel({
+export function DatabaseCredentialsCard({
   database,
   onChanged,
-}: AccessControlPanelProps) {
+}: DatabaseCredentialsCardProps) {
   const { t } = useTranslations();
-  const access = useAccessControl(database.id, isSuspended(database));
-  // In a protected environment only an Admin changes the IP rules or
-  // manages credentials (w4/m594, w5/m1056).
-  const adminOnly = useAdminOnlyActions("database", database.id);
-
-  return (
-    <Card>
-      <CardHeader>
-        <CardTitle>{t("databases.accessTitle")}</CardTitle>
-        <CardDescription>{t("databases.accessDescription")}</CardDescription>
-      </CardHeader>
-      <CardContent className="space-y-6">
-        {/* key remounts the editable draft from the server list whenever it
-            changes (e.g. after a save), avoiding an effect-based state sync. */}
-        <AllowListSection
-          key={ipAllowListEntryKey(access.allowList)}
-          access={access}
-          disabledReason={adminOnly("update_ip_allow_list")}
-        />
-        <CredentialsSection
-          access={access}
-          databaseUser={database.databaseUser}
-          onChanged={onChanged}
-          disabledReason={adminOnly("manage_credentials")}
-        />
-      </CardContent>
-    </Card>
-  );
-}
-
-type Access = ReturnType<typeof useAccessControl>;
-
-function AllowListSection({
-  access,
-  disabledReason,
-}: {
-  access: Access;
-  disabledReason: string | undefined;
-}) {
-  const { t } = useTranslations();
-  const [draft, setDraft] = useState<IPAllowListEntryDraft[] | null>(null);
-  // A save replaces the whole list, so an unread one offers no edit (w35/m1144).
-  if (access.allowList === null && !access.allowListPending) {
-    return (
-      <section className="space-y-2">
-        <h3 className="text-sm font-medium">
-          {t("databases.accessAllowList")}
-        </h3>
-        <ResourceLoadError onRetry={access.retryAllowList} />
-      </section>
-    );
-  }
-  const allowList = access.allowList ?? [];
-  return (
-    <section className="space-y-2">
-      <h3 className="text-sm font-medium">{t("databases.accessAllowList")}</h3>
-      {access.isPublic === false ? (
-        <p className="text-xs text-muted-foreground">
-          {t("databases.accessAllowListInternalOnly")}
-        </p>
-      ) : null}
-      {/* Render's Networking view: the workspace's and the environment's
-          rules also apply, a primary's only (w4/m710). */}
-      {access.allowListPending ? (
-        <InboundIPLevelsSkeleton
-          environment={false}
-          ownType={t("common.inboundIpTypePostgres")}
-        />
-      ) : (
-        <InboundIPLevels
-          environmentId={access.environmentId}
-          saved={allowList}
-          draft={draft ?? allowList}
-          ownType={t("common.inboundIpTypePostgres")}
-          headingLevel="h4"
-        />
-      )}
-      <IPAllowListEditor
-        entries={allowList}
-        onDraftChange={setDraft}
-        // A dashboard-created database is public by default, so its unknown
-        // list previews the effective allow-all pair (0.0.0.0/0, ::/0).
-        pendingRows={access.allowListPending ? 2 : undefined}
-        saving={access.savingAllowList}
-        onSave={access.saveAllowList}
-        disabledReason={disabledReason}
-        labels={{
-          hint: t("databases.accessAllowListHint"),
-          empty: t("databases.accessAllowListEmpty"),
-          descriptionPlaceholder: t("databases.accessAllowListDescription"),
-          cidr: t("databases.accessAllowListCIDR"),
-          cidrRule: (number) =>
-            t("databases.accessAllowListCIDRRule", { number }),
-          description: t("databases.accessAllowListDescriptionLabel"),
-          descriptionRule: (number) =>
-            t("databases.accessAllowListDescriptionRule", { number }),
-          add: t("databases.accessAllowListAdd"),
-          save: t("databases.accessAllowListSave"),
-          invalid: t("databases.accessAllowListInvalid"),
-          remove: (cidr) => t("databases.accessAllowListRemove", { cidr }),
-          moveUp: (cidr) => t("databases.accessAllowListMoveUp", { cidr }),
-          moveDown: (cidr) => t("databases.accessAllowListMoveDown", { cidr }),
-        }}
-      />
-    </section>
-  );
-}
-
-// Passwords are read through the connection info, never shown here (Render).
-function CredentialsSection({
-  access,
-  databaseUser,
-  onChanged,
-  disabledReason,
-}: {
-  access: Access;
-  databaseUser: string | null;
-  onChanged: () => void;
-  /** Why credentials may not be added or deleted now (w5/m1056). */
-  disabledReason: string | undefined;
-}) {
-  const { t } = useTranslations();
+  const access = useDatabaseCredentials(database.id, isSuspended(database));
   const { denied: createDenied, reason: createReason } =
     useCapabilityGate("canCreate");
-  const manageReason = createReason ?? disabledReason;
-  const manageDisabled = createDenied || disabledReason != null;
+  // In a protected environment only an Admin manages credentials (w5/m1056).
+  const adminOnlyReason = useAdminOnlyActions(
+    "database",
+    database.id,
+  )("manage_credentials");
+  const manageReason = createReason ?? adminOnlyReason;
+  const manageDisabled = createDenied || adminOnlyReason != null;
   // Retiring a login breaks every client on it at once, so Delete asks first,
   // as the page's other destructive controls do (w4/551). The name outlives
   // the open flag so the dialog keeps it while it fades out.
@@ -199,75 +78,77 @@ function CredentialsSection({
   }
 
   return (
-    <section className="space-y-2">
-      <h3 className="text-sm font-medium">
-        {t("databases.accessCredentials")}
-      </h3>
-      <p className="text-xs text-muted-foreground">
-        {t("databases.accessCredentialsHint")}
-      </p>
-      <ul className="space-y-1">
-        {access.credentialsPending ? <CredentialRowSkeleton /> : null}
-        {access.credentials.map((c) => (
-          <li key={c.username} className={credentialRowClass}>
-            <span className="flex min-w-0 items-center gap-2">
-              <code className="truncate font-mono text-sm">{c.username}</code>
-              {c.default ? (
-                <Badge variant="secondary">
-                  {t("databases.accessCredentialDefault")}
-                </Badge>
-              ) : null}
-            </span>
-            <PermissionTooltip reason={c.default ? undefined : manageReason}>
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                aria-label={t("databases.accessCredentialDelete", {
-                  name: c.username,
-                })}
-                title={
-                  c.default
-                    ? t("databases.accessCredentialDefaultLocked")
-                    : undefined
-                }
-                disabled={c.default || manageDisabled}
-                onClick={() => {
-                  setDoomed(c.username);
-                  setConfirming(true);
-                }}
-              >
-                <Trash2 />
-              </Button>
-            </PermissionTooltip>
-          </li>
-        ))}
-      </ul>
-      <NewDefaultCredential
-        access={access}
-        databaseUser={databaseUser}
-        onCreated={onChanged}
-        disabled={manageDisabled}
-        disabledReason={manageReason}
-      />
-      <ConfirmDialog
-        open={confirming}
-        onOpenChange={(open) => {
-          if (!open && !access.deletingCredential) setConfirming(false);
-        }}
-        title={t("databases.accessCredentialDeleteTitle", {
-          name: doomed ?? "",
-        })}
-        description={t("databases.accessCredentialDeleteBody", {
-          name: doomed ?? "",
-        })}
-        confirmLabel={t("databases.accessCredentialDeleteConfirm")}
-        pending={access.deletingCredential}
-        closeOnConfirm={false}
-        onConfirm={() => {
-          if (doomed != null) void deleteDoomed(doomed);
-        }}
-      />
-    </section>
+    <Card>
+      <CardHeader>
+        <CardTitle>{t("databases.credentialsTitle")}</CardTitle>
+        <CardDescription>
+          {t("databases.credentialsDescription")}
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-2">
+        <ul className="space-y-1">
+          {access.credentialsPending ? <CredentialRowSkeleton /> : null}
+          {access.credentials.map((c) => (
+            <li key={c.username} className={credentialRowClass}>
+              <span className="flex min-w-0 items-center gap-2">
+                <code className="truncate font-mono text-sm">{c.username}</code>
+                {c.default ? (
+                  <Badge variant="secondary">
+                    {t("databases.accessCredentialDefault")}
+                  </Badge>
+                ) : null}
+              </span>
+              <PermissionTooltip reason={c.default ? undefined : manageReason}>
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label={t("databases.accessCredentialDelete", {
+                    name: c.username,
+                  })}
+                  title={
+                    c.default
+                      ? t("databases.accessCredentialDefaultLocked")
+                      : undefined
+                  }
+                  disabled={c.default || manageDisabled}
+                  onClick={() => {
+                    setDoomed(c.username);
+                    setConfirming(true);
+                  }}
+                >
+                  <Trash2 />
+                </Button>
+              </PermissionTooltip>
+            </li>
+          ))}
+        </ul>
+        <NewDefaultCredential
+          access={access}
+          databaseUser={database.databaseUser}
+          onCreated={onChanged}
+          disabled={manageDisabled}
+          disabledReason={manageReason}
+        />
+        <ConfirmDialog
+          open={confirming}
+          onOpenChange={(open) => {
+            if (!open && !access.deletingCredential) setConfirming(false);
+          }}
+          title={t("databases.accessCredentialDeleteTitle", {
+            name: doomed ?? "",
+          })}
+          description={t("databases.accessCredentialDeleteBody", {
+            name: doomed ?? "",
+          })}
+          confirmLabel={t("databases.accessCredentialDeleteConfirm")}
+          pending={access.deletingCredential}
+          closeOnConfirm={false}
+          onConfirm={() => {
+            if (doomed != null) void deleteDoomed(doomed);
+          }}
+        />
+      </CardContent>
+    </Card>
   );
 }
 
@@ -286,7 +167,7 @@ function NewDefaultCredential({
   disabled,
   disabledReason,
 }: {
-  access: Access;
+  access: Credentials;
   databaseUser: string | null;
   onCreated: () => void;
   disabled: boolean;

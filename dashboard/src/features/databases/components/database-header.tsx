@@ -126,14 +126,15 @@ export function DatabaseHeaderActions({
         }}
         cliCommand={`bex psql ${database.id}`}
         networkingLink={
-          // The IP rules are on Info's Access control card.
+          // The IP rules are on Info's Networking card, which Render's note
+          // links as `#networking` too (w6/m1096).
           <Link
             to="/databases/$databaseId/info"
             params={{ databaseId: database.primaryPostgresId ?? database.id }}
-            hash="access-control"
+            hash="networking"
             className="text-foreground underline underline-offset-2"
           >
-            {t("databases.accessTitle")}
+            {t("databases.networkingTitle")}
           </Link>
         }
         disabled={gate.disabled}

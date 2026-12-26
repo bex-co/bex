@@ -14,10 +14,15 @@ import {
 } from "@/features/databases/lib/status";
 import { ReadReplicaInfoPage } from "@/features/databases/pages/read-replica-info-page";
 
-const AccessControlPanel = lazy(() =>
-  import("@/features/databases/components/access-control-panel").then((m) => ({
-    default: m.AccessControlPanel,
-  })),
+const DatabaseCredentialsCard = lazy(() =>
+  import("@/features/databases/components/database-credentials-card").then(
+    (m) => ({ default: m.DatabaseCredentialsCard }),
+  ),
+);
+const DatabaseNetworkingCard = lazy(() =>
+  import("@/features/databases/components/database-networking-card").then(
+    (m) => ({ default: m.DatabaseNetworkingCard }),
+  ),
 );
 const SQLConsole = lazy(() =>
   import("@/features/databases/components/sql-console").then((m) => ({
@@ -25,21 +30,29 @@ const SQLConsole = lazy(() =>
   })),
 );
 
-/** `#access-control` plus Render's `#networking` alias (w3/133). */
-const ACCESS_CONTROL_HASHES = ["access-control", "networking"] as const;
+/** The credentials card's own anchor, Render's id for the card, and the
+ *  Access control card's old one, which lands on it (w6/m1096). */
+const CREDENTIALS_HASHES = [
+  "credential-rotation",
+  "credentials",
+  "access-control",
+] as const;
 
 /**
  * A Postgres database's Info page, at its bare URL and at `/info`, as on
  * Render (w3/m641, docs/render-artifacts/postgres-dashboard.md). Render's Info
- * holds General, Connections, Credentials, Networking and the delete card
- * (with Restart and Suspend), in that order; bex's General (its read replicas,
- * Datadog API Key and then its Connection Pool last, as Render's General lists
- * them, w3/116, w6/m1096, w6/m1098), Connections (with the pooled URLs while pooling is on), Access
- * control (credentials and the IP allow list), its Log Stream section
- * (w2/m1102) and danger zone follow it, and its SQL console, which Render has
- * no counterpart for, sits before the danger zone. Each card keeps the id the
- * old Overview gave it, so its anchor still lands on it. A read replica's id
- * opens the replica's own Info (ReadReplicaInfoPage, w6/m1158).
+ * holds General, Connections, Credential Rotation, Networking and the delete
+ * card (with Restart and Suspend), in that order; bex's General (its read
+ * replicas, Datadog API Key and then its Connection Pool last, as Render's
+ * General lists them, w3/116, w6/m1096, w6/m1098), Connections (with the
+ * pooled URLs while pooling is on), Credential Rotation and Networking
+ * (w6/m1096), its Log Stream section (w2/m1102) and danger zone follow it,
+ * and its SQL console, which Render has no counterpart for, sits before the
+ * danger zone. General and Connections keep the ids the old Overview gave
+ * them, so their anchors still land on them; the two new cards take Render's
+ * ids, and the Access control card's old `#access-control` lands on the
+ * first (DATABASE_HASH_ALIASES). A read replica's id opens the replica's own
+ * Info (ReadReplicaInfoPage, w6/m1158).
  */
 export function DatabaseInfoPage() {
   const { database } = useDatabaseDetail();
@@ -81,13 +94,31 @@ function PrimaryInfoPage() {
           poolerEnabled={database.poolerEnabled}
         />
       </section>
-      <section id="access-control" className="scroll-mt-6">
-        <DeferredMount hashId={ACCESS_CONTROL_HASHES} minHeight={240}>
-          <Suspense fallback={<CardSkeleton rows={3} />}>
-            <AccessControlPanel
+      {/* Each card's height for a typical database (its default credential;
+          the allow-all pair of rules), measured at a 390 px phone and at
+          1440 px, as DatabaseInfoSkeleton reserves them. */}
+      <section id="credential-rotation" className="scroll-mt-6">
+        <DeferredMount
+          hashId={CREDENTIALS_HASHES}
+          minHeight="var(--credentials-reserve)"
+          className="[--credentials-reserve:208px] sm:[--credentials-reserve:188px]"
+        >
+          <Suspense fallback={<CardSkeleton rows={2} />}>
+            <DatabaseCredentialsCard
               database={database}
               onChanged={() => void refetch()}
             />
+          </Suspense>
+        </DeferredMount>
+      </section>
+      <section id="networking" className="scroll-mt-6">
+        <DeferredMount
+          hashId="networking"
+          minHeight="var(--networking-reserve)"
+          className="[--networking-reserve:890px] sm:[--networking-reserve:588px]"
+        >
+          <Suspense fallback={<CardSkeleton rows={3} />}>
+            <DatabaseNetworkingCard databaseId={database.id} />
           </Suspense>
         </DeferredMount>
       </section>

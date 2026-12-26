@@ -37,9 +37,9 @@ import (
 // connecting. The rules of the database's environment and workspace apply to
 // an external connection too, so each is checked the same way after the
 // database's own. The sentences are Render's, except that they say whose
-// allowlist refused, and name bex's dashboard and its Access control section
-// where Render's name the Render Dashboard and its Networking section: bex
-// never calls itself Render.
+// allowlist refused, and name the bex Dashboard where Render's name the
+// Render Dashboard: bex never calls itself Render. The database's Networking
+// section is its Info page's Networking card, as on Render (w6/m1096).
 
 // MCPEgressIPsEnv is bex-api's counterpart of Render's MCP_EGRESS_IPS: the
 // addresses its MCP server connects to databases from, comma-separated.
@@ -62,7 +62,7 @@ func mcpAllowlistLayers(db *appv1alpha1.Database) []mcpAllowlistLayer {
 	layers := []mcpAllowlistLayer{{
 		its:       "its",
 		the:       "the database's",
-		location:  "in the Access control section of the database's page in the bex Dashboard",
+		location:  "in the Networking section of the database's page in the bex Dashboard",
 		allowList: core.EffectiveAllowList(db.Spec.Public, db.Spec.IPAllowList),
 	}}
 	for _, layer := range []mcpAllowlistLayer{

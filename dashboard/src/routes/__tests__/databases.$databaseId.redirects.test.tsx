@@ -135,10 +135,16 @@ describe("a Postgres database's old links and Render's sub-paths (w3/m641)", () 
   it.each([
     "metadata",
     "connection",
+    "credential-rotation",
+    "networking",
     "sql-console",
     "access-control",
     "danger-zone",
     "delete-database",
+    // Render's ids for General, Connections and the credentials card (w6/m1096).
+    "general",
+    "connections",
+    "credentials",
   ])("keeps the #%s anchor on Info, whose card it names", async (anchor) => {
     const location = await land(`/databases/dpg-main#${anchor}`);
     expect(location.pathname).toBe("/databases/dpg-main");

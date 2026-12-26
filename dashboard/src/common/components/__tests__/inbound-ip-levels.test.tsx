@@ -10,7 +10,7 @@ import {
   ALLOW_ALL_PAIR_ENTRIES,
   type IPAllowListEntryDraft,
 } from "@/common/lib/ip-allow-list";
-import { AccessControlPanel } from "@/features/databases/components/access-control-panel";
+import { DatabaseNetworkingCard } from "@/features/databases/components/database-networking-card";
 import { EnvironmentNetworkingCard } from "@/features/environments/components/environment-networking-card";
 import { KeyValueNetworkingPanel } from "@/features/keyvalue/components/key-value-networking-panel";
 import { ServiceNetworkingPanel } from "@/features/services/components/service-networking-panel";
@@ -27,28 +27,14 @@ vi.mock("@/features/services/hooks/use-service-networking", () => ({
   useServiceNetworking: () => ({ saving: false, saveAllowList: vi.fn() }),
 }));
 vi.mock("@/features/databases/hooks/use-access-control", () => ({
-  useAccessControl: () => ({
+  useDatabaseAllowList: () => ({
     allowList: state.entries,
     environmentId: state.environmentId,
     isPublic: true,
     savingAllowList: false,
     saveAllowList: vi.fn(),
-    credentials: [],
-    pooled: null,
   }),
 }));
-vi.mock("@/features/databases/hooks/use-database-instance-types", () => ({
-  useDatabaseInstanceTypes: () => ({ instanceTypes: [] }),
-}));
-vi.mock(
-  "@/features/databases/hooks/use-update-database-connection-pool",
-  () => ({
-    useUpdateDatabaseConnectionPool: () => ({
-      updateConnectionPool: vi.fn(),
-      busy: false,
-    }),
-  }),
-);
 vi.mock("@/features/keyvalue/hooks/use-key-value-networking", () => ({
   useKeyValueNetworking: () => ({
     allowList: state.entries,
@@ -157,30 +143,16 @@ describe("InboundIPLevels", () => {
     ).toBeVisible();
   });
 
-  // w3-routine/231: the view's headings sit one level under the panel's
-  // heading, never at a fixed h5 that skips levels.
-  it("titles its sections h3 under a card's h2, and h4 inside a panel's h3 sub-section", () => {
+  // w3-routine/231: the view's headings sit one level under its card's h2,
+  // never at a fixed h5 that skips levels. Every panel mounts it directly
+  // under its card's title since Postgres's Networking card (w6/m1096).
+  it("titles its sections h3, under a card's h2", () => {
     levels(bothLevels);
-    const { container, rerender } = renderLevels();
+    const { container } = renderLevels();
     expect(outline(container)).toEqual([
       "H3:Affected by:",
       "H3:Affected by:",
       "H3:Web Service Inbound IP Rules",
-    ]);
-
-    rerender(
-      <InboundIPLevels
-        environmentId="evm-1"
-        saved={service}
-        draft={service}
-        ownType="Web Service"
-        headingLevel="h4"
-      />,
-    );
-    expect(outline(container)).toEqual([
-      "H4:Affected by:",
-      "H4:Affected by:",
-      "H4:Web Service Inbound IP Rules",
     ]);
   });
 
@@ -379,16 +351,7 @@ const environmentCard = () => (
   />
 );
 
-const postgresPanel = () => (
-  <AccessControlPanel
-    database={{
-      id: "dpg-1",
-      databaseUser: "db_user",
-      suspended: "not_suspended",
-    }}
-    onChanged={() => {}}
-  />
-);
+const postgresPanel = () => <DatabaseNetworkingCard databaseId="dpg-1" />;
 
 describe("every Networking panel mounts the levels", () => {
   beforeEach(() => {
@@ -523,16 +486,14 @@ describe("every Networking panel mounts the levels", () => {
       ],
     },
     {
-      // The levels sit inside the IP allowlist sub-section, one deeper.
+      // Render's Networking card of its own since w6/m1096.
       name: "a Postgres database",
       panel: postgresPanel,
       headings: [
-        "H2:Access control",
-        "H3:IP allowlist",
-        "H4:Affected by:",
-        "H4:Affected by:",
-        "H4:PostgreSQL Inbound IP Rules",
-        "H3:Credentials",
+        "H2:Networking",
+        "H3:Affected by:",
+        "H3:Affected by:",
+        "H3:PostgreSQL Inbound IP Rules",
       ],
     },
   ])(

@@ -139,8 +139,9 @@ describe("a read replica's Info (w6/m1158)", () => {
       ),
     ).toBeVisible();
 
-    // No primary-only cards.
-    for (const id of ["access-control", "sql-console"]) {
+    // No primary-only cards: Render's replica has no Credential Rotation and
+    // no Networking (w6/m1096).
+    for (const id of ["credential-rotation", "networking", "sql-console"]) {
       expect(document.getElementById(id)).toBeNull();
     }
     expect(screen.queryByRole("button", { name: /Suspend/ })).toBeNull();

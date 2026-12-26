@@ -241,7 +241,7 @@ const enDatabases: Record<string, TranslationEntry> = {
   },
   "databases.fieldPublicHint": {
     message:
-      "Accepts connections with valid credentials from any IP address until you restrict them under Access control.",
+      "Accepts connections with valid credentials from any IP address until you restrict them under Networking.",
     description:
       "Create-database public toggle helper text; the toggle starts on, as a Render database is reachable by default (w4/553)",
   },
@@ -1247,19 +1247,22 @@ const enDatabases: Record<string, TranslationEntry> = {
     message: "Couldn't restore. Please try again.",
     description: "Toast when a restore request fails",
   },
-  // --- Access control panel ---
-  "databases.accessTitle": {
-    message: "Access control",
-    description: "Access-control panel card title",
-  },
-  "databases.accessDescription": {
-    message: "Restrict the external endpoint and manage database users.",
-    description: "Access-control panel card description",
-  },
-  "databases.accessAllowList": {
-    message: "IP allowlist",
+  // --- Credential Rotation and Networking cards (w6/m1096) ---
+  "databases.credentialsTitle": {
+    message: "Credential Rotation",
     description:
-      "Access panel section heading (external-endpoint CIDR allowlist)",
+      "Title of the Info page's credentials card, Render's own (w6/m1096)",
+  },
+  "databases.credentialsDescription": {
+    message:
+      "Create new default credentials and delete the old ones when ready.",
+    description:
+      "Description of the Info page's Credential Rotation card, Render's own (w6/m1096)",
+  },
+  "databases.networkingTitle": {
+    message: "Networking",
+    description:
+      "Title of the Info page's IP allow list card, Render's own; also the link text of the Connect menu's \"Add IP addresses in the {link} section.\" (w6/m1096)",
   },
   "databases.accessAllowListHint": {
     message:
@@ -1327,16 +1330,6 @@ const enDatabases: Record<string, TranslationEntry> = {
   "databases.accessAllowListError": {
     message: "Couldn't save the allowlist. Please try again.",
     description: "Toast when saving the allowlist fails",
-  },
-  "databases.accessCredentials": {
-    message: "Credentials",
-    description:
-      "Access panel section heading (Postgres credentials, Render's Credentials section)",
-  },
-  "databases.accessCredentialsHint": {
-    message:
-      "Add a new default credential to rotate the database password. Connection info switches to it, and linked services pick it up on their next Blueprint sync. Older credentials keep working until you delete them.",
-    description: "Access panel credentials helper text",
   },
   "databases.accessCredentialDefault": {
     message: "Default",

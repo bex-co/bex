@@ -1,7 +1,7 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { AccessControlPanel } from "@/features/databases/components/access-control-panel";
+import { DatabaseNetworkingCard } from "@/features/databases/components/database-networking-card";
 import { EnvironmentNetworkingCard } from "@/features/environments/components/environment-networking-card";
 import { KeyValueNetworkingPanel } from "@/features/keyvalue/components/key-value-networking-panel";
 import { ServiceNetworkingPanel } from "@/features/services/components/service-networking-panel";
@@ -16,29 +16,13 @@ const state = vi.hoisted(() => ({
 }));
 
 vi.mock("@/features/databases/hooks/use-access-control", () => ({
-  useAccessControl: () => ({
+  useDatabaseAllowList: () => ({
     allowList: state.entries,
     isPublic: state.isPublic,
     savingAllowList: false,
     saveAllowList: state.save,
-    credentials: [],
-    creatingCredential: false,
-    pooled: null,
-    poolLoading: false,
   }),
 }));
-vi.mock("@/features/databases/hooks/use-database-instance-types", () => ({
-  useDatabaseInstanceTypes: () => ({ instanceTypes: [] }),
-}));
-vi.mock(
-  "@/features/databases/hooks/use-update-database-connection-pool",
-  () => ({
-    useUpdateDatabaseConnectionPool: () => ({
-      updateConnectionPool: vi.fn(),
-      busy: false,
-    }),
-  }),
-);
 vi.mock("@/features/keyvalue/hooks/use-key-value-networking", () => ({
   useKeyValueNetworking: () => ({
     allowList: state.entries,
@@ -70,16 +54,7 @@ vi.mock("@/features/workspaces/context", () => ({
 const datastoreConsumers = [
   {
     name: "Postgres",
-    panel: () => (
-      <AccessControlPanel
-        database={{
-          id: "dpg-source",
-          databaseUser: "source_user",
-          suspended: "not_suspended",
-        }}
-        onChanged={() => {}}
-      />
-    ),
+    panel: () => <DatabaseNetworkingCard databaseId="dpg-source" />,
   },
   {
     name: "Key Value",

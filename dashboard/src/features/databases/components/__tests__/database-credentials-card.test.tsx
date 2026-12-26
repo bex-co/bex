@@ -2,38 +2,33 @@ import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  AccessControlPanel,
-  type AccessControlPanelProps,
-} from "@/features/databases/components/access-control-panel";
+  DatabaseCredentialsCard,
+  type DatabaseCredentialsCardProps,
+} from "@/features/databases/components/database-credentials-card";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
 import { mockCapabilities } from "@/test/mocks/capabilities";
 
-const useAccessControlArgs = vi.fn();
+const useDatabaseCredentialsArgs = vi.fn();
+const useDatabaseAllowList = vi.fn();
 const createCredential = vi.fn();
 const deleteCredential = vi.fn();
 let credentials: { username: string; default: boolean }[] = [];
-let allowList: { cidrBlock: string; description: string }[] = [];
-let allowListPending = false;
 let credentialsPending = false;
 let creatingCredential = false;
 
 vi.mock("@/features/databases/hooks/use-access-control", () => ({
-  useAccessControl: (...args: unknown[]) => {
-    useAccessControlArgs(...args);
+  useDatabaseCredentials: (...args: unknown[]) => {
+    useDatabaseCredentialsArgs(...args);
     return {
-      allowList,
-      allowListPending,
       credentials,
       credentialsPending,
-      loading: false,
-      savingAllowList: false,
       creatingCredential,
       deletingCredential: false,
-      saveAllowList: vi.fn(),
       createCredential,
       deleteCredential,
     };
   },
+  useDatabaseAllowList: (...args: unknown[]) => useDatabaseAllowList(...args),
 }));
 
 beforeEach(() => {
@@ -41,8 +36,6 @@ beforeEach(() => {
   deleteCredential.mockReset();
   vi.mocked(useCapabilities).mockReturnValue(mockCapabilities());
   credentials = [];
-  allowList = [];
-  allowListPending = false;
   credentialsPending = false;
   creatingCredential = false;
 });
@@ -50,7 +43,7 @@ beforeEach(() => {
 function renderPanel({
   onChanged = vi.fn(),
   ...overrides
-}: Partial<AccessControlPanelProps["database"]> & {
+}: Partial<DatabaseCredentialsCardProps["database"]> & {
   onChanged?: () => void;
 } = {}) {
   const database = {
@@ -60,16 +53,41 @@ function renderPanel({
     ...overrides,
   };
   return render(
-    <AccessControlPanel database={database} onChanged={onChanged} />,
+    <DatabaseCredentialsCard database={database} onChanged={onChanged} />,
   );
 }
 
 const addButton = () =>
   screen.getByRole("button", { name: "New default credential" });
 
-// w5/m265: Render's Credentials section — a new credential becomes the
-// default, the default cannot be deleted, and no password is shown here.
-describe("AccessControlPanel credentials", () => {
+// w6/m1096: Render's Info page has a credentials card of its own, titled
+// Credential Rotation with Render's description; the IP allow list is the
+// Networking card's, and this card reads nothing of it.
+describe("DatabaseCredentialsCard", () => {
+  it("is Render's Credential Rotation card, with no allow list", () => {
+    credentials = [{ username: "shop_user", default: true }];
+    renderPanel();
+
+    expect(
+      screen.getByRole("heading", { level: 2, name: "Credential Rotation" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "Create new default credentials and delete the old ones when ready.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getAllByRole("heading")).toHaveLength(1);
+    expect(screen.queryByText(/allowlist|Inbound IP/i)).toBeNull();
+    expect(
+      screen.queryByRole("textbox", { name: "New CIDR block" }),
+    ).toBeNull();
+    expect(useDatabaseAllowList).not.toHaveBeenCalled();
+  });
+});
+
+// w5/m265: Render's credentials — a new credential becomes the default, the
+// default cannot be deleted, and no password is shown here.
+describe("DatabaseCredentialsCard credentials", () => {
   it("marks the default and refuses to delete it, with the reason", () => {
     credentials = [
       { username: "dpg_x_user", default: false },
@@ -95,7 +113,7 @@ describe("AccessControlPanel credentials", () => {
     ["not_suspended", false],
   ])("tells the hook a %s database is suspended: %s", (suspended, expected) => {
     renderPanel({ suspended });
-    expect(useAccessControlArgs).toHaveBeenLastCalledWith(
+    expect(useDatabaseCredentialsArgs).toHaveBeenLastCalledWith(
       "dpg-source",
       expected,
     );
@@ -400,22 +418,12 @@ describe("AccessControlPanel credentials", () => {
       expect(screen.queryByRole("alert")).toBeNull();
     },
   );
-
-  it("names the allowlist inputs", () => {
-    renderPanel();
-    expect(
-      screen.getByRole("textbox", { name: "New CIDR block" }),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByRole("textbox", { name: "New rule description" }),
-    ).toBeInTheDocument();
-  });
 });
 
 // w4/681: every Postgres has its default credential, so the pending list
 // previews that one row at the ready row's geometry instead of drawing an
 // empty list that grows by a row when the read lands.
-describe("AccessControlPanel credentials pending", () => {
+describe("DatabaseCredentialsCard credentials pending", () => {
   it("previews the default credential's row while the list loads", () => {
     credentialsPending = true;
     const { container } = renderPanel();
@@ -438,50 +446,5 @@ describe("AccessControlPanel credentials pending", () => {
     expect(
       screen.getByRole("button", { name: "Delete dpg_x_user" }),
     ).toBeDisabled();
-  });
-});
-
-// w4/m315: the allowlist read lands after the page's database read. Until it
-// does, the list is unknown: the panel must not say a public database has no
-// rules (Render reads an empty list as external access blocked).
-describe("AccessControlPanel IP allowlist", () => {
-  it("previews rule rows instead of the empty text while the list loads", () => {
-    allowListPending = true;
-    const { container } = renderPanel();
-
-    expect(screen.queryByText(/No IP rules/)).toBeNull();
-    const rows = container.querySelector('[data-preview="ip-rule-rows"]');
-    expect(rows?.children).toHaveLength(2);
-    expect(
-      screen.getByRole("textbox", { name: "New CIDR block" }),
-    ).toBeDisabled();
-    expect(
-      screen.getByRole("button", { name: "Save allowlist" }),
-    ).toBeDisabled();
-  });
-
-  it("lists the effective rules once they arrive", () => {
-    allowList = [
-      { cidrBlock: "0.0.0.0/0", description: "" },
-      { cidrBlock: "::/0", description: "" },
-    ];
-    const { container } = renderPanel();
-
-    expect(
-      screen.getByRole("textbox", { name: "CIDR block for rule 1" }),
-    ).toHaveValue("0.0.0.0/0");
-    expect(
-      screen.getByRole("textbox", { name: "CIDR block for rule 2" }),
-    ).toHaveValue("::/0");
-    expect(container.querySelector('[data-preview="ip-rule-rows"]')).toBeNull();
-    expect(
-      screen.getByRole("textbox", { name: "New CIDR block" }),
-    ).toBeEnabled();
-  });
-
-  it("says a loaded empty list has no rules", () => {
-    renderPanel();
-
-    expect(screen.getByText(/No IP rules/)).toBeInTheDocument();
   });
 });

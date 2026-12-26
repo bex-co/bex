@@ -22,8 +22,8 @@ const READER_EVENTS = ["wheel", "touchstart", "keydown", "pointerdown"];
  * Cards above and below the target can still change height once their own
  * reads land (a skeleton taller than its card, Billing's `#free-usage`,
  * w3/m707), and a page too short to bring the card up when it is first
- * scrolled to grows later (a Postgres Info page's Access control and SQL
- * console, its Metrics charts under `#insights`, w3/120). A browser corrects
+ * scrolled to grows later (a Postgres Info page's Credential Rotation,
+ * Networking and SQL console, its Metrics charts under `#insights`, w3/120). A browser corrects
  * neither for a card it did not scroll to itself, so the card is scrolled to
  * again whenever its ancestors resize, until the wait runs out. Once the
  * reader scrolls, types or taps, before the card is reached or after, the

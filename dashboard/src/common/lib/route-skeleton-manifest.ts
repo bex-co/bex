@@ -463,7 +463,8 @@ export const ROUTE_SKELETON_MANIFEST = {
     regions: [
       "metadata",
       "connection",
-      "access-control",
+      "credential-rotation",
+      "networking",
       "sql-console",
       "danger-zone",
     ],
@@ -475,7 +476,8 @@ export const ROUTE_SKELETON_MANIFEST = {
     regions: [
       "metadata",
       "connection",
-      "access-control",
+      "credential-rotation",
+      "networking",
       "sql-console",
       "danger-zone",
     ],

@@ -3199,8 +3199,9 @@ export function WebhookDetailShellSkeleton() {
 
 /**
  * A Postgres database's Info page before the database resolves (w3/m641):
- * its cards in its order (General, Connections, Access control, the SQL
- * console, then the danger zone's actions), each at the ready card's bounds.
+ * its cards in its order (General, Connections, Credential Rotation,
+ * Networking, the SQL console, then the danger zone's actions), each at the
+ * ready card's bounds.
  */
 export function DatabaseInfoSkeleton() {
   return (
@@ -3211,8 +3212,14 @@ export function DatabaseInfoSkeleton() {
       <Region name="connection">
         <DatastoreConnectionsPreview kind="postgres" />
       </Region>
-      <Region name="access-control">
-        <ReservedCardSkeleton height={240} />
+      {/* Credential Rotation and Networking for a typical database (its
+          default credential; the allow-all pair of rules), measured at a
+          390 px phone and at 1440 px. Their deferred slots reserve the same. */}
+      <Region name="credential-rotation">
+        <ReservedCardSkeleton className="h-[208px] sm:h-[188px]" />
+      </Region>
+      <Region name="networking">
+        <ReservedCardSkeleton className="h-[890px] sm:h-[588px]" />
       </Region>
       {/* The mounted SQL console's height, measured: 439 px stacked at a
           390 px phone, 375 px from sm. Its deferred slot reserves the same. */}

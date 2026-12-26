@@ -54,12 +54,15 @@ vi.mock("@/features/databases/components/connection-info-panel", () => ({
     );
   },
 }));
-vi.mock("@/features/databases/components/access-control-panel", () => ({
-  AccessControlPanel: ({ onChanged }: { onChanged: () => void }) => (
+vi.mock("@/features/databases/components/database-credentials-card", () => ({
+  DatabaseCredentialsCard: ({ onChanged }: { onChanged: () => void }) => (
     <button type="button" onClick={onChanged}>
       Rotate
     </button>
   ),
+}));
+vi.mock("@/features/databases/components/database-networking-card", () => ({
+  DatabaseNetworkingCard: () => null,
 }));
 vi.mock(
   "@/features/observability/components/datastore-log-stream-sections",
@@ -115,7 +118,7 @@ describe("DatabaseInfoPage credential rotation remount", () => {
     await user.click(screen.getByRole("button", { name: "Reveal" }));
     expect(screen.getByText("revealed-secret")).toBeInTheDocument();
 
-    // A rotation in Access control re-reads the page's database.
+    // A rotation in Credential Rotation re-reads the page's database.
     await user.click(await screen.findByRole("button", { name: "Rotate" }));
     expect(detailState.refetch).toHaveBeenCalledOnce();
 

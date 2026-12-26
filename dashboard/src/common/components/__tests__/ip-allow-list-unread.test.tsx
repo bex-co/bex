@@ -7,7 +7,8 @@ import { Observable } from "rxjs";
 import { apolloCacheConfig } from "@/common/apollo/cache";
 import { apolloDefaultOptions } from "@/common/apollo/default-options";
 import { RESOURCE_POLL_INTERVAL_MS } from "@/common/lib/polling";
-import { AccessControlPanel } from "@/features/databases/components/access-control-panel";
+import { DatabaseCredentialsCard } from "@/features/databases/components/database-credentials-card";
+import { DatabaseNetworkingCard } from "@/features/databases/components/database-networking-card";
 import { KeyValueNetworkingPanel } from "@/features/keyvalue/components/key-value-networking-panel";
 
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
@@ -33,15 +34,19 @@ const datastores = [
     typename: "Database",
     read: "DatabaseIpAllowList",
     save: "SetDatabaseIpAllowList",
+    // Info's Networking card, then Credential Rotation (w6/m1096).
     panel: (
-      <AccessControlPanel
-        database={{
-          id: "ds-1",
-          databaseUser: "shop_user",
-          suspended: "not_suspended",
-        }}
-        onChanged={() => {}}
-      />
+      <>
+        <DatabaseNetworkingCard databaseId="ds-1" />
+        <DatabaseCredentialsCard
+          database={{
+            id: "ds-1",
+            databaseUser: "shop_user",
+            suspended: "not_suspended",
+          }}
+          onChanged={() => {}}
+        />
+      </>
     ),
   },
 ];

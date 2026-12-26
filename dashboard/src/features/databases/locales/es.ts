@@ -66,7 +66,7 @@ const esDatabases: Record<string, string> = {
     "Introduce un número entero entre {min} y {max} GB.",
   "databases.fieldPublic": "Acceso público",
   "databases.fieldPublicHint":
-    "Acepta conexiones con credenciales válidas desde cualquier dirección IP hasta que las restrinjas en Control de acceso.",
+    "Acepta conexiones con credenciales válidas desde cualquier dirección IP hasta que las restrinjas en Redes.",
   "databases.fieldPublicHintOff":
     "Las conexiones externas están bloqueadas. Los servicios de la red privada aún pueden conectarse.",
   "databases.fieldHighAvailability": "Alta disponibilidad",
@@ -380,10 +380,10 @@ const esDatabases: Record<string, string> = {
     "No se pudo iniciar la exportación. Inténtalo de nuevo.",
   "databases.recoveryRestoreStarted": "Restaurando en {name}…",
   "databases.recoveryRestoreError": "No se pudo restaurar. Inténtalo de nuevo.",
-  "databases.accessTitle": "Control de acceso",
-  "databases.accessDescription":
-    "Restringe el endpoint externo y administra los usuarios de la base de datos.",
-  "databases.accessAllowList": "Lista de IP permitidas",
+  "databases.credentialsTitle": "Rotación de credenciales",
+  "databases.credentialsDescription":
+    "Crea nuevas credenciales predeterminadas y elimina las antiguas cuando estés listo.",
+  "databases.networkingTitle": "Redes",
   "databases.accessAllowListHint":
     "Guardar reglas CIDR habilita el acceso externo para las IP de origen que coincidan. Guardar una lista vacía bloquea las conexiones externas. El acceso interno no cambia.",
   "databases.accessAllowListInternalOnly":
@@ -406,9 +406,6 @@ const esDatabases: Record<string, string> = {
   "databases.accessAllowListSaved": "Lista actualizada.",
   "databases.accessAllowListError":
     "No se pudo guardar la lista. Inténtalo de nuevo.",
-  "databases.accessCredentials": "Credenciales",
-  "databases.accessCredentialsHint":
-    "Añade una nueva credencial predeterminada para rotar la contraseña de la base de datos. La información de conexión cambia a ella y los servicios vinculados la adoptan en su próxima sincronización de Blueprint. Las credenciales anteriores siguen funcionando hasta que las elimines.",
   "databases.accessCredentialDefault": "Predeterminada",
   "databases.accessCredentialAdd": "Nueva credencial predeterminada",
   "databases.accessCredentialName": "Nombre de usuario",

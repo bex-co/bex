@@ -29,7 +29,6 @@ import {
   INBOUND_IP_STATUS_CLASS,
   InboundIPLevelsSkeleton,
   OwnRulesHeading,
-  type InboundIPHeading,
 } from "@/common/components/inbound-ip-levels-skeleton";
 
 /** Render's Network Access page, where the workspace's own rules are edited. */
@@ -45,12 +44,10 @@ function InboundIPAffectedBy({
   level,
   entries,
   href,
-  headingLevel,
 }: {
   level: InboundIPLevel;
   entries: ReadonlyArray<IPAllowListEntryDraft>;
   href: string;
-  headingLevel: InboundIPHeading;
 }) {
   const { t } = useTranslations();
   const headingId = useId();
@@ -60,12 +57,7 @@ function InboundIPAffectedBy({
       className="space-y-2"
       data-testid={`inbound-ip-affected-by-${level}`}
     >
-      <AffectedByHeader
-        level={level}
-        href={href}
-        headingId={headingId}
-        headingLevel={headingLevel}
-      />
+      <AffectedByHeader level={level} href={href} headingId={headingId} />
       {entries.length > 0 ? (
         <Table>
           <TableHeader>
@@ -210,15 +202,12 @@ export function InboundIPLevels({
   saved,
   draft,
   ownType,
-  headingLevel = "h3",
 }: {
   environmentId?: string | null;
   saved: ReadonlyArray<IPAllowListEntryDraft>;
   draft: ReadonlyArray<IPAllowListEntryDraft>;
   /** The resource's type as the refusal names it ("Web Service", "PostgreSQL"). */
   ownType: string;
-  /** `h4` when mounted inside a panel's `h3` sub-section (Postgres). */
-  headingLevel?: InboundIPHeading;
 }) {
   const { t } = useTranslations();
   const levels = useInboundIPLevels(environmentId);
@@ -272,17 +261,15 @@ export function InboundIPLevels({
         level="workspace"
         entries={workspace}
         href={WORKSPACE_IP_RULES_HREF}
-        headingLevel={headingLevel}
       />
       {environment ? (
         <InboundIPAffectedBy
           level="environment"
           entries={environment.entries}
           href={environment.href}
-          headingLevel={headingLevel}
         />
       ) : null}
-      <OwnRulesHeading ownType={ownType} headingLevel={headingLevel} />
+      <OwnRulesHeading ownType={ownType} />
     </div>
   );
 }

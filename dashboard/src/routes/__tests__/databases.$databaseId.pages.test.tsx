@@ -155,8 +155,11 @@ vi.mock("@/features/databases/components/database-metadata-card", () => ({
 vi.mock("@/features/databases/components/connection-info-panel", () => ({
   ConnectionInfoPanel: card("connections"),
 }));
-vi.mock("@/features/databases/components/access-control-panel", () => ({
-  AccessControlPanel: card("access-control"),
+vi.mock("@/features/databases/components/database-credentials-card", () => ({
+  DatabaseCredentialsCard: card("credential-rotation"),
+}));
+vi.mock("@/features/databases/components/database-networking-card", () => ({
+  DatabaseNetworkingCard: card("networking"),
 }));
 // The console's marker carries the reason it holds SQL (w6/203), and Insights'
 // the reason it reads nothing (w42-routine/005).
@@ -218,7 +221,8 @@ const ROUTES = {
 const INFO = [
   "details",
   "connections",
-  "access-control",
+  "credential-rotation",
+  "networking",
   "sql-console",
   "danger-zone",
 ];
@@ -304,12 +308,20 @@ describe("a Postgres database's pages (w3/m641)", () => {
     expect(document.getElementById("sql-console")).not.toBeNull();
   });
 
-  // w3/133, w3/147: Render's Postgres Connect note links Info's `#networking`
-  // (`#access-control`), and its `urls` chunk links `/d/<id>#delete-database`
-  // (`#danger-zone`).
+  // w3/133, w3/147, w6/m1096: Render's Postgres Connect note links Info's
+  // `#networking`, Render ids each Info card after its title (`#general`,
+  // `#connections`, `#credentials` while the credentials card is titled
+  // Credentials), its `urls` chunk links `/d/<id>#delete-database`
+  // (`#danger-zone`), and the Access control card's old `#access-control`
+  // lands on its first successor, Credential Rotation.
   it.each([
-    ["/info", "access-control", "access-control"],
-    ["/info", "networking", "access-control"],
+    ["/info", "general", "metadata"],
+    ["/info", "connections", "connection"],
+    ["/info", "credential-rotation", "credential-rotation"],
+    ["/info", "credentials", "credential-rotation"],
+    ["/info", "access-control", "credential-rotation"],
+    ["", "access-control", "credential-rotation"],
+    ["/info", "networking", "networking"],
     ["", "delete-database", "danger-zone"],
     ["/info", "delete-database", "danger-zone"],
     // The Observability page's Overrides rows (w6/m1099).
@@ -343,14 +355,15 @@ describe("a Postgres database's pages (w3/m641)", () => {
 
 // w6/m1099: Render's database page draws its Log Stream section after the
 // Networking card for every role, when the workspace's plan allows an
-// override. bex's Info carries the Postgres's after Access control (its IP
-// allow list) and before the SQL console it adds. A read replica's is on the
+// override. bex's Info carries the Postgres's after its Networking card
+// (w6/m1096) and before the SQL console it adds. A read replica's is on the
 // replica's own Info (w6/m1158), never on its Postgres's.
 describe("a Postgres database's Log Stream sections (w6/m1099)", () => {
   const WITH_SECTIONS = [
     "details",
     "connections",
-    "access-control",
+    "credential-rotation",
+    "networking",
     "log-stream:dpg-main",
     "sql-console",
     "danger-zone",
@@ -834,18 +847,16 @@ describe("a Postgres database's header (w3/m675, w3/133)", () => {
     await user.click(screen.getByRole("tab", { name: "External" }));
     const panel = screen.getByRole("tabpanel", { name: "External" });
     expect(panel).toHaveTextContent(
-      "External traffic not allowed. Add IP addresses in the Access control section.",
+      "External traffic not allowed. Add IP addresses in the Networking section.",
     );
     expect(within(panel).queryByText("PSQL Command")).toBeNull();
 
-    await user.click(
-      within(panel).getByRole("link", { name: "Access control" }),
-    );
+    await user.click(within(panel).getByRole("link", { name: "Networking" }));
 
     await waitFor(() =>
       expect(router.state.location.pathname).toBe("/databases/dpg-main/info"),
     );
-    expect(router.state.location.hash).toBe("access-control");
+    expect(router.state.location.hash).toBe("networking");
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 

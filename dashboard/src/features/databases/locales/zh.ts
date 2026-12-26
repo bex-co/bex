@@ -67,7 +67,7 @@ const zhDatabases: Record<string, string> = {
   "databases.fieldDiskError": "请输入 {min} 到 {max} GB 之间的整数。",
   "databases.fieldPublic": "公网访问",
   "databases.fieldPublicHint":
-    "在“访问控制”中加以限制之前，持有效凭据即可从任意 IP 地址连接。",
+    "在“网络”中加以限制之前，持有效凭据即可从任意 IP 地址连接。",
   "databases.fieldPublicHintOff":
     "外部连接已被阻止，私有网络中的服务仍可连接。",
   "databases.fieldHighAvailability": "高可用",
@@ -337,9 +337,9 @@ const zhDatabases: Record<string, string> = {
   "databases.recoveryRestoreStarted": "正在恢复到 {name}…",
   "databases.recoveryRestoreError": "无法恢复，请重试。",
   // --- Access control panel ---
-  "databases.accessTitle": "访问控制",
-  "databases.accessDescription": "限制外部访问，以及管理数据库用户。",
-  "databases.accessAllowList": "IP 允许列表",
+  "databases.credentialsTitle": "凭据轮换",
+  "databases.credentialsDescription": "新建默认凭据，准备就绪后再删除旧凭据。",
+  "databases.networkingTitle": "网络",
   "databases.accessAllowListHint":
     "保存 CIDR 规则后，匹配的来源 IP 可从外部连接。保存空列表将禁止外部连接。内部访问不受影响。",
   "databases.accessAllowListInternalOnly":
@@ -358,9 +358,6 @@ const zhDatabases: Record<string, string> = {
   "databases.accessAllowListSave": "保存允许列表",
   "databases.accessAllowListSaved": "允许列表已更新。",
   "databases.accessAllowListError": "无法保存允许列表，请重试。",
-  "databases.accessCredentials": "凭据",
-  "databases.accessCredentialsHint":
-    "新建默认凭据即可轮换数据库密码。连接信息会立即改用新凭据，关联的服务在下次 Blueprint 同步时改用它。旧凭据在删除前仍可使用。",
   "databases.accessCredentialDefault": "默认",
   "databases.accessCredentialAdd": "新建默认凭据",
   "databases.accessCredentialName": "用户名",

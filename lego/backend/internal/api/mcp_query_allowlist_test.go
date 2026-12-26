@@ -108,7 +108,7 @@ func TestComposedMCPQueryHonorsAllowlist(t *testing.T) {
 		return env.Result.Content[0].Text, env.Result.IsError
 	}
 
-	advice := "To query it, add the following to the allowlist in the Access control section of the database's page in the bex Dashboard: "
+	advice := "To query it, add the following to the allowlist in the Networking section of the database's page in the bex Dashboard: "
 	if text, isError := call("office-db"); !isError || text != "Error connecting to database: refused by the database's IP allowlist\n\n"+
 		"This database only accepts external connections from IP addresses on its allowlist, which may not include the address this MCP server connects from. "+
 		advice+"2001:db8::7/128." {

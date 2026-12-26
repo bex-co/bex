@@ -211,7 +211,8 @@ describe("route-shaped skeleton geometry (w5/m79)", () => {
       [
         "metadata",
         "connection",
-        "access-control",
+        "credential-rotation",
+        "networking",
         "sql-console",
         "danger-zone",
       ],

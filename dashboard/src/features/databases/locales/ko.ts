@@ -65,7 +65,7 @@ const koDatabases: Record<string, string> = {
   "databases.fieldDiskError": "{min}~{max} GB 사이의 정수를 입력하세요.",
   "databases.fieldPublic": "공개 액세스",
   "databases.fieldPublicHint":
-    "액세스 제어에서 제한하기 전까지는 유효한 자격 증명이 있으면 모든 IP 주소의 연결을 허용합니다.",
+    "네트워킹에서 제한하기 전까지는 유효한 자격 증명이 있으면 모든 IP 주소의 연결을 허용합니다.",
   "databases.fieldPublicHintOff":
     "외부 연결이 차단됩니다. 프라이빗 네트워크의 서비스는 계속 연결할 수 있습니다.",
   "databases.fieldHighAvailability": "고가용성",
@@ -369,10 +369,10 @@ const koDatabases: Record<string, string> = {
     "내보내기를 시작하지 못했습니다. 다시 시도하세요.",
   "databases.recoveryRestoreStarted": "{name}(으)로 복원 중…",
   "databases.recoveryRestoreError": "복원하지 못했습니다. 다시 시도하세요.",
-  "databases.accessTitle": "액세스 제어",
-  "databases.accessDescription":
-    "외부 엔드포인트를 제한하고 데이터베이스 사용자를 관리합니다.",
-  "databases.accessAllowList": "IP 허용 목록",
+  "databases.credentialsTitle": "자격 증명 교체",
+  "databases.credentialsDescription":
+    "새 기본 자격 증명을 만들고, 준비되면 이전 자격 증명을 삭제하세요.",
+  "databases.networkingTitle": "네트워킹",
   "databases.accessAllowListHint":
     "CIDR 규칙을 저장하면 일치하는 소스 IP의 외부 액세스가 활성화됩니다. 빈 목록을 저장하면 외부 연결이 차단됩니다. 내부 액세스는 변경되지 않습니다.",
   "databases.accessAllowListInternalOnly":
@@ -394,9 +394,6 @@ const koDatabases: Record<string, string> = {
   "databases.accessAllowListSaved": "허용 목록을 업데이트했습니다.",
   "databases.accessAllowListError":
     "허용 목록을 저장하지 못했습니다. 다시 시도하세요.",
-  "databases.accessCredentials": "자격 증명",
-  "databases.accessCredentialsHint":
-    "새 기본 자격 증명을 추가하면 데이터베이스 비밀번호가 교체됩니다. 연결 정보는 새 자격 증명으로 전환되고, 연결된 서비스는 다음 Blueprint 동기화 때 이를 적용합니다. 이전 자격 증명은 삭제하기 전까지 계속 작동합니다.",
   "databases.accessCredentialDefault": "기본",
   "databases.accessCredentialAdd": "새 기본 자격 증명",
   "databases.accessCredentialName": "사용자 이름",

@@ -63,7 +63,7 @@ const ruDatabases: Record<string, string> = {
   "databases.fieldDiskError": "Введите целое число от {min} до {max} ГБ.",
   "databases.fieldPublic": "Публичный доступ",
   "databases.fieldPublicHint":
-    "Принимает подключения с верными учётными данными с любого IP-адреса, пока вы не ограничите их в разделе «Контроль доступа».",
+    "Принимает подключения с верными учётными данными с любого IP-адреса, пока вы не ограничите их в разделе «Сеть».",
   "databases.fieldPublicHintOff":
     "Внешние подключения заблокированы. Сервисы в частной сети по-прежнему могут подключаться.",
   "databases.fieldHighAvailability": "Высокая доступность",
@@ -374,10 +374,10 @@ const ruDatabases: Record<string, string> = {
   "databases.recoveryRestoreStarted": "Восстановление в {name}…",
   "databases.recoveryRestoreError":
     "Не удалось выполнить восстановление. Попробуйте ещё раз.",
-  "databases.accessTitle": "Контроль доступа",
-  "databases.accessDescription":
-    "Ограничивайте внешнюю точку доступа и управляйте пользователями базы данных.",
-  "databases.accessAllowList": "Список разрешённых IP",
+  "databases.credentialsTitle": "Ротация учётных данных",
+  "databases.credentialsDescription":
+    "Создайте новые учётные данные по умолчанию и удалите старые, когда будете готовы.",
+  "databases.networkingTitle": "Сеть",
   "databases.accessAllowListHint":
     "Сохранение правил CIDR включает внешний доступ для подходящих исходных IP. Сохранение пустого списка блокирует внешние подключения. Внутренний доступ не меняется.",
   "databases.accessAllowListInternalOnly":
@@ -399,9 +399,6 @@ const ruDatabases: Record<string, string> = {
   "databases.accessAllowListSaved": "Список обновлён.",
   "databases.accessAllowListError":
     "Не удалось сохранить список. Попробуйте ещё раз.",
-  "databases.accessCredentials": "Учётные данные",
-  "databases.accessCredentialsHint":
-    "Добавьте новые учётные данные по умолчанию, чтобы сменить пароль базы данных. Данные подключения переключатся на них, а связанные сервисы подхватят их при следующей синхронизации Blueprint. Старые учётные данные работают, пока вы их не удалите.",
   "databases.accessCredentialDefault": "По умолчанию",
   "databases.accessCredentialAdd": "Новые учётные данные по умолчанию",
   "databases.accessCredentialName": "Имя пользователя",

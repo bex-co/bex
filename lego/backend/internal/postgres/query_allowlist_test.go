@@ -30,17 +30,17 @@ import (
 )
 
 // Render's texts at render-mcp-server ac41a6c (pkg/postgres/egress.go,
-// tools.go), with bex's dashboard and its Access control section in place of
-// the Render Dashboard's Networking section (w37/m944). Written out here so a
+// tools.go), with the bex Dashboard in place of the Render Dashboard (w37/m944;
+// the database's Networking section since w6/m1096). Written out here so a
 // change to the sentences the code builds fails these tests.
 const (
 	wantBlocked       = "This database blocks all external connections because its IP allowlist is empty, so this tool can't reach it. "
 	wantRestricted    = "This database only accepts external connections from IP addresses on its allowlist, which may not include the address this MCP server connects from. "
 	wantUnknownAdvice = "To query it, add the IP address this MCP server connects from to the allowlist " +
-		"in the Access control section of the database's page in the bex Dashboard. " +
+		"in the Networking section of the database's page in the bex Dashboard. " +
 		"If the MCP server runs on your own machine, that is your public IP address."
 	wantFixedPrefix = "To query it, add the following to the allowlist " +
-		"in the Access control section of the database's page in the bex Dashboard: "
+		"in the Networking section of the database's page in the bex Dashboard: "
 	wantFixedSuffix = ". The MCP server can connect from any address listed, so add all of them."
 
 	// The same texts for the environment's and the workspace's rules.
@@ -136,7 +136,7 @@ func TestMCPAllowlistAdvice(t *testing.T) {
 		{"IPv6 outside an open IPv4 entry", []string{"192.0.2.1", "2001:db8::1"}, allowEntries("0.0.0.0/0"), wantFixedPrefix + "2001:db8::1/128."},
 		{"IPv6 inside bex's unrestricted pair", []string{"192.0.2.1", "2001:db8::1"}, core.UnrestrictedAllowList(), ""},
 	} {
-		layer := mcpAllowlistLayer{location: "in the Access control section of the database's page in the bex Dashboard", allowList: tc.allowList}
+		layer := mcpAllowlistLayer{location: "in the Networking section of the database's page in the bex Dashboard", allowList: tc.allowList}
 		if got := layer.advice(addrs(t, tc.egress...)); got != tc.want {
 			t.Errorf("%s\n got %q\nwant %q", tc.name, got, tc.want)
 		}

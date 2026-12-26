@@ -29,13 +29,6 @@ export const INBOUND_IP_SOURCE_HEAD_CLASS = "w-1/3 whitespace-nowrap";
 export const INBOUND_IP_ROW_CLASS = "hover:bg-transparent";
 
 /**
- * The element of the view's own headings ("Affected by:", the own-rules
- * heading), one level under the heading of the panel it is mounted in: `h3`
- * directly under a card's `h2`, `h4` inside a panel's `h3` sub-section.
- */
-export type InboundIPHeading = "h3" | "h4";
-
-/**
  * The header of an "Affected by:" section: the label, Render's breadcrumb
  * (Workspace, or Workspace › Environment, the edited level a link) and a View
  * rules link that opens where the level is edited in a new tab. With no
@@ -45,12 +38,10 @@ export function AffectedByHeader({
   level,
   href,
   headingId,
-  headingLevel: Heading = "h3",
 }: {
   level: InboundIPLevel;
   href?: string;
   headingId?: string;
-  headingLevel?: InboundIPHeading;
 }) {
   const { t } = useTranslations();
   const workspace = (
@@ -101,9 +92,9 @@ export function AffectedByHeader({
   }
   return (
     <header className={INBOUND_IP_HEADER_CLASS}>
-      <Heading id={headingId} className={INBOUND_IP_LABEL_CLASS}>
+      <h3 id={headingId} className={INBOUND_IP_LABEL_CLASS}>
         {t("common.inboundIpAffectedBy")}
-      </Heading>
+      </h3>
       <ol className="flex min-w-0 items-center gap-1 [&_svg]:size-3.5 [&_svg]:shrink-0">
         <li className="flex items-center gap-1">
           {level === "workspace" ? (
@@ -144,11 +135,9 @@ export function AffectedByHeader({
 export function OwnRulesHeading({
   ownType,
   reserved = false,
-  headingLevel: Heading = "h3",
 }: {
   ownType: string;
   reserved?: boolean;
-  headingLevel?: InboundIPHeading;
 }) {
   const { t } = useTranslations();
   const text = t("common.inboundIpOwnRules", { type: ownType });
@@ -157,7 +146,7 @@ export function OwnRulesHeading({
       <ReservedText>{text}</ReservedText>
     </p>
   ) : (
-    <Heading className={INBOUND_IP_LABEL_CLASS}>{text}</Heading>
+    <h3 className={INBOUND_IP_LABEL_CLASS}>{text}</h3>
   );
 }
 

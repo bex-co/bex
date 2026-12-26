@@ -66,7 +66,7 @@ const jaDatabases: Record<string, string> = {
   "databases.fieldDiskError": "{min} 〜 {max} GB の整数を入力してください。",
   "databases.fieldPublic": "パブリックアクセス",
   "databases.fieldPublicHint":
-    "アクセス制御で制限するまで、任意の IP アドレスからの有効な認証情報による接続を受け付けます。",
+    "ネットワークで制限するまで、任意の IP アドレスからの有効な認証情報による接続を受け付けます。",
   "databases.fieldPublicHintOff":
     "外部からの接続はブロックされます。プライベートネットワーク上のサービスは引き続き接続できます。",
   "databases.fieldHighAvailability": "高可用性",
@@ -375,10 +375,10 @@ const jaDatabases: Record<string, string> = {
   "databases.recoveryRestoreStarted": "{name} に復元しています…",
   "databases.recoveryRestoreError":
     "復元できませんでした。もう一度お試しください。",
-  "databases.accessTitle": "アクセス制御",
-  "databases.accessDescription":
-    "外部エンドポイントの制限とデータベースユーザーの管理を行います。",
-  "databases.accessAllowList": "IP 許可リスト",
+  "databases.credentialsTitle": "認証情報のローテーション",
+  "databases.credentialsDescription":
+    "新しいデフォルトの認証情報を作成し、準備ができたら古いものを削除します。",
+  "databases.networkingTitle": "ネットワーク",
   "databases.accessAllowListHint":
     "CIDR ルールを保存すると、一致する送信元 IP からの外部アクセスが有効になります。空のリストを保存すると外部接続がブロックされます。内部アクセスは変更されません。",
   "databases.accessAllowListInternalOnly":
@@ -400,9 +400,6 @@ const jaDatabases: Record<string, string> = {
   "databases.accessAllowListSaved": "許可リストを更新しました。",
   "databases.accessAllowListError":
     "許可リストを保存できませんでした。もう一度お試しください。",
-  "databases.accessCredentials": "認証情報",
-  "databases.accessCredentialsHint":
-    "新しいデフォルトの認証情報を追加すると、データベースのパスワードをローテーションできます。接続情報は新しい認証情報に切り替わり、リンクされたサービスは次回の Blueprint 同期で反映されます。古い認証情報は、削除するまで引き続き使用できます。",
   "databases.accessCredentialDefault": "デフォルト",
   "databases.accessCredentialAdd": "新しいデフォルトの認証情報",
   "databases.accessCredentialName": "ユーザー名",

@@ -66,7 +66,7 @@ const deDatabases: Record<string, string> = {
     "Gib eine ganze Zahl zwischen {min} und {max} GB ein.",
   "databases.fieldPublic": "Öffentlicher Zugriff",
   "databases.fieldPublicHint":
-    "Akzeptiert Verbindungen mit gültigen Zugangsdaten von jeder IP-Adresse, bis du sie unter Zugriffskontrolle einschränkst.",
+    "Akzeptiert Verbindungen mit gültigen Zugangsdaten von jeder IP-Adresse, bis du sie unter Netzwerk einschränkst.",
   "databases.fieldPublicHintOff":
     "Externe Verbindungen sind blockiert. Services im privaten Netzwerk können weiterhin eine Verbindung herstellen.",
   "databases.fieldHighAvailability": "Hochverfügbarkeit",
@@ -378,10 +378,10 @@ const deDatabases: Record<string, string> = {
   "databases.recoveryRestoreStarted": "Wiederherstellung in {name}…",
   "databases.recoveryRestoreError":
     "Wiederherstellung fehlgeschlagen. Bitte versuche es erneut.",
-  "databases.accessTitle": "Zugriffskontrolle",
-  "databases.accessDescription":
-    "Beschränke den externen Endpunkt und verwalte Datenbankbenutzer.",
-  "databases.accessAllowList": "IP-Allowlist",
+  "databases.credentialsTitle": "Zugangsdaten-Rotation",
+  "databases.credentialsDescription":
+    "Erstelle neue Standard-Zugangsdaten und lösche die alten, sobald du so weit bist.",
+  "databases.networkingTitle": "Netzwerk",
   "databases.accessAllowListHint":
     "Das Speichern von CIDR-Regeln aktiviert den externen Zugriff für passende Quell-IPs. Das Speichern einer leeren Liste blockiert externe Verbindungen. Der interne Zugriff bleibt unverändert.",
   "databases.accessAllowListInternalOnly":
@@ -403,9 +403,6 @@ const deDatabases: Record<string, string> = {
   "databases.accessAllowListSaved": "Allowlist aktualisiert.",
   "databases.accessAllowListError":
     "Die Allowlist konnte nicht gespeichert werden. Bitte versuche es erneut.",
-  "databases.accessCredentials": "Zugangsdaten",
-  "databases.accessCredentialsHint":
-    "Füge eine neue Standard-Zugangsdaten hinzu, um das Datenbankpasswort zu rotieren. Die Verbindungsinfos wechseln darauf, und verknüpfte Services übernehmen sie beim nächsten Blueprint-Sync. Ältere Zugangsdaten funktionieren weiter, bis du sie löschst.",
   "databases.accessCredentialDefault": "Standard",
   "databases.accessCredentialAdd": "Neue Standard-Zugangsdaten",
   "databases.accessCredentialName": "Benutzername",

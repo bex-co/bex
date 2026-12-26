@@ -13,23 +13,31 @@ import {
 } from "@/features/metrics/lib/range";
 
 /**
- * Render's anchors for an Info card that bex's Info page gives another id:
- * Render's Postgres Connect note links `/info#networking` (bex's IP allow list
- * lives on `#access-control`, w3/133), and Render's `urls` chunk links
- * `/d/<id>#delete-database` (bex's delete action lives in `#danger-zone`,
- * w3/147), mirroring `KEY_VALUE_HASH_ALIASES` for `#compute`.
+ * Anchors for an Info card that bex's Info page gives another id, mirroring
+ * `KEY_VALUE_HASH_ALIASES` for `#compute`. Render ids each card after its
+ * title (its `Block`), so `#general` and `#connections` are bex's `#metadata`
+ * and `#connection`, and `#credentials`, the credentials card's id while
+ * Render titles it Credentials, is bex's `#credential-rotation` (w6/m1096).
+ * Render's `urls` chunk links `/d/<id>#delete-database` (bex's delete action
+ * lives in `#danger-zone`, w3/147). The Access control card that held the
+ * credentials and the IP allow list until w6/m1096 left `#access-control`
+ * behind, which lands on its first successor.
  */
 export const DATABASE_HASH_ALIASES: Readonly<Record<string, string>> = {
+  general: "metadata",
+  connections: "connection",
+  credentials: "credential-rotation",
+  "access-control": "credential-rotation",
   "delete-database": "danger-zone",
-  networking: "access-control",
 };
 
 /**
  * The old single page's section anchors whose cards left Info when it split
  * into Render's pages (w3/m641), and Render's `#storage` (w3/m656), with the
  * page each card lives on now. The
- * other anchors (`#metadata`, `#connection`, `#access-control`,
- * `#sql-console`, `#danger-zone`) name cards still on Info.
+ * other anchors (`#metadata`, `#connection`, `#credential-rotation`,
+ * `#networking`, `#sql-console`, `#danger-zone`, and the aliases above) name
+ * cards still on Info.
  */
 const MOVED_ANCHORS: Readonly<Record<string, DatabasePagePath>> = {
   "high-availability": "/plan",

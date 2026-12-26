@@ -60,7 +60,7 @@ function renderMenu(overrides: Partial<DatastoreConnectMenuProps> = {}) {
     },
     cliCommand: "bex psql dpg-main",
     networkingLink: (
-      <a href="/databases/dpg-main/info#access-control">Access control</a>
+      <a href="/databases/dpg-main/info#networking">Networking</a>
     ),
     disabled: false,
     ...overrides,
@@ -149,11 +149,11 @@ describe("a datastore's Connect menu (w3/m675)", () => {
 
     const panel = screen.getByRole("tabpanel", { name: "External" });
     expect(panel).toHaveTextContent(
-      "External Database URLExternal traffic not allowed. Add IP addresses in the Access control section.",
+      "External Database URLExternal traffic not allowed. Add IP addresses in the Networking section.",
     );
     expect(
-      within(panel).getByRole("link", { name: "Access control" }),
-    ).toHaveAttribute("href", "/databases/dpg-main/info#access-control");
+      within(panel).getByRole("link", { name: "Networking" }),
+    ).toHaveAttribute("href", "/databases/dpg-main/info#networking");
     // Neither the external URL nor the command, which would not connect.
     expect(
       screen.queryByRole("group", { name: "External Database URL" }),
@@ -181,7 +181,7 @@ describe("a datastore's Connect menu (w3/m675)", () => {
     expect(
       screen.getByRole("tabpanel", { name: "External" }),
     ).toHaveTextContent(
-      "External Database URLExternal traffic not allowed. Add IP addresses in the Access control section.",
+      "External Database URLExternal traffic not allowed. Add IP addresses in the Networking section.",
     );
     expect(screen.queryByRole("alert")).toBeNull();
     expect(screen.queryByText(/Failed body/)).toBeNull();
@@ -192,7 +192,7 @@ describe("a datastore's Connect menu (w3/m675)", () => {
     renderMenu({ externalOpen: false });
     await user.click(screen.getByRole("button", { name: "Connect" }));
     await user.click(screen.getByRole("tab", { name: "External" }));
-    const link = screen.getByRole("link", { name: "Access control" });
+    const link = screen.getByRole("link", { name: "Networking" });
     link.addEventListener("click", (e) => e.preventDefault());
 
     await user.click(link);

@@ -60,9 +60,9 @@ Each card of bex's former single Postgres page goes to the page whose Render cou
 
 | bex card (old anchor) | Page | Render counterpart |
 | --- | --- | --- |
-| General, titled Details until [w6/m1096](../../.pm/w6/blocked/m1096/README.md) (`#metadata`) | Info | General |
-| Connections (`#connection`) | Info | Connections |
-| Access control (`#access-control`): credentials, IP allow list | Info | Credential Rotation, Networking |
+| General, titled Details until [w6/m1096](../../.pm/w6/done/m1096/README.md) (`#metadata`, and Render's `#general`) | Info | General |
+| Connections (`#connection`, and Render's `#connections`) | Info | Connections |
+| Access control (`#access-control`): credentials, IP allow list | Info, two cards since w6/m1096: Credential Rotation (`#credential-rotation`, which `#access-control` and Render's `#credentials` land on) and Networking (`#networking`) | Credential Rotation, Networking |
 | Connection pool switch (in Access control until w6/m1096) | Info, the General card's last field | General's Connection Pool |
 | Pooled connection strings (Access control's own reveal until w6/m1096) | Info, Connections, while pooling is on | Connections' Internal and External Connection Pool URL |
 | SQL console (`#sql-console`) | Info | none; it sits before the danger zone |
@@ -90,7 +90,7 @@ Each card of bex's former single Postgres page goes to the page whose Render cou
 - A Key Value instance keeps its single page ([w3-routine/115](../../.pm/w3-routine/done/115.md), promoted to w3-routine/m649).
 - Render's document title has no page name; bex's names the page first, as its service tabs do.
 - Render's Sharing page (legacy, flagged) has no bex counterpart.
-- The log stream override, which w3-routine/m641 left out while log streams were a non-goal, is built (w2/m1102): the Postgres's Info carries the service's Log Stream section after Access control ([observability-page.md](observability-page.md)). It was walked on production on 2026-12-15 (w6/m1099). A read replica's section is on the replica's own Info, after its Connections, as on Render ([Read replica pages](#read-replica-pages-w6m1158)).
+- The log stream override, which w3-routine/m641 left out while log streams were a non-goal, is built (w2/m1102): the Postgres's Info carries the service's Log Stream section after Networking ([observability-page.md](observability-page.md)). It was walked on production on 2026-12-15 (w6/m1099). A read replica's section is on the replica's own Info, after its Connections, as on Render ([Read replica pages](#read-replica-pages-w6m1158)).
 - A read replica's own pages differ from Render's where [Read replica pages](#read-replica-pages-w6m1158) § Still apart says.
 
 ## Almost-full warning (w3-routine/m656)
@@ -168,7 +168,7 @@ Read 2026-11-26 from Render's public dashboard bundle, without sign-in: `index-D
 - Info, Plan, Apps and Recovery have the header (`DatastoreHeader`, `dashboard/src/common/components/datastore-header.tsx`): the `POSTGRESQL` eyebrow with the database icon, then one row with the name, the plan badge (plus "Upgrade your instance" with a forward arrow on a Free plan, linking `/databases/<id>/plan`), and View docs and Connect at the row's end, then the **Service ID** row (`dpg-…`) with its copy button — and no status badge (status lives in Info's General card). At 390 the actions wrap under the name. Logs and Metrics have none, as on Render (w3-routine/117).
 - The plan badge shows the plan's catalogue name and opens `/databases/<id>/plan`. View docs opens https://bex.co/docs/platform/postgres in a new tab.
 - Connect (`dashboard/src/common/components/datastore-connect-menu.tsx`) has Render's two tabs, titles and lines, with bex's name where Render names itself. Its links go to bex's docs and CLI page. The command is `bex psql <id>`, the CLI's Render-compatible `psql` command.
-- The external endpoint admits traffic once the database is public, bex's counterpart of a non-empty allow list. Until then the External tab shows Render's note, linking Info's Access control card (`#access-control`), which holds the IP rules. Render's `/databases/<id>/info#networking` hash is aliased to `#access-control` (`DATABASE_HASH_ALIASES`, w3-routine/133).
+- The external endpoint admits traffic once the database is public, bex's counterpart of a non-empty allow list. Until then the External tab shows Render's note, linking Info's Networking card (`#networking`), which holds the IP rules (w6/m1096; Access control, `#access-control`, until then, with `#networking` aliased to it, w3-routine/133).
 - Opening the menu reads the URLs with the Info card's `databaseConnectionInfo` query, every time it opens. Closing it drops them. A failed read shows Render's retry on each value.
 - A member who cannot reveal secrets (`can_view_sensitive`, or an Admin-only verb in a protected environment) gets Connect disabled, with the reason the Info card's Reveal gives.
 - The header has no kebab. Suspend, Resume, Restart and Delete stay in Info's danger zone, and the list rows keep their menu.
@@ -177,7 +177,6 @@ Read 2026-11-26 from Render's public dashboard bundle, without sign-in: `index-D
 ### Still apart
 
 - Render reads the values once per page and keeps them. bex reads them each time Connect opens and drops them when it closes, as its Info card's Reveal does.
-- Render's network note says "Networking section"; bex names its own card, "Access control section".
 
 ## New Postgres form: the version picker (w3-routine/m748)
 
@@ -217,11 +216,13 @@ Read 2026-12-14 from Render's public dashboard bundle, without sign-in: `index-C
 - Info's first card is titled **General**, as Render's is (`databases.metaTitle`, all eight languages). Its facts are followed by the read replicas and then the **Connection pool** switch (`DatabaseConnectionPoolField`), with Render's help reworded to say where the pooled URLs are. The switch keeps bex's confirmation, its `can_create` gate and tooltip, and its plan rule: a plan that cannot pool says so under the label and refuses to turn pooling on, and a pooler left on can always be turned off.
 - **Connections** lists the pooled URLs while pooling is on: the internal and external pooled connection, then each read replica's. They come from the card's one Reveal, masked under its one password toggle, and a toggle of the pool remounts the card, so a stale pooled URL is never left copyable. Until the operator publishes the pooler, a note says pooling is starting.
 - General's **Datadog API Key** (w6/m1098) sits between the read replicas and Connection Pool, as Render's sits between Storage Autoscaling and Connection Pool: a switch reading Configured or Not configured, Render's Add Datadog API Key dialog to turn it on and `sudo delete datadog key` to turn it off ([ADR009 § Datadog monitoring](../ADR009-postgresql-management.md#datadog-monitoring-w6m1097)).
-- The Access control card holds only the IP allowlist and the credentials. Its own pooled reveal is gone, and the dashboard's `DatabasePooledConnection` query with it.
+- The Access control card lost its own pooled reveal, and the dashboard's `DatabasePooledConnection` query with it.
+- Access control became Render's two cards after Connections (t003, 2026-12-26). **Credential Rotation** (`DatabaseCredentialsCard`, `#credential-rotation`) has Render's title and description, "Create new default credentials and delete the old ones when ready.", over the credentials, "+ New default credential" and its New Default Credential dialog (w6/m1093). **Networking** (`DatabaseNetworkingCard`, `#networking`) has Render's title and no description, over the workspace's, the environment's and the database's own inbound IP rules and the allow list editor. Each card reads and polls only its own list, keeps its permission gates and tooltips, and is a primary's only. `#access-control` and Render's `#credentials` land on Credential Rotation, and Render's `#general` and `#connections` on General and Connections. The Connect menu's note now reads Render's "Add IP addresses in the Networking section.", linking `#networking`, and so does MCP's `query_render_postgres` refusal ("in the Networking section of the database's page in the bex Dashboard").
 
 ### Still apart
 
-- Access control is still one card. Render's Credential Rotation and Networking cards are [w6/m1096](../../.pm/w6/blocked/m1096/README.md) t003, after [w6/m1093](../../.pm/w6/blocked/m1093/README.md) t004 rewrites the credentials section.
+- Render swaps its credentials card for one titled Credentials, "Unavailable until database is ready", while the database is not available, and either card for the permission's message for a member without it. bex's cards keep their titles and controls, disabled with the reason in a tooltip, and a suspended database still takes a new default credential ([w6/448](../../.pm/w6/448.md)).
+- Render's description links "default credentials" to its credentials docs. bex's Postgres docs have no credentials section yet, so the words are plain ([w6/449](../../.pm/w6/449.md)).
 - Render's switch reads "Enabled" or "Disabled" beside it; bex's switch carries no state text, as its HA and Storage Autoscaling switches do not.
 - Render's confirmation asks the user to type a sudo command and warns of a restart or switchover; bex's asks for one click and says direct connections are unaffected ([bex ahead of Render](../ADR018/bex-ahead-of-render.md), w6/m1093).
 - A read replica's own Info has Render's read-only switch with Render's tooltip ([Read replica pages](#read-replica-pages-w6m1158)). The primary's Connections card still lists each replica's pooled URLs after its own, where Render's lists only the primary's; each replica's are on its own Connections card too.

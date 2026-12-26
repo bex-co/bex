@@ -65,7 +65,7 @@ const ptDatabases: Record<string, string> = {
     "Informe um número inteiro entre {min} e {max} GB.",
   "databases.fieldPublic": "Acesso público",
   "databases.fieldPublicHint":
-    "Aceita conexões com credenciais válidas de qualquer endereço IP até você restringi-las em Controle de acesso.",
+    "Aceita conexões com credenciais válidas de qualquer endereço IP até você restringi-las em Rede.",
   "databases.fieldPublicHintOff":
     "As conexões externas estão bloqueadas. Serviços na rede privada ainda podem se conectar.",
   "databases.fieldHighAvailability": "Alta disponibilidade",
@@ -382,10 +382,10 @@ const ptDatabases: Record<string, string> = {
   "databases.recoveryRestoreStarted": "Restaurando em {name}…",
   "databases.recoveryRestoreError":
     "Não foi possível restaurar. Tente novamente.",
-  "databases.accessTitle": "Controle de acesso",
-  "databases.accessDescription":
-    "Restrinja o endpoint externo e gerencie usuários do banco de dados.",
-  "databases.accessAllowList": "Lista de IPs permitidos",
+  "databases.credentialsTitle": "Rotação de credenciais",
+  "databases.credentialsDescription":
+    "Crie novas credenciais padrão e exclua as antigas quando estiver pronto.",
+  "databases.networkingTitle": "Rede",
   "databases.accessAllowListHint":
     "Salvar regras CIDR ativa o acesso externo para os IPs de origem correspondentes. Salvar uma lista vazia bloqueia as conexões externas. O acesso interno não muda.",
   "databases.accessAllowListInternalOnly":
@@ -407,9 +407,6 @@ const ptDatabases: Record<string, string> = {
   "databases.accessAllowListSaved": "Lista de permissões atualizada.",
   "databases.accessAllowListError":
     "Não foi possível salvar a lista de permissões. Tente novamente.",
-  "databases.accessCredentials": "Credenciais",
-  "databases.accessCredentialsHint":
-    "Adicione uma nova credencial padrão para rotacionar a senha do banco de dados. As informações de conexão passam a usá-la, e os serviços vinculados a adotam na próxima sincronização do Blueprint. As credenciais antigas continuam funcionando até você excluí-las.",
   "databases.accessCredentialDefault": "Padrão",
   "databases.accessCredentialAdd": "Nova credencial padrão",
   "databases.accessCredentialName": "Nome de usuário",

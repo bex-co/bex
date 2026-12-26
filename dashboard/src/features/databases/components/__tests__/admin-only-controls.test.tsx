@@ -2,7 +2,8 @@ import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ConnectionInfoPanel } from "@/features/databases/components/connection-info-panel";
-import { AccessControlPanel } from "@/features/databases/components/access-control-panel";
+import { DatabaseCredentialsCard } from "@/features/databases/components/database-credentials-card";
+import { DatabaseNetworkingCard } from "@/features/databases/components/database-networking-card";
 import { useAdminOnlyActions } from "@/features/capabilities/hooks/use-admin-only-actions";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
 import { mockCapabilities } from "@/test/mocks/capabilities";
@@ -29,19 +30,23 @@ vi.mock("@/features/databases/hooks/use-connection-info", () => ({
   }),
 }));
 vi.mock("@/features/databases/hooks/use-access-control", () => ({
-  useAccessControl: () => ({
+  useDatabaseAllowList: () => ({
     allowList: [{ cidrBlock: "203.0.113.0/24", description: "office" }],
+    isPublic: true,
+    environmentId: null,
     allowListPending: false,
+    retryAllowList: vi.fn(),
+    savingAllowList: false,
+    saveAllowList,
+  }),
+  useDatabaseCredentials: () => ({
     credentials: [
       { username: "orders_user", default: false },
       { username: "app", default: true },
     ],
     credentialsPending: false,
-    loading: false,
-    savingAllowList: false,
     creatingCredential: false,
     deletingCredential: false,
-    saveAllowList,
     createCredential,
     deleteCredential,
   }),
@@ -62,6 +67,16 @@ beforeEach(() => {
   vi.mocked(useCapabilities).mockReturnValue(mockCapabilities());
   adminOnlyAs("admin");
 });
+
+// Info's Networking and Credential Rotation cards (w6/m1096).
+function renderAccessCards() {
+  return render(
+    <>
+      <DatabaseCredentialsCard database={DATABASE} onChanged={vi.fn()} />
+      <DatabaseNetworkingCard databaseId={DATABASE.id} />
+    </>,
+  );
+}
 
 async function tooltipOf(
   user: ReturnType<typeof userEvent.setup>,
@@ -119,7 +134,7 @@ describe("a protected Postgres's admin-only controls", () => {
   it("disables the IP rules and credentials for a Developer, keeping the rules listed", async () => {
     adminOnlyAs("developer");
     const user = userEvent.setup();
-    render(<AccessControlPanel database={DATABASE} onChanged={vi.fn()} />);
+    renderAccessCards();
     expect(screen.getByDisplayValue("203.0.113.0/24")).toBeDisabled();
     expect(
       screen.getByRole("textbox", { name: "New CIDR block" }),
@@ -152,7 +167,7 @@ describe("a protected Postgres's admin-only controls", () => {
 
   it("keeps the IP rules and credentials management for an Admin", async () => {
     const user = userEvent.setup();
-    render(<AccessControlPanel database={DATABASE} onChanged={vi.fn()} />);
+    renderAccessCards();
     await user.type(
       screen.getByRole("textbox", { name: "New CIDR block" }),
       "198.51.100.0/24",
