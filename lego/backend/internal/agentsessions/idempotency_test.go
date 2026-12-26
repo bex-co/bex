@@ -111,6 +111,33 @@ func TestIdempotentCreateReorderedSetLikeListsReplay(t *testing.T) {
 	}
 }
 
+// A retry that only respells the task's surrounding whitespace is the same
+// request: the stored initial prompt is the trimmed task (as a steer's
+// prompt is trimmed before its digest), so it replays instead of conflicting
+// on the key (ADR094 D4: same normalized request, as #627 for the set-like
+// lists).
+func TestIdempotentCreatePaddedTaskReplay(t *testing.T) {
+	svc, st, _, _ := fixture()
+	req := createInput()
+	req.AgentConfig.Task = "  fix the tests\n"
+	req.IdempotencyKey = str("padded-task")
+	first, err := svc.Create(caller("alice"), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.AgentConfig.Task = "fix the tests"
+	second, err := svc.Create(caller("alice"), req)
+	if err != nil {
+		t.Fatalf("respelt retry = %v, want replay of %s", err, first.ID)
+	}
+	if second.ID != first.ID || second.Created == nil || *second.Created {
+		t.Fatalf("respelt retry = %+v, want the first session with created=false", second)
+	}
+	if len(st.rows) != 1 {
+		t.Fatalf("respelt retry created a session: rows=%d", len(st.rows))
+	}
+}
+
 func TestIdempotencyKeyIsScopedToTheWorkspaceAndExpires(t *testing.T) {
 	svc, st, _, _ := fixture()
 	req := createInput()

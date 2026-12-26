@@ -551,6 +551,10 @@ func validateCreate(req *CreateRequest) error {
 		return core.NewBadRequestError("AGENT_SESSION_AGENT_INVALID", "agentConfig.agent must name a supported agent profile", map[string]any{"field": "agentConfig.agent"})
 	}
 	req.AgentConfig.Agent = agent
+	// The stored initial prompt is the trimmed task, so the config carries
+	// it trimmed too: an idempotent retry that only respells the task's
+	// surrounding whitespace digests as the first send did.
+	req.AgentConfig.Task = strings.TrimSpace(req.AgentConfig.Task)
 	if err := validateTitleAndTags(req); err != nil {
 		return err
 	}
