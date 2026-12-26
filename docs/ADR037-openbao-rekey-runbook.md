@@ -95,12 +95,11 @@ bash scripts/ops/bao-init.sh
 > **Take a Raft snapshot first.** Re-key rewrites the master key encryption but does not touch the stored data. A snapshot before the operation is a belt-and-suspenders precaution.
 
 ```sh
-scripts/operator-kubeconfig.sh ~/.kube/bex-operator.kubeconfig \
-  || export KUBECONFIG=infra/local/bex.kubeconfig  # need admin for snapshot
+# The whole procedure is break-glass: neither scoped operator credential creates
+# a Job (codex round-9 #2) or opens a session in `secrets` (ADR019 §Decision 7).
+export KUBECONFIG=infra/local/bex.kubeconfig
 
-# Snapshot before re-key. Manual Job creation is break-glass since codex
-# round-9 #2 (the routine credential no longer holds jobs:create) — make sure
-# the admin kubeconfig above is the active one for this step.
+# Snapshot before re-key.
 kubectl -n secrets create job --from=cronjob/openbao-backup openbao-backup-prerekey
 kubectl -n secrets wait --for=condition=complete job/openbao-backup-prerekey --timeout=5m
 ```

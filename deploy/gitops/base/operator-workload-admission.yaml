@@ -593,7 +593,7 @@ spec:
 # ADR057 #4 residual 1 (w2/022): the day-to-day ops credential
 # (system:serviceaccount:kube-system:bex-operator, operator-daytoday-rbac.yaml)
 # is matched by none of the policies above. Its current grant is read +
-# pods/exec + pods/jobs delete only, but if that ClusterRole is ever broadened
+# pods/jobs delete only, but if that ClusterRole is ever broadened
 # to author workloads, RBAC still cannot express the Pod grammar — the exact
 # gap ADR061 #2 flagged. This parallel policy binds the SAME canonical-namespace
 # and Pod-grammar rules to that identity for CREATE/UPDATE. DELETE is

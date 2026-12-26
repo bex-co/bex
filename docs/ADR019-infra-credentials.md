@@ -174,9 +174,22 @@ All workflows target operator-custodied ARM64 self-hosted runners. Since 2026-09
   - 2,055 were `generic-api-key` matches, 1,957 of them under `.pm/`: sha256 digests keyed by file names containing `key`, `secret` or `creds`; `object_identity_key` values; Python images' public `GPG_KEY` fingerprints; go.sum hashes; SealedSecret ciphertext; OAuth client ids; and test tokens. Four were the empty `BAO_UNSEAL_KEY_1=` in `.env.example` and `.env.template`, where the rule read the next line's name as the value. `.gitleaks.toml` now allowlists the digests named as hashes.
   - The 13 provider-rule matches: redaction-test fixtures in `scripts/test_log_shipper.py` (its Stripe and AWS values are sequential alphabets, and its PEM body is not valid base64), an upstream chart's Secret manifest, a `curl -u "$VAR:"`, and the Firebase client key above.
 
+### 7. An interactive session needs a credential of its own — accepted (user decision 2026-12-25)
+
+`kubectl exec`, `attach` and `port-forward` act inside a running Pod, so the kubeconfig people hold all day does not open them. [`scripts/operator-kubeconfig.sh`](../scripts/operator-kubeconfig.sh) mints one of two ServiceAccount tokens, both defined in [`operator-daytoday-rbac.yaml`](../deploy/gitops/base/operator-daytoday-rbac.yaml):
+
+| Kubeconfig | Minted by | Lives | May do |
+| --- | --- | --- | --- |
+| `bex-operator` | `scripts/operator-kubeconfig.sh` | 12 h (`BEX_OPERATOR_TOKEN_TTL`) | read, `pods/log`, delete Pods and Jobs |
+| `bex-operator-exec` | `scripts/operator-kubeconfig.sh --exec` | 1 h | `exec`, `attach` and `port-forward`, plus the reads `kubectl` resolves the Pod with |
+| admin (break-glass) | `scripts/ops/fetch-app-kubeconfig.sh` | the admin certificate's life | everything |
+
+- **Where a session opens:** the `bex-operator-exec-namespaces` admission policy, in the same file, refuses one in the namespaces that run the control plane (`kube-system`), administer the cluster (`argocd`, `bex-capi` and the Cluster API controllers'), or serve secrets, identity and shared filesystems (`secrets`, `auth`, `bex-sfs`). A session there uses the admin kubeconfig, as the OpenBao, Kratos and Hydra runbooks do. Workspace namespaces, `bex-system` and `monitoring` stay open: debugging them is what the credential is for.
+- **Checked:** the script removes a kubeconfig whose token creates Deployments, ClusterRoles or Jobs, or, without `--exec`, opens a session. `scripts/gitops-checks/operator-credentials-keep-sessions-apart.sh` pins both roles as production renders them, and the operator's envtest runs the script and the policy against a real API server.
+
 ## Consequences & known gaps
 
-- **Single-key blast radius.** Compromise of `bex` ⇒ full app-cluster `system:masters`. Day-to-day ops use the scoped `bex-operator` kubeconfig (ClusterRole `bex-operator-day-to-day`, ServiceAccount-token-based, no `O=system:masters`); the admin cert is reserved for break-glass. Mint via [`scripts/operator-kubeconfig.sh`](../scripts/operator-kubeconfig.sh); ClusterRole in [`deploy/gitops/base/operator-daytoday-rbac.yaml`](../deploy/gitops/base/operator-daytoday-rbac.yaml). (w7/m37)
+- **Single-key blast radius.** Compromise of `bex` ⇒ full app-cluster `system:masters`. Day-to-day ops use the scoped `bex-operator` kubeconfig (ClusterRole `bex-operator-day-to-day`, ServiceAccount-token-based, no `O=system:masters`), and an interactive session a one-hour one (§Decision 7); the admin cert is reserved for break-glass. (w7/m37)
 - **CA is revocation-proof.** `bex-ca` compromise can't be contained by revoking a cert; it requires rotating the cluster CA (disruptive). Runbook: [ADR036-ca-rotation-runbook.md](ADR036-ca-rotation-runbook.md). (w7/m37)
 - **Long-lived admin cert.** The `kubernetes-admin` cert is ~1-year (kubeadm default). A Prometheus alert `AdminCertExpiringSoon` fires 30 days before expected expiry (based on the `bex-kubeconfig` Secret creation timestamp). Renewal procedure: [ADR036-ca-rotation-runbook.md](ADR036-ca-rotation-runbook.md) §1. (w7/m37)
 - **Host-key pin is provisioned, not assumed.** The mechanism ships (w1/m66 F7) but stays inert until an operator captures the control-plane host keys into `BEX_SSH_KNOWN_HOSTS`. Treat that capture as part of cluster bring-up and of any control-plane rotation; a rotation without re-capture turns every CI fetch into a hard failure (which is the correct direction to fail, but it is a scheduled task, not a surprise).

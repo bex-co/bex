@@ -61,6 +61,23 @@ refuses $waves "Deployment bex-system/tenant-headroom is in sync wave 3 of prod-
 refuses $waves "lists DaemonSet bex-system/bex-agent-image-prewarm as early" \
   "(select(.kind == \"DaemonSet\" and .metadata.name == \"bex-agent-image-prewarm\") | $wave) = \"1\""
 refuses $waves "prod-apps renders no DaemonSet" 'select(.kind != "DaemonSet")' prod-apps
+credentials=operator-credentials-keep-sessions-apart
+# grant ROLE GROUP RESOURCE VERB: the yq edit that adds the grant to the ClusterRole.
+grant() {
+  printf '(select(.kind == "ClusterRole" and .metadata.name == "%s") | .rules) += [{"apiGroups": ["%s"], "resources": ["%s"], "verbs": ["%s"]}]' "$@"
+}
+for subresource in exec attach portforward; do
+  refuses $credentials "/pods/$subresource: get" "$(grant bex-operator-day-to-day "" "pods/$subresource" get)" prod-apps
+done
+refuses $credentials "/pods/*: create" "$(grant bex-operator-day-to-day "" "pods/*" create)" prod-apps
+refuses $credentials "batch/jobs: create" "$(grant bex-operator-day-to-day batch jobs create)" prod-apps
+refuses $credentials "/secrets: get" "$(grant bex-operator-exec "" secrets get)" prod-apps
+refuses $credentials "bex-operator bex-operator-exec" \
+  '(select(.kind == "ClusterRoleBinding" and .metadata.name == "bex-operator-exec") | .subjects[0].name) = "bex-operator"' prod-apps
+refuses $credentials "must render the bex-operator-exec-namespaces policy" \
+  '(select(.kind == "ValidatingAdmissionPolicyBinding" and .metadata.name == "bex-operator-exec-namespaces") | .spec.validationActions) = ["Audit"]' prod-apps
+refuses $credentials "must render the bex-operator-exec-namespaces policy" \
+  'select(.metadata.name != "bex-operator-exec-namespaces")' prod-apps
 
 while read -r check; do
   [[ "$tested" == *" $check "* ]] || fail "$check has no manifest it must refuse; add one here"

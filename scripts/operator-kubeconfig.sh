@@ -1,42 +1,62 @@
 #!/usr/bin/env bash
-# Mint a scoped (non-system:masters) operator kubeconfig for day-to-day ops.
+# Mint a scoped (non-system:masters) operator kubeconfig: for day-to-day ops, or
+# with --exec for an interactive session.
 #
 # The full admin kubeconfig (CN=kubernetes-admin, O=system:masters) is reserved
 # for break-glass only (docs/ADR019-infra-credentials.md). This script generates a
-# token-based kubeconfig for the bex-operator ServiceAccount (ClusterRole
-# bex-operator-day-to-day, deployed by Argo from
-# deploy/gitops/base/operator-daytoday-rbac.yaml): read + exec + job-cleanup
-# access without cluster-admin. Job CREATION is break-glass since codex-security
-# round-9 #2: `kubectl create job --from=cronjob/...` (backup/rekey runbooks)
-# requires the admin kubeconfig.
+# token-based kubeconfig for one of two ServiceAccounts, both deployed by Argo
+# from deploy/gitops/base/operator-daytoday-rbac.yaml:
+#
+#   default  bex-operator (ClusterRole bex-operator-day-to-day): read + logs +
+#            pod/job cleanup. It opens no exec, attach or port-forward. Job
+#            CREATION is break-glass since codex-security round-9 #2: `kubectl
+#            create job --from=cronjob/...` (backup/rekey runbooks) requires the
+#            admin kubeconfig.
+#   --exec   bex-operator-exec: exec, attach and port-forward, and nothing else,
+#            outside the namespaces its admission policy keeps for the admin
+#            kubeconfig.
 #
 # Usage:
 #   KUBECONFIG=/path/to/admin.kubeconfig scripts/operator-kubeconfig.sh [output-path]
+#   KUBECONFIG=/path/to/admin.kubeconfig scripts/operator-kubeconfig.sh --exec [output-path]
 #
-# output-path defaults to ~/.kube/bex-operator.kubeconfig
+# output-path defaults to ~/.kube/bex-operator.kubeconfig, and with --exec to
+# ~/.kube/bex-operator-exec.kubeconfig.
 # Token TTL: 12h by default (codex-security round-6 #5 — the old 1-year token
-# made theft of this exec-capable credential durable for a year). Re-run the
-# script to re-mint; override with BEX_OPERATOR_TOKEN_TTL for a longer window
-# when a task genuinely needs one (audited, deliberate choice).
+# made theft of this credential durable for a year). Re-run the script to
+# re-mint; override with BEX_OPERATOR_TOKEN_TTL for a longer window when a task
+# genuinely needs one (audited, deliberate choice). With --exec it is always 1h.
 # After generation, use the new kubeconfig for day-to-day access:
 #   export KUBECONFIG=~/.kube/bex-operator.kubeconfig
+# and the session one for the command that needs it:
+#   kubectl --kubeconfig ~/.kube/bex-operator-exec.kubeconfig -n <ns> exec ...
 # For break-glass, revert to the admin kubeconfig fetched by fetch-app-kubeconfig.sh.
 #
 # Requires: kubectl >=1.24 (pointing at the target cluster via KUBECONFIG or the
-# default context). The bex-operator SA must already exist (deployed by Argo).
+# default context). The ServiceAccount must already exist (deployed by Argo).
 set -euo pipefail
 
-OUT="${1:-$HOME/.kube/bex-operator.kubeconfig}"
+SA=bex-operator
+TTL="${BEX_OPERATOR_TOKEN_TTL:-12h}"
+if [ "${1:-}" = --exec ]; then
+  SA=bex-operator-exec
+  TTL=1h
+  shift
+fi
+if [ $# -gt 1 ] || [[ "${1:-}" == -* ]]; then
+  echo "usage: $0 [--exec] [output-path]" >&2
+  exit 2
+fi
+OUT="${1:-$HOME/.kube/$SA.kubeconfig}"
 
 # Verify the SA exists — it is deployed by Argo, not created here.
-kubectl -n kube-system get serviceaccount bex-operator >/dev/null
+kubectl -n kube-system get serviceaccount "$SA" >/dev/null
 
-# Mint a short-lived ServiceAccount token (12h default). Token-based
-# kubeconfigs are immediately revocable (delete the SA to invalidate), unlike
-# the client-cert admin.conf — and a short TTL bounds theft of this
-# cluster-wide exec-capable credential to hours, not a year.
-TTL="${BEX_OPERATOR_TOKEN_TTL:-12h}"
-TOKEN=$(kubectl create token bex-operator -n kube-system --duration="$TTL")
+# Mint a short-lived ServiceAccount token. Token-based kubeconfigs are
+# immediately revocable (delete the SA to invalidate), unlike the client-cert
+# admin.conf — and a short TTL bounds theft of this cluster-wide credential to
+# hours, not a year.
+TOKEN=$(kubectl create token "$SA" -n kube-system --duration="$TTL")
 
 # Extract server URL and cluster CA from the currently active kubeconfig.
 SERVER=$(kubectl config view --minify -o jsonpath='{.clusters[0].cluster.server}')
@@ -53,42 +73,59 @@ clusters:
       server: ${SERVER}
       certificate-authority-data: ${CA_DATA}
 contexts:
-  - name: bex-operator@bex
+  - name: ${SA}@bex
     context:
       cluster: bex
-      user: bex-operator
-current-context: bex-operator@bex
+      user: ${SA}
+current-context: ${SA}@bex
 users:
-  - name: bex-operator
+  - name: ${SA}
     user:
       token: ${TOKEN}
 EOF
 chmod 600 "$OUT"
 
-# Smoke-test: list is permitted, admin-level writes are denied.
-KUBECONFIG="$OUT" kubectl -n bex-system get pods >/dev/null
-if KUBECONFIG="$OUT" kubectl auth can-i create deployments --all-namespaces 2>/dev/null \
-    | grep -q '^yes$'; then
-  echo "ERROR: scoped credential can create Deployments — RBAC misconfigured" >&2
+# Smoke-test the credential; one that fails is not left behind.
+refuse() {
+  echo "ERROR: $*" >&2
   rm -f "$OUT"
   exit 1
-fi
-if KUBECONFIG="$OUT" kubectl auth can-i create clusterroles 2>/dev/null \
-    | grep -q '^yes$'; then
-  echo "ERROR: scoped credential can create ClusterRoles — RBAC misconfigured" >&2
-  rm -f "$OUT"
-  exit 1
-fi
-# codex round-9 #2: a cluster-wide jobs:create is arbitrary pod-template
-# authoring (privileged/host-mounted/any node) — the routine credential must
-# never hold it; manual one-shot CronJob triggers are break-glass.
-if KUBECONFIG="$OUT" kubectl auth can-i create jobs --all-namespaces 2>/dev/null \
-    | grep -q '^yes$'; then
-  echo "ERROR: scoped credential can create Jobs — RBAC misconfigured" >&2
-  rm -f "$OUT"
-  exit 1
-fi
+}
 
-echo "Scoped operator kubeconfig -> $OUT"
-echo "Day-to-day: export KUBECONFIG=$OUT"
+# expect yes|no VERB RESOURCE [SUBRESOURCE]: what the credential may do in every
+# namespace. can-i that cannot ask (no connection, unknown resource) answers
+# neither, which is refused too. A subresource needs --subresource: can-i reads
+# pods/exec as a Pod named "exec".
+expect() {
+  local want="$1" verb="$2" resource="$3" subresource="${4:-}" answer
+  answer="$(KUBECONFIG="$OUT" kubectl auth can-i "$verb" "$resource" \
+    --subresource="$subresource" --all-namespaces 2>/dev/null)" || true
+  [ "${answer%% *}" = "$want" ] \
+    || refuse "scoped credential: can it $verb $resource${subresource:+/$subresource}? want $want, got '${answer:-no answer}' — RBAC misconfigured"
+}
+
+KUBECONFIG="$OUT" kubectl -n bex-system get pods >/dev/null \
+  || refuse "scoped credential cannot list Pods in bex-system"
+expect no create deployments
+expect no create clusterroles
+# codex round-9 #2: a cluster-wide jobs:create is arbitrary pod-template
+# authoring (privileged/host-mounted/any node) — neither credential may hold
+# it; manual one-shot CronJob triggers are break-glass.
+expect no create jobs
+# Both verbs open a session: which one RBAC asks for depends on the protocol.
+session=no
+[ "$SA" = bex-operator-exec ] && session=yes
+for subresource in exec attach portforward; do
+  for verb in get create; do
+    expect "$session" "$verb" pods "$subresource"
+  done
+done
+
+echo "Scoped operator kubeconfig ($SA, $TTL) -> $OUT"
+if [ "$SA" = bex-operator-exec ]; then
+  echo "Session: kubectl --kubeconfig $OUT -n <namespace> exec|attach|port-forward ..."
+else
+  echo "Day-to-day: export KUBECONFIG=$OUT"
+  echo "Session (exec, attach, port-forward; 1h): $0 --exec"
+fi
 echo "Break-glass: export KUBECONFIG=/path/to/admin.kubeconfig  (from fetch-app-kubeconfig.sh)"

@@ -1,13 +1,15 @@
-# Scoped (non-system:masters) operator credential for day-to-day ops.
+# Scoped (non-system:masters) operator credentials: one for day-to-day ops and
+# one, below it, for interactive sessions.
 # The full admin kubeconfig (CN=kubernetes-admin, O=system:masters, ~1-year validity)
-# is reserved for break-glass use only; routine access uses the ClusterRole below
+# is reserved for break-glass use only; routine access uses the ClusterRoles below
 # (mint a token-based kubeconfig with scripts/operator-kubeconfig.sh).
 #
 # What day-to-day ops need:
-#   - Read all workload and platform state (status, describe, events)
-#   - Interactive debugging: exec, port-forward, logs
+#   - Read all workload and platform state (status, describe, events, logs)
 #   - Pod delete (soft restart without touching the controller)
 #   - Job/CronJob read + Job delete (stuck-run cleanup)
+# What is a credential of its own (bex-operator-exec, at the end of this file):
+#   - Interactive sessions: exec, attach, port-forward
 # What is intentionally omitted (break-glass territory):
 #   - Create/update/patch/delete Deployments, StatefulSets, Services, Ingresses
 #   - Create/modify ClusterRoles, ClusterRoleBindings, CRDs, Namespaces
@@ -50,10 +52,10 @@ rules:
   - apiGroups: [""]
     resources: [pods]
     verbs: [delete]
-  # Interactive debugging: logs, exec, port-forward, attach
+  # Logs. Sessions (exec, attach, port-forward) are bex-operator-exec's alone.
   - apiGroups: [""]
-    resources: [pods/log, pods/exec, pods/portforward, pods/attach]
-    verbs: [get, create]
+    resources: [pods/log]
+    verbs: [get]
   # Workloads read (describe / rollout status)
   - apiGroups: [apps]
     resources: [deployments, statefulsets, daemonsets, replicasets, controllerrevisions]
@@ -109,3 +111,90 @@ subjects:
   - kind: ServiceAccount
     name: bex-operator
     namespace: kube-system
+---
+# Interactive sessions: exec, attach and port-forward, for the hour one is
+# needed (scripts/operator-kubeconfig.sh --exec). A separate identity, so the
+# credential people hold all day opens none.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: bex-operator-exec
+  namespace: kube-system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: bex-operator-exec
+rules:
+  # RBAC asks for `get` or `create` by the protocol the client streams over.
+  - apiGroups: [""]
+    resources: [pods/exec, pods/attach, pods/portforward]
+    verbs: [get, create]
+  # kubectl looks up the Pod, or the one behind deploy/<name> or svc/<name>,
+  # before it opens a session.
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [get, list]
+  - apiGroups: [""]
+    resources: [services]
+    verbs: [get]
+  - apiGroups: [apps]
+    resources: [deployments, statefulsets, daemonsets]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: bex-operator-exec
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: bex-operator-exec
+subjects:
+  - kind: ServiceAccount
+    name: bex-operator-exec
+    namespace: kube-system
+---
+# Where those sessions open: not in the namespaces that run the control plane,
+# administer the cluster, or serve the secret store, the identity providers and
+# the shared-filesystem store. A session there is break-glass (the admin
+# kubeconfig). RBAC can only add namespaces to a cluster-wide grant, never
+# except one, so admission does it.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: bex-operator-exec-namespaces
+  annotations:
+    # Before the role above, in the default wave 0, grants anything.
+    argocd.argoproj.io/sync-wave: "-3"
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      # Admission sees every session as CONNECT, whichever verb RBAC asked for;
+      # a rule on CREATE would match none.
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CONNECT"]
+        resources: ["pods/exec", "pods/attach", "pods/portforward"]
+  matchConditions:
+    - name: bex-operator-exec-service-account
+      expression: request.userInfo.username == 'system:serviceaccount:kube-system:bex-operator-exec'
+  validations:
+    - expression: >-
+        !(request.namespace in
+        ['kube-system', 'secrets', 'auth', 'bex-sfs', 'argocd', 'bex-capi',
+        'capi-system', 'capi-kubeadm-bootstrap-system',
+        'capi-kubeadm-control-plane-system', 'caph-system'])
+      reason: Forbidden
+      message: the operator session credential opens no session in this namespace; use the break-glass admin kubeconfig
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: bex-operator-exec-namespaces
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+spec:
+  policyName: bex-operator-exec-namespaces
+  validationActions: [Deny, Audit]

@@ -58,7 +58,7 @@ resources:
   - operator-backup-minter-rbac.yaml
   - operator-registry-rbac.yaml # operator's bex-registry-namespace secrets grants for per-App pull creds (w7/m36)
   - bex-api-sandbox-registry-rbac.yaml # bex-api reads the one Secret holding the sandbox storage meter's Zot credentials (w22/m321)
-  - operator-daytoday-rbac.yaml # scoped (non-system:masters) operator SA + ClusterRole for day-to-day ops (w7/m37, docs/ADR019-infra-credentials.md)
+  - operator-daytoday-rbac.yaml # scoped (non-system:masters) operator credentials: day-to-day ops, and interactive sessions (w7/m37, docs/ADR019-infra-credentials.md)
   - disk-storageclass.yaml # LUKS-encrypted class for persistent service disks (ADR082); prod operator overlay names it via BEX_DISK_STORAGE_CLASS (w2/m86)
   - disk-bounded-storageclass.yaml # dormant until the reviewed bounded CSI derivative is ready (w8/m144)
   - tenant-namespace-clusterroles.yaml # per-tenant-namespace ClusterRoles bound per-<ws> by the NamespaceReconciler (w3/m31 t003, ADR043)
