@@ -35,7 +35,7 @@ Total: **12 tasks, about 9h30m**.
 - **Expected outcome:** a client that sends one of these requests to a bex host gets what it gets from a Render host: the app's answer where Render's app answers, Render's page where Render's edge refuses, the same end of the connection, and `100 Continue` where Render writes it.
 - **Why now:** w8-routine/516 made bex's edge read every other request as Cloudflare's front does, so these five are what is left between the two edges' reading of a request. The framing rows also close a gap where Go's server serves a request that carries both a `Transfer-Encoding` and a `Content-Length`, which Render's edge refuses.
 - **Render parity is included** because the change alters what every tenant host answers. No REST, GraphQL, MCP or dashboard verb exposes these answers, on Render or on bex, so t009 checks the hosts: web services, a static site, and a sandbox's public URL.
-- **Not in this milestone:** [w8-routine/498](../498.md) (`TRACE`'s reason phrase, `CONNECT`'s `501`, parked on the user) and [w8-routine/522](../../522.md) (the compress middleware's `vary`).
+- **Not in this milestone:** [w8-routine/498](../498.md) (`TRACE`'s reason phrase, `CONNECT`'s `501`, parked on the user) and [w8-routine/522](../../done/522.md) (the compress middleware's `vary`).
 
 ## Findings from triage (2026-12-25, `64de59dba3`)
 
