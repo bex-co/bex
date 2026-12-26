@@ -251,9 +251,12 @@ func (f *fakeStore) DeferPreviousSandboxTeardown(_ context.Context, sessionID st
 	return nil
 }
 
-func (f *fakeStore) ClearAgentSessionSandbox(_ context.Context, id string) error {
-	if row, ok := f.rows[id]; ok && row.SandboxID != "" {
+func (f *fakeStore) ClearAgentSessionSandbox(_ context.Context, id, sandboxID string) error {
+	if row, ok := f.rows[id]; ok && sandboxID != "" && (row.SandboxID == sandboxID || (row.SandboxID == "" && row.EditorSandboxID == sandboxID)) {
 		row.SandboxID = ""
+		if row.EditorSandboxID == sandboxID {
+			row.EditorSandboxID = ""
+		}
 		f.rows[id] = row
 		delete(f.reapAfter, id)
 	}
@@ -802,10 +805,12 @@ func (f *fakeStore) editorWrite(id string, guard func(store.AgentSession) bool, 
 	f.rows[id] = row
 	return row, nil
 }
-func (f *fakeStore) BeginAgentSessionEditorStart(_ context.Context, id string) (store.AgentSession, error) {
+func (f *fakeStore) BeginAgentSessionEditorStart(_ context.Context, id, closing string) (store.AgentSession, error) {
 	return f.editorWrite(id, func(r store.AgentSession) bool {
-		return (r.Phase == PhaseCompleted || r.Phase == PhaseFailed) && r.SandboxID == "" && r.ArchivedAt == nil
-	}, func(r *store.AgentSession) { r.Phase, r.Status = PhaseResuming, "resuming" })
+		return (r.Phase == PhaseCompleted || r.Phase == PhaseFailed) && r.SandboxID == closing && r.ArchivedAt == nil
+	}, func(r *store.AgentSession) {
+		r.Phase, r.Status, r.SandboxID, r.EditorSandboxID = PhaseResuming, "resuming", "", closing
+	})
 }
 func (f *fakeStore) BindAgentSessionEditorSandbox(_ context.Context, id, sandboxID string) (store.AgentSession, error) {
 	return f.editorWrite(id, func(r store.AgentSession) bool {
@@ -819,6 +824,9 @@ func (f *fakeStore) SettleAgentSessionEditorStart(_ context.Context, id string) 
 			r.Phase = PhaseFailed
 		}
 		r.Status = r.Phase
+		if r.SandboxID == "" {
+			r.SandboxID = r.EditorSandboxID
+		}
 	})
 }
 func (f *fakeStore) KeepAgentSessionSandboxForEditor(_ context.Context, id, sandboxID string) (store.AgentSession, error) {
@@ -1046,6 +1054,10 @@ type fakeLifecycle struct {
 	cleanups       int
 	inventory      func(context.Context) (sandbox.InventoryCounts, error)
 	cleanupErr     error
+	// ended are the sandboxes that no longer run: the ones a cancel ended, and
+	// the ones a test takes down. upErr fails the read of whether one runs.
+	ended map[string]bool
+	upErr error
 	// interrupts records InterruptSessionTurn calls (session, sandbox, turn).
 	interrupts   []string
 	interruptErr error
@@ -1094,12 +1106,25 @@ func (f *fakeLifecycle) EnterAgentSessionPhase(_ context.Context, _, _, _, _ str
 	f.entered++
 	return nil
 }
-func (f *fakeLifecycle) CancelAgentSessionSandbox(context.Context, string, string, string) error {
+func (f *fakeLifecycle) CancelAgentSessionSandbox(_ context.Context, _, _, sandboxID string) error {
 	if f.cancelErr != nil {
 		return f.cancelErr
 	}
 	f.canceled++
+	f.end(sandboxID)
 	return nil
+}
+
+// end takes a sandbox down.
+func (f *fakeLifecycle) end(sandboxID string) {
+	if f.ended == nil {
+		f.ended = map[string]bool{}
+	}
+	f.ended[sandboxID] = true
+}
+
+func (f *fakeLifecycle) AgentSessionSandboxUp(_ context.Context, _, _, sandboxID string) (bool, error) {
+	return !f.ended[sandboxID], f.upErr
 }
 func (f *fakeLifecycle) ReconcileWorkspaceInventory(context.Context, string, string, time.Time, sandbox.SessionClaimLookup) (sandbox.InventoryCounts, error) {
 	if f.inventory != nil {

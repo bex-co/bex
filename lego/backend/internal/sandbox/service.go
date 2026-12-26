@@ -1744,6 +1744,25 @@ func (s *Service) readAgentStatus(ctx context.Context, workspaceID, sessionID, s
 	return result.Stdout, nil
 }
 
+// AgentSessionSandboxUp reports whether the exact session sandbox runs, or is
+// on its way up. It is not once it is gone, its container ended, or it is
+// paused: nothing pauses an agent sandbox but the save of its disk, which then
+// ends it. An error means the runtime cannot say, never that it is down.
+func (l *AgentSessionLifecycle) AgentSessionSandboxUp(ctx context.Context, workspaceID, sessionID, sandboxID string) (bool, error) {
+	status, err := l.service.sessionSandboxState(ctx, workspaceID, sessionID, sandboxID)
+	if errors.Is(err, core.ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	switch status {
+	case StatusSuspending, StatusSuspended, StatusErrored, StatusTerminated:
+		return false, nil
+	}
+	return true, nil
+}
+
 // agentSessionInterruptPath is the sentinel file that ends the running turn
 // (ADR047 D12): it sits beside the driver's status file, holds the number of
 // the turn to end, and the driver watches it (lego/agent-image/driver/src/

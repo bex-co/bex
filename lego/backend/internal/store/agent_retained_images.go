@@ -270,14 +270,15 @@ func (s *PGStore) RecordAgentSessionTurnCheckout(ctx context.Context, sessionID 
 // idle grace is closing its sandbox, or the next message is replacing it. It
 // inserts the saving row, the claim on pausing sandboxID, only while the
 // session still holds that sandbox, is not archived, and either is settled on
-// turn (the Completer's close) or has just begun turn+1 (a message replacing
-// it, which blanked the session's sandbox id and recorded sandboxID as the
-// dispatch's previous sandbox), and not when a live row exists; and records
-// on the turn the cause and the checkout that decided it, with its retention
-// reset for the save to answer. A turn whose kept disk already continued
-// into a sandbox is kept again only from the editor sandbox that booted from
-// it (w6/m564): the disk it spent holds the turn's work. nil when nothing was
-// begun.
+// turn (the Completer's close), is resuming from it (an editor's start that
+// found it closing, BeginAgentSessionEditorStart) or has just begun turn+1 (a
+// message replacing it, which blanked the session's sandbox id and recorded
+// sandboxID as the dispatch's previous sandbox), and not when a live row
+// exists; and records on the turn the cause and the checkout that decided it,
+// with its retention reset for the save to answer. A turn whose kept disk
+// already continued into a sandbox is kept again only from the editor sandbox
+// that booted from it (w6/m564): the disk it spent holds the turn's work. nil
+// when nothing was begun.
 func (s *PGStore) BeginAgentSessionRetention(ctx context.Context, sessionID string, turn int, sandboxID, cause string, c TurnCheckout, in NewAgentRetainedImage) (*AgentRetainedImage, error) {
 	var retained *AgentRetainedImage
 	err := s.withTx(ctx, func(tx pgx.Tx) error {
@@ -289,6 +290,7 @@ func (s *PGStore) BeginAgentSessionRetention(ctx context.Context, sessionID stri
 			WHERE s.id = $2 AND $4 <> '' AND s.archived_at IS NULL
 			  AND (t.retention IN ('', 'lost') OR (t.retention = 'continued' AND s.editor_sandbox_id = $4))
 			  AND ((s.turns = $3 AND s.phase IN ('completed', 'failed') AND s.sandbox_id = $4)
+			    OR (s.turns = $3 AND s.phase = 'resuming' AND s.sandbox_id = '' AND s.editor_sandbox_id = $4)
 			    OR (s.turns = $3 + 1 AND s.phase = 'redispatching' AND EXISTS (
 			          SELECT 1 FROM agent_session_dispatches d
 			          WHERE d.session_id = s.id AND d.turn = s.turns AND d.previous_sandbox_id = $4)))
@@ -613,14 +615,5 @@ func (s *PGStore) AgentSessionsSavingRetainedImage(ctx context.Context, sessionI
 // the stopped turn's disk was kept.
 func (s *PGStore) SetAgentSessionTurnStartNote(ctx context.Context, sessionID string, turn int, note string) error {
 	_, err := s.Pool.Exec(ctx, `UPDATE agent_session_turns SET start_note = $3 WHERE session_id = $1 AND turn = $2`, sessionID, turn, note)
-	return err
-}
-
-// ClearAgentSessionRetainedSandbox drops the session's sandbox id once a save
-// has ended that sandbox, and only while it is still the session's: a session
-// whose next turn already bound another sandbox keeps it.
-func (s *PGStore) ClearAgentSessionRetainedSandbox(ctx context.Context, sessionID, sandboxID string) error {
-	_, err := s.Pool.Exec(ctx, `UPDATE agent_sessions SET sandbox_id = '', updated_at = now()
-		WHERE id = $1 AND sandbox_id = $2`, sessionID, sandboxID)
 	return err
 }

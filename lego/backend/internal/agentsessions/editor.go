@@ -20,6 +20,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"strings"
 	"time"
@@ -42,15 +43,18 @@ const (
 	// sandbox: the start's own ceiling and a minute. Past it the start died
 	// with its replica, and the session returns to its finished phase.
 	editorStartBound = dispatchTimeout + time.Minute
+	// resumeTries bounds how often Resume reads the session again after it
+	// changed between the read and the write that read led to.
+	resumeTries = 3
 )
 
 // Resume gives the session a sandbox an editor can open (ADR054 D8), as
 // opening a sleeping Devin session's workspace wakes it. A session whose turn
 // runs or starts has one: it is returned as it is. A finished session whose
 // sandbox is still up keeps it for the editor: it closes on a person's idle
-// timeout from now. A finished session with none starts one in the
-// background and reads resuming until it is up; a message sent meanwhile
-// waits in the queue. Resume never runs a turn.
+// timeout from now. A finished session with none, or whose sandbox is closing
+// (sandboxClosing), starts one in the background and reads resuming until it
+// is up; a message sent meanwhile waits in the queue. Resume never runs a turn.
 func (s *Service) Resume(ctx context.Context, sessionID string) (View, error) {
 	record, loaded, err := s.authorizeSession(ctx, core.RelCanOperate, sessionID)
 	if err != nil {
@@ -74,51 +78,85 @@ func (s *Service) Resume(ctx context.Context, sessionID string) (View, error) {
 	if err := s.AuthorizeFreshOn(ctx, core.RelCanCreate, sessionObject(sessionID)); err != nil {
 		return View{}, err
 	}
-	if record.SandboxID != "" && steerable(record.Phase, record.ArchivedAt != nil) {
-		kept, err := s.Store.KeepAgentSessionSandboxForEditor(ctx, record.ID, record.SandboxID)
-		if !errors.Is(err, store.ErrNotFound) {
-			if err != nil {
-				return View{}, mapStoreError(record.ID, err)
-			}
-			return s.toView(ctx, kept)
+	for try := 1; ; try++ {
+		switch {
+		case record.ArchivedAt != nil:
+			return View{}, errArchived(record.Phase) // ADR065 D1: unarchive first
+		case record.Phase == PhaseCanceled || record.Phase == PhaseCanceling:
+			return View{}, core.NewConflictError("AGENT_SESSION_NOT_RESUMABLE", "agent session cannot be resumed from its current phase", map[string]any{"phase": record.Phase})
+		case liveSandboxPhase(record.Phase) || try > resumeTries:
+			return s.toView(ctx, record)
 		}
-		// It closed, or a turn began, since the read.
+		woken, err := s.wakeFinished(ctx, record)
+		if err == nil {
+			return s.toView(ctx, woken)
+		}
+		if !errors.Is(err, store.ErrNotFound) {
+			return View{}, mapStoreError(sessionID, err)
+		}
+		// Another resume, a message, an archive or the idle close got there
+		// first.
 		if record, err = s.Store.GetAgentSession(ctx, sessionID); err != nil {
 			return View{}, mapStoreError(sessionID, err)
 		}
 	}
-	switch {
-	case record.ArchivedAt != nil:
-		return View{}, errArchived(record.Phase) // ADR065 D1: unarchive first
-	case record.Phase == PhaseCanceled || record.Phase == PhaseCanceling:
-		return View{}, core.NewConflictError("AGENT_SESSION_NOT_RESUMABLE", "agent session cannot be resumed from its current phase", map[string]any{"phase": record.Phase})
-	case liveSandboxPhase(record.Phase) || record.SandboxID != "":
-		return s.toView(ctx, record)
+}
+
+// wakeFinished keeps a finished session's sandbox for the editor, or begins
+// the start of one. store.ErrNotFound when the session is no longer as record
+// has it.
+func (s *Service) wakeFinished(ctx context.Context, record store.AgentSession) (store.AgentSession, error) {
+	if record.SandboxID != "" && !s.sandboxClosing(ctx, record) {
+		return s.Store.KeepAgentSessionSandboxForEditor(ctx, record.ID, record.SandboxID)
 	}
 	// A fresh sandbox is admitted as a turn's is: payment method, billing and
 	// the live-sandbox cap.
 	if err := s.admitDispatch(ctx, record.WorkspaceID); err != nil {
-		return View{}, err
+		return store.AgentSession{}, err
 	}
-	started, err := s.Store.BeginAgentSessionEditorStart(ctx, record.ID)
-	if errors.Is(err, store.ErrNotFound) {
-		// Another resume, a message or an archive got there first.
-		if started, err = s.Store.GetAgentSession(ctx, sessionID); err != nil {
-			return View{}, mapStoreError(sessionID, err)
-		}
-		return s.toView(ctx, started)
-	}
+	started, err := s.Store.BeginAgentSessionEditorStart(ctx, record.ID, record.SandboxID)
 	if err != nil {
-		return View{}, mapStoreError(sessionID, err)
+		return store.AgentSession{}, err
 	}
-	s.detach(ctx, func(ctx context.Context) { s.runEditorStart(ctx, started) })
-	return s.toView(ctx, started)
+	s.detach(ctx, func(ctx context.Context) { s.runEditorStart(ctx, started, record) })
+	return started, nil
+}
+
+// sandboxClosing reports whether the sandbox a finished session still names is
+// one nothing can open any more: it no longer runs, or its disk is being
+// saved, which pauses it and ends it. The session names it until the close
+// that ended it is recorded: a moment for a plain close, the length of the
+// save for a kept disk. When the runtime cannot say, the sandbox counts as up.
+func (s *Service) sandboxClosing(ctx context.Context, record store.AgentSession) bool {
+	up, err := sandboxUp(ctx, s.Sandbox, record)
+	if err != nil {
+		log.Printf("agent-session resume: read whether the sandbox still runs failed (session=%s sandbox=%s): %v", record.ID, record.SandboxID, err)
+	} else if !up {
+		return true
+	}
+	if !s.Retention.active() {
+		return false
+	}
+	saving, err := s.Retention.Store.AgentSessionsSavingRetainedImage(ctx, []string{record.ID})
+	if err != nil {
+		log.Printf("agent-session resume: read whether the disk is being saved failed (session=%s): %v", record.ID, err)
+	}
+	return saving[record.ID]
+}
+
+// sandboxUp asks the runtime whether the sandbox the session names runs; an
+// error means it cannot say.
+func sandboxUp(ctx context.Context, lifecycle SandboxLifecycle, record store.AgentSession) (bool, error) {
+	readCtx, cancel := context.WithTimeout(ctx, statusReadTimeout)
+	defer cancel()
+	return lifecycle.AgentSessionSandboxUp(readCtx, record.WorkspaceID, record.ID, record.SandboxID)
 }
 
 // runEditorStart starts the editor's sandbox in the background. A start that
-// fails returns the session to its finished phase with no sandbox.
-func (s *Service) runEditorStart(ctx context.Context, record store.AgentSession) {
-	err := s.startEditorSandbox(ctx, record)
+// fails returns the session to its finished phase with no sandbox, or with the
+// closing one it began from (prev) when that one was not ended.
+func (s *Service) runEditorStart(ctx context.Context, record, prev store.AgentSession) {
+	err := s.startEditorSandbox(ctx, record, prev)
 	if err == nil {
 		return
 	}
@@ -133,8 +171,10 @@ func (s *Service) runEditorStart(ctx context.Context, record store.AgentSession)
 // with no prompt: its kept disk when retention kept one, else its branch,
 // with its secrets, repository environment and egress. It binds it to the
 // session only while the session still waits for it; a session that was
-// canceled, archived or given up on meanwhile has the sandbox ended.
-func (s *Service) startEditorSandbox(ctx context.Context, record store.AgentSession) error {
+// canceled, archived or given up on meanwhile has the sandbox ended. prev is
+// the finished session the start began from: a closing sandbox it names is
+// ended first, once its disk is saved.
+func (s *Service) startEditorSandbox(ctx context.Context, record, prev store.AgentSession) error {
 	config, err := decodeAgentConfig(record)
 	if err != nil {
 		return err
@@ -170,13 +210,27 @@ func (s *Service) startEditorSandbox(ctx context.Context, record store.AgentSess
 	}
 	spec := dispatchSpec{template: strings.TrimSpace(config.Template), modelEndpoint: modelEndpoint, modelAPIKey: modelAPIKey,
 		egress: sessionEgress(workspaceEnv, allowlist), env: env, editor: true}
-	spec.retained = s.Retention.claim(ctx, s.Now, record.ID, spec.template)
+	if prev.SandboxID != "" && s.Completer != nil {
+		// As a message does, it waits for the save of the closing sandbox's
+		// disk, or makes it.
+		var held bool
+		if spec.retained, held = s.Completer.continueFrom(ctx, prev, spec.template); held {
+			return errors.New("the closing sandbox's disk is not saved yet")
+		}
+	} else {
+		spec.retained = s.Retention.claim(ctx, s.Now, record.ID, spec.template)
+	}
 	claimed, bound := spec.retained, false
 	defer func() {
 		if claimed != nil && !bound {
 			s.Retention.unclaim(claimed.ID)
 		}
 	}()
+	if prev.SandboxID != "" {
+		if err := s.endClosingSandbox(ctx, prev); err != nil {
+			return err
+		}
+	}
 	boot, err := s.bootSandbox(ctx, record, spec, repoEnv)
 	if err != nil {
 		return err
@@ -203,12 +257,42 @@ func (s *Service) startEditorSandbox(ctx context.Context, record store.AgentSess
 	return nil
 }
 
+// endClosingSandbox ends the closing sandbox an editor's start replaces, whose
+// disk is saved or owes nothing, and drops it from the session. It refuses, and
+// the start with it, when that sandbox runs after all or the runtime cannot
+// say, since a save that failed may leave it running, and when the session
+// stopped waiting for the start meanwhile.
+func (s *Service) endClosingSandbox(ctx context.Context, prev store.AgentSession) error {
+	up, err := sandboxUp(ctx, s.Sandbox, prev)
+	if err != nil {
+		return fmt.Errorf("read whether the closing sandbox still runs: %w", err)
+	}
+	if up {
+		return errors.New("the closing sandbox still runs")
+	}
+	if err := s.Sandbox.CancelAgentSessionSandbox(ctx, prev.WorkspaceID, prev.ID, prev.SandboxID); err != nil {
+		return fmt.Errorf("end the closing sandbox: %w", err)
+	}
+	if err := s.Store.ClearAgentSessionSandbox(ctx, prev.ID, prev.SandboxID); err != nil {
+		return fmt.Errorf("drop the closing sandbox: %w", err)
+	}
+	current, err := s.Store.GetAgentSession(ctx, prev.ID)
+	if err != nil {
+		return err
+	}
+	if current.Phase != PhaseResuming || current.ArchivedAt != nil {
+		return fmt.Errorf("the session no longer waits for a sandbox (phase=%s)", current.Phase)
+	}
+	return nil
+}
+
 // settleEditorStart converges a session resume is starting a sandbox for. It
 // returns to its finished phase, keeping the sandbox for the idle close, once
 // the driver has checked the workspace out, failed to, or said nothing within
 // the turn ceiling; a sandbox that is gone is dropped. A start that bound no
 // sandbox within its own ceiling died with its replica: the session returns
-// with none, and the inventory reconcile ends whatever that start created.
+// with none, or with the closing one the start had not ended, and the inventory
+// reconcile ends whatever that start created.
 func (c *Completer) settleEditorStart(ctx context.Context, record store.AgentSession) {
 	waited := c.now().Sub(record.UpdatedAt)
 	if record.SandboxID == "" {

@@ -127,7 +127,6 @@ type RetainedImageStore interface {
 	AgentSessionRetainedImage(ctx context.Context, sessionID string) (store.AgentRetainedImage, error)
 	AgentSessionRetainedImages(ctx context.Context, sessionID string) ([]store.AgentRetainedImage, error)
 	ClaimAgentSessionRetainedImage(ctx context.Context, sessionID string, now time.Time, lease time.Duration) (store.AgentRetainedImage, error)
-	ClearAgentSessionRetainedSandbox(ctx context.Context, sessionID, sandboxID string) error
 	UnclaimAgentSessionRetainedImage(ctx context.Context, id string) error
 	FinishAgentSessionRetainedImages(ctx context.Context, sessionID, usedID string, now time.Time) error
 	ReleaseAgentSessionRetainedImage(ctx context.Context, id, reason string, now time.Time) (bool, error)

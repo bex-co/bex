@@ -753,6 +753,63 @@ func TestReadSessionStatusFailsClosedOnTerminalSandbox(t *testing.T) {
 	}
 }
 
+// Whether a session's sandbox runs decides whether an editor's wake may replace
+// it, so a sandbox is down only when the runtime says so: a state bex does not
+// know, a runtime that does not answer and a failed save's sandbox that runs on
+// are not that.
+func TestAgentSessionSandboxUp(t *testing.T) {
+	const down, up, unsaid = "down", "up", "unsaid"
+	for name, tc := range map[string]struct {
+		state, reason string
+		code          int
+		want          string
+	}{
+		"running":                            {state: "Running", want: up},
+		"runs on after a save failed":        {state: "Running", reason: osReasonPauseFailed, want: up},
+		"creating":                           {state: "Pending", want: up},
+		"resuming":                           {state: "Resuming", want: up},
+		"being paused for its save":          {state: "Pausing", want: down},
+		"paused for its save":                {state: "Paused", want: down},
+		"its container ended":                {state: "Failed", want: down},
+		"terminated":                         {state: "Terminated", want: down},
+		"gone":                               {code: http.StatusNotFound, want: down},
+		"a state bex does not know":          {state: "Migrating", want: unsaid},
+		"the runtime fails to answer for it": {code: http.StatusInternalServerError, want: unsaid},
+	} {
+		t.Run(name, func(t *testing.T) {
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if tc.code != 0 {
+					http.Error(w, "{}", tc.code)
+					return
+				}
+				sb := osSandbox{ID: "os-agent", Metadata: map[string]string{
+					metadataOwner: "id-a", metadataWorkspace: "tea-a", metadataRegime: metadataSandboxRegime,
+					metadataNetworkPolicy: string(NetworkPolicyDenyAll), agentsession.LabelSession: "ags-one",
+				}}
+				sb.Status.State, sb.Status.Reason = tc.state, tc.reason
+				_ = json.NewEncoder(w).Encode(sb)
+			}))
+			defer upstream.Close()
+			lifecycle := &AgentSessionLifecycle{service: &Service{
+				Base:   &core.Base{Namespace: "default", Workspace: fakeWorkspace{"id-a": "tea-a"}},
+				Client: NewClient(upstream.URL),
+				Exec:   &ExecConfig{Secret: []byte("s"), GatewayURL: "http://gateway.invalid"},
+			}}
+			isUp, err := lifecycle.AgentSessionSandboxUp(context.Background(), "tea-a", "ags-one", "os-agent")
+			got := down
+			if isUp {
+				got = up
+			}
+			if err != nil {
+				got = unsaid
+			}
+			if got != tc.want || (err != nil && isUp) {
+				t.Fatalf("up = %t / %v, want %s", isUp, err, tc.want)
+			}
+		})
+	}
+}
+
 // deadlineRecorder is a ResponseWriter whose connection deadlines are
 // observable: http.ResponseController finds SetWriteDeadline on it.
 type deadlineRecorder struct {

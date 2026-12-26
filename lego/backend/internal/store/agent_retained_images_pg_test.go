@@ -537,7 +537,7 @@ func TestPGRetainedImageListings(t *testing.T) {
 // A save that ends the sandbox clears the session's sandbox id only while that
 // is still the sandbox it ended: a session whose next turn already bound
 // another keeps it.
-func TestPGClearRetainedSandboxIsConditional(t *testing.T) {
+func TestPGClearSandboxIsConditional(t *testing.T) {
 	f := newRetainedFixture(t, "retain-clear")
 	ctx := context.Background()
 	session, _ := f.saving()
@@ -551,10 +551,10 @@ func TestPGClearRetainedSandboxIsConditional(t *testing.T) {
 	if _, err := f.pool.Exec(ctx, `UPDATE agent_sessions SET sandbox_id = 'sb-new' WHERE id = $1`, session.ID); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.s.ClearAgentSessionRetainedSandbox(ctx, session.ID, "sb-old"); err != nil || read() != "sb-new" {
+	if err := f.s.ClearAgentSessionSandbox(ctx, session.ID, "sb-old"); err != nil || read() != "sb-new" {
 		t.Fatalf("a clear for another sandbox changed the id: %q / %v", read(), err)
 	}
-	if err := f.s.ClearAgentSessionRetainedSandbox(ctx, session.ID, "sb-new"); err != nil || read() != "" {
+	if err := f.s.ClearAgentSessionSandbox(ctx, session.ID, "sb-new"); err != nil || read() != "" {
 		t.Fatalf("the clear for the session's sandbox left %q / %v", read(), err)
 	}
 }

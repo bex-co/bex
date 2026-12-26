@@ -1142,7 +1142,26 @@ func (c *Completer) teardown(ctx context.Context, record store.AgentSession) {
 	if harvested {
 		c.captureTranscript(ctx, record) // a late flush since the first harvest
 	}
+	if !c.untouched(ctx, record) {
+		return
+	}
 	c.terminate(ctx, record)
+}
+
+// untouched reports that the session is still as record has it, asked right
+// before its sandbox is closed: the reads before the close take seconds, and a
+// resume that kept the sandbox meanwhile, or a message, needs it. The next tick
+// decides again.
+func (c *Completer) untouched(ctx context.Context, record store.AgentSession) bool {
+	current, err := c.Store.GetAgentSession(ctx, record.ID)
+	if errors.Is(err, store.ErrNotFound) {
+		return true // deleted: nothing needs the sandbox
+	}
+	if err != nil {
+		log.Printf("agent-session completer: read the session before closing its sandbox failed (session=%s): %v", record.ID, err)
+		return false
+	}
+	return current.SandboxID == record.SandboxID && current.UpdatedAt.Equal(record.UpdatedAt)
 }
 
 // terminate is the w2/m67 reap: tear the pod down and drop the sandbox id. The
@@ -1159,7 +1178,7 @@ func (c *Completer) terminate(ctx context.Context, record store.AgentSession) {
 		}
 		return
 	}
-	if err := c.Store.ClearAgentSessionSandbox(ctx, record.ID); err != nil {
+	if err := c.Store.ClearAgentSessionSandbox(ctx, record.ID, record.SandboxID); err != nil {
 		log.Printf("agent-session completer: clear sandbox id failed (session=%s): %v", record.ID, err)
 	}
 }

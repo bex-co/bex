@@ -95,10 +95,10 @@ func TestPGGitMintAdmitsACompletedSessionsEditorSandbox(t *testing.T) {
 	refused(t, "a finished turn's own sandbox", mint((*Minter).Mint, session, turnSandbox))
 
 	// The idle close ends the turn's sandbox; resume starts the editor's.
-	if err := pg.ClearAgentSessionSandbox(ctx, session.ID); err != nil {
+	if err := pg.ClearAgentSessionSandbox(ctx, session.ID, turnSandbox); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := pg.BeginAgentSessionEditorStart(ctx, session.ID); err != nil {
+	if _, err := pg.BeginAgentSessionEditorStart(ctx, session.ID, ""); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := pg.BindAgentSessionEditorSandbox(ctx, session.ID, editorSandbox); err != nil {

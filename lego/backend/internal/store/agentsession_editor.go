@@ -24,15 +24,19 @@ func (s AgentSession) EditorSandbox() bool {
 	return s.SandboxID != "" && s.SandboxID == s.EditorSandboxID
 }
 
-// BeginAgentSessionEditorStart takes a completed or failed session with no
-// sandbox to resuming, the phase it reads while Resume starts a sandbox for a
-// person's editor. ErrNotFound when the session is no longer in that state: a
-// turn began, a start already runs, or it was archived or canceled.
-func (s *PGStore) BeginAgentSessionEditorStart(ctx context.Context, id string) (AgentSession, error) {
+// BeginAgentSessionEditorStart takes a completed or failed session to
+// resuming, the phase it reads while Resume starts a sandbox for a person's
+// editor. closing is the sandbox the session still names although it no longer
+// runs, "" for none: the session stops naming it, and editor_sandbox_id holds
+// it until it is ended (ClearAgentSessionSandbox) or the start settles without
+// a sandbox, which gives it back. ErrNotFound when the session is no longer in
+// that state: a turn began, a start already runs, its sandbox changed, or it
+// was archived or canceled.
+func (s *PGStore) BeginAgentSessionEditorStart(ctx context.Context, id, closing string) (AgentSession, error) {
 	return s.updateAgentSession(ctx, `
-		UPDATE agent_sessions SET phase='resuming', status='resuming', updated_at=now()
-		WHERE id=$1 AND phase IN ('completed','failed') AND sandbox_id='' AND archived_at IS NULL
-		RETURNING `+agentSessionColumns, id)
+		UPDATE agent_sessions SET phase='resuming', status='resuming', sandbox_id='', editor_sandbox_id=$2, updated_at=now()
+		WHERE id=$1 AND phase IN ('completed','failed') AND sandbox_id=$2 AND archived_at IS NULL
+		RETURNING `+agentSessionColumns, id, closing)
 }
 
 // BindAgentSessionEditorSandbox records the sandbox an editor start made, on
@@ -48,13 +52,16 @@ func (s *PGStore) BindAgentSessionEditorSandbox(ctx context.Context, id, sandbox
 
 // SettleAgentSessionEditorStart returns a resuming session to the terminal
 // phase it was resumed from, keeping whatever sandbox it has: failed when it
-// carries a failure reason (a completed turn records none), else completed.
+// carries a failure reason (a completed turn records none), else completed. A
+// start that bound none gives back the closing sandbox it began from, unless
+// that one was ended, so work only it holds is still the session's to save.
 // updated_at, the idle clock, starts now. ErrNotFound when it is not resuming.
 func (s *PGStore) SettleAgentSessionEditorStart(ctx context.Context, id string) (AgentSession, error) {
 	return s.updateAgentSession(ctx, `
 		UPDATE agent_sessions
 		SET phase = CASE WHEN failure_reason <> '' THEN 'failed' ELSE 'completed' END,
 		    status = CASE WHEN failure_reason <> '' THEN 'failed' ELSE 'completed' END,
+		    sandbox_id = CASE WHEN sandbox_id = '' THEN editor_sandbox_id ELSE sandbox_id END,
 		    updated_at=now()
 		WHERE id=$1 AND phase='resuming'
 		RETURNING `+agentSessionColumns, id)

@@ -66,8 +66,9 @@ type Store interface {
 	SetAgentSessionLifecycle(context.Context, string, string, string, string, bool) (store.AgentSession, error)
 	// Resume's editor sandbox (ADR054 D8): a finished session with none goes
 	// to resuming, binds the sandbox the start made, and settles back to its
-	// finished phase with it; one whose sandbox is still up keeps it.
-	BeginAgentSessionEditorStart(ctx context.Context, id string) (store.AgentSession, error)
+	// finished phase with it; one whose sandbox is still up keeps it. One whose
+	// sandbox is closing begins with that sandbox's id.
+	BeginAgentSessionEditorStart(ctx context.Context, id, closing string) (store.AgentSession, error)
 	BindAgentSessionEditorSandbox(ctx context.Context, id, sandboxID string) (store.AgentSession, error)
 	SettleAgentSessionEditorStart(ctx context.Context, id string) (store.AgentSession, error)
 	KeepAgentSessionSandboxForEditor(ctx context.Context, id, sandboxID string) (store.AgentSession, error)
@@ -114,7 +115,7 @@ type Store interface {
 	// backoff gate — there is no updated_at recency window (w5/m99 t002).
 	ListTerminalAgentSessionsWithSandbox(ctx context.Context, now time.Time) ([]store.AgentSession, error)
 	ScheduleAgentSessionSandboxReap(ctx context.Context, id string, now time.Time) error
-	ClearAgentSessionSandbox(ctx context.Context, id string) error
+	ClearAgentSessionSandbox(ctx context.Context, id, sandboxID string) error
 	ListPreviousSandboxTeardownsDue(ctx context.Context, now time.Time) ([]store.AgentDispatch, error)
 	ClearPreviousSandboxTeardown(ctx context.Context, sessionID string, turn int) error
 	DeferPreviousSandboxTeardown(ctx context.Context, sessionID string, turn int, next time.Time) error
@@ -180,6 +181,9 @@ type SandboxLifecycle interface {
 	CreateAgentSessionSandbox(ctx context.Context, spec sandbox.AgentSessionSandbox) (sandbox.Sandbox, error)
 	EnterAgentSessionPhase(ctx context.Context, workspaceID, sessionID, sandboxID, modelEndpoint string, egress sessionegress.Egress) error
 	CancelAgentSessionSandbox(context.Context, string, string, string) error
+	// AgentSessionSandboxUp reports whether the sandbox runs or is on its way
+	// up; an error means the runtime cannot say.
+	AgentSessionSandboxUp(ctx context.Context, workspaceID, sessionID, sandboxID string) (bool, error)
 	ReadSessionStatus(ctx context.Context, workspaceID, sessionID, sandboxID string) (string, error)
 	// ReadSessionTranscript streams the driver's per-part session log
 	// (JSONL) line by line over the same pods/exec boundary as

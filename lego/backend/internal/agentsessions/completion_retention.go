@@ -106,19 +106,23 @@ func (c *Completer) saveRetention(ctx context.Context, record store.AgentSession
 	settle := func() (context.Context, context.CancelFunc) {
 		return context.WithTimeout(context.WithoutCancel(ctx), retentionSettleTimeout)
 	}
-	// lose records the loss; the sandbox is settled as ended when the save
-	// ended it, else ended when the save was a close's.
+	// lose settles the sandbox as ended when the save ended it, else ends it
+	// when the save was a close's, and then records the loss: the release lets
+	// go of a turn or an editor's start that waits for the save, whose sandbox
+	// needs the session's egress policy the end deletes.
 	lose := func(reason string, result retentionResult, ended bool) {
-		settleCtx, done := settle()
-		defer done()
 		c.Metrics.retention(result)
-		r.release(settleCtx, c.now, img.ID, reason)
+		endCtx, doneEnd := settle()
 		switch {
 		case ended:
-			c.sandboxEnded(settleCtx, record)
+			c.sandboxEnded(endCtx, record)
 		case closing:
-			c.terminate(settleCtx, record)
+			c.terminate(endCtx, record)
 		}
+		doneEnd()
+		releaseCtx, doneRelease := settle()
+		defer doneRelease()
+		r.release(releaseCtx, c.now, img.ID, reason)
 	}
 	// hold keeps the sandbox for a later save, which a closing one's next
 	// reap makes, with the reap's own backoff.
@@ -257,6 +261,9 @@ func (c *Completer) retainOnClose(ctx context.Context, record store.AgentSession
 	if !ok || !checkout.Undelivered() {
 		return false
 	}
+	if !c.untouched(ctx, record) {
+		return true
+	}
 	img, err := c.beginRetention(ctx, record, cause, checkout)
 	if err != nil {
 		return true // the next tick begins it; nothing is ended meanwhile
@@ -275,26 +282,30 @@ func (c *Completer) retainOnClose(ctx context.Context, record store.AgentSession
 }
 
 // retainReplaced keeps the disk of the turn a message is about to replace
-// (Service.runSteerDispatch, before it tears the previous sandbox down): prev
-// is the session as of that turn, its Turns and its SandboxID. When the
+// (Service.runSteerDispatch, before it tears the previous sandbox down), or of
+// the closing sandbox an editor's start replaces (Service.startEditorSandbox):
+// prev is the session as of that turn, its Turns and its SandboxID. When the
 // checkout holds undelivered work the disk is saved, inline, so the dispatch
 // that follows claims it; with an editor open on the sandbox nothing is kept
 // and the loss is recorded, as for a Stop (a close never meets an open
-// editor: teardown waits for it). A save already running for the sandbox
-// (the Completer's close of it) is the dispatch's to wait for.
+// editor: teardown waits for it), unless the sandbox no longer runs, so there
+// is no live edit to leave alone. A save already running for the sandbox (the
+// Completer's close of it) is the dispatch's to wait for.
 func (c *Completer) retainReplaced(ctx context.Context, prev store.AgentSession) replacedDisk {
 	if !c.keepsDisk(prev) || prev.SandboxID == "" || prev.Turns < 1 {
 		return replacedDiskSettled
 	}
 	checkout, editorOpen, ok := c.undelivered(ctx, prev)
-	switch {
-	case !ok || !checkout.Undelivered():
+	if !ok || !checkout.Undelivered() {
 		return replacedDiskSettled
-	case editorOpen:
-		if err := c.Retention.Store.LoseAgentSessionTurnRetention(ctx, prev.ID, prev.Turns, store.TurnRetentionCauseReplaced, store.RetainedNotSavedEditorOpen, &checkout); err != nil {
-			log.Printf("agent-session retention: record the loss failed (session=%s turn=%d): %v", prev.ID, prev.Turns, err)
+	}
+	if editorOpen {
+		if up, err := sandboxUp(ctx, c.Sandbox, prev); up || err != nil {
+			if err := c.Retention.Store.LoseAgentSessionTurnRetention(ctx, prev.ID, prev.Turns, store.TurnRetentionCauseReplaced, store.RetainedNotSavedEditorOpen, &checkout); err != nil {
+				log.Printf("agent-session retention: record the loss failed (session=%s turn=%d): %v", prev.ID, prev.Turns, err)
+			}
+			return replacedDiskSettled
 		}
-		return replacedDiskSettled
 	}
 	img, err := c.beginRetention(ctx, prev, store.TurnRetentionCauseReplaced, checkout)
 	switch {
@@ -325,10 +336,10 @@ const (
 	replacedDiskHeld
 )
 
-// continueFrom readies what the message replacing prev continues from: prev's
-// disk, saved now or by a save already running, which it waits for. held says
-// that the disk is still only in prev's sandbox, so the message must not
-// replace it.
+// continueFrom readies what the message, or the editor's start, replacing prev
+// continues from: prev's disk, saved now or by a save already running, which it
+// waits for. held says that the disk is still only in prev's sandbox, so
+// nothing must replace it.
 func (c *Completer) continueFrom(ctx context.Context, prev store.AgentSession, template string) (img *store.AgentRetainedImage, held bool) {
 	for range 2 {
 		disk := c.retainReplaced(ctx, prev)
@@ -437,11 +448,12 @@ func (c *Completer) loseWithSandbox(ctx context.Context, record store.AgentSessi
 // sandboxEnded settles the session once the save has ended its sandbox: the
 // session's sandbox id is dropped, only while it is still that sandbox's, and
 // its egress policy is deleted, as the ordinary teardown does, unless a newer
-// turn has started, which is using the session's policy and has its own
-// sandbox (CleanupAgentDispatches leaves a newer turn's the same way).
+// turn or an editor's start has begun, which is using the session's policy and
+// has its own sandbox (CleanupAgentDispatches leaves a newer turn's the same
+// way).
 func (c *Completer) sandboxEnded(ctx context.Context, record store.AgentSession) {
 	r := c.Retention
-	if err := r.Store.ClearAgentSessionRetainedSandbox(ctx, record.ID, record.SandboxID); err != nil {
+	if err := c.Store.ClearAgentSessionSandbox(ctx, record.ID, record.SandboxID); err != nil {
 		log.Printf("agent-session retention: clear sandbox id failed (session=%s): %v", record.ID, err)
 	}
 	current, err := c.Store.GetAgentSession(ctx, record.ID)
@@ -451,7 +463,7 @@ func (c *Completer) sandboxEnded(ctx context.Context, record store.AgentSession)
 		}
 		return
 	}
-	if current.Turns != record.Turns {
+	if current.Turns != record.Turns || current.SandboxID != "" || current.Phase == PhaseResuming {
 		return
 	}
 	if err := r.Sandboxes.DeleteAgentSessionEgress(ctx, record.WorkspaceID, record.ID); err != nil {

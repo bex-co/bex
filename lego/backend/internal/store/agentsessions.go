@@ -248,6 +248,8 @@ type AgentSession struct {
 	// EditorSandboxID is the sandbox Resume started, or kept, for a person's
 	// editor (w6/m564, ADR054 D8). The session's sandbox is an editor's while
 	// SandboxID equals it (EditorSandbox); a new sandbox ends that on its own.
+	// On a resuming session with no sandbox it is the closing one the start
+	// began from (BeginAgentSessionEditorStart).
 	EditorSandboxID string
 	CreatedAt       time.Time
 	UpdatedAt       time.Time
@@ -1392,13 +1394,18 @@ func countActiveAgentSessions(ctx context.Context, q interface {
 	return n, err
 }
 
-// ClearAgentSessionSandbox blanks a session's sandbox_id after its sandbox has
-// been torn down (ADR054 D6), dropping it from the deferred-teardown reaper's
-// working set and releasing the live-sandbox unique index. It never changes
-// phase/status — the session stays terminal — and is a no-op if already blank.
-func (s *PGStore) ClearAgentSessionSandbox(ctx context.Context, id string) error {
-	_, err := s.Pool.Exec(ctx,
-		`UPDATE agent_sessions SET sandbox_id = '', updated_at = now() WHERE id = $1 AND sandbox_id <> ''`, id)
+// ClearAgentSessionSandbox drops sandboxID from the session once it has ended,
+// torn down (ADR054 D6) or by the save of its disk (ADR047 D12), which takes
+// the session out of the deferred-teardown reaper's working set and releases
+// the live-sandbox unique index. It changes nothing on a session that has moved
+// on to another sandbox, and never the phase.
+func (s *PGStore) ClearAgentSessionSandbox(ctx context.Context, id, sandboxID string) error {
+	_, err := s.Pool.Exec(ctx, `
+		UPDATE agent_sessions
+		SET sandbox_id = CASE WHEN sandbox_id = $2 THEN '' ELSE sandbox_id END,
+		    editor_sandbox_id = CASE WHEN editor_sandbox_id = $2 THEN '' ELSE editor_sandbox_id END,
+		    updated_at = now()
+		WHERE id = $1 AND $2 <> '' AND (sandbox_id = $2 OR (sandbox_id = '' AND editor_sandbox_id = $2))`, id, sandboxID)
 	return err
 }
 
