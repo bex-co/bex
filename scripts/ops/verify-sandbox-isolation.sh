@@ -1665,14 +1665,21 @@ kubectl get namespace "$namespace_a" -o json \
   | jq 'del(.metadata.managedFields)' \
   | kubectl replace --dry-run=server --as "$bex_api_as" -f - >/dev/null \
   || fail "admission policy rejected a canonical managed tenant Namespace update"
-if kubectl get namespace "$namespace_a" -o json \
-  | jq 'del(.metadata.managedFields) | .metadata.labels["pod-security.kubernetes.io/enforce"] = "privileged"' \
-  | kubectl replace --dry-run=server --as "$bex_api_as" -f - \
-    >"$fixture_dir/pss-downgrade-deny.txt" 2>&1; then
-  fail "bex-api admission boundary allowed a sandbox PSS downgrade"
-fi
-grep -Eq 'Forbidden|canonical bex-managed tenant namespaces' "$fixture_dir/pss-downgrade-deny.txt" \
-  || fail "sandbox PSS downgrade failed without namespace-admission evidence"
+# A sandbox namespace enforces `privileged` since 2cf196da8d (bex-sandbox-pods
+# re-asserts baseline on its pods), so setting it again is no change. The
+# policy still pins the rest: an enforce label dropped (the cluster default
+# would apply) and audit loosened to privileged must each be refused.
+for pss in 'del(.metadata.labels["pod-security.kubernetes.io/enforce"])' \
+  '.metadata.labels["pod-security.kubernetes.io/audit"] = "privileged"'; do
+  if kubectl get namespace "$namespace_a" -o json \
+    | jq "del(.metadata.managedFields) | $pss" \
+    | kubectl replace --dry-run=server --as "$bex_api_as" -f - \
+      >"$fixture_dir/pss-downgrade-deny.txt" 2>&1; then
+    fail "bex-api admission boundary allowed a sandbox Pod Security change ($pss)"
+  fi
+  grep -Eq 'Forbidden|canonical bex-managed tenant namespaces' "$fixture_dir/pss-downgrade-deny.txt" \
+    || fail "a sandbox Pod Security change ($pss) failed without namespace-admission evidence"
+done
 kubectl -n "$namespace_a" get networkpolicy default-deny -o json \
   | jq 'del(.metadata.managedFields)' \
   | kubectl replace --dry-run=server --as "$bex_api_as" -f - >/dev/null \
