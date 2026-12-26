@@ -576,10 +576,11 @@ func TestPGRateLimitConcurrentCallersShareAWorkspaceAllOrNothing(t *testing.T) {
 // w22/129: a Metrics page sends its burst of 15 requests at once, all from one
 // user in one workspace, so every take locks the same two rows. Behind a
 // network whose round trip is rtt, a take that held a row across a round trip
-// would make the takes end one hold apart, the last 14 holds after the first;
-// holding the rows only inside Postgres, they all end within two round trips
-// of each other. The spread is what the holds set: a busy machine that stalls
-// the whole burst moves every take's end alike (w6/m1172/t005).
+// would make the takes end one hold after another; holding the rows only
+// inside Postgres, they end together. So the test counts the waves the ends
+// come in, a new one after a gap of half a round trip: one, or a few where a
+// busy machine stalled the burst midway, never one per take. A bound on the
+// slowest take read a stall of the whole burst as holds (w6/m1172/t005).
 func TestPGRateLimitBurstHoldsNoRowAcrossARoundTrip(t *testing.T) {
 	direct := newReplayTestStore(t)
 	prefix := fmt.Sprintf("rl-burst-%d:", time.Now().UnixNano())
@@ -660,10 +661,17 @@ func TestPGRateLimitBurstHoldsNoRowAcrossARoundTrip(t *testing.T) {
 	took, ended := takeAll(func(int) []core.RateLimitBucketSpec {
 		return []core.RateLimitBucketSpec{caller, workspace}
 	})
-	spread := slices.MaxFunc(ended, time.Time.Compare).Sub(slices.MinFunc(ended, time.Time.Compare))
 	t.Logf("the burst's takes returned after %v", took)
-	if spread >= 2*rtt {
-		t.Fatalf("the burst's takes ended over %v, %.1f round trips of %v; want under 2: %v", spread, float64(spread)/float64(rtt), rtt, took)
+	slices.SortFunc(ended, time.Time.Compare)
+	waves := 1
+	for i := 1; i < len(ended); i++ {
+		if ended[i].Sub(ended[i-1]) >= rtt/2 {
+			waves++
+		}
+	}
+	if waves > burst/3 {
+		t.Fatalf("the burst's %d takes ended in %d waves, each over half a round trip of %v after the last; want at most %d: %v",
+			burst, waves, rtt, burst/3, took)
 	}
 	peek, err := st.PeekRateLimitBucket(ctx, now, workspace)
 	if err != nil {
