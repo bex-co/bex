@@ -23,7 +23,6 @@ import (
 	"encoding/json"
 	"errors"
 	"log"
-	"slices"
 	"strings"
 	"time"
 
@@ -177,8 +176,9 @@ func queuedMessagesOf(rows []store.QueuedAgentMessage) []QueuedMessage {
 // steerRequestHash digests what an idempotency key was first used for, so the
 // same key with another message is refused (ADR047 D12). It covers the
 // normalized request, as idempotencyOf does for a create: the order of
-// egressAllowlist and secretNames and an outputRequired that spells out its
-// default change nothing, and inline secrets count by name, never by value.
+// egressAllowlist, attachmentIds and secretNames, an egress destination's
+// case or repetition, and an outputRequired that spells out its default
+// change nothing, and inline secrets count by name, never by value.
 //
 // The keys and their order are those of a stored queuedRequest, and a required
 // output is left out, so a retry still matches a digest recorded before this
@@ -193,7 +193,7 @@ func steerRequestHash(prompt string, req SteerRequest, output store.AgentTurnOut
 		Skills          []SkillInvocation `json:"skills,omitempty"`
 		Model           string            `json:"model,omitempty"`
 	}
-	r := request{EgressAllowlist: slices.Sorted(slices.Values(req.EgressAllowlist)), AttachmentIDs: req.AttachmentIDs, OutputSchema: output.Schema,
+	r := request{EgressAllowlist: sortedDestinations(req.EgressAllowlist), AttachmentIDs: sortedIDsOf(req.AttachmentIDs), OutputSchema: output.Schema,
 		SecretNames: secretNamesOf(req.SessionSecretsInput), Skills: req.Skills, Model: req.Model}
 	if len(output.Schema) > 0 && !output.Required {
 		r.OutputRequired = &output.Required
