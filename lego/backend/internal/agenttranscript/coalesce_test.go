@@ -480,3 +480,91 @@ func TestFullOutputDropsNulForStorage(t *testing.T) {
 		t.Fatalf("over-cap full output kept %q…, want a storable prefix of the stripped original", kept[:min(len(kept), 40)])
 	}
 }
+
+// The inline part is stored in the `part` jsonb column, which rejects a
+// \u0000 escape outright ("unsupported Unicode escape sequence"), rolling
+// back the whole transcript append — so every string the Coalescer clips
+// into a part (a short output, error text, a structured output's keys and
+// values, a terminal snapshot's data) must reach the part with NULs and
+// invalid bytes dropped, not only the full copy stored out of line.
+func TestInlineOutputDropsNulForStorage(t *testing.T) {
+	partOf := func(items []agenttranscript.Item) string {
+		if len(items) == 0 {
+			t.Fatal("no items")
+		}
+		var sb strings.Builder
+		for _, it := range items {
+			if strings.Contains(string(it.Part), `\u0000`) || strings.ContainsRune(string(it.Part), 0) {
+				t.Fatalf("part carries a NUL Postgres jsonb rejects: %s", it.Part)
+			}
+			sb.Write(it.Part)
+			sb.WriteByte('\n')
+		}
+		return sb.String()
+	}
+	partWith := func(items []agenttranscript.Item, field string) string {
+		for _, part := range strings.Split(partOf(items), "\n") {
+			if strings.Contains(part, field) {
+				return part
+			}
+		}
+		t.Fatalf("no part carries %s", field)
+		return ""
+	}
+	marshaled := func(s string) string {
+		b, _ := json.Marshal(s)
+		return string(b)
+	}
+
+	short := uimessagetest.Coalesce(chunks(
+		`{"type":"tool-input-available","toolCallId":"nul","toolName":"Bash","input":{},"dynamic":true}`,
+		`{"type":"tool-output-available","toolCallId":"nul","output":`+marshaled("a\x00bc")+`,"dynamic":true}`,
+	))
+	part := partWith(short, `"output"`)
+	var got struct {
+		Output string `json:"output"`
+	}
+	if err := json.Unmarshal([]byte(part), &got); err != nil || got.Output != "abc" {
+		t.Fatalf("inline output = %q (err %v), want %q", got.Output, err, "abc")
+	}
+
+	failed := uimessagetest.Coalesce(chunks(
+		`{"type":"tool-input-available","toolCallId":"nul","toolName":"Bash","input":{},"dynamic":true}`,
+		`{"type":"tool-output-error","toolCallId":"nul","errorText":`+marshaled("a\x00b")+`,"dynamic":true}`,
+	))
+	part = partWith(failed, `"errorText"`)
+	var gotErr struct {
+		ErrorText string `json:"errorText"`
+	}
+	if err := json.Unmarshal([]byte(part), &gotErr); err != nil || gotErr.ErrorText != "ab" {
+		t.Fatalf("inline error text = %q (err %v), want %q", gotErr.ErrorText, err, "ab")
+	}
+
+	structuredOut, _ := json.Marshal(map[string]string{"k\x00ey": "v\x00al"})
+	structured := uimessagetest.Coalesce(chunks(
+		`{"type":"tool-input-available","toolCallId":"nul","toolName":"Bash","input":{},"dynamic":true}`,
+		`{"type":"tool-output-available","toolCallId":"nul","output":`+string(structuredOut)+`,"dynamic":true}`,
+	))
+	part = partOf(structured)
+	if !strings.Contains(part, `"key":"val"`) {
+		t.Fatalf("structured output = %s, want NULs dropped from key and value", part)
+	}
+
+	terminal := uimessagetest.Coalesce(chunks(
+		`{"type":"tool-input-start","toolCallId":"nul","toolName":"Bash","dynamic":true}`,
+		`{"type":"data-acp-terminal","data":{"terminalId":"t1","output":`+marshaled("a\x00b")+`,"toolCallId":"nul"}}`,
+		`{"type":"tool-output-available","toolCallId":"nul","output":{},"dynamic":true}`,
+	))
+	for _, it := range terminal {
+		if strings.Contains(string(it.Part), `\u0000`) {
+			t.Fatalf("terminal part carries a NUL escape Postgres jsonb rejects: %s", it.Part)
+		}
+	}
+
+	if got := agenttranscript.ClipHeadTail("a\x00b\xff", 100); got != "ab" {
+		t.Fatalf("ClipHeadTail under cap = %q, want %q", got, "ab")
+	}
+	if got := agenttranscript.ClipHeadTail("a\x00"+strings.Repeat("z", 100), 10); strings.ContainsRune(got, 0) || !utf8.ValidString(got) {
+		t.Fatalf("ClipHeadTail over cap = %q…, want storable text", got[:min(len(got), 40)])
+	}
+}

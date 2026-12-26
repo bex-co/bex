@@ -546,7 +546,7 @@ func clipTerminal(part json.RawMessage) (json.RawMessage, string) {
 		return part, ""
 	}
 	data, res := clipJSON(chunk["data"])
-	if res.full == "" {
+	if res.full == "" && !res.changed {
 		return part, ""
 	}
 	chunk["data"] = data
