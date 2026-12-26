@@ -13,7 +13,14 @@
 #   4. write the `snapshot` policy (read on sys/storage/raft/snapshot only) and
 #      the `bao-snapshot` role, binding ServiceAccount bao-snapshot (ns secrets)
 #      — the identity the nightly openbao-backup CronJob uses (w1/m7 t006,
-#      docs/ADR015-openbao-backup-restore.md).
+#      docs/ADR015-openbao-backup-restore.md),
+#   5. write the `log-streams-read` policy and the `bex-log-forwarder` role: the
+#      stream tokens, read-only,
+#   6. write the `object-storage-keys-read` policy and the `bex-s3gw` role: the S3
+#      access keys' secrets, read-only.
+#
+# A write OpenBao refuses stops the script, so a "wrote ..." line in a deploy's
+# log means the write is in.
 #
 # These are cluster-wide raft-replicated writes, so they need only one
 # unsealed endpoint — the leader, resolved by bao-endpoints.sh (shared with
@@ -39,7 +46,8 @@ source "$here/bao-endpoints.sh"
 # The role the code logs in with is bex-api (internal/secrets/store.go). It is bound
 # to bex-api's ServiceAccount and to bex-s3's (config/s3gw, kustomize-prefixed
 # bex-s3gw), which reads the S3 access keys' secrets at object-storage/keys/<id>
-# (ADR112 D3); each pod authenticates with its own token.
+# (ADR112 D3); each pod authenticates with its own token. bex-s3 is bound here only
+# until every gateway pod logs in with the role of its own that step 6 writes.
 SA_NAME=bex-api,bex-s3gw
 SA_NAMESPACE=bex-system
 POLICY_NAME=tenants-rw
@@ -64,9 +72,7 @@ bao_resolve_endpoints secrets
 url="$bao_leader"
 
 # Refuse to run against a sealed (or unreachable) leader: every write below
-# would 503, and because bao() uses `curl -s` (no -f) the 503 bodies would flow
-# into the has()/write calls and the script would print success while
-# configuring nothing. Fail loudly instead of silently mis-reporting.
+# would 503. Name the cause here instead of failing on the first of them.
 if [ "$(curl -sf "$url/v1/sys/seal-status" | yq '.sealed' -)" != "false" ]; then
   echo "error: OpenBao at $url is sealed or unreachable — run scripts/ops/bao-init.sh first" >&2
   exit 1
@@ -74,7 +80,8 @@ fi
 
 bao() { # METHOD PATH [JSON_BODY]
   # Root token via a curl --config file on stdin, never argv (ps/proc leak).
-  local args=(-s -X "$1" "$url/v1/$2")
+  # -f: a refused write is an exit status, not a body nobody reads.
+  local args=(-sSf -X "$1" "$url/v1/$2")
   [ "${3:-}" != "" ] && args+=(-d "$3")
   printf 'header = "X-Vault-Token: %s"' "$token" | curl "${args[@]}" --config -
 }
@@ -124,3 +131,15 @@ echo "wrote policy log-streams-read"
 bao POST "auth/kubernetes/role/bex-log-forwarder" \
   '{"bound_service_account_names":"bex-log-forwarder","bound_service_account_namespaces":"bex-system","token_policies":"log-streams-read","token_ttl":"1h"}' >/dev/null
 echo "wrote role bex-log-forwarder (bex-log-forwarder.bex-system -> log-streams-read)"
+
+# --- 6. S3 access key secrets: read-only, nothing else (ADR112 D3) ------------------
+# The S3 gateway checks a request's signature with the secret bex-api stores at
+# object-storage/keys/<key id> (internal/objectstorage.secretPath) under the key's
+# workspace. Each + is one path segment: any workspace, any key, and nothing deeper.
+bao PUT "sys/policies/acl/object-storage-keys-read" \
+  '{"policy":"path \"tenants/data/+/object-storage/keys/+\" { capabilities = [\"read\"] }"}' >/dev/null
+echo "wrote policy object-storage-keys-read"
+
+bao POST "auth/kubernetes/role/bex-s3gw" \
+  '{"bound_service_account_names":"bex-s3gw","bound_service_account_namespaces":"bex-system","token_policies":"object-storage-keys-read","token_ttl":"1h"}' >/dev/null
+echo "wrote role bex-s3gw (bex-s3gw.bex-system -> object-storage-keys-read)"

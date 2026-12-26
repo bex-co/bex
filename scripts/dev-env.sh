@@ -1788,6 +1788,16 @@ EOF' >/dev/null
     bound_service_account_names=bex-log-forwarder \
     bound_service_account_namespaces=bex-system \
     policies=log-streams-read ttl=1h >/dev/null
+  # The S3 gateway reads access key secrets and nothing else (ADR112 D3).
+  agent_bao sh -c 'bao policy write object-storage-keys-read - <<EOF
+path "tenants/data/+/object-storage/keys/+" {
+  capabilities = ["read"]
+}
+EOF' >/dev/null
+  agent_bao bao write auth/kubernetes/role/bex-s3gw \
+    bound_service_account_names=bex-s3gw \
+    bound_service_account_namespaces=bex-system \
+    policies=object-storage-keys-read ttl=1h >/dev/null
 }
 
 # agent_gateway_secrets — the gateway's DB credential, host key and the HMAC keys
