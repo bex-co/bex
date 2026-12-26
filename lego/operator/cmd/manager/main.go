@@ -477,9 +477,11 @@ func setupAppReconciler(
 		setupLog.Error(err, "refusing to start with an incomplete S3 build cache")
 		os.Exit(1)
 	}
+	platformRegistry := env.Or("BEX_REGISTRY", "127.0.0.1:5050")
 	extRegistryClient, err := boundedhttp.NewExternalRegistryClient(
 		boundedhttp.RequestTimeout,
 		os.Getenv("BEX_IMAGE_REGISTRY_PROXY_URL"),
+		registry.DialAddress(platformRegistry),
 	)
 	if err != nil {
 		setupLog.Error(err, "invalid BEX_IMAGE_REGISTRY_PROXY_URL; refusing startup")
@@ -498,7 +500,7 @@ func setupAppReconciler(
 		Scheme:                mgr.GetScheme(),
 		AppsNamespace:         appsNamespace,
 		Mode:                  runtimeMode(),
-		Registry:              env.Or("BEX_REGISTRY", "127.0.0.1:5050"),
+		Registry:              platformRegistry,
 		KpackRegistry:         os.Getenv("BEX_KPACK_REGISTRY"),
 		CNBBuilder:            env.Or("BEX_CNB_BUILDER", defaultCNBBuilder),
 		BuildNamespace:        os.Getenv("BEX_BUILD_NAMESPACE"),
@@ -635,7 +637,7 @@ func setupAppReconciler(
 			ZotNamespace:   zotNS,
 			HTPasswdName:   env.Or("BEX_ZOT_HTPASSWD_SECRET", "zot-htpasswd"),
 			ConfigName:     env.Or("BEX_ZOT_CONFIG_SECRET", "zot-config"),
-			Registry:       env.Or("BEX_REGISTRY", "127.0.0.1:5050"),
+			Registry:       platformRegistry,
 			KpackRegistry:  os.Getenv("BEX_KPACK_REGISTRY"),
 			RetentionCount: positiveEnvInt("BEX_ZOT_RETENTION_COUNT", 0),
 			// Each App's workspace plan sets how many builds its repository

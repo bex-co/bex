@@ -17,6 +17,7 @@ limitations under the License.
 package registry
 
 import (
+	"cmp"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -24,6 +25,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/url"
 	"strings"
 
 	boundedhttp "github.com/bex-co/bex/lego/operator/internal/httpclient"
@@ -91,6 +93,21 @@ func NormalizeBase(registryHost string) string {
 		return "http://" + registryHost
 	}
 	return "https://" + registryHost
+}
+
+// DialAddress is the host:port a request to registryHost dials, as
+// http.Transport names it: NormalizeBase's, with its scheme's port when the
+// host names none. It is "" for a host that makes no URL.
+func DialAddress(registryHost string) string {
+	base, err := url.Parse(NormalizeBase(registryHost))
+	if err != nil || base.Hostname() == "" {
+		return ""
+	}
+	port := "443"
+	if base.Scheme == "http" {
+		port = "80"
+	}
+	return net.JoinHostPort(base.Hostname(), cmp.Or(base.Port(), port))
 }
 
 // CredentialedBase is NormalizeBase for a request that will carry registry

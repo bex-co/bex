@@ -114,7 +114,7 @@ func TestReadAllBoundsResponseBody(t *testing.T) {
 }
 
 func TestNewExternalRegistryClientUnsetStaysDirect(t *testing.T) {
-	client, err := NewExternalRegistryClient(RequestTimeout, "")
+	client, err := NewExternalRegistryClient(RequestTimeout, "", "")
 	if err != nil {
 		t.Fatalf("NewExternalRegistryClient(\"\") = %v", err)
 	}
@@ -127,9 +127,58 @@ func TestNewExternalRegistryClientUnsetStaysDirect(t *testing.T) {
 	}
 }
 
+// With no proxy the client reaches public addresses only, except the
+// platform's own registry, by the name and port it is configured under.
+func TestNewExternalRegistryClientUnsetDialsPublicAddressesOnly(t *testing.T) {
+	hits := 0
+	platform := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { hits++ }))
+	defer platform.Close()
+	platformAddress := platform.Listener.Addr().String()
+	_, platformPort, err := net.SplitHostPort(platformAddress)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { hits++ }))
+	defer other.Close()
+
+	for _, platformRegistry := range []string{"", platformAddress} {
+		client, err := NewExternalRegistryClient(RequestTimeout, "", platformRegistry)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, target := range []string{
+			other.URL,
+			"http://localhost:" + platformPort, // the platform registry's address under another name
+			"https://127.0.0.1/v2/",
+			"https://10.0.0.1/v2/",
+			"https://[fd00::1]/v2/",
+			"https://169.254.169.254/v2/",
+		} {
+			if _, err := client.Get(target); !errors.Is(err, netutil.ErrBlockedAddress) {
+				t.Errorf("platform registry %q: GET %s = %v, want ErrBlockedAddress", platformRegistry, target, err)
+			}
+		}
+		if hits != 0 {
+			t.Fatalf("platform registry %q: %d refused requests reached a server", platformRegistry, hits)
+		}
+
+		resp, err := client.Get(platform.URL)
+		if platformRegistry == "" {
+			if !errors.Is(err, netutil.ErrBlockedAddress) {
+				t.Errorf("no platform registry: GET %s = %v, want ErrBlockedAddress", platform.URL, err)
+			}
+			continue
+		}
+		if err != nil {
+			t.Fatalf("GET the platform registry: %v", err)
+		}
+		_ = resp.Body.Close()
+	}
+}
+
 func TestNewExternalRegistryClientRejectsMalformedURL(t *testing.T) {
 	for _, bad := range []string{"https://proxy:3128", "http://user:pass@proxy:3128", "http://proxy:3128/path", "not-a-url"} {
-		if _, err := NewExternalRegistryClient(RequestTimeout, bad); err == nil {
+		if _, err := NewExternalRegistryClient(RequestTimeout, bad, ""); err == nil {
 			t.Errorf("NewExternalRegistryClient(%q) succeeded, want error", bad)
 		}
 	}
@@ -178,7 +227,7 @@ func TestNewExternalRegistryClientRoutesViaConnectProxy(t *testing.T) {
 
 	// Exercise the real NewExternalRegistryClient wiring and then trust the
 	// local httptest CA so TLS verification passes end-to-end.
-	client, err := NewExternalRegistryClient(RequestTimeout, proxy.URL)
+	client, err := NewExternalRegistryClient(RequestTimeout, proxy.URL, "")
 	if err != nil {
 		t.Fatalf("NewExternalRegistryClient: %v", err)
 	}

@@ -578,7 +578,8 @@ type AppReconciler struct {
 	// registry metadata and availability reads (ADR125 D12, w4/m717). When set
 	// (BEX_IMAGE_REGISTRY_PROXY_URL in production), external reads tunnel
 	// through bex-image-pull-proxy while internal Zot reads stay direct on
-	// HTTPClient. Nil falls back to HTTPClient.
+	// HTTPClient; otherwise they dial public addresses and Registry only.
+	// Nil falls back to HTTPClient.
 	ExternalRegistryHTTPClient *http.Client
 	// ImageCheckInterval is how often the app-image-check controller asks the
 	// registry whether a running image service's image is still served

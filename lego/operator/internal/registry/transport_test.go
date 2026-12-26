@@ -18,10 +18,15 @@ package registry
 
 import (
 	"context"
+	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	boundedhttp "github.com/bex-co/bex/lego/operator/internal/httpclient"
+	"github.com/bex-co/bex/lego/types/netutil"
 )
 
 // TestNormalizeBaseDefaultsPlaintextOnlyForClusterLocalHosts pins w8/013: a
@@ -53,6 +58,78 @@ func TestNormalizeBaseDefaultsPlaintextOnlyForClusterLocalHosts(t *testing.T) {
 		if got := NormalizeBase(tc.host); got != tc.want {
 			t.Errorf("NormalizeBase(%q) = %q, want %q", tc.host, got, tc.want)
 		}
+	}
+}
+
+func TestDialAddressIsWhatTheTransportDials(t *testing.T) {
+	for _, tc := range []struct{ host, want string }{
+		{"127.0.0.1:5050", "127.0.0.1:5050"},
+		{"[::1]:5000", "[::1]:5000"},
+		{"zot.bex-registry.svc:5000", "zot.bex-registry.svc:5000"},
+		{"zot", "zot:80"},
+		{"registry.example.com", "registry.example.com:443"},
+		{"registry.example.com:5000", "registry.example.com:5000"},
+		{"http://registry.example.com", "registry.example.com:80"},
+		{"https://registry.example.com/", "registry.example.com:443"},
+		{"", ""},
+		{"bad host", ""},
+	} {
+		got := DialAddress(tc.host)
+		if got != tc.want {
+			t.Errorf("DialAddress(%q) = %q, want %q", tc.host, got, tc.want)
+		}
+		if got == "" {
+			continue
+		}
+		var dialed string
+		client := &http.Client{Transport: &http.Transport{DialContext: func(_ context.Context, _, address string) (net.Conn, error) {
+			dialed = address
+			return nil, errors.New("stop at the dial")
+		}}}
+		if _, err := client.Get(NormalizeBase(tc.host)); err == nil || dialed != got {
+			t.Errorf("a request to %q dialed %q, want DialAddress's %q", tc.host, dialed, got)
+		}
+	}
+}
+
+// With no proxy, an external read reaches the platform's own registry wherever
+// it runs, and no other private address: not a registry's, a token realm's or
+// a redirect target's.
+func TestExternalReadsWithoutAProxy(t *testing.T) {
+	_, digest, routes := imageMetadataFixture(t)
+	platform := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.Path, "/moved/") {
+			http.Redirect(w, r, "https://10.0.0.1"+r.URL.Path, http.StatusTemporaryRedirect)
+			return
+		}
+		servesFixture(routes)(w, r)
+	}))
+	defer platform.Close()
+	hits := 0
+	other := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { hits++ }))
+	defer other.Close()
+
+	client, err := boundedhttp.NewExternalRegistryClient(boundedhttp.RequestTimeout, "", DialAddress(platform.URL))
+	if err != nil {
+		t.Fatal(err)
+	}
+	client.Transport.(*http.Transport).TLSClientConfig = platform.Client().Transport.(*http.Transport).TLSClientConfig.Clone()
+
+	config, err := ReadImageConfig(t.Context(), client, platform.URL, "owned/clickhouse", "gen-1", "")
+	if err != nil || config.Digest != digest {
+		t.Fatalf("read from the platform registry = %+v, %v; want digest %s", config, err, digest)
+	}
+	if _, err := ReadImageConfig(t.Context(), client, other.Listener.Addr().String(), "owned/clickhouse", "gen-1", ""); !errors.Is(err, netutil.ErrBlockedAddress) {
+		t.Errorf("read from another private registry = %v, want ErrBlockedAddress", err)
+	}
+	if _, err := bearerToken(t.Context(), client, `Bearer realm="`+other.URL+`/token",service="s"`, ""); !errors.Is(err, netutil.ErrBlockedAddress) {
+		t.Errorf("token request to a private realm = %v, want ErrBlockedAddress", err)
+	}
+	if hits != 0 {
+		t.Errorf("%d refused requests reached a server", hits)
+	}
+	if err := CheckImageManifest(t.Context(), client, platform.URL, "moved/clickhouse", "gen-1", ""); !errors.Is(err, netutil.ErrBlockedAddress) {
+		t.Errorf("redirect to a private address = %v, want ErrBlockedAddress", err)
 	}
 }
 
