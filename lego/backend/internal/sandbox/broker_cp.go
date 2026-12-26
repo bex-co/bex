@@ -29,9 +29,13 @@ import (
 	"io"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
+
+	"golang.org/x/sync/singleflight"
 
 	"github.com/bex-co/bex/lego/backend/internal/agentsession"
 	"github.com/bex-co/bex/lego/backend/internal/core"
@@ -417,11 +421,15 @@ type BrokerLookupClient struct {
 	MaxCacheEntries int
 	Now             func() time.Time
 	// Optional observability hooks (closed labels; never called with secrets).
+	// OnCacheEvent reports a miss for each request sent to bex-api and a hit
+	// for each lookup answered without one of its own: from the cache, or by
+	// a request already in flight for the same sandbox Pod.
 	OnCacheEvent     func(hit bool)
 	OnLookupDuration func(d time.Duration)
 
-	mu    sync.Mutex
-	cache map[string]brokerCacheEntry
+	mu     sync.Mutex
+	cache  map[string]brokerCacheEntry
+	flight singleflight.Group
 }
 
 type brokerCacheEntry struct {
@@ -457,8 +465,10 @@ func (c *BrokerLookupClient) httpClient() *http.Client {
 	return &http.Client{Timeout: brokerLookupDefaultTimeout}
 }
 
+// brokerCacheKey names every field of req that bex-api answers on, so lookups
+// that share a cached answer or a request in flight asked the same question.
 func brokerCacheKey(req BrokerLookupRequest) string {
-	return req.WorkspaceID + "|" + req.SandboxID + "|" + req.SandboxGroupID + "|" + req.PodUID
+	return req.WorkspaceID + "|" + req.SandboxID + "|" + req.SandboxGroupID + "|" + req.PodName + "|" + req.PodUID + "|" + strconv.FormatBool(req.AgentSession)
 }
 
 func cloneBrokerLookupResponse(resp BrokerLookupResponse) BrokerLookupResponse {
@@ -478,29 +488,52 @@ func cloneBrokerLookupResponse(resp BrokerLookupResponse) BrokerLookupResponse {
 	return out
 }
 
+func (c *BrokerLookupClient) cacheEvent(hit bool) {
+	if c.OnCacheEvent != nil {
+		c.OnCacheEvent(hit)
+	}
+}
+
 // Lookup fetches (or serves from the <= 5s in-memory cache) the verified
-// sandbox's networkPolicy and active enabled credentials.
+// sandbox's networkPolicy and active enabled credentials. Lookups for one
+// sandbox Pod that miss the cache together share one request, and each caller
+// gets its own copy of the answer. A refusal or a failure reaches every
+// caller waiting on that request and is never cached.
 func (c *BrokerLookupClient) Lookup(ctx context.Context, req BrokerLookupRequest) (BrokerLookupResponse, error) {
 	if c == nil || c.URL == "" || len(c.Secret) == 0 {
 		return BrokerLookupResponse{}, ErrBrokerUnavailable
 	}
 	key := brokerCacheKey(req)
-	now := c.now()
 
 	c.mu.Lock()
-	if entry, ok := c.cache[key]; ok && now.Before(entry.expires) {
+	if entry, ok := c.cache[key]; ok && c.now().Before(entry.expires) {
 		cloned := cloneBrokerLookupResponse(entry.resp)
 		c.mu.Unlock()
-		if c.OnCacheEvent != nil {
-			c.OnCacheEvent(true)
-		}
+		c.cacheEvent(true)
 		return cloned, nil
 	}
 	c.mu.Unlock()
-	if c.OnCacheEvent != nil {
-		c.OnCacheEvent(false)
-	}
 
+	// Only the caller whose load runs sends the request; the others join it.
+	var sent atomic.Bool
+	resp, err := core.SingleFlight(ctx, &c.flight, key, func(ctx context.Context) (BrokerLookupResponse, error) {
+		sent.Store(true)
+		c.cacheEvent(false)
+		return c.fetch(ctx, key, req)
+	})
+	if !sent.Load() && ctx.Err() == nil {
+		c.cacheEvent(true)
+	}
+	if err != nil {
+		return BrokerLookupResponse{}, err
+	}
+	return cloneBrokerLookupResponse(resp), nil
+}
+
+// fetch sends one signed lookup to bex-api and caches a success until the
+// TTL counted from when the request was sent, so an answer is never served
+// longer than the TTL after bex-api was asked for it.
+func (c *BrokerLookupClient) fetch(ctx context.Context, key string, req BrokerLookupRequest) (BrokerLookupResponse, error) {
 	req.Kind = BrokerLookupKind
 	req.Nonce = newBrokerNonce()
 	body, err := json.Marshal(req)
@@ -511,7 +544,8 @@ func (c *BrokerLookupClient) Lookup(ctx context.Context, req BrokerLookupRequest
 	if err != nil {
 		return BrokerLookupResponse{}, ErrBrokerUnavailable
 	}
-	ts, sig := agentsession.Sign(c.Secret, brokerMACInput(body), now)
+	sentAt := c.now()
+	ts, sig := agentsession.Sign(c.Secret, brokerMACInput(body), sentAt)
 	httpReq.Header.Set("Content-Type", "application/json")
 	httpReq.Header.Set(agentsession.TimestampHeader, ts)
 	httpReq.Header.Set(agentsession.SignatureHeader, sig)
@@ -545,7 +579,11 @@ func (c *BrokerLookupClient) Lookup(ctx context.Context, req BrokerLookupRequest
 		return BrokerLookupResponse{}, ErrBrokerUnavailable
 	}
 
-	expires := c.now().Add(c.ttl())
+	expires := sentAt.Add(c.ttl())
+	now := c.now()
+	if !now.Before(expires) {
+		return out, nil // already past its TTL: answer this flight, cache nothing
+	}
 	c.mu.Lock()
 	if c.cache == nil {
 		c.cache = make(map[string]brokerCacheEntry)
