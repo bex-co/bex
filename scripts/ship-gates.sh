@@ -394,50 +394,58 @@ security_out=$(mktemp)
 GH_RETRY_ATTEMPTS=1 bash scripts/github-repo-security-drift.sh >"$security_out" 2>/dev/null &
 security_pid=$!
 
-# No --branch: that filter turns GitHub's run listing into a search, which can
-# answer with a page of only old runs (it once blocked a green main on a
-# month-old failure). These workflows also run on pull requests and manual
-# dispatches, so filter the branch and event here and take the newest verdict
-# by createdAt; the verdict filter is ci-red-streak.sh's. A batched deploy run
-# that deploys nothing concludes success, so the suites, which since then run
-# in their own workflows, are read directly. The reads run in parallel.
+# One GraphQL request reads every workflow. It costs one point of a budget of
+# its own, where two REST calls a workflow used up the hourly limit that every
+# session of one GitHub user shares, and the gate then shipped without knowing
+# whether main was red (w36/051). It takes each workflow's newest runs and no
+# branch filter: that turns GitHub's run listing into a search, which can answer
+# with a page of only old runs (it once blocked a green main on a month-old
+# failure). These workflows also run on pull requests and manual dispatches, so
+# filter the branch and event here and take the newest verdict by createdAt; the
+# verdict filter is ci-red-streak.sh's. A batched deploy run that deploys
+# nothing concludes success, so the suites, which since then run in their own
+# workflows, are read directly.
 red_main=0
-ci_runs=$(mktemp -d)
-ci_pids=""
+ci_answer=$(mktemp)
 workflows="deploy.yml $(python3 -B scripts/ci_test_inputs.py --suites)"
-for workflow in $workflows; do
-  (gh run list --workflow "$workflow" --limit 20 \
-    --json conclusion,status,headSha,headBranch,event,url,createdAt >"$ci_runs/$workflow" 2>"$ci_runs/$workflow.err" \
-    || rm -f "$ci_runs/$workflow") &
-  ci_pids="$ci_pids $!"
+ci_params="" ci_reads="" ci_args=() n=0
+for workflow in $workflows; do # gh fills in {owner} and {repo} from the git remote
+  ci_params="$ci_params \$w$n: URI!"
+  ci_reads="$ci_reads w$n: resource(url: \$w$n) { ...newest }"
+  ci_args+=(-F "w$n=https://github.com/{owner}/{repo}/actions/workflows/$workflow")
+  n=$((n + 1))
 done
-# shellcheck disable=SC2086 # one pid per word
-wait $ci_pids
-unread="" unread_why=""
+# gh exits 1 when the answer carries an error, and still prints what was read.
+gh api graphql "${ci_args[@]}" -f query="query($ci_params) {$ci_reads }
+  fragment newest on Workflow { runs(first: 20, orderBy: {field: CREATED_AT, direction: DESC}) { nodes {
+    event createdAt url checkSuite { status conclusion branch { name } commit { oid } }
+  } } }" >"$ci_answer" 2>"$ci_answer.err" || true
+unread="" n=0
 for workflow in $workflows; do
-  if [ ! -s "$ci_runs/$workflow" ]; then
-    unread="$unread $workflow"
-    [ -n "$unread_why" ] || unread_why=$(head -n 1 "$ci_runs/$workflow.err")
-    continue
-  fi
-  latest=$(jq -r 'map(select(.headBranch == "main" and .event != "pull_request" and .status == "completed"
-        and .conclusion != "cancelled" and .conclusion != "skipped" and .conclusion != "neutral"))
-    | max_by(.createdAt)
-    | if . == null then "" else "\(.conclusion) \(.headSha[0:9]) \(.createdAt) \(.url)" end' "$ci_runs/$workflow")
-  if [ -z "$latest" ]; then
-    [ "$workflow" != deploy.yml ] || echo "ship-gates: warning: no completed deploy run on main to judge" >&2
-    continue
-  fi
-  read -r conclusion sha created url <<<"$latest"
+  latest=$(jq -r --arg read "w$n" '.data[$read].runs.nodes | if type != "array" then "unread" else
+      map(select(.event != "pull_request") | .checkSuite + {createdAt, url}
+        | select(.branch.name == "main" and .status == "COMPLETED"
+            and (.conclusion | IN(null, "CANCELLED", "SKIPPED", "NEUTRAL") | not)))
+      | max_by(.createdAt) | if . == null then "none"
+        else "\(.conclusion | ascii_downcase) \(.commit.oid[0:9]) \(.createdAt) \(.url)" end
+    end' "$ci_answer" 2>/dev/null) || latest=""
+  n=$((n + 1))
+  read -r conclusion sha created url <<<"${latest:-unread}"
   case "$conclusion" in
+    unread) unread="$unread $workflow" ;;
+    none) [ "$workflow" != deploy.yml ] || echo "ship-gates: warning: no completed deploy run on main to judge" >&2 ;;
     failure | timed_out | startup_failure)
       echo "ship-gates: warning: main is red — $workflow run for $sha (created $created) ended $conclusion: $url" >&2
       red_main=1
       ;;
   esac
 done
-rm -rf "$ci_runs"
-[ -z "$unread" ] || echo "ship-gates: warning: could not read main's CI status for$unread: ${unread_why:-gh printed nothing} (if gh asks for a login: an invalid GH_TOKEN hides a keyring one, see \`gh auth status\`)" >&2
+if [ -n "$unread" ]; then
+  unread_why=$(head -n 1 "$ci_answer.err")
+  [ -n "$unread_why" ] || [ ! -s "$ci_answer" ] || unread_why="GitHub knows no such workflow"
+  echo "ship-gates: warning: could not read main's CI status for$unread: ${unread_why:-gh printed nothing} (if gh asks for a login: an invalid GH_TOKEN hides a keyring one, see \`gh auth status\`)" >&2
+fi
+rm -f "$ci_answer" "$ci_answer.err"
 if [ "$red_main" = 1 ]; then
   if [ "$fixes_red_main" = 1 ]; then
     echo "ship-gates: this push is marked as the fix; shipping" >&2

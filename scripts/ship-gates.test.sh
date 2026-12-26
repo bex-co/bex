@@ -27,10 +27,47 @@ fail() {
   echo "FAIL: $*" >&2
   exit 1
 }
-stub() { # the JSON `gh run list --json conclusion,status,headSha,headBranch,url,createdAt` prints
-  printf '%s\n' "$1" >"$tmp/runs.json"
-  printf '#!/bin/sh\ncat "%s"\n' "$tmp/runs.json" >"$tmp/gh"
+# What GitHub answers the gate's request for CI: for each workflow it asks
+# about, the runs in <dir>/<workflow>.json, or in <dir>/every.json. A file that
+# holds null is a workflow GitHub does not know.
+cat >"$tmp/answer.py" <<'PY'
+import json, pathlib, re, sys
+
+runs, args = pathlib.Path(sys.argv[1]), sys.argv[2:]
+fields = dict(arg.split("=", 1) for arg in args if "=" in arg)
+
+
+def node(run):
+    suite = {"status": run["status"].upper(), "conclusion": run["conclusion"].upper() or None}
+    suite |= {"branch": {"name": run["headBranch"]}, "commit": {"oid": run["headSha"]}}
+    return {"event": run["event"], "createdAt": run["createdAt"], "url": run["url"], "checkSuite": suite}
+
+
+data = {}
+for alias, variable in re.findall(r"(\w+): resource\(url: \$(\w+)\)", fields["query"]):
+    own = runs / (fields[variable].rsplit("/", 1)[1] + ".json")
+    listed = json.loads((own if own.exists() else runs / "every.json").read_text())
+    data[alias] = None if listed is None else {"runs": {"nodes": [node(run) for run in listed]}}
+print(json.dumps({"data": data}))
+PY
+gh_stub() { # a gh that logs each call as a line of $tmp/gh.calls, then runs the shell on stdin
+  local body
+  body=$(cat)
+  cat >"$tmp/gh" <<STUB
+#!/bin/sh
+printf '%s\n' "\$(echo "\$*" | tr '\n' ' ')" >>"$tmp/gh.calls"
+$body
+STUB
   chmod +x "$tmp/gh"
+}
+stub() { # the runs of every workflow, as JSON
+  rm -rf "$tmp/ci"
+  mkdir "$tmp/ci"
+  printf '%s\n' "$1" >"$tmp/ci/every.json"
+  gh_stub <<STUB
+[ "\$1 \$2" = "api graphql" ] && exec python3 -B "$tmp/answer.py" "$tmp/ci" "\$@"
+exit 1
+STUB
 }
 run() { PATH="$tmp:$PATH" bash "$root/scripts/ship-gates.sh" "$@" 2>"$tmp/err"; }
 run_ok() { run "$@" || fail "$1: expected the ship to proceed: $(cat "$tmp/err")"; }
@@ -44,8 +81,8 @@ run_quiet() {
   if grep -q "main is red" "$tmp/err"; then fail "$1: a green main reported red: $(cat "$tmp/err")"; fi
 }
 
-# One run as `gh run list` prints it: <conclusion> <status> <hour> [branch]
-# [event]. The hour is its createdAt, the only thing that orders runs.
+# One run: <conclusion> <status> <hour> [branch] [event]. The hour is its
+# createdAt, the only thing that orders runs.
 r() {
   printf '{"conclusion":"%s","status":"%s","headSha":"%02dabc123def4","headBranch":"%s","event":"%s","url":"https://example.test/runs/%d","createdAt":"2026-10-05T%02d:00:00Z"}' \
     "$1" "$2" "$3" "${4:-main}" "${5:-push}" "$3" "$3"
@@ -62,17 +99,42 @@ run_warned HEAD --fixes-red-main
 grep -q "marked as the fix" "$tmp/err" || fail "--fixes-red-main not acknowledged: $(cat "$tmp/err")"
 run_warned --fixes-red-main HEAD
 
-# One workflow gh cannot read is named with gh's own error, and the others are
-# still judged. A gh that fails without a word is reported too.
-stub "[$(r failure completed 10)]"
-cat >"$tmp/gh" <<STUB
-#!/bin/sh
-case "\$*" in *"--workflow deploy.yml "*) echo "HTTP 502: Bad Gateway" >&2; exit 1 ;; esac
-cat "$tmp/runs.json"
+# Every workflow is read in one request: the hourly limit of REST calls is one
+# GitHub user's, shared by every session (w36/051).
+: >"$tmp/gh.calls"
+run_warned HEAD
+[ "$(grep -vc '^api repos/' "$tmp/gh.calls")" = 1 ] || fail "CI must be read in one request: $(cat "$tmp/gh.calls")"
+for workflow in deploy.yml $(python3 -B "$root/scripts/ci_test_inputs.py" --suites); do
+  grep -q "^api graphql .*/actions/workflows/$workflow " "$tmp/gh.calls" || fail "the request leaves out $workflow: $(cat "$tmp/gh.calls")"
+  grep -q "warning: main is red — $workflow run for 10abc123d (created 2026-10-05T10:00:00Z) ended failure: https://example.test/runs/10\$" "$tmp/err" \
+    || fail "the red $workflow is not named: $(cat "$tmp/err")"
+done
+
+# A workflow GitHub does not answer for is named with gh's own error, if it
+# gave one, and the others are still judged.
+echo null >"$tmp/ci/deploy.yml.json"
+run_warned HEAD
+grep -q "could not read main's CI status for deploy.yml: GitHub knows no such workflow" "$tmp/err" \
+  || fail "the unknown workflow is not named: $(cat "$tmp/err")"
+gh_stub <<STUB
+[ "\$1 \$2" = "api graphql" ] && python3 -B "$tmp/answer.py" "$tmp/ci" "\$@"
+echo "gh: Something went wrong while executing your query" >&2
+exit 1
 STUB
 run_warned HEAD
-grep -q "could not read main's CI status for deploy.yml: HTTP 502: Bad Gateway" "$tmp/err" \
+grep -q "could not read main's CI status for deploy.yml: gh: Something went wrong" "$tmp/err" \
   || fail "the unreadable workflow or gh's error is not named: $(cat "$tmp/err")"
+
+# A refusal is a warning that names every workflow, and the ship proceeds. A gh
+# that fails without a word is reported too.
+gh_stub <<'STUB'
+echo '{"errors":[{"type":"RATE_LIMITED","message":"API rate limit exceeded for user ID 1."}]}'
+echo "gh: API rate limit exceeded for user ID 1." >&2
+exit 1
+STUB
+run_quiet HEAD
+grep -q "could not read main's CI status for deploy.yml .*backend-test.yml.*: gh: API rate limit exceeded" "$tmp/err" \
+  || fail "a refusal gave no warning: $(cat "$tmp/err")"
 printf '#!/bin/sh\nexit 1\n' >"$tmp/gh"
 run_quiet HEAD
 grep -q "could not read main's CI status for deploy.yml .*: gh printed nothing" "$tmp/err" \
@@ -109,38 +171,27 @@ grep -q "warning" "$tmp/err" || fail "no completed run gave no warning"
 # The suites run on every main push in their own workflows: a red suite is a
 # red main even while the batched deploy runs conclude success, and a suite's
 # pull-request run is not main's verdict.
-printf '[%s]\n' "$(r success completed 10)" >"$tmp/green.json"
-printf '[%s]\n' "$(r failure completed 11)" >"$tmp/red.json"
-printf '[%s,%s]\n' "$(r failure completed 12 main pull_request)" "$(r success completed 10)" >"$tmp/pr-red.json"
-suite_stub() { # <file for backend-test.yml runs>
-  printf '#!/bin/sh\ncase "$*" in *backend-test.yml*) cat "%s" ;; *) cat "%s" ;; esac\n' "$1" "$tmp/green.json" >"$tmp/gh"
-  chmod +x "$tmp/gh"
-}
-suite_stub "$tmp/red.json"
+stub "[$(r success completed 10)]"
+echo "[$(r failure completed 11)]" >"$tmp/ci/backend-test.yml.json"
 run_warned HEAD
 grep -q "backend-test.yml run for 11abc123d" "$tmp/err" || fail "the warning does not name the red suite: $(cat "$tmp/err")"
-suite_stub "$tmp/pr-red.json"
+if grep -q "deploy.yml run" "$tmp/err"; then fail "a green deploy is named red: $(cat "$tmp/err")"; fi
+echo "[$(r failure completed 12 main pull_request),$(r success completed 10)]" >"$tmp/ci/backend-test.yml.json"
 run_quiet HEAD
-
-printf '#!/bin/sh\nexit 1\n' >"$tmp/gh"
-run_ok HEAD
-grep -q "warning" "$tmp/err" || fail "unreadable status gave no warning"
 
 # Repository security drift (w3/m365) is a warning, never a stop: a gh that
 # answers as an admin, with push protection set by $PP. GITHUB_REPOSITORY is
 # pinned because CI always sets it to the real repository.
-cat >"$tmp/gh" <<STUB
-#!/bin/sh
+stub "[$(r success completed 10)]"
+gh_stub <<STUB
 case "\$*" in
-  "run list"*) printf '%s\n' '[$(r success completed 10)]' ;;
-  "repo view"*) echo o/r ;;
+  "api graphql"*) exec python3 -B "$tmp/answer.py" "$tmp/ci" "\$@" ;;
   "api repos/o/r") printf '{"security_and_analysis":{"secret_scanning":{"status":"enabled"},"secret_scanning_push_protection":{"status":"%s"}}}\n' "\$PP" ;;
   "api repos/o/r/rules/branches/main") echo '[{"type":"deletion","ruleset_id":7},{"type":"non_fast_forward","ruleset_id":7}]' ;;
   "api repos/o/r/rulesets/7") echo '{"id":7,"bypass_actors":[]}' ;;
   *) exit 1 ;;
 esac
 STUB
-chmod +x "$tmp/gh"
 GITHUB_REPOSITORY=o/r PP=disabled run_quiet HEAD
 grep -q "secret scanning or main's history protection drifted" "$tmp/err" || fail "push protection off gave no warning: $(cat "$tmp/err")"
 grep -q "DRIFT: secret_scanning_push_protection is disabled" "$tmp/err" || fail "the warning does not name the setting: $(cat "$tmp/err")"
@@ -1669,17 +1720,15 @@ done
 
 # running: a gh that takes several seconds holds the run open.
 stub "[$(r success completed 10)]"
-cat >"$tmp/gh" <<STUB
-#!/bin/sh
+gh_stub <<STUB
 # The status writer ignores hangups. The commands it starts must not inherit
 # that disposition (internal/sandbox's exec tests inspect shell traps).
 python3 -B -c 'import signal
 if signal.getsignal(signal.SIGHUP) == signal.SIG_IGN:
     open("$tmp/ignored-hup", "w").close()'
 sleep 8
-cat "$tmp/runs.json"
+exec python3 -B "$tmp/answer.py" "$tmp/ci" "\$@"
 STUB
-chmod +x "$tmp/gh"
 # As on macOS, whose bash 3.2 has no BASHPID: the detached run died on it before
 # it recorded anything.
 echo 'unset BASHPID' >"$tmp/no-bashpid"

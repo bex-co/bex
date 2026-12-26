@@ -316,7 +316,7 @@ ROLLED_QUERY = """query($owner: String!, $name: String!, $rev: String!) {
 # A completed run with one of these conclusions is no verdict; any other
 # conclusion but `success` is red (the same reading as scripts/ci-red-streak.sh).
 CI_NO_VERDICT = ("cancelled", "skipped", "neutral")
-# While a pushed commit's CI is still running, poll at least this often.
+# While a pushed commit's CI is still running or cannot be read, poll at least this often.
 CI_WATCH_PAUSE = 300.0
 # A red workflow that has not run again for this long is no longer tracked.
 CI_OWNED_MAX = 7 * 24 * 3600.0
@@ -1523,6 +1523,8 @@ def own_ci(workstream: str, mark: bool = False) -> dict:
     a listing that stops short of our recent pushes is read again further back:
     a worker can outlast it. The listener does without, as it polls every few
     minutes and `gh`'s hourly limit is shared by every loop.
+    `watch` asks the listener for its CI poll: a push of ours may still be
+    tested, or `gh` could not say what CI holds, for the reason in `reason`.
     """
     path = ci_state_path(workstream)
     state = read_json(path)
@@ -1540,7 +1542,8 @@ def own_ci(workstream: str, mark: bool = False) -> dict:
     why: list[str] = []
     runs = gh_runs(why=why)
     if runs is None:
-        return {"checked": False, "reason": f"CI was not checked: {(why or ['gh listed no runs'])[0]}", **quiet}
+        reason = f"CI was not checked: {(why or ['gh listed no runs'])[0]}"
+        return {"checked": False, "reason": reason, **quiet, "watch": True}
     short = False
     recent = [p for p in pushes if now - p.get("at", 0) < CI_DEEP_WINDOW]
     if mark and recent and not reaches(runs, since_push := oldest_push(recent)):
@@ -1631,7 +1634,7 @@ def own_ci(workstream: str, mark: bool = False) -> dict:
         "own_failures": failures,
         "still_red": sorted(owned),
         "pending": pending,
-        "watch": bool(pending or recent_push),
+        "watch": bool(pending or recent_push or unread),
         **({"reason": "; ".join(reasons)} if reasons else {}),
     }
 
@@ -2064,6 +2067,7 @@ def cmd_wait(workstream: str, options: dict[str, float]) -> None:
     started = time.time()
     delay = floor
     failing_since = None
+    ci_unread = False
     while True:
         if mark is not None:
             # A long listen must not age this loop's mark into a sweep. Only an
@@ -2100,6 +2104,16 @@ def cmd_wait(workstream: str, options: dict[str, float]) -> None:
                     f"`board {workstream}`, and fix it before anything else.",
                 )
             watch_ci = ci["watch"]
+            unread = watch_ci and "reason" in ci
+            if unread and not ci_unread:  # once: a refusal names a new request id every time
+                print(
+                    f"loopx wait: {ci['reason']}. A failure of this loop's own may go unheard until CI can be read; "
+                    f"asking again at least every {CI_WATCH_PAUSE / 60:.0f} min.",
+                    flush=True,
+                )
+            elif ci_unread and not unread and ci["checked"]:
+                print("loopx wait: CI can be read again.", flush=True)
+            ci_unread = unread
             wake_for_items(
                 "on the private board" if is_private(workstream) else f"on {REMOTE_REF}",
                 facts["milestones"],
@@ -2158,7 +2172,7 @@ def cmd_wait(workstream: str, options: dict[str, float]) -> None:
         if gate_in is not None:
             pause = min(pause, gate_in + 1.0)  # a date gate clears then
         if watch_ci:
-            pause = min(pause, CI_WATCH_PAUSE)  # a pushed commit's CI is still running
+            pause = min(pause, CI_WATCH_PAUSE)  # a pushed commit's CI is still running, or could not be read
         if chunk > 0:
             pause = min(pause, chunk - spent)
         time.sleep(max(pause, 0.0))

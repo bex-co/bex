@@ -1820,6 +1820,19 @@ sys.stdout.write(json.dumps({"data": {"resource": {"workflow": {"runs": found}}}
 """
 
 
+# The guard as a subprocess, with the listener's five-minute CI poll cut to a moment.
+CI_POLLED_OFTEN = """import importlib.util, pathlib, sys
+path = sys.argv.pop(1)
+sys.path.insert(0, str(pathlib.Path(path).parent))
+spec = importlib.util.spec_from_file_location("guard", path)
+guard = importlib.util.module_from_spec(spec)
+sys.modules["guard"] = guard
+spec.loader.exec_module(guard)
+guard.CI_WATCH_PAUSE = 0.05
+guard.main()
+"""
+
+
 class CITest(RemoteFixture):
     """The loop reads CI for its own pushes, through `gh`, and only reports red they may have caused."""
 
@@ -2328,6 +2341,52 @@ class CITest(RemoteFixture):
         idle = self.run_guard("wait", "w2", *FAST, "--chunk", "0.2")
         self.assertEqual(idle.returncode, 10, idle.stdout + idle.stderr)
 
+    def patient_listener(self) -> subprocess.Popen:
+        """A listener whose board poll is an hour and whose CI poll is a moment."""
+        proc = subprocess.Popen(
+            [sys.executable, "-c", CI_POLLED_OFTEN, str(GUARD), "wait", "w2", "--min", "3600", "--max", "3600"],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=self.guard_env(), start_new_session=True,
+        )
+        self.addCleanup(reap, proc)
+        return proc
+
+    def test_a_listener_that_cannot_read_ci_says_so_and_keeps_its_ci_poll(self) -> None:
+        # The hourly limit ran out on 2026-12-25, and a listener backed off to its 30-minute board poll in silence.
+        red = [self.run_on("test (backend)", self.theirs, "success"), self.run_on("test (backend)", self.ours, "failure")]
+        state = self.repo / ".git" / "loopx" / "ci-w2.state"
+        for unreadable, reason in (("runs.json", "HTTP 502: Bad Gateway"), ("no-history", "test (backend) went red")):
+            with self.subTest(unreadable=unreadable):
+                state.unlink(missing_ok=True)
+                self.pushed(self.ours)
+                recorded = json.loads(state.read_text())
+                recorded["pushes"][0]["at"] -= 3600  # no longer a recent push, which keeps the poll by itself
+                state.write_text(json.dumps(recorded))
+                self.gh_says(*red)
+                (self.gh_dir / "no-history").touch()
+                if unreadable == "runs.json":
+                    (self.gh_dir / "runs.json").unlink()
+                (self.gh_dir / "calls").unlink(missing_ok=True)
+                proc = self.patient_listener()
+                deadline = time.time() + 60
+                while self.gh_calls() < 6 and time.time() < deadline:
+                    time.sleep(0.05)
+                self.assertGreaterEqual(self.gh_calls(), 6, "the listener backed off while CI could not be read")
+                self.gh_says(*red)
+                (self.gh_dir / "no-history").unlink()
+                out, err = proc.communicate(timeout=60)
+                self.assertEqual(proc.returncode, 6, out + err)
+                self.assertEqual(out.count(reason), 1, out)
+
+    def test_a_listener_says_when_ci_can_be_read_again(self) -> None:
+        self.pushed(self.ours)  # no runs.json: the fake gh fails
+        proc = self.patient_listener()
+        self.assertIn("CI was not checked: HTTP 502: Bad Gateway", proc.stdout.readline())
+        self.gh_says(self.run_on("test (backend)", self.ours, "success"))
+        self.assertEqual(proc.stdout.readline(), "loopx wait: CI can be read again.\n")
+
+    def test_a_listener_with_nothing_to_watch_says_nothing_of_ci(self) -> None:
+        idle = self.run_guard("wait", "w2", *FAST, "--chunk", "0.2")
+        self.assertEqual((idle.returncode, "CI" in idle.stdout), (10, False), idle.stdout + idle.stderr)
 
     def test_limits_never_leave_out_an_own_failure(self) -> None:
         self.run_guard("start", "w2", "--from", "500", "--no-routines", session=A)
