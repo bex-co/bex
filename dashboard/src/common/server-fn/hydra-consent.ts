@@ -1,8 +1,9 @@
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
-import type {
-  OAuth2Api,
-  OAuth2ConsentRequest,
-  Session,
+import {
+  ResponseError,
+  type OAuth2Api,
+  type OAuth2ConsentRequest,
+  type Session,
 } from "@ory/client-fetch";
 import {
   asksPrompt,
@@ -49,10 +50,10 @@ import { ssrForwardedHeaders } from "@/common/apollo/factory.server";
 //     answers for REMEMBER_FOR_SECONDS; denial rejects the flow.
 //
 // Every failure path denies: no lookup, no session, a session that doesn't own
-// the challenge's subject, a cross-site POST ⇒ no accept call. A missing or
-// stale challenge degrades to the dashboard home — never an error page a human
-// has to parse (the challenge is single-use and short-TTL; a bookmarked URL
-// must not strand anyone).
+// the challenge's subject, a cross-site POST ⇒ no accept call. A challenge that
+// has expired, that Hydra does not know or that this browser has answered ends
+// on a page that says to start again from the app; a URL with none goes to the
+// dashboard home.
 //
 // SERVER-ONLY: talks to Hydra's admin API via @ory/client-fetch's OAuth2Api
 // (the same SDK the browser side uses for Kratos's FrontendApi). Reached
@@ -74,8 +75,12 @@ import { ssrForwardedHeaders } from "@/common/apollo/factory.server";
  * refreshing, so Connected agents would lose a client that still has access. */
 const REMEMBER_FOR_SECONDS = 3600;
 
-/** Marks a consent URL we bounced back to after a failed decision. */
+/** Marks a consent URL we bounced back to after a decision that did not count. */
 const RETRY_PARAM = "retry";
+
+/** Hydra's `ttl.login_consent_request`, which hydra.values.yaml leaves at its
+ * default: how long a challenge lives. */
+const CHALLENGE_LIFETIME_SECONDS = 1800;
 
 /**
  * The only consent state that reaches the browser: what a human needs to decide
@@ -98,7 +103,7 @@ export type ConsentView = {
   audiences: string[];
   /** Bound to (challenge, session) — see consentCsrfToken. */
   csrfToken: string;
-  /** A previous decision failed upstream, so the page says so. A bare flag, not
+  /** A previous decision did not count, so the page says so. A bare flag, not
    * a message: everything on this page is attacker-suggestible (the whole URL
    * comes from a third-party client), so nothing from the query string is ever
    * rendered as copy. */
@@ -121,16 +126,20 @@ export type ConsentView = {
  * directly. `headless_accept_failed` is the GET path's own auto-accept
  * failure (a trusted/skip client) — distinct from the POST decision's
  * existing `retryAfterFailure` banner, which still renders the full consent
- * card so the human can retry their own decision. Adversarial/technical
- * refusals (cross-site, bad CSRF, malformed body, a stale challenge) stay as
- * plain-text responses — not a state a legitimate user recovers from. */
+ * card so the human can retry their own decision. A person reaches `expired`
+ * from a page left open too long, or with Back after a decision.
+ * Adversarial/technical refusals (cross-site, a malformed or oversized body)
+ * stay as plain-text responses — not a state a legitimate user recovers from. */
 export type ConsentErrorCode =
   | "pkce_required"
   | "scope_required"
   | "not_configured"
   | "headless_accept_failed"
   | "wrong_user"
-  | "session_unavailable";
+  | "expired"
+  /** Kratos, or Hydra, could not say: the challenge may still be live. */
+  | "session_unavailable"
+  | "provider_unavailable";
 
 export type ConsentErrorResult = {
   errorCode: ConsentErrorCode;
@@ -142,8 +151,8 @@ export type ConsentErrorResult = {
   switchAccountUrl?: string;
 };
 
-/** The codes a URL may name. Not `wrong_user`, whose page needs the request
- * looked up. */
+/** The codes a URL may name. The others depend on the request, or on the
+ * browser, as it is now. */
 const CONSENT_ERROR_CODES = new Set<ConsentErrorCode>([
   "pkce_required",
   "scope_required",
@@ -174,6 +183,27 @@ function redirectToConsentError(
   code: ConsentErrorCode,
 ): Response {
   return redirectToConsent(challenge, { consent_error: code });
+}
+
+/** The cookie of a challenge this browser has answered. Hydra v26.2.0 goes on
+ * answering for one until it expires, and only the app hears that a second
+ * approval came too late. For the person's page alone: Hydra guards the grant. */
+function answeredCookie(challenge: string): string {
+  const id = createHash("sha256").update(challenge).digest("hex").slice(0, 16);
+  return `bex_consent_${id}=answered`;
+}
+
+function alreadyAnswered(request: Request, challenge: string): boolean {
+  const cookies = request.headers.get("cookie") ?? "";
+  return cookies.split("; ").includes(answeredCookie(challenge));
+}
+
+/** Why the lookup of a challenge failed. Hydra v26.2.0 answers 401 for an
+ * expired one and 404 for one it does not know. */
+function lookupFailure(err: unknown): ConsentErrorCode {
+  return err instanceof ResponseError && err.response.status < 500
+    ? "expired"
+    : "provider_unavailable";
 }
 
 /** One comma-separated client-id env registry, parsed per call (the env is
@@ -1007,10 +1037,9 @@ export async function handleConsent(
   request: Request,
 ): Promise<Response | ConsentView | ConsentErrorResult> {
   const url = new URL(request.url);
-  const home = () => localRedirect("/", 302);
 
   const consentChallenge = url.searchParams.get("consent_challenge");
-  if (!consentChallenge) return home();
+  if (!consentChallenge) return localRedirect("/", 302);
 
   // A POST-decision failure (handleConsentDecision) redirects here with this
   // param so the failure renders inside AuthPageShell instead of a bare
@@ -1024,6 +1053,10 @@ export async function handleConsent(
       : { errorCode: errorParam };
   }
 
+  if (alreadyAnswered(request, consentChallenge)) {
+    return { errorCode: "expired" };
+  }
+
   const hydra = hydraAdmin();
   if (!hydra) {
     return { errorCode: "not_configured" };
@@ -1032,9 +1065,8 @@ export async function handleConsent(
   let consent: OAuth2ConsentRequest;
   try {
     consent = await hydra.getOAuth2ConsentRequest({ consentChallenge });
-  } catch {
-    // Stale/unknown challenge — degrade to home; a fresh authorize will mint a new one.
-    return home();
+  } catch (err) {
+    return { errorCode: lookupFailure(err) };
   }
 
   if (!pkceSatisfied(consent)) {
@@ -1218,7 +1250,8 @@ export async function handleConsent(
 /**
  * The human's decision (POST from the consent page's form). Deny-by-default:
  * cross-site, session-less, mis-bound, or stale requests never reach an accept
- * call. Only Hydra-returned `redirect_to` values are ever redirected to — no
+ * call; one from a page that is no longer current goes back to the GET, which
+ * says why. Only Hydra-returned `redirect_to` values are ever redirected to — no
  * caller-supplied URL is honored anywhere in this file.
  */
 // CONSENT_BODY_MAX bounds a consent-decision body. The decision form carries
@@ -1274,24 +1307,36 @@ export async function handleConsentDecision(
     return new Response("malformed consent decision", { status: 400 });
   }
 
+  if (alreadyAnswered(request, consentChallenge)) {
+    return redirectToConsent(consentChallenge);
+  }
+
   const hydra = hydraAdmin();
   if (!hydra) {
     return redirectToConsentError(consentChallenge, "not_configured");
   }
 
+  // Bounces a decision that did not count back to the consent page, which says
+  // so (the challenge is still live — deciding again is the right move).
+  const retry = () =>
+    redirectToConsent(consentChallenge, { [RETRY_PARAM]: "1" });
+
   let consent: OAuth2ConsentRequest;
   try {
     consent = await hydra.getOAuth2ConsentRequest({ consentChallenge });
   } catch {
-    return refuse("consent refused: stale or unknown challenge");
+    // The GET looks it up again, and says what became of it.
+    return redirectToConsent(consentChallenge);
   }
   // Another account signed in since the page was shown. Before the token, which
   // covers the session's id and so never matches then.
   if (consent.subject && consent.subject !== session.identity?.id) {
     return redirectToConsent(consentChallenge);
   }
+  // The same account may have signed out and in again since: the page comes back
+  // with this session's token.
   if (!csrfTokenMatches(csrfToken, consentChallenge, session.id)) {
-    return refuse("consent refused: bad csrf token");
+    return retry();
   }
   if (!pkceSatisfied(consent)) {
     return redirectToConsentError(consentChallenge, "pkce_required");
@@ -1311,12 +1356,6 @@ export async function handleConsentDecision(
   if (!audienceScopeSatisfied(grant)) {
     return redirectToConsentError(consentChallenge, "scope_required");
   }
-
-  // A failed accept/reject bounces back to the consent page with an error the
-  // human can see, rather than stranding them on a bare 502 (the challenge is
-  // still live — retrying is the right move).
-  const retry = () =>
-    redirectToConsent(consentChallenge, { [RETRY_PARAM]: "1" });
 
   // docs/ADR088 §4: the ops-workspace gate guards the human path too — the
   // SAME resolveOpsGate the headless path runs (the pkceSatisfied precedent),
@@ -1361,5 +1400,11 @@ export async function handleConsentDecision(
     return retry();
   }
   if (!refused) void reportGrant(request, consent);
-  return Response.redirect(redirectTo, 303);
+  return new Response(null, {
+    status: 303,
+    headers: {
+      Location: redirectTo,
+      "Set-Cookie": `${answeredCookie(consentChallenge)}; Path=/auth/consent; Max-Age=${CHALLENGE_LIFETIME_SECONDS}; HttpOnly; Secure; SameSite=Lax`,
+    },
+  });
 }

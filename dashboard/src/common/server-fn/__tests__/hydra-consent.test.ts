@@ -6,6 +6,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import {
   handleConsent,
   handleConsentDecision,
+  type ConsentErrorCode,
   type ConsentView,
 } from "@/common/server-fn/hydra-consent";
 import { localLocation } from "@/test/local-redirect";
@@ -103,6 +104,10 @@ function approval(clientId: string, overrides: Record<string, unknown> = {}) {
  */
 function mockUpstreams(opts: {
   lookupOk?: boolean;
+  /** Overrides the lookup's status — e.g. 401, Hydra's answer for an expired one. */
+  lookupStatus?: number;
+  /** Simulates a network-level failure reaching Hydra's lookup. */
+  lookupUnreachable?: boolean;
   lookupBody?: unknown;
   /** The approvals Hydra lists (default: one covering the lookup's client). */
   approvals?: unknown[];
@@ -186,8 +191,9 @@ function mockUpstreams(opts: {
           { status: opts.rejectOk === false ? 500 : 200 },
         );
       }
+      if (opts.lookupUnreachable) throw new TypeError("fetch failed");
       return new Response(JSON.stringify(opts.lookupBody ?? {}), {
-        status: opts.lookupOk === false ? 404 : 200,
+        status: opts.lookupStatus ?? (opts.lookupOk === false ? 404 : 200),
       });
     }),
   );
@@ -204,6 +210,17 @@ const acceptBody = (calls: { url: string; init?: RequestInit }[]) =>
   JSON.parse(accepts(calls)[0].init?.body as string);
 const rejectBody = (calls: { url: string; init?: RequestInit }[]) =>
   JSON.parse(rejects(calls)[0].init?.body as string);
+
+/** How Hydra v26.2.0 answers the lookup of a request nobody can decide. */
+const GONE = [
+  ["expired", 401],
+  ["unknown", 404],
+] as const;
+/** Hydra out of reach, or failing: it says nothing about the request. */
+const HYDRA_DOWN = [
+  ["unreachable", { lookupUnreachable: true }],
+  ["failing", { lookupStatus: 503 }],
+] as const;
 
 beforeEach(() => {
   process.env.HYDRA_ADMIN_URL = ADMIN;
@@ -884,12 +901,27 @@ describe("handleConsent (GET)", () => {
     expect(localLocation(res as Response).pathname).toBe("/");
   });
 
-  it("degrades to home on a stale/unknown challenge", async () => {
-    mockUpstreams({ lookupOk: false });
-    const res = await handleConsent(req("?consent_challenge=stale"));
-    expect((res as Response).status).toBe(302);
-    expect(localLocation(res as Response).pathname).toBe("/");
-  });
+  it.each(GONE)(
+    "says that an %s request has expired, signed in or not",
+    async (_, lookupStatus) => {
+      mockUpstreams({ lookupStatus });
+      for (const cookie of ["ory_kratos_session=live", null]) {
+        expect(
+          await handleConsent(req("?consent_challenge=stale", cookie)),
+        ).toEqual({ errorCode: "expired" });
+      }
+    },
+  );
+
+  it.each(HYDRA_DOWN)(
+    "does not call a request expired while Hydra is %s",
+    async (_, upstream) => {
+      mockUpstreams(upstream);
+      expect(
+        await handleConsent(req(`?consent_challenge=${CHALLENGE}`)),
+      ).toEqual({ errorCode: "provider_unavailable" });
+    },
+  );
 
   it("answers honestly when the admin URL is not configured", async () => {
     delete process.env.HYDRA_ADMIN_URL;
@@ -1034,14 +1066,54 @@ describe("handleConsentDecision (POST)", () => {
     expect(accepts(calls)).toHaveLength(1);
   });
 
-  it("refuses a forged CSRF token", async () => {
+  /** Nothing was decided, and the page comes back to be answered again. */
+  const expectAskedAgain = (
+    res: Response,
+    calls: { url: string; init?: RequestInit }[],
+  ) => {
+    expect(res.status).toBe(303);
+    const { pathname, searchParams } = localLocation(res);
+    expect(pathname).toBe("/auth/consent");
+    expect(searchParams.get("consent_challenge")).toBe(CHALLENGE);
+    expect(searchParams.has("retry")).toBe(true);
+    expect(res.headers.has("Set-Cookie")).toBe(false);
+    expect([...accepts(calls), ...rejects(calls)]).toHaveLength(0);
+  };
+
+  it("decides nothing on a forged CSRF token", async () => {
     const calls = mockUpstreams({ lookupBody: consentRequest() });
     const res = await handleConsentDecision(
       decisionReq({ ...approve, csrf_token: "not-the-token" }),
     );
-    expect(res.status).toBe(403);
-    expect(accepts(calls)).toHaveLength(0);
+    expectAskedAgain(res, calls);
   });
+
+  it.each(["approve", "deny"])(
+    "asks again when %s comes from before a new sign-in of the same account",
+    async (decision) => {
+      const again = { ...session(), id: "session-after" };
+      const calls = mockUpstreams({
+        lookupBody: consentRequest(),
+        sessionBody: again,
+      });
+      const res = await handleConsentDecision(
+        decisionReq({ ...approve, decision }),
+      );
+      expectAskedAgain(res, calls);
+
+      // Followed, the page says so, and its own token is this session's.
+      const view = await handleConsent(req(localLocation(res).search));
+      expect(view).toMatchObject({
+        retryAfterFailure: true,
+        csrfToken: csrf(CHALLENGE, again.id),
+      });
+      const { csrfToken } = view as ConsentView;
+      await handleConsentDecision(
+        decisionReq({ ...approve, decision, csrf_token: csrfToken }),
+      );
+      expect([...accepts(calls), ...rejects(calls)]).toHaveLength(1);
+    },
+  );
 
   // w21/m410 t005: the token hashed the challenge (in the URL) and the session id,
   // with no secret of the dashboard's own. With CONSENT_CSRF_SECRET set it is an
@@ -1069,8 +1141,7 @@ describe("handleConsentDecision (POST)", () => {
       const res = await handleConsentDecision(
         decisionReq({ ...approve, csrf_token: csrf() }),
       );
-      expect(res.status).toBe(403);
-      expect(accepts(calls)).toHaveLength(0);
+      expectAskedAgain(res, calls);
     });
 
     it("refuses a token keyed with another secret", async () => {
@@ -1079,8 +1150,7 @@ describe("handleConsentDecision (POST)", () => {
       const res = await handleConsentDecision(
         decisionReq({ ...approve, csrf_token: keyed() }),
       );
-      expect(res.status).toBe(403);
-      expect(accepts(calls)).toHaveLength(0);
+      expectAskedAgain(res, calls);
     });
 
     it("hands the keyed token to the consent form", async () => {
@@ -1097,8 +1167,7 @@ describe("handleConsentDecision (POST)", () => {
     const res = await handleConsentDecision(
       decisionReq({ ...approve, csrf_token: csrf("other-challenge") }),
     );
-    expect(res.status).toBe(403);
-    expect(accepts(calls)).toHaveLength(0);
+    expectAskedAgain(res, calls);
   });
 
   it.each(["approve", "deny"])(
@@ -1133,11 +1202,69 @@ describe("handleConsentDecision (POST)", () => {
     expect(accepts(calls)).toHaveLength(0);
   });
 
-  it("refuses a stale/unknown challenge", async () => {
-    const calls = mockUpstreams({ lookupOk: false });
-    const res = await handleConsentDecision(decisionReq(approve));
-    expect(res.status).toBe(403);
-    expect(accepts(calls)).toHaveLength(0);
+  describe.each(["approve", "deny"])("%s on an old page", (decision) => {
+    const decide = (cookie?: string) =>
+      handleConsentDecision(decisionReq({ ...approve, decision }, { cookie }));
+
+    /** Nothing was decided; followed, the browser gets this page. */
+    const expectPage = async (
+      res: Response,
+      calls: { url: string; init?: RequestInit }[],
+      errorCode: ConsentErrorCode,
+      cookie?: string,
+    ) => {
+      expect(res.status).toBe(303);
+      const { pathname, search } = localLocation(res);
+      expect(pathname).toBe("/auth/consent");
+      expect([...accepts(calls), ...rejects(calls)]).toHaveLength(0);
+      expect(await handleConsent(req(search, cookie))).toEqual({ errorCode });
+    };
+
+    it.each(GONE)(
+      "ends on the expired page for an %s request",
+      async (_, lookupStatus) => {
+        const calls = mockUpstreams({ lookupStatus });
+        await expectPage(await decide(), calls, "expired");
+      },
+    );
+
+    it.each(HYDRA_DOWN)(
+      "ends on a page that can be tried again while Hydra is %s",
+      async (_, upstream) => {
+        const calls = mockUpstreams(upstream);
+        await expectPage(await decide(), calls, "provider_unavailable");
+      },
+    );
+
+    // Hydra goes on answering for a request until it expires, decided or not.
+    it.each(["approve", "deny"])(
+      "ends on the expired page once this browser has answered %s",
+      async (first) => {
+        mockUpstreams({ lookupBody: consentRequest() });
+        const answered = await handleConsentDecision(
+          decisionReq({ ...approve, decision: first }),
+        );
+        const [mark, ...attributes] = answered.headers
+          .get("Set-Cookie")!
+          .split("; ");
+        // For as long as Hydra may go on answering for it.
+        expect(attributes.sort()).toEqual([
+          "HttpOnly",
+          "Max-Age=1800",
+          "Path=/auth/consent",
+          "SameSite=Lax",
+          "Secure",
+        ]);
+        const cookie = `ory_kratos_session=live; ${mark}`;
+
+        const calls = mockUpstreams({ lookupBody: consentRequest() });
+        await expectPage(await decide(cookie), calls, "expired", cookie);
+        // Another app's request in the same browser is its own.
+        expect(
+          await handleConsent(req("?consent_challenge=another", cookie)),
+        ).toMatchObject({ challenge: "another" });
+      },
+    );
   });
 
   it("refuses an approve for a flow that never carried PKCE", async () => {
@@ -1174,6 +1301,8 @@ describe("handleConsentDecision (POST)", () => {
     expect(location.pathname).toBe("/auth/consent");
     expect(location.searchParams.has("retry")).toBe(true);
     expect(location.searchParams.get("consent_challenge")).toBe(CHALLENGE);
+    // Unanswered: the next decision on it counts.
+    expect(res.headers.has("Set-Cookie")).toBe(false);
   });
 });
 

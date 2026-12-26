@@ -208,6 +208,25 @@ describe("ConsentPage", () => {
     expect(sent.get("csrf_token")).toBe("csrf-token-1");
   });
 
+  it("loads again when Back restores it as it was left, its buttons spent", () => {
+    // The browser's back/forward cache keeps the page's state, `submitting`
+    // included: neither button would do anything. The server knows what became
+    // of the request.
+    routeData.consent = view();
+    const show = (persisted: boolean) =>
+      fireEvent(window, Object.assign(new Event("pageshow"), { persisted }));
+
+    const { unmount } = render(<ConsentPage />);
+    show(false);
+    expect(reload).not.toHaveBeenCalled();
+    show(true);
+    expect(reload).toHaveBeenCalledOnce();
+
+    unmount();
+    show(true);
+    expect(reload).toHaveBeenCalledOnce();
+  });
+
   it("surfaces a failed decision instead of silently re-asking", () => {
     routeData.consent = view({ retryAfterFailure: true });
 
@@ -248,6 +267,7 @@ describe("ConsentPage", () => {
     ["not_configured", "Authorization unavailable"],
     ["headless_accept_failed", "Authorization unavailable"],
     ["wrong_user", "Signed in as the wrong account"],
+    ["expired", "Authorization expired"],
   ] satisfies [ConsentErrorCode, string][])(
     "renders the %s error state with its own copy",
     (code, expectedTitle) => {
@@ -279,17 +299,39 @@ describe("ConsentPage", () => {
     ).toBeInTheDocument();
   });
 
-  it("offers a retry of the same URL when the session could not be checked (w39/m3)", () => {
-    routeData.consentError = { errorCode: "session_unavailable" };
+  it("sends the person with an expired request back to the app", () => {
+    routeData.consentError = { errorCode: "expired" };
     routeData.challenge = "challenge-1";
 
     render(<ConsentPage />);
 
-    expect(screen.getByText("Authorization unavailable")).toBeInTheDocument();
-    expect(reload).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
-    expect(reload).toHaveBeenCalledOnce();
+    expect(
+      screen.getByText(
+        "Start the connection again from the app that sent you here.",
+      ),
+    ).toBeInTheDocument();
+    expect(replace).not.toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+    expect(screen.getByRole("link")).toHaveAttribute("href", "/");
   });
+
+  it.each([
+    "session_unavailable", // w39/m3
+    "provider_unavailable",
+  ] satisfies ConsentErrorCode[])(
+    "offers a retry of the same URL on %s",
+    (errorCode) => {
+      routeData.consentError = { errorCode };
+      routeData.challenge = "challenge-1";
+
+      render(<ConsentPage />);
+
+      expect(screen.getByText("Authorization unavailable")).toBeInTheDocument();
+      expect(reload).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+      expect(reload).toHaveBeenCalledOnce();
+    },
+  );
 
   it("never reloads a recovered error code — the handler already answered", () => {
     routeData.consent = null;

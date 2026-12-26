@@ -10,11 +10,11 @@ import { ConsentRouteSkeleton } from "@/common/components/route-skeletons";
 // OAuth2 consent endpoint (docs/ADR012-auth.md §7, w4/m9 + w4/m16): Hydra's
 // `urls.consent` points here. The GET handler runs first and answers headlessly
 // whenever it can — a trusted/remembered client is auto-accepted and bounced
-// straight back to Hydra, a stale challenge degrades to home — and only defers
-// to this route's component (via `next`) when a third-party client needs the
-// signed-in human to decide. The POST handler takes that decision. Both live
-// behind a dynamic import, so the Hydra-admin logic and its server-only env
-// never reach the client bundle; only `ConsentView` crosses the wire.
+// straight back to Hydra — and only defers to this route's component (via
+// `next`) when a third-party client needs the signed-in human to decide, or to
+// say why nobody can. The POST handler takes that decision. Both live behind a
+// dynamic import, so the Hydra-admin logic and its server-only env never reach
+// the client bundle; only `ConsentView` crosses the wire.
 export const Route = createFileRoute("/auth/consent")({
   server: {
     handlers: ({ createHandlers }) =>

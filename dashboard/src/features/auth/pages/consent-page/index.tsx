@@ -68,6 +68,7 @@ function consentErrorCopy(
     case "not_configured":
     case "headless_accept_failed":
     case "session_unavailable":
+    case "provider_unavailable":
       return {
         title: t("auth.consentUnavailableTitle"),
         subtitle: t("auth.consentUnavailableSubtitle"),
@@ -77,6 +78,7 @@ function consentErrorCopy(
         title: t("auth.consentWrongUserTitle"),
         subtitle: t("auth.consentWrongUserSubtitle"),
       };
+    case "expired":
     default:
       return {
         title: t("auth.consentExpiredTitle"),
@@ -221,6 +223,10 @@ function ConsentError({
   const { t } = useTranslations();
   const switchAccount = useSwitchAccount(error?.switchAccountUrl);
   const { title, subtitle } = consentErrorCopy(error, t);
+  // The challenge may still be live, so the same URL can answer.
+  const canRetry =
+    error?.errorCode === "session_unavailable" ||
+    error?.errorCode === "provider_unavailable";
   return (
     <AuthPageShell title={title} subtitle={subtitle}>
       {!loading && (
@@ -228,8 +234,7 @@ function ConsentError({
           <Button asChild variant="outline">
             <a href="/">{t("common.goHome")}</a>
           </Button>
-          {/* The challenge is still live, so the same URL can answer. */}
-          {error?.errorCode === "session_unavailable" && (
+          {canRetry && (
             <Button onClick={() => window.location.reload()}>
               {t("common.tryAgain")}
             </Button>
@@ -269,6 +274,17 @@ export default function ConsentPage() {
   useEffect(() => {
     if (needsDocumentLoad) window.location.replace(window.location.href);
   }, [needsDocumentLoad]);
+
+  // Back can restore this page from the browser's cache as it was left, which
+  // after a decision is with its buttons spent. The handler knows what became of
+  // the request.
+  useEffect(() => {
+    const onShow = (event: PageTransitionEvent) => {
+      if (event.persisted) window.location.reload();
+    };
+    window.addEventListener("pageshow", onShow);
+    return () => window.removeEventListener("pageshow", onShow);
+  }, []);
 
   if (!consent) {
     return <ConsentError error={consentError} loading={needsDocumentLoad} />;

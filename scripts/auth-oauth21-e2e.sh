@@ -67,6 +67,11 @@
 # whose browser has since signed in as somebody else answers its form with the
 # wrong-account page, which has the same switch.
 #
+# Leg extra/old: Approve or Deny on a consent page that is no longer current. A
+# request this browser has answered, or one Hydra does not know, ends on
+# "Authorization expired"; signed out and in again as the same account, the page
+# comes back and its next decision counts.
+#
 # Leg extra/wider: a remembered approval skips the page only for what it covers;
 # anything wider is asked again, is listed under Connected Agents, and stays
 # listed for as long as its tokens refresh (docs/ADR012-auth.md §7).
@@ -1000,6 +1005,42 @@ final="$(consent_decide approve "$JAR_SWITCH" "$MOBILE_REDIRECT")"
 [ "$(qparam "$final" state)" = "state-wrong" ] && [ -n "$(qparam "$final" code)" ] ||
   { echo "error: approve did not reach the app's callback with its state: $final" >&2; exit 1; }
 echo "  ✓ a choice before Approve; signed out, an empty form; the second account's token at the app's callback with its state; the wrong-account page switches back"
+
+echo "-> extra/old Approve or Deny on a consent page that is no longer current..."
+# Hydra goes on answering for a used request until it expires, 30 minutes, and
+# only the app would hear that the second decision was refused.
+JAR_OLD="$TMP/old.jar"
+dashboard_sign_in "$JAR_OLD"
+expect_expired() { # url what
+  expect_at "$DASH/auth/consent" "$1" "$2 did not end on the consent page"
+  grep -q "Authorization expired" "$TMP/page.html" && grep -q "Start the connection again from the app" "$TMP/page.html" &&
+    [ -z "$(form_field csrf_token)" ] || { echo "error: $2 did not end on the page that says to start again" >&2; exit 1; }
+}
+# The second round is one Hydra marks skippable, and never lists once approved.
+for decision in approve deny; do
+  final="$(agent_authorize bex-mobile "$MOBILE_REDIRECT" "$MOBILE_SCOPE" state-old "$JAR_OLD" "&audience=$RESOURCE")"
+  expect_at "$DASH/auth/consent" "$final" "the authorization did not stop at the consent page"
+  sign_out "$JAR_OLD"
+  session_sign_in "$JAR_OLD"
+  final="$(consent_decide "$decision" "$JAR_OLD" "$MOBILE_REDIRECT")"
+  expect_at "$DASH/auth/consent" "$final" "$decision, after signing out and in again, did not come back to the consent page"
+  grep -q "Something went wrong completing that" "$TMP/page.html" && [ -n "$(form_field csrf_token)" ] ||
+    { echo "error: that page does not say the decision did not count, or has no form" >&2; exit 1; }
+  cp "$TMP/page.html" "$TMP/old-page.html"
+  answered="$(consent_decide "$decision" "$JAR_OLD" "$MOBILE_REDIRECT")"
+  expect_at "$MOBILE_REDIRECT" "$answered" "the second $decision did not reach the app's callback"
+  case "$decision" in
+    approve) [ -n "$(qparam "$answered" code)" ] ;;
+    deny) [ "$(qparam "$answered" error)" = "access_denied" ] ;;
+  esac || { echo "error: the app did not get the $decision: $answered" >&2; exit 1; }
+  for again in approve deny; do
+    cp "$TMP/old-page.html" "$TMP/page.html" # Back
+    final="$(consent_decide "$again" "$JAR_OLD" "$MOBILE_REDIRECT")"
+    expect_expired "$final" "$again on a page already answered with $decision"
+  done
+done
+expect_expired "$(follow "$DASH/auth/consent?consent_challenge=unknown" "$JAR_OLD")" "a request Hydra does not know"
+echo "  ✓ a used page and an unknown request say to start again from the app; after a new sign-in the page comes back and counts"
 
 echo "-> extra/wider a remembered approval answers only for what it covers..."
 JAR_WIDER="$TMP/wider.jar"
