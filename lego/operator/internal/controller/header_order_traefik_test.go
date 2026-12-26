@@ -43,7 +43,9 @@ import (
 // first and Connection last. Every vary line reads its name in lower case,
 // an empty 204 carries Render's proxy's Content-Encoding, and the vary
 // Cloudflare adds to an answer the app encoded follows the app's fields
-// (w8-routine/528), which bex.16 fails. Opt-in: needs Docker.
+// (w8-routine/528), which bex.16 fails. An answer Cloudflare decodes leads
+// with Transfer-Encoding, and a HEAD's with no framing field
+// (w8-routine/531), which bex.19 fails. Opt-in: needs Docker.
 func TestHeaderOrderOnTheDeployedTraefik(t *testing.T) {
 	if os.Getenv("BEX_TRAEFIK_INTEGRATION") == "" {
 		t.Skip("set BEX_TRAEFIK_INTEGRATION=1 to read the header order of the deployed Traefik build's answers")
@@ -118,14 +120,16 @@ func TestHeaderOrderOnTheDeployedTraefik(t *testing.T) {
 		what, base, request string
 		want                []string
 	}{
+		// Chunked where Cloudflare decodes Render's proxy's Brotli, and
+		// with no framing field to a HEAD (w8-routine/531).
 		{"an app's JSON", tlsBase, request("GET /json HTTP/1.1", ""),
-			jsonAnswer(sized, slices.Concat([]string{"cf-cache-status"}, cookies, []string{"CF-RAY"})...)},
+			jsonAnswer(chunked, slices.Concat([]string{"cf-cache-status"}, cookies, []string{"CF-RAY"})...)},
 		{"an app's JSON, gzipped", tlsBase, request("GET /json HTTP/1.1", "Accept-Encoding: gzip\r\n"),
-			jsonAnswer(sized, slices.Concat([]string{"cf-cache-status"}, cookies, []string{"Content-Encoding", "CF-RAY"})...)},
+			jsonAnswer(chunked, slices.Concat([]string{"cf-cache-status"}, cookies, []string{"Content-Encoding", "CF-RAY"})...)},
 		{"an app's JSON to a browser", tlsBase, request("GET /json HTTP/1.1", "Accept-Encoding: gzip, deflate, br, zstd\r\n"),
 			jsonAnswer(sized, slices.Concat([]string{"Content-Encoding"}, cookies, []string{"cf-cache-status", "CF-RAY"})...)},
 		{"HEAD", tlsBase, request("HEAD /json HTTP/1.1", ""),
-			jsonAnswer(sized, slices.Concat(cookies, []string{"cf-cache-status", "CF-RAY"})...)},
+			jsonAnswer([]string{"Date", "Content-Type", "Connection"}, slices.Concat(cookies, []string{"cf-cache-status", "CF-RAY"})...)},
 		{"an image", tlsBase, request("GET /png HTTP/1.1", ""),
 			slices.Concat(sized, acao, []string{"Rndr-Id", "Server", "X-Render-Origin-Server", "cf-cache-status", "CF-RAY"})},
 		{"a 204", tlsBase, request("GET /204 HTTP/1.1", ""),

@@ -192,15 +192,17 @@ image:
   # Render's hosts give it, Cloudflare's lower-case accept-encoding on an
   # answer the app encoded, every vary line spelled in lower case, and an
   # empty 204 carries Render's proxy's Content-Encoding: br, an answer is
-  # gzipped only at the statuses Render's edge gzips, 200, 403 and 404, and
-  # an answer with a body and no type gets the type Go's server sniffs
+  # gzipped only at the statuses Render's edge gzips, 200, 403 and 404, an
+  # answer with a body and no type gets the type Go's server sniffs, and an
+  # answer of a type the edge compresses reaches a client that does not take
+  # Brotli with no length, chunked, as an app's answer of no length does
   # (docs/ADR022-tenant-isolation.md § The tenant edge's own Traefik build).
   # traefik-image.yml published this index as
-  # traefik-3.7.17-bex.19-81345da6e7a0. The chart uses the version before
+  # traefik-3.7.17-bex.20-19a216dadf8d. The chart uses the version before
   # `@` for its version checks and the digest for the pull.
   registry: ghcr.io
   repository: bex-co/bex-operator
-  tag: v3.7.17@sha256:11a81ddfcb8d46a5dd8b5a9f573dac64727f2dffd6308eac2a436fdf826effe9
+  tag: v3.7.17@sha256:523b2a12f001b1dc9f7b21106c849fc534f98b606021ec950a7aec57fb69d913
 # Access logs — the backend for bex-api's REQUEST logs (GET /v1/logs?type=request,
 # docs/ADR010-observability.md). JSON format so the log-shipper (log-shipper.yaml)
 # can parse each line into labels: ServiceName gives App attribution
