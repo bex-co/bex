@@ -1,6 +1,6 @@
 # w37 · m990 — An MCP request without a session, `DELETE`, `GET` and a selected workspace's edge cases answer as Render's server does
 
-**Worker:** worker37 **Goal:** the four session answers w37/m946 left different from `render-oss/render-mcp-server` (mark3labs/mcp-go v1.4.0) match it: a POST other than `initialize` with no `Mcp-Session-Id` answers 404 `Invalid session ID` once production shows who would break, `DELETE` answers 200 and the standalone `GET` opens an event stream, `get_metrics` with a workspace selected reads a resource in another of the caller's workspaces, and a selection the caller can no longer act in answers the tool's own error. **Status:** blocked (t001–t004 done: t002 and t003 in `6784c34514`, t001's count and t004 in `70a3eb8b4a`; t005 waits for a pin that carries `70a3eb8b4a` and for 2026-12-25T09:13Z)
+**Worker:** worker37 **Goal:** the four session answers w37/m946 left different from `render-oss/render-mcp-server` (mark3labs/mcp-go v1.4.0) match it: a POST other than `initialize` with no `Mcp-Session-Id` answers 404 `Invalid session ID` once production shows who would break, `DELETE` answers 200 and the standalone `GET` opens an event stream, `get_metrics` with a workspace selected reads a resource in another of the caller's workspaces, and a selection the caller can no longer act in answers the tool's own error. **Status:** todo (t001–t004 done: t002 and t003 in `6784c34514`, t001's count and t004 in `70a3eb8b4a`; t005 next)
 
 ## Tasks (in order)
 
@@ -60,6 +60,14 @@ Total: **9 tasks, ~6h30m**, plus t001's counting window before t004.
 - **Remaining gate:** none that needs a person. t005 waits for a production pin that carries t004's commit and for 2026-12-25T09:13Z.
 - **Next:** t005's walk, with the counter's seven days (t005 step 4), then t006–t009.
 - **Parked again** (2026-12-21): t004 shipped in `70a3eb8b4a`, so the milestone waits for a production pin that carries it and for 2026-12-25T09:13Z.
+
+### 2026-12-26: the gate cleared; t005's walk and the counter's seven days next
+
+- **Affected:** t005–t009.
+- **Source:** verified evidence. Production pin `bcce2314e232` (`53562fa34a`, 2026-12-25T20:37Z) carries `70a3eb8b4a` (`git merge-base --is-ancestor 70a3eb8b4a bcce2314e232`), as every pin from `882ad4b76eee` (`3e3347e944`, 2026-12-22T04:52Z) on did, and 2026-12-25T09:13Z has passed (read at 2026-12-26T00:42Z).
+- **Chosen:** no change of scope or of the 2026-12-21 decisions. t005 reads the counter from 2026-12-18T09:13:51Z to its walk, split at the first rollout of `882ad4b76eee`.
+- **Remaining gate:** none.
+- **Next:** t005's walk as the QA user and the counter's seven days (t005 step 4), then t006–t009.
 
 ## Evidence
 
