@@ -110,7 +110,16 @@ func (b *buildTail) expect(want string) {
 			b.t.Fatalf("next line = %q, want %q", got, want)
 		}
 	case err := <-b.done:
-		b.t.Fatalf("tail ended (%v) before %q", err, want)
+		// The tail's lines come before its end, also for a test that looks late.
+		select {
+		case got := <-b.got:
+			b.done <- err
+			if got != want {
+				b.t.Fatalf("next line = %q, want %q", got, want)
+			}
+		default:
+			b.t.Fatalf("tail ended (%v) before %q", err, want)
+		}
 	case <-time.After(5 * time.Second):
 		b.t.Fatalf("no %q within 5s", want)
 	}
