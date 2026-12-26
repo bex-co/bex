@@ -406,19 +406,19 @@ func TestScopedAPIKeyActionCapabilitiesProjections(t *testing.T) {
 	t.Run("keyValueActions", func(t *testing.T) {
 		allKV := map[string]bool{
 			core.ActionSuspend: true, core.ActionResume: true,
-			core.ActionViewConnectionInfo: true, core.ActionUpdateIPAllowList: true, core.ActionDelete: true,
+			core.ActionViewConnectionInfo: true, core.ActionUpdateIPAllowList: true, core.ActionEnableInternalAuth: true, core.ActionDelete: true,
 		}
 		noneKV := map[string]bool{
 			core.ActionSuspend: false, core.ActionResume: false,
-			core.ActionViewConnectionInfo: false, core.ActionUpdateIPAllowList: false, core.ActionDelete: false,
+			core.ActionViewConnectionInfo: false, core.ActionUpdateIPAllowList: false, core.ActionEnableInternalAuth: false, core.ActionDelete: false,
 		}
 		manageOnlyKV := map[string]bool{
 			core.ActionSuspend: true, core.ActionResume: true,
-			core.ActionViewConnectionInfo: false, core.ActionUpdateIPAllowList: true, core.ActionDelete: true,
+			core.ActionViewConnectionInfo: false, core.ActionUpdateIPAllowList: true, core.ActionEnableInternalAuth: true, core.ActionDelete: true,
 		}
 		connOnlyKV := map[string]bool{
 			core.ActionSuspend: false, core.ActionResume: false,
-			core.ActionViewConnectionInfo: true, core.ActionUpdateIPAllowList: false, core.ActionDelete: false,
+			core.ActionViewConnectionInfo: true, core.ActionUpdateIPAllowList: false, core.ActionEnableInternalAuth: false, core.ActionDelete: false,
 		}
 		roKey := newScopedKey("k-ro2-kv", "deploys:read", "postgres:read", "key_value:read", "env_groups:read")
 		assertOutcomes(t, "key_value:read", queryActions(t, roKey, "keyValueActions", "id", kv.Name), noneKV)

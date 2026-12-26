@@ -207,7 +207,7 @@ func TestProtectedKeyValueRefusalOverREST(t *testing.T) {
 // which a protected environment keeps to Admins as it keeps the IP rules
 // (w36/m982 t002). Before, a Developer enabled it, dropping every open
 // unauthenticated connection of the environment's services. The dashboard's
-// control reads the projection's update_ip_allow_list row, so the row and the
+// control reads the projection's enable_internal_auth row, so the row and the
 // verb must agree for every role.
 func TestProtectedKeyValueInternalAuthNeedsAnAdmin(t *testing.T) {
 	roles := []struct {
@@ -224,7 +224,7 @@ func TestProtectedKeyValueInternalAuthNeedsAnAdmin(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				row := actionByID(t, acts, core.ActionUpdateIPAllowList)
+				row := actionByID(t, acts, core.ActionEnableInternalAuth)
 				_, err = svc.EnableInternalAuth(ctx, "red-cache")
 				if (row.Outcome == core.DecisionAllowed) != (err == nil) {
 					t.Fatalf("projection %+v and EnableInternalAuth error %v disagree", row, err)
