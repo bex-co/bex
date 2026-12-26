@@ -418,6 +418,37 @@ func TestTTLCacheEvictionDuringALoadKeepsItsValueOut(t *testing.T) {
 	}
 }
 
+// An eviction of another key while a load runs leaves that load's value to
+// the cache: the sandbox ports proxy deletes and reloads each open port's key
+// every 2 s, side by side, and a cache-wide guard cached almost none of them.
+func TestTTLCacheEvictionOfAnotherKeyDuringALoadKeepsItsValue(t *testing.T) {
+	for name, evict := range map[string]func(*TTLCache[int]){
+		"Delete":      func(c *TTLCache[int]) { c.Delete("other") },
+		"DeleteKeyIf": func(c *TTLCache[int]) { c.DeleteKeyIf(func(k string) bool { return k == "other" }) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := NewTTLCache[int]()
+			entered, release := make(chan struct{}), make(chan struct{})
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				_, _ = c.Load(context.Background(), "k", time.Minute, func(context.Context) (int, error) {
+					close(entered)
+					<-release
+					return 1, nil
+				})
+			}()
+			<-entered
+			evict(c)
+			close(release)
+			<-done
+			if v, ok := c.Get("k"); !ok || v != 1 {
+				t.Fatalf("Get(k) = %d, %v after an eviction of another key during its load, want the load's 1", v, ok)
+			}
+		})
+	}
+}
+
 // One caller giving up must not fail the callers sharing its flight: the load
 // runs detached from every caller's context, and the one whose own context
 // ended returns promptly with its own error.

@@ -883,9 +883,10 @@ type TTLCache[V any] struct {
 	mu     sync.Mutex
 	m      map[string]ttlEntry[V]
 	flight singleflight.Group
-	// evictions counts Delete, DeleteIf and DeleteKeyIf calls: a load that
-	// began before one does not cache its value.
-	evictions uint64
+	// loading holds each key whose load runs (one at a time: the flight); an
+	// eviction that matches it removes it, and a load whose key is gone by
+	// the time it ends does not cache its value.
+	loading map[string]struct{}
 }
 
 type ttlEntry[V any] struct {
@@ -907,6 +908,11 @@ func (c *TTLCache[V]) now() time.Time {
 func (c *TTLCache[V]) Get(key string) (V, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	return c.getLocked(key)
+}
+
+// getLocked is Get with c.mu held.
+func (c *TTLCache[V]) getLocked(key string) (V, bool) {
 	e, ok := c.m[key]
 	if !ok {
 		var zero V
@@ -963,24 +969,28 @@ func (c *TTLCache[V]) Load(ctx context.Context, key string, ttl time.Duration, l
 // loadMissed answers a caller that missed the cache. A caller that missed it
 // while another's load ran, and reaches the flight only after that load
 // ended, takes the value it cached rather than loading again; an entry
-// evicted in between is gone, so it loads. A load that an eviction overtakes
-// answers its callers and caches nothing, so the cache never answers from a
-// load older than the eviction.
+// evicted in between is gone, so it loads. A load that an eviction of its key
+// overtakes answers its callers and caches nothing, so the cache never answers
+// from a load older than the eviction; an eviction of other keys leaves it be.
 func (c *TTLCache[V]) loadMissed(ctx context.Context, key string, ttl time.Duration, load func(context.Context) (V, error)) (V, error) {
 	return SingleFlight(ctx, &c.flight, key, func(ctx context.Context) (V, error) {
-		if v, ok := c.Get(key); ok {
+		c.mu.Lock()
+		if v, ok := c.getLocked(key); ok {
+			c.mu.Unlock()
 			return v, nil
 		}
-		c.mu.Lock()
-		before := c.evictions
+		if c.loading == nil {
+			c.loading = map[string]struct{}{}
+		}
+		c.loading[key] = struct{}{}
 		c.mu.Unlock()
 		v, err := load(ctx)
-		if err == nil {
-			c.mu.Lock()
-			if c.evictions == before {
-				c.put(key, v, c.now().Add(ttl))
-			}
-			c.mu.Unlock()
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		_, current := c.loading[key]
+		delete(c.loading, key)
+		if err == nil && current {
+			c.put(key, v, c.now().Add(ttl))
 		}
 		return v, err
 	})
@@ -993,7 +1003,7 @@ func (c *TTLCache[V]) loadMissed(ctx context.Context, key string, ttl time.Durat
 func (c *TTLCache[V]) Delete(key string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.evictions++
+	delete(c.loading, key)
 	delete(c.m, key)
 }
 
@@ -1003,7 +1013,7 @@ func (c *TTLCache[V]) Delete(key string) {
 func (c *TTLCache[V]) DeleteIf(match func(V) bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.evictions++
+	clear(c.loading) // a value still loading cannot be matched: none of them caches
 	for key, entry := range c.m {
 		if match(entry.v) {
 			delete(c.m, key)
@@ -1018,7 +1028,11 @@ func (c *TTLCache[V]) DeleteIf(match func(V) bool) {
 func (c *TTLCache[V]) DeleteKeyIf(match func(string) bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.evictions++
+	for key := range c.loading {
+		if match(key) {
+			delete(c.loading, key)
+		}
+	}
 	for key := range c.m {
 		if match(key) {
 			delete(c.m, key)
