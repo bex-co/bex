@@ -57,6 +57,11 @@ const signedOutGraphQLBodyLimit = 4 << 10
 // up dozens of tokens.
 const signedOutGraphQLPreviews = 2
 
+// signedOutGraphQLValueBytes is the most argument and default values one
+// signed-out document may write out: a token for each preview, with room. The
+// dashboard passes its token as a variable.
+const signedOutGraphQLValueBytes = 256
+
 // signedOutGraphQLRootFields are the root fields a signed-out document may
 // select.
 var signedOutGraphQLRootFields = map[string]bool{
@@ -123,7 +128,8 @@ func (s *Server) signedOutGraphQLHandler(schema graphql.Schema, gated http.Handl
 // signedOutInvitePreviewDocument parses body's document and admits it only
 // when it is one query operation, with no fragments, whose root selects
 // nothing but the invite previews (at most signedOutGraphQLPreviews of them)
-// and __typename.
+// and __typename, and which keeps to the query budgets of graphql_cost.go
+// (signedOutGraphQLValueBytes of its values).
 func signedOutInvitePreviewDocument(body graphqlRequestBody) (*ast.Document, bool) {
 	if checkGraphQLText(body.Query) != nil {
 		return nil, false
@@ -146,5 +152,12 @@ func signedOutInvitePreviewDocument(body graphqlRequestBody) (*ast.Document, boo
 			previews++
 		}
 	}
-	return doc, previews > 0 && previews <= signedOutGraphQLPreviews
+	if previews == 0 || previews > signedOutGraphQLPreviews {
+		return nil, false
+	}
+	budget := &gqlBudget{valueBytes: gqlMaxRequestValueBytes - signedOutGraphQLValueBytes}
+	if validateGraphQLComplexityParsed(nil, []*ast.OperationDefinition{op}, budget) != nil {
+		return nil, false
+	}
+	return doc, true
 }

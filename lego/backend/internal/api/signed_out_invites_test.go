@@ -28,6 +28,8 @@ import (
 	"time"
 
 	"github.com/graphql-go/graphql"
+	"github.com/graphql-go/graphql/gqlerrors"
+	"github.com/graphql-go/graphql/language/visitor"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/members"
@@ -84,12 +86,15 @@ func (signedOutInviteStore) GetOrganizationMember(context.Context, string, strin
 	return store.OrganizationMember{}, store.ErrNotFound
 }
 
-func signedOutServer(t *testing.T, limit *RateLimiter) http.Handler {
+// signedOutServer is the composed server; rules, when given, stand in for
+// graphql-go's validation rules.
+func signedOutServer(t *testing.T, limit *RateLimiter, rules ...graphql.ValidationRuleFn) http.Handler {
 	t.Helper()
 	base := &core.Base{Client: fakeClient(), Namespace: "default", Authz: &fakeChecker{allow: true}}
 	srv := NewServer(base, Deps{MembersStore: signedOutInviteStore{}, Identities: metadataIdentities{}})
 	srv.HydraAdminURL = fakeHydraURL(t)
 	srv.RateLimiter = limit
+	srv.gqlValidationRules = rules
 	return buildHandler(t, srv)
 }
 
@@ -204,6 +209,77 @@ func TestOnlyTheInvitePreviewsAnswerWithoutACredential(t *testing.T) {
 	} {
 		if rec := do(t, h, route[0], route[1], "", fmt.Sprintf(`{"token":%q}`, signedOutWSToken)); rec.Code != http.StatusUnauthorized && rec.Code != http.StatusMethodNotAllowed {
 			t.Errorf("%s %s without a credential = %d %.200s, want 401", route[0], route[1], rec.Code, rec.Body)
+		}
+	}
+}
+
+// TestInvitePreviewDocumentsKeepToTheQueryBudgets: a document past any query
+// budget of graphql_cost.go is no invite preview, so the gate answers it,
+// before graphql-go reads it. Each document fills the body limit. The sign-up
+// page's own documents, as Apollo sends them, are answered.
+func TestInvitePreviewDocumentsKeepToTheQueryBudgets(t *testing.T) {
+	validated := false
+	h := signedOutServer(t, nil, func(ctx *graphql.ValidationContext) *graphql.ValidationRuleInstance {
+		validated = true
+		ctx.ReportError(gqlerrors.NewFormattedError("validated"))
+		return &graphql.ValidationRuleInstance{VisitorOpts: &visitor.VisitorOptions{}}
+	})
+	// fill is a document of pre, then open n times, then shut n times, then
+	// post, for the largest n whose request body keeps to the limit.
+	fill := func(pre string, open func(i int) string, shut, post string) string {
+		body, opened := "", ""
+		for n := 0; ; n++ {
+			opened += open(n)
+			next := signedOutGQL(pre+opened+strings.Repeat(shut, n+1)+post, nil)
+			if len(next) > signedOutGraphQLBodyLimit {
+				return body
+			}
+			body = next
+		}
+	}
+	same := func(s string) func(int) string { return func(int) string { return s } }
+	numbered := func(format string) func(int) string {
+		return func(i int) string { return fmt.Sprintf(format, i) }
+	}
+	const fields, end = "{workspaceInvitePreview(token:1){a ", "}}"
+	const token, tokenEnd = "{workspaceInvitePreview(token:", "){workspaceName}}"
+	for name, body := range map[string]string{
+		"nested inline fragments":             fill(fields, same("...{a "), "}", end),
+		"nested inline fragments, arguments":  fill(fields, same("a(b:[[[[1]]]])...{a "), "}", end),
+		"nested fields":                       fill(fields, same("a{a "), "}", end),
+		"different fields, one response name": fill(fields, numbered("a:f%d "), "", end),
+		"one field, different response names": fill(fields, numbered("f%d:a "), "", end),
+		"different fields and response names": fill(fields, numbered("a%[1]d:f%[1]d "), "", end),
+		"one field repeated":                  fill(fields, same("a "), "", end),
+		"__typename repeated":                 fill(fields, same("__typename "), "", end),
+		"__typename repeated at the root":     fill("{workspaceInvitePreview(token:1){a}", same(" __typename"), "", "}"),
+		"a long token":                        fill(token+`"`, same("x"), "", `"`+tokenEnd),
+		"a list":                              fill(token+"[", same("1 "), "", "]"+tokenEnd),
+		"a list of nested objects":            fill(token+"[", same("{a:{a:{a:{a:1}}}}"), "", "]"+tokenEnd),
+		"a long default value":                fill("query($a:String=[", same("[[[[1]]]]"), "", "]){workspaceInvitePreview(token:$a){workspaceName}}"),
+	} {
+		if len(body) > signedOutGraphQLBodyLimit || len(body) < signedOutGraphQLBodyLimit*9/10 {
+			t.Errorf("%s: the body is %d bytes, want it to fill the limit of %d", name, len(body), signedOutGraphQLBodyLimit)
+		}
+		validated = false
+		start := time.Now()
+		rec := do(t, h, http.MethodPost, "/graphql", "", body)
+		if took := time.Since(start); took > time.Second {
+			t.Errorf("%s: answered in %v, want under a second", name, took)
+		}
+		if rec.Code != http.StatusUnauthorized || validated {
+			t.Errorf("%s = %d %.200s (validated: %t), want the gate's 401", name, rec.Code, rec.Body, validated)
+		}
+	}
+
+	h = signedOutServer(t, nil)
+	for _, page := range []struct{ query, token, want string }{
+		{`query SignedOutWorkspaceInvite($token: String!) { workspaceInvitePreview(token: $token) { workspaceName __typename } }`, signedOutWSToken, `"workspaceName":"acme"`},
+		{`query SignedOutOrganizationInvite($token: String!) { organizationInvitePreview(token: $token) { organizationName __typename } }`, signedOutOrgToken, `"organizationName":"Acme Org"`},
+	} {
+		rec := do(t, h, http.MethodPost, "/graphql", "", signedOutGQL(page.query, map[string]any{"token": page.token}))
+		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), page.want) {
+			t.Errorf("%s = %d %s, want %s", page.query, rec.Code, rec.Body, page.want)
 		}
 	}
 }
