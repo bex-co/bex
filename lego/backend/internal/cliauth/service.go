@@ -42,7 +42,11 @@ const (
 
 	// MobileClientID is the permanent, secretless first-party native client
 	// provisioned by scripts/ops/auth-bootstrap-client.sh (ADR012 §8b).
-	MobileClientID   = core.MobileClientID
+	MobileClientID = core.MobileClientID
+
+	// DesktopClientID is bex Desktop's permanent, secretless client,
+	// provisioned by the same script.
+	DesktopClientID  = "bex-desktop"
 	deviceGrantType  = "urn:ietf:params:oauth:grant-type:device_code"
 	refreshGrantType = "refresh_token"
 	maxUpstreamBody  = 1 << 20
@@ -129,8 +133,9 @@ type Service struct {
 	// revocations (w4/m454). nil records neither: the grant report answers
 	// 503 and a revocation still advances its marker.
 	Access OAuthAccessRecorder
-	// SignOuts records a human's CLI or mobile logout as Render's LogoutEvent
-	// in each of their workspaces (w9/m452). nil records none.
+	// SignOuts records a human's logout from the CLI, bex Desktop or the mobile
+	// app as Render's LogoutEvent in each of their workspaces (w9/m452). nil
+	// records none.
 	SignOuts SignOutRecorder
 	// RateLimiter guards the three public device-flow routes (w4/m31/t002).
 	// nil (the New default) disables limiting — set post-construction from
@@ -375,8 +380,15 @@ func (s *Service) revoke(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// isPlatformHumanClient reports whether clientID is one of bex's own apps, whose
+// logout ends its grant here. They are the clients of the deployed registry
+// (BEX_OAUTH_PLATFORM_CLIENTS), written out because a local stack sets none.
 func isPlatformHumanClient(clientID string) bool {
-	return clientID == RenderCLIClientID || clientID == MobileClientID
+	switch clientID {
+	case RenderCLIClientID, MobileClientID, DesktopClientID:
+		return true
+	}
+	return false
 }
 
 func (s *Service) deviceGrant(w http.ResponseWriter, r *http.Request) {

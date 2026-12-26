@@ -28,6 +28,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"regexp"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -412,25 +413,30 @@ func (f *fakeRevoker) RevokeAPIKey(_ context.Context, _ string, id string) error
 	return f.err
 }
 
-// TestLogoutRevokesOnlyThePresentedGrant pins w8/037: `bex logout` on one
-// machine must not sign the same user's other CLI/mobile sessions out. The
+// TestLogoutRevokesOnlyThePresentedGrant pins w8/037: a sign-out on one machine
+// must not sign the same person's other CLI, Desktop or mobile sessions out. The
 // adapter revokes the presented token at Hydra's public RFC 7009 endpoint
 // (per grant) and never deletes the subject+client consent session.
 func TestLogoutRevokesOnlyThePresentedGrant(t *testing.T) {
-	for _, clientID := range []string{RenderCLIClientID, MobileClientID} {
+	for _, clientID := range []string{RenderCLIClientID, MobileClientID, DesktopClientID} {
 		t.Run(clientID, func(t *testing.T) {
+			// One person's grants on two devices, as Hydra holds them.
+			active := map[string]bool{"access-a": true, "access-other-device": true}
 			var form url.Values
 			hydra := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.Method != http.MethodPost || r.URL.Path != "/oauth2/revoke" {
-					t.Fatalf("unexpected Hydra request %s %s (logout must never touch sessions/consent)", r.Method, r.URL.Path)
+					t.Errorf("unexpected Hydra request %s %s (logout must never touch sessions/consent)", r.Method, r.URL.Path)
 				}
 				if got := r.Header.Get("Content-Type"); got != "application/x-www-form-urlencoded" {
-					t.Fatalf("content type = %q", got)
+					t.Errorf("content type = %q", got)
 				}
 				if err := r.ParseForm(); err != nil {
-					t.Fatal(err)
+					t.Error(err)
 				}
 				form = r.PostForm
+				if form.Get("client_id") == clientID {
+					delete(active, form.Get("token"))
+				}
 				w.WriteHeader(http.StatusOK)
 			}))
 			defer hydra.Close()
@@ -441,6 +447,8 @@ func TestLogoutRevokesOnlyThePresentedGrant(t *testing.T) {
 				invalidated = token
 				invalidatedIdentity = identity
 			})
+			recorded := &signOuts{}
+			svc.SignOuts = recorded
 			id := core.Identity{Subject: "kratos-user-a", Method: "oauth2", ClientID: clientID, Human: true}
 			req := httptest.NewRequest(http.MethodPost, "/v1/oauth/revoke", nil)
 			req.Header.Set("Authorization", "Bearer access-a")
@@ -454,10 +462,36 @@ func TestLogoutRevokesOnlyThePresentedGrant(t *testing.T) {
 			if form.Get("token") != "access-a" || form.Get("client_id") != clientID || len(form) != 2 {
 				t.Fatalf("revoke form = %v", form)
 			}
+			if active["access-a"] || !active["access-other-device"] {
+				t.Fatalf("still active at Hydra = %v, want the other device's token only", active)
+			}
 			if invalidated != "access-a" || invalidatedIdentity != id {
 				t.Fatalf("invalidated=%q identity=%+v", invalidated, invalidatedIdentity)
 			}
+			if len(recorded.subjects) != 1 || recorded.subjects[0] != id.Subject {
+				t.Fatalf("sign-outs recorded for %v, want one for %s", recorded.subjects, id.Subject)
+			}
 		})
+	}
+}
+
+// The clients that may sign out here are written in this package, and the
+// deployed registry is what makes a client bex's own: each app listed there
+// must be able to end its session.
+func TestEveryAppInTheDeployedRegistryCanSignOut(t *testing.T) {
+	const manifest = "../../../../lego/operator/config/api/deployment.yaml"
+	src, err := os.ReadFile(manifest)
+	if err != nil {
+		t.Fatalf("read deployment.yaml: %v", err)
+	}
+	m := regexp.MustCompile(`- name: BEX_OAUTH_PLATFORM_CLIENTS\s+value: (\S+)`).FindSubmatch(src)
+	if m == nil {
+		t.Fatalf("BEX_OAUTH_PLATFORM_CLIENTS not found in %s", manifest)
+	}
+	for clientID := range strings.SplitSeq(string(m[1]), ",") {
+		if !isPlatformHumanClient(clientID) {
+			t.Errorf("%s is in the registry, and POST /v1/oauth/revoke refuses it", clientID)
+		}
 	}
 }
 
@@ -765,9 +799,9 @@ func (s *signOuts) RecordSignOut(_ context.Context, subject, method string) erro
 	return s.err
 }
 
-// A human's CLI or mobile logout is Render's LogoutEvent (w9/m452): one report
-// once Hydra revoked the grant, none when Hydra refused it or for an API key's
-// self-revocation, and a failed audit never fails the logout.
+// A human's logout from one of bex's apps is Render's LogoutEvent (w9/m452):
+// one report once Hydra revoked the grant, none when Hydra refused it or for an
+// API key's self-revocation, and a failed audit never fails the logout.
 func TestLogoutRecordsTheSignOut(t *testing.T) {
 	status := http.StatusOK
 	hydra := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(status) }))

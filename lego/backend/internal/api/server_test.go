@@ -399,7 +399,13 @@ func TestRenderCLIDeviceRateLimitPrecedesBodyLimit(t *testing.T) {
 	}
 }
 
-func TestRenderCLILogoutImmediatelyInvalidatesCachedAccessToken(t *testing.T) {
+func TestLogoutImmediatelyInvalidatesCachedAccessToken(t *testing.T) {
+	for _, clientID := range []string{cliauth.RenderCLIClientID, cliauth.DesktopClientID} {
+		t.Run(clientID, func(t *testing.T) { testLogoutInvalidates(t, clientID) })
+	}
+}
+
+func testLogoutInvalidates(t *testing.T, clientID string) {
 	// Two devices of one human: grant A holds testToken plus the access token
 	// it rotated from ("previous-token"); grant B is another machine. Hydra's
 	// RFC 7009 revoke kills a whole grant by request ID, never another one.
@@ -413,14 +419,14 @@ func TestRenderCLILogoutImmediatelyInvalidatesCachedAccessToken(t *testing.T) {
 		grant, known := grantOf[r.PostForm.Get("token")]
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"active": known && !revokedGrants[grant],
-			"sub":    "human-a", "client_id": cliauth.RenderCLIClientID,
+			"sub":    "human-a", "client_id": clientID,
 			"scope": "openid offline_access bex.read bex.write bex.sensitive",
 		})
 	}))
 	defer admin.Close()
 	public := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_ = r.ParseForm()
-		if r.Method != http.MethodPost || r.URL.Path != "/oauth2/revoke" || r.PostForm.Get("client_id") != cliauth.RenderCLIClientID {
+		if r.Method != http.MethodPost || r.URL.Path != "/oauth2/revoke" || r.PostForm.Get("client_id") != clientID {
 			t.Fatalf("unexpected public request %s %s %v", r.Method, r.URL.Path, r.PostForm)
 		}
 		revokedGrants[grantOf[r.PostForm.Get("token")]] = true
