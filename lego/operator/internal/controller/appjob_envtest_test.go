@@ -169,6 +169,7 @@ var _ = Describe("One-off jobs (AppJob)", func() {
 		Expect(pod.Labels).To(HaveKeyWithValue(appv1alpha1.LabelComponent, appv1alpha1.ComponentJob))
 		Expect(pod.Labels).To(HaveKeyWithValue(labelApp, f.app.Name))
 		Expect(pod.Labels).NotTo(HaveKey(labelAppID), "the service's Services select bex.co/app-id")
+		Expect(pod.Labels).To(HaveKeyWithValue(execution.LabelAppUID, string(f.app.UID)), "what bex-api ties the pod's Managed OIDC tokens to")
 		Expect(pod.Labels).NotTo(HaveKey(labelRevision))
 		Expect(kj.Labels).NotTo(HaveKey(labelApp), "cron history and preemption list Jobs by app.bex.co/app")
 		Expect(*kj.Spec.ActiveDeadlineSeconds).To(Equal(int64(30 * 24 * 60 * 60)))
@@ -376,6 +377,7 @@ var _ = Describe("One-off jobs (AppJob)", func() {
 			Expect(pod.Labels).To(HaveKeyWithValue(execution.LabelPrivateNetwork, execution.PrivateNetworkSendOnly))
 			Expect(pod.Labels).To(HaveKeyWithValue(appv1alpha1.LabelJob, id))
 			Expect(pod.Labels).NotTo(HaveKey(labelAppID), "the service's Services select bex.co/app-id")
+			Expect(pod.Labels).To(HaveKeyWithValue(execution.LabelAppUID, string(f.app.UID)), "what bex-api ties the pod's Managed OIDC tokens to")
 			Expect(*kj.Spec.ActiveDeadlineSeconds).To(Equal(int64(24 * 60 * 60)))
 			Expect(*kj.Spec.BackoffLimit).To(BeZero())
 

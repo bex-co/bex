@@ -169,8 +169,10 @@ func (h *PodTokens) files(r *http.Request) (map[string][]byte, error) {
 	case err != nil:
 		return nil, refuse(http.StatusServiceUnavailable, "reading App %s/%s: %v", namespace, appName, err)
 	}
-	if uid, set := pod.Labels[appv1alpha1.LabelAppUID]; set && uid != string(app.UID) {
-		return nil, refuse(http.StatusForbidden, "pod %s/%s belongs to an earlier App named %s", namespace, podName, appName)
+	current := &appv1alpha1.App{ObjectMeta: app.ObjectMeta}
+	if !isPodOf(&pod, current) {
+		return nil, refuse(http.StatusForbidden, "pod %s/%s is not a pod of the current App %s: %s or %s names another App, or it carries neither",
+			namespace, podName, appName, appv1alpha1.LabelAppUID, core.LabelAppID)
 	}
 	// Below Pro, without an issuer or for a service being deleted: the pod
 	// keeps what it holds, as a downgraded release's pods keep only
@@ -179,7 +181,7 @@ func (h *PodTokens) files(r *http.Request) (map[string][]byte, error) {
 		return nil, errWithheld
 	}
 
-	files, _, err := signGrants(h.Issuer.Mint, subjectOf(&appv1alpha1.App{ObjectMeta: app.ObjectMeta}), grantsOf(decision, decision.MountedProviders(), false))
+	files, _, err := signGrants(h.Issuer.Mint, subjectOf(current), grantsOf(decision, decision.MountedProviders(), false))
 	switch {
 	case errors.Is(err, oidcissuer.ErrNotLoaded), errors.Is(err, oidcissuer.ErrStale), errors.Is(err, oidcissuer.ErrNoSigningKey):
 		return nil, refuse(http.StatusServiceUnavailable, "signing %s's tokens: %v", appName, err)
@@ -187,6 +189,20 @@ func (h *PodTokens) files(r *http.Request) (map[string][]byte, error) {
 		return nil, fmt.Errorf("signing %s/%s's tokens: %w", namespace, appName, err)
 	}
 	return files, nil
+}
+
+// isPodOf reports whether pod's labels tie it to app itself, not only to app's
+// name, which outlives an App. The operator labels an instance and a cron run
+// with the service's id, a job, shell, pre-deploy or initial deploy hook pod
+// with the App's uid (it may not carry the id, which the service's Services
+// select on), and an instance or run under a widened container policy with
+// both. So a pod needs one of the two, and each it carries must be app's.
+func isPodOf(pod *corev1.Pod, app *appv1alpha1.App) bool {
+	uid, hasUID := pod.Labels[appv1alpha1.LabelAppUID]
+	id, hasID := pod.Labels[core.LabelAppID]
+	return (hasUID || hasID) &&
+		(!hasUID || uid == string(app.UID)) &&
+		(!hasID || id == core.AppIncarnationID(app))
 }
 
 // podDecision is the decision pod's one volume of the driver records.

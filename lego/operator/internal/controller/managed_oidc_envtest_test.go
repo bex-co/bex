@@ -34,6 +34,7 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
+	"github.com/bex-co/bex/lego/operator/internal/execution"
 	"github.com/bex-co/bex/lego/operator/internal/predeploy"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
@@ -843,6 +844,7 @@ var _ = Describe("Managed OIDC token mounts (w2/m477)", func() {
 		Expect(k8sClient.Get(ctx, types.NamespacedName{Name: appv1alpha1.CronJobName(nn.Name), Namespace: nn.Namespace}, cron)).To(Succeed())
 		Expect(expectMountedProviders(cron.Spec.JobTemplate.Spec.Template.Spec, nn.Name, map[string]string{oidcFileEnv: "aws.jwt", atlasFileEnv: "mongodb-atlas.jwt"})).
 			To(HaveKeyWithValue("mongodbAtlasAudience", "mongodb-atlas-prod"))
+		Expect(cron.Spec.JobTemplate.Spec.Template.Labels).To(HaveKeyWithValue(labelAppID, nn.Name), "bex-api answers a run whose labels name its App")
 		// The template compares equal to itself on the next pass: nothing churns.
 		before := cron.Spec.JobTemplate.Spec.Template.DeepCopy()
 		passN(nn)
@@ -927,6 +929,7 @@ var _ = Describe("Managed OIDC token mounts (w2/m477)", func() {
 			Name: predeploy.JobName(nn.Name, appv1alpha1.BuildRevision(release)), Namespace: nn.Namespace,
 		}, job)).To(Succeed(), "the release's pre-deploy step started")
 		expectMountedProviders(job.Spec.Template.Spec, nn.Name, map[string]string{oidcFileEnv: "aws.jwt", atlasFileEnv: "mongodb-atlas.jwt"})
+		Expect(job.Spec.Template.Labels).To(HaveKeyWithValue(execution.LabelAppUID, string(envtestApp(nn).UID)), "bex-api answers a step whose labels name its App")
 		// The decision is on the App before the step's pod can start, so
 		// bex-api's minter is woken while the pod waits for its token.
 		Expect(envtestApp(nn).Status.ManagedOIDC.Mounted()).To(Equal([]string{"aws", "mongodb-atlas"}))

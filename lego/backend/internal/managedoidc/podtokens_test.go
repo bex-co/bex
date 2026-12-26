@@ -39,6 +39,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
+	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/oidcissuer"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
@@ -212,6 +213,56 @@ func TestAPodsGCPAndAtlasFilesComeFromItsOwnVolume(t *testing.T) {
 	}
 }
 
+// TestEveryPodKindOfTheCurrentAppGetsItsTokens: a pod names its App by the
+// labels the operator gives its kind (appPodLabels, reconcileCronJob,
+// appJobPodLabels and predeploy.Job in lego/operator), and each kind is
+// answered. A refused first answer keeps the pod from starting.
+func TestEveryPodKindOfTheCurrentAppGetsItsTokens(t *testing.T) {
+	const uid, crn = "uid-web", "crn-d0ibji4funbc73fd4h30"
+	web, cron := optedIn("web", srvA), optedIn("nightly", crn)
+	// A rename changes the public name alone.
+	renamed := optedIn("renamed", srvA)
+	renamed.Labels[core.LabelServiceName] = "another-name"
+	// The projector re-creates a lost App from its row under the same id.
+	recreated := optedIn("recreated", srvA)
+	recreated.UID = "uid-a-later-one"
+	objects := []client.Object{web, cron, renamed, recreated}
+
+	pods := map[string]*corev1.Pod{}
+	for name, tc := range map[string]struct {
+		app    string
+		labels map[string]string
+	}{
+		"strict-instance":    {"web", map[string]string{core.LabelAppID: srvA}},
+		"render-v1-instance": {"web", map[string]string{core.LabelAppID: srvA, appv1alpha1.LabelAppUID: uid}},
+		"strict-cron-run":    {"nightly", map[string]string{core.LabelAppID: crn}},
+		"render-v1-cron-run": {"nightly", map[string]string{core.LabelAppID: crn, appv1alpha1.LabelAppUID: "uid-nightly"}},
+		"job": {"web", map[string]string{appv1alpha1.LabelAppUID: uid,
+			appv1alpha1.LabelComponent: appv1alpha1.ComponentJob, appv1alpha1.LabelJob: "job-1", appv1alpha1.LabelEgressAppID: srvA}},
+		"shell": {"web", map[string]string{appv1alpha1.LabelAppUID: uid,
+			appv1alpha1.LabelComponent: appv1alpha1.ComponentJob, appv1alpha1.LabelJob: "shell-1", appv1alpha1.LabelEgressAppID: srvA}},
+		"pre-deploy": {"web", map[string]string{appv1alpha1.LabelAppUID: uid,
+			appv1alpha1.LabelPreDeploy: "web", appv1alpha1.LabelEgressAppID: srvA}},
+		"initial-deploy-hook": {"web", map[string]string{appv1alpha1.LabelAppUID: uid,
+			appv1alpha1.LabelPreDeploy: "web", appv1alpha1.LabelPreDeployStep: appv1alpha1.PreDeployStepInitialDeployHook}},
+		"instance-of-a-renamed-service":    {"renamed", map[string]string{core.LabelAppID: srvA, appv1alpha1.LabelAppUID: "uid-renamed"}},
+		"strict-instance-of-a-renamed-one": {"renamed", map[string]string{core.LabelAppID: srvA}},
+		"strict-instance-of-a-recreated":   {"recreated", map[string]string{core.LabelAppID: srvA}},
+	} {
+		pod := csiPod(name, tc.app, map[string]string{appv1alpha1.ManagedOIDCCSIProviders: "aws"})
+		pod.Labels = tc.labels
+		pod.Labels[appv1alpha1.LabelApp] = tc.app
+		pods[name], objects = pod, append(objects, pod)
+	}
+	f := newPodTokensFixture(t, objects...)
+	for name, pod := range pods {
+		f.review[name] = podBound(pod)
+		if w := f.ask(t, http.MethodPost, name); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "aws.jwt") {
+			t.Errorf("%s: answer %d %q, want 200 and its token", name, w.Code, w.Body.String())
+		}
+	}
+}
+
 // TestPodTokensRefusesWhatItCannotTieToAPod: each refusal has a status the
 // driver can tell apart, and none signs anything.
 func TestPodTokensRefusesWhatItCannotTieToAPod(t *testing.T) {
@@ -226,19 +277,28 @@ func TestPodTokensRefusesWhatItCannotTieToAPod(t *testing.T) {
 	stranger := csiPod("stranger", "missing", attrs)
 	earlier := csiPod("earlier", "web", attrs)
 	earlier.Labels[appv1alpha1.LabelAppUID] = "uid-an-earlier-web"
+	earlierStrict := csiPod("earlier-strict", "web", attrs)
+	earlierStrict.Labels = map[string]string{appv1alpha1.LabelApp: "web", core.LabelAppID: "srv-c185th5c2rvvnhbfiltg"}
+	// One label that is right does not make up for one that is not.
+	halfUID, halfID := csiPod("half-uid", "web", attrs), csiPod("half-id", "web", attrs)
+	halfUID.Labels[core.LabelAppID] = "srv-c185th5c2rvvnhbfiltg"
+	halfID.Labels[core.LabelAppID], halfID.Labels[appv1alpha1.LabelAppUID] = srvA, "uid-an-earlier-web"
+	nameOnly := csiPod("name-only", "web", attrs)
+	delete(nameOnly.Labels, appv1alpha1.LabelAppUID)
 	other := csiPod("other-sa", "web", attrs)
 	other.Spec.ServiceAccountName = "builder"
 	twice := csiPod("twice", "web", attrs)
 	twice.Spec.Volumes = append(twice.Spec.Volumes, twice.Spec.Volumes[0])
 	unknown := csiPod("unknown", "web", map[string]string{appv1alpha1.ManagedOIDCCSIProviders: "aws,azure"})
-	f := newPodTokensFixture(t, optedIn("web", srvA), pod, moved, plain, orphan, stranger, earlier, other, twice, unknown)
+	f := newPodTokensFixture(t, optedIn("web", srvA), pod, moved, plain, orphan, stranger, earlier, earlierStrict, halfUID, halfID, nameOnly, other, twice, unknown)
 
 	f.review["ok"] = podBound(pod)
 	f.review["gone"] = podBound(gone)
 	movedReview := podBound(moved)
 	movedReview.User.Extra[extraPodUID] = authenticationv1.ExtraValue{"uid-of-a-pod-that-left"}
 	f.review["moved"] = movedReview
-	for name, p := range map[string]*corev1.Pod{"plain": plain, "orphan": orphan, "stranger": stranger, "earlier": earlier, "other-sa": other, "twice": twice, "unknown": unknown} {
+	for name, p := range map[string]*corev1.Pod{"plain": plain, "orphan": orphan, "stranger": stranger, "earlier": earlier, "earlier-strict": earlierStrict,
+		"half-uid": halfUID, "half-id": halfID, "name-only": nameOnly, "other-sa": other, "twice": twice, "unknown": unknown} {
 		f.review[name] = podBound(p)
 	}
 	elsewhere := podBound(pod)
@@ -266,6 +326,10 @@ func TestPodTokensRefusesWhatItCannotTieToAPod(t *testing.T) {
 		"orphan":                http.StatusForbidden,
 		"stranger":              http.StatusForbidden,
 		"earlier":               http.StatusForbidden,
+		"earlier-strict":        http.StatusForbidden,
+		"half-uid":              http.StatusForbidden,
+		"half-id":               http.StatusForbidden,
+		"name-only":             http.StatusForbidden, // no label ties it to one App of the name
 		"other-sa":              http.StatusForbidden,
 	} {
 		if w := f.ask(t, http.MethodPost, token); w.Code != want || strings.Contains(w.Body.String(), "eyJ") {
@@ -275,8 +339,8 @@ func TestPodTokensRefusesWhatItCannotTieToAPod(t *testing.T) {
 	if got := testutil.ToFloat64(f.handler.Metrics.podAnswers.WithLabelValues(podTokensIssued)); got != 0 {
 		t.Errorf("issued answers = %v, want none", got)
 	}
-	if got := testutil.ToFloat64(f.handler.Metrics.podAnswers.WithLabelValues(podTokensRefused)); got != 14 {
-		t.Errorf("refused answers = %v, want 14", got)
+	if got := testutil.ToFloat64(f.handler.Metrics.podAnswers.WithLabelValues(podTokensRefused)); got != 18 {
+		t.Errorf("refused answers = %v, want 18", got)
 	}
 	if f.ask(t, http.MethodPost, "ok").Code != http.StatusOK {
 		t.Error("the qualifying pod was refused")
