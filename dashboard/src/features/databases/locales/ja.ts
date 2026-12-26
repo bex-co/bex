@@ -402,13 +402,21 @@ const jaDatabases: Record<string, string> = {
     "許可リストを保存できませんでした。もう一度お試しください。",
   "databases.accessCredentials": "認証情報",
   "databases.accessCredentialsHint":
-    "新しいデフォルトの認証情報を追加すると、データベースのパスワードをローテーションできます。接続情報は新しい認証情報に切り替わり、リンクされたサービスは次回の Blueprint 同期で反映されます。古い認証情報は、削除するまで引き続き使用できます。ユーザー名を空欄にすると、自動で生成されます。",
+    "新しいデフォルトの認証情報を追加すると、データベースのパスワードをローテーションできます。接続情報は新しい認証情報に切り替わり、リンクされたサービスは次回の Blueprint 同期で反映されます。古い認証情報は、削除するまで引き続き使用できます。",
   "databases.accessCredentialDefault": "デフォルト",
   "databases.accessCredentialAdd": "新しいデフォルトの認証情報",
-  "databases.accessCredentialName": "新しい認証情報のユーザー名",
-  "databases.accessCredentialNamePlaceholder": "ユーザー名（任意）",
+  "databases.accessCredentialName": "ユーザー名",
+  "databases.accessCredentialNamePlaceholder":
+    "指定しない場合はランダムに生成されます",
   "databases.accessCredentialNameTooLong":
     "ユーザー名は {max} 文字以内にしてください。",
+  "databases.accessCredentialNameTaken": "このユーザー名はすでに存在します。",
+  "databases.accessCredentialCreateTitle": "新しいデフォルトの認証情報",
+  "databases.accessCredentialCreateWarning":
+    "このデータベースの接続文字列を参照している Blueprint 管理のサービスは、その Blueprint の次回の同期後に新しいデフォルトの認証情報を使うようになります。",
+  "databases.accessCredentialCreateBody":
+    "認証情報には {example} のような一意のユーザー名を付けてください。これは任意です。",
+  "databases.accessCredentialCreateConfirm": "認証情報を作成",
   "databases.accessCredentialDelete": "{name} を削除",
   "databases.accessCredentialDeleteTitle": "認証情報 {name} を削除しますか？",
   "databases.accessCredentialDeleteBody":

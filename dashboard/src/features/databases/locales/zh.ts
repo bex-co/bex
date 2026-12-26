@@ -360,12 +360,19 @@ const zhDatabases: Record<string, string> = {
   "databases.accessAllowListError": "无法保存允许列表，请重试。",
   "databases.accessCredentials": "凭据",
   "databases.accessCredentialsHint":
-    "新建默认凭据即可轮换数据库密码。连接信息会立即改用新凭据，关联的服务在下次 Blueprint 同步时改用它。旧凭据在删除前仍可使用。用户名可以留空，系统会为你生成一个。",
+    "新建默认凭据即可轮换数据库密码。连接信息会立即改用新凭据，关联的服务在下次 Blueprint 同步时改用它。旧凭据在删除前仍可使用。",
   "databases.accessCredentialDefault": "默认",
   "databases.accessCredentialAdd": "新建默认凭据",
-  "databases.accessCredentialName": "新凭据用户名",
-  "databases.accessCredentialNamePlaceholder": "用户名（可选）",
+  "databases.accessCredentialName": "用户名",
+  "databases.accessCredentialNamePlaceholder": "未指定时随机生成",
   "databases.accessCredentialNameTooLong": "用户名不能超过 {max} 个字符。",
+  "databases.accessCredentialNameTaken": "用户名已存在。",
+  "databases.accessCredentialCreateTitle": "新建默认凭据",
+  "databases.accessCredentialCreateWarning":
+    "引用此数据库连接字符串的 Blueprint 托管服务，会在其 Blueprint 下次同步后改用新的默认凭据。",
+  "databases.accessCredentialCreateBody":
+    "为凭据指定一个唯一的用户名，例如 {example}。此项可选。",
+  "databases.accessCredentialCreateConfirm": "创建凭据",
   "databases.accessCredentialDelete": "删除 {name}",
   "databases.accessCredentialDeleteTitle": "删除凭据 {name}？",
   "databases.accessCredentialDeleteBody":

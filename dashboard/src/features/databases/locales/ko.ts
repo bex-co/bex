@@ -396,13 +396,21 @@ const koDatabases: Record<string, string> = {
     "허용 목록을 저장하지 못했습니다. 다시 시도하세요.",
   "databases.accessCredentials": "자격 증명",
   "databases.accessCredentialsHint":
-    "새 기본 자격 증명을 추가하면 데이터베이스 비밀번호가 교체됩니다. 연결 정보는 새 자격 증명으로 전환되고, 연결된 서비스는 다음 Blueprint 동기화 때 이를 적용합니다. 이전 자격 증명은 삭제하기 전까지 계속 작동합니다. 사용자 이름을 비워 두면 자동으로 생성됩니다.",
+    "새 기본 자격 증명을 추가하면 데이터베이스 비밀번호가 교체됩니다. 연결 정보는 새 자격 증명으로 전환되고, 연결된 서비스는 다음 Blueprint 동기화 때 이를 적용합니다. 이전 자격 증명은 삭제하기 전까지 계속 작동합니다.",
   "databases.accessCredentialDefault": "기본",
   "databases.accessCredentialAdd": "새 기본 자격 증명",
-  "databases.accessCredentialName": "새 자격 증명 사용자 이름",
-  "databases.accessCredentialNamePlaceholder": "사용자 이름(선택 사항)",
+  "databases.accessCredentialName": "사용자 이름",
+  "databases.accessCredentialNamePlaceholder":
+    "지정하지 않으면 무작위로 생성됩니다",
   "databases.accessCredentialNameTooLong":
     "사용자 이름은 {max}자를 넘을 수 없습니다.",
+  "databases.accessCredentialNameTaken": "이미 존재하는 사용자 이름입니다.",
+  "databases.accessCredentialCreateTitle": "새 기본 자격 증명",
+  "databases.accessCredentialCreateWarning":
+    "이 데이터베이스의 연결 문자열을 참조하는 Blueprint 관리 서비스는 해당 Blueprint의 다음 동기화 후 새 기본 자격 증명을 사용하도록 업데이트됩니다.",
+  "databases.accessCredentialCreateBody":
+    "자격 증명에 {example}처럼 고유한 사용자 이름을 지정하세요. 선택 사항입니다.",
+  "databases.accessCredentialCreateConfirm": "자격 증명 만들기",
   "databases.accessCredentialDelete": "{name} 삭제",
   "databases.accessCredentialDeleteTitle": "{name} 자격 증명을 삭제할까요?",
   "databases.accessCredentialDeleteBody":

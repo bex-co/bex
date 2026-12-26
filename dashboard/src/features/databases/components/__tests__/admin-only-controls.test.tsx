@@ -131,22 +131,19 @@ describe("a protected Postgres's admin-only controls", () => {
     expect(remove).toBeDisabled();
     await user.click(remove);
     // w5/m1056: credentials add/delete are also Admin-only in a protected env.
-    const credInput = screen.getByRole("textbox", {
-      name: "New credential username",
-    });
     const addCred = screen.getByRole("button", {
       name: "New default credential",
     });
     const deleteOldCred = screen.getByRole("button", {
       name: "Delete orders_user",
     });
-    expect(credInput).toBeDisabled();
     expect(addCred).toBeDisabled();
     expect(await tooltipOf(user, addCred)).toBe(ADMIN_ONLY_REASON);
     expect(deleteOldCred).toBeDisabled();
     expect(await tooltipOf(user, deleteOldCred)).toBe(ADMIN_ONLY_REASON);
     await user.click(addCred);
     await user.click(deleteOldCred);
+    expect(screen.queryByRole("dialog")).toBeNull();
     expect(saveAllowList).not.toHaveBeenCalled();
     expect(createCredential).not.toHaveBeenCalled();
     expect(deleteCredential).not.toHaveBeenCalled();
@@ -170,11 +167,12 @@ describe("a protected Postgres's admin-only controls", () => {
     expect(
       screen.getByRole("button", { name: "Delete orders_user" }),
     ).toBeEnabled();
+    await user.click(addCred);
     await user.type(
-      screen.getByRole("textbox", { name: "New credential username" }),
+      screen.getByRole("textbox", { name: "Username" }),
       "admin_rot",
     );
-    await user.click(addCred);
+    await user.click(screen.getByRole("button", { name: "Create Credential" }));
     expect(createCredential).toHaveBeenCalledWith("admin_rot");
   });
 });

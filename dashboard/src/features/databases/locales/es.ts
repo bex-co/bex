@@ -408,13 +408,21 @@ const esDatabases: Record<string, string> = {
     "No se pudo guardar la lista. Inténtalo de nuevo.",
   "databases.accessCredentials": "Credenciales",
   "databases.accessCredentialsHint":
-    "Añade una nueva credencial predeterminada para rotar la contraseña de la base de datos. La información de conexión cambia a ella y los servicios vinculados la adoptan en su próxima sincronización de Blueprint. Las credenciales anteriores siguen funcionando hasta que las elimines. Si dejas el nombre de usuario en blanco, se genera uno por ti.",
+    "Añade una nueva credencial predeterminada para rotar la contraseña de la base de datos. La información de conexión cambia a ella y los servicios vinculados la adoptan en su próxima sincronización de Blueprint. Las credenciales anteriores siguen funcionando hasta que las elimines.",
   "databases.accessCredentialDefault": "Predeterminada",
   "databases.accessCredentialAdd": "Nueva credencial predeterminada",
-  "databases.accessCredentialName": "Nombre de usuario de la nueva credencial",
-  "databases.accessCredentialNamePlaceholder": "Nombre de usuario (opcional)",
+  "databases.accessCredentialName": "Nombre de usuario",
+  "databases.accessCredentialNamePlaceholder":
+    "se genera al azar si no lo indicas",
   "databases.accessCredentialNameTooLong":
     "El nombre de usuario no puede tener más de {max} caracteres.",
+  "databases.accessCredentialNameTaken": "El nombre de usuario ya existe.",
+  "databases.accessCredentialCreateTitle": "Nueva credencial predeterminada",
+  "databases.accessCredentialCreateWarning":
+    "Los servicios gestionados por Blueprint que usan la cadena de conexión de esta base de datos pasarán a la nueva credencial predeterminada tras la próxima sincronización de su Blueprint.",
+  "databases.accessCredentialCreateBody":
+    "Dale a tu credencial un nombre de usuario único, como {example}. Es opcional.",
+  "databases.accessCredentialCreateConfirm": "Crear credencial",
   "databases.accessCredentialDelete": "Eliminar {name}",
   "databases.accessCredentialDeleteTitle": "¿Eliminar la credencial {name}?",
   "databases.accessCredentialDeleteBody":

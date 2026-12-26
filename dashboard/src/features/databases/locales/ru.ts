@@ -401,14 +401,22 @@ const ruDatabases: Record<string, string> = {
     "Не удалось сохранить список. Попробуйте ещё раз.",
   "databases.accessCredentials": "Учётные данные",
   "databases.accessCredentialsHint":
-    "Добавьте новые учётные данные по умолчанию, чтобы сменить пароль базы данных. Данные подключения переключатся на них, а связанные сервисы подхватят их при следующей синхронизации Blueprint. Старые учётные данные работают, пока вы их не удалите. Оставьте имя пользователя пустым, и оно будет создано автоматически.",
+    "Добавьте новые учётные данные по умолчанию, чтобы сменить пароль базы данных. Данные подключения переключатся на них, а связанные сервисы подхватят их при следующей синхронизации Blueprint. Старые учётные данные работают, пока вы их не удалите.",
   "databases.accessCredentialDefault": "По умолчанию",
   "databases.accessCredentialAdd": "Новые учётные данные по умолчанию",
-  "databases.accessCredentialName": "Имя пользователя для новых учётных данных",
+  "databases.accessCredentialName": "Имя пользователя",
   "databases.accessCredentialNamePlaceholder":
-    "Имя пользователя (необязательно)",
+    "генерируется случайно, если не указано",
   "databases.accessCredentialNameTooLong":
     "Имя пользователя не может быть длиннее {max} символов.",
+  "databases.accessCredentialNameTaken":
+    "Такое имя пользователя уже существует.",
+  "databases.accessCredentialCreateTitle": "Новые учётные данные по умолчанию",
+  "databases.accessCredentialCreateWarning":
+    "Сервисы под управлением Blueprint, ссылающиеся на строку подключения этой базы данных, перейдут на новые учётные данные по умолчанию после следующей синхронизации своего Blueprint.",
+  "databases.accessCredentialCreateBody":
+    "Задайте для учётных данных уникальное имя пользователя, например {example}. Это необязательно.",
+  "databases.accessCredentialCreateConfirm": "Создать учётные данные",
   "databases.accessCredentialDelete": "Удалить {name}",
   "databases.accessCredentialDeleteTitle": "Удалить учётные данные {name}?",
   "databases.accessCredentialDeleteBody":

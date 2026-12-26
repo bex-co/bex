@@ -405,13 +405,22 @@ const deDatabases: Record<string, string> = {
     "Die Allowlist konnte nicht gespeichert werden. Bitte versuche es erneut.",
   "databases.accessCredentials": "Zugangsdaten",
   "databases.accessCredentialsHint":
-    "Füge eine neue Standard-Zugangsdaten hinzu, um das Datenbankpasswort zu rotieren. Die Verbindungsinfos wechseln darauf, und verknüpfte Services übernehmen sie beim nächsten Blueprint-Sync. Ältere Zugangsdaten funktionieren weiter, bis du sie löschst. Lässt du den Benutzernamen leer, wird einer für dich erzeugt.",
+    "Füge eine neue Standard-Zugangsdaten hinzu, um das Datenbankpasswort zu rotieren. Die Verbindungsinfos wechseln darauf, und verknüpfte Services übernehmen sie beim nächsten Blueprint-Sync. Ältere Zugangsdaten funktionieren weiter, bis du sie löschst.",
   "databases.accessCredentialDefault": "Standard",
   "databases.accessCredentialAdd": "Neue Standard-Zugangsdaten",
-  "databases.accessCredentialName": "Benutzername der neuen Zugangsdaten",
-  "databases.accessCredentialNamePlaceholder": "Benutzername (optional)",
+  "databases.accessCredentialName": "Benutzername",
+  "databases.accessCredentialNamePlaceholder":
+    "zufällig erzeugt, wenn nicht angegeben",
   "databases.accessCredentialNameTooLong":
     "Der Benutzername darf höchstens {max} Zeichen lang sein.",
+  "databases.accessCredentialNameTaken":
+    "Dieser Benutzername existiert bereits.",
+  "databases.accessCredentialCreateTitle": "Neue Standard-Zugangsdaten",
+  "databases.accessCredentialCreateWarning":
+    "Von einem Blueprint verwaltete Services, die auf den Verbindungsstring dieser Datenbank verweisen, wechseln nach dem nächsten Sync ihres Blueprints auf die neuen Standard-Zugangsdaten.",
+  "databases.accessCredentialCreateBody":
+    "Gib deinen Zugangsdaten einen eindeutigen Benutzernamen, etwa {example}. Das ist optional.",
+  "databases.accessCredentialCreateConfirm": "Zugangsdaten erstellen",
   "databases.accessCredentialDelete": "{name} löschen",
   "databases.accessCredentialDeleteTitle": "Zugangsdaten {name} löschen?",
   "databases.accessCredentialDeleteBody":

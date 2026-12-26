@@ -1335,7 +1335,7 @@ const enDatabases: Record<string, TranslationEntry> = {
   },
   "databases.accessCredentialsHint": {
     message:
-      "Add a new default credential to rotate the database password. Connection info switches to it, and linked services pick it up on their next Blueprint sync. Older credentials keep working until you delete them. Leave the username blank and one is generated for you.",
+      "Add a new default credential to rotate the database password. Connection info switches to it, and linked services pick it up on their next Blueprint sync. Older credentials keep working until you delete them.",
     description: "Access panel credentials helper text",
   },
   "databases.accessCredentialDefault": {
@@ -1345,21 +1345,49 @@ const enDatabases: Record<string, TranslationEntry> = {
   "databases.accessCredentialAdd": {
     message: "New default credential",
     description:
-      "Access panel button to create a credential that becomes the default",
+      'Access panel button that opens the New Default Credential dialog, Render\'s "+ New default credential" (w6/m1093)',
   },
   "databases.accessCredentialName": {
-    message: "New credential username",
-    description: "Accessible label for the new-credential username input",
+    message: "Username",
+    description:
+      "Accessible label of the username field in the New Default Credential dialog (Render's hidden label, w6/m1093)",
   },
   "databases.accessCredentialNamePlaceholder": {
-    message: "Username (optional)",
+    message: "randomly generated unless specified",
     description:
-      "Placeholder of the new-credential username input: it may stay blank, and a username is generated (Render, w6/197)",
+      "Placeholder of the New Default Credential dialog's username field, Render's own: it may stay blank, and a username is generated (w6/197, w6/m1093)",
   },
   "databases.accessCredentialNameTooLong": {
     message: "Username cannot be more than {max} characters.",
     description:
       "Add-user validation: Render's add-user form takes a username of at most {max} (50) characters (w6/290)",
+  },
+  "databases.accessCredentialNameTaken": {
+    message: "Username already exists.",
+    description:
+      "New Default Credential validation, Render's own: the typed username is already one of the database's credentials (w6/m1093)",
+  },
+  "databases.accessCredentialCreateTitle": {
+    message: "New Default Credential",
+    description:
+      'Title of the dialog "New default credential" opens, Render\'s own (w6/m1093)',
+  },
+  "databases.accessCredentialCreateWarning": {
+    message:
+      "Blueprint-managed services that reference this database's connection string will update to use the new default credential after their Blueprint's next sync.",
+    description:
+      "Warning in the New Default Credential dialog, Render's own: Blueprint-managed services switch to the new credential on their Blueprint's next sync (w6/m1093)",
+  },
+  "databases.accessCredentialCreateBody": {
+    message:
+      "Give your credential a unique username, like {example}. This is optional.",
+    description:
+      "Text of the New Default Credential dialog, Render's own; {example} is the example username database_user, shown as code (w6/m1093)",
+  },
+  "databases.accessCredentialCreateConfirm": {
+    message: "Create Credential",
+    description:
+      "Button of the New Default Credential dialog that creates the credential, Render's own (w6/m1093)",
   },
   "databases.accessCredentialDelete": {
     message: "Delete {name}",

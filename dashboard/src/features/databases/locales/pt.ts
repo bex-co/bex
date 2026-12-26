@@ -409,13 +409,21 @@ const ptDatabases: Record<string, string> = {
     "Não foi possível salvar a lista de permissões. Tente novamente.",
   "databases.accessCredentials": "Credenciais",
   "databases.accessCredentialsHint":
-    "Adicione uma nova credencial padrão para rotacionar a senha do banco de dados. As informações de conexão passam a usá-la, e os serviços vinculados a adotam na próxima sincronização do Blueprint. As credenciais antigas continuam funcionando até você excluí-las. Deixe o nome de usuário em branco e um será gerado para você.",
+    "Adicione uma nova credencial padrão para rotacionar a senha do banco de dados. As informações de conexão passam a usá-la, e os serviços vinculados a adotam na próxima sincronização do Blueprint. As credenciais antigas continuam funcionando até você excluí-las.",
   "databases.accessCredentialDefault": "Padrão",
   "databases.accessCredentialAdd": "Nova credencial padrão",
-  "databases.accessCredentialName": "Nome de usuário da nova credencial",
-  "databases.accessCredentialNamePlaceholder": "Nome de usuário (opcional)",
+  "databases.accessCredentialName": "Nome de usuário",
+  "databases.accessCredentialNamePlaceholder":
+    "gerado aleatoriamente, se não for informado",
   "databases.accessCredentialNameTooLong":
     "O nome de usuário não pode ter mais de {max} caracteres.",
+  "databases.accessCredentialNameTaken": "O nome de usuário já existe.",
+  "databases.accessCredentialCreateTitle": "Nova credencial padrão",
+  "databases.accessCredentialCreateWarning":
+    "Os serviços gerenciados por Blueprint que usam a string de conexão deste banco de dados passarão a usar a nova credencial padrão após a próxima sincronização do Blueprint.",
+  "databases.accessCredentialCreateBody":
+    "Dê à sua credencial um nome de usuário único, como {example}. Isso é opcional.",
+  "databases.accessCredentialCreateConfirm": "Criar credencial",
   "databases.accessCredentialDelete": "Excluir {name}",
   "databases.accessCredentialDeleteTitle": "Excluir a credencial {name}?",
   "databases.accessCredentialDeleteBody":

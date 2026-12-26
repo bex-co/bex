@@ -15,6 +15,7 @@ let credentials: { username: string; default: boolean }[] = [];
 let allowList: { cidrBlock: string; description: string }[] = [];
 let allowListPending = false;
 let credentialsPending = false;
+let creatingCredential = false;
 
 vi.mock("@/features/databases/hooks/use-access-control", () => ({
   useAccessControl: (...args: unknown[]) => {
@@ -26,7 +27,7 @@ vi.mock("@/features/databases/hooks/use-access-control", () => ({
       credentialsPending,
       loading: false,
       savingAllowList: false,
-      creatingCredential: false,
+      creatingCredential,
       deletingCredential: false,
       saveAllowList: vi.fn(),
       createCredential,
@@ -43,6 +44,7 @@ beforeEach(() => {
   allowList = [];
   allowListPending = false;
   credentialsPending = false;
+  creatingCredential = false;
 });
 
 function renderPanel({
@@ -61,6 +63,9 @@ function renderPanel({
     <AccessControlPanel database={database} onChanged={onChanged} />,
   );
 }
+
+const addButton = () =>
+  screen.getByRole("button", { name: "New default credential" });
 
 // w5/m265: Render's Credentials section — a new credential becomes the
 // default, the default cannot be deleted, and no password is shown here.
@@ -153,27 +158,89 @@ describe("AccessControlPanel credentials", () => {
     );
   });
 
-  it("creates a new default credential, clears the input, and refreshes the page", async () => {
+  // w6/m1093: Render's "+ New default credential" opens its creation dialog,
+  // and only the dialog's Create Credential creates the credential.
+  it("opens Render's New Default Credential dialog and creates nothing until Create Credential", async () => {
     createCredential.mockResolvedValue(true);
     const onChanged = vi.fn();
     const user = userEvent.setup();
     renderPanel({ onChanged });
 
-    const name = screen.getByRole("textbox", {
-      name: "New credential username",
+    // No username field until the dialog opens.
+    expect(screen.queryByRole("textbox", { name: "Username" })).toBeNull();
+    await user.click(addButton());
+    const dialog = screen.getByRole("dialog", {
+      name: "New Default Credential",
     });
+    expect(dialog).toHaveTextContent(
+      "Blueprint-managed services that reference this database's connection string will update to use the new default credential after their Blueprint's next sync.",
+    );
+    expect(dialog).toHaveAccessibleDescription(
+      "Give your credential a unique username, like database_user. This is optional.",
+    );
+    expect(within(dialog).getByText("database_user").tagName).toBe("CODE");
+    const name = within(dialog).getByRole("textbox", { name: "Username" });
+    expect(name).toHaveFocus();
+    expect(name).toHaveAttribute(
+      "placeholder",
+      "randomly generated unless specified",
+    );
+    expect(createCredential).not.toHaveBeenCalled();
+
     await user.type(name, "rotated");
+    expect(createCredential).not.toHaveBeenCalled();
     await user.click(
-      screen.getByRole("button", { name: "New default credential" }),
+      within(dialog).getByRole("button", { name: "Create Credential" }),
     );
 
-    expect(createCredential).toHaveBeenCalledWith("rotated");
-    expect(name).toHaveValue("");
+    expect(createCredential).toHaveBeenCalledExactlyOnceWith("rotated");
     expect(onChanged).toHaveBeenCalledOnce();
+    expect(screen.queryByRole("dialog")).toBeNull();
     // Render echoes no password; it is read through the connection info.
     expect(
       screen.queryByRole("button", { name: /copy/i }),
     ).not.toBeInTheDocument();
+
+    // Reopening starts from a blank username.
+    await user.click(addButton());
+    expect(screen.getByRole("textbox", { name: "Username" })).toHaveValue("");
+  });
+
+  it("creates nothing when the dialog is cancelled, and reopens blank", async () => {
+    const onChanged = vi.fn();
+    const user = userEvent.setup();
+    renderPanel({ onChanged });
+
+    await user.click(addButton());
+    await user.type(
+      screen.getByRole("textbox", { name: "Username" }),
+      "abandoned",
+    );
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+
+    await user.click(addButton());
+    await user.type(screen.getByRole("textbox", { name: "Username" }), "x");
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog")).toBeNull();
+
+    await user.click(addButton());
+    expect(screen.getByRole("textbox", { name: "Username" })).toHaveValue("");
+    expect(createCredential).not.toHaveBeenCalled();
+    expect(onChanged).not.toHaveBeenCalled();
+  });
+
+  it("submits on Enter in the username field, as Render's form does", async () => {
+    createCredential.mockResolvedValue(true);
+    const user = userEvent.setup();
+    renderPanel();
+
+    await user.click(addButton());
+    await user.type(
+      screen.getByRole("textbox", { name: "Username" }),
+      "by_enter{Enter}",
+    );
+    expect(createCredential).toHaveBeenCalledExactlyOnceWith("by_enter");
   });
 
   // w6/197: Render's username is optional and generated when left blank.
@@ -182,26 +249,20 @@ describe("AccessControlPanel credentials", () => {
     const user = userEvent.setup();
     renderPanel();
 
-    const name = screen.getByRole("textbox", {
-      name: "New credential username",
-    });
-    expect(name).toHaveAttribute("placeholder", "Username (optional)");
-    expect(
-      screen.getByText(/Leave the username blank and one is generated for you/),
-    ).toBeInTheDocument();
-    const add = screen.getByRole("button", { name: "New default credential" });
-    expect(add).toBeEnabled();
-    await user.click(add);
+    await user.click(addButton());
+    const create = screen.getByRole("button", { name: "Create Credential" });
+    expect(create).toBeEnabled();
+    await user.click(create);
 
     expect(createCredential).toHaveBeenCalledTimes(1);
     expect(createCredential.mock.calls[0][0]).toMatch(
       /^shop_user_[0-9a-f]{6}$/,
     );
-    expect(name).toHaveValue("");
 
-    // A blank of spaces is blank too, and each click draws a new suffix.
-    await user.type(name, "   ");
-    await user.click(add);
+    // A blank of spaces is blank too.
+    await user.click(addButton());
+    await user.type(screen.getByRole("textbox", { name: "Username" }), "   ");
+    await user.click(screen.getByRole("button", { name: "Create Credential" }));
     expect(createCredential.mock.calls[1][0]).toMatch(
       /^shop_user_[0-9a-f]{6}$/,
     );
@@ -212,27 +273,52 @@ describe("AccessControlPanel credentials", () => {
     const user = userEvent.setup();
     renderPanel({ databaseUser: null });
 
-    await user.click(
-      screen.getByRole("button", { name: "New default credential" }),
-    );
+    await user.click(addButton());
+    await user.click(screen.getByRole("button", { name: "Create Credential" }));
     expect(createCredential.mock.calls[0][0]).toMatch(/^user_[0-9a-f]{6}$/);
   });
 
-  it("keeps the username recoverable and skips refresh on failure", async () => {
+  it("keeps the dialog and the username on failure, and skips refresh", async () => {
     createCredential.mockResolvedValue(false);
     const onChanged = vi.fn();
     const user = userEvent.setup();
     renderPanel({ onChanged });
 
-    const name = screen.getByRole("textbox", {
-      name: "New credential username",
-    });
-    await user.type(name, "analytics");
-    await user.click(
-      screen.getByRole("button", { name: "New default credential" }),
+    await user.click(addButton());
+    await user.type(
+      screen.getByRole("textbox", { name: "Username" }),
+      "analytics",
     );
-    expect(name).toHaveValue("analytics");
+    await user.click(screen.getByRole("button", { name: "Create Credential" }));
+    expect(createCredential).toHaveBeenCalledExactlyOnceWith("analytics");
+    expect(
+      screen.getByRole("dialog", { name: "New Default Credential" }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("textbox", { name: "Username" })).toHaveValue(
+      "analytics",
+    );
     expect(onChanged).not.toHaveBeenCalled();
+  });
+
+  it("holds the dialog open while the credential is being created", async () => {
+    creatingCredential = true;
+    const user = userEvent.setup();
+    renderPanel();
+
+    await user.click(addButton());
+    const create = screen.getByRole("button", { name: "Create Credential" });
+    expect(create).toBeDisabled();
+    expect(create.querySelector(".animate-spin")).not.toBeNull();
+    expect(screen.getByRole("button", { name: "Cancel" })).toBeDisabled();
+    await user.keyboard("{Escape}");
+    expect(
+      screen.getByRole("dialog", { name: "New Default Credential" }),
+    ).toBeInTheDocument();
+    await user.type(
+      screen.getByRole("textbox", { name: "Username" }),
+      "twice{Enter}",
+    );
+    expect(createCredential).not.toHaveBeenCalled();
   });
 
   // w5/m1056: a Viewer (canCreate: false) sees Add and non-default Delete
@@ -248,12 +334,8 @@ describe("AccessControlPanel credentials", () => {
     const user = userEvent.setup();
     renderPanel();
 
-    const input = screen.getByRole("textbox", {
-      name: "New credential username",
-    });
-    const add = screen.getByRole("button", { name: "New default credential" });
+    const add = addButton();
     const delOld = screen.getByRole("button", { name: "Delete dpg_x_user" });
-    expect(input).toBeDisabled();
     expect(add).toBeDisabled();
     expect(delOld).toBeDisabled();
 
@@ -268,35 +350,18 @@ describe("AccessControlPanel credentials", () => {
     );
     await user.click(add);
     await user.click(delOld);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.queryByRole("alertdialog")).toBeNull();
     expect(createCredential).not.toHaveBeenCalled();
     expect(deleteCredential).not.toHaveBeenCalled();
   });
 
   // w4/m170: adding "postgres" wedged the database; say so before the click.
-  it("refuses a reserved role name before submit", async () => {
-    const user = userEvent.setup();
-    renderPanel();
-    const name = screen.getByRole("textbox", {
-      name: "New credential username",
-    });
-    await user.type(name, "postgres");
-    const add = screen.getByRole("button", { name: "New default credential" });
-    expect(add).toBeDisabled();
-    expect(
-      screen.getByText(
-        "“postgres” is reserved by PostgreSQL. Choose another name.",
-      ),
-    ).toBeInTheDocument();
-    expect(createCredential).not.toHaveBeenCalled();
-
-    await user.clear(name);
-    await user.type(name, "qa_extra");
-    expect(add).toBeEnabled();
-  });
-
   // w6/290: Render's add-user form refuses datadog, primaryuser and render,
-  // and a username over 50 characters; the panel says who reserves a name.
+  // and a username over 50 characters; the dialog says who reserves a name.
+  // w6/m1093: and, as Render's does, a username the list already holds.
   it.each([
+    ["postgres", "“postgres” is reserved by PostgreSQL. Choose another name."],
     [
       "datadog",
       "“datadog” is reserved for Datadog monitoring. Choose another name.",
@@ -307,25 +372,31 @@ describe("AccessControlPanel credentials", () => {
       "“primaryuser” is reserved by the platform. Choose another name.",
     ],
     ["a".repeat(51), "Username cannot be more than 50 characters."],
+    ["shop_user", "Username already exists."],
+    [" rotated ", "Username already exists."],
   ])(
     "refuses %j before submit as Render's add-user form does",
     async (typed, message) => {
+      credentials = [
+        { username: "shop_user", default: false },
+        { username: "rotated", default: true },
+      ];
       const user = userEvent.setup();
       renderPanel();
-      const name = screen.getByRole("textbox", {
-        name: "New credential username",
-      });
+      await user.click(addButton());
+      const name = screen.getByRole("textbox", { name: "Username" });
       await user.type(name, typed);
-      const add = screen.getByRole("button", {
-        name: "New default credential",
-      });
-      expect(add).toBeDisabled();
+      const create = screen.getByRole("button", { name: "Create Credential" });
+      expect(create).toBeDisabled();
       expect(screen.getByRole("alert")).toHaveTextContent(message);
       expect(name).toHaveAttribute("aria-invalid", "true");
+      expect(name).toHaveAccessibleDescription(message);
+      await user.type(name, "{Enter}");
+      expect(createCredential).not.toHaveBeenCalled();
 
       await user.clear(name);
       await user.type(name, "a".repeat(50));
-      expect(add).toBeEnabled();
+      expect(create).toBeEnabled();
       expect(screen.queryByRole("alert")).toBeNull();
     },
   );
