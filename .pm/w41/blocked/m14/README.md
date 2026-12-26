@@ -1,6 +1,6 @@
 # w41 · m14 — A buildpack service's Git LFS files and submodules reach its build, as a native build's do
 
-**Worker:** worker41 **Goal:** a `builder: buildpack` service builds from the same checkout as a native, static or Dockerfile build: its Git LFS files and submodules arrive, and a failed LFS download says why. **Status:** todo (t001–t009 done; t010 waits for production to run the code)
+**Worker:** worker41 **Goal:** a `builder: buildpack` service builds from the same checkout as a native, static or Dockerfile build: its Git LFS files and submodules arrive, and a failed LFS download says why. **Status:** blocked (t001–t009 done in `1eb2b130f0`; t010 walks it on production once the pin carries that commit)
 
 ## Tasks (in order)
 
@@ -32,11 +32,11 @@ Total: **11 tasks, about 7h55m**.
 
 ## Source + Goal linkage
 
-- **Source:** [w41/024](../done/024.md), found by [w41/m12](../done/m12/README.md) (2026-12-25). It was promoted 2026-12-25 by `/loopx w41` at `47a42eaa90`, after the gap was confirmed in kpack's source at the pinned v0.18.0.
+- **Source:** [w41/024](../../done/024.md), found by [w41/m12](../../done/m12/README.md) (2026-12-25). It was promoted 2026-12-25 by `/loopx w41` at `47a42eaa90`, after the gap was confirmed in kpack's source at the pinned v0.18.0.
 - **bex:** `KpackImage` (`lego/operator/internal/build/kpack.go`) hands kpack `source.git`. kpack's build-init fetches it with go-git v5.16.4 (`pkg/git/fetch.go`, called from `cmd/build-init/main.go`), which has no Git LFS support and runs no smudge filter, so an LFS file arrives as its pointer text. `KpackImage` sets no `initializeSubmodules` either, so a submodule's files never arrive (ADR026 §6, "Not covered" under Git submodules).
-- **Render:** it has no buildpack builder. Its builds download LFS files while cloning and clone the submodules a root `.gitmodules` names ([ADR026 §6](../../../docs/ADR026-github-integration.md#6-private-repo-clone--a-token-in-a-secret-the-operator-stays-github-free-w2m9)). A user who picks bex's buildpack extension expects the same checkout.
+- **Render:** it has no buildpack builder. Its builds download LFS files while cloning and clone the submodules a root `.gitmodules` names ([ADR026 §6](../../../../docs/ADR026-github-integration.md#6-private-repo-clone--a-token-in-a-secret-the-operator-stays-github-free-w2m9)). A user who picks bex's buildpack extension expects the same checkout.
 - **Mechanism:** kpack v0.18.0 also builds from a registry image (`source.registry`, `pkg/registry/fetch.go`), whose layers it extracts into the app directory. The build clone already gets the LFS files and submodules (`checkoutGit`, `execution.GitLFSCheckout`, `execution.GitSubmoduleUpdate`). Pushing that checkout as a one-layer image and handing kpack its digest gives the buildpack path the same source. t001 proves this on kind before anything else is built on it.
-- **Goal linkage:** Render parity first and reliable hosting ([ADR008](../../../docs/ADR008-vision.md#render-parity-first)).
+- **Goal linkage:** Render parity first and reliable hosting ([ADR008](../../../../docs/ADR008-vision.md#render-parity-first)).
 - **Expected outcome:** a repository that keeps models, images or data in LFS, or code in submodules, builds on the buildpack builder without change, as it already does on the native and Dockerfile builders.
 - **Why now:** w41/m12 closed the gap for every other builder the same day. The buildpack path is the last one that builds from LFS pointers and builds without submodules, and nothing fails to tell the user.
 - **Render parity:** included. The build's failure reason and build log are customer-facing.
