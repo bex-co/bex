@@ -1545,8 +1545,16 @@ func assertServiceEvents(ctx context.Context, t *testing.T, s *PGStore, ten Tena
 		t.Fatalf("precondition: deploys = %+v (err %v), want 2", deploys, err)
 	}
 	// Anchor the audit rows AFTER the deploy rows (whose timestamps are Postgres's
-	// now()), so the expected newest-first order is known exactly.
-	base := deploys[0].CreatedAt.Add(time.Second)
+	// now()), so the expected newest-first order is known exactly. A deploy's
+	// ended row carries when it finished, seconds after it was created on a busy
+	// machine.
+	base := deploys[0].CreatedAt
+	for _, d := range deploys {
+		if d.FinishedAt != nil && d.FinishedAt.After(base) {
+			base = *d.FinishedAt
+		}
+	}
+	base = base.Add(time.Second)
 
 	record := func(at time.Time, verb, workspace, tgt string, outcome core.AuditOutcome) {
 		t.Helper()
