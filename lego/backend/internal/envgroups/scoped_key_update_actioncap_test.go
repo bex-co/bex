@@ -28,8 +28,9 @@ import (
 // update_env_vars row gates the save_only editor save and the NO_DEPLOY
 // link/unlink controls, which need no deploys.run, so it must not carry that
 // grant. The always-rolling writes (authorizeItemWrite's single-item and
-// replace-all verbs, and a deploying PatchEnvironment) read their own
-// update_env_vars_deploy row, which does. Every cell runs the real verbs: a
+// replace-all verbs) read their own update_env_vars_deploy row, which does;
+// a deploying PatchEnvironment asks for deploys.run with or without a link,
+// so it is not that row's. Every cell runs the real verbs: a
 // key with env_groups:read_write + env_group_values:read_write and no
 // deploys_run:run saves only and writes an unlinked group, but its
 // single-item write and deploying patch on a linked group are refused.
