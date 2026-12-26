@@ -733,7 +733,7 @@ func (m *memStore) createDeploy(appID, trigger, image string, generation int64, 
 	id := ids.New(ids.Deploy)
 	status, cancelReason := m.prepareDeployCreate(appID, generation, replaced(id), now)
 	deployRepo, deployBranch := deploySource(a.Repo, a.Branch, image, trigger)
-	d := Deploy{ID: id, AppID: appID, Trigger: trigger, Image: image, Repo: deployRepo, Branch: deployBranch, Generation: generation, Commit: commit.Hash, CommitMessage: commit.Message, CommitAuthorAt: commit.AuthorAt, TriggeredBy: triggeredBy, Status: status, CancelReason: cancelReason, OverlapPending: status == DeployQueued, CreatedAt: now, UpdatedAt: now}
+	d := Deploy{ID: id, AppID: appID, Trigger: trigger, Image: image, Repo: deployRepo, Branch: deployBranch, Generation: generation, Commit: commit.Hash, CommitMessage: commit.Message, CommitAuthorAt: commit.AuthorAt, CommitChosen: commit.Chosen, TriggeredBy: triggeredBy, Status: status, CancelReason: cancelReason, OverlapPending: status == DeployQueued, CreatedAt: now, UpdatedAt: now}
 	if status == DeployCanceled {
 		d.FinishedAt = &now
 	}

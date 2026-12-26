@@ -1330,6 +1330,10 @@ func (s *Service) triggerFetched(ctx context.Context, service string, a *appv1al
 		return DeployView{}, core.NewNotFoundError(commitNotFoundCode,
 			"commitId names no commit in "+repository, map[string]any{"field": "commitId"})
 	}
+	// A Restart keeps the running commit, a push that waited brings its own, and
+	// the branch by name is its latest commit: nobody chose any of them.
+	commit.Chosen = p.CommitID != "" && !p.restart && trigger != store.TriggerNewCommit &&
+		p.CommitID != cmp.Or(a.Spec.Branch, appv1alpha1.DefaultBranch)
 	appID := appStoreID(a)
 	// A service linked to a build source ships the source's current build
 	// (Render: a deploy picks up the latest build, ADR097); a restart re-runs

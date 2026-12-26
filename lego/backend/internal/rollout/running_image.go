@@ -177,8 +177,9 @@ func (t *Tracker) replacedDeploy(ctx context.Context, a *appv1alpha1.App) (d *st
 }
 
 // ReplacedImage is the image a standard deploy of prebuilt-image service a
-// takes out of service when that is not the one a saved, else "". rolling says
-// that the deploy in progress is still putting it live.
+// takes out of service when that is not the one a saved, or is an earlier pull
+// of it that a rollback brought back, else "". rolling says that the deploy in
+// progress is still putting it live.
 func (t *Tracker) ReplacedImage(ctx context.Context, a *appv1alpha1.App) (image string, rolling bool, err error) {
 	if !runsPrebuiltImage(a) {
 		return "", false, nil
@@ -187,13 +188,71 @@ func (t *Tracker) ReplacedImage(ctx context.Context, a *appv1alpha1.App) (image 
 	if err != nil {
 		return "", false, err
 	}
-	if !rolling {
-		if image, ok := ServingImage(a); ok || d == nil {
-			return image, false, nil
+	served, known := ServingImage(a)
+	if d == nil {
+		return served, false, nil
+	}
+	if image = served; rolling || !known {
+		if image, err = t.deployedImage(ctx, a, *d); err != nil {
+			return "", false, err
 		}
 	}
-	image, err = t.deployedImage(ctx, a, *d)
+	if image == "" {
+		image, err = t.earlierPull(ctx, a, *d)
+	}
 	return image, rolling && image != "", err
+}
+
+// earlierPull is the image d, a deploy that runs the image a saved, runs when
+// a rollback brought back another pull of it than the last standard deploy
+// made, else "". The next one pulls the tag again, so it does not stay.
+func (t *Tracker) earlierPull(ctx context.Context, a *appv1alpha1.App, d store.Deploy) (string, error) {
+	digest := ranDigest(d)
+	lister, appID := t.history(a)
+	if lister == nil || digest == "" || store.PlatformImage(d.Image) || (d.RollbackOf == "" && !keepsImage(d)) {
+		return "", nil
+	}
+	rows, err := lister.ListDeploys(ctx, appID, store.DeployFilter{}) // the newest first
+	from := slices.IndexFunc(rows, func(o store.Deploy) bool { return o.ID == d.ID })
+	if err != nil || from < 0 {
+		return "", err
+	}
+	pulled := func(o store.Deploy) bool { return store.SameImageRef(o.Image, a.Spec.Image) }
+	if picked, last := pickedOver(rows[from:], ranDigest, keepsImage, pulled); !picked || last == "" || last == digest {
+		return "", nil
+	}
+	return store.PinDigest(d.Image, digest), nil
+}
+
+// pickedOver reports whether someone picked what the first of rows, a history
+// with the newest first, runs, by rolling back to it or by naming its commit,
+// and answers what the last standard deploy that went live ran, "" for none.
+// ran names what a deploy ran. A deploy that reruns the one before it brought
+// nothing, so it is passed over.
+func pickedOver(rows []store.Deploy, ran func(store.Deploy) string, reruns, standard func(store.Deploy) bool) (picked bool, last string) {
+	runs := ran(rows[0])
+	brought := slices.DeleteFunc(rows, reruns)
+	// It can have failed: a setting corrected since then built its commit.
+	i := slices.IndexFunc(brought, func(d store.Deploy) bool { return ran(d) == runs })
+	if i < 0 || !isPicked(brought[i]) {
+		return false, ""
+	}
+	i = slices.IndexFunc(brought, func(d store.Deploy) bool {
+		return (d.Status == store.DeployLive || d.Status == store.DeployDeactivated) && !isPicked(d) && standard(d)
+	})
+	if i >= 0 {
+		last = ran(brought[i])
+	}
+	return true, last
+}
+
+func isPicked(d store.Deploy) bool { return d.RollbackOf != "" || d.CommitChosen }
+
+// ranDigest is the digest d pulled, or the one its image names while it has
+// yet to pull it.
+func ranDigest(d store.Deploy) string {
+	_, named, _ := strings.Cut(d.Image, "@")
+	return cmp.Or(d.PulledDigest(), named)
 }
 
 // ReplacedBuild names the two builds a standard deploy of a, a service linked
@@ -221,12 +280,13 @@ func (t *Tracker) ReplacedBuild(ctx context.Context, a *appv1alpha1.App) (replac
 	return replaced, linked, rolling, nil
 }
 
-// ReplacedCommit is the commit a rollback of a, a service built from its own
-// repository, runs, or is still putting live (rolling): a standard deploy, which
-// builds the branch's latest commit, takes it out of service. It is "" when no
-// rollback does, when the rollback went back to the commit the service built
-// last, and when what it runs names no commit, as a prebuilt image from before
-// the service had a repository does not.
+// ReplacedCommit is the commit a, a service built from its own repository, runs,
+// or is still putting live (rolling), because someone picked it: a rollback
+// brought it back, or its deploy named it. A standard deploy builds the
+// branch's latest commit, so it takes that one out of service. It is "" when
+// nobody picked what runs, when the pick went back to the commit the service
+// built last, and when what it runs names no commit, as a prebuilt image from
+// before the service had a repository does not.
 func (t *Tracker) ReplacedCommit(ctx context.Context, a *appv1alpha1.App) (commit string, rolling bool, err error) {
 	lister, appID := t.history(a)
 	if lister == nil || !buildsOwnRepo(a) {
@@ -236,31 +296,32 @@ func (t *Tracker) ReplacedCommit(ctx context.Context, a *appv1alpha1.App) (commi
 	if err != nil {
 		return "", false, err
 	}
-	if d != nil && d.RollbackOf == "" && !keepsImage(*d) {
-		return "", false, nil // it built what it runs, as most do: no history to read
+	if d != nil && !isPicked(*d) && !rerunsCode(*d) {
+		return "", false, nil // it built the branch, as most do: no history to read
 	}
-	served, err := lister.ListDeploys(ctx, appID, store.DeployFilter{Statuses: []string{store.DeployLive, store.DeployDeactivated}})
+	rows, err := lister.ListDeploys(ctx, appID, store.DeployFilter{}) // the newest first
 	if err != nil {
 		return "", false, err
 	}
-	if d == nil && len(served) > 0 && served[0].Status == store.DeployLive {
-		d = new(served[0]) // a static site published with no build has no image for ServedRelease
-	}
-	if d == nil || d.Commit == "" {
+	// A static site published with no build has no image for ServedRelease.
+	from := slices.IndexFunc(rows, func(o store.Deploy) bool {
+		return (d == nil && o.Status == store.DeployLive) || (d != nil && o.ID == d.ID)
+	})
+	if from < 0 || rows[from].Commit == "" {
 		return "", false, nil
 	}
-	// The newest first, without the Restarts and saved changes, which run the
-	// code of the deploy before them.
-	brought := slices.DeleteFunc(served, keepsImage)
-	from := *d
-	if keepsImage(from) && len(brought) > 0 {
-		from = brought[0]
-	}
-	if from.RollbackOf == "" || from.Commit != d.Commit {
+	commit = rows[from].Commit
+	picked, last := pickedOver(rows[from:], func(o store.Deploy) string { return o.Commit }, rerunsCode, func(store.Deploy) bool { return true })
+	if !picked || last == commit {
 		return "", false, nil
 	}
-	if i := slices.IndexFunc(brought, func(o store.Deploy) bool { return o.RollbackOf == "" }); i >= 0 && brought[i].Commit == d.Commit {
-		return "", false, nil
-	}
-	return d.Commit, rolling, nil
+	return commit, rolling, nil
+}
+
+// rerunsCode reports that d, a deploy of a service built from its own
+// repository, ran the commit of a deploy before it: a Restart, a saved change,
+// the platform's own rebuild, or a deploy_only, which records no repository
+// because it built nothing.
+func rerunsCode(d store.Deploy) bool {
+	return keepsImage(d) || d.Trigger == store.TriggerDeployedByRender || (d.Repo == "" && d.RollbackOf == "")
 }

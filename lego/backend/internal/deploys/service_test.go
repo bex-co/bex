@@ -225,7 +225,7 @@ func (f *fakeStore) CreateDeploy(ctx context.Context, appID, trigger, image stri
 	if f.mintIDs {
 		id = ids.New(ids.Deploy)
 	}
-	d := store.Deploy{ID: id, AppID: appID, Trigger: trigger, Image: image, Runtime: store.DeployRuntimeFrom(ctx), Generation: generation, Commit: commit.Hash, CommitMessage: commit.Message, BuildID: commit.BuildID, BuildDeployScope: store.BuildDeployScopeFrom(ctx), TriggeredBy: triggeredBy, ClearCache: len(clearCache) > 0 && clearCache[0], Status: status, OverlapPending: status == store.DeployQueued, CreatedAt: now, UpdatedAt: now,
+	d := store.Deploy{ID: id, AppID: appID, Trigger: trigger, Image: image, Runtime: store.DeployRuntimeFrom(ctx), Generation: generation, Commit: commit.Hash, CommitMessage: commit.Message, CommitChosen: commit.Chosen, BuildID: commit.BuildID, BuildDeployScope: store.BuildDeployScopeFrom(ctx), TriggeredBy: triggeredBy, ClearCache: len(clearCache) > 0 && clearCache[0], Status: status, OverlapPending: status == store.DeployQueued, CreatedAt: now, UpdatedAt: now,
 		FreePlanTransition: store.FreePlanTransition(ctx), Plan: store.ReleasePlan(ctx), RegistryCredentialName: f.credentialNames[store.ReleaseCredential(ctx)]}
 	if status == store.DeployCanceled {
 		d.FinishedAt = &now

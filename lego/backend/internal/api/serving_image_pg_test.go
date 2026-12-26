@@ -200,6 +200,26 @@ func TestPGServingImageNamesWhatRuns(t *testing.T) {
 		}
 	}
 
+	// A rollback to an earlier pull of the saved tag runs the saved image, so no
+	// surface names another, but the sync pulls the tag again (w34-routine/651).
+	deploy(t, "")
+	pulled := serves(t, newest(t), digest(7), saved)
+	deploy(t, "")
+	serves(t, newest(t), digest(6), saved)
+	names(t, "after the tag was pulled again", "", "", false)
+	rollback(t, pulled)
+	names(t, "when a rollback to its earlier pull is requested", "", digest(7), true)
+	serves(t, s.start(t), digest(7), saved)
+	names(t, "once that rollback is live", "", digest(7), false)
+	callTool[any](t, f.session, "restart_service", map[string]any{"serviceId": s.id})
+	names(t, "while a Restart of it rolls out", "", digest(7), true)
+	serves(t, s.start(t), digest(7), saved)
+	names(t, "after a Restart of it", "", digest(7), false)
+	deploy(t, "")
+	names(t, "behind a deploy that ends it", "", "", false)
+	serves(t, s.start(t), digest(6), saved)
+	names(t, "after that deploy", "", "", false)
+
 	// So does the answer of a write, here over a canceled image deploy.
 	deploy(t, tag(8))
 	serves(t, newest(t), digest(8), tag(8))

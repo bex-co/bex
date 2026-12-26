@@ -161,6 +161,8 @@ type blueprintActionResolver struct {
 	ownersLoaded   bool
 	// envReaders memoizes readsEnvValues, keyed by buildSource.
 	envReaders map[bool]bool
+	// latestCommits memoizes latestCommit.
+	latestCommits map[string]string
 	// exit is the apply's environment exit guard, loaded once a move needs it
 	// (refuseEnvironmentExit).
 	exit core.EnvironmentExitGuard
@@ -887,7 +889,8 @@ func (r *blueprintActionResolver) planBlueprintResource(ctx context.Context, res
 		// A deploy the sync opens runs what the spec names, replacing an image
 		// or a build the service's release selected; the spec diff cannot see
 		// that selection (spec.releaseConfig), so name it (w4/m418,
-		// w34-routine/644), nor the commit a rollback runs (w34-routine/650).
+		// w34-routine/644), nor the commit someone rolled back to or chose
+		// (w34-routine/650, w34-routine/651).
 		// A new group link alone opens one that reruns what the service runs
 		// (envgroups' selectServedBuild), and a suspended service deploys
 		// nothing.
@@ -2117,9 +2120,9 @@ func (s *Service) syncDeploysSpec(a *appv1alpha1.App, served, next appv1alpha1.A
 // planReplacedRelease names on action what the deploy a sync opens replaces
 // when the settings current saved do not name it: an image deploy's or a
 // rollback's image with the one next declares, a build of the build source,
-// which a rollback brought back, with the one the link names, or the commit a
-// rollback runs with the branch's latest. A source the sync changes is its own
-// entry.
+// which a rollback brought back, with the one the link names, or a commit
+// someone rolled back to or chose with the branch's latest, unless it is the
+// latest. A source the sync changes is its own entry.
 func (r *blueprintActionResolver) planReplacedRelease(ctx context.Context, action *BlueprintPlanAction, current *appv1alpha1.App, next appv1alpha1.AppSpec) error {
 	image, rolling, err := r.service.rollouts().ReplacedImage(ctx, current)
 	if err != nil {
@@ -2143,11 +2146,27 @@ func (r *blueprintActionResolver) planReplacedRelease(ctx context.Context, actio
 		return nil
 	}
 	commit, rolling, err := r.service.rollouts().ReplacedCommit(ctx, current)
-	if err != nil || commit == "" {
+	if err != nil || commit == "" || commit == r.latestCommit(ctx, current, next.Repo, branch) {
 		return err
 	}
 	planReplacement(action, BlueprintFieldChange{Path: "commit", From: commit, To: branch}, rolling)
 	return nil
+}
+
+// latestCommit is the commit a sync of service a builds from repo's branch, read
+// once per plan for the services that share it, or "" when the host does not
+// say.
+func (r *blueprintActionResolver) latestCommit(ctx context.Context, a *appv1alpha1.App, repo, branch string) string {
+	key := repo + "#" + branch
+	commit, read := r.latestCommits[key]
+	if !read {
+		commit = r.service.resolveDeployCommit(ctx, r.service.AppWorkspace(ctx, a), repo, branch).Hash
+		if r.latestCommits == nil {
+			r.latestCommits = map[string]string{}
+		}
+		r.latestCommits[key] = commit
+	}
+	return commit
 }
 
 func planReplacement(action *BlueprintPlanAction, change BlueprintFieldChange, rolling bool) {

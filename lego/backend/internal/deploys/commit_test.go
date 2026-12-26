@@ -92,6 +92,41 @@ func TestTriggerStampsResolvedCommit(t *testing.T) {
 	}
 }
 
+// w34-routine/651: a deploy records that whoever asked for it named its commit,
+// which a Blueprint's plan then names when its sync would move the service off
+// it. A Restart, a push that waited and the platform's rebuild name one too,
+// but nobody chose it, and the branch by name is its latest commit.
+func TestADeployRecordsThatItsCommitWasChosen(t *testing.T) {
+	const sha = "0123456789abcdef0123456789abcdef01234567"
+	for name, tc := range map[string]struct {
+		p       TriggerParams
+		trigger string
+		chosen  bool
+	}{
+		"commitId over the API":        {TriggerParams{CommitID: sha}, store.TriggerAPI, true},
+		"Deploy a specific commit":     {TriggerParams{CommitID: sha, DisableAutoDeploy: true}, store.TriggerManual, true},
+		"a deploy hook's ref":          {TriggerParams{CommitID: sha, DisableAutoDeploy: true}, store.TriggerDeployHook, true},
+		"another branch":               {TriggerParams{CommitID: "main"}, store.TriggerAPI, true},
+		"the service's branch by name": {TriggerParams{CommitID: "dev"}, store.TriggerAPI, false},
+		"no commit":                    {TriggerParams{}, store.TriggerAPI, false},
+		"a push that waited":           {TriggerParams{CommitID: sha}, store.TriggerNewCommit, false},
+		"a Restart":                    {TriggerParams{CommitID: sha, restart: true}, store.TriggerRestart, false},
+		"the platform's rebuild":       {TriggerParams{CommitID: sha, restart: true}, store.TriggerDeployedByRender, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ds := newFakeStore()
+			svc, cl := newService(ds, repoApp("web", "srv-1", "dev"))
+			svc.Commits = &fakeResolver{commit: store.CommitInfo{Hash: sha}, ok: true}
+			if _, err := svc.triggerFetched(context.Background(), "web", getApp(t, cl, "web"), tc.p, tc.trigger); err != nil {
+				t.Fatal(err)
+			}
+			if d := ds.byApp["srv-1"][0]; d.Commit != sha || d.CommitChosen != tc.chosen {
+				t.Errorf("the deploy is of %q, chosen %v; want %q, %v", d.Commit, d.CommitChosen, sha, tc.chosen)
+			}
+		})
+	}
+}
+
 // TestTriggerCommitResolutionIsBestEffort: commit metadata is provenance —
 // a resolver failure (or nothing to resolve) must never block the deploy.
 func TestTriggerCommitResolutionIsBestEffort(t *testing.T) {

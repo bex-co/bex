@@ -17,6 +17,7 @@ limitations under the License.
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -31,12 +32,23 @@ import (
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
-// w34-routine/650: a sync that changes a service built from its own repository
-// builds the branch's latest commit, so it ends a rollback, and its plan names
-// the commit the rollback runs, or is putting live. A rollback that was
-// canceled or failed runs nothing, and a service that was never rolled back
-// only moves on. Before, the plan named the changed setting alone.
-func TestPGABlueprintPlanNamesTheCommitItEndsARollbackOn(t *testing.T) {
+// movingBranch resolves a commit by its SHA to itself, and a branch to its head.
+type movingBranch struct{ head string }
+
+func (b *movingBranch) ResolveCommit(_ context.Context, _, _, ref string) (store.CommitInfo, bool, error) {
+	if len(ref) != 40 {
+		ref = b.head
+	}
+	return store.CommitInfo{Hash: ref, Message: "ship"}, true, nil
+}
+
+// w34-routine/650, w34-routine/651: a sync that changes a service built from its
+// own repository builds the branch's latest commit, so it takes a rollback, or
+// a commit someone chose to deploy, out of service, and its plan names the
+// commit that runs, or is being put live. One that was canceled or failed runs
+// nothing, and a service nobody did either to only moves on. Before, the plan
+// named the changed setting alone.
+func TestPGABlueprintPlanNamesTheCommitItMovesOff(t *testing.T) {
 	const repo = `"repo":"https://github.com/acme/web","branch":"main","autoDeploy":"no",`
 	commit := func(n int) string { return strings.Repeat(fmt.Sprint(n), 40) }
 	for _, service := range []struct {
@@ -52,10 +64,9 @@ func TestPGABlueprintPlanNamesTheCommitItEndsARollbackOn(t *testing.T) {
 	} {
 		t.Run(service.name, func(t *testing.T) {
 			f := newBuildSourcePG(t)
-			push := func(n int) {
-				resolver := fixedCommitResolver{commit: store.CommitInfo{Hash: commit(n), Message: "ship"}}
-				f.srv.Apps.Commits, f.srv.Deploys.Commits = resolver, resolver
-			}
+			branch := &movingBranch{}
+			f.srv.Apps.Commits, f.srv.Deploys.Commits = branch, branch
+			push := func(n int) { branch.head = commit(n) }
 			image := func(n int) string {
 				if service.direct {
 					return ""
@@ -109,7 +120,7 @@ func TestPGABlueprintPlanNamesTheCommitItEndsARollbackOn(t *testing.T) {
 			deploy()
 			names("behind a deploy", 0, false)
 			s.deployed(t, image(2))
-			names("on a service that was never rolled back", 0, false)
+			names("on a service that only has newer commits waiting", 0, false)
 
 			// ends is the operator and the user ending deploy d, on commit n.
 			ends := func(d store.Deploy, status string, n int) {
@@ -127,18 +138,56 @@ func TestPGABlueprintPlanNamesTheCommitItEndsARollbackOn(t *testing.T) {
 					t.Fatalf("the deploy is %s (%s), want it %s", got.Status, got.CancelReason, status)
 				}
 			}
-			for _, end := range []string{store.DeployCanceled, store.DeployUpdateFailed, store.DeployLive} {
+			rollBack := func() {
 				callTool[any](t, f.session, "rollback_deploy", map[string]any{"serviceId": s.id, "deployId": first.ID})
-				names("when a rollback is requested", 1, true)
-				d := s.start(t)
-				names("while it rolls out", 1, true)
-				ends(d, end, 1)
-				if end == store.DeployLive {
-					names("once it is live", 1, false)
-				} else {
-					names("once it is "+end, 0, false)
+			}
+			var answer any
+			// A commit is chosen on each surface.
+			choose := func(end string) {
+				switch end {
+				case store.DeployCanceled:
+					callTool[any](t, f.session, "trigger_deploy", map[string]any{"serviceId": s.id, "commitId": commit(1)})
+				case store.DeployUpdateFailed:
+					f.rest(t, http.MethodPost, "/v1/services/"+s.id+"/deploys", fmt.Sprintf(`{"commitId":%q}`, commit(1)), http.StatusCreated, &answer)
+				default:
+					gql(t, f.h, fmt.Sprintf(`mutation { triggerDeploy(serviceId:%q, commitId:%q, disableAutoDeploy:true) { id } }`, s.id, commit(1)))
 				}
 			}
+			for _, pick := range []struct {
+				what    string
+				request func(end string)
+			}{{"a rollback", func(string) { rollBack() }}, {"a deploy of a chosen commit", choose}} {
+				what := pick.what
+				deploy()
+				s.deployed(t, image(2))
+				for _, end := range []string{store.DeployCanceled, store.DeployUpdateFailed, store.DeployLive} {
+					pick.request(end)
+					names("when "+what+" is requested", 1, true)
+					d := s.start(t)
+					names("while "+what+" rolls out", 1, true)
+					ends(d, end, 1)
+					if end == store.DeployLive {
+						names("once "+what+" is live", 1, false)
+					} else {
+						names("once "+what+" is "+end, 0, false)
+					}
+				}
+				// What reruns or rebuilds its code leaves it running.
+				callTool[any](t, f.session, "restart_service", map[string]any{"serviceId": s.id})
+				names("while a Restart of "+what+" rolls out", 1, true)
+				s.live(t, s.start(t), image(1))
+				names("after a Restart of "+what, 1, false)
+				callTool[any](t, f.session, "trigger_deploy", map[string]any{"serviceId": s.id, "deployMode": "deploy_only"})
+				names("while the stored build of "+what+" rolls out again", 1, true)
+				s.live(t, s.start(t), image(1))
+				names("after the stored build of "+what, 1, false)
+				gql(t, f.h, fmt.Sprintf(`mutation { setRootDir(id:%q, rootDir:%q) { id } }`, s.id, "site"+fmt.Sprint(len(what))))
+				s.live(t, s.start(t), image(1))
+				names("after a setting that builds "+what+" again", 1, false)
+			}
+			push(1)
+			names("while it is the branch's latest commit", 0, false)
+			push(2)
 			// Another branch or repository is a change of its own; the same
 			// repository in another spelling is none.
 			same := manifest
@@ -151,21 +200,29 @@ func TestPGABlueprintPlanNamesTheCommitItEndsARollbackOn(t *testing.T) {
 			}
 			manifest = same
 
-			// What reruns or rebuilds the rollback's code leaves it running.
-			callTool[any](t, f.session, "restart_service", map[string]any{"serviceId": s.id})
-			names("while a Restart of it rolls out", 1, true)
-			s.live(t, s.start(t), image(1))
-			names("after a Restart of it", 1, false)
-			gql(t, f.h, fmt.Sprintf(`mutation { setRootDir(id:%q, rootDir:"site") { id } }`, s.id))
-			s.live(t, s.start(t), image(1))
-			names("after a setting that builds it again", 1, false)
 			deploy()
 			names("behind a deploy that ends it", 0, false)
 			ends(s.start(t), store.DeployUpdateFailed, 2)
 			names("after that deploy failed", 1, false)
 
+			// A chosen commit that waits for the deploy in progress, a rollback,
+			// is named once it is the one in progress. A setting corrected after
+			// it failed builds it again, so it runs after all.
+			rollBack()
+			ahead := s.start(t)
+			callTool[any](t, f.session, "trigger_deploy", map[string]any{"serviceId": s.id, "commitId": commit(3)})
+			waiting := s.deploys(t)[0]
+			names("while a chosen commit waits", 1, true)
+			ends(ahead, store.DeployLive, 1)
+			s.runWaiting(t, waiting.ID)
+			names("once it no longer waits", 3, true)
+			ends(s.start(t), store.DeployUpdateFailed, 3)
+			names("after it failed over a rollback", 1, false)
+			gql(t, f.h, fmt.Sprintf(`mutation { setRootDir(id:%q, rootDir:"app") { id } }`, s.id))
+			s.live(t, s.start(t), image(3))
+			names("after a setting that builds it", 3, false)
+
 			// The sync does what its plan says.
-			var answer any
 			f.rest(t, http.MethodPost, "/v1/blueprints/deploy", manifest, http.StatusOK, &answer)
 			if d := s.deployed(t, image(2)); d.Trigger != store.TriggerBlueprintSync || d.Commit != commit(2) {
 				t.Errorf("the sync's deploy = %s of %s, want %s of %s", d.Trigger, d.Commit, store.TriggerBlueprintSync, commit(2))

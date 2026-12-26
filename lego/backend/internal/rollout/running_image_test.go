@@ -20,6 +20,8 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
@@ -62,6 +64,9 @@ func TestTheImageAServiceRuns(t *testing.T) {
 	standard := live(store.Deploy{Trigger: store.TriggerAPI, Image: savedTag, ResolvedImage: digest})
 	restart := live(store.Deploy{Trigger: store.TriggerRestart, Image: digest, ResolvedImage: digest})
 	pulledSaved := store.Deploy{Generation: 2, Status: store.DeployDeactivated, Image: savedTag, ResolvedImage: savedTag, ImageSHA: sha}
+	repulled := store.Deploy{ID: "dep-2", Generation: 2, Status: store.DeployDeactivated, Image: savedTag, ResolvedImage: "docker.io/library/busybox@" + strings.Replace(sha, "9b2c", "7a1d", 1)}
+	repulledLive := live(repulled)
+	pullsEarlier := live(store.Deploy{ID: "dep-3", Trigger: store.TriggerRollback, RollbackOf: "dep-1", Image: savedTag, ResolvedImage: digest})
 	for _, tc := range []struct {
 		name     string
 		ref      *appv1alpha1.ReleaseConfigReference
@@ -88,6 +93,15 @@ func TestTheImageAServiceRuns(t *testing.T) {
 			rows: []store.Deploy{failed, live(store.Deploy{Trigger: store.TriggerRollback, RollbackOf: "dep-1", Image: earlier, ResolvedImage: earlier, ImageSHA: sha})}},
 		{name: "a rollback to an older digest of the saved tag", ref: selected,
 			rows: []store.Deploy{failed, live(store.Deploy{Trigger: store.TriggerRollback, RollbackOf: "dep-1", Image: savedTag, ResolvedImage: digest})}},
+		{name: "a rollback to an earlier pull of the saved tag", ref: selected, replaces: digest,
+			rows: []store.Deploy{failed, pullsEarlier, repulled, pulledSaved}},
+		{name: "a rollback to an earlier pull that is rolling out", ref: selected, replaces: digest, rolling: true,
+			rows: []store.Deploy{{ID: "dep-4", Generation: 4, Trigger: store.TriggerRollback, RollbackOf: "dep-1", Status: store.DeployUpdateInProgress, Image: savedTag, ResolvedImage: digest}, repulledLive, pulledSaved}},
+		{name: "a Restart of that rollback that is rolling out", ref: selected, replaces: digest, rolling: true,
+			rows: []store.Deploy{{ID: "dep-4", Generation: 4, Trigger: store.TriggerRestart, Status: store.DeployUpdateInProgress, Image: digest}, pullsEarlier, repulled, pulledSaved}},
+		{name: "a rollback to the last pull of the saved tag", ref: selected,
+			rows: []store.Deploy{failed, pullsEarlier, {Generation: 2, Status: store.DeployDeactivated, Trigger: store.TriggerAPI, Image: earlier, ResolvedImage: earlier}, pulledSaved, repulled}},
+		{name: "a Restart of an earlier pull, before the tag is pulled again", ref: selected, rows: []store.Deploy{failed, restart, pulledSaved, repulled}},
 		{name: "a failed standard deploy over an image deploy", rows: []store.Deploy{{Generation: 4, Status: store.DeployUpdateFailed, Image: savedTag}, live(store.Deploy{Image: overrideTag})}, runs: overrideTag},
 		{name: "a build from before the service ran an image", rows: []store.Deploy{failed, live(store.Deploy{Image: platform, ResolvedImage: platform})}, ref: selected},
 		{name: "nothing is live", ref: selected, rows: []store.Deploy{failed}, tweak: func(a *appv1alpha1.App) { a.Status.ActiveRevision = "" }},
@@ -203,16 +217,34 @@ func TestReplacedBuild(t *testing.T) {
 	}
 }
 
-// w34-routine/650: a standard deploy of a service built from its own repository
-// takes a rollback out of service, so a sync's plan names the commit it runs.
-// TestPGABlueprintPlanNamesTheCommitItEndsARollbackOn walks the ordinary cases;
-// these are the ones it cannot set up, or that name nothing.
+// w34-routine/650, w34-routine/651: a standard deploy of a service built from
+// its own repository takes a rollback, or a commit someone chose, out of
+// service, so a sync's plan names the commit it runs.
+// TestPGABlueprintPlanNamesTheCommitItMovesOff walks the ordinary cases; these
+// are the ones it cannot set up, or that name nothing.
 func TestReplacedCommit(t *testing.T) {
+	ids := 1
 	row := func(trigger, status, commit string) store.Deploy {
-		d := store.Deploy{ID: "dep-" + trigger, Generation: 3, Trigger: trigger, Status: status, Commit: commit, ResolvedImage: "zot/web@sha256:" + commit}
-		if trigger == store.TriggerRollback {
+		ids++
+		d := store.Deploy{ID: fmt.Sprint("dep-", ids), Generation: 3, Trigger: trigger, Status: status, Commit: commit, ResolvedImage: "zot/web@sha256:" + commit}
+		switch trigger {
+		case store.TriggerRollback:
 			d.RollbackOf = "dep-1"
+		case store.TriggerRestart:
+		default:
+			d.Repo = "https://github.com/acme/web"
 		}
+		return d
+	}
+	chosen := func(status, commit string) store.Deploy {
+		d := row(store.TriggerAPI, status, commit)
+		d.CommitChosen = true
+		return d
+	}
+	// deploy_only: an API deploy of a stored build.
+	stored := func(status, commit string) store.Deploy {
+		d := row(store.TriggerAPI, status, commit)
+		d.Repo, d.Image = "", d.ResolvedImage
 		return d
 	}
 	live, gone, rolling, failed := store.DeployLive, store.DeployDeactivated, store.DeployUpdateInProgress, store.DeployUpdateFailed
@@ -242,6 +274,25 @@ func TestReplacedCommit(t *testing.T) {
 		{name: "a saved change after a rollback that a deploy ended", rows: []store.Deploy{row(store.TriggerConfigChange, live, "b"), row(store.TriggerAPI, gone, "b"), row(store.TriggerRollback, gone, "a"), built, first}},
 		{name: "a deploy of an earlier commit", rows: []store.Deploy{row(store.TriggerAPI, live, "a"), built, first}},
 		{name: "nothing is live", rows: []store.Deploy{row(store.TriggerAPI, failed, "a")}},
+		{name: "a chosen commit serves", rows: []store.Deploy{chosen(live, "a"), built, first}, want: "a"},
+		{name: "a chosen commit the service never built before", rows: []store.Deploy{chosen(live, "c"), built, first}, want: "c"},
+		{name: "a chosen commit rolls out", rows: []store.Deploy{chosen(rolling, "a"), row(store.TriggerAPI, live, "b"), first}, want: "a", rolls: true},
+		{name: "a chosen commit that failed", rows: []store.Deploy{chosen(failed, "a"), row(store.TriggerAPI, live, "b"), first}},
+		{name: "a chosen commit that was canceled", rows: []store.Deploy{chosen(store.DeployCanceled, "a"), row(store.TriggerAPI, live, "b"), first}},
+		{name: "a chosen commit that only waits", rows: []store.Deploy{{Status: store.DeployQueued, OverlapPending: true, Deferred: true, CommitChosen: true}, row(store.TriggerNewCommit, rolling, "c"), built}},
+		{name: "a chosen commit behind a deploy that ends it", rows: []store.Deploy{row(store.TriggerAPI, rolling, "c"), chosen(live, "a"), built}},
+		{name: "the commit the service built last, chosen", rows: []store.Deploy{chosen(live, "b"), built, first}},
+		{name: "a second chosen commit", rows: []store.Deploy{chosen(live, "a"), chosen(gone, "0"), built, first}, want: "a"},
+		{name: "a Restart of a chosen commit", rows: []store.Deploy{row(store.TriggerRestart, live, "a"), chosen(gone, "a"), built}, want: "a"},
+		{name: "a saved change over a chosen commit", rows: []store.Deploy{row(store.TriggerSettingsChange, rolling, "a"), chosen(live, "a"), built}, want: "a", rolls: true},
+		{name: "a saved change that shipped a failed deploy's chosen commit", rows: []store.Deploy{row(store.TriggerSettingsChange, live, "a"), chosen(failed, "a"), row(store.TriggerAPI, gone, "b")}, want: "a"},
+		{name: "a saved change after a chosen commit that failed", rows: []store.Deploy{row(store.TriggerConfigChange, live, "b"), chosen(failed, "a"), row(store.TriggerAPI, gone, "b")}},
+		{name: "a stored build of a rollback", rows: []store.Deploy{stored(live, "a"), row(store.TriggerRollback, gone, "a"), built, first}, want: "a"},
+		{name: "a stored build of a chosen commit", rows: []store.Deploy{stored(rolling, "a"), chosen(live, "a"), built}, want: "a", rolls: true},
+		{name: "a stored build of the branch", rows: []store.Deploy{stored(live, "b"), built, first}},
+		{name: "the platform's rebuild of a rollback", rows: []store.Deploy{row(store.TriggerDeployedByRender, live, "a"), row(store.TriggerRollback, gone, "a"), built, first}, want: "a"},
+		{name: "the platform's rebuild of a chosen commit", rows: []store.Deploy{row(store.TriggerDeployedByRender, live, "a"), chosen(gone, "a"), built}, want: "a"},
+		{name: "the platform's rebuild of the branch", rows: []store.Deploy{row(store.TriggerDeployedByRender, live, "b"), built, first}},
 		{name: "a prebuilt image", rows: []store.Deploy{row(store.TriggerRollback, live, "a"), built, first}, tweak: func(a *appv1alpha1.App) { a.Spec.Image, a.Spec.Repo = savedTag, "" }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
