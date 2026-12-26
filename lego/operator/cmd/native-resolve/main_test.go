@@ -21,6 +21,7 @@ import (
 	"context"
 	"encoding/base64"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -95,7 +96,7 @@ func TestRunNarratesOrRefusesAsTenantError(t *testing.T) {
 	write("3.11.9")
 	var out, errOut bytes.Buffer
 	if code := run(time.Time{}, time.Time{}, "python", dir, build.NativeWorkdir, bundle, dockerfile,
-		false, &out, &errOut); code != 0 {
+		false, &out, io.Discard, &errOut); code != 0 {
 		t.Fatalf("exit %d: %s", code, errOut.String())
 	}
 	const wantPython = "==> Using Python version 3.11.9 via environment variable PYTHON_VERSION\n" +
@@ -112,7 +113,7 @@ func TestRunNarratesOrRefusesAsTenantError(t *testing.T) {
 	out.Reset()
 	errOut.Reset()
 	code := run(time.Time{}, time.Time{}, "python", dir, build.NativeWorkdir, bundle, dockerfile,
-		false, &out, &errOut)
+		false, &out, io.Discard, &errOut)
 	if code != build.ExitTenantError {
 		t.Fatalf("unsupported exit = %d, want ExitTenantError", code)
 	}
@@ -141,7 +142,8 @@ func TestRunNarratesAnOptedInBun(t *testing.T) {
 		t.Fatal(err)
 	}
 	var out, errOut bytes.Buffer
-	code := run(time.Time{}, time.Time{}, "node", dir, build.NativeWorkdir, bundle, dockerfile, false, &out, &errOut)
+	code := run(time.Time{}, time.Time{}, "node", dir, build.NativeWorkdir, bundle, dockerfile,
+		false, &out, io.Discard, &errOut)
 	if code != 0 {
 		t.Fatalf("exit %d: %s", code, errOut.String())
 	}
@@ -170,7 +172,7 @@ func TestRunNamesAVersionFileUnderTheProjectDir(t *testing.T) {
 	var out, errOut bytes.Buffer
 	projectDir := build.NativeWorkdir + "/apps/web"
 	if code := run(time.Time{}, time.Time{}, "node", dir, projectDir, bundle, dockerfile,
-		false, &out, &errOut); code != 0 {
+		false, &out, io.Discard, &errOut); code != 0 {
 		t.Fatalf("exit %d: %s", code, errOut.String())
 	}
 	const want = rendersOpen + "Using Node.js version 22.23.5 via /opt/render/project/src/apps/web/.nvmrc" +
@@ -197,7 +199,8 @@ func TestRunEchoesANodeRangeBeforeItsVersion(t *testing.T) {
 		}
 	}
 	var out, errOut bytes.Buffer
-	code := run(time.Time{}, time.Time{}, "node", dir, build.NativeWorkdir, bundle, dockerfile, false, &out, &errOut)
+	code := run(time.Time{}, time.Time{}, "node", dir, build.NativeWorkdir, bundle, dockerfile,
+		false, &out, io.Discard, &errOut)
 	if code != 0 {
 		t.Fatalf("exit %d: %s", code, errOut.String())
 	}
@@ -250,7 +253,7 @@ func TestRunWarnsOfANodeReleasePastItsEndOfLife(t *testing.T) {
 			}
 			var out, errOut bytes.Buffer
 			if code := run(time.Time{}, built, "node", dir, build.NativeWorkdir, bundle, dockerfile,
-				false, &out, &errOut); code != 0 {
+				false, &out, io.Discard, &errOut); code != 0 {
 				t.Fatalf("exit %d: %s", code, errOut.String())
 			}
 			if got := strings.TrimSpace(out.String()); got != tc.want {
@@ -346,7 +349,7 @@ func TestRunOmitsDefaultNodeNarrationWhenQuiet(t *testing.T) {
 			}
 			var out, errOut bytes.Buffer
 			if code := run(time.Time{}, time.Time{}, "node", dir, build.NativeWorkdir, bundle, dockerfile,
-				tc.quiet, &out, &errOut); code != 0 {
+				tc.quiet, &out, io.Discard, &errOut); code != 0 {
 				t.Fatalf("exit %d: %s", code, errOut.String())
 			}
 			if tc.wantHas != nil {

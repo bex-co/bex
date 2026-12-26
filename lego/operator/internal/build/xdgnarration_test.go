@@ -34,11 +34,11 @@ import (
 // nativePodLog runs a native S3-cached build pod's phases in the pod's order
 // and returns the build log they write together: cache-check against the rig's
 // store, the clone against repo, cache-restore against the rig's store, the
-// resolve phase's narration as cmd/native-resolve ends it, and the buildkit
-// phase's own script, with its wrapper and log display, against a fake
-// BuildKit printing transcript. It also returns the buildkit phase's exit
-// status.
-func nativePodLog(t *testing.T, o Options, cache *cacheScriptRig, narration, transcript string, env ...string) (string, int) {
+// resolve phase's narration (and pip, a static site's Python lines for its
+// requirements.txt) as cmd/native-resolve ends it, and the buildkit phase's
+// own script, with its wrapper and log display, against a fake BuildKit
+// printing transcript. It also returns the buildkit phase's exit status.
+func nativePodLog(t *testing.T, o Options, cache *cacheScriptRig, narration, pip, transcript string, env ...string) (string, int) {
 	t.Helper()
 	spec := s3Spec(o)
 	order := phaseNames(&spec)
@@ -80,7 +80,7 @@ func nativePodLog(t *testing.T, o Options, cache *cacheScriptRig, narration, tra
 
 	resolver := containerByName(spec.InitContainers, nativeResolveContainer)
 	var resolved bytes.Buffer
-	SayNativeNarration(narration, true, retarget.Replace(envValue(resolver.Env, NativeInstallNarrationEnv)),
+	SayNativeNarration(narration, pip, true, retarget.Replace(envValue(resolver.Env, NativeInstallNarrationEnv)),
 		retarget.Replace(envValue(resolver.Env, NativeCacheTransferEnv)), retarget.Replace(NativeNarrationFile), &resolved)
 
 	bk := cachePhaseIn(&spec, buildkitPhase)
@@ -182,7 +182,7 @@ func TestACachedNativeBuildLogsTheCacheBeforeItsVersions(t *testing.T) {
 					t.Fatalf("an earlier build's cache-save: %v\n%s", err, out)
 				}
 			}
-			log, exit := nativePodLog(t, o, cache, narration, nativeTranscript(o.BuildCommand, ""))
+			log, exit := nativePodLog(t, o, cache, narration, "", nativeTranscript(o.BuildCommand, ""))
 			if exit != 0 {
 				t.Fatalf("buildkit phase exited %d:\n%s", exit, log)
 			}
@@ -266,7 +266,7 @@ func TestADeferredNarrationNeverClassifiesAFailure(t *testing.T) {
 		t.Fatalf("cache-save: %v\n%s", err, out)
 	}
 	lookup := "==> Could not look up node:22.1.0 (Get \"https://registry-1.docker.io/v2/\": dial tcp: i/o timeout); using the reviewed Node 22 image\n"
-	log, exit := nativePodLog(t, o, cache, nodeNarration(t)+lookup, nativeTranscript(o.BuildCommand, "boom"), "FAKE_BUILD_RC=1")
+	log, exit := nativePodLog(t, o, cache, nodeNarration(t)+lookup, "", nativeTranscript(o.BuildCommand, "boom"), "FAKE_BUILD_RC=1")
 	if exit != ExitTenantError {
 		t.Fatalf("exit %d, want the tenant's %d:\n%s", exit, ExitTenantError, log)
 	}
@@ -279,44 +279,71 @@ func TestADeferredNarrationNeverClassifiesAFailure(t *testing.T) {
 // the phase succeeded and either the build installs a static site's
 // dependencies (w41/029), which takes it to the install's file, or
 // cache-restore left its totals; otherwise the resolve phase prints it, as
-// before w8/429.
+// before w8/429. A static site's Python lines for its requirements.txt go to a
+// file of their own beside the install's (w41/039), or join the rest wherever
+// that goes, never both.
 func TestSayNativeNarrationWaitsOnlyForARestoredCache(t *testing.T) {
 	const narration = "==> Using Node.js version 24.22.1 (default)\n"
+	const python = "==> Using Python version 3.14.2 (default)\n"
 	dir := t.TempDir()
 	transfer, file, install := filepath.Join(dir, "transfer"), filepath.Join(dir, "narration"), filepath.Join(dir, "install-narration")
 	writeFile(t, transfer, "0 13 1\n")
 	unwritable := filepath.Join(dir, "absent", "install-narration")
+	// A directory where a file would be written makes that one write fail.
+	noPip, noInstall := filepath.Join(dir, "no-pip"), filepath.Join(dir, "no-install")
+	for _, d := range []string{noPip + nativePipNarrationSuffix, noInstall} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
 	for _, tc := range []struct {
 		name                    string
 		ok                      bool
 		install, transfer, file string
 		left                    string // the file the narration is left in, or "" when printed now
+		apart                   bool   // Python's lines are left in a file of their own
 	}{
-		{"a restored cache", true, "", transfer, file, file},
-		{"a first build", true, "", filepath.Join(dir, "absent"), file, ""},
-		{"a build that keeps no cache", true, "", "", file, ""},
-		{"a failed phase", false, "", transfer, file, ""},
-		{"a file that cannot be written", true, "", transfer, filepath.Join(dir, "absent", "narration"), ""},
-		{"a static site's install", true, install, "", file, install},
-		{"a static site's install after a restored cache", true, install, transfer, file, install},
-		{"a static site's failed phase", false, install, transfer, file, ""},
-		{"an install file that cannot be written", true, unwritable, "", file, ""},
-		{"an install file that cannot be written after a restored cache", true, unwritable, transfer, file, file},
+		{"a restored cache", true, "", transfer, file, file, false},
+		{"a first build", true, "", filepath.Join(dir, "absent"), file, "", false},
+		{"a build that keeps no cache", true, "", "", file, "", false},
+		{"a failed phase", false, "", transfer, file, "", false},
+		{"a file that cannot be written", true, "", transfer, filepath.Join(dir, "absent", "narration"), "", false},
+		{"a static site's install", true, install, "", file, install, true},
+		{"a static site's install after a restored cache", true, install, transfer, file, install, true},
+		{"a static site's failed phase", false, install, transfer, file, "", false},
+		{"an install file that cannot be written", true, unwritable, "", file, "", false},
+		{"an install file that cannot be written after a restored cache", true, unwritable, transfer, file, file, false},
+		{"a pip file that cannot be written", true, noPip, "", file, noPip, false},
+		{"an install file that cannot be written beside a pip file that can", true, noInstall, "", file, "", false},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			_, _ = os.Remove(file), os.Remove(install)
-			var stdout bytes.Buffer
-			SayNativeNarration(narration, tc.ok, tc.install, tc.transfer, tc.file, &stdout)
-			for _, f := range []string{file, install} {
-				left, _ := os.ReadFile(f)
-				if want := map[bool]string{true: narration}[f == tc.left]; string(left) != want {
-					t.Errorf("%s holds %q, want %q", filepath.Base(f), left, want)
+		for _, pip := range []string{"", python} {
+			t.Run(tc.name+map[bool]string{true: " with a requirements.txt"}[pip != ""], func(t *testing.T) {
+				for _, f := range []string{file, install, install + nativePipNarrationSuffix, noPip, noInstall + nativePipNarrationSuffix} {
+					_ = os.Remove(f)
 				}
-			}
-			if want := map[bool]string{true: narration}[tc.left == ""]; stdout.String() != want {
-				t.Errorf("stdout %q, want %q", stdout.String(), want)
-			}
-		})
+				var stdout bytes.Buffer
+				SayNativeNarration(narration, pip, tc.ok, tc.install, tc.transfer, tc.file, &stdout)
+				rest, apart := narration+pip, ""
+				if tc.apart {
+					rest, apart = narration, pip
+				}
+				for _, f := range []string{file, install, noPip} {
+					left, _ := os.ReadFile(f)
+					if want := map[bool]string{true: rest}[f == tc.left]; string(left) != want {
+						t.Errorf("%s holds %q, want %q", filepath.Base(f), left, want)
+					}
+				}
+				for _, f := range []string{install, noInstall} {
+					left, _ := os.ReadFile(f + nativePipNarrationSuffix)
+					if want := map[bool]string{true: apart}[f == tc.install]; string(left) != want {
+						t.Errorf("%s holds %q, want %q", filepath.Base(f)+nativePipNarrationSuffix, left, want)
+					}
+				}
+				if want := map[bool]string{true: rest}[tc.left == ""]; stdout.String() != want {
+					t.Errorf("stdout %q, want %q", stdout.String(), want)
+				}
+			})
+		}
 	}
 }
 
@@ -377,14 +404,14 @@ func TestNoBuildStaticSiteOmitsDefaultNodeLinesBetweenCheckoutAndInstall(t *test
 		}
 		resolver := containerByName(spec.InitContainers, nativeResolveContainer)
 		quiet := envValue(resolver.Env, NativeQuietDefaultNodeEnv) == "1"
-		narration := NarrateNativeChoices([]NativeChoice{choice}, NativeWorkdir, time.Time{}, quiet)
+		narration, _ := NarrateNativeChoices([]NativeChoice{choice}, NativeWorkdir, time.Time{}, quiet)
 		var transcript string
 		if strings.TrimSpace(o.BuildCommand) == "" {
 			transcript = nativeRunTranscript(o, install, "DONE")
 		} else {
 			transcript = nativeRunTranscript(o, append(append([]string{}, install...), "built"), "DONE")
 		}
-		log, exit := nativePodLog(t, o, cache, narration, transcript)
+		log, exit := nativePodLog(t, o, cache, narration, "", transcript)
 		if exit != 0 {
 			t.Fatalf("exit %d:\n%s", exit, log)
 		}
@@ -469,6 +496,12 @@ func TestNoBuildStaticSiteOmitsDefaultNodeLinesBetweenCheckoutAndInstall(t *test
 // Bundler alone), a cached step, an install that ends the build and a
 // failure before the step still name the versions once, before what
 // follows, as the resolve phase did.
+//
+// A requirements.txt's Python lines follow the pip install's line, after any
+// install before it, as Render's static image prints a runtime's lines when an
+// install first runs it (w41/039). A step that ends without that line, a
+// cached step and a failure before the step name them with the rest; an
+// install that ends the build before pip does not name them.
 func TestAStaticSiteNamesItsNodeVersionAfterTheInstallLine(t *testing.T) {
 	if exec.Command("bash", "-c", "type mapfile").Run() != nil {
 		t.Skip("needs bash 4 or later, as every toolchain image has")
@@ -499,11 +532,24 @@ func TestAStaticSiteNamesItsNodeVersionAfterTheInstallLine(t *testing.T) {
 	}
 	narration := nodeNarration(t)
 	using, docs := "==> Using Node.js version ", "==> Docs on specifying a Node.js version: https://render.com/docs/node-version"
+	python, err := ResolveNativeVersion(nativePythonRuntime, nil, func(string) ([]byte, bool) { return nil, false })
+	if err != nil {
+		t.Fatal(err)
+	}
+	python.pip = true
+	_, pipNarration := NarrateNativeChoices([]NativeChoice{python}, NativeWorkdir, time.Time{}, false)
+	pyUsing, pyDocs := "==> Using Python version ", "==> Docs on specifying a Python version: https://render.com/docs/python-version"
+	pipLine, pipRan := nativeStaticInstallOpening+nativeStaticPipInstall+"...", "pip ran"
 	checkout := []string{"==> Cloning from file://" + repo, "==> Checking out commit " + head + " in branch main"}
 	warm := []string{"==> Downloading cache...", checkout[0], checkout[1], "==> Downloaded "}
 	command := "==> Running build command 'npm run build'..."
 	uploading := "==> Uploading build..."
 	npm, pnpm, yarn := []string{"package.json", "package-lock.json"}, []string{"package.json", "pnpm-lock.yaml"}, []string{"package.json", "yarn.lock"}
+	// npmThen is the npm install's output, then more lines from the step.
+	npmThen := func(status string, lines ...string) []string {
+		out := installed(t, status, nil, npm...)
+		return append(out[:len(out)-1], lines...)
+	}
 	for _, tc := range []struct {
 		name   string
 		warm   bool
@@ -511,6 +557,7 @@ func TestAStaticSiteNamesItsNodeVersionAfterTheInstallLine(t *testing.T) {
 		end    string   // how the step ends (nativeRunTranscript), or "" for a failure before it
 		want   []string // the log's lines from the first, each by its start: `==>` lines and the tools' own
 		fails  bool     // the phase fails
+		pip    bool     // the site has a requirements.txt, whose Python the resolve phase narrates apart
 	}{
 		{name: "npm", output: installed(t, "0", nil, npm...), end: "DONE",
 			want: append(checkout, "==> Installing dependencies with npm...", using, docs, "npm ran", command, "built", uploading)},
@@ -522,11 +569,22 @@ func TestAStaticSiteNamesItsNodeVersionAfterTheInstallLine(t *testing.T) {
 			want: append(checkout, using, docs, "==> Skipping dependency installation (SKIP_INSTALL_DEPS=true)", command, "built", uploading)},
 		{name: "Bundler alone", output: installed(t, "0", nil, "Gemfile"), end: "DONE",
 			want: append(checkout, using, docs, "==> Installing dependencies with bundler...", "bundle ran", command, "built", uploading)},
-		// The versions, Python's among them, come before a pip install's
-		// line, where Render's 2022 log had `==> Using Python version:
-		// 3.7.10` (Render community topic 6768; w41/035).
-		{name: "pip alone", output: []string{"==> Installing dependencies from requirements.txt...", "pip ran", nativeStaticInstallDone}, end: "DONE",
-			want: append(checkout, using, docs, "==> Installing dependencies from requirements.txt...", "pip ran", command, "built", uploading)},
+		{name: "pip alone", pip: true, output: []string{pipLine, pipRan, nativeStaticInstallDone}, end: "DONE",
+			want: append(checkout, using, docs, pipLine, pyUsing, pyDocs, pipRan, command, "built", uploading)},
+		{name: "pip after npm", pip: true, output: npmThen("0", pipLine, pipRan, nativeStaticInstallDone), end: "DONE",
+			want: append(checkout, "==> Installing dependencies with npm...", using, docs, "npm ran", pipLine, pyUsing, pyDocs, pipRan, command, "built", uploading)},
+		{name: "pip after Bundler", pip: true, output: []string{"==> Installing dependencies with bundler...", "bundle ran", pipLine, pipRan, nativeStaticInstallDone}, end: "DONE",
+			want: append(checkout, using, docs, "==> Installing dependencies with bundler...", "bundle ran", pipLine, pyUsing, pyDocs, pipRan, command, "built", uploading)},
+		{name: "SKIP_INSTALL_DEPS=true beside a requirements.txt", pip: true, output: installed(t, "0", []string{"SKIP_INSTALL_DEPS=true"}, npm...), end: "DONE",
+			want: append(checkout, using, docs, "==> Skipping dependency installation (SKIP_INSTALL_DEPS=true)", pyUsing, pyDocs, command, "built", uploading)},
+		{name: "a failed pip install after npm", pip: true, output: npmThen("0", pipLine, pipRan, nativeStaticInstallFailed), end: "1", fails: true,
+			want: append(checkout, "==> Installing dependencies with npm...", using, docs, "npm ran", pipLine, pyUsing, pyDocs, pipRan)},
+		{name: "an npm install that ends the build before pip", pip: true, output: installed(t, "1", nil, npm...), end: "1", fails: true,
+			want: append(checkout, "==> Installing dependencies with npm...", using, docs, "npm ran")},
+		{name: "a cached step beside a requirements.txt", pip: true, end: "CACHED",
+			want: append(checkout, using, docs, pyUsing, pyDocs, command, "==> Reusing the cached result", uploading)},
+		{name: "a failure before the step beside a requirements.txt", pip: true, fails: true,
+			want: append(checkout, using, docs, pyUsing, pyDocs, "==> Preparing the build failed: digest mismatch", "==> error: failed to solve: digest mismatch")},
 		{name: "a cached step", end: "CACHED",
 			want: append(checkout, using, docs, command, "==> Reusing the cached result", uploading)},
 		{name: "an install that ends the build", output: installed(t, "1", nil, npm...), end: "1", fails: true,
@@ -561,7 +619,11 @@ func TestAStaticSiteNamesItsNodeVersionAfterTheInstallLine(t *testing.T) {
 			if tc.fails {
 				env = append(env, "FAKE_BUILD_RC=1")
 			}
-			log, exit := nativePodLog(t, o, cache, narration, transcript, env...)
+			pip := ""
+			if tc.pip {
+				pip = pipNarration
+			}
+			log, exit := nativePodLog(t, o, cache, narration, pip, transcript, env...)
 			if (exit != 0) != tc.fails {
 				t.Fatalf("exit %d, want a failure: %v:\n%s", exit, tc.fails, log)
 			}
@@ -581,6 +643,9 @@ func TestAStaticSiteNamesItsNodeVersionAfterTheInstallLine(t *testing.T) {
 			}
 			if n := strings.Count(log, narration); n != 1 {
 				t.Errorf("the narration is in the log %d times:\n%s", n, log)
+			}
+			if want := map[bool]int{true: 1}[slices.Contains(tc.want, pyUsing)]; tc.pip && strings.Count(log, pipNarration) != want {
+				t.Errorf("Python's narration is in the log %d times, want %d:\n%s", strings.Count(log, pipNarration), want, log)
 			}
 		})
 	}

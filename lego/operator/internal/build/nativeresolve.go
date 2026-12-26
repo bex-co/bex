@@ -85,21 +85,40 @@ const (
 	NativeInstallNarrationEnv = "BEX_NATIVE_INSTALL_NARRATION"
 	// NativeInstallNarrationFile is that file.
 	NativeInstallNarrationFile = "/native/install-narration"
+	// nativePipNarrationSuffix names, after that file's path, the file where
+	// the resolve phase leaves a static site's Python lines for its
+	// requirements.txt, for nativeLogDisplay to print after the pip install's
+	// opening line (w41/039). Render's static image sets a runtime up on its
+	// first use and prints its lines then, as the Node.js lines follow npm's
+	// line, so no Render log has them before a JavaScript install's output.
+	nativePipNarrationSuffix = "-pip"
+	// nativePipNarrationFile is that file beside NativeInstallNarrationFile.
+	nativePipNarrationFile = NativeInstallNarrationFile + nativePipNarrationSuffix
 )
 
 // SayNativeNarration ends the resolve phase's narration: it prints it to
 // stdout, or, when the phase succeeded, leaves it in a file for the buildkit
 // phase to print later. On a static site's build that installs its
 // dependencies, install names that file, and the narration follows the
-// install's opening line (NativeInstallNarrationEnv). Otherwise, when
-// transfer names a file that exists, it goes to file and follows the cache's
-// line (NativeCacheTransferEnv). A failed phase prints it at once, before its
-// error, and so does a phase that cannot write the file, so the log always
-// names the versions.
-func SayNativeNarration(narration string, ok bool, install, transfer, file string, stdout io.Writer) {
-	if ok && install != "" && os.WriteFile(install, []byte(narration), 0o600) == nil {
-		return
+// install's opening line (NativeInstallNarrationEnv); pip, a static site's
+// Python lines for its requirements.txt, goes beside it and follows the pip
+// install's line (nativePipNarrationFile), or the rest when it cannot.
+// Otherwise, when transfer names a file that exists, the narration goes to
+// file and follows the cache's line (NativeCacheTransferEnv). A failed phase
+// prints it at once, before its error, and so does a phase that cannot write
+// the file, so the log always names the versions.
+func SayNativeNarration(narration, pip string, ok bool, install, transfer, file string, stdout io.Writer) {
+	if ok && install != "" {
+		held, pipFile := narration, install+nativePipNarrationSuffix
+		if pip != "" && os.WriteFile(pipFile, []byte(pip), 0o600) != nil {
+			held += pip
+		}
+		if os.WriteFile(install, []byte(held), 0o600) == nil {
+			return
+		}
+		_ = os.Remove(pipFile)
 	}
+	narration += pip
 	if ok && transfer != "" {
 		if _, err := os.Stat(transfer); err == nil && os.WriteFile(file, []byte(narration), 0o600) == nil {
 			return
@@ -222,7 +241,8 @@ func ResolveNativeBuildExact(ctx context.Context, exact ExactImageResolver, crea
 // a static site is unmeasured, so Ruby's default stays the line's reviewed
 // patch (w8/370). Python's dated defaults do: Render's static sites logged
 // 3.7.10 in 2022 and 2023, 3.11.8 in 2024 and 3.14 in 2026, each the default
-// for a service created then.
+// for a service created then. The Python it picks is narrated at the pip
+// install (NativeChoice.pip, w41/039).
 func addNativeStaticCompanions(ctx context.Context, exact ExactImageResolver, created time.Time, dockerfile, baseImage, sourceDir string, env map[string]string, readFile func(string) ([]byte, bool), nodePackage string) (string, []NativeChoice, error) {
 	if !strings.Contains(dockerfile, nativeStaticInstallCopy) {
 		return dockerfile, nil, nil
@@ -249,6 +269,7 @@ func addNativeStaticCompanions(ctx context.Context, exact ExactImageResolver, cr
 			if dockerfile, err = afterNativeBase(dockerfile, baseImage, lines); err != nil {
 				return "", nil, err
 			}
+			picked.pip = companion.runtime == nativePythonRuntime
 			choices = append(choices, picked)
 		}
 	}

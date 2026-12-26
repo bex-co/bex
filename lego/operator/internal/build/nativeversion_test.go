@@ -1619,7 +1619,7 @@ func TestNativeResolverQuietDefaultNodeOnlyOnNoBuildNodeStaticSite(t *testing.T)
 		lineVersion: "24.22.3",
 		note:        "==> No official image node:24.22.1-bookworm; using the reviewed Node 24 image",
 	}
-	if got := NarrateNativeChoices([]NativeChoice{fallback}, NativeWorkdir, time.Time{}, true); !strings.Contains(got, fallback.note) {
+	if got, _ := NarrateNativeChoices([]NativeChoice{fallback}, NativeWorkdir, time.Time{}, true); !strings.Contains(got, fallback.note) {
 		t.Errorf("fallback note was dropped under quietDefaultNode: %q", got)
 	}
 }

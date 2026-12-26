@@ -310,7 +310,12 @@ const monotonicNowCommand = `if [ -r /proc/uptime ] && read -r bex_up _ < /proc/
 // filter prints them right after that line (w41/029). A step that opens with
 // any other line, or ends or fails first, has them printed before that, and a
 // phase that never reaches the step at its end, so the log always names the
-// versions.
+// versions. A requirements.txt's Python lines wait longer
+// (nativePipNarrationFile): Render's static image sets a runtime up as its
+// install first runs it, so they follow the pip install's opening line, after
+// any JavaScript or Gemfile install's output (w41/039). A step that ends
+// without that line, or a failure, has them printed with the rest, unless an
+// install ended the build first, which on Render never runs Python.
 //
 // The filter also keeps what the export cost, for the operator and never for
 // the log (w33/m571): the seconds of the image's export and of its layers'
@@ -364,6 +369,7 @@ bex_display() {
     BEGIN {
       t0 = now()
       held = ENVIRON["` + nativeStaticInstallEnv + `"] != ""
+      pipheld = held
     }
     # The version lines the resolve phase left in file.
     function narrate(file,  line) {
@@ -377,6 +383,15 @@ bex_display() {
       if (held) {
         held = 0
         narrate("` + NativeInstallNarrationFile + `")
+      }
+    }
+    # Those and the Python lines a static site keeps for its pip install
+    # (w41/039), which an install that ended the build never reached.
+    function pip_versions() {
+      versions()
+      if (pipheld && !installfailed) {
+        pipheld = 0
+        narrate("` + nativePipNarrationFile + `")
       }
     }
     function announce() {
@@ -450,7 +465,7 @@ bex_display() {
         next
       }
       if (n == step && ($2 == "DONE" || $2 == "CACHED")) {
-        versions()
+        pip_versions()
         announce()
         if ($2 == "CACHED" && ENVIRON["BEX_BUILD_COMMAND"] != "") {
           print "==> Reusing the cached result: nothing the build command reads has changed since an earlier build"
@@ -472,7 +487,7 @@ bex_display() {
           sub(/^#[0-9]+ [0-9]+\.[0-9]+ ?/, "", line)
           if (installing && line == "` + nativeStaticInstallDone + `") {
             installing = 0
-            versions()
+            pip_versions()
             announce()
             fflush()
             next
@@ -487,6 +502,13 @@ bex_display() {
             fflush()
             next
           }
+          if (pipheld && line == "` + nativeStaticInstallOpening + nativeStaticPipInstall + `...") {
+            versions()
+            print line
+            pip_versions()
+            fflush()
+            next
+          }
           versions()
           if (index(line, "==> ` + nativePublishMissing + `") == 1) {
             nopublish = 1
@@ -497,7 +519,7 @@ bex_display() {
         }
         next
       }
-      versions()
+      pip_versions()
       line = $0
       sub(/^#[0-9]+ ERROR: /, "", line)
       code = ""
@@ -539,7 +561,7 @@ bex_display() {
     }
     /^(error|ERROR): / {
       if (!failed && !uploading) {
-        versions()
+        pip_versions()
         print "==> " $0
         fflush()
       }
@@ -550,7 +572,7 @@ bex_display() {
       fflush()
     }
     END {
-      versions()
+      pip_versions()
       if (uploading && ((getline rc < rc_file) <= 0 || rc != "0")) {
         print "==> Uploading build failed"
       }

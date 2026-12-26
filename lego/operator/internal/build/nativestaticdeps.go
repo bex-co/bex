@@ -53,8 +53,12 @@ const (
 	// `==> Installing dependencies with <manager>...` or `==> Installing
 	// dependencies from requirements.txt...`. The filter prints the resolve
 	// phase's narration after an npm, Yarn or pnpm one, where Render's log has
-	// the Node.js version lines (NativeInstallNarrationEnv, w41/029).
+	// the Node.js version lines (NativeInstallNarrationEnv, w41/029), and a
+	// requirements.txt's Python lines after the pip one
+	// (nativePipNarrationFile, w41/039).
 	nativeStaticInstallOpening = "==> Installing dependencies "
+	// nativeStaticPipInstall ends the pip install's opening line.
+	nativeStaticPipInstall = "from requirements.txt"
 	// nativeStaticInstallVerdict is the failure reason's verdict on an
 	// install that ended the build, a format of its exit code. The log does
 	// not print it: Render's goes from the manager's error to `==> Build
@@ -178,7 +182,7 @@ if [ -f Gemfile ]; then
 fi
 if [ -f requirements.txt ]; then
   if [ -x ` + nativePythonVenv + `/bin/pip ]; then
-    run_install "from requirements.txt" ` + nativePythonVenv + `/bin/pip install -r requirements.txt
+    run_install "` + nativeStaticPipInstall + `" ` + nativePythonVenv + `/bin/pip install -r requirements.txt
   else
     echo "==> Not installing requirements.txt dependencies automatically: Python is not available; install them in the build command"
   fi

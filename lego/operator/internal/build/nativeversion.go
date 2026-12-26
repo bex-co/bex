@@ -97,6 +97,9 @@ type NativeChoice struct {
 	// requested is the Node range or alias the service asked for, as it wrote
 	// it, which Render's log echoes before the version line (w9/141).
 	requested string
+	// pip marks a static site's Python for its requirements.txt (w41/035),
+	// whose lines the log prints at the pip install (w41/039).
+	pip bool
 }
 
 // NarrationIn is the build-log lines that name the choice and its source, in
@@ -126,17 +129,22 @@ func (c NativeChoice) NarrationIn(dir string, now time.Time) string {
 // no build-time fallback note is omitted so a no-build static site logs
 // `==> Installing dependencies with npm...` directly after checkout, as
 // Render's does, while explicit Node pins, companions (Bun, Gemfile Ruby) and
-// fallback notes stay.
-func NarrateNativeChoices(choices []NativeChoice, dir string, now time.Time, quietDefaultNode bool) string {
-	var b strings.Builder
+// fallback notes stay. A static site's Python for its requirements.txt is
+// narrated apart, in pip, for the log to print at the pip install (w41/039).
+func NarrateNativeChoices(choices []NativeChoice, dir string, now time.Time, quietDefaultNode bool) (narration, pip string) {
+	var lines, pipLines strings.Builder
 	for _, choice := range choices {
 		if quietDefaultNode && choice.isUnpinnedDefaultNode() {
 			continue
 		}
+		b := &lines
+		if choice.pip {
+			b = &pipLines
+		}
 		b.WriteString(choice.NarrationIn(dir, now))
 		b.WriteByte('\n')
 	}
-	return b.String()
+	return lines.String(), pipLines.String()
 }
 
 func (c NativeChoice) isUnpinnedDefaultNode() bool {

@@ -34,7 +34,9 @@ limitations under the License.
 // (w8/429, build.SayNativeNarration). With BEX_NATIVE_INSTALL_NARRATION naming
 // a file, a static site's build that installs its dependencies, it leaves its
 // narration there instead, for the buildkit phase to print after the
-// install's opening line (w41/029). With BEX_NATIVE_QUIET_DEFAULT_NODE=1 it
+// install's opening line (w41/029), and the Python lines for its
+// requirements.txt beside it, to follow the pip install's line (w41/039).
+// With BEX_NATIVE_QUIET_DEFAULT_NODE=1 it
 // omits the unpinned default Node.js version and docs lines, matching Render's
 // no-build static site logs (w6/231).
 package main
@@ -56,16 +58,16 @@ func main() {
 	created, _ := time.Parse(time.RFC3339, os.Getenv(build.NativeServiceCreatedEnv))
 	projectDir := cmp.Or(os.Getenv(build.NativeProjectDirEnv), build.NativeWorkdir)
 	quietDefaultNode := os.Getenv(build.NativeQuietDefaultNodeEnv) == "1"
-	var narration strings.Builder
+	var narration, pip strings.Builder
 	code := run(created, time.Now(), os.Getenv("BEX_NATIVE_RUNTIME"), os.Getenv("BEX_NATIVE_SOURCE_DIR"), projectDir,
-		"/native/render-env", "/native/Dockerfile", quietDefaultNode, &narration, os.Stderr)
+		"/native/render-env", "/native/Dockerfile", quietDefaultNode, &narration, &pip, os.Stderr)
 	var staged error
 	if dest := os.Getenv(build.NativeInitEnv); code == 0 && dest != "" {
 		if staged = build.StageNativeInit(build.NativeInitBinary, dest); staged != nil {
 			code = 1
 		}
 	}
-	build.SayNativeNarration(narration.String(), code == 0, os.Getenv(build.NativeInstallNarrationEnv),
+	build.SayNativeNarration(narration.String(), pip.String(), code == 0, os.Getenv(build.NativeInstallNarrationEnv),
 		os.Getenv(build.NativeCacheTransferEnv), build.NativeNarrationFile, os.Stdout)
 	if staged != nil {
 		_, _ = fmt.Fprintf(os.Stderr, "native-resolve: %v\n", staged)
@@ -77,8 +79,10 @@ func main() {
 // (w8/175); tests replace it so no unit test reaches the registry.
 var exactImages build.ExactImageResolver = build.NewDockerHubResolver()
 
+// run writes the narration to stdout, and a static site's Python lines for
+// its requirements.txt to pip (build.NarrateNativeChoices).
 func run(created, now time.Time, runtime, sourceDir, projectDir, bundle, dockerfile string,
-	quietDefaultNode bool, stdout, stderr io.Writer) int {
+	quietDefaultNode bool, stdout, pip, stderr io.Writer) int {
 	choices, err := build.ResolveNativeBuildExact(context.Background(), exactImages, created, runtime,
 		bundle, dockerfile, sourceDir)
 	var unsupported *build.UnsupportedVersionError
@@ -90,6 +94,8 @@ func run(created, now time.Time, runtime, sourceDir, projectDir, bundle, dockerf
 		_, _ = fmt.Fprintf(stderr, "native-resolve: %v\n", err)
 		return 1
 	}
-	_, _ = io.WriteString(stdout, build.NarrateNativeChoices(choices, projectDir, now, quietDefaultNode))
+	narration, pipNarration := build.NarrateNativeChoices(choices, projectDir, now, quietDefaultNode)
+	_, _ = io.WriteString(stdout, narration)
+	_, _ = io.WriteString(pip, pipNarration)
 	return 0
 }
