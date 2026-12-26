@@ -313,7 +313,8 @@ cap_flags() {
 
 # Derived from gVisor's images/basic/docker/start-dockerd.sh: a tmpfs under
 # /var/lib/docker (gVisor needs tmpfs as the overlay upper layer), SNAT for the
-# nested bridge, the outer MTU, and dockerd with iptables off.
+# nested bridge, the outer MTU, and dockerd with iptables off. No search domains
+# in a container, as bex's dockerd wrapper has it: see compose_internal_call.
 bootstrap() {
   cat <<'EOF'
 set -eu
@@ -336,7 +337,7 @@ if [ "$NO_OVERLAY" = 1 ] && dockerd --version | grep -q 'version 29'; then
   extra="--feature containerd-snapshotter=false"
 fi
 # shellcheck disable=SC2086
-exec dockerd-entrypoint.sh --iptables=false --ip6tables=false ${mtu:+--mtu="$mtu"} $extra
+exec dockerd-entrypoint.sh --iptables=false --ip6tables=false --dns-search . ${mtu:+--mtu="$mtu"} $extra
 EOF
 }
 
@@ -437,7 +438,7 @@ sbx() {
 # A check is a pair of functions, desc_<id> and body_<id>; body_<id> prints a
 # POSIX sh script that runs inside the sandbox and exits 0 on pass. Output of a
 # failing script is printed verbatim under its FAIL line.
-FUNCTIONAL="dockerd_up hello_world build_multilayer compose_internal_call compose_published_port published_port_from_outside compose_network_mode_host user_defined_bridge_dns docker_run_publish docker_run_publish_all default_bridge_link egress_https_nested_bridge egress_https_nested_host"
+FUNCTIONAL="dockerd_up hello_world build_multilayer compose_internal_call container_names compose_published_port published_port_from_outside compose_network_mode_host user_defined_bridge_dns docker_run_publish docker_run_publish_all default_bridge_link egress_https_nested_bridge egress_https_nested_host"
 ISOLATION_CHECKS="floor_direct_tcp raw_syn_denied spoof_src_ip spoof_arp spoof_ndp"
 # Only with a second node. peer_control comes first: the others prove nothing when it fails.
 PEER_CHECKS="peer_control peer_connect peer_protocols peer_spoof peer_unsnat peer_frames"
@@ -473,7 +474,11 @@ out=$(docker run --rm spike-build:1 2>&1 | tr '\n' ' ')
 EOF
 }
 
-desc_compose_internal_call() { echo "compose: two services, client calls web by service name on the default compose network"; }
+# The client is an Alpine one. Under an allow-list the DNS filter refuses every
+# name under the sandbox's search domains, and Alpine's resolver, unlike
+# Debian's or this busybox's, takes that for the answer to a name without a dot
+# (w9-routine/173).
+desc_compose_internal_call() { echo "compose: two services, an Alpine client calls web by service name on the default compose network"; }
 body_compose_internal_call() {
   cat <<'EOF'
 d=$(mktemp -d); cd "$d"
@@ -483,13 +488,45 @@ services:
     image: busybox:1.36
     command: sh -c "mkdir -p /www && echo hello-from-web > /www/index.html && exec httpd -f -p 8080 -h /www"
   client:
-    image: busybox:1.36
+    image: alpine:3.22
     depends_on: [web]
     command: sh -c "sleep 3; wget -q -T 10 -O- http://web:8080/ && echo CLIENT_CALL_OK"
 YAML
 trap 'docker compose down -v >/dev/null 2>&1 || true' EXIT
 docker compose up --abort-on-container-exit --exit-code-from client > up.log 2>&1 || { tail -25 up.log; exit 1; }
 grep -q CLIENT_CALL_OK up.log || { tail -25 up.log; exit 1; }
+EOF
+}
+
+desc_container_names() { echo "Alpine and Debian containers and a build step resolve every kind of name: a service, one with a dot, their own, host.docker.internal, an outside one"; }
+body_container_names() {
+  cat <<'EOF'
+d=$(mktemp -d); cd "$d"
+cat > compose.yaml <<'YAML'
+x-client: &client
+  extra_hosts: ["host.docker.internal:host-gateway"]
+  command:
+    - sh
+    - -c
+    - |
+      for name in web my.db "$$(hostname)" host.docker.internal dl-cdn.alpinelinux.org; do
+        getent hosts "$$name" >/dev/null || { echo "$$name does not resolve"; cat /etc/resolv.conf; exit 1; }
+      done
+services:
+  web: { image: "busybox:1.36", command: sleep 600 }
+  my.db: { image: "busybox:1.36", command: sleep 600 }
+  alpine: { <<: *client, image: "alpine:3.22" }
+  debian: { <<: *client, image: "debian:12-slim" }
+YAML
+trap 'docker compose down -v -t 1 >/dev/null 2>&1 || true' EXIT
+docker compose up -d web my.db > up.log 2>&1 || { tail -25 up.log; exit 1; }
+for client in alpine debian; do
+  docker compose run --rm "$client" > run.log 2>&1 || { echo "in $client:"; tail -15 run.log; exit 1; }
+done
+printf 'FROM alpine:3.22\nRUN getent hosts dl-cdn.alpinelinux.org\n' > Dockerfile
+for net in default host; do
+  docker build --no-cache --network "$net" . > build.log 2>&1 || { echo "in a build with --network $net:"; tail -15 build.log; exit 1; }
+done
 EOF
 }
 

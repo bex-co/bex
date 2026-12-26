@@ -83,13 +83,15 @@ started() {
 }
 flags='--feature --default-network-opt'
 check "dockerd starts with what gVisor needs, the caller's flags last" sh -c 'case "$1" in
-  "--iptables=false --ip6tables=false --default-network-opt bridge=com.docker.network.driver.mtu="[0-9]*" --mtu "[0-9]*" --feature containerd-snapshotter=false --debug") ;; *) exit 1 ;; esac' \
+  "--dns-search . --iptables=false --ip6tables=false --default-network-opt bridge=com.docker.network.driver.mtu="[0-9]*" --mtu "[0-9]*" --feature containerd-snapshotter=false --debug") ;; *) exit 1 ;; esac' \
   sh "$(started "$flags" '' --debug)"
 check "a Docker without a flag is not given it" sh -c 'case "$1" in
-  *--feature* | *--default-network-opt*) exit 1 ;; "--iptables=false --ip6tables=false --mtu "[0-9]*) ;; *) exit 1 ;; esac' \
+  *--feature* | *--default-network-opt*) exit 1 ;; "--dns-search . --iptables=false --ip6tables=false --mtu "[0-9]*) ;; *) exit 1 ;; esac' \
   sh "$(started '' '')"
 check "a setting in daemon.json is not repeated as a flag, which dockerd refuses" test \
-  "$(started "$flags" '{"iptables": true, "ip6tables": true, "mtu": 1400, "default-network-opts": {}, "features": {}}' --debug)" = --debug
+  "$(started "$flags" '{"iptables": true, "ip6tables": true, "mtu": 1400, "default-network-opts": {}, "features": {}, "dns-search": []}' --debug)" = --debug
+check "the caller's search domain, in either form, is not added to" sh -c 'test "$1" = "$2 corp.example" && test "$3" = "$2=corp.example"' \
+  sh "$(started '' '' --dns-search corp.example | grep -o -e '--dns-search.*')" --dns-search "$(started '' '' --dns-search=corp.example | grep -o -e '--dns-search.*')"
 # The same commands give the same process ids after a resume.
 check "dockerd drops a saved pid file that names its own process" sh -c \
   'sh -c "echo \$\$ >/run/docker.pid; exec dockerd" >/dev/null 2>&1; test ! -e /run/docker.pid'

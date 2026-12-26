@@ -159,14 +159,18 @@ rm -f "$front"
 [ "$(boot echo up)" = up ] && [ ! -e "$front" ] || fail "bootstrap.sh wrote $front in an image without Docker"
 own /usr/bin/dockerd
 case "$(boot dockerd --debug)" in
-"/usr/bin/dockerd --iptables=false --ip6tables=false --default-network-opt bridge=com.docker.network.driver.mtu="[0-9]*" --mtu "[0-9]*" --feature containerd-snapshotter=false --debug") ;;
+"/usr/bin/dockerd --dns-search . --iptables=false --ip6tables=false --default-network-opt bridge=com.docker.network.driver.mtu="[0-9]*" --mtu "[0-9]*" --feature containerd-snapshotter=false --debug") ;;
 *) fail "dockerd in a customer's image starts as '$(boot dockerd --debug)'" ;;
 esac
 [ "$(boot dockerd --version)" = "/usr/bin/dockerd --version" ] || fail "dockerd --version is not the image's own"
-echo '{"mtu": 1400, "features": {}}' >"$work/daemon.json"
+for option in "--dns-search corp.example" --dns-search=corp.example; do
+  # shellcheck disable=SC2086 # two arguments, the first time
+  case "$(boot dockerd $option)" in *"--dns-search ."*) fail "dockerd $option gets a search domain of bex's too" ;; esac
+done
+echo '{"mtu": 1400, "features": {}, "dns-search": []}' >"$work/daemon.json"
 for option in "--config-file=$work/daemon.json" "--config-file $work/daemon.json"; do
   # shellcheck disable=SC2086 # two arguments, the second time
-  case "$(boot dockerd $option)" in *--mtu* | *--feature*) fail "dockerd $option repeats what the file sets, which dockerd refuses" ;; esac
+  case "$(boot dockerd $option)" in *--mtu* | *--feature* | *--dns-search*) fail "dockerd $option repeats what the file sets, which dockerd refuses" ;; esac
 done
 mv /opt/opensandbox/bex-dockerd "$work/"
 [ "$(boot dockerd --debug)" = "/usr/bin/dockerd --debug" ] || fail "without bex-dockerd, as in an older sandbox, dockerd is not the image's own"

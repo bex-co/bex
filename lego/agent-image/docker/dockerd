@@ -17,7 +17,11 @@
 #     on a user-defined or Compose network, to give it name resolution;
 #   - every bridge at the sandbox's own MTU;
 #   - overlay2 instead of Docker 29's containerd image store, whose mounts fail
-#     now and then when several containers start at once.
+#     now and then when several containers start at once;
+#   - no search domains in a container. Docker copies the sandbox's own, which
+#     are the cluster's, and an allow-list's DNS filter refuses every name under
+#     them. Alpine's resolver takes that refusal of `db.<domain>` for the answer
+#     and never asks for `db`, the Compose service (w9-routine/173).
 #
 # A setting on the command line or in the daemon's configuration file wins.
 #
@@ -116,4 +120,6 @@ if has_flag --default-network-opt && unset_in_config default-network-opts; then
 fi
 if unset_in_config ip6tables; then set -- --ip6tables=false "$@"; fi
 if unset_in_config iptables; then set -- --iptables=false "$@"; fi
+# The option is a list: a second value would add to the caller's.
+case " $* " in *" --dns-search "* | *" --dns-search="*) ;; *) if unset_in_config dns-search; then set -- --dns-search . "$@"; fi ;; esac
 exec "$real" "$@"
