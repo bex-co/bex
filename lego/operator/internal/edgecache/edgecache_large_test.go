@@ -180,9 +180,14 @@ func assertStoredOnly(t *testing.T, h *Handler, dir string, sizes ...int64) {
 			t.Fatalf("%s: %v, %v; want the body of a stored entry", name, info, err)
 		}
 	}
-	if used := h.fillBytes.used.Load(); used != 0 {
-		t.Fatalf("the fill budget still holds %d bytes", used)
-	}
+	awaitFreeBudget(t, h)
+}
+
+// awaitFreeBudget waits until no copy holds any of the fill budget: a live
+// fill lets go of its share only after its client has the last bytes.
+func awaitFreeBudget(t *testing.T, h *Handler) {
+	t.Helper()
+	eventually(t, "the fill budget's release", func() bool { return h.fillBytes.used.Load() == 0 })
 }
 
 // streamed runs serve, failing t when it allocates more than 64 MiB: a body
@@ -431,6 +436,7 @@ func TestAFillWithNoRoomInTheBudgetPassesThroughWithoutWaiting(t *testing.T) {
 
 	release()
 	assertLarge(t, "the slow fill", <-filled, http.StatusOK, statusMiss, mib)
+	awaitFreeBudget(t, h)
 	assertLarge(t, "the next fill", serveLarge(h, "GET", other, 0, nil), http.StatusOK, statusMiss, mib)
 	assertLarge(t, "its next GET", serveLarge(h, "GET", other, 0, nil), http.StatusOK, statusHit, mib)
 	assertStoredOnly(t, h, dir, mib, mib)
@@ -523,6 +529,7 @@ func TestATransferWithNoRoomInTheBudgetIsRefused(t *testing.T) {
 	}
 	release()
 	<-filled
+	awaitFreeBudget(t, h)
 	if code := push(); code != http.StatusNoContent {
 		t.Fatalf("a push with room = %d, want 204", code)
 	}
