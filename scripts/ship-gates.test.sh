@@ -69,6 +69,19 @@ stub() { # the runs of every workflow, as JSON
 exit 1
 STUB
 }
+# Every gate here sees a disk with room, whatever this machine has (a CI runner
+# has less than gate 29 asks for): df logs what it was asked and prints
+# $tmp/df.out, and fails when that file is gone.
+df_row() { # <KiB free> [mount point] — GNU's row
+  printf '%-20s %12s %12s %12s %3s%% %s\n' /dev/nvme0n1p2 3937374564 3237884056 "$1" 87 "${2:-/}"
+}
+df_says() { # rows on stdin, under GNU's header
+  { echo 'Filesystem     1024-blocks       Used Available Capacity Mounted on'; cat; } >"$tmp/df.out"
+  rm -f "$tmp/df.log"
+}
+printf '#!/bin/sh\necho "$*" >>"%s/df.log"\nexec cat "%s/df.out"\n' "$tmp" "$tmp" >"$tmp/df"
+chmod +x "$tmp/df"
+df_row 499450612 | df_says
 run() { PATH="$tmp:$PATH" bash "$root/scripts/ship-gates.sh" "$@" 2>"$tmp/err"; }
 run_ok() { run "$@" || fail "$1: expected the ship to proceed: $(cat "$tmp/err")"; }
 # The ship proceeds and the red run is named, so the caller can fix CI first.
@@ -727,6 +740,8 @@ cat >"$tmp/clistub/go" <<STUB
 #!/bin/sh
 # The gofmt check's toolchain lookup, for a push that changes a Go file.
 if [ "\$*" = "env GOROOT" ]; then echo "$tmp/goroot"; exit 0; fi
+# Gate 29's, a cache no build has made yet unless a case makes it.
+if [ "\$*" = "env GOCACHE" ]; then echo "$tmp/gocache/go-build"; exit 0; fi
 if [ "\$1" = list ]; then
   [ "\$GOWORK" = off ] || exit 1
   [ -z "\$EMPTY_LIST" ] || exit 0
@@ -1348,6 +1363,97 @@ commit "a backend input, behind main"
 cli_gate "$newer" || fail "a backend push behind its base failed the gate: $(cat "$tmp/err")"
 grep -qxF "lego/backend CI= KUBECONFIG= go test -count=1 -timeout 30m -p 4 -exec /stub/testdb example/db" "$tmp/cli.log" || fail "a backend push behind its base did not run the backend suite: $(cat "$tmp/cli.log")"
 git -C "$repo" checkout -q main
+
+# Gate 29 (w36/054): on a nearly full disk no suite starts, the space left and
+# the command that frees some are printed, and nothing is deleted or cleaned up.
+# A tripwire stands in for the cleanup.
+printf '#!/bin/sh\ntouch "%s/gc-ran"\n' "$tmp" >"$repo/scripts/local-cache-gc.sh"
+echo '2099-01-01 scripts/local-cache-gc.sh By hand' >>"$repo/scripts/manual-scripts.txt"
+commit "a cleanup script"
+disk_base=$(git -C "$repo" rev-parse HEAD)
+printf 'package main\n// Licensed under the Apache License\n' >"$repo/lego/cli/disk.go"
+echo 'export const disk = true' >"$repo/dashboard/disk.ts"
+echo disk >>"$repo/lego/backend/internal/cachetest/a.txt"
+cli_push lego/operator/internal/leaf/leaf.go "// disk"
+mkdir -p "$tmp/gocache/go-build/00"
+echo cached >"$tmp/gocache/go-build/00/entry"
+nothing_started() { # <what the disk was>
+  local log
+  for log in cli yarn golint operator docker analytics; do
+    [ ! -e "$tmp/$log.log" ] || fail "$1: a suite started: $(cat "$tmp/$log.log")"
+  done
+  [ ! -e "$tmp/gc-ran" ] || fail "$1: the gate ran the cleanup"
+  [ "$(cat "$tmp/gocache/go-build/00/entry")" = cached ] || fail "$1: the gate touched the build cache"
+  grep -qxF '  bash scripts/local-cache-gc.sh --apply' "$tmp/err" || fail "$1: the cleanup command was not named: $(cat "$tmp/err")"
+}
+disk_gate() { # [base]
+  rm -f "$tmp/"{cli,yarn,golint,operator,docker,analytics}.log
+  cli_gate "${1:-$disk_base}"
+}
+df_row 13212058 | df_says
+rc=0
+disk_gate || rc=$?
+[ "$rc" = 1 ] || fail "a gate on a nearly full disk exited $rc: $(cat "$tmp/err")"
+nothing_started "12.6 GiB free"
+[ "$(grep -c 'GiB free' "$tmp/err")" = 1 ] || fail "the space left was not printed once: $(cat "$tmp/err")"
+grep -q '12\.6 GiB free on /, ' "$tmp/err" || fail "the space left was misread: $(cat "$tmp/err")"
+[ "$(cat "$tmp/df.log")" = "-Pk $tmp/tree $tmp/gocache/go-build" ] || fail "df was asked about another disk, or twice: $(cat "$tmp/df.log")"
+grep -qx 'state=failed' "$BEX_SHIP_GATES_STATUS_FILE" || fail "a stop for space was not recorded as a failed run"
+[ ! -e "$tmp/tree.lock" ] || fail "a stop for space kept the worktree's lock"
+# The worktree and the build cache may be on two disks: the fuller one counts.
+{ df_row 499450612; df_row 1048576 /cache; } | df_says
+if disk_gate; then fail "a full build-cache disk passed behind a roomy one"; fi
+nothing_started "a full second disk"
+grep -q '1\.0 GiB free on /cache, ' "$tmp/err" || fail "the full disk was not the one named: $(cat "$tmp/err")"
+# macOS pads its columns and has spaces in a source and a mount point.
+cat >"$tmp/df.out" <<'DF'
+Filesystem     1024-blocks      Used Available Capacity  Mounted on
+/dev/disk3s5     971350180 960864420  10485760    99%    /System/Volumes/Data
+map auto_home     97135018  60000000  37135018    62%    /Volumes/My Disk 2
+DF
+if disk_gate; then fail "macOS's df was misread"; fi
+nothing_started "10 GiB free on macOS"
+grep -q '10\.0 GiB free on /System/Volumes/Data, ' "$tmp/err" || fail "macOS's df was misread: $(cat "$tmp/err")"
+# A push that starts no suite is not asked: one with no suite's input here,
+# and below, one whose suites all reuse a pass.
+df_row 0 | df_says
+git -C "$repo" checkout -q -b disk-docs "$disk_base"
+echo "a note" >>"$repo/docs/disk.md"
+commit "a note"
+disk_gate || fail "a full disk held up a push that runs no suite: $(cat "$tmp/err")"
+[ ! -e "$tmp/df.log" ] || fail "a push that runs no suite asked for the free space"
+git -C "$repo" checkout -q main
+# From the limit up nothing changes: every suite runs, and nothing is said.
+df_row $((20 * 1024 * 1024 - 1)) | df_says
+if disk_gate; then fail "a disk 1 KiB under the limit passed"; fi
+df_row $((20 * 1024 * 1024)) | df_says
+disk_gate || fail "a disk at the limit failed the gate: $(cat "$tmp/err")"
+for log in cli yarn golint operator; do
+  [ -s "$tmp/$log.log" ] || fail "a disk with room ran no $log suite: $(cat "$tmp/err")"
+done
+if grep -qiE 'GiB|free space|local-cache-gc' "$tmp/err"; then fail "a disk with room was mentioned: $(cat "$tmp/err")"; fi
+# A build cache not made yet is asked about through its nearest parent.
+rm -r "$tmp/gocache"
+df_row 499450612 | df_says
+disk_gate || fail "a machine without a build cache failed the gate: $(cat "$tmp/err")"
+[ "$(cat "$tmp/df.log")" = "-Pk $tmp/tree $tmp" ] || fail "a missing build cache was not looked up by its parent: $(cat "$tmp/df.log")"
+# A clean rebase of a push that passed, on a disk that filled up since.
+df_row 0 | df_says
+git -C "$repo" checkout -q -b disk-rebased disk-docs
+git -C "$repo" -c user.name=t -c user.email=t@t -c core.hooksPath=/dev/null cherry-pick "$disk_base..main" >/dev/null
+disk_gate disk-docs || fail "a full disk held up a push whose suites had passed: $(cat "$tmp/err")"
+[ ! -e "$tmp/df.log" ] || fail "a push that reuses its pass asked for the free space"
+git -C "$repo" checkout -q main
+# Free space that cannot be read, by a df that fails or prints something else,
+# warns and stops nothing.
+for unreadable in missing garbled; do
+  rm -f "$tmp/df.out"
+  [ "$unreadable" = missing ] || echo "tmpfs - - - - /" >"$tmp/df.out"
+  disk_gate || fail "a $unreadable df answer failed the gate: $(cat "$tmp/err")"
+  grep -q "warning: could not read the free space" "$tmp/err" || fail "a $unreadable df answer was silent: $(cat "$tmp/err")"
+  [ -s "$tmp/cli.log" ] || fail "a $unreadable df answer ran no suite"
+done
+df_row 499450612 | df_says
 
 # The dependency bootstrap must reject low space on Docker's PGDATA mount
 # before starting any of the test services, self-heal via safe gc once when

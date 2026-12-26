@@ -163,6 +163,12 @@
 #      <base> changed in the last 12 hours (scripts/ci_fix_overlap.py). A
 #      warning, never a stop: two sessions that see the same red main can fix
 #      it twice, and a rebase then keeps both.
+#  29. The first suite about to start finds under 20 GiB free on the disk that
+#      holds this gate's worktree or Go's build cache. Blocks, though nothing is
+#      wrong with the push: a disk that fills up partway ends a suite with a
+#      compiler error that looks like a broken change (w36/054). It deletes
+#      nothing, a push that starts no suite is not asked, and free space that
+#      cannot be read only warns.
 #
 # Gates 2, 3, 5, 6, 14, 15, 19, 20, 22, 24, 25, 26 and 27 and the gofmt check run in a detached worktree at HEAD,
 # never in the working tree: a gate run beside an edit in progress tested the
@@ -1308,12 +1314,39 @@ run_operator_checks() {
   suite_cache_write operator "$1"
 }
 
+# Gate 29, asked by each suite about to start and answered once.
+disk_checked=0
+require_disk_space() {
+  local gocache lowest free disk need_gib=20 gib=1048576 # in KiB, as df answers
+  [ "$disk_checked" = 0 ] || return 0
+  disk_checked=1
+  gocache=$(go env GOCACHE 2>/dev/null) || gocache=""
+  # A cache not made yet will be on the disk of its nearest existing parent.
+  while [ -n "$gocache" ] && [ ! -e "$gocache" ]; do gocache=$(dirname "$gocache"); done
+  # -P and -k give GNU's and macOS's df the same columns: 1024-byte blocks,
+  # used, available, capacity%, mount point (which may hold spaces).
+  lowest=$(df -Pk "$tree" "${gocache:-$tree}" 2>/dev/null \
+    | sed -nE 's/^.* [0-9]+ +[0-9]+ +([0-9]+) +[0-9]+% +(.*)$/\1 \2/p' | sort -n | sed -n 1p) || true
+  read -r free disk <<<"$lowest"
+  if [ -z "$free" ]; then
+    echo "ship-gates: warning: could not read the free space on the disk that holds the build caches; starting the suites without that check" >&2
+  elif [ "$free" -lt $((need_gib * gib)) ]; then
+    {
+      echo "ship-gates: $((free / gib)).$((free % gib * 10 / gib)) GiB free on $disk, which holds the build caches; the suites need $need_gib GiB, so none was started. This says nothing about the push."
+      echo "ship-gates: nothing was deleted: what to clean up is the user's choice. This command frees space; then run the gate again:"
+      echo "  bash scripts/local-cache-gc.sh --apply"
+    } >&2
+    exit 1
+  fi
+}
+
 # Every suite reads the same detached candidate and runs at once. They write in
 # their own module directories, the backend dependency environment stays in its
 # subshell, and each Docker container has its own name.
 if [ -n "$analytics_changed" ]; then
   analytics_key=$(suite_cache_key analytics)
   if ! suite_cache_hit analytics "$analytics_key"; then
+    require_disk_space
     analytics_db="bex-ship-gates-analytics-$$"
     run_analytics_checks "$analytics_key" &
     analytics_pid=$!
@@ -1324,6 +1357,7 @@ if [ -n "$cli_changed" ]; then
   [ -z "$backend_changed" ] || cli_mode="with-backend"
   cli_key=$(suite_cache_key cli "$cli_mode")
   if ! suite_cache_hit cli "$cli_key"; then
+    require_disk_space
     run_cli_checks "$cli_key" &
     cli_pid=$!
   fi
@@ -1331,11 +1365,13 @@ fi
 if [ -n "$native_changed" ]; then
   native_key=$(suite_cache_key native)
   if ! suite_cache_hit native "$native_key"; then
+    require_disk_space
     run_native_checks "$native_key" &
     native_pid=$!
   fi
 fi
 if [ -n "$backend_changed" ]; then
+  require_disk_space
   backend_deps_tree="$tree"
   backend_deps_state=$(mktemp)
   printf 'down\n' >"$backend_deps_state"
@@ -1345,6 +1381,7 @@ fi
 if [ -n "$dashboard_changed" ]; then
   dashboard_key=$(suite_cache_key dashboard "${dashboard_built:+built}")
   if ! suite_cache_hit dashboard "$dashboard_key"; then
+    require_disk_space
     run_dashboard_checks "$dashboard_key" &
     dashboard_pid=$!
   fi
@@ -1352,6 +1389,7 @@ fi
 if [ -n "$mobile_changed" ]; then
   mobile_key=$(suite_cache_key mobile)
   if ! suite_cache_hit mobile "$mobile_key"; then
+    require_disk_space
     run_mobile_checks "$mobile_key" &
     mobile_pid=$!
   fi
@@ -1359,11 +1397,13 @@ fi
 if [ -n "$operator_changed" ]; then
   operator_key=$(suite_cache_key operator)
   if ! suite_cache_hit operator "$operator_key"; then
+    require_disk_space
     run_operator_checks "$operator_key" &
     operator_pid=$!
   fi
 fi
 if [ -n "$go_lint_plan" ]; then
+  require_disk_space
   run_go_lint_checks &
   go_lint_pid=$!
 fi
