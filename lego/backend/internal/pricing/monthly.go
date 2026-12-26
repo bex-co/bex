@@ -59,7 +59,19 @@ func (s *Sheet) DiskMonthlyUSD(sizeGB int32) string {
 	if s == nil || sizeGB <= 0 {
 		return ""
 	}
-	return formatDecimal(float64(sizeGB)*s.disk*MonthSeconds, 3, 2)
+	monthly := float64(sizeGB) * s.disk * MonthSeconds
+	// At a dollar or more this figure is shown to the cent, so it must read
+	// the cents the disk_gb_hours meter bills: the float product lands
+	// below the half cent at some sizes (231 GB read $40.42 against the
+	// $40.43 bill, as MonthlyEstimate's disk component did before it
+	// priced through exactLineCents). Below a dollar it stays the
+	// three-significant-digit rate ("0.175" for 1 GB).
+	if monthly >= 1 {
+		if cents, ok := s.exactLineCents(store.UsageKindDiskGBSeconds, "", store.ResourceKindService, int64(sizeGB)*MonthSeconds); ok {
+			return FormatUSD(float64(cents) / 100)
+		}
+	}
+	return formatDecimal(monthly, 3, 2)
 }
 
 // CustomDomainMonthlyUSD returns what each custom domain beyond a plan's

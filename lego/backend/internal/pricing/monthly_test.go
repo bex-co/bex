@@ -95,6 +95,20 @@ func TestMonthlyEstimateDiskHalfCent(t *testing.T) {
 	}
 }
 
+// The same disk price outside the blueprint panel: DiskMonthlyUSD is the
+// billing line a service dialog shows, and at every size whose monthly
+// price reaches a dollar it is a cents figure — so it must read the cents
+// the disk_gb_hours meter bills (4043c at 231 GB, 263c at 15 GB), not the
+// float product's cent-under reading. Below a dollar it stays the
+// three-significant-digit rate ("0.175" for 1 GB).
+func TestDiskMonthlyUSDHalfCent(t *testing.T) {
+	for gb, want := range map[int32]string{231: "40.43", 15: "2.63", 1: "0.175"} {
+		if got := Default.DiskMonthlyUSD(gb); got != want {
+			t.Errorf("DiskMonthlyUSD(%d) = %q, want %q", gb, got, want)
+		}
+	}
+}
+
 // A cron job's price is per minute of run time (w4/546, w4/m715): Render's
 // cron per-minute price × 0.70, to two significant digits.
 func TestInstanceUSDPerMinute(t *testing.T) {
