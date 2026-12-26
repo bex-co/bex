@@ -13,7 +13,7 @@
 import cronstrue from "cronstrue/i18n";
 import { dashboardLanguage } from "@/common/lib/format/language";
 import { LANGUAGE_TAGS, type SupportedLanguage } from "@/i18n/config";
-import { isValidCron } from "@/features/services/lib/cron";
+import { cronFields, isValidCron } from "@/features/services/lib/cron";
 
 /** cronstrue's locale for each dashboard language. */
 const CRONSTRUE_LOCALE: Record<SupportedLanguage, string> = {
@@ -79,7 +79,7 @@ export function describeCronRun(
   schedule: string,
   language: string | undefined,
 ): string | null {
-  const fields = schedule.trim().split(/\s+/);
+  const fields = cronFields(schedule);
   if (!isValidCron(schedule) || renderRefuses(fields)) return null;
   const lang = dashboardLanguage(language);
   let words: string;

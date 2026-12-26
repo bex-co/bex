@@ -78,5 +78,9 @@
   { "schedule": "0 0 , * 1", "code": null, "why": "an emptied day-of-month contributes no days under the OR neither-star selects, so Mondays still fire" },
   { "schedule": "0 0 1 * ,", "code": null, "why": "an emptied day-of-week likewise contributes no days under the OR, so the 1st still fires" },
   { "schedule": "0 0 , * *", "code": "SCHEDULE_NEVER_FIRES", "why": "a star day-of-week ANDs with day-of-month, and an emptied day-of-month matches nothing" },
-  { "schedule": "0 0 * * ,", "code": "SCHEDULE_NEVER_FIRES", "why": "a star day-of-month ANDs with day-of-week, and an emptied day-of-week matches nothing" }
+  { "schedule": "0 0 * * ,", "code": "SCHEDULE_NEVER_FIRES", "why": "a star day-of-month ANDs with day-of-week, and an emptied day-of-week matches nothing" },
+  { "schedule": "0\ufeff0 * * *", "code": "SCHEDULE_INVALID", "why": "U+FEFF is not Go whitespace, so strings.Fields reads four fields; JS whitespace splits there and the form accepted a schedule bex-api refuses" },
+  { "schedule": "\ufeff0 0 * * *", "code": "SCHEDULE_INVALID", "why": "a leading U+FEFF stays attached to the first field for Go (JS trim removes it), so the minute does not parse" },
+  { "schedule": "0\u00850 * * *", "code": null, "why": "U+0085 (NEL) is Go whitespace (unicode.IsSpace, so strings.Fields and robfig split there) though JS whitespace does not: bex-api reads five fields the form refused" },
+  { "schedule": "\u00850\u00850\u0085*\u0085*\u0085*\u0085", "code": null, "why": "NEL separates and pads fields for Go at both ends" }
 ]

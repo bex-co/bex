@@ -209,6 +209,20 @@ describe("scheduleProblems", () => {
     expect(
       scheduleProblems(draft({ frequency: "custom", cron: "0 9 * *" }), NOW),
     ).toEqual({ cron: "agentAutomations.problem.cron" });
+    // Fields split as Go's strings.Fields does: U+0085 separates for the
+    // API's robfig parser, U+FEFF does not (JS whitespace reads both ways).
+    expect(
+      scheduleProblems(
+        draft({ frequency: "custom", cron: "0\u00859 * * *" }),
+        NOW,
+      ),
+    ).toEqual({});
+    expect(
+      scheduleProblems(
+        draft({ frequency: "custom", cron: "0\ufeff9 * * *" }),
+        NOW,
+      ),
+    ).toEqual({ cron: "agentAutomations.problem.cron" });
   });
 
   it("flags an unknown zone and a past end date", () => {

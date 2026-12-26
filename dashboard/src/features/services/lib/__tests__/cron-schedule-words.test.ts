@@ -39,6 +39,10 @@ describe("describeCronRun", () => {
     expect(en("  0   9 * * * ")).toBe("at 09:00 AM UTC");
   });
 
+  it("words a schedule separated by U+0085, as Go's strings.Fields splits it", () => {
+    expect(en("0\u00859\u0085*\u0085*\u0085*")).toBe("at 09:00 AM UTC");
+  });
+
   // Render reads nothing for a schedule its gate refuses: bex reads nothing
   // for one bex-api refuses, one that never fires, or a form robfig takes
   // that Render's cron-validator refuses (cronstrue misreads those).

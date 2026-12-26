@@ -5,6 +5,7 @@
 // zone database), so only shape errors are caught here.
 
 import { isValidTimeZone } from "@/common/lib/format";
+import { cronFields } from "@/features/services/lib/cron";
 import type { AgentAutomationScheduleInput } from "@/graphql/definitions";
 
 export const FREQUENCIES = ["hour", "day", "week", "once", "custom"] as const;
@@ -273,7 +274,7 @@ export function scheduleProblems(
       break;
     }
     case "custom": {
-      const fields = draft.cron.trim().split(/\s+/);
+      const fields = cronFields(draft.cron);
       if (draft.cron.trim() === "" || fields.length !== 5) {
         out.cron = "agentAutomations.problem.cron";
       }

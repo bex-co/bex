@@ -169,6 +169,24 @@ function neverFires(fields: string[]): boolean {
 }
 
 /**
+ * A schedule's fields as Go reads them: bex-api and robfig split on
+ * unicode.IsSpace (strings.Fields), whose set differs from JS whitespace by
+ * exactly two code points — U+0085 NEL splits in Go only, U+FEFF in JS only
+ * (trim included). Splitting on JS whitespace therefore accepted a
+ * U+FEFF-separated schedule bex-api refuses and refused a U+0085-separated
+ * one it accepts; the shared vectors pin both.
+ */
+const GO_SPACE_CHARS =
+  "\\t\\n\\v\\f\\r \\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000";
+const GO_SPACE_EDGE = new RegExp(`^[${GO_SPACE_CHARS}]+|[${GO_SPACE_CHARS}]+$`, "g");
+const GO_SPACE_RUN = new RegExp(`[${GO_SPACE_CHARS}]+`);
+
+/** The fields of a schedule, split and padded as Go's strings.Fields reads them. */
+export function cronFields(s: string): string[] {
+  return s.replace(GO_SPACE_EDGE, "").split(GO_SPACE_RUN);
+}
+
+/**
  * Why bex-api would refuse a 5-field schedule, or null when it accepts it:
  * "format" for anything robfig's parser rejects, "never_fires" for a schedule
  * that parses but has no date to fire on (bex-api's SCHEDULE_NEVER_FIRES).
@@ -179,7 +197,7 @@ function neverFires(fields: string[]): boolean {
 export function cronScheduleProblem(
   s: string,
 ): "format" | "never_fires" | null {
-  const fields = s.trim().split(/\s+/);
+  const fields = cronFields(s);
   if (fields.length !== 5) return "format";
   // robfig splits a list with strings.FieldsFunc, which drops empty items.
   const parses = fields.every((field, i) =>
