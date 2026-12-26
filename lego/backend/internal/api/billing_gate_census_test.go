@@ -116,7 +116,7 @@ var billingGateCensus = map[string][]string{
 	"keyvalue.Service.CreateKeyValue":           {bgPlan},
 	"keyvalue.Service.EnableInternalAuth":       {bgMutation},
 	"keyvalue.Service.setPlan":                  {bgPlan},
-	"keyvalue.Service.ActionCapabilities":       {bgResume},
+	"keyvalue.Service.ActionCapabilities":       {bgMutation, bgResume},
 	"keyvalue.Service.setSuspended":             {bgResume},
 	"keyvalue.Service.updateKeyValue":           {bgMutation, bgPlan},
 	"postgres.Service.CreateExport":             {bgMutation},

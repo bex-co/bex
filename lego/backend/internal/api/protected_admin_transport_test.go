@@ -121,6 +121,8 @@ func TestProtectedCredentialsAndIPRulesRefuseADeveloperOnEverySurface(t *testing
 // keyValueActions carry view_connection_info and update_ip_allow_list, denied
 // with protected_environment_admin_required for a Developer on a member of a
 // protected environment, and allowed for an Admin and on an unprotected one.
+// keyValueActions also carries enable_internal_auth the same way while
+// internal auth is off (its own row since the #633 split).
 func TestProtectedAdminRowsGraphQL(t *testing.T) {
 	for _, tc := range []struct {
 		name       string
@@ -143,9 +145,16 @@ func TestProtectedAdminRowsGraphQL(t *testing.T) {
 				if err := json.Unmarshal(raw, &result); err != nil || len(result.Errors) != 0 {
 					t.Fatalf("%s: %v %s", field, err, raw)
 				}
+				wantRows := 2
+				if field == "keyValueActions" {
+					wantRows = 3 // plus enable_internal_auth, its own row since the #633 split
+				}
 				seen := 0
 				for _, row := range result.Data[field] {
-					if row.Action != core.ActionViewConnectionInfo && row.Action != core.ActionUpdateIPAllowList {
+					if row.Action != core.ActionViewConnectionInfo && row.Action != core.ActionUpdateIPAllowList && row.Action != core.ActionEnableInternalAuth {
+						continue
+					}
+					if field == "databaseActions" && row.Action == core.ActionEnableInternalAuth {
 						continue
 					}
 					seen++
@@ -157,8 +166,8 @@ func TestProtectedAdminRowsGraphQL(t *testing.T) {
 						t.Errorf("%s %s = %+v, want %+v", field, row.Action, row, want)
 					}
 				}
-				if seen != 2 {
-					t.Errorf("%s: saw %d of the two rows in %+v", field, seen, result.Data[field])
+				if seen != wantRows {
+					t.Errorf("%s: saw %d of the %d rows in %+v", field, seen, wantRows, result.Data[field])
 				}
 			}
 		})

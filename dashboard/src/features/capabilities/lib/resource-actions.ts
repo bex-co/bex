@@ -22,6 +22,10 @@ export const RESOURCE_ACTION_IDS = [
   "view_connection_info",
   "manage_credentials",
   "update_ip_allow_list",
+  // Enabling a Key Value store's internal authentication reads its own row
+  // (#633 split): the verb meets the dunning gate while auth is off, where
+  // withdrawing external access through the allow list stays open.
+  "enable_internal_auth",
   "view_env_vars",
   "update_env_vars",
   "delete",

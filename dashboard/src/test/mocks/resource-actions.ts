@@ -15,6 +15,7 @@ const ACTIONS = [
   "toggle_maintenance_mode",
   "manage_credentials",
   "update_ip_allow_list",
+  "enable_internal_auth",
   "add_disk",
   "update_disk",
   "delete_disk",

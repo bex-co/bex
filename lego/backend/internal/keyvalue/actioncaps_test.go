@@ -54,7 +54,7 @@ func TestActionCapabilities_NoRestart(t *testing.T) {
 	for _, a := range acts {
 		ids = append(ids, a.Action)
 	}
-	want := []string{core.ActionSuspend, core.ActionResume, core.ActionViewConnectionInfo, core.ActionUpdateIPAllowList, core.ActionDelete}
+	want := []string{core.ActionSuspend, core.ActionResume, core.ActionViewConnectionInfo, core.ActionUpdateIPAllowList, core.ActionEnableInternalAuth, core.ActionDelete}
 	if !slices.Equal(ids, want) {
 		t.Fatalf("actions = %v, want exactly %v", ids, want)
 	}
