@@ -703,12 +703,7 @@ func (r *AppReconciler) releasePromotedHold(ctx context.Context, app *appv1alpha
 	if dep.CreationTimestamp.IsZero() {
 		return
 	}
-	base := dep.DeepCopy()
-	projectRolloutHold(dep, app)
-	if dep.Spec.MinReadySeconds == base.Spec.MinReadySeconds && equality.Semantic.DeepEqual(dep.Spec.Strategy, base.Spec.Strategy) {
-		return
-	}
-	if err := r.Patch(ctx, dep, client.MergeFrom(base)); err != nil {
+	if _, err := r.patchWithoutRolloutHold(ctx, app, dep, dep.DeepCopy()); err != nil {
 		logf.FromContext(ctx).Error(err, "lifting a promoted release's hold", "app", app.Name)
 	}
 }

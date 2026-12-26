@@ -1113,26 +1113,31 @@ func defaultRollingUpdateStrategy() appsv1.DeploymentStrategy {
 // promotion moves routing to it, through discovery and the roll that follows
 // it (w4/m320). It starts every new instance at once and removes no serving
 // one, so promotion moves traffic to a full set, as Render's zero-downtime
-// deploy does (w4/571). The pass that promotes it lifts the hold with this
-// same projection (releasePromotedHold, w4/672). Every other diskless
+// deploy does (w4/571). The pass that promotes a release (releasePromotedHold,
+// w4/672) and the one that puts the served release back after a failure
+// (restoreServedTemplate, w34-routine/652) lift the hold. Every other diskless
 // Deployment rolls with defaultRollingUpdateStrategy, written on each pass so
 // a Deployment the API server defaulted adopts it at once; the strategy is not
-// part of the pod template, so writing it rolls nothing. A disk's Recreate is
-// applyDiskProjection's alone, so the two never write the same Deployment.
+// part of the pod template, so writing it rolls nothing.
 func projectRolloutHold(dep *appsv1.Deployment, app *appv1alpha1.App) {
-	dep.Spec.MinReadySeconds = 0
-	if app.Spec.HasImagePorts() && changesImagePorts(app) {
+	projectNoRolloutHold(dep, app)
+	if portChangeInFlight(app) {
 		dep.Spec.MinReadySeconds = portChangeHoldSeconds
 	}
-	held := webImageReleaseHeld(app)
-	if held {
+	if webImageReleaseHeld(app) {
 		dep.Spec.MinReadySeconds = webImageHTTPSelectionHoldSeconds
+		if app.Spec.Disk == nil {
+			dep.Spec.Strategy = heldReleaseStrategy()
+		}
 	}
-	switch {
-	case app.Spec.Disk != nil: // Recreate, written by applyDiskProjection
-	case held:
-		dep.Spec.Strategy = heldReleaseStrategy()
-	default:
+}
+
+// projectNoRolloutHold writes the two fields of projectRolloutHold for a
+// Deployment that holds nothing. A disk's Recreate is applyDiskProjection's
+// alone, so the two never write the same Deployment.
+func projectNoRolloutHold(dep *appsv1.Deployment, app *appv1alpha1.App) {
+	dep.Spec.MinReadySeconds = 0
+	if app.Spec.Disk == nil {
 		dep.Spec.Strategy = defaultRollingUpdateStrategy()
 	}
 }

@@ -180,8 +180,8 @@ func TestRolloutStrategyTransitions(t *testing.T) {
 	}
 }
 
-// The pass that promotes a held release lifts the hold with projectRolloutHold
-// alone (releasePromotedHold, w4/672). It never touches a disk's Recreate,
+// The passes that lift a hold write projectNoRolloutHold alone
+// (patchWithoutRolloutHold). Neither projection touches a disk's Recreate,
 // which the API server would refuse to combine with rolling parameters and
 // which keeps two revisions off one volume.
 func TestProjectRolloutHoldLeavesADisksRecreate(t *testing.T) {
@@ -189,10 +189,12 @@ func TestProjectRolloutHoldLeavesADisksRecreate(t *testing.T) {
 		"held":   heldWebImageApp(withDisk),
 		"unheld": projectionApp(withDisk),
 	} {
-		dep := &appsv1.Deployment{Spec: appsv1.DeploymentSpec{Strategy: appsv1.DeploymentStrategy{Type: appsv1.RecreateDeploymentStrategyType}}}
-		projectRolloutHold(dep, app)
-		if dep.Spec.Strategy.Type != appsv1.RecreateDeploymentStrategyType || dep.Spec.Strategy.RollingUpdate != nil {
-			t.Errorf("%s disk service: strategy %+v after projectRolloutHold, want Recreate untouched", name, dep.Spec.Strategy)
+		for by, write := range map[string]func(*appsv1.Deployment, *appv1alpha1.App){"projectRolloutHold": projectRolloutHold, "projectNoRolloutHold": projectNoRolloutHold} {
+			dep := &appsv1.Deployment{Spec: appsv1.DeploymentSpec{Strategy: appsv1.DeploymentStrategy{Type: appsv1.RecreateDeploymentStrategyType}}}
+			write(dep, app)
+			if dep.Spec.Strategy.Type != appsv1.RecreateDeploymentStrategyType || dep.Spec.Strategy.RollingUpdate != nil {
+				t.Errorf("%s disk service: strategy %+v after %s, want Recreate untouched", name, dep.Spec.Strategy, by)
+			}
 		}
 	}
 }

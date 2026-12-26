@@ -639,12 +639,20 @@ func failedRolloutOverServed(app *appv1alpha1.App) bool {
 // requeues. replicas is what the Deployment runs once the template is back.
 // Every later pass that finds the template restored ends the holder once the
 // restored instance has the volume, as a rollout's next pass does.
+//
+// The failed release's hold (projectRolloutHold) goes in the same write
+// (w34-routine/652). Kubernetes gives the current ReplicaSet the Deployment's
+// minReadySeconds, so under the hold the served release's instances stopped
+// counting as available, and the next release's rollout removes old instances
+// that are not available before it has a new one. A pass that finds the
+// template restored lifts a hold left there too.
 func (r *AppReconciler) restoreServedTemplate(ctx context.Context, app *appv1alpha1.App, dep *appsv1.Deployment, replicas int32) (restored bool, wait time.Duration, err error) {
 	// Already back on the served release: every held pass comes through here, and
 	// the record is read uncached.
 	if dep.Spec.Template.Labels[labelRevision] == app.Status.ActiveRevision {
 		r.holdDiskThroughRollout(ctx, app, app.Spec.Tier, replicas, func(*appsv1.Deployment) *corev1.PodTemplateSpec { return nil })
-		return true, 0, nil
+		_, err := r.patchWithoutRolloutHold(ctx, app, dep, dep.DeepCopy())
+		return err == nil, 0, err
 	}
 	tmpl, err := r.servedPodTemplate(ctx, app)
 	if err != nil {
@@ -668,18 +676,26 @@ func (r *AppReconciler) restoreServedTemplate(ctx context.Context, app *appv1alp
 	if hold.wait > 0 {
 		return true, hold.wait, nil
 	}
-	if equality.Semantic.DeepEqual(dep.Spec.Template, *tmpl) {
-		return true, 0, nil
-	}
 	base := dep.DeepCopy()
 	dep.Spec.Template = *tmpl.DeepCopy()
-	if err := r.Patch(ctx, dep, client.MergeFrom(base)); err != nil {
-		return false, 0, err
+	if patched, err := r.patchWithoutRolloutHold(ctx, app, dep, base); err != nil || !patched {
+		return err == nil, 0, err
 	}
 	hold.count()
 	logf.FromContext(ctx).Info("restored the served release's pod template",
 		"app", app.Name, "servedRevision", app.Status.ActiveRevision, "releaseGeneration", releaseGeneration(app))
 	return true, 0, nil
+}
+
+// patchWithoutRolloutHold lifts dep's rollout hold (projectNoRolloutHold) and
+// writes it with whatever else the caller changed since base, or writes
+// nothing, reporting false, when dep already read so.
+func (r *AppReconciler) patchWithoutRolloutHold(ctx context.Context, app *appv1alpha1.App, dep, base *appsv1.Deployment) (bool, error) {
+	projectNoRolloutHold(dep, app)
+	if equality.Semantic.DeepEqual(dep.Spec, base.Spec) {
+		return false, nil
+	}
+	return true, r.Patch(ctx, dep, client.MergeFrom(base))
 }
 
 // servedReplicaSetTemplate is the pod template of the served release's newest
