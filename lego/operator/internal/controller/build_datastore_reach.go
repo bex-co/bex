@@ -94,7 +94,7 @@ func (r *AppReconciler) readBuildEnvRefs(ctx context.Context, app *appv1alpha1.A
 				}
 				return nil, fmt.Errorf("reading build env %s from Secret %s/%s: %w", ref.env, app.Namespace, ref.secret, err)
 			}
-			if src.Labels[execution.LabelProtectedFromTenantMount] == execution.ProtectedFromTenantMount {
+			if appv1alpha1.PlatformOnlySecret(src, string(src.Type)) {
 				return nil, fmt.Errorf("refusing to project protected operator Secret %s/%s into a build", app.Namespace, ref.secret)
 			}
 			secrets[ref.secret] = src

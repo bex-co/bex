@@ -2403,7 +2403,7 @@ func (r *AppReconciler) readBuildSecretSources(ctx context.Context, app *appv1al
 		// rejectProtectedSecretRefs already vets the spec references; re-check at
 		// the read like copyCloneSecret does, so a protected operational Secret
 		// can never be laundered into a build (codex F1/F7).
-		if src.Labels[execution.LabelProtectedFromTenantMount] == execution.ProtectedFromTenantMount {
+		if appv1alpha1.PlatformOnlySecret(&src, string(src.Type)) {
 			return nil, fmt.Errorf("refusing to project protected operator Secret %s/%s into a build", app.Namespace, ref.name)
 		}
 		maps.Copy(data, src.Data)
@@ -2876,8 +2876,8 @@ func (r *AppReconciler) platformPullSecrets(app *appv1alpha1.App, image string) 
 // opposed to one it could not check because a read failed.
 var errProtectedSecretRef = errors.New("refused Secret reference")
 
-// rejectProtectedSecretRefs fails the reconcile when a tenant App names an
-// operational Secret marked LabelProtectedFromTenantMount in any of its
+// rejectProtectedSecretRefs fails the reconcile when a tenant App names a
+// platform-only Secret (appv1alpha1.PlatformOnlySecret) in any of its
 // secret-name fields (codex F1), or names an operator-configured operational
 // Secret directly (round-11 #1). It covers every Secret reference the platform
 // resolves BY NAME on the App's behalf: spec.envFromSecret,
@@ -2996,7 +2996,7 @@ func (r *AppReconciler) rejectProtectedSecretRefs(ctx context.Context, app *appv
 			}
 			return fmt.Errorf("validating secret reference %s/%s: %w", app.Namespace, name, err)
 		}
-		if sec.Labels[execution.LabelProtectedFromTenantMount] == execution.ProtectedFromTenantMount {
+		if appv1alpha1.PlatformOnlySecret(&sec, string(sec.Type)) {
 			return fmt.Errorf("%w: app references protected operator Secret %q which tenant workloads may not mount", errProtectedSecretRef, name)
 		}
 	}
@@ -3200,8 +3200,7 @@ func (r *AppReconciler) copyCloneSecret(ctx context.Context, app *appv1alpha1.Ap
 	// through. Any OTHER protected Secret stays unrelocatable, and the copy
 	// below preserves the marker so the relocated Secret is no more mountable
 	// in bex-build than it was in the tenant namespace.
-	if src.Labels[execution.LabelProtectedFromTenantMount] == execution.ProtectedFromTenantMount &&
-		!ownBuildPlaneSecret(app, name) {
+	if appv1alpha1.PlatformOnlySecret(&src, string(src.Type)) && !ownBuildPlaneSecret(app, name) {
 		return fmt.Errorf("refusing to relocate protected operator Secret %s/%s (codex-security 2026-08 F7)", srcNS, name)
 	}
 	owned := execution.ArtifactIdentity{Name: app.Name, UID: string(app.UID),

@@ -20,6 +20,7 @@ import (
 	"context"
 	"errors"
 	"maps"
+	"slices"
 	"strings"
 	"testing"
 
@@ -127,6 +128,117 @@ func TestRejectProtectedSecretRefs(t *testing.T) {
 	}
 	if err := r.rejectProtectedSecretRefs(context.Background(), base()); err != nil {
 		t.Fatalf("App with no secret references was refused: %v", err)
+	}
+}
+
+// controllerSecrets are the Secrets a workspace namespace holds beside a
+// service, with the type and owner their writers give them. None is labelled.
+// keys hold a private key: cert-manager and CloudNativePG write them.
+// connections hold what a service connects to its datastores with.
+func controllerSecrets(namespace string) (keys, connections []*corev1.Secret) {
+	secret := func(name string, secretType corev1.SecretType, apiVersion, ownerKind string) *corev1.Secret {
+		out := envSecret(namespace, name, map[string]string{"value": name})
+		out.Type = secretType
+		if ownerKind != "" {
+			out.OwnerReferences = []metav1.OwnerReference{{APIVersion: apiVersion, Kind: ownerKind, Name: "owner", UID: "uid-owner", Controller: new(true)}}
+		}
+		return out
+	}
+	const cnpg, bex = "postgresql.cnpg.io/v1", "app.bex.co/v1alpha1"
+	db := &appv1alpha1.Database{ObjectMeta: metav1.ObjectMeta{Name: "dpg-1"}}
+	kv := &appv1alpha1.KeyValue{ObjectMeta: metav1.ObjectMeta{Name: "red-1"}}
+	longHost := strings.Repeat(strings.Repeat("a", 60)+".", 4) + "example.com"
+	keys = []*corev1.Secret{
+		secret(databasePublicTLSName(db), corev1.SecretTypeTLS, "", ""),
+		secret(keyValueTLSName(kv), corev1.SecretTypeTLS, "", ""),
+		secret(appv1alpha1.TLSSecretName("web", true, "web.example.com"), corev1.SecretTypeTLS, "", ""),
+		secret(appv1alpha1.TLSSecretName("web", false, "www.example.com"), corev1.SecretTypeTLS, "", ""),
+		secret(appv1alpha1.TLSSecretName("web", false, longHost), corev1.SecretTypeTLS, "", ""),
+		secret("web-tls-x7k2p", corev1.SecretTypeOpaque, "cert-manager.io/v1", "Certificate"),
+		secret("dpg-1-ca", corev1.SecretTypeOpaque, cnpg, "Cluster"),
+		secret("dpg-1-server", corev1.SecretTypeTLS, cnpg, "Cluster"),
+		secret("dpg-1-replication", corev1.SecretTypeTLS, cnpg, "Cluster"),
+		secret("dpg-1-pooler", corev1.SecretTypeTLS, cnpg, "Cluster"),
+	}
+	credential := appv1alpha1.CredentialConnectionSecretName("dpg-1", "dpg-1-user-2")
+	connections = []*corev1.Secret{
+		secret(appv1alpha1.ApplicationSecretName("dpg-1"), corev1.SecretTypeBasicAuth, bex, "Database"),
+		// CloudNativePG wrote it for a database created before the operator did.
+		secret(appv1alpha1.ApplicationSecretName("dpg-0"), corev1.SecretTypeBasicAuth, cnpg, "Cluster"),
+		secret(appv1alpha1.PoolerSecretName("dpg-1"), corev1.SecretTypeOpaque, bex, "Database"),
+		secret(credential, corev1.SecretTypeOpaque, bex, "Database"),
+		secret(appv1alpha1.PoolerConnectionSecretName("dpg-1", credential), corev1.SecretTypeOpaque, bex, "Database"),
+		secret(appv1alpha1.DefaultConnectionSecretName("dpg-1"), corev1.SecretTypeOpaque, bex, "Database"),
+		secret(kv.Name, corev1.SecretTypeOpaque, bex, "KeyValue"),
+	}
+	return keys, connections
+}
+
+// TestServicesReadConnectionSecretsNotPrivateKeys pins which of the Secrets
+// beside it a service gets, at each place the operator resolves a name an App
+// gives: the check of its fields, both reads of a build, and the copy into the
+// build namespace.
+func TestServicesReadConnectionSecretsNotPrivateKeys(t *testing.T) {
+	const namespace = "tea-a"
+	ctx := t.Context()
+	keys, connections := controllerSecrets(namespace)
+	builder := fake.NewClientBuilder().WithScheme(protectedSecretScheme(t))
+	for _, secret := range slices.Concat(keys, connections) {
+		builder = builder.WithObjects(secret)
+	}
+	cl := builder.Build()
+	r := &AppReconciler{Client: cl, BuildClient: cl}
+	service := func() *appv1alpha1.App {
+		return &appv1alpha1.App{ObjectMeta: metav1.ObjectMeta{Name: "web", Namespace: namespace, UID: "uid-web"}}
+	}
+	buildReads := map[string]func(name string) error{
+		"build environment": func(name string) error {
+			_, err := r.readBuildSecretSources(ctx, service(), "env", []buildSecretSource{{name: name}})
+			return err
+		},
+		"build variable": func(name string) error {
+			_, err := r.readBuildEnvRefs(ctx, service(), envRefs([]appv1alpha1.EnvVar{secretKeyRef("X", name)}))
+			return err
+		},
+	}
+
+	for _, secret := range keys {
+		t.Run("keeps "+secret.Name, func(t *testing.T) {
+			fields := maps.Clone(secretMountFields)
+			fields["cloneSecret"] = func(a *appv1alpha1.App, n string) { a.Spec.CloneSecret = n }
+			fields["externalRegistryPullSecret"] = func(a *appv1alpha1.App, n string) { a.Spec.ExternalRegistryPullSecret = n }
+			for field, set := range fields {
+				app := service()
+				set(app, secret.Name)
+				if err := r.rejectProtectedSecretRefs(ctx, app); !errors.Is(err, errProtectedSecretRef) {
+					t.Errorf("a service naming it through %s = %v, want a refusal", field, err)
+				}
+			}
+			for read, from := range buildReads {
+				if err := from(secret.Name); err == nil {
+					t.Errorf("the %s read it", read)
+				}
+			}
+			if err := r.copyCloneSecret(ctx, service(), namespace, "bex-build", secret.Name); err == nil {
+				t.Error("it was copied into the build namespace")
+			}
+		})
+	}
+	for _, secret := range connections {
+		t.Run("gives "+secret.Name, func(t *testing.T) {
+			for field, set := range secretMountFields {
+				app := service()
+				set(app, secret.Name)
+				if err := r.rejectProtectedSecretRefs(ctx, app); err != nil {
+					t.Errorf("a service naming it through %s was refused: %v", field, err)
+				}
+			}
+			for read, from := range buildReads {
+				if err := from(secret.Name); err != nil {
+					t.Errorf("the %s was refused it: %v", read, err)
+				}
+			}
+		})
 	}
 }
 

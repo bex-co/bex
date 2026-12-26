@@ -103,9 +103,9 @@ func (s *Service) captureConfig(ctx context.Context, app *appv1alpha1.App, job *
 			if err := s.Client.Get(writeCtx, key, &secret); err != nil && !apierrors.IsNotFound(err) {
 				return errSnapshotFailed
 			}
-			// The copy would not carry the label, so it is refused here, as the
-			// operator refuses the service that names it.
-			if secret.Labels[appv1alpha1.LabelProtectedFromTenantMount] == appv1alpha1.ProtectedFromTenantMount {
+			// The copy would not show what its source is, so it is refused here,
+			// as the operator refuses the service that names it.
+			if appv1alpha1.PlatformOnlySecret(&secret, string(secret.Type)) {
 				return errSnapshotRefused
 			}
 			// Absent optional sources contribute nothing, even if created later.

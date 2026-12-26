@@ -595,7 +595,7 @@ func (r *AppReconciler) appJobPodLabels(app *appv1alpha1.App, job *appv1alpha1.A
 var errJobConfigPending = errors.New("job configuration not yet available")
 
 // loadAppJobConfig never takes a value from a mutable source, even on a retry:
-// it reads the sources only for the label that refuses them. The record is
+// it reads the sources only to refuse a platform Secret. The record is
 // written last. Verify every copy before using it, as missing group
 // and file projections would otherwise be optional to the kubelet.
 func (r *AppReconciler) loadAppJobConfig(ctx context.Context, job *appv1alpha1.AppJob, view *appv1alpha1.App) error {

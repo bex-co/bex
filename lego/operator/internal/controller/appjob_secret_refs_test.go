@@ -221,6 +221,33 @@ func TestJobIsRefusedTheSecretsItsServiceIs(t *testing.T) {
 	}
 }
 
+// TestJobReadsConnectionSecretsNotPrivateKeys is
+// TestServicesReadConnectionSecretsNotPrivateKeys for a one-off job.
+func TestJobReadsConnectionSecretsNotPrivateKeys(t *testing.T) {
+	keys, connections := controllerSecrets(jobSecretsNamespace)
+	secrets := slices.Concat(keys, connections)
+	for _, run := range jobRuns {
+		for _, field := range []string{"envFromSecrets", "filesFromSecrets", "env secretKeyRef"} {
+			for _, secret := range keys {
+				t.Run(run.name+"/"+field+"/"+secret.Name, func(t *testing.T) {
+					newJobSecrets(t, run, func(a *appv1alpha1.App) { secretMountFields[field](a, secret.Name) }, secrets...).expectRefused()
+				})
+			}
+			for _, secret := range connections {
+				t.Run(run.name+"/"+field+"/"+secret.Name, func(t *testing.T) {
+					h := newJobSecrets(t, run, func(a *appv1alpha1.App) { secretMountFields[field](a, secret.Name) }, secrets...)
+					if err := h.reconcile(); err != nil {
+						t.Fatal(err)
+					}
+					if job, started := h.state(); started == nil {
+						t.Fatalf("the job did not start: %+v", job.Status)
+					}
+				})
+			}
+		}
+	}
+}
+
 // ordinaryPullSecret is App web's own pull Secret for one registry credential.
 var ordinaryPullSecret = appv1alpha1.ExternalRegistryPullSecretName("web", "rgc-cv0a1b2c3d4e5f6g7h8i")
 

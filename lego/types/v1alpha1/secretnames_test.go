@@ -22,6 +22,7 @@ import (
 	"strings"
 	"testing"
 
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/validation"
 )
 
@@ -185,6 +186,36 @@ func TestTLSSecretNameForFollowsEffectiveHosts(t *testing.T) {
 		want := TLSSecretName("web", tc.first, tc.host)
 		if got := tc.spec.TLSSecretNameFor("web", "onbex.co", tc.host); got != want {
 			t.Errorf("%s: TLSSecretNameFor(%q) = %q, want %q", name, tc.host, got, want)
+		}
+	}
+}
+
+// TestPlatformOnlySecret pins which Secrets are known by what they are, and
+// that a Secret of the same kind another controller owns is not one of them.
+func TestPlatformOnlySecret(t *testing.T) {
+	owner := func(apiVersion, kind string) []metav1.OwnerReference {
+		return []metav1.OwnerReference{{APIVersion: apiVersion, Kind: kind, Name: "owner"}}
+	}
+	for _, tc := range []struct {
+		name       string
+		meta       metav1.ObjectMeta
+		secretType string
+		want       bool
+	}{
+		{"labelled", metav1.ObjectMeta{Labels: map[string]string{LabelProtectedFromTenantMount: ProtectedFromTenantMount}}, "Opaque", true},
+		{"labelled otherwise", metav1.ObjectMeta{Labels: map[string]string{LabelProtectedFromTenantMount: "false"}}, "Opaque", false},
+		{"certificate", metav1.ObjectMeta{}, "kubernetes.io/tls", true},
+		{"CloudNativePG CA", metav1.ObjectMeta{OwnerReferences: owner("postgresql.cnpg.io/v1", "Cluster")}, "Opaque", true},
+		{"CloudNativePG CA of a later version", metav1.ObjectMeta{OwnerReferences: owner("postgresql.cnpg.io/v2", "Cluster")}, "Opaque", true},
+		{"CloudNativePG login", metav1.ObjectMeta{OwnerReferences: owner("postgresql.cnpg.io/v1", "Cluster")}, "kubernetes.io/basic-auth", false},
+		{"certificate being issued", metav1.ObjectMeta{OwnerReferences: owner("cert-manager.io/v1", "Certificate")}, "Opaque", true},
+		{"another API's Cluster", metav1.ObjectMeta{OwnerReferences: owner("cluster.x-k8s.io/v1beta1", "Cluster")}, "Opaque", false},
+		{"bex Database", metav1.ObjectMeta{OwnerReferences: owner("app.bex.co/v1alpha1", "Database")}, "Opaque", false},
+		{"no owner", metav1.ObjectMeta{}, "Opaque", false},
+		{"absent", metav1.ObjectMeta{}, "", false},
+	} {
+		if got := PlatformOnlySecret(&tc.meta, tc.secretType); got != tc.want {
+			t.Errorf("%s: PlatformOnlySecret = %t, want %t", tc.name, got, tc.want)
 		}
 	}
 }

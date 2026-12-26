@@ -182,44 +182,84 @@ func TestInterruptedCommandCapture(t *testing.T) {
 	}
 }
 
-// TestCaptureRefusesAProtectedSource pins that no copy is made of a Secret
-// labeled protected, whichever way the service names it, and that the job ends.
-func TestCaptureRefusesAProtectedSource(t *testing.T) {
-	for field, set := range map[string]func(*appv1alpha1.App){
-		"envFromSecret":    func(a *appv1alpha1.App) { a.Spec.EnvFromSecret = "platform" },
-		"envFromSecrets":   func(a *appv1alpha1.App) { a.Spec.EnvFromSecrets = []string{"platform"} },
-		"filesFromSecrets": func(a *appv1alpha1.App) { a.Spec.FilesFromSecrets = []string{"platform"} },
-		"pending env": func(a *appv1alpha1.App) {
-			a.Annotations = map[string]string{appv1alpha1.PendingEnvSecretAnnotation: "platform"}
+// TestCaptureRefusesAPlatformSource pins that no copy is made of a Secret only
+// the platform may read, whichever way the service names it, and that the job
+// ends. The connection Secrets of a service's datastores are copied.
+func TestCaptureRefusesAPlatformSource(t *testing.T) {
+	owned := func(name string, secretType corev1.SecretType, apiVersion, kind string) *corev1.Secret {
+		return &corev1.Secret{Type: secretType, ObjectMeta: metav1.ObjectMeta{Name: name,
+			OwnerReferences: []metav1.OwnerReference{{APIVersion: apiVersion, Kind: kind, Name: "owner", UID: "uid-owner", Controller: new(true)}}}}
+	}
+	const cnpg, bex = "postgresql.cnpg.io/v1", "app.bex.co/v1alpha1"
+	refused := []*corev1.Secret{
+		{Type: corev1.SecretTypeOpaque, ObjectMeta: metav1.ObjectMeta{Name: "platform",
+			Labels: map[string]string{appv1alpha1.LabelProtectedFromTenantMount: appv1alpha1.ProtectedFromTenantMount}}},
+		{Type: corev1.SecretTypeTLS, ObjectMeta: metav1.ObjectMeta{Name: "dpg-1-public-tls"}},
+		{Type: corev1.SecretTypeTLS, ObjectMeta: metav1.ObjectMeta{Name: "red-1-kv-tls"}},
+		{Type: corev1.SecretTypeTLS, ObjectMeta: metav1.ObjectMeta{Name: appv1alpha1.TLSSecretName("web", true, "web.example.com")}},
+		{Type: corev1.SecretTypeTLS, ObjectMeta: metav1.ObjectMeta{Name: appv1alpha1.TLSSecretName("web", false, "www.example.com")}},
+		owned("web-tls-x7k2p", corev1.SecretTypeOpaque, "cert-manager.io/v1", "Certificate"),
+		owned("dpg-1-ca", corev1.SecretTypeOpaque, cnpg, "Cluster"),
+		owned("dpg-1-server", corev1.SecretTypeTLS, cnpg, "Cluster"),
+		owned("dpg-1-replication", corev1.SecretTypeTLS, cnpg, "Cluster"),
+	}
+	credential := appv1alpha1.CredentialConnectionSecretName("dpg-1", "dpg-1-user-2")
+	copied := []*corev1.Secret{
+		owned(appv1alpha1.ApplicationSecretName("dpg-1"), corev1.SecretTypeBasicAuth, bex, "Database"),
+		owned(appv1alpha1.ApplicationSecretName("dpg-0"), corev1.SecretTypeBasicAuth, cnpg, "Cluster"),
+		owned(appv1alpha1.PoolerSecretName("dpg-1"), corev1.SecretTypeOpaque, bex, "Database"),
+		owned(credential, corev1.SecretTypeOpaque, bex, "Database"),
+		owned(appv1alpha1.PoolerConnectionSecretName("dpg-1", credential), corev1.SecretTypeOpaque, bex, "Database"),
+	}
+
+	for field, set := range map[string]func(*appv1alpha1.App, string){
+		"envFromSecret":    func(a *appv1alpha1.App, n string) { a.Spec.EnvFromSecret = n },
+		"envFromSecrets":   func(a *appv1alpha1.App, n string) { a.Spec.EnvFromSecrets = []string{n} },
+		"filesFromSecrets": func(a *appv1alpha1.App, n string) { a.Spec.FilesFromSecrets = []string{n} },
+		"pending env": func(a *appv1alpha1.App, n string) {
+			a.Annotations = map[string]string{appv1alpha1.PendingEnvSecretAnnotation: n}
 		},
-		"pending files": func(a *appv1alpha1.App) {
-			a.Annotations = map[string]string{appv1alpha1.PendingFilesSecretAnnotation: "platform"}
+		"pending files": func(a *appv1alpha1.App, n string) {
+			a.Annotations = map[string]string{appv1alpha1.PendingFilesSecretAnnotation: n}
 		},
 	} {
-		t.Run(field, func(t *testing.T) {
-			h := newJobsHarness(t, allowAllChecker{}, set)
-			if err := h.cl.Create(t.Context(), &corev1.Secret{
-				ObjectMeta: metav1.ObjectMeta{Namespace: h.namespace, Name: "platform",
-					Labels: map[string]string{appv1alpha1.LabelProtectedFromTenantMount: appv1alpha1.ProtectedFromTenantMount}},
-				Data: map[string][]byte{"key": []byte("platform-private")},
-			}); err != nil {
+		create := func(t *testing.T, source *corev1.Secret) (h *jobsHarness, code int, body string, copies []corev1.Secret) {
+			t.Helper()
+			h = newJobsHarness(t, allowAllChecker{}, func(a *appv1alpha1.App) { set(a, source.Name) })
+			secret := source.DeepCopy()
+			secret.Namespace, secret.Data = h.namespace, map[string][]byte{"key": []byte("private")}
+			if err := h.cl.Create(t.Context(), secret); err != nil {
 				t.Fatal(err)
 			}
 			rec := h.do(t, http.MethodPost, "/v1/services/"+jobsServiceID+"/jobs", `{"startCommand":"true"}`)
-			if rec.Code != http.StatusConflict || strings.Contains(rec.Body.String(), "platform") {
-				t.Fatalf("create = %d %s, want 409 that does not name the Secret", rec.Code, rec.Body)
-			}
-			job := h.appJobs(t)[0]
-			if row := h.store.jobs[job.Name]; row.Status != store.JobFailed || job.DeletionTimestamp.IsZero() {
-				t.Fatalf("job %s deleting=%t, want a failed job deleting", row.Status, !job.DeletionTimestamp.IsZero())
-			}
-			var copies corev1.SecretList
-			if err := h.cl.List(t.Context(), &copies, client.MatchingLabels{appv1alpha1.LabelJob: job.Name}); err != nil {
+			var list corev1.SecretList
+			if err := h.cl.List(t.Context(), &list, client.MatchingLabels{appv1alpha1.LabelJob: h.appJobs(t)[0].Name}); err != nil {
 				t.Fatal(err)
 			}
-			if len(copies.Items) != 0 {
-				t.Fatalf("the refused job has %d configuration Secrets, want none", len(copies.Items))
-			}
-		})
+			return h, rec.Code, rec.Body.String(), list.Items
+		}
+		for _, source := range refused {
+			t.Run(field+"/refuses "+source.Name, func(t *testing.T) {
+				h, code, body, copies := create(t, source)
+				if code != http.StatusConflict || strings.Contains(body, source.Name) {
+					t.Fatalf("create = %d %s, want 409 that does not name the Secret", code, body)
+				}
+				job := h.appJobs(t)[0]
+				if row := h.store.jobs[job.Name]; row.Status != store.JobFailed || job.DeletionTimestamp.IsZero() {
+					t.Fatalf("job %s deleting=%t, want a failed job deleting", row.Status, !job.DeletionTimestamp.IsZero())
+				}
+				if len(copies) != 0 {
+					t.Fatalf("the refused job has %d configuration Secrets, want none", len(copies))
+				}
+			})
+		}
+		for _, source := range copied {
+			t.Run(field+"/copies "+source.Name, func(t *testing.T) {
+				_, code, body, copies := create(t, source)
+				if code != http.StatusCreated || len(copies) != 2 {
+					t.Fatalf("create = %d %s with %d configuration Secrets, want 201 with the copy and its record", code, body, len(copies))
+				}
+			})
+		}
 	}
 }

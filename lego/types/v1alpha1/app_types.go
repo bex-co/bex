@@ -272,6 +272,36 @@ const (
 	ProtectedFromTenantMount      = "true"
 )
 
+// PlatformOnlySecret reports whether only the platform may read a Secret, so
+// that neither a service, its build nor its one-off jobs are given it. Every
+// reader that resolves a Secret by a name in an App asks this one function.
+//
+// Beside the Secrets bex labels, it knows by what they are the private keys
+// that cert-manager and CloudNativePG write and bex does not label. A
+// certificate's is kubernetes.io/tls; two are Opaque and known by their owner:
+// the CA of a CloudNativePG Cluster, and the next key of a cert-manager
+// Certificate while it is issued. A database's connection Secrets are none of
+// these: "<id>-app" is kubernetes.io/basic-auth, whoever wrote it, and the
+// others are Opaque and owned by the Database.
+//
+// secretType is the Secret's type: this module does not import k8s.io/api.
+func PlatformOnlySecret(secret metav1.Object, secretType string) bool {
+	switch {
+	case secret.GetLabels()[LabelProtectedFromTenantMount] == ProtectedFromTenantMount:
+		return true
+	case secretType == "kubernetes.io/tls":
+		return true
+	case secretType == "Opaque":
+		return slices.ContainsFunc(secret.GetOwnerReferences(), func(owner metav1.OwnerReference) bool {
+			group, _, _ := strings.Cut(owner.APIVersion, "/")
+			return group == "postgresql.cnpg.io" && owner.Kind == "Cluster" ||
+				group == "cert-manager.io" && owner.Kind == "Certificate"
+		})
+	default:
+		return false
+	}
+}
+
 // EDIT THIS FILE!  THIS IS SCAFFOLDING FOR YOU TO OWN!
 // NOTE: json tags are required.  Any new fields you add must have json tags for the fields to be serialized.
 
