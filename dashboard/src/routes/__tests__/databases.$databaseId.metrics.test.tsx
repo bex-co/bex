@@ -1,5 +1,6 @@
-import { describe, expect, it, vi } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import { render, screen, waitFor } from "@testing-library/react";
+import { Route as DatabaseLayoutRoute } from "../databases.$databaseId";
 import { Route as DatabaseMetricsRoute } from "../databases.$databaseId.metrics";
 import { DatastoreMetricsSkeleton } from "@/features/metrics/components/datastore-metrics-skeleton";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
@@ -75,6 +76,17 @@ vi.mock("@/features/environments/hooks/use-environments", () => ({
     error: undefined,
   }),
 }));
+
+// The page's code loads here, after the mocks above: on a busy host that alone
+// passes the 10 s a test has, so each test times only its own drawing.
+beforeAll(async () => {
+  await Promise.all([
+    DatabaseLayoutRoute.options.component?.preload?.(),
+    DatabaseLayoutRoute.options.pendingComponent?.preload?.(),
+    DatabaseMetricsRoute.options.component?.preload?.(),
+    import("@/features/metrics/components/datastore-metrics-panel"),
+  ]);
+}, 60_000);
 
 const URL = "/databases/dpg-main/metrics";
 /** The page's column, which holds its heading and what the route draws. */
