@@ -7,6 +7,7 @@ const os = require("node:os");
 const path = require("node:path");
 const { after, test } = require("node:test");
 const { SCHEMA, schemaErrors } = require("./check-production-schema");
+const { env } = require("./git-test-env");
 
 const SCRIPT = path.join(__dirname, "check-production-schema.js");
 const REPO = path.join(__dirname, "../..");
@@ -21,19 +22,6 @@ const ROLLED_OUT = [{ name: "deploy", conclusion: "success" }];
 
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "bex-mobile-schema-"));
 after(() => fs.rmSync(scratch, { recursive: true, force: true }));
-
-// Neither the caller's git hooks nor its configuration reach the fixtures.
-const env = Object.fromEntries(
-  Object.entries(process.env).filter(([name]) => !name.startsWith("GIT_")),
-);
-Object.assign(env, {
-  GIT_CONFIG_GLOBAL: os.devNull,
-  GIT_CONFIG_SYSTEM: os.devNull,
-  GIT_AUTHOR_NAME: "t",
-  GIT_AUTHOR_EMAIL: "t@example.com",
-  GIT_COMMITTER_NAME: "t",
-  GIT_COMMITTER_EMAIL: "t@example.com",
-});
 
 /** An origin whose history the test writes, and a clone the check runs in. */
 function fixture() {

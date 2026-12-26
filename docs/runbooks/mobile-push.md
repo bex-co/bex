@@ -143,6 +143,8 @@ Payloads contain only the fixed schema version, logical notification ID, closed 
 
 ## 5. Release qualification
 
+The steps on the phone are the rows of [`mobile/e2e/m5-push.md`](../../mobile/e2e/m5-push.md). `node scripts/new-device-checks.js` in `mobile/` lists the rows that are new or changed since the last release.
+
 Use disposable devices/subscriptions and redact every captured identifier. On both a physical iOS device and a physical Android device, prove:
 
 1. Permission not-determined, denied, granted, and later-revoked states.
