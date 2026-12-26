@@ -103,6 +103,12 @@ func TestIdempotentCreateReorderedSetLikeListsReplay(t *testing.T) {
 	if _, got, err := idempotencyOf("tea-a", different, store.AgentTurnOutput{}); err != nil || got == hash {
 		t.Fatalf("different attachmentIds digest = %s, %v; want a refusal-grade change from %s", got, err, hash)
 	}
+
+	// No allowlist digests as before ("e":null), so a key recorded by the
+	// previous encoding still replays.
+	if got := sortedDestinations(nil); got != nil {
+		t.Fatalf("sortedDestinations(nil) = %#v, want nil", got)
+	}
 }
 
 func TestIdempotencyKeyIsScopedToTheWorkspaceAndExpires(t *testing.T) {

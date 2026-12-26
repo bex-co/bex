@@ -138,10 +138,11 @@ func sortedIDsOf(in []string) []string {
 // (sessionegress.ExtraDestinations lowercases and sorts, and a queued
 // message's hash is recorded before that validation runs), so a retry that
 // only respells a destination's case or repeats an entry hashes as the
-// first send did.
+// first send did. A nil list stays nil, so a create that sent none keeps
+// the digest it was recorded with.
 func sortedDestinations(in []string) []string {
-	out := make([]string, len(in))
-	for i, host := range in {
+	out := slices.Clone(in)
+	for i, host := range out {
 		out[i] = strings.ToLower(host)
 	}
 	slices.Sort(out)
