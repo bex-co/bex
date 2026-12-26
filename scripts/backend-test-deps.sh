@@ -26,7 +26,8 @@
 # builds testdb (lego/backend/internal/testenv/cmd/testdb) and a migrated
 # template database, and BEX_TEST_DB_EXEC, as go test's -exec, clones the
 # template for each binary (w22/m1209). Without -exec, use -p 1: the packages
-# would share one database, and some reset it.
+# would share one database, and some reset it. BEX_TEST_DB_PARTS="api=4" also
+# splits a long package over that many processes, as the ship gate does.
 set -euo pipefail
 
 # The promtool shim and the suite's rule-file tempdirs are bind-mounted into a
@@ -167,8 +168,12 @@ up() {
     check_postgres_disk "$pg_image"
   fi
   # wal_level=logical (w34/m541) and TLS on the image's own self-signed
-  # certificate (w3/178), as in CI and on CloudNativePG.
+  # certificate (w3/178), as in CI and on CloudNativePG. 400 connections: a
+  # suite's parts each open pools of their own (BEX_TEST_DB_PARTS). No fsync:
+  # the data goes with the container, and on a busy machine clones and commits
+  # queued for the disk (w42-routine/044).
   start "$prefix-postgres" "$pg_image" -e POSTGRES_PASSWORD=pw -p 127.0.0.1::5432 -- -c wal_level=logical \
+    -c max_connections=400 -c fsync=off -c full_page_writes=off \
     -c ssl=on -c ssl_cert_file=/etc/ssl/certs/ssl-cert-snakeoil.pem -c ssl_key_file=/etc/ssl/private/ssl-cert-snakeoil.key
   start "$prefix-openbao" "$bao_image" -e BAO_DEV_ROOT_TOKEN_ID=$bao_token -p 127.0.0.1::8200 \
     -- server -dev -dev-listen-address=0.0.0.0:8200

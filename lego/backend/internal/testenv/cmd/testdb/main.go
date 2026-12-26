@@ -31,11 +31,19 @@ limitations under the License.
 // an empty database takes seconds. Without BEX_TEST_DB_URI it only runs the
 // binary.
 //
+// BEX_TEST_DB_PARTS="api=4 store=4" runs those packages in that many parts at
+// once, each a process with some of the tests and a database of its own. Their
+// tests wait on the services far more than they compute, so on a busy machine
+// the parts finish in a fraction of the time (w9-routine/172). The last part
+// skips what the others run instead of naming its own, so a test the listing
+// missed still runs, and the parts' output comes whole, one part after another.
+//
 // BEX_TEST_DB_TEMPLATE names another template; BEX_TEST_KEEP_DEPS_ON_FAIL=1
 // keeps a failed package's database for inspection.
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -48,18 +56,23 @@ import (
 	"os/signal"
 	"path/filepath"
 	"regexp"
+	"slices"
+	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 
 	"github.com/bex-co/bex/lego/backend/internal/store"
+	"github.com/bex-co/bex/lego/backend/internal/testenv"
 )
 
 const (
 	uriEnv          = "BEX_TEST_DB_URI"
 	templateEnv     = "BEX_TEST_DB_TEMPLATE"
+	partsEnv        = "BEX_TEST_DB_PARTS"
 	keepEnv         = "BEX_TEST_KEEP_DEPS_ON_FAIL"
 	defaultTemplate = "bex_test_template"
 	adminTimeout    = time.Minute
@@ -91,9 +104,21 @@ func run(args []string, stderr io.Writer) int {
 	signal.Notify(signals, syscall.SIGINT, syscall.SIGTERM, syscall.SIGQUIT, syscall.SIGHUP)
 	defer signal.Stop(signals)
 	if uri == "" {
-		return runBinary(args, os.Environ(), signals, stderr)
+		return runBinary(args, os.Environ(), signals, os.Stdout, stderr)
 	}
+	parts, err := split(args, os.Getenv(partsEnv))
+	if err != nil {
+		fmt.Fprintf(stderr, "testdb: split %s into parts: %v\n", filepath.Base(args[0]), err)
+		return 1
+	}
+	if len(parts) == 1 {
+		return runOnClone(uri, template, args, os.Environ(), signals, os.Stdout, stderr)
+	}
+	return runParts(uri, template, parts, signals, os.Stdout, stderr)
+}
 
+// runOnClone runs the binary on a database of its own and drops it.
+func runOnClone(uri, template string, args, env []string, signals <-chan os.Signal, stdout, stderr io.Writer) int {
 	name := cloneName(args[0])
 	cloneURI, err := withDatabase(uri, name)
 	if err == nil {
@@ -105,7 +130,7 @@ func run(args []string, stderr io.Writer) int {
 			filepath.Base(args[0]), template, err)
 		return 1
 	}
-	code := runBinary(args, append(os.Environ(), uriEnv+"="+cloneURI), signals, stderr)
+	code := runBinary(args, append(env, uriEnv+"="+cloneURI), signals, stdout, stderr)
 	if code != 0 && os.Getenv(keepEnv) == "1" {
 		fmt.Fprintf(stderr, "testdb: kept database %s for inspection (%s=1)\n", name, keepEnv)
 		return code
@@ -113,6 +138,103 @@ func run(args []string, stderr io.Writer) int {
 	if err := admin(uri, fmt.Sprintf("DROP DATABASE IF EXISTS %s WITH (FORCE)", ident(name))); err != nil {
 		fmt.Fprintf(stderr, "testdb: drop database %s: %v\n", name, err)
 	}
+	return code
+}
+
+// split is the command line of each part of the package args[0] tests, or args
+// alone when parts does not name the package or args already pick its tests or
+// ask for more than a pass or a failure (a profile, a listing, -v).
+func split(args []string, parts string) ([][]string, error) {
+	pkg, n := packageName(args[0]), 1
+	for _, field := range strings.Fields(parts) {
+		name, count, _ := strings.Cut(field, "=")
+		c, err := strconv.Atoi(count)
+		if err != nil || c < 1 {
+			return nil, fmt.Errorf("%s: %q is not <package>=<parts>", partsEnv, field)
+		}
+		if name == pkg {
+			n = c
+		}
+	}
+	if n == 1 || slices.ContainsFunc(args[1:], func(arg string) bool { return !wholeRunFlag.MatchString(arg) }) {
+		return [][]string{args}, nil
+	}
+	out, err := exec.Command(args[0], "-test.list=.").Output()
+	if err != nil {
+		return nil, fmt.Errorf("list its tests: %w", err)
+	}
+	tests := testName.FindAllString(string(out), -1)
+	if n = min(n, len(tests)); n < 2 {
+		return [][]string{args}, nil
+	}
+	named := make([][]string, n)
+	for i, test := range tests {
+		named[i%n] = append(named[i%n], test)
+	}
+	runs := make([][]string, n)
+	for i := range n - 1 {
+		runs[i] = append(slices.Clone(args), "-test.run="+anyOf(named[i]))
+	}
+	runs[n-1] = append(slices.Clone(args), "-test.skip="+anyOf(slices.Concat(named[:n-1]...)))
+	return runs, nil
+}
+
+var (
+	wholeRunFlag = regexp.MustCompile(`^-test\.(paniconexit0|(timeout|count|parallel)=.*)$`)
+	testName     = regexp.MustCompile(`(?m)^(Test|Example|Fuzz)\w*$`)
+)
+
+func anyOf(tests []string) string { return "^(" + strings.Join(tests, "|") + ")$" }
+
+// runParts runs every part at once, writes each one's output when it ends,
+// and returns the status of the first that failed.
+func runParts(uri, template string, parts [][]string, signals <-chan os.Signal, stdout, stderr io.Writer) int {
+	dir, err := os.MkdirTemp("", "testdb-parts-")
+	if err != nil {
+		fmt.Fprintf(stderr, "testdb: %v\n", err)
+		return 1
+	}
+	defer func() { _ = os.RemoveAll(dir) }()
+	env := append(os.Environ(), testenv.PartDirEnv+"="+dir, fmt.Sprintf("%s=%d", testenv.PartsEnv, len(parts)))
+
+	each := make([]chan os.Signal, len(parts))
+	for i := range each {
+		each[i] = make(chan os.Signal, cap(signals))
+	}
+	done := make(chan struct{})
+	defer close(done)
+	go func() {
+		for {
+			select {
+			case sig := <-signals:
+				for _, part := range each {
+					part <- sig
+				}
+			case <-done:
+				return
+			}
+		}
+	}()
+
+	var (
+		wg   sync.WaitGroup
+		mu   sync.Mutex
+		code int
+	)
+	for i, args := range parts {
+		wg.Go(func() {
+			var out bytes.Buffer
+			got := runOnClone(uri, template, args, slices.Clone(env), each[i], &out, &out)
+			mu.Lock()
+			defer mu.Unlock()
+			fmt.Fprintf(stdout, "testdb: %s, part %d of %d, exit status %d\n", packageName(args[0]), i+1, len(parts), got)
+			_, _ = out.WriteTo(stdout)
+			if code == 0 {
+				code = got
+			}
+		})
+	}
+	wg.Wait()
 	return code
 }
 
@@ -148,10 +270,10 @@ func buildTemplate(uri, template string, stderr io.Writer) error {
 // runBinary runs args[0] with the rest as its arguments and env as its
 // environment, passes it every signal that arrives on signals, and returns
 // its exit status, 128 plus the signal's number when a signal ended it.
-func runBinary(args, env []string, signals <-chan os.Signal, stderr io.Writer) int {
+func runBinary(args, env []string, signals <-chan os.Signal, stdout, stderr io.Writer) int {
 	cmd := exec.Command(args[0], args[1:]...)
 	cmd.Env = env
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, stdout, stderr
 	if err := cmd.Start(); err != nil {
 		fmt.Fprintf(stderr, "testdb: %v\n", err)
 		return 1
@@ -195,13 +317,17 @@ func admin(uri, sql string) error {
 	return err
 }
 
+// packageName is the package a test binary is built from, as go test names it.
+func packageName(binary string) string {
+	return strings.TrimSuffix(strings.TrimSuffix(filepath.Base(binary), ".exe"), ".test")
+}
+
 var notIdent = regexp.MustCompile(`[^a-z0-9]+`)
 
 // cloneName names a test binary's database after its package, so a kept or
 // leaked one says whose it was, and makes it unique on the server.
 func cloneName(binary string) string {
-	pkg := strings.TrimSuffix(strings.TrimSuffix(filepath.Base(binary), ".exe"), ".test")
-	pkg = strings.Trim(notIdent.ReplaceAllString(strings.ToLower(pkg), "_"), "_")
+	pkg := strings.Trim(notIdent.ReplaceAllString(strings.ToLower(packageName(binary)), "_"), "_")
 	if len(pkg) > 24 {
 		pkg = pkg[:24]
 	}

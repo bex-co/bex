@@ -812,7 +812,7 @@ PACKAGES
 fi
 case "\$*" in
   'test -count=1 -timeout 60m -p 4 -exec /stub/testdb example/db')
-    [ "\$BEX_TEST_REQUIRE_DEPS:\$BEX_TEST_DB_URI:\$GOWORK" = 1:stub:off ] || exit 1 ;;
+    [ "\$BEX_TEST_REQUIRE_DEPS:\$BEX_TEST_DB_URI:\$GOWORK:\$BEX_TEST_DB_PARTS" = "1:stub:off:agentsessions=4 api=4 store=4" ] || exit 1 ;;
   'test -count=1 -timeout 60m example/'*)
     [ "\$BEX_TEST_REQUIRE_DEPS:\$BEX_TEST_DB_URI:\$GOWORK" = 1::off ] || exit 1 ;;
 esac

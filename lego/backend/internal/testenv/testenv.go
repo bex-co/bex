@@ -31,6 +31,14 @@ import (
 // RequireEnv names the variable a dependency-provisioning job sets to "1".
 const RequireEnv = "BEX_TEST_REQUIRE_DEPS"
 
+// PartDirEnv and PartsEnv are set for each process of a suite testdb split
+// into parts: a directory the parts share, and how many there are. A check
+// over the whole run joins the parts' findings there (rendertest.RunSuite).
+const (
+	PartDirEnv = "BEX_TEST_PART_DIR"
+	PartsEnv   = "BEX_TEST_PARTS"
+)
+
 // SetupHint is how to provide the dependencies locally.
 const SetupHint = `bash scripts/backend-test-deps.sh up && eval "$(bash scripts/backend-test-deps.sh env)"`
 

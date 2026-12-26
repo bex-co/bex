@@ -49,7 +49,10 @@ export default defineConfig({
     // hydration probe switches zones itself (src/test/hydration.ts).
     env: { TZ: "UTC" },
     ...(maxWorkers !== undefined ? { maxWorkers } : {}),
-    testTimeout: 10000,
+    // Ends a test that hangs, and judges no test's speed: with several ship
+    // gates on one machine a test that takes a second alone passed 10 s
+    // (w9-routine/172).
+    testTimeout: 30000,
     // The sweep hydration-probes every page-level test's first render
     // (src/test/route-hydration-sweep.ts, w21/m337).
     setupFiles: ["./src/test/setup.ts", "./src/test/route-hydration-sweep.ts"],

@@ -535,3 +535,52 @@ func TestMuxMatcher(t *testing.T) {
 		}
 	}
 }
+
+// The parts of a split suite are one run: the part that finds every tally
+// holds them all and may check the whole package, and one that is short of a
+// part may not.
+func TestTheLastPartHoldsEveryPartsTally(t *testing.T) {
+	const op, hit = "test-only-operation", "test-only-operation\x00/pointer"
+	forget := func() {
+		validatedMu.Lock()
+		delete(validatedStatuses, op)
+		validatedMu.Unlock()
+		hitsMu.Lock()
+		delete(hits, hit)
+		hitsMu.Unlock()
+	}
+	forget()
+	t.Cleanup(forget)
+	dir := t.TempDir()
+	recordValidated(op, 404)
+	if joined, err := joinParts(dir, "2"); err != nil || joined {
+		t.Fatalf("the first of two parts joined = %v, %v; want it to wait for none", joined, err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "other.json"), []byte(`{"Validated":{"test-only-operation":{"200":true}},"Hits":{"test-only-operation\u0000/pointer":true}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if joined, err := joinParts(dir, "2"); err != nil || !joined {
+		t.Fatalf("the last of two parts joined = %v, %v; want true", joined, err)
+	}
+	if got := ValidatedStatuses()[op]; !got[200] || !got[404] {
+		t.Errorf("statuses = %v, want the other part's 200 beside its own 404", got)
+	}
+	hitsMu.Lock()
+	defer hitsMu.Unlock()
+	if !hits[hit] {
+		t.Error("the other part's Allowlist hit is missing")
+	}
+}
+
+func TestAPartThatCannotJoinSaysSo(t *testing.T) {
+	if _, err := joinParts(t.TempDir(), ""); err == nil {
+		t.Error("joined without a number of parts")
+	}
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "other.json"), []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if joined, err := joinParts(dir, "2"); err == nil || joined {
+		t.Errorf("a tally cut short: joined = %v, %v; want an error", joined, err)
+	}
+}

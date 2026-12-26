@@ -1196,6 +1196,11 @@ run_backend_checks() (
       echo "ship-gates: backend-test-deps.sh env printed no BEX_TEST_DB_EXEC" >&2
       exit 1
     fi
+    # The three packages whose tests make the most small calls in turn run in
+    # parts: with several gates on the machine a call into Docker takes tens
+    # of milliseconds, and internal/api passed 60 minutes having computed for
+    # under two (w9-routine/172). The timeout is each part's.
+    export BEX_TEST_DB_PARTS="agentsessions=4 api=4 store=4"
     run_in_dir lego/backend go test -count=1 -timeout 60m -p 4 -exec "$BEX_TEST_DB_EXEC" "${serial[@]}"
     deps_active=0
     bash scripts/backend-test-deps.sh down

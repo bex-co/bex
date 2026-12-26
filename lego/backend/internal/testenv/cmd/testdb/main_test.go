@@ -25,6 +25,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
+	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -39,11 +43,15 @@ import (
 // The test binary stands in for the binaries testdb runs: TESTDB_CHILD makes
 // it report the database it was given to the file named by its argument (and
 // then wait, or exit 3), and TESTDB_WRAPPER makes it testdb itself, so a
-// signal can be sent to a wrapper process.
+// signal can be sent to a wrapper process. TESTDB_SUITE makes it a package of
+// tests testdb may split.
 func TestMain(m *testing.M) {
 	if os.Getenv("TESTDB_WRAPPER") == "1" {
 		_ = os.Unsetenv("TESTDB_WRAPPER")
 		os.Exit(run(os.Args[1:], os.Stderr))
+	}
+	if dir := os.Getenv("TESTDB_SUITE"); dir != "" {
+		os.Exit(suite(dir, os.Args[1:]))
 	}
 	if mode := os.Getenv("TESTDB_CHILD"); mode != "" {
 		if err := report(os.Args[1]); err != nil {
@@ -59,6 +67,54 @@ func TestMain(m *testing.M) {
 		os.Exit(0)
 	}
 	os.Exit(m.Run())
+}
+
+// suite is a package of five tests that lists only four of them. A process of
+// it writes the tests it was asked to run to a file in dir, and exits 3 when
+// TESTDB_FAILS is one of them.
+func suite(dir string, args []string) int {
+	tests := []string{"TestA", "TestAB", "TestC", "ExampleD", "TestUnlisted"}
+	run, skip := regexp.MustCompile(""), regexp.MustCompile("^$")
+	for _, arg := range args {
+		switch name, value, _ := strings.Cut(arg, "="); name {
+		case "-test.list":
+			fmt.Println("a line a package prints as it starts")
+			fmt.Println(strings.Join(tests[:4], "\n") + "\nBenchmarkE")
+			return 0
+		case "-test.run":
+			run = regexp.MustCompile(value)
+		case "-test.skip":
+			skip = regexp.MustCompile(value)
+		}
+	}
+	r := suiteReport{Parts: os.Getenv(testenv.PartsEnv), PartDir: os.Getenv(testenv.PartDirEnv)}
+	for _, test := range tests {
+		if run.MatchString(test) && !skip.MatchString(test) {
+			r.Ran = append(r.Ran, test)
+		}
+	}
+	if err := report(filepath.Join(dir, "database-"+strconv.Itoa(os.Getpid()))); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 4
+	}
+	b, _ := json.Marshal(r)
+	if err := os.WriteFile(filepath.Join(dir, "ran-"+strconv.Itoa(os.Getpid())), b, 0o600); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 4
+	}
+	for _, test := range r.Ran {
+		fmt.Println("ran " + test)
+		if test == os.Getenv("TESTDB_FAILS") {
+			return 3
+		}
+	}
+	return 0
+}
+
+type suiteReport struct {
+	Ran     []string `json:"ran"`
+	Parts   string   `json:"parts"`
+	PartDir string   `json:"part_dir"`
 }
 
 type childReport struct {
@@ -376,6 +432,112 @@ func TestTemplateIsMigratedAndClosedToConnections(t *testing.T) {
 	}
 	if version != latest || dirty {
 		t.Errorf("template at migration %d (dirty %v), want %d", version, dirty, latest)
+	}
+}
+
+// BEX_TEST_DB_PARTS runs a package it names in parts, each on a database of
+// its own, and every test runs once, one the listing left out included. The
+// parts share a directory that is gone afterwards.
+func TestANamedPackageRunsInPartsAndEveryTestOnce(t *testing.T) {
+	uri := serverURI(t)
+	smallTemplate(t, uri)
+	pkg := packageName(os.Args[0])
+	for _, tc := range []struct {
+		parts string
+		want  [][]string
+	}{
+		{"", [][]string{{"TestA", "TestAB", "TestC", "ExampleD", "TestUnlisted"}}},
+		{"another=3", [][]string{{"TestA", "TestAB", "TestC", "ExampleD", "TestUnlisted"}}},
+		{"another=2 " + pkg + "=3", [][]string{{"TestA", "ExampleD"}, {"TestAB"}, {"TestC", "TestUnlisted"}}},
+		{pkg + "=9", [][]string{{"TestA"}, {"TestAB"}, {"TestC"}, {"ExampleD", "TestUnlisted"}}},
+	} {
+		t.Run(tc.parts, func(t *testing.T) {
+			dir := t.TempDir()
+			t.Setenv("TESTDB_SUITE", dir)
+			t.Setenv(partsEnv, tc.parts)
+			if code := run([]string{os.Args[0], "-test.paniconexit0", "-test.timeout=1h0m0s", "-test.count=1"}, os.Stderr); code != 0 {
+				t.Fatalf("testdb exited %d, want 0", code)
+			}
+			var got [][]string
+			for _, path := range globbed(t, filepath.Join(dir, "ran-*")) {
+				b, err := os.ReadFile(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var r suiteReport
+				if err := json.Unmarshal(b, &r); err != nil {
+					t.Fatal(err)
+				}
+				got = append(got, r.Ran)
+				if split := len(tc.want) > 1; split != (r.PartDir != "") || split && r.Parts != strconv.Itoa(len(tc.want)) {
+					t.Errorf("a process was told it is one of %q parts in %q, want %d", r.Parts, r.PartDir, len(tc.want))
+				}
+				if _, err := os.Stat(r.PartDir); r.PartDir != "" && !errors.Is(err, os.ErrNotExist) {
+					t.Errorf("the parts' directory outlived them: %v", err)
+				}
+			}
+			slices.SortFunc(got, slices.Compare)
+			slices.SortFunc(tc.want, slices.Compare)
+			if !reflect.DeepEqual(got, tc.want) {
+				t.Errorf("the processes ran %v, want %v", got, tc.want)
+			}
+			databases := map[string]bool{}
+			for _, path := range globbed(t, filepath.Join(dir, "database-*")) {
+				r := readReport(t, path)
+				databases[r.Database] = true
+				if databaseExists(t, uri, r.Database) {
+					t.Errorf("database %s outlived its part", r.Database)
+				}
+			}
+			if len(databases) != len(tc.want) {
+				t.Errorf("%d parts ran on databases %v, want one each", len(tc.want), databases)
+			}
+		})
+	}
+}
+
+func globbed(t *testing.T, pattern string) []string {
+	t.Helper()
+	paths, err := filepath.Glob(pattern)
+	if err != nil || len(paths) == 0 {
+		t.Fatalf("no %s: %v", pattern, err)
+	}
+	return paths
+}
+
+// A part that fails fails the package with its status, whichever part it is,
+// and the other parts still run to their end.
+func TestAFailedPartFailsThePackage(t *testing.T) {
+	smallTemplate(t, serverURI(t))
+	t.Setenv(partsEnv, packageName(os.Args[0])+"=3")
+	for _, test := range []string{"TestA", "TestAB", "TestUnlisted"} {
+		dir := t.TempDir()
+		t.Setenv("TESTDB_SUITE", dir)
+		t.Setenv("TESTDB_FAILS", test)
+		if code := run([]string{os.Args[0], "-test.count=1"}, os.Stderr); code != 3 {
+			t.Errorf("testdb exited %d when %s failed, want its part's 3", code, test)
+		}
+		if ran := globbed(t, filepath.Join(dir, "ran-*")); len(ran) != 3 {
+			t.Errorf("%d parts ran when %s failed, want 3", len(ran), test)
+		}
+	}
+}
+
+// A run that picks tests, or that asks for more than a pass or a failure, is
+// never split, and a setting nobody can mean is refused.
+func TestWhatIsNotSplit(t *testing.T) {
+	t.Setenv("TESTDB_SUITE", t.TempDir())
+	parts := packageName(os.Args[0]) + "=3"
+	for _, flag := range []string{"-test.run=TestA", "-test.skip=TestA", "-test.list=.", "-test.v=true", "-test.coverprofile=c.out", "-test.fuzz=FuzzX", "report"} {
+		runs, err := split([]string{os.Args[0], "-test.count=1", flag}, parts)
+		if err != nil || len(runs) != 1 || !slices.Equal(runs[0], []string{os.Args[0], "-test.count=1", flag}) {
+			t.Errorf("with %s: split into %v, %v; want the command as it was", flag, runs, err)
+		}
+	}
+	for _, parts := range []string{"api", "api=", "api=0", "api=many"} {
+		if runs, err := split([]string{os.Args[0]}, parts); err == nil {
+			t.Errorf("%s=%q split into %v, want a refusal", partsEnv, parts, runs)
+		}
 	}
 }
 

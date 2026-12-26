@@ -279,6 +279,12 @@ func TestCallsAtOnceOfOneGroupAgainstRealOpenBaoAndPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// What waits here is how many saves are made one after another, not how
+	// long one takes: on a loaded machine 20 pass the wait a caller gets, which
+	// overlapping_calls_test.go pins.
+	limit := contentLockWait
+	contentLockWait = 5 * time.Minute
+	t.Cleanup(func() { contentLockWait = limit })
 	const writers = 20
 	for kind, set := range map[string]func(name string) error{
 		"variable": func(name string) error {

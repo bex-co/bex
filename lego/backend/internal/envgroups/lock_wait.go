@@ -30,7 +30,7 @@ import (
 // call holds. A save holds it for about half a second on production, so 20 at
 // once are done in about 12. What is left of the 25 seconds a GraphQL document
 // gets, the shortest budget a caller has, is for the call's own work.
-const contentLockWait = 18 * time.Second
+var contentLockWait = 18 * time.Second
 
 // groupWritesInProgress is the answer to a write or a link that found the
 // group's contents held for as long as it may wait. It names no revision to

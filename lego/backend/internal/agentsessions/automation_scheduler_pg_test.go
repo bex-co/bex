@@ -296,7 +296,7 @@ func TestAutomationSchedulerConcurrentReplicas(t *testing.T) {
 		wg.Wait()
 		// The previous fire's session finishes, so the next fire is not an overlap.
 		if _, err := e.pool.Exec(context.Background(),
-			`UPDATE agent_sessions SET phase='completed' WHERE workspace_id=$1 AND automation_id IS NOT NULL`, e.ws); err != nil {
+			`UPDATE agent_sessions SET phase='completed' WHERE workspace_id=$1 AND automation_id IS NOT NULL AND phase<>'completed'`, e.ws); err != nil {
 			t.Fatal(err)
 		}
 	}

@@ -584,7 +584,9 @@ func TestPGRateLimitBurstHoldsNoRowAcrossARoundTrip(t *testing.T) {
 	cleanRateLimitTables(t, direct, prefix)
 	ctx := context.Background()
 
-	const delay = 25 * time.Millisecond // each way
+	// Long enough each way that a loaded machine's own delays, tens of
+	// milliseconds, do not read as a second round trip.
+	const delay = 100 * time.Millisecond
 	const rtt = 2 * delay
 	const burst = 15
 	cfg, err := pgxpool.ParseConfig(os.Getenv("BEX_TEST_DB_URI"))
