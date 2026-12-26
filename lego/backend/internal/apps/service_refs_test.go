@@ -726,3 +726,144 @@ services:
 		})
 	}
 }
+
+// w22/m1225: Render's librechat-render and open-archiver read two private
+// services' hostports. When one is promoted on Render's default port and the
+// other is still detecting, the held reader keeps waiting with the first
+// literal unchanged; the second promotion writes its port into the same held
+// release, and neither opens a deploy.
+func TestFirstPortRewritesOfTwoServicesJoinTheHeldRelease(t *testing.T) {
+	ctx := context.Background()
+	st := &recordingStore{}
+	svc, cl := newService(st, managedApp("open-notebook", "srv-notebook"))
+	manifest := `
+services:
+  - name: open-notebook
+    type: web
+` + notebookImage + `    envVars:
+      - key: SEARCH_ADDRESS
+        fromService: {type: pserv, name: search, property: hostport}
+      - key: SURREAL_ADDRESS
+        fromService: {type: pserv, name: surrealdb, property: hostport}
+  - name: search
+    type: pserv
+    runtime: docker
+    repo: https://github.com/render-examples/open-notebook-render
+  - name: surrealdb
+    type: pserv
+    runtime: docker
+    repo: https://github.com/render-examples/open-notebook-render
+`
+	if _, err := svc.DeployStack(ctx, DeployRequest{Manifest: manifest}); err != nil {
+		t.Fatal(err)
+	}
+	st.deployCalls = nil
+	search, surreal := getApp(t, cl, "search"), getApp(t, cl, "surrealdb")
+	searchSlug, surrealSlug := search.Spec.PlatformSubdomain(search.Name), surreal.Spec.PlatformSubdomain(surreal.Name)
+	reader := getApp(t, cl, "open-notebook")
+	gen, ok := appv1alpha1.GenerationAnnotation(reader, appv1alpha1.AnnotationReleaseGeneration)
+	if !ok {
+		t.Fatal("the sync requested no release of the reader")
+	}
+	reader.Status = heldBeforeRollout(gen)
+	if err := cl.Update(ctx, reader); err != nil {
+		t.Fatal(err)
+	}
+	promote := func(target *appv1alpha1.App, port int32) {
+		t.Helper()
+		target.Status.ServingNetwork = &appv1alpha1.ImageNetworkStatus{Revision: "r1", PrimaryPort: port, Ports: []int32{port}}
+		if err := cl.Update(ctx, target); err != nil {
+			t.Fatal(err)
+		}
+		if err := (&InitialServicePorts{Svc: svc}).tick(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(when, search, surreal string, pending []string) {
+		t.Helper()
+		got := getApp(t, cl, "open-notebook")
+		for key, want := range map[string]string{"SEARCH_ADDRESS": search, "SURREAL_ADDRESS": surreal} {
+			if value, _ := envValue(got, key); value != want {
+				t.Fatalf("%s: %s = %q, want %q", when, key, value, want)
+			}
+		}
+		refs, err := appv1alpha1.PendingFirstPortsOf(got)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var targets []string
+		for _, ref := range refs {
+			targets = append(targets, ref.Target)
+		}
+		if !slices.Equal(targets, pending) {
+			t.Fatalf("%s: the reader still waits for the first ports of %v, want %v", when, targets, pending)
+		}
+		if len(st.deployCalls) != 0 {
+			t.Fatalf("%s: the rewrite opened %+v, want it in the held release", when, st.deployCalls)
+		}
+		if stamped, _ := appv1alpha1.GenerationAnnotation(got, appv1alpha1.AnnotationReleaseGeneration); stamped != gen {
+			t.Fatalf("%s: release stamp = %d, want the sync's release %d", when, stamped, gen)
+		}
+	}
+
+	promote(search, appv1alpha1.DefaultPort)
+	check("search promoted on 10000", searchSlug+":10000", surrealSlug+":10000", []string{surreal.Name})
+	promote(surreal, 8000)
+	check("surrealdb promoted on 8000", searchSlug+":10000", surrealSlug+":8000", nil)
+}
+
+// w22/m1225: two services that read each other's hostport wait for
+// neither (acyclicServiceDeps drops the cycle's edges, w6/189), so no release
+// is held for the rewrite: the reader gets the detected port in one
+// config_change deploy, as before.
+func TestAMutualHostportCycleGetsItsFirstPortInOneConfigChange(t *testing.T) {
+	ctx := context.Background()
+	st := &recordingStore{}
+	svc, cl := newService(st, managedApp("api", "srv-api"))
+	manifest := `
+services:
+  - name: api
+    type: web
+` + notebookImage + `    envVars:
+      - key: DB_ADDRESS
+        fromService: {type: pserv, name: surrealdb, property: hostport}
+  - name: surrealdb
+    type: pserv
+    runtime: docker
+    repo: https://github.com/render-examples/open-notebook-render
+    envVars:
+      - key: API_ADDRESS
+        fromService: {type: web, name: api, property: hostport}
+`
+	if _, err := svc.DeployStack(ctx, DeployRequest{Manifest: manifest}); err != nil {
+		t.Fatal(err)
+	}
+	st.deployCalls = nil
+	surreal, reader := getApp(t, cl, "surrealdb"), getApp(t, cl, "api")
+	if waits := reader.WaitForServices(); len(waits) != 0 {
+		t.Fatalf("api waits for %v inside a reference cycle, want no wait", waits)
+	}
+	gen, ok := appv1alpha1.GenerationAnnotation(reader, appv1alpha1.AnnotationReleaseGeneration)
+	if !ok {
+		t.Fatal("the sync requested no release of api")
+	}
+	reader.Status = appv1alpha1.AppStatus{ReleaseGeneration: gen, Phase: appv1alpha1.PhaseBuilding,
+		BuildHold: &appv1alpha1.BuildHoldStatus{Generation: gen, Cause: appv1alpha1.BuildHoldDatastore}}
+	if err := cl.Update(ctx, reader); err != nil {
+		t.Fatal(err)
+	}
+	surreal.Status.ServingNetwork = &appv1alpha1.ImageNetworkStatus{Revision: "r1", PrimaryPort: 8000, Ports: []int32{8000}}
+	if err := cl.Update(ctx, surreal); err != nil {
+		t.Fatal(err)
+	}
+	if err := (&InitialServicePorts{Svc: svc}).tick(ctx); err != nil {
+		t.Fatal(err)
+	}
+	slug := surreal.Spec.PlatformSubdomain(surreal.Name)
+	if value, _ := envValue(getApp(t, cl, "api"), "DB_ADDRESS"); value != slug+":8000" {
+		t.Fatalf("DB_ADDRESS = %q, want %s:8000", value, slug)
+	}
+	if len(st.deployCalls) != 1 || st.deployCalls[0].Trigger != store.TriggerConfigChange {
+		t.Fatalf("the rewrite opened %+v, want one config_change deploy", st.deployCalls)
+	}
+}
