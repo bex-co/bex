@@ -138,18 +138,25 @@ func TestDeployListRefusesALimitOutsideRendersRange(t *testing.T) {
 }
 
 // A status outside Render's deployStatus enum, a typo, the wrong case or an
-// empty string, is refused on every surface with REST's sentence instead of
-// an empty list that reads as no deploy having it.
+// empty string, is refused on every surface in Render's sentence, naming the
+// first such status when it is made of an id's characters, instead of an
+// empty list that reads as no deploy having it (w6/422).
 func TestDeployListRefusesAStatusOutsideRendersEnum(t *testing.T) {
 	ds := newFakeStore()
 	seedHistory(ds)
 	svc, _ := newService(ds, sampleApp("web", "srv-1"))
-	want := strings.TrimPrefix(errUnknownDeployStatus.Error(), "bad request: ")
+	const valid = ". valid statuses are [created build_in_progress update_in_progress live deactivated build_failed update_failed canceled pre_deploy_in_progress pre_deploy_failed queued]"
 	for _, adapter := range []string{"REST", "GraphQL", "MCP"} {
-		for _, statuses := range [][]string{{"running"}, {"not_a_real_status"}, {"LIVE"}, {""}, {"live", "failed"}} {
-			t.Run(adapter+"/"+strings.Join(statuses, ","), func(t *testing.T) {
-				ids, refusal := listVia(t, svc, adapter, nil, statuses)
-				if !strings.Contains(refusal, want) {
+		for statuses, want := range map[string]string{
+			"running":           "invalid deploy status: running" + valid,
+			"not_a_real_status": "invalid deploy status" + valid,
+			"LIVE":              "invalid deploy status" + valid,
+			"":                  "invalid deploy status: " + valid,
+			"live,failed,bogus": "invalid deploy status: failed" + valid,
+		} {
+			t.Run(adapter+"/"+statuses, func(t *testing.T) {
+				ids, refusal := listVia(t, svc, adapter, nil, strings.Split(statuses, ","))
+				if refusal != want {
 					t.Fatalf("status %q = %v %q, want %q", statuses, ids, refusal, want)
 				}
 			})
@@ -307,9 +314,9 @@ func TestTriggerBuildRefusesAnExplicitEmptyClearCache(t *testing.T) {
 	}
 }
 
-// The shared refusals read as REST's request gate words an enum parameter,
-// with the pinned OpenAPI's values in its order, and name exactly the
-// statuses the store writes.
+// The deployMode refusal reads as REST's request gate words an enum
+// parameter, with the pinned OpenAPI's values in its order, and the status
+// refusal and the store name exactly Render's statuses.
 func TestDeployEnumRefusalsNameRendersEnums(t *testing.T) {
 	var spec struct {
 		Components struct {
@@ -323,8 +330,8 @@ func TestDeployEnumRefusalsNameRendersEnums(t *testing.T) {
 	}
 	statuses := spec.Components.Schemas["deployStatus"].Enum
 	modes := spec.Components.Schemas["DeployMode"].Enum
-	if got, want := errUnknownDeployStatus.Error(), "bad request: status must be one of "+strings.Join(statuses, "|"); got != want {
-		t.Errorf("status refusal = %q, want %q", got, want)
+	if got, want := slices.Sorted(slices.Values(renderListedDeployStatuses)), slices.Sorted(slices.Values(statuses)); !slices.Equal(got, want) {
+		t.Errorf("the status refusal names %v, Render's enum is %v", got, want)
 	}
 	if got, want := errUnknownDeployMode.Error(), "bad request: deployMode must be one of "+strings.Join(modes, "|"); got != want {
 		t.Errorf("deployMode refusal = %q, want %q", got, want)

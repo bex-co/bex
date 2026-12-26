@@ -93,21 +93,23 @@ var notRefusedFirst = map[string]string{
 	"REST GET /v1/object-storage/{ownerId}/access-keys":       "this fixture builds no access-key store (no OpenBao)",
 	"REST POST /v1/blueprints/validate":                       "a body with no manifest does not decode, as a body that is not JSON does not (decodeBlueprintValidationRequest); authorizeFirstRows sends one",
 	// Render's lists judge a filter that does not parse, a time filter
-	// included, before they read an owner (read live 2026-12-25, w6/421).
+	// included, before they read an owner (read live 2026-12-25, w6/421),
+	// and its log stream list a setting it does not know (w6/422).
 	// The answer is the same whichever workspace is named, so it tells the
 	// caller nothing of one.
-	"REST GET /v1/disks":        renderJudgesFiltersFirst,
-	"REST GET /v1/environments": renderJudgesFiltersFirst,
-	"REST GET /v1/key-value":    renderJudgesFiltersFirst,
-	"REST GET /v1/postgres":     renderJudgesFiltersFirst,
-	"REST GET /v1/projects":     renderJudgesFiltersFirst,
-	"REST GET /v1/redis":        renderJudgesFiltersFirst,
+	"REST GET /v1/disks":                 renderJudgesFiltersFirst,
+	"REST GET /v1/environments":          renderJudgesFiltersFirst,
+	"REST GET /v1/key-value":             renderJudgesFiltersFirst,
+	"REST GET /v1/logs/streams/resource": renderJudgesFiltersFirst,
+	"REST GET /v1/postgres":              renderJudgesFiltersFirst,
+	"REST GET /v1/projects":              renderJudgesFiltersFirst,
+	"REST GET /v1/redis":                 renderJudgesFiltersFirst,
 	// A metrics read names its scope in a way a placeholder does not.
 	"GQL Query.metrics":        "its scope is a filter on RESOURCE, PROJECT or ENVIRONMENT, and a placeholder filter's field is none of them; authorizeFirstRows names a resource",
 	"GQL Query.metricsFilters": "its scope is a filter on RESOURCE, PROJECT or ENVIRONMENT, and a placeholder filter's field is none of them; authorizeFirstRows names a resource",
 }
 
-const renderJudgesFiltersFirst = "Render's list judges its filters before its owners (w6/421)"
+const renderJudgesFiltersFirst = "Render's list judges its filters before its owners (w6/421, w6/422)"
 
 // judgesArgumentsFirst is every operation the sweep found answering about its
 // arguments before refusing a caller with no access, each with the item that

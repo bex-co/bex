@@ -137,13 +137,13 @@ var renderRequiredCompatibility = map[string][]string{
 // server does: render-mcp-server pkg/event/tools.go collapses list_events'
 // eventTypes array onto this very parameter as strings.Join(eventTypes, ","),
 // with the comment "The schema declares one `type` value, but the API accepts
-// several separated by commas" (w1/m165). Without this entry the strict gate
-// 400'd `?type=deploy_ended,server_failed` while MCP and GraphQL served it.
+// several separated by commas" (w1/m165).
 //
 // The parameter is re-declared, for that operation only, as OpenAPI's own
 // encoding of a comma list — style=form, explode=false, an array whose items are
-// the pinned single-value schema — so every element is still checked against
-// Render's enum and a bex-named or misspelled type still answers 400.
+// the pinned single-value schema. The gate judges each element itself, in
+// Render's words and before anything else (judgeEventTypes, w6/422), and
+// leaves `type` out of the validation clone (renderListFilters).
 var renderCommaListQueryCompatibility = map[string][]string{
 	"list-events": {"type"},
 }
@@ -183,8 +183,8 @@ var renderOpenQueryCompatibility = map[string][]string{
 // GET /projects and /blueprints look a blank ownerId up as a workspace they
 // cannot find, 404 `not found: owners ` (core.OwnersNotFoundBlankToo), and
 // the notification override and resource log stream lists drop it (read live
-// 2026-12-25, w6/421). GET /environments' projectId (400 `at least one
-// projectID is required`) still meets the document.
+// 2026-12-25, w6/421). GET /environments drops a blank projectId and asks for
+// one after the owners, 400 `at least one projectID is required` (w6/422).
 var renderEmptyQueryCompatibility = map[string][]string{
 	"list-logs":                   logs.RenderListFilters,
 	"list-logs-values":            logs.RenderListFilters,
@@ -195,9 +195,9 @@ var renderEmptyQueryCompatibility = map[string][]string{
 	"list-redis":                  {"name", "ownerId", "environmentId"},
 	"list-projects":               {"name", "ownerId"},
 	"list-blueprints":             {"ownerId"},
-	"list-environments":           {"name", "ownerId", "environmentId"},
+	"list-environments":           {"name", "ownerId", "environmentId", "projectId"},
 	"list-env-groups":             {"name", "ownerId", "environmentId"},
-	"list-disks":                  {"name", "ownerId", "serviceId", "diskId"},
+	"list-disks":                  {"name", "ownerId", "serviceId"},
 	"list-webhooks":               {"ownerId"},
 	"list-registry-credentials":   {"name", "username", "type", "ownerId"},
 	"list-build-sources":          {"name", "ownerId"},
@@ -605,7 +605,7 @@ var renderQueryExtensions = map[string]map[string]struct{}{
 	"list-organization-audit-logs": {"includeBexEvents": {}},
 	// The service-events list does the same for its `type` (w22/m984), and
 	// with the flag its `type` filter may name bex's types too
-	// (admitBexEventTypes).
+	// (judgeEventTypes).
 	"list-events": {"includeBexEvents": {}},
 }
 
@@ -613,37 +613,11 @@ var renderQueryExtensions = map[string]map[string]struct{}{
 // `resource` (renderQueryExtensions).
 var postgresGaugeQuery = map[string]struct{}{"project": {}, "environment": {}, "service": {}, "region": {}, "instance": {}, "aggregationMethod": {}}
 
-// admitBexEventTypes lets list-events' `type` name bex's own event types when
-// includeBexEvents=true opts into them (w22/m984): it drops `type` from the
-// validation clone when every value is one the service feed can filter by
-// (events.KnownEventType), so Render's enum check does not refuse them. A value
-// the feed does not know, a blank one included (w34-routine/581), or any bex
-// type without the flag, still meets that check and its 400. The handler reads
-// the original request.
-func admitBexEventTypes(operationID string, validationRequest *http.Request) {
-	if operationID != "list-events" || validationRequest.URL.RawQuery == "" {
-		return
-	}
-	query := validationRequest.URL.Query()
-	if includeBex, err := core.IncludeBexEvents(query); err != nil || !includeBex {
-		return
-	}
-	// Split here, because core.QueryList drops the blank entries.
-	for _, types := range query["type"] {
-		for eventType := range strings.SplitSeq(types, ",") {
-			if !events.KnownEventType(strings.TrimSpace(eventType)) {
-				return
-			}
-		}
-	}
-	query.Del("type")
-	validationRequest.URL.RawQuery = query.Encode()
-}
-
 // renderListFilters are, per list, the filters the gate leaves out of the
-// validation clone, whose enum or boolean would answer `<name> must be one of
-// …` or `invalid query parameter "<name>"` where Render answers in its own
-// words and place (read live 2026-12-24, w6/385, and 2026-12-25, w6/401):
+// validation clone, whose enum, boolean or pattern would answer `<name> must
+// be one of …` or `invalid query parameter "<name>"` where Render answers in
+// its own words and place, or takes any value (read live 2026-12-24, w6/385,
+// and 2026-12-25, w6/401 and w6/422):
 //   - list-services refuses a region, env or suspended value outside Render's
 //     once an undeclared parameter and a time filter that does not parse have
 //     answered, in the order the query names them, and before a limit, a
@@ -654,54 +628,27 @@ func admitBexEventTypes(operationID string, validationRequest *http.Request) {
 //     not take after the limit and the cursor (resourcemeta.PostgresListSuspended),
 //     and a region in the handler, after the workspace;
 //   - the Key Value lists answer a region in the handler, after all of those
-//     (resourcemeta.DatastoreListRegionError).
+//     (resourcemeta.DatastoreListRegionError);
+//   - list-deploys and list-job refuse a status after the service, an
+//     undeclared parameter, a cursor, a time filter and a limit, and before a
+//     zero limit's rows, in the handler (deploys.FilterOf, jobs.FilterFromStrings);
+//   - list-events refuses a type first of all (judgeEventTypes);
+//   - list-resource-log-streams refuses a setting after an undeclared
+//     parameter, a cursor and a limit, and before the owners, in the handler;
+//   - list-disks takes any diskId and lists no disk for one it does not hold.
+//
+// Each such filter splits at commas as Render's does, an encoded `%2C` too
+// (core.ListedValues, w6/414), which the document's decoder would not.
 var renderListFilters = map[string][]string{
-	"list-services":  {"region", "env", "suspended", "type"},
-	"list-postgres":  {"region", "suspended", "includeReplicas"},
-	"list-key-value": {"region"},
-	"list-redis":     {"region"},
-}
-
-// renderExplodedCommaLists are the repeated-key (explode) array filters a
-// Render list splits at commas as well, an encoded `%2C` too (read live
-// 2026-12-25, w6/414): GET /services/{id}/deploys reads `status=live,canceled`
-// as the two statuses `status=live&status=canceled` names, GET
-// /logs/streams/resource reads `setting=send,drop` as both settings, and GET
-// /disks takes `diskId=a,b`. The document's decoder keeps the comma in one
-// value, whose enum or pattern then refuses it. Each filter maps to whether
-// Render refuses a blank piece, as the deploy list refuses `status=live,`,
-// rather than dropping it, as the log stream list drops `setting=send,`.
-var renderExplodedCommaLists = map[string]map[string]bool{
-	"list-deploys":              {"status": true},
-	"list-disks":                {"diskId": false, "serviceId": false},
-	"list-resource-log-streams": {"logStreamId": false, "resourceId": false, "setting": false},
-}
-
-// splitExplodedCommaLists sends each piece of a renderExplodedCommaLists
-// filter to the validation clone as a value of its own, so the document
-// judges each piece as Render does. The handler reads the pieces of the
-// original request itself (core.ListedValues, core.QueryList).
-func splitExplodedCommaLists(operationID string, validationRequest *http.Request) {
-	filters := renderExplodedCommaLists[operationID]
-	if filters == nil || validationRequest.URL.RawQuery == "" {
-		return
-	}
-	query := validationRequest.URL.Query()
-	changed := false
-	for name, blankRefused := range filters {
-		if !slices.ContainsFunc(query[name], func(v string) bool { return strings.Contains(v, ",") }) {
-			continue
-		}
-		if blankRefused {
-			query[name] = core.ListedValues(query, name)
-		} else {
-			query[name] = core.QueryList(query, name)
-		}
-		changed = true
-	}
-	if changed {
-		validationRequest.URL.RawQuery = query.Encode()
-	}
+	"list-services":             {"region", "env", "suspended", "type"},
+	"list-postgres":             {"region", "suspended", "includeReplicas"},
+	"list-key-value":            {"region"},
+	"list-redis":                {"region"},
+	"list-deploys":              {"status"},
+	"list-job":                  {"status"},
+	"list-events":               {"type"},
+	"list-resource-log-streams": {"setting"},
+	"list-disks":                {"diskId"},
 }
 
 // admitListFilters drops a list's renderListFilters from the validation clone.
@@ -860,6 +807,31 @@ func judgeStatusCodeFirst(operationID string, r *http.Request) error {
 		return nil
 	}
 	return metrics.CheckRESTStatusCode(r.URL.Query())
+}
+
+// judgeEventTypes refuses list-events' `type` as Render's live list does:
+// first of all, before an undeclared parameter, a service it cannot find, a
+// cursor, a limit and a time filter (read live 2026-12-25, w6/422), with
+// `event type is invalid: <v>` (events.RefuseEventType) for the first piece
+// it does not know, split at commas, a blank or padded piece included.
+// includeBexEvents=true admits bex's own types too (w22/m984); a flag that
+// does not parse admits Render's alone and is refused in its own turn. The
+// gate leaves `type` out of the validation clone (renderListFilters).
+func judgeEventTypes(operationID string, r *http.Request) error {
+	if operationID != "list-events" || r.URL.RawQuery == "" {
+		return nil
+	}
+	query := r.URL.Query()
+	known := events.RenderEventType
+	if includeBex, err := core.IncludeBexEvents(query); err == nil && includeBex {
+		known = events.KnownEventType
+	}
+	for _, eventType := range core.ListedValues(query, "type") {
+		if !known(eventType) {
+			return events.RefuseEventType(eventType)
+		}
+	}
+	return nil
 }
 
 // judgeMetricWindow answers a /metrics read's startTime and endTime as
@@ -1861,6 +1833,10 @@ func (v *renderRequestValidator) ServeHTTP(w http.ResponseWriter, r *http.Reques
 		core.WriteErr(w, err)
 		return
 	}
+	if err := judgeEventTypes(operationID, r); err != nil {
+		core.WriteErr(w, err)
+		return
+	}
 	if err := judgeSandboxPathIDs(pathParams); err != nil {
 		core.WriteErr(w, err)
 		return
@@ -1921,8 +1897,6 @@ func (v *renderRequestValidator) ServeHTTP(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	v.contract.joinExplodeFalseQuery(route, validationRequest)
-	splitExplodedCommaLists(operationID, validationRequest)
-	admitBexEventTypes(operationID, validationRequest)
 	admitListFilters(operationID, validationRequest)
 	admitAggregationMethod(operationID, validationRequest)
 	if err := judgeLogLabel(operationID, validationRequest); err != nil {

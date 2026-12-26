@@ -708,10 +708,10 @@ func toEventList(events []Event) []eventWithCursor {
 // filterFromQuery translates Render's type/startTime/endTime/cursor/limit query
 // params into Filter, over the one shared translator (FilterOf) the GraphQL and
 // MCP fragments also use. `type` may name several types comma-separated or
-// repeated; the Render request gate has already checked each against the
-// pinned enum (renderCommaListQueryCompatibility in internal/api), and its
-// limit and bounds, which FilterOf checks again for a handler served without
-// the gate.
+// repeated; the Render request gate has already refused the first it does not
+// know, first of all (judgeEventTypes in internal/api), and judged the limit
+// and bounds, which FilterOf checks again for a handler served without the
+// gate.
 //
 // includeBexEvents is bex's one addition (w22/m984), as on the audit log: the
 // list answers only Render's vocabulary, the closed enum its SDKs parse,
@@ -725,7 +725,7 @@ func filterFromQuery(q url.Values) (Filter, error) {
 	if err != nil {
 		return Filter{}, err
 	}
-	f, err := FilterOf(typeArg, core.QueryList(q, "type"), core.QueryArg(q, "startTime"), core.QueryArg(q, "endTime"), q.Get("cursor"), limit)
+	f, err := FilterOf(typeArg, core.ListedValues(q, "type"), core.QueryArg(q, "startTime"), core.QueryArg(q, "endTime"), q.Get("cursor"), limit)
 	if err != nil {
 		return Filter{}, err
 	}

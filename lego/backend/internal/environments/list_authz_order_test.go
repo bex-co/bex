@@ -86,9 +86,12 @@ func TestRESTEnvironmentListJudgesTimeFiltersBeforeTheProject(t *testing.T) {
 		t.Fatalf("ran %d denied bad-arg cells, want %d", ran, len(badPaths))
 	}
 
-	// Control: the same caller with valid arguments is still refused.
-	if rec := doREST(t, mux, http.MethodGet, "/v1/environments?projectId=prj-1", ""); rec.Code != http.StatusForbidden && rec.Code != http.StatusNotFound {
-		t.Errorf("denied valid list = %d, want 403 or 404", rec.Code)
+	// Control: the same caller with valid arguments finds no project, as
+	// Render answers a project it cannot find, whether it exists nowhere or
+	// in a workspace the caller is not in (w6/422).
+	if rec := doREST(t, mux, http.MethodGet, "/v1/environments?projectId=prj-1", ""); rec.Code != http.StatusBadRequest ||
+		!strings.Contains(rec.Body.String(), `"no projects found with the provided projectIDs"`) {
+		t.Errorf("denied valid list = %d %s, want 400 no projects found", rec.Code, rec.Body.String())
 	}
 
 	// Control: an authorized caller reads each argument's 400 too.

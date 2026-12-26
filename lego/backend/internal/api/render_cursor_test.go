@@ -275,7 +275,9 @@ func TestRESTListsJudgeTheCursorInRendersOrder(t *testing.T) {
 					answersFirst(restQuery(tw, "cursor", "zzz", name, "yesterday"), restQuery(tw, name, "yesterday"))
 				case name == "status" && renderSandboxStatusChecks[op] != nil:
 					answersFirst(restQuery(tw, "cursor", "zzz", name, "not_a_value"), restQuery(tw, name, "not_a_value"))
-				case name == "sandboxGroupId", op == "list-services" && (name == "region" || name == "env" || name == "suspended"):
+				case name == "sandboxGroupId", op == "list-services" && (name == "region" || name == "env" || name == "suspended"),
+					op == "list-events" && name == "type":
+					// list-events refuses a type first of all (w6/422).
 					answersFirst(restQuery(tw, "cursor", "zzz", name, "bogus"), restQuery(tw, name, "bogus"))
 				case enum:
 					refusesCursor(tw.rest, restQuery(tw, "cursor", "zzz", name, "not_a_value"))

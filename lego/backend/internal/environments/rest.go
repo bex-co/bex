@@ -132,9 +132,14 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 		}); err != nil {
 			return nil, err
 		}
+		// Then Render asks for a project, a blank piece dropped, and lists
+		// the ones it finds, refusing a request that names none it can find
+		// (read live 2026-12-25, w6/422). A project that exists nowhere and
+		// one the caller cannot see read alike, so the answer is no
+		// existence oracle.
 		projectIDs := core.QueryList(q, "projectId")
 		if len(projectIDs) == 0 {
-			return nil, fmt.Errorf("%w: query parameter %q is required", core.ErrBadRequest, "projectId")
+			return nil, core.BadRequestSentence("at least one projectID is required")
 		}
 		// Deduplicate (repeat query keys multiply the identical list run) and
 		// refuse past the fan-out cap before the first list runs.
@@ -150,12 +155,20 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 			return nil, fmt.Errorf("%w: at most %d distinct projectId values per list", core.ErrBadRequest, maxListProjectIDs)
 		}
 		var environments []EnvironmentView
+		found := false
 		for _, projectID := range distinct {
 			es, err := s.List(r.Context(), projectID)
+			if core.CannotFind(err) {
+				continue
+			}
 			if err != nil {
 				return nil, err
 			}
+			found = true
 			environments = append(environments, es...)
+		}
+		if !found {
+			return nil, core.BadRequestSentence("no projects found with the provided projectIDs")
 		}
 		environments, err := filterEnvironmentList(environments, r.URL)
 		if err != nil {

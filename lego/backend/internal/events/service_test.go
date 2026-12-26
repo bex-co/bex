@@ -936,7 +936,6 @@ func TestFilterOfReadsRendersCommaWire(t *testing.T) {
 		{"absent", nil, nil},
 		{"one type", []string{TypeDeployEnded}, []string{TypeDeployEnded}},
 		{"comma list", []string{"deploy_ended,server_failed"}, []string{TypeDeployEnded, TypeServerFailed}},
-		{"spaces", []string{" deploy_ended , server_failed "}, []string{TypeDeployEnded, TypeServerFailed}},
 		{"array entries", []string{TypeDeployEnded, TypeServerFailed}, []string{TypeDeployEnded, TypeServerFailed}},
 		{"array and comma forms agree", []string{"deploy_ended,server_failed", "deploy_ended"}, []string{TypeDeployEnded, TypeServerFailed}},
 	}
@@ -970,13 +969,18 @@ func TestFilterOfRefusesWhatRESTRefuses(t *testing.T) {
 		{name: "Render type bex serves", types: []string{TypeDeployEnded}},
 		{name: "Render type bex does not emit", types: []string{"maintenance_started"}},
 		{name: "bex type outside Render's enum", types: []string{TypeEdgeCacheEnabled, TypeEnvVarsChanged}},
-		{name: "unknown type", types: []string{"not_a_type"}, refusal: "type must be one of artifact_fetch_failed|"},
-		{name: "unknown type in a comma list", types: []string{"deploy_ended,deploy_failed"}, refusal: "type must be one of "},
-		{name: "a datastore type the service feed has no home for", types: []string{TypePostgresCreated}, refusal: "type must be one of "},
-		{name: "empty type", types: []string{""}, refusal: "type must be one of "},
-		{name: "blank type", types: []string{"  "}, refusal: "type must be one of "},
-		{name: "empty type beside a known one", types: []string{"", TypeDeployEnded}, refusal: "type must be one of "},
-		{name: "stray comma", types: []string{"deploy_ended,"}, refusal: "type must be one of "},
+		// Render's sentence repeats a type only when it is made of an id's
+		// characters or is the feed's own (w6/422).
+		{name: "unknown type", types: []string{"not_a_type"}, refusal: "event type is invalid"},
+		{name: "unknown type of an id's characters", types: []string{"bogus"}, refusal: "event type is invalid: bogus"},
+		{name: "unknown type in a comma list", types: []string{"deploy_ended,deploy_failed,bogus"}, refusal: "event type is invalid"},
+		{name: "a datastore type the service feed has no home for", types: []string{TypePostgresCreated}, refusal: "event type is invalid"},
+		{name: "empty type", types: []string{""}, refusal: "event type is invalid: "},
+		{name: "blank type", types: []string{"  "}, refusal: "event type is invalid"},
+		{name: "padded types", types: []string{" deploy_ended , server_failed "}, refusal: "event type is invalid"},
+		{name: "a type in another case", types: []string{"DEPLOY_ENDED"}, refusal: "event type is invalid"},
+		{name: "empty type beside a known one", types: []string{"", TypeDeployEnded}, refusal: "event type is invalid: "},
+		{name: "stray comma", types: []string{"deploy_ended,"}, refusal: "event type is invalid: "},
 		{name: "malformed start", start: str("yesterday"), refusal: "invalid filter parameter: could not parse input yesterday for field startTime"},
 		{name: "empty end", end: str(""), refusal: "invalid filter parameter: could not parse input  for field endTime"},
 		{name: "malformed start and end", start: str("x"), end: str(""), refusal: "invalid filter parameter: could not parse input x for field startTime"},
@@ -989,8 +993,8 @@ func TestFilterOfRefusesWhatRESTRefuses(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			f, err := FilterOf(typeArg, tc.types, tc.start, tc.end, "", tc.limit)
 			if tc.refusal != "" {
-				if !errors.Is(err, core.ErrBadRequest) || !strings.HasPrefix(strings.TrimPrefix(err.Error(), "bad request: "), tc.refusal) {
-					t.Fatalf("FilterOf = %+v, %v; want a 400 starting %q", f, err, tc.refusal)
+				if !errors.Is(err, core.ErrBadRequest) || strings.TrimPrefix(err.Error(), "bad request: ") != tc.refusal {
+					t.Fatalf("FilterOf = %+v, %v; want a 400 %q", f, err, tc.refusal)
 				}
 				return
 			}

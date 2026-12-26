@@ -108,18 +108,16 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 
 	mux.HandleFunc("GET /v1/logs/streams/resource", core.HandleJSON(http.StatusOK, func(r *http.Request) (any, error) {
 		q := r.URL.Query()
-		owners := core.ListedValues(q, "ownerId")
-		// The endpoint authorizes before the setting filter is judged, so an
-		// unauthorized caller reads the authz refusal, never the filter's
-		// 400.
-		if err := s.authorizeResourcesList(r.Context(), owners); err != nil {
+		// Render judges the setting filter before the owners, whichever
+		// workspace they name (read live 2026-12-25, w6/422), so the answer
+		// tells a caller nothing of one.
+		settings := core.QueryList(q, "setting")
+		if err := checkListedSettings(settings); err != nil {
 			return nil, err
 		}
-		settings := core.QueryList(q, "setting")
-		for _, v := range settings {
-			if err := checkSetting("setting", v); err != nil {
-				return nil, err
-			}
+		owners := core.ListedValues(q, "ownerId")
+		if err := s.authorizeResourcesList(r.Context(), owners); err != nil {
+			return nil, err
 		}
 		// A resource's stream is named by its resource id, so a logStreamId
 		// filter and a resourceId filter select the same rows.

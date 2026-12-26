@@ -182,7 +182,7 @@ func TestServiceEventsAuthorizeBeforeJudgingArguments(t *testing.T) {
 	}
 	for _, bad := range []struct{ query, args, refusal string }{
 		{"startTime=yesterday", `, startTime: "yesterday"`, "invalid filter parameter: could not parse input yesterday for field startTime"},
-		{"type=not_a_type", `, type: "not_a_type"`, "bad request: "},
+		{"type=not_a_type", `, type: "not_a_type"`, "event type is invalid"},
 		{"limit=-1", `, limit: -1`, "bad request: "},
 		{"startTime=2026-07-10T00:00:00Z&endTime=2026-07-01T00:00:00Z", `, startTime: "2026-07-10T00:00:00Z", endTime: "2026-07-01T00:00:00Z"`, "bad request: "},
 	} {

@@ -362,8 +362,13 @@ func TestRenderListsRefuseATimeFilterInRendersWords(t *testing.T) {
 			check(tw, query, http.StatusBadRequest, message)
 		}
 		for _, beside := range declaredOf(t, op, "limit=abc", "limit=-1", "cursor=zzz", "name=x", "status=bogus", "type=bogus", "ownerId=tea-bogus") {
-			check(tw, f+"=yesterday&"+beside, http.StatusBadRequest, unparsed(f, "yesterday"))
-			check(tw, beside+"&"+f+"=yesterday", http.StatusBadRequest, unparsed(f, "yesterday"))
+			want := unparsed(f, "yesterday")
+			if op == "list-events" && beside == "type=bogus" {
+				// Render's event list refuses a type first of all (w6/422).
+				want = "event type is invalid: bogus"
+			}
+			check(tw, f+"=yesterday&"+beside, http.StatusBadRequest, want)
+			check(tw, beside+"&"+f+"=yesterday", http.StatusBadRequest, want)
 		}
 		check(tw, f+"=2026-07-05T00:00:00.123Z", http.StatusOK, "")
 	}

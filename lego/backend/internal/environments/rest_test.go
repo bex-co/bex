@@ -343,10 +343,12 @@ func TestREST_ListEnvironmentProjectIDFanOutCap(t *testing.T) {
 	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "projectId") {
 		t.Fatalf("over-cap fan-out = %d %s, want 400 naming projectId", rec.Code, rec.Body.String())
 	}
-	atCap := strings.Join(ids[:maxListProjectIDs], ",")
+	// The cap counts projects it cannot find too: nineteen of them beside
+	// the one it finds still list.
+	atCap := strings.Join(append(ids[:maxListProjectIDs-1:maxListProjectIDs-1], "prj-1"), ",")
 	rec = doREST(t, mux, http.MethodGet, "/v1/environments?projectId="+atCap, "")
-	if rec.Code == http.StatusBadRequest {
-		t.Fatalf("at-cap fan-out must not be a 400: %s", rec.Body.String())
+	if rec.Code != http.StatusOK {
+		t.Fatalf("at-cap fan-out = %d %s, want 200", rec.Code, rec.Body.String())
 	}
 }
 

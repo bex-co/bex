@@ -181,7 +181,8 @@ func TestRenderListsSplitACommaJoinedFilterValueAsRendersDo(t *testing.T) {
 // /services/{id}/deploys' status (2026-12-25, w6/414) through the composed
 // server: a repeated-key filter Render splits at commas too, an encoded `%2C`
 // included, where the document's decoder kept `live,canceled` as one status
-// and refused it. A blank or padded piece is refused, as Render refuses it.
+// and refused it. A blank or padded piece is refused, as Render refuses it,
+// in its sentence (w6/422).
 func TestRenderDeployListSplitsACommaJoinedStatus(t *testing.T) {
 	app := sampleApp("web")
 	app.Labels = map[string]string{core.LabelAppID: "srv-web"}
@@ -222,10 +223,13 @@ func TestRenderDeployListSplitsACommaJoinedStatus(t *testing.T) {
 			t.Errorf("GET deploys?%s = %d %v %s, want %v", query, code, got, refusal, want)
 		}
 	}
-	const refusal = "status must be one of created|queued|build_in_progress|update_in_progress|live|deactivated|build_failed|update_failed|canceled|pre_deploy_in_progress|pre_deploy_failed"
-	for _, query := range []string{
-		"status=live,", "status=,", "status=,live", "status=live&status=", "status=%20live", "status=live,%20canceled",
-		"status=live,bogus", "status=live%2Cbogus", "status=LIVE",
+	const valid = ". valid statuses are [created build_in_progress update_in_progress live deactivated build_failed update_failed canceled pre_deploy_in_progress pre_deploy_failed queued]"
+	for query, refusal := range map[string]string{
+		"status=live,": "invalid deploy status: " + valid, "status=,": "invalid deploy status: " + valid,
+		"status=,live": "invalid deploy status: " + valid, "status=live&status=": "invalid deploy status: " + valid,
+		"status=%20live": "invalid deploy status" + valid, "status=live,%20canceled": "invalid deploy status" + valid,
+		"status=live,bogus": "invalid deploy status: bogus" + valid, "status=live%2Cbogus": "invalid deploy status: bogus" + valid,
+		"status=LIVE": "invalid deploy status" + valid,
 	} {
 		if code, _, message := get(query); code != http.StatusBadRequest || message != refusal {
 			t.Errorf("GET deploys?%s = %d %q, want 400 %q", query, code, message, refusal)

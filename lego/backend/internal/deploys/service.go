@@ -32,6 +32,7 @@ import (
 	"log"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -534,17 +535,32 @@ func (s *Service) withTriggerLock(ctx context.Context, appID string, fn func() e
 // has deploy history.
 func appStoreID(a *appv1alpha1.App) string { return a.Labels[store.LabelAppID] }
 
-// errUnknownDeployStatus, errUnknownDeployMode and errUnknownClearCache refuse
-// a value outside Render's deployStatus, DeployMode and clearCache enums in
-// the words REST's request gate answers for an enum parameter, its values in
-// the pinned OpenAPI's order (render-public-api-1.json), so GraphQL and MCP
-// refuse what REST refuses instead of listing nothing or running a full build
-// and deploy (w37/m978). None repeats the value sent (w22/m1214).
+// errUnknownDeployMode and errUnknownClearCache refuse a value outside
+// Render's DeployMode and clearCache enums in the words REST's request gate
+// answers for an enum parameter, its values in the pinned OpenAPI's order
+// (render-public-api-1.json), so GraphQL and MCP refuse what REST refuses
+// instead of running a full build and deploy (w37/m978). Neither repeats the
+// value sent (w22/m1214).
 var (
-	errUnknownDeployStatus = fmt.Errorf("%w: status must be one of created|queued|build_in_progress|update_in_progress|live|deactivated|build_failed|update_failed|canceled|pre_deploy_in_progress|pre_deploy_failed", core.ErrBadRequest)
-	errUnknownDeployMode   = fmt.Errorf("%w: deployMode must be one of deploy_only|build_and_deploy", core.ErrBadRequest)
-	errUnknownClearCache   = fmt.Errorf("%w: clearCache must be one of clear|do_not_clear", core.ErrBadRequest)
+	errUnknownDeployMode = fmt.Errorf("%w: deployMode must be one of deploy_only|build_and_deploy", core.ErrBadRequest)
+	errUnknownClearCache = fmt.Errorf("%w: clearCache must be one of clear|do_not_clear", core.ErrBadRequest)
 )
+
+// renderListedDeployStatuses are Render's deploy statuses in the order its
+// list's refusal names them, which is not the pinned OpenAPI's.
+var renderListedDeployStatuses = []string{"created", "build_in_progress", "update_in_progress", "live", "deactivated", "build_failed", "update_failed", "canceled", "pre_deploy_in_progress", "pre_deploy_failed", "queued"}
+
+// errUnknownDeployStatus is Render's refusal of a deploy status it does not
+// know, a blank or padded one and one in another case included (read live
+// 2026-12-25, w6/422): 400 `invalid deploy status: <v>. valid statuses are
+// [created build_in_progress …]`, the first such status named. It repeats the
+// status only when it is made of an id's characters (core.IDCharacters,
+// ADR006), where Render repeats it as sent. Every surface refuses so, where
+// GraphQL and MCP used to list nothing (w37/m978).
+func errUnknownDeployStatus(status string) error {
+	return core.BadRequestSentence("invalid deploy status" + core.RepeatedID(": ", status) +
+		". valid statuses are [" + strings.Join(renderListedDeployStatuses, " ") + "]")
+}
 
 // ListFilter is the neutral shape the REST/GraphQL/MCP adapters translate
 // Render's status, exclusive created/updated/finished time bounds, keyset
@@ -595,8 +611,9 @@ func FilterOf(statuses []string, createdBefore, createdAfter, updatedBefore, upd
 	if err := core.ZeroFirstThousand.CheckPageLimit(limit); err != nil {
 		return ListFilter{}, err
 	}
-	if known := store.DeployStatuses(); slices.ContainsFunc(statuses, func(status string) bool { return !slices.Contains(known, status) }) {
-		return ListFilter{}, errUnknownDeployStatus
+	known := store.DeployStatuses()
+	if i := slices.IndexFunc(statuses, func(status string) bool { return !slices.Contains(known, status) }); i >= 0 {
+		return ListFilter{}, errUnknownDeployStatus(statuses[i])
 	}
 	f := ListFilter{Statuses: statuses, Cursor: cursor, Limit: limit,
 		CreatedBefore: times[0], CreatedAfter: times[1], UpdatedBefore: times[2], UpdatedAfter: times[3],

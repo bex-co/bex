@@ -708,8 +708,7 @@ func (s *Service) recordJobRunEnded(ctx context.Context, appID string, j store.J
 	}
 }
 
-// statusVocabulary is Render's job status enum in its order, the sentence a
-// list refuses an unknown status with on every surface.
+// statusVocabulary is Render's job status enum in its order.
 var statusVocabulary = []string{store.JobPending, store.JobRunning, store.JobSucceeded, store.JobFailed, store.JobCanceled}
 
 // StatusValid reports whether s is one of the Render job status values.
@@ -743,7 +742,10 @@ func FilterFromStrings(statuses []string, createdBefore, createdAfter, startedBe
 	if limit < 0 {
 		return ListFilter{}, core.ErrLimitNotPositive
 	}
-	f := ListFilter{Cursor: cursor, Limit: limit,
+	if i := slices.IndexFunc(statuses, func(s string) bool { return !StatusValid(s) }); i >= 0 {
+		return ListFilter{}, errUnknownJobStatus(statuses[i])
+	}
+	f := ListFilter{Statuses: core.ListValues(statuses), Cursor: cursor, Limit: limit,
 		CreatedBefore: times[0], CreatedAfter: times[1], StartedBefore: times[2], StartedAfter: times[3],
 		FinishedBefore: times[4], FinishedAfter: times[5]}
 	for _, w := range []struct {
@@ -754,15 +756,15 @@ func FilterFromStrings(statuses []string, createdBefore, createdAfter, startedBe
 			return ListFilter{}, err
 		}
 	}
-	for _, s := range statuses {
-		// The vocabulary is the rows' own lowercase statuses: match the
-		// validator's case-insensitive read, or an admitted "Running"
-		// reaches the store's exact match and filters everything out.
-		if lowered := strings.ToLower(s); StatusValid(lowered) {
-			f.Statuses = append(f.Statuses, lowered)
-		} else {
-			return ListFilter{}, fmt.Errorf("%w: status must be one of %s", core.ErrBadRequest, strings.Join(statusVocabulary, "|"))
-		}
-	}
 	return f, nil
+}
+
+// errUnknownJobStatus is Render's refusal of a job status it does not know,
+// one in another case (`Running`), a blank piece and a padded one included
+// (read live 2026-12-25, w6/422): 400 `invalid job status: <v>`, the first
+// such status named, after the limit and before a zero limit's rows and an
+// inverted window. It repeats the status only when it is made of an id's
+// characters (core.IDCharacters, ADR006), where Render repeats it as sent.
+func errUnknownJobStatus(status string) error {
+	return core.BadRequestSentence("invalid job status" + core.RepeatedID(": ", status))
 }

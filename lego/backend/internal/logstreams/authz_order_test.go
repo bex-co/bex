@@ -118,8 +118,11 @@ func TestLogStreamWritesAuthorizeBeforeJudgingRequiredFields(t *testing.T) {
 			t.Errorf("denied %s = 400 %s, want the authz refusal, not the field's", tc.name, rec.Body.String())
 		}
 	}
-	if rec := restDo(svc, member, http.MethodGet, "/v1/logs/streams/resource?ownerId="+testWS+"&setting=nope", ""); rec.Code == http.StatusBadRequest {
-		t.Errorf("denied bogus setting filter = 400 %s, want the authz refusal, not the filter's", rec.Body.String())
+	// Render's list judges its setting filter before its owners (read live
+	// 2026-12-25, w6/422): the answer is the same whichever workspace is
+	// named, so it tells the caller nothing of one.
+	if rec := restDo(svc, member, http.MethodGet, "/v1/logs/streams/resource?ownerId="+testWS+"&setting=nope", ""); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), `"invalid setting nope"`) {
+		t.Errorf("denied bogus setting filter = %d %s, want Render's 400 invalid setting nope", rec.Code, rec.Body.String())
 	}
 
 	// Control: the same caller with a valid body is still refused.

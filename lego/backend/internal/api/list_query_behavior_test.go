@@ -491,7 +491,7 @@ func TestRepeatedExplodeFalseEnumQueriesRejectedComposed(t *testing.T) {
 		{
 			name:     "list-events type",
 			path:     "/v1/services/srv-aaaaaaaaaaaaaaaaaaaa/events?type=deploy_ended&type=BOGUS",
-			wantText: "type must be one of",
+			wantText: `"message":"event type is invalid"`,
 		},
 		{
 			name:     "list-routes type",
@@ -501,7 +501,7 @@ func TestRepeatedExplodeFalseEnumQueriesRejectedComposed(t *testing.T) {
 		{
 			name:     "list-job status",
 			path:     "/v1/services/srv-aaaaaaaaaaaaaaaaaaaa/jobs?status=pending&status=BOGUS",
-			wantText: "status must be one of",
+			wantText: `"message":"invalid job status"`,
 		},
 		{
 			name:     "list-postgres suspended",

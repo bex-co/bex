@@ -210,18 +210,29 @@ func TestListJobsFilterEdgeCases(t *testing.T) {
 		}
 	})
 
-	t.Run("a status in another case filters to the rows carrying it", func(t *testing.T) {
-		st, mux := filterHarness(t)
-		if rec := getJobs(t, mux, "/v1/services/web/jobs?status=Running&status=SUCCEEDED"); rec.Code != http.StatusOK {
-			t.Fatalf("status = %d (body: %s)", rec.Code, rec.Body.String())
-		}
-		// The validator admits statuses case-insensitively, so the store
-		// must receive the stored lowercase spelling: the rows' own status
-		// reads "running", and the unlowercased "Running" matches none.
-		if !slices.Equal(st.filter.Statuses, []string{"running", "succeeded"}) {
-			t.Fatalf("Statuses = %v, want [running succeeded]", st.filter.Statuses)
-		}
-	})
+	// Render refuses a status in another case, a blank piece and a padded
+	// one, naming the first status it does not know when it is made of an
+	// id's characters (read live 2026-12-25, w6/422).
+	for query, want := range map[string]string{
+		"status=Running&status=SUCCEEDED": "invalid job status",
+		"status=pending,":                 "invalid job status: ",
+		"status=":                         "invalid job status: ",
+		"status=+pending":                 "invalid job status",
+		"status=pending,bogus,bad2":       "invalid job status: bogus",
+		"status=bad1&status=bad2":         "invalid job status: bad1",
+	} {
+		t.Run("refuses "+query+" in Render's words", func(t *testing.T) {
+			st, mux := filterHarness(t)
+			rec := getJobs(t, mux, "/v1/services/web/jobs?"+query)
+			var refusal struct{ Message string }
+			if err := json.Unmarshal(rec.Body.Bytes(), &refusal); err != nil || rec.Code != http.StatusBadRequest || refusal.Message != want {
+				t.Fatalf("%s = %d %s, want 400 %q", query, rec.Code, rec.Body.String(), want)
+			}
+			if st.filter.Statuses != nil {
+				t.Fatalf("a refused status reached the store: %v", st.filter.Statuses)
+			}
+		})
+	}
 }
 
 func (h *jobsHarness) listPage(t *testing.T, query string) []jobWithCursor {

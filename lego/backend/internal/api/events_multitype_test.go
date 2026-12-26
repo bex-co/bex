@@ -97,18 +97,21 @@ func TestEventsMultiTypeFilterAgreesAcrossSurfaces(t *testing.T) {
 }
 
 // TestEventsMultiTypeRESTStillValidatesEveryType keeps the single-type rule for
-// each element: the pinned Render enum refuses a bex-named or misspelled type
-// with a 400 that names the allowed set, even when it hides inside a list.
+// each element: a bex-named or misspelled type is refused with Render's 400
+// naming the first such type (w6/422), even when it hides inside a list.
 func TestEventsMultiTypeRESTStillValidatesEveryType(t *testing.T) {
 	at := time.Date(2026, 7, 10, 12, 0, 0, 0, time.UTC)
 	fake := eventFixture(at)
 	base := &core.Base{Client: fakeClient(eventsApp()), Namespace: "default", Authz: &fakeChecker{allow: true}}
 	h, _ := serverWith(t, base, Deps{EventStore: fake})
 
-	for _, bad := range []string{
-		"deploy_ended," + events.TypeEnvVarsChanged, // bex-named, outside Render's enum
-		"deploy_ended,deploy_endd",                  // misspelled
-		events.TypeServiceMoved + ",deploy_ended",   // position does not matter
+	for bad, want := range map[string]string{
+		// bex-named, outside Render's enum: the feed's own, so repeated
+		"deploy_ended," + events.TypeEnvVarsChanged: "event type is invalid: " + events.TypeEnvVarsChanged,
+		// misspelled, outside an id's characters
+		"deploy_ended,deploy_endd": "event type is invalid",
+		// position does not matter
+		events.TypeServiceMoved + ",deploy_ended": "event type is invalid: " + events.TypeServiceMoved,
 	} {
 		fake.gotFil = store.ServiceEventFilter{}
 		res := do(t, h, "GET", "/v1/services/web/events?type="+bad, testToken, "")
@@ -116,8 +119,8 @@ func TestEventsMultiTypeRESTStillValidatesEveryType(t *testing.T) {
 			t.Errorf("?type=%s = %d, want 400 from the pinned Render enum", bad, res.Code)
 			continue
 		}
-		if !strings.Contains(res.Body.String(), "type must be one of") {
-			t.Errorf("?type=%s body = %s, want the enum named", bad, res.Body.String())
+		if !strings.Contains(res.Body.String(), `"message":"`+want+`"`) {
+			t.Errorf("?type=%s body = %s, want %q", bad, res.Body.String(), want)
 		}
 		if fake.gotFil.Limit != 0 {
 			t.Errorf("?type=%s reached the store: %+v", bad, fake.gotFil)
@@ -142,8 +145,8 @@ func TestEventsRESTTypeAdmitsBexTypesOnlyWhenAsked(t *testing.T) {
 	}
 
 	for _, types := range []string{events.TypeEnvVarsChanged, "deploy_ended," + events.TypeServiceWoken} {
-		if res := get("type=" + types); res.Code != http.StatusBadRequest || !strings.Contains(res.Body.String(), "type must be one of") {
-			t.Errorf("?type=%s = %d %s, want Render's enum refusal", types, res.Code, res.Body.String())
+		if res := get("type=" + types); res.Code != http.StatusBadRequest || !strings.Contains(res.Body.String(), "event type is invalid: ") {
+			t.Errorf("?type=%s = %d %s, want Render's refusal of the bex type", types, res.Code, res.Body.String())
 		}
 		res := get("includeBexEvents=true&type=" + types)
 		if res.Code != http.StatusOK || fake.gotFil.Limit == 0 {
@@ -187,27 +190,29 @@ func TestABlankEventTypeIsRefusedOnEverySurface(t *testing.T) {
 		}
 		return rendertest.MCPText(t, res)
 	}
+	// Render's sentence repeats a blank type, and no padded one, which is
+	// outside an id's characters (w6/422).
 	const (
-		gate    = `invalid query parameter \"type\"`
-		typeArg = "type must be one of"
+		blank  = `"event type is invalid: "`
+		padded = `"event type is invalid"`
 	)
 	for name, tc := range map[string]struct {
 		call func() string
 		want string
 	}{
-		"REST type=":           {func() string { return rest("type=") }, gate},
-		"REST bex type=":       {func() string { return rest("includeBexEvents=true&type=") }, gate},
-		"REST bex type=%20":    {func() string { return rest("includeBexEvents=true&type=%20") }, typeArg},
-		"REST bex stray comma": {func() string { return rest("includeBexEvents=true&type=deploy_ended,") }, typeArg},
-		`GraphQL type ""`:      {func() string { return graphQL(`{ serviceEvents(serviceId: "web", type: "") { id } }`) }, typeArg},
-		`GraphQL type "  "`:    {func() string { return graphQL(`{ serviceEvents(serviceId: "web", type: "  ") { id } }`) }, typeArg},
+		"REST type=":           {func() string { return rest("type=") }, blank},
+		"REST bex type=":       {func() string { return rest("includeBexEvents=true&type=") }, blank},
+		"REST bex type=%20":    {func() string { return rest("includeBexEvents=true&type=%20") }, padded},
+		"REST bex stray comma": {func() string { return rest("includeBexEvents=true&type=deploy_ended,") }, blank},
+		`GraphQL type ""`:      {func() string { return graphQL(`{ serviceEvents(serviceId: "web", type: "") { id } }`) }, blank},
+		`GraphQL type "  "`:    {func() string { return graphQL(`{ serviceEvents(serviceId: "web", type: "  ") { id } }`) }, padded},
 		`GraphQL include [""]`: {func() string { return graphQL(`{ serviceEvents(serviceId: "web", include: [""]) { id } }`) }, "include[0] must be one of"},
 		`MCP list_events [""]`: {func() string { return mcpTool("list_events", map[string]any{"eventTypes": []string{""}}) }, "eventTypes[0] must be one of"},
 		`MCP list_events [type, ""]`: {func() string {
 			return mcpTool("list_events", map[string]any{"eventTypes": []string{"deploy_ended", ""}})
 		}, "eventTypes[1] must be one of"},
-		`MCP list_service_events type ""`:  {func() string { return mcpTool("list_service_events", map[string]any{"type": ""}) }, typeArg},
-		`MCP list_service_events type " "`: {func() string { return mcpTool("list_service_events", map[string]any{"type": " "}) }, typeArg},
+		`MCP list_service_events type ""`:  {func() string { return mcpTool("list_service_events", map[string]any{"type": ""}) }, "event type is invalid: "},
+		`MCP list_service_events type " "`: {func() string { return mcpTool("list_service_events", map[string]any{"type": " "}) }, "event type is invalid"},
 	} {
 		fake.gotFil = store.ServiceEventFilter{}
 		if got := tc.call(); !strings.Contains(got, tc.want) {

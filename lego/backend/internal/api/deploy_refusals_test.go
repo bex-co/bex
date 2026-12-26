@@ -96,7 +96,7 @@ func TestDeployCallsRefuseWhatTheRESTGateRefuses(t *testing.T) {
 			"list_deploys", map[string]any{"serviceId": "web", "limit": 200}, tooLarge},
 		{"status running", http.MethodGet, "/v1/services/srv-web/deploys?status=running", "", `{ deploys(serviceId: "web", status: ["running"]) { id } }`,
 			"list_deploys", map[string]any{"serviceId": "web", "status": []string{"running"}},
-			"status must be one of created|queued|build_in_progress|update_in_progress|live|deactivated|build_failed|update_failed|canceled|pre_deploy_in_progress|pre_deploy_failed"},
+			"invalid deploy status: running. valid statuses are [created build_in_progress update_in_progress live deactivated build_failed update_failed canceled pre_deploy_in_progress pre_deploy_failed queued]"},
 		{"deployMode typo", http.MethodPost, "/v1/services/srv-web/deploys", `{"deployMode":"deploy-only"}`, `mutation { triggerDeploy(serviceId: "web", deployMode: "deploy-only") { id } }`,
 			"trigger_deploy", map[string]any{"serviceId": "web", "deployMode": "deploy-only"}, deployMode},
 		{"empty deployMode", http.MethodPost, "/v1/services/srv-web/deploys", `{"deployMode":""}`, `mutation { triggerDeploy(serviceId: "web", deployMode: "") { id } }`,

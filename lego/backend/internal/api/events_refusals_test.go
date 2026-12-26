@@ -40,8 +40,8 @@ import (
 // default window. list_events answers a malformed bound in Render's handler
 // sentence instead (TestListEventsRejectsInvalidTimesBeforeReading), as a
 // tool sharing Render's name must. An unknown type is refused under the name
-// the call sent it as: `type`, or the entry of list_events' eventTypes and of
-// GraphQL's include (w34-routine/582).
+// the call sent it as: `type` in Render's sentence (w6/422), or the entry of
+// list_events' eventTypes and of GraphQL's include (w34-routine/582).
 func TestServiceEventListsRefuseWhatTheRESTGateRefuses(t *testing.T) {
 	at := time.Date(2026, 7, 10, 12, 0, 0, 0, time.UTC)
 	fake := eventFixture(at)
@@ -101,7 +101,21 @@ func TestServiceEventListsRefuseWhatTheRESTGateRefuses(t *testing.T) {
 		blank    = "invalid filter parameter: could not parse input  for field startTime"
 		end      = "invalid filter parameter: could not parse input tomorrow for field endTime"
 		inverted = "startTime must be before or equal to endTime"
+		// Render's sentence for a type it does not know, which repeats
+		// not_a_type no more than any value outside an id's characters.
+		unknownType = "event type is invalid"
 	)
+	// A list argument's entry is refused with Render's types in the pinned
+	// OpenAPI's order.
+	contract, err := renderContractOnce()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var renderTypes []string
+	for _, v := range contract.document.Components.Parameters["eventTypeParam"].Value.Schema.Value.AnyOf[0].Value.Enum {
+		renderTypes = append(renderTypes, v.(string))
+	}
+	entryRule := " must be one of " + strings.Join(renderTypes, "|")
 	early, late := "2026-07-01T00:00:00Z", "2026-07-10T00:00:00Z"
 	for _, tc := range []struct {
 		name  string
@@ -116,11 +130,11 @@ func TestServiceEventListsRefuseWhatTheRESTGateRefuses(t *testing.T) {
 		entry string
 	}{
 		{"unknown type", url.Values{"type": {"not_a_type"}}, `, type: "not_a_type"`,
-			map[string]any{"eventTypes": []string{"not_a_type"}}, map[string]any{"type": "not_a_type"}, "", "[0]"},
+			map[string]any{"eventTypes": []string{"not_a_type"}}, map[string]any{"type": "not_a_type"}, unknownType, "[0]"},
 		{"unknown type in a list", url.Values{"type": {"deploy_ended,not_a_type"}}, `, type: "deploy_ended,not_a_type"`,
-			map[string]any{"eventTypes": []string{"deploy_ended", "not_a_type"}}, map[string]any{"type": "deploy_ended,not_a_type"}, "", "[1]"},
+			map[string]any{"eventTypes": []string{"deploy_ended", "not_a_type"}}, map[string]any{"type": "deploy_ended,not_a_type"}, unknownType, "[1]"},
 		{"unknown type joined in an entry", url.Values{"type": {"deploy_ended,not_a_type"}}, `, type: "deploy_ended,not_a_type"`,
-			map[string]any{"eventTypes": []string{"deploy_ended", "deploy_started", "deploy_ended,not_a_type"}}, map[string]any{"type": "deploy_ended,not_a_type"}, "", "[2]"},
+			map[string]any{"eventTypes": []string{"deploy_ended", "deploy_started", "deploy_ended,not_a_type"}}, map[string]any{"type": "deploy_ended,not_a_type"}, unknownType, "[2]"},
 		{"malformed startTime", url.Values{"startTime": {"yesterday"}}, `, startTime: "yesterday"`,
 			nil, map[string]any{"startTime": "yesterday"}, start, ""},
 		{"empty startTime", url.Values{"startTime": {""}}, `, startTime: ""`,
@@ -135,11 +149,8 @@ func TestServiceEventListsRefuseWhatTheRESTGateRefuses(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			fake.gotFil = store.ServiceEventFilter{}
 			want := rest(t, tc.query)
-			switch {
-			case tc.want != "" && want != tc.want:
+			if want != tc.want {
 				t.Errorf("REST = %q, want %q", want, tc.want)
-			case tc.want == "" && !strings.HasPrefix(want, "type must be one of artifact_fetch_failed|artifact_source_changed|"):
-				t.Errorf("REST = %q, want the gate's type sentence in Render's order", want)
 			}
 			if got := graphQL(t, tc.gql); got != want {
 				t.Errorf("GraphQL = %q, want REST's %q", got, want)
@@ -147,9 +158,9 @@ func TestServiceEventListsRefuseWhatTheRESTGateRefuses(t *testing.T) {
 			if tc.events != nil {
 				listed := want
 				if tc.entry != "" {
-					listed = strings.Replace(want, "type", "eventTypes"+tc.entry, 1)
+					listed = "eventTypes" + tc.entry + entryRule
 					include, _ := json.Marshal(tc.events["eventTypes"])
-					if got, want := graphQL(t, ", include: "+string(include)), strings.Replace(want, "type", "include"+tc.entry, 1); got != want {
+					if got, want := graphQL(t, ", include: "+string(include)), "include"+tc.entry+entryRule; got != want {
 						t.Errorf("GraphQL include = %q, want %q", got, want)
 					}
 				}

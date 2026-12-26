@@ -1309,8 +1309,8 @@ func filterOf(arg string, eventTypes []string, since, until time.Time, cursor st
 	f := Filter{Since: since, Until: until, Cursor: cursor, Limit: core.ZeroFirstThousand.PageLimitOrAbsent(limit)}
 	for i, t := range eventTypes {
 		types := splitTypes(t)
-		if slices.ContainsFunc(types, func(t string) bool { return !KnownEventType(t) }) {
-			return Filter{}, errUnknownEventType(arg, i)
+		if j := slices.IndexFunc(types, func(t string) bool { return !KnownEventType(t) }); j >= 0 {
+			return Filter{}, errUnknownEventType(arg, i, types[j])
 		}
 		f.Types = appendMissing(f.Types, types...)
 	}
@@ -1351,43 +1351,56 @@ var renderListEventTypes = sync.OnceValue(func() []string {
 // admits or one this feed serves. bex's own types (edge_cache_enabled, which
 // the dashboard's edge-cache panel filters on over GraphQL; env_vars_changed)
 // stay filterable on GraphQL and MCP, and on REST once includeBexEvents=true
-// opts into them (the gate's admitBexEventTypes, w22/m984), although REST's
+// opts into them (the gate's judgeEventTypes, w22/m984), although REST's
 // gate refuses them otherwise; a Render type bex does not emit answers an
 // honest empty page.
 func KnownEventType(t string) bool {
-	if slices.Contains(renderListEventTypes(), t) {
+	if RenderEventType(t) {
 		return true
 	}
 	f := pushDownOne(t)
 	return len(f.Verbs)+len(f.Phases)+len(f.FactTypes) > 0
 }
 
-// errUnknownEventType refuses a type outside Render's enum under the name the
-// call sent it as: `type must be one of …`, REST's request-gate sentence with
-// the values in the pinned OpenAPI's order, or a list argument's entry,
-// `eventTypes[1] must be one of …` (w34-routine/582).
-func errUnknownEventType(arg string, entry int) error {
-	rule := "must be one of " + strings.Join(renderListEventTypes(), "|")
+// errUnknownEventType refuses a type the feed does not know under the name
+// the call sent it as: a `type` in Render's sentence (RefuseEventType), or a
+// list argument's entry, `eventTypes[1] must be one of …` with Render's types
+// in the pinned OpenAPI's order (w34-routine/582).
+func errUnknownEventType(arg string, entry int, sent string) error {
 	if arg == typeArg {
-		return fmt.Errorf("%w: %s %s", core.ErrBadRequest, arg, rule)
+		return RefuseEventType(sent)
 	}
-	return core.BadEntry(arg, entry, rule)
+	return core.BadEntry(arg, entry, "must be one of "+strings.Join(renderListEventTypes(), "|"))
+}
+
+// RenderEventType reports whether t is one of Render's list-events types,
+// the vocabulary REST's `type` takes unless includeBexEvents=true opts into
+// bex's own (KnownEventType).
+func RenderEventType(t string) bool { return slices.Contains(renderListEventTypes(), t) }
+
+// RefuseEventType is Render's refusal of an event type its list does not
+// know, a blank piece, a padded one and one in another case included (read
+// live 2026-12-25, w6/422): 400 `event type is invalid: <v>`. It repeats the
+// type only when it is made of an id's characters (core.IDCharacters,
+// ADR006) or is one of the feed's own, as a bex type REST refuses without
+// includeBexEvents is, where Render repeats any value as sent.
+func RefuseEventType(t string) error {
+	if core.IDCharacters.MatchString(t) || KnownEventType(t) {
+		return core.BadRequestSentence("event type is invalid: " + t)
+	}
+	return core.BadRequestSentence("event type is invalid")
 }
 
 // splitTypes reads Render's `type` filter wire form: one type, or several
-// separated by commas. Render's REST parameter declares a single enum value, but
-// the API accepts a comma-joined list — which is exactly how Render's own MCP
-// server drives it (render-oss/render-mcp-server pkg/event/tools.go: list_events
-// sends strings.Join(eventTypes, ",") as one `type` param). A blank entry stays
-// one, so filterOf refuses it as REST's gate refuses `?type=` and a stray comma,
-// never read as no type constraint (w34-routine/581).
-func splitTypes(raw string) []string {
-	types := strings.Split(raw, ",")
-	for i, t := range types {
-		types[i] = strings.TrimSpace(t)
-	}
-	return types
-}
+// separated by commas, each taken as sent. Render's REST parameter declares a
+// single enum value, but the API accepts a comma-joined list — which is
+// exactly how Render's own MCP server drives it
+// (render-oss/render-mcp-server pkg/event/tools.go: list_events sends
+// strings.Join(eventTypes, ",") as one `type` param). A blank or padded entry
+// stays one, so filterOf refuses it as Render refuses `?type=`, a stray comma
+// and ` deploy_ended`, never read as no type constraint (w34-routine/581,
+// w6/422).
+func splitTypes(raw string) []string { return strings.Split(raw, ",") }
 
 // pageLimit is a filter's page size: Render's default page when the caller
 // named none, and at most Render's 100.

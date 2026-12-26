@@ -142,6 +142,22 @@ func checkSetting(field, v string) error {
 	return nil
 }
 
+// checkListedSettings is Render's refusal of a resource stream list's
+// setting filter (read live 2026-12-25, w6/422): 400 `invalid setting <v>`
+// for the first piece that is neither send nor drop, one in another case or
+// padded included, after an undeclared parameter, a cursor and a limit and
+// before the owners. A blank piece is dropped (core.QueryList). It repeats
+// the setting only when it is made of an id's characters (core.IDCharacters,
+// ADR006), where Render repeats it as sent.
+func checkListedSettings(settings []string) error {
+	for _, v := range settings {
+		if v != SettingSend && v != SettingDrop {
+			return core.BadRequestSentence("invalid setting" + core.RepeatedID(" ", v))
+		}
+	}
+	return nil
+}
+
 // GetOwner returns the workspace's default stream. A workspace that has set
 // none answers an empty endpoint and `preview: send`.
 func (s *Service) GetOwner(ctx context.Context, ownerID string) (OwnerView, error) {

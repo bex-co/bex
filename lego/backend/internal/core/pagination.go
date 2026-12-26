@@ -158,18 +158,18 @@ func FirstEnvironmentNotFound(ctx context.Context, pieces []string, workspace fu
 		return nil
 	}
 	for _, piece := range ListValues(pieces) {
-		if _, err := workspace(ctx, ids.EnvironmentPublicID(piece)); cannotFind(err) {
+		if _, err := workspace(ctx, ids.EnvironmentPublicID(piece)); CannotFind(err) {
 			return NotFoundSentence("not found: environment" + RepeatedID(": ", piece))
 		}
 	}
 	return nil
 }
 
-// cannotFind reports whether err says a workspace or an environment is one
-// the caller cannot find: it exists nowhere, or the caller holds no role in
-// it. A refusal with a cause of its own (an OAuth scope, a login requirement,
-// a key's grant) is not, and keeps its answer.
-func cannotFind(err error) bool {
+// CannotFind reports whether err says a workspace, an environment or a
+// project is one the caller cannot find: it exists nowhere, or the caller
+// holds no role in it. A refusal with a cause of its own (an OAuth scope, a
+// login requirement, a key's grant) is not, and keeps its answer.
+func CannotFind(err error) bool {
 	return errors.Is(err, ErrNotFound) || IsRoleRefusal(err)
 }
 
@@ -201,7 +201,7 @@ const (
 // named reports whether the pieces name any owner at all, a blank piece being
 // none unless answer reads it as one. find authorizes one owner (a list's own
 // per-workspace read or authorization); a refusal that says the caller cannot
-// find the workspace (cannotFind) is answered as answer says, and any other
+// find the workspace (CannotFind) is answered as answer says, and any other
 // error is returned as it is. A refusal repeats the ids only when each is
 // made of an id's characters (IDCharacters, ADR006), and says `not found:
 // owner` or `not found: owners` otherwise, where Render repeats any value.
@@ -226,7 +226,7 @@ func FindOwners(ctx context.Context, answer OwnerAnswer, pieces []string, find f
 				found = append(found, piece)
 				continue
 			}
-			if !cannotFind(err) {
+			if !CannotFind(err) {
 				return nil, true, err
 			}
 			unfound[piece] = true

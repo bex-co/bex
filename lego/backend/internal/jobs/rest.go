@@ -96,8 +96,10 @@ func filterFromQuery(q url.Values) (ListFilter, error) {
 	if err != nil {
 		return ListFilter{}, err
 	}
+	// Render splits each status at its commas and refuses a blank piece as
+	// a status it does not know (read live 2026-12-25, w6/422).
 	return FilterFromStrings(
-		core.QueryList(q, "status"),
+		core.ListedValues(q, "status"),
 		core.QueryArg(q, "createdBefore"), core.QueryArg(q, "createdAfter"),
 		core.QueryArg(q, "startedBefore"), core.QueryArg(q, "startedAfter"),
 		core.QueryArg(q, "finishedBefore"), core.QueryArg(q, "finishedAfter"),
