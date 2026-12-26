@@ -1,6 +1,6 @@
 # w41 · m15 — A tenant node that cannot pull through the image pull proxy at boot is replaced without a person
 
-**Worker:** worker41 **Goal:** a new tenant node whose containerd cannot pull through `bex-image-pull-proxy` reports it on its own Node, and Cluster API replaces it within minutes, while a fault that hits many nodes at once replaces at most two. **Status:** todo (t001 to t007 done)
+**Worker:** worker41 **Goal:** a new tenant node whose containerd cannot pull through `bex-image-pull-proxy` reports it on its own Node, and Cluster API replaces it within minutes, while a fault that hits many nodes at once replaces at most two. **Status:** blocked (t001 to t007 done; t008 waits for a tenant node created after the template changed, `date gate: 2026-12-27`)
 
 ## Tasks (in order)
 
@@ -29,7 +29,7 @@ Total: **9 tasks, about 6h**.
 
 ## Source + Goal linkage
 
-- **Source:** [w41/031](../done/031.md), found by [w41/030](../done/030.md) (2026-12-25), promoted 2026-12-25 by `/loopx w41` at `f2ab761f3f`.
+- **Source:** [w41/031](../../done/031.md), found by [w41/030](../../done/030.md) (2026-12-25), promoted 2026-12-25 by `/loopx w41` at `f2ab761f3f`.
 - **bex today:** `bex-image-proxy-activate.sh` switches containerd to `HTTPS_PROXY=http://127.0.0.1:30501` once `curl` reaches `/readyz`. That `curl` runs outside containerd's cgroup, so it never meets `bex_containerd_egress`, the chain that refused containerd's VXLAN packets on `bex-tenant-0-gk6gs-2rmhl` for 12 hours (w41/030). The tenant MachineHealthChecks look only at `Ready`, and `NodeCannotPullImages` waits for a person.
 - **Shape, checked against the alternatives:**
   - A host-side probe written as a node condition is the only signal that does not need a pulled image. A DaemonSet checker (node-problem-detector, an exporter) cannot start on a node that cannot pull.
@@ -38,7 +38,13 @@ Total: **9 tasks, about 6h**.
   - Not taken: an Alertmanager webhook that cordons on `NodeCannotPullImages` (a new receiver holding cluster write rights, acting after a 10-minute alert, and a cordon replaces nothing); a node-fence or drain-guard extension (both carry fail-closed admission policies and a security review, ADR127, which a new right reopens).
   - The condition goes in the joined checks, not the joining ones: the probe runs only after Cilium serves NodePort 30501, by which time the node is `Ready` and the node fence has stamped `bex.co/node-joined`. The joining checks' `maxUnhealthy: 100%` would let a template bug replace every new node. A separate check is not an option: two checks selecting one Machine are undefined in CAPI (`app-cluster.yml`, "retire the renamed MachineHealthChecks").
 - **Rollout:** a `KubeadmConfigTemplate` edited in place reaches new Machines only; nothing rolls the pools (91d0af6df2: "The template reaches new machines only"; the nodes created before 689f845d4c kept their older chain, w41/030). The MachineHealthCheck change applies at once, but only to nodes that carry the condition. A push of `infra/clusterapi/overlays/hetzner-caph/**` runs `app-cluster.yml` and applies both, so t004's CAPD proof comes before the push.
-- **Goal linkage:** reliable hosting at Render parity ([ADR008](../../../docs/ADR008-vision.md#render-parity-first)). An instance placed on such a node never starts, and Argo's syncs wait on its DaemonSets, so deploys stall.
+- **Goal linkage:** reliable hosting at Render parity ([ADR008](../../../../docs/ADR008-vision.md#render-parity-first)). An instance placed on such a node never starts, and Argo's syncs wait on its DaemonSets, so deploys stall.
 - **Expected outcome:** a node like `bex-tenant-0-gk6gs-2rmhl` is rebooted and then replaced about 10 minutes after the probe first fails, instead of waiting hours for someone to read an alert.
 - **Why now:** w41/030 found the fault and added the alert the same day. The next template change that breaks pulls repeats it on every node the autoscaler adds.
 - **Render parity:** omitted. The change is node bootstrap and Cluster API configuration, with no REST, GraphQL, MCP or dashboard surface.
+
+## Parked (2026-12-26)
+
+- **Shipped:** `d291dab52a` (w41/m15/t001 to w41/m15/t007), applied to production by app-cluster run 51900722810. The checks are live and remediated nothing; no node carries the condition yet, since every tenant node predates the template.
+- **Gate:** `date gate: 2026-12-27`. Then w41/m15/t008 reads `BexImagePullReady` on the first tenant node created after 2026-12-26T05:07Z (the autoscaler adds one every day or two: tenant Machines were created on 12-18, 12-20, 12-22, 12-24 and 12-25) and checks no Machine was remediated for it, and w41/m15/t009 closes. No tenant node yet: park again a day later.
+
