@@ -36,12 +36,15 @@ are counted, and each failure's output is kept.
       --plain runs either with no cgroup, counted the same (scripts/run-at-date.sh)
   test-under-load.py scripts --out DIR [--minutes M] [--jobs N] [FILTER...]
       passes of the tests scripts/run_tests.py runs, each file under exec
-  test-under-load.py revert COMMIT...
-      undo each commit's change outside .pm/ in the working tree, newest first,
-      so a run shows whether a test fails without the fix it guards
-  test-under-load.py report [--min-runs 20] [--summary FILE] RESULT.json...
+  test-under-load.py plan [--suites LIST] [--packages P] [--dates JSON] [--clock-suites JSON] [--schedule]
+      the jobs test-under-load.yml runs, as GITHUB_OUTPUT lines: every suite at
+      every date on the weekly schedule, else the ones dispatched
+  test-under-load.py revert COMMIT[:PATH]...
+      undo each commit's change outside .pm/ (or to PATH alone) in the working
+      tree, newest first, so a run shows whether a test fails without its fix
+  test-under-load.py report [--min-runs 20] [--summary FILE] [--issue FILE] RESULT.json...
       what failed, how often and its output, and what ran fewer than 20 times;
-      exit 1 when a test failed
+      exit 1 when a test failed; --issue also writes the weekly issue's body
 
 A run writes DIR/SUITE.json and keeps each failure's output under DIR/SUITE/.
 The tests test-under-load.skip lists for the suite are left out, each with why.
@@ -83,6 +86,7 @@ FORWARDED = (signal.SIGINT, signal.SIGTERM, signal.SIGQUIT, signal.SIGHUP)
 OUTPUT_LINES = 2000  # a failure keeps its last lines
 SUMMARY_LINES = 60  # of which the report shows these
 SUMMARY_FAILURES = 40  # failures shown with their output; the rest are counted
+SUMMARY_FEW = 50  # tests below the runs wanted listed one by one; more, by package
 
 # Make the run's cgroup and move the stopped process into it. The parent gets the cpu
 # controller first: a cgroup enables for its children only what its own parent enabled.
@@ -228,7 +232,7 @@ def execute(quota: float, period_ms: int, command: list[str], burners: int = 2) 
     if os.environ.get(STATS_ENV) and stat:
         line = {"command": command[0], "wall_s": round(wall, 3), "usage_us": stat.get("usage_usec", 0),
                 "periods": stat.get("nr_periods", 0), "throttled": stat.get("nr_throttled", 0),
-                "throttled_us": stat.get("throttled_usec", 0), "burners": burners}
+                "throttled_us": stat.get("throttled_usec", 0), "burners": burners, "cgroup": str(directory)}
         with open(os.environ[STATS_ENV], "a", encoding="utf-8") as out:
             out.write(json.dumps(line) + "\n")
     code = os.waitstatus_to_exitcode(status)
@@ -541,23 +545,58 @@ def run_scripts(args) -> int:
     return 0
 
 
+LOAD_SUITES = {"backend-unit": ["backend-unit"],
+               "backend-integration": [f"backend-integration-{n}" for n in (1, 2, 3)],
+               "operator": ["operator"], "scripts": ["scripts"]}
+CLOCK_DATES = ["+60d", "2027-01-31T23:50:00Z", "2028-02-29T12:00:00Z"]
+CLOCK_SUITES = ["backend-unit", "backend-integration-1", "backend-integration-2", "backend-integration-3",
+                "operator", "cli"]
+
+
+def plan(args) -> int:
+    """The load suites, the clock dates and suites, and whether one flake's packages run alone."""
+    names = [] if args.packages else [n.strip() for n in (args.suites or "").split(",") if n.strip()]
+    if args.schedule:
+        names = [*LOAD_SUITES, "clock"]
+    unknown = [n for n in names if n not in LOAD_SUITES and n != "clock"]
+    if unknown:
+        print(f"test-under-load: no suite {', '.join(unknown)}: {', '.join([*LOAD_SUITES, 'clock'])}", file=sys.stderr)
+        return 2
+    dates = json.loads(args.dates) if args.dates and not args.schedule else CLOCK_DATES
+    clock_suites = json.loads(args.clock_suites) if args.clock_suites and not args.schedule else CLOCK_SUITES
+    if not (isinstance(dates, list) and all(isinstance(d, str) for d in dates)
+            and isinstance(clock_suites, list) and set(clock_suites) <= set(CLOCK_SUITES)):
+        print(f"test-under-load: dates is a JSON list of +Nd or UTC times, clock suites one of {CLOCK_SUITES}",
+              file=sys.stderr)
+        return 2
+    load = [suite for name in names for suite in LOAD_SUITES.get(name, [])]
+    clock = "clock" in names and dates and clock_suites
+    print(f"load={json.dumps(load)}")
+    print(f"dates={json.dumps(dates if clock else [])}")
+    print(f"clock_suites={json.dumps(clock_suites if clock else [])}")
+    print(f"focus={'true' if args.packages and not args.schedule else 'false'}")
+    return 0
+
+
 def revert(commits: list[str]) -> int:
-    """Undo each commit's change outside .pm/ in the working tree, in the order given."""
-    for commit in commits:
-        if not re.fullmatch(r"[0-9a-f]{7,40}", commit):
-            print(f"test-under-load: {commit} is no commit id", file=sys.stderr)
+    """Undo each commit's change outside .pm/ in the working tree, in the order given; COMMIT:PATH
+    undoes only its change to PATH, as when the fix is one file of a larger commit."""
+    for entry in commits:
+        commit, _, path = entry.partition(":")
+        if not re.fullmatch(r"[0-9a-f]{7,40}", commit) or path.startswith(("-", "/")) or ".." in path.split("/"):
+            print(f"test-under-load: {entry} is no commit id, or COMMIT:PATH", file=sys.stderr)
             return 2
-        patch = subprocess.run(["git", "show", "--format=", "--binary", commit, "--", ".", ":(exclude).pm"],
+        patch = subprocess.run(["git", "show", "--format=", "--binary", commit, "--", path or ".", ":(exclude).pm"],
                                capture_output=True, check=True).stdout
         if not patch.strip():
-            print(f"test-under-load: {commit} changes nothing outside .pm/", file=sys.stderr)
+            print(f"test-under-load: {entry} changes nothing outside .pm/", file=sys.stderr)
             return 2
         done = subprocess.run(["git", "apply", "-R"], input=patch, capture_output=True)
         if done.returncode:
-            print(f"test-under-load: {commit} does not undo cleanly here; name the later commits that touch its"
+            print(f"test-under-load: {entry} does not undo cleanly here; name the later commits that touch its"
                   f" files first:\n{done.stderr.decode(errors='replace')}", file=sys.stderr)
             return 1
-        print(f"test-under-load: undid {commit}", flush=True)
+        print(f"test-under-load: undid {entry}", flush=True)
     return 0
 
 
@@ -615,9 +654,29 @@ def report(args) -> int:
         if tests:
             lines += [f"<details><summary>{suite}: {len(tests)} tests ran fewer than {args.min_runs} times"
                       "</summary>", ""]
-            lines += [f"- `{short(t)}`: {runs} runs" + (f", {skips} skips" if skips else "") for t, runs, skips in tests]
+            if len(tests) <= SUMMARY_FEW:
+                lines += [f"- `{short(t)}`: {runs} runs" + (f", {skips} skips" if skips else "") for t, runs, skips in tests]
+            else:  # by package: thousands of lines tell no one anything
+                packages: dict[str, list[int]] = {}
+                for t, runs, _ in tests:
+                    packages.setdefault(t.rsplit(" ", 1)[0], []).append(runs)
+                lines += [f"- `{short(name)}`: {len(runs)} tests, {min(runs)} to {max(runs)} runs"
+                          for name, runs in sorted(packages.items())]
             lines += ["", "</details>", ""]
     text = "\n".join(lines) + "\n"
+    if args.issue:
+        run = "/".join(os.environ.get(k, "") for k in ("GITHUB_SERVER_URL", "GITHUB_REPOSITORY"))
+        link = f"{run}/actions/runs/{os.environ['GITHUB_RUN_ID']}" if os.environ.get("GITHUB_RUN_ID") else "this run"
+        body = ["Tests failed on a starved CPU or at a later date in the weekly run of "
+                f"`.github/workflows/test-under-load.yml` ({link}, w6/m1172). Each is a flake or an expired "
+                "date waiting for a push to meet it: fix it or file it. Each failure's output is in the run's "
+                "job summary and artifacts.", "", "| suite | test | failed | runs | rate |", "| --- | --- | --- | --- | --- |"]
+        for result, test in failed:
+            n = result["tests"][test]
+            body.append(f"| {result['suite']} | `{short(test)}` | {n['fails']} | {n['runs']} | "
+                        f"{100 * n['fails'] / n['runs']:.0f}% |")
+        body += ["", "This issue closes itself after a run in which no test fails."]
+        pathlib.Path(args.issue).write_text("\n".join(body) + "\n")
     if args.summary:
         with open(args.summary, "a", encoding="utf-8") as out:
             out.write(text)
@@ -655,11 +714,18 @@ def main(argv: list[str]) -> int:
             p.add_argument("--jobs", type=int, default=3 * (os.cpu_count() or 1),
                            help="test files at once (3 per CPU: each gets 30%% of one)")
             p.add_argument("filters", nargs="*", help="only the tests whose path contains one of these")
+    p_plan = sub.add_parser("plan", help="the jobs a run of test-under-load.yml runs")
+    p_plan.add_argument("--suites", default="")
+    p_plan.add_argument("--packages", default="")
+    p_plan.add_argument("--dates", default="")
+    p_plan.add_argument("--clock-suites", default="")
+    p_plan.add_argument("--schedule", action="store_true", help="the weekly run: everything")
     p_revert = sub.add_parser("revert", help="undo commits in the working tree")
     p_revert.add_argument("commits", nargs="+")
     p_report = sub.add_parser("report")
     p_report.add_argument("--min-runs", type=int, default=20)
     p_report.add_argument("--summary", help="append the Markdown here (the job summary) instead of printing it")
+    p_report.add_argument("--issue", help="write the tracking issue's body here: the failed tests and the run")
     p_report.add_argument("results", nargs="+")
     args = parser.parse_args(argv)
 
@@ -667,6 +733,8 @@ def main(argv: list[str]) -> int:
         return report(args)
     if args.mode == "revert":
         return revert(args.commits)
+    if args.mode == "plan":
+        return plan(args)
     if not 0 < args.quota <= 100 or args.period_ms < 1 or args.burners < 0:
         print("test-under-load: --quota takes 0 < PCT <= 100, --period-ms a positive number and --burners 0 or more",
               file=sys.stderr)

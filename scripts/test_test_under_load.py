@@ -239,9 +239,15 @@ class GoRunTest(unittest.TestCase):
         self.assertEqual([f["pass"] for f in result["failures"]], [1, 2])
         self.assertIn("the answer came late", (out / result["failures"][0]["output"]).read_text())
 
-        summary = work / "summary.md"
-        code = tul.main(["report", "--summary", str(summary), str(out / "demo.json")])
+        summary, issue = work / "summary.md", work / "issue.md"
+        with mock.patch.dict(os.environ, {"GITHUB_SERVER_URL": "https://github.com", "GITHUB_REPOSITORY": "o/r",
+                                          "GITHUB_RUN_ID": "42"}):
+            code = tul.main(["report", "--summary", str(summary), "--issue", str(issue), str(out / "demo.json")])
         self.assertEqual(code, 1)
+        body = issue.read_text()
+        self.assertIn("https://github.com/o/r/actions/runs/42", body)
+        self.assertIn("| demo | `m TestFail` | 2 | 2 | 100% |", body)
+        self.assertNotIn("the answer came late", body)  # outputs stay in the run
         text = summary.read_text()
         self.assertIn("| demo | `m TestFail` | 2 | 2 | 100% |", text)
         self.assertIn("the answer came late", text)
@@ -264,6 +270,48 @@ class ReportTest(unittest.TestCase):
         self.assertIn("| cli | 25 | 45 | 1 | 0 | 0 | 800 of 900 |", stdout.getvalue())
         self.assertNotIn("fewer than 20 times", stdout.getvalue())
 
+    def test_many_tests_with_few_runs_are_counted_by_package(self):
+        work = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, work)
+        tests = {f"x/p{i % 2} Test{i}": {"runs": 2 + i % 3, "fails": 0, "skips": 0} for i in range(60)}
+        (work / "s.json").write_text(json.dumps({"suite": "s", "cpu_max": "90000 300000", "passes": 2,
+                                                 "seconds": 60.0, "tests": tests, "failures": []}))
+        stdout = io.StringIO()
+        with contextlib.redirect_stdout(stdout):
+            tul.main(["report", str(work / "s.json")])
+        self.assertIn("- `x/p0`: 30 tests, 2 to 4 runs", stdout.getvalue())
+        self.assertNotIn("Test7", stdout.getvalue())
+
+
+class PlanTest(unittest.TestCase):
+    def plan(self, *args):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+            code = tul.main(["plan", *args])
+        return code, dict(line.split("=", 1) for line in out.getvalue().splitlines())
+
+    def test_the_weekly_run_runs_every_suite_at_every_date(self):
+        code, out = self.plan("--schedule")
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads(out["load"]), ["backend-unit", "backend-integration-1", "backend-integration-2",
+                                                   "backend-integration-3", "operator", "scripts"])
+        self.assertEqual(json.loads(out["dates"]), tul.CLOCK_DATES)
+        self.assertEqual(json.loads(out["clock_suites"]), tul.CLOCK_SUITES)
+        self.assertEqual(out["focus"], "false")
+
+    def test_a_dispatch_runs_what_it_names(self):
+        _, out = self.plan("--suites", "scripts,clock", "--dates", '["+60d"]', "--clock-suites", '["cli"]')
+        self.assertEqual((out["load"], out["dates"], out["clock_suites"]), ('["scripts"]', '["+60d"]', '["cli"]'))
+        _, out = self.plan("--suites", "backend-integration")
+        self.assertEqual((json.loads(out["load"]), out["dates"]), (tul.LOAD_SUITES["backend-integration"], "[]"))
+        _, out = self.plan("--suites", "operator,scripts", "--packages", "./internal/api")
+        self.assertEqual((out["load"], out["dates"], out["focus"]), ("[]", "[]", "true"))
+
+    def test_refuses_a_suite_or_date_it_does_not_know(self):
+        self.assertEqual(self.plan("--suites", "backend")[0], 2)
+        self.assertEqual(self.plan("--suites", "clock", "--clock-suites", '["dashboard"]')[0], 2)
+        self.assertEqual(self.plan("--suites", "clock", "--dates", '"+60d"')[0], 2)
+
 
 class RevertTest(unittest.TestCase):
     def test_undoes_the_commits_named_outside_the_board(self):
@@ -281,6 +329,7 @@ class RevertTest(unittest.TestCase):
         git("add", ".")
         git("commit", "-qm", "base")
         (repo / "wait.go").write_text("const wait = 5000\n")
+        (repo / "other.go").write_text("const other = 1\n")
         (repo / ".pm").mkdir()
         (repo / ".pm" / "note.md").write_text("done\n")
         git("add", ".")
@@ -290,12 +339,18 @@ class RevertTest(unittest.TestCase):
         os.chdir(repo)
         self.addCleanup(os.chdir, cwd)
         with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(tul.main(["revert", f"{fix}:other.go"]), 0)
+        self.assertEqual((repo / "wait.go").read_text(), "const wait = 5000\n")  # one file of the fix alone
+        self.assertFalse((repo / "other.go").exists())
+        git("checkout", "--", ".")
+        with contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(tul.main(["revert", fix]), 0)
         self.assertEqual((repo / "wait.go").read_text(), "const wait = 50\n")
         self.assertEqual((repo / ".pm" / "note.md").read_text(), "done\n")  # the board is not checked out in CI
         with contextlib.redirect_stderr(io.StringIO()) as err:
             self.assertEqual(tul.main(["revert", fix]), 1)  # already undone
             self.assertEqual(tul.main(["revert", "HEAD~1"]), 2)
+            self.assertEqual(tul.main(["revert", f"{fix}:../x"]), 2)
         self.assertIn("is no commit id", err.getvalue())
 
 
@@ -351,7 +406,8 @@ class RealCgroupTest(unittest.TestCase):
         share = line["usage_us"] / 1e6 / line["wall_s"]
         self.assertLess(share, 0.4, line)
         self.assertGreater(line["throttled"], 0, line)
-        self.assertEqual(list(tul.CGROUP.glob("run-*")), [])
+        # Its own cgroup is gone; other tests' may stand beside it (w6/m1172/t005).
+        self.assertFalse(pathlib.Path(line["cgroup"]).exists(), line)
 
 
 if __name__ == "__main__":

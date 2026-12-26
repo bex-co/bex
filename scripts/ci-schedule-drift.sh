@@ -104,6 +104,8 @@ isolation-matrix.yml 216
 render-examples-live.yml 216
 # w21/m499. Weekly; no history yet, so the weekly workflows' window.
 s3-contract.yml 216
+# w6/m1172. Weekly; no history yet, so the weekly workflows' window.
+test-under-load.yml 216
 # This checker. It cannot observe its own absence, and its first run would see
 # no completed run of itself and report \"never fired\".
 ci-schedule-drift.yml -
