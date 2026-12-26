@@ -251,12 +251,12 @@ func TestWebhookSlowSenderReleasesTheBudgetAtTheReadDeadline(t *testing.T) {
 	srv.Start()
 	t.Cleanup(srv.Close)
 
+	started := time.Now() // before the server can start its read deadline
 	conn, err := net.Dial("tcp", srv.Listener.Addr().String())
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer conn.Close()
-	started := time.Now()
 	fmt.Fprintf(conn, "POST /v1/webhooks/git HTTP/1.1\r\nHost: bex\r\nContent-Length: %d\r\n\r\n", declared)
 	if _, err := conn.Write(bytes.Repeat([]byte("x"), 1<<20)); err != nil {
 		t.Fatal(err)
