@@ -30,9 +30,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
+
+	corev1 "k8s.io/api/core/v1"
 )
 
 // staticDepsPackage is an npm static site whose build script runs a locked
@@ -585,6 +588,95 @@ func TestNativeStaticInstallFailureEndsTheBuild(t *testing.T) {
 	_, message, exit := runBuildkit(t, o, nativeRunTranscript(o, ran, "1"), 1)
 	if obs := failedBuildkit(t, o, exit, message); obs.FailedStep != nativeBuildCommandStep || !strings.HasSuffix(obs.Tail, "boom\nerror: build command 'pnpm build' exited with code 1") {
 		t.Errorf("FailedStep, Tail = %q, %q; want the build command's", obs.FailedStep, obs.Tail)
+	}
+}
+
+// w41/033: a phase writes the tail of its output that fits its share of the
+// pod's termination messages (classifyPrelude), 1,536 bytes in a static
+// site's build pod of eight phases. BuildKit prints the step's whole process,
+// bex's env loader, install step and publish check around the command, in its
+// ERROR line, its summary's header and its verdict, so the cut falls inside
+// one of them. The failure reason still reads like the build log: the output
+// as printed, then the verdict, without bex's script, the install step's
+// marker, BuildKit's stamps or its `------`. That holds for an install that
+// failed and for a build command that failed after one, at 1.5 KiB and
+// wherever else the cut falls before the output; a cut inside the output
+// keeps the lines it left whole.
+func TestAStaticSiteFailureReasonSurvivesACutTranscript(t *testing.T) {
+	o := publishCheckOptions("dist")
+	o.Runtime, o.BuildCommand = "node", "pnpm build"
+	cache := s3CacheOpts()
+	o.BuildCache, o.CacheStore, o.CacheSaveImage, o.NativeResolverImage = true, cache.CacheStore, cache.CacheSaveImage, "bex:resolver"
+	if spec := BuildJob(o, o.ImageRef()).Spec.Template.Spec; len(spec.InitContainers)+len(spec.Containers) != 8 {
+		t.Fatalf("the static site's build pod has %d phases, want production's 8", len(spec.InitContainers)+len(spec.Containers))
+	}
+	reason := func(message string) Observation {
+		return failureDetail(o, []corev1.Pod{{Status: corev1.PodStatus{InitContainerStatuses: []corev1.ContainerStatus{{
+			Name: buildkitPhase, State: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{ExitCode: ExitTenantError, Message: message}},
+		}}}}})
+	}
+	for _, tc := range []struct {
+		failed, step, verdict string
+		output                []string
+	}{
+		{"an install", nativeInstallStep, fmt.Sprintf(nativeStaticInstallVerdict, "1"), []string{
+			"==> Installing dependencies with pnpm...",
+			` ERR_PNPM_OUTDATED_LOCKFILE  Cannot install with "frozen-lockfile" because pnpm-lock.yaml is not up to date with <ROOT>/package.json`,
+			"",
+			`Note that in CI environments this setting is true by default. If you still need to run install in such cases, use "pnpm install --no-frozen-lockfile"`,
+			"",
+			"  Failure reason:",
+			`  specifiers in the lockfile ({"@vitejs/plugin-react":"^4.3.1","react":"^18.3.1","vite":"^5.4.0"}) don't match specs in package.json ({"@vitejs/plugin-react":"^4.3.1","react":"^18.3.1","react-dom":"^18.3.1","vite":"^5.4.0"})`,
+			nativeStaticInstallFailed,
+		}},
+		{"a build command", nativeBuildCommandStep, "build command 'pnpm build' exited with code 1", []string{
+			nativeStaticInstallDone,
+			"> site@0.1.0 build /opt/render/project/src",
+			"> vite build",
+			"",
+			"vite v5.4.0 building for production...",
+			"✓ 3 modules transformed.",
+			"x Build failed in 41ms",
+			"error during build:",
+			`[vite]: Rollup failed to resolve import "./missing" from "/opt/render/project/src/src/main.ts".`,
+			"This is most likely unintended because it can break your application at runtime.",
+			"    at viteWarn (file:///opt/render/project/src/node_modules/vite/dist/node/chunks/dep-BWSbWtLw.js:65839:17)",
+			"    at onRollupWarning (file:///opt/render/project/src/node_modules/vite/dist/node/chunks/dep-BWSbWtLw.js:65871:5)",
+			" ELIFECYCLE  Command failed with exit code 1.",
+		}},
+	} {
+		// What the log shows of the output from line k on, then the verdict.
+		printedFrom := func(k int) string {
+			printed := slices.DeleteFunc(slices.Clone(tc.output[k:]), func(l string) bool {
+				return l == nativeStaticInstallDone || l == nativeStaticInstallFailed
+			})
+			return strings.TrimSpace(strings.Join(append(printed, "error: "+tc.verdict), "\n"))
+		}
+		transcript := nativeRunTranscript(o, tc.output, "1")
+		header := strings.Index(transcript, "\n------\n > [") + len("\n------\n")
+		body := header + strings.IndexByte(transcript[header:], '\n') + 1
+		last := strings.LastIndex(transcript[:strings.LastIndex(transcript, "\n------\n")], "\n") + 1
+		_, message, exit := runBuildkit(t, o, transcript, 1)
+		if start := len(transcript) - len(strings.TrimPrefix(message, phaseExitMarker+"1\n")); len(message) != podTerminationMessageBytes/8 || start <= header || start >= body-1 {
+			t.Fatalf("%s: the phase kept %d bytes from byte %d, want 1,536 from inside the step's header (bytes %d to %d):\n%s", tc.failed, len(message), start, header, body, transcript)
+		}
+		obs := failedBuildkit(t, o, exit, message)
+		if obs.FailedStep != tc.step || obs.Tail != printedFrom(0) || obs.ExitCode == nil || *obs.ExitCode != 1 {
+			t.Errorf("%s: FailedStep, Tail, ExitCode = %q, %q, %v; want %q, %q, 1", tc.failed, obs.FailedStep, obs.Tail, obs.ExitCode, tc.step, printedFrom(0))
+		}
+		for start := 0; start <= last; start++ {
+			want := printedFrom(0)
+			if start >= body {
+				split := strings.Count(transcript[body:start], "\n")
+				if transcript[start-1] != '\n' {
+					split++
+				}
+				want = printedFrom(split)
+			}
+			if obs := reason(phaseExitMarker + "1\n" + transcript[start:]); obs.FailedStep != tc.step || obs.Tail != want {
+				t.Fatalf("%s, cut at byte %d of %d: FailedStep, Tail = %q, %q; want %q, %q", tc.failed, start, len(transcript), obs.FailedStep, obs.Tail, tc.step, want)
+			}
+		}
 	}
 }
 

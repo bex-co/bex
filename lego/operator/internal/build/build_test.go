@@ -1893,7 +1893,7 @@ func TestNativeBuildFailureTailNamesTheCommand(t *testing.T) {
 	if err != nil {
 		t.Fatalf("EnsureBuild: %v", err)
 	}
-	if want := "0.098 marker\n------\nerror: build command 'echo marker; exit 3' exited with code 3"; obs.Tail != want {
+	if want := "marker\nerror: build command 'echo marker; exit 3' exited with code 3"; obs.Tail != want {
 		t.Errorf("Tail = %q, want %q", obs.Tail, want)
 	}
 }
@@ -1945,6 +1945,11 @@ error: build command 'echo compiling && exit 3' exited with code 3`
 error: failed to solve: process "/bin/sh -c make" did not complete successfully: exit code: 2`
 	if got, want := buildkitFailureSummary(docker), "0.087 compiling\nerror: failed to solve: process \"/bin/sh -c make\" did not complete successfully: exit code: 2"; got != want {
 		t.Errorf("Dockerfile RUN: got %q, want %q", got, want)
+	}
+	// So does one whose termination message kept only its tail, cut inside
+	// the summary's header (w41/033).
+	if got, want := buildkitFailureSummary(docker[strings.Index(docker, "RUN make:"):]), "0.087 compiling\nerror: failed to solve: process \"/bin/sh -c make\" did not complete successfully: exit code: 2"; got != want {
+		t.Errorf("Dockerfile RUN cut inside its header: got %q, want %q", got, want)
 	}
 	for _, keep := range []string{
 		"fatal: unable to access repo\nerror: git fetch failed",

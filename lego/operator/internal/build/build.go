@@ -1816,10 +1816,10 @@ func nativeCommandFailure(msg string) (rewritten, step string) {
 		if strings.TrimSpace(command) == "" {
 			// No build command ran (w6/m782): the step is bex's own
 			// preparation, which failureDetail names the build environment.
-			return "the build step exited with code " + parts[2]
+			return fmt.Sprintf(nativeEmptyStepVerdict, parts[2])
 		}
 		step = nativeBuildCommandStep
-		return fmt.Sprintf("build command '%s' exited with code %s", command, parts[2])
+		return fmt.Sprintf(nativeCommandVerdict, command, parts[2])
 	})
 	if step == nativePublishStep {
 		if missing := nativePublishMissingLine.FindStringSubmatch(msg); missing != nil {
@@ -1827,6 +1827,24 @@ func nativeCommandFailure(msg string) (rewritten, step string) {
 		}
 	}
 	return rewritten, step
+}
+
+// The verdicts nativeCommandFailure puts in place of BuildKit's on a native
+// RUN, formats of its exit: the build command's, or the step's when it had no
+// command (w6/m782). A failed install's is nativeStaticInstallVerdict.
+const (
+	nativeCommandVerdict   = "build command '%s' exited with code %s"
+	nativeEmptyStepVerdict = "the build step exited with code %s"
+)
+
+// nativeRunVerdict reports whether line is BuildKit's closing line on a native
+// RUN once nativeCommandFailure has put it in the tenant's terms.
+func nativeRunVerdict(line string) bool {
+	verdict, ok := strings.CutPrefix(line, "error: ")
+	return ok && slices.ContainsFunc([]string{nativeCommandVerdict, nativeEmptyStepVerdict, nativeStaticInstallVerdict}, func(format string) bool {
+		head, _, _ := strings.Cut(format, "%s")
+		return strings.HasPrefix(verdict, head)
+	})
 }
 
 // nativePublishMissingLine finds the publish check's line in a transcript;
@@ -1844,8 +1862,10 @@ const nativeCommandStep = "RUN build command '"
 var buildkitErrorLine = regexp.MustCompile(`^#[0-9]+ ERROR:`)
 
 // buildkitElapsed is the elapsed-seconds stamp BuildKit puts before each line a
-// step printed, in its progress and in its failure summary (`2.413 QA84`).
-var buildkitElapsed = regexp.MustCompile(`^[0-9]+\.[0-9]+ ?`)
+// step printed, in its progress and in its failure summary (`2.413 QA84`):
+// three decimals under 10 s, two under 100 s and one after (progressui's
+// trace.update), then a space. A line that opens with it is whole.
+var buildkitElapsed = regexp.MustCompile(`^(?:[0-9]\.[0-9]{3}|[0-9]{2}\.[0-9]{2}|[0-9]{3,}\.[0-9])(?: |$)`)
 
 // buildkitFailureSummary reduces a BuildKit plain-progress transcript of a
 // failed step to what a tenant needs, said once (w4/477): the failing
@@ -1853,8 +1873,10 @@ var buildkitElapsed = regexp.MustCompile(`^[0-9]+\.[0-9]+ ?`)
 // failure three times (the `#N ERROR:` progress line, the `------` block with
 // its `> [step]` header, the closing `error:` line) after every earlier
 // step's `#N DONE` bookkeeping, and the byte-tail would otherwise keep that
-// bookkeeping. Output without that shape (git, push, buildpack, an OOM kill
-// with no summary) is returned unchanged.
+// bookkeeping. A transcript the phase's share of the message cut after its
+// `#N ERROR:` line is read from what is left of the summary
+// (cutBuildkitSummary). Output without that shape (git, push, buildpack, an
+// OOM kill with no summary) is returned unchanged.
 func buildkitFailureSummary(msg string) string {
 	lines := strings.Split(strings.TrimSpace(msg), "\n")
 	var errAt, open, closing = -1, -1, -1
@@ -1870,13 +1892,18 @@ func buildkitFailureSummary(msg string) string {
 			}
 		}
 	}
-	if errAt < 0 || closing < 0 {
+	if errAt < 0 {
+		lines, open, closing = cutBuildkitSummary(msg)
+	}
+	if closing < 0 {
 		return msg
 	}
 	body := lines[open+1 : closing]
-	native := false
+	// The native RUN's verdict is nativeCommandFailure's, which a cut that
+	// took the step's header leaves in place.
+	native := nativeRunVerdict(lines[len(lines)-1])
 	if len(body) > 0 && strings.HasPrefix(strings.TrimSpace(body[0]), "> [") {
-		native = strings.Contains(body[0], "] "+nativeCommandStep) || strings.Contains(body[0], "] "+nativeEnvRunMount)
+		native = native || strings.Contains(body[0], "] "+nativeCommandStep) || strings.Contains(body[0], "] "+nativeEnvRunMount)
 		body = body[1:]
 	}
 	// A native build step's output as it printed it: `QA84`, not `2.413 QA84`
@@ -1893,6 +1920,39 @@ func buildkitFailureSummary(msg string) string {
 	}
 	out := append(append([]string{}, body...), lines[closing+1:]...)
 	return strings.TrimSpace(strings.Join(out, "\n"))
+}
+
+// cutBuildkitSummary finds BuildKit's failure summary in msg, a transcript
+// whose `#N ERROR:` line the phase's share of the pod's termination messages
+// cut off (w41/033): BuildKit prints a native step's whole process, bex's
+// env loader, install step and publish check around the command, in that
+// line, in the summary's `> [step]` header and in its verdict, and in a pod
+// of eight phases (1.5 KiB each) the cut often falls inside one of them.
+// msg's first line is what the cut left of a longer one, and lines start
+// after it, unless it opens with the stamp of a whole line of output. The
+// summary still ends them: its closing `------`, then the verdict, BuildKit's
+// last line. open is its opening `------`, or -1 when the cut took it, and
+// closing is -1 when lines end any other way.
+func cutBuildkitSummary(msg string) (lines []string, open, closing int) {
+	if first, rest, _ := strings.Cut(msg, "\n"); !buildkitElapsed.MatchString(first) {
+		msg = rest
+	}
+	lines = strings.Split(strings.TrimSpace(msg), "\n")
+	open, closing = -1, -1
+	if !strings.HasPrefix(lines[len(lines)-1], "error: ") {
+		return lines, open, closing
+	}
+	for i := len(lines) - 2; i >= 0; i-- {
+		if lines[i] != "------" {
+			continue
+		}
+		if closing >= 0 {
+			open = i
+			break
+		}
+		closing = i
+	}
+	return lines, open, closing
 }
 
 // jobNameLabel is the label the Job controller stamps on every pod it creates.
