@@ -1,0 +1,459 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Tian Pan <puncsky@gmail.com>
+Date: Sat, 26 Dec 2026 04:30:00 -0800
+Subject: [PATCH 5/5] middlewares/compress: give an answer the app encoded
+ Cloudflare's Vary, and a 204 Render's proxy's Brotli
+
+Render's proxy passes an answer the app encoded on as it came, with no
+Vary of its own, and Render's edge, Cloudflare, adds accept-encoding,
+in lower case, to the Vary of every such answer but a HEAD's, whatever
+its type (an image and a byte stream too) and whatever the request
+named, unless its Vary lists accept-encoding or "*" already: after the
+app's values, or as a field of its own, which Cloudflare writes after
+the app's fields, when the app sent none (httpbin-1.onrender.com's
+/gzip and /deflate, go-httpbin.onrender.com's /gzip and
+/response-headers with a Content-Encoding of gzip, deflate, br, zstd,
+identity or one it does not know, 2026-12-26, bex w8-routine/528,
+docs/render-artifacts/edge-headers.md). Render's proxy compresses every
+answer of a type it compresses with Brotli for Cloudflare, which asks
+for it on every request, and a 204, with no body for Cloudflare to
+decode, reads its Content-Encoding: br whatever the client named, to a
+HEAD too. The middleware listed the Accept-Encoding of the answer's
+type in an answer the app encoded, and a 204 passed on as the app wrote
+it.
+
+The proxy now marks an app's answer that came with a content coding
+under the Header key "Edge Encoded": the app's Content-Encoding passed
+on, and the gzip the transport asked for, for a request that named no
+encoding, and decoded, as Cloudflare decodes it for a client that does
+not take it. The key holds a space, so no app's answer can carry it,
+and Go's writers drop it. varyWriter gives a marked answer
+Cloudflare's accept-encoding in place of the type's Accept-Encoding,
+under the key "vary" when the app sent no Vary, which no app's answer
+can carry since Go's client canonicalizes every field name it reads,
+and which bex's Go writes after the app's fields (patches/0017). It
+gives a 204 of a type the middleware compresses Content-Encoding: br.
+---
+ pkg/middlewares/compress/compress.go   |   7 +-
+ pkg/middlewares/compress/vary.go       |  62 +++++++++++---
+ pkg/middlewares/compress/vary_test.go  | 114 ++++++++++++++++++++++++-
+ pkg/proxy/httputil/edgeencoded_test.go |  83 ++++++++++++++++++
+ pkg/proxy/httputil/proxy.go            |  28 ++++++
+ 5 files changed, 279 insertions(+), 15 deletions(-)
+ create mode 100644 pkg/proxy/httputil/edgeencoded_test.go
+
+diff --git a/pkg/middlewares/compress/compress.go b/pkg/middlewares/compress/compress.go
+index 9457c3b4..e02e9d6e 100644
+--- a/pkg/middlewares/compress/compress.go
++++ b/pkg/middlewares/compress/compress.go
+@@ -133,9 +133,10 @@ func (c *compress) ServeHTTP(rw http.ResponseWriter, req *http.Request) {
+ 	logger := middlewares.GetLogger(req.Context(), c.name, typeName)
+ 
+ 	// bex: every answer's Vary is its type's, whichever way it goes
+-	// (w8-routine/522).
+-	vw := newVaryWriter(rw, c.compressible)
+-	defer vw.setVary()
++	// (w8-routine/522), or Cloudflare's when the app encoded it
++	// (w8-routine/528).
++	vw := newVaryWriter(rw, c.compressible, req.Method == http.MethodHead)
++	defer vw.setVary(http.StatusOK)
+ 	rw = vw
+ 
+ 	if req.Method == http.MethodHead {
+diff --git a/pkg/middlewares/compress/vary.go b/pkg/middlewares/compress/vary.go
+index 38be6c07..03f970c6 100644
+--- a/pkg/middlewares/compress/vary.go
++++ b/pkg/middlewares/compress/vary.go
+@@ -7,6 +7,8 @@ import (
+ 	"net/http"
+ 	"slices"
+ 	"sync"
++
++	"golang.org/x/net/http/httpguts"
+ )
+ 
+ // bex (w8-routine/522): Render's proxy lists Accept-Encoding in the Vary of
+@@ -22,18 +24,44 @@ import (
+ // Accept-Encoding to the Vary of an answer of a type the middleware
+ // compresses, and of one with no type that a handler encoded, which the
+ // gzip handler does once it sniffs text in its body.
++//
++// bex (w8-routine/528): Render's proxy compresses every such answer with
++// Brotli for Cloudflare, which asks for it on every request, and Cloudflare
++// decodes it for a client that does not take Brotli; a 204, with no body to
++// decode, reads its Content-Encoding: br whatever the client named
++// (httpbin-1.onrender.com and go-httpbin.onrender.com, 2026-12-26), and
++// varyWriter gives it that. An answer the app encoded, which the proxy marks
++// (edgeEncodedKey), Render's proxy passes on as it came, with no Vary of its
++// own, and Cloudflare adds accept-encoding, in lower case, to the Vary of one
++// that is not a HEAD's, whatever its type, unless its Vary lists
++// accept-encoding or "*" already: as a line after the app's, or as a field
++// of its own, which Cloudflare writes after the app's fields, when the app
++// sent none (cloudflareVaryKey).
+ type varyWriter struct {
+ 	http.ResponseWriter
+ 
+ 	compressible func(mediaType string) bool
++	head         bool
+ 	// handlerVary is where the encoding handler's value sits in Vary, -1
+ 	// when no handler took the request.
+ 	handlerVary int
+ 	once        sync.Once
+ }
+ 
+-func newVaryWriter(rw http.ResponseWriter, compressible func(string) bool) *varyWriter {
+-	return &varyWriter{ResponseWriter: rw, compressible: compressible, handlerVary: -1}
++const (
++	// edgeEncodedKey is the key under which bex's proxy marks an answer the
++	// app encoded (pkg/proxy/httputil, bex w8-routine/528).
++	edgeEncodedKey = "Edge Encoded"
++	// cloudflareVaryKey is the key of the Vary field Cloudflare adds of its
++	// own, in the spelling Cloudflare writes it, which Go's server writes
++	// after the app's fields: no app's answer can carry a key Go's client
++	// did not canonicalize.
++	cloudflareVaryKey = "vary"
++	cloudflareVary    = "accept-encoding"
++)
++
++func newVaryWriter(rw http.ResponseWriter, compressible func(string) bool, head bool) *varyWriter {
++	return &varyWriter{ResponseWriter: rw, compressible: compressible, head: head, handlerVary: -1}
+ }
+ 
+ // handled marks the request as taken by an encoding handler, which adds
+@@ -42,19 +70,31 @@ func (w *varyWriter) handled() {
+ 	w.handlerVary = len(w.ResponseWriter.Header()[vary])
+ }
+ 
+-// setVary gives the answer its Vary, once, before its header is written.
+-func (w *varyWriter) setVary() {
+-	w.once.Do(w.vary)
++// setVary gives the answer with code its Vary, once, before its header is
++// written.
++func (w *varyWriter) setVary(code int) {
++	w.once.Do(func() { w.vary(code) })
+ }
+ 
+-func (w *varyWriter) vary() {
++func (w *varyWriter) vary(code int) {
+ 	h := w.ResponseWriter.Header()
+ 	values := slices.Clone(h[vary])
+ 	if i := w.handlerVary; i >= 0 && i < len(values) && values[i] == acceptEncoding {
+ 		values = slices.Delete(values, i, i+1)
+ 	}
+-	if w.varies(h) {
++	if _, encoded := h[edgeEncodedKey]; encoded {
++		if !w.head && !httpguts.HeaderValuesContainsToken(values, cloudflareVary) && !httpguts.HeaderValuesContainsToken(values, "*") {
++			if len(values) == 0 {
++				h[cloudflareVaryKey] = []string{cloudflareVary}
++			} else {
++				values = append(values, cloudflareVary)
++			}
++		}
++	} else if w.varies(h) {
+ 		values = append(values, acceptEncoding)
++		if code == http.StatusNoContent && h.Get(contentEncoding) == "" {
++			h.Set(contentEncoding, brotliName)
++		}
+ 	}
+ 	if len(values) == 0 {
+ 		delete(h, vary)
+@@ -80,18 +120,18 @@ func (w *varyWriter) WriteHeader(code int) {
+ 		w.ResponseWriter.WriteHeader(code)
+ 		return
+ 	}
+-	w.setVary()
++	w.setVary(code)
+ 	w.ResponseWriter.WriteHeader(code)
+ }
+ 
+ func (w *varyWriter) Write(p []byte) (int, error) {
+-	w.setVary()
++	w.setVary(http.StatusOK)
+ 	return w.ResponseWriter.Write(p)
+ }
+ 
+ // FlushError writes the header, with its Vary, if nothing has yet.
+ func (w *varyWriter) FlushError() error {
+-	w.setVary()
++	w.setVary(http.StatusOK)
+ 	return http.NewResponseController(w.ResponseWriter).Flush()
+ }
+ 
+@@ -102,7 +142,7 @@ func (w *varyWriter) Flush() {
+ // Hijack takes the encoding handler's value out before the connection is
+ // handed over: an upgrade's 101 has no type.
+ func (w *varyWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+-	w.setVary()
++	w.setVary(http.StatusSwitchingProtocols)
+ 	return http.NewResponseController(w.ResponseWriter).Hijack()
+ }
+ 
+diff --git a/pkg/middlewares/compress/vary_test.go b/pkg/middlewares/compress/vary_test.go
+index 12c9832f..9074d77d 100644
+--- a/pkg/middlewares/compress/vary_test.go
++++ b/pkg/middlewares/compress/vary_test.go
+@@ -7,6 +7,7 @@ import (
+ 	"net"
+ 	"net/http"
+ 	"net/http/httptest"
++	"slices"
+ 	"strings"
+ 	"testing"
+ 
+@@ -51,7 +52,14 @@ func TestVaryByType(t *testing.T) {
+ 		{desc: "text, gzip refused", acceptEncoding: "gzip;q=0", contentType: "text/plain", body: text, wantVary: []string{acceptEncoding}},
+ 		{desc: "text, HEAD", method: http.MethodHead, acceptEncoding: "gzip", contentType: "text/html", wantVary: []string{acceptEncoding}},
+ 		{desc: "text under the floor", acceptEncoding: "gzip", contentType: "text/plain", status: http.StatusTeapot, body: "I'm a teapot", wantVary: []string{acceptEncoding}},
+-		{desc: "text, an empty 204", acceptEncoding: "gzip", contentType: "text/html; charset=utf-8", status: http.StatusNoContent, wantVary: []string{acceptEncoding}},
++		// Render's proxy marks a 204 of a type it compresses with its Brotli,
++		// with no body for Cloudflare to decode (w8-routine/528).
++		{desc: "text, an empty 204", acceptEncoding: "gzip", contentType: "text/html; charset=utf-8", status: http.StatusNoContent, wantEncoding: brotliName, wantVary: []string{acceptEncoding}},
++		{desc: "text, a 204, no Accept-Encoding", contentType: "text/plain; charset=utf-8", status: http.StatusNoContent, wantEncoding: brotliName, wantVary: []string{acceptEncoding}},
++		{desc: "text, a HEAD's 204", method: http.MethodHead, contentType: "text/html; charset=utf-8", status: http.StatusNoContent, wantEncoding: brotliName, wantVary: []string{acceptEncoding}},
++		{desc: "an image, a 204", acceptEncoding: "gzip", contentType: "image/png", status: http.StatusNoContent},
++		{desc: "no type, a 204", acceptEncoding: "gzip", status: http.StatusNoContent},
++		{desc: "text, an empty 200", acceptEncoding: "gzip", contentType: "text/html; charset=utf-8", status: http.StatusOK, wantVary: []string{acceptEncoding}},
+ 		{desc: "text, an empty 500", contentType: "text/html; charset=utf-8", status: http.StatusInternalServerError, wantVary: []string{acceptEncoding}},
+ 		{desc: "an image", acceptEncoding: "gzip", contentType: "image/png", body: text},
+ 		{desc: "an image, no Accept-Encoding", contentType: "image/png", body: text},
+@@ -192,3 +200,107 @@ func TestVaryUpgrade(t *testing.T) {
+ 	assert.Equal(t, http.StatusSwitchingProtocols, resp.StatusCode)
+ 	assert.Empty(t, resp.Header.Values(vary))
+ }
++
++// TestVaryOfAnAnswerTheAppEncoded pins the Vary of an answer the app encoded,
++// which bex's proxy marks, as Render's hosts gave it on 2026-12-26 (bex
++// w8-routine/528, httpbin-1.onrender.com's /gzip and /deflate,
++// go-httpbin.onrender.com's /gzip and /response-headers): Render's proxy
++// adds none, and Cloudflare adds accept-encoding, in lower case, whatever
++// the type and whatever the request named, to the Vary of every answer but
++// a HEAD's, unless the app's lists accept-encoding or "*": after the app's
++// values, or under a key of its own, the field Cloudflare writes after the
++// app's, when the app sent none.
++func TestVaryOfAnAnswerTheAppEncoded(t *testing.T) {
++	text := strings.Repeat("bex vary probe line\n", 20)
++	testCases := []struct {
++		desc           string
++		method         string
++		acceptEncoding string
++		contentType    string
++		appEncoding    string
++		vary           []string
++		status         int
++		wantEncoding   string
++		wantVary       []string
++		wantOwnField   bool
++	}{
++		{desc: "gzip, to a client that takes it", acceptEncoding: "gzip", contentType: "application/json", appEncoding: gzipName, wantEncoding: gzipName, wantVary: []string{cloudflareVary}, wantOwnField: true},
++		{desc: "decoded by the proxy, no Accept-Encoding", contentType: "application/json", wantVary: []string{cloudflareVary}, wantOwnField: true},
++		{desc: "gzip, to a client that takes Brotli", acceptEncoding: "br", contentType: "application/json", appEncoding: gzipName, wantEncoding: gzipName, wantVary: []string{cloudflareVary}, wantOwnField: true},
++		{desc: "deflate", acceptEncoding: "gzip, deflate", contentType: "application/json", appEncoding: "deflate", wantEncoding: "deflate", wantVary: []string{cloudflareVary}, wantOwnField: true},
++		{desc: "identity", acceptEncoding: "gzip", contentType: "application/json", appEncoding: "identity", wantEncoding: "identity", wantVary: []string{cloudflareVary}, wantOwnField: true},
++		{desc: "an image", acceptEncoding: "gzip", contentType: "image/png", appEncoding: gzipName, wantEncoding: gzipName, wantVary: []string{cloudflareVary}, wantOwnField: true},
++		{desc: "a byte stream", acceptEncoding: "gzip", contentType: "application/octet-stream", appEncoding: gzipName, wantEncoding: gzipName, wantVary: []string{cloudflareVary}, wantOwnField: true},
++		{desc: "no type", acceptEncoding: "gzip", appEncoding: gzipName, wantEncoding: gzipName, wantVary: []string{cloudflareVary}, wantOwnField: true},
++		{desc: "the app's Vary", acceptEncoding: "gzip", contentType: "application/json", appEncoding: gzipName, vary: []string{"Origin"}, wantEncoding: gzipName, wantVary: []string{"Origin", cloudflareVary}},
++		{desc: "the app's Accept-Encoding", acceptEncoding: "gzip", contentType: "application/json", appEncoding: gzipName, vary: []string{acceptEncoding}, wantEncoding: gzipName, wantVary: []string{acceptEncoding}},
++		{desc: "the app's accept-encoding", acceptEncoding: "gzip", contentType: "application/json", appEncoding: gzipName, vary: []string{cloudflareVary}, wantEncoding: gzipName, wantVary: []string{cloudflareVary}},
++		{desc: "the app's Accept-Encoding in a list", acceptEncoding: "gzip", contentType: "application/json", appEncoding: gzipName, vary: []string{"Origin, Accept-Encoding"}, wantEncoding: gzipName, wantVary: []string{"Origin, Accept-Encoding"}},
++		{desc: "the app's *", acceptEncoding: "gzip", contentType: "application/json", appEncoding: gzipName, vary: []string{"*"}, wantEncoding: gzipName, wantVary: []string{"*"}},
++		{desc: "HEAD", method: http.MethodHead, acceptEncoding: "gzip", contentType: "application/json", appEncoding: gzipName, wantEncoding: gzipName},
++		{desc: "HEAD, the app's Vary", method: http.MethodHead, acceptEncoding: "gzip", contentType: "application/json", appEncoding: gzipName, vary: []string{"Origin"}, wantEncoding: gzipName, wantVary: []string{"Origin"}},
++		{desc: "a 204 the app encoded", acceptEncoding: "gzip", contentType: "text/html", appEncoding: gzipName, status: http.StatusNoContent, wantEncoding: gzipName, wantVary: []string{cloudflareVary}, wantOwnField: true},
++	}
++
++	for _, test := range testCases {
++		t.Run(test.desc, func(t *testing.T) {
++			t.Parallel()
++
++			next := http.HandlerFunc(func(rw http.ResponseWriter, _ *http.Request) {
++				// As bex's proxy gives the app's answer on.
++				h := rw.Header()
++				h[edgeEncodedKey] = []string{cmp.Or(test.appEncoding, gzipName)}
++				if test.contentType != "" {
++					h.Set(contentType, test.contentType)
++				}
++				if test.appEncoding != "" {
++					h.Set(contentEncoding, test.appEncoding)
++				}
++				for _, v := range test.vary {
++					h.Add(vary, v)
++				}
++				rw.WriteHeader(cmp.Or(test.status, http.StatusOK))
++				if test.status != http.StatusNoContent {
++					_, _ = io.WriteString(rw, text)
++				}
++			})
++			handler, err := New(t.Context(), next, bexEdgeCompress, "testing")
++			require.NoError(t, err)
++
++			// What the handler leaves for Go's server to write.
++			rec := httptest.NewRecorder()
++			req := httptest.NewRequest(cmp.Or(test.method, http.MethodGet), "/", nil)
++			if test.acceptEncoding != "" {
++				req.Header.Set(acceptEncoding, test.acceptEncoding)
++			}
++			contenttype.DisableAutoDetection(handler).ServeHTTP(rec, req)
++
++			h := rec.Result().Header
++			assert.Equal(t, test.wantEncoding, h.Get(contentEncoding))
++			assert.Equal(t, test.wantVary, slices.Concat(h[vary], h[cloudflareVaryKey]))
++			if test.wantOwnField {
++				assert.Empty(t, h[vary])
++				assert.Equal(t, []string{cloudflareVary}, h[cloudflareVaryKey])
++			} else {
++				assert.Empty(t, h[cloudflareVaryKey])
++			}
++			if test.status != http.StatusNoContent {
++				assert.Equal(t, text, rec.Body.String(), "the app's body as it came")
++			}
++
++			// As a client reads it.
++			server := httptest.NewServer(contenttype.DisableAutoDetection(handler))
++			t.Cleanup(server.Close)
++			creq := testhelpers.MustNewRequest(cmp.Or(test.method, http.MethodGet), server.URL, nil)
++			if test.acceptEncoding != "" {
++				creq.Header.Set(acceptEncoding, test.acceptEncoding)
++			}
++			resp, err := (&http.Transport{DisableCompression: true}).RoundTrip(creq)
++			require.NoError(t, err)
++			t.Cleanup(func() { _ = resp.Body.Close() })
++			assert.Equal(t, test.wantEncoding, resp.Header.Get(contentEncoding))
++			assert.Equal(t, test.wantVary, resp.Header.Values(vary))
++			assert.Empty(t, resp.Header.Values(edgeEncodedKey))
++		})
++	}
++}
+diff --git a/pkg/proxy/httputil/edgeencoded_test.go b/pkg/proxy/httputil/edgeencoded_test.go
+new file mode 100644
+index 00000000..aa5bce98
+--- /dev/null
++++ b/pkg/proxy/httputil/edgeencoded_test.go
+@@ -0,0 +1,83 @@
++package httputil
++
++import (
++	"compress/gzip"
++	"io"
++	"net/http"
++	"net/http/httptest"
++	"net/url"
++	"strings"
++	"testing"
++
++	"github.com/stretchr/testify/assert"
++	"github.com/stretchr/testify/require"
++)
++
++// TestProxyMarksAnAnswerTheAppEncoded: the proxy marks an app's answer that
++// came with a content coding under edgeEncodedKey, for the compress
++// middleware's Vary and Go's server's header order (bex w8-routine/528): the
++// app's Content-Encoding passed on, and the gzip the transport asked for, for
++// a request that named no encoding, and decoded, as Render's edge asks every
++// app for its encodings and decodes the answer for a client that does not
++// take them. An answer with no coding carries no mark.
++func TestProxyMarksAnAnswerTheAppEncoded(t *testing.T) {
++	const doc = `{"gzipped": true}`
++	backend := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, req *http.Request) {
++		rw.Header().Set("Content-Type", "application/json")
++		gzipped := req.URL.Path == "/gzip" ||
++			req.URL.Path == "/negotiated" && strings.Contains(req.Header.Get("Accept-Encoding"), "gzip")
++		switch {
++		case gzipped:
++			// httpbin's /gzip encodes whatever the request named.
++			rw.Header().Set("Content-Encoding", "gzip")
++			gz := gzip.NewWriter(rw)
++			_, _ = io.WriteString(gz, doc)
++			_ = gz.Close()
++		case req.URL.Path == "/identity":
++			rw.Header().Set("Content-Encoding", "identity")
++			_, _ = io.WriteString(rw, doc)
++		default:
++			_, _ = io.WriteString(rw, doc)
++		}
++	}))
++	t.Cleanup(backend.Close)
++	backendURL, err := url.Parse(backend.URL)
++	require.NoError(t, err)
++	proxy := buildSingleHostProxy(backendURL, true, false, 0, http.DefaultTransport, newBufferPool())
++
++	testCases := []struct {
++		desc, path, acceptEncoding string
++		wantMark, wantEncoding     string
++	}{
++		{desc: "gzip, to a client that takes it", path: "/gzip", acceptEncoding: "gzip", wantMark: "gzip", wantEncoding: "gzip"},
++		{desc: "gzip, decoded for a client that names no encoding", path: "/gzip", wantMark: "gzip"},
++		{desc: "gzip the proxy asked for, decoded", path: "/negotiated", wantMark: "gzip"},
++		{desc: "gzip, to a client that takes only Brotli", path: "/gzip", acceptEncoding: "br", wantMark: "gzip", wantEncoding: "gzip"},
++		{desc: "identity", path: "/identity", acceptEncoding: "gzip", wantMark: "identity", wantEncoding: "identity"},
++		{desc: "no coding", path: "/plain", acceptEncoding: "gzip"},
++		{desc: "no coding, no Accept-Encoding", path: "/plain"},
++		{desc: "a coding the client did not get", path: "/negotiated", acceptEncoding: "br"},
++	}
++	for _, test := range testCases {
++		t.Run(test.desc, func(t *testing.T) {
++			req := httptest.NewRequest(http.MethodGet, "http://probe.onbex.co"+test.path, http.NoBody)
++			if test.acceptEncoding != "" {
++				req.Header.Set("Accept-Encoding", test.acceptEncoding)
++			}
++			rec := httptest.NewRecorder()
++			proxy.ServeHTTP(rec, req)
++
++			require.Equal(t, http.StatusOK, rec.Code)
++			h := rec.Result().Header
++			if test.wantMark == "" {
++				assert.NotContains(t, h, edgeEncodedKey)
++			} else {
++				assert.Equal(t, []string{test.wantMark}, h[edgeEncodedKey])
++			}
++			assert.Equal(t, test.wantEncoding, h.Get("Content-Encoding"))
++			if test.wantEncoding != "gzip" {
++				assert.Equal(t, doc, rec.Body.String())
++			}
++		})
++	}
++}
+diff --git a/pkg/proxy/httputil/proxy.go b/pkg/proxy/httputil/proxy.go
+index a56960b4..806d8d90 100644
+--- a/pkg/proxy/httputil/proxy.go
++++ b/pkg/proxy/httputil/proxy.go
+@@ -59,11 +59,39 @@ func buildSingleHostProxy(target *url.URL, passHostHeader bool, preservePath boo
+ 		BufferPool:    bufferPool,
+ 		ErrorLog:      stdlog.New(logs.NoLevel(log.Logger, zerolog.DebugLevel), "", 0),
+ 		ErrorHandler:  ErrorHandler,
++		// bex: the edge reads an answer the app encoded as Render's does
++		// (w8-routine/528).
++		ModifyResponse: markEncoded,
+ 	}
+ 
+ 	return newH2CUpgradeHandler(proxy)
+ }
+ 
++// edgeEncodedKey is the Header key under which the proxy marks an app's
++// answer that came with a content coding, for the compress middleware,
++// which gives it Cloudflare's Vary in place of Render's proxy's, and for
++// Go's server, which writes its header in Cloudflare's order (bex
++// w8-routine/528, docs/render-artifacts/edge-headers.md § An answer's
++// Vary). A field name holds no space, so no app's answer can carry the
++// key, and Go's writers drop it.
++const edgeEncodedKey = "Edge Encoded"
++
++// markEncoded marks an answer the app encoded: one that carries its
++// Content-Encoding, and one the transport decoded after it asked the app
++// for gzip itself, for a request that named no encoding, as Render's edge,
++// Cloudflare, asks every app for its encodings and decodes an answer for a
++// client that does not take them.
++func markEncoded(res *http.Response) error {
++	coding := res.Header.Get("Content-Encoding")
++	if res.Uncompressed {
++		coding = "gzip"
++	}
++	if coding != "" {
++		res.Header[edgeEncodedKey] = []string{coding}
++	}
++	return nil
++}
++
+ func rewriteRequestBuilder(target *url.URL, passHostHeader bool, preservePath bool) func(*httputil.ProxyRequest) {
+ 	return func(pr *httputil.ProxyRequest) {
+ 		copyForwardedHeader(pr.Out.Header, pr.In.Header)

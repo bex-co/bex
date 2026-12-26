@@ -1,0 +1,238 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Tian Pan <puncsky@gmail.com>
+Date: Sat, 26 Dec 2026 04:30:00 -0800
+Subject: [PATCH 17/17] net/http: write an answer's vary as Render's edge
+ writes it
+
+Render's hosts write every vary field line of an HTTP/1.1 answer with
+its name in lower case, the app's own included, as Render's proxy sends
+an app's fields and Cloudflare its own. To an answer the app encoded,
+which Render's proxy passes on as it came with no Vary of its own,
+Cloudflare adds accept-encoding, in lower case: after the app's Vary
+values, or, when the app sent none, as a field of its own that it
+writes after the origin's fields. It passes such an answer on as it
+came to a client that takes its coding, the app's Content-Encoding
+among the origin's fields and cf-cache-status after them, and decodes
+it for one that does not (httpbin-1.onrender.com's /gzip and /deflate,
+go-httpbin.onrender.com's /gzip and /response-headers, 2026-12-26, bex
+w8-routine/528, docs/render-artifacts/edge-headers.md).
+
+writeEdgeHeader now spells Vary "vary" in every answer it writes in
+Cloudflare's order, and writes the Header key "vary", under which bex's
+edge gives the Vary Cloudflare adds of its own (traefik-patches/0005),
+after the origin's fields, ahead of cf-cache-status or of the
+Content-Encoding Cloudflare writes. Go's client canonicalizes every
+field name of an answer it reads, so no app's answer can carry that
+key. An answer bex's proxy marks as one the app encoded, under the key
+"Edge Encoded", which holds a space, so that no client or app can send
+it and no writer sends it on, reads as decoded when it no longer
+carries a Content-Encoding, as bex's proxy decodes the gzip it asked
+the app for itself, and as passed on as it came otherwise. An answer of
+Cloudflare's own keeps the spelling its Handler lists.
+---
+ src/net/http/edgeorder.go      | 50 +++++++++++++++++++------
+ src/net/http/edgeorder_test.go | 68 +++++++++++++++++++++++++++-------
+ 2 files changed, 93 insertions(+), 25 deletions(-)
+
+diff --git a/src/net/http/edgeorder.go b/src/net/http/edgeorder.go
+index ed682355..870e7eea 100644
+--- a/src/net/http/edgeorder.go
++++ b/src/net/http/edgeorder.go
+@@ -30,9 +30,28 @@ const edgeOrderKey = "Edge Order"
+ // (docs/render-artifacts/edge-headers.md § The order of an answer's header).
+ var edgeLead = [...]string{"Date", "Content-Type", "Content-Length", "Transfer-Encoding", "Connection"}
+ 
+-// edgeSpelling is how Cloudflare spells the fields it adds itself, wherever
+-// it writes them.
+-var edgeSpelling = map[string]string{"Cf-Cache-Status": "cf-cache-status", "Cf-Ray": "CF-RAY"}
++// edgeSpelling is how Render's hosts spell a field wherever they write it,
++// in place of Go's canonical key: Cloudflare's own as Cloudflare spells them,
++// and vary in lower case, as Render's proxy sends an app's Vary and
++// Cloudflare its own (bex w8-routine/528).
++var edgeSpelling = map[string]string{"Cf-Cache-Status": "cf-cache-status", "Cf-Ray": "CF-RAY", "Vary": "vary"}
++
++// edgeOwnVaryKey is the Header key under which bex's edge gives an answer the
++// app encoded the Vary Cloudflare adds to it when the app sent none
++// (traefik-patches/0005), in the spelling Cloudflare writes it. Cloudflare
++// writes that field after the origin's. Go's client canonicalizes every
++// field name of an answer it reads, so no app's answer can carry the key
++// (bex w8-routine/528).
++const edgeOwnVaryKey = "vary"
++
++// edgeEncodedKey is the Header key under which bex's edge marks an app's
++// answer that came with a content coding (traefik-patches/0005): its own
++// Content-Encoding, passed on, or the gzip bex's proxy asked for and decoded
++// itself. Render's proxy passes such an answer on as it came, and Cloudflare
++// decodes it for a client that does not take its coding. Like edgeOrderKey
++// the key holds a space, so no client or app can send it and no writer sends
++// it on (bex w8-routine/528).
++const edgeEncodedKey = "Edge Encoded"
+ 
+ // writeEdgeHeader writes an HTTP/1.x answer's header fields, h less exclude
+ // and the fields the server adds (extra), in the order Render's hosts write
+@@ -45,8 +64,10 @@ var edgeSpelling = map[string]string{"Cf-Cache-Status": "cf-cache-status", "Cf-R
+ // among the origin's, and its cf-cache-status there too when Cloudflare
+ // decodes its body (transcoded), whose Content-Encoding then comes last,
+ // Cloudflare's own; otherwise cf-cache-status follows the origin's fields.
+-// Any other answer, Cloudflare's or Render's own, ends with cf-cache-status
+-// and Server. CF-RAY ends every one.
++// The Vary Cloudflare adds of its own to an answer the app encoded
++// (edgeOwnVaryKey) follows them too, ahead of both. Any other answer,
++// Cloudflare's or Render's own, ends with cf-cache-status and Server.
++// CF-RAY ends every one.
+ func writeEdgeHeader(bw *bufio.Writer, h Header, exclude map[string]bool, extra extraHeader, transcoded bool) {
+ 	fields := make([]edgeField, 0, len(h)+3)
+ 	for k, vv := range h {
+@@ -122,10 +143,10 @@ func writeEdgeHeader(bw *bufio.Writer, h Header, exclude map[string]bool, extra
+ 
+ // The fields Cloudflare writes after the origin's: an answer through
+ // Render's proxy whose body it decodes, one it passes on as it came, and any
+-// other.
++// other. The Vary Cloudflare adds to an answer the app encoded comes first.
+ var (
+-	edgeLastTranscoded = []string{"Content-Encoding", "Cf-Ray"}
+-	edgeLastPassedOn   = []string{"Cf-Cache-Status", "Cf-Ray"}
++	edgeLastTranscoded = []string{edgeOwnVaryKey, "Content-Encoding", "Cf-Ray"}
++	edgeLastPassedOn   = []string{edgeOwnVaryKey, "Cf-Cache-Status", "Cf-Ray"}
+ 	edgeLastFields     = []string{"Cf-Cache-Status", "Server", "Cf-Ray"}
+ )
+ 
+@@ -179,12 +200,19 @@ func writeEdgeField(bw *bufio.Writer, name string, values []string) {
+ // Accept-Encoding, with Brotli, and Cloudflare decodes it for a client that
+ // does not take Brotli (takesBrotli), gzipping it again for one that takes
+ // gzip. A body-less answer, HEAD's, a 204's and a 304's, has nothing to
+-// decode (bex w8-routine/526).
++// decode (bex w8-routine/526). An answer the app encoded (edgeEncodedKey)
++// Render's proxy passes on as it came, and Cloudflare decodes it for a
++// client that does not take its coding, as bex's proxy decoded it when it
++// asked the app for gzip itself, so it no longer carries a Content-Encoding
++// (bex w8-routine/528).
+ func edgeTranscodes(h Header, code int, isHEAD, takesBrotli bool) bool {
+-	if takesBrotli || isHEAD || !bodyAllowedForStatus(code) {
++	if isHEAD || !bodyAllowedForStatus(code) {
+ 		return false
+ 	}
+-	return slices.ContainsFunc(h["Vary"], func(v string) bool { return hasToken(v, "accept-encoding") })
++	if _, encoded := h[edgeEncodedKey]; encoded {
++		return h.get("Content-Encoding") == ""
++	}
++	return !takesBrotli && slices.ContainsFunc(h["Vary"], func(v string) bool { return hasToken(v, "accept-encoding") })
+ }
+ 
+ // edgeTakesBrotli reports whether a request's Accept-Encoding values name
+diff --git a/src/net/http/edgeorder_test.go b/src/net/http/edgeorder_test.go
+index 5e965c9b..f0f5fe98 100644
+--- a/src/net/http/edgeorder_test.go
++++ b/src/net/http/edgeorder_test.go
+@@ -24,7 +24,9 @@ import (
+ // there too when Cloudflare decodes its body; an answer of Cloudflare's own
+ // ends with cf-cache-status, Server and CF-RAY, and one whose Handler lists
+ // its fields under the key "Edge Order", which no field can have, reads
+-// them in that order.
++// them in that order. Every vary line reads its name in lower case, and the
++// one Cloudflare adds to an answer the app encoded follows the app's fields
++// when the app sent none (bex w8-routine/528).
+ func TestEdgeWritesHeaderInCloudflaresOrder(t *testing.T) {
+ 	l := edgeReadListeners[0]
+ 	addr := edgeReadServer(t, l, HandlerFunc(func(w ResponseWriter, r *Request) {
+@@ -53,6 +55,19 @@ func TestEdgeWritesHeaderInCloudflaresOrder(t *testing.T) {
+ 			h.Set("Content-Encoding", "gzip")
+ 		case "/png":
+ 			h.Set("Content-Type", "image/png")
++		// An answer the app encoded, as bex's edge gives it on: marked, and
++		// with the Vary Cloudflare adds, of its own or after the app's.
++		case "/app-gzip", "/app-decoded", "/app-gzip-vary":
++			h.Set("Content-Type", "application/json")
++			h["Edge Encoded"] = []string{"gzip"}
++			if r.URL.Path != "/app-decoded" {
++				h.Set("Content-Encoding", "gzip")
++			}
++			if r.URL.Path == "/app-gzip-vary" {
++				h["Vary"] = []string{"Origin", "accept-encoding"}
++			} else {
++				h["vary"] = []string{"accept-encoding"}
++			}
+ 		case "/204":
+ 			h.Set("Vary", "Accept-Encoding")
+ 			w.WriteHeader(StatusNoContent)
+@@ -95,33 +110,49 @@ func TestEdgeWritesHeaderInCloudflaresOrder(t *testing.T) {
+ 		// client that names no encoding, and its cf-cache-status then sits
+ 		// among the app's fields.
+ 		{"a type Render's proxy compresses", "GET /json HTTP/1.1",
+-			slices.Concat([]string{"Date", "Content-Type", "Content-Length", "Connection"}, app("cf-cache-status"), sorted, []string{"Vary", "X-Render-Origin-Server", "X-Zeta", "CF-RAY"})},
++			slices.Concat([]string{"Date", "Content-Type", "Content-Length", "Connection"}, app("cf-cache-status"), sorted, []string{"vary", "X-Render-Origin-Server", "X-Zeta", "CF-RAY"})},
+ 		// with Accept-Encoding: gzip Cloudflare gzips it again: its own
+ 		// Content-Encoding comes last.
+ 		{"a type Render's proxy compresses, gzipped for the client", "GET /gzip HTTP/1.1\r\nAccept-Encoding: gzip",
+-			slices.Concat([]string{"Date", "Content-Type", "Content-Length", "Connection"}, app("cf-cache-status"), sorted, []string{"Vary", "X-Render-Origin-Server", "X-Zeta", "Content-Encoding", "CF-RAY"})},
++			slices.Concat([]string{"Date", "Content-Type", "Content-Length", "Connection"}, app("cf-cache-status"), sorted, []string{"vary", "X-Render-Origin-Server", "X-Zeta", "Content-Encoding", "CF-RAY"})},
+ 		// a browser's Accept-Encoding takes Render's Brotli as it came: the
+ 		// app's Content-Encoding sits among its fields and cf-cache-status
+ 		// follows them.
+ 		{"a type Render's proxy compresses, to a client that takes Brotli", "GET /gzip HTTP/1.1\r\nAccept-Encoding: gzip, deflate, br, zstd",
+-			slices.Concat([]string{"Date", "Content-Type", "Content-Length", "Connection"}, app("Content-Encoding"), sorted, []string{"Vary", "X-Render-Origin-Server", "X-Zeta", "cf-cache-status", "CF-RAY"})},
++			slices.Concat([]string{"Date", "Content-Type", "Content-Length", "Connection"}, app("Content-Encoding"), sorted, []string{"vary", "X-Render-Origin-Server", "X-Zeta", "cf-cache-status", "CF-RAY"})},
+ 		{"Brotli refused", "GET /json HTTP/1.1\r\nAccept-Encoding: br;q=0, gzip;q=0",
+-			slices.Concat([]string{"Date", "Content-Type", "Content-Length", "Connection"}, app("cf-cache-status"), sorted, []string{"Vary", "X-Render-Origin-Server", "X-Zeta", "CF-RAY"})},
++			slices.Concat([]string{"Date", "Content-Type", "Content-Length", "Connection"}, app("cf-cache-status"), sorted, []string{"vary", "X-Render-Origin-Server", "X-Zeta", "CF-RAY"})},
+ 		{"Brotli refused, its weight written long", "GET /json HTTP/1.1\r\nAccept-Encoding: br; Q=0.000",
+-			slices.Concat([]string{"Date", "Content-Type", "Content-Length", "Connection"}, app("cf-cache-status"), sorted, []string{"Vary", "X-Render-Origin-Server", "X-Zeta", "CF-RAY"})},
++			slices.Concat([]string{"Date", "Content-Type", "Content-Length", "Connection"}, app("cf-cache-status"), sorted, []string{"vary", "X-Render-Origin-Server", "X-Zeta", "CF-RAY"})},
+ 		{"a coding that is not Brotli", "GET /json HTTP/1.1\r\nAccept-Encoding: brotli, zstd",
+-			slices.Concat([]string{"Date", "Content-Type", "Content-Length", "Connection"}, app("cf-cache-status"), sorted, []string{"Vary", "X-Render-Origin-Server", "X-Zeta", "CF-RAY"})},
++			slices.Concat([]string{"Date", "Content-Type", "Content-Length", "Connection"}, app("cf-cache-status"), sorted, []string{"vary", "X-Render-Origin-Server", "X-Zeta", "CF-RAY"})},
+ 		{"Brotli weighted, in capitals, on a second line", "GET /json HTTP/1.1\r\nAccept-Encoding: gzip;q=0\r\nAccept-Encoding:  BR ;q=0.5",
+-			slices.Concat([]string{"Date", "Content-Type", "Content-Length", "Connection"}, app(), sorted, []string{"Vary", "X-Render-Origin-Server", "X-Zeta", "cf-cache-status", "CF-RAY"})},
++			slices.Concat([]string{"Date", "Content-Type", "Content-Length", "Connection"}, app(), sorted, []string{"vary", "X-Render-Origin-Server", "X-Zeta", "cf-cache-status", "CF-RAY"})},
+ 		{"a stream", "GET /stream HTTP/1.1",
+-			slices.Concat([]string{"Date", "Content-Type", "Transfer-Encoding", "Connection"}, app("cf-cache-status"), sorted, []string{"Vary", "X-Render-Origin-Server", "X-Zeta", "CF-RAY"})},
++			slices.Concat([]string{"Date", "Content-Type", "Transfer-Encoding", "Connection"}, app("cf-cache-status"), sorted, []string{"vary", "X-Render-Origin-Server", "X-Zeta", "CF-RAY"})},
++		// go-httpbin's /gzip, which the app encodes itself: Cloudflare
++		// passes it on as it came to a client that takes gzip, the app's
++		// Content-Encoding among its fields, and writes its own vary after
++		// them (captured 2026-12-26, bex w8-routine/528).
++		{"an answer the app encoded", "GET /app-gzip HTTP/1.1\r\nAccept-Encoding: gzip",
++			slices.Concat([]string{"Date", "Content-Type", "Content-Length", "Connection"}, app("Content-Encoding"), sorted, []string{"X-Render-Origin-Server", "X-Zeta", "vary", "cf-cache-status", "CF-RAY"})},
++		{"an answer the app encoded, to a client that takes Brotli", "GET /app-gzip HTTP/1.1\r\nAccept-Encoding: gzip, deflate, br, zstd",
++			slices.Concat([]string{"Date", "Content-Type", "Content-Length", "Connection"}, app("Content-Encoding"), sorted, []string{"X-Render-Origin-Server", "X-Zeta", "vary", "cf-cache-status", "CF-RAY"})},
++		// and decodes it for a client that names no encoding, as bex's
++		// proxy did: cf-cache-status among the app's fields.
++		{"an answer the app encoded, decoded", "GET /app-decoded HTTP/1.1",
++			slices.Concat([]string{"Date", "Content-Type", "Content-Length", "Connection"}, app("cf-cache-status"), sorted, []string{"X-Render-Origin-Server", "X-Zeta", "vary", "CF-RAY"})},
++		// The app's Vary: Cloudflare's value follows the app's, a line of
++		// its own beside it.
++		{"an answer the app encoded, with its own Vary", "GET /app-gzip-vary HTTP/1.1\r\nAccept-Encoding: gzip",
++			slices.Concat([]string{"Date", "Content-Type", "Content-Length", "Connection"}, app("Content-Encoding"), sorted, []string{"vary", "vary", "X-Render-Origin-Server", "X-Zeta", "cf-cache-status", "CF-RAY"})},
+ 		{"HTTP/1.0", "GET /json HTTP/1.0",
+-			slices.Concat([]string{"Date", "Content-Type", "Content-Length", "Connection"}, app("cf-cache-status"), sorted, []string{"Vary", "X-Render-Origin-Server", "X-Zeta", "CF-RAY"})},
++			slices.Concat([]string{"Date", "Content-Type", "Content-Length", "Connection"}, app("cf-cache-status"), sorted, []string{"vary", "X-Render-Origin-Server", "X-Zeta", "CF-RAY"})},
+ 		// Nothing to decode: HEAD, a 204, a type Render's proxy leaves as it is.
+ 		{"HEAD", "HEAD /json HTTP/1.1",
+-			slices.Concat([]string{"Date", "Content-Type", "Content-Length", "Connection"}, app(), sorted, []string{"Vary", "X-Render-Origin-Server", "X-Zeta", "cf-cache-status", "CF-RAY"})},
++			slices.Concat([]string{"Date", "Content-Type", "Content-Length", "Connection"}, app(), sorted, []string{"vary", "X-Render-Origin-Server", "X-Zeta", "cf-cache-status", "CF-RAY"})},
+ 		{"a 204", "GET /204 HTTP/1.1",
+-			slices.Concat([]string{"Date", "Connection"}, app(), sorted, []string{"Vary", "X-Render-Origin-Server", "X-Zeta", "cf-cache-status", "CF-RAY"})},
++			slices.Concat([]string{"Date", "Connection"}, app(), sorted, []string{"vary", "X-Render-Origin-Server", "X-Zeta", "cf-cache-status", "CF-RAY"})},
+ 		{"a type Render's proxy does not compress", "GET /png HTTP/1.1",
+ 			slices.Concat([]string{"Date", "Content-Type", "Content-Length", "Connection"}, app(), sorted, []string{"X-Render-Origin-Server", "X-Zeta", "cf-cache-status", "CF-RAY"})},
+ 		// Render's own answer to a host no service owns.
+@@ -142,8 +173,17 @@ func TestEdgeWritesHeaderInCloudflaresOrder(t *testing.T) {
+ 			t.Errorf("%s: %q: CF-RAY %q, cf-cache-status %q, Connection %q; want the Handler's values and close", row.what, row.request,
+ 				header["CF-RAY"], header["cf-cache-status"], header["Connection"])
+ 		}
+-		if strings.Contains(answer, "Injected") || strings.Contains(answer, "Edge Order") {
+-			t.Errorf("%s: %q: %q; want no line of the Handler's order", row.what, row.request, answer)
++		if strings.Contains(answer, "Injected") || strings.Contains(answer, "Edge Order") || strings.Contains(answer, "Edge Encoded") {
++			t.Errorf("%s: %q: %q; want no line of the Handler's order or mark", row.what, row.request, answer)
++		}
++		if strings.Contains(row.request, "/app-") {
++			wantVary := "\r\nvary: accept-encoding\r\n"
++			if strings.Contains(row.request, "-vary") {
++				wantVary = "\r\nvary: Origin\r\nvary: accept-encoding\r\n"
++			}
++			if !strings.Contains(answer, wantVary) {
++				t.Errorf("%s: %q: %q; want %q", row.what, row.request, answer, wantVary)
++			}
+ 		}
+ 	}
+ }

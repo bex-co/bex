@@ -123,6 +123,14 @@
 # Order", which no client or app can send and no writer sends on
 # (w8-routine/526).
 #
+# patches/0017-net-http-write-an-answer-s-vary-as-render-s-edge-writes-it.patch
+# spells every vary field line of an answer written in that order in lower
+# case, as Render's hosts write it, writes the vary Cloudflare adds of its
+# own to an answer the app encoded after the app's fields, and reads such
+# an answer, which traefik-patches/0005 marks, as passed on as it came while
+# it carries the app's Content-Encoding and as decoded once bex's proxy has
+# decoded it (w8-routine/528).
+#
 # traefik-patches/ holds bex's patches to Traefik's own source, for an answer
 # Traefik's handlers write, not Go's server:
 #
@@ -145,6 +153,15 @@
 # status, and on no other answer, an image, a byte stream and an answer with
 # no type among them, where the encoding handlers added it to every request
 # they took and to no other (w8-routine/522).
+#
+# traefik-patches/0005-middlewares-compress-give-an-answer-the-app-encoded-cloudflare-s-vary-and-a-204-render-s-proxy-s-brotli.patch
+# has the proxy mark an answer the app encoded, its Content-Encoding passed
+# on or the gzip the transport asked for and decoded, and the compress
+# middleware give it the Vary Render's edge gives it: Cloudflare's
+# accept-encoding, in lower case, on every such answer but a HEAD's, whatever
+# its type, after the app's values or as a field of its own, and none of
+# Render's proxy's; and give a 204 of a type it compresses the
+# "Content-Encoding: br" Render's proxy gives it (w8-routine/528).
 #
 # traefik-patches/0004-server-give-an-entrypoint-s-server-the-header-and-body-gap-timeouts.patch
 # gives an entrypoint's respondingTimeouts readHeaderTimeout, Go's
