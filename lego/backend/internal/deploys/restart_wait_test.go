@@ -204,7 +204,7 @@ func TestRestartWaitsForTheDeployInFlight(t *testing.T) {
 }
 
 // w4/667: an environment "Save and deploy" that waits (a configuration
-// deploy, opened by the secrets service) runs through DeployServedBuild once
+// deploy, opened by the secrets service) runs through DeploySavedChange once
 // nothing is in flight, under its own row.
 func TestDeferredEnvironmentDeployRunsOnceNothingIsInFlight(t *testing.T) {
 	ds := newDeferringStore()
@@ -214,7 +214,7 @@ func TestDeferredEnvironmentDeployRunsOnceNothingIsInFlight(t *testing.T) {
 	)
 	svc, _ := newService(ds, repoApp("web", "srv-1", "main"))
 	var ran []string
-	svc.DeployServedBuild = func(ctx context.Context, a *appv1alpha1.App) error {
+	svc.DeploySavedChange = func(ctx context.Context, a *appv1alpha1.App, _ string, _ store.DeferredRequest) error {
 		ran = append(ran, store.DeferredDeployID(ctx)+" "+a.Name)
 		return nil
 	}
@@ -341,7 +341,7 @@ func TestAWaitingDeployUnderBillingEnforcementEndsOnce(t *testing.T) {
 			)
 			svc, _ := newService(ds, repoApp("web", "srv-1", "main"))
 			ran := 0
-			svc.DeployServedBuild = func(context.Context, *appv1alpha1.App) error { ran++; return nil }
+			svc.DeploySavedChange = func(context.Context, *appv1alpha1.App, string, store.DeferredRequest) error { ran++; return nil }
 			if _, err := svc.Restart(context.Background(), "web"); err != nil {
 				t.Fatal(err)
 			}

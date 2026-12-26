@@ -3576,10 +3576,39 @@ type DeferredRequest struct {
 	// other waiting config_change is an environment "Save and deploy" on the
 	// build serving (w4/667).
 	Rebuild bool `json:"rebuild,omitempty"`
-	// ServedBuild marks a deploy that reruns the build serving when it runs
-	// (rollout.Tracker.DeferServedBuild), whichever trigger it records: a
-	// Blueprint sync's environment group deploys too (w34-routine/646).
-	ServedBuild bool `json:"servedBuild,omitempty"`
+	// ServedBuild marks a deploy of saved configuration that chooses what it
+	// runs when it runs, whichever trigger it records: a Blueprint sync's
+	// environment group deploys too (w34-routine/646), and so does a setting
+	// saved behind a rollback (w34-routine/649). It reruns the build serving
+	// then, unless SavedChange says otherwise.
+	ServedBuild bool        `json:"servedBuild,omitempty"`
+	SavedChange SavedChange `json:"savedChange,omitempty"`
+	// HeldAt is the generation whose save the deploy itself holds on the App
+	// (appv1alpha1.AnnotationPendingSourceGeneration), 0 when it holds none. A
+	// later one was held for the next deploy by something else.
+	HeldAt int64 `json:"heldAt,omitempty"`
+}
+
+// SavedChange is what a waiting deploy of a saved change has to do on a
+// service built from its own repository.
+type SavedChange string
+
+const (
+	// SavedChangeReruns builds nothing: the change applies to the build serving.
+	SavedChangeReruns SavedChange = ""
+	// SavedChangeStarts changes how a native build starts, which reruns the
+	// build serving where that build can run it.
+	SavedChangeStarts SavedChange = "start"
+	// SavedChangeBuilds changes a build input.
+	SavedChangeBuilds SavedChange = "build"
+)
+
+// And is what one deploy of both changes has to do.
+func (c SavedChange) And(other SavedChange) SavedChange {
+	if other == SavedChangeBuilds {
+		return other
+	}
+	return cmp.Or(c, other)
 }
 
 // CreateDeferredDeploy records a deploy that waits for its app's deploy in
@@ -3630,10 +3659,10 @@ func (s *PGStore) CreateDeferredDeploy(ctx context.Context, d Deploy, req Deferr
 			d.Repo, d.Branch, d.Runtime = deploySourceAndRuntime(ctx, appRepo, appBranch, cmp.Or(d.Image, req.ImageURL), d.Trigger)
 		}
 		return tx.QueryRow(ctx,
-			`INSERT INTO deploys (id, app_id, trigger, image, resolved_image, repo, branch, runtime, rollback_of, generation, triggered_by, clear_cache, status, overlap_pending, restart_deferred, deferred_request, build_deploy_scope, triggered_with_api_key, trigger_user_agent, blueprint_id, blueprint_sync_id)
-			 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 0, $10, $11, $12, true, true, $13, $14, $15, $16, NULLIF($17, ''), NULLIF($18, ''))
+			`INSERT INTO deploys (id, app_id, trigger, image, resolved_image, repo, branch, runtime, rollback_of, generation, triggered_by, clear_cache, status, overlap_pending, restart_deferred, deferred_request, build_deploy_scope, triggered_with_api_key, trigger_user_agent, blueprint_id, blueprint_sync_id, updated_property)
+			 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 0, $10, $11, $12, true, true, $13, $14, $15, $16, NULLIF($17, ''), NULLIF($18, ''), $19)
 			 RETURNING created_at, updated_at`,
-			d.ID, d.AppID, d.Trigger, d.Image, d.ResolvedImage, d.Repo, d.Branch, d.Runtime, d.RollbackOf, d.TriggeredBy, d.ClearCache, DeployQueued, req, d.BuildDeployScope, d.TriggeredWithAPIKey, d.TriggerUserAgent, d.BlueprintID, d.BlueprintSyncID,
+			d.ID, d.AppID, d.Trigger, d.Image, d.ResolvedImage, d.Repo, d.Branch, d.Runtime, d.RollbackOf, d.TriggeredBy, d.ClearCache, DeployQueued, req, d.BuildDeployScope, d.TriggeredWithAPIKey, d.TriggerUserAgent, d.BlueprintID, d.BlueprintSyncID, DeployUpdatedProperty(ctx),
 		).Scan(&d.CreatedAt, &d.UpdatedAt)
 	})
 	if err != nil {
@@ -3794,6 +3823,32 @@ type DeferredDeploy struct {
 	Deploy
 	Request DeferredRequest
 	Ready   bool
+}
+
+// WaitingRequest is what appID's waiting deferred deploy runs, zero when none
+// waits.
+func (s *PGStore) WaitingRequest(ctx context.Context, appID string) (DeferredRequest, error) {
+	var req DeferredRequest
+	err := s.Pool.QueryRow(ctx,
+		`SELECT COALESCE(deferred_request, '{}') FROM deploys WHERE app_id = $1 AND restart_deferred AND status = $2`,
+		appID, DeployQueued).Scan(&req)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return DeferredRequest{}, nil
+	}
+	return req, err
+}
+
+// SavedChangesWaiting is the apps in appIDs whose waiting deferred deploy
+// applies their saved configuration when it runs: any but a Restart or a
+// rollback, which run a recorded one.
+func (s *PGStore) SavedChangesWaiting(ctx context.Context, appIDs []string) ([]string, error) {
+	rows, err := s.Pool.Query(ctx,
+		`SELECT app_id FROM deploys WHERE app_id = ANY($1) AND restart_deferred AND status = $2 AND trigger <> ALL($3)`,
+		appIDs, DeployQueued, []string{TriggerRestart, TriggerRollback})
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[string])
 }
 
 // ListDeferredDeploys returns every waiting deferred deploy, oldest first.

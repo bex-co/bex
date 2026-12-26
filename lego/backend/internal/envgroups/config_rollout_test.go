@@ -418,6 +418,10 @@ func (h *deferringHistory) CreateDeferredDeploy(_ context.Context, d store.Deplo
 	return d, true, nil
 }
 
+func (h *deferringHistory) WaitingRequest(context.Context, string) (store.DeferredRequest, error) {
+	return store.DeferredRequest{}, nil
+}
+
 func (h *deferringHistory) CancelDeferredDeploy(_ context.Context, id, _ string, _ store.DeployCanceler) (bool, error) {
 	h.canceled = append(h.canceled, id)
 	return true, nil

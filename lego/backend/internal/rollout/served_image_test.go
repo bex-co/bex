@@ -320,6 +320,18 @@ func TestASettingsReleaseKeepsTheSelectedImage(t *testing.T) {
 			want: earlierDgst, wantRow: earlierDgst},
 		{name: "an override that failed leaves the saved tag's digest serving", ref: override, serving: 3,
 			rows: []store.Deploy{{Status: store.DeployUpdateFailed, Generation: 4, Image: overrideTag}, liveSaved3}, want: savedDigest, wantRow: savedDigest},
+		{name: "a deploy of the saved image that failed leaves the override serving", ref: &appv1alpha1.ReleaseConfigReference{Generation: 4, Image: savedTag}, serving: 3,
+			rows: []store.Deploy{{Status: store.DeployUpdateFailed, Generation: 4, Image: savedTag},
+				{Status: store.DeployLive, Generation: 3, Image: overrideTag, ResolvedImage: overrideDgst}},
+			want: overrideDgst, wantRow: overrideDgst},
+		{name: "a deploy of the saved image serves", ref: &appv1alpha1.ReleaseConfigReference{Generation: 4, Image: savedTag}, serving: 4,
+			rows: []store.Deploy{{Status: store.DeployLive, Generation: 4, Image: savedTag, ResolvedImage: savedDigest}}, wantRow: savedTag},
+		{name: "a sync's release waits behind the override", ref: override, serving: 3,
+			rows: []store.Deploy{{Status: store.DeployUpdateInProgress, Generation: 4, Image: overrideTag}, liveSaved3},
+			tweak: func(a *appv1alpha1.App) {
+				a.Spec.Image = heldTag
+				a.Annotations[appv1alpha1.AnnotationReleaseGeneration] = "5"
+			}, wantRow: heldTag},
 		{name: "a rollback to an older digest of the saved tag serves", ref: rollback, serving: 4,
 			rows: []store.Deploy{liveRollback}, want: earlierDgst, wantRow: earlierDgst},
 		{name: "a rollback is still rolling", ref: rollback, serving: 3,

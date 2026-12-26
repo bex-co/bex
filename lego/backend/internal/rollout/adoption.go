@@ -45,7 +45,9 @@ import (
 //     Tracker, a Blueprint sync) cannot be held on the App without the
 //     operator rendering the deploy ahead from it, so it waits here
 //     (AwaitAdoption) until the deploy ahead is adopted, then writes through
-//     and pends behind the operator's pin.
+//     and pends behind the operator's pin. Behind a rollback or an image deploy
+//     a Tracker's change waits at the row level instead, held on the App, since
+//     how that deploy ends decides what the change runs (waitsForOutcome).
 //   - A change saved for the next deploy (Render's Update Service and Update
 //     Source: a save-only write through a Tracker, the source-pending
 //     marker) never waits, as Render's Update Service answers at once

@@ -54,8 +54,9 @@ import (
 // has not been adopted (w8/387), since written to the App it would replace
 // that deploy. An environment "Save and deploy" (w4/667) and an environment
 // group's deploy (w34-routine/646) select the build serving when they run, so
-// they wait here too (rollout.Tracker.DeferServedBuild opens them,
-// secrets.Service.DeployServedBuild runs them). A git push and a build-source
+// they wait here too (rollout.Tracker.DeferServedBuild opens them), and so does
+// a setting saved behind a Rollback or an image override (w34-routine/649):
+// rollout.Tracker.DeploySavedChange runs all three. A git push and a build-source
 // fan-out wait here behind a deploy the operator has not adopted (w8/390);
 // behind an adopted one they, a configuration save and a Blueprint sync write
 // through and wait behind the operator's pin, and a configuration save or a
@@ -366,7 +367,7 @@ func (s *Service) runDeferredDeploy(ctx context.Context, queue DeferredDeployQue
 	case r.Trigger == store.TriggerRollback:
 		_, err = s.rollbackFetched(ctx, service, a, r.RollbackOf)
 	case r.Request.ServedBuild, r.Trigger == store.TriggerConfigChange && !r.Request.Rebuild:
-		err = s.deployServedBuild(ctx, a, r)
+		err = s.deploySavedChange(ctx, a, r)
 	default:
 		_, err = s.triggerFetched(ctx, service, a, TriggerParams{
 			ImageURL: r.Request.ImageURL, CommitID: r.Request.CommitID, BuildID: r.Request.BuildID,
@@ -398,13 +399,12 @@ func deferredDeployApp(items []appv1alpha1.App) *appv1alpha1.App {
 	return &items[0]
 }
 
-// deployServedBuild runs a waiting environment "Save and deploy" (w4/667) or
-// environment group's deploy through DeployServedBuild, under the trigger lock
-// and checked first like any deferred deploy openRelease runs: another replica
-// may have run it already.
-func (s *Service) deployServedBuild(ctx context.Context, a *appv1alpha1.App, r store.DeferredDeploy) error {
-	if s.DeployServedBuild == nil {
-		return fmt.Errorf("%w: environment deploys are unavailable", core.ErrBadRequest)
+// deploySavedChange runs a waiting deploy of saved configuration through
+// DeploySavedChange, under the trigger lock and checked first like any deferred
+// deploy openRelease runs: another replica may have run it already.
+func (s *Service) deploySavedChange(ctx context.Context, a *appv1alpha1.App, r store.DeferredDeploy) error {
+	if s.DeploySavedChange == nil {
+		return fmt.Errorf("%w: deploys of saved changes are unavailable", core.ErrBadRequest)
 	}
 	return s.withTriggerLock(ctx, r.AppID, func(ctx context.Context) error {
 		if checker, ok := s.Store.(deferredDeployChecker); ok {
@@ -412,7 +412,7 @@ func (s *Service) deployServedBuild(ctx context.Context, a *appv1alpha1.App, r s
 				return err
 			}
 		}
-		return s.DeployServedBuild(ctx, a)
+		return s.DeploySavedChange(ctx, a, r.Trigger, r.Request)
 	})
 }
 

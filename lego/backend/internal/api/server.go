@@ -1446,7 +1446,9 @@ func NewServer(base *core.Base, d Deps) *Server {
 		BuildNamespace:    d.DeployBuildNamespace,
 		DeployHookBaseURL: d.DeployHookBaseURL,
 		DeployHookLimiter: deploys.NewDeployHookRateLimiter(deploys.DefaultDeployHookRPM, deploys.DefaultDeployHookBurst),
-		DeployServedBuild: secretsSvc.DeployServedBuild,
+		DeploySavedChange: func(ctx context.Context, a *appv1alpha1.App, trigger string, req store.DeferredRequest) error {
+			return rollouts.DeploySavedChange(ctx, base.Client, a, trigger, req)
+		},
 		EnvironmentKeys:   secrets.EnvironmentKeysAccess(secretsSvc),
 		EnvGroupIDsByName: envGroupsSvc.GroupIDsByName,
 	}

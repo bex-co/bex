@@ -686,7 +686,7 @@ func (s *Service) selectServedBuild(ctx context.Context, a *appv1alpha1.App) err
 // deploy waiting for the one in flight (rollout.Tracker.DeferServedBuild),
 // answering its id, or "" when the save deploys at once.
 func (s *Service) deferServedBuildDeploy(ctx context.Context, a *appv1alpha1.App) (string, error) {
-	id, err := s.Rollout.DeferServedBuild(ctx, a, store.TriggerConfigChange)
+	id, err := s.Rollout.DeferServedBuild(ctx, a, store.TriggerConfigChange, false)
 	return id, needsLiveRelease(a, err)
 }
 
@@ -696,20 +696,6 @@ func (s *Service) cancelWaitingDeploy(ctx context.Context, id string) {
 	ctx, cancel := compensationContext(ctx)
 	defer cancel()
 	s.Rollout.CancelServedBuild(ctx, id)
-}
-
-// DeployServedBuild runs an environment "Save and deploy", or an environment
-// group's deploy, that waited for the deploy in flight
-// (rollout.Tracker.DeferServedBuild): the saved configuration, staged group
-// links included, on the build serving now. ctx names the waiting row
-// (store.WithDeferredDeploy), which the release opened here promotes in place.
-func (s *Service) DeployServedBuild(ctx context.Context, a *appv1alpha1.App) error {
-	return s.rollApp(ctx, a, func(a *appv1alpha1.App) error {
-		if a.Spec.Suspended {
-			return fmt.Errorf("%w: service %q is suspended", core.ErrConflict, core.DisplayedAppName(a))
-		}
-		return s.selectServedBuild(ctx, a)
-	})
 }
 
 // validateCASPatch keeps the revision-aware surface deliberately narrow: one

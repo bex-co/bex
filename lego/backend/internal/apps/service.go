@@ -688,7 +688,8 @@ type AppView struct {
 	// here or inferred from a save notification alone.
 	UndeployedChanges bool `json:"undeployedChanges"`
 	// UndeployedChangesApplying: a rolling release already carries those saved
-	// changes, so they go live when it finishes (w4/m184). Operator-owned.
+	// changes, so they go live when it finishes (w4/m184), which the operator
+	// reports, or a deploy waiting behind it does (markWaitingChanges).
 	UndeployedChangesApplying bool `json:"undeployedChangesApplying"`
 	// UndeployedChangesReason is why UndeployedChanges is set (w4/414):
 	// "saved" | "image_override" | "historical_release"; empty when false.

@@ -84,17 +84,30 @@ func (t *Tracker) SelectServedImage(ctx context.Context, a *appv1alpha1.App) err
 // A standard deploy in force selected nothing, and neither does this write, so
 // a saved change held for the next deploy (w8/m135), a new image included,
 // ships with the settings release as before. Nor do a selection of the saved
-// image however spelled (an imageUrl deploy of it, w34-routine/382), a write
-// that changes the image or link itself, a link held for the next deploy
-// (linkHeld), a save-only or suspended write (nothing rolls), and unknown
-// history.
+// image however spelled (an imageUrl deploy of it, w34-routine/382) that serves
+// or still rolls out, a write that changes the image or link itself, a link
+// held for the next deploy (linkHeld), a save-only, held or suspended write
+// (nothing rolls), and unknown history.
+//
+// A change that waited (Snapshot.runs) reruns the build serving now, on any
+// service (SelectServedBuild); one that has to build is chooseBuild's.
 func (t *Tracker) keepSelectedImage(ctx context.Context, trigger string, before *Snapshot, a *appv1alpha1.App) error {
-	if trigger != store.TriggerSettingsChange || before.saveOnly || !(runsPrebuiltImage(a) || runsLinkedBuild(a)) || a.Spec.Suspended ||
-		a.Spec.Image != before.spec.Image || !ptr.Equal(a.Spec.BuildSource, before.spec.BuildSource) {
+	if before.runs != nil {
+		if before.runs.SavedChange != store.SavedChangeReruns {
+			return nil
+		}
+		err := t.SelectServedBuild(ctx, a)
+		if err == nil && rerunsArtifact(*before, a) {
+			before.ran, err = t.ServedRelease(ctx, a)
+		}
+		return err
+	}
+	if trigger != store.TriggerSettingsChange || before.saveOnly || before.held || !(runsPrebuiltImage(a) || runsLinkedBuild(a)) || a.Spec.Suspended ||
+		changesArtifactSource(before.spec, a.Spec) {
 		return nil
 	}
-	ref := a.ActiveReleaseConfig()
-	if ref == nil || ref.Image == "" || store.SameImageRef(ref.Image, a.Spec.Image) || !appv1alpha1.SpecRollsRelease(before.spec, a.Spec) {
+	ref := before.selected
+	if ref == nil || ref.Image == "" || !appv1alpha1.SpecRollsRelease(before.spec, a.Spec) {
 		return nil
 	}
 	lister, appID := t.history(a)
@@ -107,6 +120,9 @@ func (t *Tracker) keepSelectedImage(ctx context.Context, trigger string, before 
 	ran, rolling, err := t.selectedRelease(ctx, lister, appID, a, ref)
 	if err != nil {
 		return err
+	}
+	if store.SameImageRef(ref.Image, a.Spec.Image) && (rolling || (ran != nil && ran.Generation == ref.Generation)) {
+		return nil
 	}
 	if rolling {
 		SelectReleaseImage(a, ref.Image)
@@ -167,6 +183,15 @@ func (t *Tracker) ReplacedBuild(ctx context.Context, a *appv1alpha1.App) (runnin
 	return running, linked, nil
 }
 
+// changesArtifactSource reports whether a write from before to after changes
+// the image or build source link itself.
+func changesArtifactSource(before, after appv1alpha1.AppSpec) bool {
+	return after.Image != before.Image || !ptr.Equal(after.BuildSource, before.BuildSource)
+}
+
+// buildsOwnRepo reports whether a is built from its own repository.
+func buildsOwnRepo(a *appv1alpha1.App) bool { return a.Spec.Repo != "" && a.Spec.Image == "" }
+
 // runsPrebuiltImage reports whether a runs a prebuilt image: the services a
 // served-image selection applies to.
 func runsPrebuiltImage(a *appv1alpha1.App) bool {
@@ -184,7 +209,7 @@ func runsLinkedBuild(a *appv1alpha1.App) bool {
 // since the last one that took the saved configuration. The settings release
 // ships such a link, as it does a repository saved the same way (chooseBuild).
 func (t *Tracker) linkHeld(ctx context.Context, lister DeployLister, appID string, a *appv1alpha1.App) (bool, error) {
-	if !runsLinkedBuild(a) || !holdsSave(a) {
+	if !runsLinkedBuild(a) || !holdsSave(a, nil) {
 		return false, nil
 	}
 	rows, err := lister.ListDeploys(ctx, appID, store.DeployFilter{})
@@ -318,19 +343,32 @@ func (t *Tracker) deploysAhead(ctx context.Context, a *appv1alpha1.App) (executi
 // release last stamped on a runs: the image that one selects (a rollback, a
 // Restart, an image override), or what the spec names when it selects none. It
 // is for a release that takes the place of a deploy in flight or waiting
-// rather than following it.
+// rather than following it. A static site selects nothing: only a build puts
+// a changed environment into its files.
 func SelectImageAhead(a *appv1alpha1.App) {
-	stamped, _ := appv1alpha1.GenerationAnnotation(a, appv1alpha1.AnnotationReleaseGeneration)
-	if ref := a.Spec.ReleaseConfig; ref != nil && ref.Image != "" && ref.Generation == stamped && !a.Spec.Suspended {
+	if ref := selectionInForce(a); ref != nil && ref.Image != "" && !a.Spec.Suspended && a.Spec.Type != appv1alpha1.TypeStaticSite {
 		SelectReleaseImage(a, ref.Image)
 	}
 }
 
+// selectionInForce is the selection of the release last stamped on a, nil when
+// that one runs what the spec names. App.ActiveReleaseConfig also answers the
+// selection of a release still running while a newer one, stamped, waits behind
+// it: a write now takes the waiting one's place, and runs what that one would.
+func selectionInForce(a *appv1alpha1.App) *appv1alpha1.ReleaseConfigReference {
+	ref := a.ActiveReleaseConfig()
+	if stamped, _ := appv1alpha1.GenerationAnnotation(a, appv1alpha1.AnnotationReleaseGeneration); ref == nil || stamped > ref.Generation {
+		return nil
+	}
+	return ref
+}
+
 // deployDeferrer is the deploy store's waiting-deploy capability
-// (*store.PGStore); without it a served-build deploy opens at once.
+// (*store.PGStore); without it a deploy of saved configuration opens at once.
 type deployDeferrer interface {
 	CreateDeferredDeploy(ctx context.Context, d store.Deploy, req store.DeferredRequest) (store.Deploy, bool, error)
 	CancelDeferredDeploy(ctx context.Context, id, reason string, by store.DeployCanceler) (bool, error)
+	WaitingRequest(ctx context.Context, appID string) (store.DeferredRequest, error)
 }
 
 // DeferServedBuild opens a deploy of a's saved configuration on the build it
@@ -340,14 +378,19 @@ type deployDeferrer interface {
 // first, and the saved configuration then runs on the build it leaves serving:
 // selecting the build serving at save time would replace the deploy in flight,
 // or roll the older build back over it (w4/667, w34-routine/646). The build is
-// selected when the deploy runs (secrets.Service.DeployServedBuild), as a
-// waiting Rollback is opened (w4/652).
+// selected when the deploy runs (DeploySavedChange), as a waiting Rollback is
+// opened (w4/652).
+//
+// It replaces the deploy waiting before it. keeps carries over what that one
+// had to do, so a build setting it was to build still ships; without it, the
+// setting stays saved for the next deploy, as an environment "Save and deploy"
+// leaves one (w32/060).
 //
 // It answers "" when the caller's own write decides: nothing is in flight, the
 // workspace's policy is Override (w4/653), a has no live release to rerun (a
 // source-built one with ErrNoLiveBuild), it is suspended, or billing
 // enforcement stops the deploy, which that write refuses or holds.
-func (t *Tracker) DeferServedBuild(ctx context.Context, a *appv1alpha1.App, trigger string) (string, error) {
+func (t *Tracker) DeferServedBuild(ctx context.Context, a *appv1alpha1.App, trigger string, keeps bool) (string, error) {
 	lister, appID := t.history(a)
 	if lister == nil || a.Spec.Suspended {
 		return "", nil
@@ -366,16 +409,30 @@ func (t *Tracker) DeferServedBuild(ctx context.Context, a *appv1alpha1.App, trig
 			return "", err
 		}
 	}
+	req := store.DeferredRequest{ServedBuild: true}
+	waiting, err := deferrer.WaitingRequest(ctx, appID)
+	if err != nil {
+		return "", err
+	}
+	if keeps || waiting.SavedChange == store.SavedChangeReruns {
+		req.SavedChange, req.HeldAt = waiting.SavedChange, waiting.HeldAt
+	}
+	d, err := t.openWaiting(ctx, deferrer, a, appID, trigger, req)
+	return d.ID, err
+}
+
+// openWaiting opens a deploy of a that waits for the deploy in flight and then
+// runs req. The zero Deploy means that nothing is in flight.
+func (t *Tracker) openWaiting(ctx context.Context, deferrer deployDeferrer, a *appv1alpha1.App, appID, trigger string, req store.DeferredRequest) (store.Deploy, error) {
 	// A waiting deploy the operator already adopted is in flight: this one
 	// waits behind it rather than replacing it (w8/396, w8/397).
 	d, deferred, err := deferrer.CreateDeferredDeploy(store.WithAdoptedRelease(ctx, a),
-		store.Deploy{AppID: appID, Trigger: trigger, TriggeredBy: core.ActingSubject(ctx, t.KeyCreators)},
-		store.DeferredRequest{ServedBuild: true})
+		store.Deploy{AppID: appID, Trigger: trigger, TriggeredBy: core.ActingSubject(ctx, t.KeyCreators)}, req)
 	if err != nil || !deferred {
-		return "", err
+		return store.Deploy{}, err
 	}
 	reportOpened(ctx, d)
-	return d.ID, nil
+	return d, nil
 }
 
 // CancelServedBuild closes the waiting deploy id, which DeferServedBuild

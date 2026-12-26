@@ -247,8 +247,8 @@ type Snapshot struct {
 	appID      string
 	generation int64
 	spec       appv1alpha1.AppSpec
-	// selected is the selection of the release in force, nil when that one
-	// runs what the spec names. Stamp's new release ends it.
+	// selected is the selection of the release in force (selectionInForce),
+	// nil when that one runs what the spec names. Stamp's new release ends it.
 	selected *appv1alpha1.ReleaseConfigReference
 	// rolls is Stamp's verdict: the write stamped a release, so Open files
 	// its row. A change held on a suspended App, or saved only, does not roll.
@@ -257,8 +257,13 @@ type Snapshot struct {
 	// stamping one (WithSaveOnly).
 	saveOnly bool
 	// held holds a rolling change billing enforcement stopped
-	// (enforceBilling under WithBillingHold).
+	// (enforceBilling under WithBillingHold), or whose deploy waits (waits).
 	held bool
+	// waits is what the change's deploy runs once the deploy in progress has
+	// ended (waitsForOutcome), nil when the change releases at once.
+	waits *store.DeferredRequest
+	// runs is set on the release of a change that waited (DeploySavedChange).
+	runs *store.DeferredRequest
 	// builds is chooseBuild's verdict: the release builds the service's
 	// repository. commit is the commit it runs, zero when it is not known, and
 	// nil when chooseBuild did not say (releaseSource does then).
@@ -321,7 +326,7 @@ func beforeIn(ctx context.Context, a *appv1alpha1.App) Snapshot {
 		appID:      store.ManagedAppID(a.Labels),
 		generation: a.Generation,
 		spec:       *a.Spec.DeepCopy(),
-		selected:   a.ActiveReleaseConfig().DeepCopy(),
+		selected:   selectionInForce(a).DeepCopy(),
 		saveOnly:   SaveOnly(ctx),
 	}
 }
@@ -344,7 +349,8 @@ func (s *Snapshot) heldOnEmptyRepo(a *appv1alpha1.App) bool {
 // It must be called after the mutation and before the Patch, so the annotation
 // rides the same write. A hand-applied App (no control-plane row) has no deploy
 // history to keep, so it is left alone. On a suspended App, for a save-only
-// write (WithSaveOnly), and for one billing enforcement held (WithBillingHold),
+// write (WithSaveOnly), for one billing enforcement held (WithBillingHold),
+// and for one whose deploy waits for the deploy in progress (Snapshot.waits),
 // a rolling change is held for the next deploy instead (the pending-source
 // annotation), and Stamp reports false: nothing deploys while the service is
 // suspended, or until the caller deploys. A service still waiting for its
@@ -400,16 +406,17 @@ func (s *Snapshot) Stamp(ctx context.Context, a *appv1alpha1.App, lister DeployL
 // Render it runs whatever they add up to, the running configuration included.
 // A write that stamps its own restart keeps it.
 func restampHeldSaveRelease(a *appv1alpha1.App, before appv1alpha1.AppSpec) {
-	if holdsSave(a) && a.Spec.RestartedAt == before.RestartedAt {
+	if holdsSave(a, nil) && a.Spec.RestartedAt == before.RestartedAt {
 		a.Spec.RestartedAt = time.Now().UTC().Format(time.RFC3339Nano)
 	}
 }
 
-// holdsSave reports whether a carries a save held for the next deploy.
-func holdsSave(a *appv1alpha1.App) bool {
+// holdsSave reports whether a carries a save held for the next deploy, besides
+// the one the waiting deploy own holds itself.
+func holdsSave(a *appv1alpha1.App, own *store.DeferredRequest) bool {
 	pending, held := appv1alpha1.GenerationAnnotation(a, appv1alpha1.AnnotationPendingSourceGeneration)
 	stamped, _ := appv1alpha1.GenerationAnnotation(a, appv1alpha1.AnnotationReleaseGeneration)
-	return held && pending > stamped
+	return held && pending > stamped && (own == nil || pending != own.HeldAt)
 }
 
 // restampRacingRelease gives the release a write stamps while the operator has
@@ -464,7 +471,8 @@ func ActivatePendingProjectionReferences(a *appv1alpha1.App) {
 // settings_change of a prebuilt image or a build source's build keeps the image
 // its release in force selected (keepSelectedImage), and a change that reaches
 // the build of a service's own repository keeps the code the service runs
-// (chooseBuild).
+// (chooseBuild). Which code that is can depend on a deploy in progress: the
+// change is then saved, and its deploy waits for that one (waitsForOutcome).
 //
 // A rolling patch in a workspace under billing enforcement is refused before
 // anything is patched, or held under WithBillingHold (enforceBilling).
@@ -482,24 +490,29 @@ func (t *Tracker) Patch(ctx context.Context, cl client.Client, a *appv1alpha1.Ap
 	if err := cl.Patch(ctx, a, base); err != nil {
 		return err
 	}
-	t.Open(ctx, before, a, trigger)
-	return nil
+	return t.openOrWait(ctx, cl, before, a, trigger)
 }
 
 // settle completes the change a now carries for the write that follows: it
 // stamps the release the change rolls and chooses what that release runs, or
 // holds the change for the next deploy (Snapshot.Stamp).
 func (t *Tracker) settle(ctx context.Context, cl client.Reader, a *appv1alpha1.App, trigger string, before *Snapshot, clone *cloneRefresh, waited *time.Duration) error {
-	if err := t.keepSelectedImage(ctx, trigger, before, a); err != nil {
-		return err
-	}
 	if err := t.enforceBilling(ctx, before, a); err != nil {
 		return err
 	}
-	held := holdsSave(a)
+	if err := t.waitsForOutcome(ctx, trigger, before, a); err != nil {
+		return err
+	}
+	if err := t.keepSelectedImage(ctx, trigger, before, a); err != nil {
+		return err
+	}
+	held := holdsSave(a, before.runs)
 	lister, _ := t.history(a)
 	if _, err := before.Stamp(ctx, a, lister); err != nil {
 		return err
+	}
+	if before.waits != nil {
+		before.waits.HeldAt, _ = appv1alpha1.GenerationAnnotation(a, appv1alpha1.AnnotationPendingSourceGeneration)
 	}
 	if err := t.chooseBuild(ctx, trigger, held, before, a); err != nil {
 		return err
@@ -515,11 +528,18 @@ func (t *Tracker) settle(ctx context.Context, cl client.Reader, a *appv1alpha1.A
 // winner left rather than overwriting it. The deploy row is opened once, for
 // the patch that lands.
 func (t *Tracker) PatchLocked(ctx context.Context, cl client.Client, a *appv1alpha1.App, trigger string, mutate func(*appv1alpha1.App) error) error {
+	return t.patchLocked(ctx, cl, a, trigger, nil, mutate)
+}
+
+// patchLocked is PatchLocked's body. runs is what a change that waited runs
+// (DeploySavedChange), nil for a write of its own.
+func (t *Tracker) patchLocked(ctx context.Context, cl client.Client, a *appv1alpha1.App, trigger string, runs *store.DeferredRequest, mutate func(*appv1alpha1.App) error) error {
 	var before Snapshot
 	var clone cloneRefresh
 	var waited time.Duration
 	if err := PatchAppLocked(ctx, cl, a, func(a *appv1alpha1.App) error {
 		before = beforeIn(ctx, a)
+		before.runs = runs
 		if err := mutate(a); err != nil {
 			return err
 		}
@@ -529,8 +549,7 @@ func (t *Tracker) PatchLocked(ctx context.Context, cl client.Client, a *appv1alp
 	}); err != nil {
 		return err
 	}
-	t.Open(ctx, before, a, trigger)
-	return nil
+	return t.openOrWait(ctx, cl, before, a, trigger)
 }
 
 // PatchAppLocked applies mutate to a and merge-patches it with the
@@ -597,9 +616,7 @@ func (t *Tracker) Open(ctx context.Context, snapshot Snapshot, a *appv1alpha1.Ap
 	// paid plan its instances ran: the deploy page's "Updated to a free
 	// compute plan" (w1/m659, w5/m930).
 	ctx = store.WithReleasePlan(ctx, a)
-	if trigger == store.TriggerSettingsChange {
-		ctx = store.WithDeployUpdatedProperty(ctx, updatedProperty(snapshot.spec, a.Spec))
-	}
+	ctx = withUpdatedProperty(ctx, trigger, snapshot, a)
 	// A waiting deploy the patched App reports adopted is in flight, so this
 	// release waits behind it rather than replacing it (w8/396).
 	d, err := t.Store.CreateDeploy(store.WithAdoptedRelease(ctx, a), snapshot.appID, trigger, image, generation, commit, core.ActingSubject(ctx, t.KeyCreators), false)
@@ -617,7 +634,8 @@ func (t *Tracker) Open(ctx context.Context, snapshot Snapshot, a *appv1alpha1.Ap
 // CreateDeploy, so callers that pass an empty commit intentionally keep "none".
 //
 // An artifact of an earlier deploy, the one it was kept from (Snapshot.ran) or
-// the live one, was built from what that deploy names. A linked service
+// the live one, was built from what that deploy names, if anything. A linked
+// service
 // otherwise ships the build whose image its spec names, which is neither always
 // the source's current build nor, after a rollback, the newest deploy's
 // (w34-routine/640). Any other release carries the newest commit; an
@@ -635,7 +653,7 @@ func (t *Tracker) releaseSource(ctx context.Context, before Snapshot, a *appv1al
 			commit = ran.CommitInfo()
 			commit.BuildID = ran.BuildID
 		}
-		if commit.BuildID != "" || (commit.Hash != "" && link == nil) {
+		if commit.BuildID != "" || (ran != nil && link == nil) {
 			return commit
 		}
 	}
@@ -669,6 +687,15 @@ func LinkedBuild(ctx context.Context, st any, appID string, a *appv1alpha1.App, 
 		log.Printf("rollout: build source build of %s: %v", a.Name, err)
 	}
 	return build
+}
+
+// withUpdatedProperty names, for the deploy a settings_change opens under ctx,
+// the setting it changed.
+func withUpdatedProperty(ctx context.Context, trigger string, before Snapshot, a *appv1alpha1.App) context.Context {
+	if trigger != store.TriggerSettingsChange || before.runs != nil {
+		return ctx // a change that waited was named when it was saved
+	}
+	return store.WithDeployUpdatedProperty(ctx, updatedProperty(before.spec, a.Spec))
 }
 
 // updatedProperty compares only the user-facing settings that can open this

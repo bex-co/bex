@@ -50,7 +50,7 @@ const PlatformRebuildPath = "/internal/platform-rebuild"
 // leaves the deploy ahead running like any other source-only trigger), but a
 // restart, rollback, settings change or configuration rollout may reuse the
 // serving artifact (restartSelectedRelease, rollback image restore,
-// deployServedBuild, keepSelectedImage), and a blueprint sync that changes no
+// deploySavedChange, keepSelectedImage), and a blueprint sync that changes no
 // build input leaves the artifact fingerprint intact, so none of them proves
 // a rebuild — they stay out even though some of their rows do build.
 var rebuildTriggers = []string{store.TriggerCreate, store.TriggerManual, store.TriggerServiceResumed, store.TriggerAPI, store.TriggerDeployHook, store.TriggerNewCommit, store.TriggerDeployedByRender}

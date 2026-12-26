@@ -19,6 +19,7 @@ package apps
 import (
 	"cmp"
 	"context"
+	"slices"
 	"time"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
@@ -88,7 +89,37 @@ func (s *Service) readViews(ctx context.Context, objects []appv1alpha1.App) ([]A
 		}
 		views = append(views, v)
 	}
-	return views, nil
+	return views, s.markWaitingChanges(ctx, views)
+}
+
+// markWaitingChanges reads the saved changes of a service as applying while a
+// deploy that carries them waits for the one in progress: a setting or an
+// environment save behind a rollback, say (w34-routine/649). The operator sees
+// that deploy only once it runs, and calls them undeployed until then, which
+// asks for a deploy that is already queued.
+func (s *Service) markWaitingChanges(ctx context.Context, views []AppView) error {
+	reader, ok := s.Store.(interface {
+		SavedChangesWaiting(context.Context, []string) ([]string, error)
+	})
+	var undeployed []string
+	for _, v := range views {
+		if v.UndeployedChanges && !v.UndeployedChangesApplying && !v.Suspended {
+			undeployed = append(undeployed, v.ID)
+		}
+	}
+	if !ok || len(undeployed) == 0 {
+		return nil
+	}
+	waiting, err := reader.SavedChangesWaiting(ctx, undeployed)
+	if err != nil {
+		return err
+	}
+	for i := range views {
+		if slices.Contains(waiting, views[i].ID) {
+			views[i].UndeployedChangesApplying = true
+		}
+	}
+	return nil
 }
 
 // activityViewer reports whether the caller may read a workspace's service

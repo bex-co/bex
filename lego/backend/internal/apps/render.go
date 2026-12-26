@@ -181,8 +181,9 @@ type renderService struct {
 	// from the serving release. Render has no equivalent field. Omitted when
 	// false, so matching saved/running configuration keeps its existing shape.
 	UndeployedChanges bool `json:"undeployedChanges,omitempty"`
-	// UndeployedChangesApplying (bex extension, w4/m184): a rolling deploy
-	// already carries those changes. Omitted when false.
+	// UndeployedChangesApplying (bex extension, w4/m184): a deploy in progress,
+	// or one waiting behind it, already carries those changes. Omitted when
+	// false.
 	UndeployedChangesApplying bool `json:"undeployedChangesApplying,omitempty"`
 	// UndeployedChangesReason (bex extension, w4/414): why the flag is set.
 	UndeployedChangesReason string `json:"undeployedChangesReason,omitempty"`

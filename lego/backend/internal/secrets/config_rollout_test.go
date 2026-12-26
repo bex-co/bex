@@ -281,6 +281,10 @@ func (d *deferringDeploys) CreateDeferredDeploy(ctx context.Context, row store.D
 	return row, true, nil
 }
 
+func (d *deferringDeploys) WaitingRequest(context.Context, string) (store.DeferredRequest, error) {
+	return store.DeferredRequest{}, nil
+}
+
 func (d *deferringDeploys) CancelDeferredDeploy(_ context.Context, id, _ string, _ store.DeployCanceler) (bool, error) {
 	d.canceled = append(d.canceled, id)
 	return true, nil
@@ -338,8 +342,8 @@ func TestDeployingEnvironmentSaveWaitsForTheDeployInFlight(t *testing.T) {
 	// The deploy ahead goes live with a newer build; the waiting deploy runs it.
 	newer := store.Deploy{ID: "dep-newer", Status: store.DeployLive, ResolvedImage: "zot.bex-registry.svc:5000/t/web:gen-3@sha256:9e1f", Commit: "a1b2c3d"}
 	live.live, deploys.inFlight = []store.Deploy{newer}, false
-	if err := svc.DeployServedBuild(ctx, a); err != nil {
-		t.Fatalf("DeployServedBuild: %v", err)
+	if err := svc.Rollout.DeploySavedChange(ctx, svc.Client, a, store.TriggerConfigChange, store.DeferredRequest{ServedBuild: true}); err != nil {
+		t.Fatalf("DeploySavedChange: %v", err)
 	}
 	a = getApp()
 	if ref := a.Spec.ReleaseConfig; ref == nil || ref.Image != newer.ResolvedImage {
@@ -418,8 +422,8 @@ func TestDeployingSaveOfADeclaredVariableWaitsForTheDeployInFlight(t *testing.T)
 			// runs it once, with the saved variable.
 			newer := store.Deploy{ID: "dep-newer", Status: store.DeployLive, ResolvedImage: "zot.bex-registry.svc:5000/t/web:gen-3@sha256:9e1f", Commit: "a1b2c3d"}
 			live.live, deploys.inFlight = []store.Deploy{newer}, false
-			if err := svc.DeployServedBuild(ctx, a); err != nil {
-				t.Fatalf("DeployServedBuild: %v", err)
+			if err := svc.Rollout.DeploySavedChange(ctx, svc.Client, a, store.TriggerConfigChange, store.DeferredRequest{ServedBuild: true}); err != nil {
+				t.Fatalf("DeploySavedChange: %v", err)
 			}
 			a = readWeb(t, svc)
 			if ref := a.Spec.ReleaseConfig; ref == nil || ref.Image != newer.ResolvedImage {
@@ -540,8 +544,8 @@ func TestDeployingEnvironmentSaveOnAnImageServiceWaitsUnderWaitAndDeploysUnderOv
 		t.Fatalf("waiting %+v rows %+v releaseConfig %+v; want one waiting deploy and no release", deploys.waiting, deploys.rows, a.Spec.ReleaseConfig)
 	}
 	deploys.live, deploys.inFlight = []store.Deploy{overrideServed}, false
-	if err := svc.DeployServedBuild(context.Background(), a); err != nil {
-		t.Fatalf("DeployServedBuild: %v", err)
+	if err := svc.Rollout.DeploySavedChange(context.Background(), svc.Client, a, store.TriggerConfigChange, store.DeferredRequest{ServedBuild: true}); err != nil {
+		t.Fatalf("DeploySavedChange: %v", err)
 	}
 	if ref := readWeb(t, svc).Spec.ReleaseConfig; ref == nil || ref.Image != overrideServed.ResolvedImage {
 		t.Fatalf("releaseConfig = %+v, want the override the deploy ahead left serving", ref)

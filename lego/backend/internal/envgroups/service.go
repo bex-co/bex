@@ -1761,12 +1761,14 @@ func (s *Service) rollLinkedService(ctx context.Context, a *appv1alpha1.App, tri
 // there: the group's takes its place and runs the same code
 // (selectServedBuild), where a waiting deploy would leave a push out. So does
 // a service with no live build to rerun, which one group write must not fail
-// for.
+// for, and a static site, which rebuilds; the Tracker holds that rebuild behind
+// a rollback in progress (w34-routine/649). A deploy that waits in place of a
+// saved setting's also does what that one had to do.
 func (s *Service) deferServedBuild(ctx context.Context, a *appv1alpha1.App, trigger string) (string, error) {
 	if waits, err := s.Rollout.ReleaseWaits(ctx, a); err != nil || waits {
 		return "", err
 	}
-	waiting, err := s.Rollout.DeferServedBuild(ctx, a, trigger)
+	waiting, err := s.Rollout.DeferServedBuild(ctx, a, trigger, true)
 	if errors.Is(err, rollout.ErrNoLiveBuild) {
 		return "", nil
 	}

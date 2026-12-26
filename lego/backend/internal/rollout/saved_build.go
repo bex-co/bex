@@ -26,6 +26,20 @@ import (
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
+// savedChange is what a deploy of the change from before to a's spec has to do
+// on a service built from its own repository. held is whether it also releases
+// a save held for the next deploy, which it builds.
+func savedChange(trigger string, held bool, before appv1alpha1.AppSpec, a *appv1alpha1.App) store.SavedChange {
+	switch {
+	case trigger == store.TriggerSettingsChange && a.Spec.StartCommand != before.StartCommand &&
+		appv1alpha1.EffectiveBuilder(a.Spec) == appv1alpha1.BuilderNative && !appv1alpha1.SpecChangesBuildSettings(before, a.Spec):
+		return store.SavedChangeStarts
+	case held || appv1alpha1.SpecBuilds(before, a.Spec):
+		return store.SavedChangeBuilds
+	}
+	return store.SavedChangeReruns
+}
+
 // chooseBuild decides which build a saved change that rolls a release runs, on
 // a service built from its own repository (w34-routine/642). held is whether
 // the write also releases a save held for the next deploy.
@@ -39,11 +53,18 @@ import (
 // Any other change that has to build builds the commit savedCommit names, which
 // the deploy row then records. One that builds nothing reruns the build in
 // force, or the live one when that build never went live (rerunLiveBuild).
+//
+// A change that waited for the deploy ahead (Snapshot.runs) is decided the same
+// way when it runs, from the history as that deploy left it.
 func (t *Tracker) chooseBuild(ctx context.Context, trigger string, held bool, before *Snapshot, a *appv1alpha1.App) error {
-	if t == nil || !before.rolls || a.Spec.Repo == "" || a.Spec.Image != "" || rerunsArtifact(*before, a) {
+	if t == nil || !before.rolls || !buildsOwnRepo(a) || rerunsArtifact(*before, a) {
 		return nil
 	}
-	if !appv1alpha1.SpecBuilds(before.spec, a.Spec) {
+	change := savedChange(trigger, false, before.spec, a) // Stamp restamps a held save's release, which builds it
+	if before.runs != nil {
+		change = before.runs.SavedChange
+	}
+	if change == store.SavedChangeReruns {
 		return t.rerunLiveBuild(ctx, before, a)
 	}
 	before.builds = true
@@ -55,8 +76,7 @@ func (t *Tracker) chooseBuild(ctx context.Context, trigger string, held bool, be
 	if err != nil {
 		return err
 	}
-	if trigger == store.TriggerSettingsChange && a.Spec.StartCommand != before.spec.StartCommand &&
-		appv1alpha1.EffectiveBuilder(a.Spec) == appv1alpha1.BuilderNative && !appv1alpha1.SpecChangesBuildSettings(before.spec, a.Spec) {
+	if change == store.SavedChangeStarts {
 		if image := rerunnableBuild(rows, a, held); image != "" {
 			before.builds = false
 			SelectReleaseImage(a, image)
@@ -80,7 +100,9 @@ func (t *Tracker) chooseBuild(ctx context.Context, trigger string, held bool, be
 // without going live: a rollback that was canceled or failed (w34-routine/647).
 // The operator reruns the App's artifact for a release that selects no image,
 // and that is the last image a release selected, however its deploy ended. A
-// selection that serves or still rolls out is left to it.
+// selection that serves is left to it, and so is one that still rolls out when
+// the change did not wait for it (waitsForOutcome): it runs the live build too,
+// or this release takes its place.
 func (t *Tracker) rerunLiveBuild(ctx context.Context, before *Snapshot, a *appv1alpha1.App) error {
 	lister, appID := t.history(a)
 	if lister == nil || before.selected == nil {
@@ -91,30 +113,26 @@ func (t *Tracker) rerunLiveBuild(ctx context.Context, before *Snapshot, a *appv1
 		return err
 	}
 	SelectReleaseImage(a, ran.ResolvedImage)
-	commit := ran.CommitInfo()
-	commit.BuildID = ran.BuildID
-	before.commit = &commit
+	before.ran = ran
 	return nil
 }
 
 // rerunnableBuild is the live build of a, for a release that changes only how
-// it starts, or "" when that release must build. It builds behind a deploy in
-// flight, which the older build would be put back over (w4/667), and after a
-// deploy that ran something else and did not go live: the start command may be
-// the one its code needs. It builds too when the live build was made for
-// another runtime, which cannot run the saved command, or for one the history
-// does not name while a held save may have changed it.
+// it starts, or "" when that release must build. It builds behind a deploy of
+// something else in flight, which the older build would be put back over
+// (w4/667), and after one that did not go live: the start command may be the
+// one its code needs. It builds too when the live build was made for another
+// runtime, which cannot run the saved command, or for one the history does not
+// name while a held save may have changed it.
 func rerunnableBuild(rows []store.Deploy, a *appv1alpha1.App, held bool) string {
-	if slices.ContainsFunc(rows, func(d store.Deploy) bool { return store.IsOpenDeployStatus(d.Status) }) {
-		return ""
-	}
 	i := slices.IndexFunc(rows, func(d store.Deploy) bool { return d.Status == store.DeployLive })
 	if i < 0 || rows[i].ResolvedImage == "" {
 		return ""
 	}
 	image := rows[i].ResolvedImage
 	for _, d := range rows[:i] {
-		if d.Generation > 0 && d.RollbackOf == "" && d.Trigger != store.TriggerRestart && d.Image != image {
+		reruns := d.Generation <= 0 || d.Trigger == store.TriggerRestart || d.Image == image
+		if !reruns && (d.RollbackOf == "" || store.IsOpenDeployStatus(d.Status)) {
 			return ""
 		}
 	}
