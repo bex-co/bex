@@ -227,7 +227,7 @@ func TestCreateWebServiceRefusesTypesItCannotCreate(t *testing.T) {
 			if msg := callAppsMCPError(t, svc, "create_web_service", args); !strings.Contains(msg, "enum") {
 				t.Errorf("schema refusal = %q, want the type enum", msg)
 			}
-			err := createWebServiceArgs{Name: "x", Type: tc.typ, Image: "nginx:1", Runtime: "image"}.checkType()
+			err := createWebServiceArgs{Name: "x", Type: tc.typ, Image: "nginx:1", Runtime: sp("image")}.checkType()
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Errorf("checkType(%s) = %v, want a refusal naming %s", tc.typ, err, tc.want)
 			}

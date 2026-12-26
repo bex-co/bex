@@ -97,7 +97,7 @@ func TestUpdateKeyValueAdvertisesTheSettingEnums(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := map[string][]string{"maxmemoryPolicy": mcpMaxmemoryPolicies, "persistenceMode": mcpPersistenceModes, "plan": mcpKeyValuePlans}
+	want := map[string][]string{"maxmemoryPolicy": MCPMaxmemoryPolicies, "persistenceMode": MCPPersistenceModes, "plan": mcpKeyValuePlans}
 	for _, tool := range tools.Tools {
 		if tool.Name != "update_key_value" {
 			continue

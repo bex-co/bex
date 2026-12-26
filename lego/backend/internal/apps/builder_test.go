@@ -86,7 +86,7 @@ func TestRenderNativeBuildContractAcrossCreateSurfaces(t *testing.T) {
 
 	t.Run("mcp", func(t *testing.T) {
 		req := createWebServiceArgs{
-			Name: "web", Repo: "https://github.com/x/web", Runtime: "python",
+			Name: "web", Repo: "https://github.com/x/web", Runtime: sp("python"),
 			BuildCommand: sp("pip install -r requirements.txt"), StartCommand: sp("gunicorn app:app"),
 		}.toCreateRequest()
 		if req.Runtime != "python" || req.BuildCommand == "" || req.StartCommand == "" {
@@ -422,7 +422,7 @@ func TestDockerfilePathAcrossCreateSurfaces(t *testing.T) {
 
 	t.Run("mcp", func(t *testing.T) {
 		req := createWebServiceArgs{
-			Name: "web", Repo: "https://github.com/x/web", Runtime: "docker",
+			Name: "web", Repo: "https://github.com/x/web", Runtime: sp("docker"),
 			DockerfilePath: "docker/Dockerfile.prod",
 		}.toCreateRequest()
 		if req.DockerfilePath != "docker/Dockerfile.prod" {

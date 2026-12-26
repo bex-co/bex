@@ -345,3 +345,128 @@ func TestRenderMCPCreateToolsRelayARegionOutsideRenders(t *testing.T) {
 		}
 	}
 }
+
+// TestRenderMCPCreateToolsRelayTheArgumentsTheyForward is Render's live read
+// of its MCP server's create tools (2026-12-26, w6/423, on calls Render
+// refuses before it writes) through the composed server. Render checks no
+// input schema, and its handlers forward autoDeploy, runtime, maxmemoryPolicy
+// and persistenceMode, as they forward region (w6/415), to the REST create
+// unchecked, relaying its refusal of a value it does not take, a blank one
+// included, as `received response code 400: <REST's sentence>`. The service
+// create judges autoDeploy, then the region, then the runtime, which it reads
+// in any case; the Key Value create maxmemoryPolicy, then persistenceMode,
+// then the region, and takes a hyphenated spelling. Every argument the
+// handler checks itself answers first: the native commands, which every
+// runtime but docker needs, a runtime outside Render's included, the plan and
+// rootDir. bex's image runtime and its stand-ins for a runtime left out keep
+// working, a blank runtime beside one included. tools/list keeps the enums
+// (TestMCPArgumentEnumsMatchUpstream).
+func TestRenderMCPCreateToolsRelayTheArgumentsTheyForward(t *testing.T) {
+	srv := NewServer(&core.Base{Client: fakeClient(sampleApp("web")), Namespace: "default"}, Deps{})
+	srv.DashboardURL = testDashboardURL
+	cs := mcpSessionAs(t, srv, "user-1")
+	call := func(tool string, args map[string]any) (bool, string) {
+		t.Helper()
+		res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: tool, Arguments: args})
+		if err != nil {
+			t.Fatalf("%s: protocol error: %v", tool, err)
+		}
+		var text strings.Builder
+		for _, c := range res.Content {
+			if tc, ok := c.(*mcp.TextContent); ok {
+				text.WriteString(tc.Text)
+			}
+		}
+		return res.IsError, text.String()
+	}
+	with := func(args map[string]any, extra ...any) map[string]any {
+		out := maps.Clone(args)
+		for i := 0; i < len(extra); i += 2 {
+			out[extra[i].(string)] = extra[i+1]
+		}
+		return out
+	}
+	const (
+		relay    = "received response code 400: "
+		runtimes = ". valid runtimes are: [docker, elixir, go, node, python, ruby, rust, image]"
+		yesNo    = ". Valid values are: [yes, no]"
+		mars     = relay + "invalid region: mars. valid regions are: [oregon, frankfurt, ohio, singapore, virginia]"
+		rootDir  = `rootDir must be a subdirectory path relative to the repository root, for example 'backend'; got "/". Omit it to use the repository root`
+	)
+	native := map[string]any{"name": "w", "runtime": "node", "buildCommand": "", "startCommand": "npm start"}
+	cobol := with(native, "runtime", "cobol")
+	cron := with(native, "name", "c", "schedule", "0 * * * *")
+	static := map[string]any{"name": "s", "buildCommand": "npm run build"}
+	kv := map[string]any{"name": "kv"}
+
+	for _, tc := range []struct {
+		name, tool string
+		args       map[string]any
+		want       string
+	}{
+		// autoDeploy: the REST create judges it before the region, after
+		// every argument the handler checks itself.
+		{"autoDeploy", "create_web_service", with(native, "autoDeploy", "bogus"), relay + "invalid autoDeploy: bogus" + yesNo},
+		{"autoDeploy blank", "create_web_service", with(native, "autoDeploy", ""), relay + "invalid autoDeploy: " + yesNo},
+		{"autoDeploy legacy boolean word", "create_web_service", with(native, "autoDeploy", "true"), relay + "invalid autoDeploy: true" + yesNo},
+		{"autoDeploy before the region", "create_web_service", with(native, "autoDeploy", "bogus", "region", "mars"), relay + "invalid autoDeploy: bogus" + yesNo},
+		{"autoDeploy after rootDir", "create_web_service", with(native, "autoDeploy", "bogus", "rootDir", "/"), rootDir},
+		{"autoDeploy after the plan", "create_web_service", with(native, "autoDeploy", "bogus", "plan", "bogus"), "invalid service plan: bogus"},
+		{"cron autoDeploy", "create_cron_job", with(cron, "autoDeploy", "bogus", "region", "mars"), relay + "invalid autoDeploy: bogus" + yesNo},
+		{"static autoDeploy", "create_static_site", with(static, "autoDeploy", "bogus"), relay + "invalid autoDeploy: bogus" + yesNo},
+		{"static autoDeploy after rootDir", "create_static_site", with(static, "autoDeploy", "bogus", "rootDir", "/"), rootDir},
+		// runtime: every runtime but docker needs the native commands, and
+		// the REST create judges it after the region and before the
+		// environment and a missing repo.
+		{"runtime outside Render's", "create_web_service", cobol, relay + "invalid runtime: cobol" + runtimes},
+		{"runtime with no commands", "create_web_service", map[string]any{"name": "w", "runtime": "cobol"}, "required parameter not present: buildCommand"},
+		{"runtime with no startCommand", "create_web_service", map[string]any{"name": "w", "runtime": "cobol", "buildCommand": ""}, "required parameter not present: startCommand"},
+		{"runtime blank", "create_web_service", with(native, "runtime", ""), relay + "invalid runtime: " + runtimes},
+		{"runtime not made of an id's characters", "create_web_service", with(native, "runtime", "COBOL"), relay + "invalid runtime" + runtimes},
+		{"runtime after the region", "create_web_service", with(cobol, "region", "mars"), mars},
+		{"runtime after autoDeploy", "create_web_service", with(cobol, "autoDeploy", "bogus"), relay + "invalid autoDeploy: bogus" + yesNo},
+		{"runtime after rootDir", "create_web_service", with(cobol, "rootDir", "/"), rootDir},
+		{"runtime before the environment", "create_web_service", with(cobol, "environmentId", ""), relay + "invalid runtime: cobol" + runtimes},
+		{"cron runtime", "create_cron_job", with(cron, "runtime", "cobol"), relay + "invalid runtime: cobol" + runtimes},
+		{"cron runtime after the region", "create_cron_job", with(cron, "runtime", "cobol", "region", "mars"), mars},
+		// maxmemoryPolicy and persistenceMode: the REST create judges them
+		// in that order, before the region, after the plan the handler
+		// checks.
+		{"maxmemoryPolicy", "create_key_value", with(kv, "maxmemoryPolicy", "bogus"), relay + `invalid max memory policy "bogus"`},
+		{"persistenceMode", "create_key_value", with(kv, "persistenceMode", "bogus"), relay + `invalid persistence mode "bogus"`},
+		{"maxmemoryPolicy first", "create_key_value", with(kv, "maxmemoryPolicy", "bogus", "persistenceMode", "bogus"), relay + `invalid max memory policy "bogus"`},
+		{"maxmemoryPolicy blank", "create_key_value", with(kv, "maxmemoryPolicy", "", "region", "mars"), relay + `invalid max memory policy ""`},
+		{"persistenceMode blank", "create_key_value", with(kv, "persistenceMode", "", "region", "mars"), relay + `invalid persistence mode ""`},
+		{"maxmemoryPolicy before the region", "create_key_value", with(kv, "maxmemoryPolicy", "bogus", "region", "mars"), relay + `invalid max memory policy "bogus"`},
+		{"persistenceMode before the region", "create_key_value", with(kv, "persistenceMode", "bogus", "region", "mars"), relay + `invalid persistence mode "bogus"`},
+		{"maxmemoryPolicy not made of an id's characters", "create_key_value", with(kv, "maxmemoryPolicy", "allkeys_bogus"), relay + "invalid max memory policy"},
+		{"maxmemoryPolicy hyphenated", "create_key_value", with(kv, "maxmemoryPolicy", "allkeys-lru", "region", "mars"), relay + "mars must be one of [frankfurt, ohio, oregon, singapore, virginia]"},
+		{"maxmemoryPolicy after the plan", "create_key_value", with(kv, "maxmemoryPolicy", "bogus", "plan", "bogus"), "invalid Key Value plan: bogus"},
+	} {
+		if isError, got := call(tc.tool, tc.args); !isError || got != tc.want {
+			t.Errorf("%s: %s %v = %q (isError %v), want %q", tc.name, tc.tool, tc.args, got, isError, tc.want)
+		}
+	}
+
+	// Render's create reads a runtime in any case, and bex's image runtime
+	// and its stand-ins for a runtime left out keep creating, a blank
+	// runtime beside one included.
+	const repo = "https://github.com/acme/app"
+	for _, tc := range []struct {
+		tool string
+		args map[string]any
+	}{
+		{"create_web_service", with(native, "runtime", "Node", "repo", repo)},
+		{"create_web_service", map[string]any{"name": "w", "runtime": "docker", "repo": repo, "autoDeploy": "no"}},
+		{"create_web_service", map[string]any{"name": "w", "runtime": "image", "image": "nginx:1"}},
+		{"create_web_service", map[string]any{"name": "w", "runtime": "", "image": "nginx:1"}},
+		{"create_web_service", map[string]any{"name": "w", "runtime": "", "repo": repo, "builder": "dockerfile"}},
+		{"create_cron_job", map[string]any{"name": "c", "schedule": "0 * * * *", "runtime": "", "image": "busybox:1.36"}},
+		{"create_static_site", with(static, "repo", repo, "autoDeploy", "yes")},
+		{"create_key_value", with(kv, "maxmemoryPolicy", "noeviction", "persistenceMode", "off")},
+	} {
+		if isError, got := call(tc.tool, with(tc.args, "dryRun", true)); isError {
+			t.Errorf("%s %v = %q, want the create", tc.tool, tc.args, got)
+		}
+	}
+}

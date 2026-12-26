@@ -161,7 +161,7 @@ func TestMCPCreateImageCronJobCommandIsTheRunCommand(t *testing.T) {
 		}
 	}
 	req := createCronJobArgs{
-		Name: "tick", Schedule: "0 * * * *", Runtime: "Image", Image: "busybox:1.36", DockerCommand: "echo tick",
+		Name: "tick", Schedule: "0 * * * *", Runtime: sp("Image"), Image: "busybox:1.36", DockerCommand: "echo tick",
 	}.toCreateRequest()
 	if req.Command != "echo tick" {
 		t.Fatalf("mixed-case runtime Image command = %q, want echo tick", req.Command)
@@ -189,7 +189,7 @@ func TestMCPCreateImageBlankDockerCommandKeepsStartCommand(t *testing.T) {
 // native commands untouched.
 func TestMCPCreateDockerArgsInertOnNativeRuntime(t *testing.T) {
 	web := createWebServiceArgs{
-		Name: "w", Repo: "https://github.com/x/w", Runtime: "node",
+		Name: "w", Repo: "https://github.com/x/w", Runtime: sp("node"),
 		BuildCommand: sp("npm ci"), StartCommand: sp("npm start"),
 		DockerCommand: "bin/server", DockerContext: "services/w",
 	}.toCreateRequest()
@@ -198,7 +198,7 @@ func TestMCPCreateDockerArgsInertOnNativeRuntime(t *testing.T) {
 	}
 
 	cron := createCronJobArgs{
-		Name: "c", Schedule: "0 0 * * *", Repo: "https://github.com/x/c", Runtime: "python",
+		Name: "c", Schedule: "0 0 * * *", Repo: "https://github.com/x/c", Runtime: sp("python"),
 		BuildCommand: sp("pip install -r requirements.txt"), StartCommand: sp("python job.py"),
 		DockerCommand: "bin/report", DockerContext: "jobs/c",
 	}.toCreateRequest()

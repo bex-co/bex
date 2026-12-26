@@ -344,7 +344,16 @@ var mcpCreateRules = map[string]wireRule{
 	"rootDir":                  to("RootDir"),
 	"buildFilter.paths":        to("BuildFilter"),
 	"buildFilter.ignoredPaths": to("BuildFilter"),
-	"runtime":                  to("Runtime"),
+	// Judged as Render's create tools judge it (w6/423): every runtime but
+	// docker and bex's image needs the native commands, a blank one beside
+	// a stand-in reads as left out, and the REST create's refusal of one it
+	// does not take is relayed.
+	"runtime": {valuesFor: mcpSourceRuntimes, want: func(s createShape) wireOutcome {
+		if s.build == "docker" {
+			return wireOutcome{refused: true}
+		}
+		return wireOutcome{fields: []string{"Runtime"}}
+	}},
 	"buildCommand": {want: func(s createShape) wireOutcome {
 		if s.build == "docker" {
 			return wireOutcome{inert: notReadNativeCommand}
@@ -790,6 +799,22 @@ func sourceRuntimes(s createShape) []any {
 		return []any{"image", ""}
 	}
 	return []any{"node", "python"}
+}
+
+// mcpSourceRuntimes are the runtimes an MCP create tool takes on each shape:
+// a blank one beside an image or a builder reads as left out, and on a Docker
+// build with no native commands a blank one, which no stand-in replaces, is
+// refused for them.
+func mcpSourceRuntimes(s createShape) []any {
+	switch {
+	case s.in["image"] != nil:
+		return []any{"image", ""}
+	case s.build == "native":
+		return []any{"node", "python"}
+	case s.build == "docker":
+		return []any{"docker", ""}
+	}
+	return []any{"", "docker"}
 }
 
 // createShapes is every create shape, flat: web and cron × each build, and a

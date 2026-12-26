@@ -33,11 +33,12 @@ import (
 // 400 listing Render's spellings, the values Render's API and the pinned Render
 // CLI accept, never the CRD's hyphenated ones (`journal-snapshot`), nor the
 // value sent (w22/m1214). REST's PATCH and GraphQL answer the same sentence;
-// MCP's create and update schemas refuse the value first (w34-routine/432).
-// REST's create answers in the words of Render's REST create, `invalid max
-// memory policy "<v>"` and `invalid persistence mode "<v>"` (w6/m1169). REST's
-// schema gate, which refuses an update's value first on the composed stack,
-// is pinned in internal/api.
+// MCP's update schema refuses the value first (w34-routine/432). REST's create
+// answers in the words of Render's REST create, `invalid max memory policy
+// "<v>"` and `invalid persistence mode "<v>"` (w6/m1169), and MCP's
+// create_key_value relays them as Render's does, `received response code 400:
+// …` (w6/423). REST's schema gate, which refuses an update's value first on
+// the composed stack, is pinned in internal/api.
 func TestUnknownKeyValueSettingsListRenderSpellings(t *testing.T) {
 	const (
 		policies = "noeviction|allkeys_lru|allkeys_lfu|volatile_lru|volatile_lfu|allkeys_random|volatile_random|volatile_ttl"
@@ -113,11 +114,10 @@ func TestUnknownKeyValueSettingsListRenderSpellings(t *testing.T) {
 		for _, setting := range settings {
 			t.Run(surface+"/"+setting.field, func(t *testing.T) {
 				got := refuse(t, setting.field, setting.value)
-				schemaGated := strings.HasPrefix(surface, "MCP ")
+				schemaGated := surface == "MCP update_key_value"
 				if schemaGated {
-					// create_key_value (w5/m600) and update_key_value
-					// (w34-routine/432) enforce Render's enum at the MCP JSON
-					// Schema boundary.
+					// update_key_value enforces Render's enum at the MCP JSON
+					// Schema boundary (w34-routine/432).
 					expected := validPersistenceModes
 					if setting.field == "maxmemoryPolicy" {
 						expected = validMaxmemoryPolicies
@@ -133,6 +133,10 @@ func TestUnknownKeyValueSettingsListRenderSpellings(t *testing.T) {
 				} else if surface == "REST create" {
 					if got != setting.restCreate {
 						t.Errorf("refusal = %q, want %q", got, setting.restCreate)
+					}
+				} else if surface == "MCP create_key_value" {
+					if want := "received response code 400: " + setting.restCreate; got != want {
+						t.Errorf("refusal = %q, want %q", got, want)
 					}
 				} else if !strings.Contains(got, setting.want) {
 					t.Errorf("refusal = %q, want it to contain %q", got, setting.want)

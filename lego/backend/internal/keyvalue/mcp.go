@@ -18,6 +18,7 @@ package keyvalue
 
 import (
 	"context"
+	"errors"
 	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -35,13 +36,30 @@ import (
 // (tiers.SpaceVariants) with the REST gate, so the two cannot drift apart.
 var mcpKeyValuePlans = mcputil.MergeEnums(tiers.Valkey.IDs(), renderSizePlans, tiers.SpaceVariants(tiers.Valkey.IDs()))
 
-// mcpMaxmemoryPolicies / mcpPersistenceModes are create_key_value's and
+// MCPMaxmemoryPolicies / MCPPersistenceModes are create_key_value's and
 // update_key_value's advertised setting enums: the Service accepts either
-// separator (renderToCRD), as do REST's gate and GraphQL, so the schemas admit
-// the hyphenated spellings Render's own Blueprint schema uses instead of
-// refusing them before the verb runs.
-var mcpMaxmemoryPolicies = mcputil.MergeEnums(validMaxmemoryPolicies, hyphenatedSpellings(validMaxmemoryPolicies))
-var mcpPersistenceModes = mcputil.MergeEnums(validPersistenceModes, hyphenatedSpellings(validPersistenceModes))
+// separator (renderToCRD), as do REST's gate and GraphQL, and as Render's
+// create does (read live 2026-12-26, w6/423), so the schemas admit the
+// hyphenated spellings Render's own Blueprint schema uses. update_key_value's
+// schema checks them; create_key_value's lists them and checks none, as
+// Render's tool forwards both to the REST create, whose refusal it relays
+// (relayedSetting, api.mcpForwardedEnums).
+var MCPMaxmemoryPolicies = mcputil.MergeEnums(validMaxmemoryPolicies, hyphenatedSpellings(validMaxmemoryPolicies))
+var MCPPersistenceModes = mcputil.MergeEnums(validPersistenceModes, hyphenatedSpellings(validPersistenceModes))
+
+// relayedSetting is err with CreateKeyValue's unknownSetting refusal as
+// Render's create_key_value answers it, any other err as it is: the tool
+// forwards both settings to the REST create unchecked and relays `received
+// response code 400: invalid max memory policy "<v>"` or `… invalid
+// persistence mode "<v>"`, a blank value included, after the plan and before
+// the region (read live 2026-12-25 and 2026-12-26, w6/415, w6/423).
+func relayedSetting(err error) error {
+	var unknown *unknownSetting
+	if errors.As(err, &unknown) {
+		return mcputil.RelayedRefusal(unknown.render)
+	}
+	return err
+}
 
 // hyphenatedSpellings returns every value's hyphenated sibling — the CRD-side
 // separator for a Render underscore value — for the values that carry one.
@@ -94,8 +112,8 @@ type createKeyValueArgs struct {
 	// IPAllowListEntries is the description-carrying form (w4/m24); when
 	// present it wins over ipAllowList.
 	IPAllowListEntries []core.IPAllowListEntry `json:"ipAllowListEntries,omitempty" jsonschema:"allowlist entries as {cidrBlock, description} objects; use instead of ipAllowList to keep per-entry descriptions"`
-	MaxmemoryPolicy    string                  `json:"maxmemoryPolicy,omitempty" jsonschema:"key-eviction policy at the memory budget (omit for the default allkeys_lru), e.g. noeviction, allkeys_lru, volatile_ttl"`
-	PersistenceMode    string                  `json:"persistenceMode,omitempty" jsonschema:"persistence: journal_snapshot (default on a paid plan), snapshot (RDB only), or off; a free store is in memory, always off, and refuses the other two (KEY_VALUE_FREE_IN_MEMORY)"`
+	MaxmemoryPolicy    *string                 `json:"maxmemoryPolicy,omitempty" jsonschema:"key-eviction policy at the memory budget (omit for the default allkeys_lru), e.g. noeviction, allkeys_lru, volatile_ttl"`
+	PersistenceMode    *string                 `json:"persistenceMode,omitempty" jsonschema:"persistence: journal_snapshot (default on a paid plan), snapshot (RDB only), or off; a free store is in memory, always off, and refuses the other two (KEY_VALUE_FREE_IN_MEMORY)"`
 	DryRun             bool                    `json:"dryRun,omitempty" jsonschema:"if true, return the resolved spec preview without any writes — zero side effects"` // w2/m29
 }
 
@@ -162,31 +180,32 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 		Title:       "Create Key Value instance",
 		Description: "Create a managed key-value (Valkey/Redis) store; a new store runs Valkey 8. name is required; plan, region, storageGB, public, ipAllowList, maxmemoryPolicy and persistenceMode are optional. A free store is Render's: 25 MB in memory with no disk, so persistenceMode is off and a restart or an upgrade to a paid plan deletes its data. Pass dryRun:true to preview the resolved spec without any writes.",
 		InputSchema: mcputil.InputSchema[createKeyValueArgs](
-			mcputil.PropEnum("maxmemoryPolicy", mcpMaxmemoryPolicies...),
-			mcputil.PropEnum("persistenceMode", mcpPersistenceModes...),
 			mcputil.PropEnum("plan", mcpKeyValuePlans...),
-			// region declares no enum: Render's tool forwards it to the
-			// REST create, whose refusal the tool relays
-			// (resourcemeta.MCPDatastoreRegion, api.mcpForwardedEnums).
+			// maxmemoryPolicy, persistenceMode and region declare no enum:
+			// Render's tool forwards them to the REST create, whose refusals
+			// the tool relays (relayedSetting,
+			// resourcemeta.MCPDatastoreRegion, api.mcpForwardedEnums).
 		),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in createKeyValueArgs) (*mcp.CallToolResult, renderKeyValue, error) {
 		allowList := core.AllowListOrCIDRs(in.IPAllowListEntries, in.IPAllowList)
 		v, err := s.CreateKeyValue(ctx, CreateKeyValueRequest{
-			OwnerID:         core.NamedWorkspace(ctx),
-			EnvironmentID:   ptr.Deref(in.EnvironmentID, ""),
-			invalid:         core.BlankEnvironment(in.EnvironmentID, core.CreateInNoEnvironment),
-			Name:            in.Name,
-			Plan:            in.Plan,
-			Region:          ptr.Deref(in.Region, ""),
-			regionSent:      in.Region != nil,
-			StorageGB:       in.StorageGB,
-			Public:          CreateExposure(in.Public, allowList),
-			IPAllowList:     allowList,
-			MaxmemoryPolicy: in.MaxmemoryPolicy,
-			PersistenceMode: in.PersistenceMode,
-			DryRun:          in.DryRun,
+			OwnerID:             core.NamedWorkspace(ctx),
+			EnvironmentID:       ptr.Deref(in.EnvironmentID, ""),
+			invalid:             core.BlankEnvironment(in.EnvironmentID, core.CreateInNoEnvironment),
+			Name:                in.Name,
+			Plan:                in.Plan,
+			Region:              ptr.Deref(in.Region, ""),
+			regionSent:          in.Region != nil,
+			StorageGB:           in.StorageGB,
+			Public:              CreateExposure(in.Public, allowList),
+			IPAllowList:         allowList,
+			MaxmemoryPolicy:     ptr.Deref(in.MaxmemoryPolicy, ""),
+			maxmemoryPolicySent: in.MaxmemoryPolicy != nil,
+			PersistenceMode:     ptr.Deref(in.PersistenceMode, ""),
+			persistenceModeSent: in.PersistenceMode != nil,
+			DryRun:              in.DryRun,
 		})
-		return s.mcpKeyValue(ctx, v, resourcemeta.MCPDatastoreRegion(core.FieldAllowListArgs.Refusal(err, in.IPAllowListEntries)))
+		return s.mcpKeyValue(ctx, v, resourcemeta.MCPDatastoreRegion(relayedSetting(core.FieldAllowListArgs.Refusal(err, in.IPAllowListEntries))))
 	})
 
 	mcputil.AddTool(srv, &mcp.Tool{
@@ -225,8 +244,8 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 		// The same enums create_key_value advertises: SDK validation refuses
 		// a value outside them by property, never repeating it (w34-routine/432).
 		InputSchema: mcputil.InputSchema[updateKeyValueArgs](
-			mcputil.PropEnum("maxmemoryPolicy", mcpMaxmemoryPolicies...),
-			mcputil.PropEnum("persistenceMode", mcpPersistenceModes...),
+			mcputil.PropEnum("maxmemoryPolicy", MCPMaxmemoryPolicies...),
+			mcputil.PropEnum("persistenceMode", MCPPersistenceModes...),
 			mcputil.PropEnum("plan", mcpKeyValuePlans...),
 		),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in updateKeyValueArgs) (*mcp.CallToolResult, renderKeyValue, error) {

@@ -39,9 +39,13 @@ import (
 // a superset of Render's pinned render-mcp-server enum that preserves
 // documented bex extensions (runtime "image", hyphenated tier IDs).
 var (
-	mcpAutoDeployValues = []string{"no", "yes"}
-	mcpCreateRuntimes   = mcputil.MergeEnums([]string{"docker", "image"}, nativeRuntimes)
-	mcpComputePlans     = mcputil.MergeEnums(
+	// MCPCreateRuntimes is the runtime enum create_web_service and
+	// create_cron_job list: Render's and bex's image. The schema the SDK
+	// checks declares none, as Render's tools forward runtime to the REST
+	// create, whose refusal checkMCPRuntime relays (api.mcpForwardedEnums,
+	// w6/423).
+	MCPCreateRuntimes = mcputil.MergeEnums([]string{"docker", "image"}, nativeRuntimes)
+	mcpComputePlans   = mcputil.MergeEnums(
 		tiers.Compute.RenderPlans(),
 		tiers.Compute.IDs(),
 		// Render's Blueprint space spellings ("pro plus"), which the Service
@@ -55,12 +59,11 @@ var (
 		},
 	)
 	mcpComputeCreateSchemaOpts = []mcputil.SchemaOption{
-		mcputil.PropEnum("autoDeploy", mcpAutoDeployValues...),
 		mcputil.PropEnum("plan", mcpComputePlans...),
-		// region declares no enum here: Render's create tools forward it to
-		// the REST create, whose refusal checkMCPRegion relays, and
-		// tools/list shows the pin's (api.mcpForwardedEnums, w6/415).
-		mcputil.PropEnum("runtime", mcpCreateRuntimes...),
+		// autoDeploy, region and runtime declare no enum here: Render's
+		// create tools forward them to the REST create, whose refusals
+		// checkMCPAutoDeploy, checkMCPRegion and checkMCPRuntime relay, and
+		// tools/list shows the enums (api.mcpForwardedEnums, w6/415, w6/423).
 		mcputil.NullableProps("envVars"),
 		mcputil.NullableEnvVarValue("envVars"),
 	}
@@ -262,11 +265,12 @@ type createWebServiceArgs struct {
 	Branch               string          `json:"branch,omitempty" jsonschema:"branch to track when building from a repo; omitted or empty, the repository's default branch"`
 	RootDir              *string         `json:"rootDir,omitempty" jsonschema:"subdirectory of the repo to build from, for monorepos, relative to the repository root and not starting with / (omit for the repo root)"`
 	BuildFilter          *buildFilterArg `json:"buildFilter,omitempty" jsonschema:"Render's Build Filters: glob patterns (paths/ignoredPaths) gating git-push auto-deploys; omit for no filter"`
-	Runtime              string          `json:"runtime,omitempty" jsonschema:"Render runtime: node, python, go, rust, ruby, elixir, docker, or image (a prebuilt OCI image — a bex extension, pass it with image and no repo); omit when using buildSourceId"`
+	Runtime              *string         `json:"runtime,omitempty" jsonschema:"Render runtime: node, python, go, rust, ruby, elixir, docker, or image (a prebuilt OCI image — a bex extension, pass it with image and no repo); omit when using buildSourceId"`
 	// buildCommand/startCommand stay optional in the JSON Schema so runtime
 	// docker, runtime image, buildSourceId and builder are not deadlocked
-	// (w4/114). For a native runtime (blueprintNativeRuntime), checkNativeCommands
-	// requires both as Render's validatedNativeCommands does (w37/022): pointers
+	// (w4/114). For any other runtime (MCPRuntimeTakesNativeCommands),
+	// checkNativeCommands requires both as Render's validatedNativeCommands
+	// does (w37/022, w6/423): pointers
 	// distinguish absent (refused with Render's sentence) from "" (accepted,
 	// running no build command on native builds per w6/m782).
 	BuildCommand            *string                 `json:"buildCommand,omitempty" jsonschema:"command used to build a native-runtime service; required for a native runtime (pass an empty string to run no build command). Ignored when runtime is 'docker', as on Render; refused for runtime image and for builder dockerfile or buildpack, whose builds run no build command"`
@@ -279,7 +283,7 @@ type createWebServiceArgs struct {
 	Plan                    string                  `json:"plan,omitempty" jsonschema:"instance plan, e.g. free, starter, standard, pro, pro_plus, pro_max (pro_ultra is temporarily unavailable: INSTANCE_TYPE_UNAVAILABLE; defaults to free for web_service matching Render's MCP tool; a background_worker or private_service is paid-only, defaults to starter, and rejects free)"`
 	EnvVars                 []envVarInput           `json:"envVars,omitempty" jsonschema:"literal (non-secret) environment variables to set on the service"`
 	SecretFiles             []secretFileInput       `json:"secretFiles,omitempty" jsonschema:"secret files mounted under /etc/secrets from first boot"`
-	AutoDeploy              string                  `json:"autoDeploy,omitempty" jsonschema:"redeploy on a git push to the branch: yes or no (default yes for a repo)"`
+	AutoDeploy              *string                 `json:"autoDeploy,omitempty" jsonschema:"redeploy on a git push to the branch: yes or no (default yes for a repo)"`
 	NotifyOnFail            string                  `json:"notifyOnFail,omitempty" jsonschema:"deploy-failure notification override: default (defer to each member's own preference), notify (always email every member), or ignore (never email anyone for this service); default if omitted"`
 	HealthCheckPath         *string                 `json:"healthCheckPath,omitempty" jsonschema:"HTTP path the platform GETs to decide whether an instance is ready for traffic and still healthy; must start with /, and an empty string is refused as on Render; omit it for the default TCP check that only verifies the process is listening. web_service only: any other type refuses a path (a private_service gets the default TCP check)"`
 	MaxShutdownDelaySeconds *int32                  `json:"maxShutdownDelaySeconds,omitempty" jsonschema:"maximum seconds to wait after SIGTERM before SIGKILL (1-300; default 30). Attaching a disk returns it to 30: a service with a disk keeps the default, as on Render"`
@@ -355,29 +359,63 @@ var (
 	errNoStartCommand = core.BadRequestSentence("required parameter not present: startCommand")
 )
 
-// IsNativeRuntime reports whether runtime is one of Render's native
-// source-build runtimes (elixir, go, node, python, ruby, rust).
-func IsNativeRuntime(runtime string) bool {
-	return blueprintNativeRuntime(runtime)
+// MCPRuntimeTakesNativeCommands reports whether a create_web_service or
+// create_cron_job call that sends runtime beside bex's stand-ins for one
+// (buildSourceId, image, builder) must send buildCommand and startCommand
+// too. Render's handler requires them for every runtime but docker, compared
+// as sent, a runtime outside Render's or a blank one included
+// (validatedWebServiceRuntimeDetails at the pin, w6/423). bex's image runtime
+// takes neither, nor does a build source, nor a blank runtime beside a
+// stand-in, which reads as one left out (w4/114, mcpSentRuntime).
+func MCPRuntimeTakesNativeCommands(runtime, buildSourceID, image, builder string) bool {
+	if strings.TrimSpace(buildSourceID) != "" || mcpSentRuntime(&runtime, buildSourceID, image, builder) == nil {
+		return false
+	}
+	return runtime != "docker" && runtime != "image"
 }
 
-func checkRuntimeOrStandIn(runtime, buildSourceID, image, builder string) error {
-	for _, v := range []string{runtime, buildSourceID, image, builder} {
+// mcpSentRuntime is the runtime a create tool's call names: nil when it sends
+// none, or a blank one beside a bex stand-in (buildSourceId, image, builder),
+// which then stands in for it, as a client that always sends the runtime
+// Render's schema requires may (createBuildInputs) and as on REST.
+func mcpSentRuntime(runtime *string, buildSourceID, image, builder string) *string {
+	if runtime != nil && strings.TrimSpace(*runtime) == "" && runtimeStandIn(buildSourceID, image, builder) {
+		return nil
+	}
+	return runtime
+}
+
+// runtimeStandIn reports whether a create tool's call sends a bex stand-in for
+// a runtime: a build source, an image or a builder.
+func runtimeStandIn(buildSourceID, image, builder string) bool {
+	for _, v := range []string{buildSourceID, image, builder} {
 		if strings.TrimSpace(v) != "" {
-			return nil
+			return true
 		}
+	}
+	return false
+}
+
+// checkRuntimeOrStandIn refuses a create that sends no runtime and no bex
+// stand-in for one. A runtime the call sends passes, a blank one included, as
+// Render's RequiredToolParam passes any string: its REST create judges it
+// (checkMCPRuntime).
+func checkRuntimeOrStandIn(runtime *string, buildSourceID, image, builder string) error {
+	if runtime != nil || runtimeStandIn(buildSourceID, image, builder) {
+		return nil
 	}
 	return errNoRuntime
 }
 
 // checkNativeCommands enforces Render's validatedNativeCommands on MCP
 // create_web_service and create_cron_job (render-mcp-server
-// pkg/service/tools.go:392, w37/022): for a native runtime, buildCommand and
-// then startCommand must be present in the call (an empty string is accepted).
-// Non-native runtimes (docker, image) and stand-ins (buildSourceId, builder)
-// take neither (w4/114).
-func checkNativeCommands(runtime, buildSourceID string, buildCommand, startCommand *string) error {
-	if strings.TrimSpace(buildSourceID) != "" || !blueprintNativeRuntime(strings.ToLower(strings.TrimSpace(runtime))) {
+// pkg/service/tools.go:392, w37/022): for a runtime that takes them
+// (MCPRuntimeTakesNativeCommands), buildCommand and then startCommand must be
+// present in the call (an empty string is accepted). docker, image and the
+// stand-ins for a runtime left out (buildSourceId, image, builder) take
+// neither (w4/114).
+func checkNativeCommands(runtime *string, buildSourceID, image, builder string, buildCommand, startCommand *string) error {
+	if runtime == nil || !MCPRuntimeTakesNativeCommands(*runtime, buildSourceID, image, builder) {
 		return nil
 	}
 	if buildCommand == nil {
@@ -433,7 +471,7 @@ func (a createWebServiceArgs) checkRuntime() error {
 }
 
 func (a createWebServiceArgs) checkNativeCommands() error {
-	return checkNativeCommands(a.Runtime, a.BuildSourceID, a.BuildCommand, a.StartCommand)
+	return checkNativeCommands(a.Runtime, a.BuildSourceID, a.Image, a.Builder, a.BuildCommand, a.StartCommand)
 }
 
 // mcpCreateWebServiceTypes are the service types create_web_service creates; a
@@ -539,16 +577,27 @@ func checkMCPRootDir(rootDir *string) error {
 	return nil
 }
 
-// checkMCPRegion is the refusal Render's create_web_service and
-// create_cron_job relay for a region the call sent and Render does not know, a
-// blank one included: their handler forwards it to POST /services unchecked,
-// whose `invalid region: <r>. valid regions are: [...]`
-// (resourcemeta.ServiceCreateRegionError) they answer as `received response
-// code 400: …` (read live 2026-12-25, w6/415). It answers after every argument
-// the handler checks itself, rootDir last, and after autoDeploy, which the
-// REST create judges first; and before what that create judges after it: the
-// runtime, a missing repo or image, the environment and the instance count. A
-// region left out is the default.
+// checkMCPAutoDeploy, checkMCPRegion and checkMCPRuntime are the refusals
+// Render's service create tools relay for an argument the call sent that
+// their handler forwards to POST /services unchecked, answered as `received
+// response code 400: <REST's sentence>` (read live 2026-12-25 and
+// 2026-12-26, w6/415, w6/423), a blank value included. They answer in the
+// REST create's order, after every argument the handler checks itself,
+// rootDir last, and before what that create judges after them: a missing
+// repo or image, the environment and the instance count. One left out is the
+// default.
+//
+// autoDeploy other than yes or no: `invalid autoDeploy: <v>. Valid values
+// are: [yes, no]` (resourcemeta.ServiceCreateAutoDeployError).
+func checkMCPAutoDeploy(autoDeploy *string) error {
+	if autoDeploy == nil || *autoDeploy == "yes" || *autoDeploy == "no" {
+		return nil
+	}
+	return mcputil.RelayedRefusal(resourcemeta.ServiceCreateAutoDeployError(*autoDeploy))
+}
+
+// checkMCPRegion: a region Render does not know, `invalid region: <r>. valid
+// regions are: [...]` (resourcemeta.ServiceCreateRegionError).
 func checkMCPRegion(region *string) error {
 	if region == nil {
 		return nil
@@ -559,12 +608,40 @@ func checkMCPRegion(region *string) error {
 	return nil
 }
 
+// checkMCPRuntime: a runtime the create does not take, read in any case as
+// Render's create and bex's REST create read it ("Node" is node), `invalid
+// runtime: <r>. valid runtimes are: [docker, elixir, go, node, python, ruby,
+// rust, image]` (resourcemeta.ServiceCreateRuntimeError).
+func checkMCPRuntime(runtime *string) error {
+	if runtime == nil || takesRuntime(strings.ToLower(strings.TrimSpace(*runtime))) {
+		return nil
+	}
+	return mcputil.RelayedRefusal(resourcemeta.ServiceCreateRuntimeError(*runtime, takesRuntime))
+}
+
+// checkMCPForwarded judges rootDir, the last argument the service create
+// tools' handler checks itself, and then what it forwards, in the REST
+// create's order: autoDeploy, the region, the runtime. create_static_site
+// sends no region or runtime.
+func checkMCPForwarded(rootDir, autoDeploy, region, runtime *string) error {
+	if err := checkMCPRootDir(rootDir); err != nil {
+		return err
+	}
+	if err := checkMCPAutoDeploy(autoDeploy); err != nil {
+		return err
+	}
+	if err := checkMCPRegion(region); err != nil {
+		return err
+	}
+	return checkMCPRuntime(runtime)
+}
+
 func (a createCronJobArgs) checkRuntime() error {
 	return checkRuntimeOrStandIn(a.Runtime, a.BuildSourceID, a.Image, a.Builder)
 }
 
 func (a createCronJobArgs) checkNativeCommands() error {
-	return checkNativeCommands(a.Runtime, a.BuildSourceID, a.BuildCommand, a.StartCommand)
+	return checkNativeCommands(a.Runtime, a.BuildSourceID, a.Image, a.Builder, a.BuildCommand, a.StartCommand)
 }
 
 // createRequest is create_web_service's whole wire-to-request step: the
@@ -587,14 +664,8 @@ func (a createWebServiceArgs) createRequest(ctx context.Context) (CreateRequest,
 	if err := a.checkHealthCheckPath(); err != nil {
 		return CreateRequest{}, err
 	}
-	dropNativeCommandsOnDocker(a.Runtime, &a.BuildCommand, &a.StartCommand)
-	if _, _, err := parseAutoDeploy(a.AutoDeploy, ""); err != nil {
-		return CreateRequest{}, err
-	}
-	if err := checkMCPRootDir(a.RootDir); err != nil {
-		return CreateRequest{}, err
-	}
-	if err := checkMCPRegion(a.Region); err != nil {
+	dropNativeCommandsOnDocker(derefString(a.Runtime), &a.BuildCommand, &a.StartCommand)
+	if err := checkMCPForwarded(a.RootDir, a.AutoDeploy, a.Region, mcpSentRuntime(a.Runtime, a.BuildSourceID, a.Image, a.Builder)); err != nil {
 		return CreateRequest{}, err
 	}
 	if err := core.BlankEnvironment(a.EnvironmentID, core.CreateInNoEnvironment); err != nil {
@@ -626,7 +697,7 @@ func (a createWebServiceArgs) createRequest(ctx context.Context) (CreateRequest,
 
 // dockerDetails are the tool's docker arguments beside its build inputs.
 func (a createWebServiceArgs) dockerDetails() dockerDetails {
-	return dockerDetails{runtime: a.Runtime, builder: a.Builder, image: a.Image,
+	return dockerDetails{runtime: derefString(a.Runtime), builder: a.Builder, image: a.Image,
 		startCommand: derefString(a.StartCommand), dockerCommand: a.DockerCommand, dockerContext: a.DockerContext}
 }
 
@@ -654,7 +725,7 @@ func (a createWebServiceArgs) toCreateRequest() CreateRequest {
 		Branch:                  a.Branch,
 		RootDir:                 trimmedRootDir(a.RootDir),
 		BuildFilter:             a.BuildFilter.toView(),
-		Runtime:                 a.Runtime,
+		Runtime:                 derefString(a.Runtime),
 		BuildCommand:            derefString(a.BuildCommand),
 		StartCommand:            startCommand,
 		DockerfilePath:          docker.dockerfileOnly(a.DockerfilePath),
@@ -663,7 +734,7 @@ func (a createWebServiceArgs) toCreateRequest() CreateRequest {
 		Plan:                    plan,
 		Region:                  derefString(a.Region),
 		SecretFiles:             toSecretFiles(a.SecretFiles),
-		AutoDeploy:              parseYesNo(a.AutoDeploy),
+		AutoDeploy:              parseYesNo(derefString(a.AutoDeploy)),
 		NotifyOnFail:            a.NotifyOnFail,
 		HealthCheckPath:         derefString(a.HealthCheckPath),
 		MaxShutdownDelaySeconds: clonePtr(a.MaxShutdownDelaySeconds),
@@ -688,9 +759,10 @@ type createCronJobArgs struct {
 	RegistryCredentialID *string `json:"registryCredentialId,omitempty" jsonschema:"stored registry credential id for a private prebuilt image or Dockerfile FROM; omit to pull anonymously, since no credential is chosen for you"`
 	Branch               string  `json:"branch,omitempty" jsonschema:"branch to track when building from a repo; omitted or empty, the repository's default branch"`
 	RootDir              *string `json:"rootDir,omitempty" jsonschema:"subdirectory of the repo to build from, for monorepos, relative to the repository root and not starting with / (omit for the repo root)"`
-	Runtime              string  `json:"runtime,omitempty" jsonschema:"Render runtime: node, python, go, rust, ruby, elixir, docker, or image (a prebuilt OCI image — a bex extension, pass it with image and no repo); omit when using buildSourceId"`
+	Runtime              *string `json:"runtime,omitempty" jsonschema:"Render runtime: node, python, go, rust, ruby, elixir, docker, or image (a prebuilt OCI image — a bex extension, pass it with image and no repo); omit when using buildSourceId"`
 	// Optional in the schema for the same reason as create_web_service's pair
-	// (w4/114); checkNativeCommands requires both for a native runtime (w37/022).
+	// (w4/114); checkNativeCommands requires both for any other runtime
+	// (w37/022, w6/423).
 	BuildCommand   *string           `json:"buildCommand,omitempty" jsonschema:"command used to build a native-runtime cron job; required for a native runtime (pass an empty string to run no build command). Ignored when runtime is 'docker', as on Render; refused for runtime image and for builder dockerfile or buildpack, whose builds run no build command"`
 	StartCommand   *string           `json:"startCommand,omitempty" jsonschema:"command run by the cron job; required for a native runtime. Ignored when runtime is 'docker', as on Render: each run uses the Dockerfile's command unless dockerCommand or command is set. For runtime image it overrides the image's command (or pass dockerCommand). Do not combine with command"`
 	DockerfilePath string            `json:"dockerfilePath,omitempty" jsonschema:"path to the Dockerfile, relative to rootDir, for a Dockerfile build: runtime docker, or no runtime with builder auto or dockerfile; ignored for a native runtime, as on Render (default Dockerfile)"`
@@ -701,7 +773,7 @@ type createCronJobArgs struct {
 	Plan           string            `json:"plan,omitempty" jsonschema:"paid instance plan, e.g. starter, standard, pro (default starter, Render's 0.5c-512mb); a cron job cannot use free"`
 	EnvVars        []envVarInput     `json:"envVars,omitempty" jsonschema:"literal (non-secret) environment variables to set on the job"`
 	SecretFiles    []secretFileInput `json:"secretFiles,omitempty" jsonschema:"secret files mounted under /etc/secrets from first boot"`
-	AutoDeploy     string            `json:"autoDeploy,omitempty" jsonschema:"redeploy on a git push to the branch: yes or no (default yes for a repo)"`
+	AutoDeploy     *string           `json:"autoDeploy,omitempty" jsonschema:"redeploy on a git push to the branch: yes or no (default yes for a repo)"`
 	NotifyOnFail   string            `json:"notifyOnFail,omitempty" jsonschema:"deploy-failure notification override: default (defer to each member's own preference), notify (always email every member), or ignore (never email anyone for this service); default if omitted"`
 	DryRun         bool              `json:"dryRun,omitempty" jsonschema:"if true, return the resolved spec preview without any writes — zero side effects"` // w2/m29
 }
@@ -717,14 +789,8 @@ func (a createCronJobArgs) createRequest(ctx context.Context) (CreateRequest, er
 	if err := CheckMCPCronSchedule(a.Schedule); err != nil {
 		return CreateRequest{}, err
 	}
-	dropNativeCommandsOnDocker(a.Runtime, &a.BuildCommand, &a.StartCommand)
-	if _, _, err := parseAutoDeploy(a.AutoDeploy, ""); err != nil {
-		return CreateRequest{}, err
-	}
-	if err := checkMCPRootDir(a.RootDir); err != nil {
-		return CreateRequest{}, err
-	}
-	if err := checkMCPRegion(a.Region); err != nil {
+	dropNativeCommandsOnDocker(derefString(a.Runtime), &a.BuildCommand, &a.StartCommand)
+	if err := checkMCPForwarded(a.RootDir, a.AutoDeploy, a.Region, mcpSentRuntime(a.Runtime, a.BuildSourceID, a.Image, a.Builder)); err != nil {
 		return CreateRequest{}, err
 	}
 	if err := core.BlankEnvironment(a.EnvironmentID, core.CreateInNoEnvironment); err != nil {
@@ -745,7 +811,7 @@ func (a createCronJobArgs) createRequest(ctx context.Context) (CreateRequest, er
 
 // dockerDetails are the tool's docker arguments beside its build inputs.
 func (a createCronJobArgs) dockerDetails() dockerDetails {
-	return dockerDetails{runtime: a.Runtime, builder: a.Builder, image: a.Image,
+	return dockerDetails{runtime: derefString(a.Runtime), builder: a.Builder, image: a.Image,
 		startCommand: derefString(a.StartCommand), command: a.Command, dockerCommand: a.DockerCommand, dockerContext: a.DockerContext}
 }
 
@@ -769,7 +835,7 @@ func (a createCronJobArgs) toCreateRequest() CreateRequest {
 		RegistryCredentialID: clonePtr(a.RegistryCredentialID),
 		Branch:               a.Branch,
 		RootDir:              trimmedRootDir(a.RootDir),
-		Runtime:              a.Runtime,
+		Runtime:              derefString(a.Runtime),
 		BuildCommand:         derefString(a.BuildCommand),
 		StartCommand:         startCommand,
 		DockerfilePath:       docker.dockerfileOnly(a.DockerfilePath),
@@ -778,7 +844,7 @@ func (a createCronJobArgs) toCreateRequest() CreateRequest {
 		Plan:                 a.Plan,
 		Region:               derefString(a.Region),
 		SecretFiles:          toSecretFiles(a.SecretFiles),
-		AutoDeploy:           parseYesNo(a.AutoDeploy),
+		AutoDeploy:           parseYesNo(derefString(a.AutoDeploy)),
 		NotifyOnFail:         a.NotifyOnFail,
 		DryRun:               a.DryRun,
 		startIsDockerCommand: docker.startIsDockerCommand(),
@@ -963,7 +1029,7 @@ type createStaticSiteArgs struct {
 	PublishPath        string                  `json:"publishPath,omitempty" jsonschema:"the built output directory to serve as the site root, e.g. dist, build, or public (defaults to public when omitted or blank)"`
 	EnvVars            []envVarInput           `json:"envVars,omitempty" jsonschema:"literal (non-secret) build-time environment variables"`
 	SecretFiles        []secretFileInput       `json:"secretFiles,omitempty" jsonschema:"secret files available to the static-site build from first boot"`
-	AutoDeploy         string                  `json:"autoDeploy,omitempty" jsonschema:"redeploy on a git push to the branch: yes or no (default yes)"`
+	AutoDeploy         *string                 `json:"autoDeploy,omitempty" jsonschema:"redeploy on a git push to the branch: yes or no (default yes)"`
 	Domains            []string                `json:"domains,omitempty" jsonschema:"custom domains to serve the site at, in addition to the platform hostname"`
 	Routes             []createStaticRouteArg  `json:"routes,omitempty" jsonschema:"redirect/rewrite rules (first match wins; ordered by optional 0-based priority, then array order), e.g. an SPA fallback rewrite of /* to /index.html"`
 	Headers            []staticHeaderArg       `json:"headers,omitempty" jsonschema:"custom response-header rules scoped by request path"`
@@ -974,10 +1040,7 @@ type createStaticSiteArgs struct {
 
 // createRequest is create_static_site's whole wire-to-request step.
 func (a createStaticSiteArgs) createRequest(ctx context.Context) (CreateRequest, error) {
-	if _, _, err := parseAutoDeploy(a.AutoDeploy, ""); err != nil {
-		return CreateRequest{}, err
-	}
-	if err := checkMCPRootDir(a.RootDir); err != nil {
+	if err := checkMCPForwarded(a.RootDir, a.AutoDeploy, nil, nil); err != nil {
 		return CreateRequest{}, err
 	}
 	if err := core.BlankEnvironment(a.EnvironmentID, core.CreateInNoEnvironment); err != nil {
@@ -1018,7 +1081,7 @@ func (a createStaticSiteArgs) toCreateRequest() CreateRequest {
 		BuildCommand:  a.BuildCommand,
 		PublishPath:   publishPath,
 		SecretFiles:   toSecretFiles(a.SecretFiles),
-		AutoDeploy:    parseYesNo(a.AutoDeploy),
+		AutoDeploy:    parseYesNo(derefString(a.AutoDeploy)),
 		Hosts:         a.Domains,
 		Headers:       headerArgViews(a.Headers),
 		DryRun:        a.DryRun,
@@ -1229,8 +1292,10 @@ func (s *Service) registerServiceTools(srv *mcp.Server) {
 		Name:        "create_static_site",
 		Title:       "Create static site",
 		Description: "Create a static site: build a repo and serve its publishPath output from the object-store origin (no running container). Redirects/rewrites (routes) and custom response headers apply at the edge. A name already used in the target workspace is rejected (name already in use) rather than republished — use restart_service to republish an existing one. Tracks Render's MCP tool.",
+		// autoDeploy declares no enum: the tool forwards it to the REST
+		// create, whose refusal checkMCPAutoDeploy relays
+		// (api.mcpForwardedEnums, w6/423).
 		InputSchema: mcputil.InputSchema[createStaticSiteArgs](
-			mcputil.PropEnum("autoDeploy", mcpAutoDeployValues...),
 			mcputil.NullableProps("envVars"),
 			mcputil.NullableEnvVarValue("envVars"),
 		),

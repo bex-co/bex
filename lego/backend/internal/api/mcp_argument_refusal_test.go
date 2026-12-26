@@ -226,11 +226,16 @@ func TestMCPArgumentRefusalsAnswerRendersSentence(t *testing.T) {
 		// whose refusal its handler relays (read live 2026-12-24, w6/368):
 		// the schema takes any string, and bex's handler answers the same.
 		{"forwarded label", "list_log_label_values", map[string]any{"label": "region", "resource": []string{"web"}}, "received response code 400: invalid label: region"},
+		// Render's handler requires the native commands for every runtime
+		// but docker, one outside Render's included, and forwards the
+		// runtime to its REST create, whose refusal it relays (read live
+		// 2026-12-26, w6/423).
+		{"runtime outside Render's", "create_web_service", map[string]any{"name": "w", "runtime": "cobol"}, "required parameter not present: buildCommand"},
+		{"runtime outside Render's beside a bad plan", "create_web_service", map[string]any{"name": "w", "runtime": "cobol", "plan": "bogus"}, "required parameter not present: buildCommand"},
+		{"forwarded runtime", "create_web_service", map[string]any{"name": "w", "runtime": "cobol", "buildCommand": "", "startCommand": "x"}, "received response code 400: invalid runtime: cobol. valid runtimes are: [docker, elixir, go, node, python, ruby, rust, image]"},
 		// Render has no sentence for these, so the SDK's text stays, with
-		// the value redacted: a runtime Render forwards to its REST API
-		// (w5/210), a limit only bex's integer schema refuses, a bex-only
-		// argument and a bex-only tool.
-		{"forwarded enum", "create_web_service", map[string]any{"name": "w", "runtime": "cobol"}, `validating "arguments": validating root: validating /properties/runtime: enum: the value is not allowed`},
+		// the value redacted: a limit only bex's integer schema refuses, a
+		// bex-only argument and a bex-only tool.
 		{"bex narrower", "list_deploys", map[string]any{"serviceId": "web", "limit": 1.5}, `validating "arguments": validating root: validating /properties/limit: type: the value has type "number", want "integer"`},
 		{"bex argument", "create_web_service", map[string]any{"name": "w", "runtime": "image", "image": "nginx", "dryRun": "yes"}, `validating "arguments": validating root: validating /properties/dryRun: type: the value has type "string", want "boolean"`},
 		{"bex tool missing", "get_agent_session", map[string]any{}, `validating "arguments": validating root: required: missing properties: ["id"]`},

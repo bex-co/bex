@@ -235,7 +235,7 @@ func TestMCPCreateWebServiceDefaultsOmittedPlanToFree(t *testing.T) {
 					Type:    strArg(args["type"]),
 					Repo:    strArg(args["repo"]),
 					Image:   strArg(args["image"]),
-					Runtime: strArg(args["runtime"]),
+					Runtime: sp(strArg(args["runtime"])),
 					Plan:    strArg(args["plan"]),
 					DryRun:  dryRun,
 				}).createRequest(paidGateContext())

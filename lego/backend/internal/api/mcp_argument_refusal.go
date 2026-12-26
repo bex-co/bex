@@ -71,12 +71,12 @@ var renderGoTypes = map[string]string{"string": "string", "number": "float64", "
 // renderEnumRefusals is the sentence each Render handler answers for a value
 // outside its argument's enum, keyed tool.argument; false falls back to the
 // SDK text. Only sentences Render's MCP handler writes itself belong here: an
-// argument Render forwards to its REST API unchecked (region, runtime,
-// autoDeploy, maxmemoryPolicy, persistenceMode) is refused there, as
-// `received response code 400: <message>` (w5/210). One whose REST refusal was
-// read takes any string, and its handler relays that refusal in its place
-// (mcpForwardedEnums): list_log_label_values' label (w6/368) and the create
-// tools' region (w6/415).
+// argument Render forwards to its REST API unchecked is refused there, as
+// `received response code 400: <message>` (w5/210), so bex's tool takes any
+// string for it and its handler relays that refusal in its place
+// (mcpForwardedEnums): list_log_label_values' label (w6/368), the create
+// tools' region (w6/415), runtime, autoDeploy, maxmemoryPolicy and
+// persistenceMode (w6/423).
 var renderEnumRefusals = map[string]func(value string) (string, bool){
 	// pkg/blueprint/tools.go validateCreateBlueprintParams.
 	"create_blueprint.existingResources": func(string) (string, bool) {
@@ -327,8 +327,9 @@ func renderUnsentFirstArgument(tool string, values map[string]json.RawMessage, r
 // service create tools (pkg/service/tools.go, w37/022) when the SDK refused a
 // later argument (missing name/schedule, bad plan, bad startCommand, etc.):
 //   - create_static_site reads buildCommand first.
-//   - create_web_service and create_cron_job with a native runtime read
-//     buildCommand then startCommand right after runtime.
+//   - create_web_service and create_cron_job with any runtime but docker
+//     (and bex's image) read buildCommand then startCommand right after
+//     runtime (apps.MCPRuntimeTakesNativeCommands).
 //   - create_cron_job checks schedule (present, string, then robfig/cron)
 //     before plan, region and name.
 func renderCreateToolRefusal(tool string, values map[string]json.RawMessage, rest string) (string, bool) {
@@ -336,8 +337,11 @@ func renderCreateToolRefusal(tool string, values map[string]json.RawMessage, res
 	case "create_static_site":
 		return requiredJSONString(tool, values, "buildCommand")
 	case "create_web_service", "create_cron_job":
-		if bds, ok := jsonStringValue(values["buildSourceId"]); !ok || strings.TrimSpace(bds) == "" {
-			if rt, ok := jsonStringValue(values["runtime"]); ok && apps.IsNativeRuntime(rt) {
+		if rt, ok := jsonStringValue(values["runtime"]); ok {
+			bds, _ := jsonStringValue(values["buildSourceId"])
+			image, _ := jsonStringValue(values["image"])
+			builder, _ := jsonStringValue(values["builder"])
+			if apps.MCPRuntimeTakesNativeCommands(rt, bds, image, builder) {
 				if msg, bad := requiredJSONString(tool, values, "buildCommand"); bad {
 					return msg, true
 				}

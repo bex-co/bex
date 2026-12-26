@@ -161,9 +161,13 @@ func TestMCPComposedInputSchemaValidation(t *testing.T) {
 					t.Errorf("%s runtime=%q failed: %s", tool, rt, text)
 				}
 			}
-			res, text := callRaw(t, tool, baseArgs("cobol"))
-			if !res.IsError || !strings.Contains(text, "/properties/runtime") {
-				t.Errorf("%s runtime=cobol => isError=%v text=%q, want /properties/runtime schema refusal", tool, res.IsError, text)
+			// The schema takes any runtime, and the tool relays the REST
+			// create's refusal of one it does not take (w6/423).
+			cobol := baseArgs("cobol")
+			cobol["buildCommand"], cobol["startCommand"] = "", "x"
+			const want = "received response code 400: invalid runtime: cobol. valid runtimes are: [docker, elixir, go, node, python, ruby, rust, image]"
+			if res, text := callRaw(t, tool, cobol); !res.IsError || text != want {
+				t.Errorf("%s runtime=cobol => isError=%v text=%q, want %q", tool, res.IsError, text, want)
 			}
 		}
 	})
@@ -213,8 +217,8 @@ func TestMCPComposedInputSchemaValidation(t *testing.T) {
 	})
 
 	// The schema refuses each before the handler runs, in the sentence
-	// Render's handler answers where it has one (w5/208), and in the SDK's
-	// words where Render forwards the value to its REST API.
+	// Render's handler answers (w5/208). A value Render forwards to its REST
+	// API reaches the handler, which relays that create's refusal (w6/423).
 	t.Run("enum rejections fire at MCP schema validation", func(t *testing.T) {
 		for _, tc := range []struct {
 			tool string
@@ -224,7 +228,7 @@ func TestMCPComposedInputSchemaValidation(t *testing.T) {
 			{"list_logs", map[string]any{"resource": []string{"web"}, "direction": "sideways"}, `invalid direction "sideways": must be one of: backward, forward`},
 			{"get_metrics", map[string]any{"resourceId": "web", "metricTypes": []string{"cpu_usage"}, "cpuUsageAggregationMethod": "P99"}, "invalid cpuUsageAggregationMethod: P99. Must be one of: AVG, MAX, MIN"},
 			{"create_blueprint", map[string]any{"repoUrl": "https://github.com/acme/app", "existingResources": "overwrite"}, "existingResources must be adopt or create_new"},
-			{"create_key_value", map[string]any{"name": "kv-bad", "persistenceMode": "aof"}, `validating "arguments": validating root: validating /properties/persistenceMode: enum: the value is not allowed`},
+			{"create_key_value", map[string]any{"name": "kv-bad", "persistenceMode": "aof"}, `received response code 400: invalid persistence mode "aof"`},
 		} {
 			res, text := callRaw(t, tc.tool, tc.args)
 			if !res.IsError || text != tc.want {

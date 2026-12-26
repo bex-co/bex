@@ -398,7 +398,7 @@ func TestMCPRegistryCredentialArgsReachCoreRequest(t *testing.T) {
 	id := "rgc-one"
 	for _, req := range []CreateRequest{
 		(createWebServiceArgs{Name: "image", Image: "ghcr.io/acme/private:1", RegistryCredentialID: &id}).toCreateRequest(),
-		(createWebServiceArgs{Name: "docker", Repo: "https://github.com/octo/app", Runtime: "docker", RegistryCredentialID: &id}).toCreateRequest(),
+		(createWebServiceArgs{Name: "docker", Repo: "https://github.com/octo/app", Runtime: sp("docker"), RegistryCredentialID: &id}).toCreateRequest(),
 	} {
 		if req.RegistryCredentialID == nil || *req.RegistryCredentialID != id {
 			t.Fatalf("MCP create request = %+v", req)

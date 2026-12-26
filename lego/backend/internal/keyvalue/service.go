@@ -243,6 +243,10 @@ type CreateKeyValueRequest struct {
 	// regionSent is REST's: the body named a region, so a blank one is
 	// refused rather than read as none (resourcemeta.CheckSentRegion).
 	regionSent bool
+	// maxmemoryPolicySent and persistenceModeSent are MCP's: the call named
+	// the setting, so a blank one is refused rather than read as the
+	// default, as Render's create refuses it (w6/423).
+	maxmemoryPolicySent, persistenceModeSent bool
 }
 
 // validMaxmemoryPolicies / validPersistenceModes are the KeyValue CRD's enum
@@ -321,6 +325,15 @@ func UnknownPlanError() error {
 func unknownSettingError(field string, valid []string) error {
 	return fmt.Errorf("%w: %s must be one of %s", core.ErrBadRequest, field, strings.Join(valid, "|"))
 }
+
+// unknownSetting is CreateKeyValue's refusal of a maxmemoryPolicy or
+// persistenceMode neither spelling names: bex's sentence, beside Render's REST
+// create's for the same value, which create_key_value relays as Render's MCP
+// server does (relayedSetting, w6/423).
+type unknownSetting struct{ bex, render error }
+
+func (e *unknownSetting) Error() string { return e.bex.Error() }
+func (e *unknownSetting) Unwrap() error { return e.bex }
 
 // kvStatus maps bex's KeyValue phase onto a Render-shaped keyValueStatus
 // string. A restart of a store that has served (CredentialRevision is written
@@ -812,8 +825,8 @@ func (s *Service) CreateKeyValue(ctx context.Context, req CreateKeyValueRequest)
 		return KeyValueView{}, err
 	}
 	maxmemoryPolicy := renderToCRD(req.MaxmemoryPolicy)
-	if req.MaxmemoryPolicy != "" && !maxmemoryPolicyKnown(req.MaxmemoryPolicy) {
-		return KeyValueView{}, UnknownMaxmemoryPolicyError()
+	if (req.MaxmemoryPolicy != "" || req.maxmemoryPolicySent) && !maxmemoryPolicyKnown(req.MaxmemoryPolicy) {
+		return KeyValueView{}, &unknownSetting{UnknownMaxmemoryPolicyError(), resourcemeta.KeyValueMaxmemoryPolicyError(req.MaxmemoryPolicy)}
 	}
 	if maxmemoryPolicy == "" {
 		// Mirror KeyValueSpec.MaxmemoryPolicy's +kubebuilder:default=allkeys-lru
@@ -823,8 +836,8 @@ func (s *Service) CreateKeyValue(ctx context.Context, req CreateKeyValueRequest)
 		maxmemoryPolicy = defaultMaxmemoryPolicy
 	}
 	persistenceMode := renderToCRD(req.PersistenceMode)
-	if req.PersistenceMode != "" && !persistenceModeKnown(req.PersistenceMode) {
-		return KeyValueView{}, UnknownPersistenceModeError()
+	if (req.PersistenceMode != "" || req.persistenceModeSent) && !persistenceModeKnown(req.PersistenceMode) {
+		return KeyValueView{}, &unknownSetting{UnknownPersistenceModeError(), resourcemeta.KeyValuePersistenceModeError(req.PersistenceMode)}
 	}
 	if err := resourcemeta.CheckSentRegion(req.Region, req.regionSent); err != nil {
 		return KeyValueView{}, err

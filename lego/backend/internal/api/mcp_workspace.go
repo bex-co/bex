@@ -32,8 +32,10 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/bex-co/bex/lego/backend/internal/agentsessions"
+	"github.com/bex-co/bex/lego/backend/internal/apps"
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
+	"github.com/bex-co/bex/lego/backend/internal/keyvalue"
 	"github.com/bex-co/bex/lego/backend/internal/mcputil"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 )
@@ -1213,21 +1215,24 @@ func listedInputSchema(tool *mcp.Tool) any {
 
 // mcpForwardedEnums names, per tool sharing Render's name, the arguments
 // Render's server advertises an enum for and forwards to its REST API
-// unchecked. bex's tool takes what reaches that API, so the schema the SDK
-// checks a call against declares no enum for them, and tools/list shows the
-// pin's, as Render's does. list_log_label_values' label reaches /logs/values,
-// which takes thirteen labels (w6/368). The create tools' region reaches the
-// REST create, whose refusal of a region it does not know each tool relays in
-// that create's place (w6/415).
-var mcpForwardedEnums = map[string][]string{
-	"list_log_label_values": {"label"},
-	"create_web_service":    {"region"},
-	"create_cron_job":       {"region"},
-	"create_postgres":       {"region"},
-	"create_key_value":      {"region"},
+// unchecked, each with the enum tools/list shows for it: the pin's when nil,
+// or bex's own where bex takes more (TestMCPArgumentEnumsMatchUpstream holds
+// it to a superset). bex's tool takes what reaches that API, so the schema the
+// SDK checks a call against declares no enum for them. list_log_label_values'
+// label reaches /logs/values, which takes thirteen labels (w6/368). The create
+// tools' region (w6/415), runtime, autoDeploy, maxmemoryPolicy and
+// persistenceMode (w6/423) reach the REST create, whose refusal of a value it
+// does not take each tool relays in that create's place.
+var mcpForwardedEnums = map[string]map[string][]string{
+	"list_log_label_values": {"label": nil},
+	"create_web_service":    {"region": nil, "autoDeploy": nil, "runtime": apps.MCPCreateRuntimes},
+	"create_cron_job":       {"region": nil, "autoDeploy": nil, "runtime": apps.MCPCreateRuntimes},
+	"create_static_site":    {"autoDeploy": nil},
+	"create_postgres":       {"region": nil},
+	"create_key_value":      {"region": nil, "maxmemoryPolicy": keyvalue.MCPMaxmemoryPolicies, "persistenceMode": keyvalue.MCPPersistenceModes},
 }
 
-// withForwardedEnums is tool's input schema with the pin's enum on each of
+// withForwardedEnums is tool's input schema with its listed enum on each of
 // its mcpForwardedEnums arguments.
 func withForwardedEnums(tool *mcp.Tool) any {
 	args := mcpForwardedEnums[tool.Name]
@@ -1245,8 +1250,11 @@ func withForwardedEnums(tool *mcp.Tool) any {
 	}
 	listed := *schema
 	listed.Properties = maps.Clone(schema.Properties)
-	for _, arg := range args {
-		prop, enum := listed.Properties[arg], up.ArgTypes[arg].Enum
+	for arg, enum := range args {
+		prop := listed.Properties[arg]
+		if enum == nil {
+			enum = up.ArgTypes[arg].Enum
+		}
 		if prop == nil || len(enum) == 0 {
 			continue
 		}

@@ -529,9 +529,10 @@ func TestMCPNoWorkspaceRefusesArgumentsInRendersOrder(t *testing.T) {
 		{"create_web_service", map[string]any{"name": "web", "runtime": "node", "buildCommand": "npm ci", "startCommand": 7}, "parameter startCommand is not of expected type: string"},
 		{"create_web_service", map[string]any{"name": "web", "runtime": "node", "buildCommand": "", "startCommand": ""}, readsPast},
 		{"create_web_service", map[string]any{"name": "web", "runtime": "image", "image": "nginx:1"}, readsPast},
-		{"create_web_service", map[string]any{"name": "web", "runtime": "cobol"}, readsPast},                         // forwarded to Render's API
-		{"create_web_service", map[string]any{"name": "web", "runtime": "docker", "region": "mars"}, readsPast},      // forwarded too
-		{"create_web_service", map[string]any{"name": "web", "runtime": "docker", "autoDeploy": "maybe"}, readsPast}, // read after the workspace
+		{"create_web_service", map[string]any{"name": "web", "runtime": "cobol"}, "required parameter not present: buildCommand"},    // every runtime but docker reads them
+		{"create_web_service", map[string]any{"name": "web", "runtime": "cobol", "buildCommand": "", "startCommand": ""}, readsPast}, // forwarded to Render's API
+		{"create_web_service", map[string]any{"name": "web", "runtime": "docker", "region": "mars"}, readsPast},                      // forwarded too
+		{"create_web_service", map[string]any{"name": "web", "runtime": "docker", "autoDeploy": "maybe"}, readsPast},                 // read after the workspace
 		{"create_web_service", map[string]any{"name": "web", "runtime": "docker", "envVars": "A=b", "plan": "bogus"}, "invalid service plan: bogus"},
 		// healthCheckPath is read after region and before name (#318,
 		// pkg/service/tools.go at 01fc094); rootDir after the workspace.
