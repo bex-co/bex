@@ -1,6 +1,6 @@
 # w37 · m1142 — Dependabot's critical and high alerts close, and the three red group updates land
 
-**Worker:** worker37 **Goal:** no shipped critical or high advisory stays open, Dependabot's three group updates are on `main`, and every tree with an alert gets its next security PR. **Status:** blocked (t001–t004, t007 and t008 done; t005 and t006 wait for the user and the native image qualification)
+**Worker:** worker37 **Goal:** no shipped critical or high advisory stays open, Dependabot's three group updates are on `main`, and every tree with an alert gets its next security PR. **Status:** todo (t001–t004, t007 and t008 done; on 2026-12-25 the user allowed the 20 dismissals and wants no triage routine: t005 reads the native image qualification, t006 confirms the owner comment)
 
 ## Tasks (in order)
 
@@ -10,8 +10,8 @@
 | [t002](done/t002.md) | Land the dashboard group (#575): a storage mock jsdom 30 accepts, and its lint — **DONE** | 1h | t001 |
 | [t003](done/t003.md) | Land the Go group (#588): find the update that breaks unit, integration, lint, govulncheck and the broker matrix — **DONE** | 1h30m | t001 |
 | [t004](done/t004.md) | Land the Actions group (#572): review the five upstream diffs and update `expected_actions` — **DONE** | 30m | — |
-| [t005](t005.md) | Bump the trees Dependabot does not watch, and add them to `.github/dependabot.yml` — **BLOCKED** | 1h30m | t001 |
-| [t006](t006.md) | Name a live owner in `.github/dependabot.yml` — **BLOCKED** | 15m | t002, t003, t004, t005 |
+| [t005](t005.md) | Bump the trees Dependabot does not watch, and add them to `.github/dependabot.yml` | 1h30m | t001 |
+| [t006](t006.md) | Name a live owner in `.github/dependabot.yml` | 15m | t002, t003, t004, t005 |
 | [t007](done/t007.md) | Simplify — **DONE** | 15m | t006 |
 | [t008](done/t008.md) | Test coverage — **DONE** | 30m | t006 |
 | [t009](t009.md) | Closeout | 10m | t007, t008 |
@@ -51,7 +51,7 @@ Read 2026-12-23 with `gh api repos/bex-co/bex/dependabot/alerts?state=open`: 117
 | `tools/eas` | glob, minimatch 9/10, uuid 7/8, ts-deepmerge, diff | #578 m, #580 m, #567 m, #611 m, #542 m, #544 m, #536 l | dev: each fix is a major its eas-cli parent does not accept | — | open (moderate and low) |
 | `scripts/seccomp-render-v1` | containerd | #535 h | n/a: the generator calls only `contrib/seccomp.DefaultProfile`; the advisory is the containerd daemon's image handling, which it never runs. v2.3.7 also rewrites the generated profile's `socket(2)` rules, so containerd moves only with a reviewed regeneration (go.mod comment, and a Dependabot `ignore`) | — | open: dismiss as not applicable |
 
-After this milestone's commits: 79 of the 117 close and 38 stay open, none critical: 22 high (tar 17, plist 2, domutils 2, containerd 1), 15 moderate and 1 low. By the end of the day GitHub had withdrawn the plist advisory (#680, #681) and #550, and opened #688 (joi, low, which the joi override clears): 20 open highs are left, each a dismissal for the user to approve ([`.github/dependabot.yml`](../../../../.github/dependabot.yml): dismissing is the maintainer's call).
+After this milestone's commits: 79 of the 117 close and 38 stay open, none critical: 22 high (tar 17, plist 2, domutils 2, containerd 1), 15 moderate and 1 low. By the end of the day GitHub had withdrawn the plist advisory (#680, #681) and #550, and opened #688 (joi, low, which the joi override clears): 20 open highs are left, each a dismissal for the user to approve ([`.github/dependabot.yml`](../../../.github/dependabot.yml): dismissing is the maintainer's call).
 
 ## Action review (t004)
 
@@ -78,9 +78,17 @@ Each of #572's five bumps, diffed upstream between the pinned SHAs (`gh api repo
 - **Evidence** (2026-12-23, `gh api repos/bex-co/bex/dependabot/alerts`, `gh pr checks`):
   - 117 open alerts: 6 critical, 58 high, 42 medium, 11 low. The oldest critical (`cross-spawn`) opened 2026-12-01, Vite's dev-server one (#670) 2026-12-17.
   - All three group PRs opened 2026-12-22 are red: #575 (dashboard, 58 updates, jsdom 30 breaks `dashboard/src/test/setup.ts:374`), #588 (Go, 17 updates, 7 checks fail), #572 (Actions, 5 updates, `scripts/github-actions-validate.sh`).
-  - Five trees with alerts are not in `.github/dependabot.yml`, and its triage owner, [w1/006](../../../w1/done/006.md), is closed.
-- **Goal linkage:** the supply chain of code bex ships: the native-base image every native build runs, the plugins users install, the mobile app and the dashboard bundle ([w7/m65](../../../w7/done/m65/README.md) set up the lanes; [w1/m39](../../../w1/done/m39/README.md) last cleared a spike).
+  - Five trees with alerts are not in `.github/dependabot.yml`, and its triage owner, [w1/006](../../w1/done/006.md), is closed.
+- **Goal linkage:** the supply chain of code bex ships: the native-base image every native build runs, the plugins users install, the mobile app and the dashboard bundle ([w7/m65](../../w7/done/m65/README.md) set up the lanes; [w1/m39](../../w1/done/m39/README.md) last cleared a spike).
 - **Expected outcome:** the alert list holds only what has just been published, and each tree gets a PR when an advisory lands.
 - **Why now:** Dependabot's quarterly batch opens on 2027-01-01 on top of three red PRs, and nobody owns them.
 - **Render parity omitted:** dependency versions and tests only, with no REST, GraphQL, MCP or dashboard behavior change.
 - **Decision state:** dismissing an alert and adding a triage routine wait for the user (t005, t006). If the user wants to review the action bumps themselves, t004 waits for them.
+
+## 解阻记录 2026-12-25（用户决定，`/unblock w37` D2、D7）
+
+- **涉及：** w37/m1142/t005、w37/m1142/t006、w37/m1142/t009。**来源：** 用户决定。**核查版本：** `origin/main` `563c16e43b`。
+- **D2 采用：** 同意在 GitHub dismiss § Triage 标为可 dismiss 的 20 条 high：tar ×17（`tools/eas`，修复只在 tar 8，而任何 eas-cli 版本都不用 tar 8）、domutils ×2（`mobile`，经 react-native-svg 引入，应用从不调用相关的 XML/CSS 解析器）、containerd ×1（`scripts/seccomp-render-v1`，生成器从不运行公告所涉代码）。每条按情况选 GitHub 的「vulnerable code is not actually used」或「no bandwidth to fix / no fix available」类理由，并在备注里写上面这句依据。上游出现这些工具能用的修复时，Dependabot 会重新打开它们。这些都不是 bex 客户或其托管服务能触及的代码。
+- **D7 采用：** 不加定时 Dependabot 分诊 routine。用户接受的取舍：没有东西定期去查，告警可能再次积攒，直到有人顺手处理；`.github/dependabot.yml` 的 Owner 注释照现状写明责任人即可（w37/m1142/t006 无需再问用户）。
+- **剩余条件：** 无。
+- **worker 下一步与验收：** dismiss 这 20 条后，`gh api` 读到的 open critical/high 中不再有它们；w37/m1142/t005 读 `native-common-image.yml` 在带 `deploy/native-base/package-lock.json` 的那次 push 上的运行结果；w37/m1142/t006 确认 Owner 注释；然后 w37/m1142/t009 收尾。

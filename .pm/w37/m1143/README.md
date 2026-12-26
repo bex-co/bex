@@ -1,6 +1,6 @@
 # w37 · m1143 — CI answers a push to main within minutes at peak, not up to 105 minutes later
 
-**Worker:** worker37 **Goal:** a push to `main` gets its checks started within minutes at peak, and a deploy's gates stop waiting an hour or more for a runner, on the free hosted runners and with every push's own verdict kept. **Status:** blocked (t001, t003, t004, t006, t007 done; t002 waits for the user's Code Quality choice, then t005's three weekdays)
+**Worker:** worker37 **Goal:** a push to `main` gets its checks started within minutes at peak, and a deploy's gates stop waiting an hour or more for a runner, on the free hosted runners and with every push's own verdict kept. **Status:** todo (t001, t003, t004, t006, t007 done; on 2026-12-25 the user chose to turn Code Quality off for pushes to `main`: t002 applies it, then t005's three weekdays)
 
 ## Tasks (in order)
 
@@ -98,3 +98,13 @@ What changed, and why each was slow:
 - t002 is the gate: the user picks Code Quality's setting (off, on without Go, or as it is) and sets it in the repository's settings, or says which and a worker records it. No setting was changed.
 - t005 then reads three weekdays after that setting holds, with `scripts/ci-runner-load.py` as above, and records the figures beside these.
 
+
+## 解阻记录 2026-12-25（用户决定，`/unblock w37` D1）
+
+- **涉及：** w37/m1143/t002、w37/m1143/t005。**来源：** 用户决定。**核查版本：** `origin/main` `563c16e43b`。
+- **采用：** 关闭 GitHub Code Quality 对 push 到 `main` 的分析（t002 列出的三个选项中的「关闭」，即推荐项）。
+- **理由：** 据 § Evidence，它在 2026-12-21、22、23 分别占全部 runner 时间的 25%、33%、16%（约每次 push 20 job-minutes），让测试排队、红 `main` 迟迟才显出来；bex 直接 push `main`、不走 PR，board 上也没有人读它的发现。对标：这是纯 CI 设置，没有客户可见的行为，render.com 不适用。
+- **用户接受的取舍：** 不再看到 Code Quality 的发现；以后需要时可以再开启。
+- **谁来做：** worker 用 `gh` 关闭这项仓库设置。如果 GitHub 的 API 不提供这个开关，worker 不要绕路，停回 `blocked/`，写一张行动卡：用户在仓库 Settings → Code quality 关掉对 `main` 的分析，完成标志同下。
+- **完成标志：** 此后 push 到 `main` 不再出现 `Code Quality: Push on main` 的运行（`gh run list` 或 Actions 页面可查）。
+- **worker 下一步：** t002 按此关闭，并在 README 记下关闭的时间和前后对照；t005 从关闭之后的三个工作日读 `scripts/ci-runner-load.py` 的数据；然后 t008 收尾。
