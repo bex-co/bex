@@ -37,6 +37,42 @@ const costly: [string, (chars: number) => string][] = [
   ["lazy continuation lines", (n) => "> a\n" + repeat("b\n", n)],
   ["one-line list items", (n) => repeat("- a\n", n)],
   ["nested raw HTML", (n) => repeat("<div>", n)],
+  ["marks inside a link's path", (n) => "https://a/" + ".".repeat(n) + "a"],
+  ["marks inside a www link's path", (n) => "www.a/" + ",".repeat(n) + "a"],
+  ["marks inside a link's domain", (n) => "https://a" + ".".repeat(n) + "a"],
+  [
+    "mixed marks inside a link",
+    (n) => "https://a/" + repeat(".,:;?'\"", n) + "a",
+  ],
+  ["marks inside a link in brackets", (n) => "[www.a.b/" + "}".repeat(n) + "a"],
+  ["dots inside a word", (n) => "a" + ".".repeat(n) + "a"],
+  ["dashes inside a word", (n) => "a" + "-".repeat(n) + "a"],
+  ["words after an open bracket", (n) => "[" + repeat("a ", n)],
+  ["path segments after an open bracket", (n) => "[" + repeat("/h", n)],
+  ["words after an open image", (n) => "a ![" + repeat("a,", n)],
+  ["blank lines", (n) => "\n".repeat(n)],
+];
+
+// The same, for shapes a few thousand characters of which are too many.
+const costlyWhenShort: [string, string][] = [
+  [
+    "character references inside a link",
+    "https://a/" + "&a;".repeat(3_300) + "a",
+  ],
+  ["links inside a link's domain", "_www.".repeat(300) + "a".repeat(9_000)],
+  [
+    "links and marks inside a link's domain",
+    "_www.".repeat(300) + ".".repeat(1_400) + "a_b",
+  ],
+  ["marks before an address", ".".repeat(5_000) + "@" + "a".repeat(9_000)],
+  ["strikethrough delimiters", "~-".repeat(1_900)],
+  ["escaped backticks", "``\\".repeat(900) + "a ".repeat(4_000)],
+  [
+    "backtick runs of many lengths",
+    Array.from({ length: 20 }, (_, i) => "`".repeat(i + 1) + "a").join("") +
+      "a ".repeat(4_000),
+  ],
+  ["unclosed raw HTML", "<a ".repeat(250) + "a ".repeat(6_000)],
 ];
 
 const agentMessage = `## Changes in \`lego/backend\`
@@ -75,6 +111,52 @@ describe("markdownFitsBudget", () => {
       expect(markdownFitsBudget(build(60_000))).toBe(false);
     },
   );
+
+  it.each(costlyWhenShort)(
+    "refuses a short text whose cost outgrows its length: %s",
+    (_name, text) => {
+      expect(markdownFitsBudget(text)).toBe(false);
+    },
+  );
+
+  // Each hides the bracket's own close from a plain search for `]`.
+  it.each([
+    ["an escape", "[a\\] "],
+    ["a code span", "[a `]` "],
+    ["raw HTML", '[a <b title="]"> '],
+    ["a link's destination", "[a [b](c]d) "],
+  ])("costs the words after a bracket left open by %s", (_name, open) => {
+    const words = "a ".repeat(8_000);
+    expect(markdownFitsBudget("[a] " + words)).toBe(true);
+    expect(markdownFitsBudget(open + words)).toBe(false);
+    expect(markdownFitsBudget(open + "\n\n" + words)).toBe(true);
+  });
+
+  it.each([
+    [
+      "long signed URLs",
+      `https://s3.example.com/bucket/report.csv?X-Amz-Credential=a%2Fb&X-Amz-Security-Token=${"IQoJb3JpZ2luX2VjEJr-aCXVzLWVhc3QtMSJ".repeat(50)}&X-Amz-Signature=${"0f".repeat(32)}\n\n`.repeat(
+        10,
+      ),
+    ],
+    ["dot leaders", `Chapter one ${".".repeat(40)} 12\n`.repeat(500)],
+    ["ellipses", "Wait... what?!\n\n".repeat(1_000)],
+    [
+      "a tight list of links, each item with a stray bracket",
+      "- Changed `a[` in [service.go](https://github.com/example/repo/blob/main/service.go), then ran the tests again\n".repeat(
+        150,
+      ),
+    ],
+    [
+      "a table with line breaks and code",
+      "| File | Change |\n| --- | --- |\n" +
+        "| `service.go` | first line<br>second line |\n".repeat(120),
+    ],
+    ["a long rule", "a\n\n" + "-".repeat(500) + "\n\nb"],
+    ["struck-out items", "- ~~done already~~\n".repeat(200)],
+  ])("accepts %s", (_name, text) => {
+    expect(markdownFitsBudget(text)).toBe(true);
+  });
 
   it("refuses text longer than the size cap", () => {
     expect(markdownFitsBudget("a".repeat(MAX_MARKDOWN_CHARS))).toBe(true);

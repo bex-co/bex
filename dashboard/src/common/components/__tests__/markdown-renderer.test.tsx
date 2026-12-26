@@ -340,6 +340,8 @@ describe("Markdown the renderer will not format", () => {
     ["nested images", repeat("![a", 30_000) + repeat("](b)", 30_000)],
     ["lazy continuation lines", "> a\n" + repeat("b\n", 60_000)],
     ["nested raw HTML", repeat("<div>", 60_000)],
+    ["marks inside a link", "https://a/" + ".".repeat(60_000) + "a"],
+    ["words after an open bracket", "[" + repeat("a ", 60_000)],
     [
       "a wide table header over short rows",
       "|a".repeat(200) + "\n" + "|-".repeat(200) + "\n" + "x\n".repeat(900),
