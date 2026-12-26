@@ -23,6 +23,7 @@ import { placementErrorMessage } from "@/features/environments/lib/placement";
 import { isPaymentOnboardingCancelled } from "@/features/usage/context/payment-required-error";
 import type { AdminAppView } from "@/features/databases/hooks/use-postgres-admin-apps";
 import type { AdminAppCredentials } from "@/features/databases/lib/admin-apps";
+import { failureTitle } from "@/common/lib/graphql-error";
 
 export interface AdminAppDeployDialogProps {
   app: AdminAppView;
@@ -144,7 +145,9 @@ export function AdminAppDeployDialog({
 
           {error ? (
             <Alert variant="destructive">
-              <AlertTitle>{t("databases.adminAppErrorTitle")}</AlertTitle>
+              <AlertTitle>
+                {failureTitle(t("databases.adminAppErrorTitle"), error)}
+              </AlertTitle>
               <AlertDescription>{error}</AlertDescription>
             </Alert>
           ) : null}

@@ -25,6 +25,7 @@ import {
   inboundIpRulesPlan,
   type WorkspaceView,
 } from "@/features/workspaces/types";
+import { failureTitle } from "@/common/lib/graphql-error";
 
 export interface WorkspaceIPRulesCardProps {
   workspace: WorkspaceView;
@@ -164,7 +165,12 @@ function WorkspaceIPRulesForm({
         )}
         {refusal ? (
           <Alert variant="destructive">
-            <AlertTitle>{t("workspaces.ipRulesSaveErrorTitle")}</AlertTitle>
+            <AlertTitle>
+              {failureTitle(
+                t("workspaces.ipRulesSaveErrorTitle"),
+                refusal.kind === "other" ? refusal.message : "",
+              )}
+            </AlertTitle>
             <AlertDescription>
               {refusal.kind === "plan" ? (
                 <p>

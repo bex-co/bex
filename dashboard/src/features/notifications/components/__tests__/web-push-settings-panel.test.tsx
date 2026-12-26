@@ -27,6 +27,8 @@ const webPush = {
     | "subscribed"
     | "busy"
     | "error",
+  errorKey: "notifications.webPushError" as
+    "notifications.webPushError" | "common.outcomeUnknown",
   failedAction: null as WebPushAction | null,
   subscribe: vi.fn(),
   unsubscribe: vi.fn(),
@@ -51,6 +53,7 @@ beforeEach(() => {
   queryState.loading = false;
   queryState.error = undefined;
   webPush.status = "prompt";
+  webPush.errorKey = "notifications.webPushError";
   webPush.failedAction = null;
   webPush.subscribe.mockReset();
   webPush.unsubscribe.mockReset();
@@ -124,15 +127,21 @@ describe("WebPushSettingsPanel", () => {
     webPush.status = "error";
     webPush.failedAction = "unsubscribe";
     render(<WebPushSettingsPanel />);
-    expect(screen.getByRole("alert")).toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Couldn't update browser notifications. Try again.",
+    );
     await userEvent.click(screen.getByRole("button", { name: /disable/i }));
     expect(webPush.unsubscribe).toHaveBeenCalledTimes(1);
   });
 
-  it("offers the failed enable again", async () => {
+  it("offers an enable that may have gone through again, without calling it a failure", async () => {
     webPush.status = "error";
+    webPush.errorKey = "common.outcomeUnknown";
     webPush.failedAction = "subscribe";
     render(<WebPushSettingsPanel />);
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      /^No answer came back in time\./,
+    );
     await userEvent.click(screen.getByRole("button", { name: /enable/i }));
     expect(webPush.subscribe).toHaveBeenCalledTimes(1);
   });

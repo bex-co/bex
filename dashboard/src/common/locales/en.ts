@@ -594,6 +594,17 @@ const enCommon: Record<string, TranslationEntry> = {
     description:
       "Error page text when the sign-in check or bex-api failed or did not answer in time (w39/m3)",
   },
+  "common.outcomeUnknownTitle": {
+    message: "Couldn't confirm this change",
+    description:
+      'Heading in place of "Couldn\'t …" over common.outcomeUnknown: a change got no answer in time, so nobody knows whether it was made',
+  },
+  "common.outcomeUnknown": {
+    message:
+      "No answer came back in time. This may still have gone through, so refresh the page to check before you try again.",
+    description:
+      "Error of a change that got no answer in time and may have been made (WRITE_OUTCOME_UNKNOWN); it must not say that the change failed",
+  },
   "common.loadErrorRetry": {
     message:
       "Something went wrong while loading. Refresh the page to try again.",

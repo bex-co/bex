@@ -9,6 +9,7 @@ import { useTranslations } from "@/common/hooks/use-translations";
 import {
   hasGraphQLErrorCode,
   isForbiddenError,
+  failedWriteKey,
 } from "@/common/lib/graphql-error";
 import { money } from "@/features/usage/lib/charges";
 import type { AgentEnvironmentInput } from "@/graphql/definitions";
@@ -114,7 +115,7 @@ export function SpendCapSection({
           ? "agentEnvironment.spendCapInvalid"
           : isForbiddenError(err)
             ? "agentEnvironment.forbidden"
-            : "agentEnvironment.spendCapSaveFailed",
+            : failedWriteKey(err, "agentEnvironment.spendCapSaveFailed"),
       );
     } finally {
       setBusy(null);

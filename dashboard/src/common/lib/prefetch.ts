@@ -1,4 +1,14 @@
 /**
+ * How long a navigation waits for its page's reads. After this the page opens
+ * on its own loading state and joins the reads still under way (Apollo sends
+ * the same query once), so on a network that passes nothing the reads of its
+ * own that it adds do not start, and fail, a whole time limit later. Of the
+ * browser's 127,940 answered requests in the week to 2026-12-26, five took
+ * longer. The server's reads end sooner (`DOCUMENT_DEADLINE_MS`).
+ */
+export const PREFETCH_WAIT_MS = 10_000;
+
+/**
  * Warm a route's primary queries from its `loader` so `defaultPreload: "intent"`
  * (`router.tsx`) prefetches them on hover and the page — whose hooks read
  * `PRIMED_FETCH_POLICY` (`cache-first`, w9/m62) — renders from the warm cache on
@@ -19,5 +29,12 @@
 export async function prefetchInParallel(
   thunks: Array<() => Promise<unknown>>,
 ): Promise<void> {
-  await Promise.all(thunks.map((run) => run().catch(() => undefined)));
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  await Promise.race([
+    Promise.all(thunks.map((run) => run().catch(() => undefined))),
+    new Promise((resolve) => {
+      timer = setTimeout(resolve, PREFETCH_WAIT_MS);
+    }),
+  ]);
+  clearTimeout(timer);
 }

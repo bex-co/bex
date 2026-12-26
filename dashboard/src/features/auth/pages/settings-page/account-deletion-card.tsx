@@ -19,6 +19,7 @@ import {
   billingBalanceDue,
   mutationErrorMessage,
   type BillingBalanceDue,
+  failureTitle,
 } from "@/common/lib/graphql-error";
 import { BalanceDueAlert } from "@/common/components/balance-due-alert";
 import { BillingSettlingAlert } from "@/common/components/billing-settling-alert";
@@ -280,7 +281,9 @@ export function AccountDeletionCard() {
 
         {error ? (
           <Alert variant="destructive">
-            <AlertTitle>{t("auth.deleteAccountErrorTitle")}</AlertTitle>
+            <AlertTitle>
+              {failureTitle(t("auth.deleteAccountErrorTitle"), error)}
+            </AlertTitle>
             <AlertDescription>{error}</AlertDescription>
           </Alert>
         ) : null}

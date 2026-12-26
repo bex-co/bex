@@ -17,6 +17,7 @@ import {
   mutationErrorMessage,
   refusalReason,
   relayableReason,
+  failureTitle,
 } from "@/common/lib/graphql-error";
 import {
   RESOURCE_POLL_INTERVAL_MS,
@@ -361,11 +362,14 @@ export function useCustomDomainMutations(
       } catch (error) {
         const reason = relayableReason(error);
         toast.warning(
-          t(
-            dnsVerified
-              ? "services.domainCertRefreshError"
-              : "services.domainVerifyError",
-            { name },
+          failureTitle(
+            t(
+              dnsVerified
+                ? "services.domainCertRefreshError"
+                : "services.domainVerifyError",
+              { name },
+            ),
+            reason,
           ),
           reason ? { description: reason } : undefined,
         );

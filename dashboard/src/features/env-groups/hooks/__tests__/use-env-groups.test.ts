@@ -344,7 +344,8 @@ describe("useEnvGroupMutations", () => {
           'bad request: a group named "shared" already exists',
         ),
       )
-      .mockRejectedValueOnce(new TypeError("Failed to fetch"));
+      .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+      .mockRejectedValueOnce(codedGraphQLError("WRITE_OUTCOME_UNKNOWN"));
     mockUseMutation.mockImplementation(() => [mutate]);
     const { result } = renderHook(() =>
       useEnvGroupMutations(vi.fn().mockResolvedValue([])),
@@ -363,6 +364,15 @@ describe("useEnvGroupMutations", () => {
     expect(toastError).toHaveBeenLastCalledWith("Couldn't rename the group", {
       description: undefined,
     });
+
+    // It may have been renamed, so the title does not say that it was not.
+    await act(async () => {
+      await result.current.renameGroup("eg1", "shared");
+    });
+    expect(toastError).toHaveBeenLastCalledWith(
+      "Couldn't confirm this change",
+      { description: expect.stringMatching(/^No answer came back in time\./) },
+    );
   });
 
   it("refuses to create until the switcher's workspace resolves", async () => {

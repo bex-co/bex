@@ -133,6 +133,9 @@ const zhCommon: Record<string, string> = {
   "common.errorDefaultMessage": "出错了。",
   "common.unavailableTitle": "无法加载此页面",
   "common.unavailableMessage": "bex 加载此页面时遇到问题。请过几分钟再试。",
+  "common.outcomeUnknownTitle": "无法确认更改是否成功",
+  "common.outcomeUnknown":
+    "没有及时收到响应。操作可能已经完成，请先刷新页面确认，再决定是否重试。",
   "common.loadErrorRetry": "加载时出错，请刷新页面重试。",
   "common.serviceNotFoundTitle": "未找到服务",
   "common.serviceDeletedTitle": "服务已删除",

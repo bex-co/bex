@@ -120,19 +120,25 @@ function NonCompliantMembersDialog({
   const { t } = useTranslations();
   const setting = LOGIN_REQUIREMENT_SETTINGS[requirement];
   const { send, sending } = useSendTwoFactorReminders(workspaceId);
-  const [failed, setFailed] = useState(false);
+  const [errorKey, setErrorKey] = useState<
+    "workspaces.twoFactorRemindError" | "common.outcomeUnknown" | null
+  >(null);
   const count = members.length;
   const title = t(setting.nonCompliantTitleKey);
 
   const change = (next: boolean) => {
-    if (!next) setFailed(false);
+    if (!next) setErrorKey(null);
     onOpenChange(next);
   };
   const remind = async () => {
-    setFailed(false);
+    setErrorKey(null);
     const outcome = await send();
-    if (outcome === "error") {
-      setFailed(true);
+    if (outcome === "error" || outcome === "unknown") {
+      setErrorKey(
+        outcome === "error"
+          ? "workspaces.twoFactorRemindError"
+          : "common.outcomeUnknown",
+      );
       return;
     }
     change(false);
@@ -182,9 +188,9 @@ function NonCompliantMembersDialog({
             </Button>
           </section>
         ) : null}
-        {failed ? (
+        {errorKey ? (
           <p role="alert" className="text-destructive text-sm">
-            {t("workspaces.twoFactorRemindError")}
+            {t(errorKey)}
           </p>
         ) : null}
         <DialogFooter>

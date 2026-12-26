@@ -9,6 +9,7 @@ import {
   graphQLErrorCodes,
   graphQLErrorExtensions,
   isForbiddenError,
+  failedWriteKey,
 } from "@/common/lib/graphql-error";
 import type { RepoEnvironmentBuildView } from "@/features/agent-environment/lib/repo-environment-builds";
 
@@ -216,5 +217,5 @@ export function repoEnvironmentErrorKey(err: unknown): string {
   }
   return isForbiddenError(err)
     ? "agentEnvironment.repoEnvs.forbidden"
-    : "agentEnvironment.repoEnvs.saveFailed";
+    : failedWriteKey(err, "agentEnvironment.repoEnvs.saveFailed");
 }

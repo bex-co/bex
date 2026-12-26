@@ -26,6 +26,7 @@ import {
 } from "@/features/avatars/lib/avatar-image";
 import type { Monogram } from "@/features/avatars/lib/avatar-utils";
 import { AVATAR_ROW_CONTROL_CLASS } from "@/features/avatars/components/avatar-row-layout";
+import { failedWriteKey, failureTitle } from "@/common/lib/graphql-error";
 
 /**
  * Render's Avatar row control (w1/m648, `AvatarRow-*.js`): the avatar, then
@@ -64,16 +65,18 @@ export function AvatarEditor({
 
   const failed = (title: string, body: string) =>
     toast.error(title, { description: body });
-  const uploadFailed = () =>
-    failed(t("avatars.uploadFailedTitle"), t("avatars.connectionFailedBody"));
+  const writeFailed = (err: unknown, title: string) => {
+    const body = t(failedWriteKey(err, "avatars.connectionFailedBody"));
+    failed(failureTitle(title, body), body);
+  };
 
   const doReset = async () => {
     // Render resets nothing on the server unless an upload is showing.
     if (!isUpload) return;
     try {
       await reset();
-    } catch {
-      failed(t("avatars.deleteFailedTitle"), t("avatars.connectionFailedBody"));
+    } catch (err) {
+      writeFailed(err, t("avatars.deleteFailedTitle"));
     }
   };
 
@@ -107,8 +110,8 @@ export function AvatarEditor({
     try {
       await upload(await cropToJpeg(cropSource, view));
       setCropSource(null);
-    } catch {
-      uploadFailed();
+    } catch (err) {
+      writeFailed(err, t("avatars.uploadFailedTitle"));
     }
   };
 
@@ -131,8 +134,8 @@ export function AvatarEditor({
     try {
       await upload(image);
       setMonogramOpen(false);
-    } catch {
-      uploadFailed();
+    } catch (err) {
+      writeFailed(err, t("avatars.uploadFailedTitle"));
     }
   };
 

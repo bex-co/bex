@@ -51,6 +51,7 @@ import {
 import type { ProjectResourceFamily } from "@/features/projects/lib/resource-filter";
 import type { SandboxGroupItem } from "@/features/sandbox-groups/hooks/use-sandbox-groups";
 import type { ServiceView } from "@/features/services/types";
+import { failureTitle } from "@/common/lib/graphql-error";
 
 export interface MoveServicesDialogProps {
   environment: EnvironmentView;
@@ -300,7 +301,12 @@ function MoveServicesForm({
 
       {failed ? (
         <Alert variant="destructive" id={errorId}>
-          <AlertTitle>{t("environments.moveErrorTitle")}</AlertTitle>
+          <AlertTitle>
+            {failureTitle(
+              t("environments.moveErrorTitle"),
+              failure ?? refused.get(refusals[0]?.key) ?? "",
+            )}
+          </AlertTitle>
           <AlertDescription>
             {failure !== null ? (
               <p>{t("environments.moveError", { message: failure })}</p>

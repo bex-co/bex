@@ -1,5 +1,8 @@
 import { CombinedGraphQLErrors, ServerError } from "@apollo/client/errors";
-import { graphQLErrorCodes } from "@/common/lib/graphql-error";
+import {
+  graphQLErrorCodes,
+  isOutcomeUnknownError,
+} from "@/common/lib/graphql-error";
 
 export type InviteRedemptionFailure =
   | "already-accepted"
@@ -49,11 +52,13 @@ export function classifyInviteRedemptionError(
 }
 
 /** What Join's failure shows in Render's invite dialog (w10/m1104): its email
- * mismatch sentence, bex's plan-limit explanation, or Render's catch-all
- * "We’re sorry. We weren’t able to add you…". */
+ * mismatch sentence, bex's plan-limit explanation, that they may have joined
+ * when no answer came in time, or Render's catch-all "We’re sorry. We weren’t
+ * able to add you…". */
 export function joinErrorOf(
   error: unknown,
 ): "email-mismatch" | "failed" | string {
+  if (isOutcomeUnknownError(error)) return "common.outcomeUnknown";
   switch (classifyInviteRedemptionError(error)) {
     case "email-mismatch":
       return "email-mismatch";

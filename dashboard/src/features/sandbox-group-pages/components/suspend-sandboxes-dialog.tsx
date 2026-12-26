@@ -139,11 +139,14 @@ export function SuspendSandboxesDialog({
       {failure ? (
         <Alert variant="destructive">
           <AlertDescription>
-            {t("sandboxGroupPages.suspendFailed", {
-              count: failure.count,
-              reason:
-                failure.reason || t("sandboxGroupPages.suspendErrorFallback"),
-            })}
+            {failure.reason === t("common.outcomeUnknown")
+              ? failure.reason
+              : t("sandboxGroupPages.suspendFailed", {
+                  count: failure.count,
+                  reason:
+                    failure.reason ||
+                    t("sandboxGroupPages.suspendErrorFallback"),
+                })}
           </AlertDescription>
         </Alert>
       ) : null}

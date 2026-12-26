@@ -37,4 +37,14 @@ describe("prefetchInParallel", () => {
     await expect(prefetchInParallel([boom, ok])).resolves.toBeUndefined();
     expect(ok).toHaveBeenCalled();
   });
+
+  it("leaves no timer once every read has settled", async () => {
+    vi.useFakeTimers();
+    try {
+      await prefetchInParallel([() => Promise.resolve(1)]);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

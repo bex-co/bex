@@ -162,8 +162,8 @@ export function EdgeCachingSection({
     setCacheProfile,
     purgeCache,
     saving,
-    saveFailed,
-    clearSaveFailed,
+    saveErrorKey,
+    clearSaveError,
     purging,
   } = useEdgeCache();
   // The cache profile is a setting; purging the cache is an operation a
@@ -246,9 +246,9 @@ export function EdgeCachingSection({
               ),
               confirmLabel: t("services.edgeCachingEnableConfirmAction"),
             }}
-            saveError={saveFailed ? t("services.edgeCachingSaveError") : null}
+            saveError={saveErrorKey && t(saveErrorKey)}
             onDraftChange={(draft) => {
-              if (draft === null) clearSaveFailed();
+              if (draft === null) clearSaveError();
             }}
             onSave={async (profile) => {
               const ok = await setCacheProfile(serviceId, profile);

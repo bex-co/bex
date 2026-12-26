@@ -9,6 +9,7 @@ import {
   graphQLErrorCodes,
   graphQLErrorExtensions,
   isForbiddenError,
+  failedWriteKey,
 } from "@/common/lib/graphql-error";
 import type { AgentRepoEnvironmentBuildFieldsFragment } from "@/graphql/definitions";
 
@@ -166,7 +167,7 @@ export function buildNowRefusal(err: unknown): BuildNowRefusal {
   return {
     key: isForbiddenError(err)
       ? "agentEnvironment.repoEnvs.builds.forbidden"
-      : "agentEnvironment.repoEnvs.builds.buildFailed",
+      : failedWriteKey(err, "agentEnvironment.repoEnvs.builds.buildFailed"),
     nextBuildAt: null,
   };
 }

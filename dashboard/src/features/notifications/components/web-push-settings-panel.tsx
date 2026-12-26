@@ -25,7 +25,7 @@ function WorkspaceWebPush({ workspace }: { workspace: string | null }) {
   const { t } = useTranslations();
   const { webPushAvailable, vapidPublicKey, loading, error } =
     usePushNotificationSettings();
-  const { status, failedAction, subscribe, unsubscribe } =
+  const { status, errorKey, failedAction, subscribe, unsubscribe } =
     useWebPushSubscription(
       workspace,
       vapidPublicKey ?? "",
@@ -89,7 +89,7 @@ function WorkspaceWebPush({ workspace }: { workspace: string | null }) {
               // validation — role="alert" is enough (m101/t012 sibling
               // decision). The button below offers the failed action again.
               <p className="text-destructive text-sm" role="alert">
-                {t("notifications.webPushError")}
+                {t(errorKey)}
               </p>
             ) : (
               <p className="text-sm">

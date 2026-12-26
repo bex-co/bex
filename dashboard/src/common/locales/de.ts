@@ -152,6 +152,9 @@ const deCommon: Record<string, string> = {
   "common.unavailableTitle": "Diese Seite konnte nicht geladen werden",
   "common.unavailableMessage":
     "bex hat gerade Probleme, diese Seite zu laden. Versuche es in ein paar Minuten noch einmal.",
+  "common.outcomeUnknownTitle": "Änderung nicht bestätigt",
+  "common.outcomeUnknown":
+    "Es kam nicht rechtzeitig eine Antwort. Es kann trotzdem geklappt haben. Lade die Seite neu, um das zu prüfen, bevor du es erneut versuchst.",
   "common.loadErrorRetry":
     "Beim Laden ist etwas schiefgelaufen. Lade die Seite neu, um es erneut zu versuchen.",
   "common.serviceNotFoundTitle": "Service nicht gefunden",

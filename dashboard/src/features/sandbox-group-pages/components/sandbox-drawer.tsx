@@ -171,10 +171,14 @@ export function SandboxDrawer({
   const inGroup = sandbox && sandbox.sandboxGroupId === group.id;
 
   const runTerminate = async () => {
-    const failed = await terminate([sandboxId]);
+    const { failed, unknown } = await terminate([sandboxId]);
     setConfirming(false);
-    if (failed.length > 0) {
-      toast.error(t("sandboxGroupPages.terminateFailed", { count: 1 }));
+    if (failed > 0) {
+      toast.error(
+        unknown
+          ? t("common.outcomeUnknown")
+          : t("sandboxGroupPages.terminateFailed", { count: 1 }),
+      );
       return;
     }
     toast.success(t("sandboxGroupPages.terminateStarted", { count: 1 }));

@@ -150,6 +150,9 @@ const ruCommon: Record<string, string> = {
   "common.unavailableTitle": "Не удалось загрузить страницу",
   "common.unavailableMessage":
     "У bex возникли проблемы с загрузкой этой страницы. Повторите попытку через несколько минут.",
+  "common.outcomeUnknownTitle": "Не удалось подтвердить изменение",
+  "common.outcomeUnknown":
+    "Ответ не пришёл вовремя. Действие всё же могло выполниться, поэтому обновите страницу и проверьте это, прежде чем повторять попытку.",
   "common.loadErrorRetry":
     "При загрузке что-то пошло не так. Обновите страницу и повторите попытку.",
   "common.serviceNotFoundTitle": "Сервис не найден",

@@ -58,6 +58,7 @@ import {
   titleLoaderFetchPolicy,
   translatedText,
 } from "@/common/lib/document-head";
+import { failureTitle } from "@/common/lib/graphql-error";
 
 export const Route = createFileRoute("/blueprints/$blueprintId")({
   staticData: { chrome: true },
@@ -247,7 +248,12 @@ function BlueprintDetailLayout({
               className="mx-auto max-w-5xl pr-12"
               data-testid="blueprint-sync-error"
             >
-              <AlertTitle>{t("blueprints.syncErrorBannerTitle")}</AlertTitle>
+              <AlertTitle>
+                {failureTitle(
+                  t("blueprints.syncErrorBannerTitle"),
+                  planRefusal.reason,
+                )}
+              </AlertTitle>
               <AlertDescription>{planRefusal.reason}</AlertDescription>
               <Button
                 variant="ghost"

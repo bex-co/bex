@@ -19,7 +19,11 @@ import {
   type SandboxListFieldsFragment,
   type SandboxSnapshotRowFieldsFragment,
 } from "@/graphql/definitions";
-import { isNotFoundError, refusalReason } from "@/common/lib/graphql-error";
+import {
+  isNotFoundError,
+  refusalReason,
+  isOutcomeUnknownError,
+} from "@/common/lib/graphql-error";
 import {
   FIRST_EVENT_PAGE,
   joinLoadedEvents,
@@ -147,18 +151,31 @@ async function settleEach(
   });
 }
 
-/** Terminates sandboxes, each on its own; resolves the ids that failed. */
+/** What a round of terminations came to. */
+export interface TerminateOutcome {
+  /** How many bex-api did not accept. */
+  failed: number;
+  /** Whether none of those was refused: no answer came to say so in time. */
+  unknown: boolean;
+}
+
+/** Terminates sandboxes, each on its own. */
 export function useTerminateSandboxes(ownerId: string) {
   const [mutate] = useMutation(TerminateGroupSandboxDocument);
   const [pending, setPending] = useState(false);
   const terminate = useCallback(
-    async (ids: string[]): Promise<string[]> => {
+    async (ids: string[]): Promise<TerminateOutcome> => {
       setPending(true);
       try {
         const failures = await settleEach(ids, (id) =>
           mutate({ variables: { id, ownerId } }),
         );
-        return failures.map((failure) => failure.id);
+        return {
+          failed: failures.length,
+          unknown:
+            failures.length > 0 &&
+            failures.every(({ error }) => isOutcomeUnknownError(error)),
+        };
       } finally {
         setPending(false);
       }

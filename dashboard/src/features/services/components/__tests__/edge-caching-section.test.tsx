@@ -25,8 +25,8 @@ import { CREATE_REASON, mockCapabilities } from "@/test/mocks/capabilities";
 const mockSetCacheProfile = vi.fn().mockResolvedValue(true);
 const mockPurgeCache = vi.fn().mockResolvedValue(true);
 const mockRefreshLastPurge = vi.fn();
-const mockClearSaveFailed = vi.fn();
-let mockSaveFailed = false;
+const mockClearSaveError = vi.fn();
+let mockSaveErrorKey: string | null = null;
 let mockLastPurge: LastPurge = null;
 let mockLastPurgeLoading = false;
 let mockLastPurgeAsks: [string, boolean][] = [];
@@ -36,8 +36,8 @@ vi.mock("@/features/services/hooks/use-edge-cache", () => ({
     setCacheProfile: mockSetCacheProfile,
     purgeCache: mockPurgeCache,
     saving: false,
-    saveFailed: mockSaveFailed,
-    clearSaveFailed: mockClearSaveFailed,
+    saveErrorKey: mockSaveErrorKey,
+    clearSaveError: mockClearSaveError,
     purging: false,
   }),
   useEdgeCacheLastPurge: (serviceId: string, enabled: boolean) => {
@@ -104,8 +104,8 @@ beforeEach(() => {
   mockSetCacheProfile.mockReset().mockResolvedValue(true);
   mockPurgeCache.mockReset().mockResolvedValue(true);
   mockRefreshLastPurge.mockReset();
-  mockClearSaveFailed.mockReset();
-  mockSaveFailed = false;
+  mockClearSaveError.mockReset();
+  mockSaveErrorKey = null;
   mockLastPurge = null;
   mockLastPurgeLoading = false;
   mockLastPurgeAsks = [];
@@ -237,7 +237,7 @@ describe("EdgeCachingSection (w1/m1127)", () => {
   });
 
   it("reads Render's sentence under the field after a failed save, until the edit closes", async () => {
-    mockSaveFailed = true;
+    mockSaveErrorKey = "services.edgeCachingSaveError";
     const user = userEvent.setup();
     await renderSection(PAID_CACHING);
     // The error belongs to the open edit, not to the saved value.
@@ -251,9 +251,9 @@ describe("EdgeCachingSection (w1/m1127)", () => {
     expect(field()).toHaveAccessibleDescription(
       "Couldn't save the cache profile. Try again.",
     );
-    expect(mockClearSaveFailed).not.toHaveBeenCalled();
+    expect(mockClearSaveError).not.toHaveBeenCalled();
     await user.click(screen.getByRole("button", { name: "Cancel" }));
-    expect(mockClearSaveFailed).toHaveBeenCalledTimes(1);
+    expect(mockClearSaveError).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole("alert")).toBeNull();
   });
 

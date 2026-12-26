@@ -38,6 +38,7 @@ import {
   workspacePlanNameKey,
   type WorkspaceView,
 } from "@/features/workspaces/types";
+import { failureTitle } from "@/common/lib/graphql-error";
 
 export interface WorkspaceDetailsCardProps {
   workspace: WorkspaceView;
@@ -136,7 +137,9 @@ export function WorkspaceDetailsCard({ workspace }: WorkspaceDetailsCardProps) {
 
         {error ? (
           <Alert variant="destructive">
-            <AlertTitle>{t("workspaces.renameErrorTitle")}</AlertTitle>
+            <AlertTitle>
+              {failureTitle(t("workspaces.renameErrorTitle"), error)}
+            </AlertTitle>
             <AlertDescription>{error}</AlertDescription>
           </Alert>
         ) : null}

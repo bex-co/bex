@@ -395,15 +395,24 @@ describe("the members dialog (w1/m647)", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
 
-  it("keeps the dialog open with Render's apology on any other failure", async () => {
-    mutate.mockRejectedValue(new Error("network down"));
+  it.each([
+    [
+      "Render's apology on any other failure",
+      new Error("network down"),
+      "We're sorry. We weren't able to send reminders to these team members. Try again?",
+    ],
+    [
+      "that they may have been sent when no answer came",
+      codedGraphQLError("WRITE_OUTCOME_UNKNOWN"),
+      "No answer came back in time.",
+    ],
+  ])("keeps the dialog open with %s", async (_name, error, message) => {
+    mutate.mockRejectedValue(error);
     const { user, dialog } = await openList("twoFactor", 2);
     await user.click(
       within(dialog).getByRole("button", { name: "Send reminders" }),
     );
-    expect(await within(dialog).findByRole("alert")).toHaveTextContent(
-      "We're sorry. We weren't able to send reminders to these team members. Try again?",
-    );
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(message);
     expect(screen.getByRole("dialog")).toBe(dialog);
     expect(toastSuccess).not.toHaveBeenCalled();
   });

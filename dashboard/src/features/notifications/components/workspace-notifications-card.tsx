@@ -28,6 +28,7 @@ import {
   LEVEL_OPTION_CLASS,
   WorkspaceNotificationsCardSkeleton,
 } from "@/features/notifications/components/workspace-notifications-card-skeleton";
+import { failedWriteKey } from "@/common/lib/graphql-error";
 
 /** Render's owner levels, in Render's dashboard order. */
 const LEVELS = [
@@ -165,7 +166,9 @@ function WorkspaceNotificationsForm({
       setDraft(draftFrom(saved));
     }
   }
-  const [failed, setFailed] = useState(false);
+  const [errorKey, setErrorKey] = useState<
+    "notifications.workspaceSaveFailed" | "common.outcomeUnknown" | null
+  >(null);
 
   const readOnly = !canManage;
   const patch = policyPatch(saved, draft);
@@ -173,7 +176,7 @@ function WorkspaceNotificationsForm({
 
   function edit(next: Partial<Draft>) {
     setDraft((prev) => ({ ...prev, ...next }));
-    setFailed(false);
+    setErrorKey(null);
   }
 
   const radio = useCardRadioGroup(
@@ -190,8 +193,8 @@ function WorkspaceNotificationsForm({
       setBase(next);
       setDraft(draftFrom(next));
       toast.success(t("notifications.workspaceSaved"));
-    } catch {
-      setFailed(true);
+    } catch (err) {
+      setErrorKey(failedWriteKey(err, "notifications.workspaceSaveFailed"));
     }
   }
 
@@ -279,11 +282,9 @@ function WorkspaceNotificationsForm({
           </div>
         </div>
 
-        {failed ? (
+        {errorKey ? (
           <Alert variant="destructive">
-            <AlertDescription>
-              {t("notifications.workspaceSaveFailed")}
-            </AlertDescription>
+            <AlertDescription>{t(errorKey)}</AlertDescription>
           </Alert>
         ) : null}
       </CardContent>

@@ -195,15 +195,17 @@ export function SandboxesPage({
     : selectedIds;
   const runTerminate = async () => {
     const ids = terminateIds;
-    const failed = await terminate(ids);
+    const { failed, unknown } = await terminate(ids);
     // A row's own Terminate leaves the other rows selected.
     if (terminateDialog.row) selection.toggle(terminateDialog.row, false);
     else selection.clear();
     setTerminateDialog((prev) => ({ ...prev, open: false }));
     void list.refetch();
-    if (failed.length > 0) {
+    if (failed > 0) {
       toast.error(
-        t("sandboxGroupPages.terminateFailed", { count: failed.length }),
+        unknown
+          ? t("common.outcomeUnknown")
+          : t("sandboxGroupPages.terminateFailed", { count: failed }),
       );
     } else {
       toast.success(

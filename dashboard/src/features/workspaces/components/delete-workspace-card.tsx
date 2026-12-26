@@ -27,6 +27,7 @@ import {
   workspaceDeleteConfirmation,
   type WorkspaceView,
 } from "@/features/workspaces/types";
+import { failureTitle } from "@/common/lib/graphql-error";
 
 export interface DeleteWorkspaceCardProps {
   workspace: WorkspaceView;
@@ -114,7 +115,9 @@ export function DeleteWorkspaceCard({ workspace }: DeleteWorkspaceCardProps) {
 
         {error ? (
           <Alert variant="destructive">
-            <AlertTitle>{t("workspaces.deleteErrorTitle")}</AlertTitle>
+            <AlertTitle>
+              {failureTitle(t("workspaces.deleteErrorTitle"), error)}
+            </AlertTitle>
             <AlertDescription>{error}</AlertDescription>
           </Alert>
         ) : null}

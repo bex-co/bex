@@ -231,12 +231,13 @@ export function CapabilitiesProvider({ children }: { children: ReactNode }) {
       // A tab's return fires visibilitychange and focus back to back. The
       // second joins the check the first began, which has already withdrawn
       // eligibility, rather than aborting it and asking again (w36/m1148).
+      // A poll joins any check still running: one that gets no answer then ends
+      // at the client's time limit as unavailable, where a new check each poll
+      // kept the page checking without end. The last answer expires by itself.
       const running = inFlight.current;
       if (
-        reason === "focus" &&
-        running !== null &&
-        running.reason !== "poll" &&
-        running.current()
+        running?.current() &&
+        (reason === "poll" || (reason === "focus" && running.reason !== "poll"))
       ) {
         return;
       }

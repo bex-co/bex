@@ -150,6 +150,9 @@ const esCommon: Record<string, string> = {
   "common.unavailableTitle": "No pudimos cargar esta página",
   "common.unavailableMessage":
     "bex tiene problemas para cargar esta página. Inténtalo de nuevo en unos minutos.",
+  "common.outcomeUnknownTitle": "No pudimos confirmar el cambio",
+  "common.outcomeUnknown":
+    "No llegó ninguna respuesta a tiempo. Es posible que se haya completado de todos modos: actualiza la página para comprobarlo antes de volver a intentarlo.",
   "common.loadErrorRetry":
     "Algo salió mal al cargar. Actualiza la página para intentarlo de nuevo.",
   "common.serviceNotFoundTitle": "Servicio no encontrado",

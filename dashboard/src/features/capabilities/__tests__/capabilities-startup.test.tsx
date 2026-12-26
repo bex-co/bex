@@ -14,6 +14,8 @@ import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities"
 import { resetAccessGenerationForTests } from "@/features/capabilities/lib/access-generation";
 import { CAPABILITY_ACTIONS } from "@/features/capabilities/lib/capability-policy";
 import { WorkspacesDocument } from "@/graphql/definitions";
+import { REQUEST_LIMIT_MS } from "@/common/apollo/time-limit-link";
+import { RESOURCE_POLL_INTERVAL_MS } from "@/common/lib/polling";
 
 vi.unmock("@/features/capabilities/hooks/use-capabilities");
 
@@ -253,6 +255,45 @@ describe("capability initialization through the browser transport", () => {
     expect(dispatched.some((op) => op.variables.ownerId === "tea-second")).toBe(
       true,
     );
+  });
+
+  // A poll that took the running check's place kept it checking without end.
+  it("becomes unavailable when no answer comes, asking once, and recovers on a poll", async () => {
+    const answered = mockFetch.getMockImplementation()!;
+    let checks = 0;
+    let silent = true;
+    mockFetch.mockImplementation((input, options) => {
+      if (!String(options?.body).includes("ViewerCapabilities"))
+        return answered(input, options);
+      checks++;
+      if (!silent) return answered(input, options);
+      return new Promise((_resolve, reject) => {
+        options?.signal?.addEventListener("abort", () =>
+          reject(new DOMException("aborted", "AbortError")),
+        );
+      });
+    });
+    const { result } = mount("tea-first");
+    await act(() => vi.advanceTimersByTimeAsync(REQUEST_LIMIT_MS - 1_000));
+    expect(result.current.capabilities).toMatchObject({
+      loading: true,
+      unavailable: false,
+    });
+    await act(() => vi.advanceTimersByTimeAsync(2_000));
+    expect(result.current.capabilities).toMatchObject({
+      loading: false,
+      unavailable: true,
+      canCreate: false,
+    });
+    expect(checks).toBe(1);
+
+    silent = false;
+    await act(() => vi.advanceTimersByTimeAsync(RESOURCE_POLL_INTERVAL_MS));
+    expect(result.current.capabilities).toMatchObject({
+      loaded: true,
+      unavailable: false,
+      canCreate: true,
+    });
   });
 
   it("keeps a transport failure distinct from denial and recovers on explicit refresh", async () => {

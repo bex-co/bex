@@ -3,6 +3,8 @@ import { CombinedGraphQLErrors } from "@apollo/client/errors";
 import {
   billingBalanceDue,
   classifyRefusal,
+  failedWriteKey,
+  failureTitle,
   graphQLErrorCode,
   graphQLErrorCodes,
   hasGraphQLErrorCode,
@@ -18,6 +20,7 @@ import {
   refusalReason,
   relayableReason,
 } from "@/common/lib/graphql-error";
+import i18n from "@/i18n/init";
 import { codedGraphQLError, uncodedGraphQLError } from "@/test/mocks/apollo";
 
 /**
@@ -344,6 +347,41 @@ describe("failures with no reason to relay", () => {
     expect(mutationErrorMessage(err, "Couldn't rename the workspace")).toBe(
       "Couldn't rename the workspace",
     );
+  });
+});
+
+// bex-api's own answer to a mutation that ran out of time, and the browser's
+// (time-limit-link.ts): nobody knows whether it was committed.
+describe("a write that may have gone through", () => {
+  const unknown = codedGraphQLError("WRITE_OUTCOME_UNKNOWN");
+  const refused = codedGraphQLError("CONFLICT", {}, "name is taken");
+
+  it("is worded in the reader's language, whatever bex-api wrote", async () => {
+    expect(mutationErrorMessage(unknown, "Couldn't rename it")).toMatch(
+      /^No answer came back in time\. This may still have gone through/,
+    );
+    await i18n.changeLanguage("zh");
+    try {
+      expect(refusalReason(unknown)).toMatch(/操作可能已经完成/);
+    } finally {
+      await i18n.changeLanguage("en");
+    }
+  });
+
+  it("replaces a surface's own failure key and title, which a refusal keeps", () => {
+    expect(failedWriteKey(unknown, "avatars.uploadFailedTitle")).toBe(
+      "common.outcomeUnknown",
+    );
+    expect(failedWriteKey(refused, "avatars.uploadFailedTitle")).toBe(
+      "avatars.uploadFailedTitle",
+    );
+    expect(failureTitle("Couldn't rename it", refusalReason(unknown))).toBe(
+      "Couldn't confirm this change",
+    );
+    expect(failureTitle("Couldn't rename it", refusalReason(refused))).toBe(
+      "Couldn't rename it",
+    );
+    expect(failureTitle("Couldn't rename it", "")).toBe("Couldn't rename it");
   });
 });
 

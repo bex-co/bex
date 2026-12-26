@@ -97,6 +97,7 @@ import {
   EMPTY_COMPOSER_SECRETS,
   type ComposerSecretsValue,
 } from "@/features/agent-sessions/lib/composer-secrets";
+import { failureTitle } from "@/common/lib/graphql-error";
 
 const EXAMPLE_KEYS = [
   "agentSessions.exampleFixTests",
@@ -402,7 +403,9 @@ export function NewSessionComposer() {
       <ComposerSpendBanner gate={spendGate} />
       {submitError ? (
         <Alert variant="destructive" id={submitErrorId}>
-          <AlertTitle>{t("agentSessions.createErrorTitle")}</AlertTitle>
+          <AlertTitle>
+            {failureTitle(t("agentSessions.createErrorTitle"), submitError)}
+          </AlertTitle>
           <AlertDescription>{submitError}</AlertDescription>
         </Alert>
       ) : null}

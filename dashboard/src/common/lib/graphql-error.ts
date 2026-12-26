@@ -1,4 +1,5 @@
 import { CombinedGraphQLErrors } from "@apollo/client/errors";
+import { getActiveI18n } from "@/i18n/request-scope";
 
 /**
  * A GraphQL error's code: the string bex-api writes under `extensions.errorCode`
@@ -48,7 +49,45 @@ function graphQLErrorMessage(err: unknown): string | null {
  * dialogs strip the same prefixes.
  */
 export function refusalReason(err: unknown): string {
+  if (isOutcomeUnknownError(err)) return outcomeUnknownMessage();
   return refusalSentence(graphQLErrorMessage(err) ?? "");
+}
+
+/**
+ * The code of a mutation that ran out of time, at bex-api or in the browser
+ * (`createTimeLimitLink`). It may have been committed, so nothing says that it
+ * failed, and nothing sends it again by itself.
+ */
+export const WRITE_OUTCOME_UNKNOWN = "WRITE_OUTCOME_UNKNOWN";
+
+export function isOutcomeUnknownError(err: unknown): boolean {
+  return hasGraphQLErrorCode(err, WRITE_OUTCOME_UNKNOWN);
+}
+
+/** What such a mutation's error says, in the reader's language. */
+export function outcomeUnknownMessage(): string {
+  return getActiveI18n().t("common.outcomeUnknown");
+}
+
+/**
+ * The locale key for a failed write that a surface words itself: `failed`, its
+ * own "Couldn't …", unless the write may have gone through.
+ */
+export function failedWriteKey<K extends string>(
+  err: unknown,
+  failed: K,
+): K | "common.outcomeUnknown" {
+  return isOutcomeUnknownError(err) ? "common.outcomeUnknown" : failed;
+}
+
+/**
+ * The heading over a failed write's message: `title`, unless the message says
+ * that the write may have gone through, which "Couldn't …" would contradict.
+ */
+export function failureTitle(title: string, message: string): string {
+  return message === outcomeUnknownMessage()
+    ? getActiveI18n().t("common.outcomeUnknownTitle")
+    : title;
 }
 
 /**

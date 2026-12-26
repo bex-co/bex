@@ -5,7 +5,10 @@ import {
   WorkspaceNonCompliantMembersDocument,
 } from "@/graphql/definitions";
 import type { WorkspaceLoginRequirement } from "@/common/apollo/auth-error-link";
-import { graphQLErrorCodes } from "@/common/lib/graphql-error";
+import {
+  graphQLErrorCodes,
+  isOutcomeUnknownError,
+} from "@/common/lib/graphql-error";
 import { LOGIN_REQUIREMENT_ENUM } from "@/features/workspaces/lib/login-requirements";
 import type { LoginRequirementMemberView } from "@/features/workspaces/types";
 
@@ -48,7 +51,7 @@ export function useWorkspaceNonCompliantMembers(
 const REMINDER_LIMIT_CODE = "WORKSPACE_2FA_REMINDER_LIMIT";
 
 /** What one Send reminders came to. */
-type ReminderOutcome = "sent" | "limit" | "error";
+type ReminderOutcome = "sent" | "limit" | "unknown" | "error";
 
 /**
  * Render's Send reminders (w1/m647): bex-api's
@@ -67,9 +70,8 @@ export function useSendTwoFactorReminders(workspaceId: string): {
       await mutate({ variables: { workspaceId } });
       return "sent";
     } catch (err) {
-      return graphQLErrorCodes(err).includes(REMINDER_LIMIT_CODE)
-        ? "limit"
-        : "error";
+      if (graphQLErrorCodes(err).includes(REMINDER_LIMIT_CODE)) return "limit";
+      return isOutcomeUnknownError(err) ? "unknown" : "error";
     }
   }, [mutate, workspaceId]);
   return { send, sending: loading };

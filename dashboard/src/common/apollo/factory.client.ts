@@ -9,6 +9,7 @@ import { config } from "@/config/config";
 import { apolloCacheConfig } from "./cache";
 import { apolloDefaultOptions } from "./default-options";
 import { createRetryLink } from "./retry-link";
+import { createTimeLimitLink } from "./time-limit-link";
 import { bypassesBatch } from "./batch-split";
 import { createAuthErrorLink } from "./auth-error-link";
 import { createTelemetryLink } from "./telemetry-link";
@@ -69,6 +70,8 @@ function createApolloCsrClientImpl() {
         handleEmailVerificationRequired,
         reportLoginRefusal,
       ),
+      // Above the retry link, so an operation's retries share its one limit.
+      createTimeLimitLink(),
       // Retry transient read failures (w1/m52 t003) so a roll window's 502 or
       // connection reset self-heals instead of stranding an error state.
       createRetryLink(),

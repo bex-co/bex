@@ -6,6 +6,7 @@ import { utf8ByteLength } from "@/common/lib/utils/encode";
 import {
   graphQLErrorCodes,
   isForbiddenError,
+  failedWriteKey,
 } from "@/common/lib/graphql-error";
 
 /** ADR099 D2: the Agent Skills name format, at most 64 characters. */
@@ -113,5 +114,5 @@ export function skillErrorKey(err: unknown): string {
   }
   return isForbiddenError(err)
     ? "agentEnvironment.skills.forbidden"
-    : "agentEnvironment.skills.saveFailed";
+    : failedWriteKey(err, "agentEnvironment.skills.saveFailed");
 }

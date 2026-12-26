@@ -63,6 +63,8 @@ describe("joinErrorOf", () => {
     ["INVITE_PLAN_LIMIT", "invites.planLimit"],
     ["INVITE_INVALID", "failed"],
     ["INTERNAL_SERVER_ERROR", "failed"],
+    // They may have joined, so not "We weren't able to add you".
+    ["WRITE_OUTCOME_UNKNOWN", "common.outcomeUnknown"],
   ] as const)("shows %s as %s, Render's sentences", (code, expected) => {
     expect(joinErrorOf(gqlError(code))).toBe(expected);
   });

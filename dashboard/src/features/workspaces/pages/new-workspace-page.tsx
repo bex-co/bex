@@ -5,7 +5,7 @@ import {
   MAX_LABEL_LENGTH,
   isValidLabel,
 } from "@/common/lib/utils/resource-label";
-import { mutationErrorMessage } from "@/common/lib/graphql-error";
+import { mutationErrorMessage, failureTitle } from "@/common/lib/graphql-error";
 import { isValidDnsLabel } from "@/common/lib/utils/dns-label";
 import { useNavigate } from "@tanstack/react-router";
 import { isValidEmail } from "@/common/lib/utils/email";
@@ -261,7 +261,12 @@ export function NewWorkspacePage({
 
           {creation.error || paymentError ? (
             <Alert variant="destructive">
-              <AlertTitle>{t("workspaces.createErrorTitle")}</AlertTitle>
+              <AlertTitle>
+                {failureTitle(
+                  t("workspaces.createErrorTitle"),
+                  creation.error ?? "",
+                )}
+              </AlertTitle>
               <AlertDescription>
                 {creation.error ?? paymentError}
               </AlertDescription>

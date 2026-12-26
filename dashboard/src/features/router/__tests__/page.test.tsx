@@ -6,6 +6,7 @@ import { RouterContent, RouterPageSkeleton } from "../page";
 import type { RouterOverview } from "../data";
 import { requireRouterFeature } from "@/common/lib/growthbook/require-router-feature";
 import { hydrateAcrossEnvironments } from "@/test/hydration";
+import { codedGraphQLError } from "@/test/mocks/apollo";
 
 vi.mock("@/common/components/dashboard-layout", () => ({
   DashboardLayout: ({ children }: { children: ReactNode }) => children,
@@ -134,28 +135,40 @@ describe("Router", () => {
       expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
     );
   });
-  it("requires confirmation before deleting and leaves failures retryable", async () => {
-    const remove = vi.fn().mockRejectedValue(new Error("failure"));
-    render(
-      <RouterContent
-        overview={overview}
-        create={vi.fn()}
-        update={vi.fn()}
-        remove={remove}
-      />,
-    );
-    fireEvent.click(
-      screen.getByRole("button", { name: "Key settings: Example" }),
-    );
-    fireEvent.click(screen.getByRole("button", { name: "Delete key" }));
-    expect(remove).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: "Delete key" }));
-    await waitFor(() => expect(remove).toHaveBeenCalledWith("test-key"));
-    expect(
-      await screen.findByText("Could not save changes. Please try again."),
-    ).toBeInTheDocument();
-    expect(screen.getByRole("dialog")).toBeInTheDocument();
-  });
+  it.each([
+    [
+      "failures",
+      new Error("failure"),
+      "Could not save changes. Please try again.",
+    ],
+    [
+      "one that may have gone through",
+      codedGraphQLError("WRITE_OUTCOME_UNKNOWN"),
+      /^No answer came back in time\./,
+    ],
+  ])(
+    "requires confirmation before deleting and leaves %s retryable",
+    async (_name, error, message) => {
+      const remove = vi.fn().mockRejectedValue(error);
+      render(
+        <RouterContent
+          overview={overview}
+          create={vi.fn()}
+          update={vi.fn()}
+          remove={remove}
+        />,
+      );
+      fireEvent.click(
+        screen.getByRole("button", { name: "Key settings: Example" }),
+      );
+      fireEvent.click(screen.getByRole("button", { name: "Delete key" }));
+      expect(remove).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByRole("button", { name: "Delete key" }));
+      await waitFor(() => expect(remove).toHaveBeenCalledWith("test-key"));
+      expect(await screen.findByText(message)).toBeInTheDocument();
+      expect(screen.getByRole("dialog")).toBeInTheDocument();
+    },
+  );
   it("shows an error and retry without presenting missing usage as zero", () => {
     const refetch = vi.fn();
     render(<RouterContent error={new Error("offline")} refetch={refetch} />);

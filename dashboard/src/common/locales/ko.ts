@@ -143,6 +143,9 @@ const koCommon: Record<string, string> = {
   "common.unavailableTitle": "이 페이지를 불러오지 못했습니다",
   "common.unavailableMessage":
     "bex에서 이 페이지를 불러오는 데 문제가 있습니다. 몇 분 후 다시 시도하세요.",
+  "common.outcomeUnknownTitle": "변경 사항을 확인하지 못했습니다",
+  "common.outcomeUnknown":
+    "제시간에 응답이 오지 않았습니다. 이미 완료되었을 수 있으니, 다시 시도하기 전에 페이지를 새로 고쳐 확인하세요.",
   "common.loadErrorRetry":
     "불러오는 중 문제가 발생했습니다. 페이지를 새로 고친 후 다시 시도하세요.",
   "common.serviceNotFoundTitle": "서비스를 찾을 수 없습니다",

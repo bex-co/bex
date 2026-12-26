@@ -37,6 +37,7 @@ import {
   useRevokeOrganizationApiToken,
   type OrganizationApiToken,
 } from "@/features/organizations/hooks/use-organization-api-tokens";
+import { failedWriteKey } from "@/common/lib/graphql-error";
 
 /** Render's name field takes at most 32 characters. */
 const LABEL_MAX = 32;
@@ -285,9 +286,11 @@ function CreateOrganizationApiKeyDialog({
       onCreated();
     } catch (err) {
       setError(
-        isKeyLimitRefusal(err)
-          ? t("organizations.auditKeysTooMany")
-          : t("organizations.auditKeysCreateFailed"),
+        t(
+          isKeyLimitRefusal(err)
+            ? "organizations.auditKeysTooMany"
+            : failedWriteKey(err, "organizations.auditKeysCreateFailed"),
+        ),
       );
     } finally {
       submitting.current = false;

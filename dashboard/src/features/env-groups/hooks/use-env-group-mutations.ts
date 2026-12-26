@@ -24,6 +24,7 @@ import { useTranslations } from "@/common/hooks/use-translations";
 import {
   mutationErrorMessage,
   relayableReason,
+  failureTitle,
 } from "@/common/lib/graphql-error";
 import { adminOnlyErrorMessage } from "@/features/capabilities/lib/admin-only";
 import { useWorkspace } from "@/features/workspaces/context/hooks";
@@ -54,6 +55,13 @@ async function bestEffortRefetch(refetch: Refetch | undefined) {
     // The write already succeeded. A cache refresh failure must not report the
     // mutation itself as failed; cache-and-network queries retry on next mount.
   }
+}
+
+/** A write that did not succeed: its title over bex-api's reason, if any. */
+function toastFailure(title: string, reason: string) {
+  toast.error(failureTitle(title, reason), {
+    description: reason || undefined,
+  });
 }
 
 /**
@@ -192,9 +200,10 @@ export function useEnvGroupMutations(
         toast.success(t("envGroups.createSuccess", { name: input.name }));
         return id;
       } catch (error) {
-        toast.error(t("envGroups.createError", { name: input.name }), {
-          description: placementErrorMessage(error, "", t) || undefined,
-        });
+        toastFailure(
+          t("envGroups.createError", { name: input.name }),
+          placementErrorMessage(error, "", t),
+        );
         // A create that failed may still have been saved — its answer can be
         // lost after the write (w4/m206). Re-read the list before the user
         // retries, so a group that was created is there to be seen.
@@ -218,9 +227,7 @@ export function useEnvGroupMutations(
         toast.success(t("envGroups.renameSuccess", { name }));
         return true;
       } catch (error) {
-        toast.error(t("envGroups.renameError"), {
-          description: relayableReason(error) || undefined,
-        });
+        toastFailure(t("envGroups.renameError"), relayableReason(error));
         return false;
       } finally {
         setBusy(false);
@@ -321,13 +328,17 @@ export function useEnvGroupMutations(
         if (choice) {
           // Render's "We weren't able to link <group> to <service>. Refresh
           // and try again?", with bex-api's reason when it gave one.
+          const reason = adminOnlyErrorMessage(err, "", t);
           toast.warning(
-            t(linked ? "envGroups.linkRefused" : "envGroups.unlinkRefused", {
-              name: choice.groupName,
-              service: choice.target.name || serviceId,
-            }),
+            failureTitle(
+              t(linked ? "envGroups.linkRefused" : "envGroups.unlinkRefused", {
+                name: choice.groupName,
+                service: choice.target.name || serviceId,
+              }),
+              reason,
+            ),
             {
-              description: adminOnlyErrorMessage(err, "", t) || undefined,
+              description: reason || undefined,
               ...UNTIL_DISMISSED,
             },
           );
@@ -401,9 +412,10 @@ export function useEnvGroupMutations(
         }
         return true;
       } catch (error) {
-        toast.error(t("envGroups.moveError"), {
-          description: placementErrorMessage(error, "", t) || undefined,
-        });
+        toastFailure(
+          t("envGroups.moveError"),
+          placementErrorMessage(error, "", t),
+        );
         return false;
       } finally {
         setBusy(false);
@@ -467,9 +479,10 @@ export function useEnvGroupMutations(
         }
         return cloneID;
       } catch (error) {
-        toast.error(t("envGroups.cloneError"), {
-          description: placementErrorMessage(error, "", t) || undefined,
-        });
+        toastFailure(
+          t("envGroups.cloneError"),
+          placementErrorMessage(error, "", t),
+        );
         return null;
       } finally {
         setBusy(false);

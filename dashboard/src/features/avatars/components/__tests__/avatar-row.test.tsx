@@ -7,6 +7,7 @@ import {
   AvatarPresignedUploadDocument,
   DeleteAvatarDocument,
 } from "@/graphql/definitions";
+import { codedGraphQLError } from "@/test/mocks/apollo";
 
 // Render's Avatar row (w1/m648, docs/render-artifacts/avatars.md): Upload
 // image, Change monogram and Reset to default, Render's toasts, and the row a
@@ -289,6 +290,22 @@ describe("AvatarEditor", () => {
         description:
           "There was a problem connecting to the server. Please try again.",
       }),
+    );
+
+    client.mutate.mockRejectedValueOnce(
+      codedGraphQLError("WRITE_OUTCOME_UNKNOWN"),
+    );
+    await openMenu(user);
+    await user.click(
+      screen.getByRole("menuitem", { name: "Reset to default" }),
+    );
+    await waitFor(() =>
+      expect(toastError).toHaveBeenLastCalledWith(
+        "Couldn't confirm this change",
+        {
+          description: expect.stringMatching(/^No answer came back in time\./),
+        },
+      ),
     );
   });
 

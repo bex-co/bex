@@ -9,6 +9,7 @@ import type {
   OwnerNotificationSettingsView,
   UseOwnerNotificationSettingsResult,
 } from "@/features/notifications/hooks/use-owner-notification-settings";
+import { codedGraphQLError } from "@/test/mocks/apollo";
 
 const hook = vi.hoisted(() => ({
   current: null as unknown as UseOwnerNotificationSettingsResult,
@@ -167,16 +168,25 @@ describe("WorkspaceNotificationsCard", () => {
     expect(update).not.toHaveBeenCalled();
   });
 
-  it("keeps the edit and reports a failed save", async () => {
+  it.each([
+    [
+      "a failed save",
+      new Error("forbidden"),
+      "Couldn't save the notification defaults. Try again.",
+    ],
+    [
+      "a save that may have gone through",
+      codedGraphQLError("WRITE_OUTCOME_UNKNOWN"),
+      /^No answer came back in time\./,
+    ],
+  ])("keeps the edit and reports %s", async (_name, error, message) => {
     const update = vi.fn(async () => {
-      throw new Error("forbidden");
+      throw error;
     });
     const { user } = setup(POLICY, false, update);
     await user.click(radio(/^None/));
     await user.click(save());
-    expect(
-      screen.getByText("Couldn't save the notification defaults. Try again."),
-    ).toBeInTheDocument();
+    expect(screen.getByText(message)).toBeInTheDocument();
     expect(radio(/^None/)).toHaveAttribute("aria-checked", "true");
     expect(save()).toBeEnabled();
   });

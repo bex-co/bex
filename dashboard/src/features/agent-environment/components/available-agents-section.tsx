@@ -17,6 +17,7 @@ import {
 } from "@/features/agent-environment/components/agent-environment-card-skeleton";
 import { ToggleSaveAlert } from "@/features/agent-environment/components/toggle-save-alert";
 import { PricingWithTerms } from "@/features/legal/components/agent-model-terms-link";
+import { failedWriteKey } from "@/common/lib/graphql-error";
 
 interface AvailableAgentsSectionProps {
   saved: AgentEnvironmentView;
@@ -39,18 +40,18 @@ export function AvailableAgentsSection({
   const { t } = useTranslations();
   const [busy, setBusy] = useState(false);
   const [confirm, setConfirm] = useState<AgentOption | null>(null);
-  const [failed, setFailed] = useState(false);
+  const [errorKey, setErrorKey] = useState<string | null>(null);
   const dataUse = new Map(saved.agentDataUse.map((use) => [use.agent, use]));
   const withAgent = (agent: AgentOption) => [...saved.enabledAgents, agent];
 
   async function write(input: AgentEnvironmentInput) {
     setBusy(true);
-    setFailed(false);
+    setErrorKey(null);
     try {
       await update(input);
       toast.success(t("agentEnvironment.agentsSaved"));
-    } catch {
-      setFailed(true);
+    } catch (err) {
+      setErrorKey(failedWriteKey(err, "agentEnvironment.agentsSaveFailed"));
     } finally {
       setBusy(false);
       setConfirm(null);
@@ -105,9 +106,7 @@ export function AvailableAgentsSection({
           );
         })}
       </SwitchList>
-      <ToggleSaveAlert
-        errorKey={failed ? "agentEnvironment.agentsSaveFailed" : null}
-      />
+      <ToggleSaveAlert errorKey={errorKey} />
       <ConfirmDialog
         open={confirm != null}
         onOpenChange={(open) => {

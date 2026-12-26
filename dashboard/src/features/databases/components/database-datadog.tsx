@@ -34,6 +34,7 @@ import {
   datadogErrorHref,
 } from "@/features/databases/lib/datadog";
 import type { DatabaseDetailView } from "@/features/databases/types";
+import { failureTitle } from "@/common/lib/graphql-error";
 
 /** The phrase Render's removal asks for. */
 const REMOVE_DATADOG_KEY_PHRASE = "sudo delete datadog key";
@@ -238,7 +239,9 @@ function AddDatadogAPIKeyDialog({
             />
             {refusal ? (
               <Alert variant="destructive">
-                <AlertTitle>{t("databases.datadogAddErrorTitle")}</AlertTitle>
+                <AlertTitle>
+                  {failureTitle(t("databases.datadogAddErrorTitle"), refusal)}
+                </AlertTitle>
                 <AlertDescription>
                   <a
                     href={datadogErrorHref(refusal)}

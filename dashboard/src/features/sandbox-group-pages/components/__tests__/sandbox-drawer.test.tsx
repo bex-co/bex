@@ -356,7 +356,7 @@ describe("SandboxDrawer (w1/m658)", () => {
       earlierFailed: false,
     };
     state.suspendCause = { events: [], loading: false, error: undefined };
-    state.terminate = vi.fn().mockResolvedValue([]);
+    state.terminate = vi.fn().mockResolvedValue({ failed: 0, unknown: false });
   });
 
   it("lists the events oldest first, as Render's drawer does, with each kind's words", async () => {

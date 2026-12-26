@@ -10,6 +10,8 @@ import {
   hasGraphQLErrorCode,
   isForbiddenError,
   refusedEntry,
+  failedWriteKey,
+  WRITE_OUTCOME_UNKNOWN,
 } from "@/common/lib/graphql-error";
 import {
   AgentNetworkTier,
@@ -256,6 +258,8 @@ export function saveErrorFrom(
           return { field: "form", key: "agentEnvironment.tierInvalid" };
         case "FORBIDDEN":
           return { field: "form", key: "agentEnvironment.forbidden" };
+        case WRITE_OUTCOME_UNKNOWN:
+          return { field: "form", key: "common.outcomeUnknown" };
       }
     }
     const first = err.errors[0];
@@ -337,7 +341,9 @@ function sectionErrorKey(
   for (const [code, key] of Object.entries(codes)) {
     if (hasGraphQLErrorCode(err, code)) return key;
   }
-  return isForbiddenError(err) ? "agentEnvironment.forbidden" : retry;
+  return isForbiddenError(err)
+    ? "agentEnvironment.forbidden"
+    : failedWriteKey(err, retry);
 }
 
 /**

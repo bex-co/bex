@@ -22,7 +22,10 @@ import {
 } from "@/common/components/ui/dialog";
 import { useIsHydrated } from "@/common/hooks/use-is-hydrated";
 import { useCopyToClipboard } from "@/common/hooks/use-copy-to-clipboard";
-import { mutationErrorMessage } from "@/common/lib/graphql-error";
+import {
+  mutationErrorMessage,
+  failedWriteKey,
+} from "@/common/lib/graphql-error";
 import { useNow } from "@/common/hooks/use-now";
 import { useTranslations } from "@/common/hooks/use-translations";
 import {
@@ -391,19 +394,21 @@ function KeyDialog({
     },
   );
   const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState(false);
+  const [errorKey, setErrorKey] = useState<
+    "router.mutationFailed" | "common.outcomeUnknown" | null
+  >(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
   async function submit(deleting = false) {
     setBusy(true);
-    setFailed(false);
+    setErrorKey(null);
     try {
       if (existing) {
         if (deleting) await remove(existing.id);
         else await update(existing.id, name.trim(), options);
       } else await create(name.trim());
       close();
-    } catch {
-      setFailed(true);
+    } catch (err) {
+      setErrorKey(failedWriteKey(err, "router.mutationFailed"));
     } finally {
       setBusy(false);
     }
@@ -475,9 +480,9 @@ function KeyDialog({
               </label>
             </>
           ) : null}
-          {failed ? (
+          {errorKey ? (
             <p role="alert" className="text-destructive text-sm">
-              {t("router.mutationFailed")}
+              {t(errorKey)}
             </p>
           ) : null}
           {confirmDelete ? (

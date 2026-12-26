@@ -7,7 +7,7 @@ const PREFIX = "bex_unavailable: ";
 /**
  * A page could not be drawn because something behind it failed or did not
  * answer in time (w39/m3): Kratos, when the session check could not tell, or
- * bex-api, when a server render ran out of time. The route error page draws it
+ * bex-api, when a server render or a browser's query ran out of time. The route error page draws it
  * as a temporary outage to retry, and the document answers 503.
  */
 export class UnavailableError extends Error {

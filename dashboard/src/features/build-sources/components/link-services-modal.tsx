@@ -59,6 +59,7 @@ import {
 } from "@/features/build-sources/lib/linkable-services";
 import type { BuildSourceView } from "@/features/build-sources/types";
 import { LinkableServicesDocument } from "@/graphql/definitions";
+import { failureTitle } from "@/common/lib/graphql-error";
 
 function formatEnvironmentLabel(
   row: ClassifiedService,
@@ -581,9 +582,12 @@ export function LinkServicesModal({
                 <Alert variant="destructive" data-testid="link-batch-failures">
                   <AlertTriangle className="size-4" aria-hidden="true" />
                   <AlertTitle>
-                    {t("buildSources.linkBatchFailedTitle", {
-                      count: lastSummary.failed.length,
-                    })}
+                    {failureTitle(
+                      t("buildSources.linkBatchFailedTitle", {
+                        count: lastSummary.failed.length,
+                      }),
+                      lastSummary.failed[0].error ?? "",
+                    )}
                   </AlertTitle>
                   <AlertDescription className="space-y-1">
                     <ul className="list-disc space-y-0.5 pl-4 text-xs">

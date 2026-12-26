@@ -23,6 +23,7 @@ import {
   useEdgeCacheLastPurge,
 } from "@/features/services/hooks/use-edge-cache";
 import { EdgeCacheLastPurgeDocument } from "@/graphql/definitions";
+import { codedGraphQLError } from "@/test/mocks/apollo";
 
 beforeEach(() => {
   mockUseMutation.mockReset();
@@ -47,7 +48,7 @@ describe("useEdgeCache", () => {
       variables: { id: "srv-web", profile: "origin-controlled" },
     });
     expect(toastSuccess).not.toHaveBeenCalled();
-    expect(result.current.saveFailed).toBe(false);
+    expect(result.current.saveErrorKey).toBeNull();
   });
 
   it("marks a refused save for the field, with no toast, until the next save or a clear", async () => {
@@ -75,16 +76,27 @@ describe("useEdgeCache", () => {
       });
 
     await save(false);
-    expect(result.current.saveFailed).toBe(true);
-    act(() => result.current.clearSaveFailed());
-    expect(result.current.saveFailed).toBe(false);
+    expect(result.current.saveErrorKey).toBe("services.edgeCachingSaveError");
+    act(() => result.current.clearSaveError());
+    expect(result.current.saveErrorKey).toBeNull();
 
     await save(false);
-    expect(result.current.saveFailed).toBe(true);
+    expect(result.current.saveErrorKey).toBe("services.edgeCachingSaveError");
     await save(true);
-    expect(result.current.saveFailed).toBe(false);
+    expect(result.current.saveErrorKey).toBeNull();
     expect(toastSuccess).not.toHaveBeenCalled();
     expect(toastError).not.toHaveBeenCalled();
+  });
+
+  it("does not call a save that may have gone through a failure", async () => {
+    mockUseMutation.mockReturnValue([
+      vi.fn().mockRejectedValue(codedGraphQLError("WRITE_OUTCOME_UNKNOWN")),
+    ]);
+    const { result } = renderHook(() => useEdgeCache());
+    await act(async () => {
+      await result.current.setCacheProfile("srv-web", "no-cache");
+    });
+    expect(result.current.saveErrorKey).toBe("common.outcomeUnknown");
   });
 
   it("purges without promising a restart, as Render's CDN purge needs none", async () => {
@@ -110,7 +122,7 @@ describe("useEdgeCache", () => {
       expect(await result.current.purgeCache("srv-web")).toBe(false);
     });
     expect(toastError).toHaveBeenCalledTimes(1);
-    expect(result.current.saveFailed).toBe(false);
+    expect(result.current.saveErrorKey).toBeNull();
   });
 });
 

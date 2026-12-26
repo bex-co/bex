@@ -3,6 +3,7 @@ import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { SlackDestinationRow } from "@/features/notifications/components/slack-destination-row";
 import type { OwnerNotificationSettingsView } from "@/features/notifications/hooks/use-owner-notification-settings";
+import { codedGraphQLError } from "@/test/mocks/apollo";
 
 const hook = vi.hoisted(() => ({
   connect: vi.fn(async () => {}),
@@ -122,14 +123,21 @@ describe("SlackDestinationRow", () => {
     expect(screen.queryByTestId("slack-destination")).not.toBeInTheDocument();
   });
 
-  it("says a failed connect start did not leave the page", async () => {
-    hook.connect.mockRejectedValueOnce(new Error("503"));
-    const { user } = setup(BASE);
-    await user.click(screen.getByRole("button", { name: "Connect Slack" }));
-    expect(
-      await screen.findByText(/Could not start the Slack connection/),
-    ).toBeVisible();
-  });
+  it.each([
+    [new Error("503"), /Could not start the Slack connection/],
+    [
+      codedGraphQLError("WRITE_OUTCOME_UNKNOWN"),
+      /^No answer came back in time\./,
+    ],
+  ])(
+    "says a failed connect start did not leave the page: %s",
+    async (error, message) => {
+      hook.connect.mockRejectedValueOnce(error);
+      const { user } = setup(BASE);
+      await user.click(screen.getByRole("button", { name: "Connect Slack" }));
+      expect(await screen.findByText(message)).toBeVisible();
+    },
+  );
 
   it("reads the callback's result and lets it be dismissed", async () => {
     const connected = setup(BASE, { result: "connected" });

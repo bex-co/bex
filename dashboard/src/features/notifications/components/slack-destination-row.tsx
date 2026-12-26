@@ -8,6 +8,7 @@ import { useTranslations } from "@/common/hooks/use-translations";
 import { useSlackDestination } from "@/features/notifications/hooks/use-slack-destination";
 import type { OwnerNotificationSettingsView } from "@/features/notifications/hooks/use-owner-notification-settings";
 import { EMAIL_ROW_CLASS } from "@/features/notifications/components/workspace-notifications-card-skeleton";
+import { failedWriteKey } from "@/common/lib/graphql-error";
 
 /** The message a Connect Slack callback failure code reads as. */
 function resultMessageKey(code: string) {
@@ -54,30 +55,35 @@ export function SlackDestinationRow({
   const { t } = useTranslations();
   const { connect, disconnect, busy } = useSlackDestination(ownerId);
   const [confirming, setConfirming] = useState(false);
-  const [failed, setFailed] = useState<"connect" | "disconnect" | null>(null);
+  const [errorKey, setErrorKey] = useState<
+    | "notifications.slackConnectFailed"
+    | "notifications.slackDisconnectFailed"
+    | "common.outcomeUnknown"
+    | null
+  >(null);
 
   // A platform without a Slack app has nothing to offer, and a workspace that
   // never connected one has nothing to show.
   if (!settings.slackAvailable && !settings.slackConnected) return null;
 
   async function handleConnect() {
-    setFailed(null);
+    setErrorKey(null);
     try {
       await connect();
-    } catch {
-      setFailed("connect");
+    } catch (err) {
+      setErrorKey(failedWriteKey(err, "notifications.slackConnectFailed"));
     }
   }
 
   async function handleDisconnect() {
-    setFailed(null);
+    setErrorKey(null);
     try {
       await disconnect();
       setConfirming(false);
       toast.success(t("notifications.slackDisconnected"));
-    } catch {
+    } catch (err) {
       setConfirming(false);
-      setFailed("disconnect");
+      setErrorKey(failedWriteKey(err, "notifications.slackDisconnectFailed"));
     }
   }
 
@@ -139,13 +145,9 @@ export function SlackDestinationRow({
           </div>
         )}
       </div>
-      {failed ? (
+      {errorKey ? (
         <Alert variant="destructive">
-          <AlertDescription>
-            {failed === "connect"
-              ? t("notifications.slackConnectFailed")
-              : t("notifications.slackDisconnectFailed")}
-          </AlertDescription>
+          <AlertDescription>{t(errorKey)}</AlertDescription>
         </Alert>
       ) : null}
       <ConfirmDialog

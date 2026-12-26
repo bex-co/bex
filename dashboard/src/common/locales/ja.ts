@@ -144,6 +144,9 @@ const jaCommon: Record<string, string> = {
   "common.unavailableTitle": "このページを読み込めませんでした",
   "common.unavailableMessage":
     "bex でこのページの読み込みに問題が発生しています。数分後にもう一度お試しください。",
+  "common.outcomeUnknownTitle": "変更を確認できませんでした",
+  "common.outcomeUnknown":
+    "時間内に応答がありませんでした。すでに完了している可能性があるため、もう一度試す前にページを更新して確認してください。",
   "common.loadErrorRetry":
     "読み込み中に問題が発生しました。ページを更新して、もう一度お試しください。",
   "common.serviceNotFoundTitle": "サービスが見つかりません",

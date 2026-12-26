@@ -7,7 +7,10 @@ import {
   SetCacheProfileDocument,
 } from "@/graphql/definitions";
 import { useTranslations } from "@/common/hooks/use-translations";
-import { mutationErrorMessage } from "@/common/lib/graphql-error";
+import {
+  mutationErrorMessage,
+  failedWriteKey,
+} from "@/common/lib/graphql-error";
 import { useAskForProtectedConfirmation } from "@/common/providers/protected-retry-context";
 import {
   ProtectedConfirmationDismissed,
@@ -25,13 +28,15 @@ export interface UseEdgeCacheLastPurgeResult {
   refresh: () => void;
 }
 
+type SaveErrorKey = "services.edgeCachingSaveError" | "common.outcomeUnknown";
+
 export interface UseEdgeCacheResult {
   setCacheProfile: (id: string, profile: string) => Promise<boolean>;
   purgeCache: (id: string) => Promise<boolean>;
   saving: boolean;
-  /** The last save was refused or never arrived; the next save clears it. */
-  saveFailed: boolean;
-  clearSaveFailed: () => void;
+  /** Why the last save was refused or got no answer; the next one clears it. */
+  saveErrorKey: SaveErrorKey | null;
+  clearSaveError: () => void;
   purging: boolean;
 }
 
@@ -49,14 +54,14 @@ export function useEdgeCache(): UseEdgeCacheResult {
   const [mutateProfile] = useMutation(SetCacheProfileDocument);
   const [mutatePurge] = useMutation(PurgeServiceCacheDocument);
   const [saving, setSaving] = useState(false);
-  const [saveFailed, setSaveFailed] = useState(false);
+  const [saveErrorKey, setSaveErrorKey] = useState<SaveErrorKey | null>(null);
   const [purging, setPurging] = useState(false);
   const askForConfirmation = useAskForProtectedConfirmation();
 
   const setCacheProfile = useCallback(
     async (id: string, profile: string) => {
       setSaving(true);
-      setSaveFailed(false);
+      setSaveErrorKey(null);
       try {
         await withProtectedRetry(askForConfirmation, (confirm) =>
           mutateProfile({ variables: { id, profile, confirm } }),
@@ -64,7 +69,7 @@ export function useEdgeCache(): UseEdgeCacheResult {
         return true;
       } catch (err) {
         if (err instanceof ProtectedConfirmationDismissed) return false;
-        setSaveFailed(true);
+        setSaveErrorKey(failedWriteKey(err, "services.edgeCachingSaveError"));
         return false;
       } finally {
         setSaving(false);
@@ -94,14 +99,14 @@ export function useEdgeCache(): UseEdgeCacheResult {
     [mutatePurge, t, askForConfirmation],
   );
 
-  const clearSaveFailed = useCallback(() => setSaveFailed(false), []);
+  const clearSaveError = useCallback(() => setSaveErrorKey(null), []);
 
   return {
     setCacheProfile,
     purgeCache,
     saving,
-    saveFailed,
-    clearSaveFailed,
+    saveErrorKey,
+    clearSaveError,
     purging,
   };
 }

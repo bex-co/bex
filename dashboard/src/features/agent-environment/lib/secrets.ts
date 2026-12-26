@@ -5,6 +5,7 @@
 import {
   graphQLErrorCodes,
   isForbiddenError,
+  failedWriteKey,
 } from "@/common/lib/graphql-error";
 
 /** ADR098 D3: an env var name the agent can read from a shell. */
@@ -159,5 +160,5 @@ export function secretErrorKey(err: unknown): string {
   }
   return isForbiddenError(err)
     ? "agentEnvironment.secrets.forbidden"
-    : "agentEnvironment.secrets.saveFailed";
+    : failedWriteKey(err, "agentEnvironment.secrets.saveFailed");
 }

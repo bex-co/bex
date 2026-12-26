@@ -11,6 +11,7 @@ import {
   syncBrowserPush,
   unsubscribeBrowserPush,
 } from "@/features/notifications/lib/browser-push";
+import { failedWriteKey } from "@/common/lib/graphql-error";
 
 export type WebPushStatus =
   | "unsupported"
@@ -56,6 +57,10 @@ export function useWebPushSubscription(
   const signIn = useSignIn();
   const [status, setStatus] = useState<WebPushStatus>("busy");
   const [lastAction, setLastAction] = useState<WebPushAction>("subscribe");
+  // What an "error" status says: the action failed, or got no answer in time.
+  const [errorKey, setErrorKey] = useState<
+    "notifications.webPushError" | "common.outcomeUnknown"
+  >("notifications.webPushError");
   useEffect(() => {
     if (signIn === null || workspace === null) return;
     let cancelled = false;
@@ -87,7 +92,8 @@ export function useWebPushSubscription(
       await subscribeBrowserPush(client, vapidPublicKey, signIn, [workspace]);
       setStatus("subscribed");
       return true;
-    } catch {
+    } catch (err) {
+      setErrorKey(failedWriteKey(err, "notifications.webPushError"));
       setStatus("error");
       return false;
     }
@@ -101,7 +107,8 @@ export function useWebPushSubscription(
       await unsubscribeBrowserPush(client, signIn.account, workspace);
       setStatus("prompt");
       return true;
-    } catch {
+    } catch (err) {
+      setErrorKey(failedWriteKey(err, "notifications.webPushError"));
       setStatus("error");
       return false;
     }
@@ -109,5 +116,5 @@ export function useWebPushSubscription(
 
   // The action an "error" status came from, so the panel can offer it again.
   const failedAction = status === "error" ? lastAction : null;
-  return { status, failedAction, subscribe, unsubscribe };
+  return { status, errorKey, failedAction, subscribe, unsubscribe };
 }

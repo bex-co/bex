@@ -37,6 +37,7 @@ import {
 } from "@/features/organizations/components/organization-route-skeletons";
 import { OrganizationUnavailable } from "@/features/organizations/components/organization-unavailable";
 import type { Organization } from "@/features/organizations/types";
+import { failureTitle } from "@/common/lib/graphql-error";
 
 /**
  * `/organization/$orgId/new/workspace` (w3/157): Render's New Workspace page
@@ -215,7 +216,9 @@ function OrganizationNewWorkspaceForm({
 
       {refusal ? (
         <Alert variant="destructive">
-          <AlertTitle>{t("workspaces.createErrorTitle")}</AlertTitle>
+          <AlertTitle>
+            {failureTitle(t("workspaces.createErrorTitle"), refusal)}
+          </AlertTitle>
           <AlertDescription>{refusal}</AlertDescription>
         </Alert>
       ) : null}

@@ -44,6 +44,7 @@ import {
   type UpdatePlanSearch,
 } from "@/features/workspaces/lib/update-plan";
 import type { WorkspacePlanId } from "@/features/workspaces/types";
+import { failureTitle } from "@/common/lib/graphql-error";
 
 /**
  * Render's plan confirmation, `/billing/update-plan-confirm` (w3/m708; its
@@ -177,7 +178,12 @@ export function UpdatePlanConfirmPage({
         {change.error ? (
           <div className="space-y-3">
             <Alert variant="destructive">
-              <AlertTitle>{t("workspaces.updatePlanErrorTitle")}</AlertTitle>
+              <AlertTitle>
+                {failureTitle(
+                  t("workspaces.updatePlanErrorTitle"),
+                  change.error,
+                )}
+              </AlertTitle>
               <AlertDescription>{change.error}</AlertDescription>
             </Alert>
             <PlanChangeBlockers

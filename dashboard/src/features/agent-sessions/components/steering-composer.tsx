@@ -40,6 +40,7 @@ import { agentSessionErrorMessage } from "@/features/agent-sessions/lib/errors";
 import type { AgentSessionView } from "@/features/agent-sessions/types";
 import type { ConversationChatHandle } from "@/features/agent-sessions/components/session-conversation";
 import type { ConversationState } from "@/features/agent-sessions/lib/conversation-state";
+import { failureTitle } from "@/common/lib/graphql-error";
 
 export interface SteeringComposerProps {
   session: AgentSessionView;
@@ -236,7 +237,9 @@ export function SteeringComposer({
       <div className="mx-auto w-full max-w-3xl space-y-1.5 px-4 py-2">
         {submitError ? (
           <Alert variant="destructive">
-            <AlertTitle>{t("agentSessions.steerErrorTitle")}</AlertTitle>
+            <AlertTitle>
+              {failureTitle(t("agentSessions.steerErrorTitle"), submitError)}
+            </AlertTitle>
             <AlertDescription>{submitError}</AlertDescription>
           </Alert>
         ) : null}

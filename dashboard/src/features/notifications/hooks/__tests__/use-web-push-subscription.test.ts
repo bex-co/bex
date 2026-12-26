@@ -11,6 +11,7 @@ vi.mock("@apollo/client/react", () => ({
 import { memoryStorage } from "@/test/mocks/storage";
 import { dropBrowserPush } from "@/features/notifications/lib/browser-push";
 import { useWebPushSubscription } from "@/features/notifications/hooks/use-web-push-subscription";
+import { codedGraphQLError } from "@/test/mocks/apollo";
 
 const vapid =
   "BNpgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
@@ -226,6 +227,14 @@ describe("useWebPushSubscription", () => {
       await result.current.subscribe();
     });
     expect(result.current.status).toBe("error");
+    expect(result.current.errorKey).toBe("notifications.webPushError");
+    expect(result.current.failedAction).toBe("subscribe");
+
+    mutate.mockRejectedValueOnce(codedGraphQLError("WRITE_OUTCOME_UNKNOWN"));
+    await act(async () => {
+      await result.current.subscribe();
+    });
+    expect(result.current.errorKey).toBe("common.outcomeUnknown");
     expect(result.current.failedAction).toBe("subscribe");
   });
 });

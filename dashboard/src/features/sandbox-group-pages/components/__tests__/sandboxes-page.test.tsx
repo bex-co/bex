@@ -282,7 +282,7 @@ describe("SandboxesPage (w1/m658)", () => {
   });
 
   it("terminates the selected sandboxes and names the ones that failed", async () => {
-    state.terminate.mockResolvedValue(["sbx-0000000000000000000b"]);
+    state.terminate.mockResolvedValue({ failed: 1, unknown: false });
     renderPage();
     const table = screen.getAllByRole("table")[0];
     await userEvent.click(
@@ -411,7 +411,7 @@ describe("Suspend on the Sandboxes page (w3/m749)", () => {
         row(ENDED, "terminated"),
       ],
     });
-    state.terminate = vi.fn().mockResolvedValue([]);
+    state.terminate = vi.fn().mockResolvedValue({ failed: 0, unknown: false });
     api = suspendApi();
     vi.clearAllMocks();
   });
