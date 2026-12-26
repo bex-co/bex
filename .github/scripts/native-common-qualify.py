@@ -25,6 +25,11 @@ BOOTSTRAP_OUTPUT_LIMIT = 4 * 1024 * 1024
 BOOTSTRAP_WALL_SECONDS = 570
 # GNU kill-after10 + direct wait1 + group-absence wait5.
 BOOTSTRAP_CLEANUP_RESERVE_SECONDS = 16
+# `docker buildx rm` deletes the builder's BuildKit state volume, every layer
+# the qualification built: 7-46s on green amd64 runs, past 60s on a runner with
+# a slower disk (run 51868639165). With the listing and logout bounds it stays
+# inside the cleanup step's timeout-minutes, so credential removal still runs.
+BUILDER_REMOVAL_SECONDS = 180
 
 
 def dump(path, value):
@@ -705,7 +710,7 @@ def cleanup(root):
                             "stdout": "", "stderr": "", "removal": "not-invoked",
                             "state": "daemon-confirmed-absent-before-setup", "state_probes": probes})
         else:
-            result = run(["buildx", "rm", owner], 60)
+            result = run(["buildx", "rm", owner], BUILDER_REMOVAL_SECONDS)
             removal = {"resource": "builder", "identity": owner, "exit_code": result.returncode,
                        "stdout": result.stdout, "stderr": result.stderr}
             if probes:

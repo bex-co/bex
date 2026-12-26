@@ -234,6 +234,34 @@ class QualificationControls(unittest.TestCase):
             self.assertLess(job.index("native-common-qualify.py bootstrap"), job.index("id: buildx"))
             self.assertIn("QUALIFICATION_BUILDX_SETUP_OUTCOME: ${{ steps.buildx.outcome }}", job)
 
+    def test_builder_removal_outlasts_a_slow_disk_inside_the_cleanup_step(self):
+        # Removing the builder's state took up to 46s on green amd64 runs and
+        # passed the old 60s bound on a slower runner (run 51868639165).
+        slowest_green_removal_seconds = 46
+        with tempfile.TemporaryDirectory() as directory:
+            root, _, _ = self.initialize_owned(Path(directory).resolve())
+            bounds = []
+
+            def execute(command, **kwargs):
+                bounds.append((command[1:3], kwargs["timeout"]))
+                return subprocess.CompletedProcess(command, 0, "", "")
+
+            with patch.object(qualification.subprocess, "run", side_effect=execute):
+                qualification.cleanup(root)
+        self.assertEqual([command for command, _ in bounds],
+                         [["buildx", "rm"], ["ps", "-aq"], ["image", "ls"], ["logout", "ghcr.io"]])
+        self.assertGreaterEqual(bounds[0][1], 3 * slowest_green_removal_seconds)
+        workflow = (publisher.ROOT / ".github/workflows/native-common-image.yml").read_text()
+        steps = [step for step in workflow.split("\n      - ") if "native-common-qualify.py cleanup " in step]
+        self.assertEqual(len(steps), 2)
+        for step in steps:
+            with self.subTest(step=step.splitlines()[0]):
+                # Every bound together ends before the step's own timeout,
+                # which would kill cleanup ahead of its credential removal.
+                minutes = re.findall(r"(?m)^        timeout-minutes: (\d+)$", step)
+                self.assertEqual(len(minutes), 1)
+                self.assertLess(sum(timeout for _, timeout in bounds), int(minutes[0]) * 60)
+
     def test_skipped_buildx_setup_probe_errors_keep_removal_and_cleanup_failure(self):
         cases = ("timeout", "daemon-error", "wrong-name", "extra-error", "partial-stdout", "empty-success")
         for fault in cases:
