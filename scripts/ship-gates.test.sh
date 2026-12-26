@@ -270,6 +270,15 @@ cat >"$repo/scripts/ops/bex-cli-validate.sh" <<STUB
 echo "validate CI=\${CI:-} KUBECONFIG=\${KUBECONFIG:-}" >>"$tmp/cli.log"
 [ ! -e "$tmp/validate-fails" ]
 STUB
+# Gate 30's guard, which needs kubectl and yq and is tested with them on its
+# own (scripts/traefik-plugin-configmap-guard.test.sh): logs where it ran and
+# refuses, as it does, on demand.
+cat >"$repo/scripts/traefik-plugin-configmap-guard.sh" <<STUB
+#!/bin/sh
+echo "ran \$PWD" >>"$tmp/traefik.log"
+[ ! -e "$tmp/traefik-stale" ] || { echo "ship-gates: traefik.values.yaml mounts ConfigMap 'bex-client-ip-headers-plugin-old' for volume bex-client-ip-headers-plugin, but deploy/gitops/charts/traefik-plugins now generates 'bex-client-ip-headers-plugin-new'" >&2; exit 1; }
+exit 0
+STUB
 cat >"$repo/scripts/backend-test-deps.sh" <<STUB
 #!/bin/sh
 echo "deps \$1" >>"$tmp/cli.log"
@@ -545,6 +554,30 @@ echo '2099-01-01 scripts/zz.sh By hand' >>"$repo/scripts/manual-scripts.txt"
 commit registered-script
 gate HEAD~2 || fail "a registered script was refused: $(cat "$tmp/err")"
 git -C "$repo" reset -q --hard HEAD~2
+# Gate 30 (w8-routine/527): a push that changes an edge plugin, the Traefik
+# values that mount its ConfigMap or the guard runs the guard on the tree at
+# HEAD, and the guard's refusal blocks with the name to set; a push that
+# touches none of them runs no guard.
+mkdir -p "$repo/deploy/gitops/charts/traefik-plugins/clientipheaders" "$repo/deploy/gitops/charts/other" "$repo/deploy/gitops/base/values"
+for changed in deploy/gitops/charts/traefik-plugins/clientipheaders/.traefik.yml deploy/gitops/base/values/traefik.values.yaml scripts/traefik-plugin-configmap-guard.sh; do
+  echo "# $changed" >>"$repo/$changed"
+  commit "change $changed"
+  rm -f "$tmp/traefik.log"
+  gate HEAD~1 || fail "$changed: a push the guard passes failed the gate: $(cat "$tmp/err")"
+  [ "$(cat "$tmp/traefik.log" 2>/dev/null)" = "ran $tmp/tree" ] || fail "$changed: the guard did not run once on the tree at HEAD: $(cat "$tmp/traefik.log" 2>/dev/null)"
+  touch "$tmp/traefik-stale"
+  if gate HEAD~1; then fail "$changed: a push the guard refuses passed the gate"; fi
+  rm "$tmp/traefik-stale"
+  grep -qF "now generates 'bex-client-ip-headers-plugin-new'" "$tmp/err" || fail "$changed: the guard's refusal was not shown: $(cat "$tmp/err")"
+  grep -q "ship-gates: ok" "$tmp/err" && fail "$changed: a refused push still reported ok"
+  git -C "$repo" reset -q --hard HEAD~1
+done
+echo '# not an edge plugin' >"$repo/deploy/gitops/charts/other/kustomization.yaml"
+commit "another chart"
+rm -f "$tmp/traefik.log"
+gate HEAD~1 || fail "a push of another chart failed the gate: $(cat "$tmp/err")"
+[ ! -e "$tmp/traefik.log" ] || fail "a push that touches no edge plugin ran the guard: $(cat "$tmp/traefik.log")"
+git -C "$repo" reset -q --hard HEAD~1
 echo 'export {}' >"$repo/dashboard/x.ts"
 commit dash
 rm -f "$tmp/yarn.log"

@@ -169,8 +169,15 @@
 #      compiler error that looks like a broken change (w36/054). It deletes
 #      nothing, a push that starts no suite is not asked, and free space that
 #      cannot be read only warns.
+#  30. The push changes an edge plugin under deploy/gitops/charts/traefik-plugins,
+#      the base Traefik values or the guard, and a plugin's ConfigMap name,
+#      which kustomize derives from its files, is not the one the values mount
+#      (scripts/traefik-plugin-configmap-guard.sh names the one to set). Blocks:
+#      Traefik loads a plugin only at startup, so the edge kept the old code,
+#      and gitops (render) failed only after the push (684d63573b, 1767826bed,
+#      w8-routine/527).
 #
-# Gates 2, 3, 5, 6, 14, 15, 19, 20, 22, 24, 25, 26 and 27 and the gofmt check run in a detached worktree at HEAD,
+# Gates 2, 3, 5, 6, 14, 15, 19, 20, 22, 24, 25, 26, 27 and 30 and the gofmt check run in a detached worktree at HEAD,
 # never in the working tree: a gate run beside an edit in progress tested the
 # edit (a false failure), and an uncommitted file a test needed would pass a
 # push whose commit lacks it. One worktree per checkout, reused so Go's build
@@ -379,12 +386,12 @@ if [ -z "${BEX_SHIP_GATES_DETACHED:-}" ] && mkdir -p "$(dirname "$status_file")"
   trap 'status_finish $?' EXIT
 fi
 
-# A non-interactive shell on a dev host may lack the ~/.local/toolchains Node
-# and Go (w36/001): append them when npx, yarn or go is missing, after PATH, so
-# a caller's own tools still win.
+# A non-interactive shell on a dev host may lack the ~/.local/toolchains Node,
+# Go and render tools (w36/001): append them when npx, yarn, go, or gate 30's
+# kubectl or yq is missing, after PATH, so a caller's own tools still win.
 # shellcheck source=lib/toolchains-path.sh
 . "$root/scripts/lib/toolchains-path.sh"
-toolchains_path npx yarn go
+toolchains_path npx yarn go kubectl yq
 # No suite here needs a registry login (CI has none), so no pull asks the
 # caller's credential store: on a Mac that opens a password dialog.
 # shellcheck source=lib/helm-isolated.sh
@@ -585,6 +592,9 @@ mobile_changed=$(python3 -B scripts/ci_test_inputs.py --triggered .github/workfl
   | sed '/\.md$/d')
 # Gate 26: the packages golangci-lint checks and the modules deadcode analyses.
 go_lint_plan=$(python3 -B scripts/go_lint_gate.py "$base" HEAD)
+# Gate 30: the edge plugins, the values that mount their ConfigMaps and the guard.
+traefik_plugins_changed=$(git diff --name-only "$base"...HEAD -- deploy/gitops/charts/traefik-plugins \
+  deploy/gitops/base/values/traefik.values.yaml scripts/traefik-plugin-configmap-guard.sh)
 # Gate 15: what the cli-analytics job's two test files read. gitops.yml's own
 # paths are all of lego/, scripts/ and deploy/ and would start Postgres on
 # nearly every push. The tests apply a fixed list of migrations, so only an
@@ -760,6 +770,10 @@ DOCS_LINKS_ROOT="$PWD" bash scripts/docs-links-validate.sh >&2
 python3 -B scripts/ops_boundary_guard.py >&2
 # Gate 25: every script this push adds is run by something or registered.
 python3 -B scripts/script_callers.py --base "$base" >&2
+# Gate 30: Traefik mounts each edge plugin by the name its files hash to.
+if [ -n "$traefik_plugins_changed" ]; then
+  bash scripts/traefik-plugin-configmap-guard.sh
+fi
 
 # Gate 24: every divergence and ledger row that had a live owner at the merge
 # base still has one. Each side is judged by its own copy of the checks, as

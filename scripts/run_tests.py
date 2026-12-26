@@ -79,6 +79,7 @@ ELSEWHERE = {
     "scripts/test_log_shipper.py": ".github/workflows/gitops.yml",
     "scripts/test_product_analytics.py": ".github/workflows/gitops.yml",
     "scripts/test_rule_test_inventory.py": ".github/workflows/gitops.yml",
+    "scripts/traefik-plugin-configmap-guard.test.sh": ".github/workflows/gitops.yml",
     # references.yml runs on every push, with the board checked out.
     "scripts/adr018-owners.test.sh": ".github/workflows/references.yml",
     "scripts/docs-links-validate.test.sh": ".github/workflows/references.yml",

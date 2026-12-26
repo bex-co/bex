@@ -201,6 +201,10 @@ jobs:
         run: bash scripts/gitops-validate.sh
       - name: each independent GitOps check refuses the manifest it guards against
         run: bash scripts/gitops-checks.test.sh
+      # The ship gate runs the guard before a push that touches the plugins or
+      # the values that mount them (w8-routine/527).
+      - name: ship gate's Traefik plugin ConfigMap guard refuses a stale name
+        run: bash scripts/traefik-plugin-configmap-guard.test.sh
       - name: gitops-validate.sh sorts as C in any locale # w5/231
         run: bash scripts/gitops-validate-locale.test.sh
       - name: Argo CD DaemonSet health check in the pinned Argo CD image # w6/m518
