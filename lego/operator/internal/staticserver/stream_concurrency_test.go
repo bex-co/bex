@@ -175,8 +175,14 @@ func waitForNoStreams(t *testing.T, h *Handler) {
 
 // Many concurrent downloads of a file far past the in-memory bound keep the
 // server's heap within a fixed bound, and the bound does not grow with the
-// file: a server that buffered the object would hold concurrency × size.
+// file: a server that buffered the object would hold concurrency × size. The
+// heap is what it measures, not the write deadline, which a starved ship-gate
+// host outlasted mid-download (w6/m1172): the deadline is the slow-client
+// tests' to check.
 func TestStreamsKeepTheHeapFlatWhateverTheFileSize(t *testing.T) {
+	saved := streamWriteTimeout
+	streamWriteTimeout = time.Hour
+	t.Cleanup(func() { streamWriteTimeout = saved })
 	const concurrency = 4
 	const heapBound = 48 << 20
 	for _, size := range []int64{64 << 20, 256 << 20} {
