@@ -1,19 +1,19 @@
 # w2 · m1207 — A push payload up to GitHub's 25 MB deploys
 
-**Worker:** worker2 **Goal:** every push GitHub can send reaches bex's deploy decision, without letting an unauthenticated caller exhaust bex-api's memory. **Status:** blocked (implemented in stash `loopx/w2/m1207`; it waits for the ship gate to pass on this host, w2/m1207 § Parked)
+**Worker:** worker2 **Goal:** every push GitHub can send reaches bex's deploy decision, without letting an unauthenticated caller exhaust bex-api's memory. **Status:** blocked (t001–t008 done and landing; t009 waits for the production walk)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| t001 | [Large webhook bodies share one memory budget, before and after the signature](t001.md) | 20m | — |
-| t002 | [The git webhook takes 25 MiB and answers 413 past it](t002.md) | 10m | t001 |
-| t003 | [A failed push of any size GitHub sends can be redelivered](t003.md) | 10m | — |
-| t004 | [The redelivery pass counts App deliveries bex answered 4xx, and an alert names them](t004.md) | 15m | — |
-| t005 | [The security and webhook records state the new cap](t005.md) | 5m | t002, t003, t004 |
-| t006 | [Render parity](t006.md) | 10m | t005 |
-| t007 | [Simplify](t007.md) | 10m | t006 |
-| t008 | [Test coverage](t008.md) | 15m | t006 |
+| t001 | [Large webhook bodies share one memory budget, before and after the signature](done/t001.md) — **DONE** | 20m | — |
+| t002 | [The git webhook takes 25 MiB and answers 413 past it](done/t002.md) — **DONE** | 10m | t001 |
+| t003 | [A failed push of any size GitHub sends can be redelivered](done/t003.md) — **DONE** | 10m | — |
+| t004 | [The redelivery pass counts App deliveries bex answered 4xx, and an alert names them](done/t004.md) — **DONE** | 15m | — |
+| t005 | [The security and webhook records state the new cap](done/t005.md) — **DONE** | 5m | t002, t003, t004 |
+| t006 | [Render parity](done/t006.md) — **DONE** | 10m | t005 |
+| t007 | [Simplify](done/t007.md) — **DONE** | 10m | t006 |
+| t008 | [Test coverage](done/t008.md) — **DONE** | 15m | t006 |
 | t009 | [Closeout](t009.md) | 10m | t007, t008 |
 
 Total: **9 tasks, ~1h45m**. `est` is a `/loopx` worker's own execution time, with focused test runs. It leaves out CI, the production pin and the waits for them.
@@ -42,9 +42,29 @@ Total: **9 tasks, ~1h45m**. `est` is a `/loopx` worker's own execution time, wit
 - **Render parity task included** (t006): tenant-facing behaviour, with no new field.
 - **Not here:** storing less than the whole body in the delivery inbox. A processed row is deleted, a failed one is kept for 7 days, and the worker needs the exact bytes for its replay digest.
 
+## Progress (2026-12-25)
+
+- **Shipped:** w2/m1207/t001 to w2/m1207/t008. `POST /v1/webhooks/git` reads a body whole up to 25 MiB (`apps.MaxWebhookBody`) and answers 413 past it, before the signature check, with no route-level 2 MiB cap. Bodies over 1 MiB take their bytes from one 64 MiB budget per bex-api before their buffer is allocated and are answered 503 when it has no room; the inbox worker loads a stored body over 1 MiB only once the same budget has room. The redelivery pass reads a failed push's fields from GitHub's answer as a stream, gives up on an unreadable payload after three passes, and counts each App delivery bex answered 4xx once (`bex_api_git_webhook_rejected_deliveries_total{status}`, alert `GitWebhookDeliveryRejected`, runbook `docs/runbooks/git-webhook-rejected-deliveries.md`).
+- **Tests per definition-of-done line:**
+  1. `TestGitWebhookTakesEveryPayloadGitHubSends` (`internal/api`, through the route's limiter): 1 MiB + 1, 2 MiB + 1 and 25,000,000 bytes each redeploy the service once with the pushed commit.
+  2. `TestWebhookBodyOverTheCapIs413` (declared and undeclared) and the 25 MiB + 1 case of `TestGitWebhookTakesEveryPayloadGitHubSends`.
+  3. `TestWebhookLargeBodiesShareTheBudget`: of eight unsigned 25 MB bodies, two are read and six answered 503 at once, three small signed pushes are answered 202 meanwhile, and the budget is whole afterwards; `TestWebhookBodyBudgetIsGivenBack` and `TestWebhookSlowSenderReleasesTheBudgetAtTheReadDeadline` for success, refusals, a dropped sender and a stalled one.
+  4. `TestInboxHoldsLargeBodiesToTheBudget` (four stored 3 MiB bodies under a 7 MiB budget: two at a time, each deploys), `TestInboxRetriesALargeBodyWithNoRoom` and `TestPGGitWebhookDeliveryLeavesALargeBodyInTheStore`.
+  5. `TestRedeliveryRedeliversALargePush` (5 MiB and 25 MB answered 503, redelivered and deployed), `TestHookDeliveryPushReadsALargePayload` and `TestRedeliveryGivesUpOnAPayloadItCannotRead`.
+  6. `TestRedeliveryCountsEachRejectedDeliveryOnce`, `TestRedeliveryTracksARejectedDeliveryThatLaterFailed`, the rule tests in `deploy/gitops/base/rules/git_webhook_redelivery_alerts_test.yml` (fires on one refused delivery, quiet on none) and the runbook.
+  7. Not yet: the production walk (w2/m1207/t009) needs the code in production.
+  8. ADR028 § 3 and ADR026 § 7c state the cap, the budget and the counter; `bash scripts/gitops-validate.sh` passes; the ship gate runs the backend packages the change reaches.
+- **Render parity (w2/m1207/t006):** Render's [deploys](https://render.com/docs/deploys) ("Whenever you push or merge a change to that branch, by default Render automatically rebuilds and redeploys your service") and [GitHub](https://render.com/docs/github) ("Render automatically redeploys your service with every push to its linked branch") pages, re-read on 2026-12-25, name no limit on a push's size, commits or files. The one surface is the webhook: a large push opens the same `new_commit` deploy row, with the same commit id and message, as any other, so it reads the same on REST, GraphQL, MCP and the dashboard; no field changed. Inferred, not probed: that Render deploys a push of 1 MiB to 25 MB (a live probe writes to the reference account).
+
 ## Parked (2026-12-25, `/loopx w2`): implemented, not landed
 
 - **Where the work is:** stash `loopx/w2/m1207` in `/Volumes/nvme4tbfish/projects/bex2`, rebased on the park commit, one commit's worth: the code, tests, migration 0459, the alert with its rule test and Grafana panel, the runbook, ADR028 § 3, ADR026 § 7c, ADR018 and the filters artifact, and this milestone with w2/m1207/t001 to w2/m1207/t008 moved to `done/` with their records. What it does: `POST /v1/webhooks/git` reads a body up to 25 MiB and answers 413 past it; bodies over 1 MiB share a 64 MiB budget (503 when full), the inbox worker included; the redelivery pass reads a failed push's fields from GitHub's answer as a stream and counts each delivery bex answered 4xx once (`GitWebhookDeliveryRejected`).
 - **Checked here:** the `apps`, `github`, `store` and `api` tests it reaches pass; ten fixes, each reverted alone, fail a test; `bash scripts/gitops-validate.sh` and `bash scripts/docs-links-validate.sh` pass. In the ship gate the backend suite, golangci-lint, deadcode, the CLI and the operator tests passed.
 - **Why it could not land:** the change reaches the mobile suite (`mobile-test.yml` runs on `lego/backend/internal/store/*.go`), and on this host's Node v22.17.1 `a suspended database's insights say so, and recover once it answers` fails with `executing a cancelled action` on `main`'s mobile code too, three runs of three, while CI's newest Node 22 passes it: [w6/428](../../../w6/done/428.md). The pre-push hook refuses a tree without a passing gate. Earlier the same run found Docker Desktop read-only (`/Volumes/nvme4tbfish` full); that has cleared.
 - **Next:** once w6/428 lands or the host runs a newer Node 22, `git stash pop` the stash, commit it as `fix(api): a push payload up to GitHub's 25 MB deploys, under one memory budget for large bodies (w2/m1207)`, run the gate and land it; then park the milestone again on the commit it gets, for w2/m1207/t009's walk on production.
+
+## Unblocked (2026-12-25, `/loopx w2`)
+
+- **Finding (verified evidence):** the gate cleared. w6/428 is done in `0d2611d1c4` ([w6/428](../../../w6/done/428.md)): `mobile/scripts/mock-timers.js` makes the mobile suite hold on this host's Node v22.17.1, the version that failed `a suspended database's insights say so, and recover once it answers` here. `0d2611d1c4` is an ancestor of `main`.
+- **Applied:** the stash `loopx/w2/m1207` was popped onto `main` at `c538d26c33`. One conflict, the Git connections row of [ADR018 deployment sources](../../../../docs/ADR018/deployment-sources-iac.md), kept both sides: this milestone's sentence on the 25 MB cap and w41/m14's newer buildpack sentence. Migration 0459 was still free. The `apps`, `github` and `api` webhook tests pass on the merged tree.
+- **Remaining gate:** w2/m1207/t009's walk needs production to carry the commit that lands the code. The milestone stays in `blocked/` and is parked again on that commit.

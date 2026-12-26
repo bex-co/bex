@@ -1,6 +1,7 @@
 # w37/m1141: the GitHub App delivery redelivery pass (docs/ADR026-github-integration.md
 # §7c). GitWebhookDeliveryNotRecovered reads the pass's outcome counter, which every
-# replica exports at 0 from its start; GitWebhookRedeliveryListingStale reads each
+# replica exports at 0 from its start, and GitWebhookDeliveryRejected its count of
+# deliveries bex answered with a 4xx (w2/m1207); GitWebhookRedeliveryListingStale reads each
 # replica's last listing, a Unix time (here a second of the test's own clock, which
 # starts at 0), set to the replica's start before its first listing. Series are
 # sampled every minute.
@@ -54,6 +55,45 @@ tests:
       exp_annotations:
         summary: "GitHub App deliveries failed and redelivery did not recover them"
         description: "bex answered these GitHub App deliveries with a server error or not at all, and the redelivery pass gave up on them after three failed redeliveries (exhausted) or GitHub would not redeliver them (refused, older than its three days). A push among them never deployed its services. bex-api's log names each: 'git webhook redelivery: gave up on <event> delivery <guid>' or 'GitHub refused to redeliver'. Look the guid up in the App's Recent Deliveries (GitHub App settings, Advanced) for its repository and bex's answer, fix what refused it (the 'webhook:' lines of the same minutes), then redeliver it there or deploy the service's latest commit by hand. Runbook: docs/ADR026-github-integration.md#7c-a-failed-delivery-is-redelivered-w37m1141"
+# bex refuses one App delivery with a 401 at 0:30, on the replica holding the lock:
+# the alert names the status for the hour after it. The other statuses stay at 0.
+- name: one delivery bex refused fires for the hour after it, naming its status
+  interval: 1m
+  input_series:
+  - series: bex_api_git_webhook_rejected_deliveries_total{job="bex-api",instance="api-1",status="401"}
+    values: 0x29 1x119
+  - series: bex_api_git_webhook_rejected_deliveries_total{job="bex-api",instance="api-1",status="413"}
+    values: 0x149
+  - series: bex_api_git_webhook_rejected_deliveries_total{job="bex-api",instance="api-2",status="401"}
+    values: 0x149
+  alert_rule_test:
+  - eval_time: 25m
+    alertname: GitWebhookDeliveryRejected
+    exp_alerts: []
+  - eval_time: 35m
+    alertname: GitWebhookDeliveryRejected
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        status: "401"
+      exp_annotations:
+        summary: "bex answered GitHub App deliveries with 401, and GitHub will not send them again"
+        description: "bex-api refused these deliveries of the GitHub App with HTTP 401. GitHub records the answer and never redelivers a 4xx, so a push among them deployed none of its services. bex-api's log names each: 'git webhook redelivery: bex answered <event> delivery <guid> with <status>'. A 401 is a webhook secret that differs from BEX_GITHUB_WEBHOOK_SECRET or a body cut on its way, a 413 a body over 25 MiB, a 429 the webhook rate limiter shedding GitHub's address, a 400 a payload bex could not read. Runbook: docs/runbooks/git-webhook-rejected-deliveries.md"
+  - eval_time: 1h40m
+    alertname: GitWebhookDeliveryRejected
+    exp_alerts: []
+# No delivery refused: every status at 0 on both replicas, quiet.
+- name: no refused delivery stays quiet
+  interval: 1m
+  input_series:
+  - series: bex_api_git_webhook_rejected_deliveries_total{job="bex-api",instance="api-1",status="401"}
+    values: 0x89
+  - series: bex_api_git_webhook_rejected_deliveries_total{job="bex-api",instance="api-2",status="413"}
+    values: 0x89
+  alert_rule_test:
+  - eval_time: 1h
+    alertname: GitWebhookDeliveryRejected
+    exp_alerts: []
 # The pass lists every five minutes on alternate replicas: quiet. Then neither lists
 # after 1:00 (the JWT refused, say): stale from 1:30, firing five minutes later.
 - name: a pass that stops listing fires 35 minutes after its last listing

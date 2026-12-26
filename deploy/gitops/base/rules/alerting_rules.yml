@@ -2200,6 +2200,22 @@ groups:
           summary: "GitHub App deliveries failed and redelivery did not recover them"
           description: "bex answered these GitHub App deliveries with a server error or not at all, and the redelivery pass gave up on them after three failed redeliveries (exhausted) or GitHub would not redeliver them (refused, older than its three days). A push among them never deployed its services. bex-api's log names each: 'git webhook redelivery: gave up on <event> delivery <guid>' or 'GitHub refused to redeliver'. Look the guid up in the App's Recent Deliveries (GitHub App settings, Advanced) for its repository and bex's answer, fix what refused it (the 'webhook:' lines of the same minutes), then redeliver it there or deploy the service's latest commit by hand. Runbook: docs/ADR026-github-integration.md#7c-a-failed-delivery-is-redelivered-w37m1141"
 
+      # w2/m1207: bex answered a GitHub App delivery with a 4xx, its own
+      # refusal, which GitHub never sends again: a push among them deployed
+      # nothing. The redelivery pass reads bex's answer to every App delivery
+      # and counts each refused one once, by status; bex_api_http_requests_total
+      # cannot tell them from the scanners that draw this route's 401s and 413s.
+      # Every replica exports the statuses bex answers at 0, so the first count
+      # is seen.
+      - alert: GitWebhookDeliveryRejected
+        expr: |
+          sum by (status) (increase(bex_api_git_webhook_rejected_deliveries_total[1h])) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "bex answered GitHub App deliveries with {{ $labels.status }}, and GitHub will not send them again"
+          description: "bex-api refused these deliveries of the GitHub App with HTTP {{ $labels.status }}. GitHub records the answer and never redelivers a 4xx, so a push among them deployed none of its services. bex-api's log names each: 'git webhook redelivery: bex answered <event> delivery <guid> with <status>'. A 401 is a webhook secret that differs from BEX_GITHUB_WEBHOOK_SECRET or a body cut on its way, a 413 a body over 25 MiB, a 429 the webhook rate limiter shedding GitHub's address, a 400 a payload bex could not read. Runbook: docs/runbooks/git-webhook-rejected-deliveries.md"
+
       # The pass reads the App's delivery list every five minutes, and nothing
       # failed is redelivered while it cannot (a refused App JWT, GitHub down, a
       # pass that errors). The gauge is each replica's last listing, set to the

@@ -90,7 +90,7 @@ func TestPGQueuedPushRedeploysOnceAcrossARestart(t *testing.T) {
 
 	// Replica 1 claims the delivery, does the work, and is killed before it
 	// settles. Its lease runs out and replica 2 reclaims it.
-	claimed, err := st.ClaimGitWebhookDeliveries(ctx, 1, inboxLease)
+	claimed, err := st.ClaimGitWebhookDeliveries(ctx, 1, inboxLease, smallWebhookBody)
 	if err != nil || len(claimed) != 1 {
 		t.Fatalf("claim => %+v, %v", claimed, err)
 	}

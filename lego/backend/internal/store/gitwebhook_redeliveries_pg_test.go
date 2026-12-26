@@ -46,7 +46,11 @@ func TestPGGitWebhookRedeliveriesRoundTrip(t *testing.T) {
 	// cursor leaves it.
 	push.Requests, push.RequestedAttemptAt = 1, push.AttemptAt
 	push.Ref, push.After, push.Owner, push.Repo, push.InstallationID = "refs/heads/main", "abc", "acme", "app", 77
-	if err := st.SaveGitWebhookRedeliveries(ctx, []GitWebhookRedelivery{push}, at.Add(2*time.Minute)); err != nil {
+	push.PayloadFailures = 2
+	// w2/m1207: a delivery bex answered 4xx is kept as rejected.
+	refused := GitWebhookRedelivery{GUID: "g-401", Event: "push", AttemptID: 11, AttemptAt: at, StatusCode: 401,
+		FailedAt: at, State: GitWebhookRedeliveryRejected}
+	if err := st.SaveGitWebhookRedeliveries(ctx, []GitWebhookRedelivery{push, refused}, at.Add(2*time.Minute)); err != nil {
 		t.Fatal(err)
 	}
 	if err := st.SaveGitWebhookRedeliveries(ctx, nil, time.Time{}); err != nil {
@@ -65,8 +69,11 @@ func TestPGGitWebhookRedeliveriesRoundTrip(t *testing.T) {
 	}
 	if p := got["g-push"]; p.Requests != 1 || !p.RequestedAttemptAt.Equal(push.AttemptAt) || p.Ref != "refs/heads/main" ||
 		p.After != "abc" || p.Owner != "acme" || p.Repo != "app" || p.InstallationID != 77 || p.StatusCode != 503 ||
-		p.AttemptID != 9 || !p.FailedAt.Equal(at) || p.State != GitWebhookRedeliveryFailed {
+		p.AttemptID != 9 || !p.FailedAt.Equal(at) || p.State != GitWebhookRedeliveryFailed || p.PayloadFailures != 2 {
 		t.Fatalf("g-push = %+v", p)
+	}
+	if p := got["g-401"]; p.State != GitWebhookRedeliveryRejected || p.StatusCode != 401 {
+		t.Fatalf("g-401 = %+v", p)
 	}
 	if p := got["g-ping"]; p.State != GitWebhookRedeliveryExhausted || p.Requests != 3 {
 		t.Fatalf("g-ping = %+v", p)
@@ -76,7 +83,7 @@ func TestPGGitWebhookRedeliveriesRoundTrip(t *testing.T) {
 	if err != nil || n != 1 {
 		t.Fatalf("prune = %d, %v; want the one failing since before", n, err)
 	}
-	if _, rows, _ = st.LoadGitWebhookRedeliveries(ctx); len(rows) != 1 || rows[0].GUID != "g-push" {
+	if _, rows, _ = st.LoadGitWebhookRedeliveries(ctx); len(rows) != 2 {
 		t.Fatalf("after the prune: %+v", rows)
 	}
 

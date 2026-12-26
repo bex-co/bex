@@ -25,6 +25,8 @@ import (
 	"sort"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
 )
@@ -55,7 +57,12 @@ type GitWebhookDelivery struct {
 	// OrderingKey names the repository: deliveries sharing it are processed one
 	// at a time, oldest first.
 	OrderingKey string
-	Body        []byte
+	// Body is the signed body: nil from a claim that left it in the store
+	// (GitWebhookDeliveryBody reads it), as it does a body over its
+	// maxInlineBody.
+	Body []byte
+	// BodyBytes is the body's length, read by a claim.
+	BodyBytes int64
 	// Attempts counts claims, the current one included.
 	Attempts        int
 	ClaimGeneration int64
@@ -93,8 +100,9 @@ func (s *PGStore) EnqueueGitWebhookDelivery(ctx context.Context, d GitWebhookDel
 // oldest waiting delivery of each repository is eligible, so a repository's
 // deliveries run in order even across retries; a delivery whose lease is older
 // than lease is reclaimed, after a crashed worker. Each claim advances the
-// delivery's attempts and claim generation.
-func (s *PGStore) ClaimGitWebhookDeliveries(ctx context.Context, limit int, lease time.Duration) ([]GitWebhookDelivery, error) {
+// delivery's attempts and claim generation. A body over maxInlineBody bytes
+// stays in the store, so the caller can make room for it first.
+func (s *PGStore) ClaimGitWebhookDeliveries(ctx context.Context, limit int, lease time.Duration, maxInlineBody int64) ([]GitWebhookDelivery, error) {
 	if limit <= 0 {
 		limit = 1
 	}
@@ -118,9 +126,10 @@ func (s *PGStore) ClaimGitWebhookDeliveries(ctx context.Context, limit int, leas
 		   SET claimed_at = clock_timestamp(), attempts = d.attempts + 1,
 		       claim_generation = d.claim_generation + 1
 		  FROM due WHERE d.id = due.id
-		RETURNING d.id, d.key_class, d.event, d.delivery_key, d.ordering_key, d.body,
+		RETURNING d.id, d.key_class, d.event, d.delivery_key, d.ordering_key,
+		          CASE WHEN octet_length(d.body) <= $3 THEN d.body END, octet_length(d.body),
 		          d.attempts, d.claim_generation, d.created_at`,
-		limit, lease.Seconds())
+		limit, lease.Seconds(), maxInlineBody)
 	if err != nil {
 		return nil, classify("git_webhook_delivery", err)
 	}
@@ -128,7 +137,7 @@ func (s *PGStore) ClaimGitWebhookDeliveries(ctx context.Context, limit int, leas
 	var out []GitWebhookDelivery
 	for rows.Next() {
 		var d GitWebhookDelivery
-		if err := rows.Scan(&d.ID, &d.KeyClass, &d.Event, &d.DeliveryKey, &d.OrderingKey, &d.Body,
+		if err := rows.Scan(&d.ID, &d.KeyClass, &d.Event, &d.DeliveryKey, &d.OrderingKey, &d.Body, &d.BodyBytes,
 			&d.Attempts, &d.ClaimGeneration, &d.CreatedAt); err != nil {
 			return nil, err
 		}
@@ -145,6 +154,23 @@ func (s *PGStore) ClaimGitWebhookDeliveries(ctx context.Context, limit int, leas
 		return out[i].ID < out[j].ID
 	})
 	return out, nil
+}
+
+// GitWebhookDeliveryBody reads the body of a delivery its caller claimed. It
+// reports ErrGitWebhookDeliveryLost when generation is no longer the current
+// claim.
+func (s *PGStore) GitWebhookDeliveryBody(ctx context.Context, id string, generation int64) ([]byte, error) {
+	var body []byte
+	err := s.Pool.QueryRow(ctx, `
+		SELECT body FROM git_webhook_deliveries
+		WHERE id = $1 AND claim_generation = $2 AND state = 'pending'`, id, generation).Scan(&body)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrGitWebhookDeliveryLost
+	}
+	if err != nil {
+		return nil, classify("git_webhook_delivery", err)
+	}
+	return body, nil
 }
 
 // CompleteGitWebhookDelivery removes a processed delivery. It reports

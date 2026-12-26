@@ -6495,6 +6495,25 @@ dashboards:
               ]
             },
             {
+             "id": 94,
+             "type": "timeseries",
+             "title": "GitHub App deliveries bex refused (4xx), by status",
+             "description": "Deliveries of the GitHub App that bex-api answered with a 4xx in the last hour, by status, counted once per delivery by the redelivery pass (w2/m1207, ADR026 §7c). GitHub never sends a 4xx again, so a push among them deployed nothing; GitWebhookDeliveryRejected fires on one. 401 is a webhook secret that differs from BEX_GITHUB_WEBHOOK_SECRET or a cut body, 413 a body over 25 MiB, 429 the rate limiter shedding GitHub. bex-api's 'bex answered' log lines name each delivery. Runbook: docs/runbooks/git-webhook-rejected-deliveries.md",
+             "gridPos": { "h": 8, "w": 24, "x": 0, "y": 277 },
+             "datasource": { "type": "prometheus", "uid": "prometheus" },
+             "fieldConfig": {
+               "defaults": { "unit": "short", "min": 0 },
+               "overrides": []
+              },
+             "targets": [
+                {
+                 "refId": "A",
+                 "expr": "sum by (status) (increase(bex_api_git_webhook_rejected_deliveries_total[1h]))",
+                 "legendFormat": "{{status}} (1h)"
+                }
+              ]
+            },
+            {
              "id": 60,
              "type": "timeseries",
              "title": "Sandbox Pods being deleted: time since the deletion began",

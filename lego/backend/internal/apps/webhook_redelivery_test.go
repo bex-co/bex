@@ -22,6 +22,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -52,7 +53,11 @@ type fakeHookGitHub struct {
 	redelivered []string          // guids, in request order
 	listErr     error
 	payloadErr  error
-	redeliverFn func(id int64) error
+	// payloadUnreadable, when set, is the error every payload read meets,
+	// counted in payloadReads.
+	payloadUnreadable error
+	payloadReads      int
+	redeliverFn       func(id int64) error
 	// deferred holds the redeliveries GitHub accepted and has not made yet,
 	// when deferAttempts is set; flush makes them.
 	deferAttempts bool
@@ -164,14 +169,35 @@ func (f *fakeHookGitHub) guidOf(id int64) (string, bool) {
 	return "", false
 }
 
-func (f *fakeHookGitHub) HookDeliveryPayload(_ context.Context, id int64) ([]byte, error) {
+func (f *fakeHookGitHub) HookDeliveryPush(_ context.Context, id int64) (github.HookPush, error) {
 	guid, ok := f.guidOf(id)
 	if !ok || f.payloadErr != nil {
-		return nil, errors.Join(github.ErrHookDeliveryGone, f.payloadErr)
+		return github.HookPush{}, errors.Join(github.ErrHookDeliveryGone, f.payloadErr)
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return f.bodies[guid].body, nil
+	if f.payloadUnreadable != nil {
+		f.payloadReads++
+		return github.HookPush{}, f.payloadUnreadable
+	}
+	var ev struct {
+		Ref          string `json:"ref"`
+		After        string `json:"after"`
+		Installation struct {
+			ID int64 `json:"id"`
+		} `json:"installation"`
+		Repository struct {
+			Name  string `json:"name"`
+			Owner struct {
+				Login string `json:"login"`
+			} `json:"owner"`
+		} `json:"repository"`
+	}
+	if json.Unmarshal(f.bodies[guid].body, &ev) != nil {
+		return github.HookPush{}, nil
+	}
+	return github.HookPush{Ref: ev.Ref, After: ev.After, InstallationID: ev.Installation.ID,
+		Owner: ev.Repository.Owner.Login, Repo: ev.Repository.Name}, nil
 }
 
 // RedeliverHookDelivery makes the attempt at once; GitHub makes it within
@@ -434,8 +460,9 @@ func TestRedeliveryDeploysAPushRefusedBeforeItWasStored(t *testing.T) {
 	}
 }
 
-// A delivery bex refused with a 4xx is bex's own answer: never redelivered.
-// A bex-api that was down (503 from the ingress) or did not answer (0) is.
+// A delivery bex refused with a 4xx is bex's own answer: never redelivered,
+// kept as rejected. A bex-api that was down (503 from the ingress) or did not
+// answer (0) is.
 func TestRedeliveryLeavesA4xxAndRedeliversServerFailures(t *testing.T) {
 	x := newRedeliveryFixture(t)
 	x.gh.heads["acme/app@main"] = sha('c')
@@ -448,8 +475,8 @@ func TestRedeliveryLeavesA4xxAndRedeliversServerFailures(t *testing.T) {
 	if len(got) != 2 || got[0] != "g-timeout" || got[1] != "g-down" {
 		t.Fatalf("redelivered %v, want [g-timeout g-down], newest first", got)
 	}
-	if row := x.st.row("g-401"); row.GUID != "" {
-		t.Fatalf("a 401 was tracked: %+v", row)
+	if row := x.st.row("g-401"); row.State != store.GitWebhookRedeliveryRejected || row.StatusCode != http.StatusUnauthorized || row.Requests != 0 {
+		t.Fatalf("the 401 = %+v, want rejected with its status and no request", row)
 	}
 }
 
@@ -863,5 +890,122 @@ func TestRedeliveryPrunesPastTheWindow(t *testing.T) {
 	}
 	if got := x.failed("exhausted"); got != 0 {
 		t.Fatalf("exhausted gauge = %v, want 0", got)
+	}
+}
+
+// w2/m1207: a push over 4 MiB that bex answered 503 is redelivered, stored
+// whole and deployed, up to GitHub's 25 MB.
+func TestRedeliveryRedeliversALargePush(t *testing.T) {
+	for name, size := range map[string]int{"5 MiB": 5 << 20, "25 MB": 25_000_000} {
+		t.Run(name, func(t *testing.T) {
+			x := newRedeliveryFixture(t)
+			x.gh.heads["acme/app@main"] = sha('b')
+			x.gh.fail("g-big", "push", paddedBody(t, appPushBody(t, sha('b')), size), http.StatusServiceUnavailable)
+
+			x.run()
+			if got := x.gh.redeliveries(); len(got) != 1 || got[0] != "g-big" {
+				t.Fatalf("redelivered %v, want [g-big]", got)
+			}
+			x.drain()
+			if got := getApp(t, x.h.Svc.Client, "api").Spec.BuildCommit; got != sha('b') {
+				t.Fatalf("deployed %q, want the large push's commit", got)
+			}
+			x.runNext()
+			if row := x.st.row("g-big"); row.State != store.GitWebhookRedeliveryAnswered || row.Ref != "refs/heads/main" {
+				t.Fatalf("row = %+v, want answered with the push read from its payload", row)
+			}
+		})
+	}
+}
+
+// A push whose payload the pass cannot read is tried on three passes, then
+// given up on and counted exhausted, never redelivered blind.
+func TestRedeliveryGivesUpOnAPayloadItCannotRead(t *testing.T) {
+	x := newRedeliveryFixture(t)
+	x.gh.payloadUnreadable = errors.New("github: decode webhook delivery: unexpected EOF")
+	x.gh.fail("g-big", "push", appPushBody(t, sha('a')), http.StatusServiceUnavailable)
+
+	x.run()
+	x.runNext()
+	if row := x.st.row("g-big"); row.State != store.GitWebhookRedeliveryFailed || row.PayloadFailures != 2 {
+		t.Fatalf("row after two passes = %+v, want still failed after two unreadable payloads", row)
+	}
+	x.runNext()
+	x.runNext()
+	if row := x.st.row("g-big"); row.State != store.GitWebhookRedeliveryExhausted || row.PayloadFailures != 3 {
+		t.Fatalf("row = %+v, want exhausted after three", row)
+	}
+	if x.gh.payloadReads != 3 || len(x.gh.redeliveries()) != 0 || x.count("exhausted") != 1 {
+		t.Fatalf("payload reads %d, redelivered %v, exhausted %v; want 3, none and 1",
+			x.gh.payloadReads, x.gh.redeliveries(), x.count("exhausted"))
+	}
+	if x.failed(store.GitWebhookRedeliveryExhausted) != 1 {
+		t.Fatalf("failed{exhausted} = %v, want 1", x.failed(store.GitWebhookRedeliveryExhausted))
+	}
+}
+
+// An App delivery bex answered with a 4xx is counted once by its status,
+// however many listings carry it, and also when the 4xx answered a
+// redelivery of a failed one.
+func TestRedeliveryCountsEachRejectedDeliveryOnce(t *testing.T) {
+	x := newRedeliveryFixture(t)
+	rejected := func(status int) float64 {
+		return testutil.ToFloat64(x.pass.Metrics.rejected.WithLabelValues(strconv.Itoa(status)))
+	}
+	x.gh.heads["acme/app@main"] = sha('c')
+	x.gh.fail("g-401", "push", appPushBody(t, sha('a')), http.StatusUnauthorized)
+	x.gh.fail("g-413", "push", appPushBody(t, sha('b')), http.StatusRequestEntityTooLarge)
+	x.gh.fail("g-later", "push", appPushBody(t, sha('c')), http.StatusServiceUnavailable)
+	x.gh.secret = "rotated" // the redelivery reaches bex under a secret it does not hold
+
+	x.run()
+	if rejected(401) != 1 || rejected(413) != 1 {
+		t.Fatalf("rejected = 401:%v 413:%v after the first pass, want 1 each", rejected(401), rejected(413))
+	}
+	x.runNext()
+	x.runNext()
+	if rejected(401) != 2 || rejected(413) != 1 {
+		t.Fatalf("rejected = 401:%v 413:%v, want g-401 and g-later's 401 once each and g-413 once", rejected(401), rejected(413))
+	}
+	if row := x.st.row("g-later"); row.State != store.GitWebhookRedeliveryRejected || row.StatusCode != http.StatusUnauthorized || row.Requests != 1 {
+		t.Fatalf("g-later = %+v, want rejected 401 after its one redelivery", row)
+	}
+	if got := x.gh.redeliveries(); len(got) != 1 || got[0] != "g-later" {
+		t.Fatalf("redelivered %v, want only the server failure", got)
+	}
+	if x.failed("retrying") != 0 {
+		t.Fatalf("failed{retrying} = %v, want 0: a rejected delivery is not failing", x.failed("retrying"))
+	}
+}
+
+// A delivery bex refused that someone redelivers from GitHub after fixing the
+// cause, and that then fails on the server, is tracked and redelivered again:
+// bex has still not processed it.
+func TestRedeliveryTracksARejectedDeliveryThatLaterFailed(t *testing.T) {
+	x := newRedeliveryFixture(t)
+	x.gh.heads["acme/app@main"] = sha('a')
+	x.gh.secret = "rotated"
+	if code := x.gh.deliver("g-1", "push", appPushBody(t, sha('a'))); code != http.StatusUnauthorized {
+		t.Fatalf("first attempt => %d, want 401", code)
+	}
+	x.run()
+	if row := x.st.row("g-1"); row.State != store.GitWebhookRedeliveryRejected {
+		t.Fatalf("row = %+v, want rejected", row)
+	}
+
+	x.gh.secret = "app-key" // fixed, and redelivered from GitHub while the inbox is down
+	x.inbox.enqueueErr = errors.New("connection refused")
+	x.gh.record("g-1", x.gh.post("g-1"), true)
+	x.inbox.enqueueErr = nil
+	x.runNext()
+	if got := x.gh.redeliveries(); len(got) != 1 || got[0] != "g-1" {
+		t.Fatalf("redelivered %v, want [g-1]", got)
+	}
+	x.drain()
+	if got := getApp(t, x.h.Svc.Client, "api").Spec.BuildCommit; got != sha('a') {
+		t.Fatalf("deployed %q, want the push", got)
+	}
+	if n := testutil.ToFloat64(x.pass.Metrics.rejected.WithLabelValues("401")); n != 1 {
+		t.Fatalf("rejected{401} = %v, want 1", n)
 	}
 }

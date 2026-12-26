@@ -2124,6 +2124,8 @@ func (s *Server) composedMuxes() (serverMuxes, error) {
 	// IP-keyed webhook limiter wraps the handler so a flood sheds with 429 before
 	// the body read + HMAC verification (w7/m60). The arrival stamp sits outside
 	// the limiter, so a slow acknowledgement can name the limiter's wait (w3/m248).
+	// The handler caps its own body at GitHub's 25 MB instead of bodyLimit, and
+	// reads it once under its byte budget (apps.MaxWebhookBody, w2/m1207).
 	webhookLimit := s.webhookRateLimitMiddleware()
 	if s.Apps != nil {
 		wh := &apps.GitWebhook{Svc: s.Apps, Secret: s.WebhookSecret, GitHubSecret: s.GitHubWebhookSecret, Multitenant: s.MultitenantWebhook, Replays: s.WebhookReplays}
@@ -2144,7 +2146,7 @@ func (s *Server) composedMuxes() (serverMuxes, error) {
 			wh.UseInbox(s.WebhookInbox)
 		}
 		s.gitWebhook = wh
-		mux.Handle("POST /v1/webhooks/git", apps.StampDeliveryArrival(webhookLimit(bodyLimit(wh))))
+		mux.Handle("POST /v1/webhooks/git", apps.StampDeliveryArrival(webhookLimit(wh)))
 	}
 	// Stripe cannot present a bex bearer token; its timestamped HMAC signature
 	// is the route's authentication. The injected handler verifies it before

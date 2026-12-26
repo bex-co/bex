@@ -46,6 +46,9 @@ const (
 	// GitWebhookRedeliverySuperseded: a push its branch has moved past, which a
 	// redelivery would deploy over the newer commit.
 	GitWebhookRedeliverySuperseded = "superseded"
+	// GitWebhookRedeliveryRejected: bex's newest answer was a 4xx, its own
+	// refusal, which is never redelivered (w2/m1207). StatusCode is that answer.
+	GitWebhookRedeliveryRejected = "rejected"
 )
 
 // GitWebhookRedelivery is one failed delivery, keyed by GitHub's guid.
@@ -71,7 +74,9 @@ type GitWebhookRedelivery struct {
 	Owner          string
 	Repo           string
 	InstallationID int64
-	State          string
+	// PayloadFailures counts the passes that could not read a push's payload.
+	PayloadFailures int
+	State           string
 }
 
 // LoadGitWebhookRedeliveries returns how far back the delivery list has been
@@ -84,7 +89,7 @@ func (s *PGStore) LoadGitWebhookRedeliveries(ctx context.Context) (time.Time, []
 	}
 	rows, err := s.Pool.Query(ctx, `
 		SELECT guid, event, attempt_id, attempt_at, status_code, failed_at, requests,
-		       requested_attempt_at, ref, after_sha, owner, repo, installation_id, state
+		       requested_attempt_at, ref, after_sha, owner, repo, installation_id, payload_failures, state
 		  FROM git_webhook_redeliveries`)
 	if err != nil {
 		return time.Time{}, nil, classify("git_webhook_redelivery", err)
@@ -95,7 +100,7 @@ func (s *PGStore) LoadGitWebhookRedeliveries(ctx context.Context) (time.Time, []
 		var r GitWebhookRedelivery
 		var requested *time.Time
 		if err := rows.Scan(&r.GUID, &r.Event, &r.AttemptID, &r.AttemptAt, &r.StatusCode, &r.FailedAt, &r.Requests,
-			&requested, &r.Ref, &r.After, &r.Owner, &r.Repo, &r.InstallationID, &r.State); err != nil {
+			&requested, &r.Ref, &r.After, &r.Owner, &r.Repo, &r.InstallationID, &r.PayloadFailures, &r.State); err != nil {
 			return time.Time{}, nil, classify("git_webhook_redelivery", err)
 		}
 		r.RequestedAttemptAt = timeOrZero(requested)
@@ -118,19 +123,20 @@ func (s *PGStore) SaveGitWebhookRedeliveries(ctx context.Context, rows []GitWebh
 		for _, r := range rows {
 			if _, err := tx.Exec(ctx, `
 				INSERT INTO git_webhook_redeliveries (guid, event, attempt_id, attempt_at, status_code, failed_at,
-					requests, requested_attempt_at, ref, after_sha, owner, repo, installation_id, state)
-				VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+					requests, requested_attempt_at, ref, after_sha, owner, repo, installation_id, payload_failures, state)
+				VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
 				ON CONFLICT (guid) DO UPDATE SET
 					event = EXCLUDED.event, attempt_id = EXCLUDED.attempt_id, attempt_at = EXCLUDED.attempt_at,
 					status_code = EXCLUDED.status_code, failed_at = EXCLUDED.failed_at, requests = EXCLUDED.requests,
 					requested_attempt_at = EXCLUDED.requested_attempt_at, ref = EXCLUDED.ref,
 					after_sha = EXCLUDED.after_sha, owner = EXCLUDED.owner, repo = EXCLUDED.repo,
-					installation_id = EXCLUDED.installation_id, state = EXCLUDED.state,
+					installation_id = EXCLUDED.installation_id, payload_failures = EXCLUDED.payload_failures,
+					state = EXCLUDED.state,
 					updated_at = clock_timestamp()`,
 				core.BoundText(r.GUID, 200), core.BoundText(r.Event, 100), r.AttemptID, r.AttemptAt.UTC(),
 				r.StatusCode, r.FailedAt.UTC(), r.Requests, nullTime(r.RequestedAttemptAt.UTC()), core.BoundText(r.Ref, 500),
 				core.BoundText(r.After, 100), core.BoundText(r.Owner, 200), core.BoundText(r.Repo, 200),
-				r.InstallationID, r.State); err != nil {
+				r.InstallationID, r.PayloadFailures, r.State); err != nil {
 				return err
 			}
 		}

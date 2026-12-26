@@ -66,6 +66,12 @@ A Blueprint read this way syncs when its file differs between the two commits, w
 
 The code is `pushChanges` in `lego/backend/internal/apps/push_changes.go`; `TestCutFileListNeverIgnoresAPush`, `TestForcePushCountsTheFilesItDropped` and `TestBlueprintSyncsWhenItsFileChangedUnlisted` hold each case. Not covered: an empty file list, which GitHub's schema allows for very large commits and which deploys anyway (there is nothing to filter on).
 
+## A push of any size GitHub sends (w2/m1207)
+
+Render's [deploys](https://render.com/docs/deploys) page says "Whenever you push or merge a change to that branch, by default Render automatically rebuilds and redeploys your service", and its [GitHub](https://render.com/docs/github) page "Render automatically redeploys your service with every push to its linked branch". Neither names a limit on a push's size, commits or files; both were re-read on 2026-12-25. GitHub delivers no payload over 25 MB ("Payloads are capped at 25 MB", [webhook events and payloads](https://docs.github.com/en/webhooks/webhook-events-and-payloads)), so every push Render can hear of is one of at most 25 MB. That Render deploys a push of 1 MiB to 25 MB is **inferred** from "every push": probing it writes to the reference account, which needs the user's approval.
+
+bex reads a body whole up to 25 MiB (`apps.MaxWebhookBody`) and answers 413 past it. A large push deploys, and reads on every surface, as any other: its deploy row, `new_commit` trigger, commit id and message come from the same fields, and no field was added on REST, GraphQL, MCP or the dashboard. `TestGitWebhookTakesEveryPayloadGitHubSends` (`lego/backend/internal/api`) sends signed pushes of 1 MiB + 1 byte, 2 MiB + 1 byte and 25,000,000 bytes through the route's own limiter.
+
 ## Decision table
 
 "Under root" means under the service's Root Directory; with no Root Directory set, every file is under it. "Included" means the file matches an included path; with no included paths set, every file counts as not included. Ignored means it matches an ignored path. Each cell is a push whose changed files all fall in its column; "n/a" marks a column no file can fall in for that row.

@@ -45,7 +45,8 @@ import (
 // Implemented by *store.PGStore.
 type GitWebhookInbox interface {
 	EnqueueGitWebhookDelivery(ctx context.Context, d store.GitWebhookDelivery) error
-	ClaimGitWebhookDeliveries(ctx context.Context, limit int, lease time.Duration) ([]store.GitWebhookDelivery, error)
+	ClaimGitWebhookDeliveries(ctx context.Context, limit int, lease time.Duration, maxInlineBody int64) ([]store.GitWebhookDelivery, error)
+	GitWebhookDeliveryBody(ctx context.Context, id string, generation int64) ([]byte, error)
 	CompleteGitWebhookDelivery(ctx context.Context, id string, generation int64) error
 	RetryGitWebhookDelivery(ctx context.Context, id string, generation int64, at time.Time, reason string) error
 	FailGitWebhookDelivery(ctx context.Context, id string, generation int64, reason string) error
@@ -197,7 +198,7 @@ func (h *GitWebhook) RunInbox(ctx context.Context) {
 func (h *GitWebhook) drainInbox(ctx context.Context) error {
 	for ctx.Err() == nil {
 		claimCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
-		batch, err := h.inbox.ClaimGitWebhookDeliveries(claimCtx, inboxBatch, inboxLease)
+		batch, err := h.inbox.ClaimGitWebhookDeliveries(claimCtx, inboxBatch, inboxLease, smallWebhookBody)
 		cancel()
 		if err != nil {
 			return fmt.Errorf("claim: %w", err)
@@ -222,7 +223,11 @@ func (h *GitWebhook) processQueued(ctx context.Context, d store.GitWebhookDelive
 	started := time.Now()
 	runCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), inboxDeadline)
 	rec := &deliveryRecorder{}
-	panicked := h.runQueued(runCtx, rec, d)
+	panicked := false
+	if release, ok := h.loadQueuedBody(runCtx, rec, &d); ok {
+		panicked = h.runQueued(runCtx, rec, d)
+		release()
+	}
 	cancel()
 	if took, waited := time.Since(started), started.Sub(d.CreatedAt); took >= slowDeliveryLog || (d.Attempts == 1 && waited >= time.Minute) {
 		log.Printf("webhook: queued %s delivery %s took %s after waiting %s (attempt %d): %s",
@@ -237,6 +242,34 @@ func (h *GitWebhook) processQueued(ctx context.Context, d store.GitWebhookDelive
 		}
 		log.Printf("webhook: settle delivery %s: %v", d.DeliveryKey, err)
 	}
+}
+
+// loadQueuedBody reads the body a claim left in the store once the budget of
+// large bodies has room for it, waiting at most for ctx (w2/m1207). release
+// gives the room back. A body it cannot read is a 503, so a retry. The wait
+// is first in line: while it waits, the handler refuses large bodies 503
+// (TryAcquire fails under a waiter), so a flood of unsigned bodies cannot
+// starve a delivery bex already accepted.
+func (h *GitWebhook) loadQueuedBody(ctx context.Context, rec *deliveryRecorder, d *store.GitWebhookDelivery) (release func(), ok bool) {
+	if d.Body != nil || d.BodyBytes == 0 {
+		return func() {}, true
+	}
+	budget := h.largeBodyBudget()
+	if err := budget.Acquire(ctx, d.BodyBytes); err != nil {
+		core.WriteErrStatus(rec, http.StatusServiceUnavailable, "no room for its body of "+strconv.FormatInt(d.BodyBytes, 10)+" bytes")
+		return nil, false
+	}
+	body, err := h.inbox.GitWebhookDeliveryBody(ctx, d.ID, d.ClaimGeneration)
+	if err != nil {
+		budget.Release(d.BodyBytes)
+		core.WriteErrStatus(rec, http.StatusServiceUnavailable, "read its body: "+err.Error())
+		return nil, false
+	}
+	d.Body = body
+	return func() {
+		d.Body = nil
+		budget.Release(d.BodyBytes)
+	}, true
 }
 
 // runQueued is serveDelivery for a stored delivery. A panic is a failed attempt, not

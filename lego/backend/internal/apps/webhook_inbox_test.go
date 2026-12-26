@@ -73,7 +73,7 @@ func (f *fakeInbox) EnqueueGitWebhookDelivery(_ context.Context, d store.GitWebh
 	return nil
 }
 
-func (f *fakeInbox) ClaimGitWebhookDeliveries(_ context.Context, limit int, lease time.Duration) ([]store.GitWebhookDelivery, error) {
+func (f *fakeInbox) ClaimGitWebhookDeliveries(_ context.Context, limit int, lease time.Duration, maxInlineBody int64) ([]store.GitWebhookDelivery, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	now := time.Now()
@@ -97,9 +97,24 @@ func (f *fakeInbox) ClaimGitWebhookDeliveries(_ context.Context, limit int, leas
 		r.claimedAt = now
 		r.d.Attempts++
 		r.d.ClaimGeneration++
-		out = append(out, r.d)
+		d := r.d
+		if d.BodyBytes = int64(len(d.Body)); d.BodyBytes > maxInlineBody {
+			d.Body = nil
+		}
+		out = append(out, d)
 	}
 	return out, nil
+}
+
+func (f *fakeInbox) GitWebhookDeliveryBody(_ context.Context, id string, generation int64) ([]byte, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, r := range f.rows {
+		if r.d.ID == id && r.d.ClaimGeneration == generation && !r.failed {
+			return r.d.Body, nil
+		}
+	}
+	return nil, store.ErrGitWebhookDeliveryLost
 }
 
 func (f *fakeInbox) settle(id string, generation int64, apply func(i int, r *fakeInboxRow)) error {
@@ -274,7 +289,7 @@ func TestQueuedPushRedeploysOnceAcrossARestart(t *testing.T) {
 		if rec := postPushDelivery(t, h, "manual-key", "push", "d-1", pushBody(t, repo, "refs/heads/main")); rec.Code != http.StatusAccepted {
 			t.Fatalf("push => %d %s", rec.Code, rec.Body)
 		}
-		claimed, err := inbox.ClaimGitWebhookDeliveries(ctx, 1, inboxLease)
+		claimed, err := inbox.ClaimGitWebhookDeliveries(ctx, 1, inboxLease, smallWebhookBody)
 		if err != nil || len(claimed) != 1 {
 			t.Fatalf("claim => %v, %v", claimed, err)
 		}
@@ -307,7 +322,7 @@ func TestQueuedPushRedeploysOnceAcrossARestart(t *testing.T) {
 	t.Run("worker died before the work", func(t *testing.T) {
 		h, cl, inbox, _ := inboxHook(t, repo)
 		postPushDelivery(t, h, "manual-key", "push", "d-1", pushBody(t, repo, "refs/heads/main"))
-		if _, err := inbox.ClaimGitWebhookDeliveries(ctx, 1, inboxLease); err != nil {
+		if _, err := inbox.ClaimGitWebhookDeliveries(ctx, 1, inboxLease, smallWebhookBody); err != nil {
 			t.Fatal(err)
 		}
 		inbox.expireLeases()

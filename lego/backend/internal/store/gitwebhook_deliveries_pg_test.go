@@ -48,7 +48,7 @@ func queueDelivery(t *testing.T, st *PGStore, repo, body string) {
 
 func claimBodies(t *testing.T, st *PGStore, lease time.Duration) map[string]GitWebhookDelivery {
 	t.Helper()
-	claimed, err := st.ClaimGitWebhookDeliveries(context.Background(), 10, lease)
+	claimed, err := st.ClaimGitWebhookDeliveries(context.Background(), 10, lease, 1<<20)
 	if err != nil {
 		t.Fatalf("claim: %v", err)
 	}
@@ -169,6 +169,38 @@ func TestPGGitWebhookDeliveryDedupeAndPrune(t *testing.T) {
 	}
 	if err := st.Pool.QueryRow(ctx, `SELECT count(*) FROM git_webhook_deliveries`).Scan(&n); err != nil || n != 1 {
 		t.Fatalf("rows after prune = %d (%v), want the waiting one kept", n, err)
+	}
+}
+
+// w2/m1207: a body over the claim's inline size stays in the store until the
+// worker has room for it, and only the current claim reads it.
+func TestPGGitWebhookDeliveryLeavesALargeBodyInTheStore(t *testing.T) {
+	st := newDeliveryQueueStore(t)
+	ctx := context.Background()
+	queueDelivery(t, st, "repo:1", "small")
+	queueDelivery(t, st, "repo:2", "a larger body")
+
+	claimed, err := st.ClaimGitWebhookDeliveries(ctx, 10, time.Minute, int64(len("small")))
+	if err != nil || len(claimed) != 2 {
+		t.Fatalf("claim => %+v, %v", claimed, err)
+	}
+	byRepo := map[string]GitWebhookDelivery{}
+	for _, d := range claimed {
+		byRepo[d.OrderingKey] = d
+	}
+	if small := byRepo["repo:1"]; string(small.Body) != "small" || small.BodyBytes != 5 {
+		t.Fatalf("small delivery = body %q, %d bytes; want its body with its claim", small.Body, small.BodyBytes)
+	}
+	large := byRepo["repo:2"]
+	if large.Body != nil || large.BodyBytes != int64(len("a larger body")) {
+		t.Fatalf("large delivery = body %q, %d bytes; want no body and its length", large.Body, large.BodyBytes)
+	}
+	body, err := st.GitWebhookDeliveryBody(ctx, large.ID, large.ClaimGeneration)
+	if err != nil || string(body) != "a larger body" {
+		t.Fatalf("body read => %q, %v", body, err)
+	}
+	if _, err := st.GitWebhookDeliveryBody(ctx, large.ID, large.ClaimGeneration+1); !errors.Is(err, ErrGitWebhookDeliveryLost) {
+		t.Fatalf("body read under another claim => %v, want ErrGitWebhookDeliveryLost", err)
 	}
 }
 

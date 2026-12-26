@@ -19,12 +19,12 @@ package apps
 import (
 	"cmp"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -61,6 +61,9 @@ const (
 	// maxRedeliveryRequests is how often a delivery is redelivered before the
 	// pass gives up on it and counts it exhausted.
 	maxRedeliveryRequests = 3
+	// maxPayloadFailures is how many passes fail to read a push's payload
+	// before the pass gives up on it and counts it exhausted (w2/m1207).
+	maxPayloadFailures = 3
 	// redeliveryRequestGap spaces the redelivery requests: GitHub asks for a
 	// second between writes, or answers with a secondary rate limit.
 	redeliveryRequestGap = time.Second
@@ -81,7 +84,7 @@ const (
 // *github.Client.
 type HookDeliveryAPI interface {
 	ListHookDeliveries(ctx context.Context, since time.Time) ([]github.HookDelivery, error)
-	HookDeliveryPayload(ctx context.Context, deliveryID int64) ([]byte, error)
+	HookDeliveryPush(ctx context.Context, deliveryID int64) (github.HookPush, error)
 	RedeliverHookDelivery(ctx context.Context, deliveryID int64) error
 	MintInstallationToken(ctx context.Context, installationID int64) (github.InstallationToken, error)
 	GetRepoCommitSHA(ctx context.Context, token, owner, repo, branch string) (string, error)
@@ -162,7 +165,7 @@ func (r *Redeliverer) pass(ctx context.Context) error {
 		tracked[rows[i].GUID] = &rows[i]
 	}
 	changed := map[string]bool{}
-	recordAttempts(tracked, attempts, changed)
+	rejected := recordAttempts(tracked, attempts, changed)
 	for _, a := range attempts {
 		listedTo = latest(listedTo, a.DeliveredAt)
 	}
@@ -172,6 +175,11 @@ func (r *Redeliverer) pass(ctx context.Context) error {
 	defer cancel()
 	if err := r.Store.SaveGitWebhookRedeliveries(saveCtx, rowsOf(tracked, changed), listedTo); err != nil {
 		return errors.Join(reqErr, fmt.Errorf("save: %w", err))
+	}
+	for _, row := range rejected {
+		r.Metrics.reject(row.StatusCode)
+		log.Printf("git webhook redelivery: bex answered %s delivery %s with %d at %s; GitHub will not send it again",
+			row.Event, row.GUID, row.StatusCode, row.AttemptAt.UTC().Format(time.RFC3339))
 	}
 	if _, err := r.Store.PruneGitWebhookRedeliveries(saveCtx, now.Add(-redeliveryRetention)); err != nil {
 		log.Printf("git webhook redelivery: prune: %v", err)
@@ -191,23 +199,38 @@ func latest(a, b time.Time) time.Time {
 // first, marking the rows it changes. A server error or no answer starts
 // tracking a guid, or names its newest failed attempt; an answer after the
 // failure (a 2xx, or a 4xx bex chose) settles it, also one the pass had given
-// up on and someone redelivered from GitHub. A guid already answered in the
-// same listing is not tracked, and a first attempt bex answered 4xx never is.
-func recordAttempts(tracked map[string]*store.GitWebhookRedelivery, attempts []github.HookDelivery, changed map[string]bool) {
+// up on and someone redelivered from GitHub. A guid a 2xx already answered in
+// the same listing is not tracked. A 4xx, bex refusing the delivery itself, is
+// kept as rejected and never redelivered, until a later attempt fails on the
+// server, which bex has then still not processed (w2/m1207). It returns each
+// rejection as it was made, once however many listings carry the attempt.
+func recordAttempts(tracked map[string]*store.GitWebhookRedelivery, attempts []github.HookDelivery, changed map[string]bool) (rejected []store.GitWebhookRedelivery) {
 	slices.SortFunc(attempts, func(a, b github.HookDelivery) int {
 		return cmp.Or(a.DeliveredAt.Compare(b.DeliveredAt), cmp.Compare(a.ID, b.ID))
 	})
 	answered := map[string]bool{}
 	for _, a := range attempts {
 		row := tracked[a.GUID]
+		settles := row != nil && unrecovered(row.State) && a.DeliveredAt.After(row.FailedAt)
 		switch {
+		case bexRefused(a) && (row == nil || settles):
+			answered[a.GUID] = true
+			if row == nil {
+				row = &store.GitWebhookRedelivery{GUID: a.GUID, Event: a.Event, FailedAt: a.DeliveredAt}
+				tracked[a.GUID] = row
+			}
+			row.AttemptID, row.AttemptAt, row.StatusCode = a.ID, a.DeliveredAt, a.StatusCode
+			row.State = store.GitWebhookRedeliveryRejected
+			changed[a.GUID] = true
+			rejected = append(rejected, *row)
 		case !a.ServerFailed():
 			answered[a.GUID] = true
-			if row != nil && unrecovered(row.State) && a.DeliveredAt.After(row.FailedAt) {
+			if settles {
 				row.State = store.GitWebhookRedeliveryAnswered
 				changed[a.GUID] = true
 			}
-		case row == nil && !answered[a.GUID]:
+		case row == nil && !answered[a.GUID],
+			row != nil && row.State == store.GitWebhookRedeliveryRejected && a.DeliveredAt.After(row.AttemptAt):
 			tracked[a.GUID] = &store.GitWebhookRedelivery{GUID: a.GUID, Event: a.Event, AttemptID: a.ID, AttemptAt: a.DeliveredAt,
 				StatusCode: a.StatusCode, FailedAt: a.DeliveredAt, State: store.GitWebhookRedeliveryFailed}
 			changed[a.GUID] = true
@@ -216,6 +239,12 @@ func recordAttempts(tracked map[string]*store.GitWebhookRedelivery, attempts []g
 			changed[a.GUID] = true
 		}
 	}
+	return rejected
+}
+
+// bexRefused reports whether bex answered the attempt with a 4xx.
+func bexRefused(a github.HookDelivery) bool {
+	return a.StatusCode >= http.StatusBadRequest && a.StatusCode < http.StatusInternalServerError
 }
 
 // unrecovered reports whether a state is a delivery bex has not answered.
@@ -279,7 +308,16 @@ func (r *Redeliverer) redeliverDue(ctx context.Context, tracked map[string]*stor
 				continue
 			case rateLimited(err):
 				return fmt.Errorf("push delivery %s: %w", row.GUID, err)
+			case errors.Is(err, errUnreadablePayload) && row.PayloadFailures+1 >= maxPayloadFailures:
+				row.PayloadFailures++
+				r.settle(row, store.GitWebhookRedeliveryExhausted, changed)
+				log.Printf("git webhook redelivery: gave up on push delivery %s, failing since %s: %v, %d times",
+					row.GUID, row.FailedAt.UTC().Format(time.RFC3339), err, row.PayloadFailures)
+				continue
 			case err != nil:
+				if errors.Is(err, errUnreadablePayload) {
+					row.PayloadFailures++
+				}
 				log.Printf("git webhook redelivery: push delivery %s: %v; trying again next pass", row.GUID, err)
 				continue
 			case stale:
@@ -344,6 +382,9 @@ func answerOf(code int) string {
 	return fmt.Sprint(code)
 }
 
+// errUnreadablePayload is a push whose payload the pass could not read.
+var errUnreadablePayload = errors.New("cannot read its payload")
+
 // superseded reports whether a failed push is no longer its branch's state on
 // GitHub: the branch has moved to another commit, or is gone when the push did
 // not delete it. Redelivering such a push would deploy an older commit over
@@ -351,28 +392,15 @@ func answerOf(code int) string {
 // payload once, into the row.
 func (r *Redeliverer) superseded(ctx context.Context, row *store.GitWebhookRedelivery, heads *branchHeads) (bool, error) {
 	if row.Ref == "" {
-		payload, err := r.GitHub.HookDeliveryPayload(ctx, row.AttemptID)
+		push, err := r.GitHub.HookDeliveryPush(ctx, row.AttemptID)
 		if err != nil {
-			return false, fmt.Errorf("read its payload: %w", err)
+			return false, fmt.Errorf("%w: %w", errUnreadablePayload, err)
 		}
-		var ev struct {
-			Ref          string `json:"ref"`
-			After        string `json:"after"`
-			Installation struct {
-				ID int64 `json:"id"`
-			} `json:"installation"`
-			Repository struct {
-				Name  string `json:"name"`
-				Owner struct {
-					Login string `json:"login"`
-				} `json:"owner"`
-			} `json:"repository"`
-		}
-		if json.Unmarshal(payload, &ev) != nil || ev.Ref == "" {
+		if push.Ref == "" {
 			return false, nil // nothing to compare: redeliver it as GitHub sent it
 		}
-		row.Ref, row.After, row.InstallationID = ev.Ref, ev.After, ev.Installation.ID
-		row.Owner, row.Repo = ev.Repository.Owner.Login, ev.Repository.Name
+		row.Ref, row.After, row.InstallationID = push.Ref, push.After, push.InstallationID
+		row.Owner, row.Repo = push.Owner, push.Repo
 	}
 	branch, isBranch := strings.CutPrefix(row.Ref, "refs/heads/")
 	if !isBranch || row.InstallationID == 0 || row.Owner == "" || row.Repo == "" {
@@ -443,6 +471,7 @@ func notFound(err error) bool {
 // passes, so the counters are summed over replicas and the gauges read with max.
 type RedeliveryMetrics struct {
 	redeliveries *prometheus.CounterVec
+	rejected     *prometheus.CounterVec
 	failed       *prometheus.GaugeVec
 	lastListed   prometheus.Gauge
 }
@@ -461,6 +490,11 @@ var (
 		store.GitWebhookRedeliveryExhausted: store.GitWebhookRedeliveryExhausted,
 		store.GitWebhookRedeliveryRefused:   store.GitWebhookRedeliveryRefused,
 	}
+	// rejectedStatuses are the 4xx answers the rejected counter starts at
+	// zero, so an increase() sees their first count: those bex's webhook and
+	// its route answer.
+	rejectedStatuses = []int{http.StatusBadRequest, http.StatusUnauthorized, http.StatusForbidden,
+		http.StatusRequestEntityTooLarge, http.StatusTooManyRequests}
 )
 
 // NewRedeliveryMetrics registers the pass's series on reg, every one at zero
@@ -473,6 +507,10 @@ func NewRedeliveryMetrics(reg prometheus.Registerer) *RedeliveryMetrics {
 			Namespace: "bex", Subsystem: "api", Name: "git_webhook_redeliveries_total",
 			Help: "What the redelivery pass did with a GitHub App delivery bex answered with a server error or not at all: requested (asked GitHub to redeliver it), refused (GitHub would not), exhausted (gave up after three redeliveries) or superseded (a push its branch has moved past). Its bex-api log line names the delivery.",
 		}, []string{"outcome"}),
+		rejected: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Namespace: "bex", Subsystem: "api", Name: "git_webhook_rejected_deliveries_total",
+			Help: "GitHub App deliveries bex answered with a 4xx, by status, counted once per delivery by the redelivery pass: GitHub sends none of them again. 401 is a wrong webhook secret or a cut body, 413 a body over 25 MiB. Its bex-api log line names the delivery.",
+		}, []string{"status"}),
 		failed: prometheus.NewGaugeVec(prometheus.GaugeOpts{
 			Namespace: "bex", Subsystem: "api", Name: "git_webhook_failed_deliveries",
 			Help: "GitHub App deliveries made in the last three days whose newest attempt bex answered with a server error or not at all, as of the last pass: retrying (the pass still redelivers them), exhausted or refused.",
@@ -482,9 +520,12 @@ func NewRedeliveryMetrics(reg prometheus.Registerer) *RedeliveryMetrics {
 			Help: "Unix time the redelivery pass last read the GitHub App's delivery list, or the process started before its first listing.",
 		}),
 	}
-	reg.MustRegister(m.redeliveries, m.failed, m.lastListed)
+	reg.MustRegister(m.redeliveries, m.rejected, m.failed, m.lastListed)
 	for _, outcome := range redeliveryOutcomes {
 		m.redeliveries.WithLabelValues(outcome)
+	}
+	for _, status := range rejectedStatuses {
+		m.rejected.WithLabelValues(strconv.Itoa(status))
 	}
 	for _, state := range failedStates {
 		m.failed.WithLabelValues(state)
@@ -496,6 +537,12 @@ func NewRedeliveryMetrics(reg prometheus.Registerer) *RedeliveryMetrics {
 func (m *RedeliveryMetrics) count(outcome string) {
 	if m != nil {
 		m.redeliveries.WithLabelValues(outcome).Inc()
+	}
+}
+
+func (m *RedeliveryMetrics) reject(status int) {
+	if m != nil {
+		m.rejected.WithLabelValues(strconv.Itoa(status)).Inc()
 	}
 }
 

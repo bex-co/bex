@@ -141,19 +141,84 @@ func TestListHookDeliveriesRefusesALoopingOrForeignCursor(t *testing.T) {
 	}
 }
 
-func TestHookDeliveryPayloadReturnsTheRequestBody(t *testing.T) {
+func TestHookDeliveryPushReadsThePushFromThePayload(t *testing.T) {
 	c := hookTestClient(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet || r.URL.Path != "/app/hook/deliveries/29" {
 			t.Errorf("payload request %s %s", r.Method, r.URL)
 		}
-		fmt.Fprint(w, `{"id": 29, "guid": "g-503", "request": {"headers": {"X-GitHub-Event": "push"}, "payload": {"ref": "refs/heads/main", "after": "abc"}}, "response": {"payload": "x"}}`)
+		fmt.Fprint(w, `{"id": 29, "guid": "g-503", "request": {"headers": {"X-GitHub-Event": "push", "X": [1, {"ref": "no"}]},
+			"payload": {"ref": "refs/heads/main", "before": null, "after": "abc", "commits": [{"id": "1", "added": ["a"]}],
+			"installation": {"id": 77, "node_id": "x"}, "repository": {"id": 5, "name": "app", "owner": {"login": "acme", "id": 9}}}},
+			"response": {"payload": "{\"ref\": \"wrong\"}"}}`)
 	})
-	got, err := c.HookDeliveryPayload(context.Background(), 29)
+	got, err := c.HookDeliveryPush(context.Background(), 29)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(got) != `{"ref": "refs/heads/main", "after": "abc"}` {
-		t.Fatalf("payload = %s", got)
+	if want := (HookPush{Ref: "refs/heads/main", After: "abc", InstallationID: 77, Owner: "acme", Repo: "app"}); got != want {
+		t.Fatalf("push = %+v, want %+v", got, want)
+	}
+}
+
+// w2/m1207: a payload of GitHub's 25 MB is read as a small one is, without
+// holding the answer, and a payload that is not a push reads as no push.
+func TestHookDeliveryPushReadsALargePayload(t *testing.T) {
+	commit := []byte(`{"id":"0123456789012345678901234567890123456789","message":"a commit","added":["src/a.go","src/b.go"]},`)
+	for name, size := range map[string]int{"5 MiB": 5 << 20, "25 MB": 25_000_000} {
+		t.Run(name, func(t *testing.T) {
+			c := hookTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+				fmt.Fprint(w, `{"id":29,"request":{"payload":{"ref":"refs/heads/main","commits":[`)
+				for sent := 0; sent < size; sent += len(commit) {
+					_, _ = w.Write(commit)
+				}
+				fmt.Fprint(w, `{}],"after":"def","installation":{"id":7},"repository":{"name":"big","owner":{"login":"acme"}}}}}`)
+			})
+			got, err := c.HookDeliveryPush(context.Background(), 29)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if want := (HookPush{Ref: "refs/heads/main", After: "def", InstallationID: 7, Owner: "acme", Repo: "big"}); got != want {
+				t.Fatalf("push = %+v, want %+v", got, want)
+			}
+		})
+	}
+
+	// Once ref, after, installation and repository are read, the rest of the
+	// answer is never read: here it is cut short, and the push still reads.
+	c := hookTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `{"id":29,"request":{"payload":{"after":"def","repository":{"name":"big","owner":{"login":"acme"}},"installation":{"id":7},"ref":"refs/heads/main","commits":[{"id":`)
+	})
+	if got, err := c.HookDeliveryPush(context.Background(), 29); err != nil || got.Ref != "refs/heads/main" || got.InstallationID != 7 {
+		t.Fatalf("answer cut after the push's fields => %+v, %v; want the push", got, err)
+	}
+
+	c = hookTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `{"id":29,"request":{"payload":null}}`)
+	})
+	if got, err := c.HookDeliveryPush(context.Background(), 29); err != nil || got != (HookPush{}) {
+		t.Fatalf("null payload => %+v, %v; want no push", got, err)
+	}
+}
+
+// An answer cut short or past the bound is an error, never a push read from
+// part of it; GitHub's refusals keep their meaning.
+func TestHookDeliveryPushRefusesWhatItCannotRead(t *testing.T) {
+	for name, answer := range map[string]string{
+		"cut":         `{"id":29,"request":{"payload":{"ref":"refs/heads/main","commits":[{"id":`,
+		"not json":    `<html>`,
+		"not objects": `{"request":{"payload":"ref=x"}}`,
+	} {
+		c := hookTestClient(t, func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, answer) })
+		if got, err := c.HookDeliveryPush(context.Background(), 29); err == nil {
+			t.Errorf("%s answer => %+v, want an error", name, got)
+		}
+	}
+	c := hookTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNotFound)
+		fmt.Fprint(w, `{"message":"Not Found"}`)
+	})
+	if _, err := c.HookDeliveryPush(context.Background(), 29); !errors.Is(err, ErrHookDeliveryGone) {
+		t.Fatalf("404 => %v, want ErrHookDeliveryGone", err)
 	}
 }
 

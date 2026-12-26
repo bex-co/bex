@@ -17,6 +17,7 @@ limitations under the License.
 package apps
 
 import (
+	"cmp"
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
@@ -24,16 +25,17 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log"
 	"net/http"
 	"path"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/bmatcuk/doublestar/v4"
+	"golang.org/x/sync/semaphore"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
@@ -49,8 +51,6 @@ import (
 // check is the authorization, since a git-host callback carries no OpenFGA
 // identity — so it lives outside the api package's auth gate (server.go mounts
 // it directly, ahead of the /v1/ auth wildcard).
-
-const maxWebhookBody = 1 << 20 // 1 MiB — push payloads are small; cap to bound HMAC work.
 
 // GitWebhook is the HMAC-verified push endpoint. It accepts two independent
 // HMAC keys: Secret (the shared BEX_WEBHOOK_SECRET, manual per-repo webhooks) and
@@ -105,6 +105,18 @@ type GitWebhook struct {
 	// (w2/m1206). Nil, or a delivery the GitHub App did not sign, deploys a
 	// force push its listed files alone would ignore.
 	PushFiles PushFileLister
+	// bodies is the byte budget large bodies share, read by the handler and
+	// loaded by the inbox worker (webhook_body.go). bodyBudgetBytes sizes it
+	// for a test; 0 is webhookBodyBudget.
+	bodiesOnce      sync.Once
+	bodies          *semaphore.Weighted
+	bodyBudgetBytes int64
+}
+
+// largeBodyBudget is the budget of bodies over smallWebhookBody.
+func (h *GitWebhook) largeBodyBudget() *semaphore.Weighted {
+	h.bodiesOnce.Do(func() { h.bodies = semaphore.NewWeighted(cmp.Or(h.bodyBudgetBytes, webhookBodyBudget)) })
+	return h.bodies
 }
 
 // PRStateSink applies one GitHub App pull_request delivery to the sessions in
@@ -520,9 +532,17 @@ func (h *GitWebhook) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	trace := newAcknowledgementTrace(r.Context())
-	body, err := io.ReadAll(io.LimitReader(r.Body, maxWebhookBody))
+	body, release, err := readWebhookBody(r.Body, r.ContentLength, h.largeBodyBudget())
+	defer release()
 	trace.mark("body")
-	if err != nil {
+	switch {
+	case errors.Is(err, errWebhookBodyTooLarge):
+		core.WriteErrStatus(w, http.StatusRequestEntityTooLarge, fmt.Sprintf("request body exceeds %d bytes", MaxWebhookBody))
+		return
+	case errors.Is(err, errWebhookBodyNoRoom):
+		core.WriteErrStatus(w, http.StatusServiceUnavailable, "too many large deliveries at once; redeliver this webhook")
+		return
+	case err != nil:
 		core.WriteErrStatus(w, http.StatusBadRequest, "cannot read body")
 		return
 	}
