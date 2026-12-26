@@ -1,6 +1,6 @@
 # w2 · m1207 — A push payload up to GitHub's 25 MB deploys
 
-**Worker:** worker2 **Goal:** every push GitHub can send reaches bex's deploy decision, without letting an unauthenticated caller exhaust bex-api's memory. **Status:** blocked (t001–t008 done and landing; t009 waits for the production walk)
+**Worker:** worker2 **Goal:** every push GitHub can send reaches bex's deploy decision, without letting an unauthenticated caller exhaust bex-api's memory. **Status:** blocked (t001–t008 done, landed in `7686e965f7`; t009 waits for the production walk)
 
 ## Tasks (in order)
 
@@ -67,4 +67,5 @@ Total: **9 tasks, ~1h45m**. `est` is a `/loopx` worker's own execution time, wit
 
 - **Finding (verified evidence):** the gate cleared. w6/428 is done in `0d2611d1c4` ([w6/428](../../../w6/done/428.md)): `mobile/scripts/mock-timers.js` makes the mobile suite hold on this host's Node v22.17.1, the version that failed `a suspended database's insights say so, and recover once it answers` here. `0d2611d1c4` is an ancestor of `main`.
 - **Applied:** the stash `loopx/w2/m1207` was popped onto `main` at `c538d26c33`. One conflict, the Git connections row of [ADR018 deployment sources](../../../../docs/ADR018/deployment-sources-iac.md), kept both sides: this milestone's sentence on the 25 MB cap and w41/m14's newer buildpack sentence. Migration 0459 was still free. The `apps`, `github` and `api` webhook tests pass on the merged tree.
-- **Remaining gate:** w2/m1207/t009's walk needs production to carry the commit that lands the code. The milestone stays in `blocked/` and is parked again on that commit.
+- **Landed:** `7686e965f7`, after the ship gate passed on this host: the backend suite, golangci-lint, deadcode, the CLI, operator and mobile suites. A second ADR018 conflict on the rebase, w41/025's git checkout progress in the same row, also kept both sides.
+- **Remaining gate:** w2/m1207/t009's walk needs production to carry `7686e965f7`. Then push over 2 MiB of payload to a bex-owned fixture repository, check that it deploys once, and close the milestone.
