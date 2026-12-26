@@ -719,7 +719,8 @@ const skopeoQuiet = `bex_skopeo() {
 // stretch to the push's end and `Compression took` the layer compression in
 // tenths of a second, as Render's captures show (w33/m570, w32/097), falling
 // back to `Uploaded in N.Ns` alone when compression was not measured. The
-// layer cache's export runs after the push and counts in neither (w22/m1174).
+// layer cache's export runs after the push and counts in neither (w22/m1174),
+// unless BuildKit runs whole before the push (buildkitBesidePush).
 // Render's upload lines and verdict are in its runtime forms (w32/m576); bex's
 // own failure line is plain.
 var nativePushNarration = skopeoQuiet + awaitImage + `bex_now() { ` + monotonicNowCommand + `; }
@@ -1139,6 +1140,11 @@ type Options struct {
 	// backend. The BuildKit side of the Job is the same for both; only the
 	// phases that carry the layout in and out change.
 	CacheStore CacheStore
+	// SharedCacheCredential says CacheStore.Secret reaches every workspace's
+	// caches (the bucket-wide key), not this build's workspace's alone.
+	// cache-save then starts after BuildKit's container has ended, and so does
+	// the push (Options.buildkitBesidePush).
+	SharedCacheCredential bool
 	// CacheSaveImage is bex's own image, whose CacheSaveBinary stores a
 	// CacheStore's cache from beside BuildKit (s3CacheSaveContainer). Without
 	// it a CacheStore's builds run uncached.
@@ -2504,9 +2510,10 @@ fi
 			VolumeSource: corev1.VolumeSource{Secret: &corev1.SecretVolumeSource{SecretName: o.SignKeySecret}},
 		})
 	}
-	// Storing the cache comes after the push, not before it: cache-save starts
-	// once BuildKit has exported the cache, which it does once the push has
-	// ended (solves.go). It is off the deploy's critical path: EnsureBuild
+	// Storing the cache comes after the push, or beside it, not before it:
+	// cache-save starts once BuildKit has exported the cache, which it does
+	// once the push has ended, or ahead of both when it runs whole before them
+	// (solves.go). It is off the deploy's critical path: EnsureBuild
 	// reports the build succeeded once the image phase exits 0 (w33/m569), not
 	// when the Job is Complete, which waits for every regular container. A
 	// cache larger than the image (the normal case under mode=max) kept a

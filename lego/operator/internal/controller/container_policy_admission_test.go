@@ -1046,7 +1046,17 @@ func admissionBuildJobShapes(base build.Options) []admissionBuildJobShape {
 	everything.CloneSecret, everything.PushSecret, everything.PullSecret = "hello-clone", "hello-push", "hello-pull"
 	everything.SignKeySecret, everything.BuildCache = "hello-sign", true
 	stored := everything
-	stored.CacheStore = admissionCacheStore
+	stored.CacheStore, stored.CacheSaveImage = admissionCacheStore, "ghcr.io/bex-co/bex:test"
+	// Unsigned, as production's builds are: BuildKit runs ahead of the push and
+	// cache-save under the bucket-wide key, beside them under a workspace's.
+	bucketKey := stored
+	bucketKey.SignKeySecret, bucketKey.SharedCacheCredential = "", true
+	workspaceKey := bucketKey
+	workspaceKey.SharedCacheCredential = false
+	dockerfileBucketKey := dockerfile
+	dockerfileBucketKey.PushSecret, dockerfileBucketKey.BuildCache = "hello-push", true
+	dockerfileBucketKey.CacheStore, dockerfileBucketKey.CacheSaveImage = stored.CacheStore, stored.CacheSaveImage
+	dockerfileBucketKey.SharedCacheCredential = true
 	buildpack := base
 	buildpack.Builder = build.BuilderBuildpack
 	buildpack.CloneSecret, buildpack.PushSecret = "hello-clone", "hello-push"
@@ -1058,6 +1068,9 @@ func admissionBuildJobShapes(base build.Options) []admissionBuildJobShape {
 		{"Dockerfile build with build secrets", dockerfile},
 		{"native build with every credential and the cache", everything},
 		{"native build with every credential and the cache in object storage", stored},
+		{"native build saving its cache with the bucket-wide key", bucketKey},
+		{"native build saving its cache with its workspace's key", workspaceKey},
+		{"Dockerfile build saving its cache with the bucket-wide key", dockerfileBucketKey},
 		{"buildpack build's source", buildpack},
 	}
 }

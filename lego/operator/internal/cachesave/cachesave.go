@@ -20,13 +20,14 @@ limitations under the License.
 // $XDG_CACHE_HOME archive, under keys of this App lifetime's own.
 //
 // The phase holds the store's credential and runs beside BuildKit's container
-// (w22/m1174), and everything it stores was written by that container, which
-// runs tenant code. So it reads tenant files only as regular files inside the
-// two trees it was given, through an os.Root over each: no path it opens
-// leaves its tree, and a file is read only when it is still the regular file
-// that was listed (os.SameFile), opened without blocking, so a symlink, FIFO
-// or device swapped in at any moment is refused rather than read. It reads
-// each file through the descriptor it opened, and only the size it listed.
+// (w22/m1174), or after it when that credential is the bucket-wide one, and
+// everything it stores was written by that container, which runs tenant code.
+// So it reads tenant files only as regular files inside the two trees it was
+// given, through an os.Root over each: no path it opens leaves its tree, and a
+// file is read only when it is still the regular file that was listed
+// (os.SameFile), opened without blocking, so a symlink, FIFO or device swapped
+// in at any moment is refused rather than read. It reads each file through the
+// descriptor it opened, and only the size it listed.
 // Every object key is this package's own: the operator-set prefix and a fixed
 // name (index.json, oci-layout, the archive's), or a blob's sha256 name. A
 // name from the tree outside that layout is never stored.

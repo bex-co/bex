@@ -1548,6 +1548,8 @@ func (r *AppReconciler) buildFromSource(ctx context.Context, app *appv1alpha1.Ap
 		RegistryConfig:       usesBuildRegistryConfig(app, builder),
 		BuildCache:           r.buildCacheAllowed(),
 		CacheStore:           r.buildCacheStore(ctx, app, buildClient, buildNs),
+		// Without workspace keys, the store's Secret is the bucket-wide one.
+		SharedCacheCredential: r.BuildCacheKeys == nil,
 		// bex's own image stores an S3 cache (cmd/cache-save); unresolved,
 		// such builds run uncached.
 		CacheSaveImage:       r.BackupHelperImage,

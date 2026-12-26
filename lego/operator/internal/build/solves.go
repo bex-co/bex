@@ -72,10 +72,10 @@ import (
 // runs (a Dockerfile build's has ended by then). A RUN step that escaped
 // BuildKit's process sandbox into it could then read the push's traffic,
 // whose credential reaches this App's own repositories alone (per-App
-// registry users, docs/ADR022). A build whose credential reaches more, or
-// that signs its image, keeps BuildKit ahead of the push, as before
-// (buildkitBesidePush): BuildKit exports the cache without waiting, and the
-// push finds the image's file already there.
+// registry users, docs/ADR022). A build whose push or cache-save holds a
+// credential that reaches more, or that signs its image, keeps BuildKit ahead
+// of both, as before (buildkitBesidePush): BuildKit exports the cache without
+// waiting, and the push and cache-save find their files already there.
 const (
 	// imageReadyFile says the image's archive is whole: written once the
 	// image's solve has written imageOutput, before any other solve.
@@ -307,12 +307,14 @@ const snapshotterReport = `{ timeout 10 buildctl "$bex_addr" debug workers -v |
   sed -n 's/^[[:space:]]*org\.mobyproject\.buildkit\.worker\.snapshotter:[[:space:]]*\([a-z0-9-][a-z0-9-]*\)[[:space:]]*$/snapshotter \1/p' | head -n 1 > ` + snapshotterFile + `; } 2>/dev/null
 `
 
-// buildkitBesidePush reports whether o's BuildKit runs beside its push,
-// rather than whole before it: not when o signs its image (the push then runs
-// ahead of the signature) nor when its push credential reaches every App's
-// repository.
+// buildkitBesidePush reports whether o's BuildKit runs beside its push and
+// cache-save, rather than whole before them: not when o signs its image (the
+// push then runs ahead of the signature), nor when its push credential reaches
+// every App's repository or its cache-save's every workspace's caches. A build
+// that runs uncached has no cache-save to hold one.
 func (o Options) buildkitBesidePush() bool {
-	return o.SignKeySecret == "" && !o.SharedPushCredential
+	sharedCache := o.SharedCacheCredential && o.cacheBackend() == cacheS3
+	return o.SignKeySecret == "" && !o.SharedPushCredential && !sharedCache
 }
 
 // placeBuildkit puts BuildKit and the push in spec: side by side as its
@@ -396,9 +398,8 @@ func shareBuildRequests(spec *corev1.PodSpec) {
 }
 
 // buildkitBeside reports whether pod runs BuildKit beside its push, as a
-// regular container, rather than ahead of it as an init container (one that
-// signs or pushes with the shared credential, or a Job an operator from
-// before w22/m1174 made).
+// regular container, rather than ahead of it as an init container
+// (buildkitBesidePush, or a Job an operator from before w22/m1174 made).
 func buildkitBeside(pod *corev1.Pod) bool {
 	return slices.ContainsFunc(pod.Spec.Containers, func(c corev1.Container) bool { return c.Name == buildkitPhase })
 }

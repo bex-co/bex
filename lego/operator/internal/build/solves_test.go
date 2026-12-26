@@ -19,9 +19,11 @@ package build
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"syscall"
@@ -541,15 +543,19 @@ func effectiveRequests(spec *corev1.PodSpec) corev1.ResourceList {
 
 // BuildKit runs beside the push, and the pod still asks for what the build
 // asked for alone, so it still fits the nodes builds run on. A build that
-// signs its image, or pushes with a credential that reaches every App's
-// repository, runs BuildKit whole before its push, as before.
+// signs its image, pushes with a credential that reaches every App's
+// repository, or saves its cache with one that reaches every workspace's, runs
+// BuildKit whole before its push, on that request too.
 func TestBuildKitRunsBesideThePushOnTheSameRequest(t *testing.T) {
 	signed := cacheOpts()
 	signed.SignKeySecret = "cosign"
 	shared := dockerfileCacheOpts()
 	shared.SharedPushCredential = true
+	sharedCache := xdgOpts()
+	sharedCache.SharedCacheCredential = true
 	for name, o := range map[string]Options{
-		"no cache": opts(), "registry cache": cacheOpts(), "s3 cache": dockerfileCacheOpts(), "native": xdgOpts(), "signed": signed, "shared credential": shared,
+		"no cache": opts(), "registry cache": cacheOpts(), "s3 cache": dockerfileCacheOpts(), "native": xdgOpts(), "signed": signed,
+		"shared credential": shared, "shared cache credential": sharedCache,
 	} {
 		t.Run(name, func(t *testing.T) {
 			spec := s3Spec(o)
@@ -565,9 +571,9 @@ func TestBuildKitRunsBesideThePushOnTheSameRequest(t *testing.T) {
 				}
 				return
 			}
-			if o.SharedPushCredential {
+			if o.SharedPushCredential || o.SharedCacheCredential {
 				if bk != nil || containerByName(spec.InitContainers, buildkitPhase) == nil || spec.Containers[0].Name != pushContainer {
-					t.Fatalf("a build pushing with the shared credential runs BuildKit beside its push: init %v, containers %v",
+					t.Fatalf("a build with a shared credential runs BuildKit beside its push: init %v, containers %v",
 						containerNames(spec.InitContainers), containerNames(spec.Containers))
 				}
 				return
@@ -583,6 +589,87 @@ func TestBuildKitRunsBesideThePushOnTheSameRequest(t *testing.T) {
 				t.Errorf("the push mounts the output volume %+v, want it read-only", m)
 			}
 		})
+	}
+}
+
+// cache-save holds the bucket-wide key only once BuildKit's container has
+// ended, whichever way the image was built and whether or not the build
+// restored its cache. With its workspace's own key it runs beside BuildKit.
+func TestCacheSaveHoldsTheBucketWideKeyOnlyAfterBuildKit(t *testing.T) {
+	for name, o := range map[string]Options{"dockerfile": dockerfileCacheOpts(), "native": xdgOpts()} {
+		for _, clearCache := range []bool{false, true} {
+			o.SkipCacheImport = clearCache
+			t.Run(fmt.Sprintf("%s, clear cache %v", name, clearCache), func(t *testing.T) {
+				o.SharedCacheCredential = true
+				spec := s3Spec(o)
+				if last := spec.InitContainers[len(spec.InitContainers)-1].Name; last != buildkitPhase ||
+					!slices.Equal(containerNames(spec.Containers), []string{pushContainer, cacheSavePhase}) {
+					t.Errorf("bucket-wide key: init %v, containers %v, want BuildKit ended before the push and cache-save start",
+						containerNames(spec.InitContainers), containerNames(spec.Containers))
+				}
+				o.SharedCacheCredential = false
+				spec = s3Spec(o)
+				if !slices.Equal(containerNames(spec.Containers), []string{buildkitPhase, pushContainer, cacheSavePhase}) {
+					t.Errorf("workspace key: containers %v, want cache-save beside BuildKit", containerNames(spec.Containers))
+				}
+			})
+		}
+	}
+}
+
+// Only a cache-save that holds the store's key moves BuildKit: a build with no
+// S3 cache-save is the same Job whichever key the store has.
+func TestABuildWithoutAnS3CacheSaveIgnoresTheStoresKey(t *testing.T) {
+	gateOff, noSaver, keyless := xdgOpts(), xdgOpts(), xdgOpts()
+	gateOff.BuildCache = false
+	noSaver.CacheSaveImage = ""
+	keyless.CacheStore.Secret = ""
+	for name, o := range map[string]Options{
+		"cache off": gateOff, "no cache-save image": noSaver, "no key": keyless, "registry cache": nativeRegistryCacheOpts(),
+	} {
+		want := BuildJob(o, o.ImageRef())
+		o.SharedCacheCredential = true
+		if got := BuildJob(o, o.ImageRef()); !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: init %v, containers %v, want the Job unchanged", name,
+				containerNames(got.Spec.Template.Spec.InitContainers), containerNames(got.Spec.Template.Spec.Containers))
+		}
+	}
+}
+
+// A native build with the bucket-wide key exports its cache while no push has
+// started, so nothing holds the push's FIFO or has even made it, and leaves
+// both files for the push and cache-save that start after it.
+func TestBuildKitAheadOfThePushExportsItsCacheWithoutOne(t *testing.T) {
+	r := newWrapperRig(t, "FROM "+wrapperBase+"\n")
+	r.opts.SharedCacheCredential = true
+	if err := os.Remove(filepath.Join(r.pushState, filepath.Base(pushAliveFile))); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		out, err := r.run(wrapperBuildArgs)
+		if err != nil {
+			err = fmt.Errorf("%w\n%s", err, out)
+		}
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(15 * time.Second):
+		t.Fatal("BuildKit waits for a push that starts only after it")
+	}
+	for _, target := range []string{"cache", "bex-xdg-export"} {
+		if !slices.ContainsFunc(r.calls(), func(c string) bool { return callTarget(c) == target }) {
+			t.Errorf("no %s solve ran: %v", target, r.calls())
+		}
+	}
+	for _, file := range []string{imageReadyFile, cacheReadyFile} {
+		if _, err := os.Stat(filepath.Join(r.output, filepath.Base(file))); err != nil {
+			t.Errorf("%s is missing for the phases after BuildKit: %v", file, err)
+		}
 	}
 }
 

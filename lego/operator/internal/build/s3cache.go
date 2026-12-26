@@ -395,12 +395,13 @@ const CacheSaveBinary = "/cache-save"
 // exported it and, on a native build, the $XDG_CACHE_HOME archive beside it,
 // with its budget starting then.
 //
-// It runs beside BuildKit's container, which runs tenant code and wrote every
-// file it stores, so it keeps the rule for a credentialed step beside tenant
-// code (docs/ADR060 D3, the credential boundary): it opens tenant files only
-// through an os.Root over each tree, as the very regular files it listed,
-// reads them by descriptor and names every object key itself. Its paths are
-// env, as every value is.
+// It runs beside BuildKit's container when it holds its workspace's own key,
+// and after it when it holds the bucket-wide one (buildkitBesidePush). That
+// container runs tenant code and wrote every file it stores, so either way it
+// keeps the rule for a credentialed step beside tenant code (docs/ADR060 D3,
+// the credential boundary): it opens tenant files only through an os.Root over
+// each tree, as the very regular files it listed, reads them by descriptor and
+// names every object key itself. Its paths are env, as every value is.
 //
 // It runs as root in the pod's user namespace, as aws-cli did, so it reads
 // whatever BuildKit, root there too, wrote, with every capability dropped and

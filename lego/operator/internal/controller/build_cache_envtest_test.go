@@ -17,6 +17,8 @@ package controller
 
 import (
 	"context"
+	"net/http"
+	"sync/atomic"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -27,6 +29,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	"github.com/bex-co/bex/lego/operator/internal/build"
+	"github.com/bex-co/bex/lego/operator/internal/registry"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
@@ -53,6 +56,9 @@ var _ = Describe("build cache dispatch", func() {
 		// builds hold their workspace's own key.
 		workspace string
 		keys      *BuildCacheCredentials
+		// users are per-App registry users, whose credential the push then
+		// holds in place of the shared one.
+		users *registry.Creds
 	}
 	dispatchWith := func(name string, o dispatchOpts) *batchv1.Job {
 		ctx := context.Background()
@@ -91,6 +97,7 @@ var _ = Describe("build cache dispatch", func() {
 			Client: k8sClient, Scheme: k8sClient.Scheme(), Mode: ModeKubernetes,
 			Registry: "zot.test:5000", BuildCache: o.cache, BuildCacheStore: o.store,
 			BuildCacheKeys: o.keys, BackupHelperImage: "ghcr.io/bex-co/bex:test",
+			PerAppRegistry: o.users,
 		}
 		nn := types.NamespacedName{Name: name, Namespace: ns}
 		// Several passes: the build is only dispatched once the App has settled
@@ -259,6 +266,39 @@ var _ = Describe("build cache dispatch", func() {
 			Expect(phase(spec, name)).To(BeNil(), name)
 		}
 		Expect(keys.kickQueue()).To(Receive(Equal(keyless)))
+	})
+
+	// Production's builds push with their App's own credential, so the cache's
+	// key alone says where BuildKit runs.
+	It("starts cache-save after BuildKit under the bucket-wide key, and beside it under the workspace's own", func() {
+		const workspace = "tea-0000000000000000000m"
+		ctx := context.Background()
+		for _, ns := range []string{workspace, "zot-cache-order"} {
+			Expect(k8sClient.Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: ns}})).To(Succeed())
+		}
+		for _, secret := range []*corev1.Secret{
+			{ObjectMeta: metav1.ObjectMeta{Name: "zot-htpasswd", Namespace: "zot-cache-order"}, Data: map[string][]byte{"htpasswd": {}}},
+			{ObjectMeta: metav1.ObjectMeta{Name: BuildCacheSecretName(workspace), Namespace: workspace},
+				Data: map[string][]byte{"AWS_ACCESS_KEY_ID": []byte("ws-access"), "AWS_SECRET_ACCESS_KEY": []byte("ws-secret")}},
+		} {
+			Expect(k8sClient.Create(ctx, secret)).To(Succeed())
+			DeferCleanup(func() { _ = k8sClient.Delete(ctx, secret) })
+		}
+		accepted := &atomic.Int32{}
+		accepted.Store(http.StatusOK)
+		users := &registry.Creds{
+			Client: k8sClient, ZotNamespace: "zot-cache-order", HTPasswdName: "zot-htpasswd", ConfigName: "zot-config",
+			Registry: "zot.test:5000", HTTPClient: &http.Client{Transport: staticStatusTransport{status: accepted}},
+		}
+
+		bucketWide := dispatchWith("cache-order-shared", dispatchOpts{cache: true, store: s3Store, workspace: workspace, users: users}).Spec.Template.Spec
+		Expect(phase(bucketWide, "cache-save").EnvFrom[0].SecretRef.Name).To(Equal(s3Store.Secret))
+		Expect(names(bucketWide.Containers)).To(Equal([]string{"push", "cache-save"}))
+		Expect(names(bucketWide.InitContainers)).To(HaveExactElements("cache-check", "clone", "cache-restore", "buildkit"))
+
+		own := dispatchWith("cache-order-own", dispatchOpts{cache: true, store: s3Store, workspace: workspace, keys: &BuildCacheCredentials{}, users: users}).Spec.Template.Spec
+		Expect(phase(own, "cache-save").EnvFrom[0].SecretRef.Name).To(Equal(BuildCacheSecretName(workspace)))
+		Expect(names(own.Containers)).To(Equal([]string{"buildkit", "push", "cache-save"}))
 	})
 
 	It("gives a Build Source carrier the same S3 phases and purges them on a clear-cache release", func() {
