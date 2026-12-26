@@ -54,9 +54,9 @@ type moveSync struct {
 	onApp, onRow         func(int) error // decide each before it lands
 	after                func(when string)
 
-	// Each write of any service's App or row, of a group or its variables, of a
-	// Postgres or Key Value, or of the environments' own settings is decided by
-	// onWrite before it lands and looked at by landed after.
+	// Each write of any service's App or row, a new one's included, of a group or
+	// its variables, of a Postgres or Key Value, or of the environments' own
+	// settings is decided by onWrite before it lands and looked at by landed after.
 	onWrite func(kind string) error
 	landed  func(kind string)
 	groups  *movingGroups
@@ -85,6 +85,14 @@ func (r movingRows) SetAppEnvironment(ctx context.Context, appID, projectID, env
 		r.m.after(fmt.Sprintf("row write %d", r.m.rowWrites))
 	}
 	return move, err
+}
+
+func (r movingRows) CreateApp(ctx context.Context, a store.App) (created store.App, err error) {
+	err = r.m.write("new row", func() (err error) {
+		created, err = r.PGStore.CreateApp(ctx, a)
+		return err
+	})
+	return created, err
 }
 
 // RunGroupingTx is a sync's write of the environments' own settings, which
@@ -138,6 +146,15 @@ func newMoveSync(t *testing.T, pool *pgxpool.Pool) *moveSync {
 	base.Authz, base.KeyCreators = m.role, coretest.KeyCreators{"client-1": "identity-1"}
 	base.Workspace = coretest.Workspaces{owner.ID} // each call asks several times
 	base.Client = interceptor.NewClient(m.inner.(client.WithWatch), interceptor.Funcs{
+		Create: func(ctx context.Context, cl client.WithWatch, obj client.Object, opts ...client.CreateOption) error {
+			created := func() error { return cl.Create(ctx, obj, opts...) }
+			var how client.CreateOptions
+			how.ApplyOptions(opts)
+			if _, ok := obj.(*appv1alpha1.App); !ok || len(how.DryRun) > 0 {
+				return created()
+			}
+			return m.write("new App", created)
+		},
 		Patch: func(ctx context.Context, cl client.WithWatch, obj client.Object, patch client.Patch, opts ...client.PatchOption) error {
 			patched := func() error { return cl.Patch(ctx, obj, patch, opts...) }
 			switch obj.(type) {

@@ -94,6 +94,16 @@ type groupState struct {
 	in, value string
 	services  string // those that link it, each with where its row is
 	open      string
+	held      bool // for a sync that has not finished
+}
+
+// dropUnfinishedCreates deletes the rows of services whose creation stopped
+// before their App, which nothing projects and whose name no sync can take.
+func (m *moveSync) dropUnfinishedCreates() {
+	m.t.Helper()
+	if _, err := m.st.Pool.Exec(context.Background(), `DELETE FROM apps WHERE tenant_id = $1 AND creation_pending`, m.owner); err != nil {
+		m.t.Fatal(err)
+	}
 }
 
 const everyGroupCall = "REST group, REST read, REST write, GraphQL read, GraphQL write, MCP write"
@@ -110,7 +120,7 @@ func (m *moveSync) group() (state groupState) {
 		return groupState{}
 	}
 	g := groups[i]
-	state.in = m.environmentName(g.EnvironmentID)
+	state.in, state.held = m.environmentName(g.EnvironmentID), len(g.SyncHolds) > 0
 	for path, data := range m.values.memSecretStore.m {
 		if strings.HasSuffix(path, "env-groups/"+g.ID+"/env") {
 			state.value = data["KEY"]
@@ -192,10 +202,19 @@ func TestASyncMovesAGroupWithItsVariablesPG(t *testing.T) {
 	const movedBoth = "api in production, jobs in production"
 	// Each file's staging, production, and what is in neither.
 	type file struct{ staging, production, rest string }
+	joined := func(production string, group string) file { return file{production: production, rest: group} }
+	alone, joins := services(service("api", "")), services(service("api", links))
 	for name, tc := range map[string]struct {
 		from, to     string // the rules of staging and production
 		first, after file
 		in, services string // where the group and its services end
+		// linked says that a service in production links the group at first, and
+		// elsewhere is one the file leaves linked outside production.
+		linked    bool
+		elsewhere string
+		// kept says that the sync changes none of the group's variables, and
+		// turned that it also turns production's rules on.
+		kept, turned bool
 	}{
 		"into a protected environment": {to: protected, in: "production", services: movedBoth,
 			first: file{staging: indent + group("shared", "before") + both},
@@ -218,6 +237,39 @@ func TestASyncMovesAGroupWithItsVariablesPG(t *testing.T) {
 		"a group with a service there already": {to: protected, in: "production", services: movedBoth,
 			first: file{staging: services(service("api", links)), production: services(service("jobs", links)), rest: "ungrouped:\n  " + group("shared", "before")},
 			after: file{production: indent + group("shared", "after") + both}},
+		"a group in none that a service there joins": {to: protected, services: "api in production",
+			first: joined(alone, group("shared", "before")),
+			after: joined(joins, group("shared", "after"))},
+		"a group in none that a service joins where protection starts": {to: protected, turned: true, services: "api in production",
+			first: joined(alone, group("shared", "before")),
+			after: joined(joins, group("shared", "after"))},
+		"a group the sync creates in none": {to: protected, services: "api in production",
+			first: joined(alone, ""),
+			after: joined(joins, group("shared", "after"))},
+		"a group in none and a service the sync creates": {to: protected, services: "api in production",
+			first: joined("", group("shared", "before")),
+			after: joined(joins, group("shared", "after"))},
+		"a group in none and a service, both new": {to: protected, services: "api in production",
+			first: joined(services(service("jobs", "")), ""),
+			after: joined(joins, group("shared", "after"))},
+		"a group taken out for a service elsewhere": {to: protected, services: "api in production",
+			first: file{staging: indent + group("shared", "before"), production: alone},
+			after: joined(joins, "ungrouped:\n  "+group("shared", "after"))},
+		"a group taken out of a protected one for a service elsewhere": {from: protected, to: protected, services: "api in production",
+			first: file{staging: indent + group("shared", "before"), production: alone},
+			after: joined(joins, "ungrouped:\n  "+group("shared", "after"))},
+		"a group in none that one service leaves and one joins": {to: protected, services: "api in production, jobs in staging", linked: true, elsewhere: "jobs in staging",
+			first: file{production: services(service("api", ""), service("jobs", links)), rest: group("shared", "before")},
+			after: file{staging: services(service("jobs", links)), production: joins, rest: group("shared", "after")}},
+		"the same with its variables kept": {to: protected, services: "api in production, jobs in staging", linked: true, elsewhere: "jobs in staging", kept: true,
+			first: file{production: services(service("api", ""), service("jobs", links)), rest: group("shared", "before")},
+			after: file{staging: services(service("jobs", links)), production: joins, rest: group("shared", "before")}},
+		"the same with the group not in the file": {to: protected, services: "api in production, jobs in staging", linked: true, elsewhere: "jobs in staging", kept: true,
+			first: file{production: services(service("api", ""), service("jobs", links)), rest: group("shared", "before")},
+			after: file{staging: services(service("jobs", links)), production: joins}},
+		"the same with a service that enters": {to: protected, services: "api in production, jobs in staging", linked: true, elsewhere: "jobs in staging, api in staging", kept: true,
+			first: file{staging: joins, production: services(service("jobs", links)), rest: group("shared", "before")},
+			after: file{staging: services(service("jobs", links)), production: joins, rest: group("shared", "before")}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -225,9 +277,15 @@ func TestASyncMovesAGroupWithItsVariablesPG(t *testing.T) {
 				return "projects:\n  - name: shop\n    environments:\n      - name: staging\n" + tc.from + f.staging + "      - name: production\n" + tc.to + f.production + f.rest
 			}
 			first, second := manifest(tc.first), manifest(tc.after)
+			if tc.turned {
+				first = strings.Replace(first, tc.to, "", 1)
+			}
 			// Where the variables the group holds are an Admin's.
 			of := map[string]string{}
-			if tc.from != "" {
+			switch {
+			case tc.linked:
+				of["before"] = "production"
+			case tc.from != "":
 				of["before"] = "staging"
 			}
 			if tc.to != "" {
@@ -242,7 +300,7 @@ func TestASyncMovesAGroupWithItsVariablesPG(t *testing.T) {
 					t.Errorf("%s: the group in %q holds %s's variables and answers a Developer %s", when, s.in, of[s.value], s.open)
 				}
 				for _, linked := range strings.Split(s.services, ", ") {
-					if _, in, ok := strings.Cut(linked, " in "); ok && in != of[s.value] {
+					if _, in, ok := strings.Cut(linked, " in "); ok && in != of[s.value] && !strings.Contains(tc.elsewhere, linked) {
 						t.Errorf("%s: the group holds %s's variables and links %s", when, of[s.value], linked)
 					}
 				}
@@ -266,6 +324,9 @@ func TestASyncMovesAGroupWithItsVariablesPG(t *testing.T) {
 				}
 				m.project()
 				want := groupState{in: tc.in, value: "after", services: tc.services}
+				if tc.kept {
+					want.value = "before"
+				}
 				if tc.to == "" {
 					want.open = everyGroupCall
 				}
@@ -292,8 +353,8 @@ func TestASyncMovesAGroupWithItsVariablesPG(t *testing.T) {
 				}
 				finish(t, m)
 			})
-			if !slices.Contains(writes, "variables") {
-				t.Fatalf("the sync wrote %v, want the group's variables among them", writes)
+			if slices.Contains(writes, "variables") == tc.kept {
+				t.Fatalf("the sync wrote %v, want the group's variables among them: %t", writes, !tc.kept)
 			}
 			for n, kind := range writes {
 				at := func(m *moveSync, do func() error) {
@@ -314,7 +375,7 @@ func TestASyncMovesAGroupWithItsVariablesPG(t *testing.T) {
 						t.Fatal("the sync succeeded")
 					}
 					s := m.group()
-					if holds(t, "then", s); s.value == was.value && s != was {
+					if holds(t, "then", s); !tc.kept && s.value == was.value && s != was {
 						t.Errorf("the group is left\n%+v\nwant\n%+v", s, was)
 					}
 					m.project()
@@ -332,10 +393,139 @@ func TestASyncMovesAGroupWithItsVariablesPG(t *testing.T) {
 						t.Fatal("the sync went on")
 					}
 					holds(t, "then", m.group())
+					m.dropUnfinishedCreates()
 					m.project()
 					holds(t, "after a projector pass", m.group())
 					finish(t, m)
 				})
+			}
+		})
+	}
+}
+
+// A person who changes a group by hand while a sync links it is judged as after
+// the sync: at every step an Admin's change is taken and kept, and a Developer
+// links it to no other service. Before the sync's first write, and after one
+// whose variables are refused, the group is as open as it was.
+func TestAHandEditDuringASyncOfItsGroupPG(t *testing.T) {
+	_, pool, _ := ownerGuardPG(t)
+	file := func(env, value string) string {
+		return "projects:\n  - name: shop\n    environments:\n      - name: staging\n        services: [{type: web, name: jobs, runtime: image, image: {url: docker.io/library/nginx:alpine}}]\n" +
+			"      - name: production\n        permissions: {protection: enabled}\n" +
+			"        services: [{type: web, name: api, runtime: image, image: {url: docker.io/library/nginx:alpine}, envVars: [" + env + "]}]\n" +
+			"envVarGroups: [{name: shared, envVars: [{key: KEY, value: " + value + "}]}]\n"
+	}
+	first, second := file("", "before"), file("{fromGroup: shared}", "after")
+	// call answers one request, with none of the sync's hooks on what it writes.
+	call := func(m *moveSync, admin bool, method, path, body string) int {
+		t.Helper()
+		was, onWrite, landed := m.role.admin, m.onWrite, m.landed
+		m.role.admin, m.onWrite, m.landed = admin, nil, nil
+		defer func() { m.role.admin, m.onWrite, m.landed = was, onWrite, landed }()
+		rec, mux := httptest.NewRecorder(), m.srv.restHandler(authRegistrar())
+		mux.ServeHTTP(rec, httptest.NewRequest(method, path, strings.NewReader(body)).WithContext(core.WithIdentity(context.Background(), m.id)))
+		return rec.Code
+	}
+	start := func(t *testing.T) (m *moveSync, group, jobs string) {
+		t.Helper()
+		m = newMoveSync(t, pool)
+		if err := m.sync(first); err != nil {
+			t.Fatal(err)
+		}
+		groups, err := m.groups.ListEnvGroups(context.Background(), m.owner)
+		if err != nil || len(groups) != 1 {
+			t.Fatalf("groups = %+v, %v", groups, err)
+		}
+		if err := m.st.Pool.QueryRow(context.Background(), `SELECT id FROM apps WHERE tenant_id = $1 AND name = 'jobs'`, m.owner).Scan(&jobs); err != nil {
+			t.Fatal(err)
+		}
+		return m, "/v1/env-groups/" + groups[0].ID, jobs
+	}
+	t.Run("while it writes", func(t *testing.T) {
+		t.Parallel()
+		m, group, jobs := start(t)
+		edits := 0
+		m.landed = func(kind string) {
+			if m.groups.saving {
+				return
+			}
+			edits++
+			if code := call(m, true, http.MethodPut, group+"/env-vars/MINE", fmt.Sprintf(`{"value":"%d"}`, edits)); code != http.StatusOK {
+				t.Errorf("after write %d (%s) an Admin's change = %d", edits, kind, code)
+			}
+			if code := call(m, false, http.MethodPost, group+"/services/"+jobs, ""); code != http.StatusForbidden {
+				t.Errorf("after write %d (%s) a Developer's link = %d, want 403", edits, kind, code)
+			}
+		}
+		if err := m.sync(second); err != nil {
+			t.Fatal(err)
+		}
+		m.landed = nil
+		if s := m.group(); edits < 3 || s != (groupState{value: "after", services: "api in production"}) {
+			t.Errorf("after %d changes by hand the sync leaves %+v", edits, s)
+		}
+		for path, data := range m.values.memSecretStore.m {
+			if strings.HasSuffix(path, "/env") && data["KEY"] == "after" && data["MINE"] != fmt.Sprint(edits) {
+				t.Errorf("the last change by hand reads %q, want %d", data["MINE"], edits)
+			}
+		}
+	})
+	t.Run("after refused variables", func(t *testing.T) {
+		t.Parallel()
+		m, group, jobs := start(t)
+		refused := false
+		m.onWrite = func(kind string) error {
+			if kind != "variables" || refused {
+				return nil // what takes them back
+			}
+			refused = true
+			return errors.New("refused")
+		}
+		if err := m.sync(second); err == nil {
+			t.Fatal("the sync succeeded")
+		}
+		m.onWrite = nil
+		if code := call(m, false, http.MethodPut, group+"/env-vars/MINE", `{"value":"x"}`); code != http.StatusOK {
+			t.Errorf("a Developer's change = %d", code)
+		}
+		if code := call(m, false, http.MethodPost, group+"/services/"+jobs, ""); code != http.StatusOK {
+			t.Errorf("a Developer's link = %d", code)
+		}
+	})
+}
+
+// A sync that fails leaves a group held only while nothing it wrote keeps the
+// group to Admins: not once its link to a service there has landed.
+func TestAFailedSyncHoldsAGroupUntilItIsLinkedPG(t *testing.T) {
+	_, pool, _ := ownerGuardPG(t)
+	const image = "runtime: image, image: {url: docker.io/library/nginx:alpine}"
+	file := func(services, value string) string {
+		return "projects:\n  - name: shop\n    environments:\n      - name: production\n        permissions: {protection: enabled}\n" +
+			"        services: [" + services + "]\nenvVarGroups: [{name: shared, envVars: [{key: KEY, value: " + value + "}]}]\n"
+	}
+	first := file("{type: web, name: api, "+image+"}", "before")
+	second := file("{type: web, name: api, "+image+", envVars: [{fromGroup: shared}]}, {type: web, name: worker, "+image+"}", "after")
+	for refused, want := range map[string]groupState{
+		"App":     {value: "after", held: true},
+		"new App": {value: "after", services: "api in production"},
+	} {
+		t.Run(refused, func(t *testing.T) {
+			t.Parallel()
+			m := newMoveSync(t, pool)
+			if err := m.sync(first); err != nil {
+				t.Fatal(err)
+			}
+			m.onWrite = func(kind string) error {
+				if kind == refused {
+					return errors.New("refused")
+				}
+				return nil
+			}
+			if err := m.sync(second); err == nil {
+				t.Fatal("the sync succeeded")
+			}
+			if s := m.group(); s != want {
+				t.Errorf("the sync leaves\n%+v\nwant\n%+v", s, want)
 			}
 		})
 	}

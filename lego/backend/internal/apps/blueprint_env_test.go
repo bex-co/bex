@@ -138,6 +138,14 @@ func (f *fakeEnvGroups) GroupIDsByName(context.Context) (map[string]string, erro
 	return out, nil
 }
 
+// HoldEnvGroup and ReleaseEnvGroups change who may see a group, which the fake
+// asks of nobody.
+func (f *fakeEnvGroups) HoldEnvGroup(context.Context, string, core.EnvGroupHold) error { return nil }
+
+func (f *fakeEnvGroups) ReleaseEnvGroups(context.Context, string, []string, []string, bool) error {
+	return nil
+}
+
 func (f *fakeEnvGroups) ApplyEnvGroup(ctx context.Context, name string, literals map[string]string, generates []string, _ *core.EnvGroupEntry) (func(context.Context, map[string]bool) error, error) {
 	ids, _ := f.GroupIDsByName(ctx)
 	if _, exists := ids[name]; !exists && f.maxGroups > 0 && len(ids) >= f.maxGroups {

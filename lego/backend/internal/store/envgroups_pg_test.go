@@ -147,12 +147,13 @@ func TestEnvGroupMetaCompareAndSet(t *testing.T) {
 
 	next := cur
 	next.Name, next.EnvironmentID, next.ServiceLinks = "renamed", envID, []string{"srv-a", "srv-b"}
+	next.SyncHolds = []EnvGroupSyncHold{{BlueprintID: "blu-a", EnvironmentID: envID}, {EnvironmentID: envID}}
 	next.UpdatedAt = cur.UpdatedAt.Add(time.Minute)
 	updated, err := st.UpdateEnvGroupMeta(ctx, next)
 	if err != nil {
 		t.Fatalf("update: %v", err)
 	}
-	if updated.MetaVersion != cur.MetaVersion+1 || updated.Name != "renamed" || updated.EnvironmentID != envID ||
+	if updated.MetaVersion != cur.MetaVersion+1 || updated.Name != "renamed" || updated.EnvironmentID != envID || !slices.Equal(updated.SyncHolds, next.SyncHolds) ||
 		!slices.Equal(updated.ServiceLinks, []string{"srv-a", "srv-b"}) {
 		t.Fatalf("updated = %+v", updated)
 	}

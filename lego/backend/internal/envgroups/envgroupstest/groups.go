@@ -146,6 +146,7 @@ func (f *Groups) withContentLock(ctx context.Context, id string, shared bool, fn
 
 func cloneRow(g store.EnvGroup) store.EnvGroup {
 	g.ServiceLinks = slices.Clone(g.ServiceLinks)
+	g.SyncHolds = slices.Clone(g.SyncHolds)
 	g.EnvKeys = slices.Clone(g.EnvKeys)
 	g.FileNames = slices.Clone(g.FileNames)
 	if g.Content.Op != nil {
@@ -275,6 +276,7 @@ func (f *Groups) UpdateEnvGroupMeta(ctx context.Context, g store.EnvGroup) (stor
 		return store.EnvGroup{}, store.ErrEnvGroupNameTaken
 	}
 	cur.Name, cur.EnvironmentID, cur.UpdatedAt = g.Name, g.EnvironmentID, g.UpdatedAt
+	cur.SyncHolds = slices.Clone(g.SyncHolds)
 	cur.ServiceLinks = slices.Clone(g.ServiceLinks)
 	if cur.ServiceLinks == nil {
 		cur.ServiceLinks = []string{}

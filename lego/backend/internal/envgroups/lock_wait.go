@@ -52,9 +52,9 @@ type lockWait struct {
 	gid     string
 	queue   *core.Turns
 	refusal error // the answer when the lock never comes free
-	// recheck, when set, repeats after a wait the checks the call passed
-	// before it: meanwhile its access may have been revoked, or the group
-	// moved or linked.
+	// recheck, when set, repeats after a wait, or on a group a sync holds, the
+	// checks the call passed before it: meanwhile its access may have been
+	// revoked, or the group moved, linked or held.
 	recheck groupCheck
 	until   time.Time // when the wait ends; zero while there was none
 }
@@ -80,7 +80,7 @@ func (w *lockWait) take(ctx context.Context, locked func() error) error {
 
 // admit is recheck on the row a call found under the lock.
 func (w *lockWait) admit(ctx context.Context, g store.EnvGroup) error {
-	if w.until.IsZero() || w.recheck == nil {
+	if w.recheck == nil || w.until.IsZero() && len(g.SyncHolds) == 0 {
 		return nil
 	}
 	return w.recheck(ctx, g)

@@ -211,7 +211,7 @@ func TestManagedBlueprintRegroupIsRecordedOnceAcrossARetry(t *testing.T) {
 
 			svc.Client, st.placing = base, nil
 			// The row alone is behind when the App has landed.
-			svc.EnvGroups = storedPlacements{st: st}
+			svc.EnvGroups = storedPlacements{EnvGroupApplier: newFakeEnvGroups(), st: st}
 			if _, err := svc.DeployStack(ctx, DeployRequest{OwnerID: "tea-a", Manifest: moved}); err != nil {
 				t.Fatalf("retry: %v", err)
 			}

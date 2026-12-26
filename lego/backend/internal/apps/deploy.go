@@ -227,8 +227,18 @@ type EnvGroupApplier interface {
 	// the apply's service writes are done (deployed: the services the apply
 	// already deployed, by public id); nil when nothing is owed (w4/633).
 	// entry is what a write into a protected environment places first, nil for
-	// nothing.
+	// nothing. A group it holds (EnvGroupEntry.Hold) stays held until
+	// ReleaseEnvGroups.
 	ApplyEnvGroup(ctx context.Context, name string, literals map[string]string, generates []string, entry *core.EnvGroupEntry) (roll func(ctx context.Context, deployed map[string]bool) error, err error)
+	// HoldEnvGroup holds the named group, whose variables the sync does not
+	// write, if its values are an Admin's now. A group that does not exist is
+	// left out.
+	HoldEnvGroup(ctx context.Context, name string, hold core.EnvGroupHold) error
+	// ReleaseEnvGroups ends, at the end of a sync of blueprintID, what its syncs
+	// hold of the groups in names and of those that link one of services.
+	// finished says that everything the sync writes has landed: a hold that no
+	// place or link has taken over stays otherwise.
+	ReleaseEnvGroups(ctx context.Context, blueprintID string, names, services []string, finished bool) error
 	// LinkedGroupNames is the names of the groups an existing App already links,
 	// in its link order (w8/m64). Group identity only; no values are read.
 	LinkedGroupNames(ctx context.Context, a *appv1alpha1.App) ([]string, error)
@@ -1127,7 +1137,7 @@ func (s *Service) listWorkspaceKeyValues(ctx context.Context, tenantID string) (
 // 8. Patch the services a fromService reference cycle left unresolved (deferred host slugs)
 // 9. Auto-register Blueprint row (enables subsequent sync operations)
 // 10. Stamp ownership only while the admitted (generation, run) claim still holds
-// 11. Apply the environment settings held until all of that was written (applyHeldControls)
+// 11. Release the env groups held for their links (releaseStackGroups) and apply the environment settings held until all of that was written (applyHeldControls)
 func (s *Service) deployParsedStack(ctx context.Context, req DeployRequest, st parsedStack, snap *workspaceSnapshot) (res StackResult, err error) {
 	// Every resource created below inherits the Blueprint attribution (w5/m97).
 	// Keyed on the request rather than set by each caller because this is the
@@ -1271,7 +1281,11 @@ func (s *Service) deployParsedStack(ctx context.Context, req DeployRequest, st p
 	// leaves the groups that link it (linkedEnvGroupHold).
 	groupMoves := stackEnvGroupMoves(st.envGroups, assignments)
 	ctx = withBlueprintGroupMoves(ctx, groupMoves)
-	rolls, err := s.applyStackEnvGroups(ctx, st, envGroupRenames, assignments, snap, &res)
+	groupHolds, err := s.stackHeldGroups(ctx, st, manager, assignments, snap)
+	if err != nil {
+		return res, err
+	}
+	rolls, err := s.applyStackEnvGroups(ctx, st, envGroupRenames, assignments, groupHolds, snap, &res)
 	// Each service as its own write left it, by manifest name.
 	serviceApps := make(map[string]*appv1alpha1.App, len(st.services))
 	written := false // set at the end alone: a panic runs the deferred steps too
@@ -1279,10 +1293,7 @@ func (s *Service) deployParsedStack(ctx context.Context, req DeployRequest, st p
 		if rollErr := rollStackEnvGroups(context.WithoutCancel(ctx), rolls, deployed); err == nil {
 			err = rollErr
 		}
-		if err == nil && written {
-			err = s.applyHeldControls(ctx, held)
-		}
-		if err != nil {
+		if err = s.endStackHolds(ctx, groupHolds, held, written, err); err != nil {
 			return
 		}
 		if len(rolls) > 0 {
@@ -1742,8 +1753,20 @@ func stackEnvGroupMoves(envGroups []parsedEnvGroup, assignments map[string]core.
 // linked service sits elsewhere, so moving the group first strands a sync
 // that moves both — the plan it approved promised the move. Variables written
 // for a protected environment go after what makes them an Admin's
-// (stackGroupEntry).
-func (s *Service) applyStackEnvGroups(ctx context.Context, st parsedStack, renames map[string]blueprintEnvGroupRename, assignments map[string]core.EnvironmentAssignment, snap *workspaceSnapshot, res *StackResult) (rolls []func(context.Context, map[string]bool) error, err error) {
+// (stackGroupEntry), and a group the file only links is held for the links to
+// come too (heldGroups).
+func (s *Service) applyStackEnvGroups(ctx context.Context, st parsedStack, renames map[string]blueprintEnvGroupRename, assignments map[string]core.EnvironmentAssignment, held heldGroups, snap *workspaceSnapshot, res *StackResult) (rolls []func(context.Context, map[string]bool) error, err error) {
+	for _, name := range slices.Sorted(maps.Keys(held.environments)) {
+		if _, declared := parsedBlueprintEnvGroup(st, name); declared {
+			continue
+		}
+		if err := requireDeployAuthority(ctx, s); err != nil {
+			return nil, err
+		}
+		if err := s.EnvGroups.HoldEnvGroup(ctx, name, held.hold(name)); err != nil {
+			return nil, fmt.Errorf("holding env group %q: %w", name, err)
+		}
+	}
 	envGroups := st.envGroups
 	if len(envGroups) == 0 {
 		return nil, nil // nothing declared — and the EnvGroups seam may not be wired
@@ -1764,7 +1787,7 @@ func (s *Service) applyStackEnvGroups(ctx context.Context, st parsedStack, renam
 		if !moveOnly {
 			tracker.start(ctx, BlueprintResourceEnvVarGroup, g.name)
 		}
-		entry, err := s.stackGroupEntry(ctx, g, assignments, entering)
+		entry, err := s.stackGroupEntry(ctx, g, assignments, entering, held)
 		var roll func(context.Context, map[string]bool) error
 		if err == nil {
 			roll, err = s.EnvGroups.ApplyEnvGroup(ctx, g.name, g.literals, g.generates, entry)

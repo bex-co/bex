@@ -106,6 +106,15 @@ func VariablesKept(err error) bool {
 		(coded.Code == CodeEnvironmentRestorationFailed || coded.Code == CodeEnvGroupRestorationFailed)
 }
 
+// EnvGroupHold is each protected environment that a sync of BlueprintID ("" for a
+// deploy of a file no Blueprint has) places an environment group in, or links it
+// to a service in. The group is held for them from before the sync's first write
+// of it until everything the sync writes has landed (w36/065).
+type EnvGroupHold struct {
+	BlueprintID    string
+	EnvironmentIDs []string
+}
+
 // EnvGroupEntry is what a Blueprint sync places before it writes an environment
 // group's variables: they are those of a protected environment that the group,
 // or a service it links, is on its way into.
@@ -113,6 +122,9 @@ type EnvGroupEntry struct {
 	// EnvironmentID is that environment for the group itself, "" when the sync
 	// leaves it in none that is protected.
 	EnvironmentID string
+	// Hold gives the group the protection of these environments first, until
+	// the sync releases it.
+	Hold EnvGroupHold
 	// Services places the services that link the group and enter one with it. It
 	// runs only when there are variables to write, and leave takes it back when
 	// they are refused. nil places none.

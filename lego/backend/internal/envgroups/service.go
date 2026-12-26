@@ -278,6 +278,8 @@ type EnvGroupView struct {
 	// a content read that lags or fails right after the create must not turn
 	// the response's values blank. Never serialized; reads leave it nil.
 	writtenContents *groupContents
+	// syncHolds are the row's, for valuesWithheld.
+	syncHolds []store.EnvGroupSyncHold
 }
 
 // --- OpenBao paths + materialized Secret names ---------------------------------
@@ -2290,7 +2292,9 @@ func GroupPlacements(s *Service) func(ctx context.Context) (map[string]string, e
 // roll is nil when nothing is owed.
 //
 // entry, when set, is placed before the variables are written (enterFirst), and
-// a group the sync creates is created there.
+// a group the sync creates is created there. A group whose variables stay as
+// they are, but are an Admin's now, stays so for the rest of the sync
+// (holdGroup).
 func (s *Service) ApplyEnvGroup(ctx context.Context, name string, literals map[string]string, generates []string, entry *core.EnvGroupEntry) (roll func(ctx context.Context, deployed map[string]bool) error, err error) {
 	if err := s.Authorize(ctx, core.RelCanCreate); err != nil {
 		return nil, err
@@ -2302,6 +2306,9 @@ func (s *Service) ApplyEnvGroup(ctx context.Context, name string, literals map[s
 	if name == "" {
 		return nil, fmt.Errorf("%w: env group name is required", core.ErrBadRequest)
 	}
+	if entry == nil {
+		entry = &core.EnvGroupEntry{}
+	}
 	g, found, err := s.findGroupByName(ctx, name)
 	if err != nil {
 		return nil, err
@@ -2311,11 +2318,7 @@ func (s *Service) ApplyEnvGroup(ctx context.Context, name string, literals map[s
 		if !ok {
 			return nil, core.ErrForbidden
 		}
-		environmentID := ""
-		if entry != nil {
-			environmentID = entry.EnvironmentID
-		}
-		if err := s.validateEnvironment(ctx, environmentID, workspace); err != nil {
+		if err := s.validateEnvironment(ctx, entry.EnvironmentID, workspace); err != nil {
 			return nil, err
 		}
 		if err := s.envGroupQuota(ctx, workspace); err != nil {
@@ -2336,7 +2339,8 @@ func (s *Service) ApplyEnvGroup(ctx context.Context, name string, literals map[s
 		// No services to link on a Blueprint-minted group, so nothing can be
 		// auto-deploy-gated here.
 		_, _, err = s.persistCreate(ctx, store.EnvGroup{
-			ID: id.New(id.EnvGroup), TenantID: workspace, Name: name, EnvironmentID: environmentID, CreatedAt: now, UpdatedAt: now,
+			ID: id.New(id.EnvGroup), TenantID: workspace, Name: name, CreatedAt: now, UpdatedAt: now,
+			EnvironmentID: entry.EnvironmentID, SyncHolds: addHolds(nil, entry.Hold),
 		}, env, map[string]string{}, nil)
 		return nil, err
 	}
@@ -2348,8 +2352,11 @@ func (s *Service) ApplyEnvGroup(ctx context.Context, name string, literals map[s
 			return err
 		}
 		writes, err := blueprintVarWrites(env, literals, generates)
-		if err != nil || len(writes) == 0 {
+		if err != nil {
 			return err
+		}
+		if len(writes) == 0 {
+			return s.holdProtected(ctx, g, entry.Hold)
 		}
 		if err := s.requireValuesAdmin(ctx, g); err != nil {
 			return err
@@ -2381,19 +2388,28 @@ func (s *Service) ApplyEnvGroup(ctx context.Context, name string, literals map[s
 }
 
 // enterFirst makes g's variables an Admin's before a sync writes those of the
-// protected environment entry names: it places the services that take g with
-// them and, when none does and g is in no protected environment yet, g itself. A
-// group its services hold moves after them, as ever (SetGroupEnvironment). leave
-// takes back what enterFirst did, for variables that were refused.
+// protected environment entry names: it holds g (holdGroup), places the services
+// that take g with them and, when none does and g is in no protected environment
+// yet, g itself. A group its services hold moves after them, as ever
+// (SetGroupEnvironment). leave takes back what enterFirst did, for variables
+// that were refused.
 func (s *Service) enterFirst(ctx context.Context, g store.EnvGroup, entry *core.EnvGroupEntry) (leave func(), err error) {
-	leave = func() {}
-	if entry == nil {
-		return leave, nil
+	hold := entry.Hold
+	if entry.EnvironmentID != "" && g.EnvironmentID != entry.EnvironmentID {
+		hold.EnvironmentIDs = append(slices.Clone(hold.EnvironmentIDs), entry.EnvironmentID)
 	}
+	unhold, err := s.holdGroup(ctx, g, hold)
+	if err != nil {
+		return nil, err
+	}
+	leave = unhold
 	if entry.Services != nil {
-		if leave, err = entry.Services(ctx); err != nil {
+		servicesLeave, err := entry.Services(ctx)
+		if err != nil {
+			unhold()
 			return nil, err
 		}
+		leave = func() { servicesLeave(); unhold() }
 	}
 	if entry.EnvironmentID == "" || g.EnvironmentID == entry.EnvironmentID {
 		return leave, nil
@@ -2412,6 +2428,7 @@ func (s *Service) enterFirst(ctx context.Context, g store.EnvGroup, entry *core.
 	}
 	// No service was placed: the group would be protected by its link.
 	return func() {
+		defer unhold()
 		ctx, cancel := groupCleanupContext(ctx)
 		defer cancel()
 		if err := s.returnGroup(ctx, g, entry.EnvironmentID); err != nil {
@@ -2718,6 +2735,7 @@ func baseView(g store.EnvGroup) EnvGroupView {
 		ID: g.ID, Name: g.Name, OwnerID: g.TenantID, EnvironmentID: id.EnvironmentPublicID(g.EnvironmentID),
 		ServiceLinks: links, CreatedAt: timestamp(g.CreatedAt), UpdatedAt: timestamp(g.UpdatedAt),
 		EnvVars: []EnvVarView{}, SecretFiles: []SecretFileView{},
+		syncHolds: g.SyncHolds,
 	}
 }
 

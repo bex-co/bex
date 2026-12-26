@@ -83,8 +83,9 @@ func newAddedGroupStack(t *testing.T) addedGroupStack {
 	kv := newMemKV()
 	groups := &envgroups.Service{
 		Base: svc.Base, Store: kv, Groups: envgroupstest.New(), Environments: st, Rollout: &rollout.Tracker{Store: st},
-		ServiceEnvironment: st.serviceEnvironment,
+		ServiceEnvironment: st.serviceEnvironment, Protection: groupingProtection{st},
 	}
+	svc.EnvironmentProtection = groups.Protection
 	svc.EnvGroups = groups
 	svc.EnvGroupWritesOwed = envgroups.GroupWritesOwed(groups)
 	svc.EnvGroupPlacements = envgroups.GroupPlacements(groups)
@@ -222,6 +223,7 @@ const (
     healthCheckPath: /old.js
 `
 	addsShared    = "    envVars: [{fromGroup: shared}]\n"
+	protects      = "permissions: {protection: enabled}\n"
 	declareShared = "envVarGroups:\n  - name: shared\n    envVars: [{key: LOG_LEVEL, value: info}]\n"
 )
 
@@ -294,6 +296,14 @@ func TestABlueprintSyncThatChangesAServiceDeploysItOnceWithTheGroupItAdds(t *tes
 			setup:  sharedInStaging,
 			after:  groupedResources(declareShared+changed(addedGroupImage), "", ""),
 		},
+		"a changed group in none and a service in a protected environment": {
+			before: groupedResources(protects+addedGroupImage, "shop", "production"),
+			after:  groupedResources(protects+changed(addedGroupImage), "shop", "production") + declareShared,
+		},
+		"the same, Auto-Deploy off": {
+			before: groupedResources(protects+gated, "shop", "production"),
+			after:  groupedResources(protects+changed(gated), "shop", "production") + declareShared,
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := newAddedGroupStack(t)
@@ -314,6 +324,21 @@ func TestABlueprintSyncThatChangesAServiceDeploysItOnceWithTheGroupItAdds(t *tes
 			}
 		})
 	}
+}
+
+// noEnvGroups is the env-groups service of an install without them.
+type noEnvGroups struct{ *fakeEnvGroups }
+
+func (noEnvGroups) ReleaseEnvGroups(context.Context, string, []string, []string, bool) error {
+	return core.ErrSecretsUnavailable
+}
+
+// A sync of a file with no env group succeeds on an install that has none.
+func TestABlueprintSyncNeedsNoEnvGroups(t *testing.T) {
+	s := newAddedGroupStack(t)
+	s.svc.EnvGroups = noEnvGroups{newFakeEnvGroups()}
+	s.sync(t, addedGroupImage)
+	s.sync(t, strings.Replace(addedGroupImage, "old.js", "new.js", 1))
 }
 
 // A sync that adds an env group and changes nothing else on the service still

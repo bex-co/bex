@@ -53,12 +53,21 @@ type EnvGroup struct {
 	Name          string
 	EnvironmentID string // storage id ("env-…"); "" for a workspace-scoped group
 	ServiceLinks  []string
+	SyncHolds     []EnvGroupSyncHold
 	EnvKeys       []string
 	FileNames     []string
 	CreatedAt     time.Time
 	UpdatedAt     time.Time
 	MetaVersion   int64
 	Content       EnvGroupContent
+}
+
+// EnvGroupSyncHold is a protected environment that a Blueprint sync places a
+// group in, or links it to a service in, until everything the sync writes has
+// landed (w36/065).
+type EnvGroupSyncHold struct {
+	BlueprintID   string `json:"blueprintId"` // "" for a deploy of a file no Blueprint has
+	EnvironmentID string `json:"environmentId"`
 }
 
 // EnvGroupContent is the coordination state of the group's content: which
@@ -99,7 +108,7 @@ type EnvGroupCommit struct {
 	UpdatedAt time.Time
 }
 
-const envGroupColumns = `id, tenant_id, name, COALESCE(environment_id, ''), service_links, env_keys, file_names,
+const envGroupColumns = `id, tenant_id, name, COALESCE(environment_id, ''), service_links, sync_holds, env_keys, file_names,
 	created_at, updated_at, meta_version, content_state, content_generation, content_version,
 	op_id, op_kind, op_phase, op_lease_until, op_env_changed, op_files_changed`
 
@@ -109,7 +118,7 @@ func scanEnvGroup(row pgx.Row) (EnvGroup, error) {
 	var opID, opKind, opPhase *string
 	var opLease *time.Time
 	var envChanged, filesChanged bool
-	err := row.Scan(&g.ID, &g.TenantID, &g.Name, &g.EnvironmentID, &g.ServiceLinks, &g.EnvKeys, &g.FileNames,
+	err := row.Scan(&g.ID, &g.TenantID, &g.Name, &g.EnvironmentID, &g.ServiceLinks, &g.SyncHolds, &g.EnvKeys, &g.FileNames,
 		&g.CreatedAt, &g.UpdatedAt, &g.MetaVersion, &g.Content.State, &generation, &g.Content.Version,
 		&opID, &opKind, &opPhase, &opLease, &envChanged, &filesChanged)
 	if err != nil {
@@ -136,9 +145,9 @@ func classifyEnvGroup(err error) error {
 	return classify("environment group", err)
 }
 
-func nonNil(list []string) []string {
+func nonNil[T any](list []T) []T {
 	if list == nil {
-		return []string{}
+		return []T{}
 	}
 	return list
 }
@@ -148,11 +157,11 @@ func nonNil(list []string) []string {
 func (s *PGStore) InsertEnvGroup(ctx context.Context, g EnvGroup) (EnvGroup, error) {
 	generation := max(g.Content.Generation, 1)
 	return scanEnvGroup(s.envGroupQuery(ctx).QueryRow(ctx, `INSERT INTO env_groups
-		(id, tenant_id, name, environment_id, service_links, env_keys, file_names, created_at, updated_at, content_generation)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+		(id, tenant_id, name, environment_id, service_links, env_keys, file_names, created_at, updated_at, content_generation, sync_holds)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
 		RETURNING `+envGroupColumns,
 		g.ID, g.TenantID, g.Name, nullIfEmpty(g.EnvironmentID), nonNil(g.ServiceLinks), nonNil(g.EnvKeys), nonNil(g.FileNames),
-		g.CreatedAt, g.UpdatedAt, int64(generation)))
+		g.CreatedAt, g.UpdatedAt, int64(generation), nonNil(g.SyncHolds)))
 }
 
 // GetEnvGroup returns one group, or ErrNotFound.
@@ -192,16 +201,17 @@ func (s *PGStore) EnvGroupNameTaken(ctx context.Context, tenantID, name string) 
 	return taken, err
 }
 
-// UpdateEnvGroupMeta writes g's name, Environment, links and updated_at if the
-// row still carries g.MetaVersion, and returns the new row. A moved version is
+// UpdateEnvGroupMeta writes g's name, Environment, links, sync holds and
+// updated_at if the row still carries g.MetaVersion, and returns the new row. A
+// moved version is
 // ErrEnvGroupChanged, a missing row ErrNotFound, a taken name
 // ErrEnvGroupNameTaken.
 func (s *PGStore) UpdateEnvGroupMeta(ctx context.Context, g EnvGroup) (EnvGroup, error) {
 	updated, err := scanEnvGroup(s.envGroupQuery(ctx).QueryRow(ctx, `UPDATE env_groups
-		SET name = $3, environment_id = $4, service_links = $5, updated_at = $6, meta_version = meta_version + 1
+		SET name = $3, environment_id = $4, service_links = $5, updated_at = $6, sync_holds = $7, meta_version = meta_version + 1
 		WHERE id = $1 AND meta_version = $2
 		RETURNING `+envGroupColumns,
-		g.ID, g.MetaVersion, g.Name, nullIfEmpty(g.EnvironmentID), nonNil(g.ServiceLinks), g.UpdatedAt))
+		g.ID, g.MetaVersion, g.Name, nullIfEmpty(g.EnvironmentID), nonNil(g.ServiceLinks), g.UpdatedAt, nonNil(g.SyncHolds)))
 	return updated, s.envGroupCAS(ctx, g.ID, err)
 }
 

@@ -53,7 +53,8 @@ func (s *Service) requireGroupAdmin(ctx context.Context, g store.EnvGroup, verb 
 // requireValuesAdmin is what viewing or changing g's variables and secret files
 // asks. The services g links run with them, so they are an Admin's when any of
 // those is in a protected environment, whatever g's own scope
-// (docs/ADR032-environments.md).
+// (docs/ADR032-environments.md). So do the services a Blueprint sync is linking
+// to it (store.EnvGroup.SyncHolds).
 func (s *Service) requireValuesAdmin(ctx context.Context, g store.EnvGroup) error {
 	if err := s.requireGroupAdmin(ctx, g, core.VerbEnvironmentVariables); err != nil {
 		return err
@@ -66,7 +67,7 @@ func (s *Service) requireValuesAdmin(ctx context.Context, g store.EnvGroup) erro
 // or deleting it, changes that service's environment variables and rolls it,
 // as UnlinkService does (w31/161).
 func (s *Service) requireLinkedServicesAdmin(ctx context.Context, g store.EnvGroup) error {
-	if len(g.ServiceLinks) == 0 || core.BlueprintSync(ctx) {
+	if len(g.ServiceLinks) == 0 && len(g.SyncHolds) == 0 || core.BlueprintSync(ctx) {
 		return nil
 	}
 	// The role first: an Admin's call then looks up none of the services.
@@ -82,13 +83,39 @@ func (s *Service) requireLinkedServicesAdmin(ctx context.Context, g store.EnvGro
 }
 
 // protectedLinkEnvironment is the protected environment, other than g's own,
-// of the first live service g links that is in one; "" when none is. A deleted
-// service is skipped, and any other failed read is an error, never "none".
-func (s *Service) protectedLinkEnvironment(ctx context.Context, g store.EnvGroup) (string, error) {
-	if s.Client == nil {
-		return "", nil
-	}
+// that a Blueprint sync holds g for, or else that of the first live service g
+// links that is in one; "" when there is none. A deleted service is skipped, and
+// any other failed read is an error, never "none".
+func (s *Service) protectedLinkEnvironment(ctx context.Context, g store.EnvGroup) (found string, err error) {
 	checked := map[string]bool{"": true, g.EnvironmentID: true}
+	protected := func(environmentID string) (bool, error) {
+		if checked[environmentID] {
+			return false, nil
+		}
+		checked[environmentID] = true
+		protected, err := core.EnvironmentProtected(ctx, s.Protection, environmentID)
+		if err != nil || !protected {
+			return false, err
+		}
+		found = environmentID
+		return true, nil
+	}
+	for _, hold := range g.SyncHolds {
+		if done, err := protected(hold.EnvironmentID); err != nil || done {
+			return found, err
+		}
+	}
+	_, err = s.anyLinkedEnvironment(ctx, g, protected)
+	return found, err
+}
+
+// anyLinkedEnvironment reports whether is holds of the environment of a live
+// service g links ("" for none), asked of one after the other. A deleted service
+// is skipped, and any other failed read is an error.
+func (s *Service) anyLinkedEnvironment(ctx context.Context, g store.EnvGroup, is func(environmentID string) (bool, error)) (bool, error) {
+	if s.Client == nil {
+		return false, nil
+	}
 	appCtx := core.WithBuildSources(core.WithWorkspace(ctx, g.TenantID))
 	for _, svc := range g.ServiceLinks {
 		a, err := s.GetApp(appCtx, core.RelCanView, svc)
@@ -96,25 +123,17 @@ func (s *Service) protectedLinkEnvironment(ctx context.Context, g store.EnvGroup
 			continue
 		}
 		if err != nil {
-			return "", err
+			return false, err
 		}
 		environmentID, err := s.serviceEnvironment(ctx, a)
 		if err != nil {
-			return "", err
+			return false, err
 		}
-		if checked[environmentID] {
-			continue
-		}
-		checked[environmentID] = true
-		protected, err := core.EnvironmentProtected(ctx, s.Protection, environmentID)
-		if err != nil {
-			return "", err
-		}
-		if protected {
-			return environmentID, nil
+		if found, err := is(environmentID); err != nil || found {
+			return found, err
 		}
 	}
-	return "", nil
+	return false, nil
 }
 
 // valuesProtected is requireValuesAdmin's condition: whether g's own
@@ -155,6 +174,7 @@ func (s *Service) valuesWithheld(ctx context.Context, g renderEnvGroup) bool {
 	// stored ids, not the rendered ones.
 	protected, err := s.valuesProtected(ctx, store.EnvGroup{
 		TenantID: g.OwnerID, EnvironmentID: id.EnvironmentStorageID(g.EnvironmentID), ServiceLinks: g.EnvGroupView.ServiceLinks,
+		SyncHolds: g.syncHolds,
 	})
 	return err == nil && protected
 }

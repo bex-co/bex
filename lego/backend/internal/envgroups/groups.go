@@ -115,7 +115,7 @@ func (s *Service) mutateGroup(ctx context.Context, gid string, mutate func(cur *
 			return store.EnvGroup{}, groupErr(err)
 		}
 		next := cur
-		next.ServiceLinks = slices.Clone(cur.ServiceLinks)
+		next.ServiceLinks, next.SyncHolds = slices.Clone(cur.ServiceLinks), slices.Clone(cur.SyncHolds)
 		if err := mutate(&next); errors.Is(err, errMetaUnchanged) {
 			return cur, nil
 		} else if err != nil {

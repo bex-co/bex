@@ -231,9 +231,9 @@ func (s *Service) stackServicesEntering(ctx context.Context, st parsedStack, ass
 // its services are in: where the sync takes one of these into a protected
 // environment, its row goes there first, as it does before the service's own
 // settings are written (moveStackService). The group follows its services, or
-// goes first when none holds it.
-func (s *Service) stackGroupEntry(ctx context.Context, g parsedEnvGroup, assignments map[string]core.EnvironmentAssignment, entering []*enteringService) (*core.EnvGroupEntry, error) {
-	var entry core.EnvGroupEntry
+// goes first when none holds it. held is what the group is held for meanwhile.
+func (s *Service) stackGroupEntry(ctx context.Context, g parsedEnvGroup, assignments map[string]core.EnvironmentAssignment, entering []*enteringService, held heldGroups) (*core.EnvGroupEntry, error) {
+	entry := core.EnvGroupEntry{Hold: held.hold(g.name)}
 	if g.grouping != "" {
 		target := assignments[g.grouping].ID
 		protected, err := core.EnvironmentProtected(ctx, s.environmentProtectionStore(), target)
