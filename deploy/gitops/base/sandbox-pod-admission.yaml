@@ -144,11 +144,12 @@ spec:
           object.metadata.?labels['bex.co/agent-session'].orValue('') == oldObject.metadata.?labels['bex.co/agent-session'].orValue('') &&
           object.metadata.?labels['bex.co/agent-repository'].orValue('') == oldObject.metadata.?labels['bex.co/agent-repository'].orValue('') &&
           object.metadata.?labels['bex.co/agent-branch'].orValue('') == oldObject.metadata.?labels['bex.co/agent-branch'].orValue('') &&
+          object.metadata.?labels['bex.co/agent-dispatch-turn'].orValue('') == oldObject.metadata.?labels['bex.co/agent-dispatch-turn'].orValue('') &&
           object.metadata.?labels['bex.co/egress'].orValue('') == oldObject.metadata.?labels['bex.co/egress'].orValue('') &&
           object.metadata.?labels['bex.co/sandbox-https'].orValue('') == oldObject.metadata.?labels['bex.co/sandbox-https'].orValue('') &&
           object.metadata.?labels['bex.co/execd'].orValue('') == oldObject.metadata.?labels['bex.co/execd'].orValue('')))
       reason: Forbidden
-      message: sandbox Pod identity, egress and execd labels (bex.co/sandbox-group, bex.co/sandbox-id, bex.co/workspace, bex.co/agent-session, bex.co/agent-repository, bex.co/agent-branch, bex.co/egress, bex.co/sandbox-https, bex.co/execd) must be valid at CREATE, exclude agent-session Pods from sandbox-group, and remain strictly immutable on UPDATE
+      message: sandbox Pod identity, egress and execd labels (bex.co/sandbox-group, bex.co/sandbox-id, bex.co/workspace, bex.co/agent-session, bex.co/agent-repository, bex.co/agent-branch, bex.co/agent-dispatch-turn, bex.co/egress, bex.co/sandbox-https, bex.co/execd) must be valid at CREATE, exclude agent-session Pods from sandbox-group, and remain strictly immutable on UPDATE
     # w6/m888 (ADR104 § Shared filesystems): a sandbox Pod mounts no host
     # path, no inline network or CSI volume, and no claim but its own
     # namespace's shared-filesystems claim, and only shared filesystems'

@@ -470,6 +470,7 @@ for required_guard in \
   "object.metadata.?labels['bex.co/agent-session'].orValue('') == oldObject.metadata.?labels['bex.co/agent-session'].orValue('')" \
   "object.metadata.?labels['bex.co/agent-repository'].orValue('') == oldObject.metadata.?labels['bex.co/agent-repository'].orValue('')" \
   "object.metadata.?labels['bex.co/agent-branch'].orValue('') == oldObject.metadata.?labels['bex.co/agent-branch'].orValue('')" \
+  "object.metadata.?labels['bex.co/agent-dispatch-turn'].orValue('') == oldObject.metadata.?labels['bex.co/agent-dispatch-turn'].orValue('')" \
   "object.metadata.?labels['bex.co/egress'].orValue('') == oldObject.metadata.?labels['bex.co/egress'].orValue('')" \
   "object.metadata.?labels['bex.co/execd'].orValue('') == oldObject.metadata.?labels['bex.co/execd'].orValue('')" \
   "(has(v.persistentVolumeClaim) && v.persistentVolumeClaim.claimName == 'shared-filesystems'))" \

@@ -214,12 +214,13 @@ var _ = Describe("Sandbox Pod admission labels", func() {
 		}
 	})
 
-	// bex-api stamps an agent session's repository and branch digests as it
-	// creates the sandbox (agentsession.BindingLabels), none for a session
-	// without a repository, and the Pod keeps them for life.
-	It("keeps the repository and branch labels an agent session's Pod was created with", func() {
+	// bex-api stamps an agent session's repository and branch digests
+	// (agentsession.BindingLabels), none for a session without a repository,
+	// and the turn it dispatches as it creates the sandbox, and the Pod keeps
+	// them for life: another turn's Pod is another create.
+	It("keeps the repository, branch and dispatch turn labels an agent session's Pod was created with", func() {
 		admin := sandboxPodAdmission()
-		keys := []string{"bex.co/agent-repository", "bex.co/agent-branch"}
+		keys := []string{"bex.co/agent-repository", "bex.co/agent-branch", "bex.co/agent-dispatch-turn"}
 		sessionPod := func(labels map[string]string) *corev1.Pod {
 			p := admissionSandboxPod(nil, nil, nil)
 			p.Labels[appv1alpha1.LabelAgentSession] = "ags-cph1rs3idesc73a2b2mg"
@@ -227,7 +228,7 @@ var _ = Describe("Sandbox Pod admission labels", func() {
 			Expect(admin.Create(ctx, p)).To(Succeed(), "an agent session's Pod with %v", labels)
 			return p
 		}
-		bound := sessionPod(map[string]string{keys[0]: "repository-digest", keys[1]: "branch-digest"})
+		bound := sessionPod(map[string]string{keys[0]: "repository-digest", keys[1]: "branch-digest", keys[2]: "1"})
 		unbound := sessionPod(nil)
 		for _, key := range keys {
 			for name, c := range map[string]struct {
