@@ -178,6 +178,7 @@ func (m *moveSync) group() (state groupState) {
 // is stopped anywhere leaves it so that the same holds, and the next one
 // finishes the move.
 func TestASyncMovesAGroupWithItsVariablesPG(t *testing.T) {
+	ownerGuardPG(t) // without a database every subtest skips, and none writes
 	const protected = "        permissions: {protection: enabled}\n"
 	group := func(name, value string) string {
 		return "envVarGroups: [{name: " + name + ", envVars: [{key: KEY, value: " + value + "}]}]\n"
