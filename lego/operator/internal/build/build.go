@@ -270,8 +270,9 @@ const monotonicNowCommand = `if [ -r /proc/uptime ] && read -r bex_up _ < /proc/
 // output, so there the narration waits for the install's last line,
 // nativeStaticInstallDone, which the log never shows (w8-routine/468); a step
 // that ends or fails first prints it then. An install that ends the build
-// prints nativeStaticInstallFailed instead, and the log names the install's
-// exit, never the command, which did not run (w41/m13). Since the log is no
+// prints nativeStaticInstallFailed instead, and the log ends with the
+// manager's output, as Render's does, never naming the command, which did
+// not run (w41/m13, w41/027). Since the log is no
 // longer the transcript, bex_run writes the transcript's tail to the
 // termination message, which the failure reason and the platform-fetch
 // classification read (failureDetail). The command reaches the filter through
@@ -470,10 +471,9 @@ bex_display() {
         code = substr(line, RSTART + 11, RLENGTH - 11)
       }
       if (n == step && installfailed) {
-        # The install ended the build before its command ran (w41/m13).
-        printf "error: ` + nativeStaticInstallVerdict + `\n", code
+        # The install ended the build before its command ran (w41/m13), and
+        # its output ends the log, as on Render (w41/027).
         failed = 1
-        fflush()
         next
       }
       if (n == step) {

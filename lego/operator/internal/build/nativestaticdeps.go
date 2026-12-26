@@ -41,15 +41,17 @@ const (
 	// filter drops it, and so does a failure's summary.
 	nativeStaticInstallDone = "bex-install-deps-done"
 	// nativeStaticInstallFailed is the line the step prints last instead
-	// when an install that ends the build fails, so the filter and the
+	// when an install fails and so ends the build, so the filter and the
 	// failure's summary name the install, not the build command, that never
 	// ran (w41/m13). Both drop it.
 	nativeStaticInstallFailed = "bex-install-deps-failed"
 	// nativeStaticInstallEnv tells the filter that the build's command step
 	// carries the install, so it waits for nativeStaticInstallDone.
 	nativeStaticInstallEnv = "BEX_BUILD_INSTALLS_DEPS"
-	// nativeStaticInstallVerdict is the verdict on an install that ended the
-	// build, a format of its exit code, in the log and the failure reason.
+	// nativeStaticInstallVerdict is the failure reason's verdict on an
+	// install that ended the build, a format of its exit code. The log does
+	// not print it: Render's goes from the manager's error to `==> Build
+	// failed 😞` (w41/027).
 	nativeStaticInstallVerdict = "dependency installation exited with code %s. Set SKIP_INSTALL_DEPS=true to install dependencies in the build command instead"
 )
 
@@ -72,12 +74,12 @@ const (
 // install` from the Ruby the resolve phase adds for it (w8/m105), as Render's
 // Jekyll quickstart builds with a bare `bundle exec jekyll build`.
 //
-// A failed pnpm or Yarn install ends the build, as Render's does (w41/m13):
-// its exit status is the step's and its last line nativeStaticInstallFailed.
-// A failed npm or Bundler install, which no Render log yet shows, is
-// announced, and the authored command runs as it did before automatic
-// installs. Only this step's processes gain the image's tool directories
-// after the service's PATH; the authored command keeps its PATH exactly.
+// A failed install ends the build before the authored command, as Render's
+// does (pnpm and Yarn since w41/m13, npm and Bundler since w41/027): its exit
+// status is the step's and its last line nativeStaticInstallFailed, so a
+// Gemfile beside a project whose install failed is not installed. Only this
+// step's processes gain the image's tool directories after the service's
+// PATH; the authored command keeps its PATH exactly.
 //
 // Each install opens with Render's line for its manager (w6/m786):
 // `==> Installing dependencies with npm...` (Anaxagorius/S.I.R.E.#24, 2026),
@@ -98,12 +100,8 @@ run_install() {
   PATH=$tools "$@"
   local status=$?
   [ "$status" -eq 0 ] && return
-  case $manager in
-    pnpm | Yarn)
-      trap 'echo ` + nativeStaticInstallFailed + `' EXIT
-      exit "$status" ;;
-  esac
-  echo "==> Automatic dependency installation failed (exit $status); running the build command anyway. Set SKIP_INSTALL_DEPS=true to install in the build command instead"
+  trap 'echo ` + nativeStaticInstallFailed + `' EXIT
+  exit "$status"
 }
 javascript() {
   local signals= managers= yarn_declared= manifest head
