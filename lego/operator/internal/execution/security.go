@@ -19,7 +19,12 @@ limitations under the License.
 package execution
 
 import (
+	"context"
+
 	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	logf "sigs.k8s.io/controller-runtime/pkg/log"
 
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
@@ -111,6 +116,22 @@ const (
 	LabelProtectedFromTenantMount = appv1alpha1.LabelProtectedFromTenantMount
 	ProtectedFromTenantMount      = appv1alpha1.ProtectedFromTenantMount
 )
+
+// ProtectFromTenantMount adds LabelProtectedFromTenantMount to an existing
+// Secret that lacks it, and writes nothing else. A failure is logged and not
+// returned: the label only hardens the mount refusal, so it never holds up
+// what the Secret is for, and the next pass tries again.
+func ProtectFromTenantMount(ctx context.Context, c client.Client, secret *corev1.Secret) {
+	if secret.Labels[LabelProtectedFromTenantMount] == ProtectedFromTenantMount {
+		return
+	}
+	before := client.MergeFrom(secret.DeepCopy())
+	metav1.SetMetaDataLabel(&secret.ObjectMeta, LabelProtectedFromTenantMount, ProtectedFromTenantMount)
+	if err := c.Patch(ctx, secret, before); err != nil {
+		logf.FromContext(ctx).Error(err, "labelling a Secret protected from tenant mounts failed; continuing",
+			"namespace", secret.Namespace, "secret", secret.Name)
+	}
+}
 
 // PodLabels returns the common labels that let logging, admission, and network
 // policy select every execution variant consistently. Extra mechanism-specific

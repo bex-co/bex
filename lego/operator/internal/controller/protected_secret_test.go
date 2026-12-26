@@ -23,17 +23,21 @@ import (
 	"strings"
 	"testing"
 
+	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/equality"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	"github.com/bex-co/bex/lego/operator/internal/execution"
 	"github.com/bex-co/bex/lego/operator/internal/publish"
+	"github.com/bex-co/bex/lego/types/tiers"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
@@ -187,6 +191,112 @@ func TestRejectConfiguredOperationalSecretNames(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// TestMintedOperationalSecretsAreProtected: the Secrets the operator mints for
+// an encrypted volume and for a database's monitoring carry the label from
+// their creation. One from before that gains it on the next pass, with
+// everything else as it was, and a settled one is not written again.
+func TestMintedOperationalSecretsAreProtected(t *testing.T) {
+	const namespace = "tea-a"
+	ctx := context.Background()
+	scheme := protectedSecretScheme(t)
+	disk := diskApp("srv-disk", &appv1alpha1.DiskSpec{Name: "data", MountPath: "/var/data", SizeGB: 1})
+	disk.Namespace, disk.UID = namespace, "uid-disk"
+	claim := cnpgClaim("dpg-a", "1", testLUKSClass)
+	claim.Namespace = namespace
+	kv := &appv1alpha1.KeyValue{ObjectMeta: metav1.ObjectMeta{Name: "red-a", Namespace: namespace, UID: "uid-kv"}}
+	starter, _ := tiers.Valkey.ByID("starter")
+	db := &appv1alpha1.Database{
+		ObjectMeta: metav1.ObjectMeta{Name: "dpg-a", Namespace: namespace, UID: "uid-db"},
+		Spec:       appv1alpha1.DatabaseSpec{Datadog: &appv1alpha1.DatabaseDatadog{Site: "US1", APIKeySecretName: "dpg-a-datadog-0011223344556677"}},
+	}
+
+	for name, tc := range map[string]struct {
+		secret string
+		mint   func(client.Client) error
+	}{
+		"service disk passphrase": {diskLUKSSecretName(disk.Name), func(cl client.Client) error {
+			return (&AppReconciler{Client: cl, BuildClient: cl, Scheme: scheme}).ensureDiskPassphrase(ctx, disk)
+		}},
+		"Postgres volume passphrase": {volumeLUKSSecretName(claim.Name), func(cl client.Client) error {
+			return reconcileVolumeKey(t, &DatastoreVolumeKeyReconciler{Client: cl, StorageClass: testLUKSClass}, claim)
+		}},
+		"Key Value volume passphrase": {volumeLUKSSecretName(keyValuePVCName(kv.Name)), func(cl client.Client) error {
+			sts := &appsv1.StatefulSet{ObjectMeta: metav1.ObjectMeta{Name: kv.Name, Namespace: namespace}}
+			return (&KeyValueReconciler{Client: cl, Scheme: scheme}).ensureKeyValueVolumeKey(ctx, kv, sts, starter)
+		}},
+		"Datadog agent": {appv1alpha1.DatadogAgentSecretName(db.Name), func(cl client.Client) error {
+			return (&DatabaseReconciler{Client: cl, Scheme: scheme}).reconcileDatadogAgentSecret(ctx, db, nil)
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(claim.DeepCopy()).Build()
+			r := &AppReconciler{Client: cl, BuildClient: cl}
+			pass := func() *corev1.Secret {
+				t.Helper()
+				if err := tc.mint(cl); err != nil {
+					t.Fatal(err)
+				}
+				secret := &corev1.Secret{}
+				if err := cl.Get(ctx, client.ObjectKey{Namespace: namespace, Name: tc.secret}, secret); err != nil {
+					t.Fatal(err)
+				}
+				for field, mutate := range secretMountFields {
+					app := &appv1alpha1.App{ObjectMeta: metav1.ObjectMeta{Name: "web", Namespace: namespace, UID: "uid-web"}}
+					mutate(app, tc.secret)
+					if err := r.rejectProtectedSecretRefs(ctx, app); !errors.Is(err, errProtectedSecretRef) {
+						t.Fatalf("a service naming it through %s = %v, want a refusal", field, err)
+					}
+				}
+				return secret
+			}
+
+			minted := pass()
+			unlabelled := minted.DeepCopy()
+			delete(unlabelled.Labels, execution.LabelProtectedFromTenantMount)
+			if err := cl.Update(ctx, unlabelled); err != nil {
+				t.Fatal(err)
+			}
+			labelled := pass()
+			settled := pass()
+			if settled.ResourceVersion != labelled.ResourceVersion {
+				t.Fatal("a pass over a labelled Secret wrote it again")
+			}
+			labelled.ResourceVersion = minted.ResourceVersion
+			if !equality.Semantic.DeepEqual(labelled, minted) {
+				t.Fatal("adding the label changed something else in the Secret")
+			}
+		})
+	}
+
+	// The service whose disk it is names no passphrase Secret: it stays accepted.
+	if err := (&AppReconciler{}).rejectProtectedSecretRefs(ctx, disk); err != nil {
+		t.Fatalf("a service with an encrypted disk was refused: %v", err)
+	}
+}
+
+// TestVolumePassphraseOutlivesARefusedLabel: the label only hardens the mount
+// refusal, so a write of it that fails never holds up the volume.
+func TestVolumePassphraseOutlivesARefusedLabel(t *testing.T) {
+	scheme := protectedSecretScheme(t)
+	claim := cnpgClaim("dpg-a", "1", testLUKSClass)
+	existing := &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{
+			Name: volumeLUKSSecretName(claim.Name), Namespace: claim.Namespace,
+			OwnerReferences: []metav1.OwnerReference{claimOwnerReference(claim)},
+		},
+		Data: map[string][]byte{luksPassphraseKey: []byte("passphrase")},
+	}
+	refused := false
+	cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(claim, existing).
+		WithInterceptorFuncs(interceptor.Funcs{Patch: func(context.Context, client.WithWatch, client.Object, client.Patch, ...client.PatchOption) error {
+			refused = true
+			return errors.New("refused")
+		}}).Build()
+	if err := reconcileVolumeKey(t, &DatastoreVolumeKeyReconciler{Client: cl, StorageClass: testLUKSClass}, claim); err != nil || !refused {
+		t.Fatalf("reconcile = %v (label write tried: %t), want the volume to go on", err, refused)
 	}
 }
 

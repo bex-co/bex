@@ -28,6 +28,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
+	"github.com/bex-co/bex/lego/operator/internal/execution"
 	"github.com/bex-co/bex/lego/types/tiers"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
@@ -101,6 +102,7 @@ func (r *DatabaseReconciler) reconcileDatadogAgentSecret(ctx context.Context, db
 		for name, body := range datadogAgentChecks(password) {
 			sec.Data[name] = []byte(body)
 		}
+		metav1.SetMetaDataLabel(&sec.ObjectMeta, execution.LabelProtectedFromTenantMount, execution.ProtectedFromTenantMount)
 		return controllerutil.SetControllerReference(db, sec, r.Scheme)
 	})
 	return err

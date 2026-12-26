@@ -222,7 +222,10 @@ func (s *Service) writeDatadogAPIKey(ctx context.Context, d *appv1alpha1.Databas
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      c.spec.APIKeySecretName,
 			Namespace: d.Namespace,
-			Labels:    map[string]string{labelDatadogAPIKeyOf: d.Name},
+			Labels: map[string]string{
+				labelDatadogAPIKeyOf:                      d.Name,
+				appv1alpha1.LabelProtectedFromTenantMount: appv1alpha1.ProtectedFromTenantMount,
+			},
 		},
 		Type: corev1.SecretTypeOpaque,
 		Data: map[string][]byte{appv1alpha1.DatadogAPIKeySecretKey: []byte(c.key)},

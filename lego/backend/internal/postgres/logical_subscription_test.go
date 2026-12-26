@@ -285,6 +285,42 @@ func TestStoreSubscriptionPassword(t *testing.T) {
 	}
 }
 
+// Every Secret bex-api writes for a database, a login's password, a
+// subscription's password and the Datadog API key, carries the label that
+// keeps a service from mounting it. A service reads the connection Secrets.
+func TestDatabaseSecretsAreProtectedFromServices(t *testing.T) {
+	d := publisherDatabase("dpg-lr")
+	d.UID = "uid-dpg-lr"
+	svc, _ := newLogicalReplicationService(t, "pro", d)
+	ctx := context.Background()
+	if _, err := svc.CreateUser(ctx, d.Name, "reporting"); err != nil {
+		t.Fatal(err)
+	}
+	entry := &appv1alpha1.DatabaseLogicalSubscription{Name: "from_render", User: "source_user"}
+	if err := svc.storeSubscriptionPassword(ctx, d, entry, "first"); err != nil {
+		t.Fatal(err)
+	}
+	datadog, err := resolveDatadog(d.Name, nil, datadogKeyField, new(datadogKey), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.writeDatadogAPIKey(ctx, d, datadog); err != nil {
+		t.Fatal(err)
+	}
+	var written corev1.SecretList
+	if err := svc.Client.List(ctx, &written, client.InNamespace(d.Namespace)); err != nil {
+		t.Fatal(err)
+	}
+	if len(written.Items) != 3 {
+		t.Fatalf("%d Secrets, want the login's, the subscription's and the Datadog key's", len(written.Items))
+	}
+	for _, sec := range written.Items {
+		if sec.Labels[appv1alpha1.LabelProtectedFromTenantMount] != appv1alpha1.ProtectedFromTenantMount {
+			t.Errorf("Secret %s has labels %v, want it protected from a service's mount", sec.Name, sec.Labels)
+		}
+	}
+}
+
 func TestRemovedSubscriptionSecrets(t *testing.T) {
 	previous := &appv1alpha1.DatabaseLogicalReplication{Subscriptions: []appv1alpha1.DatabaseLogicalSubscription{{Name: "a", PasswordSecret: "sa"}, {Name: "b", PasswordSecret: "sb"}}}
 	next := &appv1alpha1.DatabaseLogicalReplication{Subscriptions: []appv1alpha1.DatabaseLogicalSubscription{{Name: "b", PasswordSecret: "sb"}}}

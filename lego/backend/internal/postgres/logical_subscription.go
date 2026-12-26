@@ -296,9 +296,12 @@ func (s *Service) storeSubscriptionPassword(ctx context.Context, d *appv1alpha1.
 		return err
 	}
 	sec := &corev1.Secret{
-		ObjectMeta: metav1.ObjectMeta{Name: appv1alpha1.LogicalSubscriptionObjectName(d.Name, entry.Name) + "-" + hex.EncodeToString(suffix), Namespace: d.Namespace},
-		Type:       corev1.SecretTypeBasicAuth,
-		Data:       map[string][]byte{"username": []byte(entry.User), "password": []byte(password)},
+		ObjectMeta: metav1.ObjectMeta{
+			Name: appv1alpha1.LogicalSubscriptionObjectName(d.Name, entry.Name) + "-" + hex.EncodeToString(suffix), Namespace: d.Namespace,
+			Labels: map[string]string{appv1alpha1.LabelProtectedFromTenantMount: appv1alpha1.ProtectedFromTenantMount},
+		},
+		Type: corev1.SecretTypeBasicAuth,
+		Data: map[string][]byte{"username": []byte(entry.User), "password": []byte(password)},
 	}
 	// Collected with the Database.
 	if err := controllerutil.SetOwnerReference(d, sec, s.Client.Scheme()); err != nil {

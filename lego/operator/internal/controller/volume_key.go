@@ -34,6 +34,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
 
+	"github.com/bex-co/bex/lego/operator/internal/execution"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
@@ -156,12 +157,13 @@ func volumeLUKSSecretName(claim string) string {
 }
 
 // ensureLUKSPassphrase returns a volume's passphrase Secret, minting it if it
-// does not exist yet. A Secret that exists is never rewritten: its passphrase
+// does not exist yet. The passphrase of one that exists is never rewritten: it
 // is the only thing that can unlock the volume, so replacing it would lock the
-// tenant out of their own data. One that exists without a passphrase fails
-// closed instead of being repaired, so a volume never mounts on a key nobody
-// chose. prepare completes a new Secret before it is created: its owner
-// references and, on a bounded class, its filesystem bound.
+// tenant out of their own data. Only the label that keeps tenant workloads
+// from mounting it is added, if it lacks that. One that exists without a
+// passphrase fails closed instead of being repaired, so a volume never mounts
+// on a key nobody chose. prepare completes a new Secret before it is created:
+// its owner references and, on a bounded class, its filesystem bound.
 //
 // secrets must be an uncached client: the Secret lives in the tenant's own
 // namespace, which the manager's single-namespace Secret informer does not
@@ -174,8 +176,12 @@ func ensureLUKSPassphrase(
 	prepare func(*corev1.Secret) error,
 ) (*corev1.Secret, error) {
 	secret, err := liveLUKSPassphrase(ctx, secrets, key)
+	if err == nil {
+		execution.ProtectFromTenantMount(ctx, secrets, secret)
+		return secret, nil
+	}
 	if !apierrors.IsNotFound(err) {
-		return secret, err
+		return nil, err
 	}
 	passphrase := make([]byte, luksPassphraseBytes)
 	if _, err := rand.Read(passphrase); err != nil {
@@ -186,6 +192,7 @@ func ensureLUKSPassphrase(
 		Type:       corev1.SecretTypeOpaque,
 		StringData: map[string]string{luksPassphraseKey: base64.RawStdEncoding.EncodeToString(passphrase)},
 	}
+	metav1.SetMetaDataLabel(&secret.ObjectMeta, execution.LabelProtectedFromTenantMount, execution.ProtectedFromTenantMount)
 	if err := prepare(secret); err != nil {
 		return nil, err
 	}

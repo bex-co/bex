@@ -632,10 +632,17 @@ func postgresUserSecretName(databaseName, password string) string {
 	return fmt.Sprintf("%s-user-%x", databaseName, digest[:16])
 }
 
+// newPostgresUserSecret is a login's password Secret, which no service mounts:
+// a service reads the login's connection Secret. Its label goes on at
+// creation, because any later change to the Secret makes CNPG set the role's
+// password again.
 func newPostgresUserSecret(namespace, secretName, role, password string) *corev1.Secret {
 	return &corev1.Secret{
-		ObjectMeta: metav1.ObjectMeta{Name: secretName, Namespace: namespace},
-		Type:       corev1.SecretTypeBasicAuth, // CNPG passwordSecret expects username/password
+		ObjectMeta: metav1.ObjectMeta{
+			Name: secretName, Namespace: namespace,
+			Labels: map[string]string{appv1alpha1.LabelProtectedFromTenantMount: appv1alpha1.ProtectedFromTenantMount},
+		},
+		Type: corev1.SecretTypeBasicAuth, // CNPG passwordSecret expects username/password
 		Data: map[string][]byte{
 			"username": []byte(role),
 			"password": []byte(password),
