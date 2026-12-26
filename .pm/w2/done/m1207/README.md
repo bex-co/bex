@@ -1,6 +1,6 @@
 # w2 · m1207 — A push payload up to GitHub's 25 MB deploys
 
-**Worker:** worker2 **Goal:** every push GitHub can send reaches bex's deploy decision, without letting an unauthenticated caller exhaust bex-api's memory. **Status:** blocked (t001–t008 done, landed in `7686e965f7`; t009 waits for the production walk)
+**Worker:** worker2 **Goal:** every push GitHub can send reaches bex's deploy decision, without letting an unauthenticated caller exhaust bex-api's memory. **Status:** done (2026-12-26: the production walk passed on pin `86912a58e32f`)
 
 ## Tasks (in order)
 
@@ -14,7 +14,7 @@
 | t006 | [Render parity](done/t006.md) — **DONE** | 10m | t005 |
 | t007 | [Simplify](done/t007.md) — **DONE** | 10m | t006 |
 | t008 | [Test coverage](done/t008.md) — **DONE** | 15m | t006 |
-| t009 | [Closeout](t009.md) | 10m | t007, t008 |
+| t009 | [Closeout](done/t009.md) — **DONE** | 10m | t007, t008 |
 
 Total: **9 tasks, ~1h45m**. `est` is a `/loopx` worker's own execution time, with focused test runs. It leaves out CI, the production pin and the waits for them.
 
@@ -52,7 +52,7 @@ Total: **9 tasks, ~1h45m**. `est` is a `/loopx` worker's own execution time, wit
   4. `TestInboxHoldsLargeBodiesToTheBudget` (four stored 3 MiB bodies under a 7 MiB budget: two at a time, each deploys), `TestInboxRetriesALargeBodyWithNoRoom` and `TestPGGitWebhookDeliveryLeavesALargeBodyInTheStore`.
   5. `TestRedeliveryRedeliversALargePush` (5 MiB and 25 MB answered 503, redelivered and deployed), `TestHookDeliveryPushReadsALargePayload` and `TestRedeliveryGivesUpOnAPayloadItCannotRead`.
   6. `TestRedeliveryCountsEachRejectedDeliveryOnce`, `TestRedeliveryTracksARejectedDeliveryThatLaterFailed`, the rule tests in `deploy/gitops/base/rules/git_webhook_redelivery_alerts_test.yml` (fires on one refused delivery, quiet on none) and the runbook.
-  7. Not yet: the production walk (w2/m1207/t009) needs the code in production.
+  7. Met on 2026-12-26 by the production walk in [w2/m1207/t009](done/t009.md).
   8. ADR028 § 3 and ADR026 § 7c state the cap, the budget and the counter; `bash scripts/gitops-validate.sh` passes; the ship gate runs the backend packages the change reaches.
 - **Render parity (w2/m1207/t006):** Render's [deploys](https://render.com/docs/deploys) ("Whenever you push or merge a change to that branch, by default Render automatically rebuilds and redeploys your service") and [GitHub](https://render.com/docs/github) ("Render automatically redeploys your service with every push to its linked branch") pages, re-read on 2026-12-25, name no limit on a push's size, commits or files. The one surface is the webhook: a large push opens the same `new_commit` deploy row, with the same commit id and message, as any other, so it reads the same on REST, GraphQL, MCP and the dashboard; no field changed. Inferred, not probed: that Render deploys a push of 1 MiB to 25 MB (a live probe writes to the reference account).
 
@@ -69,3 +69,14 @@ Total: **9 tasks, ~1h45m**. `est` is a `/loopx` worker's own execution time, wit
 - **Applied:** the stash `loopx/w2/m1207` was popped onto `main` at `c538d26c33`. One conflict, the Git connections row of [ADR018 deployment sources](../../../../docs/ADR018/deployment-sources-iac.md), kept both sides: this milestone's sentence on the 25 MB cap and w41/m14's newer buildpack sentence. Migration 0459 was still free. The `apps`, `github` and `api` webhook tests pass on the merged tree.
 - **Landed:** `7686e965f7`, after the ship gate passed on this host: the backend suite, golangci-lint, deadcode, the CLI, operator and mobile suites. A second ADR018 conflict on the rebase, w41/025's git checkout progress in the same row, also kept both sides.
 - **Remaining gate:** w2/m1207/t009's walk needs production to carry `7686e965f7`. Then push over 2 MiB of payload to a bex-owned fixture repository, check that it deploys once, and close the milestone.
+
+## Unblock record (2026-12-26, `/pm unblock w2/m1207`, verified evidence)
+
+- **Affected:** t009. **Source:** verified evidence, not a user decision.
+- **Gate cleared:** the newest production pin on `origin/main` is `50ad679e85` (`chore(deploy): pin platform images to 86912a58e32f`, 2026-12-26 02:58Z), and `git merge-base --is-ancestor 7686e965f7 86912a58e32f` succeeds. Production serves it: Argo's `bex-platform-prod` reads `Synced`, `Healthy`, its last sync `Succeeded` at 03:00Z, and both `bex-api` pods run `ghcr.io/bex-co/bex-operator@sha256:241f9a95…`, the digest that pin wrote.
+- **Fixture:** `bex-canary` still has no Git connection (`GET /v1/git/connections` answered `[]` at 03:40Z), so no push reaches a service there. The walk runs in workspace `bex` (`tea-d98210cbbpdc73dcrkvg`), which holds the bex-co installation `90623475`, on Free services, as w2/m1205/t008 and w2/m1206/t008 did. It costs nothing, so the `bex-canary` limit for paid fixtures does not apply.
+- **Next:** t009's walk, then close.
+
+## Closeout (2026-12-26)
+
+Every definition-of-done line holds. Lines 1–6 and 8 were met at ship (tests above, ADR028 § 3 and ADR026 § 7c, `bash scripts/gitops-validate.sh`, and the backend suite in the ship gate). Line 7 is the production walk in [w2/m1207/t009](done/t009.md), on pin `86912a58e32f`: on a Free service in workspace `bex`, a push of 1,000 commits whose payload GitHub sent at 3,583,257 bytes (3.42 MiB, read by a receiver on the same repository) deployed exactly once, `dep-dcnjir007rvc73b53ebg` on the pushed commit `dde4447`, opened at 03:50:04.8, the second GitHub delivered it, and three pushes of 1,711,387 bytes did the same. bex-api answered the git webhook only 202 and 200 since the pin rolled, with no rejected delivery counted. The walk also found that GitHub lists only the newest 1,000 commits of a push, not 2,048, filed as [w2/150](../../150.md). The repository and both services (disposable) were deleted and answer 404.
