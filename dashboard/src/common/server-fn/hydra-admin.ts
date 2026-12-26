@@ -1,6 +1,7 @@
 import {
   Configuration,
   OAuth2Api,
+  ResponseError,
   type OAuth2ConsentSession,
 } from "@ory/client-fetch";
 
@@ -15,6 +16,17 @@ export function hydraAdmin(): OAuth2Api | null {
   const admin = process.env.HYDRA_ADMIN_URL?.replace(/\/$/, "");
   if (!admin) return null;
   return new OAuth2Api(new Configuration({ basePath: admin }));
+}
+
+/** Why Hydra did not answer for a challenge or a device code. Hydra v26.2.0
+ * answers 401 for an expired challenge, 404 for one it does not know and 400
+ * for a code it cannot pair. */
+export function lookupFailure(
+  err: unknown,
+): "expired" | "provider_unavailable" {
+  return err instanceof ResponseError && err.response.status < 500
+    ? "expired"
+    : "provider_unavailable";
 }
 
 /** Whether the authorize request at `requestURL` carries this `prompt` value

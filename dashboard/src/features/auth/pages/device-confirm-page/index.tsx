@@ -4,7 +4,7 @@ import { Loader2 } from "lucide-react";
 import { Button } from "@/common/components/ui/button";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { AuthPageShell } from "@/features/auth/components/auth-page-shell";
-import { stashDeviceCode } from "@/features/auth/lib/device-code";
+import { devicePath, stashDeviceCode } from "@/features/auth/lib/device-code";
 import type { DeviceErrorCode } from "@/common/server-fn/hydra-device";
 
 const route = getRouteApi("/auth/device/");
@@ -19,6 +19,7 @@ function deviceErrorCopy(
   switch (code) {
     case "unconfigured":
     case "session_unavailable":
+    case "provider_unavailable":
       return {
         title: t("auth.deviceUnavailableTitle"),
         subtitle: t("auth.deviceUnavailableSubtitle"),
@@ -77,17 +78,23 @@ export default function DeviceConfirmPage() {
 
   if (!device) {
     const { title, subtitle } = deviceErrorCopy(deviceErrorCode, t);
+    const canRetry =
+      deviceErrorCode === "session_unavailable" ||
+      deviceErrorCode === "provider_unavailable";
     return (
       <AuthPageShell title={title} subtitle={subtitle}>
         {!needsDocumentLoad && (
-          <div className="flex justify-center gap-3">
+          <div className="flex flex-wrap justify-center gap-3">
             <Button asChild variant="outline">
               <a href="/">{t("common.goHome")}</a>
             </Button>
-            {/* The challenge is still live, so the same URL can answer. */}
-            {deviceErrorCode === "session_unavailable" && (
-              <Button onClick={() => window.location.reload()}>
-                {t("common.tryAgain")}
+            {/* The code may still be good. A failed post put its reason in this
+                page's address, so trying again is the address without it. */}
+            {canRetry && userCode && challenge && (
+              <Button asChild>
+                <a href={devicePath({ userCode, challenge })}>
+                  {t("common.tryAgain")}
+                </a>
               </Button>
             )}
           </div>
@@ -104,7 +111,9 @@ export default function DeviceConfirmPage() {
       <form
         ref={form}
         method="POST"
-        action="/auth/device"
+        // The code is in the address too: without a session the server answers
+        // before it reads the body, and leads back to this page.
+        action={devicePath(device)}
         className="flex flex-col items-center gap-6"
       >
         <input type="hidden" name="user_code" value={device.userCode} />

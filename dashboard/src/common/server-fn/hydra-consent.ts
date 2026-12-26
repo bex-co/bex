@@ -1,9 +1,8 @@
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
-import {
-  ResponseError,
-  type OAuth2Api,
-  type OAuth2ConsentRequest,
-  type Session,
+import type {
+  OAuth2Api,
+  OAuth2ConsentRequest,
+  Session,
 } from "@ory/client-fetch";
 import {
   asksPrompt,
@@ -11,6 +10,7 @@ import {
   isDeviceLogin,
   listConsentSessions,
   LOGIN_REQUIRED_DESCRIPTION,
+  lookupFailure,
 } from "@/common/server-fn/hydra-admin";
 import { fetchSession } from "@/common/server-fn/session";
 import type { SessionState } from "@/common/server-fn/session";
@@ -203,14 +203,6 @@ function answeredCookie(challenge: string): string {
 function alreadyAnswered(request: Request, challenge: string): boolean {
   const cookies = request.headers.get("cookie") ?? "";
   return cookies.split("; ").includes(answeredCookie(challenge));
-}
-
-/** Why the lookup of a challenge failed. Hydra v26.2.0 answers 401 for an
- * expired one and 404 for one it does not know. */
-function lookupFailure(err: unknown): ConsentErrorCode {
-  return err instanceof ResponseError && err.response.status < 500
-    ? "expired"
-    : "provider_unavailable";
 }
 
 /** One comma-separated client-id env registry, parsed per call (the env is

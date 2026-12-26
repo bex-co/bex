@@ -13,8 +13,14 @@
 // limitations under the License.
 
 import { useIsHydrated } from "@/common/hooks/use-is-hydrated";
+import type { DeviceView } from "@/common/server-fn/hydra-device";
 
 const KEY = "bex.auth.device-code";
+
+/** The device page's address for one code. */
+export function devicePath({ userCode, challenge }: DeviceView): string {
+  return `/auth/device?user_code=${encodeURIComponent(userCode)}&device_challenge=${encodeURIComponent(challenge)}`;
+}
 
 /**
  * The code of the device login this tab is going through. The device page

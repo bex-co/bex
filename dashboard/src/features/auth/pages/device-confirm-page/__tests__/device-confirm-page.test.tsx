@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { renderToString } from "react-dom/server";
-import { fireEvent, render, renderHook, screen } from "@testing-library/react";
+import { render, renderHook, screen } from "@testing-library/react";
 import type {
   DeviceErrorCode,
   DeviceView,
@@ -38,8 +38,10 @@ const view = (overrides: Partial<DeviceView> = {}): DeviceView => ({
   ...overrides,
 });
 
+/** This page's address for that view. */
+const PAGE = "/auth/device?user_code=ABCD-EFGH&device_challenge=challenge-1";
+
 const replace = vi.fn();
-const reload = vi.fn();
 const submit = vi.spyOn(HTMLFormElement.prototype, "submit");
 
 beforeEach(() => {
@@ -48,13 +50,11 @@ beforeEach(() => {
   routeData.userCode = undefined;
   routeData.challenge = undefined;
   replace.mockClear();
-  reload.mockClear();
   submit.mockReset().mockImplementation(() => {});
   sessionStorage.clear();
   vi.stubGlobal("location", {
-    href: "https://dashboard.bex.co/auth/device?user_code=ABCD-EFGH&device_challenge=challenge-1",
+    href: `https://dashboard.bex.co${PAGE}`,
     replace,
-    reload,
   });
 });
 
@@ -69,7 +69,7 @@ describe("DeviceConfirmPage", () => {
     const form = container.querySelector("form")!;
     expect(submit.mock.contexts[0]).toBe(form);
     expect(form.getAttribute("method")).toBe("POST");
-    expect(form.getAttribute("action")).toBe("/auth/device");
+    expect(form.getAttribute("action")).toBe(PAGE);
     expect(Object.fromEntries(new FormData(form))).toEqual({
       user_code: "ABCD-EFGH",
       device_challenge: "challenge-1",
@@ -104,9 +104,7 @@ describe("DeviceConfirmPage", () => {
 
     render(<DeviceConfirmPage />);
 
-    expect(replace).toHaveBeenCalledWith(
-      "https://dashboard.bex.co/auth/device?user_code=ABCD-EFGH&device_challenge=challenge-1",
-    );
+    expect(replace).toHaveBeenCalledWith(`https://dashboard.bex.co${PAGE}`);
   });
 
   it("shows the expired state — not a reload loop — when there is no code/challenge at all", () => {
@@ -127,6 +125,8 @@ describe("DeviceConfirmPage", () => {
     ["missing_code", "Device code expired"],
     ["invalid_code", "Device code expired"],
     ["unconfigured", "Device authorization unavailable"],
+    ["session_unavailable", "Device authorization unavailable"],
+    ["provider_unavailable", "Device authorization unavailable"],
     ["unexpected_client", "Authorization refused"],
     ["denied", "Sign-in not approved"],
   ] satisfies [DeviceErrorCode, string][])(
@@ -143,18 +143,31 @@ describe("DeviceConfirmPage", () => {
     },
   );
 
-  it("offers a retry of the same URL when the session could not be checked (w39/m3)", () => {
-    routeData.deviceErrorCode = "session_unavailable";
-    routeData.challenge = "challenge-1";
+  // Without the error its own address may carry, which would show it again.
+  it.each(["session_unavailable", "provider_unavailable"] as const)(
+    "tries the same code again after %s, when asked",
+    (code) => {
+      routeData.deviceErrorCode = code;
+      routeData.userCode = "ABCD-EFGH";
+      routeData.challenge = "challenge-1";
+
+      render(<DeviceConfirmPage />);
+
+      expect(submit).not.toHaveBeenCalled();
+      expect(replace).not.toHaveBeenCalled();
+      expect(screen.getByRole("link", { name: "Try again" })).toHaveAttribute(
+        "href",
+        PAGE,
+      );
+    },
+  );
+
+  it("offers no retry without a code to try", () => {
+    routeData.deviceErrorCode = "provider_unavailable";
 
     render(<DeviceConfirmPage />);
 
-    expect(
-      screen.getByText("Device authorization unavailable"),
-    ).toBeInTheDocument();
-    expect(reload).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
-    expect(reload).toHaveBeenCalledOnce();
+    expect(screen.queryByText("Try again")).not.toBeInTheDocument();
   });
 
   it("never reloads a recovered error code — the handler already answered", () => {

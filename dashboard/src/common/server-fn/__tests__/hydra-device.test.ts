@@ -144,6 +144,20 @@ describe("handleDeviceVerification", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
+  it("neither pairs nor asks for a sign-in while the session cannot be checked (w39/m3)", async () => {
+    fetchSessionMock.mockResolvedValue("unknown");
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    expect(
+      await handleDeviceVerification(
+        new Request(
+          `${DASHBOARD}/auth/device?user_code=ABCDEF&device_challenge=challenge-1`,
+        ),
+      ),
+    ).toEqual({ errorCode: "session_unavailable" });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it("shows a device login the person denied as its own state", async () => {
     expect(
       await handleDeviceVerification(
@@ -321,96 +335,160 @@ describe("handleDeviceConfirm", () => {
       "unexpected_client",
     );
   });
+});
 
-  it("still answers 502 for a genuinely down Hydra (not a recoverable/user-facing state)", async () => {
-    fetchSessionMock.mockResolvedValue({
-      session: { id: "session-abc", active: true, identity: { id: "id-1" } },
-    });
-    const form = new FormData();
-    form.set("user_code", "ABCDEF");
-    form.set("device_challenge", "challenge-1");
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async () => Promise.reject(new Error("down"))),
-    );
-    const response = await handleDeviceConfirm(
-      new Request(`${DASHBOARD}/auth/device`, {
-        method: "POST",
-        body: form,
-        headers: { origin: DASHBOARD },
-      }),
-    );
-    expect(response.status).toBe(502);
-  });
-
-  // w39/m3: a session check that failed never pairs a device.
-  it("neither confirms nor bounces to sign-in when the session is unknown", async () => {
-    fetchSessionMock.mockResolvedValue("unknown");
-    const fetchMock = vi.fn();
-    vi.stubGlobal("fetch", fetchMock);
-    expect(
-      await handleDeviceVerification(
-        new Request(
-          `${DASHBOARD}/auth/device?user_code=ABCDEF&device_challenge=challenge-1`,
-        ),
-      ),
-    ).toEqual({ errorCode: "session_unavailable" });
-
-    const form = new FormData();
-    form.set("user_code", "ABCDEF");
-    form.set("device_challenge", "challenge-1");
-    const confirm = await handleDeviceConfirm(
-      new Request(`${DASHBOARD}/auth/device`, {
-        method: "POST",
-        body: form,
-        headers: { origin: DASHBOARD },
-      }),
-    );
-    expect(confirm.status).toBe(403);
-    expect(await confirm.text()).toContain("could not check session");
-    expect(fetchMock).not.toHaveBeenCalled();
-  });
-
-  it("never pairs a device for a person whose email is not verified", async () => {
-    fetchSessionMock.mockResolvedValue({
-      session: {
-        id: "session-abc",
-        active: true,
-        identity: {
-          id: "id-1",
-          traits: { email: "dev@example.com" },
-          verifiable_addresses: [{ value: "dev@example.com", verified: false }],
-        },
+describe("a post whose code is not paired", () => {
+  const PAGE = "/auth/device?user_code=ABCD-EFGH&device_challenge=dc%2F1%3D";
+  const CODE = { user_code: "ABCD-EFGH", device_challenge: "dc/1=" };
+  const signedIn = (verified = true) => ({
+    session: {
+      id: "session-abc",
+      active: true,
+      identity: {
+        id: "id-1",
+        traits: { email: "dev@example.com" },
+        verifiable_addresses: [{ value: "dev@example.com", verified }],
       },
-    });
-    const fetchMock = vi.fn();
-    vi.stubGlobal("fetch", fetchMock);
-    const form = new FormData();
-    form.set("user_code", "ABCDEF");
-    form.set("device_challenge", "challenge-1");
-    const response = await handleDeviceConfirm(
-      new Request(`${DASHBOARD}/auth/device`, {
-        method: "POST",
-        body: form,
-        headers: { origin: DASHBOARD },
-      }),
-    );
-    expect(response.status).toBe(403);
-    expect(fetchMock).not.toHaveBeenCalled();
+    },
   });
 
-  it("refuses a cross-site or session-less confirmation", async () => {
-    fetchSessionMock.mockResolvedValue({ session: null });
-    const form = new FormData();
-    form.set("user_code", "ABCDEF");
-    form.set("device_challenge", "challenge-1");
-    const noSession = await handleDeviceConfirm(
-      new Request(`${DASHBOARD}/auth/device`, {
-        method: "POST",
-        body: form,
-        headers: { origin: DASHBOARD },
-      }),
+  /** The post the page's form makes, at the address that names the code too. */
+  const post = (path = PAGE, origin = DASHBOARD) =>
+    new Request(`${DASHBOARD}${path}`, {
+      method: "POST",
+      body: new URLSearchParams(CODE),
+      headers: { origin },
+    });
+  /** What the browser gets where the answer to a post leads. */
+  const followed = (answer: Response) => {
+    expect(answer.status).toBe(303);
+    const { pathname, search } = localLocation(answer);
+    expect(pathname).toBe("/auth/device");
+    return handleDeviceVerification(
+      new Request(`${DASHBOARD}${pathname}${search}`),
     );
-    expect(noSession.status).toBe(403);
+  };
+  const stubHydra = (answer: (init?: RequestInit) => Promise<Response>) => {
+    const fetchMock = vi.fn((_: unknown, init?: RequestInit) => answer(init));
+    vi.stubGlobal("fetch", fetchMock);
+    return fetchMock;
+  };
+
+  describe("because the session does not allow it yet", () => {
+    /** Answered before the body is read, and before Hydra hears of it. */
+    const confirm = async (path?: string, origin?: string) => {
+      const hydra = stubHydra(() => Promise.reject(new Error("not asked")));
+      const request = post(path, origin);
+      const answer = await handleDeviceConfirm(request);
+      expect(request.bodyUsed).toBe(false);
+      expect(hydra).not.toHaveBeenCalled();
+      return answer;
+    };
+
+    it.each([
+      ["no session", { session: null, aal2Required: false }, null],
+      [
+        "a session that owes its second factor",
+        { session: null, aal2Required: true },
+        "aal2",
+      ],
+    ])(
+      "leads to the sign-in and back to the page, with %s",
+      async (_, state, aal) => {
+        fetchSessionMock.mockResolvedValue(state);
+        const login = localLocation(
+          (await followed(await confirm())) as Response,
+        );
+        expect(login.pathname).toBe("/auth/login");
+        expect(login.searchParams.get("aal")).toBe(aal);
+        expect(login.searchParams.get("next")).toBe(PAGE);
+      },
+    );
+
+    // The root route's wall stands before that address (email-verification-wall
+    // .test.ts) and comes back to it.
+    it("leads back to the page while the email is not verified", async () => {
+      fetchSessionMock.mockResolvedValue(signedIn(false));
+      const { pathname, search } = localLocation(await confirm());
+      expect(pathname + search).toBe(PAGE);
+    });
+
+    it("ends on a page that keeps the code while the session cannot be checked", async () => {
+      fetchSessionMock.mockResolvedValue("unknown");
+      const answer = await confirm();
+      expect(
+        Object.fromEntries(localLocation(answer).searchParams),
+      ).toMatchObject(CODE);
+      // Kratos answers again: the page still waits for its Try again, because
+      // it would post by itself.
+      fetchSessionMock.mockResolvedValue(signedIn());
+      expect(await followed(answer)).toEqual({
+        errorCode: "session_unavailable",
+      });
+    });
+
+    it.each([
+      ["signed in", signedIn()],
+      ["signed out", { session: null }],
+      ["with Kratos out of reach", "unknown"],
+    ])("refuses a cross-site post first, %s", async (_, state) => {
+      fetchSessionMock.mockResolvedValue(state);
+      const answer = await confirm(PAGE, "https://evil.example");
+      expect(answer.status).toBe(403);
+      expect(answer.headers.get("location")).toBeNull();
+      expect(fetchSessionMock).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["signed out", { session: null }],
+      ["with an unverified email", signedIn(false)],
+      ["with Kratos out of reach", "unknown"],
+    ])("refuses one at an address that names no code, %s", async (_, state) => {
+      fetchSessionMock.mockResolvedValue(state);
+      for (const path of ["/auth/device", "/auth/device?user_code=ABCD"]) {
+        expect((await confirm(path)).status).toBe(403);
+      }
+    });
+  });
+
+  it.each<[string, (init?: RequestInit) => Promise<Response>]>([
+    ["is down", () => Promise.reject(new TypeError("fetch failed"))],
+    [
+      "fails",
+      async () => Response.json({ error: "server_error" }, { status: 503 }),
+    ],
+    ["answers nonsense", async () => new Response("<html>")],
+    ["names no next step", async () => Response.json({})],
+    [
+      "never answers",
+      (init) =>
+        new Promise((_, reject) => {
+          init!.signal!.addEventListener("abort", () =>
+            reject(new DOMException("timed out", "TimeoutError")),
+          );
+        }),
+    ],
+  ])("ends on a page that keeps the code when Hydra %s", async (_, answer) => {
+    fetchSessionMock.mockResolvedValue(signedIn());
+    // The deadline, without its 5 seconds.
+    const deadline = new AbortController();
+    const timeout = vi
+      .spyOn(AbortSignal, "timeout")
+      .mockReturnValue(deadline.signal);
+    const hydra = stubHydra(answer);
+
+    const confirming = handleDeviceConfirm(post());
+    await vi.waitFor(() => expect(hydra).toHaveBeenCalledOnce());
+    deadline.abort();
+    const response = await confirming;
+
+    timeout.mockRestore();
+    expect(
+      Object.fromEntries(localLocation(response).searchParams),
+    ).toMatchObject(CODE);
+    expect(await followed(response)).toEqual({
+      errorCode: "provider_unavailable",
+    });
+    expect(hydra).toHaveBeenCalledOnce();
   });
 });

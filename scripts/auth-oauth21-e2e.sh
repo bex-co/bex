@@ -38,7 +38,9 @@
 # extra/device checks that a device login is the account's that approves it
 # there, and that a denied one gets no token. A client that
 # asks for a fresh login (`prompt=login`) or a recent one (`max_age`) still gets
-# Kratos's form.
+# Kratos's form. Leg extra/device-old: a code posted without a session, or while
+# Kratos or Hydra does not answer, leads back to the device page and is paired
+# from there.
 #
 # Since w4/m743: legs agent/claude and agent/codex sign in exactly as Claude
 # Code 2.1.322 and Codex 0.163.0 do with Render's client ids (`--client-id
@@ -1505,21 +1507,33 @@ echo "-> extra/w7-079 signed in at the dashboard only: bex login (RFC 8628) asks
 DEVICE_GRANT=urn:ietf:params:oauth:grant-type:device_code
 # Seeded with production's registration by agent/seed (auth-bootstrap-client.sh).
 CLI_CLIENT=429024F5E608930E2A65EF92591A25CC # hydra-device.ts RENDER_CLI_CLIENT_ID
-# device_pair <jar>: start a device login as the CLI does ($DEVICE_CODE), open
-# its link and post the device page's form, as the page does once it loads.
-# $PAIRED is where the browser goes next: Hydra's login for that code.
-device_pair() {
-  local jar="$1" verify page
+expect_device_page() { # url what-went-wrong: the device page, with a code to post
+  expect_at "$DASH/auth/device?" "$1" "$2"
+  [ -n "$(form_field device_challenge)" ] || { echo "error: the device page has no form to post: $1" >&2; exit 1; }
+}
+# device_open <jar>: start a device login as the CLI does ($DEVICE_CODE) and open
+# its link, which leads to the device page.
+device_open() {
+  local jar="$1" verify
   curl -sf -X POST -d "client_id=$CLI_CLIENT&scope=openid+offline_access+bex.read" "$ISSUER/oauth2/device/auth" >"$TMP/device.json"
   read -r DEVICE_CODE verify < <(python3 -c "import json; d = json.load(open('$TMP/device.json')); print(d['device_code'], d['verification_uri_complete'])")
-  page="$(follow "$verify" "$jar")"
-  expect_at "$DASH/auth/device?" "$page" "the verification link did not reach the device page"
-  [ -n "$(form_field device_challenge)" ] || { echo "error: the device page has no form to post: $page" >&2; return 1; }
+  expect_device_page "$(follow "$verify" "$jar")" "the verification link did not reach the device page"
+}
+# device_post <jar>: post that page's form, as the page does once it loads.
+# $PAIRED is where the browser goes next: Hydra's login for that code, or back to
+# the page when it could not be paired.
+device_post() {
+  local jar="$1" loc
   curl -s -o /dev/null -D "$TMP/device.head" -c "$jar" -b "$jar" -X POST -H "Origin: $DASH" \
     --data-urlencode "user_code=$(form_field user_code)" \
-    --data-urlencode "device_challenge=$(form_field device_challenge)" "$DASH/auth/device"
-  PAIRED="$(grep -i '^location:' "$TMP/device.head" | tr -d '\r' | cut -d' ' -f2 | tail -1)"
-  [ -n "$PAIRED" ] || { echo "error: the device page's form did not redirect: $(head -1 "$TMP/device.head")" >&2; return 1; }
+    --data-urlencode "device_challenge=$(form_field device_challenge)" "$(form_url)"
+  loc="$(grep -i '^location:' "$TMP/device.head" | tr -d '\r' | cut -d' ' -f2 | tail -1)"
+  [ -n "$loc" ] || { echo "error: the device page's form did not redirect: $(head -1 "$TMP/device.head")" >&2; return 1; }
+  PAIRED="$(resolve "$DASH" "$loc")"
+}
+device_pair() { # jar
+  device_open "$1"
+  device_post "$1"
 }
 # The CLI's poll: "token", with the response in $TMP/agent-token.json, or the
 # error. Hydra wants 5 seconds between two polls of one code.
@@ -1594,6 +1608,41 @@ for decision in approve deny; do
   fi
 done
 echo "  ✓ the consent page names the second account; no token before its Approve, that account's token after it, none after Deny"
+
+echo "-> extra/device-old the device page posts a code that cannot be paired yet..."
+# Every answer leads back to the page, which pairs that same code in the end.
+JAR_LATE="$TMP/late.jar"
+dashboard_sign_in "$JAR_LATE"
+device_open "$JAR_LATE"
+sign_out "$JAR_LATE"
+device_post "$JAR_LATE"
+final="$(follow "$PAIRED" "$JAR_LATE")"
+expect_at "$DASH/auth/login" "$final" "the post, signed out, did not lead to the sign-in"
+session_sign_in "$JAR_LATE"
+back="$(resolve "$DASH" "$(qparam "$final" next)")"
+# Paused, a server takes the connection and never answers.
+for paused in "$KRATOS session_unavailable" "$HYDRA provider_unavailable"; do
+  expect_device_page "$(follow "$back" "$JAR_LATE")" "the way back did not lead to the device page"
+  docker pause "${paused% *}" >/dev/null
+  device_post "$JAR_LATE"
+  final="$(follow "$PAIRED" "$JAR_LATE")"
+  docker unpause "${paused% *}" >/dev/null
+  expect_at "$DASH/auth/device?device_error=${paused#* }&" "$final" "the post without ${paused% *} did not come back to the device page"
+  back="$(resolve "$DASH" "$(python3 -c "
+import html, re
+m = re.search(r'<a[^>]* href=\"([^\"]*)\"[^>]*>Try again</a>', open('$TMP/page.html').read())
+print(html.unescape(m.group(1)) if m else '')
+")")"
+  grep -q "Device authorization unavailable" "$TMP/page.html" && [ "$back" != "$DASH" ] ||
+    { echo "error: without ${paused% *} the device page does not offer to try again" >&2; exit 1; }
+done
+expect_device_page "$(follow "$back" "$JAR_LATE")" "Try again did not lead to the device page"
+device_post "$JAR_LATE"
+expect_device_consent "$(follow "$PAIRED" "$JAR_LATE")" "$USER_EMAIL"
+final="$(consent_decide approve "$JAR_LATE")"
+expect_at "$DASH/auth/device/success" "$final" "Approve did not reach the success page"
+expect_poll token "after a post that had to be repeated"
+echo "  ✓ signed out, the sign-in and back; without Kratos or Hydra, a page to try again from; then the same code signs the CLI in"
 
 echo "-> extra/aal2 a client with no consent page still waits for the second factor the session owes..."
 # Last: from here on the test user has a second factor. JAR_DASH signed in

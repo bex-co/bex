@@ -1,6 +1,11 @@
-import type { Session } from "@ory/client-fetch";
-import { DEVICE_VERIFY_PATH } from "@/common/server-fn/hydra-admin";
+import type { OAuth2Api, Session } from "@ory/client-fetch";
+import {
+  DEVICE_VERIFY_PATH,
+  hydraAdmin,
+  lookupFailure,
+} from "@/common/server-fn/hydra-admin";
 import { fetchSession } from "@/common/server-fn/session";
+import { devicePath } from "@/features/auth/lib/device-code";
 import { emailVerificationRequired } from "@/features/onboarding/lib/email-verification";
 import {
   passwordSetupPath,
@@ -35,8 +40,14 @@ function allowedDeviceClients(): Set<string> {
 // #11): request.formData() has no ceiling and Content-Length can be omitted.
 const DEVICE_BODY_MAX = 1 << 14; // 16 KiB
 
-function hydraURLs(): { admin: string; public: string } | null {
-  const admin = process.env.HYDRA_ADMIN_URL?.replace(/\/$/, "");
+/** How long Hydra may take to pair a code. Node's fetch waits 300 s on its own,
+ * and the person looks at a spinner meanwhile. */
+const HYDRA_DEADLINE_MS = 5_000;
+
+type Hydra = { admin: OAuth2Api; public: string };
+
+function hydraFromEnv(): Hydra | null {
+  const admin = hydraAdmin();
   const publicURL = process.env.HYDRA_PUBLIC_URL?.replace(/\/$/, "");
   return admin && publicURL ? { admin, public: publicURL } : null;
 }
@@ -55,40 +66,53 @@ export type DeviceView = {
   challenge: string;
 };
 
-/** Recoverable device-verification failures (w10/m8 t001): each renders inside
- * AuthPageShell — like the confirm page itself — instead of the bare text
- * body `error()` used to return on a document GET/POST navigation. Adversarial
- * or purely operational failures (cross-site, no session, malformed body, a
- * down Hydra) stay as plain-text `error()` responses; they are not a state a
- * legitimate user recovers from by reading a nicer page. */
-export type DeviceErrorCode =
-  | "missing_code"
-  | "invalid_code"
-  | "unconfigured"
-  | "unexpected_client"
-  | "denied"
-  | "session_unavailable";
+/** What the device page's address, or its form, names. Null unless it is both
+ * the code and Hydra's challenge. */
+function namedCode(params: URLSearchParams | FormData): DeviceView | null {
+  const userCode = String(params.get("user_code") ?? "").trim();
+  const challenge = String(params.get("device_challenge") ?? "").trim();
+  return userCode && challenge ? { userCode, challenge } : null;
+}
 
-export type DeviceErrorResult = { errorCode: DeviceErrorCode };
-
-const DEVICE_ERROR_CODES = new Set<DeviceErrorCode>([
+/** What can go wrong for a person on the device page (w10/m8 t001): each
+ * renders inside AuthPageShell, like the page itself. Only what the page's own
+ * form never sends stays a plain-text `error()`: a cross-site, malformed or
+ * oversized body, and an address that names no code. */
+const DEVICE_ERROR_CODES = [
   "missing_code",
   "invalid_code",
   "unconfigured",
   "unexpected_client",
   "denied",
-]);
+  /** Kratos, or Hydra, could not say: the code may still be good. */
+  "session_unavailable",
+  "provider_unavailable",
+] as const;
+
+export type DeviceErrorCode = (typeof DEVICE_ERROR_CODES)[number];
+
+export type DeviceErrorResult = { errorCode: DeviceErrorCode };
 
 function isDeviceErrorCode(value: string): value is DeviceErrorCode {
-  return DEVICE_ERROR_CODES.has(value as DeviceErrorCode);
+  return DEVICE_ERROR_CODES.includes(value as DeviceErrorCode);
 }
 
 /** Redirects a POST failure, or a device login denied on the consent page, to
  * the GET endpoint so it renders inside AuthPageShell — the same self-redirect
  * shape hydra-consent.ts's retry mechanism already uses for its own failure
- * path. */
-export function redirectToDeviceError(code: DeviceErrorCode): Response {
-  return localRedirect(`/auth/device?device_error=${code}`, 303);
+ * path. `retry` is a code that may still be good, for the page's Try again. The
+ * way back never skips that button: the page posts by itself, so it would ask
+ * again and again for as long as the failure lasts. */
+export function redirectToDeviceError(
+  code: DeviceErrorCode,
+  retry?: DeviceView,
+): Response {
+  const query = new URLSearchParams({ device_error: code });
+  if (retry) {
+    query.set("user_code", retry.userCode);
+    query.set("device_challenge", retry.challenge);
+  }
+  return localRedirect(`/auth/device?${query}`, 303);
 }
 
 /**
@@ -124,15 +148,14 @@ export async function handleDeviceVerification(
     return { errorCode: errorParam };
   }
 
-  const userCode = requestURL.searchParams.get("user_code")?.trim() ?? "";
-  const challenge =
-    requestURL.searchParams.get("device_challenge")?.trim() ?? "";
-  const hydra = hydraURLs();
+  const userCode = requestURL.searchParams.get("user_code")?.trim();
+  const hydra = hydraFromEnv();
 
   if (!hydra) return { errorCode: "unconfigured" };
   if (!userCode) return { errorCode: "missing_code" };
 
-  if (!challenge) {
+  const code = namedCode(requestURL.searchParams);
+  if (!code) {
     const verify = new URL(DEVICE_VERIFY_PATH, hydra.public);
     verify.searchParams.set("user_code", userCode);
     return Response.redirect(verify.toString(), 302);
@@ -140,17 +163,8 @@ export async function handleDeviceVerification(
 
   const state = await fetchSession(request.headers.get("cookie") ?? "");
   if (state === "unknown") return { errorCode: "session_unavailable" };
-  if (!state.session) {
-    return loginFirst(userCode, challenge, state.aal2Required);
-  }
-  return (
-    passwordFirst(state.session, userCode, challenge) ?? { userCode, challenge }
-  );
-}
-
-/** This page, for this code. */
-function devicePath(userCode: string, challenge: string): string {
-  return `/auth/device?user_code=${encodeURIComponent(userCode)}&device_challenge=${encodeURIComponent(challenge)}`;
+  if (!state.session) return loginFirst(code, state.aal2Required);
+  return passwordFirst(state.session, code) ?? code;
 }
 
 /**
@@ -160,13 +174,12 @@ function devicePath(userCode: string, challenge: string): string {
  */
 function passwordFirst(
   session: Session,
-  userCode: string,
-  challenge: string,
+  code: DeviceView,
 ): Response | undefined {
   if (emailVerificationRequired(session) || !passwordSetupRequired(session)) {
     return undefined;
   }
-  return localRedirect(passwordSetupPath(devicePath(userCode, challenge)), 303);
+  return localRedirect(passwordSetupPath(devicePath(code)), 303);
 }
 
 /**
@@ -183,13 +196,9 @@ function passwordFirst(
  * page is told so outright (`aal=aal2`), exactly as the consent route does —
  * otherwise the login page would bounce straight back here and loop.
  */
-function loginFirst(
-  userCode: string,
-  challenge: string,
-  aal2Required: boolean,
-): Response {
+function loginFirst(code: DeviceView, aal2Required: boolean): Response {
   return localRedirect(
-    buildLoginRedirectHref(devicePath(userCode, challenge), aal2Required),
+    buildLoginRedirectHref(devicePath(code), aal2Required),
     302,
   );
 }
@@ -203,17 +212,24 @@ export async function handleDeviceConfirm(request: Request): Promise<Response> {
   if (!isSameOrigin(request, url)) {
     return error("device confirmation refused: cross-site", 403);
   }
+
+  // Authenticate before buffering the body: a request without a full session is
+  // answered before request.formData() allocates anything (codex-security #11).
+  // The form's address names the code too, so the person still gets back to the
+  // page.
+  const shown = namedCode(url.searchParams);
   const state = await fetchSession(request.headers.get("cookie") ?? "");
   if (state === "unknown") {
-    return error("device confirmation refused: could not check session", 403);
+    return shown
+      ? redirectToDeviceError("session_unavailable", shown)
+      : error("device confirmation refused: could not check session", 403);
   }
-  if (!state.session) {
-    return error("device confirmation refused: no session", 403);
-  }
-  // The device page never renders for an unverified session (the root route's
-  // wall), so this answers only a direct request.
-  if (emailVerificationRequired(state.session)) {
-    return error("device confirmation refused: email not verified", 403);
+  // The GET asks for the sign-in, and the root route's wall for the
+  // verification: a page that Back restored can be another account's by now.
+  if (!state.session || emailVerificationRequired(state.session)) {
+    return shown
+      ? localRedirect(devicePath(shown), 303)
+      : error("device confirmation refused: no verified session", 403);
   }
 
   let form: FormData;
@@ -225,61 +241,40 @@ export async function handleDeviceConfirm(request: Request): Promise<Response> {
     }
     return error("malformed device confirmation", 400);
   }
-  const userCode = String(form.get("user_code") ?? "").trim();
-  const challenge = String(form.get("device_challenge") ?? "").trim();
-  if (!userCode || !challenge) return error("missing device code", 400);
+  const code = namedCode(form);
+  if (!code) return error("missing device code", 400);
 
-  const setPassword = passwordFirst(state.session, userCode, challenge);
+  const setPassword = passwordFirst(state.session, code);
   if (setPassword) return setPassword;
 
-  const hydra = hydraURLs();
+  const hydra = hydraFromEnv();
   if (!hydra) return redirectToDeviceError("unconfigured");
-  return acceptDevicePairing(hydra, userCode, challenge);
+  return acceptDevicePairing(hydra, code);
 }
 
-/** acceptDevicePairing PUTs the user_code/challenge to Hydra's admin API and
+/** acceptDevicePairing hands the code and its challenge to Hydra's admin API and
  * follows its redirect into the login + consent flow, refusing an unexpected
  * client. */
 async function acceptDevicePairing(
-  hydra: { admin: string; public: string },
-  userCode: string,
-  challenge: string,
+  hydra: Hydra,
+  code: DeviceView,
 ): Promise<Response> {
-  let response: Response;
-  try {
-    const accept = new URL(
-      "/admin/oauth2/auth/requests/device/accept",
-      hydra.admin,
-    );
-    accept.searchParams.set("device_challenge", challenge);
-    response = await fetch(accept, {
-      method: "PUT",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ user_code: userCode }),
-    });
-  } catch {
-    return error("device authorization unavailable", 502);
-  }
-
-  if (!response.ok) {
-    return redirectToDeviceError("invalid_code");
-  }
-
-  let redirectTo: string;
-  try {
-    redirectTo = String(
-      ((await response.json()) as { redirect_to?: unknown }).redirect_to ?? "",
-    );
-  } catch {
-    return error("device authorization returned an invalid response", 502);
-  }
-
   let redirect: URL;
   try {
-    redirect = new URL(redirectTo);
-  } catch {
-    return error("device authorization returned an invalid redirect", 502);
+    const { redirect_to } = await hydra.admin.acceptUserCodeRequest(
+      {
+        deviceChallenge: code.challenge,
+        acceptDeviceUserCodeRequest: { user_code: code.userCode },
+      },
+      { signal: AbortSignal.timeout(HYDRA_DEADLINE_MS) },
+    );
+    redirect = new URL(redirect_to);
+  } catch (err) {
+    return lookupFailure(err) === "expired"
+      ? redirectToDeviceError("invalid_code")
+      : redirectToDeviceError("provider_unavailable", code);
   }
+
   const publicOrigin = new URL(hydra.public).origin;
   if (
     redirect.origin !== publicOrigin ||
