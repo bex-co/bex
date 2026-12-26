@@ -71,10 +71,15 @@ loop's own always counts, whatever the limits.
 
 While the orchestrator waits for a background worker, `dispatch <label>` marks
 the loop in flight and the Stop hook lets turns end. For a board item the hook
-checks the facts itself: once the item has left the open tree and everything
-is pushed, the worker is finished and the loop is held again, whether or not
-anyone ran `settle`. Marks without a board signal (routines, CI fixes) expire
-on a timer.
+checks the facts itself: once the item has left the open tree, everything is
+pushed and Claude Code lists no running subagent, the worker is finished and
+the loop is held again, whether or not anyone ran `settle`. Marks without a
+board signal (routines, CI fixes) expire on a timer.
+
+A worker shares the orchestrator's session id, and nothing in its environment
+tells the two apart. So a worker checks its own ship with `outcome --check`,
+which clears nothing: the mark is what `watch` and the Stop hook follow until
+the worker's result is in, and only the orchestrator's `outcome` ends it.
 
 `dispatch` also records which paths are already uncommitted. A teammate's
 board filing or a foreign edit that was in the tree before the worker started
@@ -151,7 +156,7 @@ Modes:
     loopx-guard.py dispatch <label>
                                 mark the calling session's loop as waiting on
                                 a background worker (Stop hook lets turns end)
-    loopx-guard.py outcome <wN> <id> [<sha>...]
+    loopx-guard.py outcome <wN> <id> [<sha>...] [--check]
                                 verify a worker's result (JSON): where <id>
                                 sits on origin/main, whether the listed
                                 commits are there, nothing unpushed, nothing
@@ -159,6 +164,9 @@ Modes:
                                 dispatch, and the `Decision:` lines of the
                                 worker's commits, listed or made here since
                                 dispatch; clears the in-flight mark when it holds.
+                                With --check, which is how a worker asks, it
+                                only reports: the mark and the commits
+                                remembered for the CI check stay as they are.
                                 <id> is an item, `routine:<name>`, or `ci:<slug>`
     loopx-guard.py pushcheck [--hook]
                                 exit 1 unless ship-gates.sh recorded a pass
@@ -1214,6 +1222,16 @@ def inflight_verdict(inflight: dict, baseline: set[str]) -> str:
     return "running" if now - gone < INFLIGHT_SHIP_GRACE or ship_gates_running() else "lost"
 
 
+def subagent_running(payload: dict) -> bool:
+    """Whether the Stop hook's PAYLOAD lists a subagent of the session that still runs.
+
+    A worker whose item has shipped still has its cleanup and its result block
+    to do. An older Claude Code lists no background tasks.
+    """
+    tasks = payload.get("background_tasks")
+    return isinstance(tasks, list) and any(isinstance(task, dict) and task.get("type") == "subagent" for task in tasks)
+
+
 def settle_label(label: str) -> bool:
     """Clear the calling session's in-flight mark if it is for LABEL."""
     path = calling_session()
@@ -2242,7 +2260,8 @@ def cmd_wait(workstream: str, options: dict[str, float]) -> None:
         delay = min(delay * 2, cap)
 
 
-def cmd_outcome(workstream: str, item: str, shas: list[str]) -> None:
+def cmd_outcome(workstream: str, item: str, shas: list[str], settle: bool = True) -> None:
+    """Print whether ITEM's outcome holds. Without SETTLE (`--check`) the loop's state stays as it is."""
     check_workstream(workstream)
     pseudo = bool(PSEUDO_ID.fullmatch(item))
     if not pseudo and not ITEM_ID.fullmatch(item):
@@ -2269,7 +2288,7 @@ def cmd_outcome(workstream: str, item: str, shas: list[str]) -> None:
     open_paths = [] if pseudo else open_paths_locally(workstream, item)
     open_here = bool(open_paths)
     ok = fetched and pushed and clean and not missing and where != "open" and not open_here
-    if shas and not missing:
+    if settle and shas and not missing:
         record_pushes(workstream, shas)
     print(
         json.dumps(
@@ -2286,7 +2305,7 @@ def cmd_outcome(workstream: str, item: str, shas: list[str]) -> None:
                 "leftover_count": len(left or []),
                 "missing_commits": missing,
                 "head": head[:12],
-                "mark_cleared": settle_label(label) if ok else False,
+                "mark_cleared": settle_label(label) if settle and ok else False,
                 "decisions": item_decisions(state, label, shas),
             }
         )
@@ -2343,7 +2362,8 @@ def cmd_board(workstream: str) -> None:
 
 
 def cmd_hook() -> None:
-    path = mark_path(read_payload().get("session_id"))
+    payload = read_payload()
+    path = mark_path(payload.get("session_id"))
     if path is None or not path.is_file():
         allow()  # this session runs no loop
 
@@ -2359,7 +2379,7 @@ def cmd_hook() -> None:
     inflight = state.get("inflight")
     if isinstance(inflight, dict):
         verdict = inflight_verdict(inflight, dirty_at_dispatch(state, inflight.get("label")))
-        if verdict == "running":
+        if verdict == "running" or (verdict == "finished" and subagent_running(payload)):
             state["blocks"] = 0
             write_json(path, state)
             print("{}")  # a background worker is running; its notification wakes the loop
@@ -2740,7 +2760,8 @@ def main() -> None:
             usage()
         cmd_wait(args[1], options)
     elif args[0] == "outcome" and len(args) >= 3:
-        cmd_outcome(args[1], args[2], args[3:])
+        rest = args[3:]
+        cmd_outcome(args[1], args[2], [arg for arg in rest if arg != "--check"], settle="--check" not in rest)
     elif args[0] == "pushcheck":
         cmd_pushcheck(args[1:])
     elif args[0] == "board" and len(args) == 2:

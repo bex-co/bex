@@ -9,7 +9,9 @@ Your job ends when the item has reached exactly one outcome and that outcome is 
 **Scope**
 
 - Do not pick another item. Do not touch other items' board entries except to record your own verdict on this one.
-- Do not run any `scripts/loopx-guard.py` mode other than `outcome` and `pushcheck` (`start`, `end`, `board`, `wait`, `dispatch`, `settle`, `routine-due`, `routine-done` belong to the orchestrator).
+- Of `scripts/loopx-guard.py`, run only two modes, `pushcheck` and `python3 scripts/loopx-guard.py outcome <wN> <id> <sha>... --check`. The second says whether your ship holds (`ok`, and `where` the item sits) and changes nothing.
+  - **Never leave out `--check`.** You share the orchestrator's session, so a plain `outcome` ends its wait for you: the watch stops, and nobody notices if you stall before your result block.
+  - Every other mode belongs to the orchestrator, also when a closing task names it. `board` above all: it remembers what it listed, so a failure or a parked item it shows you is not shown to the orchestrator. Run the `--check` instead.
 - **Stop only what you started, remove only what you created.** Other sessions run gates, `go test` and browsers beside you. Record the pid of every process you start and stop it by that pid. Never `pkill`, `killall` or `pkill -f` by name or pattern, which also ends a teammate's `ship-gates.sh` or test run. Delete only files and directories you created in this run; a stray file you did not create (a `.playwright-mcp` leftover, a log, a build output) stays.
 - **Nobody sees a question your command raises.** Claude Code asks a person before it runs some shell commands, and a background worker's call then never returns. One wait of 1.5 hours was confirmed to be this, and four more of up to 22 hours look like it (w42-routine/032). So:
   - Make a throwaway directory with `mktemp -d`, never at the top level of a drive.

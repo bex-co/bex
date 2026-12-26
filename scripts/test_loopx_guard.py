@@ -592,8 +592,8 @@ class RemoteFixture(unittest.TestCase):
             env=self.guard_env(session), timeout=timeout, check=False,
         )
 
-    def stop(self, session: str) -> dict:
-        result = self.run_guard(payload={"session_id": session, "hook_event_name": "Stop"})
+    def stop(self, session: str, **payload: object) -> dict:
+        result = self.run_guard(payload={"session_id": session, "hook_event_name": "Stop", **payload})
         self.assertEqual(result.returncode, 0, result.stderr)
         return json.loads(result.stdout)
 
@@ -1190,6 +1190,10 @@ class InflightTest(GuardFixture):
 class FinishedWorkerTest(RemoteFixture):
     """The Stop hook sees a worker finish from the board and git, not from `settle`."""
 
+    # Claude Code's Stop payload lists what still runs in the session: the worker, and the watch on it.
+    WORKER = {"id": "a1", "type": "subagent", "status": "running", "agent_type": "general-purpose"}
+    WATCH = {"id": "b1", "type": "shell", "status": "running", "command": "python3 scripts/loopx-guard.py watch w2/007"}
+
     def setUp(self) -> None:
         super().setUp()
         self.write(".pm/w2/007.md", "a note\n")
@@ -1231,6 +1235,42 @@ class FinishedWorkerTest(RemoteFixture):
         self.git(self.repo, "commit", "-q", "-m", f"move {source}")
         if push:
             self.git(self.repo, "push", "-q", "origin", "HEAD:main")
+
+    def outcome(self, *args: str) -> dict:
+        result = self.run_guard("outcome", "w2", "007", *args, session=A)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return json.loads(result.stdout)
+
+    def test_a_workers_own_checks_leave_the_loop_waiting_for_its_result(self) -> None:
+        # A worker shares the loop's session id. Its passing check used to clear
+        # the mark, so the watch ended and nobody noticed a worker that stalled after it.
+        self.move("007.md", "done/007.md")
+        sha = self.git(self.repo, "rev-parse", "HEAD").strip()
+        state = self.repo / ".git" / "loopx"
+        before = {path.name: path.read_text() for path in state.iterdir()}
+        checked = self.outcome(sha, "--check")
+        self.assertEqual((checked["ok"], checked["where"], checked["mark_cleared"]), (True, "done", False))
+        self.assertEqual({path.name: path.read_text() for path in state.iterdir()}, before, "--check only reports")
+        self.board(session=A)  # the orchestrator's, but a worker that runs it does not end the wait either
+        self.assertEqual(self.mark(A), json.loads(before[f"{A}.json"]))
+        self.assertIsNone(self.watch(0), "the watch waits for the worker's result")
+        self.assertEqual(self.stop(A, background_tasks=[self.WATCH, self.WORKER]), {})
+        self.assertEqual(self.mark(A)["inflight"]["label"], "w2/007.md")
+
+        settled = self.outcome(sha)  # the orchestrator's, called as it always was
+        self.assertTrue(settled["mark_cleared"])
+        self.assertNotIn("inflight", self.mark(A))
+        self.assertEqual([push["sha"] for push in json.loads((state / "ci-w2.state").read_text())["pushes"]], [sha])
+
+    def test_the_loop_is_held_again_once_only_the_watch_still_runs(self) -> None:
+        self.move("007.md", "done/007.md")
+        self.assertEqual(self.stop(A, background_tasks=[self.WATCH, self.WORKER]), {})
+        self.assertIn("The worker for w2/007.md is finished", self.stop(A, background_tasks=[self.WATCH])["reason"])
+
+    def test_a_misspelled_check_is_refused_before_it_can_clear_the_mark(self) -> None:
+        self.move("007.md", "done/007.md")
+        self.assertEqual(self.run_guard("outcome", "w2", "007", "--chek", session=A).returncode, 2)
+        self.assertIn("inflight", self.mark(A))
 
     def test_watch_wakes_early_only_for_a_silent_worker_whose_item_has_shipped(self) -> None:
         self.assertIsNone(self.watch(20), "an open item's worker may be silent for longer")
