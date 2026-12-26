@@ -57,10 +57,8 @@
 # Install or rotate a credential kept out of Git.
 2027-08-31 scripts/github-app-secret.sh On a rebuild or a rotation of the GitHub App key
 2027-08-31 scripts/obs-secrets.sh On a rebuild or a rotation of the observability credentials
-2027-08-31 scripts/push-secret.sh On a rebuild or a rotation of the Expo push token
 2027-08-31 scripts/sandbox-exec-secret.sh On a rebuild or a rotation of the sandbox exec key
 2027-09-30 scripts/seal-secret.sh To seal a platform credential for Git
 2027-09-30 scripts/slack-app-secret.sh On a rebuild or a rotation of the Slack app secret
 2027-09-30 scripts/snapshot-registry-secrets.sh On a rebuild or a rotation of the snapshot push credential
 2027-09-30 scripts/ssh-host-key-secret.sh On a rebuild of the app-SSH gateway's host key
-2027-09-30 scripts/webpush-secret.sh On a rebuild or a rotation of the Web Push keypair
