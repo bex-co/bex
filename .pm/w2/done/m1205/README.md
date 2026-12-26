@@ -1,6 +1,6 @@
 # w2 · m1205 — An awaited commit still deploys when its checks pass after a newer push the service ignored
 
-**Worker:** worker2 **Goal:** on a service set to After CI Checks Pass, a commit that passed the service's filters and its checks deploys, whatever ignored push came after it; and no late result deploys an older commit over a newer one. **Status:** blocked (t001–t007 done; t008 waits for production to carry `a8300783e5`)
+**Worker:** worker2 **Goal:** on a service set to After CI Checks Pass, a commit that passed the service's filters and its checks deploys, whatever ignored push came after it; and no late result deploys an older commit over a newer one. **Status:** done (2026-12-26: the production walk passed on pin `86912a58e32f`)
 
 ## Tasks (in order)
 
@@ -13,7 +13,7 @@
 | t005 | [Render parity](done/t005.md) — **DONE** | 10m | t004 |
 | t006 | [Simplify](done/t006.md) — **DONE** | 10m | t005 |
 | t007 | [Test coverage](done/t007.md) — **DONE** | 15m | t005 |
-| t008 | [Closeout](t008.md) | 10m | t006, t007 |
+| t008 | [Closeout](done/t008.md) — **DONE** | 10m | t006, t007 |
 
 Total: **8 tasks, ~1h30m**. `est` is a `/loopx` worker's own execution time, with focused test runs. It leaves out CI, the production pin and the waits for them.
 
@@ -47,6 +47,17 @@ Total: **8 tasks, ~1h30m**. `est` is a `/loopx` worker's own execution time, wit
   2. `TestCheckedCommitForcePushedAwayIsDiscarded`, `TestCheckedCommitBehindTheTipNeverRollsBackPastIt` (B or A deployed by hand, B's deploy waiting or building) and `TestCheckedWorkerRejectsDelayedOldPushAndAcceptsForcePush`.
   3. `TestCheckedAcceptanceBehindAnIgnoredTip`, `TestCheckedLateDeliveryNeverReplacesTheDeployedTip` and `TestCheckedAcceptanceDoesNotReplaceBranchTipWithDelayedPush`.
   4. `TestCheckedCommitWaitsWhileGitHubCannotSay` and `TestCheckedAcceptanceRetriesWhenGitHubCannotSay`.
-  5. Not yet: the production walk (w2/m1205/t008) needs the code in production.
+  5. Met on 2026-12-26 by the production walk in [w2/m1205/t008](done/t008.md).
   6. The artifact and ADR018 are amended; the ship gate ran the backend packages the change reaches.
-- **Render parity (w2/m1205/t005):** Render's page still says "If _all_ checks pass, Render proceeds with the deploy" and describes no overlapping commits. A's deploy is the same row every checked deploy writes (`EnsureCheckedDeploy`: trigger `new_commit`, A's SHA, message and author time from A's push), so REST `GET /v1/services/{id}/deploys`, GraphQL, MCP `list_deploys` and the dashboard's Events and Deploys read it as an auto-deploy of A's commit, with no field changed. B's `commit_ignored` event is unchanged. **Still inferred:** which commit Render builds. Its page says automatic deploys "_always_ use the most recent commit from your service's linked branch" (§ Deploying a specific commit), and the public deployment records name the head, so Render may build B; bex builds A, as this milestone decided. That question is [w2/148](../148.md), parked for a live Render probe.
+- **Render parity (w2/m1205/t005):** Render's page still says "If _all_ checks pass, Render proceeds with the deploy" and describes no overlapping commits. A's deploy is the same row every checked deploy writes (`EnsureCheckedDeploy`: trigger `new_commit`, A's SHA, message and author time from A's push), so REST `GET /v1/services/{id}/deploys`, GraphQL, MCP `list_deploys` and the dashboard's Events and Deploys read it as an auto-deploy of A's commit, with no field changed. B's `commit_ignored` event is unchanged. **Still inferred:** which commit Render builds. Its page says automatic deploys "_always_ use the most recent commit from your service's linked branch" (§ Deploying a specific commit), and the public deployment records name the head, so Render may build B; bex builds A, as this milestone decided. That question is [w2/148](../../blocked/148.md), parked for a live Render probe.
+
+## Unblock record (2026-12-26, `/pm unblock w2/m1205`, verified evidence)
+
+- **Affected:** t008. **Source:** verified evidence, not a user decision.
+- **Gate cleared:** the newest production pin on `origin/main` is `50ad679e85` (`chore(deploy): pin platform images to 86912a58e32f`, 2026-12-26 02:58Z), and `git merge-base --is-ancestor a8300783e5 86912a58e32f` succeeds. Production serves it: Argo's `bex-platform-prod` reads `Synced`, `Healthy`, its last sync `Succeeded` at 03:00Z, and both `bex-api` pods run `ghcr.io/bex-co/bex-operator@sha256:241f9a95…`, the digest that pin wrote.
+- **Fixture:** `bex-canary` still has no Git connection (`GET /v1/git/connections` answers `[]`), so no push can reach a service there and connecting one takes a GitHub OAuth sign-in. The walk runs in workspace `bex` (`tea-d98210cbbpdc73dcrkvg`), which holds the bex-co installation `90623475` (all repositories, `check_suite` and `push` events, Checks read), on a Free service, as w1/m181/t006 and w7/m428/t004 did. It costs nothing, so the `bex-canary` limit for paid fixtures does not apply. `gh` holds `delete_repo`, so the repository is deleted with `gh`.
+- **Next:** t008's walk, then close.
+
+## Closeout (2026-12-26)
+
+Every definition-of-done line holds. Lines 1–4 and 6 were met at ship (tests above, the artifact and ADR018). Line 5 is the production walk in [w2/m1205/t008](done/t008.md), on pin `86912a58e32f`: on a Free checksPass service in workspace `bex` with Build Filters `ignoredPaths: [docs/**]`, code push A waited for its check, docs-only push B was ignored (`commit_ignored`, `build_filter`) and became the head, and when A's check passed bex deployed A's own commit `7c0856c` (`new_commit`), built from that SHA and served it; B's passing check deployed nothing. The repository and the service (both disposable) were deleted and answer 404.
