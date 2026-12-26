@@ -401,7 +401,7 @@ The `403` comes after the front's refusals (a NUL, `get`, `/%zz`, a climb, `OPTI
 - `Transfer-Encoding: identity`, and more than one `Transfer-Encoding` field, get the answers of the rows above and then the connection closes, with `Connection: close`, since the build's `bex.14` index (patch `0014`), where Render keeps it: a signed-off difference (user decision 2026-12-26, ADR018 edge-headers (21)). One `chunked` field keeps the connection on both.
 - An HTTP/1.0 request that asks for keep-alive keeps its connection after port 80's redirect and the host-less `403` since the build's `bex.13` index, as on Render ([§ An HTTP/1.0 request that asks for keep-alive](#an-http10-request-that-asks-for-keep-alive-w8-routine524), [w8-routine/524](../../.pm/w8-routine/done/524.md)); Render keeps it after an app's answer with a length too, where bex closes it ([w8-routine/532](../../.pm/w8-routine/532.md)).
 - Over HTTPS Render's edge writes `100 Continue` itself and holds a request until its body arrives, sending it on with a `Content-Length`, and so does bex's edge since [w8-routine/525](../../.pm/w8-routine/done/525.md), up to 8 MiB a request ([§ A request's body over HTTPS](#a-requests-body-over-https-w8-routine525)).
-- The answers bex writes through Go's response writer, an app's, port 80's redirect, the empty `400` of a control byte and the edge plugin's front pages, carry Go's header order, `Cf-Ray` first, where Render's carry Cloudflare's ([w8-routine/526](../../.pm/w8-routine/526.md)).
+- The answers bex writes through Go's response writer, an app's, port 80's redirect, the empty `400` of a control byte and the edge plugin's front pages, read in Render's order since the build's `bex.16` index ([§ The order of an answer's header](#the-order-of-an-answers-header-w8-routine526), [w8-routine/526](../../.pm/w8-routine/done/526.md)).
 
 ## A request's body over HTTPS (w8-routine/525)
 
@@ -424,6 +424,38 @@ Among the edge's own answers (`httpbin.onrender.com`, `Content-Length: 3` and `E
 
 - A body past 8 MiB (`maxHeldBody`) passes on after its first 8 MiB as the rest arrives, chunked as the client sent it, and so does any body once 256 MiB of bodies are held at once (`maxHeldBodies`): a 16 MiB chunked body reached bex's app after 8 MiB, where Render's read it whole with `Content-Length: 16777216` ([w8-routine/535](../../.pm/w8-routine/535.md)).
 - Go's server answers an `Expect` other than `100-continue` with its own `417 Expectation Failed` and `Connection: close`, reads `100-continue, foo` as asking for a `100`, and writes none for a request with no body; the edge's own answers above come before any `100` and at once ([w8-routine/534](../../.pm/w8-routine/534.md)).
+
+## The order of an answer's header (w8-routine/526)
+
+**Captured:** 2026-12-26 08:58–09:26 UTC, request lines written by hand over TLS (HTTP/1.1 by ALPN) and to port 80, each shape read at least twice and five times where Render's order moved, on `go-httpbin.onrender.com` (Go's server, whose `/response-headers` sets the fields it is asked for), `httpbin.onrender.com`, the static sites `vue`, `hugo`, `gatsby`, `jekyll`, `create-react-app` and `sveltekit-static` (`.onrender.com`) and a host no service owns. Header field names are case-insensitive; the order and spelling below are what Render's hosts write.
+
+Every answer Cloudflare passes on starts with `Date`, `Content-Type`, `Content-Length` or `Transfer-Encoding`, and `Connection`, the ones it has, in that order. The origin's fields follow in the order Render's proxy, a Go server, sends them: by name in lower case (`a-alpha`, `access-control-allow-origin`, `cf-cache-status`, `content-language`, `rndr-id`, `Server`, `Set-Cookie`, `vary`, `x-render-origin-server`, `x-zeta`), each value of a repeated name on its own line in its order. Cloudflare's own come last, `CF-RAY` and then `alt-svc` ending every answer.
+
+| Answer | Render's order after `Date`, `Content-Type`, the framing and `Connection` |
+| --- | --- |
+| an app's answer of a type Render's proxy compresses, with a body, to a client that does not take Brotli (`/get`, `/json`, `/html`, a `404`, a `401`, a stream, `POST`, `PUT`, `DELETE`, HTTP/1.0 too) | the app's fields, `cf-cache-status` and `Server` among them, then `CF-RAY`; Cloudflare decodes the proxy's Brotli, and for a client that takes gzip its own `Content-Encoding` comes after the app's fields |
+| the same to a client that takes Brotli (`Accept-Encoding: br`, a browser's `gzip, deflate, br, zstd`) | the app's fields, its `Content-Encoding: br` among them, then `cf-cache-status`, `CF-RAY` |
+| an app's answer with nothing to decode: `HEAD`, a `204`, a `304`, a `302`, an image, a byte stream, `OPTIONS` | the app's fields, `Server` among them, then `cf-cache-status`, `CF-RAY` |
+| Render's own answer, with no `rndr-id` or no `server` of its proxy's: the unknown host's `404`, a static site's route redirect, bare `404` and `POST` | its fields, then `cf-cache-status`, `Server`, `CF-RAY` |
+| port 80's `301` and `307`, a web service's, a static site's and the unknown host's | `Vary` (a static site's), `Location`, `cf-cache-status`, `Server`, `CF-RAY` |
+| `FOO`'s empty `405` | `cf-cache-status`, `Server`, `CF-RAY` |
+| error `1000` and the `520` of a cut-short escape | `Cache-Control`, `Expires`, `Referrer-Policy`, `X-Frame-Options`, `Server`, `CF-RAY` |
+| `PURGE`'s `400` | `X-Frame-Options`, `Cache-Control`, `Expires`, `Referrer-Policy`, `Server`, `CF-RAY` |
+| the empty `400` to too many header fields | `Server`, `Cache-Control`, a static site's `Vary`, `CF-RAY` |
+| the empty `400` to a control byte in a value | `CF-RAY` |
+| the front's pages (`TRACE`'s `405`, a NUL's `400`, plain HTTP to port 443) | `Server` first, then `Date`, `Content-Type`, `Content-Length`, `Connection`, `CF-RAY` |
+
+Render's `cf-cache-status` read among the app's fields by its name in lower case in all but one shape seen: beside a `content-language` it came after it, where the lower-case order puts it before. 3 requests of about 40 read it after the app's fields for a shape that reads it among them otherwise.
+
+**bex answered** in Go's order: the Handler's fields sorted by name, `Cf-Cache-Status` and `Cf-Ray` first, then `Date`, `Content-Length` and `Connection` after them, so every answer began with `Cf-Cache-Status` or `Cf-Ray` and ended with `Connection`. Only the front's pages and the host-less `403` that bex's Traefik build writes itself read in Cloudflare's order.
+
+**bex answers** in Render's order since the tenant edge runs the build's `bex.16` index, whose patch `0016` ([ADR022 § The tenant edge's own Traefik build](../ADR022-tenant-isolation.md#the-tenant-edges-own-traefik-build-w8-routinem993-2026-12-24), [w8-routine/526](../../.pm/w8-routine/done/526.md)) writes every HTTP/1.x answer as the table says: an answer that carries a `rndr-id` reads as an app's, its `cf-cache-status` among its fields when it has a body and a `Vary` of `Accept-Encoding` and the request does not name Brotli, and its gzip `Content-Encoding` then after them; every other answer ends with `cf-cache-status` and `Server`. The `bex-client-ip-headers` plugin lists the order of port 80's redirect, `PURGE`'s `400`, too many header fields and its front's pages. `CF-RAY` and `cf-cache-status` are spelled as Cloudflare spells them. `TestHeaderOrderOnTheDeployedTraefik` pins it on bex's build. What still differs:
+
+- An app's field names: Render's proxy sends them in lower case (`rndr-id`, `etag`, `location`), and Cloudflare writes a few it knows in its own spelling (`Server`, `Set-Cookie`, `Content-Encoding`, `Cache-Control`, `Age`, `Accept-Ranges`); bex writes Go's (`Rndr-Id`, `Etag`). `vary` is [w8-routine/528](../../.pm/w8-routine/528.md)'s; the rest is [w8-routine/538](../../.pm/w8-routine/538.md)'s.
+- A static site's answers, which Cloudflare's cache writes: `Cache-Control` leads a file's fields, and a stored copy (`HIT`) reads `Age` after it, `Accept-Ranges` and `cf-cache-status` after its fields; a static site's own answers with no `server` (a route redirect, a bare `404`, `POST`'s `200`) end with `cf-cache-status` and `Server`, where bex's carry a `rndr-id` and read as an app's ([w8-routine/537](../../.pm/w8-routine/537.md)).
+- HTTP/2, whose fields are in lower case: Render writes `date`, `content-type`, `content-length` first and `cf-cache-status`, `cf-ray`, `alt-svc` last, and bex Go's sorted order with `content-length` last ([w8-routine/536](../../.pm/w8-routine/536.md)).
+- The framing an app's answer reads, `Transfer-Encoding: chunked` on Render where bex keeps the app's `Content-Length` or gzips a small body whole ([w8-routine/531](../../.pm/w8-routine/531.md)).
+- `alt-svc` ([ADR018 deploys](../ADR018/deploys.md), w8-routine/211).
 
 ## Left for later decisions
 

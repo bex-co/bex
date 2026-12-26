@@ -66,7 +66,7 @@ Total: **12 tasks, about 9h30m**.
 - **t002–t005** shipped as `deploy/traefik/patches/0010` and `0011` and `deploy/traefik/traefik-patches/0002`, `BEX_REVISION=10`. `go test net/http/...` passes on the patched Go 1.27.3 tree, and every new `net/http` and Traefik test fails with its part reverted. The local build (`docker build deploy/traefik`) passes `TestUnreadRequestsOnTheDeployedTraefik`'s new rows, which fail on `bex.9` (52 checks); the reset is read on the container's own address, since Docker's port proxy answers a reset with a FIN.
 - **t006** shipped in `1767826bed`; it reached the tenant Traefik only with `6cd349a4ea`, which names the plugin's new content-hashed ConfigMap in `traefik.values.yaml`. **t007** pinned `bex.10` in `8fcf24ede2`.
 - **t008** walked every row on production (02:36–02:38 and 03:15 UTC) against `httpbin.onrender.com` and `go-httpbin.onrender.com` in the same minutes, and every row held but one: over plain TCP a lingered connection ends with a FIN on production where Render's ends with a reset. The edge resets it (read on the published image, through the PROXY protocol too), and the Hetzner load balancer in front of it turns the reset into a FIN, as a server close with unread bytes shows: `ECONNRESET` on the container's own address, an orderly EOF through the load balancer.
-- **t009–t011** done; t009 filed [w8-routine/524](../../done/524.md), [w8-routine/525](../../done/525.md) and [w8-routine/526](../../526.md).
+- **t009–t011** done; t009 filed [w8-routine/524](../../done/524.md), [w8-routine/525](../../done/525.md) and [w8-routine/526](../../done/526.md).
 
 ## Parked (2026-12-26)
 
