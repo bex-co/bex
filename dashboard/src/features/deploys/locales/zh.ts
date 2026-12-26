@@ -147,6 +147,10 @@ const zhDeploys: Record<string, string> = {
     "{host} 拒绝了此服务用于镜像 {image} 的镜像仓库凭据（HTTP {status}）。请检查凭据的用户名和令牌，或从此服务移除该凭据以匿名拉取公开镜像",
   "deploys.reason.image_access_refused":
     "镜像仓库拒绝访问镜像 {image}。如果镜像是私有的，请为此服务添加 {host} 的镜像仓库凭据",
+  "deploys.reason.image_source_credential_refused":
+    "{host} 拒绝了此服务的构建源用于镜像 {image} 的镜像仓库凭据（HTTP {status}）。请检查凭据的用户名和令牌，或从构建源移除该凭据以匿名拉取公开镜像",
+  "deploys.reason.image_source_access_refused":
+    "镜像仓库拒绝访问镜像 {image}。如果镜像是私有的，请为此服务的构建源添加 {host} 的镜像仓库凭据",
   "deploys.reason.image_read_refused":
     "镜像仓库拒绝读取镜像 {image}（HTTP {status}）。请检查镜像 URL 和标签",
   "deploys.reason.image_registry_unreachable":

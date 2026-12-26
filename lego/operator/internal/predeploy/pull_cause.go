@@ -18,27 +18,66 @@ package predeploy
 
 import (
 	"cmp"
+	"context"
 	"fmt"
 	"net/http"
 	"slices"
 	"strconv"
 	"strings"
 
+	corev1 "k8s.io/api/core/v1"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+
 	"github.com/bex-co/bex/lego/types/registrylogin"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
+
+// PullCredential is the registry credential a read or a pull of an image the
+// user supplied carries, and where its owner sets it.
+type PullCredential struct {
+	// Held says it carries one.
+	Held bool
+	// OnSource says the image is the service's build source's, whose credential
+	// reads and pulls it (ADR097): the owner adds, fixes or removes it there.
+	OnSource bool
+}
+
+// ImageOnSource reports whether app runs its build source's image, not one of
+// its own. A source built from Git has no registry credential to name, but its
+// builds live in the platform's registry, which refuses in other words
+// (BuildPullCause).
+func ImageOnSource(app *appv1alpha1.App) bool {
+	return app.Spec.Image == "" && app.Spec.BuildSource != nil
+}
+
+// PodCredential is what a pod of the service named app pulls an image the user
+// supplied with. A build's pull secret is the platform's, so any pull secret on
+// such a pod is the registry credential.
+func PodCredential(ctx context.Context, cl client.Reader, namespace, app string, secrets []corev1.LocalObjectReference) PullCredential {
+	cred := PullCredential{Held: len(secrets) > 0}
+	var service appv1alpha1.App
+	if err := cl.Get(ctx, client.ObjectKey{Namespace: namespace, Name: app}, &service); err == nil {
+		cred.OnSource = ImageOnSource(&service)
+	}
+	return cred
+}
 
 // RegistryRefusal says why a registry refused image, as one of the causes
 // Render lists for an Image Pull Failed event: "Image not found (404 error)",
 // "Authentication error" and "Rate limited (429 error)", each with what to do
 // (render.com/docs/deploying-an-image). status is the registry's HTTP answer.
-// credentialed says the pull carried the service's selected registry
-// credential: a 401 or 403 then means the registry refused that credential,
-// which is what the owner must fix (Docker Hub answers 401, GHCR 403, even for
-// a public image; w4/m301), and so does ECR's 400 (ECRRefusedLogin). Any other
-// status keeps naming itself. Worded from the shared templates, which the
+// A 401 or 403 to a pull that held cred means the registry refused that
+// credential, which is what the owner must fix (Docker Hub answers 401, GHCR
+// 403, even for a public image; w4/m301), and so does ECR's 400
+// (ECRRefusedLogin); to one that held none, that the image may need one. Both
+// name where the credential is set: this service, or its build source. Any
+// other status keeps naming itself. Worded from the shared templates, which the
 // dashboard words in its own language (w4/566).
-func RegistryRefusal(image string, status int, credentialed bool) string {
+func RegistryRefusal(image string, status int, cred PullCredential) string {
+	refusedCredential, refusedAccess := appv1alpha1.DeployReasonImageCredential, appv1alpha1.DeployReasonImageAccess
+	if cred.OnSource {
+		refusedCredential, refusedAccess = appv1alpha1.DeployReasonImageSourceCredential, appv1alpha1.DeployReasonImageSourceAccess
+	}
 	imageParam := appv1alpha1.DeployReasonParam{Name: "image", Value: image}
 	hostParam := appv1alpha1.DeployReasonParam{Name: "host", Value: RegistryHost(image)}
 	statusParam := appv1alpha1.DeployReasonParam{Name: "status", Value: strconv.Itoa(status)}
@@ -46,10 +85,10 @@ func RegistryRefusal(image string, status int, credentialed bool) string {
 	switch {
 	case status == http.StatusNotFound:
 		return appv1alpha1.FormatDeployReason(appv1alpha1.DeployReasonImageNotFound, imageParam)
-	case credentialed && denied, ECRRefusedLogin(image, status, credentialed):
-		return appv1alpha1.FormatDeployReason(appv1alpha1.DeployReasonImageCredential, hostParam, imageParam, statusParam)
+	case cred.Held && denied, ECRRefusedLogin(image, status, cred.Held):
+		return appv1alpha1.FormatDeployReason(refusedCredential, hostParam, imageParam, statusParam)
 	case denied:
-		return appv1alpha1.FormatDeployReason(appv1alpha1.DeployReasonImageAccess, imageParam, hostParam)
+		return appv1alpha1.FormatDeployReason(refusedAccess, imageParam, hostParam)
 	case status == http.StatusTooManyRequests:
 		return appv1alpha1.FormatDeployReason(appv1alpha1.DeployReasonImageRegistryRateLimited, hostParam, imageParam)
 	}
@@ -70,9 +109,8 @@ func ECRRefusedLogin(image string, status int, credentialed bool) bool {
 // own proxy stopped asked no registry, and is the platform's failure
 // (internalPullFailure). ok is false when the message names no cause (a
 // back-off line without the error behind it), or the pod reports no image to
-// name: the caller answers UnnamedPullFailure. credentialed is
-// RegistryRefusal's.
-func UserPullFailure(image, kubelet string, credentialed bool) (msg string, ok bool) {
+// name: the caller answers UnnamedPullFailure. cred is RegistryRefusal's.
+func UserPullFailure(image, kubelet string, cred PullCredential) (msg string, ok bool) {
 	status := kubeletPullStatus(kubelet)
 	switch {
 	case status == 0 || image == "":
@@ -84,7 +122,7 @@ func UserPullFailure(image, kubelet string, credentialed bool) (msg string, ok b
 			appv1alpha1.DeployReasonParam{Name: "host", Value: RegistryHost(image)},
 			appv1alpha1.DeployReasonParam{Name: "image", Value: image}), true
 	}
-	return RegistryRefusal(image, status, credentialed), true
+	return RegistryRefusal(image, status, cred), true
 }
 
 // UnnamedPullFailure is the stall text of a failed pull whose error names no

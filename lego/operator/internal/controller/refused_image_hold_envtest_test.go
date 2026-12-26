@@ -53,6 +53,11 @@ const refusedTag = "v0.0.99-qa3221"
 // registry refusal (ImageMetadataUnavailable).
 const noHostingPlatform = 0
 
+// passwordAsked is the refusingImageRegistry status that answers 401 with a
+// Basic challenge, as a registry behind a plain password or AWS ECR does
+// (w9-routine/171).
+const passwordAsked = -http.StatusUnauthorized
+
 // refusingImageRegistry is imageConfigRegistry with one refused tag. status is
 // the registry's answer to that tag's manifest read; a 401 comes after the
 // Bearer challenge and token exchange, as Docker Hub answers an anonymous read
@@ -77,6 +82,8 @@ func refusingImageRegistry(status int, reads *atomic.Int32) *http.Client {
 		switch {
 		case status == noHostingPlatform:
 			return answer(http.StatusOK, armOnly, nil)
+		case status == passwordAsked:
+			return answer(http.StatusUnauthorized, "", http.Header{"Www-Authenticate": []string{`Basic realm="Registry"`}})
 		case status == http.StatusUnauthorized && request.Header.Get("Authorization") == "":
 			challenge := http.Header{"Www-Authenticate": []string{`Bearer realm="https://auth.registry.test/token",service="registry.test",scope="repository:traefik/whoami:pull"`}}
 			return answer(status, `{"errors":[{"code":"UNAUTHORIZED"}]}`, challenge)
@@ -334,7 +341,7 @@ var _ = Describe("Settings over a refused image release (w32/m419)", func() {
 	}
 	DescribeTable("keeps the serving release following the App",
 		func(c refusal) {
-			name := fmt.Sprintf("refused-%d", c.status)
+			name := fmt.Sprintf("refused-%d", max(c.status, -c.status))
 			if c.saved {
 				name += "-saved"
 			}
@@ -377,6 +384,7 @@ var _ = Describe("Settings over a refused image release (w32/m419)", func() {
 		Entry("a missing tag (404) deployed as a per-deploy image", refusal{status: http.StatusNotFound, reason: appv1alpha1.ReasonImagePullFailed}),
 		Entry("a missing tag (404) saved, then deployed", refusal{status: http.StatusNotFound, reason: appv1alpha1.ReasonImagePullFailed, saved: true}),
 		Entry("a refused credential (401), then a rollback", refusal{status: http.StatusUnauthorized, reason: appv1alpha1.ReasonImagePullFailed, rollback: true}),
+		Entry("a registry that asks for a password (401, Basic)", refusal{status: passwordAsked, reason: appv1alpha1.ReasonImagePullFailed}),
 		Entry("a forbidden image (403), saved", refusal{status: http.StatusForbidden, reason: appv1alpha1.ReasonImagePullFailed, saved: true}),
 		Entry("another refusal (400)", refusal{status: http.StatusBadRequest, reason: appv1alpha1.ReasonImagePullFailed}),
 		Entry("an image without the hosting platform (ImageMetadataUnavailable)", refusal{status: noHostingPlatform, reason: reasonImageMetadataUnavailable}),
@@ -492,19 +500,44 @@ var _ = Describe("Settings over a refused image release (w32/m419)", func() {
 		Expect(envtestApp(f.nn).Status.ActiveRevision).To(Equal(fmt.Sprintf("rev-%d", next)))
 	})
 
-	It("keeps a first release's refusal an ordinary failure", func() {
+	// w9-routine/171: the refusal used to come back as each pass's error, so
+	// the registry was asked again within milliseconds and for as long as the
+	// service existed, and an image that appeared later rolled out a deploy
+	// already closed as failed.
+	It("ends a first release on its refusal, until the next deploy", func() {
 		f := newFixture("refused-first", appv1alpha1.TypeWebService, "starter", refused, http.StatusNotFound)
-		// The refusal comes back as a pass's error, for a retry.
-		for range 4 {
-			_, _ = run(f)()
+		pass(f)
+		reads := f.reads.Load()
+		Expect(reads).To(Equal(int32(1)), "the refused image is read once")
+		failed := func() {
+			GinkgoHelper()
+			app := envtestApp(f.nn)
+			Expect(app.Status.Phase).To(Equal(appv1alpha1.PhaseFailed))
+			for _, condition := range []string{appv1alpha1.ConditionReady, appv1alpha1.ConditionRollout} {
+				c := meta.FindStatusCondition(app.Status.Conditions, condition)
+				Expect(c).NotTo(BeNil(), condition)
+				Expect(c.Status).To(Equal(metav1.ConditionFalse), condition)
+				Expect(c.Reason).To(Equal(appv1alpha1.ReasonImagePullFailed), condition)
+				Expect(c.Message).To(ContainSubstring(refused), condition)
+			}
+			ready := meta.FindStatusCondition(app.Status.Conditions, appv1alpha1.ConditionReady)
+			Expect(ready.ObservedGeneration).To(Equal(app.Generation), "bex-api reads the current generation's Ready")
+			Expect(apierrors.IsNotFound(k8sClient.Get(ctx, f.nn, &appsv1.Deployment{}))).To(BeTrue(), "nothing is dispatched")
 		}
+		failed()
+
+		By("the image appearing, and a setting saved: the failed deploy stays failed")
+		f.r.HTTPClient = imageConfigRegistry(GinkgoT(), `"80/tcp":{}`)
+		update(f, func(app *appv1alpha1.App) { app.Spec.Replicas = 2 })
+		failed()
+		Expect(f.reads.Load()).To(Equal(reads))
+
+		By("the next deploy: it reads the image and goes live")
+		next := deploy(f, nil)
+		goLive(f)
 		app := envtestApp(f.nn)
-		Expect(app.Status.Phase).To(Equal(appv1alpha1.PhaseFailed))
-		ready := meta.FindStatusCondition(app.Status.Conditions, appv1alpha1.ConditionReady)
-		Expect(ready).NotTo(BeNil())
-		Expect(ready.Reason).To(Equal(appv1alpha1.ReasonImagePullFailed))
-		Expect(meta.FindStatusCondition(app.Status.Conditions, appv1alpha1.ConditionRollout)).To(BeNil())
-		Expect(apierrors.IsNotFound(k8sClient.Get(ctx, f.nn, &appsv1.Deployment{}))).To(BeTrue(), "nothing is dispatched")
+		Expect(app.Status.ActiveRevision).To(Equal(fmt.Sprintf("rev-%d", next)))
+		Expect(app.Status.Phase).To(Equal(appv1alpha1.PhaseRunning))
 	})
 
 	// w32/031: a deploy whose image metadata read waits on a throttled or

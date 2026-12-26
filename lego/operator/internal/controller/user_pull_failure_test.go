@@ -129,7 +129,7 @@ func TestAPullErrorWithoutACauseIsLogged(t *testing.T) {
 	const kubelet = "unexpected commit digest sha256:aaaa, expected sha256:1111"
 	var logged capturedLog
 	ctx := logged.into(context.Background())
-	r := &AppReconciler{}
+	r := &AppReconciler{Client: fake.NewClientBuilder().WithScheme(wakeScheme()).Build()}
 	message := func(pod, image string) {
 		p := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: pod, Namespace: "tea-ws", Labels: map[string]string{labelApp: "web"}}}
 		cs := corev1.ContainerStatus{Name: appContainerName, Image: image,
@@ -165,7 +165,7 @@ func TestAppJobPullFailureNamesTheDeploysCause(t *testing.T) {
 		build = "zot.bex-registry.svc:5000/tea-ws/web:gen-8"
 		head  = "The job's image could not be pulled: "
 	)
-	r := &AppReconciler{Registry: "zot.bex-registry.svc:5000"}
+	r := &AppReconciler{Client: fake.NewClientBuilder().WithScheme(wakeScheme()).Build(), Registry: "zot.bex-registry.svc:5000"}
 	for _, tc := range []struct{ name, image, reason, kubelet, want string }{
 		{"a missing tag", image, "ErrImagePull", "404 Not Found",
 			head + appv1alpha1.FormatDeployReason(appv1alpha1.DeployReasonImageNotFound, appv1alpha1.DeployReasonParam{Name: "image", Value: image})},

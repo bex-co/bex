@@ -164,6 +164,10 @@ const esDeploys: Record<string, string> = {
     "{host} rechazó la credencial de registro de este servicio para la imagen {image} (HTTP {status}). Comprueba el nombre de usuario y el token de la credencial, o quita la credencial de este servicio para descargar una imagen pública de forma anónima",
   "deploys.reason.image_access_refused":
     "El registro rechazó el acceso a la imagen {image}. Si la imagen es privada, añade una credencial de registro para {host} a este servicio",
+  "deploys.reason.image_source_credential_refused":
+    "{host} rechazó la credencial de registro de la fuente de compilación de este servicio para la imagen {image} (HTTP {status}). Comprueba el nombre de usuario y el token de la credencial, o quita la credencial de la fuente de compilación para descargar una imagen pública de forma anónima",
+  "deploys.reason.image_source_access_refused":
+    "El registro rechazó el acceso a la imagen {image}. Si la imagen es privada, añade una credencial de registro para {host} a la fuente de compilación de este servicio",
   "deploys.reason.image_read_refused":
     "El registro rechazó leer la imagen {image} (HTTP {status}). Comprueba la URL y la etiqueta de la imagen",
   "deploys.reason.image_registry_unreachable":

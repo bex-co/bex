@@ -122,7 +122,7 @@ func TestExternalReadsWithoutAProxy(t *testing.T) {
 	if _, err := ReadImageConfig(t.Context(), client, other.Listener.Addr().String(), "owned/clickhouse", "gen-1", ""); !errors.Is(err, netutil.ErrBlockedAddress) {
 		t.Errorf("read from another private registry = %v, want ErrBlockedAddress", err)
 	}
-	if _, err := bearerToken(t.Context(), client, `Bearer realm="`+other.URL+`/token",service="s"`, ""); !errors.Is(err, netutil.ErrBlockedAddress) {
+	if _, err := bearerToken(t.Context(), client, challengeParams(t, `Bearer realm="`+other.URL+`/token",service="s"`), ""); !errors.Is(err, netutil.ErrBlockedAddress) {
 		t.Errorf("token request to a private realm = %v, want ErrBlockedAddress", err)
 	}
 	if hits != 0 {

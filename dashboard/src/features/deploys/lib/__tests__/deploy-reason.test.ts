@@ -532,11 +532,12 @@ it("words every deploy reason in zh with en's parameters", async () => {
 // Notices, the deploys list row and the Events row, so it opens with a
 // capital in every language that has case, as w1/171 made the health-check
 // stall do: a crash, a missing image, a pre-deploy failure, a timed-out build
-// and a queued build alike. Only the four reasons that open with a value or
+// and a queued build alike. Only the five reasons that open with a value or
 // the brand do not, and a hint continues the sentence before it.
 describe("the deploy reason catalogs", () => {
   const opensWithAValue = [
     "image_credential_refused",
+    "image_source_credential_refused",
     "image_unavailable_serving",
     "queued_build_limit",
     "platform_error",

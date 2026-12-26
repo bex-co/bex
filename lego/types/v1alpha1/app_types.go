@@ -434,7 +434,8 @@ const ConditionRollout = "Rollout"
 //
 // A rate limit, a server error or an unreachable registry never sets it. Its
 // message is the cause in the deploy reason templates' words
-// (image_not_found, image_credential_refused, image_access_refused). Absent
+// (image_not_found, image_credential_refused, image_access_refused, or the
+// image_source_ forms of the last two for a build source's image). Absent
 // until the served image's first conclusive check, and dropped with
 // status.imageCheck when another image starts serving. bex-api records one
 // image_pull_failed event, with no deploy, per False transition.

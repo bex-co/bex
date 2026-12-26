@@ -28,30 +28,41 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/event"
 
+	"github.com/bex-co/bex/lego/operator/internal/predeploy"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
 // A refusal names Render's cause: "Image not found (404 error)", or an
 // "Authentication error" that is the service's credential when the check
-// carried it.
+// carried it. An image of the service's build source names the source, where
+// its credential is set.
 func TestImageRefusalReasonNamesRendersCause(t *testing.T) {
 	const image = "ghcr.io/acme/api@sha256:" + sha64
+	var (
+		none       = predeploy.PullCredential{}
+		own        = predeploy.PullCredential{Held: true}
+		sourceNone = predeploy.PullCredential{OnSource: true}
+		source     = predeploy.PullCredential{Held: true, OnSource: true}
+	)
 	for _, tc := range []struct {
 		status       int
-		credentialed bool
+		cred         predeploy.PullCredential
 		reason, code string
 	}{
-		{http.StatusNotFound, false, appv1alpha1.ReasonImageNotFound, appv1alpha1.DeployReasonImageNotFound},
-		{http.StatusNotFound, true, appv1alpha1.ReasonImageNotFound, appv1alpha1.DeployReasonImageNotFound},
-		{http.StatusUnauthorized, true, appv1alpha1.ReasonImageCredentialRefused, appv1alpha1.DeployReasonImageCredential},
-		{http.StatusForbidden, true, appv1alpha1.ReasonImageCredentialRefused, appv1alpha1.DeployReasonImageCredential},
-		{http.StatusUnauthorized, false, appv1alpha1.ReasonImageAccessRefused, appv1alpha1.DeployReasonImageAccess},
-		{http.StatusForbidden, false, appv1alpha1.ReasonImageAccessRefused, appv1alpha1.DeployReasonImageAccess},
+		{http.StatusNotFound, none, appv1alpha1.ReasonImageNotFound, appv1alpha1.DeployReasonImageNotFound},
+		{http.StatusNotFound, own, appv1alpha1.ReasonImageNotFound, appv1alpha1.DeployReasonImageNotFound},
+		{http.StatusNotFound, source, appv1alpha1.ReasonImageNotFound, appv1alpha1.DeployReasonImageNotFound},
+		{http.StatusUnauthorized, own, appv1alpha1.ReasonImageCredentialRefused, appv1alpha1.DeployReasonImageCredential},
+		{http.StatusForbidden, own, appv1alpha1.ReasonImageCredentialRefused, appv1alpha1.DeployReasonImageCredential},
+		{http.StatusUnauthorized, source, appv1alpha1.ReasonImageCredentialRefused, appv1alpha1.DeployReasonImageSourceCredential},
+		{http.StatusUnauthorized, none, appv1alpha1.ReasonImageAccessRefused, appv1alpha1.DeployReasonImageAccess},
+		{http.StatusForbidden, none, appv1alpha1.ReasonImageAccessRefused, appv1alpha1.DeployReasonImageAccess},
+		{http.StatusForbidden, sourceNone, appv1alpha1.ReasonImageAccessRefused, appv1alpha1.DeployReasonImageSourceAccess},
 	} {
-		reason, msg := imageRefusalReason(image, tc.status, tc.credentialed)
+		reason, msg := imageRefusalReason(image, tc.status, tc.cred)
 		code, _, ok := appv1alpha1.ParseDeployReason(msg)
 		if reason != tc.reason || !ok || code != tc.code || !strings.Contains(msg, image) {
-			t.Errorf("status %d credentialed=%v: %s %q (code %q)", tc.status, tc.credentialed, reason, msg, code)
+			t.Errorf("status %d with %+v: %s %q (code %q)", tc.status, tc.cred, reason, msg, code)
 		}
 	}
 	for _, status := range []int{http.StatusBadRequest, http.StatusMethodNotAllowed, http.StatusTooManyRequests, http.StatusBadGateway} {
@@ -64,7 +75,7 @@ func TestImageRefusalReasonNamesRendersCause(t *testing.T) {
 	if !imageGoneStatus(ecrImage, http.StatusBadRequest, true) || imageGoneStatus(ecrImage, http.StatusBadRequest, false) {
 		t.Error("ECR's 400 counts as a refusal exactly when the check carried a credential")
 	}
-	if reason, _ := imageRefusalReason(ecrImage, http.StatusBadRequest, true); reason != appv1alpha1.ReasonImageCredentialRefused {
+	if reason, _ := imageRefusalReason(ecrImage, http.StatusBadRequest, own); reason != appv1alpha1.ReasonImageCredentialRefused {
 		t.Errorf("ECR's 400 reason = %s, want the credential refused", reason)
 	}
 }

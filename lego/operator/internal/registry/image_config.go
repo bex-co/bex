@@ -316,28 +316,72 @@ func fetchStreamOnce(ctx context.Context, client *http.Client, method, target, a
 	return resp, redirected, nil
 }
 
-// bearerToken answers a registry's Bearer challenge: GET the realm with the
-// challenge's service/scope and return the issued token. basic is "" for a
-// public image (w4/m243), or the workspace credential's Basic header for a
-// private one (w6/095); like the registry request itself, it travels only over
-// https. The realm is the registry's word, so it is parsed and checked by
-// parseBearerRealm, and service and scope are escaped as query values.
-func bearerToken(ctx context.Context, client *http.Client, challenge, basic string) (string, error) {
-	if !strings.HasPrefix(challenge, "Bearer ") {
-		return "", fmt.Errorf("image metadata request returned status 401 without a Bearer challenge")
-	}
-	params := map[string]string{}
-	for part := range strings.SplitSeq(strings.TrimPrefix(challenge, "Bearer "), ",") {
-		k, v, ok := strings.Cut(part, "=")
+// bearerChallenge returns the parameters of the first Bearer challenge a 401
+// carries, ok false when it carries none. A registry may offer several schemes,
+// in one WWW-Authenticate header or in one each (RFC 9110 § 11.6.1), and scheme
+// names have no case. Bearer wins wherever it stands, as containerd prefers it
+// among the headers when the node pulls (ParseAuthHeader), so a read and the
+// pull that follows it take the same way in.
+func bearerChallenge(header http.Header) (params map[string]string, ok bool) {
+	for _, value := range header.Values("WWW-Authenticate") {
+		for _, item := range splitUnquoted(value) {
+			name, setting, assigns := strings.Cut(item, "=")
+			// "Bearer realm=…" opens a challenge with its first parameter, and a
+			// scheme may stand alone. Any other item is a parameter of the
+			// challenge already open.
+			scheme, first, pair := strings.Cut(strings.TrimSpace(name), " ")
+			if pair || !assigns {
+				if ok {
+					return params, true
+				}
+				if ok = strings.EqualFold(scheme, "Bearer"); ok {
+					params = map[string]string{}
+				}
+				name = first
+			}
+			if name = strings.TrimSpace(name); ok && name != "" {
+				params[strings.ToLower(name)] = strings.Trim(strings.TrimSpace(setting), `"`)
+			}
+		}
 		if ok {
-			params[strings.TrimSpace(k)] = strings.Trim(strings.TrimSpace(v), `"`)
+			return params, true
 		}
 	}
-	realm := params["realm"]
-	if realm == "" {
-		return "", fmt.Errorf("registry Bearer challenge has no realm")
+	return nil, false
+}
+
+// splitUnquoted splits a header value at the commas outside its quoted strings,
+// so scope="repository:x:pull,push" stays one item. Empty items are left out.
+func splitUnquoted(value string) []string {
+	var items []string
+	add := func(item string) {
+		if item = strings.TrimSpace(item); item != "" {
+			items = append(items, item)
+		}
 	}
-	tokenURL, err := parseBearerRealm(realm)
+	start, quoted := 0, false
+	for i := range len(value) {
+		switch {
+		case value[i] == '"':
+			quoted = !quoted
+		case value[i] == ',' && !quoted:
+			add(value[start:i])
+			start = i + 1
+		}
+	}
+	add(value[start:])
+	return items
+}
+
+// bearerToken answers a registry's Bearer challenge (bearerChallenge): GET the
+// realm with the challenge's service/scope and return the issued token. basic
+// is "" for a public image (w4/m243), or the workspace credential's Basic
+// header for a private one (w6/095); like the registry request itself, it
+// travels only over https. The realm is the registry's word, so it is parsed
+// and checked by parseBearerRealm, and service and scope are escaped as query
+// values.
+func bearerToken(ctx context.Context, client *http.Client, params map[string]string, basic string) (string, error) {
+	tokenURL, err := parseBearerRealm(params["realm"])
 	if err != nil {
 		return "", err
 	}
@@ -393,14 +437,16 @@ func bearerToken(ctx context.Context, client *http.Client, challenge, basic stri
 // 127.0.0.1, localhost or ::1 (local registries in tests), with no userinfo
 // and no fragment. A string-prefix test let `http://127.0.0.1@host/...`,
 // `127.0.0.1.attacker.example` and `127.0.0.100` through, and a tenant's registry
-// could aim the operator's plaintext GET at an in-cluster host (R25-03).
+// could aim the operator's plaintext GET at an in-cluster host (R25-03). The
+// error reaches the deploy's owner, so it never quotes the realm, whose userinfo
+// or query may hold a secret.
 func parseBearerRealm(realm string) (*url.URL, error) {
 	u, err := url.Parse(realm)
 	if err != nil || u.Host == "" || u.User != nil || u.Fragment != "" {
-		return nil, fmt.Errorf("registry Bearer realm is not a plain URL: %q", realm)
+		return nil, errors.New("registry Bearer realm is not a plain URL")
 	}
 	if u.Scheme != "https" && (u.Scheme != "http" || !isLoopbackRealmHost(u.Hostname())) {
-		return nil, fmt.Errorf("registry Bearer realm is not https: %q", realm)
+		return nil, fmt.Errorf("registry Bearer realm on %s is not https", u.Host)
 	}
 	return u, nil
 }
@@ -423,11 +469,17 @@ func redirectPolicy(req *http.Request, via []*http.Request) error {
 	return nil
 }
 
-// exchangesForBearer reports whether a 401 is answered with a token: always
-// for an anonymous read, and for a Basic credential only when the registry
-// asks for a Bearer token instead.
-func exchangesForBearer(authorization, challenge string) bool {
-	return authorization == "" || strings.HasPrefix(authorization, "Basic ") && strings.HasPrefix(challenge, "Bearer ")
+// exchangesForBearer returns the Bearer challenge a 401 is answered with a token
+// for: an anonymous read's, or a Basic credential's when the registry asks for a
+// token instead. Without one that names a realm, the 401 is the registry's
+// answer: a registry that asks for a password (a plain registry:2 with htpasswd,
+// AWS ECR) refuses an anonymous read with a Basic challenge (w9-routine/171).
+func exchangesForBearer(authorization string, header http.Header) (params map[string]string, ok bool) {
+	if authorization != "" && !strings.HasPrefix(authorization, "Basic ") {
+		return nil, false
+	}
+	params, _ = bearerChallenge(header)
+	return params, params["realm"] != ""
 }
 
 // repoSession reads one repository of a tenant-named registry. One token
@@ -458,7 +510,8 @@ func newRepoSession(httpClient *http.Client, base, authorization string) *repoSe
 // A registry may answer with a Bearer challenge: an anonymous read (w4/m243)
 // fetches a token without credentials, a Basic-credentialed read (w6/095)
 // exchanges its credential at the realm, then retries once. A registry that
-// accepts Basic directly never challenges. A redirect target's challenge is
+// accepts Basic directly never challenges a credentialed read, and its 401 to
+// an anonymous one is a refusal. A redirect target's challenge is
 // refused as it stands: its realm is the target's word, so exchanging there
 // would hand a Basic credential to a host the tenant never named, and the
 // token would never reach the target anyway (redirectPolicy drops it).
@@ -472,14 +525,14 @@ func (s *repoSession) do(ctx context.Context, method, path string) ([]byte, erro
 		if status == http.StatusOK {
 			return data, nil
 		}
-		challenge := header.Get("WWW-Authenticate")
-		if status == http.StatusUnauthorized && !exchanged && !redirected && exchangesForBearer(s.authorization, challenge) {
-			token, terr := bearerToken(ctx, s.tokens, challenge, s.authorization)
-			if terr != nil {
-				return nil, terr
+		if status == http.StatusUnauthorized && !exchanged && !redirected {
+			if challenge, ok := exchangesForBearer(s.authorization, header); ok {
+				if s.bearer, err = bearerToken(ctx, s.tokens, challenge, s.authorization); err != nil {
+					return nil, err
+				}
+				exchanged = true
+				continue
 			}
-			s.bearer, exchanged = token, true
-			continue
 		}
 		return nil, statusFailure("image metadata request", status, header)
 	}
@@ -499,14 +552,14 @@ func (s *repoSession) doStream(ctx context.Context, method, path string) (*http.
 		}
 		status, header := resp.StatusCode, resp.Header
 		_ = resp.Body.Close()
-		challenge := header.Get("WWW-Authenticate")
-		if status == http.StatusUnauthorized && !exchanged && !redirected && exchangesForBearer(s.authorization, challenge) {
-			token, terr := bearerToken(ctx, s.tokens, challenge, s.authorization)
-			if terr != nil {
-				return nil, terr
+		if status == http.StatusUnauthorized && !exchanged && !redirected {
+			if challenge, ok := exchangesForBearer(s.authorization, header); ok {
+				if s.bearer, err = bearerToken(ctx, s.tokens, challenge, s.authorization); err != nil {
+					return nil, err
+				}
+				exchanged = true
+				continue
 			}
-			s.bearer, exchanged = token, true
-			continue
 		}
 		return nil, statusFailure("image layer request", status, header)
 	}

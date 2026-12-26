@@ -221,7 +221,7 @@ func (r *AppReconciler) checkServedImage(ctx context.Context, app, holder *appv1
 	case err == nil:
 		recordImageServed(status, image, now)
 	case isRefused && imageGoneStatus(image, refused.Status, authorization != ""):
-		reason, msg := imageRefusalReason(image, refused.Status, authorization != "")
+		reason, msg := imageRefusalReason(image, refused.Status, predeploy.PullCredential{Held: authorization != "", OnSource: holder != app})
 		recordImageRefused(status, image, now, reason, msg)
 	case isBusy:
 		return busy.busyRequeue()
@@ -250,16 +250,16 @@ func imageGoneStatus(image string, status int, credentialed bool) bool {
 // imageRefusalReason is the ImageAvailable reason and message for a refusal
 // of image: Render's "Image not found (404 error)" or "Authentication error",
 // in the deploy reason templates' words (predeploy.RegistryRefusal).
-// credentialed says the check carried the release's registry credential.
-func imageRefusalReason(image string, status int, credentialed bool) (reason, msg string) {
+// cred is what the check carried.
+func imageRefusalReason(image string, status int, cred predeploy.PullCredential) (reason, msg string) {
 	reason = appv1alpha1.ReasonImageNotFound
 	switch {
-	case status != http.StatusNotFound && credentialed:
+	case status != http.StatusNotFound && cred.Held:
 		reason = appv1alpha1.ReasonImageCredentialRefused
 	case status != http.StatusNotFound:
 		reason = appv1alpha1.ReasonImageAccessRefused
 	}
-	return reason, predeploy.RegistryRefusal(image, status, credentialed)
+	return reason, predeploy.RegistryRefusal(image, status, cred)
 }
 
 // recordImageServed records an answer that served image: the condition turns

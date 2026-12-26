@@ -581,22 +581,49 @@ func TestReadImageLabelsReadsTheLabelsBesideAnInvalidPort(t *testing.T) {
 	}
 }
 
-// A Basic credential is exchanged for a token only when the registry asks for
-// a Bearer token; a Basic challenge to a Basic credential is a plain failure.
+// A 401 is exchanged for a token only when the registry asks for one: the
+// Bearer challenge is found wherever the registry puts it and however it spells
+// it, and a registry that asks for a password instead has refused the read.
 func TestExchangesForBearer(t *testing.T) {
-	for _, tc := range []struct {
-		authorization, challenge string
-		want                     bool
+	const (
+		bearer = `Bearer realm="https://auth.test/token",service="registry.test",scope="repository:owned/web:pull,push"`
+		basic  = `Basic realm="Registry, private"`
+		cred   = "Basic Ym90OnB3"
+	)
+	for name, tc := range map[string]struct {
+		authorization string
+		challenges    []string
+		want          bool
 	}{
-		{"", `Bearer realm="https://auth.test/token"`, true},
-		{"", `Basic realm="zot"`, true},
-		{"Basic Ym90OnB3", `Bearer realm="https://auth.test/token"`, true},
-		{"Basic Ym90OnB3", `Basic realm="zot"`, false},
-		{"Bearer tok", `Bearer realm="https://auth.test/token"`, false},
+		"anonymous, Bearer":                         {"", []string{bearer}, true},
+		"anonymous, bearer in lower case":           {"", []string{strings.Replace(bearer, "Bearer realm", "bearer Realm", 1)}, true},
+		"anonymous, spaces around the parameters":   {"", []string{`Bearer  realm = "https://auth.test/token" , service="registry.test",, scope="repository:owned/web:pull,push"`}, true},
+		"anonymous, Basic":                          {"", []string{basic}, false},
+		"anonymous, Basic then Bearer, two headers": {"", []string{basic, bearer}, true},
+		"anonymous, Bearer then Basic, two headers": {"", []string{bearer, basic}, true},
+		"anonymous, Basic then Bearer, one header":  {"", []string{basic + ", " + bearer}, true},
+		"anonymous, Bearer then Basic, one header":  {"", []string{bearer + ", " + basic}, true},
+		"anonymous, a scheme alone then Bearer":     {"", []string{"Negotiate, " + bearer}, true},
+		"anonymous, no challenge":                   {"", nil, false},
+		"anonymous, an empty challenge":             {"", []string{""}, false},
+		"anonymous, Bearer without a realm":         {"", []string{`Bearer service="registry.test"`}, false},
+		"anonymous, a Basic realm that says Bearer": {"", []string{`Basic realm="x, Bearer realm=https://auth.test/token"`}, false},
+		"credential, Bearer":                        {cred, []string{bearer}, true},
+		"credential, Basic then Bearer":             {cred, []string{basic, bearer}, true},
+		"credential, Basic":                         {cred, []string{basic}, false},
+		"credential, no challenge":                  {cred, nil, false},
+		"a token already, Bearer":                   {"Bearer tok", []string{bearer}, false},
 	} {
-		if got := exchangesForBearer(tc.authorization, tc.challenge); got != tc.want {
-			t.Errorf("exchangesForBearer(%q, %q) = %v, want %v", tc.authorization, tc.challenge, got, tc.want)
-		}
+		t.Run(name, func(t *testing.T) {
+			params, ok := exchangesForBearer(tc.authorization, http.Header{"Www-Authenticate": tc.challenges})
+			if ok != tc.want {
+				t.Fatalf("exchanges = %v (%v), want %v", ok, params, tc.want)
+			}
+			want := map[string]string{"realm": "https://auth.test/token", "service": "registry.test", "scope": "repository:owned/web:pull,push"}
+			if ok && !reflect.DeepEqual(params, want) {
+				t.Fatalf("challenge = %v, want %v", params, want)
+			}
+		})
 	}
 }
 
@@ -686,5 +713,77 @@ func TestParsePlatformDelegatesToSharedRule(t *testing.T) {
 	}
 	if DefaultPlatform != imageplatform.DefaultPlatform {
 		t.Errorf("DefaultPlatform = %+v; want the shared default %+v", DefaultPlatform, imageplatform.DefaultPlatform)
+	}
+}
+
+// A 401 that names no token service is the registry's refusal, for every kind
+// of read: a plain registry behind a password asks for Basic, and some answer
+// 401 with no challenge at all (w9-routine/171). The refusal quotes nothing the
+// challenge said. A registry that offers both schemes is read with a token, and
+// neither the token nor a credential reaches any host but the registry and the
+// realm it named.
+func TestAnAnonymousReadOfARegistryThatAsksForAPassword(t *testing.T) {
+	const (
+		basic  = `Basic realm="secret-realm.example"`
+		bearer = `Bearer realm="https://auth.test/token",service="registry.test"`
+	)
+	for name, tc := range map[string]struct {
+		challenges []string
+		served     bool
+	}{
+		"Basic":                     {[]string{basic}, false},
+		"no challenge":              {nil, false},
+		"Bearer without a realm":    {[]string{`Bearer service="secret-realm.example"`}, false},
+		"both, in two headers":      {[]string{basic, bearer}, true},
+		"both, in one header":       {[]string{basic + "," + bearer}, true},
+		"Bearer (Docker Hub, GHCR)": {[]string{bearer}, true},
+	} {
+		for _, credential := range []string{"", "Basic Ym90OnMzY3JldA=="} {
+			t.Run(name+"/credential="+strconv.FormatBool(credential != ""), func(t *testing.T) {
+				_, digest, routes := imageMetadataFixture(t)
+				var asked []string
+				client := imageMetadataClient(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					authorization := r.Header.Get("Authorization")
+					switch r.URL.Host {
+					case "auth.test":
+						asked = append(asked, authorization)
+						_, _ = w.Write([]byte(`{"token":"tok"}`))
+						return
+					case "registry.test":
+					default:
+						t.Errorf("a request reached %s", r.URL.Host)
+					}
+					if body, ok := routes[r.URL.Path]; ok && authorization == "Bearer tok" {
+						_, _ = w.Write(body)
+						return
+					}
+					w.Header()["Www-Authenticate"] = tc.challenges
+					w.WriteHeader(http.StatusUnauthorized)
+				}))
+				config, err := ReadImageConfig(t.Context(), client, "https://registry.test", "owned/clickhouse", digest, credential)
+				checkErr := CheckImageManifest(t.Context(), client, "https://registry.test", "owned/clickhouse", digest, credential)
+				if tc.served {
+					if err != nil || checkErr != nil || config.Digest != digest {
+						t.Fatalf("read = %+v, %v; check = %v; want the image", config, err, checkErr)
+					}
+					if len(asked) != 2 || asked[0] != credential || asked[1] != credential {
+						t.Fatalf("the token service was asked with %q, want this read's credential once per read", asked)
+					}
+					return
+				}
+				for _, err := range []error{err, checkErr} {
+					refused, ok := errors.AsType[*RefusedError](err)
+					if !ok || refused.Status != http.StatusUnauthorized {
+						t.Fatalf("err = %v, want a 401 refusal", err)
+					}
+					if strings.Contains(err.Error(), "secret-realm") || strings.Contains(err.Error(), "Ym90") {
+						t.Fatalf("the refusal quotes the challenge or the credential: %v", err)
+					}
+				}
+				if len(asked) != 0 {
+					t.Fatalf("a token was asked for with no Bearer challenge to answer: %q", asked)
+				}
+			})
+		}
 	}
 }

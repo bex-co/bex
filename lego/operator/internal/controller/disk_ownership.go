@@ -201,7 +201,7 @@ func (r *AppReconciler) reconcileDiskOwnerBeforeDispatch(
 		if wait, waiting := r.imageRegistryWait(ctx, app, err); waiting {
 			return r.holdRegistryWait(ctx, app, wait), true, nil
 		}
-		res, ferr := r.failBeforeDispatch(ctx, app, imageMetadataFailureReason(err), imageRefusalError(image, err, app.ReleasePullSecret() != ""))
+		res, ferr := r.failBeforeDispatch(ctx, app, imageMetadataFailureReason(err), imageRefusalError(image, err, r.readCredential(ctx, app, image)))
 		return res, true, ferr
 	}
 	return ctrl.Result{}, false, nil

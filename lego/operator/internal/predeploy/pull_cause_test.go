@@ -163,7 +163,7 @@ func TestUserPullFailureNamesRendersCause(t *testing.T) {
 			code:    appv1alpha1.DeployReasonImageRegistryUnavailable,
 		},
 	} {
-		got, ok := UserPullFailure(tc.image, tc.kubelet, tc.credentialed)
+		got, ok := UserPullFailure(tc.image, tc.kubelet, PullCredential{Held: tc.credentialed})
 		if !ok {
 			t.Errorf("%s: no cause named for %q", tc.name, tc.kubelet)
 			continue
@@ -199,7 +199,7 @@ func TestAPullThatFailsAtThePlatformsProxyIsThePlatforms(t *testing.T) {
 	}
 	maps.Copy(lines, realProxyFailures(t))
 	for name, line := range lines {
-		got, ok := UserPullFailure(image, line, true)
+		got, ok := UserPullFailure(image, line, PullCredential{Held: true})
 		if !ok || got != want {
 			t.Errorf("%s: %q reads %q (ok %v), want %q", name, line, got, ok, want)
 		}
@@ -207,7 +207,7 @@ func TestAPullThatFailsAtThePlatformsProxyIsThePlatforms(t *testing.T) {
 			t.Errorf("%s: %q is read as a permanent refusal", name, line)
 		}
 		w := &corev1.ContainerStateWaiting{Reason: "ErrImagePull", Message: line}
-		step := pullFailureMessage(context.Background(), w, image, nil, false)
+		step := pullFailureMessage(context.Background(), w, image, nil, PullCredential{})
 		if step != appv1alpha1.TerminalStallText(want)+"; the pre-deploy command never ran" || strings.Contains(step, "retried") {
 			t.Errorf("%s: pre-deploy message = %q", name, step)
 		}
@@ -279,11 +279,11 @@ func TestAPullErrorWithoutACauseIsOneSentence(t *testing.T) {
 		`failed to authorize: failed to fetch anonymous token: invalid character '#' looking for beginning of value`,
 		"",
 	} {
-		if got, ok := UserPullFailure(image, kubelet, false); ok {
+		if got, ok := UserPullFailure(image, kubelet, PullCredential{}); ok {
 			t.Errorf("%q named a cause: %q", kubelet, got)
 		}
 		w := &corev1.ContainerStateWaiting{Reason: "ImagePullBackOff", Message: kubelet}
-		if got := pullFailureMessage(context.Background(), w, image, nil, false); got != want {
+		if got := pullFailureMessage(context.Background(), w, image, nil, PullCredential{}); got != want {
 			t.Errorf("%q: pre-deploy message = %q, want %q", kubelet, got, want)
 		}
 	}
@@ -299,10 +299,10 @@ func TestPreDeployPullFailureNamesTheCause(t *testing.T) {
 		appv1alpha1.DeployReasonParam{Name: "host", Value: "docker.io"},
 		appv1alpha1.DeployReasonParam{Name: "image", Value: image},
 		appv1alpha1.DeployReasonParam{Name: "status", Value: "401"}) + "; the pre-deploy command never ran"
-	if got := pullFailureMessage(context.Background(), w, image, nil, true); got != want {
+	if got := pullFailureMessage(context.Background(), w, image, nil, PullCredential{Held: true}); got != want {
 		t.Errorf("message = %q, want %q", got, want)
 	}
-	if got := pullFailureMessage(context.Background(), w, image, nil, false); !strings.HasPrefix(got, "The registry refused access to the image "+image) {
+	if got := pullFailureMessage(context.Background(), w, image, nil, PullCredential{}); !strings.HasPrefix(got, "The registry refused access to the image "+image) {
 		t.Errorf("without a credential, message = %q, want the access refusal", got)
 	}
 }
@@ -362,7 +362,7 @@ func TestRegistryRefusalNamesTheCredentialForECRs400(t *testing.T) {
 		{ecrHost + ".example.com/web:1", true, appv1alpha1.DeployReasonImageRead},
 		{"ghcr.io/acme/web:1", true, appv1alpha1.DeployReasonImageRead},
 	} {
-		msg := RegistryRefusal(tc.image, http.StatusBadRequest, tc.credentialed)
+		msg := RegistryRefusal(tc.image, http.StatusBadRequest, PullCredential{Held: tc.credentialed})
 		if code, _, ok := appv1alpha1.ParseDeployReason(msg); !ok || code != tc.code || !strings.Contains(msg, "(HTTP 400)") {
 			t.Errorf("%s credentialed=%v: %q (code %q), want %s", tc.image, tc.credentialed, msg, code, tc.code)
 		}

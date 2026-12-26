@@ -347,7 +347,7 @@ func waitingCronPod(image, reason, msg string, created time.Time, pullSecret str
 // transient pull failures retry until cronRunTransientPullTimeout, and
 // non-pull Waiting states (e.g. ContainerCreating / unschedulable) never fail.
 func TestCronPodPullFailureClassification(t *testing.T) {
-	r := &AppReconciler{Registry: "zot.bex-registry.svc:5000"}
+	r := &AppReconciler{Client: fake.NewClientBuilder().WithScheme(wakeScheme()).Build(), Registry: "zot.bex-registry.svc:5000"}
 	const img = "docker.io/acme/nightly:gone"
 	created := time.Date(2026, 12, 13, 8, 0, 0, 0, time.UTC)
 
@@ -387,7 +387,7 @@ func TestCronPodPullFailureClassification(t *testing.T) {
 }
 
 func TestCronPodPullFailureTransientAndConfig(t *testing.T) {
-	r := &AppReconciler{Registry: "zot.bex-registry.svc:5000"}
+	r := &AppReconciler{Client: fake.NewClientBuilder().WithScheme(wakeScheme()).Build(), Registry: "zot.bex-registry.svc:5000"}
 	const img = "docker.io/acme/nightly:gone"
 	created := time.Date(2026, 12, 13, 8, 0, 0, 0, time.UTC)
 

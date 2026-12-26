@@ -457,7 +457,7 @@ func failureMessage(ctx context.Context, cl client.Reader, j *batchv1.Job, build
 	// A pod that never got its image never ran the command: no log to point
 	// at, and the deadline only measured the pull retries (w8/m44).
 	if w, image, _ := pullFailure(ctx, cl, j); w != nil {
-		return pullFailureMessage(ctx, w, image, builds, pullsWithCredential(j))
+		return pullFailureMessage(ctx, w, image, builds, jobCredential(ctx, cl, j))
 	}
 	if execution.JobFailedReason(j) == batchv1.JobReasonDeadlineExceeded {
 		return appv1alpha1.FormatDeployReason(appv1alpha1.DeployReasonPreDeployWindowExceeded,
@@ -521,14 +521,12 @@ func PullFailure(ctx context.Context, cl client.Reader, j *batchv1.Job, now time
 	if !PermanentPullFailure(w, created, now) {
 		return ""
 	}
-	return wordedFor(j, pullFailureMessage(ctx, w, image, builds, pullsWithCredential(j)))
+	return wordedFor(j, pullFailureMessage(ctx, w, image, builds, jobCredential(ctx, cl, j)))
 }
 
-// pullsWithCredential reports a Job that pulls its image with a registry
-// credential, as the app pod does (imagePullSecrets): a build's pull secret
-// is the platform's, so only an image the user supplied reads it.
-func pullsWithCredential(j *batchv1.Job) bool {
-	return len(j.Spec.Template.Spec.ImagePullSecrets) > 0
+// jobCredential is what j pulls its image with, as the app pod does.
+func jobCredential(ctx context.Context, cl client.Reader, j *batchv1.Job) PullCredential {
+	return PodCredential(ctx, cl, j.Namespace, j.Spec.Template.Labels[LabelService], j.Spec.Template.Spec.ImagePullSecrets)
 }
 
 // PermanentPullStatus reports whether a kubelet pull error message names a
@@ -595,10 +593,9 @@ func BuildPullCause(build, kubelet string) (cause, advice string) {
 // supplied is worded as the Render cause the registry's answer names, as the
 // rollout's is (UserPullFailure), or as one fixed sentence when it names none
 // (UnnamedPullFailure), with the kubelet's line in the log. The step has
-// ended, so a stall text reads as its outcome. credentialed says the Job pulls
-// with the service's registry credential. The tail keeps "the pre-deploy
-// command" for hookWording.
-func pullFailureMessage(ctx context.Context, w *corev1.ContainerStateWaiting, image string, builds BuildImage, credentialed bool) string {
+// ended, so a stall text reads as its outcome. cred is what the Job pulls with
+// (jobCredential). The tail keeps "the pre-deploy command" for hookWording.
+func pullFailureMessage(ctx context.Context, w *corev1.ContainerStateWaiting, image string, builds BuildImage, cred PullCredential) string {
 	const neverRan = "; the pre-deploy command never ran"
 	if w.Reason == appv1alpha1.ReasonInvalidImageName {
 		return "image reference is invalid: " + w.Message + neverRan
@@ -612,7 +609,7 @@ func pullFailureMessage(ctx context.Context, w *corev1.ContainerStateWaiting, im
 			return appv1alpha1.TerminalStallText(cause) + neverRan + advice
 		}
 	}
-	if cause, ok := UserPullFailure(image, w.Message, credentialed); ok {
+	if cause, ok := UserPullFailure(image, w.Message, cred); ok {
 		return appv1alpha1.TerminalStallText(cause) + neverRan
 	}
 	logf.FromContext(ctx).Info("an image pull failed with an error that names no cause", "image", image, "kubelet", w.Message)

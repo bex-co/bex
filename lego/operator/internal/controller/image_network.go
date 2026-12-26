@@ -940,7 +940,7 @@ func registryWaitExpired(app *appv1alpha1.App, err error, now time.Time) bool {
 func registryUnreachableError(app *appv1alpha1.App, image string, err error) error {
 	reason, wait := registryWaitStall(app, err)
 	if reason == reasonImageRegistryRateLimited {
-		return &unreachableRegistryError{msg: predeploy.RegistryRefusal(image, http.StatusTooManyRequests, false)}
+		return &unreachableRegistryError{msg: predeploy.RegistryRefusal(image, http.StatusTooManyRequests, predeploy.PullCredential{})}
 	}
 	if wait == imageProxyWaitMessage {
 		return &unreachableRegistryError{msg: appv1alpha1.FormatDeployReason(appv1alpha1.DeployReasonImagePullInternalFailed,
@@ -1032,13 +1032,27 @@ func imageReadFailureRecorded(app *appv1alpha1.App) bool {
 	return reason == appv1alpha1.ReasonImagePullFailed || reason == reasonImageMetadataUnavailable
 }
 
+// firstImageRefusal is the verdict of a first release whose image the registry
+// refused before dispatch (failBeforeDispatch), nil for any other release. It is
+// final, as imageReadFailureRecorded's is: only a newer release reads its image
+// again.
+func firstImageRefusal(app *appv1alpha1.App) *metav1.Condition {
+	if !failedFirstRelease(app) {
+		return nil
+	}
+	verdict := meta.FindStatusCondition(app.Status.Conditions, appv1alpha1.ConditionRollout)
+	if verdict.Reason != appv1alpha1.ReasonImagePullFailed {
+		return nil
+	}
+	return verdict
+}
+
 // imageRefusalError says in plain words why the registry refused an image's
 // metadata read, naming the image and what to check, in the style of the
 // startup diagnosis (w4/534); the raw "image metadata request returned status
 // 404" named neither. Registry bodies and tokens never reach it. Any other
-// error is returned unchanged. credentialed says the read carried the
-// service's selected registry credential (predeploy.RegistryRefusal).
-func imageRefusalError(image string, err error, credentialed bool) error {
+// error is returned unchanged. cred is what the read carried (readCredential).
+func imageRefusalError(image string, err error, cred predeploy.PullCredential) error {
 	if errors.Is(err, netutil.ErrDisallowedPort) {
 		// The proxy (not the registry) refused the read: no registry status
 		// exists, so the status-templated refusal would read "HTTP 0". Name
@@ -1049,7 +1063,18 @@ func imageRefusalError(image string, err error, credentialed bool) error {
 	if !errors.As(err, &refused) {
 		return err
 	}
-	return errors.New(predeploy.RegistryRefusal(image, refused.Status, credentialed))
+	return errors.New(predeploy.RegistryRefusal(image, refused.Status, cred))
+}
+
+// readCredential is the registry credential app's read of image carried: its
+// own, or its build source's when the image is the source's
+// (externalImageCredentials).
+func (r *AppReconciler) readCredential(ctx context.Context, app *appv1alpha1.App, image string) predeploy.PullCredential {
+	holder, external, err := r.externalImageCredentials(ctx, app, image)
+	if err != nil || !external {
+		holder = app
+	}
+	return predeploy.PullCredential{Held: holder.ReleasePullSecret() != "", OnSource: predeploy.ImageOnSource(app)}
 }
 
 // platformPullFailure is the stall text for a pull failure of an image in the

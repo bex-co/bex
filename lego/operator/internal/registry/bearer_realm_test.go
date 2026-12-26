@@ -46,6 +46,17 @@ func tokenClient(requests *[]*http.Request) *http.Client {
 	})}
 }
 
+// challengeParams is the Bearer challenge of a 401 with one WWW-Authenticate
+// header.
+func challengeParams(t *testing.T, challenge string) map[string]string {
+	t.Helper()
+	params, ok := bearerChallenge(http.Header{"Www-Authenticate": {challenge}})
+	if !ok {
+		t.Fatalf("no Bearer challenge in %q", challenge)
+	}
+	return params
+}
+
 func TestBearerRealmIsHTTPSOrExactLoopback(t *testing.T) {
 	rejected := []string{
 		"http://127.0.0.1@zot.bex-registry.svc:5000/v1/sys/internal/x?probe=1",
@@ -68,12 +79,17 @@ func TestBearerRealmIsHTTPSOrExactLoopback(t *testing.T) {
 	for _, realm := range rejected {
 		t.Run("rejects "+realm, func(t *testing.T) {
 			var requests []*http.Request
-			_, err := bearerToken(t.Context(), tokenClient(&requests), `Bearer realm="`+realm+`",service="s"`, "")
+			_, err := bearerToken(t.Context(), tokenClient(&requests), challengeParams(t, `Bearer realm="`+realm+`",service="s"`), "")
 			if err == nil {
 				t.Fatalf("realm %q accepted", realm)
 			}
 			if len(requests) != 0 {
 				t.Fatalf("realm %q was requested: %s", realm, requests[0].URL)
+			}
+			for _, secret := range []string{"pw", "probe=1", "fragment"} {
+				if strings.Contains(err.Error(), secret) {
+					t.Fatalf("the error quotes the realm: %v", err)
+				}
 			}
 		})
 	}
@@ -88,7 +104,7 @@ func TestBearerRealmIsHTTPSOrExactLoopback(t *testing.T) {
 	for _, realm := range accepted {
 		t.Run("accepts "+realm, func(t *testing.T) {
 			var requests []*http.Request
-			token, err := bearerToken(t.Context(), tokenClient(&requests), `Bearer realm="`+realm+`",service="registry.test"`, "")
+			token, err := bearerToken(t.Context(), tokenClient(&requests), challengeParams(t, `Bearer realm="`+realm+`",service="registry.test"`), "")
 			if err != nil || token != "t" {
 				t.Fatalf("realm %q => %q, %v", realm, token, err)
 			}
@@ -104,7 +120,7 @@ func TestBearerRealmIsHTTPSOrExactLoopback(t *testing.T) {
 func TestBearerServiceAndScopeAreEscaped(t *testing.T) {
 	var requests []*http.Request
 	challenge := `Bearer realm="https://auth.example/token?existing=1",service="a&scope=repository:admin:*",scope="repository:traefik/whoami:pull"`
-	if _, err := bearerToken(t.Context(), tokenClient(&requests), challenge, ""); err != nil {
+	if _, err := bearerToken(t.Context(), tokenClient(&requests), challengeParams(t, challenge), ""); err != nil {
 		t.Fatal(err)
 	}
 	if len(requests) != 1 {

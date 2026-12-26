@@ -153,6 +153,10 @@ const koDeploys: Record<string, string> = {
     "{host}이(가) {image} 이미지에 대한 이 서비스의 레지스트리 자격 증명을 거부했습니다(HTTP {status}). 자격 증명의 사용자 이름과 토큰을 확인하거나, 공개 이미지를 익명으로 가져오려면 이 서비스에서 자격 증명을 제거하세요",
   "deploys.reason.image_access_refused":
     "레지스트리가 {image} 이미지에 대한 액세스를 거부했습니다. 비공개 이미지라면 이 서비스에 {host}의 레지스트리 자격 증명을 추가하세요",
+  "deploys.reason.image_source_credential_refused":
+    "{host}이(가) {image} 이미지에 대한 이 서비스의 빌드 소스 레지스트리 자격 증명을 거부했습니다(HTTP {status}). 자격 증명의 사용자 이름과 토큰을 확인하거나, 공개 이미지를 익명으로 가져오려면 빌드 소스에서 자격 증명을 제거하세요",
+  "deploys.reason.image_source_access_refused":
+    "레지스트리가 {image} 이미지에 대한 액세스를 거부했습니다. 비공개 이미지라면 이 서비스의 빌드 소스에 {host}의 레지스트리 자격 증명을 추가하세요",
   "deploys.reason.image_read_refused":
     "레지스트리가 {image} 이미지 읽기를 거부했습니다(HTTP {status}). 이미지 URL과 태그를 확인하세요",
   "deploys.reason.image_registry_unreachable":

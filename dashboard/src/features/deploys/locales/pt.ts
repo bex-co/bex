@@ -165,6 +165,10 @@ const ptDeploys: Record<string, string> = {
     "{host} recusou a credencial de registro deste serviço para a imagem {image} (HTTP {status}). Verifique o usuário e o token da credencial, ou remova a credencial deste serviço para baixar uma imagem pública anonimamente",
   "deploys.reason.image_access_refused":
     "O registry recusou o acesso à imagem {image}. Se a imagem for privada, adicione uma credencial de registro para {host} a este serviço",
+  "deploys.reason.image_source_credential_refused":
+    "{host} recusou a credencial de registro da fonte de build deste serviço para a imagem {image} (HTTP {status}). Verifique o usuário e o token da credencial, ou remova a credencial da fonte de build para baixar uma imagem pública anonimamente",
+  "deploys.reason.image_source_access_refused":
+    "O registry recusou o acesso à imagem {image}. Se a imagem for privada, adicione uma credencial de registro para {host} à fonte de build deste serviço",
   "deploys.reason.image_read_refused":
     "O registry recusou a leitura da imagem {image} (HTTP {status}). Verifique a URL e a tag da imagem",
   "deploys.reason.image_registry_unreachable":

@@ -650,6 +650,18 @@ const enDeploys: Record<string, TranslationEntry> = {
     description:
       "A deploy failure or in-progress reason by its code (bex-api DeployReason image_access_refused, w4/566); params are the sentence's values",
   },
+  "deploys.reason.image_source_credential_refused": {
+    message:
+      "{host} refused the registry credential of this service's build source for the image {image} (HTTP {status}). Check the credential's username and token, or remove the credential from the build source to pull a public image anonymously",
+    description:
+      "image_credential_refused for a service that runs its Build Source's image, whose credential is set on that source (bex-api DeployReason image_source_credential_refused, w9-routine/171); params are the sentence's values",
+  },
+  "deploys.reason.image_source_access_refused": {
+    message:
+      "The registry refused access to the image {image}. If the image is private, add a registry credential for {host} to this service's build source",
+    description:
+      "image_access_refused for a service that runs its Build Source's image (bex-api DeployReason image_source_access_refused, w9-routine/171); params are the sentence's values",
+  },
   "deploys.reason.image_read_refused": {
     message:
       "The registry refused to read the image {image} (HTTP {status}). Check the image URL and tag",
@@ -702,7 +714,7 @@ const enDeploys: Record<string, TranslationEntry> = {
     message:
       "{cause}. Running instances are unaffected, but any action that pulls the image again, such as a restart or a scale-up, will fail until the image is reachable again",
     description:
-      "The Image Pull Failed message of a running service whose image its registry no longer serves, by its code (bex-api DeployReason image_unavailable_serving, w4/m671); {cause} is the image reason (image_not_found, image_credential_refused or image_access_refused), worded as its own part",
+      "The Image Pull Failed message of a running service whose image its registry no longer serves, by its code (bex-api DeployReason image_unavailable_serving, w4/m671); {cause} is the image reason (image_not_found, image_credential_refused, image_access_refused, or the image_source_ forms of the last two), worded as its own part",
   },
   "deploys.reason.build_timed_out": {
     message:

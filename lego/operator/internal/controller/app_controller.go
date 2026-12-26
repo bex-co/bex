@@ -928,6 +928,11 @@ func (r *AppReconciler) resolveImageMetadataBeforeDispatch(
 ) (string, int, ctrl.Result, bool, error) {
 	var resolvedConfigUser string
 	var hasResolvedConfigUser bool
+	if refusal := firstImageRefusal(app); refusal != nil {
+		// Recorded again so that Ready describes the App's newest generation.
+		res, _ := r.fail(ctx, app, refusal.Reason, errors.New(refusal.Message))
+		return "", 0, res, true, nil
+	}
 	if imageReadFailureRecorded(app) {
 		if held, res, err := r.holdPendingArtifact(ctx, app, ctrl.Result{}); held {
 			return "", 0, res, true, err
@@ -948,7 +953,7 @@ func (r *AppReconciler) resolveImageMetadataBeforeDispatch(
 			return "", 0, r.holdRegistryWait(ctx, app, wait), true, nil
 		}
 		if err != nil {
-			res, ferr := r.failBeforeDispatch(ctx, app, imageMetadataFailureReason(err), imageRefusalError(requested, err, app.ReleasePullSecret() != ""))
+			res, ferr := r.failBeforeDispatch(ctx, app, imageMetadataFailureReason(err), imageRefusalError(requested, err, r.readCredential(ctx, app, requested)))
 			return "", 0, res, true, ferr
 		}
 	}
@@ -5143,17 +5148,16 @@ func (r *AppReconciler) permanentRolloutPullFailure(ctx context.Context, dep *ap
 // pullFailureMessage is the stall text of a container whose image pull is
 // failing: a build's in product terms (platformPullFailure), an image the user
 // supplied as the Render cause the kubelet's message names (w4/m669), as its
-// metadata read words a refusal; the pod pulls with the service's registry
-// credential when it has any pull secret, since a build's is the only other
-// kind. A message that names no cause is one fixed sentence naming the image
-// (predeploy.UnnamedPullFailure), and the kubelet's line goes to the log. The
-// reason stays ImagePullBackOff, so bex-api records image_pull_failed.
+// metadata read words a refusal. A message that names no cause is one fixed
+// sentence naming the image (predeploy.UnnamedPullFailure), and the kubelet's
+// line goes to the log. The reason stays ImagePullBackOff, so bex-api records
+// image_pull_failed.
 func (r *AppReconciler) pullFailureMessage(ctx context.Context, pod *corev1.Pod, cs corev1.ContainerStatus) string {
 	kubelet := cs.State.Waiting.Message
 	if msg, own := r.platformPullFailure(cs.Image, kubelet); own {
 		return msg
 	}
-	if msg, ok := predeploy.UserPullFailure(cs.Image, kubelet, len(pod.Spec.ImagePullSecrets) > 0); ok {
+	if msg, ok := predeploy.UserPullFailure(cs.Image, kubelet, predeploy.PodCredential(ctx, r.Client, pod.Namespace, pod.Labels[labelApp], pod.Spec.ImagePullSecrets)); ok {
 		return msg
 	}
 	r.notePullError(ctx, pod, cs.Image, kubelet)
@@ -8754,10 +8758,16 @@ func (r *AppReconciler) fail(ctx context.Context, app *appv1alpha1.App, reason s
 // failed build, and the release's Rollout verdict carries the failure to its
 // deploy row. That release also keeps following the App, as after a failed
 // build: its routing, IP allow-lists, replicas and suspension converge on this
-// pass and every later one (w32/m419). Without a served release it is an
-// ordinary failure.
+// pass and every later one (w32/m419).
+//
+// Without a served release it is an ordinary failure, retried like any other,
+// unless the registry gave its answer (ReasonImagePullFailed). That verdict is
+// final for the first release too (firstImageRefusal): retrying only read the
+// refused image again and again, and a registry that changed its answer rolled
+// out a deploy already closed as failed (w9-routine/171).
 func (r *AppReconciler) failBeforeDispatch(ctx context.Context, app *appv1alpha1.App, reason string, err error) (ctrl.Result, error) {
-	if apierrors.IsConflict(err) || !releaseHasServed(app) {
+	first := !releaseHasServed(app)
+	if apierrors.IsConflict(err) || first && reason != appv1alpha1.ReasonImagePullFailed {
 		return r.fail(ctx, app, reason, err)
 	}
 	shown, _ := customerFailure(ctx, app, reason, err)
@@ -8765,6 +8775,12 @@ func (r *AppReconciler) failBeforeDispatch(ctx context.Context, app *appv1alpha1
 		Type: appv1alpha1.ConditionRollout, Status: metav1.ConditionFalse, Reason: reason,
 		Message: shown, ObservedGeneration: releaseGeneration(app),
 	})
+	if first {
+		// fail writes the verdict with the phase. The next pass finds it there
+		// and stops, or reads the image again if the write was lost.
+		_, _ = r.fail(ctx, app, reason, err)
+		return ctrl.Result{RequeueAfter: settleRequeue}, nil
+	}
 	// Durable before the hold: not every exit of the hold writes status, and a
 	// verdict lost there would have the next pass read the registry again.
 	r.updateStatusRetrying(ctx, app, "imageReadFailed")

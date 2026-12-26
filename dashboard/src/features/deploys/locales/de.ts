@@ -163,6 +163,10 @@ const deDeploys: Record<string, string> = {
     "{host} hat die Registry-Zugangsdaten dieses Services für das Image {image} abgelehnt (HTTP {status}). Prüfe Benutzernamen und Token der Zugangsdaten oder entferne die Zugangsdaten von diesem Service, um ein öffentliches Image anonym zu pullen",
   "deploys.reason.image_access_refused":
     "Die Registry hat den Zugriff auf das Image {image} verweigert. Wenn das Image privat ist, füge diesem Service Registry-Zugangsdaten für {host} hinzu",
+  "deploys.reason.image_source_credential_refused":
+    "{host} hat die Registry-Zugangsdaten der Build Source dieses Services für das Image {image} abgelehnt (HTTP {status}). Prüfe Benutzernamen und Token der Zugangsdaten oder entferne die Zugangsdaten von der Build Source, um ein öffentliches Image anonym zu pullen",
+  "deploys.reason.image_source_access_refused":
+    "Die Registry hat den Zugriff auf das Image {image} verweigert. Wenn das Image privat ist, füge der Build Source dieses Services Registry-Zugangsdaten für {host} hinzu",
   "deploys.reason.image_read_refused":
     "Die Registry hat das Lesen des Images {image} verweigert (HTTP {status}). Prüfe die Image-URL und den Tag",
   "deploys.reason.image_registry_unreachable":

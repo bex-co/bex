@@ -43,6 +43,10 @@ const (
 	DeployReasonImageCredential      = "image_credential_refused"
 	DeployReasonImageAccess          = "image_access_refused"
 	DeployReasonImageRead            = "image_read_refused"
+	// w9-routine/171: the same two refusals of a service that runs its build
+	// source's image, whose registry credential is set on that source (ADR097).
+	DeployReasonImageSourceCredential = "image_source_credential_refused"
+	DeployReasonImageSourceAccess     = "image_source_access_refused"
 	// w8/388: what HTTP discovery found when nothing answers HTTP yet.
 	DeployReasonHTTPPortLocalhostOnly = "http_port_localhost_only"
 	DeployReasonHTTPPortNoneHTTP      = "http_port_none_http"
@@ -287,6 +291,8 @@ var deployReasonTemplates = map[string]string{
 	DeployReasonImageNotFound:            "The image {image} was not found in its registry: the repository or tag does not exist. Check the image URL and tag, or deploy a digest that exists",
 	DeployReasonImageCredential:          "{host} refused this service's registry credential for the image {image} (HTTP {status}). Check the credential's username and token, or remove the credential from this service to pull a public image anonymously",
 	DeployReasonImageAccess:              "The registry refused access to the image {image}. If the image is private, add a registry credential for {host} to this service",
+	DeployReasonImageSourceCredential:    "{host} refused the registry credential of this service's build source for the image {image} (HTTP {status}). Check the credential's username and token, or remove the credential from the build source to pull a public image anonymously",
+	DeployReasonImageSourceAccess:        "The registry refused access to the image {image}. If the image is private, add a registry credential for {host} to this service's build source",
 	DeployReasonImageRead:                "The registry refused to read the image {image} (HTTP {status}). Check the image URL and tag",
 	DeployReasonImageRegistryUnreachable: "The registry {host} did not answer the read of the image {image} for {minutes} minutes. " + registryUnavailableRemedy,
 	DeployReasonImageRegistryUnavailable: "The registry {host} is unavailable and could not serve the image {image}. " + registryUnavailableRemedy,

@@ -165,11 +165,10 @@ var _ = Describe("A prebuilt image over 10 GB compressed (w4/734)", func() {
 		})).To(Succeed())
 		DeferCleanup(func() { deleteOwner(ctx, envtestApp(private), runPrivate) })
 
-		var err error
 		for range 3 {
-			_, err = runPrivate()
+			_, err := runPrivate()
+			Expect(err).NotTo(HaveOccurred())
 		}
-		Expect(err).To(HaveOccurred())
 		app := envtestApp(private)
 		Expect(app.Status.Phase).To(Equal(appv1alpha1.PhaseFailed))
 		ready := meta.FindStatusCondition(app.Status.Conditions, appv1alpha1.ConditionReady)
@@ -177,6 +176,12 @@ var _ = Describe("A prebuilt image over 10 GB compressed (w4/734)", func() {
 		Expect(ready.Reason).To(Equal(appv1alpha1.ReasonImagePullFailed))
 		Expect(ready.Message).To(ContainSubstring("The image " + repo + ":huge is 12.35 GB compressed"))
 		Expect(apierrors.IsNotFound(k8sClient.Get(ctx, private, &appsv1.Deployment{}))).To(BeTrue())
+
+		By("the verdict is final here too: later passes do not read the registry again")
+		registry.takeManifestReads()
+		_, err := runPrivate()
+		Expect(err).NotTo(HaveOccurred())
+		Expect(registry.takeManifestReads()).To(BeEmpty())
 	})
 })
 
@@ -413,11 +418,10 @@ var _ = Describe("A prebuilt worker, cron job or configured-port service over 10
 		})).To(Succeed())
 		DeferCleanup(func() { deleteOwner(ctx, envtestApp(workerNN), runWorker) })
 
-		var err error
 		for range 3 {
-			_, err = runWorker()
+			_, err := runWorker()
+			Expect(err).NotTo(HaveOccurred())
 		}
-		Expect(err).To(HaveOccurred())
 		worker := envtestApp(workerNN)
 		Expect(worker.Status.Phase).To(Equal(appv1alpha1.PhaseFailed))
 		ready := meta.FindStatusCondition(worker.Status.Conditions, appv1alpha1.ConditionReady)
@@ -440,9 +444,9 @@ var _ = Describe("A prebuilt worker, cron job or configured-port service over 10
 		DeferCleanup(func() { deleteOwner(ctx, envtestApp(cronNN), runCron) })
 
 		for range 3 {
-			_, err = runCron()
+			_, err := runCron()
+			Expect(err).NotTo(HaveOccurred())
 		}
-		Expect(err).To(HaveOccurred())
 		cron := envtestApp(cronNN)
 		Expect(cron.Status.Phase).To(Equal(appv1alpha1.PhaseFailed))
 		cronReady := meta.FindStatusCondition(cron.Status.Conditions, appv1alpha1.ConditionReady)

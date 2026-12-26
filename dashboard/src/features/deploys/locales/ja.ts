@@ -156,6 +156,10 @@ const jaDeploys: Record<string, string> = {
     "{host} がイメージ {image} に対するこのサービスのレジストリ認証情報を拒否しました (HTTP {status})。認証情報のユーザー名とトークンを確認するか、このサービスから認証情報を削除して、パブリックイメージを匿名で取得してください",
   "deploys.reason.image_access_refused":
     "レジストリがイメージ {image} へのアクセスを拒否しました。イメージがプライベートの場合は、{host} のレジストリ認証情報をこのサービスに追加してください",
+  "deploys.reason.image_source_credential_refused":
+    "{host} がイメージ {image} に対するこのサービスのビルドソースのレジストリ認証情報を拒否しました (HTTP {status})。認証情報のユーザー名とトークンを確認するか、ビルドソースから認証情報を削除して、パブリックイメージを匿名で取得してください",
+  "deploys.reason.image_source_access_refused":
+    "レジストリがイメージ {image} へのアクセスを拒否しました。イメージがプライベートの場合は、{host} のレジストリ認証情報をこのサービスのビルドソースに追加してください",
   "deploys.reason.image_read_refused":
     "レジストリがイメージ {image} の読み取りを拒否しました (HTTP {status})。イメージの URL とタグを確認してください",
   "deploys.reason.image_registry_unreachable":

@@ -66,7 +66,7 @@ func TestProxyRefusedPortIsDefinitiveOnEveryRead(t *testing.T) {
 	// A token realm on a refused port is refused the same way: exchanging a
 	// credential there can never succeed.
 	challenge := `Bearer realm="https://93.184.216.1:8443/token",service="registry.example",scope="repository:library/app:pull"`
-	if _, err := bearerToken(ctx, client, challenge, ""); err == nil {
+	if _, err := bearerToken(ctx, client, challengeParams(t, challenge), ""); err == nil {
 		t.Fatal("bearerToken through a refused port succeeded")
 	} else {
 		assertDefinitivePortRefusal(t, "bearerToken", err)

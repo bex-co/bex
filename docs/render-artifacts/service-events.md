@@ -177,7 +177,7 @@ Render's Image Pull Failed details require `imageURL` and `message` (`render-pub
 | Render cause | bex deploy reason | When |
 | --- | --- | --- |
 | Image not found (`404` error) | `image_not_found` | the metadata read or the kubelet's pull answered 404, `manifest unknown` or `not found` |
-| Authentication error | `image_credential_refused` / `image_access_refused` | a 401 or 403 with or without the service's registry credential (Docker Hub's "pull access denied … insufficient_scope" included, as its metadata read answers 401) |
+| Authentication error | `image_credential_refused` / `image_access_refused`, or `image_source_credential_refused` / `image_source_access_refused` for a service that runs its build source's image | a 401 or 403 with or without the registry credential (Docker Hub's "pull access denied … insufficient_scope" included, as its metadata read answers 401). A registry that asks for a password instead of a token, such as AWS ECR or a self-hosted one, counts the same (w9-routine/171) |
 | Registry unavailable | `image_registry_unavailable` / `image_registry_unreachable` | the kubelet's pull met a 5xx or a network error; the metadata read failed for the whole 15-minute registry wait |
 | Rate limited (`429` error) | `image_registry_rate_limited` | the kubelet's pull or the registry wait's last read answered 429 |
 

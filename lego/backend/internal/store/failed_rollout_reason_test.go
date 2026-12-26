@@ -219,6 +219,20 @@ func TestImagePullRefusedBeforeDispatchClosesAsAnImagePullFailure(t *testing.T) 
 		if !ok || fact.Type != EventFactImagePullFailed || fact.SourceKey != "deploy:dep-tag:image_pull_failed" || fact.Image != open.Image {
 			t.Errorf("image-pull fact = %+v, %v; want image_pull_failed for the missing tag", fact, ok)
 		}
+
+		// The verdict is final for a first release too (w9-routine/171): the
+		// release's own Rollout record closes the row whatever Ready says by then.
+		app.Status.Conditions = append(app.Status.Conditions, metav1.Condition{
+			Type: appv1alpha1.ConditionRollout, Status: metav1.ConditionFalse, Reason: appv1alpha1.ReasonImagePullFailed,
+			Message: notFound, ObservedGeneration: 3, LastTransitionTime: metav1.Now(),
+		})
+		app.Generation = 4
+		if got := observedDeployStatus(open, app, false); got != DeployUpdateFailed {
+			t.Errorf("status = %q, want %q", got, DeployUpdateFailed)
+		}
+		if got, code := deployCloseFailureReason(app, open, DeployUpdateFailed, false); got != notFound || code != EventReasonImagePullBackoff {
+			t.Errorf("after a later save: reason = (%q, %q), want (%q, %q)", got, code, notFound, EventReasonImagePullBackoff)
+		}
 	})
 
 	// Any other metadata failure stays a plain failed deploy.

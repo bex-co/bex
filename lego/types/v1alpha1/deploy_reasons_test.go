@@ -76,7 +76,7 @@ func TestEveryHealthCheckStallOpensASentence(t *testing.T) {
 // The reasons that open with the brand (platform_error) or a value
 // ({host}, {cause}, {noun}) rather than a word of their own (w3-routine/245).
 var reasonsOpeningWithAValue = []string{
-	DeployReasonPlatformError, DeployReasonImageCredential, DeployReasonImageUnavailableServing, DeployReasonQueuedBuildLimit,
+	DeployReasonPlatformError, DeployReasonImageCredential, DeployReasonImageSourceCredential, DeployReasonImageUnavailableServing, DeployReasonQueuedBuildLimit,
 }
 
 // sentenceReasons is every reason and every part that stands as a sentence of
