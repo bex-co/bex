@@ -45,11 +45,11 @@ on:
         description: Commits to undo first, newest first
         default: ""
       dates:
-        description: "With clock: the dates, a JSON list of +Nd or UTC times"
-        default: '["+60d", "2027-01-31T23:50:00Z", "2028-02-29T12:00:00Z"]'
+        description: "With clock: the dates, a JSON list of +Nd or UTC times (empty: test-under-load.py's three)"
+        default: ""
       clock_suites:
-        description: "With clock: the suites, a JSON list"
-        default: '["backend-unit", "backend-integration-1", "backend-integration-2", "backend-integration-3", "operator", "cli"]'
+        description: "With clock: the suites, a JSON list (empty: test-under-load.py's six)"
+        default: ""
       services:
         description: "With packages: start the module's services (Postgres and the rest, or Docker and envtest)"
         type: boolean
@@ -122,7 +122,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           filter: blob:none
-          fetch-depth: 0
+          fetch-depth: ${{ inputs.revert && '0' || '1' }}  # history only to undo commits
           sparse-checkout-cone-mode: false
           # The script tests read .pm/AGENTS.md and the dev-N stacks' files, as in scripts.yml.
           sparse-checkout: |
@@ -200,6 +200,7 @@ jobs:
             operator)
               ENVTEST_ASSETS_DIR="$HOME/.cache/bex-envtest" make -s setup-envtest | tail -n1 >"$RUNNER_TEMP/assets"
               go list ./... | grep -v /e2e ;;
+            *) echo "::error::no load suite $SUITE"; exit 1 ;;
           esac >"$RUNNER_TEMP/packages"
           mapfile -t packages <"$RUNNER_TEMP/packages"
           go test -count=1 -run '^$' "${packages[@]}" >/dev/null
@@ -226,13 +227,12 @@ jobs:
               BEX_TEST_VALKEY=1 BEX_TEST_ZOT=1 BEX_TEST_PUBLISH=1 KUBEBUILDER_ASSETS="$(cat "$RUNNER_TEMP/assets")" LC_ALL=C \
                 "${run[@]}" -- go test -skip '^TestControllers$' "${packages[@]}" ;;
           esac
+      # A failing test is a finding for the summary, not a failure of this run.
       - name: name what failed
         if: always()
-        run: |
-          ls "$RUNNER_TEMP"/load/*.json >/dev/null 2>&1 || exit 0  # the step before failed first
-          # A failing test is a finding for the summary, not a failure of this run.
-          python3 -B scripts/test-under-load.py report --summary "$GITHUB_STEP_SUMMARY" "$RUNNER_TEMP"/load/*.json ||
-            echo "::warning title=test under load::a test failed on a starved CPU: the job summary names it"
+        run: >-
+          python3 -B scripts/test-under-load.py report --summary "$GITHUB_STEP_SUMMARY"
+          --warn "a test failed on a starved CPU: the job summary names it" "$RUNNER_TEMP/load"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
@@ -266,7 +266,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           filter: blob:none
-          fetch-depth: 0
+          fetch-depth: ${{ inputs.revert && '0' || '1' }}  # history only to undo commits
           sparse-checkout-cone-mode: false
           sparse-checkout: |
             /*
@@ -324,30 +324,36 @@ jobs:
       - name: the tests at ${{ matrix.date }}
         working-directory: lego/${{ env.MODULE }}
         run: |
-          tag=$(tr -d ':' <<<"$DATE" | tr '+' 'p')
-          run=(python3 -B ../../scripts/test-under-load.py run --plain --max-passes 1 --out "$RUNNER_TEMP/load")
-          cat >"$RUNNER_TEMP/at-date.sh" <<EOF
+          TAG=$(tr -d ':' <<<"$DATE" | tr '+' 'p')
+          export TAG
+          cat >"$RUNNER_TEMP/at-date.sh" <<'EOF'
           set -uo pipefail
+          run() { # suite, then the go test command
+            python3 -B ../../scripts/test-under-load.py run --plain --max-passes 1 --out "$RUNNER_TEMP/load" \
+              --suite "$1" -- "${@:2}"
+          }
           mapfile -t packages <"$RUNNER_TEMP/packages"
           case "$SUITE" in
             backend-unit)
-              BEX_TEST_REQUIRE_DEPS=1 ${run[*]} --suite "clock-$SUITE-$tag" -- go test -p 4 "\${packages[@]}" ;;
+              export BEX_TEST_REQUIRE_DEPS=1
+              run "clock-$SUITE-$TAG" go test -p 4 "${packages[@]}" ;;
             backend-integration-*)
               bash ../../scripts/backend-test-deps.sh up || exit 1
-              eval "\$(bash ../../scripts/backend-test-deps.sh env)"
-              BEX_TEST_REQUIRE_DEPS=1 ${run[*]} --suite "clock-$SUITE-$tag" -- \
-                go test -p 4 -exec "\$BEX_TEST_DB_EXEC" "\${packages[@]}" ;;
+              eval "$(bash ../../scripts/backend-test-deps.sh env)"
+              export BEX_TEST_REQUIRE_DEPS=1
+              run "clock-$SUITE-$TAG" go test -p 4 -exec "$BEX_TEST_DB_EXEC" "${packages[@]}" ;;
             operator)
-              export KUBEBUILDER_ASSETS="\$(cat "$RUNNER_TEMP/assets")" LC_ALL=C
-              ${run[*]} --suite "clock-operator-$tag" -- go test -skip '^TestControllers\$' "\${packages[@]}" &
+              KUBEBUILDER_ASSETS=$(cat "$RUNNER_TEMP/assets")
+              export KUBEBUILDER_ASSETS LC_ALL=C
+              run "clock-$SUITE-$TAG" go test -skip '^TestControllers$' "${packages[@]}" &
               for shard in 1 2 3 4; do
-                mapfile -t focus <"$RUNNER_TEMP/focus-\$shard"
-                ${run[*]} --suite "clock-operator-controller-\$shard-$tag" -- \
-                  go test -timeout 30m ./internal/controller -run '^TestControllers\$' -args "\${focus[@]}" &
+                mapfile -t focus <"$RUNNER_TEMP/focus-$shard"
+                run "clock-operator-controller-$shard-$TAG" \
+                  go test -timeout 30m ./internal/controller -run '^TestControllers$' -args "${focus[@]}" &
               done
               wait ;;
             cli)
-              ${run[*]} --suite "clock-cli-$tag" -- go test "\${packages[@]}" ;;
+              run "clock-$SUITE-$TAG" go test "${packages[@]}" ;;
           esac
           EOF
           bash ../../scripts/run-at-date.sh "$DATE" -- bash "$RUNNER_TEMP/at-date.sh"
@@ -356,10 +362,9 @@ jobs:
         run: bash scripts/run-at-date.sh restore
       - name: name what failed
         if: always()
-        run: |
-          ls "$RUNNER_TEMP"/load/*.json >/dev/null 2>&1 || exit 0  # the step before failed first
-          python3 -B scripts/test-under-load.py report --min-runs 1 --summary "$GITHUB_STEP_SUMMARY" "$RUNNER_TEMP"/load/*.json ||
-            echo "::warning title=test at a date::a test failed at $DATE: the job summary names it"
+        run: >-
+          python3 -B scripts/test-under-load.py report --min-runs 1 --summary "$GITHUB_STEP_SUMMARY"
+          --warn "a test failed at $DATE: the job summary names it" "$RUNNER_TEMP/load"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
@@ -387,7 +392,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           filter: blob:none
-          fetch-depth: 0
+          fetch-depth: ${{ inputs.revert && '0' || '1' }}  # history only to undo commits
           sparse-checkout-cone-mode: false
           sparse-checkout: |
             /*
@@ -418,6 +423,19 @@ jobs:
             lego/backend/go.sum
             lego/operator/go.sum
             lego/types/go.sum
+      - name: install ShellCheck
+        if: inputs.module == 'scripts'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(sed -nE 's/^  SHELLCHECK_VERSION: ([0-9.]+)$/\1/p' .github/workflows/scripts.yml)
+          sha=$(sed -nE 's/^  SHELLCHECK_LINUX_ARM64_SHA256: ([0-9a-f]{64})$/\1/p' .github/workflows/scripts.yml)
+          archive="$RUNNER_TEMP/shellcheck.tar.xz"
+          bash scripts/ci-fetch-verified.sh \
+            "https://github.com/koalaman/shellcheck/releases/download/v${version}/shellcheck-v${version}.linux.aarch64.tar.xz" \
+            "$sha" "$archive"
+          tar -xJf "$archive" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/shellcheck-v${version}" >>"$GITHUB_PATH"
       - name: pull the services' images (with retries)
         if: inputs.services && inputs.module != 'scripts'
         run: |
@@ -433,6 +451,7 @@ jobs:
               sleep $((i * 20))
             done
           done
+          [ "$MODULE" = backend ] || exit 0
           mkdir -p "$RUNNER_TEMP/bin"
           image=$(grep -ohE 'postgres:17@sha256:[0-9a-f]{64}' .github/workflows/backend-test.yml | head -1)
           printf '#!/bin/sh\nexec docker run --rm --network host --user "$(id -u):$(id -g)" -v /tmp:/tmp --entrypoint pg_dump %s "$@"\n' \
@@ -472,13 +491,12 @@ jobs:
           else
             "${run[@]}" -- go test ${RUN:+-run "$RUN"} $PACKAGES
           fi
+      # A failing test is a finding for the summary, not a failure of this run.
       - name: name what failed
         if: always()
-        run: |
-          ls "$RUNNER_TEMP"/load/*.json >/dev/null 2>&1 || exit 0  # the step before failed first
-          # A failing test is a finding for the summary, not a failure of this run.
-          python3 -B scripts/test-under-load.py report --summary "$GITHUB_STEP_SUMMARY" "$RUNNER_TEMP"/load/*.json ||
-            echo "::warning title=test under load::a test failed on a starved CPU: the job summary names it"
+        run: >-
+          python3 -B scripts/test-under-load.py report --summary "$GITHUB_STEP_SUMMARY"
+          --warn "a test failed on a starved CPU: the job summary names it" "$RUNNER_TEMP/load"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
@@ -512,20 +530,20 @@ jobs:
         with:
           path: ${{ runner.temp }}/all
       - name: name what failed, here and in the issue
+        # One artifact downloads into the path itself, several into a directory each: report reads both.
         run: |
-          shopt -s nullglob
-          results=("$RUNNER_TEMP"/all/*/*.json)
-          if [ "${#results[@]}" -eq 0 ]; then
-            echo "::error::no job left a result"
-            exit 1
-          fi
-          run_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
-          if python3 -B scripts/test-under-load.py report --summary "$GITHUB_STEP_SUMMARY" \
-              --issue "$RUNNER_TEMP/issue.md" "${results[@]}"; then
-            bash scripts/ops/lib/tracking-issue.sh close --label test-under-load \
-              --comment "No test failed in $run_url."
-          else
-            bash scripts/ops/lib/tracking-issue.sh open --label test-under-load --color FBCA04 \
-              --description "Tests that fail on a starved CPU or at a later date (w6/m1172)" \
-              --title "Tests fail on a starved CPU or at a later date" --body-file "$RUNNER_TEMP/issue.md"
-          fi
+          set +e
+          python3 -B scripts/test-under-load.py report --summary "$GITHUB_STEP_SUMMARY" \
+            --issue "$RUNNER_TEMP/issue.md" "$RUNNER_TEMP/all"
+          status=$?
+          set -e
+          case "$status" in
+            0)
+              bash scripts/ops/lib/tracking-issue.sh close --label test-under-load \
+                --comment "No test failed in $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID." ;;
+            1)
+              bash scripts/ops/lib/tracking-issue.sh open --label test-under-load --color FBCA04 \
+                --description "Tests that fail on a starved CPU or at a later date (w6/m1172)" \
+                --title "Tests fail on a starved CPU or at a later date" --body-file "$RUNNER_TEMP/issue.md" ;;
+            *) exit "$status" ;;  # no job left a result
+          esac

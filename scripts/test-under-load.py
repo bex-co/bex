@@ -42,7 +42,7 @@ are counted, and each failure's output is kept.
   test-under-load.py revert COMMIT[:PATH]...
       undo each commit's change outside .pm/ (or to PATH alone) in the working
       tree, newest first, so a run shows whether a test fails without its fix
-  test-under-load.py report [--min-runs 20] [--summary FILE] [--issue FILE] RESULT.json...
+  test-under-load.py report [--min-runs 20] [--summary FILE] [--issue FILE] [--warn TEXT] RESULT.json|DIR...
       what failed, how often and its output, and what ran fewer than 20 times;
       exit 1 when a test failed; --issue also writes the weekly issue's body
 
@@ -59,8 +59,9 @@ from __future__ import annotations
 import argparse
 import collections
 import concurrent.futures
+import contextlib
+import ctypes
 import datetime
-import importlib.util
 import json
 import os
 import pathlib
@@ -158,9 +159,8 @@ def burn() -> None:
     null = os.open(os.devnull, os.O_RDWR)
     for fd in (0, 1, 2):
         os.dup2(null, fd)
-    os.closerange(3, os.sysconf("SC_OPEN_MAX") if hasattr(os, "sysconf") else 1024)
+    os.closerange(3, os.sysconf("SC_OPEN_MAX"))
     try:
-        import ctypes
         ctypes.CDLL(None).prctl(1, signal.SIGKILL)  # PR_SET_PDEATHSIG
     except (OSError, AttributeError):
         pass
@@ -177,9 +177,9 @@ def execute(quota: float, period_ms: int, command: list[str], burners: int = 2) 
     The busy loops keep the cgroup out of quota, so every thread of the command waits most of each
     period as on a loaded host, however little CPU it wants: alone, a test that sleeps and answers
     is rarely throttled (w5/226 ran two beside each test)."""
-    limit = cpu_max(quota, period_ms)
     if os.environ.get(CGROUP_ENV) == "off":
-        return subprocess.run(command).returncode
+        return exit_status(subprocess.run(command).returncode)
+    limit = cpu_max(quota, period_ms)
     child: list[int] = []
 
     def forward(number, _frame):
@@ -235,7 +235,11 @@ def execute(quota: float, period_ms: int, command: list[str], burners: int = 2) 
                 "throttled_us": stat.get("throttled_usec", 0), "burners": burners, "cgroup": str(directory)}
         with open(os.environ[STATS_ENV], "a", encoding="utf-8") as out:
             out.write(json.dumps(line) + "\n")
-    code = os.waitstatus_to_exitcode(status)
+    return exit_status(os.waitstatus_to_exitcode(status))
+
+
+def exit_status(code: int) -> int:
+    """A process's exit code as a shell reports it: 128+N for one killed by signal N."""
     return 128 - code if code < 0 else code
 
 
@@ -300,7 +304,7 @@ def go_command(command: list[str], exec_prefix: list[str], skipped: list[str]) -
 class Tally:
     """Runs and failures per test across passes, each failure's output in a file of its own."""
 
-    def __init__(self, suite: str, out: pathlib.Path, command: list[str], limit: str):
+    def __init__(self, suite: str, out: pathlib.Path, command: list[str], limit: str | None):
         self.suite, self.out = suite, out
         self.dir = out / suite
         self.dir.mkdir(parents=True, exist_ok=True)
@@ -325,6 +329,10 @@ class Tally:
             path = self.dir / f"{len(self.failures) + 1:04d}-pass{pass_number}-{name}.txt"
             path.write_text("".join(output[-OUTPUT_LINES:]), encoding="utf-8", errors="replace")
             self.failures.append({"test": test, "pass": pass_number, "output": str(path.relative_to(self.out))})
+
+    def env(self) -> dict:
+        """The environment a run's processes get: exec records each one's throttling for this tally."""
+        return dict(os.environ, **{STATS_ENV: str(self.dir / "throttle.jsonl")})
 
     def save(self) -> pathlib.Path:
         path = self.out / f"{self.suite}.json"
@@ -366,14 +374,12 @@ def read_go_events(stream, tally: Tally, pass_number: int, log, cut: threading.E
         package = event.get("Package") or event.get("ImportPath") or ""
         test = event.get("Test") or ""
         output = event.get("Output") or ""
-        if action in ("build-output", "build-fail"):
-            lines(package).append(output)
-            continue
-        if not test:
+        if not test:  # the package's own lines, a build's included
             lines(package).append(output)
             if action == "fail" and package not in failed_packages and not cut.is_set():
                 # A build failure, a panic outside any test, a TestMain's own failure or a timeout.
-                text = list(lines(event.get("FailedBuild") or package)) + list(lines(package))
+                build = event.get("FailedBuild")
+                text = (list(lines(build)) if build and build != package else []) + list(lines(package))
                 tally.count(f"{package} (package)", "fail", text, pass_number)
             continue
         top = test.split("/", 1)[0]
@@ -391,11 +397,14 @@ def read_go_events(stream, tally: Tally, pass_number: int, log, cut: threading.E
             tally.count(f"{package} {top}", action, text, pass_number)
 
 
-def bounded(command: list[str], deadline: float, cut: threading.Event, **popen) -> subprocess.Popen:
-    """Start command in a session of its own, and end it at the deadline: SIGINT first, which go test
-    and exec hand on to the test processes, then SIGKILL. cut is set before the first signal."""
+@contextlib.contextmanager
+def bounded(command: list[str], deadline: float, **popen):
+    """Run command in a session of its own, ended at the deadline: SIGINT first, which go test and exec
+    hand on to the test processes, then SIGKILL. Yields the process and an event set before the first
+    signal: what ends after it has no verdict."""
     proc = subprocess.Popen(command, stdin=subprocess.DEVNULL, text=True, errors="replace",
                             start_new_session=True, **popen)
+    cut = threading.Event()
 
     def stop() -> None:
         cut.set()
@@ -413,30 +422,32 @@ def bounded(command: list[str], deadline: float, cut: threading.Event, **popen) 
     timer = threading.Timer(max(0.0, deadline - time.monotonic()), stop)
     timer.daemon = True
     timer.start()
-    proc.timer = timer
-    return proc
+    try:
+        yield proc, cut
+    finally:
+        timer.cancel()
 
 
-def run_pass(command: list[str], name: str, tally: Tally, pass_number: int, deadline: float, env: dict,
-             go: bool) -> None:
-    """One pass of command, ended at the deadline."""
+def run_counted(command: list[str], name: str, tally: Tally, pass_number: int, deadline: float, **popen) -> list[str]:
+    """One run of command as one test, its exit status the verdict; returns its output."""
+    with bounded(command, deadline, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, **popen) as (proc, cut):
+        output = list(collections.deque(proc.stdout, maxlen=OUTPUT_LINES))
+        code = proc.wait()
+    if not cut.is_set():
+        tally.count(name, "pass" if code == 0 else "fail", output, pass_number)
+    return output
+
+
+def run_pass(command: list[str], name: str, tally: Tally, pass_number: int, deadline: float, go: bool) -> None:
+    """One pass of command, ended at the deadline, its log kept beside the results."""
     log_path = tally.dir / f"pass{pass_number}.log"
-    cut = threading.Event()
     with open(log_path, "w", encoding="utf-8", errors="replace") as log:
-        proc = bounded(command, deadline, cut, env=env, stdout=subprocess.PIPE,
-                       stderr=log if go else subprocess.STDOUT)
-        try:
-            if go:
+        if go:
+            with bounded(command, deadline, env=tally.env(), stdout=subprocess.PIPE, stderr=log) as (proc, cut):
                 read_go_events(proc.stdout, tally, pass_number, log, cut)
                 proc.wait()
-            else:
-                output = proc.stdout.readlines()
-                code = proc.wait()
-                log.writelines(output[-OUTPUT_LINES:])
-                if not cut.is_set():
-                    tally.count(name, "pass" if code == 0 else "fail", output, pass_number)
-        finally:
-            proc.timer.cancel()
+        else:
+            log.writelines(run_counted(command, name, tally, pass_number, deadline, env=tally.env()))
     if log_path.stat().st_size == 0:
         log_path.unlink()
 
@@ -474,14 +485,19 @@ def cpu_max(quota: float, period_ms: int) -> str:
     return f"{max(1000, round(period * quota / 100))} {period}"
 
 
+def after_dashes(command: list[str]) -> list[str]:
+    return command[1:] if command[:1] == ["--"] else command
+
+
 def run_command(args) -> int:
-    command = args.command[1:] if args.command[:1] == ["--"] else args.command
+    command = after_dashes(args.command)
     if not command:
         print("test-under-load: run needs a command after --", file=sys.stderr)
         return 2
     out = pathlib.Path(args.out)
     go = command[:2] == ["go", "test"]
-    skipped = skip_list(pathlib.Path(args.skip_file), args.suite)
+    # backend-integration-2's entries are backend-integration's: one list for every shard.
+    skipped = skip_list(pathlib.Path(args.skip_file), re.sub(r"-[0-9]+$", "", args.suite))
     if go:
         full = go_command(command, exec_prefix(args), skipped)
     elif skipped:
@@ -489,54 +505,36 @@ def run_command(args) -> int:
         return 2
     else:
         full = exec_prefix(args) + command
-    tally = Tally(args.suite, out, full, cpu_max(args.quota, args.period_ms))
-    env = dict(os.environ, **{STATS_ENV: str(tally.dir / "throttle.jsonl")})
+    tally = Tally(args.suite, out, full, None if args.plain else cpu_max(args.quota, args.period_ms))
     print(f"test-under-load: {shlex.join(full)}", flush=True)
     passes(tally, args.minutes, args.max_passes,
-           lambda n, deadline: run_pass(full, shlex.join(command), tally, n, deadline, env, go))
-    print(f"test-under-load: {tally.meta['passes']} passes in {tally.meta['seconds']}s; wrote {tally.save()}",
-          flush=True)
+           lambda n, deadline: run_pass(full, shlex.join(command), tally, n, deadline, go))
+    print(f"test-under-load: {tally.meta['passes']} passes in {tally.meta['seconds']}s; wrote {tally.save()}", flush=True)
     return 0
 
 
-def load_run_tests():
-    spec = importlib.util.spec_from_file_location("run_tests", HERE / "run_tests.py")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
 def run_scripts(args) -> int:
-    run_tests = load_run_tests()
+    import run_tests  # scripts/ is this file's directory, first on sys.path; the self-test loads it by path
     repo = HERE.parent
     tracked = subprocess.run(["git", "-C", str(repo), "ls-files", "-z"], capture_output=True, text=True,
                              check=True).stdout.split("\0")
     skipped = set(skip_list(pathlib.Path(args.skip_file), "scripts"))
     tests = [t for t in run_tests.selected(tracked)
              if t not in skipped and (not args.filters or any(f in t for f in args.filters))]
+    # The slowest first, as run_tests.py starts them, so none is left alone at a pass's end.
+    tests.sort(key=lambda t: -run_tests.SLOWEST.get(t, run_tests.SECONDS))
     if not tests:
         print("test-under-load: no script test to run", file=sys.stderr)
         return 2
     tally = Tally("scripts", pathlib.Path(args.out), ["scripts/run_tests.py", *args.filters],
                   cpu_max(args.quota, args.period_ms))
-    env = dict(os.environ, **{STATS_ENV: str(tally.dir / "throttle.jsonl")})
+    env = tally.env()
     env.pop("GITHUB_ACTIONS", None)  # each test's own output, not an Actions log group
-
-    def one(test: str, number: int, deadline: float) -> None:
-        cut = threading.Event()
-        proc = bounded(exec_prefix(args) + run_tests.command(test), deadline, cut, cwd=repo, env=env,
-                       stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-        try:
-            output = proc.stdout.readlines()
-            code = proc.wait()
-        finally:
-            proc.timer.cancel()
-        if not cut.is_set():
-            tally.count(test, "pass" if code == 0 else "fail", output, number)
 
     def one_pass(number: int, deadline: float) -> None:
         with concurrent.futures.ThreadPoolExecutor(args.jobs) as pool:
-            for future in [pool.submit(one, test, number, deadline) for test in tests]:
+            for future in [pool.submit(run_counted, exec_prefix(args) + run_tests.command(test), test, tally, number,
+                                       deadline, cwd=repo, env=env) for test in tests]:
                 future.result()
 
     passes(tally, args.minutes, args.max_passes, one_pass)
@@ -604,50 +602,57 @@ def short(test: str) -> str:
     return test.replace("github.com/bex-co/bex/lego/", "")
 
 
+def result_files(paths: list[str]) -> list[pathlib.Path]:
+    """The result files named, a directory standing for every SUITE.json in it or one level down."""
+    files = []
+    for name in paths:
+        path = pathlib.Path(name)
+        files += sorted([*path.glob("*.json"), *path.glob("*/*.json")]) if path.is_dir() else [path]
+    return files
+
+
 def report(args) -> int:
-    results = [json.loads(pathlib.Path(p).read_text()) for p in args.results]
-    lines = ["## Tests on a starved CPU", ""]
-    if results:
-        lines += [f"Each test process in a cgroup of its own at cpu.max `{results[0]['cpu_max']}` "
-                  "(microseconds of CPU per period) by `scripts/test-under-load.py`.", ""]
+    loaded = [(path, json.loads(path.read_text())) for path in result_files(args.results)]
+    if not loaded:
+        print(f"test-under-load: no result in {' '.join(args.results)}", file=sys.stderr)
+        return 0 if args.warn else 2
+    results = [result for _, result in loaded]
+    limits = sorted({r["cpu_max"] for r in results if r.get("cpu_max")})
+    lines = ["## Tests on a starved CPU or at a later date" if len(limits) < len(results) else "## Tests on a starved CPU", ""]
+    if limits:
+        lines += [f"A starved suite ran each test process in a cgroup of its own at cpu.max `{', '.join(limits)}` "
+                  "(microseconds of CPU per period) beside two busy loops, by `scripts/test-under-load.py`.", ""]
     lines += ["| suite | passes | minutes | tests | failed | fewer than %d runs | throttled periods |" % args.min_runs,
               "| --- | --- | --- | --- | --- | --- | --- |"]
     failed, few = [], []
-    for result in results:
+    for path, result in loaded:
         tests = result["tests"]
         bad = sorted((t for t, n in tests.items() if n["fails"]), key=lambda t: (-tests[t]["fails"] / tests[t]["runs"], t))
         low = sorted(t for t, n in tests.items() if n["runs"] < args.min_runs and not n["fails"])
-        failed += [(result, t) for t in bad]
+        failed += [(path, result, t) for t in bad]
         few.append((result["suite"], [(t, tests[t]["runs"], tests[t]["skips"]) for t in low]))
         throttle = result.get("throttle") or {}
         held = f"{throttle['throttled']} of {throttle['periods']}" if throttle.get("periods") else "none recorded"
         lines.append(f"| {result['suite']} | {result['passes']} | {result['seconds'] / 60:.0f} | {len(tests)} | "
                      f"{len(bad)} | {len(low)} | {held} |")
     lines.append("")
+    table = ["| suite | test | failed | runs | rate |", "| --- | --- | --- | --- | --- |"]
+    for _, result, test in failed:
+        n = result["tests"][test]
+        table.append(f"| {result['suite']} | `{short(test)}` | {n['fails']} | {n['runs']} | "
+                     f"{100 * n['fails'] / n['runs']:.0f}% |")
     if failed:
-        lines += ["### Failed", "", "| suite | test | failed | runs | rate |", "| --- | --- | --- | --- | --- |"]
-        for result, test in failed:
-            n = result["tests"][test]
-            lines.append(f"| {result['suite']} | `{short(test)}` | {n['fails']} | {n['runs']} | "
-                         f"{100 * n['fails'] / n['runs']:.0f}% |")
-        lines.append("")
-        shown = 0
-        for result, test in failed:
-            for failure in result["failures"]:
-                if failure["test"] != test:
-                    continue
-                if shown >= SUMMARY_FAILURES:
-                    break
-                path = pathlib.Path(args.results[results.index(result)]).parent / failure["output"]
-                try:
-                    tail = path.read_text(errors="replace").splitlines()[-SUMMARY_LINES:]
-                except OSError:
-                    tail = ["(output not found)"]
-                body = "\n".join(tail).replace("```", "'''")
-                lines += [f"<details><summary>{result['suite']} <code>{short(test)}</code>, pass {failure['pass']}"
-                          f" ({failure['output']})</summary>", "", "```", body, "```", "", "</details>", ""]
-                shown += 1
-                break  # the first failure of each test; the artifact holds them all
+        lines += ["### Failed", "", *table, ""]
+        # The first failure of each test; the artifact holds them all.
+        for path, result, test in failed[:SUMMARY_FAILURES]:
+            failure = next(f for f in result["failures"] if f["test"] == test)
+            try:
+                tail = (path.parent / failure["output"]).read_text(errors="replace").splitlines()[-SUMMARY_LINES:]
+            except OSError:
+                tail = ["(output not found)"]
+            body = "\n".join(tail).replace("```", "'''")
+            lines += [f"<details><summary>{result['suite']} <code>{short(test)}</code>, pass {failure['pass']}"
+                      f" ({failure['output']})</summary>", "", "```", body, "```", "", "</details>", ""]
     else:
         lines += ["No test failed.", ""]
     for suite, tests in few:
@@ -663,25 +668,23 @@ def report(args) -> int:
                 lines += [f"- `{short(name)}`: {len(runs)} tests, {min(runs)} to {max(runs)} runs"
                           for name, runs in sorted(packages.items())]
             lines += ["", "</details>", ""]
-    text = "\n".join(lines) + "\n"
     if args.issue:
-        run = "/".join(os.environ.get(k, "") for k in ("GITHUB_SERVER_URL", "GITHUB_REPOSITORY"))
-        link = f"{run}/actions/runs/{os.environ['GITHUB_RUN_ID']}" if os.environ.get("GITHUB_RUN_ID") else "this run"
+        repository = "/".join(os.environ.get(k, "") for k in ("GITHUB_SERVER_URL", "GITHUB_REPOSITORY"))
+        link = f"{repository}/actions/runs/{os.environ['GITHUB_RUN_ID']}" if os.environ.get("GITHUB_RUN_ID") else "this run"
         body = ["Tests failed on a starved CPU or at a later date in the weekly run of "
                 f"`.github/workflows/test-under-load.yml` ({link}, w6/m1172). Each is a flake or an expired "
                 "date waiting for a push to meet it: fix it or file it. Each failure's output is in the run's "
-                "job summary and artifacts.", "", "| suite | test | failed | runs | rate |", "| --- | --- | --- | --- | --- |"]
-        for result, test in failed:
-            n = result["tests"][test]
-            body.append(f"| {result['suite']} | `{short(test)}` | {n['fails']} | {n['runs']} | "
-                        f"{100 * n['fails'] / n['runs']:.0f}% |")
-        body += ["", "This issue closes itself after a run in which no test fails."]
+                "job summary and artifacts.", "", *table, "", "This issue closes itself after a run in which no test fails."]
         pathlib.Path(args.issue).write_text("\n".join(body) + "\n")
+    text = "\n".join(lines) + "\n"
     if args.summary:
         with open(args.summary, "a", encoding="utf-8") as out:
             out.write(text)
     else:
         sys.stdout.write(text)
+    if failed and args.warn:
+        print(f"::warning title=test-under-load::{args.warn}", flush=True)
+        return 0
     return 1 if failed else 0
 
 
@@ -726,7 +729,9 @@ def main(argv: list[str]) -> int:
     p_report.add_argument("--min-runs", type=int, default=20)
     p_report.add_argument("--summary", help="append the Markdown here (the job summary) instead of printing it")
     p_report.add_argument("--issue", help="write the tracking issue's body here: the failed tests and the run")
-    p_report.add_argument("results", nargs="+")
+    p_report.add_argument("--warn", metavar="TEXT",
+                          help="a failure is this Actions warning and exit 0, and no result at all is no error")
+    p_report.add_argument("results", nargs="+", help="SUITE.json files, or directories of them")
     args = parser.parse_args(argv)
 
     if args.mode == "report":
@@ -734,7 +739,11 @@ def main(argv: list[str]) -> int:
     if args.mode == "revert":
         return revert(args.commits)
     if args.mode == "plan":
-        return plan(args)
+        try:
+            return plan(args)
+        except ValueError as exc:  # json's errors too
+            print(f"test-under-load: {exc}", file=sys.stderr)
+            return 2
     if not 0 < args.quota <= 100 or args.period_ms < 1 or args.burners < 0:
         print("test-under-load: --quota takes 0 < PCT <= 100, --period-ms a positive number and --burners 0 or more",
               file=sys.stderr)
@@ -744,7 +753,7 @@ def main(argv: list[str]) -> int:
         return 2
     try:
         if args.mode == "exec":
-            command = args.command[1:] if args.command[:1] == ["--"] else args.command
+            command = after_dashes(args.command)
             if not command:
                 print("test-under-load: exec needs a command", file=sys.stderr)
                 return 2

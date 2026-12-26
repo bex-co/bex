@@ -70,7 +70,6 @@ check "a UTC time sets that time" "ntp false|set 1801439400|set 1798300000.250|n
 # sets the clock from it, and a second restore does nothing.
 echo "1798300000.250 1000.00" >"$RUN_AT_DATE_STATE"
 run restore
-echo "1000.00 4000.00" >"$RUN_AT_DATE_UPTIME"
 check "restore after a cancelled step" "set 1798300000.250|ntp true" "$(paste -sd'|' "$CLOCK_LOG")"
 run restore
 check "restore with the clock already right" "0|" "$status|$(paste -sd'|' "$CLOCK_LOG")"

@@ -95,8 +95,4 @@ trap 'exit 143' TERM
 sudo -n timedatectl set-ntp false >/dev/null 2>&1 || true
 sudo -n date -u -s "@$to" >/dev/null
 echo "run-at-date: the clock reads $(date -u +%Y-%m-%dT%H:%M:%SZ)" >&2
-set +e
-"$@"
-status=$?
-set -e
-exit "$status"
+"$@"  # its exit status is the script's, the EXIT trap restoring the clock first

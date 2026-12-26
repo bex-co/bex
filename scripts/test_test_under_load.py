@@ -118,8 +118,7 @@ class SkipListTest(unittest.TestCase):
             tul.skip_list(self.write("backend-unit TestA/sub why\n"), "backend-unit")
 
     def test_the_committed_list_parses(self):
-        for suite in ("backend-unit", "backend-integration", "operator", "cli", "scripts"):
-            tul.skip_list(tul.SKIP_FILE, suite)
+        tul.skip_list(tul.SKIP_FILE, "backend-unit")  # every line is checked, whatever its suite
 
 
 class ReadEventsTest(unittest.TestCase):
@@ -269,6 +268,31 @@ class ReportTest(unittest.TestCase):
         self.assertIn("No test failed.", stdout.getvalue())
         self.assertIn("| cli | 25 | 45 | 1 | 0 | 0 | 800 of 900 |", stdout.getvalue())
         self.assertNotIn("fewer than 20 times", stdout.getvalue())
+
+    def test_reads_a_directory_of_results_as_an_artifact_download_lays_them_out(self):
+        work = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, work)
+        failing = {"suite": "a", "cpu_max": None, "passes": 1, "seconds": 60.0,
+                   "tests": {"x TestA": {"runs": 1, "fails": 1, "skips": 0}},
+                   "failures": [{"test": "x TestA", "pass": 1, "output": "a/0001.txt"}]}
+        (work / "a").mkdir()
+        (work / "a" / "0001.txt").write_text("the answer came late\n")
+        (work / "a.json").write_text(json.dumps(failing))  # one artifact: straight into the path
+        (work / "load-b").mkdir()  # several: a directory each
+        (work / "load-b" / "b.json").write_text(json.dumps(dict(failing, suite="b", failures=[], tests={})))
+        stdout = io.StringIO()
+        with contextlib.redirect_stdout(stdout):
+            code = tul.main(["report", "--warn", "a test failed", str(work)])
+        self.assertEqual(code, 0)
+        self.assertIn("| b | 1 |", stdout.getvalue())
+        self.assertIn("the answer came late", stdout.getvalue())
+        self.assertIn("::warning title=test-under-load::a test failed", stdout.getvalue())
+        self.assertIn("## Tests on a starved CPU or at a later date", stdout.getvalue())  # no cpu.max: a clock run
+        empty = work / "empty"
+        empty.mkdir()
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(tul.main(["report", "--warn", "x", str(empty)]), 0)  # the job before failed first
+            self.assertEqual(tul.main(["report", str(empty)]), 2)
 
     def test_many_tests_with_few_runs_are_counted_by_package(self):
         work = pathlib.Path(tempfile.mkdtemp())
