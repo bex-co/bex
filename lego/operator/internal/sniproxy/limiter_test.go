@@ -24,6 +24,7 @@ import (
 	"net/netip"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/go-logr/logr"
@@ -313,8 +314,12 @@ func TestCopyBidirectionalMaxLifetimeTearsDown(t *testing.T) {
 // bound and closes only once it has been silent both ways for the bound
 // (w6/148). Until then each direction counted alone, so the silent one closed
 // the stream at the bound however busy the other was.
+//
+// The clock is synctest's, so a stalled test process cannot make the busy
+// stream look idle; its pipes are in memory because a socket would stop that
+// clock.
 func TestCopyBidirectionalOneWayTrafficKeepsTheStreamOpen(t *testing.T) {
-	const idle = 300 * time.Millisecond
+	const idle = time.Hour
 	const every = idle / 6
 	for _, tc := range []struct {
 		name         string
@@ -324,34 +329,37 @@ func TestCopyBidirectionalOneWayTrafficKeepsTheStreamOpen(t *testing.T) {
 		{"the client writes to a backend that answers nothing", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			client, backend, done := relayedStream(t, idle, 0)
-			from, to := client, backend
-			if tc.backendSends {
-				from, to = backend, client
-			}
-			start := time.Now()
-			var lastSent time.Time
-			got := make([]byte, len("message"))
-			for time.Since(start) < 3*idle {
-				time.Sleep(every)
-				lastSent = time.Now()
-				if _, err := io.WriteString(from, "message"); err != nil {
-					t.Fatalf("write %v into the stream: %v", time.Since(start), err)
+			synctest.Test(t, func(t *testing.T) {
+				client, proxyClient := net.Pipe()
+				proxyBackend, backend := net.Pipe()
+				done := relay(proxyClient, proxyBackend, idle, 0)
+				t.Cleanup(func() { _ = client.Close(); _ = backend.Close(); <-done })
+				from, to := client, backend
+				if tc.backendSends {
+					from, to = backend, client
 				}
-				_ = to.SetReadDeadline(time.Now().Add(5 * time.Second))
-				if _, err := io.ReadFull(to, got); err != nil {
-					t.Fatalf("the stream closed %v after it opened, with bytes moving every %v under a %v bound: %v",
-						time.Since(start), every, idle, err)
+				start := time.Now()
+				got := make([]byte, len("message"))
+				for time.Since(start) < 3*idle {
+					time.Sleep(every)
+					if _, err := io.WriteString(from, "message"); err != nil {
+						t.Fatalf("write %v into the stream: %v", time.Since(start), err)
+					}
+					if _, err := io.ReadFull(to, got); err != nil {
+						t.Fatalf("the stream closed %v after it opened, with bytes moving every %v under a %v bound: %v",
+							time.Since(start), every, idle, err)
+					}
 				}
-			}
-			select {
-			case <-done:
-				if since := time.Since(lastSent); since < idle {
-					t.Fatalf("the stream closed %v after its last bytes, before the %v bound", since, idle)
+				lastSent := time.Now()
+				select {
+				case <-done:
+					if since := time.Since(lastSent); since != idle {
+						t.Fatalf("the stream closed %v after its last bytes, want the %v bound", since, idle)
+					}
+				case <-time.After(2 * idle):
+					t.Fatal("the stream stayed open after going silent both ways")
 				}
-			case <-time.After(5 * time.Second):
-				t.Fatal("the stream stayed open after going silent both ways")
-			}
+			})
 		})
 	}
 }
@@ -445,13 +453,19 @@ func relayedStream(t *testing.T, idle, maxLifetime time.Duration) (client, backe
 	t.Helper()
 	client, proxyClient := tcpPair(t)
 	proxyBackend, backend := tcpPair(t)
+	return client, backend, relay(proxyClient, proxyBackend, idle, maxLifetime)
+}
+
+// relay runs CopyBidirectional between the proxy's two conns; the channel it
+// returns closes when the copy returns.
+func relay(client, backend net.Conn, idle, maxLifetime time.Duration) <-chan struct{} {
 	meter := NewByteMeter(prometheus.NewRegistry(), "activity_test", "key_value")
-	finished := make(chan struct{})
+	done := make(chan struct{})
 	go func() {
-		CopyBidirectional(proxyClient, proxyBackend, meter, "red-one", "key_value", idle, maxLifetime)
-		close(finished)
+		CopyBidirectional(client, backend, meter, "red-one", "key_value", idle, maxLifetime)
+		close(done)
 	}()
-	return client, backend, finished
+	return done
 }
 
 // tcpPair returns the two ends of one loopback TCP connection.
