@@ -269,7 +269,7 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 		req := wire.CreatePostgresRequest
 		req.Region, req.regionSent = ptr.Deref(wire.Region, ""), wire.Region != nil
 		req.Plan = ptr.Deref(wire.Plan, "")
-		req.renderVersion = true
+		req.renderCreate = true
 		if err := s.judgeRESTCreate(r.Context(), req, wire.Plan); err != nil {
 			core.WriteErr(w, err)
 			return

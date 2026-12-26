@@ -326,14 +326,15 @@ func unknownSettingError(field string, valid []string) error {
 	return fmt.Errorf("%w: %s must be one of %s", core.ErrBadRequest, field, strings.Join(valid, "|"))
 }
 
-// unknownSetting is CreateKeyValue's refusal of a maxmemoryPolicy or
-// persistenceMode neither spelling names: bex's sentence, beside Render's REST
+// renderRefusal is CreateKeyValue's refusal of a field Render's REST create
+// judges itself: bex's sentence, which GraphQL answers, beside Render's REST
 // create's for the same value, which create_key_value relays as Render's MCP
-// server does (relayedSetting, w6/423).
-type unknownSetting struct{ bex, render error }
+// server does (relayedRefusal): a name left out or empty (w6/426), and a
+// maxmemoryPolicy or persistenceMode neither spelling names (w6/423).
+type renderRefusal struct{ bex, render error }
 
-func (e *unknownSetting) Error() string { return e.bex.Error() }
-func (e *unknownSetting) Unwrap() error { return e.bex }
+func (e *renderRefusal) Error() string { return e.bex.Error() }
+func (e *renderRefusal) Unwrap() error { return e.bex }
 
 // kvStatus maps bex's KeyValue phase onto a Render-shaped keyValueStatus
 // string. A restart of a store that has served (CredentialRevision is written
@@ -799,12 +800,16 @@ func (s *Service) CreateKeyValue(ctx context.Context, req CreateKeyValueRequest)
 	if req.invalid != nil {
 		return KeyValueView{}, req.invalid
 	}
+	// Render's create judges the name, the plan, the allow list,
+	// maxmemoryPolicy, persistenceMode and then the region (read live
+	// 2026-12-25 and 2026-12-26, w6/400, w6/m1169 and, through its MCP
+	// create_key_value, w6/426).
+	if req.Name == "" {
+		return KeyValueView{}, &renderRefusal{core.NameRequiredError(), resourcemeta.DatastoreNameRequired()}
+	}
 	if err := core.CheckDatastoreName(req.Name); err != nil {
 		return KeyValueView{}, err
 	}
-	// Render's create judges the plan, the allow list, maxmemoryPolicy,
-	// persistenceMode and then the region (read live 2026-12-25, w6/400 and
-	// w6/m1169).
 	req.Plan = tiers.Valkey.CanonicalID(req.Plan)
 	if req.Plan == "" {
 		// An omitted plan is the catalog default (free): spell it out before
@@ -826,7 +831,7 @@ func (s *Service) CreateKeyValue(ctx context.Context, req CreateKeyValueRequest)
 	}
 	maxmemoryPolicy := renderToCRD(req.MaxmemoryPolicy)
 	if (req.MaxmemoryPolicy != "" || req.maxmemoryPolicySent) && !maxmemoryPolicyKnown(req.MaxmemoryPolicy) {
-		return KeyValueView{}, &unknownSetting{UnknownMaxmemoryPolicyError(), resourcemeta.KeyValueMaxmemoryPolicyError(req.MaxmemoryPolicy)}
+		return KeyValueView{}, &renderRefusal{UnknownMaxmemoryPolicyError(), resourcemeta.KeyValueMaxmemoryPolicyError(req.MaxmemoryPolicy)}
 	}
 	if maxmemoryPolicy == "" {
 		// Mirror KeyValueSpec.MaxmemoryPolicy's +kubebuilder:default=allkeys-lru
@@ -837,7 +842,7 @@ func (s *Service) CreateKeyValue(ctx context.Context, req CreateKeyValueRequest)
 	}
 	persistenceMode := renderToCRD(req.PersistenceMode)
 	if (req.PersistenceMode != "" || req.persistenceModeSent) && !persistenceModeKnown(req.PersistenceMode) {
-		return KeyValueView{}, &unknownSetting{UnknownPersistenceModeError(), resourcemeta.KeyValuePersistenceModeError(req.PersistenceMode)}
+		return KeyValueView{}, &renderRefusal{UnknownPersistenceModeError(), resourcemeta.KeyValuePersistenceModeError(req.PersistenceMode)}
 	}
 	if err := resourcemeta.CheckSentRegion(req.Region, req.regionSent); err != nil {
 		return KeyValueView{}, err

@@ -110,20 +110,33 @@ func renderVersionRefusal(version *string) error {
 	return nil
 }
 
-// versionRefusal is renderVersionRefusal's refusal from CreatePostgres, which
-// create_postgres relays as Render's MCP server does (relayedVersion, w6/424).
-type versionRefusal struct{ error }
+// renderRefusal is a refusal of Render's REST create, in its words, from
+// CreatePostgres, which create_postgres relays as Render's MCP server does
+// (relayedRefusal): the version's (renderVersionRefusal, w6/424) and a name
+// left out or empty (checkCreateName, w6/426).
+type renderRefusal struct{ error }
 
-func (e *versionRefusal) Unwrap() error { return e.error }
+func (e *renderRefusal) Unwrap() error { return e.error }
+
+// checkCreateName refuses a name CheckDatastoreName refuses. A REST or MCP
+// create (renderCreate) answers a name left out or empty as Render's REST
+// create does, `name is required` (read live through Render's MCP
+// create_postgres 2026-12-26, w6/426); GraphQL keeps bex's sentence.
+func checkCreateName(name string, renderCreate bool) error {
+	if renderCreate && name == "" {
+		return &renderRefusal{resourcemeta.DatastoreNameRequired()}
+	}
+	return core.CheckDatastoreName(name)
+}
 
 // checkCreateVersion refuses a version bex cannot provision. A REST or MCP
-// create (renderVersion) is judged as Render's REST create judges it, none
+// create (renderCreate) is judged as Render's REST create judges it, none
 // refused; a GraphQL create may name none, and gets
 // appv1alpha1.DefaultPostgresVersion.
-func checkCreateVersion(version *string, renderVersion bool) error {
-	if renderVersion {
+func checkCreateVersion(version *string, renderCreate bool) error {
+	if renderCreate {
 		if err := renderVersionRefusal(version); err != nil {
-			return &versionRefusal{err}
+			return &renderRefusal{err}
 		}
 		return nil
 	}
@@ -506,11 +519,12 @@ type CreatePostgresRequest struct {
 	// regionSent is REST's: the body named a region, so a blank one is
 	// refused rather than read as none (resourcemeta.CheckSentRegion).
 	regionSent bool
-	// renderVersion is REST's and MCP's: the version is judged as Render's
-	// REST create judges it, in its words, none, a null or blank one
-	// included, refused. A GraphQL create that names none gets the default
-	// major (checkCreateVersion).
-	renderVersion bool
+	// renderCreate is REST's and MCP's: the name and the version are judged
+	// as Render's REST create judges them, in its words: a name left out or
+	// empty (checkCreateName), and a version left out, null or blank
+	// (checkCreateVersion), refused. A GraphQL create keeps bex's sentence
+	// for the name, and one that names no version gets the default major.
+	renderCreate bool
 }
 
 // CreateExposure resolves a create's external access as Render does: a new
@@ -1301,13 +1315,13 @@ func (s *Service) CreatePostgres(ctx context.Context, req CreatePostgresRequest)
 	if req.invalid != nil {
 		return PostgresView{}, req.invalid
 	}
-	if err := core.CheckDatastoreName(req.Name); err != nil {
+	// Render's create judges the name, the version, the plan, the allow
+	// list, then the region (read live 2026-12-25 and 2026-12-26, w6/400,
+	// w6/m1169, w6/424; through its MCP create_postgres, w6/415, w6/426).
+	if err := checkCreateName(req.Name, req.renderCreate); err != nil {
 		return PostgresView{}, err
 	}
-	// Render's create judges the version, the plan, the allow list, then the
-	// region (read live 2026-12-25 and 2026-12-26, w6/400, w6/m1169, w6/424;
-	// through its MCP create_postgres, w6/415).
-	if err := checkCreateVersion(req.Version, req.renderVersion); err != nil {
+	if err := checkCreateVersion(req.Version, req.renderCreate); err != nil {
 		return PostgresView{}, err
 	}
 	if req.Plan != "" && !postgresPlanKnown(req.Plan) {

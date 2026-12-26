@@ -43,20 +43,22 @@ var mcpKeyValuePlans = mcputil.MergeEnums(tiers.Valkey.IDs(), renderSizePlans, t
 // hyphenated spellings Render's own Blueprint schema uses. update_key_value's
 // schema checks them; create_key_value's lists them and checks none, as
 // Render's tool forwards both to the REST create, whose refusal it relays
-// (relayedSetting, api.mcpForwardedEnums).
+// (relayedRefusal, api.mcpForwardedEnums).
 var MCPMaxmemoryPolicies = mcputil.MergeEnums(validMaxmemoryPolicies, hyphenatedSpellings(validMaxmemoryPolicies))
 var MCPPersistenceModes = mcputil.MergeEnums(validPersistenceModes, hyphenatedSpellings(validPersistenceModes))
 
-// relayedSetting is err with CreateKeyValue's unknownSetting refusal as
-// Render's create_key_value answers it, any other err as it is: the tool
-// forwards both settings to the REST create unchecked and relays `received
-// response code 400: invalid max memory policy "<v>"` or `… invalid
-// persistence mode "<v>"`, a blank value included, after the plan and before
-// the region (read live 2026-12-25 and 2026-12-26, w6/415, w6/423).
-func relayedSetting(err error) error {
-	var unknown *unknownSetting
-	if errors.As(err, &unknown) {
-		return mcputil.RelayedRefusal(unknown.render)
+// relayedRefusal is err with CreateKeyValue's renderRefusal as Render's
+// create_key_value answers it, any other err as it is: the tool forwards the
+// name and both settings to the REST create unchecked and relays `received
+// response code 400: name is required` for a name sent empty, before every
+// argument the create judges, and `… invalid max memory policy "<v>"` or `…
+// invalid persistence mode "<v>"`, a blank value included, after the plan the
+// handler checks and before the region (read live 2026-12-25 and 2026-12-26,
+// w6/415, w6/423, w6/426).
+func relayedRefusal(err error) error {
+	var refused *renderRefusal
+	if errors.As(err, &refused) {
+		return mcputil.RelayedRefusal(refused.render)
 	}
 	return err
 }
@@ -183,7 +185,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 			mcputil.PropEnum("plan", mcpKeyValuePlans...),
 			// maxmemoryPolicy, persistenceMode and region declare no enum:
 			// Render's tool forwards them to the REST create, whose refusals
-			// the tool relays (relayedSetting,
+			// the tool relays (relayedRefusal,
 			// resourcemeta.MCPDatastoreRegion, api.mcpForwardedEnums).
 		),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in createKeyValueArgs) (*mcp.CallToolResult, renderKeyValue, error) {
@@ -205,7 +207,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 			persistenceModeSent: in.PersistenceMode != nil,
 			DryRun:              in.DryRun,
 		})
-		return s.mcpKeyValue(ctx, v, resourcemeta.MCPDatastoreRegion(relayedSetting(core.FieldAllowListArgs.Refusal(err, in.IPAllowListEntries))))
+		return s.mcpKeyValue(ctx, v, resourcemeta.MCPDatastoreRegion(relayedRefusal(core.FieldAllowListArgs.Refusal(err, in.IPAllowListEntries))))
 	})
 
 	mcputil.AddTool(srv, &mcp.Tool{

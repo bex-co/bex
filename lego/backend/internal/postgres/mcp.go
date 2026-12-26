@@ -158,14 +158,15 @@ type queryPostgresArgs struct {
 	SQL        string `json:"sql" jsonschema:"the read-only SQL query to run (SELECT/SHOW/EXPLAIN); writes, DDL and multi-statement input are rejected"`
 }
 
-// relayedVersion is err with CreatePostgres' versionRefusal as Render's
+// relayedRefusal is err with CreatePostgres' renderRefusal as Render's
 // create_postgres answers it, any other err as it is: the tool forwards the
-// version to the REST create, sending none when the call names none, and
-// relays `received response code 400: version is required` or `… invalid
-// Postgres major version: <v>`, after diskSizeGb and the name and before the
-// region (read live 2026-12-25, w6/415, w6/424).
-func relayedVersion(err error) error {
-	var refused *versionRefusal
+// name and the version to the REST create, sending no version when the call
+// names none, and relays `received response code 400: name is required` for
+// a name sent empty, after diskSizeGb, and then `… version is required` or
+// `… invalid Postgres major version: <v>`, before the region (read live
+// 2026-12-25 and 2026-12-26, w6/415, w6/424, w6/426).
+func relayedRefusal(err error) error {
+	var refused *renderRefusal
 	if errors.As(err, &refused) {
 		return mcputil.RelayedRefusal(refused.error)
 	}
@@ -213,7 +214,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 			// region declares no enum: Render's tool forwards it to the
 			// REST create, whose refusal the tool relays
 			// (resourcemeta.MCPDatastoreRegion, api.mcpForwardedEnums), as it
-			// relays the version's (relayedVersion).
+			// relays the name's and the version's (relayedRefusal).
 			mcputil.PropTypes("version", "number", "string"),
 		),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in createPostgresArgs) (*mcp.CallToolResult, renderPostgres, error) {
@@ -258,7 +259,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 			Region:                 ptr.Deref(in.Region, ""),
 			regionSent:             in.Region != nil,
 			Version:                versionPtr,
-			renderVersion:          true,
+			renderCreate:           true,
 			DiskSizeGB:             in.diskSizeGBValue(),
 			EnableDiskAutoscaling:  in.EnableDiskAutoscaling,
 			Public:                 public,
@@ -271,7 +272,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 			DryRun:                 in.DryRun,
 		})
 		if err != nil {
-			return nil, renderPostgres{}, resourcemeta.MCPDatastoreRegion(relayedVersion(core.FieldAllowListArgs.Refusal(err, in.IPAllowListEntries)))
+			return nil, renderPostgres{}, resourcemeta.MCPDatastoreRegion(relayedRefusal(core.FieldAllowListArgs.Refusal(err, in.IPAllowListEntries)))
 		}
 		return nil, s.renderOnePostgres(ctx, v), nil
 	})
