@@ -5651,20 +5651,35 @@ test("a page keeps its item and the result of an action when it cannot be read a
 });
 
 const lost = () => new TypeError("Network request failed");
-const metricAnswer = (value) => ({
-  metrics: {
-    __typename: "MetricsResult",
-    series: [
-      {
-        __typename: "MetricSeries",
-        unit: "count",
-        labels: [],
-        values: [
-          { __typename: "MetricValue", time: "2026-12-21T00:00:00Z", value },
-        ],
-      },
-    ],
+const oneSample = (value, time = "2026-12-21T00:00:00Z") => [
+  {
+    __typename: "MetricSeries",
+    unit: "count",
+    labels: [],
+    values: [{ __typename: "MetricValue", time, value }],
   },
+];
+const metricAnswer = (value) => ({
+  metrics: { __typename: "MetricsResult", series: oneSample(value) },
+});
+const sizesAnswer = (sizePretty) => ({
+  databaseSizes: {
+    __typename: "DatabaseSizes",
+    database: { __typename: "DatabaseSize", sizePretty },
+    tables: [],
+  },
+});
+const scansAnswer = (name) => ({
+  databaseTableScans: [
+    {
+      __typename: "DatabaseTableScan",
+      schema: "public",
+      name,
+      seqScans: 1,
+      indexScans: 2,
+      deadRows: 3,
+    },
+  ],
 });
 const sessionRow = (repo) => ({ ...itemRow("AgentSession", "ags-a"), repo });
 /** Each list or card: its read, what two answers show, and its two errors. */
@@ -5710,6 +5725,53 @@ const LISTS = [
     notice: "metrics.refreshError",
     failed: "metrics.error",
   },
+  {
+    read: "MobileKeyValueInsights",
+    field: "memory",
+    open: (app) => app.push("keyValue"),
+    answer: (value) => ({
+      disk: oneSample(1),
+      diskCapacity: oneSample(2),
+      memory: oneSample(Number(value)),
+      connections: oneSample(3),
+    }),
+    first: "4321",
+    second: "8765",
+    notice: "metrics.refreshError",
+    failed: "metrics.error",
+  },
+  ...[
+    {
+      read: "MobilePostgresCapacity",
+      field: "connections",
+      answer: (value) => ({
+        disk: oneSample(1),
+        capacity: oneSample(2),
+        connections: oneSample(Number(value)),
+      }),
+      first: "4321",
+      second: "8765",
+    },
+    {
+      read: "MobilePostgresSizes",
+      field: "databaseSizes",
+      answer: sizesAnswer,
+      first: "7798 kB",
+      second: "8 MB",
+    },
+    {
+      read: "MobilePostgresTableScans",
+      field: "databaseTableScans",
+      answer: scansAnswer,
+      first: "public.orders",
+      second: "public.users",
+    },
+  ].map((read) => ({
+    ...read,
+    open: (app) => app.push("database"),
+    notice: "metrics.refreshError",
+    failed: "postgresInsights.transportError",
+  })),
 ];
 /** bex-api's answer when it could not, or would not, read the list. */
 const unread = (list, code) => ({
@@ -5730,7 +5792,10 @@ const listShown = (f, list) => {
 };
 const openList = async (t, list) => {
   const app = await openApp(t, {
-    changes: { [list.read]: () => list.answer(list.first) },
+    changes: {
+      ...datastoreAnswers(),
+      [list.read]: () => list.answer(list.first),
+    },
   });
   await list.open?.(app);
   await app.run(1);
@@ -5803,6 +5868,223 @@ test("a list keeps nothing that the server refuses", async (t) => {
   }
 });
 
+/** The page of a database whose three insight reads answer, and its texts. */
+async function openInsights(t, changes = {}) {
+  const app = await openApp(t, {
+    changes: {
+      ...datastoreAnswers(oneSample(4321)),
+      MobilePostgresSizes: () => sizesAnswer("7798 kB"),
+      MobilePostgresTableScans: () => scansAnswer("orders"),
+      ...changes,
+    },
+  });
+  await app.push("database");
+  await app.run(1);
+  const reads = [
+    "MobilePostgresCapacity",
+    "MobilePostgresSizes",
+    "MobilePostgresTableScans",
+  ];
+  return {
+    ...app,
+    reads,
+    lose: () => reads.forEach((name) => (app.answers[name] = lost)),
+    /** Each of these keys or values, and whether the card shows it. */
+    shown: (...wanted) => {
+      const page = treeText(app.f.root).replace(/(\d),(\d)/g, "$1$2");
+      // Not the Status screen below it, whose words are the same.
+      const text = page.slice(
+        page.indexOf(translate("postgresInsights.title")),
+      );
+      return wanted.filter((key) => {
+        const copy = translate(`postgresInsights.${key}`);
+        return text.includes(copy === `postgresInsights.${key}` ? key : copy);
+      });
+    },
+    notices: () =>
+      treeText(app.f.root).split(translate("metrics.refreshError")).length - 1,
+  };
+}
+const INSIGHT_VALUES = ["4321", "7798 kB", "public.orders"];
+
+test("a database is not called reachable on an answer that could not be had again", async (t) => {
+  const app = await openInsights(t);
+  const { f, answers, reads, lose, shown, notices } = app;
+  const states = [
+    ...["current", "stale", "degraded", "transport-error"].map(
+      (state) => `connectionState.${state}`,
+    ),
+    "transportError",
+  ];
+  const partial = "state.degraded";
+  const healthy = Object.fromEntries(
+    reads.map((name) => [name, answers[name]]),
+  );
+  try {
+    assert.deepEqual(shown(...states), ["connectionState.current"]);
+    lose();
+    await app.run(31);
+    const kept = [...INSIGHT_VALUES, "connectionState.stale"];
+    assert.deepEqual(shown(...INSIGHT_VALUES, ...states, partial), kept);
+    await untilRead(t, f, "MobilePostgresSizes");
+    assert.deepEqual(shown(...INSIGHT_VALUES, ...states, partial), kept);
+    Object.assign(answers, healthy);
+    await app.answer();
+    assert.deepEqual(shown(...states, partial), ["connectionState.current"]);
+
+    // The logical size is under Capacity, a table's size under the tables.
+    answers.MobilePostgresSizes = lost;
+    await app.run(31);
+    assert.equal(notices(), 2);
+    answers.MobilePostgresSizes = healthy.MobilePostgresSizes;
+
+    // Opened again, the page begins with what the cache holds.
+    await app.back();
+    lose();
+    await app.push("database");
+    await app.run(1);
+    assert.deepEqual(shown(...INSIGHT_VALUES, ...states, partial), kept);
+  } finally {
+    await app.close();
+  }
+});
+
+test("a database that is suspended or starting keeps no earlier insights, also when it cannot be asked again", async (t) => {
+  const refused = (field, sentence) => () => ({
+    data: { [field]: null },
+    errors: [{ message: `service unavailable: ${sentence}`, path: [field] }],
+  });
+  const ofDatabase = ["7798 kB", "public.orders"];
+  for (const [state, sentence] of [
+    ["suspended", "database is suspended; resume it to run SQL"],
+    ["starting", "database is restarting; run SQL once it is available"],
+  ]) {
+    const app = await openInsights(t);
+    const { f, answers, lose, shown } = app;
+    const blocked = [`connectionState.${state}`, `blocked.${state}`];
+    try {
+      assert.deepEqual(shown(...ofDatabase), ofDatabase);
+      answers.MobilePostgresSizes = refused("databaseSizes", sentence);
+      answers.MobilePostgresTableScans = refused(
+        "databaseTableScans",
+        sentence,
+      );
+      await app.run(31);
+      assert.deepEqual(shown(...ofDatabase, ...blocked), blocked);
+      await untilRead(t, f, "MobilePostgresSizes");
+      assert.deepEqual(shown(...ofDatabase, ...blocked), blocked, "reading");
+
+      // Its metrics are not read from the database: they stay.
+      lose();
+      await app.run(31);
+      assert.deepEqual(shown(...INSIGHT_VALUES, "transportError"), [
+        "4321",
+        "transportError",
+      ]);
+    } finally {
+      await app.close();
+    }
+  }
+});
+
+test("a suspended database's insights do not come back with a lost poll", async (t) => {
+  const app = await openInsights(t);
+  const { answers, lose, shown, notices } = app;
+  const page = answers.MobilePostgresLifecycle;
+  const blocked = ["connectionState.suspended", "blocked.suspended"];
+  try {
+    // The page learns it, and no insight can be read after that.
+    answers.MobilePostgresLifecycle = () => ({
+      database: {
+        ...page().database,
+        status: "suspended",
+        suspended: "suspended",
+      },
+    });
+    lose();
+    await app.run(31);
+    assert.deepEqual(shown("public.orders", ...blocked), blocked);
+    // One notice, for the capacity that is still shown.
+    assert.equal(notices(), 1);
+  } finally {
+    await app.close();
+  }
+});
+
+test("a part of the capacity that was never read is missing, not old", async (t) => {
+  const answer = {
+    disk: oneSample(4321),
+    capacity: oneSample(5432),
+    connections: null,
+  };
+  const app = await openInsights(t, {
+    MobilePostgresCapacity: () => ({
+      data: answer,
+      errors: [refusal("connections", "INTERNAL")],
+    }),
+  });
+  const { answers, shown, notices } = app;
+  try {
+    assert.deepEqual(shown("4321", "state.degraded", "state.stale"), [
+      "4321",
+      "state.degraded",
+    ]);
+    assert.equal(notices(), 0);
+    await app.run(31);
+    assert.equal(notices(), 0, "the rest is new");
+
+    // Nothing was measured: there is no value to call old.
+    answers.MobilePostgresCapacity = () => ({
+      disk: [],
+      capacity: [],
+      connections: [],
+    });
+    await app.run(31);
+    answers.MobilePostgresCapacity = lost;
+    await app.run(31);
+    assert.equal(notices(), 0);
+    assert.deepEqual(shown("state.degraded", "state.stale"), [
+      "state.degraded",
+    ]);
+  } finally {
+    await app.close();
+  }
+});
+
+test("the Key Value card is not current on values that could not be read again", async (t) => {
+  const list = LISTS.find(({ read }) => read === "MobileKeyValueInsights");
+  const measured = () => {
+    const now = new Date().toISOString();
+    return {
+      disk: oneSample(1, now),
+      diskCapacity: oneSample(2, now),
+      memory: oneSample(3, now),
+      connections: oneSample(4, now),
+    };
+  };
+  const app = await openList(t, { ...list, answer: measured });
+  const { f, answers } = app;
+  const says = (state) =>
+    treeText(f.root)
+      .replace(/\s+/g, " ")
+      .includes(
+        `${translate("keyValueInsights.window")} · ${translate(`freshness.${state}`)}`,
+      );
+  try {
+    assert.equal(says("current"), true, treeText(f.root));
+    answers[list.read] = lost;
+    await app.run(31);
+    assert.equal(says("stale"), true, treeText(f.root));
+    await untilRead(t, f, list.read);
+    assert.equal(says("stale"), true, "reading");
+    answers[list.read] = measured;
+    await app.answer();
+    assert.equal(says("current"), true);
+  } finally {
+    await app.close();
+  }
+});
+
 test("a refresh of the cron runs that fails keeps the earlier ones, and is not the refresh an action waits for", async (t) => {
   const app = await openApp(t);
   const { f, answers } = app;
@@ -5861,7 +6143,21 @@ test("a list that stays on screen shows nothing of another workspace or service"
     MetricSnapshots,
   } = require("../src/features/metrics/metric-snapshots");
   const { CronRunsCard } = require("../src/features/cron/cron-runs-card");
+  const {
+    KeyValueInsightsCard,
+  } = require("../src/features/keyvalue/keyvalue-insights-card");
+  const {
+    PostgresInsightsCard,
+  } = require("../src/features/postgres/postgres-insights-card");
+  const running = { status: "available", suspended: "not_suspended" };
+  const database = (id) =>
+    h(PostgresInsightsCard, { databaseId: id, ...running });
   const cards = {
+    MobileKeyValueInsights: (id) =>
+      h(KeyValueInsightsCard, { resourceId: id, ...running }),
+    MobilePostgresCapacity: database,
+    MobilePostgresSizes: database,
+    MobilePostgresTableScans: database,
     MobileMetricSnapshot: (id) => h(MetricSnapshots, { resourceId: id }),
     MobileCronRuns: (id) =>
       h(CronRunsCard, {
@@ -5880,6 +6176,7 @@ test("a list that stays on screen shows nothing of another workspace or service"
     mockPollClock(t);
     const answers = {
       ...healthyAnswers(),
+      ...datastoreAnswers(),
       MobileWorkspaces: () => workspaceData(["tea-a", "tea-b"]),
       [list.read]: () => list.answer(list.first),
     };

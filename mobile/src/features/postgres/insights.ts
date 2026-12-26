@@ -1,5 +1,8 @@
 import { CombinedGraphQLErrors } from "@apollo/client/errors";
-import { errorCodeOf } from "../../common/apollo/error-code";
+import {
+  errorCodeOf,
+  isUnavailableItemError,
+} from "../../common/apollo/error-code";
 import { isLifecycleSuspended } from "../services/lifecycle";
 
 export const POSTGRES_INSIGHT_STALE_AFTER_MS = 65_000;
@@ -55,15 +58,35 @@ export function postgresInsightRefusal(
   return null;
 }
 
+/**
+ * The server's answer on this database, not an outage: what it showed before is
+ * no longer so.
+ */
+export function isPostgresInsightAnswer(error: unknown): boolean {
+  return (
+    isUnavailableItemError(error) || postgresInsightRefusal(error) !== null
+  );
+}
+
+/**
+ * A failure alone is the state only where there is nothing to show. `stale`:
+ * the data is older than the read that failed. That is no news of a blocked
+ * database, and no longer proof that a running one responds. Data without it
+ * is the part that the same read did return.
+ */
 export function postgresInsightState(input: {
   hasData: boolean;
+  stale?: boolean;
   failure: PostgresInsightFailure | null;
   block?: PostgresInsightBlock | null;
   observedAt: number | null;
   now?: number;
   staleAfterMs?: number;
 }): PostgresInsightState {
-  if (input.failure) return input.hasData ? "degraded" : input.failure;
+  if (input.failure) {
+    if (!input.hasData) return input.failure;
+    return input.block ?? (input.stale ? "stale" : "degraded");
+  }
   if (input.block) return input.block;
   if (
     !input.hasData ||

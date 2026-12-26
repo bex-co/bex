@@ -14,6 +14,7 @@ import { Label } from "@/components/label";
 import { Text } from "@/components/text";
 import { DashboardCard } from "@/components/dashboard-card";
 import { refetchUnlessSkipped } from "@/common/apollo/refetch-unless-skipped";
+import { useLastAnswer } from "@/common/apollo/use-last-answer";
 import { useFreshness } from "@/common/hooks/freshness";
 import { useForegroundPollInterval } from "@/common/hooks/use-recovery";
 import { useLargeText } from "@/common/hooks/window-fit";
@@ -32,6 +33,7 @@ import {
 } from "@/features/metrics/series";
 import {
   compactPostgresTableInsights,
+  isPostgresInsightAnswer,
   isPostgresInsightBlock,
   isPostgresInsightFailure,
   mergePostgresInsightState,
@@ -75,20 +77,23 @@ export const PostgresInsightsCard = forwardRef<
     notifyOnNetworkStatusChange: true,
     pollInterval,
   };
-  const capacity = useQuery(MobilePostgresCapacityDocument, {
+  const capacityQuery = useQuery(MobilePostgresCapacityDocument, {
     ...queryOptions,
     skip: !showMetrics,
     pollInterval: metrics.active ? pollInterval : 0,
   });
-  const sizes = useQuery(MobilePostgresSizesDocument, queryOptions);
-  const scans = useQuery(MobilePostgresTableScansDocument, queryOptions);
+  const sizesQuery = useQuery(MobilePostgresSizesDocument, queryOptions);
+  const scansQuery = useQuery(MobilePostgresTableScansDocument, queryOptions);
+  const capacity = useLastAnswer(capacityQuery);
+  const sizes = useLastAnswer(sizesQuery, isPostgresInsightAnswer);
+  const scans = useLastAnswer(scansQuery, isPostgresInsightAnswer);
   const refresh = async () => {
     await Promise.all([
       refetchUnlessSkipped(!metrics.active, () =>
-        capacity.refetch({ id: databaseId }),
+        capacityQuery.refetch({ id: databaseId }),
       ),
-      sizes.refetch({ id: databaseId }),
-      scans.refetch({ id: databaseId }),
+      sizesQuery.refetch({ id: databaseId }),
+      scansQuery.refetch({ id: databaseId }),
     ]);
   };
   const refreshRef = useRef(refresh);
@@ -113,15 +118,15 @@ export const PostgresInsightsCard = forwardRef<
     capacity.data?.connections,
   );
   const sizesState = usePostgresInsightState(
+    sizes,
     sizes.data?.databaseSizes != null,
-    sizes.error,
-    sizes.networkStatus,
+    sizesQuery.networkStatus,
     sizesBlock,
   );
   const scansState = usePostgresInsightState(
+    scans,
     scans.data?.databaseTableScans != null,
-    scans.error,
-    scans.networkStatus,
+    scansQuery.networkStatus,
     scansBlock,
   );
 
@@ -137,14 +142,15 @@ export const PostgresInsightsCard = forwardRef<
     () => adaptMetricSeries(capacity.data?.connections),
     [capacity.data?.connections],
   );
+  const sampledAt = timestampMilliseconds(
+    newestMetricTimestamp([disk, diskCapacity, connections]),
+  );
   const capacityState = usePostgresInsightState(
+    capacity,
     capacityHasData,
-    capacity.error,
-    capacity.networkStatus,
+    capacityQuery.networkStatus,
     sizesBlock,
-    timestampMilliseconds(
-      newestMetricTimestamp([disk, diskCapacity, connections]),
-    ),
+    sampledAt,
   );
   const tables = useMemo(
     () =>
@@ -175,6 +181,7 @@ export const PostgresInsightsCard = forwardRef<
       <InsightSection
         title={t("postgresInsights.capacity")}
         state={capacitySectionState}
+        stale={sizes.stale || (capacity.stale && sampledAt !== null)}
       >
         <InsightRow
           label={t("postgresInsights.logicalSize")}
@@ -208,7 +215,13 @@ export const PostgresInsightsCard = forwardRef<
         ) : null}
       </InsightSection>
 
-      <InsightSection title={t("postgresInsights.tables")} state={tablesState}>
+      <InsightSection
+        title={t("postgresInsights.tables")}
+        state={tablesState}
+        stale={
+          !isPostgresInsightBlock(tablesState) && (sizes.stale || scans.stale)
+        }
+      >
         {isPostgresInsightBlock(tablesState) ? (
           <Text style={[styles.note, { color: theme.mutedForeground }]}>
             {t(`postgresInsights.blocked.${tablesState}`)}
@@ -250,10 +263,13 @@ export const PostgresInsightsCard = forwardRef<
 function InsightSection({
   title,
   state,
+  stale = false,
   children,
 }: {
   title: string;
   state: PostgresInsightState;
+  /** Some of the values shown could not be read again. */
+  stale?: boolean;
   children: ReactNode;
 }) {
   const { t } = useTranslations();
@@ -292,7 +308,17 @@ function InsightSection({
           )}
         </Text>
       ) : (
-        children
+        <>
+          {stale ? (
+            <Text
+              accessibilityRole="alert"
+              style={[styles.note, { color: theme.warning }]}
+            >
+              {t("metrics.refreshError")}
+            </Text>
+          ) : null}
+          {children}
+        </>
       )}
     </View>
   );
@@ -320,8 +346,8 @@ function InsightRow({ label, value }: { label: string; value: string }) {
 }
 
 function usePostgresInsightState(
+  { error, stale }: { error?: unknown; stale: boolean },
   hasData: boolean,
-  error: unknown,
   networkStatus: NetworkStatus,
   block: PostgresInsightBlock | null,
   sourceObservedAt?: number | null,
@@ -353,7 +379,9 @@ function usePostgresInsightState(
     return "empty";
   }
   return postgresInsightState({
-    hasData,
+    // Series without a single sample are nothing to show beside a failure.
+    hasData: hasData && !(failure && sourceObservedAt === null),
+    stale,
     failure,
     block,
     observedAt,

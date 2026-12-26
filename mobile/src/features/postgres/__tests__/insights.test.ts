@@ -4,6 +4,7 @@ import { CombinedGraphQLErrors } from "@apollo/client/errors";
 import { parse, visit } from "graphql";
 import {
   compactPostgresTableInsights,
+  isPostgresInsightAnswer,
   mergePostgresInsightState,
   postgresInsightBlock,
   postgresInsightFailure,
@@ -80,6 +81,44 @@ describe("Postgres mobile insights", () => {
         }),
       ).toBe("loading");
     }
+  });
+
+  it("calls data that a failed read left standing old, never current or partial", () => {
+    const kept = {
+      hasData: true,
+      stale: true,
+      failure: "transport-error" as const,
+      observedAt: 1_000,
+      now: 1_000,
+    };
+    expect(postgresInsightState(kept)).toBe("stale");
+    // A lost read is no news of a database that is stopped.
+    expect(postgresInsightState({ ...kept, block: "suspended" })).toBe(
+      "suspended",
+    );
+    // From the cache of an earlier visit: when it was received is not known.
+    expect(postgresInsightState({ ...kept, observedAt: null })).toBe("stale");
+  });
+
+  it("takes only the server's refusal for an answer", () => {
+    const coded = (errorCode: string) =>
+      new CombinedGraphQLErrors({
+        errors: [{ message: "refused", extensions: { errorCode } }],
+      });
+    for (const error of [
+      refusedWith("database is suspended; resume it to run SQL"),
+      refusedWith("database is upgrading; run SQL once it is available"),
+      coded("NOT_FOUND"),
+      coded("FORBIDDEN"),
+    ])
+      expect(isPostgresInsightAnswer(error)).toBe(true);
+    for (const error of [
+      undefined,
+      new Error("Network request failed"),
+      refusedWith("database ran out of storage and cannot start"),
+      coded("INTERNAL"),
+    ])
+      expect(isPostgresInsightAnswer(error)).toBe(false);
   });
 
   it("distinguishes the stable missing-source signal from transport errors", () => {

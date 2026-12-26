@@ -5,6 +5,7 @@ import { ActivityIndicator, StyleSheet, View } from "react-native";
 import { CARD_INSET, Label } from "@/components/label";
 import { Text } from "@/components/text";
 import { refetchUnlessSkipped } from "@/common/apollo/refetch-unless-skipped";
+import { useLastAnswer } from "@/common/apollo/use-last-answer";
 import { CompactSparkline } from "@/common/d3/compact-sparkline";
 import { useFreshness } from "@/common/hooks/freshness";
 import { useForegroundPollInterval } from "@/common/hooks/use-recovery";
@@ -23,10 +24,18 @@ import { MobileKeyValueInsightsDocument } from "@/generated-graphql";
 import {
   buildKeyValueInsightSnapshot,
   keyValueConnectionHealth,
-  keyValueMetricFailure,
+  keyValueRowFailure,
+  type KeyValueInsightMetric,
+  type KeyValueRowFailure,
 } from "./insights";
 
 const STALE_AFTER_MS = 65_000;
+
+const FAILURE_NOTE = {
+  unavailable: "metrics.unavailable",
+  error: "metrics.error",
+  stale: "metrics.refreshError",
+} as const satisfies Record<NonNullable<KeyValueRowFailure>, string>;
 
 export type KeyValueInsightsCardHandle = {
   /** `returning`: the screen is in view again, which shows no spinner. */
@@ -72,10 +81,8 @@ export const KeyValueInsightsCard = forwardRef<
     [metrics.active, query, resourceId],
   );
 
-  const snapshot = useMemo(
-    () => buildKeyValueInsightSnapshot(query.data),
-    [query.data],
-  );
+  const { data, error, stale } = useLastAnswer(query);
+  const snapshot = useMemo(() => buildKeyValueInsightSnapshot(data), [data]);
   const freshness = useFreshness(
     snapshot.latestAt ? Date.parse(snapshot.latestAt) : null,
     { staleAfterMs: STALE_AFTER_MS },
@@ -91,13 +98,8 @@ export const KeyValueInsightsCard = forwardRef<
           : theme.mutedForeground;
   const refreshing =
     query.networkStatus === NetworkStatus.refetch && !quiet.current;
-  const data = query.data;
-  const diskFailure = keyValueMetricFailure(query.error, "disk");
-  const capacityFailure = keyValueMetricFailure(query.error, "diskCapacity");
-  const storageFailure =
-    diskFailure === "unavailable" || capacityFailure === "unavailable"
-      ? "unavailable"
-      : diskFailure || capacityFailure;
+  const failureOf = (...metrics: KeyValueInsightMetric[]) =>
+    keyValueRowFailure(error, snapshot, metrics);
 
   return (
     <DashboardCard
@@ -113,7 +115,8 @@ export const KeyValueInsightsCard = forwardRef<
     >
       {showMetrics ? (
         <Text style={[styles.window, { color: theme.mutedForeground }]}>
-          {t("keyValueInsights.window")} · {t(freshness.label)}
+          {t("keyValueInsights.window")} ·{" "}
+          {t(stale ? "freshness.stale" : freshness.label)}
         </Text>
       ) : null}
       <View style={[styles.health, { borderTopColor: theme.border }]}>
@@ -135,7 +138,7 @@ export const KeyValueInsightsCard = forwardRef<
           <InsightRow
             title={t("keyValueInsights.storage")}
             snapshot={snapshot.disk}
-            failure={storageFailure}
+            failure={failureOf("disk", "diskCapacity")}
             value={storageValue(snapshot, t, language)}
             freshnessAt={newestMetricTimestamp([
               snapshot.disk,
@@ -147,7 +150,7 @@ export const KeyValueInsightsCard = forwardRef<
           <InsightRow
             title={t("keyValueInsights.memory")}
             snapshot={snapshot.memory}
-            failure={keyValueMetricFailure(query.error, "memory")}
+            failure={failureOf("memory")}
             value={metricValue(snapshot.memory, t, language)}
             freshnessAt={newestMetricTimestamp([snapshot.memory])}
             loading={query.loading && !data}
@@ -155,7 +158,7 @@ export const KeyValueInsightsCard = forwardRef<
           <InsightRow
             title={t("keyValueInsights.connections")}
             snapshot={snapshot.connections}
-            failure={keyValueMetricFailure(query.error, "connections")}
+            failure={failureOf("connections")}
             value={metricValue(snapshot.connections, t, language)}
             freshnessAt={newestMetricTimestamp([snapshot.connections])}
             loading={query.loading && !data}
@@ -177,7 +180,7 @@ function InsightRow({
 }: {
   title: string;
   snapshot: ReturnType<typeof buildKeyValueInsightSnapshot>["disk"];
-  failure: ReturnType<typeof keyValueMetricFailure>;
+  failure: KeyValueRowFailure;
   value: string;
   freshnessAt: string | null;
   partial?: boolean;
@@ -192,7 +195,7 @@ function InsightRow({
   const note = loading
     ? t("metrics.loading", { metric: title })
     : failure
-      ? t(failure === "unavailable" ? "metrics.unavailable" : "metrics.error")
+      ? t(FAILURE_NOTE[failure])
       : partial
         ? t("metrics.partial")
         : snapshot.degradedSources.length
@@ -223,7 +226,8 @@ function InsightRow({
                 color:
                   failure === "error"
                     ? theme.error
-                    : partial ||
+                    : failure === "stale" ||
+                        partial ||
                         snapshot.degradedSources.length ||
                         freshness.status === "stale"
                       ? theme.warning

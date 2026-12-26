@@ -19,6 +19,9 @@ export type KeyValueInsightMetric =
 
 export type KeyValueMetricFailure = "unavailable" | "error" | null;
 
+/** "stale": what could not be read again still shows its last value. */
+export type KeyValueRowFailure = KeyValueMetricFailure | "stale";
+
 export type KeyValueInsightsWire = Partial<
   Record<KeyValueInsightMetric, readonly (MetricWireSeries | null)[] | null>
 >;
@@ -105,6 +108,24 @@ export function keyValueMetricFailure(
     message.toLowerCase().includes("metrics source not configured"),
   )
     ? "unavailable"
+    : "error";
+}
+
+/** The failure of a row that shows one or more metrics. */
+export function keyValueRowFailure(
+  error: unknown,
+  snapshot: KeyValueInsightSnapshot,
+  metrics: readonly KeyValueInsightMetric[],
+): KeyValueRowFailure {
+  const failures = metrics.map((metric) =>
+    keyValueMetricFailure(error, metric),
+  );
+  if (failures.includes("unavailable")) return "unavailable";
+  if (!failures.includes("error")) return null;
+  return metrics.some(
+    (metric, index) => failures[index] && snapshot[metric].current != null,
+  )
+    ? "stale"
     : "error";
 }
 

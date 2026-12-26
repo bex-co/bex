@@ -5,6 +5,7 @@ import {
   buildKeyValueInsightSnapshot,
   keyValueConnectionHealth,
   keyValueMetricFailure,
+  keyValueRowFailure,
 } from "../insights";
 
 describe("Key Value mobile read-only insights", () => {
@@ -131,6 +132,39 @@ describe("Key Value mobile read-only insights", () => {
         "error",
       );
     }
+  });
+
+  it("calls a row old where what failed still has a value, and failed where it has none", () => {
+    const storage = ["disk", "diskCapacity"] as const;
+    const sample = [series("bytes", [["2026-12-21T00:00:00Z", 1]])];
+    const both = buildKeyValueInsightSnapshot({
+      disk: sample,
+      diskCapacity: sample,
+    });
+    const diskOnly = buildKeyValueInsightSnapshot({ disk: sample });
+    const lost = new Error("network failed");
+    const refused = (alias: string, message = "timed out") => ({
+      errors: [{ message, path: [alias] }],
+    });
+    expect(keyValueRowFailure(null, both, storage)).toBe(null);
+    expect(keyValueRowFailure(refused("memory"), both, storage)).toBe(null);
+    expect(keyValueRowFailure(lost, both, storage)).toBe("stale");
+    expect(keyValueRowFailure(refused("diskCapacity"), both, storage)).toBe(
+      "stale",
+    );
+    // The value on screen is new; the one that failed was never there.
+    expect(keyValueRowFailure(refused("diskCapacity"), diskOnly, storage)).toBe(
+      "error",
+    );
+    expect(keyValueRowFailure(lost, diskOnly, storage)).toBe("stale");
+    expect(keyValueRowFailure(lost, diskOnly, ["memory"])).toBe("error");
+    expect(
+      keyValueRowFailure(
+        refused("disk", "metrics source not configured"),
+        both,
+        storage,
+      ),
+    ).toBe("unavailable");
   });
 
   it("queries only the four safe read-only metric aliases", () => {

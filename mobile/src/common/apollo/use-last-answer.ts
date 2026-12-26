@@ -7,6 +7,9 @@ type Answer<Data> = {
   error?: ErrorLike | undefined;
 };
 
+/** `stale`: some of `data` is older than the read that failed with `error`. */
+type LastAnswer<Data> = Answer<Data> & { stale: boolean };
+
 /**
  * What a screen shows of a query with `errorPolicy: "all"`. A read that failed
  * has no `data`, and null for a field that alone could not be read. Neither may
@@ -16,24 +19,33 @@ type Answer<Data> = {
  * To show, never to act on: hasAuthoritativeCurrentEvidence reads the query
  * itself. Nothing is kept once the server says that the caller has no such
  * item, nor when AccessBoundary unmounts the screen, for a lost access or
- * another workspace.
+ * another workspace. `isAnswer` names the errors that are such an answer, for a
+ * query with more of them.
  */
 export function useLastAnswer<Data extends object>(
   query: Answer<Data> & { variables: object; loading: boolean },
-): Answer<Data> {
+  isAnswer: (error: unknown) => boolean = isUnavailableItemError,
+): LastAnswer<Data> {
   const variables = JSON.stringify(query.variables);
-  const last = useRef<Answer<Data> & { variables?: string }>({
+  const last = useRef<LastAnswer<Data> & { variables?: string }>({
     data: undefined,
+    stale: false,
   });
   const kept =
-    last.current.variables === variables && !isUnavailableItemError(query.error)
+    last.current.variables === variables && !isAnswer(query.error)
       ? last.current
       : undefined;
   // The next read is on its way: the failure before it is still the last word.
   const error =
     query.error ?? (query.loading && kept?.data ? kept.error : undefined);
   const data = error ? fill(query.data, kept?.data) : query.data;
-  last.current = { variables, data, error };
+  const stale = query.error
+    ? Object.entries(kept?.data ?? {}).some(
+        ([field, value]) =>
+          value != null && query.data?.[field as keyof Data] == null,
+      )
+    : Boolean(error && kept?.stale);
+  last.current = { variables, data, error, stale };
   return last.current;
 }
 
