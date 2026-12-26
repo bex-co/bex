@@ -1,0 +1,349 @@
+#!/usr/bin/env python3
+# Copyright 2026.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+"""Self-test for scripts/test-under-load.py.
+
+The cgroup itself is checked where it can be: on Linux with cgroup v2, as root
+or with passwordless sudo, as on a hosted runner. Elsewhere the same code runs
+against a directory standing in for the cgroup tree, and the passes against a
+real go test with TEST_UNDER_LOAD_CGROUP=off.
+"""
+
+import contextlib
+import importlib.util
+import io
+import json
+import os
+import pathlib
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import unittest
+from unittest import mock
+
+HERE = pathlib.Path(__file__).resolve().parent
+spec = importlib.util.spec_from_file_location("test_under_load", HERE / "test-under-load.py")
+tul = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(tul)
+
+
+def event(action, package="example/p", test="", output=""):
+    line = {"Action": action, "Package": package}
+    if test:
+        line["Test"] = test
+    if output:
+        line["Output"] = output
+    return json.dumps(line) + "\n"
+
+
+def can_starve() -> bool:
+    if tul.cgroup_problem():
+        return False
+    if os.geteuid() == 0:
+        return True
+    return subprocess.run(["sudo", "-n", "true"], capture_output=True).returncode == 0
+
+
+class GoCommandTest(unittest.TestCase):
+    PREFIX = ["python3", "/x/test-under-load.py", "exec", "--"]
+
+    def test_wraps_each_binary_and_runs_it_fresh(self):
+        full = tul.go_command(["go", "test", "-p", "4", "./..."], self.PREFIX, [])
+        self.assertEqual(full[:2], ["go", "test"])
+        self.assertIn("-json", full)
+        self.assertEqual(full[full.index("-exec") + 1], "python3 /x/test-under-load.py exec --")
+        self.assertIn("-count=1", full)
+        self.assertIn("-timeout=60m", full)
+        self.assertEqual(full[-3:], ["-p", "4", "./..."])
+
+    def test_chains_an_exec_already_given(self):
+        for spelling in (["-exec", "/bin/testdb"], ["-exec=/bin/testdb"]):
+            full = tul.go_command(["go", "test", *spelling, "./..."], self.PREFIX, [])
+            self.assertEqual(full[full.index("-exec") + 1], "python3 /x/test-under-load.py exec -- /bin/testdb")
+            self.assertEqual(full.count("-exec"), 1)
+            self.assertNotIn("-exec=/bin/testdb", full)
+
+    def test_keeps_a_count_and_timeout_given(self):
+        full = tul.go_command(["go", "test", "-count=3", "-timeout", "5m", "./..."], self.PREFIX, [])
+        self.assertNotIn("-count=1", full)
+        self.assertNotIn("-timeout=60m", full)
+        self.assertIn("-count=3", full)
+
+    def test_adds_the_skip_list_to_a_skip_given(self):
+        full = tul.go_command(["go", "test", "-skip", "^TestControllers$", "./..."], self.PREFIX, ["TestA", "TestB"])
+        self.assertEqual(full[full.index("-skip") + 1], "^TestControllers$|^(TestA|TestB)$")
+        self.assertEqual(full.count("-skip"), 1)
+        alone = tul.go_command(["go", "test", "./..."], self.PREFIX, ["TestA"])
+        self.assertEqual(alone[alone.index("-skip") + 1], "^(TestA)$")
+        self.assertNotIn("-skip", tul.go_command(["go", "test", "./..."], self.PREFIX, []))
+
+
+class SkipListTest(unittest.TestCase):
+    def write(self, text):
+        handle = tempfile.NamedTemporaryFile("w", suffix=".skip", delete=False)
+        handle.write(text)
+        handle.close()
+        self.addCleanup(os.unlink, handle.name)
+        return pathlib.Path(handle.name)
+
+    def test_names_the_suite_s_tests(self):
+        path = self.write("# comment\n\nbackend-unit TestA measures the 50 ms bound ADR012 promises\n"
+                          "operator TestB its own reason\nscripts scripts/x.test.sh why\n")
+        self.assertEqual(tul.skip_list(path, "backend-unit"), ["TestA"])
+        self.assertEqual(tul.skip_list(path, "scripts"), ["scripts/x.test.sh"])
+        self.assertEqual(tul.skip_list(path, "cli"), [])
+
+    def test_refuses_a_line_without_a_reason_or_naming_a_subtest(self):
+        with self.assertRaisesRegex(ValueError, "REASON"):
+            tul.skip_list(self.write("backend-unit TestA\n"), "backend-unit")
+        with self.assertRaisesRegex(ValueError, "subtest"):
+            tul.skip_list(self.write("backend-unit TestA/sub why\n"), "backend-unit")
+
+    def test_the_committed_list_parses(self):
+        for suite in ("backend-unit", "backend-integration", "operator", "cli", "scripts"):
+            tul.skip_list(tul.SKIP_FILE, suite)
+
+
+class ReadEventsTest(unittest.TestCase):
+    def setUp(self):
+        self.out = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.out)
+        self.tally = tul.Tally("unit", self.out, ["go", "test"], "90000 300000")
+
+    def read(self, lines, cut=None):
+        tul.read_go_events(iter(lines), self.tally, 1, io.StringIO(), cut or threading.Event())
+
+    def test_counts_each_top_level_test_and_keeps_a_failure_s_output(self):
+        self.read([
+            event("run", test="TestPass"), event("output", test="TestPass", output="=== RUN TestPass\n"),
+            event("pass", test="TestPass"),
+            event("run", test="TestFail"), event("run", test="TestFail/sub"),
+            event("output", test="TestFail/sub", output="x_test.go:9: no answer within 30ms\n"),
+            event("fail", test="TestFail/sub"), event("fail", test="TestFail"),
+            event("run", test="TestSkip"), event("skip", test="TestSkip"),
+            event("fail"),  # the package fails because a test did: no second failure
+        ])
+        self.assertEqual(self.tally.tests, {
+            "example/p TestPass": {"runs": 1, "fails": 0, "skips": 0},
+            "example/p TestFail": {"runs": 1, "fails": 1, "skips": 0},
+            "example/p TestSkip": {"runs": 0, "fails": 0, "skips": 1},
+        })
+        (failure,) = self.tally.failures
+        self.assertEqual(failure["test"], "example/p TestFail")
+        self.assertIn("no answer within 30ms", (self.out / failure["output"]).read_text())
+
+    def test_a_package_that_fails_outside_any_test_is_named(self):
+        build = "example/p [example/p.test]"
+        self.read([json.dumps(e) + "\n" for e in (
+            {"ImportPath": build, "Action": "build-output", "Output": "p.go:3: undefined: x\n"},
+            {"ImportPath": build, "Action": "build-fail"},
+            {"Package": "example/p", "Action": "output", "Output": "FAIL\texample/p [build failed]\n"},
+            {"Package": "example/p", "Action": "fail", "FailedBuild": build})])
+        (failure,) = self.tally.failures
+        self.assertEqual(failure["test"], "example/p (package)")
+        text = (self.out / failure["output"]).read_text()
+        self.assertIn("undefined: x", text)
+        self.assertIn("[build failed]", text)
+
+    def test_a_failure_after_the_budget_cut_the_pass_has_no_verdict(self):
+        cut = threading.Event()
+        cut.set()
+        self.read([event("run", test="TestA"), event("pass", test="TestA"),
+                   event("run", test="TestB"), event("fail", test="TestB"), event("fail")], cut)
+        self.assertEqual(self.tally.tests, {"example/p TestA": {"runs": 1, "fails": 0, "skips": 0}})
+        self.assertEqual(self.tally.failures, [])
+
+    def test_lines_that_are_not_events_go_to_the_log(self):
+        log = io.StringIO()
+        tul.read_go_events(iter(["go: downloading x\n", event("run", test="TestA"), event("pass", test="TestA")]),
+                           self.tally, 1, log, threading.Event())
+        self.assertEqual(log.getvalue(), "go: downloading x\n")
+
+
+class PassesTest(unittest.TestCase):
+    def test_a_pass_starts_only_when_the_last_one_would_fit(self):
+        out = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, out)
+        tally = tul.Tally("unit", out, [], "90000 300000")
+        clock = [0.0]
+        started = []
+
+        def one_pass(number, deadline):
+            started.append(number)
+            self.assertEqual(deadline, 600.0)
+            clock[0] += 250  # each pass takes 250 of the 600 seconds
+
+        with mock.patch.object(tul.time, "monotonic", lambda: clock[0]):
+            tul.passes(tally, 10, 100, one_pass)
+        self.assertEqual(started, [1, 2])  # a third would end at 750
+        self.assertEqual(tally.meta["passes"], 2)
+        self.assertEqual(json.loads((out / "unit.json").read_text())["pass_seconds"], [250.0, 250.0])
+
+    def test_max_passes_stops_early(self):
+        out = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, out)
+        tally = tul.Tally("unit", out, [], "90000 300000")
+        tul.passes(tally, 10, 3, lambda number, deadline: None)
+        self.assertEqual(tally.meta["passes"], 3)
+
+
+@unittest.skipUnless(shutil.which("go"), "needs go")
+class GoRunTest(unittest.TestCase):
+    """Passes of a real go test, each binary run through exec (without a cgroup here)."""
+
+    def test_counts_runs_and_failures_across_passes(self):
+        work = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, work)
+        module = work / "m"
+        module.mkdir()
+        (module / "go.mod").write_text("module m\n\ngo 1.21\n")
+        (module / "m_test.go").write_text(
+            'package m\n\nimport "testing"\n\n'
+            'func TestPass(t *testing.T) {}\n\n'
+            'func TestFail(t *testing.T) { t.Fatal("the answer came late") }\n\n'
+            'func TestSkip(t *testing.T) { t.Skip("needs a service") }\n\n'
+            'func TestListed(t *testing.T) { t.Fatal("skipped by the list") }\n')
+        skip = work / "skip"
+        skip.write_text("demo TestListed measures nothing here\n")
+        out = work / "out"
+        env = dict(os.environ, TEST_UNDER_LOAD_CGROUP="off", GOFLAGS="", GOWORK="off")
+        done = subprocess.run([sys.executable, "-B", str(HERE / "test-under-load.py"), "run", "--suite", "demo",
+                               "--out", str(out), "--max-passes", "2", "--skip-file", str(skip), "--",
+                               "go", "test", "./..."], cwd=module, env=env, capture_output=True, text=True)
+        self.assertEqual(done.returncode, 0, done.stderr + done.stdout)
+        result = json.loads((out / "demo.json").read_text())
+        self.assertEqual(result["passes"], 2)
+        self.assertEqual(result["tests"], {
+            "m TestFail": {"runs": 2, "fails": 2, "skips": 0},
+            "m TestPass": {"runs": 2, "fails": 0, "skips": 0},
+            "m TestSkip": {"runs": 0, "fails": 0, "skips": 2},
+        })
+        self.assertEqual([f["pass"] for f in result["failures"]], [1, 2])
+        self.assertIn("the answer came late", (out / result["failures"][0]["output"]).read_text())
+
+        summary = work / "summary.md"
+        code = tul.main(["report", "--summary", str(summary), str(out / "demo.json")])
+        self.assertEqual(code, 1)
+        text = summary.read_text()
+        self.assertIn("| demo | `m TestFail` | 2 | 2 | 100% |", text)
+        self.assertIn("the answer came late", text)
+        self.assertIn("`m TestPass`: 2 runs", text)
+
+
+class ReportTest(unittest.TestCase):
+    def test_a_clean_run_says_so_and_exits_0(self):
+        work = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, work)
+        result = {"suite": "cli", "cpu_max": "90000 300000", "passes": 25, "seconds": 2700.0,
+                  "tests": {"x TestA": {"runs": 25, "fails": 0, "skips": 0}}, "failures": [],
+                  "throttle": {"periods": 900, "throttled": 800}}
+        (work / "cli.json").write_text(json.dumps(result))
+        stdout = io.StringIO()
+        with contextlib.redirect_stdout(stdout):
+            code = tul.main(["report", str(work / "cli.json")])
+        self.assertEqual(code, 0)
+        self.assertIn("No test failed.", stdout.getvalue())
+        self.assertIn("| cli | 25 | 45 | 1 | 0 | 0 | 800 of 900 |", stdout.getvalue())
+        self.assertNotIn("fewer than 20 times", stdout.getvalue())
+
+
+class RevertTest(unittest.TestCase):
+    def test_undoes_the_commits_named_outside_the_board(self):
+        repo = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, repo)
+
+        def git(*args):
+            return subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True,
+                                  text=True).stdout.strip()
+
+        git("init", "-q")
+        git("config", "user.email", "t@example.com")
+        git("config", "user.name", "t")
+        (repo / "wait.go").write_text("const wait = 50\n")
+        git("add", ".")
+        git("commit", "-qm", "base")
+        (repo / "wait.go").write_text("const wait = 5000\n")
+        (repo / ".pm").mkdir()
+        (repo / ".pm" / "note.md").write_text("done\n")
+        git("add", ".")
+        git("commit", "-qm", "fix")
+        fix = git("rev-parse", "--short", "HEAD")
+        cwd = os.getcwd()
+        os.chdir(repo)
+        self.addCleanup(os.chdir, cwd)
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(tul.main(["revert", fix]), 0)
+        self.assertEqual((repo / "wait.go").read_text(), "const wait = 50\n")
+        self.assertEqual((repo / ".pm" / "note.md").read_text(), "done\n")  # the board is not checked out in CI
+        with contextlib.redirect_stderr(io.StringIO()) as err:
+            self.assertEqual(tul.main(["revert", fix]), 1)  # already undone
+            self.assertEqual(tul.main(["revert", "HEAD~1"]), 2)
+        self.assertIn("is no commit id", err.getvalue())
+
+
+class ExecTest(unittest.TestCase):
+    """exec against a directory standing in for the cgroup tree: what it writes, and the exit status."""
+
+    def setUp(self):
+        self.root = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.root)
+        self.base = self.root / "test-under-load"
+        keep = 'cat "$1/cpu.max" "$1/cgroup.procs" >"$1.seen"; rm -rf "$1"'
+        for patch in (mock.patch.object(tul, "CGROUP", self.base), mock.patch.object(tul, "SUDO", []),
+                      mock.patch.object(tul, "TEARDOWN", keep)):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def test_puts_the_command_in_its_own_capped_cgroup_and_exits_as_it_did(self):
+        self.assertEqual(tul.execute(30, 300, ["sh", "-c", "exit 3"]), 3)
+        (seen,) = self.base.glob("run-*.seen")
+        limit, pid = seen.read_text().split("\n")[:2]
+        self.assertEqual(limit, "90000 300000")
+        self.assertTrue(seen.name.startswith(f"run-{pid}-"))
+        self.assertEqual((self.base / "cgroup.subtree_control").read_text().strip(), "+cpu")
+        self.assertEqual(list(self.base.glob("run-*[0-9]")), [])  # removed
+
+    def test_a_command_killed_by_a_signal_exits_128_plus_it(self):
+        self.assertEqual(tul.execute(30, 300, ["sh", "-c", "kill -TERM $$"]), 143)
+
+    def test_a_cgroup_it_cannot_make_fails_the_run_and_kills_the_command(self):
+        with mock.patch.object(tul, "SETUP", "exit 1"), contextlib.redirect_stderr(io.StringIO()) as err:
+            self.assertEqual(tul.execute(30, 300, ["sh", "-c", "touch ran"]), 125)
+        self.assertIn("cannot put sh in", err.getvalue())
+
+    def test_the_limit_is_the_quota_of_one_cpu_per_period(self):
+        self.assertEqual(tul.cpu_max(30, 300), "90000 300000")
+        self.assertEqual(tul.cpu_max(50, 100), "50000 100000")
+
+
+@unittest.skipUnless(sys.platform.startswith("linux") and can_starve(), "needs cgroup v2 and root or sudo -n")
+class RealCgroupTest(unittest.TestCase):
+    def test_a_busy_process_gets_a_third_of_a_cpu(self):
+        stats = pathlib.Path(tempfile.mkdtemp()) / "stats.jsonl"
+        self.addCleanup(shutil.rmtree, stats.parent)
+        busy = "import time\nend = time.monotonic() + 1.5\nwhile time.monotonic() < end: pass\n"
+        done = subprocess.run([sys.executable, "-B", str(HERE / "test-under-load.py"), "exec", "--",
+                               sys.executable, "-c", busy], env=dict(os.environ, **{tul.STATS_ENV: str(stats)}))
+        self.assertEqual(done.returncode, 0)
+        (line,) = [json.loads(text) for text in stats.read_text().splitlines()]
+        share = line["usage_us"] / 1e6 / line["wall_s"]
+        self.assertLess(share, 0.4, line)
+        self.assertGreater(line["throttled"], 0, line)
+        self.assertEqual(list(tul.CGROUP.glob("run-*")), [])
+
+
+if __name__ == "__main__":
+    unittest.main()

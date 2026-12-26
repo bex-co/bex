@@ -1,0 +1,10 @@
+# Tests scripts/test-under-load.py leaves out, one per line:
+#
+#   SUITE TEST REASON
+#
+# SUITE is a run's --suite (backend-unit, backend-integration, operator, cli,
+# scripts), TEST a top-level Go test name or, for scripts, a test file's path.
+# Leave a test out only when it measures a real bound, such as a deadline the
+# product promises, that a starved CPU cannot meet; the reason says which. A
+# test that waits on a timer for something it could wait on is a fix, not a
+# line here (w6/m1172).

@@ -1,0 +1,368 @@
+name: test under load
+
+# w6/m1172: the backend, operator and script tests with each test process in a
+# cgroup of its own at 30% of one CPU over a 300 ms period, as a ship gate's
+# host at load 80 runs them (scripts/test-under-load.py). Only the test
+# processes starve: compiling, linking and the services keep their speed.
+# Passes repeat until the time budget ends, and each job's summary names every
+# test that failed, how often, and its output. It gates no push or deploy.
+#
+# To chase one flake, name its packages and test, and the commits whose fix it
+# should fail without: packages=./internal/api run=TestX revert="<sha> ...".
+
+on:
+  workflow_dispatch:
+    inputs:
+      suites:
+        description: "Suites, comma-separated: backend-unit, backend-integration, operator, scripts"
+        default: backend-unit,backend-integration,operator,scripts
+      minutes:
+        description: Minutes of passes in each job
+        default: "45"
+      passes:
+        description: Stop each job after this many passes
+        default: "1000000"
+      module:
+        description: "With packages: the module, backend or operator"
+        default: backend
+      packages:
+        description: "Instead of the suites, these packages of the module alone, with no service (./internal/api ...)"
+        default: ""
+      run:
+        description: "With packages: go test's -run"
+        default: ""
+      revert:
+        description: Commits to undo first, newest first
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: test-under-load
+  cancel-in-progress: false
+
+env:
+  MINUTES: ${{ inputs.minutes || '45' }}
+  PASSES: ${{ inputs.passes || '1000000' }}
+  REVERT: ${{ inputs.revert }}
+
+jobs:
+  backend-unit:
+    if: inputs.packages == '' && contains(format(',{0},', inputs.suites || 'backend-unit,backend-integration,operator,scripts'), ',backend-unit,')
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 90
+    env:
+      GOWORK: "off"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          filter: blob:none
+          fetch-depth: 0
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/.pm/
+      - name: undo the commits named
+        if: env.REVERT != ''
+        run: python3 -B scripts/test-under-load.py revert $REVERT
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: lego/backend/go.mod
+          cache-dependency-path: lego/backend/go.sum
+      - name: compile the tests at full speed
+        working-directory: lego/backend
+        run: |
+          python3 -B ../../scripts/backend_gate.py --ci unit >"$RUNNER_TEMP/packages"
+          mapfile -t packages <"$RUNNER_TEMP/packages"
+          go test -count=1 -run '^$' "${packages[@]}" >/dev/null
+      - name: passes on a starved CPU
+        working-directory: lego/backend
+        env:
+          BEX_TEST_REQUIRE_DEPS: "1"
+        run: |
+          mapfile -t packages <"$RUNNER_TEMP/packages"
+          python3 -B ../../scripts/test-under-load.py run --suite backend-unit --out "$RUNNER_TEMP/load" \
+            --minutes "$MINUTES" --max-passes "$PASSES" -- go test -p 8 "${packages[@]}"
+      - name: name what failed
+        if: always()
+        run: |
+          ls "$RUNNER_TEMP"/load/*.json >/dev/null 2>&1 || exit 0  # the step before failed first
+          # A failing test is a finding for the summary, not a failure of this run.
+          python3 -B scripts/test-under-load.py report --summary "$GITHUB_STEP_SUMMARY" "$RUNNER_TEMP"/load/*.json ||
+            echo "::warning title=test under load::a test failed on a starved CPU: the job summary names it"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: load-backend-unit
+          path: ${{ runner.temp }}/load
+          if-no-files-found: ignore
+          retention-days: 14
+
+  backend-integration:
+    if: inputs.packages == '' && contains(format(',{0},', inputs.suites || 'backend-unit,backend-integration,operator,scripts'), ',backend-integration,')
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 100
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    env:
+      GOWORK: "off"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          filter: blob:none
+          fetch-depth: 0
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/.pm/
+      - name: undo the commits named
+        if: env.REVERT != ''
+        run: python3 -B scripts/test-under-load.py revert $REVERT
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: lego/backend/go.mod
+          cache-dependency-path: lego/backend/go.sum
+      # The services backend-test.yml runs, at its digests (scripts/backend-test-deps.sh
+      # reads them from it), pulled first with retries.
+      - name: pull the services' images (with retries)
+        run: |
+          for image in $(grep -ohE '[a-z0-9./_-]+:[A-Za-z0-9._-]+@sha256:[0-9a-f]{64}' \
+              .github/workflows/backend-test.yml scripts/backend-test-deps.sh | sort -u); do
+            for i in 1 2 3 4 5; do
+              docker pull -q "$image" && break
+              [ "$i" -lt 5 ] || exit 1
+              sleep $((i * 20))
+            done
+          done
+      # As backend-test.yml: pg_dump refuses a server newer than itself, and the runner's is 16.
+      - name: put the server image's pg_dump first in PATH
+        run: |
+          mkdir -p "$RUNNER_TEMP/bin"
+          image=$(grep -ohE 'postgres:17@sha256:[0-9a-f]{64}' .github/workflows/backend-test.yml | head -1)
+          printf '#!/bin/sh\nexec docker run --rm --network host --user "$(id -u):$(id -g)" -v /tmp:/tmp --entrypoint pg_dump %s "$@"\n' \
+            "$image" >"$RUNNER_TEMP/bin/pg_dump"
+          chmod +x "$RUNNER_TEMP/bin/pg_dump"
+          echo "$RUNNER_TEMP/bin" >>"$GITHUB_PATH"
+      - name: compile the tests at full speed
+        working-directory: lego/backend
+        run: |
+          python3 -B ../../scripts/backend_gate.py --ci integration "${{ matrix.shard }}" 3 >"$RUNNER_TEMP/packages"
+          mapfile -t packages <"$RUNNER_TEMP/packages"
+          go test -count=1 -run '^$' "${packages[@]}" >/dev/null
+      - name: passes on a starved CPU
+        working-directory: lego/backend
+        env:
+          BEX_TEST_REQUIRE_DEPS: "1"
+        run: |
+          bash ../../scripts/backend-test-deps.sh up
+          eval "$(bash ../../scripts/backend-test-deps.sh env)"
+          mapfile -t packages <"$RUNNER_TEMP/packages"
+          python3 -B ../../scripts/test-under-load.py run --suite "backend-integration-${{ matrix.shard }}" \
+            --out "$RUNNER_TEMP/load" --minutes "$MINUTES" --max-passes "$PASSES" -- \
+            go test -p 4 -exec "$BEX_TEST_DB_EXEC" "${packages[@]}"
+      - name: name what failed
+        if: always()
+        run: |
+          ls "$RUNNER_TEMP"/load/*.json >/dev/null 2>&1 || exit 0  # the step before failed first
+          # A failing test is a finding for the summary, not a failure of this run.
+          python3 -B scripts/test-under-load.py report --summary "$GITHUB_STEP_SUMMARY" "$RUNNER_TEMP"/load/*.json ||
+            echo "::warning title=test under load::a test failed on a starved CPU: the job summary names it"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: load-backend-integration-${{ matrix.shard }}
+          path: ${{ runner.temp }}/load
+          if-no-files-found: ignore
+          retention-days: 14
+
+  operator:
+    if: inputs.packages == '' && contains(format(',{0},', inputs.suites || 'backend-unit,backend-integration,operator,scripts'), ',operator,')
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 90
+    env:
+      GOWORK: "off"
+      # As operator-test.yml's checks job: the Docker-backed tests run too.
+      BEX_TEST_VALKEY: "1"
+      BEX_TEST_ZOT: "1"
+      BEX_TEST_PUBLISH: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          filter: blob:none
+          fetch-depth: 0
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/.pm/
+      - name: undo the commits named
+        if: env.REVERT != ''
+        run: python3 -B scripts/test-under-load.py revert $REVERT
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: lego/operator/go.mod
+          cache-dependency-path: |
+            lego/operator/go.sum
+            lego/types/go.sum
+      - name: pull pinned Valkey and publish test images (with retries)
+        run: |
+          for image in $(grep -ohE '(valkey/valkey:[0-9]+-alpine|debian:12-slim|busybox:[0-9.]+)@sha256:[0-9a-f]{64}' lego/operator/internal/controller/keyvalue_controller.go lego/operator/internal/publish/extract_image_test.go | sort -u); do
+            for i in 1 2 3 4 5; do
+              docker pull -q "$image" && break
+              [ "$i" -lt 5 ] || exit 1
+              sleep $((i * 20))
+            done
+          done
+      - name: restore envtest binaries
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/bex-envtest
+          key: bex-envtest-operator-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('lego/operator/go.mod') }}
+      - name: compile the tests at full speed
+        working-directory: lego/operator
+        run: |
+          ENVTEST_ASSETS_DIR="$HOME/.cache/bex-envtest" make -s setup-envtest | tail -n1 >"$RUNNER_TEMP/assets"
+          go list ./... | grep -v /e2e >"$RUNNER_TEMP/packages"
+          mapfile -t packages <"$RUNNER_TEMP/packages"
+          go test -count=1 -run '^$' "${packages[@]}" >/dev/null
+      # TestControllers is left out: envtest's API server and etcd are children
+      # of the test binary, and would starve in its cgroup with it.
+      - name: passes on a starved CPU
+        working-directory: lego/operator
+        run: |
+          mapfile -t packages <"$RUNNER_TEMP/packages"
+          KUBEBUILDER_ASSETS="$(cat "$RUNNER_TEMP/assets")" LC_ALL=C python3 -B ../../scripts/test-under-load.py run \
+            --suite operator --out "$RUNNER_TEMP/load" --minutes "$MINUTES" --max-passes "$PASSES" -- \
+            go test -skip '^TestControllers$' "${packages[@]}"
+      - name: name what failed
+        if: always()
+        run: |
+          ls "$RUNNER_TEMP"/load/*.json >/dev/null 2>&1 || exit 0  # the step before failed first
+          # A failing test is a finding for the summary, not a failure of this run.
+          python3 -B scripts/test-under-load.py report --summary "$GITHUB_STEP_SUMMARY" "$RUNNER_TEMP"/load/*.json ||
+            echo "::warning title=test under load::a test failed on a starved CPU: the job summary names it"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: load-operator
+          path: ${{ runner.temp }}/load
+          if-no-files-found: ignore
+          retention-days: 14
+
+  scripts:
+    if: inputs.packages == '' && contains(format(',{0},', inputs.suites || 'backend-unit,backend-integration,operator,scripts'), ',scripts,')
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          filter: blob:none
+          fetch-depth: 0
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/.pm/
+            /.pm/w*/dev-*/
+            /.pm/AGENTS.md
+      - name: undo the commits named
+        if: env.REVERT != ''
+        run: python3 -B scripts/test-under-load.py revert $REVERT
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: lego/operator/go.mod
+          cache-dependency-path: |
+            lego/operator/go.sum
+            lego/types/go.sum
+            lego/backend/go.sum
+      # The tools scripts.yml gives the tests, at its pins.
+      - name: install ShellCheck
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(sed -nE 's/^  SHELLCHECK_VERSION: ([0-9.]+)$/\1/p' .github/workflows/scripts.yml)
+          sha=$(sed -nE 's/^  SHELLCHECK_LINUX_ARM64_SHA256: ([0-9a-f]{64})$/\1/p' .github/workflows/scripts.yml)
+          archive="$RUNNER_TEMP/shellcheck.tar.xz"
+          bash scripts/ci-fetch-verified.sh \
+            "https://github.com/koalaman/shellcheck/releases/download/v${version}/shellcheck-v${version}.linux.aarch64.tar.xz" \
+            "$sha" "$archive"
+          tar -xJf "$archive" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/shellcheck-v${version}" >>"$GITHUB_PATH"
+      - name: passes on a starved CPU
+        run: python3 -B scripts/test-under-load.py scripts --out "$RUNNER_TEMP/load" --minutes "$MINUTES" --max-passes "$PASSES"
+      - name: name what failed
+        if: always()
+        run: |
+          ls "$RUNNER_TEMP"/load/*.json >/dev/null 2>&1 || exit 0  # the step before failed first
+          # A failing test is a finding for the summary, not a failure of this run.
+          python3 -B scripts/test-under-load.py report --summary "$GITHUB_STEP_SUMMARY" "$RUNNER_TEMP"/load/*.json ||
+            echo "::warning title=test under load::a test failed on a starved CPU: the job summary names it"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: load-scripts
+          path: ${{ runner.temp }}/load
+          if-no-files-found: ignore
+          retention-days: 14
+
+  # One flake, alone: the packages named, with no service, a test that wants
+  # one skipping.
+  focus:
+    if: inputs.packages != ''
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 90
+    env:
+      GOWORK: "off"
+      MODULE: ${{ inputs.module }}
+      PACKAGES: ${{ inputs.packages }}
+      RUN: ${{ inputs.run }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          filter: blob:none
+          fetch-depth: 0
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/.pm/
+      - name: undo the commits named
+        if: env.REVERT != ''
+        run: python3 -B scripts/test-under-load.py revert $REVERT
+      - name: check the inputs
+        run: |
+          case "$MODULE" in backend | operator) ;; *) echo "::error::module is backend or operator"; exit 1 ;; esac
+          for p in $PACKAGES; do
+            [[ "$p" =~ ^\./[A-Za-z0-9_./-]+$ ]] || { echo "::error::$p is no package path"; exit 1; }
+          done
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: lego/${{ inputs.module }}/go.mod
+          cache-dependency-path: |
+            lego/${{ inputs.module }}/go.sum
+            lego/types/go.sum
+      - name: compile the tests at full speed
+        working-directory: lego/${{ inputs.module }}
+        run: |
+          # shellcheck disable=SC2086 # one word per package
+          go test -count=1 -run '^$' $PACKAGES >/dev/null
+      - name: passes on a starved CPU
+        working-directory: lego/${{ inputs.module }}
+        run: |
+          # shellcheck disable=SC2086 # one word per package
+          python3 -B ../../scripts/test-under-load.py run --suite focus --out "$RUNNER_TEMP/load" \
+            --minutes "$MINUTES" --max-passes "$PASSES" -- go test ${RUN:+-run "$RUN"} $PACKAGES
+      - name: name what failed
+        if: always()
+        run: |
+          ls "$RUNNER_TEMP"/load/*.json >/dev/null 2>&1 || exit 0  # the step before failed first
+          # A failing test is a finding for the summary, not a failure of this run.
+          python3 -B scripts/test-under-load.py report --summary "$GITHUB_STEP_SUMMARY" "$RUNNER_TEMP"/load/*.json ||
+            echo "::warning title=test under load::a test failed on a starved CPU: the job summary names it"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: load-focus
+          path: ${{ runner.temp }}/load
+          if-no-files-found: ignore
+          retention-days: 14
