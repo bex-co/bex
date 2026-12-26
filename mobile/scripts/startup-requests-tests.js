@@ -444,8 +444,19 @@ const html = (status) => new Response("<html></html>", { status });
 const lost = () => {
   throw new TypeError("Network request failed");
 };
-const idToken = () =>
-  ["{}", { iss: ISSUER, aud: "bex-mobile", exp: 4e9, nonce: server.nonce }, ""]
+const idToken = (changes) =>
+  [
+    "{}",
+    {
+      iss: ISSUER,
+      aud: "bex-mobile",
+      exp: 4e9,
+      nonce: server.nonce,
+      sub: server.subject,
+      ...changes,
+    },
+    "",
+  ]
     .map((part) =>
       Buffer.from(
         typeof part === "string" ? part : JSON.stringify(part),
@@ -458,6 +469,8 @@ let server;
 function newServer() {
   let rotation = 1;
   return {
+    /** Who signs in, as the ID token and UserInfo both name them. */
+    subject: "user",
     [DISCOVER]: () => json(discovery()),
     "/token": () => {
       rotation += 1;
@@ -469,7 +482,7 @@ function newServer() {
         id_token: idToken(),
       });
     },
-    "/userinfo": () => json({ sub: "user" }),
+    "/userinfo": () => json({ sub: server.subject }),
     MobileWorkspaces: () => json({ data: workspaces("tea-a", "tea-b") }),
     MobileViewerCapabilities: () => json({ data: access() }),
     MobileWorkspaceAccess: () =>
@@ -1051,7 +1064,8 @@ async function signOut() {
   await settle();
 }
 async function signInAs(a, subject) {
-  server["/userinfo"] = () => json({ sub: subject });
+  server.subject = subject;
+  server["/userinfo"] = newServer()["/userinfo"];
   a.waves.length = 0;
   await React.act(async () => void auth.signIn());
   await settle();
@@ -2423,18 +2437,18 @@ async function killedInTheBrowser() {
   assert.ok(secure.has(PENDING_KEY));
   return server.callback;
 }
-/** Completes a callback; `result` is how that ended. */
-async function complete(callback) {
+/** `result` is how a sign-in, or the completion of a callback, ended. */
+async function outcomeOf(begin) {
+  const { authFailureCode } = require("../src/features/auth/errors");
   let result;
   await React.act(async () => {
-    result = auth.completeSignIn(callback).then(
-      () => "signed in",
-      (error) => error.code,
-    );
+    result = begin().then(() => "signed in", authFailureCode);
   });
   await settle();
   return { result };
 }
+const complete = (callback) => outcomeOf(() => auth.completeSignIn(callback));
+const beginSignIn = () => outcomeOf(() => auth.signIn());
 
 test("signing out while a callback is being completed stays signed out", async (t) => {
   t.after(resetRoute);
@@ -2502,6 +2516,151 @@ test("one callback is redeemed once, also when the old session is refused meanwh
       assert.equal(a.requests.filter(isExchange).length, 1, point);
     });
   }
+});
+
+test("a sign-in that fails after its code was exchanged ends the grant it got", async () => {
+  const token = (changes) => async () => {
+    const answer = await newServer()["/token"]().json();
+    return json({ ...answer, ...changes() });
+  };
+  const idTokenWith = (changes) =>
+    token(() => ({ id_token: idToken(changes) }));
+  for (const [point, answer, code] of [
+    ["/userinfo", () => html(503), "unavailable"],
+    ["/userinfo", lost, "unavailable"],
+    ["/userinfo", () => json({}), "invalid_response"],
+    // Not the person the ID token names.
+    ["/userinfo", () => json({ sub: "someone-else" }), "invalid_response"],
+    ["/token", token(() => ({ id_token: undefined })), "invalid_response"],
+    ["/token", token(() => ({ refresh_token: undefined })), "invalid_response"],
+    ["/token", idTokenWith({ nonce: "another" }), "invalid_response"],
+    ["/token", idTokenWith({ sub: undefined }), "invalid_response"],
+  ]) {
+    seed({ workspace: null });
+    secure.delete(SESSION_KEY);
+    server[point] = answer;
+    await launched(async (a) => {
+      await a.finish();
+      const { result } = await beginSignIn();
+      await a.finish();
+      const name = `${point} ${answer}`;
+      assert.equal(await result, code, name);
+      assert.equal(auth.state.status, "signedOut");
+      assert.equal(storedSession(), null);
+      assert.deepEqual(revocations(a), [atBexApi("access-2")], name);
+    });
+  }
+});
+
+test("a sign-in the phone cannot store ends, and so does the session it was to replace", async () => {
+  for (const before of ["expired", "signedOut"]) {
+    seed({ workspace: null });
+    if (before === "signedOut") secure.delete(SESSION_KEY);
+    server["/token"] = lost;
+    await launched(async (a) => {
+      await a.finish();
+      assert.equal(auth.state.status, before);
+      Object.assign(server, newServer());
+      a.requests.length = 0;
+      refusedKey = SESSION_KEY;
+      const { result } = await beginSignIn();
+      assert.equal(await a.finish(), "redirect /sign-in");
+      assert.equal(await result, "storage");
+      assert.deepEqual(
+        revocations(a).sort(),
+        before === "expired"
+          ? [atBexApi("access-1"), atBexApi("access-2")]
+          : [atBexApi("access-2")],
+      );
+      // The other observer of the callback does not open the ended grant.
+      refusedKey = undefined;
+      assert.equal(await (await complete(server.callback)).result, "replay");
+      assert.equal(await a.finish(), "redirect /sign-in");
+      await signInAs(a, "user");
+    });
+  }
+});
+
+test("a finished callback is answered for 30 s, and not once its session was refreshed", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  const after = (ms) => t.mock.timers.setTime(Date.now() + ms);
+  /** A session its own callback has just opened. */
+  const signedInBy = async (a) => {
+    await React.act(async () => void auth.signIn());
+    while (!inFlight.some(({ name }) => name === "/userinfo")) await a.answer();
+    // However long the exchange takes, its second observer shares it.
+    after(31_000);
+    const second = await complete(server.callback);
+    assert.equal(await a.finish(), "status of tea-a loaded");
+    assert.equal(await second.result, "signed in");
+    after(29_000);
+    assert.equal(await (await complete(server.callback)).result, "signed in");
+    assert.equal(a.requests.filter(isExchange).length, 1);
+  };
+  const restore = async (a) => {
+    await React.act(async () => void auth.retryRestore());
+    await settle();
+    await a.finish();
+  };
+  for (const [name, refreshToken, expire] of [
+    [
+      "refreshed, then the network went",
+      "refresh-3",
+      async (a) => {
+        await restore(a);
+        assert.equal(auth.state.status, "signedIn");
+        server["/token"] = lost;
+        await restore(a);
+      },
+    ],
+    [
+      "not refreshed, and the time is up",
+      "refresh-2",
+      async (a) => {
+        refusedKey = SESSION_KEY;
+        await restore(a);
+        refusedKey = undefined;
+        after(1_000);
+      },
+    ],
+  ]) {
+    seed({ workspace: null });
+    secure.delete(SESSION_KEY);
+    await launched(async (a) => {
+      await a.finish();
+      await signedInBy(a);
+      await expire(a);
+      assert.equal(auth.state.status, "expired", name);
+      a.requests.length = 0;
+      assert.equal(await (await complete(server.callback)).result, "replay");
+      await a.finish();
+      assert.equal(auth.state.status, "expired", name);
+      assert.equal(storedSession().refreshToken, refreshToken, name);
+      assert.deepEqual(a.requests, [], name);
+    });
+  }
+});
+
+test("a refresh of the old session leaves the sign-in that replaces it to both its observers", async () => {
+  const callback = await killedInTheBrowser();
+  server["/token"] = lost;
+  await launched(async (a) => {
+    await a.finish();
+    assert.equal(auth.state.status, "expired");
+    const { "/token": token } = newServer();
+    server["/token"] = (request) =>
+      isRefresh(request) ? lost() : token(request);
+    const first = await complete(callback);
+    while (!inFlight.some(isExchange)) await a.answer();
+    await React.act(async () => void auth.retryRestore());
+    await settle();
+    assert.ok(inFlight.some(isRefresh));
+    const second = await complete(callback);
+    assert.equal(await a.finish(), "status of tea-a loaded");
+    assert.equal(await first.result, "signed in");
+    assert.equal(await second.result, "signed in");
+    assert.equal(a.requests.filter(isExchange).length, 1);
+  });
 });
 
 test("a sign-out forgets a sign-in left open in the browser, and a refused session does not", async () => {
@@ -3219,15 +3378,6 @@ test("a rotation answered after the limit is taken up, dropped or revoked, by wh
 
 test("a sign-in nobody answers fails, and tokens that come after it are revoked", async (t) => {
   mockClock(t);
-  const signIn = async () => {
-    const { authFailureCode } = require("../src/features/auth/errors");
-    let result;
-    await React.act(async () => {
-      result = auth.signIn().then(() => "signed in", authFailureCode);
-    });
-    await settle();
-    return { result };
-  };
   for (const [point, code] of [
     [DISCOVER, "offline"],
     ["/token", "unavailable"],
@@ -3236,19 +3386,21 @@ test("a sign-in nobody answers fails, and tokens that come after it are revoked"
     seed({ workspace: null });
     secure.delete(SESSION_KEY);
     await launched(async (a) => {
-      const { result } = await signIn();
+      const { result } = await beginSignIn();
       while (!inFlight.some(({ name }) => name === point)) await a.answer();
       const request = hold(point);
       await pass(t, LIMIT);
       assert.equal(await result, code, point);
       assert.equal(auth.state.status, "signedOut");
-      if (point === "/token") {
+      if (point === "/token")
         await React.act(async () => request.resolve(server["/token"]()));
-        await settle();
-        await a.finish();
-        assert.deepEqual(ended(a), ["/v1/oauth/revoke Bearer access-2"]);
-      }
-      const again = await signIn();
+      await settle();
+      await a.finish();
+      assert.deepEqual(
+        ended(a),
+        point === DISCOVER ? [] : ["/v1/oauth/revoke Bearer access-2"],
+      );
+      const again = await beginSignIn();
       assert.equal(await a.finish(), "status of tea-a loaded");
       assert.equal(await again.result, "signed in");
     });

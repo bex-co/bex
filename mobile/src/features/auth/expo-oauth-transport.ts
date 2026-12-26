@@ -35,6 +35,8 @@ import type {
 
 const AUTHORIZATION_MAX_AGE_MS = 10 * 60 * 1000;
 const REVOKE_LIMIT_MS = 8_000;
+/** How long a callback's second observer still gets the first one's answer. */
+const CONVERGENCE_MS = 30_000;
 
 // authorize-request.json holds what the app asks Hydra for beyond the protocol's
 // own parameters. scripts/auth-oauth21-e2e.sh sends the same file's request to a
@@ -167,6 +169,15 @@ async function answeredInTime(
   }
 }
 
+/** What became of one callback. */
+type Completion = {
+  result: Promise<OAuthTokenSet>;
+  /** The refresh token it was answered with. */
+  refreshToken?: string;
+  /** When that answer is no longer given. */
+  endsAt: number;
+};
+
 export class ExpoOAuthTransport implements OAuthTransport {
   /** The document the issuer served to this process, never the stored one. */
   private fetched?: Promise<DiscoveryDocument>;
@@ -181,7 +192,7 @@ export class ExpoOAuthTransport implements OAuthTransport {
   /** The code of this authorization was sent. */
   private redeemed = false;
   /** The callbacks of this authorization, by what makes two of them one. */
-  private completions = new Map<string, Promise<OAuthTokenSet>>();
+  private completions = new Map<string, Completion>();
 
   constructor(
     private readonly config = mobileConfig,
@@ -335,7 +346,9 @@ export class ExpoOAuthTransport implements OAuthTransport {
    * start of a new login and reset() clears it at every terminal session
    * boundary (sign-out, forced clear), so a replayed deep link after logout
    * cannot resurrect the old token set (round-11 #10) — it falls through to
-   * exchangeRedirect, whose pending-state/PKCE checks reject it.
+   * exchangeRedirect, whose pending-state/PKCE checks reject it. Tokens are
+   * answered for CONVERGENCE_MS after they came, and no longer once refresh()
+   * replaces them: the session has newer ones by then.
    */
   completeAuthorization(redirectUrl: string): Promise<OAuthTokenSet> {
     // Another address never shares the result of the right one.
@@ -354,17 +367,23 @@ export class ExpoOAuthTransport implements OAuthTransport {
       ["state", "code", "error"].map((name) => query.get(name)),
     );
     const known = this.completions.get(callback);
-    if (known) return known;
-    const result = complete();
-    this.completions.set(callback, result);
-    result.catch((error: unknown) => {
-      if (
-        authFailureCode(error) !== "cancelled" &&
-        this.completions.get(callback) === result
-      )
-        this.completions.delete(callback);
-    });
-    return result;
+    if (known && this.now() < known.endsAt) return known.result;
+    const completion: Completion = { result: complete(), endsAt: Infinity };
+    this.completions.set(callback, completion);
+    completion.result.then(
+      ({ refreshToken }) => {
+        completion.refreshToken = refreshToken;
+        completion.endsAt = this.now() + CONVERGENCE_MS;
+      },
+      (error: unknown) => {
+        if (
+          authFailureCode(error) !== "cancelled" &&
+          this.completions.get(callback) === completion
+        )
+          this.completions.delete(callback);
+      },
+    );
+    return completion.result;
   }
 
   /** OAuthTransport.reset — see the interface doc. */
@@ -430,19 +449,22 @@ export class ExpoOAuthTransport implements OAuthTransport {
         oauthErrorCode(error) === "invalid_grant" ? "replay" : "unavailable",
       );
     }
-    if (!token.idToken) throw new AuthFailure("invalid_response");
     try {
-      validateIdTokenCorrelation(token.idToken, {
+      if (!token.idToken) throw new AuthFailure("invalid_response");
+      const expected = validateIdTokenCorrelation(token.idToken, {
         issuer: this.config.oauthIssuer,
         clientId: this.config.oauthClientId,
         nonce: pending.nonce,
         now: Math.floor(this.now() / 1000),
       });
-    } catch {
-      throw new AuthFailure("invalid_response");
+      const subject = await this.subjectFor(token, discovery);
+      // OpenID Connect Core 1.0 §5.3.2.
+      if (subject !== expected) throw new AuthFailure("invalid_response");
+      return normalizeTokenResponse(token, subject);
+    } catch (error) {
+      this.discard(token);
+      throw error;
     }
-    const subject = await this.subjectFor(token, discovery);
-    return normalizeTokenResponse(token, subject);
   }
 
   private async clearPendingIfStateMatches(state: string): Promise<void> {
@@ -453,6 +475,10 @@ export class ExpoOAuthTransport implements OAuthTransport {
   }
 
   async refresh(refreshToken: string): Promise<OAuthTokenSet> {
+    // Only its own callback: a sign-in that replaces this session may be going on.
+    for (const [callback, completion] of this.completions)
+      if (completion.refreshToken === refreshToken)
+        this.completions.delete(callback);
     const resets = this.resets;
     this.replacing = refreshToken;
     const discovery = await this.knownDiscovery();

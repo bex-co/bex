@@ -899,6 +899,13 @@ for target in "bex-desktop $DESKTOP_REDIRECT $DESKTOP_SCOPE" "bex-mobile $MOBILE
   expect_at "$redirect" "$final" "approve did not reach $client's callback"
   agent_token "$final" "$client" "$redirect"
   assert_active "$(token_field access_token)" "$client's approved token"
+  # The app refuses a sign-in whose ID token and UserInfo name two people.
+  curl -sf -H "Authorization: Bearer $(token_field access_token)" "$ISSUER/userinfo" | python3 -c '
+import base64, json, sys
+claims = json.loads(base64.urlsafe_b64decode(sys.argv[1].split(".")[1] + "=="))
+sub = json.load(sys.stdin)["sub"]
+sys.exit(0 if sub and claims["sub"] == sub else "ID token: %r, UserInfo: %r" % (claims["sub"], sub))' "$(token_field id_token)" ||
+    { echo "error: $client's ID token and UserInfo do not name the same subject" >&2; exit 1; }
   agent_refresh "$client"
   assert_active "$(token_field access_token)" "$client's refreshed token"
 done
@@ -914,7 +921,7 @@ final="$(agent_authorize claude "$REMEMBERED_REDIRECT" "bex.read+offline_access"
 expect_at "$REMEMBERED_REDIRECT" "$final" "prompt=none did not come back to the callback"
 [ "$(qparam "$final" error)" = "consent_required" ] && [ -z "$(qparam "$final" code)" ] ||
   { echo "error: prompt=none was not answered consent_required: $final" >&2; exit 1; }
-echo "  ✓ bex-desktop (127.0.0.1, localhost), bex-mobile and a remembered claude show the consent page; approve -> token -> refresh; bex-mobile's refresh token ends its grant; prompt=none -> consent_required"
+echo "  ✓ bex-desktop (127.0.0.1, localhost), bex-mobile and a remembered claude show the consent page; approve -> token, whose ID token and UserInfo name one subject -> refresh; bex-mobile's refresh token ends its grant; prompt=none -> consent_required"
 
 echo "-> extra/switch another account takes over an authorization..."
 # The page signs the browser out and restarts the request at the URL it was

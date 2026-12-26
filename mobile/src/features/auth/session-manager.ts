@@ -198,6 +198,16 @@ export class SessionManager {
       await this.storage.save(session);
     } catch {
       void this.revoke(tokens);
+      // No later observer of the callback may get the grant that ends here.
+      const held = this.transport.reset?.();
+      // The store has lost the session this one was to replace, so that ends
+      // too. Not with endSession, whose last step waits for the turn this is.
+      if (previous && this.current === previous) {
+        this.current = null;
+        this.refreshPromise = undefined;
+        void this.releaseSession(previous, previous, held);
+        await this.showSignedOut();
+      }
       throw new AuthFailure("storage");
     }
     await this.onBoundaryReset();
@@ -352,11 +362,16 @@ export class SessionManager {
     await this.inTurn(async () => {
       // A sign-in with an earlier turn has already replaced the ended session.
       if (this.current) return;
-      await this.storage.clear().catch(() => undefined);
-      await this.onBoundaryReset();
-      this.setState({ status: "signedOut" });
+      await this.showSignedOut();
     });
     await Promise.all([featureCleanup, stored]);
+  }
+
+  /** The last step of a session's end on the phone. Only within a turn. */
+  private async showSignedOut(): Promise<void> {
+    await this.storage.clear().catch(() => undefined);
+    await this.onBoundaryReset();
+    this.setState({ status: "signedOut" });
   }
 
   private clearStored(session: StoredSession | null): Promise<void> {

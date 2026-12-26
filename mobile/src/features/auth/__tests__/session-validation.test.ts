@@ -35,45 +35,28 @@ describe("native auth response validation", () => {
     createdAt: 100,
   };
 
-  it("binds issuer, audience, nonce, and expiration", () => {
-    validateIdTokenCorrelation(
-      idToken({
-        iss: expected.issuer,
-        aud: expected.clientId,
-        nonce: expected.nonce,
-        exp: 101,
-      }),
-      expected,
+  it("binds issuer, audience, nonce, expiration, and answers the subject", () => {
+    const valid = {
+      iss: expected.issuer,
+      aud: expected.clientId,
+      nonce: expected.nonce,
+      exp: 101,
+      sub: "identity-a",
+    };
+    expect(validateIdTokenCorrelation(idToken(valid), expected)).toBe(
+      "identity-a",
     );
-    for (const claims of [
-      {
-        iss: "https://attacker.test",
-        aud: expected.clientId,
-        nonce: expected.nonce,
-        exp: 101,
-      },
-      {
-        iss: expected.issuer,
-        aud: [expected.clientId, "other-client"],
-        azp: "other-client",
-        nonce: expected.nonce,
-        exp: 101,
-      },
-      {
-        iss: expected.issuer,
-        aud: expected.clientId,
-        nonce: "replayed",
-        exp: 101,
-      },
-      {
-        iss: expected.issuer,
-        aud: expected.clientId,
-        nonce: expected.nonce,
-        exp: 99,
-      },
+    for (const changes of [
+      { iss: "https://attacker.test" },
+      { aud: [expected.clientId, "other-client"], azp: "other-client" },
+      { nonce: "replayed" },
+      { exp: 99 },
+      { sub: undefined },
+      { sub: "" },
+      { sub: 7 },
     ]) {
       expect(() =>
-        validateIdTokenCorrelation(idToken(claims), expected),
+        validateIdTokenCorrelation(idToken({ ...valid, ...changes }), expected),
       ).toThrow();
     }
   });

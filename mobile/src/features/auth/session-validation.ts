@@ -1,5 +1,5 @@
 import type { PendingOAuthAuthorization, StoredSession } from "./types";
-import type { AuthFailureCode } from "./errors";
+import { AuthFailure, type AuthFailureCode } from "./errors";
 
 type IdTokenClaims = {
   iss?: unknown;
@@ -7,6 +7,7 @@ type IdTokenClaims = {
   azp?: unknown;
   exp?: unknown;
   nonce?: unknown;
+  sub?: unknown;
 };
 
 function decodeBase64Url(value: string): string {
@@ -20,17 +21,18 @@ function decodeBase64Url(value: string): string {
   return decodeURIComponent(escaped);
 }
 
+/** Answers the subject the ID token names, for the caller to compare. */
 export function validateIdTokenCorrelation(
   token: string,
   expected: { issuer: string; clientId: string; nonce: string; now: number },
-): void {
+): string {
   const parts = token.split(".");
-  if (parts.length !== 3) throw new Error("invalid id token");
+  if (parts.length !== 3) throw new AuthFailure("invalid_response");
   let claims: IdTokenClaims;
   try {
     claims = JSON.parse(decodeBase64Url(parts[1])) as IdTokenClaims;
   } catch {
-    throw new Error("invalid id token claims");
+    throw new AuthFailure("invalid_response");
   }
   const audiences = Array.isArray(claims.aud) ? claims.aud : [claims.aud];
   const authorizedPartyIsValid =
@@ -41,10 +43,13 @@ export function validateIdTokenCorrelation(
     !authorizedPartyIsValid ||
     claims.nonce !== expected.nonce ||
     typeof claims.exp !== "number" ||
-    claims.exp <= expected.now
+    claims.exp <= expected.now ||
+    typeof claims.sub !== "string" ||
+    claims.sub.length === 0
   ) {
-    throw new Error("id token correlation failed");
+    throw new AuthFailure("invalid_response");
   }
+  return claims.sub;
 }
 
 /** What the dashboard answers with when the person taps Deny. */

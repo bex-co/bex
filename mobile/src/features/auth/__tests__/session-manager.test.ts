@@ -805,7 +805,44 @@ describe("SessionManager when a sign-in overlaps the end of a session", () => {
     void signIn().then((result) => (ended = result));
     await settle();
     expect(ended).toBe("storage");
-    expect(transport.revoked).toEqual(["access-new"]);
+    expect(transport.revoked).toEqual(["access-new", "access-a"]);
+  });
+
+  it("ends the replaced session, once, when the store refuses the new one", async () => {
+    for (const loggedOut of [false, true]) {
+      const log: string[] = [];
+      const { storage, transport, subject, shown, signIn } = await expired(
+        cleanupInto(log),
+      );
+      transport.held = tokens("access-held", 120_000);
+      storage.saveError = new Error("denied");
+      const write = gate();
+      storage.saveGate = write.passed;
+      const signingIn = signIn();
+      await settle();
+      const signingOut = loggedOut ? subject.signOut() : undefined;
+      write.open();
+      expect(await signingIn).toBe("storage");
+      await signingOut;
+      await settle();
+      expect([loggedOut, shown(), storage.value]).toEqual([
+        loggedOut,
+        "signedOut",
+        null,
+      ]);
+      expect(log.filter((line) => line.startsWith("release:"))).toEqual([
+        "release:session-123456789:access-held",
+      ]);
+      expect(transport.revoked.sort()).toEqual([
+        "access-a",
+        "access-held",
+        "access-new",
+      ]);
+      // The turn is free again.
+      storage.saveError = undefined;
+      expect(await signIn()).toBe("signed in");
+      expect(shown()).toBe("access-new");
+    }
   });
 });
 

@@ -94,10 +94,10 @@ export interface OAuthTransport {
   /**
    * Drops any memoized callback completion, and what `releaseRotation` does.
    * Called on every terminal session boundary (sign-out, forced account
-   * clear) so a replayed deep link cannot resurrect the previous login's
-   * token set (round-11 #10). A pending authorization stays: a refused session
-   * must not cancel the sign-in that replaces it. Optional, as the next two
-   * are, so test fakes stay minimal.
+   * clear, a sign-in that could not be stored) so a replayed deep link cannot
+   * resurrect the previous login's token set. A pending authorization stays: a
+   * refused session must not cancel the sign-in that replaces it. Optional, as
+   * the next two are, so test fakes stay minimal.
    */
   reset?(): RevocableGrant | undefined;
   /**
