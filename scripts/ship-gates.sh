@@ -1162,9 +1162,10 @@ run_backend_checks() (
   unset KUBECONFIG BEX_TEST_DB_URI BEX_TEST_OPENFGA_URL BEX_TEST_LOKI_URL \
     BEX_TEST_PROM_URL BEX_TEST_OPENBAO_KV_URL BEX_TEST_OPENBAO_KV_TOKEN BEX_TEST_DB_EXEC
   export GOWORK=off BEX_TEST_REQUIRE_DEPS=1
-  # -timeout 30m, as for the operator tests: other loops' gates share this
-  # machine, and under their load internal/api passed Go's default of 10
-  # minutes with nothing wrong (w34-routine/641). A hung test still ends.
+  # -timeout 60m: other loops' gates share this machine, and under their load
+  # internal/api and internal/store passed 30 minutes with nothing wrong on
+  # 2026-12-26 (5.5 and 2.5 minutes in CI, w6/m1172). A hung test still
+  # ends.
   while read -r phase args; do
     case "$phase" in
       full)
@@ -1174,7 +1175,7 @@ run_backend_checks() (
       reuse) stamp=$cached_ts ;;
       parallel)
         read -r -a units <<<"$args"
-        (cd lego/backend && exec go test -count=1 -timeout 30m "${units[@]}") &
+        (cd lego/backend && exec go test -count=1 -timeout 60m "${units[@]}") &
         unit_pid=$!
         ;;
       serial) read -r -a serial <<<"$args" ;;
@@ -1195,7 +1196,7 @@ run_backend_checks() (
       echo "ship-gates: backend-test-deps.sh env printed no BEX_TEST_DB_EXEC" >&2
       exit 1
     fi
-    run_in_dir lego/backend go test -count=1 -timeout 30m -p 4 -exec "$BEX_TEST_DB_EXEC" "${serial[@]}"
+    run_in_dir lego/backend go test -count=1 -timeout 60m -p 4 -exec "$BEX_TEST_DB_EXEC" "${serial[@]}"
     deps_active=0
     bash scripts/backend-test-deps.sh down
     printf 'down\n' >"$backend_deps_state"
