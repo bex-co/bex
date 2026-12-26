@@ -695,9 +695,10 @@ func TestEveryBuildSkopeoKeepsRegistryInternalsOutOfTheLog(t *testing.T) {
 	}
 }
 
-// A failing command shows its output and its exit code, and the failure reason
-// still reads BuildKit's own words through the termination message: the
-// command, its unstamped output, and its exit code.
+// A failing command's output ends the log, as Render's goes from the
+// command's last line to `==> Build failed 😞` with no exit code (w41/036),
+// and the failure reason still reads BuildKit's own words through the
+// termination message: the command, its unstamped output, and its exit code.
 func TestNativeBuildLogNamesAFailedCommand(t *testing.T) {
 	command := "npm install && echo QA84 failing on purpose && exit 3"
 	o := nativeLogOptions(command)
@@ -706,8 +707,8 @@ func TestNativeBuildLogNamesAFailedCommand(t *testing.T) {
 	if exit != ExitTenantError {
 		t.Fatalf("exit %d, want the tenant-error class %d; log:\n%s", exit, ExitTenantError, log)
 	}
-	if !strings.HasSuffix(log, "QA84 failing on purpose\nerror: build command '"+command+"' exited with code 3\n") {
-		t.Errorf("log does not end with the command's output and exit code:\n%s", log)
+	if !strings.HasSuffix(log, "\nQA84 failing on purpose\n") {
+		t.Errorf("log does not end with the command's output:\n%s", log)
 	}
 	// Nothing is uploaded after a command that failed (w33/m570, w32/097).
 	if _, err := os.Stat(filepath.Join(output, filepath.Base(uploadStartedFile))); !os.IsNotExist(err) {
@@ -716,7 +717,7 @@ func TestNativeBuildLogNamesAFailedCommand(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(output, filepath.Base(uploadCompressionFile))); !os.IsNotExist(err) {
 		t.Errorf("a failed command left upload compression (stat: %v)", err)
 	}
-	for _, internal := range []string{"#", "sha256:", "static-ffmpeg", "bex-init", "/opt/bex/load-env", "--mount=type=secret", "Build successful", "Uploading"} {
+	for _, internal := range []string{"#", "sha256:", "static-ffmpeg", "bex-init", "/opt/bex/load-env", "--mount=type=secret", "Build successful", "Uploading", "exit code", "exited with code"} {
 		if strings.Contains(log, internal) {
 			t.Errorf("log shows %q:\n%s", internal, log)
 		}

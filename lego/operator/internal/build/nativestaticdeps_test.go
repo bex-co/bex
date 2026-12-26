@@ -525,7 +525,7 @@ func TestNativeStaticBuildAnnouncesItsCommandAfterTheInstall(t *testing.T) {
 		{name: "cached", end: "CACHED",
 			want: named + "==> Reusing the cached result: nothing the build command reads has changed since an earlier build\n" + uploading},
 		{name: "the command fails", end: "3", exit: 1,
-			want: installed + named + "built\nerror: build command 'yarn build' exited with code 3\n"},
+			want: installed + named + "built\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			output := append(installOutput(tc.skip), "built")

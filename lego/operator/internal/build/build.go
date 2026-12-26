@@ -259,9 +259,12 @@ const monotonicNowCommand = `if [ -r /proc/uptime ] && read -r bex_up _ < /proc/
 // plain transcript (w4/m324): Render's narration and the build command's own
 // output, as the command printed it. BuildKit's bookkeeping for the Dockerfile
 // bex generates (the toolchain and tool layers, the env loader, the secret
-// mount, `#N`, elapsed seconds and digests) stays out. A failure is always
-// named: the command's exit code, or BuildKit's error for a step around it.
-// What buildctl prints before BuildKit's first step (a daemon that never
+// mount, `#N`, elapsed seconds and digests) stays out. A step around the
+// command that fails is named with BuildKit's error. A command that exits
+// non-zero is not: its output ends the log, as Render's goes from the
+// command's last line to `==> Build failed 😞`, which bex-api writes, and the
+// failure reason names the exit (nativeCommandFailure, w41/036). What
+// buildctl prints before BuildKit's first step (a daemon that never
 // started) passes through. A command step BuildKit served from its layer
 // cache ran nothing, and says so after the narration (w4/582). A static
 // site's step installs its dependencies before the command
@@ -514,9 +517,10 @@ bex_display() {
         # The publish check already said why (w8/291).
       } else if (n != step || ENVIRON["BEX_BUILD_COMMAND"] == "") {
         print "==> Preparing the build failed: " line
-      } else if (code != "") {
-        printf "error: build command %c%s%c exited with code %s\n", 39, ENVIRON["BEX_BUILD_COMMAND"], 39, code
-      } else {
+      } else if (code == "") {
+        # A command that exits with a code adds nothing: its output ends
+        # the log, as on Render, whose log goes on to "Build failed" with
+        # no exit code; the failure reason names the exit (w41/036).
         print "error: " line
       }
       failed = n == step
