@@ -32,6 +32,7 @@ import (
 	"golang.org/x/sync/errgroup"
 
 	"github.com/bex-co/bex/lego/operator/internal/identity"
+	"github.com/bex-co/bex/lego/operator/internal/listedfile"
 	"github.com/bex-co/bex/lego/operator/internal/stagesignal"
 )
 
@@ -139,10 +140,10 @@ func stepState(path string) step {
 }
 
 // localFile is a regular file to store, by its slash-separated path under
-// the directory synced.
+// the directory synced, as the walk listed it.
 type localFile struct {
-	rel  string
-	size int64
+	rel    string
+	listed fs.FileInfo
 }
 
 // syncDir makes the objects under prefix the regular files of dir: each is
@@ -236,13 +237,13 @@ func walk(root *os.Root, prefix string, stderr io.Writer) (files []localFile, le
 		}
 		info, err := d.Info()
 		if err == nil {
-			err = readable(root, rel)
+			err = readable(root, rel, info)
 		}
 		if err != nil {
 			leave(rel, false, identity.StaticEntryUnreadable, err)
 			return nil
 		}
-		files = append(files, localFile{rel: rel, size: info.Size()})
+		files = append(files, localFile{rel: rel, listed: info})
 		return nil
 	})
 	return files, left, walked
@@ -251,10 +252,8 @@ func walk(root *os.Root, prefix string, stderr io.Writer) (files []localFile, le
 // readable is why the upload cannot open the file at rel, or nil. The walk
 // checks each file so before any is sent, as the sync did (os.access), so the
 // report keeps the walk's order and the prune keeps no key for such a file.
-// It opens without blocking: a file turned into a FIFO since the walk listed
-// it cannot hold the upload.
-func readable(root *os.Root, rel string) error {
-	f, err := root.OpenFile(rel, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+func readable(root *os.Root, rel string, listed fs.FileInfo) error {
+	f, err := listedfile.Open(root, rel, listed)
 	if err != nil {
 		return err
 	}
@@ -262,13 +261,15 @@ func readable(root *os.Root, rel string) error {
 }
 
 // put stores f as prefix+f.rel: in one request below partSize, else in parts.
-// A file that cannot be opened or shrank is an error, as the sync's was.
+// A file that cannot be opened, is no longer the regular file the walk listed
+// or shrank is an error, as the sync's was.
 func (s *store) put(ctx context.Context, root *os.Root, f localFile, prefix string, typed bool) error {
-	file, err := root.Open(f.rel)
+	file, err := listedfile.Open(root, f.rel, f.listed)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = file.Close() }()
+	size := f.listed.Size()
 	var contentType *string
 	if typed {
 		if t := guessType(f.rel); t != "" {
@@ -276,11 +277,11 @@ func (s *store) put(ctx context.Context, root *os.Root, f localFile, prefix stri
 		}
 	}
 	key := prefix + f.rel
-	if f.size < partSize {
+	if size < partSize {
 		return s.request(ctx, func() error {
 			_, err := s.client.PutObject(ctx, &s3.PutObjectInput{
 				Bucket: aws.String(s.bucket), Key: aws.String(key), ContentType: contentType,
-				Body: io.NewSectionReader(file, 0, f.size), ContentLength: aws.Int64(f.size),
+				Body: io.NewSectionReader(file, 0, size), ContentLength: aws.Int64(size),
 			})
 			return err
 		})
@@ -295,7 +296,7 @@ func (s *store) put(ctx context.Context, root *os.Root, f localFile, prefix stri
 	if err != nil {
 		return err
 	}
-	return s.inParts(ctx, key, created.UploadId, f.size, func(ctx context.Context, number int32, offset, length int64) (*string, error) {
+	return s.inParts(ctx, key, created.UploadId, size, func(ctx context.Context, number int32, offset, length int64) (*string, error) {
 		out, err := s.client.UploadPart(ctx, &s3.UploadPartInput{
 			Bucket: aws.String(s.bucket), Key: aws.String(key), UploadId: created.UploadId, PartNumber: aws.Int32(number),
 			Body: io.NewSectionReader(file, offset, length), ContentLength: aws.Int64(length),

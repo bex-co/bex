@@ -511,6 +511,64 @@ func TestTheStepSkipsAnUnreadableFile(t *testing.T) {
 	}
 }
 
+// A large file that is not the one the walk listed any more, a FIFO no one
+// writes or another regular file, gets no variant and does not hold the step:
+// the site's other files get theirs.
+func TestTheStepEncodesNoFileSwappedInAfterTheListing(t *testing.T) {
+	for name, swap := range map[string]func(path string) error{
+		"a FIFO no one writes": func(p string) error { return syscall.Mkfifo(p, 0o644) },
+		"another regular file": func(p string) error { return os.WriteFile(p, compressible(threshold+1), 0o644) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			d := newDirs(t)
+			for _, dir := range []string{d.out, d.staging} {
+				if err := os.MkdirAll(dir, 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			site, err := os.OpenRoot(d.site)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = site.Close() }()
+			names := []string{"a.json", "b.json"}
+			large := make([]siteFile, 0, len(names))
+			for _, rel := range names {
+				writeFile(t, d.site, rel, compressible(threshold+1))
+				listed, err := site.Lstat(rel)
+				if err != nil {
+					t.Fatal(err)
+				}
+				large = append(large, siteFile{rel: rel, listed: listed})
+			}
+			swapped := filepath.Join(d.site, "a.json")
+			// Moved, not removed: a new file could be given its inode.
+			if err := errors.Join(os.Rename(swapped, filepath.Join(t.TempDir(), "a")), swap(swapped)); err != nil {
+				t.Fatal(err)
+			}
+
+			done := make(chan error, 1)
+			go func() {
+				done <- encodeAll(site, large, identity.StaticVariantPrefix(testPrefix), d.out, d.staging,
+					&budget{left: 512 << 20, deadline: time.Now().Add(time.Minute)}, &staticserver.Manifest{})
+			}()
+			select {
+			case err := <-done:
+				if err != nil {
+					t.Errorf("the variants stopped: %v", err)
+				}
+			case <-time.After(30 * time.Second):
+				t.Fatal("the step waited on a file swapped in")
+			}
+			want := []string{staticserver.VariantPath("br", "b.json"), staticserver.VariantPath("gzip", "b.json")}
+			if got := d.written(t); !slices.Equal(got, want) {
+				t.Errorf("variants written = %q, want only b.json's %q", got, want)
+			}
+			d.assertNoPartial(t)
+		})
+	}
+}
+
 // Bad arguments or a missing site directory stop the step without a panic or
 // an exit status: the publish goes on, served identity.
 func TestTheStepNeverFailsThePublish(t *testing.T) {

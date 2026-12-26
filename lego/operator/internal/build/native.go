@@ -627,8 +627,14 @@ const (
 // the carrier: the step that stages the publish directory after the secret
 // files are taken out (nativeSecretFileUnlinks), and the last stage. carried
 // is false for a site whose publish directory does not resolve under
-// NativeWorkdir (an absolute path elsewhere, a ".." above it): its image
-// stays the build's whole filesystem, where extract reads it as before.
+// NativeWorkdir (an absolute path elsewhere, a ".." above it), or whose path
+// passes through a directory outside it: its image stays the build's whole
+// filesystem, where extract reads it as before.
+//
+// The last stage takes NativeWorkdir alone from the build, so everything else
+// in the image, its shell and cp included, is nativePreparerImage's. The
+// publish Job relies on that: it runs extract beside the upload for a carrier
+// only (BuiltStaticCarrier).
 //
 // The step stages what extract would copy: the contents of the publish path
 // as the image's working directory resolves it, a top-level symlink followed
@@ -636,8 +642,9 @@ const (
 // nativeStaticOutDir. Each directory the path names on the way is made too,
 // so a "sub/../dist" still resolves in the carrier, where every directory is
 // real and ".." is lexical. A publish directory that does not exist stages
-// nothing, so extract still fails in Render's sentence for it. The path rides
-// in an exec-form RUN, so no character of it reaches the Dockerfile parser.
+// an empty NativeWorkdir, so extract still fails in Render's sentence for it.
+// The path rides in an exec-form RUN, so no character of it reaches the
+// Dockerfile parser.
 //
 // A socket in the staged copy becomes a FIFO of the same name
 // (nativeStaticSocketsAsFIFOs, w8-routine/497): BuildKit's COPY --from writes
@@ -663,13 +670,13 @@ func nativeStaticCarrier(o Options) (end string, carried bool) {
 	for i, dir := range dirs {
 		made[i] = shellSingleQuote(nativeStaticOutDir + dir)
 	}
-	script := "mkdir -p " + nativeStaticOutDir + " && if [ -d " + shellSingleQuote(src) + " ]; then mkdir -p " +
+	script := "mkdir -p " + nativeStaticOutDir + NativeWorkdir + " && if [ -d " + shellSingleQuote(src) + " ]; then mkdir -p " +
 		strings.Join(made, " ") + " && cp -a " + shellSingleQuote(src+"/.") + " " + made[len(made)-1] + "/ && " + nativeStaticSocketsAsFIFOs +
 		" && " + execution.PruneGitMetadata(nativeStaticOutDir) + "; fi"
 	return "RUN " + shellJSON(script) + "\n" +
 		"FROM " + nativePreparerImage + "\n" +
 		"WORKDIR " + nativeSourceDir(o) + "\n" +
-		"COPY --from=" + nativeStaticBuildStage + " " + nativeStaticOutDir + "/ /\n", true
+		"COPY --from=" + nativeStaticBuildStage + " " + nativeStaticOutDir + NativeWorkdir + "/ " + NativeWorkdir + "/\n", true
 }
 
 // nativeStaticSocketsAsFIFOs replaces each socket under nativeStaticOutDir
@@ -680,7 +687,8 @@ const nativeStaticSocketsAsFIFOs = "find " + nativeStaticOutDir + ` -type s -exe
 // nativeStaticCarriedDirs is every directory a static site's publish path
 // names from the image's working directory, as a lexical walk where ".."
 // stops at "/", the publish directory last; ok is false when that directory
-// is not NativeWorkdir or under it, or no publish path is set.
+// is not NativeWorkdir or under it, when one on the way is neither that nor
+// above it, or when no publish path is set.
 func nativeStaticCarriedDirs(o Options) (dirs []string, ok bool) {
 	publishPath := o.StaticPublishPath
 	if !o.StaticSite || strings.TrimSpace(publishPath) == "" {
@@ -697,16 +705,25 @@ func nativeStaticCarriedDirs(o Options) (dirs []string, ok bool) {
 			dir = path.Dir(dir)
 		default:
 			dir = path.Join(dir, part)
+			if !inNativeWorkdir(dir) && !strings.HasPrefix(NativeWorkdir, dir+"/") {
+				return nil, false
+			}
 			dirs = append(dirs, dir)
 		}
 	}
-	if dir != NativeWorkdir && !strings.HasPrefix(dir, NativeWorkdir+"/") {
+	if !inNativeWorkdir(dir) {
 		return nil, false
 	}
 	if len(dirs) == 0 || dirs[len(dirs)-1] != dir {
 		dirs = append(dirs, dir)
 	}
 	return dirs, true
+}
+
+// inNativeWorkdir reports whether dir, a clean absolute path, is NativeWorkdir
+// or under it.
+func inNativeWorkdir(dir string) bool {
+	return dir == NativeWorkdir || strings.HasPrefix(dir, NativeWorkdir+"/")
 }
 
 // carriesStaticSite reports whether a generated Dockerfile builds the static

@@ -408,7 +408,7 @@ func TestPublishJobCloneMode(t *testing.T) {
 		t.Errorf("clone image = %q, want %q", clone.Image, DefaultGitImage)
 	}
 	script := clone.Command[len(clone.Command)-1]
-	for _, frag := range []string{"git init", `fetch -q --depth 1 origin -- "$REF"`, "checkout -q --progress FETCH_HEAD", `cd "/work/$SRC_DIR"`, "cp -a . /out/"} {
+	for _, frag := range []string{"git init", `fetch -q --depth 1 origin -- "$REF"`, "checkout -q --progress FETCH_HEAD", `cd "/work/$SRC_DIR"`, "cp -RP . /out/"} {
 		if !strings.Contains(script, frag) {
 			t.Errorf("clone script missing %q:\n%s", frag, script)
 		}
@@ -737,7 +737,7 @@ func TestCloneStepsExplainTheirOwnFailures(t *testing.T) {
 		`fail "$bex_checkout_rc" "fetched \"$REF\" but could not check it out"`,
 		`cd "/work/$ROOT_DIR" || fail 65`,
 		`cd "/work/$SRC_DIR" || fail 65`,
-		`cp -a . /out/ || fail $?`,
+		`cp -RP . /out/ || fail $?`,
 	} {
 		if !strings.Contains(script, frag) {
 			t.Errorf("clone script missing %q:\n%s", frag, script)
@@ -1033,7 +1033,7 @@ func TestExtractStepFailsAUserErrorForAMissingPublishDirectory(t *testing.T) {
 	o.PublishPath = "/app/dist"
 	for _, beside := range []bool{false, true} {
 		script := extractContainer(o, beside).Command[2]
-		for _, frag := range []string{`[ ! -d "$PUBLISH_PATH" ]`, "/dev/termination-log", "exit 65", `cp $keep "$PUBLISH_PATH"/.`} {
+		for _, frag := range []string{`[ ! -d "$PUBLISH_PATH" ]`, "/dev/termination-log", "exit 65", `cp -RP "$PUBLISH_PATH"/.`} {
 			if !strings.Contains(script, frag) {
 				t.Errorf("extract script missing %q:\n%s", frag, script)
 			}
@@ -1307,7 +1307,7 @@ func TestAPublishSucceedsOnceAPodOfItsJobStoredTheRevision(t *testing.T) {
 			State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{}}}, variants(0), PhasePublishing},
 	} {
 		t.Run(name, func(t *testing.T) {
-			o := testOptions()
+			o := carrierOptions()
 			o.HelperImage = "bex:pinned"
 			o, cl, job := dispatchPublish(t, o)
 			// The kubelet lists a pod's container statuses by name.

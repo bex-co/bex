@@ -2496,9 +2496,10 @@ fi
 
 	return &batchv1.Job{
 		ObjectMeta: metav1.ObjectMeta{
-			Name:      JobName(o.Name, o.Revision),
-			Namespace: o.Namespace,
-			Labels:    buildJobLabels(o),
+			Name:        JobName(o.Name, o.Revision),
+			Namespace:   o.Namespace,
+			Labels:      buildJobLabels(o),
+			Annotations: staticCarrierAnnotations(o),
 		},
 		Spec: batchv1.JobSpec{
 			BackoffLimit:            &backoff,

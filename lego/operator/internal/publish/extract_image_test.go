@@ -43,7 +43,8 @@ const (
 // (BEX_TEST_PUBLISH=1): the real extract script, run in Docker in the
 // step's own security context, copies the site of a third user's files into
 // a directory that, as an emptyDir's, is root's and open to all, and leaves
-// the same files each time, a link still a link.
+// the same files each time, a link still a link. An image that runs as root
+// also stages a file its owner keeps private.
 func TestExtractStagesTheSiteOfAnImageOfAnyUser(t *testing.T) {
 	if os.Getenv("BEX_TEST_PUBLISH") != "1" {
 		t.Skip("set BEX_TEST_PUBLISH=1 to run the extract step in Docker")
@@ -59,13 +60,18 @@ func TestExtractStagesTheSiteOfAnImageOfAnyUser(t *testing.T) {
 			t.Parallel()
 			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 			defer cancel()
+			want, private := want, ""
+			if tc.user == "0:0" {
+				want += "./private/key.html\n"
+				private = " && mkdir private && echo mine > private/key.html && chmod 700 private && chmod 600 private/key.html"
+			}
 			// A tag of its own: removing it leaves the image to another
 			// run that built the same one.
 			tag := fmt.Sprintf("bex-publish-test:%d-%d", os.Getpid(), time.Now().UnixNano())
 			build := exec.CommandContext(ctx, "docker", "build", "-q", "-t", tag, "-")
 			build.Stdin = strings.NewReader("FROM " + tc.image + `
 RUN mkdir -p /srv/site/assets /srv/site/.well-known && cd /srv/site && echo home > index.html && \
-  echo app > assets/app.js && echo x > .well-known/x && ln -s index.html link.html && chown -R 2000:2000 .
+  echo app > assets/app.js && echo x > .well-known/x && ln -s index.html link.html` + private + ` && chown -R 2000:2000 .
 USER ` + tc.user + "\n")
 			if out, err := build.CombinedOutput(); err != nil {
 				t.Fatalf("build the image: %v\n%s", err, out)
@@ -80,11 +86,14 @@ USER ` + tc.user + "\n")
 			for _, dropped := range extract.SecurityContext.Capabilities.Drop {
 				args = append(args, "--cap-drop", string(dropped))
 			}
+			for _, added := range extract.SecurityContext.Capabilities.Add {
+				args = append(args, "--cap-add", string(added))
+			}
 			for _, e := range extract.Env {
 				args = append(args, "-e", e.Name+"="+e.Value)
 			}
 			args = append(args, tag, "sh", "-c", extract.Command[2]+`
-cd `+outMount+` && find . -type f -exec grep -H . {} + | sort && find . -type l`)
+cd `+outMount+` && find . -type f ! -path './private/*' -exec grep -H . {} + | sort && find . -type l && find . -path './private/*'`)
 			var said strings.Builder
 			run := exec.CommandContext(ctx, "docker", args...)
 			run.Stderr = &said

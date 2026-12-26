@@ -17,6 +17,7 @@ limitations under the License.
 package build
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"os"
@@ -26,6 +27,9 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+
+	batchv1 "k8s.io/api/batch/v1"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 )
 
 // carrierOptions is a Node static site publishing publishPath.
@@ -35,10 +39,16 @@ func carrierOptions(publishPath string) Options {
 	return o
 }
 
+// carrierCopy is the one step that brings files into the carrier: from the
+// staged source tree to the source tree, never to the image's root.
+const carrierCopy = "COPY --from=static-build /opt/bex/static-out/opt/render/project/src/ /opt/render/project/src/\n"
+
 // A static site's image is the carrier (w37/m1138): the build runs in a stage
 // named static-build, and the image is busybox holding the publish directory
 // at the path extract reads it from, in the working directory extract runs
-// in. A web service's recipe keeps its single unnamed stage.
+// in. It takes the source tree alone from the build, so every other file of
+// the image is busybox's own. A web service's recipe keeps its single unnamed
+// stage.
 func TestAStaticSitesImageCarriesItsPublishDirectoryAlone(t *testing.T) {
 	o := carrierOptions("dist")
 	df := nativeDockerfile(o)
@@ -46,7 +56,7 @@ func TestAStaticSitesImageCarriesItsPublishDirectoryAlone(t *testing.T) {
 	if strings.Count(df, "\nFROM ") != 2 || !strings.Contains(df, "\nFROM "+base+nativeStaticBuildAlias+"\n") {
 		t.Fatalf("a static recipe's stages are not the named build and the carrier:\n%s", df)
 	}
-	wantEnd := "FROM " + nativePreparerImage + "\nWORKDIR " + NativeWorkdir + "\nCOPY --from=static-build /opt/bex/static-out/ /\n"
+	wantEnd := "FROM " + nativePreparerImage + "\nWORKDIR " + NativeWorkdir + "\n" + carrierCopy
 	if !strings.HasSuffix(df, wantEnd) {
 		t.Fatalf("the carrier stage is not the image's end:\n%s", df)
 	}
@@ -68,10 +78,11 @@ func TestAStaticSitesImageCarriesItsPublishDirectoryAlone(t *testing.T) {
 }
 
 // A publish directory that does not resolve under the source tree (an
-// absolute path elsewhere, ".." above it, none at all) keeps the build's
-// whole filesystem as the image, where extract reads it as before.
+// absolute path elsewhere, ".." above it, none at all), or whose path passes
+// through a directory outside it, which the carrier does not hold, keeps the
+// build's whole filesystem as the image, where extract reads it as before.
 func TestAPublishDirectoryOutsideTheSourceTreeKeepsTheWholeImage(t *testing.T) {
-	for _, publishPath := range []string{"/", "/srv/site", "..", "../../x", "  ", ""} {
+	for _, publishPath := range []string{"/", "/srv/site", "..", "../../x", "  ", "", "/srv/../opt/render/project/src/dist", "../other/../src/dist"} {
 		o := carrierOptions(publishPath)
 		if publishPath == ".." {
 			o.RootDir = ""
@@ -81,7 +92,7 @@ func TestAPublishDirectoryOutsideTheSourceTreeKeepsTheWholeImage(t *testing.T) {
 			t.Errorf("publish path %q got the carrier:\n%s", publishPath, df)
 		}
 	}
-	for _, publishPath := range []string{"/opt/render/project/src/dist", "web/../dist", "."} {
+	for _, publishPath := range []string{"/opt/render/project/src/dist", "web/../dist", ".", "../src/dist", "../../project/src"} {
 		if _, carried := nativeStaticCarrier(carrierOptions(publishPath)); !carried {
 			t.Errorf("publish path %q under the source tree kept the whole image", publishPath)
 		}
@@ -96,7 +107,7 @@ func TestAPublishDirectoryOutsideTheSourceTreeKeepsTheWholeImage(t *testing.T) {
 // extractScript is the publish Job's extract step, as it runs in the image.
 const extractScript = `set -e
 if [ ! -d "$PUBLISH_PATH" ]; then exit 65; fi
-cp -a "$PUBLISH_PATH"/. "$OUT"/`
+cp -RP "$PUBLISH_PATH"/. "$OUT"/`
 
 // The carrier holds what extract copies out of the whole image, whatever the
 // publish path: spaces, quotes, globs and $, a "..", a trailing slash, a
@@ -362,7 +373,7 @@ func TestEveryNodeLineResolvesToTheCarrier(t *testing.T) {
 			build := strings.Index(df, nativeStaticBuildAlias+"\n")
 			carrier := strings.Index(df, "\nFROM "+nativePreparerImage+"\n")
 			if strings.Count(df, nativeStaticBuildAlias+"\n") != 1 || build < 0 || carrier < build ||
-				!strings.HasSuffix(df, "COPY --from=static-build /opt/bex/static-out/ /\n") {
+				!strings.HasSuffix(df, "\n"+carrierCopy) {
 				t.Fatalf("Node %s's recipe lost the carrier:\n%s", line, df)
 			}
 			if strings.Contains(df[carrier+1:], "\nFROM ") {
@@ -394,5 +405,50 @@ func TestNativeImageBaseIsTheImagesOwnBase(t *testing.T) {
 		if !slices.Contains(NativeImageBases(), tc.want) {
 			t.Errorf("%s: the platform repository keeps no copy of %q", name, tc.want)
 		}
+	}
+}
+
+// Only the image a carrier's own build Job pushed reads as a carrier: the
+// Job says what it built, whatever the App's settings say now. A Dockerfile
+// build, a publish directory outside the source tree, another release's
+// image, one the user names, another App lifetime's Job, a Job from before
+// the mark and a Job that is gone all read as no carrier.
+func TestOnlyTheImageACarriersBuildPushedReadsAsACarrier(t *testing.T) {
+	carrier := carrierOptions("dist")
+	carrier.AppUID, carrier.Workspace, carrier.AppNamespace = "uid-web", "tea-x", "tea-x"
+	dockerfile, whole, reborn := carrier, carrier, carrier
+	dockerfile.Builder, dockerfile.Runtime = BuilderDockerfile, ""
+	whole.StaticPublishPath = "/srv/site"
+	reborn.AppUID = "uid-before"
+	unmarked := BuildJob(carrier, carrier.ImageRef())
+	unmarked.Annotations = nil
+	pushed := carrier.ImageRef() + "@sha256:" + strings.Repeat("a", 64)
+	for name, tc := range map[string]struct {
+		job   *batchv1.Job
+		image string
+		want  bool
+	}{
+		"its own image, pinned":          {BuildJob(carrier, carrier.ImageRef()), pushed, true},
+		"its own image, by tag":          {BuildJob(carrier, carrier.ImageRef()), carrier.ImageRef(), true},
+		"another release's image":        {BuildJob(carrier, carrier.ImageRef()), strings.Replace(pushed, ":gen-1@", ":gen-10@", 1), false},
+		"an image the user names":        {BuildJob(carrier, carrier.ImageRef()), "docker.io/library/nginx:latest", false},
+		"a Dockerfile build":             {BuildJob(dockerfile, dockerfile.ImageRef()), pushed, false},
+		"a site outside the source tree": {BuildJob(whole, whole.ImageRef()), pushed, false},
+		"another App lifetime's Job":     {BuildJob(reborn, reborn.ImageRef()), pushed, false},
+		"a Job from before the mark":     {unmarked, pushed, false},
+		"a Job that is gone":             {nil, pushed, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			cl := fake.NewClientBuilder()
+			if tc.job != nil {
+				cl = cl.WithObjects(tc.job)
+			}
+			// What the publish knows of the release: not how it was built.
+			release := Options{Name: carrier.Name, AppUID: carrier.AppUID, Workspace: carrier.Workspace, AppNamespace: carrier.AppNamespace,
+				Registry: carrier.Registry, Revision: carrier.Revision, Namespace: carrier.Namespace}
+			if got := BuiltStaticCarrier(context.Background(), cl.Build(), release, tc.image); got != tc.want {
+				t.Errorf("BuiltStaticCarrier = %t, want %t", got, tc.want)
+			}
+		})
 	}
 }

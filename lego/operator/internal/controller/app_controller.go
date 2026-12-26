@@ -5861,6 +5861,11 @@ func (r *AppReconciler) publishStaticRevision(ctx context.Context, app *appv1alp
 				return r.fail(ctx, app, reasonPublishFailed, fmt.Errorf("relocating clone secret to %s: %w", opts.Namespace, err))
 			}
 		}
+	} else {
+		opts.Carrier = build.BuiltStaticCarrier(ctx, r.Client, build.Options{
+			Name: app.Name, AppUID: string(app.UID), Workspace: opts.Workspace, AppNamespace: app.Namespace,
+			Registry: r.Registry, Revision: releaseBuildRevision(app), Namespace: publishNamespace,
+		}, image)
 	}
 	// Persist the publish evidence BEFORE a Job can upload anything: deletion
 	// treats an App without it (and without any other publish trace) as

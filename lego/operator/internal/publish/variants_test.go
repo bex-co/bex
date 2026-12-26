@@ -34,6 +34,14 @@ import (
 
 const testHelperImage = "ghcr.io/bex-co/bex@sha256:0000000000000000000000000000000000000000000000000000000000000000"
 
+// carrierOptions is testOptions for a static carrier, whose extract runs
+// beside the upload.
+func carrierOptions() Options {
+	o := testOptions()
+	o.Carrier = true
+	return o
+}
+
 // variantsJob is the publish Job of o with the variants step.
 func variantsJob(o Options) corev1.PodSpec {
 	o.HelperImage = testHelperImage
@@ -45,8 +53,10 @@ func variantsJob(o Options) corev1.PodSpec {
 // starts a pod's next step about a second after the one before it ends
 // (w37/045). The step reads the staged site and writes only its own volume,
 // and starts before the upload, which waits on the lock the step holds
-// while it runs. The extract runs beside both, first (w37/m1147); a clone
-// stays before them. A retained copy stages nothing (restorePod).
+// while it runs. A static carrier's extract runs beside both, first
+// (w37/m1147). Any other image's, whose shell and cp are not bex's own, has
+// ended before the upload, which holds the store's credential, starts, and so
+// has a clone. A retained copy stages nothing (restorePod).
 func TestEverySourceModeRunsTheVariantsStepBesideTheUpload(t *testing.T) {
 	clone := testOptions()
 	clone.Image, clone.Repo = "", "https://github.com/bex-co/site"
@@ -54,8 +64,9 @@ func TestEverySourceModeRunsTheVariantsStepBesideTheUpload(t *testing.T) {
 		o          Options
 		init, main []string
 	}{
-		"extract": {testOptions(), nil, []string{extractStep, variantsStep, "upload"}},
-		"clone":   {clone, []string{cloneStep}, []string{variantsStep, "upload"}},
+		"a carrier's extract":       {carrierOptions(), nil, []string{extractStep, variantsStep, "upload"}},
+		"any other image's extract": {testOptions(), []string{extractStep}, []string{variantsStep, "upload"}},
+		"clone":                     {clone, []string{cloneStep}, []string{variantsStep, "upload"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			o := tc.o
@@ -199,9 +210,12 @@ func TestTheVariantsStepIsBoundedInSpaceAndTime(t *testing.T) {
 
 // Without bex's image the Job is exactly what it was before the step.
 func TestNoHelperImageLeavesThePublishJobAsItWas(t *testing.T) {
-	pod := PublishJob(testOptions()).Spec.Template.Spec
-	if len(pod.InitContainers) != 1 || len(pod.Volumes) != 1 || pod.Containers[0].Command != nil || pod.Containers[0].Args[0] != "s3" {
-		t.Fatalf("a Job without HelperImage = init %v, volumes %d, args %v", containerNames(pod.InitContainers), len(pod.Volumes), pod.Containers[0].Args)
+	for _, o := range []Options{testOptions(), carrierOptions()} {
+		pod := PublishJob(o).Spec.Template.Spec
+		if len(pod.InitContainers) != 1 || len(pod.Volumes) != 1 || pod.Containers[0].Command != nil || pod.Containers[0].Args[0] != "s3" {
+			t.Fatalf("a Job without HelperImage, carrier %t = init %v, volumes %d, args %v", o.Carrier,
+				containerNames(pod.InitContainers), len(pod.Volumes), pod.Containers[0].Args)
+		}
 	}
 }
 
@@ -217,14 +231,20 @@ func publishPods() map[string]corev1.PodSpec {
 		pods[source] = PublishJob(o).Spec.Template.Spec
 		pods[source+" with bex's image"] = variantsJob(o)
 	}
+	pods["a carrier's extract with bex's image"] = variantsJob(carrierOptions())
 	return pods
 }
 
 // Every step of every publish pod keeps the bex-build Job admission shape
 // (deploy/gitops/base/operator-workload-admission.yaml): emptyDir volumes
-// only, the pod user namespace, RuntimeDefault seccomp, and in each step a
-// context of its own that refuses privilege escalation and adds nothing.
+// only, the pod user namespace, and in each step a context of its own that
+// refuses privilege escalation, drops every capability and runs under
+// RuntimeDefault seccomp. The one capability any step adds is DAC_OVERRIDE,
+// on the steps that read files another user may own: the extract, whose root
+// otherwise fails on a file its site's owner keeps private (COPY --chown),
+// and the upload, which reads what a non-root extract staged.
 func TestEveryPublishStepIsRestricted(t *testing.T) {
+	steps := 0
 	for name, pod := range publishPods() {
 		t.Run(name, func(t *testing.T) {
 			for _, v := range pod.Volumes {
@@ -236,51 +256,33 @@ func TestEveryPublishStepIsRestricted(t *testing.T) {
 				t.Error("the pod lost its user namespace or RuntimeDefault seccomp")
 			}
 			for _, c := range append(slices.Clone(pod.InitContainers), pod.Containers...) {
+				steps++
+				var added []corev1.Capability
+				if c.Name == extractStep || c.Name == uploadStep {
+					added = []corev1.Capability{"DAC_OVERRIDE"}
+				}
 				sc := c.SecurityContext
-				if sc == nil || sc.AllowPrivilegeEscalation == nil || *sc.AllowPrivilegeEscalation {
+				if sc == nil || sc.AllowPrivilegeEscalation == nil || *sc.AllowPrivilegeEscalation || sc.Privileged != nil && *sc.Privileged {
 					t.Errorf("container %q does not refuse privilege escalation: %+v", c.Name, sc)
 					continue
 				}
-				if sc.Privileged != nil && *sc.Privileged || sc.Capabilities == nil || len(sc.Capabilities.Add) > 0 || len(sc.Capabilities.Drop) == 0 {
-					t.Errorf("container %q is privileged, adds capabilities or drops none: %+v", c.Name, sc)
+				if sc.Capabilities == nil || !slices.Equal(sc.Capabilities.Drop, []corev1.Capability{"ALL"}) || !slices.Equal(sc.Capabilities.Add, added) {
+					t.Errorf("container %q capabilities = %+v, want ALL dropped and %v added", c.Name, sc.Capabilities, added)
+				}
+				if sc.SeccompProfile == nil || sc.SeccompProfile.Type != corev1.SeccompProfileTypeRuntimeDefault {
+					t.Errorf("container %q seccomp = %+v, want RuntimeDefault", c.Name, sc.SeccompProfile)
+				}
+				// An image not bex's own runs as its own user, root or not.
+				if c.Image != testHelperImage && (sc.RunAsUser != nil || sc.RunAsGroup != nil || sc.RunAsNonRoot != nil) {
+					t.Errorf("container %q overrides its image's user: %+v", c.Name, sc)
 				}
 			}
 		})
 	}
-}
-
-// The steps that copy a site in an image not bex's own run as that image's
-// user and keep the three default capabilities the copy needs, whoever owns
-// the site's files: without CHOWN or FOWNER, cp -a run as root fails on
-// another user's file (COPY --chown), and without DAC_OVERRIDE neither it nor
-// aws-cli reads one only its owner may.
-func TestTheStepsThatCopyASiteKeepWhatACopyNeeds(t *testing.T) {
-	kept := []corev1.Capability{"CHOWN", "DAC_OVERRIDE", "FOWNER"}
-	steps := 0
-	for name, pod := range publishPods() {
-		for _, c := range append(slices.Clone(pod.InitContainers), pod.Containers...) {
-			if c.Image == testHelperImage || name == "purge" {
-				continue
-			}
-			steps++
-			sc := c.SecurityContext
-			if sc == nil || sc.Capabilities == nil {
-				t.Errorf("%s: container %q has no context of its own", name, c.Name)
-				continue
-			}
-			if sc.RunAsUser != nil || sc.RunAsGroup != nil || sc.RunAsNonRoot != nil {
-				t.Errorf("%s: container %q overrides its image's user: %+v", name, c.Name, sc)
-			}
-			drop := sc.Capabilities.Drop
-			if len(drop) != 11 || slices.Contains(drop, "ALL") || slices.ContainsFunc(kept, func(k corev1.Capability) bool { return slices.Contains(drop, k) }) {
-				t.Errorf("%s: container %q drops %v, want every default capability but %v", name, c.Name, drop, kept)
-			}
-		}
-	}
-	// extract, clone and fetch, each with its upload, then extract and clone
-	// before bex's steps.
-	if steps != 8 {
-		t.Errorf("checked %d steps, want 8", steps)
+	// The purge; extract, clone and fetch, each with its upload; extract
+	// before and beside bex's steps, and clone before them; the restore.
+	if steps != 1+3*2+3*3+1 {
+		t.Errorf("checked %d steps", steps)
 	}
 }
 
@@ -316,11 +318,9 @@ func TestTheUploadRunsBexsUploaderAsAWSCLIRan(t *testing.T) {
 	}
 	sc := upload.SecurityContext
 	if sc == nil || sc.RunAsUser == nil || *sc.RunAsUser != 0 || sc.AllowPrivilegeEscalation == nil || *sc.AllowPrivilegeEscalation ||
-		sc.ReadOnlyRootFilesystem == nil || !*sc.ReadOnlyRootFilesystem || sc.Capabilities == nil || len(sc.Capabilities.Add) != 0 {
-		t.Fatalf("upload security context = %+v, want root, no escalation, a read-only root, nothing added", sc)
-	}
-	if slices.Contains(sc.Capabilities.Drop, "DAC_OVERRIDE") || slices.Contains(sc.Capabilities.Drop, "ALL") || len(sc.Capabilities.Drop) != 13 {
-		t.Errorf("upload drops %v, want every default capability but DAC_OVERRIDE", sc.Capabilities.Drop)
+		sc.ReadOnlyRootFilesystem == nil || !*sc.ReadOnlyRootFilesystem || sc.Capabilities == nil ||
+		!slices.Equal(sc.Capabilities.Add, []corev1.Capability{"DAC_OVERRIDE"}) {
+		t.Fatalf("upload security context = %+v, want root, no escalation, a read-only root, DAC_OVERRIDE alone", sc)
 	}
 	if upload.TerminationMessagePolicy == corev1.TerminationMessageFallbackToLogsOnError {
 		t.Error("upload carries the credential and must not echo its logs")
@@ -347,16 +347,16 @@ func containerNames(cs []corev1.Container) []string {
 	return names
 }
 
-// With bex's image the extract is the pod's first container, beside the
-// steps it stages for, with no init container before them (w37/m1147): the
-// kubelet starts all three in the pass that starts the pod. It still runs
-// the tenant's image alone, with no credential, its stderr readable on a
-// failure, and the pod keeps the label signature admission selects it by.
+// With bex's image a static carrier's extract is the pod's first container,
+// beside the steps it stages for, with no init container before them
+// (w37/m1147): the kubelet starts all three in the pass that starts the pod.
+// It still runs the built image alone, with no credential, its stderr readable
+// on a failure, and the pod keeps the label signature admission selects it by.
 // It shares with the upload only the volume of FIFOs, bounded as small as
 // an emptyDir goes, and a Job of the earlier shape reads as staged the
 // same way, so neither replaces the other.
 func TestTheExtractRunsBesideTheStepsItStagesFor(t *testing.T) {
-	o := testOptions()
+	o := carrierOptions()
 	o.HelperImage, o.VerifyImage, o.PullSecret = testHelperImage, true, "bex-registry-pull"
 	job := PublishJob(o)
 	pod := job.Spec.Template.Spec
@@ -406,16 +406,16 @@ func TestTheExtractRunsBesideTheStepsItStagesFor(t *testing.T) {
 // the copy. A Job of either shape reads as staged by the extract, so
 // neither replaces the other.
 func TestTheExtractBesideTheUploadSignalsOnceTheCopySucceeded(t *testing.T) {
-	o := testOptions()
+	o := carrierOptions()
 	o.HelperImage = testHelperImage
 	job := PublishJob(o)
 	script := job.Spec.Template.Spec.Containers[0].Command[2]
-	for _, want := range []string{stagedForVariants, stagedForUpload, `cp $keep "$PUBLISH_PATH"/.`} {
+	for _, want := range []string{stagedForVariants, stagedForUpload, `cp -RP "$PUBLISH_PATH"/.`} {
 		if !strings.Contains(script, want) {
 			t.Errorf("extract script lacks %q:\n%s", want, script)
 		}
 	}
-	opened, copied := strings.Index(script, "exec 3>"), strings.Index(script, "cp $keep")
+	opened, copied := strings.Index(script, "exec 3>"), strings.Index(script, "cp -RP")
 	if opened < 0 || opened > strings.Index(script, "[ ! -d") || copied > strings.LastIndex(script, "printf k") {
 		t.Errorf("extract must open the FIFOs before anything it can fail at, and write Staged after the copy:\n%s", script)
 	}

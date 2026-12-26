@@ -62,6 +62,7 @@ jobs:
             /lego/operator/internal/execution/**
             /lego/operator/internal/httpclient/**
             /lego/operator/internal/identity/**
+            /lego/operator/internal/listedfile/**
             /lego/operator/internal/publish/**
             /lego/operator/internal/registry/**
             /lego/operator/internal/stagesignal/**
@@ -169,6 +170,7 @@ jobs:
             /lego/operator/internal/execution/**
             /lego/operator/internal/httpclient/**
             /lego/operator/internal/identity/**
+            /lego/operator/internal/listedfile/**
             /lego/operator/internal/publish/**
             /lego/operator/internal/registry/**
             /lego/operator/internal/stagesignal/**
@@ -348,6 +350,7 @@ jobs:
             /lego/operator/internal/execution/**
             /lego/operator/internal/httpclient/**
             /lego/operator/internal/identity/**
+            /lego/operator/internal/listedfile/**
             /lego/operator/internal/publish/**
             /lego/operator/internal/registry/**
             /lego/operator/internal/stagesignal/**

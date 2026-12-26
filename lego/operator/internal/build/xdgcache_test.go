@@ -785,7 +785,7 @@ func TestXDGBuildctlRunsACarriersCacheOnItsBuildStage(t *testing.T) {
 		_, k, _ := strings.Cut(export, "build-arg:BEX_DEPS_KEY=")
 		return strings.Fields(b)[0], strings.Fields(k)[0]
 	}
-	carrier := fmt.Sprintf(head, nativeStaticBuildAlias) + "RUN build\nFROM " + nativePreparerImage + "\nWORKDIR /opt/render/project/src\nCOPY --from=static-build /opt/bex/static-out/ /\n"
+	carrier := fmt.Sprintf(head, nativeStaticBuildAlias) + "RUN build\nFROM " + nativePreparerImage + "\nWORKDIR /opt/render/project/src\nCOPY --from=static-build /opt/bex/static-out/opt/render/project/src/ /opt/render/project/src/\n"
 	base, key := solves(carrier)
 	if base != nativeCommonBase {
 		t.Errorf("a carrier's cache runs on %q, want its build stage's base", base)

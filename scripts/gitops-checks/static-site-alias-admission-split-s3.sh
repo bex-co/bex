@@ -44,6 +44,7 @@ for required_operator_workload_guard in \
   "bex-kubeconfig" \
   "bex-ca" \
   "variables.target.metadata.name.startsWith('dskbak-')" \
+  "variables.target.metadata.name.startsWith('pub-')" \
   "variables.containerPolicy in variables.containerPolicyCaps" \
   "cap in variables.containerPolicyCaps[variables.containerPolicy]" \
   "o.uid == variables.podMetadata.?labels['app.bex.co/app-uid'].orValue('')" \
@@ -82,12 +83,15 @@ done
 # (the workload and day-to-day policies; the build Job policy admits a
 # projection of non-crown Secrets alone, the packed secret files a build reads,
 # w32/027), no policy admits the platform taint, and a host port is refused in
-# containers, init containers and ephemeral containers of all three.
+# containers, init containers and ephemeral containers of all three. The one
+# capability a static site's publish adds is pinned the same way, in the two
+# policies that judge its Job.
 for required_privilege_clause in \
   "2|v.projected.?sources.orValue([]).all(s, !has(s.secret) || !(s.secret.name in variables.crownSecrets))" \
   "1|v.projected.?sources.orValue([]).all(s, has(s.secret) && !(s.secret.name in variables.crownSecrets))" \
   "3|t.key != 'bex.co/platform'" \
-  "9|p.?hostPort.orValue(0) == 0"; do
+  "9|p.?hostPort.orValue(0) == 0" \
+  "2|c.?securityContext.?capabilities.?add.orValue([]) == ['DAC_OVERRIDE']).map(c, c.name)"; do
   clause_count="${required_privilege_clause%%|*}"
   clause_text="${required_privilege_clause#*|}"
   clause_found="$(grep -Fc "$clause_text" deploy/gitops/base/operator-workload-admission.yaml || true)"

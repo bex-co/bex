@@ -86,6 +86,7 @@ import (
 	"time"
 
 	"github.com/bex-co/bex/lego/operator/internal/identity"
+	"github.com/bex-co/bex/lego/operator/internal/listedfile"
 	"github.com/bex-co/bex/lego/operator/internal/stagesignal"
 	"github.com/bex-co/bex/lego/operator/internal/staticserver"
 )
@@ -219,7 +220,7 @@ func run(siteDir, outDir, stagingDir, prefix string, b *budget) error {
 	defer func() { _ = site.Close() }()
 	var manifest staticserver.Manifest
 	listed := true // whether the manifest lists every file
-	var large []string
+	var large []siteFile
 	// Every error is judged here, so the walk itself never fails.
 	_ = fs.WalkDir(site.FS(), ".", func(rel string, d fs.DirEntry, err error) error {
 		// An unreadable directory's files are left out, and so the
@@ -250,7 +251,7 @@ func run(siteDir, outDir, stagingDir, prefix string, b *budget) error {
 		}
 		manifest.AddFile(rel, info.Size())
 		if staticserver.Precompressed("/"+rel, info.Size()) {
-			large = append(large, rel)
+			large = append(large, siteFile{rel: rel, listed: info})
 		}
 		return nil
 	})
@@ -262,11 +263,19 @@ func run(siteDir, outDir, stagingDir, prefix string, b *budget) error {
 	return stopped
 }
 
-// encodeAll writes the variants of the site files at rels, encoders files at
-// a time, and lists each one written in manifest. A variant whose key under
-// variantPrefix the store cannot name is not written. The first error other
-// than errUnreadable stops them: no file starts after it, and it is returned.
-func encodeAll(site *os.Root, rels []string, variantPrefix, outDir, stagingDir string, b *budget,
+// siteFile is a regular file of the site, by its slash-separated path, as the
+// walk listed it.
+type siteFile struct {
+	rel    string
+	listed fs.FileInfo
+}
+
+// encodeAll writes the variants of large, the site's files that get them,
+// encoders files at a time, and lists each one written in manifest. A variant
+// whose key under variantPrefix the store cannot name is not written. The
+// first error other than errUnreadable stops them: no file starts after it,
+// and it is returned.
+func encodeAll(site *os.Root, large []siteFile, variantPrefix, outDir, stagingDir string, b *budget,
 	manifest *staticserver.Manifest) error {
 	var mu sync.Mutex
 	var stopped error
@@ -275,25 +284,25 @@ func encodeAll(site *os.Root, rels []string, variantPrefix, outDir, stagingDir s
 		defer mu.Unlock()
 		return stopped != nil
 	}
-	files := make(chan string)
+	files := make(chan siteFile)
 	var wg sync.WaitGroup
 	for range encoders {
 		wg.Go(func() {
-			for rel := range files {
+			for f := range files {
 				for _, coding := range staticserver.VariantCodings {
 					if halted() {
 						break
 					}
-					if identity.StaticKeyFault(variantPrefix+staticserver.VariantPath(coding, rel)) != "" {
+					if identity.StaticKeyFault(variantPrefix+staticserver.VariantPath(coding, f.rel)) != "" {
 						continue
 					}
-					n, err := writeVariant(site, rel, coding, outDir, stagingDir, b)
+					n, err := writeVariant(site, f, coding, outDir, stagingDir, b)
 					if errors.Is(err, errUnreadable) {
 						break
 					}
 					mu.Lock()
 					if err == nil {
-						manifest.AddVariant(coding, rel, n)
+						manifest.AddVariant(coding, f.rel, n)
 					} else if stopped == nil {
 						stopped = err
 					}
@@ -302,40 +311,37 @@ func encodeAll(site *os.Root, rels []string, variantPrefix, outDir, stagingDir s
 			}
 		})
 	}
-	for _, rel := range rels {
+	for _, f := range large {
 		if halted() {
 			break
 		}
-		files <- rel
+		files <- f
 	}
 	close(files)
 	wg.Wait()
 	return stopped
 }
 
-// errUnreadable is a site file that cannot be opened as a regular file: it
-// gets no variant, and the step goes on to the next.
+// errUnreadable is a site file that cannot be opened as the regular file the
+// walk listed: it gets no variant, and the step goes on to the next.
 var errUnreadable = errors.New("not a readable regular file")
 
-// writeVariant encodes the site file at rel in coding and moves the result to
+// writeVariant encodes the site file f in coding and moves the result to
 // its place under outDir, and returns its size. Any other failure than
 // errUnreadable leaves nothing behind and stops the variants.
-func writeVariant(site *os.Root, rel, coding, outDir, stagingDir string, b *budget) (int64, error) {
-	src, err := site.Open(rel)
+func writeVariant(site *os.Root, f siteFile, coding, outDir, stagingDir string, b *budget) (int64, error) {
+	src, err := listedfile.Open(site, f.rel, f.listed)
 	if err != nil {
 		return 0, fmt.Errorf("%w: %v", errUnreadable, err)
 	}
 	defer func() { _ = src.Close() }()
-	if info, err := src.Stat(); err != nil || !info.Mode().IsRegular() {
-		return 0, errUnreadable
-	}
 	var written int64
-	final := filepath.Join(outDir, filepath.FromSlash(staticserver.VariantPath(coding, rel)))
+	final := filepath.Join(outDir, filepath.FromSlash(staticserver.VariantPath(coding, f.rel)))
 	err = place(final, stagingDir, func(w io.Writer) error {
 		dst := &budgetWriter{w: w, b: b}
 		defer func() { written = dst.written }()
 		if err := staticserver.EncodeVariant(dst, &deadlineReader{r: src, deadline: b.deadline}, coding); err != nil {
-			return fmt.Errorf("%s variant of %s: %w", coding, rel, err)
+			return fmt.Errorf("%s variant of %s: %w", coding, f.rel, err)
 		}
 		return nil
 	})

@@ -58,6 +58,8 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/aws-sdk-go-v2/service/s3/types"
 	"golang.org/x/sync/errgroup"
+
+	"github.com/bex-co/bex/lego/operator/internal/listedfile"
 )
 
 // The phase's environment, set by the operator (internal/build). Paths are
@@ -485,7 +487,7 @@ func xdgOutcome(ctx context.Context, s *store, cfg Config) (string, int64) {
 // markerBytes is the byte count the skipped marker holds, 0 when it holds
 // none: the digits of its first 20 bytes.
 func markerBytes(root *os.Root, listed fs.FileInfo) int64 {
-	f, err := openListed(root, xdgSkippedName, listed)
+	f, err := listedfile.Open(root, xdgSkippedName, listed)
 	if err != nil {
 		return 0
 	}
@@ -503,25 +505,6 @@ func markerBytes(root *os.Root, listed fs.FileInfo) int64 {
 		return 0
 	}
 	return bytes
-}
-
-// errNotListed is a file that is no longer the regular file listed.
-var errNotListed = errors.New("not the regular file listed")
-
-// openListed opens name in dir as the regular file listed, or not at all. The
-// open neither blocks nor leaves dir, and what it opened must be the very
-// file listed, so a link, FIFO or other file swapped in after the listing is
-// refused rather than read.
-func openListed(dir *os.Root, name string, listed fs.FileInfo) (*os.File, error) {
-	f, err := dir.OpenFile(name, os.O_RDONLY|syscall.O_NONBLOCK, 0)
-	if err != nil {
-		return nil, err
-	}
-	if info, err := f.Stat(); err != nil || !info.Mode().IsRegular() || !os.SameFile(info, listed) {
-		_ = f.Close()
-		return nil, errNotListed
-	}
-	return f, nil
 }
 
 // store is the S3 bucket the caches go to, with the phase's request bound.
@@ -591,10 +574,10 @@ func (s *store) remove(ctx context.Context, key string) error {
 }
 
 // upload stores name in dir as key: the regular file listed, read through the
-// descriptor openListed returned, exactly its listed size. A file that grew
+// descriptor listedfile.Open returned, exactly its listed size. A file that grew
 // since is stored as listed; one that shrank fails the request.
 func (s *store) upload(ctx context.Context, dir *os.Root, name string, listed fs.FileInfo, key string) error {
-	f, err := openListed(dir, name, listed)
+	f, err := listedfile.Open(dir, name, listed)
 	if err != nil {
 		return err
 	}

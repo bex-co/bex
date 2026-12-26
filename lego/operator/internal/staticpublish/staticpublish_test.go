@@ -456,6 +456,52 @@ func TestUploadLeavesOutWhatHoldsNothingToStoreAndListsIt(t *testing.T) {
 	}
 }
 
+// A file of the site that is not the one the walk listed any more, here once
+// the store is asked what it holds, is never stored and fails the upload: a
+// FIFO no one writes, which must not hold it, another regular file, or a link
+// to one. What the walk listed and still finds is stored as ever.
+func TestUploadStoresNoFileSwappedInAfterTheListing(t *testing.T) {
+	for name, swap := range map[string]func(path string) error{
+		"a FIFO no one writes": func(p string) error { return syscall.Mkfifo(p, 0o644) },
+		"another regular file": func(p string) error { return os.WriteFile(p, []byte("swapped"), 0o644) },
+		"a link to another":    func(p string) error { return os.Symlink("index.html", p) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			store, server := newFakeStore(t)
+			site := writeTree(t, map[string]string{"index.html": "ok", "page.html": "listed!"})
+			page := filepath.Join(site, "page.html")
+			store.fail = func(op, _ string) bool {
+				if op == "LIST" {
+					// Moved, not removed: a new file could be given its inode.
+					if err := errors.Join(os.Rename(page, filepath.Join(t.TempDir(), "page")), swap(page)); err != nil {
+						t.Error(err)
+					}
+				}
+				return false
+			}
+			done := make(chan int, 1)
+			go func() {
+				code, _ := runPublish(t, server.URL, "upload", "-prefix", sitePrefix, "-site", site)
+				done <- code
+			}()
+			select {
+			case code := <-done:
+				if code != 1 {
+					t.Errorf("upload = %d, want 1", code)
+				}
+			case <-time.After(20 * time.Second):
+				if w, err := os.OpenFile(page, os.O_WRONLY|syscall.O_NONBLOCK, 0); err == nil {
+					_ = w.Close()
+				}
+				t.Fatal("the upload waited on a file swapped in")
+			}
+			if o := store.object(sitePrefix + "page.html"); o != nil {
+				t.Errorf("stored page.html as %q, which the walk did not list", o.body)
+			}
+		})
+	}
+}
+
 // A site the store refuses fails the upload with exit 1 and nothing on its
 // termination log, whatever it left out, so the deploy still closes in the
 // upload's platform-fault sentence (publish.stepFailureFallback).
@@ -798,7 +844,7 @@ func TestThePublishJobsStepsRunAgainstTheStore(t *testing.T) {
 	store, server := newFakeStore(t)
 	o := publish.Options{
 		Image: "zot.bex-registry.svc:5000/web:gen-3", PublishPath: "dist", AppID: "web", AppUID: "uid-web",
-		Workspace: "tea-x", Revision: "rev-3", Namespace: "bex-build", HelperImage: "ghcr.io/bex-co/bex:test",
+		Workspace: "tea-x", Revision: "rev-3", Namespace: "bex-build", HelperImage: "ghcr.io/bex-co/bex:test", Carrier: true,
 		Store: publish.Store{Bucket: "bex-static", Endpoint: "https://s3.example.invalid", Secret: "bex-static-publish-s3"},
 	}
 	// The built image's publish directory, which the extract beside the

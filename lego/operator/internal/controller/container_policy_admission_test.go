@@ -721,6 +721,16 @@ var _ = Describe("Application container policy admission", func() {
 			Expect(operator.Create(ctx, admissionFreshWorkload(shape.job), client.DryRunAll)).To(Succeed(), "operator's "+shape.name)
 			Expect(shapeAuthor.Create(ctx, admissionFreshWorkload(shape.job), client.DryRunAll)).To(Succeed(), shape.name+" from another author")
 			expectEveryStepSaysNoEscalation(shape.job, shape.name)
+			expectSiteReadersAlone(shape.job, shape.name, func(job client.Object) error {
+				return shapeAuthor.Create(ctx, job, client.DryRunAll)
+			}, expectShapeDenied)
+			// The same Job where builds share the App's namespace, which the
+			// operator's own policy judges.
+			shared := shape.job.DeepCopy()
+			shared.Namespace = workspace
+			expectSiteReadersAlone(shared, shape.name+" in the App's namespace", func(job client.Object) error {
+				return operator.Create(ctx, job, client.DryRunAll)
+			}, expectDenied)
 		}
 		// The projection may carry Secrets alone: a ServiceAccount token or the
 		// downward API would reach past the disabled token automount. The
@@ -1017,6 +1027,49 @@ func admissionBuildJobShapes(base build.Options) []admissionBuildJobShape {
 	}
 }
 
+// expectSiteReadersAlone holds job's steps to the capabilities a publish may
+// add, as create admits them: a step that reads files another user may own
+// (the extract, the upload) adds DAC_OVERRIDE alone, once it drops ALL, and no
+// other step adds anything.
+func expectSiteReadersAlone(job *batchv1.Job, scenario string, create func(client.Object) error, expectDenied func(error, string)) {
+	GinkgoHelper()
+	Expect(create(admissionFreshWorkload(job))).To(Succeed(), scenario)
+	all := []corev1.Capability{"ALL"}
+	for _, mutation := range []struct {
+		name      string
+		reader    bool // the steps that add DAC_OVERRIDE, or those that do not
+		drop, add []corev1.Capability
+		admitted  bool
+	}{
+		{"nothing added", true, all, nil, true},
+		{"a second capability", true, all, []corev1.Capability{"DAC_OVERRIDE", "CHOWN"}, false},
+		{"another capability", true, all, []corev1.Capability{"SYS_ADMIN"}, false},
+		{"DAC_OVERRIDE and not ALL dropped", true, []corev1.Capability{"NET_RAW"}, []corev1.Capability{"DAC_OVERRIDE"}, false},
+		{"DAC_OVERRIDE on a step that reads its own files", false, all, []corev1.Capability{"DAC_OVERRIDE"}, false},
+	} {
+		changed := admissionFreshWorkload(job)
+		pod := &admissionPodTemplate(changed).Spec
+		var steps []string
+		for _, containers := range [][]corev1.Container{pod.InitContainers, pod.Containers} {
+			for i := range containers {
+				if caps := containers[i].SecurityContext.Capabilities; (len(caps.Add) > 0) == mutation.reader {
+					caps.Drop, caps.Add = mutation.drop, mutation.add
+					steps = append(steps, containers[i].Name)
+				}
+			}
+		}
+		if len(steps) == 0 {
+			continue // no step of this Job is of that kind
+		}
+		label := fmt.Sprintf("%s: %v with %s", scenario, steps, mutation.name)
+		if mutation.admitted {
+			Expect(create(changed)).To(Succeed(), label)
+		} else {
+			expectDenied(create(changed), label)
+		}
+	}
+}
+
 // admissionPublishJobShape is one Job the static-site publish plane dispatches.
 type admissionPublishJobShape struct {
 	name string
@@ -1024,8 +1077,9 @@ type admissionPublishJobShape struct {
 }
 
 // admissionPublishJobShapes covers every source a publish stages a site from
-// (the built image, a clone, a retained publication), each with bex's own
-// image and with aws-cli alone, and the purge.
+// (the built image, a static carrier or not, a clone, a retained
+// publication), each with bex's own image and with aws-cli alone, and the
+// purge.
 func admissionPublishJobShapes(namespace, workspace string) []admissionPublishJobShape {
 	base := publish.Options{
 		AppID: "site", AppUID: "uid-site", Workspace: workspace, AppNamespace: workspace, Namespace: namespace, Revision: "rev-2", PublishPath: "out",
@@ -1033,6 +1087,8 @@ func admissionPublishJobShapes(namespace, workspace string) []admissionPublishJo
 	}
 	built, cloned, retained := base, base, base
 	built.Image, built.PullSecret, built.VerifyImage = "zot.bex-registry.svc:5000/site:gen-2", "bex-registry-pull", true
+	carrier := built
+	carrier.Carrier = true
 	cloned.Repo, cloned.CloneSecret = "https://github.com/bex-co/site", "site-clone"
 	retained.SourcePrefix = workspace + "/site/rev-1/"
 	withHelper := func(o publish.Options) *batchv1.Job {
@@ -1041,6 +1097,7 @@ func admissionPublishJobShapes(namespace, workspace string) []admissionPublishJo
 	}
 	return []admissionPublishJobShape{
 		{"publish of a built image", withHelper(built)},
+		{"publish of a static carrier", withHelper(carrier)},
 		{"publish of a clone", withHelper(cloned)},
 		{"restore of a retained publication", withHelper(retained)},
 		{"publish of a built image with aws-cli", publish.PublishJob(built)},

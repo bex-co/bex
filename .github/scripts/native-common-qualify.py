@@ -133,8 +133,9 @@ SOURCE_PACKAGES = (
     "operator/cmd/native-init", "operator/internal/cachesave", "operator/internal/cachesave/cachesavetest",
     "operator/internal/execution", "operator/internal/execution/executiontest",
     "operator/internal/execution/githubtest",
-    "operator/internal/httpclient", "operator/internal/identity", "operator/internal/publish",
-    "operator/internal/registry", "operator/internal/stagesignal", "types/deploybudgets", "types/ecr",
+    "operator/internal/httpclient", "operator/internal/identity", "operator/internal/listedfile",
+    "operator/internal/publish", "operator/internal/registry", "operator/internal/stagesignal",
+    "types/deploybudgets", "types/ecr",
     "types/imageplatform", "types/k8sname", "types/netutil", "types/registrylogin", "types/renderlog",
     "types/toolchains", "types/v1alpha1",
 )

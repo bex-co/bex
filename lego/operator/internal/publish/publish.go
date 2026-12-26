@@ -90,13 +90,13 @@ const outMount = "/out"
 const extractStep = "extract"
 
 // The staging step beside the steps it stages for (w37/m1147,
-// docs/ADR029-static-sites.md § The staging step beside the upload): with o.HelperImage, extract
-// is the publish pod's first container, not an init container before them,
-// since the kubelet starts the next step only once it has noticed the one
-// before it end, about a second later on production. variants and upload
-// each make a FIFO in stagedVolume and wait on it (stagesignal), and extract
-// writes to every one once the site is staged. The volume holds only those
-// FIFOs, never the site.
+// docs/ADR029-static-sites.md § The staging step beside the upload): with
+// o.HelperImage and an o.Carrier image, extract is the publish pod's first
+// container, not an init container before them, since the kubelet starts the
+// next step only once it has noticed the one before it end, about a second
+// later on production. variants and upload each make a FIFO in stagedVolume
+// and wait on it (stagesignal), and extract writes to every one once the site
+// is staged. The volume holds only those FIFOs, never the site.
 const (
 	stagedVolume        = "staged"
 	stagedMount         = "/staged"
@@ -206,6 +206,10 @@ type Options struct {
 	// It is set only when tenant signing is enabled; direct-clone publish does not
 	// execute a tenant image and leaves it false.
 	VerifyImage bool
+	// Carrier says that Image is a static carrier (build.BuiltStaticCarrier),
+	// whose shell and cp are bex's own: only its extract runs beside the
+	// upload (stageBeside). Any other image runs its extract before it.
+	Carrier bool
 	// AWSCLIImage overrides the uploader image used without HelperImage
 	// (tests / air-gapped).
 	AWSCLIImage string
@@ -832,10 +836,11 @@ func validate(o Options) error {
 // Step "extract" runs the built image and copies PublishPath's contents into a
 // shared emptyDir (PublishPath is passed via env, never interpolated into the
 // shell string, so a hostile spec.publishPath can't inject): an init
-// container, or with o.HelperImage the pod's first container, beside the two
-// steps that wait for its signal before they read the site (stageBeside,
-// w37/m1147). With o.HelperImage set, container "variants" writes the large
-// compressible files' variants into a second emptyDir while container
+// container, or with o.HelperImage and an o.Carrier image the pod's first
+// container, beside the two steps that wait for its signal before they read
+// the site (stageBeside, w37/m1147). With o.HelperImage set, container
+// "variants" writes the large compressible files' variants into a second
+// emptyDir while container
 // "upload" runs bex's PublishBinary beside it, which stores the site under
 // <appID>/<revision>/, removing any other key there (the revision prefix is exclusively this
 // publish's, so that only prunes a re-publish of the same revision), then,
@@ -895,7 +900,7 @@ func PublishJob(o Options) *batchv1.Job {
 				},
 			}}}
 		default:
-			stage = extractContainer(o, o.HelperImage != "")
+			stage = extractContainer(o, o.stagesBeside())
 			// The extract step pulls o.Image (the just-built Zot image):
 			// authenticate it under an auth-enabled registry (w7/m8). Clone
 			// mode pulls only public platform images, so it carries no pull
@@ -950,7 +955,7 @@ func stagedPod(o Options, awsImage string, uploadEnv []corev1.EnvVar, stage core
 		VolumeMounts: []corev1.VolumeMount{
 			{Name: outVolume, MountPath: outMount, ReadOnly: true},
 		},
-		SecurityContext: siteSecurityContext(),
+		SecurityContext: readAnyFile(execution.RestrictedContainerSecurityContext()),
 		Resources:       modestResources(),
 	}
 	podSpec := corev1.PodSpec{
@@ -967,11 +972,18 @@ func stagedPod(o Options, awsImage string, uploadEnv []corev1.EnvVar, stage core
 	}
 	if o.HelperImage != "" {
 		addVariantsStep(&podSpec, o)
-		if stage.Name == extractStep {
+		if o.stagesBeside() {
 			stageBeside(&podSpec)
 		}
 	}
 	return podSpec
+}
+
+// stagesBeside reports whether o's extract runs beside the upload. The upload
+// holds the store's credential, so only an image whose programs are bex's own
+// may run while it does.
+func (o Options) stagesBeside() bool {
+	return o.HelperImage != "" && o.Carrier
 }
 
 // stageBeside makes the staging step the pod's first container, beside
@@ -982,8 +994,9 @@ func stagedPod(o Options, awsImage string, uploadEnv []corev1.EnvVar, stage core
 // staging step that fails, or is killed mid-copy, closes the FIFOs without
 // it: both exit stagesignal.NotStagedExit with nothing stored or encoded,
 // and the pod fails under the staging step's name (failedContainerDetail).
-// The staging step still runs alone with the tenant's image, never beside
-// the store credential, and the FIFOs are all it shares with the upload.
+// The staging step holds no credential and runs a carrier's own shell and cp
+// (stagesBeside), and beside the site the FIFOs are all it shares with the
+// upload.
 func stageBeside(pod *corev1.PodSpec) {
 	pod.Volumes = append(pod.Volumes, corev1.Volume{
 		Name:         stagedVolume,
@@ -1042,7 +1055,7 @@ func addVariantsStep(pod *corev1.PodSpec, o Options) {
 		"-prefix", o.Prefix(), "-site", outMount, "-variants", variantsTree, "-variants-running", variantsRunning,
 		"-termination-log", "/dev/termination-log"}
 	upload.Args = nil
-	upload.SecurityContext = uploadSecurityContext()
+	upload.SecurityContext = readAnyFile(helperSecurityContext())
 	upload.VolumeMounts = append(upload.VolumeMounts, corev1.VolumeMount{Name: variantsVolume, MountPath: variantsMount, ReadOnly: true})
 	limit := upload.Resources.Limits[corev1.ResourceEphemeralStorage]
 	limit.Add(resource.MustParse(variantsEmptyDirLimit))
@@ -1062,14 +1075,8 @@ func addVariantsStep(pod *corev1.PodSpec, o Options) {
 		},
 		// Root in the pod's user namespace with no capability reads what the
 		// staging step wrote as root, as the upload does, and nothing more.
-		SecurityContext: &corev1.SecurityContext{
-			RunAsUser:                new(int64(0)),
-			RunAsGroup:               new(int64(0)),
-			AllowPrivilegeEscalation: new(false),
-			ReadOnlyRootFilesystem:   new(true),
-			Capabilities:             &corev1.Capabilities{Drop: []corev1.Capability{"ALL"}},
-		},
-		Resources: variantsResources(),
+		SecurityContext: helperSecurityContext(),
+		Resources:       variantsResources(),
 	}}, pod.Containers...)
 }
 
@@ -1117,45 +1124,24 @@ const uploadStep = "upload"
 // restoreEmptyDirLimit bounds the volume a restore carries and never uses.
 const restoreEmptyDirLimit = "16Mi"
 
-// uploadSecurityContext is the context PublishBinary stores the site in: root
-// in the pod's user namespace, as aws-cli ran, with a read-only root
-// filesystem and every default capability dropped but DAC_OVERRIDE. That one
-// reads what the staging step left whatever its owner and mode, as aws-cli
-// read it, so a site that published before w37/m1138 publishes now.
-func uploadSecurityContext() *corev1.SecurityContext {
-	return &corev1.SecurityContext{
-		RunAsUser:                new(int64(0)),
-		RunAsGroup:               new(int64(0)),
-		AllowPrivilegeEscalation: new(false),
-		ReadOnlyRootFilesystem:   new(true),
-		Capabilities:             keepCapabilities("DAC_OVERRIDE"),
-	}
+// helperSecurityContext is the context bex's own binaries read the staged site
+// in: root in the pod's user namespace, as aws-cli ran, with no capability
+// and a read-only root filesystem.
+func helperSecurityContext() *corev1.SecurityContext {
+	sc := execution.RestrictedContainerSecurityContext()
+	sc.RunAsUser, sc.RunAsGroup = new(int64(0)), new(int64(0))
+	sc.ReadOnlyRootFilesystem = new(true)
+	return sc
 }
 
-// siteSecurityContext is the context of the steps that run a shell or CLI
-// from an image not bex's own: extract, clone, fetch and aws-cli's upload.
-// None may gain privileges past those it starts with, and each keeps only
-// the default capabilities that copying a site needs whatever its files'
-// owners and modes: CHOWN and FOWNER, without which cp -a run as root fails
-// on a file another user owns, and DAC_OVERRIDE, which reads it. The user is
-// the image's own, which for extract is the tenant's to name; one that is
-// not root holds no capability at all.
-func siteSecurityContext() *corev1.SecurityContext {
-	return &corev1.SecurityContext{
-		AllowPrivilegeEscalation: new(false),
-		Capabilities:             keepCapabilities("CHOWN", "DAC_OVERRIDE", "FOWNER"),
-	}
-}
-
-// keepCapabilities drops every capability a container runtime grants by
-// default but kept. The dropped ones are named, not ALL with kept added back:
-// bex-build-job-shape admits no added capability.
-func keepCapabilities(kept ...corev1.Capability) *corev1.Capabilities {
-	drop := []corev1.Capability{
-		"AUDIT_WRITE", "CHOWN", "DAC_OVERRIDE", "FOWNER", "FSETID", "KILL", "MKNOD",
-		"NET_BIND_SERVICE", "NET_RAW", "SETFCAP", "SETGID", "SETPCAP", "SETUID", "SYS_CHROOT",
-	}
-	return &corev1.Capabilities{Drop: slices.DeleteFunc(drop, func(c corev1.Capability) bool { return slices.Contains(kept, c) })}
+// readAnyFile gives sc the one capability a step that reads files it did not
+// write needs, DAC_OVERRIDE: root then reads a file whatever its owner and
+// mode. The built image's site may hold another user's private files, and so
+// may what a non-root extract staged. bex-build-job-shape admits it on
+// exactly the steps that call this, extract and upload.
+func readAnyFile(sc *corev1.SecurityContext) *corev1.SecurityContext {
+	sc.Capabilities.Add = []corev1.Capability{"DAC_OVERRIDE"}
+	return sc
 }
 
 // fetchContainer stages a retained publication (w4/m197): download the
@@ -1185,7 +1171,7 @@ aws s3 sync "$SOURCE_URI" ` + outMount + ` --endpoint-url "$ENDPOINT" --no-progr
 		VolumeMounts: []corev1.VolumeMount{
 			{Name: outVolume, MountPath: outMount},
 		},
-		SecurityContext: siteSecurityContext(),
+		SecurityContext: execution.RestrictedContainerSecurityContext(),
 		Resources:       modestResources(),
 	}
 }
@@ -1195,12 +1181,12 @@ aws s3 sync "$SOURCE_URI" ` + outMount + ` --endpoint-url "$ENDPOINT" --no-progr
 // via env (not the command string) so a hostile spec.publishPath can't inject
 // shell. The trailing /. copies contents, not the dir itself.
 //
-// cp -a also gives the volume's own directory PublishPath's times, owner and
-// mode, which only root may set there. For an image whose USER is another,
-// GNU cp (Debian) fails on that and busybox's (Alpine) goes on, so that user
-// copies with -RP, which sets nothing on a directory it did not make; the
-// files it makes are its own under either. Root keeps -a: the owners and
-// modes it copies decide which files the variants step can read.
+// cp -RP copies the tree with its links as links and sets nothing on a
+// directory it did not make, and every copy belongs to the step's own user,
+// whose files bex's steps can then read. The store keeps no owner, mode or
+// time, which cp -a would copy too: as root that takes CHOWN and FOWNER for
+// another user's file, and GNU cp (Debian) fails for an image whose USER is
+// not root, who may not set the volume's own times.
 //
 // A directory the build left no such path for fails in Render's sentence
 // (w8/395): a native build checks it first (w8/291), so this is the backstop
@@ -1226,8 +1212,7 @@ func extractContainer(o Options, beside bool) corev1.Container {
 		script += stagesignal.Open(signals)
 	}
 	script += `if [ ! -d "$PUBLISH_PATH" ]; then printf '` + renderlog.MissingPublishDirectoryHead + `%s` + renderlog.MissingPublishDirectoryEnd + `\n' "$PUBLISH_PATH" > /dev/termination-log; exit ` + strconv.Itoa(missingDirectoryExit) + `; fi
-keep=-a; [ "$(id -u)" = 0 ] || keep=-RP
-cp $keep "$PUBLISH_PATH"/. ` + outMount + `/
+cp -RP "$PUBLISH_PATH"/. ` + outMount + `/
 ! command -v find >/dev/null 2>&1 || ` + execution.PruneGitMetadata(outMount+"/")
 	mounts := []corev1.VolumeMount{{Name: outVolume, MountPath: outMount}}
 	if beside {
@@ -1240,7 +1225,7 @@ cp $keep "$PUBLISH_PATH"/. ` + outMount + `/
 		Command:                  []string{"sh", "-c", script},
 		Env:                      []corev1.EnvVar{{Name: "PUBLISH_PATH", Value: o.PublishPath}},
 		VolumeMounts:             mounts,
-		SecurityContext:          siteSecurityContext(),
+		SecurityContext:          readAnyFile(execution.RestrictedContainerSecurityContext()),
 		Resources:                modestResources(),
 		TerminationMessagePolicy: extractTerminationPolicy,
 	}
@@ -1366,7 +1351,7 @@ if [ -n "${GIT_AUTH_TOKEN:-}" ]; then set -- "$@" -c ` + execution.GitHubCredent
 git "$@" fetch -q --depth 1 origin -- "$REF" || ` + failUserSource + ` "could not fetch \"$REF\" from this service's repository — check that the branch or commit exists and that bex still has access to the repo"
 ` + directCheckout + directSubmodules + cloneDirectoryChecks + `
 ` + execution.PruneGitMetadata(".") + ` || fail $? "could not leave the repository's git metadata out of the upload"
-cp -a . ` + outMount + `/ || fail $? "the publish directory \"$SRC_DIR\" exists but its contents could not be staged for upload"`
+cp -RP . ` + outMount + `/ || fail $? "the publish directory \"$SRC_DIR\" exists but its contents could not be staged for upload"`
 	env := []corev1.EnvVar{
 		{Name: "REPO", Value: o.Repo},
 		{Name: "REF", Value: ref},
@@ -1399,7 +1384,7 @@ cp -a . ` + outMount + `/ || fail $? "the publish directory \"$SRC_DIR\" exists 
 		VolumeMounts: []corev1.VolumeMount{
 			{Name: outVolume, MountPath: outMount},
 		},
-		SecurityContext: siteSecurityContext(),
+		SecurityContext: execution.RestrictedContainerSecurityContext(),
 		Resources:       modestResources(),
 	}
 }

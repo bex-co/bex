@@ -87,6 +87,20 @@ spec:
          variables.target.metadata.name.startsWith('dskrst-'))
     - name: diskSnapshotCaps
       expression: "['DAC_OVERRIDE', 'CHOWN', 'FOWNER']"
+    # The containers of a static site's publish Job that read files they did
+    # not write, whatever their owner and mode (internal/publish readAnyFile):
+    # each drops ALL and adds DAC_OVERRIDE alone. The Job runs outside the
+    # execution boundary only where builds share the App's namespace
+    # (BEX_BUILD_NAMESPACE unset); bex-build-job-shape has the same rule.
+    - name: siteReaders
+      expression: >-
+        request.resource.resource == 'jobs' &&
+        variables.target.metadata.name.startsWith('pub-') &&
+        variables.podMetadata.?labels['app.bex.co/component'].orValue('') == 'publish' ?
+        (variables.pod.containers + variables.pod.?initContainers.orValue([])).filter(c,
+          c.name in ['extract', 'upload'] &&
+          c.?securityContext.?capabilities.?drop.orValue([]) == ['ALL'] &&
+          c.?securityContext.?capabilities.?add.orValue([]) == ['DAC_OVERRIDE']).map(c, c.name) : []
     # Each persisted policy's exact added set: image-v1 (ADR089 D2) and
     # render-v1, Render's measured runtime set (ADR089 § Privilege slice
     # decisions, w6/m149). Mirrors appv1alpha1.ContainerPolicyCapabilities;
@@ -300,7 +314,8 @@ spec:
     # Outside the execution boundary (tenant hosting + legacy bootstrap), every
     # container is restricted: no added capabilities, its own explicit
     # no-escalation, RuntimeDefault seccomp at the container or pod level. Disk
-    # snapshots and restores retain their DAC-bypass set. App
+    # snapshots and restores retain their DAC-bypass set, and a static site's
+    # publish the one capability it reads the site with (siteReaders). App
     # image-v1/render-v1 workloads additionally require drop ALL and effective
     # RuntimeDefault seccomp (render-v1 may instead run its own Localhost
     # profile, w6/m150); init containers never inherit either exception.
@@ -321,7 +336,7 @@ spec:
                 c.?securityContext.?capabilities.?add.orValue([]).size() == 0)) :
             variables.diskSnapshotVolumeWorkload ?
              c.?securityContext.?capabilities.?add.orValue([]).all(cap, cap in variables.diskSnapshotCaps) :
-             c.?securityContext.?capabilities.?add.orValue([]).size() == 0) &&
+             (c.name in variables.siteReaders || c.?securityContext.?capabilities.?add.orValue([]).size() == 0)) &&
            (c.?securityContext.?seccompProfile.?type.orValue(
               variables.pod.?securityContext.?seccompProfile.?type.orValue('')) == 'RuntimeDefault' ||
             (variables.imageCompatibilityWorkload && c.name in ['app', 'predeploy'] &&
@@ -339,11 +354,12 @@ spec:
              c.?securityContext.?allowPrivilegeEscalation.orValue(true) == false &&
              c.?securityContext.?readOnlyRootFilesystem.orValue(false) == true &&
              c.?securityContext.?capabilities.?add.orValue([]).all(cap, cap == 'CHOWN')) ||
+            c.name in variables.siteReaders ||
             c.?securityContext.?capabilities.?add.orValue([]).size() == 0) &&
            c.?securityContext.?seccompProfile.?type.orValue(
              variables.pod.?securityContext.?seccompProfile.?type.orValue('')) == 'RuntimeDefault')))
       reason: Forbidden
-      message: operator-authored containers outside the execution boundary must be restricted (allowPrivilegeEscalation set to false, RuntimeDefault seccomp; only App-owned image-v1/render-v1 workloads and disk snapshot/restore Jobs may add their bounded capability sets)
+      message: operator-authored containers outside the execution boundary must be restricted (allowPrivilegeEscalation set to false, RuntimeDefault seccomp; only App-owned image-v1/render-v1 workloads, disk snapshot/restore Jobs and a static site's publish Job may add their bounded capability sets)
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding
@@ -736,8 +752,10 @@ spec:
 # container split where only the `buildkit` container may be powerful — and only
 # with the exact capability set lego/operator/internal/build/build.go mints —
 # while every other container (clone, cache-restore, native-preparer, push,
-# sign) is restricted. Fail-closed on purpose: a legitimate template change
-# (new volume type, new capability) must update this policy in the same commit.
+# sign) is restricted, adding nothing but the DAC_OVERRIDE a static site's
+# publish reads files with (siteReaders). Fail-closed on purpose: a legitimate
+# template change (new volume type, new capability) must update this policy in
+# the same commit.
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:
@@ -760,6 +778,15 @@ spec:
       expression: object.spec.template.spec
     - name: crownSecrets
       expression: "['bex-kubeconfig', 'bex-ca', 'bex-etcd', 'bex-proxy', 'bex-sa']"
+    # The containers of a static site's publish Job that read files they did
+    # not write, whatever their owner and mode (internal/publish readAnyFile):
+    # each drops ALL and adds DAC_OVERRIDE alone.
+    - name: siteReaders
+      expression: >-
+        (variables.pod.containers + variables.pod.?initContainers.orValue([])).filter(c,
+          c.name in ['extract', 'upload'] &&
+          c.?securityContext.?capabilities.?drop.orValue([]) == ['ALL'] &&
+          c.?securityContext.?capabilities.?add.orValue([]) == ['DAC_OVERRIDE']).map(c, c.name)
     # The exact capability set build.go grants the buildkit container, confined
     # to the pod user namespace (hostUsers=false).
     - name: buildkitCaps
@@ -817,7 +844,7 @@ spec:
             (!c.?securityContext.?privileged.orValue(false) &&
              c.?securityContext.?allowPrivilegeEscalation.orValue(true) == false &&
              c.?securityContext.?procMount.orValue('Default') != 'Unmasked' &&
-             c.?securityContext.?capabilities.?add.orValue([]).size() == 0 &&
+             (c.name in variables.siteReaders || c.?securityContext.?capabilities.?add.orValue([]).size() == 0) &&
              (c.?securityContext.?seccompProfile.?type.orValue('') == 'RuntimeDefault' ||
               variables.pod.?securityContext.?seccompProfile.?type.orValue('') == 'RuntimeDefault')))) &&
         variables.pod.containers.all(c,
@@ -835,7 +862,7 @@ spec:
             (!c.?securityContext.?privileged.orValue(false) &&
              c.?securityContext.?allowPrivilegeEscalation.orValue(true) == false &&
              c.?securityContext.?procMount.orValue('Default') != 'Unmasked' &&
-             c.?securityContext.?capabilities.?add.orValue([]).size() == 0 &&
+             (c.name in variables.siteReaders || c.?securityContext.?capabilities.?add.orValue([]).size() == 0) &&
              (c.?securityContext.?seccompProfile.?type.orValue('') == 'RuntimeDefault' ||
               variables.pod.?securityContext.?seccompProfile.?type.orValue('') == 'RuntimeDefault')))
       reason: Forbidden

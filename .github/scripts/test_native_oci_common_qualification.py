@@ -1014,8 +1014,8 @@ pathlib.Path(result).write_text(json.dumps({'caught':caught,'handlers_restored':
     def test_corrected_patterns_are_the_exact_closed_reset_and_recursive_set(self):
         patterns = ProfileRoutingControls.sparse_patterns()
         raw = ("\n".join(patterns) + "\n").encode()
-        self.assertEqual(qualification.hashlib.sha256(raw).hexdigest(), "6786b1cc02b96c83ca443e0ffb5007c4c3ea27a55438fcfec362d2f6849da1a2")
-        self.assertEqual(len(patterns), 30)
+        self.assertEqual(qualification.hashlib.sha256(raw).hexdigest(), "70e4251803fb0b10d61710b382cc0d457d7bec15a6cd445c899340aeba9230b8")
+        self.assertEqual(len(patterns), 31)
         # 9f1c54c8f0: the build package compiles types/imageplatform through internal/registry.
         self.assertIn("/lego/types/imageplatform/**", patterns)
         # w37/m1147: the build package compiles internal/stagesignal through internal/publish.
@@ -1029,8 +1029,10 @@ pathlib.Path(result).write_text(json.dumps({'caught':caught,'handlers_restored':
         self.assertIn("/scripts/ops/install-syft.py", patterns)
         # The build package compiles internal/cachesave, the S3 cache-save phase.
         self.assertIn("/lego/operator/internal/cachesave/**", patterns)
+        # cachesave opens the files it stores through internal/listedfile.
+        self.assertIn("/lego/operator/internal/listedfile/**", patterns)
         self.assertEqual(patterns[0], "!/**")
-        self.assertEqual(sum(p.endswith('/**') and not p.startswith('!') for p in patterns), 21)
+        self.assertEqual(sum(p.endswith('/**') and not p.startswith('!') for p in patterns), 22)
         self.assertIn('/lego/operator/internal/build/**', patterns)
         self.assertFalse(any(p.startswith('/.pm/') for p in patterns))
 
