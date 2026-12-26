@@ -41,6 +41,7 @@ import { installation, preferences, sessionAlerts } from "./session-cleanup";
 import {
   NotificationRegistrationController,
   type NotificationRegistrationState,
+  type PermissionRequest,
 } from "./registration-controller";
 import { useWorkspace } from "@/features/workspaces/workspace-provider";
 
@@ -151,6 +152,8 @@ function createNotificationScope(
     allowed,
     canOpen,
     denied,
+    // Ends with the workspace and the session, as an Enable does.
+    permissionRequest: { answer: null } as PermissionRequest,
     subscriptions: new ApolloNotificationSubscriptionClient(
       apolloClient,
       workspaceId,
@@ -402,6 +405,7 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
       report,
       () => scope.binding,
       sessionAlerts,
+      scope.permissionRequest,
     );
     registration.current = controller;
     if (ready) void controller.inspectAndRepair().catch(() => report("error"));

@@ -103,6 +103,8 @@ EXPO_PUBLIC_EAS_PROJECT_ID=<public EAS project UUID>
 
 Remote notifications require a native development or release build after adding `expo-notifications`; Expo Go is not release evidence. On Android, the client creates the `bex-alerts` channel before requesting a token. The permission prompt is shown only after the user explicitly enables notifications in the app.
 
+The app is not active while the system asks. Once it is again and has checked access, it goes on with that **Enable** by itself, so one tap is enough. A denial, a workspace switch or a sign-out meanwhile ends it. Android before 13 does not ask.
+
 Denial is normal. A denied device remains usable, shows the disabled state, and can open OS settings later. The choice belongs to the account: the same person keeps alerts after signing back in, and another account on the same phone starts with them off.
 
 While somebody is signed in, an Android phone keeps an alert until it is tapped or swiped away, or until its item is read in the app: opened there, or read with **Mark all read**. A launch, a workspace switch and an access check that gets no answer leave every alert, those of other workspaces included, and so does reading the item on the dashboard or on another phone. For this the app never writes a badge of 0 on Android, because `expo-notifications` answers one by removing every alert the app shows. On iOS the badge is the open workspace's unread count, 0 included.

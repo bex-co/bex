@@ -277,8 +277,11 @@ const adapters = {
       addNotificationResponseReceivedListener: () => ({
         remove: () => undefined,
       }),
-      getPermissionsAsync: async () => ({ status: "granted" }),
-      requestPermissionsAsync: async () => ({ status: "granted" }),
+      getPermissionsAsync: async () => ({ status: push.permission }),
+      requestPermissionsAsync: async () => {
+        await server.permissionRequest?.();
+        return { status: push.permission };
+      },
     };
   },
   "@react-native-async-storage/async-storage": {
@@ -667,7 +670,7 @@ function seed({ workspace = "tea-b", document = storedDiscovery() } = {}) {
   refusedKey = undefined;
   preferences.clear();
   native = [];
-  push = { info: null, registered: false };
+  push = { info: null, registered: false, permission: "granted" };
   shade = new Map();
   Platform.OS = "ios";
   withNotifications = false;
@@ -1785,6 +1788,149 @@ test("a registration from before a reconnect that fails late changes nothing", a
     await settle();
     assert.equal(alerts.state, "error");
   });
+});
+
+/**
+ * Taps Enable, for which the system pauses the app: to show its dialog, and on
+ * Android 13 also when `before` is granted.
+ */
+async function pausedByEnable(a, before) {
+  let end;
+  let requests = 0;
+  server.permissionRequest = () => {
+    requests += 1;
+    return new Promise((resolve) => (end = resolve));
+  };
+  push.permission = before;
+  await tapEnable(a);
+  await appState(Platform.OS === "android" ? "background" : "inactive");
+  return {
+    answer: async (permission) => {
+      push.permission = permission;
+      await React.act(async () => end());
+      await settle();
+    },
+    back: async () => {
+      await appState("active");
+      await a.finish();
+      assert.equal(requests, 1, "asked once");
+    },
+  };
+}
+
+test("the first Enable turns alerts on, though the system pauses the app for it", async () => {
+  for (const [os, before, answered] of [
+    ["ios", "undetermined", "paused"],
+    ["ios", "undetermined", "offline"],
+    ["ios", "undetermined", "back"],
+    // React Native on Android gives the answer after the return, and
+    // expo-notifications says denied before anybody was asked.
+    ["android", "denied", "back"],
+    ["android", "granted", "back"],
+  ]) {
+    const when = `${os} ${before} ${answered}`;
+    seed();
+    Platform.OS = os;
+    withNotifications = true;
+    await launched(async (a) => {
+      await a.finish();
+      const { answer, back } = await pausedByEnable(a, before);
+      if (answered === "offline") await network("offline");
+      if (answered !== "back") await answer("granted");
+      await back();
+      if (answered === "offline") {
+        assert.equal(a.count(REGISTER), 0);
+        await network("online");
+        await a.finish();
+      }
+      if (answered === "back") {
+        assert.equal(alerts.state, "enabling", when);
+        // Left once more before the answer.
+        await appState("background", "active");
+        await a.finish();
+        await answer("granted");
+        await a.finish();
+      }
+      assert.equal(alerts.state, "enabled", when);
+      assert.equal(a.count(REGISTER), 1, when);
+      assert.deepEqual(receives(), everything);
+    });
+    await launched(async (a) => {
+      await a.finish();
+      assert.equal(alerts.state, "enabled", when);
+    });
+  }
+});
+
+test("an Enable that the person or bex-api refused after the pause is over", async () => {
+  for (const [os, before] of [
+    ["ios", "undetermined"],
+    ["android", "denied"],
+  ])
+    for (const [permission, state] of [
+      ["denied", "denied"],
+      ["granted", "error"],
+    ]) {
+      seed();
+      Platform.OS = os;
+      withNotifications = true;
+      const accept = server[REGISTER];
+      server[REGISTER] = () => html(502);
+      await launched(async (a) => {
+        await a.finish();
+        const { answer, back } = await pausedByEnable(a, before);
+        await answer(permission);
+        await back();
+        assert.equal(alerts.state, state, os);
+        assert.deepEqual(receives(), nothing);
+
+        // Allowed in the system's settings, and back in the app.
+        server[REGISTER] = accept;
+        push.permission = "granted";
+        a.requests.length = 0;
+        await appState("inactive", "background", "active");
+        await a.finish();
+        assert.equal(alerts.state, "disabled", os);
+        assert.equal(a.count(REGISTER), 0);
+      });
+    }
+});
+
+test("an Enable the app is paused for ends with its workspace and its session", async () => {
+  const switchTo = async (a, id) => {
+    await React.act(async () => void workspace.switchWorkspace(id));
+    await settle();
+    await a.finish();
+  };
+  for (const [how, leave] of Object.entries({
+    "a switch": (a) => switchTo(a, "tea-a"),
+    "a switch and back": async (a) => {
+      await switchTo(a, "tea-a");
+      await switchTo(a, "tea-b");
+    },
+    "a sign-out": async (a) => {
+      await signOut();
+      await a.finish();
+    },
+  }))
+    for (const answeredFirst of [true, false]) {
+      seed();
+      withNotifications = true;
+      await launched(async (a) => {
+        await a.finish();
+        const { answer, back } = await pausedByEnable(a, "undetermined");
+        if (answeredFirst) await answer("granted");
+        await leave(a);
+        if (!answeredFirst) await answer("granted");
+        await back();
+        if (how === "a sign-out") await signInAs(a, "user");
+        const there = how === "a switch and back" ? "tea-b" : "tea-a";
+        assert.equal(workspace.selected.id, there);
+        assert.equal(alerts.state, "disabled", how);
+        assert.equal(a.count(REGISTER), 0, how);
+        assert.deepEqual(receives(), nothing);
+      });
+    }
 });
 
 test("one registration reads one token, which the phone reports as a new one", async () => {
@@ -3223,6 +3369,28 @@ test("alerts nobody answers for while they are turned on stay off", async (t) =>
       assert.deepEqual(receives(), nothing);
       assert.equal(a.count(REGISTER), 1, "the first account's");
       assert.equal(alerts.state, waited ? "disabled" : "error");
+    });
+  }
+});
+
+test("an Enable goes by the phone's settings when Android loses the answer", async (t) => {
+  mockClock(t);
+  for (const [permission, state] of [
+    ["granted", "enabled"],
+    ["denied", "denied"],
+  ]) {
+    seed();
+    Platform.OS = "android";
+    withNotifications = true;
+    await launched(async (a) => {
+      await a.finish();
+      const { back } = await pausedByEnable(a, "denied");
+      push.permission = permission;
+      await back();
+      assert.equal(alerts.state, "enabling");
+      await pass(t, LIMIT);
+      await a.finish();
+      assert.equal(alerts.state, state);
     });
   }
 });

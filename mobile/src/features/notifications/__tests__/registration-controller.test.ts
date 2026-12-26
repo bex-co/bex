@@ -2,6 +2,7 @@ import {
   NotificationRegistrationController,
   type DeviceSubscriptionClient,
   type NotificationNativeAdapter,
+  type PermissionRequest,
   type PermissionState,
 } from "../registration-controller";
 import { SessionAlerts } from "../session-alerts";
@@ -105,6 +106,7 @@ function setupTurns() {
   native.current = "granted";
   const subscriptions = new Subscriptions();
   const account = { enabled: true };
+  const request: PermissionRequest = { answer: null };
   const alerts = new SessionAlerts({
     storage: {
       getItem: async () => null,
@@ -134,6 +136,7 @@ function setupTurns() {
       (state) => states.push(state),
       () => ({ subject: "one", sessionId: "session-1", workspaceId: "tea-1" }),
       alerts,
+      request,
     );
   return { controller, native, subscriptions, account, states };
 }
@@ -388,6 +391,27 @@ describe("NotificationRegistrationController", () => {
         expect(states).toEqual(["disabled"]);
         expect(account.enabled).toBe(false);
       }
+  });
+
+  it("ends an Enable that waits for the system when Disable is tapped", async () => {
+    const { controller, native, subscriptions, account } = setupTurns();
+    account.enabled = false;
+    const held = hold(native, "requestPermission");
+    const first = controller();
+    const enabling = first.enableFromUserGesture();
+    await held.called;
+    first.dispose();
+    const second = controller();
+    const goingOn = second.inspectAndRepair();
+    expect(second.state).toBe("enabling");
+    await second.unregisterCurrent();
+    held.release();
+    await Promise.all([enabling, goingOn]);
+    second.dispose();
+    const third = controller();
+    await third.inspectAndRepair();
+    expect(third.state).toBe("disabled");
+    expect(subscriptions.calls).toEqual(["list", "unregister:phone", "list"]);
   });
 
   it("disables after a registration that was already sent", async () => {

@@ -1,3 +1,4 @@
+import { withinTimeLimit } from "../../common/time-limit";
 import type { SessionAlerts } from "./session-alerts";
 
 export type NotificationRegistrationState =
@@ -46,6 +47,14 @@ export interface RegistrationPreference {
   setEnabled(value: boolean): Promise<void>;
 }
 
+/**
+ * What an Enable asked the system, until a controller has dealt with the
+ * answer. The app is not active while the system's dialog is shown, which ends
+ * the controller that asked: the next one of the same workspace and session
+ * goes on with that Enable.
+ */
+export type PermissionRequest = { answer: Promise<PermissionState> | null };
+
 export class NotificationRegistrationController {
   state: NotificationRegistrationState = "checking";
   private active = true;
@@ -74,12 +83,23 @@ export class NotificationRegistrationController {
      * earlier controller or session too.
      */
     private readonly alerts: Pick<SessionAlerts, "register" | "unregister">,
+    private readonly request: PermissionRequest = { answer: null },
   ) {}
 
   async inspectAndRepair(): Promise<void> {
     if (!this.projectId) return this.setState("unconfigured");
     if (!this.current() || !this.online()) return this.setState("offline");
     const current = this.untilOptOut();
+    const { answer } = this.request;
+    if (answer) {
+      this.setState("enabling");
+      // The system's settings have the last word: they may have been changed
+      // since, and Android loses the answer if it builds the app's screen anew.
+      const permission = withinTimeLimit(() => answer)
+        .catch(() => undefined)
+        .then(() => this.native.permission());
+      return this.finishEnable(permission, current);
+    }
     if (!(await this.pushAvailable(current))) return;
     const permission = await this.native.permission();
     if (!current()) return;
@@ -102,12 +122,8 @@ export class NotificationRegistrationController {
       if (!(await this.pushAvailable(current))) return;
       await this.native.ensureAndroidChannel();
       if (!current()) return;
-      const permission = await this.native.requestPermission();
-      if (!current()) return;
-      if (permission !== "granted") {
-        return this.setState(permission === "denied" ? "denied" : "disabled");
-      }
-      await this.registerCurrent(current, true);
+      this.request.answer = this.native.requestPermission();
+      await this.finishEnable(this.request.answer, current);
     } catch {
       this.setState("error");
     }
@@ -134,6 +150,7 @@ export class NotificationRegistrationController {
     // inspectAndRepair refuse to ever re-register it (w4/029.md #15).
     if (!this.current()) return;
     this.optOuts += 1;
+    this.request.answer = null;
     await this.alerts.unregister(async () => {
       if (!this.current()) return;
       const deviceId = await this.installationId();
@@ -147,6 +164,21 @@ export class NotificationRegistrationController {
 
   dispose(): void {
     this.active = false;
+  }
+
+  private async finishEnable(
+    answer: Promise<PermissionState>,
+    current: () => boolean,
+  ): Promise<void> {
+    const permission = await answer.finally(() => {
+      // Else it is left to the next controller.
+      if (current()) this.request.answer = null;
+    });
+    if (!current()) return;
+    if (permission !== "granted") {
+      return this.setState(permission === "denied" ? "denied" : "disabled");
+    }
+    await this.registerCurrent(current, true);
   }
 
   /** `asked`: the person tapped Enable, so alerts may have been off. */
