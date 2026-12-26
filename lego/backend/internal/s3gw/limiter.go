@@ -105,9 +105,11 @@ func newRequestLimits() *requestLimits {
 }
 
 // allow spends one request of the key's and the workspace's budgets.
+// All-or-nothing, as core.ReserveEach contracts for every multi-bucket
+// limiter: a workspace refusal must not spend the key's token.
 func (l *requestLimits) allow(keyID, workspaceID string) bool {
-	now := l.now()
-	return l.perKey.Bucket(keyID).AllowN(now, 1) && l.perWorkspace.Bucket(workspaceID).AllowN(now, 1)
+	_, wait := core.ReserveEach(l.now(), 1, l.perKey.Bucket(keyID), l.perWorkspace.Bucket(workspaceID))
+	return wait == 0
 }
 
 // allowListing spends one listing of the workspace's budget: Wasabi counts what a

@@ -22,6 +22,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/bex-co/bex/lego/backend/internal/core"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/objectstorage"
 	"github.com/bex-co/bex/lego/types/netutil"
@@ -73,6 +74,33 @@ func TestAFloodOfUnknownKeyIdsFromOneAddressStopsReachingTheStores(t *testing.T)
 	before := g.repo.Gets()
 	if rec, doc := g.do(g.from(g.signed(fresh, "GET", "/", nil), "203.0.113.9")); doc.Code != "SlowDown" || g.repo.Gets() != before {
 		t.Errorf("an uncached key from the flooding address = %d %q (lookups %d), want SlowDown with no lookup", rec.Code, doc.Code, g.repo.Gets()-before)
+	}
+}
+
+// TestAWorkspaceRefusalSpendsNoKeyToken: admission is all-or-nothing, as
+// core.ReserveEach contracts for every multi-bucket limiter. A request the
+// workspace cap refuses must leave the key's budget untouched, so once the
+// workspace refills (fast) the key (slow) still serves its last token.
+func TestAWorkspaceRefusalSpendsNoKeyToken(t *testing.T) {
+	base := time.Now()
+	offset := time.Duration(0)
+	l := &requestLimits{
+		perKey:       core.NewKeyedRateLimiter[string](6, 3, 10*time.Minute, time.Minute),
+		perWorkspace: core.NewKeyedRateLimiter[string](600, 2, 10*time.Minute, time.Minute),
+		now:          func() time.Time { return base.Add(offset) },
+	}
+	if !l.allow("k", "w") || !l.allow("k", "w") {
+		t.Fatal("the workspace burst of 2 should be admitted")
+	}
+	// The workspace is empty; this refusal must not spend the key's last token.
+	if l.allow("k", "w") {
+		t.Fatal("a third request against an empty workspace burst should be refused")
+	}
+	// The workspace refills one token in 100ms; the key (0.1/s) has refilled
+	// almost nothing. The key's remaining token serves this one.
+	offset = 100 * time.Millisecond
+	if !l.allow("k", "w") {
+		t.Error("after the workspace refilled: refused, want admitted — the earlier refusal spent the key's token")
 	}
 }
 

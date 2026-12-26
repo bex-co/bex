@@ -208,7 +208,9 @@ func (l *Limits) Admit(bucketID, workspaceID string) (release func(), refusal *R
 	}
 	releaseAll := func() { <-l.inflight }
 	now := l.now()
-	if !l.bucketRequests.Bucket(bucketID).AllowN(now, 1) || !l.workspaceRequests.Bucket(workspaceID).AllowN(now, 1) {
+	// All-or-nothing, as core.ReserveEach contracts for every multi-bucket
+	// limiter: a workspace refusal must not spend the bucket's token.
+	if _, wait := core.ReserveEach(now, 1, l.bucketRequests.Bucket(bucketID), l.workspaceRequests.Bucket(workspaceID)); wait > 0 {
 		releaseAll()
 		return nil, tooMany
 	}
