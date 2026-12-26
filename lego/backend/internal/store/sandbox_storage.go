@@ -74,7 +74,11 @@ type SandboxStorageObject struct {
 	AccruedThrough time.Time
 	EndedAt        *time.Time
 	ReapPending    bool
-	remainder      int64
+	// RanSince is when the sandbox last began to run, which every image an
+	// earlier suspension left is older than. Only ClaimUnsizedSandboxStorage
+	// sets it; zero when no running interval is on record.
+	RanSince  time.Time
+	remainder int64
 }
 
 // SandboxStorageStats is what the meter exposes about its own health.
@@ -95,10 +99,11 @@ func storageSelect(where string) string {
 		FROM sandbox_storage_objects WHERE ` + where
 }
 
-func scanStorageObject(row pgx.Row) (SandboxStorageObject, error) {
+// scanStorageObject reads storageSelect's columns, then any the query adds.
+func scanStorageObject(row pgx.Row, more ...any) (SandboxStorageObject, error) {
 	var o SandboxStorageObject
-	err := row.Scan(&o.WorkspaceID, &o.ObjectID, &o.Kind, &o.Ref, &o.Bytes,
-		&o.StartedAt, &o.AccruedThrough, &o.remainder, &o.EndedAt, &o.ReapPending)
+	err := row.Scan(append([]any{&o.WorkspaceID, &o.ObjectID, &o.Kind, &o.Ref, &o.Bytes,
+		&o.StartedAt, &o.AccruedThrough, &o.remainder, &o.EndedAt, &o.ReapPending}, more...)...)
 	return o, err
 }
 
@@ -175,7 +180,9 @@ func (s *PGStore) ClaimUnsizedSandboxStorage(ctx context.Context, now time.Time,
 			FOR UPDATE SKIP LOCKED)
 		UPDATE sandbox_storage_objects o SET size_attempted_at = $1
 		FROM due WHERE o.workspace_id = due.workspace_id AND o.object_id = due.object_id
-		RETURNING o.workspace_id, o.object_id, o.kind, o.ref, o.bytes, o.started_at, o.accrued_through, o.remainder, o.ended_at, o.reap_pending`,
+		RETURNING o.workspace_id, o.object_id, o.kind, o.ref, o.bytes, o.started_at, o.accrued_through, o.remainder, o.ended_at, o.reap_pending,
+			(SELECT max(i.started_at) FROM sandbox_running_intervals i
+			 WHERE i.workspace_id = o.workspace_id AND i.sandbox_id = o.object_id)`,
 		now.UTC(), limit)
 	if err != nil {
 		return nil, err
@@ -183,9 +190,13 @@ func (s *PGStore) ClaimUnsizedSandboxStorage(ctx context.Context, now time.Time,
 	defer rows.Close()
 	var out []SandboxStorageObject
 	for rows.Next() {
-		o, err := scanStorageObject(rows)
+		var ranSince *time.Time
+		o, err := scanStorageObject(rows, &ranSince)
 		if err != nil {
 			return nil, err
+		}
+		if ranSince != nil {
+			o.RanSince = *ranSince
 		}
 		out = append(out, o)
 	}

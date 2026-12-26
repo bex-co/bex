@@ -72,7 +72,7 @@ func TestRegistrySizerReadsTheNewestSnapshotManifest(t *testing.T) {
 	// tags that are not the controller's are ignored.
 	srv := fakeZot(t, `{"name":"x","tags":["snap-gen2","snap-gen10","latest","snap-gen-x","snap-gen1"]}`, gen2Manifest)
 	sizer := &RegistrySizer{RegistryConfig{BaseURL: srv.URL + "/", User: "meter", Password: "s3cret"}}
-	bytes, err := sizer.SnapshotBytes(context.Background(), "tea-a", "os-1")
+	bytes, err := sizer.SnapshotBytes(context.Background(), "tea-a", "os-1", time.Time{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -103,7 +103,7 @@ func TestRegistrySizerRefusesWhatIsNotASingleSnapshotImage(t *testing.T) {
 			if tc.sizer != nil {
 				tc.sizer(sizer)
 			}
-			if bytes, err := sizer.SnapshotBytes(ctx, "tea-a", tc.ref); err == nil {
+			if bytes, err := sizer.SnapshotBytes(ctx, "tea-a", tc.ref, time.Time{}); err == nil {
 				t.Errorf("sized %d bytes, want an error", bytes)
 			}
 		})
@@ -122,7 +122,7 @@ func TestRegistrySizerHonoursItsRepositoryLayout(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 	sizer := &RegistrySizer{RegistryConfig{BaseURL: srv.URL, Prefix: "snaps", Container: "main"}}
-	if _, err := sizer.SnapshotBytes(context.Background(), "tea-a", "os-1"); err != nil {
+	if _, err := sizer.SnapshotBytes(context.Background(), "tea-a", "os-1", time.Time{}); err != nil {
 		t.Fatal(err)
 	}
 	want := []string{"/v2/snaps/tea-a-sandbox/os-1-main/tags/list", "/v2/snaps/tea-a-sandbox/os-1-main/manifests/snap-gen3"}
@@ -131,17 +131,107 @@ func TestRegistrySizerHonoursItsRepositoryLayout(t *testing.T) {
 	}
 }
 
-type fakeSizer struct {
-	bytes map[string]int64
-	calls []string
+// A sandbox suspended again reads suspended while its new image is still
+// uploading, and the newest image in the registry is then the earlier
+// suspension's: its size is not this one's (w9-routine/m1196).
+func TestRegistrySizerWaitsForThisSuspensionsImage(t *testing.T) {
+	ran := time.Date(2026, 12, 26, 22, 56, 19, 0, time.UTC)
+	for name, tc := range map[string]struct {
+		config   string
+		ranSince time.Time
+		blob     int
+		want     error
+	}{
+		"an earlier suspension's image":         {config: `{"created":"2026-12-26T22:56:14Z"}`, ranSince: ran, want: errSnapshotNotReady},
+		"this suspension's image":               {config: `{"created":"2026-12-26T22:57:48Z"}`, ranSince: ran},
+		"this one's, from a clock 1 s behind":   {config: `{"created":"2026-12-26T22:56:18Z"}`, ranSince: ran},
+		"an image that does not say":            {config: `{}`, ranSince: ran},
+		"a sandbox with no start on record":     {config: `{"created":"2026-12-26T22:56:14Z"}`},
+		"a registry that cannot say":            {ranSince: ran, blob: http.StatusBadGateway, want: &registryError{}},
+		"a config the registry has not or lost": {ranSince: ran, blob: http.StatusNotFound, want: &registryError{}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/v2/snapshots/tea-a-sandbox/os-1-sandbox/tags/list":
+					_, _ = fmt.Fprint(w, `{"tags":["snap-gen13","pending-snap-gen18"]}`)
+				case "/v2/snapshots/tea-a-sandbox/os-1-sandbox/manifests/snap-gen13":
+					_, _ = fmt.Fprint(w, gen2Manifest)
+				case "/v2/snapshots/tea-a-sandbox/os-1-sandbox/blobs/sha256:aa":
+					if tc.blob != 0 {
+						w.WriteHeader(tc.blob)
+						return
+					}
+					_, _ = fmt.Fprint(w, tc.config)
+				default:
+					w.WriteHeader(http.StatusTeapot)
+				}
+			}))
+			t.Cleanup(srv.Close)
+			bytes, err := (&RegistrySizer{RegistryConfig{BaseURL: srv.URL}}).SnapshotBytes(context.Background(), "tea-a", "os-1", tc.ranSince)
+			var refused *registryError
+			switch {
+			case tc.want == nil:
+				if err != nil || bytes != gen2Bytes {
+					t.Errorf("bytes = %d, err = %v, want %d", bytes, err, gen2Bytes)
+				}
+			case errors.As(tc.want, &refused):
+				if !errors.As(err, &refused) {
+					t.Errorf("err = %v, want the registry's refusal", err)
+				}
+			case !errors.Is(err, tc.want):
+				t.Errorf("bytes = %d, err = %v, want %v", bytes, err, tc.want)
+			}
+		})
+	}
 }
 
-func (f *fakeSizer) SnapshotBytes(_ context.Context, ws, ref string) (int64, error) {
+type fakeSizer struct {
+	bytes   map[string]int64
+	pending map[string]bool // images still uploading
+	calls   []string
+	since   map[string]time.Time
+}
+
+func (f *fakeSizer) SnapshotBytes(_ context.Context, ws, ref string, ranSince time.Time) (int64, error) {
 	f.calls = append(f.calls, ws+"/"+ref)
+	if f.since == nil {
+		f.since = map[string]time.Time{}
+	}
+	f.since[ref] = ranSince
 	if n, ok := f.bytes[ref]; ok {
 		return n, nil
 	}
+	if f.pending[ref] {
+		return 0, fmt.Errorf("%w in %s", errSnapshotNotReady, ref)
+	}
 	return 0, errors.New("registry down")
+}
+
+// Images that are still uploading are not a registry that is down: they end no
+// round, count as no failure, and are asked for again.
+func TestMeterWaitsForImagesStillUploading(t *testing.T) {
+	ran := time.Date(2026, 12, 26, 22, 56, 19, 0, time.UTC)
+	fake := &fakeMeterStore{}
+	sizer := &fakeSizer{bytes: map[string]int64{"os-last": 7}, pending: map[string]bool{}}
+	for _, id := range []string{"1", "2", "3", "4", "last"} {
+		fake.unsized = append(fake.unsized, store.SandboxStorageObject{
+			WorkspaceID: "tea-a", ObjectID: "sbx-" + id, Kind: store.StorageKindRootfs, Ref: "os-" + id, RanSince: ran,
+		})
+		sizer.pending["os-"+id] = id != "last"
+	}
+	metrics := NewStorageMetrics(prometheus.NewRegistry())
+	m := &Meter{Store: fake, Sizer: sizer, StorageMetrics: metrics}
+	m.settleStorage(context.Background())
+	if len(fake.sized) != 1 || fake.sized[0] != "tea-a/sbx-last=7" {
+		t.Errorf("sized = %v, want only sbx-last, behind %d uploads", fake.sized, len(sizer.calls)-1)
+	}
+	if got := testutil.ToFloat64(metrics.sizeFailures); got != 0 {
+		t.Errorf("size failures = %v, want 0", got)
+	}
+	if !sizer.since["os-1"].Equal(ran) {
+		t.Errorf("the sizer was told the sandbox ran since %v, want %v", sizer.since["os-1"], ran)
+	}
 }
 
 func TestMeterSizesRetainedImagesAndAccruesThem(t *testing.T) {
@@ -239,11 +329,11 @@ func TestRegistryConfigUsesItsCredentialsProviderPerCall(t *testing.T) {
 			return "bex-sandbox-meter", password, nil
 		},
 	}}
-	if _, err := sizer.SnapshotBytes(context.Background(), "tea-a", "os-1"); err != nil {
+	if _, err := sizer.SnapshotBytes(context.Background(), "tea-a", "os-1", time.Time{}); err != nil {
 		t.Fatal(err)
 	}
 	password = "rotated"
-	if _, err := sizer.SnapshotBytes(context.Background(), "tea-a", "os-1"); err != nil {
+	if _, err := sizer.SnapshotBytes(context.Background(), "tea-a", "os-1", time.Time{}); err != nil {
 		t.Fatal(err)
 	}
 	if got, want := strings.Join(seen, ","), strings.Repeat("bex-sandbox-meter:first,", 2)+strings.Repeat("bex-sandbox-meter:rotated,", 2); got+"," != want {
@@ -251,7 +341,7 @@ func TestRegistryConfigUsesItsCredentialsProviderPerCall(t *testing.T) {
 	}
 	before := len(seen)
 	fail = true
-	if _, err := sizer.SnapshotBytes(context.Background(), "tea-a", "os-1"); err == nil || len(seen) != before {
+	if _, err := sizer.SnapshotBytes(context.Background(), "tea-a", "os-1", time.Time{}); err == nil || len(seen) != before {
 		t.Errorf("a failing provider must stop the call before it is sent: err %v, %d new requests", err, len(seen)-before)
 	}
 }

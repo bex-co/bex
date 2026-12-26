@@ -40,9 +40,13 @@ import (
 // SnapshotSizer reads the stored size of a suspended sandbox's retained image
 // for the storage meter (ADR023 § Sandbox snapshot storage).
 type SnapshotSizer interface {
-	// SnapshotBytes returns the compressed bytes of the newest image the
-	// registry holds for the sandbox whose substrate id is ref.
-	SnapshotBytes(ctx context.Context, workspaceID, ref string) (int64, error)
+	// SnapshotBytes returns the compressed bytes of the image the sandbox whose
+	// substrate id is ref was suspended to. A sandbox reads suspended while that
+	// image is still uploading (w3/m807), and until then the newest one the
+	// registry holds may be an earlier suspension's. ranSince, when set, is when
+	// the sandbox last began to run: an image committed before it is refused with
+	// errSnapshotNotReady.
+	SnapshotBytes(ctx context.Context, workspaceID, ref string, ranSince time.Time) (int64, error)
 }
 
 // Defaults of the OpenSandbox controller's snapshot repository layout.
@@ -264,8 +268,14 @@ func (r *RegistryConfig) newestSnapshot(ctx context.Context, workspaceID, ref st
 	return repo, tag, nil
 }
 
+// sizeClockSkew is how far a sandbox node's clock, which dates an image, may run
+// behind bex-api's, which dates a sandbox's start. It stays under the time from
+// a commit to the start that follows it (the push, then a new pod), so an
+// earlier suspension's image never passes for this one's.
+const sizeClockSkew = 2 * time.Second
+
 // SnapshotBytes implements SnapshotSizer.
-func (r *RegistrySizer) SnapshotBytes(ctx context.Context, workspaceID, ref string) (int64, error) {
+func (r *RegistrySizer) SnapshotBytes(ctx context.Context, workspaceID, ref string, ranSince time.Time) (int64, error) {
 	repo, tag, err := r.newestSnapshot(ctx, workspaceID, ref)
 	if err != nil {
 		return 0, err
@@ -274,11 +284,38 @@ func (r *RegistrySizer) SnapshotBytes(ctx context.Context, workspaceID, ref stri
 	if err != nil {
 		return 0, err
 	}
-	size, err := manifestBytes(body)
+	size, config, err := manifestBytes(body)
 	if err != nil {
 		return 0, fmt.Errorf("registry manifest %s:%s: %w", repo, tag, err)
 	}
+	if ranSince.IsZero() {
+		return size, nil
+	}
+	committed, err := r.imageCreated(ctx, repo, config)
+	if err != nil {
+		return 0, err
+	}
+	// An image that does not say when it was committed is taken for this one's.
+	if !committed.IsZero() && committed.Before(ranSince.Add(-sizeClockSkew)) {
+		return 0, fmt.Errorf("%w in %s since the sandbox last ran", errSnapshotNotReady, repo)
+	}
 	return size, nil
+}
+
+// imageCreated is when repo's image with the config blob digest was committed,
+// or the zero time when its config does not say.
+func (r *RegistryConfig) imageCreated(ctx context.Context, repo, digest string) (time.Time, error) {
+	body, _, err := r.get(ctx, "/v2/"+escapeRepository(repo)+"/blobs/"+url.PathEscape(digest), "")
+	if err != nil {
+		return time.Time{}, err
+	}
+	var config struct {
+		Created time.Time `json:"created"`
+	}
+	if json.Unmarshal(body, &config) != nil {
+		return time.Time{}, nil
+	}
+	return config.Created, nil
 }
 
 func escapeRepository(repo string) string {
@@ -308,13 +345,15 @@ func newestSnapshotTag(tags []string) (string, bool) {
 	return best, found
 }
 
-// manifestBytes is config.size + sum(layers[].size) of an image manifest. An
-// index (a multi-platform image) is refused: the commit job pushes one image.
-func manifestBytes(body []byte) (int64, error) {
+// manifestBytes is config.size + sum(layers[].size) of an image manifest, and
+// its config blob's digest. An index (a multi-platform image) is refused: the
+// commit job pushes one image.
+func manifestBytes(body []byte) (int64, string, error) {
 	var m struct {
 		MediaType string `json:"mediaType"`
 		Config    struct {
-			Size int64 `json:"size"`
+			Digest string `json:"digest"`
+			Size   int64  `json:"size"`
 		} `json:"config"`
 		Layers []struct {
 			Size int64 `json:"size"`
@@ -322,22 +361,22 @@ func manifestBytes(body []byte) (int64, error) {
 		Manifests []json.RawMessage `json:"manifests"`
 	}
 	if err := json.Unmarshal(body, &m); err != nil {
-		return 0, fmt.Errorf("bad manifest")
+		return 0, "", fmt.Errorf("bad manifest")
 	}
 	if len(m.Manifests) > 0 || len(m.Layers) == 0 {
-		return 0, fmt.Errorf("not a single-image manifest")
+		return 0, "", fmt.Errorf("not a single-image manifest")
 	}
 	total := m.Config.Size
 	if total < 0 {
-		return 0, fmt.Errorf("negative blob size")
+		return 0, "", fmt.Errorf("negative blob size")
 	}
 	for _, l := range m.Layers {
 		if l.Size < 0 || total > store.MaxStorageObjectBytes-l.Size {
-			return 0, fmt.Errorf("blob sizes out of range")
+			return 0, "", fmt.Errorf("blob sizes out of range")
 		}
 		total += l.Size
 	}
-	return total, nil
+	return total, m.Config.Digest, nil
 }
 
 // repositoryUsage is what a repository holds, for the orphan sweep's
@@ -384,18 +423,15 @@ func (r *RegistryConfig) repositoryUsage(ctx context.Context, repo string) (byte
 		for _, l := range m.Layers {
 			blobs[l.Digest] = max(l.Size, 0)
 		}
-		config, _, err := r.get(ctx, "/v2/"+escaped+"/blobs/"+url.PathEscape(m.Config.Digest), "")
+		created, err := r.imageCreated(ctx, repo, m.Config.Digest)
 		if isRegistryNotFound(err) {
 			continue
 		}
 		if err != nil {
 			return 0, newest, false, err
 		}
-		var c struct {
-			Created time.Time `json:"created"`
-		}
-		if json.Unmarshal(config, &c) == nil && c.Created.After(newest) {
-			newest = c.Created
+		if created.After(newest) {
+			newest = created
 		}
 	}
 	for _, size := range blobs {

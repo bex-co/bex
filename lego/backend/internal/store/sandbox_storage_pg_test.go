@@ -53,6 +53,67 @@ func TestStorageIntervalChunks(t *testing.T) {
 	}
 }
 
+// The sizer is told when the sandbox last began to run, so that it can tell this
+// suspension's image from an earlier one still newest in the registry
+// (w9-routine/m1196). A sandbox with no start on record says nothing.
+func TestClaimUnsizedSandboxStorageSaysWhenTheSandboxLastRanPG(t *testing.T) {
+	uri := os.Getenv("BEX_TEST_DB_URI")
+	if uri == "" {
+		testenv.Skip(t, "BEX_TEST_DB_URI not set")
+	}
+	ctx := context.Background()
+	if err := Migrate(uri); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+	pool, err := pgxpool.New(ctx, uri)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	if _, err := pool.Exec(ctx, `TRUNCATE tenants CASCADE`); err != nil {
+		t.Fatal(err)
+	}
+	s := NewPGStore(pool)
+	tenant, err := s.CreateTenant(ctx, "sandbox-storage-ran-since", PlanPro)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t0 := time.Date(2026, 12, 26, 22, 52, 18, 0, time.UTC)
+	observe := func(id, phase, pod string, at time.Time) {
+		t.Helper()
+		if err := s.ObserveSandboxMeter(ctx, SandboxMeterObservation{
+			WorkspaceID: tenant.ID, SandboxID: id, Phase: phase, Tier: "1c-2g", WeightMilli: 1000,
+			StorageRef: "os-" + id, PodName: pod, Polled: true, ObservedAt: at,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	claimed := func() map[string]time.Time {
+		t.Helper()
+		objects, err := s.ClaimUnsizedSandboxStorage(ctx, t0, 100)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ran := map[string]time.Time{}
+		for _, o := range objects {
+			ran[o.ObjectID] = o.RanSince
+		}
+		return ran
+	}
+	observe("a", "running", "pod-1", t0)
+	observe("a", "suspended", "", t0.Add(time.Minute))
+	observe("b", "suspended", "", t0.Add(time.Minute))
+	if ran := claimed(); len(ran) != 2 || !ran["a"].Equal(t0) || !ran["b"].IsZero() {
+		t.Errorf("after the first suspension: %v, want a since %v and b unknown", ran, t0)
+	}
+	resumed := t0.Add(2 * time.Minute)
+	observe("a", "running", "pod-2", resumed)
+	observe("a", "suspended", "", t0.Add(3*time.Minute))
+	if ran := claimed(); !ran["a"].Equal(resumed) {
+		t.Errorf("after the second suspension: %v, want a since %v", ran, resumed)
+	}
+}
+
 // TestSandboxStorageMeterPG proves the storage meter against Postgres (w22/m313):
 // a polled suspended sandbox opens its object, a 10 GB image kept 24 h records
 // 240 GB-hours and closing it stops accrual, replays change nothing, a registry

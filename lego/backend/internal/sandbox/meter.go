@@ -18,6 +18,7 @@ package sandbox
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"math"
@@ -419,13 +420,16 @@ func (m *Meter) sizeImages(ctx context.Context) {
 		if o.Ref == "" {
 			continue
 		}
-		bytes, err := m.Sizer.SnapshotBytes(ctx, o.WorkspaceID, o.Ref)
+		bytes, err := m.Sizer.SnapshotBytes(ctx, o.WorkspaceID, o.Ref, o.RanSince)
 		if err == nil {
 			err = m.Store.SetSandboxStorageBytes(ctx, o.WorkspaceID, o.ObjectID, o.StartedAt, bytes)
 		}
 		if err == nil {
 			consecutive = 0
 			continue
+		}
+		if errors.Is(err, errSnapshotNotReady) {
+			continue // the registry answered: the save is still uploading
 		}
 		failed++
 		consecutive++
