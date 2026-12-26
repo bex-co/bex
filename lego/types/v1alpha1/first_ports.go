@@ -19,6 +19,7 @@ package v1alpha1
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 
 	"k8s.io/apimachinery/pkg/types"
@@ -59,15 +60,17 @@ func (ref PendingFirstPort) Reads(target *App) bool {
 		target.DeletionTimestamp == nil && target.Spec.HasImagePorts()
 }
 
-// WaitsFor reports that a's release waits for the service named name to go
-// live before it starts (AnnotationWaitForServices).
-func (a *App) WaitsFor(name string) bool {
+// WaitForServices returns the unique, non-empty App names on a's
+// AnnotationWaitForServices, without a itself: the services its release waits
+// for to go live before it starts (w6/189).
+func (a *App) WaitForServices() []string {
+	var out []string
 	for part := range strings.SplitSeq(a.Annotations[AnnotationWaitForServices], ",") {
-		if n := strings.TrimSpace(part); n == name && n != "" && n != a.Name {
-			return true
+		if name := strings.TrimSpace(part); name != "" && name != a.Name && !slices.Contains(out, name) {
+			out = append(out, name)
 		}
 	}
-	return false
+	return out
 }
 
 // PendingFirstPortsOf reads a's AnnotationPendingFirstPorts: none when a has

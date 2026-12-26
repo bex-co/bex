@@ -21,7 +21,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strings"
 
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
@@ -220,29 +219,6 @@ func (r *AppReconciler) datastorePending(ctx context.Context, namespace string, 
 	return pendingDatastore{}, nil
 }
 
-// waitForServiceNames returns the unique, non-empty App CR names listed on
-// app's AnnotationWaitForServices, excluding app itself.
-func waitForServiceNames(app *appv1alpha1.App) []string {
-	raw := app.Annotations[appv1alpha1.AnnotationWaitForServices]
-	if raw == "" {
-		return nil
-	}
-	var out []string
-	seen := map[string]struct{}{app.Name: {}}
-	for part := range strings.SplitSeq(raw, ",") {
-		name := strings.TrimSpace(part)
-		if name == "" {
-			continue
-		}
-		if _, dup := seen[name]; dup {
-			continue
-		}
-		seen[name] = struct{}{}
-		out = append(out, name)
-	}
-	return out
-}
-
 // serviceCreating reports an App that has not served its first release yet and
 // is still actively working toward it. An already-served service (even if
 // restarting, redeploying, or hibernated), a suspended service, a deleted
@@ -278,7 +254,7 @@ func (r *AppReconciler) servicePending(ctx context.Context, app *appv1alpha1.App
 	if app.ReleaseHeldBeforeDispatch() {
 		firstPorts, _ = appv1alpha1.PendingFirstPortsOf(app)
 	}
-	for _, name := range waitForServiceNames(app) {
+	for _, name := range app.WaitForServices() {
 		var target appv1alpha1.App
 		err := r.Get(ctx, client.ObjectKey{Namespace: app.Namespace, Name: name}, &target)
 		if err == nil {

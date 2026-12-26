@@ -223,7 +223,8 @@ func (p *InitialServicePorts) finish(ctx context.Context, consumer *appv1alpha1.
 	// promoted service (it may be dispatching now), gets the address in a
 	// deploy of its own.
 	err = rollout.PatchAppLocked(ctx, p.Svc.Client, consumer, func(a *appv1alpha1.App) error {
-		if !a.ReleaseHeldBeforeDispatch() || slices.ContainsFunc(promoted, func(name string) bool { return !a.WaitsFor(name) }) {
+		waits := a.WaitForServices()
+		if !a.ReleaseHeldBeforeDispatch() || slices.ContainsFunc(promoted, func(name string) bool { return !slices.Contains(waits, name) }) {
 			return errReleaseDispatched
 		}
 		return correct(a)
