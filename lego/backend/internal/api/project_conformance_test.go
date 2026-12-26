@@ -144,6 +144,10 @@ func (s *conformProjectStore) ListEnvironmentsForProjects(_ context.Context, pro
 	return out, nil
 }
 
+func (s *conformProjectStore) WorkspacePlan(context.Context, string) (string, error) {
+	return store.PlanPro, nil
+}
+
 func (s *conformProjectStore) RunGroupingTx(_ context.Context, fn func(store.GroupingStore) error) error {
 	return fn(s)
 }

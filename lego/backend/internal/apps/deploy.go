@@ -3458,22 +3458,32 @@ func (s *Service) applyBlueprintGroupings(ctx context.Context, groupings []parse
 	var err error
 	tracker := blueprintSyncActionTrackerFrom(ctx)
 	tracker.startEnvironments(ctx)
+	// Authorized once for the workspace, where no transaction is open: the check
+	// reads and records through the store's pool.
+	manage := func() error { return s.AuthorizeOn(ctx, core.RelCanManage, core.WorkspaceObject(tenantID)) }
+	// manage is a closure, which names no verb: hand it the verb this apply
+	// records under (SyncBlueprint, ApproveBlueprint, the auto-sync worker's)
+	// instead of "apps.applyBlueprintGroupings.func1" (w21/093).
+	ctx = core.WithAuditVerb(ctx, core.CurrentVerb(ctx))
 	if s.BlueprintGroupsTx != nil {
-		// The transaction's callback is a closure, which names no verb: hand it the
-		// verb this apply records under (SyncBlueprint, ApproveBlueprint, the auto-sync
-		// worker's), so the can_manage check inside it records what the no-store path
-		// records instead of "apps.applyBlueprintGroupings.func1" (w21/093).
-		ctx = core.WithAuditVerb(ctx, core.CurrentVerb(ctx))
 		// One transaction for the whole grouping set: a mid-loop failure
 		// (store error, quota refusal, cancellation) rolls back every row
 		// from this sync instead of persisting a partial set (w8/m20 t001).
-		err = s.BlueprintGroupsTx.RunGroupingTx(ctx, func(groups store.GroupingStore) error {
-			var applyErr error
-			out, audits, failed, applyErr = s.applyBlueprintGroupingsWith(ctx, groups, tenantID, groupings)
-			return applyErr
-		})
+		apply := func(managed func() error) error {
+			return s.BlueprintGroupsTx.RunGroupingTx(ctx, func(groups store.GroupingStore) error {
+				var applyErr error
+				out, audits, failed, applyErr = s.applyBlueprintGroupingsWith(ctx, groups, tenantID, groupings, managed)
+				return applyErr
+			})
+		}
+		err = apply(func() error { return errGroupingsNeedManage })
+		if errors.Is(err, errGroupingsNeedManage) {
+			if err = manage(); err == nil {
+				err = apply(func() error { return nil })
+			}
+		}
 	} else {
-		out, audits, failed, err = s.applyBlueprintGroupingsWith(ctx, s.BlueprintGroups, tenantID, groupings)
+		out, audits, failed, err = s.applyBlueprintGroupingsWith(ctx, s.BlueprintGroups, tenantID, groupings, manage)
 	}
 	if err != nil {
 		if failed != nil {
@@ -3495,6 +3505,10 @@ func (s *Service) applyBlueprintGroupings(ctx context.Context, groupings []parse
 	tracker.succeedEnvironments(ctx)
 	return out, nil
 }
+
+// errGroupingsNeedManage ends a grouping transaction that found a change only an
+// administrator may make, before the caller's can_manage was checked.
+var errGroupingsNeedManage = errors.New("applying these Blueprint environments needs can_manage")
 
 // groupingAuditEntry is one grouping mutation collected during the apply loop
 // and recorded post-commit (w8/m20 t003) — audit rows must never describe a
@@ -3552,12 +3566,20 @@ func (s *Service) blueprintGroupingQuota(projects, environments int) error {
 	return nil
 }
 
-func (s *Service) applyBlueprintGroupingsWith(ctx context.Context, groups BlueprintGroupingStore, tenantID string, groupings []parsedGrouping) (map[string]core.EnvironmentAssignment, []groupingAuditEntry, *parsedGrouping, error) {
+// applyBlueprintGroupingsWith is applyBlueprintGroupings through groups, which may
+// be a transaction: it reads through groups alone. manage answers whether the
+// caller may change an existing environment's protection or isolation.
+func (s *Service) applyBlueprintGroupingsWith(ctx context.Context, groups BlueprintGroupingStore, tenantID string, groupings []parsedGrouping, manage func() error) (map[string]core.EnvironmentAssignment, []groupingAuditEntry, *parsedGrouping, error) {
 	out := make(map[string]core.EnvironmentAssignment, len(groupings))
 	var audits []groupingAuditEntry
 	projectCount, environmentCount, err := groups.CountWorkspaceGroupings(ctx, tenantID)
 	if err != nil {
 		return nil, nil, nil, fmt.Errorf("counting Blueprint groupings: %w", err)
+	}
+	// Where no plan applies it is "", which limits nothing.
+	plan, _, err := s.WorkspacePlanFrom(ctx, groups, tenantID)
+	if err != nil {
+		return nil, nil, nil, err
 	}
 	projects, err := groups.ListProjects(ctx, tenantID)
 	if err != nil {
@@ -3609,7 +3631,7 @@ func (s *Service) applyBlueprintGroupingsWith(ctx context.Context, groups Bluepr
 			if err := s.blueprintGroupingQuota(projectCount, environmentCount+1); err != nil {
 				return fail(err)
 			}
-			if err := s.RequireEnvironmentCapacity(ctx, tenantID, len(environmentsByProject[project.ID])); err != nil {
+			if err := core.EnvironmentCapacityRefusal(plan, len(environmentsByProject[project.ID])); err != nil {
 				return fail(fmt.Errorf("creating Blueprint environment %q: %w", grouping.environmentName, err))
 			}
 			environment, err = groups.CreateEnvironment(ctx, project.ID, tenantID, grouping.environmentName)
@@ -3632,10 +3654,10 @@ func (s *Service) applyBlueprintGroupingsWith(ctx context.Context, groups Bluepr
 		// The plan compares the same controls, so it lists every change this
 		// applies (w9/095).
 		desired := grouping.controls(environment)
-		if err := s.RequireEnvironmentProtection(ctx, tenantID, desired.protected(), environment.ProtectedStatus == core.ProtectedStatusProtected); err != nil {
+		if err := core.EnvironmentProtectionRefusal(plan, desired.protected(), environment.ProtectedStatus == core.ProtectedStatusProtected); err != nil {
 			return fail(fmt.Errorf("applying Blueprint environment %q controls: %w", grouping.environmentName, err))
 		}
-		if err := s.RequireNetworkIsolation(ctx, tenantID, desired.isolated, environment.NetworkIsolationEnabled); err != nil {
+		if err := core.NetworkIsolationRefusal(plan, desired.isolated, environment.NetworkIsolationEnabled); err != nil {
 			return fail(fmt.Errorf("applying Blueprint environment %q controls: %w", grouping.environmentName, err))
 		}
 		protectionChanged := desired.protectionChanged(environment)
@@ -3652,7 +3674,7 @@ func (s *Service) applyBlueprintGroupingsWith(ctx context.Context, groups Bluepr
 		// initial (default or more-restrictive) state is within the create
 		// authority already held, and there is no prior control to downgrade.
 		if aclChanged && !created {
-			if err := s.AuthorizeOn(ctx, core.RelCanManage, core.WorkspaceObject(tenantID)); err != nil {
+			if err := manage(); err != nil {
 				return fail(err)
 			}
 		}

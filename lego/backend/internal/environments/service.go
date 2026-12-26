@@ -210,9 +210,9 @@ type Service struct {
 }
 
 // groupingQuotaStore is the optional store capability behind the direct-create
-// grouping quota: it runs the workspace's durable grouping count and the
-// insert in ONE transaction, so concurrent creates cannot race past the cap
-// the way a count-then-insert would. *store.PGStore satisfies it structurally.
+// limits: it runs the workspace's grouping count, which concurrent creates take
+// in turn, the plan's limit and the insert in ONE transaction. *store.PGStore
+// satisfies it structurally.
 type groupingQuotaStore interface {
 	RunGroupingTx(ctx context.Context, fn func(store.GroupingStore) error) error
 }
@@ -1039,23 +1039,23 @@ func (s *Service) createWithACL(ctx context.Context, req CreateEnvironmentReques
 // projects.Service.Create's own membership-free toView(p)).
 func (s *Service) create(ctx context.Context, p store.Project, name string) (store.Environment, error) {
 	// codex-security round 12, finding 5: direct creates share the Blueprint
-	// grouping quota, counted against the project's OWN workspace. Transactional
-	// (count + insert in one tx) when the store offers the runner; a store
-	// without it falls back to the plain create (test fakes) — the production
-	// store always has it.
-	if runner, ok := s.Store.(groupingQuotaStore); ok && s.MaxGroupings > 0 {
+	// grouping quota, counted against the project's OWN workspace. The limits
+	// and the insert are one transaction when the store offers the runner; a
+	// store without it falls back to the plain create (test fakes) — the
+	// production store always has it.
+	if runner, ok := s.Store.(groupingQuotaStore); ok {
 		var e store.Environment
 		err := runner.RunGroupingTx(ctx, func(g store.GroupingStore) error {
 			_, environments, err := g.CountWorkspaceGroupings(ctx, p.TenantID)
 			if err != nil {
 				return err
 			}
-			if environments >= s.MaxGroupings {
+			if s.MaxGroupings > 0 && environments >= s.MaxGroupings {
 				return core.NewConflictError("BLUEPRINT_GROUPING_LIMIT",
 					fmt.Sprintf("workspace already has the maximum number of environments (%d); remove unused environments or raise the limit", s.MaxGroupings),
 					map[string]any{"ownerId": p.TenantID, "limit": s.MaxGroupings})
 			}
-			if err := s.requireProjectEnvironmentCapacity(ctx, p, g.ListEnvironments); err != nil {
+			if err := s.requireProjectEnvironmentCapacity(ctx, p, g, g.ListEnvironments); err != nil {
 				return err
 			}
 			e, err = g.CreateEnvironment(ctx, p.ID, p.TenantID, name)
@@ -1066,7 +1066,7 @@ func (s *Service) create(ctx context.Context, p store.Project, name string) (sto
 		}
 		return e, nil
 	}
-	if err := s.requireProjectEnvironmentCapacity(ctx, p, s.Store.ListEnvironments); err != nil {
+	if err := s.requireProjectEnvironmentCapacity(ctx, p, s.Plans, s.Store.ListEnvironments); err != nil {
 		return store.Environment{}, err
 	}
 	e, err := s.Store.CreateEnvironment(ctx, p.ID, p.TenantID, name)
@@ -1077,16 +1077,17 @@ func (s *Service) create(ctx context.Context, p store.Project, name string) (sto
 }
 
 // requireProjectEnvironmentCapacity applies the plan's environments-per-project
-// cap (Hobby: two) to p's next environment.
-func (s *Service) requireProjectEnvironmentCapacity(ctx context.Context, p store.Project, list func(context.Context, string) ([]store.Environment, error)) error {
-	if _, ok, err := s.WorkspacePlanOf(ctx, p.TenantID); err != nil || !ok {
+// cap (Hobby: two) to p's next environment, reading through plans and list.
+func (s *Service) requireProjectEnvironmentCapacity(ctx context.Context, p store.Project, plans core.WorkspacePlanReader, list func(context.Context, string) ([]store.Environment, error)) error {
+	plan, ok, err := s.WorkspacePlanFrom(ctx, plans, p.TenantID)
+	if err != nil || !ok {
 		return err
 	}
 	existing, err := list(ctx, p.ID)
 	if err != nil {
 		return err
 	}
-	return s.RequireEnvironmentCapacity(ctx, p.TenantID, len(existing))
+	return core.EnvironmentCapacityRefusal(plan, len(existing))
 }
 
 // conflictOrMapError names the attempted environment name on a duplicate-name

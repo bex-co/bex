@@ -42,6 +42,12 @@ type blueprintGroupingTestStore struct {
 	// SetAppEnvironment last wrote them; a row it has not written holds the
 	// placement it was created with.
 	placements map[string][2]string
+	// plan is the workspace's plan as a grouping transaction reads it.
+	plan string
+}
+
+func (s *blueprintGroupingTestStore) WorkspacePlan(context.Context, string) (string, error) {
+	return s.plan, nil
 }
 
 func (s *blueprintGroupingTestStore) ListProjects(_ context.Context, tenantID string) ([]store.Project, error) {

@@ -394,6 +394,9 @@ func (fakeEnvironmentGroupings) SetEnvironmentACL(context.Context, string, strin
 func (fakeEnvironmentGroupings) UpdateEnvironmentACL(context.Context, string, store.EnvironmentACLPatch) (before, after store.Environment, err error) {
 	return store.Environment{}, store.Environment{}, nil
 }
+func (fakeEnvironmentGroupings) WorkspacePlan(context.Context, string) (string, error) {
+	return "", nil
+}
 func (g fakeEnvironmentGroupings) CountWorkspaceGroupings(_ context.Context, tenantID string) (int, int, error) {
 	g.f.mu.Lock()
 	defer g.f.mu.Unlock()

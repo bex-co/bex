@@ -43,13 +43,18 @@ type GroupingStore interface {
 	UpdateEnvironmentACL(ctx context.Context, id string, patch EnvironmentACLPatch) (before, after Environment, err error)
 	// CountWorkspaceGroupings returns the workspace's durable project and
 	// environment totals — the quota input (w8/m20 t002). Inside a grouping
-	// transaction the counts are consistent with the writes.
+	// transaction it also holds the workspace's row until the end, so the
+	// limits decided there are decided one transaction at a time.
 	CountWorkspaceGroupings(ctx context.Context, tenantID string) (projects, environments int, err error)
+	// WorkspacePlan is the workspace's plan, for the limits it sets.
+	WorkspacePlan(ctx context.Context, workspaceID string) (string, error)
 }
 
 // RunGroupingTx runs fn against a transaction-scoped GroupingStore: every
 // grouping write inside fn commits together or not at all. fn returning an
-// error (or a panic) rolls the whole set back.
+// error (or a panic) rolls the whole set back. The transaction holds one of the
+// query pool's connections and may hold the workspace's row, so fn reads
+// through the GroupingStore and nothing else that needs the pool.
 func (s *PGStore) RunGroupingTx(ctx context.Context, fn func(GroupingStore) error) error {
 	return pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
 		return fn(txGroupingStore{tx: tx})
@@ -142,8 +147,19 @@ func (t txGroupingStore) UpdateEnvironmentACL(ctx context.Context, id string, pa
 	return updateEnvironmentACL(ctx, t.tx, id, patch)
 }
 
+// CountWorkspaceGroupings takes the workspace's row first, in a statement of its
+// own: the count then sees what the transaction it waited for committed. The
+// lock lets other tables reference the row, and makes a plan change wait.
 func (t txGroupingStore) CountWorkspaceGroupings(ctx context.Context, tenantID string) (int, int, error) {
+	if _, err := t.tx.Exec(ctx, `SELECT 1 FROM tenants WHERE id = $1 FOR NO KEY UPDATE`, tenantID); err != nil {
+		return 0, 0, err
+	}
 	return countWorkspaceGroupings(ctx, t.tx, tenantID)
+}
+
+func (t txGroupingStore) WorkspacePlan(ctx context.Context, workspaceID string) (string, error) {
+	plan, _, err := workspaceLogPlan(ctx, t.tx, workspaceID)
+	return plan, err
 }
 
 // countingQuerier is the single-row query surface shared by pool and tx.

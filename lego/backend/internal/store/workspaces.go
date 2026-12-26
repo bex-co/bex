@@ -417,9 +417,13 @@ func (s *PGStore) WorkspacePlan(ctx context.Context, workspaceID string) (string
 // change kept, in one read (core.WorkspaceLogPlanReader, w9/m389): the floor
 // is zero when it kept none. ErrNotFound when the workspace doesn't exist.
 func (s *PGStore) WorkspaceLogPlan(ctx context.Context, workspaceID string) (string, time.Time, error) {
+	return workspaceLogPlan(ctx, s.Pool, workspaceID)
+}
+
+func workspaceLogPlan(ctx context.Context, q queryRower, workspaceID string) (string, time.Time, error) {
 	var plan string
 	var visibleFrom *time.Time
-	if err := s.Pool.QueryRow(ctx, `SELECT plan, logs_visible_from FROM tenants WHERE id = $1`, workspaceID).Scan(&plan, &visibleFrom); err != nil {
+	if err := q.QueryRow(ctx, `SELECT plan, logs_visible_from FROM tenants WHERE id = $1`, workspaceID).Scan(&plan, &visibleFrom); err != nil {
 		return "", time.Time{}, classify("workspace", err)
 	}
 	return plan, timeOrZero(visibleFrom), nil

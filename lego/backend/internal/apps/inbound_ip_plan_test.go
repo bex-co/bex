@@ -40,6 +40,9 @@ func tenantWebApp(name string, rules ...string) *appv1alpha1.App {
 
 func withWorkspacePlan(svc *Service, plan string) {
 	svc.Plans = core.WorkspacePlanFunc(func(context.Context, string) (string, error) { return plan, nil })
+	if groups, ok := svc.BlueprintGroups.(*blueprintGroupingTestStore); ok {
+		groups.plan = plan
+	}
 }
 
 func TestServiceInboundIPRulesNeedScalePlan(t *testing.T) {

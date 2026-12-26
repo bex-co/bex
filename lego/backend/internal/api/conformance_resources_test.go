@@ -687,6 +687,10 @@ func (s *conformProjectEnvStore) RunGroupingTx(_ context.Context, fn func(store.
 	return fn(s)
 }
 
+func (s *conformProjectEnvStore) WorkspacePlan(context.Context, string) (string, error) {
+	return store.PlanPro, nil
+}
+
 func (s *conformProjectEnvStore) CountWorkspaceGroupings(ctx context.Context, tenantID string) (int, int, error) {
 	projects, err := s.ListProjects(ctx, tenantID)
 	if err != nil {

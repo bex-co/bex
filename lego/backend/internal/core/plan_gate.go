@@ -718,10 +718,16 @@ func (b *Base) requireInboundIPRules(ctx context.Context, workspaceID string, re
 // plan applies (no reader wired, no workspace, the default tenant), so callers
 // leave the feature open exactly as the other Base gates degrade.
 func (b *Base) WorkspacePlanOf(ctx context.Context, workspaceID string) (plan string, ok bool, err error) {
+	return b.WorkspacePlanFrom(ctx, b.planReader(), workspaceID)
+}
+
+// WorkspacePlanFrom is WorkspacePlanOf reading through plans: for a caller
+// inside a store transaction, which reads the plan on the connection it holds.
+func (b *Base) WorkspacePlanFrom(ctx context.Context, plans WorkspacePlanReader, workspaceID string) (plan string, ok bool, err error) {
 	if b == nil || b.Plans == nil || workspaceID == "" || workspaceID == DefaultTenant {
 		return "", false, nil
 	}
-	plan, err = b.Plans.WorkspacePlan(ctx, workspaceID)
+	plan, err = plans.WorkspacePlan(ctx, workspaceID)
 	if err != nil {
 		return "", false, fmt.Errorf("reading workspace plan: %w", err)
 	}
