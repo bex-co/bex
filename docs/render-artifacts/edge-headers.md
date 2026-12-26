@@ -328,7 +328,7 @@ Over HTTP/1.1 every `vary` field line reads its name in lower case, the app's ow
 
 - An app's `deflate`, `br` or `zstd` answer passes on as the app encoded it to a client that names no encoding or only `gzip`, and a `HEAD`'s `gzip` to one that names no encoding, where Cloudflare decodes them ([w8-routine/540](../../.pm/w8-routine/540.md)).
 - ~~A `302`, `405` or `418` with a body is gzipped where Render's proxy gzips only at `200` and `404`~~ closed by [w8-routine/529](../../.pm/w8-routine/done/529.md) ([§ The statuses an answer is gzipped at](#the-statuses-an-answer-is-gzipped-at-w8-routine529)).
-- An answer with a body and no type passes on with no `Content-Type` and, unless the edge gzipped it, no `Vary`, where Render's proxy gives it the type Go's server sniffs and that type's `Vary` (`/status/418`) ([w8-routine/530](../../.pm/w8-routine/530.md)).
+- ~~An answer with a body and no type passes on with no `Content-Type` and, unless the edge gzipped it, no `Vary`, where Render's proxy gives it the type Go's server sniffs and that type's `Vary` (`/status/418`)~~ closed by [w8-routine/530](../../.pm/w8-routine/done/530.md) ([§ An answer with no type](#an-answer-with-no-type-w8-routine530)).
 - An answer of a listed type the edge does not encode keeps the app's `Content-Length`, where Render's proxy passes every one on chunked, by the same line as its `Vary`: over HTTP/1.1 `/html`, `/json`, `/robots.txt`, the empty `/status/200` and `/status/404` and the teapot read `Transfer-Encoding: chunked`, encoded or not, and `/image/png` and `/bytes/10` keep `Content-Length` ([w8-routine/531](../../.pm/w8-routine/531.md)).
 
 ## The statuses an answer is gzipped at (w8-routine/529)
@@ -346,6 +346,23 @@ Render's edge, Cloudflare, gzips an answer of a type it compresses only when its
 No public app answered a `403`, `201` or `410` with a body; the documentation settles them.
 
 **bex answered** with Traefik's compress middleware, whose gzip handler (klauspost's `gzhttp`) encoded every answer of a listed type over the 48-byte floor whatever its status. **bex answers** as Render's edge does since the tenant edge runs the build's `bex.18` index, whose Traefik patch `traefik-patches/0006` ([ADR022 § The tenant edge's own Traefik build](../ADR022-tenant-isolation.md#the-tenant-edges-own-traefik-build-w8-routinem993-2026-12-24)) marks an answer whose first final status is not `200`, `403` or `404` with `gzhttp`'s `No-Gzip-Compression`, which the gzip handler reads as an answer to pass on as it came and takes out of the header. `TestEdgeCompressionOnTheDeployedTraefik` pins it on a web service's chain for a `201`, `302`, `401`, `403`, `404`, `405`, `406`, `410`, `418`, `500` and `503`. A client that takes Brotli reads Render's `302` as `br` and bex's as the app wrote it, as bex's edge offers no Brotli (signed-off difference (3) of [ADR018 § Deploys](../ADR018/deploys.md)).
+
+## An answer with no type (w8-routine/530)
+
+**Captured:** 2026-12-26 19:34–20:41 UTC on `httpbin-1.onrender.com` (gunicorn) and `httpbin.onrender.com` (uvicorn), `curl` 8.5.0 over HTTP/2 and HTTP/1.1, with `Accept-Encoding: gzip`, `br`, `gzip, br` and none.
+
+Render's proxy is a Go server. It gives an answer with a body and no `Content-Type` the type Go's server sniffs (`http.DetectContentType` of the body it holds when the header goes out), and then that type's `Vary`:
+
+| Answer the app sends with no `Content-Type` | Render |
+| --- | --- |
+| gunicorn's teapot, `/status/418`: 135 bytes with a `Content-Length` | `content-type: text/plain; charset=utf-8` and `vary: Accept-Encoding`, to `gzip`, to none and over HTTP/1.1. To `br` it is brotli-encoded by the proxy (88 bytes) and still typed. |
+| its `HEAD`, uvicorn's empty `/status/200` | no type, no `vary`: Go's server sniffs no body it never gets |
+| uvicorn's chunked `/stream/chars/20/10` and `/stream/chars/600/300`, which arrive in pieces | `text/plain; charset=utf-8` in 6 of 8 reads, brotli-encoded to `gzip, br`, with `vary: Accept-Encoding` in 2 of them; no type in the other 2, both with no `Accept-Encoding` |
+
+**bex answered** with no type and, unless the gzip handler encoded the answer on its own sniff, no `Vary`. Traefik's entrypoint turns Go's sniffing off (`contenttype.DisableAutoDetection`), and Go's sniff would come after the gzip handler and `varyWriter` read the type anyway. **bex answers** as Render's proxy does since the tenant edge runs the build's `bex.19` index, whose Traefik patch `traefik-patches/0007` ([ADR022 § The tenant edge's own Traefik build](../ADR022-tenant-isolation.md#the-tenant-edges-own-traefik-build-w8-routinem993-2026-12-24)) hands the app a `typeWriter` below the compress middleware's encoding handlers. It holds the final status of an answer Go's server would type until 512 bytes of body, a flush, a hijack or the handler's return, then passes it on typed by the body it held. A header flushed before any body, a `HEAD`'s and an empty answer go out with none, as Go's server writes them. `TestSniffedTypeOnTheDeployedTraefik` pins it on a web service's chain. **Walked on production** on 2026-12-26 ([w8-routine/530](../../.pm/w8-routine/done/530.md)): disposable Free web services of the `kennethreitz/httpbin` and `dmuth1/fastapi-httpbin` images in `bex-canary`, read beside their Render twins in the same minute over HTTP/2 and HTTP/1.1, read Render's type and `Vary` in 2 of 5 rows on `bex.18` (20:01 UTC) and in 5 of 5 once Argo rolled the tenant Traefik onto `bex.19` (20:39 UTC). The teapot to `br` reads identity, as bex's edge offers no Brotli (signed-off difference (3) of [ADR018 § Deploys](../ADR018/deploys.md)). Two differences stay:
+
+- A stream's header, which the edge flushes before any body, goes out with no type in every read, where Render's types it in most ([w8-routine/541](../../.pm/w8-routine/541.md)).
+- To a client that takes gzip, the gzip handler encodes such a stream with `Vary: Accept-Encoding` ([w8-routine/541](../../.pm/w8-routine/541.md)).
 
 ## A request the edge cannot read (w8-routine/516)
 
