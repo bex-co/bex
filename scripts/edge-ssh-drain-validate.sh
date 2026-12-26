@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# What an edge roll keeps: open SSH sessions, and new connections. The edge's half of Render's SSH maintenance hour (w6/164) — pure client-side,
+# What an edge roll keeps: open SSH sessions, new connections, and the meters of
+# what a draining pod serves (w37/m1149). The edge's half of Render's SSH maintenance hour (w6/164) — pure client-side,
 # no cluster. Render "gives existing connections one hour before automatically
 # closing them" when it maintains the infrastructure behind SSH
 # (render.com/docs/ssh). The ssh-gateway gives that hour on its own release
@@ -23,12 +24,20 @@
 #      its node's new pod becomes Ready. The load balancer takes 30 to 75 s to
 #      see a node lose its only edge pod, and connections sent there hang.
 #   4. The base edge, one hostNetwork pod rolled with Recreate, keeps the
-#      default grace: Recreate starts the new pod only after the old one exits,
-#      so an hour's drain there is an hour with no edge.
-#   5. Prometheus scrapes only Ready Traefik pods. A draining pod's metrics
-#      entrypoint is closed, and its `up` of 0, or its series ending in the
-#      next hour, would fail that hour's HTTP and WebSocket egress windows
-#      (lego/backend/internal/egressquery Health) for every service.
+#      default grace on every entrypoint: Recreate starts the new pod only
+#      after the old one exits, so an hour's drain there is an hour with no
+#      edge.
+#   5. Prometheus scrapes a draining Traefik pod for the traefik and
+#      traefik-request-hold jobs until it exits (w37/m1149): bex's Traefik
+#      build keeps its metrics entrypoint open until the HTTP entrypoints have
+#      drained and a scrape has read bex_edge_drained (traefik-patches/0010),
+#      so what it served in its drain is billed and egressquery judges the pod
+#      on its own. The WebSocket meter keeps Ready pods only: its health is the
+#      fleet's, and a draining pod's series ending inside the next hour would
+#      fail that hour's WebSocket egress window for every service.
+#   6. The pod grace covers the preStop pause, the longest drain of any
+#      entrypoint, the metrics entrypoint's wait for its last scrape and
+#      Traefik's own close (w37/m1149).
 #
 # Called by scripts/gitops-validate.sh with the manifests it renders;
 # scripts/edge-ssh-drain-validate.test.sh drives it against fixtures.
@@ -44,6 +53,11 @@ HOUR=3600
 # Traefik's own close stage after the bound (Server.Close panics after 10 s),
 # with room to spare.
 CLOSE_MARGIN=30
+# How long the metrics entrypoint waits, after the others drained, for a scrape
+# to read bex_edge_drained (traefik-patches/0010's drainedScrapeWait).
+DRAINED_SCRAPE_WAIT=30
+# Traefik's default graceTimeOut, for an entrypoint that sets none.
+DEFAULT_DRAIN=10
 # The least an old pod serves on, for a new one that must first pull its image.
 MIN_PRESTOP=60
 SPREAD='{"labelSelector":{"matchLabels":{"app.kubernetes.io/instance":"traefik-traefik","app.kubernetes.io/name":"traefik"}},"matchLabelKeys":["pod-template-hash"],"maxSkew":1,"topologyKey":"kubernetes.io/hostname","whenUnsatisfiable":"DoNotSchedule"}'
@@ -63,12 +77,22 @@ seconds() {
 
 deployment() { yq -N "select(.kind == \"Deployment\") | $1" "$2"; }
 
-ssh_grace_arg() {
-  deployment '.spec.template.spec.containers[] | select(.name == "traefik") | .args[] | select(test("^--entryPoints\.ssh\.transport\.lifeCycle\.graceTimeOut=")) | sub("^[^=]*="; "")' "$1"
+# arg <render> <entrypoint> <lifeCycle key> — the rendered flag's value.
+arg() {
+  deployment ".spec.template.spec.containers[] | select(.name == \"traefik\") | .args[] | select(test(\"^--entryPoints\\.$2\\.transport\\.lifeCycle\\.$3=\")) | sub(\"^[^=]*=\"; \"\")" "$1"
 }
+ssh_grace_arg() { arg "$1" ssh graceTimeOut; }
 
 prod_drain="$(ssh_grace_arg "$TRAEFIK_PROD_RENDER")"
 prod_drain_s="$(seconds "$prod_drain")"
+# The longest drain of any entrypoint the grace must cover.
+longest_drain=0
+for ep in ssh web websecure; do
+  value="$(arg "$TRAEFIK_PROD_RENDER" "$ep" graceTimeOut)"
+  drain="$DEFAULT_DRAIN"
+  [ -z "$value" ] || drain="$(seconds "$value")"
+  [[ "$drain" =~ ^[0-9]+$ ]] && ((drain > longest_drain)) && longest_drain="$drain"
+done
 prod_pod_grace="$(deployment '.spec.template.spec.terminationGracePeriodSeconds' "$TRAEFIK_PROD_RENDER")"
 prod_prestop="$(deployment '.spec.template.spec.containers[] | select(.name == "traefik") | .lifecycle.preStop.sleep.seconds' "$TRAEFIK_PROD_RENDER")"
 if ! [[ "$prod_prestop" =~ ^[0-9]+$ ]] || ((prod_prestop < MIN_PRESTOP)); then
@@ -79,10 +103,11 @@ fi
 if ! [[ "$prod_drain_s" =~ ^[0-9]+$ ]] || ((prod_drain_s < HOUR)); then
   echo "FAIL: production Traefik ssh entrypoint graceTimeOut is '$prod_drain', want at least ${HOUR}s: a Traefik roll otherwise closes every native SSH session 10 s after the old pod's SIGTERM, where Render gives them an hour (w6/164)" >&2
   fail=1
-elif ! [[ "$prod_pod_grace" =~ ^[0-9]+$ ]] || ((prod_pod_grace < prod_prestop + prod_drain_s + CLOSE_MARGIN)); then
-  echo "FAIL: production Traefik terminationGracePeriodSeconds is '$prod_pod_grace', want at least the preStop sleep ($prod_prestop s) plus the ssh graceTimeOut ($prod_drain) plus ${CLOSE_MARGIN} s, or the kubelet kills a draining edge pod mid-session (w6/164)" >&2
+elif ! [[ "$prod_pod_grace" =~ ^[0-9]+$ ]] || ((prod_pod_grace < prod_prestop + longest_drain + DRAINED_SCRAPE_WAIT + CLOSE_MARGIN)); then
+  echo "FAIL: production Traefik terminationGracePeriodSeconds is '$prod_pod_grace', want at least the preStop sleep ($prod_prestop s) plus the longest graceTimeOut ($longest_drain s) plus the metrics entrypoint's ${DRAINED_SCRAPE_WAIT} s wait for its last scrape plus ${CLOSE_MARGIN} s, or the kubelet kills a draining edge pod mid-session (w6/164, w37/m1149)" >&2
   fail=1
 fi
+
 
 platform_nodes="$(yq -N 'select(.kind == "MachineDeployment" and .metadata.name == "bex-platform") | .metadata.annotations."cluster.x-k8s.io/cluster-api-autoscaler-node-group-max-size"' "$CLUSTER_MANIFEST")"
 prod_replicas="$(deployment '.spec.replicas' "$TRAEFIK_PROD_RENDER")"
@@ -103,21 +128,32 @@ if [ "$prod_spread" != 1 ]; then
 fi
 
 base_strategy="$(deployment '.spec.strategy.type' "$TRAEFIK_BASE_RENDER")"
-base_drain="$(ssh_grace_arg "$TRAEFIK_BASE_RENDER")"
-if [ "$base_strategy" = Recreate ] && [ -n "$base_drain" ]; then
-  echo "FAIL: the base Traefik release rolls with Recreate but sets an ssh graceTimeOut ($base_drain): its new pod would start only after the old one drained, with no edge meanwhile; set the hour in the production overlay only (w6/164)" >&2
-  fail=1
-fi
-
-for job in traefik traefik-websocket-meter; do
-  keep="$(yq -N -o=json -I=0 "
-    .spec.source.helm.values | from_yaml |
-    .serverFiles.\"prometheus.yml\".scrape_configs[] | select(.job_name == \"$job\") |
-    .relabel_configs[] | select(.action == \"keep\") | {\"src\": .source_labels, \"regex\": .regex}" "$PROMETHEUS_APP")"
-  if [ "$keep" != '{"src":["__meta_kubernetes_pod_label_app_kubernetes_io_name","__meta_kubernetes_pod_ready"],"regex":"traefik;true"}' ]; then
-    echo "FAIL: Prometheus job $job keeps '$keep', want only Ready traefik pods (source_labels [__meta_kubernetes_pod_label_app_kubernetes_io_name, __meta_kubernetes_pod_ready], regex traefik;true): a draining edge pod would fail the next hour's egress windows (w6/164)" >&2
+for ep in ssh web websecure; do
+  base_drain="$(arg "$TRAEFIK_BASE_RENDER" "$ep" graceTimeOut)"
+  if [ "$base_strategy" = Recreate ] && [ -n "$base_drain" ]; then
+    echo "FAIL: the base Traefik release rolls with Recreate but sets an $ep graceTimeOut ($base_drain): its new pod would start only after the old one drained, with no edge meanwhile; set a drain in the production overlay only (w6/164, w37/m1149)" >&2
     fail=1
   fi
 done
+
+# keep <job> — the job's pod keep rule, as JSON.
+keep() {
+  yq -N -o=json -I=0 "
+    .spec.source.helm.values | from_yaml |
+    .serverFiles.\"prometheus.yml\".scrape_configs[] | select(.job_name == \"$1\") |
+    .relabel_configs[] | select(.action == \"keep\") | {\"src\": .source_labels, \"regex\": .regex}" "$PROMETHEUS_APP"
+}
+running='{"src":["__meta_kubernetes_pod_label_app_kubernetes_io_name","__meta_kubernetes_pod_phase"],"regex":"traefik;Running"}'
+ready='{"src":["__meta_kubernetes_pod_label_app_kubernetes_io_name","__meta_kubernetes_pod_ready"],"regex":"traefik;true"}'
+for job in traefik traefik-request-hold; do
+  if [ "$(keep "$job")" != "$running" ]; then
+    echo "FAIL: Prometheus job $job keeps '$(keep "$job")', want every Running traefik pod, a draining one included (source_labels [__meta_kubernetes_pod_label_app_kubernetes_io_name, __meta_kubernetes_pod_phase], regex traefik;Running): what a draining edge pod serves, and holds, is otherwise never read, and its answers are never billed (w37/m1149)" >&2
+    fail=1
+  fi
+done
+if [ "$(keep traefik-websocket-meter)" != "$ready" ]; then
+  echo "FAIL: Prometheus job traefik-websocket-meter keeps '$(keep traefik-websocket-meter)', want only Ready traefik pods (source_labels [__meta_kubernetes_pod_label_app_kubernetes_io_name, __meta_kubernetes_pod_ready], regex traefik;true): its health is the fleet's, so a draining edge pod would fail the next hour's WebSocket egress windows (w6/164)" >&2
+  fail=1
+fi
 
 exit "$fail"

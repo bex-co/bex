@@ -297,10 +297,12 @@ func newHourWindow(at time.Time, length time.Duration) hourWindow {
 //
 // A window with a whole hour in it is judged from the terms of its pieces, so
 // only the parts outside its whole hours are read again (healthyPieces). A
-// Postgres's or Key Value's proxy is judged one pod at a time over the whole
-// window (targetHealth), which does not split by hour.
+// source with a drained gauge is judged piece by piece instead (judgeByTarget).
 func (r *Reader) judge(ctx context.Context, spec Spec, w hourWindow, fixedStart bool, beside string) (healthy bool, value float64, err error) {
-	if w.first >= w.last || spec.DrainedMetric != "" {
+	if spec.DrainedMetric != "" && w.first < w.last {
+		return r.judgeByTarget(ctx, spec, w, fixedStart, beside)
+	}
+	if w.first >= w.last {
 		health, err := Instant(ctx, r.hc, r.base, Health(spec, w.end-w.start), time.Unix(w.end, 0))
 		if err != nil || beside == "" {
 			return health >= 1, 0, err
@@ -326,6 +328,70 @@ func (r *Reader) judge(ctx context.Context, spec Spec, w hourWindow, fixedStart 
 		}
 	}
 	return healthyPieces(spec, w, before, hours, after), value, nil
+}
+
+// judgeByTarget judges a source with a drained gauge, the edge's HTTP
+// counters and a Postgres's or Key Value's proxy, one pod at a time
+// (targetHealth) in each piece of w: each whole hour as the hourly meter
+// judges it for billing, kept like any ended hour, the part before them,
+// kept too when the start is fixed, and the part after them, read with the
+// query beside (w37/m1149). The window is healthy when every piece is; a
+// piece with no answer is not.
+func (r *Reader) judgeByTarget(ctx context.Context, spec Spec, w hourWindow, fixedStart bool, beside string) (healthy bool, value float64, err error) {
+	// read takes the query beside from a piece's samples, and reports
+	// whether the piece passed.
+	read := func(samples []termSample) (passed bool) {
+		for _, sample := range samples {
+			switch sample.series.term {
+			case termBeside:
+				value = sample.value
+			case termPiece:
+				passed = passed || sample.value >= 1
+			}
+		}
+		return passed
+	}
+	piece := func(seconds int64) string { return term(termPiece, Health(spec, seconds)) }
+	healthy = true
+	if seconds := w.first - w.start; seconds > 0 {
+		var before []termSample
+		if fixedStart {
+			kept, err := r.hours(ctx, piece(seconds), hourSeconds, w.first, w.first)
+			if err != nil {
+				return false, 0, err
+			}
+			before = kept[0]
+		} else if before, err = r.at(ctx, piece(seconds), w.first); err != nil {
+			return false, 0, err
+		}
+		healthy = read(before)
+	}
+	hours, err := r.hours(ctx, hourHealth(spec), hourSeconds, w.first+hourSeconds, w.last)
+	if err != nil {
+		return false, 0, err
+	}
+	for _, hour := range hours {
+		healthy = read(hour) && healthy
+	}
+	var terms []string
+	seconds := w.end - w.last
+	if seconds > 0 {
+		terms = append(terms, piece(seconds))
+	}
+	if beside != "" {
+		terms = append(terms, term(termBeside, beside))
+	}
+	if len(terms) == 0 {
+		return healthy, value, nil
+	}
+	after, err := r.at(ctx, anyOf(terms), w.end)
+	if err != nil {
+		return false, 0, err
+	}
+	if passed := read(after); seconds > 0 {
+		healthy = passed && healthy
+	}
+	return healthy, value, nil
 }
 
 // partHourBefore reads the terms of the part of w before its first whole hour.
@@ -391,6 +457,9 @@ const (
 	termLoss = "loss"
 	// termBeside is no term of the health: the query read beside it.
 	termBeside = "beside"
+	// termPiece is the health of one piece of a window of a source judged one
+	// target at a time (judgeByTarget).
+	termPiece = "piece"
 )
 
 func term(name, expr string) string {
@@ -398,6 +467,16 @@ func term(name, expr string) string {
 }
 
 func anyOf(terms []string) string { return strings.Join(terms, " or ") }
+
+// hourHealth is the query a Reader keeps each whole hour's health of: the
+// terms of a source judged from its pieces' terms, and targetHealth over the
+// hour for one judged one target at a time.
+func hourHealth(spec Spec) string {
+	if spec.DrainedMetric != "" {
+		return term(termPiece, Health(spec, hourSeconds))
+	}
+	return wholeHourTerms(spec)
+}
 
 // wholeHourTerms are the terms of the whole hour ending where they are
 // evaluated.

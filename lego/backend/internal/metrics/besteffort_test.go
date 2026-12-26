@@ -131,6 +131,8 @@ func (p *egressProm) answer(q egressPromQuery) map[string]int {
 				out[labels] = 0
 			case "beside":
 				out[labels] = egressPromCurrent
+			case "piece": // a source judged one target at a time, the edge's HTTP one
+				out[labels] = map[bool]int{false: 1}[unhealthy]
 			case "low":
 				if unhealthy {
 					out[labels] = 0
@@ -142,6 +144,8 @@ func (p *egressProm) answer(q egressPromQuery) map[string]int {
 		return map[string]int{`{}`: strings.Count(q.query, "or vector(0)")}
 	case strings.Contains(q.query, "clamp_min("):
 		return map[string]int{`{}`: egressPromCurrent}
+	case strings.HasPrefix(q.query, "(sum("): // Billed, which reads process starts for a source with a drained gauge
+		return map[string]int{`{}`: egressPromHour}
 	case strings.Contains(q.query, "min_over_time("): // a health product
 		return map[string]int{`{}`: map[bool]int{false: 1}[unhealthy]}
 	default:

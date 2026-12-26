@@ -867,7 +867,7 @@ func TestReaderSharesAReadInFlight(t *testing.T) {
 	}
 
 	// A read that gave up waiting for another's leaves nothing behind.
-	kept := reader.answers(wholeHourTerms(spec))
+	kept := reader.answers(hourHealth(spec))
 	kept.reading <- struct{}{}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()

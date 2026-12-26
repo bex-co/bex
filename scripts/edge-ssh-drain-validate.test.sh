@@ -4,8 +4,9 @@
 # every native SSH session 10 s into the roll, a pod grace below it lets the
 # kubelet do the same at the grace, required anti-affinity holds a new pod for
 # the hour, a node left without an edge pod drops new connections (w38/002), an hour's drain on the Recreate edge is an hour with
-# no edge, and a draining pod Prometheus still scrapes fails the next hour's
-# egress windows.
+# no edge, a draining pod Prometheus does not scrape bills nothing it served,
+# and one the WebSocket meter's job scrapes fails the next hour's egress
+# windows (w37/m1149).
 #
 # Method: synthetic rendered Traefik Deployments (the shape helm template
 # gives) and a copy of the real Prometheus Application, one mutated fact per
@@ -95,7 +96,7 @@ expect() {
 
 # The real Prometheus Application with the production layout passes.
 dir="$(fixture pass)"
-expect "the hour, its grace, the spread and Ready-only scrapes pass" "$dir" 0
+expect "the hour, its grace, the spread and the scrapes pass" "$dir" 0
 
 dir="$(fixture hour-in-minutes)"
 render "$dir/prod.yaml" RollingUpdate 3720 "--entryPoints.ssh.transport.lifeCycle.graceTimeOut=60m"
@@ -149,12 +150,31 @@ dir="$(fixture recreate-drain)"
 render "$dir/base.yaml" Recreate 3660 "--entryPoints.ssh.transport.lifeCycle.graceTimeOut=3600s"
 expect "an hour's drain on the Recreate edge fails" "$dir" 1 "rolls with Recreate but sets an ssh graceTimeOut (3600s)"
 
-for job in traefik traefik-websocket-meter; do
-  dir="$(fixture "scrape-draining-$job")"
-  scrape_keep "$dir" "$job" '["__meta_kubernetes_pod_label_app_kubernetes_io_name"]' traefik
-  expect "Prometheus job $job scraping a draining pod fails" "$dir" 1 \
-    "Prometheus job $job keeps '{\"src\":[\"__meta_kubernetes_pod_label_app_kubernetes_io_name\"],\"regex\":\"traefik\"}'"
+dir="$(fixture recreate-http-drain)"
+render "$dir/base.yaml" Recreate 3660 "--entryPoints.websecure.transport.lifeCycle.graceTimeOut=600s"
+expect "an HTTP drain on the Recreate edge fails" "$dir" 1 "rolls with Recreate but sets an websecure graceTimeOut (600s)"
+
+dir="$(fixture http-drain-past-grace)"
+render "$dir/prod.yaml" RollingUpdate 3720 "--entryPoints.ssh.transport.lifeCycle.graceTimeOut=3600s" \
+  "--entryPoints.web.transport.lifeCycle.graceTimeOut=7200s"
+spread "$dir/prod.yaml"
+expect "a pod grace short of the longest HTTP drain fails" "$dir" 1 "the longest graceTimeOut (7200 s)"
+
+dir="$(fixture grace-without-scrape-wait)"
+spread "$dir/prod.yaml" '.spec.template.spec.terminationGracePeriodSeconds = 3690'
+expect "a pod grace that leaves out the metrics entrypoint's last scrape fails" "$dir" 1 "terminationGracePeriodSeconds is '3690'"
+
+running='["__meta_kubernetes_pod_label_app_kubernetes_io_name", "__meta_kubernetes_pod_phase"]'
+ready='["__meta_kubernetes_pod_label_app_kubernetes_io_name", "__meta_kubernetes_pod_ready"]'
+for job in traefik traefik-request-hold; do
+  dir="$(fixture "scrape-ready-only-$job")"
+  scrape_keep "$dir" "$job" "$ready" 'traefik;true'
+  expect "Prometheus job $job dropping a draining pod fails" "$dir" 1 "want every Running traefik pod"
 done
+dir="$(fixture scrape-draining-traefik-websocket-meter)"
+scrape_keep "$dir" traefik-websocket-meter "$running" 'traefik;Running'
+expect "Prometheus job traefik-websocket-meter scraping a draining pod fails" "$dir" 1 \
+  "Prometheus job traefik-websocket-meter keeps '{\"src\":[\"__meta_kubernetes_pod_label_app_kubernetes_io_name\",\"__meta_kubernetes_pod_phase\"],\"regex\":\"traefik;Running\"}'"
 
 if [ "$fails" -ne 0 ]; then
   echo "$fails case(s) failed" >&2

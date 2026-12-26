@@ -1,12 +1,12 @@
 # w37 · m1149 — An edge roll lets an HTTP request in flight finish, as Render's edge does
 
-**Worker:** worker37 **Goal:** a tenant-edge roll stops cutting the uploads and answers it carries. An old edge pod takes no new connection. It finishes each HTTP request in flight for up to 16,800 s, which is Render's longest measured upload (10,800 s) plus its 100-minute answer. It ends an upgraded connection 10 s into its drain, as Cloudflare's code releases end WebSockets. Its meters are scraped until it exits, and it exits once its last request ends. Today every request still open 10 s after the old pod's preStop minute is cut, and that has happened five or more times a day. **Status:** todo
+**Worker:** worker37 **Goal:** a tenant-edge roll stops cutting the uploads and answers it carries. An old edge pod takes no new connection. It finishes each HTTP request in flight for up to 16,800 s, which is Render's longest measured upload (10,800 s) plus its 100-minute answer. It ends an upgraded connection 10 s into its drain, as Cloudflare's code releases end WebSockets. Its meters are scraped until it exits, and it exits once its last request ends. Today every request still open 10 s after the old pod's preStop minute is cut, and that has happened five or more times a day. **Status:** todo (t001 done)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | Confirm the drain and what a roll does past it | 30m | — |
+| [t001](done/t001.md) | Confirm the drain and what a roll does past it — **DONE** | 30m | — |
 | [t002](t002.md) | bex's Traefik build ends an upgraded connection early in a drain | 1h30m | t001 |
 | [t003](t003.md) | What a draining edge pod serves is metered | 2h | t001 |
 | [t004](t004.md) | Production's HTTP entrypoints drain for the bound | 45m | t002, t003 |

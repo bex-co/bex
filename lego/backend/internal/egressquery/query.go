@@ -99,6 +99,11 @@ func App(appID string, routers []string, direct bool) []Spec {
 		out = append(out, Spec{
 			Source: HTTP, Counter: "traefik_router_responses_bytes_total", Matchers: fmt.Sprintf(`router=~%q`, matcher),
 			Job: "traefik", ProcessMetric: `process_start_time_seconds{job="traefik"}`, NewSeriesFromZero: true,
+			// Each edge pod is judged on its own (w37/m1149): a roll's new pods
+			// count from zero, and an old pod stays scraped through its drain
+			// until its last scrape reads bex's Traefik build's drained gauge
+			// (deploy/traefik/traefik-patches/0010).
+			DrainedMetric: `bex_edge_drained{job="traefik"}`,
 		})
 		// static_site has a router but no tenant connection to hijack and the
 		// operator deliberately does not install the WebSocket middleware.
@@ -275,10 +280,10 @@ func directHealth(spec Spec, seconds, expected int64) string {
 //     pod passes when it is up at its last scrape at the window's end, or
 //     drained.
 //
-// Every pod's health gauge reads 1 at every scrape, and a reset in the
-// store's counter still fails the hour. A pod that vanished without a drained
-// scrape, or whose scrapes stopped before the window's end, fails it. A
-// window with no target has no answer, as before.
+// Every pod's health gauge, for a source with one, reads 1 at every scrape,
+// and a reset in the counter still fails the hour. A pod that vanished
+// without a drained scrape, or whose scrapes stopped before the window's end,
+// fails it. A window with no target has no answer, as before.
 func targetHealth(spec Spec, seconds, expected int64) string {
 	t := newTargetTerms(spec, seconds, expected)
 	return strings.Join([]string{
@@ -305,14 +310,21 @@ func newTargetTerms(spec Spec, seconds, expected int64) targetTerms {
 	samples := per("min", "count_over_time", up, seconds)
 	// The timestamp of each target's last scrape, a failed one included.
 	last := fmt.Sprintf(`max by (instance, pod) (max_over_time(timestamp(%s)[%ds:15s]))`, up, seconds)
+	// A source with no health gauge, the edge's HTTP counters (w37/m1149),
+	// is judged on its scrapes alone.
+	healthy, healthSamples := "", ""
+	if spec.HealthMetric != "" {
+		healthy = fmt.Sprintf(`(%s == 1)`, per("min", "min_over_time", spec.HealthMetric, seconds))
+		healthSamples = fmt.Sprintf(` and on(instance, pod) (%s >= %d)`, per("min", "count_over_time", spec.HealthMetric, seconds), expected)
+	}
 	return targetTerms{
 		targets: fmt.Sprintf(`group by (instance, pod) (count_over_time(%s[%ds]))`, up, seconds),
-		healthy: fmt.Sprintf(`(%s == 1)`, per("min", "min_over_time", spec.HealthMetric, seconds)),
+		healthy: healthy,
 		old:     fmt.Sprintf(`(%s < %s)`, per("max", "max_over_time", spec.ProcessMetric, seconds), start),
 		born: fmt.Sprintf(`((%s >= %s) and on(instance, pod) (%s == 0) unless on(pod) %s and on() %s)`,
 			per("min", "min_over_time", spec.ProcessMetric, seconds), start, per("max", "changes", spec.ProcessMetric, seconds), before, before),
-		full: fmt.Sprintf(`((%s == 1) and on(instance, pod) (%s >= %d) and on(instance, pod) (%s >= %d))`,
-			per("min", "min_over_time", up, seconds), samples, expected, per("min", "count_over_time", spec.HealthMetric, seconds), expected),
+		full: fmt.Sprintf(`((%s == 1) and on(instance, pod) (%s >= %d)%s)`,
+			per("min", "min_over_time", up, seconds), samples, expected, healthSamples),
 		covered: fmt.Sprintf(`(%s >= on(instance, pod) ((%s - %s) * 8 / 150))`, samples, last, start),
 		alive:   fmt.Sprintf(`(%s == 1)`, per("max", "last_over_time", up, newSeriesGuard)),
 		drained: fmt.Sprintf(`(%s == 1)`, per("max", "last_over_time", spec.DrainedMetric, seconds)),
@@ -322,8 +334,12 @@ func newTargetTerms(spec Spec, seconds, expected int64) targetTerms {
 // good keeps every target that passes.
 func (t targetTerms) good() string {
 	and := func(terms ...string) string { return "(" + strings.Join(terms, " and on(instance, pod) ") + ")" }
-	return and(t.healthy, fmt.Sprintf(`(%s or %s or %s)`,
-		and(t.old, t.alive, t.full), and(t.old, t.drained, t.covered), and(t.born, "("+t.alive+" or "+t.drained+")")))
+	passed := fmt.Sprintf(`(%s or %s or %s)`,
+		and(t.old, t.alive, t.full), and(t.old, t.drained, t.covered), and(t.born, "("+t.alive+" or "+t.drained+")"))
+	if t.healthy == "" {
+		return passed
+	}
+	return and(t.healthy, passed)
 }
 
 func Increase(spec Spec, seconds int64) string {

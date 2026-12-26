@@ -140,7 +140,7 @@ func TestReaderStoresAnHourOnlyOnceItSettled(t *testing.T) {
 		if _, _, err := reader.MonthToDate(context.Background(), spec, month, at); err != nil {
 			t.Fatal(err)
 		}
-		for _, query := range []string{Billed(spec, hourSeconds), wholeHourTerms(spec)} {
+		for _, query := range []string{Billed(spec, hourSeconds), hourHealth(spec)} {
 			if got := len(store.answers[query]); got != c.want {
 				t.Errorf("%s after the hour, the store holds %d hours, want %d", c.after, got, c.want)
 			}

@@ -72,7 +72,8 @@ func (p rollPod) series(ip string, spec Spec, labels string) map[string]string {
 		name, labels, _ := strings.Cut(strings.TrimSuffix(metric, "}"), "{")
 		parts := []string{target}
 		for _, l := range []string{labels, extra} {
-			if l != "" {
+			// A selector's own job is the target's.
+			if l != "" && l != fmt.Sprintf(`job=%q`, spec.Job) {
 				parts = append(parts, l)
 			}
 		}
@@ -107,7 +108,7 @@ func (p rollPod) series(ip string, spec Spec, labels string) map[string]string {
 			return fmt.Sprint(v), true
 		})
 	}
-	return map[string]string{
+	out := map[string]string{
 		selector("up", ""): render(func(i int) (string, bool) {
 			scraped, ok := p.scrape(i)
 			if !scraped {
@@ -118,15 +119,20 @@ func (p rollPod) series(ip string, spec Spec, labels string) map[string]string {
 			}
 			return "0", true
 		}),
-		selector(spec.HealthMetric, ""):     exported(func(int) int { return 1 }, false),
 		selector(spec.ProcessMetric, ""):    exported(p.start, false),
 		selector(spec.DrainedMetric, ""):    exported(p.drained, false),
 		selector(spec.Counter+"{}", labels): exported(p.bytes, true),
 	}
+	if spec.HealthMetric != "" {
+		out[selector(spec.HealthMetric, "")] = exported(func(int) int { return 1 }, false)
+	}
+	return out
 }
 
 // TestAnSNIRollOnPrometheus evaluates the Postgres and Key Value sources'
-// per-pod health and billed bytes in Prometheus's own engine (w6/155), as
+// per-pod health and billed bytes in Prometheus's own engine (w6/155), and
+// the edge's HTTP source's, which bex's Traefik build lets drain the same way
+// (w37/m1149), as
 // TestBilledOnPrometheus does for one target: a pod a roll starts inside the
 // hour counts from zero, an old pod that drained bills until its exit, and
 // neither fails the hour for the others, while a restarted container, a pod
@@ -286,6 +292,9 @@ func TestAnSNIRollOnPrometheus(t *testing.T) {
 	}{
 		{Datastore("dpg-one", "postgres", true)[0], `resource_id="dpg-one",resource_kind="postgres"`},
 		{Datastore("kv-one", "key_value", true)[0], `resource_id="kv-one",resource_kind="key_value"`},
+		// An edge roll: the old pod's counter rises in its drain, after its
+		// SIGTERM, until its last request ends (w37/m1149).
+		{App("srv-one", []string{"r@kubernetes"}, true)[0], `router="r@kubernetes",code="200",entrypoint="websecure"`},
 	} {
 		spec := source.spec
 		t.Run(string(spec.Source), func(t *testing.T) {
@@ -350,8 +359,9 @@ func TestAnSNIRollOnPrometheus(t *testing.T) {
 	}
 }
 
-// TestBillingReadsOnlyWhatTheScrapeJobsKeep: each datastore source's job
-// keeps only the families its keep-list names (deploy/gitops/base/
+// TestBillingReadsOnlyWhatTheScrapeJobsKeep: each drained-gauge source's job,
+// the datastores' and the edge's HTTP one, keeps only the families its
+// keep-list names (deploy/gitops/base/
 // prometheus.yaml). A family the billing reads and the list drops is never
 // stored, and its terms fail every hour: a drained gauge it dropped would fail
 // every hour a pod exits in (w6/155).
@@ -360,19 +370,19 @@ func TestBillingReadsOnlyWhatTheScrapeJobsKeep(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, spec := range []Spec{Datastore("dpg-one", "postgres", true)[0], Datastore("kv-one", "key_value", true)[0]} {
+	for _, spec := range []Spec{Datastore("dpg-one", "postgres", true)[0], Datastore("kv-one", "key_value", true)[0], App("srv-one", []string{"r"}, true)[0]} {
 		job := regexp.MustCompile(`(?s)- job_name: ` + regexp.QuoteMeta(spec.Job) + `\n(.*?)\n\s*(?:#[^\n]*\n\s*)*- job_name:`).FindSubmatch(raw)
 		if job == nil {
 			t.Fatalf("there is no %s scrape job", spec.Job)
 		}
-		found := regexp.MustCompile(`(?m)^\s*regex:\s*(bex_\S+)\s*$`).FindSubmatch(job[1])
+		found := regexp.MustCompile(`(?m)^\s*- source_labels: \[__name__\]\n\s*regex:\s*(\S+)\s*$`).FindSubmatch(job[1])
 		if found == nil {
 			t.Fatalf("the %s job has no metric keep-list: %s", spec.Job, job[1])
 		}
 		keep := regexp.MustCompile(`^(?:` + string(found[1]) + `)$`) // Prometheus anchors relabel regexes
 		for _, metric := range []string{spec.Counter, spec.HealthMetric, spec.ProcessMetric, spec.DrainedMetric} {
 			name, _, _ := strings.Cut(metric, "{")
-			if !keep.MatchString(name) {
+			if name != "" && !keep.MatchString(name) {
 				t.Errorf("%s reads %s, which the %s job's keep-list %q drops", spec.Source, name, spec.Job, found[1])
 			}
 		}

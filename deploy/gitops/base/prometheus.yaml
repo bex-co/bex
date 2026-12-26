@@ -571,12 +571,16 @@ spec:
                     action: keep
                   - regex: __name__|job|instance|reason|retention_hours|format|is_internal_stream|status_code
                     action: labelkeep
-              # Both Traefik jobs keep Ready pods only (w6/164). An old edge pod
-              # drains open SSH sessions for up to an hour with its metrics
-              # entrypoint already closed: scraped, its up of 0, or its series
-              # ending inside the next hour, would fail that hour's HTTP and
-              # WebSocket egress windows (egressquery.Health) for every service.
-              # A pod that is starting or draining serves no HTTP.
+              # The traefik job keeps every Running edge pod, a draining one
+              # included (w37/m1149): bex's Traefik build keeps an old pod's
+              # metrics entrypoint open until its HTTP entrypoints have drained
+              # and a scrape has read bex_edge_drained at 1, so what it served
+              # in its drain is billed, and egressquery judges each pod on its
+              # own (targetHealth), so neither a roll's new pods nor an old pod
+              # that drained fails the hour. The WebSocket meter keeps Ready
+              # pods only (w6/164): its health is the fleet's, and a draining
+              # pod's series ending inside the next hour would fail that hour's
+              # WebSocket egress window for every service.
               - job_name: traefik
                 scrape_interval: 15s # fine-grained so request-metric rates resolve quickly
                 kubernetes_sd_configs:
@@ -586,9 +590,9 @@ spec:
                 relabel_configs:
                   - source_labels:
                       - __meta_kubernetes_pod_label_app_kubernetes_io_name
-                      - __meta_kubernetes_pod_ready
+                      - __meta_kubernetes_pod_phase
                     action: keep
-                    regex: traefik;true
+                    regex: traefik;Running
                   - source_labels: [__meta_kubernetes_pod_ip]
                     target_label: __address__
                     replacement: ${1}:9100
@@ -597,11 +601,12 @@ spec:
                 metric_relabel_configs:
                   # Only the names something reads (w27/009). The histograms are
                   # read by bucket, never by _sum or _count, and the process
-                  # start time dates the counters of the HTTP egress windows
-                  # (egressquery). A new reader adds its name here:
-                  # scripts/obs-scrape-keep-check.sh fails one that is missing.
+                  # start time and the drained gauge date and close the counters
+                  # of the HTTP egress windows (egressquery). A new reader adds
+                  # its name here: scripts/obs-scrape-keep-check.sh fails one
+                  # that is missing.
                   - source_labels: [__name__]
-                    regex: traefik_router_(request_duration_seconds_bucket|requests_total|responses_bytes_total)|traefik_service_(request_duration_seconds_bucket|requests_total)|process_start_time_seconds
+                    regex: traefik_router_(request_duration_seconds_bucket|requests_total|responses_bytes_total)|traefik_service_(request_duration_seconds_bucket|requests_total)|process_start_time_seconds|bex_edge_drained
                     action: keep
               - job_name: traefik-websocket-meter
                 scrape_interval: 15s
@@ -628,7 +633,8 @@ spec:
                     action: keep
               # The edge plugin's room for held request bodies (w37/m1148):
               # what each edge pod holds against its room, read by the
-              # EdgeRequestHold* alerts.
+              # EdgeRequestHold* alerts. A draining pod is kept too
+              # (w37/m1149): the uploads it still holds are on its node's disk.
               - job_name: traefik-request-hold
                 scrape_interval: 30s
                 kubernetes_sd_configs:
@@ -638,9 +644,9 @@ spec:
                 relabel_configs:
                   - source_labels:
                       - __meta_kubernetes_pod_label_app_kubernetes_io_name
-                      - __meta_kubernetes_pod_ready
+                      - __meta_kubernetes_pod_phase
                     action: keep
-                    regex: traefik;true
+                    regex: traefik;Running
                   - source_labels: [__meta_kubernetes_pod_ip]
                     target_label: __address__
                     replacement: ${1}:9102
