@@ -529,10 +529,11 @@ func parseTimeWindow(v url.Values) (start, end time.Time, resolution time.Durati
 
 // parseRESTWindow reads startTime and endTime as Render's live /metrics reads
 // do, every one of the 26 that take a window alike (read 2026-12-25, w6/407):
-// one value each (core.FilterSingleValue), and an RFC 3339 time as Go's
-// time.Parse reads it, so a blank one, a date alone, a time with no zone or a
-// day the month does not have does not parse (core.UnparsedFilterInput). An
-// absent bound is open.
+// one value each (core.FilterSingleValue), and a UTC time as Go's time.Parse
+// reads it in restTimeLayout, so a blank one, a date alone, a time with no
+// zone or one with an offset, `+00:00` and `-01:00` included (read
+// 2026-12-26, w6/419), or a day the month does not have does not parse
+// (core.UnparsedFilterInput). An absent bound is open.
 func parseRESTWindow(v url.Values) (start, end time.Time, err error) {
 	if start, err = parseRESTTime(v, "startTime"); err != nil {
 		return time.Time{}, time.Time{}, err
@@ -548,12 +549,16 @@ func parseRESTTime(v url.Values, field string) (time.Time, error) {
 	if !ok || err != nil {
 		return time.Time{}, err
 	}
-	t, err := time.Parse(time.RFC3339, value)
+	t, err := time.Parse(restTimeLayout, value)
 	if err != nil {
 		return time.Time{}, core.UnparsedFilterInput(field, value)
 	}
 	return t, nil
 }
+
+// restTimeLayout is RFC 3339 with its zone the letter Z alone. Go's parse
+// still reads fractional seconds after the seconds (`.5Z`), as Render's does.
+const restTimeLayout = "2006-01-02T15:04:05Z"
 
 // CheckRESTWindow refuses the startTime and endTime of a REST /metrics read
 // as parseRESTWindow does, which the REST gate judges in Render's place.
@@ -568,9 +573,11 @@ var errResolutionUnder30 = core.BadRequestSentence("resolutionSeconds must be >=
 
 // parseRESTResolution reads resolutionSeconds as Render's live /metrics reads
 // do, bandwidth's and bandwidth-sources' included (read 2026-12-24, w6/388):
-// one value (core.FilterSingleValue), and a base-10 integer of 64 bits with
-// no `+`, so a blank one, a decimal point (60.0), an exponent (1e2) or a space
-// does not parse (core.UnparsedFilterInput). Render makes the step a 64-bit
+// one value (core.FilterSingleValue), and a base-10 integer of 64 bits, so a
+// blank one, a decimal point (60.0), an exponent (1e2) or a space, which is
+// what `%2B` reads as (DecodeRESTQuery), does not parse
+// (core.UnparsedFilterInput), while `+30`, sent as `%252B30`, reads (read
+// 2026-12-26, w6/419). Render makes the step a 64-bit
 // count of nanoseconds, which wraps past about 292 years, and refuses one
 // under 30 seconds (errResolutionUnder30): -1 and 9223372036854775807 alike,
 // while 18446744104 wraps to 30.29 seconds and reads. Go's multiplication wraps as
@@ -583,7 +590,7 @@ func parseRESTResolution(v url.Values) (time.Duration, error) {
 		return 0, err
 	}
 	n, err := strconv.ParseInt(value, 10, 64)
-	if err != nil || strings.HasPrefix(value, "+") {
+	if err != nil {
 		return 0, core.UnparsedFilterInput("resolutionSeconds", value)
 	}
 	step := time.Duration(n) * time.Second
@@ -678,15 +685,16 @@ var errQuantileRequired = core.BadRequestSentence("required parameter [quantile]
 
 // parseRESTStatusCode reads statusCode as Render's live http-requests and
 // http-latency take it (read 2026-12-22, w6/342): one value, a base-10
-// integer, which Render judges before any other parameter. A code outside
-// 100-599, which no response carries, matches nothing (none).
+// integer, which Render judges before any other parameter: `+200`, sent as
+// `%252B200`, reads (read 2026-12-26, w6/419). A code outside 100-599, which
+// no response carries, matches nothing (none).
 func parseRESTStatusCode(v url.Values) (codes []string, none bool, err error) {
 	value, ok, err := core.FilterSingleValue(v, "statusCode")
 	if !ok || err != nil {
 		return nil, false, err
 	}
 	code, parseErr := strconv.ParseInt(value, 10, 64)
-	if parseErr != nil || strings.HasPrefix(value, "+") {
+	if parseErr != nil {
 		return nil, false, core.UnparsedFilterInput("statusCode", value)
 	}
 	if code < 100 || code > 599 {
@@ -715,6 +723,59 @@ func invalidValue(field, value string) error {
 	}
 	return core.BadRequestSentence(msg)
 }
+
+// DecodeRESTQuery reads a REST /metrics query string as Render's live reads
+// do, every /metrics read alike (read 2026-12-26, w6/419): a name unescaped
+// once, and a value once with the query and once more piece by piece between
+// its commas, so `%2B` reads as a space and `%252B` as a `+`. It answers the
+// query escaped again, so that the one unescape bex's reads make reads what
+// Render's two do. A pair the second unescape leaves as it was stays byte
+// for byte, and so does a pair holding a `;`, which Go's query parser drops.
+// A comma a piece unescapes to stays escaped: Render split the value before,
+// so it separates nothing there, and a piece holding one is a value no
+// parameter takes. An escape that does not unescape, either time, answers
+// errInvalidQueryEscape, and a piece no store can hold the refusal of bex's
+// text guard on the query (core.ValidText, w4/519).
+func DecodeRESTQuery(rawQuery string) (string, error) {
+	pairs := strings.Split(rawQuery, "&")
+	for i, pair := range pairs {
+		if strings.Contains(pair, ";") {
+			continue
+		}
+		rawName, rawValue, _ := strings.Cut(pair, "=")
+		name, err := url.QueryUnescape(rawName)
+		if err != nil {
+			return "", errInvalidQueryEscape
+		}
+		value, err := url.QueryUnescape(rawValue)
+		if err != nil {
+			return "", errInvalidQueryEscape
+		}
+		if !strings.ContainsAny(value, "%+") {
+			continue
+		}
+		pieces := strings.Split(value, ",")
+		for j, piece := range pieces {
+			if piece, err = url.QueryUnescape(piece); err != nil {
+				return "", errInvalidQueryEscape
+			}
+			if !core.ValidText(piece) {
+				return "", core.NewInvalidTextError("query parameter")
+			}
+			pieces[j] = strings.ReplaceAll(piece, ",", "%2C")
+		}
+		pairs[i] = url.QueryEscape(name) + "=" + url.QueryEscape(strings.Join(pieces, ","))
+	}
+	return strings.Join(pairs, "&"), nil
+}
+
+// errInvalidQueryEscape is Render's REST refusal of a /metrics query holding
+// an escape that does not unescape, in a name or a value, a parameter the
+// read does not declare included, judged before every parameter: `invalid
+// query string: invalid URL escape "%zz"` (read live 2026-12-26, w6/419). It
+// leaves the escape out, as bex leaves out a value not made of an id's
+// characters (ADR006).
+var errInvalidQueryEscape = core.BadRequestSentence("invalid query string: invalid URL escape")
 
 // parseRESTGroupBy reads aggregateBy as Render's live http-requests and
 // http-latency take it (read 2026-12-23 and 2026-12-24, w6/351, w6/358):
@@ -754,22 +815,22 @@ func CheckRESTGroupBy(v url.Values) error {
 	return err
 }
 
-// parseRESTQuantiles reads http-latency's `quantile`, which may repeat: one
-// value is the ordinary percentile pick, several are the percentile "All"
-// overlay (w5/m56), answered as one series per quantile, each carrying a
-// `quantile` label. A value strconv.ParseFloat does not parse, an empty one
-// included, is refused in Render's sentence (w6/342), before one outside 0 to
-// 1, both included, which Render refuses in its own (read live 2026-12-25,
-// w6/407): Inf, -Inf and infinity among them, while -0 and 0x1p-1 read. The
-// negated range also refuses NaN, which Render's read takes (w6/419).
+// parseRESTQuantiles reads http-latency's `quantile` as Render's live read
+// does, in the query's order: each value repeated or comma-separated, a
+// repeated one read again (read 2026-12-26, w6/419). A piece
+// strconv.ParseFloat does not parse, a blank one included, is refused in
+// Render's sentence (w6/342), before one outside 0 to 1, both included,
+// which Render refuses in its own (read live 2026-12-25, w6/407): Inf, -Inf
+// and infinity among them, while -0 and 0x1p-1 read. NaN, in any case, reads
+// as a percentile no series has (MetricQuery.nanQuantilesOnly).
 func parseRESTQuantiles(v url.Values) ([]float64, error) {
 	if err := CheckRESTQuantilesParse(v); err != nil {
 		return nil, err
 	}
 	var quantiles []float64
-	for _, ql := range v["quantile"] {
-		f, _ := strconv.ParseFloat(ql, 64)
-		if !(f >= 0 && f <= 1) {
+	for _, piece := range core.ListedValues(v, "quantile") {
+		f, _ := strconv.ParseFloat(piece, 64)
+		if !(f >= 0 && f <= 1) && !math.IsNaN(f) {
 			return nil, errQuantileOutOfRange
 		}
 		quantiles = append(quantiles, f)
@@ -785,9 +846,9 @@ var errQuantileOutOfRange = core.BadRequestSentence("quantile must be between 0 
 // parse, as parseRESTQuantiles does, and leaves its range to the read: the
 // REST gate judges it in the document's place, after the window.
 func CheckRESTQuantilesParse(v url.Values) error {
-	for _, ql := range v["quantile"] {
-		if _, err := strconv.ParseFloat(ql, 64); err != nil {
-			return core.UnparsedFilterInput("quantile", ql)
+	for _, piece := range core.ListedValues(v, "quantile") {
+		if _, err := strconv.ParseFloat(piece, 64); err != nil {
+			return core.UnparsedFilterInput("quantile", piece)
 		}
 	}
 	return nil
@@ -863,7 +924,7 @@ func checkRESTMetricArgs(q MetricQuery, agg restAggregation, resources []string)
 	if err := agg.refuse(q.AggregationMethod); err != nil {
 		return err
 	}
-	if q.Metric == MetricHTTPLatency && len(q.Quantiles) == 0 {
+	if q.Metric == MetricHTTPLatency && len(q.restQuantiles) == 0 {
 		return errQuantileRequired
 	}
 	return nil
@@ -966,8 +1027,11 @@ func parseMetricParams(r *http.Request) (savedsearch.ScopeRequest, MetricQuery, 
 		return savedsearch.ScopeRequest{}, MetricQuery{}, err
 	}
 
-	if q.Quantiles, err = parseRESTQuantiles(v); err != nil {
+	if q.restQuantiles, err = parseRESTQuantiles(v); err != nil {
 		return savedsearch.ScopeRequest{}, MetricQuery{}, err
+	}
+	if q.restQuantiles != nil {
+		q.Quantiles = normalizeQuantiles(q.restQuantiles)
 	}
 	if len(q.Quantiles) == 1 {
 		q.Quantile = q.Quantiles[0]

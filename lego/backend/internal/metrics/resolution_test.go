@@ -36,8 +36,9 @@ import (
 )
 
 // w6/388: Render's live REST reads take resolutionSeconds as one base-10
-// integer of 64 bits (read 2026-12-24): a decimal point, an exponent, a sign
-// of + or a space does not parse, a second value is refused, and the step,
+// integer of 64 bits (read 2026-12-24): a decimal point, an exponent or a
+// space does not parse, while a sign of +, sent escaped twice, reads (read
+// 2026-12-26, w6/419), a second value is refused, and the step,
 // a 64-bit count of nanoseconds that wraps as Render's does, is refused under
 // 30 seconds. A step past maxResolutionSeconds is bounded.
 func TestParseTimeWindowResolutionIsRendersInteger(t *testing.T) {
@@ -45,6 +46,7 @@ func TestParseTimeWindowResolutionIsRendersInteger(t *testing.T) {
 		"60":  time.Minute,
 		"30":  30 * time.Second,
 		"030": 30 * time.Second,
+		"+30": 30 * time.Second,
 		// Wraps to 30.29 seconds, which Render reads.
 		"18446744104":  30 * time.Second,
 		"-18446744043": 31 * time.Second,
@@ -69,7 +71,6 @@ func TestParseTimeWindowResolutionIsRendersInteger(t *testing.T) {
 		"60s":                  "invalid filter parameter: could not parse input 60s for field resolutionSeconds",
 		"60.0":                 "invalid filter parameter: could not parse input for field resolutionSeconds",
 		"29.9":                 "invalid filter parameter: could not parse input for field resolutionSeconds",
-		"+30":                  "invalid filter parameter: could not parse input for field resolutionSeconds",
 		" 30":                  "invalid filter parameter: could not parse input for field resolutionSeconds",
 		"NaN":                  "invalid filter parameter: could not parse input for field resolutionSeconds",
 		"Inf":                  "invalid filter parameter: could not parse input for field resolutionSeconds",
@@ -129,7 +130,6 @@ func TestRESTMetricsResolutionSecondsTakesRendersInteger(t *testing.T) {
 
 	for bad, want := range map[string]string{
 		"abc": "invalid filter parameter: could not parse input abc for field quantile",
-		"NaN": "quantile must be between 0 and 1",
 		"1.5": "quantile must be between 0 and 1",
 	} {
 		rec := serveREST(svc, "/v1/metrics/http-latency?resource=web&quantile="+bad)

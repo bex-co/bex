@@ -19,6 +19,7 @@ package metrics
 import (
 	"context"
 	"errors"
+	"maps"
 	"slices"
 	"time"
 
@@ -92,11 +93,38 @@ func (s *Service) metricSeries(ctx context.Context, q MetricQuery, agg restAggre
 			}
 			return nil, err
 		}
-		for _, ser := range series {
-			all = append(all, restStatusCode(ser.MetricSeries, q.GroupBy))
+		for _, ser := range inRESTQuantileOrder(series, q.restQuantiles) {
+			all = append(all, restStatusCode(ser, q.GroupBy))
 		}
 	}
 	return agg.answer(q.AggregationMethod, all), nil
+}
+
+// inRESTQuantileOrder answers an http-latency read's series as Render's REST
+// read does (read live 2026-12-26, w6/419): those of each quantile named, in
+// the query's order, a repeated one's again and NaN's none, each labelled as
+// one quantile's series is, with no label naming its quantile. Any other
+// read's series, named nothing, answer as read.
+func inRESTQuantileOrder(series []QuantileSeries, named []float64) []MetricSeries {
+	if len(named) == 0 {
+		out := make([]MetricSeries, len(series))
+		for i, ser := range series {
+			out[i] = ser.MetricSeries
+		}
+		return out
+	}
+	var out []MetricSeries
+	for _, quantile := range named {
+		for _, ser := range series {
+			if ser.Quantile == quantile {
+				labels := maps.Clone(ser.Labels)
+				delete(labels, "quantile")
+				ser.Labels = labels
+				out = append(out, ser.MetricSeries)
+			}
+		}
+	}
+	return out
 }
 
 // datastoreSeries reads base of each datastore in resolved, merged into one

@@ -23,6 +23,7 @@ import (
 	"fmt"
 	"math"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -140,21 +141,36 @@ func TestMetricsWithQuantilesFanOut(t *testing.T) {
 	}
 }
 
-// TestRESTMultiQuantileLatency: repeated ?quantile= params overlay one labeled
-// series per percentile; a single quantile stays byte-identical (no label).
+// TestRESTMultiQuantileLatency: several quantiles, repeated or
+// comma-separated, answer the series of each in the query's order, a repeated
+// one's again and NaN's none, with no label naming the quantile, as Render's
+// REST read does (read live 2026-12-26, w6/419); each distinct one is read
+// once. A single quantile stays byte-identical (no label).
 func TestRESTMultiQuantileLatency(t *testing.T) {
 	var calls []float64
 	svc := newService(nil, echoQuantileSource(&calls), sampleApp("web"))
 
 	var series []renderMetricSeries
-	_ = json.Unmarshal(serveREST(svc, "/v1/metrics/http-latency?resource=web&quantile=0.5&quantile=0.9&quantile=0.99").Body.Bytes(), &series)
-	if len(series) != 3 {
-		t.Fatalf("percentile All should overlay 3 series, got %d", len(series))
-	}
+	_ = json.Unmarshal(serveREST(svc, "/v1/metrics/http-latency?resource=web&quantile=0.9&quantile=0.5,0.99&quantile=NaN,0.5").Body.Bytes(), &series)
+	var values []float64
 	for _, s := range series {
-		if labelValue(s.Labels, "quantile") == "" {
-			t.Errorf("overlaid series should carry a quantile label: %+v", s.Labels)
+		values = append(values, s.Values[0].Value)
+		if fmt.Sprint(s.Labels) != "[{resource web}]" {
+			t.Errorf("series labels = %+v, want the resource alone", s.Labels)
 		}
+	}
+	if fmt.Sprint(values) != "[0.9 0.5 0.99 0.5]" {
+		t.Errorf("series values = %v, want the quantiles' [0.9 0.5 0.99 0.5]", values)
+	}
+	slices.Sort(calls)
+	if fmt.Sprint(calls) != "[0.5 0.9 0.99]" {
+		t.Errorf("reads = %v, want each distinct quantile once", calls)
+	}
+
+	// NaN alone reads as a percentile no series has: no series, and no read.
+	calls = nil
+	if rec := serveREST(svc, "/v1/metrics/http-latency?resource=web&quantile=NaN,nan&quantile=NAN"); rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != "[]" || len(calls) != 0 {
+		t.Errorf("quantile=NaN = %d %s after %v reads, want 200 [] and none", rec.Code, rec.Body, calls)
 	}
 
 	series = nil
@@ -327,14 +343,9 @@ func TestExplicitBoundaryPercentilesReadAsAsked(t *testing.T) {
 	if got := mcpValues(map[string]any{"quantiles": []any{1.0, 0.0, 0.5}}); fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Errorf("MCP quantiles [1, 0, 0.5] = %v, want %v", got, want)
 	}
-	var rest []renderMetricSeries
-	_ = json.Unmarshal(serveREST(svc, "/v1/metrics/http-latency?resource=web&quantile=0&quantile=0.5&quantile=1").Body.Bytes(), &rest)
-	restByQuantile := map[string]float64{}
-	for _, s := range rest {
-		restByQuantile[labelValue(s.Labels, "quantile")] = s.Values[0].Value
-	}
-	if fmt.Sprint(restByQuantile) != fmt.Sprint(want) {
-		t.Errorf("REST quantile=0&quantile=0.5&quantile=1 = %v, want %v", restByQuantile, want)
+	// REST answers them in the query's order, as Render's does (w6/419).
+	if got := restValueList(t, serveREST(svc, "/v1/metrics/http-latency?resource=web&quantile=1&quantile=0&quantile=0.5").Body.Bytes()); fmt.Sprint(got) != "[1 0 0.5]" {
+		t.Errorf("REST quantile=1&quantile=0&quantile=0.5 = %v, want [1 0 0.5]", got)
 	}
 	schema, err := gqlSchema(svc)
 	if err != nil {

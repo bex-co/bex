@@ -817,6 +817,27 @@ func admitAggregationMethod(operationID string, validationRequest *http.Request)
 	}
 }
 
+// decodeMetricsQuery reads a /metrics read's query as Render's do
+// (metrics.DecodeRESTQuery), bex's own /metrics paths included, before the
+// gate judges anything of it: an escape that does not unescape answers first,
+// before a statusCode or a parameter the read does not declare, as on Render
+// (read live 2026-12-26, w6/419). The handler and the validation clone read
+// the query so decoded.
+func decodeMetricsQuery(r *http.Request) (*http.Request, error) {
+	if !strings.HasPrefix(r.URL.Path, "/v1/metrics/") || r.URL.RawQuery == "" {
+		return r, nil
+	}
+	decoded, err := metrics.DecodeRESTQuery(r.URL.RawQuery)
+	if err != nil || decoded == r.URL.RawQuery {
+		return r, err
+	}
+	u := *r.URL
+	u.RawQuery = decoded
+	r = r.WithContext(r.Context())
+	r.URL = &u
+	return r, nil
+}
+
 // judgeStatusCodeFirst refuses http-requests' and http-latency's statusCode
 // as Render's live reads do: before every other parameter, one their document
 // does not declare, a startTime that does not parse and an aggregateBy or
@@ -1807,6 +1828,11 @@ func (v *renderRequestValidator) ServeHTTP(w http.ResponseWriter, r *http.Reques
 		serveMuxJSON(v.next, w, r)
 		return
 	}
+	r, err := decodeMetricsQuery(r)
+	if err != nil {
+		core.WriteErr(w, err)
+		return
+	}
 	route, pathParams, validationRequest, ok := v.contract.renderOperation(pattern, r)
 	if !ok {
 		v.next.ServeHTTP(w, r)
@@ -1839,7 +1865,7 @@ func (v *renderRequestValidator) ServeHTTP(w http.ResponseWriter, r *http.Reques
 		core.WriteErr(w, err)
 		return
 	}
-	r, err := v.contract.judgeListTimeFilters(operationID, route, r, validationRequest)
+	r, err = v.contract.judgeListTimeFilters(operationID, route, r, validationRequest)
 	if err != nil {
 		core.WriteErr(w, err)
 		return

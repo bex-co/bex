@@ -206,7 +206,8 @@ func labelFields(series []renderMetricSeries) []string {
 // alike. The labels the enum has no value for (quantile, aggregate, direction,
 // degraded_sources) are Bex extensions and keep their names. REST and MCP keep
 // the lowercase names Render's REST uses, and label a service's instance
-// series service as well, which GraphQL leaves out (w6/405).
+// series service as well, which GraphQL leaves out (w6/405). REST labels no
+// series with its quantile, as Render's does (w6/419).
 func TestGraphQLMetricLabelNames(t *testing.T) {
 	svc, _ := projectFixture(t)
 	point := []MetricPoint{{Timestamp: fixedClock().Format(time.RFC3339), Value: 1}}
@@ -245,7 +246,7 @@ func TestGraphQLMetricLabelNames(t *testing.T) {
 		{"status code breakdown", svc, `metrics(query: {` + web + `, name: "HTTP_REQUESTS", aggregateBy: ["STATUS_CODE"]})`, "/v1/metrics/http-requests?resource=web&aggregateBy=statusCode", "RESOURCE,STATUS_CODE", "resource,statusCode"},
 		{"host breakdown", svc, `metrics(query: {` + web + `, name: "HTTP_REQUESTS", aggregateBy: ["HOST"]})`, "/v1/metrics/http-requests?resource=web&aggregateBy=host", "HOST,RESOURCE", "host,resource"},
 		{"method breakdown", svc, `metrics(query: {` + web + `, name: "HTTP_REQUESTS", aggregateBy: ["METHOD"]})`, "", "METHOD,RESOURCE", ""},
-		{"percentile overlay", svc, `metrics(query: {` + web + `, name: "HTTP_LATENCY", parameters: [{quantile: 0.5}, {quantile: 0.9}]})`, "/v1/metrics/http-latency?resource=web&quantile=0.5&quantile=0.9", "RESOURCE,quantile", "quantile,resource"},
+		{"percentile overlay", svc, `metrics(query: {` + web + `, name: "HTTP_LATENCY", parameters: [{quantile: 0.5}, {quantile: 0.9}]})`, "/v1/metrics/http-latency?resource=web&quantile=0.5&quantile=0.9", "RESOURCE,quantile", "resource"},
 		{"degraded bandwidth", svc, `metrics(query: {` + web + `, name: "BANDWIDTH"})`, "/v1/metrics/bandwidth?resource=web", "RESOURCE,degraded_sources", "degraded_sources,resource,service"},
 		{"datastore read and write", stores, `datastoreMetrics(query: {resource: "pg", name: "NETWORK_ACTIVITY"})`, "/v1/metrics/network-activity?resource=pg&kind=database", "INSTANCE,RESOURCE,direction", "direction,instance,resource"},
 		{"project by resource", svc, `projectMetrics(query: {project: "prj-x", name: "CPU"}) { series`, "", "RESOURCE", ""},
@@ -1077,7 +1078,7 @@ func TestMultiValueStatusCodeFilteringAcrossSurfaces(t *testing.T) {
 			for query, want := range map[string]string{
 				"statusCode=500,502": oneValue,
 				"statusCode=":        "invalid filter parameter: could not parse input  for field statusCode",
-				"statusCode=%2B200":  "invalid filter parameter: could not parse input for field statusCode",
+				"statusCode=%20200":  "invalid filter parameter: could not parse input for field statusCode",
 				"statusCode=2e2":     "invalid filter parameter: could not parse input 2e2 for field statusCode",
 			} {
 				rec := serveREST(svc, "/v1/metrics/http-requests?resource=web&"+query)

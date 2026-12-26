@@ -471,7 +471,7 @@ func TestMetricsQueryRangeCapClamps(t *testing.T) {
 		t.Fatalf("Handler: %v", err)
 	}
 
-	end := time.Now().Truncate(time.Second)
+	end := time.Now().UTC().Truncate(time.Second)
 	start := end.Add(-30 * 24 * time.Hour) // 30-day window > 24h cap
 	path := "/v1/metrics/cpu?resource=myapp&resolutionSeconds=600&startTime=" + start.Format(time.RFC3339) + "&endTime=" + end.Format(time.RFC3339)
 	w := do(t, h, "GET", path, testToken, "")

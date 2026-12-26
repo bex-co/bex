@@ -189,6 +189,11 @@ type MetricQuery struct {
 	// (parseRESTStatusCode, w6/342): the read judges the rest and reads
 	// nothing.
 	statusCodeMatchesNone bool
+	// restQuantiles are the quantiles a REST http-latency read names, in the
+	// query's order, a repeated one and NaN kept (parseRESTQuantiles), which
+	// its series answer in (inRESTQuantileOrder). Quantiles holds the distinct
+	// ones it reads.
+	restQuantiles []float64
 	// restLabels marks a read REST or MCP get_metrics answers, which label
 	// series as Render's REST reads do: a one-instance Postgres's by its
 	// resource (DatastoreMetricQuery.byResource, w6/389), and each instance's
@@ -252,6 +257,13 @@ func defaultWindow(now, start, end time.Time) (time.Time, time.Time) {
 		start = now.Add(-defaultMetricSpan)
 	}
 	return start, end
+}
+
+// nanQuantilesOnly reports whether q is a REST http-latency read whose every
+// quantile is NaN, which Render reads as a percentile no series has: once
+// every check passes, it answers none (read live 2026-12-26, w6/419).
+func (q MetricQuery) nanQuantilesOnly() bool {
+	return len(q.restQuantiles) > 0 && len(q.Quantiles) == 0
 }
 
 // resolvedQuantile is the http_latency percentile q reads: Quantile, or the
@@ -812,7 +824,7 @@ func (s *Service) metrics(ctx context.Context, q MetricQuery, capWindow bool) ([
 	if err := s.requireRequestFilters(ctx, app.Labels[core.LabelTenant], q); err != nil {
 		return nil, err
 	}
-	if q.statusCodeMatchesNone {
+	if q.statusCodeMatchesNone || q.nanQuantilesOnly() {
 		return []MetricSeries{}, nil
 	}
 	// Nothing an App owns predates it: a service recreated under a deleted
@@ -962,8 +974,9 @@ func dropPointsBefore(series []MetricSeries, created time.Time) []MetricSeries {
 
 // QuantileSeries is a MetricSeries paired with the http_latency percentile that
 // produced it — MetricsWithQuantiles' unit so an adapter can echo the quantile
-// per series (GraphQL's `parameters { quantile }`, or the `quantile` label the
-// REST/MCP surfaces already carry alongside `resource`/`metric`). HasQuantile is
+// per series (GraphQL's `parameters { quantile }`, or the `quantile` label
+// MCP carries alongside `resource`/`metric`; REST answers in the query's
+// order instead, inRESTQuantileOrder). HasQuantile is
 // false for every non-latency metric (quantile carries no meaning there).
 type QuantileSeries struct {
 	MetricSeries
@@ -1071,7 +1084,7 @@ func normalizeQuantiles(qs []float64) []float64 {
 }
 
 // tagQuantile returns a shallow copy of the series with a `quantile` label added
-// (the REST/MCP per-series echo, alongside the existing `resource`/`metric`
+// (the MCP per-series echo, alongside the existing `resource`/`metric`
 // labels) — copying the map so the source series is never mutated.
 func tagQuantile(ser MetricSeries, quant float64) MetricSeries {
 	labels := make(map[string]string, len(ser.Labels)+1)

@@ -28,6 +28,7 @@ import (
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
+	"github.com/bex-co/bex/lego/backend/internal/metrics"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
@@ -94,8 +95,9 @@ func TestRenderMetricsResolutionSecondsAnswersRendersLiveRead(t *testing.T) {
 			refuses(metric+named+"&resolutionSeconds="+value, http.StatusBadRequest, want)
 		}
 		refuses(metric+named+"&resolutionSeconds=60&resolutionSeconds=60", http.StatusBadRequest, oneValue)
-		// A step it takes reaches the read: here the resource's 404.
-		for _, value := range []string{"30", "60", "030", "18446744104"} {
+		// A step it takes reaches the read: here the resource's 404. A `+`
+		// escaped twice reads, as Render's reads unescape it (w6/419).
+		for _, value := range []string{"30", "60", "030", "18446744104", "%252B30"} {
 			refuses(metric+named+"&resolutionSeconds="+value, http.StatusNotFound, "not found: "+nowhere)
 		}
 
@@ -181,7 +183,9 @@ type renderMetricsArgumentServer struct {
 	inverted, emptyWindow string
 }
 
-func newRenderMetricsArgumentServer(t *testing.T) renderMetricsArgumentServer {
+// newRenderMetricsArgumentServer builds it, its request reads answered by
+// requests when given.
+func newRenderMetricsArgumentServer(t *testing.T, requests ...metrics.RequestMetricsSource) renderMetricsArgumentServer {
 	t.Helper()
 	const ws = "tea-cli"
 	now := currentHour()
@@ -195,17 +199,21 @@ func newRenderMetricsArgumentServer(t *testing.T) renderMetricsArgumentServer {
 	app.Spec.Type = appv1alpha1.TypeWebService
 	app.Spec.Tier = "starter"
 	app.Annotations = map[string]string{appv1alpha1.AnnotationRegion: "oregon"}
-	h, _ := serverWith(t, &core.Base{
-		Client:    fakeClient(app),
-		Namespace: "default", Workspace: fakeWorkspace{"client-1": ws},
-		Clock: func() time.Time { return now }, Plans: proPlan(),
-	}, Deps{
+	deps := Deps{
 		APIKeys: newFakeKeyStore(),
 		ProjectsStore: w6369Projects{
 			projects: []store.Project{{ID: prjA, TenantID: ws, Name: "shop"}},
 			services: map[string][]store.ProjectService{prjA: {{ID: webA, Name: "web-a", Type: appv1alpha1.TypeWebService}}},
 		},
-	})
+	}
+	if len(requests) > 0 {
+		deps.RequestMetrics = requests[0]
+	}
+	h, _ := serverWith(t, &core.Base{
+		Client:    fakeClient(app),
+		Namespace: "default", Workspace: fakeWorkspace{"client-1": ws},
+		Clock: func() time.Time { return now }, Plans: proPlan(),
+	}, deps)
 	return renderMetricsArgumentServer{
 		t: t, h: h, project: prjA, web: webA,
 		start: now.Add(-time.Hour), end: now,

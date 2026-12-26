@@ -30,7 +30,8 @@ import (
 // that does not parse or comes twice through the composed server as Render's
 // live reads do (read 2026-12-25 on the reference account, read-only):
 // `invalid filter parameter: could not parse input <v> for field startTime`
-// for what Go's time.Parse(time.RFC3339) refuses, a blank one included, and
+// for what Go's time.Parse(time.RFC3339) refuses, a blank one included, or a
+// time with an offset (read 2026-12-26, w6/419), and
 // `field startTime only accepts one value` for two, repeated or
 // comma-separated, repeating a value only when it is made of an id's
 // characters (ADR006). http-latency answers a quantile outside 0 to 1 `quantile
@@ -89,10 +90,17 @@ func TestRenderMetricsWindowAndQuantileAnswerRendersLiveRead(t *testing.T) {
 				"2026-12-25t10:00:00z":      hidden(field),
 				"2026-12-25%2010:00:00Z":    hidden(field),
 				"2026-12-25T10:00:00+01:00": hidden(field), // + reads as a space
-				"2026-02-30T00:00:00Z":      hidden(field),
-				"2026-12-25T24:00:00Z":      hidden(field),
-				"2026-12-25T10:00:60Z":      hidden(field),
-				"%20":                       hidden(field),
+				// An offset does not parse, `%2B` read as a space or not
+				// (w6/419).
+				"2026-12-25T10:00:00-01:00":     hidden(field),
+				"2026-12-25T10:00:00%2D00:00":   hidden(field),
+				"2026-12-25T10:00:00%2B01:00":   hidden(field),
+				"2026-12-25T10:00:00%252B01:00": hidden(field),
+				"2026-12-25T10:00:00.Z":         hidden(field),
+				"2026-02-30T00:00:00Z":          hidden(field),
+				"2026-12-25T24:00:00Z":          hidden(field),
+				"2026-12-25T10:00:60Z":          hidden(field),
+				"%20":                           hidden(field),
 				// Two values.
 				"a,b": oneValue(field), "2026-12-25T10:00:00Z,2026-12-25T11:00:00Z": oneValue(field),
 				"bogus&" + field + "=x":                                   oneValue(field),
@@ -108,7 +116,8 @@ func TestRenderMetricsWindowAndQuantileAnswerRendersLiveRead(t *testing.T) {
 			for _, value := range []string{
 				bound.Format(time.RFC3339),
 				bound.Add(500 * time.Millisecond).Format(time.RFC3339Nano),
-				bound.In(time.FixedZone("", -7*3600)).Format(time.RFC3339),
+				// Escaped twice, as Render's reads unescape it (w6/419).
+				strings.Replace(bound.Format(time.RFC3339), "Z", "%255A", 1),
 			} {
 				m.refuses(metric+named+"&"+field+"="+value, http.StatusNotFound, "not found: "+nowhere)
 			}

@@ -43,7 +43,7 @@ The three recorded drifts on the percentile + range controls were closed after a
 
 | Was drift | Now |
 | --- | --- |
-| Percentile "All" overlay | ✅ The metrics read returns several quantiles in one call — REST repeats `?quantile=`, GraphQL sends several `parameters[].quantile`, MCP takes `quantiles[]`; each series is tagged with its `quantile` label (GraphQL also echoes `parameters { quantile }`). The card's "All" option overlays p50/p75/p90/p99 (p75 since w2/101), named in the chart's tooltip (a legend until w2/089). Single-quantile reads are byte-identical. |
+| Percentile "All" overlay | ✅ The metrics read returns several quantiles in one call — REST repeats `?quantile=`, GraphQL sends several `parameters[].quantile`, MCP takes `quantiles[]`; each GraphQL and MCP series is tagged with its `quantile` label (GraphQL also echoes `parameters { quantile }`), while REST answers each quantile's series in the order the query names them, comma-separated or repeated, with no label, as Render's REST read does ([w6/419](../../.pm/w6/done/419.md)). The card's "All" option overlays p50/p75/p90/p99 (p75 since w2/101), named in the chart's tooltip (a legend until w2/089). Single-quantile reads are byte-identical. |
 | "Last 30 days" range | ✅ Added as a relative preset on the shared range dropdown, **ungated** (Render plan-gates it). 30 days = `BEX_MAX_QUERY_HOURS`' default, the effective ceiling. |
 | "Custom" range | ✅ A "Custom…" dropdown option opens an absolute start/end picker (Metrics + Logs, via the shared control), bounded client-side by `MAX_CUSTOM_RANGE_HOURS` (30 days) and honestly by the backend's over-window 400 beyond it. Custom windows are URL-backed on the Logs tab. |
 
