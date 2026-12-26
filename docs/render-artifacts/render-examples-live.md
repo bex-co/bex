@@ -634,7 +634,7 @@ The checks:
 - `screenshot-to-code-render`: Caddy asks for the password on every path but `/healthz`, so the default check of `/` would read `401`. `http screenshot-to-code /healthz` "Your backend is running correctly"; `status screenshot-to-code / 401`.
 - The two cron jobs call `api.render.com` with the placeholder key, which refuses it, so a `cron` check (a triggered run ends `successful`) cannot pass. A new check kind, `ran <service> <text>`, triggers a run, accepts it ending successful or not, and requires the line the job logs once it has read its values: `ran maintenance-scheduler mode: notify` and `ran ecr-token-refresh [ecr-refresh] FAILED while`.
 
-Run [51869205884](https://github.com/bex-co/bex/actions/runs/51869205884), dispatched on `main` at that commit with the three templates, on production pin `bcce2314e232`, logged "live - … resource(s) up with 4 (6, 6) asked-for value(s) given, and every check passed" for each and closed #495, #494 and #563. The same run's `open-notebook-render` failed again ([w22/138](../../.pm/w22/138.md)).
+Run [51869205884](https://github.com/bex-co/bex/actions/runs/51869205884), dispatched on `main` at that commit with the three templates, on production pin `bcce2314e232`, logged "live - … resource(s) up with 4 (6, 6) asked-for value(s) given, and every check passed" for each and closed #495, #494 and #563. The same run's `open-notebook-render` failed again ([w22/138](../../.pm/w22/done/138.md)).
 
 ## Guides and templates without a Blueprint (w6/m718)
 
