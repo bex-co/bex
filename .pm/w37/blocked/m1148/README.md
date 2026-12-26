@@ -1,6 +1,6 @@
 # w37 · m1148 — A web service's upload is held at the edge until it is whole, and cut after 15 seconds of silence, as on Render
 
-**Worker:** worker37 **Goal:** a client uploading to a web service meets Render's edge on bex. The app receives the request only once the whole body has arrived. A client that sends nothing for 15 seconds, mid-headers or mid-body, loses the connection with no answer. A steady upload is not cut at 6,000 seconds: Render's edge passed on one that took 6,235. Today bex streams the body to the app as it arrives, keeps a silent upload open for up to an hour, and ends every request at 6,000 seconds. **Status:** todo (t001, t002, t003, t005, t006 done)
+**Worker:** worker37 **Goal:** a client uploading to a web service meets Render's edge on bex. The app receives the request only once the whole body has arrived. A client that sends nothing for 15 seconds, mid-headers or mid-body, loses the connection with no answer. A steady upload is not cut at 6,000 seconds: Render's edge passed on one that took 6,235. Today bex streams the body to the app as it arrives, keeps a silent upload open for up to an hour, and ends every request at 6,000 seconds. **Status:** blocked (t001, t002, t003, t005, t006 done; t004's live check passed the definition of done's first item on production, and its long trickle waits for a run no edge roll cuts)
 
 ## Tasks (in order)
 
@@ -18,7 +18,7 @@ Total: **7 tasks, ~6h15m** (t001's 3-hour Render run in the background).
 
 ## The limits t002 and t003 take (t001, 2026-12-26)
 
-Measured on Render's edge ([slow-uploads.md § What the build copies](../../../docs/render-artifacts/slow-uploads.md#what-the-build-copies-w37m1148)), with the choice the evidence did not settle marked:
+Measured on Render's edge ([slow-uploads.md § What the build copies](../../../../docs/render-artifacts/slow-uploads.md#what-the-build-copies-w37m1148)), with the choice the evidence did not settle marked:
 
 - **The headers:** 15 s in all, from the end of the TLS handshake. A byte every 5 s was cut at 14.98 s and 14.97 s, with no answer. bex sets Go's `ReadHeaderTimeout` to 15 s on `web` and `websecure` (`readHeaderTimeout`).
 - **The body:** 15 s for each silence, at any stage: after `100 Continue`, in a chunked body, over HTTP/2. A body that keeps coming is not cut: a 1 KiB/5 s trickle passed after 10,827 s. bex sets `readGapTimeout` to 15 s. The whole-request `readTimeout` becomes 10,800 s, the longest trickle measured, as Render cut none.
@@ -29,22 +29,22 @@ Measured on Render's edge ([slow-uploads.md § What the build copies](../../../d
 
 ## Definition of done
 
-1. On production, w37/001's probe ([slow-uploads.md § Method](../../../docs/render-artifacts/slow-uploads.md#method)) against a disposable Free web service in `bex-canary` gives Render's answers:
+1. On production, w37/001's probe ([slow-uploads.md § Method](../../../../docs/render-artifacts/slow-uploads.md#method)) against a disposable Free web service in `bex-canary` gives Render's answers:
    - Silences of 8, 12 and 14 seconds pass, and the app then answers 200 with every byte.
    - A silence of 16 seconds or more ends an HTTP/1.1 connection 15 seconds after the client's last byte, with no HTTP answer. The same holds with half a header block sent, with the headers sent and no body, and mid-body.
    - Over HTTP/2 the stream fails, and the client never gets a status.
    - The app never sees a request whose body did not arrive whole: its byte count stays 0 for the 1 KiB/5 s trickle until the last byte, and for a client that stops early.
-2. A steady trickle that never pauses 15 seconds is not cut at 6,000 seconds, because Render's edge passed on a 6,235-second upload whole ([slow-uploads.md § The long trickle](../../../docs/render-artifacts/slow-uploads.md#the-long-trickle)). The whole-request read budget becomes the cut t001 measures on Render or, if it finds none, at least t001's longest trickle. A WebSocket keeps no deadline, as [ADR022](../../../docs/ADR022-tenant-isolation.md#a-websocket-carries-no-read-deadline-w6m639-2026-11-25) records, and the wait for an app's answer keeps its 100 minutes.
+2. A steady trickle that never pauses 15 seconds is not cut at 6,000 seconds, because Render's edge passed on a 6,235-second upload whole ([slow-uploads.md § The long trickle](../../../../docs/render-artifacts/slow-uploads.md#the-long-trickle)). The whole-request read budget becomes the cut t001 measures on Render or, if it finds none, at least t001's longest trickle. A WebSocket keeps no deadline, as [ADR022](../../../../docs/ADR022-tenant-isolation.md#a-websocket-carries-no-read-deadline-w6m639-2026-11-25) records, and the wait for an app's answer keeps its 100 minutes.
 3. Each behavior ships with a test that fails with it reverted, beside `scripts/test_edge_websocket.py`'s guard for the pinned Traefik image.
-4. The `Request duration / upload timeout` row of [ADR018 § Services & lifecycle](../../../docs/ADR018/services-lifecycle.md#services--lifecycle) records the live result in place of its unsigned divergence, and `python3 scripts/adr018-owners.py` passes.
+4. The `Request duration / upload timeout` row of [ADR018 § Services & lifecycle](../../../../docs/ADR018/services-lifecycle.md#services--lifecycle) records the live result in place of its unsigned divergence, and `python3 scripts/adr018-owners.py` passes.
 
 ## Source + Goal linkage
 
-- **Source:** [w37/001](../done/001.md)'s paired measurement on 2026-12-26 ([docs/render-artifacts/slow-uploads.md](../../../docs/render-artifacts/slow-uploads.md)). Free web services ran on Render and on bex, and the same client uploaded to both.
+- **Source:** [w37/001](../../done/001.md)'s paired measurement on 2026-12-26 ([docs/render-artifacts/slow-uploads.md](../../../../docs/render-artifacts/slow-uploads.md)). Free web services ran on Render and on bex, and the same client uploaded to both.
   - On Render, the edge (Cloudflare, POP SJC) held every body until it was whole. The origin saw nothing of a 64 MiB body still being sent, nor of a 1 KiB/5 s trickle. It cut the client 15.00–15.07 seconds after its last byte, eight times over HTTP/1.1, headers included. HTTP/2 failed the same way at gaps of 16 seconds or more.
   - A 1 KiB/5 s trickle took 6,235 seconds on Render, past bex's 6,000-second whole-request read deadline, and reached the origin whole with a 200.
-  - bex passed each byte to the app as it arrived, and held silences of 60 and 300 seconds. Its trickle was cut at 3,127.8 seconds by an edge roll, which [w37/061](../061.md) fixes.
-- **Goal linkage:** Render parity first ([ADR008](../../../docs/ADR008-vision.md#render-parity-first)). This is the tenant edge every web service's `*.onbex.co` host and custom domain goes through.
+  - bex passed each byte to the app as it arrived, and held silences of 60 and 300 seconds. Its trickle was cut at 3,127.8 seconds by an edge roll, which [w37/061](../../061.md) fixes.
+- **Goal linkage:** Render parity first ([ADR008](../../../../docs/ADR008-vision.md#render-parity-first)). This is the tenant edge every web service's `*.onbex.co` host and custom domain goes through.
 - **Expected outcome:** an app written for Render's edge behaves the same on bex.
   - A Gunicorn sync worker, whose 30-second default timeout ends a worker stuck reading a slow body, never sees a slow client, because the edge hands it the body whole.
   - A client that stalls loses its upload in 15 seconds, as on Render, instead of holding an app connection for up to an hour.

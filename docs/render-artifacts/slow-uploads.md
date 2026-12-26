@@ -64,7 +64,7 @@ Render's edge ends a request whose client sends nothing for 15 s. That holds mid
 
 ## What the build copies (w37/m1148)
 
-Measured on 2026-12-26 for [w37/m1148](../../.pm/w37/m1148/README.md)'s first task, with a second Free web service in the disposable Render test workspace (`qa-20261226-m1148-upload`, (disposable), its ids left out), the same image, script and Docker Command as above. The script also records the framing headers the origin got. The client is the HTTP/1.1 one above, which now notes how the connection ended (`close_notify`, an end without it, or a reset), and a minimal HTTP/2 client that reads every frame while it waits, answering `SETTINGS` and `PING`. A poller read `GET /status` every 60 s.
+Measured on 2026-12-26 for [w37/m1148](../../.pm/w37/blocked/m1148/README.md)'s first task, with a second Free web service in the disposable Render test workspace (`qa-20261226-m1148-upload`, (disposable), its ids left out), the same image, script and Docker Command as above. The script also records the framing headers the origin got. The client is the HTTP/1.1 one above, which now notes how the connection ended (`close_notify`, an end without it, or a reset), and a minimal HTTP/2 client that reads every frame while it waits, answering `SETTINGS` and `PING`. A poller read `GET /status` every 60 s.
 
 ### The largest body
 
@@ -107,6 +107,28 @@ Render's edge cut no steady upload in 3 h. 10,827 s is a lower bound: the run st
 
 The service lived 183 minutes, from 08:33Z, and answered `404` once deleted at 11:37Z.
 
+## bex on production (w37/m1148/t004, 2026-12-26)
+
+Once production's edge ran the build (bex.16 with `readHeaderTimeout` and `readGapTimeout` at 15 s and `readTimeout` at 10,800 s, the edge plugin holding bodies, the new pods Ready at 14:50Z), the same probes ran against the same fixture in `bex-canary` (`srv-dcnt6fa8km9c73b9lc00`, (disposable), Free, created 14:46Z) through `qa-20261226-m1148-upload.onbex.co`. bex's edge sits about 0.17 s further from this client than Render's, so its cuts read 15.17 s where Render's read 15.01 s.
+
+| Probe (HTTP/1.1 unless named) | bex |
+| --- | --- |
+| 1 KiB, then 8, 12 or 14 s of silence, then 1 KiB | 200, the origin read 2,048 B in `0.0` s |
+| 1 KiB, then 16 s or 60 s; headers only, then 20 s; half a header block, then 20 s | closed 15.17 s after the last byte, with `close_notify` and no answer; the origin saw nothing |
+| half a header block, 14 s, the rest | 200 |
+| the headers one byte every 5 s for 60 s | closed at 15.16 s from the end of the TLS handshake, with no answer |
+| chunked body, 1 KiB, 10 s, 1 KiB; and then 20 s | 200 with `Content-Length: 2048` at the origin; cut 15.17 s after the last byte |
+| `Expect: 100-continue`, then 10 s; and then 20 s | `100 Continue` at once, then 200 with no `Expect` at the origin; cut 15.17 s after the last byte |
+| HTTP/2: 1 KiB of 2,048 B, then 14 s | 200, the origin read 2,048 B in 0.004 s |
+| HTTP/2: 1 KiB, then 16 s or 20 s, with or without `content-length` | `RST_STREAM` `PROTOCOL_ERROR` 15.16 s after the last `DATA`, no `HEADERS`, no `GOAWAY`; the origin saw nothing |
+| 1 KiB of 4 KiB, then the client goes away | the origin never saw it |
+| 1 KiB every 5 s for 55 s, polled every second | the origin saw nothing until 0.08 s after the last byte, then 12,288 B at once |
+| 64 MiB at full speed | the origin saw the request 0.11 s after the client's last byte, then read it in 3.7 s |
+
+A 1 KiB/5 s trickle sized for 6,600 s started at 14:56:26Z. An edge roll, someone else's Traefik change whose pods started at 15:31:05Z, ended it at 2,167.8 s (15:32:34Z) with `close_notify`, 1.1 s after its last byte and before any answer; the origin saw none of it, as the hold kept the body from the app. That is [w37/061](../../.pm/w37/061.md)'s 10 s drain, not the 10,800 s read budget, which the edge pods' flags carried (`readTimeout=10800s`). The trickle is rerun once the edge keeps an upload across a roll, or in a stretch with no roll.
+
+The fixture lived 66 minutes, from 14:46Z, and answered `404` once deleted at 15:52Z.
+
 ## What differs, and who builds it
 
 1. Render's edge holds a body until it is whole, and the app then reads it at once. bex streams it to the app as it arrives. An app whose own body read has a deadline (Gunicorn's sync worker, 30 s by default) meets a slow client only on bex.
@@ -114,4 +136,4 @@ The service lived 183 minutes, from 08:33Z, and answered `404` once deleted at 1
 3. Render passed on an upload that took 6,235 s. bex's whole-request deadline would cut it at 6,000 s.
 4. An edge roll ends bex's in-flight requests 10 s after the old pod's preStop minute, and the edge rolled five times on 2026-12-26 by 07:30Z.
 
-[w37/m1148](../../.pm/w37/m1148/README.md) builds items 1–3. [w37/061](../../.pm/w37/061.md) builds item 4.
+[w37/m1148](../../.pm/w37/blocked/m1148/README.md) builds items 1–3. [w37/061](../../.pm/w37/061.md) builds item 4.
