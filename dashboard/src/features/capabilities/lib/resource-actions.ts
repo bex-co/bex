@@ -28,6 +28,11 @@ export const RESOURCE_ACTION_IDS = [
   "enable_internal_auth",
   "view_env_vars",
   "update_env_vars",
+  // Writing a group's contents in a mode that rolls its linked services
+  // (the single-item and replace-all writes, a deploying save) reads its
+  // own row (#665 split): those ask for deploys.run while a link exists,
+  // where a save-only save and a NO_DEPLOY link on update_env_vars do not.
+  "update_env_vars_deploy",
   "delete",
   // Opening a service's shell (serverActions, w4/726) and turning a web
   // service's maintenance mode on or off (w4/725), Admin-only in a protected

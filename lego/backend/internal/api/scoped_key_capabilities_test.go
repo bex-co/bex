@@ -431,21 +431,21 @@ func TestScopedAPIKeyActionCapabilitiesProjections(t *testing.T) {
 
 	t.Run("envGroupActions", func(t *testing.T) {
 		allEVG := map[string]bool{
-			core.ActionViewEnvVars: true, core.ActionUpdateEnvVars: true, core.ActionDelete: true,
+			core.ActionViewEnvVars: true, core.ActionUpdateEnvVars: true, core.ActionUpdateEnvVarsDeploy: true, core.ActionDelete: true,
 		}
 		noneEVG := map[string]bool{
-			core.ActionViewEnvVars: false, core.ActionUpdateEnvVars: false, core.ActionDelete: false,
+			core.ActionViewEnvVars: false, core.ActionUpdateEnvVars: false, core.ActionUpdateEnvVarsDeploy: false, core.ActionDelete: false,
 		}
 		roKey := newScopedKey("k-ro2-evg", "deploys:read", "postgres:read", "key_value:read", "env_groups:read")
 		assertOutcomes(t, "env_groups:read", queryActions(t, roKey, "envGroupActions", "id", evgID), noneEVG)
 		assertOutcomes(t, "env_groups:read_write", queryActions(t, newScopedKey("k-evg-rw", "env_groups:read_write"), "envGroupActions", "id", evgID), map[string]bool{
-			core.ActionViewEnvVars: false, core.ActionUpdateEnvVars: false, core.ActionDelete: true,
+			core.ActionViewEnvVars: false, core.ActionUpdateEnvVars: false, core.ActionUpdateEnvVarsDeploy: false, core.ActionDelete: true,
 		})
 		assertOutcomes(t, "env_groups:read+values:read", queryActions(t, newScopedKey("k-evg-vr", "env_groups:read", "env_group_values:read"), "envGroupActions", "id", evgID), map[string]bool{
-			core.ActionViewEnvVars: true, core.ActionUpdateEnvVars: false, core.ActionDelete: false,
+			core.ActionViewEnvVars: true, core.ActionUpdateEnvVars: false, core.ActionUpdateEnvVarsDeploy: false, core.ActionDelete: false,
 		})
 		assertOutcomes(t, "env_groups:read+values:write", queryActions(t, newScopedKey("k-evg-vw", "env_groups:read", "env_group_values:write"), "envGroupActions", "id", evgID), map[string]bool{
-			core.ActionViewEnvVars: false, core.ActionUpdateEnvVars: true, core.ActionDelete: false,
+			core.ActionViewEnvVars: false, core.ActionUpdateEnvVars: true, core.ActionUpdateEnvVarsDeploy: true, core.ActionDelete: false,
 		})
 		assertOutcomes(t, "env_groups:read_write+values:read_write", queryActions(t, newScopedKey("k-evg-all", "env_groups:read_write", "env_group_values:read_write"), "envGroupActions", "id", evgID), allEVG)
 		assertOutcomes(t, "All key", queryActions(t, allKey, "envGroupActions", "id", evgID), allEVG)
