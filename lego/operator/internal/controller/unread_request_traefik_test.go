@@ -72,7 +72,12 @@ const (
 // A field that says where a request ends or where it goes (Content-Length,
 // Transfer-Encoding, Host, Connection) is read whole, or the request is
 // refused, the connection closed and nothing after it on the connection
-// read. The bex.10 build fails those rows. Opt-in: needs Docker.
+// read. The bex.10 build fails those rows.
+//
+// The connection of a request with a transfer coding is kept only after one
+// Transfer-Encoding field, "chunked"; after any other the edge serves, the
+// answer closes it and nothing behind it is read. The bex.13 build fails
+// those rows. Opt-in: needs Docker.
 func TestUnreadRequestsOnTheDeployedTraefik(t *testing.T) {
 	if os.Getenv("BEX_TRAEFIK_INTEGRATION") == "" {
 		t.Skip("set BEX_TRAEFIK_INTEGRATION=1 to send requests Go cannot read to the deployed Traefik build")
@@ -405,21 +410,41 @@ func (e *unreadEdge) testNginxLines(t *testing.T) {
 	}
 }
 
+// testFraming sends each request with another behind it on the same
+// connection, served only when the first keeps it. PURGE's refusal is an
+// answer of the edge's own.
 func (e *unreadEdge) testFraming(t *testing.T) {
 	const chunked = "3\r\na=1\r\n0\r\n\r\n"
 	for _, row := range []struct {
 		what, request, body string
+		status              int
+		kept                bool
 	}{
-		{"identity", unreadRequest("POST /seen HTTP/1.1", "Transfer-Encoding: identity", "Connection: close"), ""},
-		{"two chunked lines", unreadRequest("POST /seen HTTP/1.1", "Transfer-Encoding: chunked", "Transfer-Encoding: chunked", "Connection: close") + chunked, "a=1"},
-		{"Chunked", unreadRequest("POST /seen HTTP/1.1", "Transfer-Encoding: Chunked", "Connection: close") + chunked, "a=1"},
-		{"HTTP/1.0 chunked", unreadRequest("POST /seen HTTP/1.0", "Transfer-Encoding: chunked") + chunked, "a=1"},
+		{"chunked", unreadRequest("POST /seen HTTP/1.1", "Transfer-Encoding: chunked") + chunked, "a=1", 200, true},
+		{"Chunked", unreadRequest("POST /seen HTTP/1.1", "Transfer-Encoding: Chunked") + chunked, "a=1", 200, true},
+		{"identity", unreadRequest("POST /seen HTTP/1.1", "Transfer-Encoding: identity"), "", 200, false},
+		{"identity, a chunked body behind it", unreadRequest("POST /seen HTTP/1.1", "Transfer-Encoding: identity") + chunked, "", 200, false},
+		{"identity, then chunked", unreadRequest("POST /seen HTTP/1.1", "Transfer-Encoding: identity", "Transfer-Encoding: chunked"), "", 200, false},
+		{"chunked, then identity", unreadRequest("POST /seen HTTP/1.1", "Transfer-Encoding: chunked", "Transfer-Encoding: identity") + chunked, "a=1", 200, false},
+		{"two chunked lines", unreadRequest("POST /seen HTTP/1.1", "Transfer-Encoding: chunked", "Transfer-Encoding: chunked") + chunked, "a=1", 200, false},
+		{"HTTP/1.0 chunked", unreadRequest("POST /seen HTTP/1.0", "Transfer-Encoding: chunked") + chunked, "a=1", 200, false},
+		{"PURGE, chunked", unreadRequest("PURGE /seen HTTP/1.1", "Transfer-Encoding: chunked") + chunked, "", 400, true},
+		{"PURGE, two chunked lines", unreadRequest("PURGE /seen HTTP/1.1", "Transfer-Encoding: chunked", "Transfer-Encoding: chunked") + chunked, "", 400, false},
+		{"PURGE, identity", unreadRequest("PURGE /seen HTTP/1.1", "Transfer-Encoding: identity"), "", 400, false},
 	} {
 		for _, l := range e.listeners[:2] {
 			before := e.reached.Load()
-			answers := unreadExchange(t, l, row.request)
-			if len(answers) != 1 || answers[0].StatusCode != http.StatusOK || answers[0].Header.Get("X-Probe-Body") != row.body || e.reached.Load() != before+1 {
-				t.Errorf("%s: %s: %v; want the app's 200 for the body %q", l.name, row.what, answers, row.body)
+			answers := unreadExchange(t, l, row.request+unreadRequest("GET /next HTTP/1.1", "Connection: close"))
+			served, reached := 1, int32(0)
+			if row.status == http.StatusOK {
+				reached++
+			}
+			if row.kept {
+				served, reached = served+1, reached+1
+			}
+			if len(answers) != served || answers[0].StatusCode != row.status || answers[0].Header.Get("X-Probe-Body") != row.body ||
+				answers[0].Close == row.kept || e.reached.Load() != before+reached {
+				t.Errorf("%s: %s: %v, %d requests reached the app; want %d for the body %q on a connection kept: %v, and %d", l.name, row.what, answers, e.reached.Load()-before, row.status, row.body, row.kept, reached)
 			}
 		}
 	}
