@@ -93,9 +93,10 @@
 # PURGE's 400, error 1000, too many header fields, a control byte's empty
 # 400, the 520 and the 403 to a request with no Host, which over TLS waits
 # for a chunked body too. A Handler marks such an answer with "Connection:
-# keep-alive", which Traefik's proxy never passes on from an app, whose
-# answers still close the connection, as the front's pages do
-# (w8-routine/524).
+# keep-alive", which Traefik's proxy never passes on from an app; the edge
+# plugin marks every answer it passes on to an HTTP/1.0 request, and one
+# with no length closes the connection, as the front's pages do
+# (w8-routine/524, w8-routine/532).
 #
 # patches/0014-net-http-keep-the-connection-after-a-transfer-coding-only-for-one-chunked-field.patch
 # keeps the connection of a request with a transfer coding only when it has

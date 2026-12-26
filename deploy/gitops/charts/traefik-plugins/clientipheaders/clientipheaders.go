@@ -70,7 +70,9 @@
 // through HTTPS answer where Render sends none (w4/755), and with
 // redirectHosts it is the redirecting half of a www/apex pair, sending HTTPS
 // on to the canonical host (w4/m966). An HTTPS request it passes on waits
-// there until its body has arrived, as on Render (holdBody, w8-routine/525).
+// there until its body has arrived, as on Render (holdBody, w8-routine/525),
+// and over HTTP/1.0 its answer keeps a connection that asks for keep-alive
+// when it has a length, as Render's does (keepAlive, w8-routine/532).
 //
 // A fourth, configured with staticSite, sits in each static site's route
 // (w8/363): it tells the static server which requests came with no
@@ -428,13 +430,14 @@ var (
 	redirectOrder = []string{"Date", "Content-Type", "Content-Length", "Connection", "Vary", "Location", "Age", "cf-cache-status", "Server", "CF-RAY"}
 )
 
-// keepAlive marks an answer of Cloudflare's own over HTTP/1 with the
-// Connection header bex's Traefik build keeps an HTTP/1.0 connection on:
-// Render's edge keeps one whose request asks for keep-alive after these
-// answers, as it keeps an HTTP/1.1 one, and closes it after an app's
-// (captured 2026-12-26, w8-routine/524). The server writes the header where
-// it names any connection it keeps, and writes "close" in its place on one
-// it closes. HTTP/2 has no Connection header.
+// keepAlive marks an answer over HTTP/1 with the Connection header bex's
+// Traefik build keeps an HTTP/1.0 connection on: Render's edge keeps one
+// whose request asks for keep-alive after an answer of its own, as it keeps
+// an HTTP/1.1 one (captured 2026-12-26, w8-routine/524), and after one it
+// passes on with a length or no body (w8-routine/532). The server keeps it
+// only after an answer with a length or no body, writes the header where it
+// names any connection it keeps, and writes "close" in its place on one it
+// closes. HTTP/2 has no Connection header.
 func keepAlive(w http.ResponseWriter, r *http.Request) {
 	if r.ProtoMajor == 1 {
 		w.Header().Set("Connection", "keep-alive")
@@ -787,6 +790,15 @@ func (h *httpsRedirect) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			hdr["Cf-Cache-Status"] = []string{"DYNAMIC"}
 		} else if h.dropRndrID {
 			delete(w.Header(), "Rndr-Id")
+		}
+		// Render's edge keeps an HTTP/1.0 connection that asks for
+		// keep-alive after an answer it passes on, an app's, a static
+		// site's or the unknown host's, when the answer has a length or no
+		// body (captured 2026-12-26, w8-routine/532); an answer of a type
+		// the edge compresses reaches the client with no length, and
+		// closes it. An upgrade's 101 keeps the Connection it carries.
+		if r.ProtoMajor == 1 && r.ProtoMinor == 0 && !hasToken(r.Header.Get("Connection"), "upgrade") {
+			keepAlive(w, r)
 		}
 		release, ok := holdBody(w, r, h.workspace)
 		if !ok {

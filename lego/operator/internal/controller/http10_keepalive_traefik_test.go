@@ -22,6 +22,7 @@ import (
 	"crypto/tls"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -31,6 +32,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
 // TestHTTP10KeepAliveOnTheDeployedTraefik is w8-routine/524's actual-proxy
@@ -40,11 +43,20 @@ import (
 // on Render's hosts: port 80's 301 and 307, the 403 to a request with no
 // Host, PURGE's 400, error 1000, a method Cloudflare does not pass, a
 // control byte's empty 400, too many header fields and, over HTTPS, a
-// cut-short escape's 520. An app's answer, the front's pages and the 400
-// plain HTTP passes on for a cut-short escape close it, as does a request
-// that does not ask. Over HTTPS the 403 waits for a body still on its way,
-// a chunked one too, and keeps the connection once it arrives. The bex.12
-// build fails it: every HTTP/1.0 connection closed. Opt-in: needs Docker.
+// cut-short escape's 520. The front's pages and the 400 plain HTTP passes
+// on for a cut-short escape close it, as does a request that does not ask.
+// Over HTTPS the 403 waits for a body still on its way, a chunked one too,
+// and keeps the connection once it arrives. The bex.12 build fails it:
+// every HTTP/1.0 connection closed.
+//
+// On a web service's chain (w8-routine/532), an app's answer with a length
+// or no body keeps the connection too, as on Render's hosts: a HEAD, a 204,
+// a 304, an image, a byte stream, one the app gzipped, the gzip body a
+// browser reads, Traefik's empty 502 for an app that closed with no answer
+// and Cloudflare's 520 for a malformed interim; one that reaches the client
+// with no length, of a type the edge compresses, closes it. bex.20 and the
+// plugin before w8-routine/532 fail it: every app answer closed, and the
+// 520 does on bex.20 still. Opt-in: needs Docker.
 func TestHTTP10KeepAliveOnTheDeployedTraefik(t *testing.T) {
 	if os.Getenv("BEX_TRAEFIK_INTEGRATION") == "" {
 		t.Skip("set BEX_TRAEFIK_INTEGRATION=1 to send HTTP/1.0 keep-alive requests to the deployed Traefik build")
@@ -63,6 +75,103 @@ func TestHTTP10KeepAliveOnTheDeployedTraefik(t *testing.T) {
 	t.Run("Cloudflare's own answers", func(t *testing.T) { testHTTP10KeepAliveAnswers(t, base, tlsBase) })
 	t.Run("a body still on its way", func(t *testing.T) { testHTTP10KeepAliveBodyOnItsWay(t, base, tlsBase) })
 	t.Run("a chunked body without keep-alive", func(t *testing.T) { testHTTP10ChunkedBodyLinger(t, tlsBase) })
+	t.Run("a web service's answers", testHTTP10KeepAliveWebService)
+}
+
+// testHTTP10KeepAliveWebService sends each row over HTTPS to a web
+// service's chain as in production, the redirect, the edge's compression
+// and the origin-server instance, and the request behind it on the same
+// connection, as w8-routine/532 read each on Render's hosts on 2026-12-26.
+func testHTTP10KeepAliveWebService(t *testing.T) {
+	probe := framingProbeOrigin()
+	origin := http.HandlerFunc(func(rw http.ResponseWriter, req *http.Request) {
+		switch req.URL.Path {
+		case "/204":
+			rw.WriteHeader(http.StatusNoContent)
+		case "/304":
+			rw.WriteHeader(http.StatusNotModified)
+		case "/stream":
+			_, _ = io.WriteString(rw, "a")
+			_ = http.NewResponseController(rw).Flush()
+			_, _ = io.WriteString(rw, "b")
+		case "/final/102", "/no-answer":
+			conn, buf, err := http.NewResponseController(rw).Hijack()
+			if err != nil {
+				t.Errorf("hijack: %v", err)
+				return
+			}
+			defer func() { _ = conn.Close() }()
+			if req.URL.Path == "/no-answer" {
+				return
+			}
+			_, _ = fmt.Fprintf(buf, gunicornFinal, http.StatusProcessing)
+			_ = buf.Flush()
+			_ = conn.SetReadDeadline(time.Now().Add(15 * time.Second))
+			_, _ = io.Copy(io.Discard, conn)
+		case "/next":
+			_, _ = io.WriteString(rw, "next")
+		default:
+			probe(rw, req)
+		}
+	})
+	app := &appv1alpha1.App{}
+	app.Name = "probe"
+	names, specs := edgeCompressionMiddlewares(app)
+	middlewares := tenantEdgeMiddlewares(map[string]any{"probe-https": httpsRedirectSpec, "probe-origin-server": originServerSpec(true)})
+	for i, name := range names {
+		middlewares[name] = specs[i]
+	}
+	dockerArgs, traefikArgs := tenantEdgeArgs(t)
+	_, tlsBase := runEdgeTraefik(t, startEdgeOrigin(t, origin), edgeTraefikConfig{
+		label: "http10-keepalive-web", chain: slices.Concat([]string{"probe-https"}, names, []string{"probe-origin-server"}),
+		middlewares: middlewares, tls: true, readyPath: "/next", readyStatus: http.StatusMovedPermanently,
+		dockerArgs: dockerArgs, traefikArgs: traefikArgs,
+	})
+	const ka, next = keepAliveHeader, "GET /next HTTP/1.1\r\nHost: probe.onbex.co\r\n\r\n"
+	for _, row := range []struct {
+		method, path, header, status string
+		kept                         bool
+	}{
+		// No length: a type the edge compresses, or a stream.
+		{"GET", "/json", ka, "200 OK", false},
+		{"GET", "/html", ka, "200 OK", false},
+		{"GET", "/html", ka + "Accept-Encoding: identity\r\n", "200 OK", false},
+		{"GET", "/html", ka + "Accept-Encoding: gzip\r\n", "200 OK", false},
+		{"GET", "/empty", ka, "200 OK", false},
+		{"GET", "/uvicorn-empty", ka, "200 OK", false},
+		{"GET", "/stream", ka, "200 OK", false},
+		// A length, or no body.
+		{"HEAD", "/html", ka, "200 OK", true},
+		{"GET", "/png", ka, "200 OK", true},
+		{"HEAD", "/png", ka, "200 OK", true},
+		{"GET", "/bytes", ka + "Accept-Encoding: gzip\r\n", "200 OK", true},
+		{"GET", "/gzip", ka + "Accept-Encoding: gzip\r\n", "200 OK", true},
+		{"GET", "/html", ka + "Accept-Encoding: gzip, deflate, br, zstd\r\n", "200 OK", true},
+		{"GET", "/204", ka, "204 No Content", true},
+		{"GET", "/304", ka, "304 Not Modified", true},
+		{"GET", "/no-answer", ka, "502 Bad Gateway", true},
+		{"GET", "/final/102", ka, "520 <none>", true},
+		// A request that does not ask, or asks to close.
+		{"GET", "/png", "", "200 OK", false},
+		{"GET", "/png", "Connection: keep-alive, close\r\n", "200 OK", false},
+	} {
+		what := row.method + " " + row.path + " with " + strings.TrimSuffix(strings.ReplaceAll(row.header, "\r\n", ", "), ", ")
+		answers, closed := keepAliveExchange(t, tlsBase, row.method+" "+row.path+" HTTP/1.0\r\nHost: probe.onbex.co\r\n"+row.header+"\r\n", next)
+		if len(answers) == 0 {
+			t.Errorf("%s: no answer", what)
+			continue
+		}
+		connection := "close"
+		if row.kept {
+			connection = "keep-alive"
+		}
+		if a := answers[0]; a.status != "HTTP/1.1 "+row.status || !slices.Equal(a.connection, []string{connection}) {
+			t.Errorf("%s: %q with Connection %q (%q), want %q with %q", what, a.status, a.connection, a.names, "HTTP/1.1 "+row.status, connection)
+		}
+		if served := len(answers) == 2 && answers[1].status == "HTTP/1.1 200 OK"; served != row.kept || row.kept && closed {
+			t.Errorf("%s: the next request on the connection was served: %v, the connection closed after it: %v; want served %v", what, served, closed, row.kept)
+		}
+	}
 }
 
 // keepAliveHeader is the field an HTTP/1.0 request asks for keep-alive with,
@@ -101,9 +210,11 @@ func testHTTP10KeepAliveAnswers(t *testing.T, base, tlsBase string) {
 			what, request, status string
 			kept                  bool
 		}{
-			{"GET", "GET /x HTTP/1.0\r\nHost: probe.onbex.co\r\n" + ka + "\r\n", get, !https},
-			{"POST", "POST /x HTTP/1.0\r\nHost: probe.onbex.co\r\n" + ka + "Content-Length: 3\r\n\r\na=1", post, !https},
-			{"GET with Keep-Alive", "GET /x HTTP/1.0\r\nHost: probe.onbex.co\r\nConnection: Keep-Alive\r\n\r\n", get, !https},
+			// Port 80's redirect, and over HTTPS the app's answer with a
+			// length (w8-routine/532).
+			{"GET", "GET /x HTTP/1.0\r\nHost: probe.onbex.co\r\n" + ka + "\r\n", get, true},
+			{"POST", "POST /x HTTP/1.0\r\nHost: probe.onbex.co\r\n" + ka + "Content-Length: 3\r\n\r\na=1", post, true},
+			{"GET with Keep-Alive", "GET /x HTTP/1.0\r\nHost: probe.onbex.co\r\nConnection: Keep-Alive\r\n\r\n", get, true},
 			{"GET with no keep-alive", "GET /x HTTP/1.0\r\nHost: probe.onbex.co\r\n\r\n", get, false},
 			{"GET with keep-alive, close", "GET /x HTTP/1.0\r\nHost: probe.onbex.co\r\nConnection: keep-alive, close\r\n\r\n", get, false},
 			{"no Host", "GET /x HTTP/1.0\r\n" + ka + "\r\n", "403 Forbidden", true},
@@ -146,11 +257,12 @@ func testHTTP10KeepAliveAnswers(t *testing.T, base, tlsBase string) {
 				}
 			}
 		}
-		// The kept 301 names the connection where the HTTP/1.1 one does, and
-		// the kept 403 where the one that closes does.
-		pairs := [][2]string{{"GET /x HTTP/1.0\r\n" + ka + "\r\n", "GET /x HTTP/1.0\r\n\r\n"}}
-		if !https {
-			pairs = append(pairs, [2]string{"GET /x HTTP/1.0\r\nHost: probe.onbex.co\r\n" + ka + "\r\n", "GET /x HTTP/1.1\r\nHost: probe.onbex.co\r\n\r\n"})
+		// The kept 301, and over HTTPS the app's kept answer, names the
+		// connection where the HTTP/1.1 one does, and the kept 403 where the
+		// one that closes does.
+		pairs := [][2]string{
+			{"GET /x HTTP/1.0\r\n" + ka + "\r\n", "GET /x HTTP/1.0\r\n\r\n"},
+			{"GET /x HTTP/1.0\r\nHost: probe.onbex.co\r\n" + ka + "\r\n", "GET /x HTTP/1.1\r\nHost: probe.onbex.co\r\n\r\n"},
 		}
 		for _, pair := range pairs {
 			kept, _ := keepAliveExchange(t, way.base, pair[0])

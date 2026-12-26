@@ -158,27 +158,43 @@ func TestHTTPSRedirectAnswersRendersEdgeHeaders(t *testing.T) {
 // keep-alive after its redirect, as it keeps an HTTP/1.1 one, so every
 // redirect over HTTP/1, a static site's and a pair's onward hop included,
 // carries the mark bex's Traefik build keeps such a connection on. HTTP/2
-// has no Connection header, and an answer passed on carries none.
+// has no Connection header. An HTTP/1.1 answer passed on carries none; an
+// HTTP/1.0 one carries the mark (w8-routine/532), but an upgrade's.
 func TestHTTPSRedirectMarksTheConnectionItKeeps(t *testing.T) {
 	pair := &Config{HTTPSRedirect: true, RedirectHosts: map[string]string{"www.probe.onbex.co": "probe.onbex.co"}}
 	for _, tc := range []struct {
 		name, method, target string
 		config               *Config
-		http2                bool
+		proto                string
 		want                 string
 	}{
-		{"GET", http.MethodGet, "http://probe.onbex.co/x", &Config{HTTPSRedirect: true}, false, "keep-alive"},
-		{"HEAD", http.MethodHead, "http://probe.onbex.co/x", &Config{HTTPSRedirect: true}, false, "keep-alive"},
-		{"POST", http.MethodPost, "http://probe.onbex.co/x", &Config{HTTPSRedirect: true}, false, "keep-alive"},
-		{"a static site's", http.MethodGet, "http://site.onbex.co/x", &Config{HTTPSRedirect: true, StaticSite: true}, false, "keep-alive"},
-		{"the unknown host's", http.MethodGet, "http://none.onbex.co/x", &Config{HTTPSRedirect: true, PlatformFallback: true}, false, "keep-alive"},
-		{"a pair's onward hop", http.MethodGet, "https://www.probe.onbex.co/x", pair, false, "keep-alive"},
-		{"a pair's onward hop over HTTP/2", http.MethodGet, "https://www.probe.onbex.co/x", pair, true, ""},
-		{"an answer passed on", http.MethodGet, "https://probe.onbex.co/x", &Config{HTTPSRedirect: true}, false, ""},
+		{"GET", http.MethodGet, "http://probe.onbex.co/x", &Config{HTTPSRedirect: true}, "HTTP/1.1", "keep-alive"},
+		{"HEAD", http.MethodHead, "http://probe.onbex.co/x", &Config{HTTPSRedirect: true}, "HTTP/1.1", "keep-alive"},
+		{"POST", http.MethodPost, "http://probe.onbex.co/x", &Config{HTTPSRedirect: true}, "HTTP/1.1", "keep-alive"},
+		{"GET over HTTP/1.0", http.MethodGet, "http://probe.onbex.co/x", &Config{HTTPSRedirect: true}, "HTTP/1.0", "keep-alive"},
+		{"a static site's", http.MethodGet, "http://site.onbex.co/x", &Config{HTTPSRedirect: true, StaticSite: true}, "HTTP/1.1", "keep-alive"},
+		{"the unknown host's", http.MethodGet, "http://none.onbex.co/x", &Config{HTTPSRedirect: true, PlatformFallback: true}, "HTTP/1.1", "keep-alive"},
+		{"a pair's onward hop", http.MethodGet, "https://www.probe.onbex.co/x", pair, "HTTP/1.1", "keep-alive"},
+		{"a pair's onward hop over HTTP/2", http.MethodGet, "https://www.probe.onbex.co/x", pair, "HTTP/2.0", ""},
+		{"an answer passed on", http.MethodGet, "https://probe.onbex.co/x", &Config{HTTPSRedirect: true}, "HTTP/1.1", ""},
+		{"an answer passed on over HTTP/2", http.MethodGet, "https://probe.onbex.co/x", &Config{HTTPSRedirect: true}, "HTTP/2.0", ""},
+		{"an answer passed on over HTTP/1.0", http.MethodGet, "https://probe.onbex.co/x", &Config{HTTPSRedirect: true}, "HTTP/1.0", "keep-alive"},
+		{"a HEAD passed on over HTTP/1.0", http.MethodHead, "https://probe.onbex.co/x", &Config{HTTPSRedirect: true}, "HTTP/1.0", "keep-alive"},
+		{"a static site's answer over HTTP/1.0", http.MethodGet, "https://site.onbex.co/x", &Config{HTTPSRedirect: true, StaticSite: true}, "HTTP/1.0", "keep-alive"},
+		{"the unknown host's 404 over HTTP/1.0", http.MethodGet, "https://none.onbex.co/x", &Config{HTTPSRedirect: true, PlatformFallback: true}, "HTTP/1.0", "keep-alive"},
+		{"a suspended service's answer over HTTP/1.0", http.MethodGet, "https://probe.onbex.co/x", &Config{HTTPSRedirect: true, DropRndrID: true}, "HTTP/1.0", "keep-alive"},
+		{"an upgrade passed on over HTTP/1.0", http.MethodGet, "https://probe.onbex.co/x", &Config{HTTPSRedirect: true}, "HTTP/1.0 upgrade", ""},
 	} {
 		r := httptest.NewRequest(tc.method, tc.target, nil)
-		if tc.http2 {
+		switch tc.proto {
+		case "HTTP/2.0":
 			r.Proto, r.ProtoMajor, r.ProtoMinor = "HTTP/2.0", 2, 0
+		case "HTTP/1.0 upgrade":
+			r.Header.Set("Connection", "keep-alive, Upgrade")
+			r.Header.Set("Upgrade", "websocket")
+			fallthrough
+		case "HTTP/1.0":
+			r.Proto, r.ProtoMajor, r.ProtoMinor = "HTTP/1.0", 1, 0
 		}
 		rec, _ := serveRedirectWith(t, tc.config, r)
 		if got := rec.Header().Values("Connection"); tc.want == "" && len(got) != 0 || tc.want != "" && (len(got) != 1 || got[0] != tc.want) {

@@ -19,7 +19,7 @@ deployment:
     - name: bex-client-ip-headers-plugin
       configMap:
         # Content-hashed like the egress plugin above (w8/m123).
-        name: bex-client-ip-headers-plugin-f72bhg4455
+        name: bex-client-ip-headers-plugin-t2tc578dc2
     - name: bex-s3-metadata-case-plugin
       configMap:
         # Content-hashed like the two above (w21/113): the S3 gateway's route
@@ -180,7 +180,9 @@ image:
   # request line, a body's framing, HTTP/1.0 with no Host) gets Render's
   # answer, a lingered connection ending with a reset, the fields that frame
   # a request are read whole or the request refused, an HTTP/1.0 connection
-  # that asks for keep-alive is kept after the edge's own answers, the
+  # that asks for keep-alive is kept after the edge's own answers, the 520
+  # of a malformed interim among them, and after an answer passed on with a
+  # length or no body, which the edge plugin marks (w8-routine/532), the
   # connection of a request with a transfer coding only after one "chunked",
   # every HTTP/1.x answer's header reads in the order Render's edge
   # writes it, and a request whose body goes readGapTimeout without a byte
@@ -198,11 +200,11 @@ image:
   # Brotli with no length, chunked, as an app's answer of no length does
   # (docs/ADR022-tenant-isolation.md § The tenant edge's own Traefik build).
   # traefik-image.yml published this index as
-  # traefik-3.7.17-bex.20-19a216dadf8d. The chart uses the version before
+  # traefik-3.7.17-bex.22-8059a3fbd7aa. The chart uses the version before
   # `@` for its version checks and the digest for the pull.
   registry: ghcr.io
   repository: bex-co/bex-operator
-  tag: v3.7.17@sha256:523b2a12f001b1dc9f7b21106c849fc534f98b606021ec950a7aec57fb69d913
+  tag: v3.7.17@sha256:c57db715bccfde3f634c89469819bdc81c0a453151f52bef28b4816b8a7dec34
 # Access logs — the backend for bex-api's REQUEST logs (GET /v1/logs?type=request,
 # docs/ADR010-observability.md). JSON format so the log-shipper (log-shipper.yaml)
 # can parse each line into labels: ServiceName gives App attribution
