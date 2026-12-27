@@ -241,3 +241,40 @@ jobs:
           go test -run '^TestRenderCLI' ./internal/api
       - name: build release candidates
         run: bash scripts/ops/bex-cli-build.sh dist
+
+  # lego/cli's tests, and the bex they build and run, under the race detector
+  # (w27/018), beside `cli` so that job stays as long as it was. No deploy or
+  # CLI release waits for this workflow; sync-plugins.yml does, for both jobs.
+  race:
+    # Public-repo safety (github-actions-validate.sh rule 7): fork PR heads never run this job.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # w6/m157: .pm is 93% of the tree (board evidence); skip it.
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/.pm/
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: lego/cli/go.mod
+          # A cache of its own, which go.mod's hash sets apart: a -race build
+          # shares no object with `cli`'s, and the first job to end on a new
+          # go.sum saves the cache that every job with its key restores.
+          cache-dependency-path: |
+            lego/cli/go.mod
+            lego/cli/go.sum
+      # -count=1, because a race shows in some runs only. GOFLAGS reaches the
+      # `go build` in TestMain, so the bex the contract tests start is a -race
+      # build too, which exits 66 on a race. Without GORACE each of them sleeps
+      # a second as it exits, and the tests run into their 10-minute timeout.
+      - name: go test -race (bex CLI)
+        working-directory: lego/cli
+        env:
+          GOFLAGS: "-race"
+          GORACE: "atexit_sleep_ms=0"
+        run: go test -race -count=1 ./...

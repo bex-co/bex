@@ -346,7 +346,7 @@ func TestBexBinaryMissingCredentialsDoesNotFallBackToRenderConfig(t *testing.T) 
 }
 
 func TestBexBinaryDeviceLoginRefreshAndLogoutStayInBexConfig(t *testing.T) {
-	var refreshed, revoked bool
+	var refreshed, revoked atomic.Bool
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
@@ -355,7 +355,7 @@ func TestBexBinaryDeviceLoginRefreshAndLogoutStayInBexConfig(t *testing.T) {
 		case "/v1/device-token":
 			_, _ = w.Write([]byte(`{"access_token":"initial-access-token","token_type":"Bearer","expires_in":3600,"refresh_token":"initial-refresh-token"}`))
 		case "/v1/token/refresh/":
-			refreshed = true
+			refreshed.Store(true)
 			_, _ = w.Write([]byte(`{"access_token":"refreshed-access-token","token_type":"Bearer","expires_in":3600,"refresh_token":"refreshed-refresh-token"}`))
 		case "/v1/owners":
 			if r.Header.Get("Authorization") != "Bearer refreshed-access-token" {
@@ -368,7 +368,7 @@ func TestBexBinaryDeviceLoginRefreshAndLogoutStayInBexConfig(t *testing.T) {
 				http.Error(w, "unexpected bearer", http.StatusUnauthorized)
 				return
 			}
-			revoked = true
+			revoked.Store(true)
 			w.WriteHeader(http.StatusNoContent)
 		default:
 			http.NotFound(w, r)
@@ -430,7 +430,7 @@ func TestBexBinaryDeviceLoginRefreshAndLogoutStayInBexConfig(t *testing.T) {
 	if output, err := workspaces.CombinedOutput(); err != nil {
 		t.Fatalf("bex workspaces after refresh: %v\n%s", err, output)
 	}
-	if !refreshed {
+	if !refreshed.Load() {
 		t.Error("expired Bex config did not refresh")
 	}
 	config, err = os.ReadFile(configPath)
@@ -448,7 +448,7 @@ func TestBexBinaryDeviceLoginRefreshAndLogoutStayInBexConfig(t *testing.T) {
 	if !strings.Contains(string(output), "Successfully logged out of Bex.\nRun `bex login` to log back in.") || strings.Contains(string(output), "Render") {
 		t.Errorf("bex logout output = %q", output)
 	}
-	if !revoked {
+	if !revoked.Load() {
 		t.Error("bex logout did not revoke the stored Bex access token")
 	}
 	if _, err := os.Stat(configPath); !os.IsNotExist(err) {

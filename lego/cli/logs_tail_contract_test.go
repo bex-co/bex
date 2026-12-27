@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"testing"
@@ -32,12 +33,31 @@ func tailLine(id, ts, message string) []byte {
 	return b
 }
 
-// startBexTail runs `bex logs --tail` against apiURL and returns its lines on
-// a channel that closes when the process closes stdout.
-func startBexTail(t *testing.T, apiURL string) (*exec.Cmd, *bytes.Buffer, <-chan string) {
+// syncBuffer is a bytes.Buffer that exec writes a running command's output to
+// while the test reads it.
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+// startBexTail runs `bex logs --tail` against apiURL and returns its stderr so
+// far and its lines on a channel that closes when the process closes stdout.
+func startBexTail(t *testing.T, apiURL string) (*exec.Cmd, *syncBuffer, <-chan string) {
 	t.Helper()
 	command := bexAgainst(t, apiURL, "logs", "-r", "srv-abcdefghij0123456789", "--tail", "-o", "text")
-	var stderr bytes.Buffer
+	var stderr syncBuffer
 	command.Stderr = &stderr
 	pipe, err := command.StdoutPipe()
 	if err != nil {
