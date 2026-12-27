@@ -1209,33 +1209,14 @@ metadata:
   name: bex-tenant-0
   namespace: bex-capi
   annotations:
-    # Elastic range for the cluster-autoscaler (w1/m3): it discovers this
-    # MachineDeployment via clusterName=bex and scales replicas within [min,max].
-    # min 1 (w1/m19.1 t005, user decision 2026-07-11): a hosting platform keeps
-    # at least one tenant node warm — apps and ACME solvers must never wait for
-    # a cold scale-from-zero.
-    # cx43 (8 shared vCPU / 16 GB, IPv4 only) since 2026-12-27 (user decision,
-    # w22/m1229, w6/143): a cx33 held one 2-CPU instance (a Pro service, a
-    # basic_4gb Postgres instance) after its DaemonSets, a cx43 holds three, and
-    # the tenant-0 spread group caps the pool's count, not its node size
-    # (docs/ADR053 § General tenant pool on cx43).
-    # max 3 (2026-09-09, docs/ADR060 § dedicated build pool): two occupied
-    # serving nodes left standard-tier rollout pods unschedulable. Allow a
-    # third node for rollout surge while keeping serving workloads off the
-    # tainted burst/lg build pools.
-    # max 5 (2026-10-24): at 3 the pool had no room for a standard instance
-    # from 2026-10-23 22:00 UTC; the w5/174 node roll then evicted
-    # beancount-cms-v2's only pod and its replacement stayed Pending (site
-    # down). Headroom costs nothing until the autoscaler uses it.
-    # max 8 (2026-10-29, user decision, w2/m171): high-availability Postgres
-    # places primary and standby on distinct nodes (required anti-affinity),
-    # and the largest pair (2c-4g, 2 CPU each) needs two nodes with 2 CPU
-    # free — at most ~1.9 CPU was free on any of the 4 running nodes, so two
-    # new nodes plus rollout surge and room for more than one HA customer.
-    # The eighth node needs room in the tenant-0 spread group, which Hetzner
-    # caps at 10 servers: until 2026-11-19 the burst pool shared it, so the
-    # pool stopped at seven (w6/143); tenant-0 now holds this pool and
-    # bex-tenant-lg only.
+    # The cluster-autoscaler finds this pool through clusterName=bex and scales
+    # it within [min, max] (w1/m3). min 1 (user decision 2026-07-11): apps and
+    # ACME solvers never wait for a cold scale-from-zero. max 8 (user decision,
+    # w2/m171): spread group tenant-0 holds ten servers, shared with
+    # bex-tenant-lg and a rollout surge, so the pool grows by node size: a cx43
+    # holds three 2-CPU instances (a Pro service, an HA standby, a read replica)
+    # after its DaemonSets. How max reached 8: docs/ADR060 D8 § Serving
+    # overflow; the move to cx43: docs/ADR053 § General tenant pool on cx43.
     cluster.x-k8s.io/cluster-api-autoscaler-node-group-min-size: "1"
     cluster.x-k8s.io/cluster-api-autoscaler-node-group-max-size: "8"
     # Capacity hints (kept for DR bring-up / if min ever returns to 0):
@@ -1264,140 +1245,10 @@ spec:
       infrastructureRef:
         apiVersion: infrastructure.cluster.x-k8s.io/v1beta1
         kind: HCloudMachineTemplate
-        # cx43, IPv4 only, spread group tenant-0 (w22/m1229) — a repoint is
-        # what rolls the pool onto a new shape.
+        # A repoint is what rolls the pool onto a new shape.
         name: bex-tenant-0-k135-cx43-ipv4
       version: v1.35.12
   rolloutAfter: "2026-11-26T14:25:51Z" # w6/m624 t003: roll onto the ImageVolume kubelet gate (the API server carries it since 30588c6353)
----
-apiVersion: cluster.x-k8s.io/v1beta1
-kind: MachineDeployment
-metadata:
-  labels:
-    nodepool: bex-tenant-0
-  name: bex-tenant-0-extra
-  namespace: bex-capi
-  annotations:
-    # Two nodes beside bex-tenant-0's own (user decision 2026-12-27). That day
-    # bex-tenant-0 sat at its max of 8 with 79-99% of each node's CPU
-    # requested, so no node could take a 1-CPU standard instance: a canary
-    # Blueprint waited 15 minutes for one (w22/m1225). The user asked for two
-    # cx53, then accepted cx43; around 01:15Z Hetzner refused cx53 in fsn1,
-    # nbg1 and hel1 and cx43 in fsn1 (resource_unavailable: error during
-    # placement, with and without a placement group), while cx33, cpx32 and
-    # ccx33 created. So this pool is cx33 (4 shared vCPU / 8 GB, EUR 9.99/month
-    # a node), the shape bex-tenant-0 itself runs; cx43 came back by 01:36Z,
-    # and bex-tenant-0-cx43 below holds two more. The user kept both. The name
-    # carries no shape, so a later repoint to a larger template needs no new
-    # pool.
-    # Its Machines carry nodepool=bex-tenant-0 and its nodes join through
-    # KubeadmConfigTemplate bex-tenant-0 (bex.co/pool=tenant, no taint), so
-    # every tier, build and datastore bex-tenant-0 takes can land here, and the
-    # bex-tenant-0 MachineHealthChecks, drain-guard and node-fence cover it as
-    # they stand. Fixed at 2 (min = max).
-    # tenant-0's spread group is full at its pools' ceilings (8 + 1 and one
-    # surge of 10), so the template takes no placement group: the two nodes
-    # may share a host.
-    # Primary IPs: with bex-tenant-0-cx43 the project holds 46 (2026-12-27),
-    # the proven lower bound of its limit (infra/clusterapi/overlays/hetzner-caph/
-    # README.md § Primary IPs), so roll any pool down-first, as it says.
-    cluster.x-k8s.io/cluster-api-autoscaler-node-group-min-size: "2"
-    cluster.x-k8s.io/cluster-api-autoscaler-node-group-max-size: "2"
-    # Capacity hints (cx33 = 4 shared vCPU / 8 GB, Hetzner API 2026-12-27).
-    capacity.cluster-autoscaler.kubernetes.io/cpu: "4"
-    capacity.cluster-autoscaler.kubernetes.io/memory: "8G"
-    capacity.cluster-autoscaler.kubernetes.io/labels: "bex.co/pool=tenant"
-spec:
-  clusterName: bex
-  # replicas deliberately unset, as in the sibling tenant pools: the autoscaler
-  # owns it and CAPI's defaulting webhook seeds a fresh create at min-size (2).
-  selector:
-    matchLabels: null
-  template:
-    metadata:
-      labels:
-        nodepool: bex-tenant-0
-    spec:
-      bootstrap:
-        configRef:
-          apiVersion: bootstrap.cluster.x-k8s.io/v1beta1
-          kind: KubeadmConfigTemplate
-          name: bex-tenant-0
-      clusterName: bex
-      failureDomain: fsn1
-      infrastructureRef:
-        apiVersion: infrastructure.cluster.x-k8s.io/v1beta1
-        kind: HCloudMachineTemplate
-        name: bex-tenant-0-k135-cx33-ipv4-nopg
-      version: v1.35.12
----
-apiVersion: infrastructure.cluster.x-k8s.io/v1beta1
-kind: HCloudMachineTemplate
-metadata:
-  # bex-tenant-0-cx43's shape: cx43, IPv4 only (w5/m1151), untainted through
-  # its bootstrap (bex-tenant-0), in no placement group.
-  name: bex-tenant-0-k135-cx43-ipv4-nopg
-  namespace: bex-capi
-spec:
-  template:
-    spec:
-      imageName: bex-worker-k8s-1-35-r20261218
-      publicNetwork:
-        enableIPv4: true
-        enableIPv6: false
-      type: cx43
----
-apiVersion: cluster.x-k8s.io/v1beta1
-kind: MachineDeployment
-metadata:
-  labels:
-    nodepool: bex-tenant-0
-  name: bex-tenant-0-cx43
-  namespace: bex-capi
-  annotations:
-    # Two cx43 (8 shared vCPU / 16 GB, EUR 18.49/month a node) beside
-    # bex-tenant-0 and bex-tenant-0-extra (user decision 2026-12-27). First
-    # shipped in 86942226a9 and dropped from this file when Hetzner refused
-    # cx43; that commit's app-cluster run applied it anyway at 01:36Z, once
-    # fsn1 had cx43 again, and both nodes went Ready. The user kept them, so
-    # this file declares them again.
-    # Its Machines carry nodepool=bex-tenant-0 and its nodes join through
-    # KubeadmConfigTemplate bex-tenant-0 (bex.co/pool=tenant, no taint), so
-    # every tier, build and datastore bex-tenant-0 takes can land here, and the
-    # bex-tenant-0 MachineHealthChecks, drain-guard and node-fence cover it as
-    # they stand. Fixed at 2 (min = max).
-    # No placement group (tenant-0's spread group is full at its pools'
-    # ceilings, and Hetzner could not place cx43 in tenant-large): the two
-    # nodes may share a host.
-    cluster.x-k8s.io/cluster-api-autoscaler-node-group-min-size: "2"
-    cluster.x-k8s.io/cluster-api-autoscaler-node-group-max-size: "2"
-    # Capacity hints (cx43 = 8 shared vCPU / 16 GB, Hetzner API 2026-12-27).
-    capacity.cluster-autoscaler.kubernetes.io/cpu: "8"
-    capacity.cluster-autoscaler.kubernetes.io/memory: "16G"
-    capacity.cluster-autoscaler.kubernetes.io/labels: "bex.co/pool=tenant"
-spec:
-  clusterName: bex
-  # replicas deliberately unset, as in the sibling tenant pools: the autoscaler
-  # owns it and CAPI's defaulting webhook seeds a fresh create at min-size (2).
-  selector:
-    matchLabels: null
-  template:
-    metadata:
-      labels:
-        nodepool: bex-tenant-0
-    spec:
-      bootstrap:
-        configRef:
-          apiVersion: bootstrap.cluster.x-k8s.io/v1beta1
-          kind: KubeadmConfigTemplate
-          name: bex-tenant-0
-      clusterName: bex
-      failureDomain: fsn1
-      infrastructureRef:
-        apiVersion: infrastructure.cluster.x-k8s.io/v1beta1
-        kind: HCloudMachineTemplate
-        name: bex-tenant-0-k135-cx43-ipv4-nopg
-      version: v1.35.12
 ---
 apiVersion: cluster.x-k8s.io/v1beta1
 kind: MachineDeployment
@@ -2362,18 +2213,6 @@ spec:
 apiVersion: infrastructure.cluster.x-k8s.io/v1beta1
 kind: HCloudMachineTemplate
 metadata:
-  name: bex-tenant-0-k135-cx33
-  namespace: bex-capi
-spec:
-  template:
-    spec:
-      imageName: bex-worker-k8s-1-35-r20261218  # incident rebuild 2026-12-18: freshly baked, hardened snapshot
-      placementGroupName: tenant-0
-      type: cx33
----
-apiVersion: infrastructure.cluster.x-k8s.io/v1beta1
-kind: HCloudMachineTemplate
-metadata:
   # IPv4-only sibling (w5/m1151). Hetzner counts a server's public IPv4 and
   # IPv6 as two Primary IPs against the project's limit, and CAPH allocates
   # both unless publicNetwork says otherwise: at 38 of 40 a roll's surge node
@@ -2397,10 +2236,7 @@ spec:
 apiVersion: infrastructure.cluster.x-k8s.io/v1beta1
 kind: HCloudMachineTemplate
 metadata:
-  # bex-tenant-0's shape since 2026-12-27 (user decision, w22/m1229, w6/143):
-  # cx43, 8 shared vCPU / 16 GB, IPv4 only, in spread group tenant-0. The group
-  # holds ten servers at most, so the pool grows by node size, not count
-  # (docs/ADR053 § General tenant pool on cx43).
+  # bex-tenant-0's shape (w22/m1229, docs/ADR053 § General tenant pool on cx43).
   name: bex-tenant-0-k135-cx43-ipv4
   namespace: bex-capi
 spec:
@@ -2485,23 +2321,6 @@ spec:
         enableIPv4: true
         enableIPv6: false
       type: cx53
----
-apiVersion: infrastructure.cluster.x-k8s.io/v1beta1
-kind: HCloudMachineTemplate
-metadata:
-  # bex-tenant-0-extra's shape: cx33, IPv4 only (w5/m1151), untainted through
-  # its bootstrap (bex-tenant-0), in no placement group (tenant-0's spread
-  # group is full at its pools' ceilings).
-  name: bex-tenant-0-k135-cx33-ipv4-nopg
-  namespace: bex-capi
-spec:
-  template:
-    spec:
-      imageName: bex-worker-k8s-1-35-r20261218
-      publicNetwork:
-        enableIPv4: true
-        enableIPv6: false
-      type: cx33
 ---
 apiVersion: infrastructure.cluster.x-k8s.io/v1beta1
 kind: HCloudMachineTemplate

@@ -350,7 +350,8 @@ yq -i '(select(.kind == "KubeadmConfigTemplate" and .metadata.name == "bex-tenan
 assert "build pool bootstrap drifted from bex-tenant-0" 1 "$d" "KubeadmConfigTemplate bex-tenant-build differs from bex-tenant-0"
 
 # A tier that outgrows its pool, one routed to a pool that does not exist, and
-# one left on bex-tenant-0 that never fit it.
+# one left on bex-tenant-0 that never fit it (pro-max: pro-plus fits a cx43
+# since w22/m1229).
 d="$(fixture tier-outgrows-pool)"
 yq -i '(.compute.tiers[] | select(.id == "pro-max") | .memory) = "40Gi"' "$d/tiers.yaml"
 assert "pro-max grown past the cx53 pool" 1 "$d" "tier pro-max (4 CPU / 40Gi) no longer fits its serving pool bex-tenant-xl"
@@ -395,6 +396,18 @@ assert "bex-tenant-0 max 9 beside lg leaves no rollout surge" 1 "$d" "placement 
 d="$(fixture sandbox-counts-by-replicas)"
 yq -i '(select(.kind == "MachineDeployment" and .metadata.name == "bex-sandbox") | .spec.replicas) = 4' "$d/sandbox-pool.yaml"
 assert "sandbox replicas fill tenant-large" 1 "$d" "placement group tenant-large needs 10 servers"
+
+# ── RED (w22/m1229): bex-tenant-0 stays in tenant-0 on one Primary IP ────────
+# Both slips pass every other check: a pool outside the group still fits its
+# tiers, and the legacy list still exempts lg's dual-stack template, which sits
+# in tenant-0 on the same server type.
+d="$(fixture tenant-0-outside-its-group)"
+N="$(yq -N 'select(.kind == "MachineDeployment" and .metadata.name == "bex-tenant-0") | .spec.template.spec.infrastructureRef.name' "$d/cluster.yaml")" \
+yq -i 'del(select(.kind == "HCloudMachineTemplate" and .metadata.name == strenv(N)) | .spec.template.spec.placementGroupName)' "$d/cluster.yaml"
+assert "bex-tenant-0 on a template in no placement group" 1 "$d" "bex-tenant-0's HCloudMachineTemplate 'bex-tenant-0-k135-cx43-ipv4' is in placement group 'none'"
+d="$(fixture tenant-0-dual-stack)"
+yq -i '(select(.kind == "MachineDeployment" and .metadata.name == "bex-tenant-0") | .spec.template.spec.infrastructureRef.name) = "bex-tenant-lg-k135-cx43"' "$d/cluster.yaml"
+assert "bex-tenant-0 back on a dual-stack template" 1 "$d" "bex-tenant-0's HCloudMachineTemplate 'bex-tenant-lg-k135-cx43' is in placement group 'tenant-0' with publicNetwork enableIPv4 'null', enableIPv6 'null'"
 
 d="$(fixture undeclared-group)"
 yq -i 'del(select(.kind == "HetznerCluster") | .spec.hcloudPlacementGroups[] | select(.name == "tenant-build"))' "$d/cluster.yaml"

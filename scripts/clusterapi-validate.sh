@@ -378,6 +378,19 @@ if [ "$tenant_min" != "1" ] || [ "$tenant_max" != "8" ]; then
   echo "FAIL: bex-tenant-0 must retain serving rollout capacity (want min=1 max=8 per docs/ADR060, got min=$tenant_min max=$tenant_max)" >&2
   fail=1
 fi
+# bex-tenant-0 runs in spread group tenant-0 on one Primary IP (w22/m1229).
+# The group keeps its nodes on separate hosts, so one host failure takes one
+# node; a template without it, or a dual-stack one (dual_stack_legacy below
+# still lists some in tenant-0), would pass every other check.
+# jq formats the row: yq's `//` takes enableIPv6 false for missing.
+tenant0_infra="$(overlay_one MachineDeployment bex-tenant-0 .spec.template.spec.infrastructureRef.name)"
+tenant0_net="$(yq ea -o=json -I=0 -N "[select(.kind==\"HCloudMachineTemplate\" and .metadata.name==\"$tenant0_infra\") | .spec.template.spec] | .[0] // {}" "$OVERLAY" \
+  | jq -r '"\(.placementGroupName // "none") \(.publicNetwork.enableIPv4) \(.publicNetwork.enableIPv6)"')"
+if [ "$tenant0_net" != "tenant-0 true false" ]; then
+  read -r t0_pg t0_v4 t0_v6 <<<"$tenant0_net"
+  echo "FAIL: bex-tenant-0's HCloudMachineTemplate '$tenant0_infra' is in placement group '$t0_pg' with publicNetwork enableIPv4 '$t0_v4', enableIPv6 '$t0_v6' (want spread group tenant-0 and IPv4 only, docs/ADR053 § General tenant pool on cx43)" >&2
+  fail=1
+fi
 # Two warm builders (user decision 2026-11-11, w6/117): with bex-tenant-lg's
 # two slots, the four builds BEX_MAX_ACTIVE_BUILDS admits start at once.
 if [ "$burst_min" != "2" ] || [ "$burst_max" != "2" ]; then
@@ -455,7 +468,7 @@ done
 # when its template does: the list only shrinks.
 echo "==> worker HCloudMachineTemplates take one Primary IP (IPv4 only), save the dual-stack ones that predate w5/m1151"
 dual_stack_legacy=(
-  bex-tenant-0-k135-cx33 bex-tenant-lg-k135-cx43 bex-tenant-xl-k135-cx53 bex-tenant-xxl-k135-ccx43
+  bex-tenant-lg-k135-cx43 bex-tenant-xl-k135-cx53 bex-tenant-xxl-k135-ccx43
   bex-tenant-burst-k135-cx33-build bex-platform-k135-cx33 bex-sandbox-k135-cpx42
 )
 # jq formats the rows: yq's `//` takes false for missing, and its `+` drops a
@@ -958,7 +971,6 @@ done < <(yq -N "select(.kind==\"MachineDeployment\") | select((.metadata.annotat
 
 # Every other tier stays on bex-tenant-0, so it must fit one: a new or grown
 # tier that no longer does needs a servingPool, not a Pending service.
-tenant0_infra="$(md_field bex-tenant-0 .spec.template.spec.infrastructureRef.name)"
 tenant0_type="$(overlay_one HCloudMachineTemplate "$tenant0_infra" .spec.template.spec.type)"
 daemonset_floor "" ""
 echo "    bex-tenant-0 ($tenant0_type): DaemonSet floor $(mib "$ds_mem")Mi / ${ds_cpu}m [${ds_names[*]:-none}]"
@@ -1018,8 +1030,8 @@ esac
 echo "==> every fenced pool splits its MachineHealthCheck into joining (10m) and joined (2m)"
 fence_pools="$(yq -N '.spec.template.spec.containers[0].env[] | select(.name == "BEX_NODE_FENCE_MACHINE_SELECTOR") | .value | sub("^nodepool in \\(", "") | sub("\\)$", "") | split(",") | .[]' \
   "$OPERATOR_CONFIG/node-fence/deployment.yaml" | sort | tr '\n' ' ')"
-# A pool may have two shapes (bex-tenant-0 and bex-tenant-0-extra both label
-# their Machines nodepool=bex-tenant-0), and the fence selects by that label.
+# The fence selects by the nodepool label, which two MachineDeployments may
+# share (bex-tenant-0's stopgap pools did until w22/m1229), so pools count once.
 worker_pools="$(yq -N 'select(.kind == "MachineDeployment") | .metadata.labels.nodepool' "$OVERLAY" | sort -u | tr '\n' ' ')"
 if [ -z "$worker_pools" ] || [ "$fence_pools" != "$worker_pools" ]; then
   echo "FAIL: node-fence covers '$fence_pools' but the worker pools are '$worker_pools'" >&2

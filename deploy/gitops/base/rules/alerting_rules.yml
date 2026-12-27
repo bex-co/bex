@@ -1812,8 +1812,9 @@ groups:
           )
           or sum by (node, resource) (kube_node_status_allocatable{resource=~"cpu|memory"}) * 0
       # General capacity: tenant nodes with no scheduling taint, which are
-      # bex-tenant-0 and the fixed pools that join through its bootstrap
-      # (bex-tenant-0-extra, bex-tenant-0-cx43). The build-only and serving
+      # bex-tenant-0 and any fixed pool that joins through its bootstrap (the
+      # stopgaps bex-tenant-0-extra and bex-tenant-0-cx43 did until w22/m1229
+      # retired them). The build-only and serving
       # pools' taints keep standard instances off them, and a cordoned,
       # NotReady or draining node takes no new pod either.
       - record: bex:tenant_general_node
@@ -1850,7 +1851,7 @@ groups:
           severity: critical
         annotations:
           summary: "General tenant nodes have room for only {{ $value }} standard instances"
-          description: "Counting pod requests against allocatable, fewer than 3 standard instances (1 CPU and 2 GiB free on one node) have fit on the untainted tenant nodes for 15 minutes: bex.co/pool=tenant with no NoSchedule or NoExecute taint, which is bex-tenant-0 and the fixed pools beside it; the build-only and serving pools do not count. The next rollout surge, new service or restarted instance waits for a node: a few minutes while bex-tenant-0 is below its autoscaler maximum, until someone adds capacity once it is at it (TenantGeneralPoolAtCeiling). Read the room per node and each general pool's size against its max on the Cluster capacity dashboard's General tenant room panels. Add capacity in infra/clusterapi/overlays/hetzner-caph/cluster.yaml: raise bex-tenant-0's max-size (it needs room in the tenant-0 spread group) or add a fixed pool beside it like bex-tenant-0-extra, as docs/ADR053-node-instance-types.md and that overlay's README (Primary IPs) describe. Runbook: docs/ADR010-observability.md#tenant-capacity"
+          description: "Counting pod requests against allocatable, fewer than 3 standard instances (1 CPU and 2 GiB free on one node) have fit on the untainted tenant nodes for 15 minutes: bex.co/pool=tenant with no NoSchedule or NoExecute taint, which is bex-tenant-0 and the fixed pools beside it; the build-only and serving pools do not count. The next rollout surge, new service or restarted instance waits for a node: a few minutes while bex-tenant-0 is below its autoscaler maximum, until someone adds capacity once it is at it (TenantGeneralPoolAtCeiling). Read the room per node and each general pool's size against its max on the Cluster capacity dashboard's General tenant room panels. Add capacity in infra/clusterapi/overlays/hetzner-caph/cluster.yaml: raise bex-tenant-0's max-size (it needs room in the tenant-0 spread group) or its node size, or add a fixed pool beside it whose Machines carry nodepool=bex-tenant-0, as docs/ADR053-node-instance-types.md and that overlay's README (Primary IPs) describe. Runbook: docs/ADR010-observability.md#tenant-capacity"
 
       # The ceiling before it pages: requests hold more than 85% of the
       # general nodes' CPU or memory and no general node group can grow.
@@ -1876,7 +1877,7 @@ groups:
           severity: warning
         annotations:
           summary: "The general tenant pool has {{ $value | humanizePercentage }} of its {{ $labels.resource }} requested and cannot grow"
-          description: "For 30 minutes pod requests have held more than 85% of the untainted tenant nodes' allocatable {{ $labels.resource }}, and every general node group (bex-tenant-0 and the fixed bex-tenant-0-* pools) is at its autoscaler maximum, so only a person can add general capacity. TenantGeneralCapacityLow pages once fewer than 3 standard instances fit. Read the Cluster capacity dashboard's General tenant room panels. Plan the capacity before then, in infra/clusterapi/overlays/hetzner-caph/cluster.yaml: raise bex-tenant-0's max-size (it needs room in the tenant-0 spread group) or add a fixed pool beside it like bex-tenant-0-extra, as docs/ADR053-node-instance-types.md and that overlay's README (Primary IPs) describe. Runbook: docs/ADR010-observability.md#tenant-capacity"
+          description: "For 30 minutes pod requests have held more than 85% of the untainted tenant nodes' allocatable {{ $labels.resource }}, and every general node group (bex-tenant-0 and the fixed bex-tenant-0-* pools) is at its autoscaler maximum, so only a person can add general capacity. TenantGeneralCapacityLow pages once fewer than 3 standard instances fit. Read the Cluster capacity dashboard's General tenant room panels. Plan the capacity before then, in infra/clusterapi/overlays/hetzner-caph/cluster.yaml: raise bex-tenant-0's max-size (it needs room in the tenant-0 spread group) or its node size, or add a fixed pool beside it whose Machines carry nodepool=bex-tenant-0, as docs/ADR053-node-instance-types.md and that overlay's README (Primary IPs) describe. Runbook: docs/ADR010-observability.md#tenant-capacity"
 
       # A failed scale-up names its cause (w10/m1183). The page above says a
       # tenant pod cannot be placed; the next two warnings say why. Each keeps
