@@ -248,13 +248,19 @@ func (e *poolEnv) wait(done <-chan error) error {
 	}
 }
 
-// metric reads one series of the sweep's registry: a counter or gauge value, or a
-// histogram's sample count.
+// metric reads one series of the sweep's registry.
 func (e *poolEnv) metric(name string, labels map[string]string) float64 {
 	e.t.Helper()
-	families, err := e.reg.Gather()
+	return metricValue(e.t, e.reg, name, labels)
+}
+
+// metricValue reads one series: a counter or gauge value, or a histogram's sample
+// count.
+func metricValue(t *testing.T, reg *prometheus.Registry, name string, labels map[string]string) float64 {
+	t.Helper()
+	families, err := reg.Gather()
 	if err != nil {
-		e.t.Fatal(err)
+		t.Fatal(err)
 	}
 	for _, f := range families {
 		if f.GetName() != name {

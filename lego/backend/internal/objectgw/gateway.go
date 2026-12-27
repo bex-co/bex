@@ -98,10 +98,7 @@ func New(cfg Config) *Gateway {
 	}
 	regions := cfg.Regions
 	if regions == nil {
-		regions = map[objectstorage.Region]objectstorage.Config{}
-		for _, r := range objectstorage.Regions {
-			regions[r] = r.Config(cfg.Credentials.ReadAccessKey, cfg.Credentials.ReadSecretKey)
-		}
+		regions = objectstorage.Credentials{AccessKey: cfg.Credentials.ReadAccessKey, SecretKey: cfg.Credentials.ReadSecretKey}.Regions()
 	}
 	limits := DefaultLimits()
 	if cfg.Limits != nil {

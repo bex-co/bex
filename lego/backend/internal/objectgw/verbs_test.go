@@ -20,6 +20,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -75,23 +76,49 @@ func (r *memRepo) remove(id string) {
 }
 
 type recordingSink struct {
-	mu     sync.Mutex
-	deltas []store.ObjectStorageUsageDelta
+	mu       sync.Mutex
+	deltas   []store.ObjectStorageUsageDelta
+	receipts map[string]bool
+	fail     error
+	// loseAnswers adds a batch and still answers with an error.
+	loseAnswers bool
 }
 
-func (s *recordingSink) AddObjectStorageUsage(_ context.Context, d []store.ObjectStorageUsageDelta) error {
+// AddObjectStorageUsage adds a receipt's batch once, as the store does.
+func (s *recordingSink) AddObjectStorageUsage(_ context.Context, receipt string, d []store.ObjectStorageUsageDelta) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.deltas = append(s.deltas, d...)
+	if s.fail != nil {
+		return s.fail
+	}
+	if !s.receipts[receipt] {
+		if s.receipts == nil {
+			s.receipts = map[string]bool{}
+		}
+		s.receipts[receipt] = true
+		s.deltas = append(s.deltas, d...)
+	}
+	if s.loseAnswers {
+		return errors.New("the answer was lost")
+	}
 	return nil
 }
 
 func (s *recordingSink) total(workspaceID string) int64 {
+	return s.totalOf(workspaceID, store.UsageKindObjectStorageEgressBytes)
+}
+
+// billed is the outbound bandwidth added for a workspace.
+func (s *recordingSink) billed(workspaceID string) int64 {
+	return s.totalOf(workspaceID, store.UsageKindEgressBytes)
+}
+
+func (s *recordingSink) totalOf(workspaceID, kind string) int64 {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var n int64
 	for _, d := range s.deltas {
-		if d.WorkspaceID == workspaceID && d.Kind == store.UsageKindObjectStorageEgressBytes {
+		if d.WorkspaceID == workspaceID && d.Kind == kind {
 			n += d.Quantity
 		}
 	}
@@ -257,7 +284,9 @@ func TestLookupAnswersOnlyForAPublicBucket(t *testing.T) {
 	}
 }
 
-func TestEgressReportsReachTheShadowMeter(t *testing.T) {
+// TestAReportWithoutAReceiptIsReadAndNotBilled: a gateway older than receipts
+// could send a report twice, so its bytes reach the reading alone.
+func TestAReportWithoutAReceiptIsReadAndNotBilled(t *testing.T) {
 	a := newAPI(t, testBaseDomain)
 	other := ids.New(ids.Workspace)
 	body := fmt.Sprintf(`{"bytes":{%q:1500,%q:2500}}`, a.ws, other)
@@ -278,6 +307,27 @@ func TestEgressReportsReachTheShadowMeter(t *testing.T) {
 	}
 	if got := a.sink.total(other); got != 2500 {
 		t.Errorf("the other workspace metered %d, want 2500", got)
+	}
+	if got := a.sink.billed(a.ws) + a.sink.billed(other); got != 0 {
+		t.Errorf("%d bytes were billed from reports with no receipt", got)
+	}
+}
+
+// TestAReportThatIsNotWrittenIsNotAccepted: the gateway forgets a report only on
+// a 200, so a store that is down has to answer something else.
+func TestAReportThatIsNotWrittenIsNotAccepted(t *testing.T) {
+	a := newAPI(t, testBaseDomain)
+	a.sink.fail = errors.New("database is down")
+	rep := &HTTPReporter{APIClient{URL: a.server.URL, Token: testToken}}
+	if err := rep.Report(t.Context(), "r1", time.Now(), map[string]int64{a.ws: 10}); err == nil {
+		t.Error("a report that was not written was accepted")
+	}
+	a.sink.fail = nil
+	if err := rep.Report(t.Context(), strings.Repeat("r", maxReceiptBytes+1), time.Now(), map[string]int64{a.ws: 10}); err == nil {
+		t.Error("a receipt past the bound was accepted")
+	}
+	if got := a.sink.billed(a.ws); got != 0 {
+		t.Errorf("billed %d bytes", got)
 	}
 }
 

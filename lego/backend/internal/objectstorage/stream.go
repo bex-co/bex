@@ -214,7 +214,8 @@ func bucketWriteError(err error) error {
 }
 
 // ObjectReader is an object open for reading. Closing it ends the read,
-// returns the stream slot and records the bytes read as egress.
+// returns the stream slot and records the bytes read in the egress reading; what
+// of them reached the client is the caller's to record (RecordDownload).
 type ObjectReader struct {
 	Info ObjectInfo
 	body io.ReadCloser

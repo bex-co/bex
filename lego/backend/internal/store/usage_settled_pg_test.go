@@ -104,6 +104,26 @@ func TestSettledPredicatesPG(t *testing.T) {
 		}
 	})
 
+	t.Run("egress waits for the ceiling once a workspace has object storage, whose logs arrive late", func(t *testing.T) {
+		seed(HourlyRow{ServiceID: "srv-1", Kind: UsageKindEgressBytes})
+		watermarks(UsageSettledWatermark{WorkspaceID: ws, Kind: UsageKindEgressBytes, SettledBefore: now})
+		if !admits(UsageKindEgressBytes, "srv-1") {
+			t.Fatal("a service's egress held with the watermark past its hour")
+		}
+		b, err := s.EnsureSystemObjectBucket(ctx, ws, "render-oregon", "oregon")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _, _ = s.Pool.Exec(ctx, `DELETE FROM object_buckets WHERE id = $1`, b.ID) }()
+		seed(HourlyRow{ServiceID: ws, ResourceKind: ResourceKindObjectStorage, Kind: UsageKindEgressBytes})
+		if admits(UsageKindEgressBytes, ws) {
+			t.Fatal("object storage egress admitted on the rollup's watermark")
+		}
+		if admits(UsageKindEgressBytes, "srv-1") {
+			t.Fatal("a service's egress admitted before the downloads that spend the same allowance")
+		}
+	})
+
 	t.Run("a kind with no predicate waits for the ceiling", func(t *testing.T) {
 		seed(HourlyRow{ServiceID: ws, ResourceKind: ResourceKindObjectStorage, Kind: UsageKindObjectStorageGBSeconds})
 		watermarks(UsageSettledWatermark{WorkspaceID: ws, Kind: UsageKindObjectStorageGBSeconds, SettledBefore: now})

@@ -90,8 +90,9 @@ const enUsage: Record<string, TranslationEntry> = {
   },
   "usage.bandwidthDescription": {
     message:
-      "Traffic your services send to the internet uses bandwidth. Your plan includes some every month; bandwidth beyond it is billed per GB.",
-    description: "Explains the plan's included outbound bandwidth (w6/m319)",
+      "Traffic your services send to the internet and downloads from your object storage use bandwidth. Your plan includes some every month; bandwidth beyond it is billed at ${rate} per GB.",
+    description:
+      "Explains what uses the plan's outbound bandwidth, object storage downloads among it, and the USD price per GB beyond what the plan includes (w6/m319)",
   },
   "usage.bandwidthUsed": {
     message: "{used} of {included} GB included bandwidth used this month",
@@ -984,7 +985,7 @@ const enUsage: Record<string, TranslationEntry> = {
   "usage.chargeObjectStorageEgress": {
     message: "Outbound bandwidth",
     description:
-      "Charge line for the bytes read out of a workspace's object storage, public reads included (shown at no charge, ADR112 D8)",
+      "Charge line for the bytes read out of a workspace's object storage before downloads counted as bandwidth (shown at no charge, ADR112 D8)",
   },
   "usage.creditsTotalLabel": {
     message: "Total balance",

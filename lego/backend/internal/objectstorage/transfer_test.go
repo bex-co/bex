@@ -29,26 +29,33 @@ import (
 
 // recordingSink collects what the meter flushes.
 type recordingSink struct {
-	mu      sync.Mutex
-	fail    error
-	flushes int
-	totals  map[[2]string]int64
+	mu   sync.Mutex
+	fail error
+	// loseAnswer writes the batch and still fails, as a commit whose answer was
+	// lost does.
+	loseAnswer bool
+	flushes    int
+	totals     map[[2]string]int64
+	receipts   map[string]bool
 }
 
-func (r *recordingSink) AddObjectStorageUsage(_ context.Context, deltas []store.ObjectStorageUsageDelta) error {
+func (r *recordingSink) AddObjectStorageUsage(_ context.Context, receipt string, deltas []store.ObjectStorageUsageDelta) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.flushes++
-	if r.fail != nil {
+	if r.fail != nil && !r.loseAnswer {
 		return r.fail
 	}
 	if r.totals == nil {
-		r.totals = map[[2]string]int64{}
+		r.totals, r.receipts = map[[2]string]int64{}, map[string]bool{}
 	}
-	for _, d := range deltas {
-		r.totals[[2]string{d.WorkspaceID, d.Kind}] += d.Quantity
+	if !r.receipts[receipt] {
+		r.receipts[receipt] = true
+		for _, d := range deltas {
+			r.totals[[2]string{d.WorkspaceID, d.Kind}] += d.Quantity
+		}
 	}
-	return nil
+	return r.fail
 }
 
 func (r *recordingSink) total(ws, kind string) int64 {

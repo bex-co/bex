@@ -130,9 +130,9 @@ func (s *Service) MintGet(ctx context.Context, workspaceID string, region Region
 	if err != nil {
 		return PresignedURL{}, fmt.Errorf("presign get: %w", err)
 	}
-	// The bytes bypass bex-api, so egress is an estimate: the object's size,
-	// exact for a complete download and an upper bound for a ranged one
-	// (ADR112 D2).
+	// The bytes bypass bex-api, so the budget's reading takes the object's size
+	// here. What the URL is used for is counted from the bucket's access logs,
+	// and billed by that count alone (DownloadMeter, ADR112 D2).
 	s.RecordEgress(ctx, workspaceID, info.Size)
 	return PresignedURL{URL: url, ExpiresAt: time.Now().Add(PresignTTL).UTC()}, nil
 }

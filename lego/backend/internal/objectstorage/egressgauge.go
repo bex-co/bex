@@ -31,7 +31,7 @@ import (
 // faster read would only repeat itself.
 const EgressGaugeInterval = time.Minute
 
-// EgressUsage reads the object storage egress meter. *store.PGStore implements it.
+// EgressUsage reads the object storage egress meters. *store.PGStore implements it.
 type EgressUsage interface {
 	ObjectStorageEgressSince(ctx context.Context, since time.Time) (int64, error)
 }
@@ -39,7 +39,7 @@ type EgressUsage interface {
 // EgressMonitor publishes the month-to-date bytes read out of object storage as
 // bex_usage_object_storage_egress_month_bytes, the series the egress alert reads
 // (ADR112 D4). Prometheus keeps only three days, so a month cannot be summed
-// there: the shadow meter in usage_hourly is the source, over the current UTC
+// there: the meters in usage_hourly are the source, over the current UTC
 // calendar month. Every bex-api replica reads the same rows, so they agree.
 type EgressMonitor struct {
 	gauge prometheus.Gauge
@@ -52,7 +52,7 @@ func NewEgressMonitor(registerer prometheus.Registerer, usage EgressUsage) *Egre
 	m := &EgressMonitor{
 		gauge: prometheus.NewGauge(prometheus.GaugeOpts{
 			Namespace: "bex", Subsystem: "usage", Name: "object_storage_egress_month_bytes",
-			Help: "Bytes read out of object storage by every workspace since the start of the current UTC month, from the object_storage_egress_bytes shadow meter: Render's presigned reads, the S3 surface's streamed reads and public bucket reads together. An upper bound of Wasabi's own egress, which is a fair-use ratio against stored volume on a shared account.",
+			Help: "Bytes read out of object storage by every workspace since the start of the current UTC month: Render's presigned reads, the S3 surface's streamed reads and public bucket reads together, each workspace by the larger of its egress reading (a presigned URL once, listings) and its billed downloads (each use of a URL). About Wasabi's own egress: over it for what the public gateway served from its cache, under it for a workspace that both lists much and uses URLs again, which is a fair-use ratio against stored volume on a shared account.",
 		}),
 		usage: usage,
 		now:   time.Now,

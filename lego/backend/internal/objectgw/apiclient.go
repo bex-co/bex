@@ -21,6 +21,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"maps"
 	"net/http"
 	"time"
 )
@@ -45,9 +46,10 @@ var defaultAPIClient = &http.Client{Timeout: bexAPITimeout, Transport: func() *h
 	return t
 }()}
 
-// do sends one authenticated request to path and returns the response; the
-// caller closes its body. The error never names the URL.
-func (c *APIClient) do(ctx context.Context, method, path string, body []byte) (*http.Response, error) {
+// do sends one authenticated request to path, with header beside its own, and
+// returns the response; the caller closes its body. The error never names the
+// URL.
+func (c *APIClient) do(ctx context.Context, method, path string, body []byte, header http.Header) (*http.Response, error) {
 	var rdr io.Reader
 	if body != nil {
 		rdr = bytes.NewReader(body)
@@ -56,6 +58,7 @@ func (c *APIClient) do(ctx context.Context, method, path string, body []byte) (*
 	if err != nil {
 		return nil, err
 	}
+	maps.Copy(req.Header, header)
 	req.Header.Set("Authorization", "Bearer "+c.Token)
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")

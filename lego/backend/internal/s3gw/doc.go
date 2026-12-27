@@ -22,7 +22,7 @@ limitations under the License.
 // access key whose secret is in OpenBao (objectstorage.AccessKeys), authorized
 // as the key's creator on exactly the key's workspace, and, for an object, its
 // bytes stream through this process to and from the shared Wasabi bucket, so the
-// quota gate, the shadow meters, the audit rows and the limits stay in bex's
+// quota gate, the meters, the audit rows and the limits stay in bex's
 // path. The package mounts nothing but S3: no REST, GraphQL, MCP or OAuth route,
 // so a bucket named graphql, mcp or v1 can only ever be a bucket.
 //

@@ -27,7 +27,7 @@ const ptUsage: Record<string, string> = {
     "Os minutos de build incluídos acabaram. Os minutos adicionais são cobrados por minuto; sem uma forma de pagamento, novos builds e comandos de pré-deploy param até o início do próximo mês.",
   "usage.bandwidthTitle": "Largura de banda de saída",
   "usage.bandwidthDescription":
-    "O tráfego que seus serviços enviam para a internet usa largura de banda. Seu plano inclui uma parte por mês; a largura de banda além dela é cobrada por GB.",
+    "O tráfego que seus serviços enviam para a internet e os downloads do seu armazenamento de objetos usam largura de banda. Seu plano inclui uma parte por mês; a largura de banda além dela é cobrada a ${rate} por GB.",
   "usage.bandwidthUsed":
     "{used} de {included} GB de largura de banda incluída usados neste mês",
   "usage.bandwidthNear":

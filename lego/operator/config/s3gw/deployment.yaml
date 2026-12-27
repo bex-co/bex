@@ -10,6 +10,11 @@ kind: Deployment
 metadata:
   name: s3gw
   namespace: bex-system
+  annotations:
+    # Beside bex-api, which runs the migrations this server's writes need. A wave
+    # earlier, new pods could not write what they served until bex-api rolled:
+    # neither the monthly egress budget nor the bill would have it.
+    argocd.argoproj.io/sync-wave: "1"
   labels:
     app.kubernetes.io/name: bex-s3
 spec:

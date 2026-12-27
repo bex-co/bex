@@ -729,9 +729,10 @@ func meterEventFor(e Event) (eventName, value string, skip bool) {
 		}
 		return store.UsageKindSandboxComputeSeconds, units, false
 	case store.UsageKindObjectStorageGBSeconds, store.UsageKindObjectStorageIngressBytes, store.UsageKindObjectStorageEgressBytes:
-		// The object storage shadow meters (ADR112 D8): recorded and shown at $0,
-		// with no Stripe meter and no Price until the user sets one. The default
-		// branch below would send each to Stripe under its own name.
+		// The object storage readings (ADR112 D8): recorded and never billed, with
+		// no Stripe meter and no Price until the user sets one. Downloads are
+		// billed as egress_bytes above. The default branch below would send each
+		// reading to Stripe under its own name.
 		return "", "", true
 	case store.UsageKindSandboxSnapshotGBSeconds:
 		// A suspended sandbox's retained image, re-based to GB-hours like storage.

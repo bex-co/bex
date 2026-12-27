@@ -99,7 +99,7 @@ type recordingReporter struct {
 	batches []map[string]int64
 }
 
-func (r *recordingReporter) Report(_ context.Context, counts map[string]int64) error {
+func (r *recordingReporter) Report(_ context.Context, _ string, _ time.Time, counts map[string]int64) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	cp := map[string]int64{}

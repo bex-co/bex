@@ -254,7 +254,7 @@ var buildMinutesGQLType = graphql.NewObject(graphql.ObjectConfig{
 
 var includedBandwidthGQLType = graphql.NewObject(graphql.ObjectConfig{
 	Name:        "IncludedBandwidth",
-	Description: "The period's outbound bandwidth against the bandwidth the workspace plan includes, in GB as billed, 2^30 bytes; included is 0 where no plan applies.", // w6/m319
+	Description: "The period's outbound bandwidth, object storage downloads among it, against the bandwidth the workspace plan includes, in GB as billed, 2^30 bytes; included is 0 where no plan applies.", // w6/m319
 	Fields: graphql.Fields{
 		"used":     gqlutil.FloatField(func(b IncludedUsage) any { return b.Used }),
 		"included": gqlutil.FloatField(func(b IncludedUsage) any { return b.Included }),

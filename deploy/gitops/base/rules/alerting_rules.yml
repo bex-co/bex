@@ -2755,7 +2755,7 @@ groups:
       # (docs/ADR112-object-storage.md D4, w21/m417 t004). The gauge is the
       # month-to-date total of every object-store download bex serves (all
       # workspaces, presigned Contract A and B reads and the public pub- host
-      # gateway), from the usage_hourly shadow meter, sampled every minute by
+      # gateway), from the meters in usage_hourly, sampled every minute by
       # bex-api. It resets to near zero on the first of the month, so there is
       # no `increase` window: Prometheus keeps only 10 days.
       #
@@ -2798,9 +2798,9 @@ groups:
       # as egress ("a download also means reading any kind of data from storage
       # servers or databases (metadata)", docs.wasabi.com, updated 2026-02-17),
       # and the sweep lists every workspace's prefix, so its bytes belong in the
-      # account's ratio beside what bex serves to tenants. The shadow meter that
-      # the two alerts above read cannot hold them (it is per workspace and
-      # billable-shaped), so the sweep counts its own estimated response bytes
+      # account's ratio beside what bex serves to tenants. The meters that
+      # the two alerts above read cannot hold them (they are per workspace and
+      # shaped like a bill), so the sweep counts its own estimated response bytes
       # (bex_usage_object_storage_sweep_listed_bytes_total, about 250 bytes a
       # listed object). 1 GB in three days is the 10 GB a month budget
       # (objectstorage.SweepMonthlyBudgetBytes, 15% of the 67 GB the account stored
@@ -2817,6 +2817,27 @@ groups:
         annotations:
           summary: "The object storage sweep read {{ $value | humanize }}B of listings in three days"
           description: "The hourly sweep's listings of Wasabi read over 1 GB in the last three days, a pace above the 10 GB a month it is budgeted (ADR112 D8). Wasabi counts what a listing reads as egress, and the account's free egress is its active storage (67 GB when measured on 2026-11-16), shared with the platform's backups. Find the workspaces on the Billing and metering dashboard (Object storage sweep: listing bytes) and in bex-api's logs (the pass line says what its listings read). The sweep already lists a region less often the more objects it held (at most every 72 hours); the next step is keeping object counts incrementally on writes so a listing is only a reconciliation, or a lower object cap, both named in ADR112 D8."
+
+      # ADR112 D2, D8: presigned downloads are counted, and billed, from Wasabi's
+      # access logs. What cannot be read is not billed, so nothing else shows it.
+      # An unverified record answered 200 or 206 to a URL that names bex's
+      # credential and does not hold; malformed records past half of all mean the
+      # log's format is not the one bex reads; a file or a listing that keeps
+      # failing is counted once a pass, every five minutes. The last term is a log
+      # that no replica can list any more, a day after one could: a process that
+      # never could takes the log for off and says nothing.
+      - alert: ObjectStorageDownloadsUncounted
+        expr: |
+          sum(increase(bex_usage_object_storage_access_log_records_total{result="unverified"}[6h])) > 0.5
+          or sum(increase(bex_usage_object_storage_access_log_records_total{result="malformed"}[6h])) > sum(increase(bex_usage_object_storage_access_log_records_total{result!="malformed"}[6h]))
+          or sum(increase(bex_usage_object_storage_access_log_files_total{result=~"failed|expired"}[6h])) > 10
+          or count(max by (region) (max_over_time(bex_usage_object_storage_access_log_on[1d])) == 1 unless max by (region) (bex_usage_object_storage_access_log_on) == 1) > 0
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Object downloads are missing from the access log's count"
+          description: "bex-api could not read some of what Wasabi's access logs say about presigned object downloads, so those downloads are not billed. Object downloads: access log records on the Billing and metering dashboard says which kind it is. Runbook: docs/runbooks/object-storage-downloads.md"
 
       # w6/m1002 t005: the log stream forwarder (docs/ADR129-telemetry-streams.md D9).
       # Its labels are bounded reasons, never a workspace (ADR010's series budget), so a

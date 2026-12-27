@@ -454,7 +454,7 @@ type sumSink struct {
 	totals map[string]int64
 }
 
-func (u *sumSink) AddObjectStorageUsage(_ context.Context, deltas []store.ObjectStorageUsageDelta) error {
+func (u *sumSink) AddObjectStorageUsage(_ context.Context, _ string, deltas []store.ObjectStorageUsageDelta) error {
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	if u.totals == nil {

@@ -117,15 +117,75 @@ else
   fail "a policy grants s3:* or *"
 fi
 
-# --- on a shared account, neither policy may name any bucket but the two ---
+# --- on a shared account, neither policy may name any bucket but the two, and
+# the read-write one their request logs ---
 for policy in "$rw_policy" "$ro_policy"; do
   names="$(jq -r '[.Statement[].Resource] | flatten | map(sub("^arn:aws:s3:::"; "") | sub("/\\*$"; "")) | unique | sort | join(",")' "$policy")"
-  if [ "$names" = "bex-objects-frankfurt,bex-objects-oregon" ]; then
-    pass "$(basename "$policy") names exactly the two object buckets"
+  want="bex-objects-frankfurt,bex-objects-oregon"
+  [ "$policy" = "$ro_policy" ] || want="bex-objects-frankfurt,bex-objects-frankfurt-logs,bex-objects-oregon,bex-objects-oregon-logs"
+  if [ "$names" = "$want" ]; then
+    pass "$(basename "$policy") names exactly $want"
   else
-    fail "$(basename "$policy") names '$names'; expected exactly bex-objects-frankfurt and bex-objects-oregon"
+    fail "$(basename "$policy") names '$names'; expected exactly $want"
   fi
 done
+# What the log says is billed, so nothing but Wasabi may write it.
+if jq -e '[.Statement[] | select(any(.Resource[]; contains("-logs"))) | .Action[]] | sort == ["s3:DeleteObject", "s3:GetObject", "s3:ListBucket"]' "$rw_policy" >/dev/null; then
+  pass "read-write policy only lists, reads and deletes the request logs"
+else
+  fail "the read-write policy must list, read and delete the request logs, and never write them"
+fi
+
+# --- access-logs, against a stand-in for the aws CLI's container ---
+stub="$(mktemp -d)"
+trap 'rm -rf "$stub"' EXIT
+cat >"$stub/docker" <<'STUB'
+#!/usr/bin/env bash
+# Logs the aws arguments, and answers get-bucket-logging with what was last put.
+while [ $# -gt 0 ] && [ "$1" != "--endpoint-url" ]; do shift; done
+endpoint="$2"; shift 2
+echo "$endpoint $*" >>"$STUB_DIR/calls"
+case "$2" in
+  head-bucket) exit 1 ;;
+  put-bucket-logging) while [ "$1" != "--bucket-logging-status" ]; do shift; done; [ -n "${STUB_IGNORES:-}" ] || printf '%s' "$2" >"$STUB_DIR/logging" ;;
+  get-bucket-logging) logging="$(cat "$STUB_DIR/logging" 2>/dev/null)"; [ "$logging" = "{}" ] || printf '%s' "$logging" ;;
+esac
+STUB
+chmod +x "$stub/docker"
+logs() { run env PATH="$stub:$PATH" STUB_DIR="$stub" TF_STATE_ACCESS_KEY=root TF_STATE_SECRET_KEY=set "$@"; }
+
+out="$(run bash "$SCRIPT" access-logs)"
+grep -q 'TF_STATE_ACCESS_KEY) is missing or empty' <<<"$out" \
+  && pass "access-logs needs the root credential" || fail "access-logs should ask for TF_STATE_ACCESS_KEY"
+out="$(run bash "$SCRIPT" access-logs on)"
+grep -q 'usage:' <<<"$out" && pass "access-logs refuses an unknown argument" || fail "access-logs should refuse an unknown argument"
+
+out="$(logs bash "$SCRIPT" access-logs)"
+want='https://s3.us-west-1.wasabisys.com s3api head-bucket --bucket bex-objects-oregon-logs
+https://s3.us-west-1.wasabisys.com s3api create-bucket --bucket bex-objects-oregon-logs --create-bucket-configuration LocationConstraint=us-west-1
+https://s3.eu-central-2.wasabisys.com s3api head-bucket --bucket bex-objects-frankfurt-logs
+https://s3.eu-central-2.wasabisys.com s3api create-bucket --bucket bex-objects-frankfurt-logs --create-bucket-configuration LocationConstraint=eu-central-2
+https://iam.wasabisys.com iam put-user-policy --user-name bex-object-storage --policy-name BexObjectStorage --policy-document file:///policies/object-storage-s3-policy.json
+https://s3.us-west-1.wasabisys.com s3api put-bucket-logging --bucket bex-objects-oregon --bucket-logging-status {"LoggingEnabled":{"TargetBucket":"bex-objects-oregon-logs","TargetPrefix":"access/"}}
+https://s3.us-west-1.wasabisys.com s3api get-bucket-logging --bucket bex-objects-oregon
+https://s3.eu-central-2.wasabisys.com s3api put-bucket-logging --bucket bex-objects-frankfurt --bucket-logging-status {"LoggingEnabled":{"TargetBucket":"bex-objects-frankfurt-logs","TargetPrefix":"access/"}}
+https://s3.eu-central-2.wasabisys.com s3api get-bucket-logging --bucket bex-objects-frankfurt'
+if [ "$(cat "$stub/calls")" = "$want" ] && grep -q 'request log on: bex-objects-frankfurt' <<<"$out"; then
+  pass "access-logs makes the log buckets, lets bex-api read them, then turns the log on, in each region"
+else
+  fail "access-logs made these calls: $(cat "$stub/calls") and said: $out"
+fi
+rm "$stub/calls"
+out="$(logs bash "$SCRIPT" access-logs off)"
+if [ "$(grep -c 'put-bucket-logging.*--bucket-logging-status {}$' "$stub/calls")" = 2 ] && ! grep -q 'create-bucket\|put-user-policy' "$stub/calls" \
+  && grep -q 'request log off: bex-objects-oregon' <<<"$out"; then
+  pass "access-logs off turns the log off and changes nothing else"
+else
+  fail "access-logs off made these calls: $(cat "$stub/calls") and said: $out"
+fi
+out="$(logs STUB_IGNORES=1 bash "$SCRIPT" access-logs)"
+grep -q 'did not take the setting' <<<"$out" \
+  && pass "access-logs reports a setting that did not take" || fail "access-logs should fail when the setting reads back different: $out"
 
 # --- the denial probes target the platform buckets' own endpoint ---
 # Found on the first production verify: a HEAD of bex-tfstate sent to the

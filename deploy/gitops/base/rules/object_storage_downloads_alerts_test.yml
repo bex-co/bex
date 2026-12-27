@@ -1,0 +1,133 @@
+# promtool unit tests for ObjectStorageDownloadsUncounted: access log records and
+# files that a presigned download could not be counted from
+# (docs/ADR112-object-storage.md D2, D8).
+# Run: promtool test rules object_storage_downloads_alerts_test.yml (alerting_rules.yml alongside).
+rule_files:
+- alerting_rules.yml
+
+evaluation_interval: 5m
+
+tests:
+- name: one record whose URL does not hold warns
+  interval: 5m
+  input_series:
+  - series: bex_usage_object_storage_access_log_records_total{job="bex-api",instance="api-1",region="oregon",result="unverified"}
+    values: 0x10 1x40
+  - series: bex_usage_object_storage_access_log_records_total{job="bex-api",instance="api-1",region="oregon",result="download"}
+    values: 0+5x50
+  alert_rule_test:
+  - eval_time: 3h
+    alertname: ObjectStorageDownloadsUncounted
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+      exp_annotations:
+        summary: Object downloads are missing from the access log's count
+        description: "bex-api could not read some of what Wasabi's access logs say about presigned object downloads, so those downloads are not billed. Object downloads: access log records on the Billing and metering dashboard says which kind it is. Runbook: docs/runbooks/object-storage-downloads.md"
+
+- name: a log in another format warns
+  interval: 5m
+  input_series:
+  - series: bex_usage_object_storage_access_log_records_total{job="bex-api",instance="api-1",region="oregon",result="malformed"}
+    values: 0+4x50
+  - series: bex_usage_object_storage_access_log_records_total{job="bex-api",instance="api-1",region="oregon",result="other"}
+    values: 0+1x50
+  - series: bex_usage_object_storage_access_log_records_total{job="bex-api",instance="api-1",region="oregon",result="download"}
+    values: 0x50
+  alert_rule_test:
+  - eval_time: 3h
+    alertname: ObjectStorageDownloadsUncounted
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+      exp_annotations:
+        summary: Object downloads are missing from the access log's count
+        description: "bex-api could not read some of what Wasabi's access logs say about presigned object downloads, so those downloads are not billed. Object downloads: access log records on the Billing and metering dashboard says which kind it is. Runbook: docs/runbooks/object-storage-downloads.md"
+
+- name: a file that fails every pass warns
+  interval: 5m
+  input_series:
+  - series: bex_usage_object_storage_access_log_files_total{job="bex-api",instance="api-1",region="oregon",result="failed"}
+    values: 0+1x50
+  - series: bex_usage_object_storage_access_log_files_total{job="bex-api",instance="api-1",region="oregon",result="read"}
+    values: 0+3x50
+  alert_rule_test:
+  - eval_time: 3h
+    alertname: ObjectStorageDownloadsUncounted
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+      exp_annotations:
+        summary: Object downloads are missing from the access log's count
+        description: "bex-api could not read some of what Wasabi's access logs say about presigned object downloads, so those downloads are not billed. Object downloads: access log records on the Billing and metering dashboard says which kind it is. Runbook: docs/runbooks/object-storage-downloads.md"
+
+- name: downloads, other requests, a few odd lines and one failed file stay quiet
+  interval: 5m
+  input_series:
+  - series: bex_usage_object_storage_access_log_records_total{job="bex-api",instance="api-1",region="oregon",result="unverified"}
+    values: 0x50
+  - series: bex_usage_object_storage_access_log_records_total{job="bex-api",instance="api-1",region="oregon",result="malformed"}
+    values: 0+1x50
+  - series: bex_usage_object_storage_access_log_records_total{job="bex-api",instance="api-1",region="oregon",result="other"}
+    values: 0+9x50
+  - series: bex_usage_object_storage_access_log_records_total{job="bex-api",instance="api-1",region="oregon",result="download"}
+    values: 0+5x50
+  - series: bex_usage_object_storage_access_log_files_total{job="bex-api",instance="api-1",region="oregon",result="failed"}
+    values: 0x10 1x40
+  - series: bex_usage_object_storage_access_log_files_total{job="bex-api",instance="api-1",region="oregon",result="read"}
+    values: 0+3x50
+  alert_rule_test:
+  - eval_time: 3h
+    alertname: ObjectStorageDownloadsUncounted
+    exp_alerts: []
+
+- name: a log that is off stays quiet
+  interval: 5m
+  input_series:
+  - series: bex_usage_object_storage_access_log_records_total{job="bex-api",instance="api-1",region="oregon",result="unverified"}
+    values: 0x50
+  - series: bex_usage_object_storage_access_log_records_total{job="bex-api",instance="api-1",region="oregon",result="malformed"}
+    values: 0x50
+  - series: bex_usage_object_storage_access_log_records_total{job="bex-api",instance="api-1",region="oregon",result="other"}
+    values: 0x50
+  - series: bex_usage_object_storage_access_log_records_total{job="bex-api",instance="api-1",region="oregon",result="download"}
+    values: 0x50
+  - series: bex_usage_object_storage_access_log_files_total{job="bex-api",instance="api-1",region="oregon",result="failed"}
+    values: 0x50
+  - series: bex_usage_object_storage_access_log_files_total{job="bex-api",instance="api-1",region="oregon",result="expired"}
+    values: 0x50
+  alert_rule_test:
+  - eval_time: 3h
+    alertname: ObjectStorageDownloadsUncounted
+    exp_alerts: []
+
+- name: a log no replica can list after a restart warns
+  interval: 5m
+  input_series:
+  - series: bex_usage_object_storage_access_log_on{job="bex-api",instance="api-1",region="oregon"}
+    values: 1x12 _x40
+  - series: bex_usage_object_storage_access_log_on{job="bex-api",instance="api-2",region="oregon"}
+    values: _x12 0x40
+  alert_rule_test:
+  - eval_time: 3h
+    alertname: ObjectStorageDownloadsUncounted
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+      exp_annotations:
+        summary: Object downloads are missing from the access log's count
+        description: "bex-api could not read some of what Wasabi's access logs say about presigned object downloads, so those downloads are not billed. Object downloads: access log records on the Billing and metering dashboard says which kind it is. Runbook: docs/runbooks/object-storage-downloads.md"
+
+- name: a log that one replica lists stays quiet, and so does one that was never on
+  interval: 5m
+  input_series:
+  - series: bex_usage_object_storage_access_log_on{job="bex-api",instance="api-1",region="oregon"}
+    values: 1x50
+  - series: bex_usage_object_storage_access_log_on{job="bex-api",instance="api-2",region="oregon"}
+    values: 0x50
+  - series: bex_usage_object_storage_access_log_on{job="bex-api",instance="api-2",region="frankfurt"}
+    values: 0x50
+  alert_rule_test:
+  - eval_time: 3h
+    alertname: ObjectStorageDownloadsUncounted
+    exp_alerts: []

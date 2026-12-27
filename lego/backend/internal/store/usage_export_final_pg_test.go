@@ -18,6 +18,7 @@ package store
 
 import (
 	"context"
+	"crypto/rand"
 	"os"
 	"testing"
 	"time"
@@ -210,7 +211,7 @@ var exportedRowWriters = []struct {
 		}},
 	{name: "object storage", kind: UsageKindObjectStorageGBSeconds, resourceKind: ResourceKindObjectStorage, redirects: true,
 		write: func(f *exportedUsageFixture, row HourlyRow) {
-			if err := f.st.AddObjectStorageUsage(f.ctx, []ObjectStorageUsageDelta{{WorkspaceID: f.tenant, Kind: row.Kind, Window: f.window, Quantity: 700}}); err != nil {
+			if err := f.st.AddObjectStorageUsage(f.ctx, rand.Text(), []ObjectStorageUsageDelta{{WorkspaceID: f.tenant, Kind: row.Kind, Window: f.window, Quantity: 700}}); err != nil {
 				f.t.Fatal(err)
 			}
 		}},

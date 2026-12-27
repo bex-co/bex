@@ -265,3 +265,29 @@ func TestTheDrainFitsInsideThePodsGracePeriodTheManifestSets(t *testing.T) {
 		t.Errorf("the grace period %v is not above the stream deadline %v", grace, objectstorage.StreamDeadline)
 	}
 }
+
+// lastFlush keeps what a meter wrote.
+type lastFlush struct {
+	deltas []store.ObjectStorageUsageDelta
+}
+
+func (l *lastFlush) AddObjectStorageUsage(_ context.Context, _ string, deltas []store.ObjectStorageUsageDelta) error {
+	l.deltas = append(l.deltas, deltas...)
+	return nil
+}
+
+// TestAStreamThatEndsWhileTheServerDrainsIsBilled: SIGTERM ends the process's
+// context, and a download in flight then may run for half an hour more.
+func TestAStreamThatEndsWhileTheServerDrainsIsBilled(t *testing.T) {
+	sink := &lastFlush{}
+	svc := objectstorage.NewService(nil, nil)
+	svc.SetUsageSink(sink)
+	ctx, sigterm := context.WithCancel(t.Context())
+	finish := runMeter(ctx, svc)
+	sigterm()
+	svc.RecordDownload(ctx, "tea-a", 4096)
+	finish()
+	if len(sink.deltas) != 1 || sink.deltas[0].Quantity != 4096 || sink.deltas[0].Kind != store.UsageKindEgressBytes {
+		t.Errorf("the meter wrote %+v, want the 4096 bytes sent after SIGTERM", sink.deltas)
+	}
+}

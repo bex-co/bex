@@ -19,32 +19,33 @@ package objectstorage
 import (
 	"context"
 	"log"
-	"sync"
 	"time"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 )
 
-// The transfer shadow meters (ADR112 D8): object_storage_ingress_bytes and
-// object_storage_egress_bytes. They are recorded on the request path, so they
-// must cost one map write and never fail the request: bytes are summed in
-// memory per workspace, meter and UTC hour, and a loop flushes the sums to
+// The transfer meters (ADR112 D8): the object_storage_ingress_bytes and
+// object_storage_egress_bytes readings, and the downloads billed as the
+// workspace's egress_bytes. They are recorded on the request path, so they must
+// cost one map write and never fail the request: bytes are summed in memory per
+// workspace, meter and UTC hour (Tally), and a loop flushes the sums to
 // usage_hourly, where they are added to the hour's row (every replica adds its
-// own). A process that dies loses at most one flush interval of a shadow meter,
-// which is shown at $0.
+// own). A process that dies loses at most one flush interval, which is never
+// billed; one that stops cleanly has to end RunMeter after its last stream.
 
 // TransferFlushInterval is how often the in-memory sums reach usage_hourly.
 const TransferFlushInterval = time.Minute
 
 // maxPendingTransfers bounds the sums held while the database is unreachable:
 // one entry per workspace, meter and hour. Past it new keys are dropped, which
-// is the shadow meter undercounting, never the request failing.
+// is the meter undercounting, never the request failing.
 const maxPendingTransfers = 100_000
 
-// UsageSink is where the transfer meters flush to. *store.PGStore implements it.
+// UsageSink is where the transfer meters flush to. It adds a receipt's deltas
+// once, however often they are sent. *store.PGStore implements it.
 type UsageSink interface {
-	AddObjectStorageUsage(ctx context.Context, deltas []store.ObjectStorageUsageDelta) error
+	AddObjectStorageUsage(ctx context.Context, receipt string, deltas []store.ObjectStorageUsageDelta) error
 }
 
 type transferKey struct {
@@ -54,51 +55,28 @@ type transferKey struct {
 
 type transferMeter struct {
 	sink UsageSink
+	sums *Tally[transferKey]
+}
 
-	mu      sync.Mutex
-	pending map[transferKey]int64
+func newTransferMeter(sink UsageSink) *transferMeter {
+	return &transferMeter{sink: sink, sums: NewTally(maxPendingTransfers, func(ctx context.Context, receipt string, sums map[transferKey]int64) error {
+		deltas := make([]store.ObjectStorageUsageDelta, 0, len(sums))
+		for k, n := range sums {
+			deltas = append(deltas, store.ObjectStorageUsageDelta{WorkspaceID: k.workspaceID, Kind: k.kind, Window: k.window, Quantity: n})
+		}
+		return sink.AddObjectStorageUsage(ctx, receipt, deltas)
+	})}
 }
 
 // add counts n bytes of one meter for a workspace at time at.
 func (m *transferMeter) add(workspaceID, kind string, n int64, at time.Time) {
-	if n <= 0 || workspaceID == "" {
-		return
+	if workspaceID != "" {
+		m.sums.Add(transferKey{workspaceID: workspaceID, kind: kind, window: at.UTC().Truncate(time.Hour)}, n)
 	}
-	k := transferKey{workspaceID: workspaceID, kind: kind, window: at.UTC().Truncate(time.Hour)}
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if _, seen := m.pending[k]; !seen && len(m.pending) >= maxPendingTransfers {
-		return
-	}
-	m.pending[k] += n
 }
 
-// flush writes the sums to the sink. On failure it keeps them for the next try.
-func (m *transferMeter) flush(ctx context.Context) error {
-	m.mu.Lock()
-	batch := m.pending
-	m.pending = map[transferKey]int64{}
-	m.mu.Unlock()
-	if len(batch) == 0 {
-		return nil
-	}
-	deltas := make([]store.ObjectStorageUsageDelta, 0, len(batch))
-	for k, n := range batch {
-		deltas = append(deltas, store.ObjectStorageUsageDelta{WorkspaceID: k.workspaceID, Kind: k.kind, Window: k.window, Quantity: n})
-	}
-	if err := m.sink.AddObjectStorageUsage(ctx, deltas); err != nil {
-		m.mu.Lock()
-		for k, n := range batch {
-			m.pending[k] += n
-		}
-		m.mu.Unlock()
-		return err
-	}
-	return nil
-}
-
-// SetUsageSink turns the transfer meters on: RecordIngress and RecordEgress sum
-// into memory, and RunMeter flushes the sums to sink. Without it they are no-ops,
+// SetUsageSink turns the transfer meters on: RecordIngress, RecordEgress and
+// RecordDownload sum into memory, and RunMeter flushes the sums to sink. Without it they are no-ops,
 // which is how tests and a deployment with no control-plane store run. Call it
 // before the service takes requests.
 func (s *Service) SetUsageSink(sink UsageSink) {
@@ -106,19 +84,20 @@ func (s *Service) SetUsageSink(sink UsageSink) {
 		s.meter = nil
 		return
 	}
-	s.meter = &transferMeter{sink: sink, pending: map[transferKey]int64{}}
+	s.meter = newTransferMeter(sink)
 }
 
 // RunMeter flushes the transfer meters every interval until ctx ends, then once
-// more, so a clean shutdown loses nothing. It returns at once when no sink is set.
+// more. What is recorded after that is lost, so a server ends ctx once its
+// requests are done. It returns at once when no sink is set.
 func (s *Service) RunMeter(ctx context.Context, interval time.Duration) {
 	if s == nil || s.meter == nil {
 		return
 	}
-	core.Poll(ctx, "object storage transfer meter", interval, s.meter.flush)
+	core.Poll(ctx, "object storage transfer meter", interval, s.meter.sums.Flush)
 	final, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
-	if err := s.meter.flush(final); err != nil {
+	if err := s.meter.sums.Flush(final); err != nil {
 		log.Printf("object storage transfer meter: final flush: %v", err)
 	}
 }

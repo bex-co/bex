@@ -19,6 +19,7 @@ package s3gw
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"fmt"
 	"io"
 	"net/http"
@@ -262,7 +263,7 @@ func TestTheMonthlyEgressBudgetRefusesReadsPastTheLargerOfStoredBytesAndFiveGiB(
 	b, _ := p.Svc.GetBucket(context.Background(), p.ws, "bkt")
 	p.put(k, "/bkt/o", 100)
 	add := func(n int64) {
-		if err := p.PG.AddObjectStorageUsage(context.Background(), []store.ObjectStorageUsageDelta{
+		if err := p.PG.AddObjectStorageUsage(context.Background(), rand.Text(), []store.ObjectStorageUsageDelta{
 			{WorkspaceID: p.ws, Kind: store.UsageKindObjectStorageEgressBytes, Window: time.Now(), Quantity: n},
 		}); err != nil {
 			t.Fatal(err)

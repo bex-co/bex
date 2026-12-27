@@ -75,7 +75,8 @@ type usageResponse struct {
 	// pipeline minutes (w6/m308, docs/ADR030 §13).
 	BuildMinutes usageIncluded `json:"buildMinutes"`
 	// IncludedBandwidth is the period's outbound bandwidth against the plan's
-	// included bandwidth, in GB as billed (w6/m319, docs/ADR030 §14).
+	// included bandwidth, in GB as billed, object storage downloads among it
+	// (w6/m319, docs/ADR030 §14).
 	IncludedBandwidth usageIncluded `json:"includedBandwidth"`
 	// CustomDomains is the workspace's verified custom domains now against
 	// the count its plan includes (w7/m429, docs/ADR030 §16); omitted for a

@@ -69,7 +69,7 @@ type Service struct {
 	mints   *core.KeyedRateLimiter[string]
 	// streamDeadline bounds one streamed put or get against Wasabi.
 	streamDeadline time.Duration
-	// meter sums the transfer shadow meters until RunMeter flushes them; nil
+	// meter sums the transfer meters until RunMeter flushes them; nil
 	// (the default) records nothing. SetUsageSink installs it.
 	meter *transferMeter
 	// readPace and writePace pace the S3 surface's downloads and uploads per workspace

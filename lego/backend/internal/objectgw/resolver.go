@@ -92,7 +92,7 @@ func isBucketHost(host string) bool {
 type HTTPLookup struct{ APIClient }
 
 func (l *HTTPLookup) Lookup(ctx context.Context, host string) (Bucket, error) {
-	resp, err := l.do(ctx, http.MethodGet, LookupPath+"?host="+url.QueryEscape(host), nil)
+	resp, err := l.do(ctx, http.MethodGet, LookupPath+"?host="+url.QueryEscape(host), nil, nil)
 	if err != nil {
 		return Bucket{}, err
 	}

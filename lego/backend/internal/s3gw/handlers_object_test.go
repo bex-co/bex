@@ -21,6 +21,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -31,6 +32,7 @@ import (
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/objectstorage"
+	"github.com/bex-co/bex/lego/backend/internal/store"
 )
 
 // object makes a bucket for the key's workspace and returns the physical Wasabi
@@ -518,5 +520,66 @@ func TestACopyRowNamesItsSourceAndABatchDeleteIsOneRow(t *testing.T) {
 				t.Errorf("an audit row carries a signed query or header text: %+v", r)
 			}
 		}
+	}
+}
+
+// flushMeter writes what the service has metered: a meter whose context has
+// ended flushes once and returns.
+func (p *pgRig) flushMeter() {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	p.Svc.RunMeter(ctx, time.Hour)
+}
+
+// billedBytes is the outbound bandwidth the workspace is billed for this month.
+func (p *pgRig) billedBytes() int64 {
+	p.t.Helper()
+	now := time.Now().UTC()
+	u, err := p.PG.EgressBytesForWorkspace(context.Background(), p.ws, store.MonthStartUTC(now), now.Add(time.Hour))
+	if err != nil {
+		p.t.Fatal(err)
+	}
+	return u.Quantity
+}
+
+// cutWriter is a client that hangs up after left body bytes.
+type cutWriter struct {
+	*httptest.ResponseRecorder
+	left int
+}
+
+func (c *cutWriter) Write(b []byte) (int, error) {
+	n := min(len(b), c.left)
+	c.left -= n
+	if n < len(b) {
+		return n, errors.New("the client hung up")
+	}
+	return n, nil
+}
+
+// TestAReadIsBilledByTheBytesItSent: a whole object, a range, and as much of a
+// cut read as reached the client; nothing for a HEAD, a 304 or a refusal.
+func TestAReadIsBilledByTheBytesItSent(t *testing.T) {
+	p := newPGRig(t)
+	k := p.newKey(objectstorage.KeyPermissionReadWrite, 0)
+	p.bucket("bkt", objectstorage.Oregon)
+	p.put(k, "/bkt/o", 100)
+	p.Svc.SetUsageSink(p.PG)
+	whole, _ := p.do(p.signed(k, "GET", "/bkt/o", nil))
+	ranged := p.signed(k, "GET", "/bkt/o", nil)
+	ranged.Header.Set("Range", "bytes=0-9")
+	part, _ := p.do(ranged)
+	if whole.Code != 200 || part.Code != 206 {
+		t.Fatalf("the reads = %d and %d", whole.Code, part.Code)
+	}
+	p.gw.ServeHTTP(&cutWriter{ResponseRecorder: httptest.NewRecorder(), left: 40}, p.signed(k, "GET", "/bkt/o", nil))
+	p.do(p.signed(k, "HEAD", "/bkt/o", nil))
+	held := p.signed(k, "GET", "/bkt/o", nil)
+	held.Header.Set("If-None-Match", whole.Header().Get("ETag"))
+	p.do(held)
+	p.do(p.signed(k, "GET", "/bkt/missing", nil))
+	p.flushMeter()
+	if got := p.billedBytes(); got != 100+10+40 {
+		t.Errorf("billed %d bytes, want 150", got)
 	}
 }

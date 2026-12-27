@@ -26,6 +26,7 @@ import {
   ReservedText,
 } from "@/common/components/reserved-skeleton";
 import { useTranslations } from "@/common/hooks/use-translations";
+import { BANDWIDTH_USD_PER_GB } from "@/features/usage/lib/bandwidth-rate";
 import { periodLabel } from "@/features/usage/lib/period";
 import { useWorkspace } from "@/features/workspaces/context/hooks";
 import { OrganizationPlanNote } from "@/features/workspaces/components/organization-plan-note";
@@ -134,7 +135,9 @@ export function PaymentMethodCardSkeleton({
   return (
     <Card>
       <CardHeader>
-        <ReservedTitle as={titleAs}>{t("usage.paymentMethodTitle")}</ReservedTitle>
+        <ReservedTitle as={titleAs}>
+          {t("usage.paymentMethodTitle")}
+        </ReservedTitle>
       </CardHeader>
       <CardContent className="space-y-4">
         <div className="flex items-center gap-3 text-sm">
@@ -269,7 +272,9 @@ export function IncludedUsageSkeleton() {
     {
       key: "bandwidth",
       title: t("usage.bandwidthTitle"),
-      description: t("usage.bandwidthDescription"),
+      description: t("usage.bandwidthDescription", {
+        rate: BANDWIDTH_USD_PER_GB,
+      }),
       used: t("usage.bandwidthUsed", { used: "1.00", included: "25" }),
     },
     ...(currentWorkspace?.plan === "enterprise"

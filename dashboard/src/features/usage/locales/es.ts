@@ -27,7 +27,7 @@ const esUsage: Record<string, string> = {
     "Los minutos de build incluidos se han agotado. Los minutos adicionales se facturan por minuto; sin un método de pago, los nuevos builds y comandos previos al despliegue se detienen hasta el inicio del próximo mes.",
   "usage.bandwidthTitle": "Ancho de banda de salida",
   "usage.bandwidthDescription":
-    "El tráfico que tus servicios envían a internet consume ancho de banda. Tu plan incluye algo cada mes; el ancho de banda adicional se factura por GB.",
+    "El tráfico que tus servicios envían a internet y las descargas de tu almacenamiento de objetos consumen ancho de banda. Tu plan incluye algo cada mes; el ancho de banda adicional se factura a ${rate} por GB.",
   "usage.bandwidthUsed":
     "{used} de {included} GB de ancho de banda incluido usados este mes",
   "usage.bandwidthNear":

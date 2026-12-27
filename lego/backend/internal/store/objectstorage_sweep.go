@@ -17,6 +17,7 @@ limitations under the License.
 package store
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"slices"
@@ -310,32 +311,69 @@ type ObjectStorageUsageDelta struct {
 	Quantity    int64
 }
 
+// validObjectStorageKind admits the object storage readings and egress_bytes,
+// the workspace's outbound bandwidth, which downloads are billed as.
 func validObjectStorageKind(kind string) bool {
 	switch kind {
-	case UsageKindObjectStorageGBSeconds, UsageKindObjectStorageIngressBytes, UsageKindObjectStorageEgressBytes:
+	case UsageKindObjectStorageGBSeconds, UsageKindObjectStorageIngressBytes, UsageKindObjectStorageEgressBytes, UsageKindEgressBytes:
 		return true
 	}
 	return false
 }
 
 // AddObjectStorageUsage adds each delta to its workspace's usage_hourly row in
-// one transaction. A delta for a workspace that no longer exists is dropped:
-// usage_hourly cascades with the tenant, and bytes counted in memory just before
-// a delete may be flushed just after it.
-func (s *PGStore) AddObjectStorageUsage(ctx context.Context, deltas []ObjectStorageUsageDelta) error {
+// one transaction. receipt names the batch: one already added is skipped, so a
+// caller that lost the answer sends the same batch again under the same receipt
+// and its bytes count once. A delta for a workspace that no longer exists is
+// dropped: usage_hourly cascades with the tenant, and bytes counted in memory
+// just before a delete may be flushed just after it. So is one of billed
+// downloads from hours before they began to bill, or whose month has closed
+// (downloadWindow).
+func (s *PGStore) AddObjectStorageUsage(ctx context.Context, receipt string, deltas []ObjectStorageUsageDelta) error {
+	if receipt == "" {
+		return fmt.Errorf("%w: object storage usage needs a receipt", ErrInvalid)
+	}
 	for _, d := range deltas {
 		if !validObjectStorageKind(d.Kind) {
 			return fmt.Errorf("%w: %q is not an object storage usage kind", ErrInvalid, d.Kind)
 		}
 	}
 	return s.withTx(ctx, func(tx pgx.Tx) error {
-		for _, d := range deltas {
-			if err := addObjectStorageUsageTx(ctx, tx, d.WorkspaceID, d.Kind, d.Window, d.Quantity); err != nil {
-				return err
-			}
+		fresh, err := takeObjectStorageReceipts(ctx, tx, []string{batchReceipt(receipt)})
+		if err != nil || len(fresh) == 0 {
+			return err
 		}
-		return nil
+		began, err := downloadsBeganTx(ctx, tx)
+		if err != nil {
+			return err
+		}
+		counted := make([]ObjectStorageUsageDelta, 0, len(deltas))
+		for _, d := range deltas {
+			if d.Kind == UsageKindEgressBytes {
+				window, ok := downloadWindow(d.Window, time.Now())
+				if !ok || window.Before(began.Truncate(time.Hour)) {
+					continue
+				}
+				d.Window = window
+			}
+			counted = append(counted, d)
+		}
+		return addObjectStorageDeltasTx(ctx, tx, counted)
 	})
+}
+
+// addObjectStorageDeltasTx adds deltas in one order, the same for every writer,
+// so two transactions never wait on each other's rows.
+func addObjectStorageDeltasTx(ctx context.Context, tx pgx.Tx, deltas []ObjectStorageUsageDelta) error {
+	slices.SortFunc(deltas, func(a, b ObjectStorageUsageDelta) int {
+		return cmp.Or(cmp.Compare(a.WorkspaceID, b.WorkspaceID), cmp.Compare(a.Kind, b.Kind), a.Window.Compare(b.Window))
+	})
+	for _, d := range deltas {
+		if err := addObjectStorageUsageTx(ctx, tx, d.WorkspaceID, d.Kind, d.Window, d.Quantity); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // addObjectStorageUsageTx adds quantity to the workspace's row of one kind and
@@ -368,16 +406,29 @@ func addObjectStorageUsageTx(ctx context.Context, tx pgx.Tx, workspaceID, kind s
 }
 
 // ObjectStorageEgressSince is the bytes every workspace read out of object
-// storage since the start of the given hour, summed from the shadow meter's
-// hourly rows (all three paths: Render's presigned reads, the S3 surface's
-// streams and public reads). It feeds the month-to-date egress alert, the number Wasabi's
-// fair-use rule is about (ADR112 D4).
+// storage since the start of the given hour. It feeds the month-to-date egress
+// alert, the number Wasabi's fair-use rule is about (ADR112 D4). Two meters hold
+// it: the reading object_storage_egress_bytes counts a presigned download once,
+// by the object's size when its URL is made, and listings; egress_bytes counts
+// what downloads sent, a URL used again included. Each workspace counts by the
+// larger, so no download is added twice and a URL used many times shows. A
+// workspace that does both, listing much and using URLs again, reads low by the
+// smaller of the two.
 func (s *PGStore) ObjectStorageEgressSince(ctx context.Context, since time.Time) (int64, error) {
 	var total int64
 	err := s.Pool.QueryRow(ctx, `
-		SELECT COALESCE(sum(quantity), 0)::bigint FROM usage_hourly
-		WHERE resource_kind = $1 AND kind = $2 AND window_start >= $3`,
-		ResourceKindObjectStorage, UsageKindObjectStorageEgressBytes, since.UTC().Truncate(time.Hour)).Scan(&total)
+		SELECT COALESCE(sum(GREATEST(w.reading, w.sent)), 0)::bigint
+		FROM (
+			SELECT workspace_id, sum(reading) AS reading, sum(sent) AS sent
+			FROM (
+				SELECT workspace_id, quantity AS reading, 0 AS sent FROM usage_hourly
+				WHERE resource_kind = '`+ResourceKindObjectStorage+`' AND kind = '`+UsageKindObjectStorageEgressBytes+`' AND window_start >= $1
+				UNION ALL
+				SELECT workspace_id, 0, quantity FROM usage_hourly
+				WHERE resource_kind = '`+ResourceKindObjectStorage+`' AND kind = '`+UsageKindEgressBytes+`' AND window_start >= $1
+			) r
+			GROUP BY workspace_id
+		) w`, since.UTC().Truncate(time.Hour)).Scan(&total)
 	return total, err
 }
 
@@ -405,7 +456,8 @@ func (s *PGStore) ObjectStorageWriteTotals(ctx context.Context, workspaceID, reg
 }
 
 // ObjectStorageWorkspaceEgressSince is the bytes a workspace read out of object storage
-// since the start of the given hour: the S3 surface's monthly egress budget reads it.
+// since the start of the given hour, by the reading object_storage_egress_bytes: the S3
+// surface's monthly egress budget is judged by it, and by nothing billing adds.
 func (s *PGStore) ObjectStorageWorkspaceEgressSince(ctx context.Context, workspaceID string, since time.Time) (int64, error) {
 	var total int64
 	err := s.Pool.QueryRow(ctx, `

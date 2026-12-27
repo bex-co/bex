@@ -270,9 +270,6 @@ func TestListingsAreRateCappedAndTheirResponseBytesAreCountedAsEgress(t *testing
 	p.putKeys(k, "rate", "a", "b", "c")
 	p.gw.limits = newRequestLimits()
 	p.Svc.SetUsageSink(p.PG)
-	ctx, stop := context.WithCancel(context.Background())
-	flushed := make(chan struct{})
-	go func() { p.Svc.RunMeter(ctx, time.Hour); close(flushed) }()
 	ok, refused := 0, 0
 	for i := 0; i < 12; i++ {
 		rec, doc := p.do(p.signed(k, "GET", "/rate?list-type=2", nil))
@@ -289,9 +286,12 @@ func TestListingsAreRateCappedAndTheirResponseBytesAreCountedAsEgress(t *testing
 		t.Errorf("%d listings served and %d refused in a burst, want about %d served", ok, refused, objectstorage.ListingsPerSecondPerWorkspace)
 	}
 	// What the listings read is Wasabi's egress: the meter's final flush writes it.
-	stop()
-	<-flushed
+	p.flushMeter()
 	if got, err := p.PG.ObjectStorageWorkspaceEgressSince(context.Background(), p.ws, time.Now().Add(-time.Hour)); err != nil || got <= 0 {
 		t.Errorf("the egress counted for %d listings = %d, %v, want a positive count", ok, got, err)
+	}
+	// It is an estimate of what Wasabi sent bex, not of what bex sent the client.
+	if got := p.billedBytes(); got != 0 {
+		t.Errorf("the listings billed %d bytes of bandwidth, want none", got)
 	}
 }

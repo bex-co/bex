@@ -33,6 +33,12 @@ const (
 	// EgressPath is POST: the bytes the gateway sent, per workspace, since its
 	// last report.
 	EgressPath = "/internal/object-gateway/egress"
+	// ReceiptHeader carries a report's receipt: the same report sent again has the
+	// same one, and bex-api adds it once.
+	ReceiptHeader = "X-Bex-Report-Receipt"
+	// HourHeader is the UTC hour the report's bytes were sent in, as RFC 3339. A
+	// report that waited for bex-api still counts in its own hour, and month.
+	HourHeader = "X-Bex-Report-Hour"
 	// PathPrefix is the subtree both verbs live under, so one mount covers them.
 	PathPrefix = "/internal/object-gateway/"
 
@@ -67,4 +73,6 @@ const (
 	// maxReportBytesPerWorkspace refuses a value no honest gateway sums in one
 	// reporting interval (1 PiB), which would only be a bug or a forgery.
 	maxReportBytesPerWorkspace = 1 << 50
+	// maxReceiptBytes bounds a receipt, which bex-api stores.
+	maxReceiptBytes = 64
 )

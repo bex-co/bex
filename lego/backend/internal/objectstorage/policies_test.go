@@ -61,10 +61,18 @@ func readPolicy(t *testing.T, path string) policyDoc {
 	return doc
 }
 
-func wantResources() (buckets, objects []string) {
+// wantResources is what a policy names: the regions' buckets, and for the
+// identity that reads them their access logs.
+func wantResources(accessLogs bool) (buckets, objects []string) {
 	for _, r := range Regions {
-		buckets = append(buckets, arnPrefix+r.Bucket())
-		objects = append(objects, arnPrefix+r.Bucket()+"/*")
+		names := []string{r.Bucket()}
+		if accessLogs {
+			names = append(names, r.AccessLogBucket())
+		}
+		for _, name := range names {
+			buckets = append(buckets, arnPrefix+name)
+			objects = append(objects, arnPrefix+name+"/*")
+		}
 	}
 	slices.Sort(buckets)
 	slices.Sort(objects)
@@ -72,8 +80,8 @@ func wantResources() (buckets, objects []string) {
 }
 
 func TestPoliciesNameExactlyTheRegionBuckets(t *testing.T) {
-	buckets, objects := wantResources()
 	for _, path := range []string{rwPolicyPath, roPolicyPath} {
+		buckets, objects := wantResources(path == rwPolicyPath)
 		doc := readPolicy(t, path)
 		var gotBuckets, gotObjects []string
 		for _, st := range doc.Statement {
@@ -128,6 +136,9 @@ func TestProvisionerSpellsTheRegionsTheCodeServes(t *testing.T) {
 		if !strings.Contains(script, spec) {
 			t.Errorf("scripts/object-storage-s3-credentials.sh does not list %q; regions.go serves it", spec)
 		}
+	}
+	if want := `ACCESS_LOG_PREFIX="` + accessLogPrefix + `"`; !strings.Contains(script, want) {
+		t.Errorf("the provisioner does not write the access log under %s, where the download meter lists it", want)
 	}
 	// The endpoint the script derives is the one the client dials.
 	if !strings.Contains(script, `https://s3.%s.wasabisys.com`) {

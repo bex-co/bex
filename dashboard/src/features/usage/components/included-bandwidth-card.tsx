@@ -14,11 +14,13 @@
 
 import { useTranslations } from "@/common/hooks/use-translations";
 import type { IncludedBandwidth } from "@/features/usage/hooks/use-usage";
+import { BANDWIDTH_USD_PER_GB } from "@/features/usage/lib/bandwidth-rate";
 import { IncludedUsageCard } from "./included-usage-card";
 
 /**
  * Render's included outbound bandwidth (w6/m319, docs/ADR030 §14): the month's
- * outbound bandwidth against what the workspace plan includes. Bandwidth beyond
+ * outbound bandwidth, object storage downloads among it, against what the
+ * workspace plan includes. Bandwidth beyond
  * it is billed; without a payment method the workspace's services spin down
  * until next month instead. Nothing renders where no plan includes any.
  */
@@ -32,7 +34,9 @@ export function IncludedBandwidthCard({
   return (
     <IncludedUsageCard
       title={t("usage.bandwidthTitle")}
-      description={t("usage.bandwidthDescription")}
+      description={t("usage.bandwidthDescription", {
+        rate: BANDWIDTH_USD_PER_GB,
+      })}
       usedText={t("usage.bandwidthUsed", {
         used: formatGB(bandwidth.used),
         included: String(bandwidth.included),

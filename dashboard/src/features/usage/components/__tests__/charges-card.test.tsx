@@ -1117,6 +1117,30 @@ describe("ChargesCard", () => {
     },
   );
 
+  // ADR112 D8: downloads bill as the workspace's bandwidth, on the object storage
+  // resource, with the part the plan includes on the line as for a service.
+  it("shows object storage downloads as billed bandwidth", () => {
+    renderObjectStorage({
+      costUsd: "1.50",
+      charges: [
+        {
+          kind: "egress_bytes",
+          tier: "",
+          unit: "GB",
+          rateUsd: "0.015",
+          quantity: "105.00",
+          included: "5.00",
+          costUsd: "1.50",
+        },
+      ],
+    });
+    fireEvent.click(screen.getByRole("button", { name: /^Object storage/ }));
+    expect(screen.getByText("Bandwidth")).toBeInTheDocument();
+    expect(screen.getByText(/105\.00 GB/)).toBeInTheDocument();
+    expect(screen.getByText(/\$0\.015\/GB/)).toBeInTheDocument();
+    expect(screen.getAllByText("$1.50").length).toBeGreaterThan(0);
+  });
+
   it("opens object storage whose name is empty the same way", () => {
     renderObjectStorage({ serviceName: "" });
     fireEvent.click(screen.getByRole("button", { name: /\$0\.00$/ }));

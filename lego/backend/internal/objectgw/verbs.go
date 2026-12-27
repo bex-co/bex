@@ -21,6 +21,7 @@ import (
 	"errors"
 	"log"
 	"net/http"
+	"time"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
@@ -97,8 +98,12 @@ func (v *Verbs) lookup(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// egress adds a gateway report to the workspaces' egress shadow meters (ADR112
-// D8). A malformed or oversized report is refused whole, and an entry that is
+// egress adds a gateway report to the workspaces' egress readings and to the
+// outbound bandwidth they are billed for (ADR112 D8), once per receipt. The
+// answer is 200 only once the report is written, so the gateway drops nothing
+// that is not. A report with no receipt comes from a gateway older than receipts,
+// during a rollout: it could be added twice, so it is added to the reading and
+// never billed. A malformed or oversized report is refused whole, and an entry that is
 // not a workspace id is refused with it: a report is the gateway's own sums, so
 // a bad one is a bug to see, not data to trim.
 func (v *Verbs) egress(w http.ResponseWriter, r *http.Request) {
@@ -117,8 +122,22 @@ func (v *Verbs) egress(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	for workspaceID, n := range report.Bytes {
-		v.Service.RecordEgress(r.Context(), workspaceID, n)
+	receipt := r.Header.Get(ReceiptHeader)
+	hour, err := time.Parse(time.RFC3339, r.Header.Get(HourHeader))
+	switch {
+	case len(receipt) > maxReceiptBytes || (receipt != "" && err != nil):
+		core.WriteErrStatus(w, http.StatusBadRequest, "the report's receipt or hour is not valid")
+		return
+	case receipt == "":
+		for workspaceID, n := range report.Bytes {
+			v.Service.RecordEgress(r.Context(), workspaceID, n)
+		}
+	default:
+		if err := v.Service.RecordPublicDownloads(r.Context(), receipt, hour, report.Bytes); err != nil {
+			log.Printf("bex-api: object gateway egress report: %v", err)
+			core.WriteErrStatus(w, http.StatusServiceUnavailable, "the report was not written; send it again")
+			return
+		}
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	core.WriteJSON(w, http.StatusOK, map[string]int{"accepted": len(report.Bytes)})

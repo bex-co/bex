@@ -11,9 +11,11 @@
 # sandbox_memory_gb_seconds (the memory it was allocated), which replace the
 # weighted charge from that instant (w22/m314; what was recorded before it is
 # an `unbilled` line), sandbox_snapshot_gb_seconds (the image a suspended
-# sandbox retains), and the object storage meters
-# (object_storage_gb_seconds, object_storage_ingress_bytes and
-# object_storage_egress_bytes, shown at $0 until Render publishes a price).
+# sandbox retains), and the object storage readings
+# (object_storage_gb_seconds and object_storage_ingress_bytes, shown at $0 until
+# Render publishes a price). Object storage downloads are egress_bytes on the
+# object_storage resource, billed as bandwidth; object_storage_egress_bytes is
+# what they were shown as, at $0, before that.
 # resourceKind distinguishes App services, managed Postgres/KeyValue instances,
 # hosted sandboxes and a workspace's object storage.
 # period: optional calendar month YYYY-MM; defaults to the current month.

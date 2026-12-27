@@ -18,9 +18,11 @@ package store
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -269,7 +271,7 @@ func TestAddObjectStorageUsageSumsPerHourAndSkipsGoneWorkspaces(t *testing.T) {
 	ctx := context.Background()
 	hour := time.Date(2026, 11, 10, 10, 0, 0, 0, time.UTC)
 	ghost := "tea-ghost" + uniqueMachineRun()
-	err := s.AddObjectStorageUsage(ctx, []ObjectStorageUsageDelta{
+	err := s.AddObjectStorageUsage(ctx, rand.Text(), []ObjectStorageUsageDelta{
 		{WorkspaceID: ws, Kind: UsageKindObjectStorageIngressBytes, Window: hour.Add(17 * time.Minute), Quantity: 100},
 		{WorkspaceID: ws, Kind: UsageKindObjectStorageIngressBytes, Window: hour, Quantity: 23},
 		{WorkspaceID: ws, Kind: UsageKindObjectStorageEgressBytes, Window: hour, Quantity: 7},
@@ -289,14 +291,14 @@ func TestAddObjectStorageUsageSumsPerHourAndSkipsGoneWorkspaces(t *testing.T) {
 		t.Fatalf("a deleted workspace received %d bytes of usage", total)
 	}
 	// Adding again adds.
-	if err := s.AddObjectStorageUsage(ctx, []ObjectStorageUsageDelta{{WorkspaceID: ws, Kind: UsageKindObjectStorageEgressBytes, Window: hour, Quantity: 3}}); err != nil {
+	if err := s.AddObjectStorageUsage(ctx, rand.Text(), []ObjectStorageUsageDelta{{WorkspaceID: ws, Kind: UsageKindObjectStorageEgressBytes, Window: hour, Quantity: 3}}); err != nil {
 		t.Fatal(err)
 	}
 	if total, _ := objectUsageKindTotal(t, s, ws, UsageKindObjectStorageEgressBytes); total != 10 {
 		t.Fatalf("egress after a second add = %d, want 10", total)
 	}
-	if err := s.AddObjectStorageUsage(ctx, []ObjectStorageUsageDelta{{WorkspaceID: ws, Kind: UsageKindEgressBytes, Window: hour, Quantity: 1}}); !errors.Is(err, ErrInvalid) {
-		t.Fatalf("a kind that is not an object storage meter = %v, want ErrInvalid (it would be billed as Render bandwidth)", err)
+	if err := s.AddObjectStorageUsage(ctx, rand.Text(), []ObjectStorageUsageDelta{{WorkspaceID: ws, Kind: UsageKindBuildSeconds, Window: hour, Quantity: 1}}); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("a kind that is not an object storage meter = %v, want ErrInvalid (it would be billed as another meter)", err)
 	}
 }
 
@@ -607,7 +609,7 @@ func TestObjectStorageEgressSinceSumsEveryWorkspaceFromTheGivenHour(t *testing.T
 	if before != 0 {
 		t.Fatalf("the test year is not empty: %d", before)
 	}
-	err = s.AddObjectStorageUsage(ctx, []ObjectStorageUsageDelta{
+	err = s.AddObjectStorageUsage(ctx, rand.Text(), []ObjectStorageUsageDelta{
 		{WorkspaceID: ws, Kind: UsageKindObjectStorageEgressBytes, Window: monthStart.Add(-time.Hour), Quantity: 1000}, // last month
 		{WorkspaceID: ws, Kind: UsageKindObjectStorageEgressBytes, Window: monthStart, Quantity: 10},                   // the first hour counts
 		{WorkspaceID: ws, Kind: UsageKindObjectStorageEgressBytes, Window: monthStart.Add(30 * 24 * time.Hour), Quantity: 20},
@@ -632,7 +634,7 @@ func TestObjectStorageEgressSinceSumsEveryWorkspaceFromTheGivenHour(t *testing.T
 
 // TestEgressSumHasAnIndex: the month-to-date egress gauge reads one kind
 // across workspaces by window every minute on every replica, and no other
-// usage_hourly index serves that (0275). The index is partial, so it holds only
+// usage_hourly index serves that (0465). The index is partial, so it holds only
 // the egress rows, and the sum can be answered from it.
 func TestEgressSumHasAnIndex(t *testing.T) {
 	ctx := context.Background()
@@ -640,13 +642,184 @@ func TestEgressSumHasAnIndex(t *testing.T) {
 	const name = "usage_hourly_object_storage_egress_idx"
 	var def string
 	if err := pool.QueryRow(ctx, `SELECT indexdef FROM pg_indexes WHERE tablename = 'usage_hourly' AND indexname = $1`, name).Scan(&def); errors.Is(err, pgx.ErrNoRows) {
-		t.Fatal("0275 left no index for the egress sum")
+		t.Fatal("0465 left no index for the egress sum")
 	} else if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"window_start", "INCLUDE (quantity)", "object_storage_egress_bytes", "object_storage"} {
+	for _, want := range []string{"window_start", "INCLUDE (workspace_id, quantity)", "object_storage_egress_bytes", "object_storage"} {
 		if !strings.Contains(def, want) {
 			t.Errorf("the index is %q, want it to name %q", def, want)
 		}
+	}
+}
+
+// TestAMetersBatchIsAddedOncePerReceipt: a batch sent again after its answer was
+// lost adds nothing, whichever replica takes it.
+func TestAMetersBatchIsAddedOncePerReceipt(t *testing.T) {
+	s, ws := objectBucketStore(t, "objmeter-receipt")
+	ctx := context.Background()
+	hour := time.Now().UTC().Truncate(time.Hour)
+	batch := []ObjectStorageUsageDelta{{WorkspaceID: ws, Kind: UsageKindEgressBytes, Window: hour, Quantity: 100}}
+	receipt := rand.Text()
+	var sent sync.WaitGroup
+	for range 4 {
+		sent.Go(func() {
+			if err := s.AddObjectStorageUsage(ctx, receipt, batch); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	sent.Wait()
+	if total, rows := objectUsageKindTotal(t, s, ws, UsageKindEgressBytes); total != 100 || rows != 1 {
+		t.Errorf("one batch sent four times added %d in %d rows, want 100 in one", total, rows)
+	}
+	if err := s.AddObjectStorageUsage(ctx, "", batch); !errors.Is(err, ErrInvalid) {
+		t.Errorf("a batch with no receipt = %v, want ErrInvalid", err)
+	}
+	// A receipt is forgotten by age alone.
+	if err := s.PruneObjectStorageReceipts(ctx, time.Now().Add(-time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.AddObjectStorageUsage(ctx, receipt, batch); err != nil {
+		t.Fatal(err)
+	}
+	if total, _ := objectUsageKindTotal(t, s, ws, UsageKindEgressBytes); total != 100 {
+		t.Errorf("a prune of older receipts forgot a fresh one: %d", total)
+	}
+}
+
+// TestALateDownloadCountsInTheMonthItWasMade: an access log arrives hours after
+// the download. It counts in the download's own hour while that hour is not
+// exported, in the open hour after that, and nowhere once its month has closed.
+func TestALateDownloadCountsInTheMonthItWasMade(t *testing.T) {
+	utc := func(month time.Month, day, hour, minute int) time.Time {
+		return time.Date(2027, month, day, hour, minute, 0, 0, time.UTC)
+	}
+	for name, c := range map[string]struct {
+		at, now, want time.Time
+		dropped       bool
+	}{
+		"an hour late":                       {at: utc(1, 20, 9, 30), now: utc(1, 20, 11, 5), want: utc(1, 20, 9, 0)},
+		"inside the export ceiling":          {at: utc(1, 18, 10, 30), now: utc(1, 20, 11, 5), want: utc(1, 18, 10, 0)},
+		"past the export ceiling":            {at: utc(1, 18, 9, 30), now: utc(1, 20, 11, 5), want: utc(1, 20, 11, 0)},
+		"across the month's end":             {at: utc(1, 31, 23, 59), now: utc(2, 1, 4, 0), want: utc(1, 31, 23, 0)},
+		"past the ceiling, its month closed": {at: utc(1, 31, 9, 0), now: utc(2, 3, 4, 0), dropped: true},
+		"a clock that runs ahead":            {at: utc(1, 20, 12, 1), now: utc(1, 20, 11, 59), want: utc(1, 20, 11, 0)},
+	} {
+		got, ok := downloadWindow(c.at, c.now)
+		if ok == c.dropped || (ok && !got.Equal(c.want)) {
+			t.Errorf("%s: counts at %s (%t), want %s", name, got, ok, c.want)
+		}
+	}
+}
+
+// TestAMetersBatchFromBeforeDownloadsBilledIsNotBilled: a server that waited for
+// the migration, or for the database, hands in hours that are not billable: ones
+// before downloads began to bill, and ones whose month has closed. The reading
+// takes them all.
+func TestAMetersBatchFromBeforeDownloadsBilledIsNotBilled(t *testing.T) {
+	s, ws := objectBucketStore(t, "objmeter-early")
+	ctx := context.Background()
+	began, err := func() (at time.Time, err error) {
+		return at, s.Pool.QueryRow(ctx, `SELECT started_at FROM object_storage_download_meter`).Scan(&at)
+	}()
+	if err != nil {
+		t.Fatal(err)
+	}
+	early, closed := began.Add(-time.Hour), time.Now().AddDate(0, -2, 0)
+	var batch []ObjectStorageUsageDelta
+	for _, at := range []time.Time{early, closed, time.Now()} {
+		for _, kind := range []string{UsageKindEgressBytes, UsageKindObjectStorageEgressBytes} {
+			batch = append(batch, ObjectStorageUsageDelta{WorkspaceID: ws, Kind: kind, Window: at.UTC().Truncate(time.Hour), Quantity: 10})
+		}
+	}
+	if err := s.AddObjectStorageUsage(ctx, rand.Text(), batch); err != nil {
+		t.Fatal(err)
+	}
+	if billed, _ := objectUsageKindTotal(t, s, ws, UsageKindEgressBytes); billed != 10 {
+		t.Errorf("billed %d bytes, want 10: this hour's alone", billed)
+	}
+	if read, _ := objectUsageKindTotal(t, s, ws, UsageKindObjectStorageEgressBytes); read != 30 {
+		t.Errorf("the reading took %d bytes, want 30", read)
+	}
+}
+
+// TestDownloadsShowOnceAsBandwidth: from the hour downloads bill, the usage read
+// shows them as egress_bytes alone; before it, as the reading they were.
+func TestDownloadsShowOnceAsBandwidth(t *testing.T) {
+	s, ws := objectBucketStore(t, "objshow")
+	ctx := context.Background()
+	var began time.Time
+	if err := s.Pool.QueryRow(ctx, `SELECT started_at FROM object_storage_download_meter`).Scan(&began); err != nil {
+		t.Fatal(err)
+	}
+	add := func(kind string, at time.Time, n int64) {
+		t.Helper()
+		if err := s.UpsertUsageHourly(ctx, HourlyRow{WorkspaceID: ws, ServiceID: ws, ResourceKind: ResourceKindObjectStorage, Kind: kind, WindowStart: at, Quantity: n}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	shown := func(now time.Time) map[string]int64 {
+		t.Helper()
+		rows, err := s.UsageMonthToDate(ctx, ws, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := map[string]int64{}
+		for _, r := range rows {
+			got[r.Kind] += r.Total
+		}
+		return got
+	}
+	nextMonth := MonthStartUTC(began).AddDate(0, 1, 0)
+	add(UsageKindObjectStorageEgressBytes, nextMonth, 900)
+	add(UsageKindEgressBytes, nextMonth, 700)
+	if got := shown(nextMonth.Add(2 * time.Hour)); len(got) != 1 || got[UsageKindEgressBytes] != 700 {
+		t.Errorf("a month downloads bill in shows %v, want egress_bytes 700 alone", got)
+	}
+	lastMonth := MonthStartUTC(began).AddDate(0, -1, 0)
+	add(UsageKindObjectStorageEgressBytes, lastMonth, 300)
+	if got := shown(lastMonth.Add(2 * time.Hour)); len(got) != 1 || got[UsageKindObjectStorageEgressBytes] != 300 {
+		t.Errorf("a month before downloads billed shows %v, want its reading of 300", got)
+	}
+	// A compacted month reads the same.
+	if _, err := s.Pool.Exec(ctx, `
+		INSERT INTO usage_monthly (workspace_id, service_id, kind, tier, resource_kind, month, quantity)
+		SELECT workspace_id, service_id, kind, tier, resource_kind, date_trunc('month', window_start AT TIME ZONE 'UTC')::date, quantity
+		FROM usage_hourly WHERE workspace_id = $1`, ws); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Pool.Exec(ctx, `DELETE FROM usage_hourly WHERE workspace_id = $1`, ws); err != nil {
+		t.Fatal(err)
+	}
+	if got := shown(nextMonth.Add(2 * time.Hour)); len(got) != 1 || got[UsageKindEgressBytes] != 700 {
+		t.Errorf("compacted, a month downloads bill in shows %v, want egress_bytes 700 alone", got)
+	}
+	if got := shown(lastMonth.Add(2 * time.Hour)); len(got) != 1 || got[UsageKindObjectStorageEgressBytes] != 300 {
+		t.Errorf("compacted, a month before downloads billed shows %v, want its reading of 300", got)
+	}
+}
+
+// TestTheEgressAlertSeesAURLUsedManyTimes: the alert's sum takes each workspace
+// by the larger of its two meters, so it never adds one download twice and never
+// misses what a reused URL sent.
+func TestTheEgressAlertSeesAURLUsedManyTimes(t *testing.T) {
+	s, reuser := objectBucketStore(t, "objgauge-a")
+	_, lister := objectBucketStore(t, "objgauge-b")
+	ctx := context.Background()
+	since := time.Date(2038, 5, 1, 0, 0, 0, 0, time.UTC) // a month no other test writes to
+	for _, row := range []HourlyRow{
+		{WorkspaceID: reuser, Kind: UsageKindObjectStorageEgressBytes, Quantity: 10}, // one URL
+		{WorkspaceID: reuser, Kind: UsageKindEgressBytes, Quantity: 200},             // used twenty times
+		{WorkspaceID: lister, Kind: UsageKindObjectStorageEgressBytes, Quantity: 30},
+		{WorkspaceID: lister, Kind: UsageKindEgressBytes, Quantity: 5},
+	} {
+		row.ServiceID, row.ResourceKind, row.WindowStart = row.WorkspaceID, ResourceKindObjectStorage, since
+		if err := s.UpsertUsageHourly(ctx, row); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got, err := s.ObjectStorageEgressSince(ctx, since); err != nil || got != 230 {
+		t.Errorf("egress = %d, %v, want 230 (200 and 30)", got, err)
 	}
 }

@@ -637,6 +637,15 @@ func main() {
 		objectSweeper.Metrics = objectstorage.NewSweepMetrics(metricRegistry)
 		go objectSweeper.Run(ctx, objectstorage.SweepInterval)
 		go deps.ObjectStorage.RunMeter(ctx, objectstorage.TransferFlushInterval)
+		// Presigned downloads, counted from Wasabi's access logs once those are on
+		// (ADR112 D2, D8).
+		downloads, err := objectstorage.NewDownloadMeter(st, cfg.ObjectStorage.Regions())
+		if err != nil {
+			log.Fatalf("object storage download meter: %v", err)
+		}
+		downloads.Exclusive = st
+		downloads.Metrics = objectstorage.NewDownloadMetrics(metricRegistry)
+		go downloads.Run(ctx, objectstorage.DownloadMeterInterval)
 		// The month-to-date egress gauge the egress alert reads (ADR112 D4).
 		go objectstorage.NewEgressMonitor(metricRegistry, st).Run(ctx, objectstorage.EgressGaugeInterval)
 	}
@@ -1259,7 +1268,7 @@ func wireControlPlaneFeatures(cfg *Config, deps *api.Deps, base *core.Base, st *
 	// route answers its named 404, until BEX_OBJECT_STORAGE_ACCESS_KEY and
 	// _SECRET_KEY are set.
 	deps.ObjectStorage = objectstorage.NewService(st, objectstorage.NewStores(cfg.ObjectStorage))
-	// ADR112 D8: the transfer shadow meters sum in memory and flush to usage_hourly
+	// ADR112 D8: the transfer meters sum in memory and flush to usage_hourly
 	// (RunMeter, started in main).
 	deps.ObjectStorage.SetUsageSink(st)
 	// ADR112 D3: S3 access keys, whose secrets live in OpenBao. Without it the

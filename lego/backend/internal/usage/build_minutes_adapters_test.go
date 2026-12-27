@@ -107,14 +107,17 @@ func TestBuildMinutesAgreeAcrossSurfacesAndCutTheEstimate(t *testing.T) {
 }
 
 // w6/m319 (docs/ADR030 §14): every usage surface reports the month's outbound
-// bandwidth against the plan's included bandwidth, and the estimate charges
+// bandwidth, object storage downloads among it, against the plan's included bandwidth, and the estimate charges
 // only the bytes above it.
 func TestIncludedBandwidthAgreesAcrossSurfacesAndCutsTheEstimate(t *testing.T) {
 	st := newMemUsageStore(store.App{ID: "srv-001", TenantID: "tea-001", Name: "myapp", Tier: "starter"})
-	_ = st.UpsertUsageHourly(context.Background(), store.HourlyRow{
-		WorkspaceID: "tea-001", ServiceID: "srv-001", Kind: store.UsageKindEgressBytes, ResourceKind: store.ResourceKindService,
-		WindowStart: time.Date(2026, 7, 10, 8, 0, 0, 0, time.UTC), Quantity: 4 << 30,
-	})
+	for _, row := range []store.HourlyRow{
+		{ServiceID: "srv-001", ResourceKind: store.ResourceKindService, Quantity: 3 << 30},
+		{ServiceID: "tea-001", ResourceKind: store.ResourceKindObjectStorage, Quantity: 1 << 30}, // object downloads
+	} {
+		row.WorkspaceID, row.Kind, row.WindowStart = "tea-001", store.UsageKindEgressBytes, time.Date(2026, 7, 10, 8, 0, 0, 0, time.UTC)
+		_ = st.UpsertUsageHourly(context.Background(), row)
+	}
 	svc := svcWithTenant(st, "tea-001")
 	svc.Plans = core.WorkspacePlanFunc(func(context.Context, string) (string, error) { return store.PlanHobby, nil })
 	ctx := core.WithIdentity(context.Background(), core.Identity{Subject: "user:alice"})

@@ -27,7 +27,7 @@ const deUsage: Record<string, string> = {
     "Die enthaltenen Build-Minuten sind aufgebraucht. Weitere Minuten werden pro Minute abgerechnet; ohne Zahlungsmethode werden neue Builds und Pre-Deploy-Befehle bis zum Beginn des nächsten Monats gestoppt.",
   "usage.bandwidthTitle": "Ausgehende Bandbreite",
   "usage.bandwidthDescription":
-    "Traffic, den deine Services ins Internet senden, verbraucht Bandbreite. Dein Tarif enthält jeden Monat einen Teil; darüber hinausgehende Bandbreite wird pro GB abgerechnet.",
+    "Traffic, den deine Services ins Internet senden, und Downloads aus deinem Objektspeicher verbrauchen Bandbreite. Dein Tarif enthält jeden Monat einen Teil; darüber hinausgehende Bandbreite wird mit ${rate} pro GB abgerechnet.",
   "usage.bandwidthUsed":
     "{used} von {included} GB enthaltener Bandbreite in diesem Monat verbraucht",
   "usage.bandwidthNear":

@@ -82,6 +82,12 @@ func (r Region) WasabiRegion() string { return wasabiRegions[r] }
 // taken; the committed IAM policies name these buckets literally.
 func (r Region) Bucket() string { return "bex-objects-" + string(r) }
 
+// AccessLogBucket is the Wasabi bucket, in the same region, that Wasabi writes
+// the request log of Bucket to and DownloadMeter reads it from. Nothing is in it,
+// and no presigned download is billed, until
+// scripts/object-storage-s3-credentials.sh access-logs has turned the log on.
+func (r Region) AccessLogBucket() string { return r.Bucket() + "-logs" }
+
 // Endpoint is the Wasabi S3 service URL of r.
 func (r Region) Endpoint() string {
 	return "https://s3." + r.WasabiRegion() + ".wasabisys.com"

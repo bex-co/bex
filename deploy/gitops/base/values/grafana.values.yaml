@@ -8368,7 +8368,7 @@ dashboards:
              "id": 12,
              "type": "timeseries",
              "title": "Object storage egress: month to date",
-             "description": "Bytes bex has served from the object store this month, all workspaces and all three paths (presigned reads on both contracts and the public pub- gateway), from the usage_hourly shadow meter. Wasabi's egress is free only while monthly downloads stay at or below the active storage volume, and the account is shared with platform backups. The amber line is ObjectStoragePublicEgressHigh (30 GB, 5 m) and the red line ObjectStoragePublicEgressCritical (50 GB, 5 m): about 45% and 75% of the 67 GB the shared account stored when measured on 2026-11-16 (w21/m417 t008). The total drops on the first of the month. Runbook: docs/runbooks/objectgw-kill-switch.md",
+             "description": "Bytes bex has served from the object store this month, all workspaces and all three paths (presigned reads, the S3 API and the public pub- gateway), from the meters in usage_hourly. Wasabi's egress is free only while monthly downloads stay at or below the active storage volume, and the account is shared with platform backups. The amber line is ObjectStoragePublicEgressHigh (30 GB, 5 m) and the red line ObjectStoragePublicEgressCritical (50 GB, 5 m): about 45% and 75% of the 67 GB the shared account stored when measured on 2026-11-16 (w21/m417 t008). The total drops on the first of the month. Runbook: docs/runbooks/objectgw-kill-switch.md",
              "gridPos": { "h": 9, "w": 8, "x": 0, "y": 54 },
              "datasource": { "type": "prometheus", "uid": "prometheus" },
              "fieldConfig": {
@@ -8721,6 +8721,49 @@ dashboards:
                  "refId": "C",
                  "expr": "sum by (kind, reason) (increase(bex_billing_settled_export_mismatch_total[1h]))",
                  "legendFormat": "settled export shadow: {{kind}} {{reason}}"
+                }
+              ]
+            },
+            {
+             "id": 27,
+             "type": "timeseries",
+             "title": "Object downloads: bytes from the access log",
+             "description": "Bytes of presigned object downloads added to workspaces' outbound bandwidth from Wasabi's access logs over the trailing day, by region (ADR112 D2). Zero while the log is off, when those downloads are not billed: scripts/object-storage-s3-credentials.sh access-logs turns it on.",
+             "gridPos": { "h": 9, "w": 12, "x": 0, "y": 108 },
+             "datasource": { "type": "prometheus", "uid": "prometheus" },
+             "fieldConfig": {
+               "defaults": { "unit": "decbytes", "min": 0 },
+               "overrides": []
+              },
+             "targets": [
+                {
+                 "refId": "A",
+                 "expr": "sum by (region) (increase(bex_usage_object_storage_download_bytes_total[1d]))",
+                 "legendFormat": "{{region}}"
+                }
+              ]
+            },
+            {
+             "id": 28,
+             "type": "timeseries",
+             "title": "Object downloads: access log records",
+             "description": "Records and files of Wasabi's access logs over the trailing six hours by what became of them. download is counted and billed; other is every other request, the gateways' own reads among them. Any unverified record, more malformed records than others, or more than ten failed or expired files is ObjectStorageDownloadsUncounted (docs/runbooks/object-storage-downloads.md).",
+             "gridPos": { "h": 9, "w": 12, "x": 12, "y": 108 },
+             "datasource": { "type": "prometheus", "uid": "prometheus" },
+             "fieldConfig": {
+               "defaults": { "unit": "short", "min": 0 },
+               "overrides": []
+              },
+             "targets": [
+                {
+                 "refId": "A",
+                 "expr": "sum by (result) (increase(bex_usage_object_storage_access_log_records_total[6h]))",
+                 "legendFormat": "records: {{result}}"
+                },
+                {
+                 "refId": "B",
+                 "expr": "sum by (result) (increase(bex_usage_object_storage_access_log_files_total[6h]))",
+                 "legendFormat": "files: {{result}}"
                 }
               ]
             }

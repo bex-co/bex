@@ -36,8 +36,11 @@ const (
 	// cron price × 0.70 (over Render's 30-day month) rather than the 730-hour
 	// compute rate. Pre-cutover cron hours remain on UsageKindInstanceSeconds.
 	UsageKindCronInstanceSeconds = "cron_instance_seconds"
-	UsageKindEgressBytes         = "egress_bytes"
-	UsageKindBuildSeconds        = "build_seconds"
+	// UsageKindEgressBytes is a workspace's outbound bandwidth: what its
+	// services, public databases and Key Value stores sent, and what its object
+	// storage downloads sent (ResourceKindObjectStorage, ADR112 D8).
+	UsageKindEgressBytes  = "egress_bytes"
+	UsageKindBuildSeconds = "build_seconds"
 	// UsageKindStorageGBSeconds is the average USED datastore volume size in
 	// decimal GB multiplied by window seconds, for Postgres and Key Value. It
 	// is billed before PGStore.StorageCapacityBilledFrom and, from it, a
@@ -78,13 +81,15 @@ const (
 	// in decimal GB multiplied by the seconds it is retained: Render's snapshot
 	// storage (w22/m313, ADR023 § Sandbox snapshot storage).
 	UsageKindSandboxSnapshotGBSeconds = "sandbox_snapshot_gb_seconds"
-	// The three object storage meters (ADR112 D8). They are shadow meters:
-	// recorded and shown at $0, never exported to Stripe (billing.stripeMeterEvent
-	// skips them), because Render has published no object storage price. Their
-	// rows carry ResourceKindObjectStorage and the workspace id as service_id.
-	// GB-seconds are decimal GB multiplied by the seconds the objects were
-	// stored, accrued by the hourly sweep; the byte meters count a workspace's
-	// bytes put into and read out of object storage.
+	// The three object storage readings (ADR112 D8). They are recorded and
+	// never exported to Stripe (billing.stripeMeterEvent skips them), because
+	// Render has published no object storage price. Their rows carry
+	// ResourceKindObjectStorage and the workspace id as service_id. GB-seconds
+	// are decimal GB multiplied by the seconds the objects were stored, accrued
+	// by the hourly sweep; the ingress reading counts the bytes put into object
+	// storage. The egress reading is what the S3 surface's monthly budget is
+	// judged by; downloads are billed as UsageKindEgressBytes, and the usage
+	// read shows this one only for hours before that began.
 	UsageKindObjectStorageGBSeconds    = "object_storage_gb_seconds"
 	UsageKindObjectStorageIngressBytes = "object_storage_ingress_bytes"
 	UsageKindObjectStorageEgressBytes  = "object_storage_egress_bytes"
@@ -867,7 +872,9 @@ func (s *PGStore) LatestUsageWindow(ctx context.Context, resourceKind, serviceID
 // usage_monthly alike: compaction keeps both storage readings (w4/m713). An
 // egress hour a live attack window covers is left out altogether (w4/m709):
 // the read reports the bandwidth that bills, and Render's bill carries no
-// attack line either.
+// attack line either. The object storage egress reading is left out from the
+// hour downloads began to bill as egress_bytes (downloadReadingHidden), so a
+// download shows as one figure.
 func (s *PGStore) UsageMonthToDate(ctx context.Context, workspaceID string, now time.Time) ([]UsageSummaryRow, error) {
 	monthStart := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
 	rows, err := s.Pool.Query(ctx, `
@@ -880,12 +887,14 @@ func (s *PGStore) UsageMonthToDate(ctx context.Context, workspaceID string, now 
 			  AND h.window_start >= $2
 			  AND h.window_start < $3
 			  AND NOT `+egressAttackHour("h")+`
+			  AND NOT `+downloadReadingHidden("h.kind", "h.window_start", "hour")+`
 			UNION ALL
 			SELECT m.service_id, m.kind, m.tier, m.resource_kind, m.quantity,
 			       `+monthlyUsageShown("m", "$4::text[]", "$5::timestamptz", "$6::timestamptz")+` AS unbilled
 			FROM usage_monthly m
 			WHERE m.workspace_id = $1
 			  AND m.month = ($2::timestamptz AT TIME ZONE 'UTC')::date
+			  AND NOT `+downloadReadingHidden("m.kind", "(m.month::timestamp AT TIME ZONE 'UTC')", "month")+`
 		) u
 		GROUP BY service_id, kind, tier, resource_kind, unbilled
 		HAVING kind IN ('instance_seconds', 'cron_instance_seconds') OR SUM(quantity) <> 0

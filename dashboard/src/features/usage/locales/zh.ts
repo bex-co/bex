@@ -24,7 +24,7 @@ const zhUsage: Record<string, string> = {
     "包含的构建分钟已用尽。超出部分按分钟计费；如果没有付款方式，新的构建和预部署命令将停止，直到下月初。",
   "usage.bandwidthTitle": "出站流量",
   "usage.bandwidthDescription":
-    "服务向互联网发送的流量会消耗带宽。你的套餐每月包含一定额度；超出部分按 GB 计费。",
+    "服务向互联网发送的流量，以及从对象存储下载的流量，都会消耗带宽。你的套餐每月包含一定额度；超出部分按每 GB ${rate} 计费。",
   "usage.bandwidthUsed": "本月已使用 {used} / {included} GB 包含的流量",
   "usage.bandwidthNear":
     "包含的流量即将用尽。如果没有付款方式，用尽后工作区的服务将停止运行，直到下月初。",

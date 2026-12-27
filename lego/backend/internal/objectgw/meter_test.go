@@ -20,22 +20,31 @@ import (
 	"context"
 	"errors"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
-	"strings"
-	"sync"
 	"testing"
+	"time"
 
 	"github.com/prometheus/client_golang/prometheus/testutil"
 
 	"github.com/bex-co/bex/lego/backend/internal/objectstorage"
+	"github.com/bex-co/bex/lego/backend/internal/store"
 )
 
-// pendingBytes is what the meter has counted and not yet reported.
-func (e *gwEnv) pendingBytes() int64 {
-	e.handler.Meter.mu.Lock()
-	defer e.handler.Meter.mu.Unlock()
-	return e.handler.Meter.pending[e.bucket.WorkspaceID]
+// sentBytes flushes the meter and is what it has reported in all.
+func (e *gwEnv) sentBytes() int64 {
+	e.t.Helper()
+	if err := e.handler.Meter.Flush(e.t.Context()); err != nil {
+		e.t.Fatal(err)
+	}
+	e.reports.mu.Lock()
+	defer e.reports.mu.Unlock()
+	var n int64
+	for _, batch := range e.reports.batches {
+		n += batch[e.bucket.WorkspaceID]
+	}
+	return n
 }
 
 func (e *gwEnv) counter(origin responseOrigin) float64 {
@@ -62,8 +71,8 @@ func TestTheBytesOutOfARequestAreCountedExactly(t *testing.T) {
 			t.Errorf("%s: counted wasabi %v and cache %v, want %d and %d (answered %d with %d bytes)",
 				name, e.counter(originWasabi), e.counter(originCache), wasabi, cache, rec.Code, rec.Body.Len())
 		}
-		if int(e.pendingBytes()) != wasabi+cache {
-			t.Errorf("%s: the meter holds %d, want %d", name, e.pendingBytes(), wasabi+cache)
+		if got := int(e.sentBytes()); got != wasabi+cache {
+			t.Errorf("%s: the meter reported %d, want %d", name, got, wasabi+cache)
 		}
 	}
 	step("a miss, filled into the cache", e.do(http.MethodGet, "/small"), 3000, 0)
@@ -103,59 +112,89 @@ func TestTheMeterReportsPerWorkspaceAndKeepsWhatFailed(t *testing.T) {
 	if err := m.Flush(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if len(reporter.batches) != 1 || reporter.batches[0]["tea-a"] != 130 || reporter.batches[0]["tea-b"] != 50 || len(reporter.batches[0]) != 2 {
-		t.Errorf("reported %v, want tea-a 130 and tea-b 50 once: a failed report is kept, not lost or doubled", reporter.batches)
+	got := map[string]int64{}
+	for _, batch := range reporter.batches {
+		for ws, n := range batch {
+			got[ws] += n
+		}
 	}
-	if err := m.Flush(context.Background()); err != nil || len(reporter.batches) != 1 {
+	if len(got) != 2 || got["tea-a"] != 130 || got["tea-b"] != 50 {
+		t.Errorf("reported %v, want tea-a 130 and tea-b 50: a failed report is kept, not lost or doubled", reporter.batches)
+	}
+	sent := len(reporter.batches)
+	if err := m.Flush(context.Background()); err != nil || len(reporter.batches) != sent {
 		t.Errorf("an empty flush reported again: %v %v", err, reporter.batches)
 	}
 }
 
 type flakyReporter struct {
-	mu      sync.Mutex
 	fail    bool
 	batches []map[string]int64
 }
 
-func (f *flakyReporter) Report(_ context.Context, counts map[string]int64) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
+func (f *flakyReporter) Report(_ context.Context, _ string, _ time.Time, counts map[string]int64) error {
 	if f.fail {
 		return errors.New("bex-api is unreachable")
 	}
-	cp := map[string]int64{}
-	for k, v := range counts {
-		cp[k] = v
-	}
-	f.batches = append(f.batches, cp)
+	f.batches = append(f.batches, maps.Clone(counts))
 	return nil
 }
 
-func TestTheMeterIsBoundedWhileBexAPIIsAway(t *testing.T) {
-	m := NewMeter(&flakyReporter{fail: true})
-	for i := range MaxReportWorkspaces + 50 {
-		m.Add("tea-"+strings.Repeat("x", 3)+string(rune('a'+i%26))+string(rune('a'+(i/26)%26))+string(rune('a'+(i/676)%26)), 1)
+// TestAReportWhoseAnswerWasLostIsBilledOnce: bex-api writes the report and the
+// gateway hears an error, so it sends the report again. The workspace is billed
+// for what it sent, once, on both meters.
+func TestAReportWhoseAnswerWasLostIsBilledOnce(t *testing.T) {
+	a := newAPI(t, testBaseDomain)
+	m := NewMeter(&HTTPReporter{APIClient{URL: a.server.URL, Token: testToken}})
+	m.Add(a.ws, 1000)
+	a.sink.loseAnswers = true
+	if err := m.Flush(t.Context()); err == nil {
+		t.Fatal("a report bex-api answered with an error was taken as delivered")
 	}
-	if len(m.pending) > MaxReportWorkspaces {
-		t.Errorf("%d workspaces held, bound %d", len(m.pending), MaxReportWorkspaces)
+	a.sink.loseAnswers = false
+	m.Add(a.ws, 24)
+	if err := m.Flush(t.Context()); err != nil {
+		t.Fatal(err)
 	}
-	// A workspace already held still counts: undercounting is for new keys only.
-	var held string
-	for k := range m.pending {
-		held = k
-		break
+	if billed, reading := a.sink.billed(a.ws), a.sink.total(a.ws); billed != 1024 || reading != 1024 {
+		t.Errorf("billed %d and read %d bytes, want 1024 of each", billed, reading)
 	}
-	before := m.pending[held]
-	m.Add(held, 7)
-	if m.pending[held] != before+7 {
-		t.Error("a held workspace stopped counting once the bound was reached")
+}
+
+// TestAReportCountsInTheHourItsBytesWereSent: a report that waited for bex-api
+// over the turn of a month still counts in the month before.
+func TestAReportCountsInTheHourItsBytesWereSent(t *testing.T) {
+	a := newAPI(t, testBaseDomain)
+	m := NewMeter(&HTTPReporter{APIClient{URL: a.server.URL, Token: testToken}})
+	december := time.Date(2026, 12, 31, 23, 59, 0, 0, time.UTC)
+	m.now = func() time.Time { return december }
+	m.Add(a.ws, 4000)
+	a.sink.fail = errors.New("database is down")
+	if err := m.Flush(t.Context()); err == nil {
+		t.Fatal("a report that was not written was taken as delivered")
+	}
+	a.sink.fail = nil
+	m.now = func() time.Time { return december.Add(2 * time.Minute) }
+	m.Add(a.ws, 500)
+	if err := m.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	got := map[time.Time]int64{}
+	for _, d := range a.sink.deltas {
+		if d.Kind == store.UsageKindEgressBytes {
+			got[d.Window] += d.Quantity
+		}
+	}
+	if len(got) != 2 || got[december.Truncate(time.Hour)] != 4000 || got[december.Truncate(time.Hour).Add(time.Hour)] != 500 {
+		t.Errorf("billed %v, want 4000 in December's last hour and 500 in January's first", got)
 	}
 }
 
 func TestTheHTTPReporterPostsTheCountsWithTheBearer(t *testing.T) {
-	var gotAuth, gotBody string
+	hour := time.Date(2026, 12, 31, 23, 0, 0, 0, time.UTC)
+	var gotAuth, gotReceipt, gotHour, gotBody string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		gotAuth = r.Header.Get("Authorization")
+		gotAuth, gotReceipt, gotHour = r.Header.Get("Authorization"), r.Header.Get(ReceiptHeader), r.Header.Get(HourHeader)
 		raw, _ := io.ReadAll(r.Body)
 		gotBody = string(raw)
 		if r.Method != http.MethodPost || r.URL.Path != EgressPath {
@@ -166,14 +205,14 @@ func TestTheHTTPReporterPostsTheCountsWithTheBearer(t *testing.T) {
 	}))
 	defer srv.Close()
 	rep := &HTTPReporter{APIClient{URL: srv.URL, Token: "t0ken"}}
-	if err := rep.Report(context.Background(), map[string]int64{"tea-a": 42}); err != nil {
+	if err := rep.Report(context.Background(), "r1", hour, map[string]int64{"tea-a": 42}); err != nil {
 		t.Fatal(err)
 	}
-	if gotAuth != "Bearer t0ken" || gotBody != `{"bytes":{"tea-a":42}}` {
-		t.Errorf("sent %q %q", gotAuth, gotBody)
+	if gotAuth != "Bearer t0ken" || gotReceipt != "r1" || gotHour != "2026-12-31T23:00:00Z" || gotBody != `{"bytes":{"tea-a":42}}` {
+		t.Errorf("sent %q %q %q %q", gotAuth, gotReceipt, gotHour, gotBody)
 	}
 	srv.Close()
-	if err := rep.Report(context.Background(), map[string]int64{"tea-a": 1}); err == nil {
+	if err := rep.Report(context.Background(), "r1", hour, map[string]int64{"tea-a": 1}); err == nil {
 		t.Error("an unreachable bex-api should be an error")
 	}
 }

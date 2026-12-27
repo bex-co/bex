@@ -51,8 +51,21 @@ func NewStores(c Credentials) map[Region]Store {
 		return nil
 	}
 	stores := make(map[Region]Store, len(Regions))
-	for _, r := range Regions {
-		stores[r] = NewStore(r.Config(c.AccessKey, c.SecretKey))
+	for r, cfg := range c.Regions() {
+		stores[r] = NewStore(cfg)
 	}
 	return stores
+}
+
+// Regions is every region's connection with this credential, or nil when it is
+// not enabled.
+func (c Credentials) Regions() map[Region]Config {
+	if !c.Enabled() {
+		return nil
+	}
+	regions := make(map[Region]Config, len(Regions))
+	for _, r := range Regions {
+		regions[r] = r.Config(c.AccessKey, c.SecretKey)
+	}
+	return regions
 }

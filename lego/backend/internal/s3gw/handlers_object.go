@@ -176,7 +176,9 @@ func (rq *request) getObject() *Error {
 	rq.w.Header().Set("Content-Length", strconv.FormatInt(length, 10))
 	rq.w.WriteHeader(status)
 	// The status is out: a failure from here is a truncated body, which the client retries.
-	_, _ = io.Copy(rq.g.cfg.Service.PaceDownload(rq.ctx, rq.workspaceID, rq.w), rd)
+	// Only what was sent counts as the workspace's outbound bandwidth.
+	sent, _ := io.Copy(rq.g.cfg.Service.PaceDownload(rq.ctx, rq.workspaceID, rq.w), rd)
+	rq.g.cfg.Service.RecordDownload(rq.ctx, rq.workspaceID, sent)
 	return nil
 }
 

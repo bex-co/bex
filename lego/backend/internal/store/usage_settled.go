@@ -38,6 +38,10 @@ import (
 //   - the sandbox kinds: the state their meters already keep (the phase
 //     cursor, the CPU intervals, the storage objects);
 //   - the cron minimum: always, since it is written once and never again.
+//
+// egress_bytes also waits for the ceiling in a workspace that has object storage:
+// its downloads are read from access logs that arrive hours late, and a
+// service's later row exported before them would spend the same allowance.
 
 // UsageSettledWatermark says every meter that writes WorkspaceID's rows of
 // Kind has finished with every hour that starts before SettledBefore.
@@ -124,10 +128,12 @@ func (s *PGStore) UsageSettledWatermarks(ctx context.Context) ([]UsageSettledWat
 // hour": for a rollup or fleet kind its workspace's (or the fleet's) watermark
 // is past the hour, for a sandbox kind its meter's state can no longer add to
 // it. Any other kind, and a watermarked kind with no watermark yet, is never
-// settled and waits for the ceiling. alias needs workspace_id, kind and
-// window_start.
+// settled and waits for the ceiling, as does the egress of a workspace that has
+// object storage. alias needs workspace_id, kind and window_start.
 func settledUsage(alias string) string {
 	return `(CASE
+		WHEN ` + alias + `.kind = '` + UsageKindEgressBytes + `' AND EXISTS (
+			SELECT 1 FROM object_buckets ob WHERE ob.workspace_id = ` + alias + `.workspace_id) THEN false
 		WHEN ` + alias + `.kind IN (` + sqlList(WatermarkedKinds) + `) THEN EXISTS (
 			SELECT 1 FROM usage_settled_watermarks usw
 			WHERE usw.kind = ` + alias + `.kind

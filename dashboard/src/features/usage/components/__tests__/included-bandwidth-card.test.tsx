@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { render, screen } from "@testing-library/react";
+import i18n, { ensureLanguage } from "@/i18n/init";
+import { SUPPORTED_LANGUAGES } from "@/i18n/config";
 import { IncludedBandwidthCard } from "@/features/usage/components/included-bandwidth-card";
 
 // w6/m319: the plan's included outbound bandwidth, as Render's billing page shows.
@@ -14,6 +16,28 @@ describe("IncludedBandwidthCard", () => {
       "25",
     );
     expect(screen.queryByText(/spin/)).toBeNull();
+  });
+
+  it.each(SUPPORTED_LANGUAGES)(
+    "names the allowance and the rate beyond it (%s)",
+    async (lng) => {
+      await ensureLanguage(lng);
+      await i18n.changeLanguage(lng);
+      try {
+        render(<IncludedBandwidthCard bandwidth={{ used: 1, included: 25 }} />);
+        expect(screen.getByText(/\$0\.015/)).not.toHaveTextContent(/[{}]/);
+        expect(screen.getByText(/25/)).toBeInTheDocument();
+      } finally {
+        await i18n.changeLanguage("en");
+      }
+    },
+  );
+
+  it("says object storage downloads use it", () => {
+    render(<IncludedBandwidthCard bandwidth={{ used: 1, included: 25 }} />);
+    expect(
+      screen.getByText(/downloads from your object storage use bandwidth/),
+    ).toBeInTheDocument();
   });
 
   it("keeps a few MB from reading as nothing", () => {

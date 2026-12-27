@@ -21,31 +21,33 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"sync"
 	"time"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/objectstorage"
 )
 
 // ReportInterval is how often the gateway tells bex-api what it sent. A gateway
-// that dies loses at most this much of a shadow meter, which is shown at $0
-// (ADR112 D8).
+// that dies loses at most this much, which is never billed (ADR112 D8).
 const ReportInterval = time.Minute
 
-// Reporter delivers a gateway's byte counts to bex-api.
+// Reporter delivers the bytes a gateway sent in one hour to bex-api, which adds a
+// receipt's counts once.
 type Reporter interface {
-	Report(ctx context.Context, bytes map[string]int64) error
+	Report(ctx context.Context, receipt string, hour time.Time, bytes map[string]int64) error
 }
 
 // HTTPReporter posts the counts to bex-api's internal listener (verbs.go).
 type HTTPReporter struct{ APIClient }
 
-func (r *HTTPReporter) Report(ctx context.Context, counts map[string]int64) error {
+func (r *HTTPReporter) Report(ctx context.Context, receipt string, hour time.Time, counts map[string]int64) error {
 	body, err := json.Marshal(EgressReport{Bytes: counts})
 	if err != nil {
 		return err
 	}
-	resp, err := r.do(ctx, http.MethodPost, EgressPath, body)
+	resp, err := r.do(ctx, http.MethodPost, EgressPath, body, http.Header{
+		ReceiptHeader: {receipt}, HourHeader: {hour.UTC().Format(time.RFC3339)},
+	})
 	if err != nil {
 		return err
 	}
@@ -56,59 +58,54 @@ func (r *HTTPReporter) Report(ctx context.Context, counts map[string]int64) erro
 	return nil
 }
 
-// Meter counts the bytes the gateway sends, per workspace, and reports them.
-// Counting costs one map write on the request path and never fails or blocks a
-// request. A report that fails is kept and sent again with the next one.
+// sentKey is one workspace's bytes of one UTC hour.
+type sentKey struct {
+	workspaceID string
+	hour        time.Time
+}
+
+// Meter counts the bytes the gateway sends, per workspace and hour, and reports
+// them. Counting costs one map write on the request path and never fails or
+// blocks a request. What a failed report held is sent again, unchanged and under
+// its receipt, before anything newer.
 type Meter struct {
-	reporter Reporter
-
-	mu      sync.Mutex
-	pending map[string]int64
+	sent *objectstorage.Tally[sentKey]
+	now  func() time.Time
 }
 
-// NewMeter returns a meter that reports through r.
+// NewMeter returns a meter that reports through r. It holds up to
+// MaxReportWorkspaces workspaces and hours (bex-api unreachable for a long time);
+// past that a new one is dropped: the meter undercounts, a request never fails.
 func NewMeter(r Reporter) *Meter {
-	return &Meter{reporter: r, pending: map[string]int64{}}
-}
-
-// Add counts n bytes sent for a workspace. Past MaxReportWorkspaces distinct
-// workspaces held (bex-api unreachable for a long time) a new one is dropped:
-// the shadow meter undercounts, a request never fails.
-func (m *Meter) Add(workspaceID string, n int64) {
-	if m == nil || n <= 0 || workspaceID == "" {
-		return
-	}
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if _, held := m.pending[workspaceID]; !held && len(m.pending) >= MaxReportWorkspaces {
-		return
-	}
-	m.pending[workspaceID] += n
-}
-
-// Flush reports what has been counted since the last successful flush. A report
-// whose answer was lost is sent again with the next, so it can count twice: the
-// meter is a shadow meter, shown at $0.
-func (m *Meter) Flush(ctx context.Context) error {
-	m.mu.Lock()
-	batch := m.pending
-	m.pending = map[string]int64{}
-	m.mu.Unlock()
-	if len(batch) == 0 {
-		return nil
-	}
-	if err := m.reporter.Report(ctx, batch); err != nil {
-		m.mu.Lock()
-		for ws, n := range batch {
-			if _, held := m.pending[ws]; held || len(m.pending) < MaxReportWorkspaces {
-				m.pending[ws] += n
+	report := func(ctx context.Context, receipt string, sums map[sentKey]int64) error {
+		byHour := map[time.Time]map[string]int64{}
+		for k, n := range sums {
+			if byHour[k.hour] == nil {
+				byHour[k.hour] = map[string]int64{}
+			}
+			byHour[k.hour][k.workspaceID] = n
+		}
+		for hour, counts := range byHour {
+			// An hour bex-api has already added is skipped there when the batch
+			// is sent again for another.
+			if err := r.Report(ctx, fmt.Sprintf("%s.%d", receipt, hour.Unix()), hour, counts); err != nil {
+				return err
 			}
 		}
-		m.mu.Unlock()
-		return err
+		return nil
 	}
-	return nil
+	return &Meter{sent: objectstorage.NewTally(MaxReportWorkspaces, report), now: time.Now}
 }
+
+// Add counts n bytes sent for a workspace.
+func (m *Meter) Add(workspaceID string, n int64) {
+	if m != nil && workspaceID != "" {
+		m.sent.Add(sentKey{workspaceID, m.now().UTC().Truncate(time.Hour)}, n)
+	}
+}
+
+// Flush reports what has been counted since the last successful flush.
+func (m *Meter) Flush(ctx context.Context) error { return m.sent.Flush(ctx) }
 
 // Run flushes every interval until ctx ends. It does not flush on the way out:
 // the process does that once its server has drained (cmd/objectgw), when the

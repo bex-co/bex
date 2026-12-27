@@ -117,7 +117,8 @@ keyvalue:
   - tier: 50g
     usdPerSecond: 0.000199771689497717   # $525.00/mo (Render 50g $750.00 × 0.70)
 
-# Composed public outbound egress_bytes rate: $0.015/GiB
+# Composed public outbound egress_bytes rate: $0.015/GiB, for what services and
+# public datastores send and for object storage downloads (docs/ADR112 D8)
 # (Render's current $0.15/GB × 0.10 = 90% off; bex's transparent meter uses
 # binary GiB, preserving its existing byte basis).
 # includedGB: each workspace's outbound bandwidth a month, Render's figures

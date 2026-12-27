@@ -7,6 +7,14 @@
 #   scripts/object-storage-s3-credentials.sh provision
 #   scripts/object-storage-s3-credentials.sh verify
 #   BEX_KUBE_CONTEXT=hetzner-prod scripts/object-storage-s3-credentials.sh install
+#   scripts/object-storage-s3-credentials.sh access-logs [off]
+#
+# access-logs turns on Wasabi's request log of the two object buckets, which is
+# how bex-api counts what a presigned download sent (ADR112 D2): from then on
+# those downloads are billed as the workspace's outbound bandwidth (ADR030 §14).
+# Run it once production runs the release that reads the log. It needs the root
+# credential alone; provision does it too, for a new installation. "off" turns
+# the log off again, and presigned downloads are free from then on.
 #
 # Modeled on scripts/agent-attachments-s3-credentials.sh and
 # scripts/disk-snapshot-secret.sh. What differs:
@@ -40,9 +48,9 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 COMMAND="${1:-}"
-case "$COMMAND" in
-  provision|verify|install) ;;
-  *) echo "usage: $0 {provision|verify|install}" >&2; exit 2 ;;
+case "$COMMAND ${2:-}" in
+  "provision "|"verify "|"install "|"access-logs "|"access-logs off") ;;
+  *) echo "usage: $0 {provision|verify|install|access-logs [off]}" >&2; exit 2 ;;
 esac
 
 # BEX_ENV_FILE lets the offline guard tests (object-storage-s3-credentials.test.sh)
@@ -69,6 +77,8 @@ RW_USER="bex-object-storage"
 RO_USER="bex-object-storage-read"
 RW_POLICY="BexObjectStorage"
 RO_POLICY="BexObjectStorageRead"
+# The name prefix of the log files, which objectstorage/downloadmeter.go lists.
+ACCESS_LOG_PREFIX="access/"
 TFSTATE_BUCKET="${TF_STATE_BUCKET:-bex-tfstate}"
 # Other platform buckets a probe also tries. A bucket that does not exist on this
 # account proves nothing, so those are reported and skipped, never failed.
@@ -107,6 +117,7 @@ esac
 region_of() { printf '%s' "${1#*:}"; }
 name_of() { printf '%s' "${1%%:*}"; }
 bucket_of() { printf 'bex-objects-%s' "$(name_of "$1")"; }
+log_bucket_of() { printf '%s-logs' "$(bucket_of "$1")"; }
 endpoint_of() { printf 'https://s3.%s.wasabisys.com' "$(region_of "$1")"; }
 
 # aws_as <access> <secret> <region> <endpoint> <aws args...>
@@ -153,9 +164,9 @@ open(path, "w").write("".join(out))
 PY
 }
 
+# ensure_bucket <region-spec> <bucket>
 ensure_bucket() {
-  local region_spec="$1" bucket
-  bucket="$(bucket_of "$region_spec")"
+  local region_spec="$1" bucket="$2"
   if root_s3 "$region_spec" s3api head-bucket --bucket "$bucket" >/dev/null 2>&1; then
     echo "kept bucket: $bucket"
   else
@@ -163,6 +174,12 @@ ensure_bucket() {
       --create-bucket-configuration LocationConstraint="$(region_of "$region_spec")" >/dev/null
     echo "created bucket: $bucket ($(region_of "$region_spec"))"
   fi
+}
+
+# put_policy <user> <policy-name> <policy-file>
+put_policy() {
+  iam put-user-policy --user-name "$1" --policy-name "$2" --policy-document "file:///policies/$3" >/dev/null
+  echo "applied least-privilege policy: $1/$2"
 }
 
 # ensure_user_and_keys <user> <policy-name> <policy-file> <access-var> <secret-var>
@@ -177,9 +194,7 @@ ensure_user_and_keys() {
     iam create-user --user-name "$user" >/dev/null
     echo "created IAM user: $user"
   fi
-  iam put-user-policy --user-name "$user" --policy-name "$policy_name" \
-    --policy-document "file:///policies/$policy_file" >/dev/null
-  echo "applied least-privilege policy: $user/$policy_name"
+  put_policy "$user" "$policy_name" "$policy_file"
   extra="$(iam list-user-policies --user-name "$user" | jq -r --arg p "$policy_name" '[.PolicyNames[] | select(. != $p)] | length')"
   attached="$(iam list-attached-user-policies --user-name "$user" | jq '.AttachedPolicies | length')"
   groups="$(iam list-groups-for-user --user-name "$user" | jq '.Groups | length')"
@@ -203,16 +218,45 @@ ensure_user_and_keys() {
   fi
 }
 
-provision() {
+require_root() {
   require_nonempty "root Wasabi access key (TF_STATE_ACCESS_KEY)" "$ROOT_ACCESS"
   require_nonempty "root Wasabi secret key (TF_STATE_SECRET_KEY)" "$ROOT_SECRET"
+}
+
+provision() {
+  require_root
   local r
-  for r in "${REGIONS[@]}"; do ensure_bucket "$r"; done
+  for r in "${REGIONS[@]}"; do ensure_bucket "$r" "$(bucket_of "$r")"; done
   ensure_user_and_keys "$RW_USER" "$RW_POLICY" object-storage-s3-policy.json \
     BEX_OBJECT_STORAGE_ACCESS_KEY BEX_OBJECT_STORAGE_SECRET_KEY
   ensure_user_and_keys "$RO_USER" "$RO_POLICY" object-storage-read-s3-policy.json \
     BEX_OBJECT_STORAGE_READ_ACCESS_KEY BEX_OBJECT_STORAGE_READ_SECRET_KEY
   ensure_gateway_token
+  access_logs
+}
+
+# access_logs [off]: the log bucket of each region, the policy that lets bex-api
+# read and delete the log files (and nothing write them but Wasabi), and the
+# request log itself, last, so no file is written that bex-api cannot read.
+access_logs() {
+  require_root
+  local r bucket logs status
+  if [ "${1:-}" != off ]; then
+    for r in "${REGIONS[@]}"; do ensure_bucket "$r" "$(log_bucket_of "$r")"; done
+    put_policy "$RW_USER" "$RW_POLICY" object-storage-s3-policy.json
+  fi
+  for r in "${REGIONS[@]}"; do
+    bucket="$(bucket_of "$r")" logs="$(log_bucket_of "$r")" status='{}'
+    if [ "${1:-}" != off ]; then
+      status="$(jq -cn --arg bucket "$logs" --arg prefix "$ACCESS_LOG_PREFIX" '{LoggingEnabled: {TargetBucket: $bucket, TargetPrefix: $prefix}}')"
+    fi
+    root_s3 "$r" s3api put-bucket-logging --bucket "$bucket" --bucket-logging-status "$status" >/dev/null
+    # The answer is empty while the log is off.
+    root_s3 "$r" s3api get-bucket-logging --bucket "$bucket" | jq -se --argjson want "$status" '
+      (.[0].LoggingEnabled // {} | {TargetBucket, TargetPrefix}) == ($want.LoggingEnabled // {} | {TargetBucket, TargetPrefix})' >/dev/null \
+      || { echo "error: the request log of $bucket did not take the setting" >&2; exit 1; }
+    if [ "${1:-}" = off ]; then echo "request log off: $bucket"; else echo "request log on: $bucket -> $logs/$ACCESS_LOG_PREFIX"; fi
+  done
 }
 
 # ensure_gateway_token mints the bearer objectgw speaks to bex-api with, once. A
@@ -251,6 +295,7 @@ denied_check() {
 denied() { denied_check 0 "$@"; }
 denied_or_absent() { denied_check 1 "$@"; }
 
+rw_put_probe() { printf 'nope' | rw_s3 "$1" s3 cp - "s3://$2/verify/denied"; }
 ro_put_probe() { printf 'nope' | ro_s3 "$1" s3 cp - "s3://$2/verify/denied"; }
 
 # require_credentials fails unless all four Wasabi credential variables are set.
@@ -311,6 +356,11 @@ verify() {
     denied "the read-only user deleting from $bucket" ro_s3 "$r" s3 rm "s3://$bucket/$key"
     denied "the read-only user starting a multipart upload in $bucket" ro_s3 "$r" s3api create-multipart-upload --bucket "$bucket" --key "$key-mpu"
     rw_s3 "$r" s3 rm "s3://$bucket/$key" >/dev/null
+    # the request log (access-logs): bex-api reads it, and nobody but Wasabi writes it
+    rw_s3 "$r" s3api list-objects-v2 --bucket "$(log_bucket_of "$r")" --prefix "$ACCESS_LOG_PREFIX" --max-items 1 >/dev/null
+    echo "verified read-write list on $(log_bucket_of "$r")"
+    denied "the read-write user writing to $(log_bucket_of "$r")" rw_put_probe "$r" "$(log_bucket_of "$r")"
+    denied "the read-only user reaching $(log_bucket_of "$r")" ro_s3 "$r" s3api head-bucket --bucket "$(log_bucket_of "$r")"
   done
   # Neither identity may reach the platform's own buckets on this shared
   # account, whichever region the object buckets are in.
@@ -357,4 +407,5 @@ case "$COMMAND" in
   provision) provision ;;
   verify) verify ;;
   install) install ;;
+  access-logs) access_logs "${2:-}" ;;
 esac

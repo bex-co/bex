@@ -18,6 +18,18 @@
         "s3:ListMultipartUploadParts"
       ],
       "Resource": ["arn:aws:s3:::bex-objects-oregon/*", "arn:aws:s3:::bex-objects-frankfurt/*"]
+    },
+    {
+      "Sid": "ObjectStorageAccessLogList",
+      "Effect": "Allow",
+      "Action": ["s3:ListBucket"],
+      "Resource": ["arn:aws:s3:::bex-objects-oregon-logs", "arn:aws:s3:::bex-objects-frankfurt-logs"]
+    },
+    {
+      "Sid": "ObjectStorageAccessLogRead",
+      "Effect": "Allow",
+      "Action": ["s3:GetObject", "s3:DeleteObject"],
+      "Resource": ["arn:aws:s3:::bex-objects-oregon-logs/*", "arn:aws:s3:::bex-objects-frankfurt-logs/*"]
     }
   ]
 }

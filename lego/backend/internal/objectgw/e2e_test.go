@@ -18,7 +18,6 @@ package objectgw
 
 import (
 	"bytes"
-	"context"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -137,13 +136,8 @@ func TestAPublicReadIsMeteredToItsWorkspaceThroughBexAPI(t *testing.T) {
 	if err := meter.Flush(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithCancel(t.Context())
-	done := make(chan struct{})
-	go func() { a.svc.RunMeter(ctx, time.Hour); close(done) }()
-	cancel()
-	<-done
-	if got := a.sink.total(a.ws); got != 12000 {
-		t.Errorf("the workspace was metered %d bytes, want 12000 (three reads of 4000, one from Wasabi and two from the cache)", got)
+	if read, billed := a.sink.total(a.ws), a.sink.billed(a.ws); read != 12000 || billed != 12000 {
+		t.Errorf("the workspace was metered %d bytes and billed %d, want 12000 (three reads of 4000, one from Wasabi and two from the cache)", read, billed)
 	}
 	// CORS rules travelled through the lookup: the gateway applies bex-api's rules.
 	rec := httptest.NewRecorder()

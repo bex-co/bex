@@ -69,9 +69,9 @@ func main() {
 		log.Printf("bex-s3: %s; serving 503 until it is installed", reason)
 		gw = s3gw.NewDegraded()
 	} else {
-		var closeDB func()
-		gw, closeDB = build(ctx, cfg, registry)
-		defer closeDB()
+		var finish func()
+		gw, finish = build(ctx, cfg, registry)
+		defer finish()
 	}
 
 	ready := &serve.Readiness{}
@@ -123,7 +123,8 @@ const (
 const openBaoRole = "bex-s3gw"
 
 // build wires the S3 surface over the control plane, OpenFGA, OpenBao, Kratos
-// and Wasabi. It returns the closer of the database pool.
+// and Wasabi. It returns what to call once the server has drained: it writes the
+// last of the meters and closes the database pool.
 func build(ctx context.Context, cfg *config, registry *prometheus.Registry) (*s3gw.Gateway, func()) {
 	pool, err := store.NewControlPlanePool(ctx, cfg.DBURI, store.ConsumerPoolConns)
 	if err != nil {
@@ -156,10 +157,30 @@ func build(ctx context.Context, cfg *config, registry *prometheus.Registry) (*s3
 
 	svc := objectstorage.NewService(st, objectstorage.NewStores(cfg.ObjectStorage))
 	svc.SetUsageSink(st)
-	go svc.RunMeter(ctx, objectstorage.TransferFlushInterval)
+	finishMeter := runMeter(ctx, svc)
+	finish := func() {
+		finishMeter()
+		pool.Close()
+	}
 	keys := accessKeys(cfg, st)
 	metrics := s3gw.NewMetrics(registry, svc.StreamLoad)
-	return s3gw.New(s3gw.Config{Service: svc, Keys: keys, Base: base, EmailVerification: emailVerification, TrustedProxies: cfg.TrustedProxies, Metrics: metrics}), pool.Close
+	return s3gw.New(s3gw.Config{Service: svc, Keys: keys, Base: base, EmailVerification: emailVerification, TrustedProxies: cfg.TrustedProxies, Metrics: metrics}), finish
+}
+
+// runMeter flushes svc's transfer meters until the function it returns is called,
+// which writes the last of them. ctx ending does not stop it: SIGTERM ends ctx,
+// and what a stream sends while the server drains is billed too.
+func runMeter(ctx context.Context, svc *objectstorage.Service) (finish func()) {
+	ctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		svc.RunMeter(ctx, objectstorage.TransferFlushInterval)
+	}()
+	return func() {
+		cancel()
+		<-done
+	}
 }
 
 // accessKeys reads the S3 access keys: the rows from repo, the secrets from
