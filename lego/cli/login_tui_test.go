@@ -138,8 +138,14 @@ func TestInteractiveCommandLogsInBeforeItsTUI(t *testing.T) {
 			t.Errorf("the login before the TUI lacks %q:\n%q", want, login)
 		}
 	}
-	if strings.Contains(output, "Render Dashboard") {
-		t.Errorf("the login names the Render Dashboard:\n%q", output)
+	if strings.Contains(login, "Render Dashboard") {
+		t.Errorf("the login names the Render Dashboard:\n%q", login)
+	}
+	// Upstream's LoginView holds its prompt, still without a URL, until its own
+	// check answers, and a busy machine draws that frame. A prompt with the code
+	// is a login the TUI asks for.
+	if tui := output[len(login):]; strings.Contains(tui, code) {
+		t.Errorf("the TUI shows a login of its own:\n%q", tui)
 	}
 	if n := grants.Load(); n != 1 {
 		t.Errorf("bex asked for %d device grants, want 1: the TUI asked for a second login:\n%q", n, output)
