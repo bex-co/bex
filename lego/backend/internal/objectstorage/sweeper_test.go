@@ -117,6 +117,7 @@ func newSweepEnv(t *testing.T, name string, wrap ...func(objectstorage.Region, o
 	t.Cleanup(func() {
 		bg := context.Background()
 		_, _ = pool.Exec(bg, `DELETE FROM object_storage_usage WHERE workspace_id=$1`, tenant.ID)
+		_, _ = pool.Exec(bg, `DELETE FROM object_storage_writes WHERE workspace_id=$1`, tenant.ID)
 		_, _ = pool.Exec(bg, `DELETE FROM object_multipart_uploads WHERE workspace_id=$1`, tenant.ID)
 		_, _ = pool.Exec(bg, `DELETE FROM object_buckets WHERE workspace_id=$1`, tenant.ID)
 		_, _ = pool.Exec(bg, `DELETE FROM object_storage_purged_workspaces WHERE workspace_id=$1`, tenant.ID)

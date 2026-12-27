@@ -84,7 +84,7 @@ func (r *poolRepo) ListObjectStorageUsage(_ context.Context, ws string) ([]store
 	return []store.ObjectStorageUsage{{BucketID: r.buckets[ws], WorkspaceID: ws, Region: string(objectstorage.Oregon), Objects: r.objects[ws], ObservedAt: at}}, nil
 }
 
-func (r *poolRepo) RecordObjectStorageObservation(ctx context.Context, ws, _ string, _ []store.ObjectStorageUsage, at time.Time) error {
+func (r *poolRepo) RecordObjectStorageObservation(ctx context.Context, ws, _ string, _ []store.ObjectStorageUsage, _, _ int64, at time.Time) error {
 	if err := ctx.Err(); err != nil { // the real write fails on a dead context too
 		return err
 	}

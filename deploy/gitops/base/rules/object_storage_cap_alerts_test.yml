@@ -1,0 +1,36 @@
+# promtool unit tests for ObjectStorageRegionOverCap (docs/ADR112-object-storage.md
+# D8): the fullest region of any workspace as a share of its storage cap, which every
+# bex-api replica reads from the same rows.
+# Run: promtool test rules object_storage_cap_alerts_test.yml (alerting_rules.yml alongside).
+rule_files:
+- alerting_rules.yml
+evaluation_interval: 1m
+tests:
+- name: a region past 110% of its cap warns after fifteen minutes
+  interval: 1m
+  input_series:
+  - series: bex_usage_object_storage_largest_region_cap_ratio{job="bex-api",instance="api-1"}
+    values: 0.4x10 1.25x60
+  - series: bex_usage_object_storage_largest_region_cap_ratio{job="bex-api",instance="api-2"}
+    values: 0.4x10 1.25x60
+  alert_rule_test:
+  - eval_time: 20m
+    alertname: ObjectStorageRegionOverCap
+    exp_alerts: []
+  - eval_time: 40m
+    alertname: ObjectStorageRegionOverCap
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+      exp_annotations:
+        summary: A workspace stores 125% of its object storage cap in one region
+        description: "The object storage sweep found more than 110% of the 100 GB cap under one workspace in one region (ADR112 D8). The quota gate refuses its uploads until it is back under the cap, but nothing removes what is stored. Object storage: fullest region against its cap on the Billing and metering dashboard shows since when; the runbook has the query that names the workspace. Runbook: docs/runbooks/object-storage-sweep.md"
+- name: a region a little past its cap stays quiet
+  interval: 1m
+  input_series:
+  - series: bex_usage_object_storage_largest_region_cap_ratio{job="bex-api",instance="api-1"}
+    values: 1.1x120
+  alert_rule_test:
+  - eval_time: 100m
+    alertname: ObjectStorageRegionOverCap
+    exp_alerts: []

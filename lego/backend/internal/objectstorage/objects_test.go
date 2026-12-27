@@ -26,6 +26,8 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -203,6 +205,77 @@ func TestMintPutIsRefusedAtTheQuota(t *testing.T) {
 	}
 	if _, err := e.Svc.MintPut(ctx, e.WS, objectstorage.Oregon, "k", 10); err != nil {
 		t.Fatalf("a put that exactly fits was refused: %v", err)
+	}
+}
+
+func TestMintPutCountsItsSizeAgainstTheCap(t *testing.T) {
+	e := newPGEnv(t, "objects-reserve")
+	ctx := context.Background()
+	const size = objectstorage.MaxObjectBytesPresigned
+	fits := int(objectstorage.MaxWorkspaceBytes / size)
+	for i := range fits {
+		if _, err := e.Svc.MintPut(ctx, e.WS, objectstorage.Oregon, fmt.Sprintf("k%d", i), size); err != nil {
+			t.Fatalf("mint %d of the %d that fit an empty region: %v", i+1, fits, err)
+		}
+	}
+	var q *objectstorage.QuotaError
+	if _, err := e.Svc.MintPut(ctx, e.WS, objectstorage.Oregon, "over", size); !errors.As(err, &q) || q.Resource != objectstorage.QuotaBytes {
+		t.Fatalf("mint %d of 5 GiB = %v, want a bytes QuotaError", fits+1, err)
+	}
+	// Another replica has only the database to know them by.
+	st, err := e.Svc.Store(objectstorage.Oregon)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := objectstorage.NewService(e.PG, map[objectstorage.Region]objectstorage.Store{objectstorage.Oregon: st})
+	if _, err := other.MintPut(ctx, e.WS, objectstorage.Oregon, "over", size); !errors.As(err, &q) {
+		t.Fatalf("the same mint on another replica = %v, want a QuotaError", err)
+	}
+	if bytes, objects := e.Svc.InflightForTest(e.WS, objectstorage.Oregon); bytes != 0 || objects != 0 {
+		t.Errorf("%d bytes in %d objects still held once the mints ended", bytes, objects)
+	}
+}
+
+func TestConcurrentMintsNeverSignPastTheCap(t *testing.T) {
+	e := newPGEnv(t, "objects-reserve-race")
+	const size = objectstorage.MaxObjectBytesPresigned
+	var signed atomic.Int64
+	var wg sync.WaitGroup
+	for i := range objectstorage.MintBurst {
+		wg.Go(func() {
+			if _, err := e.Svc.MintPut(context.Background(), e.WS, objectstorage.Oregon, fmt.Sprintf("k%d", i), size); err == nil {
+				signed.Add(size)
+			}
+		})
+	}
+	wg.Wait()
+	if n := signed.Load(); n == 0 || n > objectstorage.MaxWorkspaceBytes {
+		t.Fatalf("%d mints at once signed %d bytes, want some and at most the cap of %d", objectstorage.MintBurst, n, objectstorage.MaxWorkspaceBytes)
+	}
+}
+
+// uncounted is a store whose write-through counter cannot be written.
+type uncounted struct{ *store.PGStore }
+
+var errCounterAway = errors.New("the counter is away")
+
+func (uncounted) AddObjectStorageWrite(context.Context, string, string, int64, int64) error {
+	return errCounterAway
+}
+
+func TestMintPutIsRefusedWhenItsSizeCannotBeCounted(t *testing.T) {
+	e := newPGEnv(t, "objects-uncounted")
+	st, err := e.Svc.Store(objectstorage.Oregon)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := objectstorage.NewService(uncounted{e.PG}, map[objectstorage.Region]objectstorage.Store{objectstorage.Oregon: st})
+	put, err := svc.MintPut(context.Background(), e.WS, objectstorage.Oregon, "k", 10)
+	if !errors.Is(err, errCounterAway) || put.URL != "" {
+		t.Fatalf("a mint that could not be counted = %+v, %v; want no URL and the counter's error", put, err)
+	}
+	if bytes, objects := svc.InflightForTest(e.WS, objectstorage.Oregon); bytes != 0 || objects != 0 {
+		t.Errorf("a refused mint still holds %d bytes in %d objects", bytes, objects)
 	}
 }
 

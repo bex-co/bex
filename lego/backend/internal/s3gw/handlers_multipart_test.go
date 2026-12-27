@@ -170,8 +170,6 @@ func TestAMultipartUploadRoundTripsInPartsAndTheObjectIsByteIdentical(t *testing
 		}
 	}
 	// What completed counts against the cap before the next sweep, as a put does.
-	b, _ := p.Svc.GetBucket(context.Background(), p.ws, "mpu")
-	p.observeUsage(objectstorage.Oregon, b.ID, 0, 0, time.Now().Add(-time.Hour))
 	if bytesWritten, objects, _ := p.PG.ObjectStorageWriteTotals(context.Background(), p.ws, "oregon"); bytesWritten < int64(len(want)) || objects < 1 {
 		t.Errorf("the write-through counter holds %d bytes in %d objects, want at least the %d the upload completed", bytesWritten, objects, len(want))
 	}

@@ -8563,6 +8563,36 @@ dashboards:
               ]
             },
             {
+             "id": 29,
+             "type": "timeseries",
+             "title": "Object storage: fullest region against its cap",
+             "description": "The most bytes any workspace stored in one region when the sweep last listed it, as a share of the 100 GB cap (ADR112 D8). The quota gate refuses uploads at 100%; writes in flight can pass it a little. The red line is ObjectStorageRegionOverCap (110%, 15 m). It moves only when a region is listed: hourly for a small one, up to 72 hours apart for a large one. The query that names the workspace is in docs/runbooks/object-storage-sweep.md.",
+             "gridPos": { "h": 9, "w": 8, "x": 8, "y": 72 },
+             "datasource": { "type": "prometheus", "uid": "prometheus" },
+             "fieldConfig": {
+               "defaults": {
+                 "unit": "percentunit",
+                 "min": 0,
+                 "custom": { "thresholdsStyle": { "mode": "line" } },
+                 "thresholds": {
+                   "mode": "absolute",
+                   "steps": [
+                      { "color": "green", "value": null },
+                      { "color": "red", "value": 1.1 }
+                    ]
+                  }
+                },
+               "overrides": []
+              },
+             "targets": [
+                {
+                 "refId": "A",
+                 "expr": "max(bex_usage_object_storage_largest_region_cap_ratio)",
+                 "legendFormat": "fullest region"
+                }
+              ]
+            },
+            {
              "id": 19,
              "type": "timeseries",
              "title": "S3 requests by code",

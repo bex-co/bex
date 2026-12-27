@@ -41,11 +41,11 @@ const (
 )
 
 // monthlyListingBytes is what listing a region of the given size costs in a
-// month at the gap the sweep leaves between listings: the most listings its gap
+// month at the gap the sweep leaves between listings: the most listings the gap
 // allows, each reading SweepKeyBytes per object. It is an upper bound, since a
 // listing comes at the first pass after the gap, not at the gap.
-func monthlyListingBytes(sw *Sweeper, objects int64) float64 {
-	return float64(month) / float64(sw.regionGap(objects)) * float64(objects*SweepKeyBytes)
+func monthlyListingBytes(gap time.Duration, objects int64) float64 {
+	return float64(month) / float64(gap) * float64(objects*SweepKeyBytes)
 }
 
 func TestListResponseBytesMatchesWasabi(t *testing.T) {
@@ -125,7 +125,8 @@ func TestPlannedScaleStaysInsideTheListingBudget(t *testing.T) {
 
 	// ADR112 D8: the planned scale is two hundred workspace regions at the hourly
 	// ceiling (the worst the small ones cost), five of 100,000 objects and one at
-	// the cap.
+	// the cap. Each is always full by what bex counts, so it is listed whenever the
+	// early gap allows.
 	planned := []struct {
 		regions int
 		objects int64
@@ -136,7 +137,7 @@ func TestPlannedScaleStaysInsideTheListingBudget(t *testing.T) {
 	}
 	var total float64
 	for _, p := range planned {
-		cost := float64(p.regions) * monthlyListingBytes(sw, p.objects)
+		cost := float64(p.regions) * monthlyListingBytes(sw.earlyGap(p.objects), p.objects)
 		t.Logf("%d region(s) of %d objects: %.2f GB a month", p.regions, p.objects, cost/1e9)
 		total += cost
 	}
@@ -157,15 +158,28 @@ func TestPlannedScaleStaysInsideTheListingBudget(t *testing.T) {
 	// What a small region costs is the same however small the cap of its band:
 	// no size from one object to the point where the ceiling starts costs more
 	// than the hourly ceiling does.
-	worst := monthlyListingBytes(sw, SweepHourlyObjects)
+	worst := monthlyListingBytes(sw.regionGap(SweepHourlyObjects), SweepHourlyObjects)
 	for n := int64(1); n <= 71*SweepHourlyObjects+1; n++ {
-		if c := monthlyListingBytes(sw, n); c > worst {
+		if c := monthlyListingBytes(sw.regionGap(n), n); c > worst {
 			t.Fatalf("a region of %d objects costs %.2f MB a month, more than the hourly ceiling's %.2f MB", n, c/1e6, worst/1e6)
 		}
 	}
 	// Past it the cost grows with the objects, ten full listings a month.
-	if c := monthlyListingBytes(sw, MaxWorkspaceObjects); c > 3e9 {
+	if c := monthlyListingBytes(sw.regionGap(MaxWorkspaceObjects), MaxWorkspaceObjects); c > 3e9 {
 		t.Errorf("a region at the object cap costs %.2f GB a month, want at most 3 GB", c/1e9)
+	}
+}
+
+func TestARegionListedEarlyCostsABoundedShareOfTheBudget(t *testing.T) {
+	sw := NewSweeper(nil, nil)
+	for n := int64(1); n <= MaxSweepListedObjects; n += 13 {
+		early, gap := sw.earlyGap(n), sw.regionGap(n)
+		if early > gap {
+			t.Fatalf("a full region of %d objects waits %s, longer than the ordinary %s", n, early, gap)
+		}
+		if c := monthlyListingBytes(early, n); early < gap && c > 600e6 {
+			t.Fatalf("listing a region of %d objects every %s costs %.0f MB a month, want at most 600 MB", n, early, c/1e6)
+		}
 	}
 }
 

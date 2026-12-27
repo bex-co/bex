@@ -290,6 +290,7 @@ func (e *pgEnv) cleanup(t *testing.T, workspaceID string) {
 	t.Helper()
 	t.Cleanup(func() {
 		_, _ = e.Pool.Exec(context.Background(), `DELETE FROM object_storage_usage WHERE workspace_id=$1`, workspaceID)
+		_, _ = e.Pool.Exec(context.Background(), `DELETE FROM object_storage_writes WHERE workspace_id=$1`, workspaceID)
 		_, _ = e.Pool.Exec(context.Background(), `DELETE FROM object_buckets WHERE workspace_id=$1`, workspaceID)
 	})
 }

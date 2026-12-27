@@ -50,6 +50,7 @@ func objectBucketStore(t *testing.T, name string) (*PGStore, string) {
 	t.Cleanup(func() {
 		ctx := context.Background()
 		_, _ = pool.Exec(ctx, `DELETE FROM object_storage_usage WHERE workspace_id=$1`, tenant.ID)
+		_, _ = pool.Exec(ctx, `DELETE FROM object_storage_writes WHERE workspace_id=$1`, tenant.ID)
 		_, _ = pool.Exec(ctx, `DELETE FROM object_buckets WHERE workspace_id=$1`, tenant.ID)
 	})
 	return s, tenant.ID

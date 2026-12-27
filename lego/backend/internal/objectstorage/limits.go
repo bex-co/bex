@@ -46,10 +46,8 @@ const (
 	MaxConcurrentStreamsPerReplica = 64
 
 	// MintBurst and MintPerSecond are a workspace's token bucket for minting
-	// presigned URLs. On Contract A the bytes bypass bex-api, so the gate sees
-	// only the size a caller says it will upload; this rate bounds how far
-	// uploads can overshoot a cap between two sweeps (ADR112 D8). ADR112 gives
-	// no value; this is bex's own.
+	// presigned URLs, each of which is a few database reads and, for a download,
+	// a HEAD at Wasabi (ADR112 D8). ADR112 gives no value; this is bex's own.
 	MintBurst     = 30
 	MintPerSecond = 5
 

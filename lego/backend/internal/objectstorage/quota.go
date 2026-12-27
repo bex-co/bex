@@ -72,12 +72,11 @@ func CheckObjectSize(size, max int64) error {
 }
 
 // Gate is the write-time quota check (ADR112 D8). It adds the size of the write
-// to the last usage the hourly sweep observed for the workspace in region and
-// refuses a write that would pass a cap. It does not reserve anything: the
-// sweep's reading is up to an hour old, so the overshoot is bounded by the
-// mint rate limit on Contract A and by the concurrent streams times the
-// per-object cap on the S3 surface. A put over an existing key counts as a new
-// object, which errs on the safe side.
+// to the last usage the sweep observed for the workspace in region, up to 72
+// hours old for a large one (regionGap), and to what bex has counted since
+// (pendingUsage), and refuses a write that would pass a cap. It reserves nothing
+// itself: every write goes through GateAndReserve. A put over an existing key
+// counts as a new object, which errs on the safe side.
 func (s *Service) Gate(ctx context.Context, workspaceID string, region Region, addBytes int64) error {
 	if !s.Enabled() {
 		return ErrNotConfigured

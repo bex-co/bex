@@ -2,7 +2,7 @@
 
 **What it is:** every `bex-api` replica runs the hourly object storage sweep (`lego/backend/internal/objectstorage/sweeper.go`, [ADR112 § D8](../ADR112-object-storage.md#d8--usage-quotas-and-billing-the-bucket-is-the-truth-the-gate-is-at-write-v1-is-a-shadow-meter)): it lists each workspace's prefix in Wasabi, writes the per-bucket usage, runs the lifecycle rules ([D5](../ADR112-object-storage.md#d5--lifecycle-rules-run-in-the-sweep)), purges deleted workspaces and feeds the shadow storage meter. A replica's pass runs on its own hourly tick, and the Postgres advisory lock `object-storage-sweep` keeps two passes from overlapping. A pass has 50 minutes (`sweepPassTimeout`) and never outlives its hour; the next pass starts with the workspaces it did not reach. Board: `w21/096`.
 
-Since w21/095 a region is listed again only after a gap of an hour per 100 objects it held (at least 45 minutes, at most 71 hours 45 minutes), because Wasabi counts what a listing reads as egress. A pass can therefore do almost nothing (`3 fresh`) and take a second, and that is healthy. Both alerts read how a pass **ended**, never how much work it did.
+Since w21/095 a region is listed again only after a gap of an hour per 100 objects it held (at least 45 minutes, at most 71 hours 45 minutes), because Wasabi counts what a listing reads as egress. A region that refuses uploads only for what bex has counted since that listing waits an hour per 2,500 objects instead, so one of up to 2,500 is listed on the next pass. A pass can therefore do almost nothing (`3 fresh`) and take a second, and that is healthy. Both alerts read how a pass **ended**, never how much work it did.
 
 ## The two alerts
 
@@ -62,5 +62,21 @@ Raise it only when the cut-off is explained by many slow workspaces (the sum of 
 
 - The next pass line reads `0 failed, 0 not reached`, and "age of the last complete pass" drops to minutes.
 - `ObjectStorageSweepStale` resolves at the next complete pass. `ObjectStorageSweepCutOff` is a count over three hours and resolves once fewer than two cut-offs remain in that window.
+
+## A region past its cap (ObjectStorageRegionOverCap)
+
+This one is about what a listing found, not about the sweep's health: a workspace stores more than 110% of the 100 GB cap in one region. The gate refuses its uploads (`429` on Render's routes, `403 QuotaExceeded` on S3) from the listing that found it, but nothing removes what is stored. Name the workspace on the primary, as above:
+
+```bash
+kubectl -n bex-system exec "$primary" -c postgres -- psql -U postgres -d bex -c "
+SELECT u.workspace_id, u.region, sum(u.bytes) / 1e9 AS stored_gb, sum(u.objects) AS objects, min(u.observed_at) AS listed_at,
+       (SELECT w.bytes / 1e9 FROM object_storage_writes w WHERE (w.workspace_id, w.region) = (u.workspace_id, u.region)) AS counted_since_gb,
+       EXISTS (SELECT 1 FROM tenants t WHERE t.id = u.workspace_id) AS live
+FROM object_storage_usage u GROUP BY 1, 2 HAVING sum(u.bytes) > 110e9 ORDER BY 3 DESC;"
+```
+
+- **`live` is false:** the workspace is deleted and its purge has not finished. Read the pass line for why.
+- **`stored_gb` stays where it is from one listing to the next:** the gate holds. The workspace has to delete objects to upload again; tell its owner.
+- **`stored_gb` grows from one listing to the next:** uploads that were under way at the first listing can explain it once. After that, something stores objects the gate does not count, which is a bug in the gate: find the surface that wrote them (the audit log has every upload URL and every S3 write).
 
 `ObjectStorageSweepListingHigh` (what the sweep's listings read, against its 10 GB a month budget) is a different signal with its own steps in ADR112 D8; the kill switch for public reads is [objectgw-kill-switch.md](objectgw-kill-switch.md).

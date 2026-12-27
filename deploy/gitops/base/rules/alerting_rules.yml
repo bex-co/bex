@@ -3003,6 +3003,22 @@ groups:
           summary: "Object downloads are missing from the access log's count"
           description: "bex-api could not read some of what Wasabi's access logs say about presigned object downloads, so those downloads are not billed. Object downloads: access log records on the Billing and metering dashboard says which kind it is. Runbook: docs/runbooks/object-storage-downloads.md"
 
+      # ADR112 D8: the storage cap holds. The quota gate works from readings, the
+      # last listing and what bex counted since, so writes in flight can take a
+      # region a little past its 100 GB; 10% over is more than that. The gauge is
+      # the fullest region of all workspaces, read from the sweep's usage rows by
+      # every replica, so it moves when a region is listed. It names no workspace
+      # (ADR010's series budget); the runbook has the query that does.
+      - alert: ObjectStorageRegionOverCap
+        expr: |
+          max(bex_usage_object_storage_largest_region_cap_ratio) > 1.1
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "A workspace stores {{ $value | humanizePercentage }} of its object storage cap in one region"
+          description: "The object storage sweep found more than 110% of the 100 GB cap under one workspace in one region (ADR112 D8). The quota gate refuses its uploads until it is back under the cap, but nothing removes what is stored. Object storage: fullest region against its cap on the Billing and metering dashboard shows since when; the runbook has the query that names the workspace. Runbook: docs/runbooks/object-storage-sweep.md"
+
       # w6/m1002 t005: the log stream forwarder (docs/ADR129-telemetry-streams.md D9).
       # Its labels are bounded reasons, never a workspace (ADR010's series budget), so a
       # customer's down destination is a count here and a log line there. A single

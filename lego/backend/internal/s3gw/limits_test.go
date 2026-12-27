@@ -55,10 +55,16 @@ func (p *pgRig) stores() map[objectstorage.Region]objectstorage.Store {
 }
 
 // observeUsage records the sweep's observation of a region: bytes and objects in total, at t.
+// It takes over everything counted so far, as a listing that starts now does.
 func (p *pgRig) observeUsage(region objectstorage.Region, bucketID string, bytes, objects int64, at time.Time) {
 	p.t.Helper()
-	err := p.PG.RecordObjectStorageObservation(context.Background(), p.ws, string(region),
-		[]store.ObjectStorageUsage{{BucketID: bucketID, WorkspaceID: p.ws, Region: string(region), Bytes: bytes, Objects: objects, ObservedAt: at}}, at)
+	countedBytes, countedObjects, err := p.PG.ObjectStorageWriteTotals(context.Background(), p.ws, string(region))
+	if err != nil {
+		p.t.Fatal(err)
+	}
+	err = p.PG.RecordObjectStorageObservation(context.Background(), p.ws, string(region),
+		[]store.ObjectStorageUsage{{BucketID: bucketID, WorkspaceID: p.ws, Region: string(region), Bytes: bytes, Objects: objects, ObservedAt: at}},
+		countedBytes, countedObjects, at)
 	if err != nil {
 		p.t.Fatal(err)
 	}

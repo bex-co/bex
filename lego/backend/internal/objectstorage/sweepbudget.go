@@ -42,6 +42,18 @@ const (
 	// SweepHourlyObjects objects it held.
 	SweepHourlyObjects int64 = 100
 
+	// SweepEarlyHourlyObjects takes the place of SweepHourlyObjects for a region
+	// whose quota gate is shut by what bex has counted since its last observation
+	// (regionDue): a deleted object, an overwritten one and an upload URL nobody
+	// used give their room back only when the region is listed. So one of up to
+	// 2,500 objects is listed on the next pass, one of 10,000 after four hours,
+	// and from about 180,000 the ordinary 72 hours are the shorter wait. A few
+	// hours for those too would not fit SweepMonthlyBudgetBytes: a million
+	// objects is 250 MB a listing, so every six hours is 30 GB a month. Listing a
+	// region early whenever it may be adds up to at most 600 MB a month, and the
+	// planned scale stays inside the budget with every region of it always full.
+	SweepEarlyHourlyObjects int64 = 2_500
+
 	// SweepMaxInterval is the longest a region goes unlisted, whatever its size:
 	// the age of the usage the quota gate, `bucket info`, the storage meter and
 	// the lifecycle rules (D5) work from is at most this plus one pass. It is
@@ -93,12 +105,22 @@ func listResponseBytes(prefix string, objects []ObjectInfo) int64 {
 // tests ask; a zero HourlyObjects or MaxGap leaves the scaling or the ceiling
 // off.
 func (sw *Sweeper) regionGap(objects int64) time.Duration {
+	return sw.gapAt(objects, sw.HourlyObjects)
+}
+
+// earlyGap is regionGap for a region whose quota gate is shut by what bex has
+// counted since its last observation.
+func (sw *Sweeper) earlyGap(objects int64) time.Duration {
+	return sw.gapAt(objects, sw.EarlyHourlyObjects)
+}
+
+func (sw *Sweeper) gapAt(objects, hourly int64) time.Duration {
 	if sw.MinGap <= 0 {
 		return 0
 	}
 	gap := sw.MinGap
-	if sw.HourlyObjects > 0 && objects > sw.HourlyObjects {
-		gap += time.Duration((objects-1)/sw.HourlyObjects) * SweepInterval
+	if hourly > 0 && objects > hourly {
+		gap += time.Duration((objects-1)/hourly) * SweepInterval
 	}
 	if sw.MaxGap > 0 {
 		gap = min(gap, sw.MaxGap)

@@ -38,7 +38,8 @@ import (
 // rows, it lists the workspace's prefix, <tea-id>/, in each region whose last
 // observation is older than its gap (a small region every pass, a large one every
 // few hours at most every 72: Wasabi counts what a listing reads as egress,
-// sweepbudget.go), and from that listing
+// sweepbudget.go; sooner when what bex counted since fills the region), and from
+// that listing
 //
 //   - attributes bytes and objects to a bucket by the second path segment and
 //     records them in object_storage_usage, which the quota gate, `bucket info`
@@ -128,7 +129,7 @@ type SweepRepository interface {
 	ListObjectStorageWorkspaces(ctx context.Context) ([]store.ObjectStorageWorkspace, error)
 	ListObjectBuckets(ctx context.Context, workspaceID string) ([]store.ObjectBucket, error)
 	ListObjectStorageUsage(ctx context.Context, workspaceID string) ([]store.ObjectStorageUsage, error)
-	RecordObjectStorageObservation(ctx context.Context, workspaceID, region string, observed []store.ObjectStorageUsage, at time.Time) error
+	RecordObjectStorageObservation(ctx context.Context, workspaceID, region string, observed []store.ObjectStorageUsage, countedBytes, countedObjects int64, at time.Time) error
 	ListPurgedObjectStorageWorkspaces(ctx context.Context, limit int) ([]string, error)
 	MarkPurgedObjectStorageWorkspaceChecked(ctx context.Context, workspaceID string, at time.Time) error
 }
@@ -163,6 +164,9 @@ type Sweeper struct {
 	// (sweepbudget.go). Zero turns the scaling or the ceiling off.
 	HourlyObjects int64
 	MaxGap        time.Duration
+	// EarlyHourlyObjects takes HourlyObjects' place for a region that what bex has
+	// counted since its last observation has filled (regionDue).
+	EarlyHourlyObjects int64
 	// RegionTimeout bounds one workspace in one region; PassTimeout the pass.
 	RegionTimeout, PassTimeout time.Duration
 	// Workers is how many workspaces a pass sweeps at once; below one it is one.
@@ -188,7 +192,7 @@ func NewSweeper(svc *Service, repo SweepRepository) *Sweeper {
 	return &Sweeper{
 		svc: svc, repo: repo,
 		LifecycleCap: MaxLifecycleDeletesPerRule, MinGap: sweepMinGap,
-		HourlyObjects: SweepHourlyObjects, MaxGap: SweepMaxInterval - (SweepInterval - sweepMinGap),
+		HourlyObjects: SweepHourlyObjects, EarlyHourlyObjects: SweepEarlyHourlyObjects, MaxGap: SweepMaxInterval - (SweepInterval - sweepMinGap),
 		RegionTimeout: sweepRegionTimeout, PassTimeout: sweepPassTimeout, Workers: sweepWorkers, MaxListed: int(MaxSweepListedObjects),
 		PurgedChecks: MaxPurgedPrefixChecks, Now: time.Now, Logf: log.Printf,
 	}
@@ -450,7 +454,8 @@ func (sw *Sweeper) PurgeWorkspace(ctx context.Context, workspaceID string) error
 // for a small one, longer for one that held many objects: regionGap) was swept
 // by another replica or not long enough ago, and is left alone. Wasabi counts
 // what a listing reads as egress, so the wait is what keeps a large region's
-// listings inside the account's free allowance (sweepbudget.go).
+// listings inside the account's free allowance (sweepbudget.go). A region that
+// refuses uploads only for what bex counted since waits less (regionDue).
 func (sw *Sweeper) SweepWorkspace(ctx context.Context, workspaceID string) (listed bool, err error) {
 	buckets, err := sw.repo.ListObjectBuckets(ctx, workspaceID)
 	if err != nil {
@@ -485,8 +490,14 @@ func (sw *Sweeper) SweepWorkspace(ctx context.Context, workspaceID string) (list
 		if len(inRegion) == 0 && !hasUsage {
 			continue // nothing of this workspace was ever recorded here
 		}
-		if hasUsage && sw.Now().Sub(lastSeen) < sw.regionGap(objects) {
-			continue
+		if hasUsage {
+			due, err := sw.regionDue(ctx, workspaceID, region, objects, sw.Now().Sub(lastSeen))
+			if err != nil {
+				errs = append(errs, fmt.Errorf("%s: %w", region, err))
+			}
+			if !due {
+				continue
+			}
 		}
 		listed = true
 		if err := sw.sweepRegion(ctx, workspaceID, region, st, inRegion); err != nil {
@@ -494,6 +505,30 @@ func (sw *Sweeper) SweepWorkspace(ctx context.Context, workspaceID string) (list
 		}
 	}
 	return listed, errors.Join(errs...)
+}
+
+// regionDue reports whether a region is listed again, age after an observation
+// that counted objects objects: once its gap has passed, or already after the
+// shorter early gap when what bex has counted since leaves no room for an upload
+// of the largest size. Some of that count may be uploads that never came or
+// replaced an object, and only a listing tells.
+func (sw *Sweeper) regionDue(ctx context.Context, workspaceID string, region Region, objects int64, age time.Duration) (bool, error) {
+	if age >= sw.regionGap(objects) {
+		return true, nil
+	}
+	if age < sw.earlyGap(objects) {
+		return false, nil
+	}
+	countedBytes, countedObjects, err := sw.svc.countedWrites(ctx, workspaceID, region)
+	if err != nil || countedBytes == 0 && countedObjects == 0 {
+		return false, err
+	}
+	err = sw.svc.Gate(ctx, workspaceID, region, MaxObjectBytesPresigned)
+	var full *QuotaError
+	if errors.As(err, &full) {
+		return true, nil
+	}
+	return false, err
 }
 
 // regionObservation is what the usage rows of a region say: when it was last
@@ -523,7 +558,13 @@ type bucketTally struct{ bytes, objects int64 }
 func (sw *Sweeper) sweepRegion(ctx context.Context, workspaceID string, region Region, st Store, buckets []store.ObjectBucket) error {
 	ctx, cancel := context.WithTimeout(ctx, sw.RegionTimeout)
 	defer cancel()
+	// The observation is of this moment: what bex counted up to it is in the
+	// listing, and what it counts from here on may not be.
 	now := sw.Now()
+	countedBytes, countedObjects, err := sw.svc.countedWrites(ctx, workspaceID, region)
+	if err != nil {
+		return err
+	}
 	type bucketRules struct {
 		tally bucketTally
 		rules *sweepLifecycle
@@ -594,7 +635,7 @@ func (sw *Sweeper) sweepRegion(ctx context.Context, workspaceID string, region R
 	for i := range observed {
 		observed[i].WorkspaceID, observed[i].Region = workspaceID, string(region)
 	}
-	return sw.repo.RecordObjectStorageObservation(ctx, workspaceID, string(region), observed, sw.Now())
+	return sw.repo.RecordObjectStorageObservation(ctx, workspaceID, string(region), observed, countedBytes, countedObjects, now)
 }
 
 // deleteObjects deletes the listed objects in one request and returns the keys

@@ -27,14 +27,15 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/store"
 )
 
-// The S3 surface's quota accounting (ADR112 D8). bex sees the length of an S3 put first
-// and its bytes after, so the gate is the last observation of the region plus what bex
-// has itself written since (a write-through counter shared by every replica), plus what
-// this replica has in flight, plus the unfinished multipart bytes, plus the new write.
-// Deletes and overwrites free quota only at the next observation (up to 72 hours for a
-// large region): a `sync --delete` that frees space and refills it inside that window is
-// refused. Counting them incrementally, which bex can now do for what passes through it,
-// is ADR112 D10.
+// The quota accounting of both surfaces (ADR112 D8). The gate is the last observation of
+// the region plus what bex has counted since (a write-through counter shared by every
+// replica), plus what this replica has in flight, plus the unfinished multipart bytes,
+// plus the new write. bex sees the length of an S3 put first and its bytes after, so it
+// counts the put once it is stored. It never sees the bytes of a presigned upload, so it
+// counts the size when it signs the URL. Deletes, overwrites and URLs nobody used free
+// quota only at the next observation, which comes early for a region the counter has
+// filled (regionDue). Counting deletes incrementally, which bex can now do for what
+// passes through it, is ADR112 D10.
 
 // WriteCounter is the write-through counter's store. *store.PGStore implements it; a
 // repository without it leaves the gate on the last observation alone.
@@ -95,10 +96,11 @@ func gateShard(workspaceID string) int {
 	return int(h.Sum32() % gateShards)
 }
 
-// GateAndReserve is Gate for a stream bex is about to take: it refuses a write that
-// would pass a cap and, when it does not, holds the write's declared length against the
-// workspace's region until release is called, so a second put on this replica sees it.
-// One at a time: the check and the reservation must not interleave.
+// GateAndReserve is Gate for a stream bex is about to take or a URL it is about to sign:
+// it refuses a write that would pass a cap and, when it does not, holds the write's
+// declared length against the workspace's region until release is called, so a second
+// write on this replica sees it. One at a time: the check and the reservation must not
+// interleave.
 func (s *Service) GateAndReserve(ctx context.Context, workspaceID string, region Region, size int64) (release func(), err error) {
 	mu := &s.gateMu[gateShard(workspaceID)]
 	mu.Lock()
@@ -115,21 +117,36 @@ func (s *Service) GateAndReserve(ctx context.Context, workspaceID string, region
 // RecordWrite counts a completed write into the shared write-through counter. It never
 // fails the request: the object is stored, and the next observation corrects a miss.
 func (s *Service) RecordWrite(ctx context.Context, workspaceID string, region Region, bytes int64) {
-	wc, ok := s.repo.(WriteCounter)
-	if !ok {
-		return
-	}
-	if err := wc.AddObjectStorageWrite(context.WithoutCancel(ctx), workspaceID, string(region), bytes, 1); err != nil {
+	if err := s.countWrite(context.WithoutCancel(ctx), workspaceID, region, bytes); err != nil {
 		log.Printf("object storage: count a write of %d bytes into %s/%s: %v", bytes, workspaceID, region, err)
 	}
 }
 
+// countWrite adds one object of bytes to the shared write-through counter.
+func (s *Service) countWrite(ctx context.Context, workspaceID string, region Region, bytes int64) error {
+	wc, ok := s.repo.(WriteCounter)
+	if !ok {
+		return nil
+	}
+	return wc.AddObjectStorageWrite(ctx, workspaceID, string(region), bytes, 1)
+}
+
+// countedWrites reads the shared write-through counter.
+func (s *Service) countedWrites(ctx context.Context, workspaceID string, region Region) (bytes, objects int64, err error) {
+	wc, ok := s.repo.(WriteCounter)
+	if !ok {
+		return 0, 0, nil
+	}
+	if bytes, objects, err = wc.ObjectStorageWriteTotals(ctx, workspaceID, string(region)); err != nil {
+		return 0, 0, fmt.Errorf("read the write-through counter: %w", err)
+	}
+	return bytes, objects, nil
+}
+
 // pendingUsage is what the gate adds to the observation.
 func (s *Service) pendingUsage(ctx context.Context, workspaceID string, region Region) (bytes, objects int64, err error) {
-	if wc, ok := s.repo.(WriteCounter); ok {
-		if bytes, objects, err = wc.ObjectStorageWriteTotals(ctx, workspaceID, string(region)); err != nil {
-			return 0, 0, fmt.Errorf("read the write-through counter: %w", err)
-		}
+	if bytes, objects, err = s.countedWrites(ctx, workspaceID, region); err != nil {
+		return 0, 0, err
 	}
 	heldBytes, heldObjects := s.inflight.get(inflightKey(workspaceID, region))
 	bytes, objects = bytes+heldBytes, objects+heldObjects

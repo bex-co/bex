@@ -72,7 +72,9 @@ func CheckPut(key string, size int64) error {
 // MintPut returns a URL that uploads exactly size bytes to key in the
 // workspace's render-<region> bucket. It refuses a bad key, an object over the
 // 5 GiB cap, a mint over the workspace's rate and a write that would pass a
-// quota, before it creates or signs anything.
+// quota, before it creates or signs anything. The upload never passes through
+// bex, so its size counts against the quota from here, used or not, until the
+// sweep next lists the region; a mint that cannot be counted is refused.
 func (s *Service) MintPut(ctx context.Context, workspaceID string, region Region, key string, size int64) (PresignedURL, error) {
 	if !s.Enabled() {
 		return PresignedURL{}, ErrNotConfigured
@@ -87,9 +89,11 @@ func (s *Service) MintPut(ctx context.Context, workspaceID string, region Region
 	if err := s.AllowMint(workspaceID); err != nil {
 		return PresignedURL{}, err
 	}
-	if err := s.Gate(ctx, workspaceID, region, size); err != nil {
+	release, err := s.GateAndReserve(ctx, workspaceID, region, size)
+	if err != nil {
 		return PresignedURL{}, err
 	}
+	defer release()
 	wasabiKey, err := s.systemObjectKey(ctx, workspaceID, region, key)
 	if err != nil {
 		return PresignedURL{}, err
@@ -97,6 +101,9 @@ func (s *Service) MintPut(ctx context.Context, workspaceID string, region Region
 	url, err := st.PresignPut(ctx, wasabiKey, size, PresignTTL)
 	if err != nil {
 		return PresignedURL{}, fmt.Errorf("presign put: %w", err)
+	}
+	if err := s.countWrite(ctx, workspaceID, region, size); err != nil {
+		return PresignedURL{}, fmt.Errorf("count the upload: %w", err)
 	}
 	return PresignedURL{URL: url, ExpiresAt: time.Now().Add(PresignTTL).UTC(), MaxSizeBytes: size}, nil
 }

@@ -210,15 +210,21 @@ type priorObjectStorageUsage struct {
 // first observation of a key accrues nothing, so no time is invented before it.
 // The previous rows are locked, so two sweeps racing each other add each
 // interval once.
-func (s *PGStore) RecordObjectStorageObservation(ctx context.Context, workspaceID, region string, observed []ObjectStorageUsage, at time.Time) error {
+//
+// at is when the listing started, and countedBytes and countedObjects what
+// ObjectStorageWriteTotals said then. That much leaves the write-through counter,
+// since the listing saw it. What was counted while the listing ran stays: the
+// listing may have passed its key already.
+func (s *PGStore) RecordObjectStorageObservation(ctx context.Context, workspaceID, region string, observed []ObjectStorageUsage, countedBytes, countedObjects int64, at time.Time) error {
 	at = storageSecond(at)
 	return s.withTx(ctx, func(tx pgx.Tx) error {
 		prior, err := lockObjectStorageUsage(ctx, tx, workspaceID, region)
 		if err != nil {
 			return err
 		}
-		// What bex wrote before this listing started is in it (ADR112 D8).
-		if _, err := tx.Exec(ctx, `DELETE FROM object_storage_writes WHERE workspace_id = $1 AND region = $2 AND updated_at <= $3`, workspaceID, region, at); err != nil {
+		if _, err := tx.Exec(ctx, `
+			UPDATE object_storage_writes SET bytes = GREATEST(bytes - $3, 0), objects = GREATEST(objects - $4, 0)
+			WHERE workspace_id = $1 AND region = $2`, workspaceID, region, countedBytes, countedObjects); err != nil {
 			return err
 		}
 		accrued := map[time.Time]int64{}
@@ -432,9 +438,9 @@ func (s *PGStore) ObjectStorageEgressSince(ctx context.Context, since time.Time)
 	return total, err
 }
 
-// AddObjectStorageWrite counts a completed write (a put, a copy or a multipart
-// completion) of bytes and objects into a workspace's region, for the quota gate to
-// add to the sweep's last observation (ADR112 D8).
+// AddObjectStorageWrite counts a write (a completed put, copy or multipart upload, or
+// an upload URL when it is signed) of bytes and objects into a workspace's region, for
+// the quota gate to add to the sweep's last observation (ADR112 D8).
 func (s *PGStore) AddObjectStorageWrite(ctx context.Context, workspaceID, region string, bytes, objects int64) error {
 	_, err := s.Pool.Exec(ctx, `
 		INSERT INTO object_storage_writes (workspace_id, region, bytes, objects, updated_at)
@@ -446,13 +452,24 @@ func (s *PGStore) AddObjectStorageWrite(ctx context.Context, workspaceID, region
 	return err
 }
 
-// ObjectStorageWriteTotals is what bex has written into a workspace's region since the
-// sweep's last observation of it.
+// ObjectStorageWriteTotals is what AddObjectStorageWrite has counted into a workspace's
+// region that no observation of it has taken over.
 func (s *PGStore) ObjectStorageWriteTotals(ctx context.Context, workspaceID, region string) (bytes, objects int64, err error) {
 	err = s.Pool.QueryRow(ctx, `
 		SELECT COALESCE(sum(bytes), 0)::bigint, COALESCE(sum(objects), 0)::bigint
 		FROM object_storage_writes WHERE workspace_id = $1 AND region = $2`, workspaceID, region).Scan(&bytes, &objects)
 	return bytes, objects, err
+}
+
+// ObjectStorageLargestRegionBytes is the most bytes any workspace stored in one region
+// when the sweep last listed it. The quota is per workspace and region, so this is the
+// reading ObjectStorageRegionOverCap holds against it (ADR112 D8).
+func (s *PGStore) ObjectStorageLargestRegionBytes(ctx context.Context) (int64, error) {
+	var bytes int64
+	err := s.Pool.QueryRow(ctx, `
+		SELECT COALESCE(max(r.bytes), 0)::bigint
+		FROM (SELECT sum(bytes) AS bytes FROM object_storage_usage GROUP BY workspace_id, region) r`).Scan(&bytes)
+	return bytes, err
 }
 
 // ObjectStorageWorkspaceEgressSince is the bytes a workspace read out of object storage

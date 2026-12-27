@@ -603,8 +603,8 @@ func main() {
 		downloads.Exclusive = st
 		downloads.Metrics = objectstorage.NewDownloadMetrics(metricRegistry)
 		go downloads.Run(ctx, objectstorage.DownloadMeterInterval)
-		// The month-to-date egress gauge the egress alert reads (ADR112 D4).
-		go objectstorage.NewEgressMonitor(metricRegistry, st).Run(ctx, objectstorage.EgressGaugeInterval)
+		// The gauges the egress and storage cap alerts read (ADR112 D4, D8).
+		go objectstorage.NewUsageMonitor(metricRegistry, st).Run(ctx, objectstorage.UsageGaugeInterval)
 	}
 	// The Blueprint recovery sweep settles sync runs abandoned by process
 	// loss (w8/m37 t004). No-op unless the control-plane store is wired.

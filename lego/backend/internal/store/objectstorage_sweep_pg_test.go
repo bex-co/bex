@@ -123,7 +123,7 @@ func TestObjectStorageObservationAccruesGBSecondsAcrossHours(t *testing.T) {
 		for i := range rows {
 			rows[i].WorkspaceID, rows[i].Region = ws, "oregon"
 		}
-		if err := s.RecordObjectStorageObservation(ctx, ws, "oregon", rows, at); err != nil {
+		if err := s.RecordObjectStorageObservation(ctx, ws, "oregon", rows, 0, 0, at); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -182,7 +182,7 @@ func TestObjectStorageObservationCarriesTheRemainderBetweenSweeps(t *testing.T) 
 	// the right total is 3, where rounding each sweep down on its own gives 2.
 	for i := range 3 {
 		err := s.RecordObjectStorageObservation(ctx, ws, "oregon",
-			[]ObjectStorageUsage{{BucketID: bucket.ID, Bytes: 1_500_000_000, Objects: 1}}, t0.Add(time.Duration(i)*time.Second))
+			[]ObjectStorageUsage{{BucketID: bucket.ID, Bytes: 1_500_000_000, Objects: 1}}, 0, 0, t0.Add(time.Duration(i)*time.Second))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -204,7 +204,7 @@ func TestObjectStorageObservationDropsWhatItNoLongerSeesAndAccruesItsLastInterva
 		for i := range rows {
 			rows[i].WorkspaceID, rows[i].Region = ws, "oregon"
 		}
-		if err := s.RecordObjectStorageObservation(ctx, ws, "oregon", rows, at); err != nil {
+		if err := s.RecordObjectStorageObservation(ctx, ws, "oregon", rows, 0, 0, at); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -232,7 +232,7 @@ func TestObjectStorageObservationNeverAccruesBackwards(t *testing.T) {
 	observe := func(at time.Time) {
 		t.Helper()
 		err := s.RecordObjectStorageObservation(ctx, ws, "oregon",
-			[]ObjectStorageUsage{{BucketID: bucket.ID, WorkspaceID: ws, Region: "oregon", Bytes: 5_000_000_000, Objects: 1}}, at)
+			[]ObjectStorageUsage{{BucketID: bucket.ID, WorkspaceID: ws, Region: "oregon", Bytes: 5_000_000_000, Objects: 1}}, 0, 0, at)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -256,13 +256,79 @@ func TestObjectStorageObservationOfAGoneWorkspaceRecordsUsageRowsButNoMeter(t *t
 	t0 := time.Date(2026, 11, 10, 10, 0, 0, 0, time.UTC)
 	for _, at := range []time.Time{t0, t0.Add(time.Hour)} {
 		err := s.RecordObjectStorageObservation(ctx, ghost, "oregon",
-			[]ObjectStorageUsage{{BucketID: "obk-ghostbucket" + ghost, WorkspaceID: ghost, Region: "oregon", Bytes: 9_000_000_000, Objects: 1}}, at)
+			[]ObjectStorageUsage{{BucketID: "obk-ghostbucket" + ghost, WorkspaceID: ghost, Region: "oregon", Bytes: 9_000_000_000, Objects: 1}}, 0, 0, at)
 		if err != nil {
 			t.Fatalf("an observation of a deleted workspace failed on the usage_hourly foreign key: %v", err)
 		}
 	}
 	if total, rows := objectUsageKindTotal(t, s, ghost, UsageKindObjectStorageGBSeconds); total != 0 || rows != 0 {
 		t.Fatalf("a workspace with no tenant row accrued %d in %d rows", total, rows)
+	}
+}
+
+// An observation takes over what was counted when its listing started and leaves
+// the rest, whatever either clock says.
+func TestObjectStorageObservationLeavesWhatWasCountedSinceItsListingStarted(t *testing.T) {
+	s, ws := objectBucketStore(t, "objmeter-counter")
+	ctx := context.Background()
+	bucket := newObjectBucket(t, s, ws, "bucket-a", 10)
+	counted := func() [2]int64 {
+		t.Helper()
+		bytes, objects, err := s.ObjectStorageWriteTotals(ctx, ws, "oregon")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return [2]int64{bytes, objects}
+	}
+	for _, at := range []time.Time{time.Now().Add(-time.Hour), time.Now().Add(time.Hour)} {
+		if err := s.AddObjectStorageWrite(ctx, ws, "oregon", 500, 2); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.AddObjectStorageWrite(ctx, ws, "frankfurt", 9, 1); err != nil {
+			t.Fatal(err)
+		}
+		start := counted()
+		if err := s.AddObjectStorageWrite(ctx, ws, "oregon", 70, 1); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.RecordObjectStorageObservation(ctx, ws, "oregon", []ObjectStorageUsage{{BucketID: bucket.ID}}, start[0], start[1], at); err != nil {
+			t.Fatal(err)
+		}
+		if got, want := counted(), [2]int64{70, 1}; got != want {
+			t.Fatalf("after an observation stamped %s the counter holds %v, want %v", at, got, want)
+		}
+	}
+	if bytes, objects, err := s.ObjectStorageWriteTotals(ctx, ws, "frankfurt"); err != nil || bytes != 18 || objects != 2 {
+		t.Errorf("the other region's counter = %d bytes in %d objects, %v; want it untouched", bytes, objects, err)
+	}
+	// Taking the same amount over twice does not go below nothing.
+	for range 2 {
+		if err := s.RecordObjectStorageObservation(ctx, ws, "oregon", nil, 70, 1, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := counted(); got != [2]int64{} {
+		t.Errorf("the counter holds %v, want nothing", got)
+	}
+}
+
+func TestTheLargestRegionSumsAWorkspacesBucketsInOneRegion(t *testing.T) {
+	s, ws := objectBucketStore(t, "objmeter-largest")
+	ctx := context.Background()
+	a, b := newObjectBucket(t, s, ws, "bucket-a", 10), newObjectBucket(t, s, ws, "bucket-b", 10)
+	const huge = int64(1) << 60 // more than any other test's workspace stores
+	for _, u := range []ObjectStorageUsage{
+		{BucketID: a.ID, Region: "oregon", Bytes: huge},
+		{BucketID: b.ID, Region: "oregon", Bytes: 5},
+		{BucketID: "orphan:" + ws + ":frankfurt", Region: "frankfurt", Bytes: huge + 1},
+	} {
+		u.WorkspaceID, u.ObservedAt = ws, time.Now()
+		if err := s.UpsertObjectStorageUsage(ctx, u); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got, err := s.ObjectStorageLargestRegionBytes(ctx); err != nil || got != huge+5 {
+		t.Fatalf("the largest region = %d, %v; want %d", got, err, huge+5)
 	}
 }
 
