@@ -152,10 +152,10 @@ jobs:
         run: bash scripts/platform-deprecations-validate.sh
       - name: GitHub Actions SHA-pin + inventory guard
         run: bash scripts/github-actions-validate.sh
-      # w3/m472: no production credential in a curl command line, where ps
-      # shows it to every local user; HCLOUD_TOKEN goes to curl on stdin, and
-      # so do OAuth2 client secrets, the bearers minted from them and
-      # CLOUDFLARE_API_TOKEN (scripts/ops/lib/curl-auth.sh).
+      # w3/m472: no production credential in a curl or kubectl exec command
+      # line, where ps shows it to every local user; HCLOUD_TOKEN goes to curl
+      # on stdin, and so do OAuth2 client secrets, the bearers minted from them
+      # and CLOUDFLARE_API_TOKEN (scripts/ops/lib/curl-auth.sh).
       - name: Production credential argv guard
         run: bash scripts/secret-argv-validate.sh
       # A kind cluster's kubeconfig never lands in the user's ~/.kube/config,
@@ -243,6 +243,7 @@ jobs:
           scripts/ops/fetch-app-kubeconfig.test.sh
           scripts/ops/lib/ssh-hostkey.sh scripts/ops/lib/curl-auth.sh scripts/ops/curl-auth.test.sh scripts/ops/ssh-hostkey.test.sh
           scripts/secret-argv-validate.sh scripts/secret-argv-validate.test.sh
+          scripts/ops/auth-bootstrap-client.sh
           scripts/kind-kubeconfig-validate.sh scripts/kind-kubeconfig-validate.test.sh
           scripts/ops/wait-capi-rollout.sh scripts/ops/wait-capi-rollout.test.sh
           scripts/ops/primary-ip-headroom.sh scripts/ops/primary-ip-headroom.test.sh scripts/verify-substrate.sh

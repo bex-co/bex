@@ -10,9 +10,10 @@
 # is a tenant-created API key. Idempotent: re-running resets every client to
 # its intended grants without minting a public-client secret.
 #
-# The public clients are always upserted through the admin REST API (curl),
-# never the in-pod `hydra` CLI: they carry fields the CLI cannot express, and
-# `hydra update client` PUTs a full replacement that would silently wipe them.
+# Every client is upserted through the admin REST API (curl), never the in-pod
+# `hydra` CLI: curl reads each body on stdin, so no client secret is ever on a
+# command line, and the public clients carry fields the CLI cannot express,
+# which `hydra update client`, a full replacement, would silently wipe.
 #
 # Secrets come from .env (gitignored) or the environment (CI: GitHub Actions
 # secrets): BEX_BOOTSTRAP_CLIENT_SECRET is required, while
@@ -20,10 +21,10 @@
 # only their own client — when one is missing, that client is refused and the
 # rest are seeded normally. Values are never printed.
 #
-# Usage: scripts/ops/auth-bootstrap-client.sh          # kubectl exec into hydra pod
+# Usage: scripts/ops/auth-bootstrap-client.sh          # port-forward to service/hydra-admin
 #        HYDRA_ADMIN_URL=http://... scripts/...    # use an already-reachable admin URL
 #        BEX_AUTH_NAMESPACE=dev-3-auth scripts/...  # non-default auth namespace
-# Requires: kubectl, curl (for the port-forward fallback path).
+# Requires: curl, openssl, and kubectl unless HYDRA_ADMIN_URL is set.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
@@ -79,9 +80,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
-admin="${HYDRA_ADMIN_URL:-}"
-USE_EXEC=0
-REST_ADMIN="$admin"
+REST_ADMIN="${HYDRA_ADMIN_URL:-}"
 
 # start_port_forward: make the admin API REST-reachable at $REST_ADMIN via a
 # port-forward, with full diagnostic output captured. No-op when REST_ADMIN is
@@ -108,69 +107,6 @@ start_port_forward() {
   fi
 }
 
-if [ -z "$admin" ]; then
-  # Preferred path: kubectl exec into the Hydra pod and use the hydra CLI.
-  # This avoids the port-forward TCP tunnel entirely — the hydra binary reaches
-  # its own admin API at 127.0.0.1:4445 without needing a forwarded port.
-  HYDRA_POD=$(kubectl -n "$NS" get pod \
-    -l "app.kubernetes.io/name=hydra" \
-    --field-selector=status.phase=Running \
-    -o jsonpath='{.items[0].metadata.name}' 2>/dev/null | head -1)
-
-  if [ -n "$HYDRA_POD" ]; then
-    admin="http://127.0.0.1:4445"
-    USE_EXEC=1
-    echo "seeding client via kubectl exec into pod $HYDRA_POD"
-  else
-    start_port_forward
-    admin="$REST_ADMIN"
-  fi
-fi
-
-if [ "$USE_EXEC" = "1" ]; then
-  # Upsert via Hydra CLI inside the pod (update if exists, create if not).
-  exec_hydra() { kubectl -n "$NS" exec "$HYDRA_POD" -- hydra "$@"; }
-
-  if exec_hydra update client "$CLIENT_ID" \
-      --endpoint "$admin" \
-      --secret "$secret" \
-      --grant-type client_credentials \
-      --token-endpoint-auth-method client_secret_post \
-      --name "bex bootstrap (platform operator + CI)" > /dev/null 2>&1; then
-    echo "updated OAuth2 client $CLIENT_ID"
-  else
-    exec_hydra create client \
-      --endpoint "$admin" \
-      --id "$CLIENT_ID" \
-      --secret "$secret" \
-      --grant-type client_credentials \
-      --token-endpoint-auth-method client_secret_post \
-      --name "bex bootstrap (platform operator + CI)" > /dev/null
-    echo "created OAuth2 client $CLIENT_ID"
-  fi
-
-else
-  # Port-forward path: use curl.
-  body="$(printf '{"client_id":"%s","client_name":"bex bootstrap (platform operator + CI)","client_secret":"%s","grant_types":["client_credentials"],"token_endpoint_auth_method":"client_secret_post"}' "$CLIENT_ID" "$secret")"
-
-  # Upsert: PUT updates an existing client (and resets its secret); 404 => create.
-  code="$(printf '%s' "$body" | curl -s -o /dev/null -w '%{http_code}' -X PUT \
-    -H 'Content-Type: application/json' -d @- "$admin/admin/clients/$CLIENT_ID")"
-  if [ "$code" = "404" ]; then
-    code="$(printf '%s' "$body" | curl -s -o /dev/null -w '%{http_code}' -X POST \
-      -H 'Content-Type: application/json' -d @- "$admin/admin/clients")"
-    [ "$code" = "201" ] || { echo "error: creating $CLIENT_ID failed (HTTP $code)" >&2; exit 1; }
-    echo "created OAuth2 client $CLIENT_ID"
-  elif [ "$code" = "200" ]; then
-    echo "updated OAuth2 client $CLIENT_ID"
-  else
-    echo "error: upserting $CLIENT_ID failed (HTTP $code)" >&2
-    exit 1
-  fi
-
-fi
-
-# ---- Render CLI client: always via the admin REST API (see header comment) ----
 start_port_forward
 
 # One upsert + read-back vocabulary for every REST-admin client below. PUT is a
@@ -207,6 +143,19 @@ assert_stored() {
   printf '%s' "$stored" | grep -Fq "$needle" || { echo "error: $msg" >&2; exit 1; }
 }
 
+# ---- bex-bootstrap: the confidential platform operator + CI client ----------
+# The secret is JSON-escaped (backslash, double quote) through sed's stdin, and
+# reaches Hydra only in the body upsert_client hands curl on stdin.
+secret_json="$(printf '%s' "$secret" | sed 's/[\\"]/\\&/g')"
+upsert_client "$CLIENT_ID" "$(printf '{"client_id":"%s","client_name":"bex bootstrap (platform operator + CI)","client_secret":"%s","grant_types":["client_credentials"],"token_endpoint_auth_method":"client_secret_post"}' \
+  "$CLIENT_ID" "$secret_json")"
+stored_bootstrap_client="$(read_client "$CLIENT_ID")"
+assert_stored "$stored_bootstrap_client" '"grant_types":["client_credentials"]' \
+  "$CLIENT_ID does not hold exactly the client_credentials grant"
+assert_stored "$stored_bootstrap_client" '"token_endpoint_auth_method":"client_secret_post"' \
+  "$CLIENT_ID is not a client_secret_post confidential client"
+
+# ---- Render CLI client ----------------------------------------------------
 # Per-client access-token lifespan for BOTH grants that mint CLI tokens (device
 # code = first login, refresh_token = every rotation). The unmodified CLI
 # refreshes whenever a token is within 24h of expiry. Seven days matches

@@ -71,6 +71,21 @@ printf 'curl -H "Authorization: Bearer $%s" "$@"\n' "$hc" > "$repo/scripts/ops/l
 printf 'kubectl create secret generic kratos %s=dsn="$(dsn)" \\\n  %s=cookie="$(openssl rand -hex 16)"\n' "$fl" "$fl" \
   > "$repo/scripts/dev-env.sh"
 printf 'kubectl create secret generic bex %s=token="$token"\n' "$fl" > "$repo/scripts/mock-cluster.sh"
+# kubectl exec with a secret that is not one of its arguments: on its stdin
+# from a pipe or a here-string, the pod's own variable in single quotes or
+# escaped, an environment assignment ahead of kubectl, a commented-out line, an
+# unlisted user token, and a wrapper called with no secret.
+{
+  printf 'printf "%%s" "$%s" | kubectl exec -i "$pod" -- sh -c %s\n' "$boot" "'read -r s'"
+  printf 'kubectl -n "$ns" exec -i "$pod" -- sh -c %s <<< "$%s"\n' "'read -r s'" "$boot"
+  printf 'kubectl exec "$pod" -- sh -c %s\n' "'bao login \$$bao'"
+  printf 'kubectl exec "$pod" -- sh -c "echo \\$%s"\n' "$bao"
+  printf 'pod_token="$%s" kubectl exec "$pod" -- true\n' "$hc"
+  printf '# kubectl exec "$pod" -- bao login "$%s" (the old form)\n' "$bao"
+  printf 'kubectl exec "$pod" -- env TOKEN="$RENDER_API_KEY" true\n'
+  printf 'in_pod() { kubectl -n "$ns" exec "$pod" -- "$@"; }\n'
+  printf 'in_pod bao status\n'
+} > "$repo/scripts/exec-clean.sh"
 git -C "$repo" add -A
 git -C "$repo" commit -qm clean
 
@@ -149,6 +164,22 @@ expect_hit "a Secret value as a literal flag in an argument array" \
 expect_hit "a Secret value as a literal flag and a separate argument" \
   "$(printf 'kubectl create secret generic s %s key="$value"' "$fl")"
 
+# A secret in a kubectl exec command line: the pre-fix auth-bootstrap-client.sh
+# form (a variable assigned from the listed name, a one-line wrapper around
+# kubectl exec, the call continued over lines), a listed name passed directly,
+# through a function around kubectl, inside a command substitution, and to a
+# multi-line wrapper.
+expect_hit "the old auth-bootstrap-client.sh form" \
+  "$(printf 'secret="${env_bootstrap_secret:-${%s:-}}"\nexec_hydra() { kubectl -n "$NS" exec "$HYDRA_POD" -- hydra "$@"; }\nif exec_hydra update client "$CLIENT_ID" \\\n    --secret "$secret" \\\n    --name "bex bootstrap" > /dev/null 2>&1; then\n  echo updated\nfi' "$boot")" 5
+expect_hit "a listed name in a kubectl exec argument" \
+  "$(printf 'kubectl -n "$ns" exec "$pod" -- env TOKEN="$%s" bao status' "$bao")"
+expect_hit "a listed name through a function around kubectl" \
+  "$(printf 'k() { kubectl --context x "$@"; }\nk exec "$pod" -- x "${%s}"' "$hc")" 4
+expect_hit "a listed name in a command substitution argument" \
+  "$(printf 'kubectl exec "$pod" -- x "$(printf %%s "$%s" | base64)"' "$s3")"
+expect_hit "a listed name passed to a multi-line wrapper" \
+  "$(printf 'in_pod() {\n  kubectl -n "$ns" exec "$pod" -- sh -c "$1"\n}\nin_pod "bao login $%s"' "$bao")" 6
+
 # With a tree-ish, only that commit decides: an uncommitted violation does not
 # fail HEAD, a committed one does even after the working tree is fixed.
 printf 'curl -H "Authorization: Bearer $%s" x\n' "$hc" > "$repo/scripts/late.sh"
@@ -171,4 +202,4 @@ if [ "$fails" -ne 0 ]; then
   echo "$fails check(s) failed" >&2
   exit 1
 fi
-echo "PASS: secret-argv-validate refuses a production credential in a curl header, user or request body argument, and a Secret value as kubectl --from-literal"
+echo "PASS: secret-argv-validate refuses a production credential in a curl header, user or request body argument or a kubectl exec command line, and a Secret value as kubectl --from-literal"

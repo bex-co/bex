@@ -8,6 +8,10 @@ with the redirect URIs those clients send (w4/m629). These tests run the real sc
 against an in-process fake of Hydra's admin client API and pin what it stores:
 a changed redirect URI, audience, consent flag or Codex callback id would break
 a client's sign-in on production, and each one fails a test here.
+
+SecretsStayOffArgvTest runs it with a stub kubectl and a curl that records its
+argv, on the default path (a port-forward) and with HYDRA_ADMIN_URL: each
+client secret reaches Hydra in a request body on stdin, never in any argv.
 """
 
 import base64
@@ -15,7 +19,9 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
+import tempfile
 import threading
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -58,11 +64,13 @@ def expected_redirects(resource):
 class FakeHydraAdmin:
     """Hydra's admin client API as the script uses it: PUT replaces (404 when
     unknown), POST creates, GET reads back compact JSON with `audience` always
-    present and no secret. `drop_audience_for` stores those clients without
-    their audience, as Hydra would an ignored, misspelled key."""
+    present and no secret, which it keeps in `secrets`. `drop_audience_for`
+    stores those clients without their audience, as Hydra would an ignored,
+    misspelled key."""
 
     def __init__(self, drop_audience_for=()):
         self.clients = {}
+        self.secrets = {}
         self.writes = []
         self.drop_audience_for = set(drop_audience_for)
         fake = self
@@ -86,7 +94,8 @@ class FakeHydraAdmin:
                 if client["client_id"] in fake.drop_audience_for:
                     client.pop("audience", None)
                 client.setdefault("audience", [])
-                client.pop("client_secret", None)
+                if "client_secret" in client:
+                    fake.secrets[client["client_id"]] = client.pop("client_secret")
                 fake.clients[client["client_id"]] = client
 
             def do_PUT(self):
@@ -105,6 +114,8 @@ class FakeHydraAdmin:
                 self.reply(201, fake.clients[client["client_id"]])
 
             def do_GET(self):
+                if self.path == "/health/ready":
+                    return self.reply(200, {"status": "ok"})
                 cid = self.path.rsplit("/", 1)[-1]
                 if cid in fake.clients:
                     return self.reply(200, fake.clients[cid])
@@ -228,6 +239,77 @@ class AuthBootstrapAgentClientsTest(unittest.TestCase):
                 with self.subTest(env=name, file=path.name):
                     listed = self.registry(path, name)
                     self.assertFalse(listed & set(AGENT_IDS), f"{name} lists {listed & set(AGENT_IDS)}")
+
+
+# kubectl: a Running Hydra pod to find, and a port-forward that is up at once.
+STUB_KUBECTL = """#!/usr/bin/env bash
+printf 'kubectl %s\\n' "$*" >> "$STUB_ARGV"
+case " $* " in *" get pod "*) echo hydra-0 ;; esac
+exit 0
+"""
+# curl: record the argv, then run the real curl with the port-forward's
+# address pointed at the fake.
+STUB_CURL = """#!/usr/bin/env bash
+printf 'curl %s\\n' "$*" >> "$STUB_ARGV"
+args=()
+for a in "$@"; do args+=("${a/http:\\/\\/127.0.0.1:34445/$FAKE_HYDRA_URL}"); done
+exec "$REAL_CURL" "${args[@]}"
+"""
+
+
+class SecretsStayOffArgvTest(unittest.TestCase):
+    SECRETS = {
+        # A quote and a backslash must survive the JSON body.
+        "bex-bootstrap": 'test-only-bootstrap-"secret\\-0123456789',
+        "bex-obs": "test-only-obs-secret",
+        "bex-openstatus": "test-only-openstatus-secret",
+    }
+
+    def run_stubbed(self, with_admin_url=False):
+        fake = FakeHydraAdmin()
+        self.addCleanup(fake.close)
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp)
+        (tmp / "bin").mkdir()
+        for name, text in (("kubectl", STUB_KUBECTL), ("curl", STUB_CURL)):
+            (tmp / "bin" / name).write_text(text)
+            (tmp / "bin" / name).chmod(0o755)
+        argv = tmp / "argv"
+        argv.write_text("")
+        env = {
+            "PATH": f"{tmp / 'bin'}:{os.environ['PATH']}",
+            "HOME": os.environ.get("HOME", "/tmp"),
+            "STUB_ARGV": str(argv),
+            "FAKE_HYDRA_URL": fake.url,
+            "REAL_CURL": shutil.which("curl"),
+            # Every secret is set, so the script never reads a checkout's .env.
+            "BEX_BOOTSTRAP_CLIENT_SECRET": self.SECRETS["bex-bootstrap"],
+            "BEX_OBS_OAUTH_CLIENT_SECRET": self.SECRETS["bex-obs"],
+            "BEX_OPENSTATUS_OAUTH_CLIENT_SECRET": self.SECRETS["bex-openstatus"],
+        }
+        if with_admin_url:
+            env["HYDRA_ADMIN_URL"] = fake.url
+        result = subprocess.run(["bash", str(SCRIPT)], env=env, capture_output=True, text=True, timeout=120)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return fake, argv.read_text(), result.stdout + result.stderr
+
+    def assert_secrets_only_in_bodies(self, fake, argv, output):
+        for cid, secret in self.SECRETS.items():
+            with self.subTest(client=cid):
+                self.assertNotIn(secret, argv)
+                self.assertNotIn(secret, output)
+        self.assertEqual(fake.secrets, self.SECRETS)
+
+    def test_the_default_path_reaches_hydra_through_a_port_forward(self):
+        fake, argv, output = self.run_stubbed()
+        self.assert_secrets_only_in_bodies(fake, argv, output)
+        self.assertIn(" port-forward service/hydra-admin ", argv)
+        self.assertNotIn(" exec ", argv)
+
+    def test_hydra_admin_url_needs_no_kubectl(self):
+        fake, argv, output = self.run_stubbed(with_admin_url=True)
+        self.assert_secrets_only_in_bodies(fake, argv, output)
+        self.assertNotIn("kubectl ", argv)
 
 
 if __name__ == "__main__":
