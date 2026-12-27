@@ -12,7 +12,7 @@
 - [x] **m6** — [A workspace has an email of its own for its notices, as on Render](done/m6/README.md) (8 tasks, ~4h05m) ← w39/002 (2026-12-23)
 - [x] **m7** — [Search finds the names Render's does and lists them in Render's groups and order](done/m7/README.md) (7 tasks, ~1h20m) ← `/pm-brainstorm one aspect of render parity for w39` (2026-12-24, item 1; verified at `b18ecc03c1`)
 - [x] **m8** — [A search result is a link that shows where it lives, when it last changed and its status](done/m8/README.md) (8 tasks, ~1h40m) ← `/pm-brainstorm one aspect of render parity for w39` (2026-12-24, item 2; verified at `b18ecc03c1`)
-- [ ] **m9** — [Search finds environments, webhooks and sandbox groups, and filters by kind, as Render's does](blocked/m9/README.md) (7 tasks, ~1h25m) ← `/pm-brainstorm one aspect of render parity for w39` (2026-12-24, item 3; verified at `b18ecc03c1`) — **BLOCKED (pin must carry `81a5c0d440`: then a worker walks production as the milestone's "Left to do on production" says and closes w39/m9/t007)** — w39/m9/t001 to w39/m9/t006 are done
+- [x] **m9** — [Search finds environments, webhooks and sandbox groups, and filters by kind, as Render's does](done/m9/README.md) (7 tasks, ~1h25m) ← `/pm-brainstorm one aspect of render parity for w39` (2026-12-24, item 3; verified at `b18ecc03c1`)
 
 ## Inbox
 

@@ -1,6 +1,6 @@
 # w39 · m9 — Search finds environments, webhooks and sandbox groups, and filters by kind, as Render's does
 
-**Worker:** worker39 **Goal:** every kind of resource bex has can be found from search and narrowed to one kind. **Status:** blocked (t001–t006 done; t007 waits for production)
+**Worker:** worker39 **Goal:** every kind of resource bex has can be found from search and narrowed to one kind. **Status:** done
 
 ## Tasks (in order)
 
@@ -12,7 +12,7 @@
 | [t004](done/t004.md) | Render parity — **DONE** | 10m | t001, t002, t003 |
 | [t005](done/t005.md) | Simplify — **DONE** | 5m | t004 |
 | [t006](done/t006.md) | Test coverage — **DONE** | 15m | t004 |
-| [t007](t007.md) | Closeout | 5m | t005, t006 |
+| [t007](done/t007.md) | Closeout — **DONE** | 5m | t005, t006 |
 
 Render's search covers ten kinds with a filter strip. bex leaves out environments, webhooks and sandbox groups and has no filter.
 
@@ -31,15 +31,22 @@ Render's search covers ten kinds with a filter strip. bex leaves out environment
 - `bex.co/docs/platform/build-sources` exists now, so the Build Sources docs shortcut shipped too. The Sandboxes docs page still answers 404.
 - Checked in Chrome on Linux against the offline API with three webhooks added to its answers, at 390 and 1280px: the strip, a click on a kind and the arrow keys after it, a pasted id's row, and "otel" + Enter landing on `/observability#metrics-stream`.
 
-## Left to do on production
+## Seen on production (2026-12-27)
 
-Signed in as the QA user in workspace `bex`, press ⌘K.
+**Unblocked and closed 2026-12-27.** The gate cleared: pin `462788f51039` carries `81a5c0d440` (`git merge-base --is-ancestor`). Walked in Chrome on Linux as the QA user in workspace `bex`. The one thing made there was the webhook `qa-20261227-m9-hook` (disposable), created disabled so it sent nothing, then deleted; its page now says it does not exist.
 
-1. Find an environment, a webhook and a sandbox group by name; each opens its page. Create a missing one marked `(disposable)`, and delete it.
-2. Choose a kind in the strip, move with the arrow keys, then clear the query: the strip goes, and a new query starts on All.
-3. Paste a sandbox's id and a snapshot's id: each opens.
-4. Open Log Streams and Metrics Stream: each lands at its section.
-5. Then close t007.
+1. Each new kind is found by name and opens its page: `production` lists the four environments and "CRM / Production" opened its own; part of its name opened the webhook, and part of its name the sandbox group `qa-m311-cli-walk`. The word `sandbox` lists the group too.
+2. The strip:
+   - It is hidden for an empty search and for a query without results. A kind without matches is disabled.
+   - Webhooks, then Environments, each showed that kind alone, with focus still in the field. The arrow keys moved through the four environments only, and Enter opened the selected one.
+   - With Environments chosen, `loki` showed All, and `production` went back to Environments.
+   - On the tabs, Right and Left wrap and skip disabled ones, Enter opens no result, and Down returns to the field.
+   - Clearing the query removed the strip, and the next query started on All.
+   - At 390 px it scrolls sideways to the chosen tab; at 768 and 1280 px it fits. The page never overflows, and axe finds no violation in the dialog at any of the three.
+3. A sandbox's id, pasted with spaces around it, offered "Open sandbox" and opened that sandbox's drawer; 23 characters of it found nothing.
+4. A snapshot's id offered "Open snapshot" and went to `/sandbox-snapshots/<id>`. The workspace has no snapshot, and making one needs a running, billed sandbox, so **no real snapshot was opened in this walk**. An id that does not exist said "Snapshot not found", and with a made-up snapshot in the browser's copy of the answers the group's Snapshots page opened with its drawer. w1/m658's production walk opened a real one from the same address.
+5. `otel` and Enter landed on `/observability#metrics-stream`, `log streams` on `#log-streams`, each with its section in view.
+6. `yarn lint` and `yarn test` pass in CI's dashboard-test run at `17fedf4f84`; `dashboard/` has not changed since.
 
 ## Source + Goal linkage
 
