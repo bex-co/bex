@@ -41,13 +41,14 @@ const (
 
 // dockerInSandbox is how the skill tells an agent to run Docker (ADR104 D6
 // "How a customer uses Docker"). Render's skill says nothing of it; the steps
-// are bex's, and so is the last limit (w9-routine/169 removes it).
+// are bex's, and so is the last limit (w9-routine/177 and w9-routine/179
+// remove it).
 const dockerInSandbox = "## Docker inside a sandbox\n\n" +
 	"Docker, `docker build` and Docker Compose run inside every bex sandbox, with no option at creation. The default image has no Docker: install it and start the daemon as root, since a sandbox has no service manager.\n\n" +
 	"```bash\ncurl -fsSL https://get.docker.com | sh\nnohup dockerd >/var/log/dockerd.log 2>&1 &\ntimeout 30 sh -c 'until docker info >/dev/null 2>&1; do sleep 1; done' || tail /var/log/dockerd.log\ndocker run --rm hello-world\n```\n\n" +
 	"- **Suspension and snapshots:** images, containers and volumes are kept in both, as every other file is. After a resume or a restore, start `dockerd` again, then the containers (`docker compose up -d`): no process survives a suspension. A sandbox created before 2026-12-27 does not keep them.\n" +
 	"- **Allow-list:** a pull needs the registry's hosts. For Docker Hub allow `registry-1.docker.io`, `auth.docker.io` and `production.cloudfront.docker.com`.\n" +
-	"- **`dockerd` exits with an `iptables` error:** the image lacks bex's `dockerd` wrapper, as an imported image does. Run `update-alternatives --set iptables /usr/sbin/iptables-legacy` and `iptables-legacy -t nat -A POSTROUTING -s 172.16.0.0/12 -o eth0 -j MASQUERADE`, then start `dockerd --iptables=false --ip6tables=false --mtu 1450 --default-network-opt bridge=com.docker.network.driver.mtu=1450 --feature containerd-snapshotter=false`."
+	"- **An imported image** with Docker in it starts with plain `dockerd` too. `dockerd` exits with an `iptables` error in two cases: the image has an `/etc/docker/daemon.json` that leaves out the settings a sandbox needs, or it had no Docker and you installed it in the sandbox. Run `/opt/opensandbox/bex-dockerd` in place of `dockerd`: it adds those settings and keeps what the file sets. A sandbox created before 2026-12-27 lacks that program: create a new one."
 
 // sdkOnBex is how the skill tells an agent to point Render's SDKs at bex.
 const sdkOnBex = "Render's SDKs work against bex unchanged once constructed with bex's API and key: Python `" + pythonClient + "`, " +

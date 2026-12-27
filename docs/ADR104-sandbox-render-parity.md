@@ -470,7 +470,7 @@ No option is needed because the image carries a wrapper as `dockerd` (`lego/agen
 
 **An agent session's image** has Docker, Compose and Buildx installed, and the first `docker` command starts the daemon, for the session's own user and without `sudo` ([README](../lego/agent-image/README.md#docker-w9-routinem1116)). Devin's instructions assume a machine with Docker on it ([Template library](https://docs.devin.ai/onboard-devin/environment/templates), read 2026-12-25). A session that never uses Docker runs no daemon.
 
-**A customer's own image** has no wrapper, so its daemon needs the settings on the command line. As root, with `iptables` and `iproute2` installed:
+**A customer's own image with Docker in it** needs no option either, in a sandbox created since 2026-12-26 17:54Z. In one created before, its daemon needs the settings on the command line. As root, with `iptables` and `iproute2` installed:
 
 ```sh
 update-alternatives --set iptables /usr/sbin/iptables-legacy   # Debian and Ubuntu
@@ -480,15 +480,26 @@ dockerd --iptables=false --ip6tables=false --mtu 1450 \
   --feature containerd-snapshotter=false &
 ```
 
-**An image with Docker in it stops needing that (w9-routine/169, on production since 2026-12-26 17:54Z, not yet walked on production).** In a sandbox made since then plain `dockerd` is enough, because its execd image carries the wrapper. When the sandbox starts, before the image's entrypoint, execd's `bootstrap.sh` writes a small `/usr/local/sbin/dockerd`, which the usual `PATH` finds before the image's own. It runs `/opt/opensandbox/bex-dockerd`, the same wrapper as above, and that starts the image's own daemon. The command line above keeps working.
+**Why it needs none (w9-routine/169, on production since 2026-12-26 17:54Z for every sandbox created since then, walked there on 2026-12-27).** Plain `dockerd` is enough, because the sandbox's execd image carries the wrapper. When the sandbox starts, before the image's entrypoint, execd's `bootstrap.sh` writes a small `/usr/local/sbin/dockerd`, which the usual `PATH` finds before the image's own. It runs `/opt/opensandbox/bex-dockerd`, the same wrapper as above, and that starts the image's own daemon. The command line above keeps working.
 
 - **Why not an `/etc/docker/daemon.json`.** `dockerd` refuses a setting given both as a flag and in that file (measured on 29.10.2), so a file of bex's would stop every customer who passes `--mtu`, or the command line above. The wrapper leaves out what the daemon's configuration file sets, `--config-file` included, and what the customer passes comes last and wins.
-- **What stays as it is:** an image with a `daemon.json` of its own ([w9-routine/177](../.pm/w9-routine/177.md)), one with a `dockerd` at `/usr/local/sbin` already, one that does not run as root, and one without Docker, where the start runs no extra process. In an image with a `daemon.json`, or with Docker installed after the start, `/opt/opensandbox/bex-dockerd` starts the daemon the same way.
+- **What stays as it is:** an image with a `daemon.json` of its own ([w9-routine/177](../.pm/w9-routine/177.md)), one with a `dockerd` at `/usr/local/sbin` already, one that does not run as root, and one without Docker, where the start runs no extra process.
+- **Where plain `dockerd` still fails,** at its first `iptables` command: in an image whose `daemon.json` leaves the settings out, and after an installation of Docker in a sandbox whose image had none ([w9-routine/179](../.pm/w9-routine/179.md)). `/opt/opensandbox/bex-dockerd`, run in its place, starts the daemon the same way in both, and leaves the file as it is.
 - **In a snapshot** the small file is saved with the rest of the disk. It holds no setting: the wrapper that each new sandbox brings reads Docker's version and the network whenever the daemon starts. Where there is no wrapper it starts the image's own daemon.
 - **What the image needs:** `iptables-legacy`, which Debian's and Ubuntu's `iptables` package and `docker:dind` have, and which Alpine has as a package of its own. Without it `dockerd` starts and says what is missing: containers on a bridge have no way out. In an image with no `ip` command the wrapper takes 1,450 for the MTU.
 - **A daemon started by its full path,** such as `/usr/bin/dockerd`, gets none of the settings.
 
-`scripts/sandbox-own-image-docker-check.sh` runs all of this in CI for Docker 27, 28 and 29, under the pool's own gVisor.
+`scripts/sandbox-own-image-docker-check.sh` checks the wrapper in CI for Docker 27, 28 and 29, under the pool's own gVisor.
+
+**Walked on production, 2026-12-27** (pin `3d61c8dcb608`, Docker 29.10.2, in `bex-canary`):
+
+| Imported image | Result |
+| --- | --- |
+| `docker:29-dind` | plain `dockerd`, `hello-world`, a Compose service that fetches a page from another by its name, MTU 1450 and 10 MB over the bridge in about a second. After a suspension it starts again with its images, and `dockerd --mtu 1400` gives a bridge of 1400 |
+| `debian:12-slim` with Docker's own packages | the same, and again in a sandbox restored from a filesystem snapshot, with its images |
+| `docker:29-dind` with every setting in its `daemon.json`, MTU 1400 | no `/usr/local/sbin/dockerd`, the file unchanged, and plain `dockerd` with a bridge of 1400 |
+| the same sandbox, the file replaced by one with only a label | plain `dockerd` fails; `/opt/opensandbox/bex-dockerd` starts, with the label and MTU 1450 |
+| `debian:12-slim`, Docker installed in the sandbox | plain `dockerd` fails; `/opt/opensandbox/bex-dockerd` passes what the first row lists before the suspension |
 
 **What differs from a machine with Docker on it:**
 

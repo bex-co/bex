@@ -39,7 +39,7 @@ docker run --rm hello-world
 
 - **Suspension and snapshots:** images, containers and volumes are kept in both, as every other file is. After a resume or a restore, start `dockerd` again, then the containers (`docker compose up -d`): no process survives a suspension. A sandbox created before 2026-12-27 does not keep them.
 - **Allow-list:** a pull needs the registry's hosts. For Docker Hub allow `registry-1.docker.io`, `auth.docker.io` and `production.cloudfront.docker.com`.
-- **`dockerd` exits with an `iptables` error:** the image lacks bex's `dockerd` wrapper, as an imported image does. Run `update-alternatives --set iptables /usr/sbin/iptables-legacy` and `iptables-legacy -t nat -A POSTROUTING -s 172.16.0.0/12 -o eth0 -j MASQUERADE`, then start `dockerd --iptables=false --ip6tables=false --mtu 1450 --default-network-opt bridge=com.docker.network.driver.mtu=1450 --feature containerd-snapshotter=false`.
+- **An imported image** with Docker in it starts with plain `dockerd` too. `dockerd` exits with an `iptables` error in two cases: the image has an `/etc/docker/daemon.json` that leaves out the settings a sandbox needs, or it had no Docker and you installed it in the sandbox. Run `/opt/opensandbox/bex-dockerd` in place of `dockerd`: it adds those settings and keeps what the file sets. A sandbox created before 2026-12-27 lacks that program: create a new one.
 
 ## Ephemeral storage
 
