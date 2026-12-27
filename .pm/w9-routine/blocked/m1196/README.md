@@ -1,6 +1,6 @@
 # w9-routine · m1196 — Docker's images, containers and volumes are kept when a sandbox is suspended, and in its snapshots
 
-**Worker:** worker9 **Goal:** a customer who builds an image or fills a Compose database in a sandbox finds both again after a suspension, after a restore from a filesystem snapshot, and in the next agent session of a repository whose setup commands pulled the image. The save adds Docker's data to the saved image as one more layer, and bex puts it back inside the sandbox before `dockerd` starts. **Status:** blocked until production runs t008's second push (`f6aa81d3f5`, with `80f46e4a2b`). Then t008's [After the roll](t008.md#the-second-push-2026-12-26) and the walk of [t009](t009.md). t001 to t006 are done, and t007 but for the measurement near 40 GB
+**Worker:** worker9 **Goal:** a customer who builds an image or fills a Compose database in a sandbox finds both again after a suspension, after a restore from a filesystem snapshot, and in the next agent session of a repository whose setup commands pulled the image. The save adds Docker's data to the saved image as one more layer, and bex puts it back inside the sandbox before `dockerd` starts. **Status:** blocked until production runs `99040f7ba6`, for one check of a bill in [t013](t013.md#the-check-that-is-left). Everything else is done: production keeps Docker's data since 2026-12-26 22:38Z, and the walk passed
 
 ## Tasks (in order)
 
@@ -12,12 +12,12 @@
 | [t004](done/t004.md) | The controller gives the save Job Docker's volume, read-only, and only for a sandbox that can restore it — **DONE** | 1h | t001 |
 | [t005](done/t005.md) | A helper restores Docker's data inside the sandbox, and says when it cannot — **DONE** | 1h30m | t001 |
 | [t006](done/t006.md) | `dockerd` waits for the restore in the default image, the agent image and an image without bex's wrapper — **DONE** | 1h | t005 |
-| [t007](t007.md) | The whole path passes locally on x86_64: hostile content, replaced directories, a failed save, and a volume near 40 GB inside the time limits | 2h | t003, t004, t006 |
-| [t008](t008.md) | Ship it in two steps, the restore first | 45m | t007 |
-| [t009](t009.md) | Production walk: suspend and resume, a filesystem snapshot, and an environment's setup commands | 1h | t008 |
-| [t010](t010.md) | Render parity | 45m | t009 |
-| [t011](t011.md) | Simplify | 20m | t010 |
-| [t012](t012.md) | Test coverage | 45m | t010 |
+| [t007](done/t007.md) | The whole path passes locally on x86_64: hostile content, replaced directories, a failed save, and a volume near 40 GB inside the time limits — **DONE** | 2h | t003, t004, t006 |
+| [t008](done/t008.md) | Ship it in two steps, the restore first — **DONE** | 45m | t007 |
+| [t009](done/t009.md) | Production walk: suspend and resume, a filesystem snapshot, and an environment's setup commands — **DONE** | 1h | t008 |
+| [t010](done/t010.md) | Render parity — **DONE** | 45m | t009 |
+| [t011](done/t011.md) | Simplify — **DONE** | 20m | t010 |
+| [t012](done/t012.md) | Test coverage — **DONE** | 45m | t010 |
 | [t013](t013.md) | Closeout | 15m | t011, t012 |
 
 Total: **13 tasks, about 13h**.
@@ -111,7 +111,7 @@ The contract as it was built, with the marker's table, the archive's format and 
 
 At those rates 40 GB takes about 6 minutes to save and 6 to pull. Production's registry is slower: 10 GiB took it 2 min 44 s ([ADR042 D5](../../../../docs/ADR042-sandbox-cluster-substrate.md#d5--snapshot-semantics-v1-is-rootfs-only-memory-hibernation-is-a-watch-item)), so about 10 minutes for 40 GB. Many small files cost more than their size: 46,134 entries (380 MB) took 1 to 5 s to archive and 18 s to put back.
 
-**Not measured:** a volume near 40 GB. It needs about 200 GB of free disk, which neither this computer nor a GitHub runner has. `bash scripts/sandbox-docker-save-check.sh --measure 38` does it in under an hour on one Hetzner `cpx42` (8 vCPUs, 16 GB, 320 GB, x86_64), at about $0.12 an hour ([ADR105](../../../../docs/ADR105-agent-sandbox-hetzner-bare-metal.md)). It needs the user's go-ahead. Shipping does not wait for it: a save that fails leaves the sandbox running with its last good save.
+**Not measured:** a volume near 40 GB. It needs about 200 GB of free disk, which neither this computer nor a GitHub runner has. `bash scripts/sandbox-docker-save-check.sh --measure 38` does it in under an hour on one Hetzner `cpx42` (8 vCPUs, 16 GB, 320 GB, x86_64), at about $0.12 an hour ([ADR105](../../../../docs/ADR105-agent-sandbox-hetzner-bare-metal.md)). It needs the user's go-ahead, so it stays not measured, and neither shipping nor closing this milestone waits for it: a save that fails leaves the sandbox running with its last good save.
 
 **Known risk:** on one node a resumed sandbox's Docker data can stand four times (the pulled blob, the unpacked layer, the volume, and the next archive), so two sandboxes near 40 GB can fill a 320 GB node. A save stops at 18% free; a pull does not.
 
@@ -121,6 +121,75 @@ At those rates 40 GB takes about 6 minutes to save and 6 to pull. Production's r
 - **The order in which the parts roll does not matter.** The server that production runs today was given the new `sandbox-cluster.toml`: it loads the file and ignores `save_data`. Argo CD applies that file before the deploy brings the new images.
 - **A fault in the rules of w38/m1064 came out of the check, and is fixed in a commit of its own.** A save's last step ends the container. When the Job's deadline struck during that step, the save counted as failed, and every file since the last good save was lost. The thaw Job then failed for five minutes, because `nerdctl inspect` says nothing of a container that has ended. Production had it too, with or without Docker's data, in the last tenths of a second before a save's 20 minutes are up. Now the committer leaves the container frozen when less than a minute is left, and the controller ends or thaws it once the Job's result is known ([ADR042 D5](../../../../docs/ADR042-sandbox-cluster-substrate.md#d5--snapshot-semantics-v1-is-rootfs-only-memory-hibernation-is-a-watch-item)). In 320 saves with a limit of 2 to 5 seconds, on x86_64 with and without Docker's data, 93 succeeded and 227 were cut off, and the file written just before each was there every time.
 - **Changed by the review before the push:** a live snapshot's sandbox no longer stands still while the archive is hashed; a file whose time lies outside the years 1678 to 2262 keeps it; and the check has a workflow of its own, `sandbox-docker-save.yml`.
+
+## On production (2026-12-26)
+
+**The gate cleared (record of `/pm unblock`, 2026-12-26).** Production's pin `2cf598e69a2b` carries `f6aa81d3f5` and `80f46e4a2b`. Its server, controllers and bex-api started between 22:35:56Z and 22:38:47Z. New sandboxes' Pods have the mark `bex.co/docker-data: save`. No node was rolled, and gVisor, admission and Pod Security are as they were.
+
+**The walk** ([t009](done/t009.md)) ran in `bex-canary` on that pin, with Render's own CLI unmodified where it has the command:
+
+| What | Result |
+| --- | --- |
+| A sandbox with no options: Docker 29.10.2 by its own script, a built image, `postgres:17` by Compose with a row (521 MB in 12,622 entries) | `suspend --wait` 3.5 s; the save 28.7 s, 3.1 s of it the archive, into a layer of 201 MB. A resume asked for at once took 33.8 s, because it waits for the save |
+| After the resume | The archive is there and the marker is not; `dockerd` is up after 11 s with the marker `done`; the images are the same by id; the replaced directory holds the new file alone; the row reads back |
+| A second row and a second suspension | Both rows. The save took 5.4 s and the resume 10.4 s |
+| A resume without `dockerd`, and another suspension | Everything is there. That save kept the earlier copy, in 1.8 s |
+| A filesystem snapshot while the app ran | 12.2 s with `--wait`. The source answered throughout, and the sandbox made from the snapshot has the images and both rows |
+| An environment whose setup command is `docker pull hello-world`, in workspace `bex` | Both sessions listed the image before any pull and ran it with `--pull=never` |
+| An agent session with three turns | The later turns had the images, the container and the volume of the turn before |
+| The bill | The snapshot's 485,773,987 bytes and the first suspension's 486,186,931 are their manifests' sums, Docker's layer included. **From the second suspension on, the bill was the size of the one before:** see Drift |
+
+**The hour after the roll** ([t008](done/t008.md#the-hour-after-the-roll-2026-12-26) has the table). The two saves of other sandboxes that ran to their end took 88 and 114 s, inside the day before's range (p50 46 and 67 s, p90 156 and 281 s). Two more ended because their sandbox was deleted meanwhile. **Two saves cannot show a small slowdown.** What the change adds can be measured directly, though: the look at an unused Docker volume takes under 1 ms, and a save starts 0.68 s after it is asked for, as before (p50 of 70 saves before and of 25 after). Neither alert fired.
+
+**A sandbox without Docker** did nine suspensions and resumes: 2.2 to 3.9 s to suspend, and 3.1 to 4.8 s to resume once the save was done. Before the push it was 4 s and 4 s.
+
+**The sandbox kept from before the push** has its file, after the resume and after two more suspensions, and Docker starts empty in it, as expected.
+
+**Cost:** three agent sessions $0.022, and 32 minutes of `1c-2g` sandboxes and one environment build, under $0.10 at list price. **Every fixture is gone:** `sbx-dco4a7t9mhnc739uh0jg`, `sbx-dco4a859mhnc739uh0kg`, `sbx-dco4cjd9mhnc739uh2eg`, `sbx-dco4fnl8pe5c73bdm790` and the kept `sbx-dcnvmj1o9n1c73bp98vg` are terminated; `snp-dco4cbt8pe5c73bdm4k0`, `ags-dco4fdd8pe5c73bdm6v0`, `ags-dco4fdd9mhnc739uh4k0`, `ags-dco4khd9mhnc739uh5q0` and the repository `bex-co/qa-m1196-docker-env` answer `404`; the environment is deleted (all disposable).
+
+### Drift
+
+- **A sandbox suspended a second time was billed for its earlier image** (found by the walk, fixed in `99040f7ba6`). A suspended sandbox reads `suspended` as soon as it is frozen ([w3-routine/m807](../../../w3-routine/done/m807/README.md)), while its image is still uploading. The meter then read the newest image there was, the one before, and it reads a size once. It hit every sandbox, with or without Docker, by too much or too little. Now an image committed before the sandbox last ran is waited out ([ADR023](../../../../docs/ADR023-usage-metering.md#sandbox-snapshot-storage-w22m313-adr104-d8)). [t013](t013.md#the-check-that-is-left) checks it on production.
+- **None other.** Render's pages on creating, files, limits, snapshots, lifecycle and pricing, and render.com/sandboxes, read again on 2026-12-26, except Docker's data nowhere, and Devin's Template library keeps a pulled image as bex does. That the containers are stopped after a resume is the memory and processes difference ([w2/m322](../../../w2/blocked/m322/README.md)).
+- **No new field.** REST, GraphQL, MCP, the CLI and the dashboard reach one `Suspend` and one `CreateSnapshot` (`lego/backend/internal/sandbox`), as the idle pause and agent sessions do. What a save does with Docker's volume is decided from the Pod alone.
+
+## What `/simplify` changed (t011, 2026-12-26)
+
+Three reviews (reuse, quality, efficiency) read the committer, the controller patch, the restore program, the wrappers, the check and the billing fix.
+
+- **A real fault in the check:** where `scripts/sandbox-docker-save-check.sh` asserts that an image has no Docker layer, a registry that could not be read passed. Now it fails.
+- **A real fault in the billing fix:** an image still uploading did not restart the count of failed reads in a row, so failures with uploads between them ended a round early. Billing was only later by it.
+- bex-api's two readers of an image's manifest share one type, and one stale comment and one misplaced comment are corrected.
+- **Left alone, because each changes an image that the walk has just proven, for no change a customer sees:** a shorter `replaceDockerLayer`, one place for the pending tag, a mutex that guards nothing, and fewer system calls for each restored file. The one with a gain is to upload Docker's layer beside the root filesystem's: a resume asked for right after a suspension would wait some seconds less. Take them with the next real change to the committer.
+
+## Which test holds which behavior (t012, 2026-12-26)
+
+Each change below was made to a copy of the code, on Linux as root, and the named test failed. 54 changes, none survived. The committer's and the controller's tests run in `opensandbox-controller-test.yml`, the others in `backend-test.yml` and with the sandbox image.
+
+| Behavior | The change that breaks it | Test that fails |
+| --- | --- | --- |
+| No link leads out of the volume | open without `O_NOFOLLOW` | `TestDockerArchiveNeverLeavesTheVolume` |
+| Nor does a directory swapped for one | do not compare the reopened entry | `TestDockerArchiveOpensOnlyWhatItLookedAt` |
+| A hard link is recorded inside the archive only, and a file with another name outside is kept | store a second copy; leave the file out | `TestDockerArchiveKeepsWhatDockerWrites`, `TestDockerArchiveNeverLeavesTheVolume` |
+| No device but the 0:0 marker | store any character device; store a block device | `TestDockerArchiveLeavesOutWhatIsNotAFile` |
+| The layer holds two entries with fixed names, owners and modes | another mode | `TestDockerLayerIsOneFixedDirectoryAndFile` |
+| Holes cost nothing, and bytes, entries, depth and paths are bounded | read the holes; drop each bound | `TestDockerArchiveSkipsHoles`, `TestDockerArchiveStopsAtEachBound` |
+| The node keeps its free disk | drop the look at it | `TestDockerLayerLeavesTheNodeItsDisk` |
+| Hostile content cannot leave the sandbox's volume in a restore | allow `..`, bex's own names, a link that climbs, a device, an archive cut short | `TestRestoreRefusesAnArchiveNoSaveWrites` |
+| Restored data is saved, and drops the earlier layer | keep the earlier layer; stack them | `TestDockerSaveTable`, `TestDockerLayersReplaceEachOther` |
+| A volume without the marker keeps the earlier layer | archive it all the same | `TestDockerSaveTable` |
+| An emptied volume drops it, and one that never had data adds nothing | swap the two | `TestDockerSaveTable` |
+| The tag appears once, with Docker's layer in it | push under the save's own tag | `TestDockerSaveTable`, `TestDockerLayersReplaceEachOther` |
+| The save Job reads one volume, read-only, and only of a Pod with the mark | mount it writable; ignore the mark; mount any `emptyDir`; no `DAC_READ_SEARCH` | `TestCommitJobReadsOneDockerVolume`, `TestCommitJobLeavesEveryOtherVolumeAlone` |
+| Two callers get one restore | no lock; no second look at the marker | `TestTwoRestoresAreOne` |
+| A restore that was stopped can be repeated | keep half an archive; unpack a whole one again | `TestRestoreStartsAgainAfterAStop` |
+| Other data is never overwritten, emptied data never comes back, and the marker comes last | drop each check; write the marker first | `TestRestoreLeavesOtherDataAlone`, `TestAnEmptiedVolumeStaysEmpty`, `TestRestoreStartsAgainAfterAStop` |
+| `dockerd` waits for the restore, and does not start over a failed one | do not wait; ignore the failure; keep a stale pid file | `deploy/sandbox-base/check.sh` |
+| In a customer's own image a command waits | do not call the restore | `TestDockerWait` |
+| A failed archive, or a sandbox that did not freeze, is a failed save that leaves the sandbox running and its last save as it was | ignore the failure; archive without the freeze; run on before the volume is read | `TestDockerSaveThatFailsLeavesTheSandboxAndItsLastSave`, `TestDockerDataIsReadWhileTheSandboxIsFrozen` |
+| A bill is never an earlier suspension's image | five changes to the rule and its query, and one to the count of failures | `TestRegistrySizerWaitsForThisSuspensionsImage`, `TestMeterWaitsForImagesStillUploading`, `TestClaimUnsizedSandboxStorageSaysWhenTheSandboxLastRanPG` |
+
+**Added here:** the tests now spell out the names that separately built programs share (the variable, the marker, the pending tag and the Pod's mark), and the GitOps check `scripts/gitops-checks/docker-save-limits-follow-their-sources.sh` compares the committer's two copied limits with their sources.
 
 ## Findings before building (2026-12-25)
 
