@@ -115,14 +115,23 @@ spec:
               import re
               from pathlib import Path
               source = Path("/config-template/sandbox-cluster.toml").read_text()
-              marker = "__BEX_CP_TOKEN__"
-              token = os.environ["BEX_CP_TOKEN"]
+              marker = "__BEX_SANDBOX_LOOKUP_TOKEN__"
+              token = os.environ.get("BEX_SANDBOX_LOOKUP_TOKEN") or os.environ["BEX_CP_TOKEN"]
               if source.count(marker) != 1:
                   raise SystemExit("sandbox config must contain exactly one token marker")
               if not re.fullmatch(r"[A-Za-z0-9._~-]{32,256}", token):
-                  raise SystemExit("control-plane token has an unsafe format")
+                  raise SystemExit("tenant-lookup bearer has an unsafe format")
               Path("/rendered/sandbox-cluster.toml").write_text(source.replace(marker, token))
           env:
+            - name: BEX_SANDBOX_LOOKUP_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: opensandbox-server-auth
+                  key: lookup_token
+                  optional: true
+            # The same bearer under the key's old name, for a Secret written
+            # before lookup_token existed. Drop it, and `optional` above, once
+            # production's Secret holds lookup_token.
             - name: BEX_CP_TOKEN
               valueFrom:
                 secretKeyRef:

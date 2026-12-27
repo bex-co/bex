@@ -1409,7 +1409,7 @@ cmd_agent_up() {
   # never reaches a template that any other manifest path renders.
   kubectl -n opensandbox-system create configmap opensandbox-config \
     --from-file=sandbox-local.toml=<(render "$AGENT_TEMPLATES/sandbox-local.toml" |
-      sed "s|__BEX_CP_TOKEN__|$(agent_sandbox_lookup_token)|g") \
+      sed "s|__BEX_SANDBOX_LOOKUP_TOKEN__|$(agent_sandbox_lookup_token)|g") \
     --from-file=batchsandbox-template.yaml="$AGENT_TEMPLATES/batchsandbox-template.local.yaml" \
     --dry-run=client -o yaml | kubectl apply -f - >/dev/null
   render "$AGENT_TEMPLATES/opensandbox-server.yaml" | kubectl apply -f - >/dev/null

@@ -6,8 +6,11 @@ set -euo pipefail
 # canonical control-plane token that cp-token-secret.sh installs
 # (lib/opensandbox_lookup_token.py): it opens GET /v1/sandbox-tenants and no
 # other control-plane route, and the token cannot be recovered from it. The
-# Secret's key and the config marker keep their old names, cp_token and
-# __BEX_CP_TOKEN__.
+# Secret holds it under lookup_token, and under the key's old name, cp_token,
+# too: Argo CD applies the server's manifest on a push and this runs hours later
+# in the deploy, so each must work with the other's previous version. Drop
+# cp_token once production's Secret holds lookup_token and the manifest reads
+# nothing else.
 #
 #   opensandbox-server-secret.sh              write the bearer (run once bex-api
 #                                             runs a release that accepts it)
@@ -54,6 +57,7 @@ kubectl -n "$source_namespace" get secret "$source_secret" \
 python3 -I "$(dirname -- "${BASH_SOURCE[0]}")/lib/opensandbox_lookup_token.py" "$token_file" >"$lookup_file"
 
 kubectl -n "$target_namespace" create secret generic "$target_secret" \
+  --from-file=lookup_token="$lookup_file" \
   --from-file=cp_token="$lookup_file" \
   --dry-run=client -o yaml | kubectl apply -f - >/dev/null
 

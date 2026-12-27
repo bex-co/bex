@@ -71,4 +71,4 @@ endpoint = "http://__AGENT_HOST_API_HOST__:__AGENT_HOST_API_PORT__/v1/sandbox-te
 max_stale_seconds = 60
 timeout_seconds = 5
 auth_header = "Authorization"
-auth_token = "Bearer __BEX_CP_TOKEN__"
+auth_token = "Bearer __BEX_SANDBOX_LOOKUP_TOKEN__"

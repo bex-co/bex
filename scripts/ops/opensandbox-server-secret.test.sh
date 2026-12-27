@@ -30,7 +30,10 @@ case "$*" in
   *"get secret opensandbox-server-auth --ignore-not-found -o name") [ "${STUB_SECRET_EXISTS:-0}" = 1 ] && echo secret/opensandbox-server-auth; exit 0 ;;
   *"create secret generic"*)
     for arg in "$@"; do
-      case "$arg" in --from-file=cp_token=*) cat "${arg#--from-file=cp_token=}" >"$STUB_MIRRORED" ;; esac
+      case "$arg" in
+        --from-file=lookup_token=*) cat "${arg#--from-file=lookup_token=}" >"$STUB_MIRRORED" ;;
+        --from-file=cp_token=*) cat "${arg#--from-file=cp_token=}" >"$STUB_MIRRORED.old" ;;
+      esac
     done
     echo "kind: Secret"; exit 0 ;;
   "apply -f -") cat >/dev/null; exit 0 ;;
@@ -61,6 +64,7 @@ mirror() {
   [ "${1:-}" = -- ] && shift
   : >"$LOG"
   : >"$MIRRORED"
+  : >"$MIRRORED.old"
   out="$(env PATH="$STUBS:$PATH" STUB_LOG="$LOG" STUB_TOKEN="$TOKEN" STUB_MIRRORED="$MIRRORED" ${envs[@]+"${envs[@]}"} bash "$SCRIPT" "$@" 2>&1)"
   rc=$?
 }
@@ -71,6 +75,9 @@ mirror
 [ "$(cat "$MIRRORED")" = "$LOOKUP" ] \
   && ok "the Secret holds the lookup bearer derived from the token" \
   || bad "the Secret does not hold the lookup bearer"
+cmp -s "$MIRRORED" "$MIRRORED.old" \
+  && ok "the key's old name holds the same bearer, for a server that still reads it" \
+  || bad "cp_token does not hold the same bearer as lookup_token"
 grep -qF "$TOKEN" "$MIRRORED" \
   && bad "the Secret holds the control-plane token" \
   || ok "the Secret does not hold the control-plane token"

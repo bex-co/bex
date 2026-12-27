@@ -4,7 +4,7 @@
 
 # OpenSandbox lifecycle-server GitOps shape (w3/m35): gVisor + immutable
 # dependencies, no shared API key, least-privilege cluster reads, exact ingress,
-# and an out-of-band control-plane bearer rendered into the TOML at pod start.
+# and an out-of-band tenant-lookup bearer rendered into the TOML at pod start.
 echo "==> hardened OpenSandbox lifecycle server GitOps shape"
 opensandbox_render="$(kubectl kustomize deploy/opensandbox)"
 for opensandbox_class in gvisor:runsc gvisor-docker:runsc-docker; do
@@ -23,12 +23,26 @@ opensandbox_pod="$(yq -N \
      .spec.template.spec.nodeSelector."bex.co/pool",
      .spec.template.spec.securityContext.runAsNonRoot,
      .spec.template.spec.securityContext.runAsUser,
-     .spec.template.spec.securityContext.seccompProfile.type,
-     .spec.template.spec.initContainers[0].env[0].valueFrom.secretKeyRef.name,
-     .spec.template.spec.initContainers[0].env[0].valueFrom.secretKeyRef.key] | join(":")' \
+     .spec.template.spec.securityContext.seccompProfile.type] | join(":")' \
   - <<<"$opensandbox_render" | tr -d '\n')"
-[ "$opensandbox_pod" = "opensandbox-server:platform:true:10001:RuntimeDefault:opensandbox-server-auth:cp_token" ] \
+[ "$opensandbox_pod" = "opensandbox-server:platform:true:10001:RuntimeDefault" ] \
   || { echo "FAIL: lifecycle-server pod hardening is '$opensandbox_pod'" >&2; fail=1; }
+# The init container takes the tenant-lookup bearer from the Secret and nothing
+# else from any Secret. Argo CD applies this manifest hours before the deploy
+# rewrites the Secret, so a key the previous release did not write must be
+# optional, with a fallback, and the mirror script must write every key named.
+opensandbox_secret_keys="$(yq -N \
+  'select(.kind == "Deployment" and .metadata.name == "opensandbox-server") |
+    .spec.template.spec.initContainers[0].env[].valueFrom.secretKeyRef |
+    [.name, .key, .optional // false] | join(":")' \
+  - <<<"$opensandbox_render" | sed '/^[[:space:]]*$/d')"
+expected_opensandbox_secret_keys=$'opensandbox-server-auth:lookup_token:true\nopensandbox-server-auth:cp_token:false'
+[ "$opensandbox_secret_keys" = "$expected_opensandbox_secret_keys" ] \
+  || { echo "FAIL: lifecycle-server init container reads Secret keys '$opensandbox_secret_keys'" >&2; fail=1; }
+while IFS=: read -r _ opensandbox_secret_key _; do
+  grep -qF -- "--from-file=${opensandbox_secret_key}=" scripts/ops/opensandbox-server-secret.sh \
+    || { echo "FAIL: opensandbox-server-secret.sh does not write the key '$opensandbox_secret_key' the lifecycle server reads" >&2; fail=1; }
+done <<<"$opensandbox_secret_keys"
 opensandbox_config_ref="$(yq -N \
   'select(.kind == "Deployment" and .metadata.name == "opensandbox-server") |
     .spec.template.spec.volumes[] | select(.name == "config-template") | .configMap.name' \
@@ -165,13 +179,16 @@ for required in \
   '[kubernetes.execd_init_resources]' \
   'limits = { cpu = "500m" }' \
   'requests = { cpu = "100m" }' \
-  'auth_token = "Bearer __BEX_CP_TOKEN__"'; do
+  'auth_token = "Bearer __BEX_SANDBOX_LOOKUP_TOKEN__"'; do
   # The execd-installer init container's CPU limit is the smallest plan's, so
   # a sandbox pod's CPU quota, which the used-CPU meter bills up to, is its
   # plan's (w22/020).
   grep -qF "$required" deploy/opensandbox/sandbox-cluster.toml \
     || { echo "FAIL: sandbox-cluster.toml lost: $required" >&2; fail=1; }
 done
+# The init container replaces this exact marker and refuses to start without it.
+grep -qF 'marker = "__BEX_SANDBOX_LOOKUP_TOKEN__"' deploy/opensandbox/server-in-cluster.yaml \
+  || { echo "FAIL: the lifecycle server's init container and sandbox-cluster.toml name different markers" >&2; fail=1; }
 # The server writes these two names on a sandbox's Pod and the snapshot
 # controller looks for them. Should they differ, a save leaves Docker's data out
 # and nothing fails (ADR104 D6).

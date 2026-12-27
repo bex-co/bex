@@ -132,15 +132,16 @@ mode = "direct"
 # GET {endpoint}, header OPEN-SANDBOX-API-KEY → 200 {namespace,ttl} | 401).
 #
 # Presence of this block flips the server into multi-tenant mode; drop it (and
-# set OPENSANDBOX_INSECURE_SERVER) only for a single-tenant bring-up. The route
-# sits behind the CP bearer, so auth_token must be `Bearer <BEX_CP_TOKEN>`. The
-# server does NOT env-expand auth_token (config.py only overrides server.api_key
-# from OPENSANDBOX_SERVER_API_KEY), so this whole file is rendered from a Secret
-# at deploy time with the real token filled in — never committed with the token.
+# set OPENSANDBOX_INSECURE_SERVER) only for a single-tenant bring-up. auth_token
+# is the tenant-lookup bearer derived from BEX_CP_TOKEN, never BEX_CP_TOKEN
+# itself: it opens this route and no other (ADR042 D4). The server does NOT
+# env-expand auth_token (config.py only overrides server.api_key from
+# OPENSANDBOX_SERVER_API_KEY), so the pod's init container renders this file
+# with the bearer from a Secret filled in — never committed with the bearer.
 [tenants]
 provider = "http"
 endpoint = "http://bex-api.bex-system.svc:8091/v1/sandbox-tenants"
 max_stale_seconds = 60
 timeout_seconds = 5
 auth_header = "Authorization"
-auth_token = "Bearer __BEX_CP_TOKEN__" # placeholder; rendered from a Secret at deploy
+auth_token = "Bearer __BEX_SANDBOX_LOOKUP_TOKEN__" # placeholder; rendered from a Secret at pod start
