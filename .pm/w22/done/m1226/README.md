@@ -1,6 +1,6 @@
 # w22 · m1226 — The operator drops the code it kept for objects that operators before the 2026-12-18 rebuild wrote
 
-**Worker:** worker22 **Goal:** a reconcile walks only the paths an object on the cluster can take, and nobody maintains the others. **Status:** blocked (t001 to t007 done, shipped in `efee3462f1`; t008 waits for production's pin to carry it)
+**Worker:** worker22 **Goal:** a reconcile walks only the paths an object on the cluster can take, and nobody maintains the others. **Status:** done
 
 ## Tasks (in order)
 
@@ -13,7 +13,7 @@
 | [t005](done/t005.md) | Delete the older Key Value and Postgres leftovers, and update the ADRs — **DONE** | 15m | t001 |
 | [t006](done/t006.md) | Simplify — **DONE** | 10m | t002, t003, t004, t005 |
 | [t007](done/t007.md) | Test coverage — **DONE** | 15m | t002, t003, t004, t005 |
-| [t008](t008.md) | Closeout | 15m | t006, t007 |
+| [t008](done/t008.md) | Closeout — **DONE** | 15m | t006, t007 |
 
 Total: **8 tasks, ~2h20m**.
 
@@ -71,6 +71,13 @@ The production cluster was rebuilt on 2026-12-18 and first ran the operator of `
 - **What was done.** The stash `loopx/w22/m1226` was applied on `8673d74901`, 125 commits past its base `5e8b9ccc37`. Four conflicts were resolved toward main. bc9c969e17 had moved the fingerprints into `lego/types/v1alpha1/release_fingerprint.go` so that bex-api compares them too, so the release-v1, cache-profile and cron-command fingerprints and their matchers in `RecordedSettingsMatch` were deleted there, and `ReleaseIdentityWith` became `ReleaseIdentity`. `storedDrain` stays in the operator, because main's `routeBeforeSuspend` (4bf47c1206) reads the live template's drain. Every deleted identifier was searched for again in `lego/`, `scripts/`, `dashboard/` and `docs/`, and none is still referenced. Both goldens pass unchanged on the result, and also on origin/main's code before the deletions. The ship gate passed: golangci-lint and deadcode on the three modules, the real-database bex-api suite, the operator's Ginkgo suite and the other operator tests. The code shipped as `efee3462f1`.
 - **Remaining gate:** production's pin must carry `efee3462f1`. `/loopx` resumes this milestone when the pin carries it, with nobody touching the board.
 - **Next:** w22/m1226/t008. Compare `~/.local/state/bex-w22-m1226/before.json` (taken again on 2026-12-27, after the push and before the roll) with a fresh snapshot (`snapshot.py` beside it). Leave out the Apps deployed in between, and check that no other App has a new `releaseGeneration` or pod template hash. Then close the milestone.
+
+## Decision record (2026-12-27): production's pin carries the code, the milestone closes
+
+- **Affected:** w22/m1226/t008.
+- **Source:** verified evidence. The newest `chore(deploy): pin platform images` on `origin/main`, `d5d63b6d1e`, pins `0b50592a0e70`, and `git merge-base --is-ancestor efee3462f1 0b50592a0e70` succeeds. Production's `bex-controller-manager` runs that pin's operator digest (`sha256:0c7574f7…`, `deploy/gitops/base/bex.yaml`), started 2026-12-27T19:10:34Z. The pin before it, `5205eb1209d2`, does not carry `efee3462f1`, and `before.json` was taken under it (12:52Z), so the comparison spans exactly this roll.
+- **What was done.** The milestone moves from `blocked/` straight to `done/`, because the check ran in the same sitting. w22/m1226/t008 compared the two snapshots and found definition-of-done point 4 holds; the evidence is in [t008](done/t008.md). Points 1 to 3 were verified when `efee3462f1` shipped, and a recount on `origin/main` (`84cb315869`) still finds none of the deleted identifiers in `lego/` and every kept one in place.
+- **Remaining gate:** none.
 
 ## Risk
 
