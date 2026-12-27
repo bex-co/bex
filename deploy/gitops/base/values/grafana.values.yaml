@@ -4501,7 +4501,7 @@ dashboards:
              "id": 39,
              "type": "timeseries",
              "title": "Dashboard JavaScript and CSS files answered 404",
-             "description": "Requests in the last 15m for a .js or .css file under /_assets/ on dashboard.bex.co that were answered 404, counted from the edge's request lines (w35/018). DashboardAssetsMissing pages at 5 (red line). Source maps are not counted. No data means no collector has read a dashboard request in the last 24h. Find the files in Loki: ADR010, Dashboard asset misses.",
+             "description": "Requests in the last 15m for a .js or .css file under /_assets/ on dashboard.bex.co that were answered 404, counted from the edge's request lines (w35/018). DashboardAssetsMissing pages when one file alone reaches 5 (red line); many files missed once each do not page. Source maps are not counted. No total means no collector has read a dashboard request in the last 24h; no line for one file means no miss in that time. Find the files in Loki: ADR010, Dashboard asset misses.",
              "gridPos": { "h": 8, "w": 24, "x": 0, "y": 188 },
              "datasource": { "type": "prometheus", "uid": "prometheus" },
              "fieldConfig": {
@@ -4523,7 +4523,12 @@ dashboards:
                 {
                  "refId": "A",
                  "expr": "sum(increase(bex_dashboard_asset_misses_total{job=\"alloy\"}[15m]))",
-                 "legendFormat": "missing files requested"
+                 "legendFormat": "all files"
+                },
+                {
+                 "refId": "B",
+                 "expr": "bex:dashboard_asset_misses_of_one_file:increase15m",
+                 "legendFormat": "the file missed most"
                 }
               ]
             },

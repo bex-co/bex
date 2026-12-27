@@ -144,10 +144,12 @@ def verify_log_metric_filtering(alloy, loki):
                       component_path="/", service="zot", repository="unbounded")
         assert retained(alloy, labels) == dict(identity, __name__=name, service="zot")
     # The dashboard's asset misses (w35/018), from their own branch alone.
-    labels = dict(identity, __name__="bex_dashboard_asset_misses_total",
-                  component_id="loki.process.dashboard_asset_metrics", component_path="/", service="dashboard")
-    assert retained(alloy, labels) == dict(identity, __name__=labels["__name__"], service="dashboard")
-    assert retained(alloy, dict(labels, component_id="loki.process.request_logs")) is None
+    for name, own in (("bex_dashboard_asset_misses_total", {}),
+                      ("bex_dashboard_asset_file_misses_total", {"file_hash": "3f"})):
+        labels = dict(identity, __name__=name, component_id="loki.process.dashboard_asset_metrics",
+                      component_path="/", service="dashboard", **own)
+        assert retained(alloy, labels) == dict(identity, __name__=name, service="dashboard", **own)
+        assert retained(alloy, dict(labels, component_id="loki.process.request_logs")) is None
     assert retained(alloy, dict(writer, __name__="loki_process_dropped_lines_total", reason="cnpg_instance_manager")) is None
     # Render's per-instance line cap (w3/m506): app_logs' drops are kept, with
     # the capped pod; every other pipeline's intentional filtering is not.
@@ -780,9 +782,11 @@ def main():
             # label_name/label_value: app_logs' per-pod drop counter names the
             # pod over Render's line cap (w3/m506); the keep above admits it
             # from that pipeline alone, and only a capped pod gets a series.
+            # file_hash: two hex digits of a missing dashboard asset's hash,
+            # so at most 256 values and never the path (w35/018).
             assert set(kept_labels) == {
                 "__name__", "job", "instance", "node", "pod", "service", "reason", "status_code", "health_type",
-                "label_name", "label_value",
+                "label_name", "label_value", "file_hash",
             }, "No repository, path, tenant or credential labels in Alloy metrics"
             loki_jobs = [job for job in prometheus["scrape_configs"] if job["job_name"] == "loki"]
             assert len(loki_jobs) == 1

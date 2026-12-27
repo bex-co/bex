@@ -192,7 +192,7 @@ groups:
           severity: critical
         annotations:
           summary: "Node {{ $labels.node }} cannot pull images other nodes pulled"
-          description: "{{ $value }} platform containers on this Ready node have waited on an image pull for >10m, and each image runs elsewhere, so the node is at fault, not the image. A tenant instance placed there cannot start, and a disk cannot attach (hcloud-csi-node). Debug: kubectl get pods -A --field-selector spec.nodeName={{ $labels.node }}, then kubectl describe on one of them for containerd's error. If no tenant instance runs there, cordon it and delete its Machine so CAPI replaces it. Runbook: docs/runbooks/node-fence.md#a-ready-node-that-cannot-pull-images"
+          description: "{{ $value }} platform containers on this Ready node have waited on an image pull for >10m, and each image runs elsewhere, so the node is at fault, not the image. A tenant instance placed there cannot start, and a disk cannot attach (hcloud-csi-node). Debug: kubectl get pods -A --field-selector spec.nodeName={{ $labels.node }}, then kubectl describe on one of them for containerd's error. First cordon it, whatever runs there: kubectl cordon {{ $labels.node }}. That stops new instances and leaves running ones alone. Then replace it as the runbook says. Runbook: docs/runbooks/node-fence.md#a-ready-node-that-cannot-pull-images"
 
       # The node fence (w10/m779, docs/runbooks/node-fence.md) moves a dead
       # node's stateful services only once Hetzner confirms its server off.
@@ -909,21 +909,39 @@ groups:
       # dashboard.bex.co linked a stylesheet that answered 404 for six hours
       # on 2026-12-21 and nothing said so (w35/018). Critical, because a
       # warning that clears before 08:00 is never emailed.
-      # The threshold rests on under four days of light traffic: other
-      # misses were at most 3 an hour, and ten had arrived 11 minutes after
-      # that fault began. Revisit it as traffic grows. That fault averaged
-      # 19 misses an hour, about 5 a window, so keep_firing_for holds one
-      # incident as one page.
+      # Only one file missed again and again counts. Every window of that fault
+      # was one file, up to 18 times; the two false pages of 2026-12-25 were
+      # eight files asked for once each. A file is a two-digit hash of its path
+      # (log-shipper.yaml), so two files can share one: a scan reaches the
+      # threshold by chance at some two hundred names in a window. Revisit it
+      # as traffic grows. That fault averaged 19 misses an hour, about 5 a
+      # window, so keep_firing_for holds one incident as one page.
+      # A hash's counter first appears at its first miss, which increase()
+      # cannot see: a collector scraped 15m ago without it counts from zero, as
+      # bex:log_delivery_writer_drop_activity does.
+      - record: bex:dashboard_asset_misses_of_one_file:increase15m
+        expr: |
+          max(
+            sum by (file_hash) (
+              (
+                (bex_dashboard_asset_file_misses_total{job="alloy"}
+                  unless bex_dashboard_asset_file_misses_total{job="alloy"} offset 15m)
+                and on (job, instance, node, pod)
+                  (alloy_config_last_load_successful{job="alloy"} offset 15m == 1)
+              )
+              or increase(bex_dashboard_asset_file_misses_total{job="alloy"}[15m])
+            )
+          )
       - alert: DashboardAssetsMissing
-        expr: sum(increase(bex_dashboard_asset_misses_total{job="alloy"}[15m])) >= 5
+        expr: bex:dashboard_asset_misses_of_one_file:increase15m >= 5
         keep_firing_for: 30m
         labels:
           severity: critical
           namespace: dashboard
           service: dashboard
         annotations:
-          summary: "dashboard.bex.co is answering 404 for its own JavaScript or CSS files"
-          description: "At least 5 requests for a .js or .css file under /_assets/ were answered 404 within 15 minutes, so pages may load unstyled or not at all. Find the files in Loki, then compare them with what the running dashboard image serves. Runbook: docs/ADR010-observability.md#dashboard-asset-misses"
+          summary: "dashboard.bex.co keeps answering 404 for one of its own JavaScript or CSS files"
+          description: "At least 5 requests for one .js or .css file under /_assets/ were answered 404 within 15 minutes, so pages may load unstyled or not at all. Find the file in Loki, then compare it with what the running dashboard image serves. Runbook: docs/ADR010-observability.md#dashboard-asset-misses"
 
       # Credential activation (w4/m347, ADR022 § Credential activation).
       # A new per-App registry credential activates by hot reload: the

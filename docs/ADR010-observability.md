@@ -825,15 +825,15 @@ The existing Zot platform-log source forwards to both retained Loki logs and a s
 
 #### Dashboard asset misses
 
-On 2026-12-21 every dashboard page linked a stylesheet that answered 404 for about six hours (w35/018). The log shipper's `dashboard_asset_metrics` branch now reads the edge's request lines and counts, in `bex_dashboard_asset_misses_total`, each 404 for host `dashboard.bex.co` whose path is under `/_assets/` and ends in `.js` or `.css`. Source maps (`.map`) are not counted, nor is a line older than 5m, so a replay cannot raise it. Its one label of its own is `service=dashboard`. Other dashboard requests add 0, so the series exists before the first miss; misses that arrive before a restarted collector's first scrape are not seen.
+On 2026-12-21 every dashboard page linked a stylesheet that answered 404 for about six hours (w35/018). The log shipper's `dashboard_asset_metrics` branch now reads the edge's request lines and counts, in `bex_dashboard_asset_misses_total`, each 404 for host `dashboard.bex.co` whose path is under `/_assets/` and ends in `.js` or `.css`. Source maps (`.map`) are not counted, nor is a line older than 5m, so a replay cannot raise it. Its one label of its own is `service=dashboard`. Other dashboard requests add 0, so the series exists before the first miss; misses that arrive before a restarted collector's first scrape are not seen. `bex_dashboard_asset_file_misses_total` counts the same misses by `file_hash`, the first two hex digits of the SHA-256 of the path without its query: at most 256 series a collector, whatever names are asked for.
 
-`DashboardAssetsMissing` pages at 5 misses in 15m, summed over collectors, and stays firing for 30m after the last such window. The threshold rests on under four days of light traffic, in which other misses were at most 3 an hour. Anyone can request made-up names, so first read which files were asked for:
+`DashboardAssetsMissing` pages when one file is missed 5 times in 15m, summed over collectors (`bex:dashboard_asset_misses_of_one_file:increase15m`), and stays firing for 30m after the last such window. In that fault every window was one stylesheet, up to 18 times. Until 2026-12-26 the alert counted all files together, and paged twice on 2026-12-25 for eight files asked for once each. Two files can share a hash, so first read which file was asked for:
 
 ```logql
 {type="request", service="dashboard", status="404"} |= "/_assets/" | json | line_format "{{.RequestPath}}"
 ```
 
-A name the dashboard's HTML links points at the image, a rollout serving two builds, or a cache. Names no build ever had are a scanner.
+A name the dashboard's HTML links points at the image, a rollout serving two builds, or a cache. Names no build ever had are a scanner. To match a path to its `file_hash`: `printf %s '/_assets/<file>' | shasum -a 256 | cut -c1-2`.
 
 #### Durable log ingestion
 

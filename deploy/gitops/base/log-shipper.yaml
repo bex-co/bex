@@ -1276,10 +1276,11 @@ spec:
               }
 
               // Counts the .js and .css files dashboard.bex.co answered 404
-              // for (w35/018): DashboardAssetsMissing pages on it. A branch of
-              // its own, like zot_gc_metrics, so that the replay drop below
-              // takes nothing from Loki. Any other dashboard request adds 0,
-              // which exports the series before the first miss: Prometheus
+              // for (w35/018), in total and by file: DashboardAssetsMissing
+              // pages on one file missed again and again. A branch of its own,
+              // like zot_gc_metrics, so that the replay drop below takes
+              // nothing from Loki. Any other dashboard request adds 0 to the
+              // total, which exports it before the first miss: Prometheus
               // reads no increase from a counter that first appears above 0.
               loki.process "dashboard_asset_metrics" {
                 stage.match {
@@ -1302,8 +1303,8 @@ spec:
                   source   = "asset_miss"
                   template = "{{ "{{" }} if regexMatch \"^dashboard[.]bex[.]co 404 /_assets/[^?]*[.](js|css)([?]|$)\" (printf \"%v %v %v\" .host .status .path) {{ "}}" }}1{{ "{{" }} else {{ "}}" }}0{{ "{{" }} end {{ "}}" }}"
                 }
-                // The only label. The path and the client's address stay in
-                // the request's own Loki line.
+                // The total's only label. The path and the client's address
+                // stay in the request's own Loki line.
                 stage.static_labels {
                   values = { service = "dashboard" }
                 }
@@ -1318,6 +1319,35 @@ spec:
                     source            = "asset_miss"
                     action            = "add"
                     max_idle_duration = "24h"
+                  }
+                }
+                // Anyone can ask for made-up names, so a file is told apart by
+                // the first two hex digits of its path's SHA-256: at most 256
+                // series a collector, whatever is asked for.
+                stage.labels {
+                  values = { asset_miss = "" }
+                }
+                stage.match {
+                  selector = "{asset_miss=\"1\"}"
+                  stage.template {
+                    source   = "file_hash"
+                    template = "{{ "{{" }} regexReplaceAll \"[?].*\" .path \"\" | sha256sum | trunc 2 {{ "}}" }}"
+                  }
+                  stage.labels {
+                    values = { file_hash = "" }
+                  }
+                  stage.label_drop {
+                    values = ["asset_miss"]
+                  }
+                  stage.metrics {
+                    metric.counter {
+                      name              = "dashboard_asset_file_misses_total"
+                      prefix            = "bex_"
+                      description       = "Requests for a dashboard .js or .css file that were answered 404, by a two-digit hash of its path."
+                      source            = "asset_miss"
+                      action            = "add"
+                      max_idle_duration = "24h"
+                    }
                   }
                 }
                 forward_to = []

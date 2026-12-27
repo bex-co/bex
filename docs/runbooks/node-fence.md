@@ -64,10 +64,17 @@ kubectl -n <namespace> describe pod <pod>                            # container
 ssh root@<node-ip> nft list table inet bex_containerd_egress         # tenant pools: a reject counter that keeps growing is the chain refusing containerd
 ```
 
-To replace it, list its pods first. With only DaemonSet pods and `tenant-headroom` there, cordon it and delete its Machine:
+Once confirmed, cordon it before anything else, tenant instances or not:
 
 ```bash
 kubectl cordon <node>
+```
+
+The node is `Ready`, so the scheduler keeps choosing it, and a new instance it gets cannot start: its deploy fails. On 2026-12-25 one was left uncordoned because tenants ran on it, and about 3.5 hours later another service was placed there and failed. A cordon leaves running instances alone, and `kubectl uncordon <node>` takes it back.
+
+Then list its pods. With only DaemonSet pods and `tenant-headroom` there, delete its Machine:
+
+```bash
 kubectl -n bex-capi delete machine <machine> --wait=false   # the Machine is named like its node
 ```
 

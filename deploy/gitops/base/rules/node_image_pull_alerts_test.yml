@@ -43,7 +43,7 @@ tests:
               node: node-a
             exp_annotations:
               summary: "Node node-a cannot pull images other nodes pulled"
-              description: "2 platform containers on this Ready node have waited on an image pull for >10m, and each image runs elsewhere, so the node is at fault, not the image. A tenant instance placed there cannot start, and a disk cannot attach (hcloud-csi-node). Debug: kubectl get pods -A --field-selector spec.nodeName=node-a, then kubectl describe on one of them for containerd's error. If no tenant instance runs there, cordon it and delete its Machine so CAPI replaces it. Runbook: docs/runbooks/node-fence.md#a-ready-node-that-cannot-pull-images"
+              description: "2 platform containers on this Ready node have waited on an image pull for >10m, and each image runs elsewhere, so the node is at fault, not the image. A tenant instance placed there cannot start, and a disk cannot attach (hcloud-csi-node). Debug: kubectl get pods -A --field-selector spec.nodeName=node-a, then kubectl describe on one of them for containerd's error. First cordon it, whatever runs there: kubectl cordon node-a. That stops new instances and leaves running ones alone. Then replace it as the runbook says. Runbook: docs/runbooks/node-fence.md#a-ready-node-that-cannot-pull-images"
 
   # An image no node can pull (a digest never pushed) is the image's fault:
   # PlatformDeploymentNotReady and the rollout name it, not this alert.

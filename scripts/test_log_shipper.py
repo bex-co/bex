@@ -4,7 +4,8 @@ Run: python3 -m unittest scripts/test_log_shipper.py -v
 Requires Docker, Helm, and yq v4; no cluster or credentials.
 """
 
-from collections import deque
+from collections import Counter, deque
+import hashlib
 import json
 import os
 from datetime import datetime, timezone
@@ -1449,8 +1450,11 @@ class DashboardAssetMetricsTest(unittest.TestCase):
             request("/_assets/index-Ab12.js", host="dashboard-bex.co"),
         ]
         replayed = request("/_assets/replayed.js", age=3600)
-        counted = [request("/_assets/index-Ab12.js"), request("/_assets/style-Ab12.css"),
-                   request("/_assets/chunks/route-Ab12.js"), request("/_assets/late.css", age=120)]
+        paths = ["/_assets/index-Ab12.js", "/_assets/style-Ab12.css", "/_assets/chunks/route-Ab12.js",
+                 "/_assets/late.css", "/_assets/style-Ab12.css", "/_assets/style-Ab12.css?v=2"]
+        counted = [request(path, age=120 if "late" in path else 0) for path in paths]
+        by_file = Counter(hashlib.sha256(path.split("?")[0].encode()).hexdigest()[:2] for path in paths)
+        self.assertEqual(sorted(by_file.values()), [1, 1, 1, 3], "the fixture's files must not share a hash")
         barrier = request("/" + uuid.uuid4().hex, status=200)
         # Two runs: the first proves the series exists, at 0, before any miss.
         for lines, want in [([*ignored, replayed], 0), ([*ignored, replayed, *counted], len(counted))]:
@@ -1462,6 +1466,15 @@ class DashboardAssetMetricsTest(unittest.TestCase):
                 self.assertEqual(labels, {"service": "dashboard", "component_path": "/",
                                           "component_id": "loki.process.dashboard_asset_metrics"})
                 self.assertEqual(float(samples[0][1]), want)
+                # By file, only a miss makes a series, so a request that is
+                # served cannot add one, and the asset's query is not part of it.
+                files = {}
+                for series, value in re.findall(r'^bex_dashboard_asset_file_misses_total\{([^}]*)\} (\S+)$', metrics, re.M):
+                    labels = dict(re.findall(r'(\w+)="([^"\\]*)"', series))
+                    files[labels.pop("file_hash")] = float(value)
+                    self.assertEqual(labels, {"service": "dashboard", "component_path": "/",
+                                              "component_id": "loki.process.dashboard_asset_metrics"})
+                self.assertEqual(files, by_file if want else {})
                 self.assertIn(replayed, shipped, "the metrics branch must not take a line from Loki")
 
     def replay(self, lines, barrier):
