@@ -71,12 +71,23 @@ fi
 # The plugin's staticSite instance marks a request with no Accept-Encoding for
 # the static server (w8/363); a renamed marker on one side alone would leave
 # every icon's header-less GET on the decoded gzip body.
-marker() { grep -oE '^const noAcceptEncodingHeader = "[^"]+"' "$1"; }
-if [ -z "$(marker lego/operator/internal/staticserver/encoding.go)" ] ||
-  [ "$(marker lego/operator/internal/staticserver/encoding.go)" != "$(marker deploy/gitops/charts/traefik-plugins/clientipheaders/clientipheaders.go)" ]; then
+marker() { grep -oE "^const $1 = \"[^\"]+\"" "$2"; }
+if [ -z "$(marker noAcceptEncodingHeader lego/operator/internal/staticserver/encoding.go)" ] ||
+  [ "$(marker noAcceptEncodingHeader lego/operator/internal/staticserver/encoding.go)" != "$(marker noAcceptEncodingHeader deploy/gitops/charts/traefik-plugins/clientipheaders/clientipheaders.go)" ]; then
   echo "FAIL: the client-identity plugin's noAcceptEncodingHeader differs from lego/operator/internal/staticserver/encoding.go's — update both together" >&2
   fail=1
 fi
+# It marks a request that came over HTTP/2 and names the field the static
+# server lists each answer's order in (w8-routine/537); a name renamed on one
+# side alone would put every static site's answer back in an app's order, or
+# hand its client the static server's list.
+for name in edgeHTTP2Header edgeOrderHeader; do
+  if [ -z "$(marker "$name" lego/operator/internal/staticserver/edgeorder.go)" ] ||
+    [ "$(marker "$name" lego/operator/internal/staticserver/edgeorder.go)" != "$(marker "$name" deploy/gitops/charts/traefik-plugins/clientipheaders/clientipheaders.go)" ]; then
+    echo "FAIL: the client-identity plugin's $name differs from lego/operator/internal/staticserver/edgeorder.go's — update both together" >&2
+    fail=1
+  fi
+done
 # The plugin marks a request the edge answered itself in the request the access
 # log records, and the shipper drops its line, as Render's request log never
 # lists one (w8-routine/509): a header renamed on one side, or not kept, puts

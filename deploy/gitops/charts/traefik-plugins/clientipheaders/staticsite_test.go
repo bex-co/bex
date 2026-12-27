@@ -59,3 +59,43 @@ func TestStaticSiteMarksNoAcceptEncoding(t *testing.T) {
 		}
 	}
 }
+
+// w8-routine/537: a static site's route marks exactly the requests that came
+// over HTTP/2, whatever the caller sent as the mark, and names, on every
+// answer, the field in which the static server lists the answer's order.
+func TestStaticSiteMarksHTTP2AndNamesItsOrder(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		major int
+		forge bool
+		want  string
+	}{
+		{"HTTP/2", 2, false, "1"},
+		{"HTTP/1.1", 1, false, ""},
+		{"a forged mark over HTTP/1.1", 1, true, ""},
+		{"a forged mark over HTTP/2", 2, true, "1"},
+	} {
+		var got []string
+		next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			got = r.Header.Values(edgeHTTP2Header)
+			w.WriteHeader(http.StatusOK)
+		})
+		h, err := New(context.Background(), next, &Config{StaticSite: true}, "static-site")
+		if err != nil {
+			t.Fatal(err)
+		}
+		r := httptest.NewRequest(http.MethodGet, "https://site.onbex.co/app.css", nil)
+		r.ProtoMajor = tc.major
+		if tc.forge {
+			r.Header.Set(edgeHTTP2Header, "2")
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, r)
+		if tc.want == "" && len(got) != 0 || tc.want != "" && (len(got) != 1 || got[0] != tc.want) {
+			t.Errorf("%s: mark %q, want %q", tc.name, got, tc.want)
+		}
+		if named := rec.Header()[edgeOriginOrderKey]; len(named) != 1 || named[0] != edgeOrderHeader {
+			t.Errorf("%s: %s names %q, want %s", tc.name, edgeOriginOrderKey, named, edgeOrderHeader)
+		}
+	}
+}

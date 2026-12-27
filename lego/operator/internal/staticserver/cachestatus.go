@@ -67,7 +67,8 @@ func fileCacheStatus(cached bool, hdr http.Header) string {
 // edge on static-site responses: CF-Cache-Status is written by staticserver,
 // X-Render-Routing is written only by platform routing (suspended / no-deploy /
 // no-server), Cf-Ray and Rndr-Id are minted by Traefik's clientipheaders
-// sanitizer, and X-Render-Origin-Server belongs to Render's web-service edge.
+// sanitizer, X-Render-Origin-Server belongs to Render's web-service edge, and
+// edgeOrderHeader lists the order the edge writes an answer in (edgeorder.go).
 // A header rule naming one is accepted by the API and skipped on emit; an
 // external-rewrite upstream's copy is stripped so it cannot spoof platform
 // routing or duplicate edge tracing headers.
@@ -77,6 +78,7 @@ var edgeOwnedHeaders = map[string]struct{}{
 	"Cf-Ray":                 {},
 	"Rndr-Id":                {},
 	"X-Render-Origin-Server": {},
+	edgeOrderHeader:          {},
 }
 
 // edgeOwnedHeader reports whether a header rule names a header Render's edge

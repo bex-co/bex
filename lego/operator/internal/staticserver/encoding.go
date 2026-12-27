@@ -305,6 +305,16 @@ func (h *Handler) encodeBody(r *http.Request, hdr http.Header, site Site, served
 	return out, coding == codingBrotli && out.size() <= maxRangedBrotliBytes, release
 }
 
+// sentCoding is the coding this server encoded the body of a file of class
+// in, as hdr names it once encodeBody has run: "" for identity, and for an
+// uncompressed file, whose Content-Encoding, if any, the site published.
+func sentCoding(hdr http.Header, class compression) string {
+	if class == uncompressed {
+		return ""
+	}
+	return hdr.Get("Content-Encoding")
+}
+
 // noAcceptEncodingHeader marks a request whose client sent no
 // Accept-Encoding. The edge plugin's staticSite instance sets it on every
 // static site's route (deploy/gitops/charts/traefik-plugins/clientipheaders,
@@ -514,6 +524,10 @@ type fileResponseWriter struct {
 	// refuseEmpty answers ServeContent's 200 for a live Range on an empty
 	// body with the edge's empty 416 (serveObject).
 	refuseEmpty bool
+	// r and class are the request and the file's compression, for the
+	// order of the answer's fields (listFileOrder).
+	r     *http.Request
+	class compression
 }
 
 func (w *fileResponseWriter) WriteHeader(code int) {
@@ -553,6 +567,7 @@ func (w *fileResponseWriter) WriteHeader(code int) {
 	default:
 		hdr.Del("Content-Encoding")
 	}
+	listFileOrder(hdr, w.r, code, w.class, sentCoding(hdr, w.class))
 	w.ResponseWriter.WriteHeader(code)
 }
 

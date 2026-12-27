@@ -77,9 +77,11 @@
 // A fourth, configured with staticSite, sits in each static site's route
 // (w8/363): it tells the static server which requests came with no
 // Accept-Encoding, which Traefik's forwarder otherwise hides by asking for
-// gzip itself. With the static site's redirect, it also refuses a request
-// carrying as many header fields as Render's static sites refuse, one fewer
-// than its web services take (staticSiteFieldsRefused).
+// gzip itself, and which came over HTTP/2, and has bex's Traefik build write
+// each answer in the order the static server lists, as Render's static sites'
+// cache writes it (w8-routine/537). With the static site's redirect, it also
+// refuses a request carrying as many header fields as Render's static sites
+// refuse, one fewer than its web services take (staticSiteFieldsRefused).
 package bex_client_ip_headers
 
 import (
@@ -980,6 +982,30 @@ func plainHTTP(r *http.Request) bool {
 // noAcceptEncodingHeader; scripts/gitops-validate.sh fails when the two drift.
 const noAcceptEncodingHeader = "X-Bex-No-Accept-Encoding"
 
+// edgeHTTP2Header marks a static-site request that reached the edge over
+// HTTP/2, which Traefik's forwarder sends on over HTTP/1.1: Render's
+// Cloudflare writes the cf-cache-status of a GET's answer it decodes after
+// the origin's fields over HTTP/2, where over HTTP/1.1 it sits among them
+// (captured 2026-12-27, w8-routine/537). It must equal
+// lego/operator/internal/staticserver's edgeHTTP2Header;
+// scripts/gitops-checks/traefik-entrypoints-sanitize-client-identity.sh fails
+// when the two drift.
+const edgeHTTP2Header = "X-Bex-Edge-Http2"
+
+// edgeOrderHeader is the field in which the static server lists the order
+// Render's static sites' cache, Cloudflare's, writes each of its answers in:
+// a file's Cache-Control first, the site's own answers with cf-cache-status
+// and Server last. It must equal lego/operator/internal/staticserver's
+// edgeOrderHeader, which the same check reads.
+const edgeOrderHeader = "X-Bex-Edge-Order"
+
+// edgeOriginOrderKey is the key under which a static site's answer names
+// edgeOrderHeader, so that bex's Traefik build writes the answer in the order
+// that field lists and never sends the field (its patch 0022). Like
+// edgeOrderKey it holds a space, so no client or app can send it, and an
+// app's own X-Bex-Edge-Order reaches its client as any other field.
+const edgeOriginOrderKey = "Edge Origin Order"
+
 // staticSite marks a request with no Accept-Encoding for the static server,
 // and drops a caller's own marker. Traefik's forwarder, Go's http.Transport,
 // asks for gzip on a GET with no Accept-Encoding and no Range and decodes the
@@ -988,8 +1014,10 @@ const noAcceptEncodingHeader = "X-Bex-No-Accept-Encoding"
 // Accept-Ranges (captured 2026-11-21, w8/363), and the static server needs
 // the marker to answer it that way.
 //
-// It refuses a request with too many header fields for a static site too,
-// where its route has no redirect ahead of it.
+// It marks a request that came over HTTP/2 for the static server too, and
+// names the field its answer lists its order in (edgeOriginOrderKey). It
+// refuses a request with too many header fields for a static site, where its
+// route has no redirect ahead of it.
 type staticSite struct{ next http.Handler }
 
 func (s *staticSite) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -1000,6 +1028,11 @@ func (s *staticSite) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.Header.Get("Accept-Encoding") == "" {
 		r.Header.Set(noAcceptEncodingHeader, "1")
 	}
+	r.Header.Del(edgeHTTP2Header)
+	if r.ProtoMajor == 2 {
+		r.Header.Set(edgeHTTP2Header, "1")
+	}
+	w.Header()[edgeOriginOrderKey] = []string{edgeOrderHeader}
 	s.next.ServeHTTP(w, r)
 }
 

@@ -32,6 +32,7 @@ import (
 	"golang.org/x/net/http2"
 	"golang.org/x/net/http2/hpack"
 
+	"github.com/bex-co/bex/lego/operator/internal/staticserver"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
@@ -339,4 +340,105 @@ func runHeaderOrderEdge(t *testing.T, label string) (base, tlsBase string) {
 		middlewares: middlewares, tls: true, readyPath: "/json", readyStatus: http.StatusMovedPermanently,
 		dockerArgs: dockerArgs, traefikArgs: traefikArgs,
 	})
+}
+
+// orderSite is a probe site served on its platform host, with a route
+// redirect.
+type orderSite struct{ probeSite }
+
+func (orderSite) Resolve(string) (staticserver.Site, bool) {
+	return staticserver.Site{AppID: "probe", Revision: "rev-1", PlatformHost: true,
+		Routes: []staticserver.StaticRoute{{Type: "redirect", Source: "/old/*", Destination: "/index.html"}}}, true
+}
+
+// TestStaticSiteHeaderOrderOnTheDeployedTraefik is w8-routine/537's
+// actual-proxy gate. The static server behind bex's Traefik build, with the
+// entrypoints and a static site's chain as in production, answers in the
+// order Render's static sites wrote theirs through Cloudflare's cache on
+// 2026-12-27 (docs/render-artifacts/edge-headers.md § A static site's
+// answers): a file's Cache-Control first, a fetched copy's Accept-Ranges
+// after it and a stored copy's after the file's fields, cf-cache-status
+// among them for a fetched copy Cloudflare decodes but over HTTP/2 to a GET,
+// the gzip Cloudflare writes last, and the site's own answers with
+// cf-cache-status and Server last, over HTTP/1.1 and HTTP/2, with no line of
+// the static server's list. bex.26 fails it: every answer read as an app's,
+// Accept-Ranges first and Server among the fields. Opt-in: needs Docker.
+func TestStaticSiteHeaderOrderOnTheDeployedTraefik(t *testing.T) {
+	if os.Getenv("BEX_TRAEFIK_INTEGRATION") == "" {
+		t.Skip("set BEX_TRAEFIK_INTEGRATION=1 to read the header order of a static site's answers on the deployed Traefik build")
+	}
+	published := time.Date(2026, 12, 27, 7, 0, 0, 0, time.UTC)
+	css := []byte(strings.Repeat("body { color: #123456; }\n", 40))
+	site := orderSite{probeSite{
+		"index.html":  {Body: []byte("<h1>home</h1>"), ContentType: "text/html", LastModified: published},
+		"favicon.ico": {Body: append([]byte{0, 0, 1, 0}, make([]byte, 4000)...), ContentType: "image/vnd.microsoft.icon", LastModified: published},
+		"app.css":     {Body: css, ContentType: "text/css; charset=utf-8", LastModified: published},
+		"h2.css":      {Body: css, ContentType: "text/css; charset=utf-8", LastModified: published},
+	}}
+	dockerArgs, traefikArgs := tenantEdgeArgs(t)
+	_, tlsBase := runEdgeTraefik(t, startEdgeOrigin(t, staticserver.New(site, site, 1<<20)), edgeTraefikConfig{
+		label: "static-order", chain: []string{"probe-https", "probe-static-site"}, tls: true,
+		middlewares: tenantEdgeMiddlewares(map[string]any{"probe-https": staticSiteRedirectSpec, "probe-static-site": staticSiteSpec}),
+		readyPath:   "/index.html", readyStatus: http.StatusMovedPermanently,
+		dockerArgs: dockerArgs, traefikArgs: traefikArgs,
+	})
+	request := func(line, header string) string {
+		return line + "\r\nHost: probe.onbex.co\r\n" + header + "Connection: close\r\n\r\n"
+	}
+	file := []string{"Etag", "Last-Modified", "Rndr-Id", "Server", "Strict-Transport-Security", "vary", "X-Content-Type-Options"}
+	sized := []string{"Date", "Content-Type", "Content-Length", "Connection"}
+	chunked := []string{"Date", "Content-Type", "Transfer-Encoding", "Connection"}
+	for _, row := range []struct {
+		what, request string
+		want          []string
+	}{
+		// vue.onrender.com's /favicon.ico, fetched, then stored.
+		{"an icon, fetched", request("GET /favicon.ico HTTP/1.1", ""),
+			slices.Concat(sized, []string{"Cache-Control", "Accept-Ranges"}, file, []string{"cf-cache-status", "CF-RAY"})},
+		{"an icon, stored", request("GET /favicon.ico HTTP/1.1", ""),
+			slices.Concat(sized, []string{"Cache-Control"}, file, []string{"Accept-Ranges", "cf-cache-status", "CF-RAY"})},
+		// create-react-app.onrender.com's stylesheet, fetched for a gzip
+		// client: cf-cache-status among the fields and Cloudflare's gzip
+		// last; then stored, decoded for a client that names no coding.
+		{"a stylesheet, fetched, gzipped", request("GET /app.css HTTP/1.1", "Accept-Encoding: gzip\r\n"),
+			slices.Concat(chunked, []string{"Cache-Control", "cf-cache-status"}, file, []string{"Content-Encoding", "CF-RAY"})},
+		{"a stylesheet, stored, decoded", request("GET /app.css HTTP/1.1", ""),
+			slices.Concat(chunked, []string{"Cache-Control"}, file, []string{"cf-cache-status", "CF-RAY"})},
+		// The site's own answers, with no Server of its origin's.
+		{"a route redirect", request("GET /old/page HTTP/1.1", ""),
+			slices.Concat(sized, []string{"Location", "Rndr-Id", "vary", "cf-cache-status", "Server", "CF-RAY"})},
+		{"a bare 404", request("GET /missing.js HTTP/1.1", ""),
+			slices.Concat(chunked, []string{"Rndr-Id", "vary", "X-Content-Type-Options", "cf-cache-status", "Server", "CF-RAY"})},
+		{"POST", request("POST / HTTP/1.1", "Content-Length: 0\r\n"),
+			[]string{"Date", "Content-Length", "Connection", "Rndr-Id", "cf-cache-status", "Server", "CF-RAY"}},
+	} {
+		answers, _ := keepAliveExchange(t, tlsBase, row.request)
+		if len(answers) != 1 {
+			t.Errorf("%s: %d answers, want one", row.what, len(answers))
+			continue
+		}
+		if got := answers[0].names; !slices.Equal(got, row.want) {
+			t.Errorf("%s: %s:\n got %q\nwant %q", row.what, answers[0].status, got, row.want)
+		}
+	}
+
+	h2file := []string{"etag", "last-modified", "rndr-id", "server", "strict-transport-security", "vary", "x-content-type-options"}
+	for _, row := range []struct {
+		what, method, path string
+		header             []string
+		want               []string
+	}{
+		// Over HTTP/2 a GET's decoded copy reads cf-cache-status after the
+		// fields (create-react-app's script, curl --http2).
+		{"a stylesheet, fetched, gzipped", "GET", "/h2.css", []string{"accept-encoding", "gzip"},
+			slices.Concat([]string{":status", "date", "content-type", "cache-control"}, h2file, []string{"cf-cache-status", "content-encoding", "cf-ray"})},
+		{"a stylesheet, stored, to a client that takes Brotli", "GET", "/h2.css", []string{"accept-encoding", "gzip, deflate, br, zstd"},
+			slices.Concat([]string{":status", "date", "content-type", "content-length", "cache-control", "content-encoding"}, h2file, []string{"accept-ranges", "cf-cache-status", "cf-ray"})},
+		{"a bare 404", "GET", "/missing.js", nil,
+			[]string{":status", "date", "content-type", "rndr-id", "vary", "x-content-type-options", "cf-cache-status", "server", "cf-ray"}},
+	} {
+		if got := h2HeaderNames(t, tlsBase, row.method, row.path, row.header...); !slices.Equal(got, row.want) {
+			t.Errorf("%s over HTTP/2: %s %s:\n got %q\nwant %q", row.what, row.method, row.path, got, row.want)
+		}
+	}
 }

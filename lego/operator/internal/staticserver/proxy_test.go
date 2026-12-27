@@ -485,7 +485,9 @@ func TestExternalRewriteFiltersPlatformHostCookiesAndEnforcesHSTS(t *testing.T) 
 // TestExternalRewriteStripsPlatformEdgeHeaders verifies w33/m1110 t002: neither
 // an external-rewrite upstream nor a custom header rule can spoof platform-owned
 // edge headers (X-Render-Routing, Cf-Ray, Rndr-Id, X-Render-Origin-Server,
-// CF-Cache-Status) on either the platform host or a custom domain.
+// CF-Cache-Status) on either the platform host or a custom domain, nor list
+// the order the edge writes the answer in (X-Bex-Edge-Order, w8-routine/537),
+// which it keeps as an app's.
 func TestExternalRewriteStripsPlatformEdgeHeaders(t *testing.T) {
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		routing := r.URL.Query().Get("routing")
@@ -497,6 +499,7 @@ func TestExternalRewriteStripsPlatformEdgeHeaders(t *testing.T) {
 		w.Header().Set("Cf-Ray", "0000000000000000-AAA")
 		w.Header().Set("Rndr-Id", "forged-rndr-id")
 		w.Header().Set("X-Render-Origin-Server", "forged-origin")
+		w.Header().Set(edgeOrderHeader, "X-App, Cf-Ray")
 		w.Header().Set("X-App", "kept")
 		if r.URL.Query().Get("status") == "503" {
 			w.WriteHeader(http.StatusServiceUnavailable)
@@ -514,6 +517,7 @@ func TestExternalRewriteStripsPlatformEdgeHeaders(t *testing.T) {
 			{Path: "/*", Name: "rndr-id", Value: "rule-id"},
 			{Path: "/*", Name: "x-render-origin-server", Value: "rule-origin"},
 			{Path: "/*", Name: "cf-cache-status", Value: "HIT"},
+			{Path: "/*", Name: "x-bex-edge-order", Value: "X-Site"},
 		},
 	})
 
@@ -533,7 +537,7 @@ func TestExternalRewriteStripsPlatformEdgeHeaders(t *testing.T) {
 			if rr.Code != tc.wantCode {
 				t.Fatalf("status = %d, want %d", rr.Code, tc.wantCode)
 			}
-			for _, stripped := range []string{notserving.RoutingHeader, "Cf-Ray", "Rndr-Id", "X-Render-Origin-Server"} {
+			for _, stripped := range []string{notserving.RoutingHeader, "Cf-Ray", "Rndr-Id", "X-Render-Origin-Server", edgeOrderHeader} {
 				if vals := rr.Header().Values(stripped); len(vals) != 0 {
 					t.Errorf("%s = %q, want stripped", stripped, vals)
 				}

@@ -526,6 +526,7 @@ func (h *Handler) serveOtherMethod(w http.ResponseWriter, r *http.Request, site 
 	}
 	noteOutcome(r, outcomeOtherMethod)
 	w.Header().Set("Content-Length", "0")
+	listOwnOrder(w.Header())
 	w.WriteHeader(http.StatusOK)
 }
 
@@ -565,6 +566,9 @@ func serveEmptyMiss(w http.ResponseWriter, r *http.Request) {
 	hdr.Set("Last-Modified", time.Now().UTC().Format(http.TimeFormat))
 	hdr.Set("Accept-Ranges", "bytes")
 	hdr.Set("Vary", "accept-encoding")
+	// In the order Render's hosts wrote it, MISS (vue.onrender.com/%ff,
+	// captured 2026-12-27, w8-routine/537).
+	listEdgeOrder(hdr, []string{"Last-Modified", "Vary", "Rndr-Id", "Accept-Ranges"}, []string{cacheStatusKey, "Server"})
 	w.WriteHeader(http.StatusOK)
 }
 
@@ -599,6 +603,9 @@ func serveRedirect(w http.ResponseWriter, r *http.Request, site Site, requestPat
 	} else {
 		w.Header().Set("Content-Length", "0")
 	}
+	// http.Redirect adds Location and, for GET and HEAD, Content-Type.
+	w.Header().Set("Location", location)
+	listOwnOrder(w.Header())
 	http.Redirect(w, r, location, http.StatusMovedPermanently)
 }
 
@@ -641,6 +648,7 @@ func (h *Handler) serveNotFound(w http.ResponseWriter, r *http.Request, site Sit
 	defer unlease()
 	hdr := w.Header()
 	setFileHeaders(hdr, site, requestPath, contentType("/404.html", obj.ContentType), obj)
+	class := encodingCandidate(hdr)
 	// Render sends the page br to a br client but identity to a gzip one
 	// (captured 2026-11-20, w8/359). Its length goes with the bodies a file's
 	// does: Render framed a 2,511-byte br page, and sent the identity page
@@ -650,6 +658,7 @@ func (h *Handler) serveNotFound(w http.ResponseWriter, r *http.Request, site Sit
 	if framed {
 		hdr.Set("Content-Length", strconv.FormatInt(body.size(), 10))
 	}
+	listFileOrder(hdr, r, http.StatusNotFound, class, sentCoding(hdr, class))
 	if body.Open != nil {
 		h.streamNotFoundPage(w, r, site, body, requestPath)
 		return
@@ -703,6 +712,7 @@ func serveBareNotFound(w http.ResponseWriter, r *http.Request) {
 		hdr.Set("Content-Encoding", codingBrotli)
 		hdr.Set("Content-Length", strconv.Itoa(len(body)))
 	}
+	listOwnOrder(hdr)
 	w.WriteHeader(http.StatusNotFound)
 	if r.Method != http.MethodHead {
 		_, _ = w.Write(body)
@@ -771,6 +781,7 @@ func (h *Handler) serveObject(w http.ResponseWriter, r *http.Request, site Site,
 	setFileHeaders(hdr, site, requestPath, servedType, obj)
 	hdr.Set(cachepolicy.StatusHeader, fileCacheStatus(obj.cached, hdr))
 	tag, lastModified := hdr.Get("Etag"), hdr.Get("Last-Modified")
+	class := encodingCandidate(hdr)
 
 	// A revalidation of the file the visitor holds is answered before any body
 	// is leased, encoded or fetched (w37/m1134): with Render's max-age=0
@@ -779,7 +790,7 @@ func (h *Handler) serveObject(w http.ResponseWriter, r *http.Request, site Site,
 	// (encodeBody only weakens it, which the weak comparison ignores), so this
 	// is the 304 http.ServeContent would answer below.
 	if inm := r.Header.Values("If-None-Match"); len(inm) > 0 && cachepolicy.NoneMatch(strings.Join(inm, ","), tag) {
-		writeNotModified(w)
+		writeNotModified(w, r, class)
 		noteOutcome(r, outcomeNotModified)
 		return
 	}
@@ -824,7 +835,8 @@ func (h *Handler) serveObject(w http.ResponseWriter, r *http.Request, site Site,
 	} else {
 		content = body.reader()
 	}
-	fw := &fileResponseWriter{ResponseWriter: w, size: body.size(), etag: tag, lastModified: lastModified, cacheControl: hdr.Values("Cache-Control"), ranged: ranged, refuseEmpty: refuseEmpty}
+	fw := &fileResponseWriter{ResponseWriter: w, size: body.size(), etag: tag, lastModified: lastModified, cacheControl: hdr.Values("Cache-Control"), ranged: ranged, refuseEmpty: refuseEmpty,
+		r: r, class: class}
 
 	// ServeContent serves byte ranges; HEAD gets headers only. The zero
 	// modtime keeps If-Modified-Since from ever answering 304, and
@@ -889,13 +901,15 @@ func (h *Handler) leaseBody(w http.ResponseWriter, r *http.Request, site Site, o
 // (captured 2026-11-21, w8/361), and Last-Modified beside it, which
 // ServeContent drops and Render's 304 keeps (captured 2026-12-02 on four
 // sites, w6/208), with Cache-Control, Vary, CF-Cache-Status and the site's
-// rules.
-func writeNotModified(w http.ResponseWriter) {
+// rules, in the order Render's hosts write a 304 for a file of class
+// (listFileOrder).
+func writeNotModified(w http.ResponseWriter, r *http.Request, class compression) {
 	hdr := w.Header()
 	hdr.Del("Content-Type")
 	hdr.Del("Content-Length")
 	hdr.Del("Content-Encoding")
 	hdr.Del("Accept-Ranges")
+	listFileOrder(hdr, r, http.StatusNotModified, class, "")
 	w.WriteHeader(http.StatusNotModified)
 }
 
