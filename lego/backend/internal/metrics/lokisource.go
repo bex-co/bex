@@ -19,6 +19,7 @@ package metrics
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"maps"
@@ -81,14 +82,31 @@ func newRecordedRequestMetricsSource(loki, prom string, hc *http.Client, scope m
 			if err == nil {
 				return relabelRequestLogSeries(series), nil
 			}
+			if tooManyLatencyBuckets(req, err) {
+				return nil, errTooManyLatencyBuckets
+			}
 			log.Printf("metrics: recorded request-log %s for %s/%s failed, reading Loki: %v", req.Metric, req.Namespace, req.App, err)
 		}
 		series, err := lokiReadAll(ctx, hc, loki, reads, stepSeconds(req.Resolution))
+		if tooManyLatencyBuckets(req, err) {
+			return nil, errTooManyLatencyBuckets
+		}
 		if err != nil {
 			return nil, err
 		}
 		return relabelRequestLogSeries(series), nil
 	}
+}
+
+// errTooManyLatencyBuckets refuses a LatencyBuckets read whose window, step
+// and breakdown hold more samples than one answer of a store may.
+var errTooManyLatencyBuckets = fmt.Errorf("%w: this window, step and aggregateBy hold too many points for this many quantiles in one read — raise resolutionSeconds, drop aggregateBy or read at most %d quantiles of one resource", core.ErrBadRequest, maxExactQuantiles)
+
+// tooManyLatencyBuckets reports whether err is a LatencyBuckets read past
+// Loki's series limit or bex's own bounds on a store's answer. No other
+// store is asked again for as much.
+func tooManyLatencyBuckets(req RequestMetricsRequest, err error) bool {
+	return req.LatencyBuckets && (errors.Is(err, errLokiSeriesLimit) || errors.Is(err, errMatrixTooLarge) || errors.Is(err, core.ErrUpstreamResponseTooLarge))
 }
 
 // relabelRequestLogSeries moves the store's `status` group label onto
@@ -240,7 +258,8 @@ func lokiStepBounds(start, end time.Time, step int64) (int64, int64) {
 // request read. http_requests uses count_over_time (matched lines per step
 // bucket, matching the Prometheus path's sum(increase(...)) so a filter never
 // rescales the chart); http_latency uses quantile_over_time over the unwrapped
-// Duration field, nanoseconds converted to seconds. The [Ns] window is always
+// Duration field, nanoseconds converted to seconds, or, asked for its
+// LatencyBuckets, count_over_time per latency bucket. The [Ns] window is always
 // stepSeconds(req.Resolution) — the same step the matrix is sampled at. Every
 // interpolated value is %q-escaped, so a service name or filter value can never
 // break out of a matcher (the same label-injection guard as logs/loki.go).
@@ -268,6 +287,13 @@ func lokiRequestQueryFor(req RequestMetricsRequest, entryWindow string) string {
 	switch req.Metric {
 	case MetricHTTPLatency:
 		pipeline := lokiRequestPipeline(req, true, entryWindow)
+		if req.LatencyBuckets {
+			by := recordedBucketLabel
+			if g := lokiGroupLabel(req.GroupBy); g != "" {
+				by += ", " + g
+			}
+			return fmt.Sprintf("sum by (%s) (count_over_time(%s%s%s [%ds]))", by, selector, pipeline, recordedLatencyStage, window)
+		}
 		// Aggregate samples inside the quantile, retaining only the requested
 		// group. Otherwise every parsed path/stream gets its own percentile and
 		// host-only reads can exceed Loki's series limit. The service resolves

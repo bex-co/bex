@@ -24,9 +24,11 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
+	"text/template"
 	"time"
 
 	"github.com/klauspost/compress/snappy"
@@ -358,13 +360,31 @@ func TestRecordedLatencyTemplateMatchesBounds(t *testing.T) {
 			t.Errorf("bound %d is %g times the one below it, want %g", i, ratio, recordedBucketRatio)
 		}
 	}
-	// Every bound's name appears once in the template, in order.
-	at := 0
-	for _, ns := range recordedLatencyBounds {
-		i := strings.Index(recordedLatencyTemplate[at:], fmt.Sprintf(" le $v %d }}%s{{", ns, recordedBucketName(ns)))
-		if i < 0 {
-			t.Fatalf("template has no bucket for %d ns after offset %d", ns, at)
+	// The template, as Loki runs it on each line, names the bucket of the
+	// latency at each bound and either side of it.
+	tmpl, err := template.New("bucket").Funcs(template.FuncMap{"int": strconv.Atoi}).Parse(recordedLatencyTemplate)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bucket := func(latencyNs string) string {
+		var b strings.Builder
+		if err := tmpl.Execute(&b, map[string]string{"latency_ns": latencyNs}); err != nil {
+			t.Fatal(err)
 		}
-		at += i + 1
+		return b.String()
+	}
+	for i, ns := range recordedLatencyBounds {
+		above := recordedOverflowBucket
+		if i+1 < len(recordedLatencyBounds) {
+			above = recordedBucketName(recordedLatencyBounds[i+1])
+		}
+		for latency, want := range map[int64]string{ns - 1: recordedBucketName(ns), ns: recordedBucketName(ns), ns + 1: above} {
+			if got := bucket(strconv.FormatInt(latency, 10)); got != want {
+				t.Errorf("a latency of %d ns is in bucket %q, want %q", latency, got, want)
+			}
+		}
+	}
+	if zero, none := bucket("0"), bucket(""); zero != recordedBucketName(recordedLatencyBounds[0]) || none != recordedNoLatency {
+		t.Errorf("latencies 0 and missing are in buckets %q and %q, want the first and %q", zero, none, recordedNoLatency)
 	}
 }

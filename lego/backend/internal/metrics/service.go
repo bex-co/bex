@@ -200,6 +200,14 @@ type MetricQuery struct {
 	// series of a service with its service (labelServiceInstances, w6/405).
 	// GraphQL keeps the labels Render's dashboard reads.
 	restLabels bool
+	// reads is how many metric reads the request this one is part of makes
+	// (0: this one alone). They share its fan-out budget and its answer's
+	// points (checkAnswerPoints). The adapter that knows its resources sets it.
+	reads int
+	// latencyBuckets makes an http_latency read answer its lines per latency
+	// bucket (RequestMetricsRequest.LatencyBuckets), from which
+	// MetricsWithQuantiles computes every percentile. It alone sets it.
+	latencyBuckets bool
 	// Host/Path carry Render's host/path request filters. Traefik's Prometheus
 	// counters (service- and router-level) carry no host or path axis — even with
 	// addRoutersLabels the router label is the router NAME, not the matched
@@ -386,8 +394,13 @@ type RequestMetricsRequest struct {
 	Start, End    time.Time
 	Resolution    time.Duration
 	Quantile      float64
-	StatusCodes   []string
-	GroupBy       string
+	// LatencyBuckets asks an http_latency read for the lines per latency
+	// bucket instead of a percentile: a count series per bucket (and per
+	// GroupBy value), labelled bucket as the recorder names them
+	// (requestlog_recorder.go). The Prometheus source is never sent it.
+	LatencyBuckets bool
+	StatusCodes    []string
+	GroupBy        string
 	// Host/Path are the per-request filters served by the request-log backend
 	// (NewRecordedRequestMetricsSource, w5/m58). The Prometheus source ignores them
 	// (a host/path read is never routed to it); the Loki source turns them into
@@ -625,8 +638,17 @@ type Service struct {
 // use (a handful of services × one metric × three percentiles) while keeping
 // a single request from becoming an unbounded backend scan.
 const (
-	maxMetricsFanOut    = 100 // (resource, metric) pairs per request
-	maxLatencyQuantiles = 10  // http_latency percentiles per request
+	maxMetricsFanOut = 100 // (resource, metric) pairs per request
+	// maxExactQuantiles is the most http_latency percentiles read one by one,
+	// each a scan of the window's lines. More of them, or any number that
+	// would take the request past maxMetricsFanOut reads, are computed from
+	// one read of the lines per latency bucket (MetricsWithQuantiles), which
+	// costs Loki what 4 percentiles do, however many are named (w6/431).
+	maxExactQuantiles = 10
+	// maxAnswerPoints bounds the points an http_latency answer holds, over
+	// its resources and every percentile named, a repeated one included: as
+	// many as maxMetricsFanOut reads of maxPointsPerSeries.
+	maxAnswerPoints = maxMetricsFanOut * maxPointsPerSeries
 	// maxPointsPerSeries bounds window/resolution so a caller cannot pin a
 	// 1-second step across the full BEX_MAX_QUERY_HOURS window (round-5 finding
 	// 2). The cap limits elapsed hours only; without this, a viewer could
@@ -647,23 +669,13 @@ const (
 	minBandwidthStep = time.Minute
 )
 
-// latencyFan is the percentile multiplier for the fan-out budget: only an
-// http_latency read expands per requested quantile (MetricsWithQuantiles
-// ignores the list for every other metric), so a non-latency request never
-// pays for percentiles it will not read.
-func latencyFan(metric string, quantiles []float64) int {
-	if metric != MetricHTTPLatency {
-		return 1
-	}
-	return len(normalizeQuantiles(quantiles))
-}
-
-// checkFanOut bounds the (resource, metric, latency-percentile) product one
-// request may expand into, called by the REST/GraphQL/MCP adapters before
-// their read loops — the array dimensions exist only adapter-side. Every
-// dimension clamps to one so an absent axis counts as a single read.
-func checkFanOut(resources, metrics, quantiles int) error {
-	reads := max(resources, 1) * max(metrics, 1) * max(quantiles, 1)
+// checkFanOut bounds the (resource, metric) product one request may expand
+// into, called by the REST/GraphQL/MCP adapters before their read loops — the
+// array dimensions exist only adapter-side. Every dimension clamps to one so
+// an absent axis counts as a single read. Latency percentiles do not count:
+// MetricsWithQuantiles keeps them within the budget (maxExactQuantiles).
+func checkFanOut(resources, metrics int) error {
+	reads := max(resources, 1) * max(metrics, 1)
 	if reads > maxMetricsFanOut {
 		return fmt.Errorf("%w: request expands into %d metric reads; the limit is %d", core.ErrBadRequest, reads, maxMetricsFanOut)
 	}
@@ -682,6 +694,45 @@ func checkPointBudget(start, end time.Time, resolution time.Duration) error {
 		return fmt.Errorf("%w: window ÷ resolution yields %d samples per series; the limit is %d — raise resolutionSeconds", core.ErrBadRequest, points, maxPointsPerSeries)
 	}
 	return nil
+}
+
+// namedQuantiles counts the percentiles q's answer holds series of: each one
+// a REST read names, a repeated one again and NaN never, and each distinct
+// one of any other read.
+func (q MetricQuery) namedQuantiles() int {
+	if len(q.restQuantiles) == 0 {
+		return len(normalizeQuantiles(q.Quantiles))
+	}
+	n := 0
+	for _, quantile := range q.restQuantiles {
+		if !math.IsNaN(quantile) {
+			n++
+		}
+	}
+	return n
+}
+
+// checkAnswerPoints bounds the points an http_latency answer holds when each
+// percentile named has points of them on each of the request's reads.
+func (q MetricQuery) checkAnswerPoints(points int) error {
+	if q.Metric != MetricHTTPLatency {
+		return nil
+	}
+	named := q.namedQuantiles()
+	if total := named * points * max(q.reads, 1); total > maxAnswerPoints {
+		return fmt.Errorf("%w: %d quantiles over this window and step answer %d points; the limit is %d — raise resolutionSeconds or name fewer quantiles", core.ErrBadRequest, named, total, maxAnswerPoints)
+	}
+	return nil
+}
+
+// checkMetricWindow is checkReadWindow of q, a service metric's normalized
+// read, and the points its percentiles would answer over the window.
+func checkMetricWindow(q MetricQuery) (time.Duration, error) {
+	step, err := checkReadWindow(q.Metric, q.Start, q.End, q.Resolution)
+	if err != nil {
+		return 0, err
+	}
+	return step, q.checkAnswerPoints(int(q.End.Sub(q.Start) / step))
 }
 
 // capStart refuses an inverted window and clamps the rest to
@@ -800,7 +851,7 @@ func (s *Service) metrics(ctx context.Context, q MetricQuery, capWindow bool) ([
 		return nil, err
 	}
 	q = q.normalized(s.Now())
-	if q.Resolution, err = checkReadWindow(q.Metric, q.Start, q.End, q.Resolution); err != nil {
+	if q.Resolution, err = checkMetricWindow(q); err != nil {
 		return nil, err
 	}
 	// An unknown metric is refused before a window the service or its plan
@@ -867,6 +918,10 @@ func (s *Service) metrics(ctx context.Context, q MetricQuery, capWindow bool) ([
 		return nil, err
 	}
 	series = dropPointsBefore(series, created)
+	if q.latencyBuckets {
+		// Counts, not yet percentiles: MetricsWithQuantiles collapses those.
+		return series, nil
+	}
 	var live []ids.InstanceCandidate
 	if len(q.Instances) > 0 || q.ReplicaAggregate != "" || q.AggregateMax {
 		if instanceFilterSupported(q.Metric) {
@@ -992,6 +1047,10 @@ type QuantileSeries struct {
 // quantile, it is Metrics with the resolved quantile echoed on latency and the
 // series left byte-identical (no added label). All of Metrics' auth / normalize /
 // store-less / window behavior is preserved (it delegates per quantile).
+//
+// Any number of percentiles reads, as on Render (w6/431): past
+// maxExactQuantiles, or the request's fan-out budget, they are all computed
+// from one read of the latency buckets (bucketQuantiles).
 func (s *Service) MetricsWithQuantiles(ctx context.Context, q MetricQuery) ([]QuantileSeries, error) {
 	isLatency := q.Metric == MetricHTTPLatency
 	// Non-latency, or latency with at most one requested quantile: one pass, no
@@ -1001,16 +1060,8 @@ func (s *Service) MetricsWithQuantiles(ctx context.Context, q MetricQuery) ([]Qu
 	// silently dropping it and answering the default percentile — the refusal
 	// REST's parse gives the same input.
 	quants := normalizeQuantiles(q.Quantiles)
-	if len(quants) > maxLatencyQuantiles {
-		// The count is judged only past authorization, like the range check
-		// below: authorize the named resource the way metricsInWindow does,
-		// so an unauthorized caller reads that refusal, never this count
-		// 400 — and an authorized over-budget request still spends no
-		// backend read (budgetService's contract).
-		if _, err := s.AuthorizeApp(ctx, core.RelCanViewActivity, q.App); err != nil {
-			return nil, err
-		}
-		return nil, fmt.Errorf("%w: at most %d latency percentiles per request", core.ErrBadRequest, maxLatencyQuantiles)
+	if isLatency && (len(quants) > maxExactQuantiles || len(quants)*q.reads > maxMetricsFanOut) {
+		return s.bucketQuantiles(ctx, q, quants)
 	}
 	if !isLatency || len(quants) <= 1 {
 		qq := q
@@ -1054,6 +1105,46 @@ func (s *Service) MetricsWithQuantiles(ctx context.Context, q MetricQuery) ([]Qu
 	var out []QuantileSeries
 	for i, quant := range quants {
 		for _, ser := range reads[i] {
+			out = append(out, QuantileSeries{MetricSeries: tagQuantile(ser, quant), Quantile: quant, HasQuantile: true})
+		}
+	}
+	return out, nil
+}
+
+// bucketQuantiles answers q's percentiles, each tagged, from one read of its
+// lines per latency bucket: the store does the same work for eleven
+// percentiles as for ten thousand. Each is within the bound recordedQuantile
+// documents, as every percentile of a recorded minute already is, where
+// maxExactQuantiles or fewer are exact in the minutes Loki answers.
+func (s *Service) bucketQuantiles(ctx context.Context, q MetricQuery, quants []float64) ([]QuantileSeries, error) {
+	read := q
+	read.latencyBuckets = true
+	buckets, err := s.Metrics(ctx, read)
+	if err != nil {
+		return nil, err
+	}
+	groups, err := latencyGroups(buckets)
+	if err != nil {
+		return nil, err
+	}
+	points := 0
+	for _, g := range groups {
+		points += len(g.times)
+	}
+	// A breakdown's series are known only now.
+	if err := q.checkAnswerPoints(points); err != nil {
+		return nil, err
+	}
+	out := make([]QuantileSeries, 0, len(quants)*len(groups))
+	for _, quant := range quants {
+		series := make([]MetricSeries, 0, len(groups))
+		for _, g := range groups {
+			series = append(series, g.percentile(quant))
+		}
+		if q.AggregateMax && len(series) > 0 {
+			series = aggregateMaxSeries(series[0].Labels[LabelResource], series)
+		}
+		for _, ser := range series {
 			out = append(out, QuantileSeries{MetricSeries: tagQuantile(ser, quant), Quantile: quant, HasQuantile: true})
 		}
 	}
@@ -1568,8 +1659,9 @@ func (s *Service) requestMetric(ctx context.Context, q MetricQuery, app *appv1al
 	//
 	// A per-host breakdown is served from there for the same reason, and never
 	// falls back to the counter below: it has no host, so it would answer one
-	// unlabelled series as if it were the breakdown.
-	if len(q.Hosts) > 0 || len(q.Paths) > 0 || groupsByHost(q.GroupBy) {
+	// unlabelled series as if it were the breakdown. The lines per latency
+	// bucket are there alone too: Traefik's histogram has buckets of its own.
+	if len(q.Hosts) > 0 || len(q.Paths) > 0 || groupsByHost(q.GroupBy) || q.latencyBuckets {
 		if s.RequestLogMetrics == nil {
 			return nil, core.ErrLogStoreUnavailable
 		}
@@ -1679,6 +1771,7 @@ func (s *Service) readRequestSeries(ctx context.Context, source RequestMetricsSo
 		End:             q.End,
 		Resolution:      q.Resolution,
 		Quantile:        q.Quantile,
+		LatencyBuckets:  q.latencyBuckets,
 		StatusCodes:     q.StatusCodes,
 		GroupBy:         q.GroupBy,
 		Hosts:           q.Hosts,
@@ -1998,7 +2091,7 @@ func (s *Service) MetricsFilters(ctx context.Context, q MetricsFiltersQuery) ([]
 		}
 		return nil, fmt.Errorf("%w: at least one resource is required", core.ErrBadRequest)
 	}
-	if err := checkFanOut(len(resources), 1, 1); err != nil {
+	if err := checkFanOut(len(resources), 1); err != nil {
 		return nil, err
 	}
 
@@ -2456,7 +2549,7 @@ func (s *Service) PathFilterSuggestions(ctx context.Context, q PathFilterSuggest
 		}
 		return nil, fmt.Errorf("%w: at least one resource is required", core.ErrBadRequest)
 	}
-	if err := checkFanOut(len(apps), 1, 1); err != nil {
+	if err := checkFanOut(len(apps), 1); err != nil {
 		return nil, err
 	}
 	resolved := make([]*appv1alpha1.App, 0, len(apps))

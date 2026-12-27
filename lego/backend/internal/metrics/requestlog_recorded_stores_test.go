@@ -254,6 +254,58 @@ func TestRecordedRequestReadsMatchLokiOnPinnedStores(t *testing.T) {
 		})
 	}
 
+	// w6/431: the lines per latency bucket, read once, give every percentile
+	// within the same bound of Loki's own, the edges and the buckets no
+	// recorded minute covers included, and on Loki alone too.
+	for _, req := range []RequestMetricsRequest{
+		{Resolution: 5 * time.Minute},
+		{Resolution: time.Minute},
+		{Resolution: 5 * time.Minute, GroupBy: "status"},
+		{Resolution: 5 * time.Minute, GroupBy: groupByStatusHost, StatusCodes: []string{"2xx", "404"}},
+		{Resolution: 5 * time.Minute, Hosts: []string{"web.example.com"}, Paths: []string{"/*"}},
+	} {
+		t.Run(fmt.Sprintf("latency buckets/%s/%s/%v/%v", req.Resolution, req.GroupBy, req.StatusCodes, req.Hosts), func(t *testing.T) {
+			req.Metric, req.Namespace, req.App, req.Start, req.End = MetricHTTPLatency, ns, "web", start, end
+			bucketReq := req
+			bucketReq.LatencyBuckets = true
+			for name, source := range map[string]RequestMetricsSource{"recorded": recorded, "loki": lokiOnly} {
+				buckets, err := source(ctx, bucketReq)
+				if err != nil {
+					t.Fatalf("%s bucket read: %v", name, err)
+				}
+				groups, err := latencyGroups(buckets)
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, phi := range []float64{0, 0.123, 0.5, 0.9, 0.99, 1} {
+					req.Quantile = phi
+					want, err := lokiOnly(ctx, req)
+					if err != nil {
+						t.Fatalf("loki read: %v", err)
+					}
+					var series []MetricSeries
+					for _, g := range groups {
+						series = append(series, g.percentile(phi))
+					}
+					wantPoints, gotPoints := points(t, want), points(t, series)
+					if len(wantPoints) == 0 || len(gotPoints) != len(wantPoints) {
+						t.Fatalf("%s p%g: %d series, want %d", name, phi*100, len(gotPoints), len(wantPoints))
+					}
+					for key, wp := range wantPoints {
+						if len(gotPoints[key]) != len(wp) {
+							t.Errorf("%s p%g series %q: %d points, want %d", name, phi*100, key, len(gotPoints[key]), len(wp))
+						}
+						for ts, w := range wp {
+							if g, ok := gotPoints[key][ts]; !ok || !withinRecordedBound(g, w) {
+								t.Errorf("%s series %q at %s: p%g %gs, Loki's %gs: off by more than the bucket ratio", name, key, ts, phi*100, g, w)
+							}
+						}
+					}
+				}
+			}
+		})
+	}
+
 	// A window whose whole buckets are all covered sends Loki its edges alone.
 	t.Run("covered window", func(t *testing.T) {
 		mu.Lock()

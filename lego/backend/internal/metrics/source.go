@@ -18,6 +18,7 @@ package metrics
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"math"
@@ -234,6 +235,9 @@ func queryRangeMatrix(ctx context.Context, hc *http.Client, u, store string) ([]
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
+		if store == "loki" {
+			return nil, lokiStatusError(resp)
+		}
 		return nil, fmt.Errorf("%s: status %d", store, resp.StatusCode)
 	}
 	var pr promRangeResponse
@@ -1098,6 +1102,9 @@ type promLabelValuesResponse struct {
 // the same call DecodeUpstreamJSON makes on bytes.
 const maxMatrixTotalPoints = 250_000
 
+// errMatrixTooLarge is a matrix response past maxMatrixTotalPoints.
+var errMatrixTooLarge = errors.New("matrix response too large")
+
 // parsePromMatrix maps a Prometheus matrix response onto MetricSeries: one series
 // per result, points RFC3339-stamped and oldest-first. NaN/parse-failures drop
 // the point rather than fail the series.
@@ -1110,7 +1117,7 @@ func parsePromMatrix(pr promRangeResponse) ([]MetricSeries, error) {
 		total += len(res.Values)
 	}
 	if total > maxMatrixTotalPoints {
-		return nil, fmt.Errorf("matrix response too large: %d samples across %d series exceeds the %d-sample budget", total, len(pr.Data.Result), maxMatrixTotalPoints)
+		return nil, fmt.Errorf("%w: %d samples across %d series exceeds the %d-sample budget", errMatrixTooLarge, total, len(pr.Data.Result), maxMatrixTotalPoints)
 	}
 	out := make([]MetricSeries, 0, len(pr.Data.Result))
 	for _, res := range pr.Data.Result {

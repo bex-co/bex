@@ -98,16 +98,14 @@ func TestInvalidLatencyReadMeetsNoPlanGate(t *testing.T) {
 		svc, _ := projectFixture(t)
 		calls := 0
 		svc.Plans = countingPlans(&calls)
-		var quantiles []float64
-		for i := 0; i <= maxLatencyQuantiles; i++ {
-			quantiles = append(quantiles, float64(i)/100)
-		}
+		// Of the default hour's 60 points each.
+		quantiles := spreadQuantiles(maxAnswerPoints/60 + 1)
 		_, err := svc.projectMetrics(context.Background(), ProjectMetricQuery{
 			Project: "prj-x", Metric: MetricHTTPLatency, Quantiles: quantiles,
 		}, nil)
 		if !errors.Is(err, core.ErrBadRequest) || planRefusal(err) ||
-			!strings.Contains(err.Error(), "latency percentiles") {
-			t.Fatalf("invalid project latency read = %v, want the percentile-count 400, never the plan refusal", err)
+			!strings.Contains(err.Error(), "quantiles over this window and step") {
+			t.Fatalf("invalid project latency read = %v, want the answer-points 400, never the plan refusal", err)
 		}
 		if calls != 0 {
 			t.Fatalf("invalid read consulted the plan source %d times, want 0", calls)

@@ -233,56 +233,36 @@ func uncoveredReads(query string, points []int64, stepNs int64) []lokiRead {
 	return runs
 }
 
-// readSeries reads the recorded series over [from, to]: counts as they are,
-// latency as the percentile of each point's buckets. It also returns the
-// points whose percentile lies past the last bucket.
+// readSeries reads the recorded series over [from, to]: counts, and a latency
+// read's lines per bucket (LatencyBuckets), as they are, and latency as the
+// percentile of each point's buckets. It also returns the points whose
+// percentile lies past the last bucket.
 func (r recordedReader) readSeries(ctx context.Context, req RequestMetricsRequest, from, to, step int64) ([]MetricSeries, []int64, error) {
 	if req.Metric == MetricHTTPRequests {
 		series, err := r.promRange(ctx, r.countQuery(req), from, to, step)
 		return series, nil, err
 	}
 	buckets, err := r.promRange(ctx, r.bucketQuery(req), from, to, step)
+	if err != nil || req.LatencyBuckets {
+		return buckets, nil, err
+	}
+	groups, err := latencyGroups(buckets)
 	if err != nil {
 		return nil, nil, err
 	}
-	// counts[group][timestamp] holds a point's lines per bucket index, the
-	// last index the +Inf bucket.
-	counts := map[string]map[string][]float64{}
-	for _, s := range buckets {
-		i, ok := recordedBucketIndex[s.Labels[recordedBucketLabel]]
-		if !ok {
-			return nil, nil, fmt.Errorf("recorded latency bucket %q is not one of the recorder's", s.Labels[recordedBucketLabel])
-		}
-		group := s.Labels["status"]
-		if counts[group] == nil {
-			counts[group] = map[string][]float64{}
-		}
-		for _, p := range s.Points {
-			c := counts[group][p.Timestamp]
-			if c == nil {
-				c = make([]float64, len(recordedLatencyBounds)+1)
-				counts[group][p.Timestamp] = c
-			}
-			c[i] += p.Value
-		}
-	}
 	var out []MetricSeries
 	over := map[string]bool{}
-	for _, group := range slices.Sorted(maps.Keys(counts)) {
-		labels := map[string]string{}
-		if lokiGroupLabel(req.GroupBy) == "status" {
-			labels["status"] = group
-		}
+	for _, group := range groups {
 		var points []MetricPoint
-		for _, ts := range slices.Sorted(maps.Keys(counts[group])) {
-			v, ok := recordedQuantile(req.Quantile, counts[group][ts])
+		for i, ts := range group.times {
+			v, ok := recordedQuantile(req.Quantile, group.counts[i])
 			if !ok {
 				over[ts] = true
 				continue
 			}
 			points = append(points, MetricPoint{Timestamp: ts, Value: v})
 		}
-		out = append(out, MetricSeries{Labels: labels, Points: points})
+		out = append(out, MetricSeries{Labels: group.labels, Points: points})
 	}
 	var overflow []int64
 	for ts := range over {
@@ -294,6 +274,79 @@ func (r recordedReader) readSeries(ctx context.Context, req RequestMetricsReques
 	}
 	slices.Sort(overflow)
 	return out, overflow, nil
+}
+
+// latencyGroup is one series' lines per latency bucket: its labels but the
+// bucket's, its points' timestamps in time order, and at each the lines per
+// bucket index, the last index the +Inf bucket.
+type latencyGroup struct {
+	labels map[string]string
+	unit   string
+	times  []string
+	counts [][]float64
+}
+
+// latencyGroups groups count series labelled with their latency bucket by
+// their other labels, in label order. The lines with no Duration
+// (recordedNoLatency) are in no bucket.
+func latencyGroups(buckets []MetricSeries) ([]latencyGroup, error) {
+	groups := map[string]*latencyGroup{}
+	counts := map[string]map[string][]float64{}
+	for _, s := range buckets {
+		bucket := s.Labels[recordedBucketLabel]
+		if bucket == recordedNoLatency {
+			continue
+		}
+		i, ok := recordedBucketIndex[bucket]
+		if !ok {
+			return nil, fmt.Errorf("latency bucket %q is not one of the recorder's", bucket)
+		}
+		labels := map[string]string{}
+		for k, v := range s.Labels {
+			if k != recordedBucketLabel {
+				labels[k] = v
+			}
+		}
+		key := labelSetKey(labels)
+		if groups[key] == nil {
+			groups[key] = &latencyGroup{labels: labels, unit: s.Unit}
+			counts[key] = map[string][]float64{}
+		}
+		for _, p := range s.Points {
+			c := counts[key][p.Timestamp]
+			if c == nil {
+				c = make([]float64, len(recordedLatencyBounds)+1)
+				counts[key][p.Timestamp] = c
+			}
+			c[i] += p.Value
+		}
+	}
+	out := make([]latencyGroup, 0, len(groups))
+	for _, key := range slices.Sorted(maps.Keys(groups)) {
+		g := groups[key]
+		g.times = slices.Sorted(maps.Keys(counts[key]))
+		for _, ts := range g.times {
+			g.counts = append(g.counts, counts[key][ts])
+		}
+		out = append(out, *g)
+	}
+	return out, nil
+}
+
+// percentile is the phi-quantile of each of the group's points
+// (recordedQuantile). One past the last bucket is that bucket's bound, as
+// Prometheus's histogram_quantile answers one: reading its lines instead would
+// cost a read for each percentile. Every percentile shares the group's labels.
+func (g latencyGroup) percentile(phi float64) MetricSeries {
+	points := make([]MetricPoint, 0, len(g.times))
+	for i, ts := range g.times {
+		v, ok := recordedQuantile(phi, g.counts[i])
+		if !ok {
+			v = float64(recordedLatencyBounds[len(recordedLatencyBounds)-1]) / 1e9
+		}
+		points = append(points, MetricPoint{Timestamp: ts, Value: v})
+	}
+	return MetricSeries{Labels: g.labels, Unit: g.unit, Points: points}
 }
 
 // recordedBucketIndex maps a bucket label to its index in a point's counts.

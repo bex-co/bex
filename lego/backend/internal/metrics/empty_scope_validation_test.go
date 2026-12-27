@@ -122,7 +122,7 @@ func TestMCPEmptyScopeValidation(t *testing.T) {
 	}
 
 	proCS := newScopedMCP(t, "pro", nil)
-	tooManyQuantiles := []float64{0.05, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 0.99}
+	tooManyQuantiles := spreadQuantiles(maxAnswerPoints/60 + 1) // of the default hour's 60 points each
 
 	for _, tc := range []struct {
 		name      string
@@ -192,12 +192,12 @@ func TestMCPEmptyScopeValidation(t *testing.T) {
 			wantExact: "invalid httpLatencyQuantile: 5.000000. Must be between 0.0 and 1.0",
 		},
 		{
-			name: "empty project quantiles array exceeds maxLatencyQuantiles",
+			name: "empty project quantiles array exceeds maxAnswerPoints",
 			args: map[string]any{
 				"project": prjEmpty, "metricTypes": []string{"http_latency"},
 				"quantiles": tooManyQuantiles,
 			},
-			wantSub: "at most 10 latency percentiles",
+			wantSub: "18334 quantiles over this window and step answer 1100040 points; the limit is 1100000",
 		},
 		{
 			name: "empty project negative resolution",
@@ -463,8 +463,8 @@ func TestGraphQLMetricsEmptyScopeQuantileValidation(t *testing.T) {
 		},
 		{
 			name:    "empty project HTTP_LATENCY too many quantiles",
-			query:   `{ metrics(query: {name: "HTTP_LATENCY", parameters: [{quantile: 0.05}, {quantile: 0.1}, {quantile: 0.2}, {quantile: 0.3}, {quantile: 0.4}, {quantile: 0.5}, {quantile: 0.6}, {quantile: 0.7}, {quantile: 0.8}, {quantile: 0.9}, {quantile: 0.99}], filters: [{field: "PROJECT", values: ["prj-empty"]}]}) { series { unit } } }`,
-			wantSub: "at most 10 latency percentiles",
+			query:   `{ metrics(query: {name: "HTTP_LATENCY", parameters: [` + gqlQuantiles(spreadQuantiles(maxAnswerPoints/60+1)) + `], filters: [{field: "PROJECT", values: ["prj-empty"]}]}) { series { unit } } }`,
+			wantSub: "18334 quantiles over this window and step answer 1100040 points; the limit is 1100000",
 		},
 		{
 			name:    "populated resource HTTP_LATENCY quantile > 1",
@@ -595,11 +595,10 @@ func TestMetricsWithQuantilesRejectsOutOfRangeQuantiles(t *testing.T) {
 }
 
 // TestMetricsWithQuantilesCountAuthorizesFirst guards the sibling bound of
-// the range check above: the per-request percentile count is judged only
-// past authorization, so a foreign app naming more than maxLatencyQuantiles
-// valid percentiles reads the authz refusal, never the count 400, and no
-// backend read is spent. An authorized caller keeps the count refusal
-// byte-identical.
+// the range check above: the points the percentiles would answer are judged
+// only past authorization, so a foreign app naming more than maxAnswerPoints
+// of them reads the authz refusal, never the count 400, and no backend read
+// is spent on either.
 func TestMetricsWithQuantilesCountAuthorizesFirst(t *testing.T) {
 	ownApp := sampleApp("web")
 	ownApp.Labels = map[string]string{core.LabelTenant: "tea-own", core.LabelAppID: "srv-own"}
@@ -614,10 +613,7 @@ func TestMetricsWithQuantilesCountAuthorizesFirst(t *testing.T) {
 	svc.Authz = selectiveAuthChecker{allowed: map[string]bool{core.WorkspaceObject("tea-own"): true}}
 	svc.Workspace = multiWorkspaceResolver{defaultTenant: "tea-own", members: map[string]bool{"tea-own": true}}
 
-	quants := make([]float64, maxLatencyQuantiles+1)
-	for i := range quants {
-		quants[i] = float64(i+1) / float64(len(quants)+1)
-	}
+	quants := spreadQuantiles(maxAnswerPoints/60 + 1) // of the default hour's 60 points each
 	ctx := core.WithIdentity(context.Background(), core.Identity{Subject: "user-1", Method: "session"})
 
 	_, err := svc.MetricsWithQuantiles(ctx, MetricQuery{
@@ -633,7 +629,10 @@ func TestMetricsWithQuantilesCountAuthorizesFirst(t *testing.T) {
 	_, err = svc.MetricsWithQuantiles(ctx, MetricQuery{
 		App: "srv-own", Metric: MetricHTTPLatency, Quantiles: quants,
 	})
-	if !errors.Is(err, core.ErrBadRequest) || !strings.Contains(err.Error(), "at most 10 latency percentiles per request") {
+	if !errors.Is(err, core.ErrBadRequest) || !strings.Contains(err.Error(), "18334 quantiles over this window and step answer 1100040 points; the limit is 1100000") {
 		t.Errorf("own app MetricsWithQuantiles(%d quantiles) = %v, want count ErrBadRequest", len(quants), err)
+	}
+	if reads != 0 {
+		t.Errorf("count-refused read reached backend %d times, want 0", reads)
 	}
 }

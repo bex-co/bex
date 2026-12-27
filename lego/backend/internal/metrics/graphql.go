@@ -638,9 +638,10 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 // Service Metrics page charts Total Requests by status code (w2/m852).
 func (s *Service) graphQLMetrics(ctx context.Context, in gqlMetricsQuery, resolved savedsearch.ResolvedScope) ([]QuantileSeries, error) {
 	q := in.query
-	if err := checkFanOut(max(len(in.scope.Resources), len(resolved.IDs)), 1, latencyFan(q.Metric, q.Quantiles)); err != nil {
+	if err := checkFanOut(max(len(in.scope.Resources), len(resolved.IDs)), 1); err != nil {
 		return nil, err
 	}
+	q.reads = len(resolved.IDs)
 	out := []QuantileSeries{}
 	if len(resolved.IDs) == 0 {
 		if err := s.checkEmptyMetricRead(ctx, resolved.WorkspaceID, q); err != nil {
@@ -1153,7 +1154,7 @@ func datastoreMetricsQueryInputFromArgs(raw any) (DatastoreMetricQuery, error) {
 // parameterQuantiles reads Render's `parameters` list: each entry names a
 // quantile. A single entry is the ordinary percentile pick, several entries
 // are the percentile "All" overlay (w5/m56) — collect them all and let
-// MetricsWithQuantiles fan out.
+// MetricsWithQuantiles read them.
 func parameterQuantiles(input map[string]any) []float64 {
 	var out []float64
 	params, _ := input["parameters"].([]any)

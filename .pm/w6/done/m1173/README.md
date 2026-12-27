@@ -30,7 +30,7 @@ Total: **10 tasks, ~6h** of a worker's time, tests included, waits for a deploy 
 
 - **Source:** `/pm-brainstorm quality improvement` 2026-12-26, item 4, checked and reshaped by an independent agent at `1e0283472c`, and filed at the user's request (`/pm to w6`). It absorbs [w6/427](../427.md), [w6/433](../433.md), [w6/434](../434.md) and [w6/435](../435.md).
 - **What was dropped:** a matrix of every parameter and bad value. ADR018 § API contract already holds nine dated reads by kind of parameter, and most cells are pinned. A probe of the request gate, five bad values to each of 467 served pairs, left 19 that nothing records.
-- **Kept apart:** [w6/429](../429.md) and [w6/431](../../431.md) (the metrics service), and [w6/430](../430.md) (the query string itself). Take w6/430 early: a pair bex drops can answer rows the caller asked to leave out.
+- **Kept apart:** [w6/429](../429.md) and [w6/431](../431.md) (the metrics service), and [w6/430](../430.md) (the query string itself). Take w6/430 early: a pair bex drops can answer rows the caller asked to leave out.
 - **Size of the gain:** real but small. An unknown registry type, a reversed window, a lone disks `serviceId`, a sandbox list's 403 and probably the blank values change a status; w6/427 is mostly wording. No client is known to send them.
 - **Goal linkage:** Render parity first ([ADR008](../../../../docs/ADR008-vision.md#render-parity-first)), and one core whose REST, GraphQL and MCP answers agree ([ADR006](../../../../docs/ADR006-bex-api.md)).
 - **Expected outcome:** an empty variable, an unknown type or a reversed window reads on bex what it reads on Render, and the next re-pin cannot add an unread parameter unseen.

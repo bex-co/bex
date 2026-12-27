@@ -413,7 +413,7 @@ func (s *Service) runProjectMetrics(ctx context.Context, workspace string, all [
 			fmt.Sprintf("%s: this view charts %d resources, and one project metrics query reads at most %d; narrow it with an Environment, Resource or Resource Type filter", core.ErrBadRequest, len(scoped), maxProjectMetricResources),
 			map[string]any{"resources": len(scoped), "limit": maxProjectMetricResources})
 	}
-	if err := checkQuantileArgs(MetricQuery{Quantiles: q.Quantiles}); err != nil {
+	if err := checkQuantileRange(MetricQuery{Quantiles: q.Quantiles}); err != nil {
 		return ProjectMetrics{}, err
 	}
 	charted := 0
@@ -421,9 +421,6 @@ func (s *Service) runProjectMetrics(ctx context.Context, workspace string, all [
 		if chartsResource(q.Metric, r) {
 			charted++
 		}
-	}
-	if err := checkFanOut(charted, 1, latencyFan(q.Metric, q.Quantiles)); err != nil {
-		return ProjectMetrics{}, err
 	}
 	// One window for every resource, so each one's series share the grid the
 	// groups add up on. Validate capStart + checkReadWindow once up front so an
@@ -433,8 +430,8 @@ func (s *Service) runProjectMetrics(ctx context.Context, workspace string, all [
 	if err != nil {
 		return ProjectMetrics{}, err
 	}
-	mq := MetricQuery{Metric: q.Metric, Start: start, End: q.End, Resolution: q.Resolution, Quantiles: q.Quantiles}.normalized(s.Now())
-	if _, err := checkReadWindow(mq.Metric, mq.Start, mq.End, mq.Resolution); err != nil {
+	mq := MetricQuery{Metric: q.Metric, Start: start, End: q.End, Resolution: q.Resolution, Quantiles: q.Quantiles, reads: charted}.normalized(s.Now())
+	if _, err := checkMetricWindow(mq); err != nil {
 		return ProjectMetrics{}, err
 	}
 	// Response times are a Pro-and-higher feature (w8/m138): the workspace's

@@ -64,9 +64,10 @@ func (s *Service) metricSeries(ctx context.Context, q MetricQuery, agg restAggre
 	}
 	// The window cap lives in the shared service (Metrics); only the
 	// resource-array fan-out is adapter-shaped, so it is checked here.
-	if err := checkFanOut(max(len(scope.Resources), len(resolved.IDs)), 1, latencyFan(q.Metric, q.Quantiles)); err != nil {
+	if err := checkFanOut(max(len(scope.Resources), len(resolved.IDs)), 1); err != nil {
 		return nil, err
 	}
+	q.reads = len(resolved.IDs)
 	if len(resolved.IDs) == 0 {
 		return nil, s.checkEmptyMetricRead(ctx, resolved.WorkspaceID, q)
 	}
@@ -93,7 +94,11 @@ func (s *Service) metricSeries(ctx context.Context, q MetricQuery, agg restAggre
 			}
 			return nil, err
 		}
-		for _, ser := range inRESTQuantileOrder(series, q.restQuantiles) {
+		ordered, err := q.inRESTQuantileOrder(series)
+		if err != nil {
+			return nil, err
+		}
+		for _, ser := range ordered {
 			all = append(all, restStatusCode(ser, q.GroupBy))
 		}
 	}
@@ -104,27 +109,37 @@ func (s *Service) metricSeries(ctx context.Context, q MetricQuery, agg restAggre
 // read does (read live 2026-12-26, w6/419): those of each quantile named, in
 // the query's order, a repeated one's again and NaN's none, each labelled as
 // one quantile's series is, with no label naming its quantile. Any other
-// read's series, named nothing, answer as read.
-func inRESTQuantileOrder(series []QuantileSeries, named []float64) []MetricSeries {
-	if len(named) == 0 {
+// read's series, named nothing, answer as read. Past maxExactQuantiles named,
+// the points the read found hold to the answer's bound (checkAnswerPoints).
+func (q MetricQuery) inRESTQuantileOrder(series []QuantileSeries) ([]MetricSeries, error) {
+	if len(q.restQuantiles) == 0 {
 		out := make([]MetricSeries, len(series))
 		for i, ser := range series {
 			out[i] = ser.MetricSeries
 		}
-		return out
+		return out, nil
 	}
-	var out []MetricSeries
-	for _, quantile := range named {
-		for _, ser := range series {
-			if ser.Quantile == quantile {
-				labels := maps.Clone(ser.Labels)
-				delete(labels, "quantile")
-				ser.Labels = labels
-				out = append(out, ser.MetricSeries)
-			}
+	read := map[float64][]MetricSeries{}
+	points, most := map[float64]int{}, 0
+	for _, ser := range series {
+		read[ser.Quantile] = append(read[ser.Quantile], ser.MetricSeries)
+		points[ser.Quantile] += len(ser.Points)
+		most = max(most, points[ser.Quantile])
+	}
+	if len(q.restQuantiles) > maxExactQuantiles {
+		if err := q.checkAnswerPoints(most); err != nil {
+			return nil, err
 		}
 	}
-	return out
+	var out []MetricSeries
+	for _, quantile := range q.restQuantiles {
+		for _, ser := range read[quantile] {
+			ser.Labels = maps.Clone(ser.Labels)
+			delete(ser.Labels, "quantile")
+			out = append(out, ser)
+		}
+	}
+	return out, nil
 }
 
 // datastoreSeries reads base of each datastore in resolved, merged into one
@@ -132,7 +147,7 @@ func inRESTQuantileOrder(series []QuantileSeries, named []float64) []MetricSerie
 // series of instances when it names any (instanceTaken). metricFor names the
 // metric a resource of a kind reads.
 func (s *Service) datastoreSeries(ctx context.Context, base DatastoreMetricQuery, agg restAggregation, scope savedsearch.ScopeRequest, resolved savedsearch.ResolvedScope, metricFor func(kind, resource string) (string, error), instances []string) ([]MetricSeries, error) {
-	if err := checkFanOut(len(resolved.IDs), 1, 1); err != nil {
+	if err := checkFanOut(len(resolved.IDs), 1); err != nil {
 		return nil, err
 	}
 	// As on cpu (metricSeries): an id of no instance's shape and the
@@ -278,7 +293,7 @@ func (s *Service) pathFilterValues(ctx context.Context, q PathFilterSuggestionsQ
 // (bandwidthHours), `[]` when none. Its aggregationMethod is judged before
 // its window (agg).
 func (s *Service) bandwidthSeries(ctx context.Context, q MetricQuery, agg restAggregation, scope savedsearch.ScopeRequest, resolved savedsearch.ResolvedScope) ([]renderMetricSeries, error) {
-	if err := checkFanOut(max(len(scope.Resources), len(resolved.IDs)), 1, 1); err != nil {
+	if err := checkFanOut(max(len(scope.Resources), len(resolved.IDs)), 1); err != nil {
 		return nil, err
 	}
 	if err := agg.refuse(q.AggregationMethod); err != nil {

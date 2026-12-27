@@ -18,7 +18,6 @@ package metrics
 
 import (
 	"context"
-	"fmt"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 )
@@ -43,11 +42,11 @@ func (s *Service) checkEmptyMetricRead(ctx context.Context, workspace string, q 
 	if q, err = checkMetricArgs(q); err != nil {
 		return err
 	}
-	if err := checkQuantileArgs(q); err != nil {
+	if err := checkQuantileRange(q); err != nil {
 		return err
 	}
 	q = q.normalized(s.Now())
-	if _, err := checkReadWindow(q.Metric, q.Start, q.End, q.Resolution); err != nil {
+	if _, err := checkMetricWindow(q); err != nil {
 		return err
 	}
 	if err := checkInstanceBytes(q.Instances); err != nil {
@@ -74,24 +73,12 @@ func (s *Service) checkMetricNonPlanArgs(q MetricQuery) error {
 	if q, err = checkMetricArgs(q); err != nil {
 		return err
 	}
-	if err := checkQuantileArgs(q); err != nil {
-		return err
-	}
-	q = q.normalized(s.Now())
-	_, err = checkReadWindow(q.Metric, q.Start, q.End, q.Resolution)
-	return err
-}
-
-// checkQuantileArgs validates both percentile bounds ([0, 1]) and the
-// per-request percentile count limit (matching Metrics and MetricsWithQuantiles).
-func checkQuantileArgs(q MetricQuery) error {
 	if err := checkQuantileRange(q); err != nil {
 		return err
 	}
-	if len(normalizeQuantiles(q.Quantiles)) > maxLatencyQuantiles {
-		return fmt.Errorf("%w: at most %d latency percentiles per request", core.ErrBadRequest, maxLatencyQuantiles)
-	}
-	return nil
+	q = q.normalized(s.Now())
+	_, err = checkMetricWindow(q)
+	return err
 }
 
 // checkMetricArgs judges q's arguments against q.Metric whichever resource

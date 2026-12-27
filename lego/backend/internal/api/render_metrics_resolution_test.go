@@ -184,7 +184,7 @@ type renderMetricsArgumentServer struct {
 }
 
 // newRenderMetricsArgumentServer builds it, its request reads answered by
-// requests when given.
+// requests when given, the request log's as Prometheus's.
 func newRenderMetricsArgumentServer(t *testing.T, requests ...metrics.RequestMetricsSource) renderMetricsArgumentServer {
 	t.Helper()
 	const ws = "tea-cli"
@@ -207,7 +207,7 @@ func newRenderMetricsArgumentServer(t *testing.T, requests ...metrics.RequestMet
 		},
 	}
 	if len(requests) > 0 {
-		deps.RequestMetrics = requests[0]
+		deps.RequestMetrics, deps.RequestLogMetrics = requests[0], requests[0]
 	}
 	h, _ := serverWith(t, &core.Base{
 		Client:    fakeClient(app),

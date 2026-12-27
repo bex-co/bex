@@ -20,11 +20,14 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/bex-co/bex/lego/backend/internal/metrics"
 )
@@ -206,5 +209,123 @@ func TestRenderMetricsReadQueryAndQuantilesAsRendersLiveRead(t *testing.T) {
 		if values != want.values || fmt.Sprint(reads) != want.reads {
 			t.Errorf("quantile=%s = series [%s] after reads %v, want [%s] after %s", quantile, values, reads, want.values, want.reads)
 		}
+	}
+}
+
+// w6/431: http-latency reads any number of quantiles, as Render's live reads
+// did (2026-12-27: 1,500 distinct ones, 5,000 copies of 0.5), where bex
+// refused more than 10 distinct ones. Past 10 they are all computed from one
+// read of the lines per latency bucket. What bounds them is the points they
+// would answer, 1,100,000, repeats included.
+func TestRenderMetricsLatencyReadsAnyNumberOfQuantiles(t *testing.T) {
+	var mu sync.Mutex
+	var reads []string
+	m := newRenderMetricsArgumentServer(t, func(_ context.Context, req metrics.RequestMetricsRequest) ([]metrics.MetricSeries, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		at := currentHour().Format("2006-01-02T15:04:05Z")
+		if !req.LatencyBuckets {
+			reads = append(reads, fmt.Sprint(req.Quantile))
+			return []metrics.MetricSeries{{Unit: "seconds", Points: []metrics.MetricPoint{{Timestamp: at, Value: req.Quantile}}}}, nil
+		}
+		// One line of up to 0.5 s and one of up to 2 s.
+		reads = append(reads, "buckets")
+		var out []metrics.MetricSeries
+		for _, bucket := range []string{"0.5", "2"} {
+			out = append(out, metrics.MetricSeries{Labels: map[string]string{"bucket": bucket}, Points: []metrics.MetricPoint{{Timestamp: at, Value: 1}}})
+		}
+		return out, nil
+	})
+	distinct := func(n int) []float64 {
+		out := make([]float64, n)
+		for i := range out {
+			out[i] = float64(i) / 10_000
+		}
+		return out
+	}
+	copies := func(n int, quantile float64) []float64 {
+		out := make([]float64, n)
+		for i := range out {
+			out[i] = quantile
+		}
+		return out
+	}
+	latency := "/v1/metrics/http-latency?resource=" + m.web
+	target := func(base string, quantiles []float64) string {
+		var list []string
+		for _, quantile := range quantiles {
+			list = append(list, strconv.FormatFloat(quantile, 'g', -1, 64))
+		}
+		return base + "&quantile=" + strings.Join(list, ",")
+	}
+	day := "&startTime=" + m.end.Add(-24*time.Hour).Format("2006-01-02T15:04:05Z") + "&endTime=" + m.end.Format("2006-01-02T15:04:05Z")
+
+	for _, tc := range []struct {
+		name      string
+		base      string
+		quantiles []float64
+		reads     int    // how many reads of the store
+		read      string // what each asks for, when they are not percentiles
+	}{
+		{"ten distinct", latency, distinct(10), 10, ""},
+		{"eleven distinct", latency, distinct(11), 1, "buckets"},
+		{"Render's 1,500 distinct", latency, distinct(1_500), 1, "buckets"},
+		{"Render's 5,000 copies", latency, copies(5_000, 0.5), 1, ""},
+		{"the last of an hour's points", latency, copies(18_333, 1), 1, ""},
+		{"the last of a day's points", latency + day, distinct(763), 1, "buckets"},
+	} {
+		mu.Lock()
+		reads = nil
+		mu.Unlock()
+		status, _, body := m.read(target(tc.base, tc.quantiles))
+		var got []struct {
+			Labels []struct{ Field, Value string } `json:"labels"`
+			Values []struct {
+				Value float64 `json:"value"`
+			} `json:"values"`
+		}
+		if err := json.Unmarshal([]byte(body), &got); err != nil || status != http.StatusOK {
+			t.Errorf("%s = %d %.300s, want 200", tc.name, status, body)
+			continue
+		}
+		mu.Lock()
+		if len(reads) != tc.reads || tc.read != "" && reads[0] != tc.read {
+			t.Errorf("%s made the reads %v, want %d %s", tc.name, reads, tc.reads, tc.read)
+		}
+		mu.Unlock()
+		if len(got) != len(tc.quantiles) {
+			t.Errorf("%s answered %d series, want %d, one for each named", tc.name, len(got), len(tc.quantiles))
+			continue
+		}
+		for i, s := range got {
+			want := tc.quantiles[i]
+			if tc.read == "buckets" {
+				// Between the two lines, each in the middle of its bucket.
+				lo, hi := 0.5*math.Pow(2, -0.125), 2*math.Pow(2, -0.125)
+				want = lo*(1-want) + hi*want
+			}
+			if fmt.Sprint(s.Labels) != fmt.Sprintf("[{resource %s}]", m.web) || len(s.Values) != 1 || math.Abs(s.Values[0].Value-want) > 1e-6 {
+				t.Errorf("%s: series %d is %+v, want %g labelled with its resource alone", tc.name, i, s, want)
+				break
+			}
+		}
+	}
+
+	// One quantile more answers bex's bound, before the 404 of a resource that
+	// exists nowhere, as every argument's refusal does, and before any store
+	// is read.
+	mu.Lock()
+	reads = nil
+	mu.Unlock()
+	const pastHour = "bad request: 18334 quantiles over this window and step answer 1100040 points; the limit is 1100000 — raise resolutionSeconds or name fewer quantiles"
+	const pastDay = "bad request: 764 quantiles over this window and step answer 1100160 points; the limit is 1100000 — raise resolutionSeconds or name fewer quantiles"
+	const nowhere = "srv-c185th5c2rvvnhbfiltg"
+	m.refuses(target(latency, copies(18_334, 1)), http.StatusBadRequest, pastHour)
+	m.refuses(target("/v1/metrics/http-latency?resource="+nowhere, copies(18_334, 1)), http.StatusBadRequest, pastHour)
+	m.refuses(target(latency+day, distinct(764)), http.StatusBadRequest, pastDay)
+	mu.Lock()
+	defer mu.Unlock()
+	if len(reads) != 0 {
+		t.Errorf("a refused read asked the store for %v", reads)
 	}
 }

@@ -121,21 +121,30 @@ func recordedBucketName(ns int64) string {
 }
 
 // recordedLatencyTemplate is the label_format template that names the latency
-// bucket of a request line's latency_ns, the access log's Duration.
+// bucket of a request line's latency_ns, the access log's Duration. It halves
+// the bounds at each comparison, seven a line: comparing them in order took
+// Loki 3.6.7 three times as long over the same lines (w6/431).
 var recordedLatencyTemplate = func() string {
-	var b strings.Builder
-	b.WriteString(`{{ if not .latency_ns }}` + recordedNoLatency + `{{ else }}{{ $v := int .latency_ns }}`)
-	for i, ns := range recordedLatencyBounds {
-		if i == 0 {
-			b.WriteString("{{ if")
-		} else {
-			b.WriteString("{{ else if")
+	// bucket names the bucket of a latency above the first lo bounds and at
+	// or below the bound at hi, the +Inf bucket past the last.
+	var bucket func(lo, hi int) string
+	bucket = func(lo, hi int) string {
+		if lo == len(recordedLatencyBounds) {
+			return recordedOverflowBucket
 		}
-		fmt.Fprintf(&b, " le $v %d }}%s", ns, recordedBucketName(ns))
+		if lo == hi {
+			return recordedBucketName(recordedLatencyBounds[lo])
+		}
+		mid := (lo + hi) / 2
+		return fmt.Sprintf("{{ if le $v %d }}%s{{ else }}%s{{ end }}", recordedLatencyBounds[mid], bucket(lo, mid), bucket(mid+1, hi))
 	}
-	b.WriteString(`{{ else }}` + recordedOverflowBucket + `{{ end }}{{ end }}`)
-	return b.String()
+	return `{{ if not .latency_ns }}` + recordedNoLatency + `{{ else }}{{ $v := int .latency_ns }}` +
+		bucket(0, len(recordedLatencyBounds)) + `{{ end }}`
 }()
+
+// recordedLatencyStage labels each line whose latency_ns a json stage
+// extracted with its latency bucket.
+var recordedLatencyStage = fmt.Sprintf(" | label_format %s=`%s`", recordedBucketLabel, recordedLatencyTemplate)
 
 // recordedServicesQuery finds the services that had a request line in the
 // minute, in every namespace or only in namespace when it is not empty. Its
@@ -171,8 +180,8 @@ func recordedLinesQuery(namespace, app string) string {
 // bucket, which the recorder reads when the whole service's would return
 // more series than Loki allows.
 func recordedLatencyQuery(namespace, app, status string) string {
-	return fmt.Sprintf("sum by (status, %s) (count_over_time(%s | json latency_ns=%q | label_format %s=`%s` [1m]))",
-		recordedBucketLabel, recordedSelector(namespace, app, status), "Duration", recordedBucketLabel, recordedLatencyTemplate)
+	return fmt.Sprintf("sum by (status, %s) (count_over_time(%s | json latency_ns=%q%s [1m]))",
+		recordedBucketLabel, recordedSelector(namespace, app, status), "Duration", recordedLatencyStage)
 }
 
 // RequestLogRecorder writes recordedLinesSeries, recordedLatencySeries and
@@ -373,6 +382,15 @@ func (r *RequestLogRecorder) readMinute(ctx context.Context, end time.Time) ([]w
 // more series than its max_query_series.
 var errLokiSeriesLimit = errors.New("loki: series limit")
 
+// lokiStatusError is the error of a Loki answer that is not 200.
+func lokiStatusError(resp *http.Response) error {
+	msg, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+	if bytes.Contains(msg, []byte("maximum number of series")) {
+		return fmt.Errorf("%w: %s", errLokiSeriesLimit, bytes.TrimSpace(msg))
+	}
+	return fmt.Errorf("loki: status %d: %s", resp.StatusCode, bytes.TrimSpace(msg))
+}
+
 // lokiSample is one element of an instant query's vector.
 type lokiSample struct {
 	Labels map[string]string
@@ -395,11 +413,7 @@ func lokiInstantVector(ctx context.Context, hc *http.Client, base, query string,
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
-		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
-		if bytes.Contains(msg, []byte("maximum number of series")) {
-			return nil, fmt.Errorf("%w: %s", errLokiSeriesLimit, bytes.TrimSpace(msg))
-		}
-		return nil, fmt.Errorf("loki: status %d: %s", resp.StatusCode, bytes.TrimSpace(msg))
+		return nil, lokiStatusError(resp)
 	}
 	var vr struct {
 		Status string `json:"status"`

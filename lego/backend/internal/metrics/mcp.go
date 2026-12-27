@@ -561,18 +561,10 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 			}
 		}
 
-		// The percentile dimension applies whenever the metric list includes
-		// http_latency; a mixed list over-approximates the product, which only
-		// errs toward refusing extreme requests.
-		quantileFan := 1
-		for _, metricType := range in.MetricTypes {
-			if fan := latencyFan(metricIDFor(metricType), in.Quantiles); fan > quantileFan {
-				quantileFan = fan
-			}
-		}
-		if err := checkFanOut(max(len(explicit), len(resources)), len(in.MetricTypes), quantileFan); err != nil {
+		if err := checkFanOut(max(len(explicit), len(resources)), len(in.MetricTypes)); err != nil {
 			return nil, nil, err
 		}
+		q.reads = len(resources) * len(in.MetricTypes)
 		skipUnreadable := skipsUnreadable(resolved, scopeReq)
 		responses := make([]renderMetricsResponse, 0, len(resources))
 		for i, id := range resources {
@@ -598,7 +590,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 					series, err = s.datastoreAppMetric(ctx, read, id)
 				} else {
 					read.App = id
-					// MetricsWithQuantiles fans http_latency out over q.Quantiles (the
+					// MetricsWithQuantiles reads http_latency at each of q.Quantiles (the
 					// percentile "All" overlay), tagging each series with its quantile.
 					var withQuantiles []QuantileSeries
 					withQuantiles, err = s.MetricsWithQuantiles(ctx, read)
@@ -740,7 +732,7 @@ func RegisterDatastoreMetricsMCP(s *Service, srv *mcp.Server) {
 		}); err != nil {
 			return nil, datastoreMetricsResult{}, err
 		}
-		if err := checkFanOut(1, len(in.MetricTypes), 1); err != nil {
+		if err := checkFanOut(1, len(in.MetricTypes)); err != nil {
 			return nil, datastoreMetricsResult{}, err
 		}
 		if err := checkDatastoreMetricTypes(kind, in.MetricTypes); err != nil {
