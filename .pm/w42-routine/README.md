@@ -67,3 +67,4 @@
 - [ ] [055](055.md) — Mobile: with the keyboard open, the menu hides its account row, and a phone on its side hides the search field (~30m, minor) ← from the 2026-12-27 `mobile-qa` run
 - [ ] [056](056.md) — Mobile: a service's page shows instances that do not run, old numbers as current ones, and rows a static site does not have (~1h, minor) ← from the 2026-12-27 `mobile-qa` run
 - [ ] [057](057.md) — Mobile: "Some service evidence could not refresh" blinks, and the page jumps, at every poll while a read fails (~20m, minor) ← from the 2026-12-27 `mobile-qa` run
+- [ ] [058](058.md) — Mobile QA: remove what the run of 2026-12-26 left behind in `bex-canary`: four resources, an API key and a session (~20m, minor; they hold the free Postgres slot, so no run can test Postgres) ← from the 2026-12-27 `mobile-qa` run
