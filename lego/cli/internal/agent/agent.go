@@ -174,6 +174,7 @@ func newCommand(d deps) *cobra.Command {
 		sub.SilenceUsage = true
 		root.AddCommand(sub)
 	}
+	withTerminalErrors(root)
 	return root
 }
 
@@ -297,8 +298,13 @@ func (d deps) start(c *cobra.Command) (*invocation, context.CancelFunc, error) {
 		parent = context.Background()
 	}
 	ctx, cancel := signal.NotifyContext(parent, os.Interrupt, syscall.SIGTERM)
-	a.waiting = &waitingNotice{w: c.ErrOrStderr(), now: time.Now}
-	return &invocation{ctx: ctx, api: a, format: f, out: c.OutOrStdout(), errOut: c.ErrOrStderr()}, cancel, nil
+	// JSON and YAML keep the API's answer exact; stderr is text in every format.
+	out, errOut := c.OutOrStdout(), io.Writer(terminalWriter{c.ErrOrStderr()})
+	if f == formatText {
+		out = terminalWriter{out}
+	}
+	a.waiting = &waitingNotice{w: errOut, now: time.Now}
+	return &invocation{ctx: ctx, api: a, format: f, out: out, errOut: errOut}, cancel, nil
 }
 
 // owner is the active workspace, which create, list and upload address.

@@ -25,6 +25,7 @@ import (
 	"text/tabwriter"
 	"time"
 
+	rstrings "github.com/render-oss/cli/pkg/strings"
 	"gopkg.in/yaml.v3"
 )
 
@@ -598,8 +599,11 @@ func firstNonEmpty(values ...string) string {
 	return ""
 }
 
-// clip shortens text to at most n runes, marking the cut.
+// clip shortens text to at most n runes, marking the cut. It counts only what
+// a terminal shows: control sequences and colors are dropped first, so a cut
+// never leaves half of one open in front of what follows.
 func clip(text string, n int) string {
+	text = rstrings.SanitizeTerminalPlain(text)
 	runes := []rune(text)
 	if len(runes) <= n {
 		return text
