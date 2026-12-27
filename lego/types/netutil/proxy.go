@@ -104,7 +104,13 @@ func ValidateExternalProxyTarget(req *http.Request) error {
 	if strings.EqualFold(host, "localhost") {
 		return ErrBlockedAddress
 	}
-	if ip := net.ParseIP(host); ip != nil && UnsafeOriginIP(ip) {
+	// A legacy spelling (127.1, 0177.0.0.1, one integer) is refused
+	// outright: ParseIP cannot read it, but a resolver may.
+	if ip := net.ParseIP(host); ip != nil {
+		if UnsafeOriginIP(ip) {
+			return ErrBlockedAddress
+		}
+	} else if IsLegacyIPv4Literal(host) {
 		return ErrBlockedAddress
 	}
 	return nil

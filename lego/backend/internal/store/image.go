@@ -72,7 +72,14 @@ func ValidateImage(v string) error {
 	if strings.EqualFold(host, "localhost") {
 		return errors.New("image registry host is private or reserved")
 	}
-	if ip := net.ParseIP(host); ip != nil && netutil.UnsafeOriginIP(ip) {
+	// A legacy spelling of a private IP (127.1, 0177.0.0.1, one integer)
+	// is refused with the canonical spelling: ParseIP cannot read it, but
+	// the kubelet's resolver may.
+	if ip := net.ParseIP(host); ip != nil {
+		if netutil.UnsafeOriginIP(ip) {
+			return errors.New("image registry host is private or reserved")
+		}
+	} else if netutil.IsLegacyIPv4Literal(host) {
 		return errors.New("image registry host is private or reserved")
 	}
 	switch {

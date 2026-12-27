@@ -77,6 +77,11 @@ func TestValidateExternalProxyTarget(t *testing.T) {
 	if err := ValidateExternalProxyTarget(okReq); err != nil {
 		t.Fatalf("ValidateExternalProxyTarget(public https) = %v, want nil", err)
 	}
+	// A canonical public IP literal is not a legacy spelling.
+	ipReq, _ := http.NewRequest(http.MethodGet, "https://8.8.8.8/v2/", nil)
+	if err := ValidateExternalProxyTarget(ipReq); err != nil {
+		t.Fatalf("ValidateExternalProxyTarget(public IP) = %v, want nil", err)
+	}
 
 	blocked := []string{
 		"https://localhost/v2/",
@@ -86,6 +91,10 @@ func TestValidateExternalProxyTarget(t *testing.T) {
 		"https://100.64.0.1/v2/",
 		"https://[fe80::1]/v2/",
 		"https://[fd00::1]/v2/",
+		// The same literals in non-canonical inet_aton spellings.
+		"https://127.1/v2/",
+		"https://0177.0.0.0x1/v2/",
+		"https://2852039166/v2/",
 	}
 	for _, raw := range blocked {
 		req, _ := http.NewRequest(http.MethodGet, raw, nil)

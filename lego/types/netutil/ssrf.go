@@ -199,6 +199,31 @@ func isASCIIHexDigit(c byte) bool {
 	return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
 }
 
+// IsLegacyIPv4Literal reports whether host is an IPv4 literal in a
+// non-canonical inet_aton / WHATWG spelling: one to four dot-separated parts
+// that are each decimal, octal (a leading 0) or hex (a 0x prefix) numbers —
+// "127.1", "0177.0.0.1", "0x7f.0.0.1", "2130706433". net.ParseIP refuses
+// every one of them, so a caller that only checks ParseIP lets a loopback
+// or link-local registry host through in a spelling some resolvers read
+// straight back to the canonical address. Callers refuse the spelling
+// outright instead of decoding it, as UnsafeOriginHost does through its
+// final-label check; a trailing dot is ignored. Canonical dotted quads
+// also match (every part is numeric), so consult this only where
+// net.ParseIP has already failed, or alongside it.
+func IsLegacyIPv4Literal(host string) bool {
+	host = strings.TrimRight(host, ".")
+	parts := strings.Split(host, ".")
+	if len(parts) > 4 {
+		return false
+	}
+	for _, part := range parts {
+		if !isNumericIPv4Label(part) {
+			return false
+		}
+	}
+	return true
+}
+
 // isNumericIPv4Label reports whether s matches WHATWG URL §3.5's "ends in a
 // number" check: all ASCII digits (decimal or octal) or a hex-prefixed part
 // ("0x" / "0X" followed by zero or more ASCII hex digits).
