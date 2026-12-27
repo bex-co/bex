@@ -1173,16 +1173,16 @@ type MemberView struct {
 
 // UpdateMember is Render's update-workspace-member: userId is the member's
 // usr- id (or the own- id handed out before w5/m277) and role is Render's
-// teamMemberRole. The role is judged first, as Render's request validation
-// judges the body before anything is looked up.
+// teamMemberRole. The role is judged once the caller is authorized and
+// before anything is changed, the same for every userId (memberSubject).
 func (s *Service) UpdateMember(ctx context.Context, ownerID, userID, role string) (MemberView, error) {
-	bexRole, ok := bexMemberRole(role)
-	if !ok {
-		return MemberView{}, fmt.Errorf("%w: role must be one of %s", core.ErrBadRequest, strings.Join(renderMemberRoles(), ", "))
-	}
 	ownerID, subject, err := s.memberSubject(ctx, ownerID, userID)
 	if err != nil {
 		return MemberView{}, err
+	}
+	bexRole, ok := bexMemberRole(role)
+	if !ok {
+		return MemberView{}, fmt.Errorf("%w: role must be one of %s", core.ErrBadRequest, strings.Join(renderMemberRoles(), ", "))
 	}
 	if err := s.Members.ChangeRole(ctx, ownerID, subject, bexRole); err != nil {
 		return MemberView{}, err
