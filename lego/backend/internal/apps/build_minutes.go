@@ -24,6 +24,8 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
+	"github.com/bex-co/bex/lego/backend/internal/pricing"
+	"github.com/bex-co/bex/lego/backend/internal/store"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
@@ -82,6 +84,45 @@ func (s *Service) buildMinutesStopForTenant(ctx context.Context, tenantID string
 	return inheritedBuildMinutesStop(siblings, appv1alpha1.BuildMinutesMonth(s.Now()))
 }
 
+// stoppedBuildMinutesMonth is this UTC month ("2006-01") when the meter the
+// build-minutes sweeper reads says tenantID's builds are stopped this month
+// — at least its plan's included build seconds used, and it cannot buy more
+// or reached its pipeline spend limit, the sweeper's own predicate — and ""
+// while minutes are left, the overage is billed, no plan includes build
+// seconds, or no reader is wired. A failed read logs and reads unstopped:
+// the stamp never refuses a create, and the sweeper marks the App on its
+// next pass.
+func (s *Service) stoppedBuildMinutesMonth(ctx context.Context, tenantID string) string {
+	if s.BuildSecondsForWorkspace == nil || tenantID == "" {
+		return ""
+	}
+	allowances, err := pricing.IncludedForWorkspace(ctx, s.Base, tenantID)
+	if err != nil {
+		log.Printf("apps: build-minutes stop mark: %v (the sweeper stamps it)", err)
+		return ""
+	}
+	included := allowances[store.UsageKindBuildSeconds]
+	if included <= 0 {
+		return ""
+	}
+	now := s.Now().UTC()
+	monthStart := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
+	row, err := s.BuildSecondsForWorkspace(ctx, tenantID, monthStart, now)
+	if err != nil {
+		log.Printf("apps: build-minutes stop mark: %v (the sweeper stamps it)", err)
+		return ""
+	}
+	if row.WorkspaceID == "" || row.Quantity < included {
+		return ""
+	}
+	limited := row.CanPay && row.SpendLimitCents != nil &&
+		pricing.Default.BuildCentsAbove(row.Quantity, included) >= *row.SpendLimitCents
+	if row.CanPay && !limited {
+		return ""
+	}
+	return appv1alpha1.BuildMinutesMonth(now)
+}
+
 // stampInheritedBuildMinutesStop stamps a new App with this month's stop mark
 // when the workspace's builds are stopped, so the operator refuses its first
 // build, pre-deploy run and initial hook exactly as it refuses its siblings'.
@@ -89,13 +130,23 @@ func (s *Service) buildMinutesStopForTenant(ctx context.Context, tenantID string
 // next sweep marks it, and a build already started runs to completion — a
 // service born into a stopped month must not get the one build the stop
 // exists to refuse. assessed carries a caller pre-assessment (the stack apply
-// seeds it from its shared listing, adding no read); nil lists the tenant.
+// seeds it from its shared listing); nil lists the tenant. When neither
+// yields a mark — no living sibling carries one, as when the workspace's
+// only App was deleted — the meter the sweeper reads decides
+// (stoppedBuildMinutesMonth), as the Free instance-hours create gate and
+// the bandwidth resume gate read their meters before the sweeper stamps.
 func (s *Service) stampInheritedBuildMinutesStop(ctx context.Context, a *appv1alpha1.App, tenantID string, assessed *string) {
 	stop := ""
 	if assessed != nil {
 		stop = *assessed
 	} else {
 		stop = s.buildMinutesStopForTenant(ctx, tenantID)
+	}
+	if stop == "" {
+		stop = s.stoppedBuildMinutesMonth(ctx, tenantID)
+		if stop != "" && assessed != nil {
+			*assessed = stop
+		}
 	}
 	if stop == "" {
 		return

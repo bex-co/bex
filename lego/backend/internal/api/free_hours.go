@@ -78,6 +78,24 @@ func wireBandwidthGate(appsSvc *apps.Service, d Deps) {
 	appsSvc.EgressBytesForWorkspace = meter.EgressBytesForWorkspace
 }
 
+// wireBuildMinutesGate has a create whose workspace no living sibling marks
+// stopped read the build-seconds meter the sweeper reads, so a service born
+// into a stopped month carries the stop from birth, as wireBandwidthGate
+// does for a resume. With Stripe billing off nothing is metered for a
+// price, so the sweeper's own condition gates this too.
+func wireBuildMinutesGate(appsSvc *apps.Service, d Deps) {
+	if d.Billing == nil {
+		return
+	}
+	meter, ok := d.Store.(interface {
+		BuildSecondsForWorkspace(ctx context.Context, workspaceID string, monthStart, now time.Time) (store.MonthUsage, error)
+	})
+	if !ok {
+		return
+	}
+	appsSvc.BuildSecondsForWorkspace = meter.BuildSecondsForWorkspace
+}
+
 // newBuildMinutes wires the monthly build-minutes sweeper (w6/m308): with Stripe
 // billing on, a workspace that has used its plan's included pipeline minutes
 // and cannot pay for more stops building until the month turns. Without
