@@ -581,14 +581,17 @@ const settle = () =>
  * busy machine in the middle of another test, and drops that test's token.
  */
 const timers = new Set();
-for (const name of ["setTimeout", "setInterval"]) {
-  const start = globalThis[name];
-  globalThis[name] = (...args) => {
-    const timer = start(...args);
-    timers.add(timer);
-    return timer;
-  };
+function endTimersWithTheApp() {
+  for (const name of ["setTimeout", "setInterval"]) {
+    const start = globalThis[name];
+    globalThis[name] = (...args) => {
+      const timer = start(...args);
+      timers.add(timer);
+      return timer;
+    };
+  }
 }
+endTimersWithTheApp();
 
 /** Starts the app as a new process: only what is stored survives. */
 async function launch() {
@@ -1689,7 +1692,8 @@ test("a registration that a workspace switch cuts off is undone before the next 
   }
 });
 
-test("an app closed while it registers stops the phone at its next start", async () => {
+test("an app closed while it registers stops the phone at its next start", async (t) => {
+  mockClock(t);
   seed();
   withNotifications = true;
   await launched(async (a) => {
@@ -1703,8 +1707,12 @@ test("an app closed while it registers stops the phone at its next start", async
     );
     assert.deepEqual(receives(), registered);
   });
+  native.length = 0;
+  await pass(t, LIMIT);
+  assert.deepEqual(native, [], "a closed app does nothing");
   await launched(async (a) => {
     await a.finish();
+    assert.deepEqual(native, DROP);
     assert.deepEqual(receives(), nothing);
     assert.equal(alerts.state, "disabled");
   });
@@ -3454,6 +3462,7 @@ function mockClock(t) {
   const mockedTimeout = globalThis.setTimeout;
   globalThis.setTimeout = (callback, delay = 1, ...args) =>
     mockedTimeout(callback, delay, ...args);
+  endTimersWithTheApp();
 }
 async function pass(t, ms) {
   await React.act(async () => t.mock.timers.tick(ms));
