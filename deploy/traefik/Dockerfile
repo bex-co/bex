@@ -137,6 +137,15 @@
 # of Cloudflare's own, so an HTTP/1.0 connection that asks for keep-alive
 # serves its next request after it, as Render's hosts do (w8-routine/532).
 #
+# patches/0019-net-http-answer-purge-at-once-and-the-refusals-that-wait-for-a-body-once-it-has-arrived-as-render-s-edge-does.patch
+# sends an answer a Handler marks with "Connection: keep-alive" at once
+# over HTTP/1.1 too, never held for a body still on its way, and ends the
+# connection after it unless the whole body came with the request, as
+# Render's edge answers PURGE; error 1000, too many header fields and the
+# 520 read the body first, as Cloudflare answers them once it has arrived
+# and keeps the connection, over HTTP/1.0 that asks for keep-alive too, and
+# the edge plugin reads it before its own such refusals (w8-routine/533).
+#
 # traefik-patches/ holds bex's patches to Traefik's own source, for an answer
 # Traefik's handlers write, not Go's server:
 #

@@ -94,7 +94,8 @@ jobs:
       # bex build, and the arm64 one, run on this runner, reporting the
       # release version, answering a target Go cannot parse and OPTIONS *
       # with Cloudflare's 400 page, plain HTTP sent to the HTTPS port with
-      # Cloudflare's page for it, a version past 1 with its 505 page, and a
+      # Cloudflare's page for it, a version past 1 with its 505 page, PURGE
+      # with its body on its way with its 400 at once, and a
       # backend that refuses the connection with Render's proxy's empty 502,
       # whose Vary has no Accept-Encoding of the compress middleware's and
       # whose header reads in the order Render's hosts write it.
@@ -168,6 +169,16 @@ jobs:
           grep -q $'^HTTP/1.1 403 Forbidden\r$' <<<"$out" && grep -q $'^Connection: keep-alive\r$' <<<"$out" \
             && grep -q $'^Cloudflare encountered an error processing this request: HTTP/1.1 200 OK\r$' <<<"$out" \
             || { echo "an HTTP/1.0 keep-alive connection is not kept after Cloudflare's 403" >&2; exit 1; }
+          # Cloudflare's PURGE 400 comes at once while the request's body is
+          # still on its way, and the connection then ends, where Go's
+          # server would wait for the body (w8-routine/533).
+          exec 3<>/dev/tcp/127.0.0.1/8000
+          printf 'PURGE /%%e HTTP/1.1\r\nHost: probe\r\nContent-Length: 3\r\n\r\n' >&3
+          out=$(timeout 5 cat <&3) && ended=1 || ended=0
+          exec 3<&-
+          echo "$out"
+          [ "$ended" = 1 ] && grep -q $'^HTTP/1.1 400 Bad Request\r$' <<<"$out" && grep -q $'^Connection: keep-alive\r$' <<<"$out" \
+            || { echo "PURGE with its body on its way is not answered at once, its connection then ended" >&2; exit 1; }
           # The edge keeps the connection after a transfer coding only for
           # one "chunked" field: what follows that is served, and what
           # follows any other is not.
