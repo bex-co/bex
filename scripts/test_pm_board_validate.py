@@ -1,3 +1,5 @@
+from __future__ import annotations  # `str | None` on macOS's own Python 3.9
+
 import os
 import subprocess
 import sys

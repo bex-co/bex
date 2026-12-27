@@ -46,7 +46,9 @@ RECORDS = """  - name: records
 
 class InventoryTest(unittest.TestCase):
     def tree(self, files: dict[str, str]) -> pathlib.Path:
-        directory = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory()))
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)  # enterContext needs Python 3.11; macOS ships 3.9
+        directory = pathlib.Path(temporary.name)
         for name, groups in files.items():
             (directory / name).write_text(HEAD + groups)
         return directory
