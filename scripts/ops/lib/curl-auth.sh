@@ -18,7 +18,7 @@
 #   bex_curl_bearer <VAR_NAME> <curl args...>
 # It runs curl with "Authorization: Bearer <value of VAR_NAME>" and returns
 # curl's exit status. curl's stdin carries the config, so the other arguments
-# cannot also read stdin (`-d @-`, `-T -`).
+# cannot also read stdin (`-d @-`, `-T -`): the helper refuses them.
 #
 #   bex_hydra_token_request <SECRET_VAR_NAME> <client-id> <token-url> [curl args...]
 # It POSTs an OAuth2 client-credentials grant for <client-id>, with the value
@@ -27,7 +27,7 @@
 # on stdin. curl strips line breaks from a `-d @file` body, so the bytes sent
 # are exactly grant_type=client_credentials&client_id=<id>&client_secret=<value>,
 # without the here-string's newline. It returns curl's exit status, and the
-# extra arguments cannot also read stdin. Send the minted token with
+# extra arguments cannot also read stdin (refused, as above). Send the minted token with
 # bex_curl_bearer: the gate treats a variable assigned from
 # $(bex_hydra_token_request <listed name> ...) as that listed name.
 
@@ -49,10 +49,29 @@ _bex_curl_secret_check() {
   esac
 }
 
+# _bex_curl_stdin_check <curl args...>: fail, saying why, when an argument
+# would have curl read stdin, which already carries the secret. curl would
+# send the here-string's config or form line instead, or nothing, and a
+# request body piped into the helper is silently lost (logs-verify.sh's
+# workspace POST answered `bad request body`, w22/146).
+_bex_curl_stdin_check() {
+  local arg prev=""
+  for arg in "$@"; do
+    case "$prev:$arg" in
+      *:*@- | -T:- | --upload-file:- | -K:- | --config:-)
+        echo "error: curl argument '$arg' reads stdin, which carries the secret; pass the body with -d \"\$body\" or from a file" >&2
+        return 1
+        ;;
+    esac
+    prev="$arg"
+  done
+}
+
 bex_curl_bearer() {
   local name="$1"
   shift
   _bex_curl_secret_check "$name" || return 1
+  _bex_curl_stdin_check "$@" || return 1
   curl --config - "$@" <<< "header = \"Authorization: Bearer ${!name}\""
 }
 
@@ -64,6 +83,7 @@ bex_hydra_token_request() {
   local name="$1" client_id="$2" url="$3"
   shift 3
   _bex_curl_secret_check "$name" || return 1
+  _bex_curl_stdin_check "$@" || return 1
   curl -sS -X POST -d @- "$@" "$url" \
     <<< "grant_type=client_credentials&client_id=$client_id&client_secret=${!name}"
 }

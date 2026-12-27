@@ -48,7 +48,10 @@
 # token bex-api now unconditionally requires to start, and an operator reconciling
 # App CRs (prod: the in-cluster manager; mock: run `make run` yourself first —
 # scripts/mock-cluster.sh alone installs no Argo CD/GitOps, so Loki never syncs
-# there and this script can't prove anything on it). On any cluster but the local
+# there and this script can't prove anything on it). A dev-N stack has Hydra
+# (AUTH_NS=dev-N-auth) and Loki, but its shipper carries only app lines
+# (scripts/dev-env/values/log-shipper.values.yaml): no request or JSON-level
+# pipeline, so the preflight refuses it (w22/146). On any cluster but the local
 # one, BEX_BOOTSTRAP_CLIENT_SECRET (exported or in .env) must be the secret that
 # cluster was deployed with (scripts/lib/verify-bootstrap-secret.sh).
 set -euo pipefail
@@ -90,6 +93,7 @@ HYDRA_ADMIN=127.0.0.1:23445
 API_PID=""
 OP_PID=""
 PIDS=()
+BINDIR="" # this run's bex-api build, about 150 MB
 
 cleanup() {
   [ -n "$OP_PID" ] && { kill "$OP_PID" 2>/dev/null || true; }
@@ -106,8 +110,12 @@ cleanup() {
   # Only what this run's control plane stamped with its own identity.
   kubectl delete namespace -l "app.bex.co/control-plane=$CP_IDENTITY" --wait=false >/dev/null 2>&1 || true
   docker rm -f -v "$DB" >/dev/null 2>&1 || true
+  [ -z "$BINDIR" ] || rm -rf "$BINDIR"
 }
 trap cleanup EXIT
+# A `curl -f` failing inside $(…) ends the run under set -e before any fail()
+# can speak: name the line instead of exiting with curl's bare 22.
+trap 'rc=$?; printf "\033[31mFAIL\033[0m line %s exited %s: %s\n" "$LINENO" "$rc" "$BASH_COMMAND" >&2' ERR
 
 pass() { printf '\033[32mPASS\033[0m %s\n' "$1"; }
 fail() { printf '\033[31mFAIL\033[0m %s\n' "$1"; exit 1; }
@@ -117,6 +125,15 @@ info() { printf '\033[36m•\033[0m %s\n' "$1"; }
 if ! kubectl -n "$MON_NS" get svc loki >/dev/null 2>&1; then
   fail "Loki service not found in ns/$MON_NS — sync deploy/gitops/base/loki.yaml first (mock-cluster.sh + GitOps)."
 fi
+# The request (4), attribution (4b) and level (6) phases read lines only
+# production's shipper writes (deploy/gitops/base/log-shipper.yaml): its
+# Traefik pipeline, found by its ServiceName regex, and its JSON-level parsing.
+# Without it the run fails at phase 4 after minutes, blaming Traefik.
+expr_line="$(kubectl -n "$MON_NS" get configmap -o json \
+  | jq -r '.items[] | (.data // {}) | to_entries[] | .value' 2>/dev/null \
+  | grep -F 'expression =' | grep -F '@kubernetes' | head -n1 || true)"
+[ -n "$expr_line" ] \
+  || fail "no deployed ConfigMap in ns/$MON_NS carries the shipper's Traefik ServiceName regex: this cluster's log-shipper has no request pipeline (a dev-N's ships only app lines), so phases 4-7 cannot pass here"
 # Resolved before the run changes the cluster (see the helper for the rules).
 . scripts/lib/verify-bootstrap-secret.sh && bex_verify_bootstrap_secret || exit 1
 
@@ -170,10 +187,14 @@ start_api "http://$LOKI"
 
 # --- this run's workspace: bex-bootstrap its admin, its namespace the Apps' ---
 info "creating this run's workspace through the control-plane API"
-OWNER="$(jq -nc '{name:"logs-verify",plan:"hobby",admin:"bex-bootstrap"}' \
-  | bex_curl_bearer CP_TOKEN -sf -X POST -H 'Content-Type: application/json' --data-binary @- "http://$CP/v1/tenants" \
-  | jq -r '.id // ""')"
-[ -n "$OWNER" ] || fail "the control-plane API created no workspace (see /tmp/logs-verify-api.log)"
+# The body goes inline: the bearer helper's stdin carries the token. Pro, the
+# cheapest plan with HTTP request logs (core.FeatureRequestLogs, as on Render):
+# on Hobby every type=request read below is refused before it reaches a store.
+tenant="$(bex_curl_bearer CP_TOKEN -s -X POST -H 'Content-Type: application/json' \
+  -d "$(jq -nc '{name:"logs-verify",plan:"pro",admin:"bex-bootstrap"}')" "http://$CP/v1/tenants")" \
+  || fail "the control-plane API did not answer (see /tmp/logs-verify-api.log)"
+OWNER="$(jq -r '.id // ""' <<<"$tenant" 2>/dev/null || true)"
+[ -n "$OWNER" ] || fail "the control-plane API created no workspace: $(head -c 400 <<<"$tenant")"
 APP_NS="$OWNER"
 kubectl wait --for=create "namespace/$APP_NS" --timeout=60s >/dev/null || fail "the control plane never made namespace $APP_NS"
 info "workspace $OWNER, namespace $APP_NS"
@@ -181,11 +202,14 @@ info "workspace $OWNER, namespace $APP_NS"
 # --- deploy the App and wait for it Running ---
 # spec.hosts gives it an Ingress on the shared Traefik edge regardless of
 # BEX_BASE_DOMAIN, which is what makes the request-log phase (4) possible.
+# Both labels bex-api's projection stamps: bex.co/tenant is what its log
+# reads gate the App on, and the operator reconciles an App in a workspace
+# namespace only when app.bex.co/workspace names that namespace (codex #4).
 info "deploying App/$SVC (host $HOST)"
 cat <<YAML | kubectl apply -f - >/dev/null
 apiVersion: app.bex.co/v1alpha1
 kind: App
-metadata: { name: $SVC, namespace: $APP_NS, labels: { bex.co/tenant: $OWNER } }
+metadata: { name: $SVC, namespace: $APP_NS, labels: { bex.co/tenant: $OWNER, app.bex.co/workspace: $OWNER } }
 spec:
   image: traefik/whoami
   port: 80
@@ -213,36 +237,51 @@ done
 [ "${n:-0}" -gt 0 ] || fail "no lines shipped to Loki after 60s — check the log-shipper DaemonSet"
 PRE_RESTART_END="$(date -u +%s)000000000"
 pass "boot line(s) for $OLD_POD are in Loki ($n line(s))"
+# A line names its instance by a public id derived from the pod name
+# (<resource>-<slug>, w4/m736), never by the name, and an `instance` filter
+# takes only Render's srv-/crn- ids (w6/353), which a hand-applied App has
+# none of. So read the old pod's id now, while its lines are the only ones.
+instances() { jq -r '[.logs[]?.labels[]? | select(.name == "instance") | .value] | unique | join(",")'; }
+OLD_INSTANCE="$(api_curl -sf "http://$API/v1/logs?ownerId=$OWNER&resource=$SVC&limit=100" | instances)"
+[ -n "$OLD_INSTANCE" ] && [[ "$OLD_INSTANCE" != *,* ]] \
+  || fail "before the restart $SVC's lines should name one instance, got '$OLD_INSTANCE'"
 
 # --- restart: delete the pod, wait for a NEW one ---
 info "deleting pod $OLD_POD to force a restart"
+# A terminating pod stays Ready through its preStop drain and shutdown delay,
+# which can outlast a minute: wait out its own grace period, so the claims
+# below are made with the old pod (and its kubelet buffer) really gone.
+GRACE="$(kubectl -n "$APP_NS" get pod "$OLD_POD" -o jsonpath='{.spec.terminationGracePeriodSeconds}')"
+GONE_WITHIN=$((${GRACE:-30} + 60))
 kubectl -n "$APP_NS" delete pod "$OLD_POD" --wait=false >/dev/null
-kubectl -n "$APP_NS" wait --for=delete "pod/$OLD_POD" --timeout=60s || true
-kubectl -n "$APP_NS" wait --for=condition=Ready pod -l app.bex.co/app="$SVC" --timeout=120s \
+kubectl -n "$APP_NS" wait --for=delete "pod/$OLD_POD" --timeout="${GONE_WITHIN}s" >/dev/null \
+  || fail "pod $OLD_POD was still there ${GONE_WITHIN}s after its delete"
+kubectl -n "$APP_NS" wait --for=condition=Ready pod -l app.bex.co/app="$SVC" --timeout=120s >/dev/null \
   || fail "replacement pod never became Ready"
-NEW_POD="$(kubectl -n "$APP_NS" get pods -l app.bex.co/app="$SVC" -o jsonpath='{.items[0].metadata.name}')"
-[ "$NEW_POD" != "$OLD_POD" ] || fail "pod was not actually replaced"
+NEW_POD="$(kubectl -n "$APP_NS" get pods -l app.bex.co/app="$SVC" -o name | sed 's|^pod/||' | grep -vxF "$OLD_POD" | head -n1 || true)"
+[ -n "$NEW_POD" ] || fail "pod was not actually replaced"
 info "replacement pod is $NEW_POD (old $OLD_POD is gone, and so is its kubelet buffer)"
 
 START_RFC="$(date -u -v-10M +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -d '10 min ago' +%Y-%m-%dT%H:%M:%SZ)"
 END_RFC="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 
-# 1. DURABLE over REST: the pre-restart window still returns lines from the OLD pod.
-rest="$(api_curl -sf "http://$API/v1/logs?ownerId=$OWNER&resource=$SVC&startTime=$START_RFC&endTime=$END_RFC&limit=100")"
-oldlines="$(echo "$rest" | jq --arg p "$OLD_POD" '[.logs[] | select(.labels[]? | .value == $p)] | length')"
+# 1. DURABLE over REST: the pre-restart window still returns lines from the OLD
+#    pod. Oldest first, so its lines lead the page whatever the new pod wrote.
+rest="$(api_curl -sf "http://$API/v1/logs?ownerId=$OWNER&resource=$SVC&startTime=$START_RFC&endTime=$END_RFC&direction=forward&limit=100")"
+oldlines="$(jq --arg i "$OLD_INSTANCE" '[.logs[]? | select(any(.labels[]?; .name == "instance" and .value == $i))] | length' <<<"$rest")"
 [ "${oldlines:-0}" -gt 0 ] \
-  && pass "REST: $oldlines pre-restart line(s) from the deleted pod $OLD_POD still served (durable)" \
-  || fail "REST returned no lines from the deleted pod — durability broken: $rest"
+  && pass "REST: $oldlines pre-restart line(s) from the deleted pod $OLD_POD ($OLD_INSTANCE) still served (durable)" \
+  || fail "REST returned no lines from the deleted pod ($OLD_INSTANCE) — durability broken: $(head -c 400 <<<"$rest")"
 
 # 1b. DURABLE over MCP list_logs (same read, agent surface): POST /mcp with
 #     the same bearer, as an agent calls it.
 mcp_call() { bex_mcp_call "$1" "$2" api_curl -f "http://$API/mcp"; } # tool arguments-json
 mcp="$(mcp_call list_logs "$(jq -nc --arg w "$OWNER" --arg r "$SVC" --arg s "$START_RFC" --arg e "$END_RFC" \
-  '{workspaceId:$w,resource:[$r],startTime:$s,endTime:$e,limit:100}')")" || fail "MCP list_logs: the call failed"
-jq -e --arg p "$OLD_POD" '.error == null and .result.isError != true and
-  ([.result.structuredContent.logs[]? | select(any(.labels[]?; .value == $p))] | length > 0)' <<<"$mcp" >/dev/null \
-  && pass "MCP list_logs: pre-restart lines from $OLD_POD present too (three-adapter parity)" \
-  || fail "MCP list_logs returned no lines from the deleted pod $OLD_POD: $(head -c 400 <<<"$mcp")"
+  '{workspaceId:$w,resource:[$r],startTime:$s,endTime:$e,direction:"forward",limit:100}')")" || fail "MCP list_logs: the call failed"
+jq -e --arg i "$OLD_INSTANCE" '.error == null and .result.isError != true and
+  ([.result.structuredContent.logs[]? | select(any(.labels[]?; .name == "instance" and .value == $i))] | length > 0)' <<<"$mcp" >/dev/null \
+  && pass "MCP list_logs: pre-restart lines from $OLD_POD ($OLD_INSTANCE) present too (three-adapter parity)" \
+  || fail "MCP list_logs returned no lines from the deleted pod $OLD_POD ($OLD_INSTANCE): $(head -c 400 <<<"$mcp")"
 
 # 2. BOUNDED: a range ending before the run excludes everything.
 past="$(date -u -v-1H +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -d '1 hour ago' +%Y-%m-%dT%H:%M:%SZ)"
@@ -256,17 +295,18 @@ empty="$(api_curl -sf "http://$API/v1/logs?ownerId=$OWNER&resource=$SVC&startTim
 #    lines are GONE (only the live pod's buffer remains) — the truthful answer.
 start_api ""
 fb="$(api_curl -sf "http://$API/v1/logs?ownerId=$OWNER&resource=$SVC&startTime=$START_RFC&endTime=$END_RFC&limit=100")"
-fb_old="$(echo "$fb" | jq --arg p "$OLD_POD" '[.logs[] | select(.labels[]? | .value == $p)] | length')"
-[ "${fb_old:-0}" -eq 0 ] \
-  && pass "FALLBACK: with BEX_LOKI_URL unset the deleted pod's lines are gone (honest live-only answer)" \
-  || fail "fallback should NOT surface the deleted pod's lines (it has no store), got $fb_old"
+NEW_INSTANCE="$(instances <<<"$fb")"
+[ -n "$NEW_INSTANCE" ] && [[ "$NEW_INSTANCE" != *,* ]] && [ "$NEW_INSTANCE" != "$OLD_INSTANCE" ] \
+  && pass "FALLBACK: with BEX_LOKI_URL unset only the live pod's lines ($NEW_INSTANCE) remain; the deleted pod's ($OLD_INSTANCE) are gone (honest live-only answer)" \
+  || fail "fallback should answer only the live pod's lines, not the deleted pod's ($OLD_INSTANCE): its lines name '${NEW_INSTANCE:-no instance}'"
 
 # 3b. FALLBACK HONESTY (w3/m8): the labels live in the store, not in a pod's
 #     stdout — so a store-only filter is REFUSED (503), never silently ignored and
 #     answered with unfiltered lines.
 for filter in "type=request" "level=error" "statusCode=500" "method=GET" "path=/x"; do
-  code="$(api_curl -s -o /dev/null -w '%{http_code}' "http://$API/v1/logs?ownerId=$OWNER&resource=$SVC&$filter")"
-  [ "$code" = "503" ] || fail "fallback: $filter should be 503 (store-only), got $code"
+  answer="$(api_curl -s -w '\n%{http_code}' "http://$API/v1/logs?ownerId=$OWNER&resource=$SVC&$filter")"
+  code="${answer##*$'\n'}"
+  [ "$code" = "503" ] || fail "fallback: $filter should be 503 (store-only), got $code: $(head -c 300 <<<"${answer%$'\n'*}")"
 done
 pass "FALLBACK HONESTY: type=request + every store-only filter => 503, not a fake empty page"
 
@@ -320,15 +360,11 @@ pass "REQUEST FILTERS: path=/$NONCE finds it; statusCode=5xx excludes it (filter
 #     script in production would have gone green through the entire outage.
 #
 #     So assert the property the fixture cannot: that the regex in the LIVE,
-#     DEPLOYED ConfigMap attributes a tenant namespace. Reading the cluster's own
-#     copy (not the repo's) is what makes this answer "did the GitOps change
-#     actually reach the running shipper?" — including the w3/m13 failure mode
-#     where Argo CD freezes the live ConfigMap at an older render.
-expr_line="$(kubectl -n "$MON_NS" get configmap -o json \
-  | jq -r '.items[] | (.data // {}) | to_entries[] | .value' 2>/dev/null \
-  | grep -F 'expression =' | grep -F '@kubernetes' | head -n1 || true)"
-[ -n "$expr_line" ] \
-  || fail "no deployed ConfigMap in $MON_NS carries a Traefik ServiceName regex — the shipper config is not live"
+#     DEPLOYED ConfigMap (read in the preflight) attributes a tenant
+#     namespace. Reading the cluster's own copy (not the repo's) is what makes
+#     this answer "did the GitOps change actually reach the running shipper?" —
+#     including the w3/m13 failure mode where Argo CD freezes the live
+#     ConfigMap at an older render.
 deployed_re="${expr_line#*\"}"
 deployed_re="${deployed_re%\"*}"
 # RE2 named groups and \d are not POSIX ERE; translate for grep -E.
@@ -362,7 +398,7 @@ info "deploying the JSON-logging fixture App/$JSVC and planting one error line"
 cat <<YAML | kubectl apply -f - >/dev/null
 apiVersion: app.bex.co/v1alpha1
 kind: App
-metadata: { name: $JSVC, namespace: $APP_NS, labels: { bex.co/tenant: $OWNER } }
+metadata: { name: $JSVC, namespace: $APP_NS, labels: { bex.co/tenant: $OWNER, app.bex.co/workspace: $OWNER } }
 spec:
   type: cron_job
   schedule: "0 0 31 2 *" # never fires on its own (Feb 31) — the run below is explicit
@@ -410,9 +446,14 @@ pass "DISCOVERY: label values are the service's REAL levels ($(echo "$levels" | 
 jmethods="$(api_curl -sf "http://$API/v1/logs/values?ownerId=$OWNER&resource=$JSVC&label=method&limit=100")"
 [ "$(echo "$jmethods" | jq 'length')" -eq 0 ] \
   || fail "TENANCY LEAK: $JSVC has no request logs but method discovery returned $jmethods"
+# Discovery names each instance under the asking resource (<resource>-<slug>),
+# so a leaked $SVC pod would read as $JSVC-<that pod's slug>: compare slugs.
 jinst="$(api_curl -sf "http://$API/v1/logs/values?ownerId=$OWNER&resource=$JSVC&label=instance&limit=100")"
-echo "$jinst" | jq -e --arg p "$NEW_POD" 'index($p) == null' >/dev/null \
-  || fail "TENANCY LEAK: $JSVC's instance discovery lists $SVC's pod $NEW_POD"
+for inst in "$OLD_INSTANCE" "$NEW_INSTANCE"; do
+  slug="${inst#"$SVC"-}"
+  jq -e --arg pre "$JSVC-" --arg s "${slug:0:5}" 'length > 0 and ([.[] | ltrimstr($pre) | .[0:5]] | index($s) == null)' <<<"$jinst" >/dev/null \
+    || fail "TENANCY LEAK (or no instance of its own): $JSVC's instance discovery $jinst lists $SVC's instance $inst"
+done
 pass "TENANCY: $JSVC's discovery never returns $SVC's methods or pods (scoped to the caller's service)"
 
 # 7b. The same discovery over MCP, under the official tool's name/args.

@@ -1722,6 +1722,32 @@ wait_for_provisioning() {
     mgmt_kubectl wait --for=condition=Available cluster/bex --timeout=600s || true
 }
 
+# Storage: CAPD nodes ship no CSI, so PVCs (dev-N CNPG databases + Loki) can
+# never bind on a fresh cluster — install local-path-provisioner and mark it the
+# default StorageClass (scripts/dev-env.sh fail-fasts on exactly this; w1/043).
+# Same OrbStack+Calico caveat as the coredns pin: the provisioner watches the
+# apiserver, so keep it on the control-plane node.
+#
+# v0.0.38 or later: v0.0.30 to v0.0.37 deadlock on their config lock. A provision
+# read-locks it and locks it again inside (getPathOnNode -> isSharedFilesystem);
+# when the 30-second config refresh asks for the write lock in between, every
+# provision and delete on the cluster waits forever, and the provisioner logs
+# `Provisioning` and makes no volume (dev-22's bex-db, w22/146).
+LOCAL_PATH_VERSION=v0.0.39
+install_local_path_provisioner() {
+  wl_kubectl apply -f \
+    "https://raw.githubusercontent.com/rancher/local-path-provisioner/$LOCAL_PATH_VERSION/deploy/local-path-storage.yaml" >/dev/null
+  # The cluster's default PodSecurity is baseline, which forbids the hostPath
+  # helper pods local-path uses to mkdir/rm volume dirs — exempt its namespace.
+  wl_kubectl label ns local-path-storage \
+    pod-security.kubernetes.io/enforce=privileged --overwrite >/dev/null
+  wl_kubectl -n local-path-storage patch deploy local-path-provisioner --type merge -p \
+    '{"spec":{"template":{"spec":{"nodeSelector":{"node-role.kubernetes.io/control-plane":""},
+   "tolerations":[{"key":"node-role.kubernetes.io/control-plane","effect":"NoSchedule"}]}}}}' >/dev/null
+  wl_kubectl annotate storageclass local-path \
+    storageclass.kubernetes.io/is-default-class=true --overwrite >/dev/null
+}
+
 usage() {
   cat <<'EOF'
 usage: bash scripts/mock-cluster.sh [scale N | operator | reprovision | --help]
@@ -1953,22 +1979,7 @@ else
   echo "warn: could not resolve the apiserver ClusterIP/endpoints; local tenant Postgres will not initialize (w2/053)" >&2
 fi
 
-# Storage: CAPD nodes ship no CSI, so PVCs (dev-N CNPG databases + Loki) can
-# never bind on a fresh cluster — install local-path-provisioner and mark it the
-# default StorageClass (scripts/dev-env.sh fail-fasts on exactly this; w1/043).
-# Same OrbStack+Calico caveat as coredns above: the provisioner watches the
-# apiserver, so keep it on the control-plane node.
-KUBECONFIG="$WL_KUBECONFIG" kubectl apply -f \
-  https://raw.githubusercontent.com/rancher/local-path-provisioner/v0.0.30/deploy/local-path-storage.yaml >/dev/null
-# The cluster's default PodSecurity is baseline, which forbids the hostPath
-# helper pods local-path uses to mkdir/rm volume dirs — exempt its namespace.
-KUBECONFIG="$WL_KUBECONFIG" kubectl label ns local-path-storage \
-  pod-security.kubernetes.io/enforce=privileged --overwrite >/dev/null
-KUBECONFIG="$WL_KUBECONFIG" kubectl -n local-path-storage patch deploy local-path-provisioner --type merge -p \
-  '{"spec":{"template":{"spec":{"nodeSelector":{"node-role.kubernetes.io/control-plane":""},
-   "tolerations":[{"key":"node-role.kubernetes.io/control-plane","effect":"NoSchedule"}]}}}}' >/dev/null
-KUBECONFIG="$WL_KUBECONFIG" kubectl annotate storageclass local-path \
-  storageclass.kubernetes.io/is-default-class=true --overwrite >/dev/null
+install_local_path_provisioner
 
 # kubelet serving certificates. The control-plane template sets
 # `rotate-server-certificates: "true"` (w2/m81 t002), so every kubelet asks the

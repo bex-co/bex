@@ -153,6 +153,22 @@ install_metrics_server >/dev/null
 check "a bare mock installs metrics-server once" "$(grep -c 'install metrics-server' "$helm_calls")" "1"
 unset -f helm kubectl
 
+echo "local-path provisioner (w22/146):"
+# 8b. Every dev-N's CNPG databases and Loki bind through this one provisioner.
+#     Releases before v0.0.38 deadlock on their config lock, after which no PVC
+#     on the cluster gets a volume and no released one is deleted.
+lp_calls="$tmp/local-path-calls"
+: >"$lp_calls"
+kubectl() { echo "kubectl $*" >>"$lp_calls"; }
+install_local_path_provisioner
+lp_version="$(grep -oE 'local-path-provisioner/v[0-9]+\.[0-9]+\.[0-9]+/deploy/' "$lp_calls" | grep -oE 'v[0-9.]+[0-9]')"
+check "one pinned release manifest is applied" "$(printf '%s\n' "$lp_version" | grep -c .)" "1"
+check "the pinned release is v0.0.38 or later" \
+  "$(awk -F'[v.]' '{print ($2 > 0 || $3 > 0 || $4 >= 38) ? "fixed" : "deadlocks"}' <<<"$lp_version")" "fixed"
+check "it stays on the control-plane node and is the default StorageClass" \
+  "$(grep -c '"nodeSelector":{"node-role.kubernetes.io/control-plane":""}' "$lp_calls"):$(grep -c 'is-default-class=true' "$lp_calls")" "1:1"
+unset -f kubectl
+
 echo "build boundary on a Calico mock:"
 # 9. A fresh CAPD mock has no cilium.io CRDs: the boundary must apply without
 #    its Cilium policies, keeping the namespace, RBAC and NetworkPolicies.

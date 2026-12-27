@@ -101,6 +101,21 @@ refuse "an empty bearer is refused" bex_curl_bearer BEARER_EMPTY -sf https://api
 BEARER_BAD='a"b'
 refuse "a bearer with a quote is refused" bex_curl_bearer BEARER_BAD -sf https://api.example.invalid/v1
 
+# stdin carries the secret, so a body or upload read from stdin would be lost
+# (w22/146): every way to ask curl for stdin is refused, in both helpers.
+refuse "a bearer call whose body reads stdin is refused" \
+  bex_curl_bearer BEARER_FIXTURE -X POST --data-binary @- https://api.example.invalid/v1
+grep -qF -- "'@-' reads stdin" "$work/err" || bad "the refusal does not name the stdin argument"
+refuse "a joined -d@- body is refused" bex_curl_bearer BEARER_FIXTURE -d@- https://api.example.invalid/v1
+refuse "a form field read from stdin is refused" bex_curl_bearer BEARER_FIXTURE -F 'file=@-' https://api.example.invalid/v1
+refuse "an upload from stdin is refused" bex_curl_bearer BEARER_FIXTURE -T - https://api.example.invalid/v1
+refuse "a second config from stdin is refused" bex_curl_bearer BEARER_FIXTURE -K - https://api.example.invalid/v1
+refuse "a token request reading stdin is refused" bex_hydra_token_request CLIENT_FIXTURE bex-bootstrap "$url" --data-urlencode 'scope@-'
+reset
+bex_curl_bearer BEARER_FIXTURE -sf -o - -d '{"a":1}' https://api.example.invalid/v1 > /dev/null \
+  && [ "$(argv)" = "--config - -sf -o - -d {\"a\":1} https://api.example.invalid/v1" ] \
+  && ok "an inline body and output to stdout still pass through" || bad "an inline body was refused or changed: $(argv)"
+
 # --- the real curl: the bytes on the wire ------------------------------------
 # A one-shot local server records the request body and Content-Type. curl's
 # `-d @-` strips the here-string's trailing newline, so the body is exactly
