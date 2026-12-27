@@ -1189,6 +1189,7 @@ trap 'rm -rf "$tmp"' EXIT
 sysdir="$tmp/sysctl"
 mkdir -p "$sysdir"
 limits() { printf '%s\n' "$1" >"$sysdir/max_user_instances"; printf '%s\n' "$2" >"$sysdir/max_user_watches"; }
+# shellcheck disable=SC2034 # read by the sourced inotify_preflight
 INOTIFY_SYSCTL_DIR="$sysdir"
 raise='sudo sysctl -w fs.inotify.max_user_instances=1024 fs.inotify.max_user_watches=1048576'
 # 20. The topology the check sizes for is cluster.yaml's.
