@@ -207,6 +207,16 @@ type Service struct {
 	// (w5/m929). The zero MonthUsage (no row) reads as allowance left on
 	// that path. nil (store off) reads as allowance left, as before.
 	EgressBytesForWorkspace func(ctx context.Context, workspaceID string, monthStart, now time.Time) (store.MonthUsage, error)
+	// BuildSecondsForWorkspace reads one workspace's month-to-date build
+	// seconds and whether it can buy more, the meter the build-minutes
+	// sweeper reads (store.PGStore.BuildSecondsForWorkspace). A create whose
+	// workspace no living sibling marks stopped reads it, so a service born
+	// into a stopped month — its only sibling deleted, or the crossing
+	// after the sweeper's last pass — carries the stop from birth instead
+	// of getting the first build the stop exists to refuse
+	// (stoppedBuildMinutesMonth). The zero MonthUsage (no row) reads as
+	// minutes left. nil (store off) stamps from siblings only, as before.
+	BuildSecondsForWorkspace func(ctx context.Context, workspaceID string, monthStart, now time.Time) (store.MonthUsage, error)
 	// EventFacts persists closed, non-secret service activity that cannot be
 	// represented by an ordinary authorization audit row. nil in store-less mode.
 	EventFacts store.EventFactWriter

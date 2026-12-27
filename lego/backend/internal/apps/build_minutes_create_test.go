@@ -18,6 +18,7 @@ package apps
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math/rand"
 	"testing"
@@ -26,6 +27,8 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/pricing"
+	"github.com/bex-co/bex/lego/backend/internal/store"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
@@ -265,5 +268,141 @@ func TestCreateStopMarkMatchesSiblings(t *testing.T) {
 	if stamped == 0 || liveUnmarked == 0 || nothingLive == 0 || markedOnlyDeleting == 0 {
 		t.Errorf("counters stamped=%d liveUnmarked=%d nothingLive=%d markedOnlyDeleting=%d: a boundary never ran",
 			stamped, liveUnmarked, nothingLive, markedOnlyDeleting)
+	}
+}
+
+// The sibling inheritance above cannot stamp a newborn when no living
+// sibling carries the mark: the workspace's only App was deleted (its mark
+// ignored, like every deleting sibling's), or the crossing happened after
+// the sweeper's last pass. Either way the newborn's first build runs in a
+// stopped month — and delete-and-recreate repeats it without limit. So the
+// stamp falls back to the meter the sweeper reads, exactly as the Free
+// instance-hours create gate (requireFreeHoursLeft) and the bandwidth
+// resume gate (spentBandwidthMonth) read theirs: the sweeper's own
+// predicate, at create time. A meter that cannot be read never refuses the
+// create; the sweeper marks the App on its next pass.
+func TestCreateReadsBuildMinutesMeterWhenNoSiblingCarriesTheStop(t *testing.T) {
+	now := time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC)
+	month := appv1alpha1.BuildMinutesMonth(now)
+	included := pricing.Default.IncludedFor(store.PlanHobby)[store.UsageKindBuildSeconds]
+	if included <= 0 {
+		t.Fatalf("hobby plan includes %d build seconds, want some", included)
+	}
+	over := included + 100*60 // 100 minutes over the included ones
+	atLimit := pricing.Default.BuildCentsAbove(over, included)
+	limit := func(cents int64) *int64 { return &cents }
+	row := func(quantity int64, canPay bool, spendLimit *int64) store.MonthUsage {
+		return store.MonthUsage{WorkspaceID: "tea-a", Quantity: quantity, CanPay: canPay, SpendLimitCents: spendLimit}
+	}
+	for _, tc := range []struct {
+		name     string
+		siblings []*appv1alpha1.App
+		meter    store.MonthUsage
+		readErr  error
+		wantMark string
+	}{
+		{
+			name:     "no siblings and the month is spent without a card",
+			meter:    row(over, false, nil),
+			wantMark: month,
+		},
+		{
+			name:     "no siblings and the overage is billed",
+			meter:    row(over, true, nil),
+			wantMark: "",
+		},
+		{
+			name:     "no siblings and the spend limit is reached",
+			meter:    row(over, true, limit(atLimit)),
+			wantMark: month,
+		},
+		{
+			name:     "no siblings and the spend limit is not reached",
+			meter:    row(over, true, limit(atLimit+1)),
+			wantMark: "",
+		},
+		{
+			name:     "no siblings and minutes are left",
+			meter:    row(included-60, false, nil),
+			wantMark: "",
+		},
+		{
+			name:     "no meter row yet",
+			meter:    store.MonthUsage{},
+			wantMark: "",
+		},
+		{
+			name: "only a deleting sibling carries the mark and the month is spent",
+			siblings: []*appv1alpha1.App{
+				stoppedSibling("old", "tea-a", month, true),
+			},
+			meter:    row(over, false, nil),
+			wantMark: month,
+		},
+		{
+			name: "only a deleting sibling carries the mark and the workspace can pay",
+			siblings: []*appv1alpha1.App{
+				stoppedSibling("old", "tea-a", month, true),
+			},
+			meter:    row(over, true, nil),
+			wantMark: "",
+		},
+		{
+			name:     "an unreadable meter never refuses the create",
+			meter:    row(over, false, nil),
+			readErr:  errors.New("usage store down"),
+			wantMark: "",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := &recordingStore{}
+			svc, cl := newTenantStoreService(fakeWorkspace{"id-a": "tea-a"}, rec, tc.siblings...)
+			svc.Clock = func() time.Time { return now }
+			svc.Base.Plans = core.WorkspacePlanFunc(func(_ context.Context, ws string) (string, error) {
+				if ws == "tea-a" {
+					return store.PlanHobby, nil
+				}
+				return "", nil
+			})
+			svc.BuildSecondsForWorkspace = func(_ context.Context, ws string, _, _ time.Time) (store.MonthUsage, error) {
+				if ws != "tea-a" {
+					return store.MonthUsage{}, nil
+				}
+				return tc.meter, tc.readErr
+			}
+			createIn(t, svc, "web")
+			a := getTenantApp(t, cl, "tea-a", "web")
+			if got := a.Annotations[appv1alpha1.AnnotationBuildMinutesExhausted]; got != tc.wantMark {
+				t.Errorf("new App mark = %q, want %q", got, tc.wantMark)
+			}
+		})
+	}
+}
+
+// The stack path pre-assesses the stop from its shared listing; with no
+// living marked sibling the same meter fallback stamps the newborn, so a
+// Blueprint-created service gets no first build the interactive create is
+// refused.
+func TestStackCreateReadsBuildMinutesMeterWhenNoSiblingCarriesTheStop(t *testing.T) {
+	now := time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC)
+	month := appv1alpha1.BuildMinutesMonth(now)
+	included := pricing.Default.IncludedFor(store.PlanHobby)[store.UsageKindBuildSeconds]
+	svc, cl, ctx := tenantStackService()
+	svc.Clock = func() time.Time { return now }
+	svc.Base.Plans = core.WorkspacePlanFunc(func(_ context.Context, ws string) (string, error) {
+		if ws == "tea-a" {
+			return store.PlanHobby, nil
+		}
+		return "", nil
+	})
+	svc.BuildSecondsForWorkspace = func(_ context.Context, ws string, _, _ time.Time) (store.MonthUsage, error) {
+		return store.MonthUsage{WorkspaceID: ws, Quantity: included + 60}, nil
+	}
+	if _, err := svc.DeployStack(ctx, DeployRequest{OwnerID: "tea-a", Manifest: webStack}); err != nil {
+		t.Fatalf("deploy: %v", err)
+	}
+	a := getTenantApp(t, cl, "tea-a", "web")
+	if got := a.Annotations[appv1alpha1.AnnotationBuildMinutesExhausted]; got != month {
+		t.Errorf("stack-created web mark = %q, want %q", got, month)
 	}
 }

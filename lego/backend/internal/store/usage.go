@@ -1158,6 +1158,28 @@ func (s *PGStore) EgressBytesForWorkspace(ctx context.Context, workspaceID strin
 	return u, nil
 }
 
+// BuildSecondsForWorkspace is BuildSecondsByWorkspace for one workspace: what
+// a create asks when no living sibling carries this month's build-minutes
+// stop, so a service born into a stopped month is stamped from birth from
+// the meter the sweeper reads, as EgressBytesForWorkspace is for a resume.
+// The zero MonthUsage (no row) is a workspace that built none of kind this
+// month: the sweeper leaves it out too.
+func (s *PGStore) BuildSecondsForWorkspace(ctx context.Context, workspaceID string, monthStart, now time.Time) (MonthUsage, error) {
+	rows, err := s.Pool.Query(ctx, buildSecondsForWorkspaceSQL, monthStart, now, workspaceID)
+	if err != nil {
+		return MonthUsage{}, err
+	}
+	defer rows.Close()
+	var u MonthUsage
+	if !rows.Next() {
+		return MonthUsage{}, rows.Err()
+	}
+	if err := rows.Scan(&u.WorkspaceID, &u.Quantity, &u.CanPay, &u.SpendLimitCents); err != nil {
+		return MonthUsage{}, err
+	}
+	return u, nil
+}
+
 // monthUsageByWorkspace runs query, one meter's monthUsageByWorkspaceQuery,
 // for [monthStart, now).
 func (s *PGStore) monthUsageByWorkspace(ctx context.Context, query string, monthStart, now time.Time) ([]MonthUsage, error) {
@@ -1178,9 +1200,10 @@ func (s *PGStore) monthUsageByWorkspace(ctx context.Context, query string, month
 }
 
 var (
-	buildSecondsByWorkspaceSQL = monthUsageByWorkspaceQuery(UsageKindBuildSeconds)
-	egressBytesByWorkspaceSQL  = monthUsageByWorkspaceQuery(UsageKindEgressBytes)
-	egressBytesForWorkspaceSQL = monthUsageForWorkspaceQuery(UsageKindEgressBytes)
+	buildSecondsByWorkspaceSQL  = monthUsageByWorkspaceQuery(UsageKindBuildSeconds)
+	buildSecondsForWorkspaceSQL = monthUsageForWorkspaceQuery(UsageKindBuildSeconds)
+	egressBytesByWorkspaceSQL   = monthUsageByWorkspaceQuery(UsageKindEgressBytes)
+	egressBytesForWorkspaceSQL  = monthUsageForWorkspaceQuery(UsageKindEgressBytes)
 )
 
 // monthUsageByWorkspaceQuery sums each billable workspace's kind in
