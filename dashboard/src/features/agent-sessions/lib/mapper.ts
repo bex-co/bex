@@ -89,6 +89,7 @@ type SessionFields = (
   Partial<Omit<AgentSessionFieldsFragment, "agentConfig">>;
 
 /** Projects one wire `AgentSession` onto its normalized view. */
+// eslint-disable-next-line complexity -- a flat field-by-field projection with no control flow: the score is its ?? and || defaults, and a split would only extract single-use helpers
 export function toAgentSessionView(
   wire: SessionFields & {
     childCount?: number;

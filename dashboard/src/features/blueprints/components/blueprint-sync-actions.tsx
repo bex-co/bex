@@ -317,6 +317,7 @@ function renderDiskChanges(
 }
 
 /** Format one changed field into Render's `WR` per-field sentence. */
+// eslint-disable-next-line complexity -- a flat ladder of early returns, one per field path Render words its own way
 function renderFieldUpdateSentence(
   action: BlueprintPlanAction,
   field: BlueprintFieldChange,

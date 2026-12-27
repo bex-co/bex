@@ -536,6 +536,7 @@ export interface EnvironmentEditorProps {
  * sparse patches, import/export, navigation blocking, and the save's toast are
  * intentionally one UI contract.
  */
+// eslint-disable-next-line complexity -- one UI contract, as above: the score counts the editor's render conditions, and splitting the form would only pass its draft state through props
 export function EnvironmentEditor({
   resourceId,
   resourceName,
@@ -2514,6 +2515,7 @@ function StagedDeleteRow({
   );
 }
 
+// eslint-disable-next-line complexity -- one memoized row of the editor: the score counts its per-cell render conditions, and a split would put memo boundaries inside a row
 const EnvDraftItem = memo(function EnvDraftItem({
   row,
   error,

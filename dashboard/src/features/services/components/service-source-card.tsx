@@ -17,7 +17,7 @@ import {
   CardHeader,
   CardTitle,
 } from "@/common/components/ui/card";
-import { Combobox } from "@/common/components/ui/combobox";
+import { Combobox, type ComboboxOption } from "@/common/components/ui/combobox";
 import {
   Dialog,
   DialogContent,
@@ -40,7 +40,10 @@ import {
   CREATE_INPUT_CLASS,
   CREATE_SELECT_CLASS,
 } from "@/common/components/create-form";
-import { useTranslations } from "@/common/hooks/use-translations";
+import {
+  useTranslations,
+  type Translate,
+} from "@/common/hooks/use-translations";
 import { isValidGitUrl, parseGitHubPage } from "@/common/lib/utils/git-url";
 import { cn } from "@/common/lib/utils/utils";
 import { SECTION_NAVIGATION_TARGET_CLASS } from "@/common/components/section-navigation";
@@ -63,7 +66,10 @@ import { useRepoBranches } from "@/features/services/hooks/use-repo-branches";
 import { useBranchCheck } from "@/features/git/hooks/use-branch-check";
 import type { RepoView } from "@/features/services/hooks/use-repos";
 import { useSetImage } from "@/features/services/hooks/use-set-image";
-import { useImageCheck } from "@/features/services/hooks/use-image-check";
+import {
+  useImageCheck,
+  type ImageCheckStatus,
+} from "@/features/services/hooks/use-image-check";
 import { useSetRepo } from "@/features/services/hooks/use-set-repo";
 import { commandText } from "@/features/services/lib/command-text";
 import {
@@ -385,53 +391,26 @@ function ImageCredentialName({ id }: { id: string }) {
   );
 }
 
-function SourceEditDialog({
-  serviceId,
+type SourceEditDialogProps = ServiceSourceCardProps & { disabled: boolean };
+
+/**
+ * Where Update Source opens, from the service's saved source: its tab, the
+ * Public Git URL field, and the runtime.
+ */
+function sourceEditOpening({
   serviceType,
   repo,
-  branch: currentBranch,
-  imagePath,
-  registryCredentialId,
   buildSourceId,
-  startCommand: currentStartCommand,
-  runtime: currentRuntime,
+  runtime,
   builder,
-  buildCommand: currentBuildCommand,
-  publishPath: currentPublishPath,
-  rootDir,
   pushDeliveryMethod,
-  disabled,
-}: ServiceSourceCardProps & { disabled: boolean }) {
-  const { t } = useTranslations();
-  const navigate = useNavigate();
-  const base = useServiceBase();
-  const { setRepo, busy: repoBusy, lastError: repoError } = useSetRepo();
-  const {
-    linkBuildSource,
-    busy: linkBusy,
-    lastError: linkError,
-  } = useLinkBuildSource();
-  const { setImage, busy: imageBusy, lastError: imageError } = useSetImage();
-
+}: ServiceSourceCardProps) {
   const staticSite = isStaticSiteType(serviceType ?? "");
-  const cron = isCronType(serviceType ?? "");
-  const commandLabelKey = cron
-    ? "services.deployCommandLabel"
-    : "services.startCommandLabel";
-
-  // The value the server last refused; editing away from it clears the
-  // under-field message (w4/406).
-  const [refusedImage, setRefusedImage] = useState<string | null>(null);
-  const [showError, setShowError] = useState(false);
-  const [open, setOpen] = useState(false);
-
   // The service's repository when the workspace's GitHub connection grants it:
   // a repository to pick on the GitHub tab, not a URL to paste, a private one
   // least of all.
   const connectedRepo =
     !buildSourceId && repo && pushDeliveryMethod === "github_app" ? repo : null;
-  const isOwnRepo = (picked: RepoView) =>
-    Boolean(repo && sameRepo(picked.htmlUrl, repo));
   const initialTab: SourceTab = staticSite
     ? connectedRepo
       ? "github"
@@ -446,18 +425,482 @@ function SourceEditDialog({
   const initialGitUrl = connectedRepo ? "" : (repo ?? "");
   const savedRuntime = staticSite
     ? null
-    : resolveSavedRuntime(currentRuntime, builder, repo);
+    : resolveSavedRuntime(runtime, builder, repo);
   const defaultRuntime: GitRuntime =
     savedRuntime ?? (builder === "native" ? "node" : "docker");
+  return {
+    staticSite,
+    connectedRepo,
+    initialTab,
+    initialGitUrl,
+    savedRuntime,
+    defaultRuntime,
+  };
+}
 
+type SourceEditOpening = ReturnType<typeof sourceEditOpening>;
+
+/**
+ * The Update Source draft: each field's value, and whether the last save's
+ * refusal shows. Opening the dialog resets it to the service's saved source.
+ */
+function useSourceDraft(
+  saved: ServiceSourceCardProps,
+  { initialTab, initialGitUrl, defaultRuntime }: SourceEditOpening,
+) {
+  const [showError, setShowError] = useState(false);
   const [tab, setTab] = useState<SourceTab>(initialTab);
-  const [sourceId, setSourceId] = useState(buildSourceId ?? "");
+  const [sourceId, setSourceId] = useState(saved.buildSourceId ?? "");
   const [selectedRuntime, setSelectedRuntime] =
     useState<GitRuntime>(defaultRuntime);
-  const [startCommand, setStartCommand] = useState(currentStartCommand ?? "");
-  const [buildCommand, setBuildCommand] = useState(currentBuildCommand ?? "");
-  const [publishPath, setPublishPath] = useState(currentPublishPath ?? "");
+  const [startCommand, setStartCommand] = useState(saved.startCommand ?? "");
+  const [buildCommand, setBuildCommand] = useState(saved.buildCommand ?? "");
+  const [publishPath, setPublishPath] = useState(saved.publishPath ?? "");
   const [publishTouched, setPublishTouched] = useState(false);
+  const [selectedRepo, setSelectedRepo] = useState<RepoView | null>(null);
+  const [gitUrl, setGitUrl] = useState(initialGitUrl);
+  const [branch, setBranch] = useState(saved.branch ?? "main");
+  const [image, setImageValue] = useState(saved.imagePath ?? "");
+  const [credentialId, setCredentialId] = useState(
+    saved.registryCredentialId ?? "",
+  );
+
+  function reset() {
+    setTab(initialTab);
+    setSourceId(saved.buildSourceId ?? "");
+    setSelectedRuntime(defaultRuntime);
+    setStartCommand(saved.startCommand ?? "");
+    setBuildCommand(saved.buildCommand ?? "");
+    setPublishPath(saved.publishPath ?? "");
+    setPublishTouched(false);
+    setSelectedRepo(null);
+    setGitUrl(initialGitUrl);
+    setBranch(saved.branch || "main");
+    setImageValue(saved.imagePath ?? "");
+    setCredentialId(saved.registryCredentialId ?? "");
+    setShowError(false);
+  }
+
+  return {
+    showError,
+    setShowError,
+    tab,
+    setTab,
+    sourceId,
+    setSourceId,
+    selectedRuntime,
+    setSelectedRuntime,
+    startCommand,
+    setStartCommand,
+    buildCommand,
+    setBuildCommand,
+    publishPath,
+    setPublishPath,
+    publishTouched,
+    setPublishTouched,
+    selectedRepo,
+    setSelectedRepo,
+    gitUrl,
+    setGitUrl,
+    branch,
+    setBranch,
+    image,
+    setImageValue,
+    credentialId,
+    setCredentialId,
+    reset,
+  };
+}
+
+type SourceDraft = ReturnType<typeof useSourceDraft>;
+
+/** Whether a repository picked on the GitHub tab is the service's own. */
+function isServiceRepo(picked: RepoView, repo: string | null) {
+  return Boolean(repo && sameRepo(picked.htmlUrl, repo));
+}
+
+/**
+ * The repository a Git tab would save, and whether it is one: the GitHub
+ * tab's pick, or the Public Git URL tab's typed URL.
+ */
+function draftRepository(
+  { tab, selectedRepo, gitUrl, selectedRuntime }: SourceDraft,
+  { staticSite, connectedRepo }: SourceEditOpening,
+  repo: string | null,
+) {
+  // The GitHub tab's repository: the one picked, else the service's own. The
+  // service's own keeps the URL it already stores, which may end in ".git"
+  // where GitHub's page URL does not, so picking it again changes nothing.
+  const githubRepo = selectedRepo
+    ? isServiceRepo(selectedRepo, repo)
+      ? (repo ?? "")
+      : selectedRepo.htmlUrl
+    : (connectedRepo ?? "");
+  const sourceRepo = tab === "github" ? githubRepo : gitUrl;
+  const gitTab = tab === "github" || tab === "git";
+  const nativeGit = gitTab && !staticSite && isNativeRuntime(selectedRuntime);
+  const repoValid =
+    tab === "github"
+      ? githubRepo !== ""
+      : isValidGitUrl(gitUrl) && !parseGitHubPage(gitUrl)?.file;
+  return { sourceRepo, gitTab, nativeGit, repoValid };
+}
+
+/**
+ * The branch Render looks up before Update Source saves it (w2/m863): one
+ * that changes here, unless it is the picked repository's default. Null when
+ * there is none to look up.
+ */
+function branchLookupTarget({
+  gitTab,
+  repoValid,
+  repo,
+  sourceRepo,
+  savedBranch,
+  currentBranch,
+  selectedRepo,
+}: {
+  gitTab: boolean;
+  repoValid: boolean;
+  repo: string | null;
+  sourceRepo: string;
+  savedBranch: string;
+  currentBranch: string | null;
+  selectedRepo: RepoView | null;
+}) {
+  return gitTab &&
+    repoValid &&
+    (!repo ||
+      sourceRepo.trim() !== repo.trim() ||
+      savedBranch !== (currentBranch?.trim() || "main")) &&
+    savedBranch !== selectedRepo?.defaultBranch
+    ? { repo: sourceRepo.trim(), branch: savedBranch }
+    : null;
+}
+
+/**
+ * A static site's Publish Directory: the message under the field, and whether
+ * it can be saved. Any other type has none.
+ */
+function publishDirectoryCheck(
+  { publishPath, publishTouched }: SourceDraft,
+  staticSite: boolean,
+  rootDir: string | null | undefined,
+): { errorKey: Parameters<Translate>[0] | null; valid: boolean } {
+  if (!staticSite) return { errorKey: null, valid: true };
+  if (publishPath.trim() === "") {
+    return {
+      errorKey: publishTouched
+        ? "services.sourcePublishDirectoryRequired"
+        : null,
+      valid: false,
+    };
+  }
+  const errorKey = publishDirectoryError(publishPath, {
+    rootDir,
+    repoBacked: true,
+  });
+  return { errorKey, valid: errorKey === null };
+}
+
+/** Whether the open tab's fields are complete and well formed. */
+function sourceDraftValid(
+  { tab, startCommand, buildCommand, image }: SourceDraft,
+  {
+    selectedSource,
+    needsStart,
+    imageStatus,
+    repoValid,
+    publishPathValid,
+    nativeGit,
+    branchHeld,
+  }: {
+    selectedSource: BuildSourceOption | undefined;
+    needsStart: boolean;
+    imageStatus: ImageCheckStatus;
+    repoValid: boolean;
+    publishPathValid: boolean;
+    nativeGit: boolean;
+    branchHeld: boolean;
+  },
+) {
+  // Render's Update Source requires both for a native Git source (its
+  // dashboard bundle read 2026-12-04, w6/m782), though its API and bex-api
+  // take an empty build command.
+  const nativeCommandsValid =
+    !nativeGit || (buildCommand.trim() !== "" && startCommand.trim() !== "");
+
+  return tab === "build-source"
+    ? selectedSource !== undefined &&
+        (!needsStart || startCommand.trim() !== "")
+    : tab === "image"
+      ? isValidDockerImageRef(image) && imageStatus === "deployable"
+      : repoValid && publishPathValid && nativeCommandsValid && !branchHeld;
+}
+
+/**
+ * Whether the draft changes what the service is saved with.
+ *
+ * An image-backed service's repo arrives as "" (bex-api), not null, so
+ * source kind is repo presence — as the tab and the card already decide it
+ * (w4/275). Build-setting confirmation changes also mark the form dirty so
+ * reconfirming with a new runtime, command, or publish directory deploys.
+ */
+function sourceDraftDirty(
+  {
+    tab,
+    sourceId,
+    startCommand,
+    buildCommand,
+    publishPath,
+    branch,
+    image,
+    credentialId,
+    selectedRuntime,
+  }: SourceDraft,
+  {
+    repo,
+    branch: currentBranch,
+    imagePath,
+    registryCredentialId,
+    buildSourceId,
+    startCommand: currentStartCommand,
+    buildCommand: currentBuildCommand,
+    publishPath: currentPublishPath,
+  }: ServiceSourceCardProps,
+  {
+    staticSite,
+    savedRuntime,
+    needsStart,
+    sourceRepo,
+  }: {
+    staticSite: boolean;
+    savedRuntime: GitRuntime | null;
+    needsStart: boolean;
+    sourceRepo: string;
+  },
+) {
+  return tab === "build-source"
+    ? sourceId !== (buildSourceId ?? "") ||
+        (needsStart &&
+          startCommand.trim() !== (currentStartCommand ?? "").trim())
+    : tab === "image"
+      ? Boolean(repo) ||
+        Boolean(buildSourceId) ||
+        image.trim() !== (imagePath ?? "").trim() ||
+        (credentialId.trim() || null) !== (registryCredentialId?.trim() || null)
+      : !repo ||
+        sourceRepo.trim() !== repo.trim() ||
+        (branch.trim() || "main") !== (currentBranch?.trim() || "main") ||
+        (staticSite
+          ? commandText(buildCommand) !==
+              commandText(currentBuildCommand ?? "") ||
+            publishPath.trim() !== (currentPublishPath ?? "").trim()
+          : selectedRuntime !== savedRuntime ||
+            (isNativeRuntime(selectedRuntime) &&
+              (commandText(buildCommand) !==
+                commandText(currentBuildCommand ?? "") ||
+                commandText(startCommand) !==
+                  commandText(currentStartCommand ?? ""))));
+}
+
+/**
+ * Why the primary action is disabled, else null. A malformed URL, publish
+ * directory, or image also has its own message under the field; the footer
+ * still says the form is not ready.
+ */
+function sourceEditIdleReason(
+  t: Translate,
+  { tab, gitUrl, image }: SourceDraft,
+  {
+    repoValid,
+    imageStatus,
+    selectedSource,
+    sources,
+    sourcesLoading,
+    valid,
+    dirty,
+  }: {
+    repoValid: boolean;
+    imageStatus: ImageCheckStatus;
+    selectedSource: BuildSourceOption | undefined;
+    sources: BuildSourceOption[];
+    sourcesLoading: boolean;
+    valid: boolean;
+    dirty: boolean;
+  },
+) {
+  return tab === "github" && !repoValid
+    ? t("services.sourceSelectRepo")
+    : tab === "git" && gitUrl.trim() === ""
+      ? t("services.sourceEnterRepoUrl")
+      : tab === "image" && image.trim() === ""
+        ? t("services.sourceEnterImage")
+        : tab === "image" && imageStatus === "checking"
+          ? t("services.sourceCheckingImage")
+          : tab === "build-source" && selectedSource === undefined
+            ? sourcesLoading
+              ? null
+              : t(
+                  sources.length > 0
+                    ? "services.sourceSelectBuildSource"
+                    : "services.sourceNoBuildSources",
+                )
+            : !valid
+              ? t("services.sourceFixField")
+              : !dirty
+                ? t(
+                    tab === "image"
+                      ? "services.sourceNoChangesConnect"
+                      : "services.sourceNoChangesDeploy",
+                  )
+                : null;
+}
+
+/**
+ * What submitting will deploy. The choice is otherwise a check mark on one
+ * row of a list that scrolls and filters: out of sight, nothing named it.
+ * A GitHub tab's repository reads "owner/name": the tab names the forge. A
+ * typed URL keeps its host in view (formatRepoLabel).
+ */
+function pendingSourceLabel(
+  { tab, image, branch }: SourceDraft,
+  sourceRepo: string,
+  selectedSource: BuildSourceOption | undefined,
+) {
+  const pendingRepo =
+    tab === "github"
+      ? (repoSlug(sourceRepo) ?? sourceRepo)
+      : formatRepoLabel(sourceRepo.trim());
+  return tab === "build-source"
+    ? (selectedSource?.name ?? "")
+    : tab === "image"
+      ? image.trim()
+      : `${pendingRepo} · ${branch.trim() || "main"}`;
+}
+
+/**
+ * Each tab is a different height, and CSS cannot ease between two `auto`
+ * heights: after a switch the dialog's height is animated from what it was.
+ * Read from a ResizeObserver, not an effect on `tab`: Radix mounts the new
+ * panel one render after the tab changes, so an effect still measures the
+ * old height. The body does not scroll meanwhile, or a scrollbar flashes
+ * while a taller tab is still growing into its height.
+ */
+function useTabSwitchEasing() {
+  const [dialog, setDialog] = useState<HTMLDivElement | null>(null);
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const tabSwitchedRef = useRef(false);
+  useEffect(() => {
+    if (!dialog) return;
+    let height = dialog.offsetHeight;
+    const observer = new ResizeObserver(() => {
+      const from = height;
+      height = dialog.offsetHeight;
+      if (!tabSwitchedRef.current || from === height) return;
+      tabSwitchedRef.current = false;
+      if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+      const timing = { duration: 200, easing: "ease-out" };
+      dialog.animate(
+        [{ height: `${from}px` }, { height: `${height}px` }],
+        timing,
+      );
+      bodyRef.current?.animate(
+        [{ overflowY: "hidden" }, { overflowY: "hidden" }],
+        timing,
+      );
+    });
+    observer.observe(dialog);
+    return () => observer.disconnect();
+  }, [dialog]);
+  return { setDialog, bodyRef, tabSwitchedRef };
+}
+
+/**
+ * Whether fields run on below the body's lower edge: the end of the fields
+ * is out of the body's view. An observer, not a measure on render: the
+ * fields change height without this component rendering (a tab's panel
+ * mounts a render late, a branch list arrives), and so does the screen.
+ */
+function useMoreBelow() {
+  const [bodyEnd, setBodyEnd] = useState<HTMLDivElement | null>(null);
+  const [moreBelow, setMoreBelow] = useState(false);
+  useEffect(() => {
+    const body = bodyEnd?.parentElement;
+    if (!bodyEnd || !body || typeof IntersectionObserver === "undefined") {
+      return;
+    }
+    const observer = new IntersectionObserver(
+      ([entry]) => setMoreBelow(entry !== undefined && !entry.isIntersecting),
+      { root: body },
+    );
+    observer.observe(bodyEnd);
+    return () => observer.disconnect();
+  }, [bodyEnd]);
+  return { setBodyEnd, moreBelow };
+}
+
+function SourceEditDialog(props: SourceEditDialogProps) {
+  const {
+    serviceId,
+    serviceType,
+    repo,
+    branch: currentBranch,
+    startCommand: currentStartCommand,
+    buildCommand: currentBuildCommand,
+    rootDir,
+    disabled,
+  } = props;
+  const { t } = useTranslations();
+  const navigate = useNavigate();
+  const base = useServiceBase();
+  const { setRepo, busy: repoBusy, lastError: repoError } = useSetRepo();
+  const {
+    linkBuildSource,
+    busy: linkBusy,
+    lastError: linkError,
+  } = useLinkBuildSource();
+  const { setImage, busy: imageBusy, lastError: imageError } = useSetImage();
+
+  const cron = isCronType(serviceType ?? "");
+  const commandLabelKey = cron
+    ? "services.deployCommandLabel"
+    : "services.startCommandLabel";
+  const opening = sourceEditOpening(props);
+  const { staticSite, connectedRepo, savedRuntime } = opening;
+
+  // The value the server last refused; editing away from it clears the
+  // under-field message (w4/406).
+  const [refusedImage, setRefusedImage] = useState<string | null>(null);
+  const [open, setOpen] = useState(false);
+  const draft = useSourceDraft(props, opening);
+  const {
+    showError,
+    setShowError,
+    tab,
+    setTab,
+    sourceId,
+    setSourceId,
+    selectedRuntime,
+    setSelectedRuntime,
+    startCommand,
+    setStartCommand,
+    buildCommand,
+    setBuildCommand,
+    publishPath,
+    setPublishPath,
+    setPublishTouched,
+    selectedRepo,
+    setSelectedRepo,
+    gitUrl,
+    setGitUrl,
+    branch,
+    setBranch,
+    image,
+    setImageValue,
+    credentialId,
+    setCredentialId,
+  } = draft;
 
   const {
     sources,
@@ -466,11 +909,6 @@ function SourceEditDialog({
   } = useBuildSources(open && !staticSite);
   const selectedSource = sources.find((source) => source.id === sourceId);
   const needsStart = selectedSource?.nativeRuntime != null;
-  const [selectedRepo, setSelectedRepo] = useState<RepoView | null>(null);
-  const [gitUrl, setGitUrl] = useState(initialGitUrl);
-  const [branch, setBranch] = useState(currentBranch ?? "main");
-  const [image, setImageValue] = useState(imagePath ?? "");
-  const [credentialId, setCredentialId] = useState(registryCredentialId ?? "");
   // Render's Update Image checks the image from its registry as it opens and
   // as it is edited, and saves only a deployable one (w1/m673).
   const imageCheck = useImageCheck({
@@ -479,17 +917,11 @@ function SourceEditDialog({
     enabled: open && tab === "image",
   });
 
-  // The GitHub tab's repository: the one picked, else the service's own. The
-  // service's own keeps the URL it already stores, which may end in ".git"
-  // where GitHub's page URL does not, so picking it again changes nothing.
-  const githubRepo = selectedRepo
-    ? isOwnRepo(selectedRepo)
-      ? (repo ?? "")
-      : selectedRepo.htmlUrl
-    : (connectedRepo ?? "");
-  const sourceRepo = tab === "github" ? githubRepo : gitUrl;
-  const gitTab = tab === "github" || tab === "git";
-  const nativeGit = gitTab && !staticSite && isNativeRuntime(selectedRuntime);
+  const { sourceRepo, gitTab, nativeGit, repoValid } = draftRepository(
+    draft,
+    opening,
+    repo,
+  );
 
   const { branches } = useRepoBranches(
     open && gitTab ? sourceRepo || null : null,
@@ -498,82 +930,37 @@ function SourceEditDialog({
     () => branches.map((value) => ({ value, label: value })),
     [branches],
   );
-  const repoValid =
-    tab === "github"
-      ? githubRepo !== ""
-      : isValidGitUrl(gitUrl) && !parseGitHubPage(gitUrl)?.file;
 
-  // Render looks a branch up before Update Source saves it (w2/m863): one
-  // that changes here, unless it is the picked repository's default.
   const savedBranch = branch.trim() || "main";
-  const branchTarget =
-    gitTab &&
-    repoValid &&
-    (!repo ||
-      sourceRepo.trim() !== repo.trim() ||
-      savedBranch !== (currentBranch?.trim() || "main")) &&
-    savedBranch !== selectedRepo?.defaultBranch
-      ? { repo: sourceRepo.trim(), branch: savedBranch }
-      : null;
+  const branchTarget = branchLookupTarget({
+    gitTab,
+    repoValid,
+    repo,
+    sourceRepo,
+    savedBranch,
+    currentBranch,
+    selectedRepo,
+  });
   const branchCheck = useBranchCheck(branchTarget);
+  const { setDialog, bodyRef, tabSwitchedRef } = useTabSwitchEasing();
+  const { setBodyEnd, moreBelow } = useMoreBelow();
 
-  const publishPathErrorKey = staticSite
-    ? publishPath.trim() === ""
-      ? publishTouched
-        ? "services.sourcePublishDirectoryRequired"
-        : null
-      : publishDirectoryError(publishPath, { rootDir, repoBacked: true })
-    : null;
-  const publishPathValid =
-    !staticSite ||
-    (publishPath.trim() !== "" &&
-      publishDirectoryError(publishPath, { rootDir, repoBacked: true }) ===
-        null);
-  // Render's Update Source requires both for a native Git source (its
-  // dashboard bundle read 2026-12-04, w6/m782), though its API and bex-api
-  // take an empty build command.
-  const nativeCommandsValid =
-    !nativeGit || (buildCommand.trim() !== "" && startCommand.trim() !== "");
-
-  const valid =
-    tab === "build-source"
-      ? selectedSource !== undefined &&
-        (!needsStart || startCommand.trim() !== "")
-      : tab === "image"
-        ? isValidDockerImageRef(image) && imageCheck.status === "deployable"
-        : repoValid &&
-          publishPathValid &&
-          nativeCommandsValid &&
-          !branchCheck.held;
-
-  // An image-backed service's repo arrives as "" (bex-api), not null, so
-  // source kind is repo presence — as the tab and the card already decide it
-  // (w4/275). Build-setting confirmation changes also mark the form dirty so
-  // reconfirming with a new runtime, command, or publish directory deploys.
-  const dirty =
-    tab === "build-source"
-      ? sourceId !== (buildSourceId ?? "") ||
-        (needsStart &&
-          startCommand.trim() !== (currentStartCommand ?? "").trim())
-      : tab === "image"
-        ? Boolean(repo) ||
-          Boolean(buildSourceId) ||
-          image.trim() !== (imagePath ?? "").trim() ||
-          (credentialId.trim() || null) !==
-            (registryCredentialId?.trim() || null)
-        : !repo ||
-          sourceRepo.trim() !== repo.trim() ||
-          (branch.trim() || "main") !== (currentBranch?.trim() || "main") ||
-          (staticSite
-            ? commandText(buildCommand) !==
-                commandText(currentBuildCommand ?? "") ||
-              publishPath.trim() !== (currentPublishPath ?? "").trim()
-            : selectedRuntime !== savedRuntime ||
-              (isNativeRuntime(selectedRuntime) &&
-                (commandText(buildCommand) !==
-                  commandText(currentBuildCommand ?? "") ||
-                  commandText(startCommand) !==
-                    commandText(currentStartCommand ?? ""))));
+  const publishDirectory = publishDirectoryCheck(draft, staticSite, rootDir);
+  const valid = sourceDraftValid(draft, {
+    selectedSource,
+    needsStart,
+    imageStatus: imageCheck.status,
+    repoValid,
+    publishPathValid: publishDirectory.valid,
+    nativeGit,
+    branchHeld: branchCheck.held,
+  });
+  const dirty = sourceDraftDirty(draft, props, {
+    staticSite,
+    savedRuntime,
+    needsStart,
+    sourceRepo,
+  });
 
   const busy = repoBusy || imageBusy || linkBusy || branchCheck.checking;
   const inlineError =
@@ -582,76 +969,21 @@ function SourceEditDialog({
       : tab === "build-source"
         ? linkError
         : repoError;
-
-  // Why the primary action is disabled. A malformed URL, publish directory, or
-  // image also has its own message under the field; the footer still says the
-  // form is not ready.
-  const idleReason =
-    tab === "github" && !repoValid
-      ? t("services.sourceSelectRepo")
-      : tab === "git" && gitUrl.trim() === ""
-        ? t("services.sourceEnterRepoUrl")
-        : tab === "image" && image.trim() === ""
-          ? t("services.sourceEnterImage")
-          : tab === "image" && imageCheck.status === "checking"
-            ? t("services.sourceCheckingImage")
-            : tab === "build-source" && selectedSource === undefined
-              ? sourcesLoading
-                ? null
-                : t(
-                    sources.length > 0
-                      ? "services.sourceSelectBuildSource"
-                      : "services.sourceNoBuildSources",
-                  )
-              : !valid
-                ? t("services.sourceFixField")
-                : !dirty
-                  ? t(
-                      tab === "image"
-                        ? "services.sourceNoChangesConnect"
-                        : "services.sourceNoChangesDeploy",
-                    )
-                  : null;
-
-  // What submitting will deploy. The choice is otherwise a check mark on one
-  // row of a list that scrolls and filters: out of sight, nothing named it.
-  // A GitHub tab's repository reads "owner/name": the tab names the forge. A
-  // typed URL keeps its host in view (formatRepoLabel).
-  const pendingRepo =
-    tab === "github"
-      ? (repoSlug(sourceRepo) ?? sourceRepo)
-      : formatRepoLabel(sourceRepo.trim());
-  const pendingSource =
-    tab === "build-source"
-      ? (selectedSource?.name ?? "")
-      : tab === "image"
-        ? image.trim()
-        : `${pendingRepo} · ${branch.trim() || "main"}`;
-  const footerStatus =
-    idleReason ??
-    (valid && dirty
-      ? t("services.sourcePending", { source: pendingSource })
-      : "");
-
-  function resetDraft() {
-    setTab(initialTab);
-    setSourceId(buildSourceId ?? "");
-    setSelectedRuntime(defaultRuntime);
-    setStartCommand(currentStartCommand ?? "");
-    setBuildCommand(currentBuildCommand ?? "");
-    setPublishPath(currentPublishPath ?? "");
-    setPublishTouched(false);
-    setSelectedRepo(null);
-    setGitUrl(initialGitUrl);
-    setBranch(currentBranch || "main");
-    setImageValue(imagePath ?? "");
-    setCredentialId(registryCredentialId ?? "");
-    setShowError(false);
-    branchCheck.reset();
-  }
+  const idleReason = sourceEditIdleReason(t, draft, {
+    repoValid,
+    imageStatus: imageCheck.status,
+    selectedSource,
+    sources,
+    sourcesLoading,
+    valid,
+    dirty,
+  });
 
   function changeOpen(next: boolean) {
-    if (next) resetDraft();
+    if (next) {
+      draft.reset();
+      branchCheck.reset();
+    }
     setOpen(next);
   }
 
@@ -660,7 +992,10 @@ function SourceEditDialog({
     setShowError(false);
     // Another repository starts on its default branch; the service's own
     // keeps the branch the service deploys.
-    setBranch((isOwnRepo(next) ? currentBranch : next.defaultBranch) || "main");
+    setBranch(
+      (isServiceRepo(next, repo) ? currentBranch : next.defaultBranch) ||
+        "main",
+    );
   }
 
   function selectSource(id: string) {
@@ -697,57 +1032,6 @@ function SourceEditDialog({
       setStartCommand(targetStart);
     }
   }
-
-  // Each tab is a different height, and CSS cannot ease between two `auto`
-  // heights: after a switch the dialog's height is animated from what it was.
-  // Read from a ResizeObserver, not an effect on `tab`: Radix mounts the new
-  // panel one render after the tab changes, so an effect still measures the
-  // old height. The body does not scroll meanwhile, or a scrollbar flashes
-  // while a taller tab is still growing into its height.
-  const [dialog, setDialog] = useState<HTMLDivElement | null>(null);
-  const bodyRef = useRef<HTMLDivElement>(null);
-  const tabSwitchedRef = useRef(false);
-  useEffect(() => {
-    if (!dialog) return;
-    let height = dialog.offsetHeight;
-    const observer = new ResizeObserver(() => {
-      const from = height;
-      height = dialog.offsetHeight;
-      if (!tabSwitchedRef.current || from === height) return;
-      tabSwitchedRef.current = false;
-      if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-      const timing = { duration: 200, easing: "ease-out" };
-      dialog.animate(
-        [{ height: `${from}px` }, { height: `${height}px` }],
-        timing,
-      );
-      bodyRef.current?.animate(
-        [{ overflowY: "hidden" }, { overflowY: "hidden" }],
-        timing,
-      );
-    });
-    observer.observe(dialog);
-    return () => observer.disconnect();
-  }, [dialog]);
-
-  // Whether fields run on below the body's lower edge: the end of the fields
-  // is out of the body's view. An observer, not a measure on render: the
-  // fields change height without this component rendering (a tab's panel
-  // mounts a render late, a branch list arrives), and so does the screen.
-  const [bodyEnd, setBodyEnd] = useState<HTMLDivElement | null>(null);
-  const [moreBelow, setMoreBelow] = useState(false);
-  useEffect(() => {
-    const body = bodyEnd?.parentElement;
-    if (!bodyEnd || !body || typeof IntersectionObserver === "undefined") {
-      return;
-    }
-    const observer = new IntersectionObserver(
-      ([entry]) => setMoreBelow(entry !== undefined && !entry.isIntersecting),
-      { root: body },
-    );
-    observer.observe(bodyEnd);
-    return () => observer.disconnect();
-  }, [bodyEnd]);
 
   function changeTab(next: SourceTab) {
     tabSwitchedRef.current = true;
@@ -816,11 +1100,6 @@ function SourceEditDialog({
       });
     }
   }
-
-  const primaryLabel =
-    tab === "image"
-      ? t(busy ? "services.sourceConnecting" : "services.sourceConnect")
-      : t(busy ? "services.sourceDeploying" : "services.sourceDeploy");
 
   return (
     <Dialog open={open} onOpenChange={changeOpen}>
@@ -932,135 +1211,36 @@ function SourceEditDialog({
               and disappearing with each keystroke of the URL, it moved the
               footer under the pointer. */}
           {gitTab && (
-            <div className="space-y-2">
-              <Label>{t("services.buildDeployBranchLabel")}</Label>
-              <Combobox
-                value={branch}
-                onValueChange={setBranch}
-                options={branchOptions}
-                disabled={!repoValid}
-                allowCustom
-                placeholder={t("services.buildDeployBranchPlaceholder")}
-                emptyText={t("services.sourceBranchEmpty")}
-                ariaLabel={t("services.buildDeployBranchLabel")}
-                className={cn(CREATE_INPUT_CLASS, "font-mono")}
-              />
-              {branchCheck.error ? (
-                <p role="alert" className="text-xs text-destructive">
-                  {branchCheck.error}
-                </p>
-              ) : (
-                <p className="text-xs text-muted-foreground">
-                  {t(
-                    repoValid
-                      ? "services.sourceBranchHint"
-                      : tab === "git"
-                        ? "services.sourceBranchLockedUrl"
-                        : "services.sourceBranchLocked",
-                  )}
-                </p>
-              )}
-            </div>
+            <SourceBranchField
+              value={branch}
+              onValueChange={setBranch}
+              options={branchOptions}
+              repoValid={repoValid}
+              urlTab={tab === "git"}
+              error={branchCheck.error}
+            />
           )}
           {gitTab && staticSite && (
-            <div className="space-y-4" data-testid="source-static-settings">
-              <div className="space-y-2">
-                <Label htmlFor="update-source-git-build-command">
-                  {t("services.buildCommandLabel")}
-                </Label>
-                <Input
-                  id="update-source-git-build-command"
-                  value={buildCommand}
-                  onChange={(e) => setBuildCommand(e.target.value)}
-                  className={cn(CREATE_INPUT_CLASS, "font-mono")}
-                  autoComplete="off"
-                />
-                <p className="text-xs text-muted-foreground">
-                  {t("services.sourceBuildCommandOptionalHint")}
-                </p>
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="update-source-publish-directory">
-                  {t("services.publishPathLabel")}
-                </Label>
-                <Input
-                  id="update-source-publish-directory"
-                  value={publishPath}
-                  onChange={(e) => {
-                    setPublishPath(e.target.value);
-                    setPublishTouched(true);
-                  }}
-                  onBlur={() => setPublishTouched(true)}
-                  placeholder={t("services.publishPathPlaceholder")}
-                  aria-invalid={publishPathErrorKey !== null}
-                  className={cn(CREATE_INPUT_CLASS, "font-mono")}
-                  autoComplete="off"
-                />
-                {publishPathErrorKey && (
-                  <p role="alert" className="text-xs text-destructive">
-                    {t(publishPathErrorKey)}
-                  </p>
-                )}
-              </div>
-            </div>
+            <StaticSiteBuildSettings
+              buildCommand={buildCommand}
+              onBuildCommandChange={setBuildCommand}
+              publishPath={publishPath}
+              onPublishPathChange={setPublishPath}
+              onPublishPathTouched={() => setPublishTouched(true)}
+              publishPathErrorKey={publishDirectory.errorKey}
+            />
           )}
           {gitTab && !staticSite && (
-            <div className="space-y-4" data-testid="source-git-build-settings">
-              <div className="space-y-2">
-                <Label htmlFor="update-source-runtime">
-                  {t("services.runtimeLabel")}
-                </Label>
-                <Select
-                  value={selectedRuntime}
-                  onValueChange={(value) => changeRuntime(value as GitRuntime)}
-                >
-                  <SelectTrigger
-                    id="update-source-runtime"
-                    aria-label={t("services.runtimeLabel")}
-                    className={CREATE_SELECT_CLASS}
-                  >
-                    <SelectValue
-                      placeholder={t("services.runtimePlaceholder")}
-                    />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {RUNTIME_DEFS.map((def) => (
-                      <SelectItem key={def.id} value={def.id}>
-                        {t(def.labelKey)}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-              {nativeGit && (
-                <div className="space-y-4" data-testid="source-native-commands">
-                  <div className="space-y-2">
-                    <Label htmlFor="update-source-git-build-command">
-                      {t("services.buildCommandLabel")}
-                    </Label>
-                    <Input
-                      id="update-source-git-build-command"
-                      value={buildCommand}
-                      onChange={(e) => setBuildCommand(e.target.value)}
-                      className={cn(CREATE_INPUT_CLASS, "font-mono")}
-                      autoComplete="off"
-                    />
-                  </div>
-                  <div className="space-y-2">
-                    <Label htmlFor="update-source-git-start-command">
-                      {t(commandLabelKey)}
-                    </Label>
-                    <Input
-                      id="update-source-git-start-command"
-                      value={startCommand}
-                      onChange={(e) => setStartCommand(e.target.value)}
-                      className={cn(CREATE_INPUT_CLASS, "font-mono")}
-                      autoComplete="off"
-                    />
-                  </div>
-                </div>
-              )}
-            </div>
+            <GitBuildSettings
+              runtime={selectedRuntime}
+              onRuntimeChange={changeRuntime}
+              nativeCommands={nativeGit}
+              buildCommand={buildCommand}
+              onBuildCommandChange={setBuildCommand}
+              startCommand={startCommand}
+              onStartCommandChange={setStartCommand}
+              commandLabelKey={commandLabelKey}
+            />
           )}
           {inlineError && (
             <Alert variant="destructive" data-testid="source-submit-error">
@@ -1072,42 +1252,290 @@ function SourceEditDialog({
               its lower edge. No height, and the gap above it cancelled. */}
           <div ref={setBodyEnd} aria-hidden="true" className="-mt-4 shrink-0" />
         </div>
-        {/* Side by side on a phone too: stacked, the two buttons cost the
-            list a row. */}
-        <DialogFooter className="shrink-0 flex-row flex-wrap items-center justify-end gap-x-2 gap-y-3 border-t px-6 py-4">
-          {/* Always there, one line tall: why nothing can be saved, or what
-              will be. Coming and going, it moved the buttons at the moment
-              one of them became pressable. */}
-          <p
-            id="update-source-status"
-            aria-live="polite"
-            title={footerStatus}
-            className={cn(
-              "min-h-5 min-w-0 truncate text-sm max-sm:basis-full sm:flex-1",
-              idleReason ? "text-muted-foreground" : "text-foreground",
-            )}
-          >
-            {footerStatus}
-          </p>
-          <Button
-            variant="ghost"
-            className={FOOTER_BUTTON_CLASS}
-            onClick={() => setOpen(false)}
-          >
-            {t("services.buildDeployCancel")}
-          </Button>
-          <Button
-            className={FOOTER_PRIMARY_CLASS}
-            disabled={!valid || !dirty || busy}
-            aria-describedby={footerStatus ? "update-source-status" : undefined}
-            onClick={() => void save()}
-          >
-            {busy && <Loader2 className="animate-spin" />}
-            {primaryLabel}
-          </Button>
-        </DialogFooter>
+        <SourceEditFooter
+          idleReason={idleReason}
+          pendingSource={pendingSourceLabel(draft, sourceRepo, selectedSource)}
+          ready={valid && dirty}
+          busy={busy}
+          imageTab={tab === "image"}
+          onCancel={() => setOpen(false)}
+          onSave={() => void save()}
+        />
       </DialogContent>
     </Dialog>
+  );
+}
+
+/**
+ * Update Source's Branch field on a Git tab: the repository's branches to
+ * pick from, or one to type, locked until there is a repository; Render's
+ * sentence replaces the hint when the lookup refused the branch.
+ */
+function SourceBranchField({
+  value,
+  onValueChange,
+  options,
+  repoValid,
+  urlTab,
+  error,
+}: {
+  value: string;
+  onValueChange: (branch: string) => void;
+  options: readonly ComboboxOption[];
+  repoValid: boolean;
+  /** The Public Git URL tab, whose lock waits for a URL, not a pick. */
+  urlTab: boolean;
+  error: string | null;
+}) {
+  const { t } = useTranslations();
+  return (
+    <div className="space-y-2">
+      <Label>{t("services.buildDeployBranchLabel")}</Label>
+      <Combobox
+        value={value}
+        onValueChange={onValueChange}
+        options={options}
+        disabled={!repoValid}
+        allowCustom
+        placeholder={t("services.buildDeployBranchPlaceholder")}
+        emptyText={t("services.sourceBranchEmpty")}
+        ariaLabel={t("services.buildDeployBranchLabel")}
+        className={cn(CREATE_INPUT_CLASS, "font-mono")}
+      />
+      {error ? (
+        <p role="alert" className="text-xs text-destructive">
+          {error}
+        </p>
+      ) : (
+        <p className="text-xs text-muted-foreground">
+          {t(
+            repoValid
+              ? "services.sourceBranchHint"
+              : urlTab
+                ? "services.sourceBranchLockedUrl"
+                : "services.sourceBranchLocked",
+          )}
+        </p>
+      )}
+    </div>
+  );
+}
+
+/**
+ * A static site's build settings on a Git tab, reconfirmed with the source:
+ * Build Command (optional) and Publish Directory (required).
+ */
+function StaticSiteBuildSettings({
+  buildCommand,
+  onBuildCommandChange,
+  publishPath,
+  onPublishPathChange,
+  onPublishPathTouched,
+  publishPathErrorKey,
+}: {
+  buildCommand: string;
+  onBuildCommandChange: (command: string) => void;
+  publishPath: string;
+  onPublishPathChange: (path: string) => void;
+  /** Edited or left: an empty Publish Directory says so from then on. */
+  onPublishPathTouched: () => void;
+  publishPathErrorKey: Parameters<Translate>[0] | null;
+}) {
+  const { t } = useTranslations();
+  return (
+    <div className="space-y-4" data-testid="source-static-settings">
+      <div className="space-y-2">
+        <Label htmlFor="update-source-git-build-command">
+          {t("services.buildCommandLabel")}
+        </Label>
+        <Input
+          id="update-source-git-build-command"
+          value={buildCommand}
+          onChange={(e) => onBuildCommandChange(e.target.value)}
+          className={cn(CREATE_INPUT_CLASS, "font-mono")}
+          autoComplete="off"
+        />
+        <p className="text-xs text-muted-foreground">
+          {t("services.sourceBuildCommandOptionalHint")}
+        </p>
+      </div>
+      <div className="space-y-2">
+        <Label htmlFor="update-source-publish-directory">
+          {t("services.publishPathLabel")}
+        </Label>
+        <Input
+          id="update-source-publish-directory"
+          value={publishPath}
+          onChange={(e) => {
+            onPublishPathChange(e.target.value);
+            onPublishPathTouched();
+          }}
+          onBlur={() => onPublishPathTouched()}
+          placeholder={t("services.publishPathPlaceholder")}
+          aria-invalid={publishPathErrorKey !== null}
+          className={cn(CREATE_INPUT_CLASS, "font-mono")}
+          autoComplete="off"
+        />
+        {publishPathErrorKey && (
+          <p role="alert" className="text-xs text-destructive">
+            {t(publishPathErrorKey)}
+          </p>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/**
+ * A Git source's build settings: its Runtime, Docker or native, and for a
+ * native runtime the build and start commands Render requires (a cron job's
+ * start command is its Command).
+ */
+function GitBuildSettings({
+  runtime,
+  onRuntimeChange,
+  nativeCommands,
+  buildCommand,
+  onBuildCommandChange,
+  startCommand,
+  onStartCommandChange,
+  commandLabelKey,
+}: {
+  runtime: GitRuntime;
+  onRuntimeChange: (runtime: GitRuntime) => void;
+  /** Whether the runtime is native, which builds with the two commands. */
+  nativeCommands: boolean;
+  buildCommand: string;
+  onBuildCommandChange: (command: string) => void;
+  startCommand: string;
+  onStartCommandChange: (command: string) => void;
+  commandLabelKey: "services.startCommandLabel" | "services.deployCommandLabel";
+}) {
+  const { t } = useTranslations();
+  return (
+    <div className="space-y-4" data-testid="source-git-build-settings">
+      <div className="space-y-2">
+        <Label htmlFor="update-source-runtime">
+          {t("services.runtimeLabel")}
+        </Label>
+        <Select
+          value={runtime}
+          onValueChange={(value) => onRuntimeChange(value as GitRuntime)}
+        >
+          <SelectTrigger
+            id="update-source-runtime"
+            aria-label={t("services.runtimeLabel")}
+            className={CREATE_SELECT_CLASS}
+          >
+            <SelectValue placeholder={t("services.runtimePlaceholder")} />
+          </SelectTrigger>
+          <SelectContent>
+            {RUNTIME_DEFS.map((def) => (
+              <SelectItem key={def.id} value={def.id}>
+                {t(def.labelKey)}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </div>
+      {nativeCommands && (
+        <div className="space-y-4" data-testid="source-native-commands">
+          <div className="space-y-2">
+            <Label htmlFor="update-source-git-build-command">
+              {t("services.buildCommandLabel")}
+            </Label>
+            <Input
+              id="update-source-git-build-command"
+              value={buildCommand}
+              onChange={(e) => onBuildCommandChange(e.target.value)}
+              className={cn(CREATE_INPUT_CLASS, "font-mono")}
+              autoComplete="off"
+            />
+          </div>
+          <div className="space-y-2">
+            <Label htmlFor="update-source-git-start-command">
+              {t(commandLabelKey)}
+            </Label>
+            <Input
+              id="update-source-git-start-command"
+              value={startCommand}
+              onChange={(e) => onStartCommandChange(e.target.value)}
+              className={cn(CREATE_INPUT_CLASS, "font-mono")}
+              autoComplete="off"
+            />
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/**
+ * Update Source's footer: one line on why nothing can be saved or what will
+ * be, then Cancel and the primary action (Connect for an image, Deploy for
+ * the rest).
+ */
+function SourceEditFooter({
+  idleReason,
+  pendingSource,
+  ready,
+  busy,
+  imageTab,
+  onCancel,
+  onSave,
+}: {
+  /** Why the primary action is disabled, else null. */
+  idleReason: string | null;
+  /** What submitting will deploy. */
+  pendingSource: string;
+  /** The draft is valid and changes the source. */
+  ready: boolean;
+  busy: boolean;
+  imageTab: boolean;
+  onCancel: () => void;
+  onSave: () => void;
+}) {
+  const { t } = useTranslations();
+  const footerStatus =
+    idleReason ??
+    (ready ? t("services.sourcePending", { source: pendingSource }) : "");
+  const primaryLabel = imageTab
+    ? t(busy ? "services.sourceConnecting" : "services.sourceConnect")
+    : t(busy ? "services.sourceDeploying" : "services.sourceDeploy");
+  // Side by side on a phone too: stacked, the two buttons cost the list a row.
+  return (
+    <DialogFooter className="shrink-0 flex-row flex-wrap items-center justify-end gap-x-2 gap-y-3 border-t px-6 py-4">
+      {/* Always there, one line tall: why nothing can be saved, or what
+          will be. Coming and going, it moved the buttons at the moment
+          one of them became pressable. */}
+      <p
+        id="update-source-status"
+        aria-live="polite"
+        title={footerStatus}
+        className={cn(
+          "min-h-5 min-w-0 truncate text-sm max-sm:basis-full sm:flex-1",
+          idleReason ? "text-muted-foreground" : "text-foreground",
+        )}
+      >
+        {footerStatus}
+      </p>
+      <Button
+        variant="ghost"
+        className={FOOTER_BUTTON_CLASS}
+        onClick={onCancel}
+      >
+        {t("services.buildDeployCancel")}
+      </Button>
+      <Button
+        className={FOOTER_PRIMARY_CLASS}
+        disabled={!ready || busy}
+        aria-describedby={footerStatus ? "update-source-status" : undefined}
+        onClick={onSave}
+      >
+        {busy && <Loader2 className="animate-spin" />}
+        {primaryLabel}
+      </Button>
+    </DialogFooter>
   );
 }
 

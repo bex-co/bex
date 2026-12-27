@@ -150,6 +150,7 @@ export function ServiceSettingsPage({ serviceId }: { serviceId: string }) {
 
   // A section's content. The list holds the sections that read the loaded
   // service only once it has loaded; the guards narrow its type.
+  // eslint-disable-next-line complexity -- one switch over the settings sections, each case narrowing the loaded service for its own card
   function renderSection(id: ServiceSettingsSectionId): ReactNode {
     const noPermission = noPermissionCard(id);
     if (noPermission) return <SettingsNoPermissionCard {...noPermission} />;

@@ -237,6 +237,28 @@ export default tseslint.config([
       "no-restricted-syntax": ["error", ...RESTRICTED_SYNTAX],
     },
   },
+  // A function stays at complexity 60 or less (w7/m1095): split a component
+  // into the parts of the screen it draws before it grows past that. A
+  // function kept above it says why on its disable.
+  {
+    files: ["**/*.{ts,tsx}"],
+    ignores: [
+      "**/*.test.{ts,tsx}",
+      "**/__tests__/**",
+      "src/test/**",
+      "**/locales/**",
+      "src/graphql/**",
+      "src/routeTree.gen.ts",
+    ],
+    rules: {
+      complexity: ["error", { max: 60, variant: "modified" }],
+    },
+  },
+  // A disable that suppresses nothing, of any rule, fails the lint: a
+  // function split back under 60 sheds its complexity exception with it.
+  {
+    linterOptions: { reportUnusedDisableDirectives: "error" },
+  },
   {
     ignores: ["src/graphql/*.ts", "src/graphql/documents/**"],
   },

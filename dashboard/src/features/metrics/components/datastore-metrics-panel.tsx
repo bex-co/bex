@@ -391,6 +391,7 @@ export function DatastoreMetricsPanel(props: DatastoreMetricsPanelProps) {
   );
 }
 
+// eslint-disable-next-line complexity -- one panel for Postgres and Key Value: the score counts the per-kind render conditions over shared state
 function DatastoreMetrics({
   kind,
   resource,

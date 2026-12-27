@@ -34,7 +34,10 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/common/components/ui/select";
-import { useTranslations } from "@/common/hooks/use-translations";
+import {
+  useTranslations,
+  type Translate,
+} from "@/common/hooks/use-translations";
 import { useUnsavedFieldWarning } from "@/common/providers/unsaved-changes-context";
 import { sudoCommandMatches } from "@/common/lib/sudo-command";
 import { dataCenterLabel } from "@/common/lib/data-center";
@@ -90,104 +93,72 @@ function initialDraft(source: BuildSourceView) {
   };
 }
 
+type Draft = ReturnType<typeof initialDraft>;
+
 /** What a save would send of a field: text trimmed, a list row by row. */
 const comparable = (value: string | string[]) =>
   typeof value === "string" ? value.trim() : JSON.stringify(value);
 
-/**
- * Settings & Safe Delete tab (`/build-sources/$buildSourceId/settings`,
- * `w2/m614/t006`): persists edits via `updateBuildSource` without triggering a
- * build, displays immutable identity fields, and guards deletion while any
- * service remains linked.
- */
-export function BuildSourceSettingsTab() {
-  const { buildSource } = useBuildSourceDetailContext();
-  return <BuildSourceSettingsForm key={buildSource.id} source={buildSource} />;
+/** What the draft's source fields get wrong, each as its field shows it. */
+function draftFieldErrors(draft: Draft, isGit: boolean, isDocker: boolean) {
+  return {
+    gitRepoValid:
+      !isGit ||
+      (draft.repoUrl.trim() !== "" &&
+        isValidGitUrl(draft.repoUrl.trim()) &&
+        parseGitHubPage(draft.repoUrl.trim())?.file !== true),
+    imageValid:
+      isGit ||
+      (draft.imageUrl.trim() !== "" &&
+        isValidDockerImageRef(draft.imageUrl.trim())),
+    rootDirErr:
+      isGit && draft.rootDir.trim() ? rootDirError(draft.rootDir) : null,
+    dockerfileErr:
+      isDocker && draft.dockerfilePath.trim()
+        ? relativePathError(draft.dockerfilePath)
+        : null,
+    dockerContextErr:
+      isDocker && draft.dockerContext.trim()
+        ? rootDirError(draft.dockerContext)
+        : null,
+    buildFilterInvalid:
+      isGit &&
+      [...draft.buildFilterPaths, ...draft.buildFilterIgnored].some(
+        (p) => p.trim() !== "" && buildFilterPatternError(p) !== null,
+      ),
+  };
 }
 
-function BuildSourceSettingsForm({ source }: { source: BuildSourceView }) {
-  const { t } = useTranslations();
-  const navigate = useNavigate();
-  const capabilities = useCapabilities();
-  const { canCreate } = capabilities;
-  const createReasonKey = capabilities.reasonKey("can_create");
-  const createReason = createReasonKey ? t(createReasonKey) : undefined;
-  const { projects } = useProjects({ poll: false });
-  const {
-    update,
-    busy: saving,
-    nameTaken,
-    clearNameTaken,
-  } = useUpdateBuildSource();
-  const { remove, busy: deleting } = useDeleteBuildSource();
+type DraftFieldErrors = ReturnType<typeof draftFieldErrors>;
 
-  const [draft, setDraft] = useState(() => initialDraft(source));
-  const [deleteOpen, setDeleteOpen] = useState(false);
-  const [confirmText, setConfirmText] = useState("");
-  const [verifyBranch, setVerifyBranch] = useState<string | null>(null);
-
-  const isGit = source.kind === "git";
-  const isDocker = isGit && draft.runtime === "docker";
-  const project = source.projectId
-    ? projects.find((p) => p.id === source.projectId)
-    : undefined;
-  const dataCenter = source.dataCenter
-    ? dataCenterLabel(source.dataCenter, t)
-    : null;
-
-  const patch = (next: Partial<typeof draft>) =>
-    setDraft((prev) => ({ ...prev, ...next }));
-
-  const showNameInvalid = isInvalidLabel(draft.name);
-  const showNameTaken = isValidLabel(draft.name) && nameTaken;
-
-  const gitRepoValid =
-    !isGit ||
-    (draft.repoUrl.trim() !== "" &&
-      isValidGitUrl(draft.repoUrl.trim()) &&
-      parseGitHubPage(draft.repoUrl.trim())?.file !== true);
-  const imageValid =
-    isGit ||
-    (draft.imageUrl.trim() !== "" &&
-      isValidDockerImageRef(draft.imageUrl.trim()));
-  const rootDirErr =
-    isGit && draft.rootDir.trim() ? rootDirError(draft.rootDir) : null;
-  const dockerfileErr =
-    isDocker && draft.dockerfilePath.trim()
-      ? relativePathError(draft.dockerfilePath)
-      : null;
-  const dockerContextErr =
-    isDocker && draft.dockerContext.trim()
-      ? rootDirError(draft.dockerContext)
-      : null;
-  const buildFilterInvalid =
-    isGit &&
-    [...draft.buildFilterPaths, ...draft.buildFilterIgnored].some(
-      (p) => p.trim() !== "" && buildFilterPatternError(p) !== null,
-    );
-
-  const saved = initialDraft(source);
-  const edited = (field: keyof typeof draft) =>
-    comparable(draft[field]) !== comparable(saved[field]);
-  const dirty = (Object.keys(saved) as (keyof typeof draft)[]).some(edited);
-
-  // Render looks a branch up before it saves one (w2/m863): a branch, or the
-  // repository it names, that this save changes.
-  const branchTarget =
-    isGit &&
+/**
+ * Render looks a branch up before it saves one (w2/m863): a branch, or the
+ * repository it names, that this save changes, or null when it changes neither.
+ */
+function branchLookupTarget(
+  source: BuildSourceView,
+  draft: Draft,
+  gitRepoValid: boolean,
+) {
+  return source.kind === "git" &&
     gitRepoValid &&
     draft.branch.trim() !== "" &&
     (draft.repoUrl.trim() !== (source.git?.repoUrl ?? "").trim() ||
       draft.branch.trim() !== (source.git?.branch ?? "").trim())
-      ? { repo: draft.repoUrl.trim(), branch: draft.branch.trim() }
-      : null;
-  const branchCheck = useBranchCheck(branchTarget);
-  const branchError = branchCheck.error;
+    ? { repo: draft.repoUrl.trim(), branch: draft.branch.trim() }
+    : null;
+}
 
-  // The fields Render asks about before the page is left (w39/m4): not the
-  // repository, the runtime or an image, which it edits in dialogs of its own.
-  const unsaved = (field: keyof typeof draft) =>
-    !saving && !branchCheck.checking && edited(field);
+/**
+ * The fields Render asks about before the page is left (w39/m4): not the
+ * repository, the runtime or an image, which it edits in dialogs of its own.
+ */
+function useUnsavedSettingsFieldWarnings(
+  t: Translate,
+  unsaved: (field: keyof Draft) => boolean,
+  isGit: boolean,
+  isDocker: boolean,
+) {
   useUnsavedFieldWarning(
     unsaved("name"),
     t("buildSources.fieldName"),
@@ -228,25 +199,71 @@ function BuildSourceSettingsForm({ source }: { source: BuildSourceView }) {
     t("services.buildFilterLabel"),
     "bds-settings-build-filters",
   );
+}
+
+/**
+ * Settings & Safe Delete tab (`/build-sources/$buildSourceId/settings`,
+ * `w2/m614/t006`): persists edits via `updateBuildSource` without triggering a
+ * build, displays immutable identity fields, and guards deletion while any
+ * service remains linked.
+ */
+export function BuildSourceSettingsTab() {
+  const { buildSource } = useBuildSourceDetailContext();
+  return <BuildSourceSettingsForm key={buildSource.id} source={buildSource} />;
+}
+
+function BuildSourceSettingsForm({ source }: { source: BuildSourceView }) {
+  const { t } = useTranslations();
+  const capabilities = useCapabilities();
+  const { canCreate } = capabilities;
+  const createReasonKey = capabilities.reasonKey("can_create");
+  const createReason = createReasonKey ? t(createReasonKey) : undefined;
+  const {
+    update,
+    busy: saving,
+    nameTaken,
+    clearNameTaken,
+  } = useUpdateBuildSource();
+
+  const [draft, setDraft] = useState(() => initialDraft(source));
+  const [verifyBranch, setVerifyBranch] = useState<string | null>(null);
+
+  const isGit = source.kind === "git";
+  const isDocker = isGit && draft.runtime === "docker";
+  const fieldsDisabled = !canCreate || saving;
+
+  const patch = (next: Partial<Draft>) =>
+    setDraft((prev) => ({ ...prev, ...next }));
+
+  const showNameInvalid = isInvalidLabel(draft.name);
+  const showNameTaken = isValidLabel(draft.name) && nameTaken;
+  const errors = draftFieldErrors(draft, isGit, isDocker);
+
+  const saved = initialDraft(source);
+  const edited = (field: keyof Draft) =>
+    comparable(draft[field]) !== comparable(saved[field]);
+  const dirty = (Object.keys(saved) as (keyof Draft)[]).some(edited);
+
+  const branchTarget = branchLookupTarget(source, draft, errors.gitRepoValid);
+  const branchCheck = useBranchCheck(branchTarget);
+
+  const unsaved = (field: keyof Draft) =>
+    !saving && !branchCheck.checking && edited(field);
+  useUnsavedSettingsFieldWarnings(t, unsaved, isGit, isDocker);
 
   const valid =
     isValidLabel(draft.name) &&
     !showNameTaken &&
     !branchCheck.held &&
-    gitRepoValid &&
-    imageValid &&
-    !rootDirErr &&
-    !dockerfileErr &&
-    !dockerContextErr &&
-    !buildFilterInvalid;
+    errors.gitRepoValid &&
+    errors.imageValid &&
+    !errors.rootDirErr &&
+    !errors.dockerfileErr &&
+    !errors.dockerContextErr &&
+    !errors.buildFilterInvalid;
 
   const canSave =
     canCreate && dirty && valid && !saving && !branchCheck.checking;
-
-  const patternError = (value: string) => {
-    const reason = buildFilterPatternError(value);
-    return reason ? t(reason) : null;
-  };
 
   function buildVariables(
     branch: string,
@@ -339,85 +356,9 @@ function BuildSourceSettingsForm({ source }: { source: BuildSourceView }) {
     }
   }
 
-  const expectedPhrase = buildSourceSudoDeletePhrase(source.name);
-  const hasLinkedServices = source.serviceLinks.length > 0;
-  const deleteMatches = sudoCommandMatches(confirmText, expectedPhrase);
-
-  async function handleDelete() {
-    if (!deleteMatches || deleting || hasLinkedServices || !canCreate) return;
-    const deleted = await remove(source.id, source.name);
-    if (!deleted) return;
-    setDeleteOpen(false);
-    // An edit to a build source that is gone has nothing left to keep.
-    void navigate({
-      to: "/build-sources",
-      replace: true,
-      ignoreBlocker: true,
-    });
-  }
-
-  const buildCommandPlaceholder = isNativeRuntime(draft.runtime)
-    ? RUNTIME_COMMANDS[draft.runtime].build
-    : "";
-
   return (
     <div data-region="build-settings" className="space-y-6">
-      {/* Immutable identity metadata */}
-      <Card>
-        <CardHeader>
-          <CardTitle>{t("buildSources.settingsIdentityTitle")}</CardTitle>
-          <CardDescription>
-            {t("buildSources.settingsIdentityDescription")}
-          </CardDescription>
-        </CardHeader>
-        <CardContent>
-          <dl className="grid grid-cols-1 gap-4 text-sm sm:grid-cols-3">
-            <div className="space-y-1">
-              <dt className="text-muted-foreground text-xs">
-                {t("buildSources.settingsFieldId")}
-              </dt>
-              <dd className="inline-flex items-center gap-1 font-mono text-xs font-medium">
-                <span className="break-all">{source.id}</span>
-                <CopyButton
-                  value={source.id}
-                  label={t("buildSources.copyId")}
-                  successText={t("buildSources.copied")}
-                  errorText={t("buildSources.copyError")}
-                />
-              </dd>
-            </div>
-
-            {dataCenter ? (
-              <div className="space-y-1">
-                <dt className="text-muted-foreground text-xs">
-                  {t("common.dataCenterLabel")}
-                </dt>
-                <dd className="font-medium">{dataCenter}</dd>
-              </div>
-            ) : null}
-
-            <div className="space-y-1">
-              <dt className="text-muted-foreground text-xs">
-                {t("buildSources.colProject")}
-              </dt>
-              <dd className="font-medium">
-                {source.projectId ? (
-                  <Link
-                    to="/project/$projectId"
-                    params={{ projectId: source.projectId }}
-                    className="inline-flex items-center gap-1 hover:underline"
-                  >
-                    <FolderKanban className="size-3.5" aria-hidden="true" />
-                    {project?.name ?? source.projectId}
-                  </Link>
-                ) : (
-                  t("buildSources.workspaceScope")
-                )}
-              </dd>
-            </div>
-          </dl>
-        </CardContent>
-      </Card>
+      <BuildSourceIdentityCard source={source} />
 
       {/* Editable configuration */}
       <form onSubmit={(e) => void handleSave(e)}>
@@ -436,7 +377,7 @@ function BuildSourceSettingsForm({ source }: { source: BuildSourceView }) {
               <Input
                 id="bds-settings-name"
                 value={draft.name}
-                disabled={!canCreate || saving}
+                disabled={fieldsDisabled}
                 onChange={(e) => {
                   clearNameTaken();
                   patch({ name: e.target.value });
@@ -460,270 +401,21 @@ function BuildSourceSettingsForm({ source }: { source: BuildSourceView }) {
             </div>
 
             {isGit ? (
-              <>
-                <div className="space-y-2">
-                  <Label htmlFor="bds-settings-repo">
-                    {t("buildSources.settingsFieldRepoUrl")}
-                  </Label>
-                  <Input
-                    id="bds-settings-repo"
-                    value={draft.repoUrl}
-                    disabled={!canCreate || saving}
-                    onChange={(e) => patch({ repoUrl: e.target.value })}
-                    className="font-mono"
-                    aria-invalid={!gitRepoValid}
-                    autoComplete="off"
-                  />
-                  {!gitRepoValid ? (
-                    <p role="alert" className="text-destructive text-xs">
-                      {t("buildSources.settingsInvalidRepoUrl")}
-                    </p>
-                  ) : null}
-                </div>
-
-                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                  <div className="space-y-2">
-                    <Label htmlFor="bds-settings-branch">
-                      {t("buildSources.fieldBranch")}
-                    </Label>
-                    <Input
-                      id="bds-settings-branch"
-                      value={draft.branch}
-                      disabled={!canCreate || saving}
-                      onChange={(e) => patch({ branch: e.target.value })}
-                      className="font-mono"
-                      autoComplete="off"
-                      aria-invalid={branchError !== null || undefined}
-                      aria-describedby={
-                        branchError !== null
-                          ? "bds-settings-branch-error"
-                          : undefined
-                      }
-                    />
-                    {branchError !== null ? (
-                      <p
-                        id="bds-settings-branch-error"
-                        role="alert"
-                        className="text-destructive text-xs"
-                      >
-                        {branchError}
-                      </p>
-                    ) : null}
-                  </div>
-
-                  <div className="space-y-2">
-                    <Label htmlFor="bds-settings-runtime">
-                      {t("buildSources.fieldRuntime")}
-                    </Label>
-                    <Select
-                      value={draft.runtime}
-                      disabled={!canCreate || saving}
-                      onValueChange={(value) =>
-                        patch({ runtime: value as GitRuntime })
-                      }
-                    >
-                      <SelectTrigger id="bds-settings-runtime">
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {RUNTIME_DEFS.map(({ id, labelKey }) => (
-                          <SelectItem key={id} value={id}>
-                            {t(labelKey)}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  </div>
-                </div>
-
-                {!isDocker ? (
-                  <div className="space-y-2">
-                    <Label htmlFor="bds-settings-build-command">
-                      {t("services.createFieldBuildCommand")}
-                    </Label>
-                    <Input
-                      id="bds-settings-build-command"
-                      value={draft.buildCommand}
-                      disabled={!canCreate || saving}
-                      onChange={(e) => patch({ buildCommand: e.target.value })}
-                      placeholder={buildCommandPlaceholder}
-                      className="font-mono"
-                      autoComplete="off"
-                    />
-                  </div>
-                ) : (
-                  <>
-                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                      <div className="space-y-2">
-                        <Label htmlFor="bds-settings-dockerfile">
-                          {t("services.dockerfilePathLabel")}
-                        </Label>
-                        <Input
-                          id="bds-settings-dockerfile"
-                          value={draft.dockerfilePath}
-                          disabled={!canCreate || saving}
-                          onChange={(e) =>
-                            patch({ dockerfilePath: e.target.value })
-                          }
-                          placeholder="./Dockerfile"
-                          className="font-mono"
-                          aria-invalid={Boolean(dockerfileErr)}
-                          autoComplete="off"
-                        />
-                        {dockerfileErr ? (
-                          <p role="alert" className="text-destructive text-xs">
-                            {t(dockerfileErr)}
-                          </p>
-                        ) : null}
-                      </div>
-
-                      <div className="space-y-2">
-                        <Label htmlFor="bds-settings-docker-context">
-                          {t("services.dockerContextLabel")}
-                        </Label>
-                        <Input
-                          id="bds-settings-docker-context"
-                          value={draft.dockerContext}
-                          disabled={!canCreate || saving}
-                          onChange={(e) =>
-                            patch({ dockerContext: e.target.value })
-                          }
-                          placeholder="."
-                          className="font-mono"
-                          aria-invalid={Boolean(dockerContextErr)}
-                          autoComplete="off"
-                        />
-                        {dockerContextErr ? (
-                          <p role="alert" className="text-destructive text-xs">
-                            {t(dockerContextErr)}
-                          </p>
-                        ) : null}
-                      </div>
-                    </div>
-
-                    <div className="space-y-2">
-                      <Label htmlFor="bds-settings-git-registry">
-                        {t("services.createRegistryCredentialLabel")}
-                      </Label>
-                      <RegistryCredentialSelect
-                        id="bds-settings-git-registry"
-                        hideLabel
-                        disabled={!canCreate || saving}
-                        value={draft.gitRegistryCredentialId}
-                        onValueChange={(gitRegistryCredentialId) =>
-                          patch({ gitRegistryCredentialId })
-                        }
-                        description={t(
-                          "buildSources.fieldGitRegistryDescription",
-                        )}
-                      />
-                    </div>
-                  </>
-                )}
-
-                <div className="space-y-2">
-                  <Label htmlFor="bds-settings-root-dir">
-                    {t("services.createFieldRootDir")}
-                  </Label>
-                  <Input
-                    id="bds-settings-root-dir"
-                    value={draft.rootDir}
-                    disabled={!canCreate || saving}
-                    onChange={(e) => patch({ rootDir: e.target.value })}
-                    placeholder={t("services.createFieldRootDirPlaceholder")}
-                    className="font-mono"
-                    aria-invalid={Boolean(rootDirErr)}
-                    autoComplete="off"
-                  />
-                  {rootDirErr ? (
-                    <p role="alert" className="text-destructive text-xs">
-                      {t(rootDirErr)}
-                    </p>
-                  ) : null}
-                </div>
-
-                <div
-                  id="bds-settings-build-filters"
-                  className="space-y-3 border-t pt-4"
-                >
-                  <div>
-                    <p className="text-sm font-medium">
-                      {t("services.buildFilterLabel")}
-                    </p>
-                    <p className="text-muted-foreground text-xs">
-                      {t("services.buildFilterHint")}
-                    </p>
-                  </div>
-                  <div className="space-y-4">
-                    <PathList
-                      title={t("services.buildFilterIncludedTitle")}
-                      hint={t("services.buildFilterIncludedHint")}
-                      placeholder={t("services.buildFilterIncludedPlaceholder")}
-                      addLabel={t("services.buildFilterAddIncluded")}
-                      removeLabel={t("services.buildFilterRemoveIncluded")}
-                      values={draft.buildFilterPaths}
-                      disabled={!canCreate || saving}
-                      onChange={(buildFilterPaths) =>
-                        patch({ buildFilterPaths })
-                      }
-                      validate={patternError}
-                    />
-                    <PathList
-                      title={t("services.buildFilterIgnoredTitle")}
-                      hint={t("services.buildFilterIgnoredHint")}
-                      placeholder={t("services.buildFilterIgnoredPlaceholder")}
-                      addLabel={t("services.buildFilterAddIgnored")}
-                      removeLabel={t("services.buildFilterRemoveIgnored")}
-                      values={draft.buildFilterIgnored}
-                      disabled={!canCreate || saving}
-                      onChange={(buildFilterIgnored) =>
-                        patch({ buildFilterIgnored })
-                      }
-                      validate={patternError}
-                    />
-                  </div>
-                </div>
-              </>
+              <GitSourceFields
+                draft={draft}
+                patch={patch}
+                disabled={fieldsDisabled}
+                isDocker={isDocker}
+                errors={errors}
+                branchError={branchCheck.error}
+              />
             ) : (
-              <>
-                <div className="space-y-2">
-                  <Label htmlFor="bds-settings-image-url">
-                    {t("services.createImageLabel")}
-                  </Label>
-                  <Input
-                    id="bds-settings-image-url"
-                    value={draft.imageUrl}
-                    disabled={!canCreate || saving}
-                    onChange={(e) => patch({ imageUrl: e.target.value })}
-                    className="font-mono"
-                    aria-invalid={!imageValid}
-                    autoComplete="off"
-                  />
-                  {!imageValid ? (
-                    <p role="alert" className="text-destructive text-xs">
-                      {t("buildSources.settingsInvalidImageUrl")}
-                    </p>
-                  ) : null}
-                </div>
-
-                <div className="space-y-2">
-                  <Label htmlFor="bds-settings-image-registry">
-                    {t("services.createRegistryCredentialLabel")}
-                  </Label>
-                  <RegistryCredentialSelect
-                    id="bds-settings-image-registry"
-                    hideLabel
-                    disabled={!canCreate || saving}
-                    value={draft.imageRegistryCredentialId}
-                    onValueChange={(imageRegistryCredentialId) =>
-                      patch({ imageRegistryCredentialId })
-                    }
-                    description={t(
-                      "services.createRegistryCredentialDescription",
-                    )}
-                  />
-                </div>
-              </>
+              <ImageSourceFields
+                draft={draft}
+                patch={patch}
+                disabled={fieldsDisabled}
+                imageValid={errors.imageValid}
+              />
             )}
           </CardContent>
           <CardFooter className="flex flex-wrap items-center justify-between gap-2 border-t pt-4">
@@ -786,91 +478,507 @@ function BuildSourceSettingsForm({ source }: { source: BuildSourceView }) {
         />
       ) : null}
 
-      {/* Danger Zone — Delete Build Source */}
-      <Card className="border-destructive/50" data-region="build-danger-zone">
-        <CardHeader>
-          <CardTitle className="text-destructive">
-            {t("buildSources.dangerZoneTitle")}
-          </CardTitle>
-          <CardDescription>
-            {t("buildSources.dangerZoneDescription")}
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-4">
-          {hasLinkedServices ? (
-            <Alert data-testid="delete-blocked-linked-services">
-              <AlertTriangle className="size-4" aria-hidden="true" />
-              <AlertTitle>
-                {t("buildSources.deleteBlockedTitle", {
-                  count: source.serviceLinks.length,
-                })}
-              </AlertTitle>
-              <AlertDescription className="space-y-2">
-                <p>{t("buildSources.deleteBlockedDescription")}</p>
-                <ul className="space-y-1 text-xs">
-                  {source.serviceLinks.map((svc) => (
-                    <li key={svc.id}>
-                      <Link
-                        to="/services/$serviceId/settings"
-                        params={{ serviceId: svc.id }}
-                        className="text-primary inline-flex items-center gap-1 font-medium hover:underline"
-                      >
-                        {svc.name}
-                        <ExternalLink className="size-3" aria-hidden="true" />
-                      </Link>
-                    </li>
-                  ))}
-                </ul>
-              </AlertDescription>
-            </Alert>
+      <BuildSourceDangerZone
+        source={source}
+        canCreate={canCreate}
+        createReason={createReason}
+      />
+    </div>
+  );
+}
+
+/** Immutable identity metadata: the id, the data center and the project. */
+function BuildSourceIdentityCard({ source }: { source: BuildSourceView }) {
+  const { t } = useTranslations();
+  const { projects } = useProjects({ poll: false });
+  const project = source.projectId
+    ? projects.find((p) => p.id === source.projectId)
+    : undefined;
+  const dataCenter = source.dataCenter
+    ? dataCenterLabel(source.dataCenter, t)
+    : null;
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>{t("buildSources.settingsIdentityTitle")}</CardTitle>
+        <CardDescription>
+          {t("buildSources.settingsIdentityDescription")}
+        </CardDescription>
+      </CardHeader>
+      <CardContent>
+        <dl className="grid grid-cols-1 gap-4 text-sm sm:grid-cols-3">
+          <div className="space-y-1">
+            <dt className="text-muted-foreground text-xs">
+              {t("buildSources.settingsFieldId")}
+            </dt>
+            <dd className="inline-flex items-center gap-1 font-mono text-xs font-medium">
+              <span className="break-all">{source.id}</span>
+              <CopyButton
+                value={source.id}
+                label={t("buildSources.copyId")}
+                successText={t("buildSources.copied")}
+                errorText={t("buildSources.copyError")}
+              />
+            </dd>
+          </div>
+
+          {dataCenter ? (
+            <div className="space-y-1">
+              <dt className="text-muted-foreground text-xs">
+                {t("common.dataCenterLabel")}
+              </dt>
+              <dd className="font-medium">{dataCenter}</dd>
+            </div>
           ) : null}
 
-          <PermissionTooltip reason={createReason}>
-            <Button
-              type="button"
-              variant="destructive"
-              disabled={!canCreate || hasLinkedServices || deleting}
-              onClick={() => {
-                setConfirmText("");
-                setDeleteOpen(true);
-              }}
-            >
-              {t("buildSources.deleteButton")}
-            </Button>
-          </PermissionTooltip>
-        </CardContent>
+          <div className="space-y-1">
+            <dt className="text-muted-foreground text-xs">
+              {t("buildSources.colProject")}
+            </dt>
+            <dd className="font-medium">
+              {source.projectId ? (
+                <Link
+                  to="/project/$projectId"
+                  params={{ projectId: source.projectId }}
+                  className="inline-flex items-center gap-1 hover:underline"
+                >
+                  <FolderKanban className="size-3.5" aria-hidden="true" />
+                  {project?.name ?? source.projectId}
+                </Link>
+              ) : (
+                t("buildSources.workspaceScope")
+              )}
+            </dd>
+          </div>
+        </dl>
+      </CardContent>
+    </Card>
+  );
+}
 
-        <ConfirmDialog
-          open={deleteOpen}
-          onOpenChange={(next) => {
-            setDeleteOpen(next);
-            if (!next) setConfirmText("");
-          }}
-          title={t("buildSources.deleteConfirmTitle", { name: source.name })}
-          description={t("buildSources.deleteConfirmBody")}
-          cancelLabel={t("common.cancel")}
-          confirmLabel={
-            <>
-              {deleting ? (
-                <Loader2 className="animate-spin" aria-hidden="true" />
-              ) : null}
-              {t("buildSources.deleteConfirmButton")}
-            </>
-          }
-          confirmDisabled={!deleteMatches || deleting}
-          pending={deleting}
-          closeOnConfirm={false}
-          onConfirm={() => void handleDelete()}
-        >
-          <SudoCommandField
-            id="build-source-delete-confirm"
-            promptKey="buildSources.deleteConfirmPrompt"
-            phrase={expectedPhrase}
-            value={confirmText}
-            onValueChange={setConfirmText}
+/** The draft and its setter, as a block of source fields edits them. */
+interface DraftFieldsProps {
+  draft: Draft;
+  patch: (next: Partial<Draft>) => void;
+  disabled: boolean;
+}
+
+/**
+ * A git source's fields: repository, branch, runtime, the runtime's build
+ * fields (a build command, or Docker's paths and registry credential), root
+ * directory and build filters.
+ */
+function GitSourceFields({
+  draft,
+  patch,
+  disabled,
+  isDocker,
+  errors,
+  branchError,
+}: DraftFieldsProps & {
+  isDocker: boolean;
+  errors: DraftFieldErrors;
+  branchError: string | null;
+}) {
+  const { t } = useTranslations();
+  const { gitRepoValid, rootDirErr, dockerfileErr, dockerContextErr } = errors;
+  const buildCommandPlaceholder = isNativeRuntime(draft.runtime)
+    ? RUNTIME_COMMANDS[draft.runtime].build
+    : "";
+
+  return (
+    <>
+      <div className="space-y-2">
+        <Label htmlFor="bds-settings-repo">
+          {t("buildSources.settingsFieldRepoUrl")}
+        </Label>
+        <Input
+          id="bds-settings-repo"
+          value={draft.repoUrl}
+          disabled={disabled}
+          onChange={(e) => patch({ repoUrl: e.target.value })}
+          className="font-mono"
+          aria-invalid={!gitRepoValid}
+          autoComplete="off"
+        />
+        {!gitRepoValid ? (
+          <p role="alert" className="text-destructive text-xs">
+            {t("buildSources.settingsInvalidRepoUrl")}
+          </p>
+        ) : null}
+      </div>
+
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+        <div className="space-y-2">
+          <Label htmlFor="bds-settings-branch">
+            {t("buildSources.fieldBranch")}
+          </Label>
+          <Input
+            id="bds-settings-branch"
+            value={draft.branch}
+            disabled={disabled}
+            onChange={(e) => patch({ branch: e.target.value })}
+            className="font-mono"
+            autoComplete="off"
+            aria-invalid={branchError !== null || undefined}
+            aria-describedby={
+              branchError !== null ? "bds-settings-branch-error" : undefined
+            }
           />
-        </ConfirmDialog>
-      </Card>
+          {branchError !== null ? (
+            <p
+              id="bds-settings-branch-error"
+              role="alert"
+              className="text-destructive text-xs"
+            >
+              {branchError}
+            </p>
+          ) : null}
+        </div>
+
+        <div className="space-y-2">
+          <Label htmlFor="bds-settings-runtime">
+            {t("buildSources.fieldRuntime")}
+          </Label>
+          <Select
+            value={draft.runtime}
+            disabled={disabled}
+            onValueChange={(value) => patch({ runtime: value as GitRuntime })}
+          >
+            <SelectTrigger id="bds-settings-runtime">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {RUNTIME_DEFS.map(({ id, labelKey }) => (
+                <SelectItem key={id} value={id}>
+                  {t(labelKey)}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+      </div>
+
+      {!isDocker ? (
+        <div className="space-y-2">
+          <Label htmlFor="bds-settings-build-command">
+            {t("services.createFieldBuildCommand")}
+          </Label>
+          <Input
+            id="bds-settings-build-command"
+            value={draft.buildCommand}
+            disabled={disabled}
+            onChange={(e) => patch({ buildCommand: e.target.value })}
+            placeholder={buildCommandPlaceholder}
+            className="font-mono"
+            autoComplete="off"
+          />
+        </div>
+      ) : (
+        <>
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <div className="space-y-2">
+              <Label htmlFor="bds-settings-dockerfile">
+                {t("services.dockerfilePathLabel")}
+              </Label>
+              <Input
+                id="bds-settings-dockerfile"
+                value={draft.dockerfilePath}
+                disabled={disabled}
+                onChange={(e) => patch({ dockerfilePath: e.target.value })}
+                placeholder="./Dockerfile"
+                className="font-mono"
+                aria-invalid={Boolean(dockerfileErr)}
+                autoComplete="off"
+              />
+              {dockerfileErr ? (
+                <p role="alert" className="text-destructive text-xs">
+                  {t(dockerfileErr)}
+                </p>
+              ) : null}
+            </div>
+
+            <div className="space-y-2">
+              <Label htmlFor="bds-settings-docker-context">
+                {t("services.dockerContextLabel")}
+              </Label>
+              <Input
+                id="bds-settings-docker-context"
+                value={draft.dockerContext}
+                disabled={disabled}
+                onChange={(e) => patch({ dockerContext: e.target.value })}
+                placeholder="."
+                className="font-mono"
+                aria-invalid={Boolean(dockerContextErr)}
+                autoComplete="off"
+              />
+              {dockerContextErr ? (
+                <p role="alert" className="text-destructive text-xs">
+                  {t(dockerContextErr)}
+                </p>
+              ) : null}
+            </div>
+          </div>
+
+          <div className="space-y-2">
+            <Label htmlFor="bds-settings-git-registry">
+              {t("services.createRegistryCredentialLabel")}
+            </Label>
+            <RegistryCredentialSelect
+              id="bds-settings-git-registry"
+              hideLabel
+              disabled={disabled}
+              value={draft.gitRegistryCredentialId}
+              onValueChange={(gitRegistryCredentialId) =>
+                patch({ gitRegistryCredentialId })
+              }
+              description={t("buildSources.fieldGitRegistryDescription")}
+            />
+          </div>
+        </>
+      )}
+
+      <div className="space-y-2">
+        <Label htmlFor="bds-settings-root-dir">
+          {t("services.createFieldRootDir")}
+        </Label>
+        <Input
+          id="bds-settings-root-dir"
+          value={draft.rootDir}
+          disabled={disabled}
+          onChange={(e) => patch({ rootDir: e.target.value })}
+          placeholder={t("services.createFieldRootDirPlaceholder")}
+          className="font-mono"
+          aria-invalid={Boolean(rootDirErr)}
+          autoComplete="off"
+        />
+        {rootDirErr ? (
+          <p role="alert" className="text-destructive text-xs">
+            {t(rootDirErr)}
+          </p>
+        ) : null}
+      </div>
+
+      <BuildFilterFields draft={draft} patch={patch} disabled={disabled} />
+    </>
+  );
+}
+
+/** A git source's Build Filters: the included and the ignored path lists. */
+function BuildFilterFields({ draft, patch, disabled }: DraftFieldsProps) {
+  const { t } = useTranslations();
+  const patternError = (value: string) => {
+    const reason = buildFilterPatternError(value);
+    return reason ? t(reason) : null;
+  };
+
+  return (
+    <div id="bds-settings-build-filters" className="space-y-3 border-t pt-4">
+      <div>
+        <p className="text-sm font-medium">{t("services.buildFilterLabel")}</p>
+        <p className="text-muted-foreground text-xs">
+          {t("services.buildFilterHint")}
+        </p>
+      </div>
+      <div className="space-y-4">
+        <PathList
+          title={t("services.buildFilterIncludedTitle")}
+          hint={t("services.buildFilterIncludedHint")}
+          placeholder={t("services.buildFilterIncludedPlaceholder")}
+          addLabel={t("services.buildFilterAddIncluded")}
+          removeLabel={t("services.buildFilterRemoveIncluded")}
+          values={draft.buildFilterPaths}
+          disabled={disabled}
+          onChange={(buildFilterPaths) => patch({ buildFilterPaths })}
+          validate={patternError}
+        />
+        <PathList
+          title={t("services.buildFilterIgnoredTitle")}
+          hint={t("services.buildFilterIgnoredHint")}
+          placeholder={t("services.buildFilterIgnoredPlaceholder")}
+          addLabel={t("services.buildFilterAddIgnored")}
+          removeLabel={t("services.buildFilterRemoveIgnored")}
+          values={draft.buildFilterIgnored}
+          disabled={disabled}
+          onChange={(buildFilterIgnored) => patch({ buildFilterIgnored })}
+          validate={patternError}
+        />
+      </div>
     </div>
+  );
+}
+
+/** An image source's fields: the image URL and its registry credential. */
+function ImageSourceFields({
+  draft,
+  patch,
+  disabled,
+  imageValid,
+}: DraftFieldsProps & { imageValid: boolean }) {
+  const { t } = useTranslations();
+
+  return (
+    <>
+      <div className="space-y-2">
+        <Label htmlFor="bds-settings-image-url">
+          {t("services.createImageLabel")}
+        </Label>
+        <Input
+          id="bds-settings-image-url"
+          value={draft.imageUrl}
+          disabled={disabled}
+          onChange={(e) => patch({ imageUrl: e.target.value })}
+          className="font-mono"
+          aria-invalid={!imageValid}
+          autoComplete="off"
+        />
+        {!imageValid ? (
+          <p role="alert" className="text-destructive text-xs">
+            {t("buildSources.settingsInvalidImageUrl")}
+          </p>
+        ) : null}
+      </div>
+
+      <div className="space-y-2">
+        <Label htmlFor="bds-settings-image-registry">
+          {t("services.createRegistryCredentialLabel")}
+        </Label>
+        <RegistryCredentialSelect
+          id="bds-settings-image-registry"
+          hideLabel
+          disabled={disabled}
+          value={draft.imageRegistryCredentialId}
+          onValueChange={(imageRegistryCredentialId) =>
+            patch({ imageRegistryCredentialId })
+          }
+          description={t("services.createRegistryCredentialDescription")}
+        />
+      </div>
+    </>
+  );
+}
+
+/**
+ * Danger Zone: deletes the build source behind its sudo phrase, refused while
+ * any service is still linked to it.
+ */
+function BuildSourceDangerZone({
+  source,
+  canCreate,
+  createReason,
+}: {
+  source: BuildSourceView;
+  canCreate: boolean;
+  createReason: string | undefined;
+}) {
+  const { t } = useTranslations();
+  const navigate = useNavigate();
+  const { remove, busy: deleting } = useDeleteBuildSource();
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [confirmText, setConfirmText] = useState("");
+
+  const expectedPhrase = buildSourceSudoDeletePhrase(source.name);
+  const hasLinkedServices = source.serviceLinks.length > 0;
+  const deleteMatches = sudoCommandMatches(confirmText, expectedPhrase);
+
+  async function handleDelete() {
+    if (!deleteMatches || deleting || hasLinkedServices || !canCreate) return;
+    const deleted = await remove(source.id, source.name);
+    if (!deleted) return;
+    setDeleteOpen(false);
+    // An edit to a build source that is gone has nothing left to keep.
+    void navigate({
+      to: "/build-sources",
+      replace: true,
+      ignoreBlocker: true,
+    });
+  }
+
+  return (
+    <Card className="border-destructive/50" data-region="build-danger-zone">
+      <CardHeader>
+        <CardTitle className="text-destructive">
+          {t("buildSources.dangerZoneTitle")}
+        </CardTitle>
+        <CardDescription>
+          {t("buildSources.dangerZoneDescription")}
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-4">
+        {hasLinkedServices ? (
+          <Alert data-testid="delete-blocked-linked-services">
+            <AlertTriangle className="size-4" aria-hidden="true" />
+            <AlertTitle>
+              {t("buildSources.deleteBlockedTitle", {
+                count: source.serviceLinks.length,
+              })}
+            </AlertTitle>
+            <AlertDescription className="space-y-2">
+              <p>{t("buildSources.deleteBlockedDescription")}</p>
+              <ul className="space-y-1 text-xs">
+                {source.serviceLinks.map((svc) => (
+                  <li key={svc.id}>
+                    <Link
+                      to="/services/$serviceId/settings"
+                      params={{ serviceId: svc.id }}
+                      className="text-primary inline-flex items-center gap-1 font-medium hover:underline"
+                    >
+                      {svc.name}
+                      <ExternalLink className="size-3" aria-hidden="true" />
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            </AlertDescription>
+          </Alert>
+        ) : null}
+
+        <PermissionTooltip reason={createReason}>
+          <Button
+            type="button"
+            variant="destructive"
+            disabled={!canCreate || hasLinkedServices || deleting}
+            onClick={() => {
+              setConfirmText("");
+              setDeleteOpen(true);
+            }}
+          >
+            {t("buildSources.deleteButton")}
+          </Button>
+        </PermissionTooltip>
+      </CardContent>
+
+      <ConfirmDialog
+        open={deleteOpen}
+        onOpenChange={(next) => {
+          setDeleteOpen(next);
+          if (!next) setConfirmText("");
+        }}
+        title={t("buildSources.deleteConfirmTitle", { name: source.name })}
+        description={t("buildSources.deleteConfirmBody")}
+        cancelLabel={t("common.cancel")}
+        confirmLabel={
+          <>
+            {deleting ? (
+              <Loader2 className="animate-spin" aria-hidden="true" />
+            ) : null}
+            {t("buildSources.deleteConfirmButton")}
+          </>
+        }
+        confirmDisabled={!deleteMatches || deleting}
+        pending={deleting}
+        closeOnConfirm={false}
+        onConfirm={() => void handleDelete()}
+      >
+        <SudoCommandField
+          id="build-source-delete-confirm"
+          promptKey="buildSources.deleteConfirmPrompt"
+          phrase={expectedPhrase}
+          value={confirmText}
+          onValueChange={setConfirmText}
+        />
+      </ConfirmDialog>
+    </Card>
   );
 }

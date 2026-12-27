@@ -4,7 +4,10 @@ import { CRON_MINIMUM_USD } from "@/common/lib/cron-minimum";
 import { Loader2 } from "lucide-react";
 import { DashboardLayout } from "@/common/components/dashboard-layout";
 import { PageFrame } from "@/common/components/page-frame";
-import { useTranslations } from "@/common/hooks/use-translations";
+import {
+  useTranslations,
+  type Translate,
+} from "@/common/hooks/use-translations";
 import { Alert, AlertDescription } from "@/common/components/ui/alert";
 import { Button } from "@/common/components/ui/button";
 import { Input } from "@/common/components/ui/input";
@@ -68,6 +71,9 @@ import {
   nativeCommandsMissing,
   secretFilesInvalid,
   sourceChosen,
+  type BuildShape,
+  type CreateFormErrors,
+  type NewServiceForm,
 } from "@/features/services/lib/create-service-input";
 import {
   serviceTypeCreateCopy,
@@ -81,10 +87,17 @@ import {
   servicePlanSlotCount,
 } from "@/features/services/lib/instance-type";
 import { FreePlanNote } from "@/common/components/free-plan-note";
-import { useImageCheck } from "@/features/services/hooks/use-image-check";
+import {
+  useImageCheck,
+  type ImageCheck,
+  type ImageCheckStatus,
+} from "@/features/services/hooks/use-image-check";
 import { serviceBaseForType } from "@/features/services/lib/service-base";
 import { useBranchCheck } from "@/features/git/hooks/use-branch-check";
 import { branchToCheck } from "@/features/git/lib/branch-lookup";
+
+/** The create form's state and setters, as useNewServiceForm hands them out. */
+type NewServiceFormState = ReturnType<typeof useNewServiceForm>;
 
 /**
  * Render's service create page (render.com/web/new and its siblings, live
@@ -106,7 +119,7 @@ export function NewServicePage({
   /** The Project/Environment context a contextual link passes. */
   search: NewServiceSearch;
 }) {
-  const { t, i18n } = useTranslations();
+  const { t } = useTranslations();
   const navigate = useNavigate();
   const {
     create,
@@ -159,7 +172,6 @@ export function NewServicePage({
   const chosen = sourceChosen(form);
   const [revealed, setRevealed] = useState(chosen);
   if (chosen && !revealed) setRevealed(true);
-  const [editingSource, setEditingSource] = useState(false);
 
   const shape = buildShape(form);
   // Render's isDeployableImage (w1/m673): the image is read from its registry
@@ -171,21 +183,12 @@ export function NewServicePage({
   });
   const imageHeld = shape.isImageSource && imageCheck.status !== "deployable";
   const fieldErrors = createFormErrors(form);
-  const patternError = (value: string) => {
-    const reason = buildFilterPatternError(value);
-    return reason ? t(reason) : null;
-  };
   const createCopy = serviceTypeCreateCopy(form.serviceType);
 
   const scheduleProblem =
     shape.isCronType && form.schedule.trim() !== ""
       ? cronScheduleProblem(form.schedule)
       : null;
-  const scheduleDescription = shape.isCronType
-    ? describeCronRun(form.schedule, i18n.language)
-    : null;
-  const publishPathMissing = form.publishPath.trim() === "";
-  const showNameError = name.name.length > 0 && !name.nameValid;
   const showNameTaken = name.nameValid && (name.nameTaken || nameConflict);
   const canSubmit =
     name.nameValid &&
@@ -196,79 +199,20 @@ export function NewServicePage({
     isSubmittable(form);
   const envKeys = useBlankEnvRowCheck("svc-env", form.envVars);
   const selectedPlan = instanceTypes.find((it) => it.id === form.plan);
-  // Render's Free note follows a Free selection (w4/m727). Free, the first
-  // plan a web service is offered, is preselected, so it counts as chosen
-  // while the catalog first loads: the note never arrives late.
-  const freeChosen =
-    form.plan === "free" ||
-    (form.plan === "" && catalog.loading && offersFreeTier(form.serviceType));
-  // An invalid field inside Advanced holds the card open, so the reason
-  // Deploy is held is never folded away.
-  const advancedInvalid = Boolean(
-    fieldErrors.diskMountPath ||
-    fieldErrors.diskSize ||
-    fieldErrors.healthCheckPath ||
-    fieldErrors.dockerfilePath ||
-    fieldErrors.dockerContext ||
-    fieldErrors.buildFilter ||
-    fieldErrors.secretFilesLimit ||
-    secretFilesInvalid(form),
-  );
-  // The first thing holding Deploy, in page order: its words for the bar and
-  // the field the bar's reason takes the user to, so the bar never points at
-  // "the fields above" without saying which.
-  const blocked: { reason: string; fieldId?: string } = !chosen
-    ? { reason: t("services.createBlockedSource") }
-    : imageHeld
-      ? {
-          reason: t(
-            imageCheck.status === "failed"
-              ? "services.createBlockedImage"
-              : "services.createBlockedImageChecking",
-          ),
-          fieldId: "svc-image",
-        }
-      : !name.nameValid
-        ? { reason: t("common.createBlockedName"), fieldId: "svc-name" }
-        : showNameTaken
-          ? { reason: t("common.createBlockedNameTaken"), fieldId: "svc-name" }
-          : branchCheck.error && branchCheck.held
-            ? { reason: branchCheck.error, fieldId: "svc-branch" }
-            : nativeCommandsMissing(form, shape)
-              ? {
-                  reason: t("services.createBlockedCommands"),
-                  fieldId: shape.isNativeBuildSource
-                    ? shape.isCronType
-                      ? "svc-command"
-                      : "svc-build-source-start-command"
-                    : form.buildCommand.trim() === ""
-                      ? "svc-build-command"
-                      : shape.isCronType
-                        ? "svc-command"
-                        : "svc-start-command",
-                }
-              : shape.isCronType &&
-                  (form.schedule.trim() === "" || scheduleProblem !== null)
-                ? {
-                    reason: t("services.createBlockedSchedule"),
-                    fieldId: "svc-schedule",
-                  }
-                : shape.isStaticType && publishPathMissing
-                  ? {
-                      reason: t("services.createBlockedPublishPath"),
-                      fieldId: "svc-publish-path",
-                    }
-                  : fieldErrors.diskMountPath || fieldErrors.diskSize
-                    ? {
-                        reason: t("services.createBlockedDisk"),
-                        fieldId: fieldErrors.diskMountPath
-                          ? "svc-disk-mount-path"
-                          : "svc-disk-size",
-                      }
-                    : // Waiting on the catalog is no fault of the user's.
-                      shape.showPlan && form.plan === "" && catalog.loading
-                      ? { reason: t("common.createBlockedLoadingPlans") }
-                      : { reason: t("common.createBlockedFields") };
+  const blocked = deployBlocked({
+    t,
+    form,
+    shape,
+    chosen,
+    imageHeld,
+    imageStatus: imageCheck.status,
+    nameValid: name.nameValid,
+    showNameTaken,
+    branchCheck,
+    scheduleProblem,
+    fieldErrors,
+    catalogLoading: catalog.loading,
+  });
 
   async function handleSubmit() {
     if (!canSubmit || !envKeys.admits()) return;
@@ -342,146 +286,25 @@ export function NewServicePage({
         }
       >
         <CreateForm>
-          <CreateField label={t("services.createSourceTitle")}>
-            {form.tab === "github" && form.selectedRepo && !editingSource ? (
-              <CreateSourceSummary
-                repo={form.selectedRepo}
-                branch={form.branch || form.selectedRepo.defaultBranch}
-                onEdit={() => setEditingSource(true)}
-              />
-            ) : (
-              <ServiceSourcePicker
-                titleKey={null}
-                primed
-                tab={form.tab}
-                onTabChange={setTab}
-                selectedRepo={form.selectedRepo}
-                onSelectRepo={(selectedRepo) => {
-                  set({ selectedRepo });
-                  setEditingSource(false);
-                }}
-                gitUrl={form.gitUrl}
-                onGitUrlChange={(gitUrl) => set({ gitUrl })}
-                onGitHubPage={(page) =>
-                  set((current) => ({
-                    branch: current.branch || page.branch,
-                    rootDir: current.rootDir || page.rootDir,
-                  }))
-                }
-                // A static site has no image source (ADR029): omitting the
-                // prop is what removes the Existing Image tab, same as the
-                // Blueprint caller.
-                image={
-                  shape.isStaticType
-                    ? undefined
-                    : {
-                        value: form.image,
-                        onChange: (image) => {
-                          clearImageRefusal();
-                          set({ image });
-                        },
-                        serverError: imageRefusal,
-                        registryCredentialId: form.registryCredentialId,
-                        onRegistryCredentialChange: (registryCredentialId) =>
-                          set({ registryCredentialId }),
-                        check: { state: imageCheck, messages: "create" },
-                      }
-                }
-                buildSource={
-                  shape.isStaticType ? undefined : (
-                    <BuildSourceCreatePicker
-                      sources={buildSources.sources}
-                      loading={buildSources.loading}
-                      failed={buildSources.error !== undefined}
-                      value={form.buildSourceId ?? ""}
-                      selected={form.selectedBuildSource ?? null}
-                      onValueChange={selectBuildSource}
-                    />
-                  )
-                }
-              />
-            )}
-          </CreateField>
+          <ServiceSourceField
+            form={form}
+            set={set}
+            setTab={setTab}
+            selectBuildSource={selectBuildSource}
+            buildSources={buildSources}
+            shape={shape}
+            imageCheck={imageCheck}
+            imageRefusal={imageRefusal}
+            clearImageRefusal={clearImageRefusal}
+          />
 
           {revealed ? (
             <>
-              <CreateField
-                label={t("services.createFieldName")}
-                htmlFor="svc-name"
-                description={t("services.createFieldNameDescription")}
-              >
-                {/* The availability check runs as the name is typed: its
-                    progress is a spinner inside the input and a status for
-                    assistive technology, so the rows below never jump while
-                    it runs; only a result that needs action takes a line. */}
-                <div className="relative">
-                  <Input
-                    id="svc-name"
-                    value={name.name}
-                    onChange={(e) => {
-                      name.editName(e.target.value);
-                      clearNameConflict();
-                    }}
-                    placeholder={t("services.createFieldNamePlaceholder")}
-                    autoComplete="off"
-                    aria-invalid={showNameError || showNameTaken}
-                    aria-describedby={
-                      showNameError || showNameTaken
-                        ? "svc-name-error"
-                        : undefined
-                    }
-                    className={`${CREATE_INPUT_CLASS} pr-9`}
-                  />
-                  {name.checkingName && !showNameError && !showNameTaken ? (
-                    <Loader2
-                      aria-hidden
-                      className="text-muted-foreground absolute top-1/2 right-3 size-4 -translate-y-1/2 animate-spin motion-reduce:animate-none"
-                    />
-                  ) : null}
-                </div>
-                <span role="status" className="sr-only">
-                  {name.checkingName && !showNameError && !showNameTaken
-                    ? t("services.createFieldNameChecking")
-                    : ""}
-                </span>
-                {name.resourceNamePreview !== null ? (
-                  <p className="text-sm text-muted-foreground">
-                    {t("services.createFieldNameResourceName", {
-                      name: name.resourceNamePreview,
-                    })}
-                  </p>
-                ) : null}
-                {showNameError ? (
-                  <p
-                    id="svc-name-error"
-                    role="alert"
-                    className="text-sm text-destructive"
-                  >
-                    {t("services.createFieldNameError")}
-                  </p>
-                ) : showNameTaken ? (
-                  <p
-                    id="svc-name-error"
-                    role="alert"
-                    className="flex flex-wrap items-center gap-2 text-sm text-destructive"
-                  >
-                    <span>{t("services.createFieldNameTaken")}</span>
-                    {name.nameTaken && name.nameSuggestion ? (
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        className="h-6 px-2 text-xs"
-                        onClick={name.acceptSuggestion}
-                      >
-                        {t("services.createFieldNameUseSuggestion", {
-                          name: name.nameSuggestion,
-                        })}
-                      </Button>
-                    ) : null}
-                  </p>
-                ) : null}
-              </CreateField>
+              <ServiceNameField
+                name={name}
+                showNameTaken={showNameTaken}
+                clearNameConflict={clearNameConflict}
+              />
 
               {firstProject.hidden ? null : (
                 <ProjectEnvironmentSelector
@@ -496,198 +319,24 @@ export function NewServicePage({
 
               <CreateDataCenterField />
 
-              {shape.isBuildableGit ? (
-                <CreateSelectField
-                  id="svc-runtime"
-                  label={t("services.createFieldRuntime")}
-                  description={t("services.createFieldRuntimeDescription")}
-                  value={form.runtime}
-                  onValueChange={(value) =>
-                    build.setRuntime(value as GitRuntime)
-                  }
-                >
-                  {RUNTIME_DEFS.map(({ id, labelKey }) => (
-                    <SelectItem key={id} value={id}>
-                      {t(labelKey)}
-                    </SelectItem>
-                  ))}
-                </CreateSelectField>
-              ) : null}
-
-              {shape.isGitSource ? (
-                <>
-                  <CreateTextField
-                    id="svc-branch"
-                    label={t("services.createFieldBranch")}
-                    optional
-                    value={form.branch}
-                    onChange={(branch) => set({ branch })}
-                    placeholder={
-                      (form.tab === "github" &&
-                        form.selectedRepo?.defaultBranch) ||
-                      t("services.createFieldBranchPlaceholder")
-                    }
-                    description={t("services.createFieldBranchDescription")}
-                    error={branchCheck.error ?? undefined}
-                  />
-                  <CreateTextField
-                    id="svc-rootdir"
-                    label={t("services.createFieldRootDir")}
-                    optional
-                    mono
-                    value={form.rootDir}
-                    onChange={(rootDir) => set({ rootDir })}
-                    placeholder={t("services.createFieldRootDirPlaceholder")}
-                    description={t("services.createFieldRootDirHint")}
-                    error={
-                      fieldErrors.rootDir ? t(fieldErrors.rootDir) : undefined
-                    }
-                  />
-                </>
-              ) : null}
-
-              {shape.isNativeBuild ? (
-                <>
-                  <CreateTextField
-                    id="svc-build-command"
-                    label={t("services.createFieldBuildCommand")}
-                    mono
-                    value={form.buildCommand}
-                    onChange={build.setBuildCommand}
-                    description={t(
-                      "services.createFieldBuildCommandDescription",
-                    )}
-                  />
-                  {!shape.isCronType ? (
-                    <CreateTextField
-                      id="svc-start-command"
-                      label={t("services.createFieldStartCommand")}
-                      mono
-                      value={form.startCommand}
-                      onChange={build.setStartCommand}
-                      description={t(
-                        "services.createFieldStartCommandDescription",
-                      )}
-                    />
-                  ) : null}
-                </>
-              ) : null}
-
-              {shape.isNativeBuildSource && !shape.isCronType ? (
-                <CreateTextField
-                  id="svc-build-source-start-command"
-                  label={t("services.createFieldStartCommand")}
-                  mono
-                  value={form.buildSourceStartCommand ?? ""}
-                  onChange={(buildSourceStartCommand) =>
-                    set({ buildSourceStartCommand })
-                  }
-                  description={t("services.sourceBuildSourceStartHint")}
-                />
-              ) : null}
-
-              {shape.isCronType ? (
-                <>
-                  <CreateTextField
-                    id="svc-schedule"
-                    label={t("services.createFieldSchedule")}
-                    mono
-                    value={form.schedule}
-                    onChange={(schedule) => set({ schedule })}
-                    placeholder={t("services.createFieldSchedulePlaceholder")}
-                    description={<CronScheduleHelp />}
-                    hint={scheduleDescription ?? undefined}
-                    error={
-                      scheduleProblem === "never_fires"
-                        ? t("services.cronScheduleNeverFires")
-                        : scheduleProblem === "format"
-                          ? t("services.createFieldScheduleError")
-                          : undefined
-                    }
-                  />
-                  {shape.isNativeBuild || shape.isNativeBuildSource ? (
-                    <CreateTextField
-                      id="svc-command"
-                      label={t("services.createFieldCommand")}
-                      mono
-                      valuePrefix={commandPromptPrefix(
-                        shape.isGitSource ? form.rootDir : null,
-                      )}
-                      value={form.command}
-                      onChange={(command) => set({ command })}
-                      placeholder={t("services.createFieldCommandPlaceholder")}
-                      description={t("services.createFieldCommandHint")}
-                    />
-                  ) : null}
-                </>
-              ) : null}
-
-              {shape.isStaticBuild ? (
-                <CreateTextField
-                  id="svc-static-build-command"
-                  label={t("services.createFieldBuildCommand")}
-                  optional
-                  mono
-                  value={form.staticBuildCommand}
-                  onChange={(staticBuildCommand) => set({ staticBuildCommand })}
-                  placeholder={t("services.buildCommandPlaceholder")}
-                  description={t("services.buildCommandHintStatic")}
-                />
-              ) : null}
-
-              {shape.isStaticType ? (
-                <CreateTextField
-                  id="svc-publish-path"
-                  label={t("services.createFieldPublishPath")}
-                  mono
-                  value={form.publishPath}
-                  onChange={(publishPath) => set({ publishPath })}
-                  placeholder={t("services.createFieldPublishPathPlaceholder")}
-                  required
-                  description={t("services.createFieldPublishPathHint")}
-                  error={
-                    fieldErrors.publishPath
-                      ? t(fieldErrors.publishPath)
-                      : undefined
-                  }
-                />
-              ) : null}
+              <ServiceBuildFields
+                form={form}
+                set={set}
+                build={build}
+                shape={shape}
+                fieldErrors={fieldErrors}
+                branchError={branchCheck.error}
+                scheduleProblem={scheduleProblem}
+              />
 
               {shape.showPlan ? (
-                <CreateField
-                  label={t("services.createFieldPlan")}
-                  description={
-                    shape.isCronType
-                      ? t("services.createFieldPlanCronHint", {
-                          minimum: CRON_MINIMUM_USD,
-                        })
-                      : t("services.createFieldPlanDescription")
-                  }
-                >
-                  {freeChosen ? (
-                    <FreePlanNote note={t("services.planPickerFreeLimits")} />
-                  ) : null}
-                  {instanceTypes.length === 0 && !catalog.loading ? (
-                    <PlanCatalogUnavailable
-                      onRetry={() => void catalog.retry()}
-                      retrying={catalog.retrying}
-                    />
-                  ) : instanceTypes.length === 0 ? (
-                    <PlanTierSlots
-                      count={servicePlanSlotCount(form.serviceType)}
-                      collapsedCount={CREATE_PLAN_ROWS}
-                    />
-                  ) : (
-                    <ComputePlanList
-                      instanceTypes={instanceTypes}
-                      value={form.plan}
-                      ariaLabel={t("services.createFieldPlan")}
-                      onChange={(planOverride) => set({ planOverride })}
-                      runTimePricing={shape.isCronType}
-                      collapsedCount={CREATE_PLAN_ROWS}
-                    />
-                  )}
-                </CreateField>
+                <ServicePlanField
+                  form={form}
+                  set={set}
+                  shape={shape}
+                  instanceTypes={instanceTypes}
+                  catalog={catalog}
+                />
               ) : null}
 
               <CreateEnvVarEditor
@@ -697,237 +346,14 @@ export function NewServicePage({
                 showRequired={envKeys.showRequired}
               />
 
-              {/* Render's Advanced card, in its order (docs/render-artifacts/
-                  new-service-wizard.md § The Advanced section): Secret Files,
-                  Linked Environment Groups, Disk, Health Check Path, the
-                  Docker build's settings, Docker Command, Pre-Deploy Command,
-                  Auto-Deploy, Build Filters. */}
-              <CreateAdvanced forceOpen={advancedInvalid}>
-                <CreateSecretFileEditor
-                  rows={form.secretFiles}
-                  onChange={(secretFiles) => set({ secretFiles })}
-                  // Render's create form: an image or a build source's
-                  // service has its files at runtime, a static site during
-                  // builds, any other service both (w4/m738).
-                  access={
-                    shape.isImageSource || shape.isBuildSource
-                      ? "run-time-only"
-                      : shape.isStaticType
-                        ? "build-time-only"
-                        : "default"
-                  }
-                />
-
-                <CreateEnvGroupFields
-                  groups={envGroups.groups}
-                  environmentId={form.environmentId}
-                  value={form.envGroups}
-                  onChange={(next) => set({ envGroups: next })}
-                  onOpen={() => void envGroups.refetch().catch(() => {})}
-                />
-
-                {shape.showDisk ? (
-                  <CreateDiskFields
-                    disk={form.disk}
-                    onChange={(disk) => set({ disk })}
-                    mountPathError={fieldErrors.diskMountPath}
-                    sizeError={fieldErrors.diskSize}
-                  />
-                ) : null}
-
-                {shape.showHealthCheckPath ? (
-                  <CreateTextField
-                    id="svc-health-check-path"
-                    label={t("services.settingsHealthCheckPath")}
-                    optional
-                    mono
-                    value={form.healthCheckPath}
-                    onChange={(healthCheckPath) => set({ healthCheckPath })}
-                    placeholder={t(
-                      "services.settingsHealthCheckPathPlaceholder",
-                    )}
-                    description={t("services.settingsHealthCheckPathHint")}
-                    error={
-                      fieldErrors.healthCheckPath
-                        ? t(fieldErrors.healthCheckPath)
-                        : undefined
-                    }
-                  />
-                ) : null}
-
-                {shape.isDockerBuild ? (
-                  <>
-                    <CreateField
-                      label={t("services.createRegistryCredentialLabel")}
-                      htmlFor="svc-registry-credential-docker"
-                    >
-                      <RegistryCredentialSelect
-                        id="svc-registry-credential-docker"
-                        hideLabel
-                        value={form.registryCredentialId}
-                        onValueChange={(registryCredentialId) =>
-                          set({ registryCredentialId })
-                        }
-                        description={t(
-                          "services.createRegistryCredentialDescription",
-                        )}
-                      />
-                    </CreateField>
-                    <CreateTextField
-                      id="svc-docker-context"
-                      label={t("services.dockerContextLabel")}
-                      optional
-                      mono
-                      value={form.dockerContext}
-                      onChange={(dockerContext) => set({ dockerContext })}
-                      placeholder={t("services.dockerContextPlaceholder")}
-                      description={t("services.dockerContextHint")}
-                      error={
-                        fieldErrors.dockerContext
-                          ? t(fieldErrors.dockerContext)
-                          : undefined
-                      }
-                    />
-                    <CreateTextField
-                      id="svc-dockerfile-path"
-                      label={t("services.createFieldDockerfilePath")}
-                      mono
-                      value={form.dockerfilePath}
-                      onChange={build.setDockerfilePath}
-                      placeholder={t(
-                        "services.createFieldDockerfilePathPlaceholder",
-                      )}
-                      description={t("services.createFieldDockerfilePathHint")}
-                      error={
-                        fieldErrors.dockerfilePath
-                          ? t(fieldErrors.dockerfilePath)
-                          : undefined
-                      }
-                    />
-                    <CreateTextField
-                      id="svc-docker-command"
-                      label={t("services.createFieldDockerCommand")}
-                      mono
-                      value={form.startCommand}
-                      onChange={build.setStartCommand}
-                      placeholder={t(
-                        "services.createFieldDockerCommandPlaceholder",
-                      )}
-                      description={t(
-                        "services.createFieldDockerCommandDescription",
-                      )}
-                    />
-                  </>
-                ) : null}
-
-                {shape.isImageSource ? (
-                  <CreateTextField
-                    id="svc-image-docker-command"
-                    label={t("services.createFieldDockerCommand")}
-                    mono
-                    value={form.imageCommand}
-                    onChange={(imageCommand) => set({ imageCommand })}
-                    placeholder={t("services.imageCommandPlaceholder")}
-                    description={t(
-                      "services.createFieldDockerCommandDescription",
-                    )}
-                  />
-                ) : null}
-
-                {shape.isContainerBuildSource ? (
-                  <CreateTextField
-                    id="svc-build-source-docker-command"
-                    label={t("services.createFieldDockerCommand")}
-                    optional
-                    mono
-                    value={form.buildSourceDockerCommand ?? ""}
-                    onChange={(buildSourceDockerCommand) =>
-                      set({ buildSourceDockerCommand })
-                    }
-                    placeholder={t("services.imageCommandPlaceholder")}
-                    description={t(
-                      "services.createFieldDockerCommandDescription",
-                    )}
-                  />
-                ) : null}
-
-                {/* On Free the field is Render's GatedInput, empty and
-                    locked with its tooltip, as Settings' row is; the draft
-                    comes back with a paid plan and is never sent on Free. */}
-                {shape.showPreDeployCommand ? (
-                  <CreateTextField
-                    id="svc-pre-deploy-command"
-                    label={t("services.preDeployLabel")}
-                    optional
-                    mono
-                    gated={
-                      shape.preDeployPaidOnly
-                        ? t("services.preDeployPaidOnly")
-                        : undefined
-                    }
-                    value={shape.preDeployPaidOnly ? "" : form.preDeployCommand}
-                    onChange={(preDeployCommand) => set({ preDeployCommand })}
-                    placeholder={t("services.preDeployPlaceholder")}
-                    description={t("services.preDeployHint")}
-                  />
-                ) : null}
-
-                {shape.isGitSource || shape.isBuildSource ? (
-                  <CreateField
-                    label={t("services.createFieldAutoDeploy")}
-                    htmlFor="svc-autodeploy"
-                    description={t(
-                      shape.isBuildSource
-                        ? "services.createBuildSourceAutoDeployHint"
-                        : "services.createFieldAutoDeployHint",
-                    )}
-                  >
-                    <CreateSwitch
-                      id="svc-autodeploy"
-                      checked={form.autoDeploy}
-                      onCheckedChange={(autoDeploy) => set({ autoDeploy })}
-                    />
-                  </CreateField>
-                ) : null}
-
-                {shape.isGitSource ? (
-                  <CreateField
-                    label={t("services.buildFilterLabel")}
-                    description={t("services.buildFilterHint")}
-                  >
-                    <div className="space-y-6">
-                      <PathList
-                        title={t("services.buildFilterIncludedTitle")}
-                        hint={t("services.buildFilterIncludedHint")}
-                        placeholder={t(
-                          "services.buildFilterIncludedPlaceholder",
-                        )}
-                        addLabel={t("services.buildFilterAddIncluded")}
-                        removeLabel={t("services.buildFilterRemoveIncluded")}
-                        values={form.buildFilterPaths}
-                        onChange={(buildFilterPaths) =>
-                          set({ buildFilterPaths })
-                        }
-                        validate={patternError}
-                      />
-                      <PathList
-                        title={t("services.buildFilterIgnoredTitle")}
-                        hint={t("services.buildFilterIgnoredHint")}
-                        placeholder={t(
-                          "services.buildFilterIgnoredPlaceholder",
-                        )}
-                        addLabel={t("services.buildFilterAddIgnored")}
-                        removeLabel={t("services.buildFilterRemoveIgnored")}
-                        values={form.buildFilterIgnored}
-                        onChange={(buildFilterIgnored) =>
-                          set({ buildFilterIgnored })
-                        }
-                        validate={patternError}
-                      />
-                    </div>
-                  </CreateField>
-                ) : null}
-              </CreateAdvanced>
+              <ServiceAdvancedCard
+                form={form}
+                set={set}
+                build={build}
+                shape={shape}
+                fieldErrors={fieldErrors}
+                envGroups={envGroups}
+              />
 
               {capLimit ? (
                 <CreateCapLimitAlert
@@ -948,6 +374,778 @@ export function NewServicePage({
         </CreateForm>
       </PageFrame>
     </DashboardLayout>
+  );
+}
+
+/**
+ * The first thing holding Deploy, in page order: its words for the bar and
+ * the field the bar's reason takes the user to, so the bar never points at
+ * "the fields above" without saying which.
+ */
+function deployBlocked({
+  t,
+  form,
+  shape,
+  chosen,
+  imageHeld,
+  imageStatus,
+  nameValid,
+  showNameTaken,
+  branchCheck,
+  scheduleProblem,
+  fieldErrors,
+  catalogLoading,
+}: {
+  t: Translate;
+  form: NewServiceForm;
+  shape: BuildShape;
+  chosen: boolean;
+  imageHeld: boolean;
+  imageStatus: ImageCheckStatus;
+  nameValid: boolean;
+  showNameTaken: boolean;
+  branchCheck: { error: string | null; held: boolean };
+  scheduleProblem: ReturnType<typeof cronScheduleProblem>;
+  fieldErrors: CreateFormErrors;
+  catalogLoading: boolean;
+}): { reason: string; fieldId?: string } {
+  if (!chosen) return { reason: t("services.createBlockedSource") };
+  if (imageHeld) {
+    return {
+      reason: t(
+        imageStatus === "failed"
+          ? "services.createBlockedImage"
+          : "services.createBlockedImageChecking",
+      ),
+      fieldId: "svc-image",
+    };
+  }
+  if (!nameValid) {
+    return { reason: t("common.createBlockedName"), fieldId: "svc-name" };
+  }
+  if (showNameTaken) {
+    return { reason: t("common.createBlockedNameTaken"), fieldId: "svc-name" };
+  }
+  if (branchCheck.error && branchCheck.held) {
+    return { reason: branchCheck.error, fieldId: "svc-branch" };
+  }
+  if (nativeCommandsMissing(form, shape)) {
+    return {
+      reason: t("services.createBlockedCommands"),
+      fieldId: missingCommandFieldId(form, shape),
+    };
+  }
+  if (
+    shape.isCronType &&
+    (form.schedule.trim() === "" || scheduleProblem !== null)
+  ) {
+    return {
+      reason: t("services.createBlockedSchedule"),
+      fieldId: "svc-schedule",
+    };
+  }
+  if (shape.isStaticType && form.publishPath.trim() === "") {
+    return {
+      reason: t("services.createBlockedPublishPath"),
+      fieldId: "svc-publish-path",
+    };
+  }
+  if (fieldErrors.diskMountPath || fieldErrors.diskSize) {
+    return {
+      reason: t("services.createBlockedDisk"),
+      fieldId: fieldErrors.diskMountPath
+        ? "svc-disk-mount-path"
+        : "svc-disk-size",
+    };
+  }
+  // Waiting on the catalog is no fault of the user's.
+  if (shape.showPlan && form.plan === "" && catalogLoading) {
+    return { reason: t("common.createBlockedLoadingPlans") };
+  }
+  return { reason: t("common.createBlockedFields") };
+}
+
+/**
+ * The empty command field a native build's missing-commands reason takes the
+ * user to: the Build Command first, then the start or cron command.
+ */
+function missingCommandFieldId(form: NewServiceForm, shape: BuildShape) {
+  if (shape.isNativeBuildSource) {
+    return shape.isCronType ? "svc-command" : "svc-build-source-start-command";
+  }
+  if (form.buildCommand.trim() === "") return "svc-build-command";
+  return shape.isCronType ? "svc-command" : "svc-start-command";
+}
+
+/**
+ * The Source Code row: a picked GitHub repository folds into a summary with
+ * its Edit, and otherwise the source picker's tabs (GitHub, Public Git URL,
+ * Existing Image, Build source) choose where the service comes from.
+ */
+function ServiceSourceField({
+  form,
+  set,
+  setTab,
+  selectBuildSource,
+  buildSources,
+  shape,
+  imageCheck,
+  imageRefusal,
+  clearImageRefusal,
+}: {
+  form: NewServiceForm;
+  set: NewServiceFormState["set"];
+  setTab: NewServiceFormState["setTab"];
+  selectBuildSource: NewServiceFormState["selectBuildSource"];
+  buildSources: NewServiceFormState["buildSources"];
+  shape: BuildShape;
+  imageCheck: ImageCheck;
+  imageRefusal: string | null;
+  clearImageRefusal: () => void;
+}) {
+  const { t } = useTranslations();
+  const [editingSource, setEditingSource] = useState(false);
+  return (
+    <CreateField label={t("services.createSourceTitle")}>
+      {form.tab === "github" && form.selectedRepo && !editingSource ? (
+        <CreateSourceSummary
+          repo={form.selectedRepo}
+          branch={form.branch || form.selectedRepo.defaultBranch}
+          onEdit={() => setEditingSource(true)}
+        />
+      ) : (
+        <ServiceSourcePicker
+          titleKey={null}
+          primed
+          tab={form.tab}
+          onTabChange={setTab}
+          selectedRepo={form.selectedRepo}
+          onSelectRepo={(selectedRepo) => {
+            set({ selectedRepo });
+            setEditingSource(false);
+          }}
+          gitUrl={form.gitUrl}
+          onGitUrlChange={(gitUrl) => set({ gitUrl })}
+          onGitHubPage={(page) =>
+            set((current) => ({
+              branch: current.branch || page.branch,
+              rootDir: current.rootDir || page.rootDir,
+            }))
+          }
+          // A static site has no image source (ADR029): omitting the
+          // prop is what removes the Existing Image tab, same as the
+          // Blueprint caller.
+          image={
+            shape.isStaticType
+              ? undefined
+              : {
+                  value: form.image,
+                  onChange: (image) => {
+                    clearImageRefusal();
+                    set({ image });
+                  },
+                  serverError: imageRefusal,
+                  registryCredentialId: form.registryCredentialId,
+                  onRegistryCredentialChange: (registryCredentialId) =>
+                    set({ registryCredentialId }),
+                  check: { state: imageCheck, messages: "create" },
+                }
+          }
+          buildSource={
+            shape.isStaticType ? undefined : (
+              <BuildSourceCreatePicker
+                sources={buildSources.sources}
+                loading={buildSources.loading}
+                failed={buildSources.error !== undefined}
+                value={form.buildSourceId ?? ""}
+                selected={form.selectedBuildSource ?? null}
+                onValueChange={selectBuildSource}
+              />
+            )
+          }
+        />
+      )}
+    </CreateField>
+  );
+}
+
+/**
+ * The Name row: the free-form name, the resource name bex derives from it,
+ * and the availability check's progress and answer.
+ */
+function ServiceNameField({
+  name,
+  showNameTaken,
+  clearNameConflict,
+}: {
+  name: NewServiceFormState["name"];
+  showNameTaken: boolean;
+  clearNameConflict: () => void;
+}) {
+  const { t } = useTranslations();
+  const showNameError = name.name.length > 0 && !name.nameValid;
+  const showChecking = name.checkingName && !showNameError && !showNameTaken;
+  return (
+    <CreateField
+      label={t("services.createFieldName")}
+      htmlFor="svc-name"
+      description={t("services.createFieldNameDescription")}
+    >
+      {/* The availability check runs as the name is typed: its
+          progress is a spinner inside the input and a status for
+          assistive technology, so the rows below never jump while
+          it runs; only a result that needs action takes a line. */}
+      <div className="relative">
+        <Input
+          id="svc-name"
+          value={name.name}
+          onChange={(e) => {
+            name.editName(e.target.value);
+            clearNameConflict();
+          }}
+          placeholder={t("services.createFieldNamePlaceholder")}
+          autoComplete="off"
+          aria-invalid={showNameError || showNameTaken}
+          aria-describedby={
+            showNameError || showNameTaken ? "svc-name-error" : undefined
+          }
+          className={`${CREATE_INPUT_CLASS} pr-9`}
+        />
+        {showChecking ? (
+          <Loader2
+            aria-hidden
+            className="text-muted-foreground absolute top-1/2 right-3 size-4 -translate-y-1/2 animate-spin motion-reduce:animate-none"
+          />
+        ) : null}
+      </div>
+      <span role="status" className="sr-only">
+        {showChecking ? t("services.createFieldNameChecking") : ""}
+      </span>
+      {name.resourceNamePreview !== null ? (
+        <p className="text-sm text-muted-foreground">
+          {t("services.createFieldNameResourceName", {
+            name: name.resourceNamePreview,
+          })}
+        </p>
+      ) : null}
+      {showNameError ? (
+        <p
+          id="svc-name-error"
+          role="alert"
+          className="text-sm text-destructive"
+        >
+          {t("services.createFieldNameError")}
+        </p>
+      ) : showNameTaken ? (
+        <p
+          id="svc-name-error"
+          role="alert"
+          className="flex flex-wrap items-center gap-2 text-sm text-destructive"
+        >
+          <span>{t("services.createFieldNameTaken")}</span>
+          {name.nameTaken && name.nameSuggestion ? (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="h-6 px-2 text-xs"
+              onClick={name.acceptSuggestion}
+            >
+              {t("services.createFieldNameUseSuggestion", {
+                name: name.nameSuggestion,
+              })}
+            </Button>
+          ) : null}
+        </p>
+      ) : null}
+    </CreateField>
+  );
+}
+
+/**
+ * The type's build and run rows, each shown only for the build shape that
+ * owns it: Runtime, Branch and Root Directory, the native build's commands,
+ * a cron job's Schedule and Command, a static site's Build Command and
+ * Publish Directory.
+ */
+function ServiceBuildFields({
+  form,
+  set,
+  build,
+  shape,
+  fieldErrors,
+  branchError,
+  scheduleProblem,
+}: {
+  form: NewServiceForm;
+  set: NewServiceFormState["set"];
+  build: NewServiceFormState["build"];
+  shape: BuildShape;
+  fieldErrors: CreateFormErrors;
+  branchError: string | null;
+  scheduleProblem: ReturnType<typeof cronScheduleProblem>;
+}) {
+  const { t, i18n } = useTranslations();
+  const scheduleDescription = shape.isCronType
+    ? describeCronRun(form.schedule, i18n.language)
+    : null;
+  return (
+    <>
+      {shape.isBuildableGit ? (
+        <CreateSelectField
+          id="svc-runtime"
+          label={t("services.createFieldRuntime")}
+          description={t("services.createFieldRuntimeDescription")}
+          value={form.runtime}
+          onValueChange={(value) => build.setRuntime(value as GitRuntime)}
+        >
+          {RUNTIME_DEFS.map(({ id, labelKey }) => (
+            <SelectItem key={id} value={id}>
+              {t(labelKey)}
+            </SelectItem>
+          ))}
+        </CreateSelectField>
+      ) : null}
+
+      {shape.isGitSource ? (
+        <>
+          <CreateTextField
+            id="svc-branch"
+            label={t("services.createFieldBranch")}
+            optional
+            value={form.branch}
+            onChange={(branch) => set({ branch })}
+            placeholder={
+              (form.tab === "github" && form.selectedRepo?.defaultBranch) ||
+              t("services.createFieldBranchPlaceholder")
+            }
+            description={t("services.createFieldBranchDescription")}
+            error={branchError ?? undefined}
+          />
+          <CreateTextField
+            id="svc-rootdir"
+            label={t("services.createFieldRootDir")}
+            optional
+            mono
+            value={form.rootDir}
+            onChange={(rootDir) => set({ rootDir })}
+            placeholder={t("services.createFieldRootDirPlaceholder")}
+            description={t("services.createFieldRootDirHint")}
+            error={fieldErrors.rootDir ? t(fieldErrors.rootDir) : undefined}
+          />
+        </>
+      ) : null}
+
+      {shape.isNativeBuild ? (
+        <>
+          <CreateTextField
+            id="svc-build-command"
+            label={t("services.createFieldBuildCommand")}
+            mono
+            value={form.buildCommand}
+            onChange={build.setBuildCommand}
+            description={t("services.createFieldBuildCommandDescription")}
+          />
+          {!shape.isCronType ? (
+            <CreateTextField
+              id="svc-start-command"
+              label={t("services.createFieldStartCommand")}
+              mono
+              value={form.startCommand}
+              onChange={build.setStartCommand}
+              description={t("services.createFieldStartCommandDescription")}
+            />
+          ) : null}
+        </>
+      ) : null}
+
+      {shape.isNativeBuildSource && !shape.isCronType ? (
+        <CreateTextField
+          id="svc-build-source-start-command"
+          label={t("services.createFieldStartCommand")}
+          mono
+          value={form.buildSourceStartCommand ?? ""}
+          onChange={(buildSourceStartCommand) =>
+            set({ buildSourceStartCommand })
+          }
+          description={t("services.sourceBuildSourceStartHint")}
+        />
+      ) : null}
+
+      {shape.isCronType ? (
+        <>
+          <CreateTextField
+            id="svc-schedule"
+            label={t("services.createFieldSchedule")}
+            mono
+            value={form.schedule}
+            onChange={(schedule) => set({ schedule })}
+            placeholder={t("services.createFieldSchedulePlaceholder")}
+            description={<CronScheduleHelp />}
+            hint={scheduleDescription ?? undefined}
+            error={
+              scheduleProblem === "never_fires"
+                ? t("services.cronScheduleNeverFires")
+                : scheduleProblem === "format"
+                  ? t("services.createFieldScheduleError")
+                  : undefined
+            }
+          />
+          {shape.isNativeBuild || shape.isNativeBuildSource ? (
+            <CreateTextField
+              id="svc-command"
+              label={t("services.createFieldCommand")}
+              mono
+              valuePrefix={commandPromptPrefix(
+                shape.isGitSource ? form.rootDir : null,
+              )}
+              value={form.command}
+              onChange={(command) => set({ command })}
+              placeholder={t("services.createFieldCommandPlaceholder")}
+              description={t("services.createFieldCommandHint")}
+            />
+          ) : null}
+        </>
+      ) : null}
+
+      {shape.isStaticBuild ? (
+        <CreateTextField
+          id="svc-static-build-command"
+          label={t("services.createFieldBuildCommand")}
+          optional
+          mono
+          value={form.staticBuildCommand}
+          onChange={(staticBuildCommand) => set({ staticBuildCommand })}
+          placeholder={t("services.buildCommandPlaceholder")}
+          description={t("services.buildCommandHintStatic")}
+        />
+      ) : null}
+
+      {shape.isStaticType ? (
+        <CreateTextField
+          id="svc-publish-path"
+          label={t("services.createFieldPublishPath")}
+          mono
+          value={form.publishPath}
+          onChange={(publishPath) => set({ publishPath })}
+          placeholder={t("services.createFieldPublishPathPlaceholder")}
+          required
+          description={t("services.createFieldPublishPathHint")}
+          error={
+            fieldErrors.publishPath ? t(fieldErrors.publishPath) : undefined
+          }
+        />
+      ) : null}
+    </>
+  );
+}
+
+/**
+ * The Compute row: the type's plans from the catalog, a preview of their
+ * rows while it loads, or its failure with a Retry; Render's Free note
+ * follows a Free selection.
+ */
+function ServicePlanField({
+  form,
+  set,
+  shape,
+  instanceTypes,
+  catalog,
+}: {
+  form: NewServiceForm;
+  set: NewServiceFormState["set"];
+  shape: BuildShape;
+  instanceTypes: NewServiceFormState["instanceTypes"];
+  catalog: NewServiceFormState["catalog"];
+}) {
+  const { t } = useTranslations();
+  // Render's Free note follows a Free selection (w4/m727). Free, the first
+  // plan a web service is offered, is preselected, so it counts as chosen
+  // while the catalog first loads: the note never arrives late.
+  const freeChosen =
+    form.plan === "free" ||
+    (form.plan === "" && catalog.loading && offersFreeTier(form.serviceType));
+  return (
+    <CreateField
+      label={t("services.createFieldPlan")}
+      description={
+        shape.isCronType
+          ? t("services.createFieldPlanCronHint", {
+              minimum: CRON_MINIMUM_USD,
+            })
+          : t("services.createFieldPlanDescription")
+      }
+    >
+      {freeChosen ? (
+        <FreePlanNote note={t("services.planPickerFreeLimits")} />
+      ) : null}
+      {instanceTypes.length === 0 && !catalog.loading ? (
+        <PlanCatalogUnavailable
+          onRetry={() => void catalog.retry()}
+          retrying={catalog.retrying}
+        />
+      ) : instanceTypes.length === 0 ? (
+        <PlanTierSlots
+          count={servicePlanSlotCount(form.serviceType)}
+          collapsedCount={CREATE_PLAN_ROWS}
+        />
+      ) : (
+        <ComputePlanList
+          instanceTypes={instanceTypes}
+          value={form.plan}
+          ariaLabel={t("services.createFieldPlan")}
+          onChange={(planOverride) => set({ planOverride })}
+          runTimePricing={shape.isCronType}
+          collapsedCount={CREATE_PLAN_ROWS}
+        />
+      )}
+    </CreateField>
+  );
+}
+
+/**
+ * Render's Advanced card, in its order (docs/render-artifacts/
+ * new-service-wizard.md § The Advanced section): Secret Files, Linked
+ * Environment Groups, Disk, Health Check Path, the Docker build's settings,
+ * Docker Command, Pre-Deploy Command, Auto-Deploy, Build Filters.
+ */
+function ServiceAdvancedCard({
+  form,
+  set,
+  build,
+  shape,
+  fieldErrors,
+  envGroups,
+}: {
+  form: NewServiceForm;
+  set: NewServiceFormState["set"];
+  build: NewServiceFormState["build"];
+  shape: BuildShape;
+  fieldErrors: CreateFormErrors;
+  envGroups: NewServiceFormState["envGroups"];
+}) {
+  const { t } = useTranslations();
+  // An invalid field inside Advanced holds the card open, so the reason
+  // Deploy is held is never folded away.
+  const advancedInvalid = Boolean(
+    fieldErrors.diskMountPath ||
+    fieldErrors.diskSize ||
+    fieldErrors.healthCheckPath ||
+    fieldErrors.dockerfilePath ||
+    fieldErrors.dockerContext ||
+    fieldErrors.buildFilter ||
+    fieldErrors.secretFilesLimit ||
+    secretFilesInvalid(form),
+  );
+  const patternError = (value: string) => {
+    const reason = buildFilterPatternError(value);
+    return reason ? t(reason) : null;
+  };
+  return (
+    <CreateAdvanced forceOpen={advancedInvalid}>
+      <CreateSecretFileEditor
+        rows={form.secretFiles}
+        onChange={(secretFiles) => set({ secretFiles })}
+        // Render's create form: an image or a build source's
+        // service has its files at runtime, a static site during
+        // builds, any other service both (w4/m738).
+        access={
+          shape.isImageSource || shape.isBuildSource
+            ? "run-time-only"
+            : shape.isStaticType
+              ? "build-time-only"
+              : "default"
+        }
+      />
+
+      <CreateEnvGroupFields
+        groups={envGroups.groups}
+        environmentId={form.environmentId}
+        value={form.envGroups}
+        onChange={(next) => set({ envGroups: next })}
+        onOpen={() => void envGroups.refetch().catch(() => {})}
+      />
+
+      {shape.showDisk ? (
+        <CreateDiskFields
+          disk={form.disk}
+          onChange={(disk) => set({ disk })}
+          mountPathError={fieldErrors.diskMountPath}
+          sizeError={fieldErrors.diskSize}
+        />
+      ) : null}
+
+      {shape.showHealthCheckPath ? (
+        <CreateTextField
+          id="svc-health-check-path"
+          label={t("services.settingsHealthCheckPath")}
+          optional
+          mono
+          value={form.healthCheckPath}
+          onChange={(healthCheckPath) => set({ healthCheckPath })}
+          placeholder={t("services.settingsHealthCheckPathPlaceholder")}
+          description={t("services.settingsHealthCheckPathHint")}
+          error={
+            fieldErrors.healthCheckPath
+              ? t(fieldErrors.healthCheckPath)
+              : undefined
+          }
+        />
+      ) : null}
+
+      {shape.isDockerBuild ? (
+        <>
+          <CreateField
+            label={t("services.createRegistryCredentialLabel")}
+            htmlFor="svc-registry-credential-docker"
+          >
+            <RegistryCredentialSelect
+              id="svc-registry-credential-docker"
+              hideLabel
+              value={form.registryCredentialId}
+              onValueChange={(registryCredentialId) =>
+                set({ registryCredentialId })
+              }
+              description={t("services.createRegistryCredentialDescription")}
+            />
+          </CreateField>
+          <CreateTextField
+            id="svc-docker-context"
+            label={t("services.dockerContextLabel")}
+            optional
+            mono
+            value={form.dockerContext}
+            onChange={(dockerContext) => set({ dockerContext })}
+            placeholder={t("services.dockerContextPlaceholder")}
+            description={t("services.dockerContextHint")}
+            error={
+              fieldErrors.dockerContext
+                ? t(fieldErrors.dockerContext)
+                : undefined
+            }
+          />
+          <CreateTextField
+            id="svc-dockerfile-path"
+            label={t("services.createFieldDockerfilePath")}
+            mono
+            value={form.dockerfilePath}
+            onChange={build.setDockerfilePath}
+            placeholder={t("services.createFieldDockerfilePathPlaceholder")}
+            description={t("services.createFieldDockerfilePathHint")}
+            error={
+              fieldErrors.dockerfilePath
+                ? t(fieldErrors.dockerfilePath)
+                : undefined
+            }
+          />
+          <CreateTextField
+            id="svc-docker-command"
+            label={t("services.createFieldDockerCommand")}
+            mono
+            value={form.startCommand}
+            onChange={build.setStartCommand}
+            placeholder={t("services.createFieldDockerCommandPlaceholder")}
+            description={t("services.createFieldDockerCommandDescription")}
+          />
+        </>
+      ) : null}
+
+      {shape.isImageSource ? (
+        <CreateTextField
+          id="svc-image-docker-command"
+          label={t("services.createFieldDockerCommand")}
+          mono
+          value={form.imageCommand}
+          onChange={(imageCommand) => set({ imageCommand })}
+          placeholder={t("services.imageCommandPlaceholder")}
+          description={t("services.createFieldDockerCommandDescription")}
+        />
+      ) : null}
+
+      {shape.isContainerBuildSource ? (
+        <CreateTextField
+          id="svc-build-source-docker-command"
+          label={t("services.createFieldDockerCommand")}
+          optional
+          mono
+          value={form.buildSourceDockerCommand ?? ""}
+          onChange={(buildSourceDockerCommand) =>
+            set({ buildSourceDockerCommand })
+          }
+          placeholder={t("services.imageCommandPlaceholder")}
+          description={t("services.createFieldDockerCommandDescription")}
+        />
+      ) : null}
+
+      {/* On Free the field is Render's GatedInput, empty and
+          locked with its tooltip, as Settings' row is; the draft
+          comes back with a paid plan and is never sent on Free. */}
+      {shape.showPreDeployCommand ? (
+        <CreateTextField
+          id="svc-pre-deploy-command"
+          label={t("services.preDeployLabel")}
+          optional
+          mono
+          gated={
+            shape.preDeployPaidOnly
+              ? t("services.preDeployPaidOnly")
+              : undefined
+          }
+          value={shape.preDeployPaidOnly ? "" : form.preDeployCommand}
+          onChange={(preDeployCommand) => set({ preDeployCommand })}
+          placeholder={t("services.preDeployPlaceholder")}
+          description={t("services.preDeployHint")}
+        />
+      ) : null}
+
+      {shape.isGitSource || shape.isBuildSource ? (
+        <CreateField
+          label={t("services.createFieldAutoDeploy")}
+          htmlFor="svc-autodeploy"
+          description={t(
+            shape.isBuildSource
+              ? "services.createBuildSourceAutoDeployHint"
+              : "services.createFieldAutoDeployHint",
+          )}
+        >
+          <CreateSwitch
+            id="svc-autodeploy"
+            checked={form.autoDeploy}
+            onCheckedChange={(autoDeploy) => set({ autoDeploy })}
+          />
+        </CreateField>
+      ) : null}
+
+      {shape.isGitSource ? (
+        <CreateField
+          label={t("services.buildFilterLabel")}
+          description={t("services.buildFilterHint")}
+        >
+          <div className="space-y-6">
+            <PathList
+              title={t("services.buildFilterIncludedTitle")}
+              hint={t("services.buildFilterIncludedHint")}
+              placeholder={t("services.buildFilterIncludedPlaceholder")}
+              addLabel={t("services.buildFilterAddIncluded")}
+              removeLabel={t("services.buildFilterRemoveIncluded")}
+              values={form.buildFilterPaths}
+              onChange={(buildFilterPaths) => set({ buildFilterPaths })}
+              validate={patternError}
+            />
+            <PathList
+              title={t("services.buildFilterIgnoredTitle")}
+              hint={t("services.buildFilterIgnoredHint")}
+              placeholder={t("services.buildFilterIgnoredPlaceholder")}
+              addLabel={t("services.buildFilterAddIgnored")}
+              removeLabel={t("services.buildFilterRemoveIgnored")}
+              values={form.buildFilterIgnored}
+              onChange={(buildFilterIgnored) => set({ buildFilterIgnored })}
+              validate={patternError}
+            />
+          </div>
+        </CreateField>
+      ) : null}
+    </CreateAdvanced>
   );
 }
 

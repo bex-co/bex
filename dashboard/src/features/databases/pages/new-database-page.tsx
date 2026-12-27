@@ -68,6 +68,7 @@ import { useFirstProject } from "@/features/projects/hooks/use-first-project";
  * the new database's metrics to that account (w6/m1098); storage autoscaling
  * at create is omitted, not faked.
  */
+// eslint-disable-next-line complexity -- one create form: the score counts each field's validation and loading states (name, user, disk, HA), which share the form's state
 export function NewDatabasePage({
   initialProjectId = null,
   initialEnvironmentId = null,

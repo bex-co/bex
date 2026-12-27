@@ -41,7 +41,10 @@ import { useBuildSources } from "@/features/services/hooks/use-build-sources";
 import { useInstanceTypes } from "@/features/services/hooks/use-instance-types";
 import { useProjects } from "@/features/projects/hooks/use-projects";
 import { useEnvironments } from "@/features/environments/hooks/use-environments";
-import { useServiceBase } from "@/features/services/lib/service-base";
+import {
+  useServiceBase,
+  type ServiceBase,
+} from "@/features/services/lib/service-base";
 import { showsFreeSpinDownNotice } from "@/features/services/lib/auto-sleep";
 import { FreeSpinDownNotice } from "@/features/services/components/free-service-notices";
 import { RepoEmptyNotice } from "@/features/services/components/repo-empty-notice";
@@ -586,117 +589,16 @@ function EventRow({
   const timestamp = event.timestamp;
   const details = event.details;
   const factStatus = details?.status ?? "";
-  const trigger = details?.trigger;
   const deployId = details?.deployId ?? "";
   const preDeployStatus = details?.preDeployStatus ?? "";
   const preDeploy = preDeployKey(preDeployStatus);
-  const actor = eventActor(details);
-  const actorLabel = useWorkspaceSubjectLabel(actor.subject, actor.email);
-  // A person's email, not a subject still loading or never resolved.
-  const person = actorLabel.includes("@") ? actorLabel : null;
-  // The viewer reads their own actions as "by you", as the trigger sentences
-  // and Cron Runs do (w3-routine/246; Render's "Suspended by you").
-  const actorIsViewer = isViewerEmail(person, viewerEmail);
-  const image = details?.image || null;
-  const commitId = details?.commitId || null;
-  const commitMessage = details?.commitMessage || null;
-  const startedAt = details?.startedAt || null;
-  const finishedAt = details?.finishedAt || null;
   // The deploy, or the step of it, that this row says was canceled.
   const canceled = status === "canceled" || factStatus === "canceled";
-  // A canceled row's cancel text already says a newer deploy replaced it
-  // (w3-routine/266); without one, only the code says so.
-  const reasonCode =
-    (type === "job_run_ended" && factStatus !== "failed") ||
-    (canceled &&
-      details?.reasonCode === "superseded" &&
-      Boolean(details.cancelReason))
-      ? null
-      : details?.reasonCode || null;
-  const memoryLimit = details?.memoryLimit || null;
-  // w6/m634: what a failed health check got back, in Render's words; and
-  // w10/m780, w38/m1052: why an instance or one-off job was evicted, in
-  // Render's words.
-  const checkResult =
-    healthCheckResult(type, reasonCode, details?.unhealthy) ??
-    evictionReason(type, reasonCode, details?.evictionReason);
-  const exitCode = details?.exitCode ?? null;
-  // w5/m816: how an instance restarted for its health check answered the
-  // restart; 137 reads as Render explains it.
-  const restartExit = restartExitKey(type, reasonCode, exitCode);
-  const instanceId = details?.instanceId || null;
-  // Render's REST/MCP field names (fromInstances/toInstances) unify
-  // autoscaling_* and instance_count_changed; fall back to legacy fields
-  // during rolling deploys or older fixtures.
-  const fromCount =
-    details?.fromInstances ??
-    details?.fromCount ??
-    details?.instanceCountFrom ??
-    null;
-  const toCount =
-    details?.toInstances ??
-    details?.toCount ??
-    details?.instanceCountTo ??
-    null;
-  const planTo = details?.planTo || null;
-  const branchFrom = details?.branchFrom || null;
-  const branchTo = details?.branchTo || null;
-  const usagePercent = details?.usagePercent ?? null;
-  const thresholdPercent = details?.thresholdPercent ?? null;
-  const commitUrl = details?.commitUrl || null;
-  const autoDeployReason =
-    type === "auto_deploy_disabled"
-      ? autoDeployDisabledReasonKey(details?.autoDeployDisabledReason)
-      : null;
-  const redeployTrigger =
-    type === "zero_downtime_redeploy_started"
-      ? redeployTriggerKey(details?.redeployTrigger)
-      : null;
-  const fromBuildSourceId = details?.fromBuildSourceId || null;
-  const toBuildSourceId = details?.toBuildSourceId || null;
-  const artifactBuildId =
-    type === "artifact_fetch_failed" ? details?.buildId || null : null;
-  const artifactMessage =
-    type === "artifact_fetch_failed" ? details?.message || null : null;
   // image_pull_failed's cause, one of Render's four with what to do, worded
   // by code in the dashboard's language when known (w4/m669).
   const pullCause =
     type === "image_pull_failed" ? details?.message || null : null;
-  // service_moved placement pair (w6/m134). A dimension renders only when it
-  // actually changed; an absent side reads as the placement-none placeholder.
-  const projectFrom = details?.projectFrom ?? null;
-  const projectTo = details?.projectTo ?? null;
-  const environmentFrom = details?.environmentFrom ?? null;
-  const environmentTo = details?.environmentTo ?? null;
-  // An env-group link names its group (w4/563) and a custom-domain row its
-  // hostname (w4/m337); a row recorded before that keeps the bare type label.
-  const named = NAMED_TITLES[type];
-  const titleName = named?.name(details);
-  const namedTitle =
-    named && titleName ? t(named.key, { name: titleName }) : null;
-  const projectChanged = type === "service_moved" && projectFrom !== projectTo;
-  const environmentChanged =
-    type === "service_moved" && environmentFrom !== environmentTo;
   const isDeploy = type === "deploy_started" || type === "deploy_ended";
-  const firstTitle = trigger?.firstBuild
-    ? FIRST_TRIGGER_TITLES[type]
-    : undefined;
-  // A Maintenance Mode toggle says which way it went, as the Metrics timeline
-  // does (w3-routine/254); the filter keeps Render's "Config Changed".
-  const maintenanceTitle =
-    type === "maintenance_mode_enabled"
-      ? maintenanceModeTitleKey(details?.maintenanceEnabled)
-      : null;
-  const title =
-    namedTitle ??
-    t(
-      firstTitle ??
-        maintenanceTitle ??
-        (serviceEventLabelKey(type) as Parameters<typeof t>[0]),
-    );
-  // The Deploys list's own duration (w4/601), so one deploy reads the same on
-  // both tabs.
-  const deployDuration = formatDeployDuration(startedAt, finishedAt);
 
   return (
     <div
@@ -714,125 +616,36 @@ function EventRow({
       >
         <EventIcon type={type} status={status} factStatus={factStatus} />
       </div>
-      <div className={EVENT_TITLE_CELL}>
-        {deployId ? (
-          // The whole row opens the deploy; the row's details describe the
-          // link.
-          <Link
-            to={`${base}/$serviceId/deploys/$deployId`}
-            params={{ serviceId, deployId }}
-            aria-describedby={bodyId}
-            className={cn(
-              "text-sm leading-5 font-medium",
-              STRETCHED_LINK_CLASS,
-            )}
-          >
-            {title}
-          </Link>
-        ) : (
-          <p className="text-sm leading-5 font-medium">{title}</p>
-        )}
-        {isDeploy && status ? (
-          <Badge variant={statusVariant(status)}>
-            {t(statusKey(status) as Parameters<typeof t>[0])}
-          </Badge>
-        ) : null}
-        {/* Lifecycle-step outcome (w7/m66): build/pre-deploy/job endings. */}
-        {factStatus ? (
-          <Badge variant={lifecycleStatusVariant(factStatus)}>
-            {t(
-              `services.eventsStatus.${factStatus}` as Parameters<typeof t>[0],
-            )}
-          </Badge>
-        ) : null}
-      </div>
+      <EventTitleCell
+        t={t}
+        title={eventTitle(t, type, details)}
+        base={base}
+        serviceId={serviceId}
+        deployId={deployId}
+        bodyId={bodyId}
+        isDeploy={isDeploy}
+        status={status}
+        factStatus={factStatus}
+      />
       {timestamp ? <EventTime timestamp={timestamp} /> : null}
       <div id={bodyId} className={EVENT_BODY_CELL}>
-        <DeployFailureReason
-          reason={details?.failureReason}
-          template={toDeployReasonTemplate(details?.failureReasonTemplate)}
+        <EventOutcomeReasons
+          details={details}
+          canceled={canceled}
+          pullCause={pullCause}
+          serviceId={serviceId}
+          base={base}
         />
-        {/* Who or what canceled it, in the Deploys rows' words
-            (w3-routine/266). A row that was not canceled itself ("Build
-            started") carries its deploy's reason too, and says nothing of it
-            (w3-routine/269). */}
-        {canceled ? (
-          <DeployCancelText
-            serviceId={serviceId}
-            base={base}
-            canceledBy={toDeployUser(details?.reason?.canceledBy)}
-            viaApi={details?.reason?.canceledWithApiKey ?? false}
-            reason={details?.cancelReason ?? ""}
-            template={toDeployReasonTemplate(details?.cancelReasonTemplate)}
-          />
-        ) : null}
-        {/* w4/m112: the same stall_reason column the deploy detail page
-            reads, so the feed and that page cannot disagree about why an
-            open rollout is stuck. deploy_started rows only — the server
-            leaves it empty everywhere else. */}
-        <DeployFailureReason
-          reason={details?.stallReason}
-          template={toDeployReasonTemplate(details?.stallReasonTemplate)}
-          tone="neutral"
+        <EventAttribution
+          t={t}
+          type={type}
+          details={details}
+          deployId={deployId}
+          serviceId={serviceId}
+          serverRollback={serverRollback && base === "/services"}
+          viewerEmail={viewerEmail}
         />
-        <DeployFailureReason
-          reason={pullCause}
-          template={toDeployReasonTemplate(details?.messageTemplate)}
-        />
-        <SeparatedMeta>
-          {trigger ? (
-            <EventDeployTrigger
-              trigger={trigger}
-              serviceId={serviceId}
-              serverRollback={serverRollback && base === "/services"}
-              usesLinkedBuild={
-                type === "deploy_started" && Boolean(details?.buildId)
-              }
-              person={person}
-              viewerEmail={viewerEmail}
-              avatarURL={actor.avatarURL}
-            />
-          ) : null}
-          {!trigger && actor.subject ? (
-            actorIsViewer ? (
-              <span>{t("services.eventsActorYou")}</span>
-            ) : (
-              <span className="inline-flex items-center gap-1">
-                {/* Who acted, with their avatar, as Render's events feed
-                    (w1/m648): a person's, never a subject's. */}
-                {person ? (
-                  <UserAvatar
-                    email={person}
-                    imageURL={actor.avatarURL}
-                    size="mini"
-                  />
-                ) : null}
-                <EmailText>
-                  {t("services.eventsActor", { actor: actorLabel })}
-                </EmailText>
-              </span>
-            )
-          ) : null}
-          {deployId ? <DeployReference id={deployId} /> : null}
-          {artifactBuildId ? <BuildReference id={artifactBuildId} /> : null}
-        </SeparatedMeta>
-        {trigger?.clearCache ? (
-          <p>{t("services.eventsTriggerClearCache")}</p>
-        ) : null}
-        {/* Deploy enrichment (w1/m47): commit, message, image and
-            duration on one line, as a deploy row reads on the Deploys tab. */}
-        {isDeploy && (commitId || commitMessage || image || deployDuration) ? (
-          <SeparatedMeta>
-            {commitId ? <CommitSha commitId={commitId} url={null} /> : null}
-            {commitMessage ? (
-              <span className="min-w-0 truncate">
-                {deploySubject(commitMessage)}
-              </span>
-            ) : null}
-            {image ? <span className="min-w-0 truncate">{image}</span> : null}
-            {deployDuration !== null ? <span>{deployDuration}</span> : null}
-          </SeparatedMeta>
-        ) : null}
+        {isDeploy ? <DeploySummaryLine details={details} /> : null}
         {preDeploy ? (
           <p
             className={
@@ -842,90 +655,16 @@ function EventRow({
             {t(preDeploy as Parameters<typeof t>[0])}
           </p>
         ) : null}
-        {artifactMessage ? (
-          <p className="text-destructive">{artifactMessage}</p>
-        ) : null}
-        {reasonCode && !artifactMessage && !pullCause ? (
-          <p>
-            {t(eventReasonKey(type, reasonCode, memoryLimit, checkResult), {
-              exitCode: exitCode ?? "",
-              memory: memoryLimit ? formatInstanceMemory(memoryLimit) : "",
-              result: checkResult ?? "",
-            })}
-            {instanceId
-              ? ` · ${t("services.eventsInstanceReference", { id: instanceId })}`
-              : ""}
-          </p>
-        ) : null}
-        {restartExit ? (
-          <p>{t(restartExit, { exitCode: exitCode ?? "" })}</p>
-        ) : null}
-        {fromCount != null && toCount != null ? (
-          <p>
-            {t("services.eventsReplicaChange", {
-              from: fromCount,
-              to: toCount,
-            })}
-          </p>
-        ) : null}
-        {type === "autoscaling_config_changed" && details ? (
-          <AutoscalingChange details={details} />
-        ) : null}
-        {type === "plan_changed" && planTo ? (
-          <PlanChange from={details?.planFrom || null} to={planTo} />
-        ) : null}
-        {usagePercent != null && thresholdPercent != null ? (
-          <p>
-            {t("services.eventsDiskUsage", {
-              disk: details?.diskName ?? "",
-              mountPath: details?.mountPath ?? "",
-              usage: usagePercent.toFixed(1),
-              threshold: thresholdPercent.toFixed(0),
-            })}
-          </p>
-        ) : null}
-        {type === "display_name_changed" && details?.displayNameTo ? (
-          <p>
-            {t("services.eventsDisplayNameChange", {
-              from: details.displayNameFrom ?? "",
-              to: details.displayNameTo,
-            })}
-          </p>
-        ) : null}
-        {autoDeployReason ? (
-          <p>{t(autoDeployReason as Parameters<typeof t>[0])}</p>
-        ) : null}
-        {redeployTrigger ? (
-          <p>{t(redeployTrigger as Parameters<typeof t>[0])}</p>
-        ) : null}
-        {type === "artifact_source_changed" &&
-        (fromBuildSourceId || toBuildSourceId) ? (
-          <ArtifactSourceChange from={fromBuildSourceId} to={toBuildSourceId} />
-        ) : null}
-        {branchFrom && branchTo ? (
-          <p>
-            {t("services.eventsBranchChange", {
-              from: branchFrom,
-              to: branchTo,
-            })}
-          </p>
-        ) : null}
-        {projectChanged || environmentChanged ? (
-          <PlacementChange
-            projectFrom={projectFrom}
-            projectTo={projectTo}
-            environmentFrom={environmentFrom}
-            environmentTo={environmentTo}
-          />
-        ) : null}
-        {type === "branch_deleted" && branchFrom ? (
-          <p>{t("services.eventsBranchDeleted", { branch: branchFrom })}</p>
-        ) : null}
-        {type === "commit_ignored" && commitId ? (
-          <p>
-            <CommitSha commitId={commitId} url={commitUrl} className="z-10" />
-          </p>
-        ) : null}
+        <EventReasonLines
+          t={t}
+          type={type}
+          details={details}
+          factStatus={factStatus}
+          canceled={canceled}
+          pullCause={pullCause}
+        />
+        <CapacityChangeLines t={t} type={type} details={details} />
+        <ConfigChangeLines t={t} type={type} details={details} />
       </div>
       {actions ? (
         <div className={cn(EVENT_ACTIONS_CELL, "relative z-10")}>{actions}</div>
@@ -937,6 +676,476 @@ function EventRow({
         />
       ) : null}
     </div>
+  );
+}
+
+/**
+ * A row's title: the group or domain it names, a first build's own title,
+ * which way a Maintenance Mode toggle went, else the type's catalog label.
+ */
+function eventTitle(t: Translate, type: string, details: EventDetails): string {
+  // An env-group link names its group (w4/563) and a custom-domain row its
+  // hostname (w4/m337); a row recorded before that keeps the bare type label.
+  const named = NAMED_TITLES[type];
+  const titleName = named?.name(details);
+  if (named && titleName) return t(named.key, { name: titleName });
+  const firstTitle = details?.trigger?.firstBuild
+    ? FIRST_TRIGGER_TITLES[type]
+    : undefined;
+  // A Maintenance Mode toggle says which way it went, as the Metrics timeline
+  // does (w3-routine/254); the filter keeps Render's "Config Changed".
+  const maintenanceTitle =
+    type === "maintenance_mode_enabled"
+      ? maintenanceModeTitleKey(details?.maintenanceEnabled)
+      : null;
+  return t(
+    firstTitle ??
+      maintenanceTitle ??
+      (serviceEventLabelKey(type) as Parameters<Translate>[0]),
+  );
+}
+
+/**
+ * A row's title, which opens the deploy when the row has one, then its
+ * badges: a deploy row's status, and a lifecycle step's outcome.
+ */
+function EventTitleCell({
+  t,
+  title,
+  base,
+  serviceId,
+  deployId,
+  bodyId,
+  isDeploy,
+  status,
+  factStatus,
+}: {
+  t: Translate;
+  title: string;
+  base: ServiceBase;
+  serviceId: string;
+  deployId: string;
+  bodyId: string;
+  isDeploy: boolean;
+  status: string;
+  factStatus: string;
+}) {
+  return (
+    <div className={EVENT_TITLE_CELL}>
+      {deployId ? (
+        // The whole row opens the deploy; the row's details describe the
+        // link.
+        <Link
+          to={`${base}/$serviceId/deploys/$deployId`}
+          params={{ serviceId, deployId }}
+          aria-describedby={bodyId}
+          className={cn("text-sm leading-5 font-medium", STRETCHED_LINK_CLASS)}
+        >
+          {title}
+        </Link>
+      ) : (
+        <p className="text-sm leading-5 font-medium">{title}</p>
+      )}
+      {isDeploy && status ? (
+        <Badge variant={statusVariant(status)}>
+          {t(statusKey(status) as Parameters<typeof t>[0])}
+        </Badge>
+      ) : null}
+      {/* Lifecycle-step outcome (w7/m66): build/pre-deploy/job endings. */}
+      {factStatus ? (
+        <Badge variant={lifecycleStatusVariant(factStatus)}>
+          {t(`services.eventsStatus.${factStatus}` as Parameters<typeof t>[0])}
+        </Badge>
+      ) : null}
+    </div>
+  );
+}
+
+/**
+ * Why a deploy or its step ended as it did: its failure, who or what canceled
+ * it, why an open rollout is stuck, and an image pull's cause.
+ */
+function EventOutcomeReasons({
+  details,
+  canceled,
+  pullCause,
+  serviceId,
+  base,
+}: {
+  details: EventDetails;
+  canceled: boolean;
+  pullCause: string | null;
+  serviceId: string;
+  base: ServiceBase;
+}) {
+  return (
+    <>
+      <DeployFailureReason
+        reason={details?.failureReason}
+        template={toDeployReasonTemplate(details?.failureReasonTemplate)}
+      />
+      {/* Who or what canceled it, in the Deploys rows' words
+          (w3-routine/266). A row that was not canceled itself ("Build
+          started") carries its deploy's reason too, and says nothing of it
+          (w3-routine/269). */}
+      {canceled ? (
+        <DeployCancelText
+          serviceId={serviceId}
+          base={base}
+          canceledBy={toDeployUser(details?.reason?.canceledBy)}
+          viaApi={details?.reason?.canceledWithApiKey ?? false}
+          reason={details?.cancelReason ?? ""}
+          template={toDeployReasonTemplate(details?.cancelReasonTemplate)}
+        />
+      ) : null}
+      {/* w4/m112: the same stall_reason column the deploy detail page
+          reads, so the feed and that page cannot disagree about why an
+          open rollout is stuck. deploy_started rows only — the server
+          leaves it empty everywhere else. */}
+      <DeployFailureReason
+        reason={details?.stallReason}
+        template={toDeployReasonTemplate(details?.stallReasonTemplate)}
+        tone="neutral"
+      />
+      <DeployFailureReason
+        reason={pullCause}
+        template={toDeployReasonTemplate(details?.messageTemplate)}
+      />
+    </>
+  );
+}
+
+/**
+ * Who or what started the event, on one line with the deploy or build it
+ * names, then whether it cleared the build cache.
+ */
+function EventAttribution({
+  t,
+  type,
+  details,
+  deployId,
+  serviceId,
+  serverRollback,
+  viewerEmail,
+}: {
+  t: Translate;
+  type: string;
+  details: EventDetails;
+  deployId: string;
+  serviceId: string;
+  serverRollback: boolean;
+  viewerEmail: string | null;
+}) {
+  const trigger = details?.trigger;
+  const actor = eventActor(details);
+  const actorLabel = useWorkspaceSubjectLabel(actor.subject, actor.email);
+  // A person's email, not a subject still loading or never resolved.
+  const person = actorLabel.includes("@") ? actorLabel : null;
+  // The viewer reads their own actions as "by you", as the trigger sentences
+  // and Cron Runs do (w3-routine/246; Render's "Suspended by you").
+  const actorIsViewer = isViewerEmail(person, viewerEmail);
+  const artifactBuildId =
+    type === "artifact_fetch_failed" ? details?.buildId || null : null;
+  return (
+    <>
+      <SeparatedMeta>
+        {trigger ? (
+          <EventDeployTrigger
+            trigger={trigger}
+            serviceId={serviceId}
+            serverRollback={serverRollback}
+            usesLinkedBuild={
+              type === "deploy_started" && Boolean(details?.buildId)
+            }
+            person={person}
+            viewerEmail={viewerEmail}
+            avatarURL={actor.avatarURL}
+          />
+        ) : null}
+        {!trigger && actor.subject ? (
+          actorIsViewer ? (
+            <span>{t("services.eventsActorYou")}</span>
+          ) : (
+            <span className="inline-flex items-center gap-1">
+              {/* Who acted, with their avatar, as Render's events feed
+                  (w1/m648): a person's, never a subject's. */}
+              {person ? (
+                <UserAvatar
+                  email={person}
+                  imageURL={actor.avatarURL}
+                  size="mini"
+                />
+              ) : null}
+              <EmailText>
+                {t("services.eventsActor", { actor: actorLabel })}
+              </EmailText>
+            </span>
+          )
+        ) : null}
+        {deployId ? <DeployReference id={deployId} /> : null}
+        {artifactBuildId ? <BuildReference id={artifactBuildId} /> : null}
+      </SeparatedMeta>
+      {trigger?.clearCache ? (
+        <p>{t("services.eventsTriggerClearCache")}</p>
+      ) : null}
+    </>
+  );
+}
+
+/**
+ * Deploy enrichment (w1/m47): commit, message, image and duration on one
+ * line, as a deploy row reads on the Deploys tab.
+ */
+function DeploySummaryLine({ details }: { details: EventDetails }) {
+  const image = details?.image || null;
+  const commitId = details?.commitId || null;
+  const commitMessage = details?.commitMessage || null;
+  // The Deploys list's own duration (w4/601), so one deploy reads the same on
+  // both tabs.
+  const deployDuration = formatDeployDuration(
+    details?.startedAt || null,
+    details?.finishedAt || null,
+  );
+  return commitId || commitMessage || image || deployDuration ? (
+    <SeparatedMeta>
+      {commitId ? <CommitSha commitId={commitId} url={null} /> : null}
+      {commitMessage ? (
+        <span className="min-w-0 truncate">{deploySubject(commitMessage)}</span>
+      ) : null}
+      {image ? <span className="min-w-0 truncate">{image}</span> : null}
+      {deployDuration !== null ? <span>{deployDuration}</span> : null}
+    </SeparatedMeta>
+  ) : null;
+}
+
+/**
+ * The reason code a row words: none on a job run that did not fail, nor on a
+ * superseded row whose cancel text already says so.
+ */
+function eventReasonCode(
+  type: string,
+  factStatus: string,
+  canceled: boolean,
+  details: EventDetails,
+): string | null {
+  // A canceled row's cancel text already says a newer deploy replaced it
+  // (w3-routine/266); without one, only the code says so.
+  return (type === "job_run_ended" && factStatus !== "failed") ||
+    (canceled &&
+      details?.reasonCode === "superseded" &&
+      Boolean(details.cancelReason))
+    ? null
+    : details?.reasonCode || null;
+}
+
+/**
+ * Why the event happened, in words: an artifact fetch's own message, else the
+ * reason code's sentence and the instance it names; then how an instance
+ * restarted for its health check answered the restart.
+ */
+function EventReasonLines({
+  t,
+  type,
+  details,
+  factStatus,
+  canceled,
+  pullCause,
+}: {
+  t: Translate;
+  type: string;
+  details: EventDetails;
+  factStatus: string;
+  canceled: boolean;
+  /** An image pull's cause, which the row already shows in its place. */
+  pullCause: string | null;
+}) {
+  const reasonCode = eventReasonCode(type, factStatus, canceled, details);
+  const memoryLimit = details?.memoryLimit || null;
+  // w6/m634: what a failed health check got back, in Render's words; and
+  // w10/m780, w38/m1052: why an instance or one-off job was evicted, in
+  // Render's words.
+  const checkResult =
+    healthCheckResult(type, reasonCode, details?.unhealthy) ??
+    evictionReason(type, reasonCode, details?.evictionReason);
+  const exitCode = details?.exitCode ?? null;
+  // w5/m816: how an instance restarted for its health check answered the
+  // restart; 137 reads as Render explains it.
+  const restartExit = restartExitKey(type, reasonCode, exitCode);
+  const instanceId = details?.instanceId || null;
+  const artifactMessage =
+    type === "artifact_fetch_failed" ? details?.message || null : null;
+  return (
+    <>
+      {artifactMessage ? (
+        <p className="text-destructive">{artifactMessage}</p>
+      ) : null}
+      {reasonCode && !artifactMessage && !pullCause ? (
+        <p>
+          {t(eventReasonKey(type, reasonCode, memoryLimit, checkResult), {
+            exitCode: exitCode ?? "",
+            memory: memoryLimit ? formatInstanceMemory(memoryLimit) : "",
+            result: checkResult ?? "",
+          })}
+          {instanceId
+            ? ` · ${t("services.eventsInstanceReference", { id: instanceId })}`
+            : ""}
+        </p>
+      ) : null}
+      {restartExit ? (
+        <p>{t(restartExit, { exitCode: exitCode ?? "" })}</p>
+      ) : null}
+    </>
+  );
+}
+
+/**
+ * What a scaling, plan or disk event says of the service's capacity: its
+ * instance count, autoscaling and compute plan before and after, and a disk's
+ * usage against its threshold.
+ */
+function CapacityChangeLines({
+  t,
+  type,
+  details,
+}: {
+  t: Translate;
+  type: string;
+  details: EventDetails;
+}) {
+  // Render's REST/MCP field names (fromInstances/toInstances) unify
+  // autoscaling_* and instance_count_changed; fall back to legacy fields
+  // during rolling deploys or older fixtures.
+  const fromCount =
+    details?.fromInstances ??
+    details?.fromCount ??
+    details?.instanceCountFrom ??
+    null;
+  const toCount =
+    details?.toInstances ??
+    details?.toCount ??
+    details?.instanceCountTo ??
+    null;
+  const planTo = details?.planTo || null;
+  const usagePercent = details?.usagePercent ?? null;
+  const thresholdPercent = details?.thresholdPercent ?? null;
+  return (
+    <>
+      {fromCount != null && toCount != null ? (
+        <p>
+          {t("services.eventsReplicaChange", {
+            from: fromCount,
+            to: toCount,
+          })}
+        </p>
+      ) : null}
+      {type === "autoscaling_config_changed" && details ? (
+        <AutoscalingChange details={details} />
+      ) : null}
+      {type === "plan_changed" && planTo ? (
+        <PlanChange from={details?.planFrom || null} to={planTo} />
+      ) : null}
+      {usagePercent != null && thresholdPercent != null ? (
+        <p>
+          {t("services.eventsDiskUsage", {
+            disk: details?.diskName ?? "",
+            mountPath: details?.mountPath ?? "",
+            usage: usagePercent.toFixed(1),
+            threshold: thresholdPercent.toFixed(0),
+          })}
+        </p>
+      ) : null}
+    </>
+  );
+}
+
+/**
+ * A service_moved event's placement pair (w6/m134), or null when it moved
+ * neither. A dimension renders only when it actually changed; an absent side
+ * reads as the placement-none placeholder.
+ */
+function placementMove(type: string, details: EventDetails) {
+  const projectFrom = details?.projectFrom ?? null;
+  const projectTo = details?.projectTo ?? null;
+  const environmentFrom = details?.environmentFrom ?? null;
+  const environmentTo = details?.environmentTo ?? null;
+  const projectChanged = type === "service_moved" && projectFrom !== projectTo;
+  const environmentChanged =
+    type === "service_moved" && environmentFrom !== environmentTo;
+  return projectChanged || environmentChanged
+    ? { projectFrom, projectTo, environmentFrom, environmentTo }
+    : null;
+}
+
+/**
+ * What a configuration or repository event changed, and why: the service's
+ * name, auto-deploy, a zero-downtime redeploy's cause, the build source, the
+ * branch, the placement, and the commit it ignored.
+ */
+function ConfigChangeLines({
+  t,
+  type,
+  details,
+}: {
+  t: Translate;
+  type: string;
+  details: EventDetails;
+}) {
+  const autoDeployReason =
+    type === "auto_deploy_disabled"
+      ? autoDeployDisabledReasonKey(details?.autoDeployDisabledReason)
+      : null;
+  const redeployTrigger =
+    type === "zero_downtime_redeploy_started"
+      ? redeployTriggerKey(details?.redeployTrigger)
+      : null;
+  const fromBuildSourceId = details?.fromBuildSourceId || null;
+  const toBuildSourceId = details?.toBuildSourceId || null;
+  const branchFrom = details?.branchFrom || null;
+  const branchTo = details?.branchTo || null;
+  const move = placementMove(type, details);
+  const commitId = details?.commitId || null;
+  return (
+    <>
+      {type === "display_name_changed" && details?.displayNameTo ? (
+        <p>
+          {t("services.eventsDisplayNameChange", {
+            from: details.displayNameFrom ?? "",
+            to: details.displayNameTo,
+          })}
+        </p>
+      ) : null}
+      {autoDeployReason ? (
+        <p>{t(autoDeployReason as Parameters<typeof t>[0])}</p>
+      ) : null}
+      {redeployTrigger ? (
+        <p>{t(redeployTrigger as Parameters<typeof t>[0])}</p>
+      ) : null}
+      {type === "artifact_source_changed" &&
+      (fromBuildSourceId || toBuildSourceId) ? (
+        <ArtifactSourceChange from={fromBuildSourceId} to={toBuildSourceId} />
+      ) : null}
+      {branchFrom && branchTo ? (
+        <p>
+          {t("services.eventsBranchChange", {
+            from: branchFrom,
+            to: branchTo,
+          })}
+        </p>
+      ) : null}
+      {move ? <PlacementChange {...move} /> : null}
+      {type === "branch_deleted" && branchFrom ? (
+        <p>{t("services.eventsBranchDeleted", { branch: branchFrom })}</p>
+      ) : null}
+      {type === "commit_ignored" && commitId ? (
+        <p>
+          <CommitSha
+            commitId={commitId}
+            url={details?.commitUrl || null}
+            className="z-10"
+          />
+        </p>
+      ) : null}
+    </>
   );
 }
 

@@ -156,6 +156,7 @@ const trimDraft = (draft: string) => draft.trim();
  * combobox variant (the Branch row, w5/m54), otherwise a text input.
  */
 
+// eslint-disable-next-line complexity -- one row, three variants, as above: the score counts each variant's render conditions
 export function EditableFieldRow({
   label,
   hint,

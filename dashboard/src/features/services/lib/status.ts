@@ -181,6 +181,7 @@ export function platformLocked(
  * either the list node or the detail (`server`) node — only the latter selects
  * `schedule`/`runs`, so those are read defensively (list rows leave them empty).
  */
+// eslint-disable-next-line complexity -- a flat field-by-field projection with no control flow: the score is its ?? defaults and ternaries, and a split would only extract single-use helpers
 export function toServiceView(s: ServiceNode | ServerNode): ServiceView {
   const name = s.name ?? s.id ?? "";
   const displayName = s.displayName?.trim() || null;
