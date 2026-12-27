@@ -102,6 +102,22 @@ Use this file as a hard constraint when running `/pm-brainstorm` and `/pm`. If a
   - **Per-login CLI tokens in the dashboard.** `bex logout` already revokes only its own device's grant (`lego/backend/internal/cliauth/service.go`), and the dashboard's revoke signs out every CLI session. Do not build a bex login record or token hook for a per-login list. The CLI client's access tokens already last 168h, Render's 7 days (`scripts/ops/auth-bootstrap-client.sh`, w4/m38); do not shorten its refresh token from Hydra's 720h default to imitate Render either: Hydra rotates the refresh token on each refresh, so a refresh lifespan likely gives a sliding window rather than Render's fixed 7 days from creation (unverified).
   - Re-open only on an explicit user decision.
 
+- **#CODE-IMPLIES-ENV — Do not gate one-off jobs apart from the other writes that run code in a service, and do not file work to do so.** _(The `#CODE-IMPLIES-ENV` label is stable: cite this item by that anchor.)_ User decision 2026-12-26, closing a security review. The observation is real and **accepted**: a one-off job runs its command with the service's environment variables and secret files.
+  - Who this covers: an API key with Services Read & write and without "View environment variables and secret files" ([ADR118](../docs/ADR118-security-review-scoped-api-keys.md)), and a Developer in a Protected Environment ([ADR018 services lifecycle](../docs/ADR018/services-lifecycle.md)). Both can also change the service's start command or image, so a gate on jobs alone would close nothing, and Render allows both.
+  - It does not cover an app connected with OAuth: a job's create needs `bex.sensitive` beside `bex.write` ([ADR012 §7](../docs/ADR012-auth.md)). A path around that is a defect.
+  - A scan or review that reports this again is dispositioned **accepted residual**. Re-open only on an explicit user decision.
+
+- **#OPERATOR-COMPROMISE — Do not file work on the two trusts in Pod labels and annotations listed here, whose only attacker is a compromised bex operator.** _(The `#OPERATOR-COMPROMISE` label is stable: cite this item by that anchor.)_ User decision 2026-12-26, closing a security review. Both observations are real and **accepted**: tenants can set none of these labels or annotations, and an operator that is compromised gains nothing by them, since it already reads and writes Secrets in the tenant namespaces and reaches the API server from its own Pod.
+  - The Datadog agent webhook (`lego/operator/internal/webhook/datadog_agent.go`) takes the Secrets it mounts from annotations on the Pod.
+  - The network policies that keep tenant Pods from node addresses, instance metadata and the API server choose Pods by labels the operator writes (`deploy/gitops/base/tenant-node-egress.yaml`). Do not choose by namespace instead: that would cut managed Postgres off the API server, as the comments in `deploy/gitops/base/datastore-control-egress.yaml` record.
+  - This is no general waiver for the operator. The admission policy in `deploy/gitops/base/operator-workload-admission.yaml` states what it holds a compromised operator to, and a way past one of those limits is a real finding. So is any path by which a tenant, or a component with less access than the operator, sets such a label or annotation.
+  - A scan or review that reports either again is dispositioned **accepted residual**. Re-open only on an explicit user decision.
+
+- **#CHILD-SESSION-READ — Do not file work to check the creator's role again when a cloud agent session reads the outcome of a session it started.** _(The `#CHILD-SESSION-READ` label is stable: cite this item by that anchor.)_ User decision 2026-12-26, closing a security review. The difference is real and **accepted**: starting, messaging, stopping and waiting for a child session act as the person who started the parent, and reading a child's outcome checks only that the child descends from the parent ([ADR102](../docs/ADR102-agent-child-sessions.md)).
+  - It matters only for a parent still running after its creator was moved to a lower role. That parent already holds more than the read gives, and the person cannot open the session. Removing a member, or a member leaving, stops their sessions.
+  - A read of a session outside the parent's descendants is not covered: that is a real finding.
+  - A scan or review that reports this again is dispositioned **accepted residual**. Re-open only on an explicit user decision.
+
 ## Minimum bar for a meaningful milestone
 
 Every proposed milestone must include:

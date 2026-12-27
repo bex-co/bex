@@ -45,3 +45,21 @@ Signals: account_choice, select_account, screen_hint, auth_session, oauth2redire
 - Accepted: Log out ends the app's session and leaves the system browser's, so whoever holds the unlocked phone can continue as the previous account without a password. The next sign-in asks which account goes on (ADR012 §8b, 2026-12-24). A `prompt=login`, a private browser session and ending the browser's session were not chosen.
 - Accepted: deleting the app on an iPhone does not sign it out. iOS keeps the Keychain item, so a reinstall on the same phone refreshes and opens the same session until the refresh token expires (ADR012 §8b, 2026-12-26). Ending that session at the first start after a reinstall was not chosen. Can the item reach another phone, or outlive a finished Log out?
 - Accepted: the callback is a private-use scheme, `co.bex.mobile:/oauth2redirect`, not an https link (ADR012 §8b). The consent page shows on every authorization (`clientIdentityAssured`). Can an app get a code without that page, or redeem one without the verifier of its own request?
+
+## Running code in a service implies its environment (#CODE-IMPLIES-ENV)
+
+Signals: appjob, one_off, start_command, startcommand, jobs
+
+- Accepted residual: a one-off job runs with the service's environment variables and secret files, for an API key with Services Read & write and for a Developer in a Protected Environment (`.pm/DO_NOT_DO.md` `#CODE-IMPLIES-ENV`, ADR118, ADR018 services lifecycle). Both can also change the start command or image. Does the caller reach a value that no such change gives, or does an OAuth app create a job without `bex.sensitive`?
+
+## What a compromised operator already holds (#OPERATOR-COMPROMISE)
+
+Signals: datadog, podrole, cnpg, egressdeny, endpointselector
+
+- Accepted residual: the Datadog agent webhook trusts Pod annotations, and the tenant node and metadata denies choose Pods by labels; only the operator and the platform's controllers write either (`.pm/DO_NOT_DO.md` `#OPERATOR-COMPROMISE`). Can a tenant, or a component with less access than the operator, set one? Does a compromised operator pass a limit that `operator-workload-admission.yaml` states?
+
+## Reading a child agent session (#CHILD-SESSION-READ)
+
+Signals: childsession, child_session, spawn, descendant
+
+- Accepted residual: a parent session reads the outcome of a session it started without a new check of its creator's role (`.pm/DO_NOT_DO.md` `#CHILD-SESSION-READ`, ADR102). The other child verbs act as the creator, and a removed member's sessions are stopped. Can a parent read a session outside its descendants?
