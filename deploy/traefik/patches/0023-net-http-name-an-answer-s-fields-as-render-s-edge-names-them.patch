@@ -1,0 +1,376 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Tian Pan <puncsky@gmail.com>
+Date: Sun, 27 Dec 2026 00:40:00 -0800
+Subject: [PATCH 23/23] net/http: name an answer's fields as Render's edge names them
+
+Render's proxy sends Cloudflare an answer's field names in lower case,
+whatever case the app wrote, and Cloudflare writes the origin's fields
+under those names, but for the few it spells itself: Date,
+Content-Type, the framing, Connection, Server, Set-Cookie,
+Content-Encoding, Age and Accept-Ranges, and Cache-Control unless its
+cache holds the copy or fetched it to hold (bex w8-routine/538,
+docs/render-artifacts/edge-headers.md; go-httpbin.onrender.com's
+/response-headers with 70 names, its HEAD, its /gzip and an image, the
+unknown host's 404, and vue and hugo .onrender.com's EXPIRED, HIT and
+BYPASS answers, 2026-12-27 08:25-08:28 UTC). Go's client canonicalizes
+every field name of an answer it reads, so bex's edge wrote Rndr-Id,
+X-Render-Origin-Server, Etag and Location where Render's hosts write
+rndr-id, x-render-origin-server, etag and location.
+
+EdgeOrder now names the fields of an answer Render's origin sent, which
+carries a Rndr-Id, an app's or a static site's, or an X-Render-Routing,
+one of Render's own, and whose Handler lists no order, as Render's hosts
+do (edgeOriginName): cf-cache-status, CF-RAY and vary as before, those
+Cloudflare spells itself in Go's canonical form, which is its spelling,
+and every other in lower case. Cache-Control reads in lower case where
+the answer's cf-cache-status is anything but DYNAMIC and BYPASS, as
+Cloudflare's cache writes a copy's as the origin sent it. Cloudflare's
+own answers, which carry neither key, keep their spelling: error 1000,
+the 520 and every order a Handler lists. HTTP/2 writes every name in
+lower case already.
+---
+ src/net/http/edgeorder_test.go                | 109 +++++++++++++-----
+ src/net/http/internal/httpcommon/edgeorder.go |  80 ++++++++++++-
+ 2 files changed, 154 insertions(+), 35 deletions(-)
+
+diff --git a/src/net/http/edgeorder_test.go b/src/net/http/edgeorder_test.go
+index 64d6ba4f..87ef9a31 100644
+--- a/src/net/http/edgeorder_test.go
++++ b/src/net/http/edgeorder_test.go
+@@ -30,7 +30,11 @@ import (
+ // its order, in the field the Handler names under "Edge Origin Order", reads
+ // Date, Content-Type, the framing and Connection, then the origin's fields in
+ // that order, any other by name and CF-RAY last, with no line of the list
+-// (bex w8-routine/537).
++// (bex w8-routine/537). An answer Render's origin sent, which carries a
++// Rndr-Id or an X-Render-Routing, reads its fields' names in lower case, as
++// Render's proxy sends them, but for those Cloudflare spells itself, and a
++// copy Cloudflare's cache holds its Cache-Control in lower case too (bex
++// w8-routine/538).
+ func TestEdgeWritesHeaderInCloudflaresOrder(t *testing.T) {
+ 	l := edgeReadListeners[0]
+ 	addr := edgeReadServer(t, l, HandlerFunc(func(w ResponseWriter, r *Request) {
+@@ -59,6 +63,20 @@ func TestEdgeWritesHeaderInCloudflaresOrder(t *testing.T) {
+ 			h.Set("Content-Encoding", "gzip")
+ 		case "/png":
+ 			h.Set("Content-Type", "image/png")
++		// The fields Cloudflare spells itself and some it writes as Render's
++		// proxy sends them, in lower case, a key not in Go's canonical form
++		// among them.
++		case "/fields":
++			h.Set("Content-Type", "image/png")
++			h.Set("Accept-Ranges", "bytes")
++			h.Set("Age", "5")
++			h.Set("Cache-Control", "no-cache")
++			h.Set("Etag", `"e"`)
++			h.Set("Expires", "0")
++			h.Set("Location", "/")
++			h.Set("Www-Authenticate", "Basic")
++			h.Set("X-Api-Key", "v")
++			h["x-Mixed-CASE"] = []string{"v"}
+ 		// An answer the app encoded, as bex's edge gives it on: marked, and
+ 		// with the Vary Cloudflare adds, of its own or after the app's.
+ 		case "/app-gzip", "/app-decoded", "/app-gzip-vary":
+@@ -97,7 +115,7 @@ func TestEdgeWritesHeaderInCloudflaresOrder(t *testing.T) {
+ 			return
+ 		// A static site's answers, as its origin, bex's static server, lists
+ 		// the order Cloudflare's cache writes them in.
+-		case "/static/file", "/static/unmarked", "/static/bad-list", "/static/absent":
++		case "/static/file", "/static/stored", "/static/bypass", "/static/unmarked", "/static/bad-list", "/static/absent":
+ 			h.Set("Rndr-Id", "0123abcd-4567-89ab")
+ 			h.Set("Content-Type", "text/css; charset=utf-8")
+ 			h.Set("Accept-Ranges", "bytes")
+@@ -111,6 +129,13 @@ func TestEdgeWritesHeaderInCloudflaresOrder(t *testing.T) {
+ 			switch r.URL.Path {
+ 			case "/static/file":
+ 				h["Edge Origin Order"] = []string{"x-bex-edge-order"}
++			case "/static/stored":
++				h["Edge Origin Order"] = []string{"X-Bex-Edge-Order"}
++				h.Set("Cf-Cache-Status", "HIT")
++				h.Set("Age", "7")
++			case "/static/bypass":
++				h["Edge Origin Order"] = []string{"X-Bex-Edge-Order"}
++				h.Set("Cf-Cache-Status", "BYPASS")
+ 			case "/static/bad-list":
+ 				h["Edge Origin Order"] = []string{"X-Bex-Edge-Order"}
+ 				h["X-Bex-Edge-Order"] = []string{"Bad Name, X-A: 1\r\nX-Injected: 1, Cache-Control"}
+@@ -132,9 +157,9 @@ func TestEdgeWritesHeaderInCloudflaresOrder(t *testing.T) {
+ 		}
+ 	}))
+ 	app := func(fields ...string) []string {
+-		return slices.Concat([]string{"A-Alpha", "Access-Control-Allow-Origin"}, fields)
++		return slices.Concat([]string{"a-alpha", "access-control-allow-origin"}, fields)
+ 	}
+-	sorted := []string{"Rndr-Id", "Server", "Set-Cookie", "Set-Cookie"}
++	sorted := []string{"rndr-id", "Server", "Set-Cookie", "Set-Cookie"}
+ 	for _, row := range []struct {
+ 		what, request string
+ 		want          []string
+@@ -143,54 +168,63 @@ func TestEdgeWritesHeaderInCloudflaresOrder(t *testing.T) {
+ 		// client that names no encoding, and its cf-cache-status then sits
+ 		// among the app's fields.
+ 		{"a type Render's proxy compresses", "GET /json HTTP/1.1",
+-			slices.Concat([]string{"Date", "Content-Type", "Content-Length", "Connection"}, app("cf-cache-status"), sorted, []string{"vary", "X-Render-Origin-Server", "X-Zeta", "CF-RAY"})},
++			slices.Concat([]string{"Date", "Content-Type", "Content-Length", "Connection"}, app("cf-cache-status"), sorted, []string{"vary", "x-render-origin-server", "x-zeta", "CF-RAY"})},
+ 		// with Accept-Encoding: gzip Cloudflare gzips it again: its own
+ 		// Content-Encoding comes last.
+ 		{"a type Render's proxy compresses, gzipped for the client", "GET /gzip HTTP/1.1\r\nAccept-Encoding: gzip",
+-			slices.Concat([]string{"Date", "Content-Type", "Content-Length", "Connection"}, app("cf-cache-status"), sorted, []string{"vary", "X-Render-Origin-Server", "X-Zeta", "Content-Encoding", "CF-RAY"})},
++			slices.Concat([]string{"Date", "Content-Type", "Content-Length", "Connection"}, app("cf-cache-status"), sorted, []string{"vary", "x-render-origin-server", "x-zeta", "Content-Encoding", "CF-RAY"})},
+ 		// a browser's Accept-Encoding takes Render's Brotli as it came: the
+ 		// app's Content-Encoding sits among its fields and cf-cache-status
+ 		// follows them.
+ 		{"a type Render's proxy compresses, to a client that takes Brotli", "GET /gzip HTTP/1.1\r\nAccept-Encoding: gzip, deflate, br, zstd",
+-			slices.Concat([]string{"Date", "Content-Type", "Content-Length", "Connection"}, app("Content-Encoding"), sorted, []string{"vary", "X-Render-Origin-Server", "X-Zeta", "cf-cache-status", "CF-RAY"})},
++			slices.Concat([]string{"Date", "Content-Type", "Content-Length", "Connection"}, app("Content-Encoding"), sorted, []string{"vary", "x-render-origin-server", "x-zeta", "cf-cache-status", "CF-RAY"})},
+ 		{"Brotli refused", "GET /json HTTP/1.1\r\nAccept-Encoding: br;q=0, gzip;q=0",
+-			slices.Concat([]string{"Date", "Content-Type", "Content-Length", "Connection"}, app("cf-cache-status"), sorted, []string{"vary", "X-Render-Origin-Server", "X-Zeta", "CF-RAY"})},
++			slices.Concat([]string{"Date", "Content-Type", "Content-Length", "Connection"}, app("cf-cache-status"), sorted, []string{"vary", "x-render-origin-server", "x-zeta", "CF-RAY"})},
+ 		{"Brotli refused, its weight written long", "GET /json HTTP/1.1\r\nAccept-Encoding: br; Q=0.000",
+-			slices.Concat([]string{"Date", "Content-Type", "Content-Length", "Connection"}, app("cf-cache-status"), sorted, []string{"vary", "X-Render-Origin-Server", "X-Zeta", "CF-RAY"})},
++			slices.Concat([]string{"Date", "Content-Type", "Content-Length", "Connection"}, app("cf-cache-status"), sorted, []string{"vary", "x-render-origin-server", "x-zeta", "CF-RAY"})},
+ 		{"a coding that is not Brotli", "GET /json HTTP/1.1\r\nAccept-Encoding: brotli, zstd",
+-			slices.Concat([]string{"Date", "Content-Type", "Content-Length", "Connection"}, app("cf-cache-status"), sorted, []string{"vary", "X-Render-Origin-Server", "X-Zeta", "CF-RAY"})},
++			slices.Concat([]string{"Date", "Content-Type", "Content-Length", "Connection"}, app("cf-cache-status"), sorted, []string{"vary", "x-render-origin-server", "x-zeta", "CF-RAY"})},
+ 		{"Brotli weighted, in capitals, on a second line", "GET /json HTTP/1.1\r\nAccept-Encoding: gzip;q=0\r\nAccept-Encoding:  BR ;q=0.5",
+-			slices.Concat([]string{"Date", "Content-Type", "Content-Length", "Connection"}, app(), sorted, []string{"vary", "X-Render-Origin-Server", "X-Zeta", "cf-cache-status", "CF-RAY"})},
++			slices.Concat([]string{"Date", "Content-Type", "Content-Length", "Connection"}, app(), sorted, []string{"vary", "x-render-origin-server", "x-zeta", "cf-cache-status", "CF-RAY"})},
+ 		{"a stream", "GET /stream HTTP/1.1",
+-			slices.Concat([]string{"Date", "Content-Type", "Transfer-Encoding", "Connection"}, app("cf-cache-status"), sorted, []string{"vary", "X-Render-Origin-Server", "X-Zeta", "CF-RAY"})},
++			slices.Concat([]string{"Date", "Content-Type", "Transfer-Encoding", "Connection"}, app("cf-cache-status"), sorted, []string{"vary", "x-render-origin-server", "x-zeta", "CF-RAY"})},
+ 		// go-httpbin's /gzip, which the app encodes itself: Cloudflare
+ 		// passes it on as it came to a client that takes gzip, the app's
+ 		// Content-Encoding among its fields, and writes its own vary after
+ 		// them (captured 2026-12-26, bex w8-routine/528).
+ 		{"an answer the app encoded", "GET /app-gzip HTTP/1.1\r\nAccept-Encoding: gzip",
+-			slices.Concat([]string{"Date", "Content-Type", "Content-Length", "Connection"}, app("Content-Encoding"), sorted, []string{"X-Render-Origin-Server", "X-Zeta", "vary", "cf-cache-status", "CF-RAY"})},
++			slices.Concat([]string{"Date", "Content-Type", "Content-Length", "Connection"}, app("Content-Encoding"), sorted, []string{"x-render-origin-server", "x-zeta", "vary", "cf-cache-status", "CF-RAY"})},
+ 		{"an answer the app encoded, to a client that takes Brotli", "GET /app-gzip HTTP/1.1\r\nAccept-Encoding: gzip, deflate, br, zstd",
+-			slices.Concat([]string{"Date", "Content-Type", "Content-Length", "Connection"}, app("Content-Encoding"), sorted, []string{"X-Render-Origin-Server", "X-Zeta", "vary", "cf-cache-status", "CF-RAY"})},
++			slices.Concat([]string{"Date", "Content-Type", "Content-Length", "Connection"}, app("Content-Encoding"), sorted, []string{"x-render-origin-server", "x-zeta", "vary", "cf-cache-status", "CF-RAY"})},
+ 		// and decodes it for a client that names no encoding, as bex's
+ 		// proxy did: cf-cache-status among the app's fields.
+ 		{"an answer the app encoded, decoded", "GET /app-decoded HTTP/1.1",
+-			slices.Concat([]string{"Date", "Content-Type", "Content-Length", "Connection"}, app("cf-cache-status"), sorted, []string{"X-Render-Origin-Server", "X-Zeta", "vary", "CF-RAY"})},
++			slices.Concat([]string{"Date", "Content-Type", "Content-Length", "Connection"}, app("cf-cache-status"), sorted, []string{"x-render-origin-server", "x-zeta", "vary", "CF-RAY"})},
+ 		// The app's Vary: Cloudflare's value follows the app's, a line of
+ 		// its own beside it.
+ 		{"an answer the app encoded, with its own Vary", "GET /app-gzip-vary HTTP/1.1\r\nAccept-Encoding: gzip",
+-			slices.Concat([]string{"Date", "Content-Type", "Content-Length", "Connection"}, app("Content-Encoding"), sorted, []string{"vary", "vary", "X-Render-Origin-Server", "X-Zeta", "cf-cache-status", "CF-RAY"})},
++			slices.Concat([]string{"Date", "Content-Type", "Content-Length", "Connection"}, app("Content-Encoding"), sorted, []string{"vary", "vary", "x-render-origin-server", "x-zeta", "cf-cache-status", "CF-RAY"})},
+ 		{"HTTP/1.0", "GET /json HTTP/1.0",
+-			slices.Concat([]string{"Date", "Content-Type", "Content-Length", "Connection"}, app("cf-cache-status"), sorted, []string{"vary", "X-Render-Origin-Server", "X-Zeta", "CF-RAY"})},
++			slices.Concat([]string{"Date", "Content-Type", "Content-Length", "Connection"}, app("cf-cache-status"), sorted, []string{"vary", "x-render-origin-server", "x-zeta", "CF-RAY"})},
+ 		// Nothing to decode: HEAD, a 204, a type Render's proxy leaves as it is.
+ 		{"HEAD", "HEAD /json HTTP/1.1",
+-			slices.Concat([]string{"Date", "Content-Type", "Content-Length", "Connection"}, app(), sorted, []string{"vary", "X-Render-Origin-Server", "X-Zeta", "cf-cache-status", "CF-RAY"})},
++			slices.Concat([]string{"Date", "Content-Type", "Content-Length", "Connection"}, app(), sorted, []string{"vary", "x-render-origin-server", "x-zeta", "cf-cache-status", "CF-RAY"})},
+ 		{"a 204", "GET /204 HTTP/1.1",
+-			slices.Concat([]string{"Date", "Connection"}, app(), sorted, []string{"vary", "X-Render-Origin-Server", "X-Zeta", "cf-cache-status", "CF-RAY"})},
++			slices.Concat([]string{"Date", "Connection"}, app(), sorted, []string{"vary", "x-render-origin-server", "x-zeta", "cf-cache-status", "CF-RAY"})},
+ 		{"a type Render's proxy does not compress", "GET /png HTTP/1.1",
+-			slices.Concat([]string{"Date", "Content-Type", "Content-Length", "Connection"}, app(), sorted, []string{"X-Render-Origin-Server", "X-Zeta", "cf-cache-status", "CF-RAY"})},
++			slices.Concat([]string{"Date", "Content-Type", "Content-Length", "Connection"}, app(), sorted, []string{"x-render-origin-server", "x-zeta", "cf-cache-status", "CF-RAY"})},
++		// go-httpbin.onrender.com's /response-headers (captured 2026-12-27,
++		// bex w8-routine/538): Cloudflare writes Accept-Ranges, Age,
++		// Cache-Control, Server and Set-Cookie in its own spelling, and the
++		// app's other fields as Render's proxy sends them, in lower case,
++		// whatever case the app wrote.
++		{"the fields Cloudflare spells itself", "GET /fields HTTP/1.1",
++			[]string{"Date", "Content-Type", "Content-Length", "Connection", "a-alpha", "Accept-Ranges", "access-control-allow-origin", "Age", "Cache-Control",
++				"etag", "expires", "location", "rndr-id", "Server", "Set-Cookie", "Set-Cookie", "www-authenticate", "x-api-key", "x-mixed-case", "x-render-origin-server", "x-zeta",
++				"cf-cache-status", "CF-RAY"}},
+ 		// Render's own answer to a host no service owns.
+ 		{"an answer with no Rndr-Id", "GET /own/unknown-host HTTP/1.1",
+-			[]string{"Date", "Content-Type", "Content-Length", "Connection", "X-Content-Type-Options", "X-Render-Routing", "cf-cache-status", "Server", "CF-RAY"}},
++			[]string{"Date", "Content-Type", "Content-Length", "Connection", "x-content-type-options", "x-render-routing", "cf-cache-status", "Server", "CF-RAY"}},
+ 		// A static site's port-80 redirect.
+ 		{"an order the Handler lists", "GET /own/redirect HTTP/1.1",
+ 			[]string{"Date", "Content-Type", "Content-Length", "Connection", "Vary", "Location", "cf-cache-status", "Server", "CF-RAY"}},
+@@ -202,31 +236,48 @@ func TestEdgeWritesHeaderInCloudflaresOrder(t *testing.T) {
+ 		// the origin lists them; a field it does not list by name, and
+ 		// CF-RAY last wherever the list names it.
+ 		{"an order the origin lists", "GET /static/file HTTP/1.1",
+-			[]string{"Date", "Content-Type", "Content-Length", "Connection", "Cache-Control", "Accept-Ranges", "Etag", "Rndr-Id", "Server", "vary", "X-Content-Type-Options", "cf-cache-status", "X-Extra", "CF-RAY"}},
++			[]string{"Date", "Content-Type", "Content-Length", "Connection", "Cache-Control", "Accept-Ranges", "etag", "rndr-id", "Server", "vary", "x-content-type-options", "cf-cache-status", "x-extra", "CF-RAY"}},
++		// vue.onrender.com's /favicon.ico, stored: Cloudflare's cache writes
++		// the copy's Cache-Control as the origin sent it, in lower case,
++		// where it spells a BYPASS answer's, hugo.onrender.com's 404.html
++		// page, as it spells an app's (captured 2026-12-27, bex
++		// w8-routine/538). Age, which it does not list, keeps its spelling.
++		{"a copy Cloudflare's cache holds", "GET /static/stored HTTP/1.1",
++			[]string{"Date", "Content-Type", "Content-Length", "Connection", "cache-control", "Accept-Ranges", "etag", "rndr-id", "Server", "vary", "x-content-type-options", "cf-cache-status", "Age", "x-extra", "CF-RAY"}},
++		{"a copy Cloudflare's cache bypasses", "GET /static/bypass HTTP/1.1",
++			[]string{"Date", "Content-Type", "Content-Length", "Connection", "Cache-Control", "Accept-Ranges", "etag", "rndr-id", "Server", "vary", "x-content-type-options", "cf-cache-status", "x-extra", "CF-RAY"}},
+ 		// vue.onrender.com's route redirect: the site's own answer, with
+ 		// cf-cache-status and Server after its fields.
+ 		{"a site's own answer the origin lists", "GET /static/redirect HTTP/1.1",
+-			[]string{"Date", "Content-Type", "Content-Length", "Connection", "Location", "Rndr-Id", "vary", "cf-cache-status", "Server", "CF-RAY"}},
++			[]string{"Date", "Content-Type", "Content-Length", "Connection", "location", "rndr-id", "vary", "cf-cache-status", "Server", "CF-RAY"}},
+ 		{"an origin's list with names that are not field names", "GET /static/bad-list HTTP/1.1",
+-			[]string{"Date", "Content-Type", "Content-Length", "Connection", "Cache-Control", "Accept-Ranges", "cf-cache-status", "Etag", "Rndr-Id", "Server", "vary", "X-Content-Type-Options", "X-Extra", "CF-RAY"}},
++			[]string{"Date", "Content-Type", "Content-Length", "Connection", "Cache-Control", "Accept-Ranges", "cf-cache-status", "etag", "rndr-id", "Server", "vary", "x-content-type-options", "x-extra", "CF-RAY"}},
+ 		// With no mark, or one naming a field the answer lacks, the origin's
+ 		// list is a field like any other, and the answer reads as an app's.
+ 		{"an origin's list with no mark", "GET /static/unmarked HTTP/1.1",
+-			[]string{"Date", "Content-Type", "Content-Length", "Connection", "Accept-Ranges", "Cache-Control", "cf-cache-status", "Etag", "Rndr-Id", "Server", "vary", "X-Bex-Edge-Order", "X-Bex-Edge-Order", "X-Content-Type-Options", "X-Extra", "CF-RAY"}},
++			[]string{"Date", "Content-Type", "Content-Length", "Connection", "Accept-Ranges", "Cache-Control", "cf-cache-status", "etag", "rndr-id", "Server", "vary", "x-bex-edge-order", "x-bex-edge-order", "x-content-type-options", "x-extra", "CF-RAY"}},
+ 		{"a mark naming no field", "GET /static/absent HTTP/1.1",
+-			[]string{"Date", "Content-Type", "Content-Length", "Connection", "Accept-Ranges", "Cache-Control", "cf-cache-status", "Etag", "Rndr-Id", "Server", "vary", "X-Bex-Edge-Order", "X-Bex-Edge-Order", "X-Content-Type-Options", "X-Extra", "CF-RAY"}},
++			[]string{"Date", "Content-Type", "Content-Length", "Connection", "Accept-Ranges", "Cache-Control", "cf-cache-status", "etag", "rndr-id", "Server", "vary", "x-bex-edge-order", "x-bex-edge-order", "x-content-type-options", "x-extra", "CF-RAY"}},
+ 	} {
+ 		answer, _, _ := edgeReadAll(t, l, addr, edgeRequestLine(row.request, "Connection: close"), 10*time.Second)
+ 		_, header, names, _ := edgeAnswerParts(answer)
+ 		if !slices.Equal(names, row.want) {
+ 			t.Errorf("%s: %q:\n got %q\nwant %q", row.what, row.request, names, row.want)
+ 		}
+-		if header["CF-RAY"] != "0123456789abcdef-FRA" || header["cf-cache-status"] != "DYNAMIC" || header["Connection"] != "close" {
++		status := "DYNAMIC"
++		switch {
++		case strings.Contains(row.request, "/static/stored"):
++			status = "HIT"
++		case strings.Contains(row.request, "/static/bypass"):
++			status = "BYPASS"
++		}
++		if header["CF-RAY"] != "0123456789abcdef-FRA" || header["cf-cache-status"] != status || header["Connection"] != "close" {
+ 			t.Errorf("%s: %q: CF-RAY %q, cf-cache-status %q, Connection %q; want the Handler's values and close", row.what, row.request,
+ 				header["CF-RAY"], header["cf-cache-status"], header["Connection"])
+ 		}
+-		if strings.Contains(answer, "Injected") || strings.Contains(answer, "Edge Order") || strings.Contains(answer, "Edge Encoded") || strings.Contains(answer, "Edge Origin Order") ||
+-			strings.Contains(answer, "X-Bex-Edge-Order") != slices.Contains(row.want, "X-Bex-Edge-Order") {
++		lower := strings.ToLower(answer)
++		if strings.Contains(lower, "injected") || strings.Contains(lower, "edge order") || strings.Contains(lower, "edge encoded") || strings.Contains(lower, "edge origin order") ||
++			strings.Contains(lower, "x-bex-edge-order") != slices.Contains(row.want, "x-bex-edge-order") {
+ 			t.Errorf("%s: %q: %q; want no line of the Handler's order or mark", row.what, row.request, answer)
+ 		}
+ 		if strings.Contains(row.request, "/app-") {
+diff --git a/src/net/http/internal/httpcommon/edgeorder.go b/src/net/http/internal/httpcommon/edgeorder.go
+index 9ea9f177..79427512 100644
+--- a/src/net/http/internal/httpcommon/edgeorder.go
++++ b/src/net/http/internal/httpcommon/edgeorder.go
+@@ -91,6 +91,58 @@ var edgeLead = [...]string{"Date", "Content-Type", "Content-Length", "Transfer-E
+ // Cloudflare its own (bex w8-routine/528).
+ var edgeSpelling = map[string]string{"Cf-Cache-Status": "cf-cache-status", "Cf-Ray": "CF-RAY", "Vary": "vary"}
+ 
++// edgeKnownSpelling are the fields of an answer Render's origin sends that
++// Cloudflare writes in its own spelling, Go's canonical key, wherever they
++// sit. It writes the origin's others as Render's proxy names them, in lower
++// case, whatever case the app wrote (go-httpbin.onrender.com's
++// /response-headers with 70 names, its HEAD, its /gzip and an image; vue
++// and hugo .onrender.com; captured 2026-12-27, bex w8-routine/538).
++// Cache-Control is among them only where Cloudflare's cache neither holds
++// nor fetched the copy (edgeCacheHolds).
++var edgeKnownSpelling = map[string]bool{
++	"Date": true, "Content-Type": true, "Content-Length": true, "Transfer-Encoding": true, "Connection": true,
++	"Server": true, "Set-Cookie": true, "Content-Encoding": true, "Age": true, "Accept-Ranges": true,
++}
++
++// edgeOriginKeys are the keys that mark an answer as one Render's origin
++// sent through Cloudflare, whose field names Render's hosts write in lower
++// case but for the ones Cloudflare spells itself: the Rndr-Id of an answer
++// through Render's proxy, an app's or a static site's, and the
++// X-Render-Routing of one of Render's own, the unknown host's 404 and a
++// suspended service's 503 (bex w8-routine/538). Cloudflare's own answers
++// carry neither.
++var edgeOriginKeys = []string{"Rndr-Id", "X-Render-Routing"}
++
++// edgeCacheHolds reports whether an answer's cf-cache-status says that
++// Cloudflare's cache holds its copy or fetched it to hold: anything but
++// DYNAMIC and BYPASS. Its cache writes such a copy's Cache-Control as the
++// origin sent it, in lower case, and Cloudflare spells it Cache-Control
++// otherwise (vue.onrender.com's EXPIRED and HIT files, hugo.onrender.com's
++// BYPASS 404.html page, go-httpbin.onrender.com's DYNAMIC answer, captured
++// 2026-12-27, bex w8-routine/538).
++func edgeCacheHolds(status []string) bool {
++	if len(status) == 0 {
++		return false
++	}
++	v := textproto.TrimString(status[0])
++	return v != "" && !asciiEqualFold(v, "DYNAMIC") && !asciiEqualFold(v, "BYPASS")
++}
++
++// edgeOriginName is the name Render's hosts write the field key of an answer
++// Render's origin sent under: as edgeSpelling spells it, Cloudflare's
++// spelling for the fields it knows (edgeKnownSpelling, Cache-Control unless
++// its cache holds the copy), and any other in lower case.
++func edgeOriginName(key string, cacheHolds bool) string {
++	if name, ok := edgeSpelling[key]; ok {
++		return name
++	}
++	if edgeKnownSpelling[key] || key == "Cache-Control" && !cacheHolds {
++		return key
++	}
++	name, _ := LowerHeader(key)
++	return name
++}
++
+ // The fields Cloudflare writes after the origin's: an answer through
+ // Render's proxy whose body it decodes, one whose cf-cache-status it writes
+ // late, one it passes on as it came, and any other. The cf-cache-status of
+@@ -115,9 +167,8 @@ var (
+ // them in that order and spelling, then any other field. One whose origin
+ // lists its order (origin, EdgeOriginOrder) gets the fields of edgeLead,
+ // then the origin's in that order, then any other by name in lower case,
+-// and CF-RAY last, each spelled as edgeSpelling spells it (bex
+-// w8-routine/537). Every other answer gets the order Cloudflare gives one it
+-// passes on: the fields of edgeLead,
++// and CF-RAY last (bex w8-routine/537). Every other answer gets the order
++// Cloudflare gives one it passes on: the fields of edgeLead,
+ // then the origin's in the order Render's proxy, a Go server, sends them, by
+ // name in lower case, and last Cloudflare's own. An answer through Render's
+ // proxy, which carries a Rndr-Id, names its Server among the origin's;
+@@ -128,6 +179,12 @@ var (
+ // Cloudflare adds of its own to an answer the app encoded (EdgeOwnVaryKey)
+ // follows them too. Any other answer, Cloudflare's or Render's own, ends with
+ // cf-cache-status and Server. CF-RAY ends every one.
++//
++// An answer Render's origin sent, which carries one of edgeOriginKeys and
++// whose Handler lists no order, reads its fields' names in lower case, as
++// Render's proxy sends them, but for those Cloudflare spells itself
++// (edgeOriginName, bex w8-routine/538); every other answer's read as
++// edgeSpelling spells them, or as Go's canonical key.
+ func EdgeOrder(fields []EdgeField, order, origin []string, transcoded, lateStatus bool) []EdgeField {
+ 	// The rest go by name in lower case, as Render's proxy sends them.
+ 	slices.SortFunc(fields, func(a, b EdgeField) int {
+@@ -143,6 +200,17 @@ func EdgeOrder(fields []EdgeField, order, origin []string, transcoded, lateStatu
+ 		}
+ 		return nil
+ 	}
++	// Each field's name: an answer Render's origin sent reads the origin's
++	// in lower case but for those Cloudflare spells (bex w8-routine/538);
++	// every other, Cloudflare's own, as edgeSpelling spells it.
++	spell := func(key string) string { return cmp.Or(edgeSpelling[key], key) }
++	if len(order) == 0 && slices.ContainsFunc(fields, func(f EdgeField) bool { return slices.Contains(edgeOriginKeys, f.Key) }) {
++		cacheHolds := false
++		if i := slices.IndexFunc(fields, func(f EdgeField) bool { return f.Key == "Cf-Cache-Status" }); i >= 0 {
++			cacheHolds = edgeCacheHolds(fields[i].Values)
++		}
++		spell = func(key string) string { return edgeOriginName(key, cacheHolds) }
++	}
+ 	out := make([]EdgeField, 0, len(fields))
+ 	add := func(name string, vv []string) {
+ 		if vv != nil {
+@@ -167,7 +235,7 @@ func EdgeOrder(fields []EdgeField, order, origin []string, transcoded, lateStatu
+ 		case len(origin) > 0:
+ 			for _, name := range origin {
+ 				if key := textproto.CanonicalMIMEHeaderKey(name); key != "Cf-Ray" {
+-					add(cmp.Or(edgeSpelling[key], key), take(key))
++					add(spell(key), take(key))
+ 				}
+ 			}
+ 			keys = edgeLastOrigin
+@@ -180,12 +248,12 @@ func EdgeOrder(fields []EdgeField, order, origin []string, transcoded, lateStatu
+ 		}
+ 		for _, key := range keys {
+ 			if vv := take(key); vv != nil {
+-				last = append(last, EdgeField{Key: cmp.Or(edgeSpelling[key], key), Values: vv})
++				last = append(last, EdgeField{Key: spell(key), Values: vv})
+ 			}
+ 		}
+ 	}
+ 	for _, f := range fields {
+-		add(cmp.Or(edgeSpelling[f.Key], f.Key), f.Values)
++		add(spell(f.Key), f.Values)
+ 	}
+ 	return append(out, last...)
+ }

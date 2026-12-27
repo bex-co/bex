@@ -176,6 +176,16 @@
 # first, the site's own answers with cf-cache-status and Server last
 # (w8-routine/537).
 #
+# patches/0023-net-http-name-an-answer-s-fields-as-render-s-edge-names-them.patch
+# writes the field names of an HTTP/1.x answer Render's origin sent, an
+# app's or a static site's, which carries a Rndr-Id, or one of Render's own,
+# which carries an X-Render-Routing, as Render's hosts write them: in lower
+# case, as Render's proxy names them whatever case the app wrote, but for
+# those Cloudflare spells itself (Date, Content-Type, the framing,
+# Connection, Server, Set-Cookie, Content-Encoding, Age, Accept-Ranges and
+# CF-RAY), and Cache-Control too unless Cloudflare's cache holds the copy.
+# Cloudflare's own answers keep their spelling (w8-routine/538).
+#
 # traefik-patches/ holds bex's patches to Traefik's own source, for an answer
 # Traefik's handlers write, not Go's server:
 #
