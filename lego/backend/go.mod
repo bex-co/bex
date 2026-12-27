@@ -23,7 +23,7 @@ require (
 	github.com/graphql-go/graphql v0.8.1
 	github.com/jackc/pgerrcode v0.0.0-20220416144525-469b46aa5efa
 	github.com/klauspost/compress v1.20.5
-	github.com/modelcontextprotocol/go-sdk v1.8.0 // held at v1.8.0 until w37/047: v1.9.0 changes bex's MCP wire output (arguments keep their number literals, so an integer sent as 1.0 is refused; typed results stop rounding through float64; uncoded errors answer -32603; SSE streams gain keep-alives)
+	github.com/modelcontextprotocol/go-sdk v1.9.1
 	github.com/opencontainers/go-digest v1.0.0
 	github.com/robfig/cron/v3 v3.0.1
 	github.com/santhosh-tekuri/jsonschema/v6 v6.0.3

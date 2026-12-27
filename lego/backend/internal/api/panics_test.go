@@ -336,7 +336,9 @@ func TestMCPRecoverPanicsAnswersByRequest(t *testing.T) {
 			logged := captureLog(t)
 			reg := prometheus.NewRegistry()
 			NewOriginMetrics(reg)
-			srv := mcp.NewServer(&mcp.Implementation{Name: "test", Version: "0"}, nil)
+			// bex-api's protocol versions: go-sdk v1.9.0's client refuses a ping
+			// on a session it negotiated at 2026-07-28 without sending it.
+			srv := mcp.NewServer(&mcp.Implementation{Name: "test", Version: "0"}, &mcp.ServerOptions{SupportedProtocolVersions: mcpProtocolVersions})
 			mcputil.AddTool(srv, &mcp.Tool{Name: "get_service"}, func(context.Context, *mcp.CallToolRequest, struct{}) (*mcp.CallToolResult, any, error) {
 				return nil, panicsEncoding{}, nil
 			})

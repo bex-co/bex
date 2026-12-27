@@ -486,7 +486,13 @@ func removeOnEverySurface(t *testing.T, svc *Service, ctx context.Context) map[s
 	if err != nil || res.IsError {
 		t.Fatalf("MCP = %+v, %v, want a result", res, err)
 	}
-	answers["MCP"], _ = res.StructuredContent.(map[string]any)
+	// Decoded as REST's body is: go-sdk's client reads its numbers as
+	// json.Number since v1.9.0.
+	var mcpAnswer map[string]any
+	if raw, err := json.Marshal(res.StructuredContent); err != nil || json.Unmarshal(raw, &mcpAnswer) != nil {
+		t.Fatalf("MCP structuredContent = %v (%v), want an object", res.StructuredContent, err)
+	}
+	answers["MCP"] = mcpAnswer
 	return answers
 }
 

@@ -21,6 +21,7 @@ import (
 	"compress/gzip"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -186,8 +187,9 @@ func progressServer() *mcp.Server {
 }
 
 // A call that asks for progress keeps the event stream, so its progress
-// lines (wait_agent_sessions') still arrive before the answer. Any other call
-// is one JSON body, as mcp-go answers a call that sends no notification.
+// lines (wait_agent_sessions') still arrive before the answer, under mcp-go's
+// headers: no X-Accel-Buffering (w37/047). Any other call is one JSON body, as
+// mcp-go answers a call that sends no notification.
 func TestMCPProgressCallKeepsEventStream(t *testing.T) {
 	h := withGzip(mcpStreamableHandler(sync.OnceValue(progressServer), mcpEndpoint{path: "/mcp"}))
 
@@ -196,7 +198,7 @@ func TestMCPProgressCallKeepsEventStream(t *testing.T) {
 	if ct := rec.Header().Get("Content-Type"); ct != "text/event-stream" {
 		t.Fatalf("progress call Content-Type = %q, want text/event-stream", ct)
 	}
-	if rec.Header().Get("Content-Encoding") != "" || !strings.Contains(rec.Header().Get("Cache-Control"), "no-transform") {
+	if rec.Header().Get("Content-Encoding") != "" || !strings.Contains(rec.Header().Get("Cache-Control"), "no-transform") || rec.Header().Values("X-Accel-Buffering") != nil {
 		t.Fatalf("event stream headers changed: %v", rec.Header())
 	}
 	body := rec.Body.String()
@@ -306,6 +308,28 @@ func TestMCPNotificationReturnsEmpty202WithoutGzip(t *testing.T) {
 				t.Fatalf("%s notification body len = %d (%x), want 0", mount.name, rec.Body.Len(), rec.Body.Bytes())
 			}
 		}
+	}
+}
+
+// An error that carries no JSON-RPC code answers -32603, the code mcp-go
+// v1.4.0's handlerError gives a handler's error for Render's server
+// (server/handler_errors.go), with the error's own message. go-sdk v1.8.0
+// answered 0 (w37/047).
+func TestMCPUncodedErrorAnswersInternalError(t *testing.T) {
+	srv := progressServer()
+	srv.AddReceivingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {
+		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+			if method == "tools/call" {
+				return nil, errors.New("the store is unreachable")
+			}
+			return next(ctx, method, req)
+		}
+	})
+	h := mcpStreamableHandler(func() *mcp.Server { return srv }, mcpEndpoint{path: "/mcp"})
+	rec := postMCP(t, h, `{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"tick","arguments":{}}}`, nil)
+	want := `{"jsonrpc":"2.0","id":4,"error":{"code":-32603,"message":"the store is unreachable"}}`
+	if rec.Code != http.StatusOK || rec.Body.String() != want {
+		t.Fatalf("uncoded error = %d %q, want 200 %q", rec.Code, rec.Body.String(), want)
 	}
 }
 

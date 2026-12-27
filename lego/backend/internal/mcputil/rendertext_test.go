@@ -150,8 +150,10 @@ func wireTexts(t *testing.T, res map[string]json.RawMessage) []string {
 // TestRenderTextKeepsEveryDigit: RenderText answers as Render's server does —
 // the once-marshaled JSON as the first text item, any notice after it, and no
 // structuredContent — so a number float64 cannot hold keeps every digit
-// (w4/m158). The typed twin pins the SDK premise that a typed output would
-// round it.
+// (w4/m158). The typed twin pins that the SDK's typed output keeps it too
+// since go-sdk v1.9.0, which re-encodes it as a json.Number rather than a
+// float64 (w37/047), though it still adds the structuredContent Render's
+// server never sends.
 func TestRenderTextKeepsEveryDigit(t *testing.T) {
 	srv := exactServer()
 	res := wireResult(t, callRaw(t, srv, "render_text", `{"sql":"SELECT"}`))
@@ -162,8 +164,8 @@ func TestRenderTextKeepsEveryDigit(t *testing.T) {
 		t.Fatalf("structuredContent = %s, want none", res["structuredContent"])
 	}
 	typed := wireResult(t, callRaw(t, srv, "typed_tool", `{"sql":"SELECT"}`))
-	if strings.Contains(string(typed["structuredContent"]), "9007199254740993") {
-		t.Fatal("typed SDK output kept 2^53+1; the float64 re-encode premise no longer holds")
+	if !strings.Contains(string(typed["structuredContent"]), "9007199254740993") {
+		t.Fatalf("typed SDK output %s rounded 2^53+1; go-sdk v1.9.0 and later keep every digit", typed["structuredContent"])
 	}
 }
 

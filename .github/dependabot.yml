@@ -238,12 +238,6 @@ updates:
       # flags of every usage and help page (w6/324). It moves with the pin
       # (lego/cli/UPSTREAM_RENDER_CLI.md), never ahead of it.
       - dependency-name: "github.com/spf13/pflag"
-      # go-sdk v1.9.0 changes what bex's MCP server accepts and sends (an
-      # integer argument sent as 1.0 is refused, uncoded errors answer -32603),
-      # so lego/backend/go.mod holds it at v1.8.0 until w37/047 adapts bex and
-      # drops this entry.
-      - dependency-name: "github.com/modelcontextprotocol/go-sdk"
-        versions: [">= 1.9.0"]
     groups:
       go:
         patterns:

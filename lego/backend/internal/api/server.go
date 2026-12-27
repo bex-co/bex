@@ -3013,8 +3013,9 @@ func (s *Server) buildMCPServerFor(toolset map[string]struct{}) *mcp.Server {
 	return srv
 }
 
-// mcpNormalizeRenderArguments applies Render-specific pre-validation
-// normalizations to calls targeting tools that share Render's name:
+// mcpNormalizeRenderArguments applies Render's pre-validation normalizations:
+//   - reads every argument number as a float64, on every tool
+//     (mcpArgumentsAsFloat64);
 //   - drops undeclared keys from envVars entries (w5/212; Render's validate.EnvVars
 //     ignores them, whereas approve_blueprint.manualEnvVars is excluded because
 //     Render explicitly refuses unsupported fields, w9/m797);
@@ -3025,6 +3026,10 @@ func (s *Server) buildMCPServerFor(toolset map[string]struct{}) *mcp.Server {
 func mcpNormalizeRenderArguments(next mcp.MethodHandler) mcp.MethodHandler {
 	return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
 		if call, ok := req.(*mcp.CallToolRequest); ok && call.Params != nil {
+			if args, changed := mcpArgumentsAsFloat64(call.Params.Arguments); changed {
+				call = withMCPArguments(call, args)
+				req = call
+			}
 			if args, changed := mcputil.DropUndeclaredEnvVarKeys(call.Params.Name, call.Params.Arguments); changed {
 				req = withMCPArguments(call, args)
 			} else if call.Params.Name == "list_services" && bytes.Contains(call.Params.Arguments, []byte(`"mode"`)) {
@@ -3046,6 +3051,61 @@ func mcpNormalizeRenderArguments(next mcp.MethodHandler) mcp.MethodHandler {
 		}
 		return next(ctx, method, req)
 	}
+}
+
+// mcpArgumentsAsFloat64 re-encodes a tool call's arguments with every number
+// read as a float64, as Render's server reads them: mcp-go decodes
+// params.arguments into a map[string]any. So 1.0 and 1e2 are the integers 1
+// and 100, and an integer past 2^53 is the float64 nearest it. go-sdk v1.8.0
+// read them so too, before validating the input schema; v1.9.0 keeps each
+// literal, which refused {"limit":1.0} for an integer argument (w37/047).
+// Arguments whose numbers all read back as written, and arguments that are
+// not one JSON object, are left as sent.
+func mcpArgumentsAsFloat64(args json.RawMessage) (json.RawMessage, bool) {
+	dec := json.NewDecoder(bytes.NewReader(args))
+	dec.UseNumber()
+	var literal any
+	if dec.Decode(&literal) != nil {
+		return args, false
+	}
+	if _, ok := literal.(map[string]any); !ok || !float64RewritesANumber(literal) {
+		return args, false
+	}
+	// A number past float64's range, or bytes after the object, stay as sent
+	// for the SDK to refuse.
+	var floats any
+	if json.Unmarshal(args, &floats) != nil {
+		return args, false
+	}
+	out, _ := json.Marshal(floats) // re-encoding decoded JSON values cannot fail
+	return out, true
+}
+
+// float64RewritesANumber reports whether some number in v, decoded with
+// UseNumber, is written otherwise once read as a float64.
+func float64RewritesANumber(v any) bool {
+	switch v := v.(type) {
+	case json.Number:
+		f, err := v.Float64()
+		if err != nil {
+			return true
+		}
+		written, _ := json.Marshal(f) // f is finite: Float64 refused ±Inf
+		return string(written) != v.String()
+	case map[string]any:
+		for _, e := range v {
+			if float64RewritesANumber(e) {
+				return true
+			}
+		}
+	case []any:
+		for _, e := range v {
+			if float64RewritesANumber(e) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // mcpArgumentRefusal rewrites the SDK's input schema refusal ("validating

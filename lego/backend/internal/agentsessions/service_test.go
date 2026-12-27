@@ -2104,7 +2104,8 @@ func TestAttachTicketNotReadyDuringProvisioning(t *testing.T) {
 }
 
 // newMCPClient connects a client to svc's MCP server over an in-memory
-// transport, closed at test cleanup.
+// transport, closed at test cleanup. Its tool results read structuredContent
+// as REST's JSON reads in these tests (structuredContentAsFloat64).
 func newMCPClient(t *testing.T, ctx context.Context, svc *Service) *mcp.ClientSession {
 	t.Helper()
 	server := mcp.NewServer(&mcp.Implementation{Name: "agent-session-test", Version: "0"}, nil)
@@ -2113,12 +2114,31 @@ func newMCPClient(t *testing.T, ctx context.Context, svc *Service) *mcp.ClientSe
 	if _, err := server.Connect(ctx, serverT, nil); err != nil {
 		t.Fatal(err)
 	}
-	client, err := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "0"}, nil).Connect(ctx, clientT, nil)
+	c := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "0"}, nil)
+	c.AddSendingMiddleware(structuredContentAsFloat64)
+	client, err := c.Connect(ctx, clientT, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = client.Close() })
 	return client
+}
+
+// structuredContentAsFloat64 decodes a tool result's structuredContent with
+// every number a float64, as encoding/json decodes the REST and GraphQL
+// answers these tests compare it with. go-sdk v1.9.0's client decodes each
+// as a json.Number instead (w37/047); the wire is the same.
+func structuredContentAsFloat64(next mcp.MethodHandler) mcp.MethodHandler {
+	return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+		res, err := next(ctx, method, req)
+		if call, ok := res.(*mcp.CallToolResult); ok && call.StructuredContent != nil {
+			var floats any
+			if raw, mErr := json.Marshal(call.StructuredContent); mErr == nil && json.Unmarshal(raw, &floats) == nil {
+				call.StructuredContent = floats
+			}
+		}
+		return res, err
+	}
 }
 
 func TestRESTGraphQLMCPCreateParity(t *testing.T) {

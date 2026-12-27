@@ -52,10 +52,14 @@ import (
 // of the wait that made Claude Code and OpenCode give up on bex's tools.
 // As JSON, withGzip sends it as about 100 KB.
 //
+// The event stream carries no keep-alive comment: mcp-go writes none on a
+// POST's stream, and render-mcp-server sets no heartbeat (cmd/server.go). The
+// go-sdk writes one after 30 s of quiet since v1.9.0 (w37/047).
+//
 // Each POST asks server for the server, so mounting the handler builds none.
 func mcpStreamableHandler(server func() *mcp.Server, at mcpEndpoint) http.Handler {
 	get := func(*http.Request) *mcp.Server { return server() }
-	stream := mcp.NewStreamableHTTPHandler(get, &mcp.StreamableHTTPOptions{Stateless: true})
+	stream := mcp.NewStreamableHTTPHandler(get, &mcp.StreamableHTTPOptions{Stateless: true, StreamKeepAlive: -1})
 	single := mcp.NewStreamableHTTPHandler(get, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.Method {
@@ -356,6 +360,9 @@ func (w *mcpAnswerWriter) rethrow() {
 // encoding, and a gzip answer from withGzip would then reach a client that
 // never offered gzip. Render's server, mcp-go, sets no Cache-Control on a JSON
 // answer and no-cache on a stream; no MCP client caches either.
+//
+// A stream also drops the X-Accel-Buffering: no that the go-sdk sets since
+// v1.9.0: mcp-go never sends it, and only nginx reads it (w37/047).
 type mcpCacheControlWriter struct{ http.ResponseWriter }
 
 func (w mcpCacheControlWriter) fixHeader() {
@@ -365,6 +372,7 @@ func (w mcpCacheControlWriter) fixHeader() {
 		h.Set("Cache-Control", "no-store")
 	case "text/event-stream":
 		h.Set("Cache-Control", "no-store, no-transform")
+		h.Del("X-Accel-Buffering")
 	}
 }
 
