@@ -1,7 +1,7 @@
 import { useMemo } from "react";
 import { useQuery } from "@apollo/client/react";
 import { useKeptAnswer } from "@/common/hooks/use-last-answer";
-import { PRIMED_FETCH_POLICY } from "@/common/lib/fetch-policy";
+import { listFetchPolicy, type RefreshOption } from "@/common/lib/fetch-policy";
 import { DatabasesDocument } from "@/graphql/definitions";
 import {
   RESOURCE_POLL_INTERVAL_MS,
@@ -32,7 +32,8 @@ export interface UseDatabasesResult {
  */
 export function useDatabases({
   poll = true,
-}: {
+  refresh = false,
+}: RefreshOption & {
   /** Poll for out-of-band changes (default `true`); a secondary reader that
    *  mounts beside a polling one passes `false`, as `useServices` takes it. */
   poll?: boolean;
@@ -44,7 +45,7 @@ export function useDatabases({
       useQuery(DatabasesDocument, {
         variables: { ownerId: currentWorkspaceId },
         skip: !resolved,
-        fetchPolicy: PRIMED_FETCH_POLICY,
+        fetchPolicy: listFetchPolicy(refresh),
         errorPolicy: "none",
         pollInterval: poll ? RESOURCE_POLL_INTERVAL_MS : 0,
         skipPollAttempt: skipPollWhenHidden,
@@ -55,7 +56,8 @@ export function useDatabases({
 
   return {
     databases,
-    loading: !resolved || loading,
+    // A refresh keeps the rows it has: only the first read is loading.
+    loading: !resolved || (loading && data === undefined),
     error,
     stale,
     refetch,

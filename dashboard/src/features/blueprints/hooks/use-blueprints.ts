@@ -9,10 +9,10 @@ import {
   RESOURCE_POLL_INTERVAL_MS,
   skipPollWhenHidden,
 } from "@/common/lib/polling";
-import { PRIMED_FETCH_POLICY } from "@/common/lib/fetch-policy";
+import { listFetchPolicy, type RefreshOption } from "@/common/lib/fetch-policy";
 import { useWorkspace } from "@/features/workspaces/context/hooks";
 
-export interface UseBlueprintsOptions {
+export interface UseBlueprintsOptions extends RefreshOption {
   /**
    * Poll for out-of-band changes (default `true`). Pass `false` on a secondary
    * consumer (like the topbar breadcrumb) mounted outside the list page so it
@@ -36,6 +36,7 @@ export interface UseBlueprintsResult {
 export function useBlueprints({
   poll = true,
   enabled = true,
+  refresh = false,
 }: UseBlueprintsOptions = {}): UseBlueprintsResult {
   const { currentWorkspaceId } = useWorkspace();
   const resolved = currentWorkspaceId != null;
@@ -45,7 +46,7 @@ export function useBlueprints({
       skip: !resolved || !enabled,
       // Read the route loader's warm cache on mount (w9/m68); freshness comes from
       // the poll below and the loader's network-only fetch on every entry.
-      fetchPolicy: PRIMED_FETCH_POLICY,
+      fetchPolicy: listFetchPolicy(refresh),
       errorPolicy: "none",
       pollInterval: poll ? RESOURCE_POLL_INTERVAL_MS : 0,
       skipPollAttempt: skipPollWhenHidden,
@@ -57,5 +58,11 @@ export function useBlueprints({
     [data],
   );
 
-  return { blueprints, loading: !resolved || loading, error, refetch };
+  return {
+    blueprints,
+    // A refresh keeps the rows it has: only the first read is loading.
+    loading: !resolved || (loading && data === undefined),
+    error,
+    refetch,
+  };
 }

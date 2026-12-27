@@ -92,7 +92,10 @@ vi.mock("@/features/services/hooks/use-cached-service-type", () => ({
 
 vi.mock("@/features/services/hooks/use-services", () => ({
   useServices: () => ({
-    services: mocks.services as ServiceView[],
+    services: mocks.services.map((row) => ({
+      phase: "Running",
+      ...row,
+    })) as ServiceView[],
     loading: false,
     error: undefined,
     refetch: vi.fn(async () => []),
@@ -117,9 +120,16 @@ vi.mock("@/features/environments/hooks/use-environments", () => ({
   }),
 }));
 
+vi.mock("@/features/environments/hooks/use-workspace-placement", () => ({
+  useWorkspacePlacement: () => ({
+    placement: { projects: mocks.projects, environments: mocks.environments },
+    error: undefined,
+  }),
+}));
+
 vi.mock("@/features/databases/hooks/use-databases", () => ({
   useDatabases: () => ({
-    databases: [{ id: "dpg-main", name: "primary-db" }],
+    databases: [{ id: "dpg-main", name: "primary-db", status: "available" }],
     loading: false,
     error: undefined,
   }),
@@ -127,7 +137,9 @@ vi.mock("@/features/databases/hooks/use-databases", () => ({
 
 vi.mock("@/features/keyvalue/hooks/use-key-values", () => ({
   useKeyValues: () => ({
-    keyValues: [{ id: "red-cache", name: "session-cache" }],
+    keyValues: [
+      { id: "red-cache", name: "session-cache", status: "available" },
+    ],
     loading: false,
     error: undefined,
   }),
@@ -425,6 +437,25 @@ describe("dashboard topbar navigation", () => {
 
     await user.click(screen.getByText("storefront-api"));
     expect(router.state.location.pathname).toBe("/services/srv-api");
+  });
+
+  // w39/m8: the result is the router's own link. An `onSelect` beside it would
+  // navigate a second time.
+  it.each(["click", "Enter"])("navigates once on a plain %s", async (how) => {
+    const user = userEvent.setup();
+    const router = buildRouter("/", GlobalSearch);
+    render(<RouterProvider router={router} />);
+    await screen.findByRole("button", { name: "Search" });
+    fireEvent.keyDown(document, { key: "k", metaKey: true });
+    await user.type(await screen.findByRole("combobox"), "storefront-api");
+    const navigate = vi.spyOn(router, "navigate");
+    const row = await screen.findByRole("option", {
+      name: /^storefront-api Web Service Storefront \/ Production/,
+    });
+    await (how === "click" ? user.click(row) : user.keyboard("{Enter}"));
+    expect(router.state.location.pathname).toBe("/services/srv-api");
+    expect(navigate).toHaveBeenCalledOnce();
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
 
   // w6/m50: cmdk's bundled fuzzy scorer treated a subsequence match against a

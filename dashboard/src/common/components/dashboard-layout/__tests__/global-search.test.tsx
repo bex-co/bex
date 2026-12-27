@@ -20,8 +20,11 @@ vi.mock("sonner", () => ({ toast: { error: toastError } }));
 // a loaded CI host the default 1s wait for it to appear was flaky; every wait
 // here is for that mount, never a negative-timing assertion.
 configure({ asyncUtilTimeout: 8000 });
-vi.mock("@tanstack/react-router", () => ({
-  useNavigate: () => navigate,
+vi.mock("@tanstack/react-router", async () => ({
+  Link: (await import("@/test/mocks/navigating-link")).linkThrough(navigate),
+}));
+vi.mock("@/features/environments/hooks/use-workspace-placement", () => ({
+  useWorkspacePlacement: () => ({ placement: null, error: undefined }),
 }));
 vi.mock("@/features/services/hooks/use-services", () => ({
   useServices: () => ({ services: [], loading: false }),
@@ -130,6 +133,28 @@ describe("GlobalSearch when its dialog will not load", () => {
 });
 
 describe("GlobalSearch close/reopen", () => {
+  it("stays open with its query after a Ctrl-click, and Escape still returns focus (w39/m8)", async () => {
+    render(<GlobalSearch />);
+    const button = screen.getByRole("button", { name: "Search" });
+    fireEvent.click(button);
+    await screen.findByRole("combobox");
+    const input = type("a254-search");
+    // The browser opens the tab; jsdom would only log that it cannot.
+    const leave = vi.fn((event: Event) => event.preventDefault());
+    window.addEventListener("click", leave);
+    fireEvent.click(screen.getByRole("option", { name: /qa-a254-search-雪/ }), {
+      ctrlKey: true,
+    });
+    window.removeEventListener("click", leave);
+    expect(leave).toHaveBeenCalledOnce();
+    expect(navigate).not.toHaveBeenCalled();
+    expect(input).toHaveValue("a254-search");
+
+    fireEvent.keyDown(input, { key: "Escape" });
+    await waitClosed();
+    await waitFor(() => expect(button).toHaveFocus());
+  });
+
   it("starts empty after a project is selected by click", async () => {
     render(<GlobalSearch />);
     await openWithKeyboard();

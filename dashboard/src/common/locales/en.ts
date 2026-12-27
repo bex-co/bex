@@ -230,6 +230,24 @@ const enCommon: Record<string, TranslationEntry> = {
     description:
       "Button under a topbar search heading that lists only its best matches; {kind} is the heading in lower case, as in 'Show all 73 environment groups'",
   },
+  "common.topbarSearchUngrouped": {
+    message: "Ungrouped services",
+    description:
+      "Where a service or datastore in no project lives, in a topbar search result",
+  },
+  "common.topbarSearchNever": {
+    message: "Never",
+    description:
+      "When a project with no services last changed, in a topbar search result",
+  },
+  "common.topbarSearchServiceCount_one": {
+    message: "{count} service",
+    description: "How much a project holds, in a topbar search result (one)",
+  },
+  "common.topbarSearchServiceCount_other": {
+    message: "{count} services",
+    description: "How much a project holds, in a topbar search result",
+  },
   "common.topbarNew": {
     message: "New",
     description: "Persistent topbar menu for creating a resource",

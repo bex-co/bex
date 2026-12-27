@@ -18,6 +18,7 @@ export function PlainLink({
   search: _search,
   preload: _preload,
   replace: _replace,
+  activeOptions: _activeOptions,
   state: _state,
   ...anchor
 }: {
@@ -27,6 +28,7 @@ export function PlainLink({
   search?: unknown;
   preload?: unknown;
   replace?: boolean;
+  activeOptions?: unknown;
   state?: unknown;
   children?: ReactNode;
 } & Omit<AnchorHTMLAttributes<HTMLAnchorElement>, "href">) {

@@ -7,14 +7,15 @@ import { GlobalSearchDialog } from "../global-search-dialog";
 import { NAV_GROUPS, visibleNavGroups } from "../dashboard-nav";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
 import { codedGraphQLError } from "@/test/mocks/apollo";
+import { a11yViolations } from "@/test/axe";
 import { mockCapabilities } from "@/test/mocks/capabilities";
 
 // The dialog resolves resources through six feature hooks + the router; mock
 // them so the test drives only the service-result rendering. Only services are
 // populated (with distinct types); the other kinds stay empty.
 const navigate = vi.hoisted(() => vi.fn());
-vi.mock("@tanstack/react-router", () => ({
-  useNavigate: () => navigate,
+vi.mock("@tanstack/react-router", async () => ({
+  Link: (await import("@/test/mocks/navigating-link")).linkThrough(navigate),
 }));
 // The caller's role as the capability check last answered (null: unknown).
 const role = vi.hoisted(() => ({ admin: true as boolean | null }));
@@ -66,7 +67,10 @@ vi.mock("@/features/services/hooks/use-services", () => ({
   useServices: (options?: unknown) => {
     pollOptions.set("useServices", options);
     return {
-      services: lists.services.rows,
+      services: lists.services.rows.map((row) => ({
+        phase: "Running",
+        ...row,
+      })),
       loading: lists.services.loading,
       error: lists.services.error,
     };
@@ -76,7 +80,10 @@ vi.mock("@/features/databases/hooks/use-databases", () => ({
   useDatabases: (options?: unknown) => {
     pollOptions.set("useDatabases", options);
     return {
-      databases: lists.databases.rows,
+      databases: lists.databases.rows.map((row) => ({
+        status: "available",
+        ...row,
+      })),
       loading: lists.databases.loading,
       error: lists.databases.error,
     };
@@ -86,7 +93,10 @@ vi.mock("@/features/keyvalue/hooks/use-key-values", () => ({
   useKeyValues: (options?: unknown) => {
     pollOptions.set("useKeyValues", options);
     return {
-      keyValues: lists.keyValues.rows,
+      keyValues: lists.keyValues.rows.map((row) => ({
+        status: "available",
+        ...row,
+      })),
       loading: lists.keyValues.loading,
       error: lists.keyValues.error,
     };
@@ -130,6 +140,15 @@ vi.mock("@/features/build-sources/hooks/use-build-sources-list", () => ({
   }),
 }));
 
+// Where each resource is; null until it is read.
+const where = vi.hoisted(() => ({ placement: null as object | null }));
+vi.mock("@/features/environments/hooks/use-workspace-placement", () => ({
+  useWorkspacePlacement: () => ({
+    placement: where.placement,
+    error: undefined,
+  }),
+}));
+
 // The sidebar's feature gates, mutable per test (w21/031). `router` is what
 // useRouterNavAvailable answers: the flag AND the companion-service probe
 // (w21/042), which has its own test.
@@ -151,6 +170,7 @@ beforeEach(() => {
   navigate.mockReset();
   pollOptions.clear();
   role.admin = true;
+  where.placement = null;
   flags.agents = true;
   flags.router = true;
   for (const list of Object.values(lists)) {
@@ -180,17 +200,17 @@ describe("GlobalSearchDialog", () => {
     expect(document.querySelector(".lucide-globe-2")).toBeNull();
   });
 
-  // w36/m1148: opening the palette starts no background poll; each list is
-  // read once beside the page's own polling readers.
+  // w36/m1148: opening the palette starts no background poll. Each list is read
+  // once more as it opens (w39/m8); the projects come with their placement.
   it("reads every resource list without polling", () => {
     render(<GlobalSearchDialog open onOpenChange={vi.fn()} />);
     expect(Object.fromEntries(pollOptions)).toEqual({
-      useServices: { poll: false },
-      useDatabases: { poll: false },
-      useKeyValues: { poll: false },
+      useServices: { poll: false, refresh: true },
+      useDatabases: { poll: false, refresh: true },
+      useKeyValues: { poll: false, refresh: true },
       useProjects: { poll: false },
-      useEnvGroups: { poll: false },
-      useBlueprints: { poll: false },
+      useEnvGroups: { poll: false, refresh: true },
+      useBlueprints: { poll: false, refresh: true },
     });
   });
 
@@ -493,19 +513,26 @@ describe("GlobalSearchDialog", () => {
       ["environment variables", "https://bex.co/docs/platform/secrets"],
       ["custom domain", "https://bex.co/docs/platform/custom-domains"],
       ["mcp", "https://bex.co/docs/mcp-server"],
-    ])("opens the docs for %s in a new tab", (query, href) => {
-      const open = vi.spyOn(window, "open").mockReturnValue(null);
-      render(<GlobalSearchDialog open onOpenChange={vi.fn()} />);
+    ])("opens the docs for %s in a new tab, over the search", (query, href) => {
+      const onOpenChange = vi.fn();
+      render(<GlobalSearchDialog open onOpenChange={onOpenChange} />);
       const input = typeQuery(query);
       const docs = screen
         .getAllByRole("option")
         .findIndex((o) => o.querySelector(".lucide-book-open"));
       for (let i = 0; i < docs; i++)
         fireEvent.keyDown(input, { key: "ArrowDown" });
+      const link = screen.getAllByRole("option")[docs];
+      expect(link).toHaveAttribute("href", href);
+      expect(link).toHaveAttribute("target", "_blank");
+      const clicked = vi.fn((event: MouseEvent) => event.preventDefault());
+      link.addEventListener("click", clicked);
       enter(input);
-      expect(open).toHaveBeenCalledWith(href, "_blank", "noopener,noreferrer");
+      expect(clicked).toHaveBeenCalledOnce();
       expect(navigate).not.toHaveBeenCalled();
-      open.mockRestore();
+      // As on Render: the page it opened is in another tab.
+      expect(onOpenChange).not.toHaveBeenCalled();
+      expect(input).toHaveValue(query);
     });
 
     it("matches Render's keywords: 'token' finds the three credentials", () => {
@@ -799,6 +826,229 @@ describe("GlobalSearchDialog", () => {
       expect(optionNames()).toHaveLength(51);
       expect(navigate).not.toHaveBeenCalled();
       expect(onOpenChange).not.toHaveBeenCalled();
+    });
+  });
+
+  // w39/m8: a result is a link, so it opens in a new tab as any link does.
+  describe("a result is a link (w39/m8)", () => {
+    /** Clicks on the row, kept from jsdom, which cannot open a tab. */
+    function rowClicks(name: RegExp) {
+      const row = screen.getByRole("option", { name });
+      const clicks: MouseEvent[] = [];
+      window.addEventListener(
+        "click",
+        (event) => {
+          clicks.push(event);
+          event.preventDefault();
+        },
+        { once: true },
+      );
+      return { row, clicks };
+    }
+
+    it.each([{ ctrlKey: true }, { metaKey: true }, { shiftKey: true }])(
+      "leaves the search and its query in place for a click with %o",
+      (modifier) => {
+        const onOpenChange = vi.fn();
+        render(<GlobalSearchDialog open onOpenChange={onOpenChange} />);
+        const input = typeQuery("web-app");
+        const { row, clicks } = rowClicks(/^web-app/);
+        expect(row).toHaveAttribute("href", "/services/srv-web");
+        // Not prevented, the press would take focus from the field.
+        expect(fireEvent.mouseDown(row, modifier)).toBe(false);
+        fireEvent.click(row, modifier);
+        expect(clicks).toHaveLength(1);
+        expect(navigate).not.toHaveBeenCalled();
+        expect(onOpenChange).not.toHaveBeenCalled();
+        expect(input).toHaveValue("web-app");
+      },
+    );
+
+    it.each([{ ctrlKey: true }, { metaKey: true }])(
+      "clicks the highlighted result with the same modifier on Enter with %o",
+      (modifier) => {
+        const onOpenChange = vi.fn();
+        render(<GlobalSearchDialog open onOpenChange={onOpenChange} />);
+        const input = typeQuery("web-app");
+        const { row, clicks } = rowClicks(/^web-app/);
+        fireEvent.keyDown(input, { key: "Enter", ...modifier });
+        expect(clicks).toHaveLength(1);
+        expect(clicks[0].target).toBe(row);
+        expect(clicks[0]).toMatchObject(modifier);
+        expect(navigate).not.toHaveBeenCalled();
+        expect(onOpenChange).not.toHaveBeenCalled();
+        expect(input).toHaveValue("web-app");
+      },
+    );
+
+    it.each([{ isComposing: true }, { keyCode: 229 }])(
+      "does nothing on the Enter that ends an input method's composition (%o)",
+      (composing) => {
+        const onOpenChange = vi.fn();
+        render(<GlobalSearchDialog open onOpenChange={onOpenChange} />);
+        const input = typeQuery("web-app");
+        fireEvent.keyDown(input, { key: "Enter", ...composing });
+        expect(navigate).not.toHaveBeenCalled();
+        expect(onOpenChange).not.toHaveBeenCalled();
+      },
+    );
+
+    it("opens a static site at its own address, without a bounce", () => {
+      lists.services.rows = [
+        { id: "srv-s", name: "docs-site", type: "static_site" },
+      ];
+      render(<GlobalSearchDialog open onOpenChange={vi.fn()} />);
+      expect(
+        screen.getByRole("option", { name: /^docs-site/ }),
+      ).toHaveAttribute("href", "/static/srv-s");
+    });
+  });
+
+  // w39/m8: what each kind's row shows, from Render's dashboard bundle.
+  describe("shows where a result lives, when it changed and its status (w39/m8)", () => {
+    const ago = (days: number) =>
+      new Date(Date.now() - days * 86_400_000 - 60_000).toISOString();
+    const environment = (id: string, name: string, serviceIds: string[]) => ({
+      id,
+      name,
+      projectId: "prj-1",
+      serviceIds,
+      databaseIds: [] as string[],
+      keyValueIds: [] as string[],
+      envGroupIds: [] as string[],
+    });
+    const PROJECT = {
+      id: "prj-1",
+      name: "shop",
+      serviceIds: ["srv-1", "srv-2"],
+      databaseIds: ["dpg-1"],
+      keyValueIds: [],
+    };
+    const names = (query: string) => {
+      typeQuery(query);
+      return screen
+        .getAllByRole("option")
+        .map((o) => (o.textContent ?? "").replace(/\s+/g, " ").trim());
+    };
+
+    beforeEach(() => {
+      lists.services.rows = [
+        {
+          id: "srv-1",
+          name: "api",
+          type: "web_service",
+          phase: "Running",
+          updatedAt: ago(1),
+          lastDeployedAt: ago(3),
+        },
+        {
+          id: "srv-2",
+          name: "api",
+          type: "web_service",
+          suspended: true,
+          updatedAt: ago(5),
+        },
+        { id: "srv-3", name: "api-loose", type: "cron_job", phase: "Running" },
+      ];
+      lists.databases.rows = [
+        { id: "dpg-1", name: "orders", status: "available", updatedAt: ago(2) },
+      ];
+      lists.keyValues.rows = [
+        { id: "red-1", name: "cache", status: "creating", updatedAt: ago(4) },
+      ];
+      lists.projects.rows = [
+        PROJECT,
+        {
+          ...PROJECT,
+          id: "prj-2",
+          name: "bare",
+          serviceIds: [],
+          databaseIds: [],
+        },
+      ];
+      lists.envGroups.rows = [
+        { id: "evg-1", name: "secrets-in", updatedAt: ago(6) },
+        { id: "evg-2", name: "secrets-out", updatedAt: ago(7) },
+      ];
+      lists.blueprints.rows = [
+        { id: "exs-1", name: "stack", status: "in_sync", lastSync: ago(8) },
+      ];
+      lists.buildSources.rows = [
+        {
+          id: "bds-1",
+          name: "builder-in",
+          projectId: "prj-1",
+          updatedAt: ago(9),
+        },
+        {
+          id: "bds-2",
+          name: "builder-out",
+          projectId: null,
+          updatedAt: ago(9),
+        },
+      ];
+      where.placement = {
+        projects: [PROJECT],
+        environments: [
+          {
+            ...environment("evm-1", "Production", ["srv-1"]),
+            databaseIds: ["dpg-1"],
+            envGroupIds: ["evg-1"],
+          },
+          environment("evm-2", "Staging", ["srv-2"]),
+        ],
+      };
+    });
+
+    it("tells two services of one name apart, a suspended one included", () => {
+      render(<GlobalSearchDialog open onOpenChange={vi.fn()} />);
+      const rows = names("api").filter((n) => n.startsWith("api"));
+      expect(rows[0]).toBe("api Web Service shop / Production 3d Running");
+      expect(rows[1]).toBe("api Web Service shop / Staging 5d Suspended");
+      expect(rows[2]).toMatch(/^api-loose Cron Job Ungrouped services /);
+    });
+
+    it.each([
+      ["orders", ["orders Database shop / Production 2d Available"]],
+      ["cache", ["cache Key Value Ungrouped services 4d Creating"]],
+      [
+        "secrets-",
+        [
+          "secrets-in Environment Group shop / Production 6d",
+          "secrets-out Environment Group — 7d",
+        ],
+      ],
+      [
+        "builder-",
+        ["builder-in Build Source shop 9d", "builder-out Build Source — 9d"],
+      ],
+      ["exs-1", ["stack Blueprint 8d In Sync"]],
+      ["prj-1", ["shop Project 3 services 2d All resources running"]],
+      ["prj-2", ["bare Project 0 services Never No resources yet"]],
+    ])("%s", (query, rows) => {
+      render(<GlobalSearchDialog open onOpenChange={vi.fn()} />);
+      expect(names(query)).toEqual(rows);
+    });
+
+    it("shows no place while it is unread, rather than Ungrouped services", () => {
+      where.placement = null;
+      render(<GlobalSearchDialog open onOpenChange={vi.fn()} />);
+      expect(names("orders")).toEqual(["orders Database 2d Available"]);
+      expect(names("builder-in")).toEqual(["builder-in Build Source 9d"]);
+      expect(screen.queryByText("Ungrouped services")).toBeNull();
+    });
+
+    it("claims no status for a project while a list of its members is unread", () => {
+      lists.databases.rows = [];
+      lists.databases.error = new Error("Failed to fetch");
+      render(<GlobalSearchDialog open onOpenChange={vi.fn()} />);
+      expect(names("prj-1")).toEqual(["shop Project 3 services 3d"]);
+    });
+
+    it("has no accessibility violation", async () => {
+      render(<GlobalSearchDialog open onOpenChange={vi.fn()} />);
+      typeQuery("a");
+      expect(await a11yViolations(document.body)).toEqual([]);
     });
   });
 });

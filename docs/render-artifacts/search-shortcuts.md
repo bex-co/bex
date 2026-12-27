@@ -52,6 +52,23 @@ Read without signing in on 2026-12-26 from the entry chunk `index-D8BgFBVb.js` a
 - **Order.** Each heading is sorted by when its rows last changed, newest first, and by nothing else, so an exact name does not lead. That time is the last deploy (or else the last update) of a service, the last update of a database, Key Value instance, environment group or build source, the last sync of a Blueprint, and the newest such time among a project's services and datastores.
 - **Limits.** A heading keeps its 50 best matches. An exact name keeps its score; when every other match starts with the query they tie and the newest wins; otherwise the score decides, then the time. A ghost button under the heading reads "Show all 73 environment groups" and expands it for the current query. A type that no name matched is cut to its newest 8, without a button. Shortcuts is such a type.
 
+### A result's row
+
+Read on 2026-12-26 from the same entry chunk (w39/m8). Find the code by `Ungrouped services`, `data-global-search-result` and `batchedStatuses`.
+
+| Kind | Place | Time | Status |
+| --- | --- | --- | --- |
+| Service, cron job, Postgres, Key Value | project / environment, else "Ungrouped services" | a service's last deploy, or else its last update; a datastore's last update | its own |
+| Environment group | project / environment, else "—" | last update | none |
+| Build source | project, else "—" | last update | none |
+| Blueprint | none | last sync | its own |
+| Project, environment | "3 services", datastores counted | its newest member's, "Never" with none | rolled up from its members |
+| Shortcut | its description | none | none |
+
+- **Layout.** Icon, name, place, time and status on one line. On a small screen, two lines: name and status, then place and a short time.
+- **Link.** An option holds a link. A plain click clears the query and closes the search. A click with Ctrl or Cmd, and a docs shortcut, which opens a new tab, do neither. Enter clicks the selected link with the same Ctrl or Cmd.
+- **Freshness.** A status is read when its row first becomes visible, unless the resource is suspended. Nothing polls.
+
 ## What bex answers
 
 bex's search palette (`dashboard/src/common/components/dashboard-layout/global-search-dialog.tsx`) lists its pages under **Shortcuts**: the sidebar's destinations plus Workspace Settings and Account Settings. Render's shortcuts join that group (`search-shortcuts.ts`), with Render's keywords and matching rule:
@@ -65,13 +82,21 @@ Names and descriptions are in every dashboard locale. Render's keywords stay Eng
 
 ### Resources in bex
 
-bex follows the rules above since w39/m7 (`search-matching.ts` beside the dialog). It has no heading for Environments, Webhooks or Sandbox Groups yet (w39/m9), and Workflows is a non-goal. A row does not yet show where the resource lives, when it last changed or its status, and is not a link (w39/m8). bex adds what Render's search lacks:
+bex follows the rules above since w39/m7 (`search-matching.ts` beside the dialog). It has no heading for Environments, Webhooks or Sandbox Groups yet (w39/m9), and Workflows is a non-goal. bex adds what Render's search lacks:
 
 - **Part of an id** finds its resource (w6/m50), as a literal match: a few letters scattered over a random id match nearly every one.
 - **A renamed service's original name and slug** find it (w4/147). Each name is scored alone, and the best score counts.
 - **A build source's repository, branch and image** find it (w2/m613), as literal matches.
 - **The kind a row shows** finds it in the user's language, by any part of the word (w4/342), beside Render's English words.
 - **An empty query** lists every page and resource under the same headings and limits, where Render shows recent searches or a picture (w39/003).
+
+Since w39/m8 a row shows the place, time and status in the table above (`search-result-item.tsx`), stacks at 768px and below, and opens as a link the way Render's does. What differs:
+
+- **The link is the option itself.** A link inside an option is a control inside a control, which axe reports (`nested-interactive`).
+- **The lists are read again as the search opens,** each once, over the cached rows. bex's lists carry the statuses, so there is no read per visible row. A place that is not read yet stays blank.
+- **The kind is a column too** ("Web Service"), which Render leaves to the icon.
+- **A project's status** is the line its Overview card shows ("All resources running", "2 resources need attention").
+- **The time is short** ("3d") at every width, as in bex's tables.
 
 ## Omissions
 

@@ -1,7 +1,5 @@
 import { Link } from "@tanstack/react-router";
-import { CheckCircle2, Loader2, XCircle } from "lucide-react";
-import { useTranslations } from "@/common/hooks/use-translations";
-import { classifyResourceHealth } from "@/features/projects/lib/resource-health";
+import { ProjectHealth } from "@/features/projects/components/project-health";
 import type { ResourceRow } from "@/features/projects/types";
 
 export interface ProjectCardProps {
@@ -17,11 +15,6 @@ export interface ProjectCardProps {
  * page, `/project/$projectId`.
  */
 export function ProjectCard({ id, name, rows }: ProjectCardProps) {
-  const { t } = useTranslations();
-  const health = rows.map(classifyResourceHealth);
-  const attention = health.filter((status) => status === "attention").length;
-  const converging = health.filter((status) => status === "converging").length;
-
   return (
     <Link
       to="/project/$projectId"
@@ -29,26 +22,7 @@ export function ProjectCard({ id, name, rows }: ProjectCardProps) {
       className="flex flex-col gap-3 rounded-xl border p-5 transition-colors hover:bg-accent/50"
     >
       <span className="font-semibold">{name}</span>
-      {rows.length === 0 ? (
-        <span className="text-sm text-muted-foreground">
-          {t("projects.cardEmpty")}
-        </span>
-      ) : attention > 0 ? (
-        <span className="flex items-center gap-1.5 text-sm text-destructive">
-          <XCircle className="size-4" />
-          {t("projects.cardUnhealthy", { count: attention })}
-        </span>
-      ) : converging > 0 ? (
-        <span className="flex items-center gap-1.5 text-sm text-muted-foreground">
-          <Loader2 className="size-4 animate-spin" />
-          {t("projects.cardInProgress", { count: converging })}
-        </span>
-      ) : (
-        <span className="flex items-center gap-1.5 text-sm text-emerald-700 dark:text-emerald-400">
-          <CheckCircle2 className="size-4" />
-          {t("projects.cardHealthy")}
-        </span>
-      )}
+      <ProjectHealth rows={rows} className="text-sm" />
     </Link>
   );
 }

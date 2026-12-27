@@ -245,7 +245,7 @@ const STATUS: Status[] = [
   {
     name: "project card health line",
     file: {
-      path: "src/features/projects/components/project-card.tsx",
+      path: "src/features/projects/components/project-health.tsx",
       contains: ["text-emerald-700 dark:text-emerald-400"],
     },
     light: { fg: "emerald-700" },

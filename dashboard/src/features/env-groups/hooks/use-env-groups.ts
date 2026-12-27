@@ -10,7 +10,7 @@ import {
   RESOURCE_POLL_INTERVAL_MS,
   skipPollWhenHidden,
 } from "@/common/lib/polling";
-import { PRIMED_FETCH_POLICY } from "@/common/lib/fetch-policy";
+import { listFetchPolicy, type RefreshOption } from "@/common/lib/fetch-policy";
 import { useWorkspace } from "@/features/workspaces/context/hooks";
 import type { EnvGroupView } from "@/features/env-groups/types";
 import type { EnvVarKey, SecretFileName } from "@/features/services/types";
@@ -73,14 +73,15 @@ export interface UseEnvGroupsResult {
  */
 export function useEnvGroups({
   poll = true,
-}: { poll?: boolean } = {}): UseEnvGroupsResult {
+  refresh = false,
+}: { poll?: boolean } & RefreshOption = {}): UseEnvGroupsResult {
   const { currentWorkspaceId } = useWorkspace();
   const resolved = currentWorkspaceId != null;
   const { data, loading, error, stale, refetch } = useKeptAnswer(
     useQuery(EnvGroupsDocument, {
       variables: { ownerId: currentWorkspaceId },
       skip: !resolved,
-      fetchPolicy: PRIMED_FETCH_POLICY,
+      fetchPolicy: listFetchPolicy(refresh),
       errorPolicy: "none",
       pollInterval: poll ? RESOURCE_POLL_INTERVAL_MS : 0,
       skipPollAttempt: skipPollWhenHidden,

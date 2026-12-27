@@ -1,18 +1,18 @@
 # w39 · m8 — A search result is a link that shows where it lives, when it last changed and its status
 
-**Worker:** worker39 **Goal:** people can tell same-named resources apart in search and open several in new tabs. **Status:** todo
+**Worker:** worker39 **Goal:** people can tell same-named resources apart in search and open several in new tabs. **Status:** todo (t001–t007 done)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | Every result is a real link | 20m | — |
-| [t002](t002.md) | Ctrl/Cmd-Enter opens the highlighted result in a new tab | 10m | t001 |
-| [t003](t003.md) | Show placement, time and status, fresh each time search opens | 25m | t001 |
-| [t004](t004.md) | Fit the columns on a desktop and a phone | 10m | t003 |
-| [t005](t005.md) | Render parity | 5m | t001, t002, t003, t004 |
-| [t006](t006.md) | Simplify | 5m | t005 |
-| [t007](t007.md) | Test coverage | 20m | t005 |
+| [t001](done/t001.md) | Every result is a real link — **DONE** | 20m | — |
+| [t002](done/t002.md) | Ctrl/Cmd-Enter opens the highlighted result in a new tab — **DONE** | 10m | t001 |
+| [t003](done/t003.md) | Show placement, time and status, fresh each time search opens — **DONE** | 25m | t001 |
+| [t004](done/t004.md) | Fit the columns on a desktop and a phone — **DONE** | 10m | t003 |
+| [t005](done/t005.md) | Render parity — **DONE** | 5m | t001, t002, t003, t004 |
+| [t006](done/t006.md) | Simplify — **DONE** | 5m | t005 |
+| [t007](done/t007.md) | Test coverage — **DONE** | 20m | t005 |
 | [t008](t008.md) | Closeout | 5m | t006, t007 |
 
 What Render shows per kind (about 1636672-1642091):
@@ -36,6 +36,24 @@ Render reads a row's status once when the row becomes visible, skips suspended r
 - Leaving search open sends no requests.
 - Rows fit at 390, 768 and 1280px, and axe passes.
 - `cd dashboard && yarn lint && yarn test` passes.
+
+## As shipped (2026-12-26)
+
+- The option is the link (`dashboard/src/common/components/dashboard-layout/search-result-item.tsx`), with no `onSelect` and `preload={false}`: hovering rows would run their routes' loaders. `Command` turns Enter into a click on the selected link.
+- The list hooks take `refresh`. `useWorkspacePlacement` also reads the projects, so a warm opening sends seven reads; with nothing cached `Projects` is an eighth.
+- A docs shortcut now leaves the search open, as Render's `_blank` shortcuts do.
+- The rows were read again in the bundle (entry `index-D8BgFBVb.js`; the chunk named below is gone, and its offsets hold in the entry). Every row of the table above holds. bex's differences are in [search-shortcuts.md](../../../docs/render-artifacts/search-shortcuts.md).
+- Checked in Chrome on Linux against the offline API, with 64 more services added to its answers: Ctrl-click, middle click and Ctrl-Enter open one new tab and keep the query and focus; Escape then returns focus to the Search button; a plain click and Enter add one history entry; a service suspended between two openings shows as Suspended; 35 seconds open sent the same requests as 35 seconds closed; nothing overflows at 390, 768, 800 and 1280px. The headings and "Show all 60 services" of w39/m7 draw and work.
+- Not checked: Cmd on a Mac. The code treats it as Ctrl, and the tests cover both.
+
+## Left to do on production
+
+Signed in as the QA user in workspace `bex`, press ⌘K.
+
+1. Ctrl-click, middle-click and Ctrl-Enter a service: each opens a new tab, and the search and its query stay.
+2. Compare a service, a Postgres, an environment group, a Blueprint and a project with the table above.
+3. Look at 390, 768 and 1280px.
+4. Then close t008.
 
 ## Source + Goal linkage
 

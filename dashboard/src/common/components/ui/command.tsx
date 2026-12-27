@@ -33,6 +33,7 @@ function Command({
         onKeyDown={(event) => {
           setSelectedByPointer(false);
           onKeyDown?.(event);
+          openSelectedLink(event);
         }}
         onPointerMove={(event) => {
           // Where cmdk's own item handler moves the selection to the pointer.
@@ -51,8 +52,37 @@ function Command({
   );
 }
 
+/**
+ * An option that is a link opens as a click on it, with the modifiers that
+ * open a new tab, as Render's search does. cmdk's own Enter ignores them.
+ */
+function openSelectedLink(event: React.KeyboardEvent<HTMLElement>) {
+  if (
+    event.key !== "Enter" ||
+    event.defaultPrevented ||
+    // Enter accepts the text an input method is composing (229 in Safari).
+    event.nativeEvent.isComposing ||
+    event.keyCode === 229
+  )
+    return;
+  const selected = event.currentTarget.querySelector(
+    '[cmdk-item][aria-selected="true"]',
+  );
+  if (!(selected instanceof HTMLAnchorElement)) return;
+  event.preventDefault();
+  selected.dispatchEvent(
+    new MouseEvent("click", {
+      bubbles: true,
+      cancelable: true,
+      ctrlKey: event.ctrlKey,
+      metaKey: event.metaKey,
+    }),
+  );
+}
+
 function CommandDialog({
   children,
+  className,
   shouldFilter,
   // cmdk's Input always sets aria-labelledby to Command's labelId. Without a
   // non-empty `label`, that target stays blank and suppresses the placeholder
@@ -61,6 +91,8 @@ function CommandDialog({
   onCloseAutoFocus,
   ...props
 }: DialogProps & {
+  /** The dialog's own, such as a width. */
+  className?: string;
   shouldFilter?: boolean;
   label?: string;
   /**
@@ -73,7 +105,7 @@ function CommandDialog({
   return (
     <Dialog {...props}>
       <DialogContent
-        className="overflow-hidden p-0"
+        className={cn("overflow-hidden p-0", className)}
         onCloseAutoFocus={onCloseAutoFocus}
       >
         <Command

@@ -1,5 +1,4 @@
-import { Fragment, useRef, useState } from "react";
-import { useNavigate } from "@tanstack/react-router";
+import { Fragment, useMemo, useRef, useState } from "react";
 import {
   Boxes,
   Database,
@@ -8,7 +7,6 @@ import {
   Layers,
   Package,
   UserRound,
-  type LucideIcon,
 } from "lucide-react";
 import { Button } from "@/common/components/ui/button";
 import {
@@ -23,6 +21,7 @@ import { useTranslations } from "@/common/hooks/use-translations";
 import { isTransientReadError } from "@/common/lib/resource-read-state";
 import { useAgentsFeatureEnabled } from "@/config/use-growthbook";
 import { NAV_GROUPS, visibleNavGroups } from "./dashboard-nav";
+import type { SidebarNavItem } from "./sidebar-nav-groups";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
 import {
   matchesShortcut,
@@ -38,14 +37,33 @@ import {
   type SearchGroup,
   type SearchResource,
 } from "./search-matching";
+import {
+  ResourceResult,
+  SearchResultItem,
+  type ResultRow,
+  type ResultTarget,
+} from "./search-result-item";
 import { useRouterNavAvailable } from "./use-router-nav-available";
 import { useWorkspaceAdmin } from "@/features/capabilities/hooks/use-workspace-admin";
+import { BlueprintStatusBadge } from "@/features/blueprints/components/blueprint-status-badge";
 import { useBlueprints } from "@/features/blueprints/hooks/use-blueprints";
 import { useBuildSourcesList } from "@/features/build-sources/hooks/use-build-sources-list";
+import { DatabaseStatusBadge } from "@/features/databases/components/database-status-badge";
 import { useDatabases } from "@/features/databases/hooks/use-databases";
 import { useEnvGroups } from "@/features/env-groups/hooks/use-env-groups";
+import { useWorkspacePlacement } from "@/features/environments/hooks/use-workspace-placement";
+import { placementIndex } from "@/features/environments/lib/placement";
+import { KeyValueStatusBadge } from "@/features/keyvalue/components/key-value-status-badge";
 import { useKeyValues } from "@/features/keyvalue/hooks/use-key-values";
+import { ProjectHealth } from "@/features/projects/components/project-health";
+import {
+  toDatabaseRow,
+  toKeyValueRow,
+  toServiceRow,
+} from "@/features/projects/hooks/use-grouped-resources";
 import { useProjects } from "@/features/projects/hooks/use-projects";
+import type { ProjectResourceFamily } from "@/features/projects/lib/resource-filter";
+import { ServiceStatusBadge } from "@/features/services/components/service-status-badge";
 import { useServices } from "@/features/services/hooks/use-services";
 import { serviceBaseForType } from "@/features/services/lib/service-base";
 import {
@@ -93,6 +111,7 @@ export function GlobalSearchDialog({
       onOpenChange={onOpenChange}
       shouldFilter={false}
       label={t("common.topbarSearch")}
+      className="sm:max-w-[min(56rem,calc(100%-2rem))]"
       onCloseAutoFocus={(event) => {
         // The Search button is not this dialog's Radix trigger, so the default
         // restores focus to nothing and leaves it on <body>.
@@ -151,11 +170,8 @@ const SERVICE_KEYWORDS: Record<ServiceTypeKey, readonly string[]> = {
 const ANY_SERVICE_KEYWORDS = ["service", "services"];
 
 /** A resource the palette can list: what finds it, and its row. */
-interface PaletteResource extends SearchResource {
-  icon: LucideIcon;
-  /** The original name a renamed service's row shows. */
-  aka?: string;
-  open: () => void;
+interface PaletteResource extends SearchResource, ResultRow {
+  target: ResultTarget;
 }
 
 function SearchResults({
@@ -174,21 +190,21 @@ function SearchResults({
     groups: readonly SearchGroup[];
   }>({ query, groups: [] });
   const expanded = shownAll.query === query ? shownAll.groups : [];
-  const navigate = useNavigate();
-  // The palette reads each list once as it opens and never polls: it is
-  // open for seconds, and a timer per list would drift into its own round
-  // trips beside the page's own polling readers (w36/m1148).
+  // The palette reads each list once as it opens, over the cached rows, and
+  // never polls: it is open for seconds, and a timer per list would drift into
+  // its own round trips beside the page's own polling readers (w36/m1148).
   const {
     services,
     loading: servicesLoading,
     error: servicesError,
-  } = useServices({ poll: false });
+  } = useServices({ poll: false, refresh: true });
   const {
     databases,
     loading: databasesLoading,
     error: databasesError,
   } = useDatabases({
     poll: false,
+    refresh: true,
   });
   const {
     keyValues,
@@ -196,18 +212,31 @@ function SearchResults({
     error: keyValuesError,
   } = useKeyValues({
     poll: false,
+    refresh: true,
   });
   const {
     projects,
     loading: projectsLoading,
     error: projectsError,
   } = useProjects({ poll: false });
+  // Which project and environment each resource is in. Its answer holds the
+  // projects too, and refreshes the list above through the cache.
+  const { placement, error: placementError } = useWorkspacePlacement();
+  const placed = useMemo(
+    () =>
+      placement && {
+        environmentOf: placementIndex(placement.environments),
+        projectNames: new Map(placement.projects.map((p) => [p.id, p.name])),
+      },
+    [placement],
+  );
   const {
     groups: envGroups,
     loading: envGroupsLoading,
     error: envGroupsError,
   } = useEnvGroups({
     poll: false,
+    refresh: true,
   });
   // Blueprints are a first-class sidebar resource (w4/147). Webhooks stay out
   // on purpose: an endpoint is named by its URL, a workspace has a handful, and
@@ -218,17 +247,13 @@ function SearchResults({
     error: blueprintsError,
   } = useBlueprints({
     poll: false,
+    refresh: true,
   });
   const {
     buildSources,
     loading: buildSourcesLoading,
     error: buildSourcesError,
   } = useBuildSourcesList();
-
-  function select(run: () => void) {
-    close();
-    run();
-  }
 
   // The palette's pages are the sidebar's own destinations behind the same
   // feature gates (w21/031); the sidebar's one Settings entry becomes the
@@ -245,13 +270,13 @@ function SearchResults({
     .flatMap((item) => {
       const page = (
         label: string,
-        icon: LucideIcon | undefined,
+        icon: SidebarNavItem["icon"],
         to: string,
       ) => ({
         label,
         icon,
         keywords: PAGE_KEYWORDS[to] ?? [],
-        run: () => void navigate({ to }),
+        target: { to },
       });
       if (item.to === "/workspace/settings") {
         return [
@@ -274,10 +299,10 @@ function SearchResults({
     description: t(shortcut.descriptionKey),
     keywords: shortcut.keywords,
     icon: shortcut.icon,
-    run:
+    target:
       "href" in shortcut
-        ? () => void window.open(shortcut.href, "_blank", "noopener,noreferrer")
-        : () => void navigate({ to: shortcut.to, hash: shortcut.hash }),
+        ? { href: shortcut.href }
+        : { to: shortcut.to, hash: shortcut.hash },
   }));
 
   const loading =
@@ -295,6 +320,7 @@ function SearchResults({
     databasesError,
     keyValuesError,
     projectsError,
+    placementError,
     envGroupsError,
     blueprintsError,
     buildSourcesError,
@@ -316,12 +342,31 @@ function SearchResults({
       .map((shortcut) => ({ ...shortcut, id: `shortcut:${shortcut.id}` })),
   ].slice(0, query ? KIND_WORD_LIMIT : undefined);
 
-  // When each member of a project last changed, by its id.
-  const changedAt = new Map<string, string | null | undefined>([
-    ...services.map((r) => [r.id, r.lastDeployedAt ?? r.updatedAt] as const),
-    ...databases.map((r) => [r.id, r.updatedAt] as const),
-    ...keyValues.map((r) => [r.id, r.updatedAt] as const),
-  ]);
+  // The services and datastores as the resource tables show them, by id.
+  const members = new Map(
+    [
+      ...services.map(toServiceRow),
+      ...databases.map(toDatabaseRow),
+      ...keyValues.map(toKeyValueRow),
+    ].map((row) => [row.id, row]),
+  );
+  const membersUnread =
+    servicesLoading ||
+    databasesLoading ||
+    keyValuesLoading ||
+    Boolean(servicesError || databasesError || keyValuesError);
+
+  /** "project / environment", `none` in neither, nothing while unread. */
+  function placeOf(kind: ProjectResourceFamily, id: string, none: string) {
+    if (!placed) return undefined;
+    const environment = placed.environmentOf(kind, id);
+    if (!environment) return none;
+    return [placed.projectNames.get(environment.projectId), environment.name]
+      .filter(Boolean)
+      .join(" / ");
+  }
+  const ungrouped = t("common.topbarSearchUngrouped");
+
   const resources: PaletteResource[] = [
     ...services.map((service): PaletteResource => {
       // Per-type label + icon from the shared service-type helpers — the same
@@ -344,17 +389,17 @@ function SearchResults({
             ? [service.runtime]
             : []),
         ],
-        changedAt: changedAt.get(service.id),
+        changedAt: members.get(service.id)?.updatedAt,
         icon: SERVICE_TYPE_ICON[typeKey],
         kind,
         aka: originalName(service),
-        open: () => {
-          // Canonical base per type — routing a static_site through
-          // /services/<id> costs an extra bounce navigation.
-          const serviceId = service.id;
-          void (serviceBaseForType(service.type) === "/static"
-            ? navigate({ to: "/static/$serviceId", params: { serviceId } })
-            : navigate({ to: "/services/$serviceId", params: { serviceId } }));
+        place: placeOf("services", service.id, ungrouped),
+        status: <ServiceStatusBadge service={service} />,
+        // Canonical base per type — routing a static_site through
+        // /services/<id> costs an extra bounce navigation.
+        target: {
+          to: `${serviceBaseForType(service.type)}/$serviceId`,
+          params: { serviceId: service.id },
         },
       };
     }),
@@ -370,14 +415,15 @@ function SearchResults({
         "databases",
         ...ANY_SERVICE_KEYWORDS,
       ],
-      changedAt: changedAt.get(database.id),
+      changedAt: members.get(database.id)?.updatedAt,
       icon: Database,
       kind: t("databases.resourceType"),
-      open: () =>
-        void navigate({
-          to: "/databases/$databaseId",
-          params: { databaseId: database.id },
-        }),
+      place: placeOf("databases", database.id, ungrouped),
+      status: <DatabaseStatusBadge database={database} />,
+      target: {
+        to: "/databases/$databaseId",
+        params: { databaseId: database.id },
+      },
     })),
     ...keyValues.map((keyValue): PaletteResource => ({
       group: "services",
@@ -392,36 +438,45 @@ function SearchResults({
         "databases",
         ...ANY_SERVICE_KEYWORDS,
       ],
-      changedAt: changedAt.get(keyValue.id),
+      changedAt: members.get(keyValue.id)?.updatedAt,
       icon: KeyRound,
       kind: t("keyvalue.resourceType"),
-      open: () =>
-        void navigate({
-          to: "/keyvalue/$keyValueId",
-          params: { keyValueId: keyValue.id },
-        }),
+      place: placeOf("keyvalues", keyValue.id, ungrouped),
+      status: <KeyValueStatusBadge keyValue={keyValue} />,
+      target: {
+        to: "/keyvalue/$keyValueId",
+        params: { keyValueId: keyValue.id },
+      },
     })),
-    ...projects.map((project): PaletteResource => ({
-      group: "projects",
-      type: "projects",
-      id: project.id,
-      name: project.name,
-      kindKeywords: ["project"],
-      changedAt: newestDate(
-        [
-          ...project.serviceIds,
-          ...project.databaseIds,
-          ...project.keyValueIds,
-        ].map((id) => changedAt.get(id)),
-      ),
-      icon: FolderKanban,
-      kind: t("common.topbarProjectResource"),
-      open: () =>
-        void navigate({
+    ...projects.map((project): PaletteResource => {
+      const ids = [
+        ...project.serviceIds,
+        ...project.databaseIds,
+        ...project.keyValueIds,
+      ];
+      const rows = ids.flatMap((id) => members.get(id) ?? []);
+      // A member in a list still on its way may be the newest, or the one
+      // that needs attention.
+      const unread = membersUnread && rows.length < ids.length;
+      return {
+        group: "projects",
+        type: "projects",
+        id: project.id,
+        name: project.name,
+        kindKeywords: ["project"],
+        changedAt: newestDate(rows.map((row) => row.updatedAt)),
+        neverChanged: unread ? undefined : t("common.topbarSearchNever"),
+        icon: FolderKanban,
+        kind: t("common.topbarProjectResource"),
+        // Render counts the datastores as services here too.
+        place: t("common.topbarSearchServiceCount", { count: ids.length }),
+        status: unread ? undefined : <ProjectHealth rows={rows} />,
+        target: {
           to: "/project/$projectId",
           params: { projectId: project.id },
-        }),
-    })),
+        },
+      };
+    }),
     ...envGroups.map((group): PaletteResource => ({
       group: "envGroups",
       type: "envGroups",
@@ -431,11 +486,11 @@ function SearchResults({
       changedAt: group.updatedAt,
       icon: Boxes,
       kind: t("envGroups.resourceType"),
-      open: () =>
-        void navigate({
-          to: "/env-groups/$groupId",
-          params: { groupId: group.id },
-        }),
+      place: placeOf("envgroups", group.id, "—"),
+      target: {
+        to: "/env-groups/$groupId",
+        params: { groupId: group.id },
+      },
     })),
     ...blueprints.map((blueprint): PaletteResource => ({
       group: "blueprints",
@@ -446,11 +501,11 @@ function SearchResults({
       changedAt: blueprint.lastSync,
       icon: Layers,
       kind: t("blueprints.resourceType"),
-      open: () =>
-        void navigate({
-          to: "/blueprints/$blueprintId",
-          params: { blueprintId: blueprint.id },
-        }),
+      status: <BlueprintStatusBadge status={blueprint.status} />,
+      target: {
+        to: "/blueprints/$blueprintId",
+        params: { blueprintId: blueprint.id },
+      },
     })),
     ...buildSources.map((source): PaletteResource => ({
       group: "buildSources",
@@ -473,11 +528,13 @@ function SearchResults({
       changedAt: source.updatedAt,
       icon: Package,
       kind: t("buildSources.resourceType"),
-      open: () =>
-        void navigate({
-          to: "/build-sources/$buildSourceId",
-          params: { buildSourceId: source.id },
-        }),
+      place: source.projectId
+        ? placed?.projectNames.get(source.projectId)
+        : "—",
+      target: {
+        to: "/build-sources/$buildSourceId",
+        params: { buildSourceId: source.id },
+      },
     })),
   ];
   const ranked = searchResources(resources, trimmed);
@@ -504,10 +561,11 @@ function SearchResults({
       {shownPages.length > 0 ? (
         <CommandGroup heading={t("common.topbarShortcuts")}>
           {shownPages.map((page) => (
-            <CommandItem
+            <SearchResultItem
               key={page.id}
               value={page.id}
-              onSelect={() => select(page.run)}
+              target={page.target}
+              onOpenHere={close}
             >
               {page.icon ? <page.icon /> : null}
               {page.description ? (
@@ -518,7 +576,7 @@ function SearchResults({
               ) : (
                 page.label
               )}
-            </CommandItem>
+            </SearchResultItem>
           ))}
         </CommandGroup>
       ) : null}
@@ -534,20 +592,15 @@ function SearchResults({
           <Fragment key={group}>
             <CommandGroup heading={heading}>
               {rows.map((resource) => (
-                <CommandItem
+                <SearchResultItem
                   key={resource.id}
                   value={`${group}:${resource.id}`}
-                  onSelect={() => select(resource.open)}
+                  target={resource.target}
+                  onOpenHere={close}
+                  className="items-start min-[769px]:items-center"
                 >
-                  <resource.icon />
-                  <SearchResultLabel
-                    name={resource.name}
-                    // A renamed service still answers to its original name, so
-                    // show why it matched.
-                    aka={resource.aka}
-                    kind={resource.kind}
-                  />
-                </CommandItem>
+                  <ResourceResult {...resource} />
+                </SearchResultItem>
               ))}
             </CommandGroup>
             {rows.length < total ? (
@@ -631,32 +684,6 @@ function ShortcutLabel({
       >
         {description}
       </span>
-    </span>
-  );
-}
-
-function SearchResultLabel({
-  name,
-  aka,
-  kind,
-}: {
-  name: string;
-  aka?: string;
-  kind: string;
-}) {
-  return (
-    <span className="flex min-w-0 flex-1 items-center justify-between gap-3">
-      <span className="truncate">
-        {name}
-        {aka ? (
-          <>
-            {/* A real space: a margin alone glues the two names in the
-                accessible name (w21/018). */}{" "}
-            <span className="ml-1 text-xs text-muted-foreground">{aka}</span>
-          </>
-        ) : null}
-      </span>
-      <span className="shrink-0 text-xs text-muted-foreground">{kind}</span>
     </span>
   );
 }

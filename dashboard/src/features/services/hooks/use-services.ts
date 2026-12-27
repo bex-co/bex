@@ -1,7 +1,7 @@
 import { useCallback, useMemo } from "react";
 import { useQuery } from "@apollo/client/react";
 import { useKeptAnswer } from "@/common/hooks/use-last-answer";
-import { PRIMED_FETCH_POLICY } from "@/common/lib/fetch-policy";
+import { listFetchPolicy, type RefreshOption } from "@/common/lib/fetch-policy";
 import { ServicesDocument } from "@/graphql/definitions";
 import {
   RESOURCE_POLL_INTERVAL_MS,
@@ -11,7 +11,7 @@ import { toServiceViews } from "@/features/services/lib/status";
 import type { ServiceView } from "@/features/services/types";
 import { useWorkspace } from "@/features/workspaces/context/hooks";
 
-export interface UseServicesOptions {
+export interface UseServicesOptions extends RefreshOption {
   /**
    * Poll for out-of-band changes (default `true`). Pass `false` on a secondary
    * consumer mounted alongside a polling one: every `useQuery` gets its own
@@ -48,6 +48,7 @@ export interface UseServicesResult {
 export function useServices({
   poll = true,
   enabled = true,
+  refresh = false,
 }: UseServicesOptions = {}): UseServicesResult {
   const { currentWorkspaceId } = useWorkspace();
   const resolved = currentWorkspaceId != null;
@@ -55,7 +56,7 @@ export function useServices({
     useQuery(ServicesDocument, {
       variables: { ownerId: currentWorkspaceId },
       skip: !resolved || !enabled,
-      fetchPolicy: PRIMED_FETCH_POLICY,
+      fetchPolicy: listFetchPolicy(refresh),
       errorPolicy: "none",
       pollInterval: poll ? RESOURCE_POLL_INTERVAL_MS : 0,
       skipPollAttempt: skipPollWhenHidden,
@@ -74,7 +75,8 @@ export function useServices({
 
   return {
     services,
-    loading: !resolved || loading,
+    // A refresh keeps the rows it has: only the first read is loading.
+    loading: !resolved || (loading && data === undefined),
     error,
     stale,
     refetch: refetchViews,

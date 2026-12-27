@@ -14,6 +14,21 @@ import type { WatchQueryFetchPolicy } from "@apollo/client";
  */
 export const PRIMED_FETCH_POLICY: WatchQueryFetchPolicy = "cache-first";
 
+/**
+ * How a list mounts that most readers take from a primed cache. `refresh` is
+ * for the search, which nothing primes: it shows what is cached and reads the
+ * list once more, so a status is as of opening it (w39/m8).
+ */
+export function listFetchPolicy(refresh: boolean): WatchQueryFetchPolicy {
+  return refresh ? "cache-and-network" : PRIMED_FETCH_POLICY;
+}
+
+/** The option of a list hook that passes it to `listFetchPolicy`. */
+export interface RefreshOption {
+  /** Read the list again on mount while showing the cached one. */
+  refresh?: boolean;
+}
+
 interface ReadPolicy {
   fetchPolicy: WatchQueryFetchPolicy;
   nextFetchPolicy?:
