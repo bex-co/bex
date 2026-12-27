@@ -180,8 +180,14 @@
 #      Traefik loads a plugin only at startup, so the edge kept the old code,
 #      and gitops (render) failed only after the push (684d63573b, 1767826bed,
 #      w8-routine/527).
+#  31. The push changes the platform alert rules, the Grafana values or the
+#      check, and leaves an alert whose backing series no dashboard draws
+#      (scripts/obs-coverage-check.sh, under a second). Blocks: three alerts
+#      without a panel turned gitops.yml red in two weeks (fixed by 01794b731e,
+#      d3d96a67e9 and 5956e2a1f8). An alert the merge base already left without
+#      one only warns.
 #
-# Gates 2, 3, 5, 6, 14, 15, 19, 20, 22, 24, 25, 26, 27 and 30 and the gofmt check run in a detached worktree at HEAD,
+# Gates 2, 3, 5, 6, 14, 15, 19, 20, 22, 24, 25, 26, 27, 30 and 31 and the gofmt check run in a detached worktree at HEAD,
 # never in the working tree: a gate run beside an edit in progress tested the
 # edit (a false failure), and an uncommitted file a test needed would pass a
 # push whose commit lacks it. One worktree per checkout, reused so Go's build
@@ -214,6 +220,7 @@
 #   bash scripts/ship-gates.sh --detach [--fixes-red-main] <base-ref>
 #   bash scripts/ship-gates.sh --status
 #   bash scripts/ship-gates.sh --wait SECONDS
+#   bash scripts/ship-gates.sh --stop
 #
 # --detach (w2/133): a gate can outlast a caller's foreground limit (Bash caps
 # one at 10 minutes), so --detach starts the same run in the background, prints
@@ -233,6 +240,11 @@
 # the same way, so exit 2 means still running: wait again. With no live run it
 # returns at once. Bad usage also exits 2, with the usage on stderr and no
 # state= line.
+# --stop ends the recorded run, detached or not, with every suite it started,
+# waits up to two minutes for that and prints the status: exit 0 when no run is
+# left, also when none was running, and 2 while one still is. The run is then
+# state=failed, exit=143. It sends TERM to pid=, which does the same by hand;
+# a KILL there would leave a detached gate running.
 #
 # Status file: <dir>/<repo id>.status, where <dir> is $BEX_SHIP_GATES_STATUS_DIR
 # or ${XDG_CACHE_HOME:-$HOME/.cache}/bex-ship-gates and <repo id> is the first 8
@@ -241,8 +253,9 @@
 # itself. One `key=value` per line, written atomically, keys in this order:
 #   state=    running | passed | failed
 #   run=      a token unique to this run
-#   pid=      pid of the process that runs the gate; a running state whose pid
-#             is gone is reported as failed with exit=255 (the run was killed)
+#   pid=      pid of the process that runs the gate, or for a detached run
+#             waits for it and passes TERM on; a running state whose pid is
+#             gone is reported as failed with exit=255 (the run was killed)
 #   head=     commit SHA the run started on
 #   tree=     tree SHA of that commit (the input the verdict is for)
 #   base=     the <base-ref> argument
@@ -269,7 +282,8 @@ esac
 fixes_red_main=0
 detach=0
 status_only=0
-wait_for="" # seconds; set by --wait only
+stop=0
+wait_for="" # seconds; set by --wait and --stop only
 base=""
 child_args=()
 usage_bad=0
@@ -280,6 +294,7 @@ while [ $# -gt 0 ]; do
     --fixes-red-main) fixes_red_main=1; child_args+=("$arg") ;;
     --detach) detach=1 ;;
     --status) status_only=1 ;;
+    --stop) status_only=1 stop=1 wait_for=120 ;;
     --wait)
       status_only=1 wait_for=${1:-}
       [ $# = 0 ] || shift
@@ -294,7 +309,7 @@ else
   [ -n "$base" ] || usage_bad=1
 fi
 if [ "$usage_bad" = 1 ]; then
-  echo "usage: $0 [--detach] [--fixes-red-main] <base-ref> | $0 --status | $0 --wait SECONDS" >&2
+  echo "usage: $0 [--detach] [--fixes-red-main] <base-ref> | $0 --status | $0 --wait SECONDS | $0 --stop" >&2
   exit 2
 fi
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -320,8 +335,12 @@ status_load() {
 if [ "$status_only" = 1 ]; then
   [ -f "$status_file" ] || {
     echo "state=none (no detached ship-gates run recorded for this repository)"
+    [ "$stop" = 1 ] && exit 0
     exit 3
   }
+  if [ "$stop" = 1 ] && status_live; then
+    kill -TERM "$(status_get pid)" 2>/dev/null || true
+  fi
   if [ -n "$wait_for" ]; then
     wait_until=$((SECONDS + 10#$wait_for))
     while status_live && [ "$SECONDS" -lt "$wait_until" ]; do sleep 1; done
@@ -334,6 +353,7 @@ if [ "$status_only" = 1 ]; then
   fi
   state=$(status_get state)
   cat "$status_file"
+  [ "$stop" = 0 ] || [ "$state" = running ] || exit 0
   case "$state" in
     running) exit 2 ;;
     passed) [ "$(status_get tree)" = "$(git rev-parse 'HEAD^{tree}')" ] && exit 0
@@ -379,12 +399,21 @@ if [ "$detach" = 1 ]; then
     rc=0
     # Keep the status writer alive on hangup. Give the gate its own session
     # so commands it tests see normal signals, including Python's ignored PIPE.
+    # No signal to this process reaches that session, so TERM is passed on, and
+    # the gate, a background job for the trap to run at once, ends its suites.
     BEX_SHIP_GATES_DETACHED=1 python3 -B -c '
 import os, signal, sys
 os.setsid()
 for sig in (signal.SIGHUP, signal.SIGPIPE):
     signal.signal(sig, signal.SIG_DFL)
-os.execvp("bash", ["bash", *sys.argv[1:]])' "$root/scripts/ship-gates.sh" "${child_args[@]}" >"$st_log" 2>&1 </dev/null || rc=$?
+os.execvp("bash", ["bash", *sys.argv[1:]])' "$root/scripts/ship-gates.sh" "${child_args[@]}" >"$st_log" 2>&1 </dev/null &
+    gate=$!
+    trap 'kill -TERM "$gate" 2>/dev/null || true' TERM
+    wait "$gate" || rc=$?
+    while kill -0 "$gate" 2>/dev/null; do # the trap ended that wait early
+      rc=0
+      wait "$gate" || rc=$?
+    done
     if [ "$rc" = 0 ]; then status_write passed "$(date +%s)" 0; else status_write failed "$(date +%s)" "$rc"; fi
   ) >/dev/null 2>&1 </dev/null &
   disown $! 2>/dev/null || true
@@ -645,6 +674,10 @@ go_lint_plan=$(python3 -B scripts/go_lint_gate.py "$base" HEAD)
 # Gate 30: the edge plugins, the values that mount their ConfigMaps and the guard.
 traefik_plugins_changed=$(git diff --name-only "$base"...HEAD -- deploy/gitops/charts/traefik-plugins \
   deploy/gitops/base/values/traefik.values.yaml scripts/traefik-plugin-configmap-guard.sh)
+# Gate 31: what scripts/obs-coverage-check.sh reads, and the check.
+alert_panel_inputs=(deploy/gitops/base/rules/alerting_rules.yml deploy/gitops/base/values/grafana.values.yaml
+  scripts/obs-coverage-check.sh)
+alert_panels_changed=$(git diff --name-only "$base"...HEAD -- "${alert_panel_inputs[@]}")
 # Gate 15: what the cli-analytics job's two test files read. gitops.yml's own
 # paths are all of lego/, scripts/ and deploy/ and would start Postgres on
 # nearly every push. The tests apply a fixed list of migrations, so only an
@@ -825,36 +858,58 @@ if [ -n "$traefik_plugins_changed" ]; then
   bash scripts/traefik-plugin-configmap-guard.sh
 fi
 
+# Stop on the errors a check reports at HEAD and not at the merge base, and only
+# warn of the rest. Each side is judged by its own copy of the check, as its
+# workflow judged it, so a push that tightens a check answers for what it newly
+# fails.
+block_new_errors() ( # <function printing the errors in the current directory> <refusal> <warning> <path the check reads>...
+  errors=$1 refusal=$2 warning=$3
+  shift 3
+  sides=$(mktemp -d)
+  trap 'rm -rf "$sides"' EXIT
+  "$errors" >"$sides/head"
+  [ -s "$sides/head" ] || exit 0
+  mkdir "$sides/tree"
+  git archive "$(git merge-base "$base" HEAD)" "$@" | tar -x -C "$sides/tree"
+  (cd "$sides/tree" && "$errors") >"$sides/base"
+  # Line numbers do not count: an edit above an inherited error moves it.
+  LC_ALL=C awk '{ key = $0; gsub(/,line=[0-9]+|\.md:[0-9]+/, "", key) }
+    FILENAME == ARGV[1] { inherited[key]++; next }
+    inherited[key]-- <= 0' "$sides/base" "$sides/head" >"$sides/new"
+  if [ -s "$sides/new" ]; then
+    echo "ship-gates: $refusal:" >&2
+    cat "$sides/new" >&2
+    exit 1
+  fi
+  echo "ship-gates: warning: $warning:" >&2
+  cat "$sides/head" >&2
+)
+
+# Gate 31: every alert's backing series is on a dashboard, or was not before
+# this push.
+panel_errors() { # a crash gives its last line
+  local out
+  out=$(bash scripts/obs-coverage-check.sh 2>&1) || grep -E '^ +(UNCOVERED|ERROR) ' <<<"$out" || tail -n 1 <<<"$out"
+}
+if [ -n "$alert_panels_changed" ]; then
+  block_new_errors panel_errors \
+    "this push leaves an alert without a Grafana panel; draw its series in deploy/gitops/base/values/grafana.values.yaml, or waive it with the reason in scripts/obs-coverage-check.sh" \
+    "alerts without a Grafana panel, already so at the merge base (gitops.yml is red on them)" \
+    "${alert_panel_inputs[@]}"
+fi
+
 # Gate 24: every divergence and ledger row that had a live owner at the merge
-# base still has one. Each side is judged by its own copy of the checks, as
-# references.yml judged it, so a push that tightens a check answers for the
-# rows it newly fails.
-owner_errors() { # each check's errors in the current directory; a crash gives its last line
+# base still has one.
+owner_errors() { # a crash gives its last line
   local check out
   for check in adr018-owners.py render-ledger-owners.py; do
     out=$(python3 -B "scripts/$check" 2>&1) || grep '^::error' <<<"$out" || tail -n 1 <<<"$out"
   done
 }
-(
-  owners=$(mktemp -d)
-  trap 'rm -rf "$owners"' EXIT
-  owner_errors >"$owners/head"
-  [ -s "$owners/head" ] || exit 0
-  mkdir "$owners/tree"
-  git archive "$(git merge-base "$base" HEAD)" .pm docs scripts | tar -x -C "$owners/tree"
-  (cd "$owners/tree" && owner_errors) >"$owners/base"
-  # Line numbers do not count: an edit above an inherited error moves it.
-  LC_ALL=C awk '{ key = $0; gsub(/,line=[0-9]+|\.md:[0-9]+/, "", key) }
-    FILENAME == ARGV[1] { inherited[key]++; next }
-    inherited[key]-- <= 0' "$owners/base" "$owners/head" >"$owners/new"
-  if [ -s "$owners/new" ]; then
-    echo "ship-gates: this push leaves a divergence or ledger row with no live owner; point it at the open or blocked item that owns the rest, or settle the row:" >&2
-    cat "$owners/new" >&2
-    exit 1
-  fi
-  echo "ship-gates: warning: rows without a live owner, already so at the merge base (references.yml is red on them):" >&2
-  cat "$owners/head" >&2
-)
+block_new_errors owner_errors \
+  "this push leaves a divergence or ledger row with no live owner; point it at the open or blocked item that owns the rest, or settle the row" \
+  "rows without a live owner, already so at the merge base (references.yml is red on them)" \
+  .pm docs scripts
 
 # Compute a deterministic SHA-256 fingerprint of a heavy suite's complete
 # tracked input set at HEAD (every blob inside the suite's roots, its workflow's

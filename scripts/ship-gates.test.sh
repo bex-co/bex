@@ -304,6 +304,21 @@ echo "ran \$PWD" >>"$tmp/traefik.log"
 [ ! -e "$tmp/traefik-stale" ] || { echo "ship-gates: traefik.values.yaml mounts ConfigMap 'bex-client-ip-headers-plugin-old' for volume bex-client-ip-headers-plugin, but deploy/gitops/charts/traefik-plugins now generates 'bex-client-ip-headers-plugin-new'" >&2; exit 1; }
 exit 0
 STUB
+# Gate 31's check (scripts/obs-coverage-check.sh), on rules and dashboards that
+# are plain lists of names here: fails, as it does, naming each alert that no
+# dashboard draws.
+mkdir -p "$repo/deploy/gitops/base/rules" "$repo/deploy/gitops/base/values"
+echo Drawn >"$repo/deploy/gitops/base/rules/alerting_rules.yml"
+echo Drawn >"$repo/deploy/gitops/base/values/grafana.values.yaml"
+cat >"$repo/scripts/obs-coverage-check.sh" <<STUB
+#!/bin/sh
+cd "\$(dirname "\$0")/.." && echo ran >>"$tmp/panels.log"
+if grep -vxF -f deploy/gitops/base/values/grafana.values.yaml deploy/gitops/base/rules/alerting_rules.yml >"$tmp/undrawn"; then
+  sed 's/^/  UNCOVERED /; s/\$/ -> no panel/' "$tmp/undrawn"
+  echo "FAIL: alert(s) without a dashboard panel" >&2
+  exit 1
+fi
+STUB
 cat >"$repo/scripts/backend-test-deps.sh" <<STUB
 #!/bin/sh
 echo "deps \$1" >>"$tmp/cli.log"
@@ -602,7 +617,30 @@ commit "another chart"
 rm -f "$tmp/traefik.log"
 gate HEAD~1 || fail "a push of another chart failed the gate: $(cat "$tmp/err")"
 [ ! -e "$tmp/traefik.log" ] || fail "a push that touches no edge plugin ran the guard: $(cat "$tmp/traefik.log")"
+[ ! -e "$tmp/panels.log" ] || fail "a push that touches no alert rule or dashboard ran the panel check"
 git -C "$repo" reset -q --hard HEAD~1
+# Gate 31: an alert this push leaves without a panel blocks and is named. One
+# the merge base already had without only warns, and does not hide a new one.
+rules="$repo/deploy/gitops/base/rules/alerting_rules.yml"
+echo '# a comment' >>"$repo/scripts/obs-coverage-check.sh"
+commit "the check itself"
+gate HEAD~1 || fail "a push that leaves every alert a panel failed the gate: $(cat "$tmp/err")"
+[ -e "$tmp/panels.log" ] || fail "a push that changes the panel check did not run it"
+echo Undrawn >>"$rules"
+commit "an alert without a panel"
+if gate HEAD~1; then fail "an alert without a Grafana panel must block the push"; fi
+grep -q "without a Grafana panel; draw its series" "$tmp/err" && grep -q "UNCOVERED Undrawn" "$tmp/err" \
+  || fail "the panel gate did not name the alert: $(cat "$tmp/err")"
+echo Drawn >>"$rules"
+commit "another edit of the rules"
+gate HEAD~1 || fail "an alert main already had without a panel blocked a push: $(cat "$tmp/err")"
+grep -q "warning: alerts without a Grafana panel" "$tmp/err" || fail "an inherited panel error was not reported: $(cat "$tmp/err")"
+echo Newer >>"$rules"
+commit "a second alert without a panel"
+if gate HEAD~1; then fail "an inherited panel error hid a new one"; fi
+grep -q "UNCOVERED Newer" "$tmp/err" || fail "the panel gate did not name the new alert: $(cat "$tmp/err")"
+if grep -q "UNCOVERED Undrawn" "$tmp/err"; then fail "the panel gate blamed this push for main's alert: $(cat "$tmp/err")"; fi
+git -C "$repo" reset -q --hard HEAD~4
 echo 'export {}' >"$repo/dashboard/x.ts"
 commit dash
 rm -f "$tmp/yarn.log"
@@ -1991,6 +2029,37 @@ grep -qx "exit=255" "$tmp/out" || fail "a dead run must report exit=255: $(cat "
 sed -i.bak -e "s/^state=.*/state=running/" -e "s/^pid=.*/pid=999999/" "$BEX_SHIP_GATES_STATUS_FILE"
 wait_is 60 1 failed
 grep -qx "exit=255" "$tmp/out" || fail "--wait on a dead run must report exit=255: $(cat "$tmp/out")"
+# --stop ends the gate itself, which runs in a session of its own, and what it
+# started; so does a TERM to the recorded pid. The run is then a failure, and
+# with none running --stop has nothing to do.
+gh_stub <<STUB
+exec python3 -B "$tmp/answer.py" "$tmp/ci" "\$@"
+STUB
+real_git=$(command -v git)
+mkdir -p "$tmp/held"
+cat >"$tmp/held/git" <<STUB
+#!/bin/sh
+case "\$*" in "worktree add"* | *"checkout -q --force"*) echo "\$PPID" >"$tmp/held.pid"; sleep 3 ;; esac
+exec "$real_git" "\$@"
+STUB
+chmod +x "$tmp/held/git"
+for how in stop term; do
+  rm -f "$tmp/held.pid"
+  PATH="$tmp/held:$PATH" sg --detach HEAD || fail "--detach failed: $(cat "$tmp/out" "$tmp/err")"
+  for _ in $(seq 1 300); do [ -s "$tmp/held.pid" ] && break; sleep 0.1; done
+  gate_process=$(cat "$tmp/held.pid") || fail "the detached gate never reached its worktree: $(cat "$tmp/detach/gates.log")"
+  if [ "$how" = term ]; then kill -TERM "$(sed -n 's/^pid=//p' "$BEX_SHIP_GATES_STATUS_FILE")"; else
+    sg --stop || fail "--stop exited $?: $(cat "$tmp/out" "$tmp/err")"
+    grep -qx "state=failed" "$tmp/out" || fail "--stop did not print the ended run: $(cat "$tmp/out")"
+  fi
+  wait_is 60 1 failed
+  grep -qx "exit=143" "$tmp/out" || fail "$how: a stopped run must report exit=143: $(cat "$tmp/out")"
+  if kill -0 "$gate_process" 2>/dev/null; then fail "$how: the gate outlived its status: $(ps -p "$gate_process" -o pid=,args=)"; fi
+done
+cp "$BEX_SHIP_GATES_STATUS_FILE" "$tmp/stopped"
+sg --stop || fail "--stop with nothing running exited $?: $(cat "$tmp/out" "$tmp/err")"
+cmp -s "$BEX_SHIP_GATES_STATUS_FILE" "$tmp/stopped" || fail "--stop with nothing running changed the verdict: $(cat "$BEX_SHIP_GATES_STATUS_FILE")"
+sg --stop HEAD && fail "--stop with a base ref must be a usage error"
 # a run that records its pass and ends between the two reads has passed: this
 # sed records it when the pid is asked for.
 real_sed=$(command -v sed)
