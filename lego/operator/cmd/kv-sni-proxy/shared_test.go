@@ -51,11 +51,14 @@ func TestMainReadsTheEnvironmentItAlwaysRead(t *testing.T) {
 
 func TestTheWatcherAsBothProxiesShareIt(t *testing.T) {
 	sniproxytest.RequireRoutes(t, sniproxytest.Routing[sniproxy.KeyValue, *sniproxy.KeyValue]{
-		NewRouter: func(domain string) (sniproxy.Router[*sniproxy.KeyValue], func(string, netip.Addr) bool) {
+		NewRouter: func(domain string) (sniproxy.Router[*sniproxy.KeyValue], func(string, netip.Addr) string) {
 			router := newRouter(domain)
-			return router, func(host string, source netip.Addr) bool {
-				_, verdict := router.resolve(host, source)
-				return verdict == admitted
+			return router, func(host string, source netip.Addr) string {
+				route, verdict := router.resolve(host, source)
+				if verdict != admitted {
+					return ""
+				}
+				return route.Backend
 			}
 		},
 		Public: func(name, namespace, domain string, allow ...sniproxy.IPAllowEntry) *sniproxy.KeyValue {
@@ -65,5 +68,6 @@ func TestTheWatcherAsBothProxiesShareIt(t *testing.T) {
 				Status:     sniproxy.KeyValueStatus{ExternalHost: name + "." + domain},
 			}
 		},
+		MakePrivate: func(kv *sniproxy.KeyValue) { kv.Spec.Public = false },
 	})
 }

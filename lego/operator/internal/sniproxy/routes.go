@@ -18,10 +18,13 @@ package sniproxy
 
 import (
 	"context"
+	"maps"
+	"slices"
 	"strings"
 	"sync"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/manager"
@@ -37,13 +40,19 @@ func Hostname(name string) string {
 	return strings.ToLower(strings.TrimSuffix(name, "."))
 }
 
-// Router is a proxy's routing table, which its Watcher keeps.
+// tenantLabel is appv1alpha1.LabelTenant, kept as a string literal so that no
+// proxy links the CRD package (w6/150).
+const tenantLabel = "bex.co/tenant"
+
+// Router is a proxy's routing table, which its Watcher keeps. It is keyed by
+// name, as the public hostnames are, and the Watcher gives it one resource of
+// each name.
 type Router[PT client.Object] interface {
 	// Set applies one resource. A public one gets its routes; one that is
 	// not, or whose allow list does not parse, loses them, and Set returns
 	// why a malformed one was refused.
 	Set(PT) error
-	// Delete drops the routes of a resource that is gone.
+	// Delete drops the routes of a name no resource has any more.
 	Delete(name string)
 	// Healthy reports whether no resource is held refused as malformed.
 	Healthy() bool
@@ -86,6 +95,12 @@ func (h *RouteHealth) Healthy() bool {
 
 // Watcher keeps a proxy's Router in step with the resources of its kind, in
 // every namespace. It only reads.
+//
+// Two namespaces can hold a resource of one name: moving a datastore to its
+// workspace's namespace leaves the old copy behind for a while
+// (docs/runbooks/datastore-namespace-cutover.md). The Watcher keeps each
+// namespace's copy and routes the live one, so no event of the other changes
+// the name's routes.
 type Watcher[T any, PT interface {
 	*T
 	client.Object
@@ -95,22 +110,23 @@ type Watcher[T any, PT interface {
 	// Meter publishes the Router's health, and Loaded each resource applied.
 	Meter  *ByteMeter
 	Loaded *Loaded
+
+	mu sync.Mutex
+	// copies holds the resources of each name, by namespace.
+	copies map[string]map[string]PT
 }
 
 func (w *Watcher[T, PT]) Reconcile(ctx context.Context, req reconcile.Request) (reconcile.Result, error) {
 	obj := PT(new(T))
-	err := w.Get(ctx, req.NamespacedName, obj)
-	switch {
+	switch err := w.Get(ctx, req.NamespacedName, obj); {
 	case apierrors.IsNotFound(err):
-		w.Router.Delete(req.Name)
-		err = nil
+		obj = nil
 	case err != nil:
 		return reconcile.Result{}, err
 	case !obj.GetDeletionTimestamp().IsZero():
-		w.Router.Delete(obj.GetName())
-	default:
-		err = w.Router.Set(obj)
+		obj = nil
 	}
+	err := w.route(req.NamespacedName, obj)
 	// Health is published on every path: a deletion clears its resource's
 	// malformed mark, and the Key Value watcher's early return on deletion
 	// once left its gauge at 0 after the last malformed store was deleted
@@ -121,6 +137,55 @@ func (w *Watcher[T, PT]) Reconcile(ctx context.Context, req reconcile.Request) (
 	// unready.
 	w.Loaded.Applied(req.NamespacedName)
 	return reconcile.Result{}, err
+}
+
+// route records key's resource, nil once it is gone, and gives the Router the
+// live copy of its name.
+func (w *Watcher[T, PT]) route(key types.NamespacedName, obj PT) error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.copies == nil {
+		w.copies = map[string]map[string]PT{}
+	}
+	copies := w.copies[key.Name]
+	if copies == nil {
+		copies = map[string]PT{}
+		w.copies[key.Name] = copies
+	}
+	if obj != nil {
+		copies[key.Namespace] = obj
+	} else {
+		delete(copies, key.Namespace)
+	}
+	if len(copies) == 0 {
+		delete(w.copies, key.Name)
+		w.Router.Delete(key.Name)
+		return nil
+	}
+	return w.Router.Set(liveCopy(copies))
+}
+
+// liveCopy is the one of a name's copies that serves it: the copy in its own
+// workspace's namespace, as bex-api's DedupDatabaseTwins picks, and the first
+// by namespace among equals. A private or malformed live copy leaves the name
+// unrouted, whatever the others are.
+func liveCopy[PT client.Object](copies map[string]PT) PT {
+	return slices.MinFunc(slices.Collect(maps.Values(copies)), func(a, b PT) int {
+		if own := inOwnWorkspaceNamespace(a); own != inOwnWorkspaceNamespace(b) {
+			if own {
+				return -1
+			}
+			return 1
+		}
+		return strings.Compare(a.GetNamespace(), b.GetNamespace())
+	})
+}
+
+// inOwnWorkspaceNamespace is bex-api's core.DatastoreInOwnWorkspaceNamespace:
+// a resource without a workspace label has no other place to be.
+func inOwnWorkspaceNamespace(obj client.Object) bool {
+	workspace := obj.GetLabels()[tenantLabel]
+	return workspace == "" || obj.GetNamespace() == workspace
 }
 
 // Watch sets up a Watcher of T on mgr that keeps router and publishes its

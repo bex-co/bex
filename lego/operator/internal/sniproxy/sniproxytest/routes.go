@@ -19,7 +19,9 @@ package sniproxytest
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/netip"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -32,6 +34,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	"github.com/bex-co/bex/lego/operator/internal/sniproxy"
+	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
 // Routing is one proxy's routing table, as the shared watcher cases drive it.
@@ -40,11 +43,14 @@ type Routing[T any, PT interface {
 	client.Object
 }] struct {
 	// NewRouter builds the proxy's router for the configured domain, and
-	// what reports whether that router routes host to source.
-	NewRouter func(domain string) (router sniproxy.Router[PT], routes func(host string, source netip.Addr) bool)
+	// what reports the backend that router relays source to for host, empty
+	// when it does not route it.
+	NewRouter func(domain string) (router sniproxy.Router[PT], backend func(host string, source netip.Addr) string)
 	// Public is a public resource that a router for domain, lower case,
 	// routes at name.domain, with allow its allow list.
 	Public func(name, namespace, domain string, allow ...sniproxy.IPAllowEntry) PT
+	// MakePrivate turns off a resource's external access.
+	MakePrivate func(PT)
 }
 
 // RequireRoutes runs the watcher cases both proxies share (w22/m1217) against
@@ -139,16 +145,133 @@ func RequireRoutes[T any, PT interface {
 		}
 		w.requireHealth(t, 1)
 	})
+
+	requireTheLiveCopyRoutes(t, r)
 }
 
-// routedNamespace holds every resource of the watcher cases.
+// requireTheLiveCopyRoutes runs the cases of a datastore's move to its
+// workspace's namespace (docs/runbooks/datastore-namespace-cutover.md), which
+// leaves the old copy in the shared namespace under the same name. Whatever
+// the old copy is, and whichever is applied last, the live copy alone decides
+// the name's routes and health, and removing the old one changes neither.
+func requireTheLiveCopyRoutes[T any, PT interface {
+	*T
+	client.Object
+}](t *testing.T, r Routing[T, PT]) {
+	t.Helper()
+	const domain, host, sharedNamespace = "proxy.bex.test", "store.proxy.bex.test", "default"
+	source := netip.MustParseAddr("203.0.113.9")
+	build := func(state, namespace string) PT {
+		var allow []sniproxy.IPAllowEntry
+		if state == "malformed" {
+			allow = append(allow, sniproxy.IPAllowEntry{CIDR: "not-a-cidr"})
+		}
+		obj := r.Public("store", namespace, domain, allow...)
+		obj.SetLabels(map[string]string{appv1alpha1.LabelTenant: routedNamespace})
+		if state == "private" {
+			r.MakePrivate(obj)
+		}
+		return obj
+	}
+	run := func(t *testing.T, oldState, liveState string, liveLast bool) {
+		oldCopy, liveCopy := build(oldState, sharedNamespace), build(liveState, routedNamespace)
+		// A finalizer keeps the old copy listed with a deletion timestamp
+		// until its teardown ends.
+		oldCopy.SetFinalizers([]string{"test.bex.co/hold"})
+		w := newWatched(t, r, domain, oldCopy, liveCopy)
+		requireLive := func(event string, err error) {
+			t.Helper()
+			malformed := liveState == "malformed"
+			if (err != nil) != malformed {
+				t.Fatalf("%s: error = %v with a %s live copy", event, err, liveState)
+			}
+			got := w.backend(host, source)
+			if (got != "") != (liveState == "public") || strings.Contains(got, "."+sharedNamespace+".") {
+				t.Fatalf("%s: %s routes to %q with a %s live copy in %s", event, host, got, liveState, routedNamespace)
+			}
+			if malformed {
+				w.requireHealth(t, 0)
+			} else {
+				w.requireHealth(t, 1)
+			}
+		}
+
+		first, last := liveCopy, oldCopy
+		if liveLast {
+			first, last = oldCopy, liveCopy
+		}
+		_ = w.apply(first) // Its own answer, an error included, until the other is applied.
+		requireLive("both applied", w.apply(last))
+
+		w.delete(t, oldCopy)
+		requireLive("the old copy is being deleted", w.apply(oldCopy))
+		ctx, key := context.Background(), client.ObjectKeyFromObject(oldCopy)
+		if err := w.client.Get(ctx, key, oldCopy); err != nil {
+			t.Fatal(err)
+		}
+		oldCopy.SetFinalizers(nil)
+		if err := w.client.Update(ctx, oldCopy); err != nil {
+			t.Fatal(err)
+		}
+		requireLive("the old copy is gone", w.apply(oldCopy))
+
+		w.delete(t, liveCopy)
+		if err := w.apply(liveCopy); err != nil {
+			t.Fatal(err)
+		}
+		if got := w.backend(host, source); got != "" {
+			t.Fatalf("%s routes to %q with no copy left", host, got)
+		}
+		w.requireHealth(t, 1)
+	}
+	states := []string{"public", "private", "malformed"}
+	for _, oldState := range states {
+		for _, liveState := range states {
+			t.Run(fmt.Sprintf("a %s old copy applied after a %s live one", oldState, liveState), func(t *testing.T) {
+				run(t, oldState, liveState, false)
+			})
+			t.Run(fmt.Sprintf("a %s live copy applied after a %s old one", liveState, oldState), func(t *testing.T) {
+				run(t, oldState, liveState, true)
+			})
+		}
+	}
+
+	t.Run("copies without a workspace label route the first namespace's", func(t *testing.T) {
+		first, second := r.Public("store", "a", domain), r.Public("store", "b", domain)
+		for _, order := range [][]PT{{first, second}, {second, first}} {
+			w := newWatched(t, r, domain, first.DeepCopyObject().(PT), second.DeepCopyObject().(PT))
+			for _, obj := range order {
+				if err := w.apply(obj); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if got := w.backend(host, source); !strings.Contains(got, ".a.") {
+				t.Fatalf("%s routes to %q with %s applied last, want the copy in a", host, got, order[1].GetNamespace())
+			}
+		}
+	})
+
+	t.Run("a datastore not yet moved keeps its route", func(t *testing.T) {
+		old := build("public", sharedNamespace)
+		w := newWatched(t, r, domain, old)
+		if err := w.apply(old); err != nil {
+			t.Fatal(err)
+		}
+		if got := w.backend(host, source); !strings.Contains(got, "."+sharedNamespace+".") {
+			t.Fatalf("%s routes to %q, want the only copy, in %s", host, got, sharedNamespace)
+		}
+	})
+}
+
+// routedNamespace holds every resource of the watcher cases but a moved
+// datastore's old copy, whose workspace it is.
 const routedNamespace = "tea-1"
 
 // watched is a Watcher over a fake API server holding a case's resources.
 type watched[PT client.Object] struct {
 	watcher  reconcile.Reconciler
 	client   client.Client
-	routes   func(host string, source netip.Addr) bool
+	backend  func(host string, source netip.Addr) string
 	registry *prometheus.Registry
 	failGets atomic.Bool
 }
@@ -171,18 +294,30 @@ func newWatched[T any, PT interface {
 			return c.Get(ctx, key, obj, opts...)
 		},
 	}).Build()
-	router, routes := r.NewRouter(domain)
+	router, backend := r.NewRouter(domain)
 	meter := sniproxy.NewByteMeter(w.registry, "routes_test", "test")
 	meter.SetHealthy(true)
 	w.watcher = &sniproxy.Watcher[T, PT]{Client: w.client, Router: router, Meter: meter, Loaded: &sniproxy.Loaded{}}
-	w.routes = routes
+	w.backend = backend
 	return w
 }
 
+func (w *watched[PT]) routes(host string, source netip.Addr) bool {
+	return w.backend(host, source) != ""
+}
+
+// reconcile applies the resource called name in routedNamespace.
 func (w *watched[PT]) reconcile(name string) error {
-	_, err := w.watcher.Reconcile(context.Background(), reconcile.Request{
-		NamespacedName: types.NamespacedName{Namespace: routedNamespace, Name: name},
-	})
+	return w.reconcileKey(types.NamespacedName{Namespace: routedNamespace, Name: name})
+}
+
+// apply reconciles obj's key, as an event of obj does.
+func (w *watched[PT]) apply(obj PT) error {
+	return w.reconcileKey(client.ObjectKeyFromObject(obj))
+}
+
+func (w *watched[PT]) reconcileKey(key types.NamespacedName) error {
+	_, err := w.watcher.Reconcile(context.Background(), reconcile.Request{NamespacedName: key})
 	return err
 }
 

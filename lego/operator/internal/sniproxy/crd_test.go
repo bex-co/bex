@@ -41,6 +41,9 @@ func TestTheViewsReadTheCRDContract(t *testing.T) {
 	if GroupVersion != appv1alpha1.SchemeGroupVersion {
 		t.Errorf("GroupVersion = %v, want the CRDs' %v", GroupVersion, appv1alpha1.SchemeGroupVersion)
 	}
+	if tenantLabel != appv1alpha1.LabelTenant {
+		t.Errorf("tenantLabel = %q, want %q", tenantLabel, appv1alpha1.LabelTenant)
+	}
 	for _, pair := range []struct{ view, crd any }{
 		{KeyValue{}, appv1alpha1.KeyValue{}},
 		{KeyValueList{}, appv1alpha1.KeyValueList{}},

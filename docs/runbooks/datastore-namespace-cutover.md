@@ -135,7 +135,9 @@ Create the `Database`/`KeyValue` with the **identical** `metadata.name` in `<ws>
       Then take a base backup and confirm it reaches `completed` before you go on. A database
       whose archive you have not seen written is a database with no restore point.
 
-**Rollback:** delete the new CR. The old one is untouched and still holds the data; resume the service.
+While both copies exist, the datastore's public host routes to the copy in `<ws>`, the one the API and the dashboard show, and to nothing while that copy is private. The old copy is reachable only inside the cluster.
+
+**Rollback:** delete the new CR, and the public host routes to the old one again. The old one is untouched and still holds the data; resume the service.
 
 ### Step 6 — Restore into the new instance
 
@@ -180,7 +182,7 @@ For tenants repaired by hand on 2026-08-08, remove the hand-built reconcile arti
 
 ### Step 9 — Retire the old datastore
 
-Only after the tenant has served correctly for an agreed soak period. Delete the old CR and let the finalizer tear down its Cluster/StatefulSet, PVCs, Secrets, Services, and backup prefix (`w7/m12`).
+Only after the tenant has served correctly for an agreed soak period. Delete the old CR and let the finalizer tear down its Cluster/StatefulSet, PVCs, Secrets, Services, and backup prefix (`w7/m12`). The public host keeps routing to the copy in `<ws>` throughout.
 
 > **Confirm the new database's archive prefix differs from the old one's first.** The purge Job deletes S3 **prefixes**, recursively. Before the `w7/040` fix it derived them from the bare CR name — which both instances share — so this step would have deleted the _live_ database's archive along with the retired one's. Compare them and refuse to proceed if they match:
 >
