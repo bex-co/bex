@@ -27,7 +27,7 @@ export function resetClientErrorLimitForTests(): void {
 const NAME = /^\w{1,60}$/;
 // A route template, `/services/$serviceId/logs`.
 const ROUTE = /^\/[\w$./-]{0,120}$/;
-// In the app's bundle the column is a bytecode offset, which grows longer.
+// Android's column is an offset in the app's whole bundle, so it grows longer.
 const PLACE =
   /^(?:[\w.$-]{1,120}\.js:\d{1,7}:\d{1,7}|(?:index\.android\.bundle|main\.jsbundle):\d{1,7}:\d{1,8})$/;
 const FUNCTION = /^[\w$]{1,80}$/;

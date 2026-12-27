@@ -31,8 +31,8 @@ function className(error: unknown): string {
   return error.name.replace(/\W/g, "").slice(0, 60) || "Error";
 }
 
-// `at draw (address at /…/bex.app/main.jsbundle:1:2345)`. The folders hold an
-// id of the device's own.
+// `at draw (/…/bex.app/main.jsbundle:198498:53)` on iOS, whose folders hold an
+// id of the device's own, and `at draw (address at index.android.bundle:1:1655443)`.
 const FRAME =
   /^\s*at (.*) \((?:address at )?(?:.*\/)?((?:main\.jsbundle|index\.android\.bundle):\d+:\d+)\)$/m;
 

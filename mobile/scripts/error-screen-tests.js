@@ -33,8 +33,8 @@ function hermesError(message = MESSAGE, frames = [], name = "TypeError") {
 }
 const IOS_FRAMES = [
   "    at map (native)",
-  `    at LogRow (address at ${CONTAINER}main.jsbundle:1:2345678)`,
-  `    at renderWithHooks (address at ${CONTAINER}main.jsbundle:1:345)`,
+  `    at LogRow (${CONTAINER}main.jsbundle:198498:53)`,
+  `    at renderWithHooks (${CONTAINER}main.jsbundle:1234:9)`,
 ];
 
 function Page() {
@@ -266,7 +266,7 @@ test("a page that fails to draw offers a retry, and the tabs around it stay", as
   assert.deepEqual(logged, [
     {
       level: "warn",
-      msg: "client_error route TypeError in LogRow at main.jsbundle:1:2345678 on ios 0.3.1",
+      msg: "client_error route TypeError in LogRow at main.jsbundle:198498:53 on ios 0.3.1",
       path: "/services/$serviceId/logs",
     },
   ]);
@@ -324,7 +324,7 @@ test("a chart that fails is reported, and the page around it stays", async () =>
   assert.deepEqual(
     logged.map(({ msg }) => msg),
     [
-      "client_error script RangeError in LogRow at main.jsbundle:1:2345678 on ios 0.3.1",
+      "client_error script RangeError in LogRow at main.jsbundle:198498:53 on ios 0.3.1",
     ],
   );
 });
