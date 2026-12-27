@@ -157,16 +157,15 @@ subjects:
 ---
 # Where those sessions open: only where the policy below says, so a namespace
 # added later opens none until it is listed. Every kind opens in a workspace's
-# namespaces, the builds' and bex-system, and only a port-forward where people
-# reach a web page or an API (Prometheus, Loki and Grafana, the dashboard, the
-# registry). None opens in a Pod it would lend a node's privileges: privileged,
-# the host network or PID namespace, a host path; for a port-forward, which
-# reaches a Pod's network and not its files, the host network. Any other session
-# is break-glass (the admin kubeconfig). RBAC can only add namespaces to a
-# cluster-wide grant, never except one, so admission does it. A CONNECT names
-# the Pod it opens, and only Argo CD and the platform create Pods in the
-# platform's namespaces, so a name prefix picks out a workload's Pods. A
-# production workload with node privileges in an open namespace fails
+# namespaces and bex-system, and only a port-forward in monitoring, where people
+# reach Prometheus, Alertmanager, Loki and Grafana over HTTP. None opens in a Pod
+# with its node's privileges: privileged, the host network, PID or IPC
+# namespace, or a host path. Any other session is break-glass (the admin
+# kubeconfig). RBAC can only add namespaces to a cluster-wide grant, never
+# except one, so admission does it. A CONNECT names the Pod it opens, and only
+# Argo CD and the platform create Pods in the platform's namespaces, so a name
+# prefix picks out a workload's Pods. A production workload with node
+# privileges in an open namespace, from any source Argo CD deploys, fails
 # scripts/gitops-checks/host-privileged-pods-stay-out-operator-sessions.sh.
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
@@ -189,20 +188,20 @@ spec:
     - name: bex-operator-exec-service-account
       expression: request.userInfo.username == 'system:serviceaccount:kube-system:bex-operator-exec'
   variables:
-    # Every kind of session opens in these and in a workspace's two namespaces;
-    # default holds the services that predate workspaces.
+    # Every kind of session opens in these and in a workspace's two namespaces.
     - name: openNamespaces
-      expression: "['bex-system', 'bex-build', 'default']"
+      expression: "['bex-system']"
     # Only a port-forward opens in these.
     - name: forwardNamespaces
-      expression: "['monitoring', 'dashboard', 'bex-registry']"
+      expression: "['monitoring']"
     # Namespace -> the name prefixes of the Pods with node privileges it runs:
     # the node agents that share bex-system with the platform's services, and
-    # the etcd metrics proxy on the control-plane nodes' network.
+    # monitoring's etcd metrics proxy (the control-plane nodes' network), log
+    # shipper and node exporter (host paths).
     - name: refusedPods
       expression: >-
         {'bex-system': ['bex-oidc-csi-', 'bex-egress-meter-', 'bex-listener-reader-'],
-        'monitoring': ['etcd-metrics-']}
+        'monitoring': ['etcd-metrics-', 'log-shipper-', 'prometheus-prometheus-node-exporter-']}
   validations:
     - expression: >-
         request.namespace in variables.openNamespaces ||

@@ -140,33 +140,34 @@ var _ = Describe("Operator credentials", func() {
 			}
 		}
 
-		By("opening every kind where docs/ and scripts/ open one, and where customers' code runs")
+		By("opening every kind in bex-system's services and where customers' code runs")
 		for _, name := range []string{"bex-api-6c9f7d5b8-x2k4q", "bex-controller-manager-5d8f6c7b9-t7w3z", "bex-db-1"} {
 			check("bex-system", name, sessions)
 		}
-		for _, namespace := range []string{"bex-build", "default", workspace, workspace + "-sandbox"} {
+		for _, namespace := range []string{workspace, workspace + "-sandbox"} {
 			check(namespace, "web", sessions)
 		}
 
-		By("opening only a port-forward where people reach a web page or an API")
+		By("opening only a port-forward in monitoring, where people reach Prometheus, Loki and Grafana")
 		forward := []string{"portforward"}
-		for _, name := range []string{"prometheus-server-7b5c9d6f8-m4n8p", "prometheus-alertmanager-0", "grafana-84d7c6b5f-r6v2j", "loki-0"} {
+		for _, name := range []string{"prometheus-server-7b5c9d6f8-m4n8p", "prometheus-alertmanager-0", "grafana-84d7c6b5f-r6v2j",
+			"loki-0", "prometheus-kube-state-metrics-6d7f8c9b5-k2m4n"} {
 			check("monitoring", name, forward)
 		}
-		check("dashboard", "dashboard-66f8b9c7d-h5s9l", forward)
-		check("bex-registry", "zot-0", forward)
 
 		By("opening none in another platform namespace, one nobody has listed, or a name like a workspace's")
 		for _, namespace := range []string{"kube-system", "secrets", "auth", "bex-sfs", "argocd", "bex-capi", "capi-system",
 			"capi-kubeadm-bootstrap-system", "capi-kubeadm-control-plane-system", "caph-system",
 			"traefik", "opensandbox-system", "opensandbox-snapshot", "kpack", "cnpg-system", "cert-manager",
+			"dashboard", "bex-registry", "bex-build", "default",
 			"not-listed-yet", workspace + "-other", "not-" + workspace} {
 			check(namespace, "web", nil)
 		}
 
 		By("opening none in a Pod with its node's privileges, which the same name in a workspace is not")
 		for name, namespace := range map[string]string{"bex-oidc-csi-7xk2p": "bex-system", "bex-egress-meter-q4n8d": "bex-system",
-			"bex-listener-reader-b9r6t": "bex-system", "etcd-metrics-c3f7h": "monitoring"} {
+			"bex-listener-reader-b9r6t": "bex-system", "etcd-metrics-c3f7h": "monitoring", "log-shipper-v8x2z": "monitoring",
+			"prometheus-prometheus-node-exporter-j5q9w": "monitoring"} {
 			check(namespace, name, nil)
 			Expect(open(session, "POST", namespace, name, "portforward")).To(MatchError(ContainSubstring("a Pod with its node's privileges")), name)
 			check(workspace, name, sessions)

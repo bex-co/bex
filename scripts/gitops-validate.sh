@@ -148,6 +148,7 @@ scalar() {
 # alone too (scripts/lib/gitops-check.sh). They run at once and report in this
 # order. Add a check as a new file and a line here, and a manifest it must
 # refuse to scripts/gitops-checks.test.sh.
+bash scripts/lib/gitops-argo-sources.sh "$tmp/prod-apps.yaml" >"$tmp/argo-sources.yaml"
 independent_pids=()
 independent() {
   GITOPS_RENDERS="$tmp" "$@" >"$tmp/independent-${#independent_pids[@]}" 2>&1 &

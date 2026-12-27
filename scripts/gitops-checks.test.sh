@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Every independent GitOps check (scripts/lib/gitops-check.sh) passes on
 # production's render and refuses a render broken the way it guards against,
-# so none can be green without looking. Needs kubectl and yq v4.
+# so none can be green without looking. Needs kubectl, helm, yq v4 and jq.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -10,6 +10,7 @@ trap 'rm -rf "$tmp"' EXIT
 mkdir "$tmp/good" "$tmp/bad" "$tmp/empty"
 kubectl kustomize lego/operator/config/prod >"$tmp/good/bex-operator-prod.yaml"
 kubectl kustomize deploy/gitops/overlays/prod >"$tmp/good/prod-apps.yaml"
+bash scripts/lib/gitops-argo-sources.sh "$tmp/good/prod-apps.yaml" >"$tmp/good/argo-sources.yaml"
 
 fail() {
   echo "FAIL: $*" >&2
@@ -103,6 +104,19 @@ for list in openNamespaces forwardNamespaces; do
     "del($session_policy | .spec.variables[] | select(.name == \"$list\"))" prod-apps
 done
 refuses $host "DaemonSet /bex-egress-meter has the host network" "del($meter | .metadata.namespace)"
+# What the other Argo CD sources deploy: an in-repo chart, a chart's own values
+# and a subchart's, and Pods a ServiceAccount creates where no render shows them.
+refuses $host "DaemonSet monitoring/etcd-metrics has the host network" "$(variable refusedPods 'sub(".etcd-metrics-., "; "")')" prod-apps
+refuses $host "Application monitoring/log-shipper's chart gives log-shipper-… a host path (alloy.mounts.varlog)" \
+  "$(variable refusedPods 'sub(", .log-shipper-."; "")')" prod-apps
+refuses $host "Application monitoring/prometheus's chart gives prometheus-prometheus-node-exporter-… the host root filesystem" \
+  "$(variable refusedPods 'sub(", .prometheus-prometheus-node-exporter-."; "")')" prod-apps
+refuses $host "Application monitoring/loki's chart gives loki-… the host network (singleBinary.hostNetwork)" \
+  '(select(.kind == "ArgoChartValues" and .metadata.name == "loki") | .spec.values.singleBinary.hostNetwork) = true' argo-sources
+refuses $host "RoleBinding opensandbox-snapshot/opensandbox-snapshot-jobs lets opensandbox-system/opensandbox-controller-manager create Pods where Pod Security admits privileged Pods" \
+  "$(variable forwardNamespaces "sub(\"\\[\"; \"['opensandbox-snapshot', \")")" prod-apps
+refuses $host "RoleBinding bex-system/bex-operator-backup-minter lets bex-system/bex-controller-manager create Pods where Pod Security admits privileged Pods" \
+  '(select(.kind == "RoleBinding" and .metadata.name == "bex-operator-backup-minter") | .roleRef) = {"apiGroup": "rbac.authorization.k8s.io", "kind": "ClusterRole", "name": "edit"}' prod-apps
 refuses $host "the policy's refusedPods is not a literal of quoted strings" "$(variable refusedPods '"params.pods"')" prod-apps
 refuses client-side-applied-objects-fit-annotation "ConfigMap monitoring/prometheus-alerting-rules is" \
   'del(select(.kind == "ConfigMap" and .metadata.name == "prometheus-alerting-rules") | .metadata.annotations)' prod-apps

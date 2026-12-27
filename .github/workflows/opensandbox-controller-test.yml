@@ -84,6 +84,7 @@ jobs:
           git -C "$upstream" apply "$GITHUB_WORKSPACE/deploy/opensandbox/patches/image-committer-docker-data.patch"
           git -C "$upstream" apply "$GITHUB_WORKSPACE/deploy/opensandbox/patches/controller-docker-data.patch"
           git -C "$upstream" apply "$GITHUB_WORKSPACE/deploy/opensandbox/patches/controller-pool-recycle-test-conflict.patch"
+          git -C "$upstream" apply "$GITHUB_WORKSPACE/deploy/opensandbox/patches/controller-snapshot-job-placement.patch"
           cp deploy/opensandbox/image-committer/*.go "$upstream/kubernetes/cmd/image-committer/"
           cp deploy/opensandbox/controller/*.go "$upstream/kubernetes/internal/controller/"
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0

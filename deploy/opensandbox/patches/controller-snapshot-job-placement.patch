@@ -1,0 +1,185 @@
+# Carried patch: snapshot commit/unpause Jobs select the sandbox nodes and mount
+# no ServiceAccount token.
+#
+# Upstream: https://github.com/alibaba/OpenSandbox
+# Base commit: e95681e791b33b3893033940cbeaa5ab192bf21b, with every
+# controller-*.patch before this one applied (controller.Dockerfile's order).
+# Why: a Job pins its Pod to the source sandbox's node by spec.nodeName, which
+# no scheduler checks. This patch adds a --snapshot-job-node-selector flag
+# (key=value,... as a label selector writes it): each commit and unpause Job
+# also carries that nodeSelector, which the kubelet itself checks, so a Job runs
+# only on a node with those labels (bex: bex.co/pool=sandbox). The Jobs never
+# call the API server, so they set automountServiceAccountToken: false. An
+# admission policy over the Job namespace can then require both. Empty flag =
+# no nodeSelector, as upstream.
+# Upstreaming: intended as a PR to alibaba/OpenSandbox; drop this file when a
+# release containing it is pinned.
+#
+# git apply runs from the upstream repo root (paths are kubernetes/...).
+diff --git a/kubernetes/cmd/controller/main.go b/kubernetes/cmd/controller/main.go
+index 4920296..fb4039c 100644
+--- a/kubernetes/cmd/controller/main.go
++++ b/kubernetes/cmd/controller/main.go
+@@ -28,6 +28,7 @@ import (
+ 	// to ensure that exec-entrypoint and run can make use of them.
+ 	_ "k8s.io/client-go/plugin/pkg/client/auth"
+ 
++	"k8s.io/apimachinery/pkg/labels"
+ 	"k8s.io/apimachinery/pkg/runtime"
+ 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
+ 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
+@@ -232,6 +233,9 @@ func main() {
+ 	var snapshotJobNamespace string
+ 	flag.StringVar(&snapshotJobNamespace, "snapshot-job-namespace", "", "Namespace to run snapshot commit/unpause Jobs in instead of each SandboxSnapshot's own namespace. The Jobs mount the containerd socket via hostPath, which PodSecurity baseline forbids; a dedicated privileged namespace keeps sandbox namespaces hardened. In this mode snapshot repositories are additionally nested under the sandbox's namespace (<registry>/<namespace>/<sandbox>-<container>) so registry ACLs can be scoped per tenant. Empty preserves the same-namespace behavior and flat repository layout.")
+ 
++	var snapshotJobNodeSelector string
++	flag.StringVar(&snapshotJobNodeSelector, "snapshot-job-node-selector", "", "Comma-separated key=value node labels the snapshot commit/unpause Jobs select beside the source node they are pinned to. The kubelet refuses a Pod whose node lacks them, so a Job runs only on the nodes that carry sandboxes. Empty selects none.")
++
+ 	var freezeFirstPause bool
+ 	flag.BoolVar(&freezeFirstPause, "freeze-first-pause", false, "Transition BatchSandbox to Paused as soon as the pause commit Job freezes the container (Pod Ready), continuing rootfs commit and registry push in the background while holding any incoming resume until the snapshot finishes.")
+ 
+@@ -464,6 +468,11 @@ func main() {
+ 		setupLog.Error(err, "unable to create controller", "controller", "Pool")
+ 		os.Exit(1)
+ 	}
++	jobNodeSelector, err := labels.ConvertSelectorToLabelsMap(snapshotJobNodeSelector)
++	if err != nil {
++		setupLog.Error(err, "invalid --snapshot-job-node-selector")
++		os.Exit(1)
++	}
+ 	if err := (&controller.SandboxSnapshotReconciler{
+ 		Client:                   mgr.GetClient(),
+ 		Scheme:                   mgr.GetScheme(),
+@@ -477,6 +486,7 @@ func main() {
+ 		SnapshotPushSecret:       snapshotPushSecret,
+ 		ImageCommitterPullSecret: imageCommitterPullSecret,
+ 		SnapshotJobNamespace:     snapshotJobNamespace,
++		SnapshotJobNodeSelector:  jobNodeSelector,
+ 		FreezeFirstPause:         freezeFirstPause,
+ 	}).SetupWithManager(mgr); err != nil {
+ 		setupLog.Error(err, "unable to create controller", "controller", "SandboxSnapshot")
+diff --git a/kubernetes/internal/controller/sandboxsnapshot_controller.go b/kubernetes/internal/controller/sandboxsnapshot_controller.go
+index e524543..83824a6 100644
+--- a/kubernetes/internal/controller/sandboxsnapshot_controller.go
++++ b/kubernetes/internal/controller/sandboxsnapshot_controller.go
+@@ -130,6 +130,12 @@ type SandboxSnapshotReconciler struct {
+ 	// Empty preserves the historical same-namespace behavior.
+ 	SnapshotJobNamespace string
+ 
++	// SnapshotJobNodeSelector, when non-empty, is the nodeSelector the commit
++	// and unpause Jobs carry beside the source node they are pinned to. The
++	// kubelet refuses a Pod whose node lacks those labels, so a Job pinned to
++	// any other node never runs. Each Job gets its own copy.
++	SnapshotJobNodeSelector map[string]string
++
+ 	// FreezeFirstPause configures internal BatchSandbox pause commit Jobs to
+ 	// keep containers paused through push and signal freeze via a readiness
+ 	// probe on CommitJobFrozenMarkerPath.
+diff --git a/kubernetes/internal/controller/sandboxsnapshot_job_placement_test.go b/kubernetes/internal/controller/sandboxsnapshot_job_placement_test.go
+new file mode 100644
+index 0000000..b35073d
+--- /dev/null
++++ b/kubernetes/internal/controller/sandboxsnapshot_job_placement_test.go
+@@ -0,0 +1,66 @@
++// Copyright 2026.
++//
++// Licensed under the Apache License, Version 2.0 (the "License");
++// you may not use this file except in compliance with the License.
++// You may obtain a copy of the License at
++//
++//     http://www.apache.org/licenses/LICENSE-2.0
++//
++// Unless required by applicable law or agreed to in writing, software
++// distributed under the License is distributed on an "AS IS" BASIS,
++// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++// See the License for the specific language governing permissions and
++// limitations under the License.
++
++package controller
++
++import (
++	"testing"
++
++	"github.com/stretchr/testify/assert"
++	"github.com/stretchr/testify/require"
++	batchv1 "k8s.io/api/batch/v1"
++	corev1 "k8s.io/api/core/v1"
++)
++
++// Every Job the snapshot controller makes runs on its source node only while
++// that node carries the selected labels, and with no ServiceAccount token.
++func TestSnapshotJobsSelectTheirNodesAndMountNoToken(t *testing.T) {
++	snapshot := jobNamespaceTestSnapshot("snap-a", "tenant-a")
++	for _, selector := range []map[string]string{nil, {"bex.co/pool": "sandbox"}} {
++		r := newTestSnapshotReconciler(snapshot)
++		r.SnapshotJobNamespace = "snapshot-jobs"
++		r.SnapshotPushSecret = "push"
++		r.SnapshotJobNodeSelector = selector
++		commit, err := r.buildCommitJob(snapshot)
++		require.NoError(t, err)
++		thaw, err := r.buildSettleJob(snapshot, settleThaw)
++		require.NoError(t, err)
++		stop, err := r.buildSettleJob(snapshot, settleStop)
++		require.NoError(t, err)
++		for _, job := range []*batchv1.Job{commit, thaw, stop} {
++			spec := job.Spec.Template.Spec
++			assert.Equal(t, "node-1", spec.NodeName, job.Name)
++			assert.Equal(t, selector, spec.NodeSelector, job.Name)
++			require.NotNil(t, spec.AutomountServiceAccountToken, job.Name)
++			assert.False(t, *spec.AutomountServiceAccountToken, job.Name)
++			assert.Empty(t, spec.Tolerations, job.Name)
++			assert.Empty(t, spec.ServiceAccountName, job.Name)
++		}
++		if selector != nil {
++			// One Job's selector is its own: changing it leaves the next Job's.
++			commit.Spec.Template.Spec.NodeSelector["bex.co/pool"] = "platform"
++			again, err := r.buildCommitJob(snapshot)
++			require.NoError(t, err)
++			assert.Equal(t, "sandbox", again.Spec.Template.Spec.NodeSelector["bex.co/pool"])
++			assert.Equal(t, "sandbox", r.SnapshotJobNodeSelector["bex.co/pool"])
++		}
++	}
++}
++
++// A commit Job that reads Docker's data mounts no token either.
++func TestDockerCommitJobMountsNoToken(t *testing.T) {
++	_, _, job := dockerCommitJob(t, func(*corev1.Pod) {})
++	require.NotNil(t, job.Spec.Template.Spec.AutomountServiceAccountToken)
++	assert.False(t, *job.Spec.Template.Spec.AutomountServiceAccountToken)
++}
+diff --git a/kubernetes/internal/controller/sandboxsnapshot_lifecycle.go b/kubernetes/internal/controller/sandboxsnapshot_lifecycle.go
+index f38af2e..15823ef 100644
+--- a/kubernetes/internal/controller/sandboxsnapshot_lifecycle.go
++++ b/kubernetes/internal/controller/sandboxsnapshot_lifecycle.go
+@@ -19,6 +19,7 @@ import (
+ 	"crypto/sha256"
+ 	"encoding/json"
+ 	"fmt"
++	"maps"
+ 	"strings"
+ 	"time"
+ 
+@@ -659,8 +660,10 @@ func (r *SandboxSnapshotReconciler) buildCommitJob(snapshot *sandboxv1alpha1.San
+ 							SecurityContext: commitJobSecurityContext(),
+ 						},
+ 					},
+-					Volumes:  volumes,
+-					NodeName: snapshot.Status.SourceNodeName,
++					Volumes:                      volumes,
++					NodeName:                     snapshot.Status.SourceNodeName,
++					NodeSelector:                 maps.Clone(r.SnapshotJobNodeSelector),
++					AutomountServiceAccountToken: ptrToBool(false),
+ 				},
+ 			},
+ 		},
+@@ -737,7 +740,9 @@ func (r *SandboxSnapshotReconciler) buildSettleJob(snapshot *sandboxv1alpha1.San
+ 							},
+ 						},
+ 					},
+-					NodeName: snapshot.Status.SourceNodeName,
++					NodeName:                     snapshot.Status.SourceNodeName,
++					NodeSelector:                 maps.Clone(r.SnapshotJobNodeSelector),
++					AutomountServiceAccountToken: ptrToBool(false),
+ 				},
+ 			},
+ 		},
