@@ -527,8 +527,8 @@ rotate_s3_key() {
   require_nonempty "the new secret key" "$BEX_DISK_SNAPSHOT_SECRET_KEY"
   # A new key takes a few seconds to work.
   probe="s3://$SNAPSHOT_BUCKET/$SNAPSHOT_PREFIX/.verify-$$"
-  local try worked=""
-  for try in 1 2 3 4 5 6 7 8 9 10; do
+  local worked=""
+  for _ in 1 2 3 4 5 6 7 8 9 10; do
     if printf 'probe' | credential_s3 "$BEX_DISK_SNAPSHOT_ACCESS_KEY" "$BEX_DISK_SNAPSHOT_SECRET_KEY" s3 cp - "$probe" >/dev/null 2>&1; then
       worked=1
       break
