@@ -190,34 +190,51 @@ func TestRunOpensAnAgentSessionSandboxOverSSH(t *testing.T) {
 	}
 }
 
-func TestRunOpensOnlyAUserAtHostAddress(t *testing.T) {
+// `bex edit ags-…` looks the session's address up; `bex agent open` hands in
+// the one it already read. Both open only a user@host address.
+func TestEditAndAgentOpenUseOnlyAUserAtHostAddress(t *testing.T) {
 	const secret = "s3cretvalue"
-	for address, ok := range map[string]bool{
-		"ags-a@ssh.bex.co":            true,
-		"ags-a@ssh.home.arpa":         true,
-		"ags-a@10.0.0.5":              true,
-		"ags-a@h:22/" + secret + "?#": false,
-		"-o" + secret:                 false,
-		"ags-a:" + secret + "@h":      false,
-		"ags-a " + secret + "@h":      false,
-		secret:                        false,
-	} {
-		sys, calls := fakeSystem("darwin", map[string]bool{"/usr/local/bin/bex-desktop": false}, nil)
-		sys.session = func(context.Context, string) (string, error) { return address, nil }
-		emitted := false
-		err := run(context.Background(), sys, []string{"ags-a"}, func() { emitted = true })
-		if ok {
-			want := []string{"bex-desktop", "ssh://" + address + "/workspace"}
-			if err != nil || len(*calls) != 1 || !slices.Equal((*calls)[0].argv, want) {
-				t.Errorf("%q: exec = %+v, %v; want argv %q", address, *calls, err, want)
+	opens := map[string]func(sys system, address string, beforeExec func()) error{
+		"bex edit": func(sys system, address string, beforeExec func()) error {
+			sys.session = func(context.Context, string) (string, error) { return address, nil }
+			return run(context.Background(), sys, []string{"ags-a"}, beforeExec)
+		},
+		"bex agent open": func(sys system, address string, beforeExec func()) error {
+			return openSession(context.Background(), sys, "ags-a", address, beforeExec)
+		},
+	}
+	for command, open := range opens {
+		for address, ok := range map[string]bool{
+			"ags-a@ssh.bex.co":            true,
+			"ags-a@ssh.home.arpa":         true,
+			"ags-a@10.0.0.5":              true,
+			"ags-a@h:22/" + secret + "?#": false,
+			"ags-a@h/" + secret:           false,
+			"ags-a@h?" + secret:           false,
+			"ags-a@" + secret + "@h":      false,
+			"-o" + secret:                 false,
+			"-o" + secret + "@h":          false,
+			"ags-a@-o" + secret:           false,
+			"ags-a:" + secret + "@h":      false,
+			"ags-a " + secret + "@h":      false,
+			secret:                        false,
+		} {
+			sys, calls := fakeSystem("darwin", map[string]bool{"/usr/local/bin/bex-desktop": false}, nil)
+			emitted := false
+			err := open(sys, address, func() { emitted = true })
+			if ok {
+				want := []string{"bex-desktop", "ssh://" + address + "/workspace"}
+				if err != nil || len(*calls) != 1 || !slices.Equal((*calls)[0].argv, want) {
+					t.Errorf("%s %q: exec = %+v, %v; want argv %q", command, address, *calls, err, want)
+				}
+				continue
 			}
-			continue
-		}
-		if err == nil || !strings.Contains(err.Error(), "sent an sshAddress that is not user@host") || strings.Contains(err.Error(), secret) {
-			t.Errorf("%q: error = %v", address, err)
-		}
-		if emitted || len(*calls) != 0 {
-			t.Errorf("%q: exec = %+v, telemetry emitted: %v", address, *calls, emitted)
+			if err == nil || !strings.Contains(err.Error(), "sent an sshAddress that is not user@host") || strings.Contains(err.Error(), secret) {
+				t.Errorf("%s %q: error = %v", command, address, err)
+			}
+			if emitted || len(*calls) != 0 {
+				t.Errorf("%s %q: exec = %+v, telemetry emitted: %v", command, address, *calls, emitted)
+			}
 		}
 	}
 }

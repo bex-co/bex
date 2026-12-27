@@ -139,7 +139,10 @@ func Available() bool {
 // already read the session passes its sshAddress so it is not read again;
 // "" looks it up.
 func OpenSession(ctx context.Context, id, sshAddress string, beforeExec func()) error {
-	sys := osSystem()
+	return openSession(ctx, osSystem(), id, sshAddress, beforeExec)
+}
+
+func openSession(ctx context.Context, sys system, id, sshAddress string, beforeExec func()) error {
 	if sshAddress != "" {
 		sys.session = func(context.Context, string) (string, error) { return sshAddress, nil }
 	}
