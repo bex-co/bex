@@ -45,7 +45,7 @@ SHARED = ("lego/types/", "deploy/gitops/authz/", "lego/backend/internal/testenv/
           "lego/backend/internal/rendertest/", "lego/backend/internal/validationcorpus/")
 TIMES = Path(__file__).resolve().parent / "backend_test_seconds.json"
 MODULE = "github.com/bex-co/bex/lego/backend/"
-GATES = {"scripts/ship-gates.sh", "scripts/backend-test-deps.sh",
+GATES = {"scripts/ship-gates.sh", "scripts/backend-test-deps.sh", "scripts/lib/docker-pull.sh",
          "scripts/backend_gate.py", "scripts/ci_test_inputs.py", str(WORKFLOW)}
 
 

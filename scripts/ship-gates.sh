@@ -1090,6 +1090,11 @@ run_analytics_checks() (
     echo "ship-gates: no postgres:17 digest pin in .github/workflows/gitops.yml" >&2
     exit 1
   }
+  # One limit over every attempt; bounded runs a command, not a function.
+  bounded "$step_timeout" bash "$root/scripts/lib/docker-pull.sh" "$analytics_image" || {
+    echo "ship-gates: could not pull $analytics_image (is Docker running?)" >&2
+    exit 1
+  }
   # Unpublished: the suites reach it through `docker exec`, as in CI.
   bounded "$step_timeout" docker run -d --rm --name "$analytics_db" --label bex-ship-gates=analytics \
     -e POSTGRES_PASSWORD=pw "$analytics_image" >/dev/null || {

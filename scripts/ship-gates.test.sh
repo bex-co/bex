@@ -246,9 +246,9 @@ mkdir -p "$repo/scripts" "$repo/dashboard" "$repo/docs" "$repo/.github/scripts" 
 cp "$root/scripts/ship-gates.sh" "$root/scripts/backend_gate.py" "$root/scripts/operator_gate.py" "$root/scripts/dashboard_test_selection.py" "$root/scripts/repo-artifact-guard.sh" "$root/scripts/ci_test_inputs.py" "$root/scripts/gitleaks.sh" "$root/scripts/manifest_flag_guard.py" "$root/scripts/migration_order_guard.py" "$root/scripts/pm-board-validate.py" "$root/scripts/pm_gates.py" "$root/scripts/pm_numbers.py" "$root/scripts/secret-argv-validate.sh" "$root/scripts/production-secrets.txt" "$root/scripts/workspace_id_guard.py" "$root/scripts/ci_fix_overlap.py" "$root/scripts/board_ref_guard.py" "$root/scripts/env-example-validate.sh" "$root/scripts/agent-context-budget.py" "$repo/scripts/"
 cp "$root/scripts/docs-links-validate.sh" "$root/scripts/adr018-owners.py" "$root/scripts/render-ledger-owners.py" "$root/scripts/kind-kubeconfig-validate.sh" "$repo/scripts/"
 cp "$root/scripts/go_lint_gate.py" "$root/scripts/heavy_lock.py" "$root/scripts/envtest_procs.py" "$repo/scripts/"
-# The gate sources its ~/.local/toolchains lookup and docker isolation from scripts/lib/.
+# The gate sources its ~/.local/toolchains lookup, docker isolation and image pulls from scripts/lib/.
 mkdir -p "$repo/scripts/lib"
-cp "$root/scripts/lib/toolchains-path.sh" "$root/scripts/lib/helm-isolated.sh" "$root/scripts/lib/parity_ledger_owners.py" "$repo/scripts/lib/"
+cp "$root/scripts/lib/toolchains-path.sh" "$root/scripts/lib/helm-isolated.sh" "$root/scripts/lib/docker-pull.sh" "$root/scripts/lib/parity_ledger_owners.py" "$repo/scripts/lib/"
 # Gate 24 reads the board, the ADR018 sections and the three Render ledgers.
 mkdir -p "$repo/.pm/w9/done" "$repo/docs/ADR018" "$repo/docs/render-artifacts"
 echo '# Owner' | tee "$repo/.pm/w9/001.md" >"$repo/.pm/w9/002.md"
@@ -867,10 +867,62 @@ fi
 [ "\$*" != "\${CLI_FAIL:-}" ] || exit 1
 exit 0
 STUB
+# While pull-error exists, the docker stubs below lack every image, and a pull
+# fails with its text; pull-recovers makes only the first pull fail (w1/321).
+pull_stub=$(
+  cat <<STUB
+if [ -e "$tmp/pull-error" ]; then
+  case "\$1 \$2" in
+    "image inspect") exit 1 ;;
+    "pull -q")
+      cat "$tmp/pull-error" >&2
+      [ ! -e "$tmp/pull-recovers" ] || rm "$tmp/pull-error"
+      exit 1
+      ;;
+  esac
+fi
+STUB
+)
+bad_gateway='Error response from daemon: received unexpected HTTP status: 502 Bad Gateway'
+# pull_cases <run> <log> <image pattern> — <run> pulls the image again after a
+# 5xx or a broken connection, three times at most, and once after any other
+# error; no container starts from an image that is missing.
+pull_cases() {
+  local want message pulls
+  echo "$bad_gateway" >"$tmp/pull-error"
+  touch "$tmp/pull-recovers"
+  rm -f "$2"
+  "$1" || fail "$1: one 502 failed the run: $(cat "$tmp/err")"
+  pulls=$(grep -cE "^pull -q $3\$" "$2" || true)
+  [ "$pulls" = 2 ] || fail "$1: one 502 took $pulls pulls, not 2: $(cat "$2")"
+  rm -f "$tmp/pull-recovers"
+  while IFS='|' read -r want message; do
+    echo "$message" >"$tmp/pull-error"
+    rm -f "$2"
+    "$1" && fail "$1: the run passed without its image: $message"
+    pulls=$(grep -cE "^pull -q $3\$" "$2" || true)
+    [ "$pulls" = "$want" ] || fail "$1: $pulls pulls, not $want: $message"
+    grep -qF "$message" "$tmp/err" || fail "$1: the pull error was not shown: $(cat "$tmp/err")"
+    grep -q '^run ' "$2" && fail "$1: a container was started without its image: $(cat "$2")"
+  done <<CASES
+3|$bad_gateway
+3|unexpected status from HEAD request to https://registry-1.docker.io/v2/library/postgres/manifests/17: 503 Service Unavailable
+3|Get "https://registry-1.docker.io/v2/": net/http: TLS handshake timeout
+3|Get "https://registry-1.docker.io/v2/": context deadline exceeded
+3|read tcp 10.0.0.2:50212->10.0.0.3:443: read: connection reset by peer
+3|Get "https://registry-1.docker.io/v2/": EOF
+1|Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?
+1|failed to connect to the docker API at tcp://10.0.0.2:2376: dial tcp 10.0.0.2:2376: i/o timeout
+1|Error response from daemon: manifest for postgres:17 not found: manifest unknown: manifest unknown
+1|Error response from daemon: unauthorized: authentication required
+CASES
+  rm -f "$tmp/pull-error" "$2"
+}
 # A run that could ask the caller's credential store fails (w42-routine/026).
 cat >"$tmp/clistub/docker" <<STUB
 #!/bin/sh
 echo "\$*" >>"$tmp/docker.log"
+$pull_stub
 case "\$1" in
   run) grep -q bex-anonymous.invalid "\$DOCKER_CONFIG/config.json" && [ ! -e "$tmp/docker-run-fails" ] || exit 1 ;;
   exec) [ ! -e "$tmp/docker-not-ready" ] || exit 1 ;;
@@ -977,6 +1029,14 @@ touch "$tmp/analytics-hangs"
 rm -f "$tmp/analytics-hangs"
 grep -q "still running after 2s; killed" "$tmp/err" || fail "the timeout was not named: $(cat "$tmp/err")"
 grep -qx "rm -f -v $(analytics_container)" "$tmp/docker.log" || fail "a hung analytics run left its container: $(cat "$tmp/docker.log")"
+# Its image is pulled first, and one time limit covers every attempt.
+analytics_run() { PATH="$tmp/nosleep:$PATH" cli_gate HEAD~1; }
+pull_cases analytics_run "$tmp/docker.log" "$pin"
+echo "$bad_gateway" >"$tmp/pull-error"
+(BEX_SHIP_GATES_STEP_TIMEOUT=2 cli_gate HEAD~1) && fail "a pull past the step limit did not block the push"
+rm -f "$tmp/pull-error"
+grep -q "still running after 2s; killed" "$tmp/err" || fail "the pull's time limit was not named: $(cat "$tmp/err")"
+[ "$(grep -c '^pull ' "$tmp/docker.log")" = 1 ] || fail "each attempt had a time limit of its own: $(cat "$tmp/docker.log")"
 # Which files start it.
 for changed in scripts/product-analytics.sql scripts/test_cli_analytics.py scripts/test_product_analytics.py deploy/gitops/base/values/grafana.values.yaml; do
   cli_push "$changed" "# $RANDOM"
@@ -1614,6 +1674,7 @@ mkdir "$tmp/diskstub"
 cat >"$tmp/diskstub/docker" <<STUB
 #!/bin/sh
 echo "\$*" >>"$tmp/disk.log"
+$pull_stub
 case "\$1" in
   run)
     case "\$*" in
@@ -1707,6 +1768,11 @@ grep -qxF "testdb --template postgres://postgres:pw@127.0.0.1:54321/postgres?ssl
 deps_disk env >"$tmp/disk-env" 2>&1 || fail "env failed after up: $(cat "$tmp/disk-env")"
 grep -qE "^export BEX_TEST_DB_EXEC='$tmp/diskhome/tmp/bex-test-[0-9a-f]+/bin/testdb'\$" "$tmp/disk-env" \
   || fail "env does not hand testdb to go test: $(cat "$tmp/disk-env")"
+# Postgres is pulled before the disk check, which runs in it, and the other
+# images before their containers start.
+deps_run() { PATH="$tmp/nosleep:$PATH" deps_disk up --check-space 2>"$tmp/err"; }
+echo 1 >"$tmp/df.count"
+pull_cases deps_run "$tmp/disk.log" 'postgres:17@sha256:[0-9a-f]{64}'
 rm -f "$tmp/disk-heals"
 
 # backend-test-deps.sh gc safety (w36/m1123): removes exited, missing-root, and

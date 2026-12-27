@@ -50,6 +50,8 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 # shellcheck source=scripts/lib/helm-isolated.sh
 . "$root/scripts/lib/helm-isolated.sh"
 isolate_docker
+# shellcheck source=scripts/lib/docker-pull.sh
+. "$root/scripts/lib/docker-pull.sh"
 workflow="$root/.github/workflows/backend-test.yml"
 key=$(printf '%s' "$root" | shasum | cut -c1-8)
 prefix="bex-test-$key"
@@ -79,6 +81,7 @@ db_uri() { # the server's postgres database, from which testdb clones the templa
 start() { # name, image, docker run args (before the image)..., -- image args...
   local name=$1 image=$2
   shift 2
+  ensure_image "$image"
   # -v: the Postgres and OpenBao images declare VOLUMEs, which would
   # otherwise outlive every fresh start.
   docker rm -f -v "$name" >/dev/null 2>&1 || true
@@ -165,6 +168,7 @@ up() {
   bao_image=$(pin 'quay.io/openbao/openbao:[^ @]+')
   loki_image=$(pin 'grafana/loki:[^ @]+')
   if [ "${1:-}" = --check-space ]; then
+    ensure_image "$pg_image" # the check runs in it
     check_postgres_disk "$pg_image"
   fi
   # wal_level=logical (w34/m541) and TLS on the image's own self-signed

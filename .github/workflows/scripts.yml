@@ -258,7 +258,7 @@ jobs:
           scripts/image-pin-validate.sh scripts/image-pin-validate.test.sh
           scripts/ops/hashicorp-install.sh scripts/ops/hashicorp-install.test.sh
           scripts/gitleaks.sh scripts/gitleaks.test.sh scripts/secret-scan-alert.sh
-          scripts/lib/image-digest-exists.sh
+          scripts/lib/image-digest-exists.sh scripts/lib/docker-pull.sh
           scripts/disk-snapshot-secret.sh scripts/disk-snapshot-secret.test.sh
           scripts/backup-s3-credentials.sh scripts/backup-s3-credentials.test.sh
           scripts/ops/sfs-store-secret.sh scripts/ops/sfs-store-secret.test.sh
