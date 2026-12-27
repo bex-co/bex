@@ -1,0 +1,427 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Tian Pan <puncsky@gmail.com>
+Date: Sat, 26 Dec 2026 19:10:00 -0800
+Subject: [PATCH 20/20] net/http: read Expect as Render's edge does
+
+Render's edge, Cloudflare, reads Expect as nginx does (read on
+httpbin.onrender.com and go-httpbin.onrender.com, 2026-12-26 08:00 UTC
+and 2026-12-27 02:46-02:48 UTC, bex w8-routine/525 and w8-routine/534,
+docs/render-artifacts/edge-headers.md). An HTTP/1.1 request whose one
+Expect field reads "100-continue" whole, in any case, gets
+"100 Continue" at once, with a body or none, whatever the app does, and
+ahead of every answer of Cloudflare's own but its front's: PURGE's 400,
+the empty 400 of a control byte, error 1000, too many header fields, the
+405 to a method it does not pass and the 520 of a cut-short escape. The
+front's 400 page, TRACE's 405, its page for plain HTTP sent to an HTTPS
+port and its 400 page for a transfer coding beside a Content-Length come
+with none. "Expect: foo", "Expect: 100-continue, foo" and an HTTP/1.0
+request's "Expect: 100-continue" get no 100 and are served once the body
+has come, and more than one Expect field gets the front's 400 page at
+once, ahead of TRACE's 405.
+
+Go's server answered any Expect but "100-continue" with its own 417 and
+closed the connection, read "100-continue, foo" as asking for a 100,
+wrote none to a request with no body, and wrote one only on the
+Handler's first read of the body, so the edge's refusals, which read
+none, came with no 100 and "Connection: close".
+
+The server now writes "100 Continue" as soon as it has read such a
+request, unless Cloudflare's front answers it (edgeFrontAnswers); then
+the 100 waits for a read of the body, as before, which the front's
+answers never make. Any other Expect is served, and readRequestLimit
+refuses a repeated Expect as it refuses a repeated Content-Length. Over
+HTTP/2 nothing changes.
+---
+ src/net/http/clientserver_test.go |  5 +-
+ src/net/http/edgebody_test.go     | 30 +++++-----
+ src/net/http/edgeexpect.go        | 37 ++++++++++++
+ src/net/http/edgeexpect_test.go   | 94 +++++++++++++++++++++++++++++++
+ src/net/http/request.go           |  6 ++
+ src/net/http/serve_test.go        | 26 +++++++--
+ src/net/http/server.go            | 37 +++++-------
+ 7 files changed, 191 insertions(+), 44 deletions(-)
+ create mode 100644 src/net/http/edgeexpect.go
+ create mode 100644 src/net/http/edgeexpect_test.go
+
+diff --git a/src/net/http/clientserver_test.go b/src/net/http/clientserver_test.go
+index 1f1e5e55..0e0c21c5 100644
+--- a/src/net/http/clientserver_test.go
++++ b/src/net/http/clientserver_test.go
+@@ -1570,7 +1570,10 @@ func testNoSniffExpectRequestBody(t *testing.T, mode testMode) {
+ 	// Set ExpectContinueTimeout non-zero so RoundTrip won't try to write it.
+ 	cst.tr.ExpectContinueTimeout = 10 * time.Second
+ 
+-	req, err := NewRequest("POST", cst.ts.URL, testErrorReader{t})
++	// bex: a TRACE, which Cloudflare's front answers itself, so the server
++	// writes no 100 Continue at once, as it does to every other request
++	// that asks for one (w8-routine/534).
++	req, err := NewRequest("TRACE", cst.ts.URL, testErrorReader{t})
+ 	if err != nil {
+ 		t.Fatal(err)
+ 	}
+diff --git a/src/net/http/edgebody_test.go b/src/net/http/edgebody_test.go
+index 0702b906..e40b9053 100644
+--- a/src/net/http/edgebody_test.go
++++ b/src/net/http/edgebody_test.go
+@@ -35,25 +35,30 @@ const edgeBodyPause = 300 * time.Millisecond
+ type edgeBodyAnswer struct {
+ 	status, connection string
+ 	// early: the answer came before the rest of the body was sent;
+-	// continued: a 100 Continue came first; kept: the connection then
+-	// served the next request.
++	// continued: a 100 Continue came before it too; kept: the connection
++	// then served the next request.
+ 	early, continued, kept bool
+ }
+ 
+ // edgeBodyExchange writes request on conn, waits edgeBodyPause for an
+ // answer, writes rest and the next request, and reads the answer, if it
+-// has not come, and the next one.
++// has not come, and the next one. A 100 Continue after the rest was sent,
++// or one that carries a field, fails the test.
+ func edgeBodyExchange(t *testing.T, conn net.Conn, request, rest string) (a edgeBodyAnswer) {
+ 	t.Helper()
+ 	defer conn.Close()
+ 	method, _, _ := strings.Cut(request, " ")
+ 	br := bufio.NewReader(conn)
++	sent := false
+ 	final := func() (*Response, error) {
+ 		for {
+ 			res, err := ReadResponse(br, &Request{Method: method})
+ 			if err != nil || res.StatusCode != StatusContinue {
+ 				return res, err
+ 			}
++			if sent || len(res.Header) > 0 {
++				t.Errorf("%q: a 100 Continue with %v, after the rest was sent: %v", request, res.Header, sent)
++			}
+ 			a.continued = true
+ 		}
+ 	}
+@@ -69,6 +74,7 @@ func edgeBodyExchange(t *testing.T, conn net.Conn, request, rest string) (a edge
+ 		t.Fatalf("%q: %v", request, err)
+ 	}
+ 	conn.SetDeadline(time.Now().Add(5 * time.Second))
++	sent = true
+ 	if _, err := io.WriteString(conn, rest+"GET /next HTTP/1.1\r\nHost: probe.onbex.co\r\n\r\n"); err != nil && !a.early {
+ 		t.Fatalf("%q: sending the rest: %v", request, err)
+ 	}
+@@ -147,9 +153,9 @@ func testEdgeMarkedAnswerAndABodyOnItsWay(t *testing.T, mode testMode) {
+ // The server's own answers of Cloudflare's: PURGE's 400 goes out at once
+ // and the connection ends unless the whole body came; error 1000, too many
+ // header fields and, over TLS, the 520 of a cut-short escape come once the
+-// body has arrived, a 100 Continue first to a client that waits for it, and
+-// keep the connection, over HTTP/1.1 and over HTTP/1.0 that asks for
+-// keep-alive.
++// body has arrived and keep the connection, over HTTP/1.1 and over HTTP/1.0
++// that asks for keep-alive. A client that waits for 100 Continue reads it
++// first, ahead of each.
+ func TestEdgeRefusalsAndABodyOnItsWay(t *testing.T) {
+ 	h := HandlerFunc(func(w ResponseWriter, r *Request) {
+ 		io.WriteString(w, "app")
+@@ -194,16 +200,12 @@ func TestEdgeRefusalsAndABodyOnItsWay(t *testing.T) {
+ 				if version == "HTTP/1.0" {
+ 					continue
+ 				}
+-				// A client that waits for 100 Continue. Before PURGE's
+-				// 400 the server writes none, and the connection ends at
+-				// once (bex w8-routine/534 owns the 100).
++				// A client that waits for 100 Continue reads it first,
++				// PURGE's 400 then at once, and the connection ends
++				// (bex w8-routine/534).
+ 				conn = edgeReadDial(t, l, addr)
+ 				got := edgeBodyExchange(t, conn, row.request+"Expect: 100-continue\r\nContent-Length: 3\r\n\r\n", "abc")
+-				if row.waits {
+-					want = edgeBodyAnswer{row.status, "keep-alive", false, true, true}
+-				} else {
+-					want = edgeBodyAnswer{row.status, "close", true, false, false}
+-				}
++				want = edgeBodyAnswer{row.status, "keep-alive", !row.waits, true, row.waits}
+ 				if got != want {
+ 					t.Errorf("%s, 100-continue: %+v, want %+v", what, got, want)
+ 				}
+diff --git a/src/net/http/edgeexpect.go b/src/net/http/edgeexpect.go
+new file mode 100644
+index 00000000..77317f58
+--- /dev/null
++++ b/src/net/http/edgeexpect.go
+@@ -0,0 +1,37 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++package http
++
++import (
++	"net/http/internal/ascii"
++	"net/http/internal/httpcommon"
++	"net/textproto"
++)
++
++// edgeExpectsContinue reports whether r asks for "100 Continue" as
++// Render's edge reads Expect, as nginx does: an HTTP/1.1 request whose one
++// Expect field reads "100-continue" whole, in any case. Render's hosts
++// wrote no 100 to "Expect: 100-continue, foo", "Expect: foo" or an
++// HTTP/1.0 request's "Expect: 100-continue", and served each once its body
++// had come (bex w8-routine/525); a request with more than one Expect field
++// gets the front's 400 page before it is served (readRequestLimit).
++func (r *Request) edgeExpectsContinue() bool {
++	return r.ProtoAtLeast(1, 1) && ascii.EqualFold(textproto.TrimString(r.Header.get("Expect")), "100-continue")
++}
++
++// edgeFrontAnswers reports whether Cloudflare's front answers r itself
++// (edgeRefuse, and the bex-client-ip-headers sanitizer before any route):
++// its 400 page to a target that does not parse, "*", a method it cannot
++// read or a path that decodes to a NUL or climbs above the root, TRACE's
++// 405, its page for plain HTTP sent to an HTTPS port and its 400 page for
++// a transfer coding beside a Content-Length. Render's hosts wrote none of
++// these a 100 Continue, and wrote one at once ahead of every answer that
++// follows them: PURGE's 400, the empty 400 of a control byte, error 1000,
++// too many header fields, the 405 to a method Cloudflare does not pass and
++// the 520 of a cut-short escape (bex w8-routine/534).
++func edgeFrontAnswers(r *Request) bool {
++	return r.edgeRefusal == httpcommon.BadTarget || edgeFrontRefuses(r, r.edgeRefusal) ||
++		r.Method == "TRACE" || r.edgeHTTPSPort || r.edgeBothLengths
++}
+diff --git a/src/net/http/edgeexpect_test.go b/src/net/http/edgeexpect_test.go
+new file mode 100644
+index 00000000..4a2c42b8
+--- /dev/null
++++ b/src/net/http/edgeexpect_test.go
+@@ -0,0 +1,94 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++package http_test
++
++import (
++	"io"
++	. "net/http"
++	"strings"
++	"testing"
++)
++
++// Render's edge, Cloudflare, reads Expect as nginx does. An HTTP/1.1
++// request whose one Expect reads "100-continue" whole, in any case, gets
++// 100 Continue at once, with a body or none, whatever the app does, ahead
++// of every answer but its front's: the 400 page, TRACE's 405, the page for
++// plain HTTP sent to an HTTPS port and the 400 page of a transfer coding
++// beside a Content-Length. Any other Expect is served as though none were
++// sent, and more than one Expect field gets the front's 400 page at once
++// (bex w8-routine/534, docs/render-artifacts/edge-headers.md).
++
++func TestEdgeExpect(t *testing.T) {
++	h := HandlerFunc(func(w ResponseWriter, r *Request) {
++		if strings.HasSuffix(r.URL.Path, "/read") {
++			io.Copy(io.Discard, r.Body)
++		}
++		io.WriteString(w, "app")
++	})
++	const (
++		host = "Host: probe.onbex.co\r\n"
++		cl   = "Content-Length: 3\r\n"
++		te   = "Transfer-Encoding: chunked\r\n"
++		ec   = "Expect: 100-continue\r\n"
++	)
++	post := func(target, head string) string { return "POST " + target + " HTTP/1.1\r\n" + host + head + "\r\n" }
++	rows := []struct {
++		what, request, rest string
++		want                edgeBodyAnswer
++	}{
++		// 100 Continue at once, and the app's answer once the body has
++		// come, from an app that never reads it too.
++		{"100-continue", post("/", cl+ec), "abc", edgeBodyAnswer{"200", "keep-alive", false, true, true}},
++		{"100-continue, an app that reads", post("/read", cl+ec), "abc", edgeBodyAnswer{"200", "keep-alive", false, true, true}},
++		{"100-Continue", post("/", cl+"Expect: 100-Continue\r\n"), "abc", edgeBodyAnswer{"200", "keep-alive", false, true, true}},
++		{"100-continue, a chunked body", post("/", te+ec), "3\r\nabc\r\n0\r\n\r\n", edgeBodyAnswer{"200", "keep-alive", false, true, true}},
++		{"100-continue, no body", "GET / HTTP/1.1\r\n" + host + ec + "\r\n", "", edgeBodyAnswer{"200", "keep-alive", true, true, true}},
++		{"100-continue, Content-Length: 0", post("/", "Content-Length: 0\r\n"+ec), "", edgeBodyAnswer{"200", "keep-alive", true, true, true}},
++		// Any other Expect is served as though none were sent.
++		{"100-continue, foo", post("/", cl+"Expect: 100-continue, foo\r\n"), "abc", edgeBodyAnswer{"200", "keep-alive", false, false, true}},
++		{"foo", post("/", cl+"Expect: foo\r\n"), "abc", edgeBodyAnswer{"200", "keep-alive", false, false, true}},
++		{"foo, an app that reads", post("/read", cl+"Expect: foo\r\n"), "abc", edgeBodyAnswer{"200", "keep-alive", false, false, true}},
++		{"foo, no body", "GET / HTTP/1.1\r\n" + host + "Expect: foo\r\n\r\n", "", edgeBodyAnswer{"200", "keep-alive", true, false, true}},
++		{"an empty Expect", "GET / HTTP/1.1\r\n" + host + "Expect:\r\n\r\n", "", edgeBodyAnswer{"200", "keep-alive", true, false, true}},
++		{"HTTP/1.0", "POST /read HTTP/1.0\r\n" + host + cl + ec + "\r\n", "abc", edgeBodyAnswer{"200", "close", false, false, false}},
++		// More than one Expect field gets the front's 400 page at once,
++		// ahead of TRACE's 405.
++		{"two Expect fields", post("/", cl+ec+"Expect: foo\r\n"), "abc", edgeBodyAnswer{"400", "close", true, false, false}},
++		{"100-continue twice", post("/", cl+ec+ec), "abc", edgeBodyAnswer{"400", "close", true, false, false}},
++		{"two Expect fields, TRACE", "TRACE / HTTP/1.1\r\n" + host + "Expect: foo\r\nExpect: foo\r\n\r\n", "", edgeBodyAnswer{"400", "close", true, false, false}},
++		// Cloudflare's front answers these itself, with no 100 Continue.
++		{"TRACE", "TRACE /%e HTTP/1.1\r\n" + host + cl + ec + "\r\n", "abc", edgeBodyAnswer{"405", "close", true, false, false}},
++		{"a method the front cannot read", "get /%e HTTP/1.1\r\n" + host + cl + ec + "\r\n", "abc", edgeBodyAnswer{"400", "close", true, false, false}},
++		{"a target that does not parse", post("/%zz", cl+ec), "abc", edgeBodyAnswer{"400", "close", true, false, false}},
++		{"*", "OPTIONS * HTTP/1.1\r\n" + host + cl + ec + "\r\n", "abc", edgeBodyAnswer{"400", "close", true, false, false}},
++		{"a transfer coding beside a Content-Length", post("/", te+cl+ec), "3\r\nabc\r\n0\r\n\r\n", edgeBodyAnswer{"400", "close", true, false, false}},
++		// A request the front would refuse that bex serves, a climb
++		// Traefik's entrypoint cleans out, gets its 100 Continue as Go's
++		// server writes it, on the first read of its body.
++		{"a climb, an app that reads", post("/../read", cl+ec), "abc", edgeBodyAnswer{"200", "keep-alive", false, true, true}},
++		{"a climb, an app that never reads", post("/../", cl+ec), "abc", edgeBodyAnswer{"200", "close", true, false, false}},
++		// The answers that follow the front's come after the 100.
++		{"a control byte in a value", post("/", cl+ec+"X-V: a\x01\r\n"), "abc", edgeBodyAnswer{"400", "close", true, true, false}},
++		{"PURGE", "PURGE /%e HTTP/1.1\r\n" + host + cl + ec + "\r\n", "abc", edgeBodyAnswer{"400", "keep-alive", true, true, false}},
++		{"a CDN-Loop past 16", post("/%e", cl+ec+"CDN-Loop: cloudflare; loops=16\r\n"), "abc", edgeBodyAnswer{"403", "keep-alive", false, true, true}},
++	}
++	for _, l := range []edgeReadListener{edgeReadListeners[0], edgeReadListeners[2]} {
++		addr := edgeReadServer(t, l, h)
++		for _, row := range rows {
++			if got := edgeBodyExchange(t, edgeReadDial(t, l, addr), row.request, row.rest); got != row.want {
++				t.Errorf("%s, %s: %+v, want %+v", l.name, row.what, got, row.want)
++			}
++		}
++	}
++	// Plain HTTP sent to an HTTPS port gets the front's page for it.
++	l := edgeReadListeners[1]
++	addr := edgeReadServer(t, l, h)
++	for _, expect := range []string{ec, "Expect: foo\r\n"} {
++		want := edgeBodyAnswer{"400", "close", true, false, false}
++		if got := edgeBodyExchange(t, edgeReadDial(t, l, addr), post("/", cl+expect), "abc"); got != want {
++			t.Errorf("%s, %q: %+v, want %+v", l.name, expect, got, want)
++		}
++	}
++}
+diff --git a/src/net/http/request.go b/src/net/http/request.go
+index a676a1ec..5b80569b 100644
+--- a/src/net/http/request.go
++++ b/src/net/http/request.go
+@@ -1242,6 +1242,12 @@ func readRequestLimit(b *bufio.Reader, maxHeaders int64, edge bool) (req *Reques
+ 		if len(req.Header["Content-Length"]) > 1 {
+ 			return nil, badStringError("too many Content-Length fields", "")
+ 		}
++		// bex: and a repeated Expect, which gets its 400 page ahead of
++		// TRACE's 405, as nginx refuses a field it reads once
++		// (w8-routine/534).
++		if len(req.Header["Expect"]) > 1 {
++			return nil, badStringError("too many Expect fields", "")
++		}
+ 	} else {
+ 		mimeHeader, err := readMIMEHeader(tp, math.MaxInt64, maxHeaders)
+ 		if err != nil {
+diff --git a/src/net/http/serve_test.go b/src/net/http/serve_test.go
+index caa5bcc3..6c788b37 100644
+--- a/src/net/http/serve_test.go
++++ b/src/net/http/serve_test.go
+@@ -2149,17 +2149,25 @@ var serverExpectTests = []serverExpectTest{
+ 
+ 	// 100-continue but requesting client to deny us,
+ 	// so it never reads the body.
+-	expectTest(100, "100-continue", false, "401 Unauthorized"),
++	//
++	// bex: the edge writes 100 Continue at once, whatever the handler
++	// does, as Render's edge does (w8-routine/534).
++	expectTest(100, "100-continue", false, "100 Continue"),
+ 	// Likewise without 100-continue:
+ 	expectTest(100, "", false, "401 Unauthorized"),
+ 
+ 	// Non-standard expectations are failures
+-	expectTest(0, "a-pony", false, "417 Expectation Failed"),
++	//
++	// bex: served as though no Expect were sent, as Render's edge serves
++	// them (w8-routine/534).
++	expectTest(0, "a-pony", false, "401 Unauthorized"),
+ 
+ 	// Expect-100 requested but no body (is apparently okay: Issue 7625)
+-	expectTest(0, "100-continue", true, "200 OK"),
++	//
++	// bex: 100 Continue at once to a request with no body too.
++	expectTest(0, "100-continue", true, "100 Continue"),
+ 	// Expect-100 requested but handler doesn't read the body
+-	expectTest(0, "100-continue", false, "401 Unauthorized"),
++	expectTest(0, "100-continue", false, "100 Continue"),
+ 	// Expect-100 continue with no body, but a chunked body.
+ 	{
+ 		expectation:      "100-continue",
+@@ -5197,6 +5205,10 @@ HelloWorld
+ 	<-conn.closec
+ }
+ 
++// bex: the request whose body the handler never reads is a TRACE, which
++// Cloudflare's front answers itself: the server writes it no 100 Continue
++// at once, as it does every other request that asks for one
++// (w8-routine/534).
+ func TestIssue11549_Expect100(t *testing.T) {
+ 	req := reqBytes(`PUT /readbody HTTP/1.1
+ User-Agent: PycURL/7.22.0
+@@ -5205,7 +5217,7 @@ Accept: */*
+ Expect: 100-continue
+ Content-Length: 10
+ 
+-HelloWorldPUT /noreadbody HTTP/1.1
++HelloWorldTRACE /noreadbody HTTP/1.1
+ User-Agent: PycURL/7.22.0
+ Host: 127.0.0.1:9000
+ Accept: */*
+@@ -8110,7 +8122,9 @@ func TestServerConnectionReuse(t *testing.T) {
+ 			"",
+ 			// body is never sent
+ 		},
+-		want100Continue: false,
++		// bex: the edge writes 100 Continue at once, whatever the
++		// handler does, as Render's edge does (w8-routine/534).
++		want100Continue: true,
+ 		wantResponse:    200,
+ 		wantReused:      false,
+ 	}, {
+diff --git a/src/net/http/server.go b/src/net/http/server.go
+index 2111ee6b..3cef657d 100644
+--- a/src/net/http/server.go
++++ b/src/net/http/server.go
+@@ -2187,17 +2187,26 @@ func (c *conn) serve(ctx context.Context) {
+ 		}
+ 
+ 		// Expect 100 Continue support
++		//
++		// bex: as Render's edge answers it (w8-routine/534). A request
++		// that asks for 100 Continue as Cloudflare reads Expect gets it at
++		// once, with a body or none, unless Cloudflare's front answers the
++		// request itself; then it waits for a read of the body, as Go's
++		// server writes it, which the front's answers never make. Any
++		// other Expect is served as though none were sent, never with
++		// Go's 417.
+ 		req := w.req
+-		if req.expectsContinue() {
+-			if req.ProtoAtLeast(1, 1) && req.ContentLength != 0 {
++		if req.edgeExpectsContinue() {
++			switch {
++			case !edgeFrontAnswers(req):
++				w.conn.bufw.WriteString("HTTP/1.1 100 Continue\r\n\r\n")
++				w.conn.bufw.Flush()
++			case req.ContentLength != 0:
+ 				// Wrap the Body reader with one that replies on the connection
+ 				w.ecReader = &expectContinueReader{readCloser: req.Body, resp: w}
+ 				w.canWriteContinue.Store(true)
+ 				req.Body = w.ecReader
+ 			}
+-		} else if req.Header.get("Expect") != "" && !req.edgeHTTPSPort {
+-			w.sendExpectationFailed()
+-			return
+ 		}
+ 
+ 		c.curReq.Store(w)
+@@ -2357,24 +2366,6 @@ func (c *conn) maybeServeUnencryptedHTTP2(ctx context.Context) bool {
+ 	return true
+ }
+ 
+-func (w *response) sendExpectationFailed() {
+-	// TODO(bradfitz): let ServeHTTP handlers handle
+-	// requests with non-standard expectation[s]? Seems
+-	// theoretical at best, and doesn't fit into the
+-	// current ServeHTTP model anyway. We'd need to
+-	// make the ResponseWriter an optional
+-	// "ExpectReplier" interface or something.
+-	//
+-	// For now we'll just obey RFC 7231 5.1.1 which says
+-	// "A server that receives an Expect field-value other
+-	// than 100-continue MAY respond with a 417 (Expectation
+-	// Failed) status code to indicate that the unexpected
+-	// expectation cannot be met."
+-	w.Header().Set("Connection", "close")
+-	w.WriteHeader(StatusExpectationFailed)
+-	w.finishRequest()
+-}
+-
+ // Hijack implements the [Hijacker.Hijack] method. Our response is both a [ResponseWriter]
+ // and a [Hijacker].
+ func (w *response) Hijack() (rwc net.Conn, buf *bufio.ReadWriter, err error) {

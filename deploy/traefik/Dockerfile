@@ -146,6 +146,14 @@
 # and keeps the connection, over HTTP/1.0 that asks for keep-alive too, and
 # the edge plugin reads it before its own such refusals (w8-routine/533).
 #
+# patches/0020-net-http-read-expect-as-render-s-edge-does.patch reads Expect
+# as Render's edge reads it, as nginx does: an HTTP/1.1 request whose one
+# Expect reads "100-continue" whole, in any case, gets 100 Continue as soon
+# as it has been read, with a body or none, ahead of every answer but
+# those of Cloudflare's front, which come with none. Any other Expect is
+# served as though none were sent, where Go answered its own 417, and more
+# than one Expect field gets the front's 400 page (w8-routine/534).
+#
 # traefik-patches/ holds bex's patches to Traefik's own source, for an answer
 # Traefik's handlers write, not Go's server:
 #
