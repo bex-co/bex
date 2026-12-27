@@ -925,7 +925,7 @@ The credential operations are enabled by Render’s `sandbox_brokered_credential
 | --- | --- | --- | --- |
 | `activeRegions` | query | matched | ADR018 § Services & lifecycle: Create service (region picker); bex serves one region (`fsn1`) |
 | `regionCountForOwner` | query | matched | ADR018 § Services & lifecycle: Create service (region picker); bex serves one region (`fsn1`) |
-| `servicesForOwnerSearch` | query | partial | w39/m8 (a result is a link that shows its place, last change and status) and w39/m9 (environments, webhooks, sandbox groups and the filter strip) shipped 2026-12-26, their production walks are left; w39/003 (recent searches) owns the rest; [search-shortcuts.md](search-shortcuts.md): matching, headings, order and limits are Render's since w39/m7 |
+| `servicesForOwnerSearch` | query | partial | w39/m8 (a result is a link that shows its place, last change and status) and w39/m9 (environments, webhooks, sandbox groups and the filter strip) shipped 2026-12-26 and were walked on production 2026-12-27; w39/003 added recent searches; the Sandboxes docs shortcut is left (w39/006); [search-shortcuts.md](search-shortcuts.md): matching, headings, order and limits are Render's since w39/m7 |
 
 ### Render-internal
 

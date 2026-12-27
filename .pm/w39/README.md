@@ -21,3 +21,4 @@
 - [x] [003](done/003.md) — Search remembers the last ten results you opened, and `?search=` opens it (~55m; after w39/m8) ← `/pm-brainstorm one aspect of render parity for w39` (2026-12-24, item 4; verified at `b18ecc03c1`)
 - [x] [004](done/004.md) — `[` collapses the sidebar, and it stays collapsed (~50m) ← `/pm-brainstorm one aspect of render parity for w39` (2026-12-24, item 5; verified at `b18ecc03c1`)
 - [ ] [005](005.md) — A changed search query can leave the results scrolled past their first, selected row (~25m) ← w39/m7's production walk (2026-12-27)
+- [ ] [006](006.md) — Search offers "Sandboxes docs", as Render's does, once bex.co has that page (~50m) ← w39/m9's closeout (2026-12-27)

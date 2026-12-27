@@ -132,4 +132,4 @@ bex follows Render's rules above since w39/003 (`recent-searches.tsx`, `use-rece
 These shortcuts have no bex destination, so bex shows no row for them:
 
 - **Compliance and documents** and **HIPAA Compliance**: bex publishes no compliance documents and has no HIPAA workspace setting. The Documents page waits on the user's decision (`w4/746`), HIPAA-enabled workspaces on `w7/071`.
-- **Sandboxes docs**: bex's docs have no sandboxes page yet (`bex.co/docs/platform/sandboxes` answered 404 on 2026-12-26).
+- **Sandboxes docs**: bex's docs have no sandboxes page yet (`bex.co/docs/platform/sandboxes` answered 404 on 2026-12-27; w39/006).
