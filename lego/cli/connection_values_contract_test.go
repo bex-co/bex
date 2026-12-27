@@ -18,18 +18,21 @@ package main_test
 
 import (
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 )
 
-// The pinned upstream CLI runs psql, pgcli, ssh and valkey-cli with values the
-// API serves. These tests drive the real launcher with those programs replaced
-// by ones that record how they were run.
+// The pinned upstream CLI runs psql, pgcli, ssh, valkey-cli and the desktop's
+// opener with values the API serves. These tests drive the real launcher with
+// those programs replaced by ones that record how they were run.
 
 const (
 	valueServiceID  = "srv-aaaaaaaaaaaaaaaaaaaa"
@@ -77,7 +80,7 @@ func recordingClients(t *testing.T) (dir, record string) {
 		t.Skip("the recording programs are POSIX shell scripts")
 	}
 	dir, record = t.TempDir(), filepath.Join(t.TempDir(), "run")
-	for _, name := range []string{"psql", "pgcli", "ssh", "valkey-cli", "redis-cli"} {
+	for _, name := range []string{"psql", "pgcli", "ssh", "valkey-cli", "redis-cli", "open", "xdg-open"} {
 		script := "#!/bin/sh\n{ echo " + name + "; echo \"auth=$REDISCLI_AUTH\"; for arg in \"$@\"; do echo \"$arg\"; done; } > '" + record + "'\n"
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(script), 0o700); err != nil {
 			t.Fatal(err)
@@ -168,6 +171,95 @@ func TestSessionCommandsRunNothingWithAValueOfAnotherShape(t *testing.T) {
 			}
 			if strings.Contains(output, secret) {
 				t.Errorf("the message quotes the value:\n%s", output)
+			}
+		})
+	}
+}
+
+// The opener gets the served page and the config keeps its origin, or the login
+// stops before either.
+func TestLoginOpensAndSavesOnlyAWebPage(t *testing.T) {
+	const page = "https://dashboard.example.test/auth/device"
+	same := func(uri string) map[string]any {
+		return map[string]any{"verification_uri": uri, "verification_uri_complete": uri + "?user_code=CODE"}
+	}
+	other := func(complete string) map[string]any {
+		return map[string]any{"verification_uri": page, "verification_uri_complete": complete}
+	}
+	for _, tc := range []struct {
+		name   string
+		grant  map[string]any
+		origin string // "" when the login is refused
+		after  string // what follows the grant in the answer
+	}{
+		{"https", same(page), "https://dashboard.example.test", ""},
+		{"localhost", same("http://localhost:3000/auth/device"), "http://localhost:3000", ""},
+		{"private name", same("http://bex.home.arpa:3000/auth/device"), "http://bex.home.arpa:3000", ""},
+		{"bare name", same("http://nas/auth/device"), "http://nas", ""},
+		{"IPv6 host", same("http://[fd00::5]:3000/auth/device"), "http://[fd00::5]:3000", ""},
+		{"file", other("file:///tmp/page"), "", ""},
+		{"share", other("smb://files.example.test/share"), "", ""},
+		{"app", other("vscode://some.extension/x"), "", ""},
+		{"path", other("/tmp/page"), "", ""},
+		{"option", other("-aApp"), "", ""},
+		{"user part", other("https://dashboard.example.test@h/auth/device"), "", ""},
+		{"more after the grant", other("file:///tmp/page"), "", "{}"},
+		{"dashboard", map[string]any{"verification_uri": "smb://files.example.test/share", "verification_uri_complete": page}, "", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			body := map[string]any{"device_code": "device", "user_code": "CODE", "expires_in": 30, "interval": 1}
+			maps.Copy(body, tc.grant)
+			answers := map[string]string{
+				"/v1/device-grant": mustMarshalJSON(t, body) + tc.after,
+				"/v1/device-token": `{"access_token":"access","token_type":"Bearer","expires_in":3600,"refresh_token":"refresh"}`,
+			}
+			api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				answer, ok := answers[r.URL.Path]
+				if !ok {
+					http.NotFound(w, r)
+					return
+				}
+				_, _ = io.WriteString(w, answer)
+			}))
+			t.Cleanup(api.Close)
+			dir, record := recordingClients(t)
+			home := t.TempDir()
+			command := exec.Command(buildBex(), "login")
+			command.Env = append(updateTestEnv(home), "BEX_HOST="+api.URL+"/v1/", "BEX_NO_UPDATE_NOTIFIER=1",
+				"PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+			raw, err := command.CombinedOutput()
+			output := string(raw)
+			config, _ := os.ReadFile(filepath.Join(home, ".bex", "cli.yaml"))
+
+			if tc.origin == "" {
+				want := strings.TrimPrefix(api.URL, "http://") + " sent a verification_uri"
+				if err == nil || !strings.Contains(output, want) || strings.Contains(output, `{"`) {
+					t.Errorf("login = %v, want an error that says %q:\n%s", err, want, output)
+				}
+				if got, err := os.ReadFile(record); err == nil || strings.Contains(output, "Opening your browser") {
+					t.Errorf("the opener got %q:\n%s", got, output)
+				}
+				if strings.Contains(string(config), "dashboard_url") {
+					t.Errorf("the config has a dashboard:\n%s", config)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("login: %v\n%s", err, output)
+			}
+			// The login does not wait for the opener, whose name is the platform's.
+			want := "open\nauth=\n" + tc.grant["verification_uri_complete"].(string) + "\n"
+			var got string
+			for deadline := time.Now().Add(20 * time.Second); !strings.HasSuffix(got, want); time.Sleep(20 * time.Millisecond) {
+				if time.Now().After(deadline) {
+					t.Fatalf("the opener ran as %q, want %q", got, want)
+				}
+				raw, _ := os.ReadFile(record)
+				got = string(raw)
+			}
+			if want := "dashboard_url: " + tc.origin + "\n"; !strings.Contains(string(config), want) {
+				t.Errorf("the config lacks %q:\n%s", want, config)
 			}
 		})
 	}

@@ -24,12 +24,15 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+
+	"github.com/render-oss/cli/pkg/client/oauth"
 )
 
 // The imported CLI hands connection values from the API to a program on the
 // user's machine: `psql`, `pgcli` and `ssh` get an address as an argument, and
 // `kv-cli` runs a whole command split at its spaces (pkg/tui/views psql.go,
-// ssh.go, rediscli.go). The checks here hold each value to the one shape bex
+// ssh.go, rediscli.go). A login opens a page with the desktop's opener
+// (login.go). The checks here hold each value to the one shape bex
 // and Render serve, before the command reads it. An absent or empty value
 // passes: the command reports that itself. Every form bex-api builds is in
 // testdata/connection-values-contract.json, which its own tests read too.
@@ -65,6 +68,8 @@ func connectionCheck(u *url.URL) func(server string, body []byte) error {
 		return segments[len(segments)-n]
 	}
 	switch {
+	case fromEnd(1) == "device-grant":
+		return checkDeviceGrant
 	case fromEnd(1) == "connection-info" && fromEnd(3) == "key-value":
 		return checkKeyValueInfo
 	case fromEnd(1) == "connection-info":
@@ -78,6 +83,27 @@ func connectionCheck(u *url.URL) func(server string, body []byte) error {
 
 // The checks below ignore a decoding error: encoding/json keeps the fields it
 // could read, and so do the commands.
+
+// checkDeviceGrant holds the page a login opens, and the one it saves as the
+// dashboard, to web pages. It decodes the answer exactly as the login does.
+func checkDeviceGrant(server string, body []byte) error {
+	var grant oauth.DeviceGrant
+	_ = json.NewDecoder(bytes.NewReader(body)).Decode(&grant)
+	if grant.VerificationUri != "" && !isWebPage(grant.VerificationUri) {
+		return refusedValue(server, "a verification_uri", "an http:// or https:// page")
+	}
+	if grant.VerificationUriComplete != "" && !isWebPage(grant.VerificationUriComplete) {
+		return refusedValue(server, "a verification_uri_complete", "an http:// or https:// page")
+	}
+	return nil
+}
+
+// isWebPage allows plain http and any host: a self-hosted dashboard can be on
+// a private name or address without a certificate.
+func isWebPage(value string) bool {
+	u, err := url.Parse(value)
+	return err == nil && (u.Scheme == "https" || u.Scheme == "http") && u.Hostname() != "" && u.User == nil
+}
 
 func checkPostgresInfo(server string, body []byte) error {
 	var info struct {

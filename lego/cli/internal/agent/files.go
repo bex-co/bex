@@ -27,6 +27,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -119,6 +120,10 @@ func (inv *invocation) printSaved(saved []savedFile, complete bool) error {
 	return nil
 }
 
+// plainID is an attachment id that localName can put in a file name: it is
+// never more than one path element.
+var plainID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]*$`)
+
 func (inv *invocation) downloadAll(files []attachment, dir string, force bool) ([]savedFile, error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, err
@@ -126,6 +131,9 @@ func (inv *invocation) downloadAll(files []attachment, dir string, force bool) (
 	taken := map[string]bool{}
 	saved := make([]savedFile, 0, len(files))
 	for _, f := range files {
+		if !plainID.MatchString(f.ID) {
+			return saved, fmt.Errorf("%s sent an attachment id that is not a plain id, so bex did not download that file", inv.api.server)
+		}
 		name := localName(f, taken)
 		path := filepath.Join(dir, name)
 		if err := inv.download(f, path, force); err != nil {

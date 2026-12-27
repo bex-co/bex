@@ -190,6 +190,38 @@ func TestRunOpensAnAgentSessionSandboxOverSSH(t *testing.T) {
 	}
 }
 
+func TestRunOpensOnlyAUserAtHostAddress(t *testing.T) {
+	const secret = "s3cretvalue"
+	for address, ok := range map[string]bool{
+		"ags-a@ssh.bex.co":            true,
+		"ags-a@ssh.home.arpa":         true,
+		"ags-a@10.0.0.5":              true,
+		"ags-a@h:22/" + secret + "?#": false,
+		"-o" + secret:                 false,
+		"ags-a:" + secret + "@h":      false,
+		"ags-a " + secret + "@h":      false,
+		secret:                        false,
+	} {
+		sys, calls := fakeSystem("darwin", map[string]bool{"/usr/local/bin/bex-desktop": false}, nil)
+		sys.session = func(context.Context, string) (string, error) { return address, nil }
+		emitted := false
+		err := run(context.Background(), sys, []string{"ags-a"}, func() { emitted = true })
+		if ok {
+			want := []string{"bex-desktop", "ssh://" + address + "/workspace"}
+			if err != nil || len(*calls) != 1 || !slices.Equal((*calls)[0].argv, want) {
+				t.Errorf("%q: exec = %+v, %v; want argv %q", address, *calls, err, want)
+			}
+			continue
+		}
+		if err == nil || !strings.Contains(err.Error(), "sent an sshAddress that is not user@host") || strings.Contains(err.Error(), secret) {
+			t.Errorf("%q: error = %v", address, err)
+		}
+		if emitted || len(*calls) != 0 {
+			t.Errorf("%q: exec = %+v, telemetry emitted: %v", address, *calls, emitted)
+		}
+	}
+}
+
 func TestRunSessionLookupFailureExecsNothing(t *testing.T) {
 	sys, calls := fakeSystem("darwin", map[string]bool{"/usr/local/bin/bex-desktop": false}, nil)
 	sys.session = func(context.Context, string) (string, error) { return "", errors.New("403 forbidden") }

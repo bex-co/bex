@@ -186,10 +186,12 @@ func blockedOwnerRefusal(req *http.Request, barred blockedOwnerInfo) *http.Respo
 }
 
 // refusal answers req locally with reason. The status line carries it too,
-// because some upstream reads print only that.
+// because some upstream reads print only that, and the body has it as "error"
+// too, the one key a login reads.
 func refusal(req *http.Request, reason string) *http.Response {
 	msg, _ := json.Marshal(map[string]string{
 		"message": reason,
+		"error":   reason,
 	})
 	return &http.Response{
 		Status:        "400 " + reason,

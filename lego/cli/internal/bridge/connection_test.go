@@ -110,6 +110,18 @@ func TestConnectionValuesReachTheCommandUnchanged(t *testing.T) {
 	) {
 		rows = append(rows, row{keyValue, jsonOf(t, map[string]string{"cliCommand": command})})
 	}
+	for _, page := range []string{
+		"", // none served
+		"https://dashboard.example.test/auth/device?user_code=CODE",
+		"HTTPS://dashboard.example.test/auth/device",
+		"http://localhost:3000/auth/device",
+		"http://bex.home.arpa:3000/auth/device",
+		"http://nas/auth/device",
+		"http://10.0.0.5/auth/device",
+		"http://[fd00::5]:3000/auth/device",
+	} {
+		rows = append(rows, row{testAPI + "device-grant", jsonOf(t, map[string]string{"verification_uri": page, "verification_uri_complete": page})})
+	}
 	for _, tc := range rows {
 		resp := answer(t, &controlPlaneTransport{}, http.StatusOK, http.MethodGet, tc.url, tc.body)
 		if got := readAll(t, resp.Body); resp.StatusCode != http.StatusOK || got != tc.body {
@@ -127,7 +139,21 @@ func TestConnectionValuesOfAnotherShapeAreRefused(t *testing.T) {
 	service := func(address string) string {
 		return jsonOf(t, map[string]any{"id": "srv-a", "serviceDetails": map[string]string{"sshAddress": address}})
 	}
+	loginPage := func(page string) string { return jsonOf(t, map[string]string{"verification_uri_complete": page}) }
 	for _, tc := range []struct{ name, path, field, body string }{
+		{"login file", "device-grant", "verification_uri_complete", loginPage("file:///" + secret)},
+		{"login other scheme", "device-grant", "verification_uri_complete", loginPage("vscode://" + secret + "/x")},
+		{"login option", "device-grant", "verification_uri_complete", loginPage("-a" + secret)},
+		{"login path", "device-grant", "verification_uri_complete", loginPage("/" + secret)},
+		{"login scheme alone", "device-grant", "verification_uri_complete", loginPage("https:" + secret)},
+		{"login port alone", "device-grant", "verification_uri_complete", loginPage("http://:3000/" + secret)},
+		{"login user part", "device-grant", "verification_uri_complete", loginPage("https://dashboard.example.test:" + secret + "@h/")},
+		{"login control character", "device-grant", "verification_uri_complete", loginPage("https://h/\n" + secret)},
+		{"login dashboard", "device-grant", "verification_uri",
+			jsonOf(t, map[string]string{"verification_uri": "smb://" + secret, "verification_uri_complete": "https://h/"})},
+		// The login reads the first JSON value and stops.
+		{"login first of two values", "device-grant", "verification_uri_complete", loginPage("file:///"+secret) + "{}"},
+
 		{"postgres option", "postgres/dpg-a/connection-info", "externalConnectionString", postgres("--" + secret)},
 		{"postgres keywords", "postgres/dpg-a/connection-info", "externalConnectionString", postgres("host=h password=" + secret)},
 		{"postgres other scheme", "postgres/dpg-a/connection-info", "externalConnectionString", postgres("https://u:" + secret + "@h/d")},

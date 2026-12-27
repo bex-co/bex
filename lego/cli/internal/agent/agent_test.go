@@ -1026,6 +1026,78 @@ func TestFilesDownloadChecksHashesAndNeverOverwrites(t *testing.T) {
 	}
 }
 
+// An attachment id becomes part of a file name only when it is a plain id.
+func TestFilesDownloadWritesOnlyInsideItsDirectory(t *testing.T) {
+	served := func(id, name string) attachmentFixture {
+		return attachmentFixture{attachment{ID: id, Turn: 1, Direction: "output", Name: name}, "served"}
+	}
+	for _, tc := range []struct {
+		name  string
+		files []attachmentFixture
+		args  []string
+		saved []string
+		ok    bool
+	}{
+		{"parent as the name", []attachmentFixture{served("../beside/new", "..")}, nil, nil, false},
+		{"no name", []attachmentFixture{served("../beside/new", "")}, nil, nil, false},
+		{"suffix of a repeated name", []attachmentFixture{served("att-1", "a.txt"), served("/../../beside/new", "a.txt")}, nil, []string{"a.txt"}, false},
+		{"existing file", []attachmentFixture{served("../beside/mine", "")}, nil, nil, false},
+		{"existing file with --force", []attachmentFixture{served("../beside/mine", "")}, []string{"--force"}, nil, false},
+		{"no id", []attachmentFixture{served("", "a.txt")}, nil, nil, false},
+		{"the directory as the id", []attachmentFixture{served(".", "")}, nil, nil, false},
+		{"plain ids", []attachmentFixture{served("att-1", "../../a.txt"), served("att-2", "/etc/A.TXT"), served("att_3", "..")}, nil,
+			[]string{"A-att-2.TXT", "a.txt", "att_3"}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			dir, beside := filepath.Join(root, "out"), filepath.Join(root, "beside")
+			if err := os.Mkdir(beside, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(beside, "mine"), []byte("mine"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			f := newFakeAPI(t)
+			for i := range tc.files {
+				tc.files[i].att.DownloadURL = f.storage.URL + "/b/" + tc.files[i].att.ID
+			}
+			f.files["ags-i1"] = tc.files
+			stdout, stderr, code := run(t, f.deps(t).deps, append([]string{"files", "ags-i1", "--download", dir}, tc.args...)...)
+			if tc.ok != (code == 0) {
+				t.Errorf("exit %d: %s", code, stderr)
+			}
+			if !tc.ok && !strings.Contains(stderr, f.srv.URL+"/v1/ sent an attachment id that is not a plain id") {
+				t.Errorf("the message does not name the server and the id: %s", stderr)
+			}
+			if got := entryNames(t, dir); !slices.Equal(got, tc.saved) {
+				t.Errorf("saved %q, want %q", got, tc.saved)
+			}
+			if got := strings.Count(stdout, "\n"); len(tc.saved) != 0 && got != len(tc.saved) {
+				t.Errorf("listed %d files, want %d: %q", got, len(tc.saved), stdout)
+			}
+			if got := entryNames(t, beside); !slices.Equal(got, []string{"mine"}) {
+				t.Errorf("beside the directory: %q", got)
+			}
+			if got, err := os.ReadFile(filepath.Join(beside, "mine")); err != nil || string(got) != "mine" {
+				t.Errorf("the file beside the directory reads %q, %v", got, err)
+			}
+		})
+	}
+}
+
+func entryNames(t *testing.T, dir string) []string {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, entry := range entries {
+		names = append(names, entry.Name())
+	}
+	return names
+}
+
 // open prefers bex desktop for a session with an SSH address, which since
 // ADR054 D9 includes one whose sandbox closed (the editor's login wakes it).
 func TestOpenPrefersTheDesktopForASessionWithAnSSHAddress(t *testing.T) {

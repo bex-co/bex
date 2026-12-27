@@ -247,6 +247,9 @@ func sessionTargets(ctx context.Context, sys system, args []string) ([]string, e
 		if err != nil {
 			return nil, err
 		}
+		if err := bridge.CheckSSHAddress(cfg.GetHost(), address); err != nil {
+			return nil, err
+		}
 		out[i] = "ssh://" + address + "/workspace"
 	}
 	return out, nil
