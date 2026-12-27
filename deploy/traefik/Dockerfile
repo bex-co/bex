@@ -160,9 +160,10 @@
 # date last: date, content-type and content-length first, then the app's
 # fields by name, server among them, and cf-cache-status and cf-ray last,
 # cf-cache-status ahead of the content-encoding and the vary Cloudflare
-# writes where it decodes an answer's body, and an answer of Cloudflare's
-# own in the order it reads over HTTP/1.1. Patch 0016's order moves to
-# httpcommon, where both servers read it (w8-routine/536).
+# writes where it decodes a GET's answer's body and among the app's fields
+# where it decodes another method's, as over HTTP/1.1, and an answer of
+# Cloudflare's own in the order it reads over HTTP/1.1. Patch 0016's order
+# moves to httpcommon, where both servers read it (w8-routine/536).
 #
 # traefik-patches/ holds bex's patches to Traefik's own source, for an answer
 # Traefik's handlers write, not Go's server:
