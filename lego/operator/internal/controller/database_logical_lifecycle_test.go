@@ -101,7 +101,7 @@ func TestLogicalSlotSyncOnlyForHAPublishers(t *testing.T) {
 				if _, set := params[paramFailoverSlotNames]; set {
 					t.Fatalf("parameters = %v, want pg_failover_slots off", params)
 				}
-				if params["Hot_Standby_Feedback"] != "off" || params["sync_replication_slots"] != "off" {
+				if params[paramHotStandbyFeedback] != "off" || params[paramSyncReplicationSlots] != "off" {
 					t.Fatalf("a database the rule leaves alone lost its declared settings: %v", params)
 				}
 				return
@@ -294,8 +294,11 @@ func TestRecoveredCopyHoldsItsLogicalWorkers(t *testing.T) {
 			p.holdLogicalWorkers = got
 			p.parameters = map[string]string{"Max_Logical_Replication_Workers": "8"}
 			params := pgParameters(cnpgClusterSpec(p))
-			value, projected := params[paramMaxLogicalReplicationWorkers]
-			if _, legacy := params["Max_Logical_Replication_Workers"]; got != (projected && value == "0") || got == legacy {
+			want := "8"
+			if got {
+				want = "0"
+			}
+			if _, legacy := params["Max_Logical_Replication_Workers"]; params[paramMaxLogicalReplicationWorkers] != want || legacy {
 				t.Fatalf("parameters = %v; guard %v", params, got)
 			}
 		})

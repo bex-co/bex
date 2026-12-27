@@ -64,11 +64,11 @@ func TestClusterSpecLogDefaults(t *testing.T) {
 				}
 				for _, key := range []string{d.name, strings.ToUpper(d.name[:1]) + d.name[1:]} {
 					_, _, params := clusterPostgresql(t, "16", map[string]string{key: d.declared, "work_mem": "8MB"})
-					if params[key] != d.declared || params["work_mem"] != "8MB" {
-						t.Errorf("declared %s=%s: parameters = %v, want the tenant's value and work_mem kept", key, d.declared, params)
+					if params[d.name] != d.declared || params["work_mem"] != "8MB" {
+						t.Errorf("declared %s=%s: parameters = %v, want the tenant's value as %s and work_mem kept", key, d.declared, params, d.name)
 					}
-					if v, ok := params[d.name]; key != d.name && ok {
-						t.Errorf("declared %s: platform default %v still projected beside it", key, v)
+					if v, ok := params[key]; key != d.name && ok {
+						t.Errorf("declared %s: projected in its own spelling (%v) beside %s", key, v, d.name)
 					}
 				}
 			}

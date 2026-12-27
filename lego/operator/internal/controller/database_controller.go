@@ -48,6 +48,7 @@ import (
 
 	"github.com/bex-co/bex/lego/operator/internal/execution"
 	"github.com/bex-co/bex/lego/operator/internal/publish"
+	"github.com/bex-co/bex/lego/types/pgparams"
 	"github.com/bex-co/bex/lego/types/tiers"
 	"github.com/bex-co/bex/lego/types/tiers/connlimit"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
@@ -127,10 +128,6 @@ const (
 	postgresTLSMaxProtocol = "TLSv1.3"
 	postgresTLSCiphers     = "ECDHE-RSA-AES128-GCM-SHA256:ECDHE-RSA-CHACHA20-POLY1305:ECDHE-RSA-AES256-GCM-SHA384:ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-ECDSA-AES256-GCM-SHA384"
 )
-
-func postgresTLSParameter(name string) bool {
-	return name == "ssl_min_protocol_version" || name == "ssl_max_protocol_version" || name == "ssl_ciphers"
-}
 
 // BackupStore is the non-secret object-store contract shared by the GitOps
 // Barman Cloud ObjectStore, logical exports, and finalizer purge jobs. The
@@ -657,16 +654,18 @@ func cnpgClusterSpec(p clusterParams) map[string]any {
 	// and Render's (w6/314): Query Insights lists what a client sends, and a
 	// statement a function or procedure runs counts toward the call that ran
 	// it, not as a row of its own. A tenant's legacy declared value of any
-	// spelling wins, written as paramStatementTracking; the keys are sorted
-	// so two spellings resolve the same way on every reconcile.
+	// spelling wins, written as paramStatementTracking. Every other declared
+	// value is written under its canonical name, the one PostgreSQL reads, and
+	// a platform-owned name (pgparams) is dropped in any spelling; the keys
+	// are sorted so two spellings resolve the same way on every reconcile.
 	pgParams := map[string]any{paramStatementTracking: "top"}
 	for _, k := range slices.Sorted(maps.Keys(p.parameters)) {
-		name := strings.ToLower(strings.TrimSpace(k))
+		name := pgparams.Canonical(k)
 		switch {
 		case name == paramStatementTracking:
 			pgParams[paramStatementTracking] = p.parameters[k]
-		case name != "shared_preload_libraries" && name != paramMaxConnections && name != paramMaxReplicationSlots && !postgresTLSParameter(name) && !managedExtensionParameter(name) && !walParameter(name) && !logicalReplicationParameter(p, name):
-			pgParams[k] = p.parameters[k]
+		case !pgparams.PlatformOwned(name) && !logicalReplicationParameter(p, name):
+			pgParams[name] = p.parameters[k]
 			delete(defaults, name)
 		}
 	}

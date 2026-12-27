@@ -82,14 +82,13 @@ func TestClusterSpecRunsRendersSessionSettings(t *testing.T) {
 			spec := cnpgClusterSpec(clusterParams{plan: plan, storageGB: gb, version: "18", dbname: "app", owner: "app", parameters: declared})
 			params, _, _ := unstructured.NestedStringMap(spec, "postgresql", "parameters")
 			for key, value := range declared {
-				if params[key] != value {
-					t.Errorf("declared %s=%s: parameters = %v, want the tenant's value", key, value, params)
+				if params[strings.ToLower(strings.TrimSpace(key))] != value {
+					t.Errorf("declared %s=%s: parameters = %v, want the tenant's value under its canonical name", key, value, params)
 				}
 			}
 			for name := range params {
-				canonical := strings.ToLower(strings.TrimSpace(name))
-				if _, isDeclared := declared[name]; !isDeclared && (canonical == "timezone" || canonical == "max_standby_streaming_delay") {
-					t.Errorf("the default %q stands beside the tenant's declared spelling", name)
+				if name != strings.ToLower(strings.TrimSpace(name)) {
+					t.Errorf("the declared spelling %q stands beside the canonical name", name)
 				}
 			}
 			for _, name := range []string{"log_timezone", "max_standby_archive_delay", "tcp_keepalives_interval", "tcp_keepalives_count"} {

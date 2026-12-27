@@ -20,6 +20,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -1120,6 +1121,30 @@ func TestRecoverCarriesTheSourcesDiskAndParameters(t *testing.T) {
 		t.Errorf("a platform-managed parameter travelled with the recovery: %v", made.Spec.Parameters)
 	}
 
+}
+
+// A recovery carries its source's tuning under the names PostgreSQL reads and
+// leaves every platform-owned name behind, in any spelling.
+func TestRecoverCarriesOnlyTuningUnderCanonicalNames(t *testing.T) {
+	ctx := context.Background()
+	svc, cl := newServicePostgresResources()
+	seedDatabaseSpec(t, cl, "src-db", appv1alpha1.DatabaseSpec{Plan: "basic-1gb", Parameters: map[string]string{
+		"RECOVERY_END_COMMAND": "true", "Archive_Cleanup_Command": "true", "Dynamic_Library_Path": "/tmp",
+		"JIT_Provider": "x", "Include_If_Exists": "/tmp/x", "Work_Mem": "8MB",
+	}}, true)
+	seedBarmanRecoveryWindow(t, cl, "src-db", "2026-07-01T00:00:00Z", "2026-07-10T00:00:00Z")
+
+	v, err := svc.Recover(ctx, "src-db", RecoverRequest{Name: "restored-db", TargetTime: new("2026-07-09T10:00:00Z")})
+	if err != nil {
+		t.Fatalf("Recover: %v", err)
+	}
+	var made appv1alpha1.Database
+	if err := cl.Get(ctx, client.ObjectKey{Namespace: "default", Name: v.ID}, &made); err != nil {
+		t.Fatal(err)
+	}
+	if want := map[string]string{"work_mem": "8MB"}; !maps.Equal(made.Spec.Parameters, want) {
+		t.Errorf("recovered parameters %v, want %v", made.Spec.Parameters, want)
+	}
 }
 
 // TestRecoverKeepsARetiredInheritedPlan: an inherited plan since retired from

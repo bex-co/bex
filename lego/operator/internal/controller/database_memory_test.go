@@ -19,6 +19,7 @@ package controller
 import (
 	"cmp"
 	"context"
+	"strings"
 	"testing"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -276,13 +277,13 @@ func TestClusterSpecRunsRendersPlannerSettings(t *testing.T) {
 			declared := map[string]string{"Work_Mem": "8MB", " random_page_cost": "4", "effective_cache_size": "1GB"}
 			params := parameters("basic-256mb", declared)
 			for key, value := range declared {
-				if params[key] != value {
-					t.Errorf("declared %q=%s: parameters[%q] = %v, want the tenant's value", key, value, key, params[key])
+				if name := strings.ToLower(strings.TrimSpace(key)); params[name] != value {
+					t.Errorf("declared %q=%s: parameters[%q] = %v, want the tenant's value", key, value, name, params[name])
 				}
 			}
-			for _, name := range []string{"work_mem", "random_page_cost"} {
-				if v, ok := params[name]; ok {
-					t.Errorf("declared %s in another spelling: the platform's %v still projected beside it", name, v)
+			for _, key := range []string{"Work_Mem", " random_page_cost"} {
+				if v, ok := params[key]; ok {
+					t.Errorf("declared %q: projected in its own spelling (%v) beside the canonical name", key, v)
 				}
 			}
 			if params["maintenance_work_mem"] != "16MB" || params["effective_io_concurrency"] != "200" {

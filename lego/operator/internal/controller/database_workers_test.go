@@ -18,7 +18,6 @@ package controller
 
 import (
 	"context"
-	"strings"
 	"testing"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -63,13 +62,11 @@ func TestClusterSpecRunsRendersWorkerCounts(t *testing.T) {
 			spec := cnpgClusterSpec(clusterParams{plan: plan, storageGB: gb, version: "17", dbname: "app", owner: "app",
 				parameters: map[string]string{" Max_Parallel_Workers_Per_Gather ": "2", "max_worker_processes": "16"}})
 			params, _, _ := unstructured.NestedStringMap(spec, "postgresql", "parameters")
-			if params[" Max_Parallel_Workers_Per_Gather "] != "2" || params["max_worker_processes"] != "16" {
+			if params["max_parallel_workers_per_gather"] != "2" || params["max_worker_processes"] != "16" {
 				t.Errorf("a tenant's declared values did not win: %v", params)
 			}
-			for name := range params {
-				if name != " Max_Parallel_Workers_Per_Gather " && strings.EqualFold(strings.TrimSpace(name), "max_parallel_workers_per_gather") {
-					t.Errorf("the default %q stands beside the tenant's declared spelling", name)
-				}
+			if _, kept := params[" Max_Parallel_Workers_Per_Gather "]; kept {
+				t.Errorf("the declared spelling stands beside the canonical name: %v", params)
 			}
 			if params["max_parallel_workers"] != "1" || params["max_parallel_maintenance_workers"] != "1" {
 				t.Errorf("a declared setting withheld the other defaults: %v", params)

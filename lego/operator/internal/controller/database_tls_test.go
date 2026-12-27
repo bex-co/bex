@@ -95,7 +95,7 @@ func TestDatabaseTLSFloorAndSuites(t *testing.T) {
 				}
 				for name := range params {
 					lower := strings.ToLower(strings.TrimSpace(name))
-					if postgresTLSParameter(lower) && name != lower {
+					if name != lower {
 						t.Errorf("declared %v: legacy spelling %q leaked into postgresql.parameters", declared, name)
 					}
 				}

@@ -81,13 +81,6 @@ func walSizeParameters(storageGB int32) map[string]any {
 	}
 }
 
-// walParameter reports whether name, already folded to lower case, is one
-// of the WAL settings the operator owns, the sizes and the compression: a
-// legacy declared value of any spelling gives way to it.
-func walParameter(name string) bool {
-	return name == paramWALKeepSize || name == paramMaxWALSize || name == paramMinWALSize || name == paramWALCompression
-}
-
 // The WAL compresses its full-page images with lz4 on PostgreSQL 15 and
 // later, as Render's does (w6/293): its 17.12 reference database reads lz4
 // from the configuration file (docs/render-artifacts/postgres-wal-settings.md,

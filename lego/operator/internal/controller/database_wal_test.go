@@ -130,7 +130,7 @@ func TestDeclaredWALSizesGiveWayToTheStorages(t *testing.T) {
 		}
 	}
 	for name := range params {
-		if folded := strings.ToLower(strings.TrimSpace(name)); walParameter(folded) && name != folded {
+		if folded := strings.ToLower(strings.TrimSpace(name)); name != folded {
 			t.Errorf("declared %q reached postgresql.conf beside the operator's %s", name, folded)
 		}
 	}

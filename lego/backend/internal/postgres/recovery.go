@@ -49,6 +49,7 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/pricing"
 	"github.com/bex-co/bex/lego/backend/internal/resourcemeta"
 	"github.com/bex-co/bex/lego/types/credpw"
+	"github.com/bex-co/bex/lego/types/pgparams"
 	"github.com/bex-co/bex/lego/types/tiers"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
@@ -870,16 +871,54 @@ func recoveredRetirements(src *appv1alpha1.Database) []string {
 	return out
 }
 
-// tenantParameters is the source's parameter overrides a recovery carries:
-// every one but the platform-managed names, which the platform sets for the
-// restore itself (recovery_target*, WAL archival, …) and admission refuses, so
-// a legacy source holding one cannot wedge the restore (w4/360). A name is
-// dropped in the spelling the source declared it in, so `Archive_Mode` goes
-// too.
+// tenantParameters is the source's parameter overrides a recovery carries,
+// each under its canonical name: every one but the platform-managed names,
+// which the platform sets for the restore itself (recovery_target*, WAL
+// archival, …) and admission refuses, so a legacy source holding one cannot
+// wedge the restore (w4/360). A name is dropped in any spelling, so
+// `Archive_Mode` goes too, and two spellings of one name resolve as the
+// operator resolves them: the keys sort, and the later one wins.
 func tenantParameters(params map[string]string) map[string]string {
-	out := maps.Clone(params)
-	maps.DeleteFunc(out, func(name, _ string) bool { return operatorManagedParameter(name) })
+	out := make(map[string]string, len(params))
+	for _, name := range slices.Sorted(maps.Keys(params)) {
+		if canonical := pgparams.Canonical(name); !operatorManagedParameter(canonical) {
+			out[canonical] = params[name]
+		}
+	}
 	return out
+}
+
+// operatorManagedParameter reports whether the postgresql.conf setting name,
+// in any spelling, is one a recovery leaves to the platform: every name the
+// platform owns (pgparams, the table the operator drops by), and the settings
+// the operator sets for a copy where it needs them, which a carried value
+// would lift.
+func operatorManagedParameter(name string) bool {
+	return pgparams.PlatformOwned(name) || recoverySetParameters[pgparams.Canonical(name)]
+}
+
+// recoverySetParameters are the settings the operator owns only where the
+// database needs them, so it keeps a legacy declared value elsewhere, and a
+// recovery never carries one.
+var recoverySetParameters = map[string]bool{
+	// The insights surface's own switch: every reconcile projects
+	// pg_stat_statements.track=top, Render's (ADR009 § legacy query-insights
+	// convergence), and a declared value would overwrite it, blanking the
+	// top-queries panel with no other sign.
+	"pg_stat_statements.track": true,
+	// A logical-replication publisher's retained-WAL bound (w34/m541): the
+	// operator sets it from the disk while the database publishes, and a
+	// carried value would lift it.
+	"max_slot_wal_keep_size": true,
+	// An HA publisher's logical slot synchronization on 17+ (w34/m543): the
+	// operator turns both on beside CNPG's synchronizeLogicalDecoding, whose
+	// admission refuses the Cluster without them.
+	"hot_standby_feedback":   true,
+	"sync_replication_slots": true,
+	// A recovered copy runs no logical replication worker until it is
+	// enabled as a subscriber (w34/m543), so its source's restored
+	// subscriptions do not start; a carried value would lift that.
+	"max_logical_replication_workers": true,
 }
 
 // recoveryEnvironment resolves the environment a recovery joins: the caller's

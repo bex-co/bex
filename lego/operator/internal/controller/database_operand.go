@@ -339,12 +339,6 @@ func carriesTimescaledb(major string) bool {
 // target's own settings before the target's instance starts.
 const pgUpgradeMixedTransactions = "duckdb.unsafe_allow_mixed_transactions"
 
-func managedExtensionParameter(name string) bool {
-	name = strings.ToLower(strings.TrimSpace(name))
-	return name == "local_preload_libraries" || name == "session_preload_libraries" || name == "output_plugin_libraries" ||
-		strings.HasPrefix(name, "extwlist.") || strings.HasPrefix(name, "timescaledb.") || strings.HasPrefix(name, "duckdb.")
-}
-
 // cnpgOperandImage resolves the serving image for a major and whether it is a
 // bex operand carrying the extensions. Unknown and empty majors resolve to ""
 // so the caller leaves CNPG's own default in place.
