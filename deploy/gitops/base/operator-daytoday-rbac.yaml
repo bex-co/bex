@@ -157,9 +157,15 @@ subjects:
 ---
 # Where those sessions open: not in the namespaces that run the control plane,
 # administer the cluster, or serve the secret store, the identity providers and
-# the shared-filesystem store. A session there is break-glass (the admin
+# the shared-filesystem store, and not in a Pod that holds its node's
+# privileges (privileged, the host network or PID namespace, a host path) in a
+# namespace that stays open. A session there is break-glass (the admin
 # kubeconfig). RBAC can only add namespaces to a cluster-wide grant, never
-# except one, so admission does it.
+# except one, so admission does it. A CONNECT names the Pod it opens, and only
+# Argo CD and the platform create Pods in these namespaces, so a name prefix
+# picks out a workload's Pods. A production workload with node privileges that
+# neither list covers fails
+# scripts/gitops-checks/host-privileged-pods-stay-out-operator-sessions.sh.
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:
@@ -180,14 +186,26 @@ spec:
   matchConditions:
     - name: bex-operator-exec-service-account
       expression: request.userInfo.username == 'system:serviceaccount:kube-system:bex-operator-exec'
-  validations:
-    - expression: >-
-        !(request.namespace in
+  variables:
+    - name: refusedNamespaces
+      expression: >-
         ['kube-system', 'secrets', 'auth', 'bex-sfs', 'argocd', 'bex-capi',
         'capi-system', 'capi-kubeadm-bootstrap-system',
-        'capi-kubeadm-control-plane-system', 'caph-system'])
+        'capi-kubeadm-control-plane-system', 'caph-system']
+    # Namespace -> the name prefixes of the Pods with node privileges it runs:
+    # the node agents that share bex-system with the platform's services.
+    - name: refusedPods
+      expression: >-
+        {'bex-system': ['bex-oidc-csi-', 'bex-egress-meter-', 'bex-listener-reader-']}
+  validations:
+    - expression: "!(request.namespace in variables.refusedNamespaces)"
       reason: Forbidden
       message: the operator session credential opens no session in this namespace; use the break-glass admin kubeconfig
+    - expression: >-
+        !(request.namespace in variables.refusedPods &&
+        variables.refusedPods[request.namespace].exists(p, request.name.startsWith(p)))
+      reason: Forbidden
+      message: the operator session credential opens no session in a Pod with its node's privileges; use the break-glass admin kubeconfig (scripts/ops/fetch-app-kubeconfig.sh)
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding

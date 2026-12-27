@@ -100,9 +100,19 @@ func TestTheDriverKeepsItsPinnedPrivileges(t *testing.T) {
 	}
 	rbac, _ := filepath.Glob("../../../../deploy/gitops/base/*rbac*.yaml")
 	roles, _ := filepath.Glob("../../config/rbac/*.yaml")
+	// Roles and bindings only: the operator session policy beside them names
+	// the driver's Pods to refuse them a session.
+	rbacKinds := []string{"Role", "ClusterRole", "RoleBinding", "ClusterRoleBinding"}
 	for _, path := range append(rbac, roles...) {
-		if raw, _ := os.ReadFile(path); strings.Contains(string(raw), "oidc-csi") {
-			t.Fatalf("%s names oidc-csi: the driver calls no Kubernetes API", path)
+		raw, _ := os.ReadFile(path)
+		for doc := range strings.SplitSeq(string(raw), "\n---") {
+			var object struct{ Kind string }
+			if err := yaml.Unmarshal([]byte(doc), &object); err != nil {
+				t.Fatalf("%s: %v", path, err)
+			}
+			if slices.Contains(rbacKinds, object.Kind) && strings.Contains(doc, "oidc-csi") {
+				t.Fatalf("%s names oidc-csi in a %s: the driver calls no Kubernetes API", path, object.Kind)
+			}
 		}
 	}
 }

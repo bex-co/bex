@@ -20,7 +20,11 @@ if [ "$(yq -N '.automountServiceAccountToken' lego/operator/config/listener-read
   echo "FAIL: the listener-reader ServiceAccount must not mount a token" >&2
   fail=1
 fi
-if grep -rqs "listener-reader" lego/operator/config/rbac deploy/gitops/base/*rbac*.yaml; then
+# Roles and bindings only: the operator session policy beside them names the
+# reader's Pods to refuse them a session.
+reader_rbac="$(yq ea 'select(.kind == "Role" or .kind == "ClusterRole" or .kind == "RoleBinding" or .kind == "ClusterRoleBinding")' \
+  lego/operator/config/rbac/*.yaml deploy/gitops/base/*rbac*.yaml)"
+if grep -qs "listener-reader" <<<"$reader_rbac"; then
   echo "FAIL: the listener reader calls no API; no Role or binding may name it" >&2
   fail=1
 fi
