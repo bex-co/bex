@@ -11,6 +11,7 @@
 
 - [ ] **016** — [Backend CI runs the packages that share state under the race detector, and the six tests that race are fixed](016.md) (~1h) ← from `/pm-brainstorm quality improvement`, 2026-12-26, item 4
 - [ ] **017** — [A routine that fixes the third bug of one kind must bring the test that finds the fourth](017.md) (~45m) ← from `/pm-brainstorm quality improvement`, 2026-12-26, item 3
+- [ ] **018** — [CLI CI runs `lego/cli` under the race detector, and its two tests that race are fixed](018.md) (~45m) ← left out of w27/016, 2026-12-27
 
 
 ## Closed
