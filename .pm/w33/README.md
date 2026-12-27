@@ -97,6 +97,8 @@
 
 ## Inbox
 
+- [ ] **039** — [Sign off the cap on MCP listening streams, or size it otherwise](blocked/039.md) (~20m; needs the user's answer) ← the unsigned divergence in ADR018 § Surface pins and corrections, 2026-12-26 — **BLOCKED (user: keep 20 per subject, 100 per workspace and 1,000 in all with 429 and `Retry-After: 60`, or size the caps otherwise)**.
+
 - [x] **036** — [Keep new live log lines that arrive within the same millisecond](done/036.md) (~50m) ← Log Explorer parity review, item 5, 2026-12-14 — **DONE 2026-12-15**. Clearing Live tail keeps new IDs at the cutoff. A later record in the same millisecond appears live or alerts a paused reader.
 
 - [x] **033** — [Skip `generateValue` when a service already has the variable](done/033.md) (~50m) ← w33 Blueprint environment brainstorm, item 4, 2026-12-14 — **DONE 2026-12-14**. Blueprints generate missing service variables once and preserve existing values.
