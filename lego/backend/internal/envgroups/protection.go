@@ -182,8 +182,12 @@ func (s *Service) valuesWithheld(ctx context.Context, g renderEnvGroup) bool {
 // ActionCapabilities projects the decisions of an environment group's
 // restricted verbs for ONE group in the acting workspace (ADR087): revealing
 // its values (can_view_sensitive), changing its variables, secret files and
-// links (can_create) and deleting it (can_create). When its values are an
-// Admin's (requireValuesAdmin) each reads as the verbs' own fresh
+// links (can_create), the same contents written by the single-item and
+// replace-all writes, which roll its linked services (update_env_vars_deploy,
+// its own row since #665: those writes ask for deploys.run while a link
+// exists, where a save_only save and a NO_DEPLOY link on the shared
+// update_env_vars row do not) and deleting it (can_create). When its
+// values are an Admin's (requireValuesAdmin) each reads as the verbs' own fresh
 // workspace-manage check (core.RestrictedDecision, w4/m594), so the dashboard
 // says "This action is limited to admins." before the click. Read-only; the
 // verbs re-run their own guards at dispatch.
@@ -203,6 +207,17 @@ func (s *Service) ActionCapabilities(ctx context.Context, gid string) ([]core.Ac
 	viewBase := keyGrant(s.CanDecisionOn(ctx, core.RelCanViewSensitive, workspace), core.KeyEnvGroupsValues)
 	view, _ := core.RestrictedDecision(core.VerbEnvironmentVariables, viewBase, protected, admin)
 	update, _ := core.RestrictedDecision(core.VerbEnvironmentVariables, keyGrant(create, core.KeyEnvGroupsValuesSet), protected, admin)
+	// The always-rolling writes' own row (#665 split): authorizeItemWrite's
+	// single-item and replace-all writes ask for deploys.run exactly while
+	// the group has a linked service (requireSingleItemRollGrant), so the
+	// shared update row above stays open to save_only and NO_DEPLOY links.
+	// A deploying or rebuilding PatchEnvironment is not this row's: it asks
+	// for deploys.run with or without a link.
+	updateDeployBase := keyGrant(create, core.KeyEnvGroupsValuesSet)
+	if len(g.ServiceLinks) > 0 {
+		updateDeployBase = keyGrant(updateDeployBase, core.KeyDeploysRun)
+	}
+	updateDeploy, _ := core.RestrictedDecision(core.VerbEnvironmentVariables, updateDeployBase, protected, admin)
 	deleteBase := keyGrant(create, core.KeyEnvGroupsManage)
 	if deleteBase.Outcome == core.DecisionAllowed && len(g.ServiceLinks) > 0 {
 		if grant, err := s.KeyGrant(ctx); err != nil {
@@ -219,6 +234,7 @@ func (s *Service) ActionCapabilities(ctx context.Context, gid string) ([]core.Ac
 	return []core.ActionDecision{
 		core.DecideAction(core.ActionViewEnvVars, view, ""),
 		core.DecideAction(core.ActionUpdateEnvVars, update, ""),
+		core.DecideAction(core.ActionUpdateEnvVarsDeploy, updateDeploy, ""),
 		core.DecideAction(core.ActionDelete, remove, ""),
 	}, nil
 }

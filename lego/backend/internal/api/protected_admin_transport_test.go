@@ -345,8 +345,8 @@ func TestLinkedEnvGroupValuesRefuseADeveloperOnEverySurface(t *testing.T) {
 			}
 		}
 		raw, _ := json.Marshal(graphQL(t, handler, fmt.Sprintf(`{envGroupActions(id:%q,ownerId:"tea-a"){action outcome reason}}`, group.ID)))
-		if got := strings.Count(string(raw), core.ReasonProtectedEnvironmentAdmin); got != 3 {
-			t.Errorf("envGroupActions = %s, want its three rows an Admin's", raw)
+		if got := strings.Count(string(raw), core.ReasonProtectedEnvironmentAdmin); got != 4 {
+			t.Errorf("envGroupActions = %s, want its four rows an Admin's", raw)
 		}
 	})
 

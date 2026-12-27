@@ -463,6 +463,13 @@ func TestEnvGroupActionsAgreeWithTheVerbs(t *testing.T) {
 			_, err := s.SetEnvGroupVarInput(ctx, gid, EnvVarView{Key: "API_KEY", Value: "changed", ValueSet: true})
 			return err
 		},
+		// The always-rolling writes' own row (#665 split) reads the same
+		// single-item verb here: no scoped key is in play, so its
+		// deploys.run grant is the All grant's and agrees cell for cell.
+		core.ActionUpdateEnvVarsDeploy: func(s *Service, ctx context.Context, gid string) error {
+			_, err := s.SetEnvGroupVarInput(ctx, gid, EnvVarView{Key: "API_KEY", Value: "changed", ValueSet: true})
+			return err
+		},
 		core.ActionDelete: func(s *Service, ctx context.Context, gid string) error {
 			return s.DeleteEnvGroup(ctx, gid)
 		},

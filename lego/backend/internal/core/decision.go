@@ -183,7 +183,15 @@ const (
 	ActionEnableInternalAuth = "enable_internal_auth"
 	ActionViewEnvVars        = "view_env_vars"
 	ActionUpdateEnvVars      = "update_env_vars"
-	ActionDelete             = "delete"
+	// The single-item and replace-all writes of an environment group's
+	// contents (authorizeItemWrite), which always roll its linked services
+	// and so ask for deploys.run while a link exists. Its own row, split
+	// from update_env_vars (#665), because save_only saves and NO_DEPLOY
+	// links need no deploys.run. It does not decide a deploying or
+	// rebuilding PatchEnvironment, which asks for deploys.run with or
+	// without a link.
+	ActionUpdateEnvVarsDeploy = "update_env_vars_deploy"
+	ActionDelete              = "delete"
 	// Opening a service's shell, in the browser or over SSH (serverActions,
 	// w4/726): Admin-only in a protected environment, as on Render.
 	ActionShell = "shell"
