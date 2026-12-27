@@ -1,6 +1,6 @@
 # w22 · m1227 — bex-api refuses to start without its control-plane database, and `api mcp-stdio` is gone
 
-**Worker:** worker22 **Goal:** one bex-api, the one production runs, so no request is ever served with authorization off because a variable is missing. **Status:** todo
+**Worker:** worker22 **Goal:** one bex-api, the one production runs, so no request is ever served with authorization off because a variable is missing. **Status:** blocked (nothing built yet, no stash: the ship of this Go change needs the pre-push gate's suites, and gate 29 refuses to start them with under 20 GiB free; worker22's host had 15 GiB on 2026-12-26)
 
 ## Tasks (in order)
 
@@ -32,6 +32,24 @@ Total: **9 tasks, ~4h20m**.
 - The proposal first asked to delete about 270 nil-store checks. That was cut. By rule about 150 of 290 could go, but they are three-line guards that answer 503 or 404 and hold no second behavior, and 1,653 tests in 549 files build a service without a store. They would need a fake of a 31-method interface.
 - `requireDomainTraffic` was on the list to delete. It protects a live case: see t004.
 
+## Triage (2026-12-26, at `fff9265e03`)
+
+The premise holds, so this is work, but it was parked before any code: the dispatch found 15 GiB free on worker22's host, and a Go change cannot pass the pre-push gate there.
+
+- The stdio mode is still there: `MCPStdio` at `cmd/api/config.go:70, 477`, read again at 491, 548, 576, 634, and at `main.go:396, 501, 729, 1035`; `RunStdioToolset` and `RunStdio` at `internal/api/server.go:3302, 3321`.
+- The trap holds: `main.go:288` matches only `migrate-container-policy` before serving, and `runCommand` (`main.go:815`) the rest, so an unknown argument serves.
+- `config.go:670` refuses a missing `BEX_OPENFGA_URL` only when `cpOn`. `startOpsRoleServer` is at `main.go:1965`, called at 506.
+- `apps.Restart` keeps its second path at `internal/apps/service.go:5644`; `actioncaps.go:167`, `events/service.go:457` and `webhooks/service.go:225` as t004 says. `requireDomainTraffic` is at `domains.go:425`, `managedDomainClaims` at 1035.
+- No workflow, nothing in `infra/`, `dashboard/` or `lego/cli` names `mcp-stdio` or `BEX_MCP_STDIO`. Outside the backend only `scripts/logs-verify.sh:205, 382`, `lego/README.md:32` and the five ADRs t005 lists do.
+- Line numbers in the tasks moved a little: `main.go:720, 1026` are 729, 1035; `server.go:3280` is 3302; `service.go:5650` is 5644; `auth-obs-e2e.sh:349` is 352; `dev-env.sh:842` is 852.
+
+### Plan on resume
+
+1. Check `df -h /System/Volumes/Data` shows more than 20 GiB free. If not, park again with the same gate.
+2. Work t001 to t005 in order. Test with `go test` on `./cmd/api/`, `./internal/api/`, `./internal/apps/`, `./internal/events/` and `./internal/webhooks/`. t002's script runs need the mock cluster (`scripts/mock-cluster.sh`) and the Postgres `scripts/backend-test-deps.sh` starts, which also use this disk. t004 step 2 reads production through `scripts/ops/fetch-app-kubeconfig.sh`.
+3. t006 runs Render's local MCP server against this workstream's `dev-N` stack. t007 and t008 as written.
+4. Ship the code with its board moves through the gate. Then park again for w22/m1227/t009 with ``pin must carry `<sha>` `` naming the pushed commit, as its own `docs(pm)` ship.
+
 ## Not in this milestone
 
 - The 503 and 404 guards. Remove them when a package is edited for another reason.
@@ -44,7 +62,7 @@ Nobody outside this repository launches `api mcp-stdio`. It needs a kubeconfig w
 ## Source + Goal linkage
 
 - **Source:** `/pm-brainstorm deletion and cleanup, simplification opportunities` 2026-12-26, item 2, checked by an independent agent told to refute it, reshaped to what held up, and filed at the user's request.
-- **Goal linkage:** Postgres is the source of truth ([ADR003](../../../docs/ADR003-control-plane.md)) and tenants stay isolated ([ADR012](../../../docs/ADR012-auth.md)).
+- **Goal linkage:** Postgres is the source of truth ([ADR003](../../../../docs/ADR003-control-plane.md)) and tenants stay isolated ([ADR012](../../../../docs/ADR012-auth.md)).
 - **Expected outcome:** a deployment that loses the variable fails its rollout and leaves the old pods serving, where today the new pods would start and serve without rows, audit or, with OpenFGA also missing, authorization.
-- **Why now:** every feature since w1/m9 has had to answer "and without a database?", and three scripts test a server that production does not run. The self-host release train ([ADR058](../../../docs/ADR058-release-engineering.md)) has not launched, so nobody has to migrate.
+- **Why now:** every feature since w1/m9 has had to answer "and without a database?", and three scripts test a server that production does not run. The self-host release train ([ADR058](../../../../docs/ADR058-release-engineering.md)) has not launched, so nobody has to migrate.
 - **Render parity:** included, for the MCP transport that goes away.
