@@ -816,9 +816,8 @@ func (r *AppReconciler) imageRegistryWait(ctx context.Context, app *appv1alpha1.
 	}
 	var transient *registry.TransientError
 	if !errors.As(err, &transient) {
-		// The read answered (or failed for good): the App's failures start over.
-		r.registryReads().appSucceeded(app.Namespace + "/" + app.Name)
-		app.Status.RegistryWait = nil
+		// The read answered (or failed for good).
+		r.endRegistryWait(app)
 		return ctrl.Result{}, false
 	}
 	logf.FromContext(ctx).Info("image registry read failed; retrying", "app", app.Name, "error", err.Error())
@@ -834,6 +833,13 @@ func (r *AppReconciler) imageRegistryWait(ctx context.Context, app *appv1alpha1.
 	// whatever the registry's own Retry-After asks for within that range.
 	failures := r.registryReads().appFailed(app.Namespace + "/" + app.Name)
 	return ctrl.Result{RequeueAfter: min(max(transient.RetryAfter, registryRetryDelay(failures)), imageRegistryRetryMax, registryWaitLeft(app, now))}, true
+}
+
+// endRegistryWait ends the App's registry wait: its failures start over, and a
+// later wait counts from its own start.
+func (r *AppReconciler) endRegistryWait(app *appv1alpha1.App) {
+	r.registryReads().appSucceeded(app.Namespace + "/" + app.Name)
+	app.Status.RegistryWait = nil
 }
 
 // registryWaitStall is the Ready reason and message of a registry wait whose

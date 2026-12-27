@@ -30,6 +30,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -462,6 +463,91 @@ func TestResolveDiskOwnerUnknownUserFailsClosedBeforeDispatch(t *testing.T) {
 	var dep appsv1.Deployment
 	if err := cl.Get(context.Background(), client.ObjectKeyFromObject(app), &dep); err == nil {
 		t.Fatal("Deployment was created despite unresolvable image user")
+	}
+}
+
+// failingBlobTransport answers one blob with 503 while down, and sends every
+// other read on.
+type failingBlobTransport struct {
+	digest string
+	down   bool
+}
+
+func (tp *failingBlobTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if tp.down && strings.HasSuffix(req.URL.Path, "/blobs/"+tp.digest) {
+		return &http.Response{StatusCode: http.StatusServiceUnavailable, Header: http.Header{}, Body: http.NoBody, Request: req}, nil
+	}
+	return http.DefaultTransport.RoundTrip(req)
+}
+
+// A new disk's deploy reads the image twice: its metadata, which the first pass
+// verifies and later passes reuse, then the layers that name its user. The first
+// read's answer does not restart the wait of the second, so an outage of the
+// layers fails the deploy at the bound of every registry wait, and one that ends
+// sooner lets it through.
+func TestDiskOwnerReadWaitEndsAtTheRolloutBudget(t *testing.T) {
+	files := map[string]string{"etc/passwd": "node:x:1000:1000::/home/node:/bin/sh\n"}
+	_, layerDigest := buildDiskOwnershipTestLayer(t, files)
+	for _, tc := range []struct {
+		name      string
+		recovers  time.Duration // 0: the registry stays down
+		wantPhase appv1alpha1.AppPhase
+	}{
+		{name: "the registry stays down", wantPhase: appv1alpha1.PhaseFailed},
+		{name: "the registry recovers", recovers: registryWaitBound / 2, wantPhase: appv1alpha1.PhaseDeploying},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			scheme := runtime.NewScheme()
+			_ = clientgoscheme.AddToScheme(scheme)
+			_ = appv1alpha1.AddToScheme(scheme)
+			host, _, _ := startDiskOwnershipRegistry(t, "acme/worker", "v1", "node", files)
+			app := &appv1alpha1.App{
+				ObjectMeta: metav1.ObjectMeta{Name: "layer-down", Namespace: "default", Generation: 1},
+				Spec: appv1alpha1.AppSpec{
+					Type:  appv1alpha1.TypeBackgroundWorker,
+					Tier:  "starter",
+					Image: host + "/acme/worker:v1",
+					Disk:  &appv1alpha1.DiskSpec{Name: "data", MountPath: "/data", SizeGB: 1},
+				},
+			}
+			cl := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(app).WithObjects(app).Build()
+			layers := &failingBlobTransport{digest: layerDigest, down: true}
+			r := &AppReconciler{
+				Client: cl, Scheme: scheme, Mode: ModeKubernetes, HTTPClient: &http.Client{Transport: layers},
+				BackupHelperImage: "ghcr.io/bex-co/bex@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+			}
+			clock := &fakeClock{now: time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC)}
+			r.registryReads().now = clock.Now
+			key := client.ObjectKeyFromObject(app)
+
+			start, live, dispatched := clock.now, appv1alpha1.App{}, false
+			for !dispatched && live.Status.Phase != appv1alpha1.PhaseFailed && clock.now.Sub(start) < 2*registryWaitBound {
+				layers.down = tc.recovers == 0 || clock.now.Sub(start) < tc.recovers
+				res, err := r.Reconcile(t.Context(), ctrl.Request{NamespacedName: key})
+				if err != nil && layers.down {
+					t.Fatalf("after %v: %v", clock.now.Sub(start), err)
+				}
+				live = appv1alpha1.App{}
+				if err := cl.Get(t.Context(), key, &live); err != nil {
+					t.Fatal(err)
+				}
+				dispatched = cl.Get(t.Context(), key, &appsv1.Deployment{}) == nil
+				clock.Advance(max(res.RequeueAfter, time.Second))
+			}
+			took := clock.now.Sub(start)
+			if live.Status.Phase != tc.wantPhase || dispatched != (tc.recovers != 0) || live.Status.RegistryWait != nil {
+				t.Fatalf("after %v: phase %q dispatched %v registryWait %+v, want phase %q", took, live.Status.Phase, dispatched, live.Status.RegistryWait, tc.wantPhase)
+			}
+			if tc.recovers != 0 {
+				return
+			}
+			if ready := meta.FindStatusCondition(live.Status.Conditions, appv1alpha1.ConditionReady); ready == nil || ready.Reason != appv1alpha1.ReasonImagePullFailed {
+				t.Fatalf("Ready = %+v, want reason %s", ready, appv1alpha1.ReasonImagePullFailed)
+			}
+			if took < registryWaitBound || took > registryWaitBound+time.Minute {
+				t.Fatalf("the deploy failed after %v, want about %v", took, registryWaitBound)
+			}
+		})
 	}
 }
 

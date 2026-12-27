@@ -950,13 +950,13 @@ func (r *AppReconciler) resolveImageMetadataBeforeDispatch(
 		} else {
 			image, resolvedConfigUser, hasResolvedConfigUser, err = r.resolveExternalImage(ctx, app, image)
 		}
-		if registryWaitExpired(app, err, r.registryReads().now()) {
-			err = registryUnreachableError(app, requested, err)
-		}
-		if wait, waiting := r.imageRegistryWait(ctx, app, err); waiting {
-			return "", 0, r.holdRegistryWait(ctx, app, wait), true, nil
-		}
 		if err != nil {
+			if registryWaitExpired(app, err, r.registryReads().now()) {
+				err = registryUnreachableError(app, requested, err)
+			}
+			if wait, waiting := r.imageRegistryWait(ctx, app, err); waiting {
+				return "", 0, r.holdRegistryWait(ctx, app, wait), true, nil
+			}
 			res, ferr := r.failBeforeDispatch(ctx, app, imageMetadataFailureReason(err), imageRefusalError(requested, err, r.readCredential(ctx, app, requested)))
 			return "", 0, res, true, ferr
 		}
@@ -964,6 +964,10 @@ func (r *AppReconciler) resolveImageMetadataBeforeDispatch(
 	if res, halted, err := r.reconcileDiskOwnerBeforeDispatch(ctx, app, image, resolvedConfigUser, hasResolvedConfigUser); halted {
 		return "", 0, res, true, err
 	}
+	// Only here has every read of the release answered. The first read ending the
+	// wait would restart it on each pass that the disk owner's read then failed,
+	// and the deploy would never reach its bound.
+	r.endRegistryWait(app)
 	return image, port, ctrl.Result{}, false, nil
 }
 
