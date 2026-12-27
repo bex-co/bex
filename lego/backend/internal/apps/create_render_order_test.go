@@ -30,12 +30,13 @@ import (
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
-// TestRESTCreateJudgesTheEnvironmentBeforeANameLeftOut is Render's order
-// (read live 2026-12-25, w6/m1169): its service create answers an
-// environmentId that names nothing before a name left out or blank, and a name
-// left out once the environment is found. A create that names itself reads
-// the environment in Create, as it did.
-func TestRESTCreateJudgesTheEnvironmentBeforeANameLeftOut(t *testing.T) {
+// TestRESTCreateJudgesTheEnvironmentBeforeTheCountAndTheName is Render's
+// order (read live 2026-12-25 to 2026-12-27, w6/m1169, w6/437): its service
+// create answers an env var with an empty key, then an environmentId that
+// names nothing, and once the environment is found numInstances, on a create
+// that names itself too, and then a name left out or blank. A create it
+// refuses for neither reads the environment in Create, as it did.
+func TestRESTCreateJudgesTheEnvironmentBeforeTheCountAndTheName(t *testing.T) {
 	svc, cl := newTenantStoreService(fakeWorkspace{"id-a": "tea-a"}, &recordingStore{})
 	svc.Environments = fixedEnvironmentResolver{"env-staging": store.Environment{ID: "env-staging", ProjectID: "prj-platform", TenantID: "tea-a"}}
 	mux := http.NewServeMux()
@@ -52,8 +53,11 @@ func TestRESTCreateJudgesTheEnvironmentBeforeANameLeftOut(t *testing.T) {
 		{`{` + image + `,"name":"","environmentId":"env-gone"}`, http.StatusNotFound, "not found"},
 		{`{` + image + `,"environmentId":"env-staging"}`, http.StatusBadRequest, nameRequired},
 		{`{` + image + `,"name":""}`, http.StatusBadRequest, nameRequired},
-		// numInstances answers before the name, as on Render.
-		{`{` + image + `,"serviceDetails":{"numInstances":0}}`, http.StatusBadRequest, "bad request: numInstances must be 1-100"},
+		{`{` + image + `,"environmentId":"env-gone","envVars":[{"key":"","value":"x"}]}`, http.StatusBadRequest, "empty environment variable key"},
+		{`{` + image + `,"environmentId":"env-gone","serviceDetails":{"numInstances":0}}`, http.StatusNotFound, "not found"},
+		{`{` + image + `,"name":"web","environmentId":"env-gone","serviceDetails":{"numInstances":0}}`, http.StatusNotFound, "not found"},
+		{`{` + image + `,"environmentId":"env-staging","serviceDetails":{"numInstances":0}}`, http.StatusBadRequest, "numInstances is not positive: 0"},
+		{`{` + image + `,"name":"web","environmentId":"env-staging","serviceDetails":{"numInstances":0}}`, http.StatusBadRequest, "numInstances is not positive: 0"},
 	} {
 		rec := httptest.NewRecorder()
 		validated(t, mux).ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/v1/services", strings.NewReader(tc.body)).WithContext(ctx))

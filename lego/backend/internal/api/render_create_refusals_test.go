@@ -62,13 +62,16 @@ func checkGraphQLRefusals(t *testing.T, h http.Handler, refusals map[string]stri
 }
 
 // TestRenderServiceCreateAnswersItsRefusalsInRendersWordsAndOrder is Render's
-// live read of its service create (2026-12-25, w6/400 and w6/m1169, on bodies
-// it refuses before it writes) through the composed server. It decodes the
-// body first (`invalid JSON`), then judges the owner, the plan, autoDeploy,
-// the type, the region, the runtime, a missing repo or image, the environment,
-// the env vars and numInstances, and then the name, each in its own sentence, and each body below carries the refusal it
-// reads beside one Render judges after it. A value is repeated only when it is
-// made of an id's characters (ADR006), and a list names only what bex takes.
+// live read of its service create (2026-12-25, w6/400 and w6/m1169, and
+// 2026-12-27, w6/437, on bodies it refuses before it writes) through the
+// composed server. It decodes the body first (`invalid JSON`), then judges the
+// owner, the plan, autoDeploy, the type, the region, the runtime, a missing
+// repo or image, an env var with an empty key, the environment
+// (TestRenderCreatesAnswerAnEnvironmentThatNamesNothingInRendersWords),
+// numInstances, and then the name beside numInstances' limit, each in its own
+// sentence, and each body below carries the refusal it reads beside one Render
+// judges after it. A value is repeated only when it is made of an id's
+// characters (ADR006), and a list names only what bex takes.
 func TestRenderServiceCreateAnswersItsRefusalsInRendersWordsAndOrder(t *testing.T) {
 	base := &core.Base{Client: fakeClient(), Namespace: "default", Workspace: fakeWorkspace{"client-1": "tea-cli"}}
 	h, _ := serverWith(t, base, Deps{APIKeys: newFakeKeyStore(), Region: "fsn1"})
@@ -78,6 +81,9 @@ func TestRenderServiceCreateAnswersItsRefusalsInRendersWordsAndOrder(t *testing.
 		runtimes = ". valid runtimes are: [docker, elixir, go, node, python, ruby, rust, image]"
 		owners   = ". valid owner IDs can be found using the /v1/owners API."
 		repo     = `"repo":"https://github.com/acme/app"`
+
+		emptyKey  = "empty environment variable key"
+		overLimit = "Limit exceeded: Please contact Support to unlock the full scaling capabilities for your workspace."
 	)
 	checkRenderCreateRefusals(t, h, "/v1/services", []renderCreateRefusal{
 		// A field of the wrong JSON type, before every other field.
@@ -121,13 +127,42 @@ func TestRenderServiceCreateAnswersItsRefusalsInRendersWordsAndOrder(t *testing.
 		{body: `{"type":"web_service","ownerId":"tea-cli","serviceDetails":{"runtime":"image"}}`, want: "image is required when using the image runtime"},
 		{body: `{"type":"cron_job","ownerId":"tea-cli","serviceDetails":{"runtime":"node","schedule":"0 * * * *"}}`, want: "repo is required when using runtime: node"},
 		{body: `{"type":"static_site","ownerId":"tea-cli","serviceDetails":{}}`, want: "repo is required when using service type: static_site"},
-		// The name, left out or empty, after numInstances; a name of spaces
-		// passes it, and bex refuses it as no label.
+		// An env var with an empty key, wherever it is in the list, after a
+		// missing repo and before numInstances and the name. A key bex does
+		// not take keeps bex's words in the same place.
+		{body: `{"type":"web_service","ownerId":"tea-cli","envVars":[{"key":"","value":"x"}],"serviceDetails":{"runtime":"node"}}`, want: "repo is required when using runtime: node"},
+		{body: `{"type":"web_service","ownerId":"tea-cli",` + repo + `,"envVars":[{"key":"","value":"x"}],"serviceDetails":{"runtime":"node","numInstances":0}}`, want: emptyKey},
+		{body: `{"type":"web_service","name":"web","ownerId":"tea-cli",` + repo + `,"envVars":[{"key":"A","value":"x"},{"key":"","value":"x"}],"serviceDetails":{"runtime":"docker"}}`, want: emptyKey},
+		{body: `{"type":"web_service","name":"web","ownerId":"tea-cli",` + repo + `,"envVars":[{"key":"","generateValue":true}],"serviceDetails":{"runtime":"docker"}}`, want: emptyKey},
+		{body: `{"type":"static_site","ownerId":"tea-cli",` + repo + `,"envVars":[{"key":"","value":"x"}]}`, want: emptyKey},
+		{body: `{"type":"cron_job","ownerId":"tea-cli",` + repo + `,"envVars":[{"key":"","value":"x"}],"serviceDetails":{"runtime":"docker","schedule":"0 * * * *","numInstances":1}}`, want: emptyKey},
+		{body: `{"type":"web_service","ownerId":"tea-cli",` + repo + `,"envVars":[{"key":"A=B","value":"x"}],"serviceDetails":{"runtime":"docker","numInstances":0}}`, want: "envVars[0].key: invalid environment variable name: use " + core.EnvKeyRule},
+		// numInstances below 1, and any on a cron job or a static site, which
+		// judges one below 1 first, before the name.
+		{body: `{"type":"web_service","ownerId":"tea-cli",` + repo + `,"serviceDetails":{"runtime":"docker","numInstances":0}}`, want: "numInstances is not positive: 0"},
+		{body: `{"type":"private_service","name":"web","ownerId":"tea-cli",` + repo + `,"serviceDetails":{"runtime":"docker","numInstances":-1}}`, want: "numInstances is not positive: -1"},
+		{body: `{"type":"static_site","ownerId":"tea-cli",` + repo + `,"serviceDetails":{"numInstances":0}}`, want: "numInstances is not positive: 0"},
+		{body: `{"type":"static_site","ownerId":"tea-cli",` + repo + `,"serviceDetails":{"numInstances":1}}`, want: "numInstances is not a valid parameter for static_sites"},
+		{body: `{"type":"static_site","ownerId":"tea-cli",` + repo + `,"serviceDetails":{"numInstances":101}}`, want: "numInstances is not a valid parameter for static_sites"},
+		{body: `{"type":"cron_job","ownerId":"tea-cli",` + repo + `,"serviceDetails":{"runtime":"docker","schedule":"0 * * * *","numInstances":0}}`, want: "numInstances is not a valid parameter for cron_jobs"},
+		{body: `{"type":"cron_job","name":"job","ownerId":"tea-cli",` + repo + `,"serviceDetails":{"runtime":"docker","schedule":"0 * * * *","numInstances":1}}`, want: "numInstances is not a valid parameter for cron_jobs"},
+		// numInstances above the limit, in one step with the name.
+		{body: `{"type":"web_service","ownerId":"tea-cli",` + repo + `,"serviceDetails":{"runtime":"docker","numInstances":101}}`, want: "2 errors occurred:\n\t* Name must not be empty\n\t* " + overLimit + "\n\n"},
+		{body: `{"type":"web_service","name":"web","ownerId":"tea-cli",` + repo + `,"serviceDetails":{"runtime":"docker","numInstances":101}}`, want: overLimit},
+		{body: `{"type":"web_service","ownerId":"tea-cli",` + repo + `,"serviceDetails":{"runtime":"docker","numInstances":100}}`, want: "Name must not be empty"},
+		// The name, left out or empty; a name of spaces passes it, and bex
+		// refuses it as no label.
 		{body: `{"type":"web_service","ownerId":"tea-cli",` + repo + `,"serviceDetails":{"runtime":"node"}}`, want: "Name must not be empty"},
 		{body: `{"type":"web_service","name":"","ownerId":"tea-cli",` + repo + `,"serviceDetails":{"runtime":"docker"}}`, want: "Name must not be empty"},
 		{body: `{"type":"static_site","ownerId":"tea-cli",` + repo + `}`, want: "Name must not be empty"},
-		{body: `{"type":"web_service","ownerId":"tea-cli",` + repo + `,"serviceDetails":{"runtime":"docker","numInstances":0}}`, want: "bad request: numInstances must be 1-100"},
 		{body: `{"type":"web_service","name":" ","ownerId":"tea-cli",` + repo + `,"serviceDetails":{"runtime":"docker"}}`, want: "name must be a non-empty label without leading or trailing spaces"},
+	})
+
+	// GraphQL keeps bex's words for the env var's key and its replicas.
+	checkGraphQLRefusals(t, h, map[string]string{
+		`createService(name: "g-web", image: "nginx:1", envVars: [{key: "", value: "x"}])`: "envVars[0].key: invalid environment variable name",
+		`createService(name: "g-web", image: "nginx:1", replicas: 0)`:                      "replicas must be 1-100",
+		`createService(name: "g-web", image: "nginx:1", replicas: 101)`:                    "replicas must be 1-100",
 	})
 
 	// bex's stand-ins for a runtime keep standing in for one.

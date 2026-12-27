@@ -232,7 +232,8 @@ func TestScaleAllowsScalableTypes(t *testing.T) {
 
 // w6/m796: explicit numInstances/replicas on create is refused for cron_job,
 // static_site, and build_source across REST, GraphQL, MCP, and Blueprint, while
-// omitting it creates cleanly and scalable types accept explicit counts.
+// omitting it creates cleanly and scalable types accept explicit counts. REST
+// answers in Render's words (w6/437).
 func TestCreateRefusesExplicitInstanceCountOnNonScalableTypes(t *testing.T) {
 	t.Run("REST", func(t *testing.T) {
 		for _, tc := range []struct {
@@ -260,8 +261,9 @@ func TestCreateRefusesExplicitInstanceCountOnNonScalableTypes(t *testing.T) {
 					rec := httptest.NewRecorder()
 					body := tc.body(fmt.Sprintf(`,"numInstances":%d`, n))
 					validated(t, mux).ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/v1/services"+query, strings.NewReader(body)))
-					if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), tc.svcType) || !strings.Contains(rec.Body.String(), "cannot be scaled") {
-						t.Errorf("REST create %s numInstances=%d%s => %d %s, want 400 naming %s", tc.svcType, n, query, rec.Code, rec.Body.String(), tc.svcType)
+					want := "numInstances is not a valid parameter for " + tc.svcType + "s"
+					if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), `"message":"`+want+`"`) {
+						t.Errorf("REST create %s numInstances=%d%s => %d %s, want 400 %q", tc.svcType, n, query, rec.Code, rec.Body.String(), want)
 					}
 					if got := countApps(t, cl); got != 0 {
 						t.Errorf("REST refused create %s wrote %d apps", tc.svcType, got)

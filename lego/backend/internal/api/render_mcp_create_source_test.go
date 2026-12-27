@@ -35,6 +35,11 @@ import (
 // environment, the instance count and the name. bex's image runtime answers a
 // missing image the same way, as its REST create does; a build source, an
 // image with no runtime and a builder still stand in for a runtime.
+//
+// With a repo, an env var with an empty key answers next, `received response
+// code 400: empty environment variable key` (2026-12-27, w6/437, on calls that
+// also sent an empty name), before the environment, the instance count and the
+// name. Any other key bex does not take keeps bex's words.
 func TestRenderMCPServiceCreateToolsRelayAMissingSource(t *testing.T) {
 	base := &core.Base{Client: fakeClient(), Namespace: "default"}
 	srv := NewServer(base, Deps{})
@@ -53,6 +58,7 @@ func TestRenderMCPServiceCreateToolsRelayAMissingSource(t *testing.T) {
 		noDocker  = relay + "repo is required when using runtime: docker"
 		noStatic  = relay + "repo is required when using service type: static_site"
 		noImage   = relay + "image is required when using the image runtime"
+		noKey     = relay + "empty environment variable key"
 		neither   = "bad request: one of repo or image is required"
 		blankEnv  = "bad request: environmentId must name an environment; leave it out to create it in none"
 		instances = "bad request: replicas must be 1-100"
@@ -109,6 +115,13 @@ func TestRenderMCPServiceCreateToolsRelayAMissingSource(t *testing.T) {
 		{"static site before the environment", "create_static_site", with(static, "environmentId", ""), noStatic},
 		{"static site before the env vars", "create_static_site", with(static, "envVars", emptyKey), noStatic},
 		{"static site before the name", "create_static_site", with(static, "name", ""), noStatic},
+		{"empty key", "create_web_service", with(native, "repo", repo, "envVars", emptyKey), noKey},
+		{"empty key before the environment", "create_web_service", with(native, "repo", repo, "envVars", emptyKey, "environmentId", ""), noKey},
+		{"empty key before the instance count", "create_web_service", with(native, "repo", repo, "envVars", emptyKey, "replicas", 0), noKey},
+		{"empty key before the name", "create_web_service", with(native, "repo", repo, "envVars", emptyKey, "name", ""), noKey},
+		{"cron empty key", "create_cron_job", with(cron, "repo", repo, "envVars", emptyKey, "name", "", "environmentId", ""), noKey},
+		{"static site empty key", "create_static_site", with(static, "repo", repo, "envVars", emptyKey, "name", "", "environmentId", ""), noKey},
+		{"a key bex does not take", "create_web_service", with(native, "repo", repo, "envVars", []any{map[string]any{"key": "A=B", "value": "x"}}), "ENVIRONMENT_VARIABLE_INVALID: envVars[0].key: invalid environment variable name: use " + core.EnvKeyRule},
 		{"a repo then the environment", "create_web_service", with(native, "repo", repo, "environmentId", ""), blankEnv},
 		{"a repo then the instance count", "create_web_service", with(native, "repo", repo, "replicas", 0), instances},
 		{"a repo then a static site's environment", "create_static_site", with(static, "repo", repo, "environmentId", ""), blankEnv},

@@ -1006,7 +1006,7 @@ func gqlCreateRequest(args map[string]any) (CreateRequest, error) {
 		return CreateRequest{}, err
 	}
 	// replicas is this mutation's name for Render's numInstances (w8/364).
-	replicas, err := optionalInstanceCount("replicas", gqlInt32Ptr(args, "replicas"))
+	replicas, err := optionalReplicas(gqlInt32Ptr(args, "replicas"))
 	if err != nil {
 		return CreateRequest{}, err
 	}

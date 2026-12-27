@@ -35,18 +35,27 @@ import (
 // only when it is made of an id's characters (ADR006). The Postgres create
 // judges it after the region and before databaseName, the Key Value create
 // after the region, the env group create before its variables and secret
-// files, and the service create before a name left out. GraphQL keeps bex's
-// `environment not found`.
+// files, and the service create after an env var with an empty key and before
+// numInstances (w6/437) and a name left out. GraphQL keeps bex's `environment
+// not found`.
 func TestRenderCreatesAnswerAnEnvironmentThatNamesNothingInRendersWords(t *testing.T) {
 	srv, own, elsewhere := absentIDServer(t, "client-1")
 	srv.HydraAdminURL = fakeHydraURL(t)
 	h := buildHandler(t, srv)
 	const repo = `"repo":"https://github.com/acme/app","serviceDetails":{"runtime":"docker"}`
+	count := func(numInstances string) string {
+		return `"repo":"https://github.com/acme/app","serviceDetails":{"runtime":"docker","numInstances":` + numInstances + `}`
+	}
 	bodies := map[string][]string{
 		"/v1/services": {
 			`{"type":"web_service","name":"web-env","ownerId":"%s",` + repo + `,"environmentId":%q}`,
 			// Before a name left out.
 			`{"type":"web_service","ownerId":"%s",` + repo + `,"environmentId":%q}`,
+			// Before numInstances, on a create that names itself too.
+			`{"type":"web_service","ownerId":"%s",` + count("0") + `,"environmentId":%q}`,
+			`{"type":"web_service","name":"web-env","ownerId":"%s",` + count("0") + `,"environmentId":%q}`,
+			`{"type":"web_service","name":"web-env","ownerId":"%s",` + count("101") + `,"environmentId":%q}`,
+			`{"type":"cron_job","ownerId":"%s",` + count(`1,"schedule":"0 * * * *"`) + `,"environmentId":%q}`,
 		},
 		"/v1/postgres": {
 			`{"name":"db-env","ownerId":"%s","plan":"free","version":"16","region":"oregon","environmentId":%q}`,
@@ -80,6 +89,22 @@ func TestRenderCreatesAnswerAnEnvironmentThatNamesNothingInRendersWords(t *testi
 				}
 			}
 		}
+	}
+
+	// An env var with an empty key answers before the environment on the
+	// service create, and numInstances once the environment is found.
+	w := do(t, h, http.MethodPost, "/v1/projects", testToken, `{"name":"shop","ownerId":"`+own.ID+`","environments":[{"name":"prod"}]}`)
+	var project struct{ EnvironmentIDs []string }
+	if err := json.Unmarshal(w.Body.Bytes(), &project); err != nil || len(project.EnvironmentIDs) != 1 {
+		t.Fatalf("POST /v1/projects = %d %s, want one environment", w.Code, strings.TrimSpace(w.Body.String()))
+	}
+	found := project.EnvironmentIDs[0]
+	for _, name := range []string{"", `"name":"web-env",`} {
+		head := `{"type":"web_service",` + name + `"ownerId":"` + own.ID + `",`
+		checkRenderCreateRefusals(t, h, "/v1/services", []renderCreateRefusal{
+			{body: head + repo + `,"envVars":[{"key":"","value":"x"}],"environmentId":"` + absent + `"}`, want: "empty environment variable key"},
+			{body: head + count("0") + `,"environmentId":"` + found + `"}`, want: "numInstances is not positive: 0"},
+		})
 	}
 
 	// The region answers before the environment on the datastore creates.

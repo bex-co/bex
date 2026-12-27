@@ -851,9 +851,7 @@ func (r createServiceRequest) toCreateRequest(ctx context.Context, defaultOwnerI
 		if r.ServiceDetails.BuildCommand != "" {
 			buildCommand = r.ServiceDetails.BuildCommand
 		}
-		if replicas, err = optionalInstanceCount("numInstances", r.ServiceDetails.NumInstances); err != nil {
-			return CreateRequest{}, err
-		}
+		replicas = ptr.Deref(r.ServiceDetails.NumInstances, 0) // judged by judgeCountAndName
 		if r.ServiceDetails.MaxShutdownDelaySeconds.Set {
 			value := r.ServiceDetails.MaxShutdownDelaySeconds.Value
 			maxShutdownDelaySeconds = &value
@@ -1648,7 +1646,7 @@ func (s *Service) decodeCreateService(r *http.Request) (CreateRequest, error) {
 	if err != nil {
 		return CreateRequest{}, err
 	}
-	if err := s.judgeName(ctx, req); err != nil {
+	if err := s.judgeCountAndName(ctx, req); err != nil {
 		return CreateRequest{}, err
 	}
 	return created, nil
@@ -1656,12 +1654,12 @@ func (s *Service) decodeCreateService(r *http.Request) (CreateRequest, error) {
 
 // judgeInRendersOrder judges the fields Render's service create refuses
 // first, in its order and words (read live 2026-12-25, w6/400 and w6/m1169):
-// the plan, autoDeploy, the type, the region, the runtime and a missing repo
-// or image. bex's own stand-ins for a runtime (an image, a builder, a
-// build source) keep standing in for one, and a plan or a runtime keeps
-// bex's spellings (a tier id, "pro plus", "Node"). GraphQL keeps Create's own
-// answers; the MCP create tools relay these for what they forward
-// (checkMCPForwarded).
+// the plan, autoDeploy, the type, the region, the runtime, a missing repo or
+// image and an env var with an empty key. bex's own stand-ins for a runtime
+// (an image, a builder, a build source) keep standing in for one, and a plan
+// or a runtime keeps bex's spellings (a tier id, "pro plus", "Node"). GraphQL
+// keeps Create's own answers; the MCP create tools relay these for what they
+// forward (checkMCPForwarded).
 func (r createServiceRequest) judgeInRendersOrder() error {
 	details := ptr.Deref(r.ServiceDetails, serviceDetailsReq{})
 	plan := cmp.Or(details.Plan, r.Plan)
@@ -1680,16 +1678,16 @@ func (r createServiceRequest) judgeInRendersOrder() error {
 		return err
 	}
 	sent := cmp.Or(details.Runtime, details.Env)
-	source := createSource{serviceType: r.Type, runtime: sent, repo: r.Repo, image: r.imagePath(), buildSourceID: r.buildSourceID()}
-	if r.Type == appv1alpha1.TypeStaticSite {
-		return source.missing()
-	}
 	runtime := strings.ToLower(strings.TrimSpace(sent))
 	standIn := r.Builder != "" || r.buildSourceID() != "" || r.imagePath() != ""
-	if (runtime == "" && !standIn) || (runtime != "" && !takesRuntime(runtime)) {
+	if r.Type != appv1alpha1.TypeStaticSite && ((runtime == "" && !standIn) || (runtime != "" && !takesRuntime(runtime))) {
 		return resourcemeta.ServiceCreateRuntimeError(sent, takesRuntime)
 	}
-	return source.missing()
+	source := createSource{serviceType: r.Type, runtime: sent, repo: r.Repo, image: r.imagePath(), buildSourceID: r.buildSourceID()}
+	if err := source.missing(); err != nil {
+		return err
+	}
+	return emptyEnvKey(r.EnvVars)
 }
 
 // createSource is what a REST or MCP service create builds or runs.
@@ -1724,6 +1722,17 @@ func (c createSource) missing() error {
 	return nil
 }
 
+// emptyEnvKey is Render's service create's answer to an env var with an empty
+// key, judged after a missing repo or image and before the environment (read
+// live 2026-12-26 and 2026-12-27, w6/425, w6/437). Any other key bex does not
+// take keeps bex's words, in the same place (toEnvVars).
+func emptyEnvKey(vars []envVarInput) error {
+	if slices.ContainsFunc(vars, func(v envVarInput) bool { return v.Key == "" }) {
+		return resourcemeta.ServiceCreateEnvKeyRequired()
+	}
+	return nil
+}
+
 // judgeRegion is Render's service create's answer to a serviceDetails.region
 // it does not know, a blank one included, in its words
 // (resourcemeta.ServiceCreateRegionError) and place: once the type, the owner
@@ -1748,20 +1757,45 @@ func (r createServiceRequest) judgeRegion() error {
 	return refusal
 }
 
-// judgeName is Render's service create's answer to a name left out or sent
-// empty, which it judges after a missing repo, the environment, the env vars
-// and numInstances (read live 2026-12-25, w6/m1169): an environment that
-// names nothing answers first, in Render's words (w6/425). A name of spaces
-// passes it, and Create refuses it in bex's words.
-func (s *Service) judgeName(ctx context.Context, r createServiceRequest) error {
-	if r.Name != "" {
+// judgeCountAndName is Render's service create's answer to a numInstances it
+// does not take and to a name left out or sent empty, which it judges in that
+// order after the environment: one that names nothing answers first, in
+// Render's words, on a create that names itself too (read live 2026-12-25 to
+// 2026-12-27, w6/m1169, w6/425, w6/437). A name of spaces passes it, and
+// Create refuses it in bex's words.
+func (s *Service) judgeCountAndName(ctx context.Context, r createServiceRequest) error {
+	refusal := r.countOrNameRefusal()
+	if refusal == nil {
 		return nil
 	}
 	tenantID, _ := s.Tenant(ctx)
 	if _, err := core.ResolveEnvironmentForCreate(ctx, s.Environments, r.EnvironmentID, tenantID); err != nil {
 		return core.RESTEnvironmentNotFound(err, r.EnvironmentID)
 	}
-	return resourcemeta.ServiceCreateNameRequired()
+	return refusal
+}
+
+// countOrNameRefusal is judgeCountAndName's refusal once the environment is
+// found: a cron job takes no numInstances, any other type none below 1 and a
+// static site none at all, and then a missing name and a count above the
+// limit answer together.
+func (r createServiceRequest) countOrNameRefusal() error {
+	var refusals []error
+	if r.Name == "" {
+		refusals = append(refusals, resourcemeta.ServiceCreateNameRequired())
+	}
+	if r.ServiceDetails != nil && r.ServiceDetails.NumInstances != nil {
+		n := *r.ServiceDetails.NumInstances
+		switch {
+		case n < 1 && r.Type != appv1alpha1.TypeCronJob:
+			return resourcemeta.ServiceCreateInstancesNotPositive(n)
+		case !appv1alpha1.TypeSupportsScaling(r.Type):
+			return resourcemeta.ServiceCreateInstancesNotTaken(r.Type)
+		case n > appv1alpha1.MaxReplicas:
+			refusals = append(refusals, resourcemeta.ServiceCreateInstancesOverLimit())
+		}
+	}
+	return resourcemeta.ServiceCreateRefusals(refusals...)
 }
 
 func (r createServiceRequest) buildSourceID() string {

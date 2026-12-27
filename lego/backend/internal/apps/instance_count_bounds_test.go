@@ -42,8 +42,8 @@ func instanceCountRefusal(field string) string {
 var outOfRangeInstanceCounts = []int{-1, 0, int(store.MaxReplicas) + 1}
 
 // A REST create (and its dry run) refuses serviceDetails.numInstances outside
-// 1-100 by Render's name, creating nothing; 1 and an omitted count create one
-// instance.
+// 1-100 in Render's words (w6/437), creating nothing; 1 and an omitted count
+// create one instance.
 func TestRESTCreateRefusesNumInstancesOutsideRendersRange(t *testing.T) {
 	post := func(t *testing.T, query, details string) (*httptest.ResponseRecorder, client.Client) {
 		svc, cl := newService(nil)
@@ -55,10 +55,14 @@ func TestRESTCreateRefusesNumInstancesOutsideRendersRange(t *testing.T) {
 		return rec, cl
 	}
 	for _, n := range outOfRangeInstanceCounts {
+		want := fmt.Sprintf("numInstances is not positive: %d", n)
+		if n > 0 {
+			want = "Limit exceeded: Please contact Support to unlock the full scaling capabilities for your workspace."
+		}
 		for _, query := range []string{"", "?dryRun=true"} {
 			rec, cl := post(t, query, fmt.Sprintf(`,"numInstances":%d`, n))
-			if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), instanceCountRefusal("numInstances")) {
-				t.Errorf("numInstances %d%s => %d %s, want 400 %q", n, query, rec.Code, rec.Body, instanceCountRefusal("numInstances"))
+			if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), `"message":"`+want+`"`) {
+				t.Errorf("numInstances %d%s => %d %s, want 400 %q", n, query, rec.Code, rec.Body, want)
 			}
 			if got := countApps(t, cl); got != 0 {
 				t.Errorf("numInstances %d%s created %d services, want none", n, query, got)

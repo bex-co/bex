@@ -4946,14 +4946,15 @@ func validateInstanceCount(field string, n int32) error {
 // replicasField is the name req's instance count was sent under.
 func (req CreateRequest) replicasField() string { return cmp.Or(req.replicasKey, "numInstances") }
 
-// optionalInstanceCount is a transport's optional count: omitted it is 0
+// optionalReplicas is GraphQL's and MCP's optional replicas: omitted it is 0
 // (Create's default of 1), present it must pass validateInstanceCount, so an
-// explicit 0 is refused as Render's pinned minimum refuses it.
-func optionalInstanceCount(field string, n *int32) (int32, error) {
+// explicit 0 is refused as Render's pinned minimum refuses it. REST judges its
+// numInstances in Render's words (judgeCountAndName).
+func optionalReplicas(n *int32) (int32, error) {
 	if n == nil {
 		return 0, nil
 	}
-	return *n, validateInstanceCount(field, *n)
+	return *n, validateInstanceCount("replicas", *n)
 }
 
 // normalizeCreateDefaults bounds-checks the create's port/replica values and

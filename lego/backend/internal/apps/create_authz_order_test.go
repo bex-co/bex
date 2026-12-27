@@ -135,7 +135,7 @@ func TestServiceCreatesAuthorizeBeforeJudgingArguments(t *testing.T) {
 		allowSvc, _ := newCreateSvc(nil)
 		muxAllow := http.NewServeMux()
 		allowSvc.RegisterREST(muxAllow)
-		wants := []string{"is not supported by this platform", "numInstances must be 1-"}
+		wants := []string{"is not supported by this platform", "numInstances is not positive: -1"}
 		for i, body := range bodies {
 			rec := httptest.NewRecorder()
 			muxAllow.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/v1/services", strings.NewReader(body)).WithContext(ctx))

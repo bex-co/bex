@@ -121,8 +121,15 @@ var restCreateRules = map[string]wireRule{
 	"secretFiles[].content":   to("SecretFiles"),
 	"serviceDetails.plan":     to("Plan").given("starter", "standard"),
 	// Judged as it is decoded, as Render's create judges it (w6/400).
-	"serviceDetails.region":                  to("Region").given("oregon", "frankfurt"),
-	"serviceDetails.numInstances":            to("Replicas"),
+	"serviceDetails.region": to("Region").given("oregon", "frankfurt"),
+	// Judged as it is decoded, in Render's place, which takes none for a type
+	// that runs no instances (w6/437).
+	"serviceDetails.numInstances": {want: func(s createShape) wireOutcome {
+		if s.cron || s.static {
+			return wireOutcome{refused: true}
+		}
+		return wireOutcome{fields: []string{"Replicas"}}
+	}},
 	"serviceDetails.healthCheckPath":         to("HealthCheckPath"),
 	"serviceDetails.maxShutdownDelaySeconds": to("MaxShutdownDelaySeconds").given(30, 45),
 	"serviceDetails.runtime":                 {valuesFor: sourceRuntimes, want: func(createShape) wireOutcome { return wireOutcome{fields: []string{"Runtime"}} }},

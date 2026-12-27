@@ -584,8 +584,9 @@ func checkMCPRootDir(rootDir *string) error {
 // 2026-12-26, w6/415, w6/423), a blank value included. They answer in the
 // REST create's order, after every argument the handler checks itself,
 // rootDir last, and before what that create judges after them: a missing
-// repo or image (checkMCPSource), the environment and the instance count.
-// One left out is the default.
+// repo or image (checkMCPSource), an env var with an empty key
+// (checkMCPEnvKeys), the environment and the instance count. One left out is
+// the default.
 //
 // autoDeploy other than yes or no: `invalid autoDeploy: <v>. Valid values
 // are: [yes, no]` (resourcemeta.ServiceCreateAutoDeployError).
@@ -630,12 +631,23 @@ func checkMCPSource(source createSource) error {
 	return nil
 }
 
+// checkMCPEnvKeys relays the REST create's refusal of an env var with an empty
+// key, `empty environment variable key` (emptyEnvKey), which Render's handler
+// forwards (read live 2026-12-27, w6/437). Any other key bex does not take
+// keeps bex's words (toEnvVars).
+func checkMCPEnvKeys(vars []envVarInput) error {
+	if err := emptyEnvKey(vars); err != nil {
+		return mcputil.RelayedRefusal(err)
+	}
+	return nil
+}
+
 // checkMCPForwarded judges rootDir, the last argument the service create
 // tools' handler checks itself, and then what it forwards, in the REST
 // create's order: autoDeploy, the region, the runtime, a missing repo or
-// image. The environment, the instance count and the name come after it.
-// create_static_site sends no region or runtime.
-func checkMCPForwarded(rootDir, autoDeploy, region, runtime *string, source createSource) error {
+// image, an env var with an empty key. The environment, the instance count
+// and the name come after it. create_static_site sends no region or runtime.
+func checkMCPForwarded(rootDir, autoDeploy, region, runtime *string, source createSource, envVars []envVarInput) error {
 	if err := checkMCPRootDir(rootDir); err != nil {
 		return err
 	}
@@ -648,7 +660,10 @@ func checkMCPForwarded(rootDir, autoDeploy, region, runtime *string, source crea
 	if err := checkMCPRuntime(runtime); err != nil {
 		return err
 	}
-	return checkMCPSource(source)
+	if err := checkMCPSource(source); err != nil {
+		return err
+	}
+	return checkMCPEnvKeys(envVars)
 }
 
 func (a createCronJobArgs) checkRuntime() error {
@@ -688,7 +703,7 @@ func (a createWebServiceArgs) createRequest(ctx context.Context) (CreateRequest,
 		return CreateRequest{}, err
 	}
 	dropNativeCommandsOnDocker(derefString(a.Runtime), &a.BuildCommand, &a.StartCommand)
-	if err := checkMCPForwarded(a.RootDir, a.AutoDeploy, a.Region, mcpSentRuntime(a.Runtime, a.BuildSourceID, a.Image, a.Builder), a.source()); err != nil {
+	if err := checkMCPForwarded(a.RootDir, a.AutoDeploy, a.Region, mcpSentRuntime(a.Runtime, a.BuildSourceID, a.Image, a.Builder), a.source(), a.EnvVars); err != nil {
 		return CreateRequest{}, err
 	}
 	if err := core.BlankEnvironment(a.EnvironmentID, core.CreateInNoEnvironment); err != nil {
@@ -698,7 +713,7 @@ func (a createWebServiceArgs) createRequest(ctx context.Context) (CreateRequest,
 		return CreateRequest{}, err
 	}
 	// replicas is this tool's name for Render's numInstances (w8/364).
-	replicas, err := optionalInstanceCount("replicas", a.Replicas)
+	replicas, err := optionalReplicas(a.Replicas)
 	if err != nil {
 		return CreateRequest{}, err
 	}
@@ -813,7 +828,7 @@ func (a createCronJobArgs) createRequest(ctx context.Context) (CreateRequest, er
 		return CreateRequest{}, err
 	}
 	dropNativeCommandsOnDocker(derefString(a.Runtime), &a.BuildCommand, &a.StartCommand)
-	if err := checkMCPForwarded(a.RootDir, a.AutoDeploy, a.Region, mcpSentRuntime(a.Runtime, a.BuildSourceID, a.Image, a.Builder), a.source()); err != nil {
+	if err := checkMCPForwarded(a.RootDir, a.AutoDeploy, a.Region, mcpSentRuntime(a.Runtime, a.BuildSourceID, a.Image, a.Builder), a.source(), a.EnvVars); err != nil {
 		return CreateRequest{}, err
 	}
 	if err := core.BlankEnvironment(a.EnvironmentID, core.CreateInNoEnvironment); err != nil {
@@ -1063,7 +1078,7 @@ type createStaticSiteArgs struct {
 
 // createRequest is create_static_site's whole wire-to-request step.
 func (a createStaticSiteArgs) createRequest(ctx context.Context) (CreateRequest, error) {
-	if err := checkMCPForwarded(a.RootDir, a.AutoDeploy, nil, nil, createSource{serviceType: appv1alpha1.TypeStaticSite, repo: a.Repo}); err != nil {
+	if err := checkMCPForwarded(a.RootDir, a.AutoDeploy, nil, nil, createSource{serviceType: appv1alpha1.TypeStaticSite, repo: a.Repo}, a.EnvVars); err != nil {
 		return CreateRequest{}, err
 	}
 	if err := core.BlankEnvironment(a.EnvironmentID, core.CreateInNoEnvironment); err != nil {

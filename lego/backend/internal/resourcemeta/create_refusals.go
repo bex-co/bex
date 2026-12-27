@@ -106,10 +106,56 @@ func ServiceCreateImageRequired() error {
 	return core.BadRequestSentence("image is required when using the image runtime")
 }
 
+// ServiceCreateEnvKeyRequired is Render's service create's answer to an env
+// var with an empty key, judged after a missing repo or image and before the
+// environment (read live 2026-12-26, w6/425).
+func ServiceCreateEnvKeyRequired() error {
+	return core.BadRequestSentence("empty environment variable key")
+}
+
+// ServiceCreateInstancesNotPositive is Render's service create's answer to a
+// numInstances below 1, judged after the environment and before the name.
+func ServiceCreateInstancesNotPositive(n int32) error {
+	return core.BadRequestSentence(fmt.Sprintf("numInstances is not positive: %d", n))
+}
+
+// ServiceCreateInstancesNotTaken is Render's service create's answer to a
+// numInstances sent for a static site or a cron job, which run none, in the
+// place of ServiceCreateInstancesNotPositive (read live 2026-12-27, w6/437).
+// serviceType is a type bex already took.
+func ServiceCreateInstancesNotTaken(serviceType string) error {
+	return core.BadRequestSentence("numInstances is not a valid parameter for " + serviceType + "s")
+}
+
 // ServiceCreateNameRequired is Render's service create's answer to a name
 // left out or sent empty, judged after the environment, the env vars and
 // numInstances and before a disk. A name of spaces passes it.
 func ServiceCreateNameRequired() error { return core.BadRequestSentence("Name must not be empty") }
+
+// ServiceCreateInstancesOverLimit is Render's service create's answer to a
+// numInstances above its limit, judged with the name (ServiceCreateRefusals).
+func ServiceCreateInstancesOverLimit() error {
+	return core.BadRequestSentence("Limit exceeded: Please contact Support to unlock the full scaling capabilities for your workspace.")
+}
+
+// ServiceCreateRefusals is how Render's service create answers what it judges
+// in one step, a missing name and a numInstances above its limit: one refusal
+// alone in its own words, two as a list, and nil for none (read live
+// 2026-12-25 and 2026-12-27, w6/m1169, w6/m1173). The limit was read beside a
+// missing name only; that it answers alone as the name does is an inference.
+func ServiceCreateRefusals(refusals ...error) error {
+	switch len(refusals) {
+	case 0:
+		return nil
+	case 1:
+		return refusals[0]
+	}
+	list := fmt.Sprintf("%d errors occurred:\n", len(refusals))
+	for _, refusal := range refusals {
+		list += "\t* " + refusal.Error() + "\n"
+	}
+	return core.BadRequestSentence(list + "\n")
+}
 
 // DatastoreOwnerNotFound is Render's Postgres and Key Value creates' answer
 // to an ownerId they cannot find: 404 `not found`. The Postgres create answers
