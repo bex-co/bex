@@ -1,12 +1,16 @@
 import { describe, expect, it } from "vitest";
 import {
+  htmlTreeFitsBudget,
   MAX_CONTAINER_MARKERS,
+  MAX_HTML_NODES,
   MAX_MARKDOWN_CHARS,
   MAX_REFERENCE_CHARS,
+  MAX_REOPENED_TAGS,
   MAX_TREE_DEPTH,
   MAX_TREE_NODES,
   markdownFitsBudget,
   markdownTreeFitsBudget,
+  rawHtmlFitsBudget,
 } from "../markdown-budget";
 
 const repeat = (unit: string, chars: number) =>
@@ -271,6 +275,7 @@ describe("markdownFitsBudget", () => {
 
 interface Node {
   type: string;
+  value?: string;
   children?: Node[];
   identifier?: string;
   url?: string;
@@ -303,6 +308,11 @@ const chain = (depth: number): Node => {
   }
   return node;
 };
+
+const texts = (count: number): Node => ({
+  type: "root",
+  children: Array.from({ length: count }, () => ({ type: "text" })),
+});
 
 const references = (count: number, definition: Omit<Node, "type">): Node => ({
   type: "root",
@@ -356,11 +366,88 @@ describe("markdownTreeFitsBudget", () => {
   });
 
   it("refuses a tree with more nodes than the cap", () => {
-    const root = (count: number): Node => ({
-      type: "root",
-      children: Array.from({ length: count }, () => ({ type: "text" })),
-    });
-    expect(markdownTreeFitsBudget(root(MAX_TREE_NODES - 1))).toBe(true);
-    expect(markdownTreeFitsBudget(root(MAX_TREE_NODES))).toBe(false);
+    expect(markdownTreeFitsBudget(texts(MAX_TREE_NODES - 1))).toBe(true);
+    expect(markdownTreeFitsBudget(texts(MAX_TREE_NODES))).toBe(false);
+  });
+});
+
+describe("rawHtmlFitsBudget", () => {
+  const raw = (value: string): Node => ({ type: "raw", value });
+  const element = (...children: Node[]): Node => ({
+    type: "element",
+    children,
+  });
+  const elements = (count: number) =>
+    Array.from({ length: count }, () => element());
+  /** How many formatting tags `nodes` leave open: none, one or more. */
+  const leftOpen = (...nodes: Node[]) => {
+    // Opens one more, over as many elements as fit when `open` others are.
+    const fits = (open: number) =>
+      rawHtmlFitsBudget({
+        type: "root",
+        children: [
+          ...nodes,
+          raw("<i>"),
+          ...elements(MAX_REOPENED_TAGS / (open + 1) - 100),
+        ],
+      });
+    return fits(0) ? 0 : fits(1) ? 1 : 2;
+  };
+
+  it("multiplies the tags still open by the elements that follow", () => {
+    const fits = (tags: number, count: number) =>
+      rawHtmlFitsBudget({
+        type: "root",
+        children: [raw("<b>".repeat(tags)), ...elements(count)],
+      });
+    expect(fits(100, MAX_REOPENED_TAGS / 100)).toBe(true);
+    expect(fits(100, MAX_REOPENED_TAGS / 100 + 1)).toBe(false);
+    expect(fits(0, MAX_REOPENED_TAGS + 1)).toBe(true);
+  });
+
+  it.each([
+    ["in one piece of HTML", [raw('<a href="/x"><img src="/y"></a>')]],
+    ["around text", [raw("<b>"), { type: "text" }, raw("</b>")]],
+    ["around an element", [raw("<b>"), element(), raw("</b>")]],
+    ["whatever their case", [raw("<STRONG>"), raw("</Strong>")]],
+    ["inside an element", [element(raw("<b>"), raw("</b>"))]],
+    ["around a few other tags", [raw(`<b>${"<br>".repeat(7)}</b>`)]],
+    ["that are only named in code", [element({ type: "text", value: "<b>" })]],
+    ["other than formatting ones", [raw("<div><span><details>")]],
+  ])("counts no open tag for tags closed %s", (_name, nodes) => {
+    expect(leftOpen(...nodes)).toBe(0);
+  });
+
+  it.each([
+    ["outside its element", [element(raw("<b>")), raw("</b>")]],
+    ["across a table", [raw("<b><table></b>")]],
+    ["across a comment", [raw("<b><!-- </b> -->")]],
+    ["across many other tags", [raw(`<b>${"<div>".repeat(8)}</b>`)]],
+    ["inside a quoted attribute", [raw('<b title="</b>">')]],
+    ["after a quoted `>`", [raw("<b title='>'</b>")]],
+    ["inside another tag", [raw("<b </b>")]],
+    ["with no `>`", [raw("<b></b")]],
+    ["with a longer name", [raw("<b></b$>")]],
+    ["for another tag", [raw("<b></i>")]],
+    ["in letters only like its own", [raw("<strike></stri\u212Ae>")]],
+  ])("keeps a tag open past an end tag %s", (_name, nodes) => {
+    expect(leftOpen(...nodes)).toBe(1);
+  });
+
+  it("closes one tag for each end tag", () => {
+    expect(leftOpen(raw("<b><b><b></b>"))).toBe(2);
+    expect(leftOpen(raw("<b></b></b><b>"))).toBe(1);
+  });
+});
+
+describe("htmlTreeFitsBudget", () => {
+  it("refuses a tree deeper than the cap", () => {
+    expect(htmlTreeFitsBudget(chain(MAX_TREE_DEPTH))).toBe(true);
+    expect(htmlTreeFitsBudget(chain(MAX_TREE_DEPTH + 1))).toBe(false);
+  });
+
+  it("refuses a tree with more nodes than the cap", () => {
+    expect(htmlTreeFitsBudget(texts(MAX_HTML_NODES - 1))).toBe(true);
+    expect(htmlTreeFitsBudget(texts(MAX_HTML_NODES))).toBe(false);
   });
 });

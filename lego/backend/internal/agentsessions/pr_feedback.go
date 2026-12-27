@@ -665,6 +665,10 @@ func (f *PRFeedback) queue(ctx context.Context, item store.AgentSessionFeedback)
 	return 1, nil
 }
 
+// markdownLineEnds turns every line ending Markdown reads (\r\n, a lone \r)
+// into \n.
+var markdownLineEnds = strings.NewReplacer("\r\n", "\n", "\r", "\n")
+
 // quoteFeedback quotes untrusted text line by line, so it reads as material
 // for the agent rather than an instruction from the platform.
 func quoteFeedback(text string) string {
@@ -672,11 +676,7 @@ func quoteFeedback(text string) string {
 	if text == "" {
 		return ""
 	}
-	lines := strings.Split(text, "\n")
-	for i, line := range lines {
-		lines[i] = "> " + strings.TrimRight(line, "\r")
-	}
-	return strings.Join(lines, "\n")
+	return "> " + strings.ReplaceAll(markdownLineEnds.Replace(text), "\n", "\n> ")
 }
 
 func truncateFeedback(text string) string { return clip(text, maxFeedbackBodyBytes) }

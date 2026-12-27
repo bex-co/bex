@@ -20,8 +20,10 @@ import { unified } from "unified";
 import { CodeBlock } from "@/common/components/code-block";
 import { classifyHref } from "@/common/lib/external-url";
 import {
+  htmlTreeFitsBudget,
   markdownFitsBudget,
   markdownTreeFitsBudget,
+  rawHtmlFitsBudget,
 } from "@/common/lib/markdown-budget";
 import { ExternalLink } from "lucide-react";
 
@@ -30,6 +32,10 @@ interface MarkdownRendererProps {
   streaming?: boolean;
   className?: string;
 }
+
+// The columns or rows a table cell may span, 1 to 100. A browser lays out each
+// of them, so a cell that asks for more spans one.
+const SPAN = /^(?:[1-9]\d?|100)$/;
 
 // Raw HTML is retained for Markdown compatibility, but it must pass through a
 // schema owned by this component. Do not rely on rehype-sanitize's package
@@ -110,8 +116,14 @@ const markdownSanitizeSchema: SanitizeOptions = {
     li: [["className", "task-list-item"]],
     ol: ["start", ["className", "contains-task-list"]],
     section: ["dataFootnotes", ["className", "footnotes"]],
-    td: ["colSpan", "rowSpan"],
-    th: ["colSpan", "rowSpan"],
+    td: [
+      ["colSpan", SPAN],
+      ["rowSpan", SPAN],
+    ],
+    th: [
+      ["colSpan", SPAN],
+      ["rowSpan", SPAN],
+    ],
     ul: [["className", "contains-task-list"]],
   },
   clobber: ["id", "name"],
@@ -288,15 +300,18 @@ function imagesToLinks(node: HastNode, inLink = false): void {
   });
 }
 
-// One processor for every parse (w36/m1150): react-markdown configured a
-// fresh one, plugins and all, on each render. Frozen, so nothing can add a
-// plugin to it later.
-const processor = unified()
+// One set of processors for every parse (w36/m1150): react-markdown configured
+// a fresh one, plugins and all, on each render. Frozen, so nothing can add a
+// plugin to them later. Split around the HTML parser, because a chunk's budget
+// is checked on both sides of it.
+const markdownProcessor = unified()
   .use(remarkParse)
   .use(remarkGfm)
   .use(remarkBreaks)
   .use(remarkRehype, { allowDangerousHtml: true })
-  .use(rehypeRaw)
+  .freeze();
+const htmlProcessor = unified().use(rehypeRaw).freeze();
+const outputProcessor = unified()
   .use(rehypeSanitize, markdownSanitizeSchema)
   .use(() => (tree: HastNode) => imagesToLinks(tree))
   .freeze();
@@ -317,9 +332,13 @@ function renderMarkdown(text: string) {
   // Text that would take the parser too long, or a tree too large or deep to
   // render, shows as plain text instead (markdown-budget.ts).
   if (!markdownFitsBudget(content)) return <PlainText text={text} />;
-  const tree = processor.parse(content);
+  const tree = markdownProcessor.parse(content);
   if (!markdownTreeFitsBudget(tree)) return <PlainText text={text} />;
-  return toJsxRuntime(processor.runSync(tree, content), {
+  const markup = markdownProcessor.runSync(tree, content);
+  if (!rawHtmlFitsBudget(markup)) return <PlainText text={text} />;
+  const html = htmlProcessor.runSync(markup, content);
+  if (!htmlTreeFitsBudget(html)) return <PlainText text={text} />;
+  return toJsxRuntime(outputProcessor.runSync(html), {
     Fragment,
     jsx,
     jsxs,

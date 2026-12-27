@@ -12,8 +12,10 @@
 // micromark-core-commonmark 2.0.4, mdast-util-to-hast 13.2.1,
 // micromark-extension-gfm-autolink-literal 2.1.0,
 // mdast-util-gfm-autolink-literal 2.0.1, micromark-extension-gfm-footnote
-// 2.1.0). A chunk this module refuses is shown as plain text, so formatting any
-// chunk stays under about 200 ms and never overflows the stack.
+// 2.1.0). An HTML parser opens each formatting tag left open again in every
+// later block (parse5 8.1.1). A chunk this module refuses is shown as plain
+// text, so formatting any chunk never overflows the stack and, for the slowest
+// shapes known, takes under a second on a busy 20-core host.
 
 /** Longest chunk the renderer formats as Markdown. */
 export const MAX_MARKDOWN_CHARS = 64_000;
@@ -310,6 +312,7 @@ export const MAX_REFERENCE_CHARS = 250_000;
 
 interface TreeNode {
   type: string;
+  value?: string;
   children?: TreeNode[];
   identifier?: string;
   url?: string;
@@ -351,4 +354,78 @@ export function markdownTreeFitsBudget(root: TreeNode): boolean {
   let referenceChars = 0;
   for (const id of references) referenceChars += definitionChars.get(id) ?? 0;
   return referenceChars <= MAX_REFERENCE_CHARS;
+}
+
+/** Most times the formatting tags a chunk leaves open may open again. */
+export const MAX_REOPENED_TAGS = 30_000;
+
+/** Most nodes a chunk may hold once its raw HTML is parsed. */
+export const MAX_HTML_NODES = 30_000;
+
+// The start of a comment or declaration, an end tag that is nothing but its
+// name, or a start tag. An end tag written any other way closes nothing here.
+const HTML_TAG = /<!|<\/([a-z]+)>|<([a-z][^\s/>]*)/gi;
+// The elements an HTML parser opens again in the next block until their end
+// tag comes.
+const FORMATTING_TAG =
+  /^(?:a|b|big|code|em|font|i|nobr|s|small|strike|strong|tt|u)$/i;
+// An end tag does not reach a formatting tag opened before one of these, nor
+// one with this many other tags in between.
+const BARRIER_TAG =
+  /^(?:applet|caption|iframe|marquee|math|noembed|noframes|object|plaintext|script|select|style|svg|table|td|template|textarea|th|title|xmp)$/i;
+const BARRIER = 8;
+// A `<` or `>` inside a quoted attribute, or a `</` inside another tag: what
+// looks like an end tag may be part of either.
+const HIDDEN_END = /=\s*(?:"[^"]*[<>]|'[^']*[<>])|<[^<>]*<\//;
+
+/**
+ * Whether the raw HTML in a hast tree is safe to parse. Each formatting tag
+ * still open opens again in every later element, so the tree can grow to the
+ * product of the two. This runs before the parse, where only real HTML is a
+ * `raw` node and footnotes are in their final place. An end tag counts only
+ * where it is sure to close a tag opened under the same parent.
+ */
+export function rawHtmlFitsBudget(root: TreeNode): boolean {
+  let open = 0;
+  let reopened = 0;
+  let barriers = 0;
+  const visit = (parent: TreeNode) => {
+    // For each tag name open under this parent, `barriers` as it was then.
+    const opened = new Map<string, number[]>();
+    for (const node of parent.children ?? []) {
+      if (node.type === "element") {
+        reopened += open;
+        visit(node);
+      }
+      if (node.type !== "raw" || !node.value) continue;
+      const hidden = HIDDEN_END.test(node.value);
+      for (const [, end, start] of node.value.matchAll(HTML_TAG)) {
+        if (end) {
+          const at = hidden ? undefined : opened.get(end.toLowerCase())?.pop();
+          if (at !== undefined && barriers - at < BARRIER) open--;
+        } else if (start && FORMATTING_TAG.test(start)) {
+          const name = start.toLowerCase();
+          opened.set(name, [...(opened.get(name) ?? []), barriers]);
+          open++;
+        } else {
+          reopened += open;
+          barriers += start && !BARRIER_TAG.test(start) ? 1 : BARRIER;
+        }
+      }
+    }
+  };
+  visit(root);
+  return reopened <= MAX_REOPENED_TAGS;
+}
+
+/** Whether a tree whose raw HTML is parsed is small and shallow enough. */
+export function htmlTreeFitsBudget(root: TreeNode): boolean {
+  let nodes = 0;
+  const stack: [TreeNode, number][] = [[root, 0]];
+  for (let next = stack.pop(); next; next = stack.pop()) {
+    const [node, depth] = next;
+    if (++nodes > MAX_HTML_NODES || depth > MAX_TREE_DEPTH) return false;
+    for (const child of node.children ?? []) stack.push([child, depth + 1]);
+  }
+  return true;
 }

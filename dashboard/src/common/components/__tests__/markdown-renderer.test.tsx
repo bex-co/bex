@@ -227,9 +227,10 @@ describe("MarkdownRenderer", () => {
 // parser once per document parsed. The attacher runs when the module freezes
 // its processor, before any test, so it is counted where Vitest's per-test
 // mock clearing does not reach.
-const { configured, parse } = vi.hoisted(() => ({
+const { configured, parse, parseHtml } = vi.hoisted(() => ({
   configured: { count: 0 },
   parse: vi.fn(),
+  parseHtml: vi.fn(),
 }));
 vi.mock("remark-parse", async (importOriginal) => {
   const { default: remarkParse } =
@@ -242,6 +243,20 @@ vi.mock("remark-parse", async (importOriginal) => {
       this.parser = (doc) => {
         parse(doc);
         return parser(doc);
+      };
+    },
+  };
+});
+
+vi.mock("rehype-raw", async (importOriginal) => {
+  const { default: rehypeRaw } =
+    await importOriginal<typeof import("rehype-raw")>();
+  return {
+    default: () => {
+      const transform = rehypeRaw();
+      return (...args: Parameters<typeof transform>) => {
+        parseHtml();
+        return transform(...args);
       };
     },
   };
@@ -399,6 +414,7 @@ describe("Markdown the renderer will not format", () => {
   const repeat = (unit: string, chars: number) =>
     unit.repeat(Math.floor(chars / unit.length));
   const formatted = "ul,ol,li,blockquote,strong,em,a,img,table,h1,h2,code";
+  const openTags = Array.from({ length: 250 }, (_, i) => `<b a${i}>`).join("");
 
   // Each takes today's parser seconds to minutes at this size, or overflows
   // the stack; all stay under the 64,000-character cap.
@@ -429,6 +445,21 @@ describe("Markdown the renderer will not format", () => {
         "\n\n" +
         "![][a]\n\n".repeat(300),
     ],
+    [
+      "formatting tags left open over many paragraphs",
+      `<table>${openTags}\n\n` + "x\n\n".repeat(150),
+    ],
+    [
+      "formatting tags left open over many code blocks",
+      `<table>${openTags}\n\n` + "```\n```\n".repeat(150),
+    ],
+    [
+      "formatting tags left open over a footnote written before them",
+      "a[^1]\n\n[^1]: </section>\n\n" +
+        "    # x\n".repeat(150) +
+        `\n<table>${openTags}`,
+    ],
+    ["raw HTML nested past the depth cap", "<div>".repeat(150) + "a"],
   ])(
     "renders text over the budget as plain text, quickly: %s",
     (_name, content) => {
@@ -445,6 +476,58 @@ describe("Markdown the renderer will not format", () => {
     const { container } = render(<MarkdownRenderer content={content} />);
     expect(container.querySelector("blockquote")).toBeNull();
     expect(container.textContent).toBe(content);
+  });
+
+  it("does not parse raw HTML that would grow past the budget", () => {
+    const { rerender } = render(<MarkdownRenderer content="<b>a</b>" />);
+    expect(parseHtml).toHaveBeenCalledTimes(1);
+    rerender(
+      <MarkdownRenderer
+        content={`<table>${openTags}\n\n` + "x\n\n".repeat(150)}
+      />,
+    );
+    expect(parseHtml).toHaveBeenCalledTimes(1);
+  });
+
+  it("lets a table cell span up to 100 columns and rows, or just one", () => {
+    const { container } = render(
+      <MarkdownRenderer
+        content={
+          '<table><tr><td colspan="1000" rowspan="65534">a</td>' +
+          '<td colspan="2" rowspan="100">b</td>' +
+          '<th colspan="101" rowspan="0">c</th></tr></table>'
+        }
+      />,
+    );
+    const spans = [
+      ...container.querySelectorAll<HTMLTableCellElement>("td,th"),
+    ].map((cell) => [cell.colSpan, cell.rowSpan]);
+    expect(spans).toEqual([
+      [1, 1],
+      [2, 100],
+      [1, 1],
+    ]);
+  });
+
+  it("formats code that reads like open tags after a <details>", () => {
+    const code = Array.from(
+      { length: 110 },
+      (_, i) => `export const f${i} = <A>(a: Option<A>) => a.value;`,
+    ).join("\n");
+    const { container } = render(
+      <MarkdownRenderer
+        content={
+          "<details>\n<summary>Types</summary>\n\n```ts\n" +
+          code +
+          "\n```\n\n</details>\n\n" +
+          "- done, tests pass\n".repeat(250)
+        }
+      />,
+    );
+    expect(
+      container.querySelector("details [data-language='ts']"),
+    ).toHaveProperty("textContent", code);
+    expect(container.querySelectorAll("li")).toHaveLength(250);
   });
 
   it("keeps the line breaks of plain text", () => {

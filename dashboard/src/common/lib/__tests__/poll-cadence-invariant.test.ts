@@ -30,6 +30,8 @@ const ALLOWED: Record<string, string> = {
     "Render's cadence for the sandbox Shell's idle clock (w8-routine/504), which reads the time of the last input or output; a local clock tick, no network",
   "common/lib/ory/tab-account.ts: 30_000":
     "how long a page that Back returned keeps asking a failing session check, every 2 s, before it loads afresh; not an interval",
+  "common/lib/markdown-budget.ts: 30_000":
+    "the most HTML nodes and reopened tags a transcript chunk may hold; counts, not times",
   "test/theme-tokens.ts: 0031308":
     "the sRGB transfer function's threshold (0.0031308), not a time",
 };
