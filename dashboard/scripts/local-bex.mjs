@@ -2429,8 +2429,6 @@ function resolveGraphQL({ operationName, variables = {} }) {
           ...svc,
         })),
       };
-    case "GitConnection":
-      return { gitConnection: GIT_CONNECTION };
     case "GitConnections":
       return {
         gitConnections: GIT_CONNECTION.connected ? [GIT_CONNECTION] : [],

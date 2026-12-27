@@ -279,8 +279,7 @@ func TestEnvGroupLinkDetailsNameTheGroup(t *testing.T) {
 // TestCronJobRunEndedOOMMemoryLimitAcrossSurfaces is w22/m848: an OOM-killed
 // cron_job_run_ended fact carries its recorded container memory limit across
 // REST list, GET /v1/events/{eventId} (webhook hydration), MCP (list_events,
-// list_service_events, get_service_event), and GraphQL (serviceEvents,
-// serviceEvent) — invariant after the cron job is later resized to a different
+// get_service_event), and GraphQL (serviceEvents, serviceEvent) — invariant after the cron job is later resized to a different
 // plan, while pre-migration facts without a recorded limit keep "".
 func TestCronJobRunEndedOOMMemoryLimitAcrossSurfaces(t *testing.T) {
 	exit137 := int32(137)
@@ -396,7 +395,7 @@ func TestCronJobRunEndedOOMMemoryLimitAcrossSurfaces(t *testing.T) {
 				t.Errorf("GraphQL serviceEvent details = %v, want memoryLimit %q", gqlOne, tc.wantGraphQL)
 			}
 
-			// 4. MCP list_service_events, list_events, and get_service_event
+			// 4. MCP list_events and get_service_event
 			server := mcp.NewServer(&mcp.Implementation{Name: "events", Version: "0"}, nil)
 			newSvc().RegisterMCP(server)
 			a, b := mcp.NewInMemoryTransports()
@@ -410,23 +409,6 @@ func TestCronJobRunEndedOOMMemoryLimitAcrossSurfaces(t *testing.T) {
 			t.Cleanup(func() { _ = session.Close() })
 
 			called, err := session.CallTool(ctx, &mcp.CallToolParams{
-				Name:      "list_service_events",
-				Arguments: map[string]any{"serviceId": "srv-cron"},
-			})
-			if err != nil || called.IsError {
-				t.Fatalf("MCP list_service_events: %v %+v", err, called)
-			}
-			payload, _ := json.Marshal(called.StructuredContent)
-			var mcpList struct {
-				Events []struct {
-					Event wireEvent `json:"event"`
-				} `json:"events"`
-			}
-			if err := json.Unmarshal(payload, &mcpList); err != nil || len(mcpList.Events) != 1 || string(mcpList.Events[0].Event.Details.Reason) != tc.wantReason {
-				t.Errorf("MCP list_service_events = %s (%v), want reason %s", payload, err, tc.wantReason)
-			}
-
-			called, err = session.CallTool(ctx, &mcp.CallToolParams{
 				Name:      "list_events",
 				Arguments: map[string]any{"serviceId": "srv-cron"},
 			})
@@ -452,7 +434,7 @@ func TestCronJobRunEndedOOMMemoryLimitAcrossSurfaces(t *testing.T) {
 			if err != nil || called.IsError {
 				t.Fatalf("MCP get_service_event: %v %+v", err, called)
 			}
-			payload, _ = json.Marshal(called.StructuredContent)
+			payload, _ := json.Marshal(called.StructuredContent)
 			var mcpOne struct {
 				Event wireEvent `json:"event"`
 			}
@@ -486,7 +468,7 @@ func TestCronJobRunEndedOOMMemoryLimitAcrossSurfaces(t *testing.T) {
 // reasonCode image_pull_backoff) and its sibling image_pull_failed event
 // (imageURL + w4/m669 cause/remedy message, and GraphQL messageTemplate) across
 // REST list, GET /v1/events/{eventId}, GraphQL (serviceEvents, serviceEvent),
-// and MCP (list_service_events, list_events, get_service_event).
+// and MCP (list_events, get_service_event).
 func TestCronRunImagePullFailedAcrossSurfaces(t *testing.T) {
 	const img = "docker.io/acme/cron:missing"
 	cause := appv1alpha1.FormatDeployReason(appv1alpha1.DeployReasonImageNotFound,
@@ -612,7 +594,7 @@ func TestCronRunImagePullFailedAcrossSurfaces(t *testing.T) {
 		t.Errorf("GraphQL serviceEvent details = %v", oneDetails)
 	}
 
-	// 3. MCP list_service_events, list_events, get_service_event
+	// 3. MCP list_events, get_service_event
 	server := mcp.NewServer(&mcp.Implementation{Name: "events", Version: "0"}, nil)
 	newSvc().RegisterMCP(server)
 	a, b := mcp.NewInMemoryTransports()
@@ -626,23 +608,6 @@ func TestCronRunImagePullFailedAcrossSurfaces(t *testing.T) {
 	t.Cleanup(func() { _ = session.Close() })
 
 	called, err := session.CallTool(ctx, &mcp.CallToolParams{
-		Name: "list_service_events", Arguments: map[string]any{"serviceId": "srv-cron"},
-	})
-	if err != nil || called.IsError {
-		t.Fatalf("MCP list_service_events: %v %+v", err, called)
-	}
-	payload, _ := json.Marshal(called.StructuredContent)
-	var mcpLegacy struct {
-		Events []struct {
-			Event wireEvent `json:"event"`
-		} `json:"events"`
-	}
-	if err := json.Unmarshal(payload, &mcpLegacy); err != nil || len(mcpLegacy.Events) != 2 {
-		t.Fatalf("MCP list_service_events = %s (%v)", payload, err)
-	}
-	checkPair("MCP list_service_events", []wireEvent{mcpLegacy.Events[0].Event, mcpLegacy.Events[1].Event})
-
-	called, err = session.CallTool(ctx, &mcp.CallToolParams{
 		Name: "list_events", Arguments: map[string]any{"serviceId": "srv-cron"},
 	})
 	if err != nil || called.IsError {
@@ -661,7 +626,7 @@ func TestCronRunImagePullFailedAcrossSurfaces(t *testing.T) {
 	if err != nil || called.IsError {
 		t.Fatalf("MCP get_service_event: %v %+v", err, called)
 	}
-	payload, _ = json.Marshal(called.StructuredContent)
+	payload, _ := json.Marshal(called.StructuredContent)
 	var mcpOne struct {
 		Event wireEvent `json:"event"`
 	}
@@ -675,7 +640,7 @@ func TestCronRunImagePullFailedAcrossSurfaces(t *testing.T) {
 // eviction) reads status unsuccessful and reason {"evicted":true} (never
 // nonZeroExit or successful) across REST list, GET /v1/events/{eventId}
 // (webhook hydration), GraphQL (serviceEvents, serviceEvent), and MCP
-// (list_service_events, list_events, get_service_event).
+// (list_events, get_service_event).
 func TestCronRunEvictedAcrossSurfaces(t *testing.T) {
 	app := sampleApp("nightly", "srv-cron", "tea-a")
 	app.Spec.Type = appv1alpha1.TypeCronJob
@@ -773,7 +738,7 @@ func TestCronRunEvictedAcrossSurfaces(t *testing.T) {
 	}
 	checkGQL("GraphQL serviceEvent", oneRes.Data.(map[string]any)["serviceEvent"].(map[string]any)["details"].(map[string]any))
 
-	// 3. MCP list_service_events, list_events, get_service_event
+	// 3. MCP list_events, get_service_event
 	server := mcp.NewServer(&mcp.Implementation{Name: "events", Version: "0"}, nil)
 	newSvc().RegisterMCP(server)
 	a, b := mcp.NewInMemoryTransports()
@@ -787,23 +752,6 @@ func TestCronRunEvictedAcrossSurfaces(t *testing.T) {
 	t.Cleanup(func() { _ = session.Close() })
 
 	called, err := session.CallTool(ctx, &mcp.CallToolParams{
-		Name: "list_service_events", Arguments: map[string]any{"serviceId": "srv-cron"},
-	})
-	if err != nil || called.IsError {
-		t.Fatalf("MCP list_service_events: %v %+v", err, called)
-	}
-	payload, _ := json.Marshal(called.StructuredContent)
-	var mcpLegacy struct {
-		Events []struct {
-			Event wireEvent `json:"event"`
-		} `json:"events"`
-	}
-	if err := json.Unmarshal(payload, &mcpLegacy); err != nil || len(mcpLegacy.Events) != 1 {
-		t.Fatalf("MCP list_service_events = %s (%v)", payload, err)
-	}
-	checkOne("MCP list_service_events", mcpLegacy.Events[0].Event)
-
-	called, err = session.CallTool(ctx, &mcp.CallToolParams{
 		Name: "list_events", Arguments: map[string]any{"serviceId": "srv-cron"},
 	})
 	if err != nil || called.IsError {
@@ -822,7 +770,7 @@ func TestCronRunEvictedAcrossSurfaces(t *testing.T) {
 	if err != nil || called.IsError {
 		t.Fatalf("MCP get_service_event: %v %+v", err, called)
 	}
-	payload, _ = json.Marshal(called.StructuredContent)
+	payload, _ := json.Marshal(called.StructuredContent)
 	var mcpOne struct {
 		Event wireEvent `json:"event"`
 	}

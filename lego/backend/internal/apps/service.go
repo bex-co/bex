@@ -863,12 +863,6 @@ type AppView struct {
 	// DataCenter is where the App runs (resourcemeta.ResourceDataCenter),
 	// served on GraphQL only (ADR128).
 	DataCenter datacenters.DataCenter `json:"-"`
-	// IdleTTLSeconds is the stored spin-down window (spec.idleTTLSeconds): 0,
-	// the platform's fixed 15 minutes, since no surface accepts another value
-	// and bex-api reset the stored ones at startup (w1/m1124). Only the
-	// deprecated GraphQL Service.idleTTLSeconds still reads it; Render's REST
-	// and MCP service bodies have no such field.
-	IdleTTLSeconds int32 `json:"-"`
 	// OwnerID is the workspace (tenant) this App belongs to — Render's `ownerId`
 	// scoping field (w6/m2/t004), read from the App CR's core.LabelTenant label
 	// (the same label List uses to scope to the caller's own tenant). Omitted
@@ -1519,7 +1513,6 @@ func viewAt(a *appv1alpha1.App, now time.Time) AppView {
 		Revision:             a.Status.ActiveRevision,
 		CreatedAt:            created,
 		UpdatedAt:            resourcemeta.UpdatedAt(a),
-		IdleTTLSeconds:       a.Spec.IdleTTLSeconds,
 		OwnerID:              a.Labels[core.LabelTenant],
 		ProjectID:            a.Labels[core.LabelProject],
 		EnvironmentID:        ids.EnvironmentPublicID(a.Labels[core.LabelEnvironment]),

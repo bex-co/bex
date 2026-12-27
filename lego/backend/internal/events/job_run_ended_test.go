@@ -75,7 +75,7 @@ func TestJobRunEndedCarriesTheFinishedJob(t *testing.T) {
 // job_run_ended events expose Render's structured FailureReason (nonZeroExit,
 // oomKilled.memoryLimit, evicted/evictionReason, timedOutSeconds: 2592000)
 // identically across REST list, GET /v1/events/{eventId} (webhook hydration),
-// MCP (list_events, list_service_events, get_service_event), and GraphQL
+// MCP (list_events, get_service_event), and GraphQL
 // (serviceEvents, serviceEvent), without leaking internal reasonCode on REST/MCP,
 // while legacy/succeeded/canceled rows omit reason.
 func TestJobRunEndedFailureReasonAcrossSurfaces(t *testing.T) {
@@ -270,7 +270,7 @@ func TestJobRunEndedFailureReasonAcrossSurfaces(t *testing.T) {
 			}
 			checkGQL("GraphQL serviceEvent", oneRes.Data.(map[string]any)["serviceEvent"].(map[string]any)["details"].(map[string]any))
 
-			// 4. MCP list_events, list_service_events, and get_service_event
+			// 4. MCP list_events and get_service_event
 			server := mcp.NewServer(&mcp.Implementation{Name: "events", Version: "0"}, nil)
 			newSvc().RegisterMCP(server)
 			a, b := mcp.NewInMemoryTransports()
@@ -301,31 +301,13 @@ func TestJobRunEndedFailureReasonAcrossSurfaces(t *testing.T) {
 			checkWire("MCP list_events", mcpEvents[0])
 
 			called, err = session.CallTool(ctx, &mcp.CallToolParams{
-				Name:      "list_service_events",
-				Arguments: map[string]any{"serviceId": "srv-web"},
-			})
-			if err != nil || called.IsError {
-				t.Fatalf("MCP list_service_events: %v %+v", err, called)
-			}
-			payload, _ := json.Marshal(called.StructuredContent)
-			var mcpList struct {
-				Events []struct {
-					Event wireEvent `json:"event"`
-				} `json:"events"`
-			}
-			if err := json.Unmarshal(payload, &mcpList); err != nil || len(mcpList.Events) != 1 {
-				t.Fatalf("MCP list_service_events = %s (%v)", payload, err)
-			}
-			checkWire("MCP list_service_events", mcpList.Events[0].Event)
-
-			called, err = session.CallTool(ctx, &mcp.CallToolParams{
 				Name:      "get_service_event",
 				Arguments: map[string]any{"id": eventID},
 			})
 			if err != nil || called.IsError {
 				t.Fatalf("MCP get_service_event: %v %+v", err, called)
 			}
-			payload, _ = json.Marshal(called.StructuredContent)
+			payload, _ := json.Marshal(called.StructuredContent)
 			var mcpOne struct {
 				Event wireEvent `json:"event"`
 			}

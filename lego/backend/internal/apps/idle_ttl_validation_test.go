@@ -20,10 +20,10 @@ package apps
 // down after a fixed 15 minutes without inbound traffic and has no field for
 // the window, so bex refuses every idleTTLSeconds but 0 with one 400 on every
 // type and plan, through SetIdleTTL, ApplyServicePatch (dry run included),
-// REST PATCH, GraphQL setIdleTimeout and MCP update_service. 0 stays accepted
-// everywhere, so a client echoing the value it read keeps working and a
-// window an older bex stored can be cleared. A refusal changes nothing and
-// records nothing.
+// REST PATCH and MCP update_service. 0 stays accepted everywhere, so a client
+// echoing the value it read keeps working and a window an older bex stored can
+// be cleared. A refusal changes nothing and records nothing. GraphQL has no
+// idle window since w22/m1228 (TestRetiredAliasesStayRetired).
 
 import (
 	"context"
@@ -34,7 +34,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/graphql-go/graphql"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
@@ -127,13 +126,14 @@ func TestIdleTTLIsFixedOnEveryServiceTypeAndPlan(t *testing.T) {
 				t.Fatalf("refused writes recorded audit events: %+v", sink.events)
 			}
 
-			v, err := svc.ApplyServicePatchDryRun(ctx, tc.name, ServicePatch{IdleTTLSeconds: i32(0)})
-			if err != nil || v.IdleTTLSeconds != 0 {
-				t.Fatalf("ApplyServicePatchDryRun(0) = %d, %v; want 0, nil", v.IdleTTLSeconds, err)
+			if _, err := svc.ApplyServicePatchDryRun(ctx, tc.name, ServicePatch{IdleTTLSeconds: i32(0)}); err != nil {
+				t.Fatalf("ApplyServicePatchDryRun(0) = %v; want nil", err)
 			}
-			v, err = svc.ApplyServicePatch(ctx, tc.name, ServicePatch{IdleTTLSeconds: i32(0)})
-			if err != nil || v.IdleTTLSeconds != 0 {
-				t.Fatalf("ApplyServicePatch(0) = %d, %v; want 0, nil", v.IdleTTLSeconds, err)
+			if got := getApp(t, cl, tc.name).Spec.IdleTTLSeconds; got != 60 {
+				t.Fatalf("a dry run changed spec.idleTTLSeconds to %d, want 60", got)
+			}
+			if _, err := svc.ApplyServicePatch(ctx, tc.name, ServicePatch{IdleTTLSeconds: i32(0)}); err != nil {
+				t.Fatalf("ApplyServicePatch(0) = %v; want nil", err)
 			}
 			if got := getApp(t, cl, tc.name).Spec.IdleTTLSeconds; got != 0 {
 				t.Fatalf("clearing to 0 left spec.idleTTLSeconds = %d, want 0", got)
@@ -154,22 +154,21 @@ func TestIdleTTLIsFixedOnEveryServiceTypeAndPlan(t *testing.T) {
 			t.Fatalf("refused patch mutated web-free: tier=%q idleTTL=%d, want free/0", got.Spec.Tier, got.Spec.IdleTTLSeconds)
 		}
 		v, err := svc.ApplyServicePatch(ctx, "web-free", ServicePatch{Plan: str("starter"), IdleTTLSeconds: i32(0)})
-		if err != nil || v.Plan != "starter" || v.IdleTTLSeconds != 0 {
-			t.Fatalf("plan starter + idleTTLSeconds 0 = plan=%q idleTTL=%d err=%v; want starter, 0, nil", v.Plan, v.IdleTTLSeconds, err)
+		if got := getApp(t, cl, "web-free").Spec.IdleTTLSeconds; err != nil || v.Plan != "starter" || got != 0 {
+			t.Fatalf("plan starter + idleTTLSeconds 0 = plan=%q idleTTL=%d err=%v; want starter, 0, nil", v.Plan, got, err)
 		}
 	})
 }
 
-// TestIdleTTLRefusalIsTheSameOnRESTGraphQLAndMCP is DoD 1 of w1/m1124: each
+// TestIdleTTLRefusalIsTheSameOnRESTAndMCP is DoD 1 of w1/m1124: each
 // surface answers a positive window with the same 400 message and accepts 0.
-func TestIdleTTLRefusalIsTheSameOnRESTGraphQLAndMCP(t *testing.T) {
+func TestIdleTTLRefusalIsTheSameOnRESTAndMCP(t *testing.T) {
 	ctx := context.Background()
 	svc, cl := newService(nil, idleTTLFixtureApp("web", appv1alpha1.TypeWebService, "free", 60))
 
 	mux := http.NewServeMux()
 	svc.RegisterREST(mux)
 	rest := validated(t, mux)
-	schema := mustSchema(t, svc)
 
 	srv := mcp.NewServer(&mcp.Implementation{Name: "test", Version: "0"}, nil)
 	svc.RegisterMCP(srv)
@@ -195,12 +194,6 @@ func TestIdleTTLRefusalIsTheSameOnRESTGraphQLAndMCP(t *testing.T) {
 			}
 		}
 
-		res := graphql.Do(graphql.Params{Schema: schema, Context: ctx,
-			RequestString: `mutation { setIdleTimeout(id: "web", idleTTLSeconds: ` + n + `) { id } }`})
-		if len(res.Errors) == 0 || !strings.Contains(res.Errors[0].Message, IdleTTLFixedMessage) {
-			t.Errorf("GraphQL setIdleTimeout(%s) = errors=%v; want the fixed-window message", n, res.Errors)
-		}
-
 		for _, dryRun := range []bool{false, true} {
 			out, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "update_service",
 				Arguments: map[string]any{"serviceId": "web", "idleTTLSeconds": ttl, "dryRun": dryRun}})
@@ -221,14 +214,6 @@ func TestIdleTTLRefusalIsTheSameOnRESTGraphQLAndMCP(t *testing.T) {
 	rest.ServeHTTP(rec, httptest.NewRequest(http.MethodPatch, "/v1/services/web", strings.NewReader(`{"serviceDetails":{"idleTTLSeconds":0}}`)))
 	if rec.Code != http.StatusOK || getApp(t, cl, "web").Spec.IdleTTLSeconds != 0 {
 		t.Fatalf("REST PATCH idleTTLSeconds 0 = %d %s, spec %d", rec.Code, rec.Body.String(), getApp(t, cl, "web").Spec.IdleTTLSeconds)
-	}
-	gql := graphql.Do(graphql.Params{Schema: schema, Context: ctx,
-		RequestString: `mutation { setIdleTimeout(id: "web", idleTTLSeconds: 0) { id idleTTLSeconds } }`})
-	if len(gql.Errors) != 0 {
-		t.Fatalf("GraphQL setIdleTimeout(0) = %v", gql.Errors)
-	}
-	if got := gql.Data.(map[string]any)["setIdleTimeout"].(map[string]any)["idleTTLSeconds"]; got != 0 {
-		t.Fatalf("deprecated Service.idleTTLSeconds reads %v, want 0", got)
 	}
 	out, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "update_service",
 		Arguments: map[string]any{"serviceId": "web", "idleTTLSeconds": 0}})

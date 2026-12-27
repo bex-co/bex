@@ -72,8 +72,8 @@ func TestRESTUnconfigured503(t *testing.T) {
 	for _, tc := range []struct{ method, path string }{
 		{"POST", "/v1/git/connect"},
 		{"GET", "/v1/git/callback?installation_id=1"},
-		{"GET", "/v1/git/connection"},
-		{"DELETE", "/v1/git/connection"},
+		{"GET", "/v1/git/connections"},
+		{"DELETE", "/v1/git/connections/1"},
 		{"GET", "/v1/repos"},
 	} {
 		rec := do(t, m, tc.method, tc.path)
@@ -125,11 +125,12 @@ func TestRESTHappyPath(t *testing.T) {
 		t.Errorf("callback Referrer-Policy = %q, want no-referrer", got)
 	}
 
-	// connection now shows connected with the account login.
-	rec = do(t, m, "GET", "/v1/git/connection")
-	json.Unmarshal(rec.Body.Bytes(), &conn)
-	if !conn.Connected || conn.AccountLogin != "octo" {
-		t.Errorf("connection = %+v", conn)
+	// the connection list now shows it connected with the account login.
+	rec = do(t, m, "GET", "/v1/git/connections")
+	var conns []Connection
+	json.Unmarshal(rec.Body.Bytes(), &conns)
+	if len(conns) != 1 || !conns[0].Connected || conns[0].AccountLogin != "octo" || conns[0].InstallationID != 42 {
+		t.Errorf("connections = %+v", conns)
 	}
 
 	// repos include the private one.
@@ -141,7 +142,7 @@ func TestRESTHappyPath(t *testing.T) {
 	}
 
 	// disconnect => 204, then repos empty.
-	rec = do(t, m, "DELETE", "/v1/git/connection")
+	rec = do(t, m, "DELETE", "/v1/git/connections/42")
 	if rec.Code != http.StatusNoContent {
 		t.Errorf("disconnect => %d, want 204", rec.Code)
 	}

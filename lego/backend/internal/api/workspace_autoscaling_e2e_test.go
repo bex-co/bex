@@ -269,10 +269,8 @@ func verifyDowngradeAutoscalingReads(t *testing.T, e *orgE2E, owner core.Identit
 	if !reflect.DeepEqual(gqlEvents, []any{wantEvent}) {
 		t.Fatalf("GraphQL service events = %v, want %v", gqlEvents, wantEvent)
 	}
-	mcpList := callTool[struct {
-		Events []restEvent `json:"events"`
-	}](t, mcpSessionIdentity(t, e.srv, owner), "list_service_events", map[string]any{"serviceId": serviceID, "workspaceId": workspaceID, "startTime": start, "type": eventType})
-	if !reflect.DeepEqual(mcpList.Events, restEvents) {
-		t.Fatalf("MCP service events = %+v, want %+v", mcpList.Events, restEvents)
+	mcpList, _ := callRenderEvents(t, mcpSessionIdentity(t, e.srv, owner), map[string]any{"serviceId": serviceID, "workspaceId": workspaceID, "startTime": start, "eventTypes": []string{eventType}})
+	if len(mcpList) != 1 || !reflect.DeepEqual(mcpList[0], restEvents[0].Event) {
+		t.Fatalf("MCP service events = %+v, want %+v", mcpList, restEvents[0].Event)
 	}
 }

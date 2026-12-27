@@ -280,7 +280,6 @@ var scalarRoutes = map[string]bool{
 	"GET /v1/agent-sessions/{id}":                                    true,
 	"GET /v1/agent-sessions/{id}/tool-outputs/{toolCallId}":          true,
 	"GET /v1/git/callback":                                           true,
-	"GET /v1/git/connection":                                         true,
 	"GET /v1/users":                                                  true,
 	// Render's 400 "parameter overrides not allowed", never a 200 (w6/319).
 	"GET /v1/postgres/{id}/parameter-overrides":           true,

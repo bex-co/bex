@@ -156,7 +156,7 @@ var apiActions = []apiAction{
 		"REST PATCH /v1/notification-settings/overrides/services/{id}", "REST PATCH /v1/services/{id}",
 		"GQL Mutation.setAutoDeploy", "GQL Mutation.setAutoDeployTrigger", "GQL Mutation.setBranch", "GQL Mutation.setBuildCommand",
 		"GQL Mutation.setBuildFilter", "GQL Mutation.setCacheProfile", "GQL Mutation.setDisplayName", "GQL Mutation.setDockerContext",
-		"GQL Mutation.setDockerfilePath", "GQL Mutation.setHealthCheckPath", "GQL Mutation.setIdleTimeout", "GQL Mutation.setImage",
+		"GQL Mutation.setDockerfilePath", "GQL Mutation.setHealthCheckPath", "GQL Mutation.setImage",
 		"GQL Mutation.setMaintenanceMode", "GQL Mutation.setMaxShutdownDelay", "GQL Mutation.setNotificationsToSend", "GQL Mutation.setNotifyOnFail",
 		"GQL Mutation.setPort", "GQL Mutation.setPreDeployCommand", "GQL Mutation.setPreviewNotificationsEnabled", "GQL Mutation.setPublishPath",
 		"GQL Mutation.setRegistryCredential", "GQL Mutation.setRepo", "GQL Mutation.setRootDir", "GQL Mutation.setRuntime",
@@ -706,7 +706,7 @@ var apiActions = []apiAction{
 		"GQL Query.metricsFilters", "GQL Query.metricsPathFilterSuggestions",
 	}},
 	{class: core.OpClassRead, key: []core.KeyAction{core.KeyMonitoringEvents}, ops: []string{
-		"REST GET /v1/services/{id}/events", "GQL Query.serviceEvents", "MCP list_events", "MCP list_service_events",
+		"REST GET /v1/services/{id}/events", "GQL Query.serviceEvents", "MCP list_events",
 	}},
 	{class: core.OpClassRead, key: []core.KeyAction{core.KeyMonitoringMetrics}, ops: []string{"GQL Query.datastoreMetrics", "MCP get_datastore_metrics"}},
 	{class: core.OpClassRead, key: []core.KeyAction{core.KeyMonitoringMetrics}, ops: []string{"GQL Query.monthToDateBandwidth"}},
@@ -1026,9 +1026,8 @@ var apiActions = []apiAction{
 	{class: core.OpClassWrite, key: []core.KeyAction{core.KeyNoGrant}, ops: []string{"REST POST /v1/git/claim", "GQL Mutation.claimGit"}},
 	{class: core.OpClassRead, key: []core.KeyAction{core.KeyNoGrant}, ops: []string{"REST GET /v1/git/claim/selections/{id}", "GQL Query.gitClaimSelection"}},
 	{class: core.OpClassWrite, key: []core.KeyAction{core.KeyNoGrant}, ops: []string{"REST POST /v1/git/claim/selections/{id}", "GQL Mutation.selectGitClaim"}},
-	{class: core.OpClassRead, key: []core.KeyAction{core.KeyGitView}, ops: []string{"REST GET /v1/git/connection", "GQL Query.gitConnection", "MCP get_git_connection"}},
 	{class: core.OpClassWrite, key: []core.KeyAction{core.KeyGitManage}, ops: []string{
-		"REST DELETE /v1/git/connection", "REST DELETE /v1/git/connections/{installationId}", "GQL Mutation.disconnectGit",
+		"REST DELETE /v1/git/connections/{installationId}", "GQL Mutation.disconnectGit",
 	}},
 	{class: core.OpClassRead, key: []core.KeyAction{core.KeyGitView}, ops: []string{"REST GET /v1/git/connections", "GQL Query.gitConnections", "MCP list_git_connections"}},
 	{class: core.OpClassRead, key: []core.KeyAction{core.KeyGitView}, ops: []string{"REST GET /v1/repos", "GQL Query.repos", "MCP list_repos"}},

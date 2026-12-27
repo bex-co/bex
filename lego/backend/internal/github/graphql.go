@@ -65,7 +65,7 @@ var repoRuntimeDetectionGQLType = graphql.NewObject(graphql.ObjectConfig{
 // default workspace.
 var ownerIDArg = graphql.FieldConfigArgument{"ownerId": gqlutil.Arg(graphql.String)}
 
-// GraphQLQuery returns the gitConnections + gitConnection + repos queries.
+// GraphQLQuery returns the gitConnections + repos queries.
 func (s *Service) GraphQLQuery() graphql.Fields {
 	return graphql.Fields{
 		// gitConnections is the multi-account surface (ADR078): every GitHub
@@ -79,18 +79,6 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 					return nil, err
 				}
 				return conns, nil
-			},
-		},
-		"gitConnection": &graphql.Field{
-			Type:              gitConnectionGQLType,
-			Args:              ownerIDArg,
-			DeprecationReason: "A workspace can hold several GitHub connections; use gitConnections. This returns the oldest connection only.", // ADR078
-			Resolve: func(p graphql.ResolveParams) (any, error) {
-				connection, err := s.GetConnection(p.Context, gqlutil.Str(p.Args, "ownerId"))
-				if err != nil {
-					return nil, err
-				}
-				return connection, nil
 			},
 		},
 		// gitClaimSelection renders an ambiguous claim's proved options so the

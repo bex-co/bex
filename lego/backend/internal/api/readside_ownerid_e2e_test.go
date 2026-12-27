@@ -176,18 +176,18 @@ func TestReadSideOwnerIDTargetingE2E(t *testing.T) {
 
 	// --- (2) GitHub connections: same shape. ---
 
-	gotConn := decodeJSON[accountLoginResponse](t, call(dana, "GET", "/v1/git/connection", ""))
-	if gotConn.AccountLogin != "alpha-org" {
-		t.Errorf("GET /v1/git/connection (no ownerId) accountLogin = %q, want alpha-org", gotConn.AccountLogin)
+	gotConns := decodeJSON[[]accountLoginResponse](t, call(dana, "GET", "/v1/git/connections", ""))
+	if len(gotConns) != 1 || gotConns[0].AccountLogin != "alpha-org" {
+		t.Errorf("GET /v1/git/connections (no ownerId) = %+v, want alpha-org alone", gotConns)
 	}
 
-	gotConn = decodeJSON[accountLoginResponse](t, call(dana, "GET", "/v1/git/connection?ownerId="+wsB.ID, ""))
-	if gotConn.AccountLogin != "bravo-org" {
-		t.Errorf("GET /v1/git/connection?ownerId=bravo accountLogin = %q, want bravo-org", gotConn.AccountLogin)
+	gotConns = decodeJSON[[]accountLoginResponse](t, call(dana, "GET", "/v1/git/connections?ownerId="+wsB.ID, ""))
+	if len(gotConns) != 1 || gotConns[0].AccountLogin != "bravo-org" {
+		t.Errorf("GET /v1/git/connections?ownerId=bravo = %+v, want bravo-org alone", gotConns)
 	}
 
-	if resp := call(erin, "GET", "/v1/git/connection?ownerId="+wsB.ID, ""); resp.StatusCode != http.StatusForbidden {
-		t.Errorf("erin GET /v1/git/connection?ownerId=bravo: %d, want 403", resp.StatusCode)
+	if resp := call(erin, "GET", "/v1/git/connections?ownerId="+wsB.ID, ""); resp.StatusCode != http.StatusForbidden {
+		t.Errorf("erin GET /v1/git/connections?ownerId=bravo: %d, want 403", resp.StatusCode)
 	}
 
 	// --- (3) api-keys: a key MINTED in bravo (explicit ownerId) binds there —
@@ -241,7 +241,7 @@ func TestReadSideOwnerIDTargetingE2E(t *testing.T) {
 }
 
 // workspaceIDResponse/accountLoginResponse decode just the one field each
-// assertion below needs from GET /v1/usage / GET /v1/git/connection.
+// assertion below needs from GET /v1/usage / GET /v1/git/connections.
 type workspaceIDResponse struct {
 	WorkspaceID string `json:"workspaceId"`
 }

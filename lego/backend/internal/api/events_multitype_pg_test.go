@@ -146,12 +146,6 @@ func TestPGEventsMultiTypePages(t *testing.T) {
 		{"list_events", func(t *testing.T, cursor string) ([]wireEvent, string) {
 			return callRenderEvents(t, cs, map[string]any{"serviceId": "web", "eventTypes": types, "startTime": start, "endTime": end, "limit": 2, "cursor": cursor})
 		}},
-		{"list_service_events", func(t *testing.T, cursor string) ([]wireEvent, string) {
-			out := callTool[struct{ Events []restEvent }](t, cs, "list_service_events", map[string]any{
-				"serviceId": "web", "type": strings.Join(types, ","), "startTime": start, "endTime": end, "limit": 2, "cursor": cursor,
-			})
-			return unwrap(out.Events)
-		}},
 	}
 	for _, reader := range readers {
 		t.Run(reader.name, func(t *testing.T) {

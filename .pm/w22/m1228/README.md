@@ -1,16 +1,16 @@
 # w22 · m1228 — Six bex-only aliases are retired: each operation keeps one name on REST, GraphQL and MCP
 
-**Worker:** worker22 **Goal:** an agent that lists bex's tools, or a developer who reads the schema, finds one name for each operation. **Status:** blocked (nothing built yet, no stash: the ship of this Go and dashboard change needs the pre-push gate's suites, and gate 29 refuses to start them with under 20 GiB free; worker22's host had 15 GiB on 2026-12-26)
+**Worker:** worker22 **Goal:** an agent that lists bex's tools, or a developer who reads the schema, finds one name for each operation. **Status:** todo (unblocked 2026-12-27: worker22's host has 61 GiB free; t001 to t005 done, t006 next once production's dashboard has had t005 for a day)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | Count the calls once more | 10m | — |
-| [t002](t002.md) | Delete the MCP tool `list_service_events` | 1h15m | t001 |
-| [t003](t003.md) | Delete the singular Git connection reads | 45m | t001 |
-| [t004](t004.md) | Delete GraphQL `setIdleTimeout` and `Service.idleTTLSeconds` | 20m | t001 |
-| [t005](t005.md) | The dashboard stops reading `instanceCountFrom` and `instanceCountTo` | 15m | — |
+| [t001](done/t001.md) | Count the calls once more — **DONE** | 10m | — |
+| [t002](done/t002.md) | Delete the MCP tool `list_service_events` — **DONE** | 1h15m | t001 |
+| [t003](done/t003.md) | Delete the singular Git connection reads — **DONE** | 45m | t001 |
+| [t004](done/t004.md) | Delete GraphQL `setIdleTimeout` and `Service.idleTTLSeconds` — **DONE** | 20m | t001 |
+| [t005](done/t005.md) | The dashboard stops reading `instanceCountFrom` and `instanceCountTo` — **DONE** | 15m | — |
 | [t006](t006.md) | Delete the two event fields once production's dashboard no longer asks for them | 10m | t005 |
 | [t007](t007.md) | Render parity | 20m | t002, t003, t004, t006 |
 | [t008](t008.md) | Simplify | 10m | t007 |
@@ -30,13 +30,13 @@ Total: **10 tasks, ~4h**.
 
 ## What verification found (2026-12-26, at `d6f5f347ab`)
 
-| Name | Surface | Replacement | Calls on production |
+| Name | Surface | Replacement | Calls on production, to 2026-12-27T15:43Z (t001) |
 | --- | --- | --- | --- |
-| `list_service_events` | MCP | `list_events` | 64 in 7 days |
-| `get_git_connection` | MCP | `list_git_connections` | 13 in 7 days |
-| `gitConnection` | GraphQL | `gitConnections` | 0 in 10 days |
-| `/v1/git/connection` | REST | `/v1/git/connections` | 5 GET in 30 days, 0 DELETE in 10 |
-| `setIdleTimeout`, `Service.idleTTLSeconds` | GraphQL | none; the window is fixed | mutation 0 in 10 days, field not measurable |
+| `list_service_events` | MCP | `list_events` | 64 in 7 days, 156 in 30 on 16 of the 30 days; the last on 2026-12-26 |
+| `get_git_connection` | MCP | `list_git_connections` | 13 in 7 days, 23 in 30; the last on 2026-12-25 |
+| `gitConnection` | GraphQL | `gitConnections` | 0 in 30 days |
+| `/v1/git/connection` | REST | `/v1/git/connections` | 3 GET in 7 days, 4 in 30; 0 DELETE in 30 |
+| `setIdleTimeout`, `Service.idleTTLSeconds` | GraphQL | none; the window is fixed | mutation 0 in 7 days, 6 in 30 (on 2026-12-11 and 2026-12-15); field not measurable |
 | `instanceCountFrom`, `instanceCountTo` | GraphQL | `fromInstances`, `toInstances` | not measurable; the dashboard asks for them |
 
 - No caller in the dashboard, mobile, CLI, plugins or skill packs, except the last row. 15 `bex-cli` tags and the one `bex-mobile` tag were searched: only CLI test data names one.
@@ -60,6 +60,13 @@ The premise holds, so this is work, but it was parked before any code: the dispa
 3. Ship t002 to t005 with their board moves through the gate. t006 waits for production to run t005: park again with ``pin must carry `<sha>` `` naming the pushed commit and a `date gate:` one day later, as its own `docs(pm)` ship.
 4. On resume after that gate, t006, then t007 to t010 as written. t007 checks the shipped `bex-cli` and `bex-mobile` tags against the new schema.
 
+## Unblock (2026-12-27, at `cef903af5d`)
+
+- **Source:** verified finding. `df -h /System/Volumes/Data` on worker22's host shows 61 GiB free, above the 20 GiB the gate asked for; the user freed the space. Every task is affected, and no decision changes: the plan on resume stands.
+- **The triage's facts at `cef903af5d`:** every name is still served and every keeper is where it was. Lines moved: `setIdleTimeout` is at `apps/graphql.go:2267`, the two event fields at `events/graphql.go:360, 361`, the events page reads them at `service-events-page.tsx:1021` (w7/m1095 split `EventRow`), and agent sessions read `GetConnection` at `agentsessions/service.go:1257`. 20 backend test files still name `list_service_events`.
+- **w22/m1227** (`84d53cc139`) removed `api mcp-stdio`. It touched none of the six names. It reworded ADR006's MCP transport paragraph and ADR018/surface-pins-and-corrections.md, which t002 edits, so those lines are read fresh there.
+- **Next:** t001 today, then t002 to t005 in one ship. t006 then parks the milestone on that ship's pin and a day for open tabs.
+
 ## Not in this milestone
 
 - `fromCount` and `toCount`, which the released mobile app reads.
@@ -68,7 +75,7 @@ The premise holds, so this is work, but it was parked before any code: the dispa
 ## Source + Goal linkage
 
 - **Source:** `/pm-brainstorm deletion and cleanup, simplification opportunities` 2026-12-26, item 3, checked by an independent agent told to refute it, reshaped to what held up, and filed at the user's request.
-- **Goal linkage:** Render parity first ([ADR008](../../../../docs/ADR008-vision.md#render-parity-first)): the names that stay are Render's where Render has the operation. It is the second round of w1/m55, which retired the first aliases on 2026-07-27.
+- **Goal linkage:** Render parity first ([ADR008](../../../docs/ADR008-vision.md#render-parity-first)): the names that stay are Render's where Render has the operation. It is the second round of w1/m55, which retired the first aliases on 2026-07-27.
 - **Expected outcome:** two fewer tools in every agent's context, and seven fewer deprecated entries to keep working through each change of events, Git and services.
 - **Why now:** most of today's calls look like bex's own QA. Each week of outside use makes a removal dearer, and ADR078 calls the Git one "ours to schedule".
 - **Render parity:** included; REST, GraphQL and MCP all change.

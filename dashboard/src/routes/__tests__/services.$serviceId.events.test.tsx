@@ -758,7 +758,7 @@ describe("ServiceEventsPage — configuration change values (w4/568)", () => {
             type: "instance_count_changed",
             timestamp: "2026-08-28T09:00:00Z",
             cursor: "c-count",
-            details: { instanceCountFrom: 1, instanceCountTo: 2 },
+            details: { fromInstances: 1, toInstances: 2 },
           },
           {
             id: "evt-auto-on",
@@ -1896,7 +1896,7 @@ describe("ServiceEventsPage — Render's ?et= syncs with the filter (w3/m707, w3
           type: "instance_count_changed",
           timestamp: "2026-07-14T14:15:00Z",
           cursor: "cursor-scale",
-          details: { instanceCountFrom: 1, instanceCountTo: 2 },
+          details: { fromInstances: 1, toInstances: 2 },
         },
         {
           id: "evt-domain",

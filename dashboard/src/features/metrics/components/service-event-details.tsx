@@ -499,16 +499,8 @@ function instanceCounts(details: EventDetails): {
   to: number | null;
 } {
   return {
-    from:
-      details?.fromInstances ??
-      details?.fromCount ??
-      details?.instanceCountFrom ??
-      null,
-    to:
-      details?.toInstances ??
-      details?.toCount ??
-      details?.instanceCountTo ??
-      null,
+    from: details?.fromInstances ?? details?.fromCount ?? null,
+    to: details?.toInstances ?? details?.toCount ?? null,
   };
 }
 

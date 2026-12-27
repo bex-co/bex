@@ -1269,8 +1269,8 @@ type Filter struct {
 }
 
 // typeArg is the type filter's name where it is one string, several types
-// joined by commas: REST, GraphQL's `type` and list_service_events. The others
-// are lists, list_events' eventTypes and GraphQL's include.
+// joined by commas: REST and GraphQL's `type`. The others are lists,
+// list_events' eventTypes and GraphQL's include.
 const typeArg = "type"
 
 // FilterOf builds a Filter from the five params Render's endpoint takes, as

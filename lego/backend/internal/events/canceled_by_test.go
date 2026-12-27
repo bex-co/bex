@@ -18,7 +18,6 @@ package events
 
 import (
 	"context"
-	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -169,12 +168,11 @@ func TestDeployEndedCancelerStaysOffRESTAndMCP(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = session.Close() })
-	result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "list_service_events", Arguments: map[string]any{"serviceId": "web"}})
+	result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "list_events", Arguments: map[string]any{"serviceId": "web"}})
 	if err != nil || result.IsError {
 		t.Fatalf("MCP call: %v %+v", err, result)
 	}
-	payload, _ := json.Marshal(result.StructuredContent)
-	assertNoCanceler(t, "MCP", string(payload))
+	assertNoCanceler(t, "MCP", result.Content[0].(*mcp.TextContent).Text)
 }
 
 func assertNoCanceler(t *testing.T, surface, body string) {

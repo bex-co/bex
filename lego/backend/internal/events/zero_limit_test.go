@@ -54,11 +54,9 @@ func TestAZeroLimitReadsAServicesFirstThousandEvents(t *testing.T) {
 	if got := countGraphQLEvents(t, svc, ctx, `, limit: 0`); got != 1000 {
 		t.Errorf("GraphQL limit: 0 = %d events, want 1000", got)
 	}
-	for _, tool := range []string{"list_events", "list_service_events"} {
-		svc, st := fixture()
-		mcpEventsError(t, svc, ctx, tool, map[string]any{"serviceId": "web", "limit": 0})
-		if st.got.Limit != 1000 {
-			t.Errorf("MCP %s limit 0 asked the store for %d events, want 1000", tool, st.got.Limit)
-		}
+	svc, st := fixture()
+	mcpEventsError(t, svc, ctx, "list_events", map[string]any{"serviceId": "web", "limit": 0})
+	if st.got.Limit != 1000 {
+		t.Errorf("MCP list_events limit 0 asked the store for %d events, want 1000", st.got.Limit)
 	}
 }

@@ -125,16 +125,16 @@ func countMCPEvents(t *testing.T, svc *Service, ctx context.Context, args map[st
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = session.Close() })
-	result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "list_service_events", Arguments: args})
+	result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "list_events", Arguments: args})
 	if err != nil || result.IsError {
-		t.Fatalf("list_service_events(%v): %v isErr=%v", args, err, result != nil && result.IsError)
+		t.Fatalf("list_events(%v): %v isErr=%v", args, err, result != nil && result.IsError)
 	}
-	var out listServiceEventsResult
-	payload, _ := json.Marshal(result.StructuredContent)
-	if err := json.Unmarshal(payload, &out); err != nil {
-		t.Fatalf("decode list_service_events(%v): %v", args, err)
+	// list_events answers Render's text: the event array, then its cursor.
+	var out []renderEvent
+	if err := json.NewDecoder(strings.NewReader(result.Content[0].(*mcp.TextContent).Text)).Decode(&out); err != nil {
+		t.Fatalf("decode list_events(%v): %v", args, err)
 	}
-	return len(out.Events)
+	return len(out)
 }
 
 func TestOutOfRangeLimitIsRefusedOnEverySurface(t *testing.T) {
@@ -152,10 +152,8 @@ func TestOutOfRangeLimitIsRefusedOnEverySurface(t *testing.T) {
 		if got := graphQLEventsError(t, limitFixture(), ctx, `, limit: `+n); got != want {
 			t.Errorf("GraphQL limit: %d = %q, want %q", limit, got, want)
 		}
-		for _, tool := range []string{"list_service_events", "list_events"} {
-			if got := mcpEventsError(t, limitFixture(), ctx, tool, map[string]any{"serviceId": "web", "limit": limit}); got != want {
-				t.Errorf("MCP %s limit %d = %q, want %q", tool, limit, got, want)
-			}
+		if got := mcpEventsError(t, limitFixture(), ctx, "list_events", map[string]any{"serviceId": "web", "limit": limit}); got != want {
+			t.Errorf("MCP list_events limit %d = %q, want %q", limit, got, want)
 		}
 	}
 	// Both ends of the range are served.

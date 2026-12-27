@@ -427,13 +427,6 @@ var serviceGQLType = graphql.NewObject(graphql.ObjectConfig{
 			return int(*a.RunningInstances)
 		}),
 		"revision": gqlutil.StrField(func(a AppView) any { return a.Revision }),
-		// idleTTLSeconds was a bex-only spin-down window. Render's is a fixed 15
-		// minutes with no field, so it is deprecated and reads 0 (w1/m1124).
-		"idleTTLSeconds": &graphql.Field{
-			Type:              graphql.Int,
-			DeprecationReason: idleTTLDeprecation,
-			Resolve:           gqlutil.Field(func(a AppView) any { return a.IdleTTLSeconds }),
-		},
 		// Env vars are nested under the service, Render-dashboard-shaped (captured
 		// live: Render's `serviceEnvVarKeys` reads `service{ envVarKeys{ id key } }`):
 		// envVarKeys lists keys only; envVar(key) fetches one variable's value on
@@ -2262,20 +2255,6 @@ func (s *Service) GraphQLMutation() graphql.Fields {
 				ctx := core.RefuseOnceAuthorized(p.Context, core.BlankArgument(gqlutil.StrPtr(p.Args, "instanceId"),
 					"instanceId must name an instance of the service; leave it out to open the shell in any running one"))
 				return s.CreateShellSession(ctx, p.Args["id"].(string), gqlutil.Str(p.Args, "instanceId"))
-			},
-		},
-		// setIdleTimeout set the bex-only spin-down window. Deprecated with
-		// Service.idleTTLSeconds (w1/m1124): it accepts only 0, and any other
-		// value gets the 400 REST and MCP give (checkIdleTTL).
-		"setIdleTimeout": &graphql.Field{
-			Type:              serviceGQLType,
-			DeprecationReason: idleTTLDeprecation,
-			Args: graphql.FieldConfigArgument{
-				"id":             gqlutil.ReqArg(graphql.String),
-				"idleTTLSeconds": gqlutil.ReqArg(graphql.Int),
-			},
-			Resolve: func(p graphql.ResolveParams) (any, error) {
-				return s.SetIdleTTL(p.Context, p.Args["id"].(string), int32(p.Args["idleTTLSeconds"].(int)))
 			},
 		},
 		// setRootDir writes Render's Root Directory setting (spec.rootDir) on

@@ -246,16 +246,12 @@ func normalizeHealthCheckPath(path string) (string, error) {
 	return trimmed, nil
 }
 
-// IdleTTLFixedMessage is the one refusal REST PATCH, GraphQL setIdleTimeout
-// and MCP update_service give a non-zero idleTTLSeconds (w1/m1124). Render
-// spins a Free web service down after a fixed 15 minutes without inbound
-// traffic and has no field or control for the window
-// (render.com/docs/free § Spinning down on idle), so neither does bex.
+// IdleTTLFixedMessage is the one refusal REST PATCH and MCP update_service
+// give a non-zero idleTTLSeconds (w1/m1124). Render spins a Free web service
+// down after a fixed 15 minutes without inbound traffic and has no field or
+// control for the window (render.com/docs/free § Spinning down on idle), so
+// neither does bex.
 const IdleTTLFixedMessage = "idleTTLSeconds must be 0: a free web service spins down after 15 minutes without inbound traffic, as on Render, and the window cannot be changed"
-
-// idleTTLDeprecation marks GraphQL Service.idleTTLSeconds and setIdleTimeout
-// deprecated (w1/m1124).
-const idleTTLDeprecation = "A free web service spins down after a fixed 15 minutes without inbound traffic, as on Render. The window cannot be changed: this reads 0, and setIdleTimeout accepts only 0."
 
 // checkIdleTTL refuses every window but 0, the platform's 15 minutes, on every
 // service type and plan. 0 stays accepted so a client that echoes the field it

@@ -27,15 +27,8 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/mcputil"
 )
 
-// mcp.go is the events MCP fragment: Render's list_events, bex's older name for
-// the same read, and a bex-only single-event lookup.
-//
-// History, because the header this replaces was true when written and then
-// wasn't. At 2a00be1 (checked 2026-07-12) render-oss/render-mcp-server had NO
-// events tool, so bex shipped list_service_events as a deliberate extension in
-// Render's tool grammar. Upstream then shipped the same capability as
-// list_events (9d1f2b8, #170; pinned in openapi/render-mcp-tools.json since
-// w1/m165), which turned a bex extension into two names for one tool. So:
+// mcp.go is the events MCP fragment: Render's list_events and a bex-only
+// single-event lookup.
 //
 //   - list_events is Render's contract, argument for argument: serviceId
 //     (required), eventTypes (an array), startTime, endTime, cursor, limit, plus
@@ -43,18 +36,15 @@ import (
 //     Like upstream the first page defaults to the LAST 7 DAYS
 //     (listEventsDefaultLookback) — an agent written against Render's tool
 //     asks "why did this restart last night?" without a startTime.
-//   - list_service_events stays, unchanged, as a working alias (user decision
-//     2026-09-30: retiring a published tool is a breaking change for its
-//     callers). Its `type` string and now-1h default are REST's.
 //   - get_service_event (one event by evt-… id) remains a bex extension;
 //     upstream still has no equivalent.
 //
-// Both list tools answer from the one Service.List over the one FilterOf
+// list_events answers from the one Service.List over the one FilterOf
 // translator REST and GraphQL use, so there is no fourth events vocabulary: the
 // same types, ids, details and cursors, and the same multi-type semantics —
 // eventTypes ["a","b"] is REST's `?type=a,b`, exactly the collapse Render's own
-// server performs (pkg/event/tools.go: strings.Join(eventTypes, ",")). Both
-// refuse what REST's request gate refuses (FilterOf, w2/m1008): an unknown
+// server performs (pkg/event/tools.go: strings.Join(eventTypes, ",")). It
+// refuses what REST's request gate refuses (FilterOf, w2/m1008): an unknown
 // type, a limit outside 1-100, a malformed bound and an inverted window.
 
 // listEventsDefaultLookback is upstream list_events' window when the caller
@@ -69,25 +59,6 @@ type listEventsArgs struct {
 	EndTime    *string  `json:"endTime,omitempty" jsonschema:"RFC3339 end of the window; defaults to now"`
 	Cursor     string   `json:"cursor,omitempty" jsonschema:"resume after this cursor (the cursor of the last event of the previous page)"`
 	Limit      *int     `json:"limit,omitempty" jsonschema:"page size, 1-100 (default 20)"`
-}
-
-// listServiceEventsArgs is list_service_events' input — the same five params
-// Render's REST endpoint takes, keyed on serviceId like every other per-service
-// tool.
-type listServiceEventsArgs struct {
-	ServiceID string  `json:"serviceId" jsonschema:"the service id (srv-…, or crn-… for a cron job), as returned by list_services"`
-	Type      *string `json:"type,omitempty" jsonschema:"filter to one event type (or several, comma-separated), e.g. deploy_ended or suspender_added; omit for all"`
-	StartTime *string `json:"startTime,omitempty" jsonschema:"RFC3339 start of the window; DEFAULTS TO ONE HOUR AGO — pass it to look further back"`
-	EndTime   *string `json:"endTime,omitempty" jsonschema:"RFC3339 end of the window; defaults to now"`
-	Cursor    string  `json:"cursor,omitempty" jsonschema:"resume after this cursor (the cursor of the last event of the previous page)"`
-	Limit     *int    `json:"limit,omitempty" jsonschema:"page size, 1-100 (default 20)"`
-}
-
-// listServiceEventsResult preserves the legacy structured JSON object.
-// Each item carries its cursor alongside the event, the same envelope REST
-// returns. This is the legacy tool's published output.
-type listServiceEventsResult struct {
-	Events []eventWithCursor `json:"events"`
 }
 
 type getServiceEventArgs struct {
@@ -161,30 +132,6 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 		// Render returns text, not structured output: a bare event array followed
 		// by the last item's cursor (or a quoted empty string for an empty page).
 		return mcputil.RenderListWithCursor(out, cursor)
-	})
-	mcputil.AddTool(srv, &mcp.Tool{
-		Name:  "list_service_events",
-		Title: "List service events (legacy alias)",
-		Description: "Alias of list_events kept for existing callers (bex's name for the tool before " +
-			"Render shipped list_events): same events, but filters with a single `type` string and " +
-			"defaults to the LAST HOUR; pass startTime to look further back. Page with cursor.",
-		InputSchema: mcputil.InputSchema[listServiceEventsArgs](),
-	}, func(ctx context.Context, _ *mcp.CallToolRequest, in listServiceEventsArgs) (*mcp.CallToolResult, listServiceEventsResult, error) {
-		events, err := s.listWith(ctx, in.ServiceID, func() (Filter, error) {
-			limit, _, err := core.ZeroFirstThousand.OptionalPageLimit(in.Limit)
-			if err != nil {
-				return Filter{}, err
-			}
-			var types []string
-			if in.Type != nil {
-				types = []string{*in.Type}
-			}
-			return FilterOf(typeArg, types, in.StartTime, in.EndTime, in.Cursor, limit)
-		})
-		if err != nil {
-			return nil, listServiceEventsResult{}, err
-		}
-		return nil, listServiceEventsResult{Events: toEventList(events)}, nil
 	})
 }
 

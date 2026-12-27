@@ -807,9 +807,9 @@ func (s *Service) connectWithWorkspace(ctx context.Context, workspaceID string, 
 }
 
 // GetConnection returns ownerID's connection status ("" => the caller's default
-// workspace, w6/m18) — the singular compatibility alias over the workspace's
-// oldest connection (ADR078). "Not connected" is a valid state, not an error, and
-// (ADR078 §3) carries NO install URL: the bare, stateless URL is no longer
+// workspace, w6/m18) from the workspace's oldest connection (ADR078): agent
+// sessions read it for their GitHub readiness. "Not connected" is a valid
+// state, not an error, and (ADR078 §3) carries NO install URL: the bare, stateless URL is no longer
 // advertised as a connect CTA — only the connectGit mutation mints a bindable
 // (stateful) one. A connected row keeps its install URL as a "configure grants on
 // GitHub" deep link. Member read.
@@ -860,8 +860,8 @@ func (s *Service) ListConnections(ctx context.Context, ownerID string) ([]Connec
 // connection is bound in (w4/m172, scopeInstallation) rather than the caller's
 // default, so a member of several workspaces disconnects any of theirs by id.
 // 0 targets the sole connection of ownerID's workspace ("" => the caller's
-// default, w6/m18 — the singular-alias behavior) and is refused with ErrConflict
-// when the workspace holds several — an ambiguous "disconnect" must not silently
+// default, w6/m18), as disconnectGit without an installationId asks, and is
+// refused with ErrConflict when the workspace holds several — an ambiguous "disconnect" must not silently
 // pick one. Idempotent: disconnecting when not connected is a no-op success, and
 // an installation bound only in workspaces the caller is not a member of answers
 // that SAME no-op (deleting nothing), so the verb is no existence oracle.

@@ -37,7 +37,7 @@ import (
 // and carries no reasonCode for every other cancel reason the deploy code
 // writes, consistently on REST GET /v1/services/{id}/events, REST
 // GET /v1/events/{eventId}, GraphQL serviceEvents / serviceEvent, and MCP
-// list_events / list_service_events / get_service_event.
+// list_events / get_service_event.
 func TestPGDeployEndedSupersededReasonCodeAcrossSurfaces(t *testing.T) {
 	ctx, pool, st := ownerGuardPG(t)
 	tenant, err := st.CreateWorkspace(ctx, "deploy-superseded-"+uniqueRunSuffix(), store.PlanHobby, "user-x")
@@ -294,7 +294,7 @@ func TestPGDeployEndedSupersededReasonCodeAcrossSurfaces(t *testing.T) {
 		}
 	}
 
-	// 4. MCP list_events, list_service_events, and get_service_event
+	// 4. MCP list_events and get_service_event
 	mcpPage, _ := callRenderEvents(t, cs, map[string]any{
 		"serviceId": "web", "eventTypes": []string{events.TypeDeployEnded}, "startTime": start, "limit": 100,
 	})
@@ -310,23 +310,6 @@ func TestPGDeployEndedSupersededReasonCodeAcrossSurfaces(t *testing.T) {
 	}
 	if seenMCP != len(cases) {
 		t.Fatalf("MCP list_events saw %d deploy_ended rows, want %d", seenMCP, len(cases))
-	}
-
-	legacyMCP := callListServiceEvents(t, srv, map[string]any{
-		"serviceId": "web", "type": events.TypeDeployEnded, "startTime": start, "limit": 100,
-	})
-	seenLegacy := 0
-	for _, item := range legacyMCP {
-		deployID, _ := item.Event.Details["deployId"].(string)
-		tc, ok := byDeploy[deployID]
-		if !ok {
-			continue
-		}
-		seenLegacy++
-		checkWire(t, "MCP list_service_events", item.Event, tc)
-	}
-	if seenLegacy != len(cases) {
-		t.Fatalf("MCP list_service_events saw %d deploy_ended rows, want %d", seenLegacy, len(cases))
 	}
 
 	for deployID, tc := range byDeploy {

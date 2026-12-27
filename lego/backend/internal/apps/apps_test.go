@@ -1551,12 +1551,8 @@ func TestSetIdleTTLClearsAStoredWindowToZero(t *testing.T) {
 
 	// The literal 0 round-trips UNREWRITTEN: the operator resolves it to the
 	// platform window (w6/m116).
-	v, err := svc.SetIdleTTL(context.Background(), "web", 0)
-	if err != nil {
+	if _, err := svc.SetIdleTTL(context.Background(), "web", 0); err != nil {
 		t.Fatalf("SetIdleTTL(0): %v", err)
-	}
-	if v.IdleTTLSeconds != 0 {
-		t.Errorf("view IdleTTLSeconds = %d, want 0", v.IdleTTLSeconds)
 	}
 	if got := getApp(t, cl, "web").Spec.IdleTTLSeconds; got != 0 {
 		t.Errorf("spec.idleTTLSeconds = %d, want 0 stored unrewritten (operator resolves it to the default)", got)

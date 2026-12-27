@@ -459,7 +459,7 @@ func TestAuthGateGitHubCallbackExceptionIsExact(t *testing.T) {
 		{name: "anonymous exact callback", method: http.MethodGet, path: "/v1/git/callback?state=signed", wantStatus: http.StatusOK, wantBody: "anonymous"},
 		{name: "post callback remains gated", method: http.MethodPost, path: "/v1/git/callback", wantStatus: http.StatusUnauthorized},
 		{name: "callback child remains gated", method: http.MethodGet, path: "/v1/git/callback/extra", wantStatus: http.StatusUnauthorized},
-		{name: "other git route remains gated", method: http.MethodGet, path: "/v1/git/connection", wantStatus: http.StatusUnauthorized},
+		{name: "other git route remains gated", method: http.MethodGet, path: "/v1/git/connections", wantStatus: http.StatusUnauthorized},
 		{name: "active bearer keeps identity", method: http.MethodGet, path: "/v1/git/callback", bearer: testToken, wantStatus: http.StatusOK, wantBody: "oauth2/client-1"},
 		{name: "inactive bearer is not bypassed", method: http.MethodGet, path: "/v1/git/callback", bearer: "revoked", wantStatus: http.StatusUnauthorized},
 	} {

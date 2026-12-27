@@ -183,9 +183,8 @@ func (s *PGStore) GitConnectionsByInstallation(ctx context.Context, installation
 }
 
 // GetGitConnection returns a workspace's oldest connection, or ErrNotFound. Since
-// ADR075 a workspace may hold several; this backs the singular
-// GET/POST/DELETE /v1/git/connection compatibility aliases, which act on the sole
-// (or, ambiguously, the first) connection. Prefer ListGitConnections /
+// ADR075 a workspace may hold several; this backs github.Service.GetConnection,
+// the readiness agent sessions read. Prefer ListGitConnections /
 // GetGitConnectionByOwner for the multi-connection paths.
 func (s *PGStore) GetGitConnection(ctx context.Context, workspaceID string) (GitConnection, error) {
 	c := GitConnection{WorkspaceID: workspaceID}

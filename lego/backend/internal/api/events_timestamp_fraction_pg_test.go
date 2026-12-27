@@ -39,8 +39,7 @@ import (
 // …T05:06:49.5293Z, …T05:06:08Z; read live 2026-12-26, w37/m890), so each
 // event reads its stored fraction, and a time recorded to the whole second
 // none, on REST's list-events and retrieve-event, GraphQL's serviceEvents and
-// serviceEvent, and MCP's list_events, list_service_events and
-// get_service_event. Two events in the same second then read in their order,
+// serviceEvent, and MCP's list_events and get_service_event. Two events in the same second then read in their order,
 // a cursor still pages through them, and an event's own timestamp, sent back
 // as startTime and endTime, still selects that event.
 func TestPGEventTimestampKeepsTheFraction(t *testing.T) {
@@ -142,11 +141,6 @@ func TestPGEventTimestampKeepsTheFraction(t *testing.T) {
 		}},
 		{"MCP list_events", func(t *testing.T, w window) ([]wireEvent, string) {
 			return callRenderEvents(t, cs, map[string]any{"serviceId": "web", "eventTypes": types, "startTime": w.start, "endTime": w.end, "limit": w.limit, "cursor": w.cursor})
-		}},
-		{"MCP list_service_events", func(t *testing.T, w window) ([]wireEvent, string) {
-			return unwrap(callListServiceEvents(t, srv, map[string]any{
-				"serviceId": "web", "type": strings.Join(types, ","), "startTime": w.start, "endTime": w.end, "limit": w.limit, "cursor": w.cursor,
-			}))
 		}},
 	}
 	stamps := func(page []wireEvent) []want {

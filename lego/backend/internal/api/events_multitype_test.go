@@ -87,13 +87,6 @@ func TestEventsMultiTypeFilterAgreesAcrossSurfaces(t *testing.T) {
 		"eventTypes": []string{"deploy_ended", "server_failed", "suspender_added"},
 	})
 	assertMultiTypePushDown(t, "MCP list_events", fake.gotFil)
-
-	// The alias reads its single `type` string in the same comma wire.
-	fake.gotFil = store.ServiceEventFilter{}
-	callTool[map[string]any](t, cs, "list_service_events", map[string]any{
-		"serviceId": "web", "startTime": "2026-07-01T00:00:00Z", "type": list,
-	})
-	assertMultiTypePushDown(t, "MCP list_service_events", fake.gotFil)
 }
 
 // TestEventsMultiTypeRESTStillValidatesEveryType keeps the single-type rule for
@@ -211,8 +204,6 @@ func TestABlankEventTypeIsRefusedOnEverySurface(t *testing.T) {
 		`MCP list_events [type, ""]`: {func() string {
 			return mcpTool("list_events", map[string]any{"eventTypes": []string{"deploy_ended", ""}})
 		}, "eventTypes[1] must be one of"},
-		`MCP list_service_events type ""`:  {func() string { return mcpTool("list_service_events", map[string]any{"type": ""}) }, "event type is invalid: "},
-		`MCP list_service_events type " "`: {func() string { return mcpTool("list_service_events", map[string]any{"type": " "}) }, "event type is invalid"},
 	} {
 		fake.gotFil = store.ServiceEventFilter{}
 		if got := tc.call(); !strings.Contains(got, tc.want) {
@@ -227,8 +218,7 @@ func TestABlankEventTypeIsRefusedOnEverySurface(t *testing.T) {
 		"GraphQL null": func() string {
 			return graphQL(`query($null: String) { serviceEvents(serviceId: "web", type: $null) { id } }`)
 		},
-		"MCP list_events":         func() string { return mcpTool("list_events", map[string]any{}) },
-		"MCP list_service_events": func() string { return mcpTool("list_service_events", map[string]any{}) },
+		"MCP list_events": func() string { return mcpTool("list_events", map[string]any{}) },
 	} {
 		fake.gotFil = store.ServiceEventFilter{}
 		if got := call(); fake.gotFil.Limit == 0 || strings.Contains(got, "must be one of") {
@@ -238,8 +228,7 @@ func TestABlankEventTypeIsRefusedOnEverySurface(t *testing.T) {
 }
 
 // TestListEventsWindowFollowsUpstream: list_events defaults to Render's MCP
-// lookback (7 days), while the list_service_events alias keeps REST's now-1h —
-// retiring or changing the alias would break its existing callers.
+// lookback (7 days), not REST's now-1h.
 func TestListEventsWindowFollowsUpstream(t *testing.T) {
 	at := time.Date(2026, 7, 10, 12, 0, 0, 0, time.UTC)
 	fake := eventFixture(at)
@@ -260,16 +249,11 @@ func TestListEventsWindowFollowsUpstream(t *testing.T) {
 		t.Errorf("list_events explicit Since = %s, want %s", fake.gotFil.Since, want)
 	}
 
-	callTool[map[string]any](t, cs, "list_service_events", map[string]any{"serviceId": "web"})
-	if want := at.Add(-events.DefaultWindow); !fake.gotFil.Since.Equal(want) {
-		t.Errorf("list_service_events default Since = %s, want %s (unchanged alias)", fake.gotFil.Since, want)
-	}
-
 	// serviceId is required, as upstream declares it.
 	callToolError(t, cs, "list_events", map[string]any{"eventTypes": []string{"deploy_ended"}})
 
 	// Render applies its default only on the first page. An explicit bound
-	// still applies when paging, and the legacy tool retains its old default.
+	// still applies when paging.
 	cursor := core.EncodeKeysetCursor(at.Add(-8*24*time.Hour), "older-event:")
 	callRenderEvents(t, cs, map[string]any{"serviceId": "web", "cursor": cursor})
 	if !fake.gotFil.Since.IsZero() || fake.gotFil.AfterKey != "older-event:" {
@@ -280,10 +264,6 @@ func TestListEventsWindowFollowsUpstream(t *testing.T) {
 	})
 	if want := time.Date(2026, 7, 1, 0, 0, 0, 0, time.UTC); !fake.gotFil.Since.Equal(want) {
 		t.Errorf("explicit cursor-page Since = %s, want %s", fake.gotFil.Since, want)
-	}
-	callTool[map[string]any](t, cs, "list_service_events", map[string]any{"serviceId": "web", "cursor": cursor})
-	if want := at.Add(-events.DefaultWindow); !fake.gotFil.Since.Equal(want) {
-		t.Errorf("legacy cursor-page Since = %s, want unchanged %s", fake.gotFil.Since, want)
 	}
 
 	// Omitting startTime on a continuation must not bypass the deployment's
@@ -352,10 +332,8 @@ func callRenderEvents(t *testing.T, cs *mcp.ClientSession, args map[string]any) 
 }
 
 // TestListEventsRejectsInvalidTimesBeforeReading: a present bound that is
-// not RFC3339, "" included, is refused before the store is read, on
-// list_events in Render's handler sentence (pkg/event/tools.go
-// optionalTimeParam) and on the list_service_events alias in REST's, Render's
-// filter parser's (w2/m1008, w6/417; the alias used to read it as omitted).
+// not RFC3339, "" included, is refused before the store is read, in Render's
+// handler sentence (pkg/event/tools.go optionalTimeParam).
 func TestListEventsRejectsInvalidTimesBeforeReading(t *testing.T) {
 	fake := eventFixture(time.Now())
 	base := &core.Base{Client: fakeClient(eventsApp()), Namespace: "default", Authz: &fakeChecker{allow: true}}
@@ -366,21 +344,17 @@ func TestListEventsRejectsInvalidTimesBeforeReading(t *testing.T) {
 			"":           `parsing time "" as "2006-01-02T15:04:05Z07:00": cannot parse "" as "2006"`,
 		} {
 			t.Run(field+"/"+value, func(t *testing.T) {
-				for tool, want := range map[string]string{
-					"list_events":         "invalid " + field + ", expected RFC3339 (e.g. 2024-01-01T12:00:00Z): " + render,
-					"list_service_events": "invalid filter parameter: could not parse input " + value + " for field " + field,
-				} {
-					fake.gotFil = store.ServiceEventFilter{}
-					res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: tool, Arguments: map[string]any{"serviceId": "web", field: value}})
-					if err != nil || !res.IsError {
-						t.Fatalf("%s(%s=%q) = %+v, %v; want a refusal", tool, field, value, res, err)
-					}
-					if got := rendertest.MCPText(t, res); got != want {
-						t.Errorf("%s(%s=%q) = %q, want %q", tool, field, value, got, want)
-					}
-					if fake.gotFil.Limit != 0 {
-						t.Fatalf("%s: invalid %s reached the store: %+v", tool, field, fake.gotFil)
-					}
+				want := "invalid " + field + ", expected RFC3339 (e.g. 2024-01-01T12:00:00Z): " + render
+				fake.gotFil = store.ServiceEventFilter{}
+				res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: "list_events", Arguments: map[string]any{"serviceId": "web", field: value}})
+				if err != nil || !res.IsError {
+					t.Fatalf("list_events(%s=%q) = %+v, %v; want a refusal", field, value, res, err)
+				}
+				if got := rendertest.MCPText(t, res); got != want {
+					t.Errorf("list_events(%s=%q) = %q, want %q", field, value, got, want)
+				}
+				if fake.gotFil.Limit != 0 {
+					t.Fatalf("list_events: invalid %s reached the store: %+v", field, fake.gotFil)
 				}
 			})
 		}
@@ -400,18 +374,16 @@ func TestListEventsCannotReadForeignWorkspace(t *testing.T) {
 	cs := mcpSessionAs(t, NewServer(base, Deps{EventStore: fake}), "user-x")
 	// Prove this identity can read its own resource with an explicit selector.
 	callRenderEvents(t, cs, map[string]any{"serviceId": "srv-1", "workspaceId": "tea-a"})
-	for _, tool := range []string{"list_events", "list_service_events"} {
-		for _, args := range []map[string]any{
-			{"serviceId": "srv-foreign"},
-			{"serviceId": "srv-foreign", "workspaceId": "tea-a"},
-			{"serviceId": "srv-foreign", "workspaceId": "tea-b"},
-			{"serviceId": "srv-1", "workspaceId": "tea-b"},
-		} {
-			fake.gotFil = store.ServiceEventFilter{}
-			callToolError(t, cs, tool, args)
-			if fake.gotFil.Limit != 0 {
-				t.Fatalf("%s %v reached the store: %+v", tool, args, fake.gotFil)
-			}
+	for _, args := range []map[string]any{
+		{"serviceId": "srv-foreign"},
+		{"serviceId": "srv-foreign", "workspaceId": "tea-a"},
+		{"serviceId": "srv-foreign", "workspaceId": "tea-b"},
+		{"serviceId": "srv-1", "workspaceId": "tea-b"},
+	} {
+		fake.gotFil = store.ServiceEventFilter{}
+		callToolError(t, cs, "list_events", args)
+		if fake.gotFil.Limit != 0 {
+			t.Fatalf("list_events %v reached the store: %+v", args, fake.gotFil)
 		}
 	}
 	denied := &fakeChecker{allow: false}

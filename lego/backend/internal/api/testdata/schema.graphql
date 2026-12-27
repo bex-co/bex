@@ -2635,7 +2635,6 @@ type Mutation {
   setEnvironmentKeyValues(id: String!, keyValueIds: [String!]!): Environment
   setEnvironmentServices(id: String!, serviceIds: [String!]!): Environment
   setHealthCheckPath(confirm: String, id: String!, path: String!): Service
-  setIdleTimeout(id: String!, idleTTLSeconds: Int!): Service
   setImage(confirm: String, deploy: Boolean = false, id: String!, image: String!, registryCredentialId: String): Service
   setKeyValueIpAllowList(cidrs: [String], confirm: String, entries: [IPAllowListEntryInput!], id: String!): KeyValue
   setKeyValueMaxmemoryPolicy(confirm: String, dryRun: Boolean, id: String!, maxmemoryPolicy: String!): KeyValue
@@ -3214,7 +3213,6 @@ type Query {
   firstServiceCreationCompleted(ownerId: String!): Boolean!
   generateBlueprint(envGroupIds: [String], keyValueIds: [String], ownerId: String, postgresIds: [String], serviceIds: [String]): GeneratedBlueprint
   gitClaimSelection(id: String!, ownerId: String): GitClaimSelection
-  gitConnection(ownerId: String): GitConnection
   gitConnections(ownerId: String): [GitConnection]
   instanceTypes: [InstanceType]
   isDeployableImage(externalImageReference: ExternalImageReferenceInput!): IsDeployableImageResult!
@@ -3905,7 +3903,6 @@ type Service {
   headers: [StaticHeader]
   healthCheckPath: String
   id: String
-  idleTTLSeconds: Int
   imagePath: String
   imagePorts: Boolean
   immutableName: String

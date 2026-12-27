@@ -202,8 +202,7 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 	})
 
 	// GET /v1/git/connections — the workspace's full connection set (ADR078). The
-	// multi-account surface the dashboard reads; the singular alias below stays for
-	// compatibility.
+	// multi-account surface the dashboard reads.
 	mux.HandleFunc("GET /v1/git/connections", func(w http.ResponseWriter, r *http.Request) {
 		conns, err := s.ListConnections(r.Context(), r.URL.Query().Get("ownerId"))
 		if err != nil {
@@ -230,26 +229,6 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 			return
 		}
 		if err := s.Disconnect(r.Context(), r.URL.Query().Get("ownerId"), id); err != nil {
-			core.WriteErr(w, err)
-			return
-		}
-		w.WriteHeader(http.StatusNoContent)
-	})
-
-	// GET/DELETE /v1/git/connection (singular) — deprecated compatibility aliases
-	// over the workspace's sole connection (ADR078 §5). DELETE with several
-	// connections is an ambiguous 409; use the per-installation route.
-	mux.HandleFunc("GET /v1/git/connection", func(w http.ResponseWriter, r *http.Request) {
-		conn, err := s.GetConnection(r.Context(), r.URL.Query().Get("ownerId"))
-		if err != nil {
-			core.WriteErr(w, err)
-			return
-		}
-		core.WriteJSON(w, http.StatusOK, conn)
-	})
-
-	mux.HandleFunc("DELETE /v1/git/connection", func(w http.ResponseWriter, r *http.Request) {
-		if err := s.Disconnect(r.Context(), r.URL.Query().Get("ownerId"), 0); err != nil {
 			core.WriteErr(w, err)
 			return
 		}

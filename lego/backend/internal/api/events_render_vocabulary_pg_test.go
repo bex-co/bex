@@ -162,16 +162,6 @@ func TestPGEventsRESTListsRenderVocabularyUnlessAsked(t *testing.T) {
 		{"list_events", func(t *testing.T, cursor string) ([]wireEvent, string) {
 			return callRenderEvents(t, cs, map[string]any{"serviceId": "web", "startTime": start, "limit": 2, "cursor": cursor})
 		}, everyID, everyType},
-		{"list_service_events", func(t *testing.T, cursor string) ([]wireEvent, string) {
-			out := callTool[struct{ Events []restEvent }](t, cs, "list_service_events", map[string]any{
-				"serviceId": "web", "startTime": start, "limit": 2, "cursor": cursor,
-			})
-			page, last := make([]wireEvent, 0, len(out.Events)), ""
-			for _, item := range out.Events {
-				page, last = append(page, item.Event), item.Cursor
-			}
-			return page, last
-		}, everyID, everyType},
 	} {
 		t.Run(reader.name, func(t *testing.T) {
 			cursor := ""

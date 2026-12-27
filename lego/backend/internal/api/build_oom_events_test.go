@@ -73,9 +73,9 @@ func TestBuildEndedOutOfMemoryReadsTheSameOnEverySurface(t *testing.T) {
 		t.Errorf("GraphQL details = %v, want reasonCode oom_killed, memoryLimit 8G and reason %v", gqlDetails, want)
 	}
 
-	mcpEvents := callListServiceEvents(t, srv, map[string]any{"serviceId": "web", "startTime": "2026-11-01T00:00:00Z"})
-	if len(mcpEvents) != 2 || !reflect.DeepEqual(mcpEvents[0].Event.Details["reason"], want) || !reflect.DeepEqual(mcpEvents[1].Event.Details["reason"], buildFailed) {
-		t.Errorf("MCP list_service_events = %+v, want REST's reasons", mcpEvents)
+	mcpEvents := callListEvents(t, srv, map[string]any{"serviceId": "web", "startTime": "2026-11-01T00:00:00Z"})
+	if len(mcpEvents) != 2 || !reflect.DeepEqual(mcpEvents[0].Details["reason"], want) || !reflect.DeepEqual(mcpEvents[1].Details["reason"], buildFailed) {
+		t.Errorf("MCP list_events = %+v, want REST's reasons", mcpEvents)
 	}
 	if got := callGetServiceEvent(t, srv, id); !reflect.DeepEqual(got.Details["reason"], want) {
 		t.Errorf("MCP get_service_event details = %v, want reason %v", got.Details, want)
@@ -111,16 +111,16 @@ func TestFailedBuildsExitReadsTheSameOnEverySurface(t *testing.T) {
 	if res.Code != http.StatusOK || json.Unmarshal(res.Body.Bytes(), &rest) != nil || len(rest) != len(want) {
 		t.Fatalf("REST events: %d %s", res.Code, res.Body.String())
 	}
-	mcpEvents := callListServiceEvents(t, srv, map[string]any{"serviceId": "web", "startTime": "2026-12-01T00:00:00Z"})
+	mcpEvents := callListEvents(t, srv, map[string]any{"serviceId": "web", "startTime": "2026-12-01T00:00:00Z"})
 	if len(mcpEvents) != len(want) {
-		t.Fatalf("MCP list_service_events = %+v, want %d events", mcpEvents, len(want))
+		t.Fatalf("MCP list_events = %+v, want %d events", mcpEvents, len(want))
 	}
 	for i, row := range []store.ServiceEventRow{buildEnded, deployEnded, unknown} {
 		if got := rest[i].Event.Details["reason"]; !reflect.DeepEqual(got, want[i]) {
 			t.Errorf("REST %s reason = %v, want %v", rest[i].Event.Type, got, want[i])
 		}
-		if got := mcpEvents[i].Event.Details["reason"]; !reflect.DeepEqual(got, want[i]) {
-			t.Errorf("MCP list_service_events %s reason = %v, want %v", mcpEvents[i].Event.Type, got, want[i])
+		if got := mcpEvents[i].Details["reason"]; !reflect.DeepEqual(got, want[i]) {
+			t.Errorf("MCP list_events %s reason = %v, want %v", mcpEvents[i].Type, got, want[i])
 		}
 		id := ids.Derive(ids.Event, row.Key)
 		if got := callGetServiceEvent(t, srv, id); !reflect.DeepEqual(got.Details["reason"], want[i]) {

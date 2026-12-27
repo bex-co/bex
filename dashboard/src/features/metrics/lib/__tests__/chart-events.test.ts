@@ -611,7 +611,7 @@ describe("toChartEventMarkers", () => {
     [
       "instance_count_changed",
       "instance_count_changed",
-      { instanceCountFrom: 1, instanceCountTo: 3 },
+      { fromInstances: 1, toInstances: 3 },
       {
         kind: "info",
         labelKey: "metrics.eventManuallyScaledInstances",

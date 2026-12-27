@@ -127,8 +127,6 @@ function event(id: string, type: string, offset: number, status = "") {
       failureReasonTemplate: null,
       stallReasonTemplate: null,
       cancelReasonTemplate: null,
-      instanceCountFrom: null,
-      instanceCountTo: null,
       autoscalingMinFrom: null,
       autoscalingMaxFrom: null,
       autoscalingMinTo: null,

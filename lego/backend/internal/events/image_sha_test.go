@@ -18,7 +18,6 @@ package events
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -166,14 +165,13 @@ func TestDeployImageDigestStaysOffRESTAndMCP(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = session.Close() })
 	for _, call := range []*mcp.CallToolParams{
-		{Name: "list_service_events", Arguments: map[string]any{"serviceId": "web"}},
+		{Name: "list_events", Arguments: map[string]any{"serviceId": "web"}},
 		{Name: "get_service_event", Arguments: map[string]any{"id": ids.Derive(ids.Event, rows[1].Key)}},
 	} {
 		result, err := session.CallTool(ctx, call)
 		if err != nil || result.IsError {
 			t.Fatalf("MCP %s: %v %+v", call.Name, err, result)
 		}
-		payload, _ := json.Marshal(result.StructuredContent)
-		assertNoDigest(t, "MCP "+call.Name, string(payload))
+		assertNoDigest(t, "MCP "+call.Name, result.Content[0].(*mcp.TextContent).Text)
 	}
 }

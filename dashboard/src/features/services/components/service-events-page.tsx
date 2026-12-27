@@ -1013,18 +1013,10 @@ function CapacityChangeLines({
   details: EventDetails;
 }) {
   // Render's REST/MCP field names (fromInstances/toInstances) unify
-  // autoscaling_* and instance_count_changed; fall back to legacy fields
-  // during rolling deploys or older fixtures.
-  const fromCount =
-    details?.fromInstances ??
-    details?.fromCount ??
-    details?.instanceCountFrom ??
-    null;
-  const toCount =
-    details?.toInstances ??
-    details?.toCount ??
-    details?.instanceCountTo ??
-    null;
+  // autoscaling_* and instance_count_changed; fromCount/toCount are the older
+  // autoscaling names the released mobile app still reads.
+  const fromCount = details?.fromInstances ?? details?.fromCount ?? null;
+  const toCount = details?.toInstances ?? details?.toCount ?? null;
   const planTo = details?.planTo || null;
   const usagePercent = details?.usagePercent ?? null;
   const thresholdPercent = details?.thresholdPercent ?? null;

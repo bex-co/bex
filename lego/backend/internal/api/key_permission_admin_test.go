@@ -52,7 +52,7 @@ var adminOnlyVerbs = map[string][]string{
 	"*audit.Service.List":                                       {"REST GET /v1/owners/{ownerId}/audit-logs", "GQL Query.auditLogs"},
 	"*audit.Service.ListOrganization":                           {"REST GET /v1/organizations/{orgId}/audit-logs", "GQL Query.organizationAuditLogs"},
 	"*environments.Service.SetACL":                              {"REST PATCH /v1/environments/{id}/acl", "GQL Mutation.setEnvironmentACL"},
-	"*github.Service.Disconnect":                                {"REST DELETE /v1/git/connections/{installationId}", "REST DELETE /v1/git/connection", "GQL Mutation.disconnectGit"},
+	"*github.Service.Disconnect":                                {"REST DELETE /v1/git/connections/{installationId}", "GQL Mutation.disconnectGit"},
 	"*github.Service.GetClaimSelection":                         {"REST GET /v1/git/claim/selections/{id}", "GQL Query.gitClaimSelection"},
 	"*github.Service.SelectClaim":                               {"REST POST /v1/git/claim/selections/{id}", "GQL Mutation.selectGitClaim"},
 	"*github.Service.StartClaim":                                {"REST POST /v1/git/claim", "GQL Mutation.claimGit"},

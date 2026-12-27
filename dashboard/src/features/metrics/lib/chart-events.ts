@@ -241,10 +241,8 @@ function describeDeployEvent(
 function autoscalingDirection(
   details: ServiceEventView["details"],
 ): "up" | "down" | null {
-  const from =
-    details?.fromInstances ?? details?.fromCount ?? details?.instanceCountFrom;
-  const to =
-    details?.toInstances ?? details?.toCount ?? details?.instanceCountTo;
+  const from = details?.fromInstances ?? details?.fromCount;
+  const to = details?.toInstances ?? details?.toCount;
   if (from == null || to == null || from === to) return null;
   return to > from ? "up" : "down";
 }

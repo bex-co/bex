@@ -104,7 +104,7 @@ var refusedAfterAuthorization = []struct{ verb, rest, graphql, mcp string }{
 	{"deploys.Trigger", "POST /v1/services/{id}/deploys", "", "trigger_deploy"},
 	{"deploys.TriggerBuild", "POST /v1/build-sources/{buildSourceId}/builds", "triggerBuild", "trigger_build_source_build"},
 	{"deploys.TriggerManual", "", "triggerDeploy", ""},
-	{"github.Disconnect", "DELETE /v1/git/connection", "disconnectGit", ""},
+	{"github.Disconnect", "", "disconnectGit", ""},
 	{"github.SelectClaim", "", "selectGitClaim", ""},
 	{"github.StartClaim", "POST /v1/git/claim", "claimGit", ""},
 	{"github.StartConnect", "POST /v1/git/connect", "connectGit", ""},

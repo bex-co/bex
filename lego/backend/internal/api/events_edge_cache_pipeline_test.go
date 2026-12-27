@@ -83,7 +83,7 @@ func TestEdgeCacheAndPipelineEventsAgreeOnEverySurface(t *testing.T) {
 		t.Errorf("pipeline_minutes_exhausted details = %v, want the refused deploy's buildId bld-refused0000000000000 (w6/m1167) and its manual trigger", pipeline)
 	}
 
-	mcpEvents := callListServiceEvents(t, srv, map[string]any{"serviceId": "web", "startTime": "2026-11-01T00:00:00Z"})
+	mcpEvents := callListEvents(t, srv, map[string]any{"serviceId": "web", "startTime": "2026-11-01T00:00:00Z"})
 	gqlData := gql(t, h, `{ serviceEvents(serviceId: "web", startTime: "2026-11-01T00:00:00Z") { id type details { deployId buildId edgeCacheTrigger { manual system user { id email } } trigger { manual firstBuild user { id } } } } }`)
 	gqlList, _ := gqlData["serviceEvents"].([]any)
 	if len(mcpEvents) != len(rest) || len(gqlList) != len(rest) {
@@ -91,8 +91,8 @@ func TestEdgeCacheAndPipelineEventsAgreeOnEverySurface(t *testing.T) {
 	}
 	for i, r := range rest {
 		g := gqlList[i].(map[string]any)
-		if m := mcpEvents[i]; m.Event.ID != r.Event.ID || m.Event.Type != r.Event.Type || !reflect.DeepEqual(m.Event.Details, r.Event.Details) {
-			t.Errorf("event %d: MCP %+v diverges from REST %+v", i, m.Event, r.Event)
+		if m := mcpEvents[i]; m.ID != r.Event.ID || m.Type != r.Event.Type || !reflect.DeepEqual(m.Details, r.Event.Details) {
+			t.Errorf("event %d: MCP %+v diverges from REST %+v", i, m, r.Event)
 		}
 		if g["id"] != r.Event.ID || g["type"] != r.Event.Type {
 			t.Errorf("event %d: GraphQL %v diverges from REST %+v", i, g, r.Event)
@@ -167,7 +167,7 @@ func TestPlanChangeEdgeCacheEventsAreSystemTriggeredOnEverySurface(t *testing.T)
 	if err := json.Unmarshal(res.Body.Bytes(), &rest); err != nil || len(rest) != len(wantTypes) {
 		t.Fatalf("REST events = %d %s (%v), want %d", res.Code, res.Body.String(), err, len(wantTypes))
 	}
-	mcpEvents := callListServiceEvents(t, srv, map[string]any{"serviceId": "web", "startTime": "2026-11-01T00:00:00Z"})
+	mcpEvents := callListEvents(t, srv, map[string]any{"serviceId": "web", "startTime": "2026-11-01T00:00:00Z"})
 	gqlList, _ := gql(t, h, `{ serviceEvents(serviceId: "web", startTime: "2026-11-01T00:00:00Z") { id type details { edgeCacheTrigger { manual system user { id email } } } } }`)["serviceEvents"].([]any)
 	if len(mcpEvents) != len(rest) || len(gqlList) != len(rest) {
 		t.Fatalf("MCP %d / GraphQL %d events, want %d", len(mcpEvents), len(gqlList), len(rest))
@@ -177,7 +177,7 @@ func TestPlanChangeEdgeCacheEventsAreSystemTriggeredOnEverySurface(t *testing.T)
 		if r.Type != want || !reflect.DeepEqual(r.Details, map[string]any{"trigger": systemTrigger}) {
 			t.Errorf("REST event %d = %s %v, want %s with trigger %v", i, r.Type, r.Details, want, systemTrigger)
 		}
-		if m := mcpEvents[i].Event; m.ID != r.ID || m.Type != r.Type || !reflect.DeepEqual(m.Details, r.Details) {
+		if m := mcpEvents[i]; m.ID != r.ID || m.Type != r.Type || !reflect.DeepEqual(m.Details, r.Details) {
 			t.Errorf("event %d: MCP %+v diverges from REST %+v", i, m, r)
 		}
 		g := gqlList[i].(map[string]any)

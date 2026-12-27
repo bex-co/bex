@@ -183,7 +183,7 @@ func TestDeployEventTimingPreservesSubSecondPrecision(t *testing.T) {
 		assertTiming(t, "GraphQL serviceEvent "+out.ServiceEvent.Type, out.ServiceEvent.Details)
 	})
 
-	t.Run("MCP list_events, list_service_events and get_service_event", func(t *testing.T) {
+	t.Run("MCP list_events and get_service_event", func(t *testing.T) {
 		server := mcp.NewServer(&mcp.Implementation{Name: "events", Version: "0"}, nil)
 		newSvc().RegisterMCP(server)
 		a, b := mcp.NewInMemoryTransports()
@@ -224,33 +224,6 @@ func TestDeployEventTimingPreservesSubSecondPrecision(t *testing.T) {
 		}
 		for _, item := range listItems {
 			assertTiming(t, "MCP list_events "+item.Type, item.Details)
-		}
-
-		// list_service_events
-		legacyRes, err := session.CallTool(ctx, &mcp.CallToolParams{
-			Name:      "list_service_events",
-			Arguments: map[string]any{"serviceId": serviceID, "startTime": "2026-11-29T00:00:00Z"},
-		})
-		if err != nil || legacyRes.IsError {
-			t.Fatalf("list_service_events: %v %+v", err, legacyRes)
-		}
-		legacyRaw, _ := json.Marshal(legacyRes.StructuredContent)
-		var legacyOut struct {
-			Events []struct {
-				Event struct {
-					Type    string         `json:"type"`
-					Details map[string]any `json:"details"`
-				} `json:"event"`
-			} `json:"events"`
-		}
-		if err := json.Unmarshal(legacyRaw, &legacyOut); err != nil {
-			t.Fatal(err)
-		}
-		if len(legacyOut.Events) != 2 {
-			t.Fatalf("list_service_events len = %d, want 2", len(legacyOut.Events))
-		}
-		for _, item := range legacyOut.Events {
-			assertTiming(t, "MCP list_service_events "+item.Event.Type, item.Event.Details)
 		}
 
 		// get_service_event

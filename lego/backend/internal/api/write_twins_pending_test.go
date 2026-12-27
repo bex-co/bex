@@ -203,7 +203,6 @@ GQL Mutation.setEnvironmentDatabases | update with comparable fields, not yet al
 GQL Mutation.setEnvironmentEnvGroups | update with comparable fields, not yet aliased: link sets (an array of ids) of environments, projects and build sources
 GQL Mutation.setEnvironmentKeyValues | update with comparable fields, not yet aliased: link sets (an array of ids) of environments, projects and build sources
 GQL Mutation.setEnvironmentServices | update with comparable fields, not yet aliased: link sets (an array of ids) of environments, projects and build sources
-GQL Mutation.setIdleTimeout | update with comparable fields, not yet aliased: service settings that PATCH /v1/services/{id} rows would also cover
 GQL Mutation.setImage | update with comparable fields, not yet aliased: service settings that PATCH /v1/services/{id} rows would also cover
 GQL Mutation.setObjectBucketPublic | update with comparable fields, not yet aliased: sandbox and object storage settings
 GQL Mutation.setOrganizationRequireGoogleLogin | update with comparable fields, not yet aliased: workspace and organization settings
@@ -435,7 +434,6 @@ REST DELETE /v1/env-groups/{id}/secret-files/{name} | delete or revoke: removes 
 REST DELETE /v1/env-groups/{id}/services/{serviceId} | delete or revoke: removes a resource and takes no field to compare
 REST DELETE /v1/environments/{id} | delete or revoke: removes a resource and takes no field to compare
 REST DELETE /v1/environments/{id}/resources | delete or revoke: removes a resource and takes no field to compare
-REST DELETE /v1/git/connection | delete or revoke: removes a resource and takes no field to compare
 REST DELETE /v1/git/connections/{installationId} | delete or revoke: removes a resource and takes no field to compare
 REST DELETE /v1/key-value/{id} | delete or revoke: removes a resource and takes no field to compare
 REST DELETE /v1/logs/streams/owner/{ownerId} | delete or revoke: removes a resource and takes no field to compare

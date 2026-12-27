@@ -208,7 +208,6 @@ func TestAContributorChangesNoSettingE2E(t *testing.T) {
 		{"setAutoscaling", fmt.Sprintf(`mutation { setAutoscaling(id: %q, minInstances: 1, maxInstances: 3, targetCPUPercent: 70) { enabled } }`, web)},
 		{"disableAutoscaling", fmt.Sprintf(`mutation { disableAutoscaling(id: %q) }`, web)},
 		{"setHealthCheckPath", fmt.Sprintf(`mutation { setHealthCheckPath(id: %q, path: "/livez") { id } }`, web)},
-		{"setIdleTimeout", fmt.Sprintf(`mutation { setIdleTimeout(id: %q, idleTTLSeconds: 600) { id } }`, web)},
 		{"setMaxShutdownDelay", fmt.Sprintf(`mutation { setMaxShutdownDelay(id: %q, seconds: 60) { id } }`, web)},
 		{"setAutoDeploy", fmt.Sprintf(`mutation { setAutoDeploy(id: %q, enabled: false) { id } }`, web)},
 		{"setMaintenanceMode", fmt.Sprintf(`mutation { setMaintenanceMode(id: %q, maintenanceMode: {enabled: true}) { id } }`, web)},

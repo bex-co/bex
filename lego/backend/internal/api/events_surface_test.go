@@ -238,18 +238,22 @@ func TestEventSurfaceParity(t *testing.T) {
 	}
 
 	// --- MCP: the same events ------------------------------------------------
-	mcpEvents := callListServiceEvents(t, srv, map[string]any{"serviceId": "web", "startTime": "2026-07-01T00:00:00Z"})
+	mcpEvents, mcpCursor := callRenderEvents(t, mcpSessionAs(t, srv, "user-x"), map[string]any{"serviceId": "web", "startTime": "2026-07-01T00:00:00Z"})
 	if len(mcpEvents) != 5 {
-		t.Fatalf("MCP list_service_events = %d events, want 5", len(mcpEvents))
+		t.Fatalf("MCP list_events = %d events, want 5", len(mcpEvents))
 	}
-	if got, ok := mcpEvents[3].Event.Details["trigger"].(map[string]any); !ok || got["updatedProperty"] != trigger["updatedProperty"] {
+	if got, ok := mcpEvents[3].Details["trigger"].(map[string]any); !ok || got["updatedProperty"] != trigger["updatedProperty"] {
 		t.Errorf("MCP trigger = %v, want updatedProperty %v", got, trigger["updatedProperty"])
 	}
 	for i, r := range rest {
-		if m := mcpEvents[i]; r.Event.ID != m.Event.ID || r.Event.Type != m.Event.Type ||
-			r.Event.Timestamp != m.Event.Timestamp || innerCursor(r.Cursor) != m.Cursor {
-			t.Errorf("event %d diverges REST vs MCP: %+v vs %+v", i, r.Event, m.Event)
+		if m := mcpEvents[i]; r.Event.ID != m.ID || r.Event.Type != m.Type ||
+			r.Event.Timestamp != m.Timestamp || r.Event.ServiceID != m.ServiceID {
+			t.Errorf("event %d diverges REST vs MCP: %+v vs %+v", i, r.Event, m)
 		}
+	}
+	// list_events gives one cursor, its last event's, as Render's does.
+	if want := innerCursor(rest[len(rest)-1].Cursor); mcpCursor != want {
+		t.Errorf("MCP list_events cursor = %q, want the last event's %q", mcpCursor, want)
 	}
 }
 
@@ -393,8 +397,8 @@ func TestLifecycleFactStatusAcrossSurfaces(t *testing.T) {
 		t.Errorf("GraphQL status = %v, want failed", g["status"])
 	}
 
-	mcpEvents := callListServiceEvents(t, srv, map[string]any{"serviceId": "web", "startTime": "2026-07-01T00:00:00Z"})
-	if len(mcpEvents) != 1 || mcpEvents[0].Event.Details["buildStatus"] != "failed" || mcpEvents[0].Event.Details["status"] != float64(3) {
+	mcpEvents := callListEvents(t, srv, map[string]any{"serviceId": "web", "startTime": "2026-07-01T00:00:00Z"})
+	if len(mcpEvents) != 1 || mcpEvents[0].Details["buildStatus"] != "failed" || mcpEvents[0].Details["status"] != float64(3) {
 		t.Errorf("MCP build_ended details = %+v, want buildStatus=failed and status 3", mcpEvents)
 	}
 }
@@ -455,9 +459,9 @@ func TestTerminalEventStatusReadsAsRendersOnBothReads(t *testing.T) {
 	if res.Code != http.StatusOK || json.Unmarshal(res.Body.Bytes(), &list) != nil || len(list) != len(cases) {
 		t.Fatalf("REST list-events: %d %s", res.Code, res.Body.String())
 	}
-	mcpList := callListServiceEvents(t, srv, map[string]any{"serviceId": "web", "type": types, "startTime": "2026-12-25T00:00:00Z"})
+	mcpList := callListEvents(t, srv, map[string]any{"serviceId": "web", "eventTypes": strings.Split(types, ","), "startTime": "2026-12-25T00:00:00Z"})
 	if len(mcpList) != len(cases) {
-		t.Fatalf("MCP list_service_events = %d events, want %d", len(mcpList), len(cases))
+		t.Fatalf("MCP list_events = %d events, want %d", len(mcpList), len(cases))
 	}
 	for i, item := range list {
 		check("REST list-events", i, item.Event)
@@ -467,7 +471,7 @@ func TestTerminalEventStatusReadsAsRendersOnBothReads(t *testing.T) {
 			t.Fatalf("REST retrieve-event[%d]: %d %s", i, one.Code, one.Body.String())
 		}
 		check("REST retrieve-event", i, got)
-		check("MCP list_service_events", i, mcpList[i].Event)
+		check("MCP list_events", i, mcpList[i])
 		check("MCP get_service_event", i, callGetServiceEvent(t, srv, item.Event.ID))
 	}
 }
@@ -478,7 +482,7 @@ func TestTerminalEventStatusReadsAsRendersOnBothReads(t *testing.T) {
 // deployCommandExecutionId as "" whatever the outcome, the same on
 // list-events and retrieve-event (read live 2026-12-26,
 // docs/render-artifacts/service-events.md). bex sends that on REST's two
-// reads and MCP's list_events, list_service_events and get_service_event, its
+// reads and MCP's list_events and get_service_event, its
 // run id the deploy's re-kinded. GraphQL's deployId keeps the deploy the
 // dashboard links to, and its deployCommandExecutionId reads as REST's.
 // serverWith checks each REST answer against the pinned members, which
@@ -529,9 +533,8 @@ func TestPreDeployEventsNameTheirRunAsRendersOnBothReads(t *testing.T) {
 	}
 	cs := mcpSessionAs(t, srv, "user-x")
 	mcpList, _ := callRenderEvents(t, cs, map[string]any{"serviceId": "web", "eventTypes": strings.Split(types, ","), "startTime": since})
-	mcpAlias := callListServiceEvents(t, srv, map[string]any{"serviceId": "web", "type": types, "startTime": since})
-	if len(mcpList) != len(wants) || len(mcpAlias) != len(wants) {
-		t.Fatalf("MCP list_events = %d events, list_service_events = %d, want %d", len(mcpList), len(mcpAlias), len(wants))
+	if len(mcpList) != len(wants) {
+		t.Fatalf("MCP list_events = %d events, want %d", len(mcpList), len(wants))
 	}
 	for i, item := range list {
 		check("REST list-events", i, item.Event)
@@ -542,7 +545,6 @@ func TestPreDeployEventsNameTheirRunAsRendersOnBothReads(t *testing.T) {
 		}
 		check("REST retrieve-event", i, got)
 		check("MCP list_events", i, mcpList[i])
-		check("MCP list_service_events", i, mcpAlias[i].Event)
 		check("MCP get_service_event", i, callGetServiceEvent(t, srv, item.Event.ID))
 	}
 
@@ -620,15 +622,15 @@ func TestFailedDeployDetailsAcrossSurfaces(t *testing.T) {
 		}
 	}
 
-	mcpEvents := callListServiceEvents(t, srv, map[string]any{"serviceId": "web", "startTime": "2026-07-01T00:00:00Z"})
+	mcpEvents := callListEvents(t, srv, map[string]any{"serviceId": "web", "startTime": "2026-07-01T00:00:00Z"})
 	if len(mcpEvents) != 5 {
-		t.Fatalf("MCP list_service_events = %d events, want 5", len(mcpEvents))
+		t.Fatalf("MCP list_events = %d events, want 5", len(mcpEvents))
 	}
 	for _, m := range mcpEvents {
-		w := want[m.Event.Details["deployId"].(string)]
+		w := want[m.Details["deployId"].(string)]
 		for k, v := range w {
-			if m.Event.Details[k] != v {
-				t.Errorf("MCP %s details[%q] = %v, want %v", m.Event.Details["deployId"], k, m.Event.Details[k], v)
+			if m.Details[k] != v {
+				t.Errorf("MCP %s details[%q] = %v, want %v", m.Details["deployId"], k, m.Details[k], v)
 			}
 		}
 	}
@@ -669,9 +671,9 @@ func TestEventsNeverCarryValues(t *testing.T) {
 	if strings.Contains(string(gqlRaw), plantedSecret) {
 		t.Errorf("GraphQL serviceEvents leaked a value:\n%s", gqlRaw)
 	}
-	mcpRaw, _ := json.Marshal(callListServiceEvents(t, srv, map[string]any{"serviceId": "web", "startTime": "2026-07-01T00:00:00Z"}))
+	mcpRaw, _ := json.Marshal(callListEvents(t, srv, map[string]any{"serviceId": "web", "startTime": "2026-07-01T00:00:00Z"}))
 	if strings.Contains(string(mcpRaw), plantedSecret) {
-		t.Errorf("MCP list_service_events leaked a value:\n%s", mcpRaw)
+		t.Errorf("MCP list_events leaked a value:\n%s", mcpRaw)
 	}
 }
 
@@ -817,14 +819,12 @@ func TestEventsWindowAndPaging(t *testing.T) {
 	}
 }
 
-// callListServiceEvents drives the MCP tool over an in-memory transport — the
-// third surface, exercised as a client would.
-func callListServiceEvents(t *testing.T, srv *Server, args map[string]any) []restEvent {
+// callListEvents drives MCP list_events over an in-memory transport — the
+// third surface, exercised as a client would — and answers its page.
+func callListEvents(t *testing.T, srv *Server, args map[string]any) []wireEvent {
 	t.Helper()
-	out := callTool[struct {
-		Events []restEvent `json:"events"`
-	}](t, mcpSessionAs(t, srv, "user-x"), "list_service_events", args)
-	return out.Events
+	page, _ := callRenderEvents(t, mcpSessionAs(t, srv, "user-x"), args)
+	return page
 }
 
 func callGetServiceEvent(t *testing.T, srv *Server, eventID string) wireEvent {
@@ -887,17 +887,17 @@ func TestServiceEventSurfaceCarriesDiskAndBexNamedTypes(t *testing.T) {
 		t.Fatalf("GraphQL serviceEvents = %v, want %d events", gqlData["serviceEvents"], len(wantTypes))
 	}
 
-	mcpEvents := callListServiceEvents(t, srv, map[string]any{"serviceId": "web", "startTime": "2026-08-01T00:00:00Z"})
+	mcpEvents := callListEvents(t, srv, map[string]any{"serviceId": "web", "startTime": "2026-08-01T00:00:00Z"})
 	if len(mcpEvents) != len(wantTypes) {
-		t.Fatalf("MCP list_service_events = %d events, want %d", len(mcpEvents), len(wantTypes))
+		t.Fatalf("MCP list_events = %d events, want %d", len(mcpEvents), len(wantTypes))
 	}
 	for i, r := range rest {
 		g := gqlList[i].(map[string]any)
 		if r.Event.Type != g["type"] || r.Event.ID != g["id"] {
 			t.Errorf("event %d diverges REST vs GraphQL: %+v vs %+v", i, r.Event, g)
 		}
-		if m := mcpEvents[i]; r.Event.Type != m.Event.Type || r.Event.ID != m.Event.ID {
-			t.Errorf("event %d diverges REST vs MCP: %+v vs %+v", i, r.Event, m.Event)
+		if m := mcpEvents[i]; r.Event.Type != m.Type || r.Event.ID != m.ID {
+			t.Errorf("event %d diverges REST vs MCP: %+v vs %+v", i, r.Event, m)
 		}
 	}
 
@@ -911,7 +911,7 @@ func TestServiceEventSurfaceCarriesDiskAndBexNamedTypes(t *testing.T) {
 	if d := gqlList[1].(map[string]any)["details"].(map[string]any); d["diskId"] != "dsk-0123456789abcdefghij" || d["sizeGB"] != float64(10) {
 		t.Errorf("GraphQL disk_created details = %+v, want the REST diskId and sizeGB", d)
 	}
-	if d := mcpEvents[1].Event.Details; d["diskId"] != "dsk-0123456789abcdefghij" || d["sizeGB"] != float64(10) {
+	if d := mcpEvents[1].Details; d["diskId"] != "dsk-0123456789abcdefghij" || d["sizeGB"] != float64(10) {
 		t.Errorf("MCP disk_created details = %+v, want the REST diskId and sizeGB", d)
 	}
 	checkRestore := func(surface string, details map[string]any, serviceID string, legacy bool) {
@@ -938,7 +938,7 @@ func TestServiceEventSurfaceCarriesDiskAndBexNamedTypes(t *testing.T) {
 		listed := rest[i].Event
 		legacy := i == 4
 		checkRestore("REST list", listed.Details, listed.ServiceID, legacy)
-		checkRestore("MCP list", mcpEvents[i].Event.Details, listed.ServiceID, legacy)
+		checkRestore("MCP list", mcpEvents[i].Details, listed.ServiceID, legacy)
 		checkRestore("GraphQL list", gqlList[i].(map[string]any)["details"].(map[string]any), listed.ServiceID, legacy)
 
 		res := do(t, h, "GET", "/v1/events/"+listed.ID, testToken, "")
@@ -1068,16 +1068,16 @@ func TestServiceMovedEventCarriesPlacementDetails(t *testing.T) {
 		t.Errorf("GraphQL unassign details = %v, want from side only (absent = null)", gqlUnassign)
 	}
 
-	mcpEvents := callListServiceEvents(t, srv, map[string]any{"serviceId": "web", "startTime": "2026-08-01T00:00:00Z"})
+	mcpEvents := callListEvents(t, srv, map[string]any{"serviceId": "web", "startTime": "2026-08-01T00:00:00Z"})
 	if len(mcpEvents) != 2 {
-		t.Fatalf("MCP list_service_events = %d events, want 2", len(mcpEvents))
+		t.Fatalf("MCP list_events = %d events, want 2", len(mcpEvents))
 	}
 	for i, r := range rest {
 		m := mcpEvents[i]
-		if m.Event.ID != r.Event.ID || m.Event.Type != r.Event.Type ||
-			m.Event.Details["projectFrom"] != r.Event.Details["projectFrom"] ||
-			m.Event.Details["environmentTo"] != r.Event.Details["environmentTo"] {
-			t.Errorf("event %d diverges REST vs MCP: %+v vs %+v", i, r.Event, m.Event)
+		if m.ID != r.Event.ID || m.Type != r.Event.Type ||
+			m.Details["projectFrom"] != r.Event.Details["projectFrom"] ||
+			m.Details["environmentTo"] != r.Event.Details["environmentTo"] {
+			t.Errorf("event %d diverges REST vs MCP: %+v vs %+v", i, r.Event, m)
 		}
 	}
 }

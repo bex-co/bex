@@ -83,15 +83,15 @@ func TestGraphQLResolversRoundTrip(t *testing.T) {
 	res := graphql.Do(graphql.Params{
 		Schema:        schema,
 		Context:       context.Background(),
-		RequestString: `{ gitConnection { connected accountLogin installUrl } repos { fullName private } repoRuntimeDetection(repo: "https://github.com/octo/app", branch: "main", rootDir: "cmd/api") { runtime matchedManifest } }`,
+		RequestString: `{ gitConnections { connected accountLogin installUrl } repos { fullName private } repoRuntimeDetection(repo: "https://github.com/octo/app", branch: "main", rootDir: "cmd/api") { runtime matchedManifest } }`,
 	})
 	if len(res.Errors) != 0 {
 		t.Fatalf("graphql errors: %v", res.Errors)
 	}
 	data := res.Data.(map[string]any)
-	conn := data["gitConnection"].(map[string]any)
-	if conn["connected"] != true || conn["accountLogin"] != "octo" {
-		t.Errorf("gitConnection = %v", conn)
+	conns := data["gitConnections"].([]any)
+	if len(conns) != 1 || conns[0].(map[string]any)["connected"] != true || conns[0].(map[string]any)["accountLogin"] != "octo" {
+		t.Errorf("gitConnections = %v", conns)
 	}
 	repos := data["repos"].([]any)
 	if len(repos) != 1 || repos[0].(map[string]any)["private"] != true {
@@ -145,13 +145,13 @@ func TestGraphQLResolverErrorReturnsNullData(t *testing.T) {
 	res := graphql.Do(graphql.Params{
 		Schema:        schema,
 		Context:       context.Background(),
-		RequestString: `{ gitConnection { connected accountLogin installUrl } }`,
+		RequestString: `{ gitConnections { connected accountLogin installUrl } }`,
 	})
 	if len(res.Errors) != 1 {
 		t.Fatalf("graphql errors = %v, want one unavailable error", res.Errors)
 	}
 	data := res.Data.(map[string]any)
-	if data["gitConnection"] != nil {
-		t.Errorf("gitConnection = %#v, want null when its root resolver fails", data["gitConnection"])
+	if data["gitConnections"] != nil {
+		t.Errorf("gitConnections = %#v, want null when its root resolver fails", data["gitConnections"])
 	}
 }

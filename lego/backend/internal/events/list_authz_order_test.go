@@ -38,9 +38,8 @@ import (
 // tells an unauthorized caller which argument was wrong. An authorized caller
 // still reads each argument's 400. The list_events tool and the
 // databaseEvents field parsed their bounds first; the service feed's REST and
-// GraphQL adapters and the legacy MCP alias judged nothing until FilterOf
-// began refusing what REST's gate refuses (w2/m1008), and now authorize first
-// through listWith.
+// GraphQL adapters judged nothing until FilterOf began refusing what REST's
+// gate refuses (w2/m1008), and now authorize first through listWith.
 
 // orderService is a service feed over one app "web" in workspace tea-a:
 // alice is its member, mallory is outside it.
@@ -152,7 +151,7 @@ func TestMCPListEventsAuthorizesBeforeJudgingTimeBounds(t *testing.T) {
 }
 
 // TestServiceEventsAuthorizeBeforeJudgingArguments is the invariant through
-// REST, GraphQL serviceEvents and the list_service_events alias: a caller
+// REST, GraphQL serviceEvents and MCP list_events: a caller
 // outside the workspace naming a bad bound, type or limit reads the authz
 // refusal, and a member reads the argument's 400.
 func TestServiceEventsAuthorizeBeforeJudgingArguments(t *testing.T) {
@@ -202,7 +201,8 @@ func TestServiceEventsAuthorizeBeforeJudgingArguments(t *testing.T) {
 		t.Errorf("authorized GET events = %d, want 200", code)
 	}
 
-	// The alias, denied through the checker as list_events is above.
+	// MCP, denied through the checker as in the test above, with each bad
+	// argument in list_events' own spelling.
 	denied := deniedOrderService()
 	server := mcp.NewServer(&mcp.Implementation{Name: "events", Version: "0"}, nil)
 	denied.RegisterMCP(server)
@@ -216,14 +216,14 @@ func TestServiceEventsAuthorizeBeforeJudgingArguments(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = cs.Close() })
-	for _, args := range []map[string]any{{"startTime": "yesterday"}, {"type": "not_a_type"}, {"limit": -1}} {
+	for _, args := range []map[string]any{{"startTime": "yesterday"}, {"eventTypes": []string{"not_a_type"}}, {"limit": -1}} {
 		args["serviceId"] = "web"
-		res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "list_service_events", Arguments: args})
+		res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "list_events", Arguments: args})
 		if err != nil || !res.IsError {
-			t.Fatalf("denied list_service_events(%v) = %+v, %v; want a refusal", args, res, err)
+			t.Fatalf("denied list_events(%v) = %+v, %v; want a refusal", args, res, err)
 		}
 		if text := res.Content[0].(*mcp.TextContent).Text; !strings.Contains(text, "forbidden") {
-			t.Errorf("denied list_service_events(%v) = %q, want forbidden, not the argument", args, text)
+			t.Errorf("denied list_events(%v) = %q, want forbidden, not the argument", args, text)
 		}
 	}
 }

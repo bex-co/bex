@@ -123,8 +123,8 @@ var judgesArgumentsFirst = map[string]string{}
 // counted. Reaching fewer fails: the sweep stopped reaching operations it
 // used to.
 const (
-	authorizeFirstSweptWrites = 747
-	authorizeFirstSweptReads  = 486
+	authorizeFirstSweptWrites = 745
+	authorizeFirstSweptReads  = 483
 )
 
 type answerKind int

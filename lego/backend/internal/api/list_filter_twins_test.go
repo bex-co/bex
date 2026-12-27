@@ -82,7 +82,7 @@ var listTwins = map[string]listTwin{
 		gqlFixed: map[string]any{"buildSourceId": "bds-1"}, mcpFixed: map[string]any{"buildSourceId": "bds-1"}},
 	"list-job": {graphql: "jobs", mcp: []string{"list_jobs"}, rest: "services/web/jobs",
 		gqlFixed: map[string]any{"serviceId": "web"}, mcpFixed: map[string]any{"serviceId": "web"}},
-	"list-events": {graphql: "serviceEvents", mcp: []string{"list_events", "list_service_events"}, rest: "services/web/events",
+	"list-events": {graphql: "serviceEvents", mcp: []string{"list_events"}, rest: "services/web/events",
 		gqlFixed: map[string]any{"serviceId": "web"}, mcpFixed: map[string]any{"serviceId": "web"}},
 	"list-owners":                  {graphql: "workspaces", mcp: []string{"list_workspaces"}, rest: "owners"},
 	"list-owner-audit-logs":        {graphql: "auditLogs", noMCP: noAuditMCP, rest: "owners/tea-a/audit-logs", gqlFixed: map[string]any{"ownerId": "tea-a"}},

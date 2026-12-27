@@ -26,7 +26,7 @@ import (
 )
 
 // mcp.go is the GitHub-connect MCP fragment: list_repos ("which repos can I
-// deploy?") and get_git_connection ("is GitHub connected, and if not how does
+// deploy?") and list_git_connections ("is GitHub connected, and if not how does
 // the human connect?").
 //
 // DELIBERATELY ABSENT, and not an oversight: connect, claim, and — since
@@ -72,15 +72,5 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, listConnectionsResult, error) {
 		conns, err := s.ListConnections(ctx, core.NamedWorkspace(ctx))
 		return nil, listConnectionsResult{Connections: conns}, err
-	})
-
-	mcputil.AddTool(srv, &mcp.Tool{
-		Name:  "get_git_connection",
-		Title: "Get Git connection (deprecated)",
-		Description: "DEPRECATED (use list_git_connections): report whether this workspace has connected GitHub, returning its oldest " +
-			"connection only. A 503 means the GitHub App is not configured on this bex deployment.",
-	}, func(ctx context.Context, _ *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, Connection, error) {
-		conn, err := s.GetConnection(ctx, core.NamedWorkspace(ctx))
-		return nil, conn, err
 	})
 }
