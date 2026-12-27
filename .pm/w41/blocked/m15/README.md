@@ -1,6 +1,6 @@
 # w41 · m15 — A tenant node that cannot pull through the image pull proxy at boot is replaced without a person
 
-**Worker:** worker41 **Goal:** a new tenant node whose containerd cannot pull through `bex-image-pull-proxy` reports it on its own Node, and Cluster API replaces it within minutes, while a fault that hits many nodes at once replaces at most two. **Status:** blocked (t001 to t007 done; t008 waits for a tenant node created after the template changed, `date gate: 2026-12-27`)
+**Worker:** worker41 **Goal:** a new tenant node whose containerd cannot pull through `bex-image-pull-proxy` reports it on its own Node, and Cluster API replaces it within minutes, while a fault that hits many nodes at once replaces at most two. **Status:** blocked (t001 to t007 done; t008 waits for a tenant node created after the template changed, `date gate: 2026-12-28`)
 
 ## Tasks (in order)
 
@@ -48,3 +48,8 @@ Total: **9 tasks, about 6h**.
 - **Shipped:** `d291dab52a` (w41/m15/t001 to w41/m15/t007), applied to production by app-cluster run 51900722810. The checks are live and remediated nothing; no node carries the condition yet, since every tenant node predates the template.
 - **Gate:** `date gate: 2026-12-27`. Then w41/m15/t008 reads `BexImagePullReady` on the first tenant node created after 2026-12-26T05:07Z (the autoscaler adds one every day or two: tenant Machines were created on 12-18, 12-20, 12-22, 12-24 and 12-25) and checks no Machine was remediated for it, and w41/m15/t009 closes. No tenant node yet: park again a day later.
 
+## Gate cleared, parked again (2026-12-27)
+
+- **Affected:** w41/m15/t008, w41/m15/t009. **Source:** verified evidence (`/pm unblock` after `date gate: 2026-12-27` passed), read-only on production at 2026-12-27T00:05Z.
+- **Finding:** no tenant node has been created since 2026-12-26T05:07Z. The newest tenant Machine is still `bex-tenant-0-gk6gs-pcpn2` (2026-12-25T20:18:18Z); every pool's MachineDeployment is at its replica count (`bex-tenant-0` 8, `-burst` 2, `-lg` 1, `-xl` 2, `-xxl` 0) with no Machine provisioning. Nothing was remediated: every tenant joined check reports all its Machines healthy, no Machine is newer than the push, and `bex-capi` has no `MachineMarkedUnhealthy` event. No node carries `BexImagePullReady`, and the four tenant templates still carry the probe.
+- **Remaining gate:** `date gate: 2026-12-28`, then the same next step: w41/m15/t008 reads `BexImagePullReady` (`True`, `PulledThroughProxy`) and the activator's journal on the first tenant node created after 2026-12-26T05:07Z and checks no Machine was remediated for it, and w41/m15/t009 closes. With no new tenant node yet, park again a day later.
