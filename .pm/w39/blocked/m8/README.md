@@ -1,6 +1,6 @@
 # w39 · m8 — A search result is a link that shows where it lives, when it last changed and its status
 
-**Worker:** worker39 **Goal:** people can tell same-named resources apart in search and open several in new tabs. **Status:** todo (t001–t007 done)
+**Worker:** worker39 **Goal:** people can tell same-named resources apart in search and open several in new tabs. **Status:** blocked (t001–t007 done; t008 waits for production)
 
 ## Tasks (in order)
 
@@ -42,7 +42,7 @@ Render reads a row's status once when the row becomes visible, skips suspended r
 - The option is the link (`dashboard/src/common/components/dashboard-layout/search-result-item.tsx`), with no `onSelect` and `preload={false}`: hovering rows would run their routes' loaders. `Command` turns Enter into a click on the selected link.
 - The list hooks take `refresh`. `useWorkspacePlacement` also reads the projects, so a warm opening sends seven reads; with nothing cached `Projects` is an eighth.
 - A docs shortcut now leaves the search open, as Render's `_blank` shortcuts do.
-- The rows were read again in the bundle (entry `index-D8BgFBVb.js`; the chunk named below is gone, and its offsets hold in the entry). Every row of the table above holds. bex's differences are in [search-shortcuts.md](../../../docs/render-artifacts/search-shortcuts.md).
+- The rows were read again in the bundle (entry `index-D8BgFBVb.js`; the chunk named below is gone, and its offsets hold in the entry). Every row of the table above holds. bex's differences are in [search-shortcuts.md](../../../../docs/render-artifacts/search-shortcuts.md).
 - Checked in Chrome on Linux against the offline API, with 64 more services added to its answers: Ctrl-click, middle click and Ctrl-Enter open one new tab and keep the query and focus; Escape then returns focus to the Search button; a plain click and Enter add one history entry; a service suspended between two openings shows as Suspended; 35 seconds open sent the same requests as 35 seconds closed; nothing overflows at 390, 768, 800 and 1280px. The headings and "Show all 60 services" of w39/m7 draw and work.
 - Not checked: Cmd on a Mac. The code treats it as Ctrl, and the tests cover both.
 
@@ -58,7 +58,7 @@ Signed in as the QA user in workspace `bex`, press ⌘K.
 ## Source + Goal linkage
 
 - **Source:** `/pm-brainstorm one aspect of render parity for w39` (2026-12-24, item 2), filed by `/pm them to w39` the same day. An independent verifier re-checked it at `origin/main` `b18ecc03c1` against Render's public dashboard bundle (entry `index-D8BgFBVb.js`, chunk `index-C1TLYQNg.js`, read 2026-12-24 without signing in) and corrected it. Nobody watched a signed-in Render session; offsets below are into that chunk.
-- **Goal linkage:** [ADR008 § Render parity first](../../../docs/ADR008-vision.md#render-parity-first): the dashboard's search behaves as render.com's in every workspace.
+- **Goal linkage:** [ADR008 § Render parity first](../../../../docs/ADR008-vision.md#render-parity-first): the dashboard's search behaves as render.com's in every workspace.
 - **Expected outcome:** People open the right resource the first time, or several at once.
 - **Why now:** Fuzzy matching (w39/m7) returns more similar names, which makes telling them apart matter more.
 - **Render parity:** Included. Dashboard only; no REST, GraphQL or MCP change is expected.
