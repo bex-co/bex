@@ -1765,6 +1765,7 @@ func (s *Service) CreateBlueprint(ctx context.Context, ownerID string, req Creat
 		return BlueprintView{}, blueprintCreateFetchError(err, req.Repo)
 	}
 	req.Path = discoveredPath
+	ctx = withGitFile(ctx)
 
 	// A create is a new Blueprint, whatever else tracks this file (w8/m153;
 	// Render: "You can create multiple Blueprints from a single YAML file").
@@ -2461,6 +2462,7 @@ func (s *Service) runSync(ctx context.Context, b store.Blueprint, bexYAML, confi
 			}
 			commitSHA, manifest = sha, contents
 		}
+		ctx = withGitFile(ctx)
 	} else {
 		if reviewed != nil {
 			return SyncBlueprintResult{}, fmt.Errorf("%w: reviewed commitId requires a Git-backed blueprint", core.ErrBadRequest)

@@ -611,8 +611,9 @@ var apiActions = []apiAction{
 	// (preflightBlueprintEnv, w34-routine/083); core.KeyPostgresCredentials or
 	// core.KeyKeyValueConnection, with the datastore's can_view_sensitive and, in a
 	// protected environment, the Admin role, when it wires a fromDatabase or Key Value
-	// fromService reference to a datastore the Blueprint does not manage
-	// (requireReadableDatastoreRefs, w33/m976); core.KeyServicesEnv when it copies a
+	// fromService reference to a datastore the Blueprint does not manage, or, in a
+	// file the caller supplies, to one it manages from a service that does not read
+	// it yet (requireReadableDatastoreRefs, w33/m976); core.KeyServicesEnv when it copies a
 	// variable of an existing service (fromService.envVarKey,
 	// requireReadableCopies, w4/m742). A push's auto-sync has no key and is held
 	// to what its Blueprint manages or uses (apps.Service.requireStackReach).

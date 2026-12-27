@@ -479,7 +479,7 @@ func (r *stackReach) requireLinkableGroups(ctx context.Context) error {
 			if environmentID == "" {
 				continue
 			}
-			live, err := r.live(ctx, svc)
+			live, err := r.snap.live(ctx, svc)
 			if err != nil {
 				return err
 			}
@@ -499,13 +499,28 @@ func (r *stackReach) requireLinkableGroups(ctx context.Context) error {
 
 // live is the service or build source svc declares, nil when the workspace has
 // none by its name.
-func (r *stackReach) live(ctx context.Context, svc parsedService) (*appv1alpha1.App, error) {
+func (snap *workspaceSnapshot) live(ctx context.Context, svc parsedService) (*appv1alpha1.App, error) {
 	if source := svc.req.buildSource; source != nil {
-		carriers, err := r.snap.buildSources(ctx)
+		carriers, err := snap.buildSources(ctx)
 		return carriers[source.name], err
 	}
-	services, err := r.snap.services(ctx)
+	services, err := snap.services(ctx)
 	return services[svc.req.Name], err
+}
+
+// gitFileKey marks an apply of the file its Blueprint's Git source holds.
+type gitFileKey struct{}
+
+// withGitFile marks ctx's apply as one of the file read from its Blueprint's
+// Git source, at the branch tip or a reviewed commit. Every other file (a
+// sync's bexYaml, a deploy's, a stored one) is the caller's own.
+func withGitFile(ctx context.Context) context.Context {
+	return context.WithValue(ctx, gitFileKey{}, true)
+}
+
+func gitFile(ctx context.Context) bool {
+	fromGit, _ := ctx.Value(gitFileKey{}).(bool)
+	return fromGit
 }
 
 func (r *stackReach) database(ctx context.Context, name string) (*appv1alpha1.Database, error) {

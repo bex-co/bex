@@ -2696,55 +2696,80 @@ func (s *Service) resolveExistingBlueprintReferences(ctx context.Context, st par
 //
 // A datastore blueprintID manages keeps its references, or every scoped-key
 // re-sync of a web service beside its database would break; one the apply
-// creates is the caller's own. A Blueprint's own Git-triggered sync has no
-// caller to ask: requireStackReach holds it to what the Blueprint manages or
-// already uses. Validation does not run this check: it is a can_view verb, and
-// fromGroup's check is left to the apply too (ADR024).
+// creates is the caller's own. The file in the Blueprint's Git source keeps
+// all of them, as Render's Blueprint exception has it (withGitFile). A file
+// the caller supplies keeps only the ones its services and build sources
+// already hold (readsAnew): a new reader is asked as for any other datastore.
+// A Blueprint's own Git-triggered sync has no caller to ask: requireStackReach
+// holds it to what the Blueprint manages or already uses. Validation does not
+// run this check: it is a can_view verb, and fromGroup's check is left to the
+// apply too (ADR024).
 func (s *Service) requireReadableDatastoreRefs(ctx context.Context, st parsedStack, blueprintID string, snap *workspaceSnapshot) error {
-	databaseNames, keyValueNames := map[string]bool{}, map[string]bool{}
+	databaseReaders, keyValueReaders := map[string][]datastoreReader{}, map[string][]datastoreReader{}
 	for _, service := range st.envDeclarations() {
 		for _, ref := range service.databaseRefs {
 			if ref.FromDatabase != nil {
-				databaseNames[ref.FromDatabase.Name] = true
+				databaseReaders[ref.FromDatabase.Name] = append(databaseReaders[ref.FromDatabase.Name], datastoreReader{service, dbPropertyKey[ref.FromDatabase.Property]})
 			}
 		}
 		for _, ref := range service.kvRefs {
 			if ref.FromService != nil {
-				keyValueNames[ref.FromService.Name] = true
+				keyValueReaders[ref.FromService.Name] = append(keyValueReaders[ref.FromService.Name], datastoreReader{service, kvPropertyKey[ref.FromService.Property]})
 			}
 		}
 	}
 	tenantID, scoped := s.Tenant(ctx)
 	var reads []datastoreRead
-	if len(databaseNames) > 0 {
+	if len(databaseReaders) > 0 {
 		databases, err := snap.databases(ctx)
 		if err != nil {
 			return err
 		}
-		for _, name := range slices.Sorted(maps.Keys(databaseNames)) {
+		for _, name := range slices.Sorted(maps.Keys(databaseReaders)) {
 			if d, _ := uniqueDatabaseByDisplayName(databases.Items, scoped, tenantID, name); d != nil {
 				reads = append(reads, datastoreRead{kind: store.BlueprintClaimDatabase, name: name, labels: d.Labels, action: core.KeyPostgresCredentials,
+					readers: databaseReaders[name],
+					secret: func(secret string) bool {
+						id, ok := appv1alpha1.DatabaseIDFromSecretName(secret)
+						return ok && id == d.Name
+					},
 					authorize: func(relation string) error { return s.AuthorizeDatabaseFresh(ctx, relation, d) }})
 			}
 		}
 	}
-	if len(keyValueNames) > 0 {
+	if len(keyValueReaders) > 0 {
 		keyValues, err := snap.keyValues(ctx)
 		if err != nil {
 			return err
 		}
-		for _, name := range slices.Sorted(maps.Keys(keyValueNames)) {
+		for _, name := range slices.Sorted(maps.Keys(keyValueReaders)) {
 			if kv, _ := uniqueKeyValueByDisplayName(keyValues.Items, scoped, tenantID, name); kv != nil {
 				reads = append(reads, datastoreRead{kind: store.BlueprintClaimKeyValue, name: name, labels: kv.Labels, action: core.KeyKeyValueConnection,
+					readers:   keyValueReaders[name],
+					secret:    func(secret string) bool { return secret == kv.Name }, // a Key Value's Secret has its name
 					authorize: func(relation string) error { return s.AuthorizeKeyValueFresh(ctx, relation, kv) }})
 			}
 		}
 	}
 	if blueprintID != "" && len(reads) > 0 {
 		owners, _ := snap.claimOwners(ctx) // unread, the CR labels decide
-		reads = slices.DeleteFunc(reads, func(r datastoreRead) bool {
-			return blueprintResourceOwner(owners, r.kind, r.name, r.labels[core.LabelBlueprint]) == blueprintID
-		})
+		asked := reads[:0]
+		for _, r := range reads {
+			if blueprintResourceOwner(owners, r.kind, r.name, r.labels[core.LabelBlueprint]) == blueprintID {
+				if gitFile(ctx) {
+					continue
+				}
+				anew, err := r.readsAnew(ctx, snap)
+				if err != nil {
+					return err
+				}
+				if !anew {
+					continue
+				}
+			}
+			asked = append(asked, r)
+		}
+		reads = asked
 	}
 	var actions []core.KeyAction
 	for _, r := range reads {
@@ -2771,14 +2796,51 @@ func (s *Service) requireReadableDatastoreRefs(ctx context.Context, st parsedSta
 }
 
 // datastoreRead is one existing Postgres or Key Value an apply would wire:
-// its claim key, labels, the key action that reads its connection, and its
-// own uncached relation check.
+// its claim key, labels, the key action that reads its connection, the
+// services and build sources of the file that wire it, which of a Secret's
+// names are its own, and its own uncached relation check.
 type datastoreRead struct {
 	kind      store.BlueprintClaimKind
 	name      string
 	labels    map[string]string
 	action    core.KeyAction
+	readers   []datastoreReader
+	secret    func(name string) bool
 	authorize func(relation string) error
+}
+
+// datastoreReader is a service or build source of the file that wires a
+// datastore, and the key of its connection Secret that it reads.
+type datastoreReader struct {
+	svc parsedService
+	key string
+}
+
+// readsAnew reports whether a reader of r wires more of it than the live
+// service or build source of its name holds: a service that holds r's
+// connection string or password keeps every reference to r, one that holds
+// only its address keeps the address, and one that holds none of it, or does
+// not exist yet, keeps nothing. The file is no evidence of what is held.
+func (r datastoreRead) readsAnew(ctx context.Context, snap *workspaceSnapshot) (bool, error) {
+	for _, reader := range r.readers {
+		live, err := snap.live(ctx, reader.svc)
+		if err != nil {
+			return false, err
+		}
+		var holds, credential bool
+		if live != nil {
+			for _, e := range live.Spec.Env {
+				if e.ValueFrom != nil && e.ValueFrom.SecretKeyRef != nil && r.secret(e.ValueFrom.SecretKeyRef.Name) {
+					holds = true
+					credential = credential || credentialSecretKeys[e.ValueFrom.SecretKeyRef.Key]
+				}
+			}
+		}
+		if !credential && (!holds || credentialSecretKeys[reader.key]) {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // undeclaredBlueprintRefs collects the database and Key Value display names the

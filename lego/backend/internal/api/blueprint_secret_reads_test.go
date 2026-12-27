@@ -302,6 +302,53 @@ func TestBlueprintApplyWiresAnUnmanagedDatastoreOnlyWithItsCredentialGrant(t *te
 	}
 }
 
+// A file a key supplies to a sync wires a datastore its Blueprint manages into
+// a service that does not read it yet only with the key's credential read, on
+// every sync surface; the services that already read it keep reading it.
+func TestAnInlineSyncWiresAManagedDatastoreIntoANewReaderOnlyWithItsCredentialGrant(t *testing.T) {
+	const wiring = "      - key: DB_URL\n        fromDatabase:\n          name: ext-db\n          property: connectionString\n"
+	srv, grants, cl, bpID := newBlueprintSecretReadsServer(t, secretBlueprintManifest+wiring)
+	var list appv1alpha1.DatabaseList
+	var apps appv1alpha1.AppList
+	if err := cl.List(context.Background(), &list); err != nil || len(list.Items) != 1 {
+		t.Fatalf("databases = %d, %v", len(list.Items), err)
+	}
+	if err := cl.List(context.Background(), &apps); err != nil || len(apps.Items) != 1 {
+		t.Fatalf("services = %d, %v", len(apps.Items), err)
+	}
+	database, hello := list.Items[0], apps.Items[0]
+	database.Labels[core.LabelBlueprint] = ids.BlueprintStorageID(bpID)
+	hello.Spec.Env = append(hello.Spec.Env, appv1alpha1.EnvVar{Name: "DB_URL", ValueFrom: &appv1alpha1.EnvVarSource{
+		SecretKeyRef: &appv1alpha1.SecretKeySelector{Name: appv1alpha1.ApplicationSecretName(database.Name), Key: "uri"}}})
+	for _, obj := range []client.Object{&database, &hello} {
+		if err := cl.Update(context.Background(), obj); err != nil {
+			t.Fatal(err)
+		}
+	}
+	applyOnly := keyOf("key-apply-no-credentials")
+	grants.set(applyOnly.Subject, grantOf(blueprintApplyGrants...))
+	want := []string{string(core.KeyPostgresCredentials)}
+
+	manifest := secretBlueprintManifest + wiring +
+		"  - type: web\n    name: report\n    runtime: image\n    image:\n      url: nginx:1.27\n    plan: starter\n    envVars:\n" + wiring
+	yaml := string(mustJSON(t, manifest))
+	if st, b := restAs(t, srv, applyOnly, http.MethodPost, "/v1/blueprints/"+bpID+"/sync", `{"bexYaml":`+yaml+`}`); !grantRefused(st, b) || !slices.Equal(restRequiredGrants(b), want) {
+		t.Errorf("REST sync = %d %v, want 403 naming %v", st, b, want)
+	}
+	if out := graphqlDo(t, srv, applyOnly, `mutation { syncBlueprint(id: "`+bpID+`", bexYaml: `+yaml+`) { blueprint { id } } }`); graphqlCode(out) != core.KeyPermissionDeniedCode || !slices.Equal(graphqlRequiredGrants(out), want) {
+		t.Errorf("GQL syncBlueprint = %v, want %s naming %v", out, core.KeyPermissionDeniedCode, want)
+	}
+	if res := mcpCall(t, srv, applyOnly, "sync_blueprint", map[string]any{"id": bpID, "bexYaml": manifest}); !res.IsError || !strings.Contains(mcpText(res), core.KeyActionName(core.KeyPostgresCredentials)) {
+		t.Errorf("MCP sync_blueprint = %v %q, want a refusal naming %q", res.IsError, mcpText(res), core.KeyActionName(core.KeyPostgresCredentials))
+	}
+	if err := cl.List(context.Background(), &apps); err != nil || len(apps.Items) != 1 {
+		t.Fatalf("the refused syncs left %d services (%v), want hello alone", len(apps.Items), err)
+	}
+	if st, b := restAs(t, srv, applyOnly, http.MethodPost, "/v1/blueprints/"+bpID+"/sync", `{"bexYaml":`+string(mustJSON(t, secretBlueprintManifest+wiring))+`}`); st != http.StatusCreated && st != http.StatusOK {
+		t.Fatalf("REST sync of the service that reads it = %d %v, want it applied", st, b)
+	}
+}
+
 // A Blueprint that copies an existing service's variable needs the key's
 // services.env.view on every apply surface, however the file declares the
 // variable, and a refusal is made before anything is written: no service, no

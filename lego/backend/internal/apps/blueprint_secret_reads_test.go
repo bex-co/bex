@@ -230,12 +230,17 @@ services:
 
 func thiefExists(t *testing.T, cl client.Client) bool {
 	t.Helper()
+	return serviceExists(t, cl, "thief")
+}
+
+func serviceExists(t *testing.T, cl client.Client, name string) bool {
+	t.Helper()
 	var apps appv1alpha1.AppList
 	if err := cl.List(context.Background(), &apps); err != nil {
 		t.Fatal(err)
 	}
 	for _, a := range apps.Items {
-		if a.Labels[core.LabelServiceName] == "thief" || a.Name == "thief" || a.Spec.Subdomain == "thief" {
+		if a.Labels[core.LabelServiceName] == name || a.Name == name || a.Spec.Subdomain == name {
 			return true
 		}
 	}
@@ -364,6 +369,146 @@ services:
 			t.Fatalf("the refused create left Blueprint %+v", b)
 		}
 	}
+}
+
+// managedDatastoreStack is a Postgres and a Key Value whose connection strings
+// the service app reads, and whose address stats reads, followed by more.
+func managedDatastoreStack(more string) string {
+	return `databases:
+  - name: app-db
+    plan: free
+services:
+  - type: keyvalue
+    name: app-kv
+    plan: free
+    ipAllowList: []
+  - type: web
+    name: app
+    runtime: image
+    image:
+      url: nginx:1.27
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase:
+          name: app-db
+          property: connectionString
+      - key: CACHE_URL
+        fromService:
+          type: keyvalue
+          name: app-kv
+          property: connectionString
+  - type: worker
+    name: stats
+    runtime: image
+    image:
+      url: nginx:1.27
+    envVars:
+      - key: DATABASE_HOST
+        fromDatabase:
+          name: app-db
+          property: host
+` + more
+}
+
+// newReaderService is a service a managedDatastoreStack adds, reading envVar.
+func newReaderService(name, envVar string) string {
+	return "  - type: web\n    name: " + name + "\n    runtime: image\n    image:\n      url: nginx:1.27\n    envVars:\n" + envVar
+}
+
+const (
+	readsDatabaseURL = "      - key: REPORT_URL\n        fromDatabase:\n          name: app-db\n          property: connectionString\n"
+	readsKeyValueURL = "      - key: REPORT_URL\n        fromService:\n          type: keyvalue\n          name: app-kv\n          property: connectionString\n"
+)
+
+// A file the caller supplies (a sync's bexYaml) keeps the references the
+// Blueprint's services already hold to a datastore it manages, and asks for a
+// new one what wiring any datastore asks: in a protected environment the
+// Admin role, elsewhere the datastore's can_view_sensitive. A service that
+// holds only the address keeps the address. The Blueprint's own Git file
+// keeps every reference to what it manages, as Render's Blueprint exception
+// has it.
+func TestAnInlineBlueprintSyncWiresAManagedDatastoreOnlyWhereItIsRead(t *testing.T) {
+	stack := managedDatastoreStack("")
+	newBlueprint := func(t *testing.T) (*Service, string, func() string) {
+		t.Helper()
+		svc, st, ctx := newOnboardingService(t, stack)
+		created, err := svc.CreateBlueprint(ctx, "tea-a", CreateBlueprintRequest{Repo: "https://github.com/a/app", Branch: "main"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return svc, created.ID, func() string { return st.blueprints[ids.BlueprintStorageID(created.ID)].Manifest }
+	}
+	ctx := core.WithIdentity(context.Background(), core.Identity{Subject: "user-a", Method: "session"})
+	refusedInline := []struct{ name, file string }{
+		{"a new service reading the Postgres", managedDatastoreStack(newReaderService("report", readsDatabaseURL))},
+		{"a new service reading the Key Value", managedDatastoreStack(newReaderService("report", readsKeyValueURL))},
+		{"a service that reads the address taking the connection string", strings.Replace(stack,
+			"          property: host\n", "          property: host\n"+strings.Replace(readsDatabaseURL, "REPORT_URL", "DATABASE_URL", 1), 1)},
+	}
+
+	t.Run("a Developer, the datastores in a protected environment", func(t *testing.T) {
+		svc, id, stored := newBlueprint(t)
+		var databases appv1alpha1.DatabaseList
+		var keyValues appv1alpha1.KeyValueList
+		if err := svc.Client.List(ctx, &databases); err != nil || len(databases.Items) != 1 {
+			t.Fatalf("databases = %d, %v", len(databases.Items), err)
+		}
+		if err := svc.Client.List(ctx, &keyValues); err != nil || len(keyValues.Items) != 1 {
+			t.Fatalf("key values = %d, %v", len(keyValues.Items), err)
+		}
+		for _, obj := range []client.Object{&databases.Items[0], &keyValues.Items[0]} {
+			labels := obj.GetLabels()
+			labels[core.LabelEnvironment] = "env-production"
+			obj.SetLabels(labels)
+			if err := svc.Client.Update(ctx, obj); err != nil {
+				t.Fatal(err)
+			}
+		}
+		svc.EnvironmentProtection = fakeEnvProtection{"env-production": core.ProtectedStatusProtected}
+		svc.Authz = denyWorkspaceManage{}
+
+		if _, err := svc.SyncBlueprint(ctx, id, "tea-a", stack, "", nil); err != nil {
+			t.Fatalf("a Developer's bexYaml sync of what the services read = %v", err)
+		}
+		for _, tc := range refusedInline {
+			if _, err := svc.SyncBlueprint(ctx, id, "tea-a", tc.file, "", nil); !adminOnlyRefusal(err) {
+				t.Errorf("a Developer's bexYaml sync with %s = %v, want PROTECTED_ENVIRONMENT_ADMIN_REQUIRED", tc.name, err)
+			}
+		}
+		if serviceExists(t, svc.Client, "report") {
+			t.Fatal("a refused sync created its service")
+		}
+		if got := stored(); got != stack {
+			t.Fatalf("the refused syncs stored %q, want the file the Blueprint had", got)
+		}
+		svc.GitFetcher = fakeBlueprintFetcher{contents: refusedInline[0].file}
+		if _, err := svc.SyncBlueprint(ctx, id, "tea-a", "", "", nil); err != nil {
+			t.Fatalf("a Developer's sync of the Blueprint's Git file = %v", err)
+		}
+		if !serviceExists(t, svc.Client, "report") {
+			t.Fatal("the sync of the Git file did not create its service")
+		}
+	})
+
+	t.Run("a caller without can_view_sensitive", func(t *testing.T) {
+		svc, id, _ := newBlueprint(t)
+		svc.Authz = denyRelationChecker{deny: core.RelCanViewSensitive}
+		if _, err := svc.SyncBlueprint(ctx, id, "tea-a", stack, "", nil); err != nil {
+			t.Fatalf("a non-reader's bexYaml sync of what the services read = %v", err)
+		}
+		for _, tc := range refusedInline {
+			if _, err := svc.SyncBlueprint(ctx, id, "tea-a", tc.file, "", nil); !errors.Is(err, core.ErrForbidden) {
+				t.Errorf("a non-reader's bexYaml sync with %s = %v, want forbidden", tc.name, err)
+			}
+		}
+		if serviceExists(t, svc.Client, "report") {
+			t.Fatal("a refused sync created its service")
+		}
+		svc.Authz = nil
+		if _, err := svc.SyncBlueprint(ctx, id, "tea-a", refusedInline[0].file, "", nil); err != nil {
+			t.Fatalf("a reader's bexYaml sync with a new reader = %v", err)
+		}
+	})
 }
 
 // A sync refused for wiring a datastore the caller may not read leaves the
