@@ -179,6 +179,10 @@ var (
 	BuildSource = Kind{prefix: "bds", desc: "build source"}
 	// Build is one build of a build source: its carrier's deploy row, Rekind-ed.
 	Build = Kind{prefix: "bld", desc: "build source build"}
+	// DeployCommandExecution is a deploy's pre-deploy command run: Render's
+	// dce- deployCommandExecutionId on pre_deploy_started (read live, w37/m890).
+	// bex's run is its deploy's own, so the id is the deploy's, Rekind-ed.
+	DeployCommandExecution = Kind{prefix: "dce", desc: "pre-deploy command execution (derived)"}
 	// AgentSkill is a workspace skill for cloud agents (ADR099): a SKILL.md
 	// document every session of the workspace can use.
 	AgentSkill = Kind{prefix: "skl", desc: "workspace agent skill"}
@@ -215,7 +219,7 @@ var (
 // kinds lists every registered Kind; Kinds returns a copy. KindOf, New's
 // membership guard, and the guard test enumerate it, so it must include every
 // Kind declared above.
-var kinds = []Kind{Workspace, Service, CronJob, Postgres, KeyValue, Domain, EnvGroup, Deploy, Invite, Export, Audit, Owner, Event, CronRun, Notification, Project, RegistryCredential, Blueprint, Environment, Webhook, WebhookDelivery, WebhookReplayLease, GitWebhookDelivery, Job, Shell, SSHKey, SSHSession, BlueprintSync, BlueprintAutoSyncIntent, AgentSession, Disk, WorkspaceCreationAttempt, CLITelemetryEvent, SandboxExecution, GitClaimSelection, Sandbox, StaticRoute, StaticHeader, AgentModelRequest, AgentAttachment, ObjectBucket, ObjectAccessKey, ObjectMultipartUpload, BuildSource, Build, AgentSkill, AgentAutomation, SandboxGroup, SandboxBuild, SandboxSnapshot, SharedFilesystem, AgentQueuedMessage, AgentRepoEnvironmentBuild, AgentRetainedImage, Organization, SavedSearch, PostgresUpgradeRun, EgressAttackWindow}
+var kinds = []Kind{Workspace, Service, CronJob, Postgres, KeyValue, Domain, EnvGroup, Deploy, Invite, Export, Audit, Owner, Event, CronRun, Notification, Project, RegistryCredential, Blueprint, Environment, Webhook, WebhookDelivery, WebhookReplayLease, GitWebhookDelivery, Job, Shell, SSHKey, SSHSession, BlueprintSync, BlueprintAutoSyncIntent, AgentSession, Disk, WorkspaceCreationAttempt, CLITelemetryEvent, SandboxExecution, GitClaimSelection, Sandbox, StaticRoute, StaticHeader, AgentModelRequest, AgentAttachment, ObjectBucket, ObjectAccessKey, ObjectMultipartUpload, BuildSource, Build, DeployCommandExecution, AgentSkill, AgentAutomation, SandboxGroup, SandboxBuild, SandboxSnapshot, SharedFilesystem, AgentQueuedMessage, AgentRepoEnvironmentBuild, AgentRetainedImage, Organization, SavedSearch, PostgresUpgradeRun, EgressAttackWindow}
 
 // Kinds returns the registered id kinds (a copy — callers must not mutate it).
 func Kinds() []Kind { return append([]Kind(nil), kinds...) }

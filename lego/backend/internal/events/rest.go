@@ -80,9 +80,11 @@ type renderEvent struct {
 // Deploy detail enrichment (w1/m47): image, commit info, timing — populated for
 // deploy events to enable rich dashboard display without additional queries.
 type renderDetails struct {
-	DeployID        string `json:"deployId,omitempty"`
-	DeployStatus    string `json:"deployStatus,omitempty"`
-	PreDeployStatus string `json:"preDeployStatus,omitempty"` // bex extra (w1/m33): the deploy's pre-deploy step outcome
+	// DeployID is a pointer so pre_deploy_ended can send Render's empty
+	// deployId, which names no deploy (w37/057); nil omits it.
+	DeployID        *string `json:"deployId,omitempty"`
+	DeployStatus    string  `json:"deployStatus,omitempty"`
+	PreDeployStatus string  `json:"preDeployStatus,omitempty"` // bex extra (w1/m33): the deploy's pre-deploy step outcome
 	// FullDeployStatus is the deploy object's own status, present only when the
 	// deploy failed (w1/m138): Render's deployStatus collapses every failure
 	// kind to "failed". bex extra.
@@ -107,10 +109,11 @@ type renderDetails struct {
 	// deploy_ended, the build-source bld- id when the deploy shipped one; for
 	// artifact_fetch_failed, the build-source bld- id that could not be fetched.
 	BuildID string `json:"buildId,omitempty"`
-	// DeployCommandExecutionID is pre_deploy_started / pre_deploy_ended's
-	// execution id (w4/710): the deploy id, since bex's pre-deploy run is its
-	// deploy's own.
-	DeployCommandExecutionID string `json:"deployCommandExecutionId,omitempty"`
+	// DeployCommandExecutionID is Render's required deployCommandExecutionId
+	// on the pre-deploy pair (w4/710, w37/057): pre_deploy_started's dce- run
+	// id and pre_deploy_ended's "", as Render's events read live (w37/m890).
+	// nil omits it on every other type.
+	DeployCommandExecutionID *string `json:"deployCommandExecutionId,omitempty"`
 	// Trigger is a deploy's *renderTrigger (deploy_started,
 	// pipeline_minutes_exhausted), an edge-cache event's
 	// *renderEdgeCacheTrigger, or zero_downtime_redeploy_started's trigger
@@ -485,27 +488,28 @@ func stringStatus(status string) any {
 
 func toRenderEvent(e Event) renderEvent {
 	d := renderDetails{
-		DeployID:                 e.Details.DeployID,
-		DeployStatus:             e.Details.DeployStatus,
-		PreDeployStatus:          e.Details.PreDeployStatus,
-		FullDeployStatus:         e.Details.FullDeployStatus,
-		FailureReason:            e.Details.FailureReason,
-		CancelReason:             e.Details.CancelReason,
-		StallReason:              e.Details.StallReason,
-		BuildID:                  e.Details.BuildID,
-		DeployCommandExecutionID: e.Details.DeployCommandExecutionID,
-		Image:                    e.Details.Image,
-		CommitID:                 e.Details.CommitID,
-		CommitMessage:            e.Details.CommitMessage,
-		StartedAt:                formatTime(e.Details.StartedAt),
-		FinishedAt:               formatTime(e.Details.FinishedAt),
-		Actor:                    e.Details.Actor,
-		SuspendedByUser:          toRenderUser(e.Details.SuspendedByUser),
-		ResumedByUser:            toRenderUser(e.Details.ResumedByUser),
-		TriggeredByUser:          e.Details.TriggeredByUser,
-		User:                     toRenderUser(e.Details.User),
-		ReasonCode:               e.Details.ReasonCode,
-		InstanceID:               e.Details.InstanceID,
+		DeployStatus:     e.Details.DeployStatus,
+		PreDeployStatus:  e.Details.PreDeployStatus,
+		FullDeployStatus: e.Details.FullDeployStatus,
+		FailureReason:    e.Details.FailureReason,
+		CancelReason:     e.Details.CancelReason,
+		StallReason:      e.Details.StallReason,
+		BuildID:          e.Details.BuildID,
+		Image:            e.Details.Image,
+		CommitID:         e.Details.CommitID,
+		CommitMessage:    e.Details.CommitMessage,
+		StartedAt:        formatTime(e.Details.StartedAt),
+		FinishedAt:       formatTime(e.Details.FinishedAt),
+		Actor:            e.Details.Actor,
+		SuspendedByUser:  toRenderUser(e.Details.SuspendedByUser),
+		ResumedByUser:    toRenderUser(e.Details.ResumedByUser),
+		TriggeredByUser:  e.Details.TriggeredByUser,
+		User:             toRenderUser(e.Details.User),
+		ReasonCode:       e.Details.ReasonCode,
+		InstanceID:       e.Details.InstanceID,
+	}
+	if e.Details.DeployID != "" {
+		d.DeployID = new(e.Details.DeployID)
 	}
 	if t := e.Details.Trigger; t != nil {
 		d.Trigger = &renderTrigger{
@@ -565,7 +569,7 @@ func renderRunDetails(d *renderDetails, e *Event) {
 	case TypeArtifactFetchFailed:
 		d.BuildID = e.Details.BuildID
 		d.Message = cmp.Or(e.Details.Message, store.DefaultArtifactFetchFailedMessage)
-		d.Image, d.ReasonCode, d.DeployID = "", "", ""
+		d.Image, d.ReasonCode, d.DeployID = "", "", nil
 	case TypeJobRunEnded:
 		d.Status, d.JobID = stringStatus(e.Details.Status), e.Details.JobID
 		if reason := toFailureReason(e.Type, e.Details); reason != nil {
@@ -601,7 +605,12 @@ func renderRunDetails(d *renderDetails, e *Event) {
 		if d.ReasonCode == store.EventReasonOOMKilled {
 			d.ReasonCode = ""
 		}
+	case TypePreDeployStarted:
+		d.DeployCommandExecutionID = new(e.Details.DeployCommandExecutionID)
 	case TypePreDeployEnded:
+		// Render's pre_deploy_ended names neither its deploy nor its run:
+		// both keys are there, empty (read live, w37/m890).
+		d.DeployID, d.DeployCommandExecutionID = new(""), new("")
 		d.PreDeployStatus, d.Status = e.Details.Status, renderEndStatus(e.Type, e.Details.Status)
 		if e.Details.EndReason != nil {
 			d.Reason = e.Details.EndReason

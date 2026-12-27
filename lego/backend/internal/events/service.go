@@ -1203,9 +1203,10 @@ type Details struct {
 	// build source's build (empty otherwise); for artifact_fetch_failed, the
 	// build-source bld- id that could not be fetched.
 	BuildID string
-	// DeployCommandExecutionID is pre_deploy_started / pre_deploy_ended's
-	// execution id (w4/710): the deploy id, since bex's pre-deploy run is its
-	// deploy's own.
+	// DeployCommandExecutionID is pre_deploy_started's execution id: its
+	// deploy's id re-kinded as dce- (w37/057), since bex's pre-deploy run is
+	// its deploy's own. Empty on pre_deploy_ended, whose Render event names
+	// no run (read live, w37/m890).
 	DeployCommandExecutionID string
 	Message                  string
 	// render is the Render details REST and MCP send for the event's type. Only
@@ -2084,9 +2085,8 @@ func viewFact(ev *Event, r store.ServiceEventRow) {
 		// does on server_failed.
 		ev.Details.MemoryLimit = r.BuildMemoryLimit
 	case TypePreDeployStarted:
-		ev.Details.DeployCommandExecutionID = r.DeployID
+		ev.Details.DeployCommandExecutionID, _ = ids.Rekind(ids.DeployCommandExecution, r.DeployID)
 	case TypePreDeployEnded:
-		ev.Details.DeployCommandExecutionID = r.DeployID
 		ev.Details.EndReason = preDeployEndReason(r)
 	case TypePipelineMinutesExhausted:
 		// The build and trigger of the deploy whose build was refused

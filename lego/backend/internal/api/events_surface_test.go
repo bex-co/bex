@@ -468,6 +468,94 @@ func TestTerminalEventStatusReadsAsRendersOnBothReads(t *testing.T) {
 	}
 }
 
+// TestPreDeployEventsNameTheirRunAsRendersOnBothReads pins w37/057: Render's
+// pre_deploy_started names its deploy and a dce- run of its own, and its
+// pre_deploy_ended names neither, sending deployId and
+// deployCommandExecutionId as "" whatever the outcome, the same on
+// list-events and retrieve-event (read live 2026-12-26,
+// docs/render-artifacts/service-events.md). bex sends that on REST's two
+// reads and MCP's list_events, list_service_events and get_service_event, its
+// run id the deploy's re-kinded. GraphQL's deployId keeps the deploy the
+// dashboard links to, and its deployCommandExecutionId reads as REST's.
+// serverWith checks each REST answer against the pinned members, which
+// require both keys.
+func TestPreDeployEventsNameTheirRunAsRendersOnBothReads(t *testing.T) {
+	baseAt := time.Date(2026, 12, 26, 5, 0, 0, 0, time.UTC)
+	exit1 := int32(1)
+	type want struct{ typ, deployID, execID, gqlDeployID string }
+	var rows []store.ServiceEventRow
+	var wants []want
+	for i, ended := range []store.ServiceEventRow{
+		{FactStatus: store.EventStatusSucceeded},
+		{FactStatus: store.EventStatusFailed, PreDeployEnd: store.DeployEnd{ExitCode: &exit1}},
+		{FactStatus: store.EventStatusCanceled},
+	} {
+		dep := ids.New(ids.Deploy)
+		dce := "dce-" + strings.TrimPrefix(dep, "dep-")
+		// Newest first, as the lists answer: each run's end above its start.
+		at := baseAt.Add(-time.Duration(2*i) * time.Minute)
+		ended.Key, ended.At, ended.Source = "fact:deploy:"+dep+":pre_deploy_ended", at, store.EventSourceFact
+		ended.FactType, ended.DeployID = events.TypePreDeployEnded, dep
+		started := store.ServiceEventRow{Key: "fact:deploy:" + dep + ":pre_deploy_started", At: at.Add(-time.Minute), Source: store.EventSourceFact,
+			FactType: events.TypePreDeployStarted, DeployID: dep}
+		rows = append(rows, ended, started)
+		wants = append(wants, want{events.TypePreDeployEnded, "", "", dep}, want{events.TypePreDeployStarted, dep, dce, dep})
+	}
+	base := &core.Base{Client: fakeClient(eventsApp()), Namespace: "default", Authz: &fakeChecker{allow: true}}
+	h, srv := serverWith(t, base, Deps{EventStore: &fakeEventStore{rows: rows}})
+
+	check := func(label string, i int, ev wireEvent) {
+		t.Helper()
+		w := wants[i]
+		if ev.Type != w.typ {
+			t.Errorf("%s[%d] type = %s, want %s", label, i, ev.Type, w.typ)
+		}
+		for key, value := range map[string]string{"deployId": w.deployID, "deployCommandExecutionId": w.execID} {
+			if got, ok := ev.Details[key]; !ok || got != value {
+				t.Errorf("%s[%d] %s details.%s = %v (present %v), want %q", label, i, ev.Type, key, got, ok, value)
+			}
+		}
+	}
+	const types = "pre_deploy_started,pre_deploy_ended"
+	const since = "2026-12-25T00:00:00Z"
+	res := do(t, h, "GET", "/v1/services/web/events?type="+types+"&startTime="+since, testToken, "")
+	var list []restEvent
+	if res.Code != http.StatusOK || json.Unmarshal(res.Body.Bytes(), &list) != nil || len(list) != len(wants) {
+		t.Fatalf("REST list-events: %d %s", res.Code, res.Body.String())
+	}
+	cs := mcpSessionAs(t, srv, "user-x")
+	mcpList, _ := callRenderEvents(t, cs, map[string]any{"serviceId": "web", "eventTypes": strings.Split(types, ","), "startTime": since})
+	mcpAlias := callListServiceEvents(t, srv, map[string]any{"serviceId": "web", "type": types, "startTime": since})
+	if len(mcpList) != len(wants) || len(mcpAlias) != len(wants) {
+		t.Fatalf("MCP list_events = %d events, list_service_events = %d, want %d", len(mcpList), len(mcpAlias), len(wants))
+	}
+	for i, item := range list {
+		check("REST list-events", i, item.Event)
+		one := do(t, h, "GET", "/v1/events/"+item.Event.ID, testToken, "")
+		var got wireEvent
+		if one.Code != http.StatusOK || json.Unmarshal(one.Body.Bytes(), &got) != nil {
+			t.Fatalf("REST retrieve-event[%d]: %d %s", i, one.Code, one.Body.String())
+		}
+		check("REST retrieve-event", i, got)
+		check("MCP list_events", i, mcpList[i])
+		check("MCP list_service_events", i, mcpAlias[i].Event)
+		check("MCP get_service_event", i, callGetServiceEvent(t, srv, item.Event.ID))
+	}
+
+	gqlData := gql(t, h, `{ serviceEvents(serviceId: "web", type: "`+types+`", startTime: "`+since+`") { type details { deployId deployCommandExecutionId } } }`)
+	gqlList, ok := gqlData["serviceEvents"].([]any)
+	if !ok || len(gqlList) != len(wants) {
+		t.Fatalf("GraphQL serviceEvents = %v", gqlData["serviceEvents"])
+	}
+	for i, item := range gqlList {
+		w, ev := wants[i], item.(map[string]any)
+		d, _ := ev["details"].(map[string]any)
+		if ev["type"] != w.typ || d["deployId"] != w.gqlDeployID || d["deployCommandExecutionId"] != w.execID {
+			t.Errorf("GraphQL[%d] = %v, want %s deployId=%s deployCommandExecutionId=%q", i, ev, w.typ, w.gqlDeployID, w.execID)
+		}
+	}
+}
+
 // TestFailedDeployDetailsAcrossSurfaces proves a failed deploy's own status
 // and reason (w1/m138: fullDeployStatus + failureReason) surface identically
 // on all three adapters as deploy_ended details, while a succeeded or

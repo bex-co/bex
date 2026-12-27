@@ -393,7 +393,9 @@ var eventDetailsGQLType = graphql.NewObject(graphql.ObjectConfig{
 		// artifact_source_changed / artifact_fetch_failed (w4/m510) and build,
 		// build-source deploy, pipeline_minutes_exhausted and pre-deploy ids
 		// (w4/710); message is served by the existing message field above via
-		// d.render.Message.
+		// d.render.Message. deployCommandExecutionId reads as REST's (dce- on
+		// pre_deploy_started, "" on pre_deploy_ended, w37/057), while deployId
+		// keeps the deploy on both, which the dashboard links to.
 		"fromBuildSourceId":        gqlutil.StrField(func(d Details) any { return d.FromBuildSourceID }),
 		"toBuildSourceId":          gqlutil.StrField(func(d Details) any { return d.ToBuildSourceID }),
 		"buildId":                  gqlutil.StrField(func(d Details) any { return d.BuildID }),

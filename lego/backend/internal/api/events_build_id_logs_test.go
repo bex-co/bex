@@ -41,9 +41,9 @@ import (
 // GET /v1/logs?resource=<svc>&build=<buildId> queries Loki for that build's
 // Job and returns its build-labeled lines (excluding another build's lines),
 // label=build lists it, and the deploy's own dep- id reads nothing, as on
-// Render. The same test checks build_started, pre_deploy_started,
-// pre_deploy_ended's deployCommandExecutionId and a build-source
-// deploy_ended's buildId.
+// Render. The same test checks build_started's buildId, pre_deploy_started's
+// dce- deployCommandExecutionId, pre_deploy_ended's empty one (w37/057) and a
+// build-source deploy_ended's buildId.
 func TestBuildEndedEventBuildIDDrivesBuildLogFilter(t *testing.T) {
 	// An hour back: Render's logs read refuses a start more than 30 days
 	// back (w6/339).
@@ -51,6 +51,7 @@ func TestBuildEndedEventBuildIDDrivesBuildLogFilter(t *testing.T) {
 	dep1 := ids.New(ids.Deploy)
 	dep2 := ids.New(ids.Deploy)
 	bld2, _ := ids.Rekind(ids.Build, dep2)
+	dce2, _ := ids.Rekind(ids.DeployCommandExecution, dep2)
 	depBS := ids.New(ids.Deploy)
 	shippedBuild := ids.New(ids.Build)
 
@@ -139,7 +140,7 @@ func TestBuildEndedEventBuildIDDrivesBuildLogFilter(t *testing.T) {
 		key, field, want string
 	}{
 		{buildStartedRow.Key, "buildId", bld2},
-		{preDeployStartedRow.Key, "deployCommandExecutionId", dep2},
+		{preDeployStartedRow.Key, "deployCommandExecutionId", dce2},
 	} {
 		res := do(t, h, http.MethodGet, "/v1/events/"+ids.Derive(ids.Event, tc.key), testToken, "")
 		if res.Code != http.StatusOK {
@@ -235,7 +236,8 @@ func TestBuildEndedEventBuildIDDrivesBuildLogFilter(t *testing.T) {
 		t.Errorf("GET /v1/logs/values?label=build = %d %s, want %s and no deploy id", valRes.Code, valRes.Body.String(), bld2)
 	}
 
-	// 4. GET /v1/events/{id} for pre_deploy_ended returns deployCommandExecutionId == dep2.
+	// 4. GET /v1/events/{id} for pre_deploy_ended names neither its deploy nor
+	//    its run, as Render's reads (w37/m890).
 	preDeployEventID := ids.Derive(ids.Event, preDeployEndedRow.Key)
 	preRes := do(t, raw, http.MethodGet, "/v1/events/"+preDeployEventID, testToken, "")
 	if preRes.Code != http.StatusOK {
@@ -245,8 +247,10 @@ func TestBuildEndedEventBuildIDDrivesBuildLogFilter(t *testing.T) {
 	if err := json.Unmarshal(preRes.Body.Bytes(), &preEv); err != nil {
 		t.Fatal(err)
 	}
-	if preEv.Details["deployCommandExecutionId"] != dep2 {
-		t.Errorf("pre_deploy_ended details.deployCommandExecutionId = %v, want %q", preEv.Details["deployCommandExecutionId"], dep2)
+	for _, key := range []string{"deployId", "deployCommandExecutionId"} {
+		if v, ok := preEv.Details[key]; !ok || v != "" {
+			t.Errorf("pre_deploy_ended details.%s = %v (present %v), want \"\"", key, v, ok)
+		}
 	}
 
 	// 5. GET /v1/events/{id} for a build-source deploy_ended returns the deploy's buildId.

@@ -283,6 +283,7 @@ var idKindRouting = map[string]struct{ family, why string }{
 	ids.AgentQueuedMessage.Prefix():       {"agent-sessions", "addressed under its session, authorized on the session object"},
 	ids.BuildSource.Prefix():              {"", "build-source routes still answer a named 404; w2/m254 t003 adds their by-id family"},
 	ids.Build.Prefix():                    {"", "a build is addressed under its build source"},
+	ids.DeployCommandExecution.Prefix():   {"", "a pre-deploy run is named only in its pre_deploy_started event, read under its service; no route takes its id (w37/057)"},
 
 	ids.AgentRepoEnvironmentBuild.Prefix(): {"agent-repo-environment-builds", ""},
 	ids.Organization.Prefix():              {"organizations", "the org itself, authorized on its own org object, never a workspace's (ADR115)"},

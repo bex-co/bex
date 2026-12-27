@@ -34,9 +34,11 @@ import (
 // w4/710: build_started/build_ended send Render's required buildId (the
 // deploy's bld- id, for a service's build as for a build-source carrier's,
 // w6/m1167), deploy_started/deploy_ended send buildId when the deploy shipped a
-// build-source build and omit it otherwise, and pre_deploy_started/_ended send
-// Render's required deployCommandExecutionId as the deploy id — identically on
-// REST, GraphQL and MCP.
+// build-source build and omit it otherwise — identically on REST, GraphQL and
+// MCP. pre_deploy_started sends Render's required deployCommandExecutionId as
+// its run's dce- id on all three, and pre_deploy_ended sends it and deployId
+// empty on REST and MCP, as Render's do (w37/057), while GraphQL's deployId
+// keeps the deploy the dashboard links to.
 func TestBuildAndPreDeployEventsCarryTheirIDs(t *testing.T) {
 	serviceID := ids.New(ids.Service)
 	carrierID := ids.New(ids.BuildSource)
@@ -44,6 +46,7 @@ func TestBuildAndPreDeployEventsCarryTheirIDs(t *testing.T) {
 	supersededBy := ids.New(ids.Deploy)
 	// A deploy's build is its bld- id, a service's as a carrier's.
 	buildID, _ := ids.Rekind(ids.Build, deployID)
+	execID, _ := ids.Rekind(ids.DeployCommandExecution, deployID)
 	carrierBuildID := buildID
 	shippedBuildID := ids.New(ids.Build)
 
@@ -55,6 +58,9 @@ func TestBuildAndPreDeployEventsCarryTheirIDs(t *testing.T) {
 		wantPreDeployExec string
 		wantNewDeployID   string
 		wantFailedBuildID string
+		// preDeployEnded: REST and MCP send deployId and
+		// deployCommandExecutionId present and empty.
+		preDeployEnded bool
 	}{
 		{
 			name:        "service build_started",
@@ -132,13 +138,13 @@ func TestBuildAndPreDeployEventsCarryTheirIDs(t *testing.T) {
 			name:              "pre_deploy_started",
 			serviceID:         serviceID,
 			row:               store.ServiceEventRow{Key: "fact:deploy:" + deployID + ":pre_deploy_started", At: now, Source: store.EventSourceFact, FactType: TypePreDeployStarted, DeployID: deployID},
-			wantPreDeployExec: deployID,
+			wantPreDeployExec: execID,
 		},
 		{
-			name:              "pre_deploy_ended",
-			serviceID:         serviceID,
-			row:               store.ServiceEventRow{Key: "fact:deploy:" + deployID + ":pre_deploy_ended", At: now, Source: store.EventSourceFact, FactType: TypePreDeployEnded, DeployID: deployID, FactStatus: store.EventStatusSucceeded},
-			wantPreDeployExec: deployID,
+			name:           "pre_deploy_ended",
+			serviceID:      serviceID,
+			row:            store.ServiceEventRow{Key: "fact:deploy:" + deployID + ":pre_deploy_ended", At: now, Source: store.EventSourceFact, FactType: TypePreDeployEnded, DeployID: deployID, FactStatus: store.EventStatusSucceeded},
+			preDeployEnded: true,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -162,7 +168,17 @@ func TestBuildAndPreDeployEventsCarryTheirIDs(t *testing.T) {
 				} else if details["buildId"] != tc.wantBuildID {
 					t.Errorf("%s buildId = %v, want %q", surface, details["buildId"], tc.wantBuildID)
 				}
-				if tc.wantPreDeployExec == "" {
+				if tc.preDeployEnded {
+					wantDeployID := ""
+					if surface == "GraphQL" {
+						wantDeployID = deployID
+					}
+					for key, want := range map[string]string{"deployId": wantDeployID, "deployCommandExecutionId": ""} {
+						if v, ok := details[key]; !ok || v != want {
+							t.Errorf("%s %s = %v (present %v), want %q", surface, key, v, ok, want)
+						}
+					}
+				} else if tc.wantPreDeployExec == "" {
 					if v, ok := details["deployCommandExecutionId"]; strictAbsence && ok {
 						t.Errorf("%s deployCommandExecutionId = %v, want key omitted", surface, v)
 					} else if v != nil && v != "" {
@@ -170,6 +186,10 @@ func TestBuildAndPreDeployEventsCarryTheirIDs(t *testing.T) {
 					}
 				} else if details["deployCommandExecutionId"] != tc.wantPreDeployExec {
 					t.Errorf("%s deployCommandExecutionId = %v, want %q", surface, details["deployCommandExecutionId"], tc.wantPreDeployExec)
+				}
+				// Render's pre_deploy_started names its deploy beside the run.
+				if tc.row.FactType == TypePreDeployStarted && details["deployId"] != deployID {
+					t.Errorf("%s deployId = %v, want %q", surface, details["deployId"], deployID)
 				}
 				reason, _ := details["reason"].(map[string]any)
 				for member, want := range map[string]string{"newDeploy": tc.wantNewDeployID, "buildFailed": tc.wantFailedBuildID} {

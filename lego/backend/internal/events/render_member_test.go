@@ -40,7 +40,8 @@ import (
 // actor's email, ids of objects bex has no record of and autoscaling
 // criteria. Anything else, a renamed or mistyped key included, fails, and
 // since w37/m890 that takes in a terminal deploy, build or pre-deploy event
-// with no integer status.
+// with no integer status. want is detail values a row must read besides: the
+// pre-deploy pair's ids, as Render's events read live (w37/m890, w37/057).
 func TestRenderEventDetailsMatchTheirMember(t *testing.T) {
 	route := rendertest.Load(t).Operation("retrieve-event")
 	at := time.Date(2026, 11, 10, 9, 0, 0, 0, time.UTC)
@@ -48,9 +49,12 @@ func TestRenderEventDetailsMatchTheirMember(t *testing.T) {
 	one, oomCode := int32(1), int32(137)
 	disk := "dsk-0123456789abcdefghij"
 	instance := "srv-0123456789abcdefghij-abcde"
+	// Render's pre_deploy_ended names neither its deploy nor its run.
+	namesNothing := map[string]any{"deployId": "", "deployCommandExecutionId": ""}
 	for _, tc := range []struct {
 		row     store.ServiceEventRow
 		missing []string
+		want    map[string]any
 	}{
 		{row: store.ServiceEventRow{Source: store.EventSourceDeploy, Phase: store.EventPhaseStarted, DeployID: "dep-1", Trigger: store.TriggerManual, Caller: "usr-1"}, missing: []string{"trigger/user/email"}},
 		{row: store.ServiceEventRow{Key: "dep-bs:started", Source: store.EventSourceDeploy, Phase: store.EventPhaseStarted, DeployID: "dep-bs", DeployBuildID: "bld-0123456789abcdefghij", Trigger: store.TriggerAPI}},
@@ -63,14 +67,15 @@ func TestRenderEventDetailsMatchTheirMember(t *testing.T) {
 		{row: store.ServiceEventRow{Source: store.EventSourceFact, FactType: TypeBuildStarted, DeployID: "dep-0123456789abcdefghij"}},
 		{row: store.ServiceEventRow{Source: store.EventSourceFact, FactType: TypeBuildEnded, DeployID: "dep-0123456789abcdefghij", FactStatus: store.EventStatusSucceeded}},
 		{row: store.ServiceEventRow{Key: "build:failed", Source: store.EventSourceFact, FactType: TypeBuildEnded, DeployID: "dep-0123456789abcdefghij", FactStatus: store.EventStatusFailed}},
-		{row: store.ServiceEventRow{Source: store.EventSourceFact, FactType: TypePreDeployStarted, DeployID: "dep-1"}},
-		{row: store.ServiceEventRow{Key: "pre:legacy", Source: store.EventSourceFact, FactType: TypePreDeployEnded, DeployID: "dep-1", FactStatus: store.EventStatusFailed}},
+		{row: store.ServiceEventRow{Source: store.EventSourceFact, FactType: TypePreDeployStarted, DeployID: "dep-0123456789abcdefghij"},
+			want: map[string]any{"deployId": "dep-0123456789abcdefghij", "deployCommandExecutionId": "dce-0123456789abcdefghij"}},
+		{row: store.ServiceEventRow{Key: "pre:legacy", Source: store.EventSourceFact, FactType: TypePreDeployEnded, DeployID: "dep-1", FactStatus: store.EventStatusFailed}, want: namesNothing},
 		// w33/m751: structured failure and cancel reasons on pre_deploy_ended and
 		// pre_deploy_failed deploy_ended validate against Render's member schemas.
-		{row: store.ServiceEventRow{Key: "pre:exit", Source: store.EventSourceFact, FactType: TypePreDeployEnded, DeployID: "dep-1", FactStatus: store.EventStatusFailed, PreDeployEnd: store.DeployEnd{ExitCode: &one}}},
-		{row: store.ServiceEventRow{Key: "pre:oom", Source: store.EventSourceFact, FactType: TypePreDeployEnded, DeployID: "dep-1", FactStatus: store.EventStatusFailed, PreDeployEnd: store.DeployEnd{ExitCode: &oomCode, OOMKilled: true}}},
-		{row: store.ServiceEventRow{Key: "pre:timeout", Source: store.EventSourceFact, FactType: TypePreDeployEnded, DeployID: "dep-1", FactStatus: store.EventStatusFailed, PreDeployEnd: store.DeployEnd{TimedOutSeconds: 1800}}},
-		{row: store.ServiceEventRow{Key: "pre:superseded", Source: store.EventSourceFact, FactType: TypePreDeployEnded, DeployID: "dep-1", FactStatus: store.EventStatusCanceled, CancelReason: "Superseded by dep-2"}},
+		{row: store.ServiceEventRow{Key: "pre:exit", Source: store.EventSourceFact, FactType: TypePreDeployEnded, DeployID: "dep-1", FactStatus: store.EventStatusFailed, PreDeployEnd: store.DeployEnd{ExitCode: &one}}, want: namesNothing},
+		{row: store.ServiceEventRow{Key: "pre:oom", Source: store.EventSourceFact, FactType: TypePreDeployEnded, DeployID: "dep-1", FactStatus: store.EventStatusFailed, PreDeployEnd: store.DeployEnd{ExitCode: &oomCode, OOMKilled: true}}, want: namesNothing},
+		{row: store.ServiceEventRow{Key: "pre:timeout", Source: store.EventSourceFact, FactType: TypePreDeployEnded, DeployID: "dep-1", FactStatus: store.EventStatusFailed, PreDeployEnd: store.DeployEnd{TimedOutSeconds: 1800}}, want: namesNothing},
+		{row: store.ServiceEventRow{Key: "pre:superseded", Source: store.EventSourceFact, FactType: TypePreDeployEnded, DeployID: "dep-1", FactStatus: store.EventStatusCanceled, CancelReason: "Superseded by dep-2"}, want: namesNothing},
 		{row: store.ServiceEventRow{Key: "dep-pre:exit", Source: store.EventSourceDeploy, Phase: store.EventPhaseEnded, DeployID: "dep-1", Status: store.DeployPreDeployFailed, PreDeployEnd: store.DeployEnd{ExitCode: &one}}},
 		{row: store.ServiceEventRow{Key: "dep-pre:oom", Source: store.EventSourceDeploy, Phase: store.EventPhaseEnded, DeployID: "dep-1", Status: store.DeployPreDeployFailed, PreDeployEnd: store.DeployEnd{ExitCode: &oomCode, OOMKilled: true}}},
 		{row: store.ServiceEventRow{Key: "dep-pre:timeout", Source: store.EventSourceDeploy, Phase: store.EventPhaseEnded, DeployID: "dep-1", Status: store.DeployPreDeployFailed, PreDeployEnd: store.DeployEnd{TimedOutSeconds: 1800}}},
@@ -187,6 +192,17 @@ func TestRenderEventDetailsMatchTheirMember(t *testing.T) {
 			slices.Sort(want)
 			if !slices.Equal(got, want) {
 				t.Errorf("%s details %s\n got violations %q\nwant %q", event.Type, body, got, want)
+			}
+			var read struct {
+				Details map[string]any `json:"details"`
+			}
+			if err := json.Unmarshal(body, &read); err != nil {
+				t.Fatal(err)
+			}
+			for key, value := range tc.want {
+				if got, ok := read.Details[key]; !ok || got != value {
+					t.Errorf("%s details.%s = %v (present %v), want %q", event.Type, key, got, ok, value)
+				}
 			}
 		})
 	}
