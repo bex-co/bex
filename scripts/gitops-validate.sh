@@ -119,6 +119,7 @@ scalar() {
 . scripts/gitops-checks/production-prometheus-keeps-render-longest.sh
 . scripts/gitops-checks/production-prometheus-receives-recorded.sh
 . scripts/gitops-checks/hardened-opensandbox-lifecycle-server-gitops.sh
+. scripts/gitops-checks/docker-save-limits-follow-their-sources.sh
 . scripts/gitops-checks/sandbox-claim-admission-shared-filesystems.sh
 . scripts/gitops-checks/m59-dedicated-untrusted-execution-boundary.sh
 . scripts/gitops-checks/bex-ssh-host-declared-config-prod-read-bex.sh

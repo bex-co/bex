@@ -329,13 +329,20 @@ refused() {
 # layers REPOSITORY TAG: the digests of the layers of Docker's data, each an
 # uncompressed tar of exactly /.bex and /.bex/docker.tar.gz.
 layers() {
-  local digest listing
-  for digest in $(zot_get -H 'Accept: application/vnd.docker.distribution.manifest.v2+json, application/vnd.oci.image.manifest.v1+json' \
-    "$registry/v2/$1/manifests/$2" | jq -r '.layers[] | select(.mediaType | test("tar$")) | .digest'); do
+  local digest digests listing
+  digests="$(zot_get -H 'Accept: application/vnd.docker.distribution.manifest.v2+json, application/vnd.oci.image.manifest.v1+json' \
+    "$registry/v2/$1/manifests/$2" | jq -er '[.layers[] | select(.mediaType | test("tar$")) | .digest] | join(" ")')" || fail "the manifest of $2 cannot be read"
+  for digest in $digests; do
     listing="$(zot_get "$registry/v2/$1/blobs/$digest" | tar -tvf - | awk '{ print $1, $NF }' | tr '\n' ' ')"
     [ "$listing" = "drwx------ .bex/ -rw------- .bex/docker.tar.gz " ] || fail "a layer of $2 holds $listing"
     echo "$digest"
   done
+}
+# no_layer NAME TAG WHY. A `fail` in a substitution ends only its subshell.
+no_layer() {
+  local found
+  found="$(layers "snapshots/$ns/$1-sandbox" "$2")" || exit 1
+  [ -z "$found" ] || fail "$3"
 }
 one_layer() { [ "$(layers "snapshots/$ns/$1-sandbox" "$2" | wc -l | tr -d ' ')" = 1 ] || fail "$1 $2 has not one layer of Docker's data"; }
 
@@ -488,7 +495,7 @@ docker volume inspect facts >/dev/null; ! docker volume inspect later >/dev/null
     run "$box" 'pkill -x dockerd.distrib; while pgrep -x dockerd.distrib >/dev/null; do sleep 0.2; done
 umount -l /var/lib/docker/* 2>/dev/null; find /var/lib/docker -mindepth 1 -delete && /opt/opensandbox/bex-docker-restore'
     suspend "$box"
-    [ -z "$(layers "snapshots/$ns/$box-sandbox" "$tag")" ] || fail "the emptied volume's old copy is still saved"
+    no_layer "$box" "$tag" "the emptied volume's old copy is still saved"
     ok "an emptied volume is saved empty"
   fi
   delete "$box"
@@ -502,7 +509,7 @@ say "sandboxes without Docker's data"
 sandbox plain docker.io/bex-docker-save/base:latest
 run plain 'echo kept >/root/kept'
 suspend plain
-[ -z "$(layers "snapshots/$ns/plain-sandbox" "$tag")" ] || fail "a sandbox without Docker has a layer of its data"
+no_layer plain "$tag" "a sandbox without Docker has a layer of its data"
 resume plain
 [ "$(run plain 'cat /root/kept')" = kept ] || fail "the sandbox lost a file"
 delete plain
@@ -510,7 +517,7 @@ ok "a sandbox without Docker is saved as ever"
 sandbox unmarked "docker.io/bex-docker-save/default:${versions%% *}" no-mark
 in_docker unmarked 'docker volume create facts >/dev/null'
 suspend unmarked
-[ -z "$(layers "snapshots/$ns/unmarked-sandbox" "$tag")" ] || fail "a sandbox without the mark has a layer of Docker's data"
+no_layer unmarked "$tag" "a sandbox without the mark has a layer of Docker's data"
 delete unmarked
 ok "a sandbox without the mark is saved as before"
 say "all checks passed"

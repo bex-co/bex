@@ -264,7 +264,7 @@ func (j saveJob) run(t *testing.T, f *fakeRegistry, c *fakeContainerd) (snapshot
 		}
 		return out, err
 	}
-	t.Setenv(dockerDataEnv, "sandbox:"+j.volume)
+	t.Setenv("SNAPSHOT_DOCKER_DATA", "sandbox:"+j.volume) // the name the controller sets
 	err := runCommit("pod-1", "tenant-a", []ContainerSpec{{Name: "sandbox", URI: f.uri(j.tag)}})
 	var result snapshotResult
 	if data, readErr := os.ReadFile(terminationMessagePath); readErr == nil {
@@ -287,7 +287,7 @@ func dockerVolume(t *testing.T, marker string, files ...string) string {
 	t.Helper()
 	dir := t.TempDir()
 	if marker != "" {
-		write(t, filepath.Join(dir, dockerMarker), marker+"\n")
+		write(t, filepath.Join(dir, ".bex-restored"), marker+"\n") // the name bex-docker-restore writes
 	}
 	for _, name := range files {
 		write(t, filepath.Join(dir, name), name)
@@ -425,7 +425,7 @@ func TestDockerSaveThatFailsLeavesTheSandboxAndItsLastSave(t *testing.T) {
 					t.Fatalf("the container is %s, want %s, after %q", c.status, want, c.ops)
 				}
 				for _, tag := range f.tags() {
-					if tag != "earlier" && tag != pendingTagPrefix+"new" {
+					if tag != "earlier" && tag != "pending-new" { // the name bex-api deletes
 						t.Fatalf("a failed save left the tag %s", tag)
 					}
 				}

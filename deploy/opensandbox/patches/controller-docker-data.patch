@@ -137,7 +137,7 @@ index 0000000..1ad5286
 +	pod := ownedRunningPod(bs)
 +	pod.UID = types.UID(dockerTestUID)
 +	pod.Spec.NodeName = "node-1"
-+	pod.Annotations = map[string]string{AnnotationDockerData: "save"}
++	pod.Annotations = map[string]string{"bex.co/docker-data": "save"}
 +	pod.Spec.Volumes = append(pod.Spec.Volumes, corev1.Volume{Name: DockerDataVolume, VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}})
 +	pod.Spec.Containers[0].VolumeMounts = []corev1.VolumeMount{{Name: DockerDataVolume, MountPath: "/var/lib/docker"}}
 +	change(pod)
