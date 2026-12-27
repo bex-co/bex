@@ -179,7 +179,7 @@ func TestCreateScaleAndEnvironmentRefusalsNameTheArgument(t *testing.T) {
 		{"createProject environment", gql(`mutation { createProject(ownerId:"tea-cli", name:"new", environments:[{name:""}]) { id } }`, nil), "invalid request body at /environments/0/name"},
 		{"POST /v1/projects environment", rest("POST", "/v1/projects", m{"ownerId": "tea-cli", "name": "new", "environments": []any{m{"name": ""}}}), "invalid request body at /environments/0/name"},
 
-		{"create_static_site repo", tool("create_static_site", m{"name": "new", "buildCommand": "", "dryRun": true}), "repo is required"},
+		{"create_static_site repo", tool("create_static_site", m{"name": "new", "buildCommand": "", "dryRun": true}), "received response code 400: repo is required when using service type: static_site"},
 		{"createService static repo", gql(`mutation { createService(ownerId:"tea-cli", name:"new", type:"static_site", publishPath:"dist", dryRun:true) { id } }`, nil), "repo is required"},
 		{"POST /v1/services static repo", rest("POST", restCreate, m{"type": "static_site", "name": "new", "ownerId": "tea-cli", "serviceDetails": m{"publishPath": "dist"}}), "repo is required when using service type: static_site"},
 

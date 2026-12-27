@@ -332,7 +332,7 @@ func TestRenderMCPCreateToolsRelayARegionOutsideRenders(t *testing.T) {
 
 	// Left out, the region is the default: a service then answers its
 	// missing repo, and with one, every tool creates.
-	if _, got := call("create_web_service", native); got != "bad request: one of repo or image is required" {
+	if _, got := call("create_web_service", native); got != relay+"repo is required when using runtime: node" {
 		t.Errorf("create_web_service with no region and no repo = %q, want the missing source's refusal", got)
 	}
 	const repo = "https://github.com/acme/app"

@@ -1659,8 +1659,9 @@ func (s *Service) decodeCreateService(r *http.Request) (CreateRequest, error) {
 // the plan, autoDeploy, the type, the region, the runtime and a missing repo
 // or image. bex's own stand-ins for a runtime (an image, a builder, a
 // build source) keep standing in for one, and a plan or a runtime keeps
-// bex's spellings (a tier id, "pro plus", "Node"). GraphQL and MCP keep
-// Create's own answers.
+// bex's spellings (a tier id, "pro plus", "Node"). GraphQL keeps Create's own
+// answers; the MCP create tools relay these for what they forward
+// (checkMCPForwarded).
 func (r createServiceRequest) judgeInRendersOrder() error {
 	details := ptr.Deref(r.ServiceDetails, serviceDetailsReq{})
 	plan := cmp.Or(details.Plan, r.Plan)
@@ -1678,26 +1679,47 @@ func (r createServiceRequest) judgeInRendersOrder() error {
 	if err := r.judgeRegion(); err != nil {
 		return err
 	}
-	if r.Type == appv1alpha1.TypeStaticSite {
-		if r.Repo == "" && r.buildSourceID() == "" {
-			return resourcemeta.ServiceCreateRepoRequired("service type: " + r.Type)
-		}
-		return nil
-	}
 	sent := cmp.Or(details.Runtime, details.Env)
+	source := createSource{serviceType: r.Type, runtime: sent, repo: r.Repo, image: r.imagePath(), buildSourceID: r.buildSourceID()}
+	if r.Type == appv1alpha1.TypeStaticSite {
+		return source.missing()
+	}
 	runtime := strings.ToLower(strings.TrimSpace(sent))
 	standIn := r.Builder != "" || r.buildSourceID() != "" || r.imagePath() != ""
 	if (runtime == "" && !standIn) || (runtime != "" && !takesRuntime(runtime)) {
 		return resourcemeta.ServiceCreateRuntimeError(sent, takesRuntime)
 	}
-	if r.buildSourceID() != "" {
+	return source.missing()
+}
+
+// createSource is what a REST or MCP service create builds or runs.
+type createSource struct {
+	serviceType, runtime, repo, image, buildSourceID string
+}
+
+// missing is Render's service create's answer to a source left out, judged
+// after the runtime and before the env vars, the environment, numInstances
+// and the name: no repo for a static site, a native runtime or docker, no
+// image for the image runtime (read live 2026-12-25, w6/m1169, and through
+// Render's MCP server 2026-12-26 and 2026-12-27, w6/436). bex's stand-ins
+// pass: a build source is one, and Create judges a call with no runtime.
+func (c createSource) missing() error {
+	runtime := strings.ToLower(strings.TrimSpace(c.runtime))
+	switch {
+	case strings.TrimSpace(c.buildSourceID) != "":
 		return nil
-	}
-	if (runtime == "docker" || blueprintNativeRuntime(runtime)) && r.Repo == "" {
-		return resourcemeta.ServiceCreateRepoRequired("runtime: " + runtime)
-	}
-	if runtime == "image" && r.imagePath() == "" {
-		return resourcemeta.ServiceCreateImageRequired()
+	case c.serviceType == appv1alpha1.TypeStaticSite:
+		if c.repo == "" {
+			return resourcemeta.ServiceCreateRepoRequired("service type: " + c.serviceType)
+		}
+	case runtime == "docker" || blueprintNativeRuntime(runtime):
+		if c.repo == "" {
+			return resourcemeta.ServiceCreateRepoRequired("runtime: " + runtime)
+		}
+	case runtime == "image":
+		if strings.TrimSpace(c.image) == "" {
+			return resourcemeta.ServiceCreateImageRequired()
+		}
 	}
 	return nil
 }

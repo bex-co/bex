@@ -43,6 +43,7 @@ var blankCallArgs = map[string]map[string]any{
 	"create_cron_job runtime":                       {"buildCommand": "make", "startCommand": "./job"},
 	"create_cron_job startCommand":                  {"runtime": "node", "buildCommand": "make"},
 	"create_postgres":                               {"version": "16"},
+	"create_static_site":                            {"repo": "https://github.com/acme/app"},
 	"create_web_service":                            {"repo": "https://github.com/acme/app", "runtime": "docker"},
 	"create_web_service runtime":                    {"buildCommand": "make", "startCommand": "./app"},
 	"create_web_service startCommand":               {"runtime": "node", "buildCommand": "make"},
