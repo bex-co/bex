@@ -935,7 +935,7 @@ docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
 docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069
 docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1
 oras-project/setup-oras@ac735097e22fe643015b0d19645f7c9a69942128
-sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532'
+sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab'
 
 if ! diff -u <(printf '%s\n' "$expected_actions") <(third_party_refs); then
   echo "FAIL: GitHub Action refs differ from the reviewed SHA-pinned inventory" >&2

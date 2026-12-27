@@ -380,7 +380,7 @@ jobs:
             ${{ env.DASHBOARD_IMAGE }}:latest
 
       # cosign: step 1c verifies a reused image's signature; step 1e signs.
-      - uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
       # --- Trivy and its vulnerability DB, for step 1c and the scans in 1f ---
       # Fetch the vulnerability DB once, before the scans, with a short
       # per-attempt timeout that alternates GHCR and the GCR mirror. Trivy's
