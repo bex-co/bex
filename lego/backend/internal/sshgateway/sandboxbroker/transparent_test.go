@@ -223,7 +223,14 @@ func (h *transparentHarness) requests(t *testing.T, entry, outcome string, want 
 // requestCount is the broker's request count for one entry and outcome now.
 func (h *transparentHarness) requestCount(t *testing.T, entry, outcome string) float64 {
 	t.Helper()
-	families, err := h.registry.Gather()
+	return requestCount(t, h.registry, entry, outcome)
+}
+
+// requestCount is the count registry holds of a broker's requests for one
+// entry and outcome.
+func requestCount(t *testing.T, registry *prometheus.Registry, entry, outcome string) float64 {
+	t.Helper()
+	families, err := registry.Gather()
 	if err != nil {
 		t.Fatal(err)
 	}

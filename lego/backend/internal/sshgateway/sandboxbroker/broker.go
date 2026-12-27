@@ -67,6 +67,11 @@ const (
 	// when the tunnel opens, so it arrives well within it and its connection
 	// is decided without a dial it would not use.
 	serverFirstGrace = 100 * time.Millisecond
+	// allowListHelloTimeout is how long an allow-list sandbox's proxy tunnel
+	// waits for its ClientHello, as long as its direct connection does
+	// (sandbox-https's listener_filters_timeout,
+	// deploy/gitops/base/sandbox-credential-broker.yaml).
+	allowListHelloTimeout = 15 * time.Second
 
 	outcomeInjected    = "injected"
 	outcomePassthrough = "passthrough"
@@ -93,6 +98,8 @@ type LookupClient interface {
 //     allow-all, as direct egress allows (w8-routine/449), and 443 only under
 //     allow-list. Plain HTTP requests and non-443 ports never receive
 //     injected credentials.
+//   - An allow-list sandbox's bytes leave only as TLS to a server name on its
+//     list, whichever entry they came through.
 //   - The SSRF floor refuses, on every port, private and reserved ranges and
 //     every address of the cluster's nodes, the host and remote-node floor
 //     direct sandbox egress has.
@@ -460,7 +467,13 @@ func (b *Broker) forward(w http.ResponseWriter, r *http.Request, entry string, l
 		b.serveUnnamed(w, r, entry, lookupReq, lookup.Credentials, checkedAddr)
 		return
 	}
-	b.servePassthrough(w, r, entry, checkedAddr)
+	// A transparent connection's host is its TLS server name. A proxy
+	// client's is what its CONNECT says, so an allow-list reads the name too.
+	var serverNames *sandbox.NetworkPolicy
+	if !originalDst.IsValid() && lookup.NetworkPolicy.Default != sandbox.NetworkPolicyAllowAll {
+		serverNames = &lookup.NetworkPolicy
+	}
+	b.servePassthrough(w, r, entry, checkedAddr, serverNames)
 }
 
 // policyAllowsConnect is the sandbox's networkPolicy for a CONNECT, its port
@@ -481,7 +494,14 @@ func (b *Broker) policyAllowsConnect(policy sandbox.NetworkPolicy, host string, 
 	}
 }
 
-func (b *Broker) servePassthrough(w http.ResponseWriter, r *http.Request, entry string, addr netip.AddrPort) {
+// servePassthrough relays the connection to addr as the bytes it is. With
+// serverNames, nothing reaches addr until the client has sent a TLS
+// ClientHello whose server name that policy allows, and a client that sends
+// anything else is hung up on: what Cilium's serverNames asks of an allow-list
+// sandbox's direct connection (sessionegress.RenderSandboxPolicy). Like it,
+// this takes any listed name, not only the CONNECT's, and sees nothing inside
+// the TLS session, a request's Host included.
+func (b *Broker) servePassthrough(w http.ResponseWriter, r *http.Request, entry string, addr netip.AddrPort, serverNames *sandbox.NetworkPolicy) {
 	upstream, err := b.dial(r.Context(), addr)
 	if err != nil {
 		b.Metrics.SandboxBrokerRequest(entry, outcomeError)
@@ -501,10 +521,19 @@ func (b *Broker) servePassthrough(w http.ResponseWriter, r *http.Request, entry 
 	if _, err := io.WriteString(client, "HTTP/1.1 200 Connection Established\r\n\r\n"); err != nil {
 		return
 	}
+	clientStream := hijackedReader(client, buffered.Reader)
+	if serverNames != nil {
+		var host string
+		host, clientStream = readClientHello(client, clientStream, allowListHelloTimeout)
+		if !AllowsDestination(*serverNames, host) {
+			b.Metrics.SandboxBrokerRequest(entry, outcomeDenied)
+			return
+		}
+	}
 	b.Metrics.SandboxBrokerRequest(entry, outcomePassthrough)
 	// No lifetime of its own, as over direct egress (w8-routine/444): when
 	// the sandbox ends, its side stops reading and the tunnel goes idle.
-	sshgateway.Splice(client, buffered.Reader, upstream, upstream, b.idleTimeout())
+	sshgateway.Splice(client, clientStream, upstream, upstream, b.idleTimeout())
 }
 
 func (b *Broker) serveMITM(w http.ResponseWriter, r *http.Request, entry string, lookupReq sandbox.BrokerLookupRequest, connectHost string, checkedAddr netip.AddrPort) {
@@ -604,7 +633,7 @@ func (b *Broker) terminate(ctx context.Context, client net.Conn, clientReader io
 // been silent for serverFirstGrace, so a server's greeting arrives then.
 func (b *Broker) serveUnnamed(w http.ResponseWriter, r *http.Request, entry string, lookupReq sandbox.BrokerLookupRequest, creds []sandbox.BrokerCredential, addr netip.AddrPort) {
 	if len(creds) == 0 {
-		b.servePassthrough(w, r, entry, addr)
+		b.servePassthrough(w, r, entry, addr, nil)
 		return
 	}
 	client, buffered, err := http.NewResponseController(w).Hijack()
@@ -663,10 +692,8 @@ func (b *Broker) serveUnnamed(w http.ResponseWriter, r *http.Request, entry stri
 
 	clientStream := io.Reader(fromClient)
 	if clientFirst && !fromUpstream.spoke() && fromClient.startsTLSHandshake() {
-		_ = client.SetReadDeadline(time.Now().Add(defaultTLSHandshakeTimeout))
-		host, read := clientHelloHost(client, fromClient)
-		_ = client.SetReadDeadline(time.Time{})
-		clientStream = io.MultiReader(bytes.NewReader(read), fromClient)
+		var host string
+		host, clientStream = readClientHello(client, fromClient, defaultTLSHandshakeTimeout)
 		if HasCredentialForHost(creds, host) && !fromUpstream.spoke() {
 			if upstream != nil {
 				_ = upstream.Close()
@@ -755,6 +782,16 @@ func (f *firstRead) Read(p []byte) (int, error) {
 
 // errHelloRead ends the handshake clientHelloHost runs once it has the hello.
 var errHelloRead = errors.New("sandbox broker: client hello read")
+
+// readClientHello is clientHelloHost waiting at most wait for the ClientHello
+// of conn, whose byte stream r is. The reader it returns is that stream from
+// its start, the bytes already read included.
+func readClientHello(conn net.Conn, r io.Reader, wait time.Duration) (string, io.Reader) {
+	_ = conn.SetReadDeadline(time.Now().Add(wait))
+	host, read := clientHelloHost(conn, r)
+	_ = conn.SetReadDeadline(time.Time{})
+	return host, io.MultiReader(bytes.NewReader(read), r)
+}
 
 // clientHelloHost reads a TLS ClientHello from r, the byte stream of conn,
 // and returns the host its server_name names (NormalizeHost's form; "" with

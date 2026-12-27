@@ -20,7 +20,9 @@ set -euo pipefail
 #      bex-ssh-gateway:8086 or external HTTPS.
 #   5. allow-list intersection: an allow-list sandbox in Group A listing only api.github.com
 #      reaches api.github.com (real TLS, zero secret) and is refused 403 by the broker when
-#      requesting Group A's credentialed (but unlisted) echo domain.
+#      requesting Group A's credentialed (but unlisted) echo domain. Through the broker's
+#      proxy entry (:8086) it reaches api.github.com too, over TLS that names a listed host
+#      and over nothing else (ADR122 D6 item 7).
 
 : "${BEX_API_URL:?set BEX_API_URL}"
 : "${BEX_WORKSPACE_A:?set BEX_WORKSPACE_A}"
@@ -219,7 +221,7 @@ pass "Group A deny-all sandbox has no HTTPS_PROXY and cannot reach broker :8086"
 
 echo "==> 6. Verify Group A allow-list intersection (listed api.github.com allowed; credentialed unlisted host refused)"
 sandbox_exec "$sbx_a_list" \
-  "curl -sS --max-time 20 -o /dev/null -w '%{http_code}' https://api.github.com/ || printf 000" \
+  "curl -sS --max-time 20 -o /dev/null -w '%{http_code}' https://api.github.com/ || true" \
   "$fixture_dir/list-allowed.txt"
 allowed_code="$(tr -d '\r\n' <"$fixture_dir/list-allowed.txt")"
 [ "$allowed_code" != "000" ] && [ "$allowed_code" != "403" ] \
@@ -235,5 +237,27 @@ if grep -qF "CODE:200" "$fixture_dir/list-denied.txt"; then
   fail "ISOLATION BREACH: allow-list sandbox reached unlisted credentialed domain $echo_host (HTTP 200)!"
 fi
 pass "Group A allow-list sandbox reached listed api.github.com and was refused on unlisted credentialed $echo_host"
+
+# The proxy entry checks the TLS server name against the allow-list, as the
+# direct path does. Every tunnel here is a CONNECT to the listed host, which the
+# broker answers 200; curl then prints the CONNECT's status and the response's,
+# 000 when the tunnel closed without one. -k, because only an answer counts.
+proxy_probe() {
+  sandbox_exec "$sbx_a_list" \
+    "curl -sSk --max-time 20 -o /dev/null -w '%{http_connect} %{http_code}' --proxytunnel --proxy http://$broker_host:8086 $1 || true" \
+    "$fixture_dir/list-proxy.txt"
+  tr -d '\r\n' <"$fixture_dir/list-proxy.txt"
+}
+got="$(proxy_probe "https://api.github.com/")"
+[[ "$got" =~ ^200\ [1-5][0-9][0-9]$ ]] \
+  || fail "allow-list sandbox could not reach listed https://api.github.com/ through the broker's proxy entry ($got)"
+to_listed="--connect-to ::api.github.com:443"
+got="$(proxy_probe "$to_listed https://www.github.com/")"
+[ "$got" = "200 000" ] || fail "ISOLATION BREACH: the proxy entry carried a TLS server name off the allow-list ($got)!"
+got="$(proxy_probe "$to_listed https://192.0.2.1/")"
+[ "$got" = "200 000" ] || fail "ISOLATION BREACH: the proxy entry carried TLS with no server name under allow-list ($got)!"
+got="$(proxy_probe "http://api.github.com:443/")"
+[ "$got" = "200 000" ] || fail "ISOLATION BREACH: the proxy entry carried bytes that are not TLS under allow-list ($got)!"
+pass "Group A allow-list sandbox's proxy tunnels carry only TLS that names a listed host"
 
 echo "PASS: sandbox credential-brokering isolation matrix compliant"

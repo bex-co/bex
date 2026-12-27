@@ -107,20 +107,31 @@ func pipeTunnel(t *testing.T, creds []sandbox.BrokerCredential, serveUpstream fu
 		go serveUpstream(tls.Server(upstreamSide, &tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{leaf}}))
 		return brokerSide, nil
 	})
+	status, raw := pipeConnect(t, b)
+	if status != http.StatusOK {
+		t.Fatalf("CONNECT = %d, want 200", status)
+	}
+	clientTLS.ServerName = "api.example.com"
+	conn := tls.Client(raw, clientTLS)
+	if err := conn.Handshake(); err != nil {
+		t.Fatalf("handshake through the broker: %v", err)
+	}
+	return conn
+}
+
+// pipeConnect sends CONNECT api.example.com:443 to b's proxy entry over an
+// in-memory pipe and returns the broker's answer and the tunnel.
+func pipeConnect(t *testing.T, b *Broker) (int, net.Conn) {
+	t.Helper()
 	connect := httptest.NewRequest(http.MethodConnect, "api.example.com:443", nil)
 	connect.RemoteAddr = "127.0.0.1:40000"
 	raw := gatewaytest.ServePipe(b.Handler(), connect)
 	br := bufio.NewReader(raw)
 	resp, err := http.ReadResponse(br, connect)
-	if err != nil || resp.StatusCode != http.StatusOK {
-		t.Fatalf("CONNECT: resp=%v err=%v", resp, err)
+	if err != nil {
+		t.Fatalf("CONNECT: %v", err)
 	}
-	clientTLS.ServerName = "api.example.com"
-	conn := tls.Client(&bufferedConn{Conn: raw, r: br}, clientTLS)
-	if err := conn.Handshake(); err != nil {
-		t.Fatalf("handshake through the broker: %v", err)
-	}
-	return conn
+	return resp.StatusCode, &bufferedConn{Conn: raw, r: br}
 }
 
 // A request whose sandbox goes away while the upstream is still silent ends
