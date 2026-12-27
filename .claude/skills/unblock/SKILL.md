@@ -15,7 +15,7 @@ description: "Talk the user through unblocking a worker in plain Chinese, record
 
 ## 1. 做足以支持讨论的核查
 
-- 读 `.pm/AGENTS.md`、`.pm/DO_NOT_DO.md` 和 [pm](../pm/SKILL.md)。所有 board 写入均通过 pm；记录解阻结论使用其 `unblock` 子命令。
+- 读 `.pm/AGENTS.md`、`.pm/DO_NOT_DO.md` 和 [pm](../pm/SKILL.md)。所有 board 写入均通过 pm；记录解阻结论使用其 `unblock` 子命令（步骤见 [unblock.md](../pm/unblock.md)）。
 - **对照最新代码，避免讨论过时的问题。** `git fetch origin main`；在 main 上可安全快进时 `git pull --ff-only origin main`。保留本地和其他会话的改动，不为核查而 reset、clean、stash 或提交。不能快进或不在 main 时，读取 `origin/main` 的 board、相关代码并对照本地 diff；fetch 失败就说明依据哪个可用版本继续。记录核查的 commit SHA。
 - 枚举目标 `blocked/` 中的 milestone 和 inbox note，跳过嵌套 `done/`，对照 workstream README。先看条目说明及相关未完成任务，了解原卡点与已有决定；再按需要补充关键证据，并按 [§2](#2-重新分诊放弃或删除失效的条目与任务) 给出去留结论。
 - **核查服务于讨论，不成为一轮完整审计。** 关键事实足以支持建议后，就向用户讲解并提问；不要先做全量镜像审计、重建、测试或部署，迟迟没有用户能采取的下一步。复杂条目逐组深入，不必等全部条目查完才开始交流。

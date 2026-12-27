@@ -1,0 +1,19 @@
+# `/pm unblock`: record an outcome on a parked item
+
+The rules that stand under [`unblock` in `SKILL.md`](SKILL.md#unblock-wnmnwnnnn-decision-or-verified-finding) hold for every step here.
+
+Record an unblock outcome on an existing item; `/unblock` supplies the conversation and evidence. Accept the item's logical ID or its current `blocked/` path. This subcommand also records partial decisions that do **not** yet clear every gate.
+
+If current-code evidence proves the item obsolete, duplicate or superseded, apply a terminal disposition instead of reopening it. Cite the checked revision, concrete evidence and surviving item when applicable. Items containing findings, decision history or completed task records are archived to `done/` with an explicit superseded/invalid verdict; synchronize the normal done indexes without claiming the original implementation or live acceptance passed. Only items with no unique history may be deleted with their README entry removed.
+
+The same applies to a single obsolete task inside a milestone that is still valid: set its frontmatter to `status: abandoned` (or `superseded`, naming the survivor), append the dated reason and evidence, move it to `wN/mN/done/`, and mark its row `— **ABANDONED**` or `— **SUPERSEDED**`, never `— **DONE**`. A blank or fully duplicated task with no unique content may be `git rm`'d with its row removed instead. Then drop it from other tasks' `depends_on`, correct the `(N tasks)` count after a deletion, and amend the definition of done only where the evidence shows that part no longer applies. When only the standing closing tasks remain, resolve the milestone itself: close it if its amended definition of done is met, otherwise archive it with the superseded/invalid verdict.
+
+This cleanup needs no repeated user decision; uncertainty alone never establishes obsolescence.
+
+1. Re-read the item and affected READMEs immediately before writing; other sessions may have updated or moved them. Locate the existing item rather than recreating it.
+2. Append a dated decision record to the milestone README or inbox note: affected IDs, source (explicit user decision, existing rule, or verified evidence), chosen behavior and scope, rationale (including the reference-product basis: how render.com does it for hosting, or Devin for coding agents), remaining gates with owner and release condition, and the worker's next steps and observable acceptance checks. Apply a shared decision to each affected item explicitly.
+3. Update affected task objectives, steps, dependencies and acceptance criteria to reflect the outcome. Preserve completed tasks and their `done/` files.
+4. Once the remaining work's gates are verified clear, move the whole milestone `wN/blocked/mN/` → `wN/mN/`, or note `wN/blocked/NNN.md` → `wN/NNN.md`, preserving IDs, numbering and history. Leave no stub at the old path. Keep the workstream checkbox unchecked, replace the current BLOCKED summary with the next action, and update its link. For milestones, set the README status to `todo` (noting completed tasks) and reset only the now-unblocked tasks' blocked statuses to `todo`; keep DONE markers and completed frontmatter unchanged. Repair affected links in the moved documents and board indexes, and rewrite the inbound links to the old path (see **Moves rewrite inbound links**).
+5. If the original end state is already verified, use the normal done conventions instead of reopening or marking unimplemented work done. An already-active item gets only genuinely new decision information; a repeated invocation must not duplicate the record or create a second item.
+
+Run the repository Markdown formatter and verify that file locations, README links/statuses, task frontmatter and dependencies agree. With `DRY_RUN=1`, show the intended record, status changes and moves without writing.

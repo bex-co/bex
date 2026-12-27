@@ -8,7 +8,7 @@ allowed-tools: Read, Write, Edit, Bash(ls:*), Bash(find:*), Bash(cat:*), Bash(mv
 
 # Task: Arrange the `.pm` board
 
-`/pm` is the only skill that files and schedules board items: workstreams, notes, milestones, tasks and routines. A `/loopx` worker also lands an item's outcome (done, `blocked/`, or delete) under these same conventions ([`../loopx/worker.md`](../loopx/worker.md#3-land-the-outcome)). No other skill writes to `.pm/`. `/pm` arranges milestones and tasks under the conventions below. `/pm-brainstorm` proposes; `/pm` materializes. This file is the **canonical** definition of the board conventions — hierarchy, sizing rule, quality gate, standing closing tasks, templates. `/pm-brainstorm` reads it at runtime and must not restate or diverge from it. Parse the subcommand from `$ARGUMENTS` (default = `status`).
+`/pm` is the only skill that files and schedules board items: workstreams, notes, milestones, tasks and routines. A `/loopx` worker also lands an item's outcome (done, `blocked/`, or delete) under these same conventions ([`../loopx/worker.md`](../loopx/worker.md#3-land-the-outcome)). No other skill writes to `.pm/`. `/pm` arranges milestones and tasks under the conventions below. `/pm-brainstorm` proposes; `/pm` materializes. This file is the **canonical** definition of the board conventions — hierarchy, sizing rule, quality gate, standing closing tasks, templates — with [`unblock.md`](unblock.md) and [`routine.md`](routine.md) beside it, each read when a step needs it. `/pm-brainstorm` reads it at runtime and must not restate or diverge from it. Parse the subcommand from `$ARGUMENTS` (default = `status`).
 
 ## The `.pm` hierarchy
 
@@ -95,34 +95,18 @@ Show the intended moves before mutating if the user passed `DRY_RUN=1`.
 
 ### `unblock <wN/mN|wN/NNN> <decision or verified finding>`
 
-Record an unblock outcome on an existing item; `/unblock` supplies the conversation and evidence. Accept the item's logical ID or its current `blocked/` path. This subcommand also records partial decisions that do **not** yet clear every gate.
+Read [`unblock.md`](unblock.md) before you run it: how an outcome is recorded on a parked item, how the item goes back to the open tree, and what happens to one that turns out obsolete. These rules hold for it, and for anyone who touches a parked item:
 
-If current-code evidence proves the item obsolete, duplicate or superseded, apply a terminal disposition instead of reopening it. Cite the checked revision, concrete evidence and surviving item when applicable. Items containing findings, decision history or completed task records are archived to `done/` with an explicit superseded/invalid verdict; synchronize the normal done indexes without claiming the original implementation or live acceptance passed. Only items with no unique history may be deleted with their README entry removed.
-
-The same applies to a single obsolete task inside a milestone that is still valid: set its frontmatter to `status: abandoned` (or `superseded`, naming the survivor), append the dated reason and evidence, move it to `wN/mN/done/`, and mark its row `— **ABANDONED**` or `— **SUPERSEDED**`, never `— **DONE**`. A blank or fully duplicated task with no unique content may be `git rm`'d with its row removed instead. Then drop it from other tasks' `depends_on`, correct the `(N tasks)` count after a deletion, and amend the definition of done only where the evidence shows that part no longer applies. When only the standing closing tasks remain, resolve the milestone itself: close it if its amended definition of done is met, otherwise archive it with the superseded/invalid verdict.
-
-This cleanup needs no repeated user decision; uncertainty alone never establishes obsolescence.
-
-1. Re-read the item and affected READMEs immediately before writing; other sessions may have updated or moved them. Locate the existing item rather than recreating it. If both blocked and active copies exist, inspect and reconcile their history before moving anything; never overwrite one with the other.
-2. Append a dated decision record to the milestone README or inbox note: affected IDs, source (explicit user decision, existing rule, or verified evidence), chosen behavior and scope, rationale (including the reference-product basis: how render.com does it for hosting, or Devin for coding agents), remaining gates with owner and release condition, and the worker's next steps and observable acceptance checks. Preserve prior decisions and evidence; do not attribute a recommendation or silence to the user. Apply a shared decision to each affected item explicitly. Do not store secrets.
-3. Update affected task objectives, steps, dependencies and acceptance criteria to reflect the outcome. Preserve completed tasks and their `done/` files. A scope change needs an explicit basis; never remove an unmet DoD merely to clear a blocker. Verify gates before moving: a plan to grant access is not working access. If any necessary gate remains, keep the item in `blocked/` and update the workstream's BLOCKED summary with the precise remaining action.
-4. Once the remaining work's gates are verified clear, move the whole milestone `wN/blocked/mN/` → `wN/mN/`, or note `wN/blocked/NNN.md` → `wN/NNN.md`, preserving IDs, numbering and history. Leave no stub at the old path. Keep the workstream checkbox unchecked, replace the current BLOCKED summary with the next action, and update its link. For milestones, set the README status to `todo` (noting completed tasks) and reset only the now-unblocked tasks' blocked statuses to `todo`; keep DONE markers and completed frontmatter unchanged. Repair affected links in the moved documents and board indexes, and rewrite the inbound links to the old path (see **Moves rewrite inbound links**).
-5. A deployed version is not proof that its live DoD passed: ready-for-QA work returns as pending verification. If the original end state is already verified, use the normal done conventions instead of reopening or marking unimplemented work done. An already-active item gets only genuinely new decision information; a repeated invocation must not duplicate the record or create a second item.
-
-Run the repository Markdown formatter and verify that file locations, README links/statuses, task frontmatter and dependencies agree. With `DRY_RUN=1`, show the intended record, status changes and moves without writing. Implementation and verification belong to `/loopx <wN>` after the board is ready; this subcommand does not start a worker or grant commit/push permission.
+- If both blocked and active copies exist, inspect and reconcile their history before moving anything; never overwrite one with the other.
+- Preserve prior decisions and evidence; do not attribute a recommendation or silence to the user.
+- Do not store secrets.
+- A scope change needs an explicit basis; never remove an unmet DoD merely to clear a blocker. Verify gates before moving: a plan to grant access is not working access. If any necessary gate remains, keep the item in `blocked/` and update the workstream's BLOCKED summary with the precise remaining action.
+- A deployed version is not proof that its live DoD passed: ready-for-QA work returns as pending verification.
+- Implementation and verification belong to `/loopx <wN>` after the board is ready; this subcommand does not start a worker or grant commit/push permission.
 
 ### `routine <wN> add <name> <every> [always|changed] [paths] -- <command>` / `routine <wN> remove <name>` / `routine <wN> budget <N>`
 
-Edit the workstream's routine list, `wN/routine/README.md` (template below). `/loopx <wN>` runs the listed routines only when the queue is drained. `scripts/loopx-guard.py` schedules them: each row runs on its own interval, and new board items always go first. The list holds configuration only: it is not an item and never moves to `done/`. Run history stays out of the board, in `.git/loopx/`.
-
-- `add`: everything after `--` is the `<command>`, stored verbatim. It can be any command a `/loopx` worker can carry out: a slash command with all of its arguments (`/rt-remove-dead-code go`, `/qa-find-bugs-cli w4`, `/simplify`), a shell command, or a task in plain words. Nothing is appended at run time, so spell out every argument (a QA skill needs its target workstream to file into this one).
-  - A row is a standing request to run the command, and to ship what it produces, every interval while `/loopx <wN>` runs. Add one only when the user asks for it, and write limits such as `DRY_RUN=1` or "report only" into the command itself.
-  - Refuse unless `<name>` is a unique lowercase slug (letters, digits, dashes; it keys the run state), `<every>` is an interval like `30m`, `24h`, `3d`, or `1w`, and the command contains no `|` (wrap a pipeline in a script). When the command is a slash command for a repository skill, confirm `.claude/skills/<skill>/SKILL.md` exists.
-  - `when` defaults to `always` (run every interval). `changed` is an opt-in token saver: run only after one of the comma-separated repository-relative `paths` changed (any path when none are given), and double the interval after a run that ships nothing.
-  - Pair a short interval with a matching `budget`, or the default of 4 runs/day caps it. Create the file from the template if it does not exist (git does not track an empty `routine/` directory).
-- `remove`: delete the row with that name. Keep the file even when the table is empty: an empty table means no routines.
-- `budget`: set the `Budget: N runs/day` line (default 4 when absent).
-- **Verify before returning:** run `python3 scripts/loopx-guard.py routine-due <wN>` and confirm the reply lists no `problems` for the rows you touched. It reads `origin/main`, so it shows the change only after it ships; before that, check the rows by hand against the template.
+Read [`routine.md`](routine.md) before you change a routine list: the format, the checks and the template. A row is a standing request to run the command, and to ship what it produces, every interval while `/loopx <wN>` runs. Add one only when the user asks for it, and write limits such as `DRY_RUN=1` or "report only" into the command itself.
 
 ## Templates
 
@@ -210,17 +194,7 @@ Why: <one sentence — motivation / payoff>
 
 ### Routine list `wN/routine/README.md`
 
-```markdown
-# wN routines
-
-Routines `/loopx wN` runs on schedule whenever the queue is drained; new board items always go first. A command is run verbatim: a slash command with its arguments, a shell command, or a task in plain words. `when: always` (the default) runs every interval; `when: changed` also waits for one of its `paths` (any path when empty) to change and backs off after empty runs. Edit with `/pm routine`.
-
-Budget: 4 runs/day
-
-| name         | command                   | every | when    | paths |
-| ------------ | ------------------------- | ----- | ------- | ----- |
-| go-dead-code | `/rt-remove-dead-code go` | 24h   | changed | lego  |
-```
+Moved: [`routine.md`](routine.md#routine-list-wnroutinereadmemd).
 
 ## Arguments
 
