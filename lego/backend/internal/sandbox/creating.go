@@ -444,6 +444,32 @@ func (s *Service) creatingSandbox(ctx context.Context, ws, id string, err error)
 	return s.creatingView(ctx, ws, record)
 }
 
+// liveOrRecorded resolves a sandbox by id for a read: the live one, or, when
+// OpenSandbox does not list it, a nil live sandbox and its record's view,
+// creating or ended. A create can settle between the live lookup and the
+// record read, which leaves a record that is neither: the live lookup then
+// runs once more.
+func (s *Service) liveOrRecorded(ctx context.Context, key, ws, id string) (*osSandbox, Sandbox, error) {
+	raw, err := s.ownedSandbox(ctx, key, ws, id)
+	if err != nil {
+		record, readErr := s.recordAfterMiss(ctx, ws, id, err)
+		if readErr != nil {
+			return nil, Sandbox{}, readErr
+		}
+		if box, creating, cerr := s.creatingView(ctx, ws, record); cerr != nil || creating {
+			return nil, box, cerr
+		}
+		if record != nil && record.CreatingUntil == nil && record.TerminatedAt == nil {
+			raw, err = s.ownedSandbox(ctx, key, ws, id)
+		}
+	}
+	if err != nil {
+		box, err := s.orEnded(ctx, ws, id, err)
+		return nil, box, err
+	}
+	return &raw, Sandbox{}, nil
+}
+
 // recordAfterMiss checks the durable state only when the live lookup missed.
 func (s *Service) recordAfterMiss(ctx context.Context, ws, id string, err error) (*store.SandboxRecord, error) {
 	if !validOpenSandboxID(id) || s.Records == nil || !errors.Is(err, core.ErrNotFound) {

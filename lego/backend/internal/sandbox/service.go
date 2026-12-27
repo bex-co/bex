@@ -2313,30 +2313,15 @@ func (s *Service) getLiveAs(ctx context.Context, id, verb string) (Sandbox, *osS
 		return Sandbox{}, nil, err
 	}
 	ws := s.WorkspaceOrDefault(ctx)
-	raw, err := s.ownedSandbox(ctx, key, ws, id)
-	if err != nil {
-		record, readErr := s.recordAfterMiss(ctx, ws, id, err)
-		if readErr != nil {
-			return Sandbox{}, nil, readErr
-		}
-		if box, creating, cerr := s.creatingView(ctx, ws, record); cerr != nil || creating {
-			return box, nil, cerr
-		}
-		// Creation can settle between the live lookup and the record read.
-		// Try the same live lookup once more for a settled, active record.
-		if record != nil && record.CreatingUntil == nil && record.TerminatedAt == nil {
-			raw, err = s.ownedSandbox(ctx, key, ws, id)
-		}
-	}
-	if err != nil {
-		box, err := s.orEnded(ctx, ws, id, err)
-		return box, nil, err
+	raw, recorded, err := s.liveOrRecorded(ctx, key, ws, id)
+	if err != nil || raw == nil {
+		return recorded, nil, err
 	}
 	if err := s.agentSessionGate(ctx)(raw.Metadata[metadataAgentSession], id, core.KeyAgentsView); err != nil {
 		return Sandbox{}, nil, err
 	}
-	boxes := []Sandbox{s.sandboxView(raw)}
-	if err := s.withOriginImages(ctx, ws, []osSandbox{raw}, boxes); err != nil {
+	boxes := []Sandbox{s.sandboxView(*raw)}
+	if err := s.withOriginImages(ctx, ws, []osSandbox{*raw}, boxes); err != nil {
 		return Sandbox{}, nil, err
 	}
 	box, err := s.withRules(ctx, ws, boxes[0])
@@ -2351,7 +2336,7 @@ func (s *Service) getLiveAs(ctx context.Context, id, verb string) (Sandbox, *osS
 	if err != nil {
 		return Sandbox{}, nil, err
 	}
-	return grouped[0], &raw, nil
+	return grouped[0], raw, nil
 }
 
 // Suspend/Resume/Terminate are the lifecycle verbs; suspend/resume need operate,

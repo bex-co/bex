@@ -301,18 +301,14 @@ func (s *Service) readPortSandbox(ctx context.Context, relation, id string, port
 		return "", Sandbox{}, err
 	}
 	ws := s.WorkspaceOrDefault(ctx)
-	raw, err := s.ownedSandbox(ctx, key, ws, id)
-	if err != nil {
-		if box, creating, cerr := s.creatingSandbox(ctx, ws, id, err); cerr != nil || creating {
-			return ws, box, cerr
-		}
-		box, err := s.orEnded(ctx, ws, id, err)
-		return ws, box, err
+	raw, recorded, err := s.liveOrRecorded(ctx, key, ws, id)
+	if err != nil || raw == nil {
+		return ws, recorded, err
 	}
-	if !idleTracked(raw) {
+	if !idleTracked(*raw) {
 		return "", Sandbox{}, sandboxNotFound(id)
 	}
-	return ws, s.sandboxView(raw), nil
+	return ws, s.sandboxView(*raw), nil
 }
 
 // exposedSet is the box's exposed ports, lowest first. An ended sandbox

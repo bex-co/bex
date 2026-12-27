@@ -924,3 +924,40 @@ func TestSandboxReadAcrossCreateSettlement(t *testing.T) {
 		t.Fatalf("GET during settlement = %d %s, want the running sandbox", code, body)
 	}
 }
+
+// A port verb finds the sandbox in that window too (w6/432).
+func TestSandboxPortsAcrossCreateSettlement(t *testing.T) {
+	port := func(id string, n int) string {
+		return fmt.Sprintf(`{"protocol":"tcp","port":%d,"url":"https://%s--%d.%s"}`, n, id, n, portsTestDomain)
+	}
+	for _, tc := range []struct {
+		name, method, path string
+		want               int
+		body               func(id string) string
+	}{
+		{"list", http.MethodGet, "", http.StatusOK, func(id string) string { return "[" + port(id, 8080) + "]" }},
+		{"read", http.MethodGet, "/8080", http.StatusOK, func(id string) string { return port(id, 8080) }},
+		{"expose", http.MethodPut, "/3000", http.StatusOK, func(id string) string { return port(id, 3000) }},
+		{"hide", http.MethodDelete, "/8080", http.StatusNoContent, func(string) string { return "" }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newCreatingFixture(t)
+			f.svc.ExposedPorts, f.svc.PortsDomain, f.svc.PortRevokeWait = newExposedSet(), portsTestDomain, time.Millisecond
+			g := f.createGroup(t, "settling")
+			f.hold(t, 0, "")
+			window := &settleBeforeRecordRead{RecordStore: f.st, settle: f.run}
+			f.svc.Records = window
+			code, sb, body, _ := f.createBody(t, g.ID, `,"exposedPorts":[{"protocol":"tcp","port":8080}]`)
+			if code != http.StatusCreated || window.released.Load() {
+				t.Fatalf("create: %d %s, settled %t; want it answered and still held", code, body, window.released.Load())
+			}
+			code, body = f.do(t, tc.method, "/v1/sandboxes/"+sb.ID+"/ports"+tc.path+"?ownerId="+f.ws, "")
+			if want := tc.body(sb.ID); code != tc.want || strings.TrimSpace(body) != want {
+				t.Errorf("%s during settlement = %d %s, want %d %s", tc.name, code, body, tc.want, want)
+			}
+			if !window.released.Load() {
+				t.Error("the create never settled between the live lookup and the record read")
+			}
+		})
+	}
+}
