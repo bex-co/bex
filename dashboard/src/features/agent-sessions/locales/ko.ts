@@ -244,6 +244,8 @@ const koAgentSessions: Record<string, string> = {
     "모델 엔드포인트는 올바른 HTTPS URL이어야 합니다.",
   "agentSessions.errors.AGENT_SESSION_MODEL_NOT_OFFERED":
     "이 워크스페이스의 플랫폼 모델은 {model}을(를) 제공하지 않습니다. 모델 목록에서 선택하세요.",
+  "agentSessions.errors.AGENT_SESSION_REPO_NOT_CONNECTED":
+    "이 저장소는 이 워크스페이스에 연결되어 있지 않습니다. 계정 설정 → 연동에서 저장소의 GitHub 계정을 연결하거나 bex GitHub App에 접근 권한을 부여하세요. 공개 저장소라면 저장소 없이 시작한 후 에이전트에게 클론을 요청할 수도 있습니다.",
   "agentSessions.errors.AGENT_SESSION_MODEL_PINNED":
     "이 에이전트는 {pinnedModel}만 사용합니다.",
   "agentSessions.errors.AGENT_SESSION_EGRESS_ALLOWLIST_INVALID":
@@ -470,6 +472,8 @@ const koAgentSessions: Record<string, string> = {
   "agentSessions.resultCopied": "복사됨",
   "agentSessions.failureSpendCapReached":
     "이 워크스페이스가 이번 달 에이전트 모델 지출 한도에 도달했습니다. 관리자가 설정 → 에이전트에서 한도를 올릴 수 있으며, 매월 1일(UTC)에 초기화됩니다.",
+  "agentSessions.failureRepoNotConnected":
+    "이 워크스페이스의 GitHub 연결로 세션의 저장소에 더 이상 접근할 수 없어 bex가 저장소를 클론하지 못했습니다. 계정 설정 → 연동에서 다시 연결한 후 다시 시도하세요.",
   "agentSessions.failureBalanceDue":
     "이 워크스페이스의 결제에 실패했습니다. 결제에서 미결제 청구서를 결제한 후 새 세션을 시작하세요.",
   "agentSessions.failureProviderScheduleHint":

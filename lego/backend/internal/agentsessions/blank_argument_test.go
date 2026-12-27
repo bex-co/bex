@@ -193,45 +193,47 @@ func TestSteerRefusesABlankIdempotencyKey(t *testing.T) {
 	}
 }
 
+// saveAutomationRepo saves an automation on repo through surface, a new one or
+// the one id names, and returns the refusal's text, or none.
+func saveAutomationRepo(t *testing.T, a *automationAdapters, surface, id string, repo any) string {
+	t.Helper()
+	const create = `mutation($input: AgentAutomationInput!) { createAgentAutomation(ownerId: "tea-a", input: $input) { id } }`
+	body := automationBody("nightly")
+	body["template"].(map[string]any)["repo"] = repo
+	path, mutation, tool := "/v1/agent-automations?ownerId=tea-a", create, "create_agent_automation"
+	if id != "" {
+		mutation, tool = strings.Replace(create, `createAgentAutomation(ownerId: "tea-a"`, `updateAgentAutomation(ownerId: "tea-a", id: "`+id+`"`, 1), "update_agent_automation"
+	}
+	switch surface {
+	case "GraphQL":
+		body = map[string]any{"input": body}
+	case "MCP":
+		surface, body = tool, withOwner(body)
+		if id != "" {
+			body["automation"] = id
+		}
+	case "REST":
+		if id != "" {
+			if status, _, text := restRefusal(a, http.MethodPatch, "/v1/agent-automations/"+id+"?ownerId=tea-a", body, "dev"); status != http.StatusOK {
+				return text
+			}
+			return ""
+		}
+	}
+	return sendOn(t, a, surface, path, mutation, body, "dev")
+}
+
 // w34-routine/622: an automation saved with a blank repository started a
 // session with nothing to work on, on every fire.
 func TestAutomationRefusesABlankRepository(t *testing.T) {
-	const (
-		refusal = "template.repo must name the repository to work on; leave it out for a session with no repository"
-		create  = `mutation($input: AgentAutomationInput!) { createAgentAutomation(ownerId: "tea-a", input: $input) { id } }`
-	)
-	save := func(t *testing.T, a *automationAdapters, surface, id string, repo any) string {
-		body := automationBody("nightly")
-		body["template"].(map[string]any)["repo"] = repo
-		path, mutation, tool := "/v1/agent-automations?ownerId=tea-a", create, "create_agent_automation"
-		if id != "" {
-			mutation, tool = strings.Replace(create, `createAgentAutomation(ownerId: "tea-a"`, `updateAgentAutomation(ownerId: "tea-a", id: "`+id+`"`, 1), "update_agent_automation"
-		}
-		switch surface {
-		case "GraphQL":
-			body = map[string]any{"input": body}
-		case "MCP":
-			surface, body = tool, withOwner(body)
-			if id != "" {
-				body["automation"] = id
-			}
-		case "REST":
-			if id != "" {
-				if status, _, text := restRefusal(a, http.MethodPatch, "/v1/agent-automations/"+id+"?ownerId=tea-a", body, "dev"); status != http.StatusOK {
-					return text
-				}
-				return ""
-			}
-		}
-		return sendOn(t, a, surface, path, mutation, body, "dev")
-	}
+	const refusal = "template.repo must name the repository to work on; leave it out for a session with no repository"
 	for _, surface := range []string{"REST", "GraphQL", "MCP"} {
 		t.Run(surface, func(t *testing.T) {
 			a := newAutomationAdapters(t)
 			refused := func(id string) {
 				t.Helper()
 				for _, blank := range []string{"", "   "} {
-					if text := save(t, a, surface, id, blank); !strings.Contains(text, refusal) || !strings.Contains(text, "AGENT_SESSION_INPUT_INVALID") {
+					if text := saveAutomationRepo(t, a, surface, id, blank); !strings.Contains(text, refusal) || !strings.Contains(text, "AGENT_SESSION_INPUT_INVALID") {
 						t.Errorf("template.repo %q = %q, want %s", blank, text, refusal)
 					}
 				}
@@ -240,7 +242,7 @@ func TestAutomationRefusesABlankRepository(t *testing.T) {
 			if len(a.fake.rows) != 0 {
 				t.Fatalf("a refused create left %d automations", len(a.fake.rows))
 			}
-			if text := save(t, a, surface, "", "bex-co/example"); text != "" || len(a.fake.rows) != 1 {
+			if text := saveAutomationRepo(t, a, surface, "", "bex-co/example"); text != "" || len(a.fake.rows) != 1 {
 				t.Fatalf("create = %q with %d automations, want one", text, len(a.fake.rows))
 			}
 			for id, row := range a.fake.rows {
@@ -251,7 +253,7 @@ func TestAutomationRefusesABlankRepository(t *testing.T) {
 				if surface == "MCP" {
 					continue
 				}
-				if text := save(t, a, surface, id, nil); text != "" || strings.Contains(string(a.fake.rows[id].Template), `"repo"`) {
+				if text := saveAutomationRepo(t, a, surface, id, nil); text != "" || strings.Contains(string(a.fake.rows[id].Template), `"repo"`) {
 					t.Errorf("template.repo null = %q, template %s, want one with no repository", text, a.fake.rows[id].Template)
 				}
 			}

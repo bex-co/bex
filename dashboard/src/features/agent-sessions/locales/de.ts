@@ -255,6 +255,8 @@ const deAgentSessions: Record<string, string> = {
     "Der Modell-Endpunkt muss eine gültige HTTPS-URL sein.",
   "agentSessions.errors.AGENT_SESSION_MODEL_NOT_OFFERED":
     "Das Plattformmodell dieses Workspaces bietet {model} nicht an. Wähle ein Modell aus der Liste.",
+  "agentSessions.errors.AGENT_SESSION_REPO_NOT_CONNECTED":
+    "Dieses Repository ist nicht mit diesem Workspace verbunden. Verbinde sein GitHub-Konto oder gib der bex GitHub App Zugriff darauf, unter Kontoeinstellungen → Integrationen. Bei einem öffentlichen Repository kannst du auch ohne Repository starten und den Agent bitten, es zu klonen.",
   "agentSessions.errors.AGENT_SESSION_MODEL_PINNED":
     "Dieser Agent nutzt nur {pinnedModel}.",
   "agentSessions.errors.AGENT_SESSION_EGRESS_ALLOWLIST_INVALID":
@@ -502,6 +504,8 @@ const deAgentSessions: Record<string, string> = {
   "agentSessions.resultCopied": "Kopiert",
   "agentSessions.failureSpendCapReached":
     "Dieser Workspace hat sein Ausgabenlimit für Agent-Modelle für den Monat erreicht. Ein Admin kann das Limit unter Einstellungen → Agents erhöhen, oder es wird am 1. (UTC) zurückgesetzt.",
+  "agentSessions.failureRepoNotConnected":
+    "Die GitHub-Verbindungen dieses Workspace erreichen das Repository der Sitzung nicht mehr, daher konnte bex es nicht klonen. Verbinde es unter Kontoeinstellungen → Integrationen erneut und versuche es dann noch einmal.",
   "agentSessions.failureBalanceDue":
     "Eine Zahlung für diesen Workspace ist fehlgeschlagen. Bezahle die offene Rechnung unter Abrechnung und starte dann eine neue Sitzung.",
   "agentSessions.failureProviderScheduleHint":

@@ -382,6 +382,24 @@ func unprocessable(err error) bool {
 	return errors.As(err, &apiErr) && apiErr.Status == http.StatusUnprocessableEntity
 }
 
+// RepositoryRefused reports whether err, from minting a token narrowed to one
+// repository, is GitHub's answer that the installation does not serve it: the
+// repository is not among those the installation was given or does not exist,
+// which GitHub answers alike (422), or the installation is gone (404) or
+// suspended (403). Any other error, a rate limit included, says nothing about
+// the repository.
+func RepositoryRefused(err error) bool {
+	var apiErr *APIError
+	if !errors.As(err, &apiErr) || apiErr.RateLimited {
+		return false
+	}
+	switch apiErr.Status {
+	case http.StatusUnprocessableEntity, http.StatusNotFound, http.StatusForbidden:
+		return true
+	}
+	return false
+}
+
 // apiWritePermissions is the permission set of an admitted `gh` write (ADR090
 // D4 amendment w10/m522): the read token's reads, plus write on pull requests
 // (comments, reviews, labels, reviewers), issues and Actions (re-run and

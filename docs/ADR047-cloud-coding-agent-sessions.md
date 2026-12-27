@@ -83,6 +83,25 @@ Devin's GitHub App holds Workflows read and write ("Allow Devin to set up new wo
 - The smart-HTTP branch confinement above is unchanged. `workflows:write` therefore reaches only the session's own `bex-agent/*` branch, plus the pull request branch a takeover fast-forwards, where `/devin` pushes too.
 - Security note: a workflow added on the session branch can run on its push with the repository's Actions secrets. The agent could already reach those secrets by editing code that an existing `pull_request` workflow runs for its draft PR. Environment protection rules still gate deployment secrets.
 
+#### A repository the workspace has not connected (amendment w9-routine/175, 2026-12-26)
+
+REST, GraphQL, MCP and the CLI took any `owner/name`. A session on a repository the workspace had not connected started, failed in its clone 30 seconds later, and stored git's command line and the address of the in-cluster Git proxy as its `failureReason`, with no code. Only the dashboard offered nothing but connected repositories.
+
+Devin works only on repositories its Git connection reaches: outside Enterprise its Repositories page "only lists the repositories your Git connections can already reach" ([GitHub integration](https://docs.devin.ai/integrations/gh)), and a public repository is no exception for its reviews ([Devin Review](https://docs.devin.ai/work-with-devin/devin-review)). What its API answers for a `repos` entry it cannot reach is not documented ([create session](https://docs.devin.ai/api-reference/v3/sessions/post-organizations-sessions); all read 2026-12-26). So the rule is Devin's, and the refusal below is bex's.
+
+- **The check.** Every create, and every save of an automation's template or triggers, asks whether the workspace reaches the repository before anything is stored, and refuses with `400 AGENT_SESSION_REPO_NOT_CONNECTED` on `field: repo` (`agentsessions.requireRepoConnected`). It is one check behind REST, GraphQL, MCP, the CLI and the dashboard, and covers child sessions, reviews, takeovers and an automation's runs, which are creates too. A review of a fork's pull request asks about the pull request's base repository, whose connection its anonymous clone needs too. A create replayed under its idempotency key returns its session without asking.
+- **It asks what the clone asks.** `agentsession.RepoAccess` takes the credential mint's two steps: the workspace's connection for the owner, then a GitHub token narrowed to that one repository. Reading the repository instead would accept every public one, which any installation's token can read and the mint still refuses.
+- **The same words, whether or not it exists.** A repository that is not connected and one that does not exist answer alike, so nobody learns whether a private repository exists. The message says where to connect it and, for a public one, to leave `repo` out and ask the agent to clone it. It names the field and not the value ([ADR006](ADR006-bex-api.md)).
+- **No answer is not a refusal.** When GitHub does not answer within 3 seconds, is rate limited or errors, or the deployment has no GitHub App, the create goes through and the clone decides.
+- **Access lost later.** An automation whose repository was disconnected can still be paused or deleted, but not resumed or taken over, and an edit that sends its template or triggers, as every save in the dashboard does, is refused. Its runs record the refusal as `failed_create`. A session's next turn is not checked, and its clone fails with a code.
+
+| `failureReasonCode` | When |
+| --- | --- |
+| `AGENT_SESSION_REPO_NOT_CONNECTED` | the clone failed and the workspace no longer reaches the repository |
+| `AGENT_SESSION_CLONE_FAILED` | the checkout failed for any other reason |
+
+- **The reason is a sentence.** The driver (`driver/src/git-setup.ts`) keeps git's last lines with the repository's URL and the proxy's address taken out, and leaves the command line out. A retained sandbox still runs the driver it was saved with, so the Completer replaces that driver's raw text (`Command failed: git …`) with its own sentence.
+
 #### A session's token is reused within its hour (amendment w22/133, 2026-12-25)
 
 The gateway asks bex-api for a credential on every Git request and every `gh` call, and bex-api minted a new installation token for each one. From 2026-12-18 to 2026-12-25 that put a GitHub round trip of 0.25 to 1 s on 31,315 Git credential requests: a p95 of 0.96 s, against 0.03 s for the model credential, which makes the same checks and calls no GitHub.

@@ -17,16 +17,22 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdtemp, mkdir, writeFile, readFile } from "node:fs/promises";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import {
+  CheckoutError,
+  cloneWithRetry,
+  describeGitError,
   ensureRepo,
   git as gitAsync,
   hasCommit,
   sessionCloneFilter,
   type RepoSetupConfig,
 } from "../src/git-setup.js";
+import { markTurnFailed } from "../src/session.js";
 import {
   git,
   httpRemote,
@@ -34,6 +40,7 @@ import {
   missingObjects,
   pushToRemote,
   seedBareRemote,
+  tempConfig,
 } from "./helpers.js";
 
 async function bareRemote() {
@@ -348,10 +355,12 @@ test("a base branch origin does not have fails the setup, cloned or not", async 
   const { cwd, repoUrl } = await httpRemote(t);
   const config = baseConfig(cwd, { repoUrl, baseBranch: "release" });
   await assert.rejects(ensureRepo(config), {
+    code: "AGENT_SESSION_CLONE_FAILED",
     message: "remote base branch release does not exist",
   });
   // The checkout the failed setup left behind is read from the remote.
   await assert.rejects(ensureRepo(config), {
+    code: "AGENT_SESSION_CLONE_FAILED",
     message: "remote base branch release does not exist",
   });
 });
@@ -497,4 +506,58 @@ test("a review of a fork does not start without its exact commit", async (t) => 
       ensureRepo(baseConfig(cwd, { repoUrl, reviewCommit })),
       reviewCommit,
     );
+});
+
+// A failed clone's reason reaches the customer (w9-routine/175): git's own
+// words, without the command line or the address of the session's Git proxy.
+test("a refused clone is described without its command line or the proxy's address", async () => {
+  const cwd = await mkdtemp(path.join(tmpdir(), "bex-agent-refused-"));
+  const server = createServer((_request, response) => {
+    response.writeHead(403, { "Content-Type": "text/plain" });
+    response.end("forbidden\n");
+  });
+  await new Promise<void>((resolve) =>
+    server.listen(0, "127.0.0.1", () => resolve()),
+  );
+  const { port } = server.address() as AddressInfo;
+  const repoUrl = `http://127.0.0.1:${port}/git/d3M/YWdz/cmVwbw/YnJhbmNo`;
+  const failure = () =>
+    cloneWithRetry(cwd, repoUrl, { attempts: 1 }).then(
+      () => assert.fail("the clone worked"),
+      (error: unknown) => describeGitError(error, repoUrl),
+    );
+
+  const refused = await failure();
+  assert.match(refused, /^remote: forbidden; fatal: unable to access /);
+  assert.match(refused, /returned error: 403$/);
+  await new Promise((resolve) => server.close(resolve));
+  const unreachable = await failure();
+  assert.match(unreachable, /connect to the Git proxy port/);
+  for (const said of [refused, unreachable])
+    assert.doesNotMatch(said, /127\.0\.0\.1|http|\/git\/|core\.|Command/);
+});
+
+test("a git failure in the checkout ends the turn with its code and one sentence", async (t) => {
+  const { cwd, repoUrl } = await httpRemote(t);
+  // The clone works and the reviewed commit is not there.
+  const error = await ensureRepo(
+    baseConfig(cwd, { repoUrl, reviewCommit: "f".repeat(40) }),
+  ).then(
+    () => assert.fail("the checkout worked"),
+    (error: unknown) => error,
+  );
+  assert.ok(error instanceof CheckoutError);
+  assert.match(
+    error.message,
+    /^bex could not clone this session's repository \(.*not our ref.*\); retry the session, or wait for the next run if an automation started it\.$/,
+  );
+  const config = await tempConfig();
+  await markTurnFailed(config, error);
+  const status = JSON.parse(await readFile(config.statusPath, "utf8"));
+  assert.deepEqual(status, {
+    state: "failed",
+    error: error.message,
+    code: "AGENT_SESSION_CLONE_FAILED",
+  });
+  assert.doesNotMatch(error.message, /127\.0\.0\.1|http|core\.|Command/);
 });

@@ -22,8 +22,8 @@
 
 import { readFile } from "node:fs/promises";
 import type { PullRequestState } from "./config.js";
-import { describeError } from "./errors.js";
 import {
+  describeGitError,
   git,
   hasCommit,
   remoteOid,
@@ -153,14 +153,14 @@ export async function readGitFacts(
       (output) => output !== "",
       (error) => {
         console.warn(
-          `delivery check: git status failed: ${describeError(error)}`,
+          `delivery check: git status failed: ${describeGitError(error, config.repoUrl)}`,
         );
         return false;
       },
     ),
     remoteOid(cwd, config.repoUrl, config.branch).catch((error) => {
       console.warn(
-        `delivery check: remote branch probe failed: ${describeError(error)}`,
+        `delivery check: remote branch probe failed: ${describeGitError(error, config.repoUrl)}`,
       );
       return "";
     }),

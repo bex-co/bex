@@ -49,6 +49,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/bex-co/bex/lego/backend/internal/accounts"
+	"github.com/bex-co/bex/lego/backend/internal/agentsession"
 	"github.com/bex-co/bex/lego/backend/internal/agentsessions"
 	"github.com/bex-co/bex/lego/backend/internal/agentsetup"
 	"github.com/bex-co/bex/lego/backend/internal/apikeys"
@@ -1540,6 +1541,12 @@ func NewServer(base *core.Base, d Deps) *Server {
 		appsSvc.EnvGroupCreatesFit = envgroups.GroupCreatesFit(envGroupsSvc)
 		appsSvc.EnvGroupRename = envgroups.GroupRename(envGroupsSvc)
 	}
+	// Whether a workspace reaches a repository is asked before a session or an
+	// automation on it is accepted, and again when a clone fails.
+	var agentRepos agentsessions.RepoAccess
+	if d.GitHubClient != nil && d.GitHubStore != nil {
+		agentRepos = agentsession.RepoAccess{GitHub: d.GitHubClient, Connections: d.GitHubStore}
+	}
 	agentStops := &agentsessions.StopSignal{}
 	agentSessionsSvc := &agentsessions.Service{
 		Stops: agentStops,
@@ -1549,7 +1556,7 @@ func NewServer(base *core.Base, d Deps) *Server {
 		GitProxyURL:    d.AgentGitProxyURL,
 		ModelProxyURL:  d.AgentModelProxyURL,
 		EgressProxyURL: d.AgentEgressProxyURL,
-		SSHHost:        sshHost, ModelKeys: d.Secrets, GitHub: gh,
+		SSHHost:        sshHost, ModelKeys: d.Secrets, GitHub: gh, Repos: agentRepos,
 		// The session page's Terminal rides the Browser Web Shell (w10/m615).
 		ShellTicketSecret: d.ShellTicketSecret, ShellWSURL: d.ShellWSURL,
 		MaxLiveSandboxes: d.AgentMaxLiveSandboxesPerWorkspace,
@@ -1586,6 +1593,7 @@ func NewServer(base *core.Base, d Deps) *Server {
 		TurnTimeout:          d.AgentTurnTimeout,
 		InventoryInterval:    time.Minute,
 		Stops:                agentStops,
+		Repos:                agentRepos,
 		Retention:            agentRetention,
 	}
 	agentSessionsSvc.Completer = agentCompleter

@@ -28,7 +28,7 @@ export interface RepoEnvironment {
   checks: RepoStep[];
 }
 
-// AGENT_SESSION_SETUP_FAILED is the one failure code bex-api accepts from the
+// AGENT_SESSION_SETUP_FAILED is a failure code bex-api accepts from the
 // driver's status file on its word alone (ADR109 D5).
 export const SETUP_FAILED_CODE = "AGENT_SESSION_SETUP_FAILED";
 

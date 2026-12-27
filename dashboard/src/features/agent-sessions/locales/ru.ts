@@ -258,6 +258,8 @@ const ruAgentSessions: Record<string, string> = {
     "Конечная точка модели должна быть допустимым HTTPS URL.",
   "agentSessions.errors.AGENT_SESSION_MODEL_NOT_OFFERED":
     "Модель платформы этого рабочего пространства не предлагает {model}. Выберите модель из списка.",
+  "agentSessions.errors.AGENT_SESSION_REPO_NOT_CONNECTED":
+    "Этот репозиторий не подключён к этому рабочему пространству. Подключите его аккаунт GitHub или дайте к нему доступ приложению bex GitHub App в разделе «Настройки аккаунта → Интеграции». Если репозиторий публичный, можно также начать без репозитория и попросить агента клонировать его.",
   "agentSessions.errors.AGENT_SESSION_MODEL_PINNED":
     "Этот агент использует только {pinnedModel}.",
   "agentSessions.errors.AGENT_SESSION_EGRESS_ALLOWLIST_INVALID":
@@ -515,6 +517,8 @@ const ruAgentSessions: Record<string, string> = {
   "agentSessions.resultCopied": "Скопировано",
   "agentSessions.failureSpendCapReached":
     "Это рабочее пространство достигло месячного лимита расходов на модель агентов. Администратор может повысить лимит в разделе «Настройки → Агенты», либо он сбросится 1-го числа (UTC).",
+  "agentSessions.failureRepoNotConnected":
+    "Подключения GitHub этого рабочего пространства больше не дают доступа к репозиторию сессии, поэтому bex не удалось его клонировать. Подключите его снова в разделе «Настройки аккаунта → Интеграции» и повторите попытку.",
   "agentSessions.failureBalanceDue":
     "Платёж для этого рабочего пространства не прошёл. Оплатите неоплаченный счёт в разделе «Оплата», затем запустите новую сессию.",
   "agentSessions.failureProviderScheduleHint":

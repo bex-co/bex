@@ -270,6 +270,10 @@ type Service struct {
 	// readiness). *github.Service satisfies it; only the already-safe Connection
 	// projection is consumed, never installation tokens/ids.
 	GitHub GitHubReadiness
+	// Repos answers whether the workspace's connections reach a repository,
+	// before a session or an automation on it is accepted (repo_access.go).
+	// nil (no GitHub App) accepts every one.
+	Repos RepoAccess
 	// MaxLiveSandboxes caps the concurrent live agent-session sandboxes one
 	// workspace may hold (ADR059 D6 / w2/m67, BEX_AGENT_MAX_LIVE_SANDBOXES_PER_
 	// WORKSPACE). A create/steer/resume that would exceed it is refused with
@@ -779,6 +783,9 @@ func (s *Service) Create(ctx context.Context, req CreateRequest) (View, error) {
 	// jobs.Create's no-deploy refusal does.
 	ceiling, err := parseSessionCeiling(req.MaxSpendUSD, agentsession.PlatformRouteMeters(req.AgentConfig.Agent, env.ModelKeySet()))
 	if err != nil {
+		return View{}, err
+	}
+	if err := s.requireRepoConnected(ctx, workspaceID, deref(req.Repo)); err != nil {
 		return View{}, err
 	}
 	if err := s.admitDispatch(ctx, workspaceID); err != nil {

@@ -57,8 +57,9 @@ var turnLimitCauses = []string{
 
 // believedFailure is the code and cause to record for a failed turn. The
 // status file is the sandbox's own word, so it alone sets only the codes that
-// say how its own turn went: a setup failure (ADR109 D5) and a limit, whose
-// cause is one of turnLimitCauses or none. A model-provider failure is recorded
+// say how its own turn went: a failed clone, which cloneFailure has already
+// taken, a setup failure (ADR109 D5) and a limit, whose cause is one of
+// turnLimitCauses or none. A model-provider failure is recorded
 // only when the model proxy saw the provider answer that way during the turn;
 // any other code is dropped and the reason stands alone.
 func (c *Completer) believedFailure(ctx context.Context, record store.AgentSession, report statusReport) (code, cause string, err error) {

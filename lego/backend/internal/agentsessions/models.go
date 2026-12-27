@@ -208,7 +208,7 @@ func agentProfiles() []AgentProfile {
 type CreateRequest struct {
 	OwnerID         string      `json:"ownerId,omitempty"`
 	ResumeSessionID *string     `json:"resumeSessionId,omitempty" jsonschema:"wake this session (ags-…) instead of creating one: a sandbox that closed starts again, and no agent turn runs; the rest of the request is then ignored. An empty value is refused"`
-	Repo            *string     `json:"repo,omitempty" jsonschema:"the GitHub repository to work on, as owner/name; omit it for a session with no repository, branch or pull request. An empty value is refused"`
+	Repo            *string     `json:"repo,omitempty" jsonschema:"the GitHub repository to work on, as owner/name, which the workspace must have connected (AGENT_SESSION_REPO_NOT_CONNECTED otherwise); omit it for a session with no repository, branch or pull request. An empty value is refused"`
 	Branch          string      `json:"branch,omitempty" jsonschema:"the branch to push to, which must start with bex-agent/ and have at most 255 characters; default bex-agent/<the session's id>. Ignored without repo"`
 	AgentConfig     AgentConfig `json:"agentConfig,omitempty" jsonschema:"which agent runs, its task, and optionally its model and sandbox; required unless resumeSessionId is sent"`
 	EgressAllowlist []string    `json:"egressAllowlist,omitempty" jsonschema:"hosts to reach besides the ones the workspace's network tier allows (get_agent_environment on /mcp reads the tier): exact public hostnames, with no scheme, port, path or wildcard; at most 32, the workspace's customHosts included. A follow-up message names its own"`

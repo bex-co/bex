@@ -395,6 +395,10 @@ func (c *fakeClient) MintInstallationToken(_ context.Context, installationID int
 	return InstallationToken{Token: c.token}, nil
 }
 
+func (c *fakeClient) MintRepositoryReadToken(ctx context.Context, installationID int64, _ string) (InstallationToken, error) {
+	return c.MintInstallationToken(ctx, installationID)
+}
+
 func (c *fakeClient) LookupRepo(_ context.Context, token, _, _ string) (Repo, bool, error) {
 	c.repoTokens = append(c.repoTokens, token)
 	meta := c.lookedUp

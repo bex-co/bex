@@ -90,7 +90,7 @@ type AutomationAgentConfig struct {
 // never be stored.
 type AutomationTemplate struct {
 	Task            string                `json:"task" jsonschema:"what the agent is to do, as its first prompt: at most 100,000 bytes"`
-	Repo            string                `json:"repo,omitempty" jsonschema:"the GitHub repository to work on, as owner/name; omit it for a session with no repository, branch or pull request"`
+	Repo            string                `json:"repo,omitempty" jsonschema:"the GitHub repository to work on, as owner/name, which the workspace must have connected (AGENT_SESSION_REPO_NOT_CONNECTED otherwise); omit it for a session with no repository, branch or pull request"`
 	Branch          string                `json:"branch,omitempty" jsonschema:"the branch to push to, which must start with bex-agent/ and have at most 255 characters; default bex-agent/<the session's id>. Ignored without repo"`
 	Title           string                `json:"title,omitempty" jsonschema:"the session's display title, at most 200 characters; default the task's first line"`
 	Tags            []string              `json:"tags,omitempty" jsonschema:"labels list_agent_sessions can filter by: at most 20, each [a-z0-9:_-]{1,64}"`
@@ -906,11 +906,12 @@ func validateAutomationTriggers(in []AutomationTrigger, now time.Time) ([]Automa
 
 // validateAutomationTemplate runs the checks a manual session create runs
 // before it persists anything (validateCreateInput, resolveCreateModel,
-// parseSessionCeiling) against workspaceID, and adds the ADR101 D7 rule that
-// a platform-metered template carries maxSpendUSD. It returns the template
-// with the create-time normalization (agent name, repo, branch, title, tags)
-// applied; the workspace-dependent model resolution is not stored, so a later
-// change of the workspace environment still applies at fire time.
+// parseSessionCeiling, requireRepoConnected) against workspaceID, and adds
+// the ADR101 D7 rule that a platform-metered template carries maxSpendUSD. It
+// returns the template with the create-time normalization (agent name, repo,
+// branch, title, tags) applied; the workspace-dependent model resolution is
+// not stored, so a later change of the workspace environment still applies at
+// fire time.
 func (s *Service) validateAutomationTemplate(ctx context.Context, workspaceID string, t AutomationTemplate) (AutomationTemplate, error) {
 	// The session create's own message names its body's fields
 	// (agentConfig.task); a template keeps the task at its top level, so the
@@ -948,6 +949,9 @@ func (s *Service) validateAutomationTemplate(ctx context.Context, workspaceID st
 			map[string]any{"field": "template.maxSpendUSD"})
 	}
 	if _, err := parseSessionCeiling(t.MaxSpendUSD, metered); err != nil {
+		return AutomationTemplate{}, err
+	}
+	if err := s.requireRepoConnected(ctx, workspaceID, out.Repo); err != nil {
 		return AutomationTemplate{}, err
 	}
 	return out, nil

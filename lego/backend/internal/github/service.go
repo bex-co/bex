@@ -81,6 +81,9 @@ type APIClient interface {
 	ListBranches(ctx context.Context, installationID int64, owner, repo string) ([]string, error)
 	ListRepoTree(ctx context.Context, token, owner, repo, path, ref string) ([]RepoTreeEntry, error)
 	MintInstallationToken(ctx context.Context, installationID int64) (InstallationToken, error)
+	// MintRepositoryReadToken is for agentsession.RepoAccess, which NewServer
+	// gives this same client.
+	MintRepositoryReadToken(ctx context.Context, installationID int64, repository string) (InstallationToken, error)
 	LookupRepo(ctx context.Context, token, owner, repo string) (Repo, bool, error)
 	GetCommit(ctx context.Context, token, owner, repo, ref string) (Commit, error)
 	ListCommits(ctx context.Context, token, owner, repo, branch string, n int) ([]Commit, error)

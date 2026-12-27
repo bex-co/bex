@@ -122,7 +122,7 @@ Why not the alternatives:
 
 Not allowed in a template: `resumeSessionId`, attachments (a one-off upload does not belong in a recurring definition) and `idempotencyKey` (the scheduler sets it).
 
-The template is validated on save with the same `validateCreate` a manual create uses, so a bad repo or model fails when the customer saves, not at 03:00. It is validated again at fire time, because the repo grant or a secret may be gone by then. A failure there is `failed_create` with the real error recorded.
+The template is validated on save with the same `validateCreate` a manual create uses, so a bad repo or model fails when the customer saves, not at 03:00. A repository the workspace has not connected is refused there too, with `400 AGENT_SESSION_REPO_NOT_CONNECTED` ([ADR047](ADR047-cloud-coding-agent-sessions.md#a-repository-the-workspace-has-not-connected-amendment-w9-routine175-2026-12-26)). The template is validated again at fire time, because the repo grant or a secret may be gone by then. A failure there is `failed_create` with the real error recorded.
 
 The session row gains a nullable `automation_id`. The session list takes an `automationId` filter, and the session page shows "Started by automation X" with a link back.
 

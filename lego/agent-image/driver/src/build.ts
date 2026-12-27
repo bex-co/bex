@@ -21,11 +21,11 @@
 
 import { rm } from "node:fs/promises";
 import type { BuildConfig } from "./config.js";
-import { describeError } from "./errors.js";
 import { writeJsonAtomic } from "./fs-util.js";
 import { javaProxyPaths } from "./java-proxy.js";
 import {
   cloneWithRetry,
+  describeGitError,
   git,
   scrubBuildCheckout,
   sessionCloneFilter,
@@ -135,7 +135,7 @@ export async function runBuild(
     status = {
       state: "failed",
       code: error instanceof BuildFailure ? error.code : "internal_error",
-      error: redactor.redactString(describeError(error)),
+      error: redactor.redactString(describeGitError(error, config.repoUrl)),
       build: { steps },
     };
   }
@@ -208,7 +208,7 @@ async function checkout(
   } catch (error) {
     throw new BuildFailure(
       "checkout_failed",
-      `could not clone the repository: ${describeError(error)}`,
+      `could not clone the repository: ${describeGitError(error, config.repoUrl)}`,
     );
   }
 }

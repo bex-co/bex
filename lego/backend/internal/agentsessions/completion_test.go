@@ -88,14 +88,16 @@ func TestCompleterFinalizesWithTheAgentOpenedPR(t *testing.T) {
 }
 
 // The Completer can never open or edit a PR (ADR090): no field of it is a
-// GitHub client or connection store. Its one GitHub access is reading the
-// session branch's head (w5/m382), through an interface with that single
-// method.
+// GitHub client or connection store. It asks GitHub two questions, the session
+// branch's head (w5/m382) and whether the workspace reaches a repository
+// (w9-routine/175), each through an interface with that single method.
 func TestCompleterHasNoGitHubDependency(t *testing.T) {
 	typ := reflect.TypeOf(Completer{})
-	heads, ok := typ.FieldByName("Heads")
-	if !ok || heads.Type.Kind() != reflect.Interface || heads.Type.NumMethod() != 1 || heads.Type.Method(0).Name != "Head" {
-		t.Fatalf("Completer.Heads = %s, want an interface whose only method reads a branch head", heads.Type)
+	for name, method := range map[string]string{"Heads": "Head", "Repos": "Reaches"} {
+		field, ok := typ.FieldByName(name)
+		if !ok || field.Type.Kind() != reflect.Interface || field.Type.NumMethod() != 1 || field.Type.Method(0).Name != method {
+			t.Fatalf("Completer.%s = %s, want an interface whose only method is %s", name, field.Type, method)
+		}
 	}
 	for i := range typ.NumField() {
 		field := typ.Field(i)

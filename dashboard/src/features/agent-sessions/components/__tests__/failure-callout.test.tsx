@@ -301,6 +301,30 @@ describe("FailureCallout", () => {
     expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
   });
 
+  // w9-routine/175: the repository was disconnected after the create.
+  it("sends a session whose repository was disconnected to the GitHub settings", async () => {
+    const user = userEvent.setup();
+    render(
+      <FailureCallout
+        session={view("failed", {
+          failureReason: "bex could not clone this session's repository: …",
+          failureReasonCode: "AGENT_SESSION_REPO_NOT_CONNECTED",
+        })}
+      />,
+    );
+
+    expect(
+      screen.getByText(/GitHub connections no longer reach the session's/),
+    ).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "GitHub settings" }));
+    expect(navigate).toHaveBeenCalledWith({
+      to: "/settings",
+      hash: "integrations",
+    });
+    // Retry stays: it clones again once the repository is connected.
+    expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
+  });
+
   // ADR109 D5: a failed setup step keeps the reason naming the step, and
   // leads to the repository environment where it is fixed.
   it("sends a failed setup step to the repository environment settings", async () => {

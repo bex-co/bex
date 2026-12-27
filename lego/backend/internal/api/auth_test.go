@@ -198,6 +198,10 @@ func (callbackGitHubClient) MintInstallationToken(context.Context, int64) (githu
 	return github.InstallationToken{}, nil
 }
 
+func (callbackGitHubClient) MintRepositoryReadToken(context.Context, int64, string) (github.InstallationToken, error) {
+	return github.InstallationToken{}, nil
+}
+
 func (callbackGitHubClient) LookupRepo(context.Context, string, string, string) (github.Repo, bool, error) {
 	return github.Repo{}, false, nil
 }

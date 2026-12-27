@@ -1739,6 +1739,25 @@ describe("NewSessionComposer agent model spend (ADR091 D6)", () => {
     ).toBeInTheDocument();
   });
 
+  // w9-routine/175: the repository was disconnected while the page was open.
+  it("says where to connect a repository the workspace has not connected", async () => {
+    create.mockRejectedValue(
+      new AgentSessionError("AGENT_SESSION_REPO_NOT_CONNECTED", "server copy", {
+        field: "repo",
+      }),
+    );
+    const user = userEvent.setup();
+    render(<NewSessionComposer />);
+    await typeTask(user);
+    await user.click(start());
+    expect(
+      await screen.findByText(
+        /isn't connected to this workspace.*Account Settings → Integrations/,
+      ),
+    ).toBeInTheDocument();
+    expect(mockNavigate).not.toHaveBeenCalled();
+  });
+
   it("points a payment-held workspace's session limit at Billing", async () => {
     create.mockRejectedValue(
       new AgentSessionError("AGENT_SESSION_TRUST_LIMIT", "server copy", {

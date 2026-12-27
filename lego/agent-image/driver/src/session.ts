@@ -44,6 +44,7 @@ import {
   TurnLimitError,
 } from "./errors.js";
 import { writeJsonAtomic } from "./fs-util.js";
+import { CheckoutError } from "./git-setup.js";
 import type { AgentDriverConfig } from "./config.js";
 import { attachmentBlocks } from "./attachments.js";
 import { withSkillInvocations } from "./skills.js";
@@ -168,6 +169,7 @@ export async function markTurnFailed(
     error: new SecretRedactor(config.secretValues).redactString(
       describeError(error),
     ),
+    ...(error instanceof CheckoutError ? { code: error.code } : {}),
     ...statusBoot(boot),
   });
 }

@@ -494,6 +494,14 @@ export const SANDBOX_START_FAILED = "SANDBOX_START_FAILED";
 /** The failure code of a turn whose repository setup step failed (ADR109 D5). */
 export const AGENT_SESSION_SETUP_FAILED = "AGENT_SESSION_SETUP_FAILED";
 
+/**
+ * A repository the workspace's GitHub connections do not reach: refused on a
+ * create or an automation, and the failure code of a session whose clone
+ * failed after the repository was disconnected (w9-routine/175).
+ */
+export const AGENT_SESSION_REPO_NOT_CONNECTED =
+  "AGENT_SESSION_REPO_NOT_CONNECTED";
+
 /** bex-api's codes for a turn its model provider's failure ended (w9/m1195). */
 const MODEL_PROVIDER_FAILURES = [
   "AGENT_SESSION_MODEL_PROVIDER_UNAVAILABLE",

@@ -233,6 +233,8 @@ const zhAgentSessions: Record<string, string> = {
     "模型端点必须是有效的 HTTPS URL。",
   "agentSessions.errors.AGENT_SESSION_MODEL_NOT_OFFERED":
     "此工作区的平台模型不提供 {model}。请从模型列表中选择。",
+  "agentSessions.errors.AGENT_SESSION_REPO_NOT_CONNECTED":
+    "此仓库尚未连接到本工作区。请在“账户设置 → 集成”中连接它所属的 GitHub 账户，或授予 bex GitHub App 访问权限。如果是公开仓库，也可以不选仓库直接开始，让智能体自行克隆。",
   "agentSessions.errors.AGENT_SESSION_MODEL_PINNED":
     "此智能体只能使用 {pinnedModel}。",
   "agentSessions.errors.AGENT_SESSION_EGRESS_ALLOWLIST_INVALID":
@@ -446,6 +448,8 @@ const zhAgentSessions: Record<string, string> = {
   "agentSessions.resultCopied": "已复制",
   "agentSessions.failureSpendCapReached":
     "此工作区已达到本月智能体模型支出上限。管理员可以在“设置 → 智能体”中提高上限，或等待每月 1 日（UTC）重置。",
+  "agentSessions.failureRepoNotConnected":
+    "本工作区的 GitHub 连接已无法访问该会话的仓库，因此 bex 未能克隆它。请在“账户设置 → 集成”中重新连接，然后重试。",
   "agentSessions.failureBalanceDue":
     "此工作区的一笔付款失败。请在账单页面支付未结发票，然后启动新会话。",
   "agentSessions.failureProviderScheduleHint":

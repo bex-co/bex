@@ -870,6 +870,12 @@ const enAgentSessions: Record<string, TranslationEntry> = {
     description:
       "Mapped message for AGENT_SESSION_MODEL_NOT_OFFERED (w10/m516)",
   },
+  "agentSessions.errors.AGENT_SESSION_REPO_NOT_CONNECTED": {
+    message:
+      "This repository isn't connected to this workspace. Connect its GitHub account, or give the bex GitHub App access to it, in Account Settings → Integrations. For a public repository you can also start without one and ask the agent to clone it.",
+    description:
+      "Mapped message for AGENT_SESSION_REPO_NOT_CONNECTED, on a session's create and on an automation's repository field. The same words cover a repository that does not exist: never say whether it does",
+  },
   "agentSessions.errors.AGENT_SESSION_MODEL_PINNED": {
     message: "This agent runs only {pinnedModel}.",
     description: "Mapped message for AGENT_SESSION_MODEL_PINNED",
@@ -1698,6 +1704,12 @@ const enAgentSessions: Record<string, TranslationEntry> = {
     message:
       "This workspace reached its agent model spend limit for the month. An admin can raise the cap in Settings → Agents, or it resets on the 1st (UTC).",
     description: "Failure callout for AGENT_MODEL_SPEND_CAP_REACHED",
+  },
+  "agentSessions.failureRepoNotConnected": {
+    message:
+      "This workspace's GitHub connections no longer reach the session's repository, so bex couldn't clone it. Connect it again in Account Settings → Integrations, then try again.",
+    description:
+      "Failure callout for AGENT_SESSION_REPO_NOT_CONNECTED: the repository was disconnected after the session was created. A button beside it opens Account Settings → Integrations",
   },
   "agentSessions.failureBalanceDue": {
     message:

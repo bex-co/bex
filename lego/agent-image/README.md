@@ -25,7 +25,7 @@ Agent choice is configuration, not image logic:
 | `BEX_AGENT_PROMPT` | starts one headless ACP turn when non-empty |
 | `BEX_AGENT_DELIVER` | `1` marks a repo session (ADR090): setup-phase clone of the session branch, the `bex` MCP PR tool, and the post-turn delivery check; requires `BEX_AGENT_BRANCH` |
 | `BEX_AGENT_BRANCH` | the bound `bex-agent/*` branch the agent pushes |
-| `BEX_AGENT_REPO_URL` | HTTPS clone URL used when the workspace is empty (setup phase) |
+| `BEX_AGENT_REPO_URL` | HTTPS clone URL used when the workspace is empty (setup phase); a checkout that fails ends the turn with `AGENT_SESSION_CLONE_FAILED` and a sentence with no command line or proxy address |
 | `BEX_AGENT_BASE_BRANCH` | PR base branch (default: the origin default branch) |
 | `BEX_AGENT_REPOSITORY` | `owner/name` of the bound repository (named in the overlay) |
 | `BEX_AGENT_GITHUB_CLI` | `0` when the session's `gh` binding chain turned `gh` off (w10/m524, w10/m561): the driver configures no `gh` and the overlay says so; absent means on |

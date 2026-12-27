@@ -611,7 +611,7 @@ type sessionFlags struct {
 const githubCLIFlag = "github-cli"
 
 func (s *sessionFlags) bind(f *pflag.FlagSet) {
-	f.StringVar(&s.repo, "repo", "", "repository to work on (owner/name or URL); leave it out to run without one")
+	f.StringVar(&s.repo, "repo", "", "repository to work on (owner/name or URL), which the workspace must have connected; leave it out to run without one")
 	f.StringVar(&s.branch, "branch", "", "branch to start from (default: the repository's default branch)")
 	f.StringVar(&s.agent, "agent", defaultAgent, "agent to run (see the dashboard composer for the workspace's agents)")
 	f.StringVar(&s.model, "model", "", "model id (default: the agent's model; `bex agent models` lists the choices)")

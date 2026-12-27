@@ -19,6 +19,8 @@ package agentsession
 import (
 	"context"
 	"strings"
+
+	"github.com/bex-co/bex/lego/backend/internal/store"
 )
 
 // BranchHeads reads a session branch's head on GitHub through the workspace's
@@ -34,14 +36,21 @@ type BranchHeads struct {
 
 // Head returns branch's head commit in workspaceID's repository.
 func (b BranchHeads) Head(ctx context.Context, workspaceID, repository, branch string) (string, error) {
-	repository, err := NormalizeRepository(repository)
-	if err != nil {
-		return "", err
-	}
-	owner, name, _ := strings.Cut(repository, "/")
-	connection, err := b.Connections.GetGitConnectionByOwner(ctx, workspaceID, owner)
+	connection, owner, name, err := ownerConnection(ctx, b.Connections, workspaceID, repository)
 	if err != nil {
 		return "", err
 	}
 	return b.GitHub.BranchHead(ctx, connection.InstallationID, owner, name, branch)
+}
+
+// ownerConnection is workspaceID's connection for repository's owner, with the
+// repository's two halves; store.ErrNotFound when it has none.
+func ownerConnection(ctx context.Context, connections ConnectionStore, workspaceID, repository string) (connection store.GitConnection, owner, name string, err error) {
+	repository, err = NormalizeRepository(repository)
+	if err != nil {
+		return store.GitConnection{}, "", "", err
+	}
+	owner, name, _ = strings.Cut(repository, "/")
+	connection, err = connections.GetGitConnectionByOwner(ctx, workspaceID, owner)
+	return connection, owner, name, err
 }

@@ -17,6 +17,7 @@ import {
   formatPreciseUsd,
 } from "@/features/agent-sessions/lib/spend-limit";
 import {
+  AGENT_SESSION_REPO_NOT_CONNECTED,
   agentSessionFailureReason,
   isSandboxCapacityFailure,
   isModelProviderFailure,
@@ -29,9 +30,15 @@ import type { AgentSessionView } from "@/features/agent-sessions/types";
 import { REPO_ENVIRONMENTS_ANCHOR } from "@/features/agent-environment/lib/repo-environments";
 import { upgradePlanTarget } from "@/features/workspaces/lib/update-plan";
 
-const SPEND_FAILURE_KEYS: Record<string, string> = {
+/**
+ * The codes whose cause the callout words itself, in the user's language: the
+ * model mint's typed refusals (ADR091 D5, D10.3) and a repository the
+ * workspace no longer reaches (w9-routine/175).
+ */
+const FAILURE_COPY_KEYS: Record<string, string> = {
   AGENT_MODEL_SPEND_CAP_REACHED: "agentSessions.failureSpendCapReached",
   BILLING_BALANCE_DUE: "agentSessions.failureBalanceDue",
+  [AGENT_SESSION_REPO_NOT_CONNECTED]: "agentSessions.failureRepoNotConnected",
 };
 
 export interface FailureCalloutProps {
@@ -56,7 +63,9 @@ export interface FailureCalloutProps {
  * never a plan limit, so it offers no upgrade. A model provider's failure
  * (w9/m1195) shows the recorded sentence and, on an automation's session, says
  * that the schedule goes on. A turn that ended on a limit (w36/040) says so in
- * its heading and names the limit above the recorded sentence.
+ * its heading and names the limit above the recorded sentence. A repository
+ * the workspace no longer reaches (w9-routine/175) leads to its GitHub
+ * settings.
  * Retry rides the same fast, accept-then-provision path, so the button releases
  * as soon as the new turn is accepted; the header refetch then surfaces the
  * redispatching phase. A review of a fork's pull request takes no second turn,
@@ -77,9 +86,9 @@ export function FailureCallout({ session, onRetried }: FailureCalloutProps) {
   const setupFailed = isRepoSetupFailure(session);
   const atLimit = isTurnLimitFailure(session);
   const cause = sandboxStartFailureCause(session) ?? turnLimitCause(session);
-  // The model mint's typed refusals (ADR091 D5, D10.3) read in the user's
-  // language rather than as the server's English sentence.
-  const spendKey = SPEND_FAILURE_KEYS[session.failureReasonCode ?? ""];
+  const repoLost =
+    session.failureReasonCode === AGENT_SESSION_REPO_NOT_CONNECTED;
+  const copyKey = FAILURE_COPY_KEYS[session.failureReasonCode ?? ""];
   // A session that hit its own maxSpendUSD ceiling names it, not the monthly cap.
   const reason = capacity
     ? t("agentSessions.capacityFailureBody")
@@ -87,8 +96,8 @@ export function FailureCallout({ session, onRetried }: FailureCalloutProps) {
       ? t("agentSessions.failureSessionSpendLimitReached", {
           limit: formatPreciseUsd(session.maxSpendUSD ?? "", i18n.language),
         })
-      : spendKey
-        ? t(spendKey)
+      : copyKey
+        ? t(copyKey)
         : (agentSessionFailureReason(session) ??
           t("agentSessions.failureReasonFallback"));
 
@@ -158,6 +167,18 @@ export function FailureCallout({ session, onRetried }: FailureCalloutProps) {
             >
               <Wrench className="size-4" />
               {t("agentSessions.failureSetupAction")}
+            </Button>
+          ) : null}
+          {repoLost ? (
+            <Button
+              type="button"
+              size="sm"
+              onClick={() =>
+                void navigate({ to: "/settings", hash: "integrations" })
+              }
+            >
+              <Wrench className="size-4" />
+              {t("agentSessions.connectGitHubSettings")}
             </Button>
           ) : null}
           {capacity ? (

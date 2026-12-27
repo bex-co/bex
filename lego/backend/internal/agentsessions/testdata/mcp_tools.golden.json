@@ -2208,7 +2208,7 @@
               "type": "object"
             },
             "repo": {
-              "description": "the GitHub repository to work on, as owner/name; omit it for a session with no repository, branch or pull request",
+              "description": "the GitHub repository to work on, as owner/name, which the workspace must have connected (AGENT_SESSION_REPO_NOT_CONNECTED otherwise); omit it for a session with no repository, branch or pull request",
               "type": "string"
             },
             "secretNames": {
@@ -2457,7 +2457,7 @@
               "type": "object"
             },
             "repo": {
-              "description": "the GitHub repository to work on, as owner/name; omit it for a session with no repository, branch or pull request",
+              "description": "the GitHub repository to work on, as owner/name, which the workspace must have connected (AGENT_SESSION_REPO_NOT_CONNECTED otherwise); omit it for a session with no repository, branch or pull request",
               "type": "string"
             },
             "secretNames": {
@@ -2716,7 +2716,7 @@
           "type": "string"
         },
         "repo": {
-          "description": "the GitHub repository to work on, as owner/name; omit it for a session with no repository, branch or pull request. An empty value is refused",
+          "description": "the GitHub repository to work on, as owner/name, which the workspace must have connected (AGENT_SESSION_REPO_NOT_CONNECTED otherwise); omit it for a session with no repository, branch or pull request. An empty value is refused",
           "type": "string"
         },
         "resumeSessionId": {
@@ -4167,7 +4167,7 @@
               "type": "object"
             },
             "repo": {
-              "description": "the GitHub repository to work on, as owner/name; omit it for a session with no repository, branch or pull request",
+              "description": "the GitHub repository to work on, as owner/name, which the workspace must have connected (AGENT_SESSION_REPO_NOT_CONNECTED otherwise); omit it for a session with no repository, branch or pull request",
               "type": "string"
             },
             "secretNames": {
@@ -7831,7 +7831,7 @@
                     "type": "object"
                   },
                   "repo": {
-                    "description": "the GitHub repository to work on, as owner/name; omit it for a session with no repository, branch or pull request",
+                    "description": "the GitHub repository to work on, as owner/name, which the workspace must have connected (AGENT_SESSION_REPO_NOT_CONNECTED otherwise); omit it for a session with no repository, branch or pull request",
                     "type": "string"
                   },
                   "secretNames": {
@@ -9947,7 +9947,7 @@
               "type": "object"
             },
             "repo": {
-              "description": "the GitHub repository to work on, as owner/name; omit it for a session with no repository, branch or pull request",
+              "description": "the GitHub repository to work on, as owner/name, which the workspace must have connected (AGENT_SESSION_REPO_NOT_CONNECTED otherwise); omit it for a session with no repository, branch or pull request",
               "type": "string"
             },
             "secretNames": {
@@ -10271,7 +10271,7 @@
               "type": "object"
             },
             "repo": {
-              "description": "the GitHub repository to work on, as owner/name; omit it for a session with no repository, branch or pull request",
+              "description": "the GitHub repository to work on, as owner/name, which the workspace must have connected (AGENT_SESSION_REPO_NOT_CONNECTED otherwise); omit it for a session with no repository, branch or pull request",
               "type": "string"
             },
             "secretNames": {
@@ -13002,7 +13002,7 @@
           "type": "string"
         },
         "repo": {
-          "description": "the GitHub repository to work on, as owner/name; omit it for a session with no repository, branch or pull request. An empty value is refused",
+          "description": "the GitHub repository to work on, as owner/name, which the workspace must have connected (AGENT_SESSION_REPO_NOT_CONNECTED otherwise); omit it for a session with no repository, branch or pull request. An empty value is refused",
           "type": "string"
         },
         "resumeSessionId": {
@@ -14608,7 +14608,7 @@
               "type": "object"
             },
             "repo": {
-              "description": "the GitHub repository to work on, as owner/name; omit it for a session with no repository, branch or pull request",
+              "description": "the GitHub repository to work on, as owner/name, which the workspace must have connected (AGENT_SESSION_REPO_NOT_CONNECTED otherwise); omit it for a session with no repository, branch or pull request",
               "type": "string"
             },
             "secretNames": {
@@ -15543,7 +15543,7 @@
               "type": "object"
             },
             "repo": {
-              "description": "the GitHub repository to work on, as owner/name; omit it for a session with no repository, branch or pull request",
+              "description": "the GitHub repository to work on, as owner/name, which the workspace must have connected (AGENT_SESSION_REPO_NOT_CONNECTED otherwise); omit it for a session with no repository, branch or pull request",
               "type": "string"
             },
             "secretNames": {
@@ -15795,7 +15795,7 @@
               "type": "object"
             },
             "repo": {
-              "description": "the GitHub repository to work on, as owner/name; omit it for a session with no repository, branch or pull request",
+              "description": "the GitHub repository to work on, as owner/name, which the workspace must have connected (AGENT_SESSION_REPO_NOT_CONNECTED otherwise); omit it for a session with no repository, branch or pull request",
               "type": "string"
             },
             "secretNames": {

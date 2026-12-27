@@ -26,6 +26,7 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { readdir, rm } from "node:fs/promises";
 import type { BootTimer } from "./boot.js";
+import { describeError, orNextRun } from "./errors.js";
 import { withGitAuthRetry } from "./git-auth-retry.js";
 
 const run = promisify(execFile);
@@ -59,6 +60,50 @@ export interface DeliveryBaseline {
   remoteBranchOid: string;
 }
 
+// The failure code of a turn whose repository could not be checked out. bex-api
+// replaces it when the workspace no longer reaches the repository
+// (agentsessions/repo_access.go).
+export const CLONE_FAILED_CODE = "AGENT_SESSION_CLONE_FAILED";
+
+export class CheckoutError extends Error {
+  readonly code = CLONE_FAILED_CODE;
+}
+
+// GitError is a failed git() call. Its message carries neither the command
+// line, which names the session's Git proxy, nor git's output, which can:
+// describeGitError says what a person may read of that.
+export class GitError extends Error {
+  readonly stderr: string;
+
+  constructor(args: string[], failure: unknown) {
+    const { code, signal, stderr } = failure as {
+      code?: unknown;
+      signal?: unknown;
+      stderr?: unknown;
+    };
+    super(`git ${args[0]} failed (${signal ?? code ?? "no exit code"})`);
+    this.stderr = typeof stderr === "string" ? stderr : "";
+  }
+}
+
+// describeGitError is describeError with git's own words for a GitError: its
+// last remote, error and fatal lines, with every URL and the host of repoUrl,
+// the session's Git proxy, left out.
+export function describeGitError(error: unknown, repoUrl: string): string {
+  if (!(error instanceof GitError)) return describeError(error);
+  const said = error.stderr
+    .split(/[\r\n]+/)
+    .filter((line) => /^(remote|error|fatal): *\S/.test(line))
+    .slice(-3)
+    .map((line) => line.trim())
+    .join("; ")
+    .replace(/https?:\/\/[^\s']+/g, "the repository");
+  const host = URL.canParse(repoUrl) ? new URL(repoUrl).hostname : "";
+  return describeError(
+    (host ? said.replaceAll(host, "the Git proxy") : said) || error.message,
+  );
+}
+
 // git runs the driver's own setup-phase and read-only Git calls. The workspace
 // and its repository-local configuration are tenant-controlled, so
 // these calls never run hooks, fsmonitor helpers, credential prompts or
@@ -76,17 +121,21 @@ export async function git(cwd: string, args: string[]): Promise<string> {
     "core.attributesFile=/dev/null",
     ...args,
   ];
-  const { stdout } = await run("git", hardenedArgs, {
-    cwd,
-    maxBuffer: 32 * 1024 * 1024,
-    env: {
-      ...process.env,
-      GIT_CONFIG_NOSYSTEM: "1",
-      GIT_CONFIG_GLOBAL: "/dev/null",
-      GIT_TERMINAL_PROMPT: "0",
-    },
-  });
-  return stdout.trim();
+  try {
+    const { stdout } = await run("git", hardenedArgs, {
+      cwd,
+      maxBuffer: 32 * 1024 * 1024,
+      env: {
+        ...process.env,
+        GIT_CONFIG_NOSYSTEM: "1",
+        GIT_CONFIG_GLOBAL: "/dev/null",
+        GIT_TERMINAL_PROMPT: "0",
+      },
+    });
+    return stdout.trim();
+  } catch (error) {
+    throw new GitError(args, error);
+  }
 }
 
 async function isGitRepo(cwd: string): Promise<boolean> {
@@ -274,11 +323,10 @@ export const sessionCloneFilter = "blob:limit=1m";
 // filtering was not negotiated. A remote that never advertised filtering is
 // not one: git warns and clones in full by itself.
 function filterRefused(error: unknown): boolean {
-  const stderr = (error as { stderr?: unknown } | null)?.stderr;
   return (
-    typeof stderr === "string" &&
+    error instanceof GitError &&
     /\bfilter\b[^\n]*\bnot supported\b|filtering capability not negotiated/i.test(
-      stderr,
+      error.stderr,
     )
   );
 }
@@ -354,8 +402,24 @@ async function cleanDirectory(cwd: string): Promise<void> {
 // or .git/config. Repo-local identity, push.default=current and the branch
 // upstream make a plain `git commit` + `git push` by the agent land on the
 // bound branch. boot, when given, times the clone and the checkout and
-// records where the checkout came from (boot.ts).
+// records where the checkout came from (boot.ts). Every failure is a
+// CheckoutError, and a git command's is worded for the user.
 export async function ensureRepo(
+  config: RepoSetupConfig,
+  boot?: BootTimer,
+): Promise<EnsureRepoResult> {
+  try {
+    return await checkOutRepo(config, boot);
+  } catch (error) {
+    throw new CheckoutError(
+      error instanceof GitError
+        ? `bex could not clone this session's repository (${describeGitError(error, config.repoUrl)}); retry the session, ${orNextRun}.`
+        : describeError(error),
+    );
+  }
+}
+
+async function checkOutRepo(
   config: RepoSetupConfig,
   boot?: BootTimer,
 ): Promise<EnsureRepoResult> {

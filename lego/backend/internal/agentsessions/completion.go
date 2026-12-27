@@ -45,7 +45,8 @@ import (
 type statusReport struct {
 	State string `json:"state"` // one of the driverState* constants
 	Error string `json:"error"`
-	// Code and Cause are believed only as far as believedFailure allows.
+	// Code and Cause are believed only as far as cloneFailure and
+	// believedFailure allow.
 	Code  string    `json:"code"`
 	Cause string    `json:"cause"`
 	Git   statusGit `json:"git"`
@@ -99,10 +100,12 @@ type statusGit struct {
 // status file through the gateway exec boundary and, on a successful turn,
 // records the outcome — the PR the agent opened itself through the gateway PR
 // verb (ADR090), or a readable note on what it left undelivered — and tears the
-// sandbox down. It never opens or edits a pull request; its one GitHub call
-// reads the session branch's head (verifiedHead). A failed turn or a lost sandbox surfaces
-// as a failed session with a named reason — never a hang. It performs NO tenant
-// authorization: it acts only on durable sessions the platform owns.
+// sandbox down. It never opens or edits a pull request; it asks GitHub only for
+// the session branch's head (verifiedHead) and, when a clone failed, whether
+// the workspace still reaches the repository (cloneFailure). A failed turn or
+// a lost sandbox surfaces as a failed session with a named reason — never a
+// hang. It performs NO tenant authorization: it acts only on durable sessions
+// the platform owns.
 type Completer struct {
 	Store   Store
 	Sandbox SandboxLifecycle
@@ -116,6 +119,9 @@ type Completer struct {
 	Heads interface {
 		Head(ctx context.Context, workspaceID, repository, branch string) (string, error)
 	}
+	// Repos tells a failed clone of a repository the workspace no longer
+	// reaches from any other (cloneFailure); nil tells none.
+	Repos    RepoAccess
 	Interval time.Duration
 	Now      func() time.Time
 	// Stops is told by Service.Interrupt which sessions a person just asked to
@@ -772,6 +778,10 @@ func (c *Completer) finalize(ctx context.Context, record store.AgentSession) {
 	case driverStateInterrupted:
 		c.interrupted(ctx, record, report)
 	case driverStateFailed:
+		if reason, code, ok := c.cloneFailure(ctx, record, report); ok {
+			c.fail(ctx, record, report, reason, code, "")
+			return
+		}
 		reason := strings.TrimSpace(report.Error)
 		if reason == "" {
 			reason = "agent turn failed"

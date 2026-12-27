@@ -260,6 +260,8 @@ const esAgentSessions: Record<string, string> = {
     "El endpoint del modelo debe ser una URL HTTPS válida.",
   "agentSessions.errors.AGENT_SESSION_MODEL_NOT_OFFERED":
     "El modelo de la plataforma de este espacio de trabajo no ofrece {model}. Elige uno de la lista de modelos.",
+  "agentSessions.errors.AGENT_SESSION_REPO_NOT_CONNECTED":
+    "Este repositorio no está conectado a este espacio de trabajo. Conecta su cuenta de GitHub, o da acceso a la GitHub App de bex, en Configuración de la cuenta → Integraciones. Si el repositorio es público, también puedes empezar sin repositorio y pedir al agente que lo clone.",
   "agentSessions.errors.AGENT_SESSION_MODEL_PINNED":
     "Este agente solo usa {pinnedModel}.",
   "agentSessions.errors.AGENT_SESSION_EGRESS_ALLOWLIST_INVALID":
@@ -511,6 +513,8 @@ const esAgentSessions: Record<string, string> = {
   "agentSessions.resultCopied": "Copiado",
   "agentSessions.failureSpendCapReached":
     "Este espacio de trabajo alcanzó su límite de gasto del modelo del agente para el mes. Un administrador puede subir el límite en Configuración → Agentes, o se restablece el día 1 (UTC).",
+  "agentSessions.failureRepoNotConnected":
+    "Las conexiones de GitHub de este espacio de trabajo ya no llegan al repositorio de la sesión, así que bex no pudo clonarlo. Vuelve a conectarlo en Configuración de la cuenta → Integraciones e inténtalo de nuevo.",
   "agentSessions.failureBalanceDue":
     "Un pago de este espacio de trabajo falló. Paga la factura pendiente en Facturación y luego inicia una sesión nueva.",
   "agentSessions.failureProviderScheduleHint":

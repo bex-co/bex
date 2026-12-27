@@ -426,6 +426,21 @@ describe("the gh binding", () => {
     });
   });
 
+  // w9-routine/175: a repository the workspace has not connected.
+  it("places an unconnected repository on its field with its own copy", () => {
+    const err = codedGraphQLError(
+      "AGENT_SESSION_REPO_NOT_CONNECTED",
+      { field: "repo" },
+      "server wording",
+    );
+    expect(mapAutomationError(err, "Couldn't save")).toEqual({
+      target: "repo",
+      message: "Server wording",
+      messageKey: "agentSessions.errors.AGENT_SESSION_REPO_NOT_CONNECTED",
+      code: "AGENT_SESSION_REPO_NOT_CONNECTED",
+    });
+  });
+
   // w22/m1215: the refusal names the entry's index; the form names the entry
   // the template it saved carried there, never one the server sent, and
   // words the refusal without one when the template has none there.

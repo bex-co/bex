@@ -254,6 +254,8 @@ const jaAgentSessions: Record<string, string> = {
     "モデルのエンドポイントは有効な HTTPS URL にしてください。",
   "agentSessions.errors.AGENT_SESSION_MODEL_NOT_OFFERED":
     "このワークスペースのプラットフォームモデルでは {model} を利用できません。モデル一覧から選んでください。",
+  "agentSessions.errors.AGENT_SESSION_REPO_NOT_CONNECTED":
+    "このリポジトリはこのワークスペースに接続されていません。アカウント設定 → 連携で、リポジトリの GitHub アカウントを接続するか、bex の GitHub App にアクセスを許可してください。公開リポジトリの場合は、リポジトリを指定せずに開始し、エージェントにクローンを依頼することもできます。",
   "agentSessions.errors.AGENT_SESSION_MODEL_PINNED":
     "このエージェントは {pinnedModel} のみを使用します。",
   "agentSessions.errors.AGENT_SESSION_EGRESS_ALLOWLIST_INVALID":
@@ -486,6 +488,8 @@ const jaAgentSessions: Record<string, string> = {
   "agentSessions.resultCopied": "コピーしました",
   "agentSessions.failureSpendCapReached":
     "このワークスペースは、今月のエージェントのモデル支出の上限に達しました。管理者が設定 → エージェントで上限を引き上げるか、毎月 1 日（UTC）にリセットされます。",
+  "agentSessions.failureRepoNotConnected":
+    "このワークスペースの GitHub 接続からセッションのリポジトリにアクセスできなくなったため、bex はクローンできませんでした。アカウント設定 → 連携で接続し直してから、もう一度お試しください。",
   "agentSessions.failureBalanceDue":
     "このワークスペースの支払いに失敗しました。請求ページで未払いの請求書を支払ってから、新しいセッションを開始してください。",
   "agentSessions.failureProviderScheduleHint":

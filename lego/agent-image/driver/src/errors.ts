@@ -40,7 +40,7 @@ export const MODEL_PROVIDER_UNAVAILABLE_CODE =
 export const MODEL_RATE_LIMITED_CODE = "AGENT_SESSION_MODEL_RATE_LIMITED";
 
 // The way on for a turn that failed for no fault of its task.
-const orNextRun = "or wait for the next run if an automation started it";
+export const orNextRun = "or wait for the next run if an automation started it";
 
 // The failure code of a turn that ended on one of its limits. The cause says
 // which (w36/040): bex's own bounds (turn-bound.ts), the limit the agent ended

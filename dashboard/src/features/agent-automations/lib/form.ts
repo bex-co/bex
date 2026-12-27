@@ -25,6 +25,7 @@ import {
   AgentSessionError,
   toAgentSessionError,
 } from "@/features/agent-sessions/lib/errors";
+import { AGENT_SESSION_REPO_NOT_CONNECTED } from "@/features/agent-sessions/lib/mapper";
 import { parseSpendLimit } from "@/features/agent-sessions/lib/spend-limit";
 import {
   githubCliBinding,
@@ -245,7 +246,8 @@ export interface MappedError {
   message: string;
   /**
    * The form's own copy for a refusal it words itself (the gh binding's,
-   * w10/m561), shown instead of `message`.
+   * w10/m561, and an unconnected repository's, w9-routine/175), shown instead
+   * of `message`.
    */
   messageKey?: string;
   /** The params `messageKey` interpolates. */
@@ -371,6 +373,14 @@ export function mapAutomationError(
         target: "githubCli",
         message,
         messageKey: githubCliLockedKey(first?.extensions?.["reason"]),
+        code,
+      };
+    }
+    if (code === AGENT_SESSION_REPO_NOT_CONNECTED) {
+      return {
+        target: "repo",
+        message,
+        messageKey: new AgentSessionError(code, message, {}).messageKey,
         code,
       };
     }
