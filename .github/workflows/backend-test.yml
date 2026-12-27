@@ -616,7 +616,8 @@ jobs:
             echo "go mod download attempt $i failed, retrying in $((i * 15))s..."; sleep $((i * 15))
           done
       # A list of its own: `backend_gate.py --ci unit` leaves out most of these.
-      # An estimated 6 to 8 minutes; split the job if it takes over 10.
+      # The job took 6.5 minutes with an empty Go cache and 4.3 with its own
+      # (2026-12-27), 3.6 of them logs; split it if it takes over 10.
       # Not listed: agentsessions, apps and api, an estimated 8, 14 and 16
       # minutes here, and store, whose tests need a database. No service is
       # provided, so a test that wants one skips: BEX_TEST_REQUIRE_DEPS stays

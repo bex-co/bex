@@ -9,13 +9,13 @@
 
 ## Inbox
 
-- [ ] **016** — [Backend CI runs the packages that share state under the race detector, and the six tests that race are fixed](016.md) (~1h) ← from `/pm-brainstorm quality improvement`, 2026-12-26, item 4
 - [ ] **017** — [A routine that fixes the third bug of one kind must bring the test that finds the fourth](017.md) (~45m) ← from `/pm-brainstorm quality improvement`, 2026-12-26, item 3
 - [ ] **018** — [CLI CI runs `lego/cli` under the race detector, and its two tests that race are fixed](018.md) (~45m) ← left out of w27/016, 2026-12-27
 
 
 ## Closed
 
+- [x] **016** — [Backend CI runs the packages that share state under the race detector, and the six tests that race are fixed](done/016.md) (~1h) ← from `/pm-brainstorm quality improvement`, 2026-12-26, item 4 — **DONE 2026-12-27** (`e151e4a018`): a `race` job over twelve packages and the SSH gateway's passes on `main` in 4.3 minutes and cannot hold a deploy, and the six tests are fixed with no change to product code; `internal/api`, `apps`, `agentsessions` and `store` are not on its list
 - [x] **015** — [The dashboard drops the branches and texts for a service with no plan, which no service has](done/015.md) (~1h) ← from `/pm-brainstorm quality improvement`, 2026-12-26, item 2 — **DONE 2026-12-27**: the untiered branches and five texts are gone from the dashboard, a test pins that every create stores a tier, and the routines are told not to add the state back
 - [x] **m1142** — [Text Postgres cannot store is refused in a Blueprint and cannot fail a write](done/m1142/README.md) (8 tasks) ← from `/pm-brainstorm quality improvement`, 2026-12-26, item 1 — **DONE 2026-12-27**: validate, deploy and sync refuse a NUL by field and line; every store writer of the 74 free-text columns drops what Postgres refuses, each proved on Postgres; and a migration that adds a text or `jsonb` column nobody has classified fails a test that names it
 - [x] **014** — [A deploy that fails because the platform's own image pull path is down blames the user's registry, and a failed deploy still says the pull is retried](done/014.md) (~1h) ← found on production after w41/030, 2026-12-25 — **DONE 2026-12-25**: a pull bex itself failed reads as an internal system error and never names the registry, for a user's image and a build alike, and a failed deploy asks for a new deploy; tested with containerd's and the proxy's own errors, not on production
