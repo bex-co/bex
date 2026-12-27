@@ -17,7 +17,9 @@ limitations under the License.
 package controller
 
 import (
+	"bytes"
 	"compress/gzip"
+	"crypto/tls"
 	"io"
 	"net/http"
 	"os"
@@ -25,6 +27,10 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
+
+	"golang.org/x/net/http2"
+	"golang.org/x/net/http2/hpack"
 
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
@@ -50,56 +56,7 @@ func TestHeaderOrderOnTheDeployedTraefik(t *testing.T) {
 	if os.Getenv("BEX_TRAEFIK_INTEGRATION") == "" {
 		t.Skip("set BEX_TRAEFIK_INTEGRATION=1 to read the header order of the deployed Traefik build's answers")
 	}
-	text := strings.Repeat("bex header order probe line\n", 40)
-	origin := http.HandlerFunc(func(rw http.ResponseWriter, req *http.Request) {
-		h := rw.Header()
-		// The fields go-httpbin sets on every answer.
-		h.Set("Access-Control-Allow-Credentials", "true")
-		h.Set("Access-Control-Allow-Origin", "*")
-		switch req.URL.Path {
-		case "/json":
-			h.Set("Content-Type", "application/json; charset=utf-8")
-			h.Set("X-Zeta", "1")
-			h.Set("A-Alpha", "2")
-			h.Add("Set-Cookie", "a=1")
-			h.Add("Set-Cookie", "b=2")
-		case "/png":
-			h.Set("Content-Type", "image/png")
-		case "/gzip", "/gzip-vary":
-			// go-httpbin's /gzip encodes whatever the request named.
-			h.Set("Content-Type", "application/json; charset=utf-8")
-			h.Set("Content-Encoding", "gzip")
-			if req.URL.Path == "/gzip-vary" {
-				h.Set("Vary", "Origin")
-			}
-			gz := gzip.NewWriter(rw)
-			_, _ = io.WriteString(gz, text)
-			_ = gz.Close()
-			return
-		case "/204":
-			h.Set("Content-Type", "text/plain; charset=utf-8")
-			rw.WriteHeader(http.StatusNoContent)
-			return
-		case "/stream":
-			h.Set("Content-Type", "application/json; charset=utf-8")
-			_, _ = io.WriteString(rw, text)
-			rw.(http.Flusher).Flush()
-		}
-		_, _ = io.WriteString(rw, text)
-	})
-	app := &appv1alpha1.App{}
-	app.Name = "probe"
-	names, specs := edgeCompressionMiddlewares(app)
-	middlewares := tenantEdgeMiddlewares(map[string]any{"probe-https": httpsRedirectSpec, "probe-origin-server": originServerSpec(true)})
-	for i, name := range names {
-		middlewares[name] = specs[i]
-	}
-	dockerArgs, traefikArgs := tenantEdgeArgs(t)
-	base, tlsBase := runEdgeTraefik(t, startEdgeOrigin(t, origin), edgeTraefikConfig{
-		label: "header-order", chain: slices.Concat([]string{"probe-https"}, names, []string{"probe-origin-server"}),
-		middlewares: middlewares, tls: true, readyPath: "/json", readyStatus: http.StatusMovedPermanently,
-		dockerArgs: dockerArgs, traefikArgs: traefikArgs,
-	})
+	base, tlsBase := runHeaderOrderEdge(t, "header-order")
 
 	fields := ""
 	for i := range 256 {
@@ -174,4 +131,212 @@ func TestHeaderOrderOnTheDeployedTraefik(t *testing.T) {
 			t.Errorf("%s: %s:\n got %q\nwant %q", row.what, answers[0].status, got, row.want)
 		}
 	}
+}
+
+// TestHTTP2HeaderOrderOnTheDeployedTraefik is w8-routine/536's actual-proxy
+// gate. On bex's Traefik build, with a web service's chain as in production,
+// every HTTP/2 answer reads its header in the order
+// go-httpbin.onrender.com's read with curl --http2 on 2026-12-27
+// (docs/render-artifacts/edge-headers.md § The order of an answer's header),
+// as over HTTP/1.1 but with no framing field and where Cloudflare decodes
+// a GET's answer: date, content-type and content-length first, the app's
+// fields by name, server among them, and cf-cache-status and cf-ray last,
+// cf-cache-status ahead of the content-encoding Cloudflare writes where it
+// gzips Render's proxy's Brotli again for a GET and of the vary it adds to
+// an answer the app encoded where it decodes that, and among the app's
+// fields for a POST's, as over HTTP/1.1; Cloudflare's own answers in the
+// orders they read over HTTP/1.1. bex.24 fails it: every answer read in Go's
+// sorted order, cf-cache-status and cf-ray first and content-length last.
+// Opt-in: needs Docker.
+func TestHTTP2HeaderOrderOnTheDeployedTraefik(t *testing.T) {
+	if os.Getenv("BEX_TRAEFIK_INTEGRATION") == "" {
+		t.Skip("set BEX_TRAEFIK_INTEGRATION=1 to read the HTTP/2 header order of the deployed Traefik build's answers")
+	}
+	_, tlsBase := runHeaderOrderEdge(t, "h2-header-order")
+
+	fields := make([]string, 0, 2*257)
+	for i := range 257 {
+		fields = append(fields, "x-h"+strconv.Itoa(i), "v")
+	}
+	acao := []string{"access-control-allow-credentials", "access-control-allow-origin"}
+	jsonAnswer := func(lead []string, middle ...string) []string {
+		return slices.Concat([]string{":status"}, lead, []string{"a-alpha"}, acao, middle)
+	}
+	cookies := []string{"rndr-id", "server", "set-cookie", "set-cookie", "vary", "x-render-origin-server", "x-zeta"}
+	typed := []string{"date", "content-type"}
+	sized := []string{"date", "content-type", "content-length"}
+	coded := []string{":status", "date", "content-type", "content-length", "cache-control", "expires", "referrer-policy", "x-frame-options", "server", "cf-ray"}
+	front := []string{":status", "server", "date", "content-type", "content-length", "cf-ray"}
+	for _, row := range []struct {
+		what, method, path string
+		header             []string
+		want               []string
+	}{
+		// No length where Cloudflare decodes Render's proxy's Brotli, nor
+		// to a HEAD (w8-routine/531), and cf-cache-status after the app's
+		// fields.
+		{"an app's JSON", "GET", "/json", nil,
+			jsonAnswer(typed, slices.Concat(cookies, []string{"cf-cache-status", "cf-ray"})...)},
+		{"an app's JSON, gzipped", "GET", "/json", []string{"accept-encoding", "gzip"},
+			jsonAnswer(typed, slices.Concat(cookies, []string{"cf-cache-status", "content-encoding", "cf-ray"})...)},
+		// go-httpbin.onrender.com's POST /post, /gzip and DELETE /delete:
+		// cf-cache-status among the app's fields, as over HTTP/1.1.
+		{"a POST of an app's JSON", "POST", "/json", nil,
+			jsonAnswer(typed, slices.Concat([]string{"cf-cache-status"}, cookies, []string{"cf-ray"})...)},
+		{"a POST of an app's JSON, gzipped", "POST", "/json", []string{"accept-encoding", "gzip"},
+			jsonAnswer(typed, slices.Concat([]string{"cf-cache-status"}, cookies, []string{"content-encoding", "cf-ray"})...)},
+		{"an app's JSON to a browser", "GET", "/json", []string{"accept-encoding", "gzip, deflate, br, zstd"},
+			jsonAnswer(sized, slices.Concat([]string{"content-encoding"}, cookies, []string{"cf-cache-status", "cf-ray"})...)},
+		{"HEAD", "HEAD", "/json", nil,
+			jsonAnswer(typed, slices.Concat(cookies, []string{"cf-cache-status", "cf-ray"})...)},
+		{"an image", "GET", "/png", nil,
+			slices.Concat([]string{":status"}, sized, acao, []string{"rndr-id", "server", "x-render-origin-server", "cf-cache-status", "cf-ray"})},
+		{"a 204", "GET", "/204", nil,
+			slices.Concat([]string{":status"}, typed, acao, []string{"content-encoding", "rndr-id", "server", "vary", "x-render-origin-server", "cf-cache-status", "cf-ray"})},
+		{"a stream", "GET", "/stream", nil,
+			slices.Concat([]string{":status"}, typed, acao, []string{"rndr-id", "server", "vary", "x-render-origin-server", "cf-cache-status", "cf-ray"})},
+		// go-httpbin.onrender.com's /gzip: passed on as it came to a client
+		// that takes gzip, Cloudflare's vary after the app's fields, and
+		// decoded for one that names no encoding, cf-cache-status ahead of
+		// that vary.
+		{"an app's gzip", "GET", "/gzip", []string{"accept-encoding", "gzip"},
+			slices.Concat([]string{":status"}, sized, acao, []string{"content-encoding", "rndr-id", "server", "x-render-origin-server", "vary", "cf-cache-status", "cf-ray"})},
+		{"an app's gzip, decoded", "GET", "/gzip", nil,
+			slices.Concat([]string{":status"}, typed, acao, []string{"rndr-id", "server", "x-render-origin-server", "cf-cache-status", "vary", "cf-ray"})},
+		{"a POST of an app's gzip, decoded", "POST", "/gzip", nil,
+			slices.Concat([]string{":status"}, typed, acao, []string{"cf-cache-status", "rndr-id", "server", "x-render-origin-server", "vary", "cf-ray"})},
+		{"an app's gzip with its own Vary", "GET", "/gzip-vary", []string{"accept-encoding", "gzip"},
+			slices.Concat([]string{":status"}, sized, acao, []string{"content-encoding", "rndr-id", "server", "vary", "vary", "x-render-origin-server", "cf-cache-status", "cf-ray"})},
+		{"TRACE", "TRACE", "/", nil, front},
+		{"a path Cloudflare cannot parse", "GET", "/%zz", nil, front},
+		{"PURGE", "PURGE", "/", nil,
+			[]string{":status", "date", "content-type", "content-length", "x-frame-options", "cache-control", "expires", "referrer-policy", "server", "cf-ray"}},
+		{"a method Cloudflare does not pass", "FOO", "/", nil,
+			[]string{":status", "date", "content-length", "cf-cache-status", "server", "cf-ray"}},
+		{"error 1000", "GET", "/", []string{"cdn-loop", "cloudflare; loops=16"}, coded},
+		{"too many header fields", "GET", "/", fields,
+			[]string{":status", "date", "content-length", "server", "cache-control", "cf-ray"}},
+		{"a cut-short escape's 520", "GET", "/100%", nil, coded},
+	} {
+		if got := h2HeaderNames(t, tlsBase, row.method, row.path, row.header...); !slices.Equal(got, row.want) {
+			t.Errorf("%s: %s %s:\n got %q\nwant %q", row.what, row.method, row.path, got, row.want)
+		}
+	}
+}
+
+// h2HeaderNames sends one request over HTTP/2 to tlsBase for probe.onbex.co,
+// with header's name and value pairs, and returns the names of its answer's
+// header fields in the order the server wrote them, :status first. Go's
+// client reads them into a map, which has no order.
+func h2HeaderNames(t *testing.T, tlsBase, method, path string, header ...string) []string {
+	t.Helper()
+	conn, err := tls.Dial("tcp", strings.TrimPrefix(tlsBase, "https://"),
+		&tls.Config{InsecureSkipVerify: true, ServerName: "probe.onbex.co", NextProtos: []string{"h2"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close() }()
+	if p := conn.ConnectionState().NegotiatedProtocol; p != "h2" {
+		t.Fatalf("negotiated %q, want h2", p)
+	}
+	_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
+	if _, err := io.WriteString(conn, http2.ClientPreface); err != nil {
+		t.Fatal(err)
+	}
+	fr := http2.NewFramer(conn, conn)
+	fr.ReadMetaHeaders = hpack.NewDecoder(4096, nil)
+	fr.MaxHeaderListSize = 1 << 20
+	var block bytes.Buffer
+	enc := hpack.NewEncoder(&block)
+	pairs := slices.Concat([]string{":method", method, ":scheme", "https", ":authority", "probe.onbex.co", ":path", path}, header)
+	for i := 0; i+1 < len(pairs); i += 2 {
+		_ = enc.WriteField(hpack.HeaderField{Name: pairs[i], Value: pairs[i+1]})
+	}
+	if err := fr.WriteSettings(); err != nil {
+		t.Fatal(err)
+	}
+	if err := fr.WriteHeaders(http2.HeadersFrameParam{StreamID: 1, BlockFragment: block.Bytes(), EndStream: true, EndHeaders: true}); err != nil {
+		t.Fatal(err)
+	}
+	for {
+		f, err := fr.ReadFrame()
+		if err != nil {
+			t.Fatalf("%s %s: %v", method, path, err)
+		}
+		switch f := f.(type) {
+		case *http2.SettingsFrame:
+			if !f.IsAck() {
+				_ = fr.WriteSettingsAck()
+			}
+		case *http2.MetaHeadersFrame:
+			if f.StreamID == 1 {
+				names := make([]string, 0, len(f.Fields))
+				for _, hf := range f.Fields {
+					names = append(names, hf.Name)
+				}
+				return names
+			}
+		case *http2.RSTStreamFrame:
+			t.Fatalf("%s %s: stream reset with %v", method, path, f.ErrCode)
+		case *http2.GoAwayFrame:
+			t.Fatalf("%s %s: GOAWAY %v", method, path, f.ErrCode)
+		}
+	}
+}
+
+// runHeaderOrderEdge runs bex's Traefik build, its container named by label,
+// with a web service's chain in front of an origin that answers as
+// go-httpbin does, and returns its plain-HTTP and HTTPS base URLs.
+func runHeaderOrderEdge(t *testing.T, label string) (base, tlsBase string) {
+	t.Helper()
+	text := strings.Repeat("bex header order probe line\n", 40)
+	origin := http.HandlerFunc(func(rw http.ResponseWriter, req *http.Request) {
+		h := rw.Header()
+		// The fields go-httpbin sets on every answer.
+		h.Set("Access-Control-Allow-Credentials", "true")
+		h.Set("Access-Control-Allow-Origin", "*")
+		switch req.URL.Path {
+		case "/json":
+			h.Set("Content-Type", "application/json; charset=utf-8")
+			h.Set("X-Zeta", "1")
+			h.Set("A-Alpha", "2")
+			h.Add("Set-Cookie", "a=1")
+			h.Add("Set-Cookie", "b=2")
+		case "/png":
+			h.Set("Content-Type", "image/png")
+		case "/gzip", "/gzip-vary":
+			// go-httpbin's /gzip encodes whatever the request named.
+			h.Set("Content-Type", "application/json; charset=utf-8")
+			h.Set("Content-Encoding", "gzip")
+			if req.URL.Path == "/gzip-vary" {
+				h.Set("Vary", "Origin")
+			}
+			gz := gzip.NewWriter(rw)
+			_, _ = io.WriteString(gz, text)
+			_ = gz.Close()
+			return
+		case "/204":
+			h.Set("Content-Type", "text/plain; charset=utf-8")
+			rw.WriteHeader(http.StatusNoContent)
+			return
+		case "/stream":
+			h.Set("Content-Type", "application/json; charset=utf-8")
+			_, _ = io.WriteString(rw, text)
+			rw.(http.Flusher).Flush()
+		}
+		_, _ = io.WriteString(rw, text)
+	})
+	app := &appv1alpha1.App{}
+	app.Name = "probe"
+	names, specs := edgeCompressionMiddlewares(app)
+	middlewares := tenantEdgeMiddlewares(map[string]any{"probe-https": httpsRedirectSpec, "probe-origin-server": originServerSpec(true)})
+	for i, name := range names {
+		middlewares[name] = specs[i]
+	}
+	dockerArgs, traefikArgs := tenantEdgeArgs(t)
+	return runEdgeTraefik(t, startEdgeOrigin(t, origin), edgeTraefikConfig{
+		label: label, chain: slices.Concat([]string{"probe-https"}, names, []string{"probe-origin-server"}),
+		middlewares: middlewares, tls: true, readyPath: "/json", readyStatus: http.StatusMovedPermanently,
+		dockerArgs: dockerArgs, traefikArgs: traefikArgs,
+	})
 }

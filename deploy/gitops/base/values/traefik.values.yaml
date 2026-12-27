@@ -192,7 +192,9 @@ image:
   # is on its way, the refusals Cloudflare gives once the body has arrived
   # reading it first (w8-routine/533), and Expect is read as Render's edge
   # reads it, a request that asks for 100 Continue reading it at once and
-  # any other Expect served, never with Go's 417 (w8-routine/534);
+  # any other Expect served, never with Go's 417 (w8-routine/534), and
+  # every HTTP/2 answer's header reads in the order Render's edge writes it
+  # too (w8-routine/536);
   # and with Traefik's proxy patched, so an app's answer the edge cannot pass
   # on gets Render's proxy's empty 502, and its connection wrappers give the
   # socket, and its compress middleware, so an answer's Vary is the one
@@ -205,11 +207,11 @@ image:
   # Brotli with no length, chunked, as an app's answer of no length does
   # (docs/ADR022-tenant-isolation.md § The tenant edge's own Traefik build).
   # traefik-image.yml published this index as
-  # traefik-3.7.17-bex.24-1698680438b5. The chart uses the version before
+  # traefik-3.7.17-bex.26-2bae83e5f907. The chart uses the version before
   # `@` for its version checks and the digest for the pull.
   registry: ghcr.io
   repository: bex-co/bex-operator
-  tag: v3.7.17@sha256:519eb65198059e06d59a2df28afdfbe440383e766f66accf94dc51a427bc5bba
+  tag: v3.7.17@sha256:3791bf2f3e9e75fe6de546af255441be8010676fdf161808c6278a0610839658
 # Access logs — the backend for bex-api's REQUEST logs (GET /v1/logs?type=request,
 # docs/ADR010-observability.md). JSON format so the log-shipper (log-shipper.yaml)
 # can parse each line into labels: ServiceName gives App attribution
