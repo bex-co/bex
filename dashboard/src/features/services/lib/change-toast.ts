@@ -1,13 +1,8 @@
 import { toast } from "sonner";
 import type { Translate } from "@/common/hooks/use-translations";
 import { refusalSentence } from "@/common/lib/graphql-error";
+import { UNTIL_DISMISSED } from "@/common/lib/outcome-unknown-toast";
 import type { DeployChoice } from "@/features/services/lib/deploy-choices";
-
-/** Render's warnings stay until dismissed (`autoDismiss: false`). */
-export const UNTIL_DISMISSED = {
-  duration: Infinity,
-  closeButton: true,
-} as const;
 
 /**
  * What a change starts, as its toast names it: a deploy or a build of the

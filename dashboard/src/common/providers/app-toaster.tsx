@@ -1,7 +1,8 @@
 import { useEffect } from "react";
-import { toast } from "sonner";
+import { toast, useSonner } from "sonner";
 import { Toaster } from "@/common/components/ui/sonner";
 import { useTranslations } from "@/common/hooks/use-translations";
+import { settleOutcomeUnknown } from "@/common/lib/outcome-unknown-toast";
 
 /**
  * The app-wide sonner `<Toaster />` without `react-intl` or `@ory/elements-react`
@@ -12,9 +13,13 @@ export function AppToaster() {
   const { t } = useTranslations();
   return (
     <>
-      {/* sonner's landmark name defaults to English (w21/017). */}
-      <Toaster containerAriaLabel={t("common.navNotifications")} />
+      {/* sonner's names default to English (w21/017). */}
+      <Toaster
+        containerAriaLabel={t("common.navNotifications")}
+        toastOptions={{ closeButtonAriaLabel: t("common.close") }}
+      />
       <ReplayEarlyToasts />
+      <SettleOutcomeUnknown />
     </>
   );
 }
@@ -41,5 +46,12 @@ function ReplayEarlyToasts() {
       toast.message(title ?? "", rest);
     }
   }, []);
+  return null;
+}
+
+/** "Couldn't confirm this change" stays until dismissed or answered. */
+function SettleOutcomeUnknown() {
+  const { toasts } = useSonner();
+  useEffect(() => settleOutcomeUnknown(toasts), [toasts]);
   return null;
 }

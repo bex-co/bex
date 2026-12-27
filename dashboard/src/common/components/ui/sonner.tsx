@@ -40,6 +40,9 @@ const Toaster = ({ ...props }: ToasterProps) => {
           "--normal-text": "var(--popover-foreground)",
           "--normal-border": "var(--border)",
           "--border-radius": "var(--radius)",
+          // A modal dialog turns off the pointer for the page around it, toasts
+          // over the dialog included (see keepOpenForToast).
+          pointerEvents: "auto",
         } as React.CSSProperties
       }
       {...props}

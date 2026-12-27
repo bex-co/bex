@@ -13,6 +13,7 @@ import {
   render,
   screen,
 } from "@testing-library/react";
+import { toast } from "sonner";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { apolloCacheConfig } from "@/common/apollo/cache";
 import { apolloDefaultOptions } from "@/common/apollo/default-options";
@@ -24,6 +25,7 @@ import {
 } from "@/common/lib/graphql-error";
 import { PREFETCH_WAIT_MS, prefetchInParallel } from "@/common/lib/prefetch";
 import { isUnavailableError } from "@/common/lib/unavailable-error";
+import { AppToaster } from "@/common/providers/app-toaster";
 import { REQUEST_LIMIT_MS } from "../time-limit-link";
 
 vi.mock("@/common/apollo/auth-redirect", () => ({
@@ -48,6 +50,11 @@ const RENAME = gql`
     rename
   }
 ` as Doc<{ rename: string }>;
+const RESTART = gql`
+  mutation Restart {
+    restart
+  }
+` as Doc<{ restart: string }>;
 
 const UNKNOWN =
   "No answer came back in time. This may still have gone through, so refresh the page to check before you try again.";
@@ -281,6 +288,33 @@ describe("a mutation that gets no answer", () => {
     sent[1]!.answer(200, { data: { rename: "done" } });
     await pass(0);
     expect((await again).data).toEqual({ rename: "done" });
+  });
+
+  it("is no longer in doubt once the same change is answered, also where that raises no toast", async () => {
+    render(<AppToaster />);
+    const write = async (
+      mutation: Doc<unknown>,
+      answer?: Record<string, unknown>,
+    ) => {
+      const written = client
+        .mutate({ mutation })
+        .catch((err: unknown) =>
+          toast.error(mutationErrorMessage(err, "Couldn't do it")),
+        );
+      await pass(20);
+      if (answer) sent.at(-1)!.answer(200, answer);
+      else await pass(REQUEST_LIMIT_MS);
+      await written;
+      // sonner takes a toast away in steps, each after a render.
+      for (let i = 0; i < 10; i++) await pass(100);
+    };
+
+    await write(RENAME);
+    expect(screen.getByText(UNKNOWN)).toBeInTheDocument();
+    await write(RESTART, { data: { restart: "done" } });
+    expect(screen.getByText(UNKNOWN)).toBeInTheDocument();
+    await write(RENAME, { data: { rename: "done" } });
+    expect(screen.queryByText(UNKNOWN)).toBeNull();
   });
 });
 

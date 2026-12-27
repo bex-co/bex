@@ -5,6 +5,7 @@ import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { XIcon } from "lucide-react";
 
 import { cn } from "@/common/lib/utils/utils.ts";
+import { keepOpenForToast } from "@/common/lib/keep-open-for-toast";
 import { useTranslations } from "@/common/hooks/use-translations";
 
 // recentOutsideFocus tracks the last few elements focused outside any dialog.
@@ -98,6 +99,7 @@ function DialogContent({
   closeButtonLabel,
   onOpenAutoFocus,
   onCloseAutoFocus,
+  onInteractOutside,
   ...props
 }: React.ComponentProps<typeof DialogPrimitive.Content> & {
   showCloseButton?: boolean;
@@ -135,6 +137,10 @@ function DialogContent({
         )}
         onOpenAutoFocus={onOpenAutoFocus}
         onCloseAutoFocus={handleCloseAutoFocus}
+        onInteractOutside={(event) => {
+          onInteractOutside?.(event);
+          keepOpenForToast(event);
+        }}
         {...props}
       >
         <OpenerSnapshot intoRef={openersRef} />

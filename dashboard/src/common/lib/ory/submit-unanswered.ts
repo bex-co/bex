@@ -53,8 +53,10 @@ function sendTo(url: string): Response {
   );
 }
 
+/** `onAnswer` is called for each submit that did get one. */
 export function createUnansweredSubmitFetch(
   fetchFn: typeof fetch,
+  onAnswer?: () => void,
 ): typeof fetch {
   let shown: Flow | undefined;
 
@@ -74,6 +76,7 @@ export function createUnansweredSubmitFetch(
       const answer = await readJson(response);
       // The login page's loader reads an `api` flow, on the server too.
       if (isFlow(answer) && answer.type === "browser") shown = answer;
+      if (submit) onAnswer?.();
       return response;
     }
     if (!submit || shown?.id !== submit.flowId) {

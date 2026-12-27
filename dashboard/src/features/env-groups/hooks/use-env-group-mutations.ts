@@ -26,6 +26,7 @@ import {
   relayableReason,
   failureTitle,
 } from "@/common/lib/graphql-error";
+import { UNTIL_DISMISSED } from "@/common/lib/outcome-unknown-toast";
 import { adminOnlyErrorMessage } from "@/features/capabilities/lib/admin-only";
 import { useWorkspace } from "@/features/workspaces/context/hooks";
 import type { CreateEnvGroupInput } from "@/features/env-groups/types";
@@ -37,10 +38,7 @@ import {
   type DeployChoiceTarget,
   type TargetKind,
 } from "@/features/services/lib/deploy-choices";
-import {
-  toastChange,
-  UNTIL_DISMISSED,
-} from "@/features/services/lib/change-toast";
+import { toastChange } from "@/features/services/lib/change-toast";
 import type { EnvironmentPatchInput } from "@/features/services/lib/environment-draft";
 import { revealedValue } from "@/features/services/lib/secret-store";
 import type { OpenStarted } from "@/features/env-groups/hooks/use-open-started";

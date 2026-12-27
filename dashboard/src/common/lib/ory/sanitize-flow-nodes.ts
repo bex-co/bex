@@ -1,4 +1,5 @@
 import type { UiNode } from "@ory/client-fetch";
+import { dismissOutcomeUnknown } from "@/common/lib/outcome-unknown-toast";
 import { readJson, rebuildJson } from "./json-body";
 import { createSignUpCodeFetch } from "./sign-up-code";
 import { createSubmitThrottleFetch } from "./submit-throttle";
@@ -83,7 +84,8 @@ export function createFlowSanitizingFetch(fetchFn: typeof fetch): typeof fetch {
  * test mocks and SSR runtimes keep working. It also answers the edge's 429 on
  * a self-service submit with the flow and Render's "Too many attempts"
  * (submit-throttle.ts, w7/m1091), orders sign-up as email, code, password
- * (sign-up-code.ts), and ends a submit nobody answers (submit-unanswered.ts).
+ * (sign-up-code.ts), and ends a submit nobody answers (submit-unanswered.ts),
+ * whose toast on Account Settings goes with the next answer.
  */
 export const sanitizedFlowFetch: typeof fetch = createUnansweredSubmitFetch(
   createFlowSanitizingFetch(
@@ -91,4 +93,5 @@ export const sanitizedFlowFetch: typeof fetch = createUnansweredSubmitFetch(
       createSubmitThrottleFetch((input, init) => fetch(input, init)),
     ),
   ),
+  dismissOutcomeUnknown,
 );

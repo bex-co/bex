@@ -5,6 +5,7 @@ import {
   describe,
   expect,
   it,
+  onTestFinished,
   vi,
 } from "vitest";
 import {
@@ -212,6 +213,7 @@ describe("a Save in Account Settings nobody answers", () => {
     save();
 
     expect(await screen.findByText("Settings updated")).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByText(TITLE)).toBeNull());
     expect(submitted.mock.calls).toMatchObject([[sent], [sent]]);
   });
 
@@ -229,6 +231,42 @@ describe("a Save in Account Settings nobody answers", () => {
     type("password", "hunter2");
     press("password");
     await waitFor(() => expect(field("password")).toHaveValue(""));
+  });
+
+  it("says so once, until it is closed or a later Save is answered, also under a field", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    onTestFinished(() => void vi.useRealTimers());
+    await open(flow([...PROFILE, ...PASSWORD]));
+    const down = async () => {
+      throw new TypeError("Failed to fetch");
+    };
+    const saveName = async () => {
+      vi.stubGlobal("fetch", down);
+      press("profile");
+      await screen.findAllByText(TITLE);
+      // In steps: sonner takes a toast away over more than one render.
+      for (let at = 0; at < 15_000; at += 500) {
+        await act(() => vi.advanceTimersByTimeAsync(500));
+      }
+      expect(screen.getAllByText(TITLE)).toHaveLength(1);
+    };
+
+    await saveName();
+    await saveName();
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(screen.queryByText(TITLE)).toBeNull());
+
+    await saveName();
+    const [password, submit] = PASSWORD;
+    const messages = [{ id: 4000005, type: "error", text: "Too short." }];
+    const refused = flow([...PROFILE, { ...password, messages }, submit]);
+    vi.stubGlobal("fetch", async () => Response.json(refused, { status: 400 }));
+    type("password", "x");
+    press("password");
+    await waitFor(() => expect(screen.queryByText(TITLE)).toBeNull());
+    expect(
+      screen.getByTestId("ory/screen/settings/group/password"),
+    ).toHaveTextContent("The password can not be used");
   });
 
   it("reads in the person's language", async () => {

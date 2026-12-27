@@ -1,10 +1,12 @@
 import { ApolloLink, type ErrorLike } from "@apollo/client";
 import { canonicalStringify } from "@apollo/client/utilities";
-import { catchError, of, throwError, timeout } from "rxjs";
+import { catchError, of, tap, throwError, timeout } from "rxjs";
 import {
   WRITE_OUTCOME_UNKNOWN,
+  graphQLErrorCode,
   outcomeUnknownMessage,
 } from "@/common/lib/graphql-error";
+import { dismissOutcomeUnknown } from "@/common/lib/outcome-unknown-toast";
 import { UnavailableError } from "@/common/lib/unavailable-error";
 
 /**
@@ -64,10 +66,12 @@ function outcomeUnknown() {
  * - A mutation may have been committed, also when the browser gave up on it
  *   first. It ends with the answer bex-api gives when one runs out of time
  *   there, which each surface words as an outcome nobody knows and not as a
- *   failure (`failedWriteKey`, `failureTitle`).
+ *   failure (`failedWriteKey`, `failureTitle`). A toast that says so goes when
+ *   the same change is answered, also where that answer raises none.
  */
 export function createTimeLimitLink(): ApolloLink {
   const ranOutAt = new Map<string, number>();
+  const unconfirmed = new Set<string | undefined>();
   const failure = () =>
     throwError(() => new UnavailableError("no answer from bex-api"));
 
@@ -82,6 +86,15 @@ export function createTimeLimitLink(): ApolloLink {
             : throwError(() => error),
         ),
         timeout({ first: REQUEST_LIMIT_MS, with: () => of(outcomeUnknown()) }),
+        tap(({ errors }) => {
+          const unknown = errors?.some(
+            (item) => graphQLErrorCode(item) === WRITE_OUTCOME_UNKNOWN,
+          );
+          if (unknown) unconfirmed.add(operation.operationName);
+          else if (unconfirmed.delete(operation.operationName)) {
+            dismissOutcomeUnknown();
+          }
+        }),
       );
     }
     const key =
