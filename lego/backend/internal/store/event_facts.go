@@ -26,6 +26,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/bex-co/bex/lego/types/tiers"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
@@ -808,6 +809,10 @@ func recordsNothing(cp serviceCheckpoint, logged bool, obs ObservedServiceState)
 // later than the locked read would be, so returning on it is the locked
 // transaction run then. Anything else runs that transaction, which reads the
 // checkpoint again under the lock.
+//
+// A service deleted since the caller read it records nothing either: its
+// checkpoint went with its row (ON DELETE CASCADE), and the baseline written
+// in its place finds no row to reference (serviceCheckpointAppFK, w37/055).
 func (s *PGStore) RecordObservedServiceState(ctx context.Context, obs ObservedServiceState) ([]ServiceEventFact, error) {
 	if obs.AppID == "" {
 		return nil, fmt.Errorf("observed service state requires app id")
@@ -974,11 +979,20 @@ func (s *PGStore) RecordObservedServiceState(ctx context.Context, obs ObservedSe
 			obs.AppID, through, keep)
 		return err
 	})
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == "23503" && pgErr.ConstraintName == serviceCheckpointAppFK {
+		return nil, nil
+	}
 	if err != nil {
 		return nil, fmt.Errorf("record observed service state: %w", err)
 	}
 	return inserted, nil
 }
+
+// serviceCheckpointAppFK ties a service's event checkpoint to its apps row.
+// Named so a service deleted mid-pass is recognized by identity rather than by
+// a bare SQLSTATE: any other foreign key a write refuses is still a failure.
+const serviceCheckpointAppFK = "service_event_checkpoints_app_id_fkey"
 
 // LastHealthyTransitionAt returns the Ready=True transition time recorded with
 // the service's CURRENT healthy checkpoint — the reference the reconciler's

@@ -19,11 +19,15 @@ package billing
 import (
 	"bytes"
 	"context"
+	"errors"
 	"log"
+	"net/http"
 	"os"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/stripe/stripe-go/v86"
 )
 
 // captureStripeLogs runs f and returns what it wrote through bex-api's log and
@@ -98,6 +102,76 @@ func TestStripeLogsOnlyTheRefusalsBexDoesNotHandle(t *testing.T) {
 				t.Errorf("a refusal bex accepts logged %d stripe-go line(s):\n%s", sdkLines, logged)
 			case tc.want != "" && (sdkLines != 1 || !strings.Contains(logged, tc.want)):
 				t.Errorf("an unexpected refusal logged %d stripe-go line(s), want one with %q:\n%s", sdkLines, tc.want, logged)
+			}
+		})
+	}
+}
+
+// failingTransport fails every request: it first runs hangUp, as a caller that
+// goes away mid-request, then answers err, or the request's own context's
+// error when err is nil, as net/http's transport does for a canceled request.
+type failingTransport struct {
+	hangUp func()
+	err    error
+}
+
+func (f failingTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if f.hangUp != nil {
+		f.hangUp()
+	}
+	if f.err != nil {
+		return nil, f.err
+	}
+	<-req.Context().Done()
+	return nil, req.Context().Err()
+}
+
+// w37/055: a Stripe request its caller canceled printed "billing: stripe-go:
+// Request failed with error: <GET or POST ...>: context canceled", 8 in 40
+// hours on production, each under a GraphQL request whose caller had gone. It
+// logs nothing now and still returns the cancellation to its caller. A
+// request that fails while its caller waits still prints, a cancellation the
+// caller did not make included.
+func TestStripeLogsNoFailureForARequestItsCallerCanceled(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		hangUp    bool
+		err       error
+		wantLine  string
+		wantError error
+	}{
+		{name: "the caller hung up", hangUp: true, wantError: context.Canceled},
+		{name: "a connection failure", err: errors.New("dial tcp: connection refused"),
+			wantLine: "billing: stripe-go: Request failed with error: ", wantError: nil},
+		{name: "a cancellation the caller did not make", err: context.Canceled,
+			wantLine: "billing: stripe-go: Request failed with error: ", wantError: context.Canceled},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			transport := failingTransport{err: tc.err}
+			if tc.hangUp {
+				transport.hangUp = cancel
+			}
+			c := NewStripe(StripeConfig{
+				SecretKey:         "sk_test_x",
+				HTTPClient:        &http.Client{Transport: transport},
+				BaseURL:           "https://stub.stripe.test",
+				MaxNetworkRetries: stripe.Int64(0),
+			})
+			var err error
+			logged, stderr := captureStripeLogs(t, func() { err = c.EnsureCustomer(ctx, "tea-a") })
+			if err == nil || tc.wantError != nil && !errors.Is(err, tc.wantError) {
+				t.Fatalf("EnsureCustomer = %v, want a failure wrapping %v", err, tc.wantError)
+			}
+			if stderr != "" {
+				t.Errorf("stripe-go printed past bex-api's log:\n%s", stderr)
+			}
+			switch {
+			case tc.wantLine == "" && logged != "":
+				t.Errorf("a request its caller canceled logged:\n%s", logged)
+			case tc.wantLine != "" && strings.Count(logged, tc.wantLine) != 1:
+				t.Errorf("a failed request logged %q, want one line with %q", logged, tc.wantLine)
 			}
 		})
 	}

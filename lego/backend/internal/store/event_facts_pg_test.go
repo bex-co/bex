@@ -17,9 +17,12 @@ limitations under the License.
 package store
 
 import (
+	"bytes"
 	"context"
 	"fmt"
+	"log"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -602,6 +605,51 @@ func TestPGFirstUnhealthyObservationIsNoBaselineToRecoverFrom(t *testing.T) {
 	}
 	if len(got) != 0 {
 		t.Fatalf("a service whose first observation was unhealthy recorded %v", got)
+	}
+}
+
+// w37/055: a service deleted between the reconciler's read of the desired
+// rows and its write-back took its checkpoint with it, and the baseline written
+// in its place was refused by service_event_checkpoints_app_id_fkey: bex-api
+// logged "controlplane: record observed service state <srv>: ... (SQLSTATE
+// 23503)", 16 times in 40 hours on production, each within half a second of
+// the service's deletion. That pass records nothing and logs nothing now,
+// and a store that cannot write still logs the failure.
+func TestPGObservingADeletedServiceRecordsNothing(t *testing.T) {
+	st, _, tenant := openDatastoreTestStore(t)
+	ctx := context.Background()
+	row, err := st.CreateApp(ctx, App{TenantID: tenant.ID, Name: fmt.Sprintf("web-%d", time.Now().UnixNano()), Image: "traefik/whoami", Branch: "main", Port: 80, Replicas: 1, Tier: "starter"})
+	if err != nil {
+		t.Fatalf("create app: %v", err)
+	}
+	cr := &appv1alpha1.App{}
+	cr.Status.Phase = appv1alpha1.PhaseRunning
+	cr.Status.Conditions = []metav1.Condition{{Type: "Ready", Status: metav1.ConditionTrue, Reason: "Deployed"}}
+	r := &Reconciler{Store: st}
+	r.recordObservations(ctx, DesiredApp{App: row}, cr, nil) // the checkpoint's baseline
+	if err := st.DeleteApp(ctx, row.ID); err != nil {
+		t.Fatalf("delete app: %v", err)
+	}
+
+	var logged bytes.Buffer
+	log.SetOutput(&logged)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	r.recordObservations(ctx, DesiredApp{App: row}, cr, nil)
+	if logged.Len() != 0 {
+		t.Fatalf("observing a deleted service logged:\n%s", logged.String())
+	}
+	if facts, err := st.RecordObservedServiceState(ctx, observedServiceStateFor(row.ID, cr, false)); err != nil || len(facts) != 0 {
+		t.Fatalf("RecordObservedServiceState(deleted service) = %v, %v; want nothing recorded and no error", facts, err)
+	}
+
+	closed, err := pgxpool.New(ctx, os.Getenv("BEX_TEST_DB_URI"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	closed.Close()
+	(&Reconciler{Store: NewPGStore(closed)}).recordObservations(ctx, DesiredApp{App: row}, cr, nil)
+	if want := "controlplane: record observed service state " + row.ID + ": "; !strings.Contains(logged.String(), want) {
+		t.Fatalf("a store that cannot write logged:\n%s\nwant a line with %q", logged.String(), want)
 	}
 }
 

@@ -500,7 +500,7 @@ func (e *censusEnv) graphql(field string, args map[string]any) answer {
 	message := refusalSentence(res.Errors[0].Message)
 	// raw is what the server sends: its redaction of a parse error's value
 	// runs after execution.
-	errs, _ := json.Marshal(sanitizeGraphQLErrors(res.Errors, false))
+	errs, _ := json.Marshal(sanitizeGraphQLErrors(context.Background(), res.Errors, false))
 	return answer{refused: true, status: "gql", message: message, raw: string(errs)}
 }
 

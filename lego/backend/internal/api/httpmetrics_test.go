@@ -537,7 +537,7 @@ func TestOriginMetricsGraphQLOperationDimensions(t *testing.T) {
 	for _, outcome := range labelValues(samples, family, "outcome") {
 		switch outcome {
 		case gqlOutcomeOK, gqlOutcomeInvalid, gqlOutcomeDenied, gqlOutcomeNotFound, gqlOutcomeConflict,
-			gqlOutcomePayment, gqlOutcomeUnavailable, gqlOutcomeRejected, gqlOutcomeInternal:
+			gqlOutcomePayment, gqlOutcomeUnavailable, gqlOutcomeRejected, gqlOutcomeCanceled, gqlOutcomeInternal:
 		default:
 			t.Errorf("outcome %q is outside the closed vocabulary", outcome)
 		}

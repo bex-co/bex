@@ -116,12 +116,12 @@ func (s *Server) signedOutGraphQLHandler(schema graphql.Schema, gated http.Handl
 			return
 		}
 		result := s.runGraphQLOn(r.Context(), schema, body, doc, nil)
-		result.Errors = sanitizeGraphQLErrors(result.Errors, false)
+		result.Errors = sanitizeGraphQLErrors(r.Context(), result.Errors, false)
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(result)
 		operation, opType := graphqlOperationDimsFrom(nil, operationDefinitions(doc), body.OperationName)
-		s.OriginMetrics.observeGraphQL(operation, opType, graphqlResultOutcome(result.Errors), time.Since(start))
+		s.OriginMetrics.observeGraphQL(operation, opType, graphqlResultOutcome(r.Context(), result.Errors), time.Since(start))
 	})
 }
 

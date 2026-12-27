@@ -2763,8 +2763,8 @@ func (s *Server) executeGraphQL(parent context.Context, body graphqlRequestBody,
 	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		noteGraphQLOutOfTime(parent, opType, operation, body.OperationName)
 	}
-	result.Errors = sanitizeGraphQLErrors(result.Errors, opType == gqlTypeMutation)
-	return operation, opType, graphqlResultOutcome(result.Errors), result
+	result.Errors = sanitizeGraphQLErrors(parent, result.Errors, opType == gqlTypeMutation)
+	return operation, opType, graphqlResultOutcome(parent, result.Errors), result
 }
 
 // execBudget is the GraphQL execution budget: per document, and shared by
@@ -2797,14 +2797,18 @@ func graphqlErrorResult(err error) *graphql.Result {
 // graphqlResultOutcome classifies a completed document by its FIRST error —
 // graphql-go reports one entry per failed field, and the first is the one a
 // client acts on. A parse/validation error (no wrapped resolver error) is an
-// invalid document, not a server fault.
-func graphqlResultOutcome(errs []gqlerrors.FormattedError) string {
+// invalid document, not a server fault, and a resolver the caller of ctx
+// abandoned is canceled (core.CallerCanceled).
+func graphqlResultOutcome(ctx context.Context, errs []gqlerrors.FormattedError) string {
 	if len(errs) == 0 {
 		return gqlOutcomeOK
 	}
 	resolverErr := resolverError(errs[0].OriginalError())
 	if resolverErr == nil {
 		return gqlOutcomeInvalid
+	}
+	if core.CallerCanceled(ctx, resolverErr) {
+		return gqlOutcomeCanceled
 	}
 	return graphqlOutcome(resolverErr)
 }
@@ -2825,8 +2829,9 @@ const writeOutcomeUnknownMessage = "the change ran out of time and may have been
 // paths — never reaches the client. Pure parse/validation errors (which wrap no
 // resolver error) keep their client-needed message, as do coded and sentinel
 // errors. Shares core.IsPublicError with WriteErr so REST and GraphQL redact the
-// exact same set.
-func sanitizeGraphQLErrors(errs []gqlerrors.FormattedError, mutation bool) []gqlerrors.FormattedError {
+// exact same set. ctx is the request's own context: its caller's cancellation
+// is not logged (core.CallerCanceled).
+func sanitizeGraphQLErrors(ctx context.Context, errs []gqlerrors.FormattedError, mutation bool) []gqlerrors.FormattedError {
 	for i := range errs {
 		resolverErr := resolverError(errs[i].OriginalError())
 		// nil → a parse/validation error that wraps no resolver error: keep it,
@@ -2860,8 +2865,11 @@ func sanitizeGraphQLErrors(errs []gqlerrors.FormattedError, mutation bool) []gql
 			continue
 		}
 		// A resolver that ran out of the execution budget is the caller's
-		// signal to narrow the request, not an internal fault (w4/m140).
-		if errors.Is(resolverErr, context.DeadlineExceeded) {
+		// signal to narrow the request, not an internal fault (w4/m140). Nor
+		// is one whose caller went away (w37/055): it is answered alike, for
+		// nobody, and not logged, and the operation histogram counts it under
+		// the canceled outcome.
+		if errors.Is(resolverErr, context.DeadlineExceeded) || core.CallerCanceled(ctx, resolverErr) {
 			errs[i].Message = queryTimeoutMessage
 			errs[i].Extensions = core.CodeExtensions(core.CodeQueryTimeout)
 			// A write that timed out is not known to have done nothing.

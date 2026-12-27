@@ -54,7 +54,7 @@ func TestSanitizeGraphQLErrors(t *testing.T) {
 	// A pure parse/validation error wraps no resolver error (OriginalError nil).
 	parseErr := gqlerrors.FormatError(gqlerrors.NewError("Syntax Error: unexpected }", nil, "", nil, nil, nil))
 
-	out := sanitizeGraphQLErrors([]gqlerrors.FormattedError{
+	out := sanitizeGraphQLErrors(context.Background(), []gqlerrors.FormattedError{
 		wrap(leaky), wrap(classified), wrap(coded), parseErr,
 	}, false)
 
@@ -81,7 +81,7 @@ func TestSanitizeGraphQLErrors(t *testing.T) {
 func TestSanitizeGraphQLErrorsKeepsAWrappedCode(t *testing.T) {
 	coded := core.NewConflictError("CUSTOM_DOMAIN_IN_USE", "this domain already exists on another site", nil)
 	wrapped := fmt.Errorf("%w: %q", coded, "shop.example.com")
-	out := sanitizeGraphQLErrors([]gqlerrors.FormattedError{
+	out := sanitizeGraphQLErrors(context.Background(), []gqlerrors.FormattedError{
 		gqlerrors.FormatError(gqlerrors.NewError(wrapped.Error(), nil, "", nil, nil, wrapped)),
 	}, false)
 	if out[0].Extensions["code"] != "CUSTOM_DOMAIN_IN_USE" || out[0].Message != wrapped.Error() {
@@ -102,7 +102,7 @@ func TestEveryCodedGraphQLErrorNamesItsErrorCode(t *testing.T) {
 	}
 	coded := core.NewBadRequestError("too_many_resources", "too many resources", nil)
 	sanitized := func(mutation bool, errs ...gqlerrors.FormattedError) []gqlerrors.FormattedError {
-		return sanitizeGraphQLErrors(errs, mutation)
+		return sanitizeGraphQLErrors(context.Background(), errs, mutation)
 	}
 	read := sanitized(false,
 		wrap(coded),
@@ -168,7 +168,7 @@ func TestGraphQLExecutionBudgetFitsInsideTheWriteDeadline(t *testing.T) {
 // a redacted "internal error" (w4/m140).
 func TestSanitizeGraphQLErrorsNamesAQueryTimeout(t *testing.T) {
 	upstream := &url.Error{Op: "Get", URL: "http://loki/loki/api/v1/query_range", Err: context.DeadlineExceeded}
-	out := sanitizeGraphQLErrors([]gqlerrors.FormattedError{
+	out := sanitizeGraphQLErrors(context.Background(), []gqlerrors.FormattedError{
 		gqlerrors.FormatError(gqlerrors.NewError(upstream.Error(), nil, "", nil, nil, fmt.Errorf("query logs: %w", upstream))),
 	}, false)
 	if out[0].Message != queryTimeoutMessage {
@@ -188,19 +188,19 @@ func TestSanitizeGraphQLErrorsNamesATimedOutWriteAsOutcomeUnknown(t *testing.T) 
 			gqlerrors.FormatError(gqlerrors.NewError("deadline", nil, "", nil, nil, fmt.Errorf("set members: %w", context.DeadlineExceeded))),
 		}
 	}
-	write := sanitizeGraphQLErrors(timedOut(), true)
+	write := sanitizeGraphQLErrors(context.Background(), timedOut(), true)
 	if write[0].Message != writeOutcomeUnknownMessage || write[0].Extensions["code"] != core.CodeWriteOutcomeUnknown {
 		t.Fatalf("mutation timeout = %q %v, want the unknown-outcome code and message", write[0].Message, write[0].Extensions)
 	}
 	if strings.Contains(write[0].Message, "narrow") {
 		t.Fatalf("mutation timeout carries the query advice: %q", write[0].Message)
 	}
-	read := sanitizeGraphQLErrors(timedOut(), false)
+	read := sanitizeGraphQLErrors(context.Background(), timedOut(), false)
 	if read[0].Extensions["code"] != core.CodeQueryTimeout {
 		t.Fatalf("query timeout = %v, want it unchanged", read[0].Extensions)
 	}
 	// A coded refusal inside a mutation keeps its own code.
-	coded := sanitizeGraphQLErrors([]gqlerrors.FormattedError{
+	coded := sanitizeGraphQLErrors(context.Background(), []gqlerrors.FormattedError{
 		gqlerrors.FormatError(gqlerrors.NewError("x", nil, "", nil, nil, core.NewConflictError("ENV_GROUP_NAME_EXISTS", "exists", nil))),
 	}, true)
 	if coded[0].Extensions["code"] != "ENV_GROUP_NAME_EXISTS" {
@@ -209,7 +209,7 @@ func TestSanitizeGraphQLErrorsNamesATimedOutWriteAsOutcomeUnknown(t *testing.T) 
 	// w3/158: a wrapped join-hinted FORBIDDEN refusal keeps both its code and
 	// extensions.joinHint.workspaceId even when a resolver wraps it with fmt.Errorf.
 	hinted := fmt.Errorf("read service: %w", core.WithJoinHint(core.ErrForbidden, "tea-org-pub"))
-	hintOut := sanitizeGraphQLErrors([]gqlerrors.FormattedError{
+	hintOut := sanitizeGraphQLErrors(context.Background(), []gqlerrors.FormattedError{
 		gqlerrors.FormatError(gqlerrors.NewError(hinted.Error(), nil, "", nil, nil, hinted)),
 	}, false)
 	hint, _ := hintOut[0].Extensions["joinHint"].(map[string]any)
@@ -235,7 +235,7 @@ func TestOperationSelectionErrorsAreRequestErrors(t *testing.T) {
 	}
 	run := func(query, op string) []gqlerrors.FormattedError {
 		r := graphql.Do(graphql.Params{Schema: schema, RequestString: query, OperationName: op})
-		return sanitizeGraphQLErrors(r.Errors, false)
+		return sanitizeGraphQLErrors(context.Background(), r.Errors, false)
 	}
 	two := `query A { ok } query B { ok }`
 	for _, tc := range []struct{ query, op, want string }{
@@ -253,6 +253,73 @@ func TestOperationSelectionErrorsAreRequestErrors(t *testing.T) {
 	}
 	if errs := run(`{ boom }`, ""); len(errs) != 1 || errs[0].Message != "internal error" {
 		t.Errorf("resolver failure = %+v, want redacted", errs)
+	}
+}
+
+// w37/055: a request whose caller hung up mid-resolve was logged as
+// "bex-api graphql: internal error: context canceled", 35 times in 40 hours on
+// production. It is answered as a timeout is, unlogged, and counted under the
+// canceled outcome. A real failure is still logged after the caller is gone,
+// and so is a cancellation a resolver made itself while its caller waits.
+func TestGraphQLLogsNoErrorForARequestItsCallerAbandoned(t *testing.T) {
+	var hangUp context.CancelFunc
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{Query: graphql.NewObject(graphql.ObjectConfig{
+		Name: "Query",
+		Fields: graphql.Fields{
+			"slow": &graphql.Field{Type: graphql.String, Resolve: func(p graphql.ResolveParams) (any, error) {
+				hangUp()
+				<-p.Context.Done()
+				return nil, fmt.Errorf("read: %w", p.Context.Err())
+			}},
+		},
+	})})
+	if err != nil {
+		t.Fatal(err)
+	}
+	logged := captureLog(t)
+	for _, mutation := range []bool{false, true} {
+		ctx, cancel := context.WithCancel(context.Background())
+		hangUp = cancel
+		// graphql-go answers ctx.Err() itself when the context ends first, and
+		// the resolver's wrapped error otherwise: either is the caller's.
+		r := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ slow }`, Context: ctx})
+		errs := sanitizeGraphQLErrors(ctx, r.Errors, mutation)
+		want, code := queryTimeoutMessage, core.CodeQueryTimeout
+		if mutation {
+			want, code = writeOutcomeUnknownMessage, core.CodeWriteOutcomeUnknown
+		}
+		if len(errs) != 1 || errs[0].Message != want || errs[0].Extensions["code"] != code {
+			t.Errorf("abandoned (mutation %v) = %+v, want %q with code %s", mutation, errs, want, code)
+		}
+		if got := graphqlResultOutcome(ctx, errs); got != gqlOutcomeCanceled {
+			t.Errorf("abandoned (mutation %v) outcome = %q, want %q", mutation, got, gqlOutcomeCanceled)
+		}
+	}
+	if logged.Len() != 0 {
+		t.Errorf("an abandoned request logged:\n%s", logged)
+	}
+
+	wrap := func(resolverErr error) []gqlerrors.FormattedError {
+		return []gqlerrors.FormattedError{gqlerrors.FormatError(gqlerrors.NewError(resolverErr.Error(), nil, "", nil, nil, resolverErr))}
+	}
+	gone, cancel := context.WithCancel(context.Background())
+	cancel()
+	for _, c := range []struct {
+		name, line string
+		ctx        context.Context
+		err        error
+	}{
+		{"a real failure after the caller hung up", "pq: connection refused", gone, errors.New("pq: connection refused")},
+		{"a resolver's own cancellation", "read: context canceled", context.Background(), fmt.Errorf("read: %w", context.Canceled)},
+	} {
+		logged.Reset()
+		errs := sanitizeGraphQLErrors(c.ctx, wrap(c.err), false)
+		if errs[0].Extensions["code"] != core.CodeInternal || !strings.Contains(logged.String(), "bex-api graphql: internal error: "+c.line) {
+			t.Errorf("%s = %+v, logged %q; want an internal error, logged", c.name, errs, logged)
+		}
+		if got := graphqlResultOutcome(c.ctx, errs); got != gqlOutcomeInternal {
+			t.Errorf("%s outcome = %q, want %q", c.name, got, gqlOutcomeInternal)
+		}
 	}
 }
 

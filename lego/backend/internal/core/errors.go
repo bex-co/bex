@@ -477,6 +477,15 @@ func HideCause(refusal, cause error) error {
 	return refusal
 }
 
+// CallerCanceled reports whether err is the cancellation of ctx, a request's
+// own context, by a caller that went away before the answer: no failure of
+// bex-api's. An error that wraps context.Canceled while ctx is still live
+// comes from something the code canceled itself, and is a fault like any
+// other.
+func CallerCanceled(ctx context.Context, err error) bool {
+	return errors.Is(err, context.Canceled) && errors.Is(ctx.Err(), context.Canceled)
+}
+
 // NewPlanLimitError returns a *CodedError for plan capacity and role
 // restrictions. plan is the workspace's current plan name; limit is the
 // per-plan maximum (member count for a seat cap, 0 for a role-gate refusal).

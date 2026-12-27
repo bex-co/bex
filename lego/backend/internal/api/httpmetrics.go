@@ -116,8 +116,9 @@ const methodOther = "other"
 // HTTP status says nothing about whether the operation worked. The vocabulary is
 // the sentinel classes core.WriteErr maps to statuses (extensions.code itself is
 // open-ended — every new *_LIMIT code would be a new label value), plus "ok",
-// "rejected" for a coded error carrying no sentinel, and "internal" for an
-// unclassified resolver failure.
+// "rejected" for a coded error carrying no sentinel, "canceled" for a resolver
+// whose caller went away before the answer (core.CallerCanceled, which bex-api
+// does not log, w37/055), and "internal" for an unclassified resolver failure.
 const (
 	gqlOutcomeOK          = "ok"
 	gqlOutcomeInvalid     = "invalid"
@@ -127,6 +128,7 @@ const (
 	gqlOutcomePayment     = "payment_required"
 	gqlOutcomeUnavailable = "unavailable"
 	gqlOutcomeRejected    = "rejected"
+	gqlOutcomeCanceled    = "canceled"
 	gqlOutcomeInternal    = "internal"
 )
 
