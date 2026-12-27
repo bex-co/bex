@@ -47,6 +47,13 @@ func TestAccountDeletionStorePG(t *testing.T) {
 	if _, err := pool.Exec(ctx, `TRUNCATE account_deletions, cli_telemetry_events, oauth_revocations, owner_ids, tenants CASCADE`); err != nil {
 		t.Fatal(err)
 	}
+	// A pending deletion refuses its subject a workspace, and the tests after
+	// this one in its database create theirs for the same subjects.
+	defer func() {
+		if _, err := pool.Exec(ctx, `TRUNCATE account_deletions CASCADE`); err != nil {
+			t.Error(err)
+		}
+	}()
 	st := NewPGStore(pool)
 
 	solo, err := st.CreateWorkspace(ctx, "solo", PlanHobby, "identity-a")
