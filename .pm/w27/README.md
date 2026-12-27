@@ -4,8 +4,15 @@
 
 ## Milestones
 
+- [ ] **m1142** — [Text Postgres cannot store is refused in a Blueprint and cannot fail a write](m1142/README.md) (8 tasks) ← from `/pm-brainstorm quality improvement`, 2026-12-26, item 1
+- [ ] **m1143** — [An action reads as available only where it works, and a new action without that check fails a test](m1143/README.md) (8 tasks) ← from `/pm-brainstorm quality improvement`, 2026-12-26, item 5
+
 
 ## Inbox
+
+- [ ] **015** — [The dashboard drops the branches and texts for a service with no plan, which no service has](015.md) (~1h) ← from `/pm-brainstorm quality improvement`, 2026-12-26, item 2
+- [ ] **016** — [Backend CI runs the packages that share state under the race detector, and the six tests that race are fixed](016.md) (~1h) ← from `/pm-brainstorm quality improvement`, 2026-12-26, item 4
+- [ ] **017** — [A routine that fixes the third bug of one kind must bring the test that finds the fourth](017.md) (~45m) ← from `/pm-brainstorm quality improvement`, 2026-12-26, item 3
 
 
 ## Closed
