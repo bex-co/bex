@@ -12,7 +12,7 @@
     "start": "PORT=5173 node .output/server/index.mjs",
     "generate-routes": "tsr generate",
     "preview": "yarn build && yarn start",
-    "typecheck": "yarn codegen && yarn generate-routes && tsc -b && tsc -p tsconfig.test.json",
+    "typecheck": "yarn codegen && yarn generate-routes && tsc -b && node scripts/typecheck-tests.mjs",
     "lint": "yarn typecheck && eslint . && yarn lint:unused",
     "lint:unused": "knip --include files,dependencies --no-progress",
     "format": "prettier --write .",

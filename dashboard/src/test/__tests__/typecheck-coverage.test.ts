@@ -28,7 +28,9 @@ describe("test-file typecheck coverage (w9/m85)", () => {
   it("keeps the test typecheck wired into `yarn typecheck` (and thus lint + CI)", () => {
     const pkg = readJSONC("package.json");
     // CI runs `yarn typecheck` / `yarn lint`; both must reach the test project.
-    expect(pkg.scripts.typecheck).toContain("tsc -p tsconfig.test.json");
+    // scripts/__tests__/typecheck-tests.test.mjs proves the script fails on a
+    // type error in a test.
+    expect(pkg.scripts.typecheck).toContain("node scripts/typecheck-tests.mjs");
     expect(pkg.scripts.lint).toContain("yarn typecheck");
   });
 
