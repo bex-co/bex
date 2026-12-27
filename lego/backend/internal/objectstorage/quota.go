@@ -77,20 +77,25 @@ func CheckObjectSize(size, max int64) error {
 // (pendingUsage), and refuses a write that would pass a cap. It reserves nothing
 // itself: every write goes through GateAndReserve. A put over an existing key
 // counts as a new object, which errs on the safe side.
+//
+// Other writes finish while it reads, so it reads in the order a write moves: in
+// flight, the parts of an open upload, the counter, the observation. A request adds
+// its write to the next before it takes it out of the last, and an observation does
+// both at once. So a write that moves meanwhile is counted twice for this one check,
+// which can only refuse; in another order it could be in neither reading.
 func (s *Service) Gate(ctx context.Context, workspaceID string, region Region, addBytes int64) error {
 	if !s.Enabled() {
 		return ErrNotConfigured
+	}
+	pendingBytes, pendingObjects, err := s.pendingUsage(ctx, workspaceID, region)
+	if err != nil {
+		return err
 	}
 	bytes, objects, err := s.repo.ObjectStorageUsageTotals(ctx, workspaceID, string(region))
 	if err != nil {
 		return fmt.Errorf("read object storage usage: %w", err)
 	}
-	// What bex has itself written since that observation, and what is in flight.
-	pb, po, err := s.pendingUsage(ctx, workspaceID, region)
-	if err != nil {
-		return err
-	}
-	bytes, objects = bytes+pb, objects+po
+	bytes, objects = bytes+pendingBytes, objects+pendingObjects
 	if bytes+addBytes > MaxWorkspaceBytes {
 		return &QuotaError{Resource: QuotaBytes, Limit: MaxWorkspaceBytes}
 	}

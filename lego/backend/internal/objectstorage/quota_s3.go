@@ -143,13 +143,10 @@ func (s *Service) countedWrites(ctx context.Context, workspaceID string, region 
 	return bytes, objects, nil
 }
 
-// pendingUsage is what the gate adds to the observation.
+// pendingUsage is what the gate adds to the observation, read in the order a write
+// moves through it (Gate).
 func (s *Service) pendingUsage(ctx context.Context, workspaceID string, region Region) (bytes, objects int64, err error) {
-	if bytes, objects, err = s.countedWrites(ctx, workspaceID, region); err != nil {
-		return 0, 0, err
-	}
-	heldBytes, heldObjects := s.inflight.get(inflightKey(workspaceID, region))
-	bytes, objects = bytes+heldBytes, objects+heldObjects
+	bytes, objects = s.inflight.get(inflightKey(workspaceID, region))
 	if mp, ok := s.repo.(MultipartBytes); ok {
 		open, err := mp.OpenMultipartBytes(ctx, workspaceID, string(region))
 		if err != nil {
@@ -157,7 +154,11 @@ func (s *Service) pendingUsage(ctx context.Context, workspaceID string, region R
 		}
 		bytes += open
 	}
-	return bytes, objects, nil
+	countedBytes, countedObjects, err := s.countedWrites(ctx, workspaceID, region)
+	if err != nil {
+		return 0, 0, err
+	}
+	return bytes + countedBytes, objects + countedObjects, nil
 }
 
 // QuotaEgress names the monthly S3 egress budget in a QuotaError.

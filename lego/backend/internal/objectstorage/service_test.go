@@ -285,12 +285,13 @@ type pgEnv struct {
 	Pool *pgxpool.Pool
 }
 
-// cleanup removes every bucket and usage row of another workspace id a test made up.
+// cleanup removes every object storage row of another workspace id a test made up.
 func (e *pgEnv) cleanup(t *testing.T, workspaceID string) {
 	t.Helper()
 	t.Cleanup(func() {
 		_, _ = e.Pool.Exec(context.Background(), `DELETE FROM object_storage_usage WHERE workspace_id=$1`, workspaceID)
 		_, _ = e.Pool.Exec(context.Background(), `DELETE FROM object_storage_writes WHERE workspace_id=$1`, workspaceID)
+		_, _ = e.Pool.Exec(context.Background(), `DELETE FROM object_multipart_uploads WHERE workspace_id=$1`, workspaceID)
 		_, _ = e.Pool.Exec(context.Background(), `DELETE FROM object_buckets WHERE workspace_id=$1`, workspaceID)
 	})
 }
