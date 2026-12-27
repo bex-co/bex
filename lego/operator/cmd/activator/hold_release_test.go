@@ -23,6 +23,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -116,11 +117,18 @@ func TestEveryHeldRequestReachesAnAppWithAShortListenQueue(t *testing.T) {
 		name        string
 		acceptEvery time.Duration
 		held        int
+		// The App's queue fills. Linux leaves a connection that finds it full
+		// unopened until there is room, which takeTurn relies on; macOS resets
+		// it, before or after it opens. Production and CI run Linux.
+		linuxOnly bool
 	}{
-		{"accepting faster than requests are released", 5 * time.Millisecond, maxHeldPerApp},
-		{"accepting slower than requests are released", 80 * time.Millisecond, 40},
+		{"accepting faster than requests are released", 5 * time.Millisecond, maxHeldPerApp, false},
+		{"accepting slower than requests are released", 80 * time.Millisecond, 40, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			if tc.linuxOnly && runtime.GOOS != "linux" {
+				t.Skip("a full listen queue keeps a connection unopened on Linux only")
+			}
 			t.Parallel()
 			var mu sync.Mutex
 			seen := map[string]int{}
