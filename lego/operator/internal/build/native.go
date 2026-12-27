@@ -836,7 +836,6 @@ func nativeSourceDir(o Options) string {
 // ("Render runs commands and interacts with files relative to your service's
 // root directory", render.com/docs/monorepo-support): a Node service with root
 // directory backend runs /opt/render/project/src/backend/server.js (w6/m558).
-// The operator mounts a disk made before w6/m558 by it (diskMountPaths).
 func NativeSourceDir(runtime, repo, rootDir string) string {
 	if runtime != "go" {
 		return nativeRootDir(rootDir)

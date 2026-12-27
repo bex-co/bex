@@ -77,9 +77,3 @@ func applyInstanceSpread(spec *corev1.PodSpec, appName string, spread bool) {
 		spec.TopologySpreadConstraints = []corev1.TopologySpreadConstraint{instanceSpread(appName)}
 	}
 }
-
-// storedSpread reports whether a stored pod spec carries a topology spread,
-// which only applyInstanceSpread writes.
-func storedSpread(spec corev1.PodSpec) bool {
-	return len(spec.TopologySpreadConstraints) > 0
-}

@@ -3347,15 +3347,6 @@ type AppStatus struct {
 	// +optional
 	ConfigSnapshotGeneration int64 `json:"configSnapshotGeneration,omitempty"`
 
-	// UnscopedSnapshotGeneration marks the one generation whose linked-group
-	// snapshots use the first build's unscoped names (`<evg-id>-env-r<gen>`),
-	// which collided across linked services (w1/m152 t004). While
-	// ConfigSnapshotGeneration equals it, the projection keeps referencing those
-	// names, so moving to scoped names never rolls a pod on its own; the App's
-	// next release uses scoped names.
-	// +optional
-	UnscopedSnapshotGeneration int64 `json:"unscopedSnapshotGeneration,omitempty"`
-
 	// UndeployedChanges reports saved configuration that differs from the serving
 	// pod release, including service-local Save-only writes, cancellation and
 	// historical selection. Missing historical evidence after a save is treated

@@ -1200,7 +1200,7 @@ Each replica was healthy about 65 s after it was created. On that setup:
 
 - **Primary Pods: none roll.** The primary Cluster's `spec.instances` falls back to the plan and HA count, and CNPG removes the in-cluster readers, the highest-serial non-primary first and never the primary. When that leaves one instance, the live readiness timeout is kept (`holdReadinessTiming`), so only the PodDisruptionBudget goes.
 - **Readers are rebuilt.** Each reader is recreated as a replica cluster with a new `pg_basebackup`. Its clients reconnect, and its internal host moves from `<id>-ro` to `<id>-ro-<name>`; the external `<id>-ro-<name>` does not change.
-- **Pooled readers move.** `<id>-pooler-ro` is deleted, and each replica's pooled host is `<id>-rp-<name>`, inside and outside.
+- **Pooled readers move.** `<id>-pooler-ro` was deleted, and each replica's pooled host is `<id>-rp-<name>`, inside and outside. No database had one after the 2026-12-18 rebuild, and w22/m1226 removed that step.
 - **Production restarts nothing.** Its 5 databases have no replica, HA or pooling (read 2026-11-18 00:05Z).
 
 **Costs B carries.**

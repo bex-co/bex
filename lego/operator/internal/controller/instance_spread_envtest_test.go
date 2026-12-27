@@ -33,13 +33,13 @@ import (
 )
 
 // w21/m617 against a real API server: the spread is stored exactly as
-// projected, the operator upgrade that ships it writes no stored Deployment,
-// and a scalable service gains it on its next roll and never on a scale.
+// projected, the next pass writes no stored Deployment, and a scalable service
+// carries it from one instance, so a scale rolls nothing.
 var _ = Describe("Instance spread (w21/m617)", func() {
 	const namespace = "default"
 	ctx := context.Background()
 
-	It("stores what the operator projects, and the upgrade writes no stored Deployment", func() {
+	It("stores what the operator projects, and the next pass writes no stored Deployment", func() {
 		for _, tc := range []struct {
 			name     string
 			replicas int32
@@ -69,35 +69,26 @@ var _ = Describe("Instance spread (w21/m617)", func() {
 			Expect(k8sClient.Get(ctx, nn, stored)).To(Succeed())
 			Expect(stored.Spec.Template).To(Equal(*projected),
 				"the API server must store the spread unchanged, or every pass would write it again")
-			Expect(k8sClient.Delete(ctx, stored)).To(Succeed())
-			Eventually(func() error { return k8sClient.Get(ctx, nn, &appsv1.Deployment{}) }).ShouldNot(Succeed())
 
-			// The operator before w21/m617 stored no spread; the upgrade
-			// re-projects that Deployment exactly as CreateOrUpdate would.
-			before := &appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{Name: tc.name, Namespace: namespace}}
-			applyDeploymentSpec(before, app, params)
-			before.Spec.Template.Spec.TopologySpreadConstraints = nil
-			Expect(k8sClient.Create(ctx, before)).To(Succeed())
-			storedBefore := &appsv1.Deployment{}
-			Expect(k8sClient.Get(ctx, nn, storedBefore)).To(Succeed())
-
-			after := storedBefore.DeepCopy()
+			// The next pass re-projects the stored Deployment exactly as
+			// CreateOrUpdate would, and writes nothing.
+			after := stored.DeepCopy()
 			applyDeploymentSpec(after, app, params)
 			Expect(k8sClient.Update(ctx, after)).To(Succeed())
 			storedAfter := &appsv1.Deployment{}
 			Expect(k8sClient.Get(ctx, nn, storedAfter)).To(Succeed())
-			Expect(storedAfter.Spec.Template).To(Equal(storedBefore.Spec.Template),
-				"the upgrade must leave the stored template, and so its pod-template hash, unchanged")
-			Expect(storedAfter.ResourceVersion).To(Equal(storedBefore.ResourceVersion),
-				"the upgrade must not even write")
+			Expect(storedAfter.Spec.Template).To(Equal(stored.Spec.Template),
+				"the pass must leave the stored template, and so its pod-template hash, unchanged")
+			Expect(storedAfter.ResourceVersion).To(Equal(stored.ResourceVersion),
+				"the pass must not even write")
 			Expect(k8sClient.Delete(ctx, storedAfter)).To(Succeed())
+			Eventually(func() error { return k8sClient.Get(ctx, nn, &appsv1.Deployment{}) }).ShouldNot(Succeed())
 		}
 	})
 
-	It("reaches a scalable service with its next roll, not with the upgrade or a scale", func() {
-		const name = "spread-adopt"
-		rec := &writeRecorder{Client: k8sClient}
-		r := &AppReconciler{Client: rec, Scheme: k8sClient.Scheme(), Mode: ModeKubernetes}
+	It("carries the spread from one instance, so a scale rolls nothing", func() {
+		const name = "spread-scale"
+		r := &AppReconciler{Client: k8sClient, Scheme: k8sClient.Scheme(), Mode: ModeKubernetes}
 		nn := types.NamespacedName{Name: name, Namespace: namespace}
 		app := &appv1alpha1.App{
 			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: namespace},
@@ -109,20 +100,10 @@ var _ = Describe("Instance spread (w21/m617)", func() {
 		DeferCleanup(func() { deleteOwner(ctx, app, run) })
 		serveEnvtestRelease(nn, func() { reconcileToFixedPoint(run) })
 
-		Expect(envtestDeployment(nn).Spec.Template.Spec.TopologySpreadConstraints).To(
+		carried := envtestDeployment(nn)
+		Expect(carried.Spec.Template.Spec.TopologySpreadConstraints).To(
 			Equal([]corev1.TopologySpreadConstraint{instanceSpread(name)}),
 			"a new paid service carries the spread at one instance, so a later scale needs no roll")
-
-		By("a template stored before w21/m617 survives the upgraded operator's pass unwritten")
-		dep := envtestDeployment(nn)
-		dep.Spec.Template.Spec.TopologySpreadConstraints = nil
-		Expect(k8sClient.Update(ctx, dep)).To(Succeed())
-		markEnvtestDeploymentReady(nn)
-		legacy := envtestDeployment(nn)
-		rec.reset()
-		reconcileToFixedPoint(run)
-		Expect(rec.sorted()).NotTo(ContainElement("update Deployment/"+name), "the upgrade must not write the Deployment")
-		Expect(envtestDeployment(nn).Spec.Template).To(Equal(legacy.Spec.Template))
 
 		By("a scale to three changes the replicas and rolls nothing")
 		current := envtestApp(nn)
@@ -131,16 +112,6 @@ var _ = Describe("Instance spread (w21/m617)", func() {
 		reconcileToFixedPoint(run)
 		scaled := envtestDeployment(nn)
 		Expect(scaled.Spec.Replicas).To(HaveValue(Equal(int32(3))))
-		Expect(scaled.Spec.Template).To(Equal(legacy.Spec.Template), "a scale must not change the pod template")
-
-		By("a restart, a roll the service makes anyway, adopts the spread")
-		current = envtestApp(nn)
-		current.Spec.RestartedAt = "2026-11-24T00:00:00Z"
-		Expect(k8sClient.Update(ctx, current)).To(Succeed())
-		reconcileToFixedPoint(run)
-		restarted := envtestDeployment(nn)
-		Expect(restarted.Spec.Template.Annotations).To(HaveKey("app.bex.co/restarted-at"))
-		Expect(restarted.Spec.Template.Spec.TopologySpreadConstraints).To(
-			Equal([]corev1.TopologySpreadConstraint{instanceSpread(name)}))
+		Expect(scaled.Spec.Template).To(Equal(carried.Spec.Template), "a scale must not change the pod template")
 	})
 })

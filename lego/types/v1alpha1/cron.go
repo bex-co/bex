@@ -51,15 +51,6 @@ func ManualCronRunJobName(appName, runAt string) string {
 	return fmt.Sprintf("%s-r%x", CronJobName(appName), sum[:4])
 }
 
-// LegacyManualCronRunJobName is ManualCronRunJobName before w4/m322. An
-// operator that meets a Job of this name for the current runAt (created by
-// the previous release while a deploy rolled) adopts it instead of starting
-// the run a second time.
-func LegacyManualCronRunJobName(appName, runAt string) string {
-	sum := sha256.Sum256([]byte(runAt))
-	return k8sname.Fit(fmt.Sprintf("%s-run-%x", appName, sum[:4]))
-}
-
 // NewestSuccessfulRunAt is the newer of a recorded last success and any
 // Succeeded run in runs: the operator folds it into status.lastSuccessfulRunAt
 // so the last success outlives the ten-run history, and bex-api applies it to

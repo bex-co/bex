@@ -17,16 +17,9 @@ limitations under the License.
 package controller
 
 import (
-	"context"
 	"fmt"
 	"strconv"
-	"strings"
 	"time"
-
-	appsv1 "k8s.io/api/apps/v1"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
@@ -52,14 +45,10 @@ type appReleaseIdentity struct {
 // (release_fingerprint.go), since bex-api compares them as well.
 const (
 	releaseIdentityVersion       = appv1alpha1.ReleaseIdentityVersion
-	legacyReleaseIdentityVersion = appv1alpha1.LegacyReleaseIdentityVersion
 	buildSettingsIdentityVersion = appv1alpha1.BuildSettingsIdentityVersion
 )
 
 var (
-	legacyReleaseFingerprint    = appv1alpha1.LegacyReleaseFingerprint
-	commandReleaseFingerprint   = appv1alpha1.CommandReleaseFingerprint
-	cacheProfileFingerprint     = appv1alpha1.CacheProfileFingerprint
 	releaseSettingsFingerprint  = appv1alpha1.ReleaseSettingsFingerprint
 	buildSettingsFingerprint    = appv1alpha1.BuildSettingsFingerprint
 	selectedSettingsFingerprint = appv1alpha1.SelectedSettingsFingerprint
@@ -67,191 +56,8 @@ var (
 )
 
 func desiredAppReleaseIdentity(spec appv1alpha1.AppSpec) appReleaseIdentity {
-	return releaseIdentityWith(spec, releaseIdentityVersion, "")
-}
-
-func releaseIdentityWith(spec appv1alpha1.AppSpec, version, cacheProfile string) appReleaseIdentity {
-	artifact, release := appv1alpha1.ReleaseIdentityWith(spec, version, cacheProfile)
+	artifact, release := appv1alpha1.ReleaseIdentity(spec)
 	return appReleaseIdentity{artifact: artifact, release: release}
-}
-
-// adoptOlderReleaseIdentity rebases a status fingerprint an older operator
-// computed onto today's, in memory: a release-v1 one
-// (adoptLegacyReleaseIdentity), then one with the edge-cache profile in it
-// (adoptCacheProfileReleaseIdentity).
-func (r *AppReconciler) adoptOlderReleaseIdentity(ctx context.Context, app *appv1alpha1.App) error {
-	if err := r.adoptLegacyReleaseIdentity(ctx, app); err != nil {
-		return err
-	}
-	if err := r.adoptCacheProfileReleaseIdentity(ctx, app); err != nil {
-		return err
-	}
-	return r.adoptCronCommandReleaseIdentity(ctx, app)
-}
-
-// adoptCronCommandReleaseIdentity rebases a status fingerprint an operator
-// before w10/m866 computed for a native cron with its command in it
-// (commandReleaseFingerprint) onto today's, in memory like
-// adoptCacheProfileReleaseIdentity, so the operator release that makes the
-// command operational opens no release and snapshots no saved-only value for
-// a cron that has one. The fingerprint is matched against the saved spec, and
-// else against the spec its release was adopted with, which covers a
-// release-relevant save still waiting for a deploy (pendingReleaseView) or a
-// release held through its build; that record is read once per fingerprint.
-// Anything that matches neither is left to normal classification.
-func (r *AppReconciler) adoptCronCommandReleaseIdentity(ctx context.Context, app *appv1alpha1.App) error {
-	fp := app.Status.ReleaseFingerprint
-	if !appv1alpha1.CronCommandOperational(app.Spec) || !strings.HasPrefix(fp, releaseIdentityVersion+":") {
-		return nil
-	}
-	desired := desiredAppReleaseIdentity(app.Spec).release
-	if fp == desired {
-		return nil
-	}
-	if app.Spec.Command != "" && fp == commandReleaseFingerprint(app.Spec, "") {
-		app.Status.ReleaseFingerprint = desired
-		return nil
-	}
-	if app.Status.ReleaseGeneration <= 0 {
-		return nil
-	}
-	if checked, ok := r.cronCommandRecordChecked.Load(app.UID); ok && checked == fp {
-		return nil
-	}
-	adopted, err := r.adoptedReleaseSpec(ctx, app, app.Status.ReleaseGeneration)
-	if err != nil {
-		return err
-	}
-	if adopted != nil && adopted.Command != "" && appv1alpha1.CronCommandOperational(*adopted) &&
-		fp == commandReleaseFingerprint(*adopted, "") {
-		app.Status.ReleaseFingerprint = desiredAppReleaseIdentity(*adopted).release
-	}
-	r.cronCommandRecordChecked.Store(app.UID, app.Status.ReleaseFingerprint)
-	return nil
-}
-
-// adoptCacheProfileReleaseIdentity rebases a status fingerprint an operator
-// before w3/m486 computed with the edge-cache profile in it
-// (cacheProfileFingerprint) onto today's, in memory like
-// adoptLegacyReleaseIdentity, so the operator release that drops the profile
-// from the fingerprint opens no release and rolls no caching service. The
-// fingerprint is matched against the saved spec, which covers a profile saved
-// since, and else against the spec its release was adopted with, which covers
-// a release-relevant save still waiting for a deploy (pendingReleaseView) or a
-// release held through its rollout. Only a saved caching profile can have had
-// one in its release, short of a profile save held with another change, so
-// only such an App reads the record, and once per fingerprint. Anything that
-// matches neither is left to normal classification.
-func (r *AppReconciler) adoptCacheProfileReleaseIdentity(ctx context.Context, app *appv1alpha1.App) error {
-	fp := app.Status.ReleaseFingerprint
-	desired := desiredAppReleaseIdentity(app.Spec).release
-	if !strings.HasPrefix(fp, releaseIdentityVersion+":") || fp == desired {
-		return nil
-	}
-	if cacheProfileFingerprint(fp, app.Spec) {
-		app.Status.ReleaseFingerprint = desired
-		return nil
-	}
-	if app.Spec.CacheProfile == "" || app.Status.ReleaseGeneration <= 0 {
-		return nil
-	}
-	if checked, ok := r.cacheProfileRecordChecked.Load(app.UID); ok && checked == fp {
-		return nil
-	}
-	adopted, err := r.adoptedReleaseSpec(ctx, app, app.Status.ReleaseGeneration)
-	if err != nil {
-		return err
-	}
-	if adopted != nil && cacheProfileFingerprint(fp, *adopted) {
-		app.Status.ReleaseFingerprint = desiredAppReleaseIdentity(*adopted).release
-	}
-	r.cacheProfileRecordChecked.Store(app.UID, app.Status.ReleaseFingerprint)
-	return nil
-}
-
-// adoptLegacyReleaseIdentity rebases a release-v1 status fingerprint onto
-// release-v2 in memory, before prepareAppReleaseDecision classifies the spec,
-// whenever the release that fingerprint names is the one spec still describes.
-// That keeps an operator upgrade from rolling the fleet: adopted Apps keep
-// their pods, release generation, revision and deploy history.
-//
-// A v1 fingerprint equal to spec's legacy fingerprint proves every input
-// identical except the empty/"/" fold, so any other path adopts outright. For
-// an empty or "/" path the fold is resolved by evidence, never assumed:
-//
-//   - a backend release stamp newer than the release generation is a release
-//     the backend opened (SpecRollsRelease already told TCP from "/") that v1
-//     could not see — the owed TCP <-> HTTP-root switch. It is not adopted, so
-//     it advances to that stamped generation and closes its own row;
-//   - an active rollback selector runs its recorded path, and any later path
-//     edit restamps past it, so the saved path is the one fingerprinted;
-//   - otherwise the path the release generation actually applied — its release
-//     record, else the owned Deployment's probe at that revision — must equal
-//     spec's. A different applied mode (a direct CR edit) is a real change.
-//
-// With no applied template at all (a static site, or a release still building)
-// nothing served under that generation can differ from spec, and the backend
-// owes nothing newer, so the generation is kept. A non-v1 fingerprint, any
-// other changed input, and a canceled latest release (whose branch never reads
-// the fingerprint) are left to normal classification.
-func (r *AppReconciler) adoptLegacyReleaseIdentity(ctx context.Context, app *appv1alpha1.App) error {
-	fp := app.Status.ReleaseFingerprint
-	if !strings.HasPrefix(fp, legacyReleaseIdentityVersion+":") || canceledReleaseIsLatest(app) ||
-		fp != legacyReleaseFingerprint(app.Spec) {
-		return nil
-	}
-	if path := app.Spec.HealthCheckPath; path == "" || path == "/" {
-		if releaseUnadopted(app) {
-			return nil
-		}
-		if app.ActiveReleaseConfig() == nil {
-			applied, err := r.appliedHealthCheckPath(ctx, app)
-			if err != nil {
-				return err
-			}
-			if applied != nil && *applied != path {
-				return nil
-			}
-		}
-	}
-	app.Status.ReleaseFingerprint = desiredAppReleaseIdentity(app.Spec).release
-	return nil
-}
-
-// appliedHealthCheckPath is the health path the current release generation
-// was applied with: its release record's (rewritten on every apply), else the
-// owned Deployment template's probe when that template is this revision's.
-// nil means no template was applied under this generation. Unlike
-// liveConfigurationRecord it never errors on an unowned or foreign-revision
-// workload: missing evidence must defer to classification, not stall reconcile.
-func (r *AppReconciler) appliedHealthCheckPath(ctx context.Context, app *appv1alpha1.App) (*string, error) {
-	gen := app.Status.ReleaseGeneration
-	if gen <= 0 {
-		return nil, nil
-	}
-	rec, err := r.readRuntimeConfigRecord(ctx, app, gen)
-	if err == nil {
-		return rec.spec.HealthCheckPath, nil
-	}
-	if !apierrors.IsNotFound(err) {
-		return nil, err
-	}
-	dep := &appsv1.Deployment{}
-	if err := r.Get(ctx, client.ObjectKeyFromObject(app), dep); err != nil {
-		if apierrors.IsNotFound(err) {
-			return nil, nil
-		}
-		return nil, err
-	}
-	if !metav1.IsControlledBy(dep, app) || dep.Spec.Template.Labels[labelRevision] != releaseRevision(app) {
-		return nil, nil
-	}
-	for _, c := range dep.Spec.Template.Spec.Containers {
-		if c.Name == appContainerName {
-			return probedHealthCheckPath(c), nil
-		}
-	}
-	return nil, nil
 }
 
 type appReleaseDecision struct {

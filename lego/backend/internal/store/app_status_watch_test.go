@@ -289,7 +289,6 @@ func TestStatusFingerprintNamesEveryStatusField(t *testing.T) {
 		"ReleaseArtifactFingerprint": "operator bookkeeping",
 		"RegistryWait":               "operator bookkeeping; the wait's verdict arrives through the phase and conditions",
 		"ConfigSnapshotGeneration":   "read by service views, not recorded",
-		"UnscopedSnapshotGeneration": "read by service views, not recorded",
 		"UndeployedChanges":          "read by service views, not recorded",
 		"UndeployedChangesApplying":  "read by service views, not recorded",
 		"UndeployedChangesReason":    "read by service views, not recorded",

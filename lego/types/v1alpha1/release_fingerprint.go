@@ -75,7 +75,6 @@ type releaseIdentityInput struct {
 	FilesFromSecrets           []string                `json:"filesFromSecrets,omitempty"`
 	HealthCheckPath            string                  `json:"healthCheckPath,omitempty"`
 	MaxShutdownDelaySeconds    *int32                  `json:"maxShutdownDelaySeconds,omitempty"`
-	CacheProfile               string                  `json:"cacheProfile,omitempty"`
 	PreDeployCommand           string                  `json:"preDeployCommand,omitempty"`
 	InitialDeployHook          string                  `json:"initialDeployHook,omitempty"`
 	RestartedAt                string                  `json:"restartedAt,omitempty"`
@@ -90,35 +89,16 @@ type releaseDiskIdentity struct {
 	MountPath string `json:"mountPath"`
 }
 
-// Release identity versions. release-v2 encodes HealthCheckPath verbatim, so an
-// empty path (TCP check) and "/" (HTTP GET /) are different releases, exactly as
-// the probe projection and SpecRollsRelease already treat them.
-// release-v1 folded empty into "/" (w2/m56), which made a TCP <-> HTTP-root
-// switch roll pods under the old release generation and left its deploy row
-// unadopted (w4/m191). A release-v1 status fingerprint is adopted once by
-// adoptLegacyReleaseIdentity; it is never compared against a release-v2 one.
-const (
-	ReleaseIdentityVersion       = "release-v2"
-	LegacyReleaseIdentityVersion = "release-v1"
-)
+// ReleaseIdentityVersion versions the release fingerprint. release-v2 encodes
+// HealthCheckPath verbatim, so an empty path (TCP check) and "/" (HTTP GET /)
+// are different releases, exactly as the probe projection and SpecRollsRelease
+// already treat them (w4/m191).
+const ReleaseIdentityVersion = "release-v2"
 
-// LegacyReleaseFingerprint is spec's release-v1 fingerprint, byte-for-byte what
-// operators before w4/m191 stored in status.releaseFingerprint and in release
-// records' SettingsFingerprint. Only legacy adoption reads it.
-func LegacyReleaseFingerprint(spec AppSpec) string {
-	if spec.HealthCheckPath == "" {
-		spec.HealthCheckPath = "/"
-	}
-	_, release := ReleaseIdentityWith(spec, LegacyReleaseIdentityVersion, "")
-	return release
-}
-
-// ReleaseIdentityWith is spec's artifact and release fingerprints, with
-// cacheProfile among the release inputs, as operators from w5/m151 to w3/m486
-// fingerprinted the edge-cache profile; "" leaves it out, as today.
-func ReleaseIdentityWith(spec AppSpec, version, cacheProfile string) (artifact, release string) {
+// ReleaseIdentity is spec's artifact and release fingerprints.
+func ReleaseIdentity(spec AppSpec) (artifact, release string) {
 	artifact = identityFingerprint("artifact-v1", artifactIdentityOf(spec))
-	return artifact, releaseFingerprintOf(spec, version, cacheProfile, artifact)
+	return artifact, releaseFingerprintOf(spec, artifact)
 }
 
 // artifactIdentityOf is the input of spec's artifact fingerprint.
@@ -179,34 +159,18 @@ func artifactIdentityOf(spec AppSpec) artifactIdentityInput {
 
 // releaseFingerprintOf is the release identity of spec's release inputs run
 // on the artifact the artifact fingerprint names. A native cron's command is
-// operational from release-v2 on (CronCommandOperational,
-// w10/m866): each run reads it, so editing it opens no release. A release-v1
-// fingerprint keeps it, as the operators that stored one computed it.
-func releaseFingerprintOf(spec AppSpec, version, cacheProfile, artifact string) string {
-	if version == ReleaseIdentityVersion && CronCommandOperational(spec) {
+// operational (CronCommandOperational, w10/m866): each run reads it, so
+// editing it opens no release.
+func releaseFingerprintOf(spec AppSpec, artifact string) string {
+	if CronCommandOperational(spec) {
 		spec.Command = ""
 	}
-	return releaseInputsFingerprint(spec, version, cacheProfile, artifact)
-}
-
-// CommandReleaseFingerprint is the release-v2 fingerprint an operator before
-// w10/m866 computed for spec, with a native cron's command in it, on the
-// artifact built names: spec's own artifact when built is "".
-func CommandReleaseFingerprint(spec AppSpec, built string) string {
-	if built == "" {
-		built = identityFingerprint("artifact-v1", artifactIdentityOf(spec))
-	}
-	return releaseInputsFingerprint(spec, ReleaseIdentityVersion, "", built)
-}
-
-// releaseInputsFingerprint fingerprints every release input spec carries.
-func releaseInputsFingerprint(spec AppSpec, version, cacheProfile, artifact string) string {
 	serviceType := spec.Type
 	if serviceType == "" {
 		serviceType = TypeWebService
 	}
 	port := spec.EffectivePort()
-	return identityFingerprint(version, releaseIdentityInput{
+	return identityFingerprint(ReleaseIdentityVersion, releaseIdentityInput{
 		ReleaseConfig:              spec.ReleaseConfig,
 		ContainerPolicy:            spec.ContainerPolicy,
 		Artifact:                   artifact,
@@ -224,7 +188,6 @@ func releaseInputsFingerprint(spec AppSpec, version, cacheProfile, artifact stri
 		FilesFromSecrets:           spec.FilesFromSecrets,
 		HealthCheckPath:            spec.HealthCheckPath,
 		MaxShutdownDelaySeconds:    spec.MaxShutdownDelaySeconds,
-		CacheProfile:               cacheProfile,
 		PreDeployCommand:           spec.PreDeployCommand,
 		InitialDeployHook:          spec.InitialDeployHook,
 		RestartedAt:                spec.RestartedAt,
@@ -240,7 +203,7 @@ func releaseInputsFingerprint(spec AppSpec, version, cacheProfile, artifact stri
 // a redeploy of unchanged settings fingerprints the same as the release it
 // would have replaced.
 func ReleaseSettingsFingerprint(spec AppSpec) string {
-	_, release := ReleaseIdentityWith(SettingsIdentitySpec(spec), ReleaseIdentityVersion, "")
+	_, release := ReleaseIdentity(SettingsIdentitySpec(spec))
 	return release
 }
 
@@ -282,25 +245,18 @@ func BuildSettingsFingerprint(spec AppSpec) string {
 // was not built from as undeployed until the next deploy builds them, and the
 // image's own put back as deployed (w32/058, w32/060).
 func SelectedSettingsFingerprint(runtime AppSpec, built string) string {
-	return releaseFingerprintOf(SettingsIdentitySpec(runtime), ReleaseIdentityVersion, "", built)
+	return releaseFingerprintOf(SettingsIdentitySpec(runtime), built)
 }
 
 // RecordedSettingsMatch reports whether a release record's SettingsFingerprint
 // identifies spec's saved settings: as a release built from them names them
 // (ReleaseSettingsFingerprint), or as a release that runs them on their own
-// build does (SelectedSettingsFingerprint). A release-v1 fingerprint cannot
-// tell an empty health path from "/", so it matches only when the record's own
-// path — which the record carries separately — equals spec's. An older record
-// without a fingerprint cannot prove equality.
+// build does (SelectedSettingsFingerprint). An older record without a
+// fingerprint cannot prove equality.
 func RecordedSettingsMatch(rec ReleaseRecordSpec, spec AppSpec) bool {
 	fp := rec.SettingsFingerprint
-	if fp == ReleaseSettingsFingerprint(spec) || fp == SelectedSettingsFingerprint(spec, BuildSettingsFingerprint(spec)) ||
-		CacheProfileFingerprint(fp, SettingsIdentitySpec(spec)) || commandSettingsFingerprint(fp, spec) ||
-		emptyCredentialSettingsFingerprint(fp, spec) {
-		return true
-	}
-	return rec.HealthCheckPath != nil && *rec.HealthCheckPath == spec.HealthCheckPath &&
-		fp == LegacyReleaseFingerprint(SettingsIdentitySpec(spec))
+	return fp == ReleaseSettingsFingerprint(spec) || fp == SelectedSettingsFingerprint(spec, BuildSettingsFingerprint(spec)) ||
+		emptyCredentialSettingsFingerprint(fp, spec)
 }
 
 // emptyCredentialSettingsFingerprint reports whether fp is the settings
@@ -317,18 +273,6 @@ func emptyCredentialSettingsFingerprint(fp string, spec AppSpec) bool {
 	return fp == SelectedSettingsFingerprint(spec, built)
 }
 
-// commandSettingsFingerprint reports whether fp is a settings fingerprint an
-// operator before w10/m866 recorded for spec's saved settings, a native cron's
-// command in it: as a release built from them names them, or as one that runs
-// them on their own build does. Only a saved command can have been in it.
-func commandSettingsFingerprint(fp string, spec AppSpec) bool {
-	if spec.Command == "" || !CronCommandOperational(spec) {
-		return false
-	}
-	settings := SettingsIdentitySpec(spec)
-	return fp == CommandReleaseFingerprint(settings, "") || fp == CommandReleaseFingerprint(settings, BuildSettingsFingerprint(spec))
-}
-
 func releaseDisk(disk *DiskSpec) *releaseDiskIdentity {
 	if disk == nil {
 		return nil
@@ -343,19 +287,4 @@ func identityFingerprint(version string, value any) string {
 	}
 	sum := sha256.Sum256(b)
 	return version + ":" + hex.EncodeToString(sum[:])
-}
-
-// CacheProfileFingerprint reports whether fp is the release-v2 fingerprint an
-// operator before w3/m486 computed for spec's release inputs under some
-// edge-cache profile. That profile was release identity from w5/m151 until
-// w3/m486 made it operational, so such a fingerprint names the same release as
-// spec's own, whatever profile spec saves now. An empty profile was never in
-// the input, so only the CRD's three values are tried.
-func CacheProfileFingerprint(fp string, spec AppSpec) bool {
-	for _, profile := range []string{CacheProfileNone, CacheProfileStatic, CacheProfileAll} {
-		if _, release := ReleaseIdentityWith(spec, ReleaseIdentityVersion, profile); fp == release {
-			return true
-		}
-	}
-	return false
 }

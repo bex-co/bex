@@ -336,10 +336,9 @@ func TestNativeImageReadsTheWholeRepository(t *testing.T) {
 }
 
 // The working directory a native image is left in is NativeSourceDir, the
-// directory the operator maps a disk's mount path against (movedDiskMount,
-// internal/controller/disk.go) and the resolve phase names version files
-// under, whether the image holds the whole repository or its root directory
-// alone: the wider copy moved no disk and no workload's directory.
+// directory the resolve phase names version files under, whether the image
+// holds the whole repository or its root directory alone: the wider copy moved
+// no disk and no workload's directory.
 func TestNativeImageWorkdirIsNativeSourceDir(t *testing.T) {
 	for runtime := range nativeToolchains {
 		for _, repo := range []string{"https://github.com/example/app", "file:///srv/app"} {

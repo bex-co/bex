@@ -17,18 +17,12 @@ limitations under the License.
 package controller
 
 import (
-	"context"
-	"errors"
 	"strconv"
+	"strings"
 	"testing"
 
-	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"sigs.k8s.io/controller-runtime/pkg/client"
-	"sigs.k8s.io/controller-runtime/pkg/client/fake"
-	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
-	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
@@ -37,7 +31,7 @@ import (
 // check) and "/" (HTTP GET /) project different probes, so a switch between
 // them must be a release of its own — in the operator's fingerprint and in
 // the backend's deploy-history gate alike — while the artifact stays the same.
-// The release-v1 identity folded empty into "/", so the TCP <-> "/" rows of
+// The identity before w4/m191 folded empty into "/", so the TCP <-> "/" rows of
 // this table failed against it.
 func TestHealthModeIsReleaseIdentity(t *testing.T) {
 	for _, tc := range []struct {
@@ -115,183 +109,24 @@ func TestHealthModeSwitchAdvancesToTheOwedGeneration(t *testing.T) {
 	}
 }
 
-const legacyAdoptNS = "tea-m191"
-
-// legacyHealthApp is an App whose last release (generation 2) was classified
-// by a release-v1 operator from servedPath, and whose metadata.generation has
-// since moved to 5 through operational edits — so failing to adopt it would
-// roll a fresh rev-5.
-func legacyHealthApp(servedPath string) *appv1alpha1.App {
-	spec := appv1alpha1.AppSpec{Image: "example:v1", Port: 3000, Replicas: 1, HealthCheckPath: servedPath}
-	identity := desiredAppReleaseIdentity(spec)
-	return &appv1alpha1.App{
-		ObjectMeta: metav1.ObjectMeta{Name: "api", Namespace: legacyAdoptNS, UID: "api-uid", Generation: 5,
-			Annotations: map[string]string{appv1alpha1.AnnotationReleaseGeneration: "2"}},
-		Spec: spec,
-		Status: appv1alpha1.AppStatus{
-			Phase: appv1alpha1.PhaseRunning, Image: "example:v1", ArtifactImage: "example:v1",
-			ArtifactFingerprint: identity.artifact, ReleaseArtifactFingerprint: identity.artifact,
-			ReleaseFingerprint: legacyReleaseFingerprint(spec),
-			ReleaseGeneration:  2, ActiveRevision: "rev-2", ObservedGeneration: 5,
-		},
-	}
-}
-
-type legacyEvidence int
-
-const (
-	evidenceNone legacyEvidence = iota
-	evidenceRecord
-	evidenceDeployment
-)
-
-// legacyAdoptionReconciler serves app's applied evidence for generation 2
-// with appliedPath: as its release record, or (pre-record) only as the owned
-// Deployment template at rev-2.
-func legacyAdoptionReconciler(t *testing.T, app *appv1alpha1.App, appliedPath string, evidence legacyEvidence) *AppReconciler {
-	t.Helper()
-	sch := deletionScheme(t)
-	cl := fake.NewClientBuilder().WithScheme(sch).WithObjects(app.DeepCopy()).Build()
-	r := &AppReconciler{Client: cl, Scheme: sch, Mode: ModeKubernetes}
-	applied := app.DeepCopy()
-	applied.Spec.HealthCheckPath = appliedPath
-	dep := &appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{Name: app.Name, Namespace: app.Namespace}}
-	applyDeploymentSpec(dep, applied, deploymentParams{image: "example:v1", port: 3000, replicas: 1})
-	switch evidence {
-	case evidenceRecord:
-		rec := &runtimeConfigRecord{spec: releaseRecordSpec(applied), template: dep.Spec.Template}
-		if err := r.writeRuntimeConfigRecord(t.Context(), applied, 2, rec); err != nil {
-			t.Fatal(err)
-		}
-	case evidenceDeployment:
-		if err := controllerutil.SetControllerReference(app, dep, sch); err != nil {
-			t.Fatal(err)
-		}
-		if err := cl.Create(t.Context(), dep); err != nil {
-			t.Fatal(err)
-		}
-	}
-	return r
-}
-
-// TestLegacyReleaseIdentityAdoption is t002's compatibility contract: a
-// release-v1 status adopts onto release-v2 with no new generation when the
-// served release is what spec still describes, and a genuine TCP <-> "/"
-// switch — stamped by the backend or made directly on the CR — still rolls.
-func TestLegacyReleaseIdentityAdoption(t *testing.T) {
-	for _, tc := range []struct {
-		name              string
-		served, saved     string
-		evidence          legacyEvidence
-		stamp             string
-		wantRelease       bool
-		wantGeneration    int64
-		mutate            func(*appv1alpha1.App)
-		failEvidenceReads bool
-	}{
-		{name: "unchanged TCP, record", served: "", saved: "", evidence: evidenceRecord, wantGeneration: 2},
-		{name: "unchanged root, record", served: "/", saved: "/", evidence: evidenceRecord, wantGeneration: 2},
-		{name: "unchanged TCP, pre-record template", served: "", saved: "", evidence: evidenceDeployment, wantGeneration: 2},
-		{name: "unchanged TCP, nothing applied yet", served: "", saved: "", evidence: evidenceNone, wantGeneration: 2},
-		{name: "non-root path needs no evidence", served: "/healthz", saved: "/healthz", evidence: evidenceNone,
-			failEvidenceReads: true, wantGeneration: 2},
-		{name: "owed root -> TCP switch", served: "/", saved: "", evidence: evidenceRecord, stamp: "6",
-			wantRelease: true, wantGeneration: 6},
-		{name: "owed TCP -> root switch", served: "", saved: "/", evidence: evidenceRecord, stamp: "6",
-			wantRelease: true, wantGeneration: 6},
-		{name: "direct CR TCP -> root edit", served: "", saved: "/", evidence: evidenceRecord,
-			wantRelease: true, wantGeneration: 5},
-		{name: "direct CR root -> TCP edit, pre-record template", served: "/", saved: "", evidence: evidenceDeployment,
-			wantRelease: true, wantGeneration: 5},
-		{name: "another changed input is a normal release", served: "", saved: "", evidence: evidenceRecord, stamp: "6",
-			mutate: func(a *appv1alpha1.App) { a.Spec.Image = "example:v2" }, wantRelease: true, wantGeneration: 6},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			app := legacyHealthApp(tc.served)
-			r := legacyAdoptionReconciler(t, app, tc.served, tc.evidence)
-			if tc.failEvidenceReads {
-				r.Client = interceptor.NewClient(r.Client.(client.WithWatch), interceptor.Funcs{
-					Get: func(context.Context, client.WithWatch, client.ObjectKey, client.Object, ...client.GetOption) error {
-						return errors.New("adoption read evidence it does not need")
-					},
-				})
-			}
-			app.Spec.HealthCheckPath = tc.saved
-			if tc.stamp != "" {
-				app.Annotations[appv1alpha1.AnnotationReleaseGeneration] = tc.stamp
-			}
-			if tc.mutate != nil {
-				tc.mutate(app)
-			}
-
-			if err := r.adoptLegacyReleaseIdentity(t.Context(), app); err != nil {
-				t.Fatal(err)
-			}
-			decision := prepareAppReleaseDecision(app, nil)
-			if decision.releaseChanged != tc.wantRelease || app.Status.ReleaseGeneration != tc.wantGeneration {
-				t.Fatalf("decision = %+v gen %d, want release=%v gen %d",
-					decision, app.Status.ReleaseGeneration, tc.wantRelease, tc.wantGeneration)
-			}
-			if app.Status.ReleaseFingerprint != desiredAppReleaseIdentity(app.Spec).release {
-				t.Fatal("status must carry the release-v2 identity after this pass")
-			}
-		})
-	}
-}
-
-// TestLegacyAdoptionKeepsAnActiveRollback: a rollback runs its recorded path,
-// not the saved one, and any later path edit restamps past the selector, so
-// the saved path is still the one the legacy fingerprint encoded.
-func TestLegacyAdoptionKeepsAnActiveRollback(t *testing.T) {
-	app := legacyHealthApp("")
-	app.Spec.ReleaseConfig = &appv1alpha1.ReleaseConfigReference{Generation: 2, SourceGeneration: 1, Image: "example:v0"}
-	app.Status.ReleaseFingerprint = legacyReleaseFingerprint(app.Spec)
-	r := legacyAdoptionReconciler(t, app, "/", evidenceRecord) // the historical release's path
-	if err := r.adoptLegacyReleaseIdentity(t.Context(), app); err != nil {
-		t.Fatal(err)
-	}
-	if decision := prepareAppReleaseDecision(app, nil); decision.releaseChanged || app.Status.ReleaseGeneration != 2 {
-		t.Fatalf("decision = %+v gen %d, want the rollback kept at generation 2", decision, app.Status.ReleaseGeneration)
-	}
-}
-
-// TestLegacyAdoptionLeavesACanceledReleaseAlone: the canceled branch settles
-// on the served generation without reading the fingerprint, so adoption must
-// not judge the canceled release's identity against the served record.
-func TestLegacyAdoptionLeavesACanceledReleaseAlone(t *testing.T) {
-	app := legacyHealthApp("")
-	app.Annotations[appv1alpha1.AnnotationCanceledReleaseGeneration] = "2"
-	legacy := app.Status.ReleaseFingerprint
-	r := legacyAdoptionReconciler(t, app, "", evidenceRecord)
-	if err := r.adoptLegacyReleaseIdentity(t.Context(), app); err != nil {
-		t.Fatal(err)
-	}
-	if app.Status.ReleaseFingerprint != legacy {
-		t.Fatal("a canceled latest release must keep its fingerprint for normal classification")
-	}
-}
-
-// TestRecordedSettingsMatchAcceptsLegacyRecords keeps w4/m165's cancel answer
-// across the identity version: a release-v1 record of identical settings is
-// still identical, but only when its own recorded path proves which side of
-// the TCP/"/" fold it ran.
-func TestRecordedSettingsMatchAcceptsLegacyRecords(t *testing.T) {
+// TestRecordedSettingsMatchTellsTheHealthModes keeps w4/m165's cancel answer
+// apart for the two health modes: a record of identical settings is identical,
+// one of the other mode is not, and one without a fingerprint, or with one of
+// an identity version this operator does not compute, proves nothing.
+func TestRecordedSettingsMatchTellsTheHealthModes(t *testing.T) {
 	tcp := appv1alpha1.AppSpec{Image: "example:v1", Port: 3000, RestartedAt: "2026-10-10T00:00:00Z"}
 	root := tcp
 	root.HealthCheckPath = "/"
-	legacyTCP := legacyReleaseFingerprint(appv1alpha1.SettingsIdentitySpec(tcp))
 	for _, tc := range []struct {
 		name string
 		rec  appv1alpha1.ReleaseRecordSpec
 		spec appv1alpha1.AppSpec
 		want bool
 	}{
-		{"current record", appv1alpha1.ReleaseRecordSpec{SettingsFingerprint: releaseSettingsFingerprint(tcp)}, tcp, true},
-		{"current record, other mode", appv1alpha1.ReleaseRecordSpec{SettingsFingerprint: releaseSettingsFingerprint(tcp)}, root, false},
-		{"legacy record, same path", appv1alpha1.ReleaseRecordSpec{SettingsFingerprint: legacyTCP, HealthCheckPath: new("")}, tcp, true},
-		{"legacy record, folded path", appv1alpha1.ReleaseRecordSpec{SettingsFingerprint: legacyTCP, HealthCheckPath: new("")}, root, false},
-		{"legacy record, no path", appv1alpha1.ReleaseRecordSpec{SettingsFingerprint: legacyTCP}, tcp, false},
+		{"same mode", appv1alpha1.ReleaseRecordSpec{SettingsFingerprint: releaseSettingsFingerprint(tcp)}, tcp, true},
+		{"other mode", appv1alpha1.ReleaseRecordSpec{SettingsFingerprint: releaseSettingsFingerprint(tcp)}, root, false},
 		{"no fingerprint", appv1alpha1.ReleaseRecordSpec{HealthCheckPath: new("")}, tcp, false},
+		{"a release-v1 fingerprint", appv1alpha1.ReleaseRecordSpec{SettingsFingerprint: "release-v1:" + strings.Repeat("0", 64), HealthCheckPath: new("")}, tcp, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := recordedSettingsMatch(tc.rec, tc.spec); got != tc.want {

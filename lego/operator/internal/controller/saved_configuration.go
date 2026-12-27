@@ -62,8 +62,7 @@ func (savedConfigurationPredicate) Update(e event.UpdateEvent) bool {
 	if old.Generation != next.Generation || old.Status.ActiveRevision != next.Status.ActiveRevision ||
 		old.Status.Phase != next.Status.Phase ||
 		old.Status.ReleaseGeneration != next.Status.ReleaseGeneration ||
-		old.Status.ConfigSnapshotGeneration != next.Status.ConfigSnapshotGeneration ||
-		old.Status.UnscopedSnapshotGeneration != next.Status.UnscopedSnapshotGeneration {
+		old.Status.ConfigSnapshotGeneration != next.Status.ConfigSnapshotGeneration {
 		return true
 	}
 	for _, key := range []string{appv1alpha1.AnnotationSavedConfigRevision,
@@ -608,6 +607,6 @@ func (r *AppReconciler) liveConfigurationRecord(ctx context.Context, app *appv1a
 		}
 	}
 	rec := &runtimeConfigRecord{template: template}
-	rec.adoptLegacySpec(app, gen)
+	rec.specFromTemplate(app, gen)
 	return rec, nil
 }

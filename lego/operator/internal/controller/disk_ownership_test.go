@@ -230,9 +230,8 @@ func TestExistingDiskKeepsPodTemplateAndHelperUpgradeDoesNotRestart(t *testing.T
 		}
 		legacyPVC := &corev1.PersistentVolumeClaim{
 			ObjectMeta: metav1.ObjectMeta{
-				Name:        diskPVCName(app.Name),
-				Namespace:   app.Namespace,
-				Annotations: map[string]string{annotDiskLayout: diskLayoutRootDirectory},
+				Name:      diskPVCName(app.Name),
+				Namespace: app.Namespace,
 			},
 			Spec: corev1.PersistentVolumeClaimSpec{
 				AccessModes: []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce},
@@ -703,9 +702,8 @@ func TestReconcileDiskOwnershipEndToEnd(t *testing.T) {
 		}
 		legacyPVC := &corev1.PersistentVolumeClaim{
 			ObjectMeta: metav1.ObjectMeta{
-				Name:        diskPVCName(app.Name),
-				Namespace:   app.Namespace,
-				Annotations: map[string]string{annotDiskLayout: diskLayoutRootDirectory},
+				Name:      diskPVCName(app.Name),
+				Namespace: app.Namespace,
 			},
 			Spec: corev1.PersistentVolumeClaimSpec{
 				AccessModes: []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce},

@@ -24,7 +24,6 @@ import (
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
-	apiequality "k8s.io/apimachinery/pkg/api/equality"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/intstr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -208,44 +207,21 @@ type deploymentParams struct {
 	// platform carries the Render default variables' inputs that do not come
 	// from the App (platform_env.go).
 	platform platformEnvInputs
-	// storedCache is the edge-cache sidecar, and its leftovers, a template
-	// stored before w3/m489 carries, kept as stored while nothing else about
-	// the template changes (applyDeploymentSpec); nil projects none. Caching
-	// runs in its own tier since then (edge_cache.go).
-	storedCache *storedEdgeCache
 	// healthProbeImage is the image the no-redirect health probe is installed
 	// from; "" probes with the kubelet's HTTP check instead (health_probe.go).
 	healthProbeImage string
-	// healthProbeInstall is the installer's resources a template stored
-	// before w6/170 carries, kept while nothing else about the template
-	// changes (applyDeploymentSpec); nil gives it the app container's CPU
-	// (healthProbeInstallResources).
-	healthProbeInstall *corev1.ResourceRequirements
 	// healthProbeImageVolume mounts the helper from an image volume of
 	// healthProbeImage instead of installing it with an init container
 	// (BEX_HEALTH_PROBE_IMAGE_VOLUME, healthProbeImageVolume). A stored
 	// template keeps its own form while nothing else about it changes.
 	healthProbeImageVolume bool
-	// keptHealthPath is the HTTP path a template stored before w8/406 still
-	// probes on a private service, kept while nothing else about the template
-	// changes (applyDeploymentSpec); "" for none.
-	keptHealthPath string
-	// agentlessHTTPProbe keeps a stored kubelet HTTP probe that sends no
-	// User-Agent (projected before w8-routine/437) while nothing else about
-	// the template changes (applyDeploymentSpec); false sends Render's.
-	agentlessHTTPProbe bool
-	// readinessPeriod overrides the readiness probe period while a stored
-	// template still carries its previous one (applyDeploymentSpec); 0 = current.
-	readinessPeriod int32
-	// startupPeriod overrides the startup probe period the same way
-	// (startupPeriodSeconds); 0 = current.
+	// startupPeriod overrides the startup probe period while a stored
+	// template still carries its previous one (applyDeploymentSpec,
+	// startupPeriodSeconds); 0 = current.
 	startupPeriod int32
 	// diskNode is the node a disk-bearing App's volume is attached to, which
 	// its next instance prefers (preferDiskNode); "" for none known.
 	diskNode string
-	// diskMove is where a disk made before w6/m558 is also mounted
-	// (diskMountPaths); the zero value for none.
-	diskMove diskMove
 	// diskOwner is the non-root runtime UID/GID to chown a newly created
 	// disk's fresh mount root to (disk_ownership.go, w6/m716); nil for root
 	// images, pre-existing disks, or diskless services.
@@ -257,21 +233,9 @@ type deploymentParams struct {
 	// openPortCheck is a first web image release whose template must not
 	// depend on the HTTP port discovery chooses (checksAnyOpenPort, w4/m350).
 	openPortCheck bool
-	// drainCheck runs the preStop drain through the health-probe helper, which
-	// skips the wait for an instance whose own health check fails (w4/m353);
-	// false keeps the plain preStop sleep (applyDeploymentSpec).
-	drainCheck bool
-	// livenessGrace gives a health-checked drain's liveness probe its own
-	// grace period (livenessTerminationGracePeriodSeconds, w4/m353 t007);
-	// false keeps the pod's for a stored template without it.
-	livenessGrace bool
 	// managedOIDC is the release's token mounts (managed_oidc.go); the zero
 	// value for none.
 	managedOIDC oidcMounts
-	// spread places the instances on distinct nodes (instance_spread.go).
-	// applyDeploymentSpec sets it, keeping a stored template's own while
-	// nothing else about the template changes.
-	spread bool
 	// sshHelper is an App the SSH gateway opens sessions on, whose pods
 	// carry bex's helpers for its file transfer (sshHelperEligible, w6/m996).
 	sshHelper bool
@@ -282,7 +246,17 @@ type deploymentParams struct {
 // no-redirect HTTP check), one checking any open port, or one whose drain
 // checks its health first, on an operator that knows its own image.
 func (p deploymentParams) usesHealthProbeBinary(app *appv1alpha1.App) bool {
-	return !p.worker && (p.healthPath(app) != "" || p.openPortCheck || p.drainCheck) && p.healthProbeImage != ""
+	return !p.worker && (app.Spec.HTTPHealthCheckPath() != "" || p.openPortCheck || p.drainChecks(app)) && p.healthProbeImage != ""
+}
+
+// drainChecks reports whether the preStop drain runs through the health-probe
+// helper, which skips the wait for an instance whose own health check fails
+// (w4/m353), and gives the liveness probe its own grace period
+// (livenessTerminationGracePeriodSeconds, w4/m353 t007). A worker has no
+// health check to run first, so its drain is the plain sleep, as is every
+// drain on an operator that does not know its helper image.
+func (p deploymentParams) drainChecks(app *appv1alpha1.App) bool {
+	return drainSecondsFor(app) > 0 && !p.worker && p.healthProbeImage != ""
 }
 
 // carriesHelpers reports whether the App's pods mount bex's helper directory
@@ -300,14 +274,6 @@ func (p deploymentParams) carriesHelpers(app *appv1alpha1.App) bool {
 // is left out: a suspended App runs no pod to carry anything.
 func sshHelperEligible(app *appv1alpha1.App) bool {
 	return !isFreeApp(app) && appv1alpha1.TypeSupportsScaling(app.Spec.Type)
-}
-
-// healthPath is the path the App's HTTP health check GETs: a web service's
-// Health Check Path, else a stored template's kept one, else "" for the TCP
-// check. A private service's stored path has no effect: Render gives it the
-// TCP check only (w8/406).
-func (p deploymentParams) healthPath(app *appv1alpha1.App) string {
-	return cmp.Or(app.Spec.HTTPHealthCheckPath(), p.keptHealthPath)
 }
 
 // usesOpenPortCheck reports the any-open-port check on an operator that can
@@ -565,7 +531,9 @@ func appContainer(app *appv1alpha1.App, p deploymentParams, probeHost string) co
 	// mode does not have, at the price of a mode distinction Render users
 	// never have to learn.
 	if !p.worker {
-		httpPath := p.healthPath(app)
+		// A private service's saved path has no effect: Render gives it the
+		// TCP check only (w8/406).
+		httpPath := app.Spec.HTTPHealthCheckPath()
 		path := httpPath
 		if path == "" && webImageHTTPSelectionGuardsServing(app) {
 			// Only without the helper image (checksAnyOpenPort covers the
@@ -577,9 +545,6 @@ func appContainer(app *appv1alpha1.App, p deploymentParams, probeHost string) co
 			path = "/"
 		}
 		handler := healthCheckHandler(path, p.port, probeHost)
-		if p.agentlessHTTPProbe && handler.HTTPGet != nil {
-			handler.HTTPGet.HTTPHeaders = slices.DeleteFunc(handler.HTTPGet.HTTPHeaders, isProbeUserAgent)
-		}
 		if p.usesHealthProbeBinary(app) {
 			switch {
 			case p.usesOpenPortCheck(app):
@@ -598,7 +563,7 @@ func appContainer(app *appv1alpha1.App, p deploymentParams, probeHost string) co
 		container.ReadinessProbe = &corev1.Probe{
 			ProbeHandler:     handler,
 			TimeoutSeconds:   healthCheckTimeoutSeconds,
-			PeriodSeconds:    cmp.Or(p.readinessPeriod, healthCheckReadinessPeriodSeconds),
+			PeriodSeconds:    healthCheckReadinessPeriodSeconds,
 			FailureThreshold: healthCheckReadinessFailureThreshold,
 		}
 		container.LivenessProbe = &corev1.Probe{
@@ -654,20 +619,6 @@ const (
 	probeHostHeader      = "Host"
 	probeUserAgentHeader = "User-Agent"
 )
-
-func isProbeUserAgent(h corev1.HTTPHeader) bool { return h.Name == probeUserAgentHeader }
-
-// storedAgentlessHTTPProbe reports a stored app container whose kubelet HTTP
-// probe sends no User-Agent: one projected before w8-routine/437.
-func storedAgentlessHTTPProbe(spec corev1.PodSpec) bool {
-	for _, c := range spec.Containers {
-		if c.Name == appContainerName {
-			return c.StartupProbe != nil && c.StartupProbe.HTTPGet != nil &&
-				!slices.ContainsFunc(c.StartupProbe.HTTPGet.HTTPHeaders, isProbeUserAgent)
-		}
-	}
-	return false
-}
 
 // healthProbeHost is Render's probe Host: a verified custom domain, else the
 // platform hostname. Without one kubelet sends the pod IP, which an app that
@@ -779,22 +730,6 @@ func storedDrain(spec corev1.PodSpec) (seconds int64, checked bool) {
 	return seconds, seconds > 0
 }
 
-// storedLivenessGrace reports whether a stored pod spec's liveness probe
-// carries its own grace period (livenessTerminationGracePeriodSeconds).
-func storedLivenessGrace(spec corev1.PodSpec) bool {
-	return len(spec.Containers) > 0 && spec.Containers[0].LivenessProbe != nil &&
-		spec.Containers[0].LivenessProbe.TerminationGracePeriodSeconds != nil
-}
-
-// storedReadinessPeriod is the readiness probe period a stored pod spec
-// carries, 0 for none or an unset one (which the server defaults to 10s).
-func storedReadinessPeriod(spec corev1.PodSpec) int32 {
-	if len(spec.Containers) == 0 || spec.Containers[0].ReadinessProbe == nil {
-		return 0
-	}
-	return spec.Containers[0].ReadinessProbe.PeriodSeconds
-}
-
 // storedStartupPeriod is the startup probe period a stored pod spec carries,
 // 0 for none.
 func storedStartupPeriod(spec corev1.PodSpec) int32 {
@@ -807,20 +742,18 @@ func storedStartupPeriod(spec corev1.PodSpec) int32 {
 // applyDrain sets the container's preStop drain and the pod's grace period
 // together, so they cannot drift apart. With checked, the drain is an exec of
 // the health-probe helper running the container's own liveness check
-// (healthProbeDrainHandler); otherwise a native preStop.sleep. Neither needs a
-// shell or sleep binary in the tenant's image (scratch and distroless images
-// have neither). With livenessGrace, a checked drain's liveness probe also
-// carries its own grace (livenessTerminationGracePeriodSeconds).
-func applyDrain(spec *corev1.PodSpec, container *corev1.Container, shutdownDelay *int32, drain int64, checked, livenessGrace bool) {
+// (healthProbeDrainHandler), and the liveness probe carries its own grace
+// (livenessTerminationGracePeriodSeconds); otherwise a native preStop.sleep.
+// Neither needs a shell or sleep binary in the tenant's image (scratch and
+// distroless images have neither).
+func applyDrain(spec *corev1.PodSpec, container *corev1.Container, shutdownDelay *int32, drain int64, checked bool) {
 	container.Lifecycle = nil
 	if drain > 0 {
 		preStop := &corev1.LifecycleHandler{Sleep: &corev1.SleepAction{Seconds: drain}}
 		if checked && container.LivenessProbe != nil {
 			if handler := healthProbeDrainHandler(container.LivenessProbe.ProbeHandler, drain); handler != nil {
 				preStop = handler
-				if livenessGrace {
-					container.LivenessProbe.TerminationGracePeriodSeconds = livenessTerminationGracePeriodSeconds(shutdownDelay)
-				}
+				container.LivenessProbe.TerminationGracePeriodSeconds = livenessTerminationGracePeriodSeconds(shutdownDelay)
 			}
 		}
 		container.Lifecycle = &corev1.Lifecycle{PreStop: preStop}
@@ -877,72 +810,47 @@ func terminationGracePeriodSeconds(seconds *int32, drain int64) *int64 {
 //
 // Every field it sets is rebuilt from the App on each pass, so removing a
 // source (a secret file, a start command) drops cleanly out of the pod template
-// rather than lingering from a previous revision.
-//
-// The preStop drain (w1/m154) is adopted lazily. A Deployment whose stored
-// template carries a different drain (none, or the 10 s of before w8/180) gets
-// the current one on the pass that changes its template for any other reason —
-// a deploy, a config change, a restart — and not before. Changing it eagerly
-// would change every service's template on the same operator upgrade and roll
-// them all at once, where the surge pods outrun the tenant headroom and mint
-// nodes (ADR004 § Rollout headroom). A new Deployment, or one already on the
-// current drain, always gets it. The health-checked drain (w4/m353) is adopted
-// the same way: a stored template keeps its plain sleep, and a TCP-checked
-// service its helper-free pod, until the next roll. So is a worker's drain
-// (w6/178): a worker stored without one keeps its template until then.
+// rather than lingering from a previous revision. The values an operator
+// release or an operator setting moves (keepStoredTemplate) are adopted
+// lazily: a stored template keeps its own on every pass that changes nothing
+// else about it, and takes the current ones with the next deploy, restart or
+// settings change. Changing them eagerly would change every service's
+// template on the same operator upgrade and roll them all at once, where the
+// surge pods outrun the tenant headroom and mint nodes (ADR004 § Rollout
+// headroom).
 func applyDeploymentSpec(dep *appsv1.Deployment, app *appv1alpha1.App, p deploymentParams) {
 	probeHost, retained := retainedProbeHost(dep.Spec.Template, app)
 	if !retained {
 		probeHost = healthProbeHost(app, p.baseDomain)
 	}
-	drain := drainSecondsFor(app)
-	// A worker has no health check to run first, so its drain is the plain
-	// sleep and its pod carries no helper.
-	p.drainCheck = drain > 0 && !p.worker && p.healthProbeImage != ""
-	p.livenessGrace = p.drainCheck
 	p.openPortCheck = checksAnyOpenPort(dep.Spec.Template, app, p)
-	p.spread = spreadsAcrossNodes(app)
 	p.sshHelper = sshHelperEligible(app)
 	if p.launch == launchUnknown && servesImageProgram(dep.Spec.Template, app, p.image) {
 		p.launch = launchImage
 	}
 	if len(dep.Spec.Template.Spec.Containers) > 0 {
-		drain, p = keepStoredTemplate(dep, app, p, drain, probeHost)
+		p = keepStoredTemplate(dep, app, p, probeHost)
 	}
-	projectDeployment(dep, app, p, drain, probeHost)
+	projectDeployment(dep, app, p, probeHost)
 }
 
-// keepStoredTemplate returns the drain and params that project dep's stored
-// template unchanged when it differs from the current projection only in
-// values adopted lazily (applyDeploymentSpec) and in the in-place labels, and
-// drain and p otherwise. The labels are left to holdIsolationLabel. p comes
-// back with the stored disk node when this pass learned none.
-func keepStoredTemplate(dep *appsv1.Deployment, app *appv1alpha1.App, p deploymentParams, drain int64, probeHost string) (int64, deploymentParams) {
+// keepStoredTemplate returns the params that project dep's stored template
+// unchanged when it differs from the current projection only in values
+// adopted lazily (applyDeploymentSpec) and in the in-place labels, and p
+// otherwise. The labels are left to holdIsolationLabel. p comes back with the
+// stored disk node when this pass learned none.
+func keepStoredTemplate(dep *appsv1.Deployment, app *appv1alpha1.App, p deploymentParams, probeHost string) deploymentParams {
 	stored := dep.Spec.Template
-	keptDrain, keptDrainCheck := storedDrain(stored.Spec)
-	keptPeriod := storedReadinessPeriod(stored.Spec)
 	keptProbeImage := storedHealthProbeImage(stored.Spec)
-	keptLivenessGrace := storedLivenessGrace(stored.Spec)
-	drainStale := drain > 0 && (keptDrain != drain || keptDrainCheck != p.drainCheck || keptLivenessGrace != p.livenessGrace)
-	periodStale := !p.worker && keptPeriod != healthCheckReadinessPeriodSeconds
-	// The no-redirect probe (w8/m133) is adopted the same lazy way: a
-	// running release keeps its HTTP probe, or the helper image it was
-	// installed from, until its template changes for another reason, so
-	// an operator upgrade never rolls the fleet. So does the ssh-helper
-	// (w6/m996): a paid service stored without bex's helpers gains them,
-	// and with them scp and sftp, on its next deploy, restart or settings
-	// change, and a running instance is never restarted for them.
-	wantsHelpers := !p.worker && (app.Spec.HTTPHealthCheckPath() != "" || p.openPortCheck || p.drainCheck) || p.sshHelper
+	// The helper image the no-redirect probe (w8/m133) and the checked drain
+	// (w4/m353) run from changes with an operator release: a running release
+	// keeps the one it was installed from until its template changes for
+	// another reason, so an operator upgrade never rolls the fleet. So does
+	// the ssh-helper (w6/m996): a paid service stored without bex's helpers
+	// gains them, and with them scp and sftp, on its next deploy, restart or
+	// settings change, and a running instance is never restarted for them.
+	wantsHelpers := !p.worker && (app.Spec.HTTPHealthCheckPath() != "" || p.openPortCheck || p.drainChecks(app)) || p.sshHelper
 	probeStale := wantsHelpers && keptProbeImage != p.healthProbeImage
-	// So is the installer's CPU (w6/170): one installed at 20m keeps it
-	// until the next roll, so the upgrade that gives it the app
-	// container's CPU rolls no service and Recreates no disk service.
-	var keptInstall *corev1.ResourceRequirements
-	if installer := storedHealthProbeInstaller(stored.Spec); installer != nil {
-		keptInstall = installer.Resources.DeepCopy()
-	}
-	installStale := keptInstall != nil &&
-		!apiequality.Semantic.DeepEqual(*keptInstall, healthProbeInstallResources(resourcesForTier(app.Spec.Tier)))
 	// So is how the helper reaches the app (w6/m624): a template that
 	// installs it keeps its installer, and one that mounts it from an
 	// image volume keeps the volume, until the next roll. Turning
@@ -952,18 +860,6 @@ func keepStoredTemplate(dep *appsv1.Deployment, app *appv1alpha1.App, p deployme
 		keptImageVolume = storedHealthProbeImageVolume(stored.Spec) != nil
 	}
 	imageVolumeStale := keptImageVolume != p.healthProbeImageVolume
-	// So is a private service's TCP check (w8/406): a release that
-	// still probes its stored path keeps that probe until the next roll.
-	keptPath := storedIneffectiveHealthPath(stored.Spec, app)
-	pathStale := keptPath != ""
-	// So is the User-Agent of a kubelet HTTP probe (w8-routine/437): a
-	// release still on one that sends none keeps it until the next roll.
-	keptAgentless := storedAgentlessHTTPProbe(stored.Spec)
-	// So is the edge-cache sidecar a template from before the cache
-	// tier carries (keptEdgeCache, w3/m489): it leaves with the next
-	// change for another reason.
-	keptCache := keptEdgeCache(stored)
-	cacheStale := keptCache != nil
 	// The 1s startup period (w6/m547 for a disk-bearing App, w22/m1175
 	// for every other) is adopted the same way, so the operator upgrade
 	// that ships it rolls no service and costs no disk service a
@@ -978,20 +874,6 @@ func keepStoredTemplate(dep *appsv1.Deployment, app *appv1alpha1.App, p deployme
 		p.diskNode = keptNode
 	}
 	nodeStale := app.Spec.Disk != nil && keptNode != p.diskNode
-	// So is the second mount of a disk made before w6/m558: it moves
-	// into the service's tree with the next deploy, which builds the
-	// image that works there, and the upgrade that ships it rolls no
-	// disk service.
-	keptMove := p.diskMove
-	if app.Spec.Disk != nil && slices.Equal(storedDiskMountPaths(stored.Spec), []string{app.Spec.Disk.MountPath}) {
-		keptMove = diskMove{}
-	}
-	moveStale := keptMove != p.diskMove
-	// So is the instance spread (w21/m617): the upgrade that ships it
-	// rolls no service, and a template without it gains it on its next
-	// deploy, restart or config change, not on a scale.
-	keptSpread := storedSpread(stored.Spec)
-	spreadStale := keptSpread != p.spread
 	// So is the bex-disk-chown helper image (w6/m716): a running non-root
 	// disk service keeps the helper image its pod was started with across
 	// operator upgrades until its next deploy, restart or settings change.
@@ -1005,9 +887,7 @@ func keepStoredTemplate(dep *appsv1.Deployment, app *appv1alpha1.App, p deployme
 		keptRenderAPIURL = ""
 	}
 	stale := slices.Contains([]bool{
-		drainStale, periodStale, probeStale, installStale, imageVolumeStale,
-		pathStale, keptAgentless, cacheStale, startupStale, nodeStale, moveStale,
-		spreadStale, diskChownImageStale, renderAPIURLStale,
+		probeStale, imageVolumeStale, startupStale, nodeStale, diskChownImageStale, renderAPIURLStale,
 	}, true)
 	if stale {
 		// Keep whatever the stored template carries when nothing else
@@ -1019,31 +899,18 @@ func keepStoredTemplate(dep *appsv1.Deployment, app *appv1alpha1.App, p deployme
 		// a label and rolled the service (w10/m1180).
 		unchanged := dep.DeepCopy()
 		kept := p
-		kept.readinessPeriod = keptPeriod
 		kept.startupPeriod = keptStartup
 		kept.diskNode = keptNode
-		kept.diskMove = keptMove
 		kept.healthProbeImage = keptProbeImage
-		kept.healthProbeInstall = keptInstall
 		kept.healthProbeImageVolume = keptImageVolume
-		kept.keptHealthPath = keptPath
-		kept.agentlessHTTPProbe = keptAgentless
-		kept.drainCheck = keptDrainCheck
-		kept.livenessGrace = keptLivenessGrace
-		kept.storedCache = keptCache
-		kept.spread = keptSpread
 		kept.diskChownImage = keptDiskChownImage
 		kept.renderAPIURL = keptRenderAPIURL
-		keptDrainFor := drain
-		if drainStale {
-			keptDrainFor = keptDrain
-		}
-		projectDeployment(unchanged, app, kept, keptDrainFor, probeHost)
+		projectDeployment(unchanged, app, kept, probeHost)
 		if templateEqualIgnoringIsolation(&unchanged.Spec.Template, &stored) {
-			return keptDrainFor, kept
+			return kept
 		}
 	}
-	return drain, p
+	return p
 }
 
 // storedHasEnv reports whether the stored app container declares an env entry
@@ -1065,24 +932,6 @@ func staleDiskChownImage(stored corev1.PodSpec, app *appv1alpha1.App, p deployme
 		return kept, true
 	}
 	return p.diskChownImage, false
-}
-
-// storedIneffectiveHealthPath is the stored path a stored template still
-// probes over HTTP for an App whose type has no HTTP check (a private service
-// projected before w8/406), else "".
-func storedIneffectiveHealthPath(stored corev1.PodSpec, app *appv1alpha1.App) string {
-	if app.Spec.HealthCheckPath == "" || app.Spec.HTTPHealthCheckPath() != "" {
-		return ""
-	}
-	for _, c := range stored.Containers {
-		if c.Name != appContainerName {
-			continue
-		}
-		if path := probedHealthCheckPath(c); path != nil && *path == app.Spec.HealthCheckPath {
-			return *path
-		}
-	}
-	return ""
 }
 
 // keepEveryInstanceStrategy starts surge of the instances at once and removes
@@ -1142,8 +991,8 @@ func projectNoRolloutHold(dep *appsv1.Deployment, app *appv1alpha1.App) {
 	}
 }
 
-// projectDeployment is applyDeploymentSpec with the drain and probe Host decided.
-func projectDeployment(dep *appsv1.Deployment, app *appv1alpha1.App, p deploymentParams, drain int64, probeHost string) {
+// projectDeployment is applyDeploymentSpec with the probe Host decided.
+func projectDeployment(dep *appsv1.Deployment, app *appv1alpha1.App, p deploymentParams, probeHost string) {
 	replicas := clampReplicas(app, p.replicas)
 	dep.Spec.Replicas = &replicas
 	dep.Spec.Selector = &metav1.LabelSelector{MatchLabels: map[string]string{labelApp: app.Name}}
@@ -1174,11 +1023,11 @@ func projectDeployment(dep *appsv1.Deployment, app *appv1alpha1.App, p deploymen
 	}
 	// The persistent disk, when one is attached: its volume and mount, plus the
 	// Recreate strategy and eviction guard a shared volume forces (see disk.go).
-	applyDiskProjection(dep, &container, app, p.diskMove)
+	applyDiskProjection(dep, &container, app)
 	// A disk App's grace is the 30-second default whatever its spec or a
 	// rolled-back release holds: Render does not let a disk service change its
 	// shutdown delay, and under Recreate every second of it is downtime.
-	applyDrain(&dep.Spec.Template.Spec, &container, app.Spec.ShutdownDelaySeconds(), drain, p.drainCheck && p.usesHealthProbeBinary(app), p.livenessGrace)
+	applyDrain(&dep.Spec.Template.Spec, &container, app.Spec.ShutdownDelaySeconds(), drainSecondsFor(app), p.drainChecks(app))
 	dep.Spec.Template.Spec.Containers = []corev1.Container{container}
 	withManagedOIDCPod(&dep.Spec.Template, app, p.managedOIDC)
 	dep.Spec.Template.Spec.InitContainers = nil
@@ -1186,19 +1035,14 @@ func projectDeployment(dep *appsv1.Deployment, app *appv1alpha1.App, p deploymen
 		if p.healthProbeImageVolume {
 			dep.Spec.Template.Spec.Volumes = append(dep.Spec.Template.Spec.Volumes, healthProbeImageVolume(p.healthProbeImage))
 		} else {
-			install := healthProbeInstallResources(container.Resources)
-			if p.healthProbeInstall != nil {
-				install = *p.healthProbeInstall
-			}
 			dep.Spec.Template.Spec.Volumes = append(dep.Spec.Template.Spec.Volumes, healthProbeVolume())
-			dep.Spec.Template.Spec.InitContainers = []corev1.Container{healthProbeInstallContainer(p.healthProbeImage, install)}
+			dep.Spec.Template.Spec.InitContainers = []corev1.Container{healthProbeInstallContainer(p.healthProbeImage, healthProbeInstallResources(container.Resources))}
 		}
 	}
 	if app.Spec.Disk != nil && p.diskOwner != nil && p.diskOwner.uid > 0 && p.diskChownImage != "" {
 		dep.Spec.Template.Spec.InitContainers = append(dep.Spec.Template.Spec.InitContainers,
 			diskChownInitContainer(p.diskChownImage, *p.diskOwner, container.Resources))
 	}
-	projectKeptEdgeCache(&dep.Spec.Template, p.storedCache)
 	dep.Spec.Template.Spec.ImagePullSecrets = p.pullSecrets
 	dep.Spec.Template.Spec.AutomountServiceAccountToken = new(false)
 	dep.Spec.Template.Spec.HostUsers = appHostUsers(app.Spec.ContainerPolicy, p.userNamespaces)
@@ -1227,7 +1071,7 @@ func projectDeployment(dep *appsv1.Deployment, app *appv1alpha1.App, p deploymen
 	preferDiskNode(&dep.Spec.Template.Spec, app, p.diskNode)
 	// A service that can scale runs each instance on a node of its own
 	// (instance_spread.go).
-	applyInstanceSpread(&dep.Spec.Template.Spec, app.Name, p.spread)
+	applyInstanceSpread(&dep.Spec.Template.Spec, app.Name, spreadsAcrossNodes(app))
 	// Last, always: above is what bex chooses, this is what Kubernetes would have
 	// chosen for the rest. See server_defaults.go.
 	applyPodSpecServerDefaults(&dep.Spec.Template.Spec)

@@ -799,11 +799,6 @@ const cnpgReadWrite = "rw"
 // pooled URL. Each read replica's is appv1alpha1.ReadReplicaPoolerName.
 func poolerName(db string) string { return appv1alpha1.DatabasePoolerName(db) }
 
-// legacyReplicaPoolerName is the one PgBouncer w6/m458 shared among a
-// database's replicas, fronting the primary Cluster's -ro Service. Each
-// replica has its own since w6/m467, and the reconcile deletes it.
-func legacyReplicaPoolerName(db string) string { return db + "-pooler-ro" }
-
 // poolerSpec builds a CNPG Pooler .spec: a single-instance PgBouncer in
 // transaction mode fronting the read-write Service of clusterName (the
 // primary, or a read replica cluster's designated primary, which is read
@@ -1794,13 +1789,6 @@ func (r *DatabaseReconciler) settleSuspended(ctx context.Context, db *appv1alpha
 // datastore class the Pooler follows (poolerAdoptsDatastorePriority). Each
 // read replica's Pooler is reconcileReadReplicas'.
 func (r *DatabaseReconciler) reconcilePooler(ctx context.Context, db *appv1alpha1.Database, cluster *unstructured.Unstructured) (bool, error) {
-	// Only a database whose replicas that pooler served can still have it.
-	legacyHost := fmt.Sprintf("%s.%s.svc", legacyReplicaPoolerName(db.Name), db.Namespace)
-	if slices.ContainsFunc(db.Status.ReadReplicaStatuses, func(s appv1alpha1.DatabaseReadReplicaStatus) bool { return s.PoolerHost == legacyHost }) {
-		if err := deleteOwned(ctx, r.Client, db, cnpgPoolerGVK, legacyReplicaPoolerName(db.Name)); err != nil {
-			return false, fmt.Errorf("remove shared read replica pooler: %w", err)
-		}
-	}
 	if !db.Spec.Pooler {
 		if err := r.removePooler(ctx, db); err != nil {
 			return false, err

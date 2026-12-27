@@ -114,51 +114,6 @@ func TestInstanceSpreadCountsOnlyThisServicesPodsOfOneRevision(t *testing.T) {
 	}
 }
 
-// DoD 3: the operator upgrade that ships the spread rolls nothing. A template
-// stored without it keeps it absent through the upgrade and through a scale
-// (replicas are not in the template), and gains it on the next pass that
-// changes the template for its own reason.
-func TestInstanceSpreadIsAdoptedOnTheNextRollNotOnUpgradeOrScale(t *testing.T) {
-	app := projectionApp(func(a *appv1alpha1.App) { a.Spec.Tier = "standard" })
-	p := webParams()
-	p.replicas = 1
-	// What the operator before w21/m617 stored: today's projection, no spread.
-	stored := project(app, p)
-	stored.Spec.Template.Spec.TopologySpreadConstraints = nil
-
-	upgraded := stored.DeepCopy()
-	applyDeploymentSpec(upgraded, app, p)
-	if !equalPodTemplate(upgraded.Spec.Template, stored.Spec.Template) {
-		t.Fatal("an unchanged service's template changed on the upgrade; that would roll every service at once")
-	}
-
-	scaled := stored.DeepCopy()
-	p.replicas = 3
-	applyDeploymentSpec(scaled, app, p)
-	if !equalPodTemplate(scaled.Spec.Template, stored.Spec.Template) {
-		t.Fatal("a scale changed the template; a scale must roll nothing (ADR018 Manual scale)")
-	}
-	if got := *scaled.Spec.Replicas; got != 3 {
-		t.Fatalf("replicas = %d, want the scale's 3", got)
-	}
-
-	restarted := projectionApp(func(a *appv1alpha1.App) {
-		a.Spec.Tier = "standard"
-		a.Spec.RestartedAt = "2026-11-24T00:00:00Z"
-	})
-	next := scaled.DeepCopy()
-	applyDeploymentSpec(next, restarted, p)
-	if spreadOf(t, next) == nil {
-		t.Fatal("the next roll must adopt the instance spread")
-	}
-
-	again := next.DeepCopy()
-	applyDeploymentSpec(again, restarted, p)
-	if !equalPodTemplate(again.Spec.Template, next.Spec.Template) {
-		t.Error("once adopted, the spread template must re-project unchanged")
-	}
-}
-
 // A template already carrying the spread keeps it through a pass that does
 // not change the service, and loses it with the change that makes the service
 // unable to scale: the disk attach or the move to Free, each of which rolls the
@@ -187,29 +142,21 @@ func TestInstanceSpreadLeavesWithTheChangeThatEndsScaling(t *testing.T) {
 
 // drain-guard evacuates a service off a node by writing its annotation into
 // the stored template, which rolls it once (ADR004 § Node rolls). The
-// operator's next pass must keep that template as drain-guard wrote it,
-// whether or not it carries the spread yet: reverting the annotation, or
-// adding the spread on top of it, would roll the service a second time.
+// operator's next pass must keep that template as drain-guard wrote it:
+// reverting the annotation would roll the service a second time.
 func TestDrainGuardsEvacuationKeepsItsTemplate(t *testing.T) {
 	app := projectionApp(func(a *appv1alpha1.App) { a.Spec.Tier = "starter" })
 	p := webParams()
 	p.replicas = 1
-	for name, strip := range map[string]bool{"stored before the spread": true, "carrying the spread": false} {
-		t.Run(name, func(t *testing.T) {
-			stored := project(app, p)
-			if strip {
-				stored.Spec.Template.Spec.TopologySpreadConstraints = nil
-			}
-			if stored.Spec.Template.Annotations == nil {
-				stored.Spec.Template.Annotations = map[string]string{}
-			}
-			stored.Spec.Template.Annotations[drainguard.EvacuatedFromAnnotation] = "bex-tenant-0-a"
+	stored := project(app, p)
+	if stored.Spec.Template.Annotations == nil {
+		stored.Spec.Template.Annotations = map[string]string{}
+	}
+	stored.Spec.Template.Annotations[drainguard.EvacuatedFromAnnotation] = "bex-tenant-0-a"
 
-			next := stored.DeepCopy()
-			applyDeploymentSpec(next, app, p)
-			if !equalPodTemplate(next.Spec.Template, stored.Spec.Template) {
-				t.Fatal("the pass after drain-guard's evacuation changed its template; that rolls the service twice")
-			}
-		})
+	next := stored.DeepCopy()
+	applyDeploymentSpec(next, app, p)
+	if !equalPodTemplate(next.Spec.Template, stored.Spec.Template) {
+		t.Fatal("the pass after drain-guard's evacuation changed its template; that rolls the service twice")
 	}
 }

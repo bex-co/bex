@@ -59,8 +59,7 @@ const (
 	edgeCachePortName      = "edge-cache"
 	// edgeCachePort is the proxy's listener. It was the sidecar's inside the
 	// app's own pods, so it is one of the three ports Render reserves
-	// (IsReservedImagePort); a pod template stored before w3/m489 may still
-	// carry that sidecar.
+	// (IsReservedImagePort).
 	edgeCachePort = 19099
 	// edgeCacheControlEnv names the proxy's control file: its pod's
 	// annotations, which the kubelet keeps current in a downward-API volume.
@@ -495,7 +494,7 @@ func (r *AppReconciler) annotateEdgeCacheTierPods(ctx context.Context, app *appv
 }
 
 // edgeCacheSidecar is a pod spec's edge-cache container, nil without one: a
-// tier pod's proxy, or the sidecar a template stored before w3/m489 carries.
+// tier pod's proxy.
 func edgeCacheSidecar(spec corev1.PodSpec) *corev1.Container {
 	for i := range spec.Containers {
 		if spec.Containers[i].Name == edgeCacheContainerName {
@@ -503,53 +502,4 @@ func edgeCacheSidecar(spec corev1.PodSpec) *corev1.Container {
 		}
 	}
 	return nil
-}
-
-// storedEdgeCache is what a pod template stored before w3/m489 carries for the
-// edge-cache sidecar it ran: the container and its control-file volume (none
-// before w3/m486). A template from before w3/m486 may carry a purge stamp
-// too, which stays among its annotations. applyDeploymentSpec keeps them, as
-// stored, while nothing else about the template changes, so the operator
-// release that moves caching to the tier rolls no instance; the next change
-// for another reason (a deploy, a restart) drops them (projectKeptEdgeCache).
-// The sidecar receives no request meanwhile: the App's Services target the
-// app itself.
-type storedEdgeCache struct {
-	sidecar *corev1.Container
-	control *corev1.Volume
-}
-
-// keptEdgeCache reads stored's edge-cache leftovers, nil when it has none.
-func keptEdgeCache(stored corev1.PodTemplateSpec) *storedEdgeCache {
-	sidecar := edgeCacheSidecar(stored.Spec)
-	_, stamped := stored.Annotations[appv1alpha1.CachePurgedAtAnnotation]
-	if sidecar == nil && !stamped {
-		return nil
-	}
-	kept := &storedEdgeCache{}
-	if sidecar != nil {
-		kept.sidecar = sidecar.DeepCopy()
-	}
-	for i := range stored.Spec.Volumes {
-		if stored.Spec.Volumes[i].Name == edgeCacheControlVolumeName {
-			kept.control = stored.Spec.Volumes[i].DeepCopy()
-		}
-	}
-	return kept
-}
-
-// projectKeptEdgeCache appends kept's sidecar, after its control volume, to
-// tmpl, where the projection of w5/m151 placed them; nil drops the purge
-// stamp a template from before w3/m486 carried.
-func projectKeptEdgeCache(tmpl *corev1.PodTemplateSpec, kept *storedEdgeCache) {
-	if kept == nil {
-		delete(tmpl.Annotations, appv1alpha1.CachePurgedAtAnnotation)
-		return
-	}
-	if kept.control != nil {
-		tmpl.Spec.Volumes = append(tmpl.Spec.Volumes, *kept.control)
-	}
-	if kept.sidecar != nil {
-		tmpl.Spec.Containers = append(tmpl.Spec.Containers, *kept.sidecar)
-	}
 }

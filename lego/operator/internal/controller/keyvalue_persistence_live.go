@@ -31,7 +31,6 @@ import (
 	"github.com/redis/go-redis/v9"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
-	apiequality "k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -72,11 +71,6 @@ func platformValkeyClient(addr string, platform *corev1.Secret) *redis.Client {
 
 func (r *KeyValueReconciler) prepareKeyValuePersistenceWith(ctx context.Context, kv *appv1alpha1.KeyValue, sts *appsv1.StatefulSet, platform *corev1.Secret, intent *keyValueIntent, prepare func(context.Context, *corev1.Pod, *corev1.Secret) (bool, error)) (ctrl.Result, bool, error) {
 	reader := cmp.Or(r.APIReader, client.Reader(r.Client))
-	if legacyKeyValueWorkloadUnchanged(sts, kv, *intent) {
-		intent.skipPersistenceInit = true
-		return ctrl.Result{}, false, nil
-	}
-
 	if result, done, err := r.bootstrapKeyValuePersistence(ctx, kv, sts, intent, reader); done || err != nil {
 		return result, done, err
 	}
@@ -313,22 +307,6 @@ func keyValueHandoffSourceReady(pod *corev1.Pod, sts *appsv1.StatefulSet, intent
 			podReady(pod) && reflect.DeepEqual(pod.Spec.Containers, legacy.Spec.Containers)
 	}
 	return persistenceSourcePodReady(pod, sts)
-}
-
-// Adopting the new initializer is lazy: an operator upgrade must not restart
-// every unchanged legacy database merely to add its migration machinery.
-func legacyKeyValueWorkloadUnchanged(sts *appsv1.StatefulSet, kv *appv1alpha1.KeyValue, intent keyValueIntent) bool {
-	if sts.UID == "" || sts.Spec.Template.Annotations[keyValuePersistenceSourceAnnotation] != "" {
-		return false
-	}
-	if sts.Spec.Replicas == nil || !statefulSetRolloutReady(sts, *sts.Spec.Replicas) {
-		return false
-	}
-	projected := sts.DeepCopy()
-	intent.skipPersistenceInit = true
-	applyKeyValueStatefulSet(projected, kv, intent)
-	return apiequality.Semantic.DeepEqual(projected.Spec.Template, sts.Spec.Template) &&
-		apiequality.Semantic.DeepEqual(projected.Spec.Replicas, sts.Spec.Replicas)
 }
 
 // valkeyHasPlatformUser reports whether a Valkey container's args define

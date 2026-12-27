@@ -70,7 +70,7 @@ func TestCronControlsOverPendingBuildKeepPriorTemplate(t *testing.T) {
 			g.Expect(cl.Update(ctx, &live)).To(Succeed())
 			switch state {
 			case "failed":
-				storeReleaseTwoBuildFailure(t, cl, nn, appv1alpha1.ConditionBuild)
+				storeReleaseTwoBuildFailure(t, cl, nn)
 			case "queued":
 				r.MaxConcurrentBuilds = 1
 				g.Expect(cl.Create(ctx, buildSlotTaken(app.Namespace))).To(Succeed())

@@ -585,91 +585,6 @@ func TestDiskAttachedServicesDoNotDrain(t *testing.T) {
 	}
 }
 
-// TestDrainIsAdoptedOnTheNextRollNotOnUpgrade pins the adoption rule: a
-// Deployment stored without the drain keeps its template byte for byte until
-// the template changes for its own reason. Adding the drain eagerly would roll
-// every web and private service on the same operator upgrade.
-func TestDrainIsAdoptedOnTheNextRollNotOnUpgrade(t *testing.T) {
-	app := projectionApp()
-	p := webParams()
-	// What a pre-drain operator stored: today's projection without the drain.
-	stored := project(app, p)
-	stored.Spec.Template.Spec.Containers[0].Lifecycle = nil
-	stored.Spec.Template.Spec.TerminationGracePeriodSeconds = new(defaultTerminationGracePeriodSeconds)
-
-	upgraded := stored.DeepCopy()
-	applyDeploymentSpec(upgraded, app, p)
-	if !equalPodTemplate(upgraded.Spec.Template, stored.Spec.Template) {
-		t.Fatalf("an unchanged App's template changed on upgrade (lifecycle %+v); that would roll every service at once",
-			appContainerOf(t, upgraded).Lifecycle)
-	}
-
-	restarted := projectionApp(func(a *appv1alpha1.App) { a.Spec.RestartedAt = "2026-09-15T00:00:00Z" })
-	next := stored.DeepCopy()
-	applyDeploymentSpec(next, restarted, p)
-	lifecycle := appContainerOf(t, next).Lifecycle
-	if lifecycle == nil || lifecycle.PreStop == nil || lifecycle.PreStop.Sleep == nil {
-		t.Fatalf("the next roll must adopt the drain; lifecycle = %+v", lifecycle)
-	}
-	if got := next.Spec.Template.Spec.TerminationGracePeriodSeconds; got == nil || *got != drainSeconds+defaultTerminationGracePeriodSeconds {
-		t.Errorf("adopting roll grace = %v; want %d + %d", got, drainSeconds, defaultTerminationGracePeriodSeconds)
-	}
-
-	again := next.DeepCopy()
-	applyDeploymentSpec(again, restarted, p)
-	if !equalPodTemplate(again.Spec.Template, next.Spec.Template) {
-		t.Error("once adopted, the drained template must re-project unchanged")
-	}
-}
-
-// w6/178: a worker stored without the drain, as every worker was before,
-// keeps its template, its user's delay as its whole grace included, through an
-// operator upgrade and a scale. The next deploy, restart or settings change
-// adopts the drain. Adding it eagerly would roll every worker at once.
-func TestWorkerDrainIsAdoptedOnTheNextRollNotOnUpgrade(t *testing.T) {
-	delay := int32(45)
-	worker := func(mutate ...func(*appv1alpha1.App)) *appv1alpha1.App {
-		return projectionApp(append([]func(*appv1alpha1.App){func(a *appv1alpha1.App) {
-			a.Spec.Type = appv1alpha1.TypeBackgroundWorker
-			a.Spec.MaxShutdownDelaySeconds = &delay
-		}}, mutate...)...)
-	}
-	p := webParams()
-	p.worker = true
-	stored := project(worker(), p)
-	stored.Spec.Template.Spec.Containers[0].Lifecycle = nil
-	stored.Spec.Template.Spec.TerminationGracePeriodSeconds = new(int64(delay))
-
-	upgraded := stored.DeepCopy()
-	applyDeploymentSpec(upgraded, worker(), p)
-	if !equalPodTemplate(upgraded.Spec.Template, stored.Spec.Template) {
-		t.Fatalf("an unchanged worker's template changed on upgrade (lifecycle %+v); that would roll every worker at once",
-			appContainerOf(t, upgraded).Lifecycle)
-	}
-	scaled := stored.DeepCopy()
-	p.replicas = 3
-	applyDeploymentSpec(scaled, worker(), p)
-	if !equalPodTemplate(scaled.Spec.Template, stored.Spec.Template) {
-		t.Error("a scale must not roll the worker to adopt the drain")
-	}
-
-	restarted := worker(func(a *appv1alpha1.App) { a.Spec.RestartedAt = "2026-11-25T00:00:00Z" })
-	next := stored.DeepCopy()
-	applyDeploymentSpec(next, restarted, p)
-	if got, checked := storedDrain(next.Spec.Template.Spec); got != drainSeconds || checked {
-		t.Errorf("the next roll's drain = %ds (checked %v); want the plain %ds sleep", got, checked, drainSeconds)
-	}
-	if got := next.Spec.Template.Spec.TerminationGracePeriodSeconds; got == nil || *got != drainSeconds+int64(delay) {
-		t.Errorf("adopting roll grace = %v; want %d + %d", got, drainSeconds, delay)
-	}
-
-	again := next.DeepCopy()
-	applyDeploymentSpec(again, restarted, p)
-	if !equalPodTemplate(again.Spec.Template, next.Spec.Template) {
-		t.Error("once adopted, the drained worker template must re-project unchanged")
-	}
-}
-
 func TestReplicasAndPullSecretsPassThrough(t *testing.T) {
 	p := webParams()
 	p.replicas = 4
@@ -720,33 +635,6 @@ func equalPodTemplate(a, b corev1.PodTemplateSpec) bool {
 	return a.String() == b.String()
 }
 
-// w8/180: a template stored with the pre-w8/180 10 s drain keeps it until some
-// other change rolls the Deployment, then adopts Render's 60 s.
-func TestDrainLengthIsAdoptedLazilyFromTheOldDrain(t *testing.T) {
-	app := projectionApp()
-	p := webParams()
-	stored := project(app, p)
-	old := int64(10)
-	stored.Spec.Template.Spec.Containers[0].Lifecycle.PreStop.Sleep.Seconds = old
-	stored.Spec.Template.Spec.TerminationGracePeriodSeconds = new(old + defaultTerminationGracePeriodSeconds)
-
-	upgraded := stored.DeepCopy()
-	applyDeploymentSpec(upgraded, app, p)
-	if !equalPodTemplate(upgraded.Spec.Template, stored.Spec.Template) {
-		t.Fatal("an unchanged App's template changed on upgrade; that would roll every service at once")
-	}
-
-	restarted := projectionApp(func(a *appv1alpha1.App) { a.Spec.RestartedAt = "2026-10-22T00:00:00Z" })
-	next := stored.DeepCopy()
-	applyDeploymentSpec(next, restarted, p)
-	if got, _ := storedDrain(next.Spec.Template.Spec); got != 60 {
-		t.Errorf("the rolling pass drain = %d; want Render's 60", got)
-	}
-	if got := next.Spec.Template.Spec.TerminationGracePeriodSeconds; got == nil || *got != 60+defaultTerminationGracePeriodSeconds {
-		t.Errorf("grace = %v; want 60 + %d", got, defaultTerminationGracePeriodSeconds)
-	}
-}
-
 // w8/189: a failing instance leaves rotation after 15s, as on Render. The
 // readiness probe runs every 5s (3 failures); startup and liveness keep their
 // 10s period, so the 60s restart and 15-minute rollout budgets are unchanged.
@@ -761,27 +649,5 @@ func TestReadinessProbeRemovesAFailingInstanceAfterFifteenSeconds(t *testing.T) 
 	}
 	if got := c.StartupProbe.PeriodSeconds * c.StartupProbe.FailureThreshold; got != rolloutBudgetSeconds {
 		t.Errorf("startup budget = %ds, want %d", got, rolloutBudgetSeconds)
-	}
-}
-
-// A Deployment stored with the previous 10s readiness period keeps it until
-// another change rolls it, so an operator upgrade does not roll every service.
-func TestReadinessPeriodIsAdoptedLazily(t *testing.T) {
-	app := projectionApp()
-	p := webParams()
-	stored := project(app, p)
-	stored.Spec.Template.Spec.Containers[0].ReadinessProbe.PeriodSeconds = 10
-
-	upgraded := stored.DeepCopy()
-	applyDeploymentSpec(upgraded, app, p)
-	if !equalPodTemplate(upgraded.Spec.Template, stored.Spec.Template) {
-		t.Fatal("an unchanged App's template changed on upgrade; that would roll every service at once")
-	}
-
-	restarted := projectionApp(func(a *appv1alpha1.App) { a.Spec.RestartedAt = "2026-10-22T00:00:00Z" })
-	next := stored.DeepCopy()
-	applyDeploymentSpec(next, restarted, p)
-	if got := appContainerOf(t, next).ReadinessProbe.PeriodSeconds; got != healthCheckReadinessPeriodSeconds {
-		t.Errorf("the rolling pass readiness period = %d, want %d", got, healthCheckReadinessPeriodSeconds)
 	}
 }

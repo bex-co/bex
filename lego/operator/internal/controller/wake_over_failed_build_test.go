@@ -59,17 +59,16 @@ func releaseTwoFromSource(t *testing.T, cl client.Client, nn types.NamespacedNam
 	}
 }
 
-// storeReleaseTwoBuildFailure records release 2's failed build in the named
-// condition: Build, attributed to the release generation, is how r.fail leaves
-// it; Ready alone is the marker an operator older than w6/m100 left.
-func storeReleaseTwoBuildFailure(t *testing.T, cl client.Client, nn types.NamespacedName, conditionType string) {
+// storeReleaseTwoBuildFailure records release 2's failed build in the Build
+// condition, attributed to the release generation, as r.fail leaves it.
+func storeReleaseTwoBuildFailure(t *testing.T, cl client.Client, nn types.NamespacedName) {
 	t.Helper()
 	var live appv1alpha1.App
 	if err := cl.Get(context.Background(), nn, &live); err != nil {
 		t.Fatal(err)
 	}
 	meta.SetStatusCondition(&live.Status.Conditions, metav1.Condition{
-		Type: conditionType, Status: metav1.ConditionFalse, Reason: appv1alpha1.ReasonBuildFailedUserError,
+		Type: appv1alpha1.ConditionBuild, Status: metav1.ConditionFalse, Reason: appv1alpha1.ReasonBuildFailedUserError,
 		Message: errBuildBroke.Error(), ObservedGeneration: 2,
 	})
 	if err := cl.Status().Update(context.Background(), &live); err != nil {
@@ -125,7 +124,7 @@ func TestResumeOverFailedBuildRestoresPriorRelease(t *testing.T) {
 
 	priorRevision, priorImage := serveReleaseOne(t, r, cl, nn)
 	releaseTwoFromSource(t, cl, nn)
-	storeReleaseTwoBuildFailure(t, cl, nn, appv1alpha1.ConditionBuild)
+	storeReleaseTwoBuildFailure(t, cl, nn)
 	reconcileTwice(t, r, nn)
 	if got := deploymentReplicas(t, cl, nn); got != 1 {
 		t.Fatalf("setup: replicas = %d over the failed build, want release 1 still serving", got)
@@ -161,7 +160,7 @@ func TestIdleSleepAndWakeOverFailedBuildKeepPriorRelease(t *testing.T) {
 
 	priorRevision, priorImage := serveReleaseOne(t, r, cl, nn)
 	releaseTwoFromSource(t, cl, nn)
-	storeReleaseTwoBuildFailure(t, cl, nn, appv1alpha1.ConditionBuild)
+	storeReleaseTwoBuildFailure(t, cl, nn)
 	reconcileTwice(t, r, nn)
 
 	// It goes idle: the route moves to the activator, then the pods drain.
@@ -286,32 +285,6 @@ func TestParkedServiceWithQueuedBuildKeepsBuildPollAndWakesOnPriorRelease(t *tes
 	}
 }
 
-// A build failure recorded only in the Ready condition, by an operator older
-// than w6/m100, must stay on the old halt: the hold's status writes replace
-// Ready, and without its marker the failed build would be dispatched again.
-func TestLegacyReadyOnlyBuildFailureIsNotHeld(t *testing.T) {
-	app := activeApp("tea-m157")
-	r, cl, nn := lifecycleFixture(t, app)
-	ctx := context.Background()
-
-	serveReleaseOne(t, r, cl, nn)
-	releaseTwoFromSource(t, cl, nn)
-	storeReleaseTwoBuildFailure(t, cl, nn, appv1alpha1.ConditionReady)
-
-	stampLastActiveAt(t, cl, nn, time.Now().Add(-time.Hour))
-	reconcileTwice(t, r, nn)
-
-	var live appv1alpha1.App
-	if err := cl.Get(ctx, nn, &live); err != nil {
-		t.Fatal(err)
-	}
-	if ready := meta.FindStatusCondition(live.Status.Conditions, appv1alpha1.ConditionReady); ready == nil ||
-		ready.Reason != appv1alpha1.ReasonBuildFailedUserError {
-		t.Fatalf("Ready condition = %+v, want the legacy build-failure marker kept", ready)
-	}
-	assertNoBuildJobs(t, cl, nn)
-}
-
 // A disk restore owns the volume until it finishes. A wake over a failed build
 // must not scale the service back up onto a filesystem the restore Job is still
 // rewriting.
@@ -325,7 +298,7 @@ func TestWakeOverFailedBuildWaitsForDiskRestore(t *testing.T) {
 
 	serveReleaseOne(t, r, cl, nn)
 	releaseTwoFromSource(t, cl, nn)
-	storeReleaseTwoBuildFailure(t, cl, nn, appv1alpha1.ConditionBuild)
+	storeReleaseTwoBuildFailure(t, cl, nn)
 	reconcileTwice(t, r, nn)
 	stampLastActiveAt(t, cl, nn, time.Now().Add(-time.Hour))
 	reconcileOnce(t, r, nn)
@@ -413,7 +386,7 @@ func TestSuspendAndResumeWorkerOverFailedBuildKeepPriorRelease(t *testing.T) {
 
 	priorRevision, priorImage := serveReleaseOne(t, r, cl, nn)
 	releaseTwoFromSource(t, cl, nn)
-	storeReleaseTwoBuildFailure(t, cl, nn, appv1alpha1.ConditionBuild)
+	storeReleaseTwoBuildFailure(t, cl, nn)
 	reconcileTwice(t, r, nn)
 	if got := deploymentReplicas(t, cl, nn); got != 1 {
 		t.Fatalf("setup: worker replicas = %d over the failed build, want release 1 still running", got)
@@ -448,7 +421,7 @@ func TestAllowListEditOverFailedBuildReachesIngress(t *testing.T) {
 
 	serveReleaseOne(t, r, cl, nn)
 	releaseTwoFromSource(t, cl, nn)
-	storeReleaseTwoBuildFailure(t, cl, nn, appv1alpha1.ConditionBuild)
+	storeReleaseTwoBuildFailure(t, cl, nn)
 	reconcileTwice(t, r, nn)
 
 	var live appv1alpha1.App

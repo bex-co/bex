@@ -141,26 +141,6 @@ func TestCanceledPreStartRunKeepsItsPlaceAfterItsJobIsDeleted(t *testing.T) {
 	}
 }
 
-// A record written before OrderedAt existed, that never started and whose Job
-// is gone, has no clock to recover: it keeps its prior neighbors instead of
-// sinking to the tail or being given an invented start.
-func TestLegacyClocklessRecordKeepsItsPriorPosition(t *testing.T) {
-	r, app, _ := manualIntentFixture(t)
-	app.Spec.RunAt = ""
-	app.Status.Runs = []appv1alpha1.CronRun{
-		{Name: runName(app, 3), Status: appv1alpha1.CronRunFailed, StartedAt: "2026-10-14T17:10:00Z"},
-		{Name: runName(app, 2), Status: appv1alpha1.CronRunCanceled},
-		{Name: runName(app, 1), Status: appv1alpha1.CronRunSucceeded, StartedAt: "2026-10-14T17:07:03Z"},
-	}
-	settledCronJob(t, r, app, runName(app, 4), historyT0.Add(10*time.Minute), false)
-	if got, want := observeHistory(t, r, app), wantRuns(app, 4, 1); !slices.Equal(got, want) {
-		t.Fatalf("got %v, want %v", got, want)
-	}
-	if legacy := runNamed(t, app, runName(app, 2)); legacy.StartedAt != "" || legacy.OrderedAt != "" {
-		t.Fatalf("legacy record gained an invented clock: %+v", legacy)
-	}
-}
-
 // Runs that share a clock (Job timestamps are whole seconds) order the same
 // way on every pass, keeping the order the status already showed.
 func TestTiedCronRunsOrderDeterministically(t *testing.T) {

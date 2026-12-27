@@ -424,11 +424,9 @@ func (r *AppReconciler) describeSnapshot(ctx context.Context, app *appv1alpha1.A
 }
 
 // releaseSnapshot gives up app's hold on an expired snapshot, and reports
-// whether that settles it. An unscoped group copy can be co-owned
-// (adoptUnscopedSnapshots): a co-owner only drops its reference, and the
-// controller deletes it once nobody else still holds it. Retention by
-// generation number stays sound for co-owned copies: they collided precisely
-// because both services were at that same generation.
+// whether that settles it. A snapshot app does not control, or that another
+// owner still holds, is never deleted from under them: app only drops its
+// reference, and the controller deletes it once nobody else holds it.
 func (r *AppReconciler) releaseSnapshot(ctx context.Context, app *appv1alpha1.App, s *corev1.Secret) (bool, error) {
 	refs := slices.DeleteFunc(slices.Clone(s.OwnerReferences), func(o metav1.OwnerReference) bool { return o.UID == app.UID })
 	switch {

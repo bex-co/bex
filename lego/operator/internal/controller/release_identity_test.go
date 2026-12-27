@@ -667,15 +667,14 @@ func TestClearCacheAppliesOnlyMatchingRelease(t *testing.T) {
 // while a deploy-hook trigger of the same spec rebuilt and picked the edits up.
 //
 // The spec below is `qa-20260919-p13-web`'s, read verbatim from the Hetzner app
-// cluster (`tea-d98210cbbpdc73dcrkvg`) while it served. Its fingerprints below
-// are the ones that App's status carried, so this test also proves the operator
-// binary in production computes identity from exactly this code: if either
-// constant stops matching, the identity inputs moved and the deployed
-// fingerprints can no longer be reasoned about from this file.
+// cluster (`tea-d98210cbbpdc73dcrkvg`) while it served. Its artifact
+// fingerprint below is the one that App's status carried, so this test also
+// proves the operator binary in production computes identity from exactly this
+// code: if the constant stops matching, the identity inputs moved and the
+// deployed fingerprints can no longer be reasoned about from this file.
 func TestSettingsCommandEditsDemandAFreshArtifact(t *testing.T) {
 	const (
 		liveArtifact = "artifact-v1:737b9bce64c8652cae5f0d19239c6f471a82f7ea5174a9f09e68c9a42476e5e0"
-		liveRelease  = "release-v1:f9698cfe48fa9c208d0ee5b80979ece4b59eb56c9388a7a48fcae9769964a6b0"
 		liveImage    = "zot.bex-registry.svc:5000/tea-d98210cbbpdc73dcrkvg/" +
 			"tea-d98210cbbpdc73dcrkvg-qa-20260919-p13-web:gen-1@sha256:8ec7ee9d98f2d1960abf21bafea50f1c8402978ca49ee92048b5002d0abcf73c"
 	)
@@ -685,15 +684,10 @@ func TestSettingsCommandEditsDemandAFreshArtifact(t *testing.T) {
 		Runtime: "node", StartCommand: "npm start", Subdomain: "qa-20260919-p13-web",
 		Tier: "free", Type: "web_service",
 	}
-	// The release fingerprint is release-v1 (w4/m191 moved to release-v2): the
-	// legacy encoding must keep reproducing it, or adoption could not recognize
-	// that App's unchanged release and would roll it.
 	if got := desiredAppReleaseIdentity(live); got.artifact != liveArtifact {
 		t.Fatalf("artifact identity of the live prod spec = %q, want the fingerprint that App's status carried", got.artifact)
 	}
-	if got := legacyReleaseFingerprint(live); got != liveRelease {
-		t.Fatalf("legacy release identity of the live prod spec = %q, want the fingerprint that App's status carried", got)
-	}
+	liveRelease := desiredAppReleaseIdentity(live).release
 
 	// The two Settings edits, each applied to the live spec on its own.
 	for _, tc := range []struct {

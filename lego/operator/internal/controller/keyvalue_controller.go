@@ -882,43 +882,8 @@ func (r *KeyValueReconciler) reconcileKeyValueService(ctx context.Context, kv *a
 		applyServicePortServerDefaults(svc.Spec.Ports)
 		return controllerutil.SetControllerReference(kv, svc, r.Scheme)
 	}
-	retired, err := r.retireHeadlessKeyValueService(ctx, kv)
-	if err != nil {
-		return err
-	}
-	if retired {
-		// Create straight away rather than through CreateOrUpdate, whose cached
-		// Get may still return the Service just deleted.
-		if err := mutate(); err != nil {
-			return err
-		}
-		return r.Create(ctx, svc)
-	}
-	_, err = controllerutil.CreateOrUpdate(ctx, r.Client, svc, mutate)
+	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, svc, mutate)
 	return err
-}
-
-// retireHeadlessKeyValueService deletes a pre-w1/m166 headless Service so it
-// can be recreated with a ClusterIP (spec.clusterIP is immutable, so there is
-// no in-place conversion). The UID precondition keeps it from deleting a
-// Service some other actor already replaced.
-func (r *KeyValueReconciler) retireHeadlessKeyValueService(ctx context.Context, kv *appv1alpha1.KeyValue) (bool, error) {
-	existing := &corev1.Service{}
-	if err := r.Get(ctx, client.ObjectKey{Namespace: kv.Namespace, Name: kv.Name}, existing); err != nil {
-		return false, client.IgnoreNotFound(err)
-	}
-	if existing.Spec.ClusterIP != corev1.ClusterIPNone || !metav1.IsControlledBy(existing, kv) {
-		return false, nil
-	}
-	err := r.Delete(ctx, existing, client.Preconditions{UID: &existing.UID})
-	switch {
-	case apierrors.IsNotFound(err) || apierrors.IsConflict(err):
-		// Gone already, or a stale cache entry for a Service since replaced.
-		return false, nil
-	case err != nil:
-		return false, err
-	}
-	return true, nil
 }
 
 // ensureKeyValueVolumeKey mints the passphrase of the claim a new StatefulSet

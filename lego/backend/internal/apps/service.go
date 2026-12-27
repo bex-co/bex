@@ -1817,9 +1817,7 @@ func cronRunsOf(a *appv1alpha1.App, now time.Time) []appv1alpha1.CronRun {
 		if c, ok := cancelByName[name]; ok && c.Unmaterialized && appv1alpha1.CronRunCancelRecorded(a.Status, c) {
 			recordedCancel = true
 		}
-		// A run the previous release materialized under its own Job name (a
-		// trigger while a deploy rolled, w4/m322) is this run, not a second one.
-		if !known(name) && !known(appv1alpha1.LegacyManualCronRunJobName(a.Name, a.Spec.RunAt)) && pendingWindow && !recordedCancel && !slices.ContainsFunc(synthetic, func(run appv1alpha1.CronRun) bool { return run.Name == name }) {
+		if !known(name) && pendingWindow && !recordedCancel && !slices.ContainsFunc(synthetic, func(run appv1alpha1.CronRun) bool { return run.Name == name }) {
 			run := appv1alpha1.CronRun{Name: name, Status: appv1alpha1.CronRunRunning}
 			if c, ok := cancelByName[name]; ok {
 				run.Status, run.FinishedAt = appv1alpha1.CronRunCanceled, c.RequestedAt

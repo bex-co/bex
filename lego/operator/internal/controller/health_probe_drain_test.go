@@ -112,7 +112,7 @@ func TestHealthProbeCheckArgsFollowTheProbe(t *testing.T) {
 			t.Errorf("%s: check = %v, want none", name, got)
 		}
 		container := corev1.Container{LivenessProbe: &corev1.Probe{ProbeHandler: handler}}
-		applyDrain(&corev1.PodSpec{}, &container, nil, drainSeconds, true, true)
+		applyDrain(&corev1.PodSpec{}, &container, nil, drainSeconds, true)
 		if container.Lifecycle.PreStop.Sleep == nil || container.Lifecycle.PreStop.Sleep.Seconds != drainSeconds {
 			t.Errorf("%s: preStop = %+v, want the plain sleep", name, container.Lifecycle.PreStop)
 		}
@@ -150,58 +150,38 @@ func TestHealthCheckedDrainOnlyWhereADrainApplies(t *testing.T) {
 	}
 }
 
-// A stored template keeps its plain sleep, and a TCP-checked service its
-// helper-free pod, until the template changes for another reason: an operator
-// upgrade must not roll every web and private service at once (ADR004 §
-// Rollout headroom). The next roll adopts the health-checked drain, which then
-// re-projects unchanged.
-func TestHealthCheckedDrainIsAdoptedOnTheNextRollNotOnUpgrade(t *testing.T) {
-	sleepingPathService := project(httpHealthApp(), execParams())
-	appContainerOf(t, sleepingPathService) // fails the test if absent
-	sleepingPathService.Spec.Template.Spec.Containers[0].Lifecycle = &corev1.Lifecycle{
-		PreStop: &corev1.LifecycleHandler{Sleep: &corev1.SleepAction{Seconds: drainSeconds}},
+// An operator that learns its helper image (BEX_BACKUP_HELPER_IMAGE) rolls no
+// running service: a TCP-checked service stored helper-free, with the plain
+// sleep, keeps that template until it changes for another reason (ADR004 §
+// Rollout headroom). The next roll installs the helper and the health-checked
+// drain, which then re-project unchanged.
+func TestAHelperImageTheOperatorLearnsIsAdoptedOnTheNextRoll(t *testing.T) {
+	stored := project(projectionApp(), probeParams())
+	if seconds, checked := storedDrain(stored.Spec.Template.Spec); seconds != drainSeconds || checked {
+		t.Fatalf("setup: stored drain %d checked %v, want the plain sleep", seconds, checked)
 	}
-	sleepingPathService.Spec.Template.Spec.Containers[0].LivenessProbe.TerminationGracePeriodSeconds = nil
-	for _, tc := range []struct {
-		name   string
-		app    func(...func(*appv1alpha1.App)) *appv1alpha1.App
-		stored corev1.PodTemplateSpec
-	}{
-		// What w8/m133's operator stored: the helper probe, the plain sleep.
-		{"health check path", httpHealthApp, sleepingPathService.Spec.Template},
-		// What it stored without a path: TCP probes, no helper, the plain sleep.
-		{"tcp-checked", projectionApp, project(projectionApp(), probeParams()).Spec.Template},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			stored := project(tc.app(), execParams())
-			stored.Spec.Template = *tc.stored.DeepCopy()
-			if seconds, checked := storedDrain(stored.Spec.Template.Spec); seconds != drainSeconds || checked {
-				t.Fatalf("setup: stored drain %d checked %v, want the plain sleep", seconds, checked)
-			}
 
-			upgraded := stored.DeepCopy()
-			applyDeploymentSpec(upgraded, tc.app(), execParams())
-			if !equalPodTemplate(upgraded.Spec.Template, stored.Spec.Template) {
-				t.Fatalf("an operator upgrade changed an unchanged service's template (lifecycle %+v)", appContainerOf(t, upgraded).Lifecycle)
-			}
+	upgraded := stored.DeepCopy()
+	applyDeploymentSpec(upgraded, projectionApp(), execParams())
+	if !equalPodTemplate(upgraded.Spec.Template, stored.Spec.Template) {
+		t.Fatalf("an operator setting changed an unchanged service's template (lifecycle %+v)", appContainerOf(t, upgraded).Lifecycle)
+	}
 
-			restarted := tc.app(func(a *appv1alpha1.App) { a.Spec.RestartedAt = "2026-11-14T00:00:00Z" })
-			next := stored.DeepCopy()
-			applyDeploymentSpec(next, restarted, execParams())
-			drainCheckArgs(t, appContainerOf(t, next))
-			if seconds, checked := storedDrain(next.Spec.Template.Spec); seconds != drainSeconds || !checked {
-				t.Errorf("the next roll's drain = %d checked %v, want the health-checked 60 s", seconds, checked)
-			}
-			if storedHealthProbeImage(next.Spec.Template.Spec) != probeTestImage {
-				t.Errorf("the next roll does not install the helper")
-			}
+	restarted := projectionApp(func(a *appv1alpha1.App) { a.Spec.RestartedAt = "2026-11-14T00:00:00Z" })
+	next := stored.DeepCopy()
+	applyDeploymentSpec(next, restarted, execParams())
+	drainCheckArgs(t, appContainerOf(t, next))
+	if seconds, checked := storedDrain(next.Spec.Template.Spec); seconds != drainSeconds || !checked {
+		t.Errorf("the next roll's drain = %d checked %v, want the health-checked 60 s", seconds, checked)
+	}
+	if storedHealthProbeImage(next.Spec.Template.Spec) != probeTestImage {
+		t.Errorf("the next roll does not install the helper")
+	}
 
-			again := next.DeepCopy()
-			applyDeploymentSpec(again, restarted, execParams())
-			if !equalPodTemplate(again.Spec.Template, next.Spec.Template) {
-				t.Error("once adopted, the health-checked drain must re-project unchanged")
-			}
-		})
+	again := next.DeepCopy()
+	applyDeploymentSpec(again, restarted, execParams())
+	if !equalPodTemplate(again.Spec.Template, next.Spec.Template) {
+		t.Error("once adopted, the health-checked drain must re-project unchanged")
 	}
 }
 
@@ -259,33 +239,6 @@ func TestALivenessRestartGetsTheShutdownDelayNotTheDrain(t *testing.T) {
 	} {
 		if probe := appContainerOf(t, dep).LivenessProbe; probe != nil && probe.TerminationGracePeriodSeconds != nil {
 			t.Errorf("%s: liveness grace = %d, want the pod's", name, *probe.TerminationGracePeriodSeconds)
-		}
-	}
-}
-
-// What t001's operator stored, the health-checked drain under the pod's grace,
-// keeps it until the template changes for another reason; the next roll
-// adopts the liveness probe's own grace and then re-projects unchanged.
-func TestLivenessGraceIsAdoptedOnTheNextRollNotOnUpgrade(t *testing.T) {
-	for _, app := range []func(...func(*appv1alpha1.App)) *appv1alpha1.App{httpHealthApp, projectionApp} {
-		stored := project(app(), execParams())
-		stored.Spec.Template.Spec.Containers[0].LivenessProbe.TerminationGracePeriodSeconds = nil
-		upgraded := stored.DeepCopy()
-		applyDeploymentSpec(upgraded, app(), execParams())
-		if !equalPodTemplate(upgraded.Spec.Template, stored.Spec.Template) {
-			t.Fatalf("%s: an operator upgrade changed an unchanged service's template", app().Name)
-		}
-
-		restarted := app(func(a *appv1alpha1.App) { a.Spec.RestartedAt = "2026-11-16T00:00:00Z" })
-		next := stored.DeepCopy()
-		applyDeploymentSpec(next, restarted, execParams())
-		if !storedLivenessGrace(next.Spec.Template.Spec) {
-			t.Errorf("%s: the next roll has no liveness grace", app().Name)
-		}
-		again := next.DeepCopy()
-		applyDeploymentSpec(again, restarted, execParams())
-		if !equalPodTemplate(again.Spec.Template, next.Spec.Template) {
-			t.Errorf("%s: once adopted, the liveness grace must re-project unchanged", app().Name)
 		}
 	}
 }

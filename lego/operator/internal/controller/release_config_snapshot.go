@@ -96,12 +96,8 @@ func snapshotOrSource(app *appv1alpha1.App, source string) string {
 	return snapshotName(app, source, app.Status.ConfigSnapshotGeneration)
 }
 
-// snapshotName is app's snapshot of source at gen: the scoped name, except for the
-// one generation still projecting the first build's unscoped group copies.
+// snapshotName is app's snapshot of source at gen.
 func snapshotName(app *appv1alpha1.App, source string, gen int64) string {
-	if gen == app.Status.UnscopedSnapshotGeneration {
-		return appv1alpha1.ReleaseSnapshotName(source, gen)
-	}
 	return appv1alpha1.AppReleaseSnapshotName(app.Name, source, gen)
 }
 
@@ -210,9 +206,6 @@ func (r *AppReconciler) ensureSavedReleaseConfigSnapshot(ctx context.Context, ap
 	if ref := app.ActiveReleaseConfig(); ref != nil && ref.SourceGeneration > 0 && !canceledOverServed(app) {
 		return nil
 	}
-	if err := r.adoptUnscopedSnapshots(ctx, app); err != nil {
-		return err
-	}
 	gen := app.Status.ReleaseGeneration
 	if gen <= 0 || app.Status.ConfigSnapshotGeneration == gen || servingWithoutSnapshots(app) {
 		return nil
@@ -240,60 +233,6 @@ func (r *AppReconciler) ensureSavedReleaseConfigSnapshot(ctx context.Context, ap
 		return fmt.Errorf("record config snapshot generation %d: %w", gen, err)
 	}
 	return nil
-}
-
-// adoptUnscopedSnapshots handles an App left projecting the first build's
-// unscoped group copies (`<evg-id>-env-r<gen>`; see AppReleaseSnapshotName). Its
-// pods read those names today. Switching them to scoped names would roll every
-// group-linked service with no deploy — which the milestone's "no fleet-wide
-// roll" decision rules out. So the App keeps projecting them: the generation is
-// marked unscoped on status, and the App becomes a co-owner of each copy it reads,
-// so the service that created the copy cannot garbage-collect or cascade-delete it
-// out from under this one. The App's next release is snapshotted under scoped
-// names and leaves this path.
-func (r *AppReconciler) adoptUnscopedSnapshots(ctx context.Context, app *appv1alpha1.App) error {
-	gen := app.Status.ConfigSnapshotGeneration
-	if gen <= 0 || gen == app.Status.UnscopedSnapshotGeneration {
-		return nil
-	}
-	unscoped := false
-	for _, source := range releaseConfigSources(app) {
-		legacy := appv1alpha1.ReleaseSnapshotName(source, gen)
-		if legacy == appv1alpha1.AppReleaseSnapshotName(app.Name, source, gen) {
-			continue // the App's own source: never unscoped
-		}
-		scoped := &corev1.Secret{}
-		err := r.uncachedSecretClient().Get(ctx, client.ObjectKey{Namespace: app.Namespace, Name: appv1alpha1.AppReleaseSnapshotName(app.Name, source, gen)}, scoped)
-		if err == nil {
-			continue
-		}
-		if !apierrors.IsNotFound(err) {
-			return err
-		}
-		copyOf := &corev1.Secret{}
-		err = r.uncachedSecretClient().Get(ctx, client.ObjectKey{Namespace: app.Namespace, Name: legacy}, copyOf)
-		if apierrors.IsNotFound(err) {
-			continue
-		}
-		if err != nil {
-			return err
-		}
-		unscoped = true
-		if metav1.IsControlledBy(copyOf, app) {
-			continue
-		}
-		if err := controllerutil.SetOwnerReference(app, copyOf, r.Scheme); err != nil {
-			return err
-		}
-		if err := r.uncachedSecretClient().Update(ctx, copyOf); err != nil {
-			return fmt.Errorf("co-own unscoped snapshot %s: %w", legacy, err)
-		}
-	}
-	if !unscoped {
-		return nil
-	}
-	app.Status.UnscopedSnapshotGeneration = gen
-	return updateStatusIfChanged(ctx, r.Client, app)
 }
 
 // servingWithoutSnapshots reports an App that is serving a release from before
@@ -732,9 +671,6 @@ func (r *AppReconciler) applyServingDeployment(ctx context.Context, app *appv1al
 		params.healthProbeImageVolume = r.HealthProbeImageVolume
 		// The node the disk's volume is on, which a rolling pass prefers.
 		params.diskNode = r.diskNode(ctx, runtime)
-		if params.diskMove, err = r.earlierDiskMove(ctx, runtime); err != nil {
-			return 0, err
-		}
 		params.diskChownImage = r.BackupHelperImage
 		if params.diskOwner, err = r.diskOwnershipFor(ctx, app, runtime, params.image); err != nil {
 			return 0, err

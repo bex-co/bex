@@ -635,36 +635,6 @@ func TestASelectedReleaseFollowsALaterScale(t *testing.T) {
 	}
 }
 
-func TestLegacySelectionDerivesTCPHealthAndRunsSavedReplicas(t *testing.T) {
-	r, app := selectedReleaseFixture(t)
-	rec := &corev1.Secret{}
-	if err := r.Get(context.Background(), client.ObjectKey{Namespace: app.Namespace, Name: appv1alpha1.ReleaseRecordName(app.Name, 1)}, rec); err != nil {
-		t.Fatal(err)
-	}
-	var template corev1.PodTemplateSpec
-	if err := json.Unmarshal(rec.Data[appv1alpha1.ReleaseRecordPodTemplateKey], &template); err != nil {
-		t.Fatal(err)
-	}
-	template.Spec.Containers[0].ReadinessProbe.HTTPGet = nil
-	template.Spec.Containers[0].ReadinessProbe.TCPSocket = &corev1.TCPSocketAction{}
-	raw, err := json.Marshal(template)
-	if err != nil {
-		t.Fatal(err)
-	}
-	rec.Data[appv1alpha1.ReleaseRecordPodTemplateKey] = raw
-	rec.Data[appv1alpha1.ReleaseRecordSpecKey] = []byte(`{"startCommand":"echo A"}`)
-	if err := r.Update(context.Background(), rec); err != nil {
-		t.Fatal(err)
-	}
-	dep := materializeSelectedTestRelease(t, r, app)
-	if dep.Spec.Template.Spec.Containers[0].ReadinessProbe.TCPSocket == nil {
-		t.Fatal("legacy TCP target inherited saved HTTP health path")
-	}
-	if *dep.Spec.Replicas != 3 {
-		t.Fatal("legacy record did not run the saved instance count")
-	}
-}
-
 func TestCancelAfterRollbackKeepsTheSelectedServingTemplate(t *testing.T) {
 	r, app := selectedReleaseFixture(t)
 	live := materializeSelectedTestRelease(t, r, app)

@@ -45,28 +45,6 @@ import (
 // The hook pod's own events already bring a pass; this bounds a missed one.
 const initialDeployHookPoll = 5 * time.Second
 
-// ranHookAsStep reports a pre-deploy Job that an operator from before
-// w33/m435 created: it ran the initial hook as the release's pre-deploy step
-// whenever the hook was owed, and stamped no step label. A release caught
-// mid-step by the upgrade keeps that rule to its end, so the hook is neither
-// lost nor run twice.
-func ranHookAsStep(app *appv1alpha1.App, job *batchv1.Job) bool {
-	return app.OwedInitialDeployHook() != "" && job.Labels[predeploy.LabelStep] == ""
-}
-
-// legacyHookStep reports a release with no pre-deploy command whose
-// generation nevertheless has a step on record while the hook is owed: the
-// hook, run as the step by an older operator. Its verdict still stands
-// (a failure keeps the release failed, a running Job is watched), and the next
-// release runs under today's rule.
-func legacyHookStep(app *appv1alpha1.App) bool {
-	if app.OwedInitialDeployHook() == "" || app.PreDeployStepCommand() != "" {
-		return false
-	}
-	pd := app.Status.PreDeploy
-	return pd != nil && pd.Generation == releaseGeneration(app)
-}
-
 // observeInitialDeployHook settles a recorded running hook from its Job and
 // reports whether it is still running. Every pass calls it, live or not: a
 // hook left running through a suspend, a newer release's build or a held

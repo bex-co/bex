@@ -25,7 +25,6 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
-	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
@@ -337,79 +336,5 @@ func TestLinkedServicesSnapshotASharedGroupSeparately(t *testing.T) {
 		if !metav1.IsControlledBy(&snap, app) {
 			t.Errorf("%s's group copy %s is owned by another service, whose GC or deletion would drop it", app.Name, ref)
 		}
-	}
-}
-
-// An App already projecting the first build's unscoped group copy keeps
-// projecting it — switching names would roll the service with no deploy — and
-// co-owns the copy, so the service that created it cannot delete it from under
-// this one. Its next release moves to scoped names.
-func TestAdoptUnscopedSnapshotsKeepsTheTemplateAndCoOwns(t *testing.T) {
-	ctx := context.Background()
-	app := servedAppWithGroup(snapshotTestNS)
-	app.UID = "uid-api"
-	other := &appv1alpha1.App{ObjectMeta: metav1.ObjectMeta{Name: "worker", Namespace: snapshotTestNS, UID: "uid-worker"}}
-	legacy := secret("evg-shared-env-r5", "running")
-	legacy.Labels = map[string]string{appv1alpha1.ReleaseSnapshotOfLabel: "evg-shared-env", appv1alpha1.ReleaseSnapshotGenerationLabel: "5"}
-	sch := deletionScheme(t)
-	if err := controllerutil.SetControllerReference(other, legacy, sch); err != nil {
-		t.Fatal(err)
-	}
-	cl := fake.NewClientBuilder().WithScheme(sch).WithObjects(app, other, legacy,
-		secret("evg-shared-env", "saved-since"),
-		secret("api-env-r5", "OK"),
-	).WithStatusSubresource(app).Build()
-	r := &AppReconciler{Client: cl, Scheme: sch}
-
-	before := envNames(app)
-	if before[0] != "api-evg-shared-env-r5" {
-		t.Fatalf("precondition: without the marker the projection is scoped, got %v", before)
-	}
-	if err := r.ensureReleaseConfigSnapshot(ctx, app); err != nil {
-		t.Fatal(err)
-	}
-	if got := envNames(app); got[0] != "evg-shared-env-r5" || got[1] != "api-env-r5" {
-		t.Fatalf("projection = %v, want the unscoped copy the pods read today", got)
-	}
-	var stored appv1alpha1.App
-	if err := cl.Get(ctx, client.ObjectKeyFromObject(app), &stored); err != nil {
-		t.Fatal(err)
-	}
-	if stored.Status.UnscopedSnapshotGeneration != 5 {
-		t.Fatalf("marker not persisted: %d", stored.Status.UnscopedSnapshotGeneration)
-	}
-	var copyOf corev1.Secret
-	if err := cl.Get(ctx, client.ObjectKey{Namespace: snapshotTestNS, Name: "evg-shared-env-r5"}, &copyOf); err != nil {
-		t.Fatal(err)
-	}
-	if !metav1.IsControlledBy(&copyOf, other) || len(copyOf.OwnerReferences) != 2 {
-		t.Fatalf("owners = %+v, want worker controlling and api co-owning", copyOf.OwnerReferences)
-	}
-
-	// Expiry: the controller keeps a copy a co-owner still reads; the co-owner
-	// drops its reference; then the controller deletes it.
-	other.Status.ReleaseGeneration = 5 + releaseSnapshotRetention
-	app.Status.ReleaseGeneration = 5 + releaseSnapshotRetention
-	other.Status.ActiveRevision, app.Status.ActiveRevision = "rev-25", "rev-25" // that release serves
-	if err := r.gcReleaseConfigSnapshots(ctx, other); err != nil {
-		t.Fatal(err)
-	}
-	if err := cl.Get(ctx, client.ObjectKey{Namespace: snapshotTestNS, Name: "evg-shared-env-r5"}, &copyOf); err != nil {
-		t.Fatalf("the controller deleted a copy its co-owner still holds: %v", err)
-	}
-	if err := r.gcReleaseConfigSnapshots(ctx, app); err != nil {
-		t.Fatal(err)
-	}
-	if err := cl.Get(ctx, client.ObjectKey{Namespace: snapshotTestNS, Name: "evg-shared-env-r5"}, &copyOf); err != nil {
-		t.Fatalf("the co-owner deleted a copy it does not control: %v", err)
-	}
-	if len(copyOf.OwnerReferences) != 1 {
-		t.Fatalf("co-owner kept its reference past expiry: %+v", copyOf.OwnerReferences)
-	}
-	if err := r.gcReleaseConfigSnapshots(ctx, other); err != nil {
-		t.Fatal(err)
-	}
-	if err := cl.Get(ctx, client.ObjectKey{Namespace: snapshotTestNS, Name: "evg-shared-env-r5"}, &copyOf); err == nil {
-		t.Fatal("the expired copy survived once nobody held it")
 	}
 }

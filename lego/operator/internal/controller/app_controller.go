@@ -372,13 +372,6 @@ type AppReconciler struct {
 	registryReadGate  *registryReadGate
 
 	portScanned sync.Map // "<ns>/<name>" -> time.Time of the last scan
-	// cacheProfileRecordChecked is the status fingerprint each App's release
-	// record was last checked against (adoptCacheProfileReleaseIdentity), so
-	// a save held for a deploy reads the record once, not every pass.
-	cacheProfileRecordChecked sync.Map // App UID -> fingerprint
-	// cronCommandRecordChecked is cacheProfileRecordChecked for
-	// adoptCronCommandReleaseIdentity's record read.
-	cronCommandRecordChecked sync.Map // App UID -> fingerprint
 	// metricsFailureLogged rate-limits the autoscaler's failed-read log line
 	// (w4/m364).
 	metricsFailureLogged sync.Map // "<ns>/<name>" -> time.Time of the last log
@@ -686,11 +679,6 @@ const traefikRouterMiddlewaresAnnotation = "traefik.ingress.kubernetes.io/router
 // traefikPluginKey is where a Traefik Middleware's spec names a local plugin.
 const traefikPluginKey = "plugin"
 
-// legacyTraefikRouterMiddlewaresAnnotation is the pre-m30 nonstandard key. It is
-// deleted on every Ingress write: Traefik's Kubernetes Ingress provider only
-// reads the traefik.ingress.kubernetes.io namespace.
-const legacyTraefikRouterMiddlewaresAnnotation = "traefik.io/router.middlewares"
-
 const (
 	ingressClassTraefik                = "traefik"
 	certManagerClusterIssuerAnnotation = "cert-manager.io/cluster-issuer"
@@ -705,7 +693,7 @@ func traefikMiddlewareRef(namespace, name string) string {
 // applyIngressRouting stamps the shape every App-owned Ingress shares: the
 // cert-manager issuer (which settleIngressTLS drops again when no host needs
 // a certificate of its own), the Traefik middleware refs (or their removal), the
-// legacy key's removal, the ingress class, and a cleared TLS/rule set ready for
+// ingress class, and a cleared TLS/rule set ready for
 // appendIngressHostRoute. The serving Ingress and the host-redirect Ingress both
 // go through here so their routing contract cannot drift.
 func (r *AppReconciler) applyIngressRouting(ing *networkingv1.Ingress, middlewareRefs []string) {
@@ -720,7 +708,6 @@ func (r *AppReconciler) applyIngressRouting(ing *networkingv1.Ingress, middlewar
 	} else {
 		delete(ing.Annotations, traefikRouterMiddlewaresAnnotation)
 	}
-	delete(ing.Annotations, legacyTraefikRouterMiddlewaresAnnotation)
 	class := ingressClassTraefik
 	ing.Spec.IngressClassName = &class
 	ing.Spec.TLS = nil
@@ -831,15 +818,12 @@ func (r *AppReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.R
 	// pass waits on it; its end is read here, on every pass, live or not.
 	r.observeInitialDeployHook(ctx, &app)
 
-	// Adopt the release identity before any validation/convergence gate can fail.
+	// Decide the release identity before any validation/convergence gate can fail.
 	// Those gates write a Ready=False condition against this metadata generation;
 	// the control-plane deploy projector must also see the matching release
 	// generation or a rejected redeploy remains queued until its timeout. This is
 	// still only an in-memory status mutation on the success path — the normal
 	// runtime/status write persists it later in the reconcile.
-	if err := r.adoptOlderReleaseIdentity(ctx, &app); err != nil {
-		return ctrl.Result{}, err
-	}
 	dispatched := app.Status.ReleaseGeneration
 	releaseDecision, view, err := r.decideRelease(ctx, &app)
 	if err != nil {
@@ -1198,11 +1182,6 @@ func (r *AppReconciler) observeCanceledPreDeploy(ctx context.Context, app *appv1
 		return childHealthRequeue
 	}
 	app.Status.PreDeploy = &ended
-	// A canceled release left to finish may be one whose step an older
-	// operator ran as the initial hook; its success still completes the hook.
-	if ended.Status == appv1alpha1.PreDeploySucceeded && ranHookAsStep(app, job) {
-		app.Status.InitialDeployHookCompleted = true
-	}
 	return 0
 }
 
@@ -1777,26 +1756,15 @@ func (r *AppReconciler) deleteSiblingBuildJobs(ctx context.Context, app *appv1al
 // while keeping the failed one settled: a generation whose failure is recorded
 // still matches its own record.
 //
-// A present Build condition decides on its own — the fallback below is for an
-// App that failed under a pre-w6/m100 operator and therefore has no Build
-// condition until its next build failure writes one. Without that fallback,
-// every currently-failed App in the estate would re-dispatch its doomed build
-// once on operator rollout, the exact re-run w2/m82 t006 exists to prevent. It
-// can be deleted once no App in the estate still carries a Ready-only
-// build-failure marker (i.e. every failed App has re-failed under this
-// operator); until then it must stay, and it must NOT be folded into the Build
-// branch — a Build condition stamped with a different generation has to report
-// "no verdict", not fall through to a Ready marker that (post-fix) names the
-// queued generation instead.
+// The Build condition alone carries the verdict: fail() writes it on every
+// build failure, so a status write that replaces Ready cannot erase it. A
+// Build condition stamped with another generation reports "no verdict".
 func recordedBuildVerdict(app *appv1alpha1.App) (string, bool) {
-	if cond := meta.FindStatusCondition(app.Status.Conditions, appv1alpha1.ConditionBuild); cond != nil {
-		return cond.Reason, cond.ObservedGeneration == releaseGeneration(app)
-	}
-	cond := meta.FindStatusCondition(app.Status.Conditions, appv1alpha1.ConditionReady)
-	if cond == nil || !appv1alpha1.IsBuildFailureReason(cond.Reason) || cond.ObservedGeneration != app.Generation {
+	cond := meta.FindStatusCondition(app.Status.Conditions, appv1alpha1.ConditionBuild)
+	if cond == nil {
 		return "", false
 	}
-	return cond.Reason, true
+	return cond.Reason, cond.ObservedGeneration == releaseGeneration(app)
 }
 
 // buildOutcomeAlreadyRecorded reports whether the release generation now being
@@ -1815,15 +1783,6 @@ func buildOutcomeAlreadyRecorded(app *appv1alpha1.App, reason string) bool {
 func terminalBuildFailureRecorded(app *appv1alpha1.App) bool {
 	recorded, ok := recordedBuildVerdict(app)
 	return ok && appv1alpha1.IsBuildFailureReason(recorded)
-}
-
-// legacyReadyBuildVerdict reports that this release's terminal build failure is
-// recorded only in the Ready condition, the pre-w6/m100 marker
-// recordedBuildVerdict falls back to. A status write that replaces Ready erases
-// it and the failed build is dispatched again. Delete it with that fallback.
-func legacyReadyBuildVerdict(app *appv1alpha1.App) bool {
-	return terminalBuildFailureRecorded(app) &&
-		meta.FindStatusCondition(app.Status.Conditions, appv1alpha1.ConditionBuild) == nil
 }
 
 // meterBuildSignals records the pod-derived build series (queue wait, push
@@ -6994,15 +6953,13 @@ func (r *AppReconciler) manualCronRunActive(ctx context.Context, app *appv1alpha
 	if app.Spec.RunAt == "" || app.Spec.Suspended || manualRunSettled(app) {
 		return false, nil
 	}
-	for _, name := range []string{appv1alpha1.ManualCronRunJobName(app.Name, app.Spec.RunAt), appv1alpha1.LegacyManualCronRunJobName(app.Name, app.Spec.RunAt)} {
-		job := &batchv1.Job{}
-		err := r.buildPlaneClient().Get(ctx, client.ObjectKey{Name: name, Namespace: app.Namespace}, job)
-		if err == nil {
-			return !jobSettled(job), nil
-		}
-		if !apierrors.IsNotFound(err) {
-			return false, err
-		}
+	job := &batchv1.Job{}
+	err := r.buildPlaneClient().Get(ctx, client.ObjectKey{Name: appv1alpha1.ManualCronRunJobName(app.Name, app.Spec.RunAt), Namespace: app.Namespace}, job)
+	if err == nil {
+		return !jobSettled(job), nil
+	}
+	if !apierrors.IsNotFound(err) {
+		return false, err
 	}
 	return !manualRunHandled(app), nil
 }
@@ -7169,16 +7126,6 @@ func (r *AppReconciler) ensureManualRun(ctx context.Context, app *appv1alpha1.Ap
 	if !apierrors.IsNotFound(err) {
 		return 0, err
 	}
-	// The previous release named this run differently (w4/m322); a Job it
-	// created for the same runAt is this run, so it never runs twice.
-	legacy := &batchv1.Job{}
-	err = r.buildPlaneClient().Get(ctx, client.ObjectKey{Namespace: app.Namespace, Name: appv1alpha1.LegacyManualCronRunJobName(app.Name, app.Spec.RunAt)}, legacy)
-	if err == nil && metav1.IsControlledBy(legacy, app) {
-		return 0, r.acknowledgeManualRun(ctx, app)
-	}
-	if err != nil && !apierrors.IsNotFound(err) {
-		return 0, err
-	}
 	if wait := manualRunHoldRemaining(app.Spec.RunAt, time.Now()); wait > 0 {
 		return wait, nil
 	}
@@ -7284,7 +7231,7 @@ func (r *AppReconciler) observeCronRuns(ctx context.Context, app *appv1alpha1.Ap
 		if !ok {
 			idx = -1
 		}
-		entries = append(entries, cronRunEntry{run: run, key: key, known: true, priorIdx: idx})
+		entries = append(entries, cronRunEntry{run: run, key: key, priorIdx: idx})
 	}
 	// Kubernetes may garbage-collect terminal Jobs (and cancellation deletes its
 	// Job by definition). Retain terminal entries already captured in status so
@@ -7299,11 +7246,9 @@ func (r *AppReconciler) observeCronRuns(ctx context.Context, app *appv1alpha1.Ap
 		}
 		switch old.Status {
 		case appv1alpha1.CronRunSucceeded, appv1alpha1.CronRunFailed, appv1alpha1.CronRunCanceled:
-			key, known := retainedRunKey(old)
-			entries = append(entries, cronRunEntry{run: old, key: key, known: known, priorIdx: idx})
+			entries = append(entries, cronRunEntry{run: old, key: retainedRunKey(old), priorIdx: idx})
 		}
 	}
-	inheritLegacyRunKeys(entries)
 	sort.Slice(entries, func(i, j int) bool { return entries[i].newerThan(entries[j]) })
 	if len(entries) > maxCronRuns {
 		entries = entries[:maxCronRuns]
@@ -7470,7 +7415,6 @@ func dropStartAfterCancel(run *appv1alpha1.CronRun) {
 type cronRunEntry struct {
 	run      appv1alpha1.CronRun
 	key      time.Time
-	known    bool
 	priorIdx int
 }
 
@@ -7488,48 +7432,14 @@ func (e cronRunEntry) newerThan(o cronRunEntry) bool {
 }
 
 // retainedRunKey recovers a retained record's ordering clock: the persisted
-// OrderedAt, else its StartedAt. A legacy record that never started and
-// whose Job is gone has neither.
-func retainedRunKey(run appv1alpha1.CronRun) (time.Time, bool) {
+// OrderedAt, else its StartedAt.
+func retainedRunKey(run appv1alpha1.CronRun) time.Time {
 	for _, v := range []string{run.OrderedAt, run.StartedAt} {
 		if t, err := time.Parse(time.RFC3339, v); err == nil {
-			return t, true
+			return t
 		}
 	}
-	return time.Time{}, false
-}
-
-// inheritLegacyRunKeys places records with no recoverable clock where the
-// prior status had them: each borrows the clock of the nearest earlier
-// (newer) prior record that has one — or, at the head, the nearest later one —
-// and the prior-index tie-break keeps it beside that neighbor. No start time
-// is invented; the borrowed clock is never persisted.
-func inheritLegacyRunKeys(entries []cronRunEntry) {
-	byIdx := map[int]*cronRunEntry{}
-	maxIdx := -1
-	for i := range entries {
-		if entries[i].priorIdx >= 0 {
-			byIdx[entries[i].priorIdx] = &entries[i]
-			maxIdx = max(maxIdx, entries[i].priorIdx)
-		}
-	}
-	for i := range entries {
-		e := &entries[i]
-		if e.known {
-			continue
-		}
-		found := false
-		for idx := e.priorIdx - 1; idx >= 0 && !found; idx-- {
-			if n, ok := byIdx[idx]; ok && n.known {
-				e.key, found = n.key, true
-			}
-		}
-		for idx := e.priorIdx + 1; idx <= maxIdx && !found; idx++ {
-			if n, ok := byIdx[idx]; ok && n.known {
-				e.key, found = n.key, true
-			}
-		}
-	}
+	return time.Time{}
 }
 
 // jobStartKey orders runs by when they started, falling back to creation time for
@@ -7635,12 +7545,10 @@ func pinCronPodAgainstScaleDown(tpl *corev1.PodTemplateSpec) {
 	metav1.SetMetaDataAnnotation(&tpl.ObjectMeta, safeToEvictAnnotation, "false")
 }
 
-// isManualRunJob reports whether jobName is the manual run for runAt, under its
-// name or the name the previous release gave it (w4/m322): a run triggered,
-// started or canceled while a deploy rolled must be recognized as the same run
-// by every check that settles, pauses for, cancels or preempts it.
+// isManualRunJob reports whether jobName is the manual run for runAt: every
+// check that settles, pauses for, cancels or preempts it reads the run by it.
 func isManualRunJob(appName, runAt, jobName string) bool {
-	return runAt != "" && (jobName == appv1alpha1.ManualCronRunJobName(appName, runAt) || jobName == appv1alpha1.LegacyManualCronRunJobName(appName, runAt))
+	return runAt != "" && jobName == appv1alpha1.ManualCronRunJobName(appName, runAt)
 }
 
 // reconcileOpenSandbox runs the revision as an OpenSandbox sandbox (host runtime).
@@ -9060,11 +8968,7 @@ func (r *AppReconciler) settlePriorRelease(ctx context.Context, app *appv1alpha1
 // guards against re-creating the Job after its TTL reap.
 func (r *AppReconciler) reconcilePreDeploy(ctx context.Context, app *appv1alpha1.App, image string, port int) (ctrl.Result, bool, error) {
 	command := app.PreDeployStepCommand()
-	// carried: the release has no command of its own, but an older operator
-	// recorded the initial hook as its step. That step is watched to its end
-	// and never started again (legacyHookStep).
-	carried := legacyHookStep(app)
-	if (command == "" && !carried) || canceledOverServed(app) {
+	if command == "" || canceledOverServed(app) {
 		return ctrl.Result{}, false, nil
 	}
 	gen := releaseGeneration(app)
@@ -9115,21 +9019,6 @@ func (r *AppReconciler) reconcilePreDeploy(ctx context.Context, app *appv1alpha1
 			return ctrl.Result{}, true, err
 		}
 		return r.failPreDeploy(ctx, app, endedStep(step, preDeployNotStarted(ctx, app, err), time.Now()))
-	}
-
-	if carried {
-		job := &batchv1.Job{}
-		err := r.Get(ctx, client.ObjectKey{Namespace: ns, Name: recordedJob}, job)
-		if apierrors.IsNotFound(err) {
-			// Reaped before anyone read its end: nothing gates this release,
-			// and the hook, still owed, runs once the release is live.
-			app.Status.PreDeploy = nil
-			return ctrl.Result{}, false, nil
-		}
-		if err != nil {
-			return ctrl.Result{}, true, err
-		}
-		return r.settlePreDeployJob(ctx, app, job, step)
 	}
 
 	if firstForGen {
@@ -9246,12 +9135,6 @@ func (r *AppReconciler) settlePreDeployJob(ctx context.Context, app *appv1alpha1
 			return r.failPreDeploy(ctx, app, &ended)
 		}
 		app.Status.PreDeploy = &ended
-		if ranHookAsStep(app, job) {
-			// An older operator ran the hook as this step: its one success
-			// completes the hook, so no second run starts once the release
-			// is live (w33/m435).
-			app.Status.InitialDeployHookCompleted = true
-		}
 		r.updateStatusRetrying(ctx, app, "predeploy-succeeded")
 		logf.FromContext(ctx).Info("pre-deploy succeeded", "name", app.Name, "job", job.Name)
 		return ctrl.Result{}, false, nil // proceed to the rollout
@@ -9442,9 +9325,8 @@ func preDeployNotStarted(ctx context.Context, app *appv1alpha1.App, err error) s
 // against the served image — as a Job for the served generation, since the gen-2
 // verdict never matches it — and held the service in Deploying until it finished.
 func hasPreDeployStep(app *appv1alpha1.App) bool {
-	// Both selections are empty for a type that rolls no Deployment.
-	owed := strings.TrimSpace(app.PreDeployStepCommand()) != "" || legacyHookStep(app)
-	return owed && !canceledOverServed(app)
+	// The selection is empty for a type that rolls no Deployment.
+	return strings.TrimSpace(app.PreDeployStepCommand()) != "" && !canceledOverServed(app)
 }
 
 // preDeployLaunch is the Command or the Args that start a pre-deploy plane
@@ -9539,11 +9421,11 @@ func (r *AppReconciler) holdRegistryWait(ctx context.Context, app *appv1alpha1.A
 //
 // A static site holds only its routing (holdPendingStaticArtifact).
 //
-// held=false keeps the pass on its halt: the opensandbox runtime, no serving prior release, or a build failure recorded
-// only in the legacy Ready marker, which a held pass's status write would
-// erase. A background worker is held too (w1/m158): only its replicas move.
+// held=false keeps the pass on its halt: the opensandbox runtime, or no serving
+// prior release. A background worker is held too (w1/m158): only its replicas
+// move.
 func (r *AppReconciler) holdServingRelease(ctx context.Context, app *appv1alpha1.App, buildHalt ctrl.Result, open bool) (bool, ctrl.Result, error) {
-	if r.Mode != ModeKubernetes || legacyReadyBuildVerdict(app) {
+	if r.Mode != ModeKubernetes {
 		return false, ctrl.Result{}, nil
 	}
 	if app.Spec.Type == appv1alpha1.TypeCronJob {

@@ -18,7 +18,6 @@ package controller
 
 import (
 	"context"
-	"encoding/json"
 	"maps"
 	"os"
 	"slices"
@@ -43,7 +42,6 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
-	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 	"sigs.k8s.io/controller-runtime/pkg/event"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 	sigsyaml "sigs.k8s.io/yaml"
@@ -317,16 +315,6 @@ func edgeCachedApp(mutate ...func(*appv1alpha1.App)) *appv1alpha1.App {
 	}}, mutate...)...)
 }
 
-// storedSidecarDeployment is what an operator before w3/m489 stored for app:
-// the edge-cache sidecar after the app container, reading its control file
-// (w3/m486), or, when controlled is false, the shape from before it, which
-// carries the App's purge stamp on the template instead.
-func storedSidecarDeployment(app *appv1alpha1.App, p deploymentParams, controlled bool) *appsv1.Deployment {
-	dep := project(app, p)
-	withStoredEdgeCacheSidecar(&dep.Spec.Template, app, p.port, controlled)
-	return dep
-}
-
 // storedEdgeCacheSidecar is the sidecar container operators from w5/m151 to
 // w3/m486 projected in front of port, before its control file.
 func storedEdgeCacheSidecar(profile string, port int) corev1.Container {
@@ -368,77 +356,6 @@ func withStoredEdgeCacheSidecar(tmpl *corev1.PodTemplateSpec, app *appv1alpha1.A
 	}
 	tmpl.Spec.Containers = append(tmpl.Spec.Containers, sidecar)
 	applyPodSpecServerDefaults(&tmpl.Spec)
-}
-
-// The operator release that moves caching to the tier rolls no caching
-// service (DoD: the upgrade rolls no tenant template): a template stored with
-// the sidecar, in either shape, keeps it, its volume and its purge stamp, as
-// stored, through the upgrade, a new helper image, a purge, a switch and
-// caching turned off, all of which the tier handles now. The next change for
-// another reason (a deploy, a restart) drops all three.
-func TestAnUpgradeKeepsAStoredEdgeCacheSidecarUntilTheTemplateChanges(t *testing.T) {
-	stamped := func(a *appv1alpha1.App) {
-		a.Annotations = map[string]string{appv1alpha1.CachePurgedAtAnnotation: "2026-11-01T00:00:00Z"}
-	}
-	for name, tc := range map[string]struct {
-		app        *appv1alpha1.App
-		controlled bool
-	}{
-		"a controlled sidecar (w3/m486)":    {edgeCachedApp(), true},
-		"a sidecar from before its control": {edgeCachedApp(), false},
-		"a stamped sidecar from before it":  {edgeCachedApp(stamped), false},
-	} {
-		t.Run(name, func(t *testing.T) {
-			stored := storedSidecarDeployment(tc.app, execParams(), tc.controlled)
-			for change, mutate := range map[string]func(*appv1alpha1.App, *deploymentParams){
-				"the upgrade":    func(*appv1alpha1.App, *deploymentParams) {},
-				"a helper image": func(_ *appv1alpha1.App, p *deploymentParams) { p.healthProbeImage = "ghcr.io/bex-co/bex@sha256:2222" },
-				"a purge": func(a *appv1alpha1.App, _ *deploymentParams) {
-					stamped(a)
-					a.Annotations[appv1alpha1.CachePurgedAtAnnotation] = "2026-11-18T00:00:00Z"
-				},
-				"a switch":    func(a *appv1alpha1.App, _ *deploymentParams) { a.Spec.CacheProfile = appv1alpha1.CacheProfileAll },
-				"caching off": func(a *appv1alpha1.App, _ *deploymentParams) { a.Spec.CacheProfile = "" },
-				"a scale-out": func(_ *appv1alpha1.App, p *deploymentParams) { p.replicas = 4 },
-				"all of the above": func(a *appv1alpha1.App, p *deploymentParams) {
-					a.Spec.CacheProfile, p.healthProbeImage, p.replicas = appv1alpha1.CacheProfileAll, "ghcr.io/bex-co/bex@sha256:2222", 4
-				},
-			} {
-				app, p := tc.app.DeepCopy(), execParams()
-				mutate(app, &p)
-				next := stored.DeepCopy()
-				applyDeploymentSpec(next, app, p)
-				if diff := podTemplateDiff(stored.Spec.Template, next.Spec.Template); diff != "" {
-					t.Fatalf("%s rolled the service: %s", change, diff)
-				}
-			}
-			for change, mutate := range map[string]func(*appv1alpha1.App){
-				"a restart": func(a *appv1alpha1.App) { a.Spec.RestartedAt = "2026-11-18T00:00:00Z" },
-				"a deploy":  func(a *appv1alpha1.App) { a.Spec.Env = []appv1alpha1.EnvVar{{Name: "RELEASE", Value: "2"}} },
-			} {
-				app := tc.app.DeepCopy()
-				mutate(app)
-				next := stored.DeepCopy()
-				applyDeploymentSpec(next, app, execParams())
-				if equalPodTemplate(next.Spec.Template, stored.Spec.Template) {
-					t.Fatalf("%s kept the stored template", change)
-				}
-				tmpl := next.Spec.Template
-				if edgeCacheSidecar(tmpl.Spec) != nil || len(tmpl.Spec.Containers) != 1 {
-					t.Fatalf("%s kept the sidecar: %v", change, tmpl.Spec.Containers)
-				}
-				if slices.ContainsFunc(tmpl.Spec.Volumes, func(v corev1.Volume) bool { return v.Name == edgeCacheControlVolumeName }) {
-					t.Fatalf("%s kept the sidecar's control volume", change)
-				}
-				if _, stamp := tmpl.Annotations[appv1alpha1.CachePurgedAtAnnotation]; stamp {
-					t.Fatalf("%s kept the purge stamp on the template", change)
-				}
-				if want := project(app, execParams()).Spec.Template; !equalPodTemplate(tmpl, want) {
-					t.Fatalf("%s did not roll onto the current shape: %s", change, podTemplateDiff(want, tmpl))
-				}
-			}
-		})
-	}
 }
 
 // podTemplateDiff names what moved between two pod templates in the terms an
@@ -1022,8 +939,8 @@ func tierPod(app *appv1alpha1.App, name string, mutate ...func(*corev1.Pod)) *co
 }
 
 // The live purge stamp, profile and deploy revision reach every running tier
-// pod, and nothing else: not a leaving pod, the service's own pods (a kept
-// sidecar receives no request), or another App's tier.
+// pod, and nothing else: not a leaving pod, the service's own pods, or another
+// App's tier.
 func TestAnnotateEdgeCacheTierPodsHandsTheProxiesThePurgeProfileAndRevision(t *testing.T) {
 	for name, tc := range map[string]struct {
 		app         *appv1alpha1.App
@@ -1041,7 +958,7 @@ func TestAnnotateEdgeCacheTierPodsHandsTheProxiesThePurgeProfileAndRevision(t *t
 		t.Run(name, func(t *testing.T) {
 			current := map[string]string{edgecache.ProfileAnnotation: tc.wantProfile, edgecache.PurgedAtAnnotation: "2026-11-18T10:00:00Z", edgecache.RevisionAnnotation: "rev-3"}
 			other := edgeCachedApp(func(a *appv1alpha1.App) { a.Name, a.Namespace = "other", "tea-a" })
-			own := storedSidecarDeployment(tc.app, execParams(), true).Spec.Template
+			own := project(tc.app, execParams()).Spec.Template
 			pods := []client.Object{
 				tierPod(tc.app, "fresh"),
 				tierPod(tc.app, "current", func(p *corev1.Pod) { p.Annotations = maps.Clone(current) }),
@@ -1128,92 +1045,5 @@ func TestAPurgeStampWakesTheReconciler(t *testing.T) {
 func TestTheProxyReadsTheAppsPurgeAnnotation(t *testing.T) {
 	if edgecache.PurgedAtAnnotation != appv1alpha1.CachePurgedAtAnnotation {
 		t.Fatalf("the proxy reads %q, the API stamps %q", edgecache.PurgedAtAnnotation, appv1alpha1.CachePurgedAtAnnotation)
-	}
-}
-
-// A release fingerprinted with the edge-cache profile in it, as operators
-// before w3/m486 stored every caching service's, is the same release today:
-// it is adopted, whether or not a profile was saved since, and through its
-// recorded spec while another setting waits for a deploy, so the upgrade opens
-// no release. A real difference is still one.
-func TestAReleaseFingerprintedWithItsCacheProfileIsAdopted(t *testing.T) {
-	spec := appv1alpha1.AppSpec{Image: "docker.io/example/web:v1", Tier: "pro", Port: 8080, CacheProfile: appv1alpha1.CacheProfileStatic}
-	legacy := releaseIdentityWith(spec, releaseIdentityVersion, appv1alpha1.CacheProfileStatic).release
-	if legacy == desiredAppReleaseIdentity(spec).release {
-		t.Fatal("the test needs a fingerprint the profile moved")
-	}
-	app := func(mutate func(*appv1alpha1.AppSpec)) *appv1alpha1.App {
-		a := &appv1alpha1.App{ObjectMeta: metav1.ObjectMeta{Name: "web", Namespace: "tea-a"}, Spec: spec}
-		mutate(&a.Spec)
-		a.Status.ReleaseGeneration, a.Status.ReleaseFingerprint = 3, legacy
-		return a
-	}
-	recorded, err := json.Marshal(spec)
-	if err != nil {
-		t.Fatal(err)
-	}
-	record := &corev1.Secret{
-		ObjectMeta: metav1.ObjectMeta{Name: appv1alpha1.ReleaseRecordName("web", 3), Namespace: "tea-a"},
-		Data:       map[string][]byte{appv1alpha1.ReleaseRecordAdoptedSpecKey: recorded},
-	}
-	for name, tc := range map[string]struct {
-		mutate  func(*appv1alpha1.AppSpec)
-		record  bool
-		adopted bool
-	}{
-		"the release as saved":                 {func(*appv1alpha1.AppSpec) {}, false, true},
-		"a profile saved since":                {func(s *appv1alpha1.AppSpec) { s.CacheProfile = appv1alpha1.CacheProfileAll }, false, true},
-		"caching turned off since":             {func(s *appv1alpha1.AppSpec) { s.CacheProfile = "" }, false, true},
-		"a held save, with the release record": {func(s *appv1alpha1.AppSpec) { s.HealthCheckPath = "/healthz" }, true, true},
-		"a held save, with no record":          {func(s *appv1alpha1.AppSpec) { s.HealthCheckPath = "/healthz" }, false, false},
-	} {
-		t.Run(name, func(t *testing.T) {
-			builder := fake.NewClientBuilder().WithScheme(wakeScheme())
-			if tc.record {
-				builder = builder.WithObjects(record.DeepCopy())
-			}
-			a := app(tc.mutate)
-			if err := (&AppReconciler{Client: builder.Build()}).adoptCacheProfileReleaseIdentity(t.Context(), a); err != nil {
-				t.Fatal(err)
-			}
-			want := legacy
-			if tc.adopted {
-				want = desiredAppReleaseIdentity(spec).release
-			}
-			if a.Status.ReleaseFingerprint != want {
-				t.Fatalf("fingerprint = %s, want %s", a.Status.ReleaseFingerprint, want)
-			}
-		})
-	}
-
-	// A held save keeps the fingerprint apart from the saved spec's until it
-	// deploys, so the record would be read on every pass: it is read once.
-	reads := 0
-	counted := fake.NewClientBuilder().WithScheme(wakeScheme()).WithObjects(record.DeepCopy()).WithInterceptorFuncs(interceptor.Funcs{
-		Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
-			reads++
-			return c.Get(ctx, key, obj, opts...)
-		},
-	}).Build()
-	held := app(func(s *appv1alpha1.AppSpec) { s.HealthCheckPath = "/healthz" })
-	r := &AppReconciler{Client: counted}
-	for range 3 {
-		if err := r.adoptCacheProfileReleaseIdentity(t.Context(), held); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if reads != 1 || held.Status.ReleaseFingerprint != desiredAppReleaseIdentity(spec).release {
-		t.Fatalf("record reads = %d, fingerprint adopted = %v; want one read and the adoption", reads, held.Status.ReleaseFingerprint == desiredAppReleaseIdentity(spec).release)
-	}
-
-	other := app(func(s *appv1alpha1.AppSpec) { s.Image = "docker.io/example/web:v2" })
-	if err := (&AppReconciler{Client: fake.NewClientBuilder().WithScheme(wakeScheme()).Build()}).adoptCacheProfileReleaseIdentity(t.Context(), other); err != nil {
-		t.Fatal(err)
-	}
-	if other.Status.ReleaseFingerprint != legacy {
-		t.Fatal("a new image was adopted into the running release")
-	}
-	if !recordedSettingsMatch(appv1alpha1.ReleaseRecordSpec{SettingsFingerprint: releaseIdentityWith(spec, releaseIdentityVersion, appv1alpha1.CacheProfileStatic).release}, app(func(s *appv1alpha1.AppSpec) { s.CacheProfile = appv1alpha1.CacheProfileAll }).Spec) {
-		t.Fatal("a release record from before w3/m486 reads as unsaved settings after a profile save")
 	}
 }

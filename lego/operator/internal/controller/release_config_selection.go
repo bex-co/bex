@@ -78,14 +78,15 @@ func (r *AppReconciler) readRuntimeConfigRecord(ctx context.Context, app *appv1a
 	if err := json.Unmarshal(rec.Data[appv1alpha1.ReleaseRecordPodTemplateKey], &result.template); err != nil {
 		return nil, fmt.Errorf("decode release %d template: %w", generation, err)
 	}
-	if result.spec.Version == 0 {
-		result.adoptLegacySpec(app, generation)
-	}
 	result.storedAdopted = rec.Data[appv1alpha1.ReleaseRecordAdoptedSpecKey]
 	return result, nil
 }
 
-func (rec *runtimeConfigRecord) adoptLegacySpec(app *appv1alpha1.App, generation int64) {
+// specFromTemplate recovers the record's spec from the pod template generation
+// ran with: its variables, its Secret sources' names, its health check path and
+// a cron's command. liveConfigurationRecord reads it when the serving release's
+// record is missing, which recordReleasePodTemplate writes after the template.
+func (rec *runtimeConfigRecord) specFromTemplate(app *appv1alpha1.App, generation int64) {
 	if app.Spec.Type == appv1alpha1.TypeCronJob {
 		rec.spec.Command = new("")
 	}

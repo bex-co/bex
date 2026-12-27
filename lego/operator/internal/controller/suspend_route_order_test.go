@@ -140,7 +140,7 @@ func suspendStages() map[string]suspendStage {
 		},
 		"a failed build": func(t *testing.T, r *AppReconciler, cl client.Client, nn types.NamespacedName) {
 			releaseTwoFromSource(t, cl, nn)
-			storeReleaseTwoBuildFailure(t, cl, nn, appv1alpha1.ConditionBuild)
+			storeReleaseTwoBuildFailure(t, cl, nn)
 			reconcileTwice(t, r, nn)
 		},
 		"a rollout in progress": func(t *testing.T, r *AppReconciler, cl client.Client, nn types.NamespacedName) {

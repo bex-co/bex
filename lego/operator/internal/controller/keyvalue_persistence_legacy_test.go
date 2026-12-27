@@ -117,53 +117,6 @@ func TestPersistenceLegacyUnknownSourceDefersMutation(t *testing.T) {
 	}
 }
 
-func TestPersistenceUnchangedLegacyStoreDoesNotRoll(t *testing.T) {
-	for _, mode := range []string{"journal-snapshot", "snapshot", "off"} {
-		t.Run(mode, func(t *testing.T) {
-			kv := &appv1alpha1.KeyValue{ObjectMeta: metav1.ObjectMeta{Name: "fixture", Namespace: "test"}, Spec: appv1alpha1.KeyValueSpec{Plan: "starter", PersistenceMode: mode}}
-			plan, storage := resolveKVPlan(kv.Spec)
-			intent := keyValueIntentFor(kv, plan, storage, "", false, false)
-			intent.authSecretName = "fixture-auth"
-			intent.skipPersistenceInit = true // Build the real pre-migration shape, including Off without --dir.
-			sts := &appsv1.StatefulSet{}
-			applyKeyValueStatefulSet(sts, kv, intent)
-			sts.UID = "existing-sts"
-			sts.CreationTimestamp = metav1.Now()
-			delete(sts.Spec.Template.Annotations, keyValuePersistenceSourceAnnotation)
-			delete(sts.Spec.Template.Annotations, keyValuePersistenceTokenAnnotation)
-			sts.Spec.Template.Spec.InitContainers = nil
-			sts.Generation = 1
-			sts.Status = appsv1.StatefulSetStatus{ObservedGeneration: 1, CurrentRevision: "current", UpdateRevision: "current", CurrentReplicas: 1, UpdatedReplicas: 1, ReadyReplicas: 1, AvailableReplicas: 1}
-			before := sts.Spec.Template.DeepCopy()
-			intent.persistenceSource = mode
-			intent.skipPersistenceInit = legacyKeyValueWorkloadUnchanged(sts, kv, intent)
-			if !intent.skipPersistenceInit {
-				t.Fatal("unchanged legacy workload was not detected")
-			}
-			applyKeyValueStatefulSet(sts, kv, intent)
-			if !reflect.DeepEqual(&sts.Spec.Template, before) {
-				t.Fatal("operator upgrade changed unchanged legacy pod template")
-			}
-			// A policy change alone restarts nothing (w4/m330), so it installs no
-			// handoff either.
-			kv.Spec.MaxmemoryPolicy = "noeviction"
-			intent.skipPersistenceInit = legacyKeyValueWorkloadUnchanged(sts, kv, intent)
-			applyKeyValueStatefulSet(sts, kv, intent)
-			if !reflect.DeepEqual(&sts.Spec.Template, before) {
-				t.Fatal("a maxmemory policy change rolled the unchanged legacy pod template")
-			}
-			// A later real workload change (a password rotation) installs the
-			// migration in that same rollout.
-			intent.credentialRevision = "rotated"
-			intent.skipPersistenceInit = legacyKeyValueWorkloadUnchanged(sts, kv, intent)
-			applyKeyValueStatefulSet(sts, kv, intent)
-			if len(sts.Spec.Template.Spec.InitContainers) != 1 || sts.Spec.Template.Annotations[keyValuePersistenceSourceAnnotation] != mode {
-				t.Fatal("real workload change did not install handoff with frozen authority")
-			}
-		})
-	}
-}
-
 func TestPersistenceNewStorageBootstrapDoesNotTrustRetainedPVC(t *testing.T) {
 	for _, retained := range []bool{false, true} {
 		t.Run(map[bool]string{false: "new volume", true: "retained volume"}[retained], func(t *testing.T) {
@@ -201,89 +154,58 @@ func TestPersistenceNewStorageBootstrapDoesNotTrustRetainedPVC(t *testing.T) {
 	}
 }
 
-func TestPersistencePendingLegacyRolloutCannotSkipBootstrap(t *testing.T) {
-	kv := &appv1alpha1.KeyValue{ObjectMeta: metav1.ObjectMeta{Name: "fixture", Namespace: "test"}, Spec: appv1alpha1.KeyValueSpec{Plan: "starter", PersistenceMode: "journal-snapshot"}}
-	plan, storage := resolveKVPlan(kv.Spec)
-	intent := keyValueIntentFor(kv, plan, storage, "", false, false)
-	sts := &appsv1.StatefulSet{}
-	applyKeyValueStatefulSet(sts, kv, intent)
-	sts.UID = "existing-sts"
-	sts.CreationTimestamp = metav1.Now()
-	sts.Generation = 2
-	sts.Spec.Template.Spec.InitContainers = nil
-	delete(sts.Spec.Template.Annotations, keyValuePersistenceSourceAnnotation)
-	sts.Status = appsv1.StatefulSetStatus{ObservedGeneration: 2, CurrentRevision: "serving-snapshot", UpdateRevision: "requested-journal"}
-	if legacyKeyValueWorkloadUnchanged(sts, kv, intent) {
-		t.Fatal("pending journal template bypassed serving-source bootstrap")
-	}
-	sts.Status.CurrentRevision = sts.Status.UpdateRevision
-	sts.Status.ObservedGeneration = 1
-	if legacyKeyValueWorkloadUnchanged(sts, kv, intent) {
-		t.Fatal("unobserved template bypassed serving-source bootstrap")
-	}
-}
-
 func legacyPersistenceTestIntent(kv *appv1alpha1.KeyValue) keyValueIntent {
 	plan, storage := resolveKVPlan(kv.Spec)
 	return keyValueIntentFor(kv, plan, storage, "", false, false)
 }
 
 func TestPersistenceLegacySuspendedWithoutPodRequiresKnownSource(t *testing.T) {
-	for _, changed := range []bool{false, true} {
-		t.Run(map[bool]string{false: "unchanged remains suspended", true: "mode change cannot infer source"}[changed], func(t *testing.T) {
-			ctx := context.Background()
-			kv, _, _, c := persistenceLiveFixture(t)
-			kv.Spec.PersistenceMode = "snapshot"
-			kv.Spec.Suspended = true
-			if err := c.Update(ctx, kv); err != nil {
-				t.Fatal(err)
-			}
-			plan, storage := resolveKVPlan(kv.Spec)
-			intent := keyValueIntentFor(kv, plan, storage, "", false, false)
-			intent.skipPersistenceInit = true
-			sts := &appsv1.StatefulSet{ObjectMeta: metav1.ObjectMeta{Name: kv.Name, Namespace: kv.Namespace}}
-			applyKeyValueStatefulSet(sts, kv, intent)
-			sts.UID = "suspended-legacy"
-			sts.CreationTimestamp = metav1.Now()
-			sts.Generation = 2
-			sts.Status = appsv1.StatefulSetStatus{ObservedGeneration: 2, CurrentRevision: "converged", UpdateRevision: "converged"}
-			// The fake fixture pod must be absent. Zero replicas make revision convergence
-			// possible even when no process has ever served those desired startup flags.
-			existing := &corev1.Pod{}
-			if err := c.Get(ctx, client.ObjectKey{Namespace: kv.Namespace, Name: kv.Name + "-0"}, existing); err != nil {
-				t.Fatal(err)
-			}
-			if err := c.Delete(ctx, existing); err != nil {
-				t.Fatal(err)
-			}
-			if changed {
-				kv.Spec.PersistenceMode = "journal-snapshot"
-				kv.Generation++
-				if err := c.Update(ctx, kv); err != nil {
-					t.Fatal(err)
-				}
-			}
-			intent = keyValueIntentFor(kv, plan, storage, "", false, false)
-			before := sts.DeepCopy()
-			r := &KeyValueReconciler{Client: c}
-			_, stop, err := r.prepareKeyValuePersistenceWith(ctx, kv, sts, &corev1.Secret{}, &intent, func(context.Context, *corev1.Pod, *corev1.Secret) (bool, error) {
-				t.Fatal("suspended no-pod store reached engine")
-				return false, nil
-			})
-			if err != nil || stop != changed {
-				t.Fatalf("changed=%v stop=%v err=%v", changed, stop, err)
-			}
-			if !reflect.DeepEqual(sts.Spec, before.Spec) || intent.persistenceSource != "" {
-				t.Fatal("inferred persistence source from zero replicas")
-			}
-			if changed {
-				condition := meta.FindStatusCondition(kv.Status.Conditions, appv1alpha1.ConditionReady)
-				if condition == nil || condition.Reason != "PersistenceSourceUnknown" || condition.Status != metav1.ConditionFalse {
-					t.Fatalf("unknown source diagnostic=%+v", condition)
-				}
-			} else if !intent.skipPersistenceInit {
-				t.Fatal("unchanged suspended legacy store was scheduled for migration")
-			}
-		})
+	ctx := context.Background()
+	kv, _, _, c := persistenceLiveFixture(t)
+	kv.Spec.PersistenceMode = "snapshot"
+	kv.Spec.Suspended = true
+	if err := c.Update(ctx, kv); err != nil {
+		t.Fatal(err)
+	}
+	plan, storage := resolveKVPlan(kv.Spec)
+	intent := keyValueIntentFor(kv, plan, storage, "", false, false)
+	intent.skipPersistenceInit = true
+	sts := &appsv1.StatefulSet{ObjectMeta: metav1.ObjectMeta{Name: kv.Name, Namespace: kv.Namespace}}
+	applyKeyValueStatefulSet(sts, kv, intent)
+	sts.UID = "suspended-legacy"
+	sts.CreationTimestamp = metav1.Now()
+	sts.Generation = 2
+	sts.Status = appsv1.StatefulSetStatus{ObservedGeneration: 2, CurrentRevision: "converged", UpdateRevision: "converged"}
+	// The fake fixture pod must be absent. Zero replicas make revision convergence
+	// possible even when no process has ever served those desired startup flags.
+	existing := &corev1.Pod{}
+	if err := c.Get(ctx, client.ObjectKey{Namespace: kv.Namespace, Name: kv.Name + "-0"}, existing); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Delete(ctx, existing); err != nil {
+		t.Fatal(err)
+	}
+	// A mode change cannot infer the source.
+	kv.Spec.PersistenceMode = "journal-snapshot"
+	kv.Generation++
+	if err := c.Update(ctx, kv); err != nil {
+		t.Fatal(err)
+	}
+	intent = keyValueIntentFor(kv, plan, storage, "", false, false)
+	before := sts.DeepCopy()
+	r := &KeyValueReconciler{Client: c}
+	_, stop, err := r.prepareKeyValuePersistenceWith(ctx, kv, sts, &corev1.Secret{}, &intent, func(context.Context, *corev1.Pod, *corev1.Secret) (bool, error) {
+		t.Fatal("suspended no-pod store reached engine")
+		return false, nil
+	})
+	if err != nil || !stop {
+		t.Fatalf("stop=%v err=%v", stop, err)
+	}
+	if !reflect.DeepEqual(sts.Spec, before.Spec) || intent.persistenceSource != "" {
+		t.Fatal("inferred persistence source from zero replicas")
+	}
+	condition := meta.FindStatusCondition(kv.Status.Conditions, appv1alpha1.ConditionReady)
+	if condition == nil || condition.Reason != "PersistenceSourceUnknown" || condition.Status != metav1.ConditionFalse {
+		t.Fatalf("unknown source diagnostic=%+v", condition)
 	}
 }

@@ -144,35 +144,6 @@ func TestPrivateServiceHealthPathGetsTheTCPCheck(t *testing.T) {
 	}
 }
 
-// A private service projected before w8/406 keeps probing its path until its
-// template changes for another reason, so the upgrade rolls none; the next
-// roll gives it the TCP check.
-func TestPrivateServiceTCPCheckIsAdoptedOnTheNextRollNotOnUpgrade(t *testing.T) {
-	private := func(a *appv1alpha1.App) {
-		a.Spec.Type, a.Spec.Expose, a.Spec.HealthCheckPath = appv1alpha1.TypePrivateService, false, "/missing"
-	}
-	for name, p := range map[string]deploymentParams{"helper image": execParams(), "no helper image": probeParams()} {
-		app := httpHealthApp(private)
-		before := p
-		before.keptHealthPath = "/missing" // what an operator before w8/406 projected
-		legacy := project(app, before)
-		if path, _, ok := probeGET(appContainerOf(t, legacy).ReadinessProbe); !ok || path != "/missing" {
-			t.Fatalf("%s: the legacy template does not probe /missing", name)
-		}
-		upgraded := legacy.DeepCopy()
-		applyDeploymentSpec(upgraded, app, p)
-		if !equalPodTemplate(upgraded.Spec.Template, legacy.Spec.Template) {
-			t.Fatalf("%s: an operator upgrade rolled a private service", name)
-		}
-		restarted := httpHealthApp(private, func(a *appv1alpha1.App) { a.Spec.RestartedAt = "2026-11-22T00:00:00Z" })
-		next := legacy.DeepCopy()
-		applyDeploymentSpec(next, restarted, p)
-		if probe := appContainerOf(t, next).ReadinessProbe; probe.TCPSocket == nil {
-			t.Fatalf("%s: the next roll must adopt the TCP check; readiness %+v", name, probe.ProbeHandler)
-		}
-	}
-}
-
 // A running release keeps its kubelet HTTP probe, and the helper image it was
 // installed from, until its template changes for another reason: an operator
 // upgrade must not roll the fleet.
@@ -273,45 +244,6 @@ func TestHealthProbeInstallerStartsAtTheAppContainersCPU(t *testing.T) {
 		cpu := installer.Limits[corev1.ResourceCPU]
 		if start := time.Duration(float64(healthProbeInstallCPU) / cpu.AsApproximateFloat64()); start > healthProbeInstallBound {
 			t.Errorf("tier %q: at a %s CPU limit the installer takes %v, want at most %v: a disk service is down for it on every deploy", tier, cpu.String(), start.Round(10*time.Millisecond), healthProbeInstallBound)
-		}
-	}
-}
-
-// The upgrade that gives the installer the app container's CPU must not roll
-// every service that probes by exec at once, nor Recreate every disk service:
-// a template whose installer runs at 20m keeps it until the next roll.
-func TestHealthProbeInstallerCPUIsAdoptedOnTheNextRollNotOnUpgrade(t *testing.T) {
-	starter := func(a *appv1alpha1.App) { a.Spec.Tier = "starter" }
-	disk := func(a *appv1alpha1.App) {
-		a.Spec.Disk = &appv1alpha1.DiskSpec{Name: "data", MountPath: "/var/data", SizeGB: 1}
-	}
-	for name, mutate := range map[string][]func(*appv1alpha1.App){"web service": {starter}, "disk service": {starter, disk}} {
-		app := httpHealthApp(mutate...)
-		p := execParams()
-		stored := project(app, p)
-		legacy := corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("20m"), corev1.ResourceMemory: resource.MustParse("32Mi")}
-		stored.Spec.Template.Spec.InitContainers[0].Resources = corev1.ResourceRequirements{Requests: legacy, Limits: legacy}
-
-		upgraded := stored.DeepCopy()
-		applyDeploymentSpec(upgraded, app, p)
-		if !equalPodTemplate(upgraded.Spec.Template, stored.Spec.Template) {
-			t.Fatalf("%s: an operator upgrade changed an unchanged template (installer %v); that rolls every service at once",
-				name, upgraded.Spec.Template.Spec.InitContainers[0].Resources)
-		}
-
-		// A new operator image alone keeps both the image and the 20m.
-		newer := p
-		newer.healthProbeImage = "ghcr.io/bex-co/bex@sha256:2222"
-		again := stored.DeepCopy()
-		applyDeploymentSpec(again, app, newer)
-		if !equalPodTemplate(again.Spec.Template, stored.Spec.Template) {
-			t.Fatalf("%s: a new operator image rolled a template whose installer runs at 20m", name)
-		}
-
-		next := stored.DeepCopy()
-		applyDeploymentSpec(next, httpHealthApp(append(mutate, restartedAt("2026-11-23T00:00:00Z"))...), p)
-		if got, want := next.Spec.Template.Spec.InitContainers[0].Resources.Limits[corev1.ResourceCPU], resource.MustParse("500m"); got.Cmp(want) != 0 {
-			t.Errorf("%s: the next roll's installer cpu limit = %s, want the Starter instance's %s", name, got.String(), want.String())
 		}
 	}
 }

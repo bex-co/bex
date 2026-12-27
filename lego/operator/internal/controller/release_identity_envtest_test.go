@@ -171,11 +171,10 @@ var _ = Describe("Release identity operational reconciliation", func() {
 		Expect(ready.Reason).To(Equal("Deployed"))
 	})
 
-	// w4/m191: TCP and HTTP "/" are different releases. A legacy (release-v1)
-	// identity adopts without a rollout, then each switch — stamped the way
-	// bex-api's deploy verbs stamp it — rolls its own generation on the same
-	// image and keeps the previous release's record.
-	It("adopts a legacy identity in place and rolls each TCP <-> HTTP-root switch as its own release", func() {
+	// w4/m191: TCP and HTTP "/" are different releases. Each switch — stamped
+	// the way bex-api's deploy verbs stamp it — rolls its own generation on the
+	// same image and keeps the previous release's record.
+	It("rolls each TCP <-> HTTP-root switch as its own release", func() {
 		const image = "registry.example/qa:v1"
 		// Its own App: the sibling's finalizer can stay blocked on registry
 		// cleanup against the unreachable test registry.
@@ -227,19 +226,6 @@ var _ = Describe("Release identity operational reconciliation", func() {
 		Expect(app.Status.ActiveRevision).To(Equal("rev-1"))
 		Expect(appContainerProbe().TCPSocket).NotTo(BeNil())
 
-		// Upgrade: the served TCP release carries its release-v1 fingerprint,
-		// and an operational scale has since moved metadata.generation to 2.
-		app.Status.ReleaseFingerprint = legacyReleaseFingerprint(app.Spec)
-		Expect(k8sClient.Status().Update(ctx, app)).To(Succeed())
-		app = getApp()
-		app.Spec.Replicas = 2
-		Expect(k8sClient.Update(ctx, app)).To(Succeed())
-		before := getDeployment().Spec.Template.DeepCopy()
-		settle()
-		app = getApp()
-		Expect(&getDeployment().Spec.Template).To(Equal(before), "adoption must not roll the pods")
-		Expect(app.Status.ReleaseGeneration).To(Equal(int64(1)))
-		Expect(app.Status.ActiveRevision).To(Equal("rev-1"))
 		Expect(app.Status.ReleaseFingerprint).To(Equal(desiredAppReleaseIdentity(app.Spec).release))
 		artifact := app.Status.ArtifactFingerprint
 

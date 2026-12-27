@@ -21,6 +21,7 @@ import (
 	"errors"
 	"maps"
 	"strconv"
+	"strings"
 	"testing"
 
 	corev1 "k8s.io/api/core/v1"
@@ -198,7 +199,7 @@ func TestStaticSaveWaits(t *testing.T) {
 			a.Status.ActiveRevision, a.Status.Phase = "", appv1alpha1.PhaseBuilding
 		}, false},
 		{"a release-v1 fingerprint cannot be compared", func(a *appv1alpha1.App) {
-			a.Status.ReleaseFingerprint, a.Status.ReleaseSettingsFingerprint = legacyReleaseFingerprint(a.Spec), ""
+			a.Status.ReleaseFingerprint, a.Status.ReleaseSettingsFingerprint = "release-v1:"+strings.Repeat("0", 64), ""
 			a.Spec.PublishPath = "out2"
 		}, false},
 		{"a settings fingerprint of another identity version cannot be compared", func(a *appv1alpha1.App) {
