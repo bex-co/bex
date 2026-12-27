@@ -23,7 +23,9 @@
 #     them. Alpine's resolver takes that refusal of `db.<domain>` for the answer
 #     and never asks for `db`, the Compose service (w9-routine/173).
 #
-# A setting on the command line or in the daemon's configuration file wins.
+# A setting on the command line or in the daemon's configuration file wins. In
+# the agent image a registry mirror can also come from the user's own
+# ~/.config/docker/daemon.json.
 #
 # /var/lib/docker is a volume that starts empty after a resume, so the wrapper
 # puts back what the sandbox's saved image holds of it before the daemon starts
@@ -35,10 +37,10 @@ set -eu
 # The agent image runs as uid 10001; its helper starts this script again as
 # root (dockerd-root.c).
 helper=/usr/local/libexec/bex-dockerd-root
-as_root() { if [ "$(id -u)" != 0 ] && [ -x "$helper" ]; then exec "$helper" "$@"; fi; }
+needs_root() { [ "$(id -u)" != 0 ] && [ -x "$helper" ]; }
 restore=/opt/opensandbox/bex-docker-restore
 if [ "${1-}" = --bex-empty ]; then
-  as_root "$@"
+  ! needs_root || exec "$helper" "$@"
   [ -x "$restore" ] || { echo "dockerd: this sandbox has no Docker data of its own to give up" >&2; exit 1; }
   exec "$restore" --empty
 fi
@@ -64,7 +66,31 @@ if [ ! -x "$real" ]; then
 fi
 case " $* " in *" --help "* | *" -h "* | *" --version "* | *" -v "* | *" --validate "*) exec "$real" "$@" ;; esac
 
-as_root "$@"
+config=/etc/docker/daemon.json previous=
+for arg in "$@"; do
+  case "$previous" in --config-file) config="$arg" ;; esac
+  case "$arg" in --config-file=*) config="${arg#*=}" ;; esac
+  previous="$arg"
+done
+unset_in_config() { ! grep -qs "\"$1\"" "$config"; }
+
+# The agent image's user cannot write that file, so a registry mirror for a
+# session comes from the one Docker reads for a daemon without root, and nothing
+# else does (w9-routine/176): a data-root there would leave a save without
+# Docker's data. A file that cannot be read stops the start, as Docker's own does.
+if needs_root; then
+  own="${XDG_CONFIG_HOME:-${HOME-}/.config}/docker/daemon.json"
+  if [ -e "$own" ] && unset_in_config registry-mirrors; then
+    case " $* " in *" --registry-mirror "* | *" --registry-mirror="*) ;; *)
+      mirrors="$(jq -r '."registry-mirrors" // [] | .[]' "$own")" \
+        || { echo "dockerd: $own has no list of registry-mirrors that can be read" >&2; exit 1; }
+      jq -r 'keys[] | select(. != "registry-mirrors") | "dockerd: ignored \(.) in \(input_filename), where only registry-mirrors counts"' "$own" >&2
+      set -f
+      for mirror in $mirrors; do set -- "$@" "--registry-mirror=$mirror"; done
+    ;; esac
+  fi
+  exec "$helper" "$@"
+fi
 # The daemon has its own word for a user who is not root.
 [ "$(id -u)" = 0 ] || exec "$real" "$@"
 [ ! -x "$restore" ] || "$restore" || exit 1
@@ -100,13 +126,6 @@ else
   echo "dockerd: containers on a bridge network will have no way out and find no name, because this image has no iptables-legacy. Install it: apk add iptables-legacy, or apt-get install iptables" >&2
 fi
 
-config=/etc/docker/daemon.json previous=
-for arg in "$@"; do
-  case "$previous" in --config-file) config="$arg" ;; esac
-  case "$arg" in --config-file=*) config="${arg#*=}" ;; esac
-  previous="$arg"
-done
-unset_in_config() { ! grep -qs "\"$1\"" "$config"; }
 flags="$("$real" --help 2>&1 || true)"
 has_flag() { case "$flags" in *" $1 "*) ;; *) return 1 ;; esac; }
 if has_flag --feature && unset_in_config features; then set -- --feature containerd-snapshotter=false "$@"; fi

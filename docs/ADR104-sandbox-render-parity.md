@@ -471,6 +471,20 @@ No option is needed because the image carries a wrapper as `dockerd` (`lego/agen
 
 **An agent session's image** has Docker, Compose and Buildx installed, and the first `docker` command starts the daemon, for the session's own user and without `sudo` ([README](../lego/agent-image/README.md#docker-w9-routinem1116)). Devin's instructions assume a machine with Docker on it ([Template library](https://docs.devin.ai/onboard-devin/environment/templates), read 2026-12-25). A session that never uses Docker runs no daemon.
 
+**A registry mirror in an agent session (w9-routine/176, shipped 2026-12-27; it reaches sessions with the first agent image built after that).** Devin's Docker template writes `registry-mirrors` to `/etc/docker/daemon.json` with `sudo` in its maintenance step and restarts the service. A session has no `sudo`, so a setup step writes the file Docker itself reads for a daemon without root:
+
+```sh
+mkdir -p ~/.config/docker
+echo '{"registry-mirrors": ["https://mirror.example.com"]}' > ~/.config/docker/daemon.json
+```
+
+- **It holds for every later session of the repository,** because the file is in the repository's snapshot, or because the step runs again where there is none ([ADR111](ADR111-agent-repo-environment-snapshots.md) D4). `docker info` lists the mirror.
+- **Only `registry-mirrors` is taken from it.** The daemon's log names each other key as ignored. Some would break what the wrapper sets up: a `data-root` elsewhere, for example, would leave a save without Docker's data. `--registry-mirror` on `dockerd` wins over the file.
+- **The network setting must admit the mirror's host** (`bex agent env set --network-tier custom --custom-host mirror.example.com`, which replaces the list of hosts), over HTTPS on port 443. Where it does not, Docker pulls from Docker Hub, as it does for any mirror that does not answer.
+- **Not in the URL:** a user name or password. Docker refuses such a mirror, and Devin's page says the same of its own.
+- **Write it before the first `docker` command.** A daemon that already runs keeps the mirrors it started with, and the next session's daemon has the new ones.
+- **A file that is not valid stops the daemon,** as Docker's own does, and the `docker` command prints the reason.
+
 **A customer's own image with Docker in it** needs no option either, in a sandbox created since 2026-12-26 17:54Z. In one created before, its daemon needs the settings on the command line. As root, with `iptables` and `iproute2` installed:
 
 ```sh

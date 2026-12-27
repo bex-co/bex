@@ -147,7 +147,7 @@ function dockerLine(context: OverlayContext): string {
     context.networkTier === "full"
       ? " Images are pulled through the egress proxy; a container that needs the internet itself takes the same proxy: `docker run -e HTTPS_PROXY -e HTTP_PROXY`, or `docker build --build-arg HTTPS_PROXY --build-arg HTTP_PROXY`."
       : "";
-  return `- Docker works: \`docker\`, \`docker build\` and \`docker compose\` need no \`sudo\`, and the first command starts the daemon. Its images, containers and volumes are kept or lost with the rest of this sandbox's disk: a later turn that continues from this checkout has them, its containers stopped, and one that starts from a fresh checkout does not.${proxy}
+  return `- Docker works: \`docker\`, \`docker build\` and \`docker compose\` need no \`sudo\`, and the first command starts the daemon. A registry mirror goes in \`~/.config/docker/daemon.json\` as \`registry-mirrors\`, before that command. Docker's images, containers and volumes are kept or lost with the rest of this sandbox's disk: a later turn that continues from this checkout has them, its containers stopped, and one that starts from a fresh checkout does not.${proxy}
 `;
 }
 
