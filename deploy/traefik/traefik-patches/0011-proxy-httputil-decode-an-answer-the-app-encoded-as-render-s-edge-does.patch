@@ -1,0 +1,950 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Tian Pan <puncsky@gmail.com>
+Date: Sun, 27 Dec 2026 03:30:00 -0800
+Subject: [PATCH 11/11] proxy/httputil: decode an answer the app encoded as
+ Render's edge does
+
+Render's edge, Cloudflare, asks every app for "gzip, br", whatever the
+client named, and passes an answer the app encoded on as it came only
+when its coding is gzip or br and the client takes it. It decodes every
+other answer in a coding it knows: gzip or br to a client that does not
+take them, and deflate and zstd to every client, one that names them
+too, and gzips it again for a client that takes gzip. A HEAD's such
+answer loses its Content-Encoding and its length, and names gzip to a
+client that takes gzip. A coding it does not know (foo, identity)
+passes on as it came, and a body that does not decode from its first
+bytes passes on as the bytes it came with and their length, with no
+Content-Encoding, but a deflate one to a client that takes gzip, which
+passes on as it came (go-httpbin.onrender.com's /gzip, /deflate,
+/html and /response-headers and httpbin-1.onrender.com's /brotli,
+2026-12-27 10:36-10:42 UTC, bex w8-routine/540,
+docs/render-artifacts/edge-headers.md). bex's proxy decoded only the
+gzip Go's transport asked for itself, and passed every other coding on.
+
+The proxy now asks the app for gzip itself where the transport would
+(a request that names no encoding and no Range and is not a HEAD), so
+that the transport leaves the answer alone, and decodes an answer it
+marks (traefik-patches/0005) as Render's edge does, its decoder
+reading the body as the proxy copies it, so a stream reaches the client
+as it decodes. The mark keeps the app's coding, so an answer that no
+longer carries it reads as decoded. The compress middleware gzips such
+an answer at the statuses and types it gzips, but not one with no
+type, which Render's proxy does not type, and passes it on with no
+length; the typeWriter types none; and varyWriter gives a HEAD's the
+Content-Encoding: gzip a GET's would get. A partial answer passes on as
+it came. zstd's window is held to the 8 MiB of RFC 9659.
+---
+ pkg/middlewares/compress/compress.go     |   5 +
+ pkg/middlewares/compress/decoded_test.go | 135 ++++++++++++++
+ pkg/middlewares/compress/frame.go        |  15 +-
+ pkg/middlewares/compress/sniff.go        |   7 +-
+ pkg/middlewares/compress/status.go       |  26 ++-
+ pkg/middlewares/compress/vary.go         |  18 +-
+ pkg/proxy/httputil/edgedecode.go         | 241 +++++++++++++++++++++++++
+ pkg/proxy/httputil/edgedecode_test.go    | 292 +++++++++++++++++++++++++++++++
+ pkg/proxy/httputil/edgeencoded_test.go   |   2 +-
+ pkg/proxy/httputil/proxy.go              |  12 +-
+ 10 files changed, 738 insertions(+), 15 deletions(-)
+
+diff --git a/pkg/middlewares/compress/compress.go b/pkg/middlewares/compress/compress.go
+index b07ba2a..4ec8b32 100644
+--- a/pkg/middlewares/compress/compress.go
++++ b/pkg/middlewares/compress/compress.go
+@@ -142,6 +142,11 @@ func (c *compress) ServeHTTP(rw http.ResponseWriter, req *http.Request) {
+ 	rw = vw
+ 
+ 	if req.Method == http.MethodHead {
++		// bex: a HEAD's answer the proxy decoded names the gzip a GET's
++		// would get (w8-routine/540).
++		if acceptEncoding, ok := req.Header[acceptEncodingHeader]; ok {
++			vw.headGzip = c.getCompressionEncoding(acceptEncoding) == gzipName
++		}
+ 		c.next.ServeHTTP(rw, req)
+ 		return
+ 	}
+diff --git a/pkg/middlewares/compress/decoded_test.go b/pkg/middlewares/compress/decoded_test.go
+new file mode 100644
+index 0000000..bcccedb
+--- /dev/null
++++ b/pkg/middlewares/compress/decoded_test.go
+@@ -0,0 +1,135 @@
++package compress
++
++import (
++	"cmp"
++	"compress/gzip"
++	"io"
++	"net/http"
++	"net/http/httptest"
++	"strconv"
++	"strings"
++	"testing"
++
++	"github.com/stretchr/testify/assert"
++	"github.com/stretchr/testify/require"
++	"github.com/traefik/traefik/v3/pkg/testhelpers"
++)
++
++// TestAnswerTheProxyDecoded reads, as a client does, an answer the app
++// encoded that bex's proxy passed on as it came or decoded, as Render's edge
++// does (bex w8-routine/540, go-httpbin.onrender.com, 2026-12-27): one it
++// decoded is gzipped again for a client that takes gzip, at the statuses and
++// types the middleware gzips, and reaches the client with no length, as
++// Cloudflare sends what it decodes, and the bytes of a body that did not
++// decode keep their length when nothing encodes them again. A HEAD's answer
++// it decoded names the gzip a GET's would get, with no length, and one it
++// passed on keeps the app's coding and length. Every such answer keeps
++// Cloudflare's vary, and none is typed by its body.
++func TestAnswerTheProxyDecoded(t *testing.T) {
++	text := strings.Repeat(`{"probe": "bex decoded"}`+"\n", 20)
++	testCases := []struct {
++		desc, method, acceptEncoding string
++		contentType                  string
++		status                       int
++		// appEncoding is the Content-Encoding the proxy left, "" when it
++		// decoded the body; sized, whether it left the app's length.
++		appEncoding string
++		sized       bool
++		wantGzip    bool
++		wantFraming string
++	}{
++		{desc: "decoded, to gzip", acceptEncoding: "gzip, deflate", wantGzip: true, wantFraming: framedChunked},
++		{desc: "decoded, to no encoding", wantFraming: framedChunked},
++		{desc: "decoded, to br", acceptEncoding: "br", wantFraming: framedChunked},
++		{desc: "decoded, a 500 to gzip", acceptEncoding: "gzip", status: http.StatusInternalServerError, wantFraming: framedChunked},
++		{desc: "decoded, an image to gzip", acceptEncoding: "gzip", contentType: "image/png", wantFraming: framedChunked},
++		{desc: "decoded, no type, to gzip", acceptEncoding: "gzip", contentType: "-", wantFraming: framedChunked},
++		{desc: "did not decode, to gzip", acceptEncoding: "gzip", sized: true, wantGzip: true, wantFraming: framedChunked},
++		{desc: "did not decode, to no encoding", sized: true, wantFraming: framedLength},
++		{desc: "deflate passed on, to gzip", acceptEncoding: "gzip", appEncoding: "deflate", sized: true, wantFraming: framedLength},
++		{desc: "HEAD, decoded, to gzip", method: http.MethodHead, acceptEncoding: "gzip", wantGzip: true, wantFraming: framedNone},
++		{desc: "HEAD, decoded, to gzip at no weight", method: http.MethodHead, acceptEncoding: "gzip;q=0, deflate", wantFraming: framedNone},
++		{desc: "HEAD, decoded, to no encoding", method: http.MethodHead, wantFraming: framedNone},
++		{desc: "HEAD, decoded, to br", method: http.MethodHead, acceptEncoding: "br", wantFraming: framedNone},
++		{desc: "HEAD, decoded, an image to gzip", method: http.MethodHead, acceptEncoding: "gzip", contentType: "image/png", wantFraming: framedNone},
++		{desc: "HEAD, decoded, a 500 to gzip", method: http.MethodHead, acceptEncoding: "gzip", status: http.StatusInternalServerError, wantFraming: framedNone},
++		{desc: "HEAD, passed on, to gzip", method: http.MethodHead, acceptEncoding: "gzip", appEncoding: gzipName, sized: true, wantFraming: framedLength},
++	}
++	for _, test := range testCases {
++		t.Run(test.desc, func(t *testing.T) {
++			t.Parallel()
++
++			// As bex's proxy gives the app's deflate on (pkg/proxy/httputil,
++			// decodeEncoded): marked with the app's coding.
++			body := text
++			if test.appEncoding == gzipName {
++				body = gzipString(t, text)
++			}
++			next := http.HandlerFunc(func(rw http.ResponseWriter, _ *http.Request) {
++				h := rw.Header()
++				h[edgeEncodedKey] = []string{cmp.Or(test.appEncoding, "deflate")}
++				if test.contentType != "-" {
++					h.Set(contentType, cmp.Or(test.contentType, "application/json; charset=utf-8"))
++				}
++				if test.appEncoding != "" {
++					h.Set(contentEncoding, test.appEncoding)
++				}
++				if test.sized {
++					h.Set(contentLength, strconv.Itoa(len(body)))
++				}
++				rw.WriteHeader(cmp.Or(test.status, http.StatusOK))
++				_, _ = io.WriteString(rw, body)
++				if !test.sized {
++					// The proxy flushes what it decodes as it comes.
++					require.NoError(t, http.NewResponseController(rw).Flush())
++				}
++			})
++			edge := httptest.NewServer(frameEdge(t, next, func(*http.Request) bool { return false }))
++			t.Cleanup(edge.Close)
++
++			req := testhelpers.MustNewRequest(cmp.Or(test.method, http.MethodGet), edge.URL, nil)
++			if test.acceptEncoding != "" {
++				req.Header.Set(acceptEncoding, test.acceptEncoding)
++			}
++			rt := &http.Transport{DisableCompression: true}
++			t.Cleanup(rt.CloseIdleConnections)
++			resp, err := rt.RoundTrip(req)
++			require.NoError(t, err)
++
++			wantEncoding := test.appEncoding
++			if test.wantGzip {
++				wantEncoding = gzipName
++			}
++			assert.Equal(t, wantEncoding, resp.Header.Get(contentEncoding))
++			if test.contentType == "-" {
++				assert.Empty(t, resp.Header.Get(contentType), "typed by its body")
++			}
++			if test.method != http.MethodHead {
++				assert.Equal(t, []string{cloudflareVary}, resp.Header.Values(vary))
++			} else {
++				assert.Empty(t, resp.Header.Values(vary))
++			}
++			if test.wantGzip && test.method != http.MethodHead {
++				zr, err := gzip.NewReader(resp.Body)
++				require.NoError(t, err)
++				got, err := io.ReadAll(zr)
++				require.NoError(t, err)
++				assert.Equal(t, text, string(got))
++				require.NoError(t, resp.Body.Close())
++				assert.Equal(t, []string{"chunked"}, resp.TransferEncoding)
++				return
++			}
++			assert.Equal(t, test.wantFraming, framing(t, resp))
++		})
++	}
++}
++
++func gzipString(t *testing.T, s string) string {
++	t.Helper()
++	var b strings.Builder
++	zw := gzip.NewWriter(&b)
++	_, err := io.WriteString(zw, s)
++	require.NoError(t, err)
++	require.NoError(t, zw.Close())
++	return b.String()
++}
+diff --git a/pkg/middlewares/compress/frame.go b/pkg/middlewares/compress/frame.go
+index 38faa7e..29bf691 100644
+--- a/pkg/middlewares/compress/frame.go
++++ b/pkg/middlewares/compress/frame.go
+@@ -24,7 +24,9 @@ import (
+ // header is about to be written: it leaves the length out of an answer whose
+ // Vary it gives Accept-Encoding when the client does not take Brotli, and
+ // out of one the app sent with none, so that Go's server writes no length of
+-// its own. A partial answer (Content-Range) keeps its length. A suspended
++// its own, and out of an answer the app encoded that the gzip handler
++// encoded again once the proxy had decoded it (bex w8-routine/540). A
++// partial answer (Content-Range) keeps its length. A suspended
+ // service's answer, which carries no Rndr-Id, as Render's carries none,
+ // keeps the activator's length, as Render's does.
+ 
+@@ -47,12 +49,21 @@ func (w *varyWriter) frame(h http.Header, code int, listed bool) {
+ 	// has a body, is not given the length of what it holds.
+ 	_, sized := h[contentLength]
+ 	unsized := !sized && !w.head && bodyAllowed(code) && h.Get(contentEncoding) == ""
+-	if decoded || unsized {
++	if decoded || unsized || recoded(h) {
+ 		// A key with no value: Go's server writes no length of its own.
+ 		h[contentLength] = nil
+ 	}
+ }
+ 
++// recoded reports whether an answer the app encoded, which the proxy marks
++// with the app's coding, carries the edge's own coding in its place: the
++// gzip the middleware gave the body the proxy decoded, which Render's edge
++// passes on with no length (bex w8-routine/540).
++func recoded(h http.Header) bool {
++	mark, coding := h[edgeEncodedKey], h.Get(contentEncoding)
++	return len(mark) > 0 && coding != "" && !strings.EqualFold(coding, mark[0])
++}
++
+ // bodyAllowed reports whether an answer with code may have a body.
+ func bodyAllowed(code int) bool {
+ 	return code != http.StatusNoContent && code != http.StatusNotModified && (code < 100 || code > 199)
+diff --git a/pkg/middlewares/compress/sniff.go b/pkg/middlewares/compress/sniff.go
+index ade05f4..f43c3b2 100644
+--- a/pkg/middlewares/compress/sniff.go
++++ b/pkg/middlewares/compress/sniff.go
+@@ -49,10 +49,13 @@ func typeAnswers(next http.Handler) http.Handler {
+ }
+ 
+ // sniffed reports whether Go's server types an answer with code and the
+-// header as it stands by its body.
++// header as it stands by its body. An answer the app encoded, which the
++// proxy marks, reaches Render's proxy with its Content-Encoding, which Go's
++// server does not type, whether or not bex's proxy has decoded it since
++// (bex w8-routine/540).
+ func (w *typeWriter) sniffed(code int) bool {
+ 	h := w.Header()
+-	return bodyAllowed(code) && len(h[contentType]) == 0 &&
++	return bodyAllowed(code) && len(h[contentType]) == 0 && len(h[edgeEncodedKey]) == 0 &&
+ 		h.Get(contentEncoding) == "" && h.Get("Transfer-Encoding") == ""
+ }
+ 
+diff --git a/pkg/middlewares/compress/status.go b/pkg/middlewares/compress/status.go
+index 462c6e7..df2aece 100644
+--- a/pkg/middlewares/compress/status.go
++++ b/pkg/middlewares/compress/status.go
+@@ -49,24 +49,36 @@ func gzippedStatus(code int) bool {
+ 	return code == http.StatusOK || code == http.StatusForbidden || code == http.StatusNotFound
+ }
+ 
++// decide marks an answer with code that Render's edge does not gzip, once.
++// Nor does it gzip an answer the app encoded and the proxy decoded that has
++// no type: Render's proxy types no encoded body, and Cloudflare gzips by the
++// type (bex w8-routine/540), where the gzip handler would sniff it.
++func (w *gzipStatusWriter) decide(code int) {
++	if w.decided {
++		return
++	}
++	w.decided = true
++	h := w.Header()
++	if !gzippedStatus(code) || len(h[edgeEncodedKey]) > 0 && len(h[contentType]) == 0 {
++		h[gzhttp.HeaderNoCompression] = []string{"1"}
++	}
++}
++
+ func (w *gzipStatusWriter) WriteHeader(code int) {
+ 	// An interim answer goes out as it is, before the final one.
+-	if !w.decided && (code < 100 || code > 199) {
+-		w.decided = true
+-		if !gzippedStatus(code) {
+-			w.Header()[gzhttp.HeaderNoCompression] = []string{"1"}
+-		}
++	if code < 100 || code > 199 {
++		w.decide(code)
+ 	}
+ 	w.ResponseWriter.WriteHeader(code)
+ }
+ 
+ func (w *gzipStatusWriter) Write(p []byte) (int, error) {
+-	w.decided = true
++	w.decide(http.StatusOK)
+ 	return w.ResponseWriter.Write(p)
+ }
+ 
+ func (w *gzipStatusWriter) FlushError() error {
+-	w.decided = true
++	w.decide(http.StatusOK)
+ 	return http.NewResponseController(w.ResponseWriter).Flush()
+ }
+ 
+diff --git a/pkg/middlewares/compress/vary.go b/pkg/middlewares/compress/vary.go
+index 1f2bc8f..68d9bd1 100644
+--- a/pkg/middlewares/compress/vary.go
++++ b/pkg/middlewares/compress/vary.go
+@@ -49,7 +49,10 @@ type varyWriter struct {
+ 	// handlerVary is where the encoding handler's value sits in Vary, -1
+ 	// when no handler took the request.
+ 	handlerVary int
+-	once        sync.Once
++	// headGzip is whether the request is a HEAD whose client the
++	// middleware would gzip a GET's answer for (bex w8-routine/540).
++	headGzip bool
++	once     sync.Once
+ }
+ 
+ const (
+@@ -98,6 +101,12 @@ func (w *varyWriter) vary(code int) {
+ 				values = append(values, cloudflareVary)
+ 			}
+ 		}
++		// bex (w8-routine/540): Cloudflare names the gzip it would give
++		// the body of a HEAD's answer it decodes, the proxy having taken
++		// the app's coding out, to a client that takes gzip.
++		if w.headGzip && h.Get(contentEncoding) == "" && gzippedStatus(code) && w.typeCompressed(h) {
++			h.Set(contentEncoding, gzipName)
++		}
+ 	} else if w.varies(h) {
+ 		listed = true
+ 		values = append(values, acceptEncoding)
+@@ -114,6 +123,13 @@ func (w *varyWriter) vary(code int) {
+ 	h[vary] = values
+ }
+ 
++// typeCompressed reports whether the answer has a type the middleware
++// compresses.
++func (w *varyWriter) typeCompressed(h http.Header) bool {
++	mediaType, _, err := mime.ParseMediaType(h.Get(contentType))
++	return err == nil && w.compressible(mediaType)
++}
++
+ // varies reports whether the answer's Vary lists Accept-Encoding.
+ func (w *varyWriter) varies(h http.Header) bool {
+ 	mediaType, _, err := mime.ParseMediaType(h.Get(contentType))
+diff --git a/pkg/proxy/httputil/edgedecode.go b/pkg/proxy/httputil/edgedecode.go
+new file mode 100644
+index 0000000..6b39074
+--- /dev/null
++++ b/pkg/proxy/httputil/edgedecode.go
+@@ -0,0 +1,241 @@
++package httputil
++
++import (
++	"bufio"
++	"bytes"
++	"context"
++	"errors"
++	"io"
++	"net/http"
++	"net/http/httputil"
++	"net/textproto"
++	"strconv"
++	"strings"
++
++	"github.com/andybalholm/brotli"
++	"github.com/klauspost/compress/gzip"
++	"github.com/klauspost/compress/zlib"
++	"github.com/klauspost/compress/zstd"
++)
++
++// bex (w8-routine/540): Render's edge, Cloudflare, asks every app for
++// "gzip, br" whatever the client named, and passes an answer the app encoded
++// on as it came only when its coding is gzip or br and the client takes it.
++// It decodes every other such answer in a coding it knows: gzip or br to a
++// client that does not take them, and deflate and zstd to every client, one
++// that takes them too, gzipping it again for a client that takes gzip, as
++// bex's compress middleware does after the proxy. An answer in a coding it
++// does not know (foo, identity) passes on as it came. A HEAD's answer it
++// would decode loses its Content-Encoding and its length. A body that does
++// not decode from its first bytes passes on as the bytes it came with, its
++// Content-Encoding taken out and its length kept, but a deflate body to a
++// client that takes gzip, which passes on as it came
++// (go-httpbin.onrender.com's /gzip, /deflate and /response-headers and
++// httpbin-1.onrender.com's /brotli, 2026-12-27,
++// docs/render-artifacts/edge-headers.md § An answer the app encoded). A
++// partial answer, which no decoder can read alone, passes on as it came.
++//
++// decodeEncoded decodes the body of res, which the app sent in coding, as
++// Render's edge does for the request res answers, and takes its
++// Content-Encoding and its length out. The decoder reads the body as the
++// proxy copies it, so a stream the app flushes reaches the client as it
++// decodes.
++func decodeEncoded(res *http.Response, coding string) {
++	coding = strings.ToLower(textproto.TrimString(coding))
++	switch coding {
++	case "gzip", "br", "deflate", "zstd":
++	default:
++		return
++	}
++	if res.Request == nil || len(res.Header["Content-Encoding"]) != 1 ||
++		res.StatusCode == http.StatusPartialContent || len(res.Header["Content-Range"]) > 0 ||
++		res.StatusCode == http.StatusNoContent || res.StatusCode == http.StatusNotModified ||
++		res.StatusCode < http.StatusOK {
++		return
++	}
++	acceptEncoding := res.Request.Header.Values("Accept-Encoding")
++	if askedForGzip(res.Request) {
++		acceptEncoding = nil
++	}
++	if (coding == "gzip" || coding == "br") && takesCoding(acceptEncoding, coding) {
++		return
++	}
++	if res.Request.Method == http.MethodHead {
++		res.Header.Del("Content-Encoding")
++		res.Header.Del("Content-Length")
++		return
++	}
++
++	app, body := res.Body, bufio.NewReader(res.Body)
++	res.Body = &edgeBody{Reader: body, body: app}
++	if _, err := body.Peek(1); err != nil {
++		// An empty body, or one that failed: nothing to decode.
++		if errors.Is(err, io.EOF) {
++			res.Header.Del("Content-Encoding")
++		}
++		return
++	}
++	prefix, _ := body.Peek(body.Buffered())
++	complete := res.ContentLength >= 0 && int64(len(prefix)) >= res.ContentLength
++	if decodes, err := decodesFromStart(coding, prefix, complete); !decodes {
++		// A zstd frame wider than the edge decodes passes on as it came,
++		// for a client that decodes it itself.
++		if coding == "deflate" && takesCoding(acceptEncoding, "gzip") || errors.Is(err, zstd.ErrWindowSizeExceeded) {
++			return
++		}
++		res.Header.Del("Content-Encoding")
++		return
++	}
++	res.Header.Del("Content-Encoding")
++	res.Header.Del("Content-Length")
++	res.ContentLength = -1
++	res.Body = &edgeBody{Reader: &decoding{coding: coding, src: body}, body: app}
++}
++
++// askedGzipKey is the context key of an app's request for which the proxy
++// asked for gzip itself, the client having named no encoding.
++type askedGzipKey struct{}
++
++// askForGzip asks the app for gzip on a request that names no encoding, as
++// Go's transport would ask for it itself (a GET or POST with no Range), so
++// that the transport, which then leaves the answer alone, does not decode it
++// in its own way: decodeEncoded decodes it as Render's edge does, a body that
++// does not decode included.
++func askForGzip(pr *httputil.ProxyRequest) {
++	out := pr.Out
++	if out.Header.Get("Accept-Encoding") != "" || out.Header.Get("Range") != "" || out.Method == http.MethodHead {
++		return
++	}
++	out.Header.Set("Accept-Encoding", "gzip")
++	pr.Out = out.WithContext(context.WithValue(out.Context(), askedGzipKey{}, true))
++}
++
++// askedForGzip reports whether the proxy asked the app for gzip on req, for
++// a client that named no encoding.
++func askedForGzip(req *http.Request) bool {
++	asked, _ := req.Context().Value(askedGzipKey{}).(bool)
++	return asked
++}
++
++// newEdgeDecoder returns a reader of src decoded from coding. zstd's window
++// is held to the 8 MiB a client must support for HTTP (RFC 9659), as
++// browsers hold it, so that no app's frame makes the edge hold more.
++func newEdgeDecoder(coding string, src io.Reader) (io.ReadCloser, error) {
++	switch coding {
++	case "gzip":
++		gz, err := gzip.NewReader(src)
++		if err != nil {
++			return nil, err
++		}
++		return gz, nil
++	case "deflate":
++		return zlib.NewReader(src)
++	case "br":
++		return io.NopCloser(brotli.NewReader(src)), nil
++	default:
++		dec, err := zstd.NewReader(src, zstd.WithDecoderConcurrency(1), zstd.WithDecoderMaxWindow(8<<20))
++		if err != nil {
++			return nil, err
++		}
++		return dec.IOReadCloser(), nil
++	}
++}
++
++// decodesFromStart reports whether prefix, the start of a body in coding
++// (complete when it is the whole body), decodes: it yields a byte, or ends
++// as the coding ends a body, or stops short of a body that goes on. When it
++// does not, err says why.
++func decodesFromStart(coding string, prefix []byte, complete bool) (bool, error) {
++	dec, err := newEdgeDecoder(coding, bytes.NewReader(prefix))
++	if err == nil {
++		var b [1]byte
++		var n int
++		for n == 0 && err == nil {
++			n, err = dec.Read(b[:])
++		}
++		_ = dec.Close()
++		if n > 0 || err == io.EOF {
++			return true, nil
++		}
++	}
++	return errors.Is(err, io.ErrUnexpectedEOF) && !complete, err
++}
++
++// decoding reads src decoded from coding, its decoder made at the first
++// read, so that the proxy waits for no more of the body than its first bytes
++// before the header goes out.
++type decoding struct {
++	coding string
++	src    io.Reader
++	dec    io.ReadCloser
++	err    error
++}
++
++func (d *decoding) Read(p []byte) (int, error) {
++	if d.dec == nil && d.err == nil {
++		d.dec, d.err = newEdgeDecoder(d.coding, d.src)
++	}
++	if d.err != nil {
++		return 0, d.err
++	}
++	return d.dec.Read(p)
++}
++
++func (d *decoding) Close() error {
++	if d.dec == nil {
++		return nil
++	}
++	return d.dec.Close()
++}
++
++// edgeBody is an answer's body as the edge reads it on, closed with the
++// app's.
++type edgeBody struct {
++	io.Reader
++	body io.Closer
++}
++
++func (b *edgeBody) Close() error {
++	if c, ok := b.Reader.(io.Closer); ok {
++		_ = c.Close()
++	}
++	return b.body.Close()
++}
++
++// takesCoding reports whether a request's Accept-Encoding values take
++// coding, as RFC 9110 reads them: named, in any case, with a weight above
++// zero, or, when not named, "*" with one.
++func takesCoding(values []string, coding string) bool {
++	named, takes, star := false, false, false
++	for _, v := range values {
++		for member := range strings.SplitSeq(v, ",") {
++			name, params, _ := strings.Cut(member, ";")
++			name = textproto.TrimString(name)
++			switch {
++			case strings.EqualFold(name, coding):
++				named = true
++				takes = takes || weighted(params)
++			case name == "*":
++				star = star || weighted(params)
++			}
++		}
++	}
++	if named {
++		return takes
++	}
++	return star
++}
++
++// weighted reports whether an Accept-Encoding member's parameters give it a
++// weight above zero: none, or a q that does not parse, gives it one.
++func weighted(params string) bool {
++	for param := range strings.SplitSeq(params, ";") {
++		name, value, ok := strings.Cut(param, "=")
++		if !ok || !strings.EqualFold(textproto.TrimString(name), "q") {
++			continue
++		}
++		q, err := strconv.ParseFloat(textproto.TrimString(value), 64)
++		return err != nil || q > 0
++	}
++	return true
++}
+diff --git a/pkg/proxy/httputil/edgedecode_test.go b/pkg/proxy/httputil/edgedecode_test.go
+new file mode 100644
+index 0000000..16c4d72
+--- /dev/null
++++ b/pkg/proxy/httputil/edgedecode_test.go
+@@ -0,0 +1,292 @@
++package httputil
++
++import (
++	"bufio"
++	"bytes"
++	"cmp"
++	"io"
++	"net/http"
++	"net/http/httptest"
++	"net/url"
++	"strconv"
++	"strings"
++	"testing"
++	"time"
++
++	"github.com/andybalholm/brotli"
++	"github.com/klauspost/compress/gzip"
++	"github.com/klauspost/compress/zlib"
++	"github.com/klauspost/compress/zstd"
++	"github.com/stretchr/testify/assert"
++	"github.com/stretchr/testify/require"
++)
++
++// edgeDecodeDoc is the answer TestProxyDecodesAsRenderEdge's app encodes.
++var edgeDecodeDoc = strings.Repeat(`{"probe": "bex decodes what Render's edge decodes"}`+"\n", 20)
++
++// encodeAs returns doc encoded in coding.
++func encodeAs(t *testing.T, coding, doc string) []byte {
++	t.Helper()
++	var buf bytes.Buffer
++	var w io.WriteCloser
++	switch coding {
++	case "gzip":
++		w = gzip.NewWriter(&buf)
++	case "deflate":
++		w = zlib.NewWriter(&buf)
++	case "br":
++		w = brotli.NewWriter(&buf)
++	case "zstd":
++		zw, err := zstd.NewWriter(&buf)
++		require.NoError(t, err)
++		w = zw
++	}
++	_, err := io.WriteString(w, doc)
++	require.NoError(t, err)
++	require.NoError(t, w.Close())
++	return buf.Bytes()
++}
++
++// TestProxyDecodesAsRenderEdge: the proxy passes an answer the app encoded
++// on as it came only when its coding is gzip or br and the request takes it,
++// and decodes it otherwise, deflate and zstd to every client, as Render's
++// edge does (bex w8-routine/540, go-httpbin.onrender.com and
++// httpbin-1.onrender.com, 2026-12-27): with no Content-Encoding and no
++// length, its mark kept. A HEAD's answer it would decode loses its
++// Content-Encoding and its length. A coding it does not know, a list and a
++// partial answer pass on as they came. A body that does not decode passes on
++// as the bytes it came with and its length, with no Content-Encoding, but a
++// deflate one to a client that takes gzip, which passes on as it came.
++func TestProxyDecodesAsRenderEdge(t *testing.T) {
++	encoded := map[string][]byte{}
++	for _, coding := range []string{"gzip", "deflate", "br", "zstd"} {
++		encoded[coding] = encodeAs(t, coding, edgeDecodeDoc)
++	}
++	backend := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, req *http.Request) {
++		h := rw.Header()
++		h.Set("Content-Type", "application/json")
++		coding := strings.TrimPrefix(req.URL.Path, "/")
++		switch {
++		case req.URL.Path == "/fake":
++			// go-httpbin's /response-headers: the coding it names, and a
++			// body in none.
++			h.Set("Content-Encoding", req.URL.Query().Get("ce"))
++			_, _ = io.WriteString(rw, edgeDecodeDoc)
++		case req.URL.Path == "/list":
++			h.Set("Content-Encoding", "gzip, br")
++			_, _ = io.WriteString(rw, edgeDecodeDoc)
++		case req.URL.Path == "/partial":
++			h.Set("Content-Encoding", "deflate")
++			h.Set("Content-Range", "bytes 0-9/"+strconv.Itoa(len(encoded["deflate"])))
++			rw.WriteHeader(http.StatusPartialContent)
++			_, _ = rw.Write(encoded["deflate"][:10])
++		case req.URL.Path == "/wide-zstd":
++			// A frame whose window, 16 MiB, is wider than the 8 MiB the
++			// edge decodes: no content size, a window descriptor of
++			// exponent 14, and the body in one raw last block.
++			frame := []byte{0x28, 0xb5, 0x2f, 0xfd, 0x00, 14 << 3}
++			size := 1 | len(edgeDecodeDoc)<<3
++			frame = append(frame, byte(size), byte(size>>8), byte(size>>16))
++			frame = append(frame, edgeDecodeDoc...)
++			h.Set("Content-Encoding", "zstd")
++			_, _ = rw.Write(frame)
++		case req.URL.Path == "/empty":
++			h.Set("Content-Encoding", "gzip")
++			h.Set("Content-Length", "0")
++		case encoded[coding] != nil:
++			h.Set("Content-Encoding", coding)
++			h.Set("Content-Length", strconv.Itoa(len(encoded[coding])))
++			_, _ = rw.Write(encoded[coding])
++		default:
++			_, _ = io.WriteString(rw, edgeDecodeDoc)
++		}
++	}))
++	t.Cleanup(backend.Close)
++	backendURL, err := url.Parse(backend.URL)
++	require.NoError(t, err)
++	proxy := buildSingleHostProxy(backendURL, true, false, 0, http.DefaultTransport, newBufferPool())
++
++	const decoded, raw = "decoded", "raw"
++	testCases := []struct {
++		desc, method, path, acceptEncoding string
++		// wantEncoding is the Content-Encoding the answer reads, and
++		// wantBody "decoded" for the app's answer decoded, "raw" for its
++		// bytes as they came.
++		wantEncoding, wantBody string
++		wantLength             bool
++	}{
++		{desc: "deflate, to no encoding", path: "/deflate", wantBody: decoded},
++		{desc: "deflate, to gzip and deflate", path: "/deflate", acceptEncoding: "gzip, deflate", wantBody: decoded},
++		{desc: "deflate, to deflate", path: "/deflate", acceptEncoding: "deflate", wantBody: decoded},
++		{desc: "deflate, to a browser", path: "/deflate", acceptEncoding: "gzip, deflate, br, zstd", wantBody: decoded},
++		{desc: "zstd, to zstd", path: "/zstd", acceptEncoding: "zstd", wantBody: decoded},
++		{desc: "zstd, to no encoding", path: "/zstd", wantBody: decoded},
++		{desc: "br, to br", path: "/br", acceptEncoding: "br", wantEncoding: "br", wantBody: raw, wantLength: true},
++		{desc: "br, to a browser", path: "/br", acceptEncoding: "gzip, deflate, br, zstd", wantEncoding: "br", wantBody: raw, wantLength: true},
++		{desc: "br, to gzip", path: "/br", acceptEncoding: "gzip", wantBody: decoded},
++		{desc: "br, to no encoding", path: "/br", wantBody: decoded},
++		{desc: "br at no weight", path: "/br", acceptEncoding: "br;q=0, gzip", wantBody: decoded},
++		{desc: "gzip, to gzip", path: "/gzip", acceptEncoding: "gzip", wantEncoding: "gzip", wantBody: raw, wantLength: true},
++		{desc: "gzip, to GZIP", path: "/gzip", acceptEncoding: "GZIP", wantEncoding: "gzip", wantBody: raw, wantLength: true},
++		{desc: "gzip, to any coding", path: "/gzip", acceptEncoding: "*", wantEncoding: "gzip", wantBody: raw, wantLength: true},
++		{desc: "gzip, to deflate", path: "/gzip", acceptEncoding: "deflate", wantBody: decoded},
++		{desc: "gzip, to identity", path: "/gzip", acceptEncoding: "identity", wantBody: decoded},
++		{desc: "gzip at no weight", path: "/gzip", acceptEncoding: "gzip;q=0", wantBody: decoded},
++		{desc: "gzip at no weight beside any coding", path: "/gzip", acceptEncoding: "*, gzip; q=0.000", wantBody: decoded},
++		{desc: "HEAD of gzip, to no encoding", method: http.MethodHead, path: "/gzip"},
++		{desc: "HEAD of gzip, to gzip", method: http.MethodHead, path: "/gzip", acceptEncoding: "gzip", wantEncoding: "gzip", wantLength: true},
++		{desc: "HEAD of deflate, to gzip", method: http.MethodHead, path: "/deflate", acceptEncoding: "gzip"},
++		{desc: "deflate that does not decode, to no encoding", path: "/fake?ce=deflate", wantBody: raw, wantLength: true},
++		{desc: "deflate that does not decode, to deflate", path: "/fake?ce=deflate", acceptEncoding: "deflate", wantBody: raw, wantLength: true},
++		{desc: "deflate that does not decode, to gzip", path: "/fake?ce=deflate", acceptEncoding: "gzip", wantEncoding: "deflate", wantBody: raw, wantLength: true},
++		{desc: "deflate that does not decode, to a browser", path: "/fake?ce=deflate", acceptEncoding: "gzip, deflate, br, zstd", wantEncoding: "deflate", wantBody: raw, wantLength: true},
++		{desc: "gzip that does not decode, to no encoding", path: "/fake?ce=gzip", wantBody: raw, wantLength: true},
++		{desc: "gzip that does not decode, to deflate", path: "/fake?ce=gzip", acceptEncoding: "deflate", wantBody: raw, wantLength: true},
++		{desc: "br that does not decode, to gzip", path: "/fake?ce=br", acceptEncoding: "gzip", wantBody: raw, wantLength: true},
++		{desc: "zstd that does not decode, to no encoding", path: "/fake?ce=zstd", wantBody: raw, wantLength: true},
++		{desc: "zstd that does not decode, to gzip", path: "/fake?ce=zstd", acceptEncoding: "gzip", wantBody: raw, wantLength: true},
++		{desc: "a coding the edge does not know", path: "/fake?ce=foo", wantEncoding: "foo", wantBody: raw, wantLength: true},
++		{desc: "identity", path: "/fake?ce=identity", wantEncoding: "identity", wantBody: raw, wantLength: true},
++		{desc: "a list of codings", path: "/list", wantEncoding: "gzip, br", wantBody: raw, wantLength: true},
++		{desc: "a partial answer", path: "/partial", wantEncoding: "deflate", wantLength: true},
++		{desc: "an empty body", path: "/empty", wantLength: true},
++		{desc: "zstd wider than the edge decodes", path: "/wide-zstd", wantEncoding: "zstd", wantLength: true},
++	}
++	for _, test := range testCases {
++		t.Run(test.desc, func(t *testing.T) {
++			req := httptest.NewRequest(cmp.Or(test.method, http.MethodGet), "http://probe.onbex.co"+test.path, http.NoBody)
++			req.Header.Set("Accept-Encoding", test.acceptEncoding)
++			if test.acceptEncoding == "" {
++				req.Header.Del("Accept-Encoding")
++			}
++			rec := httptest.NewRecorder()
++			proxy.ServeHTTP(rec, req)
++
++			res := rec.Result()
++			assert.NotEmpty(t, res.Header[edgeEncodedKey], "the mark")
++			assert.Equal(t, test.wantEncoding, strings.Join(res.Header.Values("Content-Encoding"), ","))
++			_, sized := res.Header["Content-Length"]
++			assert.Equal(t, test.wantLength, sized, "Content-Length %q", res.Header.Get("Content-Length"))
++			switch test.wantBody {
++			case decoded:
++				assert.Equal(t, edgeDecodeDoc, rec.Body.String())
++			case raw:
++				if strings.HasPrefix(test.path, "/fake") || test.path == "/list" {
++					assert.Equal(t, edgeDecodeDoc, rec.Body.String())
++				} else {
++					assert.Equal(t, encodeAs(t, test.wantEncoding, edgeDecodeDoc), rec.Body.Bytes())
++				}
++			}
++		})
++	}
++}
++
++// TestProxyDecodesAStreamAsItComes: a stream the app encodes and flushes
++// reaches the client decoded as it comes, before the app has ended it.
++func TestProxyDecodesAStreamAsItComes(t *testing.T) {
++	next := make(chan struct{})
++	backend := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, req *http.Request) {
++		rw.Header().Set("Content-Type", "application/x-ndjson")
++		rw.Header().Set("Content-Encoding", "deflate")
++		zw := zlib.NewWriter(rw)
++		_, _ = io.WriteString(zw, "{\"event\": 1}\n")
++		_ = zw.Flush()
++		rw.(http.Flusher).Flush()
++		<-next
++		_, _ = io.WriteString(zw, "{\"event\": 2}\n")
++		_ = zw.Close()
++	}))
++	t.Cleanup(backend.Close)
++	backendURL, err := url.Parse(backend.URL)
++	require.NoError(t, err)
++	edge := httptest.NewServer(buildSingleHostProxy(backendURL, true, false, 100*time.Millisecond, http.DefaultTransport, newBufferPool()))
++	t.Cleanup(edge.Close)
++
++	req, err := http.NewRequest(http.MethodGet, edge.URL+"/stream", http.NoBody)
++	require.NoError(t, err)
++	res, err := (&http.Transport{DisableCompression: true}).RoundTrip(req)
++	require.NoError(t, err)
++	defer res.Body.Close()
++	assert.Empty(t, res.Header.Get("Content-Encoding"))
++
++	lines := bufio.NewReader(res.Body)
++	first := make(chan string, 1)
++	go func() {
++		line, _ := lines.ReadString('\n')
++		first <- line
++	}()
++	select {
++	case line := <-first:
++		assert.Equal(t, "{\"event\": 1}\n", line)
++	case <-time.After(5 * time.Second):
++		t.Fatal("the first event did not come before the app ended the stream")
++	}
++	close(next)
++	rest, err := io.ReadAll(lines)
++	require.NoError(t, err)
++	assert.Equal(t, "{\"event\": 2}\n", string(rest))
++}
++
++// TestTakesCoding reads Accept-Encoding as RFC 9110 does.
++func TestTakesCoding(t *testing.T) {
++	for _, test := range []struct {
++		values []string
++		coding string
++		want   bool
++	}{
++		{nil, "gzip", false},
++		{[]string{""}, "gzip", false},
++		{[]string{"gzip"}, "gzip", true},
++		{[]string{"x-gzip"}, "gzip", false},
++		{[]string{"deflate", "Gzip ;q=0.5"}, "gzip", true},
++		{[]string{"gzip;q=0"}, "gzip", false},
++		{[]string{"gzip; Q=0.0"}, "gzip", false},
++		{[]string{"gzip;level=1;q=0"}, "gzip", false},
++		{[]string{"gzip;q=x"}, "gzip", true},
++		{[]string{"*"}, "br", true},
++		{[]string{"*;q=0"}, "br", false},
++		{[]string{"*, br;q=0"}, "br", false},
++		{[]string{"br;q=0, *"}, "br", false},
++		{[]string{"gzip, deflate, br, zstd"}, "br", true},
++	} {
++		assert.Equal(t, test.want, takesCoding(test.values, test.coding), "%q takes %s", test.values, test.coding)
++	}
++}
++
++// TestProxyAsksForGzip: the app reads the Accept-Encoding it read when Go's
++// transport asked for gzip itself: gzip on a request that names no encoding
++// and no Range and is not a HEAD, which the proxy now asks for, and every
++// other as the client sent it. The proxy's own ask leaves the answer to
++// decodeEncoded, whose "gzip that does not decode, to no encoding" row of
++// TestProxyDecodesAsRenderEdge the transport's decoder fails.
++func TestProxyAsksForGzip(t *testing.T) {
++	backend := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, req *http.Request) {
++		rw.Header().Set("X-Asked", req.Header.Get("Accept-Encoding"))
++	}))
++	t.Cleanup(backend.Close)
++	backendURL, err := url.Parse(backend.URL)
++	require.NoError(t, err)
++	proxy := buildSingleHostProxy(backendURL, true, false, 0, http.DefaultTransport, newBufferPool())
++
++	for _, test := range []struct {
++		method, acceptEncoding, rangeHeader, want string
++	}{
++		{http.MethodGet, "", "", "gzip"},
++		{http.MethodPost, "", "", "gzip"},
++		{http.MethodHead, "", "", ""},
++		{http.MethodGet, "", "bytes=0-1", ""},
++		{http.MethodGet, "br", "", "br"},
++		{http.MethodGet, "identity", "", "identity"},
++	} {
++		req := httptest.NewRequest(test.method, "http://probe.onbex.co/", http.NoBody)
++		if test.acceptEncoding != "" {
++			req.Header.Set("Accept-Encoding", test.acceptEncoding)
++		}
++		if test.rangeHeader != "" {
++			req.Header.Set("Range", test.rangeHeader)
++		}
++		rec := httptest.NewRecorder()
++		proxy.ServeHTTP(rec, req)
++		assert.Equal(t, test.want, rec.Header().Get("X-Asked"), "%s, Accept-Encoding %q, Range %q", test.method, test.acceptEncoding, test.rangeHeader)
++	}
++}
+diff --git a/pkg/proxy/httputil/edgeencoded_test.go b/pkg/proxy/httputil/edgeencoded_test.go
+index aa5bce9..8ae4ceb 100644
+--- a/pkg/proxy/httputil/edgeencoded_test.go
++++ b/pkg/proxy/httputil/edgeencoded_test.go
+@@ -52,7 +52,7 @@ func TestProxyMarksAnAnswerTheAppEncoded(t *testing.T) {
+ 		{desc: "gzip, to a client that takes it", path: "/gzip", acceptEncoding: "gzip", wantMark: "gzip", wantEncoding: "gzip"},
+ 		{desc: "gzip, decoded for a client that names no encoding", path: "/gzip", wantMark: "gzip"},
+ 		{desc: "gzip the proxy asked for, decoded", path: "/negotiated", wantMark: "gzip"},
+-		{desc: "gzip, to a client that takes only Brotli", path: "/gzip", acceptEncoding: "br", wantMark: "gzip", wantEncoding: "gzip"},
++		{desc: "gzip, decoded for a client that takes only Brotli", path: "/gzip", acceptEncoding: "br", wantMark: "gzip"},
+ 		{desc: "identity", path: "/identity", acceptEncoding: "gzip", wantMark: "identity", wantEncoding: "identity"},
+ 		{desc: "no coding", path: "/plain", acceptEncoding: "gzip"},
+ 		{desc: "no coding, no Accept-Encoding", path: "/plain"},
+diff --git a/pkg/proxy/httputil/proxy.go b/pkg/proxy/httputil/proxy.go
+index 806d8d9..ff25c68 100644
+--- a/pkg/proxy/httputil/proxy.go
++++ b/pkg/proxy/httputil/proxy.go
+@@ -52,8 +52,11 @@ func ShouldNotAppendXFF(ctx context.Context) bool {
+ }
+ 
+ func buildSingleHostProxy(target *url.URL, passHostHeader bool, preservePath bool, flushInterval time.Duration, roundTripper http.RoundTripper, bufferPool httputil.BufferPool) http.Handler {
++	rewrite := rewriteRequestBuilder(target, passHostHeader, preservePath)
+ 	proxy := &httputil.ReverseProxy{
+-		Rewrite:       rewriteRequestBuilder(target, passHostHeader, preservePath),
++		// bex: the proxy asks the app for gzip where the transport would,
++		// and decodes what it gets itself (w8-routine/540).
++		Rewrite:       func(pr *httputil.ProxyRequest) { rewrite(pr); askForGzip(pr) },
+ 		Transport:     roundTripper,
+ 		FlushInterval: flushInterval,
+ 		BufferPool:    bufferPool,
+@@ -80,7 +83,9 @@ const edgeEncodedKey = "Edge Encoded"
+ // Content-Encoding, and one the transport decoded after it asked the app
+ // for gzip itself, for a request that named no encoding, as Render's edge,
+ // Cloudflare, asks every app for its encodings and decodes an answer for a
+-// client that does not take them.
++// client that does not take them. It decodes the others Render's edge
++// decodes (bex w8-routine/540, decodeEncoded); the mark keeps the app's
++// coding, so an answer that no longer carries it reads as decoded.
+ func markEncoded(res *http.Response) error {
+ 	coding := res.Header.Get("Content-Encoding")
+ 	if res.Uncompressed {
+@@ -89,6 +94,9 @@ func markEncoded(res *http.Response) error {
+ 	if coding != "" {
+ 		res.Header[edgeEncodedKey] = []string{coding}
+ 	}
++	if !res.Uncompressed && coding != "" {
++		decodeEncoded(res, coding)
++	}
+ 	return nil
+ }
+ 

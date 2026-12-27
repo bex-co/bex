@@ -62,10 +62,13 @@ const edgeMinGzipBytes = 48
 // answer of an edgeCompressedTypes type on with no length, chunked over
 // HTTP/1.1, to a client that does not take Brotli, as Render's edge does
 // once it decodes its proxy's Brotli, and an app's answer of no length on
-// chunked (deploy/traefik/traefik-patches/0008, w8-routine/531). Two
-// differences from Render remain, signed off by the user in ADR018: a
-// Cache-Control: no-transform response is still compressed, and a strong
-// ETag stays strong on the encoded body (w8/m83).
+// chunked (deploy/traefik/traefik-patches/0008, w8-routine/531), and gzips
+// again an answer the app encoded that bex's proxy decoded, as Render's edge
+// decodes an app's deflate and zstd for every client and its gzip and br
+// for a client that does not take them (deploy/traefik/traefik-patches/0011,
+// w8-routine/540). Two differences from Render remain, signed off by the
+// user in ADR018: a Cache-Control: no-transform response is still
+// compressed, and a strong ETag stays strong on the encoded body (w8/m83).
 func edgeCompressionMiddlewares(app *appv1alpha1.App) (names []string, specs []map[string]any) {
 	return []string{app.Name + "-compress"}, []map[string]any{
 		{"compress": map[string]any{"encodings": []any{"gzip"}, "includedContentTypes": edgeCompressedTypes,

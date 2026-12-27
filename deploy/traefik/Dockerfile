@@ -195,6 +195,15 @@
 # written and ends with the answer's header, so an answer that has started,
 # a stream and an upgraded connection keep no bound (w37/063).
 #
+# patches/0025-net-http-read-an-answer-the-edge-decoded-as-render-s-edge-writes-it.patch
+# reads an answer the app encoded as one Render's edge decodes once it no
+# longer carries the app's coding, the one traefik-patches/0005 marks it
+# with, as when traefik-patches/0011 has decoded it and the compress
+# middleware gzipped it again: Cloudflare's vary and Content-Encoding last,
+# and a HEAD's answer that names the edge's gzip in place of the app's
+# coding with that Content-Encoding after cf-cache-status, over HTTP/1.x and
+# HTTP/2 (w8-routine/540).
+#
 # traefik-patches/ holds bex's patches to Traefik's own source, for an answer
 # Traefik's handlers write, not Go's server:
 #
@@ -272,6 +281,18 @@
 # entrypoint serves until a scrape has read it, or 30 s, so what a
 # draining edge pod served is counted where a scrape reads it
 # (w37/m1149).
+#
+# traefik-patches/0011-proxy-httputil-decode-an-answer-the-app-encoded-as-render-s-edge-does.patch
+# has the proxy decode an answer the app encoded as Render's edge,
+# Cloudflare, does: gzip or br to a client that does not take them, and
+# deflate and zstd to every client, gzipped again by the compress middleware
+# for a client that takes gzip and passed on with no length, and a HEAD's
+# with no Content-Encoding and no length, or gzip to a client that takes it;
+# a coding Cloudflare does not know and a partial answer pass on as they
+# came, and a body that does not decode from its first bytes as the bytes it
+# came with, but a deflate one to a client that takes gzip as it came. The
+# proxy asks the app for gzip where Go's transport would, so the transport
+# decodes nothing itself (w8-routine/540).
 #
 # Each patch comes out once Go or Traefik lets a server give these answers
 # itself.

@@ -1,0 +1,302 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Tian Pan <puncsky@gmail.com>
+Date: Sun, 27 Dec 2026 03:30:00 -0800
+Subject: [PATCH 25/25] net/http: read an answer the edge decoded as Render's
+ edge writes it
+
+Render's edge, Cloudflare, decodes an app's deflate and zstd answer for
+every client and its gzip or br for a client that does not take it,
+gzipping it again for a client that takes gzip, and writes such an
+answer as one it decodes: its cf-cache-status among the app's fields
+over HTTP/1.1, then its own vary and Content-Encoding. A HEAD's answer
+it would decode for a client that takes gzip names that gzip after
+cf-cache-status, over HTTP/1.1 and HTTP/2 (go-httpbin.onrender.com's
+/deflate and HEAD /deflate, 2026-12-27 10:36-10:42 UTC, bex
+w8-routine/540). bex's proxy now decodes such an answer, keeping its
+mark (traefik-patches/0011), and the compress middleware gzips it
+again, so it carries a Content-Encoding that is not the app's, which
+EdgeTranscodes read as passed on as it came.
+
+EdgeTranscodes now reads an answer the app encoded as decoded when it
+no longer carries the app's coding, the mark's, rather than any, and
+EdgeRecodesHead reports a HEAD's answer that carries the edge's coding
+in place of the app's, which both servers write as one decoded with its
+cf-cache-status late, as HTTP/2 writes a GET's: writeEdgeHeader takes
+the late status, and writeResHeaders' edgeGET is edgeLateStatus.
+---
+ src/net/http/edgeorder.go                     |  7 +++---
+ src/net/http/edgeorder_test.go                | 34 +++++++++++++++++++++++++--
+ src/net/http/internal/http2/edgeorder.go      |  2 +-
+ src/net/http/internal/http2/edgeorder_test.go | 25 +++++++++++++++++++-
+ src/net/http/internal/http2/server.go         |  8 +++++--
+ src/net/http/internal/http2/write.go          |  8 ++++---
+ src/net/http/internal/httpcommon/edgeorder.go | 29 +++++++++++++++++++----
+ src/net/http/server.go                        |  6 ++++-
+ 8 files changed, 102 insertions(+), 17 deletions(-)
+
+diff --git a/src/net/http/edgeorder.go b/src/net/http/edgeorder.go
+index 8963d9bd..5dcdf766 100644
+--- a/src/net/http/edgeorder.go
++++ b/src/net/http/edgeorder.go
+@@ -16,9 +16,10 @@ import (
+ // writeEdgeHeader writes an HTTP/1.x answer's header fields, h less exclude
+ // and the fields the server adds (extra), in the order Render's hosts write
+ // them (httpcommon.EdgeOrder, bex w8-routine/526), transcoded if Render's
+-// edge would decode its body, or in the order its origin lists
++// edge would decode its body, with its cf-cache-status after the origin's
++// fields if lateStatus, or in the order its origin lists
+ // (httpcommon.EdgeOriginOrder, w8-routine/537), less the field that lists it.
+-func writeEdgeHeader(bw *bufio.Writer, h Header, exclude map[string]bool, extra extraHeader, transcoded bool) {
++func writeEdgeHeader(bw *bufio.Writer, h Header, exclude map[string]bool, extra extraHeader, transcoded, lateStatus bool) {
+ 	origin, originKey := httpcommon.EdgeOriginOrder(h)
+ 	fields := make([]httpcommon.EdgeField, 0, len(h)+3)
+ 	for k, vv := range h {
+@@ -46,7 +47,7 @@ func writeEdgeHeader(bw *bufio.Writer, h Header, exclude map[string]bool, extra
+ 			add(string(extraHeaderKeys[i]), v)
+ 		}
+ 	}
+-	for _, f := range httpcommon.EdgeOrder(fields, h[httpcommon.EdgeOrderKey], origin, transcoded, false) {
++	for _, f := range httpcommon.EdgeOrder(fields, h[httpcommon.EdgeOrderKey], origin, transcoded, lateStatus) {
+ 		// As Header.WriteSubset writes a field line.
+ 		for _, v := range f.Values {
+ 			bw.WriteString(f.Key)
+diff --git a/src/net/http/edgeorder_test.go b/src/net/http/edgeorder_test.go
+index 87ef9a31..347ece8e 100644
+--- a/src/net/http/edgeorder_test.go
++++ b/src/net/http/edgeorder_test.go
+@@ -34,7 +34,10 @@ import (
+ // Rndr-Id or an X-Render-Routing, reads its fields' names in lower case, as
+ // Render's proxy sends them, but for those Cloudflare spells itself, and a
+ // copy Cloudflare's cache holds its Cache-Control in lower case too (bex
+-// w8-routine/538).
++// w8-routine/538). An answer the app encoded that the edge decoded and
++// gzipped again reads as one Cloudflare decodes, its own Content-Encoding
++// last, and a HEAD's whose coding the edge named in its place reads that
++// Content-Encoding after cf-cache-status (bex w8-routine/540).
+ func TestEdgeWritesHeaderInCloudflaresOrder(t *testing.T) {
+ 	l := edgeReadListeners[0]
+ 	addr := edgeReadServer(t, l, HandlerFunc(func(w ResponseWriter, r *Request) {
+@@ -90,6 +93,17 @@ func TestEdgeWritesHeaderInCloudflaresOrder(t *testing.T) {
+ 			} else {
+ 				h["vary"] = []string{"accept-encoding"}
+ 			}
++		// go-httpbin's /deflate, which bex's proxy decoded and its compress
++		// middleware gzipped again, and a deflate body that did not decode,
++		// passed on as it came (bex w8-routine/540): marked with the app's
++		// coding, and with Cloudflare's vary but on a HEAD's.
++		case "/app-recoded", "/app-deflate":
++			h.Set("Content-Type", "application/json")
++			h["Edge Encoded"] = []string{"deflate"}
++			h.Set("Content-Encoding", map[string]string{"/app-recoded": "gzip", "/app-deflate": "deflate"}[r.URL.Path])
++			if r.Method != "HEAD" {
++				h["vary"] = []string{"accept-encoding"}
++			}
+ 		case "/204":
+ 			h.Set("Vary", "Accept-Encoding")
+ 			w.WriteHeader(StatusNoContent)
+@@ -204,6 +218,22 @@ func TestEdgeWritesHeaderInCloudflaresOrder(t *testing.T) {
+ 		// its own beside it.
+ 		{"an answer the app encoded, with its own Vary", "GET /app-gzip-vary HTTP/1.1\r\nAccept-Encoding: gzip",
+ 			slices.Concat([]string{"Date", "Content-Type", "Content-Length", "Connection"}, app("Content-Encoding"), sorted, []string{"vary", "vary", "x-render-origin-server", "x-zeta", "cf-cache-status", "CF-RAY"})},
++		// go-httpbin's /deflate, which Cloudflare decodes for every client
++		// and gzips again for one that takes gzip, as bex's edge has: its
++		// own Content-Encoding last, and its cf-cache-status among the
++		// app's fields (captured 2026-12-27, bex w8-routine/540).
++		{"an answer the app encoded, decoded and gzipped again", "GET /app-recoded HTTP/1.1\r\nAccept-Encoding: gzip, deflate",
++			slices.Concat([]string{"Date", "Content-Type", "Content-Length", "Connection"}, app("cf-cache-status"), sorted, []string{"x-render-origin-server", "x-zeta", "vary", "Content-Encoding", "CF-RAY"})},
++		// a deflate body that does not decode, which Cloudflare passes on
++		// as it came to a client that takes gzip.
++		{"an answer the app encoded in deflate, passed on", "GET /app-deflate HTTP/1.1\r\nAccept-Encoding: gzip",
++			slices.Concat([]string{"Date", "Content-Type", "Content-Length", "Connection"}, app("Content-Encoding"), sorted, []string{"x-render-origin-server", "x-zeta", "vary", "cf-cache-status", "CF-RAY"})},
++		// its HEAD: Cloudflare names the gzip it would give the body last,
++		// after cf-cache-status, and writes no vary of its own.
++		{"HEAD of an answer the app encoded, with the edge's coding", "HEAD /app-recoded HTTP/1.1\r\nAccept-Encoding: gzip",
++			slices.Concat([]string{"Date", "Content-Type", "Content-Length", "Connection"}, app(), sorted, []string{"x-render-origin-server", "x-zeta", "cf-cache-status", "Content-Encoding", "CF-RAY"})},
++		{"HEAD of an answer the app encoded, passed on", "HEAD /app-deflate HTTP/1.1\r\nAccept-Encoding: gzip, deflate",
++			slices.Concat([]string{"Date", "Content-Type", "Content-Length", "Connection"}, app("Content-Encoding"), sorted, []string{"x-render-origin-server", "x-zeta", "cf-cache-status", "CF-RAY"})},
+ 		{"HTTP/1.0", "GET /json HTTP/1.0",
+ 			slices.Concat([]string{"Date", "Content-Type", "Content-Length", "Connection"}, app("cf-cache-status"), sorted, []string{"vary", "x-render-origin-server", "x-zeta", "CF-RAY"})},
+ 		// Nothing to decode: HEAD, a 204, a type Render's proxy leaves as it is.
+@@ -280,7 +310,7 @@ func TestEdgeWritesHeaderInCloudflaresOrder(t *testing.T) {
+ 			strings.Contains(lower, "x-bex-edge-order") != slices.Contains(row.want, "x-bex-edge-order") {
+ 			t.Errorf("%s: %q: %q; want no line of the Handler's order or mark", row.what, row.request, answer)
+ 		}
+-		if strings.Contains(row.request, "/app-") {
++		if strings.Contains(row.request, "/app-") && !strings.HasPrefix(row.request, "HEAD") {
+ 			wantVary := "\r\nvary: accept-encoding\r\n"
+ 			if strings.Contains(row.request, "-vary") {
+ 				wantVary = "\r\nvary: Origin\r\nvary: accept-encoding\r\n"
+diff --git a/src/net/http/internal/http2/edgeorder.go b/src/net/http/internal/http2/edgeorder.go
+index 63379043..859241a1 100644
+--- a/src/net/http/internal/http2/edgeorder.go
++++ b/src/net/http/internal/http2/edgeorder.go
+@@ -38,7 +38,7 @@ func encodeEdgeHeaders(enc *hpack.Encoder, w *writeResHeaders) {
+ 	add("Date", w.date)
+ 	add("Content-Type", w.contentType)
+ 	add("Content-Length", w.contentLength)
+-	for _, f := range httpcommon.EdgeOrder(fields, w.h[httpcommon.EdgeOrderKey], origin, w.edgeTranscoded, w.edgeGET) {
++	for _, f := range httpcommon.EdgeOrder(fields, w.h[httpcommon.EdgeOrderKey], origin, w.edgeTranscoded, w.edgeLateStatus) {
+ 		k, _ := httpcommon.LowerHeader(f.Key)
+ 		isTE := k == "transfer-encoding"
+ 		for _, v := range f.Values {
+diff --git a/src/net/http/internal/http2/edgeorder_test.go b/src/net/http/internal/http2/edgeorder_test.go
+index 4183eee4..957e18dc 100644
+--- a/src/net/http/internal/http2/edgeorder_test.go
++++ b/src/net/http/internal/http2/edgeorder_test.go
+@@ -31,7 +31,10 @@ import (
+ // fields under the key "Edge Order" reads them in that order, as over
+ // HTTP/1.1, with no connection. So does one whose origin lists its order, in
+ // the field the Handler names under "Edge Origin Order", with no line of the
+-// list (bex w8-routine/537).
++// list (bex w8-routine/537). A HEAD's answer the app encoded whose coding
++// the edge named in place of the app's reads that content-encoding after
++// cf-cache-status, as a GET's answer Cloudflare decodes (bex
++// w8-routine/540).
+ func TestServerWritesHeaderInRenderOrder(t *testing.T) {
+ 	synctest.Test(t, testServerWritesHeaderInRenderOrder)
+ }
+@@ -71,6 +74,16 @@ func testServerWritesHeaderInRenderOrder(t *testing.T) {
+ 			if r.URL.Path == "/app-gzip" {
+ 				h.Set("Content-Encoding", "gzip")
+ 			}
++		// go-httpbin's /deflate, which bex's proxy decoded and its compress
++		// middleware gzipped again, and a deflate body passed on as it came
++		// (bex w8-routine/540).
++		case "/app-recoded", "/app-deflate":
++			h.Set("Content-Type", "application/json")
++			h["Edge Encoded"] = []string{"deflate"}
++			h.Set("Content-Encoding", map[string]string{"/app-recoded": "gzip", "/app-deflate": "deflate"}[r.URL.Path])
++			if r.Method != "HEAD" {
++				h["vary"] = []string{"accept-encoding"}
++			}
+ 		case "/204":
+ 			h.Set("Vary", "Accept-Encoding")
+ 			w.WriteHeader(http.StatusNoContent)
+@@ -177,6 +190,16 @@ func testServerWritesHeaderInRenderOrder(t *testing.T) {
+ 			slices.Concat(sized, app(), cookies, []string{"x-render-origin-server", "x-zeta", "cf-cache-status", "vary", "cf-ray"})},
+ 		{"a POST of an answer the app encoded, decoded", "POST", "/app-decoded", "",
+ 			slices.Concat(sized, app("cf-cache-status"), cookies, []string{"x-render-origin-server", "x-zeta", "vary", "cf-ray"})},
++		// go-httpbin's /deflate, decoded and gzipped again, as a GET's
++		// answer Cloudflare decodes, and its HEAD, whose content-encoding,
++		// Cloudflare's own, follows cf-cache-status too (captured with curl
++		// --http2 2026-12-27, bex w8-routine/540).
++		{"an answer the app encoded, decoded and gzipped again", "GET", "/app-recoded", "gzip",
++			slices.Concat(sized, app(), cookies, []string{"x-render-origin-server", "x-zeta", "cf-cache-status", "vary", "content-encoding", "cf-ray"})},
++		{"HEAD of an answer the app encoded, with the edge's coding", "HEAD", "/app-recoded", "gzip",
++			slices.Concat([]string{":status", "date", "content-type"}, app(), cookies, []string{"x-render-origin-server", "x-zeta", "cf-cache-status", "content-encoding", "cf-ray"})},
++		{"HEAD of an answer the app encoded, passed on", "HEAD", "/app-deflate", "gzip",
++			slices.Concat([]string{":status", "date", "content-type"}, app("content-encoding"), cookies, []string{"x-render-origin-server", "x-zeta", "cf-cache-status", "cf-ray"})},
+ 		// Render's own answer to a host no service owns.
+ 		{"an answer with no rndr-id", "GET", "/own/unknown-host", "",
+ 			[]string{":status", "date", "content-type", "content-length", "x-content-type-options", "x-render-routing", "cf-cache-status", "server", "cf-ray"}},
+diff --git a/src/net/http/internal/http2/server.go b/src/net/http/internal/http2/server.go
+index e82b7247..3c82680b 100644
+--- a/src/net/http/internal/http2/server.go
++++ b/src/net/http/internal/http2/server.go
+@@ -2638,6 +2638,10 @@ func (rws *responseWriterState) writeChunk(p []byte) (n int, err error) {
+ 		}
+ 
+ 		endStream := (rws.handlerDone && !rws.hasTrailers() && len(p) == 0) || isHeadResp
++		// bex: a HEAD's answer whose coding the edge named in place of the
++		// app's reads as one it decodes, its cf-cache-status late, as a
++		// GET's (w8-routine/540).
++		recodedHead := isHeadResp && httpcommon.EdgeRecodesHead(rws.snapHeader)
+ 		err = rws.conn.writeHeaders(rws.stream, &writeResHeaders{
+ 			streamID:      rws.stream.id,
+ 			httpResCode:   rws.status,
+@@ -2649,8 +2653,8 @@ func (rws *responseWriterState) writeChunk(p []byte) (n int, err error) {
+ 
+ 			// bex: in the order Render's hosts write it (w8-routine/536).
+ 			edgeOrder:      true,
+-			edgeTranscoded: httpcommon.EdgeTranscodes(rws.snapHeader, !isHeadResp && bodyAllowedForStatus(rws.status), rws.edgeTakesBrotli),
+-			edgeGET:        rws.req.Method == "GET",
++			edgeTranscoded: recodedHead || httpcommon.EdgeTranscodes(rws.snapHeader, !isHeadResp && bodyAllowedForStatus(rws.status), rws.edgeTakesBrotli),
++			edgeLateStatus: recodedHead || rws.req.Method == "GET",
+ 		})
+ 		if err != nil {
+ 			return 0, err
+diff --git a/src/net/http/internal/http2/write.go b/src/net/http/internal/http2/write.go
+index 823b2259..b3f2b1c0 100644
+--- a/src/net/http/internal/http2/write.go
++++ b/src/net/http/internal/http2/write.go
+@@ -199,9 +199,11 @@ type writeResHeaders struct {
+ 
+ 	// edgeOrder is whether the header is an answer's final one, which
+ 	// goes in the order Render's hosts write it, edgeTranscoded whether
+-	// Render's edge would decode its body, and edgeGET whether it answers
+-	// a GET (bex, w8-routine/536).
+-	edgeOrder, edgeTranscoded, edgeGET bool
++	// Render's edge would decode its body, and edgeLateStatus whether it
++	// writes the cf-cache-status of one it decodes after the origin's
++	// fields: a GET's, and a HEAD's whose coding it names itself (bex,
++	// w8-routine/536, w8-routine/540).
++	edgeOrder, edgeTranscoded, edgeLateStatus bool
+ }
+ 
+ func encKV(enc *hpack.Encoder, k, v string) {
+diff --git a/src/net/http/internal/httpcommon/edgeorder.go b/src/net/http/internal/httpcommon/edgeorder.go
+index 79427512..93d211c9 100644
+--- a/src/net/http/internal/httpcommon/edgeorder.go
++++ b/src/net/http/internal/httpcommon/edgeorder.go
+@@ -276,19 +276,40 @@ func edgeCompareFold(a, b string) int {
+ // decodes it for a client that does not take Brotli (takesBrotli), gzipping
+ // it again for one that takes gzip (bex w8-routine/526). An answer the app
+ // encoded (EdgeEncodedKey) Render's proxy passes on as it came, and
+-// Cloudflare decodes it for a client that does not take its coding, as bex's
+-// proxy decoded it when it asked the app for gzip itself, so it no longer
+-// carries a Content-Encoding (bex w8-routine/528).
++// Cloudflare decodes it for a client that does not take its coding, and a
++// deflate or zstd one for every client, as bex's proxy has decoded it, so it
++// no longer carries the app's Content-Encoding, the mark's: none, or the
++// gzip bex's edge gave it again (bex w8-routine/528, w8-routine/540).
+ func EdgeTranscodes(h map[string][]string, hasBody, takesBrotli bool) bool {
+ 	if !hasBody {
+ 		return false
+ 	}
+ 	if _, encoded := h[EdgeEncodedKey]; encoded {
+-		return textproto.MIMEHeader(h).Get("Content-Encoding") == ""
++		return !edgeCarriesAppCoding(h)
+ 	}
+ 	return !takesBrotli && httpguts.HeaderValuesContainsToken(h["Vary"], "accept-encoding")
+ }
+ 
++// EdgeRecodesHead reports whether h, an answer the app encoded that carries
++// no body, a HEAD's, carries a Content-Encoding bex's edge gave it in place
++// of the app's: the gzip Cloudflare names for the body it would decode and
++// gzip again, which it writes after cf-cache-status, as it writes the
++// Content-Encoding of a GET's answer it decodes over HTTP/2
++// (go-httpbin.onrender.com's HEAD /deflate to gzip, 2026-12-27, bex
++// w8-routine/540).
++func EdgeRecodesHead(h map[string][]string) bool {
++	_, encoded := h[EdgeEncodedKey]
++	return encoded && textproto.MIMEHeader(h).Get("Content-Encoding") != "" && !edgeCarriesAppCoding(h)
++}
++
++// edgeCarriesAppCoding reports whether h, an answer the app encoded, carries
++// the app's Content-Encoding still, the one bex's edge marks it with.
++func edgeCarriesAppCoding(h map[string][]string) bool {
++	coding := textproto.MIMEHeader(h).Get("Content-Encoding")
++	mark := h[EdgeEncodedKey]
++	return coding != "" && len(mark) > 0 && asciiEqualFold(coding, mark[0])
++}
++
+ // EdgeTakesBrotli reports whether a request's Accept-Encoding values name
+ // Brotli ("br") with a weight above zero, so that Render's edge passes on the
+ // Brotli body of its proxy as it came.
+diff --git a/src/net/http/server.go b/src/net/http/server.go
+index 0db40032..49d69936 100644
+--- a/src/net/http/server.go
++++ b/src/net/http/server.go
+@@ -1647,7 +1647,11 @@ func (cw *chunkWriter) writeHeader(p []byte) {
+ 
+ 	writeStatusLine(w.conn.bufw, code, w.statusBuf[:])
+ 	// bex: in the order Render's hosts write it (w8-routine/526).
+-	writeEdgeHeader(w.conn.bufw, cw.header, excludeHeader, setHeader, httpcommon.EdgeTranscodes(header, !isHEAD && bodyAllowedForStatus(code), w.edgeTakesBrotli))
++	// A HEAD's answer whose coding the edge named in place of the app's
++	// reads as one it decodes, its cf-cache-status late (w8-routine/540).
++	recodedHead := isHEAD && httpcommon.EdgeRecodesHead(header)
++	transcoded := httpcommon.EdgeTranscodes(header, !isHEAD && bodyAllowedForStatus(code), w.edgeTakesBrotli)
++	writeEdgeHeader(w.conn.bufw, cw.header, excludeHeader, setHeader, transcoded || recodedHead, recodedHead)
+ 	w.conn.bufw.Write(crlf)
+ }
+ 

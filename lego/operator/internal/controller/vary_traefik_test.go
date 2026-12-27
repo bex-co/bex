@@ -43,7 +43,9 @@ import (
 // gzip and to no other. An answer the app encoded carries Cloudflare's
 // accept-encoding in place of Render's proxy's, but a HEAD's none, and an
 // empty 204 of a listed type Render's proxy's Content-Encoding: br
-// (w8-routine/528), which bex.16 fails. Opt-in: needs Docker.
+// (w8-routine/528), which bex.16 fails. An app's gzip reaches a client
+// that does not take gzip decoded, its HEAD's with no Content-Encoding
+// (w8-routine/540), which bex.28 fails. Opt-in: needs Docker.
 func TestVaryOnTheDeployedTraefik(t *testing.T) {
 	if os.Getenv("BEX_TRAEFIK_INTEGRATION") == "" {
 		t.Skip("set BEX_TRAEFIK_INTEGRATION=1 to read the Vary of the deployed Traefik build's answers")
@@ -181,8 +183,9 @@ func varyProbeOrigin(text string) http.HandlerFunc {
 // A varyRow is a request of TestVaryOnTheDeployedTraefik and the Vary its
 // answer reads. gzipped: the edge gzips the answer to a GET or POST naming
 // gzip; appEncoded: the app gzips it whatever the request named, and the
-// edge decodes it for a GET that names no encoding, as Cloudflare does; br:
-// Render's proxy's Content-Encoding on a 204, whatever the request named.
+// edge decodes it for a request that does not take gzip, as Cloudflare
+// does; br: Render's proxy's Content-Encoding on a 204, whatever the request
+// named.
 type varyRow struct {
 	method, path            string
 	want                    []string
@@ -214,16 +217,12 @@ func (row varyRow) check(t *testing.T, rt http.RoundTripper, base, acceptEncodin
 	switch {
 	case row.br:
 		wantEncoding = "br"
-	case row.appEncoded && acceptEncoding != "":
+	case row.appEncoded && acceptEncoding == "gzip":
 		wantEncoding = "gzip"
 	case row.gzipped && acceptEncoding == "gzip":
 		wantEncoding = "gzip"
 	}
-	// A HEAD naming no encoding is not one the edge's forwarder asks the app
-	// to encode, so nothing is decoded: what the app encoded is left to
-	// w8-routine/540.
-	headOfAnEncoded := row.appEncoded && row.method == http.MethodHead && acceptEncoding == ""
-	if ce := resp.Header.Get("Content-Encoding"); ce != wantEncoding && !headOfAnEncoded {
+	if ce := resp.Header.Get("Content-Encoding"); ce != wantEncoding {
 		t.Errorf("%s %s, Accept-Encoding %q: Content-Encoding %q, want %q", row.method, row.path, acceptEncoding, ce, wantEncoding)
 	}
 	if row.appEncoded && wantEncoding == "" && row.method != http.MethodHead && string(body) != text {

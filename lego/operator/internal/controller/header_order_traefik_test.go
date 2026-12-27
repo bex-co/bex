@@ -19,6 +19,7 @@ package controller
 import (
 	"bytes"
 	"compress/gzip"
+	"compress/zlib"
 	"crypto/tls"
 	"io"
 	"net/http"
@@ -55,7 +56,11 @@ import (
 // (w8-routine/531), which bex.19 fails. An app's field names read in lower
 // case, whatever case the app wrote, but for those Cloudflare spells itself
 // (w8-routine/538), which bex.27 fails: every name read in Go's canonical
-// case. Opt-in: needs Docker.
+// case. An app's deflate, which Cloudflare decodes for every client and
+// gzips again for one that takes gzip, reads as an answer it decodes, its
+// own Content-Encoding last, and its HEAD with that Content-Encoding after
+// cf-cache-status (w8-routine/540), which bex.28 fails: the app's deflate
+// passed on. Opt-in: needs Docker.
 func TestHeaderOrderOnTheDeployedTraefik(t *testing.T) {
 	if os.Getenv("BEX_TRAEFIK_INTEGRATION") == "" {
 		t.Skip("set BEX_TRAEFIK_INTEGRATION=1 to read the header order of the deployed Traefik build's answers")
@@ -114,6 +119,19 @@ func TestHeaderOrderOnTheDeployedTraefik(t *testing.T) {
 			slices.Concat(chunked, acao, []string{"cf-cache-status", "rndr-id", "Server", "x-render-origin-server", "vary", "CF-RAY"})},
 		{"an app's gzip with its own Vary", tlsBase, request("GET /gzip-vary HTTP/1.1", "Accept-Encoding: gzip\r\n"),
 			slices.Concat(sized, acao, []string{"Content-Encoding", "rndr-id", "Server", "vary", "vary", "x-render-origin-server", "cf-cache-status", "CF-RAY"})},
+		// go-httpbin.onrender.com's /deflate and HEAD /gzip (w8-routine/540):
+		// decoded for every client, gzipped again for one that takes gzip,
+		// with Cloudflare's vary and Content-Encoding last; a HEAD's names
+		// that Content-Encoding after cf-cache-status, and none to a client
+		// that does not take gzip.
+		{"an app's deflate, gzipped again", tlsBase, request("GET /deflate HTTP/1.1", "Accept-Encoding: gzip, deflate\r\n"),
+			slices.Concat(chunked, acao, []string{"cf-cache-status", "rndr-id", "Server", "x-render-origin-server", "vary", "Content-Encoding", "CF-RAY"})},
+		{"an app's deflate, decoded", tlsBase, request("GET /deflate HTTP/1.1", "Accept-Encoding: deflate\r\n"),
+			slices.Concat(chunked, acao, []string{"cf-cache-status", "rndr-id", "Server", "x-render-origin-server", "vary", "CF-RAY"})},
+		{"HEAD of an app's deflate", tlsBase, request("HEAD /deflate HTTP/1.1", "Accept-Encoding: gzip\r\n"),
+			slices.Concat([]string{"Date", "Content-Type", "Connection"}, acao, []string{"rndr-id", "Server", "x-render-origin-server", "cf-cache-status", "Content-Encoding", "CF-RAY"})},
+		{"HEAD of an app's gzip, decoded", tlsBase, request("HEAD /gzip HTTP/1.1", ""),
+			slices.Concat([]string{"Date", "Content-Type", "Connection"}, acao, []string{"rndr-id", "Server", "x-render-origin-server", "cf-cache-status", "CF-RAY"})},
 		{"port 80's 301", base, request("GET /json HTTP/1.1", ""),
 			[]string{"Date", "Content-Type", "Content-Length", "Connection", "Location", "cf-cache-status", "Server", "CF-RAY"}},
 		{"port 80's 307", base, request("POST /json HTTP/1.1", "Content-Length: 0\r\n"),
@@ -218,6 +236,13 @@ func TestHTTP2HeaderOrderOnTheDeployedTraefik(t *testing.T) {
 			slices.Concat([]string{":status"}, typed, acao, []string{"cf-cache-status", "rndr-id", "server", "x-render-origin-server", "vary", "cf-ray"})},
 		{"an app's gzip with its own Vary", "GET", "/gzip-vary", []string{"accept-encoding", "gzip"},
 			slices.Concat([]string{":status"}, sized, acao, []string{"content-encoding", "rndr-id", "server", "vary", "vary", "x-render-origin-server", "cf-cache-status", "cf-ray"})},
+		// go-httpbin.onrender.com's /deflate and its HEAD (w8-routine/540):
+		// decoded and gzipped again, as an answer Cloudflare decodes, and the
+		// HEAD's content-encoding after cf-cache-status too.
+		{"an app's deflate, gzipped again", "GET", "/deflate", []string{"accept-encoding", "gzip"},
+			slices.Concat([]string{":status"}, typed, acao, []string{"rndr-id", "server", "x-render-origin-server", "cf-cache-status", "vary", "content-encoding", "cf-ray"})},
+		{"HEAD of an app's deflate", "HEAD", "/deflate", []string{"accept-encoding", "gzip"},
+			slices.Concat([]string{":status"}, typed, acao, []string{"rndr-id", "server", "x-render-origin-server", "cf-cache-status", "content-encoding", "cf-ray"})},
 		{"TRACE", "TRACE", "/", nil, front},
 		{"a path Cloudflare cannot parse", "GET", "/%zz", nil, front},
 		{"PURGE", "PURGE", "/", nil,
@@ -336,6 +361,14 @@ func runHeaderOrderEdge(t *testing.T, label string) (base, tlsBase string) {
 			gz := gzip.NewWriter(rw)
 			_, _ = io.WriteString(gz, text)
 			_ = gz.Close()
+			return
+		case "/deflate":
+			// go-httpbin's /deflate encodes whatever the request named.
+			h.Set("Content-Type", "application/json; charset=utf-8")
+			h.Set("Content-Encoding", "deflate")
+			zw := zlib.NewWriter(rw)
+			_, _ = io.WriteString(zw, text)
+			_ = zw.Close()
 			return
 		case "/204":
 			h.Set("Content-Type", "text/plain; charset=utf-8")
