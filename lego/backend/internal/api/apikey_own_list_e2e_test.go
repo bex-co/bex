@@ -232,10 +232,10 @@ func TestEveryRoleListsItsOwnAPIKeysE2E(t *testing.T) {
 			return fmt.Sprintf("%d %s", rec.Code, rec.Body)
 		},
 		"GraphQL edit": func(id core.Identity, owner, key string) string {
-			return fmt.Sprint(graphqlDo(t, srv, id, fmt.Sprintf(`mutation { updateApiKeyPermissions(id: %q, ownerId: %q, permissions: {grants: []}) { id } }`, key, owner)))
+			return fmt.Sprint(graphqlDo(t, srv, id, fmt.Sprintf(`mutation { updateApiKeyPermissions(id: %q%s, permissions: {grants: []}) { id } }`, key, gqlOwnerArg(owner))))
 		},
 		"GraphQL revoke": func(id core.Identity, owner, key string) string {
-			return fmt.Sprint(graphqlDo(t, srv, id, fmt.Sprintf(`mutation { revokeApiKey(id: %q, ownerId: %q) }`, key, owner)))
+			return fmt.Sprint(graphqlDo(t, srv, id, fmt.Sprintf(`mutation { revokeApiKey(id: %q%s) }`, key, gqlOwnerArg(owner))))
 		},
 		"MCP edit": func(id core.Identity, owner, key string) string {
 			args := map[string]any{"keyId": key, "permissions": map[string]any{"grants": []any{}}}
@@ -339,4 +339,13 @@ func TestEveryRoleListsItsOwnAPIKeysE2E(t *testing.T) {
 	if _, ok := keys.keys[keyOfSubject[viewer]]; !ok {
 		t.Error("removing the Billing member took the Viewer's key")
 	}
+}
+
+// gqlOwnerArg is a GraphQL call's ownerId argument naming owner, or none for
+// "": a blank ownerId is refused (w7/114), not read as one left out.
+func gqlOwnerArg(owner string) string {
+	if owner == "" {
+		return ""
+	}
+	return fmt.Sprintf(", ownerId: %q", owner)
 }
