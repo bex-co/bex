@@ -41,4 +41,4 @@ Total: **8 tasks, ~5h45m**.
 
 - **Shipped:** `2bc552ffcd` (the cx43 template and the repoint) and `c090a599fc` (the stopgaps leave the overlay; the validator keeps `bex-tenant-0` in `tenant-0` on one Primary IP).
 - **On production:** six cx43, all Ready, since 11:09Z; the stopgaps gone from the cluster and Hetzner; 18 servers, 128 shared vCPU, 32 Primary IPs. Hetzner refused about 30 cx43 creates during the roll, which went down-first and lost no tenant pod. w6/143's probe placed four 2-CPU instances on two nodes and is closed.
-- **Follow-up:** [w22/144](../../144.md). The two nodes the scheduler left empty keep the autoscaler's `scale-down-disabled` annotation until `tenant-headroom` keeps that room.
+- **Follow-up:** [w22/144](../144.md). The two nodes the scheduler left empty keep the autoscaler's `scale-down-disabled` annotation until `tenant-headroom` keeps that room.
