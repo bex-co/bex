@@ -214,7 +214,7 @@ func TestPublicGitProtocolVariants(t *testing.T) {
 }
 
 func TestPublicGitInputValidationAndPathCase(t *testing.T) {
-	for _, raw := range []string{"http://git.example/repo", "ssh://git.example/repo", "https://user:pass@git.example/repo", "https://git.example/repo?token=x", "https://git.example/repo?", "https://git.example/repo#ref", "https://127.0.0.1/repo", "https://10.0.0.1/repo", "https://169.254.169.254/repo", "https://[::1]/repo", "https://localhost/repo", "https://a.localhost/repo", "https://git.example:0/repo", "https://git.example:65536/repo", "https://git.example/repo/../other", "https://git.example/repo%2f", "https://git.example", "not a URL"} {
+	for _, raw := range []string{"http://git.example/repo", "ssh://git.example/repo", "https://user:pass@git.example/repo", "https://git.example/repo?token=x", "https://git.example/repo?", "https://git.example/repo#ref", "https://127.0.0.1/repo", "https://10.0.0.1/repo", "https://169.254.169.254/repo", "https://[::1]/repo", "https://localhost/repo", "https://a.localhost/repo", "https://127.1/repo", "https://2130706433/repo", "https://0177.0.0.1/repo", "https://git.internal/repo", "https://git/repo", "https://[fe80::1%25eth0]/repo", "https://git.example:0/repo", "https://git.example:65536/repo", "https://git.example/repo/../other", "https://git.example/repo%2f", "https://git.example", "not a URL"} {
 		t.Run(raw, func(t *testing.T) {
 			svc := &Service{publicGitHTTPClient: &http.Client{Transport: publicGitRoundTripFunc(func(*http.Request) (*http.Response, error) { t.Fatal("invalid URL reached transport"); return nil, nil })}}
 			if info, ok, err := svc.resolvePublicGitCommit(context.Background(), raw, "main"); err != nil || ok || info.Hash != "" {

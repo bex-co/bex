@@ -325,12 +325,19 @@ func connectionsOf(workspaceID string, accounts ...string) []store.GitConnection
 // anonymously at its own host, and is refused when no public Git is there.
 func TestOnlyAGitHubRepositoryURLIsReadThroughTheGitHubClient(t *testing.T) {
 	ctx := context.Background()
-	for repo, advertisement := range map[string]string{
-		"https://git.example/@github.com/org/repo": "https://git.example/@github.com/org/repo/info/refs?service=git-upload-pack",
-		"https://github.com:8443/org/repo":         "https://github.com:8443/org/repo/info/refs?service=git-upload-pack",
-		"https://github.com/a/b/org/repo":          "https://github.com/a/b/org/repo/info/refs?service=git-upload-pack",
-		"https://127.0.0.1/@github.com/a/b":        "", // no public address: never asked
+	for repo, advertisement := range map[string]struct {
+		asked   string
+		refused bool
+	}{
+		"https://git.example/@github.com/org/repo": {"https://git.example/@github.com/org/repo/info/refs?service=git-upload-pack", true},
+		"https://github.com:8443/org/repo":         {"https://github.com:8443/org/repo/info/refs?service=git-upload-pack", true},
+		"https://github.com/a/b/org/repo":          {"https://github.com/a/b/org/repo/info/refs?service=git-upload-pack", true},
+		// No public address: never asked, and refused outright rather than
+		// no opinion (TestValidateRepoRefusesNonPublicGitHost).
+		"https://127.0.0.1/@github.com/a/b": {"", true},
 	} {
+		wantRefused := advertisement.refused
+		advertisement := advertisement.asked
 		t.Run(repo, func(t *testing.T) {
 			fc := &fakeClient{token: "installation-token", repoOK: true, publicRepoOK: true, commit: Commit{SHA: testCommitB, Message: "GitHub's"}}
 			svc := newBlueprintSourceService(fc)
@@ -342,7 +349,7 @@ func TestOnlyAGitHubRepositoryURLIsReadThroughTheGitHubClient(t *testing.T) {
 			})}
 
 			branch, id, err := svc.DeployTokenSource().ValidateRepo(ctx, "ws-1", repo)
-			if refused := errors.Is(err, errNotPublicGit); branch != "" || id != 0 || refused != (advertisement != "") {
+			if refused := errors.Is(err, errNotPublicGit); branch != "" || id != 0 || refused != wantRefused {
 				t.Errorf("ValidateRepo = %q, %d, %v; want its own host's answer", branch, id, err)
 			}
 			if commit, ok, err := svc.DeployCommitSource().ResolveCommit(ctx, "ws-1", repo, "main"); ok || err != nil || commit.Hash != "" {

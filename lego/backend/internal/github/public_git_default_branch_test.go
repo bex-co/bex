@@ -147,7 +147,9 @@ func TestValidateRepoReadsAnotherGitHostAsPublicGit(t *testing.T) {
 
 // A github.com repository keeps its own API path (w8/m76, w4/105), in each form
 // githubOwnerRepo takes, and a URL the public Git reader cannot address has no
-// opinion: the advertisement is never fetched for either.
+// opinion: the advertisement is never fetched for either. A non-public host
+// is not in this list: it is refused outright, as
+// TestValidateRepoRefusesNonPublicGitHost pins.
 func TestValidateRepoPublicGitLeavesGitHubAlone(t *testing.T) {
 	svc := &Service{publicGitHTTPClient: &http.Client{Transport: publicGitRoundTripFunc(func(req *http.Request) (*http.Response, error) {
 		t.Errorf("public Git read of %s", req.URL)
@@ -158,12 +160,59 @@ func TestValidateRepoPublicGitLeavesGitHubAlone(t *testing.T) {
 		"https://GitHub.com/octo/app.git",
 		"git@github.com:octo/app.git",
 		"https://gitlab.example/group/repo?ref=main",
-		"https://localhost/group/repo",
-		"https://127.0.0.1/group/repo",
 	} {
 		if got, _, err := svc.DeployTokenSource().ValidateRepo(context.Background(), "default", repo); got != "" || err != nil {
 			t.Errorf("ValidateRepo(%s) with GitHub off = %q, %v; want no opinion", repo, got, err)
 		}
+	}
+}
+
+// A repository URL whose host is not public is refused outright, in every
+// spelling bex's own guards refuse, never skipped into no opinion: the
+// build plane clones the URL with a resolver that reads a legacy spelling
+// (127.1, 2130706433) straight back to its address, so admission cannot
+// depend on this process's resolver failing to read one the same way. No
+// advertisement is read for a refused host, whatever the answer would be.
+func TestValidateRepoRefusesNonPublicGitHost(t *testing.T) {
+	calls := 0
+	svc := &Service{publicGitHTTPClient: &http.Client{Transport: publicGitRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+		calls++
+		return gitResponse(http.StatusOK, gitAdvertisement(testCommitA+" HEAD\x00symref=HEAD:refs/heads/master\n")), nil
+	})}}
+	for _, repo := range []string{
+		"https://127.0.0.1/group/repo",
+		"https://10.0.0.1/group/repo",
+		"https://169.254.169.254/group/repo",
+		"https://[::1]/group/repo",
+		"https://[fe80::1%25eth0]/group/repo",
+		"https://localhost/group/repo",
+		"https://a.localhost/group/repo",
+		"https://127.1/group/repo",
+		"https://0177.0.0.1/group/repo",
+		"https://0x7f.0.0.1/group/repo",
+		"https://127.0x1/group/repo",
+		"https://2130706433/group/repo",
+		"https://0x7f000001/group/repo",
+		"https://2852039166/group/repo",
+		"https://134744072/group/repo", // a legacy spelling of a public IP is refused as a spelling, as ValidateImage refuses it
+		"https://git.internal/group/repo",
+		"https://git.local/group/repo",
+		"https://zot.bex-registry.svc/group/repo",
+		"https://git/group/repo",
+	} {
+		if got, _, err := svc.DeployTokenSource().ValidateRepo(context.Background(), "default", repo); got != "" || !errors.Is(err, errNotPublicGit) {
+			t.Errorf("ValidateRepo(%s) = %q, %v; want the public Git refusal", repo, got, err)
+		}
+	}
+	if calls != 0 {
+		t.Errorf("advertisement reads = %d, want 0 for refused hosts", calls)
+	}
+	// A public IP-literal Git host is still read as public Git.
+	svc2 := &Service{publicGitHTTPClient: &http.Client{Transport: publicGitRoundTripFunc(func(*http.Request) (*http.Response, error) {
+		return gitResponse(http.StatusOK, gitAdvertisement(testCommitA+" HEAD\x00symref=HEAD:refs/heads/master\n")), nil
+	})}}
+	if got, _, err := svc2.DeployTokenSource().ValidateRepo(context.Background(), "default", "https://8.8.8.8/group/repo"); got != "master" || err != nil {
+		t.Errorf("ValidateRepo(public IP host) = %q, %v; want master, no error", got, err)
 	}
 }
 

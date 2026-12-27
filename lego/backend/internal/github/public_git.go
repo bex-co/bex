@@ -118,12 +118,20 @@ var errNotPublicGit = fmt.Errorf("%w: repository is not accessible as public Git
 //   - An answer no clone gets past refuses the source before anything is
 //     written, as GitHub's does: 401, 403, 404 or 410, a host name that does
 //     not exist, or a 200 that is not Git. Private and missing answer alike.
+//   - A host that is not public refuses outright, without a read, in every
+//     spelling (publicGitNonPublicHost): which non-canonical spelling a
+//     resolver reads back to a non-public address varies by resolver, the
+//     build plane's included, so the refusal cannot ride on this read
+//     failing to resolve the name.
 //   - A host that did not answer (a timeout, a reset, a 5xx or 429, anything
 //     else) has no opinion: an outage at someone else's Git host never refuses
 //     a create, which keeps its request-shape branch as before.
 func (s *Service) publicGitDefaultBranch(ctx context.Context, repoURL string) (string, error) {
 	endpoint, ok := publicGitAdvertisementURL(repoURL)
 	if !ok {
+		if publicGitNonPublicHost(repoURL) {
+			return "", errNotPublicGit
+		}
 		return "", nil
 	}
 	entry := s.lookupPublicGitHead(ctx, endpoint)
@@ -219,11 +227,11 @@ func publicGitDestination(u *url.URL) bool {
 	if u == nil || u.Scheme != "https" || u.Host == "" || u.Hostname() == "" || u.User != nil || u.Opaque != "" || u.Fragment != "" || strings.Contains(u.Hostname(), "%") {
 		return false
 	}
-	host := strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
-	if host == "localhost" || strings.HasSuffix(host, ".localhost") {
-		return false
-	}
-	if ip := net.ParseIP(host); ip != nil && netutil.UnsafeOriginIP(ip) {
+	// Every spelling netutil refuses — a non-public IP literal, a legacy
+	// inet_aton form, a single-label or local/internal-suffixed name — is
+	// not a destination a clone may be read from or redirected to, least of
+	// all one this process's resolver happens not to resolve.
+	if netutil.UnsafeOriginHost(u.Hostname()) {
 		return false
 	}
 	if port := u.Port(); port != "" {
@@ -235,6 +243,23 @@ func publicGitDestination(u *url.URL) bool {
 		return false
 	}
 	return true
+}
+
+// publicGitNonPublicHost reports whether raw parses to a URL naming a host
+// no public Git clone may use: netutil.UnsafeOriginHost(host), a non-public
+// IP literal or legacy spelling of one, a single-label name, or a local or
+// cluster-internal suffix. publicGitDefaultBranch refuses such a host
+// outright; the provenance readers keep having no opinion, and simply
+// never read it.
+func publicGitNonPublicHost(raw string) bool {
+	if len(raw) > 4096 {
+		return false
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Hostname() == "" {
+		return false
+	}
+	return netutil.UnsafeOriginHost(u.Hostname())
 }
 
 func publicGitAdvertisementURL(raw string) (string, bool) {
