@@ -44,6 +44,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
+	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
@@ -59,12 +60,12 @@ import (
 // shared with the App controller, which advances it while the App is awake.
 const annotLastActive = appv1alpha1.AnnotationLastActive
 
-// annotWakeStarted records when a request woke the App from Hibernated (w8/216).
-// The wake patch moves the phase on, and the activator runs as more than one
-// replica, so a request that arrives during the cold start — on this replica or
-// another — reads "a wake is in flight" from this stamp rather than from the
-// phase or one process's memory.
-const annotWakeStarted = "app.bex.co/wake-started"
+// annotWakeStarted aliases the canonical annotation in lego/types (v1alpha1),
+// which the App controller stamps too. A wake moves the phase on, and the
+// activator runs as more than one replica, so a request that arrives during the
+// cold start, on this replica or another, reads "a wake is in flight" from this
+// stamp rather than from the phase or one process's memory (w8/216).
+const annotWakeStarted = appv1alpha1.AnnotationWakeStarted
 
 // wakeWindow is how long after annotWakeStarted a request is treated as joining
 // that wake: the hold bound plus the slack the per-process waking entry keeps.
@@ -241,48 +242,48 @@ func newHoldingHandler(c client.Client, cache *hostCache, log logr.Logger, hold 
 
 		// A crawler's robots.txt must not spin a sleeping free service up: Render
 		// answers it with a disallow-all file while the service is spun down and
-		// the request never reaches the service (w8/185). Only a hibernated App
-		// qualifies; once it is waking or awake the path reaches the app as any
-		// other does.
-		if app.Status.Phase == appv1alpha1.PhaseHibernated && isRobotsRequest(r) {
+		// the request never reaches the service (w8/185). Once the service is
+		// waking or awake the path reaches the app as any other does.
+		if isRobotsRequest(r) && asleep(ctx, c, app) {
 			writeRobotsResponse(w, r)
 			return
 		}
 
-		// Coalesce concurrent wake requests per App so a retry flood issues one
-		// last-active patch + scale-up instead of N.
 		key := app.Namespace + "/" + app.Name
-		// Whether this request starts or joins a wake is decided before the
-		// wake, from the App as cached: hibernated, woken within the wake
-		// window by a request to any replica (w8/216), or woken by a wake this
-		// process started. An awake App failing its health check (the
-		// readiness hold) is none of these and answers 502 no-deploy below.
-		// The tag is set only on the answer below: a held request is the App's
-		// own response once it wakes.
+		// Whether this request joins a wake is decided first from the App as
+		// cached: hibernated, started within the wake window by the operator or by
+		// a request to any replica (w8/216), or woken by this process. The tag is
+		// set only on the answer below: a held request is the App's own response
+		// once it wakes.
 		waking := wakeInFlight(app, time.Now()) || (hold != nil && hold.wakingHere(key))
-		// A client that is not a browser has no loading page to poll, so its
-		// request is held through the cold start and then served (w8/178).
 		// An awake App that can already serve reaches here only while its
 		// route moves back from the activator: maintenance just turned off, a
 		// resume, a scale-up from zero. Serve it the app's own response now —
 		// no wake, no last-active or replica patch, no error response (w4/603).
-		if hold != nil && !waking && app.Status.Phase != appv1alpha1.PhaseHibernated {
+		if hold != nil && !waking {
 			if target := hold.readyTarget(ctx, app); target != nil {
 				hold.proxyTo(w, r, proxyTarget{url: target, app: app, deadline: time.Now().Add(hold.bound)})
 				return
 			}
 		}
-		holdable := hold != nil && waking && !acceptsHTML(r.Header.Values("Accept"))
-		_, _, _ = wakeGroup.Do(key, func() (any, error) {
-			wakeApp(logf.IntoContext(ctx, log), c, app, host)
-			if hold != nil && app.Status.Phase == appv1alpha1.PhaseHibernated {
+		// Coalesce concurrent wake requests per App so a retry flood issues one
+		// last-active patch + scale-up instead of N.
+		woke, _, _ := wakeGroup.Do(key, func() (any, error) {
+			started := wakeApp(logf.IntoContext(ctx, log), c, app, host)
+			if started && hold != nil {
 				hold.markWaking(key) // a real cold start, not the readiness hold of an awake App
 			}
-			return nil, nil
+			// The patch read the App back, so this also sees a wake that began
+			// after the cached copy: its stamp precedes its scale-up.
+			return started || wakeInFlight(app, time.Now()), nil
 		})
-		if holdable && hold.serve(w, r, app, key) {
+		waking = waking || woke.(bool)
+		// A client that is not a browser has no loading page to poll, so its
+		// request is held through the cold start and then served (w8/178).
+		if hold != nil && waking && !acceptsHTML(r.Header.Values("Accept")) && hold.serve(w, r, app, key) {
 			return
 		}
+		// An awake App failing its health check (the readiness hold) is no wake.
 		if !waking {
 			writeNoDeployResponse(w, r)
 			return
@@ -321,8 +322,8 @@ func writeRobotsResponse(w http.ResponseWriter, r *http.Request) {
 	notserving.WriteBody(w, r, http.StatusOK, "text/plain; charset=utf-8", robotsDisallowAll)
 }
 
-// wakeInFlight reports whether a request for app starts or joins a cold start:
-// the App is hibernated, or a request woke it within wakeWindow.
+// wakeInFlight reports whether the App, as read, is asleep by its phase or began
+// to start within wakeWindow.
 func wakeInFlight(app *appv1alpha1.App, now time.Time) bool {
 	if app.Status.Phase == appv1alpha1.PhaseHibernated {
 		return true
@@ -331,11 +332,36 @@ func wakeInFlight(app *appv1alpha1.App, now time.Time) bool {
 	return err == nil && now.Sub(started) < wakeWindow
 }
 
+// asleep reports an App that is spun down. Its phase says so until a deploy
+// moves it to Building or Deploying over a service that still sleeps; from then
+// on only its Deployment does (w34-routine/657).
+func asleep(ctx context.Context, c client.Client, app *appv1alpha1.App) bool {
+	if app.Status.Phase == appv1alpha1.PhaseHibernated {
+		return true
+	}
+	_, atZero := deploymentAtZero(ctx, c, app)
+	return atZero
+}
+
+// deploymentAtZero reads the App's Deployment and reports whether it is scaled
+// to zero.
+func deploymentAtZero(ctx context.Context, c client.Client, app *appv1alpha1.App) (*appsv1.Deployment, bool) {
+	dep := &appsv1.Deployment{}
+	if err := c.Get(ctx, client.ObjectKeyFromObject(app), dep); err != nil {
+		return nil, false
+	}
+	return dep, ptr.Deref(dep.Spec.Replicas, 1) < 1
+}
+
 // wakeApp patches last-active and scales the Deployment to 1 so the operator
-// stops auto-hibernating and the workload can come back. Waking a hibernated
-// App also stamps annotWakeStarted, so every replica knows a wake is in flight.
-func wakeApp(ctx context.Context, c client.Client, app *appv1alpha1.App, host string) {
+// stops auto-hibernating and the workload can come back. It reports whether it
+// found the App asleep, by its phase or its Deployment, and so started a wake:
+// it then stamps annotWakeStarted before the scale-up, so every replica knows a
+// wake is in flight. app is left as the patch read it back.
+func wakeApp(ctx context.Context, c client.Client, app *appv1alpha1.App, host string) bool {
 	log := logf.FromContext(ctx)
+	dep, atZero := deploymentAtZero(ctx, c, app)
+	started := atZero || app.Status.Phase == appv1alpha1.PhaseHibernated
 	// Touch last-active so the operator's shouldAutoHibernate returns false on
 	// the next reconcile, allowing the Ingress to switch back to the app.
 	base := app.DeepCopy()
@@ -344,25 +370,21 @@ func wakeApp(ctx context.Context, c client.Client, app *appv1alpha1.App, host st
 	}
 	now := time.Now().UTC().Format(time.RFC3339)
 	app.Annotations[annotLastActive] = now
-	if app.Status.Phase == appv1alpha1.PhaseHibernated {
+	if started {
 		app.Annotations[annotWakeStarted] = now
 	}
 	if err := c.Patch(ctx, app, client.MergeFrom(base)); err != nil {
 		log.Error(err, "patching last-active annotation", "app", app.Name)
 	}
-
-	dep := &appsv1.Deployment{}
-	if err := c.Get(ctx, client.ObjectKey{Name: app.Name, Namespace: app.Namespace}, dep); err == nil {
-		if dep.Spec.Replicas == nil || *dep.Spec.Replicas < 1 {
-			one := int32(1)
-			depBase := dep.DeepCopy()
-			dep.Spec.Replicas = &one
-			if err := c.Patch(ctx, dep, client.MergeFrom(depBase)); err != nil {
-				log.Error(err, "patching deployment replicas", "app", app.Name)
-			}
+	if atZero {
+		base := dep.DeepCopy()
+		dep.Spec.Replicas = new(int32(1))
+		if err := c.Patch(ctx, dep, client.MergeFrom(base)); err != nil {
+			log.Error(err, "patching deployment replicas", "app", app.Name)
 		}
 	}
 	log.Info("waking app", "app", app.Name, "host", host)
+	return started
 }
 
 // writeWakeResponse answers a browser request (or a shed non-browser request)

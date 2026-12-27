@@ -48,6 +48,13 @@ const CachePurgedAtAnnotation = "app.bex.co/cache-purged-at"
 // never drift apart.
 const AnnotationLastActive = "app.bex.co/last-active"
 
+// AnnotationWakeStarted records when a sleeping web service last began to
+// start (w8/216). The activator stamps it on the request that wakes the
+// service, and the operator when it starts a parked Free one itself, for a
+// deploy or a resume (w34-routine/657). Whatever phase that leaves, the
+// activator reads from it that the service is starting, not failing.
+const AnnotationWakeStarted = "app.bex.co/wake-started"
+
 // CacheProfile values (AppSpec.CacheProfile).
 const (
 	CacheProfileNone   = "no-cache"

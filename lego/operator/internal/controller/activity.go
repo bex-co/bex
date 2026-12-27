@@ -27,6 +27,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	appsv1 "k8s.io/api/apps/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 
@@ -206,5 +207,22 @@ func (r *AppReconciler) stampLastActive(ctx context.Context, app *appv1alpha1.Ap
 		for _, kv := range extra {
 			metav1.SetMetaDataAnnotation(meta, kv[0], kv[1])
 		}
+	})
+}
+
+// stampWakeStarted records a wake when this pass starts a Free web service
+// (startsFree) whose Deployment, dep, is at zero: for a deploy (actWake), or for
+// any resume, the user's or the platform's. No visitor's request did, so without
+// the stamp the activator took the instance that is starting for one that fails
+// its health check, and answered 502 until it was ready (w34-routine/657). It is
+// written before the scale-up and the phase that follow from the plan, so no
+// request can see either of them without it.
+func (r *AppReconciler) stampWakeStarted(ctx context.Context, app *appv1alpha1.App, plan releasePlan, replicas int32, dep *appsv1.Deployment) error {
+	if !plan.deploying() || replicas < 1 || dep == nil || specReplicas(dep) > 0 ||
+		r.ActivatorService == "" || !startsFree(app) {
+		return nil
+	}
+	return r.patchAppMeta(ctx, app, func(meta *metav1.ObjectMeta) {
+		metav1.SetMetaDataAnnotation(meta, appv1alpha1.AnnotationWakeStarted, time.Now().UTC().Format(time.RFC3339))
 	})
 }

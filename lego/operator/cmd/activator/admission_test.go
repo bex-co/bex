@@ -261,18 +261,30 @@ func must(t *testing.T, err error) {
 }
 
 // The activator's own wake code, not a hand-written patch, passes the policy: a
-// hibernated App is stamped with both wake annotations and its Deployment is
-// raised to one replica, and an awake App only has last-active touched. wakeApp
-// logs a refused write rather than returning it, so the result is read back.
+// sleeping App is stamped with both wake annotations and its Deployment is
+// raised to one replica, whether its phase still says so or a deploy has moved
+// it on (w34-routine/657), and an awake App only has last-active touched.
+// wakeApp logs a refused write rather than returning it, so the result is read
+// back.
 func TestTheActivatorsWakePassesItsPolicy(t *testing.T) {
 	ctx, admin, guard := policyCluster(t)
 	const ns = "default"
-	for _, name := range []string{"sleeper", "awake"} {
+	cases := []struct {
+		name     string
+		phase    appv1alpha1.AppPhase
+		replicas int32
+		wakes    bool
+	}{
+		{"sleeper", appv1alpha1.PhaseHibernated, 0, true},
+		{"building", appv1alpha1.PhaseBuilding, 0, true},
+		{"awake", appv1alpha1.PhaseRunning, 1, false},
+	}
+	for _, tc := range cases {
 		must(t, admin.Create(ctx, &appv1alpha1.App{
-			ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: name},
+			ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: tc.name},
 			Spec:       appv1alpha1.AppSpec{Image: "example.invalid/app:1", Port: 8080},
 		}))
-		must(t, admin.Create(ctx, deployment(name, 0)))
+		must(t, admin.Create(ctx, deployment(tc.name, tc.replicas)))
 	}
 	// The policy compiles asynchronously; wait until it denies a write.
 	waitDenied(t, func() error {
@@ -280,35 +292,27 @@ func TestTheActivatorsWakePassesItsPolicy(t *testing.T) {
 		return guard.Patch(ctx, deployment("awake", 0), patch, client.DryRunAll)
 	})
 
-	read := func(name string) (*appv1alpha1.App, *appsv1.Deployment) {
+	for _, tc := range cases {
 		app, dep := &appv1alpha1.App{}, &appsv1.Deployment{}
-		must(t, admin.Get(ctx, client.ObjectKey{Namespace: ns, Name: name}, app))
-		must(t, admin.Get(ctx, client.ObjectKey{Namespace: ns, Name: name}, dep))
-		return app, dep
-	}
-
-	sleeper, _ := read("sleeper")
-	sleeper.Status.Phase = appv1alpha1.PhaseHibernated
-	wakeApp(ctx, guard, sleeper, "sleeper.example")
-	app, dep := read("sleeper")
-	for _, key := range []string{annotLastActive, annotWakeStarted} {
-		if _, err := time.Parse(time.RFC3339, app.Annotations[key]); err != nil {
-			t.Errorf("hibernated App: %s = %q after wakeApp: %v", key, app.Annotations[key], err)
+		key := client.ObjectKey{Namespace: ns, Name: tc.name}
+		must(t, admin.Get(ctx, key, app))
+		app.Status.Phase = tc.phase
+		if started := wakeApp(ctx, guard, app, tc.name+".example"); started != tc.wakes {
+			t.Errorf("%s: wakeApp = %v, want %v", tc.name, started, tc.wakes)
 		}
-	}
-	if replicas := ptrValue(dep.Spec.Replicas, -1); replicas != 1 {
-		t.Errorf("hibernated App's Deployment replicas = %d after wakeApp, want 1", replicas)
-	}
-
-	awake, _ := read("awake")
-	awake.Status.Phase = appv1alpha1.PhaseRunning
-	wakeApp(ctx, guard, awake, "awake.example")
-	app, _ = read("awake")
-	if _, err := time.Parse(time.RFC3339, app.Annotations[annotLastActive]); err != nil {
-		t.Errorf("awake App: %s = %q after wakeApp: %v", annotLastActive, app.Annotations[annotLastActive], err)
-	}
-	if _, ok := app.Annotations[annotWakeStarted]; ok {
-		t.Errorf("awake App was stamped with %s", annotWakeStarted)
+		app = &appv1alpha1.App{}
+		must(t, admin.Get(ctx, key, app))
+		must(t, admin.Get(ctx, key, dep))
+		if _, err := time.Parse(time.RFC3339, app.Annotations[annotLastActive]); err != nil {
+			t.Errorf("%s: %s = %q after wakeApp: %v", tc.name, annotLastActive, app.Annotations[annotLastActive], err)
+		}
+		stamp := app.Annotations[annotWakeStarted]
+		if _, err := time.Parse(time.RFC3339, stamp); (err == nil) != tc.wakes {
+			t.Errorf("%s: %s = %q after wakeApp, want a stamp: %v", tc.name, annotWakeStarted, stamp, tc.wakes)
+		}
+		if replicas := ptrValue(dep.Spec.Replicas, -1); replicas != 1 {
+			t.Errorf("%s: Deployment replicas = %d after wakeApp, want 1", tc.name, replicas)
+		}
 	}
 }
 

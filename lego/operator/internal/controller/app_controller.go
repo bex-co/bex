@@ -2826,8 +2826,10 @@ const tierFree = "free"
 // isFreeApp reports whether the app is on the free tier (empty or "free").
 // Paid tiers are always-on and never auto-hibernate.
 func isFreeApp(app *appv1alpha1.App) bool {
-	return app.Spec.Tier == "" || app.Spec.Tier == tierFree
+	return isFreeTier(app.Spec.Tier)
 }
+
+func isFreeTier(tier string) bool { return tier == "" || tier == tierFree }
 
 // buildNamespace is where an App's in-cluster build Job runs: the configured
 // BuildNamespace, or the App's own namespace when unset (co-located; the
@@ -3311,6 +3313,14 @@ func autoSleepEligible(app *appv1alpha1.App) bool {
 	return isWebService(app) && !app.Spec.Suspended && autoSleepWindow(app) > 0
 }
 
+// startsFree reports whether the App's instances start behind the activator, as
+// a Free service's do. A paid plan saved over a sleeping Free service is not its
+// plan until a deploy applies it (App.RunningTier), and its Free instance starts
+// first (actStartServed), so that wake is one too (w34-routine/657).
+func startsFree(app *appv1alpha1.App) bool {
+	return isWebService(app) && !app.Spec.Suspended && (isFreeApp(app) || isFreeTier(app.RunningTier()))
+}
+
 // isWebService reports whether the App is a web service — the empty type is the
 // historical web_service default. The ONE place that equality lives, so the
 // sleep-eligibility and suspended-routing branches cannot disagree about
@@ -3622,6 +3632,9 @@ func (r *AppReconciler) planReplicas(ctx context.Context, app *appv1alpha1.App, 
 
 	if res, halt, err := r.reconcileDiskLifecycle(ctx, app, !poll); halt || err != nil {
 		return replicaPlan{}, res, true, err
+	}
+	if err := r.stampWakeStarted(ctx, app, release, replicas, obs.dep); err != nil {
+		return replicaPlan{}, ctrl.Result{}, true, err
 	}
 	return replicaPlan{
 		releasePlan: release, prior: obs.prior, replicas: replicas, autoscaleRequeue: autoscaleRequeue,
@@ -4042,10 +4055,10 @@ func (r *AppReconciler) activatorBackend(ctx context.Context, app *appv1alpha1.A
 }
 
 // activatorIsWakePath reports whether the activator answers this App's host
-// before its own Service can: a sleep-eligible App past its idle TTL, or a
+// before its own Service can: a service that starts as a Free one does, or a
 // public App whose first release has never served.
 func (r *AppReconciler) activatorIsWakePath(app *appv1alpha1.App) bool {
-	return r.ActivatorService != "" && (autoSleepEligible(app) || awaitingFirstServe(app))
+	return r.ActivatorService != "" && (startsFree(app) || awaitingFirstServe(app))
 }
 
 // awaitingFirstServe reports a public App whose first release has never
@@ -4130,9 +4143,12 @@ func (r *AppReconciler) reconcileIngressWithMiddlewares(ctx context.Context, app
 	if err != nil {
 		return reasonMiddlewareFailed, err
 	}
-	wantOriginServer := len(hosts) > 0 && app.Spec.Type != appv1alpha1.TypeStaticSite && !dropsRndrID(app)
+	// A suspended service's route leaves it out, but the object stays. Traefik
+	// reads Middlewares and Ingresses on their own schedules, and answers 404 on a
+	// route naming a Middleware it does not have: right after a resume, for up to
+	// two seconds, when the resume created it (w34-routine/657).
 	originServer := ""
-	if wantOriginServer {
+	if len(hosts) > 0 && app.Spec.Type != appv1alpha1.TypeStaticSite {
 		originServer, err = r.reconcileOwnedMiddleware(ctx, app, app.Name+"-origin-server",
 			originServerSpec(!maintenanceEnabled(app) && svc != edgeCacheTierName(app.Name)), true)
 		if err != nil {
@@ -4147,7 +4163,7 @@ func (r *AppReconciler) reconcileIngressWithMiddlewares(ctx context.Context, app
 	}
 	// Last: a compiled middleware after it would see its interpreted writer
 	// without Flush (originServerSpec).
-	if originServer != "" {
+	if originServer != "" && !dropsRndrID(app) {
 		middlewareNames = append(middlewareNames, originServer)
 	}
 	if err := r.reconcileIngress(ctx, app, hosts, svc, port, middlewareNames); err != nil {
@@ -9660,7 +9676,7 @@ func (r *AppReconciler) convergeServingRuntime(ctx context.Context, app *appv1al
 	if platformRedeployInProgress(app) {
 		res.RequeueAfter = soonerRequeue(res.RequeueAfter, 5*time.Second)
 	}
-	if plan.replicas > 0 && !serving && r.ActivatorService != "" && autoSleepEligible(app) {
+	if plan.replicas > 0 && !serving && r.ActivatorService != "" && startsFree(app) {
 		res.RequeueAfter = soonerRequeue(res.RequeueAfter, wakeReadyPoll)
 	}
 	return res, nil

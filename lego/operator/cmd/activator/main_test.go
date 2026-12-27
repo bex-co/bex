@@ -581,6 +581,15 @@ func sleepingApp() (*appv1alpha1.App, *appsv1.Deployment) {
 	return app, dep
 }
 
+// unreadyApp is sleepingApp's awake sibling: it runs one instance, which is not
+// ready.
+func unreadyApp(phase appv1alpha1.AppPhase) (*appv1alpha1.App, *appsv1.Deployment) {
+	app, dep := sleepingApp()
+	app.Status.Phase = phase
+	dep.Spec.Replicas = new(int32(1))
+	return app, dep
+}
+
 // TestWakeUnderConcurrentRequestsIsRaceFree floods the same sleeping App from
 // many goroutines at once. Pre-fix, hostCache.lookup handed every request the
 // cache-owned *App and wakeApp mutated its annotations map directly, so this
@@ -1245,7 +1254,8 @@ func TestAwakeUnreadyServiceAnswersNoDeploy(t *testing.T) {
 // so a request answers 502 with X-Render-Routing: no-deploy, no Retry-After,
 // and issues no patch — waking it would only start the failed pod for the
 // operator to stop again. A release that served still wakes its workload when
-// scaled to zero, so the no-patch guard is the never-served shape alone.
+// scaled to zero, whatever its phase, and is answered as any wake is
+// (w34-routine/657), so the no-patch guard is the never-served shape alone.
 func TestFailedFirstReleaseIsNeverWoken(t *testing.T) {
 	zero := int32(0)
 	for _, tc := range []struct {
@@ -1276,17 +1286,17 @@ func TestFailedFirstReleaseIsNeverWoken(t *testing.T) {
 			req := httptest.NewRequest(http.MethodGet, "https://failed.onbex.co/", nil)
 			newHandler(cl, cache, logr.Discard()).ServeHTTP(rr, req)
 
-			if rr.Code != http.StatusBadGateway {
-				t.Fatalf("status = %d, want 502", rr.Code)
-			}
-			if got := rr.Header().Get(routingHeader); got != routingNoDeploy {
-				t.Fatalf("%s = %q, want %q", routingHeader, got, routingNoDeploy)
-			}
 			if woke := cl.patches.Load() > 0; woke != tc.wantWakes {
 				t.Fatalf("patches = %d, want wake=%v", cl.patches.Load(), tc.wantWakes)
 			}
-			if rr.Header().Get("Retry-After") != "" {
-				t.Errorf("no-deploy must not invite a retry: Retry-After %q", rr.Header().Get("Retry-After"))
+			wantCode, wantTag, wantRetry := http.StatusBadGateway, routingNoDeploy, ""
+			if tc.wantWakes {
+				wantCode, wantTag, wantRetry = http.StatusServiceUnavailable, routingWake, "5"
+			}
+			tag, retry := rr.Header().Get(routingHeader), rr.Header().Get("Retry-After")
+			if rr.Code != wantCode || tag != wantTag || retry != wantRetry {
+				t.Fatalf("= %d tagged %q Retry-After %q, want %d tagged %q Retry-After %q",
+					rr.Code, tag, retry, wantCode, wantTag, wantRetry)
 			}
 		})
 	}
@@ -1440,19 +1450,23 @@ func TestAHibernatedAppWithoutARevisionStillWakes(t *testing.T) {
 
 // w8/185: Render answers a spun-down free service's /robots.txt with a
 // disallow-all file and never wakes it; once the service is awake or waking,
-// the path is like any other, and every other path still wakes.
+// the path is like any other, and every other path still wakes. A deploy that
+// runs over a sleeping service moves its phase, not the service
+// (w34-routine/657).
 func TestRobotsTxtOfASleepingServiceDoesNotWakeIt(t *testing.T) {
-	for _, host := range []string{"sleeping.onbex.co", "a.onbex.co"} {
-		for _, target := range []string{"/robots.txt", "/robots.txt?x=1"} {
+	for _, phase := range []appv1alpha1.AppPhase{
+		appv1alpha1.PhaseHibernated, appv1alpha1.PhaseBuilding, appv1alpha1.PhaseDeploying,
+	} {
+		for _, target := range []string{"sleeping.onbex.co/robots.txt", "a.onbex.co/robots.txt?x=1"} {
 			for _, method := range []string{http.MethodGet, http.MethodHead} {
-				t.Run(host+target+method, func(t *testing.T) {
+				t.Run(string(phase)+" "+target+" "+method, func(t *testing.T) {
 					app, dep := sleepingApp()
-					app.Status.Phase = appv1alpha1.PhaseHibernated
+					app.Status.Phase = phase
 					cache, base := primedHostCache(t, app, dep)
 					cl := &countingClient{Client: base}
 
 					rr := httptest.NewRecorder()
-					newHandler(cl, cache, logr.Discard()).ServeHTTP(rr, httptest.NewRequest(method, "https://"+host+target, nil))
+					newHandler(cl, cache, logr.Discard()).ServeHTTP(rr, httptest.NewRequest(method, "https://"+target, nil))
 
 					if rr.Code != http.StatusOK || !strings.HasPrefix(rr.Header().Get("Content-Type"), "text/plain") {
 						t.Fatalf("response = %d %q", rr.Code, rr.Header().Get("Content-Type"))
@@ -1473,7 +1487,7 @@ func TestRobotsTxtOfASleepingServiceDoesNotWakeIt(t *testing.T) {
 	}
 }
 
-func TestRobotsTxtExceptionIsOnlyForTheHibernatedGetPath(t *testing.T) {
+func TestRobotsTxtExceptionIsOnlyForTheSleepingGetPath(t *testing.T) {
 	for _, tc := range []struct {
 		name, method, target string
 		phase                appv1alpha1.AppPhase
@@ -1488,6 +1502,7 @@ func TestRobotsTxtExceptionIsOnlyForTheHibernatedGetPath(t *testing.T) {
 			app, dep := sleepingApp()
 			app.Status.Phase = tc.phase
 			if tc.waking {
+				dep.Spec.Replicas = new(int32(1))
 				app.Annotations = map[string]string{annotWakeStarted: time.Now().UTC().Format(time.RFC3339)}
 			}
 			cache, base := primedHostCache(t, app, dep)
@@ -1547,8 +1562,9 @@ func TestFallbackHostsNeverWakeANonPublicApp(t *testing.T) {
 func TestPlatformResponsesCarryRenderRouting(t *testing.T) {
 	hibernated, hibernatedDep := sleepingApp()
 	hibernated.Status.Phase = appv1alpha1.PhaseHibernated
-	awakeUnready, awakeUnreadyDep := sleepingApp()
-	awakeUnready.Status.Phase = appv1alpha1.PhaseDeploying
+	awakeUnready, awakeUnreadyDep := unreadyApp(appv1alpha1.PhaseDeploying)
+	asleepBuilding, asleepBuildingDep := sleepingApp()
+	asleepBuilding.Status.Phase = appv1alpha1.PhaseBuilding
 	failedFirst := firstDeployApp()
 	failedFirst.Status.Phase = appv1alpha1.PhaseFailed
 	canceledFirst := firstDeployApp()
@@ -1573,6 +1589,10 @@ func TestPlatformResponsesCarryRenderRouting(t *testing.T) {
 			"billing-suspended.onbex.co", "/", routingSuspend,
 		},
 		{"hibernated wake", []client.Object{hibernated, hibernatedDep}, "sleeping.onbex.co", "/", routingWake},
+		{
+			"asleep while a deploy builds", []client.Object{asleepBuilding, asleepBuildingDep},
+			"sleeping.onbex.co", "/", routingWake,
+		},
 		{"awake unready", []client.Object{awakeUnready, awakeUnreadyDep}, "sleeping.onbex.co", "/", routingNoDeploy},
 		{"maintenance is untagged", []client.Object{maintenanceApp("")}, "web.onbex.co", "/", ""},
 		{"first deploy", []client.Object{firstDeployApp()}, "first.onbex.co", "/", routingNoDeploy},

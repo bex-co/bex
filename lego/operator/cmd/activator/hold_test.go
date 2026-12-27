@@ -18,6 +18,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -29,8 +30,10 @@ import (
 	"time"
 
 	"github.com/go-logr/logr"
+	appsv1 "k8s.io/api/apps/v1"
 	discoveryv1 "k8s.io/api/discovery/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
@@ -163,11 +166,10 @@ func TestHoldIsBoundedAndAnswersAGatewayTimeout(t *testing.T) {
 	}
 }
 
-// The hold applies to a hibernated App only; an awake App the readiness hold
-// routes here answers 502 no-deploy immediately without holding (w9/m789).
+// The hold applies to a wake only; an awake App the readiness hold routes here
+// answers 502 no-deploy immediately without holding (w9/m789).
 func TestAwakeUnreadyServiceIsNotHeld(t *testing.T) {
-	app, dep := sleepingApp()
-	app.Status.Phase = appv1alpha1.PhaseDeploying
+	app, dep := unreadyApp(appv1alpha1.PhaseDeploying)
 	cache, base := primedHostCache(t, app, dep)
 	cl := &countingClient{Client: base}
 	h := newHolder(cl)
@@ -253,6 +255,134 @@ func unreachableFixture(t *testing.T, target *url.URL) http.Handler {
 	h.target = func(context.Context, *appv1alpha1.App) *url.URL { return target }
 	h.ready = func(context.Context, *appv1alpha1.App) bool { return true }
 	return newHoldingHandler(cl, cache, logr.Discard(), h)
+}
+
+// startInstance stands in for the cluster behind a wake: once the App's
+// Deployment is scaled up, its instance is ready after boot and its address is
+// published, so the handler under test finds it as it does in production.
+func startInstance(t *testing.T, cl client.Client, name string, boot time.Duration) {
+	t.Helper()
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		_, _ = io.WriteString(w, "app:"+string(body))
+	}))
+	t.Cleanup(upstream.Close)
+	addr := upstream.Listener.Addr().(*net.TCPAddr)
+	go func() {
+		ctx := t.Context()
+		dep := &appsv1.Deployment{}
+		for ptrValue(dep.Spec.Replicas, 0) < 1 {
+			if ctx.Err() != nil || cl.Get(ctx, clientKey(name), dep) != nil {
+				return
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		time.Sleep(boot)
+		_ = cl.Create(ctx, &discoveryv1.EndpointSlice{
+			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: dep.Namespace, Labels: map[string]string{
+				discoveryv1.LabelServiceName: name,
+			}},
+			AddressType: discoveryv1.AddressTypeIPv4,
+			Ports:       []discoveryv1.EndpointPort{{Name: new("bex-http"), Port: new(int32(addr.Port))}},
+			Endpoints: []discoveryv1.Endpoint{{
+				Addresses: []string{addr.IP.String()}, Conditions: discoveryv1.EndpointConditions{Ready: new(true)},
+			}},
+		})
+		dep.Status.ReadyReplicas = 1
+		_ = cl.Status().Update(ctx, dep)
+	}()
+}
+
+// w34-routine/657: a deploy moves the phase of a service that still sleeps, so
+// a request that finds its Deployment at zero starts a wake whatever the phase:
+// a browser gets the loading page, any other client is held and served by the
+// instance its request started, and the next request joins the same wake.
+func TestARequestToAServiceAsleepUnderADeployWakesIt(t *testing.T) {
+	for _, phase := range []appv1alpha1.AppPhase{
+		appv1alpha1.PhaseBuilding, appv1alpha1.PhaseDeploying, appv1alpha1.PhaseRunning, appv1alpha1.PhaseFailed,
+	} {
+		for _, browserFirst := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s, browser first %v", phase, browserFirst), func(t *testing.T) {
+				app, dep := sleepingApp()
+				app.Status.Phase = phase
+				cache, cl := primedHostCache(t, app, dep)
+				startInstance(t, cl, app.Name, 100*time.Millisecond)
+				h := newHolder(cl)
+				h.bound, h.pollInterval = 5*time.Second, 10*time.Millisecond
+				handler := newHoldingHandler(cl, cache, logr.Discard(), h)
+
+				browser := func() {
+					t.Helper()
+					req := httptest.NewRequest(http.MethodGet, "https://sleeping.onbex.co/", nil)
+					req.Header.Set("Accept", "text/html,application/xhtml+xml")
+					rr := httptest.NewRecorder()
+					handler.ServeHTTP(rr, req)
+					if tag := rr.Header().Get(routingHeader); rr.Code != http.StatusServiceUnavailable || tag != routingWake ||
+						rr.Header().Get("Retry-After") != "5" || !strings.Contains(rr.Body.String(), "Application loading") {
+						t.Fatalf("browser = %d tagged %q, want the loading page tagged %s", rr.Code, tag, routingWake)
+					}
+				}
+				if browserFirst {
+					browser()
+					browser() // the Deployment is up now, and its instance is not ready
+				}
+				hook := httptest.NewRequest(http.MethodPost, "https://sleeping.onbex.co/hook", strings.NewReader("payload"))
+				rr := httptest.NewRecorder()
+				handler.ServeHTTP(rr, hook)
+				tag := rr.Header().Get(routingHeader)
+				if rr.Code != http.StatusOK || rr.Body.String() != "app:payload" || tag != "" {
+					t.Fatalf("webhook = %d %q tagged %q, want it held and served by the app", rr.Code, rr.Body.String(), tag)
+				}
+				stored := &appv1alpha1.App{}
+				if err := cl.Get(t.Context(), clientKey("sleeping"), stored); err != nil {
+					t.Fatal(err)
+				}
+				if !wakeInFlight(&appv1alpha1.App{ObjectMeta: stored.ObjectMeta}, time.Now()) {
+					t.Errorf("no wake stamped for the other replicas: %v", stored.Annotations)
+				}
+			})
+		}
+	}
+}
+
+// w34-routine/657: a wake another replica or the operator has just started is
+// joined although this replica's cached App does not show it yet: its stamp was
+// written before the Deployment was scaled up.
+func TestAWakeTheCachedAppDoesNotShowYetIsJoined(t *testing.T) {
+	app, dep := sleepingApp()
+	app.Status.Phase = appv1alpha1.PhaseDeploying
+	cache, cl := primedHostCache(t, app, dep)
+	stamp := time.Now().Add(-3 * time.Second).UTC().Format(time.RFC3339)
+	stored := &appv1alpha1.App{}
+	if err := cl.Get(t.Context(), clientKey("sleeping"), stored); err != nil {
+		t.Fatal(err)
+	}
+	stored.Annotations = map[string]string{annotWakeStarted: stamp}
+	if err := cl.Update(t.Context(), stored); err != nil {
+		t.Fatal(err)
+	}
+	if err := cl.Get(t.Context(), clientKey("sleeping"), dep); err != nil {
+		t.Fatal(err)
+	}
+	dep.Spec.Replicas = new(int32(1))
+	if err := cl.Update(t.Context(), dep); err != nil {
+		t.Fatal(err)
+	}
+	startInstance(t, cl, app.Name, 100*time.Millisecond)
+	h := newHolder(cl)
+	h.bound, h.pollInterval = 5*time.Second, 10*time.Millisecond
+
+	rr := httptest.NewRecorder()
+	newHoldingHandler(cl, cache, logr.Discard(), h).ServeHTTP(rr, jsonGet("/"))
+	if rr.Code != http.StatusOK || rr.Body.String() != "app:" {
+		t.Fatalf("response = %d %q, want it held and served by the app", rr.Code, rr.Body.String())
+	}
+	if err := cl.Get(t.Context(), clientKey("sleeping"), stored); err != nil {
+		t.Fatal(err)
+	}
+	if got := stored.Annotations[annotWakeStarted]; got != stamp {
+		t.Errorf("joining the wake moved its stamp from %s to %s", stamp, got)
+	}
 }
 
 // w8/216: a request that arrives while a wake is already in flight joins it,
@@ -347,8 +477,7 @@ func TestRequestDuringAWakeOnAnotherReplicaJoinsIt(t *testing.T) {
 // App failing its health check long after it woke gets the immediate 502
 // no-deploy answer, and the request does not restamp the wake (w9/m789).
 func TestStaleWakeStampIsNotAWakeInFlight(t *testing.T) {
-	app, dep := sleepingApp()
-	app.Status.Phase = appv1alpha1.PhaseRunning
+	app, dep := unreadyApp(appv1alpha1.PhaseRunning)
 	stale := time.Now().Add(-wakeWindow - time.Minute).UTC().Format(time.RFC3339)
 	app.Annotations = map[string]string{annotWakeStarted: stale}
 	cache, base := primedHostCache(t, app, dep)

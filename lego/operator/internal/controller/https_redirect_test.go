@@ -345,19 +345,20 @@ func TestSuspendedRoutesSelectRndrIDAndOriginServer(t *testing.T) {
 			origin := &unstructured.Unstructured{}
 			origin.SetGroupVersionKind(traefikHTTPMiddlewareGVK)
 			err := cl.Get(ctx, types.NamespacedName{Name: "svc-origin-server", Namespace: "default"}, origin)
-			if tc.wantOriginServer && err != nil {
+			if static := tc.typ == appv1alpha1.TypeStaticSite; static && !apierrors.IsNotFound(err) {
+				t.Errorf("a static site's origin-server middleware err = %v, want NotFound", err)
+			} else if !static && err != nil {
 				t.Errorf("origin-server middleware missing: %v", err)
-			}
-			if !tc.wantOriginServer && !apierrors.IsNotFound(err) {
-				t.Errorf("origin-server middleware err = %v, want NotFound", err)
 			}
 		})
 	}
 }
 
-// w4/755, w9/147: transitioning a web service between running and suspended
-// (owner or platform) removes origin-server cleanly on suspend and restores it
-// on resume.
+// w4/755, w9/147: a web service's route drops origin-server while the service is
+// suspended (owner or platform) and takes it back on resume. The Middleware
+// itself stays throughout: Traefik answers 404 on a route that names one it has
+// not read yet, so a resume that created it broke the host for a moment
+// (w34-routine/657).
 func TestSuspendedWebServiceTransitionRestoresOriginServer(t *testing.T) {
 	ctx := context.Background()
 	scheme := newIPAllowListScheme()
@@ -384,12 +385,16 @@ func TestSuspendedWebServiceTransitionRestoresOriginServer(t *testing.T) {
 		}
 		origin := &unstructured.Unstructured{}
 		origin.SetGroupVersionKind(traefikHTTPMiddlewareGVK)
-		err := cl.Get(ctx, types.NamespacedName{Name: "web-origin-server", Namespace: "default"}, origin)
-		if wantOrigin && err != nil {
+		if err := cl.Get(ctx, types.NamespacedName{Name: "web-origin-server", Namespace: "default"}, origin); err != nil {
 			t.Fatalf("origin-server missing: %v", err)
 		}
-		if !wantOrigin && !apierrors.IsNotFound(err) {
-			t.Fatalf("origin-server err = %v, want NotFound", err)
+		ing := &networkingv1.Ingress{}
+		if err := cl.Get(ctx, types.NamespacedName{Name: "web", Namespace: "default"}, ing); err != nil {
+			t.Fatal(err)
+		}
+		chain := ing.Annotations[traefikRouterMiddlewaresAnnotation]
+		if strings.Contains(chain, "default-web-origin-server@kubernetescrd") != wantOrigin {
+			t.Fatalf("Ingress chain = %q, want origin-server=%v", chain, wantOrigin)
 		}
 	}
 

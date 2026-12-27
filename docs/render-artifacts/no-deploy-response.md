@@ -39,7 +39,7 @@ Accordingly, the following details remain **unverified** until a live Render hos
 
 ## Contract adopted by bex (`w9-routine/m789`)
 
-Until a live `no-deploy` body capture is available, bex's activator answers every no-serving-instance state (failed or canceled first release, first deploy in progress, and awake non-waking readiness hold) uniformly across every HTTP method and `Accept` header with:
+Until a live `no-deploy` body capture is available, bex's activator answers every no-serving-instance state (failed or canceled first release, first deploy in progress, and awake non-waking readiness hold, never a sleeping or starting Free service, `w34-routine/657`) uniformly across every HTTP method and `Accept` header with:
 
 - **Status:** `502 Bad Gateway`
 - **`X-Render-Routing`:** `no-deploy`
