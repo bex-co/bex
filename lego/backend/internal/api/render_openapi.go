@@ -2417,14 +2417,82 @@ func safeRenderValidationMessage(err error) string {
 		if requestError.RequestBody != nil {
 			var schemaError *openapi3.SchemaError
 			if errors.As(err, &schemaError) {
-				if pointer := schemaError.JSONPointer(); len(pointer) > 0 {
+				if pointer := refusedBodyPath(schemaError); len(pointer) > 0 {
 					return "invalid request body at /" + strings.Join(pointer, "/")
+				}
+				if expected := expectedBody(schemaError); expected != "" {
+					return "invalid request body: expected " + expected
 				}
 			}
 			return "request body does not match the Render API schema"
 		}
 	}
 	return "request does not match the Render API schema"
+}
+
+// refusedBodyPath is the path of the body field err refuses. A value that
+// matches no branch of a oneOf is refused at the value itself, so the path is
+// the one field sent that its branches refuse, or the one field they all miss.
+// When they name different fields it stays at the value (w1/315).
+func refusedBodyPath(err *openapi3.SchemaError) []string {
+	pointer := err.JSONPointer()
+	var branches openapi3.MultiError
+	if err.SchemaField != "oneOf" || !errors.As(err, &branches) || len(branches) == 0 {
+		return pointer
+	}
+	var sent, missing [][]string
+	for _, branch := range branches {
+		var refused *openapi3.SchemaError
+		if !errors.As(branch, &refused) {
+			return pointer
+		}
+		path := refusedBodyPath(refused)
+		if refused.SchemaField == "required" && len(path) == len(pointer)+1 {
+			missing = append(missing, path)
+		} else {
+			sent = append(sent, path)
+		}
+	}
+	candidates := sent
+	if len(candidates) == 0 {
+		candidates = missing
+	}
+	for _, path := range candidates {
+		if !slices.Equal(path, candidates[0]) {
+			return pointer
+		}
+	}
+	return candidates[0]
+}
+
+// expectedBody is what the schema takes in place of a whole body err refuses:
+// its JSON type, or the fields of which it takes exactly one. It is empty when
+// neither is what the body got wrong.
+func expectedBody(err *openapi3.SchemaError) string {
+	schema := err.Schema
+	switch {
+	case schema == nil:
+		return ""
+	case err.SchemaField == "oneOf":
+		if _, object := err.Value.(map[string]any); !object {
+			return "an object"
+		}
+		var fields []string
+		for _, branch := range schema.OneOf {
+			if len(branch.Value.Required) != 1 {
+				return ""
+			}
+			fields = append(fields, branch.Value.Required[0])
+		}
+		return "exactly one of " + strings.Join(fields, " or ")
+	case err.SchemaField != "type" && err.SchemaField != "nullable":
+		return ""
+	case schema.Type.Is(openapi3.TypeArray):
+		return "an array"
+	case schema.Type.Is(openapi3.TypeObject):
+		return "an object"
+	}
+	return ""
 }
 
 // parameterConstraintMessage turns a kin-openapi parameter SchemaError into a

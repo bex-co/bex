@@ -178,7 +178,7 @@ func TestRenderGatedBexBodiesReachTheirHandlers(t *testing.T) {
 			w := do(t, h, tc.method, tc.path, testToken, tc.body)
 			body := w.Body.String()
 			for _, refusal := range []string{
-				"invalid request body at",
+				"invalid request body",
 				"does not match the Render API schema",
 				"request body is not allowed",
 				"invalid path parameter",
