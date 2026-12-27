@@ -21,7 +21,7 @@ export function isFlow(answer: unknown): answer is Flow {
 }
 
 const SUBMIT_PATH =
-  /^\/self-service\/(login|registration|recovery|verification)$/;
+  /^\/self-service\/(login|registration|recovery|verification|settings)$/;
 
 /** The submit's flow kind and id, or null when the request is not a self-service submit. */
 export function submitOf(

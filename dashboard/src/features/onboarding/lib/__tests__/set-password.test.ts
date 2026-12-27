@@ -1,5 +1,6 @@
 import { ResponseError } from "@ory/client-fetch";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { SUBMIT_UNANSWERED_MESSAGE_ID } from "@/common/lib/ory/submit-unanswered";
 import { confirmEmailAgain, setPassword } from "../set-password";
 
 const kratos = vi.hoisted(() => ({
@@ -91,6 +92,30 @@ describe("setPassword", () => {
     });
     kratos.updateSettingsFlow.mockRejectedValue(fieldError(4000039));
     expect(await setPassword(EMAIL, "pw-1")).toEqual({ status: "done" });
+  });
+
+  it("says that no answer came when the password may have been saved", async () => {
+    const { createFrontendApi } = await vi.importActual<
+      typeof import("@/common/lib/ory/frontend")
+    >("@/common/lib/ory/frontend");
+    const api = createFrontendApi();
+    kratos.createBrowserSettingsFlow.mockImplementation(() =>
+      api.createBrowserSettingsFlow(),
+    );
+    kratos.updateSettingsFlow.mockImplementation(
+      (request: Parameters<typeof api.updateSettingsFlow>[0]) =>
+        api.updateSettingsFlow(request),
+    );
+    vi.stubGlobal("fetch", async (_url: string, init?: RequestInit) => {
+      if (init?.method === "POST") throw new TypeError("Failed to fetch");
+      return Response.json({ id: "set", type: "browser", ui: { nodes: [] } });
+    });
+    onTestFinished(() => void vi.unstubAllGlobals());
+
+    expect(await setPassword(EMAIL, "pw-1")).toMatchObject({
+      status: "refused",
+      message: { id: SUBMIT_UNANSWERED_MESSAGE_ID },
+    });
   });
 
   it("asks for the email again when the session is too old", async () => {

@@ -211,6 +211,7 @@ function bootstrapViaKratos(
  * `returnTo` must NOT be this page's own URL: Kratos short-circuits flow
  * creation when a valid session exists (`session_already_available`) and
  * we navigate to `returnTo` — pointing it back at an auth page would loop.
+ * Account Settings is no auth page: its flow needs the session.
  */
 export interface UseOryFlowOptions {
   /** Where to land after the flow succeeds (must not be an auth page). */

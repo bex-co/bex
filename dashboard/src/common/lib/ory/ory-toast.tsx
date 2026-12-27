@@ -2,8 +2,10 @@ import { useIntl } from "react-intl";
 import { XIcon } from "lucide-react";
 import { toast } from "sonner";
 import { messageTestId, type OryToastProps } from "@ory/elements-react";
+import { useTranslations } from "@/common/hooks/use-translations";
 import { OryIntl } from "@/common/lib/ory/ory-intl";
 import { useOryMessageText } from "@/common/lib/ory/ory-message-text";
+import { SUBMIT_UNANSWERED_MESSAGE_ID } from "@/common/lib/ory/submit-unanswered";
 import { cn } from "@/common/lib/utils/utils.ts";
 
 /**
@@ -20,7 +22,9 @@ import { cn } from "@/common/lib/utils/utils.ts";
  * page is left while it is still open. Copy and test ids mirror Ory's
  * original; the message itself goes through `useOryMessageText`, so a
  * flow-level refusal of the settings guard (disconnecting a sign-in provider,
- * w7/m465) reads in the dashboard's language.
+ * w7/m465) reads in the dashboard's language. A Save nobody answered may have
+ * been made, so it reads as any other change in the dashboard without an answer
+ * does, and not as "Could not update settings".
  */
 export function OryToast(props: OryToastProps) {
   return (
@@ -32,9 +36,13 @@ export function OryToast(props: OryToastProps) {
 
 function OryToastBody({ message, id }: OryToastProps) {
   const intl = useIntl();
-  const text = useOryMessageText(message);
-  const title =
-    message.type === "error"
+  const { t } = useTranslations();
+  const messageText = useOryMessageText(message);
+  const unanswered = message.id === SUBMIT_UNANSWERED_MESSAGE_ID;
+  const text = unanswered ? t("common.outcomeUnknown") : messageText;
+  const title = unanswered
+    ? t("common.outcomeUnknownTitle")
+    : message.type === "error"
       ? intl.formatMessage({
           id: "settings.messages.toast-title.error",
           defaultMessage: "Could not update settings",

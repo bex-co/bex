@@ -3,7 +3,8 @@ import { withholdAnswers } from "@/test/withhold-answers";
 import { sanitizedFlowFetch } from "../sanitize-flow-nodes";
 import { SUBMIT_UNANSWERED_MESSAGE_ID } from "../submit-unanswered";
 
-// The pages' own forms are in features/auth/pages/__tests__/submit-unanswered.test.tsx.
+// The pages' own forms are in features/auth/pages/__tests__/submit-unanswered.test.tsx,
+// Account Settings' in features/auth/pages/settings-page/__tests__/unanswered-save.test.tsx.
 const KRATOS = "https://auth.bex.co";
 const CHALLENGE = "challenge-1";
 
@@ -77,7 +78,7 @@ async function expectUnanswered(response: Response) {
 }
 
 describe("a submit nobody answered", () => {
-  it.each(["login", "registration", "recovery", "verification"])(
+  it.each(["login", "registration", "recovery", "verification", "settings"])(
     "says so on the %s form when the network is down",
     async (kind) => {
       await expectUnanswered(await submit(kind, flow([])));

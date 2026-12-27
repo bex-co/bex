@@ -28,9 +28,8 @@ vi.mock("@/common/components/dashboard-layout", () => ({
     <main>{children}</main>
   ),
 }));
-vi.mock("@/common/hooks/use-ory-flow", () => ({
-  useOryFlow: () => null,
-}));
+const useOryFlow = vi.hoisted(() => vi.fn(() => null));
+vi.mock("@/common/hooks/use-ory-flow", () => ({ useOryFlow }));
 vi.mock("@/common/hooks/use-scroll-to-hashed-card", () => ({
   useScrollToHashedCard: vi.fn(),
 }));
@@ -181,6 +180,13 @@ beforeEach(() => {
   panelState.themeReady = true;
   panelState.previewError = undefined;
   panelState.twoFactor = undefined;
+});
+
+it("has Kratos bring the person back here after a Save, to read that it was made", () => {
+  render(<SettingsPage />);
+  expect(useOryFlow).toHaveBeenCalledWith("settings", undefined, {
+    returnTo: "/settings",
+  });
 });
 
 it("names the teams requiring 2FA and links an unenrolled member to enrollment", () => {

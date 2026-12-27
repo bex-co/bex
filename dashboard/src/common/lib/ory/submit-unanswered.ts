@@ -18,6 +18,8 @@ import { readJson } from "./json-body";
  * - Kratos signs the browser in before it asks Hydra, and its 500 carries that
  *   session. The page then goes to the login page's address for the app's
  *   request, which needs no password from someone signed in.
+ * - A Save in Account Settings: its toast says that nobody knows, as every
+ *   other change in the dashboard does (ory-toast.tsx).
  *
  * The form goes on with the flow it shows, not with one read back: to give a
  * flow that an app began, Kratos asks Hydra too.

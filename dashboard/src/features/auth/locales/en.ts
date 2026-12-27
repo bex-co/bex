@@ -731,7 +731,7 @@ const enAuth: Record<string, TranslationEntry> = {
   "auth.submitUnanswered": {
     message: "No answer came back. Please try again in a moment.",
     description:
-      "Sign-in, sign-up, recovery and verification: the form's message when nobody answered a submit in time (bex message 4100008). The submit may have done its work, so it must not say that it failed",
+      "Sign-in, sign-up with its password step, recovery and verification: the form's message when nobody answered a submit in time (bex message 4100008). The submit may have done its work, so it must not say that it failed",
   },
   "auth.accountTwoFactorRequiredTitle": {
     message: "Two-factor authentication is required",

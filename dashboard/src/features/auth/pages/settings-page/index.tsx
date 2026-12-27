@@ -52,7 +52,9 @@ const ACCOUNT_HASH_ALIASES: Readonly<Record<string, string>> = {
  */
 export default function SettingsPage() {
   const search = settingsRoute.useSearch();
-  const flow = useOryFlow("settings", search.flow);
+  // Kratos sends the browser there after each Save, and the flow, read again,
+  // then says "Your changes have been saved!".
+  const flow = useOryFlow("settings", search.flow, { returnTo: "/settings" });
   const { t, i18n } = useTranslations();
   const navigate = useNavigate();
   const hash = useLocation({ select: (location) => location.hash });

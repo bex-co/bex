@@ -610,7 +610,7 @@ const enCommon: Record<string, TranslationEntry> = {
     message:
       "No answer came back in time. This may still have gone through, so refresh the page to check before you try again.",
     description:
-      "Error of a change that got no answer in time and may have been made (WRITE_OUTCOME_UNKNOWN); it must not say that the change failed",
+      "Error of a change that got no answer in time and may have been made (WRITE_OUTCOME_UNKNOWN, or a Save in Account Settings); it must not say that the change failed",
   },
   "common.loadErrorRetry": {
     message:

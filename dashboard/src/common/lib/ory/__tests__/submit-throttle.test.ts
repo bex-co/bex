@@ -195,7 +195,7 @@ describe("the edge's 429 on a self-service submit (w7/m1091)", () => {
     }
   });
 
-  it("touches nothing but the edge's 429 on one of the four submits", async () => {
+  it("touches nothing but the edge's 429 on a submit", async () => {
     const cases: Array<[string, RequestInit, () => Response]> = [
       // A submit Kratos answered itself.
       [
@@ -209,9 +209,8 @@ describe("the edge's 429 on a self-service submit (w7/m1091)", () => {
         submitInit({}),
         () => json({ error: { code: 429 } }, 429),
       ],
-      // Not a submit: a read, settings, a submit with no flow.
+      // Not a submit: a read, a submit with no flow.
       [`${AUTH}/self-service/login/browser`, { method: "GET" }, edge429],
-      [`${AUTH}/self-service/settings?flow=f1`, submitInit({}), edge429],
       [`${AUTH}/self-service/login`, submitInit({}), edge429],
     ];
     for (const [url, init, answer] of cases) {
