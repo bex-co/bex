@@ -136,6 +136,10 @@ func TestAServicesHistoryIsListedOnce(t *testing.T) {
 	}
 	cl := appCluster(t)
 	base, deps, rec := &core.Base{Client: cl, Namespace: "default", Authz: allowAll{}}, api.Deps{Secrets: values}, store.NewReconciler(cl, st)
+	// The passes below run back to back, so an outage they see twice is
+	// confirmed at once; the store's tests pin the time the debounce needs
+	// between its sightings (w22/140).
+	rec.UnhealthyConfirmGap = 0
 	wireControlPlaneFeatures(cfg, &deps, base, st, rec, base.Authz)
 	srv := api.NewServer(base, deps)
 	wireStoreServer(ctx, cfg, srv, st, nil)

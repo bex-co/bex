@@ -19,6 +19,7 @@ package store
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
@@ -56,20 +57,36 @@ func (s *PGStore) RecordProductActivity(ctx context.Context, e core.ProductActiv
 
 // RecordProductHosting samples current state at most every five minutes unless
 // it changes. was_live is monotonic within the UTC day; live is the latest sample.
+//
+// A sample the day's row would refuse inserts no row, so it takes no lock: ON
+// CONFLICT DO UPDATE locks the row it conflicts with even when its WHERE
+// refuses the write, and every reconcile pass samples every service, so 97% of
+// the samples cost a lock and a WAL flush that wrote nothing (w22/140).
 func (s *PGStore) RecordProductHosting(ctx context.Context, workspace, resource, kind string, live bool, at time.Time) (bool, error) {
-	tag, err := s.Pool.Exec(ctx, `INSERT INTO product_hosting_daily
-        (workspace_id,resource_id,resource_type,day,observed_at,live,was_live)
-        SELECT $1,$2,$3,($5::timestamptz AT TIME ZONE 'UTC')::date,$5,$4,$4
-        WHERE EXISTS (SELECT 1 FROM tenants WHERE id=$1)
-        `+productHostingConflictSQL, workspace, resource, kind, live, at)
+	tag, err := s.Pool.Exec(ctx, recordProductHostingSQL, workspace, resource, kind, live, at)
 	return tag.RowsAffected() > 0, err
 }
 
-const productHostingConflictSQL = `ON CONFLICT(resource_id,day) DO UPDATE SET observed_at=EXCLUDED.observed_at,
+var recordProductHostingSQL = `INSERT INTO product_hosting_daily
+        (workspace_id,resource_id,resource_type,day,observed_at,live,was_live)
+        SELECT $1,$2,$3,($5::timestamptz AT TIME ZONE 'UTC')::date,$5,$4,$4
+        WHERE EXISTS (SELECT 1 FROM tenants WHERE id=$1)
+          AND NOT EXISTS (SELECT 1 FROM product_hosting_daily stored
+            WHERE stored.resource_id=$2 AND stored.day=($5::timestamptz AT TIME ZONE 'UTC')::date
+              AND NOT (` + productHostingSampleWrites("$5::timestamptz", "$4::boolean", "stored") + `))
+        ` + productHostingConflictSQL
+
+// productHostingSampleWrites is when a sample taken at observedAt replaces the
+// day's stored row: it is not older, and five minutes have passed since the
+// stored one or live changed.
+func productHostingSampleWrites(observedAt, live, stored string) string {
+	return fmt.Sprintf(`%[1]s >= %[3]s.observed_at AND
+      (%[1]s >= %[3]s.observed_at + interval '5 minutes' OR %[2]s IS DISTINCT FROM %[3]s.live)`, observedAt, live, stored)
+}
+
+var productHostingConflictSQL = `ON CONFLICT(resource_id,day) DO UPDATE SET observed_at=EXCLUDED.observed_at,
     live=EXCLUDED.live,was_live=product_hosting_daily.was_live OR EXCLUDED.was_live
-    WHERE EXCLUDED.observed_at >= product_hosting_daily.observed_at AND
-      (EXCLUDED.observed_at >= product_hosting_daily.observed_at + interval '5 minutes'
-       OR EXCLUDED.live IS DISTINCT FROM product_hosting_daily.live)`
+    WHERE ` + productHostingSampleWrites("EXCLUDED.observed_at", "EXCLUDED.live", "product_hosting_daily")
 
 func (s *PGStore) RecordProductDomainTLS(ctx context.Context, domain string, ready bool, at time.Time) error {
 	_, err := s.Pool.Exec(ctx, `INSERT INTO product_domain_observations(domain_id,observed_at,tls_ready,first_tls_ready_at)

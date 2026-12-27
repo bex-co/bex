@@ -19,6 +19,7 @@ package store
 import (
 	"strings"
 	"testing"
+	"time"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
@@ -107,13 +108,13 @@ func TestConcreteContainerFailureClassification(t *testing.T) {
 func TestUnresolvableDependencyIsDebouncedNotInstant(t *testing.T) {
 	app := readyCondition("CreateContainerConfigError", missingSecretMessage, 7)
 	app.Status.ActiveRevision = "rev-1" // an established revision, so availability is observed
-	seen := map[string]bool{}
+	seen := map[string]time.Time{}
 
-	first := debounceUnhealthy(observedServiceStateFor("srv-a", &app, true), seen)
+	first := debounceUnhealthy(observedServiceStateFor("srv-a", &app, true), seen, 0)
 	if first.AvailabilityObserved {
 		t.Error("the first unresolvable-config pass recorded unhealthy; a not-yet-created Secret would false-alarm")
 	}
-	second := debounceUnhealthy(observedServiceStateFor("srv-a", &app, true), seen)
+	second := debounceUnhealthy(observedServiceStateFor("srv-a", &app, true), seen, 0)
 	if !second.AvailabilityObserved || second.Availability != "unhealthy" {
 		t.Errorf("a persistent unresolvable dependency must be recorded on the second pass; got observed=%v availability=%q",
 			second.AvailabilityObserved, second.Availability)

@@ -72,29 +72,72 @@ func TestObservedServiceStateRecordsEachRealEdgeOnce(t *testing.T) {
 // must not reach the checkpoint; a sustained outage must, one tick late; a
 // recovery must pass through immediately (w3/m78 live-leg finding).
 func TestDebounceUnhealthySuppressesSingleTickBlips(t *testing.T) {
-	once := map[string]bool{}
+	once := map[string]time.Time{}
 	unhealthy := ObservedServiceState{AppID: "srv-web", ServicePhase: "Deploying", Availability: "unhealthy", AvailabilityObserved: true, ReasonCode: EventReasonReadinessFailed}
 	healthy := ObservedServiceState{AppID: "srv-web", ServicePhase: "Running", Availability: "healthy", AvailabilityObserved: true}
 
-	if got := debounceUnhealthy(unhealthy, once); got.AvailabilityObserved {
+	if got := debounceUnhealthy(unhealthy, once, 0); got.AvailabilityObserved {
 		t.Fatalf("first unhealthy tick recorded availability: %+v", got)
 	}
-	if got := debounceUnhealthy(healthy, once); !got.AvailabilityObserved || got.Availability != "healthy" {
+	if got := debounceUnhealthy(healthy, once, 0); !got.AvailabilityObserved || got.Availability != "healthy" {
 		t.Fatalf("healthy after a blip must pass through untouched: %+v", got)
 	}
-	if once["srv-web"] {
+	if _, armed := once["srv-web"]; armed {
 		t.Fatal("blip left the app marked unhealthy-once")
 	}
 
-	if got := debounceUnhealthy(unhealthy, once); got.AvailabilityObserved {
+	if got := debounceUnhealthy(unhealthy, once, 0); got.AvailabilityObserved {
 		t.Fatalf("first tick of a real outage recorded availability: %+v", got)
 	}
-	got := debounceUnhealthy(unhealthy, once)
+	got := debounceUnhealthy(unhealthy, once, 0)
 	if !got.AvailabilityObserved || got.Availability != "unhealthy" || got.ReasonCode != EventReasonReadinessFailed {
 		t.Fatalf("second consecutive unhealthy tick must record: %+v", got)
 	}
-	if got := debounceUnhealthy(healthy, once); !got.AvailabilityObserved {
+	if got := debounceUnhealthy(healthy, once, 0); !got.AvailabilityObserved {
 		t.Fatalf("recovery must be immediate: %+v", got)
+	}
+}
+
+// The debounce needs time between its two sightings, not only two passes: a
+// pass that locks nothing it leaves alone brings two watch-asked passes 1 s
+// apart, and a stale status read can last that long (w22/140). Two sightings
+// closer than the gap record no outage; one the gap after the first does.
+func TestUnhealthySightingsCloserThanTheGapRecordNoOutage(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		guard func(*Reconciler, time.Time) bool
+	}{
+		{"service", func(r *Reconciler, at time.Time) bool {
+			obs := ObservedServiceState{AppID: "srv-web", At: at, ServicePhase: "Running", Availability: "unhealthy", AvailabilityObserved: true, ReasonCode: EventReasonReadinessFailed}
+			return r.guardServiceObservation(context.Background(), obs).AvailabilityObserved
+		}},
+		{"datastore", func(r *Reconciler, at time.Time) bool {
+			obs := ObservedDatastoreState{DatastoreID: "dpg-test", WorkspaceID: testWorkspace, Kind: DatastoreKindPostgres, At: at,
+				Availability: "unhealthy", AvailabilityObserved: true, ReasonCode: EventReasonReadinessFailed}
+			return r.guardDatastoreObservation(context.Background(), obs).AvailabilityObserved
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := NewReconciler(nil, newMemStore())
+			if r.UnhealthyConfirmGap != 2*time.Second {
+				t.Fatalf("UnhealthyConfirmGap = %v, want 2s by default", r.UnhealthyConfirmGap)
+			}
+			t0 := time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC)
+			for _, sighting := range []struct {
+				after  time.Duration
+				record bool
+			}{
+				{0, false},
+				{time.Second, false},            // a second pass 1 s on: still within the gap
+				{2*time.Second - 1, false},      // just inside it
+				{2 * time.Second, true},         // the gap after the first sighting, not after the last
+				{2500 * time.Millisecond, true}, // the outage stays recorded
+			} {
+				if got := tc.guard(r, t0.Add(sighting.after)); got != sighting.record {
+					t.Fatalf("unhealthy sighting %v after the first recorded = %v, want %v", sighting.after, got, sighting.record)
+				}
+			}
+		})
 	}
 }
 

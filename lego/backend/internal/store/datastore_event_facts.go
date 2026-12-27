@@ -21,6 +21,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -398,6 +400,9 @@ ON CONFLICT (source_key) DO NOTHING`
 // appends any availability edge it crossed — the Database/KeyValue twin of
 // RecordObservedServiceState. The first observation is a baseline; replaying
 // the same observation is a no-op.
+//
+// As there, an observation that would write nothing takes no lock: it moves no
+// checkpoint column, and every fact it derives is already recorded (w22/140).
 func (s *PGStore) RecordObservedDatastoreState(ctx context.Context, obs ObservedDatastoreState) ([]DatastoreEventFact, error) {
 	if obs.DatastoreID == "" || obs.WorkspaceID == "" {
 		return nil, fmt.Errorf("observed datastore state requires datastore and workspace id")
@@ -426,26 +431,25 @@ func (s *PGStore) RecordObservedDatastoreState(ctx context.Context, obs Observed
 		healthyTransition = nullTime(obs.ReadyTransitionAt.UTC())
 	}
 
+	unlocked, err := readDatastoreCheckpoint(ctx, s.Pool, datastoreCheckpointSQL, obs.DatastoreID)
+	switch {
+	case err == nil:
+		if _, facts, next := nextDatastoreCheckpoint(unlocked, obs); next.sameRow(unlocked) {
+			recorded, err := s.datastoreFactsRecorded(ctx, facts)
+			if err != nil {
+				return nil, fmt.Errorf("record observed datastore state: %w", err)
+			}
+			if recorded {
+				return nil, nil
+			}
+		}
+	case !errors.Is(err, pgx.ErrNoRows):
+		return nil, fmt.Errorf("record observed datastore state: %w", err)
+	}
+
 	var inserted []DatastoreEventFact
-	err := pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
-		selectCheckpoint := `SELECT phase, availability, suspended,
-			last_backup_name, last_backup_phase, restore_outcome, upgrade_key,
-			started_backup, wal_archiving, exports_since, current_primary, current_primary_since, stale_replicas,
-			platform_suspender, suspender_generation, healthy_transition_at, updated_at
-			FROM datastore_observed_checkpoints WHERE datastore_id = $1 FOR UPDATE`
-		var exportsSince, primarySince, healthyAtPtr *time.Time
-		var staleReplicasRaw []byte
-		var previousPhase, previousAvailability string
-		var previousSuspended bool
-		var previousChangedAt time.Time
-		var previousExtras datastoreCheckpointExtras
-		err := tx.QueryRow(ctx, selectCheckpoint, obs.DatastoreID).
-			Scan(&previousPhase, &previousAvailability, &previousSuspended,
-				&previousExtras.LastBackupName, &previousExtras.LastBackupPhase,
-				&previousExtras.RestoreOutcome, &previousExtras.UpgradeKey,
-				&previousExtras.StartedBackup, &previousExtras.WALArchiving, &exportsSince,
-				&previousExtras.CurrentPrimary, &primarySince, &staleReplicasRaw,
-				&previousExtras.PlatformSuspender, &previousExtras.SuspenderGeneration, &healthyAtPtr, &previousChangedAt)
+	err = pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
+		cp, err := readDatastoreCheckpoint(ctx, tx, selectDatastoreCheckpointSQL, obs.DatastoreID)
 		if errors.Is(err, pgx.ErrNoRows) {
 			// The baseline latches through the same arming rule as every later
 			// pass, so a first-ever observation caught mid-provisioning records
@@ -479,39 +483,13 @@ func (s *PGStore) RecordObservedDatastoreState(ctx context.Context, obs Observed
 			if tag.RowsAffected() > 0 {
 				return nil
 			}
-			err = tx.QueryRow(ctx, selectCheckpoint, obs.DatastoreID).
-				Scan(&previousPhase, &previousAvailability, &previousSuspended,
-					&previousExtras.LastBackupName, &previousExtras.LastBackupPhase,
-					&previousExtras.RestoreOutcome, &previousExtras.UpgradeKey,
-					&previousExtras.StartedBackup, &previousExtras.WALArchiving, &exportsSince,
-					&previousExtras.CurrentPrimary, &primarySince, &staleReplicasRaw,
-					&previousExtras.PlatformSuspender, &previousExtras.SuspenderGeneration, &healthyAtPtr, &previousChangedAt)
+			cp, err = readDatastoreCheckpoint(ctx, tx, selectDatastoreCheckpointSQL, obs.DatastoreID)
 		}
 		if err != nil {
 			return err
 		}
-		var previousHealthyAt time.Time
-		if healthyAtPtr != nil {
-			previousHealthyAt = healthyAtPtr.UTC()
-		}
-		if exportsSince != nil {
-			previousExtras.ExportsSince = exportsSince.UTC()
-		}
-		if primarySince != nil {
-			previousExtras.CurrentPrimarySince = primarySince.UTC()
-		}
-		if stale, parseErr := unmarshalStaleReplicas(staleReplicasRaw); parseErr != nil {
-			return parseErr
-		} else {
-			previousExtras.StaleReplicas = stale
-		}
 
-		availability := previousAvailability
-		if obs.AvailabilityObserved {
-			availability = nextDatastoreAvailability(previousAvailability, obs.Availability)
-		}
-		obs.Availability = availability
-		facts, nextExtras := observedDatastoreFacts(obs, previousAvailability, previousChangedAt, previousHealthyAt, previousExtras)
+		obs, facts, next := nextDatastoreCheckpoint(cp, obs)
 		for _, fact := range facts {
 			written, err := insertDatastoreEventFactTx(ctx, tx, fact)
 			if err != nil {
@@ -521,7 +499,7 @@ func (s *PGStore) RecordObservedDatastoreState(ctx context.Context, obs Observed
 				inserted = append(inserted, fact)
 			}
 		}
-		nextStale, err := marshalStaleReplicas(nextExtras.StaleReplicas)
+		nextStale, err := marshalStaleReplicas(next.Extras.StaleReplicas)
 		if err != nil {
 			return err
 		}
@@ -532,7 +510,9 @@ func (s *PGStore) RecordObservedDatastoreState(ctx context.Context, obs Observed
 		// change availability still writes. updated_at is the next edge's
 		// floor and, as on the App checkpoint, a suppressed pass leaves it
 		// alone (w5/m113): a lost instance's debounced first pass still
-		// records Ready → Provisioning.
+		// records Ready → Provisioning. The guard's columns are the ones
+		// datastoreCheckpoint.sameRow compares: a column added here is
+		// added there, or the unlocked check above skips its change.
 		_, err = tx.Exec(ctx,
 			`UPDATE datastore_observed_checkpoints
 			 SET workspace_id = $2, phase = $3, availability = $4, suspended = $5,
@@ -549,18 +529,125 @@ func (s *PGStore) RecordObservedDatastoreState(ctx context.Context, obs Observed
 			        started_backup, wal_archiving, exports_since, current_primary, current_primary_since, stale_replicas,
 			        platform_suspender, suspender_generation)
 			       IS DISTINCT FROM ($2, $3, $4, $5, $8, $9, $10, $11, $13, $14, $15, $16, $17, $18, $19, $20)`,
-			obs.DatastoreID, obs.WorkspaceID, obs.Phase, availability, obs.Suspended, obs.At, healthyTransition,
-			nextExtras.LastBackupName, nextExtras.LastBackupPhase,
-			nextExtras.RestoreOutcome, nextExtras.UpgradeKey, obs.AvailabilitySuppressed,
-			nextExtras.StartedBackup, nextExtras.WALArchiving, nullTime(nextExtras.ExportsSince),
-			nextExtras.CurrentPrimary, nullTime(nextExtras.CurrentPrimarySince), nextStale,
-			nextExtras.PlatformSuspender, nextExtras.SuspenderGeneration)
+			obs.DatastoreID, next.WorkspaceID, next.Phase, next.Availability, next.Suspended, obs.At, healthyTransition,
+			next.Extras.LastBackupName, next.Extras.LastBackupPhase,
+			next.Extras.RestoreOutcome, next.Extras.UpgradeKey, obs.AvailabilitySuppressed,
+			next.Extras.StartedBackup, next.Extras.WALArchiving, nullTime(next.Extras.ExportsSince),
+			next.Extras.CurrentPrimary, nullTime(next.Extras.CurrentPrimarySince), nextStale,
+			next.Extras.PlatformSuspender, next.Extras.SuspenderGeneration)
 		return err
 	})
 	if err != nil {
 		return nil, fmt.Errorf("record observed datastore state: %w", err)
 	}
 	return inserted, nil
+}
+
+// datastoreCheckpoint is one datastore's checkpoint row as the edge rules read
+// it.
+type datastoreCheckpoint struct {
+	WorkspaceID  string
+	Phase        string
+	Availability string
+	Suspended    bool
+	// ChangedAt (updated_at) and HealthyAt (healthy_transition_at) move only
+	// with a change of the columns sameRow compares, so they are not among them.
+	ChangedAt time.Time
+	HealthyAt time.Time
+	Extras    datastoreCheckpointExtras
+}
+
+// datastoreCheckpointSQL reads one datastore's checkpoint.
+const datastoreCheckpointSQL = `SELECT workspace_id, phase, availability, suspended,
+	last_backup_name, last_backup_phase, restore_outcome, upgrade_key,
+	started_backup, wal_archiving, exports_since, current_primary, current_primary_since, stale_replicas,
+	platform_suspender, suspender_generation, healthy_transition_at, updated_at
+	FROM datastore_observed_checkpoints WHERE datastore_id = $1`
+
+// selectDatastoreCheckpointSQL is datastoreCheckpointSQL with the row locked.
+const selectDatastoreCheckpointSQL = datastoreCheckpointSQL + ` FOR UPDATE`
+
+// readDatastoreCheckpoint reads datastoreID's checkpoint with query, one of the
+// two above.
+func readDatastoreCheckpoint(ctx context.Context, q rowQuerier, query, datastoreID string) (datastoreCheckpoint, error) {
+	var cp datastoreCheckpoint
+	var exportsSince, primarySince, healthyAt *time.Time
+	var staleReplicas []byte
+	if err := q.QueryRow(ctx, query, datastoreID).Scan(&cp.WorkspaceID, &cp.Phase, &cp.Availability, &cp.Suspended,
+		&cp.Extras.LastBackupName, &cp.Extras.LastBackupPhase,
+		&cp.Extras.RestoreOutcome, &cp.Extras.UpgradeKey,
+		&cp.Extras.StartedBackup, &cp.Extras.WALArchiving, &exportsSince,
+		&cp.Extras.CurrentPrimary, &primarySince, &staleReplicas,
+		&cp.Extras.PlatformSuspender, &cp.Extras.SuspenderGeneration, &healthyAt, &cp.ChangedAt); err != nil {
+		return cp, err
+	}
+	if healthyAt != nil {
+		cp.HealthyAt = healthyAt.UTC()
+	}
+	if exportsSince != nil {
+		cp.Extras.ExportsSince = exportsSince.UTC()
+	}
+	if primarySince != nil {
+		cp.Extras.CurrentPrimarySince = primarySince.UTC()
+	}
+	stale, err := unmarshalStaleReplicas(staleReplicas)
+	cp.Extras.StaleReplicas = stale
+	return cp, err
+}
+
+// nextDatastoreCheckpoint decides what obs records against cp: obs with the
+// availability the checkpoint latches, the facts it crosses and the checkpoint
+// it leaves. The write under the checkpoint's lock and the unlocked check
+// before it both decide through it, so the check cannot skip what the write
+// would record (w22/140).
+func nextDatastoreCheckpoint(cp datastoreCheckpoint, obs ObservedDatastoreState) (ObservedDatastoreState, []DatastoreEventFact, datastoreCheckpoint) {
+	if obs.AvailabilityObserved {
+		obs.Availability = nextDatastoreAvailability(cp.Availability, obs.Availability)
+	} else {
+		obs.Availability = cp.Availability
+	}
+	facts, extras := observedDatastoreFacts(obs, cp.Availability, cp.ChangedAt, cp.HealthyAt, cp.Extras)
+	next := cp
+	next.WorkspaceID, next.Phase, next.Availability, next.Suspended, next.Extras = obs.WorkspaceID, obs.Phase, obs.Availability, obs.Suspended, extras
+	return obs, facts, next
+}
+
+// sameRow reports whether c and o agree on every column the checkpoint's
+// UPDATE guards on, so writing o over c would change nothing.
+func (c datastoreCheckpoint) sameRow(o datastoreCheckpoint) bool {
+	return c.WorkspaceID == o.WorkspaceID && c.Phase == o.Phase && c.Availability == o.Availability &&
+		c.Suspended == o.Suspended && c.Extras.equal(o.Extras)
+}
+
+// equal reports whether e and o store the same columns: empty and missing
+// stale-replica maps both store '{}', a missing time stores NULL, and a nil
+// suspender stores NULL apart from an empty one.
+func (e datastoreCheckpointExtras) equal(o datastoreCheckpointExtras) bool {
+	return e.LastBackupName == o.LastBackupName && e.LastBackupPhase == o.LastBackupPhase &&
+		e.RestoreOutcome == o.RestoreOutcome && e.UpgradeKey == o.UpgradeKey &&
+		e.StartedBackup == o.StartedBackup && e.WALArchiving == o.WALArchiving &&
+		e.ExportsSince.Equal(o.ExportsSince) &&
+		e.CurrentPrimary == o.CurrentPrimary && e.CurrentPrimarySince.Equal(o.CurrentPrimarySince) &&
+		maps.Equal(e.StaleReplicas, o.StaleReplicas) &&
+		equalStringPtrs(e.PlatformSuspender, o.PlatformSuspender) && e.SuspenderGeneration == o.SuspenderGeneration
+}
+
+// datastoreFactsRecorded reports whether every fact is already recorded under
+// its source key, so inserting them again writes nothing. A completed export
+// stays in a Database's status, and its fact is derived again on every pass.
+func (s *PGStore) datastoreFactsRecorded(ctx context.Context, facts []DatastoreEventFact) (bool, error) {
+	if len(facts) == 0 {
+		return true, nil
+	}
+	keys := make([]string, 0, len(facts))
+	for _, fact := range facts {
+		keys = append(keys, fact.SourceKey)
+	}
+	slices.Sort(keys)
+	keys = slices.Compact(keys)
+	var recorded int
+	err := s.Pool.QueryRow(ctx, `SELECT count(*) FROM datastore_event_facts WHERE source_key = ANY($1)`, keys).Scan(&recorded)
+	return recorded == len(keys), err
 }
 
 // datastoreBaselineExtras is the lifecycle half of a first-ever checkpoint:

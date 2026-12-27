@@ -85,7 +85,7 @@ func TestObservedNodeUnreachableIsAHeldHardwareFailure(t *testing.T) {
 func TestUnreachableHoldSchedulesAPassWhenItEnds(t *testing.T) {
 	defer func(d time.Duration) { nodeUnreachableHold = d }(nodeUnreachableHold)
 	nodeUnreachableHold = 300 * time.Millisecond
-	r := &Reconciler{Store: newMemStore(), kick: make(chan struct{}, 1), unhealthyOnce: map[string]bool{"srv-web": true}}
+	r := &Reconciler{Store: newMemStore(), kick: make(chan struct{}, 1), unhealthySince: map[string]time.Time{"srv-web": {}}}
 	ctx := context.Background()
 	cr := unreachableCR(time.Now())
 	// pass observes cr now, as a reconcile pass does.

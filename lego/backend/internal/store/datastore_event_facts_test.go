@@ -18,6 +18,7 @@ package store
 
 import (
 	"context"
+	"reflect"
 	"testing"
 	"time"
 
@@ -232,10 +233,58 @@ func TestObservedKeyValueUsesTheKeyValueVocabulary(t *testing.T) {
 	}
 }
 
+// The unlocked check skips a pass whose checkpoint row would not change
+// (w22/140), so every column the UPDATE guards on must be one sameRow
+// compares: a field datastoreCheckpointExtras gains and equal ignores would
+// have its change dropped. Each field is changed alone and must count.
+func TestDatastoreCheckpointSameRowComparesEveryColumn(t *testing.T) {
+	suspender := "admin"
+	values := map[reflect.Type]reflect.Value{
+		reflect.TypeFor[string]():            reflect.ValueOf("changed"),
+		reflect.TypeFor[int64]():             reflect.ValueOf(int64(7)),
+		reflect.TypeFor[time.Time]():         reflect.ValueOf(time.Date(2026, 12, 26, 0, 0, 0, 0, time.UTC)),
+		reflect.TypeFor[map[string]string](): reflect.ValueOf(map[string]string{"replica-1": "unknown"}),
+		reflect.TypeFor[*string]():           reflect.ValueOf(&suspender),
+	}
+	base := datastoreCheckpoint{WorkspaceID: testWorkspace, Phase: "Ready", Availability: "healthy"}
+	extras := reflect.TypeFor[datastoreCheckpointExtras]()
+	for i := range extras.NumField() {
+		field := extras.Field(i)
+		value, ok := values[field.Type]
+		if !ok {
+			t.Fatalf("datastoreCheckpointExtras.%s has type %s, which this test cannot change: add it here and to equal", field.Name, field.Type)
+		}
+		changed := base
+		reflect.ValueOf(&changed.Extras).Elem().Field(i).Set(value)
+		if base.sameRow(changed) || changed.sameRow(base) {
+			t.Errorf("sameRow ignores a change of datastoreCheckpointExtras.%s", field.Name)
+		}
+	}
+	for name, change := range map[string]func(*datastoreCheckpoint){
+		"WorkspaceID":  func(c *datastoreCheckpoint) { c.WorkspaceID = "tea-other" },
+		"Phase":        func(c *datastoreCheckpoint) { c.Phase = "Suspended" },
+		"Availability": func(c *datastoreCheckpoint) { c.Availability = "unhealthy" },
+		"Suspended":    func(c *datastoreCheckpoint) { c.Suspended = true },
+	} {
+		changed := base
+		change(&changed)
+		if base.sameRow(changed) {
+			t.Errorf("sameRow ignores a change of %s", name)
+		}
+	}
+	// What stores the same column is the same: an empty and a missing
+	// stale-replica map both store '{}'.
+	empty := base
+	empty.Extras.StaleReplicas = map[string]string{}
+	if !base.sameRow(empty) {
+		t.Error("an empty stale-replica map differs from a missing one, though both store '{}'")
+	}
+}
+
 // A single-tick Ready=False must not reach the checkpoint; a sustained outage
 // must, one tick late; a recovery must pass through immediately.
 func TestDebounceDatastoreUnhealthySuppressesSingleTickBlips(t *testing.T) {
-	once := map[string]bool{}
+	once := map[string]time.Time{}
 	unhealthy := ObservedDatastoreState{
 		DatastoreID: "dpg-test", WorkspaceID: testWorkspace, Kind: DatastoreKindPostgres,
 		Availability: "unhealthy", AvailabilityObserved: true, ReasonCode: EventReasonReadinessFailed,
@@ -245,24 +294,24 @@ func TestDebounceDatastoreUnhealthySuppressesSingleTickBlips(t *testing.T) {
 		Availability: "healthy", AvailabilityObserved: true,
 	}
 
-	if got := debounceDatastoreUnhealthy(unhealthy, once); got.AvailabilityObserved {
+	if got := debounceDatastoreUnhealthy(unhealthy, once, 0); got.AvailabilityObserved {
 		t.Fatalf("first unhealthy tick recorded availability: %+v", got)
 	}
-	if got := debounceDatastoreUnhealthy(healthy, once); !got.AvailabilityObserved || got.Availability != "healthy" {
+	if got := debounceDatastoreUnhealthy(healthy, once, 0); !got.AvailabilityObserved || got.Availability != "healthy" {
 		t.Fatalf("healthy after a blip must pass through untouched: %+v", got)
 	}
-	if once["dpg-test"] {
+	if _, armed := once["dpg-test"]; armed {
 		t.Fatal("blip left the datastore marked unhealthy-once")
 	}
 
-	if got := debounceDatastoreUnhealthy(unhealthy, once); got.AvailabilityObserved {
+	if got := debounceDatastoreUnhealthy(unhealthy, once, 0); got.AvailabilityObserved {
 		t.Fatalf("first tick of a real outage recorded availability: %+v", got)
 	}
-	got := debounceDatastoreUnhealthy(unhealthy, once)
+	got := debounceDatastoreUnhealthy(unhealthy, once, 0)
 	if !got.AvailabilityObserved || got.Availability != "unhealthy" || got.ReasonCode != EventReasonReadinessFailed {
 		t.Fatalf("second consecutive unhealthy tick must record: %+v", got)
 	}
-	if got := debounceDatastoreUnhealthy(healthy, once); !got.AvailabilityObserved {
+	if got := debounceDatastoreUnhealthy(healthy, once, 0); !got.AvailabilityObserved {
 		t.Fatalf("recovery must be immediate: %+v", got)
 	}
 }

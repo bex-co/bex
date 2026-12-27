@@ -694,15 +694,30 @@ type ObservedServiceState struct {
 	AvailabilitySuppressed bool
 }
 
-// selectServiceCheckpointSQL reads, and locks, one service's checkpoint, and
-// whether logged Suspends or Resumes await replay: the steady state has none,
-// and then the pass costs no extra query. The flag is read under the statement's
-// snapshot, taken before any wait for the lock, so it can name rows another pass
-// has replayed since: the read that follows may find none.
-const selectServiceCheckpointSQL = `SELECT service_phase, availability, suspended, updated_at,
+// serviceCheckpointSQL reads one service's checkpoint, and whether logged
+// Suspends or Resumes await replay: the steady state has none, and then the
+// pass costs no extra query.
+const serviceCheckpointSQL = `SELECT service_phase, availability, suspended, updated_at,
 	status_read_at,
 	EXISTS (SELECT 1 FROM service_suspension_changes c WHERE c.app_id = $1)
-FROM service_event_checkpoints WHERE app_id = $1 FOR UPDATE`
+FROM service_event_checkpoints WHERE app_id = $1`
+
+// selectServiceCheckpointSQL is serviceCheckpointSQL with the checkpoint's row
+// locked. The flag is read under the statement's snapshot, taken before any
+// wait for the lock, so it can name rows another pass has replayed since: the
+// read that follows may find none.
+const selectServiceCheckpointSQL = serviceCheckpointSQL + ` FOR UPDATE`
+
+// readServiceCheckpoint reads appID's checkpoint with query, one of the two
+// above.
+func readServiceCheckpoint(ctx context.Context, q rowQuerier, query, appID string) (cp serviceCheckpoint, logged bool, err error) {
+	var statusReadAt *time.Time
+	err = q.QueryRow(ctx, query, appID).Scan(&cp.Phase, &cp.Availability, &cp.Suspended, &cp.ChangedAt, &statusReadAt, &logged)
+	if statusReadAt != nil {
+		cp.StatusReadAt = *statusReadAt
+	}
+	return cp, logged, err
+}
 
 // healthyTransitionAt is what an observation records as the checkpoint's
 // healthy_transition_at — the reference rejectStaleUnhealthy orders future
@@ -729,6 +744,54 @@ type serviceCheckpoint struct {
 	StatusReadAt time.Time
 }
 
+// serviceStep is what one observation records against a checkpoint: the
+// observation as the edge rules read it, the facts it crosses and the
+// checkpoint it leaves.
+type serviceStep struct {
+	obs   ObservedServiceState
+	facts []ServiceEventFact
+	next  serviceCheckpoint
+}
+
+// nextServiceStep decides what o records against cp. The write under the
+// checkpoint's lock and the unlocked check before it (recordsNothing) both
+// decide through it, so the check cannot skip what the write would record.
+func nextServiceStep(cp serviceCheckpoint, o ObservedServiceState) serviceStep {
+	o = deferStaleSuspension(o, cp.Suspended, cp.ChangedAt)
+	o = heldAvailability(cp.Phase, cp.Availability, o)
+	if !o.AvailabilityObserved {
+		o.Availability = cp.Availability
+	}
+	next := cp
+	next.Phase = checkpointServicePhase(cp.Phase, o.ServicePhase)
+	next.Availability = o.Availability
+	next.Suspended = checkpointServiceSuspended(cp.Phase, o.ServicePhase, cp.Suspended, o.Suspended, o.Asleep)
+	return serviceStep{obs: o, facts: observedStateFacts(o, cp.Phase, cp.Availability, cp.Suspended, cp.ChangedAt), next: next}
+}
+
+// moves reports whether the step changes cp's phase, availability or
+// suspension: what the checkpoint's UPDATE guards on.
+func (s serviceStep) moves(cp serviceCheckpoint) bool {
+	return s.next.Phase != cp.Phase || s.next.Availability != cp.Availability || s.next.Suspended != cp.Suspended
+}
+
+// recordsNothing reports whether recording obs over cp, with logged telling
+// whether logged actions await replay, writes nothing: obs's status is stale,
+// or nothing awaits replay and obs crosses no edge and moves no column. Most
+// passes find nothing new, so RecordObservedServiceState asks this of a
+// checkpoint read without its lock, and locks it only when the answer is no
+// (w22/140).
+func recordsNothing(cp serviceCheckpoint, logged bool, obs ObservedServiceState) bool {
+	if staleStatus(obs, cp) {
+		return true
+	}
+	if logged {
+		return false
+	}
+	step := nextServiceStep(cp, obs)
+	return len(step.facts) == 0 && !step.moves(cp)
+}
+
 // RecordObservedServiceState atomically advances a service checkpoint and
 // appends any phase/availability edges it crossed. The first observation is a
 // baseline; replaying the same observation is a no-op.
@@ -738,6 +801,13 @@ type serviceCheckpoint struct {
 // (replaySuspensionChanges), so an action is reported however little time separates
 // it from the next one (w21/065). Only then does this pass's own observation
 // apply.
+//
+// An observation that records nothing (recordsNothing) takes no lock: every
+// pass observes every service, and locking a row it then leaves as it was cost
+// a WAL flush at commit for each (w22/140). Its unlocked read is a snapshot no
+// later than the locked read would be, so returning on it is the locked
+// transaction run then. Anything else runs that transaction, which reads the
+// checkpoint again under the lock.
 func (s *PGStore) RecordObservedServiceState(ctx context.Context, obs ObservedServiceState) ([]ServiceEventFact, error) {
 	if obs.AppID == "" {
 		return nil, fmt.Errorf("observed service state requires app id")
@@ -755,16 +825,20 @@ func (s *PGStore) RecordObservedServiceState(ctx context.Context, obs ObservedSe
 		obs.At = time.Now().UTC()
 	}
 
+	unlocked, awaitingReplay, err := readServiceCheckpoint(ctx, s.Pool, serviceCheckpointSQL, obs.AppID)
+	switch {
+	case err == nil && recordsNothing(unlocked, awaitingReplay, obs):
+		return nil, nil
+	case err != nil && !errors.Is(err, pgx.ErrNoRows):
+		return nil, fmt.Errorf("record observed service state: %w", err)
+	}
+
 	var inserted []ServiceEventFact
-	err := pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
+	err = pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
 		var cp serviceCheckpoint
 		var logged bool
-		readCheckpoint := func() error {
-			var statusReadAt *time.Time
-			err := tx.QueryRow(ctx, selectServiceCheckpointSQL, obs.AppID).Scan(&cp.Phase, &cp.Availability, &cp.Suspended, &cp.ChangedAt, &statusReadAt, &logged)
-			if statusReadAt != nil {
-				cp.StatusReadAt = *statusReadAt
-			}
+		readCheckpoint := func() (err error) {
+			cp, logged, err = readServiceCheckpoint(ctx, tx, selectServiceCheckpointSQL, obs.AppID)
 			return err
 		}
 		err := readCheckpoint()
@@ -804,14 +878,9 @@ func (s *PGStore) RecordObservedServiceState(ctx context.Context, obs ObservedSe
 		// apply records one observation against cp and moves cp to the state it
 		// leaves the checkpoint in.
 		apply := func(o ObservedServiceState) error {
-			o = deferStaleSuspension(o, cp.Suspended, cp.ChangedAt)
-			o = heldAvailability(cp.Phase, cp.Availability, o)
-			availability := cp.Availability
-			if o.AvailabilityObserved {
-				availability = o.Availability
-			}
-			o.Availability = availability
-			for _, fact := range observedStateFacts(o, cp.Phase, cp.Availability, cp.Suspended, cp.ChangedAt) {
+			step := nextServiceStep(cp, o)
+			o = step.obs
+			for _, fact := range step.facts {
 				// The process exiting is the outage's cause, and the exit already
 				// has its own server_failed with the cause on it (w8/m158). The
 				// sampled outage adds none; its server_available still follows.
@@ -836,8 +905,6 @@ func (s *PGStore) RecordObservedServiceState(ctx context.Context, obs ObservedSe
 					return err
 				}
 			}
-			phase := checkpointServicePhase(cp.Phase, o.ServicePhase)
-			suspended := checkpointServiceSuspended(cp.Phase, o.ServicePhase, cp.Suspended, o.Suspended, o.Asleep)
 			// IS DISTINCT FROM makes the steady state a no-op instead of a row
 			// write: the reconciler records an observation for EVERY app on every
 			// resync (30s) and every Kick (after each successful API write), and
@@ -863,7 +930,7 @@ func (s *PGStore) RecordObservedServiceState(ctx context.Context, obs ObservedSe
 			// pass writes, a replayed action's included: what it recorded
 			// depended on that status, so no older one may contradict it
 			// (staleStatus, w3-routine/250). GREATEST skips a NULL.
-			if phase == cp.Phase && availability == cp.Availability && suspended == cp.Suspended {
+			if !step.moves(cp) {
 				return nil
 			}
 			if _, err := tx.Exec(ctx,
@@ -874,7 +941,7 @@ func (s *PGStore) RecordObservedServiceState(ctx context.Context, obs ObservedSe
 				     status_read_at = GREATEST(status_read_at, $8)
 				 WHERE app_id = $1
 				   AND (service_phase, availability, suspended) IS DISTINCT FROM ($2, $3, $4)`,
-				o.AppID, phase, availability, suspended, o.At, healthyTransitionAt(o), o.AvailabilitySuppressed, nullTime(obs.StatusReadAt)); err != nil {
+				o.AppID, step.next.Phase, step.next.Availability, step.next.Suspended, o.At, healthyTransitionAt(o), o.AvailabilitySuppressed, nullTime(obs.StatusReadAt)); err != nil {
 				return err
 			}
 			// Mirrors the UPDATE: updated_at moves with a change, except a
@@ -882,7 +949,7 @@ func (s *PGStore) RecordObservedServiceState(ctx context.Context, obs ObservedSe
 			if !o.AvailabilitySuppressed {
 				cp.ChangedAt = o.At
 			}
-			cp.Phase, cp.Availability, cp.Suspended = phase, availability, suspended
+			cp.Phase, cp.Availability, cp.Suspended = step.next.Phase, step.next.Availability, step.next.Suspended
 			return nil
 		}
 

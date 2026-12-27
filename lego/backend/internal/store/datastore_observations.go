@@ -71,9 +71,9 @@ func (r *Reconciler) reconcileDatastores(ctx context.Context, strays strayMember
 	// A deleted datastore must not leave its debounce armed: the same id can
 	// never come back (dpg-/red- ids are minted per resource), so the entry is
 	// pure leak otherwise.
-	for id := range r.datastoreUnhealthyOnce {
+	for id := range r.datastoreUnhealthySince {
 		if !seen[id] {
-			delete(r.datastoreUnhealthyOnce, id)
+			delete(r.datastoreUnhealthySince, id)
 		}
 	}
 	return repairErr
@@ -90,11 +90,11 @@ func (r *Reconciler) recordDatastoreObservation(ctx context.Context, obs Observe
 // first so a time-traveled phantom cannot consume the debounce's one free tick
 // belonging to the real outage that may follow it.
 func (r *Reconciler) guardDatastoreObservation(ctx context.Context, obs ObservedDatastoreState) ObservedDatastoreState {
-	if r.datastoreUnhealthyOnce == nil {
-		r.datastoreUnhealthyOnce = make(map[string]bool)
+	if r.datastoreUnhealthySince == nil {
+		r.datastoreUnhealthySince = make(map[string]time.Time)
 	}
 	fresh := r.rejectStaleDatastoreUnhealthy(ctx, obs)
-	guarded := debounceDatastoreUnhealthy(fresh, r.datastoreUnhealthyOnce)
+	guarded := debounceDatastoreUnhealthy(fresh, r.datastoreUnhealthySince, r.UnhealthyConfirmGap)
 	if fresh.AvailabilityObserved && !guarded.AvailabilityObserved {
 		r.confirmUnhealthySoon()
 	}
@@ -117,16 +117,17 @@ func suppressDatastoreAvailability(obs ObservedDatastoreState) ObservedDatastore
 
 // debounceDatastoreUnhealthy is debounceUnhealthy keyed on the datastore id:
 // the first pass that sees unhealthy is remembered but recorded as
-// availability-unseen, and only a second consecutive unhealthy pass can emit
-// an unavailable edge. A real outage persists across resyncs and is merely
-// delayed one tick; recovery stays immediate.
-func debounceDatastoreUnhealthy(obs ObservedDatastoreState, unhealthyOnce map[string]bool) ObservedDatastoreState {
-	unhealthy := obs.AvailabilityObserved && obs.Availability == "unhealthy"
-	if unhealthy && !unhealthyOnce[obs.DatastoreID] {
-		unhealthyOnce[obs.DatastoreID] = true
+// availability-unseen, and only a consecutive unhealthy pass at least gap
+// after it can emit an unavailable edge. A real outage persists across
+// resyncs and is merely delayed one tick; recovery stays immediate.
+func debounceDatastoreUnhealthy(obs ObservedDatastoreState, unhealthySince map[string]time.Time, gap time.Duration) ObservedDatastoreState {
+	if !obs.AvailabilityObserved || obs.Availability != "unhealthy" {
+		delete(unhealthySince, obs.DatastoreID)
+		return obs
+	}
+	if !confirmsUnhealthy(unhealthySince, obs.DatastoreID, obs.At, gap) {
 		return suppressDatastoreAvailability(obs)
 	}
-	unhealthyOnce[obs.DatastoreID] = unhealthy
 	return obs
 }
 

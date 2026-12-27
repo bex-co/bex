@@ -310,16 +310,23 @@ type Reconciler struct {
 	// refuses (w6/m41). nil => rejections are logged but not metered.
 	Metrics *ReconcilerMetrics
 
-	// unhealthyOnce remembers, per app, that the previous pass observed
-	// unhealthy without recording it — the w3/m78 single-tick debounce (see
-	// debounceUnhealthy). Per-process memory is deliberate: a restart just
-	// costs one extra confirming tick.
-	unhealthyOnce map[string]bool
-	// datastoreUnhealthyOnce is unhealthyOnce for the managed-datastore
+	// UnhealthyConfirmGap is the least time from the first of a service's or
+	// datastore's consecutive unhealthy sightings to the one that confirms the
+	// outage (debounceUnhealthy). NewReconciler sets
+	// defaultUnhealthyConfirmGap; zero confirms on the second pass however soon
+	// it comes.
+	UnhealthyConfirmGap time.Duration
+
+	// unhealthySince remembers, per app, when the run of unhealthy passes the
+	// w3/m78 debounce has not yet recorded began (see debounceUnhealthy).
+	// Per-process memory is deliberate: a restart just costs one extra
+	// confirming tick.
+	unhealthySince map[string]time.Time
+	// datastoreUnhealthySince is unhealthySince for the managed-datastore
 	// observation pass (w3/m82). A separate map, not a shared one, so the pass
 	// can prune entries for datastores that have gone away without having to
 	// tell a dpg-/red- key apart from a service id.
-	datastoreUnhealthyOnce map[string]bool
+	datastoreUnhealthySince map[string]time.Time
 	// Resume after a bounded repair pass so a large inventory cannot starve
 	// later datastores of placement cleanup.
 	datastorePlacementCursor int
@@ -347,11 +354,11 @@ func namespaceFor(d DesiredApp) string {
 // last so the passes it holds keep the debounce satisfied: the pass that ends
 // it records at once, and the first email stays within the hold.
 func (r *Reconciler) guardServiceObservation(ctx context.Context, obs ObservedServiceState) ObservedServiceState {
-	if r.unhealthyOnce == nil {
-		r.unhealthyOnce = make(map[string]bool)
+	if r.unhealthySince == nil {
+		r.unhealthySince = make(map[string]time.Time)
 	}
 	fresh := r.rejectStaleUnhealthy(ctx, obs)
-	debounced := debounceUnhealthy(fresh, r.unhealthyOnce)
+	debounced := debounceUnhealthy(fresh, r.unhealthySince, r.UnhealthyConfirmGap)
 	now := obs.At
 	if now.IsZero() {
 		now = time.Now()
@@ -466,22 +473,48 @@ func clearAvailability(obs ObservedServiceState) ObservedServiceState {
 
 // debounceUnhealthy suppresses a single-tick unhealthy observation: the first
 // pass that sees unhealthy is remembered but recorded as availability-unseen
-// (the checkpoint keeps its previous value); only a second consecutive
-// unhealthy pass records it and can emit server_failed. Found live in the
-// w3/m78 crash leg: during old-ReplicaSet reaping after a successful rollout,
-// a reconcile can land on a stale Deployment status (kube-controller-manager
-// catch-up) and report Ready=False for one pass, which — with the deploy
-// already closed — paged a phantom Critical server_failed + server_available
-// pair. A real outage persists across resyncs and is merely delayed one tick;
-// recovery stays immediate (a delayed all-clear helps nobody).
-func debounceUnhealthy(obs ObservedServiceState, unhealthyOnce map[string]bool) ObservedServiceState {
-	unhealthy := obs.AvailabilityObserved && obs.Availability == "unhealthy"
-	if unhealthy && !unhealthyOnce[obs.AppID] {
-		unhealthyOnce[obs.AppID] = true
+// (the checkpoint keeps its previous value); only a consecutive unhealthy pass
+// at least gap after it records it and can emit server_failed. Found live in
+// the w3/m78 crash leg: during old-ReplicaSet reaping after a successful
+// rollout, a reconcile can land on a stale Deployment status
+// (kube-controller-manager catch-up) and report Ready=False for one pass,
+// which — with the deploy already closed — paged a phantom Critical
+// server_failed + server_available pair. A real outage persists across
+// resyncs and is merely delayed one tick; recovery stays immediate (a delayed
+// all-clear helps nobody).
+func debounceUnhealthy(obs ObservedServiceState, unhealthySince map[string]time.Time, gap time.Duration) ObservedServiceState {
+	if !obs.AvailabilityObserved || obs.Availability != "unhealthy" {
+		delete(unhealthySince, obs.AppID)
+		return obs
+	}
+	if !confirmsUnhealthy(unhealthySince, obs.AppID, obs.At, gap) {
 		return suppressAvailability(obs)
 	}
-	unhealthyOnce[obs.AppID] = unhealthy
 	return obs
+}
+
+// defaultUnhealthyConfirmGap is UnhealthyConfirmGap's default. The debounce
+// counted passes, and watch-asked passes come max(minWatchPassGap, 3 × the
+// last pass) apart: about 2 s while a pass took 0.67 s on production
+// (2026-12-26), 1 s once a pass locks no row it leaves alone (w22/140). The
+// gap keeps the filter where it was against a stale status read that clears
+// within seconds. A sighting the gap holds back still asks for a confirming
+// pass (confirmUnhealthySoon), and the outage it records is dated at its
+// Ready transition, since a suppressed pass never moves the checkpoint.
+const defaultUnhealthyConfirmGap = 2 * time.Second
+
+// confirmsUnhealthy notes an unhealthy sighting of id at at and reports
+// whether it confirms an outage: the run of unhealthy sightings it continues
+// began at least gap before it. A sighting with no time cannot be timed, so it
+// confirms on the second pass, failing toward recording as the stale guard
+// does.
+func confirmsUnhealthy(unhealthySince map[string]time.Time, id string, at time.Time, gap time.Duration) bool {
+	first, seen := unhealthySince[id]
+	if !seen {
+		unhealthySince[id] = at
+		return false
+	}
+	return first.IsZero() || at.IsZero() || !at.Before(first.Add(gap))
 }
 
 // rejectReasonStaleTransition is the closed rejection-reason vocabulary for
@@ -555,6 +588,7 @@ func NewReconciler(cl client.Client, store Store) *Reconciler {
 		DeployGateTimeout:    defaultDeployGateTimeout,
 		BuildGateTimeout:     defaultBuildGateTimeout,
 		PreDeployGateTimeout: defaultPreDeployGateTimeout,
+		UnhealthyConfirmGap:  defaultUnhealthyConfirmGap,
 		kick:                 make(chan struct{}, 1),
 	}
 }
@@ -1321,7 +1355,7 @@ func (r *Reconciler) ReconcileOnce(ctx context.Context) error {
 		err := r.Client.Delete(ctx, o.obj, client.Preconditions{UID: &uid})
 		switch {
 		case err == nil || apierrors.IsNotFound(err):
-			delete(r.unhealthyOnce, o.obj.GetLabels()[LabelAppID])
+			delete(r.unhealthySince, o.obj.GetLabels()[LabelAppID])
 		case !apierrors.IsConflict(err):
 			errs = append(errs, fmt.Errorf("delete App %s: %w", o.obj.GetName(), err))
 		}
