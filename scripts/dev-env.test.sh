@@ -165,25 +165,18 @@ assert "OpenSandbox uses the in-cluster reverse-hop Service" \
   "grep -q '__AGENT_HOST_API_HOST__:__AGENT_HOST_API_PORT__' scripts/dev-env/agent/sandbox-local.toml"
 assert "ssh-gateway uses the in-cluster reverse-hop Service" \
   "grep -q '__AGENT_HOST_API_HOST__:__AGENT_HOST_API_PORT__' scripts/dev-env/agent/ssh-gateway.yaml"
-# w22/m402 t006: bex-api is a host process here, so a callback the gateway
-# leaves at its default (the in-cluster bex-api Service) is never answered.
-# The email-verification question failing closed refused every native SSH login.
-assert "ssh-gateway asks the host bex-api whether an SSH key's owner is verified" \
-  "grep -A1 'name: BEX_IDENTITY_VERIFICATION_API_URL' scripts/dev-env/agent/ssh-gateway.yaml | grep -q '__AGENT_HOST_API_HOST__:__AGENT_HOST_API_PORT__/v1/identity-email-verification'"
-assert "ssh-gateway asks the host bex-api about workspace two-factor" \
-  "grep -A1 'name: BEX_WORKSPACE_TWO_FACTOR_API_URL' scripts/dev-env/agent/ssh-gateway.yaml | grep -q '__AGENT_HOST_API_HOST__:__AGENT_HOST_API_PORT__/v1/workspace-two-factor'"
-# w9/125: the API key grant verb likewise, or every native SSH login is refused.
-assert "ssh-gateway asks the host bex-api about API key grants" \
-  "grep -A1 'name: BEX_API_KEY_GRANT_API_URL' scripts/dev-env/agent/ssh-gateway.yaml | grep -q '__AGENT_HOST_API_HOST__:__AGENT_HOST_API_PORT__/v1/api-key-grant'"
-# w10/m597: the session wake verb likewise, or a closed session's login gets the banner.
-assert "ssh-gateway asks the host bex-api to wake a closed agent session" \
-  "grep -A1 'name: BEX_AGENT_SESSION_WAKE_API_URL' scripts/dev-env/agent/ssh-gateway.yaml | grep -q '__AGENT_HOST_API_HOST__:__AGENT_HOST_API_PORT__/v1/agent-session-wake'"
-# ADR054 D9: the question whether a session's sandbox is closing likewise, or a login opens a sandbox that is.
-assert "ssh-gateway asks the host bex-api whether an agent session's sandbox is closing" \
-  "grep -A1 'name: BEX_AGENT_SESSION_SANDBOX_API_URL' scripts/dev-env/agent/ssh-gateway.yaml | grep -q '__AGENT_HOST_API_HOST__:__AGENT_HOST_API_PORT__/v1/agent-session-sandbox'"
-# w8-routine/m991: the sandbox SSH verbs likewise, or an sbx- login is told SSH into sandboxes is unavailable.
-assert "ssh-gateway asks the host bex-api to resolve and hold an sbx- login's sandbox" \
-  "grep -A1 'name: BEX_SANDBOX_SSH_API_URL' scripts/dev-env/agent/ssh-gateway.yaml | grep -q '__AGENT_HOST_API_HOST__:__AGENT_HOST_API_PORT__/v1/sandbox-ssh-resolve' && grep -A1 'name: BEX_SANDBOX_SSH_HOLD_API_URL' scripts/dev-env/agent/ssh-gateway.yaml | grep -q '__AGENT_HOST_API_HOST__:__AGENT_HOST_API_PORT__/v1/sandbox-ssh-hold'"
+# w22/m402 t006, w22/141: bex-api is a host process here, so a verb the gateway
+# calls at its default (the in-cluster bex-api Service) is never answered; the
+# email-verification question failing closed refused every native SSH login.
+# Every verb is a path on one base URL, so the rendered manifest sets that one
+# to the reverse-hop bridge and no verb's URL of its own.
+# shellcheck disable=SC1090 # the derived values written above
+(. "$envs/10" && render scripts/dev-env/agent/ssh-gateway.yaml) >"$tmp/ssh-gateway.yaml"
+gateway_env='select(.kind == "Deployment") | .spec.template.spec.containers[].env[]'
+assert "ssh-gateway reaches every bex-api verb through the host bex-api's bridge" \
+  "[ \"\$(yq -N '$gateway_env | select(.name == \"BEX_INTERNAL_API_URL\") | .value' '$tmp/ssh-gateway.yaml')\" = 'http://$(value_of 10 AGENT_HOST_API_HOST):$(value_of 10 AGENT_HOST_API_PORT)' ]"
+assert "ssh-gateway sets no bex-api verb's URL of its own" \
+  "yq -N '$gateway_env | .name' '$tmp/ssh-gateway.yaml' | grep -qx BEX_SHELL_WS_ADDR && ! yq -N '$gateway_env | .name' '$tmp/ssh-gateway.yaml' | grep -vx BEX_INTERNAL_API_URL | grep -q '_API_URL\$'"
 # The egress proxy refuses node addresses and answers 503 while it can read no
 # Node list, so without this grant every full-tier request in a dev-N fails.
 assert "ssh-gateway may list Nodes for the outbound proxies' node-address floor" \

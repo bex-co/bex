@@ -34,6 +34,8 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -414,5 +416,88 @@ func TestBuildSandboxBrokerConfig(t *testing.T) {
 	}
 	if _, err := sandbox.ValidatePublicBrokerCAPEM(enabledRec.Body.Bytes(), time.Now()); err != nil {
 		t.Fatalf("served CA PEM failed ValidatePublicBrokerCAPEM: %v", err)
+	}
+}
+
+// TestInternalAPIURLs: every bex-api verb the gateway calls is a path on one
+// base URL (w22/141). Unset, each is the in-cluster URL it was when each verb
+// had a setting of its own; set, the base reaches every one, so a dev stack
+// whose bex-api is a host process needs that one setting. A field added to
+// internalAPIURLs fails here until its URL is written down.
+func TestInternalAPIURLs(t *testing.T) {
+	paths := map[string]string{
+		"SessionSandbox":     "/v1/agent-session-sandbox",
+		"SandboxSSH":         "/v1/sandbox-ssh-resolve",
+		"SandboxSSHHold":     "/v1/sandbox-ssh-hold",
+		"TwoFactor":          "/v1/workspace-two-factor",
+		"KeyGrant":           "/v1/api-key-grant",
+		"SessionWake":        "/v1/agent-session-wake",
+		"EmailVerification":  "/v1/identity-email-verification",
+		"GitCredential":      "/v1/agent-session-credentials",
+		"GitHubRead":         "/v1/agent-session-github-read-credentials",
+		"GitHubWrite":        "/v1/agent-session-github-write-credentials",
+		"ModelCredential":    "/v1/agent-session-model-credentials",
+		"EgressGrant":        "/v1/agent-session-egress-grants",
+		"PullRequest":        "/v1/agent-session-pull-requests",
+		"PullRequestComment": "/v1/agent-session-pull-request-comments",
+		"PullRequestReview":  "/v1/agent-session-pull-request-reviews",
+		"PullRequestReady":   "/v1/agent-session-pull-request-ready",
+		"PullRequestMerge":   "/v1/agent-session-pull-request-merges",
+		"ShareFile":          "/v1/agent-session-attachments",
+		"Result":             "/v1/agent-session-results",
+		"Spawn":              "/v1/agent-session-children",
+	}
+	for _, tc := range []struct{ name, base, want string }{
+		{"unset", "", "http://bex-api.bex-system.svc:8091"},
+		{"dev stack", "http://bex-dev-host-api.kube-system.svc.cluster.local:8091", "http://bex-dev-host-api.kube-system.svc.cluster.local:8091"},
+		{"trailing slash and space", " http://127.0.0.1:18091/ ", "http://127.0.0.1:18091"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			urls := reflect.ValueOf(newInternalAPIURLs(tc.base))
+			if urls.NumField() != len(paths) {
+				t.Errorf("internalAPIURLs has %d fields, want the %d written down here", urls.NumField(), len(paths))
+			}
+			for i := range urls.NumField() {
+				name := urls.Type().Field(i).Name
+				path, ok := paths[name]
+				if !ok {
+					t.Errorf("internalAPIURLs.%s has no URL written down here", name)
+					continue
+				}
+				if got := urls.Field(i).String(); got != tc.want+path {
+					t.Errorf("internalAPIURLs.%s = %q, want %q", name, got, tc.want+path)
+				}
+			}
+		})
+	}
+}
+
+// TestGatewayReadsOneInternalAPIURL keeps the next verb on the base URL: the
+// gateway's own code names no …_API_URL setting but BEX_INTERNAL_API_URL and
+// the sandbox broker's, and names bex-api's in-cluster address once (w22/141).
+func TestGatewayReadsOneInternalAPIURL(t *testing.T) {
+	files, err := filepath.Glob("*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	setting := regexp.MustCompile(`"(BEX_[A-Z0-9_]*_API_URL)"`)
+	addresses := 0
+	for _, file := range files {
+		if strings.HasSuffix(file, "_test.go") {
+			continue
+		}
+		src, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, m := range setting.FindAllStringSubmatch(string(src), -1) {
+			if m[1] != "BEX_INTERNAL_API_URL" && m[1] != "BEX_SANDBOX_BROKER_API_URL" {
+				t.Errorf("%s reads %s: put the verb's path on internalAPIURLs instead", file, m[1])
+			}
+		}
+		addresses += strings.Count(string(src), "bex-api.bex-system.svc")
+	}
+	if addresses != 1 {
+		t.Errorf("bex-api's in-cluster address appears %d times, want once, in defaultInternalAPIURL", addresses)
 	}
 }

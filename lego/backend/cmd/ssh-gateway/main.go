@@ -139,6 +139,52 @@ func newKeyGrantGate(secret, apiURL string) *sshgateway.KeyGrantGate {
 	return gate
 }
 
+// defaultInternalAPIURL is bex-api's gateway-only listener inside the cluster.
+const defaultInternalAPIURL = "http://bex-api.bex-system.svc:8091"
+
+// internalAPIURLs are the bex-api verbs the gateway calls, each a path on one
+// base URL, BEX_INTERNAL_API_URL (w22/141). A dev stack, whose bex-api is a
+// host process, sets that one, so a verb added here reaches it there with no
+// setting of its own. The sandbox broker's lookup keeps its own
+// BEX_SANDBOX_BROKER_API_URL, which tells a partial configuration from none.
+type internalAPIURLs struct {
+	SessionSandbox, SandboxSSH, SandboxSSHHold, TwoFactor, KeyGrant, SessionWake, EmailVerification string
+	GitCredential, GitHubRead, GitHubWrite, ModelCredential, EgressGrant                            string
+	PullRequest, PullRequestComment, PullRequestReview, PullRequestReady, PullRequestMerge          string
+	ShareFile, Result, Spawn                                                                        string
+}
+
+// newInternalAPIURLs puts each verb's path on base, or on the in-cluster
+// bex-api when base is blank.
+func newInternalAPIURLs(base string) internalAPIURLs {
+	base = strings.TrimRight(strings.TrimSpace(base), "/")
+	if base == "" {
+		base = defaultInternalAPIURL
+	}
+	return internalAPIURLs{
+		SessionSandbox:     base + agentsession.InternalSessionSandboxPath,
+		SandboxSSH:         base + agentsession.InternalSandboxSSHPath,
+		SandboxSSHHold:     base + agentsession.InternalSandboxSSHHoldPath,
+		TwoFactor:          base + agentsession.InternalTwoFactorPath,
+		KeyGrant:           base + agentsession.InternalKeyGrantPath,
+		SessionWake:        base + agentsession.InternalSessionWakePath,
+		EmailVerification:  base + agentsession.InternalEmailVerificationPath,
+		GitCredential:      base + agentsession.InternalMintPath,
+		GitHubRead:         base + agentsession.InternalGitHubReadMintPath,
+		GitHubWrite:        base + agentsession.InternalGitHubWriteMintPath,
+		ModelCredential:    base + agentsession.InternalModelMintPath,
+		EgressGrant:        base + agentsession.InternalEgressGrantPath,
+		PullRequest:        base + agentsession.InternalPullRequestPath,
+		PullRequestComment: base + agentsession.InternalPullRequestCommentPath,
+		PullRequestReview:  base + agentsession.InternalPullRequestReviewPath,
+		PullRequestReady:   base + agentsession.InternalPullRequestReadyPath,
+		PullRequestMerge:   base + agentsession.InternalPullRequestMergePath,
+		ShareFile:          base + agentsession.InternalShareFilePath,
+		Result:             base + agentsession.InternalResultPath,
+		Spawn:              base + agentsession.InternalSpawnPath,
+	}
+}
+
 // newBase builds the authorization kernel every transport shares, all but its
 // two-factor gate. A stream an API key opened is held to its creator's role
 // from the same store the gateway resolves workspaces from.
@@ -226,18 +272,16 @@ func main() {
 	}
 
 	base := newBase(kubeClient, authz.NewOpenFGAChecker(fgaURL, os.Getenv("BEX_OPENFGA_TOKEN")), st)
+	api := newInternalAPIURLs(os.Getenv("BEX_INTERNAL_API_URL"))
 	appService := &apps.Service{Base: base}
 	// Compose the SSH target resolver (ADR054 D1): srv-… App instances stay on
 	// apps.Service byte-identically; ags-… agent-session usernames route to the
 	// sandbox resolver, which authorizes can_view_sensitive on the agent_session
 	// object and derives the sandbox pod from the (SELECT-only) session row.
-	agentResolver := &agentsessions.SSHResolver{Base: base, Store: st, Closing: newSandboxClosing(os.Getenv("BEX_SANDBOX_EXEC_SECRET"),
-		env.Or("BEX_AGENT_SESSION_SANDBOX_API_URL", "http://bex-api.bex-system.svc:8091"+agentsession.InternalSessionSandboxPath))}
+	agentResolver := &agentsessions.SSHResolver{Base: base, Store: st, Closing: newSandboxClosing(os.Getenv("BEX_SANDBOX_EXEC_SECRET"), api.SessionSandbox)}
 	// sbx-… usernames and the sandbox drawer's Shell resolve through bex-api,
 	// which alone can route, gate and resume a sandbox (w8-routine/m991).
-	sandboxResolver := newSandboxResolver(os.Getenv("BEX_SANDBOX_EXEC_SECRET"),
-		env.Or("BEX_SANDBOX_SSH_API_URL", "http://bex-api.bex-system.svc:8091"+agentsession.InternalSandboxSSHPath),
-		env.Or("BEX_SANDBOX_SSH_HOLD_API_URL", "http://bex-api.bex-system.svc:8091"+agentsession.InternalSandboxSSHHoldPath))
+	sandboxResolver := newSandboxResolver(os.Getenv("BEX_SANDBOX_EXEC_SECRET"), api.SandboxSSH, api.SandboxSSHHold)
 	sshResolver := sshgateway.CompositeResolver{Apps: appService, AgentSessions: agentResolver, Sandboxes: sandboxResolver}
 
 	registry := prometheus.NewRegistry()
@@ -249,12 +293,10 @@ func main() {
 	// native SSH (admission, every channel, every revalidation tick), the web
 	// shell, agent attach and sandbox exec/files, whose tickets bex-api mints
 	// through its own gated Base.
-	base.TwoFactor = newTwoFactorGate(os.Getenv("BEX_SANDBOX_EXEC_SECRET"),
-		env.Or("BEX_WORKSPACE_TWO_FACTOR_API_URL", "http://bex-api.bex-system.svc:8091"+agentsession.InternalTwoFactorPath), st, metrics)
+	base.TwoFactor = newTwoFactorGate(os.Getenv("BEX_SANDBOX_EXEC_SECRET"), api.TwoFactor, st, metrics)
 	// One hold on API key grants for every transport: a stream a key opened
 	// is re-asked at redemption and on every revalidation tick (w9/125).
-	keyGrants := newKeyGrantGate(os.Getenv("BEX_SANDBOX_EXEC_SECRET"),
-		env.Or("BEX_API_KEY_GRANT_API_URL", "http://bex-api.bex-system.svc:8091"+agentsession.InternalKeyGrantPath))
+	keyGrants := newKeyGrantGate(os.Getenv("BEX_SANDBOX_EXEC_SECRET"), api.KeyGrant)
 	limits, sandboxLimits := gatewayLimits()
 	// Exec-stream (channel) caps: the session limiter counts transports, but a
 	// multiplexed agent-session connection holds many pods/exec streams (codex
@@ -333,7 +375,7 @@ func main() {
 		// through bex-api as the key's owner and waits for it (w10/m597,
 		// ADR054 D9); unwired without the secret, so such a login keeps
 		// w10/043's banner.
-		Wakes: newSessionWaker(os.Getenv("BEX_SANDBOX_EXEC_SECRET"), env.Or("BEX_AGENT_SESSION_WAKE_API_URL", "http://bex-api.bex-system.svc:8091"+agentsession.InternalSessionWakePath)),
+		Wakes: newSessionWaker(os.Getenv("BEX_SANDBOX_EXEC_SECRET"), api.SessionWake),
 		// An sbx- connection holds its sandbox active (w8-routine/m991).
 		Sandboxes: sandboxResolver,
 	}
@@ -387,7 +429,7 @@ func main() {
 	if v := os.Getenv("BEX_REQUIRE_VERIFIED_EMAIL"); v != "0" && !strings.EqualFold(v, "false") {
 		if secret := os.Getenv("BEX_SANDBOX_EXEC_SECRET"); secret != "" {
 			gateway.EmailVerified = (&agentsession.EmailVerificationClient{
-				URL:    env.Or("BEX_IDENTITY_VERIFICATION_API_URL", "http://bex-api.bex-system.svc:8091"+agentsession.InternalEmailVerificationPath),
+				URL:    api.EmailVerification,
 				Secret: []byte(secret),
 				HTTP:   &http.Client{Timeout: 5 * time.Second},
 			}).Check
@@ -411,9 +453,8 @@ func main() {
 	// both, read with the cluster-wide Nodes list in bex-ssh-apps-rbac.yaml.
 	nodes := &sshgateway.KubeNodeAddrs{Client: clientset}
 	if secret := os.Getenv("BEX_SANDBOX_EXEC_SECRET"); secret != "" {
-		apiURL := env.Or("BEX_AGENT_CREDENTIAL_API_URL", "http://bex-api.bex-system.svc:8091"+agentsession.InternalMintPath)
 		credentials.Pods = sshgateway.KubeSessionPodResolver{Client: clientset}
-		credentials.API = &agentsession.Client{URL: apiURL, Secret: []byte(secret)}
+		credentials.API = &agentsession.Client{URL: api.GitCredential, Secret: []byte(secret)}
 		credentials.Audit = st
 		// codex round-9 #4: bound concurrent git-proxy exchanges per source Pod
 		// and process-wide, acquired before the Pod lookup and credential mint.
@@ -429,13 +470,13 @@ func main() {
 		// `github-api` tail of the same URL. bex-api mints a read-only token
 		// of the session's repository per call; the route has its own budget.
 		credentials.GitHubRead = &agentsession.Client{
-			URL:    env.Or("BEX_AGENT_GITHUB_READ_API_URL", "http://bex-api.bex-system.svc:8091"+agentsession.InternalGitHubReadMintPath),
+			URL:    api.GitHubRead,
 			Secret: []byte(secret),
 		}
 		// w10/m522: the route's admitted writes get their own per-call token,
 		// which adds pull requests, issues and Actions write to the reads.
 		credentials.GitHubWrite = &agentsession.Client{
-			URL:    env.Or("BEX_AGENT_GITHUB_WRITE_API_URL", "http://bex-api.bex-system.svc:8091"+agentsession.InternalGitHubWriteMintPath),
+			URL:    api.GitHubWrite,
 			Secret: []byte(secret),
 		}
 		credentials.MaxGitHubAPIRequestsPerSession = intEnv("BEX_AGENT_GITHUB_API_MAX_REQUESTS_PER_SESSION", 1000)
@@ -444,57 +485,56 @@ func main() {
 		// `pull-request` segment of its Git proxy URL; bex-api resolves every
 		// target from the durable session and holds the GitHub token.
 		credentials.PullRequests = &agentsession.PullRequestClient{
-			URL:    env.Or("BEX_AGENT_PULL_REQUEST_API_URL", "http://bex-api.bex-system.svc:8091"+agentsession.InternalPullRequestPath),
+			URL:    api.PullRequest,
 			Secret: []byte(secret),
 		}
 		// ADR047 D11: the agent replies on its own PR through the
 		// `pull-request/comment` tail of the same URL; bex-api fixes the
 		// repository and PR number from the durable session.
 		credentials.PullRequestComments = &agentsession.PullRequestCommentClient{
-			URL:    env.Or("BEX_AGENT_PULL_REQUEST_COMMENT_API_URL", "http://bex-api.bex-system.svc:8091"+agentsession.InternalPullRequestCommentPath),
+			URL:    api.PullRequestComment,
 			Secret: []byte(secret),
 		}
 		// ADR047 D11: a session started by `/bex review` posts its review
 		// through the `pull-request/review` tail; bex-api fixes the PR.
 		credentials.PullRequestReviews = &agentsession.PullRequestReviewClient{
-			URL:    env.Or("BEX_AGENT_PULL_REQUEST_REVIEW_API_URL", "http://bex-api.bex-system.svc:8091"+agentsession.InternalPullRequestReviewPath),
+			URL:    api.PullRequestReview,
 			Secret: []byte(secret),
 		}
 		// w10/m538: the agent marks its own PR ready and merges it through
 		// the `pull-request/ready` and `pull-request/merge` tails; bex-api
 		// fixes the PR number and the pinned head from the durable session.
 		credentials.PullRequestReady = &agentsession.PullRequestReadyClient{
-			URL:    env.Or("BEX_AGENT_PULL_REQUEST_READY_API_URL", "http://bex-api.bex-system.svc:8091"+agentsession.InternalPullRequestReadyPath),
+			URL:    api.PullRequestReady,
 			Secret: []byte(secret),
 		}
 		credentials.PullRequestMerges = &agentsession.PullRequestMergeClient{
-			URL:    env.Or("BEX_AGENT_PULL_REQUEST_MERGE_API_URL", "http://bex-api.bex-system.svc:8091"+agentsession.InternalPullRequestMergePath),
+			URL:    api.PullRequestMerge,
 			Secret: []byte(secret),
 		}
 		// ADR095 D6: the agent shares output files through its Pod-bound share
 		// URL; bex-api stores them as the session's output attachments.
 		credentials.Files = &agentsession.ShareFileClient{
-			URL:    env.Or("BEX_AGENT_SHARE_FILE_API_URL", "http://bex-api.bex-system.svc:8091"+agentsession.InternalShareFilePath),
+			URL:    api.ShareFile,
 			Secret: []byte(secret),
 		}
 
 		// ADR094 D5: the agent submits a turn's structured result through its
 		// Pod-bound result URL; bex-api validates it against the turn's schema.
 		credentials.Results = &agentsession.ResultClient{
-			URL:    env.Or("BEX_AGENT_RESULT_API_URL", "http://bex-api.bex-system.svc:8091"+agentsession.InternalResultPath),
+			URL:    api.Result,
 			Secret: []byte(secret),
 		}
 
 		// ADR102 D9: a running agent starts and reads child sessions through its
 		// Pod-bound spawn URL; the sandbox holds no bex credential.
 		credentials.Spawns = &agentsession.SpawnClient{
-			URL:    env.Or("BEX_AGENT_SPAWN_API_URL", "http://bex-api.bex-system.svc:8091"+agentsession.InternalSpawnPath),
+			URL:    api.Spawn,
 			Secret: []byte(secret),
 		}
 
-		modelAPIURL := env.Or("BEX_AGENT_MODEL_CREDENTIAL_API_URL", "http://bex-api.bex-system.svc:8091"+agentsession.InternalModelMintPath)
 		model.Pods = sshgateway.KubeSessionPodResolver{Client: clientset}
-		model.API = &agentsession.ModelClient{URL: modelAPIURL, Secret: []byte(secret)}
+		model.API = &agentsession.ModelClient{URL: api.ModelCredential, Secret: []byte(secret)}
 		model.Limits = sshgateway.NewSessionLimiter(
 			intEnv("BEX_AGENT_MODEL_MAX_CONNS", 32),
 			intEnv("BEX_AGENT_MODEL_MAX_CONNS_PER_POD", 2),
@@ -510,7 +550,7 @@ func main() {
 
 		egress.Pods = sshgateway.KubeSessionPodResolver{Client: clientset}
 		egress.API = &agentsession.EgressGrantClient{
-			URL:    env.Or("BEX_AGENT_EGRESS_GRANT_API_URL", "http://bex-api.bex-system.svc:8091"+agentsession.InternalEgressGrantPath),
+			URL:    api.EgressGrant,
 			Secret: []byte(secret),
 			HTTP:   &http.Client{Timeout: 10 * time.Second},
 		}
@@ -1233,7 +1273,7 @@ func buildSandboxBroker(getenv func(string) string, execSecret string, clientset
 		addr = ":8086"
 	}
 	if apiURL == "" {
-		apiURL = "http://bex-api.bex-system.svc:8091" + sandbox.InternalBrokerLookupPath
+		apiURL = defaultInternalAPIURL + sandbox.InternalBrokerLookupPath
 	}
 
 	cacheTTL := sandbox.BrokerLookupMaxCacheTTL

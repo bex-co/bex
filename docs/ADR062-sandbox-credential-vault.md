@@ -61,7 +61,7 @@ The sandbox authenticates to the proxy the way it does to the Git proxy: the gat
 
 ### D3 — Key custody: unchanged OpenBao path, gateway fetches through bex-api on demand
 
-The key stays at `agent-sessions/<ws>/model-key` in OpenBao. The gateway does not get OpenBao access: it requests the credential for a verified session from bex-api's gateway-only internal mint endpoint (the `BEX_AGENT_CREDENTIAL_API_URL` pattern) on every provider exchange, so a terminal/canceled session cannot ride a cached credential. Injection happens on the upstream hop only, onto the platform-registered provider origin for the selected agent profile. The proxy accepts only the profile's inference methods and paths and never follows the sandbox to a caller-selected host.
+The key stays at `agent-sessions/<ws>/model-key` in OpenBao. The gateway does not get OpenBao access: it requests the credential for a verified session from bex-api's gateway-only internal mint endpoint (the Git credential mint's pattern) on every provider exchange, so a terminal/canceled session cannot ride a cached credential. Injection happens on the upstream hop only, onto the platform-registered provider origin for the selected agent profile. The proxy accepts only the profile's inference methods and paths and never follows the sandbox to a caller-selected host.
 
 ### D4 — Egress narrowing: vendor hosts leave the tenant policy
 

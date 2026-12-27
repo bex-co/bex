@@ -34,7 +34,7 @@ So the gateway is deployed as a Deployment in the `bex` workload cluster, exactl
 | sandbox pod → gateway git/model `:8082/:8084` | pod | in-cluster Service DNS (host-opaque, pod-resolved); handed to bex-api as `BEX_AGENT_GIT_PROXY_URL` / `BEX_AGENT_MODEL_PROXY_URL` |
 | gateway → sandbox pod `:8787` / apiserver exec | gateway (in-cluster) | pod network / ServiceAccount — no Cilium `:8787` gate locally (Calico) |
 | gateway → bex-db | gateway (in-cluster) | Service DNS `bex-db-rw.<ns>.svc:5432` |
-| **gateway → host bex-api `:8091`** | gateway (in-cluster) | `kube-system` Service → control-plane host-network bridge → OrbStack host on the dev-N `BEX_CP_PORT`; `BEX_AGENT_CREDENTIAL_API_URL` / `BEX_AGENT_MODEL_CREDENTIAL_API_URL` |
+| **gateway → host bex-api `:8091`** | gateway (in-cluster) | `kube-system` Service → control-plane host-network bridge → OrbStack host on the dev-N `BEX_CP_PORT`; `BEX_INTERNAL_API_URL`, the base of every bex-api verb the gateway calls |
 | OpenSandbox server → host bex-api `:8091/v1/sandbox-tenants` | OpenSandbox (in-cluster) | same bridge; tenant-key → `<ws>-sandbox` resolution (`store/api.go:139,548`) |
 
 ## Component inventory (what the overlay stands up, on top of `dev-env.sh N up`)

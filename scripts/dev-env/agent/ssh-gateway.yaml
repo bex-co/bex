@@ -165,80 +165,24 @@ spec:
                 secretKeyRef:
                   name: bex-dev-gateway
                   key: sandbox_exec_secret
-            # Agent-session Git credential broker (ADR047 D2) and the
-            # credential-injecting model proxy (ADR062). Both HMAC-proxy a mint
-            # to bex-api's control-plane listener, which is a HOST process here.
+            # Every bex-api verb the gateway calls (the Git, GitHub, model and
+            # egress mints, the PR verbs, shared files, results, child
+            # sessions, email verification, two-factor, API key grants, session
+            # wakes and sandbox SSH) is a path on this one base URL (w22/141).
+            # Its default is the in-cluster bex-api Service, which does not
+            # exist here: bex-api is a host process, reached through the
+            # reverse-hop bridge. Unset, every native SSH login is refused.
+            - name: BEX_INTERNAL_API_URL
+              value: http://__AGENT_HOST_API_HOST__:__AGENT_HOST_API_PORT__
+            # Agent-session Git credential broker (ADR047 D2), the
+            # credential-injecting model proxy (ADR062) and the egress proxy
+            # for full-tier sessions (w10/m19).
             - name: BEX_AGENT_CREDENTIAL_ADDR
               value: ":8082"
-            - name: BEX_AGENT_CREDENTIAL_API_URL
-              value: http://__AGENT_HOST_API_HOST__:__AGENT_HOST_API_PORT__/v1/agent-session-credentials
-            # ADR090: the agent's own draft-PR verb (the `pull-request` segment
-            # of its Git proxy URL) on the same host control-plane listener.
-            - name: BEX_AGENT_PULL_REQUEST_API_URL
-              value: http://__AGENT_HOST_API_HOST__:__AGENT_HOST_API_PORT__/v1/agent-session-pull-requests
-            # ADR047 D11: the agent's reply on its own PR (the
-            # `pull-request/comment` tail of the same URL).
-            - name: BEX_AGENT_PULL_REQUEST_COMMENT_API_URL
-              value: http://__AGENT_HOST_API_HOST__:__AGENT_HOST_API_PORT__/v1/agent-session-pull-request-comments
-            # ADR047 D11: the review a `/bex review` session posts (the
-            # `pull-request/review` tail).
-            - name: BEX_AGENT_PULL_REQUEST_REVIEW_API_URL
-              value: http://__AGENT_HOST_API_HOST__:__AGENT_HOST_API_PORT__/v1/agent-session-pull-request-reviews
-            # w10/m538: the agent marks its own PR ready and merges it (the
-            # `pull-request/ready` and `pull-request/merge` tails).
-            - name: BEX_AGENT_PULL_REQUEST_READY_API_URL
-              value: http://__AGENT_HOST_API_HOST__:__AGENT_HOST_API_PORT__/v1/agent-session-pull-request-ready
-            - name: BEX_AGENT_PULL_REQUEST_MERGE_API_URL
-              value: http://__AGENT_HOST_API_HOST__:__AGENT_HOST_API_PORT__/v1/agent-session-pull-request-merges
-            # w10/m513: the read-only credential of the sandbox gh's
-            # `github-api` route (the same URL's tail).
-            - name: BEX_AGENT_GITHUB_READ_API_URL
-              value: http://__AGENT_HOST_API_HOST__:__AGENT_HOST_API_PORT__/v1/agent-session-github-read-credentials
             - name: BEX_AGENT_MODEL_PROXY_ADDR
               value: ":8084"
-            - name: BEX_AGENT_MODEL_CREDENTIAL_API_URL
-              value: http://__AGENT_HOST_API_HOST__:__AGENT_HOST_API_PORT__/v1/agent-session-model-credentials
-            # w10/m19: egress proxy for full-tier sessions.
             - name: BEX_AGENT_EGRESS_PROXY_ADDR
               value: ":8085"
-            - name: BEX_AGENT_EGRESS_GRANT_API_URL
-              value: http://__AGENT_HOST_API_HOST__:__AGENT_HOST_API_PORT__/v1/agent-session-egress-grants
-            # w2/m168: a native SSH key's owner must have a verified email, and the
-            # gateway asks bex-api's internal verb. Its default URL is the
-            # in-cluster bex-api Service, which does not exist here (bex-api is a
-            # host process), so without this every native SSH login is refused
-            # with "verify your bex account email first" (w22/m402 t006).
-            - name: BEX_IDENTITY_VERIFICATION_API_URL
-              value: http://__AGENT_HOST_API_HOST__:__AGENT_HOST_API_PORT__/v1/identity-email-verification
-            # w22/m402: the gateway's workspace two-factor check asks bex-api's
-            # internal verb on the same host control-plane listener. Without it
-            # every ticket redemption and native SSH key is refused (fail closed).
-            - name: BEX_WORKSPACE_TWO_FACTOR_API_URL
-              value: http://__AGENT_HOST_API_HOST__:__AGENT_HOST_API_PORT__/v1/workspace-two-factor
-            # w9/125: a stream an API key opens is held to the key's grant, and
-            # a native SSH key's owner is told from a key, through bex-api's
-            # internal verb on the same listener. Without it every key's stream
-            # and every native SSH login is refused (fail closed).
-            - name: BEX_API_KEY_GRANT_API_URL
-              value: http://__AGENT_HOST_API_HOST__:__AGENT_HOST_API_PORT__/v1/api-key-grant
-            # w10/m597: an SSH login into a closed agent session starts its
-            # sandbox through bex-api's internal verb on the same listener.
-            # Unreachable, the login keeps the "not running" banner.
-            - name: BEX_AGENT_SESSION_WAKE_API_URL
-              value: http://__AGENT_HOST_API_HOST__:__AGENT_HOST_API_PORT__/v1/agent-session-wake
-            # ADR054 D9: whether a finished session's sandbox is closing, asked
-            # of the same listener before a login or a Terminal opens it.
-            # Unreachable, the login opens the sandbox the session names.
-            - name: BEX_AGENT_SESSION_SANDBOX_API_URL
-              value: http://__AGENT_HOST_API_HOST__:__AGENT_HOST_API_PORT__/v1/agent-session-sandbox
-            # w8-routine/m991: an sbx- login and the sandbox drawer's Shell
-            # resolve and hold their sandbox through bex-api's internal verbs
-            # on the same listener. Unreachable, the login is told SSH into
-            # sandboxes is unavailable.
-            - name: BEX_SANDBOX_SSH_API_URL
-              value: http://__AGENT_HOST_API_HOST__:__AGENT_HOST_API_PORT__/v1/sandbox-ssh-resolve
-            - name: BEX_SANDBOX_SSH_HOLD_API_URL
-              value: http://__AGENT_HOST_API_HOST__:__AGENT_HOST_API_PORT__/v1/sandbox-ssh-hold
             # Agent-session conversation transport (ADR047 D9). dev-env.sh
             # port-forwards this listener to the host so the dashboard's
             # useChat can reach it; the CORS origin is the dev-N dashboard.
