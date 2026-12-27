@@ -1018,7 +1018,9 @@ esac
 echo "==> every fenced pool splits its MachineHealthCheck into joining (10m) and joined (2m)"
 fence_pools="$(yq -N '.spec.template.spec.containers[0].env[] | select(.name == "BEX_NODE_FENCE_MACHINE_SELECTOR") | .value | sub("^nodepool in \\(", "") | sub("\\)$", "") | split(",") | .[]' \
   "$OPERATOR_CONFIG/node-fence/deployment.yaml" | sort | tr '\n' ' ')"
-worker_pools="$(yq -N 'select(.kind == "MachineDeployment") | .metadata.labels.nodepool' "$OVERLAY" | sort | tr '\n' ' ')"
+# A pool may have two shapes (bex-tenant-0 and bex-tenant-0-cx53 both label
+# their Machines nodepool=bex-tenant-0), and the fence selects by that label.
+worker_pools="$(yq -N 'select(.kind == "MachineDeployment") | .metadata.labels.nodepool' "$OVERLAY" | sort -u | tr '\n' ' ')"
 if [ -z "$worker_pools" ] || [ "$fence_pools" != "$worker_pools" ]; then
   echo "FAIL: node-fence covers '$fence_pools' but the worker pools are '$worker_pools'" >&2
   fail=1
