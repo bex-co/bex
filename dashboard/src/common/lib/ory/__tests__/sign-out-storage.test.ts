@@ -2,7 +2,13 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import ts from "typescript";
 import { afterEach, expect, it, vi } from "vitest";
+import type { Session } from "@ory/client-fetch";
 import { clearBrowserAccountState } from "../logout";
+import {
+  forgetTabAccount,
+  holdTabToAccount,
+  resetTabAccountForTests,
+} from "../tab-account";
 import { memoryStorage } from "@/test/mocks/storage";
 import {
   localConstants,
@@ -58,6 +64,21 @@ const KEPT: Record<string, string> = {
   "bex.pendingInviteToken": "Switch accounts takes the invite as another one",
   "bex:preload-error-reload": "the build that already reloaded this tab",
   "bex:entry-error-reload:*": "the script that already reloaded this tab",
+};
+
+/**
+ * What another account's sign-in after an expired session leaves beside the
+ * keys above, with the reason. Every other key is forgotten then as well.
+ */
+const KEPT_FOR_THE_NEXT: Record<string, string> = {
+  "bex.lastAccount": "names the account that signed in",
+  "bex.auth.oauth-continue": "the client sign-in it is in the middle of",
+  "bex.telemetry.session":
+    "its own session replaces it, and counts twice if forgotten after that",
+  "bex.telemetry.checkout": "whether this tab opened Checkout; names nobody",
+  "bex.webpush.account": "BrowserPushSync ends another account's alerts",
+  "bex.webpush.session": "BrowserPushSync ends another account's alerts",
+  "bex.webpush.pending": "BrowserPushSync ends another account's alerts",
 };
 
 /**
@@ -218,23 +239,57 @@ function writtenKeys(): Map<string, StorageName> {
   return keys;
 }
 
+const signIn = (account: string) =>
+  holdTabToAccount({ id: "s", identity: { id: account } } as Session, "/");
+
+/** The written keys that are left once usr-a, which wrote them all, is
+ *  followed by `next`. */
+async function keysLeftAfter(next: () => Promise<void>): Promise<string[]> {
+  vi.stubGlobal("localStorage", memoryStorage());
+  vi.stubGlobal("sessionStorage", memoryStorage());
+  await signIn("usr-a");
+  const written = writtenKeys();
+  const stored = (key: string) => key.replace(/\*$/, "of-the-account");
+  for (const [key, storage] of written) {
+    if (window[storage].getItem(stored(key)) !== null) continue;
+    window[storage].setItem(
+      stored(key),
+      JSON.stringify({ account: "usr-a", value: "1" }),
+    );
+  }
+
+  await next();
+
+  return [...written]
+    .filter(([key, storage]) => window[storage].getItem(stored(key)) !== null)
+    .map(([key]) => key)
+    .sort();
+}
+
+const expired = (next: string) => () => {
+  forgetTabAccount();
+  return signIn(next);
+};
+
 afterEach(() => {
+  resetTabAccountForTests();
   vi.unstubAllGlobals();
 });
 
 it("leaves only the listed storage keys after a sign-out", async () => {
-  vi.stubGlobal("localStorage", memoryStorage());
-  vi.stubGlobal("sessionStorage", memoryStorage());
-  const written = writtenKeys();
-  const stored = (key: string) => key.replace(/\*$/, "of-the-account");
-  for (const [key, storage] of written) {
-    window[storage].setItem(stored(key), "1");
-  }
+  expect(await keysLeftAfter(clearBrowserAccountState)).toEqual(
+    Object.keys(KEPT).sort(),
+  );
+});
 
-  await clearBrowserAccountState();
+it("leaves only the listed storage keys to another account after an expired session", async () => {
+  expect(await keysLeftAfter(expired("usr-b"))).toEqual(
+    Object.keys({ ...KEPT, ...KEPT_FOR_THE_NEXT }).sort(),
+  );
+});
 
-  const left = [...written]
-    .filter(([key, storage]) => window[storage].getItem(stored(key)) !== null)
-    .map(([key]) => key);
-  expect(left.sort()).toEqual(Object.keys(KEPT).sort());
+it("leaves every storage key to the same account after an expired session", async () => {
+  expect(await keysLeftAfter(expired("usr-a"))).toEqual(
+    [...writtenKeys().keys()].sort(),
+  );
 });

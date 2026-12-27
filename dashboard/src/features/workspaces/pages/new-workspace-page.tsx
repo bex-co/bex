@@ -21,6 +21,7 @@ import {
 } from "@/common/components/ui/alert";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { useIsHydrated } from "@/common/hooks/use-is-hydrated";
+import { useAccountId } from "@/common/hooks/use-account-id";
 import { useRootContext } from "@/common/hooks/use-root-context";
 import { useWorkspaceCreationBilling } from "@/features/workspaces/hooks/use-workspace-creation-billing";
 import { useWorkspace } from "@/features/workspaces/context/hooks";
@@ -56,6 +57,7 @@ export function NewWorkspacePage({
   const navigate = useNavigate();
   const { setCurrentWorkspaceId } = useWorkspace();
   const { session } = useRootContext();
+  const account = useAccountId();
 
   const traits = session?.identity?.traits as { email?: unknown } | undefined;
   const accountEmail =
@@ -78,7 +80,7 @@ export function NewWorkspacePage({
     draftSlug ??
     suggestWorkspaceSlug(draftDisplayName);
   const displayName = creation.attempt
-    ? (readPendingDisplayName(creation.attempt.id) ??
+    ? (readPendingDisplayName(creation.attempt.id, account) ??
       (draftDisplayName || creation.attempt.name))
     : draftDisplayName;
   const plan = creation.attempt?.plan ?? selectedPlan;
@@ -110,7 +112,9 @@ export function NewWorkspacePage({
     if (!displayNameValid || !nameValid || !emailValid) return;
     setPaymentError(null);
     const pending = await creation.prepare(name, billingEmail, true);
-    if (pending) rememberPendingDisplayName(pending.id, displayName.trim());
+    if (pending) {
+      rememberPendingDisplayName(pending.id, account, displayName.trim());
+    }
   }
 
   async function handleSubmit() {

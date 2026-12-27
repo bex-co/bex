@@ -10,7 +10,9 @@ import { forgetReauthDrafts } from "@/common/hooks/use-reauth-draft";
 import { forgetCheckout } from "@/common/lib/telemetry-router";
 import { forgetSqlHistory } from "@/features/databases/lib/sql";
 import { forgetPendingDisplayNames } from "@/features/workspaces/lib/pending-display-name";
+import { clearLoginBlocks } from "@/features/workspaces/lib/workspace-login-block";
 import { forgetHandedEnvGroupContents } from "@/features/env-groups/hooks/use-handed-env-group-contents";
+import { holdBrowserToAccount } from "@/common/lib/ory/browser-account";
 
 /**
  * The account a tab's account-scoped state belongs to (docs/ADR012-auth.md
@@ -80,6 +82,17 @@ function sameOriginHref(href: string): string {
     // Not a URL: load the root instead.
   }
   return `${origin}/`;
+}
+
+/**
+ * Forget what this document's memory holds for the account it showed: the
+ * login requirements bex-api refused it for, which must not wall the next
+ * sign-in (w1/219), and the variables and secret files it handed to New
+ * Environment Group, which Back would open again.
+ */
+export function forgetDocumentRecords(): void {
+  clearLoginBlocks();
+  forgetHandedEnvGroupContents();
 }
 
 /**
@@ -222,12 +235,18 @@ export function holdTabToAccount(
   if (account === null || account === tabAccount) return Promise.resolve();
   if (tabAccount === null) {
     tabAccount = account;
-    // A sign-in after an expired session: what the same account left in the
-    // tab is still its own, and anything of another account's goes.
-    if (shownAccount !== account) forgetHandedEnvGroupContents();
+    // A sign-in after an expired session: what the same account left here is
+    // still its own, and anything of another account's goes. The document, the
+    // tab and the browser are each asked whose records they hold, since the
+    // other account may have signed in through another tab. An invite, a device
+    // code and a client's sign-in in progress stay: they belong to whoever is
+    // signing in.
+    if (shownAccount !== account) forgetDocumentRecords();
     shownAccount = account;
     forgetReauthDrafts(account);
     forgetSqlHistory(account);
+    forgetPendingDisplayNames(account);
+    holdBrowserToAccount(account);
     announce(account);
     return Promise.resolve();
   }

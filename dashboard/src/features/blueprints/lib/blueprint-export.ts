@@ -42,9 +42,11 @@ declare module "@tanstack/history" {
   interface HistoryState {
     /**
      * The resources Generate Blueprint opens `/blueprint/generate` with,
-     * handed over in the navigation's state as Render's are (w3/m681).
+     * handed over in the navigation's state as Render's are (w3/m681). The
+     * browser keeps that with the history entry, past a sign-out, so the
+     * export names the account that opened it.
      */
-    blueprintExport?: BlueprintExport;
+    blueprintExport?: BlueprintExport & { account: string | null };
   }
 }
 
@@ -59,21 +61,27 @@ function isResource(value: unknown): value is BlueprintExportResource {
 }
 
 /**
- * The export a navigation handed over, or null when there is none: a pasted
- * link, a server render (the state lives in the browser's history), or a
- * history entry another build wrote. Resources of a kind bex cannot export
- * are dropped, so an export with none left is no export, and the page goes to
- * `/` as Render's does with nothing selected.
+ * The export a navigation of `account`'s handed over, or null when there is
+ * none: a pasted link, a server render (the state lives in the browser's
+ * history), a history entry another build wrote, or another account's.
+ * Resources of a kind bex cannot export are dropped, so an export with none
+ * left is no export, and the page goes to `/` as Render's does with nothing
+ * selected.
  */
 export function readBlueprintExport(
   state: HistoryState | undefined,
+  account: string | null,
 ): BlueprintExport | null {
   const handed = state?.blueprintExport as unknown;
   if (typeof handed !== "object" || handed === null) return null;
-  const { resources, source, projectName, environmentName } = handed as Record<
-    string,
-    unknown
-  >;
+  const {
+    account: openedBy,
+    resources,
+    source,
+    projectName,
+    environmentName,
+  } = handed as Record<string, unknown>;
+  if (account === null || openedBy !== account) return null;
   if (!Array.isArray(resources)) return null;
   const kept = resources.filter(isResource);
   if (kept.length === 0) return null;

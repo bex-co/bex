@@ -539,6 +539,7 @@ describe("BulkResourceToolbar Generate Blueprint (w3/m681)", () => {
       to: "/blueprint/generate",
       state: {
         blueprintExport: {
+          account: "usr-test",
           resources: [
             { kind: "service", id: "web", name: "web" },
             { kind: "database", id: "pg", name: "pg" },

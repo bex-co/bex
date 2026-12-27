@@ -16,6 +16,21 @@ import {
   readPendingDisplayName,
   rememberPendingDisplayName,
 } from "@/features/workspaces/lib/pending-display-name";
+import {
+  clearLoginBlocks,
+  reportLoginRefusal,
+  workspaceLoginBlock,
+} from "@/features/workspaces/lib/workspace-login-block";
+import {
+  persistWorkspaceId,
+  WORKSPACE_SHAPE_KEY,
+} from "@/features/workspaces/lib/selection";
+import { rememberUpgradeClone } from "@/features/databases/lib/version-upgrade";
+import {
+  rememberOAuthContinue,
+  takeOAuthContinue,
+} from "@/features/onboarding/lib/password-setup";
+import { memoryStorage } from "@/test/mocks/storage";
 
 vi.mock("@/common/apollo/auth-redirect", () => ({
   resetAuthRedirect: vi.fn(),
@@ -81,7 +96,7 @@ describe("a tab's account", () => {
     await holdTabToAccount(signedIn("usr-a"), "/services/srv-1");
     sessionStorage.setItem(DRAFT_KEY, '{"at":0,"value":"typed"}');
     sessionStorage.setItem(HISTORY_KEY, '["select 1"]');
-    rememberPendingDisplayName("attempt-1", "Acme");
+    rememberPendingDisplayName("attempt-1", "usr-a", "Acme");
     sessionStorage.setItem("bex.ory-flow.login", "flow-1");
 
     otherTab.postMessage({ account: null });
@@ -91,7 +106,7 @@ describe("a tab's account", () => {
     );
     expect(sessionStorage.getItem(DRAFT_KEY)).toBeNull();
     expect(sessionStorage.getItem(HISTORY_KEY)).toBeNull();
-    expect(readPendingDisplayName("attempt-1")).toBeNull();
+    expect(readPendingDisplayName("attempt-1", "usr-a")).toBeNull();
     expect(sessionStorage.getItem("bex.ory-flow.login")).toBe("flow-1");
   });
 
@@ -232,6 +247,112 @@ describe("a tab's account", () => {
     expect(sessionStorage.getItem(DRAFT_KEY)).toBeNull();
     expect(sessionStorage.getItem(HISTORY_KEY)).toBeNull();
     expect(handedFor(handed.state)).toBeNull();
+  });
+
+  describe("when a session expires and somebody signs in", () => {
+    const CLONES_KEY = "postgres-upgrade-clone-info";
+
+    beforeEach(() => vi.stubGlobal("localStorage", memoryStorage()));
+    afterEach(() => {
+      vi.unstubAllGlobals();
+      document.cookie = `${WORKSPACE_SHAPE_KEY}=; path=/; max-age=0`;
+    });
+
+    /** `account` uses the dashboard here, then its session expires. */
+    async function used(account: string) {
+      await holdTabToAccount(signedIn(account), "/");
+      reportLoginRefusal({
+        workspaceId: "tea-1",
+        organization: null,
+        requirement: "twoFactor",
+      });
+      rememberPendingDisplayName("attempt-1", account, "Acme");
+      rememberUpgradeClone(
+        { id: "dpg-2", name: "orders-clone" },
+        { id: "dpg-1", name: "orders" },
+      );
+      persistWorkspaceId("tea-1");
+      document.cookie = `${WORKSPACE_SHAPE_KEY}=shape; path=/`;
+      forgetTabAccount();
+    }
+
+    const found = (account: string) => ({
+      wall: workspaceLoginBlock("tea-1") !== null,
+      name: readPendingDisplayName("attempt-1", account),
+      clones: localStorage.getItem(CLONES_KEY) !== null,
+      shape: document.cookie.includes(WORKSPACE_SHAPE_KEY),
+    });
+    const everything = { wall: true, name: "Acme", clones: true, shape: true };
+    const nothing = { wall: false, name: null, clones: false, shape: false };
+
+    it("hands the same account back everything it kept", async () => {
+      await used("usr-a");
+      await holdTabToAccount(signedIn("usr-a"), "/");
+
+      expect(found("usr-a")).toEqual(everything);
+    });
+
+    it("hands another account none of it, and the first account none after that", async () => {
+      await used("usr-a");
+      await holdTabToAccount(signedIn("usr-b"), "/");
+      expect(found("usr-b")).toEqual(nothing);
+
+      forgetTabAccount();
+      await holdTabToAccount(signedIn("usr-a"), "/");
+      expect(found("usr-a")).toEqual(nothing);
+    });
+
+    it("does the same in a document loaded since", async () => {
+      // The wall is in the document's memory, so it goes with the document.
+      await used("usr-a");
+      clearLoginBlocks();
+      resetTabAccountForTests();
+      await holdTabToAccount(signedIn("usr-a"), "/");
+      expect(found("usr-a")).toEqual({ ...everything, wall: false });
+
+      resetTabAccountForTests();
+      await holdTabToAccount(signedIn("usr-b"), "/");
+      expect(found("usr-b")).toEqual(nothing);
+    });
+
+    it("asks this tab whose records it holds when the other account came through another tab", async () => {
+      await used("usr-a");
+      // usr-b signed in elsewhere: the browser's records are its own already.
+      localStorage.setItem("bex.lastAccount", "usr-b");
+      localStorage.setItem(CLONES_KEY, '{"dpg-9":{"id":"dpg-8","name":"b"}}');
+
+      await holdTabToAccount(signedIn("usr-b"), "/");
+
+      expect(found("usr-b")).toMatchObject({ wall: false, name: null });
+      expect(sessionStorage.length).toBe(0);
+      expect(localStorage.getItem(CLONES_KEY)).toContain("dpg-9");
+    });
+
+    it("keeps records from before the browser named its last account", async () => {
+      localStorage.setItem(CLONES_KEY, "{}");
+      await holdTabToAccount(signedIn("usr-a"), "/");
+      expect(localStorage.getItem(CLONES_KEY)).toBe("{}");
+    });
+
+    it.each(["usr-a", "usr-new"])(
+      "leaves %s the invite, device code and client sign-in it is in the middle of",
+      async (next) => {
+        await used("usr-a");
+        sessionStorage.setItem("bex.pendingInviteToken", "invite-1");
+        sessionStorage.setItem("bex.auth.device-code", "BCDF-GHJK");
+        rememberOAuthContinue("https://oauth.bex.co/oauth2/auth?x=1");
+
+        await holdTabToAccount(signedIn(next), "/");
+
+        expect(sessionStorage.getItem("bex.pendingInviteToken")).toBe(
+          "invite-1",
+        );
+        expect(sessionStorage.getItem("bex.auth.device-code")).toBe(
+          "BCDF-GHJK",
+        );
+        expect(takeOAuthContinue()).toBeDefined();
+      },
+    );
   });
 
   it("reloads once, however many changes it hears of", async () => {

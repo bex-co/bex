@@ -74,6 +74,16 @@ describe("the response hook", () => {
     },
   );
 
+  it.each([
+    ["/services", "text/html; charset=utf-8", "Accept-Encoding, Cookie"],
+    ["/_assets/a.js", "text/javascript", "Accept-Encoding"],
+  ])("ties a page to its cookies, and only a page: %s", (path, type, vary) => {
+    const res = applyHook(path, "", {
+      headers: { "content-type": type, vary: "Accept-Encoding" },
+    });
+    expect(res.headers.get("vary")).toBe(vary);
+  });
+
   it("keeps a page's own private, no-cache", () => {
     const res = applyHook("/services", "<html></html>", {
       headers: {

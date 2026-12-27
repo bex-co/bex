@@ -10,6 +10,7 @@ import {
 } from "@tanstack/react-router";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { NewWorkspacePage } from "../new-workspace-page";
+import { useAccountId } from "@/common/hooks/use-account-id";
 import type { WorkspaceCreationAttempt } from "@/features/workspaces/hooks/use-workspace-creation-billing";
 import { serverRendered } from "@/test/hydration";
 
@@ -281,7 +282,10 @@ describe("NewWorkspacePage", () => {
     const user = userEvent.setup();
     renderPage();
 
-    await screen.findByRole("heading", { level: 1, name: "Create a workspace" });
+    await screen.findByRole("heading", {
+      level: 1,
+      name: "Create a workspace",
+    });
     expect(screen.getAllByRole("radio")).toHaveLength(3);
     expect(
       screen.queryByRole("radio", { name: /Enterprise/ }),
@@ -355,6 +359,45 @@ it("keeps a resumed attempt's slug locked after hydration (w4/m219)", async () =
   await hydrate();
   expect(slug().disabled).toBe(true);
   expect(slug().value).toBe("acme");
+});
+
+// The payment step leaves the page and comes back with the attempt alone.
+it("hands a resumed attempt's name back to the account that chose it", async () => {
+  const user = userEvent.setup();
+  creationState.policy = {
+    mode: "all",
+    paymentRequired: true,
+    providerAvailable: true,
+  };
+  const attempt: WorkspaceCreationAttempt = {
+    id: "wca-named",
+    name: "acme-corp",
+    plan: "hobby",
+    billingEmail: "user@example.com",
+    paymentRequired: true,
+    state: "prepared",
+    clientSecret: "",
+    publishableKey: "",
+  };
+  prepare.mockResolvedValue(attempt);
+  const { unmount } = renderPage();
+  await user.type(await screen.findByLabelText("Name"), "Acme Corp");
+  await user.click(screen.getByRole("button", { name: /add payment method/i }));
+  await waitFor(() => expect(prepare).toHaveBeenCalled());
+  unmount();
+
+  creationState.attempt = attempt;
+  const resumed = renderPage();
+  expect(await screen.findByLabelText("Name")).toHaveValue("Acme Corp");
+  resumed.unmount();
+
+  vi.mocked(useAccountId).mockReturnValue("usr-other");
+  try {
+    renderPage();
+    expect(await screen.findByLabelText("Name")).toHaveValue("acme-corp");
+  } finally {
+    vi.mocked(useAccountId).mockReset();
+  }
 });
 
 // w3/m246: an attempt resumed without its stored name (blocked storage, another

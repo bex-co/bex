@@ -19,6 +19,8 @@ import {
   type RouteComponent,
   type RouterHistory,
 } from "@tanstack/react-router";
+import type { Session } from "@ory/client-fetch";
+import { useAccountId } from "@/common/hooks/use-account-id";
 import { Route as GenerateRoute } from "@/routes/blueprint.generate";
 import { ROUTE_SKELETON_MANIFEST } from "@/common/lib/route-skeleton-manifest";
 import { BlueprintGenerateFrame } from "@/common/components/route-skeletons";
@@ -92,12 +94,15 @@ function handed(
   return { resources, source: "action bar", ...extra };
 }
 
-/** The dashboard's routes the page meets, over `history`. `/other` finishes
- *  loading when `otherLoad` does. */
+/** The dashboard's routes the page meets, over `history`, with `account`
+ *  signed in. `/other` finishes loading when `otherLoad` does. */
 function pageRouter(
   history: RouterHistory,
   otherLoad: Promise<void> = Promise.resolve(),
+  account: string | null = "usr-test",
 ) {
+  vi.mocked(useAccountId).mockReturnValue(account);
+  const session = account && ({ identity: { id: account } } as Session);
   const root = createRootRoute();
   const home = createRoute({
     getParentRoute: () => root,
@@ -125,7 +130,7 @@ function pageRouter(
     // The file Route's options are typed for the generated tree, not this one.
     routeTree: root.addChildren([home, page as never, create, other]),
     history,
-    context: { client: {} as never, session: null },
+    context: { client: {} as never, session: session || null },
   });
 }
 
@@ -140,7 +145,9 @@ async function open(state?: BlueprintExport, otherLoad?: Promise<void>) {
   await act(() =>
     router.navigate({
       to: "/blueprint/generate",
-      ...(state ? { state: { blueprintExport: state } } : {}),
+      ...(state
+        ? { state: { blueprintExport: { ...state, account: "usr-test" } } }
+        : {}),
     } as never),
   );
   return router;
@@ -271,6 +278,48 @@ describe("the Create Blueprint page (w3/m681)", () => {
     render(<RouterProvider router={reloaded} />);
     expect(await screen.findByText(/^Includes 1 service/)).toBeVisible();
     expect(reloaded.state.location.pathname).toBe("/blueprint/generate");
+  });
+
+  it("opens / for another account's Back, and the export again for its own", async () => {
+    const { history } = await open(
+      handed([web], {
+        source: "project environment menu",
+        projectName: "storefront",
+        environmentName: "Production",
+      }),
+    );
+    await screen.findByText(/^Includes 1 service/);
+    const entry = history.location.state;
+    cleanup();
+    query.calls = [];
+
+    const others = pageRouter(history, undefined, "usr-other");
+    render(<RouterProvider router={others} />);
+    expect(await screen.findByText("home")).toBeVisible();
+    expect(document.body).not.toHaveTextContent("storefront");
+    expect(query.calls).toStrictEqual([]);
+    cleanup();
+
+    const own = pageRouter(createMemoryHistory({ initialEntries: ["/"] }));
+    own.history.push("/blueprint/generate", entry);
+    render(<RouterProvider router={own} />);
+    expect(await screen.findByText(/^Includes 1 service/)).toBeVisible();
+  });
+
+  it("keeps its place, showing nothing, until it is known who is signed in", async () => {
+    const { history } = await open(handed([web]));
+    await screen.findByText(/^Includes 1 service/);
+    cleanup();
+
+    const router = pageRouter(history, undefined, null);
+    render(<RouterProvider router={router} />);
+    await waitFor(() =>
+      expect(
+        document.querySelector('[data-route-skeleton="blueprint-generate"]'),
+      ).not.toBeNull(),
+    );
+    expect(document.body).not.toHaveTextContent(/Includes/);
+    expect(router.state.location.pathname).toBe("/blueprint/generate");
   });
 
   it("downloads render.yaml and copies it, reading Copied! for two seconds", async () => {

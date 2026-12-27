@@ -18,7 +18,7 @@ import {
 } from "@tanstack/react-router";
 import { useLanguageHydrationSync } from "@/i18n/use-language-hydration-sync";
 import { useRootContext } from "@/common/hooks/use-root-context";
-import { useCallback, useEffect } from "react";
+import { useCallback, useEffect, useLayoutEffect } from "react";
 import i18n from "@/i18n/init";
 import { holdTabToAccount } from "@/common/lib/ory/tab-account";
 import { primeSessionCache } from "@/common/server-fn/session";
@@ -72,8 +72,10 @@ export const RootComponent = () => {
 
   // Hydration trusts the server's root beforeLoad and does not rerun it, so
   // the account the server rendered this document for becomes the tab's here,
-  // and its session answers the first navigation's check (w22/m1222/t005).
-  useEffect(() => {
+  // and its session answers the first navigation's check (w22/m1222/t005). In a
+  // layout effect, so that what the browser kept for another account is gone
+  // before the page's own effects read or write there.
+  useLayoutEffect(() => {
     void holdTabToAccount(session, currentHref());
     primeSessionCache(session);
   }, [session]);

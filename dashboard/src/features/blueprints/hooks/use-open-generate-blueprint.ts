@@ -1,5 +1,6 @@
 import { useCallback } from "react";
 import { useNavigate } from "@tanstack/react-router";
+import { useAccountId } from "@/common/hooks/use-account-id";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
 import { useTranslations } from "@/common/hooks/use-translations";
 import type { BlueprintExport } from "@/features/blueprints/lib/blueprint-export";
@@ -17,15 +18,16 @@ export function useOpenGenerateBlueprint(): {
 } {
   const { t } = useTranslations();
   const navigate = useNavigate();
+  const account = useAccountId();
   const reasonKey = useCapabilities().reasonKey("can_create");
   const open = useCallback(
     (handed: BlueprintExport) => {
       void navigate({
         to: "/blueprint/generate",
-        state: { blueprintExport: handed },
+        state: { blueprintExport: { ...handed, account } },
       });
     },
-    [navigate],
+    [navigate, account],
   );
   return { reason: reasonKey ? t(reasonKey) : undefined, open };
 }

@@ -236,7 +236,9 @@ describe("DatabaseRowActions", () => {
 
     await user.click(screen.getByRole("button", { name: /^Actions for / }));
     await user.click(await screen.findByRole("menuitem", { name: "Resume" }));
-    await waitFor(() => expect(run).toHaveBeenCalledWith("resume", suspendedDb));
+    await waitFor(() =>
+      expect(run).toHaveBeenCalledWith("resume", suspendedDb),
+    );
   });
 });
 
@@ -254,6 +256,7 @@ describe("DatabaseRowActions Generate Blueprint (w3/m681)", () => {
       to: "/blueprint/generate",
       state: {
         blueprintExport: {
+          account: "usr-test",
           resources: [{ kind: "database", id: "shop-db", name: "shop-db" }],
           source: "table row menu",
         },

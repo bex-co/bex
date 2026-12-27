@@ -24,7 +24,12 @@ export const Route = createFileRoute("/blueprint/generate")({
   beforeLoad: requireAuth(),
   // The document title names the environment the page came from, which only
   // the navigation's state knows.
-  loader: ({ location }) => ({ handed: readBlueprintExport(location.state) }),
+  loader: ({ location, context }) => ({
+    handed: readBlueprintExport(
+      location.state,
+      context.session?.identity?.id ?? null,
+    ),
+  }),
   head: ({ match, loaderData }) =>
     titleHead(
       formatDashboardTitle(

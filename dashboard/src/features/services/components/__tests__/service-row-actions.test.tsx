@@ -868,6 +868,7 @@ describe("ServiceRowActions Generate Blueprint (w3/m681)", () => {
       to: "/blueprint/generate",
       state: {
         blueprintExport: {
+          account: "usr-test",
           resources: [{ kind: "service", id: "app", name: "app" }],
           source: "table row menu",
         },

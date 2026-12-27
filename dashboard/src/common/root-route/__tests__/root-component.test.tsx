@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { render } from "@testing-library/react";
-import type { ReactNode } from "react";
+import { useEffect, type ReactNode } from "react";
 
 const primeSessionCache = vi.fn();
 const holdTabToAccount = vi.fn(() => Promise.resolve());
@@ -25,8 +25,12 @@ vi.mock("@tanstack/react-router-devtools", () => ({
 }));
 vi.mock("@tanstack/react-devtools", () => ({ TanStackDevtools: () => null }));
 const passThrough = ({ children }: { children?: ReactNode }) => <>{children}</>;
+const pageEffect = vi.fn();
 vi.mock("@/common/providers/root-provider", () => ({
-  RootProvider: passThrough,
+  RootProvider: ({ children }: { children?: ReactNode }) => {
+    useEffect(() => pageEffect(), []);
+    return <>{children}</>;
+  },
 }));
 vi.mock("@/common/providers/unsaved-changes-provider", () => ({
   UnsavedChangesProvider: passThrough,
@@ -61,5 +65,18 @@ describe("RootComponent", () => {
 
     expect(primeSessionCache).toHaveBeenCalledWith(session);
     expect(holdTabToAccount).toHaveBeenCalledWith(session, expect.any(String));
+  });
+
+  it("names the document's account before the page's own effects run", () => {
+    rootContext.mockReturnValue({
+      session: { id: "session-1", identity: { id: "user-1" } },
+      workspaceId: null,
+      workspaceShape: null,
+    });
+
+    render(<RootComponent />);
+
+    expect(pageEffect).toHaveBeenCalledOnce();
+    expect(holdTabToAccount).toHaveBeenCalledBefore(pageEffect);
   });
 });

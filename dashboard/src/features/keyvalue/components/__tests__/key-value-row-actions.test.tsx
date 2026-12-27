@@ -248,6 +248,7 @@ describe("KeyValueRowActions Generate Blueprint (w3/m681)", () => {
       to: "/blueprint/generate",
       state: {
         blueprintExport: {
+          account: "usr-test",
           resources: [
             { kind: "keyvalue", id: "sessions-cache", name: "sessions-cache" },
           ],

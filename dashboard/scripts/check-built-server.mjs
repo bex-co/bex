@@ -129,6 +129,7 @@ test("a built chunk and stylesheet are immutable", async () => {
     assert.equal(res.status, 200, path);
     assert.match(res.headers.get("content-type"), new RegExp(`^${type}`));
     assert.equal(res.headers.get("cache-control"), IMMUTABLE, path);
+    assert.doesNotMatch(res.headers.get("vary") ?? "", /cookie/i, path);
     // A 304's policy replaces the stored copy's.
     const fresh = await fetch(origin + path, {
       headers: {
@@ -161,10 +162,11 @@ test("a missing asset answers 404 no-store, never the HTML shell", async () => {
   }
 });
 
-test("a page stays private and revalidated", async () => {
+test("a page stays private, revalidated and tied to its cookies", async () => {
   const res = await head("/auth/error");
   assert.equal(res.status, 200);
   assert.equal(res.headers.get("cache-control"), "private, no-cache");
+  assert.match(res.headers.get("vary") ?? "", /\bcookie\b/i);
 });
 
 // h3 writes the matched route rule's headers over an ok Response's own, so only

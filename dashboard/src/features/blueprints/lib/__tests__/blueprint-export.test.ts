@@ -55,24 +55,46 @@ describe("readBlueprintExport", () => {
       projectName: "storefront",
       environmentName: "Production",
     };
-    expect(readBlueprintExport({ blueprintExport: handed })).toStrictEqual(
-      handed,
-    );
+    expect(
+      readBlueprintExport(
+        { blueprintExport: { ...handed, account: "usr-a" } },
+        "usr-a",
+      ),
+    ).toStrictEqual(handed);
+  });
+
+  it("is null for anyone but the account that opened it", () => {
+    const handed: BlueprintExport = { resources: [web], source: "action bar" };
+    const opened = (account?: string | null) =>
+      ({ blueprintExport: { ...handed, account } }) as HistoryState;
+    expect(readBlueprintExport(opened("usr-a"), "usr-b")).toBeNull();
+    expect(readBlueprintExport(opened("usr-a"), null)).toBeNull();
+    expect(readBlueprintExport(opened(null), null)).toBeNull();
+    // An entry from before exports named their account.
+    expect(readBlueprintExport(opened(), "usr-a")).toBeNull();
   });
 
   it("is null with nothing handed over: a pasted link or a server render", () => {
-    expect(readBlueprintExport(undefined)).toBeNull();
-    expect(readBlueprintExport({} as HistoryState)).toBeNull();
+    expect(readBlueprintExport(undefined, "usr-a")).toBeNull();
+    expect(readBlueprintExport({} as HistoryState, "usr-a")).toBeNull();
     expect(
-      readBlueprintExport({
-        blueprintExport: { resources: [], source: "action bar" },
-      }),
+      readBlueprintExport(
+        {
+          blueprintExport: {
+            account: "usr-a",
+            resources: [],
+            source: "action bar",
+          },
+        },
+        "usr-a",
+      ),
     ).toBeNull();
   });
 
   it("drops what it cannot export, and is null when nothing is left", () => {
     const state = {
       blueprintExport: {
+        account: "usr-a",
         resources: [
           web,
           { kind: "sandboxgroup", id: "sbg-1", name: "agents" },
@@ -82,25 +104,27 @@ describe("readBlueprintExport", () => {
         source: "action bar",
       },
     } as unknown as HistoryState;
-    expect(readBlueprintExport(state)?.resources).toStrictEqual([web]);
+    expect(readBlueprintExport(state, "usr-a")?.resources).toStrictEqual([web]);
     const none = {
       blueprintExport: {
+        account: "usr-a",
         resources: [{ kind: "sandboxgroup", id: "x", name: "x" }],
       },
     } as unknown as HistoryState;
-    expect(readBlueprintExport(none)).toBeNull();
+    expect(readBlueprintExport(none, "usr-a")).toBeNull();
   });
 
   it("reads an unknown source as the selection bar's, and drops non-string names", () => {
     const state = {
       blueprintExport: {
+        account: "usr-a",
         resources: [web],
         source: "somewhere else",
         projectName: 3,
         environmentName: "Production",
       },
     } as unknown as HistoryState;
-    expect(readBlueprintExport(state)).toStrictEqual({
+    expect(readBlueprintExport(state, "usr-a")).toStrictEqual({
       resources: [web],
       source: "action bar",
       environmentName: "Production",

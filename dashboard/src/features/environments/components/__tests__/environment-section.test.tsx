@@ -519,7 +519,12 @@ describe("EnvironmentSection", () => {
       environments: [source, production],
     };
     runMoveServices.mockResolvedValue({
-      moved: [{ key: "service:srv-api", row: { kind: "service", id: "srv-api", name: "Public API" } }],
+      moved: [
+        {
+          key: "service:srv-api",
+          row: { kind: "service", id: "srv-api", name: "Public API" },
+        },
+      ],
       refused: new Map(),
     });
     renderSection({
@@ -604,7 +609,12 @@ describe("EnvironmentSection", () => {
       environments: [source, production],
     };
     runMoveServices.mockResolvedValue({
-      moved: [{ key: "service:srv-api", row: { kind: "service", id: "srv-api", name: "Public API" } }],
+      moved: [
+        {
+          key: "service:srv-api",
+          row: { kind: "service", id: "srv-api", name: "Public API" },
+        },
+      ],
       refused: new Map([["database:dpg-main", "Database busy"]]),
     });
     renderSection({
@@ -669,7 +679,12 @@ describe("EnvironmentSection", () => {
       environments: [source, production],
     };
     runMoveServices.mockResolvedValue({
-      moved: [{ key: "service:srv-api", row: { kind: "service", id: "srv-api", name: "Public API" } }],
+      moved: [
+        {
+          key: "service:srv-api",
+          row: { kind: "service", id: "srv-api", name: "Public API" },
+        },
+      ],
       refused: new Map(),
     });
     renderSection({
@@ -843,6 +858,7 @@ describe("EnvironmentSection", () => {
       to: "/blueprint/generate",
       state: {
         blueprintExport: {
+          account: "usr-test",
           resources: [
             { kind: "service", id: "srv-api", name: "Public API" },
             { kind: "database", id: "dpg-main", name: "Main DB" },
