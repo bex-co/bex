@@ -180,6 +180,8 @@ func TestRenderGatedBexBodiesReachTheirHandlers(t *testing.T) {
 			for _, refusal := range []string{
 				"invalid request body",
 				"does not match the Render API schema",
+				"invalid JSON",
+				"repeats a field name",
 				"request body is not allowed",
 				"invalid path parameter",
 				"invalid query parameter",

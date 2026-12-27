@@ -306,6 +306,8 @@ func TestRenderDeclaredRequestFieldsAreHandledOrRefusedByName(t *testing.T) {
 		t.Helper()
 		switch {
 		case strings.Contains(got, "does not match the Render API schema") ||
+			strings.Contains(got, "invalid JSON") ||
+			strings.Contains(got, "repeats a field name") ||
 			strings.Contains(got, "invalid request body") ||
 			strings.Contains(got, "invalid path parameter") ||
 			strings.Contains(got, "invalid query parameter") ||

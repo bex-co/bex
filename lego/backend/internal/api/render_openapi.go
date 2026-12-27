@@ -19,8 +19,10 @@ package api
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"net/http"
 	"net/url"
@@ -1960,9 +1962,10 @@ func (v *renderRequestValidator) ServeHTTP(w http.ResponseWriter, r *http.Reques
 			core.WriteErr(w, override.refuse(message, value))
 			return
 		}
-		if operationID == "create-service" && mistypedBodyField(err, constraint) {
+		if operationID == "create-service" && (message == invalidJSONBody || mistypedBodyField(err, constraint)) {
 			// Render's service create decodes its body before it judges a
-			// field (w6/m1169).
+			// field (w6/m1169). That it answers broken syntax the same way is
+			// inferred from that order, not read (w1/318).
 			core.WriteErr(w, resourcemeta.InvalidJSON())
 			return
 		}
@@ -2415,6 +2418,9 @@ func safeRenderValidationMessage(err error) string {
 			return fmt.Sprintf("invalid %s parameter %q", requestError.Parameter.In, requestError.Parameter.Name)
 		}
 		if requestError.RequestBody != nil {
+			if message := bodySyntaxMessage(requestError); message != "" {
+				return message
+			}
 			var schemaError *openapi3.SchemaError
 			if errors.As(err, &schemaError) {
 				if pointer := refusedBodyPath(schemaError); len(pointer) > 0 {
@@ -2428,6 +2434,32 @@ func safeRenderValidationMessage(err error) string {
 		}
 	}
 	return "request does not match the Render API schema"
+}
+
+const invalidJSONBody = "invalid JSON request body"
+
+// bodySyntaxMessage is the refusal of a JSON body that does not parse, and
+// empty for any other error (w1/318). An empty or blank body (io.EOF) is not
+// broken syntax, and an error with a path is a multipart body's part. Built
+// with Go 1.27 (go.work), kin's decoder also refuses a repeated field name, as
+// a syntax error told apart only by its text; with the release image's Go 1.26
+// it takes the last value, and the body never gets here.
+func bodySyntaxMessage(requestError *openapi3filter.RequestError) string {
+	var parseError *openapi3filter.ParseError
+	if !errors.As(requestError.Err, &parseError) || len(parseError.Path()) > 0 {
+		return ""
+	}
+	var syntaxError *json.SyntaxError
+	switch {
+	case errors.As(parseError.Cause, &syntaxError):
+		if strings.HasPrefix(syntaxError.Error(), "duplicate object member name") {
+			return "request body repeats a field name"
+		}
+		return invalidJSONBody
+	case errors.Is(parseError.Cause, io.ErrUnexpectedEOF):
+		return invalidJSONBody
+	}
+	return ""
 }
 
 // refusedBodyPath is the path of the body field err refuses. A value that

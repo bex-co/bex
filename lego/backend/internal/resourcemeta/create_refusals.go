@@ -34,7 +34,7 @@ import (
 
 // InvalidJSON is Render's service create's answer to a body field of the
 // wrong JSON type (`name: 7`, a region that is no string), judged before
-// every other field.
+// every other field. bex answers a body that is not JSON the same way (w1/318).
 func InvalidJSON() error { return core.BadRequestSentence("invalid JSON") }
 
 // ServiceCreateOwnerRequired is Render's service create's answer to a body
