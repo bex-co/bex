@@ -365,6 +365,15 @@ func ParseTimeArgAs(field string, value *string, refuse func(field string, parse
 	return parsed, nil
 }
 
+// EventTimestamp is an event's timestamp as Render's events read it, on
+// REST, GraphQL, MCP and the webhook that announces the event alike
+// (w37/059): UTC, to the microsecond the store keeps, with trailing zeros
+// trimmed as RFC3339Nano trims them (…T05:05:03.536704Z, …T05:06:49.5293Z,
+// and …T05:06:08Z for a time recorded to the whole second).
+func EventTimestamp(at time.Time) string {
+	return at.UTC().Truncate(time.Microsecond).Format(time.RFC3339Nano)
+}
+
 // QueryArg reads an optional query value as a pointer: nil when the key is
 // absent, "" when it is sent empty (`?startTime=`).
 func QueryArg(q url.Values, key string) *string {

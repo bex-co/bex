@@ -353,7 +353,16 @@ func TestAServicesHistoryIsListedOnce(t *testing.T) {
 	if !maps.Equal(seen, edges) {
 		t.Errorf("observed edges = %v, want %v", seen, edges)
 	}
-	if !slices.IsSortedFunc(feed, func(a, b listed) int { return strings.Compare(b.Event.Timestamp, a.Event.Timestamp) }) {
+	// Timestamps carry a trimmed fraction (…:38.165915Z, …:38Z), so they
+	// order as times, not as strings.
+	timeOf := func(e listed) time.Time {
+		parsed, err := time.Parse(time.RFC3339Nano, e.Event.Timestamp)
+		if err != nil {
+			t.Fatalf("timestamp %q: %v", e.Event.Timestamp, err)
+		}
+		return parsed
+	}
+	if !slices.IsSortedFunc(feed, func(a, b listed) int { return timeOf(b).Compare(timeOf(a)) }) {
 		t.Errorf("not newest first: %s", raw)
 	}
 

@@ -419,7 +419,7 @@ var eventGQLType = graphql.NewObject(graphql.ObjectConfig{
 		"id":        gqlutil.StrField(func(e Event) any { return e.ID }),
 		"type":      gqlutil.StrField(func(e Event) any { return e.Type }),
 		"serviceId": gqlutil.StrField(func(e Event) any { return e.ServiceID }),
-		"timestamp": gqlutil.StrField(func(e Event) any { return e.At.UTC().Format(time.RFC3339) }),
+		"timestamp": gqlutil.StrField(func(e Event) any { return core.EventTimestamp(e.At) }),
 		"cursor":    gqlutil.StrField(func(e Event) any { return e.Cursor }),
 		"details": gqlutil.Typed(eventDetailsGQLType, func(e Event) any {
 			d, render := e.Details, toRenderEvent(e).Details

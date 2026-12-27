@@ -497,7 +497,7 @@ func (w *Worker) fanOutPage(ctx context.Context, rows []store.WebhookEventRow, b
 				continue
 			}
 			if body == "" {
-				raw, err := json.Marshal(payload{Type: eventType, Timestamp: r.At.UTC().Format(time.RFC3339), Data: data})
+				raw, err := json.Marshal(payload{Type: eventType, Timestamp: core.EventTimestamp(r.At), Data: data})
 				if err != nil {
 					return nil, err
 				}

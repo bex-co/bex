@@ -11,10 +11,11 @@ const EVENTS_PAGE = 100;
 // the two from putting the fact just past the search ceiling.
 const CEILING_SKEW_MS = 60_000;
 
-// Event timestamps are RFC3339 at whole-second precision (events/graphql.go)
-// while log timestamps carry nanoseconds, so the step's final lines can sit
-// later in the very second its end fact names. The log bound is inclusive of
-// that whole second.
+// An event's timestamp keeps the fraction its row records (w37/059), but the
+// operator stamps a pre-deploy step's end to the whole second while log
+// timestamps carry nanoseconds, so the step's final lines can sit later in the
+// very second its end fact names. The log bound is inclusive of that whole
+// second.
 const EVENT_PRECISION_MS = 1000;
 
 /**

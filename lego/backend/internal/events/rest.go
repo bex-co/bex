@@ -538,7 +538,7 @@ func toRenderEvent(e Event) renderEvent {
 	renderSettingsDetails(&d, &e)
 	return renderEvent{
 		ID:        e.ID,
-		Timestamp: e.At.UTC().Format(time.RFC3339),
+		Timestamp: core.EventTimestamp(e.At),
 		ServiceID: e.ServiceID,
 		Type:      e.Type,
 		Details:   d,
