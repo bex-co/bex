@@ -63,9 +63,13 @@ func (a *holdApp) requests() []holdSeen {
 }
 
 // holdRooms replaces the edge pod's rooms and the hold's limits for one
-// test: memory and disk bytes, a share and the largest body.
+// test: memory and disk bytes, a share and the largest body. The test's New
+// is then the pod's first, as it is whenever Yaegi, which runs tests in no
+// fixed order, runs that test first: a first New that replaced the rooms
+// held a body past its share whole.
 func holdRooms(t *testing.T, memory, disk, share, maxBody int64) {
 	t.Helper()
+	holdOnce = sync.Once{}
 	savedMemory, savedDisk, savedLimit := holdMemory, holdDisk, holdLimit
 	holdMemory = &holdPool{limit: memory, byWorkspace: map[string]int64{}}
 	holdDisk = &holdPool{limit: disk, byWorkspace: map[string]int64{}}

@@ -81,13 +81,18 @@ const (
 // holdLimits are the hold's bounds: the constants above, which the
 // BEX_EDGE_HOLD_* variables replace only for the edge's image test
 // (scripts/test_edge_upload.py), since it cannot send 5000 MiB. Production
-// sets none.
+// sets none. They are read as the plugin loads, never by New, so a New
+// cannot replace bounds or rooms already in use (or a test's).
 type holdLimits struct {
 	dir            string
 	maxBody, share int64
 }
 
-var holdLimit = holdLimits{dir: holdDir, maxBody: holdMaxBody, share: holdShare}
+var holdLimit = holdLimits{
+	dir:     holdEnvDir(),
+	maxBody: holdEnv("BEX_EDGE_HOLD_MAX_BODY", holdMaxBody),
+	share:   holdEnv("BEX_EDGE_HOLD_SHARE", holdShare),
+}
 
 // holdPool is one room: what an edge pod holds now, in all and per
 // workspace.
@@ -136,25 +141,26 @@ func (p *holdPool) held() int64 {
 // them.
 var (
 	holdMemory    = &holdPool{limit: maxHeldBodies, byWorkspace: map[string]int64{}}
-	holdDisk      = &holdPool{limit: holdPodDisk, byWorkspace: map[string]int64{}}
+	holdDisk      = &holdPool{limit: holdEnv("BEX_EDGE_HOLD_POD_DISK", holdPodDisk), byWorkspace: map[string]int64{}}
 	holdOverflows atomic.Int64 // bodies passed on before they were whole
 	holdRefusals  atomic.Int64 // bodies past maxBody
 	holdOnce      sync.Once
 )
 
-// startHold reads the image test's limits and serves the gauges, once.
+// startHold serves the gauges, once.
 func startHold() {
 	holdOnce.Do(func() {
-		if v := os.Getenv("BEX_EDGE_HOLD_DIR"); v != "" {
-			holdLimit.dir = v
-		}
-		holdLimit.maxBody = holdEnv("BEX_EDGE_HOLD_MAX_BODY", holdLimit.maxBody)
-		holdLimit.share = holdEnv("BEX_EDGE_HOLD_SHARE", holdLimit.share)
-		holdDisk = &holdPool{limit: holdEnv("BEX_EDGE_HOLD_POD_DISK", holdPodDisk), byWorkspace: map[string]int64{}}
 		if listener, err := net.Listen("tcp", holdMetricsAddr); err == nil {
 			go serveHoldMetrics(listener)
 		}
 	})
+}
+
+func holdEnvDir() string {
+	if v := os.Getenv("BEX_EDGE_HOLD_DIR"); v != "" {
+		return v
+	}
+	return holdDir
 }
 
 func holdEnv(name string, fallback int64) int64 {
