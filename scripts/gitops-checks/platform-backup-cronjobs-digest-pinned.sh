@@ -9,6 +9,7 @@
 #   1. every image is content-addressed (a moved tag must not change what runs);
 #   2. no stage resolves code from a package repository at run time.
 echo "==> platform backup CronJobs are digest-pinned and install nothing at runtime"
+backup_age_pins=""
 for backup_chart in deploy/gitops/charts/etcd-backup/cronjob.yaml \
   deploy/gitops/charts/openbao-backup/cronjob.yaml \
   deploy/gitops/charts/prometheus-backup/cronjob.yaml; do
@@ -38,4 +39,13 @@ for backup_chart in deploy/gitops/charts/etcd-backup/cronjob.yaml \
     echo "FAIL: $backup_chart downloads the age binary without verifying it against the pinned SHA-256 (w1/m66 F16)" >&2
     fail=1
   fi
+  backup_age_pins+="$(yq -N '.spec.jobTemplate.spec.template.spec.initContainers[].env[]? | select(.name == "AGE_VERSION" or .name == "AGE_SHA256") | .value' \
+    "$backup_chart" | paste -sd ' ' -) $backup_chart"$'\n'
 done
+# The age binary is reviewed once: every chart that fetches it pins the same
+# version and digest, so bumping one without the others fails here.
+if [ "$(cut -d' ' -f1,2 <<<"$backup_age_pins" | grep -v '^ *$' | sort -u | wc -l)" -gt 1 ]; then
+  echo "FAIL: the backup charts pin different age releases; bump them together:" >&2
+  printf '%s' "$backup_age_pins" >&2
+  fail=1
+fi

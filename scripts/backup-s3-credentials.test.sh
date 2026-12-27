@@ -101,6 +101,15 @@ else
   fail "provision prometheus (exit $rc) wrote '$(jq -c '.metadata' <<<"$written")': $out"
 fi
 
+# .env's TF_STATE_* key may be scoped to the bucket; an exported AWS_* pair is
+# the one that administers IAM.
+run provision prometheus TF_STATE_ACCESS_KEY=scoped AWS_ACCESS_KEY_ID=root AWS_SECRET_ACCESS_KEY=root-value
+if [ "$rc" = 0 ] && grep -qx minted <<<"$calls"; then
+  pass "an exported AWS_* key administers IAM in place of .env's TF_STATE_* key"
+else
+  fail "provision prometheus with an exported AWS_* key (exit $rc): $out"
+fi
+
 run revoke-legacy STUB_INSTALLED=active
 if [ "$rc" = 0 ] && grep -qx -- "get secrets -A -o json -l $LABEL=true,app.kubernetes.io/managed-by!=backup-s3-credentials" <<<"$calls"; then
   pass "revoke-legacy counts the operator's copies apart from the stores' own Secrets"

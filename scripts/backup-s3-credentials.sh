@@ -82,8 +82,17 @@ BUCKET="${TF_STATE_BUCKET:-bex-tfstate}"
 APPS_NAMESPACE="${BEX_APPS_NAMESPACE:-default}"
 READER_FILE="${BACKUP_READER_CREDS_FILE:-.backup-reader-creds.env}"
 
-ROOT_ACCESS="${TF_STATE_ACCESS_KEY:-${AWS_ACCESS_KEY_ID:-}}"
-ROOT_SECRET="${TF_STATE_SECRET_KEY:-${AWS_SECRET_ACCESS_KEY:-}}"
+# An exported AWS_* pair wins over .env's TF_STATE_* pair, as in the other
+# Wasabi credential scripts: .env's key may be scoped to the bucket, and the
+# key that may create IAM users then comes from out-of-band custody without
+# being written into .env.
+if [ -n "${AWS_ACCESS_KEY_ID:-}" ] || [ -n "${AWS_SECRET_ACCESS_KEY:-}" ]; then
+  ROOT_ACCESS="${AWS_ACCESS_KEY_ID:-}"
+  ROOT_SECRET="${AWS_SECRET_ACCESS_KEY:-}"
+else
+  ROOT_ACCESS="${TF_STATE_ACCESS_KEY:-}"
+  ROOT_SECRET="${TF_STATE_SECRET_KEY:-}"
+fi
 
 # Store registry. Each entry: prefix | writer-secret-namespace | writer-secret-name | shape
 # shape=endpoint => the writer Secret also carries S3_ENDPOINT/S3_BUCKET/AWS_DEFAULT_REGION

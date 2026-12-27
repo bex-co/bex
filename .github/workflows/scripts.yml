@@ -223,6 +223,7 @@ jobs:
           printf '%s\n' scripts/ops/lib/restore.sh scripts/ops/restore-etcd.sh
           scripts/ops/restore-openbao.sh scripts/ops/restore-postgres.sh
           scripts/ops/restore-keyvalue.sh scripts/ops/restore.test.sh
+          scripts/ops/restore-prometheus.sh scripts/ops/restore-prometheus.test.sh
           scripts/ops/ssh-gateway-db-role.sh scripts/ops/ssh-gateway-db-role.test.sh
           scripts/agent-session-verify.sh
           scripts/adr-registry-validate.sh scripts/adr-registry-validate.test.sh
