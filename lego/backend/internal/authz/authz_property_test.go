@@ -28,7 +28,11 @@ package authz
 //   - a revoke evicts exactly the revoked subject's cached decisions — and an
 //     answer computed while the revoke was in flight must not be re-cached
 //     afterwards (the round-6 #16 guarantee would otherwise expire one RTT
-//     later than the eviction).
+//     later than the eviction);
+//   - a check that begins after any tuple write completed — grant included —
+//     never joins a call issued before the write, so a grant's first check
+//     cannot be handed the pre-grant call's stale negative; a grant evicts
+//     nothing, because a cached positive stays valid under it.
 
 import (
 	"context"

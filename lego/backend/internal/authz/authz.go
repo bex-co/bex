@@ -41,8 +41,8 @@ import (
 // resolved by name once (deduplicated across concurrent cold-start checks);
 // positive checks are cached briefly (revocation takes effect within the TTL),
 // negatives never are (a fresh grant applies immediately); concurrent identical
-// checks within one revoke epoch coalesce into one upstream call, which also
-// writes the cache once.
+// checks within one tuple-write epoch coalesce into one upstream call, which
+// also writes the cache once.
 type openfgaChecker struct {
 	baseURL string
 	token   string // preshared API key
@@ -51,12 +51,16 @@ type openfgaChecker struct {
 
 	mu      sync.Mutex
 	storeID string
-	// revokeEpoch counts completed RevokeWorkspaceMember evictions. A Check
-	// snapshots it before asking upstream and may only cache its positive while
-	// the epoch is unchanged, so a revoke that lands mid-flight cannot be
-	// resurrected by the answer it was meant to invalidate.
-	revokeEpoch uint64
-	cache       *core.TTLCache[bool]
+	// writeEpoch counts completed tuple writes (grants and deletes alike) and
+	// evictions. A Check snapshots it before asking upstream and may only
+	// cache its positive while the epoch is unchanged, so a revoke that lands
+	// mid-flight cannot be resurrected by the answer it was meant to
+	// invalidate; and the epoch is part of the coalescing key, so a Check
+	// that begins after any write completed cannot join a call issued before
+	// it — whose answer predates the write in either direction (a stale
+	// positive after a revoke, a stale negative after a grant).
+	writeEpoch uint64
+	cache      *core.TTLCache[bool]
 }
 
 // NewOpenFGAChecker returns the production core.Checker talking to the
@@ -82,9 +86,10 @@ func (o *openfgaChecker) Check(ctx context.Context, subject, relation, object st
 // flight, or starts one.
 func (o *openfgaChecker) checkMissed(ctx context.Context, key, subject, relation, object string) (bool, error) {
 	// The epoch is part of the coalescing key: a Check that starts after a
-	// revoke completed must not join a call issued before it, whose answer
-	// predates the revoke and would be handed back as this caller's decision.
-	epoch := o.revokeGeneration()
+	// tuple write completed must not join a call issued before it, whose
+	// answer predates the write and would be handed back as this caller's
+	// decision.
+	epoch := o.writeGeneration()
 	v, err, _ := o.group.Do(strconv.FormatUint(epoch, 10)+"\x00"+key, func() (any, error) {
 		// An identical check may have cached its positive and left the group
 		// since this caller's miss. A revoke evicts what it invalidates, so a
@@ -104,12 +109,12 @@ func (o *openfgaChecker) checkMissed(ctx context.Context, key, subject, relation
 	return v.(bool), nil
 }
 
-// revokeGeneration snapshots the revocation counter. Taken before the upstream
-// question so a revoke completing while it is in flight invalidates the answer.
-func (o *openfgaChecker) revokeGeneration() uint64 {
+// writeGeneration snapshots the tuple-write counter. Taken before the upstream
+// question so a write completing while it is in flight invalidates the answer.
+func (o *openfgaChecker) writeGeneration() uint64 {
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	return o.revokeEpoch
+	return o.writeEpoch
 }
 
 // cachePositive stores a positive only when no revocation completed since
@@ -120,7 +125,7 @@ func (o *openfgaChecker) revokeGeneration() uint64 {
 func (o *openfgaChecker) cachePositive(key string, epoch uint64) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	if o.revokeEpoch != epoch {
+	if o.writeEpoch != epoch {
 		return
 	}
 	o.cache.Put(key, true, time.Now().Add(core.PositiveTTL))
@@ -220,6 +225,15 @@ func (o *openfgaChecker) writeTuples(ctx context.Context, del bool, keys []tuple
 		if err := core.DoJSON(ctx, o.client, http.MethodPost, o.baseURL+"/stores/"+storeID+"/write", o.token, body, http.StatusOK, nil); err != nil {
 			return err
 		}
+		// The batch is in OpenFGA now: bump the epoch so a Check that begins
+		// after this write cannot join (or cache from) a call issued before
+		// it. Per batch, not per call, so a failure mid-call still invalidates
+		// the batches that landed; a failed batch bumps nothing. Grants bump
+		// without evicting — a cached positive stays valid under a grant
+		// (TestOrganizationWritesEvictNothing) — only the coalescing changes.
+		o.mu.Lock()
+		o.writeEpoch++
+		o.mu.Unlock()
 	}
 	return nil
 }
@@ -230,7 +244,7 @@ func (o *openfgaChecker) writeTuples(ctx context.Context, del bool, keys []tuple
 // positive.
 func (o *openfgaChecker) evict(match func(key string) bool) {
 	o.mu.Lock()
-	o.revokeEpoch++
+	o.writeEpoch++
 	o.cache.DeleteKeyIf(match)
 	o.mu.Unlock()
 }

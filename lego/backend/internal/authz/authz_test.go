@@ -289,6 +289,72 @@ func TestCheckAfterRevokeDoesNotJoinAPreRevokeInflightCall(t *testing.T) {
 	}
 }
 
+// TestCheckAfterGrantDoesNotJoinAPreGrantInflightCall pins the grant half of
+// the coalescing epoch: negatives are never cached so a fresh grant applies
+// on the very next check — but a Check that begins after the grant's write
+// returned must not join a call issued before it, whose answer predates the
+// grant and still says denied. (The check that started before the grant may
+// keep the answer it asked for; it raced the write.)
+func TestCheckAfterGrantDoesNotJoinAPreGrantInflightCall(t *testing.T) {
+	var granted atomic.Bool
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var once sync.Once
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/stores":
+			_, _ = fmt.Fprint(w, `{"stores":[{"id":"store-1","name":"bex"}]}`)
+		case r.Method == http.MethodPost && r.URL.Path == "/stores/store-1/check":
+			if granted.Load() {
+				_, _ = fmt.Fprint(w, `{"allowed":true}`)
+				return
+			}
+			once.Do(func() { close(started) })
+			<-release
+			_, _ = fmt.Fprint(w, `{"allowed":false}`)
+		case r.Method == http.MethodPost && r.URL.Path == "/stores/store-1/write":
+			granted.Store(true)
+			_, _ = fmt.Fprint(w, `{}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	defer close(release)
+	chk := NewOpenFGAChecker(srv.URL, "")
+	granter := chk.(interface {
+		GrantWorkspaceMember(ctx context.Context, tenantID, subject string) error
+	})
+	ctx := context.Background()
+
+	go func() { _, _ = chk.Check(ctx, "user:mallory", core.RelCanView, "workspace:tea-a") }()
+	<-started
+	if err := granter.GrantWorkspaceMember(ctx, "tea-a", "user:mallory"); err != nil {
+		t.Fatalf("grant: %v", err)
+	}
+
+	type result struct {
+		ok  bool
+		err error
+	}
+	after := make(chan result, 1)
+	go func() {
+		ok, err := chk.Check(ctx, "user:mallory", core.RelCanView, "workspace:tea-a")
+		after <- result{ok, err}
+	}()
+	select {
+	case r := <-after:
+		if r.err != nil {
+			t.Fatalf("post-grant check: %v", r.err)
+		}
+		if !r.ok {
+			t.Fatal("post-grant check denied a granted subject")
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("post-grant check joined the pre-grant inflight call instead of asking upstream")
+	}
+}
+
 // TestRevokeWorkspaceMemberEvictsCachedPositives pins codex-security round-6
 // #16: revoking a member must evict the subject's cached positive decisions in
 // the same replica — every key for that subject (workspace and derived
