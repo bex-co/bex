@@ -103,3 +103,17 @@ if [ "$dashboard_pdb_labels" != "$dashboard_labels" ]; then
   echo "FAIL: dashboard PDB selects '$dashboard_pdb_labels', want the pods' labels '$dashboard_labels'" >&2
   fail=1
 fi
+
+# The dashboard's pod meets the platform pods' securityContext baseline, which
+# needs a read-only root, and carries no service-account token: its server
+# writes no file and never calls the Kubernetes API.
+dashboard_unhardened="$(yq ea "$(cat scripts/lib/platform-pod-hardening-guard.yq)" "$tmp/dashboard.yaml" | sed '/^$/d')"
+if [ -n "$dashboard_unhardened" ]; then
+  echo "FAIL: the dashboard is below the platform securityContext baseline (scripts/lib/platform-pod-hardening-guard.yq)" >&2
+  fail=1
+fi
+dashboard_token="$(yq -N 'select(.kind == "Deployment") | .spec.template.spec.automountServiceAccountToken' "$tmp/dashboard.yaml")"
+if [ "$dashboard_token" != "false" ]; then
+  echo "FAIL: dashboard automountServiceAccountToken is '$dashboard_token', want 'false'" >&2
+  fail=1
+fi

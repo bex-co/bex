@@ -80,9 +80,8 @@ RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack 
     rm -f /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack \
       /usr/local/bin/yarn /usr/local/bin/yarnpkg /usr/local/bin/pnpm /usr/local/bin/pnpx
 
-# Copy built output — owned by the non-root `node` user node:22-alpine ships
-# (readOnlyRootFilesystem: false in dashboard/deploy lets it write its cache).
-COPY --from=builder --chown=node:node /app/.output ./.output
+# Copy built output, owned by root: the server only reads it.
+COPY --from=builder /app/.output ./.output
 
 USER node
 
