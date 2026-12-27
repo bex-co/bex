@@ -1290,7 +1290,8 @@ metadata:
     # bex-tenant-0 MachineHealthChecks, drain-guard and node-fence cover it as
     # they stand. Fixed at 2 (min = max), the user's count.
     # tenant-0's spread group is full at its pools' ceilings (8 + 1 and one
-    # surge of 10), so the template sits in tenant-large.
+    # surge of 10), and Hetzner could not place cx43 in tenant-large, so the
+    # template takes no placement group: the two nodes may share a host.
     # Primary IPs: the two IPv4-only nodes take the project to 44, the proven
     # lower bound of its limit (infra/clusterapi/overlays/hetzner-caph/README.md
     # § Primary IPs), so roll any pool after this one down-first, as it says.
@@ -1321,7 +1322,7 @@ spec:
       infrastructureRef:
         apiVersion: infrastructure.cluster.x-k8s.io/v1beta1
         kind: HCloudMachineTemplate
-        name: bex-tenant-0-k135-cx43-ipv4
+        name: bex-tenant-0-k135-cx43-ipv4-nopg
       version: v1.35.12
 ---
 apiVersion: cluster.x-k8s.io/v1beta1
@@ -2396,15 +2397,16 @@ apiVersion: infrastructure.cluster.x-k8s.io/v1beta1
 kind: HCloudMachineTemplate
 metadata:
   # bex-tenant-0-cx43's shape: cx43, IPv4 only (w5/m1151), untainted through
-  # its bootstrap (bex-tenant-0). In tenant-large because tenant-0's spread
-  # group is full at its pools' ceilings.
-  name: bex-tenant-0-k135-cx43-ipv4
+  # its bootstrap (bex-tenant-0). In no placement group: tenant-0's spread
+  # group is full at its pools' ceilings, and in tenant-large Hetzner refused
+  # both cx43 servers on 2026-12-27 (resource_unavailable: error during
+  # placement) while a cx43 with no group created in fsn1 the same minute.
+  name: bex-tenant-0-k135-cx43-ipv4-nopg
   namespace: bex-capi
 spec:
   template:
     spec:
       imageName: bex-worker-k8s-1-35-r20261218
-      placementGroupName: tenant-large
       publicNetwork:
         enableIPv4: true
         enableIPv6: false
