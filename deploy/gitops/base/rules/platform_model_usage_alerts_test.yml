@@ -1,0 +1,72 @@
+# promtool unit tests for platform model usage the SSH gateway could not read.
+# Run: promtool test rules platform_model_usage_alerts_test.yml (alerting_rules.yml alongside).
+rule_files:
+  - alerting_rules.yml
+
+evaluation_interval: 1m
+
+tests:
+  # ADR091 D2.4: one unparsed response on one replica, from the 0 the gateway
+  # starts the result at, warns for the hour after it, then clears. Another
+  # replica that counted nothing adds nothing.
+  - name: one unparsed platform model response warns for an hour
+    interval: 1m
+    input_series:
+      - series: bex_ssh_gateway_model_proxy_usage_reports_total{job="bex-ssh-gateway",instance="gw-1",result="unparsed"}
+        values: "0x10 1x100"
+      - series: bex_ssh_gateway_model_proxy_usage_reports_total{job="bex-ssh-gateway",instance="gw-2",result="unparsed"}
+        values: "0x110"
+      - series: bex_ssh_gateway_model_proxy_usage_reports_total{job="bex-ssh-gateway",instance="gw-1",result="reported"}
+        values: "0+50x110"
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: PlatformModelUsageUnread
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              result: unparsed
+            exp_annotations:
+              summary: "Platform model usage went unread or unreported in the last hour (unparsed)"
+              description: "The SSH gateway's model proxy relayed a platform-route model response whose usage it could not read (unparsed), or dropped a usage report bex-api never received (dropped_queue_full, dropped_failed). A response the provider completed is still charged, at OpenRouter's cost of the generation or as an estimate; one the provider broke off or failed is not charged (ADR091 D2.4); a dropped report is spend no cap or invoice sees. Read the ssh-gateway log lines starting 'agent model proxy:' for which: 'carried no usage the meter could read, settling it', 'the provider broke off or failed, not charged', 'usage unreadable, upstream sent Content-Encoding', or 'usage report dropped'. Many completed responses without usage mean a provider changed its usage format, and estimates count low. Runbook: docs/ADR091-agent-model-pricing.md#d2--cost-source"
+      - eval_time: 90m
+        alertname: PlatformModelUsageUnread
+        exp_alerts: []
+
+  # A dropped report warns under its own result.
+  - name: a dropped usage report warns
+    interval: 1m
+    input_series:
+      - series: bex_ssh_gateway_model_proxy_usage_reports_total{job="bex-ssh-gateway",instance="gw-1",result="dropped_failed"}
+        values: "0x10 2x30"
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: PlatformModelUsageUnread
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              result: dropped_failed
+            exp_annotations:
+              summary: "Platform model usage went unread or unreported in the last hour (dropped_failed)"
+              description: "The SSH gateway's model proxy relayed a platform-route model response whose usage it could not read (unparsed), or dropped a usage report bex-api never received (dropped_queue_full, dropped_failed). A response the provider completed is still charged, at OpenRouter's cost of the generation or as an estimate; one the provider broke off or failed is not charged (ADR091 D2.4); a dropped report is spend no cap or invoice sees. Read the ssh-gateway log lines starting 'agent model proxy:' for which: 'carried no usage the meter could read, settling it', 'the provider broke off or failed, not charged', 'usage unreadable, upstream sent Content-Encoding', or 'usage report dropped'. Many completed responses without usage mean a provider changed its usage format, and estimates count low. Runbook: docs/ADR091-agent-model-pricing.md#d2--cost-source"
+
+  # Reported, retried, looked-up and estimated exchanges are metered and stay
+  # quiet, and so do loss results that never move.
+  - name: metered exchanges stay quiet
+    interval: 1m
+    input_series:
+      - series: bex_ssh_gateway_model_proxy_usage_reports_total{job="bex-ssh-gateway",instance="gw-1",result="reported"}
+        values: "0+50x90"
+      - series: bex_ssh_gateway_model_proxy_usage_reports_total{job="bex-ssh-gateway",instance="gw-1",result="retried"}
+        values: "0+1x90"
+      - series: bex_ssh_gateway_model_proxy_usage_reports_total{job="bex-ssh-gateway",instance="gw-1",result="estimated"}
+        values: "0+1x90"
+      - series: bex_ssh_gateway_model_proxy_usage_reports_total{job="bex-ssh-gateway",instance="gw-1",result="looked_up"}
+        values: "0+1x90"
+      - series: bex_ssh_gateway_model_proxy_usage_reports_total{job="bex-ssh-gateway",instance="gw-1",result="unparsed"}
+        values: "0x90"
+      - series: bex_ssh_gateway_model_proxy_usage_reports_total{job="bex-ssh-gateway",instance="gw-1",result="dropped_queue_full"}
+        values: "0x90"
+    alert_rule_test:
+      - eval_time: 80m
+        alertname: PlatformModelUsageUnread
+        exp_alerts: []

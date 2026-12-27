@@ -36,8 +36,9 @@ import (
 
 // Metering an exchange whose client left before its final usage (ADR091 D2):
 // the gateway reads on briefly, then asks OpenRouter what the exchange cost,
-// then estimates. Each exchange is reported once, after that is settled, so a
-// late cost can never add to one already recorded.
+// then estimates. An exchange the provider completed without usage the meter
+// could read is settled the same way. Each exchange is reported once, after
+// that is settled, so a late cost can never add to one already recorded.
 
 const (
 	// stoppedDrain is how long a metered exchange is read on after its client
@@ -69,7 +70,7 @@ func outliveClient(client context.Context, life, drain time.Duration) (ctx conte
 	return ctx, left, func() { unwatch(); cancelCtx() }
 }
 
-// stoppedExchange is what settling needs of an exchange that ended before its
+// stoppedExchange is what settling needs of an exchange that ended without its
 // final usage.
 type stoppedExchange struct {
 	report     agentsession.ModelUsageReport // identity, and the usage seen so far
@@ -79,8 +80,9 @@ type stoppedExchange struct {
 	output     int64 // characters of generated text received, as textCount counts
 }
 
-// settleStopped reports a stopped exchange once: at OpenRouter's own cost when
-// it can be read, else as an estimate. It never blocks the caller.
+// settleStopped reports an exchange without its final usage once: at
+// OpenRouter's own cost when it can be read, else as an estimate. It never
+// blocks the caller.
 func (b *Broker) settleStopped(s stoppedExchange) {
 	estimate := func() {
 		b.Metrics.ModelUsageReport("estimated")
@@ -325,6 +327,13 @@ var responsesTextDeltas = map[string]bool{
 
 func (d streamDelta) failed() bool {
 	return d.Type == "error" || d.Type == "response.failed" || present(d.Error)
+}
+
+// ended reports whether the event closes a response the provider completed:
+// a Messages message_stop, or a Responses response.completed or
+// response.incomplete. A Chat Completions stream ends with [DONE] instead.
+func (d streamDelta) ended() bool {
+	return d.Type == "message_stop" || d.Type == "response.completed" || d.Type == "response.incomplete"
 }
 
 // present reports whether a JSON member was sent and is not null.

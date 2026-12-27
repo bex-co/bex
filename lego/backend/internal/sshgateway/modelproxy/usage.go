@@ -44,25 +44,92 @@ import (
 const platformDataPolicy = `"provider":{"data_collection":"deny"}`
 
 // withPlatformDataPolicy appends platformDataPolicy as the last member of
-// body, a JSON object pinnedModelRequest has already accepted (so it is one
-// object, carries a "model" member, and carries no client "provider" to
-// conflict with). The client's own bytes are kept verbatim ahead of it.
+// body, a JSON object pinnedModelRequest has already accepted (so it carries
+// no client "provider" to conflict with).
 func withPlatformDataPolicy(body []byte) []byte {
+	return withMember(body, platformDataPolicy)
+}
+
+// withMember appends member as the last member of body, a JSON object
+// pinnedModelRequest has accepted (so it is one object and carries a "model"
+// member). The client's own bytes are kept verbatim ahead of it.
+func withMember(body []byte, member string) []byte {
 	trimmed := bytes.TrimRight(body, " \t\r\n")
-	out := make([]byte, 0, len(trimmed)+len(platformDataPolicy)+1)
+	out := make([]byte, 0, len(trimmed)+len(member)+1)
 	out = append(out, trimmed[:len(trimmed)-1]...)
 	out = append(out, ',')
-	out = append(out, platformDataPolicy...)
+	out = append(out, member...)
 	return append(out, '}')
+}
+
+// withStreamUsage asks a Chat Completions stream for its usage, so that the
+// provider closes it with a usage chunk: when body, a JSON object
+// pinnedModelRequest has accepted, sets stream to true, every stream_options
+// member it carries gets include_usage true, and one is appended when it
+// carries none. Its other bytes are kept verbatim, and the client's other
+// stream options are kept.
+func withStreamUsage(body []byte) []byte {
+	var (
+		streaming bool
+		options   [][2]int64 // the byte span of each stream_options value
+	)
+	decoder := json.NewDecoder(bytes.NewReader(body))
+	if _, err := decoder.Token(); err != nil {
+		return body
+	}
+	for decoder.More() {
+		token, err := decoder.Token()
+		if err != nil {
+			return body
+		}
+		var value json.RawMessage
+		if decoder.Decode(&value) != nil {
+			return body
+		}
+		end := decoder.InputOffset()
+		switch token {
+		case "stream":
+			streaming = streaming || string(value) == "true"
+		case "stream_options":
+			options = append(options, [2]int64{end - int64(len(value)), end})
+		}
+	}
+	if !streaming {
+		return body
+	}
+	if len(options) == 0 {
+		return withMember(body, `"stream_options":{"include_usage":true}`)
+	}
+	out := make([]byte, 0, len(body)+len(options)*len(`{"include_usage":true}`))
+	next := int64(0)
+	for _, span := range options {
+		out = append(out, body[next:span[0]]...)
+		out = append(out, includingUsage(body[span[0]:span[1]])...)
+		next = span[1]
+	}
+	return append(out, body[next:]...)
+}
+
+// includingUsage is a stream_options value with include_usage set to true.
+// A value that is not an object is replaced.
+func includingUsage(raw []byte) []byte {
+	var options map[string]json.RawMessage
+	if json.Unmarshal(raw, &options) != nil || options == nil {
+		options = map[string]json.RawMessage{}
+	}
+	options["include_usage"] = json.RawMessage("true")
+	out, _ := json.Marshal(options)
+	return out
 }
 
 const (
 	// maxMeteredJSONBytes bounds the copy of a non-streaming response kept for
 	// its usage object; a Messages response is far smaller. Past it the
-	// exchange is relayed unchanged and its usage is dropped loudly.
+	// exchange is relayed unchanged and settled without its usage.
 	maxMeteredJSONBytes = 8 << 20
 	// maxMeteredSSELine bounds one buffered SSE line; a longer line is
-	// skipped. Anthropic usage rides on small message_start / message_delta
+	// skipped, and an exchange that loses its usage with it is settled
+	// without it. Anthropic usage rides on small message_start / message_delta
 	// events, but a Responses stream reports it on response.completed, which
 	// carries the whole response, so the bound matches a JSON body's.
 	maxMeteredSSELine = maxMeteredJSONBytes
@@ -169,18 +236,19 @@ func decodeUsage(object string, raw json.RawMessage) *anthropicUsage {
 type usageMeter struct {
 	sse      bool
 	jsonBuf  bytes.Buffer
-	overflow bool
 	line     []byte
 	skipping bool
 	seen     bool
 	tokens   [4]int64 // input, output, cache read, cache write
 	cost     *float64 // last reported non-negative usage.cost, USD
 	// final is set once the exchange's closing usage was read, failed once the
-	// provider reported an error; generation and output serve settling an
-	// exchange that ends before final (stopped.go).
-	final, failed bool
-	generation    string
-	output        textCount
+	// provider reported an error, ended once the provider completed the
+	// response (its closing event, [DONE], or a whole JSON body), and dropped
+	// once the meter skipped bytes too long to hold. generation and output
+	// serve settling an exchange that ends before final (stopped.go).
+	final, failed, ended, dropped bool
+	generation                    string
+	output                        textCount
 }
 
 func newUsageMeter(contentType string) *usageMeter {
@@ -191,8 +259,10 @@ func newUsageMeter(contentType string) *usageMeter {
 func (m *usageMeter) Write(p []byte) (int, error) {
 	n := len(p)
 	if !m.sse {
-		if m.jsonBuf.Len()+len(p) > maxMeteredJSONBytes {
-			m.overflow = true
+		// The copy stops at the first chunk past the bound, so what it holds
+		// is always the body's beginning.
+		if m.dropped || m.jsonBuf.Len()+len(p) > maxMeteredJSONBytes {
+			m.dropped = true
 		} else {
 			m.jsonBuf.Write(p)
 		}
@@ -206,7 +276,7 @@ func (m *usageMeter) Write(p []byte) (int, error) {
 		}
 		if !m.skipping {
 			if len(m.line)+len(chunk) > maxMeteredSSELine {
-				m.skipping, m.line = true, m.line[:0]
+				m.skipping, m.dropped, m.line = true, true, m.line[:0]
 			} else {
 				m.line = append(m.line, chunk...)
 			}
@@ -226,7 +296,18 @@ func (m *usageMeter) Write(p []byte) (int, error) {
 var (
 	usageMarker     = []byte(`"usage"`)
 	nullUsageMarker = []byte(`"usage":null`)
+	// doneMarker is the data of a Chat Completions stream's last event.
+	doneMarker = []byte("[DONE]")
 )
+
+// carriesUsage reports whether an event's data names a usage member that is
+// not null. response.created / in_progress carry "usage":null on the whole
+// response object: nothing to read, so they are not decoded. A null usage
+// elsewhere on the line, such as inside a schema the response repeats, does
+// not hide a usage object beside it.
+func carriesUsage(data []byte) bool {
+	return bytes.Count(data, usageMarker) > bytes.Count(data, nullUsageMarker)
+}
 
 // sseLine handles one complete SSE line: the text it adds, then its usage.
 func (m *usageMeter) sseLine(line []byte) {
@@ -234,17 +315,21 @@ func (m *usageMeter) sseLine(line []byte) {
 	if !ok {
 		return
 	}
+	data = bytes.TrimSpace(data)
+	if bytes.Equal(data, doneMarker) {
+		m.ended = true
+		return
+	}
 	var delta streamDelta
-	if json.Unmarshal(bytes.TrimSpace(data), &delta) == nil {
+	if json.Unmarshal(data, &delta) == nil {
 		delta.addText(&m.output)
 		m.failed = m.failed || delta.failed()
+		m.ended = m.ended || delta.ended()
 		if m.generation == "" {
 			m.generation = cmp.Or(delta.Message.ID, delta.ID)
 		}
 	}
-	// response.created / in_progress carry "usage":null on the whole
-	// response object: nothing to read, so it is not decoded.
-	if !bytes.Contains(data, usageMarker) || bytes.Contains(data, nullUsageMarker) {
+	if !carriesUsage(data) {
 		return
 	}
 	var event struct {
@@ -258,7 +343,7 @@ func (m *usageMeter) sseLine(line []byte) {
 			Usage *responsesUsage `json:"usage"`
 		} `json:"response"`
 	}
-	if json.Unmarshal(bytes.TrimSpace(data), &event) != nil {
+	if json.Unmarshal(data, &event) != nil {
 		return
 	}
 	switch {
@@ -278,26 +363,30 @@ func (m *usageMeter) sseLine(line []byte) {
 	}
 }
 
-// finish merges the exchange's closing usage.
+// finish merges the exchange's closing usage. It is final only once it
+// carried a count.
 func (m *usageMeter) finish(u *anthropicUsage) {
-	m.merge(u)
-	m.final = m.final || u != nil
+	m.final = m.merge(u) || m.final
 }
 
-func (m *usageMeter) merge(u *anthropicUsage) {
+// merge reads u's counts and cost, and reports whether it carried a count.
+func (m *usageMeter) merge(u *anthropicUsage) bool {
 	if u == nil {
-		return
+		return false
 	}
+	counted := false
 	for i, v := range []*int64{u.InputTokens, u.OutputTokens, u.CacheReadInputTokens, u.CacheCreationInputTokens} {
 		if v != nil && *v >= 0 {
 			m.tokens[i] = *v
-			m.seen = true
+			counted = true
 		}
 	}
+	m.seen = m.seen || counted
 	if u.Cost != nil && *u.Cost >= 0 {
 		cost := *u.Cost
 		m.cost = &cost
 	}
+	return counted
 }
 
 // outputChars counts the generated text received so far. A JSON body cut short
@@ -310,28 +399,33 @@ func (m *usageMeter) outputChars() int64 {
 }
 
 // result is the exchange's usage once the relay is done; ok is false when
-// none was found (unparsed is true when that is a loss, not a usage-free
-// response). cost is the reported USD cost, nil when the provider sent none.
-func (m *usageMeter) result() (tokens [4]int64, cost *float64, ok, unparsed bool) {
-	if !m.sse {
-		if m.overflow {
-			return tokens, nil, false, true
-		}
+// none was found. cost is the reported USD cost, nil when the provider sent
+// none. A JSON body that does not decode was cut short.
+func (m *usageMeter) result() (tokens [4]int64, cost *float64, ok bool) {
+	if !m.sse && !m.dropped {
 		var body struct {
 			Object string          `json:"object"`
 			Usage  json.RawMessage `json:"usage"`
 			Error  json.RawMessage `json:"error"`
 		}
-		if json.Unmarshal(m.jsonBuf.Bytes(), &body) != nil {
-			return tokens, nil, false, true
+		if json.Unmarshal(m.jsonBuf.Bytes(), &body) == nil {
+			m.ended = true
+			m.failed = present(body.Error)
+			m.finish(decodeUsage(body.Object, body.Usage))
 		}
-		m.failed = present(body.Error)
-		m.finish(decodeUsage(body.Object, body.Usage))
 	}
 	if !m.seen {
-		return tokens, nil, false, true
+		return tokens, nil, false
 	}
-	return m.tokens, m.cost, true, false
+	return m.tokens, m.cost, true
+}
+
+// settles reports whether an exchange that relayed is charged without its
+// closing usage (ADR091 D2.4): it was stopped by its client or a bound of the
+// gateway, the provider completed it, or the meter skipped part of it. One
+// the provider broke off or failed is not.
+func (m *usageMeter) settles(stopped bool) bool {
+	return !m.final && !m.failed && (stopped || m.ended || m.dropped)
 }
 
 // usageAPI is the bex-api usage verb; *agentsession.ModelClient satisfies it.

@@ -17,6 +17,7 @@ limitations under the License.
 package modelproxy_test
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -343,6 +344,22 @@ func TestProviderFailureIsNotAStoppedExchange(t *testing.T) {
 			}
 		})
 	}
+	t.Run("chat stream ends after an error chunk", func(t *testing.T) {
+		upstream := newHalting(deepseekRoute.head+`data: {"object":"chat.completion.chunk","choices":[],"error":{"code":502,"message":"provider error"}}`+"\n\n", "data: [DONE]\n\n")
+		close(upstream.release)
+		proxy, st := platformHarness(t, upstream, quick)
+		req, _ := start(t, proxy, st, deepseekRoute)
+		resp, err := proxy.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = io.Copy(io.Discard, resp.Body)
+		resp.Body.Close()
+		time.Sleep(100 * time.Millisecond)
+		if got, _ := st.snapshot(); len(got) != 0 || upstream.lookupCount() != 0 {
+			t.Fatalf("recorded %+v after %d lookups for a provider failure", got, upstream.lookupCount())
+		}
+	})
 	t.Run("client leaves after the error event", func(t *testing.T) {
 		route := museRoute
 		route.head += `data: {"type":"error","code":"server_error"}` + "\n\n"
@@ -355,6 +372,64 @@ func TestProviderFailureIsNotAStoppedExchange(t *testing.T) {
 			t.Fatalf("recorded %+v for a provider failure", got)
 		}
 	})
+}
+
+// A response the provider completed without usage the meter could read is
+// charged like a stopped one: at OpenRouter's cost of the generation, else as
+// an estimate of the text that crossed the relay. A usage it can read beside
+// a null one is recorded as reported.
+func TestCompletedExchangeWithoutUsageIsSettled(t *testing.T) {
+	looked := `{"data":{"id":"gen-body","total_cost":0.001,"native_tokens_prompt":2000,"native_tokens_completion":70,"native_tokens_cached":800}}`
+	echo := `"tools":[{"type":"function","parameters":{"type":"object","default":{"usage":null}}}]`
+	musePrompt := museRoute.head + `data: {"type":"response.completed","response":{"instructions":"` + strings.Repeat("x", 9<<20) + `","usage":{"input_tokens":1200,"output_tokens":9000}}}` + "\n\n"
+	for _, c := range []struct {
+		name               string
+		route              platformRoute
+		head, tail, json   string
+		generations        []string
+		source             string
+		input, cached, out int64
+	}{
+		{name: "chat stream without a usage chunk", route: deepseekRoute, tail: "data: [DONE]\n\n", generations: []string{looked},
+			source: store.AgentModelCostReported, input: 1200, cached: 800, out: 70},
+		{name: "chat stream without a usage chunk or a cost to read", route: deepseekRoute, tail: "data: [DONE]\n\n",
+			source: store.AgentModelCostUnpriced, cached: 8, out: 8},
+		{name: "messages stream without its closing usage", route: claudeRoute, tail: `data: {"type":"message_stop"}` + "\n\n",
+			source: store.AgentModelCostUnpriced, input: 1200, cached: 800, out: 8},
+		{name: "responses stream completed with only a null usage echoed", route: museRoute, tail: `data: {"type":"response.completed","response":{` + echo + `}}` + "\n\n",
+			source: store.AgentModelCostEstimated, cached: 8, out: 8},
+		{name: "responses stream whose completed line is too long to read", route: museRoute, head: musePrompt,
+			source: store.AgentModelCostEstimated, cached: 8, out: 8},
+		{name: "responses JSON body without usage", route: museRoute, json: `{"object":"response","output":[{"content":[{"type":"output_text","text":"` + answer + `"}]}]}`,
+			source: store.AgentModelCostEstimated, cached: 8, out: 8},
+		{name: "responses stream with its usage beside a null one", route: museRoute,
+			tail:   `data: {"type":"response.completed","response":{` + echo + `,"usage":{"input_tokens":1200,"output_tokens":9000}}}` + "\n\n",
+			source: store.AgentModelCostComputed, input: 1200, out: 9000},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			upstream := newHalting(cmp.Or(c.head, c.route.head), c.tail)
+			if c.json != "" {
+				upstream.contentType, upstream.head = "application/json", c.json
+			}
+			upstream.generations = c.generations
+			close(upstream.release)
+			proxy, st := platformHarness(t, upstream, quick)
+			req, _ := start(t, proxy, st, c.route)
+			resp, err := proxy.Client().Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			relayed, _ := io.ReadAll(resp.Body)
+			resp.Body.Close()
+			if want := upstream.head + upstream.tail; string(relayed) != want {
+				t.Fatalf("relayed %d bytes, want the provider's %d", len(relayed), len(want))
+			}
+			u := onlyRecord(t, st)
+			if u.CostSource != c.source || u.InputTokens != c.input || u.CacheReadTokens != c.cached || u.OutputTokens != c.out {
+				t.Fatalf("recorded %+v", u)
+			}
+		})
+	}
 }
 
 // A provider failure that arrives after the client left is not reported

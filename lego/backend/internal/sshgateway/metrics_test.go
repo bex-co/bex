@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/testutil"
 )
 
 func TestMetricsUseOnlyBoundedPrivacySafeLabels(t *testing.T) {
@@ -67,6 +68,7 @@ func TestMetricsUseOnlyBoundedPrivacySafeLabels(t *testing.T) {
 		"bex_ssh_gateway_model_proxy_calls_in_flight",
 		"bex_ssh_gateway_model_proxy_request_body_bytes",
 		"bex_ssh_gateway_model_proxy_sandbox_calls_in_flight",
+		"bex_ssh_gateway_model_proxy_usage_reports_total",
 		"bex_ssh_gateway_sandbox_broker_cache_total",
 		"bex_ssh_gateway_sandbox_broker_lookup_duration_seconds",
 		"bex_ssh_gateway_sandbox_broker_overlaps_total",
@@ -91,5 +93,19 @@ func TestMetricsUseOnlyBoundedPrivacySafeLabels(t *testing.T) {
 	slices.Sort(got)
 	if !slices.Equal(got, want) {
 		t.Fatalf("metric families = %v, want %v", got, want)
+	}
+}
+
+// The results PlatformModelUsageUnread fires on exist at 0 from the start, so
+// the first one a replica counts is an increase Prometheus can see.
+func TestModelUsageLossResultsStartAtZero(t *testing.T) {
+	metrics := NewMetrics(prometheus.NewRegistry())
+	if got := testutil.CollectAndCount(metrics.modelUsage); got != 3 {
+		t.Fatalf("%d usage-report series before any report, want 3", got)
+	}
+	for _, result := range []string{"unparsed", "dropped_queue_full", "dropped_failed"} {
+		if got := testutil.ToFloat64(metrics.modelUsage.WithLabelValues(result)); got != 0 {
+			t.Fatalf("%s starts at %v, want 0", result, got)
+		}
 	}
 }

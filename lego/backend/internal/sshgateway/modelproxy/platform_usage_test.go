@@ -520,3 +520,57 @@ func TestPlatformRouteMetersADeepSeekChatCompletionsExchange(t *testing.T) {
 		t.Fatalf("recorded usage = %+v", u)
 	}
 }
+
+// A platform-route Chat Completions stream that does not ask for its usage is
+// forwarded asking for it, and the client receives the provider's stream,
+// usage chunk included, as it was sent. A request to the workspace's own key
+// goes out as the client wrote it.
+func TestPlatformRouteChatStreamAsksForUsage(t *testing.T) {
+	const model = "~deepseek/deepseek-flash-latest"
+	stream := `data: {"id":"gen-1","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"content":"done"},"finish_reason":"stop"}]}` + "\n\n" +
+		`data: {"id":"gen-1","object":"chat.completion.chunk","choices":[],"usage":{"prompt_tokens":1200,"completion_tokens":30,"cost":0.0002}}` + "\n\n" +
+		"data: [DONE]\n\n"
+	post := func(t *testing.T, proxy *httptest.Server, body string) *http.Response {
+		t.Helper()
+		base, err := agentsession.ModelProxyURL(proxy.URL, "tea-a-sandbox", "ags-one")
+		if err != nil {
+			t.Fatal(err)
+		}
+		req, _ := http.NewRequest(http.MethodPost, base+"/v1/chat/completions", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := proxy.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return resp
+	}
+	body := `{"model":"` + model + `","messages":[{"role":"user","content":"hi"}],"stream":true}`
+
+	upstream := &cannedTransport{contentType: "text/event-stream", body: stream}
+	proxy, st := platformHarness(t, upstream)
+	st.mu.Lock()
+	st.session.AgentConfig = json.RawMessage(`{"agent":"deepseek","modelEndpoint":"https://openrouter.ai/api"}`)
+	st.mu.Unlock()
+	resp := post(t, proxy, body)
+	relayed, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || string(relayed) != stream {
+		t.Fatalf("status %d, relayed %q", resp.StatusCode, relayed)
+	}
+	upstream.mu.Lock()
+	forwarded := string(upstream.lastBody)
+	upstream.mu.Unlock()
+	if want := strings.TrimSuffix(body, "}") + `,"stream_options":{"include_usage":true},"provider":{"data_collection":"deny"}}`; forwarded != want {
+		t.Fatalf("forwarded %s, want %s", forwarded, want)
+	}
+	eventually(t, func() bool { got, _ := st.snapshot(); return len(got) == 1 })
+	if got, _ := st.snapshot(); got[0].InputTokens != 1200 || got[0].OutputTokens != 30 || got[0].CostSource != store.AgentModelCostReported {
+		t.Fatalf("recorded %+v", got[0])
+	}
+
+	byo, capture, _ := harness(t, fakePods{pod: sandboxPod("ags-one")}, liveSession("https://api.openai.com/v1"), "sk-proj-BYO")
+	post(t, byo, body).Body.Close()
+	if sent, _ := io.ReadAll(capture.last.Body); string(sent) != body {
+		t.Fatalf("a request on the workspace's own key was altered: %s", sent)
+	}
+}

@@ -88,6 +88,11 @@ const (
 
 var forwardedChannelResults = []string{ForwardOpened, ForwardLimit, ForwardInvalid, ForwardConnectFailed, ForwardHelperMissing}
 
+// modelUsageAlertResults are the model_proxy_usage_reports_total results
+// PlatformModelUsageUnread fires on. They start at 0, so that the first one a
+// replica counts is an increase.
+var modelUsageAlertResults = []string{"unparsed", "dropped_queue_full", "dropped_failed"}
+
 func NewMetrics(registerer prometheus.Registerer) *Metrics {
 	m := &Metrics{
 		// Pre-authentication transport outcome. "established" means the SSH
@@ -260,6 +265,9 @@ func NewMetrics(registerer prometheus.Registerer) *Metrics {
 	for _, result := range forwardedChannelResults {
 		m.forwardedChannels.WithLabelValues(result)
 	}
+	for _, result := range modelUsageAlertResults {
+		m.modelUsage.WithLabelValues(result)
+	}
 	for _, pool := range []string{sandboxPoolCaller, sandboxPoolPlatform, sandboxPoolDetached} {
 		m.activeSandboxStreams.WithLabelValues(pool)
 	}
@@ -413,8 +421,11 @@ func (m *Metrics) GitProxyUpstreamFailure(cause string) {
 }
 
 // ModelUsageReport records one platform model route usage-report outcome
-// (w10/m14 t003). Any dropped_* or unparsed count is unmetered platform spend
-// and should alert.
+// (w10/m14 t003). unparsed is a relayed response without usage the meter could
+// read: one the provider completed is settled like a stopped one (looked_up or
+// estimated), one it broke off or failed is not charged (ADR091 D2.4). A
+// dropped_* count is a report that never reached bex-api. Both alert
+// (PlatformModelUsageUnread).
 func (m *Metrics) ModelUsageReport(result string) {
 	if m != nil {
 		m.modelUsage.WithLabelValues(result).Inc()

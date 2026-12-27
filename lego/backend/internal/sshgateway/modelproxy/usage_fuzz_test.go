@@ -48,18 +48,23 @@ func modelProxyFuzzSeeds(f *testing.F) {
 		`[]`,
 		`null`,
 		`{"model":"vendor/pinned-1",`,
+		`{"model":"vendor/pinned-1","stream":true}`,
+		`{"model":"vendor/pinned-1","stream":true,"stream_options":{"include_usage":false,"x":[1]}}`,
+		` {"stream_options" : null , "model":"vendor/pinned-1","stream":true,"stream_options":"x"} `,
+		`{"model":"vendor/pinned-1","stream":false,"stream":true,"stream_options":{}}`,
 	} {
 		f.Add(body, pinned)
 	}
 }
 
-// FuzzPinnedModelRequest drives the platform route's request gate and the data
-// policy merge that follows it. Both read a tenant's raw request body: the gate
-// by token-walking JSON, the merge by slicing off the object's closing brace on
-// the strength of the gate's verdict. Whatever bytes a client sends, the gate
-// must decide without panicking, and a body it accepts must survive the merge
-// as one JSON object that still pins the model and carries the platform data
-// policy.
+// FuzzPinnedModelRequest drives the platform route's request gate and the
+// rewrites that follow it. All read a tenant's raw request body: the gate by
+// token-walking JSON, the usage request by splicing stream_options values at
+// the offsets that walk gives, the merge by slicing off the object's closing
+// brace on the strength of the gate's verdict. Whatever bytes a client sends,
+// the gate must decide without panicking, and a body it accepts must survive
+// both as one JSON object that still pins the model, carries the platform data
+// policy and, when it streams, asks for its usage.
 func FuzzPinnedModelRequest(f *testing.F) {
 	modelProxyFuzzSeeds(f)
 	f.Fuzz(func(t *testing.T, body, pinned string) {
@@ -67,16 +72,21 @@ func FuzzPinnedModelRequest(f *testing.F) {
 		if !pinnedModelRequest(raw, pinned) {
 			return
 		}
-		merged := withPlatformDataPolicy(raw)
+		merged := withPlatformDataPolicy(withStreamUsage(raw))
 		var object map[string]any
 		if err := json.Unmarshal(merged, &object); err != nil {
-			t.Fatalf("pinnedModelRequest(%q) accepted, but withPlatformDataPolicy produced %q: %v", body, merged, err)
+			t.Fatalf("pinnedModelRequest(%q) accepted, but the rewrites produced %q: %v", body, merged, err)
 		}
 		if object["model"] != pinned {
 			t.Fatalf("merged %q lost the pinned model: model = %v, want %q", body, object["model"], pinned)
 		}
 		if _, ok := object["provider"]; !ok {
 			t.Fatalf("merged %q carries no provider data policy: %q", body, merged)
+		}
+		if object["stream"] == true {
+			if options, _ := object["stream_options"].(map[string]any); options["include_usage"] != true {
+				t.Fatalf("merged %q streams without asking for its usage: %q", body, merged)
+			}
 		}
 	})
 }
@@ -121,7 +131,7 @@ func FuzzUsageMeter(f *testing.F) {
 			}
 			body = body[chunk:]
 		}
-		tokens, cost, ok, _ := meter.result()
+		tokens, cost, ok := meter.result()
 		if !ok {
 			return
 		}

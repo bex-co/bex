@@ -4904,8 +4904,8 @@ dashboards:
             {
              "id": 7,
              "type": "timeseries",
-             "title": "SSH gateway rejections + git-proxy failures + drain and SPDY fallbacks (15m)",
-             "description": "Session-limit rejections by scope, admitted-but-failed gateway\u2192forge Git exchanges by cause, exec output writes that bypassed the spent drain buffer (w6/101; SSHGatewayDrainBudgetExhausted), and exec streams carried over SPDY because kube-apiserver refused the WebSocket upgrade (w22/036; an SPDY stream holds about five times the memory).",
+             "title": "SSH gateway rejections + git-proxy failures + drain and SPDY fallbacks + unread model usage (15m)",
+             "description": "Session-limit rejections by scope, admitted-but-failed gateway\u2192forge Git exchanges by cause, exec output writes that bypassed the spent drain buffer (w6/101; SSHGatewayDrainBudgetExhausted), exec streams carried over SPDY because kube-apiserver refused the WebSocket upgrade (w22/036; an SPDY stream holds about five times the memory), and platform-route model responses whose usage the model proxy could not read or whose usage report never reached bex-api, by result (ADR091 D2.4; PlatformModelUsageUnread).",
              "gridPos": {
                "h": 9,
                "w": 12,
@@ -4943,6 +4943,11 @@ dashboards:
                  "refId": "D",
                  "expr": "sum(increase(bex_ssh_gateway_exec_streams_total{transport=\"spdy\"}[15m]))",
                  "legendFormat": "exec streams on SPDY"
+                },
+                {
+                 "refId": "E",
+                 "expr": "sum by (result) (increase(bex_ssh_gateway_model_proxy_usage_reports_total{result=~\"unparsed|dropped_queue_full|dropped_failed\"}[15m]))",
+                 "legendFormat": "model usage unread ({{result}})"
                 }
               ]
             },

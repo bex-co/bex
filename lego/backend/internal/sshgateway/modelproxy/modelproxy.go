@@ -269,10 +269,14 @@ func (b *Broker) serveModel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// A platform-route inference exchange is metered (w10/m14 t003) and, on
-	// OpenRouter, carries the platform data policy (t006). count_tokens
-	// generates nothing and is not billed by the provider.
+	// OpenRouter, carries the platform data policy (t006); a Chat Completions
+	// stream there also asks for its usage. count_tokens generates nothing and
+	// is not billed by the provider.
 	metered := credential.PinnedModel != "" && meteredOperation[credential.EndpointHost][upstreamPath]
 	if metered && credential.EndpointHost == agentsession.OpenRouterHost {
+		if upstreamPath == "/v1/chat/completions" {
+			body = withStreamUsage(body)
+		}
 		body = withPlatformDataPolicy(body)
 	}
 	// A mint-supplied path prefix (a model route's OpenRouter `/api`) is
@@ -375,11 +379,15 @@ func (b *Broker) serveModel(w http.ResponseWriter, r *http.Request) {
 		RequestID: id.New(id.AgentModelRequest), SessionID: verified.SessionID, Workspace: verified.Workspace,
 		Model: credential.PinnedModel, StartedAt: started,
 	}
-	tokens, cost, ok, unparsed := meter.result()
+	tokens, cost, ok := meter.result()
 	report.InputTokens, report.OutputTokens, report.CacheReadTokens, report.CacheWriteTokens = tokens[0], tokens[1], tokens[2], tokens[3]
 	report.UpstreamCostUSD = cost
 	switch {
-	case stopped && !meter.final && !meter.failed:
+	case meter.settles(stopped):
+		if !stopped {
+			b.Metrics.ModelUsageReport("unparsed")
+			log.Printf("agent model proxy: a platform-route response carried no usage the meter could read, settling it (session=%s)", verified.SessionID)
+		}
 		b.settleStopped(stoppedExchange{
 			report: report, credential: credential, prompt: body, output: meter.outputChars(),
 			generation: cmp.Or(response.Header.Get("X-Generation-Id"), meter.generation),
@@ -387,9 +395,10 @@ func (b *Broker) serveModel(w http.ResponseWriter, r *http.Request) {
 	case ok:
 		// The response is already relayed, so nothing here can delay or fail it.
 		b.usageReporter().enqueue(report)
-	case unparsed:
+	default:
+		// ADR091 D2.4: a provider that broke off or failed is not charged.
 		b.Metrics.ModelUsageReport("unparsed")
-		log.Printf("agent model proxy: no usage found in a platform-route response (session=%s)", verified.SessionID)
+		log.Printf("agent model proxy: no usage found in a platform-route response the provider broke off or failed, not charged (session=%s)", verified.SessionID)
 	}
 }
 
