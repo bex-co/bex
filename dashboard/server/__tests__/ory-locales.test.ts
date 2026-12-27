@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { OryLocales } from "@ory/elements-react";
@@ -10,10 +10,18 @@ import { SUPPORTED_LANGUAGES } from "../../src/i18n/config";
 const ORY_DIST = dirname(
   createRequire(import.meta.url).resolve("@ory/elements-react"),
 );
-// The entries the dashboard imports: `@ory/elements-react` and `/theme`.
-const ENTRIES = ["index.mjs", "theme/default/index.mjs"];
 
 const TABLE = /OryLocales = Object\.freeze\(\{([^{}]*)\}\)/;
+
+// The installed package's modules that declare the table: both entries the
+// dashboard imports by 1.2, `locales/index.mjs` from 1.5 on.
+const TABLE_MODULES = readdirSync(ORY_DIST, {
+  recursive: true,
+  encoding: "utf8",
+})
+  .filter((file) => file.endsWith(".mjs"))
+  .filter((file) => TABLE.test(readFileSync(join(ORY_DIST, file), "utf8")))
+  .sort();
 
 /** The `language: catalog` pairs of the module's table. */
 function tableOf(code: string): Record<string, string> {
@@ -28,7 +36,11 @@ function tableOf(code: string): Record<string, string> {
 }
 
 describe("trimOryLocales (w22/139)", () => {
-  it.each(ENTRIES)(
+  it("finds the table in the installed package", () => {
+    expect(TABLE_MODULES.length).toBeGreaterThan(0);
+  });
+
+  it.each(TABLE_MODULES)(
     "keeps the installed package's %s table to the dashboard's languages and changes nothing else",
     (entry) => {
       const code = readFileSync(join(ORY_DIST, entry), "utf8");
@@ -93,7 +105,7 @@ export { OryLocales };
   });
 
   it("refuses a table that lacks one of the languages", () => {
-    const code = readFileSync(join(ORY_DIST, ENTRIES[0]), "utf8");
+    const code = readFileSync(join(ORY_DIST, TABLE_MODULES[0]!), "utf8");
     expect(() => trimOryLocales(code, ["en", "xx", "yy"])).toThrow(
       "OryLocales has no xx, yy catalog",
     );
