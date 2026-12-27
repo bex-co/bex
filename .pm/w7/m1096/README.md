@@ -1,12 +1,12 @@
 # w7 · m1096 — A cluster rebuild keeps the metrics history every plan reads
 
-**Worker:** worker7 **Goal:** the metrics store is a platform store with a backup, like etcd, OpenBao and the databases. Prometheus's closed blocks are copied to object storage on a schedule and kept for at least 30 days. A new cluster gets them back with a script that has been run once, so a Scale workspace reads back its 30 days and a Pro workspace its 14 after a rebuild, as on Render. First, the blocks the 2026-12-18 rebuild left on the old cluster's volume are copied back, while they can still fill today's window. **Status:** todo
+**Worker:** worker7 **Goal:** the metrics store is a platform store with a backup, like etcd, OpenBao and the databases. Prometheus's closed blocks are copied to object storage on a schedule and kept for at least 30 days. A new cluster gets them back with a script that has been run once, so a Scale workspace reads back its 30 days and a Pro workspace its 14 after a rebuild, as on Render. First, the blocks the 2026-12-18 rebuild left on the old cluster's volume are copied back, while they can still fill today's window. **Status:** in progress (t001 done)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | Copy the old cluster's blocks back into production Prometheus | 1h30m | — |
+| t001 | [Copy the old cluster's blocks back into production Prometheus](done/t001.md) — **DONE** | 1h30m | — |
 | [t002](t002.md) | A CronJob copies Prometheus's closed blocks to object storage | 2h | — |
 | [t003](t003.md) | A metrics backup that stops running alerts | 40m | t002 |
 | [t004](t004.md) | Production runs the backup | 45m | t002, t003 |
