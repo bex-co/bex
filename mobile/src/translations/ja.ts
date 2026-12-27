@@ -270,6 +270,7 @@ export const ja = {
       retries_exhausted: "再試行回数の上限に到達",
       early_exit: "早期終了",
       health_check_restart: "ヘルスチェックによる再起動",
+      disk_restore_failed: "ディスクの復元に失敗",
     },
   },
   metrics: {

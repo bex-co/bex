@@ -17,6 +17,7 @@ limitations under the License.
 package events
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -34,22 +35,26 @@ import (
 // TestServerFailedUnhealthyAgreesOnEverySurface is w6/m634: one server_failed
 // event whose failing health check recorded a result reads it, in Render's
 // words, as failureReason.unhealthy on REST and MCP and as unhealthy on
-// GraphQL. With none recorded, all three read the generic sentence. A
+// GraphQL. With none recorded, all three read the generic sentence. A service
+// that a failed disk restore left stopped says so in the same field. A
 // webhook's receiver reads the same event by id, through the same lookup.
 func TestServerFailedUnhealthyAgreesOnEverySurface(t *testing.T) {
 	for _, tc := range []struct {
 		name, result, want string
+		reason             string // "" for readiness_failed
 	}{
-		{"a 503", "HTTP health check failed with status code 503", "HTTP health check failed with status code 503"},
-		{"a timeout", "HTTP health check failed (timed out after 5 seconds)", "HTTP health check failed (timed out after 5 seconds)"},
+		{"a 503", "HTTP health check failed with status code 503", "HTTP health check failed with status code 503", ""},
+		{"a timeout", "HTTP health check failed (timed out after 5 seconds)", "HTTP health check failed (timed out after 5 seconds)", ""},
 		{"no listener", "HTTP health check failed: dial tcp 10.0.0.7:8080: connect: connection refused",
-			"HTTP health check failed: dial tcp 10.0.0.7:8080: connect: connection refused"},
-		{"no result recorded", "", unhealthyMessage},
+			"HTTP health check failed: dial tcp 10.0.0.7:8080: connect: connection refused", ""},
+		{"no result recorded", "", unhealthyMessage, ""},
+		{"a failed disk restore", "", diskRestoreFailedMessage, store.EventReasonDiskRestoreFailed},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			reason := cmp.Or(tc.reason, store.EventReasonReadinessFailed)
 			row := store.ServiceEventRow{
 				Key: "fact:observed:app-1:failed:" + tc.name, At: now, Source: store.EventSourceFact, FactType: TypeServerFailed,
-				ReasonCode: store.EventReasonReadinessFailed, InstanceID: "web-7d9f5c-abcde", ServerFailedMessage: tc.result,
+				ReasonCode: reason, InstanceID: "web-7d9f5c-abcde", ServerFailedMessage: tc.result,
 			}
 			eventID := ids.Derive(ids.Event, row.Key)
 			newSvc := func() *Service {
@@ -88,8 +93,8 @@ func TestServerFailedUnhealthyAgreesOnEverySurface(t *testing.T) {
 				t.Fatal(result.Errors)
 			}
 			details := result.Data.(map[string]any)["serviceEvent"].(map[string]any)["details"].(map[string]any)
-			if details["unhealthy"] != tc.want || details["reasonCode"] != store.EventReasonReadinessFailed {
-				t.Errorf("GraphQL details = %v, want unhealthy %q", details, tc.want)
+			if details["unhealthy"] != tc.want || details["reasonCode"] != reason {
+				t.Errorf("GraphQL details = %v, want reasonCode %q with unhealthy %q", details, reason, tc.want)
 			}
 
 			server := mcp.NewServer(&mcp.Implementation{Name: "events", Version: "0"}, nil)
@@ -118,8 +123,7 @@ func TestServerFailedUnhealthyAgreesOnEverySurface(t *testing.T) {
 	}
 }
 
-// Only server_failed's readiness failure carries a result: a GraphQL read of
-// any other event's unhealthy is null.
+// A crash is no failed health check: a GraphQL read of its unhealthy is null.
 func TestUnhealthyIsNullOffAFailedHealthCheck(t *testing.T) {
 	exit := int32(3)
 	row := store.ServiceEventRow{Key: "fact:exit:crash", At: now, Source: store.EventSourceFact, FactType: TypeServerFailed,

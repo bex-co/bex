@@ -267,6 +267,7 @@ export const ko = {
       retries_exhausted: "재시도 횟수 소진",
       early_exit: "조기 종료",
       health_check_restart: "상태 확인으로 다시 시작",
+      disk_restore_failed: "디스크 복원 실패",
     },
   },
   metrics: {

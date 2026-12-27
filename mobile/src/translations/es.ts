@@ -275,6 +275,7 @@ export const es = {
       retries_exhausted: "Reintentos agotados",
       early_exit: "Salida anticipada",
       health_check_restart: "Reinicio por comprobación de estado",
+      disk_restore_failed: "Falló la restauración del disco",
     },
   },
   metrics: {

@@ -272,6 +272,7 @@ export const pt = {
       retries_exhausted: "Tentativas esgotadas",
       early_exit: "Saída antecipada",
       health_check_restart: "Reinício por verificação de saúde",
+      disk_restore_failed: "Falha ao restaurar o disco",
     },
   },
   metrics: {

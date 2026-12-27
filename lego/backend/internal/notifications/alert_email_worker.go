@@ -295,7 +295,11 @@ func classifyAlertEmail(row store.WebhookEventRow) (event, detail string, ok boo
 	}
 	switch row.FactType {
 	case string(store.EventFactServerFailed):
-		return store.AlertEmailServerFailed, "", true
+		detail := ""
+		if row.ReasonCode == store.EventReasonDiskRestoreFailed {
+			detail = "Restoring its disk from a snapshot failed, so the service is stopped. Restore a snapshot again to bring it back."
+		}
+		return store.AlertEmailServerFailed, detail, true
 	case string(store.EventFactServerHardwareFailure):
 		return store.AlertEmailServerFailed, "An instance was lost with the machine it ran on.", true
 	case string(store.EventFactImagePullFailed):

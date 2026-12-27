@@ -3852,6 +3852,7 @@ func (r *AppReconciler) reconcileDiskLifecycle(ctx context.Context, app *appv1al
 	if !restoring {
 		return ctrl.Result{}, false, nil
 	}
+	stampDiskRestoreDowntime(app)
 	return ctrl.Result{RequeueAfter: diskRestorePoll}, true, updateStatusIfChanged(ctx, r.Client, app)
 }
 

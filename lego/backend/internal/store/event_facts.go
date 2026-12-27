@@ -188,6 +188,10 @@ const (
 	// the check got back, and reason.nonZeroExit with the process's answer to
 	// the restart when that was not 0 (ExitCode).
 	EventReasonHealthCheckRestart = "health_check_restart"
+	// EventReasonDiskRestoreFailed is a service that a failed restore of its
+	// disk from a snapshot left stopped, until the owner restores again. The
+	// feeds carry it as Render's reason.unhealthy, whose sentence says so.
+	EventReasonDiskRestoreFailed = "disk_restore_failed"
 	// Why drain-guard handed an App off a node (w4/m504), mapped to Render's
 	// zero_downtime_redeploy_started details.trigger.
 	EventReasonNodeReplacement   = appv1alpha1.PlatformRedeployTriggerNodeReplacement
@@ -208,6 +212,7 @@ var serviceEventReasonCodes = map[string]bool{
 	EventReasonTimedOut:           true,
 	EventReasonEarlyExit:          true,
 	EventReasonHealthCheckRestart: true,
+	EventReasonDiskRestoreFailed:  true,
 	EventReasonNodeReplacement:    true,
 	EventReasonNodeConsolidation:  true,
 	core.SuspenderBilling:         true,
@@ -820,7 +825,7 @@ func (s *PGStore) RecordObservedServiceState(ctx context.Context, obs ObservedSe
 	if obs.Availability != "" && obs.Availability != "healthy" && obs.Availability != "unhealthy" {
 		return nil, fmt.Errorf("invalid availability %q", obs.Availability)
 	}
-	if obs.ReasonCode != "" && obs.ReasonCode != EventReasonReadinessFailed {
+	if obs.ReasonCode != "" && obs.ReasonCode != EventReasonReadinessFailed && obs.ReasonCode != EventReasonDiskRestoreFailed {
 		return nil, fmt.Errorf("invalid observed reason code %q", obs.ReasonCode)
 	}
 	if obs.AvailabilitySuppressed && obs.AvailabilityObserved {

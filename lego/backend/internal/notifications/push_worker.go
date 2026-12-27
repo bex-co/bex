@@ -882,6 +882,9 @@ func projectPushEvent(row store.WebhookEventRow, serviceID, factStatus string) (
 			if store.IsHealthCheckRestartFact(row.Key) {
 				return newProjectedPush(DeliveryEventServerFailed, "Service unavailable", serviceName+" restarted an instance that failed its health check."), true
 			}
+			if row.ReasonCode == store.EventReasonDiskRestoreFailed {
+				return newProjectedPush(DeliveryEventServerFailed, "Service unavailable", serviceName+" is stopped because restoring its disk failed."), true
+			}
 			return newProjectedPush(DeliveryEventServerFailed, "Service unavailable", serviceName+" is unavailable."), true
 		// A node failure is the same outage to the owner, so it shares the
 		// server_failed push category (and its saved preference); the copy

@@ -26,12 +26,18 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
+// servingUnobserved is the Serving condition of an App whose active revision's
+// pods were not observed, or that has none.
+func servingUnobserved(app *appv1alpha1.App) metav1.Condition {
+	return metav1.Condition{Type: appv1alpha1.ConditionServing, Status: metav1.ConditionUnknown,
+		Reason: appv1alpha1.ReasonServingUnobserved, Message: "serving revision has not been observed", ObservedGeneration: app.Generation}
+}
+
 // observeServingRevision keeps rollout diagnostics separate from evidence that
 // the previously deployed revision is still serving. A failed list is unknown,
 // never a healthy observation retained from a previous reconcile.
 func (r *AppReconciler) observeServingRevision(ctx context.Context, app *appv1alpha1.App, dep *appsv1.Deployment, replicas int32) {
-	condition := metav1.Condition{Type: appv1alpha1.ConditionServing, Status: metav1.ConditionUnknown,
-		Reason: appv1alpha1.ReasonServingUnobserved, Message: "serving revision has not been observed", ObservedGeneration: app.Generation}
+	condition := servingUnobserved(app)
 	defer func() { meta.SetStatusCondition(&app.Status.Conditions, condition) }()
 	if app.Status.ActiveRevision == "" || replicas <= 0 || dep.Spec.Selector == nil || len(dep.Spec.Selector.MatchLabels) == 0 {
 		return

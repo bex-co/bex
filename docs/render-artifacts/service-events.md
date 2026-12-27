@@ -145,6 +145,27 @@ The service's events were read with `GET /v1/services/<service>/events?startTime
 
 **bex (w37/058):** bex's `update_failed` rollout sent `earlyExit: true` beside `nonZeroExit` for a start command that exited non-zero, and `earlyExit: true` beside `nonZeroExit: 137` and `oomKilled` for a release killed for memory. Each now reads as Render's: `earlyExit` only for a clean exit, `nonZeroExit` alone for a non-zero one, and `oomKilled` alone for a memory kill (`failureFromEnd`, `lego/backend/internal/events/service.go`), on REST's two reads, GraphQL's `serviceEvents` and `serviceEvent`, and MCP's `list_events` and `get_service_event` (`TestPreDeployEndedAndDeployEndedReasonsSurfaceParity`, `TestDeployAndBuildEndedCarryRendersReason`). The dashboard's event details name the exit for such a deploy when its deploy carries no failure sentence ("The instance's process exited with status 1 and was restarted."), where they read the early-exit sentence before. A pre-deploy command keeps its 137 beside `oomKilled` and never reads `earlyExit` (unverified on Render for a memory kill: a pre-deploy command needs a paid plan, and this capture spent nothing), and a build killed for memory keeps its 137 too (w33/m590, unverified).
 
+### A disk restore is no failed instance (2026-12-26)
+
+**Render (read 2026-12-26):**
+
+- `server_failed` is "A service became unavailable, usually due to a runtime error" ([webhooks](https://render.com/docs/webhooks)), and an `Instance Failed` event "occurs when your service's application exits unexpectedly, or when Render restarts it after repeated health check failures" ([troubleshooting-deploys](https://render.com/docs/troubleshooting-deploys)). The stop and start of a restore the owner asked for are neither.
+- The restore has its own event, `disk_snapshot_restored`, which the dashboard lists as "Disk restored from a snapshot". The [API reference](https://api-docs.render.com/reference/restore-snapshot) adds that a restore "might also trigger a service deploy", and [a 2021 report](https://web.archive.org/web/20210928070513/https://community.render.com/t/disk-snapshot-restore-doesnt-appear-to-work/2398) saw Render say "it was restoring, and then redeploying".
+- An application that crashes on the restored disk is still an `Instance failed` with its exit status and an email: [a June 2025 community report](https://web.archive.org/web/20250620160546/https://community.render.com/t/critical-data-loss-after-restore-mount-disk-issue-on-n8n-service-exited-with-status-134/37622) shows one, "Exited with status 134".
+- **Unread:** the live feed of a service while a restore runs (whether a deploy opens, and with which trigger), and what Render posts when a restore itself fails. Reading either takes a paid disk held for a day, until its first snapshot.
+
+**bex:** a restore scales the service to zero, rewrites the disk and starts it again, with no deploy open. That start used to record `server_failed` ("The instance failed its health check"), its email and push, and a `server_available` a minute later. A restore that failed recorded nothing, although it leaves the service stopped. Now:
+
+| While the service is down for a restore | Event |
+| --- | --- |
+| Stopping, restoring, starting again | none beyond `disk_snapshot_restored` |
+| The container crash-loops or cannot start on the restored disk, or its machine is lost | `server_failed` or `server_hardware_failure`, as outside a restore |
+| Not ready 15 minutes after the restore finished, or not stopped 15 minutes after it was asked for | `server_failed`, dated when that time ran out |
+| The restore failed | `server_failed`, dated when it failed, with GraphQL `reasonCode` `disk_restore_failed` and `failureReason.unhealthy` "Restoring the disk from a snapshot failed, so the service is stopped" |
+| Ready again after an event above | `server_available` |
+
+The 15 minutes are the time Render and bex give a new instance to become healthy. The operator keeps `Ready=False` from the stop until an instance is ready, so once the service was back, the next lost readiness is an outage like any other (`diskRestoreDowntimeOf`, `lego/backend/internal/store/disk_restore_availability.go`). The reason text of a failed restore is bex's own, in the one free-text field Render's failure reason has.
+
 ### Node loss: `server_hardware_failure` (w5/m142, 2026-10-25)
 
 An instance lost together with its node records Render's `server_hardware_failure` instead of `server_failed`. That covers a node that went NotReady or disappeared, or a pod the taint manager or pod GC disrupted for its node. The operator sets `Ready=False` with reason `NodeLost`, and the store maps that edge to the new fact; `server_available` still closes it. Drains (`EvictionByEvictionAPI`), preemption and kubelet terminations (node-pressure eviction, graceful shutdown) are not reported this way, and neither is a terminal pod left over from an earlier loss. A container crash or OOM on a healthy node stays `server_failed`. Push notifications file it under the `server_failed` category. By user decision this reverses w2/m70, which had listed the type as a provider-hardware anti-goal: it classifies an outage bex already records and is not a maintenance product.

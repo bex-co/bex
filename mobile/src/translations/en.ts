@@ -270,6 +270,7 @@ export const en = {
       retries_exhausted: "Retries exhausted",
       early_exit: "Early exit",
       health_check_restart: "Health check restart",
+      disk_restore_failed: "Disk restore failed",
     },
   },
   metrics: {

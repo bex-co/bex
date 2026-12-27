@@ -1883,6 +1883,8 @@ const ptServices: Record<string, string> = {
     "A instância foi removida e substituída. {result}",
   "services.eventsReason.early_exit":
     "O processo da instância terminou e foi reiniciado. Espera-se que um serviço continue em execução.",
+  "services.eventsReason.disk_restore_failed":
+    "A restauração do disco a partir de um snapshot falhou, por isso o serviço está parado.",
   "services.eventsReason.health_check_restart":
     "A instância falhou repetidamente no health check e foi reiniciada.",
   "services.eventsReason.instance.health_check_restart_result":

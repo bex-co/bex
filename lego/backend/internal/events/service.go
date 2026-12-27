@@ -788,7 +788,8 @@ type FailureReason struct {
 	NonZeroExit     *int32         `json:"nonZeroExit,omitempty"`
 	OOMKilled       *OOMKilledInfo `json:"oomKilled,omitempty"`
 	TimedOutSeconds *int64         `json:"timedOutSeconds,omitempty"`
-	// Unhealthy says a service instance failed its health check (server_failed).
+	// Unhealthy says a service instance failed its health check, or that a
+	// failed disk restore left the service stopped (server_failed).
 	Unhealthy string `json:"unhealthy,omitempty"`
 }
 

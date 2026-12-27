@@ -1886,6 +1886,8 @@ const deServices: Record<string, string> = {
     "Die Instanz wurde verdrängt und ersetzt. {result}",
   "services.eventsReason.early_exit":
     "Der Prozess der Instanz wurde beendet und neu gestartet. Ein Service soll dauerhaft laufen.",
+  "services.eventsReason.disk_restore_failed":
+    "Die Wiederherstellung der Disk aus einem Snapshot ist fehlgeschlagen, daher ist der Service gestoppt.",
   "services.eventsReason.health_check_restart":
     "Die Instanz hat ihren Health Check wiederholt nicht bestanden und wurde neu gestartet.",
   "services.eventsReason.instance.health_check_restart_result":

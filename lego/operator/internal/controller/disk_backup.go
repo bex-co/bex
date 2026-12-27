@@ -26,6 +26,7 @@ import (
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
@@ -722,7 +723,7 @@ const (
 	annotDiskRestoreFailed      = appv1alpha1.DiskRestoreFailedAnnotation
 	annotDiskRestoreCompletedAt = appv1alpha1.DiskRestoreCompletedAtAnnotation
 	// annotDiskRestoreRequest records, on the restore Job, which request it
-	// serves (diskRestoreRequest).
+	// serves (App.DiskRestoreRequest).
 	annotDiskRestoreRequest = "app.bex.co/disk-restore-request"
 	// diskRestorePoll is how often a mid-restore App is re-checked. A restore
 	// streams a whole volume back, so this is a progress poll, not a timeout.
@@ -749,7 +750,7 @@ func (r *AppReconciler) reconcileDiskRestore(ctx context.Context, app *appv1alph
 		return false, nil
 	}
 	requested := app.Spec.Disk.RestoreSnapshot
-	request := diskRestoreRequest(app)
+	request := app.DiskRestoreRequest()
 	if !r.DiskSnapshots.restorable() || r.BackupHelperImage == "" {
 		// Never start a restore that cannot finish: the Job wipes the volume
 		// before it extracts, so one that fails to start correctly would
@@ -763,6 +764,9 @@ func (r *AppReconciler) reconcileDiskRestore(ctx context.Context, app *appv1alph
 	key := client.ObjectKey{Namespace: app.Namespace, Name: diskRestoreName(app.Name)}
 	switch err := r.Get(ctx, key, job); {
 	case apierrors.IsNotFound(err):
+		// Recorded before the stop, so a step below that errors leaves the
+		// downtime explained.
+		setDiskCondition(app, false, appv1alpha1.DiskReasonRestorePending, "stopping the service before restoring its disk")
 		// Scale to zero BEFORE the Job exists: the restore container mounts the
 		// same claim, and starting it while the service still holds the volume
 		// would either block on attach or, worse, rewrite files under a live
@@ -772,7 +776,6 @@ func (r *AppReconciler) reconcileDiskRestore(ctx context.Context, app *appv1alph
 			return true, err
 		}
 		if ready, err := r.diskDetachedFromService(ctx, app); err != nil || !ready {
-			setDiskCondition(app, false, appv1alpha1.DiskReasonRestorePending, "stopping the service before restoring its disk")
 			return true, err
 		}
 		// An initial deploy hook still running mounts the same volume beside
@@ -792,7 +795,7 @@ func (r *AppReconciler) reconcileDiskRestore(ctx context.Context, app *appv1alph
 		return true, nil
 	}
 	if restoreJobRequest(job) != request {
-		if job.Status.Succeeded == 0 && job.Status.Failed == 0 {
+		if job.Status.Succeeded == 0 && !restoreJobFailed(job) {
 			// A restore for an earlier request is still writing the volume.
 			// Never interrupt it: the new one starts after it ends.
 			setDiskCondition(app, false, appv1alpha1.DiskReasonRestoreRunning, "finishing an earlier restore before this one")
@@ -826,7 +829,7 @@ func (r *AppReconciler) reconcileDiskRestore(ctx context.Context, app *appv1alph
 		}
 		setDiskCondition(app, true, appv1alpha1.DiskReasonRestored, fmt.Sprintf("restored the disk from %s", requested))
 		return false, nil
-	case job.Status.Failed > 0:
+	case restoreJobFailed(job):
 		// Deliberately terminal: the volume may hold a partial extraction, so
 		// the service stays down and the request stays pending until an owner
 		// retries or clears it. Bringing it up here would serve half a disk.
@@ -845,6 +848,42 @@ func (r *AppReconciler) reconcileDiskRestore(ctx context.Context, app *appv1alph
 		setDiskCondition(app, false, appv1alpha1.DiskReasonRestoreRunning, fmt.Sprintf("restoring the disk from %s", requested))
 		return true, nil
 	}
+}
+
+// restoreJobFailed reports a restore Job that ended without restoring: its one
+// attempt failed, or its deadline passed. A Job no pod was ever created for (a
+// storage or compute quota refused it) counts no failed pod, and only its
+// condition says it ended.
+func restoreJobFailed(job *batchv1.Job) bool {
+	return job.Status.Failed > 0 || execution.JobHasCondition(job, batchv1.JobFailed)
+}
+
+// stampDiskRestoreDowntime records that the service is down for its disk
+// restore: Ready is False, with the restore's own reason, from the pass that
+// stops the service until an instance is ready again. A Running service kept
+// Ready=True through it, so bex-api could not tell a service starting again
+// after a restore from one whose instance had just failed, and read a service
+// that a failed restore left stopped as healthy.
+//
+// Ready keeps the generation it was observed at, because this pass ends before
+// it acts on the spec. In any other phase Ready already says why the service is
+// not ready, or that it is parked.
+func stampDiskRestoreDowntime(app *appv1alpha1.App) {
+	// No instance is left for an earlier pass's observation to describe.
+	meta.SetStatusCondition(&app.Status.Conditions, servingUnobserved(app))
+	ready := meta.FindStatusCondition(app.Status.Conditions, appv1alpha1.ConditionReady)
+	if app.Status.Phase != appv1alpha1.PhaseRunning || ready == nil {
+		return
+	}
+	reason, message := appv1alpha1.DiskReasonRestoreRunning, "the service is stopped while its disk is restored from a snapshot"
+	if disk := meta.FindStatusCondition(app.Status.Conditions, appv1alpha1.ConditionDiskReady); disk != nil && disk.Reason == appv1alpha1.DiskReasonRestoreFailed {
+		reason, message = disk.Reason, "restoring the disk from a snapshot failed; the service is stopped until a restore succeeds"
+	}
+	meta.SetStatusCondition(&app.Status.Conditions, metav1.Condition{
+		Type: appv1alpha1.ConditionReady, Status: metav1.ConditionFalse, Reason: reason,
+		Message: message, ObservedGeneration: ready.ObservedGeneration,
+	})
+	keepHealthCheckFailureWithReady(app)
 }
 
 // scaleDeploymentToZero takes the service to zero without touching
@@ -891,18 +930,8 @@ func (r *AppReconciler) diskDetachedFromService(ctx context.Context, app *appv1a
 // diskRestoreOwed reports a restore the owner requested that no completed
 // restore has served yet.
 func diskRestoreOwed(app *appv1alpha1.App) bool {
-	return app.Spec.Disk != nil && app.Spec.Disk.RestoreSnapshot != "" &&
-		app.Annotations[annotDiskRestored] != diskRestoreRequest(app)
-}
-
-// diskRestoreRequest identifies the owner's current restore request: the
-// snapshot plus when it was asked for, or the snapshot alone on a CR from
-// before requests were stamped, so no earlier restore is ever re-run.
-func diskRestoreRequest(app *appv1alpha1.App) string {
-	return appv1alpha1.DiskRestoreRequestKey(
-		app.Spec.Disk.RestoreSnapshot,
-		app.Annotations[appv1alpha1.DiskRestoreRequestedAtAnnotation],
-	)
+	request := app.DiskRestoreRequest()
+	return request != "" && app.Annotations[annotDiskRestored] != request
 }
 
 // restoreJobRequest is the request a restore Job serves. A Job created before

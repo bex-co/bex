@@ -224,6 +224,26 @@ describe("a health-check restart", () => {
   });
 });
 
+// A service a failed disk restore left stopped is named as that in every
+// language, never as a failed health check with a last result.
+describe("disk_restore_failed", () => {
+  const sentence =
+    "Restoring the disk from a snapshot failed, so the service is stopped";
+
+  it("has its own sentence and no health-check result", async () => {
+    expect(
+      healthCheckResult("server_failed", "disk_restore_failed", sentence),
+    ).toBeNull();
+    const key = eventReasonKey("server_failed", "disk_restore_failed");
+    expect(key).toBe("services.eventsReason.disk_restore_failed");
+    for (const locale of ["de", "en", "es", "ja", "ko", "pt", "ru", "zh"]) {
+      const catalog = (await import(`@/features/services/locales/${locale}.ts`))
+        .default;
+      expect(catalog, locale).toHaveProperty([key]);
+    }
+  });
+});
+
 // w4/m431: every reason the API can send has a sentence in every shipped
 // language. Read from the Go constants, so a new backend reason without
 // dashboard wording fails here rather than rendering a bare title.

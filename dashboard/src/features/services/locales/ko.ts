@@ -1805,6 +1805,8 @@ const koServices: Record<string, string> = {
     "인스턴스가 축출되어 교체되었습니다. {result}",
   "services.eventsReason.early_exit":
     "인스턴스의 프로세스가 종료되어 다시 시작되었습니다. 서비스는 계속 실행 중이어야 합니다.",
+  "services.eventsReason.disk_restore_failed":
+    "스냅샷에서 디스크를 복원하지 못해 서비스가 중지되었습니다.",
   "services.eventsReason.health_check_restart":
     "인스턴스가 헬스 체크에 계속 실패하여 다시 시작되었습니다.",
   "services.eventsReason.instance.health_check_restart_result":

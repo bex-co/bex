@@ -249,6 +249,11 @@ type renderDetails struct {
 // that was refused or timed out (w6/m634).
 const unhealthyMessage = "The instance failed its health check"
 
+// diskRestoreFailedMessage is server_failed's reason for a service that a
+// failed restore of its disk left stopped. Render publishes no reason for one,
+// so bex says it in the reason's one free-text field.
+const diskRestoreFailedMessage = "Restoring the disk from a snapshot failed, so the service is stopped"
+
 // toFailureReason maps a failure's closed reason code onto Render's
 // failureReason object, the one Render's cron run, job and server_failed
 // events share; nil when the cause was not observed. timed_out is a cron
@@ -261,7 +266,8 @@ const unhealthyMessage = "The instance failed its health check"
 // unhealthy, and its nonZeroExit when the process answered the restart with
 // one, as Render's troubleshooting page reads 137: "Your service did not shut
 // down gracefully when Render restarted it because of repeated health check
-// failures."
+// failures." disk_restore_failed is a service a failed disk restore left
+// stopped.
 func toFailureReason(eventType string, d Details) *FailureReason {
 	switch d.ReasonCode {
 	case store.EventReasonNonZeroExit:
@@ -288,6 +294,8 @@ func toFailureReason(eventType string, d Details) *FailureReason {
 		return &FailureReason{Unhealthy: cmp.Or(d.HealthCheckResult, unhealthyMessage)}
 	case store.EventReasonHealthCheckRestart:
 		return &FailureReason{Unhealthy: cmp.Or(d.HealthCheckResult, unhealthyMessage), NonZeroExit: d.ExitCode}
+	case store.EventReasonDiskRestoreFailed:
+		return &FailureReason{Unhealthy: diskRestoreFailedMessage}
 	}
 	return nil
 }

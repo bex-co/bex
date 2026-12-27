@@ -1845,6 +1845,8 @@ const ruServices: Record<string, string> = {
     "Инстанс был вытеснен и заменён. {result}",
   "services.eventsReason.early_exit":
     "Процесс инстанса завершился и был перезапущен. Сервис должен работать постоянно.",
+  "services.eventsReason.disk_restore_failed":
+    "Не удалось восстановить диск из снимка, поэтому сервис остановлен.",
   "services.eventsReason.health_check_restart":
     "Инстанс раз за разом не проходил проверку работоспособности и был перезапущен.",
   "services.eventsReason.instance.health_check_restart_result":

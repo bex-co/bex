@@ -268,6 +268,7 @@ export const ru = {
       retries_exhausted: "попытки исчерпаны",
       early_exit: "преждевременное завершение",
       health_check_restart: "перезапуск после проверки работоспособности",
+      disk_restore_failed: "не удалось восстановить диск",
     },
   },
   metrics: {

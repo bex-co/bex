@@ -3731,6 +3731,18 @@ func observedServiceStateFor(appID string, app *appv1alpha1.App, hasOpenDeploy b
 		obs.Asleep = current && reason == appv1alpha1.ReasonAutoHibernated
 		return obs
 	}
+	// A failed disk restore leaves the service stopped on a disk that may be
+	// half written, until the owner restores again. That is an outage whatever
+	// else is open: no deploy can end it.
+	if failed, at := diskRestoreFailure(app); failed {
+		if app.Status.ActiveRevision != "" && !app.Spec.Suspended {
+			obs.Availability = "unhealthy"
+			obs.AvailabilityObserved = true
+			obs.ReasonCode = EventReasonDiskRestoreFailed
+			obs.ReadyTransitionAt = at
+		}
+		return obs
+	}
 	for i := range app.Status.Conditions {
 		condition := &app.Status.Conditions[i]
 		if condition.Type != appv1alpha1.ConditionReady {
@@ -3784,6 +3796,11 @@ func observedServiceStateFor(appID string, app *appv1alpha1.App, hasOpenDeploy b
 			if hasOpenDeploy && !concreteContainerFailure(condition.Reason) {
 				break
 			}
+			// Nor is the downtime of a disk restore the owner asked for.
+			restore := diskRestoreDowntimeOf(app, condition)
+			if restore.explains(condition.Reason, obs.At) {
+				break
+			}
 			// RolloutSettling = the operator's live pod scan says the full
 			// current-revision complement is ready and only the Deployment's
 			// status bookkeeping lags (old-pod reap, KCM catch-up) — the
@@ -3802,7 +3819,7 @@ func observedServiceStateFor(appID string, app *appv1alpha1.App, hasOpenDeploy b
 					obs.ReasonCode = EventReasonReadinessFailed
 					obs.HealthCheckResult = healthCheckResult(app, condition)
 				}
-				obs.ReadyTransitionAt = condition.LastTransitionTime.Time
+				obs.ReadyTransitionAt = restore.outageAt(condition)
 				if hasOpenDeploy {
 					// Ready went False when the rollout began, which dates a crash
 					// later in a RollingUpdate too early; the serving revision

@@ -1617,6 +1617,8 @@ const zhServices: Record<string, string> = {
     "实例已被驱逐并替换。{result}",
   "services.eventsReason.early_exit":
     "实例进程已退出并重新启动。服务应当持续运行。",
+  "services.eventsReason.disk_restore_failed":
+    "从快照恢复磁盘失败，服务已停止。",
   "services.eventsReason.health_check_restart":
     "实例持续未通过健康检查，已重新启动。",
   "services.eventsReason.instance.health_check_restart_result":

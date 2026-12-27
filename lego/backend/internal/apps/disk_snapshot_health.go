@@ -193,7 +193,7 @@ func projectDiskRestoreStatus(a *appv1alpha1.App) DiskRestoreStatus {
 	requestedAtRaw := a.Annotations[appv1alpha1.DiskRestoreRequestedAtAnnotation]
 	requestedAt := parseOptionalRFC3339(requestedAtRaw)
 	completedAt := parseOptionalRFC3339(a.Annotations[appv1alpha1.DiskRestoreCompletedAtAnnotation])
-	requestKey := appv1alpha1.DiskRestoreRequestKey(requestedSnapshot, requestedAtRaw)
+	requestKey := a.DiskRestoreRequest()
 	restoredKey := a.Annotations[appv1alpha1.DiskRestoredAnnotation]
 	failedKey := a.Annotations[appv1alpha1.DiskRestoreFailedAnnotation]
 

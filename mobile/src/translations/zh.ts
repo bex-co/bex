@@ -264,6 +264,7 @@ export const zh = {
       retries_exhausted: "重试次数已用尽",
       early_exit: "过早退出",
       health_check_restart: "健康检查触发重启",
+      disk_restore_failed: "磁盘恢复失败",
     },
   },
   metrics: {

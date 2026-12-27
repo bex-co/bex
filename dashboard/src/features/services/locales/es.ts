@@ -1892,6 +1892,8 @@ const esServices: Record<string, string> = {
     "La instancia fue expulsada y reemplazada. {result}",
   "services.eventsReason.early_exit":
     "El proceso de la instancia terminó y se reinició. Se espera que un servicio siga en ejecución.",
+  "services.eventsReason.disk_restore_failed":
+    "No se pudo restaurar el disco desde una instantánea, por lo que el servicio está detenido.",
   "services.eventsReason.health_check_restart":
     "La instancia no superó repetidamente su comprobación de estado y se reinició.",
   "services.eventsReason.instance.health_check_restart_result":

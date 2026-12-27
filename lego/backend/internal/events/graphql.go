@@ -260,6 +260,8 @@ var eventDetailsGQLType = graphql.NewObject(graphql.ObjectConfig{
 		// failureReason.unhealthy, what the failing health check last got
 		// back in Render's words, or the generic sentence when none was
 		// recorded. A restart's exitCode is its failureReason.nonZeroExit.
+		// With reasonCode disk_restore_failed it says the service is stopped
+		// because the restore of its disk failed.
 		"unhealthy": gqlutil.StrField(func(d Details) any { return d.unhealthy }),
 		// server_failed (w10/m780) and job_run_ended (w38/m1052) with
 		// reasonCode evicted: REST's and MCP's failureReason.evictionReason,

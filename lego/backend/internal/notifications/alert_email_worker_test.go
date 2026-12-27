@@ -562,6 +562,23 @@ func TestAHealthCheckRestartEmailSaysTheInstanceWasRestarted(t *testing.T) {
 	}
 }
 
+// A service a failed disk restore left stopped is a failure email that says so,
+// not one about an instance that stopped running.
+func TestAFailedDiskRestoreEmailSaysTheServiceIsStopped(t *testing.T) {
+	byTenant := map[string][]store.AlertEmailRecipient{"tea-a": {{TenantID: "tea-a", Subject: "alice", DeployFailed: true}}}
+	w := &AlertEmailWorker{Store: &fakeAlertStore{}}
+	items, err := w.projectFeed(t.Context(), []store.WebhookEventRow{{TenantID: "tea-a", ServiceID: "tea-a-web", AppID: "srv-web", ServiceName: "web",
+		Key: "fact:observed:srv-web:failed:1", Source: store.EventSourceFact, FactType: string(store.EventFactServerFailed),
+		ReasonCode: store.EventReasonDiskRestoreFailed}}, byTenant)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const want = "Restoring its disk from a snapshot failed, so the service is stopped. Restore a snapshot again to bring it back."
+	if len(items) != 1 || items[0].Event != store.AlertEmailServerFailed || items[0].Detail != want {
+		t.Fatalf("items = %+v, want one Instance Failed alert with %q", items, want)
+	}
+}
+
 // w35/m932: a cron run that failed its image pull writes both cron_job_run_ended
 // (status=failed, reason_code=image_pull_backoff) and image_pull_failed. The
 // worker sends exactly ONE Image Pull Failed email carrying the w4/m669 cause

@@ -6422,6 +6422,12 @@ const enServices: Record<string, TranslationEntry> = {
     description:
       "Instance failed reason for a running service: its process ended with status 0 (w8/m158)",
   },
+  "services.eventsReason.disk_restore_failed": {
+    message:
+      "Restoring the disk from a snapshot failed, so the service is stopped.",
+    description:
+      "Instance failed reason for a service that a failed restore of its disk from a snapshot left stopped",
+  },
   "services.eventsReason.health_check_restart": {
     message: "The instance kept failing its health check and was restarted.",
     description:

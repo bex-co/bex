@@ -274,6 +274,7 @@ export const de = {
       retries_exhausted: "Wiederholungen ausgeschöpft",
       early_exit: "Vorzeitig beendet",
       health_check_restart: "Neustart nach Health-Check",
+      disk_restore_failed: "Disk-Wiederherstellung fehlgeschlagen",
     },
   },
   metrics: {

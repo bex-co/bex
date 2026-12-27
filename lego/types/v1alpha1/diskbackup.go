@@ -38,7 +38,9 @@ const (
 
 // DiskReady reasons for the disk snapshot restore lifecycle (w35/m826).
 // Both operator and bex-api read and write these so restore state projection
-// and concurrent-restore guarding stay in lockstep.
+// and concurrent-restore guarding stay in lockstep. DiskReasonRestoreRunning
+// and DiskReasonRestoreFailed are also the Ready reasons of a service that is
+// stopped for its restore, or that a failed one left stopped.
 const (
 	DiskReasonRestorePending           = "DiskRestorePending"
 	DiskReasonRestoreRunning           = "DiskRestoreRunning"
@@ -80,6 +82,17 @@ func DiskRestoreRequestKey(snapshot, requestedAt string) string {
 		return snapshot + "@" + requestedAt
 	}
 	return snapshot
+}
+
+// DiskRestoreRequest is the DiskRestoreRequestKey of the restore the owner last
+// asked for on a's disk, "" when there is none. The restore is done when
+// DiskRestoredAnnotation names it, and failed when DiskRestoreFailedAnnotation
+// does.
+func (a *App) DiskRestoreRequest() string {
+	if a.Spec.Disk == nil {
+		return ""
+	}
+	return DiskRestoreRequestKey(a.Spec.Disk.RestoreSnapshot, a.Annotations[DiskRestoreRequestedAtAnnotation])
 }
 
 // A failed nightly backup leaves <disk prefix>DiskSnapshotFailureRecordPrefix

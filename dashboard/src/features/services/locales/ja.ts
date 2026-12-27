@@ -1842,6 +1842,8 @@ const jaServices: Record<string, string> = {
     "インスタンスが退避され、置き換えられました。{result}",
   "services.eventsReason.early_exit":
     "インスタンスのプロセスが終了したため、再起動しました。サービスは動き続けることが想定されています。",
+  "services.eventsReason.disk_restore_failed":
+    "スナップショットからのディスクの復元に失敗したため、サービスは停止しています。",
   "services.eventsReason.health_check_restart":
     "インスタンスがヘルスチェックに失敗し続けたため、再起動しました。",
   "services.eventsReason.instance.health_check_restart_result":

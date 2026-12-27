@@ -1499,8 +1499,9 @@ func TestPushWorkerSaysAnInstanceWasEvictedAndWhy(t *testing.T) {
 }
 
 // w5/m816: an instance restarted for its failing health check says so in its
-// push; the service it belongs to may still be serving.
-func TestPushWorkerSaysAnInstanceWasRestartedForItsHealthCheck(t *testing.T) {
+// push; the service it belongs to may still be serving. A service a failed disk
+// restore left stopped names the restore.
+func TestPushWorkerNamesWhyAServiceFailed(t *testing.T) {
 	now := time.Date(2026, time.December, 6, 9, 2, 10, 0, time.UTC)
 	eventAt := now.Add(-5 * time.Second)
 	queue := newFakePushWorkerStore()
@@ -1511,6 +1512,8 @@ func TestPushWorkerSaysAnInstanceWasRestartedForItsHealthCheck(t *testing.T) {
 	queue.events = []store.WebhookEventRow{
 		{CursorAt: eventAt, Key: "fact:unhealthy:srv-c185th5c2rvvnhbfiltg:web-a:1", At: eventAt, TenantID: "tea-one", ServiceName: "api",
 			AppID: "srv-c185th5c2rvvnhbfiltg", Source: store.EventSourceFact, FactType: string(store.EventFactServerFailed)},
+		{CursorAt: eventAt.Add(time.Second), Key: "fact:observed:srv-c185th5c2rvvnhbfiltg:failed:1", At: eventAt.Add(time.Second), TenantID: "tea-one", ServiceName: "api",
+			AppID: "srv-c185th5c2rvvnhbfiltg", Source: store.EventSourceFact, FactType: string(store.EventFactServerFailed), ReasonCode: store.EventReasonDiskRestoreFailed},
 	}
 	worker := &PushWorker{Store: queue, Sender: &fakePushSender{}, Clock: func() time.Time { return now }}
 	if err := worker.RunOnce(context.Background()); err != nil {
@@ -1522,7 +1525,8 @@ func TestPushWorkerSaysAnInstanceWasRestartedForItsHealthCheck(t *testing.T) {
 	for _, n := range queue.notifications {
 		bodies = append(bodies, n.Body)
 	}
-	if want := []string{"api restarted an instance that failed its health check."}; !slices.Equal(bodies, want) {
+	slices.Sort(bodies)
+	if want := []string{"api is stopped because restoring its disk failed.", "api restarted an instance that failed its health check."}; !slices.Equal(bodies, want) {
 		t.Fatalf("push bodies = %q, want %q", bodies, want)
 	}
 }
