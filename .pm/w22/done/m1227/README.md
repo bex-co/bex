@@ -1,6 +1,6 @@
 # w22 · m1227 — bex-api refuses to start without its control-plane database, and `api mcp-stdio` is gone
 
-**Worker:** worker22 **Goal:** one bex-api, the one production runs, so no request is ever served with authorization off because a variable is missing. **Status:** blocked (t001 to t008 done, shipped in `84d53cc139`; t009 waits for production's pin to carry it)
+**Worker:** worker22 **Goal:** one bex-api, the one production runs, so no request is ever served with authorization off because a variable is missing. **Status:** done
 
 ## Tasks (in order)
 
@@ -14,7 +14,7 @@
 | [t006](done/t006.md) | Render parity — **DONE** | 20m | t001, t002, t003, t004, t005 |
 | [t007](done/t007.md) | Simplify — **DONE** | 10m | t006 |
 | [t008](done/t008.md) | Test coverage — **DONE** | 20m | t006 |
-| [t009](t009.md) | Closeout | 15m | t007, t008 |
+| [t009](done/t009.md) | Closeout — **DONE** | 15m | t007, t008 |
 
 Total: **9 tasks, ~4h20m**.
 
@@ -61,9 +61,16 @@ The premise holds, so this is work, but it was parked before any code: the dispa
 ## Decision record (2026-12-27): the code shipped
 
 - **Affected:** w22/m1227/t001 to w22/m1227/t008 (done), w22/m1227/t009 (gated).
-- **What was done.** Shipped in `84d53cc139`: bex-api refuses to start without `BEX_CP_DB_URI` and serves no stdio MCP; `apps.Restart` has one path; the three scripts start a database of their own (`auth-obs-e2e.sh` passes on the mock cluster; `logs-verify.sh`'s run is [w22/146](../146.md), `secrets-verify.sh`'s [w36/023](../../../w36/blocked/023.md)); Render's own stdio MCP server ran against bex, recorded in ADR025 and ADR018. `main`'s gocyclo exception is gone (41).
+- **What was done.** Shipped in `84d53cc139`: bex-api refuses to start without `BEX_CP_DB_URI` and serves no stdio MCP; `apps.Restart` has one path; the three scripts start a database of their own (`auth-obs-e2e.sh` passes on the mock cluster; `logs-verify.sh`'s run is [w22/146](../../blocked/146.md), `secrets-verify.sh`'s [w36/023](../../../w36/blocked/023.md)); Render's own stdio MCP server ran against bex, recorded in ADR025 and ADR018. `main`'s gocyclo exception is gone (41).
 - **Remaining gate:** production's pin must carry `84d53cc139`. `/loopx` resumes this milestone when the pin carries it, with nobody touching the board.
 - **Next:** w22/m1227/t009. On that pin, check that both bex-api pods are Ready with 0 restarts (Definition of done 5), then close the milestone.
+
+## Decision record (2026-12-27): production's pin carries the code, the milestone closes
+
+- **Affected:** w22/m1227/t009.
+- **Source:** verified evidence. The newest `chore(deploy): pin platform images` on `origin/main`, `d5d63b6d1e`, pins `0b50592a0e70`, and `git merge-base --is-ancestor 84d53cc139 0b50592a0e70` succeeds. Production's `bex-api` runs that pin's digest (`sha256:0c7574f7…`, `deploy/gitops/base/bex.yaml`), on pods started at 19:11:50Z and 19:12:00Z.
+- **What was done.** The milestone moves from `blocked/` straight to `done/`, because the check ran in the same sitting. w22/m1227/t009 found definition-of-done point 5 holds: at 19:47Z both pods were Ready with 0 restarts, and neither had logged a panic or an error-level line. Points 1 to 4 were re-checked on `origin/main` (`ae1154ecef`). The evidence is in [t009](done/t009.md).
+- **Remaining gate:** none.
 
 ## Not in this milestone
 

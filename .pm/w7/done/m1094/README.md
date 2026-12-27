@@ -33,7 +33,7 @@ Total: **10 tasks, ~8h40m**.
 - **Goal linkage:** code that is safe to change, with conventions carried by checks (root `AGENTS.md`).
 - **Expected outcome:** no backend function grows past 50, and the band below w22/m1220's 60 stops doubling every month.
 - **Why now:** w22/m1220's ceiling holds only the extremes; `main` grew back from 55 to 60 before that milestone closed.
-- **Collisions:** `main` with [w22/m1227](../../../w22/blocked/m1227/README.md) (blocked), `applyStackServices` with [w33/m804](../../../w33/blocked/m804/README.md) (blocked), `ActionCapabilities` with [w27/m1143](../../../w27/done/m1143/README.md) (done); the Blueprint splits wait for w7/m1093/t004.
+- **Collisions:** `main` with [w22/m1227](../../../w22/done/m1227/README.md) (blocked), `applyStackServices` with [w33/m804](../../../w33/blocked/m804/README.md) (blocked), `ActionCapabilities` with [w27/m1143](../../../w27/done/m1143/README.md) (done); the Blueprint splits wait for w7/m1093/t004.
 - **Render parity:** omitted: behavior-preserving, with no surface change.
 
 ## Which check holds each point
