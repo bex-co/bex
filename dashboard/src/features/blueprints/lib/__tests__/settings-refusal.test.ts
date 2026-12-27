@@ -34,6 +34,13 @@ describe("blueprintSettingsRefusal", () => {
       'Blueprint file "infra/render.yaml" not found on "staging" branch. Please check that the file exists on this branch.',
     ],
     [
+      refused(
+        "PROTECTED_ENVIRONMENT_ADMIN_REQUIRED",
+        'only workspace Admins can change this Blueprint\'s branch or path, or turn on its Auto Sync, while it manages service "web" in the protected environment "shop / production"',
+      ),
+      "This action is limited to admins.",
+    ],
+    [
       refused("BLUEPRINT_AUTOSYNC_UNREACHABLE", "pushes cannot reach bex"),
       "Pushes cannot reach bex",
     ],

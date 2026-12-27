@@ -252,6 +252,15 @@ vi.mock("@/features/env-groups/hooks/use-env-group-scope-index", () => ({
     environments: [],
   }),
 }));
+// Where the Blueprint's resources are, which decides whether its source rows
+// are an Admin's (tested with the Settings card).
+vi.mock("@/features/environments/hooks/use-workspace-placement", () => ({
+  useWorkspacePlacement: () => ({
+    placement: null,
+    error: undefined,
+    refetch: vi.fn(),
+  }),
+}));
 vi.mock("@/features/projects/hooks/use-projects", async (orig) => ({
   ...(await orig<typeof import("@/features/projects/hooks/use-projects")>()),
   useProjects: () => ({

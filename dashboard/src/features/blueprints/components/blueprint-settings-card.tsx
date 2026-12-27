@@ -11,6 +11,7 @@ import { EditableFieldRow } from "@/features/services/components/editable-field-
 import { useRepoBranches } from "@/features/services/hooks/use-repo-branches";
 import { useCapabilityGate } from "@/features/capabilities/hooks/use-capability-gate";
 import { useBlueprintNameExists } from "@/features/blueprints/hooks/use-blueprint-name-exists";
+import { useBlueprintSourceAdminOnly } from "@/features/blueprints/hooks/use-blueprint-source-admin-only";
 import {
   useUpdateBlueprint,
   type BlueprintUpdate,
@@ -44,8 +45,12 @@ interface Refusal {
  * edit-in-place row that saves only its own field. A refused save keeps the
  * row open with Render's sentence under it. A role that cannot change the
  * Blueprint (bex-api checks can_create, as Render checks updateBlueprint)
- * sees the rows read-only with the reason. Render's Sync Hook (shown only
- * with a sync key) and Git Credentials (#GIT-WORKSPACE-OWNED) are not drawn.
+ * sees the rows read-only with the reason. Which pushes apply to a Blueprint
+ * that manages a resource in a protected environment is an Admin's, so a
+ * non-Admin sees its Branch and Blueprint Path, and Auto Sync while it is off,
+ * read-only with Render's "This action is limited to admins." Render's Sync
+ * Hook (shown only with a sync key) and Git Credentials (#GIT-WORKSPACE-OWNED)
+ * are not drawn.
  */
 export function BlueprintSettingsCard({
   blueprint,
@@ -56,6 +61,7 @@ export function BlueprintSettingsCard({
   const router = useRouter();
   const { update, busy } = useUpdateBlueprint();
   const gate = useCapabilityGate("canCreate");
+  const sourceAdminOnly = useBlueprintSourceAdminOnly(blueprint);
   // Read the repository's branches once Branch is edited, as Render's
   // picker does, not on every visit.
   const [branchPicking, setBranchPicking] = useState(false);
@@ -115,6 +121,16 @@ export function BlueprintSettingsCard({
     disabled: gate.denied,
     disabledReason: gate.reason,
   };
+  // The rows that choose which pushes apply: Branch, Blueprint Path, and Auto
+  // Sync while it is off (turning it off stays open).
+  const sourceRowProps =
+    sourceAdminOnly && !gate.denied
+      ? {
+          busy,
+          disabled: true,
+          disabledReason: t("capabilities.actionAdminOnly"),
+        }
+      : rowProps;
   const required = (draft: string) =>
     draft.trim() === "" ? t("blueprints.settingsRequired") : null;
   const nameLabel = t("blueprints.createNameLabel");
@@ -149,7 +165,7 @@ export function BlueprintSettingsCard({
           onSave={(name) => save("name", { name })}
         />
         <EditableFieldRow
-          {...rowProps}
+          {...(blueprint.autoSync ? rowProps : sourceRowProps)}
           label={autoSyncLabel}
           hint={t("blueprints.settingsAutoSyncHint")}
           value={String(autoSync)}
@@ -162,7 +178,7 @@ export function BlueprintSettingsCard({
           onSave={(value) => save("autoSync", { autoSync: value === "true" })}
         />
         <EditableFieldRow
-          {...rowProps}
+          {...sourceRowProps}
           label={branchLabel}
           hint={t("blueprints.settingsBranchHint")}
           value={blueprint.branch}
@@ -173,7 +189,7 @@ export function BlueprintSettingsCard({
           onSave={(branch) => save("branch", { branch })}
         />
         <EditableFieldRow
-          {...rowProps}
+          {...sourceRowProps}
           label={pathLabel}
           hint={t("blueprints.settingsPathHint")}
           value={blueprint.path}

@@ -644,11 +644,7 @@ func (r *stackReach) protected(ctx context.Context, res reachedResource) (bool, 
 }
 
 func (r *stackReach) refusal(ctx context.Context, res reachedResource) error {
-	in := "in"
-	if res.linked {
-		in = "linked to a service in"
-	}
-	what := fmt.Sprintf("%s %s %s", namedResource(res.kind, res.name), in, r.environmentName(ctx, res.environmentID))
+	what := r.located(ctx, res)
 	if res.adopted != "" {
 		what = res.adopted + ", which runs with the secrets of " + what + ","
 	}
@@ -666,9 +662,23 @@ func (r *stackReach) refusal(ctx context.Context, res reachedResource) error {
 	default:
 		msg = "a push cannot start reading the secrets of " + what + ": a workspace Admin must run Manual sync once, and later pushes then apply"
 	}
+	return reachRefusal(res, msg)
+}
+
+// reachRefusal is the coded refusal msg of res.
+func reachRefusal(res reachedResource, msg string) error {
 	return core.NewForbiddenError(core.ProtectedPlacementCode, msg, map[string]any{
 		"environmentId": ids.EnvironmentPublicID(res.environmentID), "resource": res.name, "kind": string(res.kind),
 	})
+}
+
+// located names res and the protected environment it is in or linked to.
+func (r *stackReach) located(ctx context.Context, res reachedResource) string {
+	in := "in"
+	if res.linked {
+		in = "linked to a service in"
+	}
+	return fmt.Sprintf("%s %s %s", namedResource(res.kind, res.name), in, r.environmentName(ctx, res.environmentID))
 }
 
 // namedResource names a resource as the refusals do.
@@ -688,4 +698,88 @@ func (r *stackReach) environmentName(ctx context.Context, environmentID string) 
 		return "a protected environment"
 	}
 	return "the protected environment " + ids.EnvironmentPublicID(environmentID)
+}
+
+// requireSourceAdmin refuses a change of where the pushes that apply to the
+// Blueprint blueprintID come from (its branch or path) or of whether they
+// apply at all (Auto Sync turned on), unless an Admin makes it, while the
+// Blueprint manages a resource in a protected environment. A push changes
+// what its Blueprint manages there whoever pushed, so the source it comes from
+// is an Admin's to choose, as putting a resource under the Blueprint is
+// (docs/ADR032-environments.md § Blueprint syncs and protected environments).
+// It asks what moving a resource out of the environment asks; a refusal with
+// a cause of its own, such as the credential class, passes through.
+func (s *Service) requireSourceAdmin(ctx context.Context, tenantID, blueprintID string) error {
+	r := stackReach{s: s, blueprintID: blueprintID, snap: &workspaceSnapshot{s: s, tenantID: tenantID}}
+	res, err := r.managedProtected(ctx)
+	if err != nil || res == nil {
+		return err
+	}
+	if err := s.placementAdmin(ctx, tenantID); !core.IsRoleRefusal(err) {
+		return err
+	}
+	return reachRefusal(*res, "only workspace Admins can change this Blueprint's branch or path, or turn on its Auto Sync, while it manages "+r.located(ctx, *res))
+}
+
+// managedProtected is the first resource the Blueprint manages in a protected
+// environment: a service, a Postgres, a Key Value, or an environment group in
+// one or linked to a service in one, in that order. nil when it manages none
+// there. A read that fails is the caller's error, never "none".
+func (r *stackReach) managedProtected(ctx context.Context) (*reachedResource, error) {
+	if err := r.read(ctx); err != nil {
+		return nil, err
+	}
+	var managed []reachedResource
+	if r.s.Client != nil {
+		services, err := r.snap.services(ctx)
+		if err != nil {
+			return nil, err
+		}
+		for _, name := range slices.Sorted(maps.Keys(services)) {
+			if app := services[name]; r.manages(store.BlueprintClaimService, name, app.Labels) {
+				managed = append(managed, reachedResource{kind: BlueprintResourceService, name: name, environmentID: app.Labels[core.LabelEnvironment], app: app})
+			}
+		}
+		databases, err := r.snap.databases(ctx)
+		if err != nil {
+			return nil, err
+		}
+		for _, d := range databases.Items {
+			if r.manages(store.BlueprintClaimDatabase, d.Spec.Name, d.Labels) {
+				managed = append(managed, reachedResource{kind: BlueprintResourcePostgres, name: d.Spec.Name, environmentID: d.Labels[core.LabelEnvironment]})
+			}
+		}
+		keyValues, err := r.snap.keyValues(ctx)
+		if err != nil {
+			return nil, err
+		}
+		for _, kv := range keyValues.Items {
+			if r.manages(store.BlueprintClaimKeyValue, kv.Spec.Name, kv.Labels) {
+				managed = append(managed, reachedResource{kind: BlueprintResourceKeyValue, name: kv.Spec.Name, environmentID: kv.Labels[core.LabelEnvironment]})
+			}
+		}
+	}
+	if err := r.readGroups(ctx); err != nil {
+		return nil, err
+	}
+	for _, name := range slices.Sorted(maps.Keys(r.groupIDs)) {
+		if !r.managesGroup(r.groupIDs[name]) {
+			continue
+		}
+		group, err := r.group(ctx, name, "")
+		if err != nil {
+			return nil, err
+		}
+		managed = append(managed, group)
+	}
+	for _, res := range managed {
+		protected, err := r.protected(ctx, res)
+		if err != nil {
+			return nil, err
+		}
+		if protected {
+			return &res, nil
+		}
+	}
+	return nil, nil
 }

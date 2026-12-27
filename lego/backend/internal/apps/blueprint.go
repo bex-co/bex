@@ -2756,11 +2756,19 @@ func (s *Service) updateLoadedBlueprint(ctx context.Context, tenantID, bpID stri
 			return store.Blueprint{}, errBlueprintNameTaken(*req.Name)
 		}
 	}
+	branchChanged := req.Branch != nil && *req.Branch != b.Branch
+	// Which pushes apply to a Blueprint that manages a resource in a protected
+	// environment is an Admin's to change; its name and turning Auto Sync off
+	// stay open (requireSourceAdmin).
+	if branchChanged || (req.Path != nil && *req.Path != autoSyncPath(b.Path)) || (req.AutoSync != nil && *req.AutoSync && !b.AutoSync) {
+		if err := s.requireSourceAdmin(ctx, tenantID, b.ID); err != nil {
+			return store.Blueprint{}, err
+		}
+	}
 	// A new branch or a new path must hold the Blueprint file, as Render's
 	// update-blueprint requires, so a typo never replaces a working source
 	// (w8/418, w3/m679). Render answers a missing file on the unchanged branch
 	// 404 and a new branch's unreadable file 400.
-	branchChanged := req.Branch != nil && *req.Branch != b.Branch
 	if branchChanged || (req.Path != nil && *req.Path != b.Path) {
 		if err := s.RequireMissingKeyGrants(ctx, core.KeyGitView); err != nil {
 			return store.Blueprint{}, err

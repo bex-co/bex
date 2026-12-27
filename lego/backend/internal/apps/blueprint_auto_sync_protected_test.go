@@ -22,10 +22,15 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/graphql-go/graphql"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/envgroups"
@@ -1071,4 +1076,182 @@ func TestOnlyAnAdminPutsAProtectedResourceUnderABlueprint(t *testing.T) {
 			t.Fatalf("an Admin's takeover = %v", err)
 		}
 	})
+}
+
+func (w *pushWorkspace) update(subject string, req UpdateBlueprintRequest) error {
+	_, err := w.svc.UpdateBlueprint(asMember(subject), pushTestBlueprint, "tea-a", req)
+	return err
+}
+
+// tracks reports whether a push to branch applies to the Blueprint: the
+// webhook's selection of the Blueprints it syncs.
+func (w *pushWorkspace) tracks(t *testing.T, branch string) bool {
+	t.Helper()
+	listed, err := w.blueprints.ListAutoSyncBlueprints(context.Background(), branch, "tea-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return slices.ContainsFunc(listed, func(b store.Blueprint) bool { return b.ID == pushTestBlueprint })
+}
+
+// sourceRefused asserts that subject's update is refused for want of an Admin,
+// naming what the Blueprint manages, and changes neither the Blueprint nor
+// anything it manages.
+func (w *pushWorkspace) sourceRefused(t *testing.T, subject string, req UpdateBlueprintRequest, manages string) {
+	t.Helper()
+	before := w.blueprints.blueprints[pushTestBlueprint]
+	var err error
+	w.refused(t, fmt.Sprintf("%s's update %+v", subject, req), func() error { err = w.update(subject, req); return err })
+	if !strings.Contains(err.Error(), "while it manages "+manages) {
+		t.Errorf("the refusal %q does not name %s", err, manages)
+	}
+	if after := w.blueprints.blueprints[pushTestBlueprint]; after.Branch != before.Branch || after.Path != before.Path || after.AutoSync != before.AutoSync {
+		t.Errorf("the refused update left branch %q path %q autoSync %v, want %q %q %v", after.Branch, after.Path, after.AutoSync, before.Branch, before.Path, before.AutoSync)
+	}
+}
+
+// Which pushes apply to a Blueprint that manages a resource in a protected
+// environment, from which branch and file and whether at all, is an Admin's
+// to change: a push changes what the Blueprint manages there whoever pushed.
+// Its name and turning Auto Sync off stay anyone's who may edit it.
+func TestOnlyAnAdminChangesWhichPushesApplyToAProtectedBlueprint(t *testing.T) {
+	const production = `in the protected environment "shop / production"`
+	for name, tc := range map[string]struct{ file, manages string }{
+		"a service":  {productionFile("web", "a:1"), `service "web" ` + production},
+		"a Postgres": {productionDatastores, `database "orders" ` + production},
+		"a Key Value": {"projects:\n  - name: shop\n    environments:\n      - name: production\n        services:\n" +
+			"          - {name: sessions, type: keyvalue, plan: starter, ipAllowList: []}\n", `key value "sessions" ` + production},
+		"an env group":                           {"envVarGroups:\n  - {name: prod-secrets, envVars: [{key: API_KEY, value: live}]}\n", `env group "prod-secrets" ` + production},
+		"an env group a protected service links": {commonGroup, `env group "common" linked to a service ` + production},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newPushWorkspace(t)
+			w.mustSyncAsAdmin(t, tc.file)
+			w.sourceRefused(t, "dev", UpdateBlueprintRequest{Branch: new("feature")}, tc.manages)
+			if w.tracks(t, "feature") {
+				t.Fatal("a push to the branch the refused update named applies")
+			}
+			w.sourceRefused(t, "dev", UpdateBlueprintRequest{Path: new("infra/render.yaml")}, tc.manages)
+
+			if err := w.update("dev", UpdateBlueprintRequest{Name: new("renamed"), AutoSync: new(false)}); err != nil {
+				t.Fatalf("a Developer's rename and Auto Sync off = %v", err)
+			}
+			if w.tracks(t, "main") {
+				t.Fatal("Auto Sync is still on")
+			}
+			w.sourceRefused(t, "dev", UpdateBlueprintRequest{AutoSync: new(true)}, tc.manages)
+			if w.tracks(t, "main") {
+				t.Fatal("the refused update turned Auto Sync on")
+			}
+
+			if err := w.update("admin", UpdateBlueprintRequest{Branch: new("feature"), AutoSync: new(true)}); err != nil {
+				t.Fatalf("an Admin's branch change and Auto Sync on = %v", err)
+			}
+			if !w.tracks(t, "feature") {
+				t.Fatal("a push to the branch an Admin chose does not apply")
+			}
+			w.svc.GitFetcher = fakeBlueprintFetcher{contents: tc.file, path: "infra/render.yaml"}
+			if err := w.update("admin", UpdateBlueprintRequest{Path: new("infra/render.yaml")}); err != nil {
+				t.Fatalf("an Admin's path change = %v", err)
+			}
+		})
+	}
+}
+
+// A Blueprint that manages nothing in a protected environment, or only an
+// address of one, keeps its branch, path and Auto Sync anyone's who may edit
+// it, as on Render.
+func TestABlueprintWithNothingProtectedKeepsItsSourceOpen(t *testing.T) {
+	for name, file := range map[string]string{
+		"nothing":                         "",
+		"a service elsewhere":             webFile("web", "a:1"),
+		"a protected datastore's address": webFile("web", "a:1", `{key: DB_HOST, fromDatabase: {name: orders, property: host}}`),
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newPushWorkspace(t)
+			if file == "" {
+				file = webFile("web", "a:1")
+				w.svc.GitFetcher = fakeBlueprintFetcher{contents: file}
+			} else {
+				w.mustSyncAsAdmin(t, file)
+			}
+			if err := w.update("dev", UpdateBlueprintRequest{AutoSync: new(false)}); err != nil {
+				t.Fatal(err)
+			}
+			if err := w.update("dev", UpdateBlueprintRequest{Branch: new("feature"), AutoSync: new(true)}); err != nil {
+				t.Fatalf("a Developer's branch change and Auto Sync on = %v", err)
+			}
+			w.svc.GitFetcher = fakeBlueprintFetcher{contents: file, path: "infra/render.yaml"}
+			if err := w.update("dev", UpdateBlueprintRequest{Path: new("infra/render.yaml")}); err != nil {
+				t.Fatalf("a Developer's path change = %v", err)
+			}
+			if !w.tracks(t, "feature") {
+				t.Fatal("a push to the branch the Developer chose does not apply")
+			}
+		})
+	}
+}
+
+// An Admin repoints a protected Blueprint with the credential that may change
+// a protected environment's settings: an app the Admin connected with OAuth
+// reads the credential class's own refusal, which says what to use instead.
+func TestAnAdminRepointsAProtectedBlueprintOnlyWithAPlatformCredential(t *testing.T) {
+	w := newPushWorkspace(t)
+	w.mustSyncAsAdmin(t, productionFile("web", "a:1"))
+	ctx := core.WithIdentity(context.Background(), core.Identity{Subject: "admin", Method: core.MethodOAuth2, Human: true, ClientID: cliClient,
+		CanonicalScopes: strings.Join([]string{core.ScopeRead, core.ScopeWrite, core.ScopeSensitive}, " ")})
+	update := func() error {
+		_, err := w.svc.UpdateBlueprint(ctx, pushTestBlueprint, "tea-a", UpdateBlueprintRequest{Branch: new("feature")})
+		return err
+	}
+	asConnectedApp(w.svc)
+	var coded *core.CodedError
+	if err := update(); !errors.Is(err, core.ErrForbidden) || !strings.Contains(err.Error(), connectedAppRefusal) || errors.As(err, &coded) && coded.Code == core.ProtectedPlacementCode {
+		t.Fatalf("a connected app's update = %v, want the credential class's refusal", err)
+	}
+	asTheCLI(w.svc)
+	if err := update(); err != nil {
+		t.Fatalf("the bex CLI's update = %v", err)
+	}
+}
+
+// The refusal reads the same on REST, GraphQL and MCP, with its code.
+func TestTheRefusalToRepointAProtectedBlueprintReadsTheSameOnEverySurface(t *testing.T) {
+	const want = `only workspace Admins can change this Blueprint's branch or path, or turn on its Auto Sync, while it manages service "web" in the protected environment "shop / production"`
+	w := newPushWorkspace(t)
+	w.mustSyncAsAdmin(t, productionFile("web", "a:1"))
+	ctx := asMember("dev")
+	rest := func() string {
+		mux := http.NewServeMux()
+		w.svc.RegisterREST(mux)
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, httptest.NewRequest(http.MethodPatch, "/v1/blueprints/"+pushTestBlueprint, strings.NewReader(`{"branch":"feature"}`)).WithContext(ctx))
+		return fmt.Sprintf("%d %s", rec.Code, rec.Body)
+	}
+	graphQL := func() string {
+		out := graphql.Do(graphql.Params{Schema: blueprintSchema(t, w.svc), Context: ctx, VariableValues: map[string]any{"id": pushTestBlueprint},
+			RequestString: `mutation($id:String!) { updateBlueprint(id:$id, branch:"feature") { branch } }`})
+		if len(out.Errors) == 0 {
+			return "applied"
+		}
+		code, _ := out.Errors[0].Extensions["code"].(string)
+		return code + " " + out.Errors[0].Message
+	}
+	mcpTool := func() string {
+		res, err := blueprintMCPSession(t, w.svc, ctx).CallTool(ctx, &mcp.CallToolParams{Name: "update_blueprint",
+			Arguments: map[string]any{"blueprintId": pushTestBlueprint, "branch": "feature"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res.Content[0].(*mcp.TextContent).Text
+	}
+	for surface, call := range map[string]func() string{"REST": rest, "GraphQL": graphQL, "MCP": mcpTool} {
+		got := strings.ReplaceAll(call(), `\"`, `"`)
+		if !strings.Contains(got, want) || !strings.Contains(got, core.ProtectedPlacementCode) {
+			t.Errorf("%s = %q, want %s: %q", surface, got, core.ProtectedPlacementCode, want)
+		}
+	}
+	if b := w.blueprints.blueprints[pushTestBlueprint]; b.Branch != "main" {
+		t.Errorf("the refused updates left branch %q", b.Branch)
+	}
 }

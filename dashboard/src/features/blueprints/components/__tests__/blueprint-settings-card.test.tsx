@@ -29,6 +29,11 @@ vi.mock("@/features/capabilities/hooks/use-capability-gate", () => ({
   useCapabilityGate: () => ({ denied: false, reason: null }),
 }));
 
+const sourceAdminOnly = vi.fn(() => false);
+vi.mock("@/features/blueprints/hooks/use-blueprint-source-admin-only", () => ({
+  useBlueprintSourceAdminOnly: () => sourceAdminOnly(),
+}));
+
 const blueprint: BlueprintView = {
   id: "exs-abc123",
   name: "hello-go",
@@ -47,6 +52,8 @@ const blueprint: BlueprintView = {
 };
 
 beforeEach(() => {
+  sourceAdminOnly.mockReset();
+  sourceAdminOnly.mockReturnValue(false);
   update.mockReset();
   update.mockResolvedValue({ ok: true });
   invalidate.mockReset();
@@ -112,5 +119,57 @@ describe("BlueprintSettingsCard live Blueprint Name check (w3/140)", () => {
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     expect(save()).toBeEnabled();
     expect(runNameCheck).toHaveBeenCalledTimes(callsBefore);
+  });
+});
+
+// Which pushes apply to a Blueprint that manages a resource in a protected
+// environment is an Admin's: a non-Admin sees the rows that choose them
+// read-only with Render's reason, and keeps its name and turning Auto Sync off.
+describe("BlueprintSettingsCard for a Blueprint that manages a protected resource", () => {
+  const editButton = (field: string) =>
+    screen.queryByRole("button", { name: `Edit ${field}` });
+
+  it("holds Branch and Blueprint Path for a non-Admin, with the reason", () => {
+    sourceAdminOnly.mockReturnValue(true);
+    render(<BlueprintSettingsCard blueprint={blueprint} />);
+    expect(editButton("Branch")).not.toBeInTheDocument();
+    expect(editButton("Blueprint Path")).not.toBeInTheDocument();
+    expect(
+      screen.getAllByText("This action is limited to admins."),
+    ).toHaveLength(2);
+    // Auto Sync is on, so the only change left is turning it off.
+    expect(editButton("Auto Sync")).toBeInTheDocument();
+    expect(editButton("Blueprint Name")).toBeInTheDocument();
+  });
+
+  it("holds Auto Sync while it is off", () => {
+    sourceAdminOnly.mockReturnValue(true);
+    render(
+      <BlueprintSettingsCard
+        blueprint={{ ...blueprint, autoSync: false, status: "paused" }}
+      />,
+    );
+    expect(editButton("Auto Sync")).not.toBeInTheDocument();
+    expect(
+      screen.getAllByText("This action is limited to admins."),
+    ).toHaveLength(3);
+    expect(editButton("Blueprint Name")).toBeInTheDocument();
+  });
+
+  it("leaves every row to an Admin", () => {
+    render(
+      <BlueprintSettingsCard blueprint={{ ...blueprint, autoSync: false }} />,
+    );
+    for (const field of [
+      "Blueprint Name",
+      "Auto Sync",
+      "Branch",
+      "Blueprint Path",
+    ]) {
+      expect(editButton(field)).toBeInTheDocument();
+    }
+    expect(
+      screen.queryByText("This action is limited to admins."),
+    ).not.toBeInTheDocument();
   });
 });

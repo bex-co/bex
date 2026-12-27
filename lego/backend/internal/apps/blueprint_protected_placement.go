@@ -125,11 +125,8 @@ func (s *Service) blueprintProtectedPlacementProblems(ctx context.Context, st pa
 	if len(candidates) == 0 {
 		return nil, false, nil
 	}
-	// What environments.Service asks of one placement (RequirePlacement), since
-	// a cleared apply skips that check.
-	if err = s.AuthorizeFreshOn(ctx, core.RelCanManage, core.WorkspaceObject(tenantID)); err == nil {
-		err = s.AuthorizeExportClass(ctx)
-	}
+	// A cleared apply skips the check of each placement.
+	err = s.placementAdmin(ctx, tenantID)
 	switch {
 	case err == nil:
 		return nil, true, nil
@@ -143,6 +140,16 @@ func (s *Service) blueprintProtectedPlacementProblems(ctx context.Context, st pa
 		}
 	}
 	return candidates, false, nil
+}
+
+// placementAdmin is what environments.Service asks of a create in, or a move
+// into or out of, a protected environment of tenantID (RequirePlacement): a
+// fresh workspace-manage, then the credential class.
+func (s *Service) placementAdmin(ctx context.Context, tenantID string) error {
+	if err := s.AuthorizeFreshOn(ctx, core.RelCanManage, core.WorkspaceObject(tenantID)); err != nil {
+		return err
+	}
+	return s.AuthorizeExportClass(ctx)
 }
 
 // requireBlueprintPlacement is blueprintProtectedPlacementProblems as the

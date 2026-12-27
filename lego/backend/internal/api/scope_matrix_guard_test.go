@@ -349,7 +349,7 @@ var otherMints = map[string][]string{
 		"environments.Service.authorizeWorkspaceACLPolicy", "environments.Service.authorizeACLBearingMutationAs",
 		"projects.Service.createWithEnvironments", "projects.Service.authorizeCreateWithEnvironments",
 		"apps.Service.applyBlueprintGroupings", "apps.Service.blueprintPlanLimitErrors",
-		"apps.Service.blueprintProtectedPlacementProblems",
+		"apps.Service.placementAdmin",
 		"agentsessions.Service.UpdateEnvironment",
 	},
 	"it decides where logs, metrics or alerts go": {
