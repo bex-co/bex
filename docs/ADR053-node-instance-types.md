@@ -20,7 +20,7 @@ cx33 is the same core/RAM as cpx32 for **~4.7× less** in fsn1. Across ten nodes
 
 ## Decision
 
-1. **cx33 is the default instance type for every pool** (control-plane, platform, tenant-0, tenant-burst). Same 4 vCPU / 8 GB, same amd64 baked snapshot — no image rebuild, no application changes. **One deliberate exception**: the `bex-tenant-lg` pool is cx43 — see § Large tenant pool below.
+1. **cx33 is the default instance type for every pool** (control-plane, platform, tenant-0, tenant-burst). Same 4 vCPU / 8 GB, same amd64 baked snapshot — no image rebuild, no application changes. **One deliberate exception**: the `bex-tenant-lg` pool is cx43 — see § Large tenant pool below. _Amended 2026-12-27 (w22/m1229):_ `bex-tenant-0` is cx43 too, see § General tenant pool on cx43.
 2. **cpx32 is the documented fallback**, used only while fsn1 cannot create the `cx` line. The cpx32 templates are retained in the overlay for a fast flip. _Amended 2026-12-21 (w5/m988/t009):_ the worker pools' cpx32 templates were Kubernetes 1.33 and 1.34 templates. The 2026-12-18 rebuild deleted their snapshots, so no server could boot from them, and they were pruned with every other unreferenced 1.32–1.34 template. A worker flip now adds the pool's cpx32 template on the current snapshot in the same commit as its repoint (§ Fallback). The control plane keeps its cx33 and cpx32 pair, `bex-control-plane-k135` and `bex-control-plane-cpx32-k135`.
 3. **The control plane stays on 8 GB cx33, never the 4 GB cx23.** CP live memory is ~3.8 GiB; a 4 GB node has no headroom. cx23 is not used by any pool today.
 4. Before switching, confirm fsn1 stock: `GET https://api.hetzner.cloud/v1/datacenters` → `fsn1-dc14.server_types.available_for_migration` must contain the cx33 id (115). During a stock-out, reverse the decision (see Fallback).
@@ -95,7 +95,16 @@ Hetzner holds at most 10 servers in a spread placement group and refuses the 11t
 
 - **Move:** `bex-tenant-burst` boots from `bex-tenant-burst-k134-cx33-build` in its own group, `tenant-build`. The repoint rolls its two nodes once, and builds ride out the eviction (ADR060). `bex-tenant-lg` stays in `tenant-0`, because rolling it needs cx43 stock in fsn1, which stalled its 2026-11-12 roll.
 - **Guard:** `clusterapi-validate.sh` adds up every pool in each spread group at its ceiling (the autoscaler max-size, otherwise replicas), plus one machine for a rolling replacement. It fails above 10, and it fails when a template names a group the `HetznerCluster` does not declare.
-- **Raising `bex-tenant-0` above 8** therefore also needs room in a group: `tenant-0` has none left. Two ways to get it are moving `bex-tenant-lg` out, or adding a second cx33 serving pool in its own group.
+- **Raising `bex-tenant-0` above 8** therefore also needs room in a group: `tenant-0` has none left. Two ways to get it are moving `bex-tenant-lg` out, or adding a second cx33 serving pool in its own group. Since 2026-12-27 the pool grows by node size instead (§ General tenant pool on cx43).
+
+## General tenant pool on cx43 (2026-12-27, w22/m1229)
+
+`bex-tenant-0` runs on cx43 (8 shared vCPU / 16 GB), IPv4 only, in spread group `tenant-0`, with min 1 and max 8 as before. The user decided it on 2026-12-27, answering w6/143's spend gate.
+
+- **Size, not count.** `tenant-0` holds ten servers at most and is full at the pool's ceiling (8, `bex-tenant-lg` and one rollout surge), so the pool grows by node size. A cx33 holds one 2-CPU instance (a Pro service, a `basic_4gb` Postgres instance, an HA standby or a read replica) after its DaemonSets, a cx43 three. Eight cx43 hold 64 CPU where eight cx33 held 32. On cx33, a `basic_4gb` database with HA and two read replicas could not be placed (w6/143), and seven Pro deploys found no room between 2026-12-07 and 2026-12-13.
+- **Cost.** At fsn1's net prices on 2026-12-27 (cx33 €9.99, cx43 €18.49, a Primary IPv4 €0.60 a month), about €153 a month at the ceiling of eight, against about €144 for the ten cx33 and two cx43 that served tenants that day. The autoscaler keeps the pool below its ceiling while the load allows.
+- **The stopgaps it retires.** On 2026-12-26 the user added `bex-tenant-0-extra` (2 × cx33) and `bex-tenant-0-cx43` (2 × cx43) beside the pool, outside any placement group. They go once the pool has moved (w22/m1229/t004).
+- **Fallback.** During a cx43 stock-out in fsn1, `cpx42` (8 vCPU / 16 GB, AMD) takes its place as § Fallback describes for cx33, and `bex-tenant-0-k135-cx33-ipv4` stays in the overlay for a rollback to cx33.
 
 ## Fallback (fsn1 cx stock-out)
 

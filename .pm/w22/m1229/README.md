@@ -1,12 +1,12 @@
 # w22 · m1229 — `bex-tenant-0` runs on cx43, and the two stopgap pools are gone
 
-**Worker:** worker22 **Goal:** a 2-CPU instance (a Pro service, a `basic_4gb` Postgres instance, an HA standby or read replica) finds room in the general tenant pool, inside the same ten-server spread group, and the pool is one pool again. **Status:** todo
+**Worker:** worker22 **Goal:** a 2-CPU instance (a Pro service, a `basic_4gb` Postgres instance, an HA standby or read replica) finds room in the general tenant pool, inside the same ten-server spread group, and the pool is one pool again. **Status:** todo (t001 done)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | Check what the move needs before it starts | 30m | — |
+| [t001](done/t001.md) | Check what the move needs before it starts — **DONE** | 30m | — |
 | [t002](t002.md) | Point `bex-tenant-0` at an IPv4-only cx43 template | 1h | t001 |
 | [t003](t003.md) | Watch the pool move onto cx43 on production | 2h | t002 |
 | [t004](t004.md) | Retire `bex-tenant-0-extra` and `bex-tenant-0-cx43` | 45m | t003 |

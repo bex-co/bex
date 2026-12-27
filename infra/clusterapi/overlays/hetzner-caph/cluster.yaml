@@ -218,7 +218,7 @@ spec:
             tls-cipher-suites: TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256,TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256,TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305,TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384,TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305,TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384,TLS_RSA_WITH_AES_256_GCM_SHA384,TLS_RSA_WITH_AES_128_GCM_SHA256
       # runc, containerd, and kubelet/kubeadm/kubectl are baked into the worker
       # snapshot this pool boots (HCloudMachineTemplate
-      # bex-tenant-0-k135-cx33); imageName is selected by
+      # bex-tenant-0-k135-cx43-ipv4); imageName is selected by
       # infra/packer/release.conf and baked by infra/packer/bex-worker.pkr.hcl
       # (w1/m36 t001).
       # That took the ~350MB of github.com/pkgs.k8s.io downloads (runc+containerd
@@ -1213,10 +1213,12 @@ metadata:
     # MachineDeployment via clusterName=bex and scales replicas within [min,max].
     # min 1 (w1/m19.1 t005, user decision 2026-07-11): a hosting platform keeps
     # at least one tenant node warm — apps and ACME solvers must never wait for
-    # a cold scale-from-zero. cx33 (Intel, 4 vCPU / 8 GB) capacity returned to
-    # fsn1 (checked 2026-08-08; ~4.7x cheaper than cpx32 at identical specs), so
-    # the immutable template is rotated back to cx33 (docs/ADR053). cpx32 stays
-    # the documented fallback for the next fsn1 cx stock-out.
+    # a cold scale-from-zero.
+    # cx43 (8 shared vCPU / 16 GB, IPv4 only) since 2026-12-27 (user decision,
+    # w22/m1229, w6/143): a cx33 held one 2-CPU instance (a Pro service, a
+    # basic_4gb Postgres instance) after its DaemonSets, a cx43 holds three, and
+    # the tenant-0 spread group caps the pool's count, not its node size
+    # (docs/ADR053 § General tenant pool on cx43).
     # max 3 (2026-09-09, docs/ADR060 § dedicated build pool): two occupied
     # serving nodes left standard-tier rollout pods unschedulable. Allow a
     # third node for rollout surge while keeping serving workloads off the
@@ -1237,9 +1239,9 @@ metadata:
     cluster.x-k8s.io/cluster-api-autoscaler-node-group-min-size: "1"
     cluster.x-k8s.io/cluster-api-autoscaler-node-group-max-size: "8"
     # Capacity hints (kept for DR bring-up / if min ever returns to 0):
-    # cx33 = 4 vCPU / 8 GB (Hetzner API, 2026-08-08).
-    capacity.cluster-autoscaler.kubernetes.io/cpu: "4"
-    capacity.cluster-autoscaler.kubernetes.io/memory: "8G"
+    # cx43 = 8 shared vCPU / 16 GB (Hetzner API, 2026-12-27).
+    capacity.cluster-autoscaler.kubernetes.io/cpu: "8"
+    capacity.cluster-autoscaler.kubernetes.io/memory: "16G"
 spec:
   clusterName: bex
   # replicas is deliberately UNSET: the autoscaler owns it (w1/m3). With the
@@ -1262,9 +1264,9 @@ spec:
       infrastructureRef:
         apiVersion: infrastructure.cluster.x-k8s.io/v1beta1
         kind: HCloudMachineTemplate
-        # Repointed to the rotated template (w1/m36 t001; cx33 rollback per
-        # docs/ADR053) — this repoint is what rolls the pool onto the new shape.
-        name: bex-tenant-0-k135-cx33
+        # cx43, IPv4 only, spread group tenant-0 (w22/m1229) — a repoint is
+        # what rolls the pool onto a new shape.
+        name: bex-tenant-0-k135-cx43-ipv4
       version: v1.35.12
   rolloutAfter: "2026-11-26T14:25:51Z" # w6/m624 t003: roll onto the ImageVolume kubelet gate (the API server carries it since 30588c6353)
 ---
@@ -2391,6 +2393,25 @@ spec:
         enableIPv4: true
         enableIPv6: false
       type: cx33
+---
+apiVersion: infrastructure.cluster.x-k8s.io/v1beta1
+kind: HCloudMachineTemplate
+metadata:
+  # bex-tenant-0's shape since 2026-12-27 (user decision, w22/m1229, w6/143):
+  # cx43, 8 shared vCPU / 16 GB, IPv4 only, in spread group tenant-0. The group
+  # holds ten servers at most, so the pool grows by node size, not count
+  # (docs/ADR053 § General tenant pool on cx43).
+  name: bex-tenant-0-k135-cx43-ipv4
+  namespace: bex-capi
+spec:
+  template:
+    spec:
+      imageName: bex-worker-k8s-1-35-r20261218
+      placementGroupName: tenant-0
+      publicNetwork:
+        enableIPv4: true
+        enableIPv6: false
+      type: cx43
 ---
 apiVersion: infrastructure.cluster.x-k8s.io/v1beta1
 kind: HCloudMachineTemplate
