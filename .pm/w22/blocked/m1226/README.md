@@ -1,18 +1,18 @@
 # w22 · m1226 — The operator drops the code it kept for objects that operators before the 2026-12-18 rebuild wrote
 
-**Worker:** worker22 **Goal:** a reconcile walks only the paths an object on the cluster can take, and nobody maintains the others. **Status:** blocked (t001 to t007 done in stash `loopx/w22/m1226`, unpushed: the pre-push gate refused to start its suites on this host with under 20 GiB free; t008 waits for the push)
+**Worker:** worker22 **Goal:** a reconcile walks only the paths an object on the cluster can take, and nobody maintains the others. **Status:** blocked (t001 to t007 done, shipped in `efee3462f1`; t008 waits for production's pin to carry it)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | Pin today's fingerprint with a golden, settle the three open sites, recount production — **done in stash `loopx/w22/m1226`, unpushed** | 20m | — |
-| [t002](t002.md) | Delete the three adapters for older release fingerprints — **done in stash `loopx/w22/m1226`, unpushed** | 20m | t001 |
-| [t003](t003.md) | Delete the Ready-only build verdict, the old Traefik key and the older cron Job name — **done in stash `loopx/w22/m1226`, unpushed** | 20m | t001 |
-| [t004](t004.md) | Delete the stored-template branches for shapes no Deployment has — **done in stash `loopx/w22/m1226`, unpushed** | 25m | t001 |
-| [t005](t005.md) | Delete the older Key Value and Postgres leftovers, and update the ADRs — **done in stash `loopx/w22/m1226`, unpushed** | 15m | t001 |
-| [t006](t006.md) | Simplify — **done in stash `loopx/w22/m1226`, unpushed** | 10m | t002, t003, t004, t005 |
-| [t007](t007.md) | Test coverage — **done in stash `loopx/w22/m1226`, unpushed** | 15m | t002, t003, t004, t005 |
+| [t001](done/t001.md) | Pin today's fingerprint with a golden, settle the three open sites, recount production — **DONE** | 20m | — |
+| [t002](done/t002.md) | Delete the three adapters for older release fingerprints — **DONE** | 20m | t001 |
+| [t003](done/t003.md) | Delete the Ready-only build verdict, the old Traefik key and the older cron Job name — **DONE** | 20m | t001 |
+| [t004](done/t004.md) | Delete the stored-template branches for shapes no Deployment has — **DONE** | 25m | t001 |
+| [t005](done/t005.md) | Delete the older Key Value and Postgres leftovers, and update the ADRs — **DONE** | 15m | t001 |
+| [t006](done/t006.md) | Simplify — **DONE** | 10m | t002, t003, t004, t005 |
+| [t007](done/t007.md) | Test coverage — **DONE** | 15m | t002, t003, t004, t005 |
 | [t008](t008.md) | Closeout | 15m | t006, t007 |
 
 Total: **8 tasks, ~2h20m**.
@@ -58,11 +58,19 @@ The production cluster was rebuilt on 2026-12-18 and first ran the operator of `
 
 ## Progress (2026-12-26)
 
-- **Code, unpushed.** t001 to t007 are one commit, kept in stash `loopx/w22/m1226` in worker22's clone, with a copy as `0001-refactor-operator-drop-the-code-kept-for-objects-onl.patch` and its message as `commit-message.txt` in `~/.local/state/bex-w22-m1226/` on that host: +515 and −2,733 lines over 52 files in `lego/operator`, `lego/types`, `lego/backend` and four ADRs.
+- **Code.** t001 to t007 are one commit, kept in stash `loopx/w22/m1226` in worker22's clone until 2026-12-27, when it shipped as `efee3462f1` (see the decision record below).
 - **Recount (t001), read-only.** 57 Apps, 164 release records, 49 App Deployments, 62 Ingresses, 4 Key Value StatefulSets and 13 disk claims: every marker of a "delete" row counts 0, every App fingerprint and every record's settings fingerprint match today's code directly, and 2 Deployments still carry the 10 s startup period this milestone keeps.
 - **Checks.** The golden passes unchanged after every deletion, and fails on an added fingerprint field and on a dropped spread. `make lint` passes; the operator's envtest suite passed 596 of 596 and its unit tests pass; `lego/types` and bex-api's `internal/apps` pass. The real-database bex-api suite has not run.
 - **The gate.** `bash scripts/ship-gates.sh` refused to start its suites at 19.0 GiB free on `/System/Volumes/Data` (gate 29 needs 20), and the disk then held 15 to 17 GiB. What to delete there is the user's choice.
-- **Resume.** Once the disk has room: `git stash pop` the stash, commit it with that message, run the gate and push, then park this milestone again for t008 with the pushed commit as its gate. `before.json` in the same folder is t008's first snapshot; take it again just before the roll.
+- **Resume.** Done 2026-12-27; see the decision record below.
+
+## Decision record (2026-12-27): the disk gate cleared, the code shipped
+
+- **Affected:** w22/m1226/t001 to w22/m1226/t007 (done), w22/m1226/t008 (still gated).
+- **Source:** verified evidence. The user freed the space on worker22's host themselves: `df -h /System/Volumes/Data` read 101 GiB free, over the gate's 20 GiB.
+- **What was done.** The stash `loopx/w22/m1226` was applied on `8673d74901`, 125 commits past its base `5e8b9ccc37`. Four conflicts were resolved toward main. bc9c969e17 had moved the fingerprints into `lego/types/v1alpha1/release_fingerprint.go` so that bex-api compares them too, so the release-v1, cache-profile and cron-command fingerprints and their matchers in `RecordedSettingsMatch` were deleted there, and `ReleaseIdentityWith` became `ReleaseIdentity`. `storedDrain` stays in the operator, because main's `routeBeforeSuspend` (4bf47c1206) reads the live template's drain. Every deleted identifier was searched for again in `lego/`, `scripts/`, `dashboard/` and `docs/`, and none is still referenced. Both goldens pass unchanged on the result, and also on origin/main's code before the deletions. The ship gate passed: golangci-lint and deadcode on the three modules, the real-database bex-api suite, the operator's Ginkgo suite and the other operator tests. The code shipped as `efee3462f1`.
+- **Remaining gate:** production's pin must carry `efee3462f1`. `/loopx` resumes this milestone when the pin carries it, with nobody touching the board.
+- **Next:** w22/m1226/t008. Compare `~/.local/state/bex-w22-m1226/before.json` (taken again on 2026-12-27, after the push and before the roll) with a fresh snapshot (`snapshot.py` beside it). Leave out the Apps deployed in between, and check that no other App has a new `releaseGeneration` or pod template hash. Then close the milestone.
 
 ## Risk
 
