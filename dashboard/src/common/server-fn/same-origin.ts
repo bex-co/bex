@@ -3,8 +3,9 @@
  * this dashboard rejects the cross-site request outright. Compare **hosts**,
  * not full origins: behind an ingress the server sees `http://…` while the
  * browser sends `https://…`, and `x-forwarded-host` is the host the browser
- * actually typed. No Origin at all (a scripted client) is not a browser CSRF
- * vector, but it is also not something to trust — deny.
+ * actually typed. A production build is served over https, so there the Origin
+ * must be `https:` too. No Origin at all (a scripted client) is not a browser
+ * CSRF vector, but it is also not something to trust — deny.
  *
  * Shared by every server-fn that mutates state from a same-origin request:
  * `hydra-consent.ts`'s decision POST is a plain `<form>` submit, which a
@@ -20,12 +21,15 @@
 export function isSameOrigin(request: Request, url: URL): boolean {
   const origin = request.headers.get("origin");
   if (!origin) return false;
-  let originHost: string;
+  let parsed: URL;
   try {
-    originHost = new URL(origin).host;
+    parsed = new URL(origin);
   } catch {
     return false;
   }
+  if (process.env.NODE_ENV === "production" && parsed.protocol !== "https:") {
+    return false;
+  }
   const forwarded = request.headers.get("x-forwarded-host");
-  return originHost === url.host || (!!forwarded && originHost === forwarded);
+  return parsed.host === url.host || (!!forwarded && parsed.host === forwarded);
 }

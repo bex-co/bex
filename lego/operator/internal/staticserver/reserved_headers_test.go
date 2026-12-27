@@ -20,6 +20,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"testing"
 )
 
@@ -92,8 +93,17 @@ func TestCrossTenantSetCookieRulesAreNotEmitted(t *testing.T) {
 	}
 }
 
-func TestEdgeOwnedHeaderRulesAreNotEmitted(t *testing.T) {
+// Page and error responses skip the same reserved and edge-owned names.
+func TestReservedAndEdgeOwnedHeaderRulesAreNotEmitted(t *testing.T) {
 	headers := []StaticHeader{
+		{Path: "/*", Name: "Content-Length", Value: "1"},
+		{Path: "/*", Name: "Transfer-Encoding", Value: "chunked"},
+		{Path: "/*", Name: "connection", Value: "close"},
+		{Path: "/*", Name: "Keep-Alive", Value: "timeout=5"},
+		{Path: "/*", Name: "Upgrade", Value: "h2c"},
+		{Path: "/*", Name: "TE", Value: "trailers"},
+		{Path: "/*", Name: "Trailer", Value: "Expires"},
+		{Path: "/*", Name: "Proxy-Connection", Value: "close"},
 		{Path: "/*", Name: "x-render-routing", Value: "suspend-by-user"},
 		{Path: "/*", Name: "CF-Cache-Status", Value: "HIT"},
 		{Path: "/*", Name: " cf-ray ", Value: "forged-ray"},
@@ -107,13 +117,8 @@ func TestEdgeOwnedHeaderRulesAreNotEmitted(t *testing.T) {
 	} {
 		hdr := make(http.Header)
 		apply(hdr, headers, "/page")
-		for _, blocked := range []string{"X-Render-Routing", "Cf-Cache-Status", "Cf-Ray", "Rndr-Id", "X-Render-Origin-Server"} {
-			if vals := hdr.Values(blocked); len(vals) != 0 {
-				t.Errorf("%s emitted edge-owned %s = %q", label, blocked, vals)
-			}
-		}
-		if got := hdr.Get("X-Kept"); got != "yes" {
-			t.Errorf("%s X-Kept = %q, want yes", label, got)
+		if want := (http.Header{"X-Kept": {"yes"}}); !reflect.DeepEqual(hdr, want) {
+			t.Errorf("%s emitted %v, want only %v", label, hdr, want)
 		}
 	}
 }

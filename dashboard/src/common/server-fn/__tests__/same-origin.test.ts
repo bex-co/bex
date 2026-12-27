@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { isSameOrigin } from "@/common/server-fn/same-origin";
 
 const url = new URL("http://10.0.0.5:3000/auth/consent");
@@ -13,6 +13,8 @@ function request(headers: Record<string, string>) {
 // it never makes a foreign Origin acceptable (w21/m410 t002, recorded as
 // accepted here).
 describe("isSameOrigin", () => {
+  afterEach(() => vi.unstubAllEnvs());
+
   it("accepts an Origin that names the request's own host", () => {
     expect(isSameOrigin(request({ origin: "http://10.0.0.5:3000" }), url)).toBe(
       true,
@@ -29,6 +31,25 @@ describe("isSameOrigin", () => {
         url,
       ),
     ).toBe(true);
+  });
+
+  it("requires an https Origin in production only", () => {
+    const from = (origin: string) =>
+      isSameOrigin(
+        request({ origin, "x-forwarded-host": "dashboard.bex.co" }),
+        url,
+      );
+
+    vi.stubEnv("NODE_ENV", "production");
+    expect(from("https://dashboard.bex.co")).toBe(true);
+    expect(from("http://dashboard.bex.co")).toBe(false);
+    expect(from("ftp://dashboard.bex.co")).toBe(false);
+    expect(isSameOrigin(request({ origin: "http://10.0.0.5:3000" }), url)).toBe(
+      false,
+    );
+
+    vi.stubEnv("NODE_ENV", "development");
+    expect(from("http://dashboard.bex.co")).toBe(true);
   });
 
   it("refuses a foreign Origin whatever host is forwarded", () => {

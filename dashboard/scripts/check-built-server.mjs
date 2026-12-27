@@ -185,6 +185,17 @@ test("no cache stores an answer of the server routes under /api", async () => {
   }
 });
 
+test("a server route takes a post from its own host's https page only", async () => {
+  const post = (scheme) =>
+    fetch(`${origin}/api/sessions`, {
+      method: "POST",
+      headers: { Origin: origin.replace("http:", scheme) },
+    });
+  assert.equal((await post("http:")).status, 403);
+  // Past the check, refused only for having no session.
+  assert.equal((await post("https:")).status, 401);
+});
+
 // Each document's scripts carry a nonce of its own, and its policy names it
 // (src/start.ts, server/plugins/security-headers-on-every-response.ts): the
 // policy runs no other inline script.

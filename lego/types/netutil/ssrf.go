@@ -23,6 +23,7 @@ import (
 	"net"
 	"net/netip"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 )
@@ -247,17 +248,24 @@ func isNumericIPv4Label(s string) bool {
 	return true
 }
 
+// metadataIPv6 are the cloud-metadata endpoints that sit in the IPv6 private
+// range (fc00::/7) instead of link-local: AWS's and Google Cloud's. They are
+// exact addresses because ClusterIPs come from the same range.
+var metadataIPv6 = []net.IP{net.ParseIP("fd00:ec2::254"), net.ParseIP("fd20:ce::254")}
+
 // UnsafeMetadataIP is the guard for an in-cluster client that MUST still reach
-// private ClusterIP services (the registry, Prometheus) but must never dial the
-// cloud-metadata endpoint (169.254.169.254). Unlike UnsafeOriginIP it permits
-// private (RFC1918/CGNAT) ranges, and it also permits loopback — the operator
-// pod's own localhost is not a meaningful SSRF target and blocking it would
-// break httptest-based clients. It blocks link-local (the metadata endpoint),
-// multicast, and unspecified addresses. Use it for the operator's shared
-// transport; use UnsafeOriginIP for tenant-facing fetches.
+// private ClusterIP services (the registry, Prometheus) but must never dial a
+// cloud-metadata endpoint (169.254.169.254, metadataIPv6). Unlike
+// UnsafeOriginIP it permits every other private (RFC1918/CGNAT/ULA) address,
+// and it also permits loopback — the operator pod's own localhost is not a
+// meaningful SSRF target and blocking it would break httptest-based clients.
+// It blocks link-local (the IPv4 metadata endpoint), multicast, and unspecified
+// addresses. Use it for the operator's shared transport; use UnsafeOriginIP for
+// tenant-facing fetches.
 func UnsafeMetadataIP(ip net.IP) bool {
 	return ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() ||
-		ip.IsMulticast() || ip.IsUnspecified()
+		ip.IsMulticast() || ip.IsUnspecified() ||
+		slices.ContainsFunc(metadataIPv6, ip.Equal)
 }
 
 // SafeDialContext returns a DialContext function suitable for

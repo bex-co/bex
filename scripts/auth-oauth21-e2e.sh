@@ -176,6 +176,9 @@ KRATOS_PUB=${KRATOS_PUBLIC_URL:-http://localhost:4433}
 KRATOS_ADM=${KRATOS_ADMIN_URL:-http://localhost:4434}
 HYDRA_ADM=${HYDRA_ADMIN_URL:-http://localhost:4445}
 DASH=http://localhost:$DASH_PORT
+# What a browser sends as Origin: production is https in front of an http
+# server, and a production build takes no other scheme.
+DASH_ORIGIN=https://localhost:$DASH_PORT
 RESOURCE="http://localhost:$API_PORT/mcp"
 # The registered agents' callback: https, so a remembered consent and the
 # operator-blessed client are answered headless (a loopback or private-use
@@ -664,7 +667,7 @@ consent_decide() { # decision jar [callback] -> final url on stdout (page.html m
   csrf="$(form_field csrf_token)"
   [ -n "$challenge" ] && [ -n "$csrf" ] || { echo "error: consent page carried no challenge/csrf form fields" >&2; return 1; }
   curl -s -o /dev/null -D "$TMP/decide.head" -c "$jar" -b "$jar" -X POST \
-    -H "Origin: $DASH" \
+    -H "Origin: $DASH_ORIGIN" \
     --data-urlencode "consent_challenge=$challenge" \
     --data-urlencode "csrf_token=$csrf" \
     --data-urlencode "decision=$decision" \
@@ -1257,7 +1260,7 @@ connected_scopes() { # client_id -> its scopes under Connected Agents, sorted ("
 }
 revoke_access() { # jar body: a revoke under Connected Agents, as the page posts it
   local status
-  status="$(curl -s -o "$TMP/revoke.out" -w '%{http_code}' -X POST -H "Origin: $DASH" -H 'Content-Type: application/json' \
+  status="$(curl -s -o "$TMP/revoke.out" -w '%{http_code}' -X POST -H "Origin: $DASH_ORIGIN" -H 'Content-Type: application/json' \
     -b "$1" -d "$2" "$DASH/api/connected-agents")"
   [ "$status" = "204" ] || { echo "error: revoking $2 returned $status: $(cat "$TMP/revoke.out")" >&2; return 1; }
 }
@@ -1678,7 +1681,7 @@ device_open() {
 # the page when it could not be paired.
 device_post() {
   local jar="$1" loc
-  curl -s -o /dev/null -D "$TMP/device.head" -c "$jar" -b "$jar" -X POST -H "Origin: $DASH" \
+  curl -s -o /dev/null -D "$TMP/device.head" -c "$jar" -b "$jar" -X POST -H "Origin: $DASH_ORIGIN" \
     --data-urlencode "user_code=$(form_field user_code)" \
     --data-urlencode "device_challenge=$(form_field device_challenge)" "$(form_url)"
   loc="$(grep -i '^location:' "$TMP/device.head" | tr -d '\r' | cut -d' ' -f2 | tail -1)"

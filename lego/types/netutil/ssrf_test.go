@@ -174,13 +174,13 @@ func TestUnsafeMetadataIP(t *testing.T) {
 	// blocked; loopback, private ClusterIP ranges, and public are all allowed —
 	// the operator's shared client must still reach Zot/Prometheus (private) and
 	// httptest servers (loopback).
-	blocked := []string{"169.254.169.254", "169.254.1.1", "fe80::1", "0.0.0.0"}
+	blocked := []string{"169.254.169.254", "169.254.1.1", "fe80::1", "0.0.0.0", "fd00:ec2::254", "fd20:ce::254"}
 	for _, raw := range blocked {
 		if ip := net.ParseIP(raw); ip == nil || !netutil.UnsafeMetadataIP(ip) {
 			t.Errorf("UnsafeMetadataIP(%s) = false; want true (must be blocked)", raw)
 		}
 	}
-	allowed := []string{"127.0.0.1", "::1", "10.0.0.1", "172.16.0.1", "192.168.1.1", "fc00::1", "8.8.8.8"}
+	allowed := []string{"127.0.0.1", "::1", "10.0.0.1", "172.16.0.1", "192.168.1.1", "fc00::1", "fd00:10:96::1", "fd00:ec2::253", "8.8.8.8"}
 	for _, raw := range allowed {
 		if ip := net.ParseIP(raw); ip == nil || netutil.UnsafeMetadataIP(ip) {
 			t.Errorf("UnsafeMetadataIP(%s) = true; want false (loopback/private/public must be allowed)", raw)

@@ -1660,15 +1660,20 @@ func matchHeaderPattern(pattern, reqPath string) bool {
 	return pattern == reqPath
 }
 
-// applyHeaders adds every custom header whose path pattern matches reqPath. Set
-// (not Add) so a repeated header name resolves to the last matching rule. A
-// reserved framing/hop-by-hop name or cross-tenant Set-Cookie (Domain
-// attribute) is skipped: the API refuses it, but a rule saved before that
-// check or a hand-applied CR must not abort responses or leak cookies across
+// refusedHeaderRule reports a rule no response carries: a reserved
+// framing/hop-by-hop name, an edge-owned name or a cross-tenant Set-Cookie
+// (Domain attribute). The API refuses it, but a rule saved before that check or
+// a hand-applied CR must not abort responses or leak cookies across
 // shared-hosting tenants (w4/204, w34-routine/090).
+func refusedHeaderRule(rule StaticHeader) bool {
+	return reservedStaticHeader(rule.Name) || edgeOwnedHeader(rule.Name) || crossTenantSetCookie(rule.Name, rule.Value)
+}
+
+// applyHeaders adds every custom header whose path pattern matches reqPath. Set
+// (not Add) so a repeated header name resolves to the last matching rule.
 func applyHeaders(h http.Header, headers []StaticHeader, reqPath string) {
 	for _, rule := range headers {
-		if reservedStaticHeader(rule.Name) || edgeOwnedHeader(rule.Name) || crossTenantSetCookie(rule.Name, rule.Value) {
+		if refusedHeaderRule(rule) {
 			continue
 		}
 		if matchHeaderPattern(rule.Path, reqPath) {
@@ -1677,22 +1682,13 @@ func applyHeaders(h http.Header, headers []StaticHeader, reqPath string) {
 	}
 }
 
-// errorBodyHeaderNames are hop/body metadata a custom rule must never rewrite
-// on an error path — http.Error owns Content-Type/Length, and clobbering them
-// would make the error body lie about what it is (w4/m101).
-var errorBodyHeaderNames = map[string]struct{}{
-	"Content-Type":      {},
-	"Content-Length":    {},
-	"Transfer-Encoding": {},
-}
-
-// applyErrorHeaders adds matching custom headers for a resolved-site error
-// response, skipping body-identity names and cross-tenant Set-Cookie rules.
-// Callers that need a platform Retry-After must set it after this helper (see
-// serveSiteBusy).
+// applyErrorHeaders is applyHeaders for a resolved site's error response. It
+// skips Content-Type too: http.Error owns it, and a custom one would make the
+// error body lie about what it is (w4/m101). Callers that need a platform
+// Retry-After must set it after this helper (see serveSiteBusy).
 func applyErrorHeaders(h http.Header, headers []StaticHeader, reqPath string) {
 	for _, rule := range headers {
-		if _, blocked := errorBodyHeaderNames[http.CanonicalHeaderKey(rule.Name)]; blocked || edgeOwnedHeader(rule.Name) || crossTenantSetCookie(rule.Name, rule.Value) {
+		if refusedHeaderRule(rule) || http.CanonicalHeaderKey(rule.Name) == "Content-Type" {
 			continue
 		}
 		if matchHeaderPattern(rule.Path, reqPath) {
