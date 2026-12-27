@@ -64,12 +64,37 @@ func TestListFilterOfRefusesWhatRESTRefuses(t *testing.T) {
 			schema + `"createdBefore"`},
 		{"two unparseable times", map[string]any{"createdBefore": "x", "updatedAfter": "y"}, core.SchemaDecodedTimes,
 			schema + `"createdBefore". Details: parsing time "x" as "2006-01-02T15:04:05Z07:00": cannot parse "x" as "2006" (and 1 other error)`},
-		{"an inverted window", map[string]any{"createdAfter": "2026-08-01T00:00:00Z", "createdBefore": "2026-07-01T00:00:00Z"},
-			core.SchemaDecodedTimes, "bad request: createdAfter must be before or equal to createdBefore"},
 	} {
-		_, err := ListFilterOf(tc.args, tc.times)
-		if err == nil || err.Error() != tc.want || !errors.Is(err, core.ErrBadRequest) {
-			t.Errorf("%s (%d): err = %v, want %q", tc.name, tc.times, err, tc.want)
+		for list, read := range map[string]func(map[string]any, core.ListTimes) (ListFilter, error){"ListFilterOf": ListFilterOf, "OrderedListFilterOf": OrderedListFilterOf} {
+			_, err := read(tc.args, tc.times)
+			if err == nil || err.Error() != tc.want || !errors.Is(err, core.ErrBadRequest) {
+				t.Errorf("%s of %s (%d): err = %v, want %q", list, tc.name, tc.times, err, tc.want)
+			}
+		}
+	}
+}
+
+// TestAnInvertedWindowIsRefusedOnlyByAnOrderedList: Render's lists split on
+// it (w6/m1173). The created pair answers first.
+func TestAnInvertedWindowIsRefusedOnlyByAnOrderedList(t *testing.T) {
+	const early, late = "2026-07-01T00:00:00Z", "2026-08-01T00:00:00Z"
+	for _, tc := range []struct {
+		args map[string]any
+		want string
+	}{
+		{map[string]any{"createdAfter": late, "createdBefore": early}, "createdBefore must be after createdAfter"},
+		{map[string]any{"updatedAfter": late, "updatedBefore": early}, "updatedBefore must be after updatedAfter"},
+		{map[string]any{"updatedAfter": late, "updatedBefore": early, "createdAfter": late, "createdBefore": early}, "createdBefore must be after createdAfter"},
+	} {
+		if _, err := OrderedListFilterOf(tc.args, core.FilterFieldTimes); !errors.Is(err, core.ErrBadRequest) || err.Error() != tc.want {
+			t.Errorf("OrderedListFilterOf(%v) = %v, want %q", tc.args, err, tc.want)
+		}
+		f, err := ListFilterOf(tc.args, core.FilterFieldTimes)
+		if err != nil {
+			t.Errorf("ListFilterOf(%v) = %v, want it taken", tc.args, err)
+		}
+		if f.KeepRFC3339("any", "2026-07-15T00:00:00Z", "2026-07-15T00:00:00Z") || f.KeepRFC3339("any", "", "") {
+			t.Errorf("ListFilterOf(%v) keeps a row", tc.args)
 		}
 	}
 }

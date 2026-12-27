@@ -106,8 +106,8 @@ func TestGroupsAreIsolatedBetweenWorkspaces(t *testing.T) {
 		t.Errorf("the first workspace reading the second's group = %d %s, want 404 %s", code, body, CodeSandboxGroupNotFound)
 	}
 	// Naming the workspace that holds it does not help a non-member.
-	if code, body := f.doAs(t, "id-b", http.MethodGet, "/v1/sandboxes?ownerId="+f.ws+"&sandboxGroupId="+secret.ID, ""); code != http.StatusForbidden {
-		t.Errorf("a non-member listing the owner's group by naming its workspace = %d %s, want 403", code, body)
+	if code, body := f.doAs(t, "id-b", http.MethodGet, "/v1/sandboxes?ownerId="+f.ws+"&sandboxGroupId="+secret.ID, ""); code != http.StatusNotFound || strings.Contains(body, secret.ID) {
+		t.Errorf("a non-member listing the owner's group by naming its workspace = %d %s, want 404", code, body)
 	}
 }
 

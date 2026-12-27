@@ -168,6 +168,7 @@ func TestRenderListsAnswerAnOwnerTheyCannotFindAsRendersDo(t *testing.T) {
 		{"webhooks", "", false, false},
 		{"environments", "projectId=" + prj, false, false},
 		{"notification-settings/overrides", "", false, false},
+		{"workflows", "", false, false},
 		{"logs/streams/resource", "", false, true},
 		{"projects", "", true, false},
 		{"blueprints", "", true, false},

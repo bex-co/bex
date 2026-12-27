@@ -946,7 +946,7 @@ func TestListDisksRESTJudgesTimeWindowsBeforeOwnersAndServices(t *testing.T) {
 		{"a foreign ownerId is one it cannot find", "/v1/disks?ownerId=tea-foreign", http.StatusNotFound},
 		{"a foreign ownerId beats a serviceId", "/v1/disks?ownerId=tea-foreign&serviceId=srv-web", http.StatusNotFound},
 		{"bad createdBefore beats a nonexistent serviceId", "/v1/disks?serviceId=srv-00000000000000000000&createdBefore=not-a-timestamp", http.StatusBadRequest},
-		{"a nonexistent serviceId", "/v1/disks?serviceId=srv-00000000000000000000", http.StatusNotFound},
+		{"a nonexistent serviceId has no disk", "/v1/disks?serviceId=srv-00000000000000000000", http.StatusOK},
 		{"authorized existing service still validates createdBefore", "/v1/disks?serviceId=srv-web&createdBefore=not-a-timestamp", http.StatusBadRequest},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

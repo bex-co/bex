@@ -2646,6 +2646,13 @@ func TestFilterDomainsComposesBothFilters(t *testing.T) {
 		{Name: "www.sub-verified.com", DomainType: "subdomain", VerificationStatus: "verified"},
 	}
 
+	// sent is a filter's one value, nil for a filter left out.
+	sent := func(value string) *string {
+		if value == "" {
+			return nil
+		}
+		return &value
+	}
 	cases := []struct {
 		status, dtype string
 		want          []string
@@ -2658,7 +2665,7 @@ func TestFilterDomainsComposesBothFilters(t *testing.T) {
 		{"unverified", "subdomain", []string{"www.sub-pending.com"}},
 	}
 	for _, c := range cases {
-		got, err := filterDomains(domains, domainFilter{VerificationStatus: c.status, DomainType: c.dtype})
+		got, err := filterDomains(domains, domainFilter{VerificationStatus: sent(c.status), DomainType: sent(c.dtype)})
 		if err != nil {
 			t.Fatalf("filterDomains(%q, %q): %v", c.status, c.dtype, err)
 		}
@@ -2676,7 +2683,7 @@ func TestFilterDomainsComposesBothFilters(t *testing.T) {
 	for _, bad := range []struct{ status, dtype string }{
 		{"unknown", ""}, {"VERIFIED", ""}, {"", "unknown"}, {"", "APEX"},
 	} {
-		if _, err := filterDomains(domains, domainFilter{VerificationStatus: bad.status, DomainType: bad.dtype}); !errors.Is(err, core.ErrBadRequest) {
+		if _, err := filterDomains(domains, domainFilter{VerificationStatus: sent(bad.status), DomainType: sent(bad.dtype)}); !errors.Is(err, core.ErrBadRequest) {
 			t.Errorf("filterDomains(%q, %q) = %v, want ErrBadRequest", bad.status, bad.dtype, err)
 		}
 	}

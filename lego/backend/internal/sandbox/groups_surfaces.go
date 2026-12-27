@@ -237,7 +237,7 @@ func (s *Service) groupQueryFields() graphql.Fields {
 				// limit's 400. The As seam keeps the sandbox.ListGroups
 				// audit verb the ListGroups call recorded.
 				ctx := gqlutil.OwnerScoped(p)
-				if err := s.AuthorizeAs(ctx, "sandbox.ListGroups", core.RelCanView); err != nil {
+				if err := s.authorizeList(ctx, "sandbox.ListGroups"); err != nil {
 					return nil, err
 				}
 				limit, err := validateSandboxPageLimit(gqlutil.IntPtr(p.Args, "limit"))
@@ -402,7 +402,7 @@ func (s *Service) registerGroupMCP(server *mcp.Server) {
 		InputSchema: mcputil.InputSchema[listGroupsArgs]()},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in listGroupsArgs) (*mcp.CallToolResult, listGroupsResult, error) {
 			// Authorize before judging the limit, like the sibling lists.
-			if err := s.AuthorizeAs(ctx, "sandbox.ListGroups", core.RelCanView); err != nil {
+			if err := s.authorizeList(ctx, "sandbox.ListGroups"); err != nil {
 				return nil, listGroupsResult{}, err
 			}
 			limit, err := validateSandboxPageLimit(in.Limit)

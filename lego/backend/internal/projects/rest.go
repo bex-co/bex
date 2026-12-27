@@ -124,11 +124,11 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 		// it cannot find, a blank one included, are 404 `not found: owners
 		// <ids>` (read live 2026-12-25, w6/421).
 		// The time filters are judged first, as Render's list judges them.
-		created, err := core.QueryTimeWindow(q, "createdBefore", "createdAfter")
+		created, err := core.QueryOrderedTimeWindow(q, "createdBefore", "createdAfter")
 		if err != nil {
 			return nil, err
 		}
-		updated, err := core.QueryTimeWindow(q, "updatedBefore", "updatedAfter")
+		updated, err := core.QueryOrderedTimeWindow(q, "updatedBefore", "updatedAfter")
 		if err != nil {
 			return nil, err
 		}

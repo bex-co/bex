@@ -1318,18 +1318,23 @@ func (s *Service) listDomainsFetched(ctx context.Context, app *appv1alpha1.App) 
 // domainFilter is Render's list-custom-domains filter set, each field by its
 // Render name. Every field is optional (empty ⇒ unfiltered).
 type domainFilter struct {
-	Names                          []string
-	VerificationStatus, DomainType string
-	// CreatedBefore and CreatedAfter are nil when omitted; "" is a refusal.
-	CreatedBefore, CreatedAfter *string
+	// Names holds the filter's pieces as sent: a blank or padded one is a name
+	// no domain has.
+	Names []string
+	// The others are nil when omitted; "" is a refusal.
+	VerificationStatus, DomainType, CreatedBefore, CreatedAfter *string
 }
 
 // filterDomains applies Render's custom-domain list filters: exact names (any
 // of), verificationStatus, domainType and the exclusive createdBefore/
-// createdAfter window. An unrecognized enum or a malformed timestamp is a named
-// core.ErrBadRequest. REST, GraphQL, and MCP all route through here so the
-// accepted vocabulary, its 400 and the rows it keeps cannot drift between the
-// three surfaces.
+// createdAfter window. A value outside a filter's two and a time that does not
+// parse are refused in Render's words, in its order (read live 2026-12-27,
+// w6/m1173). REST, GraphQL, and MCP all route through here so the accepted
+// vocabulary, its 400 and the rows it keeps cannot drift between the three
+// surfaces.
+//
+// Render's own list answers 400 `invalid query string` to every createdBefore
+// and createdAfter that parses. bex keeps the window its document declares.
 func filterDomains(domains []DomainView, f domainFilter) ([]DomainView, error) {
 	// Render's filter parser judges the window first, in its words
 	// (core.FilterFieldTimes, w6/417).
@@ -1340,24 +1345,29 @@ func filterDomains(domains []DomainView, f domainFilter) ([]DomainView, error) {
 	// Render's public API calls the pre-verification value "unverified" — the
 	// wire spelling bex now emits. Keep bex's established "pending" as an
 	// additive alias so older bex clients keep filtering.
-	verificationStatus := f.VerificationStatus
-	if verificationStatus == "pending" {
-		verificationStatus = "unverified"
+	status := onePiece(f.VerificationStatus)
+	if slices.Equal(status, []string{"pending"}) {
+		status = []string{"unverified"}
 	}
-	status, err := core.ParseEnum("verificationStatus", verificationStatus, "verified", "unverified")
-	if err != nil {
+	dtype := onePiece(f.DomainType)
+	if err := resourcemeta.CustomDomainListTypeError(dtype); err != nil {
 		return nil, err
 	}
-	dtype, err := core.ParseEnum("domainType", f.DomainType, "apex", "subdomain")
-	if err != nil {
+	if err := resourcemeta.CustomDomainListStatusError(status); err != nil {
 		return nil, err
 	}
 	return core.Filter(domains, func(d DomainView) bool {
-		return (status == "" || d.VerificationStatus == status) &&
-			(dtype == "" || d.DomainType == dtype) &&
-			(len(f.Names) == 0 || slices.Contains(f.Names, d.Name)) &&
-			created.Contains(d.CreatedAt)
+		return matchesAny(status, d.VerificationStatus) && matchesAny(dtype, d.DomainType) &&
+			matchesAny(f.Names, d.Name) && created.Contains(d.CreatedAt)
 	}), nil
+}
+
+// onePiece is an optional single value as a list filter's pieces.
+func onePiece(value *string) []string {
+	if value == nil {
+		return nil
+	}
+	return []string{*value}
 }
 
 // domainHost resolves a custom-domain reference, Render's

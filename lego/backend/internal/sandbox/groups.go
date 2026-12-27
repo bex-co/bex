@@ -397,7 +397,7 @@ func (s *Service) groupLimitReached() error {
 // at most limit after the cursor (Render's default of 20 when limit is zero),
 // and the cursor of the next page (empty on the last).
 func (s *Service) ListGroups(ctx context.Context, after string, limit int) ([]Group, string, error) {
-	if err := s.Authorize(ctx, core.RelCanView); err != nil {
+	if err := s.authorizeList(ctx, "sandbox.ListGroups"); err != nil {
 		return nil, "", err
 	}
 	return s.listGroupsFetched(ctx, after, limit)

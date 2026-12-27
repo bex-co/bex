@@ -17,19 +17,25 @@ limitations under the License.
 package envgroups
 
 import (
-	"errors"
 	"net/url"
 	"testing"
+	"time"
 
-	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/store"
 )
 
-func TestEnvGroupListFilterRefusesAnInvertedWindow(t *testing.T) {
+// TestEnvGroupListFilterKeepsNoneInAnInvertedWindow: Render lists no group for
+// a window that ends before it starts, and refuses none (w6/m1173).
+func TestEnvGroupListFilterKeepsNoneInAnInvertedWindow(t *testing.T) {
+	at := time.Date(2026, 7, 1, 0, 30, 0, 0, time.UTC)
 	for _, name := range []string{"created", "updated"} {
 		u, _ := url.Parse("/v1/env-groups?" + name + "Before=2026-07-01T00:00:00Z&" + name + "After=2026-07-01T01:00:00Z")
-		_, err := envGroupListFilter(u)
-		if !errors.Is(err, core.ErrBadRequest) || err.Error() != "bad request: "+name+"After must be before or equal to "+name+"Before" {
-			t.Errorf("%s inverted = %v", name, err)
+		filter, err := envGroupListFilter(u)
+		if err != nil {
+			t.Fatalf("%s inverted = %v, want it taken", name, err)
+		}
+		if matchesEnvGroupFilter(store.EnvGroup{CreatedAt: at, UpdatedAt: at}, filter) {
+			t.Errorf("%s inverted keeps a group", name)
 		}
 	}
 	u, _ := url.Parse("/v1/env-groups?createdBefore=2026-07-01T00:00:00Z&createdAfter=2026-07-01T00:00:00Z")

@@ -22,7 +22,7 @@ Blocked on the user's leave for a worker to send write requests to Render, `/unb
 
 B is enough for this milestone: every request goes to an id that exists nowhere.
 
-[w6/m1173](../../../w6/m1173/README.md) edits `render_openapi.go` and the same ADR018 section for the reads. It names writes out of scope, so expect a rebase, not a clash.
+[w6/m1173](../../../w6/done/m1173/README.md) edits `render_openapi.go` and the same ADR018 section for the reads. It names writes out of scope, so expect a rebase, not a clash.
 
 ## Definition of done
 

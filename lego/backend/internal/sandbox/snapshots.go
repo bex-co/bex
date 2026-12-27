@@ -628,11 +628,18 @@ func (s *Service) snapshotGroup(ctx context.Context, groupID, rel string) (conte
 // for a list adapter that authorizes before judging its arguments: the verb
 // the ListSnapshots call recorded (sandbox.ListSnapshots), not the closure.
 func (s *Service) snapshotGroupAs(ctx context.Context, groupID, rel, verb string) (context.Context, store.SandboxGroup, error) {
+	named := core.NamedWorkspace(ctx)
 	ctx, err := s.scopeGroup(ctx, groupID)
 	if err != nil {
 		return ctx, store.SandboxGroup{}, err
 	}
-	err = s.AuthorizeAs(ctx, verb, rel)
+	// A read naming a workspace the caller cannot see reads like a group that
+	// is not there, whose refusal repeats a well-formed id alone (loadGroup).
+	notFound := validateGroupID(groupID)
+	if notFound == nil {
+		notFound = core.SandboxGroupNotFound(groupID)
+	}
+	err = s.authorizeNamed(ctx, named, verb, rel, notFound)
 	if err != nil {
 		return ctx, store.SandboxGroup{}, err
 	}

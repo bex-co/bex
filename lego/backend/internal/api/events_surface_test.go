@@ -59,6 +59,10 @@ type fakeEventStore struct {
 func (f *fakeEventStore) ListServiceEvents(_ context.Context, appID, _ string, fil store.ServiceEventFilter) ([]store.ServiceEventRow, error) {
 	f.gotApp, f.gotFil = appID, fil
 	out := f.rows
+	// No row is at or after a start that follows the end.
+	if !fil.Since.IsZero() && !fil.Until.IsZero() && fil.Since.After(fil.Until) {
+		return nil, nil
+	}
 	if fil.Limit > 0 && len(out) > fil.Limit {
 		out = out[:fil.Limit]
 	}

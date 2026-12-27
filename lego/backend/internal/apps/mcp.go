@@ -983,8 +983,8 @@ type listCustomDomainsArgs struct {
 	Cursor             string   `json:"cursor,omitempty" jsonschema:"resume after this cursor; omit for the first page"`
 	Limit              *int     `json:"limit,omitempty" jsonschema:"page size, 1-100 (default 20)"`
 	Name               []string `json:"name,omitempty" jsonschema:"only custom domains with these exact names"`
-	VerificationStatus string   `json:"verificationStatus,omitempty" jsonschema:"filter by DNS verification status: unverified (traffic record not pointing here yet) or verified"`
-	DomainType         string   `json:"domainType,omitempty" jsonschema:"filter by domain type: apex or subdomain"`
+	VerificationStatus *string  `json:"verificationStatus,omitempty" jsonschema:"filter by DNS verification status: unverified (traffic record not pointing here yet) or verified"`
+	DomainType         *string  `json:"domainType,omitempty" jsonschema:"filter by domain type: apex or subdomain"`
 	CreatedBefore      *string  `json:"createdBefore,omitempty" jsonschema:"RFC3339; only custom domains created before this time"`
 	CreatedAfter       *string  `json:"createdAfter,omitempty" jsonschema:"RFC3339; only custom domains created after this time"`
 }

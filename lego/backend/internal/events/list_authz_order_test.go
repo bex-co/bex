@@ -184,7 +184,6 @@ func TestServiceEventsAuthorizeBeforeJudgingArguments(t *testing.T) {
 		{"startTime=yesterday", `, startTime: "yesterday"`, "invalid filter parameter: could not parse input yesterday for field startTime"},
 		{"type=not_a_type", `, type: "not_a_type"`, "event type is invalid"},
 		{"limit=-1", `, limit: -1`, "bad request: "},
-		{"startTime=2026-07-10T00:00:00Z&endTime=2026-07-01T00:00:00Z", `, startTime: "2026-07-10T00:00:00Z", endTime: "2026-07-01T00:00:00Z"`, "bad request: "},
 	} {
 		if code := drive("mallory", "/v1/services/web/events?"+bad.query); code != http.StatusForbidden && code != http.StatusNotFound {
 			t.Errorf("denied GET events?%s = %d, want 403 or 404", bad.query, code)

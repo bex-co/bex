@@ -495,10 +495,21 @@ func FilterOf(startTime, endTime *string, direction, cursor string, limit int) (
 		return Filter{}, err
 	}
 	f := Filter{Direction: direction, Cursor: cursor, Limit: limit, Since: bounds[0], Until: bounds[1]}
-	if err := core.ValidateInclusiveQueryRange(f.Since, f.Until); err != nil {
+	if err := checkWindow(f.Since, f.Until); err != nil {
 		return Filter{}, err
 	}
 	return f, nil
+}
+
+// checkWindow refuses a window that ends before it starts as Render's two
+// audit log lists do, in their sentence, both times to the second in the
+// offset they were sent in (read live 2026-12-27, w6/m1173). Equal bounds
+// pass.
+func checkWindow(since, until time.Time) error {
+	if since.IsZero() || until.IsZero() || !until.Before(since) {
+		return nil
+	}
+	return core.BadRequestSentence("end time (" + until.Format(time.RFC3339) + ") cannot be before start time (" + since.Format(time.RFC3339) + ")")
 }
 
 // List returns ownerID's audit trail — newest-first unless

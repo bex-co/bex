@@ -71,8 +71,7 @@ func (a answer) String() string {
 type filterCase struct {
 	name   string
 	params [][2]string
-	// refused is whether the contract (Render's, or ADR006's rule for an
-	// inverted window) refuses the input, so a case every
+	// refused is whether the contract refuses the input, so a case every
 	// surface accepts alike still fails: `limit 101` is a limit the logs
 	// list admits (1 to 1000) and a cursor REST cannot judge without a page.
 	refused bool
@@ -548,7 +547,8 @@ func restFilterParams(t *testing.T, opID string) map[string]bool {
 
 // filterCases is every invalid input the census sends a twin whose REST
 // operation declares the parameters involved.
-func filterCases(op string, declared map[string]bool) []filterCase {
+func filterCases(t *testing.T, op string, declared map[string]bool) []filterCase {
+	t.Helper()
 	var cases []filterCase
 	names := make([]string, 0, len(declared))
 	for name := range declared {
@@ -570,9 +570,11 @@ func filterCases(op string, declared map[string]bool) []filterCase {
 				filterCase{"cursor unknown", [][2]string{{"cursor", "zzz"}}, true},
 				filterCase{"cursor another kind", [][2]string{{"cursor", ids.New(ids.Invite)}}, true})
 		case declared[name]:
-			// Render's /services drops a type it does not know (w6/401).
-			refused := op+" | "+name != "list-services | type"
-			cases = append(cases, filterCase{name + " unknown value", [][2]string{{name, "not_a_value"}}, refused})
+			// Render's /services and routes list drop a type they do not know
+			// (w6/401, w6/m1173), and its registry credentials list one no
+			// credential has (w6/m1173).
+			taken := []string{"list-services | type", "list-routes | type", "list-registry-credentials | type"}
+			cases = append(cases, filterCase{name + " unknown value", [][2]string{{name, "not_a_value"}}, !slices.Contains(taken, op+" | "+name)})
 		}
 	}
 	if _, ok := declared["limit"]; ok {
@@ -582,16 +584,11 @@ func filterCases(op string, declared map[string]bool) []filterCase {
 			filterCase{"limit 0", [][2]string{{"limit", "0"}}, !renderZeroLimits[op].taken()},
 			filterCase{"limit 101", [][2]string{{"limit", "101"}}, op != "list-logs" && op != "list-logs-values"})
 	}
-	const early, late = "2026-07-01T00:00:00Z", "2026-07-10T00:00:00Z"
-	for _, pair := range [][2]string{
-		{"createdAfter", "createdBefore"}, {"updatedAfter", "updatedBefore"}, {"startedAfter", "startedBefore"},
-		{"finishedAfter", "finishedBefore"}, {"sentAfter", "sentBefore"}, {"startTime", "endTime"},
-	} {
-		if _, ok := declared[pair[0]]; ok {
-			if _, ok := declared[pair[1]]; ok {
-				cases = append(cases, filterCase{pair[0] + " after " + pair[1], [][2]string{{pair[0], late}, {pair[1], early}}, true})
-			}
-		}
+	for _, pair := range windowPairs(t, op) {
+		// The lists split on an inverted window (renderListWindows), and the
+		// log reads refuse one.
+		refused := renderLogReads[op] || renderListWindows[op].refusal != nil
+		cases = append(cases, filterCase{pair[0] + " after " + pair[1], [][2]string{{pair[0], windowLate}, {pair[1], windowEarly}}, refused})
 	}
 	return cases
 }
@@ -789,7 +786,7 @@ func TestListFiltersMeanTheSameOnEverySurface(t *testing.T) {
 	reachedBy, askedOf := map[string]map[string]bool{}, map[string]map[string]bool{}
 	for _, op := range slices.Sorted(maps.Keys(listTwins)) {
 		tw := env.twin(op)
-		cases := filterCases(op, restFilterParams(t, op))
+		cases := filterCases(t, op, restFilterParams(t, op))
 		if len(cases) == 0 {
 			t.Errorf("%s: the pinned operation declares no filter the census can send", op)
 		}

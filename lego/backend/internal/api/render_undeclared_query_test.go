@@ -24,8 +24,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-
-	"github.com/bex-co/bex/lego/backend/internal/core"
 )
 
 // w6/335: how Render's live API answered `?foo=bar` on each GET, in a
@@ -263,7 +261,7 @@ func TestEveryServedRenderOperationHasAnUndeclaredQueryAnswer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	mux := NewServer(&core.Base{}, Deps{}).restHandler()
+	mux := fullyWiredServer().restHandler()
 	for path, item := range contract.document.Paths.Map() {
 		for method, operation := range item.Operations() {
 			target := "/v1" + renderPathParameter.ReplaceAllString(path, "fixture")

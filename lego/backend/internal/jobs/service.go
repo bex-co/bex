@@ -750,26 +750,19 @@ func FilterFromStrings(statuses []string, createdBefore, createdAfter, startedBe
 	if i := slices.IndexFunc(statuses, func(s string) bool { return !StatusValid(s) }); i >= 0 {
 		return ListFilter{}, errUnknownJobStatus(statuses[i])
 	}
-	f := ListFilter{Statuses: core.ListValues(statuses), Cursor: cursor, Limit: limit,
+	// A window that ends before it starts holds no job, and Render lists none
+	// for it (read live 2026-12-25 and 2026-12-27, w6/m1173).
+	return ListFilter{Statuses: core.ListValues(statuses), Cursor: cursor, Limit: limit,
 		CreatedBefore: times[0], CreatedAfter: times[1], StartedBefore: times[2], StartedAfter: times[3],
-		FinishedBefore: times[4], FinishedAfter: times[5]}
-	for _, w := range []struct {
-		name          string
-		before, after time.Time
-	}{{"created", f.CreatedBefore, f.CreatedAfter}, {"started", f.StartedBefore, f.StartedAfter}, {"finished", f.FinishedBefore, f.FinishedAfter}} {
-		if err := (core.TimeWindow{Before: w.before, After: w.after}).Validate(w.name+"Before", w.name+"After"); err != nil {
-			return ListFilter{}, err
-		}
-	}
-	return f, nil
+		FinishedBefore: times[4], FinishedAfter: times[5]}, nil
 }
 
 // errUnknownJobStatus is Render's refusal of a job status it does not know,
 // one in another case (`Running`), a blank piece and a padded one included
 // (read live 2026-12-25, w6/422): 400 `invalid job status: <v>`, the first
-// such status named, after the limit and before a zero limit's rows and an
-// inverted window. It repeats the status only when it is made of an id's
-// characters (core.IDCharacters, ADR006), where Render repeats it as sent.
+// such status named, after the limit and before a zero limit's rows. It
+// repeats the status only when it is made of an id's characters
+// (core.IDCharacters, ADR006), where Render repeats it as sent.
 func errUnknownJobStatus(status string) error {
 	return core.BadRequestSentence("invalid job status" + core.RepeatedID(": ", status))
 }

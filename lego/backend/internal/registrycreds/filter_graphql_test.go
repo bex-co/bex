@@ -46,6 +46,7 @@ func TestFilterCredentialViewsIsRESTsList(t *testing.T) {
 		"no filter":       {map[string]any{}, []string{"rgc-1", "rgc-2", "rgc-3"}},
 		"a name":          {map[string]any{"name": []any{"b"}}, []string{"rgc-2"}},
 		"a username":      {map[string]any{"username": []any{"u2"}}, []string{"rgc-2", "rgc-3"}},
+		"an unknown type": {map[string]any{"type": []any{"nowhere"}}, nil},
 		"a window":        {map[string]any{"createdAfter": "2026-07-05T00:00:00Z", "createdBefore": "2026-07-10T00:00:00Z"}, []string{"rgc-2"}},
 		"a page of one":   {map[string]any{"limit": 1}, []string{"rgc-1"}},
 		"the next page":   {map[string]any{"limit": 1, "cursor": "rgc-1"}, []string{"rgc-2"}},
@@ -59,9 +60,8 @@ func TestFilterCredentialViewsIsRESTsList(t *testing.T) {
 		}
 	}
 	for name, args := range map[string]map[string]any{
-		"an unknown registry type": {"type": []any{"nowhere"}},
-		"a bad time":               {"updatedAfter": "x"},
-		"a negative limit":         {"limit": -1},
+		"a bad time":       {"updatedAfter": "x"},
+		"a negative limit": {"limit": -1},
 	} {
 		if _, err := filterCredentialViews(args, views); err == nil {
 			t.Errorf("%s: no refusal", name)

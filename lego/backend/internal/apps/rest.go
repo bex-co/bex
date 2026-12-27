@@ -1836,8 +1836,8 @@ func (s *Service) registerDomainRoutes(mux *http.ServeMux) {
 		}
 		q := r.URL.Query()
 		domains, err = filterDomains(domains, domainFilter{
-			Names:              core.QueryList(q, "name"),
-			VerificationStatus: q.Get("verificationStatus"), DomainType: q.Get("domainType"),
+			Names:              core.ListedValues(q, "name"),
+			VerificationStatus: core.QueryArg(q, "verificationStatus"), DomainType: core.QueryArg(q, "domainType"),
 			CreatedBefore: core.QueryArg(q, "createdBefore"), CreatedAfter: core.QueryArg(q, "createdAfter"),
 		})
 		if err != nil {
@@ -1950,7 +1950,12 @@ func (s *Service) registerDomainRoutes(mux *http.ServeMux) {
 			return nil, err
 		}
 		q := r.URL.Query()
-		types, sources, destinations := core.QueryList(q, "type"), core.QueryList(q, "source"), core.QueryList(q, "destination")
+		// A blank or padded source or destination is one no route has, and one
+		// type outside the two drops the filter (read live 2026-12-27, w6/m1173).
+		types, sources, destinations := core.ListedValues(q, "type"), core.ListedValues(q, "source"), core.ListedValues(q, "destination")
+		if slices.ContainsFunc(types, func(t string) bool { return !slices.Contains(routeTypes, t) }) {
+			types = nil
+		}
 		routes := core.Filter(toRenderRouteObjects(serviceID, views), func(rt renderRoute) bool {
 			return matchesAny(types, rt.Type) && matchesAny(sources, rt.Source) && matchesAny(destinations, rt.Destination)
 		})
@@ -1984,7 +1989,10 @@ func (s *Service) registerDomainRoutes(mux *http.ServeMux) {
 			return nil, err
 		}
 		q := r.URL.Query()
-		paths, names, values := core.QueryList(q, "path"), core.QueryList(q, "name"), core.QueryList(q, "value")
+		// Render's list listed nothing for a blank or unknown value of each, on
+		// a service with no header (read live 2026-12-27, w6/m1173): a blank
+		// one is read as a route's is.
+		paths, names, values := core.ListedValues(q, "path"), core.ListedValues(q, "name"), core.ListedValues(q, "value")
 		headers := core.Filter(toRenderHeaderObjects(serviceID, views), func(h renderHeader) bool {
 			return matchesAny(paths, h.Path) && matchesAnyFold(names, h.Name) && matchesAny(values, h.Value)
 		})
@@ -2391,20 +2399,11 @@ func (s *Service) registerNotificationOverrideRoutes(mux *http.ServeMux) {
 		if err != nil {
 			return nil, err
 		}
-		// Render's serviceId filter is an ARRAY parameter (style: form), so it
-		// repeats rather than taking a comma list.
-		if wanted := q["serviceId"]; len(wanted) > 0 {
-			keep := make(map[string]struct{}, len(wanted))
-			for _, id := range wanted {
-				keep[id] = struct{}{}
-			}
-			filtered := apps[:0:0]
-			for _, app := range apps {
-				if _, ok := keep[app.ID]; ok {
-					filtered = append(filtered, app)
-				}
-			}
-			apps = filtered
+		// Render takes any serviceId here (read live 2026-12-27, w6/m1173, on an
+		// account with no override to list), split at commas and a blank one
+		// dropped, as its ownerId beside it is (w6/421).
+		if services := core.QueryList(q, "serviceId"); len(services) > 0 {
+			apps = core.Filter(apps, func(a AppView) bool { return slices.Contains(services, a.ID) })
 		}
 		after, limit := core.ZeroEveryRow.PageParams(q)
 		apps = core.StablePage(apps, after, limit, true,

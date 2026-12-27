@@ -997,7 +997,9 @@ func (s *Service) CurrentUser(ctx context.Context) (UserView, error) {
 
 // OwnerFilter narrows ListOwners (GET /v1/owners): Names/Emails are OR'd within
 // each field, AND'd across fields (Render's docs: "one of the provided names" /
-// "one of the provided email addresses"). Both empty => no filtering.
+// "one of the provided email addresses"). Both empty => no filtering. Each
+// value is matched as sent, so a blank one names no workspace, as on Render
+// (read live 2026-12-27, w6/m1173).
 type OwnerFilter struct {
 	Names  []string
 	Emails []string
@@ -1035,7 +1037,10 @@ func (s *Service) ListOwners(ctx context.Context, f OwnerFilter) ([]OwnerView, e
 		}
 	}
 	matched := slices.DeleteFunc(ws, func(w WorkspaceView) bool {
-		return len(f.Emails) > 0 && !slices.Contains(f.Emails, emails[w.ID])
+		// A blank value must not match the workspaces whose email the caller
+		// cannot read.
+		email := emails[w.ID]
+		return len(f.Emails) > 0 && (email == "" || !slices.Contains(f.Emails, email))
 	})
 	if matched, err = s.withIPAllowLists(ctx, matched); err != nil {
 		return nil, err

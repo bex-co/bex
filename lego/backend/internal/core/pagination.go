@@ -335,10 +335,11 @@ func ParseTimeArg(field string, value *string) (time.Time, error) {
 	return ParseTime(field, *value)
 }
 
-// ParseTimeWindowArg parses the optional startTime/endTime RFC3339 bounds the
-// log-query surfaces share (REST `?startTime=&endTime=`, GraphQL, and MCP) —
-// one parser so the surfaces cannot drift on the accepted format or the
-// non-echoing bad-request error naming the offending field. Each bound is
+// ParseTimeWindowArg parses the optional startTime/endTime RFC3339 bounds
+// bex's own datastore log and metric reads share (REST
+// `?startTime=&endTime=`, GraphQL, and MCP) — one parser so the surfaces
+// cannot drift on the accepted format or the non-echoing bad-request error
+// naming the offending field. Render's log reads take ListTimes. Each bound is
 // omitted (nil, an open bound) or present and valid (ParseTimeArg).
 func ParseTimeWindowArg(startTime, endTime *string) (since, end time.Time, err error) {
 	if since, err = ParseTimeArg("startTime", startTime); err != nil {
@@ -414,11 +415,12 @@ const (
 	// SchemaDecodedTimes is Render's schema decoder, which answers an
 	// undeclared parameter `could not parse filter parameters: schema:
 	// invalid path "<p>"` (Postgres, Key Value, disks, environments, a
-	// webhook's events, the audit logs): it reads the last comma piece of the
-	// last value (LastListedPiece), a blank one included, refuses one that
-	// does not parse with `could not parse filter parameters: schema: error
-	// converting value for "<f>". Details: <Go's parse error>`, and counts the
-	// other refusals of its pass (SchemaOtherErrors).
+	// webhook's events, the audit logs, the three log reads): it reads the
+	// last comma piece of the last value (LastListedPiece), a blank one
+	// included, refuses one that does not parse with `could not parse filter
+	// parameters: schema: error converting value for "<f>". Details: <Go's
+	// parse error>`, and counts the other refusals of its pass
+	// (SchemaOtherErrors).
 	SchemaDecodedTimes
 )
 
@@ -467,15 +469,14 @@ func (lt ListTimes) ParseArgs(fields []string, values []*string) ([]time.Time, e
 	return parsed, nil
 }
 
-// ParseWindowArgs is ParseArgs for one before/after pair, which it also
-// refuses when after lies after before (TimeWindow.Validate).
+// ParseWindowArgs is ParseArgs for one before/after pair. An inverted one
+// holds nothing (TimeWindow).
 func (lt ListTimes) ParseWindowArgs(beforeKey string, before *string, afterKey string, after *string) (TimeWindow, error) {
 	parsed, err := lt.ParseArgs([]string{beforeKey, afterKey}, []*string{before, after})
 	if err != nil {
 		return TimeWindow{}, err
 	}
-	w := TimeWindow{Before: parsed[0], After: parsed[1]}
-	return w, w.Validate(beforeKey, afterKey)
+	return TimeWindow{Before: parsed[0], After: parsed[1]}, nil
 }
 
 // LastListedPiece is the value Render's schema decoder reads of a query
@@ -581,17 +582,21 @@ func CapQueryStart(maxHours int, now, start, end time.Time) time.Time {
 // reads refuse [t, t] before it in their own sentence (logs.checkRenderWindow,
 // w6/328). Only an inverted range is refused.
 func ValidateInclusiveQueryRange(start, end time.Time) error {
-	return ValidateBoundOrder("startTime", start, "endTime", end)
+	if !start.IsZero() && !end.IsZero() && start.After(end) {
+		return fmt.Errorf("%w: startTime must be before or equal to endTime", ErrBadRequest)
+	}
+	return nil
 }
 
-// ValidateBoundOrder is the one refusal for a window whose lower bound lies
-// after its upper bound: a 400 naming both parameters, "<lowerKey> must be
-// before or equal to <upperKey>". A pair that is equal, or has an open (zero)
-// end, is valid. Every list that takes a bound pair answers through it
-// (w2/m1008, w2/m1011).
+// ValidateBoundOrder is the refusal of a window whose lower bound lies after
+// its upper bound, on a list that refuses one: Render's `<upperKey> must be
+// after <lowerKey>`, which its project, environment, disk, Postgres and Key
+// Value lists answer (read live 2026-12-27, w6/m1173). A pair that is equal,
+// which those lists take too, or has an open (zero) end, is valid. Render's
+// other lists list nothing for an inverted window (QueryTimeWindow).
 func ValidateBoundOrder(lowerKey string, lower time.Time, upperKey string, upper time.Time) error {
 	if !lower.IsZero() && !upper.IsZero() && lower.After(upper) {
-		return fmt.Errorf("%w: %s must be before or equal to %s", ErrBadRequest, lowerKey, upperKey)
+		return BadRequestSentence(upperKey + " must be after " + lowerKey)
 	}
 	return nil
 }
@@ -603,11 +608,21 @@ func (w TimeWindow) Validate(beforeKey, afterKey string) error {
 }
 
 // TimeWindow is one Render `<field>Before`/`<field>After` list-filter range.
-// The zero value admits everything.
+// The zero value admits everything, and one whose After is not before its
+// Before admits nothing (holdsNothing).
 type TimeWindow struct{ Before, After time.Time }
 
+// holdsNothing reports a window no instant lies in: an inverted one, and an
+// equal one, since both ends are exclusive.
+func (w TimeWindow) holdsNothing() bool {
+	return !w.Before.IsZero() && !w.After.IsZero() && !w.After.Before(w.Before)
+}
+
 // QueryTimeWindow parses one before/after RFC3339 pair — Render's
-// createdBefore/createdAfter shape — with QueryTime's named bad request, and refuses After later than Before.
+// createdBefore/createdAfter shape — with QueryTime's named bad request. An
+// inverted pair lists nothing, as on Render's service, env group, registry
+// credential and build source lists (read live 2026-12-27, w6/m1173); the
+// lists that refuse one read it with QueryOrderedTimeWindow.
 func QueryTimeWindow(q url.Values, beforeKey, afterKey string) (TimeWindow, error) {
 	before, err := QueryTime(q, beforeKey)
 	if err != nil {
@@ -617,7 +632,16 @@ func QueryTimeWindow(q url.Values, beforeKey, afterKey string) (TimeWindow, erro
 	if err != nil {
 		return TimeWindow{}, err
 	}
-	w := TimeWindow{Before: before, After: after}
+	return TimeWindow{Before: before, After: after}, nil
+}
+
+// QueryOrderedTimeWindow is QueryTimeWindow for a list that refuses an After
+// later than Before (ValidateBoundOrder).
+func QueryOrderedTimeWindow(q url.Values, beforeKey, afterKey string) (TimeWindow, error) {
+	w, err := QueryTimeWindow(q, beforeKey, afterKey)
+	if err != nil {
+		return TimeWindow{}, err
+	}
 	return w, w.Validate(beforeKey, afterKey)
 }
 
@@ -625,9 +649,13 @@ func QueryTimeWindow(q url.Values, beforeKey, afterKey string) (TimeWindow, erro
 // (exclusive on both ends, matching Render). A timestamp this cannot place —
 // empty on records pre-dating timestamp stamping, or unparseable — is admitted
 // rather than silently dropped: omitted data does not imply exclusion (w2/m51).
+// A window that holds nothing drops it all the same.
 func (w TimeWindow) Contains(raw string) bool {
 	if w.Before.IsZero() && w.After.IsZero() {
 		return true
+	}
+	if w.holdsNothing() {
+		return false
 	}
 	value, err := time.Parse(time.RFC3339, raw)
 	if err != nil {

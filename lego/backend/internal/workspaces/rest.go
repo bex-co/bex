@@ -40,7 +40,7 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 	})
 	mux.HandleFunc("GET /v1/owners", func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
-		owners, err := s.ListOwners(r.Context(), OwnerFilter{Names: q["name"], Emails: q["email"]})
+		owners, err := s.ListOwners(r.Context(), OwnerFilter{Names: core.ListedValues(q, "name"), Emails: core.ListedValues(q, "email")})
 		if err != nil {
 			core.WriteErr(w, err)
 			return

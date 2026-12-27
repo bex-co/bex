@@ -2189,8 +2189,8 @@ func (s *Service) withNames(ctx context.Context, workspace string, boxes []Sandb
 // listFiltered is List narrowed by Render's status filter, newest first — the
 // one helper the REST, GraphQL and MCP list adapters share, so all three apply
 // the same default, order and refusals. Authorization runs before filter
-// validation so unauthorized callers receive 403 instead of a 400 naming a
-// bad filter.
+// validation so unauthorized callers read the authorization's refusal instead
+// of a 400 naming a bad filter.
 func (s *Service) listFiltered(ctx context.Context, status []string, name, groupID string) ([]Sandbox, error) {
 	return s.listFilteredRules(ctx, status, name, groupID, true)
 }
@@ -2200,7 +2200,7 @@ func (s *Service) listFilteredRules(ctx context.Context, status []string, name, 
 	if rules {
 		// Authorize before judging status or sandboxGroupId; the As seam
 		// keeps the sandbox.List audit verb that List records.
-		if err := s.AuthorizeAs(ctx, "sandbox.List", core.RelCanView); err != nil {
+		if err := s.authorizeList(ctx, "sandbox.List"); err != nil {
 			return nil, err
 		}
 	}

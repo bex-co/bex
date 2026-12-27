@@ -97,10 +97,9 @@ func TestServiceEventListsRefuseWhatTheRESTGateRefuses(t *testing.T) {
 		tooLarge = "invalid limit: too large"
 		// Render's filter parser's sentence for a bound that does not parse
 		// (w6/417).
-		start    = "invalid filter parameter: could not parse input yesterday for field startTime"
-		blank    = "invalid filter parameter: could not parse input  for field startTime"
-		end      = "invalid filter parameter: could not parse input tomorrow for field endTime"
-		inverted = "startTime must be before or equal to endTime"
+		start = "invalid filter parameter: could not parse input yesterday for field startTime"
+		blank = "invalid filter parameter: could not parse input  for field startTime"
+		end   = "invalid filter parameter: could not parse input tomorrow for field endTime"
 		// Render's sentence for a type it does not know, which repeats
 		// not_a_type no more than any value outside an id's characters.
 		unknownType = "event type is invalid"
@@ -116,7 +115,6 @@ func TestServiceEventListsRefuseWhatTheRESTGateRefuses(t *testing.T) {
 		renderTypes = append(renderTypes, v.(string))
 	}
 	entryRule := " must be one of " + strings.Join(renderTypes, "|")
-	early, late := "2026-07-01T00:00:00Z", "2026-07-10T00:00:00Z"
 	for _, tc := range []struct {
 		name  string
 		query url.Values
@@ -141,8 +139,6 @@ func TestServiceEventListsRefuseWhatTheRESTGateRefuses(t *testing.T) {
 			nil, map[string]any{"startTime": ""}, blank, ""},
 		{"malformed endTime", url.Values{"endTime": {"tomorrow"}}, `, endTime: "tomorrow"`,
 			nil, map[string]any{"endTime": "tomorrow"}, end, ""},
-		{"inverted window", url.Values{"startTime": {late}, "endTime": {early}}, `, startTime: "` + late + `", endTime: "` + early + `"`,
-			map[string]any{"startTime": late, "endTime": early}, map[string]any{"startTime": late, "endTime": early}, inverted, ""},
 		{"limit -1", url.Values{"limit": {"-1"}}, `, limit: -1`, map[string]any{"limit": -1}, map[string]any{"limit": -1}, negative, ""},
 		{"limit 101", url.Values{"limit": {"101"}}, `, limit: 101`, map[string]any{"limit": 101}, map[string]any{"limit": 101}, tooLarge, ""},
 	} {

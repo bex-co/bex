@@ -996,7 +996,8 @@ func TestFilterOfRefusesWhatRESTRefuses(t *testing.T) {
 		{name: "malformed start", start: str("yesterday"), refusal: "invalid filter parameter: could not parse input yesterday for field startTime"},
 		{name: "empty end", end: str(""), refusal: "invalid filter parameter: could not parse input  for field endTime"},
 		{name: "malformed start and end", start: str("x"), end: str(""), refusal: "invalid filter parameter: could not parse input x for field startTime"},
-		{name: "inverted", start: str(t1), end: str(t0), refusal: "startTime must be before or equal to endTime"},
+		// A window that ends before it starts holds no event (w6/m1173).
+		{name: "inverted", start: str(t1), end: str(t0), wantSince: t1},
 		{name: "one instant", start: str(t0), end: str(t0), wantSince: t0},
 		{name: "limit 101", limit: 101, refusal: "invalid limit: too large"},
 		{name: "limit -1", limit: -1, refusal: "invalid limit: negative"},

@@ -584,7 +584,7 @@ func listHandlerQueryReads(t *testing.T, cache map[string]*parsedPkg, root listH
 							addLiteral(summary.reads, arg)
 							addLiteral(summary.commaListReads, arg)
 						}
-					case "QueryTime", "QueryTimeWindow", "QueryLimit64", "QueryArg":
+					case "QueryTime", "QueryTimeWindow", "QueryOrderedTimeWindow", "QueryLimit64", "QueryArg":
 						for _, arg := range call.Args[1:] {
 							addLiteral(summary.reads, arg)
 						}

@@ -214,6 +214,7 @@ func TestRenderMetricsWindowAndQuantileAnswerRendersLiveRead(t *testing.T) {
 		m.refuses("/v1/metrics/http-latency?"+strings.TrimPrefix(args+"&quantile=2", "&"), http.StatusBadRequest, quantileOutOfRange)
 	}
 
-	// The other REST reads keep the gate's words (w2/m1008).
-	m.refuses("/v1/logs?ownerId=tea-cli&resource="+webA+"&startTime=bogus", http.StatusBadRequest, core.TimeRefusalSentence("startTime"))
+	// A log read's times are its schema decoder's (w6/m1173).
+	m.refuses("/v1/logs?ownerId=tea-cli&resource="+webA+"&startTime=bogus", http.StatusBadRequest,
+		core.SchemaDecodedTimes.Refusal("startTime", "bogus", 0).Error())
 }

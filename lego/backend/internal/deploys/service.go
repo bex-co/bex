@@ -619,18 +619,11 @@ func FilterOf(statuses []string, createdBefore, createdAfter, updatedBefore, upd
 	if i := slices.IndexFunc(statuses, func(status string) bool { return !slices.Contains(known, status) }); i >= 0 {
 		return ListFilter{}, errUnknownDeployStatus(statuses[i])
 	}
-	f := ListFilter{Statuses: statuses, Cursor: cursor, Limit: limit,
+	// A window that ends before it starts holds no deploy, and Render lists
+	// none for it (read live 2026-12-25 and 2026-12-27, w6/m1173).
+	return ListFilter{Statuses: statuses, Cursor: cursor, Limit: limit,
 		CreatedBefore: times[0], CreatedAfter: times[1], UpdatedBefore: times[2], UpdatedAfter: times[3],
-		FinishedBefore: times[4], FinishedAfter: times[5]}
-	for _, w := range []struct {
-		name          string
-		before, after time.Time
-	}{{"created", f.CreatedBefore, f.CreatedAfter}, {"updated", f.UpdatedBefore, f.UpdatedAfter}, {"finished", f.FinishedBefore, f.FinishedAfter}} {
-		if err := (core.TimeWindow{Before: w.before, After: w.after}).Validate(w.name+"Before", w.name+"After"); err != nil {
-			return ListFilter{}, err
-		}
-	}
-	return f, nil
+		FinishedBefore: times[4], FinishedAfter: times[5]}, nil
 }
 
 // List returns a service's deploy history, newest first (Render's

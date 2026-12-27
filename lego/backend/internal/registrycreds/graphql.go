@@ -174,13 +174,9 @@ var replacementCredentialGQLInput = graphql.NewInputObject(graphql.InputObjectCo
 // filterCredentialViews is REST's list-registrycredentials filters (type, name,
 // username, created*, updated*) and page over GraphQL arguments.
 func filterCredentialViews(args map[string]any, views []CredentialView) ([]CredentialView, error) {
-	types := gqlutil.StringList(args["type"])
-	for _, registry := range types {
-		// The sentence REST's request gate answers for a type outside Render's enum.
-		if _, err := core.ParseEnum("type", registry, renderRegistries...); err != nil {
-			return nil, err
-		}
-	}
+	// A type outside Render's enum is one no credential has, never a refusal
+	// (read live 2026-12-27, w6/m1173).
+	types := core.ListValues(gqlutil.StringList(args["type"]))
 	usernames := gqlutil.StringList(args["username"])
 	f, err := gqlutil.ListFilterOf(args, core.FilterFieldTimes)
 	if err != nil {

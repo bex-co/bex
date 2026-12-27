@@ -208,6 +208,20 @@ func (s *Service) ListDisks(ctx context.Context, serviceID string) ([]DiskView, 
 	return diskViews(disks), nil
 }
 
+// filterDisks is ListDisks as the serviceId filter of REST's and GraphQL's
+// lists reads it: a service the caller cannot find has no disk to list, as on
+// Render (read live 2026-12-27, w6/m1173). One that exists nowhere and one in
+// a workspace the caller is not in answer alike, and a refusal with a cause of
+// its own stands (core.CannotFind). MCP list_disks, a tool Render's server does
+// not have, names the service it did not find, as every tool given an id does.
+func (s *Service) filterDisks(ctx context.Context, serviceID string) ([]DiskView, error) {
+	disks, err := s.ListDisks(ctx, serviceID)
+	if serviceID != "" && core.CannotFind(err) {
+		return []DiskView{}, nil
+	}
+	return disks, err
+}
+
 // workspaceDisks is one workspace's disks: the named one, or the caller's
 // own when ownerID is empty.
 func (s *Service) workspaceDisks(ctx context.Context, ownerID string) ([]DiskView, error) {
@@ -572,11 +586,11 @@ func (s *Service) registerDiskRoutes(mux *http.ServeMux) {
 		// workspace the caller is not in and one that exists nowhere alike,
 		// are 404 `not found: owners <ids>`, before a service is read (read
 		// live 2026-12-25, w6/421).
-		created, err := core.QueryTimeWindow(q, "createdBefore", "createdAfter")
+		created, err := core.QueryOrderedTimeWindow(q, "createdBefore", "createdAfter")
 		if err != nil {
 			return nil, err
 		}
-		updated, err := core.QueryTimeWindow(q, "updatedBefore", "updatedAfter")
+		updated, err := core.QueryOrderedTimeWindow(q, "updatedBefore", "updatedAfter")
 		if err != nil {
 			return nil, err
 		}
@@ -595,17 +609,8 @@ func (s *Service) registerDiskRoutes(mux *http.ServeMux) {
 			}
 			seen := make(map[string]struct{}, len(serviceIDs))
 			for _, id := range serviceIDs {
-				found, err := s.ListDisks(r.Context(), id)
+				found, err := s.filterDisks(r.Context(), id)
 				if err != nil {
-					// One id names a service that is gone or not visible. With a
-					// SINGLE id that is the answer to the question asked, and it
-					// stays a 404 — the caller asked about one service. Inside a
-					// multi-value FILTER it is not: refusing the whole list
-					// because one of five ids is stale would make the filter
-					// unusable, so that id simply matches nothing.
-					if len(serviceIDs) > 1 && (errors.Is(err, core.ErrNotFound) || errors.Is(err, core.ErrForbidden)) {
-						continue
-					}
 					return nil, err
 				}
 				for _, d := range found {
@@ -760,13 +765,13 @@ func (s *Service) diskGQLQueryFields() graphql.Fields {
 			})),
 			Resolve: func(p graphql.ResolveParams) (any, error) {
 				serviceID, _ := p.Args["serviceId"].(string)
-				disks, err := s.ListDisks(p.Context, serviceID)
+				disks, err := s.filterDisks(p.Context, serviceID)
 				if err != nil {
 					return nil, err
 				}
 				// REST's list-disks filters (diskId, name, created*, updated*)
 				// and page, on the rows the caller may read (w2/117).
-				f, err := gqlutil.ListFilterOf(p.Args, core.SchemaDecodedTimes)
+				f, err := gqlutil.OrderedListFilterOf(p.Args, core.SchemaDecodedTimes)
 				if err != nil {
 					return nil, err
 				}

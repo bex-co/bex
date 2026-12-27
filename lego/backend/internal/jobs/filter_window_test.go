@@ -17,10 +17,8 @@ limitations under the License.
 package jobs
 
 import (
-	"errors"
 	"testing"
-
-	"github.com/bex-co/bex/lego/backend/internal/core"
+	"time"
 )
 
 // bound reads an empty test value as an omitted bound (nil), the way a surface
@@ -32,15 +30,20 @@ func bound(s string) *string {
 	return &s
 }
 
-func TestFilterFromStringsRefusesAnInvertedWindowOnEachPair(t *testing.T) {
+// TestFilterFromStringsTakesAnInvertedWindowOnEachPair: Render lists no job
+// for a window that ends before it starts, and refuses none (w6/m1173).
+func TestFilterFromStringsTakesAnInvertedWindowOnEachPair(t *testing.T) {
 	early, late := "2026-07-01T00:00:00Z", "2026-07-01T01:00:00Z"
 	for _, name := range []string{"created", "started", "finished"} {
 		args := map[string][2]string{"created": {}, "started": {}, "finished": {}}
 		args[name] = [2]string{early, late}
-		_, err := FilterFromStrings(nil, bound(args["created"][0]), bound(args["created"][1]), bound(args["started"][0]), bound(args["started"][1]), bound(args["finished"][0]), bound(args["finished"][1]), "", 0)
-		want := "bad request: " + name + "After must be before or equal to " + name + "Before"
-		if !errors.Is(err, core.ErrBadRequest) || err.Error() != want {
-			t.Errorf("%s inverted = %v, want %q", name, err, want)
+		f, err := FilterFromStrings(nil, bound(args["created"][0]), bound(args["created"][1]), bound(args["started"][0]), bound(args["started"][1]), bound(args["finished"][0]), bound(args["finished"][1]), "", 0)
+		if err != nil {
+			t.Errorf("%s inverted = %v, want it taken", name, err)
+		}
+		windows := map[string][2]time.Time{"created": {f.CreatedBefore, f.CreatedAfter}, "started": {f.StartedBefore, f.StartedAfter}, "finished": {f.FinishedBefore, f.FinishedAfter}}
+		if got := windows[name]; !got[0].Before(got[1]) {
+			t.Errorf("%s inverted kept %v, want both bounds", name, got)
 		}
 	}
 	if _, err := FilterFromStrings(nil, &early, &early, nil, nil, nil, nil, "", 0); err != nil {

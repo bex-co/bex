@@ -1833,7 +1833,7 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 				}
 				out, err = filterDomains(out, domainFilter{
 					Names:              gqlutil.StringList(p.Args["name"]),
-					VerificationStatus: gqlutil.Str(p.Args, "verificationStatus"), DomainType: gqlutil.Str(p.Args, "domainType"),
+					VerificationStatus: gqlutil.StrPtr(p.Args, "verificationStatus"), DomainType: gqlutil.StrPtr(p.Args, "domainType"),
 					CreatedBefore: gqlutil.StrPtr(p.Args, "createdBefore"), CreatedAfter: gqlutil.StrPtr(p.Args, "createdAfter"),
 				})
 				if err != nil {

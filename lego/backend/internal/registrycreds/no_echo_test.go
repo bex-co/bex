@@ -109,7 +109,6 @@ func TestRegistryAndHostRefusalsNeverEchoTheValue(t *testing.T) {
 		"REST create registry": do(http.MethodPost, "/v1/registrycredentials", `{"registry":"`+noEchoMarker+`","username":"u","authToken":"t"}`),
 		"REST create host":     do(http.MethodPost, "/v1/registrycredentials", `{"host":"https://`+noEchoMarker+`/bad/path","username":"u","authToken":"t"}`),
 		"REST create mismatch": do(http.MethodPost, "/v1/registrycredentials", `{"registry":"GITHUB","host":"`+noEchoMarker+`","username":"u","authToken":"t"}`),
-		"REST list type":       do(http.MethodGet, "/v1/registrycredentials?type="+noEchoMarker, ""),
 		"REST patch registry":  do(http.MethodPatch, "/v1/registrycredentials/"+row.ID, `{"registry":"`+noEchoMarker+`"}`),
 	} {
 		if rec.Code != http.StatusBadRequest || echoesMarker(rec.Body.String()) {

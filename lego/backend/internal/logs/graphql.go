@@ -451,11 +451,9 @@ func logQueryFromArgs(args map[string]any) (LogQuery, error) {
 	if types, ok := gqlTypes(args); ok {
 		q.setTypes(types, []string{q.App})
 	}
-	since, end, err := core.ParseTimeWindowArg(gqlutil.StrPtr(args, "startTime"), gqlutil.StrPtr(args, "endTime"))
-	if err != nil {
+	if err := q.setWindow(gqlutil.StrPtr(args, "startTime"), gqlutil.StrPtr(args, "endTime")); err != nil {
 		return LogQuery{}, err
 	}
-	q.Since, q.End = since, end
 	return q, nil
 }
 

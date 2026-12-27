@@ -1138,7 +1138,7 @@ func TestBuildSourceNamesEnforceTrimmedLabel(t *testing.T) {
 	}
 }
 
-func TestListBuildSourcesAuthorizesBeforeFilterValidationAndRejectsInvertedRanges(t *testing.T) {
+func TestListBuildSourcesAuthorizesBeforeFilterValidationAndListsNoneInAnInvertedRange(t *testing.T) {
 	svc, _, ctx := newBuildSourceService(t)
 	mux := http.NewServeMux()
 	svc.RegisterREST(mux)
@@ -1192,49 +1192,55 @@ func TestListBuildSourcesAuthorizesBeforeFilterValidationAndRejectsInvertedRange
 		t.Fatalf("MCP foreign ownerId + bad filter = %+v, want forbidden", mcpRes)
 	}
 
-	// 2. Authorized inverted time windows fail with 400 across REST, GraphQL, MCP, and direct calls.
-	later := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
-	earlier := time.Date(2026, 12, 7, 10, 0, 0, 0, time.UTC)
-	if _, err := svc.ListBuildSources(ctx, "tea-a", BuildSourceFilter{CreatedAfter: later, CreatedBefore: earlier}); !errors.Is(err, core.ErrBadRequest) {
-		t.Fatalf("direct inverted created range = %v, want ErrBadRequest", err)
+	// 2. An authorized inverted window lists none across REST, GraphQL, MCP and
+	// direct calls, as Render's list does (w6/m1173), and equal bounds too.
+	if _, err := svc.CreateBuildSource(ctx, monorepoSource); err != nil {
+		t.Fatal(err)
 	}
-	if _, err := svc.ListBuildSources(ctx, "tea-a", BuildSourceFilter{UpdatedAfter: later, UpdatedBefore: earlier}); !errors.Is(err, core.ErrBadRequest) {
-		t.Fatalf("direct inverted updated range = %v, want ErrBadRequest", err)
+	if all, err := svc.ListBuildSources(ctx, "tea-a", BuildSourceFilter{}); err != nil || len(all) == 0 {
+		t.Fatalf("the workspace's build sources = %v, %v, want some", all, err)
 	}
-	// Equal bounds and valid bounds succeed.
-	if _, err := svc.ListBuildSources(ctx, "tea-a", BuildSourceFilter{CreatedAfter: earlier, CreatedBefore: earlier}); err != nil {
-		t.Fatalf("equal created bounds = %v, want nil", err)
+	later := time.Date(2126, 12, 7, 12, 0, 0, 0, time.UTC)
+	earlier := time.Date(2000, 12, 7, 10, 0, 0, 0, time.UTC)
+	for name, f := range map[string]BuildSourceFilter{
+		"inverted created": {CreatedAfter: later, CreatedBefore: earlier},
+		"inverted updated": {UpdatedAfter: later, UpdatedBefore: earlier},
+		"equal created":    {CreatedAfter: earlier, CreatedBefore: earlier},
+	} {
+		if got, err := svc.ListBuildSources(ctx, "tea-a", f); err != nil || len(got) != 0 {
+			t.Errorf("direct %s = %v, %v, want none", name, got, err)
+		}
 	}
-	if _, err := svc.ListBuildSources(ctx, "tea-a", BuildSourceFilter{CreatedAfter: earlier, CreatedBefore: later}); err != nil {
-		t.Fatalf("valid created bounds = %v, want nil", err)
+	if got, err := svc.ListBuildSources(ctx, "tea-a", BuildSourceFilter{CreatedAfter: earlier, CreatedBefore: later}); err != nil || len(got) == 0 {
+		t.Errorf("a window around them = %v, %v, want some", got, err)
 	}
 
 	rec = httptest.NewRecorder()
 	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet,
-		"/v1/build-sources?ownerId=tea-a&createdAfter=2026-12-07T12:00:00Z&createdBefore=2026-12-07T10:00:00Z", nil).WithContext(ctx))
-	if rec.Code != http.StatusBadRequest {
-		t.Fatalf("REST inverted created range = %d %s, want 400", rec.Code, rec.Body.String())
+		"/v1/build-sources?ownerId=tea-a&createdAfter=2126-12-07T12:00:00Z&createdBefore=2000-12-07T10:00:00Z", nil).WithContext(ctx))
+	if rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != "[]" {
+		t.Errorf("REST inverted created range = %d %s, want 200 []", rec.Code, rec.Body.String())
 	}
 
 	gqlRes = graphql.Do(graphql.Params{
 		Schema:        schema,
 		Context:       ctx,
-		RequestString: `query { buildSources(ownerId:"tea-a", updatedAfter:"2026-12-07T12:00:00Z", updatedBefore:"2026-12-07T10:00:00Z") { id } }`,
+		RequestString: `query { buildSources(ownerId:"tea-a", updatedAfter:"2126-12-07T12:00:00Z", updatedBefore:"2000-12-07T10:00:00Z") { id } }`,
 	})
-	if !gqlRes.HasErrors() || !strings.Contains(gqlRes.Errors[0].Message, "updatedAfter") {
-		t.Fatalf("GraphQL inverted updated range = %+v, want bad request naming updatedAfter", gqlRes.Errors)
+	if rows, _ := gqlRes.Data.(map[string]any)["buildSources"].([]any); gqlRes.HasErrors() || len(rows) != 0 {
+		t.Errorf("GraphQL inverted updated range = %+v %v, want none", gqlRes.Data, gqlRes.Errors)
 	}
 
 	mcpRes, err = cli.CallTool(context.Background(), &mcp.CallToolParams{
 		Name: "list_build_sources",
 		Arguments: map[string]any{
 			"ownerId":       "tea-a",
-			"createdAfter":  "2026-12-07T12:00:00Z",
-			"createdBefore": "2026-12-07T10:00:00Z",
+			"createdAfter":  "2126-12-07T12:00:00Z",
+			"createdBefore": "2000-12-07T10:00:00Z",
 		},
 	})
-	if err != nil || !mcpRes.IsError || !strings.Contains(mcpText(t, mcpRes), "createdAfter") {
-		t.Fatalf("MCP inverted created range = %+v err=%v, want bad request", mcpRes, err)
+	if err != nil || mcpRes.IsError || strings.Contains(mcpText(t, mcpRes), "bds-") {
+		t.Errorf("MCP inverted created range = %+v err=%v, want none", mcpRes, err)
 	}
 }
 

@@ -32,7 +32,7 @@ func TestListDeliveriesFilteredRefusesAnInvertedWindow(t *testing.T) {
 	}
 	early := time.Date(2026, 7, 1, 0, 0, 0, 0, time.UTC)
 	_, err = s.ListDeliveriesFiltered(t.Context(), "", created.ID, DeliveryFilter{SentBefore: early, SentAfter: early.Add(time.Hour)})
-	if !errors.Is(err, core.ErrBadRequest) || err.Error() != "bad request: sentAfter must be before or equal to sentBefore" {
+	if !errors.Is(err, core.ErrBadRequest) || err.Error() != "sentBefore must be after sentAfter" {
 		t.Fatalf("inverted = %v", err)
 	}
 	if _, err := s.ListDeliveriesFiltered(t.Context(), "", created.ID, DeliveryFilter{SentBefore: early, SentAfter: early}); err != nil {

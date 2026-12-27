@@ -429,6 +429,70 @@ func PostgresListSuspended(pieces []string) (string, error) {
 	return "", core.BadRequestSentence(sentence)
 }
 
+// CustomDomainListTypeError and CustomDomainListStatusError are a service's
+// custom domain list's answers to its domainType and verificationStatus
+// filters, each one value of Render's two (read live 2026-12-27, w6/m1173): a
+// second piece, a blank or repeated one included, is refused with 400
+// `domainType filter only accepts one value`, and any other value, a blank,
+// padded or capitalised one included, with `invalid domainType: <v>. Valid
+// domain types are [apex, subdomain]`. No piece is no filter.
+func CustomDomainListTypeError(pieces []string) error {
+	return oneOf(pieces, customDomainTypes, "domainType", "Valid domain types are")
+}
+
+func CustomDomainListStatusError(pieces []string) error {
+	return oneOf(pieces, customDomainStatuses, "verificationStatus", "Valid verification statuses are")
+}
+
+// CustomDomainListFilterError is the REST list's refusal of either filter:
+// Render judges domainType first, whichever the query names first.
+func CustomDomainListFilterError(query url.Values) error {
+	if err := CustomDomainListTypeError(core.ListedValues(query, "domainType")); err != nil {
+		return err
+	}
+	return CustomDomainListStatusError(core.ListedValues(query, "verificationStatus"))
+}
+
+var (
+	customDomainTypes    = []string{"apex", "subdomain"}
+	customDomainStatuses = []string{"verified", "unverified"}
+)
+
+// oneOf refuses a filter that takes one of values and was sent more than one
+// piece, or a piece outside them.
+func oneOf(pieces, values []string, filter, valid string) error {
+	if len(pieces) > 1 {
+		return core.BadRequestSentence(filter + " filter only accepts one value")
+	}
+	return firstOutside(pieces, values, "invalid "+filter, valid)
+}
+
+// BuildSourceListPreviewsError is GET /build-sources' answer to its
+// includePreviews (read live 2026-12-27, w6/m1173): one value
+// strconv.ParseBool takes, or 400 `includePreviews accepts a single boolean`
+// for a second piece and `includePreviews must be a boolean: <ParseBool's
+// error>` otherwise, a blank one included. The error, which quotes the value,
+// is left out of one not made of an id's characters (ADR006). bex has no
+// preview services, so a value it takes lists the same rows
+// (.pm/DO_NOT_DO.md).
+func BuildSourceListPreviewsError(pieces []string) error {
+	if len(pieces) == 0 {
+		return nil
+	}
+	if len(pieces) > 1 {
+		return core.BadRequestSentence("includePreviews accepts a single boolean")
+	}
+	_, err := strconv.ParseBool(pieces[0])
+	if err == nil {
+		return nil
+	}
+	sentence := "includePreviews must be a boolean"
+	if core.IDCharacters.MatchString(pieces[0]) {
+		sentence += ": " + err.Error()
+	}
+	return core.BadRequestSentence(sentence)
+}
+
 // firstOutside answers `<refusal>: <v>. <valid> [<values>]` for the first of
 // pieces outside values, listing values in their order.
 func firstOutside(pieces, values []string, refusal, valid string) error {

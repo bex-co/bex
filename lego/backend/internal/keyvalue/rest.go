@@ -333,12 +333,12 @@ func (s *Service) handleListKeyValues(w http.ResponseWriter, r *http.Request, d 
 			return
 		}
 	}
-	created, err := core.QueryTimeWindow(q, "createdBefore", "createdAfter")
+	created, err := core.QueryOrderedTimeWindow(q, "createdBefore", "createdAfter")
 	if err != nil {
 		core.WriteErr(w, err)
 		return
 	}
-	updated, err := core.QueryTimeWindow(q, "updatedBefore", "updatedAfter")
+	updated, err := core.QueryOrderedTimeWindow(q, "updatedBefore", "updatedAfter")
 	if err != nil {
 		core.WriteErr(w, err)
 		return

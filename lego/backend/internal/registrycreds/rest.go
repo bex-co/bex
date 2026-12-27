@@ -121,11 +121,6 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 		// validator, so one this handler ignored would return an unfiltered
 		// list the caller believes is filtered (w5/163).
 		types := core.QueryList(q, "type")
-		for _, registry := range types {
-			if err := checkRenderRegistry("type", registry); err != nil {
-				return nil, err
-			}
-		}
 		names := core.QueryList(q, "name")
 		usernames := core.QueryList(q, "username")
 		created, err := core.QueryTimeWindow(q, "createdBefore", "createdAfter")

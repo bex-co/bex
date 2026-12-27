@@ -28,7 +28,7 @@ func TestStoreQueryRefusesAnInvertedWindow(t *testing.T) {
 	early := time.Date(2026, 7, 1, 0, 0, 0, 0, time.UTC)
 	req := ListRequest{CreatedBefore: early, CreatedAfter: early.Add(time.Hour)}
 	_, err := req.storeQuery()
-	if !errors.Is(err, core.ErrBadRequest) || err.Error() != "bad request: createdAfter must be before or equal to createdBefore" {
+	if !errors.Is(err, core.ErrBadRequest) || err.Error() != "createdBefore must be after createdAfter" {
 		t.Fatalf("inverted = %v", err)
 	}
 	req.CreatedAfter = early

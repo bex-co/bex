@@ -1596,8 +1596,9 @@ func TestGraphQLLogsTimeWindow(t *testing.T) {
 }
 
 // TestGraphQLLogsMalformedTimeErrors covers w9/m1/t002 + w9/m799/t001's
-// error-shape parity: a malformed startTime/endTime is a non-echoing bad
-// request naming the offending field — never a silently-dropped filter.
+// error-shape parity: a malformed startTime/endTime is a bad request naming
+// the offending field, never a silently-dropped filter, that repeats no value
+// but one made of an id's characters (ADR006, w6/m1173).
 func TestGraphQLLogsMalformedTimeErrors(t *testing.T) {
 	svc := newService(map[string][]string{webInst: {"2026-07-05T00:00:01Z hi"}},
 		sampleApp("web"), podFor("web", webInst))
@@ -1606,16 +1607,16 @@ func TestGraphQLLogsMalformedTimeErrors(t *testing.T) {
 		t.Fatalf("schema: %v", err)
 	}
 	for _, tc := range []struct{ field, query string }{
-		{"startTime", `{ logs(resource:"web", startTime:"not-a-time") { logs { message } } }`},
-		{"endTime", `{ logs(resource:"web", endTime:"not-a-time") { logs { message } } }`},
+		{"startTime", `{ logs(resource:"web", startTime:"Not a time") { logs { message } } }`},
+		{"endTime", `{ logs(resource:"web", endTime:"Not a time") { logs { message } } }`},
 	} {
 		res := graphql.Do(graphql.Params{Schema: schema, RequestString: tc.query, Context: context.Background()})
 		if len(res.Errors) == 0 {
 			t.Fatalf("malformed %s: want a resolver error, got none", tc.field)
 		}
 		msg := res.Errors[0].Message
-		if !strings.Contains(msg, tc.field+" must be an RFC3339 timestamp") || strings.Contains(msg, "not-a-time") {
-			t.Errorf("malformed %s error = %q, want non-echoing RFC3339 bad request naming the field", tc.field, msg)
+		if want := `could not parse filter parameters: schema: error converting value for "` + tc.field + `"`; msg != want {
+			t.Errorf("malformed %s error = %q, want %q", tc.field, msg, want)
 		}
 	}
 }

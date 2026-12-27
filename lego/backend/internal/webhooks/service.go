@@ -1030,6 +1030,9 @@ func (s *Service) listDeliveriesFetched(ctx context.Context, ep store.WebhookEnd
 	if err != nil {
 		return nil, err
 	}
+	// Render's own answer is unread, as the reference account holds no
+	// webhook: this is the one its other lists with this decoder give
+	// (w6/m1173).
 	if err := core.ValidateBoundOrder("sentAfter", filter.SentAfter, "sentBefore", filter.SentBefore); err != nil {
 		return nil, err
 	}

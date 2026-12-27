@@ -36,23 +36,37 @@ func (s *Service) scopeSandbox(ctx context.Context, ownerID, id string) (context
 }
 
 // authorizeSandbox scopes a by-id verb (scopeSandbox) and authorizes relation
-// in the workspace it acts in, recording verb and any refusal. A
-// read (can_view) whose request names a workspace the caller holds no role
-// in reads like a sandbox that is not there, as Render's sandbox reads answer
-// such an ownerId, and one naming no workspace at all, with the route's 404
-// (w6/420): ADR072's sandbox exemption holds for a named workspace too. A
-// member's refusal and a write's keep their 403.
+// in the workspace it acts in, recording verb and any refusal. A read whose
+// request names a workspace the caller holds no role in reads like a sandbox
+// that is not there (authorizeNamed).
 func (s *Service) authorizeSandbox(ctx context.Context, id, verb, relation string) (context.Context, error) {
 	named := core.NamedWorkspace(ctx)
 	ctx, err := s.scopeSandbox(ctx, "", id)
 	if err != nil {
 		return ctx, err
 	}
-	err = s.AuthorizeAs(ctx, verb, relation)
+	return ctx, s.authorizeNamed(ctx, named, verb, relation, sandboxNotFound(id))
+}
+
+// authorizeNamed authorizes relation in the workspace ctx acts in, recording
+// verb and any refusal. A read (can_view) whose request names a workspace the
+// caller holds no role in, or one that does not exist, answers notFound, the
+// route's 404, as Render's sandbox reads and lists answer such an ownerId
+// (w6/420, w6/m1173): ADR072's sandbox exemption holds for a named workspace
+// too. A member's refusal, one with a cause of its own (a scope, a login
+// requirement, a key's grant) and a write's keep their 403.
+func (s *Service) authorizeNamed(ctx context.Context, named, verb, relation string, notFound error) error {
+	err := s.AuthorizeAs(ctx, verb, relation)
 	if relation == core.RelCanView && named != "" && core.IsRoleRefusal(err) && s.notAMember(ctx, named) {
-		return ctx, sandboxNotFound(id)
+		return notFound
 	}
-	return ctx, err
+	return err
+}
+
+// authorizeList authorizes a list of the workspace ctx acts in: Render's 404
+// `not found` for a named one the caller cannot see (authorizeNamed).
+func (s *Service) authorizeList(ctx context.Context, verb string) error {
+	return s.authorizeNamed(ctx, core.NamedWorkspace(ctx), verb, core.RelCanView, core.ErrNotFound)
 }
 
 // notAMember reports whether the caller holds no role in workspace. It is

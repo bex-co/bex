@@ -24,9 +24,11 @@ import (
 )
 
 func TestFilterOfRefusesAnInvertedWindow(t *testing.T) {
-	early, late := "2026-07-01T00:00:00Z", "2026-07-01T01:00:00Z"
+	// Render prints both times to the second, in the offset sent (w6/m1173).
+	early, late := "2026-07-01T00:00:00-05:00", "2026-07-01T06:00:00.25Z"
 	_, err := FilterOf(&late, &early, "", "", 0)
-	if !errors.Is(err, core.ErrBadRequest) || err.Error() != "bad request: startTime must be before or equal to endTime" {
+	if !errors.Is(err, core.ErrBadRequest) ||
+		err.Error() != "end time (2026-07-01T00:00:00-05:00) cannot be before start time (2026-07-01T06:00:00Z)" {
 		t.Fatalf("inverted = %v", err)
 	}
 	if _, err := FilterOf(&early, &early, "", "", 0); err != nil {

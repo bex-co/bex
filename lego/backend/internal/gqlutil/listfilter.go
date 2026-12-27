@@ -54,7 +54,8 @@ type ListFilter struct {
 
 // ListFilterOf reads ListFilterArgs' arguments, refusing a time REST would
 // refuse with the same sentence: the one times words for the list's REST
-// twin (core.ListTimes).
+// twin (core.ListTimes). An inverted window keeps no row, as on REST
+// (core.QueryTimeWindow); a list that refuses one reads OrderedListFilterOf.
 func ListFilterOf(args map[string]any, times core.ListTimes) (ListFilter, error) {
 	names := StringList(args["name"])
 	f := ListFilter{Names: core.ListValues(names), NamesNothing: core.ListNamesNothing(names)}
@@ -69,6 +70,16 @@ func ListFilterOf(args map[string]any, times core.ListTimes) (ListFilter, error)
 	}
 	f.Created = core.TimeWindow{Before: parsed[0], After: parsed[1]}
 	f.Updated = core.TimeWindow{Before: parsed[2], After: parsed[3]}
+	return f, nil
+}
+
+// OrderedListFilterOf is ListFilterOf for a list that refuses an inverted
+// window, the created pair first (core.QueryOrderedTimeWindow).
+func OrderedListFilterOf(args map[string]any, times core.ListTimes) (ListFilter, error) {
+	f, err := ListFilterOf(args, times)
+	if err != nil {
+		return ListFilter{}, err
+	}
 	if err := f.Created.Validate("createdBefore", "createdAfter"); err != nil {
 		return ListFilter{}, err
 	}
@@ -118,7 +129,7 @@ func DatastoreFilterArgs(args graphql.FieldConfigArgument) graphql.FieldConfigAr
 // and suspended reads the suspended argument as the list's REST filter does,
 // returning the values a row may hold (none for every row).
 func DatastoreFilterOf(args map[string]any, readSuspended func([]string) ([]string, error)) (func(DatastoreRow) bool, error) {
-	f, err := ListFilterOf(args, core.SchemaDecodedTimes)
+	f, err := OrderedListFilterOf(args, core.SchemaDecodedTimes)
 	if err != nil {
 		return nil, err
 	}

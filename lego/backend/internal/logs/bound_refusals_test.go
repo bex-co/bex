@@ -20,6 +20,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -78,14 +79,17 @@ func TestGraphQLLogTimeBoundSentEmptyIsRefused(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, field := range []string{"startTime", "endTime"} {
-		for _, value := range []string{`""`, `"yesterday"`} {
+		for _, sent := range []string{"", "yesterday"} {
+			value := strconv.Quote(sent)
 			for _, query := range []string{
 				`{ logs(resource:"web", ` + field + `:` + value + `) { logs { message } } }`,
 				`{ logLabelValues(resource:"web", label:"level", ` + field + `:` + value + `) }`,
 			} {
 				res := graphql.Do(graphql.Params{Schema: schema, Context: context.Background(), RequestString: query})
-				want := field + " must be an RFC3339 timestamp (e.g. 2026-01-02T15:04:05Z)"
-				if len(res.Errors) == 0 || !strings.Contains(res.Errors[0].Message, want) {
+				// REST's sentence, Render's schema decoder's (w6/m1173).
+				want := `could not parse filter parameters: schema: error converting value for "` + field +
+					`". Details: parsing time "` + sent + `" as "2006-01-02T15:04:05Z07:00": cannot parse "` + sent + `" as "2006"`
+				if len(res.Errors) == 0 || res.Errors[0].Message != want {
 					t.Errorf("%s errors = %v, want %q", query, res.Errors, want)
 				}
 			}

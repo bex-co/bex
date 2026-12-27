@@ -1292,8 +1292,9 @@ const typeArg = "type"
 // instead (w2/m1008): a type outside the vocabulary (KnownEventType), "" too, a
 // bound that is present but not RFC3339 (nil is omitted, "" is not), a limit
 // outside Render's 1-100 (0 is omitted, the default page, and an adapter
-// hands an explicit zero as the first 1000, core.ZeroFirstThousand) and a
-// startTime after endTime.
+// hands an explicit zero as the first 1000, core.ZeroFirstThousand). A
+// startTime after endTime is a window that holds no event, and Render lists
+// none for it (read live 2026-12-25 and 2026-12-27, w6/m1173).
 func FilterOf(arg string, eventTypes []string, startTime, endTime *string, cursor string, limit int) (Filter, error) {
 	// Render's filter parser words a bound that does not parse
 	// (core.FilterFieldTimes, w6/417).
@@ -1319,9 +1320,6 @@ func filterOf(arg string, eventTypes []string, since, until time.Time, cursor st
 			return Filter{}, errUnknownEventType(arg, i, types[j])
 		}
 		f.Types = appendMissing(f.Types, types...)
-	}
-	if err := core.ValidateInclusiveQueryRange(since, until); err != nil {
-		return Filter{}, err
 	}
 	return f, nil
 }

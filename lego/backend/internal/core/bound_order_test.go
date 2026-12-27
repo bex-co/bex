@@ -23,12 +23,13 @@ import (
 	"time"
 )
 
-// TestBoundOrderRefusesAnInvertedWindow pins the one refusal every list's
-// before/after pair answers through (w2/m1011).
+// TestBoundOrderRefusesAnInvertedWindow pins the one refusal of every list
+// that refuses an inverted before/after pair (w2/m1011), in Render's words
+// (w6/m1173).
 func TestBoundOrderRefusesAnInvertedWindow(t *testing.T) {
 	early := time.Date(2026, 7, 1, 0, 0, 0, 0, time.UTC)
 	late := early.Add(time.Hour)
-	const want = "bad request: createdAfter must be before or equal to createdBefore"
+	const want = "createdBefore must be after createdAfter"
 
 	err := TimeWindow{Before: early, After: late}.Validate("createdBefore", "createdAfter")
 	if !errors.Is(err, ErrBadRequest) || err.Error() != want {
@@ -46,11 +47,42 @@ func TestBoundOrderRefusesAnInvertedWindow(t *testing.T) {
 		"updatedBefore": {early.Format(time.RFC3339)},
 		"updatedAfter":  {late.Format(time.RFC3339)},
 	}
-	if _, err := QueryTimeWindow(q, "updatedBefore", "updatedAfter"); !errors.Is(err, ErrBadRequest) ||
-		err.Error() != "bad request: updatedAfter must be before or equal to updatedBefore" {
-		t.Fatalf("QueryTimeWindow inverted = %v", err)
+	if _, err := QueryOrderedTimeWindow(q, "updatedBefore", "updatedAfter"); !errors.Is(err, ErrBadRequest) ||
+		err.Error() != "updatedBefore must be after updatedAfter" {
+		t.Fatalf("QueryOrderedTimeWindow inverted = %v", err)
+	}
+	if w, err := QueryTimeWindow(q, "updatedBefore", "updatedAfter"); err != nil || w != (TimeWindow{Before: early, After: late}) {
+		t.Fatalf("QueryTimeWindow inverted = %v, %v, want the window", w, err)
 	}
 	if err := ValidateInclusiveQueryRange(late, early); err == nil || err.Error() != "bad request: startTime must be before or equal to endTime" {
 		t.Fatalf("log window wording = %v", err)
+	}
+}
+
+// TestAWindowNoInstantLiesInKeepsNoRow: a list that takes an inverted window
+// lists nothing for it (w6/m1173), a row whose time cannot be placed included,
+// which every other window admits (w2/m51).
+func TestAWindowNoInstantLiesInKeepsNoRow(t *testing.T) {
+	early := time.Date(2026, 7, 1, 0, 0, 0, 0, time.UTC)
+	late := early.Add(time.Hour)
+	for name, tc := range map[string]struct {
+		window TimeWindow
+		unread bool
+	}{
+		"inverted":    {TimeWindow{Before: early, After: late}, false},
+		"equal":       {TimeWindow{Before: early, After: early}, false},
+		"two sided":   {TimeWindow{Before: late, After: early}, true},
+		"after only":  {TimeWindow{After: late}, true},
+		"before only": {TimeWindow{Before: early}, true},
+		"open":        {TimeWindow{}, true},
+	} {
+		for _, raw := range []string{"", "yesterday"} {
+			if got := tc.window.Contains(raw); got != tc.unread {
+				t.Errorf("%s window contains %q = %t, want %t", name, raw, got, tc.unread)
+			}
+		}
+	}
+	if (TimeWindow{Before: early, After: late}).Contains(early.Add(time.Minute).Format(time.RFC3339)) {
+		t.Error("an inverted window contains a time between its bounds")
 	}
 }

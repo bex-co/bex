@@ -353,14 +353,13 @@ func TestRESTListHonorsRenderFilters(t *testing.T) {
 		t.Errorf("a malformed window = %d, want 400", code)
 	}
 	// type is Render's registry enum, derived from each host (w4/420); a
-	// self-hosted quay.io has none. An unknown value is a named refusal.
-	for query, want := range map[string]string{"type=GITHUB": "ghcr", "type=DOCKER,GITHUB": "ghcr,hub", "type=GITLAB": ""} {
+	// self-hosted quay.io has none. Render's list takes any value, and one
+	// outside the enum is a type no credential has (w6/m1173).
+	for query, want := range map[string]string{"type=GITHUB": "ghcr", "type=DOCKER,GITHUB": "ghcr,hub", "type=GITLAB": "",
+		"type=QUAY": "", "type=QUAY,GITHUB": "ghcr", "type=%20GITHUB": "", "type=github": ""} {
 		if code, got := list(query); code != http.StatusOK || strings.Join(sortedCopy(got), ",") != want {
 			t.Errorf("?%s = %d %v, want %q", query, code, got, want)
 		}
-	}
-	if code, _ := list("type=QUAY"); code != http.StatusBadRequest {
-		t.Errorf("type=QUAY = %d, want 400", code)
 	}
 }
 

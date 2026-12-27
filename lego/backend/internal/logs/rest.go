@@ -1232,6 +1232,19 @@ func refuseUnsupportedLogFilters(v url.Values) error {
 	return nil
 }
 
+// setWindow reads a read's startTime and endTime, nil an open bound. One that
+// does not parse is refused as Render's three log reads refuse it, in its
+// schema decoder's words (core.SchemaDecodedTimes, read live 2026-12-27,
+// w6/m1173), on REST and GraphQL alike.
+func (q *LogQuery) setWindow(startTime, endTime *string) error {
+	window, err := core.SchemaDecodedTimes.ParseArgs([]string{"startTime", "endTime"}, []*string{startTime, endTime})
+	if err != nil {
+		return err
+	}
+	q.Since, q.End = window[0], window[1]
+	return nil
+}
+
 // parseLogQuery is parseLogParams without the scope: every filter, the
 // window, direction and limit (`resource` only tells setTypes a read of
 // datastores alone). The caller refuses the unsupported filters
@@ -1242,8 +1255,7 @@ func parseLogQuery(v url.Values) (LogQuery, error) {
 	q.setTypes(v["type"], v["resource"])
 
 	var err error
-	q.Since, q.End, err = core.ParseTimeWindowArg(core.QueryArg(v, "startTime"), core.QueryArg(v, "endTime"))
-	if err != nil {
+	if err := q.setWindow(core.QueryArg(v, "startTime"), core.QueryArg(v, "endTime")); err != nil {
 		return LogQuery{}, err
 	}
 	if q.Limit, err = core.QueryLimit64(v, "limit"); err != nil {

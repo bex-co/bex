@@ -591,17 +591,6 @@ func (s *Service) GetBuildSource(ctx context.Context, id string) (BuildSourceVie
 	return s.buildSourceView(ctx, a)
 }
 
-// validateBuildSourceFilter rejects inverted RFC3339 time bounds.
-func validateBuildSourceFilter(f BuildSourceFilter) error {
-	if !f.CreatedAfter.IsZero() && !f.CreatedBefore.IsZero() && f.CreatedAfter.After(f.CreatedBefore) {
-		return fmt.Errorf("%w: createdAfter must be before or equal to createdBefore", core.ErrBadRequest)
-	}
-	if !f.UpdatedAfter.IsZero() && !f.UpdatedBefore.IsZero() && f.UpdatedAfter.After(f.UpdatedBefore) {
-		return fmt.Errorf("%w: updatedAfter must be before or equal to updatedBefore", core.ErrBadRequest)
-	}
-	return nil
-}
-
 // parseBuildSourceFilter reads Render's list-build-sources filters, get
 // returning each by its Render name (projectId, createdBefore, …) as nil when
 // omitted, so a bound sent empty is refused like any other malformed one.
@@ -621,9 +610,6 @@ func parseBuildSourceFilter(names []string, get func(string) *string) (BuildSour
 		return BuildSourceFilter{}, err
 	}
 	f.CreatedBefore, f.CreatedAfter, f.UpdatedBefore, f.UpdatedAfter = parsed[0], parsed[1], parsed[2], parsed[3]
-	if err := validateBuildSourceFilter(f); err != nil {
-		return BuildSourceFilter{}, err
-	}
 	return f, nil
 }
 
@@ -685,9 +671,6 @@ type BuildSourceFilter struct {
 func (s *Service) ListBuildSources(ctx context.Context, ownerID string, f BuildSourceFilter) ([]BuildSourceView, error) {
 	ctx = core.WithWorkspace(ctx, ownerID)
 	if err := s.Authorize(ctx, core.RelCanView); err != nil {
-		return nil, err
-	}
-	if err := validateBuildSourceFilter(f); err != nil {
 		return nil, err
 	}
 	return s.listBuildSourcesAuthorized(ctx, f)

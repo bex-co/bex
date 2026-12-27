@@ -95,11 +95,13 @@ func TestRegistryCredAdaptersAuthorizeBeforeJudgingArguments(t *testing.T) {
 	mustJudge("REST patch expiresAt", rest(admin, http.MethodPatch, "/v1/registrycredentials/"+id, `{"expiresAt":"bogus"}`), "expiresAt")
 
 	// REST list: a workspace the caller is not in lists no row, as one that
-	// exists nowhere does, so a bad type filter beside it is judged as it is
-	// without it (w6/421).
-	mustJudge("REST list foreign type", rest(admin, http.MethodGet, "/v1/registrycredentials?ownerId=tea-foreign&type=NOPE", ""), "must be one of")
-	mustJudge("REST list second ownerId type", rest(admin, http.MethodGet, "/v1/registrycredentials?ownerId=tea-a&ownerId=tea-foreign&type=NOPE", ""), "must be one of")
-	mustJudge("REST list type", rest(admin, http.MethodGet, "/v1/registrycredentials?type=NOPE", ""), "must be one of")
+	// exists nowhere does (w6/421), and so does a type outside Render's enum,
+	// which its list takes (w6/m1173).
+	for _, query := range []string{"ownerId=tea-foreign&type=NOPE", "ownerId=tea-a&ownerId=tea-foreign&type=NOPE", "type=NOPE"} {
+		if rec := rest(admin, http.MethodGet, "/v1/registrycredentials?"+query, ""); rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != "[]" {
+			t.Errorf("REST list ?%s = %d %s, want 200 []", query, rec.Code, rec.Body)
+		}
+	}
 
 	schema := testSchema(svc)
 	gql := func(ctx context.Context, query string) string {

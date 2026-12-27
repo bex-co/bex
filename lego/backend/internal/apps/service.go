@@ -8435,6 +8435,9 @@ func validateRoutePlaceholders(i int, source, dest string) error {
 	return nil
 }
 
+// routeTypes are Render's two route types.
+var routeTypes = []string{"redirect", "rewrite"}
+
 // validateRoutes rejects a malformed redirect/rewrite list: each rule needs a
 // known type, a rooted source, and a destination that is a path or an http(s)
 // URL (Render's contract), and the whole list stays inside the edge-rule
@@ -8445,7 +8448,7 @@ func validateRoutes(routes []StaticRouteView) error {
 	}
 	for i, r := range routes {
 		t := strings.TrimSpace(r.Type)
-		if t != "redirect" && t != "rewrite" {
+		if !slices.Contains(routeTypes, t) {
 			return fmt.Errorf("%w: routes[%d].type must be redirect or rewrite", core.ErrBadRequest, i)
 		}
 		source := strings.TrimSpace(r.Source)

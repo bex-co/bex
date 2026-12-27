@@ -248,8 +248,8 @@ func (c ownWorkspaceOnlyChecker) Check(_ context.Context, _, _, object string) (
 // listFilteredRules (behind GET /v1/sandboxes, GraphQL Query.sandboxes, and
 // MCP list_sandboxes) authorizes core.RelCanView under "sandbox.List" before
 // parseStatusFilter, validateGroupID, or requireGroups so unauthorized callers
-// and foreign ownerIds receive 403 FORBIDDEN (with a denied audit row) rather
-// than a 400 naming a bad status or sandboxGroupId.
+// receive 403 FORBIDDEN, and foreign ownerIds Render's 404 (w6/m1173), with a
+// denied audit row, rather than a 400 naming a bad status or sandboxGroupId.
 func TestSandboxListAuthorizesBeforeJudgingFilters(t *testing.T) {
 	newSvc := func(authz core.Checker) (*Service, *executionAuditRows) {
 		svc := groupImageSnapshotLimitService()
@@ -340,7 +340,7 @@ func TestSandboxListAuthorizesBeforeJudgingFilters(t *testing.T) {
 		}
 	})
 
-	t.Run("foreign ownerId gets 403 before bad status or sandboxGroupId on REST and GraphQL", func(t *testing.T) {
+	t.Run("foreign ownerId reads not found before bad status or sandboxGroupId on REST and GraphQL", func(t *testing.T) {
 		svc, rows := newSvc(ownWorkspaceOnlyChecker{workspace: "tea-a"})
 		mux := http.NewServeMux()
 		svc.RegisterREST(mux)
@@ -356,8 +356,8 @@ func TestSandboxListAuthorizesBeforeJudgingFilters(t *testing.T) {
 			req := httptest.NewRequest(http.MethodGet, path, nil).WithContext(ctx)
 			rec := httptest.NewRecorder()
 			mux.ServeHTTP(rec, req)
-			if rec.Code != http.StatusForbidden {
-				t.Errorf("REST %s: status=%d body=%s, want 403", path, rec.Code, rec.Body.String())
+			if rec.Code != http.StatusNotFound {
+				t.Errorf("REST %s: status=%d body=%s, want 404", path, rec.Code, rec.Body.String())
 			}
 			assertDeniedListAudit(t, rows, "REST foreign "+path)
 		}
@@ -368,10 +368,12 @@ func TestSandboxListAuthorizesBeforeJudgingFilters(t *testing.T) {
 		} {
 			res := graphql.Do(graphql.Params{Schema: schema, Context: ctx, RequestString: tc.query})
 			if len(res.Errors) == 0 {
-				t.Errorf("GraphQL foreign sandboxes (%s): got data %v, want FORBIDDEN", tc.name, res.Data)
+				t.Errorf("GraphQL foreign sandboxes (%s): got data %v, want NOT_FOUND", tc.name, res.Data)
 				continue
 			}
-			assertAuthzRefusal(t, "GraphQL foreign sandboxes "+tc.name, res.Errors[0].Message)
+			if res.Errors[0].Message != "not found" {
+				t.Errorf("GraphQL foreign sandboxes (%s) = %q, want not found", tc.name, res.Errors[0].Message)
+			}
 			assertDeniedListAudit(t, rows, "GraphQL foreign sandboxes "+tc.name)
 		}
 	})

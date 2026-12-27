@@ -17,21 +17,24 @@ limitations under the License.
 package deploys
 
 import (
-	"errors"
 	"testing"
-
-	"github.com/bex-co/bex/lego/backend/internal/core"
+	"time"
 )
 
-func TestFilterOfRefusesAnInvertedWindowOnEachPair(t *testing.T) {
+// TestFilterOfTakesAnInvertedWindowOnEachPair: Render lists no deploy for a
+// window that ends before it starts, and refuses none (w6/m1173).
+func TestFilterOfTakesAnInvertedWindowOnEachPair(t *testing.T) {
 	early, late := "2026-07-01T00:00:00Z", "2026-07-01T01:00:00Z"
 	for _, name := range []string{"created", "updated", "finished"} {
 		args := map[string][2]*string{"created": {}, "updated": {}, "finished": {}}
 		args[name] = [2]*string{&early, &late} // before, after
-		_, err := FilterOf(nil, args["created"][0], args["created"][1], args["updated"][0], args["updated"][1], args["finished"][0], args["finished"][1], "", 0)
-		want := "bad request: " + name + "After must be before or equal to " + name + "Before"
-		if !errors.Is(err, core.ErrBadRequest) || err.Error() != want {
-			t.Errorf("%s inverted = %v, want %q", name, err, want)
+		f, err := FilterOf(nil, args["created"][0], args["created"][1], args["updated"][0], args["updated"][1], args["finished"][0], args["finished"][1], "", 0)
+		if err != nil {
+			t.Errorf("%s inverted = %v, want it taken", name, err)
+		}
+		windows := map[string][2]time.Time{"created": {f.CreatedBefore, f.CreatedAfter}, "updated": {f.UpdatedBefore, f.UpdatedAfter}, "finished": {f.FinishedBefore, f.FinishedAfter}}
+		if got := windows[name]; !got[0].Before(got[1]) {
+			t.Errorf("%s inverted kept %v, want both bounds", name, got)
 		}
 	}
 	if _, err := FilterOf(nil, &early, &early, nil, nil, nil, nil, "", 0); err != nil {

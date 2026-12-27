@@ -142,11 +142,11 @@ func postgresListFilter(u *url.URL) (func(PostgresView) bool, error) {
 	regions := core.QueryList(q, "region")
 	// Time-window filters (w2/m53): RFC3339, named 400 on malformed, empty
 	// timestamp passes (legacy DBs without stored timestamps are never excluded).
-	created, err := core.QueryTimeWindow(q, "createdBefore", "createdAfter")
+	created, err := core.QueryOrderedTimeWindow(q, "createdBefore", "createdAfter")
 	if err != nil {
 		return nil, err
 	}
-	updated, err := core.QueryTimeWindow(q, "updatedBefore", "updatedAfter")
+	updated, err := core.QueryOrderedTimeWindow(q, "updatedBefore", "updatedAfter")
 	if err != nil {
 		return nil, err
 	}

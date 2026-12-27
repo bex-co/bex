@@ -87,7 +87,6 @@ var notRefusedFirst = map[string]string{
 	"GQL Query.webhookEventTypes":                             "a fixed vocabulary: it names no resource",
 	"REST GET /v1/notification-settings/push/event-urgencies": "a fixed vocabulary: it names no resource",
 	"REST GET /v1/webhooks/event-types":                       "a fixed vocabulary: it names no resource",
-	"REST GET /v1/workflows":                                  "bex has no workflows: the Render CLI's probe reads an empty list (restHandler)",
 	"GQL Query.accountTwoFactorRequirements":                  "the caller's own account: it names no resource, and this fixture builds no workspaces store",
 	"MCP get_selected_workspace":                              "the session's own selection: it names no resource",
 	"MCP select_workspace":                                    "it looks the named workspace up among the caller's, which this fixture's checker cannot list",

@@ -187,7 +187,10 @@ var renderOpenQueryCompatibility = map[string][]string{
 // cannot find, 404 `not found: owners ` (core.OwnersNotFoundBlankToo), and
 // the notification override and resource log stream lists drop it (read live
 // 2026-12-25, w6/421). GET /environments drops a blank projectId and asks for
-// one after the owners, 400 `at least one projectID is required` (w6/422).
+// one after the owners, 400 `at least one projectID is required` (w6/422). A
+// custom domain, route, header or owner filter reads a blank value as one no
+// row holds, and the override, log stream and workflow lists, on which the
+// reference account holds no row, took one (read live 2026-12-27, w6/m1173).
 var renderEmptyQueryCompatibility = map[string][]string{
 	"list-logs":                   logs.RenderListFilters,
 	"list-logs-values":            logs.RenderListFilters,
@@ -195,17 +198,21 @@ var renderEmptyQueryCompatibility = map[string][]string{
 	"list-services":               {"name", "ownerId", "environmentId"},
 	"list-postgres":               {"name", "ownerId", "environmentId"},
 	"list-key-value":              {"name", "ownerId", "environmentId"},
-	"list-redis":                  {"name", "ownerId", "environmentId"},
 	"list-projects":               {"name", "ownerId"},
 	"list-blueprints":             {"ownerId"},
 	"list-environments":           {"name", "ownerId", "environmentId", "projectId"},
 	"list-env-groups":             {"name", "ownerId", "environmentId"},
 	"list-disks":                  {"name", "ownerId", "serviceId"},
 	"list-webhooks":               {"ownerId"},
-	"list-registry-credentials":   {"name", "username", "type", "ownerId"},
+	"list-registry-credentials":   {"name", "username", "ownerId"},
 	"list-build-sources":          {"name", "ownerId"},
-	"list-notification-overrides": {"ownerId"},
-	"list-resource-log-streams":   {"ownerId"},
+	"list-notification-overrides": {"ownerId", "serviceId"},
+	"list-resource-log-streams":   {"ownerId", "logStreamId", "resourceId"},
+	"list-custom-domains":         {"name"},
+	"list-routes":                 {"source", "destination"},
+	"list-headers":                {"name", "path", "value"},
+	"list-owners":                 {"name", "email"},
+	"listWorkflows":               {"name", "ownerId", "workflowID", "environmentId"},
 }
 
 // renderLiveQueryRefusals names query parameters the pinned document declares
@@ -620,12 +627,8 @@ var postgresGaugeQuery = map[string]struct{}{"project": {}, "environment": {}, "
 // validation clone, whose enum, boolean or pattern would answer `<name> must
 // be one of …` or `invalid query parameter "<name>"` where Render answers in
 // its own words and place, or takes any value (read live 2026-12-24, w6/385,
-// and 2026-12-25, w6/401 and w6/422):
-//   - list-services refuses a region, env or suspended value outside Render's
-//     once an undeclared parameter and a time filter that does not parse have
-//     answered, in the order the query names them, and before a limit, a
-//     cursor, ownerId and the other filters (resourcemeta.ServiceListFilterError),
-//     and drops a type it does not know (resourcemeta.ServiceListTypeFilter);
+// 2026-12-25, w6/401 and w6/422, and 2026-12-27, w6/m1173):
+//   - list-services drops a type it does not know (resourcemeta.ServiceListTypeFilter);
 //   - list-postgres refuses an includeReplicas it cannot convert with an
 //     undeclared parameter (judgeIncludeReplicas), a suspended value it does
 //     not take after the limit and the cursor (resourcemeta.PostgresListSuspended),
@@ -638,20 +641,45 @@ var postgresGaugeQuery = map[string]struct{}{"project": {}, "environment": {}, "
 //   - list-events refuses a type first of all (judgeEventTypes);
 //   - list-resource-log-streams refuses a setting after an undeclared
 //     parameter, a cursor and a limit, and before the owners, in the handler;
-//   - list-disks takes any diskId and lists no disk for one it does not hold.
+//   - list-disks takes any diskId and lists no disk for one it does not hold;
+//   - list-routes drops the filter for a type outside its two, and
+//     list-registry-credentials lists none for a type it does not hold.
+//
+// A filter the gate refuses first in Render's words (earlyListFilterError) is
+// not here: what it passes on, the document takes.
 //
 // Each such filter splits at commas as Render's does, an encoded `%2C` too
 // (core.ListedValues, w6/414), which the document's decoder would not.
 var renderListFilters = map[string][]string{
-	"list-services":             {"region", "env", "suspended", "type"},
+	"list-services":             {"type"},
 	"list-postgres":             {"region", "suspended", "includeReplicas"},
 	"list-key-value":            {"region"},
-	"list-redis":                {"region"},
 	"list-deploys":              {"status"},
 	"list-job":                  {"status"},
 	"list-events":               {"type"},
 	"list-resource-log-streams": {"setting"},
 	"list-disks":                {"diskId"},
+	"list-routes":               {"type"},
+	"list-registry-credentials": {"type"},
+}
+
+// earlyListFilterError is Render's refusal of a list filter it judges once an
+// undeclared parameter and a time filter that does not parse have answered,
+// and before a limit, a cursor and every other filter: a region, env or
+// suspended value outside Render's on the service list, in the order the query
+// names them (read live 2026-12-25, w6/401), and a domainType or
+// verificationStatus on a custom domain list and an includePreviews on the
+// build source list (read live 2026-12-27, w6/m1173).
+func earlyListFilterError(operationID string, r *http.Request) error {
+	switch operationID {
+	case "list-services":
+		return resourcemeta.ServiceListFilterError(r.URL.RawQuery)
+	case "list-custom-domains":
+		return resourcemeta.CustomDomainListFilterError(r.URL.Query())
+	case "list-build-sources":
+		return resourcemeta.BuildSourceListPreviewsError(core.ListedValues(r.URL.Query(), "includePreviews"))
+	}
+	return nil
 }
 
 // admitListFilters drops a list's renderListFilters from the validation clone.
@@ -663,11 +691,12 @@ func admitListFilters(operationID string, validationRequest *http.Request) {
 
 // listTimesOf is how a Render list reads its time filters (core.ListTimes):
 // with the decoder its answer to an undeclared parameter names (read live
-// 2026-12-25, w6/417). It is 0 for a read that declares none, one whose
-// answer is not one of the two, and the /metrics and log reads, whose times
-// the gate judges elsewhere (judgeMetricWindow) or leaves to the document.
+// 2026-12-25, w6/417, and 2026-12-27 for the three log reads, w6/m1173). It is
+// 0 for a read that declares none, one whose answer is not one of the two, and
+// the /metrics reads, whose times the gate judges elsewhere
+// (judgeMetricWindow).
 func (c *renderOpenAPIContract) listTimesOf(operationID string, route *routers.Route) core.ListTimes {
-	if strings.HasPrefix(route.Path, "/metrics/") || renderLogReads[operationID] || len(renderTimeFilterNames(route)) == 0 {
+	if strings.HasPrefix(route.Path, "/metrics/") || len(renderTimeFilterNames(route)) == 0 {
 		return 0
 	}
 	switch c.undeclaredQuery[route.Operation] {
@@ -1027,33 +1056,16 @@ func createOwnerRequired(operationID string) error {
 	return ownerRequiredError()
 }
 
-// logQueryConverts reports whether a log read's typed parameters convert as
-// Render decodes them before it judges anything else: startTime and endTime
-// as RFC 3339, a blank one included (read live 2026-12-23, w6/348), and limit
-// as its list parser takes it, an integer from 0 to the read's maximum: a
-// negative or too large one is refused before the workspace and the label,
-// and a zero after them (w6/361).
+// logQueryConverts reports whether a log read's limit converts as Render
+// decodes it before it judges the workspace and the label, an integer from 0
+// to the read's maximum: a negative or too large one is refused before them,
+// and a zero after them (w6/361). The gate has answered the read's times by
+// then (judgeListTimeFilters).
 func logQueryConverts(operationID string, query url.Values) bool {
-	if !queryTimesConvert(query) {
-		return false
-	}
 	if query.Has("limit") {
 		n, err := strconv.ParseInt(query.Get("limit"), 10, 64)
 		if err != nil || n < 0 || n > renderLimitMaximum(operationID) {
 			return false
-		}
-	}
-	return true
-}
-
-// queryTimesConvert reports whether startTime and endTime, where present,
-// convert as RFC 3339, a blank one included.
-func queryTimesConvert(query url.Values) bool {
-	for _, name := range []string{"startTime", "endTime"} {
-		if query.Has(name) {
-			if _, err := time.Parse(time.RFC3339, query.Get(name)); err != nil {
-				return false
-			}
 		}
 	}
 	return true
@@ -1888,16 +1900,13 @@ func (v *renderRequestValidator) ServeHTTP(w http.ResponseWriter, r *http.Reques
 		core.WriteErr(w, err)
 		return
 	}
-	var filterRefusal, suspendedRefusal error
-	switch operationID {
-	case "list-services":
-		filterRefusal = resourcemeta.ServiceListFilterError(r.URL.RawQuery)
-	case "list-postgres":
-		_, suspendedRefusal = resourcemeta.PostgresListSuspended(core.ListedValues(r.URL.Query(), "suspended"))
-	}
-	if filterRefusal != nil {
-		core.WriteErr(w, filterRefusal)
+	if err := earlyListFilterError(operationID, r); err != nil {
+		core.WriteErr(w, err)
 		return
+	}
+	var suspendedRefusal error
+	if operationID == "list-postgres" {
+		_, suspendedRefusal = resourcemeta.PostgresListSuspended(core.ListedValues(r.URL.Query(), "suspended"))
 	}
 	r, cursor := judgeRenderCursor(operationID, r, validationRequest)
 	if cursor.refusal != nil {

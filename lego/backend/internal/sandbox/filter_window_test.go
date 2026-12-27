@@ -35,7 +35,7 @@ func TestValidatePtrWindowRefusesAnInvertedWindow(t *testing.T) {
 	early := time.Date(2026, 7, 1, 0, 0, 0, 0, time.UTC)
 	late := early.Add(time.Hour)
 	err := validatePtrWindow(&late, &early)
-	if !errors.Is(err, core.ErrBadRequest) || err.Error() != "bad request: createdAfter must be before or equal to createdBefore" {
+	if !errors.Is(err, core.ErrBadRequest) || err.Error() != "createdBefore must be after createdAfter" {
 		t.Fatalf("inverted = %v", err)
 	}
 	for _, c := range [][2]*time.Time{{&early, &early}, {&late, nil}, {nil, &early}, {nil, nil}} {

@@ -29,11 +29,11 @@ import (
 
 func filterEnvironmentList(environments []EnvironmentView, u *url.URL) ([]EnvironmentView, error) {
 	q := u.Query()
-	created, err := core.QueryTimeWindow(q, "createdBefore", "createdAfter")
+	created, err := core.QueryOrderedTimeWindow(q, "createdBefore", "createdAfter")
 	if err != nil {
 		return nil, err
 	}
-	updated, err := core.QueryTimeWindow(q, "updatedBefore", "updatedAfter")
+	updated, err := core.QueryOrderedTimeWindow(q, "updatedBefore", "updatedAfter")
 	if err != nil {
 		return nil, err
 	}
