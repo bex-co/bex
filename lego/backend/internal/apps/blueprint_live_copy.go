@@ -45,6 +45,9 @@ type liveCopyRead struct {
 	pending bool
 	// unknown: a lenient check could not read a source, so the apply decides.
 	unknown bool
+	// group is the existing env group that gives value, "" when the source's
+	// own settings or the file do.
+	group string
 }
 
 // liveCopyProblems refuses, before any write, each live copy whose source the
@@ -110,20 +113,26 @@ func missingLiveCopyError(consumer string, c generatedCopy) error {
 // service's own settings hold it: the copy reads what the service runs with
 // (secrets.envVarValue asks again as it does). A service the apply creates has
 // only the variables the apply gives it, so a new stack that shares a generated
-// value needs no read.
+// value needs no read. It then makes each live copy's reads, whose own checks
+// may refuse the caller, so that a refused create leaves no Blueprint and a
+// refused sync no stored file.
 func (s *Service) requireReadableCopies(ctx context.Context, st parsedStack, snap *workspaceSnapshot) error {
-	for _, consumer := range st.services {
-		for _, c := range consumer.generatedCopies {
-			services, err := snap.services(ctx)
-			if err != nil {
-				return err
-			}
-			if services[c.source] != nil {
-				return s.RequireKeyGrant(ctx, core.KeyServicesEnv)
-			}
+	if !slices.ContainsFunc(st.services, func(svc parsedService) bool { return len(svc.generatedCopies) > 0 }) {
+		return nil
+	}
+	services, err := snap.services(ctx)
+	if err != nil {
+		return err
+	}
+	existing := func(c generatedCopy) bool { return services[c.source] != nil }
+	if slices.ContainsFunc(st.services, func(svc parsedService) bool { return slices.ContainsFunc(svc.generatedCopies, existing) }) {
+		if err := s.RequireKeyGrant(ctx, core.KeyServicesEnv); err != nil {
+			return err
 		}
 	}
-	return nil
+	// What a copy lacks (its problems) is deployParsedStack's to refuse.
+	_, err = s.liveCopyProblems(ctx, st, services, true)
+	return err
 }
 
 // copiesLive reports whether a service copies what a source runs with.
@@ -258,7 +267,7 @@ func (s *Service) readLiveCopy(ctx context.Context, st parsedStack, c generatedC
 		}
 		switch {
 		case ok:
-			return liveCopyRead{value: value, found: true}, nil
+			return liveCopyRead{value: value, found: true, group: name}, nil
 		case inFile:
 			// A key the file adds to an existing group, written by this apply.
 			return liveCopyRead{value: decl.literals[c.sourceKey], found: true, pending: !literal}, nil
