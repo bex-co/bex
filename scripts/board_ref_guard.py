@@ -21,6 +21,8 @@ Not a reference, so never refused:
     from where its file sits;
   - a range's second end, `wN/mA-mB` or `wN/mN/tA-tB` (hyphen or en dash);
   - a milestone README's title, `# wN · mN — ...`;
+  - the check a closeout names, `loopx-guard.py outcome wN mN`, which takes the
+    two ids as separate words;
   - in a milestone's own files (.pm/wN/[done/|blocked/]mN/...), a bare
     `tNNN`: that milestone's task;
   - in .pm/wN/README.md, the `**mN**` opening a checkbox line: the index entry
@@ -50,6 +52,7 @@ WHOLE = re.compile(
     rf"(?<![A-Za-z0-9]){WS}(?:/(?:done|blocked))?/{MILESTONE}"
     rf"(?:/(?:done/)?{TASK}(?:{DASH}{TASK})?|{DASH}{MILESTONE})?"
     rf"|(?<![A-Za-z0-9]){WS} · {MILESTONE}"
+    rf"|loopx-guard\.py outcome {WS} {MILESTONE}(?!\w)"
 )
 BARE = re.compile(rf"(?<![\w./-])(?:({MILESTONE})(?!\w|\.[A-Za-z0-9])|({TASK})(?!\w))")
 LINK_TARGET = re.compile(r"\]\([^)\n]*\)|^ {0,3}\[[^\]\n]+\]:\s*\S+")

@@ -42,6 +42,19 @@ class BareIdsTest(unittest.TestCase):
         self.assertEqual(guard.bare_ids("shipped w2/m8+m9, and m9/t004"), ["m9"])
         self.assertEqual(guard.bare_ids("as for `m348`."), ["m348"])
 
+    def test_the_outcome_check_takes_its_two_ids_apart(self):
+        check = "python3 scripts/loopx-guard.py outcome w1 m1204 --check"
+        self.assertEqual(guard.bare_ids(f"run `{check}`"), [])
+        self.assertEqual(guard.bare_ids("`loopx-guard.py outcome w8-routine m504`"), [])
+        for text, want in (
+            ("outcome w1 m1204", ["m1204"]),
+            ("w1 m1204", ["m1204"]),
+            ("loopx-guard.py outcome m1204 --check", ["m1204"]),
+            (f"{check}, then m1205", ["m1205"]),
+        ):
+            with self.subTest(text):
+                self.assertEqual(guard.bare_ids(text), want)
+
     def test_words_that_are_not_board_ids_pass(self):
         for text in ("an m5.large node", "m6i and m3u8", "500m CPU, 1m30s, t3.micro", "M1 and T001", "item-m5", "m0"):
             with self.subTest(text):
@@ -171,6 +184,14 @@ class BoardRefGuardTest(unittest.TestCase):
         self.write(".pm/w2/001.md", "# 001\n\nWhy: w1/m5/t001 needs it, like w9/m1191–m1195.\n")
         self.write("docs/ADR001-x.md", "# ADR\n\nShipped in m19.\n\nAnd w4/m19 next.\n")
         self.commit("docs(pm): promote w22/102 to w22/m1206 — w22/m1206/t001 answers")
+        self.assertPasses()
+
+    def test_the_outcome_check_passes_in_every_place_the_guard_reads(self):
+        check = "python3 scripts/loopx-guard.py outcome w1 m5 --check"
+        self.write(".pm/w1/m5/t009.md", f"Run `{check}`.\n")
+        self.write("docs/ADR002-y.md", f"# ADR\n\nRun `{check}`.\n")
+        self.write("scripts/x.sh", f"# {check}\n")
+        self.commit(f"docs(pm): close w1/m5\n\nChecked with `{check}`.")
         self.assertPasses()
 
     def test_a_bare_id_on_an_added_board_or_design_line_is_refused(self):
