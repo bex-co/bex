@@ -61,3 +61,4 @@
 - [x] [049](done/049.md) — Mobile: two names that do not fit: "Recent (15)" on Alerts at the largest text, and a two-line resource name cut on iOS (~40m, minor) ← from the 2026-12-26 `mobile-qa` run
 - [ ] [050](050.md) — Mobile test: "a start that finds no session stops the phone" failed once on a busy machine, its cause unknown (~40m, minor) ← from w42-routine/048's gate run
 - [ ] [051](051.md) — Mobile: a long text far down a page can lose its last line on iOS, and two states do not fit at the largest text (~1h, minor) ← from w42-routine/049
+- [ ] [052](052.md) — Loop guard: when `main` moved during the gate, the push check asks for a new commit message (~20m, minor) ← seen twice on 2026-12-26 by `/loopx w42-routine`
