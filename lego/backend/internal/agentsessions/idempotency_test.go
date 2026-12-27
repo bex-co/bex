@@ -213,6 +213,118 @@ func TestIdempotentCreateRespeltModelEndpointReplay(t *testing.T) {
 	}
 }
 
+// A retry that spells the egress allowlist out as an empty list where the
+// first send omitted it (or the reverse) is the same request: the effective
+// allowlist carries no extra destinations either way
+// (sessionegress.ExtraDestinations returns an empty list for both), so it
+// replays instead of conflicting on the key (ADR094 D4: same normalized
+// request, as #627 for the egress order and case).
+func TestIdempotentCreateEmptyEgressAllowlistReplay(t *testing.T) {
+	svc, st, _, _ := fixture()
+	req := createInput()
+	req.EgressAllowlist = []string{}
+	req.IdempotencyKey = str("empty-egress")
+	first, err := svc.Create(caller("alice"), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.EgressAllowlist = nil
+	second, err := svc.Create(caller("alice"), req)
+	if err != nil {
+		t.Fatalf("respelt retry = %v, want replay of %s", err, first.ID)
+	}
+	if second.ID != first.ID || second.Created == nil || *second.Created {
+		t.Fatalf("respelt retry = %+v, want the first session with created=false", second)
+	}
+	if len(st.rows) != 1 {
+		t.Fatalf("respelt retry created a session: rows=%d", len(st.rows))
+	}
+	// An empty list digests as an omitted one ("e":null), so a key recorded
+	// by an omitted send still replays.
+	if got := sortedDestinations([]string{}); got != nil {
+		t.Fatalf("sortedDestinations([]) = %#v, want nil", got)
+	}
+	// A destination is a different request under the same key.
+	req.EgressAllowlist = []string{"docs.example.com"}
+	if _, err := svc.Create(caller("alice"), req); !isCode(err, "AGENT_SESSION_IDEMPOTENCY_KEY_REUSED") {
+		t.Fatalf("different egress, same key = %v, want AGENT_SESSION_IDEMPOTENCY_KEY_REUSED", err)
+	}
+	if len(st.rows) != 1 {
+		t.Fatalf("a refused retry created a session: rows=%d", len(st.rows))
+	}
+}
+
+// Class guard for the respelt-retry fixes (#627 set-like lists, #648 padded
+// task, #680 skills order, #682 model endpoint, and the empty egress list
+// above): every list field the create digest covers, with the respelling
+// the effective request normalizes away and one genuinely different value.
+// A new list field joining the digest joins this table, so its respelling
+// is settled here instead of in a fifth follow-up fix. Scalar fields are
+// normalized by validateCreate before the digest and pinned beside their
+// fixes; the steer digest's lists are enumerated in
+// TestSteerRequestHashNormalizesSetLikeLists.
+func TestCreateDigestListFieldsAreNormalized(t *testing.T) {
+	base := createInput()
+	base.IdempotencyKey = str("guard")
+	base.Tags = []string{"alpha", "beta"}
+	base.AttachmentIDs = []string{"att-1", "att-2"}
+	base.EgressAllowlist = []string{"a.example.com", "b.example.com"}
+	base.SecretNames = []string{"ONE", "TWO"}
+	base.Skills = []SkillInvocation{{Name: "release", Arguments: "v1"}, {Name: "deploy", Arguments: "api"}}
+	_, want, err := idempotencyOf("tea-a", base, store.AgentTurnOutput{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	respelt := map[string]func(*CreateRequest){
+		"tags reordered":        func(r *CreateRequest) { r.Tags = []string{"beta", "alpha"} },
+		"attachments reordered": func(r *CreateRequest) { r.AttachmentIDs = []string{"att-2", "att-1"} },
+		"egress respelt": func(r *CreateRequest) {
+			r.EgressAllowlist = []string{"B.Example.Com", "a.example.com", "b.example.com"}
+		},
+		"secret names reordered": func(r *CreateRequest) { r.SecretNames = []string{"TWO", "ONE"} },
+		"secret inline by name": func(r *CreateRequest) {
+			r.SecretNames = []string{"ONE"}
+			r.Secrets = []SecretInput{{Name: "TWO", Value: "v"}}
+		},
+		"skills reordered": func(r *CreateRequest) {
+			r.Skills = []SkillInvocation{{Name: "deploy", Arguments: "api"}, {Name: "release", Arguments: "v1"}}
+		},
+	}
+	// The empty-egress case needs its own base (emptying the list above
+	// would change the digest), so it is checked separately below.
+	for name, mutate := range respelt {
+		req := base
+		mutate(&req)
+		if _, got, err := idempotencyOf("tea-a", req, store.AgentTurnOutput{}); err != nil || got != want {
+			t.Errorf("%s: digest = %s, %v; want %s", name, got, err, want)
+		}
+	}
+	empty := base
+	empty.EgressAllowlist = nil
+	_, emptyWant, err := idempotencyOf("tea-a", empty, store.AgentTurnOutput{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	empty.EgressAllowlist = []string{}
+	if _, got, err := idempotencyOf("tea-a", empty, store.AgentTurnOutput{}); err != nil || got != emptyWant {
+		t.Errorf("egress empty vs omitted: digest = %s, %v; want %s", got, err, emptyWant)
+	}
+	different := map[string]func(*CreateRequest){
+		"tags":        func(r *CreateRequest) { r.Tags = []string{"alpha", "gamma"} },
+		"attachments": func(r *CreateRequest) { r.AttachmentIDs = []string{"att-1", "att-3"} },
+		"egress":      func(r *CreateRequest) { r.EgressAllowlist = []string{"a.example.com", "c.example.com"} },
+		"secrets":     func(r *CreateRequest) { r.SecretNames = []string{"ONE", "THREE"} },
+		"skills":      func(r *CreateRequest) { r.Skills[0].Arguments = "v2" },
+	}
+	for name, mutate := range different {
+		req := base
+		mutate(&req)
+		if _, got, err := idempotencyOf("tea-a", req, store.AgentTurnOutput{}); err != nil || got == want {
+			t.Errorf("different %s: digest = %s, %v; want a change from %s", name, got, err, want)
+		}
+	}
+}
+
 func TestIdempotencyKeyIsScopedToTheWorkspaceAndExpires(t *testing.T) {
 	svc, st, _, _ := fixture()
 	req := createInput()
