@@ -103,7 +103,7 @@ Use this file as a hard constraint when running `/pm-brainstorm` and `/pm`. If a
   - Re-open only on an explicit user decision.
 
 - **#CODE-IMPLIES-ENV — Do not gate one-off jobs apart from the other writes that run code in a service, and do not file work to do so.** _(The `#CODE-IMPLIES-ENV` label is stable: cite this item by that anchor.)_ User decision 2026-12-26, closing a security review. The observation is real and **accepted**: a one-off job runs its command with the service's environment variables and secret files.
-  - Who this covers: an API key with Services Read & write and without "View environment variables and secret files" ([ADR118](../docs/ADR118-security-review-scoped-api-keys.md)), and a Developer in a Protected Environment ([ADR018 services lifecycle](../docs/ADR018/services-lifecycle.md)). Both can also change the service's start command or image, so a gate on jobs alone would close nothing, and Render allows both.
+  - Who this covers: an API key with Services Read & write and without "View environment variables and secret files" ([ADR118](../docs/ADR118-security-review-scoped-api-keys.md)), and a Developer in a Protected Environment ([ADR018 services lifecycle](../docs/ADR018/services-lifecycle.md)). Both can also change the service's start command or image, so a gate on jobs alone would close nothing, and Render's docs restrict neither.
   - It does not cover an app connected with OAuth: a job's create needs `bex.sensitive` beside `bex.write` ([ADR012 §7](../docs/ADR012-auth.md)). A path around that is a defect.
   - A scan or review that reports this again is dispositioned **accepted residual**. Re-open only on an explicit user decision.
 
@@ -114,7 +114,7 @@ Use this file as a hard constraint when running `/pm-brainstorm` and `/pm`. If a
   - A scan or review that reports either again is dispositioned **accepted residual**. Re-open only on an explicit user decision.
 
 - **#CHILD-SESSION-READ — Do not file work to check the creator's role again when a cloud agent session reads the outcome of a session it started.** _(The `#CHILD-SESSION-READ` label is stable: cite this item by that anchor.)_ User decision 2026-12-26, closing a security review. The difference is real and **accepted**: starting, messaging, stopping and waiting for a child session act as the person who started the parent, and reading a child's outcome checks only that the child descends from the parent ([ADR102](../docs/ADR102-agent-child-sessions.md)).
-  - It matters only for a parent still running after its creator was moved to a lower role. That parent already holds more than the read gives, and the person cannot open the session. Removing a member, or a member leaving, stops their sessions.
+  - It matters only for a parent still running after its creator was moved to Viewer or Billing, who cannot open the session; a Contributor can. That parent already holds more than the read gives. Removing a member, or a member leaving, stops their sessions.
   - A read of a session outside the parent's descendants is not covered: that is a real finding.
   - A scan or review that reports this again is dispositioned **accepted residual**. Re-open only on an explicit user decision.
 

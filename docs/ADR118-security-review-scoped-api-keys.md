@@ -38,7 +38,7 @@ Every new guard was reverted once and a test above failed: the gate's grant chec
 
 ## Accepted, by design
 
-- **Writes that run code imply the environment they run in.** A key that may change a service's start command or image, run a one-off job or open a shell (Services Read & write) can make the service print its own environment, without "View environment variables and secret files"; a key that may start a cloud-agent session can have the agent use the workspace's agent secrets. This is Render's model: its Services Read & write bundles "Manage preview environments and one-off jobs" with service updates. bex adds no stricter rule, so a grant means on bex what it means on Render.
+- **Writes that run code imply the environment they run in.** A key that may change a service's start command or image, or run a one-off job (Services Read & write), can make the service print its own environment, without "View environment variables and secret files"; a key that may start a cloud-agent session can have the agent use the workspace's agent secrets. This is Render's model: its Services Read & write bundles "Manage preview environments and one-off jobs" with service updates. bex adds no stricter rule to these. A shell needs that view too (w33/m974, verdicts 15 and 20).
 - **A Write-only credential grant yields a credential.** Postgres credentials at Write ("Create and delete database credentials") answers the new credential, as Render's does; "View connection strings and credentials" is about existing ones.
 - **Work a key started keeps running after a narrowing.** An automation or agent session it created, or a deploy it triggered, is not stopped by a later edit, as it is not by a role change; pausing or deleting it is a person's call.
 
