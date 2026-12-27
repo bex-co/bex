@@ -43,7 +43,8 @@ import (
 // parameter name or value with 400 INVALID_TEXT naming the parameter. A query
 // with a malformed pair ('%zz', a ';') is still checked: url.ParseQuery returns
 // every well-formed pair beside its error, and those are exactly the pairs
-// r.URL.Query() hands the route.
+// r.URL.Query() hands the route. A read whose query the REST gate decodes
+// further has what that yields checked there (decodeFilterQuery).
 func withValidQueryText(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if _, bad := invalidQueryText(r.URL.RawQuery); bad {

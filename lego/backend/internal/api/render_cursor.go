@@ -225,14 +225,11 @@ func judgeRenderCursor(operationID string, r, validationRequest *http.Request) (
 // withQueryValue leaves value as the only value of the query parameter name,
 // on the request the handler reads and on the validation clone.
 func withQueryValue(r, validationRequest *http.Request, name, value string) *http.Request {
-	r = withoutQuery(r, validationRequest, []string{name})
 	query := url.QueryEscape(name) + "=" + url.QueryEscape(value)
-	if r.URL.RawQuery != "" {
-		query = r.URL.RawQuery + "&" + query
+	if others := withoutQueryNames(r.URL.RawQuery, []string{name}); others != "" {
+		query = others + "&" + query
 	}
-	r.URL.RawQuery = query
-	validationRequest.URL.RawQuery = query
-	return r
+	return withRawQuery(r, validationRequest, query)
 }
 
 // renderTimeFilterNames are the date-time query parameters the operation

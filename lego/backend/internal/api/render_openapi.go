@@ -765,7 +765,7 @@ func (c *renderOpenAPIContract) judgeListTimeFilters(operationID string, route *
 			if err != nil {
 				return r, err
 			}
-			if _, err := time.Parse(time.RFC3339, value); err != nil {
+			if _, err := time.Parse(core.FilterTimeLayout, value); err != nil {
 				return r, times.Refusal(name, value, 0)
 			}
 		}
@@ -783,13 +783,16 @@ func (c *renderOpenAPIContract) judgeListTimeFilters(operationID string, route *
 }
 
 // queryOrder is names in the order rawQuery first names each, the ones it
-// does not name left out.
+// does not name left out. A pair url.ParseQuery drops, for a `;` or an escape
+// that does not unescape, names nothing.
 func queryOrder(rawQuery string, names []string) []string {
 	var out []string
 	for pair := range strings.SplitSeq(rawQuery, "&") {
-		key, _, _ := strings.Cut(pair, "=")
-		if name, err := url.QueryUnescape(key); err == nil && slices.Contains(names, name) && !slices.Contains(out, name) {
-			out = append(out, name)
+		read, _ := url.ParseQuery(pair)
+		for name := range read {
+			if slices.Contains(names, name) && !slices.Contains(out, name) {
+				out = append(out, name)
+			}
 		}
 	}
 	return out
@@ -806,27 +809,6 @@ func admitAggregationMethod(operationID string, validationRequest *http.Request)
 	if operationID == "get-cpu" {
 		validationRequest.URL.RawQuery = withoutQueryNames(validationRequest.URL.RawQuery, []string{"aggregationMethod"})
 	}
-}
-
-// decodeMetricsQuery reads a /metrics read's query as Render's do
-// (metrics.DecodeRESTQuery), bex's own /metrics paths included, before the
-// gate judges anything of it: an escape that does not unescape answers first,
-// before a statusCode or a parameter the read does not declare, as on Render
-// (read live 2026-12-26, w6/419). The handler and the validation clone read
-// the query so decoded.
-func decodeMetricsQuery(r *http.Request) (*http.Request, error) {
-	if !strings.HasPrefix(r.URL.Path, "/v1/metrics/") || r.URL.RawQuery == "" {
-		return r, nil
-	}
-	decoded, err := metrics.DecodeRESTQuery(r.URL.RawQuery)
-	if err != nil || decoded == r.URL.RawQuery {
-		return r, err
-	}
-	u := *r.URL
-	u.RawQuery = decoded
-	r = r.WithContext(r.Context())
-	r.URL = &u
-	return r, nil
 }
 
 // judgeStatusCodeFirst refuses http-requests' and http-latency's statusCode
@@ -1834,12 +1816,12 @@ func (v *renderRequestValidator) ServeHTTP(w http.ResponseWriter, r *http.Reques
 		serveMuxJSON(v.next, w, r)
 		return
 	}
-	r, err := decodeMetricsQuery(r)
+	route, pathParams, validationRequest, ok := v.contract.renderOperation(pattern, r)
+	r, err := v.contract.withFilterQueryDecoded(route, r, validationRequest)
 	if err != nil {
 		core.WriteErr(w, err)
 		return
 	}
-	route, pathParams, validationRequest, ok := v.contract.renderOperation(pattern, r)
 	if !ok {
 		v.next.ServeHTTP(w, r)
 		return
@@ -2205,11 +2187,19 @@ func undeclaredQueryMessage(answer undeclaredQueryAnswer, unknown []string, rout
 // withoutQuery is r with every query pair named in names dropped, and the
 // validation clone, whose query is still r's, read the same way.
 func withoutQuery(r, validationRequest *http.Request, names []string) *http.Request {
-	stripped := *r.URL
-	stripped.RawQuery = withoutQueryNames(r.URL.RawQuery, names)
+	return withRawQuery(r, validationRequest, withoutQueryNames(r.URL.RawQuery, names))
+}
+
+// withRawQuery is r with rawQuery as its query, on a URL of its own, and the
+// validation clone, nil for a route outside the contract, given it too.
+func withRawQuery(r, validationRequest *http.Request, rawQuery string) *http.Request {
+	u := *r.URL
+	u.RawQuery = rawQuery
 	r = r.WithContext(r.Context())
-	r.URL = &stripped
-	validationRequest.URL.RawQuery = stripped.RawQuery
+	r.URL = &u
+	if validationRequest != nil {
+		validationRequest.URL.RawQuery = rawQuery
+	}
 	return r
 }
 

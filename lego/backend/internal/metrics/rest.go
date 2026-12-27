@@ -530,7 +530,7 @@ func parseTimeWindow(v url.Values) (start, end time.Time, resolution time.Durati
 // parseRESTWindow reads startTime and endTime as Render's live /metrics reads
 // do, every one of the 26 that take a window alike (read 2026-12-25, w6/407):
 // one value each (core.FilterSingleValue), and a UTC time as Go's time.Parse
-// reads it in restTimeLayout, so a blank one, a date alone, a time with no
+// reads it in core.FilterTimeLayout, so a blank one, a date alone, a time with no
 // zone or one with an offset, `+00:00` and `-01:00` included (read
 // 2026-12-26, w6/419), or a day the month does not have does not parse
 // (core.UnparsedFilterInput). An absent bound is open.
@@ -549,16 +549,12 @@ func parseRESTTime(v url.Values, field string) (time.Time, error) {
 	if !ok || err != nil {
 		return time.Time{}, err
 	}
-	t, err := time.Parse(restTimeLayout, value)
+	t, err := time.Parse(core.FilterTimeLayout, value)
 	if err != nil {
 		return time.Time{}, core.UnparsedFilterInput(field, value)
 	}
 	return t, nil
 }
-
-// restTimeLayout is RFC 3339 with its zone the letter Z alone. Go's parse
-// still reads fractional seconds after the seconds (`.5Z`), as Render's does.
-const restTimeLayout = "2006-01-02T15:04:05Z"
 
 // CheckRESTWindow refuses the startTime and endTime of a REST /metrics read
 // as parseRESTWindow does, which the REST gate judges in Render's place.
@@ -575,7 +571,7 @@ var errResolutionUnder30 = core.BadRequestSentence("resolutionSeconds must be >=
 // do, bandwidth's and bandwidth-sources' included (read 2026-12-24, w6/388):
 // one value (core.FilterSingleValue), and a base-10 integer of 64 bits, so a
 // blank one, a decimal point (60.0), an exponent (1e2) or a space, which is
-// what `%2B` reads as (DecodeRESTQuery), does not parse
+// what `%2B` reads as (the gate's decodeFilterQuery), does not parse
 // (core.UnparsedFilterInput), while `+30`, sent as `%252B30`, reads (read
 // 2026-12-26, w6/419). Render makes the step a 64-bit
 // count of nanoseconds, which wraps past about 292 years, and refuses one
@@ -723,59 +719,6 @@ func invalidValue(field, value string) error {
 	}
 	return core.BadRequestSentence(msg)
 }
-
-// DecodeRESTQuery reads a REST /metrics query string as Render's live reads
-// do, every /metrics read alike (read 2026-12-26, w6/419): a name unescaped
-// once, and a value once with the query and once more piece by piece between
-// its commas, so `%2B` reads as a space and `%252B` as a `+`. It answers the
-// query escaped again, so that the one unescape bex's reads make reads what
-// Render's two do. A pair the second unescape leaves as it was stays byte
-// for byte, and so does a pair holding a `;`, which Go's query parser drops.
-// A comma a piece unescapes to stays escaped: Render split the value before,
-// so it separates nothing there, and a piece holding one is a value no
-// parameter takes. An escape that does not unescape, either time, answers
-// errInvalidQueryEscape, and a piece no store can hold the refusal of bex's
-// text guard on the query (core.ValidText, w4/519).
-func DecodeRESTQuery(rawQuery string) (string, error) {
-	pairs := strings.Split(rawQuery, "&")
-	for i, pair := range pairs {
-		if strings.Contains(pair, ";") {
-			continue
-		}
-		rawName, rawValue, _ := strings.Cut(pair, "=")
-		name, err := url.QueryUnescape(rawName)
-		if err != nil {
-			return "", errInvalidQueryEscape
-		}
-		value, err := url.QueryUnescape(rawValue)
-		if err != nil {
-			return "", errInvalidQueryEscape
-		}
-		if !strings.ContainsAny(value, "%+") {
-			continue
-		}
-		pieces := strings.Split(value, ",")
-		for j, piece := range pieces {
-			if piece, err = url.QueryUnescape(piece); err != nil {
-				return "", errInvalidQueryEscape
-			}
-			if !core.ValidText(piece) {
-				return "", core.NewInvalidTextError("query parameter")
-			}
-			pieces[j] = strings.ReplaceAll(piece, ",", "%2C")
-		}
-		pairs[i] = url.QueryEscape(name) + "=" + url.QueryEscape(strings.Join(pieces, ","))
-	}
-	return strings.Join(pairs, "&"), nil
-}
-
-// errInvalidQueryEscape is Render's REST refusal of a /metrics query holding
-// an escape that does not unescape, in a name or a value, a parameter the
-// read does not declare included, judged before every parameter: `invalid
-// query string: invalid URL escape "%zz"` (read live 2026-12-26, w6/419). It
-// leaves the escape out, as bex leaves out a value not made of an id's
-// characters (ADR006).
-var errInvalidQueryEscape = core.BadRequestSentence("invalid query string: invalid URL escape")
 
 // parseRESTGroupBy reads aggregateBy as Render's live http-requests and
 // http-latency take it (read 2026-12-23 and 2026-12-24, w6/351, w6/358):

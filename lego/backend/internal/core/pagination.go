@@ -52,14 +52,23 @@ func QueryListNamesNothing(q url.Values, key string) bool {
 // ListedValues is every piece of a REST query filter as Render reads it: the
 // repeated and comma-joined values split at each comma, in the order sent,
 // each piece as sent, untrimmed. A filter sent bare or blank is one blank
-// piece (w6/385, w6/401, w6/414).
+// piece (w6/385, w6/401, w6/414). A piece's own comma arrives as PieceComma.
 func ListedValues(query url.Values, name string) []string {
 	var values []string
 	for _, raw := range query[name] {
-		values = append(values, strings.Split(raw, ",")...)
+		for piece := range strings.SplitSeq(raw, ",") {
+			values = append(values, strings.ReplaceAll(piece, PieceComma, ","))
+		}
 	}
 	return values
 }
+
+// PieceComma stands, in a query the REST gate has decoded, for a comma inside
+// one piece of a filter's value: one that arrived escaped twice, which
+// Render's filter parser takes as part of the piece (`suspended=a%252Cb`
+// answers `invalid suspended value: a,b`, read live 2026-12-27, w6/430). It is
+// a noncharacter, which Unicode keeps for a program's internal use.
+const PieceComma = "\ufdd0"
 
 // ListValues is the values a list filter's pieces name, as QueryList keeps
 // them: each as sent, a blank one dropped and a repeated one kept once. A
@@ -409,8 +418,9 @@ const (
 	// (/services, a service's deploys, jobs, custom domains and events, env
 	// groups, projects, registry credentials, build sources): one value each,
 	// a repeated or comma-joined one refused (FilterSingleValue), valid ones
-	// too, and one that does not parse refused by UnparsedFilterInput, a blank
-	// one included, judged in the order the query names them.
+	// too, and one that does not parse in FilterTimeLayout refused by
+	// UnparsedFilterInput, a blank one included, judged in the order the query
+	// names them. GraphQL and MCP read an offset too (ParseArgs).
 	FilterFieldTimes ListTimes = iota + 1
 	// SchemaDecodedTimes is Render's schema decoder, which answers an
 	// undeclared parameter `could not parse filter parameters: schema:
@@ -516,6 +526,13 @@ func FilterSingleValue(v url.Values, field string) (value string, ok bool, err e
 	}
 	return values[0], true, nil
 }
+
+// FilterTimeLayout is how Render's filter parser reads a time: RFC 3339 with
+// its zone the letter Z alone, so one with an offset does not parse, `+00:00`
+// and `-01:00` included (read live 2026-12-26 on /metrics, w6/419, and
+// 2026-12-27 on every list that reads its times so, w6/430). Go's parse still
+// reads fractional seconds after the seconds (`.5Z`), as Render's does.
+const FilterTimeLayout = "2006-01-02T15:04:05Z"
 
 // UnparsedFilterInput is Render's filter parser's refusal of a value that does
 // not parse, a blank one included (read live 2026-12-22, w6/342, and

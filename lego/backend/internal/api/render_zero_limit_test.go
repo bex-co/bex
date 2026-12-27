@@ -201,6 +201,10 @@ func TestRESTListsAnswerAZeroLimitAsRendersDo(t *testing.T) {
 				want = []string{}
 			}
 			for _, spelling := range []string{"0", "-0", "00", "+0"} {
+				if op == "list-events" {
+					// Its limit is unescaped twice, so a `+` is escaped twice (w6/430).
+					spelling = url.QueryEscape(spelling)
+				}
 				got := env.restRows(tw.rest, query("limit", spelling))
 				if got.status != http.StatusOK || !slices.Equal(got.ids, want) {
 					t.Errorf("GET limit=%s = %d %v (%s), want 200 %v", spelling, got.status, got.ids, got.body, want)

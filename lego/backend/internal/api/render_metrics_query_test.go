@@ -76,9 +76,13 @@ func TestRenderMetricsReadQueryAndQuantilesAsRendersLiveRead(t *testing.T) {
 			resource = nowhereDatastore
 		}
 		named := renderMetricsScope(item) + "=" + resource
-		for _, bad := range []string{"foo=%25zz", "foo%zz=1", "quantile=%zz", "foo=0.5%25", "foo=1&bar=a,%25", "startTime=bogus&endTime=%25zz", "statusCode=abc&foo=%25zz"} {
+		for _, bad := range []string{"foo=%25zz", "foo%zz=1", "quantile=%zz", "foo=0.5%25", "foo=1&bar=a,%25", "startTime=bogus&endTime=%25zz", "statusCode=abc&foo=%25zz", "foo=1;bar=%zz"} {
 			m.refuses(metric+bad, http.StatusBadRequest, badEscape)
 			m.refuses(metric+named+"&"+bad, http.StatusBadRequest, badEscape)
+		}
+		// `;` separates pairs beside `&` (w6/430).
+		for _, query := range []string{named + ";foo=1", "foo=1;" + named, named + ";foo", "limit=1;foo=1"} {
+			m.refuses(metric+query, http.StatusBadRequest, "invalid filter parameter: foo is not a valid field")
 		}
 		// A resource escaped twice reads as the one it names.
 		if path != "/metrics/filters/path" {
@@ -94,6 +98,7 @@ func TestRenderMetricsReadQueryAndQuantilesAsRendersLiveRead(t *testing.T) {
 	}
 	// A bex /metrics path Render has none of reads its query so too.
 	m.refuses("/v1/metrics/db-connections?resource="+nowhereDatastore+"&foo=%25zz", http.StatusBadRequest, badEscape)
+	m.refuses("/v1/metrics/db-connections?foo=1;resource="+nowhereDatastore, http.StatusNotFound, "not found: "+nowhereDatastore)
 	// A piece that unescapes to text no store can hold answers bex's text
 	// guard, as the same text escaped once does.
 	m.refuses("/v1/metrics/http-latency?resource="+m.web+"&quantile=%2500", http.StatusBadRequest, badText)
@@ -121,6 +126,8 @@ func TestRenderMetricsReadQueryAndQuantilesAsRendersLiveRead(t *testing.T) {
 		latency + "%252D0",
 		latency + "0.5&resolutionSeconds=%252B60",
 		latency + "0.5&statusCode=%252B200",
+		latency + "0.5;quantile=0.9;",
+		latency + "0.5;resolutionSeconds=60&;",
 		"/v1/metrics/http-requests?resource=" + nowhere + "&statusCode=%252B200",
 		"/v1/metrics/http-requests?resource=" + nowhere + "&aggregateBy=host%2CstatusCode",
 	} {
@@ -139,6 +146,8 @@ func TestRenderMetricsReadQueryAndQuantilesAsRendersLiveRead(t *testing.T) {
 	} {
 		m.refuses(latency+quantile, http.StatusBadRequest, want)
 	}
+	m.refuses(latency+"0.5;quantile=2", http.StatusBadRequest, outOfRange)
+	m.refuses(latency+"0.5;startTime=bogus", http.StatusBadRequest, unparsed("startTime", "bogus"))
 	// NaN alone still answers the window's order, the instance and a missing
 	// resource as any quantile does.
 	m.refuses("/v1/metrics/http-latency?resource="+m.web+"&quantile=NaN"+m.inverted, http.StatusBadRequest, "end time must be after start time")
@@ -187,6 +196,7 @@ func TestRenderMetricsReadQueryAndQuantilesAsRendersLiveRead(t *testing.T) {
 		"0.9,0.5&quantile=0.5&quantile=NaN": {"0.9 0.5 0.5", "[0.5 0.9]"},
 		"0.5%2C0.9":                         {"0.5 0.9", "[0.5 0.9]"},
 		"0.99,0,1":                          {"0.99 0 1", "[0 0.99 1]"},
+		"0.9;quantile=0.5":                  {"0.9 0.5", "[0.5 0.9]"},
 		"0.5":                               {"0.5", "[0.5]"},
 		"NaN,0.5":                           {"0.5", "[0.5]"},
 		"NaN":                               {"", "[]"},
