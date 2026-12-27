@@ -220,10 +220,14 @@ func publicGitDestination(u *url.URL) bool {
 		return false
 	}
 	host := strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
-	if host == "localhost" || strings.HasSuffix(host, ".localhost") {
-		return false
-	}
-	if ip := net.ParseIP(host); ip != nil && netutil.UnsafeOriginIP(ip) {
+	// The one public-host policy every destination validator reads
+	// (webhooks, log streams, maintenance URIs): a private or special-purpose
+	// IP literal, a legacy numeric spelling of one (127.1, 2130706433 —
+	// net.ParseIP refuses them, the build plane's resolver reads them back),
+	// a single-label name, or a local/internal suffix is never a public Git
+	// host. This check resolves nothing; the clone that follows it runs
+	// elsewhere, so it is the only barrier for those spellings.
+	if netutil.UnsafeOriginHost(host) {
 		return false
 	}
 	if port := u.Port(); port != "" {
