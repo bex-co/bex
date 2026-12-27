@@ -51,8 +51,10 @@ type metricRead struct {
 	// keep is what a read of a whole project or environment reads of it.
 	keep func(savedsearch.Resource) bool
 	// named authorizes the resources a read names alone and answers the ids
-	// to read; nil when the read authorizes each itself.
-	named func(context.Context, savedsearch.ResolvedScope) ([]string, error)
+	// to read and the workspace that holds them, refusing resources of two
+	// once each is found (oneWorkspace); nil when the read authorizes each
+	// itself.
+	named func(context.Context, savedsearch.ResolvedScope) ([]string, string, error)
 	// parseErr is the first of the read's arguments that did not parse.
 	parseErr error
 	// arguments, when set, judges the arguments in parseErr's place, given
@@ -77,7 +79,7 @@ type metricRead struct {
 func (s *Service) openMetricRead(ctx context.Context, read metricRead) (savedsearch.ResolvedScope, error) {
 	resolved, err := s.loadMetricScope(ctx, read)
 	if err == nil && !resolved.Scoped && read.named != nil {
-		resolved.IDs, err = read.named(ctx, resolved)
+		resolved.IDs, resolved.WorkspaceID, err = read.named(ctx, resolved)
 	}
 	if err == nil && !resolved.Scoped {
 		err = read.checkResourceCount(resolved.IDs, read.scope.Resources, false)
@@ -103,26 +105,58 @@ func (s *Service) openMetricRead(ctx context.Context, read metricRead) (savedsea
 // namedFilterTargets authorizes each resource a filters/application,
 // filters/http or metricsFilters read names alone, as the filter discovery
 // reads it (authorizeFilterTargets).
-func (s *Service) namedFilterTargets(ctx context.Context, resolved savedsearch.ResolvedScope) ([]string, error) {
-	_, err := s.authorizeFilterTargets(core.WithAuditVerb(ctx, AuditVerbMetricsFilters), resolved.IDs)
-	return resolved.IDs, err
+func (s *Service) namedFilterTargets(ctx context.Context, resolved savedsearch.ResolvedScope) ([]string, string, error) {
+	targets, err := s.authorizeFilterTargets(core.WithAuditVerb(ctx, AuditVerbMetricsFilters), resolved.IDs)
+	if err != nil {
+		return nil, "", err
+	}
+	workspace, err := oneWorkspace(targetWorkspaces(targets), errResourcesOfTwoWorkspaces)
+	return resolved.IDs, workspace, err
 }
 
 // namedPathFilterTargets authorizes each service a filters/path read names
 // alone.
-func (s *Service) namedPathFilterTargets(ctx context.Context, resolved savedsearch.ResolvedScope) ([]string, error) {
+func (s *Service) namedPathFilterTargets(ctx context.Context, resolved savedsearch.ResolvedScope) ([]string, string, error) {
+	workspaces := make([]string, 0, len(resolved.IDs))
 	for _, id := range resolved.IDs {
-		if _, err := s.AuthorizeAppAs(ctx, AuditVerbPathFilterSuggestions, core.RelCanViewActivity, id); err != nil {
-			return nil, err
+		app, err := s.AuthorizeAppAs(ctx, AuditVerbPathFilterSuggestions, core.RelCanViewActivity, id)
+		if err != nil {
+			return nil, "", err
+		}
+		workspaces = append(workspaces, app.Labels[core.LabelTenant])
+	}
+	workspace, err := oneWorkspace(workspaces, errPathServicesOfTwoWorkspaces)
+	return resolved.IDs, workspace, err
+}
+
+// Render's refusals of a /metrics read whose resources two workspaces hold,
+// every one of which the caller may read: filters/path's, and every other
+// read's (read live 2026-12-27, w6/429).
+var (
+	errResourcesOfTwoWorkspaces    = core.BadRequestSentence("querying metrics for multiple owners is not supported")
+	errPathServicesOfTwoWorkspaces = core.BadRequestSentence("cannot query for services owned by more than one user or team")
+)
+
+// oneWorkspace is the workspace that holds every resource of a read, given
+// each one's, or refusal when they name two. A resource that names none (the
+// store is off) is in any.
+func oneWorkspace(workspaces []string, refusal error) (string, error) {
+	var one string
+	for _, workspace := range workspaces {
+		switch {
+		case one == "":
+			one = workspace
+		case workspace != "" && workspace != one:
+			return "", refusal
 		}
 	}
-	return resolved.IDs, nil
+	return one, nil
 }
 
 // namedDatastores authorizes the datastores a read names alone as kind, or
 // each as its id's prefix names it when kind is "" (namedDatastoreResources).
-func (s *Service) namedDatastores(kind string) func(context.Context, savedsearch.ResolvedScope) ([]string, error) {
-	return func(ctx context.Context, resolved savedsearch.ResolvedScope) ([]string, error) {
+func (s *Service) namedDatastores(kind string) func(context.Context, savedsearch.ResolvedScope) ([]string, string, error) {
+	return func(ctx context.Context, resolved savedsearch.ResolvedScope) ([]string, string, error) {
 		return s.namedDatastoreResources(ctx, resolved, kind)
 	}
 }
@@ -244,7 +278,8 @@ func (read metricRead) argumentsErr(scopeErr error) error {
 // gives way to a refusal of the arguments. Such a refusal is the same for
 // every resource, so it tells the caller nothing about the one named, and the
 // scope has already been authorized, so a denied caller has left its denied
-// row.
+// row. Resources of two workspaces are refused in the same place, once every
+// one is found (read live 2026-12-27, w6/429).
 //
 // parseErr, a parameter that did not parse, answers first on any scope, as
 // Render's does, a scope that names nothing or a region alone included
@@ -260,7 +295,7 @@ func argumentsBeforeResource(scopeErr error, scope savedsearch.ScopeRequest, par
 	// A project or environment it cannot find reads as its 404 does, an
 	// environment outside the project included (savedsearch.ScopeNotFound).
 	var lost *savedsearch.ScopeNotFound
-	unread := unreadable(scopeErr) || errors.As(scopeErr, &lost)
+	unread := unreadable(scopeErr) || errors.As(scopeErr, &lost) || errors.Is(scopeErr, errResourcesOfTwoWorkspaces)
 	if parseErr != nil && (unread || savedsearch.IsScopeMissing(scopeErr) || errors.Is(scopeErr, scope.RegionErr)) {
 		return parseErr
 	}

@@ -77,7 +77,7 @@ func TestRESTNotFoundTellsNothingAboutAnotherWorkspace(t *testing.T) {
 	}
 
 	// GraphQL and MCP name the kind of resource instead.
-	if _, err := svc.namedResources(named, savedsearch.ResolvedScope{IDs: []string{missingSrv}}); !errors.Is(err, core.ErrNotFound) || err.Error() != "service not found" {
+	if _, _, err := svc.namedResources(named, savedsearch.ResolvedScope{IDs: []string{missingSrv}}); !errors.Is(err, core.ErrNotFound) || err.Error() != "service not found" {
 		t.Errorf("namedResources(missing) = %v, want service not found", err)
 	}
 }

@@ -26,6 +26,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"golang.org/x/sync/errgroup"
@@ -217,7 +218,7 @@ func (s *Service) readableMetricResourceIDs(ctx context.Context, resources []sav
 	g.SetLimit(maxConcurrentProjectReads)
 	for i, r := range resources {
 		g.Go(func() error {
-			_, verdicts[i] = s.authorizeProjectResource(ctx, r)
+			_, _, verdicts[i] = s.authorizeProjectResource(ctx, r)
 			return nil
 		})
 	}
@@ -528,7 +529,7 @@ type projectRead struct {
 func (s *Service) readProjectResource(ctx context.Context, q MetricQuery, r savedsearch.Resource) projectRead {
 	out := projectRead{id: r.ID, charted: chartsResource(q.Metric, r)}
 	if !out.charted {
-		_, out.err = s.authorizeProjectResource(ctx, r)
+		_, _, out.err = s.authorizeProjectResource(ctx, r)
 		return out
 	}
 	q.App = r.ID
@@ -546,28 +547,28 @@ func (s *Service) readProjectResource(ctx context.Context, q MetricQuery, r save
 
 // authorizeProjectResource is the view check a read of r would make, and
 // answers the id r resolves to (a service's own, whichever form of its name
-// r.ID is).
-func (s *Service) authorizeProjectResource(ctx context.Context, r savedsearch.Resource) (string, error) {
+// r.ID is) and the workspace that holds it.
+func (s *Service) authorizeProjectResource(ctx context.Context, r savedsearch.Resource) (id, workspace string, err error) {
 	switch r.Type {
 	case savedsearch.KindPostgres:
 		db, err := s.AuthorizeDatabase(ctx, core.RelCanViewActivity, postgresName(r.ID))
 		if err != nil {
-			return "", err
+			return "", "", err
 		}
 		_, err = postgresTargetOf(db, r.ID)
-		return r.ID, err
+		return r.ID, db.Labels[core.LabelTenant], err
 	case savedsearch.KindKeyValue:
 		kv, err := s.AuthorizeKeyValue(ctx, core.RelCanViewActivity, r.ID)
 		if err != nil {
-			return "", err
+			return "", "", err
 		}
-		return r.ID, core.NotFoundIfDeleting(kv)
+		return r.ID, kv.Labels[core.LabelTenant], core.NotFoundIfDeleting(kv)
 	default:
 		app, err := s.AuthorizeApp(ctx, core.RelCanViewActivity, r.ID)
 		if err != nil {
-			return "", err
+			return "", "", err
 		}
-		return core.AppPublicID(app), nil
+		return core.AppPublicID(app), app.Labels[core.LabelTenant], nil
 	}
 }
 
@@ -577,10 +578,11 @@ func (s *Service) authorizeProjectResource(ctx context.Context, r savedsearch.Re
 // canonical id (savedsearch.ResolveNamed) so a service named by its srv- id
 // and by its name is read once (w37/m923), whatever regions they name
 // (w10/m1020). A single typed resource id is authorized in place and kept as
-// named. A scope is authorized as it is listed.
-func (s *Service) namedResources(ctx context.Context, resolved savedsearch.ResolvedScope) ([]string, error) {
+// named. It answers the workspace that holds them all (resolveNamed). A scope
+// is authorized as it is listed.
+func (s *Service) namedResources(ctx context.Context, resolved savedsearch.ResolvedScope) ([]string, string, error) {
 	if resolved.Scoped || len(resolved.IDs) == 0 {
-		return resolved.IDs, nil
+		return resolved.IDs, resolved.WorkspaceID, nil
 	}
 	ctx = core.WithAuditVerb(ctx, AuditVerbMetrics)
 	resourceForID := func(id string) savedsearch.Resource {
@@ -594,15 +596,41 @@ func (s *Service) namedResources(ctx context.Context, resolved savedsearch.Resol
 		return r
 	}
 	if len(resolved.IDs) == 1 && !namesAService(resolved.IDs[0]) {
-		if _, err := s.authorizeProjectResource(ctx, resourceForID(resolved.IDs[0])); err != nil {
-			return nil, namedNotFound(resolved.IDs[0], err)
+		_, workspace, err := s.authorizeProjectResource(ctx, resourceForID(resolved.IDs[0]))
+		if err != nil {
+			return nil, "", namedNotFound(resolved.IDs[0], err)
 		}
-		return resolved.IDs, nil
+		return resolved.IDs, workspace, nil
 	}
-	return savedsearch.ResolveNamed(ctx, resolved.IDs, func(ctx context.Context, id string) (string, error) {
-		canonical, err := s.authorizeProjectResource(ctx, resourceForID(id))
-		return canonical, namedNotFound(id, err)
+	return resolveNamed(ctx, resolved.IDs, func(ctx context.Context, id string) (string, string, error) {
+		return s.authorizeProjectResource(ctx, resourceForID(id))
 	})
+}
+
+// resolveNamed is savedsearch.ResolveNamed for a metrics read: the resources
+// names name, each authorized as authorize does, and the workspace that holds
+// them all. Once every one is found, and before they are counted, resources of
+// two workspaces are refused (errResourcesOfTwoWorkspaces).
+func resolveNamed(ctx context.Context, names []string, authorize func(context.Context, string) (id, workspace string, err error)) ([]string, string, error) {
+	var (
+		mu         sync.Mutex
+		workspaces []string
+	)
+	resolved, err := savedsearch.ResolveNamed(ctx, names, func(ctx context.Context, name string) (string, error) {
+		id, workspace, err := authorize(ctx, name)
+		if err != nil {
+			return "", namedNotFound(name, err)
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		workspaces = append(workspaces, workspace)
+		return id, nil
+	})
+	if err != nil {
+		return nil, "", err
+	}
+	workspace, err := oneWorkspace(workspaces, errResourcesOfTwoWorkspaces)
+	return resolved, workspace, err
 }
 
 // namesAService reports whether resource names a service by its name rather
@@ -620,22 +648,21 @@ func namesAService(resource string) bool {
 // datastoreSeries, so a caller who may not read a resource never reads a
 // refusal tied to it (argumentsBeforeResource answers only those that hold
 // for every resource).
-func (s *Service) namedDatastoreResources(ctx context.Context, resolved savedsearch.ResolvedScope, baseKind string) ([]string, error) {
+func (s *Service) namedDatastoreResources(ctx context.Context, resolved savedsearch.ResolvedScope, baseKind string) ([]string, string, error) {
 	if resolved.Scoped || len(resolved.IDs) == 0 {
-		return resolved.IDs, nil
+		return resolved.IDs, resolved.WorkspaceID, nil
+	}
+	authorize := func(ctx context.Context, id string) (string, string, error) {
+		return s.authorizeDatastoreResourceID(ctx, cmp.Or(baseKind, datastoreKindFor(id)), id)
 	}
 	if len(resolved.IDs) == 1 {
-		kind := cmp.Or(baseKind, datastoreKindFor(resolved.IDs[0]))
-		if _, err := s.authorizeDatastoreResourceID(ctx, kind, resolved.IDs[0]); err != nil {
-			return nil, namedNotFound(resolved.IDs[0], err)
+		_, workspace, err := authorize(ctx, resolved.IDs[0])
+		if err != nil {
+			return nil, "", namedNotFound(resolved.IDs[0], err)
 		}
-		return resolved.IDs, nil
+		return resolved.IDs, workspace, nil
 	}
-	return savedsearch.ResolveNamed(ctx, resolved.IDs, func(ctx context.Context, id string) (string, error) {
-		kind := cmp.Or(baseKind, datastoreKindFor(id))
-		canonical, err := s.authorizeDatastoreResourceID(ctx, kind, id)
-		return canonical, namedNotFound(id, err)
-	})
+	return resolveNamed(ctx, resolved.IDs, authorize)
 }
 
 // groupProjectSeries groups the resources' series as groupBy asks. RESOURCE

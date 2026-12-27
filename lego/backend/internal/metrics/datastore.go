@@ -484,7 +484,7 @@ const AuditVerbDatastoreMetrics = "metrics.DatastoreMetrics"
 // authorization before filter validation like metricsInWindow judges the App
 // before judging its filters.
 func (s *Service) authorizeDatastoreResource(ctx context.Context, kind, resource string) error {
-	_, err := s.authorizeDatastoreResourceID(ctx, kind, resource)
+	_, _, err := s.authorizeDatastoreResourceID(ctx, kind, resource)
 	return err
 }
 
@@ -492,39 +492,40 @@ func (s *Service) authorizeDatastoreResource(ctx context.Context, kind, resource
 // switch (including the service branch answering against the App with no
 // deleting check, and the unknown-kind bare-authorize fallback) and answers
 // the id resource resolves to (a service's own, whichever form of its name
-// resource is). It names AuditVerbDatastoreMetrics through the ...As entry
-// points so the recorded verb matches DatastoreMetrics.
-func (s *Service) authorizeDatastoreResourceID(ctx context.Context, kind, resource string) (string, error) {
+// resource is) and the workspace that holds it. It names
+// AuditVerbDatastoreMetrics through the ...As entry points so the recorded
+// verb matches DatastoreMetrics.
+func (s *Service) authorizeDatastoreResourceID(ctx context.Context, kind, resource string) (id, workspace string, err error) {
 	switch kind {
 	case DatastoreDatabase:
 		db, err := s.AuthorizeDatabaseAs(ctx, AuditVerbDatastoreMetrics, core.RelCanViewActivity, postgresName(resource))
 		if err != nil {
-			return "", err
+			return "", "", err
 		}
 		if _, err := postgresTargetOf(db, resource); err != nil {
-			return "", err
+			return "", "", err
 		}
-		return resource, nil
+		return resource, db.Labels[core.LabelTenant], nil
 	case DatastoreKeyValue:
 		kv, err := s.AuthorizeKeyValueAs(ctx, AuditVerbDatastoreMetrics, core.RelCanViewActivity, resource)
 		if err != nil {
-			return "", err
+			return "", "", err
 		}
 		if err := core.NotFoundIfDeleting(kv); err != nil {
-			return "", err
+			return "", "", err
 		}
-		return resource, nil
+		return resource, kv.Labels[core.LabelTenant], nil
 	case DatastoreService:
 		app, err := s.AuthorizeAppAs(ctx, AuditVerbDatastoreMetrics, core.RelCanViewActivity, resource)
 		if err != nil {
-			return "", err
+			return "", "", err
 		}
-		return core.AppPublicID(app), nil
+		return core.AppPublicID(app), app.Labels[core.LabelTenant], nil
 	default:
 		if err := s.AuthorizeAs(ctx, AuditVerbDatastoreMetrics, core.RelCanViewActivity); err != nil {
-			return "", err
+			return "", "", err
 		}
-		return resource, nil
+		return resource, "", nil
 	}
 }
 

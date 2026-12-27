@@ -58,7 +58,7 @@ func (s *Service) metricSeries(ctx context.Context, q MetricQuery, agg restAggre
 		if err := s.checkMetricNonPlanArgs(q); err != nil {
 			return nil, err
 		}
-		if err := s.checkInstanceResources(core.WithAuditVerb(ctx, AuditVerbMetrics), q.Instances, resolved.IDs); err != nil {
+		if err := s.checkInstanceResources(core.WithAuditVerb(ctx, AuditVerbMetrics), q.Instances, resolved.IDs, resolved.WorkspaceID); err != nil {
 			return nil, err
 		}
 	}
@@ -148,7 +148,7 @@ func (s *Service) datastoreSeries(ctx context.Context, base DatastoreMetricQuery
 		if err := s.checkEmptyDatastoreRead(emptyDatastoreRead(base, metricFor)); err != nil {
 			return nil, err
 		}
-		if err := s.checkInstanceResources(core.WithAuditVerb(ctx, AuditVerbMetrics), instances, resolved.IDs); err != nil {
+		if err := s.checkInstanceResources(core.WithAuditVerb(ctx, AuditVerbMetrics), instances, resolved.IDs, resolved.WorkspaceID); err != nil {
 			return nil, err
 		}
 	}

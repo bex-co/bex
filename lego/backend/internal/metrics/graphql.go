@@ -608,16 +608,20 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 				if err != nil {
 					return nil, err
 				}
-				resolved, err := s.openMetricRead(p.Context, metricRead{
+				// The read authorizes each service, then reads its paths, with
+				// one List of Apps (core.AppLookups).
+				ctx := core.WithAppLookups(p.Context, &s.appLookups)
+				resolved, err := s.openMetricRead(ctx, metricRead{
 					scope:        savedsearch.ScopeRequest{Resources: q.Apps},
 					maxResources: maxMetricResources,
+					named:        s.namedPathFilterTargets,
 					scopeFirst:   true,
 				})
 				if err != nil {
 					return nil, err
 				}
 				q.Apps = resolved.IDs
-				paths, err := s.PathFilterSuggestions(p.Context, q)
+				paths, err := s.PathFilterSuggestions(ctx, q)
 				if err != nil {
 					return nil, err
 				}

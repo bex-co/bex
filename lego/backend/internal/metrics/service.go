@@ -2040,7 +2040,7 @@ func (s *Service) MetricsFilters(ctx context.Context, q MetricsFiltersQuery) ([]
 	if err != nil {
 		return nil, err
 	}
-	if err := s.checkInstanceResources(ctx, q.Instances, targetResourceIDs(targets)); err != nil {
+	if err := s.checkInstanceResources(ctx, q.Instances, targetResourceIDs(targets), targetWorkspaces(targets)...); err != nil {
 		return nil, err
 	}
 	if err := checkInstanceBytes(q.Instances); err != nil {
@@ -2175,14 +2175,25 @@ func targetResourceIDs(targets []filterTarget) []string {
 	return out
 }
 
+// targetWorkspaces is the workspace that holds each target.
+func targetWorkspaces(targets []filterTarget) []string {
+	out := make([]string, len(targets))
+	for i, t := range targets {
+		out[i] = t.tenant
+	}
+	return out
+}
+
 // checkInstanceResources answers Render's 404 for an instance whose resource
 // the read does not name and the caller cannot read: Render looks up the
 // resource each instance id names after the window, on filters/application
 // and on cpu and memory (w6/336, w6/342). An instance of a resource the caller
-// can read but the read does not name keeps nothing, and one of a Postgres,
-// named or found, is refused once every other id's resource is found
-// (checkNoPostgresInstance, w6/371).
-func (s *Service) checkInstanceResources(ctx context.Context, instances, named []string) error {
+// can read but the read does not name keeps nothing. Once every id's resource
+// is found, one of another workspace than workspaces, which hold the resources
+// or the project the read names, is refused as resources of two workspaces are
+// (errResourcesOfTwoWorkspaces, read live 2026-12-27, w6/429), and then one of
+// a Postgres, named or found (checkNoPostgresInstance, w6/371).
+func (s *Service) checkInstanceResources(ctx context.Context, instances, named []string, workspaces ...string) error {
 	checked := map[string]bool{}
 	for _, id := range instances {
 		resource, ok := instanceIDResource(id, named)
@@ -2194,12 +2205,17 @@ func (s *Service) checkInstanceResources(ctx context.Context, instances, named [
 		if !core.IDCharacters.MatchString(resource) {
 			return core.ErrNotFound
 		}
-		if _, err := s.authorizeFilterTarget(ctx, resource); err != nil {
+		target, err := s.authorizeFilterTarget(ctx, resource)
+		if err != nil {
 			if errors.Is(err, core.ErrNotFound) || errors.Is(err, core.ErrForbidden) || errors.Is(err, core.ErrBadRequest) {
 				return core.NotFoundSentence("not found: " + resource)
 			}
 			return err
 		}
+		workspaces = append(workspaces, target.tenant)
+	}
+	if _, err := oneWorkspace(workspaces, errResourcesOfTwoWorkspaces); err != nil {
+		return err
 	}
 	return checkNoPostgresInstance(instances)
 }
