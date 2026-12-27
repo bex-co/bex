@@ -61,7 +61,7 @@ The premise holds, so this is work, but it was parked before any code: the dispa
 ## Decision record (2026-12-27): the code shipped
 
 - **Affected:** w22/m1227/t001 to w22/m1227/t008 (done), w22/m1227/t009 (gated).
-- **What was done.** Shipped in `84d53cc139`: bex-api refuses to start without `BEX_CP_DB_URI` and serves no stdio MCP; `apps.Restart` has one path; the three scripts start a database of their own (`auth-obs-e2e.sh` passes on the mock cluster; `logs-verify.sh`'s run is [w22/146](../../146.md), `secrets-verify.sh`'s [w36/023](../../../w36/blocked/023.md)); Render's own stdio MCP server ran against bex, recorded in ADR025 and ADR018. `main`'s gocyclo exception is gone (41).
+- **What was done.** Shipped in `84d53cc139`: bex-api refuses to start without `BEX_CP_DB_URI` and serves no stdio MCP; `apps.Restart` has one path; the three scripts start a database of their own (`auth-obs-e2e.sh` passes on the mock cluster; `logs-verify.sh`'s run is [w22/146](../146.md), `secrets-verify.sh`'s [w36/023](../../../w36/blocked/023.md)); Render's own stdio MCP server ran against bex, recorded in ADR025 and ADR018. `main`'s gocyclo exception is gone (41).
 - **Remaining gate:** production's pin must carry `84d53cc139`. `/loopx` resumes this milestone when the pin carries it, with nobody touching the board.
 - **Next:** w22/m1227/t009. On that pin, check that both bex-api pods are Ready with 0 restarts (Definition of done 5), then close the milestone.
 
