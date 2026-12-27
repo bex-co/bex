@@ -1761,8 +1761,9 @@ func (r createServiceRequest) judgeRegion() error {
 // does not take and to a name left out or sent empty, which it judges in that
 // order after the environment: one that names nothing answers first, in
 // Render's words, on a create that names itself too (read live 2026-12-25 to
-// 2026-12-27, w6/m1169, w6/425, w6/437). A name of spaces passes it, and
-// Create refuses it in bex's words.
+// 2026-12-27, w6/m1169, w6/425, w6/437). Any other name passes it, and one bex
+// does not take, a name of spaces included, Create refuses in bex's words
+// after every other argument (w6/439).
 func (s *Service) judgeCountAndName(ctx context.Context, r createServiceRequest) error {
 	refusal := r.countOrNameRefusal()
 	if refusal == nil {

@@ -37,7 +37,8 @@ import (
 // judges it after the region and before databaseName, the Key Value create
 // after the region, the env group create before its variables and secret
 // files, and the service create after an env var with an empty key and before
-// numInstances (w6/437) and a name left out. GraphQL and MCP keep bex's
+// numInstances (w6/437) and a name left out. A name only bex refuses, one of
+// spaces, answers after it on all three (w6/439). GraphQL and MCP keep bex's
 // `environment not found`.
 func TestRenderCreatesAnswerAnEnvironmentThatNamesNothingInRendersWords(t *testing.T) {
 	srv, own, elsewhere := absentIDServer(t, "client-1")
@@ -50,8 +51,9 @@ func TestRenderCreatesAnswerAnEnvironmentThatNamesNothingInRendersWords(t *testi
 	bodies := map[string][]string{
 		"/v1/services": {
 			`{"type":"web_service","name":"web-env","ownerId":"%s",` + repo + `,"environmentId":%q}`,
-			// Before a name left out.
+			// Before a name left out, and one of spaces.
 			`{"type":"web_service","ownerId":"%s",` + repo + `,"environmentId":%q}`,
+			`{"type":"web_service","name":" ","ownerId":"%s",` + repo + `,"environmentId":%q}`,
 			// Before numInstances, on a create that names itself too.
 			`{"type":"web_service","ownerId":"%s",` + count("0") + `,"environmentId":%q}`,
 			`{"type":"web_service","name":"web-env","ownerId":"%s",` + count("0") + `,"environmentId":%q}`,
@@ -62,9 +64,20 @@ func TestRenderCreatesAnswerAnEnvironmentThatNamesNothingInRendersWords(t *testi
 			`{"name":"db-env","ownerId":"%s","plan":"free","version":"16","region":"oregon","environmentId":%q}`,
 			// Before databaseName.
 			`{"name":"db-env","ownerId":"%s","plan":"free","version":"16","environmentId":%q,"databaseName":"bad name!"}`,
+			// Before a name only bex refuses.
+			`{"name":" ","ownerId":"%s","plan":"free","version":"16","environmentId":%q}`,
+			`{"name":" db-env ","ownerId":"%s","plan":"free","version":"16","environmentId":%q}`,
 		},
-		"/v1/key-value": {`{"name":"kv-env","ownerId":"%s","plan":"free","region":"oregon","environmentId":%q}`},
-		"/v1/redis":     {`{"name":"kv-env","ownerId":"%s","plan":"free","region":"oregon","environmentId":%q}`},
+		"/v1/key-value": {
+			`{"name":"kv-env","ownerId":"%s","plan":"free","region":"oregon","environmentId":%q}`,
+			// Before a name only bex refuses.
+			`{"name":" ","ownerId":"%s","plan":"free","environmentId":%q}`,
+			`{"name":" kv-env ","ownerId":"%s","plan":"free","environmentId":%q}`,
+		},
+		"/v1/redis": {
+			`{"name":"kv-env","ownerId":"%s","plan":"free","region":"oregon","environmentId":%q}`,
+			`{"name":" ","ownerId":"%s","plan":"free","environmentId":%q}`,
+		},
 		"/v1/env-groups": {
 			`{"name":"group-env","ownerId":"%s","environmentId":%q}`,
 			// Before an env var with an empty key and a secret file with no
@@ -109,23 +122,29 @@ func TestRenderCreatesAnswerAnEnvironmentThatNamesNothingInRendersWords(t *testi
 	}
 
 	// The MCP service create tools keep bex's words for an environment that
-	// names nothing, before an empty name, which answers once the environment
-	// is found (w6/438).
+	// names nothing, before an empty name (w6/438) and one of spaces (w6/439),
+	// which answer once the environment is found.
 	cs := mcpSessionAs(t, srv, "client-1")
 	for tool, args := range map[string]map[string]any{
 		"create_web_service": {"runtime": "docker"},
 		"create_cron_job":    {"runtime": "docker", "schedule": "0 * * * *"},
 		"create_static_site": {"buildCommand": ""},
 	} {
-		maps.Copy(args, map[string]any{"workspaceId": own.ID, "repo": "https://github.com/acme/app", "name": ""})
-		for environmentID, want := range map[string]string{
-			absent:                     "NOT_FOUND: environment not found",
-			elsewhere[ids.Environment]: "NOT_FOUND: environment not found",
-			found:                      "received response code 400: Name must not be empty",
+		maps.Copy(args, map[string]any{"workspaceId": own.ID, "repo": "https://github.com/acme/app"})
+		for name, refusal := range map[string]string{
+			"":  "received response code 400: Name must not be empty",
+			" ": "RESOURCE_NAME_INVALID: name must be a non-empty label without leading or trailing spaces",
 		} {
-			args["environmentId"] = environmentID
-			if isError, got := callResult(t, cs, tool, args); !isError || got != want {
-				t.Errorf("%s %v = %q (isError %v), want %q", tool, args, got, isError, want)
+			args["name"] = name
+			for environmentID, want := range map[string]string{
+				absent:                     "NOT_FOUND: environment not found",
+				elsewhere[ids.Environment]: "NOT_FOUND: environment not found",
+				found:                      refusal,
+			} {
+				args["environmentId"] = environmentID
+				if isError, got := callResult(t, cs, tool, args); !isError || got != want {
+					t.Errorf("%s %v = %q (isError %v), want %q", tool, args, got, isError, want)
+				}
 			}
 		}
 	}

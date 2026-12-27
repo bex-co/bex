@@ -811,9 +811,6 @@ func (s *Service) CreateKeyValue(ctx context.Context, req CreateKeyValueRequest)
 	if req.Name == "" {
 		return KeyValueView{}, &renderRefusal{core.NameRequiredError(), resourcemeta.DatastoreNameRequired()}
 	}
-	if err := core.CheckDatastoreName(req.Name); err != nil {
-		return KeyValueView{}, err
-	}
 	req.Plan = tiers.Valkey.CanonicalID(req.Plan)
 	if req.Plan == "" && !req.planSent {
 		// An omitted plan is the catalog default (free): spell it out before
@@ -896,6 +893,12 @@ func (s *Service) CreateKeyValue(ctx context.Context, req CreateKeyValueRequest)
 	}
 	// Newborn members inherit the environment's inbound-IP layer (w4/m28).
 	kv.Spec.EnvironmentIPAllowList = core.ApplyGrouping(kv, environment)
+	// Last of the arguments: Render's create passes a name of spaces, a padded
+	// one, one over 100 characters and one with a control character, up to the
+	// environment at least (read live 2026-12-26 and 2026-12-27, w6/439).
+	if err := core.CheckDatastoreName(req.Name); err != nil {
+		return KeyValueView{}, err
+	}
 	// The billing gate is read-only, so it runs before the dry-run return: a
 	// preview refuses (402) exactly what the real create would (w8/045).
 	if err := s.RequirePlanBilling(ctx, tenantID, req.Plan); err != nil {

@@ -118,15 +118,20 @@ type renderRefusal struct{ error }
 
 func (e *renderRefusal) Unwrap() error { return e.error }
 
-// checkCreateName refuses a name CheckDatastoreName refuses. A REST or MCP
-// create (renderCreate) answers a name left out or empty as Render's REST
-// create does, `name is required` (read live through Render's MCP
-// create_postgres 2026-12-26, w6/426); GraphQL keeps bex's sentence.
+// checkCreateName refuses a name left out or empty, the one name Render's
+// create refuses. A REST or MCP create (renderCreate) answers it as Render's
+// REST create does, `name is required` (read live through Render's MCP
+// create_postgres 2026-12-26, w6/426); GraphQL keeps bex's sentence. A name
+// bex's own rule refuses (core.CheckDatastoreName) answers after every other
+// argument (w6/439).
 func checkCreateName(name string, renderCreate bool) error {
-	if renderCreate && name == "" {
+	switch {
+	case name != "":
+		return nil
+	case renderCreate:
 		return &renderRefusal{resourcemeta.DatastoreNameRequired()}
 	}
-	return core.CheckDatastoreName(name)
+	return core.NameRequiredError()
 }
 
 // checkCreateVersion refuses a version bex cannot provision. A REST or MCP
@@ -1416,6 +1421,12 @@ func (s *Service) CreatePostgres(ctx context.Context, req CreatePostgresRequest)
 	}
 	// Newborn members inherit the environment's inbound-IP layer (w4/m28).
 	d.Spec.EnvironmentIPAllowList = core.ApplyGrouping(d, environment)
+	// Last of the arguments: Render's create passes a name of spaces, a padded
+	// one, one over 100 characters and one with a control character, up to the
+	// environment at least (read live 2026-12-26 and 2026-12-27, w6/439).
+	if err := core.CheckDatastoreName(req.Name); err != nil {
+		return PostgresView{}, err
+	}
 	// The billing gate is read-only, so it runs before the dry-run return: a
 	// preview refuses (402) exactly what the real create would (w8/045).
 	if err := s.RequirePlanBilling(ctx, tenantID, req.Plan); err != nil {

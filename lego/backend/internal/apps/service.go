@@ -2779,6 +2779,9 @@ type CreateRequest struct {
 	// (w8/367). The create's plan refuses it as it refuses Name, and its first
 	// App and row carry it.
 	label string
+	// nameRefusal is bex's own refusal of the name a caller typed
+	// (serviceNameLabel), which create answers after every other argument's.
+	nameRefusal error
 	// adminApp links the new service to the database whose admin app it is
 	// (DeployPostgresAdminApp, w4/m551); never decoded from public input.
 	adminApp *postgresAdminAppLink
@@ -3108,10 +3111,8 @@ func (s *Service) Create(ctx context.Context, req CreateRequest) (AppView, error
 	// Render's create takes a free-form name and derives the resource's slug;
 	// a name that is not a resource name becomes the service's label, mapped
 	// onto one as a Blueprint name is (w5/m153).
-	label, err := serviceNameLabel(req.Name)
-	if err != nil {
-		return AppView{}, err
-	}
+	var label string
+	label, req.nameRefusal = serviceNameLabel(req.Name)
 	req.Name = blueprintResourceSlug(req.Name)
 	// Uniqueness holds the names services are shown as (w8/367): a renamed
 	// service's creation name is free, as on Render, though it stays that
@@ -3230,6 +3231,13 @@ func (s *Service) create(ctx context.Context, req CreateRequest) (AppView, error
 	// network lookups, not pure reads of the request.
 	if err := checkSpecEnv(desired.Env); err != nil {
 		return AppView{}, err
+	}
+	// Last of the arguments: Render's create passes any name but an empty one,
+	// so what it refuses beside a name of spaces, one over 100 characters or
+	// one with a control character answers first (read live 2026-12-25 and
+	// 2026-12-27, w6/439).
+	if req.nameRefusal != nil {
+		return AppView{}, req.nameRefusal
 	}
 
 	// Every check below, up to the dry-run return, is read-only — they run for

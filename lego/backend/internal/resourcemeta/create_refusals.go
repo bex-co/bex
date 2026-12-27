@@ -129,7 +129,8 @@ func ServiceCreateInstancesNotTaken(serviceType string) error {
 
 // ServiceCreateNameRequired is Render's service create's answer to a name
 // left out or sent empty, judged after the environment, the env vars and
-// numInstances and before a disk. A name of spaces passes it.
+// numInstances and before a disk. Every other name passes it, one of spaces,
+// of 300 characters or with a tab included (read live 2026-12-27, w6/439).
 func ServiceCreateNameRequired() error { return core.BadRequestSentence("Name must not be empty") }
 
 // ServiceCreateInstancesOverLimit is Render's service create's answer to a
@@ -168,7 +169,8 @@ func DatastoreOwnerNotFound() error { return core.NotFoundSentence("not found") 
 func KeyValueCreateOwnerRequired() error { return core.BadRequestSentence("ownerId is required") }
 
 // DatastoreNameRequired is Render's Postgres and Key Value creates' answer to
-// a name left out or sent empty.
+// a name left out or sent empty. Every other name passes, as on the service
+// create (ServiceCreateNameRequired).
 func DatastoreNameRequired() error { return core.BadRequestSentence("name is required") }
 
 // RESTDatastoreAllowList is core.ValidateAllowList with its refusal of an
