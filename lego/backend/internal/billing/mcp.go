@@ -96,7 +96,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "create_billing_checkout_session",
 		Title:       "Create billing checkout session",
-		Description: "Create a short-lived Stripe-hosted setup-mode Checkout URL for the workspace's existing metered Subscription. Requires the billing role or workspace admin and never returns a Stripe server credential.",
+		Description: "Create a short-lived Stripe-hosted setup-mode Checkout URL for the workspace's existing metered Subscription. Requires the billing role or workspace admin and never returns a Stripe server credential. An app connected with OAuth is refused it: the person adds a payment method on the Billing page of the bex dashboard.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in billingCheckoutArgs) (*mcp.CallToolResult, HostedSession, error) {
 		out, err := s.Checkout(ctx, core.NamedWorkspace(ctx), CheckoutRequest{SuccessURL: in.SuccessURL, CancelURL: in.CancelURL})
 		return nil, out, err
@@ -105,7 +105,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "create_billing_portal_session",
 		Title:       "Create billing portal session",
-		Description: "Create a short-lived Stripe Customer Portal URL scoped to the workspace's Customer. Requires the billing role or workspace admin and a trusted dashboard return URL.",
+		Description: "Create a short-lived Stripe Customer Portal URL scoped to the workspace's Customer. Requires the billing role or workspace admin and a trusted dashboard return URL. An app connected with OAuth is refused it: the person manages billing on the Billing page of the bex dashboard.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in billingPortalArgs) (*mcp.CallToolResult, HostedSession, error) {
 		out, err := s.Portal(ctx, core.NamedWorkspace(ctx), PortalRequest{ReturnURL: in.ReturnURL})
 		return nil, out, err
@@ -114,7 +114,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:         "remove_payment_method",
 		Title:        "Remove payment method",
-		Description:  "Remove the workspace's payment method. Its unbilled usage is charged to it first. Then paid resources cannot be created, upgraded or resumed, and no payment method can be added again until the 1st of the next month (paymentMethodLockedUntil), so confirm with the user first. Refused with PAYMENT_METHOD_IN_USE while something in the workspace is billed, naming it; with BILLING_BALANCE_DUE and a payment link when the charge failed; and with BILLING_SETTLING while the usage is still counted: retry that one in a minute. Requires the billing role or workspace admin. Returns what get_billing_readiness does; a token without bex.read is answered only paymentMethodRemoved and paymentMethodLockedUntil.",
+		Description:  "Remove the workspace's payment method. Its unbilled usage is charged to it first. Then paid resources cannot be created, upgraded or resumed, and no payment method can be added again until the 1st of the next month (paymentMethodLockedUntil), so confirm with the user first. Refused with PAYMENT_METHOD_IN_USE while something in the workspace is billed, naming it; with BILLING_BALANCE_DUE and a payment link when the charge failed; and with BILLING_SETTLING while the usage is still counted: retry that one in a minute. Requires the billing role or workspace admin; an app connected with OAuth is refused it, and the person removes the card on the Billing page of the bex dashboard. Returns what get_billing_readiness does; a token without bex.read is answered only paymentMethodRemoved and paymentMethodLockedUntil.",
 		Annotations:  &mcp.ToolAnnotations{DestructiveHint: new(true), OpenWorldHint: new(true)},
 		OutputSchema: removalOutput,
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, PaymentMethodRemovalResult, error) {

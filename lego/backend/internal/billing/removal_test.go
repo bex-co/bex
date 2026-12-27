@@ -502,7 +502,7 @@ func removeOnEverySurface(t *testing.T, svc *Service, ctx context.Context) map[s
 // readiness, which stays refused.
 func TestRemovePaymentMethodAnswersATokenWithoutRead(t *testing.T) {
 	scopedTo := func(scopes string) context.Context {
-		return core.WithIdentity(context.Background(), core.Identity{Subject: "user:admin", Method: core.MethodOAuth2, Human: true, CanonicalScopes: scopes})
+		return core.WithIdentity(context.Background(), core.Identity{Subject: "user:admin", Method: core.MethodOAuth2, Human: true, ClientID: bexCLI, CanonicalScopes: scopes})
 	}
 	writeOnly, reader := scopedTo(core.ScopeWrite), scopedTo(core.ScopeRead+" "+core.ScopeWrite)
 	removed := map[string]any{"paymentMethodRemoved": true, "paymentMethodLockedUntil": nextMonth(time.Now()).Format(time.RFC3339)}

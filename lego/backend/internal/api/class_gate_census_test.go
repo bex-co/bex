@@ -173,6 +173,11 @@ var classGateCensus = map[string]classGate{
 	"workspaces.Service.SetIPAllowList":        {gate: exportGate, ops: []string{"GQL Mutation.setWorkspaceIPAllowList"}},
 	"workspaces.Service.SetBillingEmail": {gate: exportGate, ops: []string{
 		"GQL Mutation.setWorkspaceBillingEmail", "MCP update_billing_email", "REST PUT /v1/workspaces/{workspaceId}/billing/email"}},
+	// Checkout, the Portal and removing the card: how the workspace pays.
+	"billing.Service.authorizePaymentMethod": {gate: exportGate, ops: []string{
+		"REST POST /v1/workspaces/{workspaceId}/billing/checkout-session", "GQL Mutation.createBillingCheckoutSession", "MCP create_billing_checkout_session",
+		"REST POST /v1/workspaces/{workspaceId}/billing/portal-session", "GQL Mutation.createBillingPortalSession", "MCP create_billing_portal_session",
+		"REST DELETE /v1/workspaces/{workspaceId}/billing/payment-method", "GQL Mutation.removeWorkspacePaymentMethod", "MCP remove_payment_method"}},
 	"environments.Service.SetACL": {gate: exportGate, ops: []string{
 		"REST PATCH /v1/environments/{id}/acl", "GQL Mutation.setEnvironmentACL"}},
 

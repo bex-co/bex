@@ -1171,7 +1171,7 @@ var apiActions = []apiAction{
 	{class: core.OpClassRead, key: []core.KeyAction{core.KeyWorkspaceSettings}, ops: []string{
 		"REST GET /v1/workspaces/{workspaceId}/billing", "GQL Query.workspaceBillingReadiness", "MCP get_billing_readiness",
 	}},
-	{class: core.OpClassWrite, key: []core.KeyAction{core.KeyWorkspaceSettingsManage}, ops: []string{
+	{class: core.OpClassMint, key: []core.KeyAction{core.KeyWorkspaceSettingsManage}, ops: []string{
 		"REST POST /v1/workspaces/{workspaceId}/billing/checkout-session", "GQL Mutation.createBillingCheckoutSession", "MCP create_billing_checkout_session",
 	}},
 	{class: core.OpClassRead, key: []core.KeyAction{core.KeyWorkspaceSettings}, ops: []string{
@@ -1186,10 +1186,10 @@ var apiActions = []apiAction{
 	{class: core.OpClassWrite, key: []core.KeyAction{core.KeyWorkspaceSettingsManage}, ops: []string{
 		"REST PUT /v1/workspaces/{workspaceId}/billing/info", "GQL Mutation.setWorkspaceBillingInfo", "MCP update_billing_info",
 	}},
-	{class: core.OpClassWrite, key: []core.KeyAction{core.KeyWorkspaceSettingsManage}, ops: []string{
+	{class: core.OpClassMint, key: []core.KeyAction{core.KeyWorkspaceSettingsManage}, ops: []string{
 		"REST DELETE /v1/workspaces/{workspaceId}/billing/payment-method", "GQL Mutation.removeWorkspacePaymentMethod", "MCP remove_payment_method",
 	}},
-	{class: core.OpClassWrite, key: []core.KeyAction{core.KeyWorkspaceSettingsManage}, ops: []string{
+	{class: core.OpClassMint, key: []core.KeyAction{core.KeyWorkspaceSettingsManage}, ops: []string{
 		"REST POST /v1/workspaces/{workspaceId}/billing/portal-session", "GQL Mutation.createBillingPortalSession", "MCP create_billing_portal_session",
 	}},
 	{class: core.OpClassRead, key: []core.KeyAction{core.KeyWorkspaceMembers}, ops: []string{

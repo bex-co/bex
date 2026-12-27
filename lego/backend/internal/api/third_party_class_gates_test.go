@@ -17,6 +17,7 @@ limitations under the License.
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"strings"
@@ -109,9 +110,10 @@ type gatedMCPCall struct {
 }
 
 // gatedSettingCalls are the calls that decide where a workspace's logs, metrics
-// and notifications go and who may join it or stays in it, on every surface
-// each exists on, a Postgres's Datadog key included. person marks a call no API
-// key makes: a push registration, leaving, and an org invite's revoke.
+// and notifications go, who may join it or stays in it and how it pays, on
+// every surface each exists on, a Postgres's Datadog key included. person marks
+// a call no API key makes: a push registration, leaving, and an org invite's
+// revoke.
 var gatedSettingCalls = struct {
 	rest []gatedRESTCall
 	gql  []gatedGraphQLCall
@@ -134,6 +136,9 @@ var gatedSettingCalls = struct {
 		{http.MethodDelete, "/v1/workspaces/own-1/invites/inv-1", "", false},
 		{http.MethodPost, "/v1/notification-device-subscriptions", `{"deviceId":"d","sessionId":"s","provider":"expo","platform":"ios","token":"x"}`, true},
 		{http.MethodPost, "/v1/notification-webpush-subscriptions", `{"browserId":"b","endpoint":"https://8.8.8.8","p256dh":"x","auth":"x"}`, true},
+		{http.MethodPost, "/v1/workspaces/own-1/billing/checkout-session", `{"successUrl":"https://8.8.8.8","cancelUrl":"https://8.8.8.8"}`, false},
+		{http.MethodPost, "/v1/workspaces/own-1/billing/portal-session", `{"returnUrl":"https://8.8.8.8"}`, false},
+		{http.MethodDelete, "/v1/workspaces/own-1/billing/payment-method", "", false},
 	},
 	gql: []gatedGraphQLCall{
 		{`mutation { updateLogStream(ownerId: "own-1", preview: "drop") { __typename } }`, false},
@@ -152,6 +157,9 @@ var gatedSettingCalls = struct {
 		{`mutation { recoverDatabase(id: "dpg-1", name: "db", datadogAPIKey: "k") { id } }`, false},
 		{`mutation { registerNotificationDeviceSubscription(deviceId: "d", sessionId: "s", provider: "expo", platform: "ios", token: "x") { deviceId } }`, true},
 		{`mutation { registerNotificationWebPushSubscription(browserId: "b", endpoint: "https://8.8.8.8", p256dh: "x", auth: "x") { browserId } }`, true},
+		{`mutation { createBillingCheckoutSession(workspaceId: "own-1", successUrl: "https://8.8.8.8", cancelUrl: "https://8.8.8.8") { url } }`, false},
+		{`mutation { createBillingPortalSession(workspaceId: "own-1", returnUrl: "https://8.8.8.8") { url } }`, false},
+		{`mutation { removeWorkspacePaymentMethod(workspaceId: "own-1") { paymentMethodRemoved } }`, false},
 	},
 	mcp: []gatedMCPCall{
 		{"set_workspace_privacy", map[string]any{"privacy": "public"}, false},
@@ -162,6 +170,9 @@ var gatedSettingCalls = struct {
 		{"leave_workspace", nil, true},
 		{"revoke_workspace_invite", map[string]any{"inviteId": "inv-1"}, false},
 		{"revoke_organization_invite", map[string]any{"organizationId": "org-1", "inviteId": "inv-1"}, true},
+		{"create_billing_checkout_session", map[string]any{"successUrl": "https://8.8.8.8", "cancelUrl": "https://8.8.8.8"}, false},
+		{"create_billing_portal_session", map[string]any{"returnUrl": "https://8.8.8.8"}, false},
+		{"remove_payment_method", nil, false},
 	},
 }
 
@@ -188,6 +199,52 @@ func TestAConnectedAgentIsRefusedTheGatedSettingsOnEverySurface(t *testing.T) {
 		res := mcpCall(t, srv, agent, c.tool, c.args)
 		if text := mcpText(res); !res.IsError || !strings.Contains(text, "FORBIDDEN") || !strings.Contains(text, says) {
 			t.Errorf("MCP %s = isError=%v %q, want FORBIDDEN %q", c.tool, res.IsError, text, says)
+		}
+	}
+}
+
+// noCard refuses every paid intent as a workspace with no card on file is
+// refused it.
+type noCard struct{}
+
+func (noCard) RequirePaymentMethod(context.Context, string) error {
+	return core.NewPaymentRequiredError()
+}
+
+// A paid create by a connected app, which Checkout refuses, is sent to the
+// dashboard's Billing page on every surface and names no Checkout tool; the
+// bex CLI's is still told to call create_billing_checkout_session.
+func TestAConnectedAppsPaidCreateNamesTheBillingPageOnEverySurface(t *testing.T) {
+	base := &core.Base{Client: fakeClient(sampleApp("web")), Namespace: "default",
+		PlatformClients: coretest.PlatformClients{"bex-cli": true}, Payment: noCard{}}
+	srv := withSchema(t, NewServer(base, Deps{}))
+	cli := connectedAgent()
+	cli.ClientID = "bex-cli"
+	for caller, tc := range map[string]struct {
+		id   core.Identity
+		says string
+		tool any
+	}{
+		"a connected app": {connectedAgent(), core.PaymentRequiredOnDashboardMessage, nil},
+		"the bex CLI":     {cli, core.PaymentRequiredMessage, "create_billing_checkout_session"},
+	} {
+		status, body := restAs(t, srv, tc.id, http.MethodPost, "/v1/postgres", `{"name":"db","plan":"basic_256mb","ownerId":"own-1","version":"16"}`)
+		params, _ := body["params"].(map[string]any)
+		if status != http.StatusPaymentRequired || body["code"] != core.PaymentRequiredCode || body["message"] != tc.says || params["checkoutTool"] != tc.tool {
+			t.Errorf("%s: REST = %d %v, want 402 %q with checkoutTool %v", caller, status, body, tc.says, tc.tool)
+		}
+		out := graphqlDo(t, srv, tc.id, `mutation { createDatabase(name: "db", plan: "basic_256mb") { id } }`)
+		var first map[string]any
+		if errs, _ := out["errors"].([]any); len(errs) == 1 {
+			first, _ = errs[0].(map[string]any)
+		}
+		ext, _ := first["extensions"].(map[string]any)
+		if first["message"] != tc.says || graphqlCode(out) != core.PaymentRequiredCode || ext["checkoutTool"] != tc.tool {
+			t.Errorf("%s: GraphQL = %v, want %q with checkoutTool %v", caller, out, tc.says, tc.tool)
+		}
+		res := mcpCall(t, srv, tc.id, "create_postgres", map[string]any{"name": "db", "plan": "basic_256mb", "version": 16})
+		if text := mcpText(res); !res.IsError || text != core.PaymentRequiredCode+": "+tc.says {
+			t.Errorf("%s: MCP = %q, want %q", caller, text, tc.says)
 		}
 	}
 }

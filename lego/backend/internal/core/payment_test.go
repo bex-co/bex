@@ -20,6 +20,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 )
 
 type recordingPaymentGate struct{ calls int }
@@ -67,3 +68,48 @@ func TestRequirePlanBillingModeMatrix(t *testing.T) {
 		t.Fatalf("nil-gate paid plan: %v", err)
 	}
 }
+
+// A connected app cannot open Checkout (ADR012 §7), so its 402 sends the person
+// to the dashboard's Billing page and names no Checkout tool. Every other
+// caller is told to call it, as before, and a 402 that offers no Checkout (the
+// wait after a removal) is the same for all.
+func TestAConnectedAppsPaymentRequiredNamesTheBillingPage(t *testing.T) {
+	person := func(clientID string) Identity {
+		return Identity{Subject: "usr-1", Method: MethodOAuth2, Human: true, ClientID: clientID, CanonicalScopes: ScopeRead + " " + ScopeWrite}
+	}
+	b := &Base{Payment: &recordingPaymentGate{}, PlatformClients: platformClients{"bex-cli": true}}
+	for name, tc := range map[string]struct {
+		id        Identity
+		dashboard bool
+	}{
+		"a connected app":     {person("claude"), true},
+		"the bex CLI":         {person("bex-cli"), false},
+		"a dashboard session": {Identity{Subject: "usr-1", Method: MethodSession}, false},
+		"an API key":          {Identity{Subject: "key-a", ClientID: "key-a", Method: MethodOAuth2}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			err := b.RequirePaymentMethod(WithIdentity(context.Background(), tc.id), "tea-x")
+			var coded *CodedError
+			if !errors.As(err, &coded) || !errors.Is(err, ErrPaymentRequired) || coded.Code != PaymentRequiredCode {
+				t.Fatalf("err = %v, want the PAYMENT_REQUIRED 402", err)
+			}
+			want, tool := PaymentRequiredMessage, any("create_billing_checkout_session")
+			if tc.dashboard {
+				want, tool = PaymentRequiredOnDashboardMessage, nil
+			}
+			if err.Error() != want || coded.Extensions()["checkoutTool"] != tool {
+				t.Errorf("err = %q %v, want %q with checkoutTool %v", err, coded.Extensions(), want, tool)
+			}
+		})
+	}
+
+	locked := NewPaymentRequiredUntilError(time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC))
+	b.Payment = fixedPaymentGate{locked}
+	if err := b.RequirePaymentMethod(WithIdentity(context.Background(), person("claude")), "tea-x"); err != locked {
+		t.Errorf("a connected app during the wait = %v, want %v", err, locked)
+	}
+}
+
+type fixedPaymentGate struct{ err error }
+
+func (g fixedPaymentGate) RequirePaymentMethod(context.Context, string) error { return g.err }

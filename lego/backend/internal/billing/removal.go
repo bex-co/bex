@@ -176,12 +176,8 @@ func readinessAfterRemoval(r Readiness) PaymentMethodRemovalResult {
 // workspace whose card is gone already is answered the same way, with nothing
 // charged.
 func (s *Service) RemovePaymentMethod(ctx context.Context, workspaceID string) (PaymentMethodRemovalResult, error) {
-	ctx, tenantID, err := s.authorize(core.WithDeferredAllowedWriteAudit(ctx), workspaceID, core.RelCanManageBilling)
+	ctx, tenantID, err := s.authorizePaymentMethod(core.WithDeferredAllowedWriteAudit(ctx), workspaceID)
 	if err != nil {
-		return PaymentMethodRemovalResult{}, err
-	}
-	// Uncached, as for Checkout and the portal.
-	if err := s.AuthorizeFresh(ctx, core.RelCanManageBilling); err != nil {
 		return PaymentMethodRemovalResult{}, err
 	}
 	if s.Removal == nil {

@@ -805,12 +805,17 @@ func (b *Base) RequireBillingMutation(ctx context.Context, workspaceID string) e
 // gate also sees an unexpectedly unresolved workspace and fails closed; the
 // store-off compatibility path remains byte-identical because its gate is nil.
 // It passes a dry-run by a caller who may not perform the real verb
-// (PreviewOf).
+// (PreviewOf). An app a person connected over OAuth, which Checkout refuses,
+// is sent to the dashboard's Billing page instead.
 func (b *Base) RequirePaymentMethod(ctx context.Context, workspaceID string) error {
 	if b == nil || b.Payment == nil || BillingHiddenFromPreview(ctx) {
 		return nil
 	}
-	return b.Payment.RequirePaymentMethod(ctx, workspaceID)
+	err := b.Payment.RequirePaymentMethod(ctx, workspaceID)
+	if offersCheckout(err) && b.connectedApp(ctx) {
+		return newPaymentRequiredOnDashboardError()
+	}
+	return err
 }
 
 // RequirePlanBilling is the paid-intent gate every billable create and plan
@@ -1508,6 +1513,22 @@ func (b *Base) AuthorizeMintClass(ctx context.Context) error {
 	default:
 		return ErrForbidden
 	}
+}
+
+// connectedApp reports whether the caller is an app a person connected over
+// OAuth, which the class gates refuse (errConnectedApp): a person's OAuth token
+// from a client the platform registry does not list. A registry that is not
+// wired or cannot answer counts it as one, as the gates refuse it then too.
+func (b *Base) connectedApp(ctx context.Context) bool {
+	id, ok := IdentityFrom(ctx)
+	if !ok || id.Method != MethodOAuth2 || !id.Human || id.PlatformClient {
+		return false
+	}
+	if b.PlatformClients == nil {
+		return true
+	}
+	platform, err := b.PlatformClients.IsPlatformClient(ctx, id.ClientID)
+	return err != nil || !platform
 }
 
 // Tenant returns the workspace this request acts in: the one the caller named

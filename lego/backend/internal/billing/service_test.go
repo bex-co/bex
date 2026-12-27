@@ -30,6 +30,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/core/coretest"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 )
 
@@ -73,15 +74,20 @@ type billingDeny struct{}
 
 func (billingDeny) Check(context.Context, string, string, string) (bool, error) { return false, nil }
 
+// bexCLI is a client bex provisioned itself, which the platform registry of
+// billingTestService lists.
+const bexCLI = "bex-cli"
+
 func billingTestService(provider HostedProvider) *Service {
 	return &Service{
-		Base:     &core.Base{Workspace: billingTenant{id: "tea-a"}},
+		Base:     &core.Base{Workspace: billingTenant{id: "tea-a"}, PlatformClients: coretest.PlatformClients{bexCLI: true}},
 		Provider: provider,
 	}
 }
 
+// billingIdentity is a person signed in to the dashboard.
 func billingIdentity(ctx context.Context) context.Context {
-	return core.WithIdentity(ctx, core.Identity{Subject: "user:admin"})
+	return core.WithIdentity(ctx, core.Identity{Subject: "user:admin", Method: core.MethodSession})
 }
 
 // readinessOnEverySurface reads the workspace's readiness through REST,

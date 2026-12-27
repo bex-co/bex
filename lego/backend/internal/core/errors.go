@@ -772,6 +772,24 @@ func NewPaymentRequiredError() *CodedError {
 	}
 }
 
+// PaymentRequiredOnDashboardMessage is PaymentRequiredMessage for an app a
+// person connected over OAuth, which cannot open Checkout (ADR012 §7).
+const PaymentRequiredOnDashboardMessage = "Payment information is required for paid plans. Add a payment method on the Billing page of the bex dashboard, then retry."
+
+// newPaymentRequiredOnDashboardError is NewPaymentRequiredError for an app a
+// person connected over OAuth: the same code, naming the dashboard's Billing
+// page instead of a Checkout tool it would be refused.
+func newPaymentRequiredOnDashboardError() *CodedError {
+	return &CodedError{Code: PaymentRequiredCode, sentinel: ErrPaymentRequired, msg: PaymentRequiredOnDashboardMessage}
+}
+
+// offersCheckout reports whether err is the paid-intent refusal that names the
+// Checkout tool (NewPaymentRequiredError).
+func offersCheckout(err error) bool {
+	var coded *CodedError
+	return errors.As(err, &coded) && coded.Code == PaymentRequiredCode && coded.Params["checkoutTool"] != nil
+}
+
 // CodeBillingBalanceDue refuses an operation while the workspace owes an
 // unpaid balance (ADR091 D10.3–D10.4): the agent-model mint, and workspace and
 // account deletion and the card's removal when settling the unbilled usage

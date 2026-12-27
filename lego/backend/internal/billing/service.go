@@ -260,15 +260,8 @@ func lifecycleView(state store.BillingLifecycle) LifecycleView {
 }
 
 func (s *Service) Checkout(ctx context.Context, workspaceID string, req CheckoutRequest) (HostedSession, error) {
-	ctx, tenantID, err := s.authorize(ctx, workspaceID, core.RelCanManageBilling)
+	ctx, tenantID, err := s.authorizePaymentMethod(ctx, workspaceID)
 	if err != nil {
-		return HostedSession{}, err
-	}
-	// codex round-8 #8: a hosted Checkout Session binds a payment method to the
-	// workspace — durable financial-capability issuance, so re-assert
-	// can_manage_billing uncached (a member revoked inside PositiveTTL must not
-	// mint one last session).
-	if err := s.AuthorizeFresh(ctx, core.RelCanManageBilling); err != nil {
 		return HostedSession{}, err
 	}
 	if err := s.cardLocked(ctx, tenantID); err != nil {
@@ -282,13 +275,8 @@ func (s *Service) Checkout(ctx context.Context, workspaceID string, req Checkout
 }
 
 func (s *Service) Portal(ctx context.Context, workspaceID string, req PortalRequest) (HostedSession, error) {
-	ctx, tenantID, err := s.authorize(ctx, workspaceID, core.RelCanManageBilling)
+	ctx, tenantID, err := s.authorizePaymentMethod(ctx, workspaceID)
 	if err != nil {
-		return HostedSession{}, err
-	}
-	// codex round-8 #8: same class as Checkout — the Portal Session is a durable
-	// financial surface, re-asserted uncached.
-	if err := s.AuthorizeFresh(ctx, core.RelCanManageBilling); err != nil {
 		return HostedSession{}, err
 	}
 	if err := s.cardLocked(ctx, tenantID); err != nil {
@@ -299,6 +287,30 @@ func (s *Service) Portal(ctx context.Context, workspaceID string, req PortalRequ
 		return HostedSession{}, classifyProviderError(err)
 	}
 	return session, nil
+}
+
+// authorizePaymentMethod is the head of the verbs that bind, change or remove
+// the workspace's payment method: Checkout, the Portal and the removal. The
+// export class comes first (ADR012 §7): a session, a platform client and an
+// attributed key with workspace.settings.manage keep them, and an app a person
+// connected over OAuth does not, as on Render, whose OAuth reaches only an MCP
+// server with no billing tool. Then can_manage_billing, re-asserted uncached,
+// so a member revoked inside PositiveTTL opens no last session.
+func (s *Service) authorizePaymentMethod(ctx context.Context, workspaceID string) (context.Context, string, error) {
+	if s == nil || s.Base == nil {
+		return ctx, "", core.ErrBillingUnavailable
+	}
+	if err := s.AuthorizeExportClass(ctx); err != nil {
+		return ctx, "", err
+	}
+	ctx, tenantID, err := s.authorize(ctx, workspaceID, core.RelCanManageBilling)
+	if err != nil {
+		return ctx, "", err
+	}
+	if err := s.AuthorizeFresh(ctx, core.RelCanManageBilling); err != nil {
+		return ctx, "", err
+	}
+	return ctx, tenantID, nil
 }
 
 // authorize resolves the workspace and checks relation on it: can_view_billing

@@ -343,6 +343,7 @@ var otherMints = map[string][]string{
 		"workspaces.Service.CreateOrganizationWorkspace", "workspaces.Service.Delete", "workspaces.Service.ChangePlan",
 		"workspaces.Service.RenameOrganization", "workspaces.Service.ownedOrganization",
 		"workspaces.Service.Rename", "workspaces.Service.SetEmail", "workspaces.Service.SetBillingEmail",
+		"billing.Service.authorizePaymentMethod",
 		"workspaces.Service.SetRequireTwoFactor", "workspaces.Service.SetRequireGoogleLogin",
 		"workspaces.Service.SetIPAllowList", "workspaces.Service.SetWorkspacePrivacy",
 		"environments.Service.SetACL", "environments.Service.createWithACL",
