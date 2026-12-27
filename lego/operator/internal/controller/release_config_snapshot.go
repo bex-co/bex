@@ -336,6 +336,9 @@ func (r *AppReconciler) copyConfigSecret(ctx context.Context, app *appv1alpha1.A
 		// deliberately absent values without confusing them with snapshot loss.
 		src.Type = corev1.SecretTypeOpaque
 	}
+	if err := r.refuseReleaseCopy(source, src); err != nil {
+		return err
+	}
 
 	snapshot := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: app.Namespace}}
 	if _, err := controllerutil.CreateOrUpdate(ctx, r.uncachedSecretClient(), snapshot, func() error {

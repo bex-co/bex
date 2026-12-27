@@ -302,6 +302,9 @@ func (r *AppReconciler) copySelectedSource(ctx context.Context, app *appv1alpha1
 // createReleaseSnapshot writes app's copy of src, read as source, for release
 // gen, keeping a copy that already exists.
 func (r *AppReconciler) createReleaseSnapshot(ctx context.Context, app *appv1alpha1.App, source string, gen int64, src *corev1.Secret) error {
+	if err := r.refuseReleaseCopy(source, src); err != nil {
+		return err
+	}
 	snapshot := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: appv1alpha1.AppReleaseSnapshotName(app.Name, source, gen), Namespace: app.Namespace,
 		Labels: map[string]string{appv1alpha1.ReleaseSnapshotOfLabel: k8sname.Fit(source), appv1alpha1.ReleaseSnapshotGenerationLabel: strconv.FormatInt(gen, 10)}}, Type: src.Type, Data: src.DeepCopy().Data}
 	stampSnapshotSize(snapshot)

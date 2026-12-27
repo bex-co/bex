@@ -863,19 +863,20 @@ func (r *AppReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.R
 			ctx = withPendingReleaseView(ctx, &app, *pending)
 		}
 	}
-	if releaseDecision.releaseChanged && pinnableRelease(&app) {
-		if err := r.recordAdoptedRelease(ctx, &app); err != nil {
-			return r.fail(ctx, &app, "DeployFailed", err)
-		}
-	}
-
 	// codex F1: refuse to build any workload for an App that references an
 	// operator-managed Secret marked protected-from-tenant-mount (the shared S3
 	// backup credential the Database/KeyValue reconcilers project into a datastore
 	// namespace). A co-located tenant App could otherwise mount it by name; kubelet
 	// projection needs no pod-side API token, so pod hardening does not prevent it.
+	// Ahead of the release's record and configuration copies, so a refused
+	// release leaves neither.
 	if err := r.rejectProtectedSecretRefs(ctx, &app); err != nil {
 		return r.fail(ctx, &app, "ProtectedSecretReference", err)
+	}
+	if releaseDecision.releaseChanged && pinnableRelease(&app) {
+		if err := r.recordAdoptedRelease(ctx, &app); err != nil {
+			return r.fail(ctx, &app, "DeployFailed", err)
+		}
 	}
 
 	if res, halted, err := r.convergeRegistryCredentials(ctx, &app); halted {
@@ -2987,11 +2988,7 @@ func (r *AppReconciler) rejectProtectedSecretRefs(ctx context.Context, app *appv
 	// BEX_BUILD_NAMESPACE unset that IS the App namespace. Only an actual
 	// App-side reference is denied; configuring the name alone changes nothing,
 	// and the operator's own backup, restore and purge Jobs never pass here.
-	operational := append([]string{
-		r.RegistryPullSecret, r.RegistryPushSecret, r.RegistryBuildPullSecret, r.TenantSignKeySecret,
-		r.StaticStore.Secret, r.DiskSnapshots.S3Secret, r.DiskSnapshots.AgeSecret,
-	}, r.DatastoreBackupSecrets...)
-	for _, n := range operational {
+	for _, n := range r.operationalSecretNames() {
 		if n != "" && names[n] {
 			return fmt.Errorf("%w: app references operational Secret %q which tenant workloads may not mount", errProtectedSecretRef, n)
 		}
@@ -3008,6 +3005,29 @@ func (r *AppReconciler) rejectProtectedSecretRefs(ctx context.Context, app *appv
 		if appv1alpha1.PlatformOnlySecret(&sec, string(sec.Type)) {
 			return fmt.Errorf("%w: app references protected operator Secret %q which tenant workloads may not mount", errProtectedSecretRef, name)
 		}
+	}
+	return nil
+}
+
+// operationalSecretNames are the Secrets the operator is configured with
+// (rejectProtectedSecretRefs); an unset one is "".
+func (r *AppReconciler) operationalSecretNames() []string {
+	return append([]string{
+		r.RegistryPullSecret, r.RegistryPushSecret, r.RegistryBuildPullSecret, r.TenantSignKeySecret,
+		r.StaticStore.Secret, r.DiskSnapshots.S3Secret, r.DiskSnapshots.AgeSecret,
+	}, r.DatastoreBackupSecrets...)
+}
+
+// refuseReleaseCopy keeps a release's configuration copies to the Secrets an
+// App may name: never an operational one, never a platform-only one. A copy is
+// App-owned and carries no protected label, so whatever it holds reads as the
+// App's own configuration to every later check.
+func (r *AppReconciler) refuseReleaseCopy(source string, src *corev1.Secret) error {
+	if slices.Contains(r.operationalSecretNames(), source) {
+		return fmt.Errorf("%w: a release may not copy operational Secret %q", errProtectedSecretRef, source)
+	}
+	if appv1alpha1.PlatformOnlySecret(src, string(src.Type)) {
+		return fmt.Errorf("%w: a release may not copy protected operator Secret %q", errProtectedSecretRef, source)
 	}
 	return nil
 }

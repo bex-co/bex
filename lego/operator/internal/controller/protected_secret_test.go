@@ -27,6 +27,7 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/equality"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
@@ -176,18 +177,19 @@ func controllerSecrets(namespace string) (keys, connections []*corev1.Secret) {
 
 // TestServicesReadConnectionSecretsNotPrivateKeys pins which of the Secrets
 // beside it a service gets, at each place the operator resolves a name an App
-// gives: the check of its fields, both reads of a build, and the copy into the
-// build namespace.
+// gives: the check of its fields, both reads of a build, the copy into the
+// build namespace, and both copies a release makes of its configuration.
 func TestServicesReadConnectionSecretsNotPrivateKeys(t *testing.T) {
 	const namespace = "tea-a"
 	ctx := t.Context()
 	keys, connections := controllerSecrets(namespace)
-	builder := fake.NewClientBuilder().WithScheme(protectedSecretScheme(t))
+	scheme := protectedSecretScheme(t)
+	builder := fake.NewClientBuilder().WithScheme(scheme)
 	for _, secret := range slices.Concat(keys, connections) {
 		builder = builder.WithObjects(secret)
 	}
 	cl := builder.Build()
-	r := &AppReconciler{Client: cl, BuildClient: cl}
+	r := &AppReconciler{Client: cl, BuildClient: cl, Scheme: scheme}
 	service := func() *appv1alpha1.App {
 		return &appv1alpha1.App{ObjectMeta: metav1.ObjectMeta{Name: "web", Namespace: namespace, UID: "uid-web"}}
 	}
@@ -199,6 +201,14 @@ func TestServicesReadConnectionSecretsNotPrivateKeys(t *testing.T) {
 		"build variable": func(name string) error {
 			_, err := r.readBuildEnvRefs(ctx, service(), envRefs([]appv1alpha1.EnvVar{secretKeyRef("X", name)}))
 			return err
+		},
+	}
+	releaseCopies := map[string]func(secret *corev1.Secret) error{
+		"release snapshot": func(secret *corev1.Secret) error {
+			return r.copyConfigSecret(ctx, service(), secret.Name, 2)
+		},
+		"selected release snapshot": func(secret *corev1.Secret) error {
+			return r.createReleaseSnapshot(ctx, service(), secret.Name, 3, secret)
 		},
 	}
 
@@ -222,6 +232,11 @@ func TestServicesReadConnectionSecretsNotPrivateKeys(t *testing.T) {
 			if err := r.copyCloneSecret(ctx, service(), namespace, "bex-build", secret.Name); err == nil {
 				t.Error("it was copied into the build namespace")
 			}
+			for copied, from := range releaseCopies {
+				if err := from(secret); !errors.Is(err, errProtectedSecretRef) {
+					t.Errorf("the %s = %v, want a refusal", copied, err)
+				}
+			}
 		})
 	}
 	for _, secret := range connections {
@@ -238,6 +253,11 @@ func TestServicesReadConnectionSecretsNotPrivateKeys(t *testing.T) {
 					t.Errorf("the %s was refused it: %v", read, err)
 				}
 			}
+			for copied, from := range releaseCopies {
+				if err := from(secret); err != nil {
+					t.Errorf("the %s was refused it: %v", copied, err)
+				}
+			}
 		})
 	}
 }
@@ -248,7 +268,7 @@ func TestServicesReadConnectionSecretsNotPrivateKeys(t *testing.T) {
 // credential, and disk-snapshot and datastore backup credentials are created by
 // scripts, so a copy may lack the protected label. The operator knows their
 // configured names and refuses them by name — no Secret lookup needed, so the
-// denial holds even before the Secret exists.
+// denial holds even before the Secret exists, and a release copies none.
 func TestRejectConfiguredOperationalSecretNames(t *testing.T) {
 	scheme := protectedSecretScheme(t)
 	buildClient := fake.NewClientBuilder().WithScheme(scheme).Build()
@@ -303,6 +323,17 @@ func TestRejectConfiguredOperationalSecretNames(t *testing.T) {
 				}
 			})
 		}
+		// Nor does a release copy one, unlabelled and present or not there yet.
+		t.Run("copies no "+secret, func(t *testing.T) {
+			ctx := t.Context()
+			unlabelled := envSecret("tea-a", secret, map[string]string{"value": secret})
+			if err := r.copyConfigSecret(ctx, app(func(*appv1alpha1.App) {}), secret, 2); !errors.Is(err, errProtectedSecretRef) {
+				t.Errorf("a release snapshot of %s = %v, want a refusal", secret, err)
+			}
+			if err := r.createReleaseSnapshot(ctx, app(func(*appv1alpha1.App) {}), secret, 2, unlabelled); !errors.Is(err, errProtectedSecretRef) {
+				t.Errorf("a selected release snapshot of %s = %v, want a refusal", secret, err)
+			}
+		})
 	}
 }
 
@@ -631,24 +662,7 @@ func TestStandingAppOwnProtectedCloneSurvivesReconcile(t *testing.T) {
 func TestRejectedRedeployPinsReleaseGenerationBeforeFailure(t *testing.T) {
 	ctx := context.Background()
 	scheme := protectedSecretScheme(t)
-	previousSpec := appv1alpha1.AppSpec{Image: "registry.example/web:v1", Port: 3000}
-	previous := desiredAppReleaseIdentity(previousSpec)
-	app := &appv1alpha1.App{
-		ObjectMeta: metav1.ObjectMeta{
-			Name: "web", Namespace: "default", UID: "uid-web", Generation: 2,
-			Finalizers:  []string{finalizer},
-			Annotations: map[string]string{appv1alpha1.AnnotationReleaseGeneration: "2"},
-		},
-		Spec: appv1alpha1.AppSpec{
-			Image: "registry.example/web:v2", Port: 3000, EnvFromSecret: "platform-secret",
-		},
-		Status: appv1alpha1.AppStatus{
-			Phase: appv1alpha1.PhaseRunning, Image: previousSpec.Image, ArtifactImage: previousSpec.Image,
-			ArtifactFingerprint: previous.artifact, ReleaseFingerprint: previous.release,
-			ReleaseArtifactFingerprint: previous.artifact, ReleaseGeneration: 1,
-			ActiveRevision: "rev-1", ObservedGeneration: 1,
-		},
-	}
+	app := redeployNaming(secretMountFields["envFromSecret"], "platform-secret")
 	protected := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{
 		Name: "platform-secret", Namespace: app.Namespace,
 		Labels: map[string]string{execution.LabelProtectedFromTenantMount: execution.ProtectedFromTenantMount},
@@ -671,6 +685,83 @@ func TestRejectedRedeployPinsReleaseGenerationBeforeFailure(t *testing.T) {
 	ready := metaReadyCondition(stored.Status.Conditions)
 	if stored.Status.Phase != appv1alpha1.PhaseFailed || ready == nil || ready.Reason != "ProtectedSecretReference" || ready.ObservedGeneration != 2 {
 		t.Fatalf("rejected redeploy status = %+v, want Failed/ProtectedSecretReference at generation 2", stored.Status)
+	}
+}
+
+// redeployNaming is generation 2 of App web, a deploy over a running
+// generation 1 whose spec names secret through set.
+func redeployNaming(set func(*appv1alpha1.App, string), secret string) *appv1alpha1.App {
+	previousSpec := appv1alpha1.AppSpec{Image: "registry.example/web:v1", Port: 3000}
+	previous := desiredAppReleaseIdentity(previousSpec)
+	app := &appv1alpha1.App{
+		ObjectMeta: metav1.ObjectMeta{
+			Name: "web", Namespace: "default", UID: "uid-web", Generation: 2,
+			Finalizers: []string{finalizer},
+		},
+		Spec: appv1alpha1.AppSpec{Image: "registry.example/web:v2", Port: 3000},
+		Status: appv1alpha1.AppStatus{
+			Phase: appv1alpha1.PhaseRunning, Image: previousSpec.Image, ArtifactImage: previousSpec.Image,
+			ArtifactFingerprint: previous.artifact, ReleaseFingerprint: previous.release,
+			ReleaseArtifactFingerprint: previous.artifact, ReleaseGeneration: 1,
+			ActiveRevision: "rev-1", ObservedGeneration: 1,
+		},
+	}
+	set(app, secret)
+	metav1.SetMetaDataAnnotation(&app.ObjectMeta, appv1alpha1.AnnotationReleaseGeneration, "2")
+	return app
+}
+
+// TestRefusedReleaseLeavesNoCopyOfItsSecret: a release refused for a Secret
+// an App may not name, by any field, leaves no copy of that Secret's data and
+// no record of its spec, so no later release can name a copy, or replay the
+// record, in its place.
+func TestRefusedReleaseLeavesNoCopyOfItsSecret(t *testing.T) {
+	const value = "platform-only-value"
+	for source, refuse := range map[string]func(*corev1.Secret, *AppReconciler){
+		"platform-secret": func(s *corev1.Secret, _ *AppReconciler) {
+			s.Labels = map[string]string{execution.LabelProtectedFromTenantMount: execution.ProtectedFromTenantMount}
+		},
+		"bex-disk-snapshot-age": func(_ *corev1.Secret, r *AppReconciler) { r.DiskSnapshots.AgeSecret = "bex-disk-snapshot-age" },
+		"bex-disk-snapshot":     func(_ *corev1.Secret, r *AppReconciler) { r.DiskSnapshots.S3Secret = "bex-disk-snapshot" },
+	} {
+		for field, set := range secretMountFields {
+			t.Run(source+" via "+field, func(t *testing.T) {
+				ctx := t.Context()
+				scheme := protectedSecretScheme(t)
+				app := redeployNaming(set, source)
+				secret := envSecret(app.Namespace, source, map[string]string{"value": value})
+				r := &AppReconciler{Scheme: scheme, Mode: ModeKubernetes}
+				refuse(secret, r)
+				r.Client = fake.NewClientBuilder().WithScheme(scheme).WithObjects(app, secret).
+					WithStatusSubresource(&appv1alpha1.App{}).Build()
+
+				_, err := r.Reconcile(ctx, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(app)})
+				if !errors.Is(err, errProtectedSecretRef) {
+					t.Fatalf("reconcile = %v, want the release refused", err)
+				}
+				var secrets corev1.SecretList
+				if err := r.List(ctx, &secrets, client.InNamespace(app.Namespace)); err != nil {
+					t.Fatal(err)
+				}
+				for _, s := range secrets.Items {
+					if s.Name == source {
+						continue
+					}
+					if s.Name == appv1alpha1.ReleaseRecordName(app.Name, 2) {
+						t.Errorf("the refused release left its record %s", s.Name)
+					}
+					for _, v := range s.Data {
+						if string(v) == value {
+							t.Errorf("the refused release copied %s into %s", source, s.Name)
+						}
+					}
+				}
+				copyName := appv1alpha1.AppReleaseSnapshotName(app.Name, source, 2)
+				if err := r.Get(ctx, client.ObjectKey{Namespace: app.Namespace, Name: copyName}, &corev1.Secret{}); !apierrors.IsNotFound(err) {
+					t.Errorf("a later release naming %s finds it: %v", copyName, err)
+				}
+			})
+		}
 	}
 }
 
