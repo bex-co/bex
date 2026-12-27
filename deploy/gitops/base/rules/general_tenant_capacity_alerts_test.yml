@@ -1,0 +1,413 @@
+# w22/m1225: room on the general tenant nodes, before a pod waits. Replays the
+# shape of 2026-12-27: bex-tenant-0 at its max with CPU left on every node but
+# a whole core on none, while the build-only and serving pools had room no
+# standard instance may use.
+rule_files:
+  - alerting_rules.yml
+evaluation_interval: 1m
+tests:
+  - name: three standard instances of room stay quiet; a fourth placed leaves two and pages after 15m
+    interval: 1m
+    input_series:
+      # Three cx33 nodes, each with 1.5 CPU and ~3.5Gi free: one standard
+      # instance apiece.
+      - series: kube_node_labels{node="g1",label_bex_co_pool="tenant"}
+        values: 1x60
+      - series: kube_node_labels{node="g2",label_bex_co_pool="tenant"}
+        values: 1x60
+      - series: kube_node_labels{node="g3",label_bex_co_pool="tenant"}
+        values: 1x60
+      - series: kube_node_status_allocatable{node="g1",resource="cpu",unit="core"}
+        values: 4x60
+      - series: kube_node_status_allocatable{node="g1",resource="memory",unit="byte"}
+        values: 8022835200x60
+      - series: kube_node_status_allocatable{node="g2",resource="cpu",unit="core"}
+        values: 4x60
+      - series: kube_node_status_allocatable{node="g2",resource="memory",unit="byte"}
+        values: 8022835200x60
+      - series: kube_node_status_allocatable{node="g3",resource="cpu",unit="core"}
+        values: 4x60
+      - series: kube_node_status_allocatable{node="g3",resource="memory",unit="byte"}
+        values: 8022835200x60
+      - series: kube_pod_container_resource_requests{namespace="tea-a",pod="web-1",container="app",node="g1",resource="cpu",unit="core"}
+        values: 2.5x60
+      - series: kube_pod_container_resource_requests{namespace="tea-a",pod="web-1",container="app",node="g1",resource="memory",unit="byte"}
+        values: 4294967296x60
+      - series: kube_pod_container_resource_requests{namespace="tea-a",pod="web-2",container="app",node="g2",resource="cpu",unit="core"}
+        values: 2.5x60
+      - series: kube_pod_container_resource_requests{namespace="tea-a",pod="web-2",container="app",node="g2",resource="memory",unit="byte"}
+        values: 4294967296x60
+      - series: kube_pod_container_resource_requests{namespace="tea-a",pod="web-3",container="app",node="g3",resource="cpu",unit="core"}
+        values: 2.5x60
+      - series: kube_pod_container_resource_requests{namespace="tea-a",pod="web-3",container="app",node="g3",resource="memory",unit="byte"}
+        values: 4294967296x60
+      # At 20m a standard instance lands on g3: half a core left there.
+      - series: kube_pod_container_resource_requests{namespace="tea-b",pod="web-4",container="app",node="g3",resource="cpu",unit="core"}
+        values: _x20 1x40
+      - series: kube_pod_container_resource_requests{namespace="tea-b",pod="web-4",container="app",node="g3",resource="memory",unit="byte"}
+        values: _x20 2147483648x40
+    promql_expr_test:
+      - expr: bex:tenant_general_node_standard_fits
+        eval_time: 10m
+        exp_samples:
+          - labels: 'bex:tenant_general_node_standard_fits{node="g1"}'
+            value: 1
+          - labels: 'bex:tenant_general_node_standard_fits{node="g2"}'
+            value: 1
+          - labels: 'bex:tenant_general_node_standard_fits{node="g3"}'
+            value: 1
+      - expr: bex:tenant_general_node_standard_fits{node="g3"}
+        eval_time: 25m
+        exp_samples:
+          - labels: 'bex:tenant_general_node_standard_fits{node="g3"}'
+            value: 0
+    alert_rule_test:
+      - eval_time: 19m
+        alertname: TenantGeneralCapacityLow
+        exp_alerts: []
+      - eval_time: 34m
+        alertname: TenantGeneralCapacityLow
+        exp_alerts: []
+      - eval_time: 36m
+        alertname: TenantGeneralCapacityLow
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              summary: "General tenant nodes have room for only 2 standard instances"
+              description: "Counting pod requests against allocatable, fewer than 3 standard instances (1 CPU and 2 GiB free on one node) have fit on the untainted tenant nodes for 15 minutes: bex.co/pool=tenant with no NoSchedule or NoExecute taint, which is bex-tenant-0 and the fixed pools beside it; the build-only and serving pools do not count. The next rollout surge, new service or restarted instance waits for a node: a few minutes while bex-tenant-0 is below its autoscaler maximum, until someone adds capacity once it is at it (TenantGeneralPoolAtCeiling). Read the room per node and each general pool's size against its max on the Cluster capacity dashboard's General tenant room panels. Add capacity in infra/clusterapi/overlays/hetzner-caph/cluster.yaml: raise bex-tenant-0's max-size (it needs room in the tenant-0 spread group) or add a fixed pool beside it like bex-tenant-0-extra, as docs/ADR053-node-instance-types.md and that overlay's README (Primary IPs) describe. Runbook: docs/ADR010-observability.md#tenant-capacity"
+
+  - name: 3.6 free cores spread over four general nodes fit nothing; empty build-only, serving, cordoned and platform nodes do not count
+    interval: 1m
+    input_series:
+      # Four general nodes, 0.9 CPU free on each.
+      - series: kube_node_labels{node="g1",label_bex_co_pool="tenant"}
+        values: 1x30
+      - series: kube_node_labels{node="g2",label_bex_co_pool="tenant"}
+        values: 1x30
+      - series: kube_node_labels{node="g3",label_bex_co_pool="tenant"}
+        values: 1x30
+      - series: kube_node_labels{node="g4",label_bex_co_pool="tenant"}
+        values: 1x30
+      - series: kube_node_status_allocatable{node="g1",resource="cpu",unit="core"}
+        values: 4x30
+      - series: kube_node_status_allocatable{node="g1",resource="memory",unit="byte"}
+        values: 8022835200x30
+      - series: kube_node_status_allocatable{node="g2",resource="cpu",unit="core"}
+        values: 4x30
+      - series: kube_node_status_allocatable{node="g2",resource="memory",unit="byte"}
+        values: 8022835200x30
+      - series: kube_node_status_allocatable{node="g3",resource="cpu",unit="core"}
+        values: 4x30
+      - series: kube_node_status_allocatable{node="g3",resource="memory",unit="byte"}
+        values: 8022835200x30
+      - series: kube_node_status_allocatable{node="g4",resource="cpu",unit="core"}
+        values: 4x30
+      - series: kube_node_status_allocatable{node="g4",resource="memory",unit="byte"}
+        values: 8022835200x30
+      - series: kube_pod_container_resource_requests{namespace="tea-a",pod="web-1",container="app",node="g1",resource="cpu",unit="core"}
+        values: 3.1x30
+      - series: kube_pod_container_resource_requests{namespace="tea-a",pod="web-2",container="app",node="g2",resource="cpu",unit="core"}
+        values: 3.1x30
+      - series: kube_pod_container_resource_requests{namespace="tea-a",pod="web-3",container="app",node="g3",resource="cpu",unit="core"}
+        values: 3.1x30
+      - series: kube_pod_container_resource_requests{namespace="tea-a",pod="web-4",container="app",node="g4",resource="cpu",unit="core"}
+        values: 3.1x30
+      # Empty nodes no standard instance may use.
+      - series: kube_node_labels{node="burst",label_bex_co_pool="tenant"}
+        values: 1x30
+      - series: kube_node_spec_taint{node="burst",key="bex.co/build-only",value="true",effect="NoSchedule"}
+        values: 1x30
+      - series: kube_node_labels{node="xl",label_bex_co_pool="tenant"}
+        values: 1x30
+      - series: kube_node_spec_taint{node="xl",key="bex.co/serving-pool",value="xl",effect="NoSchedule"}
+        values: 1x30
+      - series: kube_node_labels{node="cordoned",label_bex_co_pool="tenant"}
+        values: 1x30
+      - series: kube_node_spec_taint{node="cordoned",key="node.kubernetes.io/unschedulable",effect="NoSchedule"}
+        values: 1x30
+      - series: kube_node_labels{node="platform",label_bex_co_pool="platform"}
+        values: 1x30
+      - series: kube_node_spec_taint{node="platform",key="bex.co/platform",value="true",effect="NoSchedule"}
+        values: 1x30
+      - series: kube_node_status_allocatable{node="burst",resource="cpu",unit="core"}
+        values: 4x30
+      - series: kube_node_status_allocatable{node="burst",resource="memory",unit="byte"}
+        values: 8022835200x30
+      - series: kube_node_status_allocatable{node="xl",resource="cpu",unit="core"}
+        values: 16x30
+      - series: kube_node_status_allocatable{node="xl",resource="memory",unit="byte"}
+        values: 32000000000x30
+      - series: kube_node_status_allocatable{node="cordoned",resource="cpu",unit="core"}
+        values: 4x30
+      - series: kube_node_status_allocatable{node="cordoned",resource="memory",unit="byte"}
+        values: 8022835200x30
+      - series: kube_node_status_allocatable{node="platform",resource="cpu",unit="core"}
+        values: 4x30
+      - series: kube_node_status_allocatable{node="platform",resource="memory",unit="byte"}
+        values: 8022835200x30
+    promql_expr_test:
+      - expr: bex:tenant_general_node_standard_fits
+        eval_time: 5m
+        exp_samples:
+          - labels: 'bex:tenant_general_node_standard_fits{node="g1"}'
+            value: 0
+          - labels: 'bex:tenant_general_node_standard_fits{node="g2"}'
+            value: 0
+          - labels: 'bex:tenant_general_node_standard_fits{node="g3"}'
+            value: 0
+          - labels: 'bex:tenant_general_node_standard_fits{node="g4"}'
+            value: 0
+    alert_rule_test:
+      - eval_time: 14m
+        alertname: TenantGeneralCapacityLow
+        exp_alerts: []
+      - eval_time: 16m
+        alertname: TenantGeneralCapacityLow
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              summary: "General tenant nodes have room for only 0 standard instances"
+              description: "Counting pod requests against allocatable, fewer than 3 standard instances (1 CPU and 2 GiB free on one node) have fit on the untainted tenant nodes for 15 minutes: bex.co/pool=tenant with no NoSchedule or NoExecute taint, which is bex-tenant-0 and the fixed pools beside it; the build-only and serving pools do not count. The next rollout surge, new service or restarted instance waits for a node: a few minutes while bex-tenant-0 is below its autoscaler maximum, until someone adds capacity once it is at it (TenantGeneralPoolAtCeiling). Read the room per node and each general pool's size against its max on the Cluster capacity dashboard's General tenant room panels. Add capacity in infra/clusterapi/overlays/hetzner-caph/cluster.yaml: raise bex-tenant-0's max-size (it needs room in the tenant-0 spread group) or add a fixed pool beside it like bex-tenant-0-extra, as docs/ADR053-node-instance-types.md and that overlay's README (Primary IPs) describe. Runbook: docs/ADR010-observability.md#tenant-capacity"
+
+  - name: every general node tainted reads no room; no tenant node at all (kube-state-metrics gone) stays quiet
+    interval: 1m
+    input_series:
+      - series: kube_node_labels{node="g1",label_bex_co_pool="tenant"}
+        values: 1x30
+      - series: kube_node_spec_taint{node="g1",key="node.kubernetes.io/not-ready",effect="NoSchedule"}
+        values: 1x30
+      - series: kube_node_status_allocatable{node="g1",resource="cpu",unit="core"}
+        values: 4x30
+      - series: kube_node_status_allocatable{node="g1",resource="memory",unit="byte"}
+        values: 8022835200x30
+    alert_rule_test:
+      - eval_time: 16m
+        alertname: TenantGeneralCapacityLow
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              summary: "General tenant nodes have room for only 0 standard instances"
+              description: "Counting pod requests against allocatable, fewer than 3 standard instances (1 CPU and 2 GiB free on one node) have fit on the untainted tenant nodes for 15 minutes: bex.co/pool=tenant with no NoSchedule or NoExecute taint, which is bex-tenant-0 and the fixed pools beside it; the build-only and serving pools do not count. The next rollout surge, new service or restarted instance waits for a node: a few minutes while bex-tenant-0 is below its autoscaler maximum, until someone adds capacity once it is at it (TenantGeneralPoolAtCeiling). Read the room per node and each general pool's size against its max on the Cluster capacity dashboard's General tenant room panels. Add capacity in infra/clusterapi/overlays/hetzner-caph/cluster.yaml: raise bex-tenant-0's max-size (it needs room in the tenant-0 spread group) or add a fixed pool beside it like bex-tenant-0-extra, as docs/ADR053-node-instance-types.md and that overlay's README (Primary IPs) describe. Runbook: docs/ADR010-observability.md#tenant-capacity"
+
+  - name: no tenant node series at all stays quiet
+    interval: 1m
+    input_series:
+      - series: up{job="kube-state-metrics",instance="ksm:8080"}
+        values: 0x30
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: TenantGeneralCapacityLow
+        exp_alerts: []
+
+  - name: the scheduler's per-pod requests - sidecars add, a finished init container counts only when larger, finished pods hold nothing
+    interval: 1m
+    input_series:
+      - series: kube_node_labels{node="n1",label_bex_co_pool="tenant"}
+        values: 1x10
+      - series: kube_node_status_allocatable{node="n1",resource="cpu",unit="core"}
+        values: 4x10
+      - series: kube_node_status_allocatable{node="n1",resource="memory",unit="byte"}
+        values: 8022835200x10
+      # A Cilium agent: no requests of its own, 100m in its CNI installer.
+      - series: kube_pod_init_container_resource_requests{namespace="kube-system",pod="cilium-x",container="install-cni-binaries",node="n1",resource="cpu",unit="core"}
+        values: 0.1x10
+      - series: kube_pod_init_container_resource_requests{namespace="kube-system",pod="cilium-x",container="install-cni-binaries",node="n1",resource="memory",unit="byte"}
+        values: 10485760x10
+      - series: kube_pod_init_container_status_running{namespace="kube-system",pod="cilium-x",container="install-cni-binaries"}
+        values: 0x10
+      # A CNPG instance: postgres, a finished bootstrap init container and
+      # the barman plugin sidecar, which keeps running.
+      - series: kube_pod_container_resource_requests{namespace="tea-a",pod="db-1",container="postgres",node="n1",resource="cpu",unit="core"}
+        values: 0.1x10
+      - series: kube_pod_container_resource_requests{namespace="tea-a",pod="db-1",container="postgres",node="n1",resource="memory",unit="byte"}
+        values: 536870912x10
+      - series: kube_pod_init_container_resource_requests{namespace="tea-a",pod="db-1",container="bootstrap-controller",node="n1",resource="cpu",unit="core"}
+        values: 0.1x10
+      - series: kube_pod_init_container_resource_requests{namespace="tea-a",pod="db-1",container="bootstrap-controller",node="n1",resource="memory",unit="byte"}
+        values: 536870912x10
+      - series: kube_pod_init_container_status_running{namespace="tea-a",pod="db-1",container="bootstrap-controller"}
+        values: 0x10
+      - series: kube_pod_init_container_resource_requests{namespace="tea-a",pod="db-1",container="plugin-barman-cloud",node="n1",resource="cpu",unit="core"}
+        values: 0.1x10
+      - series: kube_pod_init_container_resource_requests{namespace="tea-a",pod="db-1",container="plugin-barman-cloud",node="n1",resource="memory",unit="byte"}
+        values: 134217728x10
+      - series: kube_pod_init_container_status_running{namespace="tea-a",pod="db-1",container="plugin-barman-cloud"}
+        values: 1x10
+      # A finished pre-deploy pod still on the node.
+      - series: kube_pod_container_resource_requests{namespace="tea-a",pod="predeploy-1",container="main",node="n1",resource="cpu",unit="core"}
+        values: 2x10
+      - series: kube_pod_container_resource_requests{namespace="tea-a",pod="predeploy-1",container="main",node="n1",resource="memory",unit="byte"}
+        values: 2147483648x10
+      - series: kube_pod_status_phase{namespace="tea-a",pod="predeploy-1",phase="Succeeded"}
+        values: 1x10
+      - series: kube_pod_status_phase{namespace="tea-a",pod="predeploy-1",phase="Running"}
+        values: 0x10
+      # A service whose containers sum to 2.7 in decimals, 0.1 + 0.2 + 2.4,
+      # which with the 0.3 above leaves exactly one core free.
+      - series: kube_pod_container_resource_requests{namespace="tea-b",pod="web-1",container="a",node="n1",resource="cpu",unit="core"}
+        values: 0.1x10
+      - series: kube_pod_container_resource_requests{namespace="tea-b",pod="web-1",container="b",node="n1",resource="cpu",unit="core"}
+        values: 0.2x10
+      - series: kube_pod_container_resource_requests{namespace="tea-b",pod="web-1",container="c",node="n1",resource="cpu",unit="core"}
+        values: 2.4x10
+      # n3 has three cores free but under half a GiB: memory binds, no room.
+      - series: kube_node_labels{node="n3",label_bex_co_pool="tenant"}
+        values: 1x10
+      - series: kube_node_status_allocatable{node="n3",resource="cpu",unit="core"}
+        values: 4x10
+      - series: kube_node_status_allocatable{node="n3",resource="memory",unit="byte"}
+        values: 8022835200x10
+      - series: kube_pod_container_resource_requests{namespace="tea-d",pod="cache-1",container="app",node="n3",resource="cpu",unit="core"}
+        values: 0.5x10
+      - series: kube_pod_container_resource_requests{namespace="tea-d",pod="cache-1",container="app",node="n3",resource="memory",unit="byte"}
+        values: 7516192768x10
+      # A pod not bound to a node yet holds nothing here.
+      - series: kube_pod_container_resource_requests{namespace="tea-b",pod="web-2",container="app",node="",resource="cpu",unit="core"}
+        values: 1x10
+      # Ten services of 0.1 + 0.2 on n2 request three cores in decimals, but
+      # their float sum leaves 0.9999999999999996 free: rounded to the
+      # millicore, that is still one standard instance.
+      - series: kube_node_labels{node="n2",label_bex_co_pool="tenant"}
+        values: 1x10
+      - series: kube_node_status_allocatable{node="n2",resource="cpu",unit="core"}
+        values: 4x10
+      - series: kube_node_status_allocatable{node="n2",resource="memory",unit="byte"}
+        values: 8022835200x10
+      - series: kube_pod_container_resource_requests{namespace="tea-c",pod="w-0",container="a",node="n2",resource="cpu",unit="core"}
+        values: 0.1x10
+      - series: kube_pod_container_resource_requests{namespace="tea-c",pod="w-0",container="b",node="n2",resource="cpu",unit="core"}
+        values: 0.2x10
+      - series: kube_pod_container_resource_requests{namespace="tea-c",pod="w-1",container="a",node="n2",resource="cpu",unit="core"}
+        values: 0.1x10
+      - series: kube_pod_container_resource_requests{namespace="tea-c",pod="w-1",container="b",node="n2",resource="cpu",unit="core"}
+        values: 0.2x10
+      - series: kube_pod_container_resource_requests{namespace="tea-c",pod="w-2",container="a",node="n2",resource="cpu",unit="core"}
+        values: 0.1x10
+      - series: kube_pod_container_resource_requests{namespace="tea-c",pod="w-2",container="b",node="n2",resource="cpu",unit="core"}
+        values: 0.2x10
+      - series: kube_pod_container_resource_requests{namespace="tea-c",pod="w-3",container="a",node="n2",resource="cpu",unit="core"}
+        values: 0.1x10
+      - series: kube_pod_container_resource_requests{namespace="tea-c",pod="w-3",container="b",node="n2",resource="cpu",unit="core"}
+        values: 0.2x10
+      - series: kube_pod_container_resource_requests{namespace="tea-c",pod="w-4",container="a",node="n2",resource="cpu",unit="core"}
+        values: 0.1x10
+      - series: kube_pod_container_resource_requests{namespace="tea-c",pod="w-4",container="b",node="n2",resource="cpu",unit="core"}
+        values: 0.2x10
+      - series: kube_pod_container_resource_requests{namespace="tea-c",pod="w-5",container="a",node="n2",resource="cpu",unit="core"}
+        values: 0.1x10
+      - series: kube_pod_container_resource_requests{namespace="tea-c",pod="w-5",container="b",node="n2",resource="cpu",unit="core"}
+        values: 0.2x10
+      - series: kube_pod_container_resource_requests{namespace="tea-c",pod="w-6",container="a",node="n2",resource="cpu",unit="core"}
+        values: 0.1x10
+      - series: kube_pod_container_resource_requests{namespace="tea-c",pod="w-6",container="b",node="n2",resource="cpu",unit="core"}
+        values: 0.2x10
+      - series: kube_pod_container_resource_requests{namespace="tea-c",pod="w-7",container="a",node="n2",resource="cpu",unit="core"}
+        values: 0.1x10
+      - series: kube_pod_container_resource_requests{namespace="tea-c",pod="w-7",container="b",node="n2",resource="cpu",unit="core"}
+        values: 0.2x10
+      - series: kube_pod_container_resource_requests{namespace="tea-c",pod="w-8",container="a",node="n2",resource="cpu",unit="core"}
+        values: 0.1x10
+      - series: kube_pod_container_resource_requests{namespace="tea-c",pod="w-8",container="b",node="n2",resource="cpu",unit="core"}
+        values: 0.2x10
+      - series: kube_pod_container_resource_requests{namespace="tea-c",pod="w-9",container="a",node="n2",resource="cpu",unit="core"}
+        values: 0.1x10
+      - series: kube_pod_container_resource_requests{namespace="tea-c",pod="w-9",container="b",node="n2",resource="cpu",unit="core"}
+        values: 0.2x10
+    promql_expr_test:
+      # cilium 0.1 + db-1 max(0.1 + 0.1 sidecar, 0.1 init) + web-1 2.7.
+      - expr: round(bex:node_resource_requests{node="n1",resource="cpu"}, 0.001)
+        eval_time: 5m
+        exp_samples:
+          - labels: '{node="n1",resource="cpu"}'
+            value: 3
+      # 10Mi + max(512Mi + 128Mi, 512Mi).
+      - expr: bex:node_resource_requests{node="n1",resource="memory"}
+        eval_time: 5m
+        exp_samples:
+          - labels: 'bex:node_resource_requests{node="n1",resource="memory"}'
+            value: 681574400
+      - expr: bex:tenant_general_node_standard_fits
+        eval_time: 5m
+        exp_samples:
+          - labels: 'bex:tenant_general_node_standard_fits{node="n1"}'
+            value: 1
+          - labels: 'bex:tenant_general_node_standard_fits{node="n2"}'
+            value: 1
+          - labels: 'bex:tenant_general_node_standard_fits{node="n3"}'
+            value: 0
+
+  - name: general pool over 85% of its CPU at its ceiling warns after 30m; room left in bex-tenant-0 keeps it quiet
+    interval: 1m
+    input_series:
+      # Two general nodes, 3.6 of 4 CPU requested on each (90%), 50% memory.
+      - series: kube_node_labels{node="g1",label_bex_co_pool="tenant"}
+        values: 1x90
+      - series: kube_node_labels{node="g2",label_bex_co_pool="tenant"}
+        values: 1x90
+      - series: kube_node_status_allocatable{node="g1",resource="cpu",unit="core"}
+        values: 4x90
+      - series: kube_node_status_allocatable{node="g1",resource="memory",unit="byte"}
+        values: 8000000000x90
+      - series: kube_node_status_allocatable{node="g2",resource="cpu",unit="core"}
+        values: 4x90
+      - series: kube_node_status_allocatable{node="g2",resource="memory",unit="byte"}
+        values: 8000000000x90
+      - series: kube_pod_container_resource_requests{namespace="tea-a",pod="web-1",container="app",node="g1",resource="cpu",unit="core"}
+        values: 3.6x90
+      - series: kube_pod_container_resource_requests{namespace="tea-a",pod="web-1",container="app",node="g1",resource="memory",unit="byte"}
+        values: 4000000000x90
+      - series: kube_pod_container_resource_requests{namespace="tea-a",pod="web-2",container="app",node="g2",resource="cpu",unit="core"}
+        values: 3.6x90
+      - series: kube_pod_container_resource_requests{namespace="tea-a",pod="web-2",container="app",node="g2",resource="memory",unit="byte"}
+        values: 4000000000x90
+      # An empty serving-pool node does not dilute the share.
+      - series: kube_node_labels{node="xl",label_bex_co_pool="tenant"}
+        values: 1x90
+      - series: kube_node_spec_taint{node="xl",key="bex.co/serving-pool",value="xl",effect="NoSchedule"}
+        values: 1x90
+      - series: kube_node_status_allocatable{node="xl",resource="cpu",unit="core"}
+        values: 16x90
+      - series: kube_node_status_allocatable{node="xl",resource="memory",unit="byte"}
+        values: 32000000000x90
+      # bex-tenant-0 can grow until 40m (7 of 8), then sits at its max; the
+      # fixed pool is always at its max, and the xl pool's room is not
+      # general capacity.
+      - series: cluster_autoscaler_node_group_target_count{job="cluster-autoscaler",instance="ca:8085",node_group="MachineDeployment/bex-capi/bex-tenant-0"}
+        values: 7x39 8x50
+      - series: cluster_autoscaler_node_group_max_count{job="cluster-autoscaler",instance="ca:8085",node_group="MachineDeployment/bex-capi/bex-tenant-0"}
+        values: 8x90
+      - series: cluster_autoscaler_node_group_target_count{job="cluster-autoscaler",instance="ca:8085",node_group="MachineDeployment/bex-capi/bex-tenant-0-extra"}
+        values: 2x90
+      - series: cluster_autoscaler_node_group_max_count{job="cluster-autoscaler",instance="ca:8085",node_group="MachineDeployment/bex-capi/bex-tenant-0-extra"}
+        values: 2x90
+      - series: cluster_autoscaler_node_group_target_count{job="cluster-autoscaler",instance="ca:8085",node_group="MachineDeployment/bex-capi/bex-tenant-xl"}
+        values: 1x90
+      - series: cluster_autoscaler_node_group_max_count{job="cluster-autoscaler",instance="ca:8085",node_group="MachineDeployment/bex-capi/bex-tenant-xl"}
+        values: 4x90
+    promql_expr_test:
+      - expr: bex:tenant_general_pool_requests:ratio
+        eval_time: 10m
+        exp_samples:
+          - labels: 'bex:tenant_general_pool_requests:ratio{resource="cpu"}'
+            value: 0.9
+          - labels: 'bex:tenant_general_pool_requests:ratio{resource="memory"}'
+            value: 0.5
+    alert_rule_test:
+      - eval_time: 38m
+        alertname: TenantGeneralPoolAtCeiling
+        exp_alerts: []
+      - eval_time: 68m
+        alertname: TenantGeneralPoolAtCeiling
+        exp_alerts: []
+      - eval_time: 71m
+        alertname: TenantGeneralPoolAtCeiling
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              resource: cpu
+            exp_annotations:
+              summary: "The general tenant pool has 90% of its cpu requested and cannot grow"
+              description: "For 30 minutes pod requests have held more than 85% of the untainted tenant nodes' allocatable cpu, and every general node group (bex-tenant-0 and the fixed bex-tenant-0-* pools) is at its autoscaler maximum, so only a person can add general capacity. TenantGeneralCapacityLow pages once fewer than 3 standard instances fit. Read the Cluster capacity dashboard's General tenant room panels. Plan the capacity before then, in infra/clusterapi/overlays/hetzner-caph/cluster.yaml: raise bex-tenant-0's max-size (it needs room in the tenant-0 spread group) or add a fixed pool beside it like bex-tenant-0-extra, as docs/ADR053-node-instance-types.md and that overlay's README (Primary IPs) describe. Runbook: docs/ADR010-observability.md#tenant-capacity"

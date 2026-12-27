@@ -1778,6 +1778,106 @@ groups:
           summary: "Tenant pod {{ $labels.namespace }}/{{ $labels.pod }} cannot be scheduled"
           description: "Tenant pools are full or the autoscaler cannot add a node; ClusterAutoscalerScaleUpFailed and HetznerServerCreateRefused name the pool, its server type and the reason. Debug: kubectl -n {{ $labels.namespace }} describe pod {{ $labels.pod }}. Runbook: docs/ADR010-observability.md#tenant-capacity"
 
+      # Room on the general tenant nodes, before a pod waits (w22/m1225). On
+      # 2026-12-27 bex-tenant-0 sat at its max of 8 with no node able to take
+      # a 1-CPU standard instance, and a canary Blueprint waited 15 minutes;
+      # the page above came only after that wait.
+      #
+      # What the scheduler holds on each node, per pod: its containers plus
+      # the init containers still running (sidecars, such as CNPG's barman
+      # plugin), or its largest init container if that is more (Cilium's agent
+      # requests nothing but its CNI installer's 100m). Succeeded and Failed
+      # pods hold nothing; an unbound pod has no node.
+      - record: bex:node_resource_requests
+        expr: |
+          sum by (node, resource) (
+            max by (namespace, pod, node, resource) (
+                label_replace(
+                  sum by (namespace, pod, node, resource) (
+                      kube_pod_container_resource_requests{resource=~"cpu|memory", node!=""}
+                    or (
+                      kube_pod_init_container_resource_requests{resource=~"cpu|memory", node!=""}
+                      and on (namespace, pod, container) (kube_pod_init_container_status_running == 1)
+                    )
+                  ),
+                  "held_by", "containers", "", ""
+                )
+              or
+                label_replace(
+                  max by (namespace, pod, node, resource) (kube_pod_init_container_resource_requests{resource=~"cpu|memory", node!=""}),
+                  "held_by", "init", "", ""
+                )
+            )
+            unless on (namespace, pod) (kube_pod_status_phase{phase=~"Succeeded|Failed"} == 1)
+          )
+          or sum by (node, resource) (kube_node_status_allocatable{resource=~"cpu|memory"}) * 0
+      # General capacity: tenant nodes with no scheduling taint, which are
+      # bex-tenant-0 and the fixed pools that join through its bootstrap
+      # (bex-tenant-0-extra, bex-tenant-0-cx43). The build-only and serving
+      # pools' taints keep standard instances off them, and a cordoned,
+      # NotReady or draining node takes no new pod either.
+      - record: bex:tenant_general_node
+        expr: |
+          max by (node) (kube_node_labels{label_bex_co_pool="tenant"})
+          unless on (node) kube_node_spec_taint{effect=~"NoSchedule|NoExecute"}
+      # Standard instances (1 CPU and 2Gi, lego/types/tiers/tiers.yaml) that
+      # fit on each general node: the smaller of its free CPU and free memory,
+      # in whole instances. CPU is rounded to the millicore first, so 0.9999…
+      # left by summing decimal requests still counts as one.
+      - record: bex:tenant_general_node_standard_fits
+        expr: |
+          clamp_min(
+            min by (node) (
+                floor(round(sum by (node, resource) (kube_node_status_allocatable{resource="cpu"}) - bex:node_resource_requests{resource="cpu"}, 0.001))
+              or
+                floor((sum by (node, resource) (kube_node_status_allocatable{resource="memory"}) - bex:node_resource_requests{resource="memory"}) / 2147483648)
+            ),
+            0
+          )
+          and on (node) bex:tenant_general_node
+      # N = 3: one rollout surge plus a couple of new services. 15m outlasts a
+      # surge or a build passing through a general node; replayed, the room
+      # was under 3 on most days from 2026-12-18, long before the wait. Every
+      # general node tainted reads 0.
+      - alert: TenantGeneralCapacityLow
+        expr: |
+          (
+            sum(bex:tenant_general_node_standard_fits)
+            or count(kube_node_labels{label_bex_co_pool="tenant"}) * 0
+          ) < 3
+        for: 15m
+        labels:
+          severity: critical
+        annotations:
+          summary: "General tenant nodes have room for only {{ $value }} standard instances"
+          description: "Counting pod requests against allocatable, fewer than 3 standard instances (1 CPU and 2 GiB free on one node) have fit on the untainted tenant nodes for 15 minutes: bex.co/pool=tenant with no NoSchedule or NoExecute taint, which is bex-tenant-0 and the fixed pools beside it; the build-only and serving pools do not count. The next rollout surge, new service or restarted instance waits for a node: a few minutes while bex-tenant-0 is below its autoscaler maximum, until someone adds capacity once it is at it (TenantGeneralPoolAtCeiling). Read the room per node and each general pool's size against its max on the Cluster capacity dashboard's General tenant room panels. Add capacity in infra/clusterapi/overlays/hetzner-caph/cluster.yaml: raise bex-tenant-0's max-size (it needs room in the tenant-0 spread group) or add a fixed pool beside it like bex-tenant-0-extra, as docs/ADR053-node-instance-types.md and that overlay's README (Primary IPs) describe. Runbook: docs/ADR010-observability.md#tenant-capacity"
+
+      # The ceiling before it pages: requests hold more than 85% of the
+      # general nodes' CPU or memory and no general node group can grow.
+      # Kube-state-metrics exports no MachineDeployment for a node, so the
+      # general groups are named: bex-tenant-0 and its bex-tenant-0-* siblings.
+      # The fixed ones are always at their max; bex-tenant-0 is the one that
+      # can grow. A missing autoscaler scrape cannot grow anything either
+      # (ClusterAutoscalerMetricsMissing).
+      - record: bex:tenant_general_pool_requests:ratio
+        expr: |
+          sum by (resource) (bex:node_resource_requests and on (node) bex:tenant_general_node)
+          / sum by (resource) (kube_node_status_allocatable{resource=~"cpu|memory"} and on (node) bex:tenant_general_node)
+      - alert: TenantGeneralPoolAtCeiling
+        expr: |
+          (bex:tenant_general_pool_requests:ratio > 0.85)
+          unless on ()
+            (
+              cluster_autoscaler_node_group_target_count{node_group=~"MachineDeployment/bex-capi/bex-tenant-0(-.+)?"}
+              < on (node_group) cluster_autoscaler_node_group_max_count
+            )
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+          summary: "The general tenant pool has {{ $value | humanizePercentage }} of its {{ $labels.resource }} requested and cannot grow"
+          description: "For 30 minutes pod requests have held more than 85% of the untainted tenant nodes' allocatable {{ $labels.resource }}, and every general node group (bex-tenant-0 and the fixed bex-tenant-0-* pools) is at its autoscaler maximum, so only a person can add general capacity. TenantGeneralCapacityLow pages once fewer than 3 standard instances fit. Read the Cluster capacity dashboard's General tenant room panels. Plan the capacity before then, in infra/clusterapi/overlays/hetzner-caph/cluster.yaml: raise bex-tenant-0's max-size (it needs room in the tenant-0 spread group) or add a fixed pool beside it like bex-tenant-0-extra, as docs/ADR053-node-instance-types.md and that overlay's README (Primary IPs) describe. Runbook: docs/ADR010-observability.md#tenant-capacity"
+
       # A failed scale-up names its cause (w10/m1183). The page above says a
       # tenant pod cannot be placed; the next two warnings say why. Each keeps
       # firing for a day after the failure ends, so the next morning's digest

@@ -10007,6 +10007,145 @@ dashboards:
                "legendFormat": "85% of capacity"
               }
              ]
+            },
+            {
+             "id": 31,
+             "type": "timeseries",
+             "title": "General tenant room: standard instances that fit",
+             "description": "Standard instances (1 CPU and 2 GiB free on one node, pod requests against allocatable) that fit on the untainted tenant nodes, bex-tenant-0 and the fixed pools beside it, in total and per node (bex:tenant_general_node_standard_fits). TenantGeneralCapacityLow pages when the total stays under the red line at 3 for 15 minutes. A pool can have three CPUs free in all and no node with one, so the per-node lines are the truth. Runbook: docs/ADR010-observability.md#tenant-capacity",
+             "gridPos": {
+              "h": 8,
+              "w": 8,
+              "x": 0,
+              "y": 140
+             },
+             "datasource": {
+              "type": "prometheus",
+              "uid": "prometheus"
+             },
+             "fieldConfig": {
+              "defaults": {
+               "unit": "short",
+               "min": 0,
+               "decimals": 0,
+               "custom": {
+                "thresholdsStyle": {
+                 "mode": "line"
+                }
+               },
+               "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                 {
+                  "color": "red",
+                  "value": null
+                 },
+                 {
+                  "color": "green",
+                  "value": 3
+                 }
+                ]
+               }
+              },
+              "overrides": []
+             },
+             "targets": [
+              {
+               "refId": "A",
+               "expr": "sum(bex:tenant_general_node_standard_fits)",
+               "legendFormat": "all general nodes"
+              },
+              {
+               "refId": "B",
+               "expr": "bex:tenant_general_node_standard_fits",
+               "legendFormat": "{{node}}"
+              }
+             ]
+            },
+            {
+             "id": 32,
+             "type": "timeseries",
+             "title": "General tenant room: share requested",
+             "description": "Pod requests over allocatable CPU and memory, summed over the untainted tenant nodes (bex:tenant_general_pool_requests:ratio), init containers and sidecars counted as the scheduler counts them. TenantGeneralPoolAtCeiling warns when either stays above the 85% line for 30 minutes while every general node group is at its autoscaler maximum (the next panel).",
+             "gridPos": {
+              "h": 8,
+              "w": 8,
+              "x": 8,
+              "y": 140
+             },
+             "datasource": {
+              "type": "prometheus",
+              "uid": "prometheus"
+             },
+             "fieldConfig": {
+              "defaults": {
+               "unit": "percentunit",
+               "min": 0,
+               "max": 1,
+               "custom": {
+                "thresholdsStyle": {
+                 "mode": "line"
+                }
+               },
+               "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                 {
+                  "color": "green",
+                  "value": null
+                 },
+                 {
+                  "color": "orange",
+                  "value": 0.85
+                 }
+                ]
+               }
+              },
+              "overrides": []
+             },
+             "targets": [
+              {
+               "refId": "A",
+               "expr": "bex:tenant_general_pool_requests:ratio",
+               "legendFormat": "{{resource}}"
+              }
+             ]
+            },
+            {
+             "id": 33,
+             "type": "timeseries",
+             "title": "General tenant room: node groups against their max",
+             "description": "Each general node group's size as the cluster autoscaler sets it, and its max-size from infra/clusterapi/overlays/hetzner-caph/cluster.yaml. bex-tenant-0 grows on demand up to its max; the fixed bex-tenant-0-* pools sit at theirs. When every line meets its max, only a person can add general capacity.",
+             "gridPos": {
+              "h": 8,
+              "w": 8,
+              "x": 16,
+              "y": 140
+             },
+             "datasource": {
+              "type": "prometheus",
+              "uid": "prometheus"
+             },
+             "fieldConfig": {
+              "defaults": {
+               "unit": "short",
+               "min": 0,
+               "decimals": 0
+              },
+              "overrides": []
+             },
+             "targets": [
+              {
+               "refId": "A",
+               "expr": "max by (node_group) (cluster_autoscaler_node_group_target_count{node_group=~\"MachineDeployment/bex-capi/bex-tenant-0(-.+)?\"})",
+               "legendFormat": "{{node_group}} nodes"
+              },
+              {
+               "refId": "B",
+               "expr": "max by (node_group) (cluster_autoscaler_node_group_max_count{node_group=~\"MachineDeployment/bex-capi/bex-tenant-0(-.+)?\"})",
+               "legendFormat": "{{node_group}} max"
+              }
+             ]
             }
           ]
         }

@@ -103,8 +103,9 @@ spec:
             - --collector.filesystem.fs-types-exclude=^(autofs|binfmt_misc|bpf|cgroup2?|configfs|debugfs|devpts|devtmpfs|fusectl|hugetlbfs|iso9660|mqueue|nsfs|overlay|proc|procfs|pstore|rpc_pipefs|securityfs|selinuxfs|squashfs|sysfs|tmpfs|tracefs)$
         # Object-state series for the rule pack (pods/deployments/nodes/cronjobs/
         # statefulsets), on the platform pool like the server. The exported
-        # node label supplies expected coverage even when an exporter vanishes;
-        # the pod's App label ties a disk backup to its service and that
+        # node label supplies expected coverage even when an exporter vanishes,
+        # and picks the general tenant nodes (bex:tenant_general_node); the
+        # pod's App label ties a disk backup to its service and that
         # service's node (DiskBackupPending, w10/m1179).
         kube-state-metrics:
           enabled: true
@@ -146,6 +147,8 @@ spec:
             - ^kube_pod_created$
             - ^kube_pod_deletion_timestamp$
             - ^kube_pod_info$
+            - ^kube_pod_init_container_resource_requests$
+            - ^kube_pod_init_container_status_running$
             - ^kube_pod_labels$
             - ^kube_pod_owner$
             - ^kube_pod_status_phase$
