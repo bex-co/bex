@@ -617,9 +617,12 @@ resolver=$(yq -r '.jobs.govulncheck.steps[] | select(.id == "goline") | .run' "$
 cat >"$go_fixture/bin/docker" <<'EOF'
 #!/usr/bin/env bash
 printf '%s\n' "$@" >"$DOCKER_ARGS"
+echo "$1" >>"$DOCKER_ARGS.calls"
+[ "$(wc -l <"$DOCKER_ARGS.calls")" -gt "${FAILED_CALLS:-0}" ] || exit 1
 printf '%s\n' "$IMAGE_GO_VERSION"
 EOF
-chmod +x "$go_fixture/bin/docker"
+printf '#!/usr/bin/env bash\n' >"$go_fixture/bin/sleep"
+chmod +x "$go_fixture/bin/docker" "$go_fixture/bin/sleep"
 release_image="golang:1.26@sha256:$(printf '%064d' 1)"
 # The real builder line carries --platform=$BUILDPLATFORM (w6/m158).
 printf 'FROM --platform=$BUILDPLATFORM %s AS builder\n' "$release_image" >"$go_fixture/lego/Dockerfile"
@@ -634,6 +637,24 @@ else
   echo "FAIL: govulncheck toolchain differs from the release image" >&2
   fails=$((fails + 1))
 fi
+# A Docker Hub error is no finding: four failed pulls are retried, a fifth
+# fails the step.
+for failed in 4 5; do
+  rm -f "$go_fixture/output" "$go_fixture/docker-args.calls"
+  rc=0
+  (cd "$go_fixture" && PATH="$go_fixture/bin:$PATH" FAILED_CALLS="$failed" \
+    DOCKER_ARGS="$go_fixture/docker-args" IMAGE_GO_VERSION=go1.26.8 \
+    GITHUB_OUTPUT="$go_fixture/output" bash -euo pipefail -c "$resolver") >/dev/null 2>&1 || rc=$?
+  read_version=no
+  if grep -qsx 'version=1.26.8' "$go_fixture/output"; then read_version=yes; fi
+  case "$failed:$rc:$read_version" in
+    4:0:yes | 5:1:no) echo "ok: release Go resolver after $failed failed pulls exits $rc" ;;
+    *)
+      echo "FAIL: release Go resolver after $failed failed pulls: exit $rc, version read: $read_version" >&2
+      fails=$((fails + 1))
+      ;;
+  esac
+done
 for bad in unpinned malformed-version; do
   printf 'FROM %s AS builder\n' "$release_image" >"$go_fixture/lego/Dockerfile"
   image_version=not-a-go-version

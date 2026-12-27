@@ -77,6 +77,13 @@ jobs:
             echo "release Go image must be digest-pinned" >&2
             exit 1
           fi
+          # Pulled apart from the run, with retries: a Docker Hub error here
+          # read as a red vulnerability scan.
+          for i in 1 2 3 4 5; do
+            docker pull "$image" && break
+            [ "$i" -lt 5 ] || exit 1
+            echo "pull $image attempt $i failed, retrying in $((i * 20))s..."; sleep $((i * 20))
+          done
           version=$(docker run --rm --entrypoint go "$image" env GOVERSION)
           if [[ ! "$version" =~ ^go[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
             echo "unexpected Go version from release image: $version" >&2
