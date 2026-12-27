@@ -10,7 +10,7 @@ const ts = require("typescript");
 const React = require("react");
 const { createRoot } = require("test-renderer");
 const { ApolloProvider } = require("@apollo/client/react");
-const { loadAppWith } = require("./load-app");
+const { loadAppWith, nativeText } = require("./load-app");
 const { enableMockTimers } = require("./mock-timers");
 const authorizeRequest = require("../src/features/auth/authorize-request.json");
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
@@ -177,7 +177,7 @@ const adapters = {
       hairlineWidth: 1,
     },
     View: "View",
-    Text: "Text",
+    ...nativeText,
     Pressable: "Pressable",
     TouchableOpacity: "TouchableOpacity",
     ActivityIndicator: "ActivityIndicator",

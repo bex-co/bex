@@ -6,6 +6,7 @@ import {
   Pressable,
   StyleSheet,
   TextInput,
+  useWindowDimensions,
   View,
 } from "react-native";
 import { CARD_INSET, Label, NAME_LINES } from "@/components/label";
@@ -66,6 +67,10 @@ const USAGE_POLL_MS = 5 * 60_000;
 const USAGE_RETRY_MS = 60_000;
 
 const FRESHNESS_ICON = 14;
+const ICON = 36;
+const CHEVRON = 18;
+/** The widest a state gets beside its resource, with the chevron after it. */
+const STATUS_COLUMN = 140;
 // A count grows to twice its size at most, which leaves its word room beside it.
 const COUNT_SCALE = 2;
 
@@ -547,7 +552,17 @@ function ResourceRow({ resource }: { resource: ResourceStatusItem }) {
   const { t } = useTranslations();
   const theme = useTheme().colorTheme;
   const largeText = useLargeText();
-  const badge = <StatusBadge status={resource.status} compact />;
+  const { width } = useWindowDimensions();
+  const copyInset = CARD_INSET + ICON + CHEVRON + 2 * space.md;
+  const badge = (
+    <StatusBadge
+      status={resource.status}
+      compact
+      inset={
+        largeText ? copyInset : width - (STATUS_COLUMN - CHEVRON - space.xs)
+      }
+    />
+  );
   const type = tokenLabel(t, "serviceType", resource.type);
   const href =
     resource.kind === "service"
@@ -589,19 +604,20 @@ function ResourceRow({ resource }: { resource: ResourceStatusItem }) {
         >
           {resource.name}
         </Text>
-        <Text
-          numberOfLines={1}
+        <Label
+          numberOfLines={largeText ? undefined : 1}
+          inset={copyInset}
           style={[styles.meta, { color: theme.mutedForeground }]}
         >
           {type}
-        </Text>
+        </Label>
         {largeText ? badge : null}
       </View>
       <View style={styles.statusColumn}>
         {largeText ? null : badge}
         <Ionicons
           name="chevron-forward"
-          size={18}
+          size={CHEVRON}
           color={theme.mutedForeground}
         />
       </View>
@@ -701,8 +717,8 @@ const styles = StyleSheet.create({
     gap: space.md,
   },
   kindIcon: {
-    width: 36,
-    height: 36,
+    width: ICON,
+    height: ICON,
     borderRadius: 10,
     alignItems: "center",
     justifyContent: "center",
@@ -712,7 +728,7 @@ const styles = StyleSheet.create({
   meta: { fontSize: fontSizes.sm, marginTop: 2 },
   statusColumn: {
     flexShrink: 1,
-    maxWidth: 140,
+    maxWidth: STATUS_COLUMN,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "flex-end",

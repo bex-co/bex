@@ -1,7 +1,13 @@
 import { useMemo, useState } from "react";
 import { useQuery } from "@apollo/client/react";
-import { ActivityIndicator, Pressable, StyleSheet, View } from "react-native";
-import { HEADER_SCALE, Label } from "@/components/label";
+import {
+  ActivityIndicator,
+  Pressable,
+  StyleSheet,
+  useWindowDimensions,
+  View,
+} from "react-native";
+import { CARD_INSET, HEADER_SCALE, Label } from "@/components/label";
 import { Text } from "@/components/text";
 import { SafeAreaView } from "react-native-safe-area-context";
 import Ionicons from "@expo/vector-icons/Ionicons";
@@ -21,12 +27,18 @@ import {
   useForegroundPollInterval,
   useScreenRecovery,
 } from "@/common/hooks/use-recovery";
+import { useLargeText } from "@/common/hooks/window-fit";
 import { useLastAnswer } from "@/common/apollo/use-last-answer";
 import { formatTimestamp } from "@/common/format-util";
 import { fontSizes, fontWeights, space, useTheme } from "@/common/theme";
 import { MobileAgentSessionsDocument } from "@/generated-graphql";
 import { orderSessions, sessionPhaseView, type SessionTone } from "./lifecycle";
 import { SessionComposer } from "./composer/session-composer-screen";
+
+const ICON = 36;
+const CHEVRON = 16;
+/** The widest a state gets beside its session, with the chevron after it. */
+const STATE_COLUMN = 140;
 
 // ADR087: the session list read is gated on confirmed can_operate — the query
 // never mounts without it (a hidden destination issues no requests; this also
@@ -60,6 +72,8 @@ export function SessionsListScreen() {
 function SessionsList() {
   const { t, language } = useTranslations();
   const theme = useTheme().colorTheme;
+  const largeText = useLargeText();
+  const { width } = useWindowDimensions();
   const { selected } = useWorkspace();
   const [composing, setComposing] = useState(false);
   // The composer and its CTAs additionally require can_create: "view session"
@@ -224,6 +238,18 @@ function SessionsList() {
           <DashboardCard>
             {sessions.map((session, index) => {
               const phase = sessionPhaseView(session.phase);
+              const state = (
+                <Label
+                  inset={
+                    largeText
+                      ? CARD_INSET + ICON + CHEVRON + 2 * space.sm
+                      : width - (STATE_COLUMN - CHEVRON - space.xs)
+                  }
+                  style={[styles.phase, { color: toneColor(phase.tone) }]}
+                >
+                  {t(phase.labelKey)}
+                </Label>
+              );
               return (
                 <Pressable
                   key={session.id}
@@ -269,16 +295,13 @@ function SessionsList() {
                       {formatTimestamp(session.updatedAt, language)}
                       {session.prNumber ? ` · #${session.prNumber}` : ""}
                     </Text>
+                    {largeText ? state : null}
                   </View>
                   <View style={styles.rowRight}>
-                    <Text
-                      style={[styles.phase, { color: toneColor(phase.tone) }]}
-                    >
-                      {t(phase.labelKey)}
-                    </Text>
+                    {largeText ? null : state}
                     <Ionicons
                       name="chevron-forward"
-                      size={16}
+                      size={CHEVRON}
                       color={theme.mutedForeground}
                     />
                   </View>
@@ -318,8 +341,8 @@ const styles = StyleSheet.create({
     marginBottom: space.lg,
   },
   sessionIcon: {
-    width: 36,
-    height: 36,
+    width: ICON,
+    height: ICON,
     borderRadius: space.sm,
     alignItems: "center",
     justifyContent: "center",
@@ -352,7 +375,7 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: space.xs,
-    maxWidth: "35%",
+    maxWidth: STATE_COLUMN,
     flexShrink: 1,
   },
   phase: {

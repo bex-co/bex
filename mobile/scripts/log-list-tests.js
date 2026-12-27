@@ -7,7 +7,7 @@ const { test } = require("node:test");
 const Module = require("node:module");
 const React = require("react");
 const { createRoot } = require("test-renderer");
-const { compileReactNative, loadAppWith } = require("./load-app");
+const { compileReactNative, loadAppWith, nativeText } = require("./load-app");
 const h = React.createElement;
 globalThis.__DEV__ = false;
 
@@ -133,7 +133,7 @@ const reactNative = {
   StyleSheet,
   View,
   ScrollView,
-  Text: "Text",
+  ...nativeText,
   Pressable: "Pressable",
   TextInput: "TextInput",
   RefreshControl: "RefreshControl",
@@ -314,6 +314,12 @@ test("a row draws a bounded number of texts, and all of its line", async (t) => 
     const texts = node.queryAll(({ type }) => type === "Text");
     assert.ok(texts.length > 500, "coloured");
     assert.ok(texts.length <= MAX_STYLED_SPANS + 1, `${texts.length} texts`);
+    // The coloured parts leave the height of the lines to the text they are in.
+    const heights = [node, ...texts].map(
+      ({ props }) => StyleSheet.flatten(props.style).lineHeight,
+    );
+    assert.deepEqual([...new Set(heights.slice(1))], [undefined]);
+    assert.ok(heights[0] > 0);
   }
   viewer.root.unmount();
 });

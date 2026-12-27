@@ -4,6 +4,7 @@ import {
   StyleSheet,
   // eslint-disable-next-line no-restricted-imports -- the one place that wraps it
   Text as NativeText,
+  unstable_TextAncestorContext as TextAncestor,
   useWindowDimensions,
   type TextProps,
 } from "react-native";
@@ -50,13 +51,14 @@ function wholeLines(style: TextProps["style"], fontScale: number) {
  */
 export function Text(props: TextProps) {
   const fontScale = useContext(FontScale);
-  const { numberOfLines = 0, style } = props;
+  const inText = useContext(TextAncestor);
+  const { numberOfLines, style } = props;
   return (
     <NativeText
       key={fontScale}
       {...props}
       style={
-        Platform.OS === "ios" && numberOfLines > 1
+        Platform.OS === "ios" && numberOfLines !== 1 && !inText
           ? [style, wholeLines(style, fontScale)]
           : style
       }

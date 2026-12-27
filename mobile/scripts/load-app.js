@@ -4,6 +4,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const Module = require("node:module");
 const babel = require("@babel/core");
+const React = require("react");
 const ts = require("typescript");
 const sourceRoot = path.resolve(__dirname, "../src");
 
@@ -32,6 +33,18 @@ exports.loadAppWith = function loadAppWith(adapters) {
       module._compile(outputText, filename);
     };
   }
+};
+
+const TextAncestor = React.createContext(false);
+/** React Native's `Text`, which tells the texts in it that they are its parts. */
+exports.nativeText = {
+  Text: (props) =>
+    React.createElement(
+      TextAncestor,
+      { value: true },
+      React.createElement("Text", props),
+    ),
+  unstable_TextAncestorContext: TextAncestor,
 };
 
 /** Lets a test require the React Native files that match, from their source. */

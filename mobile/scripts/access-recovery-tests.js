@@ -9,7 +9,7 @@ const { ApolloClient, ApolloLink, InMemoryCache } = require("@apollo/client");
 const { ApolloProvider } = require("@apollo/client/react");
 const { print } = require("graphql");
 const { Observable, timer } = require("rxjs");
-const { compileReactNative, loadAppWith } = require("./load-app");
+const { compileReactNative, loadAppWith, nativeText } = require("./load-app");
 const { enableMockTimers } = require("./mock-timers");
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 const listeners = new Set();
@@ -88,7 +88,7 @@ const adapters = {
       hairlineWidth: 1,
     },
     View: "View",
-    Text: "Text",
+    ...nativeText,
     Pressable: "Pressable",
     TextInput: "TextInput",
     ActivityIndicator: "ActivityIndicator",
@@ -6784,9 +6784,10 @@ test("at the largest text size a full-screen message keeps its words whole, on l
             const { text, fontSize, lineHeight } = normal[index];
             assert.equal(large.text, text);
             assert.ok(large.longest <= room, `${text}: ${large.longest}`);
-            if (lineHeight === undefined) continue;
+            // Both are rounded up to whole points on the screen.
             const spread = large.lineHeight / large.fontSize;
-            assert.ok(Math.abs(spread - lineHeight / fontSize) < 0.001, text);
+            const change = Math.abs(spread - lineHeight / fontSize);
+            assert.ok(change < 1 / large.fontSize, `${text}: ${change}`);
           }
         }
         await turn(UPRIGHT);
@@ -6801,13 +6802,13 @@ test("at the largest text size a full-screen message keeps its words whole, on l
         lineHeight,
       ]);
     assert.deepEqual(await sizes(signIn[0]), [
-      [28, 33.6],
-      [14, 21],
-      [14, 21],
+      [28, 33.99],
+      [14, 20.99],
+      [14, 20.99],
     ]);
     assert.deepEqual(await sizes(organization[0]), [
-      [24, undefined],
-      [14, 24],
+      [24, 28.99],
+      [14, 23.99],
     ]);
   } finally {
     await f.close();
@@ -6869,6 +6870,106 @@ test("at the largest text size Status puts each count and each amount on its own
       await app.close();
     }
   }
+});
+
+/** The row of a list that starts with `name`. */
+const rowOf = (app, name) =>
+  app.f.root.container.queryAll(
+    (node) =>
+      node.type === "Pressable" && textsIn(node)[0]?.children.join("") === name,
+  )[0];
+
+test("every state on Sessions keeps its words whole, and at the largest text size it stands below its session", async (t) => {
+  t.after(() => (fontScale = 1));
+  const phases = Object.keys(translations.en.agentSessions.phase);
+  for (const language of ["en", "de", "pt", "ru"])
+    // Just below the size at which texts go below each other, and above it.
+    for (const scale of [1, 1.235, 3.571]) {
+      fontScale = scale;
+      const app = await openApp(t, {
+        changes: {
+          MobileAgentSessions: () => ({
+            agentSessions: phases.map((phase) => ({
+              ...sessionRow(`acme/${phase}`),
+              id: `ags-${phase}`,
+              phase,
+            })),
+          }),
+        },
+      });
+      try {
+        locale = language;
+        await app.tab("sessions");
+        await app.run(31);
+        for (const phase of phases) {
+          const row = rowOf(app, `acme/${phase}`);
+          const state = translate(`agentSessions.phase.${phase}`);
+          const what = `${state} at ${scale}`;
+          const shown = drawn(row, state);
+          assert.equal(shown.lines, undefined, what);
+          const [name, ...others] = textsIn(row);
+          const column = others.find(
+            (node) => node.children.join("") === state,
+          ).parent;
+          const large = scale > 1.3;
+          assert.equal(column === name.parent, large, what);
+          // The row's 326 points less the icon, the gaps and the chevron.
+          const room = large ? 258 : styleOf(column).maxWidth - 20;
+          assert.ok(shown.longest <= room, `${what}: ${shown.longest}`);
+        }
+      } finally {
+        await app.close();
+      }
+    }
+});
+
+test("at the largest text size Status shows each type and state whole", async (t) => {
+  t.after(() => (fontScale = 1));
+  const { serviceType: types, status: states } = translations.en.vocabulary;
+  const [service] = statusAnswer().services;
+  const row = (id, changes) => ({
+    ...service,
+    id,
+    displayName: id,
+    ...changes,
+  });
+  for (const language of ["en", "de", "pt", "ru"])
+    for (const scale of [1.235, 3.571]) {
+      fontScale = scale;
+      const app = await openApp(t, {
+        changes: {
+          MobileResourceStatus: () => ({
+            ...statusAnswer(),
+            services: [
+              ...Object.keys(types).map((type) => row(type, { type })),
+              ...Object.keys(states).map((phase) => row(phase, { phase })),
+            ],
+          }),
+        },
+      });
+      try {
+        locale = language;
+        await app.run(31);
+        const large = scale > 1.3;
+        for (const [kind, words, room] of [
+          ["serviceType", types, 248],
+          // Less the dot and its gap.
+          ["status", states, 236],
+        ])
+          for (const word of Object.keys(words)) {
+            const text = translate(`vocabulary.${kind}.${word}`);
+            const what = `${text} at ${scale}`;
+            const { lines, longest } = drawn(rowOf(app, word), text);
+            assert.equal(lines, large ? undefined : 1, what);
+            if (large) assert.ok(longest <= room, `${what}: ${longest}`);
+          }
+        // Beside the name a long state does not grow until it is cut.
+        if (language === "de" && !large)
+          assert.equal(drawn(rowOf(app, "failed"), "Fehlgeschlagen").size, 13);
+      } finally {
+        await app.close();
+      }
+    }
 });
 
 test("the header shows the workspace's whole name at the largest text size, beside New too", async (t) => {
@@ -6992,7 +7093,7 @@ test("a long name keeps its end in the lists and above its page", async (t) => {
   }
 });
 
-test("on iOS a text cut after two lines gets a line height that leaves its box room", async (t) => {
+test("on iOS a text of several lines gets a line height that leaves its box room", async (t) => {
   const { FontScaleProvider, Text } = require("../src/components/text");
   const { Platform } = adapters["react-native"];
   t.after(() => {
@@ -7022,14 +7123,19 @@ test("on iOS a text cut after two lines gets a line height that leaves its box r
       const what = `${JSON.stringify(style)} at ${scale}`;
       const line = (await lineHeight(2, style)) * scale;
       assert.ok(line > needed * scale - 0.03, `${what}: ${line}`);
-      // React Native makes the box whole pixels high, a third of a point each.
-      const box = Math.ceil(2 * line * 3) / 3;
-      assert.ok(Math.abs(box - Math.round(box)) < 1e-9, `${what}: ${box}`);
-      assert.ok(box - 2 * line > 0.001, `${what}: ${line}`);
+      for (const lines of [2, 3, 33]) {
+        // React Native makes the box whole pixels high, a third of a point each.
+        const box = Math.ceil(lines * line * 3) / 3;
+        assert.ok(Math.abs(box - Math.round(box)) < 1e-9, `${what}: ${box}`);
+        assert.ok(box - lines * line > 0.001, `${what}: ${line}`);
+      }
+      // A text without a limit can be as long.
+      assert.equal((await lineHeight(undefined, style)) * scale, line, what);
       // One line is always drawn, and Android measures in another way.
       assert.equal(await lineHeight(1, style), style.lineHeight, what);
       Platform.OS = "android";
       assert.equal(await lineHeight(2, style), style.lineHeight, what);
+      assert.equal(await lineHeight(undefined, style), style.lineHeight, what);
       Platform.OS = "ios";
     }
   }
