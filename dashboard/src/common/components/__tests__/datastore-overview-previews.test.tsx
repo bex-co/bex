@@ -1,7 +1,8 @@
 import type { ReactElement } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { render, within } from "@testing-library/react";
-import { DatabaseInfoSkeleton, KeyValueInfoSkeleton } from "../route-skeletons";
+import { KeyValueInfoSkeleton } from "../route-skeletons";
+import { DatabaseInfoSkeleton } from "@/features/databases/components/database-info-skeleton";
 import { DatabaseMetadataCard } from "@/features/databases/components/database-metadata-card";
 import { ConnectionInfoPanel as DatabaseConnectionInfoPanel } from "@/features/databases/components/connection-info-panel";
 import { KeyValueMetadataCard } from "@/features/keyvalue/components/key-value-metadata-card";

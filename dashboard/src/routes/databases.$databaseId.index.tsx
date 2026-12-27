@@ -1,5 +1,5 @@
 import { createFileRoute, redirect } from "@tanstack/react-router";
-import { DatabaseInfoSkeleton } from "@/common/components/route-skeletons";
+import { DatabaseInfoSkeleton } from "@/features/databases/components/database-info-skeleton";
 import { DatabaseInfoPage } from "@/features/databases/pages/database-info-page";
 import { databasePageHead } from "@/features/databases/lib/database-page-head";
 import { movedAnchorPage } from "@/features/databases/lib/database-pages";

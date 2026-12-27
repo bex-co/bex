@@ -20,7 +20,6 @@ import {
   BlueprintSettingsSkeleton,
   BlueprintSyncsSkeleton,
   DatabaseAppsSkeleton,
-  DatabaseInfoSkeleton,
   DatabasePlanSkeleton,
   DatabaseRecoverySkeleton,
   DatastoreLogsSkeleton,
@@ -41,6 +40,7 @@ import {
   WebhookSettingsSkeleton,
 } from "@/common/components/route-skeletons";
 import { BillingPageSkeleton } from "@/features/usage/components/billing-page-skeleton";
+import { DatabaseInfoSkeleton } from "@/features/databases/components/database-info-skeleton";
 import {
   DatabaseCreatePageSkeleton,
   KeyValueCreatePageSkeleton,

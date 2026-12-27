@@ -11,12 +11,12 @@ import { requireAuth } from "@/common/lib/auth/auth";
 import { DashboardLayout } from "@/common/components/dashboard-layout";
 import {
   DatabaseAppsSkeleton,
-  DatabaseInfoSkeleton,
   DatabasePlanSkeleton,
   DatabaseRecoverySkeleton,
   DatabaseVersionUpgradeSkeleton,
   DatastoreLogsSkeleton,
 } from "@/common/components/route-skeletons";
+import { DatabaseInfoSkeleton } from "@/features/databases/components/database-info-skeleton";
 import { DatabaseMetricsSkeleton } from "@/features/metrics/components/datastore-metrics-skeleton";
 import {
   ResourceStatePage,
