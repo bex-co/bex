@@ -122,6 +122,8 @@ const deKeyValue: Record<string, string> = {
     "Der externe Zugriff wird aktiviert: Ein öffentlich vertrauenswürdiges Zertifikat wird ausgestellt (meist wenige Minuten). Die externe URL und der CLI-Befehl verbinden, sobald der Store TLS-Verbindungen akzeptiert; bis dahin ist er nur von deinen Services aus erreichbar, mit der internen URL. Blende sie aus und wieder ein, um zu aktualisieren.",
   "keyvalue.connExternalFailed":
     "Die externe URL und der CLI-Befehl verbinden noch nicht: Die Ausstellung des öffentlich vertrauenswürdigen Zertifikats dieses Stores ist fehlgeschlagen, und bex versucht es automatisch erneut. Bis es gelingt, ist der Store nur von deinen Services aus erreichbar, mit der internen URL.",
+  "keyvalue.connSuspended":
+    "Diese Instanz ist pausiert und nimmt weder interne noch externe Verbindungen an, bis sie fortgesetzt wird.",
   "keyvalue.connExternalUnavailable":
     "Nicht öffentlich. Füge unter Netzwerk eine eingehende IP-Regel hinzu, um den externen Zugriff zu aktivieren.",
   "keyvalue.connCli": "Valkey-CLI-Befehl",

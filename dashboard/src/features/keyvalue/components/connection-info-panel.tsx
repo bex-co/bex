@@ -40,6 +40,7 @@ export function ConnectionInfoPanel({
   name,
   internalAuth,
   isPublic,
+  suspended,
 }: {
   id: string;
   name: string;
@@ -49,6 +50,8 @@ export function ConnectionInfoPanel({
    *  externalCertificate says whether its TLS listener accepts connections
    *  yet. */
   isPublic: boolean;
+  /** Suspended: no process runs, so neither URL connects. */
+  suspended: boolean;
 }) {
   const { t } = useTranslations();
   const { info, loading, error, reveal, hide } = useConnectionInfo(id);
@@ -78,7 +81,16 @@ export function ConnectionInfoPanel({
 
         {info ? (
           <>
-            <RevealedInfo info={info} isPublic={isPublic} />
+            <RevealedInfo
+              info={info}
+              isPublic={isPublic}
+              suspended={suspended}
+            />
+            {suspended ? (
+              <p className="text-sm text-muted-foreground">
+                {t("keyvalue.connSuspended")}
+              </p>
+            ) : null}
             <Button variant="outline" size="sm" onClick={hide}>
               {t("keyvalue.connHide")}
             </Button>
@@ -161,9 +173,11 @@ function InternalAuthSection({
 function RevealedInfo({
   info,
   isPublic,
+  suspended,
 }: {
   info: KeyValueConnectionInfoView;
   isPublic: boolean;
+  suspended: boolean;
 }) {
   const { t } = useTranslations();
   const copiedText = t("keyvalue.copied");
@@ -196,10 +210,13 @@ function RevealedInfo({
   // A public store's endpoint that is not open yet: its URL is shown with a
   // note saying whether the certificate is still issuing or failed. An older
   // bex-api withheld the URL until then (w8/237): the note stands alone.
+  // Not while suspended: nothing listens then, whatever the certificate reads,
+  // and the note under the strings says so (w3-routine/274).
   const notOpen =
-    info.externalCertificate === "pending" ||
-    info.externalCertificate === "failed" ||
-    !info.externalConnectionString;
+    !suspended &&
+    (info.externalCertificate === "pending" ||
+      info.externalCertificate === "failed" ||
+      !info.externalConnectionString);
   const notOpenNote = notOpen ? (
     <p className="text-sm text-muted-foreground">
       {t(

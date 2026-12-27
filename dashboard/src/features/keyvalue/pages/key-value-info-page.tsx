@@ -65,6 +65,7 @@ export function KeyValueInfoPage() {
           name={keyValue.name}
           internalAuth={keyValue.internalAuth ?? false}
           isPublic={keyValue.public}
+          suspended={keyValue.suspended}
         />
       </section>
       <section id="networking" className="scroll-mt-6">

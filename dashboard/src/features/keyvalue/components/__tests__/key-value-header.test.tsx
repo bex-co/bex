@@ -25,7 +25,10 @@ vi.mock("@tanstack/react-router", async (importOriginal) => {
 const ID = "red-main";
 const EXTERNAL = "rediss://red-main:s3cret@oregon-keyvalue.kv.bex.co:6379";
 
-function renderHeader(externalCertificate: string) {
+function renderHeader(
+  externalCertificate: string,
+  store: { public?: boolean; suspended?: boolean } = {},
+) {
   const link = new MockLink([
     {
       request: { query: KeyValueConnectionInfoDocument, variables: { id: ID } },
@@ -46,7 +49,9 @@ function renderHeader(externalCertificate: string) {
   const client = new ApolloClient({ link, cache: new InMemoryCache() });
   render(
     <ApolloProvider client={client}>
-      <KeyValueHeaderActions keyValue={{ id: ID, public: true }} />
+      <KeyValueHeaderActions
+        keyValue={{ id: ID, public: true, suspended: false, ...store }}
+      />
     </ApolloProvider>,
   );
 }
@@ -103,4 +108,50 @@ describe("a Key Value header's Connect ▸ External while its certificate is not
       ).not.toBeInTheDocument();
     },
   );
+});
+
+// w3-routine/274: a suspended store has no process, so neither URL connects,
+// and bex-api answers "pending" for its closed listener even when the
+// certificate was issued.
+describe("a Key Value header's Connect while the store is suspended (w3-routine/274)", () => {
+  const NOTE =
+    "This instance is suspended and accepts no connections, internal or external, until it is resumed.";
+
+  it.each(["pending", "failed"])(
+    "says so above both tabs, and nothing of a certificate that reads %s",
+    async (state) => {
+      renderHeader(state, { suspended: true });
+      await userEvent.click(screen.getByRole("button", { name: "Connect" }));
+      expect(screen.getByRole("alert")).toHaveTextContent(NOTE);
+      expect(
+        screen
+          .getByRole("alert")
+          .compareDocumentPosition(screen.getByRole("tablist")) &
+          Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+
+      await userEvent.click(screen.getByRole("tab", { name: "External" }));
+      const url = await waitFor(() => {
+        const row = screen.getByRole("group", { name: "External Redis URL" });
+        expect(row).toHaveTextContent(EXTERNAL);
+        return row;
+      });
+      // One note, still there, and the URL stays there to copy.
+      expect(screen.getAllByRole("alert")).toHaveLength(1);
+      expect(screen.getByRole("alert").textContent).toBe(NOTE);
+      expect(
+        within(url).getByRole("button", { name: "Copy External Redis URL" }),
+      ).toBeVisible();
+    },
+  );
+
+  it("says so for a private store, whose External tab keeps Render's note", async () => {
+    renderHeader("", { public: false, suspended: true });
+    await userEvent.click(screen.getByRole("button", { name: "Connect" }));
+    expect(screen.getByRole("alert").textContent).toBe(NOTE);
+    await userEvent.click(screen.getByRole("tab", { name: "External" }));
+    expect(
+      screen.getByRole("tabpanel", { name: "External" }),
+    ).toHaveTextContent(/External traffic not allowed/);
+  });
 });

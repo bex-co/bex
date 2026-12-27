@@ -114,9 +114,12 @@ export function KeyValueMetadataCard({
  * Public access is "Yes" only once the external endpoint is open: a public
  * store has no external TLS listener until its publicly trusted certificate
  * is issued (ADR021), so a pending or failed one is qualified (w4/m357).
+ * A suspended store runs no listener, so its certificate reads pending even
+ * once issued: the Status row above says why nothing connects (w3-routine/274).
  */
 function publicAccessLabel(keyValue: KeyValueView) {
   if (!keyValue.public) return "keyvalue.no";
+  if (keyValue.suspended) return "keyvalue.yes";
   if (keyValue.externalCertificate === "pending")
     return "keyvalue.publicPending";
   if (keyValue.externalCertificate === "failed") return "keyvalue.publicFailed";

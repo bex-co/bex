@@ -109,6 +109,7 @@ const zhKeyValue: Record<string, string> = {
     "正在开启外部访问：正在签发公共受信任证书（通常需要几分钟）。存储开始接受 TLS 连接后，外部 URL 和 CLI 命令即可连接；在此之前只能从你的服务通过内部 URL 访问。可隐藏后重新显示以刷新。",
   "keyvalue.connExternalFailed":
     "外部 URL 和 CLI 命令暂时无法连接：此存储的公共受信任证书签发失败，bex 会自动重试。成功之前只能从你的服务通过内部 URL 访问。",
+  "keyvalue.connSuspended": "此实例已暂停，恢复之前不接受任何内部或外部连接。",
   "keyvalue.connExternalUnavailable":
     "未公开。在「网络」中添加入站 IP 规则即可启用外部访问。",
   "keyvalue.connCli": "Valkey CLI 命令",

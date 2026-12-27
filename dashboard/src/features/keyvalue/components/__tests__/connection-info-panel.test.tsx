@@ -8,6 +8,9 @@ import type { KeyValueConnectionInfoView } from "@/features/keyvalue/types";
 
 const PERMISSIVE = mockCapabilities();
 
+const SUSPENDED_NOTE =
+  "This instance is suspended and accepts no connections, internal or external, until it is resumed.";
+
 const reveal = vi.fn();
 const hide = vi.fn();
 const state: {
@@ -43,6 +46,7 @@ describe("ConnectionInfoPanel", () => {
         name="cache"
         internalAuth={false}
         isPublic={false}
+        suspended={false}
       />,
     );
     expect(
@@ -60,6 +64,7 @@ describe("ConnectionInfoPanel", () => {
         name="cache"
         internalAuth={false}
         isPublic={false}
+        suspended={false}
       />,
     );
     await user.click(
@@ -81,6 +86,7 @@ describe("ConnectionInfoPanel", () => {
         name="cache"
         internalAuth={false}
         isPublic={false}
+        suspended={false}
       />,
     );
 
@@ -102,6 +108,7 @@ describe("ConnectionInfoPanel", () => {
         name="cache"
         internalAuth={false}
         isPublic={false}
+        suspended={false}
       />,
     );
     expect(
@@ -126,6 +133,7 @@ describe("ConnectionInfoPanel", () => {
         name="cache"
         internalAuth={false}
         isPublic={false}
+        suspended={false}
       />,
     );
 
@@ -162,6 +170,7 @@ describe("ConnectionInfoPanel", () => {
         name="cache"
         internalAuth={false}
         isPublic
+        suspended={false}
       />,
     );
     expect(screen.getByText("External Key Value URL")).toBeInTheDocument();
@@ -194,6 +203,7 @@ describe("ConnectionInfoPanel", () => {
         name="cache"
         internalAuth={false}
         isPublic
+        suspended={false}
       />,
     );
     expect(
@@ -221,6 +231,7 @@ describe("ConnectionInfoPanel", () => {
         name="cache"
         internalAuth={false}
         isPublic
+        suspended={false}
       />,
     );
     expect(
@@ -245,6 +256,7 @@ describe("ConnectionInfoPanel", () => {
         name="cache"
         internalAuth={false}
         isPublic
+        suspended={false}
       />,
     );
     expect(
@@ -255,6 +267,75 @@ describe("ConnectionInfoPanel", () => {
     ).toBeInTheDocument();
   });
 
+  // w3-routine/274: a suspended store has no process, so its listener is
+  // closed and bex-api answers "pending" even for an issued certificate. The
+  // card said to wait for it and to use the internal URL, which is as dead.
+  it.each(["pending", "failed", "publiclyTrusted"])(
+    "says a suspended public store accepts no connections, not that its certificate is %s",
+    (externalCertificate) => {
+      state.info = {
+        internalConnectionString: "redis://kv:6379",
+        externalConnectionString: "rediss://kv:s3cr3t@kv.kv.bex.co:6379",
+        cliCommand: " REDISCLI_AUTH=s3cr3t valkey-cli --user kv --tls",
+        externalCertificate,
+      };
+      render(
+        <ConnectionInfoPanel
+          id="kv"
+          name="cache"
+          internalAuth={false}
+          isPublic
+          suspended
+        />,
+      );
+      const note = screen.getByText(SUSPENDED_NOTE);
+      // Under every string it speaks for, the last of them the CLI command.
+      const cli = screen.getByText(/valkey-cli --user kv/);
+      expect(
+        cli.compareDocumentPosition(note) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+      expect(
+        screen.getByText("rediss://kv:s3cr3t@kv.kv.bex.co:6379"),
+      ).toBeInTheDocument();
+      expect(screen.queryByText(/certificate/i)).not.toBeInTheDocument();
+      expect(
+        screen.queryByText(/External access is being enabled/i),
+      ).not.toBeInTheDocument();
+    },
+  );
+
+  it("says so for a suspended private store's internal URL too", () => {
+    state.info = {
+      internalConnectionString: "redis://kv:6379",
+      externalConnectionString: "rediss://kv:s3cr3t@kv.kv.bex.co:6379",
+      cliCommand: " REDISCLI_AUTH=s3cr3t valkey-cli --user kv --tls",
+    };
+    render(
+      <ConnectionInfoPanel
+        id="kv"
+        name="cache"
+        internalAuth={false}
+        isPublic={false}
+        suspended
+      />,
+    );
+    expect(screen.getByText("redis://kv:6379")).toBeInTheDocument();
+    expect(screen.getByText(SUSPENDED_NOTE)).toBeInTheDocument();
+  });
+
+  it("says nothing of a suspension before the strings are revealed", () => {
+    render(
+      <ConnectionInfoPanel
+        id="kv"
+        name="cache"
+        internalAuth={false}
+        isPublic
+        suspended
+      />,
+    );
+    expect(screen.queryByText(SUSPENDED_NOTE)).not.toBeInTheDocument();
+  });
+
   it("renders an error state when the reveal failed", () => {
     state.error = new Error("forbidden");
     render(
@@ -263,6 +344,7 @@ describe("ConnectionInfoPanel", () => {
         name="cache"
         internalAuth={false}
         isPublic={false}
+        suspended={false}
       />,
     );
     expect(
@@ -280,6 +362,7 @@ describe("ConnectionInfoPanel", () => {
         name="cache"
         internalAuth={false}
         isPublic={false}
+        suspended={false}
       />,
     );
     expect(
@@ -306,6 +389,7 @@ describe("ConnectionInfoPanel", () => {
         name="cache"
         internalAuth
         isPublic={false}
+        suspended={false}
       />,
     );
     expect(
@@ -326,6 +410,7 @@ describe("ConnectionInfoPanel", () => {
         name="cache"
         internalAuth={false}
         isPublic={false}
+        suspended={false}
       />,
     );
     expect(

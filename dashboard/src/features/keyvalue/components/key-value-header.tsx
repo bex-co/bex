@@ -76,7 +76,7 @@ export function KeyValuePlanBadge({
 export function KeyValueHeaderActions({
   keyValue,
 }: {
-  keyValue: Pick<KeyValueView, "id" | "public">;
+  keyValue: Pick<KeyValueView, "id" | "public" | "suspended">;
 }) {
   const { t } = useTranslations();
   const gate = useConnectionRevealGate("keyValue", keyValue.id);
@@ -100,6 +100,9 @@ export function KeyValueHeaderActions({
           pending: { body: t("keyvalue.connectExternalPending") },
           failed: { body: t("keyvalue.connExternalFailed") },
         }}
+        suspendedNote={
+          keyValue.suspended ? t("keyvalue.connSuspended") : undefined
+        }
         cliCommand={`bex kv-cli ${keyValue.id}`}
         networkingLink={
           <Link

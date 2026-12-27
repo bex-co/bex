@@ -396,6 +396,12 @@ const enKeyValue: Record<string, TranslationEntry> = {
     description:
       "Shown under the external URL when a public store's certificate failed to issue (w4/m357, w9/m521)",
   },
+  "keyvalue.connSuspended": {
+    message:
+      "This instance is suspended and accepts no connections, internal or external, until it is resumed.",
+    description:
+      "Shown under the revealed connection strings, and at the top of the header's Connect menu, while the store is suspended (w3-routine/274)",
+  },
   "keyvalue.connExternalUnavailable": {
     message:
       "Not public. Add an inbound IP rule under Networking to enable external access.",

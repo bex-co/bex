@@ -159,6 +159,25 @@ describe("KeyValueMetadataCard", () => {
     }
   });
 
+  // w3-routine/274: a suspended store has no TLS listener, so bex-api answers
+  // "pending" for a certificate issued long ago. Status says Suspended.
+  it.each(["pending", "failed"])(
+    "reads a plain Yes for a suspended store whose certificate is %s",
+    (externalCertificate) => {
+      render(
+        <KeyValueMetadataCard
+          keyValue={kv({ public: true, suspended: true, externalCertificate })}
+          onRenamed={vi.fn()}
+        />,
+      );
+      expect(screen.getByText("Public access").parentElement).toHaveTextContent(
+        /^Public accessYes$/,
+      );
+      expect(screen.getByText("Suspended")).toBeInTheDocument();
+      expect(screen.queryByText(/certificate/i)).not.toBeInTheDocument();
+    },
+  );
+
   // w10/m1021: where Render's card has Region, the card names the data center
   // the API answers (ADR128), in the dashboard language for an id it knows
   // and as the API names it otherwise; no row when the API answers none.

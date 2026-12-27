@@ -119,6 +119,8 @@ const ptKeyValue: Record<string, string> = {
     "O acesso externo está sendo ativado: um certificado publicamente confiável está sendo emitido (geralmente leva alguns minutos). A URL externa e o comando da CLI conectam quando o armazenamento aceitar conexões TLS; até lá, ele só pode ser acessado pelos seus serviços, com a URL interna. Oculte e revele novamente para atualizar.",
   "keyvalue.connExternalFailed":
     "A URL externa e o comando da CLI ainda não conectam: a emissão do certificado publicamente confiável deste armazenamento falhou, e o bex tenta novamente de forma automática. Até que tenha êxito, o armazenamento só pode ser acessado pelos seus serviços, com a URL interna.",
+  "keyvalue.connSuspended":
+    "Esta instância está suspensa e não aceita conexões, nem internas nem externas, até ser retomada.",
   "keyvalue.connExternalUnavailable":
     "Não é público. Adicione uma regra de IP de entrada em Rede para ativar o acesso externo.",
   "keyvalue.connCli": "Comando do Valkey CLI",
