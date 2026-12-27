@@ -763,6 +763,8 @@ export const zh = {
 
     cancel: "取消",
     notFoundTitle: "此页面不存在",
+    crashTitle: "此页面出错了",
+    crashBody: "错误出在应用本身，不在你的服务。请重试。",
     backToStatus: "返回状态",
     seeAll: "查看全部",
     notEnoughChartData: "数据不足",

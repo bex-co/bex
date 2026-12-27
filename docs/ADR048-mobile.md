@@ -113,6 +113,13 @@ This is a real native API client, not a WebView wrapper. It uses the system brow
 - **A mutation that runs out may have been committed.** It reaches the safe-action executor as `timeout-unknown` and is not sent again. The result stays on the page, also when access expires or the page cannot be read again meanwhile.
 - **A failed read empties nothing.** An item's page (`useWorkspaceItem`), the Status and Sessions lists, the cron runs, the metrics and the database and Key Value insights (`useLastAnswer`) keep their last answer, with a notice that it may be old, until a read answers. "Database reachability" says "Last response is stale" meanwhile, not that the database responded. A suspended or starting database refuses to give its sizes and table scans: that is an answer, and takes the earlier ones away. Actions wait for a current read. What the server refuses goes at once, and so does everything of a workspace that is left or lost.
 
+**An error in the app costs one screen, and bex hears of it (2026-12-27, w6/m1174).** Before this, an error while drawing closed a release build.
+
+- **A page that fails to draw** shows "This screen stopped working", with Try again and Back to Status, while the tabs and the session stay (`screenErrorBoundary` in `mobile/app/_layout.tsx`). A layout or a provider that fails leaves only a screen with Try again. Neither shows the error's message.
+- **The app reports it to the dashboard's `POST /api/client-errors`** (`mobile/src/common/client-errors.ts`), because an error that a screen catches is in no crash report of App Store Connect or the Play Console. An error outside of drawing still closes the app, after the report left or 2 seconds passed.
+- **A report holds** the error's class, the function and its place in the bundle, the page's route template, the platform and the app's version. It holds no message, id, account or device, and the request carries no token or cookie. Each different error is sent once in a launch, and at most ten are.
+- **Not covered:** native crashes, which the stores still keep, rejected promises nobody handles, and a report the network lost.
+
 ### D7 — Global side drawer: workspace switcher, personal status, logout
 
 w11/m9 makes workspace and account context reachable from every authenticated tab, and from a nested detail route by going back to one, through one branded side drawer, replacing the Status-page-only `WorkspaceSwitcher` and the single logout icon. This is a **native navigation treatment, not a Render-API-parity requirement**: Render ships no official mobile app (D1), so drawer placement and gestures cannot be a parity obligation. The data the drawer consumes stays on the existing, already-reviewed platform contracts:

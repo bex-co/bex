@@ -2,7 +2,9 @@ import type { ClientErrorReport } from "@/common/lib/client-errors";
 import { writeServerLog, type ServerLogWriter } from "@/common/lib/server-log";
 
 /**
- * POST /api/client-errors: one log line per browser crash or policy refusal.
+ * POST /api/client-errors: one log line per crash of the dashboard in a browser
+ * or of the mobile app (`mobile/src/common/client-errors.ts`), and per refusal
+ * of the content security policy.
  *
  * Anyone can post here, signed in or not, so nothing sent is trusted: every
  * field must match a narrow pattern, a report that does not is dropped, the
@@ -25,7 +27,12 @@ export function resetClientErrorLimitForTests(): void {
 const NAME = /^\w{1,60}$/;
 // A route template, `/services/$serviceId/logs`.
 const ROUTE = /^\/[\w$./-]{0,120}$/;
-const PLACE = /^[\w.$-]{1,120}\.js:\d{1,7}:\d{1,7}$/;
+// In the app's bundle the column is a bytecode offset, which grows longer.
+const PLACE =
+  /^(?:[\w.$-]{1,120}\.js:\d{1,7}:\d{1,7}|(?:index\.android\.bundle|main\.jsbundle):\d{1,7}:\d{1,8})$/;
+const FUNCTION = /^[\w$]{1,80}$/;
+const PLATFORM = /^(?:ios|android)$/;
+const VERSION = /^\d{1,4}\.\d{1,4}\.\d{1,4}$/;
 const DIRECTIVE = /^[a-z-]{1,40}$/;
 
 type Fields = Record<string, unknown>;
@@ -44,8 +51,21 @@ function crashLine(report: Fields) {
   const name = matching(report.name, NAME);
   const path = matching(report.route, ROUTE);
   if (!kind || !name || !path) return undefined;
+  const fn = matching(report.fn, FUNCTION);
   const at = matching(report.at, PLACE);
-  return { msg: `client_error ${kind} ${name}${at ? ` at ${at}` : ""}`, path };
+  const build = [
+    matching(report.platform, PLATFORM),
+    matching(report.version, VERSION),
+  ]
+    .filter(Boolean)
+    .join(" ");
+  const msg = [
+    `client_error ${kind} ${name}`,
+    fn && `in ${fn}`,
+    at && `at ${at}`,
+    build && `on ${build}`,
+  ];
+  return { msg: msg.filter(Boolean).join(" "), path };
 }
 
 /** What a policy refused: a keyword (`inline`, `eval`, `data`) or an origin,

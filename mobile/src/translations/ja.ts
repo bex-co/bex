@@ -812,6 +812,8 @@ export const ja = {
     back: "戻る",
     cancel: "キャンセル",
     notFoundTitle: "この画面は存在しません",
+    crashTitle: "この画面でエラーが発生しました",
+    crashBody: "サービスではなく、アプリのエラーです。もう一度お試しください。",
     backToStatus: "ステータスに戻る",
     seeAll: "すべて表示",
     notEnoughChartData: "データが不足しています",

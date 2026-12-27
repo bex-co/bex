@@ -822,6 +822,8 @@ export const pt = {
     back: "Voltar",
     cancel: "Cancelar",
     notFoundTitle: "Esta tela não existe",
+    crashTitle: "Esta tela parou de funcionar",
+    crashBody: "O erro é do app, não dos seus serviços. Tente novamente.",
     backToStatus: "Voltar para Status",
     seeAll: "Ver tudo",
     notEnoughChartData: "Dados insuficientes",

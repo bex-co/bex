@@ -1,22 +1,18 @@
 import { Stack } from "expo-router";
-import { StatusBar } from "expo-status-bar";
+import { installCrashReports } from "@/common/client-errors";
 import { Providers } from "@/common/providers/providers";
-import { useTheme } from "@/common/theme";
+import { AppError, ScreenError } from "@/components/error-screen";
 
-function RootStack() {
-  const theme = useTheme().colorTheme;
-  return (
-    <>
-      <StatusBar style={theme.isDark ? "light" : "dark"} />
-      <Stack screenOptions={{ headerShown: false }} />
-    </>
-  );
-}
+installCrashReports();
+
+// Without these, an error while drawing closes a release build.
+export const unstable_settings = { screenErrorBoundary: ScreenError };
+export const ErrorBoundary = AppError;
 
 export default function RootLayout() {
   return (
     <Providers>
-      <RootStack />
+      <Stack screenOptions={{ headerShown: false }} />
     </Providers>
   );
 }

@@ -144,5 +144,10 @@ needs screenshots, the `ASC_*` reviewer contact and demo account from
 `.env.template` (`eas metadata:push`), and the physical-device qualification in
 `e2e/m2-real-device.md` and
 [the push runbook](../docs/runbooks/mobile-push.md#5-release-qualification).
+Before a public track, the App Store's privacy answers and Play's Data safety
+form must also both declare crash data: every release after
+`bex-mobile/v0.3.1` sends bex a report of an error in the app
+(`src/common/client-errors.ts`), for app functionality and linked to no account
+or device.
 Apple release notes describe only the iPhone and iPad experience; never mention
 Android or Google Play in them (App Review 2.3.10).

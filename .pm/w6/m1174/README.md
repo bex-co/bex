@@ -1,15 +1,15 @@
 # w6 · m1174 — A page of the mobile app that crashes offers a retry, and the crash reaches a log bex reads
 
-**Worker:** worker6 **Goal:** an error while a screen draws costs one tap instead of closing the app, and leaves one line that says what broke and where, with nothing that was on the page. **Status:** todo
+**Worker:** worker6 **Goal:** an error while a screen draws costs one tap instead of closing the app, and leaves one line that says what broke and where, with nothing that was on the page. **Status:** todo (t001, t002, t003, t004 done)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | A screen that fails to draw shows Try again and Back to Status | 25m | — |
-| [t002](t002.md) | The dashboard's crash endpoint takes the app's reports | 15m | — |
-| [t003](t003.md) | The app reports a crashed page and an uncaught error | 30m | t001, t002 |
-| [t004](t004.md) | The crash sweep reads the `client_error` lines | 10m | t002 |
+| [t001](done/t001.md) | A screen that fails to draw shows Try again and Back to Status — **DONE** | 25m | — |
+| [t002](done/t002.md) | The dashboard's crash endpoint takes the app's reports — **DONE** | 15m | — |
+| [t003](done/t003.md) | The app reports a crashed page and an uncaught error — **DONE** | 30m | t001, t002 |
+| [t004](done/t004.md) | The crash sweep reads the `client_error` lines — **DONE** | 10m | t002 |
 | [t005](t005.md) | Check a release build on both platforms | 40m | t001, t002, t003, t004 |
 | [t006](t006.md) | Simplify | 15m | t001, t002, t003, t004, t005 |
 | [t007](t007.md) | Test coverage | 15m | t001, t002, t003, t004, t005 |

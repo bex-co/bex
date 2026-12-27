@@ -796,6 +796,8 @@ export const ko = {
     back: "뒤로 가기",
     cancel: "취소",
     notFoundTitle: "존재하지 않는 화면입니다",
+    crashTitle: "화면에 오류가 발생했습니다",
+    crashBody: "서비스가 아니라 앱에서 발생한 오류입니다. 다시 시도하세요.",
     backToStatus: "상태로 돌아가기",
     seeAll: "모두 보기",
     notEnoughChartData: "데이터가 부족합니다",

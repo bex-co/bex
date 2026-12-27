@@ -801,6 +801,8 @@ export const en = {
 
     cancel: "Cancel",
     notFoundTitle: "This screen does not exist",
+    crashTitle: "This screen stopped working",
+    crashBody: "The error is in the app, not in your services. Try again.",
     backToStatus: "Back to Status",
     seeAll: "See all",
     notEnoughChartData: "Not enough data",

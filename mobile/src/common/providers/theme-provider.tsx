@@ -6,6 +6,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { StatusBar } from "expo-status-bar";
 import { Appearance } from "react-native";
 import {
   getSystemColorScheme,
@@ -70,6 +71,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   return (
     <ThemeModeContext.Provider value={value}>
       <BaseThemeProvider theme={themes[effective]}>
+        <StatusBar style={effective === "dark" ? "light" : "dark"} />
         {children}
       </BaseThemeProvider>
     </ThemeModeContext.Provider>

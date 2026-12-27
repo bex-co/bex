@@ -22,6 +22,8 @@ on:
       - "lego/backend/internal/keyvalue/service.go"
       # src/features/auth/__tests__/session-validation.test.ts reads this.
       - "dashboard/src/common/server-fn/hydra-consent.ts"
+      # scripts/error-screen-tests.js runs this.
+      - "dashboard/src/common/server-fn/client-errors.ts"
       # src/translations/__tests__/translations.test.ts reads these.
       - "dashboard/src/features/auth/locales/*.ts"
       - "dashboard/src/features/capabilities/locales/*.ts"
@@ -52,6 +54,8 @@ on:
       - "lego/backend/internal/keyvalue/service.go"
       # src/features/auth/__tests__/session-validation.test.ts reads this.
       - "dashboard/src/common/server-fn/hydra-consent.ts"
+      # scripts/error-screen-tests.js runs this.
+      - "dashboard/src/common/server-fn/client-errors.ts"
       # src/translations/__tests__/translations.test.ts reads these.
       - "dashboard/src/features/auth/locales/*.ts"
       - "dashboard/src/features/capabilities/locales/*.ts"

@@ -3,6 +3,7 @@ import { View, useWindowDimensions } from "react-native";
 import Svg, { G, Line, Rect, Text as SvgText } from "react-native-svg";
 import { scaleBand, scaleLinear } from "d3-scale";
 import { ErrorBoundary } from "react-error-boundary";
+import { reportCrash } from "@/common/client-errors";
 import { useTheme } from "@/common/theme";
 import { shortNumber } from "@/common/number-utils";
 import { chartDomain, zipSeries } from "./utils";
@@ -116,7 +117,10 @@ export function BarChartD3(props: Props) {
     props.data.map((datum) => datum.value),
   );
   return (
-    <ErrorBoundary fallback={null}>
+    <ErrorBoundary
+      fallback={null}
+      onError={(error) => void reportCrash("script", error)}
+    >
       <BarChart {...props} data={safe} />
     </ErrorBoundary>
   );

@@ -82,6 +82,7 @@ Auth (login/registration/recovery/settings/logout) is real, deployed, and verifi
 The pod's log is where to look. A failed render or bex-api read logs `level: error`. The browser reports its own (`src/common/lib/client-errors.ts`, `POST /api/client-errors`) as `level: warn`, at most 30 lines a minute per pod:
 
 - `client_error route|chunk|script <class> at <asset>:<line>:<column>` with the route template in `path`: an error screen, a file of the build that would not load, or another uncaught error. `React418` is React's minified code. No message, id or person is recorded.
+- `client_error route|script <class> in <function> at <bundle>:<line>:<offset> on ios|android <version>`: the same from the mobile app (`mobile/src/common/client-errors.ts`), whose bundle keeps its functions' names, so `git grep` the function at the tag `bex-mobile/v<version>`. `route` is a page lost to the error screen, and `script` any other error: the app closes on one, unless only a chart was lost.
 - `csp_refused <directive> <origin or keyword>`: the content security policy blocked something, which is therefore broken for that visitor.
 
 ## Environment variables

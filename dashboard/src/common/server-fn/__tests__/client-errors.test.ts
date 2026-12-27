@@ -39,6 +39,58 @@ it("logs a crash as one warning", async () => {
   ]);
 });
 
+const appCrash = {
+  kind: "script",
+  name: "RangeError",
+  fn: "openDeploy",
+  route: "/services/$serviceId",
+  at: "index.android.bundle:1:12345678",
+  platform: "android",
+  version: "0.3.1",
+};
+
+it("logs the mobile app's crash with its function, platform and version", async () => {
+  await post(appCrash);
+  await post({ ...appCrash, at: "main.jsbundle:1:2345", platform: "ios" });
+  expect(lines()).toEqual([
+    {
+      level: "warn",
+      msg: "client_error script RangeError in openDeploy at index.android.bundle:1:12345678 on android 0.3.1",
+      path: "/services/$serviceId",
+    },
+    {
+      level: "warn",
+      msg: "client_error script RangeError in openDeploy at main.jsbundle:1:2345 on ios 0.3.1",
+      path: "/services/$serviceId",
+    },
+  ]);
+});
+
+it("drops a bad optional field of the app's crash and keeps the line", async () => {
+  const container =
+    "/var/containers/Bundle/Application/0F1E2D3C-0000-4000-8000-000000000000/bex.app/main.jsbundle:1:2345";
+  for (const field of [
+    { fn: "ada@example.com" },
+    { fn: "x".repeat(81) },
+    { at: container },
+    { at: "index.android.bundle:1:123456789" },
+    { platform: "windows" },
+    { version: "0.3.1 srv-secret" },
+  ]) {
+    await post({ ...appCrash, ...field });
+  }
+  const start = "client_error script RangeError";
+  const at = "at index.android.bundle:1:12345678";
+  expect(lines().map((l) => l.msg)).toEqual([
+    `${start} ${at} on android 0.3.1`,
+    `${start} ${at} on android 0.3.1`,
+    `${start} in openDeploy on android 0.3.1`,
+    `${start} in openDeploy on android 0.3.1`,
+    `${start} in openDeploy ${at} on 0.3.1`,
+    `${start} in openDeploy ${at} on android`,
+  ]);
+});
+
 it("logs a refusal's directive and origin, never the page or the full address", async () => {
   const report = {
     "document-uri": "https://d.test/services/srv-secret?token=t",

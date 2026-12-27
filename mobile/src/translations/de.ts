@@ -827,6 +827,9 @@ export const de = {
     back: "Zurück",
     cancel: "Abbrechen",
     notFoundTitle: "Dieser Bildschirm existiert nicht",
+    crashTitle: "Dieser Bildschirm funktioniert nicht mehr",
+    crashBody:
+      "Der Fehler liegt in der App, nicht in deinen Services. Versuche es erneut.",
     backToStatus: "Zurück zum Status",
     seeAll: "Alle anzeigen",
     notEnoughChartData: "Nicht genügend Daten",

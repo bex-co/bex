@@ -809,6 +809,8 @@ export const ru = {
     back: "Назад",
     cancel: "Отмена",
     notFoundTitle: "Этого экрана не существует",
+    crashTitle: "Этот экран перестал работать",
+    crashBody: "Ошибка в приложении, а не в ваших сервисах. Повторите попытку.",
     backToStatus: "Назад к статусу",
     seeAll: "Показать все",
     notEnoughChartData: "Недостаточно данных",

@@ -835,6 +835,9 @@ export const es = {
     back: "Volver",
     cancel: "Cancelar",
     notFoundTitle: "Esta pantalla no existe",
+    crashTitle: "Esta pantalla dejó de funcionar",
+    crashBody:
+      "El error es de la app, no de tus servicios. Inténtalo de nuevo.",
     backToStatus: "Volver a Estado",
     seeAll: "Ver todo",
     notEnoughChartData: "No hay datos suficientes",

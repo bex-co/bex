@@ -173,6 +173,8 @@ const allowedGraphqlOperations: Record<string, string> = {
 };
 
 const allowedDirectWriteMethods = new Set([
+  // Tells bex about an error of the app's own (ADR048 D5). Changes nothing.
+  "src/common/client-errors.ts:POST",
   "src/features/auth/expo-oauth-transport.ts:POST",
   // The sign-out's push revoke, which outlives the aborted Apollo requests.
   "src/features/notifications/session-cleanup.ts:POST",
