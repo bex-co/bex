@@ -1,6 +1,6 @@
 # w39 · m7 — Search finds the names Render's does and lists them in Render's groups and order
 
-**Worker:** worker39 **Goal:** an abbreviated or half-remembered name finds its resource, under Render's headings, newest first. **Status:** todo (t001–t006 done)
+**Worker:** worker39 **Goal:** an abbreviated or half-remembered name finds its resource, under Render's headings, newest first. **Status:** blocked (t001–t006 done; t007 waits for production)
 
 ## Tasks (in order)
 
@@ -30,10 +30,20 @@ Render's search is fuzzy on names and groups results by kind, newest first. bex 
 - `search-matching.ts` holds the rules and `global-search-dialog.tsx` one row shape for every kind. `fuzzySearch` (`dashboard/src/common/lib/fuzzy-search.ts`) is Render's shared helper, which the Datastore URL picker uses too.
 - An empty query still finds everything, under the same headings and the 50 limit, until w39/003.
 
+## Left to do on production
+
+Signed in as the QA user in workspace `bex`, press ⌘K. Read on 2026-12-26 before the change: the headings were Navigation and Resources, in a fixed order by kind.
+
+1. `edash` (0.73) and `twcrm` (0.73) list `eden-dash-v3` and `twenty-crm`. `mtk` (0.30 against `metrics-loki`) does not list it.
+2. An empty search shows Shortcuts, Services, Projects, Environment Groups and Blueprints in that order, with services, Postgres and Key Value mixed newest first.
+3. `web service` lists 8 web services. The 50 limit needs more resources than the workspace has; `global-search-dialog.test.tsx` covers it.
+4. Look at the page: nobody has seen the new headings and the "Show all" button in a real browser yet.
+5. Then close t007.
+
 ## Source + Goal linkage
 
 - **Source:** `/pm-brainstorm one aspect of render parity for w39` (2026-12-24, item 1, with the grouping, order and caps moved here from item 3), filed by `/pm them to w39` the same day. An independent verifier re-checked it at `origin/main` `b18ecc03c1` against Render's public dashboard bundle (entry `index-D8BgFBVb.js`, chunk `index-C1TLYQNg.js`, read 2026-12-24 without signing in) and corrected it. Nobody watched a signed-in Render session; offsets below are into that chunk.
-- **Goal linkage:** [ADR008 § Render parity first](../../../docs/ADR008-vision.md#render-parity-first): the dashboard's search behaves as render.com's in every workspace.
+- **Goal linkage:** [ADR008 § Render parity first](../../../../docs/ADR008-vision.md#render-parity-first): the dashboard's search behaves as render.com's in every workspace.
 - **Expected outcome:** People reach a resource without remembering its exact name, and large workspaces get a readable list.
 - **Why now:** w39/m8, w39/m9 and w39/003 change the same file and build on this list, so it goes first.
 - **Render parity:** Included. Dashboard only; no REST, GraphQL or MCP change is expected.
