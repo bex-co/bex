@@ -126,3 +126,45 @@ func TestPublicImageRefStripsOnlyClusterInternalHosts(t *testing.T) {
 		}
 	}
 }
+
+// A registry host that is a private or reserved IP in a non-canonical
+// spelling — shortened, octal, hex, or one integer, as inet_aton and the
+// WHATWG URL parser read them — is refused like its canonical spelling:
+// the kubelet's resolver may read 127.1 or 0177.0.0.1 as loopback, and
+// ValidateImage resolves nothing itself. netutil.UnsafeOriginHost refuses
+// the same spellings for webhook origins.
+func TestValidateImageRefusesLegacyPrivateRegistryHosts(t *testing.T) {
+	for _, ref := range []string{
+		"127.1/app:tag",
+		"127.1:5000/app:tag",
+		"0177.0.0.1/app:tag",
+		"0x7f.0.0.1/app:tag",
+		"127.0x1/app:tag",
+		"0177.0.0.0x1:5000/app:tag",
+		"192.168.1/app:tag",
+		"0300.0250.0.1/app:tag",
+		"2852039166:5000/app:tag", // 169.254.169.254 as one integer
+		"2130706433:5000/app:tag", // 127.0.0.1 as one integer
+		"0:5000/app:tag",          // 0.0.0.0 as one integer
+		"0177.1/app@sha256:" + strings.Repeat("a", 64),
+	} {
+		err := ValidateImage(ref)
+		if err == nil || !strings.Contains(err.Error(), "private or reserved") {
+			t.Errorf("ValidateImage(%q) = %v; want private or reserved refusal", ref, err)
+		}
+		if err != nil && strings.Contains(err.Error(), ref) {
+			t.Errorf("ValidateImage(%q) refusal echoes the reference: %v", ref, err)
+		}
+	}
+	// Canonical public IP hosts and ordinary registries stay accepted.
+	for _, ref := range []string{
+		"8.8.8.8/app:tag",
+		"8.8.8.8:5000/app:tag",
+		"ghcr.io/acme/web:v1",
+		"2130706433/app:tag", // no port: a Docker Hub namespace, not a host
+	} {
+		if err := ValidateImage(ref); err != nil {
+			t.Errorf("ValidateImage(%q) = %v; want accepted", ref, err)
+		}
+	}
+}
