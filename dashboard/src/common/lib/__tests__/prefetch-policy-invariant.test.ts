@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { apolloDefaultOptions } from "@/common/apollo/default-options";
 import { titleLoaderFetchPolicy } from "@/common/lib/document-head";
 import {
+  listFetchPolicy,
   PRIMED_FETCH_POLICY,
   PRIMED_WORKSPACE_READ,
   workspaceReadPolicy,
@@ -14,6 +15,9 @@ import {
   unwrap,
   type Locals,
 } from "@/test/source-tree";
+
+const SEARCH_REFRESH =
+  "⌘K alone passes refresh: it reads the list once per opening over the cached rows, so a status is as of opening it (w39/m8)";
 
 /**
  * A route loader's read is thrown away when the page's hook reads the same
@@ -33,6 +37,15 @@ import {
  * primed-reads.test.tsx mounts each primed page's hooks after its loader.
  */
 const ALLOWED: Record<string, string> = {
+  "features/blueprints/hooks/use-blueprints.ts: BlueprintsDocument":
+    SEARCH_REFRESH,
+  "features/databases/hooks/use-databases.ts: DatabasesDocument":
+    SEARCH_REFRESH,
+  "features/env-groups/hooks/use-env-groups.ts: EnvGroupsDocument":
+    SEARCH_REFRESH,
+  "features/keyvalue/hooks/use-key-values.ts: KeyValuesDocument":
+    SEARCH_REFRESH,
+  "features/services/hooks/use-services.ts: ServicesDocument": SEARCH_REFRESH,
   "features/agent-sessions/hooks/use-composer-sessions.ts: AgentSessionsDocument":
     "the mention picker reads the workspace's sessions afresh once per opening, beside the rail's page (w35/m1143)",
   "features/build-sources/hooks/use-build-sources-list.ts: BuildSourcesDocument":
@@ -93,6 +106,9 @@ const POLICY_CONSTANTS: Record<string, Policy[]> = {
 const POLICY_CALLS: Record<string, Policy[]> = {
   titleLoaderFetchPolicy: (["preload", "enter", "stay"] as const).map(
     titleLoaderFetchPolicy,
+  ),
+  listFetchPolicy: [false, true].map(
+    (refresh) => listFetchPolicy(refresh) as Policy,
   ),
 };
 const READ_CONSTANTS: Record<string, Policy[]> = {
