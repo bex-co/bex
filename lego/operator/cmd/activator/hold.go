@@ -66,8 +66,10 @@ const (
 	targetFresh = time.Second
 	// proxyResponseHeaderTimeout is how long a woken App may take to start
 	// answering a proxied request: "Render web services allow HTTP responses to
-	// take up to 100 minutes", the same 6000s as Traefik's readTimeout on the
-	// tenant entrypoints (traefik.values.yaml, w8/207). It only bounds a silent
+	// take up to 100 minutes", the same 6000s the tenant edge waits for any
+	// app's answer to start before it answers Cloudflare's 524 (its
+	// responseHeaderTimeout, traefik.values.yaml, w37/063). The edge's wait
+	// starts first, so its 524 is what a client meets. It only bounds a silent
 	// exchange; its hold slot is released once the wake succeeds (w8/329).
 	proxyResponseHeaderTimeout = 100 * time.Minute
 )

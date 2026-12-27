@@ -150,13 +150,14 @@ The fixture lived 80 minutes and answered `404` once deleted at 20:40:31Z.
 
 ## The wait for an answer (w37/063)
 
-Measured on 2026-12-27 for [w37/063](../../.pm/w37/063.md), with a Free web service in the disposable Render test workspace (`qa-20261227-w37-063-answer-wait`, (disposable), Oregon, its ids left out), w37/001's image and Docker Command, and a script that records when each request arrived and when its connection ended. `GET /hang` reads the request and never answers. `GET /late` answers after the seconds it is given. `GET /stall` sends its header and a first chunk at once and then nothing. `GET /drip` sends a chunk every 60 s. Each request went out at 09:49:56Z on its own connection, with `GET /status` every 60 s on another, which also kept the instance awake. Clients waited at most 7,300 s.
+Measured on 2026-12-27 for [w37/063](../../.pm/w37/063.md), with a Free web service in the disposable Render test workspace (`qa-20261227-w37-063-answer-wait`, (disposable), Oregon, its ids left out), w37/001's image and Docker Command, and a script that records when each request arrived and when its connection ended. `GET /hang` reads the request and never answers. `GET /late` answers after the seconds it is given. `GET /stall` sends its header and a first chunk at once and then nothing. `GET /drip` sends a chunk every 60 s. Each request went out at 09:49:56Z, unless the table says otherwise, on its own connection, with `GET /status` every 60 s on another, which also kept the instance awake. Clients waited at most 7,300 s.
 
 | Request | Render |
 | --- | --- |
 | `/hang` over HTTP/1.1, as curl sends it (`Accept: */*`) | `HTTP/1.1 524 <none>` 6,000.13 s after the request, then the connection closed |
 | `/hang` with a browser's `Accept` and `User-Agent` | the same `524`, 6,000.15 s after the request |
 | `/hang` over HTTP/2 (curl 8.5.0) | `HTTP/2 524`, the same fields in lower case and no `connection` |
+| `/hang` over HTTP/1.0 with `Connection: keep-alive`, sent at 10:20:00Z | the `524` with `Connection: keep-alive` at 6,000.28 s, and the next request on the connection served |
 | `/late`, answered at 5,990 s | `200` with every byte at 5,990.20 s |
 | `/stall`: its header and 6 bytes at once, then silence | the header and 6 bytes at 0.16 s; then the connection ended (`close_notify`) at 6,000.17 s, the chunked body unfinished |
 | `/drip`: a chunk every 60 s | every chunk, past 6,000 s too |
@@ -180,6 +181,8 @@ alt-svc: h3=":443"; ma=86400
 error code: 524
 ```
 
-That is the `520`'s shape ([edge-headers.md § An app's interim answers](edge-headers.md#an-apps-interim-answers-w8-routine513)) with its code: no `rndr-id`, `x-render-origin-server` or `cf-cache-status`, the request's `Connection: close` echoed, and the fields in the same order over both protocols. A browser's `Accept` gets the same plain text, not an HTML page.
+That is the `520`'s shape ([edge-headers.md § An app's interim answers](edge-headers.md#an-apps-interim-answers-w8-routine513)) with its code: no `rndr-id`, `x-render-origin-server` or `cf-cache-status`, the request's `Connection: close` echoed, an HTTP/1.0 connection that asks for keep-alive kept as after the `520`, and the fields in the same order over both protocols. A browser's `Accept` gets the same plain text, not an HTML page.
 
 So Render's edge, Cloudflare, waits 6,000 s at most between two reads from the origin, its Proxy Read Timeout, Render's 100 minutes. An app that has started no answer gets the `524`. An answer that has started and then sends nothing for 6,000 s ends with no more bytes. An answer that keeps sending is not cut, however long it lasts.
+
+**bex answers** an app that has started no answer as Render's edge does since the tenant edge runs its Traefik build's `bex.29` ([ADR022 § The tenant edge's own Traefik build](../ADR022-tenant-isolation.md#the-tenant-edges-own-traefik-build-w8-routinem993-2026-12-24)). Its default ServersTransport, which every route uses, waits 6,000 s for an answer's header (`--serversTransport.forwardingTimeouts.responseHeaderTimeout`), from the moment the whole request, a held body included, has been sent. Patch `0024` then answers Cloudflare's `524` with the header above, over HTTP/1.1 and HTTP/2, and the app's connection closes. `TestAnswerWaitOnTheDeployedTraefik` pins it with the wait scaled down to 2 s, and `bex.28` fails it with an empty `502`. Before it, bex waited as long as the app took. An answer that has started keeps no bound on bex, where Render's edge ends one that then sends nothing for 6,000 s ([w37/071](../../.pm/w37/071.md)).

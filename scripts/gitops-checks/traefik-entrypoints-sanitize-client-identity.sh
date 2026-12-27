@@ -37,6 +37,13 @@ for render in base prod; do
       fail=1
     fi
   done
+  # Render's edge answers an app that starts no answer within 100 minutes with
+  # Cloudflare's 524 (w37/063): the default ServersTransport, which every
+  # tenant route uses, waits that long, and bex's Traefik build answers the 524.
+  if ! grep -qxF -- "--serversTransport.forwardingTimeouts.responseHeaderTimeout=6000s" <<<"$traefik_args"; then
+    echo "FAIL: $render Traefik must wait 6000s for an app's answer to start (serversTransport.forwardingTimeouts.responseHeaderTimeout), Render's 100 minutes (w37/063)" >&2
+    fail=1
+  fi
   # The edge plugin holds request bodies on its scratch volume (w37/m1148,
   # hold.go's holdDir): mounted there, with a sizeLimit above the plugin's
   # 2 GiB so the kubelet never evicts an edge pod for it.

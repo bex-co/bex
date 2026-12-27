@@ -107,11 +107,22 @@ securityContext:
 # chart passes only readTimeout, writeTimeout and idleTimeout, so these flags
 # name the two that bex's Traefik build adds (deploy/traefik, ADR022 § Bounded
 # request reading at the tenant edge).
+#
+# Render's edge ends a request whose app has started no answer within 100
+# minutes with Cloudflare's 524 (w37/063, docs/render-artifacts/slow-uploads.md
+# § The wait for an answer). No route on this edge names a ServersTransport of
+# its own, so the default one's responseHeaderTimeout bounds that wait on
+# every route: a web service's, a static site's and a sleeping Free service's
+# activator alike. bex's Traefik build answers it with Cloudflare's 524
+# (deploy/traefik patches/0024). The wait starts once the whole request, a
+# held body included, has been sent, and ends with the answer's header, so an
+# upload, a stream, a long download and a WebSocket keep no bound from it.
 additionalArguments:
   - --entryPoints.web.transport.respondingTimeouts.readHeaderTimeout=15s
   - --entryPoints.web.transport.respondingTimeouts.readGapTimeout=15s
   - --entryPoints.websecure.transport.respondingTimeouts.readHeaderTimeout=15s
   - --entryPoints.websecure.transport.respondingTimeouts.readGapTimeout=15s
+  - --serversTransport.forwardingTimeouts.responseHeaderTimeout=6000s
 ports:
   web:
     # Bounded long uploads (w8/207): the upstream 60s default truncates slow
@@ -198,7 +209,9 @@ image:
   # static server lists, as Render's static sites' cache writes it
   # (w8-routine/537), and an answer Render's origin sent names its fields in
   # lower case but for those Cloudflare spells itself, as Render's hosts
-  # name them (w8-routine/538);
+  # name them (w8-routine/538), and an app that has started no answer when
+  # the default ServersTransport's responseHeaderTimeout runs out gets
+  # Cloudflare's 524, as on Render (w37/063);
   # and with Traefik's proxy patched, so an app's answer the edge cannot pass
   # on gets Render's proxy's empty 502, and its connection wrappers give the
   # socket, and its compress middleware, so an answer's Vary is the one
@@ -211,11 +224,11 @@ image:
   # Brotli with no length, chunked, as an app's answer of no length does
   # (docs/ADR022-tenant-isolation.md § The tenant edge's own Traefik build).
   # traefik-image.yml published this index as
-  # traefik-3.7.17-bex.28-b966682faaf8. The chart uses the version before
+  # traefik-3.7.17-bex.29-75537799b5b4. The chart uses the version before
   # `@` for its version checks and the digest for the pull.
   registry: ghcr.io
   repository: bex-co/bex-operator
-  tag: v3.7.17@sha256:c6d22e6d48e61e7c1856b0facadc9ee27856d13aa387bb758721aaaa5d0fe514
+  tag: v3.7.17@sha256:23afb78530a68bf49012ecd4849074a22f5311ca208249b444c358441779d07f
 # Access logs — the backend for bex-api's REQUEST logs (GET /v1/logs?type=request,
 # docs/ADR010-observability.md). JSON format so the log-shipper (log-shipper.yaml)
 # can parse each line into labels: ServiceName gives App attribution
