@@ -572,6 +572,11 @@ func validateCreate(req *CreateRequest) error {
 	// The model reaches the sandbox env (ANTHROPIC_MODEL), so it must be a
 	// plain model id.
 	req.AgentConfig.Model = strings.TrimSpace(req.AgentConfig.Model)
+	// RegisteredModelEndpoint accepts the endpoint trimmed of surrounding
+	// whitespace and trailing slashes, so the config carries that spelling
+	// too: an idempotent retry that only respells the endpoint digests as
+	// the first send did (as the trimmed task above, ADR094 D4).
+	req.AgentConfig.ModelEndpoint = strings.TrimRight(strings.TrimSpace(req.AgentConfig.ModelEndpoint), "/")
 	if err := checkModelID("agentConfig.model", req.AgentConfig.Model); err != nil {
 		return err
 	}

@@ -179,6 +179,40 @@ func TestIdempotentCreateReorderedSkillsReplay(t *testing.T) {
 	}
 }
 
+// A retry that only respells the model endpoint's surrounding whitespace
+// or trailing slash is the same request: RegisteredModelEndpoint trims
+// both before accepting it, so it replays instead of conflicting on the
+// key (ADR094 D4: same normalized request, as #648 for the padded task).
+func TestIdempotentCreateRespeltModelEndpointReplay(t *testing.T) {
+	svc, st, _, _ := fixture()
+	req := createInput()
+	req.AgentConfig.ModelEndpoint = "  https://api.openai.com/v1/  "
+	req.IdempotencyKey = str("endpoint-respell")
+	first, err := svc.Create(caller("alice"), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.AgentConfig.ModelEndpoint = "https://api.openai.com/v1"
+	second, err := svc.Create(caller("alice"), req)
+	if err != nil {
+		t.Fatalf("respelt retry = %v, want replay of %s", err, first.ID)
+	}
+	if second.ID != first.ID || second.Created == nil || *second.Created {
+		t.Fatalf("respelt retry = %+v, want the first session with created=false", second)
+	}
+	if len(st.rows) != 1 {
+		t.Fatalf("respelt retry created a session: rows=%d", len(st.rows))
+	}
+	// A different endpoint is a different request under the same key.
+	req.AgentConfig.ModelEndpoint = "https://api.anthropic.com/v1"
+	if _, err := svc.Create(caller("alice"), req); !isCode(err, "AGENT_SESSION_IDEMPOTENCY_KEY_REUSED") {
+		t.Fatalf("different endpoint, same key = %v, want AGENT_SESSION_IDEMPOTENCY_KEY_REUSED", err)
+	}
+	if len(st.rows) != 1 {
+		t.Fatalf("a refused retry created a session: rows=%d", len(st.rows))
+	}
+}
+
 func TestIdempotencyKeyIsScopedToTheWorkspaceAndExpires(t *testing.T) {
 	svc, st, _, _ := fixture()
 	req := createInput()
