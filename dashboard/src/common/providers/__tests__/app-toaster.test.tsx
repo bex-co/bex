@@ -14,10 +14,14 @@ afterEach(async () => {
   });
 });
 
-// w4/158: sonner hands a toast only to Toasters subscribed when it is raised.
-// These pin the replay that shows an early toast raised before mount, and with
-// it the sonner behavior the replay relies on (a store that keeps the toast,
-// and an in-place create by id).
+/** Lets sonner's deferred delivery run. */
+const settle = () =>
+  act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  });
+
+// w4/158: an effect of the page can raise a toast before the Toaster has mounted.
+// sonner shows it once it has, since 2.0.8; these pin that it still does.
 describe("AppToaster", () => {
   it("names its landmark in the selected language (w21/017)", async () => {
     const { container, unmount } = render(<AppToaster />);
@@ -39,13 +43,33 @@ describe("AppToaster", () => {
     ).toBeNull();
   });
 
-  it("shows a toast raised before the Toaster mounted", async () => {
-    toast.error("Couldn't delete web", { id: "early" });
+  it.each(["error", "success", "warning", "info"] as const)(
+    "shows an early %s toast once, with its icon",
+    async (type) => {
+      function RaiseOnMount() {
+        useEffect(() => {
+          toast[type]("Raised on mount");
+        }, []);
+        return null;
+      }
+      toast[type]("Raised before mount");
 
-    render(<AppToaster />);
+      render(
+        <>
+          <RaiseOnMount />
+          <AppToaster />
+        </>,
+      );
+      await screen.findByText("Raised before mount");
+      await settle();
 
-    expect(await screen.findByText("Couldn't delete web")).toBeInTheDocument();
-  });
+      for (const words of ["Raised before mount", "Raised on mount"]) {
+        const shown = screen.getByText(words).closest("li");
+        expect(shown).toHaveAttribute("data-type", type);
+        expect(shown?.querySelector("[data-icon] svg")).not.toBeNull();
+      }
+    },
+  );
 
   it("shows an early toast once, even if it is raised again after mount", async () => {
     toast.error("Early and repeated", { id: "repeat" });
@@ -71,10 +95,7 @@ describe("AppToaster", () => {
     toast.dismiss("gone");
 
     render(<AppToaster />);
-    // Let the replay effect and sonner's deferred delivery run.
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 20));
-    });
+    await settle();
     expect(screen.queryByText("Dismissed early")).not.toBeInTheDocument();
   });
 });
