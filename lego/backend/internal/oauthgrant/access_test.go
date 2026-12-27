@@ -116,15 +116,20 @@ func (m memberships) SubjectWorkspaceIDs(_ context.Context, subject string) ([]s
 	return m.of[subject], m.err
 }
 
-// trail records every audit row, as a batch sink does.
-type trail struct{ rows []core.AuditEvent }
+// trail records every audit row, as a batch sink does, or none while err is set.
+type trail struct {
+	rows []core.AuditEvent
+	err  error
+}
 
-func (t *trail) Record(_ context.Context, ev core.AuditEvent) error {
-	t.rows = append(t.rows, ev)
-	return nil
+func (t *trail) Record(ctx context.Context, ev core.AuditEvent) error {
+	return t.RecordAll(ctx, []core.AuditEvent{ev})
 }
 
 func (t *trail) RecordAll(_ context.Context, evs []core.AuditEvent) error {
+	if t.err != nil {
+		return t.err
+	}
 	t.rows = append(t.rows, evs...)
 	return nil
 }
@@ -140,7 +145,7 @@ func (m *markerCalls) RevokeOAuthClients(ctx context.Context, subject string, cl
 	return errors.Join(m.err, ctx.Err())
 }
 
-func newAccess(srv *httptest.Server, audit core.AuditSink) *Access {
+func newAccess(srv *httptest.Server, audit core.AuditBatchSink) *Access {
 	return &Access{
 		HydraAdminURL: srv.URL,
 		Markers:       &markerCalls{},
@@ -239,6 +244,24 @@ func TestRecordGrantFailsClosedWhenHydraOrTheMembershipsCannotAnswer(t *testing.
 	access.Workspaces = memberships{err: errors.New("store down")}
 	if _, err := access.RecordGrant(context.Background(), "human-1", "dcr-claude", "consent-dcr-claude"); err == nil || len(rows.rows) != 0 {
 		t.Fatalf("store down: err %v, rows %+v", err, rows.rows)
+	}
+}
+
+// The error is what makes the dashboard report the approval again.
+func TestRecordGrantIsAnErrorUntilItsRowsLand(t *testing.T) {
+	rows := &trail{err: errors.New("db down")}
+	access := newAccess((&accessHydra{sessions: []map[string]any{
+		consentFixture("dcr-claude", "Claude Code", false, accessNow.Add(-time.Minute), "openid"),
+	}}).server(t), rows)
+	if recorded, err := access.RecordGrant(context.Background(), "human-1", "dcr-claude", "consent-dcr-claude"); recorded || !errors.Is(err, rows.err) {
+		t.Fatalf("RecordGrant = %v, %v with no row written; want the sink's error", recorded, err)
+	}
+	rows.err = nil
+	if recorded, err := access.RecordGrant(context.Background(), "human-1", "dcr-claude", "consent-dcr-claude"); !recorded || err != nil {
+		t.Fatalf("the repeated report = %v, %v; want recorded", recorded, err)
+	}
+	if len(rows.rows) != 2 {
+		t.Errorf("rows = %+v, want one per workspace over both tries", rows.rows)
 	}
 }
 
@@ -424,8 +447,8 @@ func TestRevocationsOfOneApprovalShareTheirRowIDs(t *testing.T) {
 	}
 }
 
-// Access has ended once Hydra answers: a caller that stops waiting then, or a
-// membership the store cannot list, does not undo it.
+// Access has ended once Hydra answers: a caller that stops waiting then, a
+// membership the store cannot list, or rows that do not land, does not undo it.
 func TestWhatFollowsHydrasRevocationDoesNotFailIt(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	hydra, rows := revocationHydra(), &trail{}
@@ -442,6 +465,11 @@ func TestWhatFollowsHydrasRevocationDoesNotFailIt(t *testing.T) {
 	access.Workspaces = memberships{err: errors.New("store down")}
 	if ended, err := access.Revoke(context.Background(), "human-1", "claude"); err != nil || len(ended) != 1 {
 		t.Errorf("Revoke = %v, %v without the memberships; want claude ended", ended, err)
+	}
+
+	access = newAccess(revocationHydra().server(t), &trail{err: errors.New("db down")})
+	if ended, err := access.Revoke(context.Background(), "human-1", "claude"); err != nil || len(ended) != 1 {
+		t.Errorf("Revoke = %v, %v without its rows; want claude ended", ended, err)
 	}
 }
 

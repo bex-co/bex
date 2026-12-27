@@ -91,8 +91,9 @@ type RefreshIdempotencyStore interface {
 // OAuthAccess carries out a member's own decisions about an OAuth client's
 // access and records them in the audit log (w4/m454). *oauthgrant.Access is the
 // production implementation. RecordGrant reports false when Hydra holds no
-// fresh grant for the pair to record. Revoke and RevokeAll end the access at
-// Hydra and answer the clients Hydra listed as having it.
+// fresh grant for the pair to record, and an error when it could not check for
+// one or its rows did not land. Revoke and RevokeAll end the access at Hydra and
+// answer the clients Hydra listed as having it.
 type OAuthAccess interface {
 	RecordGrant(ctx context.Context, subject, clientID, consentRequestID string) (bool, error)
 	Revoke(ctx context.Context, subject, clientID string) ([]string, error)
@@ -106,7 +107,8 @@ type SignOutRecorder interface {
 }
 
 // errOAuthAccessUnavailable answers the grant report when bex-api has no
-// Hydra admin URL or no control-plane store to check and record it with.
+// Hydra admin URL or no control-plane store to check and record it with, or one
+// of them failed. The dashboard then reports the grant again.
 var errOAuthAccessUnavailable = core.Unavailable("oauth access audit unavailable")
 
 // Service owns the three public Render compatibility endpoints and the

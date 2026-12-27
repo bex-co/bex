@@ -56,9 +56,11 @@ type WorkspaceLister interface {
 // under Connected agents as RevokeOAuthAccessEvent. A grant covers every
 // workspace the member belongs to, so each is recorded once in each of them,
 // with the member as the actor and the client as the target. Hydra is the
-// evidence of both: a row names only a client it listed for the member. Both
-// write fail-open: a consent or a revocation never fails because its audit row
-// did not land.
+// evidence of both: a row names only a client it listed for the member. An
+// approval whose rows did not land is an error, which the dashboard answers by
+// reporting it again; the consent itself never waits on the report. A
+// revocation writes fail-open: it never fails because its audit row did not
+// land.
 type Access struct {
 	// HydraAdminURL is Hydra's admin API (BEX_HYDRA_ADMIN_URL).
 	HydraAdminURL string
@@ -68,7 +70,7 @@ type Access struct {
 	// Markers is the shared marker a revocation advances.
 	Markers    Markers
 	Workspaces WorkspaceLister
-	Audit      core.AuditSink
+	Audit      core.AuditBatchSink
 	// Now is the clock of the window check and the revocation rows; nil means
 	// time.Now.
 	Now func() time.Time
@@ -92,9 +94,10 @@ func (a *Access) now() time.Time {
 // It reports false, and records nothing, when there is no such session or the
 // client is one of the platform's own (skip_consent: the bex CLI, the desktop
 // and mobile apps, the ops portals), whose sign-in is not an agent being given
-// access; true means Hydra vouched for the grant and its rows went to the
-// fail-open audit sink. The row ids derive from the consent's handled_at, so a
-// repeated report of the same consent records nothing more.
+// access; true means Hydra vouched for the grant and its rows are in the audit
+// log. Rows that did not land are an error, and the report can be repeated: the
+// row ids derive from the consent's handled_at, so a repeated report of the same
+// consent records nothing more.
 func (a *Access) RecordGrant(ctx context.Context, subject, clientID, consentRequestID string) (bool, error) {
 	sessions, err := a.hydra().consentSessions(ctx, subject)
 	if err != nil {
@@ -123,8 +126,10 @@ func (a *Access) RecordGrant(ctx context.Context, subject, clientID, consentRequ
 		ev.OAuthGrantScopes = consent.GrantScope
 		evs = append(evs, ev)
 	}
-	// The dashboard gives up on the report after 3 s; the rows still land.
-	core.RecordAuditEvents(context.WithoutCancel(ctx), a.Audit, evs...)
+	// The dashboard gives up on one attempt after 3 s; its rows still land.
+	if err := core.RecordAuditBatch(context.WithoutCancel(ctx), a.Audit, evs...); err != nil {
+		return false, err
+	}
 	return true, nil
 }
 

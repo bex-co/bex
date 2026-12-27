@@ -140,6 +140,9 @@ function mockUpstreams(opts: {
   grantStatus?: number;
   /** Simulates a network-level failure reaching the grant report. */
   grantUnreachable?: boolean;
+  /** The grant report's first answers, before grantStatus: a status, or "none"
+   * for an attempt that only its own deadline ends. */
+  grantAnswers?: (number | "none")[];
 }) {
   const calls: { url: string; init?: RequestInit }[] = [];
   vi.stubGlobal(
@@ -169,7 +172,16 @@ function mockUpstreams(opts: {
       }
       if (url.includes("/v1/oauth/grants")) {
         if (opts.grantUnreachable) throw new TypeError("fetch failed");
-        return new Response(null, { status: opts.grantStatus ?? 204 });
+        const answer = opts.grantAnswers?.shift() ?? opts.grantStatus ?? 204;
+        if (answer === "none") {
+          return new Promise<Response>((_, reject) => {
+            const signal = init?.signal;
+            signal?.addEventListener("abort", () =>
+              reject(signal.reason as Error),
+            );
+          });
+        }
+        return new Response(null, { status: answer });
       }
       if (url.includes("/auth/sessions/consent")) {
         return new Response(
@@ -1665,32 +1677,72 @@ describe("grant report (GrantOAuthAccessEvent, w4/m454)", () => {
     }
   });
 
-  it("gives up on a consent Hydra never lists", async () => {
-    vi.useFakeTimers();
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    try {
+  describe("when bex-api does not record it at once", () => {
+    let warn: ReturnType<typeof vi.spyOn>;
+    beforeEach(() => {
+      vi.useFakeTimers();
+      warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+      // On the fake clock, which the platform's own deadlines do not follow.
+      vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) => {
+        const deadline = new AbortController();
+        setTimeout(
+          () => deadline.abort(new DOMException("timed out", "TimeoutError")),
+          ms,
+        );
+        return deadline.signal;
+      });
+    });
+    afterEach(() => {
+      vi.restoreAllMocks();
+      vi.useRealTimers();
+    });
+
+    it.each<[string, (number | "none")[]]>([
+      ["an outage", [503, 204]],
+      ["a rate limit", [429, 204]],
+      ["an attempt with no answer", ["none", 204]],
+      ["each in turn", [404, "none", 503, 204]],
+    ])("repeats the report after %s", async (_, grantAnswers) => {
+      const sent = grantAnswers.length;
       const calls = mockUpstreams({
         lookupBody: consentRequest(),
-        grantStatus: 404,
+        grantAnswers,
+        grantStatus: 500,
       });
       await handleConsentDecision(decisionReq(approve));
       await vi.advanceTimersByTimeAsync(300_000);
-      expect(grantReports(calls)).toHaveLength(6);
-      expect(warn).toHaveBeenCalledOnce();
-    } finally {
-      warn.mockRestore();
-      vi.useRealTimers();
-    }
-  });
+      expect(grantReports(calls)).toHaveLength(sent);
+      expect(warn).not.toHaveBeenCalled();
+    });
 
-  it("never changes the redirect when the report fails", async () => {
-    for (const opts of [{ grantStatus: 503 }, { grantUnreachable: true }]) {
+    it.each([
+      ["a consent Hydra never lists", { grantStatus: 404 }],
+      ["an outage that lasts", { grantStatus: 503 }],
+      ["a bex-api out of reach", { grantUnreachable: true }],
+    ])("sends the member on and gives up on %s", async (_, opts) => {
       const calls = mockUpstreams({ lookupBody: consentRequest(), ...opts });
       const res = await handleConsentDecision(decisionReq(approve));
       expect(res.status).toBe(303);
       expect(res.headers.get("Location")).toBe("https://oauth.bex.co/continue");
       expect(grantReports(calls)).toHaveLength(1);
-    }
+      await vi.advanceTimersByTimeAsync(300_000);
+      expect(grantReports(calls)).toHaveLength(6);
+      expect(warn).toHaveBeenCalledOnce();
+    });
+
+    it.each([400, 401, 403])(
+      "does not repeat a report refused with %i",
+      async (grantStatus) => {
+        const calls = mockUpstreams({
+          lookupBody: consentRequest(),
+          grantStatus,
+        });
+        await handleConsentDecision(decisionReq(approve));
+        await vi.advanceTimersByTimeAsync(300_000);
+        expect(grantReports(calls)).toHaveLength(1);
+        expect(warn).toHaveBeenCalledOnce();
+      },
+    );
   });
 
   it("reports nothing for a remembered consent or a platform client", async () => {

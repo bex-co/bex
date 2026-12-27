@@ -28,6 +28,7 @@ import {
   hasGranularCapability,
 } from "@/common/lib/oauth-scopes";
 import { safeHttpHref } from "@/common/lib/external-url";
+import { sleep } from "@/common/lib/utils/time";
 import {
   emailVerificationPath,
   emailVerificationRequired,
@@ -925,9 +926,13 @@ async function acceptConsent(
  * sent. */
 const GRANT_REPORT_TIMEOUT_MS = 3_000;
 
-/** The waits between attempts: Hydra lists a consent only once the browser has
+/** The wait before each attempt: Hydra lists a consent only once the browser has
  * followed the redirect back to it, which this report does not wait for. */
-const GRANT_REPORT_RETRY_MS = [1_000, 2_000, 4_000, 8_000, 15_000];
+const GRANT_REPORT_WAITS_MS = [0, 1_000, 2_000, 4_000, 8_000, 15_000];
+
+/** The refusals a repeat would only get again: a report bex-api cannot read, and
+ * a caller it does not take one from. */
+const GRANT_REPORT_REFUSED = [400, 401, 403];
 
 /**
  * Report an accepted consent to bex-api (`POST /v1/oauth/grants`, w4/m454),
@@ -936,11 +941,13 @@ const GRANT_REPORT_RETRY_MS = [1_000, 2_000, 4_000, 8_000, 15_000];
  * reported: a remembered consent grants nothing new, and a platform client's
  * consent is a sign-in, not an agent being given access. bex-api checks both
  * against Hydra again, so the report is a hint, never the evidence: it names the
- * consent, and is repeated while bex-api answers that Hydra does not list it
- * yet (404). It forwards the member's cookie (bex-api accepts only a session)
- * and where they are (the rows' source_ip and user_agent, w9/m450), as an SSR
- * query does. Callers do not await it: the redirect never waits on the audit,
- * and a failed report is logged.
+ * consent, and is repeated until bex-api has recorded it (204) or refuses it. A
+ * 404 says that Hydra does not list the consent yet; any other failure, one
+ * without an answer included, may have recorded nothing, and a repeat of one
+ * that did adds no second row. It forwards the member's cookie (bex-api accepts
+ * only a session) and where they are (the rows' source_ip and user_agent,
+ * w9/m450), as an SSR query does. Callers do not await it: the redirect never
+ * waits on the audit, and a report that never gets its 204 is logged.
  */
 async function reportGrant(
   request: Request,
@@ -950,7 +957,7 @@ async function reportGrant(
   const consentRequestId = consent.consent_request_id;
   const cookie = request.headers.get("cookie");
   if (!clientId || !cookie || rememberedOrPlatform(consent)) return;
-  const attempt = async (): Promise<Response> => {
+  const attempt = async (): Promise<number> => {
     const res = await fetch(`${config.ssrApiBaseUrl}/v1/oauth/grants`, {
       method: "POST",
       headers: {
@@ -964,23 +971,21 @@ async function reportGrant(
     });
     // Release the connection: an unread undici body pins the socket until GC.
     await res.body?.cancel();
-    return res;
+    return res.status;
   };
-  try {
-    let res = await attempt();
-    for (const wait of GRANT_REPORT_RETRY_MS) {
-      if (res.status !== 404) break;
-      await new Promise((resolve) => setTimeout(resolve, wait));
-      res = await attempt();
+  let failure: unknown;
+  for (const wait of GRANT_REPORT_WAITS_MS) {
+    if (wait > 0) await sleep(wait);
+    try {
+      const status = await attempt();
+      if (status === 204) return;
+      failure = `answered ${status}`;
+      if (GRANT_REPORT_REFUSED.includes(status)) break;
+    } catch (err) {
+      failure = err;
     }
-    if (!res.ok) {
-      console.warn(
-        `consent: grant report for ${clientId} answered ${res.status}`,
-      );
-    }
-  } catch (err) {
-    console.warn(`consent: grant report for ${clientId} failed`, err);
   }
+  console.warn(`consent: grant report for ${clientId} failed:`, failure);
 }
 
 /** Hydra bounces the agent back to its redirect_uri with `error=access_denied`

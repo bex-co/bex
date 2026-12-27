@@ -2244,7 +2244,7 @@ func (b *Base) recordAudits(ctx context.Context, evs ...AuditEvent) {
 // RecordAuditEvents is RecordAuditEvent for rows that record one fact and must
 // land together: one RecordAll on a batch sink, one Record each otherwise,
 // bounded and fail-open the same way. An account-level fact told to each of its
-// member's workspaces (an OAuth grant, w4/m454) goes through it.
+// member's workspaces (an OAuth revocation, w4/m454) goes through it.
 func RecordAuditEvents(ctx context.Context, sink AuditSink, evs ...AuditEvent) {
 	if len(evs) == 0 {
 		return
@@ -2263,8 +2263,8 @@ func RecordAuditEvents(ctx context.Context, sink AuditSink, evs ...AuditEvent) {
 
 // RecordAuditBatch is RecordAuditEvents' batch path with the error returned
 // instead of logged, for a writer that retries a fact whose rows did not land
-// (a sign-in, w9/m452). It is as bounded as every other sink path, and fills
-// each row's origin from the request in ctx the same way.
+// (a sign-in, w9/m452; an OAuth grant, w4/m454). It is as bounded as every other
+// sink path, and fills each row's origin from the request in ctx the same way.
 func RecordAuditBatch(ctx context.Context, sink AuditBatchSink, evs ...AuditEvent) error {
 	if len(evs) == 0 {
 		return nil
