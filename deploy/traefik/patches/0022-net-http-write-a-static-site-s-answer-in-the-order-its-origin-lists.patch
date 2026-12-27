@@ -1,0 +1,365 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Tian Pan <puncsky@gmail.com>
+Date: Sat, 26 Dec 2026 23:24:43 -0800
+Subject: [PATCH 22/22] net/http: write a static site's answer in the order its
+ origin lists
+
+Render's static sites sit behind Cloudflare's cache, which writes their
+answers in orders of its own (bex w8-routine/537,
+docs/render-artifacts/edge-headers.md, vue, hugo, create-react-app and
+wc3v .onrender.com, 2026-12-27 07:04-07:18 UTC): a file's Cache-Control
+leads its fields, a fetched copy's Accept-Ranges after it and a stored
+copy's Age after it and its Accept-Ranges after the origin's fields, its
+cf-cache-status among them only where Cloudflare decodes a fetched copy
+for a client that does not take Brotli and the request is not an HTTP/2
+GET, and the gzip it writes itself last; the site's own answers, a route
+redirect, a bare 404 and the 200 to POST, end with cf-cache-status and
+Server, as its origin sends no Server of its own. Only bex's static
+server, which stands for Render's origin and for that cache, knows which
+answer is which, and every answer of its read as an app's.
+
+A Handler can now name, under the Header key "Edge Origin Order", the
+field in which the answer's origin lists the order of its fields,
+comma-separated, as bex's edge plugin does on a static site's route
+(httpcommon.EdgeOriginOrder). Both servers then write Date, Content-Type,
+the framing and Connection first, the origin's fields in that order, any
+other by name in lower case and CF-RAY last, each spelled as before, and
+never the field that lists them. An answer without the key keeps that
+field as any other, so no app can reorder its own answer.
+---
+ src/net/http/edgeorder.go                     |  8 ++-
+ src/net/http/edgeorder_test.go                | 59 ++++++++++++++++++-
+ src/net/http/internal/http2/edgeorder.go      |  9 ++-
+ src/net/http/internal/http2/edgeorder_test.go | 44 +++++++++++++-
+ src/net/http/internal/httpcommon/edgeorder.go | 50 +++++++++++++++-
+ 5 files changed, 155 insertions(+), 15 deletions(-)
+
+diff --git a/src/net/http/edgeorder.go b/src/net/http/edgeorder.go
+index 512ff851..8963d9bd 100644
+--- a/src/net/http/edgeorder.go
++++ b/src/net/http/edgeorder.go
+@@ -16,11 +16,13 @@ import (
+ // writeEdgeHeader writes an HTTP/1.x answer's header fields, h less exclude
+ // and the fields the server adds (extra), in the order Render's hosts write
+ // them (httpcommon.EdgeOrder, bex w8-routine/526), transcoded if Render's
+-// edge would decode its body.
++// edge would decode its body, or in the order its origin lists
++// (httpcommon.EdgeOriginOrder, w8-routine/537), less the field that lists it.
+ func writeEdgeHeader(bw *bufio.Writer, h Header, exclude map[string]bool, extra extraHeader, transcoded bool) {
++	origin, originKey := httpcommon.EdgeOriginOrder(h)
+ 	fields := make([]httpcommon.EdgeField, 0, len(h)+3)
+ 	for k, vv := range h {
+-		if !exclude[k] && httpguts.ValidHeaderFieldName(k) {
++		if !exclude[k] && k != originKey && httpguts.ValidHeaderFieldName(k) {
+ 			fields = append(fields, httpcommon.EdgeField{Key: k, Values: vv})
+ 		}
+ 	}
+@@ -44,7 +46,7 @@ func writeEdgeHeader(bw *bufio.Writer, h Header, exclude map[string]bool, extra
+ 			add(string(extraHeaderKeys[i]), v)
+ 		}
+ 	}
+-	for _, f := range httpcommon.EdgeOrder(fields, h[httpcommon.EdgeOrderKey], transcoded, false) {
++	for _, f := range httpcommon.EdgeOrder(fields, h[httpcommon.EdgeOrderKey], origin, transcoded, false) {
+ 		// As Header.WriteSubset writes a field line.
+ 		for _, v := range f.Values {
+ 			bw.WriteString(f.Key)
+diff --git a/src/net/http/edgeorder_test.go b/src/net/http/edgeorder_test.go
+index f0f5fe98..64d6ba4f 100644
+--- a/src/net/http/edgeorder_test.go
++++ b/src/net/http/edgeorder_test.go
+@@ -26,7 +26,11 @@ import (
+ // its fields under the key "Edge Order", which no field can have, reads
+ // them in that order. Every vary line reads its name in lower case, and the
+ // one Cloudflare adds to an answer the app encoded follows the app's fields
+-// when the app sent none (bex w8-routine/528).
++// when the app sent none (bex w8-routine/528). An answer whose origin lists
++// its order, in the field the Handler names under "Edge Origin Order", reads
++// Date, Content-Type, the framing and Connection, then the origin's fields in
++// that order, any other by name and CF-RAY last, with no line of the list
++// (bex w8-routine/537).
+ func TestEdgeWritesHeaderInCloudflaresOrder(t *testing.T) {
+ 	l := edgeReadListeners[0]
+ 	addr := edgeReadServer(t, l, HandlerFunc(func(w ResponseWriter, r *Request) {
+@@ -35,7 +39,7 @@ func TestEdgeWritesHeaderInCloudflaresOrder(t *testing.T) {
+ 		h.Set("Server", "cloudflare")
+ 		h.Set("Cf-Ray", "0123456789abcdef-FRA")
+ 		h.Set("Cf-Cache-Status", "DYNAMIC")
+-		if !strings.HasPrefix(r.URL.Path, "/own/") {
++		if !strings.HasPrefix(r.URL.Path, "/own/") && !strings.HasPrefix(r.URL.Path, "/static/") {
+ 			// An app's answer, as the edge passes it on.
+ 			h.Set("Rndr-Id", "0123abcd-4567-89ab")
+ 			h.Set("X-Render-Origin-Server", "uvicorn")
+@@ -91,6 +95,35 @@ func TestEdgeWritesHeaderInCloudflaresOrder(t *testing.T) {
+ 			h.Set("X-Extra", "1")
+ 			w.WriteHeader(StatusFound)
+ 			return
++		// A static site's answers, as its origin, bex's static server, lists
++		// the order Cloudflare's cache writes them in.
++		case "/static/file", "/static/unmarked", "/static/bad-list", "/static/absent":
++			h.Set("Rndr-Id", "0123abcd-4567-89ab")
++			h.Set("Content-Type", "text/css; charset=utf-8")
++			h.Set("Accept-Ranges", "bytes")
++			h.Set("Cache-Control", "public, max-age=0, s-maxage=300")
++			h.Set("Etag", `"0123"`)
++			h.Set("Vary", "Accept-Encoding")
++			h.Set("X-Content-Type-Options", "nosniff")
++			h.Set("X-Extra", "1")
++			h.Set("X-Bex-Edge-Order", "Content-Type, Cache-Control, Accept-Ranges, CF-RAY, Etag, Rndr-Id")
++			h.Add("X-Bex-Edge-Order", "server,vary,X-Content-Type-Options , Cf-Cache-Status")
++			switch r.URL.Path {
++			case "/static/file":
++				h["Edge Origin Order"] = []string{"x-bex-edge-order"}
++			case "/static/bad-list":
++				h["Edge Origin Order"] = []string{"X-Bex-Edge-Order"}
++				h["X-Bex-Edge-Order"] = []string{"Bad Name, X-A: 1\r\nX-Injected: 1, Cache-Control"}
++			case "/static/absent":
++				h["Edge Origin Order"] = []string{"X-Absent"}
++			}
++		case "/static/redirect":
++			h.Set("Rndr-Id", "0123abcd-4567-89ab")
++			h.Set("Vary", "Accept-Encoding")
++			h["Edge Origin Order"] = []string{"X-Bex-Edge-Order"}
++			h.Set("X-Bex-Edge-Order", "Location, Rndr-Id, Vary, Cf-Cache-Status, Server")
++			Redirect(w, r, "/index.html", StatusMovedPermanently)
++			return
+ 		}
+ 		io.WriteString(w, "{}")
+ 		if r.URL.Path == "/stream" {
+@@ -163,6 +196,25 @@ func TestEdgeWritesHeaderInCloudflaresOrder(t *testing.T) {
+ 			[]string{"Date", "Content-Type", "Content-Length", "Connection", "Vary", "Location", "cf-cache-status", "Server", "CF-RAY"}},
+ 		{"an order with names that are not field names", "GET /own/bad-order HTTP/1.1",
+ 			[]string{"Location", "CF-RAY", "cf-cache-status", "Connection", "Content-Length", "Date", "Server", "X-Extra"}},
++		// vue.onrender.com's /favicon.ico, fetched (captured 2026-12-27,
++		// bex w8-routine/537): the lead, then Cache-Control and
++		// Accept-Ranges, the origin's other fields and cf-cache-status, as
++		// the origin lists them; a field it does not list by name, and
++		// CF-RAY last wherever the list names it.
++		{"an order the origin lists", "GET /static/file HTTP/1.1",
++			[]string{"Date", "Content-Type", "Content-Length", "Connection", "Cache-Control", "Accept-Ranges", "Etag", "Rndr-Id", "Server", "vary", "X-Content-Type-Options", "cf-cache-status", "X-Extra", "CF-RAY"}},
++		// vue.onrender.com's route redirect: the site's own answer, with
++		// cf-cache-status and Server after its fields.
++		{"a site's own answer the origin lists", "GET /static/redirect HTTP/1.1",
++			[]string{"Date", "Content-Type", "Content-Length", "Connection", "Location", "Rndr-Id", "vary", "cf-cache-status", "Server", "CF-RAY"}},
++		{"an origin's list with names that are not field names", "GET /static/bad-list HTTP/1.1",
++			[]string{"Date", "Content-Type", "Content-Length", "Connection", "Cache-Control", "Accept-Ranges", "cf-cache-status", "Etag", "Rndr-Id", "Server", "vary", "X-Content-Type-Options", "X-Extra", "CF-RAY"}},
++		// With no mark, or one naming a field the answer lacks, the origin's
++		// list is a field like any other, and the answer reads as an app's.
++		{"an origin's list with no mark", "GET /static/unmarked HTTP/1.1",
++			[]string{"Date", "Content-Type", "Content-Length", "Connection", "Accept-Ranges", "Cache-Control", "cf-cache-status", "Etag", "Rndr-Id", "Server", "vary", "X-Bex-Edge-Order", "X-Bex-Edge-Order", "X-Content-Type-Options", "X-Extra", "CF-RAY"}},
++		{"a mark naming no field", "GET /static/absent HTTP/1.1",
++			[]string{"Date", "Content-Type", "Content-Length", "Connection", "Accept-Ranges", "Cache-Control", "cf-cache-status", "Etag", "Rndr-Id", "Server", "vary", "X-Bex-Edge-Order", "X-Bex-Edge-Order", "X-Content-Type-Options", "X-Extra", "CF-RAY"}},
+ 	} {
+ 		answer, _, _ := edgeReadAll(t, l, addr, edgeRequestLine(row.request, "Connection: close"), 10*time.Second)
+ 		_, header, names, _ := edgeAnswerParts(answer)
+@@ -173,7 +225,8 @@ func TestEdgeWritesHeaderInCloudflaresOrder(t *testing.T) {
+ 			t.Errorf("%s: %q: CF-RAY %q, cf-cache-status %q, Connection %q; want the Handler's values and close", row.what, row.request,
+ 				header["CF-RAY"], header["cf-cache-status"], header["Connection"])
+ 		}
+-		if strings.Contains(answer, "Injected") || strings.Contains(answer, "Edge Order") || strings.Contains(answer, "Edge Encoded") {
++		if strings.Contains(answer, "Injected") || strings.Contains(answer, "Edge Order") || strings.Contains(answer, "Edge Encoded") || strings.Contains(answer, "Edge Origin Order") ||
++			strings.Contains(answer, "X-Bex-Edge-Order") != slices.Contains(row.want, "X-Bex-Edge-Order") {
+ 			t.Errorf("%s: %q: %q; want no line of the Handler's order or mark", row.what, row.request, answer)
+ 		}
+ 		if strings.Contains(row.request, "/app-") {
+diff --git a/src/net/http/internal/http2/edgeorder.go b/src/net/http/internal/http2/edgeorder.go
+index 6592e20e..63379043 100644
+--- a/src/net/http/internal/http2/edgeorder.go
++++ b/src/net/http/internal/http2/edgeorder.go
+@@ -19,11 +19,14 @@ import (
+ // last, as encodeHeaders encodes each field. Render's edge writes the
+ // cf-cache-status of a GET's answer it decodes after the origin's fields
+ // over HTTP/2, where over HTTP/1.1 it sits among them, as it does for every
+-// other method's.
++// other method's. An answer whose origin lists its order
++// (httpcommon.EdgeOriginOrder) gets it, as over HTTP/1.1, less the field
++// that lists it (bex w8-routine/537).
+ func encodeEdgeHeaders(enc *hpack.Encoder, w *writeResHeaders) {
++	origin, originKey := httpcommon.EdgeOriginOrder(w.h)
+ 	fields := make([]httpcommon.EdgeField, 0, len(w.h)+3)
+ 	for k, vv := range w.h {
+-		if httpguts.ValidHeaderFieldName(k) {
++		if k != originKey && httpguts.ValidHeaderFieldName(k) {
+ 			fields = append(fields, httpcommon.EdgeField{Key: k, Values: vv})
+ 		}
+ 	}
+@@ -35,7 +38,7 @@ func encodeEdgeHeaders(enc *hpack.Encoder, w *writeResHeaders) {
+ 	add("Date", w.date)
+ 	add("Content-Type", w.contentType)
+ 	add("Content-Length", w.contentLength)
+-	for _, f := range httpcommon.EdgeOrder(fields, w.h[httpcommon.EdgeOrderKey], w.edgeTranscoded, w.edgeGET) {
++	for _, f := range httpcommon.EdgeOrder(fields, w.h[httpcommon.EdgeOrderKey], origin, w.edgeTranscoded, w.edgeGET) {
+ 		k, _ := httpcommon.LowerHeader(f.Key)
+ 		isTE := k == "transfer-encoding"
+ 		for _, v := range f.Values {
+diff --git a/src/net/http/internal/http2/edgeorder_test.go b/src/net/http/internal/http2/edgeorder_test.go
+index 83e076c8..4183eee4 100644
+--- a/src/net/http/internal/http2/edgeorder_test.go
++++ b/src/net/http/internal/http2/edgeorder_test.go
+@@ -29,7 +29,9 @@ import (
+ // the origin's fields, as over HTTP/1.1. An answer of Cloudflare's own ends
+ // with cf-cache-status, server and cf-ray, and one whose Handler lists its
+ // fields under the key "Edge Order" reads them in that order, as over
+-// HTTP/1.1, with no connection.
++// HTTP/1.1, with no connection. So does one whose origin lists its order, in
++// the field the Handler names under "Edge Origin Order", with no line of the
++// list (bex w8-routine/537).
+ func TestServerWritesHeaderInRenderOrder(t *testing.T) {
+ 	synctest.Test(t, testServerWritesHeaderInRenderOrder)
+ }
+@@ -40,7 +42,7 @@ func testServerWritesHeaderInRenderOrder(t *testing.T) {
+ 		h.Set("Server", "cloudflare")
+ 		h.Set("Cf-Ray", "0123456789abcdef-FRA")
+ 		h.Set("Cf-Cache-Status", "DYNAMIC")
+-		if !strings.HasPrefix(r.URL.Path, "/own/") {
++		if !strings.HasPrefix(r.URL.Path, "/own/") && !strings.HasPrefix(r.URL.Path, "/static/") {
+ 			// An app's answer, as the edge passes it on.
+ 			h.Set("Rndr-Id", "0123abcd-4567-89ab")
+ 			h.Set("X-Render-Origin-Server", "uvicorn")
+@@ -93,6 +95,29 @@ func testServerWritesHeaderInRenderOrder(t *testing.T) {
+ 			h.Set("X-Extra", "1")
+ 			w.WriteHeader(http.StatusFound)
+ 			return
++		// A static site's answers, as its origin, bex's static server,
++		// lists the order Cloudflare's cache writes them in.
++		case "/static/file", "/static/unmarked":
++			h.Set("Rndr-Id", "0123abcd-4567-89ab")
++			h.Set("Content-Type", "text/css; charset=utf-8")
++			h.Set("Cache-Control", "public, max-age=0, s-maxage=300")
++			h.Set("Age", "2")
++			h.Set("Etag", `"0123"`)
++			h.Set("Vary", "Accept-Encoding")
++			h.Set("X-Content-Type-Options", "nosniff")
++			h.Set("X-Bex-Edge-Order", "Cache-Control, Age, CF-RAY, Etag, Rndr-Id, Server, Vary, X-Content-Type-Options, Cf-Cache-Status")
++			if r.URL.Path == "/static/file" {
++				h["Edge Origin Order"] = []string{"X-Bex-Edge-Order"}
++			}
++		case "/static/redirect":
++			h.Set("Rndr-Id", "0123abcd-4567-89ab")
++			h.Set("Content-Type", "text/html; charset=utf-8")
++			h.Set("Location", "/index.html")
++			h.Set("Vary", "Accept-Encoding")
++			h["Edge Origin Order"] = []string{"X-Bex-Edge-Order"}
++			h.Set("X-Bex-Edge-Order", "Location, Rndr-Id, Vary, Cf-Cache-Status, Server")
++			w.WriteHeader(http.StatusMovedPermanently)
++			return
+ 		}
+ 		if r.Method == "HEAD" {
+ 			return
+@@ -160,6 +185,18 @@ func testServerWritesHeaderInRenderOrder(t *testing.T) {
+ 			[]string{":status", "server", "date", "content-type", "content-length", "cf-ray"}},
+ 		{"an order with names that are not field names", "GET", "/own/bad-order", "",
+ 			[]string{":status", "location", "cf-ray", "cf-cache-status", "content-length", "date", "server", "x-extra"}},
++		// create-react-app.onrender.com's stylesheet, stored (captured with
++		// curl --http2 2026-12-27, bex w8-routine/537): cache-control and
++		// age lead the origin's fields and cf-cache-status follows them,
++		// as the origin lists them, and cf-ray ends the answer wherever the
++		// list names it.
++		{"an order the origin lists", "GET", "/static/file", "",
++			[]string{":status", "date", "content-type", "content-length", "cache-control", "age", "etag", "rndr-id", "server", "vary", "x-content-type-options", "cf-cache-status", "cf-ray"}},
++		{"a site's own answer the origin lists", "GET", "/static/redirect", "",
++			[]string{":status", "date", "content-type", "content-length", "location", "rndr-id", "vary", "cf-cache-status", "server", "cf-ray"}},
++		// With no mark the origin's list is a field like any other.
++		{"an origin's list with no mark", "GET", "/static/unmarked", "",
++			[]string{":status", "date", "content-type", "content-length", "age", "cache-control", "etag", "rndr-id", "server", "vary", "x-bex-edge-order", "x-content-type-options", "cf-cache-status", "cf-ray"}},
+ 	} {
+ 		id := uint32(2*i + 1)
+ 		header := []string{":method", row.method, ":path", row.path}
+@@ -199,7 +236,8 @@ func testServerWritesHeaderInRenderOrder(t *testing.T) {
+ 		if values["cf-ray"] != "0123456789abcdef-FRA" || values["server"] != "cloudflare" {
+ 			t.Errorf("%s: cf-ray %q, server %q; want the Handler's values", row.what, values["cf-ray"], values["server"])
+ 		}
+-		if _, ok := values["edge encoded"]; ok || slices.ContainsFunc(names, func(n string) bool { return strings.Contains(n, "injected") || strings.Contains(n, " ") }) {
++		if _, ok := values["edge encoded"]; ok || slices.ContainsFunc(names, func(n string) bool { return strings.Contains(n, "injected") || strings.Contains(n, " ") }) ||
++			slices.Contains(names, "x-bex-edge-order") != slices.Contains(row.want, "x-bex-edge-order") {
+ 			t.Errorf("%s: %q; want no field of the Handler's order or mark", row.what, names)
+ 		}
+ 	}
+diff --git a/src/net/http/internal/httpcommon/edgeorder.go b/src/net/http/internal/httpcommon/edgeorder.go
+index 0c872913..9ea9f177 100644
+--- a/src/net/http/internal/httpcommon/edgeorder.go
++++ b/src/net/http/internal/httpcommon/edgeorder.go
+@@ -40,6 +40,38 @@ const EdgeOwnVaryKey = "vary"
+ // it on (bex w8-routine/528).
+ const EdgeEncodedKey = "Edge Encoded"
+ 
++// EdgeOriginOrderKey is the Header key under which a Handler names the field
++// in which an answer's origin lists the order of its fields, as bex's edge
++// plugin does on a static site's route (bex w8-routine/537). That origin,
++// bex's static server, stands for Render's and for the Cloudflare cache in
++// front of it, and only it knows how that cache writes each of its answers:
++// a file's Cache-Control first, a stored copy's Age after it and its
++// Accept-Ranges after the origin's fields, the site's own answers with
++// cf-cache-status and Server last. Like EdgeOrderKey the key holds a space,
++// so no client or app can send it. The field it names is never sent on, and
++// an answer without the key keeps that field as any other.
++const EdgeOriginOrderKey = "Edge Origin Order"
++
++// EdgeOriginOrder returns the field names, in order, that the origin of an
++// answer h lists in the field h names under EdgeOriginOrderKey, comma
++// separated, and that field's key, which is never written; nil and "" when
++// h names none.
++func EdgeOriginOrder(h map[string][]string) (order []string, key string) {
++	named := h[EdgeOriginOrderKey]
++	if len(named) == 0 || !httpguts.ValidHeaderFieldName(named[0]) {
++		return nil, ""
++	}
++	key = textproto.CanonicalMIMEHeaderKey(named[0])
++	for _, v := range h[key] {
++		for name := range strings.SplitSeq(v, ",") {
++			if name = textproto.TrimString(name); httpguts.ValidHeaderFieldName(name) {
++				order = append(order, name)
++			}
++		}
++	}
++	return order, key
++}
++
+ // An EdgeField is a header field of an answer: its key, or the name to write
+ // it under, and its values.
+ type EdgeField struct {
+@@ -71,6 +103,7 @@ var (
+ 	edgeLastTranscodedLate = []string{"Cf-Cache-Status", EdgeOwnVaryKey, "Content-Encoding", "Cf-Ray"}
+ 	edgeLastPassedOn       = []string{EdgeOwnVaryKey, "Cf-Cache-Status", "Cf-Ray"}
+ 	edgeLastFields         = []string{"Cf-Cache-Status", "Server", "Cf-Ray"}
++	edgeLastOrigin         = []string{"Cf-Ray"}
+ )
+ 
+ // EdgeOrder returns fields, an answer's header fields by key, those the
+@@ -79,8 +112,12 @@ var (
+ // reorders fields.
+ //
+ // An answer whose Handler lists its fields under EdgeOrderKey (order) gets
+-// them in that order and spelling, then any other field. Every other answer
+-// gets the order Cloudflare gives one it passes on: the fields of edgeLead,
++// them in that order and spelling, then any other field. One whose origin
++// lists its order (origin, EdgeOriginOrder) gets the fields of edgeLead,
++// then the origin's in that order, then any other by name in lower case,
++// and CF-RAY last, each spelled as edgeSpelling spells it (bex
++// w8-routine/537). Every other answer gets the order Cloudflare gives one it
++// passes on: the fields of edgeLead,
+ // then the origin's in the order Render's proxy, a Go server, sends them, by
+ // name in lower case, and last Cloudflare's own. An answer through Render's
+ // proxy, which carries a Rndr-Id, names its Server among the origin's;
+@@ -91,7 +128,7 @@ var (
+ // Cloudflare adds of its own to an answer the app encoded (EdgeOwnVaryKey)
+ // follows them too. Any other answer, Cloudflare's or Render's own, ends with
+ // cf-cache-status and Server. CF-RAY ends every one.
+-func EdgeOrder(fields []EdgeField, order []string, transcoded, lateStatus bool) []EdgeField {
++func EdgeOrder(fields []EdgeField, order, origin []string, transcoded, lateStatus bool) []EdgeField {
+ 	// The rest go by name in lower case, as Render's proxy sends them.
+ 	slices.SortFunc(fields, func(a, b EdgeField) int {
+ 		return cmp.Or(edgeCompareFold(a.Key, b.Key), strings.Compare(a.Key, b.Key))
+@@ -127,6 +164,13 @@ func EdgeOrder(fields []EdgeField, order []string, transcoded, lateStatus bool)
+ 		passedOn := slices.ContainsFunc(fields, func(f EdgeField) bool { return f.Key == "Rndr-Id" })
+ 		keys := edgeLastFields
+ 		switch {
++		case len(origin) > 0:
++			for _, name := range origin {
++				if key := textproto.CanonicalMIMEHeaderKey(name); key != "Cf-Ray" {
++					add(cmp.Or(edgeSpelling[key], key), take(key))
++				}
++			}
++			keys = edgeLastOrigin
+ 		case passedOn && transcoded && lateStatus:
+ 			keys = edgeLastTranscodedLate
+ 		case passedOn && transcoded:

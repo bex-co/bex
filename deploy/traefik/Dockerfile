@@ -165,6 +165,17 @@
 # Cloudflare's own in the order it reads over HTTP/1.1. Patch 0016's order
 # moves to httpcommon, where both servers read it (w8-routine/536).
 #
+# patches/0022-net-http-write-a-static-site-s-answer-in-the-order-its-origin-lists.patch
+# writes an answer whose Handler names, under the key "Edge Origin Order",
+# the field in which its origin lists the order of its fields in that
+# order, over HTTP/1.x and HTTP/2: Date, Content-Type, the framing and
+# Connection first, the origin's fields as it lists them, any other by name
+# and CF-RAY last, never the listing field. The edge plugin names it on a
+# static site's route, whose origin, bex's static server, knows how
+# Cloudflare's cache writes each of its answers: a file's Cache-Control
+# first, the site's own answers with cf-cache-status and Server last
+# (w8-routine/537).
+#
 # traefik-patches/ holds bex's patches to Traefik's own source, for an answer
 # Traefik's handlers write, not Go's server:
 #
