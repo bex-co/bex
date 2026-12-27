@@ -107,9 +107,9 @@ refuses $host "the policy's refusedPods is not a literal of quoted strings" "$(v
 refuses client-side-applied-objects-fit-annotation "ConfigMap monitoring/prometheus-alerting-rules is" \
   'del(select(.kind == "ConfigMap" and .metadata.name == "prometheus-alerting-rules") | .metadata.annotations)' prod-apps
 tier=edge-cache-tier-boundary
-# tier_edit EDIT: the yq edit that changes the tier policy's spec so.
-tier_edit() {
-  printf '(select(.kind == "CiliumClusterwideNetworkPolicy" and .metadata.name == "edge-cache-tier-boundary") | .spec) |= (%s)' "$1"
+# ccnp_edit NAME EDIT: the yq edit that changes CiliumClusterwideNetworkPolicy NAME's spec so.
+ccnp_edit() {
+  printf '(select(.kind == "CiliumClusterwideNetworkPolicy" and .metadata.name == "%s") | .spec) |= (%s)' "$1" "$2"
 }
 for edit in \
   '.enableDefaultDeny.ingress = true' \
@@ -125,9 +125,36 @@ for edit in \
   '.egressDeny[0].toPorts = [{"ports": [{"port": "80", "protocol": "TCP"}]}]' \
   'del(.egressDeny)' \
   '.egress = [{"toEntities": ["world"]}]'; do
-  refuses $tier "edge-cache-tier-boundary must deny" "$(tier_edit "$edit")" prod-apps
+  refuses $tier "edge-cache-tier-boundary must deny" "$(ccnp_edit $tier "$edit")" prod-apps
 done
 refuses $tier "no such policy" 'select(.metadata.name != "edge-cache-tier-boundary")' prod-apps
+ports=control-plane-ports-refuse-edge-monitoring
+for edit in \
+  'del(.ingressDeny[0].fromEndpoints[0])' \
+  'del(.ingressDeny[0].fromEndpoints[2])' \
+  '.ingressDeny[0].fromEndpoints[1].matchExpressions[1].values += ["grafana"]' \
+  '.ingressDeny[0].fromEndpoints = [{"matchExpressions": [{"key": "k8s:io.kubernetes.pod.namespace", "operator": "NotIn", "values": ["bex-system"]}]}]' \
+  '.ingressDeny[0].toPorts[0].ports[0].port = "8090"' \
+  '.enableDefaultDeny.ingress = true' \
+  '.endpointSelector.matchLabels."k8s:io.cilium.k8s.policy.serviceaccount" = "bex-api"' \
+  'del(.ingressDeny)'; do
+  refuses $ports "bex-api-internal-ingress must deny" "$(ccnp_edit bex-api-internal-ingress "$edit")" prod-apps
+done
+for edit in \
+  'del(.ingressDeny[1])' \
+  'del(.ingressDeny[0].fromEndpoints[0])' \
+  '.ingressDeny[0].fromEndpoints[1].matchExpressions[1].values += ["loki"]' \
+  '.ingressDeny[1].fromEndpoints[1] = {"matchExpressions": [{"key": "k8s:io.kubernetes.pod.namespace", "operator": "In", "values": ["monitoring"]}, {"key": "k8s:app.kubernetes.io/name", "operator": "NotIn", "values": ["grafana"]}]}' \
+  '.ingressDeny += [{"fromEntities": ["host", "remote-node"], "toPorts": [{"ports": [{"port": "8000", "protocol": "TCP"}]}]}]' \
+  '.endpointSelector.matchLabels."k8s:cnpg.io/cluster" = "auth-db"'; do
+  refuses $ports "bex-db-ingress must deny" "$(ccnp_edit bex-db-ingress "$edit")" prod-apps
+done
+refuses $ports "no such policy" 'select(.metadata.name != "bex-api-internal-ingress")' prod-apps
+refuses $ports "no such policy" 'select(.metadata.name != "bex-db-ingress")' prod-apps
+probe_job='select(.kind == "CronJob" and .metadata.name == "analytics-datasource-probe")'
+refuses $ports "must carry app.kubernetes.io/name: analytics-datasource-probe" "del($probe_job | .spec.jobTemplate.spec.template.metadata)" prod-apps
+refuses $ports "must carry app.kubernetes.io/name: analytics-datasource-probe" \
+  "($probe_job | .spec.jobTemplate.spec.template.metadata.labels.\"app.kubernetes.io/name\") = \"probe\"" prod-apps
 
 while read -r check; do
   [[ "$tested" == *" $check "* ]] || fail "$check has no manifest it must refuse; add one here"

@@ -2,7 +2,9 @@
 # Secrets and sslmode=require, so a wrong password, lost grant or broken path
 # fails here instead of only when someone opens a dashboard
 # (AnalyticsDatasourceProbeStale). No Kubernetes API access. Production-only,
-# like the sealed reader Secrets it mounts.
+# like the sealed reader Secrets it mounts. Its pod label is what lets it past
+# bex-db-ingress's :5432 deny (base network-policies.yaml): renaming it
+# refuses the probe.
 apiVersion: batch/v1
 kind: CronJob
 metadata:
@@ -18,6 +20,9 @@ spec:
       backoffLimit: 0
       activeDeadlineSeconds: 120
       template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: analytics-datasource-probe
         spec:
           restartPolicy: Never
           automountServiceAccountToken: false

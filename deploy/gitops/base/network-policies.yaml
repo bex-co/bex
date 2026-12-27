@@ -221,9 +221,12 @@ spec:
 
 ---
 # bex-system: operator + bex-api
-# Allowed: bex-system itself (internal), traefik (HTTP to bex-api :8090),
-#   and monitoring (Prometheus scrape of bex-api metrics). The narrower policy
-#   below admits CNPG control traffic only to bex-db pods.
+# Allowed: bex-system itself (internal), and the traefik and monitoring
+#   namespaces on every port of every pod selected here. The narrower policy
+#   below admits CNPG control traffic only to bex-db pods. Cilium denies take
+#   back the ports neither namespace needs: bex-api :8091 and bex-db :5432 and
+#   :8000 (the two policies right after this one), bex-api :8095 and the
+#   ssh-gateway's internal ports (tenant-node-egress.yaml).
 # Blocked: tenant pods in the apps namespace.
 # Every bex-system pod but the listener reader (w6/m530) and the image-pull
 # proxy (w4/m717): both have tighter ingress policies of their own (listener-reader
@@ -256,6 +259,98 @@ spec:
         - namespaceSelector:
             matchLabels:
               kubernetes.io/metadata.name: monitoring
+
+---
+# bex-api's control-plane port (:8091, the container port `internal`) answers
+# bex-system and the callers its allow-*-to-cp-api policies below name. Of the
+# traefik and monitoring namespaces deny-tenant-ingress admits, only the
+# Prometheus server calls it, to scrape /metrics (prometheus.yaml's bex-api
+# job); Traefik routes to :8090 alone. A deny overrides every allow, so each
+# names traefik or monitoring and the identity left out, never "namespace NotIn
+# bex-system", which would also refuse the dashboard, Kratos, opensandbox-server
+# and the ssh-gateway. enableDefaultDeny.ingress is false: this policy only
+# subtracts. scripts/gitops-checks/control-plane-ports-refuse-edge-monitoring.sh
+# pins it.
+apiVersion: cilium.io/v2
+kind: CiliumClusterwideNetworkPolicy
+metadata:
+  name: bex-api-internal-ingress
+spec:
+  endpointSelector:
+    matchLabels:
+      k8s:io.kubernetes.pod.namespace: bex-system
+      k8s:app.kubernetes.io/name: bex-api
+  enableDefaultDeny:
+    ingress: false
+  ingressDeny:
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: traefik
+        - matchExpressions:
+            - key: k8s:io.kubernetes.pod.namespace
+              operator: In
+              values: [monitoring]
+            - key: k8s:app.kubernetes.io/name
+              operator: NotIn
+              values: [prometheus]
+        - matchExpressions:
+            - key: k8s:io.kubernetes.pod.namespace
+              operator: In
+              values: [monitoring]
+            - key: k8s:app.kubernetes.io/component
+              operator: NotIn
+              values: [server]
+      toPorts:
+        - ports:
+            - port: "8091"
+              protocol: TCP
+
+---
+# bex-db's Postgres (:5432) and instance manager (:8000), from the traefik and
+# monitoring namespaces deny-tenant-ingress admits. Grafana's two analytics
+# datasources and the analytics-datasource-probe CronJob (prod overlay) connect
+# to :5432 as the read-only analytics roles; nothing else there does. :8000 has
+# no caller in either: CNPG's operator reaches it from cnpg-system and the
+# kubelet's probes from the node, and neither the host nor remote-node entity
+# is denied here, or bex-db would fail its probes. The Prometheus scrape of
+# :9187 is untouched. enableDefaultDeny.ingress is false: this policy only
+# subtracts. scripts/gitops-checks/control-plane-ports-refuse-edge-monitoring.sh
+# pins it.
+apiVersion: cilium.io/v2
+kind: CiliumClusterwideNetworkPolicy
+metadata:
+  name: bex-db-ingress
+spec:
+  endpointSelector:
+    matchLabels:
+      k8s:io.kubernetes.pod.namespace: bex-system
+      k8s:cnpg.io/cluster: bex-db
+  enableDefaultDeny:
+    ingress: false
+  ingressDeny:
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: traefik
+        - matchExpressions:
+            - key: k8s:io.kubernetes.pod.namespace
+              operator: In
+              values: [monitoring]
+            - key: k8s:app.kubernetes.io/name
+              operator: NotIn
+              values: [grafana, analytics-datasource-probe]
+      toPorts:
+        - ports:
+            - port: "5432"
+              protocol: TCP
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: traefik
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: monitoring
+      toPorts:
+        - ports:
+            - port: "8000"
+              protocol: TCP
 
 ---
 # CNPG's operator talks to each instance manager on TCP 8000 to observe status
