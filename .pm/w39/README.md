@@ -20,3 +20,4 @@
 - [x] [002](done/002.md) — Two settings differ from Render's by name or by absence: a webhook's "Destination URL", and a workspace email ← w39/m4/t005 (2026-12-22)
 - [x] [003](done/003.md) — Search remembers the last ten results you opened, and `?search=` opens it (~55m; after w39/m8) ← `/pm-brainstorm one aspect of render parity for w39` (2026-12-24, item 4; verified at `b18ecc03c1`)
 - [x] [004](done/004.md) — `[` collapses the sidebar, and it stays collapsed (~50m) ← `/pm-brainstorm one aspect of render parity for w39` (2026-12-24, item 5; verified at `b18ecc03c1`)
+- [ ] [005](005.md) — A changed search query can leave the results scrolled past their first, selected row (~25m) ← w39/m7's production walk (2026-12-27)
