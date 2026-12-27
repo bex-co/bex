@@ -8573,7 +8573,7 @@ dashboards:
                "defaults": {
                  "unit": "percentunit",
                  "min": 0,
-                 "custom": { "thresholdsStyle": { "mode": "line" } },
+                 "custom": { "axisSoftMax": 1.2, "thresholdsStyle": { "mode": "line" } },
                  "thresholds": {
                    "mode": "absolute",
                    "steps": [
