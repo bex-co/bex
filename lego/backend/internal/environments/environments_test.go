@@ -17,6 +17,7 @@ limitations under the License.
 package environments
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -104,8 +105,15 @@ func (f *fakeStore) ListEnvironments(_ context.Context, projectID string) ([]sto
 			out = append(out, e)
 		}
 	}
-	slices.SortFunc(out, func(a, b store.Environment) int { return a.CreatedAt.Compare(b.CreatedAt) })
+	slices.SortFunc(out, byCreation)
 	return out, nil
+}
+
+// byCreation is PGStore's environment order, created_at then id: two
+// environments a test creates in one clock tick otherwise come back in map
+// order.
+func byCreation(a, b store.Environment) int {
+	return cmp.Or(a.CreatedAt.Compare(b.CreatedAt), cmp.Compare(a.ID, b.ID))
 }
 
 func (f *fakeStore) ListWorkspaceEnvironments(_ context.Context, tenantID string) ([]store.Environment, error) {
@@ -119,7 +127,7 @@ func (f *fakeStore) ListWorkspaceEnvironments(_ context.Context, tenantID string
 	}
 	// Creation order, like PGStore and ListEnvironments above: a page walks
 	// the list's own order since #463, so map order would make it random.
-	slices.SortFunc(out, func(a, b store.Environment) int { return a.CreatedAt.Compare(b.CreatedAt) })
+	slices.SortFunc(out, byCreation)
 	return out, nil
 }
 
