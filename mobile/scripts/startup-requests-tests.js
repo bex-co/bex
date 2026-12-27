@@ -575,6 +575,21 @@ const settle = () =>
       await new Promise((resolve) => setImmediate(resolve));
   });
 
+/**
+ * A closed app is a process that ended, so its timers go with it. Left running,
+ * the time limit of a request it still waited for passes 20 seconds later, on a
+ * busy machine in the middle of another test, and drops that test's token.
+ */
+const timers = new Set();
+for (const name of ["setTimeout", "setInterval"]) {
+  const start = globalThis[name];
+  globalThis[name] = (...args) => {
+    const timer = start(...args);
+    timers.add(timer);
+    return timer;
+  };
+}
+
 /** Starts the app as a new process: only what is stored survives. */
 async function launch() {
   const source = path.resolve(__dirname, "../src") + path.sep;
@@ -677,6 +692,8 @@ async function launch() {
     close: async () => {
       await React.act(async () => root.unmount());
       apolloClient.stop();
+      for (const timer of timers) clearTimeout(timer);
+      timers.clear();
     },
   };
 }
