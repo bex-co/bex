@@ -9865,7 +9865,7 @@ func (r *AppReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		Owns(&batchv1.CronJob{}, crbuilder.WithPredicates(predicate.ResourceVersionChangedPredicate{})).
 		WithOptions(crcontroller.Options{MaxConcurrentReconciles: workers}).
 		Named("app").
-		Complete(r)
+		Complete(requeueConflicts(r))
 }
 
 func appPodRequests(_ context.Context, object client.Object) []reconcile.Request {

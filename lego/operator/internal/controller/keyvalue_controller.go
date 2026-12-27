@@ -1674,7 +1674,7 @@ func (r *KeyValueReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		// Ready KeyValue re-reconciles every childHealthRequeue — so drift heals
 		// within ~30s uniformly instead of instantly in one namespace only.
 		Named("keyvalue").
-		Complete(r)
+		Complete(requeueConflicts(r))
 }
 
 func keyValuePVCRequests(_ context.Context, object client.Object) []reconcile.Request {

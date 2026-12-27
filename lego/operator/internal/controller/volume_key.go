@@ -332,5 +332,5 @@ func (r *DatastoreVolumeKeyReconciler) SetupWithManager(mgr ctrl.Manager) error 
 	return ctrl.NewControllerManagedBy(mgr).
 		For(&corev1.PersistentVolumeClaim{}, builder.WithPredicates(predicate.NewPredicateFuncs(r.encrypts))).
 		Named("datastorevolumekey").
-		Complete(r)
+		Complete(requeueConflicts(r))
 }

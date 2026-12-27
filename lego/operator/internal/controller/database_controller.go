@@ -2899,7 +2899,7 @@ func (r *DatabaseReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		// private host's EndpointSlice at once (w6/m1095).
 		Watches(&corev1.Pod{}, handler.EnqueueRequestsFromMapFunc(poolerPodDatabase), builder.WithPredicates(poolerPodChanged())).
 		Named("database").
-		Complete(r)
+		Complete(requeueConflicts(r))
 }
 
 // handleDBDeletion runs the finalizer teardown for a Database being deleted:

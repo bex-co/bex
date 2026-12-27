@@ -48,7 +48,7 @@ func (r *AppReconciler) setupSavedConfigurationStatus(mgr ctrl.Manager) error {
 	return ctrl.NewControllerManagedBy(mgr).
 		Named("app-config-status").
 		For(&appv1alpha1.App{}, builder.WithPredicates(savedConfigurationPredicate{})).
-		Complete(reconcile.Func(r.reconcileSavedConfigurationStatus))
+		Complete(requeueConflicts(reconcile.Func(r.reconcileSavedConfigurationStatus)))
 }
 
 type savedConfigurationPredicate struct{ predicate.Funcs }

@@ -142,5 +142,5 @@ func (r *SNIProxyRolloutReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		Watches(&corev1.Pod{},
 			handler.EnqueueRequestForOwner(mgr.GetScheme(), mgr.GetRESTMapper(), &appsv1.DaemonSet{}, handler.OnlyControllerOwner()),
 			builder.WithPredicates(pods)).
-		Complete(r)
+		Complete(requeueConflicts(r))
 }

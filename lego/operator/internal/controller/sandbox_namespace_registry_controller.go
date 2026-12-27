@@ -108,5 +108,5 @@ func (r *SandboxNamespaceRegistryReconciler) SetupWithManager(mgr ctrl.Manager) 
 	return ctrl.NewControllerManagedBy(mgr).
 		For(&corev1.Namespace{}, builder.WithPredicates(sandboxOnly)).
 		Named("sandboxnamespaceregistry").
-		Complete(r)
+		Complete(requeueConflicts(r))
 }

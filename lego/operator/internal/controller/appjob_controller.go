@@ -852,7 +852,7 @@ func (r *AppJobReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		Watches(&batchv1.Job{}, handler.EnqueueRequestsFromMapFunc(appJobRequests)).
 		Watches(&corev1.Pod{}, handler.EnqueueRequestsFromMapFunc(appJobRequests)).
 		Named("appjob").
-		Complete(r)
+		Complete(requeueConflicts(r))
 }
 
 func appJobRequests(_ context.Context, object client.Object) []reconcile.Request {

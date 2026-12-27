@@ -87,7 +87,7 @@ func (r *AppReconciler) setupImageCheck(mgr ctrl.Manager) error {
 	return ctrl.NewControllerManagedBy(mgr).
 		Named("app-image-check").
 		For(&appv1alpha1.App{}, builder.WithPredicates(imageCheckPredicate{})).
-		Complete(reconcile.Func(r.reconcileImageCheck))
+		Complete(requeueConflicts(reconcile.Func(r.reconcileImageCheck)))
 }
 
 // imageCheckPredicate wakes the check when what decides it changes: the image
