@@ -138,6 +138,47 @@ func TestIdempotentCreatePaddedTaskReplay(t *testing.T) {
 	}
 }
 
+// A retry that only reorders the invoked skills is the same request: skill
+// names are unique (a duplicate is refused) and dispatch keys invoked
+// skills by name, so their sent order shapes nothing the session receives.
+// It replays instead of conflicting on the key (ADR094 D4: same normalized
+// request, as #627 for the other set-like lists).
+func TestIdempotentCreateReorderedSkillsReplay(t *testing.T) {
+	svc, st, _, _, _ := skillDispatchFixture(t)
+	req := createInput()
+	req.Skills = []SkillInvocation{
+		{Name: "release", Arguments: "v1"},
+		{Name: "deploy-staging", Arguments: "api"},
+	}
+	req.IdempotencyKey = str("skills-respell")
+	first, err := svc.Create(caller("alice"), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Skills = []SkillInvocation{
+		{Name: "deploy-staging", Arguments: "api"},
+		{Name: "release", Arguments: "v1"},
+	}
+	second, err := svc.Create(caller("alice"), req)
+	if err != nil {
+		t.Fatalf("respelt retry = %v, want replay of %s", err, first.ID)
+	}
+	if second.ID != first.ID || second.Created == nil || *second.Created {
+		t.Fatalf("respelt retry = %+v, want the first session with created=false", second)
+	}
+	if len(st.rows) != 1 {
+		t.Fatalf("respelt retry created a session: rows=%d", len(st.rows))
+	}
+	// A different skill argument is a different request under the same key.
+	req.Skills[0].Arguments = "web"
+	if _, err := svc.Create(caller("alice"), req); !isCode(err, "AGENT_SESSION_IDEMPOTENCY_KEY_REUSED") {
+		t.Fatalf("different skill arguments, same key = %v, want AGENT_SESSION_IDEMPOTENCY_KEY_REUSED", err)
+	}
+	if len(st.rows) != 1 {
+		t.Fatalf("a refused retry created a session: rows=%d", len(st.rows))
+	}
+}
+
 func TestIdempotencyKeyIsScopedToTheWorkspaceAndExpires(t *testing.T) {
 	svc, st, _, _ := fixture()
 	req := createInput()

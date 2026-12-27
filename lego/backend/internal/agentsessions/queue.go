@@ -176,7 +176,7 @@ func queuedMessagesOf(rows []store.QueuedAgentMessage) []QueuedMessage {
 // steerRequestHash digests what an idempotency key was first used for, so the
 // same key with another message is refused (ADR047 D12). It covers the
 // normalized request, as idempotencyOf does for a create: the order of
-// egressAllowlist, attachmentIds and secretNames, an egress destination's
+// egressAllowlist, attachmentIds, secretNames and skills, an egress destination's
 // case or repetition, and an outputRequired that spells out its default
 // change nothing, and inline secrets count by name, never by value.
 //
@@ -194,7 +194,7 @@ func steerRequestHash(prompt string, req SteerRequest, output store.AgentTurnOut
 		Model           string            `json:"model,omitempty"`
 	}
 	r := request{EgressAllowlist: sortedDestinations(req.EgressAllowlist), AttachmentIDs: sortedIDsOf(req.AttachmentIDs), OutputSchema: output.Schema,
-		SecretNames: secretNamesOf(req.SessionSecretsInput), Skills: req.Skills, Model: req.Model}
+		SecretNames: secretNamesOf(req.SessionSecretsInput), Skills: sortedSkillsOf(req.Skills), Model: req.Model}
 	if len(output.Schema) > 0 && !output.Required {
 		r.OutputRequired = &output.Required
 	}
