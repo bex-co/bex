@@ -1540,6 +1540,35 @@ describe("DiskSection", () => {
       expect(screen.getByRole("button", { name: /^restore$/i })).toBeEnabled();
     });
 
+    it("says the service and disk are unchanged when a restore never started", () => {
+      mockUseDisk.mockReturnValue(attached);
+      mockUseDiskSnapshots.mockReturnValue({
+        ...noSnapshots,
+        snapshots: [snapshot],
+      });
+      mockRestoreStatus.mockReturnValue({
+        state: "failed",
+        reason: "DiskRestoreRefused",
+        message: "",
+        requestedAt: "2026-12-07T10:00:00Z",
+        completedAt: "2026-12-07T10:00:01Z",
+      });
+
+      render(
+        <DiskSection
+          serviceId="srv-1"
+          plan="starter"
+          serviceType="web_service"
+        />,
+      );
+
+      const alert = screen.getByRole("alert");
+      expect(alert).toHaveTextContent(/snapshot restore failed/i);
+      expect(alert).toHaveTextContent(/service and its disk are unchanged/i);
+      expect(alert).not.toHaveTextContent(/held at 0 replicas/i);
+      expect(screen.getByRole("button", { name: /^restore$/i })).toBeEnabled();
+    });
+
     it("shows a completion banner with timestamp after succeeded restore and keeps Restore enabled", () => {
       const completedAt = "2026-12-07T10:05:00Z";
       mockUseDisk.mockReturnValue(attached);

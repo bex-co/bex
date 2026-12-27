@@ -40,16 +40,21 @@
 #
 # Usage:
 #   scripts/backup-s3-credentials.sh provision      [store...]   # default: all
-#   scripts/backup-s3-credentials.sh provision      tenant-minter
+#   scripts/backup-s3-credentials.sh provision      tenant-policy  # what a workspace's own key may do
+#   scripts/backup-s3-credentials.sh provision      tenant-minter  # the key the operator mints those with
 #   scripts/backup-s3-credentials.sh verify         [store...]
+#   scripts/backup-s3-credentials.sh verify         tenant-policy
 #   scripts/backup-s3-credentials.sh revoke-legacy               # all stores
 #
 # Tenant Postgres needs read/write for archiving, recovery, and logical exports.
 # Tenant Key Value uses a writer. Neither has a separate reader credential.
 # Other stores write reader credentials to ./.backup-reader-creds.env (mode 0600).
 # `verify` proves the positive/negative access matrix per store with a random
-# probe. `revoke-legacy` refuses until every backup Secret carries a per-store
-# writer credential rather than the shared TF_STATE_* root key.
+# probe. `verify tenant-policy` does the same for a workspace's own key, with an
+# IAM user it makes and deletes: its datastores' backups and its disks'
+# snapshots, and nothing of another workspace's. `revoke-legacy` refuses until
+# every backup Secret carries a per-store writer credential rather than the
+# shared TF_STATE_* root key.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 . scripts/ops/lib/require-bash.sh
@@ -294,21 +299,14 @@ tenant_store() {
   [ "$1" = tenant-postgres ] || [ "$1" = keyvalue ]
 }
 
-ensure_tenant_backup_policy() (
-  local name=bex-tenant-backup tmp policy arn version installed
-  tmp="$(mktemp "${TMPDIR:-/tmp}/bex-tenant-policy.XXXXXX.json")"
-  trap 'rm -f -- "$tmp"' EXIT
-  render_policy infra/wasabi/tenant-backup-policy.json "" >"$tmp"
-  policy="$(root_iam_nofile list-policies --scope Local |
-    jq -c --arg name "$name" '.Policies[] | select(.PolicyName == $name)')"
-  if [ -z "$policy" ]; then
-    root_iam "$tmp" create-policy --policy-name "$name" --policy-document file:///policy.json |
-      jq -er '.Policy.Arn'
-    return
-  fi
-  arn="$(jq -er '.Arn' <<<"$policy")"
-  version="$(jq -er '.DefaultVersionId' <<<"$policy")"
-  installed="$(root_iam_nofile get-policy-version --policy-arn "$arn" --version-id "$version" |
+TENANT_POLICY=bex-tenant-backup
+# tenant-backup-policy.json names this bucket and prefix literally.
+DISK_BUCKET=bex-disk-snapshots
+DISK_PREFIX=disks
+
+# policy_document prints one version of a managed policy, its keys sorted.
+policy_document() {
+  root_iam_nofile get-policy-version --policy-arn "$1" --version-id "$2" |
     python3 -c '
 import json
 import sys
@@ -317,14 +315,129 @@ from urllib.parse import unquote
 document = json.load(sys.stdin)["PolicyVersion"]["Document"]
 if isinstance(document, str):
     document = json.loads(unquote(document))
-print(json.dumps(document, sort_keys=True, separators=(",", ":")))
-')"
-  if [ "$installed" != "$(jq -cS . "$tmp")" ]; then
-    echo "error: the managed tenant backup policy differs from the reviewed policy" >&2
-    return 1
+print(json.dumps(document, sort_keys=True, indent=2))
+'
+}
+
+# ensure_tenant_backup_policy makes the managed policy of every workspace's key
+# the reviewed one and prints its ARN. A changed policy is published as a new
+# default version, which every key already minted follows at once; the difference
+# goes to stderr. IAM keeps five versions, so the oldest one makes room. Every
+# step checks itself: errexit is off in the command substitution it runs in.
+ensure_tenant_backup_policy() (
+  local tmp policy arn version versions oldest
+  tmp="$(mktemp -d)" || return
+  trap 'rm -rf -- "$tmp"' EXIT
+  render_policy infra/wasabi/tenant-backup-policy.json "" >"$tmp/policy.json" || return
+  policy="$(root_iam_nofile list-policies --scope Local |
+    jq -c --arg name "$TENANT_POLICY" '.Policies[] | select(.PolicyName == $name)')" || return
+  if [ -z "$policy" ] && [ "${DRY_RUN:-}" = "1" ]; then
+    echo "DRY_RUN: would create $TENANT_POLICY" >&2
+    return
+  fi
+  if [ -z "$policy" ]; then
+    root_iam "$tmp/policy.json" create-policy --policy-name "$TENANT_POLICY" --policy-document file:///policy.json |
+      jq -er '.Policy.Arn'
+    return
+  fi
+  arn="$(jq -er '.Arn' <<<"$policy")" || return
+  version="$(jq -er '.DefaultVersionId' <<<"$policy")" || return
+  policy_document "$arn" "$version" >"$tmp/installed" || return
+  jq -S . "$tmp/policy.json" >"$tmp/reviewed" || return
+  if [ "$(jq -cS . "$tmp/installed")" != "$(jq -cS . "$tmp/reviewed")" ]; then
+    echo "publishing a new version of $TENANT_POLICY in place of $version:" >&2
+    diff -u -L "installed ($version)" -L "infra/wasabi/tenant-backup-policy.json" "$tmp/installed" "$tmp/reviewed" >&2 || true
+    if [ "${DRY_RUN:-}" = "1" ]; then
+      echo "DRY_RUN: published nothing" >&2
+      printf '%s\n' "$arn"
+      return
+    fi
+    versions="$(root_iam_nofile list-policy-versions --policy-arn "$arn")" || return
+    if [ "$(jq '.Versions | length' <<<"$versions")" -ge 5 ]; then
+      oldest="$(jq -er '[.Versions[] | select(.IsDefaultVersion | not)]
+        | min_by(.VersionId | ltrimstr("v") | tonumber) | .VersionId' <<<"$versions")" || return
+      root_iam_nofile delete-policy-version --policy-arn "$arn" --version-id "$oldest" >/dev/null || return
+      echo "deleted its oldest version, $oldest" >&2
+    fi
+    version="$(root_iam "$tmp/policy.json" create-policy-version --policy-arn "$arn" \
+      --policy-document file:///policy.json --set-as-default | jq -er '.PolicyVersion.VersionId')" || return
+    [ "$(policy_document "$arn" "$version" | jq -cS .)" = "$(jq -cS . "$tmp/reviewed")" ] || {
+      echo "error: $version of $TENANT_POLICY is not the reviewed policy" >&2
+      return 1
+    }
+    echo "$version is the default version of $TENANT_POLICY" >&2
   fi
   printf '%s\n' "$arn"
 )
+
+# verify_tenant_policy proves what a workspace's own key can do, with a user of
+# its own that holds the policy as the operator's minter attaches it. The user
+# is tea-zprobe*, outside the operator's ^tea-[0-9a-v]{20}$, so a running
+# operator neither adopts nor sweeps it.
+verify_tenant_policy() (
+  local arn mine other key_json access="" secret="" name bucket own theirs
+  arn="$(root_iam_nofile list-policies --scope Local |
+    jq -er --arg name "$TENANT_POLICY" '.Policies[] | select(.PolicyName == $name) | .Arn')" || {
+    echo "error: there is no $TENANT_POLICY policy; run provision tenant-policy" >&2
+    return 1
+  }
+  mine="tea-zprobe$(openssl rand -hex 6)"
+  other="tea-zprobe$(openssl rand -hex 6)"
+  # shellcheck disable=SC2329 # the EXIT trap below runs it
+  cleanup() {
+    local user id
+    for user in "$mine" "$other"; do
+      credential_s3 "$ROOT_ACCESS" "$ROOT_SECRET" s3 rm "s3://$DISK_BUCKET/$DISK_PREFIX/$user/" --recursive >/dev/null 2>&1 || true
+      credential_s3 "$ROOT_ACCESS" "$ROOT_SECRET" s3 rm "s3://$BUCKET/postgres/$user-probe" >/dev/null 2>&1 || true
+    done
+    for id in $(root_iam_nofile list-access-keys --user-name "$mine" 2>/dev/null | jq -r '.AccessKeyMetadata[].AccessKeyId'); do
+      root_iam_nofile delete-access-key --user-name "$mine" --access-key-id "$id" >/dev/null 2>&1 || true
+    done
+    root_iam_nofile detach-user-policy --user-name "$mine" --policy-arn "$arn" >/dev/null 2>&1 || true
+    root_iam_nofile delete-user --user-name "$mine" >/dev/null 2>&1 || true
+  }
+  trap cleanup EXIT
+  root_iam_nofile create-user --user-name "$mine" >/dev/null || return
+  root_iam_nofile attach-user-policy --user-name "$mine" --policy-arn "$arn" >/dev/null || return
+  key_json="$(root_iam_nofile create-access-key --user-name "$mine")" || return
+  access="$(jq -er '.AccessKey.AccessKeyId' <<<"$key_json")" || return
+  secret="$(jq -er '.AccessKey.SecretAccessKey' <<<"$key_json")" || return
+  unset key_json
+
+  printf 'workspace key matrix (%s)\n' "$TENANT_POLICY"
+  for name in "disk snapshot" "Postgres backup"; do
+    case "$name" in
+      disk*) bucket="$DISK_BUCKET" own="$DISK_PREFIX/$mine/web/probe" theirs="$DISK_PREFIX/$other/web/probe" ;;
+      *) bucket="$BUCKET" own="postgres/$mine-probe" theirs="postgres/$other-probe" ;;
+    esac
+    # Another workspace's object, written with the root key, for the denials.
+    printf 'probe\n' | credential_s3 "$ROOT_ACCESS" "$ROOT_SECRET" s3 cp - "s3://$bucket/$theirs" >/dev/null || {
+      echo "error: could not write the other workspace's $name with the root key" >&2
+      return 1
+    }
+    expect_allowed_eventually "workspace key writes its own $name" put_probe "$access" "$secret" "$bucket" "$own" || return
+    expect_allowed "workspace key reads its own $name" credential_s3 "$access" "$secret" s3 cp "s3://$bucket/$own" - || return
+    expect_denied "workspace key reads another workspace's $name" \
+      credential_s3 "$access" "$secret" s3api head-object --bucket "$bucket" --key "$theirs" || return
+    expect_denied "workspace key overwrites another workspace's $name" put_probe "$access" "$secret" "$bucket" "$theirs" || return
+    expect_denied "workspace key deletes another workspace's $name" \
+      credential_s3 "$access" "$secret" s3api delete-object --bucket "$bucket" --key "$theirs" || return
+  done
+  expect_allowed "workspace key lists its own disk snapshots" credential_s3 "$access" "$secret" \
+    s3api list-objects-v2 --bucket "$DISK_BUCKET" --prefix "$DISK_PREFIX/$mine/web/" --max-keys 1 || return
+  expect_denied "workspace key lists another workspace's disk snapshots" credential_s3 "$access" "$secret" \
+    s3api list-objects-v2 --bucket "$DISK_BUCKET" --prefix "$DISK_PREFIX/$other/" --max-keys 1 || return
+  expect_denied "workspace key lists every workspace's disk snapshots" credential_s3 "$access" "$secret" \
+    s3api list-objects-v2 --bucket "$DISK_BUCKET" --prefix "$DISK_PREFIX/" --max-keys 1 || return
+  expect_denied "workspace key lists the disk snapshot bucket" credential_s3 "$access" "$secret" \
+    s3api list-objects-v2 --bucket "$DISK_BUCKET" --max-keys 1 || return
+  expect_denied "workspace key administers IAM" credential_aws "$access" "$secret" "$IAM_ENDPOINT" us-east-1 \
+    iam list-users --max-items 1 || return
+  expect_allowed "workspace key deletes its own disk snapshot" credential_s3 "$access" "$secret" \
+    s3 rm "s3://$DISK_BUCKET/$DISK_PREFIX/$mine/web/probe" || return
+)
+
+put_probe() { printf 'probe\n' | credential_s3 "$1" "$2" s3 cp - "s3://$3/$4" --only-show-errors; }
 
 provision_tenant_minter() (
   local user=bex-tenant-backup-minter ns=bex-system arn account tmp current prior credentials access secret
@@ -448,6 +561,17 @@ expect_allowed() {
   else printf 'FAIL  allow  %s\n' "$label" >&2; return 1; fi
 }
 
+# expect_allowed_eventually waits out the seconds a new key takes to work.
+expect_allowed_eventually() {
+  local label="$1"; shift
+  for _ in 1 2 3 4 5 6 7 8 9 10; do
+    if "$@" >/dev/null 2>&1; then printf 'PASS  allow  %s\n' "$label"; return 0; fi
+    sleep "${BEX_RETRY_SECONDS:-3}"
+  done
+  printf 'FAIL  allow  %s\n' "$label" >&2
+  return 1
+}
+
 expect_denied() {
   local label="$1" output status; shift
   set +e; output="$("$@" 2>&1)"; status=$?; set -e
@@ -536,6 +660,11 @@ case "$COMMAND" in
     require_nonempty TF_STATE_ENDPOINT "$S3_ENDPOINT"
     require_nonempty TF_STATE_REGION "$S3_REGION"
     umask 077
+    if [ "$#" = 1 ] && [ "$1" = tenant-policy ]; then
+      arn="$(ensure_tenant_backup_policy)"
+      [ "${DRY_RUN:-}" = "1" ] || echo "workspace keys hold the reviewed policy: $arn"
+      exit
+    fi
     if [ "$#" = 1 ] && [ "$1" = tenant-minter ]; then
       provision_tenant_minter
       exit
@@ -556,6 +685,12 @@ case "$COMMAND" in
   verify)
     require_nonempty TF_STATE_ENDPOINT "$S3_ENDPOINT"
     require_nonempty TF_STATE_REGION "$S3_REGION"
+    if [ "$#" = 1 ] && [ "$1" = tenant-policy ]; then
+      require_nonempty TF_STATE_ACCESS_KEY "$ROOT_ACCESS"
+      require_nonempty TF_STATE_SECRET_KEY "$ROOT_SECRET"
+      verify_tenant_policy
+      exit
+    fi
     stores="$(selected_stores "$@")"
     while IFS= read -r store; do verify_store "$store" </dev/null; done <<<"$stores"
     ;;

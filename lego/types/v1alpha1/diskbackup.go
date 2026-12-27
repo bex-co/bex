@@ -49,6 +49,11 @@ const (
 	DiskReasonSnapshotStoreUnavailable = "SnapshotStoreUnavailable"
 )
 
+// DiskReasonRestoreRefused is what bex-api answers for a restore that failed
+// before it stopped the service or touched the disk (DiskRestoreRefused). It is
+// no DiskReady reason: the disk is as it was.
+const DiskReasonRestoreRefused = "DiskRestoreRefused"
+
 // DiskRestoreRequestedAtAnnotation stamps each owner restore request (bex-api's
 // RestoreDiskSnapshot). With spec.disk.restoreSnapshot it identifies one
 // request, so the same snapshot can be restored again and a failed restore can
@@ -64,6 +69,11 @@ const DiskRestoredAnnotation = "app.bex.co/disk-restored"
 // failed, so a retry with a fresh DiskRestoreRequestedAtAnnotation is
 // immediately recognized as pending before the operator clears the old Job.
 const DiskRestoreFailedAnnotation = "app.bex.co/disk-restore-failed"
+
+// DiskRestoreStartedAnnotation is on an App whose volume may hold part of a
+// snapshot: from before a restore Job exists until a restore succeeds. While it
+// is, the service stays stopped whatever becomes of a later restore.
+const DiskRestoreStartedAnnotation = "app.bex.co/disk-restore-started"
 
 // DiskRestoreCompletedAtAnnotation records the UTC RFC3339 timestamp when the
 // last restore finished (succeeded or failed), surviving later reconciles that
@@ -93,6 +103,14 @@ func (a *App) DiskRestoreRequest() string {
 		return ""
 	}
 	return DiskRestoreRequestKey(a.Spec.Disk.RestoreSnapshot, a.Annotations[DiskRestoreRequestedAtAnnotation])
+}
+
+// DiskRestoreRefused reports that the restore the owner last asked for ended
+// before its Job started, because its snapshot could not be opened: the service
+// and the disk are as they were.
+func (a *App) DiskRestoreRefused() bool {
+	request := a.DiskRestoreRequest()
+	return request != "" && a.Annotations[DiskRestoreFailedAnnotation] == request && a.Annotations[DiskRestoreStartedAnnotation] == ""
 }
 
 // A failed nightly backup leaves <disk prefix>DiskSnapshotFailureRecordPrefix

@@ -5374,6 +5374,12 @@ const enServices: Record<string, TranslationEntry> = {
     description:
       "Status alert body explaining 0-replica hold and recovery actions after a failed disk restore",
   },
+  "services.diskRestoreRefusedBody": {
+    message:
+      "The restore did not start because the snapshot could not be opened. Your service and its disk are unchanged. Try again below, or choose another snapshot.",
+    description:
+      "Status alert body after a disk restore that failed before it stopped the service or changed the disk",
+  },
   "services.diskRestoreSucceededTitle": {
     message: "Snapshot restore completed",
     description:

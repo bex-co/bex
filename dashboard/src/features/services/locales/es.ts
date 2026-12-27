@@ -1580,6 +1580,8 @@ const esServices: Record<string, string> = {
   "services.diskRestoreFailedTitle": "Error al restaurar la instantánea",
   "services.diskRestoreFailedBody":
     "Tu servicio se mantiene en 0 réplicas para proteger el disco de datos parciales. Vuelve a intentar restaurar una instantánea abajo o elimina el disco para recuperarte.",
+  "services.diskRestoreRefusedBody":
+    "La restauración no comenzó porque no se pudo abrir la instantánea. Tu servicio y su disco no han cambiado. Vuelve a intentarlo abajo o elige otra instantánea.",
   "services.diskRestoreSucceededTitle":
     "Restauración de instantánea completada",
   "services.diskRestoreSucceededBody":

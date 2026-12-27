@@ -452,7 +452,7 @@ func TestCleanupDiskDeletesLingeringRestoreJobWithoutAnnotDiskSnapshots(t *testi
 // deletes the failed dskrst- Job and unblocks normal reconciliation.
 func TestDetachDiskDuringDiskRestoreFailedRemovesJobAndUnblocksReconcile(t *testing.T) {
 	ctx := t.Context()
-	snap := "tea-a/detach-failed/2026-12-06T02:00:00Z.tar.gz.age"
+	snap := "default/detach-failed/2026-12-06T02:00:00Z.tar.gz.age"
 	requestedAt := "2026-12-07T01:00:00Z"
 
 	app := deletionApp("detach-failed")
@@ -469,18 +469,14 @@ func TestDetachDiskDuringDiskRestoreFailedRemovesJobAndUnblocksReconcile(t *test
 		Status:     corev1.PersistentVolumeClaimStatus{Phase: corev1.ClaimBound},
 	}
 	luks := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: diskLUKSSecretName(app.Name), Namespace: app.Namespace}}
-	s3Secret := &corev1.Secret{
-		ObjectMeta: metav1.ObjectMeta{Name: "disk-s3", Namespace: app.Namespace},
-		Data:       map[string][]byte{"AWS_ACCESS_KEY_ID": []byte("test"), "AWS_SECRET_ACCESS_KEY": []byte("test-secret")},
-	}
-	cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(app, pvc, luks, s3Secret).
+	cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(app, pvc, luks).
 		WithStatusSubresource(&appv1alpha1.App{}, &batchv1.Job{}).Build()
+	bucket := newSnapshotBucket(t)
+	bucket.install(t, cl, app.Namespace)
+	bucket.putAt(t, snap)
 	r := &AppReconciler{
 		Client: cl, Scheme: scheme, Mode: ModeKubernetes, BackupHelperImage: "test-operator",
-		DiskSnapshots: DiskSnapshotStore{
-			Endpoint: "https://s3.example.invalid", Bucket: "snapshots",
-			S3Secret: s3Secret.Name, AgePublicKey: "age-pub", AgeSecret: "age-priv",
-		},
+		DiskSnapshots: bucket.store(),
 	}
 
 	// Create the restore Job and fail it.
@@ -542,7 +538,7 @@ func TestDetachDiskDuringDiskRestoreFailedRemovesJobAndUnblocksReconcile(t *test
 // must keep Deployment replicas at 0 before, during, and after DiskRestored.
 func TestSuspendedServiceDiskRestoreKeepsZeroReplicasAfterDiskRestored(t *testing.T) {
 	ctx := t.Context()
-	snap := "tea-a/suspended-restore/2026-12-06T02:00:00Z.tar.gz.age"
+	snap := "default/suspended-restore/2026-12-06T02:00:00Z.tar.gz.age"
 	requestedAt := "2026-12-07T02:00:00Z"
 
 	app := deletionApp("suspended-restore")
@@ -589,18 +585,14 @@ func TestSuspendedServiceDiskRestoreKeepsZeroReplicasAfterDiskRestored(t *testin
 			Capacity: corev1.ResourceList{corev1.ResourceStorage: diskQuantity(1)},
 		},
 	}
-	s3Secret := &corev1.Secret{
-		ObjectMeta: metav1.ObjectMeta{Name: "disk-s3", Namespace: app.Namespace},
-		Data:       map[string][]byte{"AWS_ACCESS_KEY_ID": []byte("test"), "AWS_SECRET_ACCESS_KEY": []byte("test-secret")},
-	}
-	cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(app, dep, pvc, s3Secret).
+	cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(app, dep, pvc).
 		WithStatusSubresource(&appv1alpha1.App{}, &batchv1.Job{}, &appsv1.Deployment{}).Build()
+	bucket := newSnapshotBucket(t)
+	bucket.install(t, cl, app.Namespace)
+	bucket.putAt(t, snap)
 	r := &AppReconciler{
 		Client: cl, Scheme: scheme, Mode: ModeKubernetes, BackupHelperImage: "test-operator",
-		DiskSnapshots: DiskSnapshotStore{
-			Endpoint: "https://s3.example.invalid", Bucket: "snapshots",
-			S3Secret: s3Secret.Name, AgePublicKey: "age-pub", AgeSecret: "age-priv",
-		},
+		DiskSnapshots: bucket.store(),
 	}
 	req := reconcile.Request{NamespacedName: client.ObjectKeyFromObject(app)}
 	assertZeroReplicas := func(stage string) {

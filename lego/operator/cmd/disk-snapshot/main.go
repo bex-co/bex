@@ -46,7 +46,6 @@ import (
 	"log"
 	"os"
 	"strconv"
-	"strings"
 	"time"
 
 	"filippo.io/age"
@@ -164,18 +163,20 @@ func restore(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	identity := os.Getenv("AGE_PRIVATE_KEY")
-	if identity == "" {
-		return fmt.Errorf("AGE_PRIVATE_KEY is required to decrypt a snapshot")
+	// The snapshot's own file key, not the private key: the operator opens the
+	// snapshot's header, so this Job can decrypt the one it restores.
+	fileKey, err := disksnapshot.DecodeFileKey(os.Getenv(disksnapshot.FileKeyEnv))
+	if err != nil {
+		return fmt.Errorf("%s is required to decrypt a snapshot: %w", disksnapshot.FileKeyEnv, err)
 	}
-	key := os.Getenv("BEX_DISK_SNAPSHOT_KEY")
+	key := os.Getenv(disksnapshot.SnapshotKeyEnv)
 	if key == "" {
 		return fmt.Errorf("BEX_DISK_SNAPSHOT_KEY is required (which snapshot to restore)")
 	}
 	// Confine the restore to this disk's own prefix. The key reaches here from
 	// an API request, so a key naming another tenant's object must not be
 	// fetchable even if the signature that carried it were ever mis-issued.
-	if err := checkRestoreKey(key, prefix); err != nil {
+	if err := disksnapshot.CheckKey(key, prefix); err != nil {
 		return err
 	}
 	mount := env.Or("BEX_DISK_MOUNT_PATH", defaultMountPath)
@@ -191,31 +192,10 @@ func restore(ctx context.Context) error {
 	// Restore clears the volume before extracting, which is Render's behavior:
 	// everything written after the snapshot is discarded. It is safe to retry —
 	// the snapshot stays in the store — but it is not undoable.
-	if err := disksnapshot.Restore(mount, body, identity); err != nil {
+	if err := disksnapshot.Restore(mount, body, fileKey); err != nil {
 		return fmt.Errorf("restore %s: %w", key, err)
 	}
 	log.Printf("disk-snapshot: restored %s", key)
-	return nil
-}
-
-// checkRestoreKey confines a restore to an object under the disk's own prefix.
-// An object store takes a key literally, so a ".." segment cannot climb out of
-// the prefix there; it is refused anyway, with the empty and "." segments, so
-// the check does not depend on that and a key is never something other than it
-// looks.
-func checkRestoreKey(key, prefix string) error {
-	if !strings.HasPrefix(key, prefix) {
-		return fmt.Errorf("snapshot %q does not belong to this disk", key)
-	}
-	rest := strings.TrimPrefix(key, prefix)
-	if rest == "" {
-		return fmt.Errorf("snapshot key %q names no snapshot under this disk", key)
-	}
-	for segment := range strings.SplitSeq(rest, "/") {
-		if segment == "" || segment == "." || segment == ".." {
-			return fmt.Errorf("snapshot key %q has an empty, \".\" or \"..\" path segment", key)
-		}
-	}
 	return nil
 }
 

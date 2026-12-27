@@ -42,6 +42,9 @@ type Store struct {
 	Bucket   string
 	Prefix   string
 	Region   string
+	// Credentials signs the requests. Nil is the process's own environment,
+	// where a Job's credential Secret puts them.
+	Credentials aws.CredentialsProvider
 	// Upload sizes the multipart upload of a snapshot. The zero value is the
 	// uploader's defaults, which cap a snapshot near 78 GiB (see PlanUpload).
 	Upload UploadPlan
@@ -116,6 +119,9 @@ func (s Store) client(ctx context.Context) (*s3.Client, error) {
 		return nil, fmt.Errorf("load aws config: %w", err)
 	}
 	return s3.NewFromConfig(cfg, func(o *s3.Options) {
+		if s.Credentials != nil {
+			o.Credentials = s.Credentials
+		}
 		if s.Endpoint != "" {
 			o.BaseEndpoint = aws.String(s.Endpoint)
 		}

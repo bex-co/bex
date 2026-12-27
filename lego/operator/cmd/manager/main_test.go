@@ -200,3 +200,59 @@ func TestBuildCacheStoreWithWorkspaceKeysHoldsNoBucketWideKey(t *testing.T) {
 		t.Error(`BEX_BUILD_CACHE_KEYS other than unset or "workspace" was accepted`)
 	}
 }
+
+// The workspace backup key minter runs where something can use its keys, and
+// mints for disks only where BEX_DISK_SNAPSHOT_KEYS=workspace. A mode no minter
+// can serve stops the operator instead of leaving backups waiting.
+func TestTenantBackupMinterServesTheConfiguredModes(t *testing.T) {
+	const endpoint = "https://s3.example"
+	db := controller.BackupStore{DestinationPath: "s3://b/postgres", EndpointURL: endpoint, S3Secret: "db-s3"}
+	kv := controller.BackupStore{DestinationPath: "s3://b/keyvalue", EndpointURL: endpoint, S3Secret: "kv-s3"}
+	disks := controller.DiskSnapshotStore{Endpoint: endpoint, Bucket: "disks", S3Secret: "disk-s3", AgePublicKey: "age1"}
+	unarmed := disks
+	unarmed.AgePublicKey = "" // its Secret is gone
+	var (
+		noStore controller.BackupStore
+		noDisks controller.DiskSnapshotStore
+	)
+	for _, tc := range []struct {
+		name                    string
+		db, kv                  controller.BackupStore
+		disks                   controller.DiskSnapshotStore
+		datastoreMode, diskMode string
+		want                    string // the Secrets minted into, "" for no minter
+		wantErr                 string
+	}{
+		{"nothing configured", noStore, noStore, noDisks, "", "", "", ""},
+		{"datastores alone", db, kv, disks, "", "", "db-s3 kv-s3 ", ""},
+		{"disks hold the shared key", db, kv, disks, workspaceKeys, "", "db-s3 kv-s3 ", ""},
+		{"both", db, kv, disks, workspaceKeys, workspaceKeys, "db-s3 kv-s3 disk-s3", ""},
+		{"disks alone", noStore, noStore, disks, "", workspaceKeys, "  disk-s3", ""},
+		{"disks with no recipient", noStore, noStore, unarmed, "", workspaceKeys, "  disk-s3", ""},
+		{"half a datastore contract", db, noStore, disks, "", "", "", ""},
+		{"datastores with no contract", db, noStore, noDisks, workspaceKeys, "", "", "BEX_TENANT_BACKUP_KEYS"},
+		{"disks with no contract", db, kv, noDisks, "", workspaceKeys, "", "BEX_DISK_SNAPSHOT_KEYS"},
+		{"an unknown disk mode", noStore, noStore, disks, "", "shared", "", "BEX_DISK_SNAPSHOT_KEYS"},
+		{"an unknown datastore mode", db, kv, noDisks, "on", "", "", "BEX_TENANT_BACKUP_KEYS"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			minter, err := tenantBackupMinter(tc.db, tc.kv, tc.disks, tc.datastoreMode, tc.diskMode)
+			if tc.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("err = %v, want one naming %s", err, tc.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := ""
+			if minter != nil {
+				got = minter.PostgresSecret + " " + minter.KeyValueSecret + " " + minter.DiskSecret
+			}
+			if got != tc.want {
+				t.Errorf("mints into %q, want %q", got, tc.want)
+			}
+		})
+	}
+}

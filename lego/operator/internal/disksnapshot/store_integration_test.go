@@ -62,6 +62,20 @@ func testStore(t *testing.T) Store {
 	}
 }
 
+// storedFileKey opens the header of the stored snapshot at key with identity.
+func storedFileKey(t *testing.T, store Store, key, identity string) []byte {
+	t.Helper()
+	header, err := store.Header(t.Context(), key)
+	if err != nil {
+		t.Fatalf("Header: %v", err)
+	}
+	fileKey, err := OpenHeader(header, identity)
+	if err != nil {
+		t.Fatalf("OpenHeader: %v", err)
+	}
+	return fileKey
+}
+
 // The whole path end to end: a directory becomes an encrypted object in a real
 // bucket, and comes back out of it byte-for-byte.
 func TestS3SnapshotRoundTripThroughTheObjectStore(t *testing.T) {
@@ -100,7 +114,7 @@ func TestS3SnapshotRoundTripThroughTheObjectStore(t *testing.T) {
 	}
 	defer func() { _ = body.Close() }()
 	dst := t.TempDir()
-	if err := Restore(dst, body, identity); err != nil {
+	if err := Restore(dst, body, storedFileKey(t, store, key, identity)); err != nil {
 		t.Fatalf("Restore: %v", err)
 	}
 	got := snapshot(t, dst)
@@ -267,7 +281,7 @@ func TestS3PutStreamsABodyLargerThanOnePart(t *testing.T) {
 	}
 	defer func() { _ = body.Close() }()
 	dst := t.TempDir()
-	if err := Restore(dst, body, identity); err != nil {
+	if err := Restore(dst, body, storedFileKey(t, store, key, identity)); err != nil {
 		t.Fatalf("Restore: %v", err)
 	}
 	restored, err := os.ReadFile(filepath.Join(dst, "big", "file-a"))

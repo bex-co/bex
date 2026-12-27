@@ -591,6 +591,15 @@ func TestDiskBusyNamesAPendingRestoreOrPurge(t *testing.T) {
 			a.Spec.Disk.RestoreSnapshot = "snap"
 			a.Annotations[annotDiskRestored] = "snap"
 		}), false},
+		"restore refused": {disk(func(a *appv1alpha1.App) {
+			a.Spec.Disk.RestoreSnapshot = "snap"
+			a.Annotations[annotDiskRestoreFailed] = "snap"
+		}), false},
+		"restore failed": {disk(func(a *appv1alpha1.App) {
+			a.Spec.Disk.RestoreSnapshot = "snap"
+			a.Annotations[annotDiskRestoreFailed] = "snap"
+			a.Annotations[annotDiskRestoreStarted] = "true"
+		}), true},
 	} {
 		if got := diskBusy(tc.app); got != tc.want {
 			t.Errorf("%s: diskBusy = %v, want %v", name, got, tc.want)

@@ -230,9 +230,10 @@ func (r *AppReconciler) hookJobOptions(app *appv1alpha1.App, dep *appsv1.Deploym
 
 // diskBusy reports a disk the hook must stay off: a restore the owner asked
 // for has not been served, or a purge of its snapshots is pending. Both own
-// the volume's contents until they end.
+// the volume's contents until they end. A restore that was refused left them
+// alone.
 func diskBusy(app *appv1alpha1.App) bool {
-	return app.Spec.Disk != nil && (app.Annotations[annotDiskPurgePending] != "" || diskRestoreOwed(app))
+	return app.Spec.Disk != nil && (app.Annotations[annotDiskPurgePending] != "" || (diskRestoreOwed(app) && !app.DiskRestoreRefused()))
 }
 
 // initialDeployHookHoldsDisk reports a hook Job of app that has not ended. It

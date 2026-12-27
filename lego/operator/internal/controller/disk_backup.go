@@ -19,6 +19,7 @@ package controller
 import (
 	"context"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"time"
 
@@ -33,6 +34,7 @@ import (
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
+	logf "sigs.k8s.io/controller-runtime/pkg/log"
 
 	"github.com/bex-co/bex/lego/operator/internal/disksnapshot"
 	"github.com/bex-co/bex/lego/operator/internal/execution"
@@ -66,9 +68,6 @@ const (
 	// deliberately not the App's own mountPath: what is captured is the
 	// volume's contents, wherever the service happens to mount them.
 	diskSnapshotMountPath = "/disk"
-	// diskAgePrivateKeyKey is the data key the restore Job reads its identity
-	// from, inside the namespace-local Secret DiskSnapshots.AgeSecret names.
-	diskAgePrivateKeyKey = "private"
 	// backupTimeZone pins every backup schedule to UTC so a cluster's local
 	// zone cannot silently move the window.
 	backupTimeZone = "Etc/UTC"
@@ -78,10 +77,9 @@ const (
 // separate from BackupStore (the Postgres/KeyValue one) for a reason worth
 // stating: restoring a disk needs the DECRYPT half of the key inside the
 // cluster, and ADR050 deliberately keeps the platform backup key out of it. A
-// dedicated keypair confines that: the data a disk snapshot protects is already
-// sitting on the volume in this same cluster, so holding its key here adds no
-// exposure — while reusing the platform key would put etcd and OpenBao backups
-// within reach of a cluster compromise.
+// dedicated keypair keeps etcd and OpenBao backups out of its reach. The
+// operator alone reads that half, in its own namespace, and hands a restore Job
+// the key of the one snapshot it restores (disk_restore_key.go).
 type DiskSnapshotStore struct {
 	// Endpoint is the S3-compatible endpoint; Bucket must be a bucket dedicated
 	// to backups, never the Terraform state bucket.
@@ -94,15 +92,17 @@ type DiskSnapshotStore struct {
 	S3Secret string
 	// AgePublicKey is the recipient snapshots are encrypted to (safe to inline).
 	AgePublicKey string
-	// AgeSecret is a Secret in the App's namespace holding the matching private
-	// key under "private". Only restore Jobs mount it; a backup never needs it.
-	AgeSecret string
-	// SourceNamespace is where the canonical S3Secret/AgeSecret pair lives (the
-	// apps namespace, mirroring the datastore BackupSourceNamespace). When set,
-	// the reconciler projects both into each disk-bearing App's own namespace,
-	// so a workspace namespace created after `disk-snapshot-secret.sh install`
-	// ran still gets its backup credential — previously its first backup Job
-	// died in CreateContainerConfigError until an operator re-ran the script
+	// AgeSecret is a Secret in AgeNamespace, the operator's own, holding the
+	// matching private key under "private": one age identity a line, the
+	// current one and any a rotation keeps for older snapshots. No Job reads it.
+	AgeSecret    string
+	AgeNamespace string
+	// SourceNamespace is where the canonical S3Secret lives (the apps
+	// namespace, mirroring the datastore BackupSourceNamespace). When set, the
+	// reconciler projects it into each disk-bearing App's own namespace, so a
+	// workspace namespace created after `disk-snapshot-secret.sh install` ran
+	// still gets its backup credential — previously its first backup Job died
+	// in CreateContainerConfigError until an operator re-ran the script
 	// (w2/033). Empty ⇒ no projection (single-namespace/dev, byte-identical).
 	SourceNamespace string
 }
@@ -171,17 +171,26 @@ func (r *AppReconciler) reconcileDiskBackup(ctx context.Context, app *appv1alpha
 			"cannot schedule disk snapshots: the operator could not resolve its own image (POD_NAME/BEX_BACKUP_HELPER_IMAGE)")
 		return nil
 	}
-	switch err := r.projectDiskSnapshotSecrets(ctx, app); {
+	switch key, err := r.projectDiskSnapshotSecret(ctx, app); {
 	case apierrors.IsNotFound(err):
-		// The canonical credential pair is absent from the source namespace, so
-		// a CronJob would only produce CreateContainerConfigError pods at 02:xx
+		// The canonical credential is absent from the source namespace, so a
+		// CronJob would only produce CreateContainerConfigError pods at 02:xx
 		// — the silent-unprotected-disk failure this projection exists to end.
 		// Name it and take no snapshot instead.
 		setDiskCondition(app, false, appv1alpha1.DiskReasonSnapshotCredentialUnavailable,
 			fmt.Sprintf("cannot schedule disk snapshots: %v (run scripts/disk-snapshot-secret.sh install)", err))
 		return nil
+	case errors.Is(err, errNoWorkspaceDiskKey):
+		setDiskCondition(app, false, appv1alpha1.DiskReasonSnapshotCredentialUnavailable,
+			fmt.Sprintf("cannot schedule disk snapshots: %v", err))
+		return nil
 	case err != nil:
 		return err
+	case key == backupKeyPending:
+		// A schedule from before stays as it is; a new one starts with the key.
+		setDiskCondition(app, false, appv1alpha1.DiskReasonSnapshotCredentialUnavailable,
+			"disk snapshots wait for this workspace's own snapshot key")
+		return nil
 	}
 	if err := r.markDiskSnapshots(ctx, app); err != nil {
 		return err
@@ -195,32 +204,85 @@ func (r *AppReconciler) reconcileDiskBackup(ctx context.Context, app *appv1alpha
 	return err
 }
 
-// projectDiskSnapshotSecrets copies the canonical disk-snapshot credential pair
-// from the apps namespace into a disk-bearing App's own namespace, exactly the
-// way the Database/KeyValue reconcilers project their backup credential
-// (ADR043 D8.4). This is what lets a workspace namespace minted AFTER the
-// provision script ran still take its nightly snapshot: the copy happens at
-// reconcile time, refreshed on drift, wherever the App actually lives —
-// including the bootstrap apps namespace itself, where projection no-ops
-// because source and destination coincide.
+// projectDiskSnapshotSecret places the disk-snapshot S3 credential in a
+// disk-bearing App's own namespace, exactly the way the Database/KeyValue
+// reconcilers project their backup credential (ADR043 D8.4), and reports the
+// key it holds. This is what lets a workspace namespace minted AFTER the
+// provision script ran still take its nightly snapshot: the projection happens
+// at reconcile time, refreshed on drift, wherever the App actually lives —
+// including the bootstrap apps namespace itself, which uses the shared
+// credential in place because source and destination coincide.
 //
-// The age Secret carries the DECRYPT half, but projecting it alongside adds no
-// exposure: tenant workloads cannot read either copy (no Kubernetes API
-// access, automountServiceAccountToken disabled, and the protected-mount label
-// keeps both out of tenant pod specs), and restore Jobs need it namespace-local.
-func (r *AppReconciler) projectDiskSnapshotSecrets(ctx context.Context, app *appv1alpha1.App) error {
-	src := r.DiskSnapshots.SourceNamespace
+// Where workspace keys are required (DiskSnapshotKeys), the shared credential
+// is copied nowhere, and the Jobs of a namespace that can hold no key of its
+// own get none. Elsewhere the shared one is written over a workspace's own,
+// which nothing maintains any more.
+func (r *AppReconciler) projectDiskSnapshotSecret(ctx context.Context, app *appv1alpha1.App) (backupKey, error) {
+	src, name := r.DiskSnapshots.SourceNamespace, r.DiskSnapshots.S3Secret
 	if src == "" || src == app.Namespace {
-		return nil
+		return backupKeyShared, nil
 	}
 	cl := r.uncachedSecretClient()
-	if err := projectBackupCredential(ctx, cl, src, app.Namespace, r.DiskSnapshots.S3Secret); err != nil {
-		return err
+	if r.DiskSnapshotKeys == nil {
+		return backupKeyShared, projectSharedBackupCredential(ctx, cl, src, app.Namespace, name)
 	}
-	if r.DiskSnapshots.AgeSecret == "" {
+	if !backupWorkspaceName.MatchString(app.Namespace) {
+		return backupKeyPending, fmt.Errorf("%w: %s", errNoWorkspaceDiskKey, app.Namespace)
+	}
+	return projectBackupCredentialScope(ctx, cl, src, app.Namespace, name, r.DiskSnapshotKeys)
+}
+
+// errNoWorkspaceDiskKey is a namespace the minter makes no key for, because its
+// name is no workspace's id.
+var errNoWorkspaceDiskKey = errors.New("no snapshot key can be minted for this namespace")
+
+// diskKeyWait is when to look again at a parked App whose disk waits for its
+// workspace's snapshot key: nothing else brings the App back once the key is
+// there. 0 when it does not wait.
+func (r *AppReconciler) diskKeyWait(app *appv1alpha1.App) time.Duration {
+	if r.DiskSnapshotKeys == nil {
+		return 0
+	}
+	disk := meta.FindStatusCondition(app.Status.Conditions, appv1alpha1.ConditionDiskReady)
+	if disk == nil || disk.Reason != appv1alpha1.DiskReasonSnapshotCredentialUnavailable ||
+		!backupWorkspaceName.MatchString(app.Namespace) {
+		return 0
+	}
+	return childHealthRequeue
+}
+
+// diskCleanupRequeue is when to look again at an unfinished snapshot cleanup.
+func (r *AppReconciler) diskCleanupRequeue(app *appv1alpha1.App) time.Duration {
+	if r.diskKeyWait(app) != 0 {
+		return backupKeyRequeue
+	}
+	return settleRequeue
+}
+
+// releaseDiskSnapshotKey deletes a workspace's snapshot credential with its
+// last disk's snapshots, so that its IAM user can go once no datastore needs
+// it either. A disk attached in the old one's place keeps it. The shared
+// credential stays, as it always has.
+func (r *AppReconciler) releaseDiskSnapshotKey(ctx context.Context, app *appv1alpha1.App) error {
+	replaced := app.Spec.Disk != nil && app.DeletionTimestamp.IsZero()
+	if r.DiskSnapshotKeys == nil || replaced || !backupWorkspaceName.MatchString(app.Namespace) {
 		return nil
 	}
-	return projectBackupCredential(ctx, cl, src, app.Namespace, r.DiskSnapshots.AgeSecret)
+	var apps appv1alpha1.AppList
+	if err := r.List(ctx, &apps, client.InNamespace(app.Namespace)); err != nil {
+		return err
+	}
+	for i := range apps.Items {
+		sibling := &apps.Items[i]
+		// One that is purged and going counts for nothing: two disks deleted at
+		// once would otherwise each leave the key to the other.
+		purged := sibling.Annotations[annotDiskPurgeComplete] == string(sibling.UID) &&
+			(sibling.Spec.Disk == nil || !sibling.DeletionTimestamp.IsZero())
+		if sibling.UID != app.UID && needsDiskSnapshotKey(sibling) && !purged {
+			return nil
+		}
+	}
+	return deleteProjectedBackupCredential(ctx, r.uncachedSecretClient(), app.Namespace, r.DiskSnapshots.S3Secret)
 }
 
 func diskBackupLabels(app *appv1alpha1.App) map[string]string {
@@ -511,7 +573,7 @@ func (r *AppReconciler) reconcileDiskSnapshotCleanup(ctx context.Context, app *a
 		return false, fmt.Errorf("cannot purge disk snapshots without an App UID")
 	}
 	if app.Annotations[annotDiskPurgeComplete] != string(app.UID) {
-		if err := r.prepareDiskSnapshotPurge(ctx, app); err != nil {
+		if ready, err := r.prepareDiskSnapshotPurge(ctx, app); err != nil || !ready {
 			return false, err
 		}
 	}
@@ -519,24 +581,34 @@ func (r *AppReconciler) reconcileDiskSnapshotCleanup(ctx context.Context, app *a
 	if err != nil {
 		return false, err
 	}
-	return reconcileCleanupJob(ctx, r.Client, app, job, annotDiskPurgeComplete)
+	done, err := reconcileCleanupJob(ctx, r.Client, app, job, annotDiskPurgeComplete)
+	if err != nil || !done {
+		return false, err
+	}
+	return true, r.releaseDiskSnapshotKey(ctx, app)
 }
 
-func (r *AppReconciler) prepareDiskSnapshotPurge(ctx context.Context, app *appv1alpha1.App) error {
+// prepareDiskSnapshotPurge puts the credential the purge Job signs with in the
+// App's namespace. False means the workspace's own key is not minted yet.
+func (r *AppReconciler) prepareDiskSnapshotPurge(ctx context.Context, app *appv1alpha1.App) (bool, error) {
 	store := r.DiskSnapshots
 	if store.Endpoint == "" || store.Bucket == "" || store.S3Secret == "" || r.BackupHelperImage == "" {
-		return fmt.Errorf("disk snapshot purge configuration is unavailable")
+		return false, fmt.Errorf("disk snapshot purge configuration is unavailable")
 	}
-	cl := r.uncachedSecretClient()
-	if src := store.SourceNamespace; src != "" && src != app.Namespace {
-		if err := projectBackupCredential(ctx, cl, src, app.Namespace, store.S3Secret); err != nil {
-			return fmt.Errorf("project disk snapshot purge credential: %w", err)
-		}
+	switch key, err := r.projectDiskSnapshotSecret(ctx, app); {
+	case errors.Is(err, errNoWorkspaceDiskKey):
+		// Purged with the credential the namespace still has.
+	case err != nil:
+		return false, fmt.Errorf("project disk snapshot purge credential: %w", err)
+	case key == backupKeyPending:
+		setDiskCondition(app, false, appv1alpha1.DiskReasonSnapshotCredentialUnavailable,
+			"deleting the disk's snapshots waits for this workspace's own snapshot key")
+		return false, nil
 	}
-	if err := validateAWSCredentialSecret(ctx, cl, app.Namespace, store.S3Secret); err != nil {
-		return fmt.Errorf("disk snapshot purge %w", err)
+	if err := validateAWSCredentialSecret(ctx, r.uncachedSecretClient(), app.Namespace, store.S3Secret); err != nil {
+		return false, fmt.Errorf("disk snapshot purge %w", err)
 	}
-	return nil
+	return true, nil
 }
 
 func (r *AppReconciler) diskSnapshotPurgeJob(app *appv1alpha1.App) (*batchv1.Job, error) {
@@ -721,6 +793,7 @@ const (
 	// not loop, and re-requesting the SAME snapshot deliberately runs again.
 	annotDiskRestored           = appv1alpha1.DiskRestoredAnnotation
 	annotDiskRestoreFailed      = appv1alpha1.DiskRestoreFailedAnnotation
+	annotDiskRestoreStarted     = appv1alpha1.DiskRestoreStartedAnnotation
 	annotDiskRestoreCompletedAt = appv1alpha1.DiskRestoreCompletedAtAnnotation
 	// annotDiskRestoreRequest records, on the restore Job, which request it
 	// serves (App.DiskRestoreRequest).
@@ -747,6 +820,10 @@ func diskRestoreName(appName string) string {
 // reconcile so nothing scales the service back up while the Job is running.
 func (r *AppReconciler) reconcileDiskRestore(ctx context.Context, app *appv1alpha1.App) (bool, error) {
 	if !diskRestoreOwed(app) {
+		if app.DiskRestoreRequest() == "" {
+			// A request taken back by hand: the volume is used as it is.
+			return false, r.clearDiskRestoreStarted(ctx, app)
+		}
 		return false, nil
 	}
 	requested := app.Spec.Disk.RestoreSnapshot
@@ -757,35 +834,14 @@ func (r *AppReconciler) reconcileDiskRestore(ctx context.Context, app *appv1alph
 		// destroy data and restore nothing.
 		setDiskCondition(app, false, appv1alpha1.DiskReasonSnapshotStoreUnavailable,
 			"a snapshot restore was requested but the snapshot store, decrypt key, or operator image is not available")
-		return false, nil
+		return diskRestoreUnfinished(app), nil
 	}
 
 	job := &batchv1.Job{}
 	key := client.ObjectKey{Namespace: app.Namespace, Name: diskRestoreName(app.Name)}
 	switch err := r.Get(ctx, key, job); {
 	case apierrors.IsNotFound(err):
-		// Recorded before the stop, so a step below that errors leaves the
-		// downtime explained.
-		setDiskCondition(app, false, appv1alpha1.DiskReasonRestorePending, "stopping the service before restoring its disk")
-		// Scale to zero BEFORE the Job exists: the restore container mounts the
-		// same claim, and starting it while the service still holds the volume
-		// would either block on attach or, worse, rewrite files under a live
-		// process. A rollout's disk holder has nothing left to hold for.
-		r.releaseDiskHold(ctx, app, diskHoldEndStopped)
-		if err := r.scaleDeploymentToZero(ctx, app); err != nil {
-			return true, err
-		}
-		if ready, err := r.diskDetachedFromService(ctx, app); err != nil || !ready {
-			return true, err
-		}
-		// An initial deploy hook still running mounts the same volume beside
-		// the service's node. It is left to finish, like an earlier restore:
-		// the restore starts once it has let go (w33/m435).
-		if held, err := r.initialDeployHookHoldsDisk(ctx, app); err != nil || held {
-			setDiskCondition(app, false, appv1alpha1.DiskReasonRestorePending, "waiting for the initial deploy hook to finish before restoring the disk")
-			return true, err
-		}
-		return true, r.createDiskRestoreJob(ctx, app, requested, request)
+		return r.startDiskRestore(ctx, app, requested, request)
 	case err != nil:
 		return true, err
 	}
@@ -793,6 +849,18 @@ func (r *AppReconciler) reconcileDiskRestore(ctx context.Context, app *appv1alph
 	if job.DeletionTimestamp != nil {
 		setDiskCondition(app, false, appv1alpha1.DiskReasonRestorePending, "clearing the previous restore before this one")
 		return true, nil
+	}
+	if job.Status.Succeeded == 0 {
+		// An earlier operator started this Job without recording it.
+		if err := r.markDiskRestoreStarted(ctx, app); err != nil {
+			return true, err
+		}
+		if !restoreJobFailed(job) {
+			if err := r.ensureDiskRestoreKey(ctx, app, job); err != nil {
+				// The Job's pod waits for its key, and the next poll tries again.
+				logf.FromContext(ctx).Error(err, "disk restore Job has no key yet", "app", app.Name, "job", job.Name)
+			}
+		}
 	}
 	if restoreJobRequest(job) != request {
 		if job.Status.Succeeded == 0 && !restoreJobFailed(job) {
@@ -804,6 +872,11 @@ func (r *AppReconciler) reconcileDiskRestore(ctx context.Context, app *appv1alph
 		// A finished Job for an earlier request (a retry after a failure, or
 		// the same snapshot asked for again). Clear it; the next pass stops
 		// the service and starts this request's Job.
+		if job.Status.Succeeded > 0 {
+			if err := r.clearDiskRestoreStarted(ctx, app); err != nil {
+				return true, err
+			}
+		}
 		if err := r.Delete(ctx, job, client.PropagationPolicy(metav1.DeletePropagationBackground)); err != nil &&
 			!apierrors.IsNotFound(err) {
 			return true, err
@@ -819,6 +892,7 @@ func (r *AppReconciler) reconcileDiskRestore(ctx context.Context, app *appv1alph
 		if err := r.patchAppMeta(ctx, app, func(meta *metav1.ObjectMeta) {
 			metav1.SetMetaDataAnnotation(meta, annotDiskRestored, request)
 			delete(meta.Annotations, annotDiskRestoreFailed)
+			delete(meta.Annotations, annotDiskRestoreStarted)
 			metav1.SetMetaDataAnnotation(meta, annotDiskRestoreCompletedAt, time.Now().UTC().Format(time.RFC3339))
 		}); err != nil {
 			return true, err
@@ -833,21 +907,69 @@ func (r *AppReconciler) reconcileDiskRestore(ctx context.Context, app *appv1alph
 		// Deliberately terminal: the volume may hold a partial extraction, so
 		// the service stays down and the request stays pending until an owner
 		// retries or clears it. Bringing it up here would serve half a disk.
-		if app.Annotations[annotDiskRestoreFailed] != request {
-			if err := r.patchAppMeta(ctx, app, func(meta *metav1.ObjectMeta) {
-				metav1.SetMetaDataAnnotation(meta, annotDiskRestoreFailed, request)
-				metav1.SetMetaDataAnnotation(meta, annotDiskRestoreCompletedAt, time.Now().UTC().Format(time.RFC3339))
-			}); err != nil {
-				return true, err
-			}
-		}
-		setDiskCondition(app, false, appv1alpha1.DiskReasonRestoreFailed,
-			fmt.Sprintf("restoring the disk from %s failed; the service is stopped and the request is still pending", requested))
-		return true, nil
+		return r.failDiskRestore(ctx, app, request)
 	default:
 		setDiskCondition(app, false, appv1alpha1.DiskReasonRestoreRunning, fmt.Sprintf("restoring the disk from %s", requested))
 		return true, nil
 	}
+}
+
+// startDiskRestore opens the requested snapshot, stops the service and creates
+// the restore Job, over as many passes as the stop takes. A snapshot that
+// cannot be opened ends the request there, one attempt per ask, with the
+// service still running.
+func (r *AppReconciler) startDiskRestore(ctx context.Context, app *appv1alpha1.App, requested, request string) (bool, error) {
+	if app.Annotations[annotDiskRestoreFailed] == request {
+		return r.failDiskRestore(ctx, app, request)
+	}
+	if key, err := r.projectDiskSnapshotSecret(ctx, app); err == nil && key == backupKeyPending {
+		return diskRestoreUnfinished(app), nil // the request waits for the key, as its condition says
+	}
+	stopped, detached, err := r.diskServiceStopped(ctx, app)
+	if err != nil {
+		return true, err
+	}
+	if detached {
+		// An initial deploy hook still running mounts the same volume beside
+		// the service's node. It is left to finish, like an earlier restore:
+		// the restore starts once it has let go (w33/m435).
+		if held, err := r.initialDeployHookHoldsDisk(ctx, app); err != nil || held {
+			setDiskCondition(app, false, appv1alpha1.DiskReasonRestorePending, "waiting for the initial deploy hook to finish before restoring the disk")
+			return true, err
+		}
+	}
+	// Opened before the stop and again for the Job, not on every pass between.
+	var fileKey []byte
+	if !stopped || detached {
+		if fileKey, err = r.openDiskSnapshot(ctx, app, requested); err != nil {
+			logf.FromContext(ctx).Error(err, "disk restore not started", "app", app.Name, "request", request)
+			if !retryDiskRestoreOpen(app, err) {
+				return r.failDiskRestore(ctx, app, request)
+			}
+			if !stopped && !diskRestoreUnfinished(app) {
+				return false, nil // the service runs on until the snapshot can be read
+			}
+			setDiskCondition(app, false, appv1alpha1.DiskReasonRestorePending, "the snapshot could not be read yet; trying again before restoring the disk")
+			return true, nil
+		}
+	}
+	// Recorded before the stop, so a step below that errors leaves the
+	// downtime explained.
+	setDiskCondition(app, false, appv1alpha1.DiskReasonRestorePending, "stopping the service before restoring its disk")
+	// Scale to zero BEFORE the Job exists: the restore container mounts the
+	// same claim, and starting it while the service still holds the volume
+	// would either block on attach or, worse, rewrite files under a live
+	// process. A rollout's disk holder has nothing left to hold for.
+	r.releaseDiskHold(ctx, app, diskHoldEndStopped)
+	// Only a pass that found it stopped goes on: detached is from before the
+	// snapshot was opened, and a service still up may have started pods since.
+	if err := r.scaleDeploymentToZero(ctx, app); err != nil || !stopped || !detached {
+		return true, err
+	}
+	if err := r.markDiskRestoreStarted(ctx, app); err != nil {
+		return true, err
+	}
+	return true, r.createDiskRestoreJob(ctx, app, requested, request, fileKey)
 }
 
 // restoreJobFailed reports a restore Job that ended without restoring: its one
@@ -906,25 +1028,29 @@ func (r *AppReconciler) scaleDeploymentToZero(ctx context.Context, app *appv1alp
 	return r.Patch(ctx, dep, client.MergeFrom(base))
 }
 
-// diskDetachedFromService reports whether the service's pods are gone, which is
-// what frees a ReadWriteOnce volume for the restore Job to mount.
+// diskServiceStopped reports whether the service is scaled to zero, and whether
+// it has no pods left, which is what frees a ReadWriteOnce volume for the
+// restore Job to mount.
 //
 // It reads the Deployment's own status rather than listing pods by app label.
 // The snapshot Jobs' pods carry that same label and linger after completing
 // (the CronJob keeps a few for history), so a label list would count a finished
 // backup pod as "the service is still running" and the restore would never
 // start — which is exactly what happened the first time this ran on a cluster.
-func (r *AppReconciler) diskDetachedFromService(ctx context.Context, app *appv1alpha1.App) (bool, error) {
+func (r *AppReconciler) diskServiceStopped(ctx context.Context, app *appv1alpha1.App) (stopped, detached bool, err error) {
 	dep := &appsv1.Deployment{}
 	if err := r.Get(ctx, client.ObjectKey{Namespace: app.Namespace, Name: app.Name}, dep); err != nil {
 		if apierrors.IsNotFound(err) {
-			return true, nil // nothing to hold the volume
+			return true, true, nil // nothing to hold the volume
 		}
-		return false, err
+		return false, false, err
+	}
+	if dep.Status.ObservedGeneration < dep.Generation {
+		return specReplicas(dep) == 0, false, nil // the status is of an earlier spec
 	}
 	// Status.Replicas counts pods the Deployment still owns, terminating ones
 	// included, so it goes to zero exactly when the volume is released.
-	return dep.Status.Replicas == 0, nil
+	return specReplicas(dep) == 0, dep.Status.Replicas == 0, nil
 }
 
 // diskRestoreOwed reports a restore the owner requested that no completed
@@ -940,9 +1066,14 @@ func restoreJobRequest(job *batchv1.Job) string {
 	if request, ok := job.Annotations[annotDiskRestoreRequest]; ok {
 		return request
 	}
+	return restoreJobEnv(job, disksnapshot.SnapshotKeyEnv)
+}
+
+// restoreJobEnv is the value a restore Job gives its environment variable name.
+func restoreJobEnv(job *batchv1.Job, name string) string {
 	for _, c := range job.Spec.Template.Spec.Containers {
 		for _, e := range c.Env {
-			if e.Name == "BEX_DISK_SNAPSHOT_KEY" {
+			if e.Name == name {
 				return e.Value
 			}
 		}
@@ -950,17 +1081,20 @@ func restoreJobRequest(job *batchv1.Job) string {
 	return ""
 }
 
-func (r *AppReconciler) createDiskRestoreJob(ctx context.Context, app *appv1alpha1.App, object, request string) error {
+func (r *AppReconciler) createDiskRestoreJob(ctx context.Context, app *appv1alpha1.App, object, request string, fileKey []byte) error {
+	if err := r.deleteDiskRestoreKey(ctx, app); err != nil {
+		return err
+	}
 	labels := diskBackupLabels(app)
 	job := &batchv1.Job{ObjectMeta: metav1.ObjectMeta{
 		Name: diskRestoreName(app.Name), Namespace: app.Namespace, Labels: labels,
 		Annotations: map[string]string{annotDiskRestoreRequest: request},
 	}}
 	job.Spec = r.diskSnapshotJobSpec(app, labels, "restore", []corev1.EnvVar{
-		{Name: "BEX_DISK_SNAPSHOT_KEY", Value: object},
-		{Name: "AGE_PRIVATE_KEY", ValueFrom: &corev1.EnvVarSource{SecretKeyRef: &corev1.SecretKeySelector{
-			LocalObjectReference: corev1.LocalObjectReference{Name: r.DiskSnapshots.AgeSecret},
-			Key:                  diskAgePrivateKeyKey,
+		{Name: disksnapshot.SnapshotKeyEnv, Value: object},
+		{Name: disksnapshot.FileKeyEnv, ValueFrom: &corev1.EnvVarSource{SecretKeyRef: &corev1.SecretKeySelector{
+			LocalObjectReference: corev1.LocalObjectReference{Name: diskRestoreKeyName(app.Name)},
+			Key:                  diskFileKeyKey,
 		}}},
 	})
 	// One attempt. A restore is destructive and re-running it automatically
@@ -969,8 +1103,11 @@ func (r *AppReconciler) createDiskRestoreJob(ctx context.Context, app *appv1alph
 	if err := controllerutil.SetControllerReference(app, job, r.Scheme); err != nil {
 		return err
 	}
-	if err := r.Create(ctx, job); err != nil && !apierrors.IsAlreadyExists(err) {
+	switch err := r.Create(ctx, job); {
+	case apierrors.IsAlreadyExists(err):
+		return nil // the next pass finds it and gives it its key
+	case err != nil:
 		return err
 	}
-	return nil
+	return r.writeDiskRestoreKey(ctx, app, job, fileKey)
 }

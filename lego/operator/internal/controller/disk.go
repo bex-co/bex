@@ -533,6 +533,7 @@ func clearDiskRestoreMarkers(metadata *metav1.ObjectMeta) {
 	delete(metadata.Annotations, appv1alpha1.DiskRestoreRequestedAtAnnotation)
 	delete(metadata.Annotations, annotDiskRestoreFailed)
 	delete(metadata.Annotations, annotDiskRestoreCompletedAt)
+	delete(metadata.Annotations, annotDiskRestoreStarted)
 }
 
 // markDiskProvisioned stamps the App before its first disk child is created.

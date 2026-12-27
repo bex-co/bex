@@ -241,6 +241,8 @@ func projectDiskRestoreStatus(a *appv1alpha1.App) DiskRestoreStatus {
 			(cond.Reason == appv1alpha1.DiskReasonRestoreFailed || cond.Reason == appv1alpha1.DiskReasonSnapshotStoreUnavailable) {
 			reason = cond.Reason
 			msg = cond.Message
+		} else if a.DiskRestoreRefused() {
+			reason = appv1alpha1.DiskReasonRestoreRefused
 		}
 		return status(DiskRestoreStateFailed, reason, msg, true)
 	}
@@ -308,6 +310,8 @@ func diskRestoreMessage(reason, raw string) string {
 			return raw
 		}
 		return "The disk snapshot restore failed; the service is held at 0 replicas until you retry or delete the disk."
+	case appv1alpha1.DiskReasonRestoreRefused:
+		return "The disk snapshot restore did not start because the snapshot could not be opened; the service and its disk are unchanged."
 	case appv1alpha1.DiskReasonRestored:
 		if raw != "" {
 			return raw

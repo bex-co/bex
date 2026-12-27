@@ -114,7 +114,7 @@ func backupResources(cpu, memory string, ephemeral resource.Quantity) corev1.Res
 }
 
 func keyValueBackupsEnabled(plan tiers.ValkeyTier, store BackupStore) bool {
-	return plan.ID != tiers.Valkey.Default().ID && store.configured()
+	return plan.ID != tiers.Valkey.Default().ID && store.Configured()
 }
 
 func keyValueBackupName(name string) string {
@@ -410,7 +410,7 @@ func (r *KeyValueReconciler) handleKeyValueDeletion(ctx context.Context, kv *app
 		return r.kvDeletionPending(ctx, kv, "waiting for backup Jobs deletion"), nil
 	}
 
-	if r.Backup.configured() && kv.Annotations[appv1alpha1.AnnotationPreserveKeyValueBackups] != kvPreserveBackupsTrue {
+	if r.Backup.Configured() && kv.Annotations[appv1alpha1.AnnotationPreserveKeyValueBackups] != kvPreserveBackupsTrue {
 		done, err := reconcileCleanupJob(ctx, r.Client, kv, r.keyValueBackupPurgeJob(kv), annotKVBackupPurgeComplete)
 		if err != nil {
 			if r.kvDeletionOverran(kv) {
@@ -434,7 +434,7 @@ func (r *KeyValueReconciler) handleKeyValueDeletion(ctx context.Context, kv *app
 }
 
 func (r *KeyValueReconciler) deleteLastTenantKeyValueBackupCredential(ctx context.Context, kv *appv1alpha1.KeyValue) error {
-	if !r.Backup.configured() || r.BackupSourceNamespace == "" || kv.Namespace == r.BackupSourceNamespace ||
+	if !r.Backup.Configured() || r.BackupSourceNamespace == "" || kv.Namespace == r.BackupSourceNamespace ||
 		!canonicalNamespace(&kv.ObjectMeta) {
 		return nil
 	}

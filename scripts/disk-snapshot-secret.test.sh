@@ -119,85 +119,181 @@ fi
 
 # 2. Both Secrets carry the label that keeps them out of services and jobs,
 #    and an age Secret from before the label gets it on the next run.
-# 2a. The Job runs beside its App (ADR043 D8). Three destinations are all
-#    load-bearing: bex-system (the manager manifest's secretKeyRef reads the
-#    age recipient from it — w2/m86: tenant-only left DiskSnapshots
-#    unconfigured on every manifest-armed cluster), the APPS namespace (the
-#    operator's reconcile-time projection source — w2/033: without a seeded
-#    source, a workspace namespace minted after this script ran never got the
-#    credential and its backups died in CreateContainerConfigError), and every
-#    existing hosting namespace `tea-*` (immediate coverage + rotation repair).
-#    A `<ws>-sandbox` namespace runs no Job and gets neither Secret. The script
-#    runs from a copy, because provision writes .env beside it, with kubectl,
-#    docker and age-keygen stubbed.
+# 2a. The age private key is in bex-system alone: the operator opens the one
+#    snapshot a restore asks for there. The shared S3 credential is in
+#    bex-system (the manager manifest's secretKeyRef reads the age recipient
+#    from it — w2/m86: tenant-only left DiskSnapshots unconfigured on every
+#    manifest-armed cluster) and in the APPS namespace (the operator's
+#    reconcile-time projection source — w2/033: without a seeded source, a
+#    workspace namespace minted after this script ran never got the credential
+#    and its backups died in CreateContainerConfigError). The operator copies it
+#    from there into a disk's namespace while disk Jobs hold the shared key; the
+#    script writes into no workspace's namespace. It runs from a copy, because
+#    provision writes .env beside it, with kubectl, docker and age-keygen
+#    stubbed.
 STUBS="$(mktemp -d)"
 trap 'rm -rf "$STUBS"' EXIT
-mkdir -p "$STUBS/bin" "$STUBS/repo/scripts"
+mkdir -p "$STUBS/bin" "$STUBS/repo/scripts/ops/lib"
 cp "$SCRIPT" "$STUBS/repo/scripts/"
+cp scripts/ops/lib/env-file.sh "$STUBS/repo/scripts/ops/lib/"
+# STUB_AGE is the age Secret's private keys (it cannot be read with
+# STUB_NO_READ), STUB_ROTATED its rotation time and STUB_MODE the operator's BEX_DISK_SNAPSHOT_KEYS. STUB_SECRETS, STUB_JOBS,
+# STUB_APPS and STUB_CRONS are the items of a list.
 cat >"$STUBS/bin/kubectl" <<'EOF_STUB'
 #!/usr/bin/env bash
-case "$*" in
+all="$*"
+echo "$all" >>"$STUB_CALLS"
+case "$all" in
   "get namespace "*) ;;
-  "get ns "*) printf '%s\n' bex-system default kube-system tea-a tea-a-sandbox tea-b tea-b-sandbox ;;
-  *" get secret bex-disk-snapshot-age "*) exit 1 ;;
+  *" get secret bex-disk-snapshot-age --ignore-not-found -o json")
+    [ -z "${STUB_NO_READ:-}" ] || exit 1
+    [ -n "${STUB_AGE:-}" ] || exit 0
+    jq -cn --arg keys "$STUB_AGE" --arg rotated "${STUB_ROTATED:-}" '{data: {private: ($keys | @base64)},
+      metadata: {annotations: (if $rotated == "" then {} else {"app.bex.co/disk-snapshot-age-rotated-at": $rotated} end)}}' ;;
+  *" get secret bex-disk-snapshot -o json") echo '{"data":{"AWS_ACCESS_KEY_ID":"'"$(printf shared-id | base64)"'"}}' ;;
+  "-n "*" get secret bex-disk-snapshot --ignore-not-found -o name") [ "$2" = "${STUB_NO_SOURCE:-}" ] || echo secret/bex-disk-snapshot ;;
+  "-n bex-system get deployment bex-controller-manager -o json")
+    [ -n "${STUB_MODE:-}" ] || exit 1
+    jq -cn --arg mode "$STUB_MODE" --argjson updated "${STUB_UPDATED:-1}" '{metadata: {generation: 2},
+      status: {observedGeneration: 2, updatedReplicas: $updated, replicas: 1},
+      spec: {replicas: 1, template: {spec: {containers: [{env: [{name: "BEX_DISK_SNAPSHOT_KEYS", value: $mode}]}]}}}}' ;;
+  "-n default get apps.app.bex.co -o json") [ -z "${STUB_NO_APPS:-}" ] || exit 1; echo '{"items":['"${STUB_APPS:-}"']}' ;;
+  "get jobs -A "*) echo '{"items":['"${STUB_JOBS:-}"']}' ;;
+  "get cronjobs -A "*) echo '{"items":['"${STUB_CRONS:-}"']}' ;;
+  "get secrets -A --field-selector metadata.name="*" -o json")
+    name="${all#*metadata.name=}"
+    jq -c --arg name "${name% -o json}" '{items: map(select(.metadata.name == $name))}' <<<"[${STUB_SECRETS:-}]" ;;
+  "delete --raw "*) [ "$3" != "${STUB_CONFLICT:-}" ] || exit 1; echo "$3 $(cat)" >>"$STUB_DELETED" ;;
   "get secrets -A "*"metadata.name=bex-disk-snapshot-age -l !app.bex.co/protected-from-tenant-mount")
     [ -z "${STUB_AGE_UNLABELED:-}" ] || printf '%s bex-disk-snapshot-age Opaque 1 9d\n' $STUB_AGE_UNLABELED ;;
   "-n "*" label secret "*) echo "$2/$5 $7" >>"$STUB_LABELED" ;;
   "get secrets -A "*metadata.name=bex-disk-snapshot) [ -z "${STUB_NO_LIST:-}" ] || exit 1
     printf '%s bex-disk-snapshot Opaque 3 9d\n' default tea-a tea-a-sandbox ;;
   "get secrets -A "*metadata.name=bex-disk-snapshot-age) printf '%s bex-disk-snapshot-age Opaque 1 9d\n' tea-b tea-a-sandbox tea-b-sandbox ;;
+  "-n "*" create secret generic bex-disk-snapshot-age --from-file=private="*)
+    keys="${all#*--from-file=private=}"
+    paste -sd , - <"${keys%% *}" >"$STUB_PRIVATE"
+    printf '{"metadata":{"namespace":"%s","name":"%s"}}\n' "$2" "$6" ;;
   "-n "*" create secret generic "*) printf '{"metadata":{"namespace":"%s","name":"%s"}}\n' "$2" "$6" ;;
   "apply -f -") jq -r '"\(.metadata.namespace)/\(.metadata.name)\(if .metadata.labels == {"app.bex.co/protected-from-tenant-mount":"true"} then "" else " UNLABELED" end)"' >>"$STUB_APPLIED" ;;
+  "-n "*" patch secret "*" --type=merge --patch-file=/dev/stdin") jq -c --arg to "$2/$5" '{to: $to} + .' >>"$STUB_PATCHED" ;;
+  "-n bex-system rollout restart deployment/bex-controller-manager" | \
+    "-n bex-system rollout status deployment/bex-controller-manager "*) [ -z "${STUB_NO_ROLLOUT:-}" ] || exit 1 ;;
+  "-n bex-system annotate secret bex-disk-snapshot-age --overwrite app.bex.co/disk-snapshot-age-rotated-at="*) ;;
   *) echo "stub kubectl: unexpected call: $*" >&2; exit 99 ;;
 esac
 EOF_STUB
+# STUB_IAM_KEYS is the write identity's key ids; STUB_REFUSED cannot write.
 cat >"$STUBS/bin/docker" <<'EOF_STUB'
 #!/usr/bin/env bash
+echo "docker as $AWS_ACCESS_KEY_ID: $*" >>"$STUB_CALLS"
 case "$*" in
+  *" list-access-keys "*) jq -cn --arg ids "${STUB_IAM_KEYS:-}" '{AccessKeyMetadata: ($ids | split(" ") | map(select(. != "") | {AccessKeyId: .}))}' ;;
   *" create-access-key "*) echo '{"AccessKey":{"AccessKeyId":"stub-id","SecretAccessKey":"stub-value"}}' ;;
   *" get-bucket-encryption "*) echo '{"ServerSideEncryptionConfiguration":{"Rules":[{"ApplyServerSideEncryptionByDefault":{"SSEAlgorithm":"AES256"}}]}}' ;;
+  *" list-objects-v2 "*) echo "${STUB_OBJECTS:-}" ;;
+  *" s3 cp - "*) [ "$AWS_ACCESS_KEY_ID" != "${STUB_REFUSED:-}" ] ;;
   *) echo '{"PolicyNames":[],"AttachedPolicies":[],"Groups":[],"AccessKeyMetadata":[]}' ;;
 esac
 EOF_STUB
+# The recipient of AGE-SECRET-KEY-1NAME is age1name.
 cat >"$STUBS/bin/age-keygen" <<'EOF_STUB'
 #!/usr/bin/env bash
-printf '# public key: age1stub\nAGE-SECRET-KEY-1STUB\n' >"$2"
+case "$1" in
+  -y) sed -n 's/^AGE-SECRET-KEY-1//p' "$2" | tr '[:upper:]' '[:lower:]' | sed 's/^/age1/' ;;
+  -o) printf '# public key: age1stub\nAGE-SECRET-KEY-1STUB\n' >"$2" ;;
+esac
 EOF_STUB
+printf '#!/usr/bin/env bash\necho "python3 $*" >>"$STUB_CALLS"\nexec %q "$@"\n' "$(command -v python3)" >"$STUBS/bin/python3"
 chmod +x "$STUBS"/bin/*
 
 # seed <command> [ENV=VALUE ...]: sets $out, $rc, $labeled, the Secrets given
-# a label in place, and $applied, the namespace/name of every Secret applied,
-# marked when it lacks the protected label.
+# a label in place, $applied, the namespace/name of every Secret applied, marked
+# when it lacks the protected label, $deleted, $patched, $private, the private
+# keys applied, $calls and $env_file. No run may print a key.
 seed() {
-  local command="$1"
+  local command="$1" file
   shift
-  : >"$STUBS/applied"
-  : >"$STUBS/labeled"
+  for file in applied labeled deleted patched private calls; do : >"$STUBS/$file"; done
+  # One key is recorded already, so that a new value replaces one.
+  (umask 077 && echo BEX_DISK_SNAPSHOT_SECRET_KEY=old-value >"$STUBS/repo/.env")
   rc=0
-  out="$(env -i PATH="$STUBS/bin:$PATH" HOME="$HOME" BEX_ENV_FILE=/dev/null STUB_APPLIED="$STUBS/applied" STUB_LABELED="$STUBS/labeled" "$@" \
+  out="$(env -i PATH="$STUBS/bin:$PATH" HOME="$HOME" BEX_ENV_FILE=/dev/null BEX_RETRY_SECONDS=0 \
+    STUB_APPLIED="$STUBS/applied" STUB_LABELED="$STUBS/labeled" STUB_DELETED="$STUBS/deleted" \
+    STUB_PATCHED="$STUBS/patched" STUB_PRIVATE="$STUBS/private" STUB_CALLS="$STUBS/calls" "$@" \
     bash "$STUBS/repo/scripts/disk-snapshot-secret.sh" "$command" 2>&1)" || rc=$?
   applied="$(LC_ALL=C sort "$STUBS/applied" | paste -sd ' ' -)"
   labeled="$(LC_ALL=C sort "$STUBS/labeled" | paste -sd ' ' -)"
+  deleted="$(sed -E 's#^/api/v1/namespaces/([^/]*)/secrets/([^ ]*) .*#\1/\2#' "$STUBS/deleted" | LC_ALL=C sort | paste -sd ' ' -)"
+  patched="$(cat "$STUBS/patched")"
+  private="$(cat "$STUBS/private")"
+  calls="$(cat "$STUBS/calls")"
+  env_file="$(grep -v '=old-value$' "$STUBS/repo/.env" || true)"
+  if grep -Eq 'AGE-SECRET-KEY|stub-value' <<<"$out$calls"; then fail "$command printed a key or passed one as an argument"; fi
 }
 # bex-api's read-only Secret is in bex-system alone, where no service runs.
-write_copies="bex-system/bex-disk-snapshot bex-system/bex-disk-snapshot-read UNLABELED default/bex-disk-snapshot tea-a/bex-disk-snapshot tea-b/bex-disk-snapshot"
-all_copies="bex-system/bex-disk-snapshot bex-system/bex-disk-snapshot-age bex-system/bex-disk-snapshot-read UNLABELED default/bex-disk-snapshot default/bex-disk-snapshot-age tea-a/bex-disk-snapshot tea-a/bex-disk-snapshot-age tea-b/bex-disk-snapshot tea-b/bex-disk-snapshot-age"
+write_copies="bex-system/bex-disk-snapshot bex-system/bex-disk-snapshot-read UNLABELED default/bex-disk-snapshot"
+system_copies="bex-system/bex-disk-snapshot bex-system/bex-disk-snapshot-read UNLABELED"
+all_copies="bex-system/bex-disk-snapshot bex-system/bex-disk-snapshot-age bex-system/bex-disk-snapshot-read UNLABELED default/bex-disk-snapshot"
+root=(AWS_ACCESS_KEY_ID=a AWS_SECRET_ACCESS_KEY=b BEX_DISK_SNAPSHOT_ENDPOINT=https://s3.example.test BEX_DISK_SNAPSHOT_REGION=r)
 pair=(BEX_DISK_SNAPSHOT_ACCESS_KEY=a BEX_DISK_SNAPSHOT_SECRET_KEY=b BEX_DISK_SNAPSHOT_READ_ACCESS_KEY=c
   BEX_DISK_SNAPSHOT_READ_SECRET_KEY=d BEX_DISK_SNAPSHOT_AGE_PUBLIC_KEY=age1test)
 
-seed provision AWS_ACCESS_KEY_ID=a AWS_SECRET_ACCESS_KEY=b \
-  BEX_DISK_SNAPSHOT_ENDPOINT=https://s3.example.test BEX_DISK_SNAPSHOT_REGION=r
-if [ "$rc" = 0 ] && [ "$applied" = "$all_copies" ]; then
-  pass "provision installs both Secrets in bex-system, the apps namespace and every hosting namespace only"
+# age private keys, as the stubbed age-keygen makes them
+stub=AGE-SECRET-KEY-1STUB
+old=AGE-SECRET-KEY-1OLD
+two_keys=$'AGE-SECRET-KEY-1NEW\nAGE-SECRET-KEY-1OLD'
+
+seed provision "${root[@]}"
+if [ "$rc" = 0 ] && [ "$applied" = "$all_copies" ] && [ "$private" = "$stub" ]; then
+  pass "provision installs the age private key in bex-system alone, and the S3 credential there and in the apps namespace"
 else
   fail "provision (exit $rc) applied '$applied', want '$all_copies': $out"
 fi
 seed install "${pair[@]}"
-if [ "$rc" = 0 ] && [ "$applied" = "$write_copies" ] && [ -z "$labeled" ]; then
-  pass "install rotates the operator Secret in the same namespaces"
+if [ "$rc" = 0 ] && [ "$applied" = "$write_copies" ] && [ -z "$labeled$deleted" ]; then
+  pass "install rotates the operator Secret in the same namespaces and removes no copy"
 else
-  fail "install (exit $rc) applied '$applied', want '$write_copies', labeled '$labeled': $out"
+  fail "install (exit $rc) applied '$applied', want '$write_copies', labeled '$labeled', deleted '$deleted': $out"
 fi
+seed install "${pair[@]}" STUB_MODE=workspace
+if [ "$rc" = 0 ] && [ "$applied" = "$system_copies" ]; then
+  pass "install leaves the apps namespace out once disk Jobs hold workspace keys"
+else
+  fail "install (exit $rc) applied '$applied', want '$system_copies': $out"
+fi
+disk_app='{"metadata":{},"spec":{"disk":{"name":"data"}}}'
+purging_app='{"metadata":{"annotations":{"app.bex.co/disk-snapshots":"uid"}},"spec":{}}'
+for kept_by in "STUB_APPS=$disk_app" "STUB_APPS=$purging_app" STUB_NO_APPS=1; do
+  seed install "${pair[@]}" STUB_MODE=workspace "$kept_by"
+  if [ "$rc" = 0 ] && [ "$applied" = "$write_copies" ]; then
+    pass "install keeps the apps namespace's credential for a disk there (${kept_by%%=*})"
+  else
+    fail "install with $kept_by (exit $rc) applied '$applied', want '$write_copies': $out"
+  fi
+done
+seed install "${pair[@]}" STUB_AGE=AGE-SECRET-KEY-1TEST
+[ "$rc" = 0 ] && [ "$applied" = "$write_copies" ] && pass "install accepts the installed key's recipient" ||
+  fail "install with the current recipient (exit $rc): $out"
+seed install "${pair[@]}" STUB_AGE=AGE-SECRET-KEY-1OTHER
+[ "$rc" != 0 ] && [ -z "$applied" ] && pass "install refuses a recipient that is not the newest installed key's" ||
+  fail "install with a stale recipient (exit $rc) applied '$applied': $out"
+for command in install provision rotate; do
+  seed "$command" "${root[@]}" "${pair[@]}" STUB_AGE=AGE-SECRET-KEY-1TEST STUB_NO_READ=1
+  [ "$rc" != 0 ] && [ -z "$applied$patched" ] && ! grep -q create-access-key <<<"$calls" &&
+    pass "$command changes nothing when the age Secret cannot be read" ||
+    fail "$command without the age Secret (exit $rc) applied '$applied': $out"
+done
+# A checkout whose .env is from before a rotation.
+seed provision "${root[@]}" "${pair[@]}" STUB_AGE="$two_keys" STUB_IAM_KEYS="a c"
+if [ "$rc" = 0 ] && [ "$applied" = "$write_copies" ] && grep -qx BEX_DISK_SNAPSHOT_AGE_PUBLIC_KEY=age1new <<<"$env_file"; then
+  pass "provision takes the recipient from the installed key, not from .env"
+else
+  fail "provision with a stale recipient (exit $rc) applied '$applied': $out"
+fi
+seed provision "${root[@]}" "${pair[@]}" STUB_AGE=AGE-SECRET-KEY-1TEST STUB_IAM_KEYS=newer-id
+[ "$rc" != 0 ] && [ -z "$applied" ] && pass "provision refuses an S3 key that was replaced" ||
+  fail "provision with a replaced S3 key (exit $rc) applied '$applied': $out"
 seed install "${pair[@]}" STUB_AGE_UNLABELED="default tea-b tea-b-sandbox"
 want="default/bex-disk-snapshot-age app.bex.co/protected-from-tenant-mount=true tea-b/bex-disk-snapshot-age app.bex.co/protected-from-tenant-mount=true"
 if [ "$rc" = 0 ] && [ "$applied" = "$write_copies" ] && [ "$labeled" = "$want" ]; then
@@ -214,6 +310,173 @@ if [ "$rc" = 0 ] && [ "$applied" = "$write_copies" ] && grep -q 'sandbox copies 
 else
   fail "install (exit $rc) should only note an uncounted sandbox copy: $out"
 fi
+
+# 2c. No namespace bex-api can read Secrets in is given the age private key.
+#    Its ServiceAccount's grants are the committed manifests', and in a
+#    workspace's namespaces those its NamespaceReconciler binds
+#    (lego/backend/internal/store/namespaces.go).
+rbac="$(yq -o=json -I=0 'select(.kind == "Role" or .kind == "ClusterRole" or .kind == "RoleBinding" or .kind == "ClusterRoleBinding")' \
+  deploy/gitops/base/*.yaml lego/operator/config/api/rbac.yaml | jq -s .)"
+# bex_api_reads <namespace> <secret>
+bex_api_reads() {
+  local bound=""
+  case "$1" in
+    tea-*-sandbox) bound=bex-tenant-sandbox-api ;;
+    tea-*) bound=bex-tenant-api ;;
+  esac
+  jq -e --arg ns "$1" --arg secret "$2" --arg bound "$bound" '
+    def has($wanted): any(.[]?; . == "*" or IN($wanted[]));
+    . as $objects
+    | ([{kind: "ClusterRole", name: $bound}] + [.[]
+        | select(.kind == "ClusterRoleBinding" or (.kind == "RoleBinding" and .metadata.namespace == $ns))
+        | select(any(.subjects[]?; .kind == "ServiceAccount" and
+            ((.name == "bex-api" and .namespace == "bex-system") or (.name == "api" and .namespace == "system"))))
+        | .roleRef | {kind, name}]) as $roles
+    | any($objects[]
+        | select({kind, name: .metadata.name} | IN($roles[]))
+        | select(.kind == "ClusterRole" or .metadata.namespace == $ns)
+        | .rules[]?;
+        (.apiGroups | has([""])) and (.resources | has(["secrets"])) and (.verbs | has(["get", "list", "watch"]))
+        and (.resourceNames == null or (.resourceNames | index($secret) != null)))' <<<"$rbac" >/dev/null || {
+    [ "$?" = 1 ] || fail "could not evaluate the committed RBAC"
+    return 1
+  }
+}
+if bex_api_reads default bex-disk-snapshot && bex_api_reads tea-a bex-disk-snapshot && ! bex_api_reads tea-a-sandbox bex-disk-snapshot; then
+  pass "the manifests let bex-api read Secrets in the apps namespace and a workspace's"
+else
+  fail "the committed RBAC no longer reads as this check expects"
+fi
+seed provision "${root[@]}"
+for copy in $applied; do
+  [ "${copy#*/}" = bex-disk-snapshot-age ] || continue
+  if bex_api_reads "${copy%/*}" bex-disk-snapshot-age; then
+    fail "provision puts the age private key in ${copy%/*}, where bex-api can read Secrets"
+  else
+    pass "provision puts the age private key in ${copy%/*}, where bex-api cannot read it"
+  fi
+done
+
+# --- rotate: the old private key stays until no snapshot needs it ---
+seed rotate STUB_AGE="$old"
+if [ "$rc" = 0 ] && [ "$applied" = bex-system/bex-disk-snapshot-age ] && [ "$private" = "$stub,$old" ] &&
+   [ "$(jq -r '.to + " " + .stringData.BEX_DISK_SNAPSHOT_AGE_PUBLIC_KEY' <<<"$patched" | paste -sd ' ' -)" = "bex-system/bex-disk-snapshot age1stub default/bex-disk-snapshot age1stub" ] &&
+   grep -qx BEX_DISK_SNAPSHOT_AGE_PUBLIC_KEY=age1stub <<<"$env_file" &&
+   [ "$(grep -Eo 'create secret|patch secret|rollout restart|annotate' <<<"$calls" | uniq | paste -sd , -)" = "create secret,patch secret,rollout restart,annotate" ]; then
+  pass "rotate keeps the old private key behind the new one, then moves the operator to the new recipient"
+else
+  fail "rotate (exit $rc) applied '$applied' and patched '$patched': $out"
+fi
+seed rotate STUB_AGE="$two_keys"
+if [ "$rc" = 0 ] && [ -z "$applied" ] && [ "$(jq -r '.to + " " + .stringData.BEX_DISK_SNAPSHOT_AGE_PUBLIC_KEY' <<<"$patched" | paste -sd ' ' -)" = \
+     "bex-system/bex-disk-snapshot age1new default/bex-disk-snapshot age1new" ] && grep -q annotate <<<"$calls"; then
+  pass "rotate goes on where an earlier one stopped, with the key that one made"
+else
+  fail "rotate over an interrupted one (exit $rc) applied '$applied' and patched '$patched': $out"
+fi
+seed rotate STUB_AGE="$old" STUB_NO_SOURCE=default
+[ "$rc" = 0 ] && [ "$(jq -r .to <<<"$patched")" = bex-system/bex-disk-snapshot ] && pass "rotate installs the recipient where the S3 credential is" ||
+  fail "rotate without a copy in the apps namespace (exit $rc) patched '$patched': $out"
+seed rotate STUB_AGE="$two_keys" STUB_ROTATED=2026-12-01T12:00:00Z
+[ "$rc" != 0 ] && [ -z "$applied$patched" ] && pass "rotate refuses while an earlier rotation is unfinished" ||
+  fail "rotate over an unfinished rotation (exit $rc) applied '$applied': $out"
+seed rotate
+[ "$rc" != 0 ] && [ -z "$applied$patched" ] && pass "rotate refuses when there is no key" ||
+  fail "rotate without a key (exit $rc) applied '$applied': $out"
+seed rotate STUB_AGE="$old" DRY_RUN=1
+[ "$rc" = 0 ] && [ -z "$applied$patched$env_file" ] && pass "rotate changes nothing with DRY_RUN=1" ||
+  fail "rotate DRY_RUN (exit $rc) applied '$applied': $out"
+seed rotate STUB_AGE="$old" STUB_NO_ROLLOUT=1
+[ "$rc" != 0 ] && ! grep -q annotate <<<"$calls" && pass "rotate records no rotation the operator did not take" ||
+  fail "rotate with a failed rollout (exit $rc): $calls"
+
+object() { printf '{"Key":"disks/tea-a/web/%s.tar.gz.age","LastModified":"%s"}' "$1" "$1"; }
+cron() { printf '{"spec":{"jobTemplate":{"spec":{"template":{"spec":{"containers":[{"env":[{"name":"AGE_PUBLIC_KEY","value":"%s"}]}]}}}}}}' "$1"; }
+finish=("${pair[@]}" BEX_DISK_SNAPSHOT_ENDPOINT=https://s3.example.test BEX_DISK_SNAPSHOT_REGION=r
+  STUB_AGE="$two_keys" STUB_ROTATED=2026-12-01T12:00:00Z)
+fresh="{\"Contents\":[$(object 2026-12-03T02:00:00+00:00),{\"Key\":\"disks/tea-a/web/last-failure-read\",\"LastModified\":\"2026-11-01T02:00:00Z\"}]}"
+for empty in "$fresh" ""; do
+  seed rotate-finish "${finish[@]}" STUB_CRONS="$(cron age1new)" STUB_OBJECTS="$empty"
+  if [ "$rc" = 0 ] && [ "$(jq -r '.to + " " + .stringData.private' <<<"$patched")" = "bex-system/bex-disk-snapshot-age AGE-SECRET-KEY-1NEW" ] &&
+     [ "$(jq -c '.metadata.annotations' <<<"$patched")" = '{"app.bex.co/disk-snapshot-age-rotated-at":null,"kubectl.kubernetes.io/last-applied-configuration":null}' ]; then
+    pass "rotate-finish drops the old private key once no snapshot needs it${empty:+ (snapshots left)}"
+  else
+    fail "rotate-finish (exit $rc) patched '$patched': $out"
+  fi
+done
+# The night after the rotation can still have used the old recipient.
+for refused in "STUB_OBJECTS={\"Contents\":[$(object 2026-11-30T02:00:00Z)]}" "STUB_OBJECTS={\"Contents\":[$(object 2026-12-02T02:00:00Z)]}" \
+  "STUB_CRONS=$(cron age1old)" STUB_ROTATED=; do
+  seed rotate-finish "${finish[@]}" STUB_CRONS="$(cron age1new)" STUB_OBJECTS="$fresh" "$refused"
+  [ "$rc" != 0 ] && [ -z "$patched" ] && pass "rotate-finish keeps the old key with ${refused:0:70}" ||
+    fail "rotate-finish with $refused (exit $rc) patched '$patched': $out"
+done
+seed rotate-finish "${finish[@]}" STUB_AGE=AGE-SECRET-KEY-1NEW
+[ "$rc" = 0 ] && [ -z "$patched" ] && pass "rotate-finish has nothing to do with one key" || fail "rotate-finish with one key (exit $rc): $out"
+
+# --- rotate-s3 replaces the shared key and revokes it last ---
+s3=("${pair[@]}" "${root[@]}" STUB_IAM_KEYS=shared-id)
+seed rotate-s3 "${s3[@]}" STUB_MODE=workspace
+if [ "$rc" = 0 ] && [ "$applied" = bex-system/bex-disk-snapshot ] && [ "$env_file" = $'BEX_DISK_SNAPSHOT_SECRET_KEY=stub-value\nBEX_DISK_SNAPSHOT_ACCESS_KEY=stub-id' ] &&
+   [ "$(grep -Eo 'create-access-key|s3 cp|apply -f|delete-access-key .*' <<<"$calls" | paste -sd , -)" = \
+     "create-access-key,s3 cp,apply -f,delete-access-key --user-name bex-disk-snapshot --access-key-id shared-id" ]; then
+  pass "rotate-s3 installs a key that works, then revokes the old one"
+else
+  fail "rotate-s3 (exit $rc) applied '$applied': $out $calls"
+fi
+# secret <namespace> <name> [key id] [owner]
+secret() {
+  jq -cn --arg ns "$1" --arg name "$2" --arg id "${3:-}" --arg owner "${4:-}" '{metadata: {namespace: $ns, name: $name, uid: ("uid-" + $ns), resourceVersion: "7",
+    annotations: (if $owner == "" then {} else {"app.bex.co/backup-credential-workspace": $owner} end)},
+    data: (if $id == "" then {private: "eA=="} else {AWS_ACCESS_KEY_ID: ($id | @base64), AWS_SECRET_ACCESS_KEY: ("stub-value" | @base64)} end)}'
+}
+for refused in STUB_MODE= STUB_IAM_KEYS=another-id "STUB_IAM_KEYS=shared-id second-id" STUB_REFUSED=stub-id DRY_RUN=1 \
+  "STUB_SECRETS=$(secret tea-a bex-disk-snapshot shared-id)"; do
+  seed rotate-s3 "${s3[@]}" STUB_MODE=workspace "$refused"
+  [ -z "$applied$env_file" ] && ! grep -q 'delete-access-key .*shared-id' <<<"$calls" &&
+    [ "$(grep -c create-access-key <<<"$calls")" = "$(grep -c delete-access-key <<<"$calls")" ] && pass "rotate-s3 revokes nothing with $refused" ||
+    fail "rotate-s3 with $refused (exit $rc) applied '$applied': $out"
+done
+
+# --- retire-copies deletes the shared copies and no workspace's own key ---
+job() { printf '{"metadata":{"namespace":"%s"},"status":{"conditions":[%s]}}' "$1" "${2:-}"; }
+held="$({
+  secret bex-system bex-disk-snapshot-age
+  secret bex-system bex-disk-snapshot shared-id
+  secret default bex-disk-snapshot-age
+  secret default bex-disk-snapshot shared-id
+  secret tea-a bex-disk-snapshot-age
+  secret tea-a bex-disk-snapshot shared-id
+  secret tea-b bex-disk-snapshot minted-id tea-b
+  secret tea-c bex-disk-snapshot revoked-id
+  secret tea-d bex-disk-snapshot
+  secret tea-e-sandbox bex-disk-snapshot-age
+  secret monitoring bex-disk-snapshot shared-id
+} | paste -sd , -)"
+retired="default/bex-disk-snapshot default/bex-disk-snapshot-age tea-a/bex-disk-snapshot tea-a/bex-disk-snapshot-age tea-c/bex-disk-snapshot tea-e-sandbox/bex-disk-snapshot-age"
+seed retire-copies STUB_MODE=workspace STUB_SECRETS="$held" STUB_JOBS="$(job tea-a '{"type":"Complete","status":"True"}')"
+if [ "$rc" = 0 ] && [ "$deleted" = "$retired" ] &&
+   grep -qx '/api/v1/namespaces/tea-a/secrets/bex-disk-snapshot {"apiVersion":"v1","kind":"DeleteOptions","preconditions":{"uid":"uid-tea-a","resourceVersion":"7"}}' "$STUBS/deleted"; then
+  pass "retire-copies deletes the shared copies, as they were read, and keeps a workspace's own key"
+else
+  fail "retire-copies (exit $rc) deleted '$deleted', want '$retired': $out"
+fi
+seed retire-copies STUB_MODE=workspace STUB_SECRETS="$held" DRY_RUN=1
+[ "$rc" = 0 ] && [ -z "$deleted" ] && [ "$(grep -c '^DRY_RUN: would delete' <<<"$out")" = 6 ] &&
+  pass "retire-copies names what it would delete with DRY_RUN=1" || fail "retire-copies DRY_RUN (exit $rc) deleted '$deleted': $out"
+seed retire-copies STUB_MODE=workspace STUB_SECRETS="$held" STUB_JOBS="$(job tea-a)" STUB_APPS="$disk_app"
+[ "$rc" = 1 ] && [ "$deleted" = "default/bex-disk-snapshot-age tea-c/bex-disk-snapshot tea-e-sandbox/bex-disk-snapshot-age" ] &&
+  pass "retire-copies skips a namespace with a disk Job running and the credential a disk in the apps namespace uses" ||
+  fail "retire-copies around running Jobs (exit $rc) deleted '$deleted': $out"
+seed retire-copies STUB_MODE=workspace STUB_SECRETS="$held" STUB_CONFLICT=/api/v1/namespaces/tea-c/secrets/bex-disk-snapshot
+[ "$rc" = 1 ] && ! grep -q tea-c <<<"$deleted" && pass "retire-copies says when a copy changed under it" ||
+  fail "retire-copies with a conflict (exit $rc) deleted '$deleted': $out"
+for off in STUB_MODE= STUB_MODE=shared STUB_UPDATED=0; do
+  seed retire-copies STUB_MODE=workspace STUB_SECRETS="$held" "$off"
+  [ "$rc" != 0 ] && [ -z "$deleted" ] && grep -q 'BEX_DISK_SNAPSHOT_KEYS=workspace' <<<"$out" &&
+    pass "retire-copies refuses while disk Jobs may hold the shared key ($off)" ||
+    fail "retire-copies with $off (exit $rc) deleted '$deleted': $out"
+done
 
 # 2b. The write Secret must carry the age RECIPIENT beside the AWS pair — the
 #     manager arms BEX_DISK_SNAPSHOT_AGE_PUBLIC_KEY through it.

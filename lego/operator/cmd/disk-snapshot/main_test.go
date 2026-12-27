@@ -139,36 +139,28 @@ func TestBackupRecordsThenClearsAFailure(t *testing.T) {
 	}
 }
 
-// The restore key reaches the Job from an API request. It must name an object
-// under this disk's own prefix and nothing that climbs out of it: an object
-// store takes a key literally, so "..", an empty or a "." segment is never
-// meant, and is refused rather than passed on.
-func TestRestoreKeyMustLieUnderTheDisksPrefix(t *testing.T) {
-	const prefix = "tea-1/disk-a/"
-	for _, test := range []struct {
-		key  string
-		want string // substring of the error; empty means accepted
-	}{
-		{prefix + "2026-11-14T10:00:00Z.tar.gz.age", ""},
-		{prefix + "nested/2026-11-14T10:00:00Z.tar.gz.age", ""},
-		{"tea-1/disk-b/2026-11-14T10:00:00Z.tar.gz.age", "does not belong"},
-		{"tea-1/disk-a", "does not belong"},
-		{prefix, "names no snapshot"},
-		{prefix + "../disk-b/x.tar.gz.age", "path segment"},
-		{prefix + "a/../../disk-b/x.tar.gz.age", "path segment"},
-		{prefix + "./x.tar.gz.age", "path segment"},
-		{prefix + "a//x.tar.gz.age", "path segment"},
-		{prefix + "..", "path segment"},
-	} {
-		err := checkRestoreKey(test.key, prefix)
-		switch {
-		case test.want == "" && err != nil:
-			t.Errorf("%q refused: %v", test.key, err)
-		case test.want != "" && err == nil:
-			t.Errorf("%q accepted, want an error mentioning %q", test.key, test.want)
-		case test.want != "" && !strings.Contains(err.Error(), test.want):
-			t.Errorf("%q: error %q does not mention %q", test.key, err, test.want)
+// The restore Job holds one snapshot's file key. Without one it stops before it
+// looks at the volume, which it would otherwise clear.
+func TestRestoreNeedsTheSnapshotsFileKey(t *testing.T) {
+	mount := t.TempDir()
+	kept := filepath.Join(mount, "kept")
+	if err := os.WriteFile(kept, []byte("data"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("BEX_DISK_SNAPSHOT_ENDPOINT", "http://127.0.0.1:1")
+	t.Setenv("BEX_DISK_SNAPSHOT_BUCKET", "b")
+	t.Setenv("BEX_DISK_WORKSPACE", "tea-1")
+	t.Setenv("BEX_DISK_ID", "disk-a")
+	t.Setenv("BEX_DISK_SNAPSHOT_KEY", "tea-1/disk-a/2026-11-14T10:00:00Z.tar.gz.age")
+	t.Setenv("BEX_DISK_MOUNT_PATH", mount)
+	for _, fileKey := range []string{"", "not base64!", "dG9vIHNob3J0"} {
+		t.Setenv("AGE_FILE_KEY", fileKey)
+		if err := restore(t.Context()); err == nil || !strings.Contains(err.Error(), "AGE_FILE_KEY") {
+			t.Errorf("AGE_FILE_KEY=%q: err = %v, want it named", fileKey, err)
 		}
+	}
+	if _, err := os.Stat(kept); err != nil {
+		t.Fatalf("the volume was changed: %v", err)
 	}
 }
 

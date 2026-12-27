@@ -1518,6 +1518,8 @@ const koServices: Record<string, string> = {
   "services.diskRestoreFailedTitle": "스냅샷 복원 실패",
   "services.diskRestoreFailedBody":
     "불완전한 데이터로부터 디스크를 보호하기 위해 서비스가 복제본 0개로 유지되고 있습니다. 아래에서 스냅샷 복원을 다시 시도하거나 디스크를 삭제하여 복구하세요.",
+  "services.diskRestoreRefusedBody":
+    "스냅샷을 열 수 없어 복원이 시작되지 않았습니다. 서비스와 디스크는 변경되지 않았습니다. 아래에서 다시 시도하거나 다른 스냅샷을 선택하세요.",
   "services.diskRestoreSucceededTitle": "스냅샷 복원 완료",
   "services.diskRestoreSucceededBody":
     "최근 스냅샷 복원이 {completedAt}에 완료되었습니다.",

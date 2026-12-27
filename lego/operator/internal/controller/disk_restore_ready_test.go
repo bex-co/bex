@@ -36,14 +36,16 @@ func TestDiskRestoreKeepsReadyFalseUntilTheServiceIsBack(t *testing.T) {
 	app := activeApp("tea-restore")
 	app.Spec.Disk = &appv1alpha1.DiskSpec{Name: "data", MountPath: "/var/data", SizeGB: 1}
 	r, cl, nn := lifecycleFixture(t, app)
-	r.DiskSnapshots = DiskSnapshotStore{Endpoint: "https://s3.example.invalid", Bucket: "snapshots", S3Secret: "s3", AgePublicKey: "age1test", AgeSecret: "age"}
+	bucket := newSnapshotBucket(t)
+	r.DiskSnapshots = bucket.store()
+	bucket.install(t, cl, app.Namespace)
 	r.BackupHelperImage = "ghcr.io/bex-co/bex:test"
 	ctx := t.Context()
 
 	request := func(at string, generation int64) {
 		t.Helper()
 		live := liveApp(t, cl, nn)
-		live.Spec.Disk.RestoreSnapshot = "snap-1"
+		live.Spec.Disk.RestoreSnapshot = bucket.put(t, diskSnapshotWorkspace(&live), live.Name)
 		metav1.SetMetaDataAnnotation(&live.ObjectMeta, appv1alpha1.DiskRestoreRequestedAtAnnotation, at)
 		live.Generation = generation
 		if err := cl.Update(ctx, &live); err != nil {

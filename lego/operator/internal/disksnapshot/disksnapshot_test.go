@@ -22,6 +22,7 @@ import (
 	"compress/gzip"
 	"crypto/rand"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -37,6 +38,23 @@ func newKeypair(t *testing.T) (recipient, identity string) {
 		t.Fatalf("generate key: %v", err)
 	}
 	return key.Recipient().String(), key.String()
+}
+
+func headerOf(archive []byte) ([]byte, error) { return age.ExtractHeader(bytes.NewReader(archive)) }
+
+// fileKeyOf opens archive's header with identity, as the operator does before a
+// restore.
+func fileKeyOf(t *testing.T, archive []byte, identity string) []byte {
+	t.Helper()
+	header, err := headerOf(archive)
+	if err != nil {
+		t.Fatalf("extract header: %v", err)
+	}
+	fileKey, err := OpenHeader(header, identity)
+	if err != nil {
+		t.Fatalf("open header: %v", err)
+	}
+	return fileKey
 }
 
 // tree writes a directory shape and returns it. The shapes here are the ones a
@@ -123,7 +141,7 @@ func TestRoundTripRestoresTheTreeExactly(t *testing.T) {
 		t.Fatalf("Backup: %v", err)
 	}
 	dst := t.TempDir()
-	if err := Restore(dst, bytes.NewReader(archive.Bytes()), identity); err != nil {
+	if err := Restore(dst, bytes.NewReader(archive.Bytes()), fileKeyOf(t, archive.Bytes(), identity)); err != nil {
 		t.Fatalf("Restore: %v", err)
 	}
 
@@ -225,7 +243,7 @@ func TestBackupNeverFollowsSymlinksOutOfTheVolume(t *testing.T) {
 
 	// A full round trip restores it as a symlink, not the secret file's contents.
 	dst := t.TempDir()
-	if err := Restore(dst, bytes.NewReader(archive.Bytes()), identity); err != nil {
+	if err := Restore(dst, bytes.NewReader(archive.Bytes()), fileKeyOf(t, archive.Bytes(), identity)); err != nil {
 		t.Fatalf("Restore: %v", err)
 	}
 	fi, err := os.Lstat(filepath.Join(dst, "leak"))
@@ -335,7 +353,7 @@ func TestRestoreDiscardsEverythingWrittenAfterTheSnapshot(t *testing.T) {
 		t.Fatalf("remove: %v", err)
 	}
 
-	if err := Restore(volume, bytes.NewReader(archive.Bytes()), identity); err != nil {
+	if err := Restore(volume, bytes.NewReader(archive.Bytes()), fileKeyOf(t, archive.Bytes(), identity)); err != nil {
 		t.Fatalf("Restore: %v", err)
 	}
 
@@ -366,7 +384,7 @@ func TestRestoreKeepsTheMountPointItself(t *testing.T) {
 	if err != nil {
 		t.Fatalf("stat: %v", err)
 	}
-	if err := Restore(volume, bytes.NewReader(archive.Bytes()), identity); err != nil {
+	if err := Restore(volume, bytes.NewReader(archive.Bytes()), fileKeyOf(t, archive.Bytes(), identity)); err != nil {
 		t.Fatalf("Restore: %v", err)
 	}
 	after, err := os.Stat(volume)
@@ -388,7 +406,7 @@ func TestRestoreRefusesPathsThatEscapeTheDisk(t *testing.T) {
 			writeHostileArchive(t, &archive, recipient, name)
 
 			volume := t.TempDir()
-			err := Restore(volume, bytes.NewReader(archive.Bytes()), identity)
+			err := Restore(volume, bytes.NewReader(archive.Bytes()), fileKeyOf(t, archive.Bytes(), identity))
 			if err == nil {
 				t.Fatalf("Restore accepted %q", name)
 			}
@@ -427,24 +445,31 @@ func writeHostileArchive(t *testing.T, w io.Writer, recipient, name string) {
 	}
 }
 
-// The wrong key must fail loudly rather than producing an empty volume: a
-// restore that "succeeds" by wiping and extracting nothing is data loss.
-func TestRestoreWithTheWrongKeyFailsBeforeTouchingTheVolume(t *testing.T) {
-	recipient, _ := newKeypair(t)
-	_, otherIdentity := newKeypair(t)
+// A file key opens its own snapshot and no other, even one of the same disk
+// under the same private key, and it fails loudly rather than producing an
+// empty volume: a restore that "succeeds" by wiping and extracting nothing is
+// data loss.
+func TestRestoreWithAnotherSnapshotsKeyFailsBeforeTouchingTheVolume(t *testing.T) {
+	recipient, identity := newKeypair(t)
 	src := tree(t)
-	var archive bytes.Buffer
-	if err := Backup(src, &archive, recipient); err != nil {
-		t.Fatalf("Backup: %v", err)
+	var archive, other bytes.Buffer
+	for _, w := range []*bytes.Buffer{&archive, &other} {
+		if err := Backup(src, w, recipient); err != nil {
+			t.Fatalf("Backup: %v", err)
+		}
 	}
+	fileKey := fileKeyOf(t, archive.Bytes(), identity)
 
 	volume := tree(t)
 	before := snapshot(t, volume)
-	if err := Restore(volume, bytes.NewReader(archive.Bytes()), otherIdentity); err == nil {
-		t.Fatal("Restore accepted a snapshot it could not decrypt")
+	if err := Restore(volume, bytes.NewReader(other.Bytes()), fileKey); err == nil {
+		t.Fatal("Restore opened a snapshot with another snapshot's key")
 	}
-	if got := snapshot(t, volume); len(got) != len(before) {
-		t.Fatalf("a failed decrypt still cleared the volume: %d entries left of %d", len(got), len(before))
+	if got := snapshot(t, volume); !maps.Equal(got, before) {
+		t.Fatalf("a failed decrypt changed the volume: %d entries left of %d", len(got), len(before))
+	}
+	if err := Restore(volume, bytes.NewReader(archive.Bytes()), fileKey); err != nil {
+		t.Fatalf("Restore with the snapshot's own key: %v", err)
 	}
 }
 
@@ -459,7 +484,7 @@ func TestRestoreRejectsATruncatedSnapshot(t *testing.T) {
 	}
 	truncated := archive.Bytes()[:archive.Len()/2]
 
-	if err := Restore(t.TempDir(), bytes.NewReader(truncated), identity); err == nil {
+	if err := Restore(t.TempDir(), bytes.NewReader(truncated), fileKeyOf(t, truncated, identity)); err == nil {
 		t.Fatal("Restore accepted a truncated snapshot")
 	}
 }

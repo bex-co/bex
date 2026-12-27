@@ -46,7 +46,8 @@ if yq -e '
                   .name == "BEX_KV_BACKUP_DESTINATION" or
                   .name == "BEX_KV_BACKUP_ENDPOINT" or
                   .name == "BEX_KV_BACKUP_S3_SECRET" or
-                  .name == "BEX_TENANT_BACKUP_KEYS")' - <<<"$default_operator_render" >/dev/null 2>&1; then
-  echo "FAIL: default/local operator config must leave tenant datastore backups and workspace backup keys disabled" >&2
+                  .name == "BEX_TENANT_BACKUP_KEYS" or
+                  .name == "BEX_DISK_SNAPSHOT_KEYS")' - <<<"$default_operator_render" >/dev/null 2>&1; then
+  echo "FAIL: default/local operator config must leave tenant datastore backups and workspace backup and snapshot keys disabled" >&2
   fail=1
 fi

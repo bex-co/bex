@@ -90,6 +90,17 @@ func TestGenerationOrDeletionPredicate(t *testing.T) {
 		}
 	})
 
+	t.Run("admits asking again to restore the same snapshot", func(t *testing.T) {
+		updated := old.DeepCopy()
+		updated.Annotations = map[string]string{appv1alpha1.DiskRestoreRequestedAtAnnotation: "2026-12-26T03:00:00Z"}
+		if !p.Update(event.UpdateEvent{ObjectOld: old, ObjectNew: updated}) {
+			t.Fatal("a new restore request was filtered")
+		}
+		if p.Update(event.UpdateEvent{ObjectOld: updated, ObjectNew: updated.DeepCopy()}) {
+			t.Fatal("an unchanged restore request was admitted")
+		}
+	})
+
 	t.Run("filters unrelated annotation updates", func(t *testing.T) {
 		updated := old.DeepCopy()
 		updated.Annotations = map[string]string{"example.com/noise": "changed"}

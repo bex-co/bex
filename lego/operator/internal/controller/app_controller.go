@@ -199,9 +199,13 @@ func (p generationOrDeletionPredicate) Update(e event.UpdateEvent) bool {
 	// (w22/m832).
 	certRetryChanged := e.ObjectNew != nil && e.ObjectOld != nil &&
 		e.ObjectNew.GetAnnotations()[appv1alpha1.AnnotationCertRetryRequests] != e.ObjectOld.GetAnnotations()[appv1alpha1.AnnotationCertRetryRequests]
+	// Asking again to restore the same snapshot changes only when it was asked
+	// for, and a parked App whose last restore was refused has no poll left.
+	restoreAsked := e.ObjectNew != nil && e.ObjectOld != nil &&
+		e.ObjectNew.GetAnnotations()[appv1alpha1.DiskRestoreRequestedAtAnnotation] != e.ObjectOld.GetAnnotations()[appv1alpha1.DiskRestoreRequestedAtAnnotation]
 	return p.generationDeletionOrFinalizerPredicate.Update(e) ||
 		rotationRequested || isolationChanged || cancelStamped || keptBuildsChanged || cachePurged ||
-		resumeRollingChanged || certRetryChanged
+		resumeRollingChanged || certRetryChanged || restoreAsked
 }
 
 // labelApp marks the workloads bex creates for an App. It aliases the
@@ -564,6 +568,10 @@ type AppReconciler struct {
 	// BuildCacheStore's bucket-wide Secret. A build whose workspace has no key
 	// yet runs uncached and asks for one.
 	BuildCacheKeys *BuildCacheCredentials
+	// DiskSnapshotKeys, when set (BEX_DISK_SNAPSHOT_KEYS=workspace), makes a
+	// disk's backup, restore and purge Jobs wait for its workspace's own key
+	// from this minter. Nil, they hold the shared one.
+	DiskSnapshotKeys *TenantBackupCredentials
 	// cacheTrial bounds BuildCache for a production trial: a hard deadline plus
 	// push-latency and push-failure stop rules the operator enforces itself
 	// (.pm/w7/047). Nil means unbounded, which is what every test and every
@@ -1871,7 +1879,7 @@ func (r *AppReconciler) buildCacheStore(ctx context.Context, app *appv1alpha1.Ap
 	}
 	var secret corev1.Secret
 	err := cl.Get(ctx, client.ObjectKey{Namespace: namespace, Name: BuildCacheSecretName(workspace)}, &secret)
-	if err == nil && buildCacheKeyUsable(&secret) {
+	if err == nil && holdsS3Key(&secret) {
 		store.Secret = secret.Name
 		return store
 	}
@@ -3795,8 +3803,12 @@ func (r *AppReconciler) parkKubernetes(ctx context.Context, app *appv1alpha1.App
 func (r *AppReconciler) reconcileDiskLifecycle(ctx context.Context, app *appv1alpha1.App, upkeep bool) (ctrl.Result, bool, error) {
 	if app.Annotations[annotDiskPurgePending] != "" && app.Spec.Disk != nil {
 		done, err := r.reconcileDiskSnapshotCleanup(ctx, app)
-		if err != nil || !done {
-			return ctrl.Result{RequeueAfter: settleRequeue}, true, err
+		if err != nil {
+			return ctrl.Result{}, true, err
+		}
+		if !done {
+			// The condition says what an unfinished cleanup waits for.
+			return ctrl.Result{RequeueAfter: r.diskCleanupRequeue(app)}, true, updateStatusIfChanged(ctx, r.Client, app)
 		}
 		if err := r.patchAppMeta(ctx, app, clearDiskSnapshotMarkers); err != nil {
 			return ctrl.Result{}, true, err
@@ -3812,13 +3824,16 @@ func (r *AppReconciler) reconcileDiskLifecycle(ctx context.Context, app *appv1al
 			return ctrl.Result{}, true, &stepFailure{reason: "DiskFailed", err: err}
 		}
 		if app.Spec.Disk == nil && app.Annotations[annotDiskProvisioned] != "" {
-			return ctrl.Result{RequeueAfter: settleRequeue}, true, nil
+			return ctrl.Result{RequeueAfter: r.diskCleanupRequeue(app)}, true, updateStatusIfChanged(ctx, r.Client, app)
 		}
 		// The nightly snapshot rides beside the volume, not the rollout: a failure
 		// to converge the CronJob must not stop the service from deploying, so it
 		// is logged rather than failing the App.
 		if err := r.reconcileDiskBackup(ctx, app); err != nil {
 			logf.FromContext(ctx).Error(err, "disk snapshot schedule not converged", "app", app.Name)
+		}
+		if err := r.retireDiskPrivateKeyCopy(ctx, app); err != nil {
+			logf.FromContext(ctx).Error(err, "disk snapshot private key copy not deleted", "app", app.Name)
 		}
 	}
 	// A requested restore owns the volume until it finishes. While it does, the
@@ -4355,7 +4370,7 @@ func (r *AppReconciler) hibernated(ctx context.Context, app *appv1alpha1.App, im
 		Type: appv1alpha1.ConditionReady, Status: metav1.ConditionFalse, Reason: reason,
 		Message: message, ObservedGeneration: app.Generation,
 	})
-	return ctrl.Result{}, updateStatusIfChanged(ctx, r.Client, app)
+	return ctrl.Result{RequeueAfter: r.diskKeyWait(app)}, updateStatusIfChanged(ctx, r.Client, app)
 }
 
 // markRunning stamps the Running terminal shared by the web and worker paths:
@@ -4938,8 +4953,9 @@ func runsUnservedRelease(app *appv1alpha1.App, dep *appsv1.Deployment) bool {
 
 // holdFailedFirstRelease keeps a stopped first release (releasePlan.stopped)
 // Failed, with its recorded diagnosis on Ready for the current metadata
-// generation, while its Deployment sits at zero. Nothing requeues it: a newer
-// release, a suspend or a resume each change the App and wake the pass.
+// generation, while its Deployment sits at zero. A newer release, a suspend or
+// a resume each change the App and wake the pass; only a disk that waits for
+// its workspace's snapshot key requeues it.
 func (r *AppReconciler) holdFailedFirstRelease(ctx context.Context, app *appv1alpha1.App) (ctrl.Result, error) {
 	app.Status.Phase = appv1alpha1.PhaseFailed
 	setRunningReplicas(app, 0)
@@ -4949,7 +4965,7 @@ func (r *AppReconciler) holdFailedFirstRelease(ctx context.Context, app *appv1al
 			Message: verdict.Message, ObservedGeneration: app.Generation,
 		})
 	}
-	return ctrl.Result{}, updateStatusIfChanged(ctx, r.Client, app)
+	return ctrl.Result{RequeueAfter: r.diskKeyWait(app)}, updateStatusIfChanged(ctx, r.Client, app)
 }
 
 // settleFailedRollout is the ProgressDeadlineExceeded terminal for a rollout
@@ -9972,7 +9988,7 @@ func (r *AppReconciler) handleAppDeletion(ctx context.Context, app *appv1alpha1.
 			}
 			log.Info("App finalization cleanup pending; preserving registry credentials",
 				"app", app.Name, "executionPending", executionPending, "externalPending", externalPending)
-			return ctrl.Result{RequeueAfter: settleRequeue}, nil
+			return ctrl.Result{RequeueAfter: r.diskCleanupRequeue(app)}, updateStatusIfChanged(ctx, r.Client, app)
 		}
 
 		// Per-App registry credentials are the least-privilege authority used to
@@ -10207,16 +10223,22 @@ func (r *AppReconciler) reclaimBuildCache(ctx context.Context, app *appv1alpha1.
 // validateAWSCredentialSecret fails before a Pod is dispatched, so a missing
 // key is actionable instead of leaving the Job in CreateContainerConfigError.
 func validateAWSCredentialSecret(ctx context.Context, cl client.Client, namespace, name string) error {
+	_, err := awsCredentialSecret(ctx, cl, namespace, name)
+	return err
+}
+
+// awsCredentialSecret reads a Secret that has to hold a complete S3 key.
+func awsCredentialSecret(ctx context.Context, cl client.Client, namespace, name string) (*corev1.Secret, error) {
 	var secret corev1.Secret
 	if err := cl.Get(ctx, client.ObjectKey{Namespace: namespace, Name: name}, &secret); err != nil {
-		return fmt.Errorf("credential Secret %s/%s is unavailable: %w", namespace, name, err)
+		return nil, fmt.Errorf("credential Secret %s/%s is unavailable: %w", namespace, name, err)
 	}
-	for _, key := range []string{"AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY"} {
+	for _, key := range []string{backupAccessKey, backupSecretKey} {
 		if len(secret.Data[key]) == 0 {
-			return fmt.Errorf("credential Secret %s/%s is missing key %s", namespace, name, key)
+			return nil, fmt.Errorf("credential Secret %s/%s is missing key %s", namespace, name, key)
 		}
 	}
-	return nil
+	return &secret, nil
 }
 
 // revokeAppRegistryCredentials reads no build-namespace Secret that listed,

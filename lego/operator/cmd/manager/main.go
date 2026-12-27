@@ -350,7 +350,8 @@ func main() {
 		os.Exit(1)
 	}
 
-	setupAppReconciler(mgr, uncachedClient, cs, appsNamespace, cfg.baseDomain)
+	datastoreKeys, diskKeys := setupTenantBackupMinter(mgr, uncachedClient, appsNamespace)
+	setupAppReconciler(mgr, uncachedClient, cs, appsNamespace, cfg.baseDomain, diskKeys)
 	controller.RegisterClusterBuilderMetrics(uncachedClient)
 	// Datastore readiness (w7/036). A Database that never provisions is otherwise
 	// invisible: CNPG's metrics come from instance pods, so a Cluster that never
@@ -362,7 +363,7 @@ func main() {
 	// invisible to the API, billing and quotas, so only this names it.
 	controller.RegisterAppPlacementMetrics(uncachedClient)
 
-	setupDatastoreReconcilers(mgr, uncachedClient, appsNamespace)
+	setupDatastoreReconcilers(mgr, uncachedClient, appsNamespace, datastoreKeys)
 	// Argo CD reads each SNI proxy DaemonSet Healthy once every node runs a
 	// Ready new pod, while the old ones still drain (w6/m518).
 	if err := (&controller.SNIProxyRolloutReconciler{
@@ -413,8 +414,9 @@ func main() {
 	}
 }
 
-// workspaceKeys is the mode of BEX_TENANT_BACKUP_KEYS and BEX_BUILD_CACHE_KEYS
-// in which each workspace holds keys of its own, minted by the operator.
+// workspaceKeys is the mode of BEX_TENANT_BACKUP_KEYS, BEX_DISK_SNAPSHOT_KEYS
+// and BEX_BUILD_CACHE_KEYS in which each workspace holds keys of its own,
+// minted by the operator.
 const workspaceKeys = "workspace"
 
 // buildCacheStore reads BEX_BUILD_CACHE=s3's object store (w9/m492). Any other
@@ -463,11 +465,35 @@ func buildCacheStore(mode, keys, buildNamespace string) (build.CacheStore, error
 	return store, nil
 }
 
+// diskSnapshotStore reads the nightly persistent-disk snapshots' contract
+// (ADR082 D5). Every field must be present or no snapshot is taken: a disk
+// snapshot is a full copy of a tenant filesystem leaving the cluster, so a
+// half-configured store would either write nowhere or write it unencrypted.
+func diskSnapshotStore(appsNamespace string) controller.DiskSnapshotStore {
+	return controller.DiskSnapshotStore{
+		Endpoint:     os.Getenv("BEX_DISK_SNAPSHOT_ENDPOINT"),
+		Bucket:       os.Getenv("BEX_DISK_SNAPSHOT_BUCKET"),
+		Prefix:       os.Getenv("BEX_DISK_SNAPSHOT_PREFIX"),
+		Region:       os.Getenv("BEX_DISK_SNAPSHOT_REGION"),
+		S3Secret:     os.Getenv("BEX_DISK_SNAPSHOT_S3_SECRET"),
+		AgePublicKey: os.Getenv("BEX_DISK_SNAPSHOT_AGE_PUBLIC_KEY"),
+		AgeSecret:    os.Getenv("BEX_DISK_SNAPSHOT_AGE_SECRET"),
+		// Only the operator's own namespace holds the private key.
+		AgeNamespace: env.Or("POD_NAMESPACE", "bex-system"),
+		// The canonical S3 credential lives in the apps namespace and is
+		// projected into each disk-bearing App's own namespace at reconcile
+		// time (w2/033) — the same source the datastores'
+		// BackupSourceNamespace uses.
+		SourceNamespace: appsNamespace,
+	}
+}
+
 // setupAppReconciler constructs and registers the App reconciler (and, when
 // per-App registry credentials are active, the sandbox-namespace registry
 // reconciler).
 func setupAppReconciler(
 	mgr ctrl.Manager, uncachedClient client.Client, cs *kubernetes.Clientset, appsNamespace, baseDomain string,
+	diskKeys *controller.TenantBackupCredentials,
 ) {
 	activatorPort := envInt("BEX_ACTIVATOR_PORT", 8888)
 	cacheMode := os.Getenv("BEX_BUILD_CACHE")
@@ -525,28 +551,12 @@ func setupAppReconciler(
 		// Set with the node driver's DaemonSet (config/oidc-csi): a release
 		// decided then reads Managed OIDC tokens of its own (ADR116 D9).
 		ManagedOIDCInstanceTokens: os.Getenv("BEX_MANAGED_OIDC_INSTANCE_TOKENS") == "true",
-		// Nightly persistent-disk snapshots (ADR082 D5). Every field must be
-		// present or no snapshot is taken: a disk snapshot is a full copy of a
-		// tenant filesystem leaving the cluster, so a half-configured store
-		// would either write nowhere or write it unencrypted.
-		DiskSnapshots: controller.DiskSnapshotStore{
-			Endpoint:     os.Getenv("BEX_DISK_SNAPSHOT_ENDPOINT"),
-			Bucket:       os.Getenv("BEX_DISK_SNAPSHOT_BUCKET"),
-			Prefix:       os.Getenv("BEX_DISK_SNAPSHOT_PREFIX"),
-			Region:       os.Getenv("BEX_DISK_SNAPSHOT_REGION"),
-			S3Secret:     os.Getenv("BEX_DISK_SNAPSHOT_S3_SECRET"),
-			AgePublicKey: os.Getenv("BEX_DISK_SNAPSHOT_AGE_PUBLIC_KEY"),
-			AgeSecret:    os.Getenv("BEX_DISK_SNAPSHOT_AGE_SECRET"),
-			// The canonical credential pair lives in the apps namespace and is
-			// projected into each disk-bearing App's own namespace at reconcile
-			// time (w2/033) — the same source the datastore
-			// BackupSourceNamespace uses below.
-			SourceNamespace: appsNamespace,
-		},
-		DatastoreBackupSecrets:  []string{os.Getenv("BEX_DB_BACKUP_S3_SECRET"), os.Getenv("BEX_KV_BACKUP_S3_SECRET")},
-		MaxConcurrentBuilds:     envInt("BEX_MAX_CONCURRENT_BUILDS", 0),
-		MaxActiveBuilds:         envInt("BEX_MAX_ACTIVE_BUILDS", 0),
-		MaxConcurrentReconciles: positiveEnvInt("BEX_APP_RECONCILE_WORKERS", 1),
+		DiskSnapshots:             diskSnapshotStore(appsNamespace),
+		DiskSnapshotKeys:          diskKeys,
+		DatastoreBackupSecrets:    []string{os.Getenv("BEX_DB_BACKUP_S3_SECRET"), os.Getenv("BEX_KV_BACKUP_S3_SECRET")},
+		MaxConcurrentBuilds:       envInt("BEX_MAX_CONCURRENT_BUILDS", 0),
+		MaxActiveBuilds:           envInt("BEX_MAX_ACTIVE_BUILDS", 0),
+		MaxConcurrentReconciles:   positiveEnvInt("BEX_APP_RECONCILE_WORKERS", 1),
 		StaticStore: publish.Store{
 			Bucket:   env.Or("BEX_STATIC_S3_BUCKET", ""),
 			Endpoint: env.Or("BEX_STATIC_S3_ENDPOINT", ""),
@@ -792,45 +802,103 @@ func setupBuildCacheMinter(
 	return minter
 }
 
-// setupTenantBackupMinter registers the workspace backup key minter wherever
-// both tenant backup contracts are configured. It returns the minter when
-// BEX_TENANT_BACKUP_KEYS=workspace makes datastores wait for its keys instead
-// of starting on the shared ones, and nil otherwise. Production sets it
+// datastoreBackupStores reads the tenant Postgres and Key Value backup
+// contracts.
+func datastoreBackupStores() (postgres, keyvalue controller.BackupStore) {
+	postgres = controller.BackupStore{
+		DestinationPath: os.Getenv("BEX_DB_BACKUP_DESTINATION"),
+		EndpointURL:     os.Getenv("BEX_DB_BACKUP_ENDPOINT"),
+		S3Secret:        os.Getenv("BEX_DB_BACKUP_S3_SECRET"),
+	}
+	keyvalue = controller.BackupStore{
+		DestinationPath: os.Getenv("BEX_KV_BACKUP_DESTINATION"),
+		EndpointURL:     os.Getenv("BEX_KV_BACKUP_ENDPOINT"),
+		S3Secret:        os.Getenv("BEX_KV_BACKUP_S3_SECRET"),
+		// ADR050 Tier A opt-in: recipient public key for client-side age
+		// encryption of KeyValue RDB snapshots. Empty ⇒ plain upload.
+		AgePublicKey: os.Getenv("BEX_BACKUP_AGE_PUBLIC_KEY"),
+	}
+	return postgres, keyvalue
+}
+
+// tenantBackupMinter is the workspace backup key minter of a deployment, nil
+// where nothing can use one. It runs wherever both tenant backup contracts are
+// configured, and wherever BEX_DISK_SNAPSHOT_KEYS=workspace: only then does it
+// mint into disk snapshot Secrets, because until the workspace policy covers
+// the snapshot bucket a workspace's key is refused there. A mode it cannot
+// serve is an error: everything told to wait for its keys would wait forever.
+func tenantBackupMinter(
+	postgres, keyvalue controller.BackupStore, disks controller.DiskSnapshotStore, datastoreMode, diskMode string,
+) (*controller.TenantBackupCredentials, error) {
+	modes := map[string]string{"BEX_TENANT_BACKUP_KEYS": datastoreMode, "BEX_DISK_SNAPSHOT_KEYS": diskMode}
+	for name, mode := range modes {
+		if mode != "" && mode != workspaceKeys {
+			return nil, fmt.Errorf(`%s must be unset or "workspace"`, name)
+		}
+	}
+	datastores := postgres.Configured() && keyvalue.Configured()
+	if datastoreMode == workspaceKeys && !datastores {
+		return nil, errors.New("BEX_TENANT_BACKUP_KEYS=workspace needs the BEX_DB_BACKUP_* and BEX_KV_BACKUP_* contracts")
+	}
+	minter := &controller.TenantBackupCredentials{}
+	if diskMode == workspaceKeys {
+		// Not the recipient key: it comes from a Secret, and without that
+		// Secret only the snapshots stop.
+		if disks.Endpoint == "" || disks.Bucket == "" || disks.S3Secret == "" {
+			return nil, errors.New(
+				"BEX_DISK_SNAPSHOT_KEYS=workspace needs BEX_DISK_SNAPSHOT_ENDPOINT, _BUCKET and _S3_SECRET")
+		}
+		minter.DiskSecret = disks.S3Secret
+	} else if !datastores {
+		return nil, nil
+	}
+	if datastores {
+		minter.PostgresSecret, minter.KeyValueSecret = postgres.S3Secret, keyvalue.S3Secret
+	}
+	return minter, nil
+}
+
+// setupTenantBackupMinter registers that minter and returns it once for the
+// datastores and once for disks, each nil unless its mode is "workspace":
+// then its consumers wait for the minter's keys instead of starting on the
+// shared ones. Production sets BEX_TENANT_BACKUP_KEYS
 // (scripts/gitops-validate.sh): elsewhere no minter may ever run, and paid
 // datastores there would wait forever.
 func setupTenantBackupMinter(
-	mgr ctrl.Manager, uncachedClient client.Client, postgres, keyvalue controller.BackupStore,
-) *controller.TenantBackupCredentials {
-	mode := env.Or("BEX_TENANT_BACKUP_KEYS", "")
-	if mode != "" && mode != workspaceKeys {
-		setupLog.Error(errors.New(`BEX_TENANT_BACKUP_KEYS must be unset or "workspace"`), "invalid tenant backup key mode")
+	mgr ctrl.Manager, uncachedClient client.Client, appsNamespace string,
+) (datastores, disks *controller.TenantBackupCredentials) {
+	postgres, keyvalue := datastoreBackupStores()
+	datastoreMode, diskMode := os.Getenv("BEX_TENANT_BACKUP_KEYS"), os.Getenv("BEX_DISK_SNAPSHOT_KEYS")
+	minter, err := tenantBackupMinter(postgres, keyvalue, diskSnapshotStore(appsNamespace), datastoreMode, diskMode)
+	if err != nil {
+		setupLog.Error(err, "refusing to start with workspace backup keys no minter can serve")
 		os.Exit(1)
 	}
-	if postgres.S3Secret == "" || keyvalue.S3Secret == "" ||
-		postgres.DestinationPath == "" || keyvalue.DestinationPath == "" ||
-		postgres.EndpointURL == "" || keyvalue.EndpointURL == "" {
-		if mode == workspaceKeys {
-			setupLog.Error(errors.New("workspace backup keys need the BEX_DB_BACKUP_* and BEX_KV_BACKUP_* contracts"),
-				"BEX_TENANT_BACKUP_KEYS=workspace without a minter would hold every paid datastore's backups")
-			os.Exit(1)
-		}
-		return nil
+	if minter == nil {
+		return nil, nil
 	}
-	minter := &controller.TenantBackupCredentials{
-		Client: uncachedClient, PostgresSecret: postgres.S3Secret, KeyValueSecret: keyvalue.S3Secret,
-	}
+	minter.Client, minter.Apps = uncachedClient, mgr.GetClient()
 	if err := mgr.Add(minter); err != nil {
 		setupLog.Error(err, "Failed to register the tenant backup credential manager")
 		os.Exit(1)
 	}
-	if mode != workspaceKeys {
-		return nil
+	if datastoreMode == workspaceKeys {
+		datastores = minter
 	}
-	controller.RegisterTenantBackupMinterMetrics(minter)
-	return minter
+	if diskMode == workspaceKeys {
+		disks = minter
+	}
+	if datastores != nil || disks != nil {
+		controller.RegisterTenantBackupMinterMetrics(minter)
+	}
+	return datastores, disks
 }
 
-func setupDatastoreReconcilers(mgr ctrl.Manager, uncachedClient client.Client, appsNamespace string) {
+func setupDatastoreReconcilers(
+	mgr ctrl.Manager, uncachedClient client.Client, appsNamespace string,
+	workspaceBackupKeys *controller.TenantBackupCredentials,
+) {
+	postgresBackup, keyvalueBackup := datastoreBackupStores()
 	// Key Value volumes claim this class (w4/m714), and Postgres ones when
 	// BEX_POSTGRES_STORAGE_CLASS is unset. Production names the whole-volume
 	// LUKS class; unset keeps hcloud-volumes, which dev-N aliases onto
@@ -871,12 +939,9 @@ func setupDatastoreReconcilers(mgr ctrl.Manager, uncachedClient client.Client, a
 		// cluster, and a local/dev cluster ordering Let's Encrypt certificates
 		// for production *.db.bex.co names would only fail validation and
 		// spend the shared rate limit.
-		PublicCertIssuer: env.Or("BEX_DB_CLUSTER_ISSUER", ""),
-		Backup: controller.BackupStore{
-			DestinationPath: env.Or("BEX_DB_BACKUP_DESTINATION", ""),
-			EndpointURL:     env.Or("BEX_DB_BACKUP_ENDPOINT", ""),
-			S3Secret:        env.Or("BEX_DB_BACKUP_S3_SECRET", ""),
-		},
+		PublicCertIssuer:    env.Or("BEX_DB_CLUSTER_ISSUER", ""),
+		Backup:              postgresBackup,
+		WorkspaceBackupKeys: workspaceBackupKeys,
 	}
 	databaseReconciler.ReadReplicaSyncReader = databaseReconciler.ProbeReadReplicaSync
 	if promURL := os.Getenv("BEX_PROM_URL"); promURL != "" {
@@ -885,24 +950,18 @@ func setupDatastoreReconcilers(mgr ctrl.Manager, uncachedClient client.Client, a
 		databaseReconciler.WALArchiveLastArchivedReader = controller.NewPrometheusWALArchiveLastArchivedReader(promURL, nil)
 	}
 
-	kvBackupDestination := env.Or("BEX_KV_BACKUP_DESTINATION", "")
-	kvBackupEndpoint := env.Or("BEX_KV_BACKUP_ENDPOINT", "")
-	kvBackupSecret := env.Or("BEX_KV_BACKUP_S3_SECRET", "")
 	configuredKVBackupFields := 0
-	for _, value := range []string{kvBackupDestination, kvBackupEndpoint, kvBackupSecret} {
+	for _, value := range []string{keyvalueBackup.DestinationPath, keyvalueBackup.EndpointURL, keyvalueBackup.S3Secret} {
 		if value != "" {
 			configuredKVBackupFields++
 		}
 	}
 	if configuredKVBackupFields > 0 && configuredKVBackupFields < 3 {
 		setupLog.Info("KeyValue backups disabled: BEX_KV_BACKUP_* contract is incomplete",
-			"destinationConfigured", kvBackupDestination != "",
-			"endpointConfigured", kvBackupEndpoint != "",
-			"secretNameConfigured", kvBackupSecret != "")
+			"destinationConfigured", keyvalueBackup.DestinationPath != "",
+			"endpointConfigured", keyvalueBackup.EndpointURL != "",
+			"secretNameConfigured", keyvalueBackup.S3Secret != "")
 	}
-	workspaceBackupKeys := setupTenantBackupMinter(mgr, uncachedClient, databaseReconciler.Backup,
-		controller.BackupStore{DestinationPath: kvBackupDestination, EndpointURL: kvBackupEndpoint, S3Secret: kvBackupSecret})
-	databaseReconciler.WorkspaceBackupKeys = workspaceBackupKeys
 	if err := databaseReconciler.SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "Failed to create controller", "controller", "database")
 		os.Exit(1)
@@ -925,14 +984,7 @@ func setupDatastoreReconcilers(mgr ctrl.Manager, uncachedClient client.Client, a
 		BackupHelperImage:     internalProxyImage,
 		KvDomain:              env.Or("BEX_KV_DOMAIN", ""),
 		ClusterIssuer:         env.Or("BEX_CLUSTER_ISSUER", ""),
-		Backup: controller.BackupStore{
-			DestinationPath: kvBackupDestination,
-			EndpointURL:     kvBackupEndpoint,
-			S3Secret:        kvBackupSecret,
-			// ADR050 Tier A opt-in: recipient public key for client-side age
-			// encryption of KeyValue RDB snapshots. Empty ⇒ plain upload.
-			AgePublicKey: env.Or("BEX_BACKUP_AGE_PUBLIC_KEY", ""),
-		},
+		Backup:                keyvalueBackup,
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "Failed to create controller", "controller", "keyvalue")
 		os.Exit(1)

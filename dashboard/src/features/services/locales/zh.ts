@@ -1357,6 +1357,8 @@ const zhServices: Record<string, string> = {
   "services.diskRestoreFailedTitle": "快照恢复失败",
   "services.diskRestoreFailedBody":
     "为避免使用不完整的磁盘数据，服务已保持在 0 副本。请在下方重试恢复快照，或删除该磁盘以恢复服务。",
+  "services.diskRestoreRefusedBody":
+    "由于无法打开该快照，恢复未开始。服务及其磁盘均未改变。请在下方重试，或选择其他快照。",
   "services.diskRestoreSucceededTitle": "快照恢复已完成",
   "services.diskRestoreSucceededBody":
     "最近一次快照恢复已于 {completedAt} 完成。",

@@ -333,14 +333,14 @@ func TestBuildCacheMinterWaitsAndMeasuresTheWait(t *testing.T) {
 			t.Fatal("a failing IAM reported no error")
 		}
 	}
-	if got := minter.longestPending(start.Add(10 * time.Minute)); got != 10*time.Minute {
+	if got := minter.waits.longest(start.Add(10 * time.Minute)); got != 10*time.Minute {
 		t.Errorf("pending = %s, want 10m since the first pass that found no key", got)
 	}
 	store.failCreateUser = false
 	if err := minter.reconcile(ctx, start.Add(11*time.Minute), false, nil); err != nil {
 		t.Fatal(err)
 	}
-	if got := minter.longestPending(start.Add(11 * time.Minute)); got != 0 {
+	if got := minter.waits.longest(start.Add(11 * time.Minute)); got != 0 {
 		t.Errorf("pending after the key arrived = %s, want 0", got)
 	}
 }

@@ -1272,6 +1272,11 @@ deploy_operator() {
   operator_step "operator registry RBAC (deploy/gitops/base/operator-registry-rbac.yaml)" \
     "bex-registry must exist: bash scripts/mock-cluster.sh installs Zot there (idempotent)." \
     wl_kubectl apply -f deploy/gitops/base/operator-registry-rbac.yaml
+  # The disk snapshots' private key and the key minters in bex-system, which
+  # production grants through Argo too: without it no disk is restored.
+  operator_step "operator backup-key RBAC (deploy/gitops/base/operator-backup-minter-rbac.yaml)" \
+    "The kubectl apply error above names the object." \
+    wl_kubectl apply -f deploy/gitops/base/operator-backup-minter-rbac.yaml
   # The build-ns push/pull Secrets the manager's BEX_REGISTRY_PUSH_SECRET (and
   # the BEX_REGISTRY_BUILD_PULL_SECRET default) name, from the same dev
   # bex-builder credential zot-htpasswd holds; re-minted if either drifted.

@@ -34,9 +34,36 @@ case "$*" in
 esac
 EOF_STUB
 # Wasabi, for a scoped writer: it puts, lists and deletes, and reads nothing.
+# STUB_POLICY is the document of the installed tenant policy, version v7, and
+# STUB_VERSIONS the versions it has. The key "workspace" is the created user's
+# own: it reaches that user's objects, or with STUB_WIDE every object.
 cat >"$STUBS/bin/docker" <<'EOF_STUB'
 #!/usr/bin/env bash
-case "$AWS_ACCESS_KEY_ID $*" in
+all="$*"
+case "$all" in
+  *" list-policies "* | *"-polic"*" --policy-arn "* | *" create-user "* | *" delete-user "* | *" s3 "* | *" s3api "*)
+    echo "$AWS_ACCESS_KEY_ID ${all#*amazon/aws-cli*sha256:* }" >>"$STUB_CALLS" ;;
+esac
+case "$AWS_ACCESS_KEY_ID $all" in
+  "root "*" list-policies "*) [ -n "${STUB_POLICY:-}" ] || { echo '{"Policies":[]}'; exit; }
+    echo '{"Policies":[{"PolicyName":"bex-tenant-backup","Arn":"arn:aws:iam::123456789012:policy/bex-tenant-backup","DefaultVersionId":"v7"}]}' ;;
+  "root "*" get-policy-version "*"--version-id v7") jq -c '{PolicyVersion: {Document: (tojson | @uri)}}' "$STUB_POLICY" ;;
+  "root "*" get-policy-version "*"--version-id v8") jq -c '{PolicyVersion: {Document: .}}' "$STUB_STATE/published" ;;
+  "root "*" list-policy-versions "*) jq -cn --arg versions "$STUB_VERSIONS" \
+    '{Versions: ($versions | split(" ") | map({VersionId: ., IsDefaultVersion: (. == "v7")}))}' ;;
+  "root "*" delete-policy-version "*) ;;
+  "root "*" create-policy-version "* | "root "*" create-policy "*)
+    [[ "$all" =~ -v\ ([^ ]*):/policy.json:ro ]] && cp "${BASH_REMATCH[1]}" "$STUB_STATE/published"
+    echo '{"PolicyVersion":{"VersionId":"v8"},"Policy":{"Arn":"arn:aws:iam::123456789012:policy/bex-tenant-backup"}}' ;;
+  "root "*" create-user --user-name tea-"*) echo "${all##* }" >"$STUB_STATE/user" ;;
+  "root "*" create-access-key --user-name tea-"*) echo '{"AccessKey":{"AccessKeyId":"workspace","SecretAccessKey":"stub-value"}}' ;;
+  "workspace "*)
+    user="$(cat "$STUB_STATE/user")"
+    if [ -n "${STUB_WIDE:-}" ]; then exit 0; fi
+    case "$all" in
+      *"s3://bex-disk-snapshots/disks/$user/"* | *"s3://bex-tfstate/postgres/$user-"* | *" --prefix disks/$user/"*) exit 0 ;;
+      *) echo 'An error occurred (AccessDenied)' >&2; exit 254 ;;
+    esac ;;
   "root "*" list-access-keys "*) echo '{"AccessKeyMetadata":[{"AccessKeyId":"active","Status":"Active"}]}' ;;
   "root "*" create-access-key "*) echo minted >>"$STUB_CALLS"; echo '{"AccessKey":{"AccessKeyId":"minted","SecretAccessKey":"stub-value"}}' ;;
   "root "*) echo '{"PolicyNames":[],"AttachedPolicies":[],"Groups":[]}' ;;
@@ -53,8 +80,10 @@ run() {
   if [ "$#" -gt 0 ] && [[ "$1" != *=* ]]; then args+=("$1"); shift; fi
   : >"$STUBS/calls"
   : >"$STUBS/written"
+  rm -rf "$STUBS/state"
+  mkdir "$STUBS/state"
   rc=0
-  out="$(env -i PATH="$STUBS/bin:$PATH" HOME="$HOME" STUB_CALLS="$STUBS/calls" STUB_WRITTEN="$STUBS/written" \
+  out="$(env -i PATH="$STUBS/bin:$PATH" HOME="$HOME" STUB_CALLS="$STUBS/calls" STUB_WRITTEN="$STUBS/written" STUB_STATE="$STUBS/state" BEX_RETRY_SECONDS=0 \
     TF_STATE_ACCESS_KEY=root TF_STATE_SECRET_KEY=root-value TF_STATE_ENDPOINT=https://s3.example.test \
     TF_STATE_REGION=r BACKUP_READER_CREDS_FILE="$STUBS/readers" "$@" \
     bash "$STUBS/repo/scripts/backup-s3-credentials.sh" "${args[@]}" 2>&1)" || rc=$?
@@ -121,6 +150,70 @@ if [ "$rc" != 0 ] && grep -q 'keyvalue (default/bex-kv-backup-s3)' <<<"$out"; th
   pass "revoke-legacy still refuses a store on the shared root key"
 else
   fail "revoke-legacy (exit $rc) should name the stores on the root key: $out"
+fi
+
+# The managed policy of every workspace's own key.
+reviewed="$(sed 's|__BUCKET__|bex-tfstate|g' infra/wasabi/tenant-backup-policy.json | jq -cS .)"
+jq 'del(.Statement[] | select(.Sid | test("Disk")))' <<<"$reviewed" >"$STUBS/earlier.json"
+jq . <<<"$reviewed" >"$STUBS/current.json"
+published() { jq -cS . "$STUBS/state/published" 2>/dev/null || true; }
+run provision tenant-policy
+if [ "$rc" = 0 ] && [ "$(published)" = "$reviewed" ]; then
+  pass "a missing workspace policy is created as reviewed"
+else
+  fail "provision tenant-policy without one (exit $rc): $out"
+fi
+run provision tenant-policy STUB_POLICY="$STUBS/earlier.json" STUB_VERSIONS="v2 v3 v5 v7"
+if [ "$rc" = 0 ] && [ "$(published)" = "$reviewed" ] && grep -q 'create-policy-version .* --set-as-default' <<<"$calls" &&
+   ! grep -q delete-policy-version <<<"$calls" && grep -q '^+.*bex-disk-snapshots' <<<"$out" && ! grep -qx minted <<<"$calls"; then
+  pass "a changed workspace policy becomes the default version, with the difference shown and no key minted"
+else
+  fail "provision tenant-policy over an earlier one (exit $rc): $out"
+fi
+run provision tenant-policy STUB_POLICY="$STUBS/earlier.json" STUB_VERSIONS="v7 v10 v2 v11 v3"
+if [ "$rc" = 0 ] && [ "$(published)" = "$reviewed" ] && [ "$(grep -o 'delete-policy-version .*' <<<"$calls")" = \
+     "delete-policy-version --policy-arn arn:aws:iam::123456789012:policy/bex-tenant-backup --version-id v2" ]; then
+  pass "a fifth version makes room by deleting the oldest that is not the default"
+else
+  fail "provision tenant-policy at the version limit (exit $rc) called: $calls"
+fi
+run provision tenant-policy STUB_POLICY="$STUBS/earlier.json" STUB_VERSIONS="v7 v10 v2 v11 v3" DRY_RUN=1
+if [ "$rc" = 0 ] && [ -z "$(published)" ] && ! grep -q delete-policy-version <<<"$calls" && grep -q '^+.*bex-disk-snapshots' <<<"$out"; then
+  pass "DRY_RUN=1 shows the difference and publishes nothing"
+else
+  fail "provision tenant-policy DRY_RUN (exit $rc): $out"
+fi
+run provision tenant-policy DRY_RUN=1
+if [ "$rc" = 0 ] && [ -z "$(published)" ] && ! grep -q create-policy <<<"$calls" && grep -q 'would create' <<<"$out"; then
+  pass "DRY_RUN=1 creates no policy either"
+else
+  fail "provision tenant-policy DRY_RUN without one (exit $rc): $out"
+fi
+run provision tenant-policy STUB_POLICY="$STUBS/missing.json" STUB_VERSIONS="v7 v10 v2 v11 v3"
+if [ "$rc" != 0 ] && [ -z "$(published)" ] && ! grep -Eq 'delete-policy-version|create-policy-version' <<<"$calls"; then
+  pass "an installed policy that cannot be read is left as it is"
+else
+  fail "provision tenant-policy with an unreadable version (exit $rc) called: $calls"
+fi
+run provision tenant-policy STUB_POLICY="$STUBS/current.json"
+if [ "$rc" = 0 ] && [ -z "$(published)" ]; then
+  pass "the reviewed policy is left as it is"
+else
+  fail "provision tenant-policy with nothing to change (exit $rc): $out"
+fi
+
+run verify tenant-policy STUB_POLICY="$STUBS/current.json"
+if [ "$rc" = 0 ] && ! grep -q FAIL <<<"$out" && grep -q 'deny   workspace key overwrites another workspace.s disk snapshot' <<<"$out" &&
+   grep -q "^root .*delete-user --user-name $(cat "$STUBS/state/user")\$" <<<"$calls" && ! grep -q stub-value <<<"$out"; then
+  pass "verify tenant-policy writes under its own snapshot prefix, is refused under another's, and removes its user"
+else
+  fail "verify tenant-policy (exit $rc): $out"
+fi
+run verify tenant-policy STUB_POLICY="$STUBS/current.json" STUB_WIDE=1
+if [ "$rc" != 0 ] && grep -q "FAIL  deny   workspace key reads another workspace's disk snapshot" <<<"$out" && grep -q ' delete-user ' <<<"$calls"; then
+  pass "verify tenant-policy fails on a key that reaches another workspace's snapshots"
+else
+  fail "verify tenant-policy with a wide key (exit $rc): $out"
 fi
 
 if [ "$failures" -ne 0 ]; then

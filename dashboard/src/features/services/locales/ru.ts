@@ -1540,6 +1540,8 @@ const ruServices: Record<string, string> = {
   "services.diskRestoreFailedTitle": "Не удалось восстановить снимок",
   "services.diskRestoreFailedBody":
     "Сервис удерживается на 0 репликах, чтобы защитить диск от неполных данных. Повторите восстановление снимка ниже или удалите диск для восстановления.",
+  "services.diskRestoreRefusedBody":
+    "Восстановление не началось, потому что снимок не удалось открыть. Сервис и его диск не изменились. Повторите попытку ниже или выберите другой снимок.",
   "services.diskRestoreSucceededTitle": "Восстановление снимка завершено",
   "services.diskRestoreSucceededBody":
     "Последнее восстановление снимка завершилось {completedAt}.",

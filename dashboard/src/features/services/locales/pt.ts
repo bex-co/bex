@@ -1573,6 +1573,8 @@ const ptServices: Record<string, string> = {
   "services.diskRestoreFailedTitle": "Falha ao restaurar snapshot",
   "services.diskRestoreFailedBody":
     "Seu serviço está mantido em 0 réplicas para proteger o disco contra dados parciais. Tente restaurar um snapshot abaixo novamente ou exclua o disco para recuperar.",
+  "services.diskRestoreRefusedBody":
+    "A restauração não foi iniciada porque não foi possível abrir o snapshot. Seu serviço e o disco não foram alterados. Tente novamente abaixo ou escolha outro snapshot.",
   "services.diskRestoreSucceededTitle": "Restauração de snapshot concluída",
   "services.diskRestoreSucceededBody":
     "A última restauração de snapshot terminou em {completedAt}.",

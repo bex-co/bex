@@ -256,18 +256,15 @@ func (zeroReader) Read(p []byte) (int, error) {
 }
 
 // Restore replaces root's contents with the snapshot in r, decrypting with
-// identity (an age X25519 secret key).
+// fileKey, the snapshot's own (OpenHeader). Any other snapshot's file key fails
+// before the volume is touched: the header is authenticated with it.
 //
 // It is destructive by design — Render's restore discards everything written
 // after the snapshot — but it is also re-runnable: the snapshot stays in the
 // object store, so a restore interrupted halfway is fixed by running it again
 // rather than by having kept a copy of data the caller asked to replace.
-func Restore(root string, r io.Reader, identity string) error {
-	key, err := age.ParseX25519Identity(strings.TrimSpace(identity))
-	if err != nil {
-		return fmt.Errorf("parse identity: %w", err)
-	}
-	decrypted, err := age.Decrypt(r, key)
+func Restore(root string, r io.Reader, fileKey []byte) error {
+	decrypted, err := age.Decrypt(r, age.NewInjectedFileKeyIdentity(fileKey))
 	if err != nil {
 		return fmt.Errorf("open age reader: %w", err)
 	}

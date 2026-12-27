@@ -153,8 +153,8 @@ type BackupStore struct {
 	AgePublicKey string
 }
 
-// configured reports whether every field needed to project backups is present.
-func (b BackupStore) configured() bool {
+// Configured reports whether every field needed to project backups is present.
+func (b BackupStore) Configured() bool {
 	return b.DestinationPath != "" && b.EndpointURL != "" && b.S3Secret != ""
 }
 
@@ -1336,7 +1336,7 @@ const backupStoreRetryRequeue = time.Minute
 // Restoring to a new instance without a store is a hard error (nothing to
 // restore from) — fail loudly rather than silently init an empty db.
 func (r *DatabaseReconciler) prepareBackups(ctx context.Context, db *appv1alpha1.Database, plan tiers.PostgresTier, cluster *unstructured.Unstructured) (databaseBackupIntent, string, error) {
-	intent := databaseBackupIntent{storeConfigured: r.Backup.configured()}
+	intent := databaseBackupIntent{storeConfigured: r.Backup.Configured()}
 	if intent.storeConfigured {
 		intent.store = &r.Backup
 	}
@@ -1988,18 +1988,10 @@ func (r *DatabaseReconciler) reconcileTenantBackupStore(ctx context.Context, db 
 	return key, nil
 }
 
-// projectBackupCredential copies the platform's S3 backup credential from the
-// source namespace into a datastore's own namespace (ADR043 D8.4). Shared by the
-// Database and KeyValue reconcilers, which need the identical copy for different
-// consumers (the Barman ObjectStore vs. the RDB CronJob).
-func projectBackupCredential(ctx context.Context, cl client.Client, srcNS, dstNS, name string) error {
-	_, err := projectBackupCredentialScope(ctx, cl, srcNS, dstNS, name, nil)
-	return err
-}
-
-// projectBackupCredentialScope places the datastore backup Secret in dstNS and
-// reports the key it holds. TenantBackupCredentials writes the workspace's own
-// key into it.
+// projectBackupCredentialScope places a backup Secret in dstNS (ADR043 D8.4) and
+// reports the key it holds. The Database, KeyValue and App reconcilers share it
+// for different consumers (the Barman ObjectStore, the RDB CronJob, the disk
+// snapshot Jobs). TenantBackupCredentials writes the workspace's own key into it.
 //
 // With a minter (workspace keys required), the shared key never enters dstNS:
 // a new Secret holds no key, and the minter is kicked to mint the workspace's
@@ -2024,7 +2016,7 @@ func projectBackupCredentialScope(
 			projected.Labels = map[string]string{}
 		}
 		projected.Labels[execution.LabelProtectedFromTenantMount] = execution.ProtectedFromTenantMount
-		held := len(projected.Data[backupAccessKey]) != 0 && len(projected.Data[backupSecretKey]) != 0
+		held := holdsS3Key(projected)
 		switch {
 		case held && projected.Annotations[tenantBackupOwner] == dstNS:
 			key = backupKeyWorkspace
@@ -2042,6 +2034,28 @@ func projectBackupCredentialScope(
 		minter.Kick(dstNS)
 	}
 	return key, nil
+}
+
+// projectSharedBackupCredential copies the shared credential into dstNS over
+// whatever the Secret there holds, a workspace's own key included: for a
+// consumer whose keys no minter maintains.
+func projectSharedBackupCredential(ctx context.Context, cl client.Client, srcNS, dstNS, name string) error {
+	var credential corev1.Secret
+	if err := cl.Get(ctx, client.ObjectKey{Namespace: srcNS, Name: name}, &credential); err != nil {
+		return fmt.Errorf("reading backup credential %s/%s: %w", srcNS, name, err)
+	}
+	projected := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: dstNS}}
+	if _, err := controllerutil.CreateOrUpdate(ctx, cl, projected, func() error {
+		metav1.SetMetaDataLabel(&projected.ObjectMeta, execution.LabelProtectedFromTenantMount, execution.ProtectedFromTenantMount)
+		for _, annotation := range []string{tenantBackupOwner, tenantBackupRotate, tenantBackupEmergency} {
+			delete(projected.Annotations, annotation)
+		}
+		projected.Type, projected.Data = credential.Type, credential.Data
+		return nil
+	}); err != nil {
+		return fmt.Errorf("projecting backup credential into %s: %w", dstNS, err)
+	}
+	return nil
 }
 
 func deleteProjectedBackupCredential(ctx context.Context, cl client.Client, namespace, name string) error {
@@ -2941,7 +2955,7 @@ func (r *DatabaseReconciler) handleDBDeletion(ctx context.Context, req ctrl.Requ
 		}
 		// Cluster is gone: run and observe the persisted S3 purge Job, before
 		// deleteLastTenantBackupStore removes the credential it runs with.
-		if databaseHasArchive(db) && r.Backup.configured() {
+		if databaseHasArchive(db) && r.Backup.Configured() {
 			job := r.dbBackupPurgeJob(db)
 			done, err := reconcileCleanupJob(ctx, r.Client, db, job, annotDBBackupPurgeComplete)
 			if err != nil {
@@ -2974,7 +2988,7 @@ func (r *DatabaseReconciler) handleDBDeletion(ctx context.Context, req ctrl.Requ
 }
 
 func (r *DatabaseReconciler) deleteLastTenantBackupStore(ctx context.Context, db *appv1alpha1.Database) error {
-	if !r.Backup.configured() || r.BackupSourceNamespace == "" || db.Namespace == r.BackupSourceNamespace ||
+	if !r.Backup.Configured() || r.BackupSourceNamespace == "" || db.Namespace == r.BackupSourceNamespace ||
 		!canonicalNamespace(&db.ObjectMeta) {
 		return nil
 	}

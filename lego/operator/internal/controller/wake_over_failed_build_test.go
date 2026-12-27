@@ -292,7 +292,9 @@ func TestWakeOverFailedBuildWaitsForDiskRestore(t *testing.T) {
 	app := activeApp("tea-m157")
 	app.Spec.Disk = &appv1alpha1.DiskSpec{Name: "data", MountPath: "/var/data", SizeGB: 10}
 	r, cl, nn := lifecycleFixture(t, app)
-	r.DiskSnapshots = DiskSnapshotStore{Endpoint: "https://s3.example.invalid", Bucket: "snapshots", S3Secret: "s3", AgePublicKey: "age1test", AgeSecret: "age"}
+	bucket := newSnapshotBucket(t)
+	r.DiskSnapshots = bucket.store()
+	bucket.install(t, cl, app.Namespace)
 	r.BackupHelperImage = "ghcr.io/bex-co/bex:test"
 	ctx := context.Background()
 

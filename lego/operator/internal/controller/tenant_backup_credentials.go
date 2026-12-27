@@ -29,6 +29,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/iam"
 	iamtypes "github.com/aws/aws-sdk-go-v2/service/iam/types"
 	"github.com/prometheus/client_golang/prometheus"
+	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -75,7 +76,7 @@ const (
 	reasonWorkspaceKeyPending          = "WorkspaceKeyPending"
 )
 
-// backupKeyRequeue paces a datastore waiting for its workspace key. Each pass
+// backupKeyRequeue paces a datastore or a disk's cleanup waiting for its workspace key. Each pass
 // kicks the minter again, so a dropped kick costs one interval.
 const backupKeyRequeue = 5 * time.Second
 
@@ -98,19 +99,29 @@ func backupCredentialCondition(key backupKey, generation int64) metav1.Condition
 }
 
 // TenantBackupCredentials mints each workspace's backup key into the
-// datastore Secrets projected in its namespace. It passes over every
-// workspace once a minute, and over one workspace at once when a datastore
-// waiting for its key kicks it. Without the named minter Secret it does
-// nothing. IAM requests are kept out of datastore provisioning.
+// datastore and disk snapshot Secrets projected in its namespace. It passes
+// over every workspace once a minute, and over one workspace at once when a
+// datastore or disk waiting for its key kicks it. Without the named minter
+// Secret it does nothing. IAM requests are kept out of datastore provisioning.
 type TenantBackupCredentials struct {
 	Client         client.Client
 	PostgresSecret string
 	KeyValueSecret string
+	// DiskSecret is the disk snapshot credential, or "" where disk Jobs hold
+	// the shared one (BEX_DISK_SNAPSHOT_KEYS unset): the minter then leaves
+	// that Secret alone.
+	DiskSecret string
+	// Apps lists Apps for the census: the manager's cached client. Only a
+	// minter with a DiskSecret reads them.
+	Apps client.Reader
 
 	kicksOnce sync.Once
 	kicks     chan string
 	// iamHTTP replaces the IAM transport in tests; nil is the SDK's own.
 	iamHTTP iam.HTTPClient
+	// diskWaits is which workspaces with a disk have no key of their own yet,
+	// for bex_disk_snapshot_key_pending_seconds.
+	diskWaits keyWaits
 }
 
 func (r *TenantBackupCredentials) NeedLeaderElection() bool { return true }
@@ -122,7 +133,7 @@ func (r *TenantBackupCredentials) kickQueue() chan string {
 
 // Kick asks for the workspace's key now instead of at the next minute's pass.
 // It never blocks: a kick that finds the queue full is dropped, and the
-// waiting datastore's next pass kicks again.
+// waiting datastore's or disk's next pass kicks again.
 func (r *TenantBackupCredentials) Kick(workspace string) {
 	select {
 	case r.kickQueue() <- workspace:
@@ -192,8 +203,8 @@ func wasabiMinter(ctx context.Context, cl client.Client, name string, httpClient
 }
 
 // reconcile passes over every workspace, or only the kicked ones when kicked
-// is not nil. A kicked pass lists no datastores: a kick comes from a
-// datastore's projection, and reconcileWorkspace mints only into the
+// is not nil. A kicked pass lists nothing: a kick comes from the projection of
+// a datastore's or a disk's credential, and reconcileWorkspace mints only into the
 // projected Secrets it finds. Start never sweeps on one: its census is partial.
 func (r *TenantBackupCredentials) reconcile(ctx context.Context, now time.Time, sweep bool, kicked map[string]bool) error {
 	identity, arn, err := r.minterIdentity(ctx)
@@ -211,7 +222,7 @@ func (r *TenantBackupCredentials) reconcile(ctx context.Context, now time.Time, 
 	} else {
 		for workspace := range kicked {
 			if backupWorkspaceName.MatchString(workspace) {
-				desired[workspace] = []string{r.PostgresSecret, r.KeyValueSecret}
+				desired[workspace] = []string{r.PostgresSecret, r.KeyValueSecret, r.DiskSecret}
 			}
 		}
 	}
@@ -225,10 +236,34 @@ func (r *TenantBackupCredentials) reconcile(ctx context.Context, now time.Time, 
 			failures = append(failures, fmt.Errorf("workspace backup key: %w", err))
 		}
 	}
+	if kicked == nil && r.DiskSecret != "" {
+		failures = append(failures, r.recordDiskWaits(ctx, desired, now))
+	}
 	if sweep {
 		failures = append(failures, r.removeOrphanUsers(ctx, identity, arn, desired))
 	}
 	return errors.Join(failures...)
+}
+
+// recordDiskWaits notes, after a pass over every workspace, those with a disk
+// whose snapshot Secret does not hold the workspace's own key.
+func (r *TenantBackupCredentials) recordDiskWaits(ctx context.Context, desired map[string][]string, now time.Time) error {
+	held := make(map[string]bool)
+	for workspace, names := range desired {
+		if !slices.Contains(names, r.DiskSecret) {
+			continue
+		}
+		var secret corev1.Secret
+		switch err := r.Client.Get(ctx, client.ObjectKey{Namespace: workspace, Name: r.DiskSecret}, &secret); {
+		case apierrors.IsNotFound(err):
+			continue // the first pass over the disk makes it, and nothing needs the key before
+		case err != nil:
+			return err
+		}
+		held[workspace] = secret.Annotations[tenantBackupOwner] == workspace && holdsS3Key(&secret)
+	}
+	r.diskWaits.record(held, now)
+	return nil
 }
 
 func (r *TenantBackupCredentials) desiredNamespaces(ctx context.Context) (map[string][]string, error) {
@@ -258,7 +293,26 @@ func (r *TenantBackupCredentials) desiredNamespaces(ctx context.Context) (map[st
 	for _, kv := range keyvalues.Items {
 		add(kv.Namespace, r.KeyValueSecret)
 	}
+	if r.DiskSecret == "" {
+		return desired, nil
+	}
+	var apps appv1alpha1.AppList
+	if err := r.Apps.List(ctx, &apps); err != nil {
+		return nil, err
+	}
+	for i := range apps.Items {
+		if needsDiskSnapshotKey(&apps.Items[i]) {
+			add(apps.Items[i].Namespace, r.DiskSecret)
+		}
+	}
 	return desired, nil
+}
+
+// needsDiskSnapshotKey reports an App whose disk has snapshots to take, to
+// restore or still to delete: the last ones go with the disk or the App, and
+// the Job that deletes them signs with the key too.
+func needsDiskSnapshotKey(app *appv1alpha1.App) bool {
+	return app.Spec.Disk != nil || app.Annotations[annotDiskSnapshots] != ""
 }
 
 func (r *TenantBackupCredentials) reconcileWorkspace(
@@ -298,7 +352,7 @@ func (r *TenantBackupCredentials) reconcileWorkspace(
 			return deleteOtherAccessKeys(ctx, identity, user, keys, id)
 		}
 		if len(keys) == 2 && now.Sub(*current.CreateDate) >= tenantBackupOverlap {
-			inFlight, err := r.postgresBackupInFlight(ctx, workspace)
+			inFlight, err := r.backupInFlight(ctx, workspace)
 			if err != nil {
 				return err
 			}
@@ -469,6 +523,26 @@ func deleteOtherAccessKeys(ctx context.Context, identity *iam.Client, user *stri
 	return nil
 }
 
+// backupInFlight reports a run that started with whatever key its workspace
+// held then and may still sign with it.
+func (r *TenantBackupCredentials) backupInFlight(ctx context.Context, namespace string) (bool, error) {
+	if inFlight, err := r.postgresBackupInFlight(ctx, namespace); inFlight || err != nil {
+		return inFlight, err
+	}
+	if r.DiskSecret == "" {
+		return false, nil
+	}
+	var jobs batchv1.JobList
+	if err := r.Client.List(ctx, &jobs, client.InNamespace(namespace)); err != nil {
+		return false, err
+	}
+	// Backup and restore Jobs share one component label.
+	return slices.ContainsFunc(jobs.Items, func(job batchv1.Job) bool {
+		component := job.Labels[execution.LabelComponent]
+		return (component == diskBackupComponent || component == diskPurgeComponent) && !execution.JobFinished(&job)
+	}), nil
+}
+
 func (r *TenantBackupCredentials) postgresBackupInFlight(ctx context.Context, namespace string) (bool, error) {
 	backups := &unstructured.UnstructuredList{}
 	backups.SetGroupVersionKind(cnpgBackupGVK.GroupVersion().WithKind("BackupList"))
@@ -531,7 +605,16 @@ func (r *TenantBackupCredentials) removeOrphanUser(ctx context.Context, identity
 	if len(databases.Items) > 0 || len(keyvalues.Items) > 0 {
 		return nil
 	}
-	secrets, err := r.projectedSecrets(ctx, workspace, []string{r.PostgresSecret, r.KeyValueSecret})
+	if r.DiskSecret != "" {
+		var apps appv1alpha1.AppList
+		if err := r.Client.List(ctx, &apps, client.InNamespace(workspace)); err != nil {
+			return err
+		}
+		if slices.ContainsFunc(apps.Items, func(app appv1alpha1.App) bool { return needsDiskSnapshotKey(&app) }) {
+			return nil
+		}
+	}
+	secrets, err := r.projectedSecrets(ctx, workspace, []string{r.PostgresSecret, r.KeyValueSecret, r.DiskSecret})
 	if err != nil || len(secrets) > 0 {
 		return err
 	}
@@ -570,18 +653,67 @@ func deleteWorkspaceIAMUser(ctx context.Context, identity *iam.Client, user *str
 	return err
 }
 
-var tenantBackupMinterReadyDesc = prometheus.NewDesc(
-	"bex_tenant_backup_minter_ready",
-	"1 when bex-system/bex-tenant-backup-minter can mint workspace backup keys (it exists, names Wasabi IAM, a policy and a key), 0 otherwise. Exported only where datastores wait for workspace keys.",
-	nil, nil,
+// holdsS3Key reports whether a key Secret holds both halves of a key.
+func holdsS3Key(secret *corev1.Secret) bool {
+	return secret != nil && len(secret.Data[backupAccessKey]) > 0 && len(secret.Data[backupSecretKey]) > 0
+}
+
+// keyWaits remembers since when each workspace has waited for a key of its own.
+type keyWaits struct {
+	mu    sync.Mutex
+	since map[string]time.Time
+}
+
+// record takes a census: for each workspace that needs a key, whether it holds
+// one. A workspace no longer in it waits for nothing.
+func (w *keyWaits) record(held map[string]bool, now time.Time) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	waiting := make(map[string]time.Time)
+	for workspace, ok := range held {
+		if ok {
+			continue
+		}
+		since, seen := w.since[workspace]
+		if !seen {
+			since = now
+		}
+		waiting[workspace] = since
+	}
+	w.since = waiting
+}
+
+// longest is how long the workspace waiting longest has waited, 0 when none is.
+func (w *keyWaits) longest(now time.Time) time.Duration {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	var longest time.Duration
+	for _, since := range w.since {
+		longest = max(longest, now.Sub(since))
+	}
+	return longest
+}
+
+var (
+	tenantBackupMinterReadyDesc = prometheus.NewDesc(
+		"bex_tenant_backup_minter_ready",
+		"1 when bex-system/bex-tenant-backup-minter can mint workspace backup keys (it exists, names Wasabi IAM, a policy and a key), 0 otherwise. Exported only where datastores or disk snapshots wait for workspace keys.",
+		nil, nil,
+	)
+	diskSnapshotKeyPendingDesc = prometheus.NewDesc(
+		"bex_disk_snapshot_key_pending_seconds",
+		"How long the workspace with a disk that has waited longest for its own snapshot key has waited; a new disk there takes no snapshots meanwhile. 0 when none waits, and on a replica that is not the leader. Exported only where disk snapshot Jobs hold workspace keys (BEX_DISK_SNAPSHOT_KEYS=workspace).",
+		nil, nil,
+	)
 )
 
 // tenantBackupMinterCollector reads the minter Secret at scrape time, so every
-// replica reports it, leader or not.
+// replica reports it, leader or not, and the leader's census of waiting disks.
 type tenantBackupMinterCollector struct{ minter *TenantBackupCredentials }
 
 func (c tenantBackupMinterCollector) Describe(ch chan<- *prometheus.Desc) {
 	ch <- tenantBackupMinterReadyDesc
+	ch <- diskSnapshotKeyPendingDesc
 }
 
 // Collect reports 0 for any failure to read the Secret too: a minter the
@@ -594,10 +726,14 @@ func (c tenantBackupMinterCollector) Collect(ch chan<- prometheus.Metric) {
 		value = 1
 	}
 	ch <- prometheus.MustNewConstMetric(tenantBackupMinterReadyDesc, prometheus.GaugeValue, value)
+	if c.minter.DiskSecret != "" {
+		ch <- prometheus.MustNewConstMetric(diskSnapshotKeyPendingDesc, prometheus.GaugeValue,
+			c.minter.diskWaits.longest(time.Now()).Seconds())
+	}
 }
 
-// RegisterTenantBackupMinterMetrics wires bex_tenant_backup_minter_ready into
-// the controller metrics registry.
+// RegisterTenantBackupMinterMetrics wires bex_tenant_backup_minter_ready and
+// bex_disk_snapshot_key_pending_seconds into the controller metrics registry.
 func RegisterTenantBackupMinterMetrics(minter *TenantBackupCredentials) {
 	ctrlmetrics.Registry.MustRegister(tenantBackupMinterCollector{minter: minter})
 }

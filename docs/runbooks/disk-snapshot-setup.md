@@ -10,20 +10,23 @@ That inertness is deliberate — a disk snapshot is a full copy of a tenant file
 | --- | --- |
 | Bucket `bex-disk-snapshots` | **Dedicated.** Never `bex-tfstate` — that would put every tenant's filesystem beside the credentials that rebuild the platform. |
 | IAM user `bex-disk-snapshot` | The **operator**: PUT/GET/DELETE, for backup, 7-day retention, and purge-on-detach. |
-| IAM user `bex-disk-snapshot-read` | **bex-api**: LIST/GET only. bex-api's S3 credential can never write or delete a tenant's backups. Its Kubernetes token is a different matter: see _What a stolen bex-api token can read_ below. |
-| Secret `bex-system/bex-disk-snapshot` | Operator's credential + the age **recipient** (public) key it encrypts to. |
+| IAM user `bex-disk-snapshot-read` | **bex-api**: LIST/GET only. bex-api's S3 credential can never write or delete a tenant's backups. Its Kubernetes token is a different matter: see _What bex-api's Kubernetes token can read_ below. |
+| Secret `bex-system/bex-disk-snapshot` | Operator's credential + the age **recipient** (public) key it encrypts to. Until disk Jobs use workspace keys, the script installs it in the apps namespace too, and the operator copies it from there into each disk-bearing App's namespace. |
 | Secret `bex-system/bex-disk-snapshot-read` | bex-api's read-only credential. |
-| Secret `bex-system/bex-disk-snapshot-age` | The age **private** key, which only the restore Job mounts. The seeding script installs it in `bex-system`, the apps namespace and every workspace's hosting namespace (`tea-*`, never `<ws>-sandbox`), and the operator copies it into each disk-bearing App's namespace, since a Job can mount only a Secret of its own namespace. |
+| Secret `bex-system/bex-disk-snapshot-age` | The age **private** key, in this namespace alone. The operator reads it to open the one snapshot a restore asks for, and gives the restore Job that snapshot's own key. |
 
-The operator refuses a service or one-off job that names its Secret or the age Secret, both by the configured name and by the label `app.bex.co/protected-from-tenant-mount`, which the script and the operator put on every copy they install. Only the operator's own backup, restore and purge Jobs mount them. An age Secret installed before the script set the label gets it at the next `provision` or `install`.
+The operator refuses a service or one-off job that names its Secret or the age Secret, both by the configured name and by the label `app.bex.co/protected-from-tenant-mount`, which the script and the operator put on every copy they install. Only the operator's own backup, restore and purge Jobs mount the S3 credential, and no Job mounts the age private key. An age Secret installed before the script set the label gets it at the next `provision` or `install`.
 
 The age keypair is **dedicated to disks**, deliberately not ADR050's `AGE_BACKUP_*` platform key: a restore has to decrypt _inside_ the cluster, and ADR050 exists precisely to keep the platform key out of it.
 
-## What a stolen bex-api token can read
+## What bex-api's Kubernetes token can read
 
-The age private key and the operator's write credential pair stay out of bex-api's _S3 and process environment_, not out of its _Kubernetes token_. bex-api's ServiceAccount is bound to the ClusterRole `bex-tenant-api` (`deploy/gitops/base/tenant-namespace-clusterroles.yaml`) by a RoleBinding in each tenant namespace, which grants `secrets` get and list there, and the key, the pair and the recipient are present in every tenant namespace that has a disk. One stolen bex-api token therefore reads the decryption key for every tenant's snapshots and credentials that can PUT, GET and DELETE the whole bucket, and can copy them off the cluster. What it already could do, read tenant Secrets and rewrite any App, is unchanged; the new property is that the copies outlive the token's revocation.
+bex-api's ServiceAccount is bound to the ClusterRole `bex-tenant-api` (`deploy/gitops/base/tenant-namespace-clusterroles.yaml`) in the apps namespace and in each tenant namespace, and may read the Secrets there. It may not read the age private key in `bex-system`. So what the design puts in those namespaces is bounded by workspace:
 
-This is a known residual of the round-25 security review (ADR110, R25-14), not an intended property, and closing it is a redesign of how backups and restores are scheduled rather than a runbook change: [w21/069](../../.pm/w21/blocked/069.md).
+- a restore's Secret (`dskrstkey-<app>`) opens the one snapshot being restored, and goes with its Job;
+- with `BEX_DISK_SNAPSHOT_KEYS=workspace`, the S3 credential is the workspace's own, and reaches that workspace's snapshots alone.
+
+`lego/operator/internal/controller/rbac_test.go` and `scripts/disk-snapshot-secret.test.sh` hold the script and the roles to it. Until the steps in _Moving to workspace keys_ have run, a deployment still has the shared S3 credential, and copies earlier versions made, in those namespaces: the residual ADR110 records as R25-14 ([w21/069](../../.pm/w21/blocked/069.md)).
 
 ## Prerequisites
 
@@ -69,10 +72,11 @@ On a **scratch** service with a **scratch** disk — never a tenant's:
 These are not obvious from the code and each one failed _late_ the first time — after a snapshot had been taken, or when a Job tried to start. They are now guarded by `scripts/disk-snapshot-secret.test.sh`.
 
 - **The operator's Secret carries `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY`**, not `BEX_DISK_SNAPSHOT_*`. The backup Job hands the whole Secret to the AWS SDK via `envFrom`; the wrong names fail at upload with the misleading `no EC2 IMDS role found`.
-- **It must exist in the App's namespace — and since w2/033 the operator projects it there.** The Job runs beside its App (ADR043 D8). The canonical pair lives in the **apps namespace** (`BEX_APPS_NAMESPACE`, default `default`; the script seeds it), and the reconciler copies both Secrets into each disk-bearing App's own namespace at reconcile time — the same `BackupSourceNamespace` pattern the KeyValue credential uses — refreshing on rotation. New workspace namespaces therefore no longer need a script re-run (previously their first backup Job died in `CreateContainerConfigError` until an operator re-ran `install`); the script's tenant-namespace fan-out remains for immediate coverage and rotation repair. A missing canonical pair surfaces as the `SnapshotCredentialUnavailable` disk condition rather than a scheduled-but-doomed CronJob.
+- **The S3 credential must exist in the App's namespace, and the operator puts it there.** The Job runs beside its App (ADR043 D8). With `BEX_DISK_SNAPSHOT_KEYS=workspace` it is a key minted for that workspace. Otherwise it is a copy of the shared credential in the **apps namespace** (`BEX_APPS_NAMESPACE`, default `default`; the script seeds it), refreshed when that one changes. A new workspace needs no script run either way. A credential that is missing shows as the `SnapshotCredentialUnavailable` disk condition rather than as a scheduled-but-doomed CronJob.
 - **The age Secret holds the bare key**, not the file `age-keygen` writes. Its two comment lines make the restore fail with `parse identity: malformed secret key: mixed case` — discovered only when restoring a snapshot that had already been taken.
 - **`restoreSnapshot` takes the full object key** — `<workspace>/<app>/<timestamp>.tar.gz.age` — not just the filename. A bare filename is refused by the prefix-confinement check that stops one disk restoring another's snapshot.
-- **The restore Job is named per-App and is not recreated while it exists.** Changing `spec.disk.restoreSnapshot` after a failed attempt has no effect until the old Job is deleted.
+- **The restore Job is named per-App.** An unfinished one is left to end, and a request made meanwhile starts after it.
+- **A restore can be refused before anything is touched.** When the operator cannot open the snapshot (it is not under the disk's own prefix, it is gone, or no private key in `bex-system` opens it), it creates no Job, leaves the service running and records the request as failed; the snapshot routes answer reason `DiskRestoreRefused`. The operator's log has the cause.
 
 The first **production** arming (w2/m86, 2026-09-02 — everything above came from the CAPD drill, whose `local-path` volumes are 777 hostPath directories) added four more, each also invisible until it failed late:
 
@@ -85,11 +89,63 @@ The first **production** arming (w2/m86, 2026-09-02 — everything above came fr
 
 Tenant namespaces carry an `allow-internet-egress` policy that permits `0.0.0.0/0` **except** RFC1918 ranges. Wasabi is public so production is unaffected, but a self-hosted MinIO on a private address is unreachable from the backup Job by design (ADR043). Either give the store a publicly-routable address or add an explicit egress allowance for it.
 
+## Moving to workspace keys
+
+Every step is a command a person runs, in this order. The first three put each workspace's own S3 key in its disk Jobs; the rest replace the shared keys and remove their copies. Each command says what it did without printing a key, and `DRY_RUN=1` shows what `provision tenant-policy`, `rotate`, `rotate-finish`, `rotate-s3` and `retire-copies` would do.
+
+1. **Publish the policy**, and prove it on the live buckets. It is what lets a workspace's key into `bex-disk-snapshots`; before it, Wasabi refuses every backup made with one. The minter has to be installed too (ADR050 §3).
+
+   ```bash
+   scripts/backup-s3-credentials.sh provision tenant-policy
+   scripts/backup-s3-credentials.sh verify tenant-policy
+   ```
+
+2. **Turn it on**: set `BEX_DISK_SNAPSHOT_KEYS=workspace` beside `BEX_TENANT_BACKUP_KEYS` in `lego/operator/config/prod/kustomization.yaml`, and ship it. The operator replaces the shared credential in each disk's namespace with the workspace's key, within a minute or two.
+3. **Check the next day**: every disk has a snapshot from after the switch, `DiskSnapshotKeyPending` and the snapshot alerts are quiet, and a restore works on a test service.
+
+Go on only after **one more operator release**. An operator from before these keys copies both Secrets out of the apps namespace, so a rollback to one would find nothing there once they are gone.
+
+4. **Rotate the age key.** `rotate` puts a new private key before the old one in `bex-system/bex-disk-snapshot-age`, installs the new recipient and restarts the operator. Both keys open snapshots until step 7. If it stops halfway, run it again: it goes on with the key it made.
+
+   ```bash
+   scripts/disk-snapshot-secret.sh rotate
+   ```
+
+5. **Delete the copies** outside `bex-system`. A workspace's own key stays. A namespace with a disk Job running is skipped, and so is the S3 credential of the apps namespace while an App with a disk lives there; the command then exits 1, so run it again.
+
+   ```bash
+   DRY_RUN=1 scripts/disk-snapshot-secret.sh retire-copies
+   scripts/disk-snapshot-secret.sh retire-copies
+   ```
+
+6. **Replace the shared S3 key.** `rotate-s3` makes a second one, checks that it writes, installs it in `bex-system` and revokes the old one. It refuses while the operator is not on workspace keys, and while a workspace still holds the old one.
+
+   ```bash
+   scripts/disk-snapshot-secret.sh rotate-s3
+   ```
+
+7. **Eight days later, drop the old age key.** `rotate-finish` refuses while a snapshot that may need it is left, or while a disk still encrypts to it.
+
+   ```bash
+   scripts/disk-snapshot-secret.sh rotate-finish
+   ```
+
+**The way back.** Until step 5, remove the variable and ship: the operator copies the shared credential over the workspace keys again. After step 5 the apps namespace no longer holds it, so right after shipping, install it there and restart the operator, which gives it to every disk at once:
+
+```bash
+scripts/disk-snapshot-secret.sh install
+kubectl -n bex-system rollout restart deployment/bex-controller-manager
+```
+
+Snapshots need no way back: their place and format are the same in both modes.
+
 ## Rotation
 
-Re-running `provision` keeps existing keys. To rotate the S3 credentials, delete the access key in Wasabi IAM, clear the matching `.env` values, and re-run `provision`.
+Re-running `provision` keeps existing keys: it takes the age recipient from the installed key and refuses an S3 pair in `.env` that was replaced since. `install` refuses an age recipient that is not the newest installed key's.
 
-**Rotating the age key is different and needs care:** snapshots already in the bucket were encrypted to the old recipient and can only be decrypted by the old private key. Rotating without keeping it makes every existing snapshot permanently unreadable. Keep the old key until its snapshots have aged past the 7-day retention window.
+- **A workspace's own key** is rotated by the operator, as a datastore's is (ADR050 §3).
+- **The operator's shared S3 key**: `rotate-s3`. Before disk Jobs use workspace keys, delete the access key in Wasabi IAM, clear the matching `.env` values and re-run `provision` instead; that is also how bex-api's read-only key is rotated.
+- **The age key**: `rotate`, then `rotate-finish` once the snapshots made before it have aged past the 7-day retention window. A snapshot can only be opened by the key it was encrypted to, so the old one must stay until then.
 
 ## If it goes wrong
 

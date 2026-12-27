@@ -204,6 +204,19 @@ var _ = Describe("RBAC least-privilege invariants", func() {
 			"operator-apps Role must grant full secrets CRUD for keyvalue + database + clone-secret operations")
 	})
 
+	// Its own namespace holds the platform's keys: the operator reads the three it
+	// uses by name and lists none.
+	It("operator reads exactly its named keys in bex-system", func() {
+		roles := parseRoles(filepath.Join("..", "..", "..", "..", "deploy", "gitops", "base", "operator-backup-minter-rbac.yaml"))
+		Expect(roles).To(HaveLen(1), "operator-backup-minter-rbac.yaml should define exactly one Role")
+		Expect(roles[0].Namespace).To(Equal("bex-system"))
+		Expect(grants(roles[0].Rules)).To(Equal([]string{
+			"secrets[bex-build-cache-minter]: get",
+			"secrets[bex-disk-snapshot-age]: get",
+			"secrets[bex-tenant-backup-minter]: get",
+		}))
+	})
+
 	It("bex-api ClusterRole covers keyvalues (bex-api manages KeyValue CRs)", func() {
 		var hasKeyvalues bool
 		for _, cr := range parseClusterRoles(apiClusterRole) {

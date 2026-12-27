@@ -751,6 +751,16 @@ groups:
         annotations:
           summary: "{{ $labels.kind }} {{ $labels.namespace }}/{{ $labels.name }} has waited over 5 minutes for its workspace backup key"
           description: "The datastore's WorkspaceBackupCredential condition has been WorkspaceKeyPending for over 5 minutes. A Database waits before its Cluster is created or turns paid; a Key Value serves but takes no backups. The operator mints the key from bex-system/bex-tenant-backup-minter: if TenantBackupMinterNotReady fires too, fix that first. Otherwise read the operator's tenant-backup-credentials errors (kubectl -n bex-system logs deploy/bex-controller-manager | grep tenant-backup-credentials) for the failing IAM call. Runbook: docs/ADR050-encrypted-platform-backups.md §3."
+      # The minter's census finds a disk's workspace without its own key within
+      # a minute, and mints it at once.
+      - alert: DiskSnapshotKeyPending
+        expr: max(bex_disk_snapshot_key_pending_seconds) > 600
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "A workspace has waited over 10 minutes for its disk snapshot key (its new disks take no snapshots)"
+          description: "bex_disk_snapshot_key_pending_seconds is how long the workspace with a disk that has waited longest for its own snapshot key has waited (BEX_DISK_SNAPSHOT_KEYS=workspace). Meanwhile a new disk there takes no snapshots, and a restore or the deletion of a disk's snapshots waits; a schedule from before the switch goes on. The operator mints the key from bex-system/bex-tenant-backup-minter: if TenantBackupMinterNotReady fires too, fix that first. Otherwise read the operator's tenant-backup-credentials errors (kubectl -n bex-system logs deploy/bex-controller-manager | grep tenant-backup-credentials) for the failing IAM or Secret call. Runbook: docs/runbooks/disk-snapshot-setup.md."
       - alert: TenantBackupMinterNotReady
         expr: bex_tenant_backup_minter_ready == 0
         for: 10m
@@ -758,7 +768,7 @@ groups:
           severity: critical
         annotations:
           summary: "The workspace backup key minter cannot mint"
-          description: "bex-system/bex-tenant-backup-minter is missing, incomplete or unreadable, so the operator mints no workspace backup keys: a workspace's first paid Database waits to start, and its first paid Key Value serves without backups. Check it exists without printing it (kubectl -n bex-system get secret bex-tenant-backup-minter), then reinstall it with bash scripts/backup-s3-credentials.sh provision tenant-minter. Runbook: docs/ADR050-encrypted-platform-backups.md §3."
+          description: "bex-system/bex-tenant-backup-minter is missing, incomplete or unreadable, so the operator mints no workspace backup keys: a workspace's first paid Database waits to start, its first paid Key Value serves without backups, and, where disk snapshot Jobs hold workspace keys, its first disk takes no snapshots. Check it exists without printing it (kubectl -n bex-system get secret bex-tenant-backup-minter), then reinstall it with bash scripts/backup-s3-credentials.sh provision tenant-minter. Runbook: docs/ADR050-encrypted-platform-backups.md §3."
 
       # cert-manager Certificate readiness, split by RESPONSIBILITY.
       # This rule pages the operator (warning) for PLATFORM certs —

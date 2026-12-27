@@ -324,7 +324,14 @@ spec:
             value: bex-disk-snapshot
           # The age keypair is DEDICATED to disks, not ADR050's platform key: a
           # restore has to decrypt inside the cluster, and ADR050's whole point
-          # is that the platform key never goes there.
+          # is that the platform key never goes there. The Secret is in this
+          # namespace and the operator alone reads it: a restore Job gets the key
+          # of the one snapshot it restores.
+          #
+          # BEX_DISK_SNAPSHOT_KEYS is unset: disk Jobs sign with a copy of the
+          # Secret above. "workspace" gives them their workspace's own key
+          # instead, minted like a datastore's (BEX_TENANT_BACKUP_KEYS), and
+          # needs the policy docs/runbooks/disk-snapshot-setup.md publishes first.
           - name: BEX_DISK_SNAPSHOT_AGE_SECRET
             value: bex-disk-snapshot-age
           - name: BEX_DISK_SNAPSHOT_AGE_PUBLIC_KEY

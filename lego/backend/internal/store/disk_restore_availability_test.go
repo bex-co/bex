@@ -88,6 +88,9 @@ func TestDiskRestoreDowntimeIsNoInstanceFailure(t *testing.T) {
 	suspended.Spec.Suspended = true
 	neverServed := recent.failed(ago(10*time.Second), appv1alpha1.DiskReasonRestoreFailed, ago(35*time.Second))
 	neverServed.Status.ActiveRevision = ""
+	// The restore was refused before it stopped the service.
+	refused := recent.cr("DiskReady", progressing, ago(5*time.Second))
+	refused.Annotations[appv1alpha1.DiskRestoreFailedAnnotation] = recent.request()
 	for _, tc := range []struct {
 		name string
 		cr   *appv1alpha1.App
@@ -113,6 +116,7 @@ func TestDiskRestoreDowntimeIsNoInstanceFailure(t *testing.T) {
 		{"not stopped 15 minutes after the request", old.cr(appv1alpha1.DiskReasonRestorePending, restoring, ago(20*time.Minute)), false, EventReasonReadinessFailed, ago(5 * time.Minute)},
 		{"back, then failing again", recent.restored(ago(30*time.Second), appv1alpha1.ReasonHealthCheckFailing, ago(5*time.Second)), false, EventReasonReadinessFailed, ago(5 * time.Second)},
 		{"asked for, but not started, as the service fails", recent.cr("DiskReady", progressing, ago(5*time.Second)), false, EventReasonReadinessFailed, ago(5 * time.Second)},
+		{"refused, as the service fails", refused, false, EventReasonReadinessFailed, ago(5 * time.Second)},
 		{"asked for with no snapshot store to read", recent.cr(appv1alpha1.DiskReasonSnapshotStoreUnavailable, progressing, ago(5*time.Second)), false, EventReasonReadinessFailed, ago(5 * time.Second)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

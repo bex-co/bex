@@ -957,7 +957,11 @@ function RestoreStatusAlert({ restore }: { restore: DiskRestoreStatus }) {
     restore.state === "pending" || restore.state === "running"
       ? t("services.diskRestoreActiveBody")
       : restore.state === "failed"
-        ? t("services.diskRestoreFailedBody")
+        ? t(
+            restore.reason === "DiskRestoreRefused"
+              ? "services.diskRestoreRefusedBody"
+              : "services.diskRestoreFailedBody",
+          )
         : completedAt
           ? t("services.diskRestoreSucceededBody", { completedAt })
           : t("services.diskRestoreSucceededBodyNoTime");

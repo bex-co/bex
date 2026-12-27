@@ -30,6 +30,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/credentials"
 	"github.com/aws/aws-sdk-go-v2/service/iam"
 	"github.com/prometheus/client_golang/prometheus/testutil"
+	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -300,6 +301,175 @@ func TestMinterKickMintsImmediately(t *testing.T) {
 	cancel()
 	if err := <-stopped; err != nil {
 		t.Fatal(err)
+	}
+}
+
+// diskMinter is a minter of disk snapshot keys over objects, and the IAM it
+// mints in.
+func diskMinter(t *testing.T, objects ...client.Object) (*TenantBackupCredentials, client.Client, *backupTestIAM) {
+	t.Helper()
+	scheme := datastoreSecretScheme(t)
+	scheme.AddKnownTypeWithName(cnpgBackupGVK.GroupVersion().WithKind("BackupList"), &unstructured.UnstructuredList{})
+	scheme.AddKnownTypeWithName(cnpgBackupGVK, &unstructured.Unstructured{})
+	cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(append([]client.Object{
+		&corev1.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: "bex-system", Name: tenantBackupMinterName}, Data: map[string][]byte{
+			"IAM_ENDPOINT": []byte("https://iam.wasabisys.com"), "POLICY_ARN": []byte(backupTestPolicy),
+			backupAccessKey: []byte("minter"), backupSecretKey: []byte("fixture"),
+		}},
+		&corev1.Secret{ObjectMeta: metav1.ObjectMeta{
+			Namespace: backupTestWorkspace, Name: "disk-s3",
+			Labels: map[string]string{execution.LabelProtectedFromTenantMount: execution.ProtectedFromTenantMount},
+		}},
+	}, objects...)...).WithStatusSubresource(&batchv1.Job{}).Build()
+	store := &backupTestIAM{t: t, keys: make(map[string]time.Time)}
+	return &TenantBackupCredentials{Client: cl, Apps: cl, DiskSecret: "disk-s3", iamHTTP: store}, cl, store
+}
+
+func diskMinterNamespace() *corev1.Namespace {
+	return &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: backupTestWorkspace}}
+}
+
+// A workspace whose only paid resource is a disk gets a key, and keeps it for
+// as long as a snapshot of its disks is left to delete.
+func TestMinterKeepsADiskWorkspacesKeyUntilItsSnapshotsAreGone(t *testing.T) {
+	ctx := t.Context()
+	app := diskKeyApp("web", backupTestWorkspace)
+	app.Annotations[annotDiskSnapshots] = string(app.UID)
+	minter, cl, store := diskMinter(t, diskMinterNamespace(), app)
+	store.now = time.Date(2026, 12, 26, 0, 0, 0, 0, time.UTC)
+	sweep := func() {
+		t.Helper()
+		if err := minter.reconcile(ctx, store.now, true, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sweep()
+	var secret corev1.Secret
+	if err := cl.Get(ctx, client.ObjectKey{Namespace: backupTestWorkspace, Name: "disk-s3"}, &secret); err != nil {
+		t.Fatal(err)
+	}
+	if string(secret.Data[backupAccessKey]) != "test-key-1" || secret.Annotations[tenantBackupOwner] != backupTestWorkspace {
+		t.Fatalf("the disk Secret holds %q for %q", secret.Data[backupAccessKey], secret.Annotations[tenantBackupOwner])
+	}
+
+	// The disk is detached and its credential deleted; its purge has not ended.
+	app.Spec.Disk = nil
+	if err := cl.Update(ctx, app); err != nil {
+		t.Fatal(err)
+	}
+	if err := cl.Delete(ctx, &secret); err != nil {
+		t.Fatal(err)
+	}
+	sweep()
+	if err := minter.removeOrphanUser(ctx, nil, backupTestPolicy, backupTestWorkspace); err != nil {
+		t.Fatal(err)
+	}
+	if !store.user || len(store.keys) != 1 {
+		t.Fatal("the key went before the disk's snapshots")
+	}
+
+	delete(app.Annotations, annotDiskSnapshots)
+	if err := cl.Update(ctx, app); err != nil {
+		t.Fatal(err)
+	}
+	sweep()
+	if store.user || len(store.keys) != 0 {
+		t.Fatal("the workspace's IAM user outlived its last snapshot")
+	}
+}
+
+// The key a rotation replaces stays valid for a disk Job that started with it.
+func TestMinterRotationWaitsForARunningDiskJob(t *testing.T) {
+	for _, component := range []string{diskBackupComponent, diskPurgeComponent} {
+		t.Run(component, func(t *testing.T) {
+			ctx := t.Context()
+			job := &batchv1.Job{ObjectMeta: metav1.ObjectMeta{
+				Namespace: backupTestWorkspace, Name: "running", Labels: map[string]string{execution.LabelComponent: component},
+			}}
+			minter, cl, store := diskMinter(t, diskMinterNamespace(), diskKeyApp("web", backupTestWorkspace), job)
+			start := time.Date(2026, 12, 26, 0, 0, 0, 0, time.UTC)
+			pass := func(now time.Time, keys int) {
+				t.Helper()
+				store.now = now
+				if err := minter.reconcile(ctx, now, false, nil); err != nil {
+					t.Fatal(err)
+				}
+				if len(store.keys) != keys {
+					t.Fatalf("%s after the start: %d keys, want %d", now.Sub(start), len(store.keys), keys)
+				}
+			}
+			pass(start, 1)
+			rotation := start.Add(tenantBackupRotation)
+			pass(rotation, 2)
+			pass(rotation.Add(tenantBackupOverlap), 2)
+			job.Status.Conditions = []batchv1.JobCondition{{Type: batchv1.JobComplete, Status: corev1.ConditionTrue}}
+			if err := cl.Status().Update(ctx, job); err != nil {
+				t.Fatal(err)
+			}
+			pass(rotation.Add(tenantBackupOverlap+time.Minute), 1)
+		})
+	}
+}
+
+// How long a disk's workspace waits for its key is measured from the first
+// census that found it without one until the key is there.
+func TestMinterMeasuresADisksWaitForItsKey(t *testing.T) {
+	ctx := t.Context()
+	minter, cl, store := diskMinter(t, diskKeyApp("web", backupTestWorkspace)) // no Namespace yet, so no key can be minted
+	start := time.Now()
+	store.now = start
+	for _, after := range []time.Duration{0, 10 * time.Minute} {
+		if err := minter.reconcile(ctx, start.Add(after), false, nil); err == nil {
+			t.Fatal("a workspace that cannot be given a key reported no error")
+		}
+	}
+	if got := minter.diskWaits.longest(start.Add(10 * time.Minute)); got != 10*time.Minute {
+		t.Errorf("waited %s, want 10m", got)
+	}
+	if err := cl.Create(ctx, diskMinterNamespace()); err != nil {
+		t.Fatal(err)
+	}
+	if err := minter.reconcile(ctx, start.Add(11*time.Minute), false, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := minter.diskWaits.longest(start.Add(12 * time.Minute)); got != 0 {
+		t.Errorf("waited %s once the key was there, want 0", got)
+	}
+	// Until the first pass over a disk has made its Secret, no Job needs the key.
+	var secret corev1.Secret
+	if err := cl.Get(ctx, client.ObjectKey{Namespace: backupTestWorkspace, Name: minter.DiskSecret}, &secret); err != nil {
+		t.Fatal(err)
+	}
+	if err := cl.Delete(ctx, &secret); err != nil {
+		t.Fatal(err)
+	}
+	for _, after := range []time.Duration{13 * time.Minute, 30 * time.Minute} {
+		if err := minter.recordDiskWaits(ctx, map[string][]string{backupTestWorkspace: {minter.DiskSecret}}, start.Add(after)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := minter.diskWaits.longest(start.Add(30 * time.Minute)); got != 0 {
+		t.Errorf("a disk that is not made yet waited %s, want 0", got)
+	}
+	if problems, err := testutil.CollectAndLint(tenantBackupMinterCollector{minter: minter}); err != nil || len(problems) != 0 {
+		t.Errorf("metrics: %v, %v", problems, err)
+	}
+	if got := testutil.CollectAndCount(tenantBackupMinterCollector{minter: minter}); got != 2 {
+		t.Errorf("a minter of disk keys exports %d metrics, want its readiness and the longest wait", got)
+	}
+}
+
+// Without BEX_DISK_SNAPSHOT_KEYS the minter leaves disk Secrets alone.
+func TestMinterLeavesDiskSecretsAloneByDefault(t *testing.T) {
+	minter, _, store := diskMinter(t, diskMinterNamespace(), diskKeyApp("web", backupTestWorkspace))
+	minter.DiskSecret, minter.Apps = "", nil
+	for _, kicked := range []map[string]bool{nil, {backupTestWorkspace: true}} {
+		if err := minter.reconcile(t.Context(), time.Now(), false, kicked); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if store.created != 0 {
+		t.Fatalf("the minter made %d keys for a disk", store.created)
 	}
 }
 

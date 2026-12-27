@@ -73,11 +73,6 @@ func buildCacheKeyed(workspace string) bool {
 	return buildCacheWorkspaceUser.MatchString(identity.BuildCacheUser(workspace))
 }
 
-// buildCacheKeyUsable reports whether a key Secret holds both halves of a key.
-func buildCacheKeyUsable(secret *corev1.Secret) bool {
-	return secret != nil && len(secret.Data[backupAccessKey]) > 0 && len(secret.Data[backupSecretKey]) > 0
-}
-
 // BuildCacheCredentials mints each workspace's build-cache key into the
 // build namespace, for every workspace with a source-built App, and rotates
 // and removes those keys (docs/ADR060 D3, the credential boundary). A key
@@ -100,10 +95,9 @@ type BuildCacheCredentials struct {
 	// iamHTTP replaces the IAM transport in tests; nil is the SDK's own.
 	iamHTTP iam.HTTPClient
 
-	mu sync.Mutex
-	// pendingSince is when each workspace with a source-built App was first
-	// seen without a usable key, for bex_build_cache_key_pending_seconds.
-	pendingSince map[string]time.Time
+	// waits is which workspaces with a source-built App have no usable key,
+	// for bex_build_cache_key_pending_seconds.
+	waits keyWaits
 }
 
 func (r *BuildCacheCredentials) NeedLeaderElection() bool { return true }
@@ -175,7 +169,7 @@ func (r *BuildCacheCredentials) reconcile(ctx context.Context, now time.Time, ve
 	var failures []error
 	for workspace := range desired {
 		secret := secrets[workspace]
-		usable[workspace] = buildCacheKeyUsable(secret)
+		usable[workspace] = holdsS3Key(secret)
 		if kicked != nil && !kicked[workspace] {
 			continue
 		}
@@ -191,7 +185,7 @@ func (r *BuildCacheCredentials) reconcile(ctx context.Context, now time.Time, ve
 		}
 		usable[workspace] = true
 	}
-	r.recordPending(usable, now)
+	r.waits.record(usable, now)
 	if verify {
 		failures = append(failures, r.removeOrphans(ctx, iamClient, arn, desired, secrets))
 	}
@@ -234,7 +228,7 @@ func (r *BuildCacheCredentials) keySecrets(ctx context.Context) (map[string]*cor
 // buildCacheKeyCurrent reports whether a Secret holds a key that is not yet
 // due for rotation, by its recorded creation time.
 func buildCacheKeyCurrent(secret *corev1.Secret, now time.Time) bool {
-	if !buildCacheKeyUsable(secret) {
+	if !holdsS3Key(secret) {
 		return false
 	}
 	created, err := time.Parse(time.RFC3339, secret.Annotations[buildCacheKeyCreated])
@@ -254,7 +248,7 @@ func (r *BuildCacheCredentials) reconcileWorkspace(
 		return err
 	}
 	var current *iamtypes.AccessKeyMetadata
-	if buildCacheKeyUsable(secret) {
+	if holdsS3Key(secret) {
 		for i := range keys {
 			if aws.ToString(keys[i].AccessKeyId) == string(secret.Data[backupAccessKey]) && keys[i].Status == iamtypes.StatusTypeActive {
 				current = &keys[i]
@@ -334,37 +328,6 @@ func (r *BuildCacheCredentials) writeKey(ctx context.Context, workspace string, 
 		return r.Client.Create(ctx, secret)
 	}
 	return r.Client.Update(ctx, secret)
-}
-
-// recordPending keeps, for each workspace with a source-built App and no
-// usable key, when it was first seen without one.
-func (r *BuildCacheCredentials) recordPending(usable map[string]bool, now time.Time) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	pending := make(map[string]time.Time)
-	for workspace, ok := range usable {
-		if ok {
-			continue
-		}
-		since, seen := r.pendingSince[workspace]
-		if !seen {
-			since = now
-		}
-		pending[workspace] = since
-	}
-	r.pendingSince = pending
-}
-
-// longestPending is how long the workspace waiting longest for its key has
-// waited, 0 when none is.
-func (r *BuildCacheCredentials) longestPending(now time.Time) time.Duration {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	var longest time.Duration
-	for _, since := range r.pendingSince {
-		longest = max(longest, now.Sub(since))
-	}
-	return longest
 }
 
 // removeOrphans removes the key, IAM user and Secret of every workspace that
@@ -454,7 +417,7 @@ func (c buildCacheMinterCollector) Collect(ch chan<- prometheus.Metric) {
 	}
 	ch <- prometheus.MustNewConstMetric(buildCacheMinterReadyDesc, prometheus.GaugeValue, ready)
 	ch <- prometheus.MustNewConstMetric(buildCacheKeyPendingDesc, prometheus.GaugeValue,
-		c.minter.longestPending(time.Now()).Seconds())
+		c.minter.waits.longest(time.Now()).Seconds())
 }
 
 // RegisterBuildCacheMinterMetrics wires bex_build_cache_minter_ready and

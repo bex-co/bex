@@ -8,20 +8,29 @@
 #   scripts/disk-snapshot-secret.sh verify
 #   BEX_KUBE_CONTEXT=hetzner-prod scripts/disk-snapshot-secret.sh install
 #   DRY_RUN=1 scripts/disk-snapshot-secret.sh install
+#   scripts/disk-snapshot-secret.sh rotate          a new age key pair, the old private key kept beside it
+#   scripts/disk-snapshot-secret.sh rotate-finish   drops the old private key once no snapshot needs it
+#   scripts/disk-snapshot-secret.sh rotate-s3       a new shared S3 key, the old one revoked
+#   DRY_RUN=1 scripts/disk-snapshot-secret.sh retire-copies   deletes the shared Secrets' copies
+#
+# The last two need the operator on workspace snapshot keys
+# (BEX_DISK_SNAPSHOT_KEYS=workspace), so that no disk Job holds the shared key.
+# docs/runbooks/disk-snapshot-setup.md has the order to run them in.
 #
 # Modeled on the retired agent-snapshot secret script (ADR059, removed
 # 2026-10-25), with two differences that matter:
 #
 #   1. TWO identities, not one. The operator writes and deletes (backup +
 #      retention + purge-on-detach); bex-api only LISTS, so it gets a separate
-#      read-only credential. bex-api must never be able to write or delete a
-#      tenant's backups, and it never holds the age key at all.
+#      read-only credential. What bex-api's Kubernetes token can read is another
+#      matter: docs/runbooks/disk-snapshot-setup.md.
 #
 #   2. An age keypair DEDICATED to disks — deliberately not ADR050's platform
 #      key (AGE_BACKUP_*). A disk restore has to decrypt inside the cluster, and
 #      ADR050's whole point is that the platform key never goes there. The
-#      public half is safe in clear; the private half lands only in a Secret the
-#      operator's restore Job mounts.
+#      public half is safe in clear; the private half stays in bex-system, where
+#      the operator opens the one snapshot a restore asks for and gives the
+#      restore Job that snapshot's own key.
 #
 # Secret material stays out of argv, stdout, Git, and generated manifests.
 set -euo pipefail
@@ -29,8 +38,8 @@ cd "$(dirname "$0")/.."
 
 COMMAND="${1:-}"
 case "$COMMAND" in
-  provision|verify|install) ;;
-  *) echo "usage: $0 {provision|verify|install}" >&2; exit 2 ;;
+  provision|verify|install|rotate|rotate-finish|rotate-s3|retire-copies) ;;
+  *) echo "usage: $0 {provision|verify|install|rotate|rotate-finish|rotate-s3|retire-copies}" >&2; exit 2 ;;
 esac
 
 # BEX_ENV_FILE lets the offline guard tests (disk-snapshot-secret.test.sh)
@@ -47,16 +56,17 @@ if [ -n "${BEX_KUBE_CONTEXT:-}" ]; then
   KUBE=(kubectl --context "$BEX_KUBE_CONTEXT")
 fi
 namespace="${BEX_SYSTEM_NAMESPACE:-bex-system}"
-# The apps namespace is the operator's projection SOURCE (w2/033): the manager
-# copies both Secrets from here into each disk-bearing App's own namespace at
-# reconcile time (DiskSnapshotStore.SourceNamespace, mirroring the datastore
+# The apps namespace is the operator's projection SOURCE (w2/033): while disk
+# Jobs hold the shared S3 credential, the manager copies it from here into each
+# disk-bearing App's own namespace at reconcile time
+# (DiskSnapshotStore.SourceNamespace, mirroring the datastore
 # BackupSourceNamespace), so workspace namespaces created after this script ran
-# still get their backup credential. Must match the operator's
-# BEX_APPS_NAMESPACE.
+# still get it. Must match the operator's BEX_APPS_NAMESPACE.
 apps_namespace="${BEX_APPS_NAMESPACE:-default}"
 write_secret_name="${BEX_DISK_SNAPSHOT_SECRET_NAME:-bex-disk-snapshot}"
 read_secret_name="${BEX_DISK_SNAPSHOT_READ_SECRET_NAME:-bex-disk-snapshot-read}"
 age_secret_name="${BEX_DISK_SNAPSHOT_AGE_SECRET:-bex-disk-snapshot-age}"
+OPERATOR_DEPLOYMENT="${BEX_OPERATOR_DEPLOYMENT:-bex-controller-manager}"
 
 WRITE_IAM_USER="${BEX_DISK_SNAPSHOT_IAM_USER:-bex-disk-snapshot}"
 READ_IAM_USER="${BEX_DISK_SNAPSHOT_READ_IAM_USER:-bex-disk-snapshot-read}"
@@ -144,6 +154,8 @@ credential_s3() {
 # The operator refuses a service or job that names a Secret with this label
 # (LabelProtectedFromTenantMount in lego/types).
 PROTECTED_LABEL=app.bex.co/protected-from-tenant-mount
+# The operator names each disk Job's kind with this label (LabelComponent).
+COMPONENT_LABEL=app.bex.co/component
 
 # install_protected <namespace> <name> <kubectl create flags...> installs one
 # labeled Secret. Its values pass through the pipe only.
@@ -155,13 +167,34 @@ install_protected() {
     | "${KUBE[@]}" apply -f - >/dev/null
 }
 
-# tenant_namespaces lists the workspace namespaces an App can live in. A disk's
-# backup Job runs beside its App (ADR043 D8), so its credential has to be there.
-# A workspace's `<ws>-sandbox` namespace holds no App and no disk, so it gets
-# neither Secret.
-tenant_namespaces() {
-  "${KUBE[@]}" get ns -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}' 2>/dev/null \
-    | grep -E '^tea-' | grep -v -- '-sandbox$' || true
+# operator_uses_workspace_keys reports that every running operator gives disk
+# Jobs their workspace's own S3 key. A Deployment still rolling does not count.
+operator_uses_workspace_keys() {
+  "${KUBE[@]}" -n "$namespace" get deployment "$OPERATOR_DEPLOYMENT" -o json 2>/dev/null | jq -e '
+    .status.observedGeneration == .metadata.generation and
+    .status.updatedReplicas == .spec.replicas and .status.replicas == .spec.replicas and
+    any(.spec.template.spec.containers[].env[]?; .name == "BEX_DISK_SNAPSHOT_KEYS" and .value == "workspace")' >/dev/null
+}
+
+# apps_namespace_has_disk reports an App in the apps namespace whose disk has
+# snapshots to take or to delete. Its Jobs sign with the credential there.
+apps_namespace_has_disk() {
+  local apps
+  apps="$("${KUBE[@]}" -n "$apps_namespace" get apps.app.bex.co -o json)" || return 2
+  jq -e 'any(.items[]; .spec.disk != null or .metadata.annotations["app.bex.co/disk-snapshots"] != null)' <<<"$apps" >/dev/null
+}
+
+# shared_namespaces lists where the shared S3 credential goes: bex-system, whose
+# copy arms the operator, and the apps namespace for as long as the operator
+# copies it from there or an App there signs with it.
+shared_namespaces() {
+  local has_disk=0
+  echo "$namespace"
+  if operator_uses_workspace_keys; then
+    apps_namespace_has_disk || has_disk=$?
+    [ "$has_disk" != 1 ] || return 0
+  fi
+  echo "$apps_namespace"
 }
 
 # report_sandbox_copies prints how many sandbox namespaces hold either Secret,
@@ -219,7 +252,7 @@ ensure_bucket() {
 # none, because Wasabi returns the secret exactly once at creation.
 ensure_user_and_keys() {
   local user="$1" policy_name="$2" policy_file="$3" access_var="$4" secret_var="$5"
-  local key_count key_json extra_inline attached groups
+  local keys key_json extra_inline attached groups
 
   if ! iam get-user --user-name "$user" >/dev/null 2>&1; then
     iam create-user --user-name "$user" >/dev/null
@@ -241,11 +274,14 @@ ensure_user_and_keys() {
     exit 1
   fi
 
-  key_count="$(iam list-access-keys --user-name "$user" | jq '.AccessKeyMetadata | length')"
-  if [ "$key_count" = "0" ]; then
+  keys="$(iam list-access-keys --user-name "$user" | jq -r '.AccessKeyMetadata[].AccessKeyId')"
+  if [ -z "$keys" ]; then
     key_json="$(iam create-access-key --user-name "$user")"
     printf -v "$access_var" '%s' "$(jq -r '.AccessKey.AccessKeyId' <<<"$key_json")"
     printf -v "$secret_var" '%s' "$(jq -r '.AccessKey.SecretAccessKey' <<<"$key_json")"
+    # Recorded at once: Wasabi never shows it again.
+    upsert_env "$access_var" "${!access_var}"
+    upsert_env "$secret_var" "${!secret_var}"
     echo "minted access key for $user"
   else
     # Wasabi shows a secret once. If .env already carries a matching pair, keep
@@ -256,114 +292,363 @@ ensure_user_and_keys() {
       echo "       Delete the key in Wasabi IAM and re-run provision, or set the pair in .env." >&2
       exit 1
     }
+    grep -qxF -- "$existing_access" <<<"$keys" || {
+      echo "error: $access_var in .env is not a key of $user: it was replaced since. Set the current pair in .env." >&2
+      exit 1
+    }
     echo "kept existing access key for $user"
   fi
 }
 
-# ensure_age_keypair mints the disk-dedicated recipient pair when absent.
-#
-# `age-keygen` if present, else the operator's own compiled age (the repo
-# already depends on filippo.io/age) via `go run`. The private half is written
-# ONLY into the Kubernetes Secret; it never reaches stdout or .env.
+# KEYDIR is a 0700 directory for key files, deleted on exit. A key goes to
+# kubectl as a file in it, never as a --from-literal argument, which every local
+# user could read with ps.
+KEYDIR=""
+make_keydir() {
+  KEYDIR="$(mktemp -d)"
+  chmod 700 "$KEYDIR"
+  trap 'rm -rf -- "$KEYDIR"' EXIT
+}
+
+# age_keygen is `age-keygen` if present, else the operator's own compiled age
+# (the repo already depends on filippo.io/age) via `go run`: nothing is fetched
+# at provisioning time.
+age_keygen() {
+  if command -v age-keygen >/dev/null 2>&1; then
+    age-keygen "$@" 2>/dev/null
+  else
+    (cd lego/operator && go run filippo.io/age/cmd/age-keygen "$@") 2>/dev/null
+  fi
+}
+
+# generate_age_key writes a new private key to $KEYDIR/private and sets
+# BEX_DISK_SNAPSHOT_AGE_PUBLIC_KEY to its recipient.
+generate_age_key() {
+  # A path that does NOT yet exist: age-keygen refuses to overwrite its -o
+  # target, so a mktemp file would make it fail.
+  age_keygen -o "$KEYDIR/key.age" >/dev/null || true
+  [ -s "$KEYDIR/key.age" ] || { echo "error: could not generate an age keypair" >&2; exit 1; }
+  BEX_DISK_SNAPSHOT_AGE_PUBLIC_KEY="$(grep -o 'age1[0-9a-z]*' "$KEYDIR/key.age" | head -1)"
+  require_nonempty BEX_DISK_SNAPSHOT_AGE_PUBLIC_KEY "$BEX_DISK_SNAPSHOT_AGE_PUBLIC_KEY"
+  # The BARE key, not the file: age-keygen writes two comment lines above it,
+  # and reading the whole file as a key fails with "malformed secret key: mixed
+  # case" — the comments are the mixed case. Found by the w1/m87/t004 drill,
+  # after a snapshot had already been taken.
+  grep -o 'AGE-SECRET-KEY-[A-Z0-9]*' "$KEYDIR/key.age" | head -1 >"$KEYDIR/private"
+  [ -s "$KEYDIR/private" ] || { echo "error: could not read the generated private key" >&2; exit 1; }
+}
+
+# read_age_secret writes the installed private keys to $KEYDIR/installed, one a
+# line, newest first. It fails when there is no such Secret. One that cannot be
+# read ends the script: taken for absent, its keys would be written over.
+read_age_secret() {
+  if ! "${KUBE[@]}" -n "$namespace" get secret "$age_secret_name" --ignore-not-found -o json >"$KEYDIR/age.json"; then
+    echo "error: could not read $namespace/$age_secret_name" >&2
+    exit 1
+  fi
+  [ -s "$KEYDIR/age.json" ] || return 1
+  jq -er '.data.private // empty | @base64d' "$KEYDIR/age.json" | grep -o 'AGE-SECRET-KEY-[A-Z0-9]*' >"$KEYDIR/installed" || {
+    echo "error: $namespace/$age_secret_name holds no age private key" >&2
+    exit 1
+  }
+}
+
+# current_recipient prints the recipient of the newest installed private key,
+# which it leaves in $KEYDIR/current. read_age_secret has to come first.
+current_recipient() {
+  head -1 "$KEYDIR/installed" >"$KEYDIR/current"
+  age_keygen -y "$KEYDIR/current" | grep -o 'age1[0-9a-z]*' | head -1
+}
+
+# ensure_age_keypair mints the disk-dedicated recipient pair when absent. The
+# private half is written ONLY into bex-system's Secret; it never reaches
+# stdout or .env.
 ensure_age_keypair() {
-  # `|| true`: on a cluster that has never held the Secret, kubectl exits 1 and
-  # pipefail would abort the whole provision HERE — after the IAM keys were
-  # minted but before they reach .env, orphaning a pair Wasabi shows only once
-  # (exactly what happened on the first prod provision, w2/m86).
-  local existing
-  existing="$("${KUBE[@]}" -n "$namespace" get secret "$age_secret_name" -o json 2>/dev/null \
-    | jq -r '.data.private // ""' || true)"
-  if [ -n "$existing" ]; then
+  if read_age_secret; then
+    # Its own recipient, whatever .env says: that may be from before a rotation.
+    BEX_DISK_SNAPSHOT_AGE_PUBLIC_KEY="$(current_recipient)"
+    require_nonempty "the recipient of $namespace/$age_secret_name" "$BEX_DISK_SNAPSHOT_AGE_PUBLIC_KEY"
     echo "kept existing disk age keypair: $namespace/$age_secret_name"
-    require_nonempty BEX_DISK_SNAPSHOT_AGE_PUBLIC_KEY "${BEX_DISK_SNAPSHOT_AGE_PUBLIC_KEY:-}"
     return
   fi
-
-  # A 0700 directory with a path that does NOT yet exist: age-keygen refuses to
-  # overwrite its -o target, so `mktemp` (which creates the file) would make it
-  # fail. The directory carries the permissions instead.
-  local keydir keyfile
-  keydir="$(mktemp -d)"
-  chmod 700 "$keydir"
-  keyfile="$keydir/key.age"
-  # shellcheck disable=SC2064
-  trap "rm -rf '$keydir'" EXIT
-
-  if command -v age-keygen >/dev/null 2>&1; then
-    age-keygen -o "$keyfile" >/dev/null 2>&1
-  else
-    # The repo already depends on filippo.io/age, so no download is needed and
-    # nothing is fetched at provisioning time.
-    (cd lego/operator && go run filippo.io/age/cmd/age-keygen -o "$keyfile") >/dev/null 2>&1
-  fi
-  [ -s "$keyfile" ] || { echo "error: could not generate an age keypair" >&2; exit 1; }
-
-  BEX_DISK_SNAPSHOT_AGE_PUBLIC_KEY="$(grep -o 'age1[0-9a-z]*' "$keyfile" | head -1)"
-  require_nonempty BEX_DISK_SNAPSHOT_AGE_PUBLIC_KEY "$BEX_DISK_SNAPSHOT_AGE_PUBLIC_KEY"
-
+  generate_age_key
   "${KUBE[@]}" get namespace "$namespace" >/dev/null 2>&1 || "${KUBE[@]}" create namespace "$namespace" >/dev/null
-  # The BARE key, not the file: age-keygen writes two comment lines above it,
-  # and handing the whole file to the restore Job fails with "parse identity:
-  # malformed secret key: mixed case" — the comments are the mixed case. Found
-  # by the w1/m87/t004 drill, after a snapshot had already been taken.
-  # The key goes to kubectl as a file in the 0700 directory, never as a
-  # --from-literal argument, which every local user could read with ps.
-  local private
-  private="$(grep -o 'AGE-SECRET-KEY-[A-Z0-9]*' "$keyfile" | head -1)"
-  [ -n "$private" ] || { echo "error: could not read the generated private key" >&2; exit 1; }
-  printf '%s' "$private" >"$keydir/private"
-  unset private
-  for ns in "$namespace" "$apps_namespace" $(tenant_namespaces); do
-    install_protected "$ns" "$age_secret_name" --from-file=private="$keydir/private"
-  done
-  rm -rf "$keydir"
-  trap - EXIT
+  install_protected "$namespace" "$age_secret_name" --from-file=private="$KEYDIR/private"
   echo "installed $namespace/$age_secret_name (private half never printed)"
   echo "recipient (safe to record): $BEX_DISK_SNAPSHOT_AGE_PUBLIC_KEY"
 }
 
-install_secrets() {
-  local env_file
-  env_file="$(mktemp)"
-  chmod 600 "$env_file"
-  # shellcheck disable=SC2064
-  trap "rm -f '$env_file'" EXIT
+# require_current_recipient refuses any recipient but the newest installed
+# private key's: an older key goes with the next rotate-finish, and with it
+# every snapshot encrypted to it.
+require_current_recipient() {
+  read_age_secret || return 0
+  [ "$(current_recipient)" = "$BEX_DISK_SNAPSHOT_AGE_PUBLIC_KEY" ] || {
+    echo "error: BEX_DISK_SNAPSHOT_AGE_PUBLIC_KEY is not the recipient of the current key in $namespace/$age_secret_name" >&2
+    exit 1
+  }
+}
 
-  "${KUBE[@]}" get namespace "$namespace" >/dev/null 2>&1 || "${KUBE[@]}" create namespace "$namespace" >/dev/null
+# When the current age key took over, on its Secret while an older one is kept
+# beside it. Every snapshot started a day later is the current key's: by then
+# the operator has given each nightly schedule the new recipient, and a Job that
+# started with the old one has ended.
+ROTATED_AT=app.bex.co/disk-snapshot-age-rotated-at
+ROTATION_SETTLES=86400
 
-  # Operator: write/delete credentials, consumed by the backup/purge Job via
-  # `envFrom`. The key names are AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY
-  # because the Job hands the whole Secret to the AWS SDK as environment — see
-  # DiskSnapshotStore.S3Secret. Naming them BEX_DISK_SNAPSHOT_* instead makes
-  # the Job fail at upload with "no EC2 IMDS role found", which is what the
-  # w1/m87/t004 drill caught.
-  # The age RECIPIENT (public) key rides in this Secret too: the manager
-  # manifest arms BEX_DISK_SNAPSHOT_AGE_PUBLIC_KEY through a secretKeyRef on
-  # bex-system/$write_secret_name (lego/operator/config/manager/manager.yaml),
-  # so without this entry the operator's DiskSnapshots never reports
-  # configured and NO backup CronJob is ever created — found by the w2/m86
-  # prod arming, where this Secret existed nowhere in bex-system at all.
+# age_rotated_at prints when the Secret read_age_secret read was rotated, or
+# nothing when no rotation got that far.
+age_rotated_at() { jq -r --arg key "$ROTATED_AT" '.metadata.annotations[$key] // ""' "$KEYDIR/age.json"; }
+
+rotate_age_key() {
+  local ns held resume=""
+  read_age_secret || { echo "error: $namespace/$age_secret_name holds no key to rotate; run provision" >&2; exit 1; }
+  if [ "$(wc -l <"$KEYDIR/installed")" -ne 1 ]; then
+    [ -z "$(age_rotated_at)" ] || {
+      echo "error: an earlier rotation is not finished; run rotate-finish first" >&2
+      exit 1
+    }
+    resume=1
+  fi
+  if [ "${DRY_RUN:-}" = "1" ]; then
+    if [ -n "$resume" ]; then
+      echo "DRY_RUN: would finish the interrupted rotation: install the newest key's recipient and restart $OPERATOR_DEPLOYMENT"
+    else
+      echo "DRY_RUN: would put a new private key before the current one in $namespace/$age_secret_name, install its recipient and restart $OPERATOR_DEPLOYMENT"
+    fi
+    return
+  fi
+  if [ -n "$resume" ]; then
+    echo "an earlier rotate stopped after it installed the new private key; going on from there"
+    BEX_DISK_SNAPSHOT_AGE_PUBLIC_KEY="$(current_recipient)"
+    require_nonempty "the current key's recipient" "$BEX_DISK_SNAPSHOT_AGE_PUBLIC_KEY"
+  else
+    generate_age_key
+    cat "$KEYDIR/installed" >>"$KEYDIR/private"
+    # Both private keys are in place before anything is encrypted to the new one.
+    install_protected "$namespace" "$age_secret_name" --from-file=private="$KEYDIR/private"
+  fi
+  upsert_env BEX_DISK_SNAPSHOT_AGE_PUBLIC_KEY "$BEX_DISK_SNAPSHOT_AGE_PUBLIC_KEY"
+  for ns in "$namespace" "$apps_namespace"; do
+    held="$("${KUBE[@]}" -n "$ns" get secret "$write_secret_name" --ignore-not-found -o name)"
+    [ -n "$held" ] || continue
+    jq -cn --arg recipient "$BEX_DISK_SNAPSHOT_AGE_PUBLIC_KEY" '{stringData: {BEX_DISK_SNAPSHOT_AGE_PUBLIC_KEY: $recipient}}' \
+      | "${KUBE[@]}" -n "$ns" patch secret "$write_secret_name" --type=merge --patch-file=/dev/stdin >/dev/null
+  done
+  # The operator reads the recipient when it starts.
+  "${KUBE[@]}" -n "$namespace" rollout restart "deployment/$OPERATOR_DEPLOYMENT" >/dev/null
+  "${KUBE[@]}" -n "$namespace" rollout status "deployment/$OPERATOR_DEPLOYMENT" --timeout=10m >/dev/null
+  "${KUBE[@]}" -n "$namespace" annotate secret "$age_secret_name" --overwrite "$ROTATED_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >/dev/null
+  echo "rotated $namespace/$age_secret_name; the old private key stays beside the new one"
+  echo "recipient (safe to record): $BEX_DISK_SNAPSHOT_AGE_PUBLIC_KEY"
+  echo "next: scripts/disk-snapshot-secret.sh rotate-finish, once every disk's snapshots are from after the rotation (8 days)"
+}
+
+finish_age_rotation() {
+  local rotated recipient schedules stale listing old keys
+  read_age_secret || { echo "error: $namespace/$age_secret_name holds no key" >&2; exit 1; }
+  if [ "$(wc -l <"$KEYDIR/installed")" -eq 1 ]; then
+    echo "$namespace/$age_secret_name holds one private key; nothing to finish"
+    return
+  fi
+  rotated="$(age_rotated_at)"
+  [ -n "$rotated" ] || {
+    echo "error: $namespace/$age_secret_name does not say when it was rotated, so its rotation did not end; run rotate again, which goes on where it stopped" >&2
+    exit 1
+  }
+  recipient="$(current_recipient)"
+  require_nonempty "the current key's recipient" "$recipient"
+  schedules="$("${KUBE[@]}" get cronjobs -A -l "$COMPONENT_LABEL=disk-backup" -o json)"
+  stale="$(jq --arg recipient "$recipient" '[.items[] | select(any(.spec.jobTemplate.spec.template.spec.containers[].env[]?;
+    .name == "AGE_PUBLIC_KEY" and .value != $recipient))] | length' <<<"$schedules")"
+  [ "$stale" = 0 ] || { echo "error: $stale disk(s) still encrypt their snapshots to an older key" >&2; exit 1; }
+  listing="$(credential_s3 "$BEX_DISK_SNAPSHOT_READ_ACCESS_KEY" "$BEX_DISK_SNAPSHOT_READ_SECRET_KEY" \
+    s3api list-objects-v2 --bucket "$SNAPSHOT_BUCKET" --prefix "$SNAPSHOT_PREFIX/" --output json)"
+  [ -n "$listing" ] || listing='{}'
+  old="$(jq -r --arg rotated "$rotated" --argjson settles "$ROTATION_SETTLES" '
+    ($rotated | fromdateiso8601 + $settles) as $cutoff
+    | [.Contents[]? | select(.Key | endswith(".tar.gz.age"))
+        | select((.LastModified[0:19] + "Z" | fromdateiso8601) < $cutoff) | .LastModified[0:10]]
+    | if length == 0 then "" else "\(length), the oldest from \(min)" end' <<<"$listing")"
+  [ -z "$old" ] || {
+    echo "error: snapshots that may need the old private key are left: $old" >&2
+    exit 1
+  }
+  if [ "${DRY_RUN:-}" = "1" ]; then
+    echo "DRY_RUN: would drop the old private key from $namespace/$age_secret_name"
+    return
+  fi
+  keys="$(jq -cRs --arg key "$ROTATED_AT" '{stringData: {private: .}, metadata: {annotations: {
+    ($key): null, "kubectl.kubernetes.io/last-applied-configuration": null}}}' <"$KEYDIR/current")"
+  "${KUBE[@]}" -n "$namespace" patch secret "$age_secret_name" --type=merge --patch-file=/dev/stdin >/dev/null <<<"$keys"
+  echo "dropped the old private key; $namespace/$age_secret_name holds the current one alone"
+}
+
+require_workspace_keys() {
+  operator_uses_workspace_keys || {
+    echo "error: the operator does not run with BEX_DISK_SNAPSHOT_KEYS=workspace, so disk Jobs still sign with the shared key" >&2
+    exit 1
+  }
+}
+
+# shared_key_id prints the id of the shared S3 key.
+shared_key_id() {
+  "${KUBE[@]}" -n "$namespace" get secret "$write_secret_name" -o json | jq -r '.data.AWS_ACCESS_KEY_ID // "" | @base64d'
+}
+
+# rotate_s3_key replaces the shared write key wherever it is installed, then
+# revokes the one it replaces.
+rotate_s3_key() {
+  local installed current keys key_json probe holders
+  installed="$(shared_key_id)"
+  require_nonempty "the key in $namespace/$write_secret_name" "$installed"
+  keys="$(iam list-access-keys --user-name "$WRITE_IAM_USER")"
+  current="$(jq -r '[.AccessKeyMetadata[].AccessKeyId] | join(" ")' <<<"$keys")"
+  [ "$current" = "$installed" ] || {
+    echo "error: $WRITE_IAM_USER must hold exactly the installed key; it holds $(jq '.AccessKeyMetadata | length' <<<"$keys"). Delete any other in Wasabi IAM first" >&2
+    exit 1
+  }
+  # Only the namespaces' names leave jq.
+  holders="$("${KUBE[@]}" get secrets -A --field-selector "metadata.name=$write_secret_name" -o json | jq -r --arg id "$installed" '
+    .items[] | select((.data.AWS_ACCESS_KEY_ID // "" | @base64d) == $id) | .metadata.namespace | select(startswith("tea-"))')"
+  [ -z "$holders" ] || {
+    echo "error: $(wc -l <<<"$holders" | tr -d ' ') workspace(s) still hold the key this would revoke; run retire-copies first" >&2
+    exit 1
+  }
+  if [ "${DRY_RUN:-}" = "1" ]; then
+    echo "DRY_RUN: would replace the S3 key in: $(shared_namespaces | paste -sd ' ' -), then revoke the old one"
+    return
+  fi
+  key_json="$(iam create-access-key --user-name "$WRITE_IAM_USER")"
+  BEX_DISK_SNAPSHOT_ACCESS_KEY="$(jq -r '.AccessKey.AccessKeyId // ""' <<<"$key_json")"
+  BEX_DISK_SNAPSHOT_SECRET_KEY="$(jq -r '.AccessKey.SecretAccessKey // ""' <<<"$key_json")"
+  unset key_json
+  require_nonempty "the new access key" "$BEX_DISK_SNAPSHOT_ACCESS_KEY"
+  require_nonempty "the new secret key" "$BEX_DISK_SNAPSHOT_SECRET_KEY"
+  # A new key takes a few seconds to work.
+  probe="s3://$SNAPSHOT_BUCKET/$SNAPSHOT_PREFIX/.verify-$$"
+  local try worked=""
+  for try in 1 2 3 4 5 6 7 8 9 10; do
+    if printf 'probe' | credential_s3 "$BEX_DISK_SNAPSHOT_ACCESS_KEY" "$BEX_DISK_SNAPSHOT_SECRET_KEY" s3 cp - "$probe" >/dev/null 2>&1; then
+      worked=1
+      break
+    fi
+    sleep "${BEX_RETRY_SECONDS:-3}"
+  done
+  [ -n "$worked" ] || {
+    iam delete-access-key --user-name "$WRITE_IAM_USER" --access-key-id "$BEX_DISK_SNAPSHOT_ACCESS_KEY" >/dev/null
+    echo "error: the new key could not write, so it was deleted; the old one is still installed" >&2
+    exit 1
+  }
+  upsert_env BEX_DISK_SNAPSHOT_ACCESS_KEY "$BEX_DISK_SNAPSHOT_ACCESS_KEY"
+  upsert_env BEX_DISK_SNAPSHOT_SECRET_KEY "$BEX_DISK_SNAPSHOT_SECRET_KEY"
+  credential_s3 "$BEX_DISK_SNAPSHOT_ACCESS_KEY" "$BEX_DISK_SNAPSHOT_SECRET_KEY" s3 rm "$probe" >/dev/null 2>&1 || true
+  install_write_secret
+  iam delete-access-key --user-name "$WRITE_IAM_USER" --access-key-id "$installed" >/dev/null
+  echo "replaced the shared S3 key and revoked the old one"
+}
+
+# retire_copies deletes the shared Secrets' copies outside bex-system: the age
+# private key everywhere, and the S3 credential wherever it is the shared one.
+# A workspace's own key, which the operator minted into the same Secret name and
+# marked with its owner, stays. So does everything in a namespace where a disk
+# Job is running, and the S3 credential of the apps namespace while an App with
+# a disk lives there. It exits 1 while copies are left.
+retire_copies() {
+  local shared busy secrets deleted=0 kept=0 name ns uid version owner id
+  shared="$(shared_key_id)"
+  require_nonempty "the key in $namespace/$write_secret_name" "$shared"
+  busy="$("${KUBE[@]}" get jobs -A -l "$COMPONENT_LABEL in (disk-backup, disk-snapshot-purge)" -o json | jq -r '
+    .items[] | select(any(.status.conditions[]?; (.type == "Complete" or .type == "Failed") and .status == "True") | not)
+    | .metadata.namespace' | sort -u)"
+  for name in "$age_secret_name" "$write_secret_name"; do
+    # Only what decides leaves jq: no secret key reaches a variable.
+    secrets="$("${KUBE[@]}" get secrets -A --field-selector "metadata.name=$name" -o json | jq -r --arg own "$namespace" '
+      .items[] | select(.metadata.namespace != $own)
+      | [.metadata.namespace, .metadata.uid, .metadata.resourceVersion,
+         (.metadata.annotations["app.bex.co/backup-credential-workspace"] // "-"),
+         ((.data.AWS_ACCESS_KEY_ID // "" | @base64d) as $id | if $id == "" then "-" else $id end)] | @tsv')"
+    while IFS=$'\t' read -r ns uid version owner id; do
+      [ -n "$ns" ] || continue
+      if [ "$ns" != "$apps_namespace" ] && [[ "$ns" != tea-* ]]; then
+        echo "left  $ns/$name: not the apps namespace or a workspace's"
+        continue
+      fi
+      if [ "$name" = "$write_secret_name" ] && [ "$id" != "$shared" ]; then
+        # A key marked as the workspace's own, or none yet: the operator's.
+        if [ "$owner" = "$ns" ] || [ "$id" = - ]; then continue; fi
+      fi
+      if grep -qxF -- "$ns" <<<"$busy"; then
+        echo "kept  $ns/$name: a disk Job is running there"
+        kept=$((kept + 1))
+        continue
+      fi
+      if [ "$name" = "$write_secret_name" ] && [ "$ns" = "$apps_namespace" ]; then
+        local has_disk=0
+        apps_namespace_has_disk || has_disk=$?
+        if [ "$has_disk" != 1 ]; then
+          echo "kept  $ns/$name: an App with a disk there signs with it, or its Apps could not be read"
+          kept=$((kept + 1))
+          continue
+        fi
+      fi
+      if [ "${DRY_RUN:-}" = "1" ]; then
+        echo "DRY_RUN: would delete $ns/$name"
+        continue
+      fi
+      # Only as it was read: the operator may be minting into it.
+      if jq -cn --arg uid "$uid" --arg version "$version" \
+          '{apiVersion: "v1", kind: "DeleteOptions", preconditions: {uid: $uid, resourceVersion: $version}}' \
+          | "${KUBE[@]}" delete --raw "/api/v1/namespaces/$ns/secrets/$name" -f - >/dev/null; then
+        echo "deleted $ns/$name"
+        deleted=$((deleted + 1))
+      else
+        echo "kept  $ns/$name: it changed meanwhile, or could not be deleted"
+        kept=$((kept + 1))
+      fi
+    done <<<"$secrets"
+  done
+  echo "deleted $deleted, kept $kept"
+  [ "$kept" = 0 ] || { echo "error: $kept shared copies are left; run retire-copies again" >&2; exit 1; }
+}
+
+# install_write_secret installs the operator's write/delete credential, consumed
+# by the disk Jobs via `envFrom`. The key names are AWS_ACCESS_KEY_ID /
+# AWS_SECRET_ACCESS_KEY because the Job hands the whole Secret to the AWS SDK as
+# environment — see DiskSnapshotStore.S3Secret. Naming them BEX_DISK_SNAPSHOT_*
+# instead makes the Job fail at upload with "no EC2 IMDS role found", which is
+# what the w1/m87/t004 drill caught.
+#
+# The age RECIPIENT (public) key rides in this Secret too: the manager manifest
+# arms BEX_DISK_SNAPSHOT_AGE_PUBLIC_KEY through a secretKeyRef on
+# bex-system/$write_secret_name (lego/operator/config/manager/manager.yaml), so
+# without this entry the operator's DiskSnapshots never reports configured and
+# NO backup CronJob is ever created — found by the w2/m86 prod arming, where
+# this Secret existed nowhere in bex-system at all.
+install_write_secret() {
+  local ns namespaces
   {
     printf 'AWS_ACCESS_KEY_ID=%s\n' "${BEX_DISK_SNAPSHOT_ACCESS_KEY:-}"
     printf 'AWS_SECRET_ACCESS_KEY=%s\n' "${BEX_DISK_SNAPSHOT_SECRET_KEY:-}"
     printf 'BEX_DISK_SNAPSHOT_AGE_PUBLIC_KEY=%s\n' "${BEX_DISK_SNAPSHOT_AGE_PUBLIC_KEY:-}"
-  } >"$env_file"
-  # Installed into bex-system (the manager's secretKeyRef, above), the APPS
-  # namespace (the operator's projection source — the manager copies the pair
-  # from there into each disk-bearing App's namespace at reconcile time,
-  # w2/033), and every existing tenant namespace (immediate coverage + drift
-  # repair; a Secret reachable nowhere leaves every backup Job in
-  # CreateContainerConfigError — found by the w1/m87 drill).
-  for ns in "$namespace" "$apps_namespace" $(tenant_namespaces); do
-    install_protected "$ns" "$write_secret_name" --from-env-file="$env_file"
+  } >"$KEYDIR/write.env"
+  namespaces="$(shared_namespaces)"
+  for ns in $namespaces; do
+    install_protected "$ns" "$write_secret_name" --from-env-file="$KEYDIR/write.env"
   done
+  echo "installed $write_secret_name (operator: write + purge + age recipient) into: $(paste -sd ' ' - <<<"$namespaces")"
+}
+
+install_secrets() {
+  local ns env_file="$KEYDIR/read.env"
+  "${KUBE[@]}" get namespace "$namespace" >/dev/null 2>&1 || "${KUBE[@]}" create namespace "$namespace" >/dev/null
+  install_write_secret
   # install never rewrites an age Secret, so one from before the label gets it
   # here. kubectl's own table asks the API server for names only.
   for ns in $("${KUBE[@]}" get secrets -A --no-headers --field-selector "metadata.name=$age_secret_name" \
       -l "!$PROTECTED_LABEL" | awk '$1 !~ /-sandbox$/ {print $1}'); do
     "${KUBE[@]}" -n "$ns" label secret "$age_secret_name" --overwrite "$PROTECTED_LABEL=true" >/dev/null
   done
-  echo "installed $write_secret_name (operator: write + purge + age recipient) into bex-system, the apps namespace, and every tenant namespace"
 
   # bex-api: LIST only. No age key, no write authority.
   {
@@ -379,9 +664,6 @@ install_secrets() {
     --dry-run=client -o yaml | "${KUBE[@]}" apply -f - >/dev/null
   echo "installed $namespace/$read_secret_name (bex-api: list only)"
   report_sandbox_copies
-
-  rm -f "$env_file"
-  trap - EXIT
 }
 
 upsert_env() {
@@ -389,10 +671,11 @@ upsert_env() {
   [ -f .env ] || touch .env
   chmod 600 .env
   if grep -q "^${key}=" .env; then
-    # In-place without a temp file that could outlive a failure.
-    python3 - "$key" "$value" <<'PY'
-import sys
-key, value = sys.argv[1], sys.argv[2]
+    # In-place without a temp file that could outlive a failure, and the value
+    # in the environment, not in an argument ps shows.
+    KEY="$key" VALUE="$value" python3 - <<'PY'
+import os
+key, value = os.environ["KEY"], os.environ["VALUE"]
 lines = open(".env").read().splitlines(True)
 out = [f"{key}={value}\n" if l.startswith(f"{key}=") else l for l in lines]
 open(".env", "w").write("".join(out))
@@ -409,12 +692,13 @@ case "$COMMAND" in
     require_nonempty BEX_DISK_SNAPSHOT_ENDPOINT "$S3_ENDPOINT"
     require_nonempty BEX_DISK_SNAPSHOT_REGION "$S3_REGION"
 
+    make_keydir
     ensure_bucket
+    ensure_age_keypair
     ensure_user_and_keys "$WRITE_IAM_USER" "$WRITE_POLICY_NAME" disk-snapshot-s3-policy.json \
       BEX_DISK_SNAPSHOT_ACCESS_KEY BEX_DISK_SNAPSHOT_SECRET_KEY
     ensure_user_and_keys "$READ_IAM_USER" "$READ_POLICY_NAME" disk-snapshot-read-s3-policy.json \
       BEX_DISK_SNAPSHOT_READ_ACCESS_KEY BEX_DISK_SNAPSHOT_READ_SECRET_KEY
-    ensure_age_keypair
 
     upsert_env BEX_DISK_SNAPSHOT_ENDPOINT "$S3_ENDPOINT"
     upsert_env BEX_DISK_SNAPSHOT_BUCKET "$SNAPSHOT_BUCKET"
@@ -441,7 +725,40 @@ case "$COMMAND" in
       echo "DRY_RUN: would install $namespace/{$write_secret_name,$read_secret_name}"
       exit 0
     fi
+    make_keydir
+    require_current_recipient
     install_secrets
+    ;;
+
+  rotate)
+    make_keydir
+    rotate_age_key
+    ;;
+
+  rotate-finish)
+    require_nonempty BEX_DISK_SNAPSHOT_READ_ACCESS_KEY "${BEX_DISK_SNAPSHOT_READ_ACCESS_KEY:-}"
+    require_nonempty BEX_DISK_SNAPSHOT_READ_SECRET_KEY "${BEX_DISK_SNAPSHOT_READ_SECRET_KEY:-}"
+    require_nonempty BEX_DISK_SNAPSHOT_ENDPOINT "$S3_ENDPOINT"
+    require_nonempty BEX_DISK_SNAPSHOT_REGION "$S3_REGION"
+    make_keydir
+    finish_age_rotation
+    ;;
+
+  rotate-s3)
+    require_nonempty "root S3 access key" "$ROOT_ACCESS"
+    require_nonempty "root S3 secret key" "$ROOT_SECRET"
+    require_nonempty BEX_DISK_SNAPSHOT_ENDPOINT "$S3_ENDPOINT"
+    require_nonempty BEX_DISK_SNAPSHOT_REGION "$S3_REGION"
+    require_nonempty BEX_DISK_SNAPSHOT_AGE_PUBLIC_KEY "${BEX_DISK_SNAPSHOT_AGE_PUBLIC_KEY:-}"
+    require_workspace_keys
+    make_keydir
+    require_current_recipient
+    rotate_s3_key
+    ;;
+
+  retire-copies)
+    require_workspace_keys
+    retire_copies
     ;;
 
   verify)

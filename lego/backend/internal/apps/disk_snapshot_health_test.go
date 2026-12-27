@@ -307,6 +307,35 @@ func TestDiskSnapshotHealthProjectsRestoreLifecycle(t *testing.T) {
 		}
 	})
 
+	t.Run("a restore that never started leaves the service and disk as they were", func(t *testing.T) {
+		svc, id := newHealthService(t, utcAt(21, 14, 0), utcAt(22, 11, 5), nil, snapshotAt(utcAt(22, 2, 0)))
+		refused := func(a *appv1alpha1.App) {
+			a.Spec.Disk.RestoreSnapshot = snapKey
+			metav1.SetMetaDataAnnotation(&a.ObjectMeta, appv1alpha1.DiskRestoreRequestedAtAnnotation, requestedAt.Format(time.RFC3339Nano))
+			metav1.SetMetaDataAnnotation(&a.ObjectMeta, appv1alpha1.DiskRestoreFailedAnnotation, reqKey)
+			metav1.SetMetaDataAnnotation(&a.ObjectMeta, appv1alpha1.DiskRestoreCompletedAtAnnotation, completedAt.Format(time.RFC3339Nano))
+		}
+		mutateApp(t, svc, refused, &metav1.Condition{
+			Type: appv1alpha1.ConditionDiskReady, Status: metav1.ConditionTrue, Reason: "DiskReady", LastTransitionTime: metav1.NewTime(requestedAt),
+		})
+		h, err := svc.DiskSnapshotHealth(ctx, id)
+		if err != nil {
+			t.Fatalf("DiskSnapshotHealth: %v", err)
+		}
+		if h.Restore.State != DiskRestoreStateFailed || h.Restore.Reason != appv1alpha1.DiskReasonRestoreRefused ||
+			!strings.Contains(h.Restore.Message, "unchanged") || h.Restore.inProgress() {
+			t.Fatalf("Restore = %+v, want failed as refused, and open to another request", h.Restore)
+		}
+		// The volume may hold part of a snapshot: the service is stopped.
+		mutateApp(t, svc, func(a *appv1alpha1.App) {
+			refused(a)
+			metav1.SetMetaDataAnnotation(&a.ObjectMeta, appv1alpha1.DiskRestoreStartedAnnotation, "true")
+		}, nil)
+		if h, err = svc.DiskSnapshotHealth(ctx, id); err != nil || h.Restore.Reason != appv1alpha1.DiskReasonRestoreFailed {
+			t.Fatalf("Restore = %+v, %v; want DiskRestoreFailed", h.Restore, err)
+		}
+	})
+
 	t.Run("SnapshotStoreUnavailable sanitizes operator internals from message", func(t *testing.T) {
 		svc, id := newHealthService(t, utcAt(21, 14, 0), utcAt(22, 11, 5), nil, snapshotAt(utcAt(22, 2, 0)))
 		mutateApp(t, svc, func(a *appv1alpha1.App) {

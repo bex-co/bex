@@ -1545,6 +1545,8 @@ const jaServices: Record<string, string> = {
   "services.diskRestoreFailedTitle": "スナップショット復元に失敗しました",
   "services.diskRestoreFailedBody":
     "不完全なデータからディスクを保護するため、サービスはレプリカ数 0 で停止しています。下からスナップショット復元を再試行するか、ディスクを削除して復旧してください。",
+  "services.diskRestoreRefusedBody":
+    "スナップショットを開けなかったため、復元は開始されませんでした。サービスとディスクは変更されていません。下から再試行するか、別のスナップショットを選択してください。",
   "services.diskRestoreSucceededTitle": "スナップショット復元が完了しました",
   "services.diskRestoreSucceededBody":
     "直近のスナップショット復元は {completedAt} に完了しました。",

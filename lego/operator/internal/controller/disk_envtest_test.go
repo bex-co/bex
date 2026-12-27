@@ -655,9 +655,15 @@ var _ = Describe("Persistent disk snapshots", func() {
 		reconciler, app := newSnapshotApp("snap-save-only-pool")
 		defer func() { Expect(k8sClient.Delete(ctx, app)).To(Succeed()) }()
 
+		bucket := newSnapshotBucket(GinkgoTB())
+		reconciler.DiskSnapshots = bucket.store()
+		reconciler.DiskSnapshots.S3Secret, reconciler.DiskSnapshots.AgeSecret = app.Name+"-s3", app.Name+"-age"
+		reconciler.DiskSnapshots.AgeNamespace = app.Namespace
+		bucket.installFor(GinkgoTB(), k8sClient, reconciler.DiskSnapshots, app.Namespace)
+
 		// Running on pro-plus (xl pool) with a save-only Spec.Tier change to pro (default pool).
 		app.Spec.Tier = "pro"
-		app.Spec.Disk.RestoreSnapshot = "tea-snap/snap-save-only-pool/2026-12-06T020000Z.tar.gz.age"
+		app.Spec.Disk.RestoreSnapshot = bucket.put(GinkgoTB(), "tea-snap", app.Name)
 		Expect(k8sClient.Update(ctx, app)).To(Succeed())
 		app.Status.ServedTier = "pro-plus"
 		Expect(k8sClient.Status().Update(ctx, app)).To(Succeed())
@@ -767,14 +773,19 @@ var _ = Describe("Persistent disk snapshots", func() {
 // be served. These pin that order, and pin that a failure leaves the service
 // DOWN with the request still pending rather than serving partial data.
 var _ = Describe("Persistent disk restore", func() {
-	store := DiskSnapshotStore{
-		Endpoint: "https://s3.example.invalid", Bucket: "bex-disk-snapshots",
-		S3Secret: "bex-disk-snapshot-s3", AgeSecret: "bex-disk-snapshot-age",
-		AgePublicKey: "age1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqsxfa9d",
-	}
-	const snapshot = "tea-r/app/2026-08-23T02:00:00Z.tar.gz.age"
+	// The snapshot the App of newRestoreApp asks for, and the bucket it is in.
+	var (
+		snapshot string
+		bucket   *snapshotBucket
+		store    DiskSnapshotStore
+	)
 
 	newRestoreApp := func(name string) (*AppReconciler, *appv1alpha1.App) {
+		bucket = newSnapshotBucket(GinkgoTB())
+		snapshot = bucket.put(GinkgoTB(), "tea-r", name)
+		store = bucket.store()
+		store.S3Secret, store.AgeSecret, store.AgeNamespace = name+"-s3", name+"-age", "default"
+		bucket.installFor(GinkgoTB(), k8sClient, store, "default")
 		app := &appv1alpha1.App{
 			ObjectMeta: metav1.ObjectMeta{
 				Name: name, Namespace: "default",
@@ -819,16 +830,23 @@ var _ = Describe("Persistent disk restore", func() {
 		}
 		Expect(env).To(HaveKeyWithValue("BEX_DISK_SNAPSHOT_KEY", snapshot))
 
-		// The decrypt half reaches the Job by reference, never as a value on the
-		// pod spec, and only this Job gets it.
-		var identity *corev1.EnvVarSource
+		// The snapshot's own key reaches the Job by reference, never as a value on
+		// the pod spec, from a Secret that goes when the Job does. The private key
+		// does not reach it at all.
+		var fileKey *corev1.EnvVarSource
 		for _, e := range container.Env {
-			if e.Name == "AGE_PRIVATE_KEY" {
-				identity = e.ValueFrom
+			Expect(e.Name).NotTo(Equal("AGE_PRIVATE_KEY"))
+			if e.Name == "AGE_FILE_KEY" {
+				fileKey = e.ValueFrom
 			}
 		}
-		Expect(identity).NotTo(BeNil(), "restore needs the decrypt key")
-		Expect(identity.SecretKeyRef.Name).To(Equal(store.AgeSecret))
+		Expect(fileKey).NotTo(BeNil(), "restore needs the snapshot's key")
+		Expect(jobReadsSecret(job, store.AgeSecret)).To(BeFalse())
+		held := &corev1.Secret{}
+		Expect(k8sClient.Get(ctx, client.ObjectKey{Namespace: app.Namespace, Name: fileKey.SecretKeyRef.Name}, held)).To(Succeed())
+		Expect(metav1.IsControlledBy(held, job)).To(BeTrue())
+		Expect(held.Labels).To(HaveKeyWithValue(appv1alpha1.LabelProtectedFromTenantMount, appv1alpha1.ProtectedFromTenantMount))
+		Expect(string(held.Data[fileKey.SecretKeyRef.Key])).To(Equal(bucket.fileKey(GinkgoTB(), snapshot)))
 
 		// The volume is mounted WRITABLE here — unlike a backup, this rewrites it.
 		Expect(container.VolumeMounts).To(HaveLen(1))
@@ -890,7 +908,9 @@ var _ = Describe("Persistent disk restore", func() {
 	// w6/089: a failed restore, and a second restore of the same snapshot,
 	// are new requests to the operator once bex-api stamps the request time.
 	requestAgain := func(app *appv1alpha1.App, at string) {
+		base := app.DeepCopy()
 		metav1.SetMetaDataAnnotation(&app.ObjectMeta, appv1alpha1.DiskRestoreRequestedAtAnnotation, at)
+		Expect(k8sClient.Patch(ctx, app, client.MergeFrom(base))).To(Succeed())
 	}
 	finishRestoreJob := func(app *appv1alpha1.App, succeeded bool) {
 		job, err := getRestoreJob(app)
@@ -995,7 +1015,7 @@ var _ = Describe("Persistent disk restore", func() {
 		Expect(k8sClient.Create(ctx, leftover)).To(Succeed())
 		defer func() { Expect(k8sClient.Delete(ctx, leftover)).To(Succeed()) }()
 
-		free, err := reconciler.diskDetachedFromService(ctx, app)
+		_, free, err := reconciler.diskServiceStopped(ctx, app)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(free).To(BeTrue(), "a finished snapshot pod must not count as the service holding its volume")
 
@@ -1024,7 +1044,7 @@ var _ = Describe("Persistent disk restore", func() {
 		dep.Status.Replicas = 1
 		Expect(k8sClient.Status().Update(ctx, dep)).To(Succeed())
 
-		free, err := reconciler.diskDetachedFromService(ctx, app)
+		_, free, err := reconciler.diskServiceStopped(ctx, app)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(free).To(BeFalse(), "the volume is still attached to a running service")
 	})
@@ -1102,9 +1122,9 @@ var _ = Describe("Persistent disk snapshots without a resolvable image", func() 
 })
 
 // A workspace namespace minted after `disk-snapshot-secret.sh install` ran used
-// to hold neither snapshot Secret, so its first backup Job died in
+// to hold no snapshot credential, so its first backup Job died in
 // CreateContainerConfigError until an operator re-ran the script (w2/033). The
-// reconciler now projects the canonical pair from the apps namespace, the way
+// reconciler now projects the canonical one from the apps namespace, the way
 // the datastore reconcilers project their backup credential.
 var _ = Describe("Disk snapshot credential projection", func() {
 	const srcNS = "snapproj-src"
@@ -1158,21 +1178,21 @@ var _ = Describe("Disk snapshot credential projection", func() {
 		}, app
 	}
 
-	It("projects both Secrets into the App's namespace and refreshes drift", func() {
+	It("projects the S3 credential alone into the App's namespace and refreshes drift", func() {
 		seedSource("first")
 		reconciler, app := newProjectionApp("snapproj-app", "tea-snapproj-a")
 		defer func() { Expect(k8sClient.Delete(ctx, app)).To(Succeed()) }()
 
 		Expect(reconciler.reconcileDiskBackup(ctx, app)).To(Succeed())
 
-		for _, name := range []string{store.S3Secret, store.AgeSecret} {
-			projected := &corev1.Secret{}
-			Expect(k8sClient.Get(ctx, client.ObjectKey{Namespace: app.Namespace, Name: name}, projected)).To(Succeed())
-			Expect(projected.Data).To(HaveKeyWithValue("AWS_ACCESS_KEY_ID", []byte("first")))
-			// The copy must never be wireable into a tenant pod spec.
-			Expect(projected.Labels).To(HaveKeyWithValue(
-				appv1alpha1.LabelProtectedFromTenantMount, appv1alpha1.ProtectedFromTenantMount))
-		}
+		projected := &corev1.Secret{}
+		Expect(k8sClient.Get(ctx, client.ObjectKey{Namespace: app.Namespace, Name: store.S3Secret}, projected)).To(Succeed())
+		Expect(projected.Data).To(HaveKeyWithValue("AWS_ACCESS_KEY_ID", []byte("first")))
+		// The copy must never be wireable into a tenant pod spec.
+		Expect(projected.Labels).To(HaveKeyWithValue(
+			appv1alpha1.LabelProtectedFromTenantMount, appv1alpha1.ProtectedFromTenantMount))
+		// The private key stays where the operator reads it.
+		Expect(apierrors.IsNotFound(k8sClient.Get(ctx, client.ObjectKey{Namespace: app.Namespace, Name: store.AgeSecret}, &corev1.Secret{}))).To(BeTrue())
 		Expect(k8sClient.Get(ctx, client.ObjectKey{
 			Namespace: app.Namespace, Name: diskBackupName(app.Name),
 		}, &batchv1.CronJob{})).To(Succeed(), "the CronJob rides the projected credential")
@@ -1181,7 +1201,6 @@ var _ = Describe("Disk snapshot credential projection", func() {
 		// the next reconcile — the drift the run-time-only script could not fix.
 		seedSource("rotated")
 		Expect(reconciler.reconcileDiskBackup(ctx, app)).To(Succeed())
-		projected := &corev1.Secret{}
 		Expect(k8sClient.Get(ctx, client.ObjectKey{Namespace: app.Namespace, Name: store.S3Secret}, projected)).To(Succeed())
 		Expect(projected.Data).To(HaveKeyWithValue("AWS_ACCESS_KEY_ID", []byte("rotated")))
 	})

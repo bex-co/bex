@@ -475,8 +475,9 @@ deploy_operator >/dev/null
 check "operator steps run in order" \
   "$(grep -vE '^wl (--request-timeout|-n bex-system get deploy,ds)' "$steps" |
      sed -e 's/^wl apply -f deploy\/gitops\/base\/operator-apps-rbac.yaml$/rbac/' \
-         -e 's/^wl apply -f deploy\/gitops\/base\/operator-registry-rbac.yaml$/regrbac/' | tr '\n' ' ')" \
-  "prereqs build import deploy rbac regrbac regcreds staticcreds staticstore platform roll wait staticready "
+         -e 's/^wl apply -f deploy\/gitops\/base\/operator-registry-rbac.yaml$/regrbac/' \
+         -e 's/^wl apply -f deploy\/gitops\/base\/operator-backup-minter-rbac.yaml$/keyrbac/' | tr '\n' ' ')" \
+  "prereqs build import deploy rbac regrbac keyrbac regcreds staticcreds staticstore platform roll wait staticready "
 operator_make_deploy() { echo deploy >>"$steps"; return 1; }
 : >"$steps"
 set +e

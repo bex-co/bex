@@ -1577,6 +1577,8 @@ const deServices: Record<string, string> = {
     "Snapshot-Wiederherstellung fehlgeschlagen",
   "services.diskRestoreFailedBody":
     "Dein Service wird auf 0 Replikas gehalten, um die Disk vor unvollständigen Daten zu schützen. Wiederhole die Wiederherstellung unten oder lösche die Disk zur Wiederherstellung.",
+  "services.diskRestoreRefusedBody":
+    "Die Wiederherstellung wurde nicht gestartet, weil der Snapshot nicht geöffnet werden konnte. Dein Service und seine Disk sind unverändert. Versuche es unten erneut oder wähle einen anderen Snapshot.",
   "services.diskRestoreSucceededTitle":
     "Snapshot-Wiederherstellung abgeschlossen",
   "services.diskRestoreSucceededBody":
