@@ -390,7 +390,7 @@ if [ "$enforce_min" != "true" ]; then
   echo "FAIL: autoscaler enforce-node-group-min-size is '$enforce_min' (want true: bex-tenant-0's floor of eight is reached and kept by the autoscaler, not by a kubectl scale)" >&2
   fail=1
 fi
-tenant0_joining_remediation="$(yq -N 'select(.kind == "MachineHealthCheck" and .metadata.name == "bex-tenant-0-joining-ready-10m") | .spec.remediationTemplate.kind // "none"' "$OVERLAY")"
+tenant0_joining_remediation="$(overlay_one MachineHealthCheck bex-tenant-0-joining-ready-10m .spec.remediationTemplate.kind '"none"')"
 if [ "$tenant0_joining_remediation" != "none" ]; then
   echo "FAIL: bex-tenant-0-joining-ready-10m remediates through '$tenant0_joining_remediation' (want no remediationTemplate: CAPH skips a Machine whose server Hetzner refused, so nothing would retry it)" >&2
   fail=1
