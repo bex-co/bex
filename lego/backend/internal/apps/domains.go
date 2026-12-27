@@ -88,15 +88,15 @@ var (
 	_ customDomainUsageCounter = (*store.PGStore)(nil)
 )
 
-// domainResolver is the two lookups the traffic predicate needs, seamed so a
-// test can script DNS without a network.
-type domainResolver interface {
-	LookupCNAME(ctx context.Context, host string) (string, error)
-	LookupHost(ctx context.Context, host string) ([]string, error)
+type systemDomainTrafficChecker struct {
+	resolver domainResolver // nil ⇒ the system's resolver
 }
 
-type systemDomainTrafficChecker struct {
-	resolver domainResolver // nil ⇒ net.DefaultResolver
+func (c systemDomainTrafficChecker) dns() domainResolver {
+	if c.resolver != nil {
+		return c.resolver
+	}
+	return systemDomainResolver{Resolver: net.DefaultResolver}
 }
 
 // challengeDelegation is the check a DomainTrafficChecker adds for a wildcard
@@ -216,13 +216,9 @@ func classifyTrafficAddrs(hostAddrs, platformAddrs []string) (bool, string) {
 // DelegatesChallenge reports whether name's CNAME chain ends at target, which
 // the platform's wildcard record resolves directly.
 func (c systemDomainTrafficChecker) DelegatesChallenge(ctx context.Context, name, target string) bool {
-	resolver := c.resolver
-	if resolver == nil {
-		resolver = net.DefaultResolver
-	}
 	lookupCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	cname, err := resolver.LookupCNAME(lookupCtx, name)
+	cname, err := c.dns().LookupCNAME(lookupCtx, name)
 	return err == nil && target != "" && normalizeHostname(cname) == normalizeHostname(target)
 }
 
@@ -248,32 +244,35 @@ func (c systemDomainTrafficChecker) pointsAt(ctx context.Context, host, platform
 	if host == "" || platformHost == "" || host == platformHost {
 		return false, ""
 	}
-	resolver := c.resolver
-	if resolver == nil {
-		resolver = net.DefaultResolver
-	}
+	resolver := c.dns()
 	lookupCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	// (a) The CNAME chain reaches (or passes through) the platform host:
-	// LookupCNAME returns the chain's canonical end, so equality with the
-	// platform host proves a direct CNAME, and equality with the platform
-	// host's own canonical end proves the chain continued through it.
-	if cname, err := resolver.LookupCNAME(lookupCtx, host); err == nil {
-		cname = normalizeHostname(cname)
-		if cname == platformHost {
+	// (a) The CNAME chain passes through the platform host. LookupCNAME alone
+	// decides a host with no CNAME and one whose CNAME names the platform host;
+	// any other chain is read hop by hop.
+	cname, err := resolver.LookupCNAME(lookupCtx, host)
+	if err != nil {
+		return false, ""
+	}
+	cname = normalizeHostname(cname)
+	if cname == platformHost {
+		return true, ""
+	}
+	if cname != host {
+		chain, err := cnameChain(lookupCtx, resolver, host)
+		if err != nil {
+			return false, ""
+		}
+		if slices.Contains(chain, platformHost) {
 			return true, ""
 		}
-		if cname != "" && cname != host {
-			if platformCNAME, err := resolver.LookupCNAME(lookupCtx, platformHost); err == nil && normalizeHostname(platformCNAME) == cname {
-				return true, ""
-			}
-			// A CNAME to another service's platform host points at that
-			// service, though it reaches the same edge addresses. A name
-			// under someone's wildcard record resolves exactly so, at any
-			// depth, and must never verify for another service (w4/m326).
-			if _, platformZone, _ := strings.Cut(platformHost, "."); platformZone != "" && strings.HasSuffix(cname, "."+platformZone) {
-				return false, ""
-			}
+		// A chain through another service's platform host points at that
+		// service, though it reaches the same edge addresses. A name under
+		// someone's wildcard record resolves exactly so, at any depth, and
+		// must never verify for another service (w4/m326).
+		_, platformZone, _ := strings.Cut(platformHost, ".")
+		if platformZone != "" && slices.ContainsFunc(chain, func(hop string) bool { return strings.HasSuffix(hop, "."+platformZone) }) {
+			return false, ""
 		}
 	}
 	// (b) ALIAS/ANAME/flattening or a direct apex A: every address the host

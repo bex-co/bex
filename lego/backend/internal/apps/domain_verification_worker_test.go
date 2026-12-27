@@ -26,9 +26,10 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/core"
 )
 
-// fakeDomainResolver scripts the two lookups the traffic predicate runs. A
-// "*.<base>" key answers for every name under base that has no entry of its
-// own, as a DNS wildcard record does.
+// fakeDomainResolver scripts the lookups the traffic predicate runs. cnames
+// holds one record a name, so a longer chain is one entry a hop. A "*.<base>"
+// key answers for every name under base that has no entry of its own, as a DNS
+// wildcard record does.
 type fakeDomainResolver struct {
 	cnames map[string]string
 	addrs  map[string][]string
@@ -49,14 +50,28 @@ func zoneEntry[V any](m map[string]V, host string) (V, bool) {
 	return zero, false
 }
 
-func (f fakeDomainResolver) LookupCNAME(_ context.Context, host string) (string, error) {
+// LookupCNAME answers the end of the chain. Go's resolver may answer the
+// first hop instead, which TestTrafficPredicateOverDNS covers.
+func (f fakeDomainResolver) LookupCNAME(ctx context.Context, host string) (string, error) {
+	for range maxCNAMEHops {
+		cname, err := f.OwnCNAME(ctx, host)
+		if err != nil {
+			return "", err
+		}
+		if cname == "" {
+			break
+		}
+		host = strings.TrimSuffix(cname, ".")
+	}
+	return host, nil
+}
+
+func (f fakeDomainResolver) OwnCNAME(_ context.Context, name string) (string, error) {
 	if f.err != nil {
 		return "", f.err
 	}
-	if cname, ok := zoneEntry(f.cnames, host); ok {
-		return cname, nil
-	}
-	return host, nil
+	cname, _ := zoneEntry(f.cnames, name)
+	return cname, nil
 }
 
 func (f fakeDomainResolver) LookupHost(_ context.Context, host string) ([]string, error) {
@@ -94,7 +109,7 @@ func TestTrafficPredicate(t *testing.T) {
 			name: "multi-hop chain through the platform host",
 			host: "www.example.com",
 			resolver: fakeDomainResolver{cnames: map[string]string{
-				"www.example.com": "edge.onbex.co",
+				"www.example.com": "web.onbex.co",
 				"web.onbex.co":    "edge.onbex.co",
 			}},
 			want: true,
@@ -305,7 +320,7 @@ func TestCNAMEProofRefusesAddresses(t *testing.T) {
 	}{
 		{"direct CNAME", "api.example.com", fakeDomainResolver{cnames: map[string]string{"api.example.com": platform + "."}}, true, true},
 		{"chain through the platform host", "api.example.com", fakeDomainResolver{cnames: map[string]string{
-			"api.example.com": "edge.onbex.co", platform: "edge.onbex.co",
+			"api.example.com": platform, platform: "edge.onbex.co",
 		}}, true, true},
 		{"a * CNAME answering for the name", "x.example.com", fakeDomainResolver{cnames: map[string]string{"*.example.com": platform}}, true, true},
 		{"edge addresses", "api.example.com", fakeDomainResolver{addrs: map[string][]string{"api.example.com": edge, platform: edge}}, false, true},

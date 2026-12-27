@@ -238,7 +238,7 @@ func workspaceApp(name, appID, tenant string) *appv1alpha1.App {
 // twoWorkspaceDomains is web (srv-1, workspace tea-a) and theirs (srv-2,
 // theirsTenant) on one claim store, resolving through resolver with the real
 // traffic checker.
-func twoWorkspaceDomains(theirsTenant string, resolver fakeDomainResolver) (*Service, client.Client, *memoryDomainClaimStore) {
+func twoWorkspaceDomains(theirsTenant string, resolver domainResolver) (*Service, client.Client, *memoryDomainClaimStore) {
 	claims := newMemoryDomainClaimStore()
 	claims.workspaces["srv-1"], claims.workspaces["srv-2"] = "tea-a", theirsTenant
 	svc, cl := newService(claims, workspaceApp("web", "srv-1", "tea-a"), workspaceApp("theirs", "srv-2", theirsTenant))
