@@ -1,0 +1,513 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Tian Pan <puncsky@gmail.com>
+Date: Sun, 27 Dec 2026 03:40:00 -0800
+Subject: [PATCH 24/24] net/http/httputil: answer a backend that starts no answer
+ in time as Render's edge does
+
+Render's edge, Cloudflare, waits 6,000 s, Render's 100 minutes, for an
+app that has started no answer, then answers its own 524, "error code:
+524", with the 520's header and no field of Render's proxy, and closes
+the app's connection (bex w37/063, docs/render-artifacts/slow-uploads.md;
+a Free web service whose app never answers, over HTTP/1.1 with curl's
+and a browser's Accept and over HTTP/2, 2026-12-27). An app that answered
+at 5,990 s was passed on whole. bex's tenant edge waited as long as the
+app took, and with Traefik's forwardingTimeouts.responseHeaderTimeout set
+its ErrorHandler would answer the empty 502 of traefik-patches/0001.
+
+ReverseProxy now answers the error a Transport returns when its
+ResponseHeaderTimeout runs out, which errors.Is matches to
+httpcommon.ErrOriginTimeout and no other error does, with Cloudflare's
+524, as it answers a malformed interim with the 520: EdgeAnswer gains
+OriginTimeout, and the server writes that answer's own header in place
+of the handlers', with the request's ray, over HTTP/1.x and HTTP/2,
+keeping an HTTP/1.0 connection that asks for keep-alive as after the
+520. The transport starts the wait once the whole request has been
+written and stops it at the answer's header, so a long upload, an
+answer that has started and an upgraded connection keep no bound from
+it. A client that went away keeps the ErrorHandler's answer.
+---
+ src/net/http/edgerefusal.go                   |  21 +-
+ src/net/http/edgetimeout_internal_test.go     |  38 +++
+ src/net/http/http2.go                         |   9 +-
+ src/net/http/httputil/edgetimeout_test.go     | 217 ++++++++++++++++++
+ src/net/http/httputil/reverseproxy.go         |  28 ++-
+ .../http/internal/httpcommon/edgeanswer.go    |  20 ++
+ src/net/http/server.go                        |   8 +-
+ src/net/http/transport.go                     |   7 +-
+ 8 files changed, 324 insertions(+), 24 deletions(-)
+ create mode 100644 src/net/http/edgetimeout_internal_test.go
+ create mode 100644 src/net/http/httputil/edgetimeout_test.go
+
+diff --git a/src/net/http/edgerefusal.go b/src/net/http/edgerefusal.go
+index f64ee7ea..568d5a59 100644
+--- a/src/net/http/edgerefusal.go
++++ b/src/net/http/edgerefusal.go
+@@ -218,12 +218,17 @@ var (
+ 
+ // edgeOriginError replaces h, the header the handlers set for an answer
+ // the proxy gave in place of the backend's (httpcommon.EdgeAnswer), with
+-// Cloudflare's error 520's, and returns its code. Cloudflare answers it
+-// itself, so it carries no header Render's proxy or the app would set: no
+-// Rndr-Id, no X-Render-Origin-Server, no Cf-Cache-Status. It keeps the ray
+-// the handlers set, the request's, and mints one when there is none
+-// (bex w8-routine/513).
+-func edgeOriginError(h Header) int {
++// Cloudflare's error 520's, or with timeout its error 524's (bex
++// w37/063), and returns its code. Cloudflare answers it itself, so it
++// carries no header Render's proxy or the app would set: no Rndr-Id, no
++// X-Render-Origin-Server, no Cf-Cache-Status. It keeps the ray the
++// handlers set, the request's, and mints one when there is none (bex
++// w8-routine/513).
++func edgeOriginError(h Header, timeout bool) int {
++	code, body := httpcommon.EdgeOriginErrorCode, edgeOriginErrorBody
++	if timeout {
++		code, body = httpcommon.EdgeOriginTimeoutCode, httpcommon.EdgeOriginTimeoutBody
++	}
+ 	ray := h.Get("Cf-Ray")
+ 	if ray == "" {
+ 		ray = edgeRay()
+@@ -232,8 +237,8 @@ func edgeOriginError(h Header) int {
+ 	h.Set("Server", "cloudflare")
+ 	edgeCodedRefusal(h, "text/plain; charset=UTF-8")
+ 	h.Set("Cf-Ray", ray)
+-	h.Set("Content-Length", strconv.Itoa(len(edgeOriginErrorBody)))
+-	return httpcommon.EdgeOriginErrorCode
++	h.Set("Content-Length", strconv.Itoa(len(body)))
++	return code
+ }
+ 
+ // edgeCodedRefusal sets the headers Cloudflare's coded refusals carry, its
+diff --git a/src/net/http/edgetimeout_internal_test.go b/src/net/http/edgetimeout_internal_test.go
+new file mode 100644
+index 00000000..cbc097bd
+--- /dev/null
++++ b/src/net/http/edgetimeout_internal_test.go
+@@ -0,0 +1,38 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++package http
++
++import (
++	"context"
++	"errors"
++	"fmt"
++	"net/http/internal/httpcommon"
++	"testing"
++)
++
++// TestOriginTimeoutIsTheHeaderTimeoutAlone: the reverse proxy answers
++// Cloudflare's 524 for the error a Transport returns when its
++// ResponseHeaderTimeout runs out, wrapped or not, and for no other
++// timeout, while that error still reads as a deadline (bex w37/063).
++func TestOriginTimeoutIsTheHeaderTimeoutAlone(t *testing.T) {
++	for _, tt := range []struct {
++		err  error
++		want bool
++	}{
++		{errTimeout, true},
++		{fmt.Errorf("round trip: %w", errTimeout), true},
++		{&timeoutError{errTimeout.Error() + " (Client.Timeout exceeded while awaiting headers)"}, false},
++		{&timeoutError{errTimeout.Error()}, false},
++		{context.DeadlineExceeded, false},
++		{errRequestCanceled, false},
++	} {
++		if got := errors.Is(tt.err, httpcommon.ErrOriginTimeout); got != tt.want {
++			t.Errorf("errors.Is(%v, ErrOriginTimeout) = %v, want %v", tt.err, got, tt.want)
++		}
++	}
++	if !errors.Is(errTimeout, context.DeadlineExceeded) {
++		t.Error("the header timeout no longer reads as context.DeadlineExceeded")
++	}
++}
+diff --git a/src/net/http/http2.go b/src/net/http/http2.go
+index b444aa76..b80b5064 100644
+--- a/src/net/http/http2.go
++++ b/src/net/http/http2.go
+@@ -164,11 +164,12 @@ type http2ResponseWriter struct {
+ 	edge *httpcommon.EdgeAnswer
+ }
+ 
+-// WriteHeader writes Cloudflare's error 520 in place of the handlers'
+-// answer when the edge answers the request itself (httpcommon.EdgeAnswer).
++// WriteHeader writes Cloudflare's error 520 or 524 in place of the
++// handlers' answer when the edge answers the request itself
++// (httpcommon.EdgeAnswer).
+ func (w http2ResponseWriter) WriteHeader(code int) {
+-	if w.edge != nil && w.edge.OriginError {
+-		code = edgeOriginError(w.Header())
++	if w.edge != nil && (w.edge.OriginError || w.edge.OriginTimeout) {
++		code = edgeOriginError(w.Header(), w.edge.OriginTimeout)
+ 	}
+ 	w.ResponseWriter.WriteHeader(code)
+ }
+diff --git a/src/net/http/httputil/edgetimeout_test.go b/src/net/http/httputil/edgetimeout_test.go
+new file mode 100644
+index 00000000..f6daceb4
+--- /dev/null
++++ b/src/net/http/httputil/edgetimeout_test.go
+@@ -0,0 +1,217 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++package httputil
++
++import (
++	"bufio"
++	"io"
++	"log"
++	"net"
++	"net/http"
++	"net/http/httptest"
++	"net/url"
++	"strings"
++	"testing"
++	"time"
++)
++
++// The answer bex's tenant edge gives a backend that starts no answer within
++// its transport's ResponseHeaderTimeout, as Render's hosts answer one that
++// starts none within 100 minutes: Cloudflare's 524 (bex w37/063,
++// docs/render-artifacts/slow-uploads.md). The bound is on the start of an
++// answer alone, so an answer that has started keeps none.
++
++// edgeWait stands for production's 6,000 s, scaled down.
++const edgeWait = 300 * time.Millisecond
++
++// edgeTimeoutFrontend serves a proxy to backend whose transport waits
++// edgeWait for an answer to start, behind the handlers edgeInterimFrontend
++// puts in front of its proxy. With h2 the frontend speaks HTTP/2 over TLS.
++func edgeTimeoutFrontend(t *testing.T, backend string, h2 bool) *httptest.Server {
++	t.Helper()
++	u, err := url.Parse(backend)
++	if err != nil {
++		t.Fatal(err)
++	}
++	proxy := NewSingleHostReverseProxy(u)
++	transport := &http.Transport{ResponseHeaderTimeout: edgeWait}
++	t.Cleanup(transport.CloseIdleConnections)
++	proxy.Transport = transport
++	proxy.ErrorLog = log.New(io.Discard, "", 0)
++	frontend := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
++		r.Header.Set("Cf-Ray", "0123456789abcdef-FRA")
++		w.Header().Set("Rndr-Id", "1234abcd-5678-9abc")
++		proxy.ServeHTTP(edgeUpgradableWriter{&edgeHeaderWriter{ResponseWriter: w}}, r)
++	}))
++	if h2 {
++		frontend.EnableHTTP2 = true
++		frontend.StartTLS()
++	} else {
++		frontend.Start()
++	}
++	t.Cleanup(frontend.Close)
++	return frontend
++}
++
++// edgeUpgradableWriter lets the proxy hijack the connection for an
++// upgrade through an edgeHeaderWriter.
++type edgeUpgradableWriter struct{ *edgeHeaderWriter }
++
++func (w edgeUpgradableWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
++
++// TestReverseProxyAnswersOriginTimeout: a backend that reads the request
++// and never answers gets Cloudflare's 524 once the transport's wait runs
++// out, with Cloudflare's header alone, as the 520 has it: nothing the
++// handlers set before or after the proxy, but the request's ray.
++func TestReverseProxyAnswersOriginTimeout(t *testing.T) {
++	forEachProtocol(t, func(t *testing.T, h2 bool) {
++		start := time.Now()
++		res, body := edgeGet(t, edgeTimeoutFrontend(t, rawBackend(t, ""), h2))
++		if took := time.Since(start); took < edgeWait || took > edgeWait+2*time.Second {
++			t.Errorf("answered after %v, want the wait of %v", took, edgeWait)
++		}
++		if res.StatusCode != 524 || body != "error code: 524\n" {
++			t.Errorf("got %d %q, want 524 %q", res.StatusCode, body, "error code: 524\n")
++		}
++		if !h2 && res.Status != "524 <none>" {
++			t.Errorf("status line %q, want %q", res.Status, "524 <none>")
++		}
++		want := map[string]string{
++			"Cache-Control":   "private, max-age=0, no-store, no-cache, must-revalidate, post-check=0, pre-check=0",
++			"Cf-Ray":          "0123456789abcdef-FRA",
++			"Content-Length":  "16",
++			"Content-Type":    "text/plain; charset=UTF-8",
++			"Expires":         "Thu, 01 Jan 1970 00:00:01 GMT",
++			"Referrer-Policy": "same-origin",
++			"Server":          "cloudflare",
++			"X-Frame-Options": "SAMEORIGIN",
++		}
++		if !h2 {
++			want["Connection"] = "keep-alive"
++		}
++		for k, v := range want {
++			if got := res.Header.Values(k); len(got) != 1 || got[0] != v {
++				t.Errorf("%s = %q, want %q", k, got, v)
++			}
++		}
++		for k := range res.Header {
++			if _, ok := want[k]; !ok && k != "Date" {
++				t.Errorf("unexpected header %s: %q", k, res.Header.Values(k))
++			}
++		}
++	})
++}
++
++// TestReverseProxyPassesAnAnswerStartedInTime: an answer that starts within
++// the wait, however near its end, is passed on whole with the handlers'
++// header.
++func TestReverseProxyPassesAnAnswerStartedInTime(t *testing.T) {
++	forEachProtocol(t, func(t *testing.T, h2 bool) {
++		backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
++			time.Sleep(edgeWait * 2 / 3)
++			io.WriteString(w, strings.Repeat("late ", 1000))
++		}))
++		defer backend.Close()
++		res, body := edgeGet(t, edgeTimeoutFrontend(t, backend.URL, h2))
++		if res.StatusCode != http.StatusOK || body != strings.Repeat("late ", 1000) {
++			t.Errorf("got %d with %d bytes, want 200 with 5000", res.StatusCode, len(body))
++		}
++		if got := res.Header.Get("Rndr-Id"); got != "1234abcd-5678-9abc" {
++			t.Errorf("Rndr-Id = %q, want the handlers'", got)
++		}
++	})
++}
++
++// TestReverseProxyKeepsAStartedAnswer: an answer whose header has come, a
++// stream or a long download, is not cut however long it then takes or
++// stays silent.
++func TestReverseProxyKeepsAStartedAnswer(t *testing.T) {
++	forEachProtocol(t, func(t *testing.T, h2 bool) {
++		backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
++			w.Header().Set("Content-Type", "text/event-stream")
++			io.WriteString(w, "data: start\n\n")
++			w.(http.Flusher).Flush()
++			time.Sleep(3 * edgeWait)
++			io.WriteString(w, "data: end\n\n")
++		}))
++		defer backend.Close()
++		res, body := edgeGet(t, edgeTimeoutFrontend(t, backend.URL, h2))
++		if res.StatusCode != http.StatusOK || body != "data: start\n\ndata: end\n\n" {
++			t.Errorf("got %d %q, want 200 and the whole stream", res.StatusCode, body)
++		}
++	})
++}
++
++// TestReverseProxyWaitStartsOnceTheRequestIsSent: the wait starts once the
++// whole request has been written to the backend, so an upload that takes
++// longer than the wait, answered at once, is answered.
++func TestReverseProxyWaitStartsOnceTheRequestIsSent(t *testing.T) {
++	forEachProtocol(t, func(t *testing.T, h2 bool) {
++		backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
++			n, _ := io.Copy(io.Discard, r.Body)
++			io.WriteString(w, strings.Repeat("x", int(n)))
++		}))
++		defer backend.Close()
++		frontend := edgeTimeoutFrontend(t, backend.URL, h2)
++		pr, pw := io.Pipe()
++		go func() {
++			for range 3 {
++				pw.Write([]byte("chunk"))
++				time.Sleep(edgeWait)
++			}
++			pw.Close()
++		}()
++		req, _ := http.NewRequest("POST", frontend.URL, pr)
++		res, err := frontend.Client().Do(req)
++		if err != nil {
++			t.Fatalf("POST: %v", err)
++		}
++		defer res.Body.Close()
++		body, _ := io.ReadAll(res.Body)
++		if res.StatusCode != http.StatusOK || len(body) != 15 {
++			t.Errorf("got %d %q, want 200 and the 15 bytes sent", res.StatusCode, body)
++		}
++	})
++}
++
++// TestReverseProxyKeepsAnUpgradedConnection: a WebSocket whose backend
++// answered its 101 keeps no wait, however long it stays silent.
++func TestReverseProxyKeepsAnUpgradedConnection(t *testing.T) {
++	ln, err := net.Listen("tcp", "127.0.0.1:0")
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer ln.Close()
++	go func() {
++		c, err := ln.Accept()
++		if err != nil {
++			return
++		}
++		defer c.Close()
++		if _, err := http.ReadRequest(bufio.NewReader(c)); err != nil {
++			return
++		}
++		io.WriteString(c, "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n")
++		time.Sleep(3 * edgeWait)
++		io.WriteString(c, "hello after the wait")
++	}()
++	frontend := edgeTimeoutFrontend(t, "http://"+ln.Addr().String(), false)
++	conn, err := net.Dial("tcp", frontend.Listener.Addr().String())
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer conn.Close()
++	conn.SetDeadline(time.Now().Add(10 * time.Second))
++	io.WriteString(conn, "GET / HTTP/1.1\r\nHost: example.com\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n")
++	br := bufio.NewReader(conn)
++	res, err := http.ReadResponse(br, &http.Request{Method: "GET"})
++	if err != nil || res.StatusCode != http.StatusSwitchingProtocols {
++		t.Fatalf("upgrade: %v %v, want 101", res, err)
++	}
++	got, err := io.ReadAll(br)
++	if string(got) != "hello after the wait" {
++		t.Errorf("after the 101 read %q (%v), want the backend's bytes", got, err)
++	}
++}
+diff --git a/src/net/http/httputil/reverseproxy.go b/src/net/http/httputil/reverseproxy.go
+index 6b3d1df0..8ef3256c 100644
+--- a/src/net/http/httputil/reverseproxy.go
++++ b/src/net/http/httputil/reverseproxy.go
+@@ -571,7 +571,16 @@ func (p *ReverseProxy) ServeHTTP(rw http.ResponseWriter, req *http.Request) {
+ 		if err == nil {
+ 			res.Body.Close()
+ 		}
+-		answerOriginError(rw, req)
++		answerOriginError(rw, req, false)
++		return
++	}
++	// bex (w37/063): a backend that has started no answer when the
++	// transport's ResponseHeaderTimeout runs out gets Cloudflare's 524, as
++	// Render's hosts answer one that starts none within 100 minutes. The
++	// bound is the transport's, so an answer that has started, a stream or
++	// an upgraded connection, keeps none.
++	if err != nil && errors.Is(err, httpcommon.ErrOriginTimeout) && ctx.Err() == nil {
++		answerOriginError(rw, req, true)
+ 		return
+ 	}
+ 	if err != nil {
+@@ -662,22 +671,27 @@ func forbiddenInHTTP2(h textproto.MIMEHeader) bool {
+ }
+ 
+ // answerOriginError answers req as Render's hosts answer a backend whose
+-// answer Cloudflare cannot read: Cloudflare's error 520, with the request's
++// answer Cloudflare cannot read, Cloudflare's error 520, or with timeout
++// one that started no answer in time, its error 524, with the request's
+ // ray. The server writes that answer's own header in place of what the
+ // handlers between it and the proxy add (httpcommon.EdgeAnswer).
+-func answerOriginError(rw http.ResponseWriter, req *http.Request) {
++func answerOriginError(rw http.ResponseWriter, req *http.Request, timeout bool) {
++	code, body := httpcommon.EdgeOriginErrorCode, httpcommon.EdgeOriginErrorBody
++	if timeout {
++		code, body = httpcommon.EdgeOriginTimeoutCode, httpcommon.EdgeOriginTimeoutBody
++	}
+ 	if a, ok := req.Context().Value(httpcommon.EdgeAnswerKey{}).(*httpcommon.EdgeAnswer); ok {
+-		a.OriginError = true
++		a.OriginError, a.OriginTimeout = !timeout, timeout
+ 	}
+ 	h := rw.Header()
+ 	clear(h)
+ 	h.Set("Content-Type", "text/plain; charset=UTF-8")
+-	h.Set("Content-Length", strconv.Itoa(len(httpcommon.EdgeOriginErrorBody)))
++	h.Set("Content-Length", strconv.Itoa(len(body)))
+ 	if ray := req.Header.Get("Cf-Ray"); ray != "" {
+ 		h.Set("Cf-Ray", ray)
+ 	}
+-	rw.WriteHeader(httpcommon.EdgeOriginErrorCode)
+-	io.WriteString(rw, httpcommon.EdgeOriginErrorBody)
++	rw.WriteHeader(code)
++	io.WriteString(rw, body)
+ }
+ 
+ var inOurTests bool // whether we're in our own tests
+diff --git a/src/net/http/internal/httpcommon/edgeanswer.go b/src/net/http/internal/httpcommon/edgeanswer.go
+index 5524ed12..5b86d2d1 100644
+--- a/src/net/http/internal/httpcommon/edgeanswer.go
++++ b/src/net/http/internal/httpcommon/edgeanswer.go
+@@ -4,6 +4,8 @@
+ 
+ package httpcommon
+ 
++import "errors"
++
+ // EdgeAnswerKey is the context key of the *EdgeAnswer the server gives
+ // every request it serves (bex deploy/traefik, w8-routine/513).
+ type EdgeAnswerKey struct{}
+@@ -15,6 +17,12 @@ type EdgeAnswer struct {
+ 	// Render's hosts answer Cloudflare's 520. The server writes that
+ 	// answer's own header when the handlers write theirs.
+ 	OriginError bool
++	// OriginTimeout: the backend started no answer within the
++	// Transport's ResponseHeaderTimeout, and Render's hosts answer
++	// Cloudflare's 524 to one that starts none within 100 minutes. The
++	// server writes that answer's own header when the handlers write
++	// theirs (bex w37/063).
++	OriginTimeout bool
+ }
+ 
+ // EdgeOriginErrorCode and EdgeOriginErrorBody are Cloudflare's error 520:
+@@ -23,3 +31,15 @@ const (
+ 	EdgeOriginErrorCode = 520
+ 	EdgeOriginErrorBody = "error code: 520\n"
+ )
++
++// EdgeOriginTimeoutCode and EdgeOriginTimeoutBody are Cloudflare's error
++// 524: the answer it gives when Render's proxy has started no answer
++// within its Proxy Read Timeout, Render's 100 minutes (bex w37/063).
++const (
++	EdgeOriginTimeoutCode = 524
++	EdgeOriginTimeoutBody = "error code: 524\n"
++)
++
++// ErrOriginTimeout is matched, with errors.Is, by the error a Transport
++// returns when its ResponseHeaderTimeout runs out, and by no other.
++var ErrOriginTimeout = errors.New("httpcommon: the backend started no answer within ResponseHeaderTimeout")
+diff --git a/src/net/http/server.go b/src/net/http/server.go
+index c2bf1ed3..0db40032 100644
+--- a/src/net/http/server.go
++++ b/src/net/http/server.go
+@@ -1274,11 +1274,11 @@ func (w *response) WriteHeader(code int) {
+ 		return
+ 	}
+ 
+-	if w.edge.OriginError {
+-		code = edgeOriginError(w.handlerHeader)
++	if w.edge.OriginError || w.edge.OriginTimeout {
++		code = edgeOriginError(w.handlerHeader, w.edge.OriginTimeout)
+ 		// bex: Cloudflare keeps an HTTP/1.0 connection that asks for
+-		// keep-alive after its 520, as after its other own answers
+-		// (w8-routine/532).
++		// keep-alive after its 520 and its 524, as after its other own
++		// answers (w8-routine/532, w37/063).
+ 		w.handlerHeader.Set("Connection", "keep-alive")
+ 	}
+ 
+diff --git a/src/net/http/transport.go b/src/net/http/transport.go
+index 5a76b3c0..b8d21b1c 100644
+--- a/src/net/http/transport.go
++++ b/src/net/http/transport.go
+@@ -26,6 +26,7 @@ import (
+ 	"net/http/httptrace"
+ 	"net/http/internal"
+ 	"net/http/internal/ascii"
++	"net/http/internal/httpcommon"
+ 	"net/textproto"
+ 	"net/url"
+ 	"reflect"
+@@ -2953,7 +2954,11 @@ type timeoutError struct {
+ func (e *timeoutError) Error() string     { return e.err }
+ func (e *timeoutError) Timeout() bool     { return true }
+ func (e *timeoutError) Temporary() bool   { return true }
+-func (e *timeoutError) Is(err error) bool { return err == context.DeadlineExceeded }
++func (e *timeoutError) Is(err error) bool {
++	// bex: the reverse proxy answers a backend that starts no answer
++	// within ResponseHeaderTimeout with Cloudflare's 524 (w37/063).
++	return err == context.DeadlineExceeded || err == httpcommon.ErrOriginTimeout && error(e) == errTimeout
++}
+ 
+ var errTimeout error = &timeoutError{"net/http: timeout awaiting response headers"}
+ 
+-- 
+2.43.0
+

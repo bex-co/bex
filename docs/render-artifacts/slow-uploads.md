@@ -147,3 +147,39 @@ The fixture lived 80 minutes and answered `404` once deleted at 20:40:31Z.
 4. An edge roll ends bex's in-flight requests 10 s after the old pod's preStop minute, and the edge rolled five times on 2026-12-26 by 07:30Z.
 
 [w37/m1148](../../.pm/w37/blocked/m1148/README.md) builds items 1–3. [w37/m1149](../../.pm/w37/blocked/m1149/README.md) builds item 4.
+
+## The wait for an answer (w37/063)
+
+Measured on 2026-12-27 for [w37/063](../../.pm/w37/063.md), with a Free web service in the disposable Render test workspace (`qa-20261227-w37-063-answer-wait`, (disposable), Oregon, its ids left out), w37/001's image and Docker Command, and a script that records when each request arrived and when its connection ended. `GET /hang` reads the request and never answers. `GET /late` answers after the seconds it is given. `GET /stall` sends its header and a first chunk at once and then nothing. `GET /drip` sends a chunk every 60 s. Each request went out at 09:49:56Z on its own connection, with `GET /status` every 60 s on another, which also kept the instance awake. Clients waited at most 7,300 s.
+
+| Request | Render |
+| --- | --- |
+| `/hang` over HTTP/1.1, as curl sends it (`Accept: */*`) | `HTTP/1.1 524 <none>` 6,000.13 s after the request, then the connection closed |
+| `/hang` with a browser's `Accept` and `User-Agent` | the same `524`, 6,000.15 s after the request |
+| `/hang` over HTTP/2 (curl 8.5.0) | `HTTP/2 524`, the same fields in lower case and no `connection` |
+| `/late`, answered at 5,990 s | `200` with every byte at 5,990.20 s |
+| `/stall`: its header and 6 bytes at once, then silence | the header and 6 bytes at 0.16 s; then the connection ended (`close_notify`) at 6,000.17 s, the chunked body unfinished |
+| `/drip`: a chunk every 60 s | every chunk, past 6,000 s too |
+
+The app saw each `/hang` and `/stall` connection end at 6,000.0 s, as its edge gave up. The `524` reads, byte for byte but for the date and the ray:
+
+```
+HTTP/1.1 524 <none>
+Date: Sun, 27 Dec 2026 11:29:56 GMT
+Content-Type: text/plain; charset=UTF-8
+Content-Length: 16
+Connection: close
+Cache-Control: private, max-age=0, no-store, no-cache, must-revalidate, post-check=0, pre-check=0
+Expires: Thu, 01 Jan 1970 00:00:01 GMT
+Referrer-Policy: same-origin
+X-Frame-Options: SAMEORIGIN
+Server: cloudflare
+CF-RAY: a7076b0bcd2a6af7-SJC
+alt-svc: h3=":443"; ma=86400
+
+error code: 524
+```
+
+That is the `520`'s shape ([edge-headers.md § An app's interim answers](edge-headers.md#an-apps-interim-answers-w8-routine513)) with its code: no `rndr-id`, `x-render-origin-server` or `cf-cache-status`, the request's `Connection: close` echoed, and the fields in the same order over both protocols. A browser's `Accept` gets the same plain text, not an HTML page.
+
+So Render's edge, Cloudflare, waits 6,000 s at most between two reads from the origin, its Proxy Read Timeout, Render's 100 minutes. An app that has started no answer gets the `524`. An answer that has started and then sends nothing for 6,000 s ends with no more bytes. An answer that keeps sending is not cut, however long it lasts.

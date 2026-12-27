@@ -186,6 +186,15 @@
 # CF-RAY), and Cache-Control too unless Cloudflare's cache holds the copy.
 # Cloudflare's own answers keep their spelling (w8-routine/538).
 #
+# patches/0024-net-http-httputil-answer-a-backend-that-starts-no-answer-in-time-as-render-s-edge-does.patch
+# answers a backend that has started no answer when the transport's
+# ResponseHeaderTimeout runs out, which the tenant edge's default
+# ServersTransport sets to Render's 100 minutes, with Cloudflare's 524 and
+# its header alone, as Render's hosts answer it, in place of the empty 502
+# of traefik-patches/0001. The wait starts once the request has been
+# written and ends with the answer's header, so an answer that has started,
+# a stream and an upgraded connection keep no bound (w37/063).
+#
 # traefik-patches/ holds bex's patches to Traefik's own source, for an answer
 # Traefik's handlers write, not Go's server:
 #
