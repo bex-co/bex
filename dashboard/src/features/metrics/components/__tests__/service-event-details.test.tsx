@@ -394,6 +394,39 @@ describe("serviceEventDetails", () => {
       expect(screen.getByText("Timed out after 600 seconds.")).toBeVisible();
     });
 
+    it("names a rollout's non-zero exit, which reads no earlyExit as on Render (w37/058)", () => {
+      const event = makeEvent("deploy_ended", {
+        deployId: "dep-crash",
+        deployStatus: "failed",
+        reason: {
+          __typename: "BuildDeployEndReason",
+          buildFailed: null,
+          newBuild: null,
+          newDeploy: null,
+          canceledBy: null,
+          canceledWithApiKey: false,
+          failure: {
+            __typename: "FailureReason",
+            earlyExit: null,
+            evicted: false,
+            evictionReason: null,
+            nonZeroExit: 1,
+            timedOutSeconds: null,
+            oomKilled: null,
+          },
+        },
+      });
+      render(
+        <SelectedEventHost event={event} deployState={{ state: "idle" }} />,
+      );
+      expect(
+        screen.getByText(
+          "The instance's process exited with status 1 and was restarted.",
+        ),
+      ).toBeVisible();
+      expect(screen.queryByText(/expected to keep running/)).toBeNull();
+    });
+
     it("words a build-failed deploy's fallback by its build's exit, not an instance's (w6/396)", () => {
       const reason = (nonZeroExit: number | null, id: string) => ({
         __typename: "BuildDeployEndReason" as const,

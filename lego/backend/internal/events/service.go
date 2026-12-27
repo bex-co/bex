@@ -854,7 +854,7 @@ func memoryKilled(ev Event) bool {
 // for names who asked (w1/m762, resolved by resolveUsers), a
 // pre_deploy_failed deploy reports the pre-deploy step's structured cause
 // (w33/m751), and an update_failed rollout reports the operator's structured
-// cause. A rollout crash before the deadline is an early exit.
+// cause (failureFromEnd).
 func deployEndReason(r store.ServiceEventRow) *EndReason {
 	switch {
 	case r.Status == store.DeployBuildFailed:
@@ -947,30 +947,31 @@ func buildExitWords(exit *int32) string {
 }
 
 // failureFromEnd builds Render's failureReason object from a structured deploy
-// or pre-deploy end record. nonZeroExit is only ever a non-zero status, so on
-// a rollout (allowEarlyExit == true) a clean exit during startup reads as
-// earlyExit alone (w8/383), which Render's schema says a service besides a
-// cron job should never do. A pre-deploy command (allowEarlyExit == false) is
-// expected to exit, so it never sets earlyExit and returns nil when no failure
-// cause was recorded.
-func failureFromEnd(end store.DeployEnd, allowEarlyExit bool) *FailureReason {
+// or pre-deploy end record. nonZeroExit is only ever a non-zero status. A
+// rollout (rollout == true) reads as Render's does (read live 2026-12-26 and
+// 2026-12-27, w37/058): a start command that exited non-zero names its status
+// alone, one that exited 0 is earlyExit alone (w8/383), which Render's schema
+// says a service besides a cron job should never do, and a release killed for
+// memory is oomKilled with neither. A pre-deploy command (rollout == false) is
+// expected to exit, so it never sets earlyExit, keeps a memory kill's status
+// beside oomKilled, and returns nil when no failure cause was recorded.
+func failureFromEnd(end store.DeployEnd, rollout bool) *FailureReason {
 	if end.ExitCode == nil && !end.OOMKilled && end.TimedOutSeconds == 0 && end.EvictionReason == "" {
 		return nil
 	}
 	f := &FailureReason{Evicted: end.EvictionReason != "", EvictionReason: end.EvictionReason}
-	if end.ExitCode != nil && *end.ExitCode != 0 {
-		f.NonZeroExit = end.ExitCode
-	}
 	if end.OOMKilled {
 		f.OOMKilled = &OOMKilledInfo{}
+	}
+	if end.ExitCode != nil && *end.ExitCode != 0 && (!rollout || !end.OOMKilled) {
+		f.NonZeroExit = end.ExitCode
 	}
 	switch {
 	case end.TimedOutSeconds > 0:
 		seconds := int64(end.TimedOutSeconds)
 		f.TimedOutSeconds = &seconds
 	// An evicted instance did not exit: the kubelet stopped it (w10/m780).
-	// A pre-deploy command is expected to exit, so only rollouts set earlyExit.
-	case allowEarlyExit && !f.Evicted:
+	case rollout && !f.Evicted && f.NonZeroExit == nil && f.OOMKilled == nil:
 		early := true
 		f.EarlyExit = &early
 	}

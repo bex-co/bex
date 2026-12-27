@@ -1583,10 +1583,14 @@ func TestInitialDeployHookEventsSurfaceParity(t *testing.T) {
 // (nonZeroExit, oomKilled.memoryLimit resolved from the service's tier,
 // timedOutSeconds, newDeploy) for pre_deploy_ended and pre_deploy_failed
 // deploy_ended events, beside build_failed's buildFailed and failure (w6/396)
-// and legacy pre-0332 rows' empty reason.
+// and legacy pre-0332 rows' empty reason. An update_failed rollout reads as
+// Render's (read live, w37/058, docs/render-artifacts/service-events.md): a
+// start command that exited 1 names its status with no earlyExit, one that
+// exited 0 is earlyExit alone, and a release killed for memory is oomKilled
+// alone.
 func TestPreDeployEndedAndDeployEndedReasonsSurfaceParity(t *testing.T) {
 	baseAt := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
-	exit1, exit137 := int32(1), int32(137)
+	exit0, exit1, exit137 := int32(0), int32(1), int32(137)
 
 	app := eventsApp()
 	app.Spec.Tier = "standard" // 2Gi memory limit
@@ -1645,6 +1649,24 @@ func TestPreDeployEndedAndDeployEndedReasonsSurfaceParity(t *testing.T) {
 			DeployID: "dep-build000000000000000", Status: store.DeployBuildFailed,
 			End: store.DeployEnd{ExitCode: &exit1},
 		},
+		{
+			Key: "dep-crash:ended", At: baseAt.Add(-9 * time.Minute),
+			Source: store.EventSourceDeploy, Phase: store.EventPhaseEnded,
+			DeployID: "dep-crash", Status: store.DeployUpdateFailed,
+			End: store.DeployEnd{ExitCode: &exit1},
+		},
+		{
+			Key: "dep-clean:ended", At: baseAt.Add(-10 * time.Minute),
+			Source: store.EventSourceDeploy, Phase: store.EventPhaseEnded,
+			DeployID: "dep-clean", Status: store.DeployUpdateFailed,
+			End: store.DeployEnd{ExitCode: &exit0},
+		},
+		{
+			Key: "dep-memory:ended", At: baseAt.Add(-11 * time.Minute),
+			Source: store.EventSourceDeploy, Phase: store.EventPhaseEnded,
+			DeployID: "dep-memory", Status: store.DeployUpdateFailed,
+			End: store.DeployEnd{ExitCode: &exit137, OOMKilled: true},
+		},
 	}}
 	base := &core.Base{Client: fakeClient(app), Namespace: "default", Authz: &fakeChecker{allow: true}}
 	h, srv := serverWith(t, base, Deps{EventStore: fake})
@@ -1660,6 +1682,10 @@ func TestPreDeployEndedAndDeployEndedReasonsSurfaceParity(t *testing.T) {
 		`{"failure":{"evicted":false,"timedOutSeconds":1800}}`,
 		// The failed build's exit, in words beside its failure (w6/396).
 		`{"buildFailed":{"id":"Exited with status 1"},"failure":{"evicted":false,"nonZeroExit":1}}`,
+		// The rollouts (w37/058).
+		`{"failure":{"evicted":false,"nonZeroExit":1}}`,
+		`{"failure":{"earlyExit":true,"evicted":false}}`,
+		`{"failure":{"evicted":false,"oomKilled":{"memoryLimit":"2Gi"}}}`,
 	}
 
 	mustMarshal := func(v any) string {
@@ -1708,8 +1734,8 @@ func TestPreDeployEndedAndDeployEndedReasonsSurfaceParity(t *testing.T) {
 		if (wantFail == nil) != (gotFail == nil) {
 			t.Errorf("%s[%d] failure = %v, want %v", label, i, gotFail, wantFail)
 		} else if wantFail != nil {
-			if gotFail["earlyExit"] != nil {
-				t.Errorf("%s[%d] failure.earlyExit = %v, want nil", label, i, gotFail["earlyExit"])
+			if gotFail["earlyExit"] != wantFail["earlyExit"] {
+				t.Errorf("%s[%d] failure.earlyExit = %v, want %v", label, i, gotFail["earlyExit"], wantFail["earlyExit"])
 			}
 			if gotFail["nonZeroExit"] != wantFail["nonZeroExit"] || gotFail["timedOutSeconds"] != wantFail["timedOutSeconds"] {
 				t.Errorf("%s[%d] failure = %v, want %v", label, i, gotFail, wantFail)

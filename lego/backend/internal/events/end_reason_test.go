@@ -51,8 +51,10 @@ func TestDeployAndBuildEndedCarryRendersReason(t *testing.T) {
 		row  store.ServiceEventRow
 		want string
 	}{
+		// w37/058: Render's start command that exited 1 names its status and
+		// no earlyExit (read live 2026-12-26, docs/render-artifacts/service-events.md).
 		{"startup crash", ended(store.DeployUpdateFailed, "", store.DeployEnd{ExitCode: &exit}),
-			`{"failure":{"earlyExit":true,"evicted":false,"nonZeroExit":1}}`},
+			`{"failure":{"evicted":false,"nonZeroExit":1}}`},
 		{"deadline with a crash on record", ended(store.DeployUpdateFailed, "", store.DeployEnd{ExitCode: &exit, TimedOutSeconds: 900}),
 			`{"failure":{"evicted":false,"nonZeroExit":1,"timedOutSeconds":900}}`},
 		// w8/383: Render's nonZeroExit is only a non-zero status, so a start
@@ -61,8 +63,12 @@ func TestDeployAndBuildEndedCarryRendersReason(t *testing.T) {
 			`{"failure":{"earlyExit":true,"evicted":false}}`},
 		{"deadline with a clean exit on record", ended(store.DeployUpdateFailed, "", store.DeployEnd{ExitCode: &[]int32{0}[0], TimedOutSeconds: 900}),
 			`{"failure":{"evicted":false,"timedOutSeconds":900}}`},
+		// w37/058: Render's release killed for memory reads oomKilled with
+		// neither its 137 nor earlyExit (read live 2026-12-27).
 		{"oom", ended(store.DeployUpdateFailed, "", store.DeployEnd{ExitCode: &[]int32{137}[0], OOMKilled: true}),
-			`{"failure":{"earlyExit":true,"evicted":false,"nonZeroExit":137,"oomKilled":{"memoryLimit":""}}}`},
+			`{"failure":{"evicted":false,"oomKilled":{"memoryLimit":""}}}`},
+		{"deadline after a memory kill", ended(store.DeployUpdateFailed, "", store.DeployEnd{ExitCode: &[]int32{137}[0], OOMKilled: true, TimedOutSeconds: 900}),
+			`{"failure":{"evicted":false,"oomKilled":{"memoryLimit":""},"timedOutSeconds":900}}`},
 		// w10/m780: an instance evicted while the release rolled out did not
 		// exit, so the reason says it was evicted and why, and no earlyExit.
 		{"evicted", ended(store.DeployUpdateFailed, "", store.DeployEnd{EvictionReason: "Size of ephemeral filesystem exceeded the limit of 1GB."}),
