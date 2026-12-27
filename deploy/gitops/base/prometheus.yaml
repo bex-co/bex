@@ -580,10 +580,11 @@ spec:
               # and a scrape has read bex_edge_drained at 1, so what it served
               # in its drain is billed, and egressquery judges each pod on its
               # own (targetHealth), so neither a roll's new pods nor an old pod
-              # that drained fails the hour. The WebSocket meter keeps Ready
-              # pods only (w6/164): its health is the fleet's, and a draining
-              # pod's series ending inside the next hour would fail that hour's
-              # WebSocket egress window for every service.
+              # that drained fails the hour. The WebSocket meter's job keeps
+              # them too (w37/064): the build also waits for a scrape of the
+              # plugin's meter that read its drained file, which exports
+              # bex_websocket_meter_drained at 1, and its source is judged the
+              # same way.
               - job_name: traefik
                 scrape_interval: 15s # fine-grained so request-metric rates resolve quickly
                 kubernetes_sd_configs:
@@ -620,9 +621,9 @@ spec:
                 relabel_configs:
                   - source_labels:
                       - __meta_kubernetes_pod_label_app_kubernetes_io_name
-                      - __meta_kubernetes_pod_ready
+                      - __meta_kubernetes_pod_phase
                     action: keep
-                    regex: traefik;true
+                    regex: traefik;Running
                   - source_labels: [__meta_kubernetes_pod_ip]
                     target_label: __address__
                     replacement: ${1}:9101
@@ -630,9 +631,10 @@ spec:
                     target_label: pod
                 metric_relabel_configs:
                   # Keep only what the plugin's readers use; the operator's idle
-                  # check reads the request-arrival counter (w4/m164).
+                  # check reads the request-arrival counter (w4/m164), and the
+                  # drained gauge closes a draining pod's egress (w37/064).
                   - source_labels: [__name__]
-                    regex: bex_websocket_(egress_bytes_total|ingress_bytes_total|meter_healthy|meter_process_start_time_seconds)|bex_http_request_starts_total
+                    regex: bex_websocket_(egress_bytes_total|ingress_bytes_total|meter_healthy|meter_process_start_time_seconds|meter_drained)|bex_http_request_starts_total
                     action: keep
               # The edge plugin's room for held request bodies (w37/m1148):
               # what each edge pod holds against its room, read by the

@@ -295,6 +295,9 @@ func TestAnSNIRollOnPrometheus(t *testing.T) {
 		// An edge roll: the old pod's counter rises in its drain, after its
 		// SIGTERM, until its last request ends (w37/m1149).
 		{App("srv-one", []string{"r@kubernetes"}, true)[0], `router="r@kubernetes",code="200",entrypoint="websecure"`},
+		// The same roll's WebSocket meter: the old pod's counter rises until
+		// its upgraded connections close in the drain (w37/064).
+		{App("srv-one", []string{"r@kubernetes"}, true)[1], `app_id="srv-one"`},
 	} {
 		spec := source.spec
 		t.Run(string(spec.Source), func(t *testing.T) {
@@ -308,9 +311,15 @@ func TestAnSNIRollOnPrometheus(t *testing.T) {
 				pods   []rollPod
 				checks []check
 			}{
+				// The old pod counted 70,000 bytes in the hour, 69,000 of them
+				// from its first scrape in it to its last, and the new pod 2,480:
+				// the hour bills 71,480, never more than the 72,480 both
+				// counted, and each byte once. increase() would have billed the
+				// old pod about 70,458, extending its stopped counter past its
+				// last scrape (w37/064).
 				{"a clean roll bills the old pod until its drained exit and the new pod from zero",
 					[]rollPod{oldDrained, fresh, steadyPod("px-other", 0)},
-					[]check{{health, "1"}, {fmt.Sprintf("(%s) - %s", billed, counter("px-old")), "2480"}}},
+					[]check{{health, "1"}, {billed, "71480"}, {counter("px-old") + " > bool 70000", "1"}}},
 				{"a pod that started and drained inside the hour bills from zero",
 					[]rollPod{steadyPod("px-old", 1000), short},
 					[]check{{health, "1"}, {fmt.Sprintf("(%s) - %s", billed, counter("px-old")), "18000"}}},
@@ -370,7 +379,7 @@ func TestBillingReadsOnlyWhatTheScrapeJobsKeep(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, spec := range []Spec{Datastore("dpg-one", "postgres", true)[0], Datastore("kv-one", "key_value", true)[0], App("srv-one", []string{"r"}, true)[0]} {
+	for _, spec := range []Spec{Datastore("dpg-one", "postgres", true)[0], Datastore("kv-one", "key_value", true)[0], App("srv-one", []string{"r"}, true)[0], App("srv-one", []string{"r"}, true)[1]} {
 		job := regexp.MustCompile(`(?s)- job_name: ` + regexp.QuoteMeta(spec.Job) + `\n(.*?)\n\s*(?:#[^\n]*\n\s*)*- job_name:`).FindSubmatch(raw)
 		if job == nil {
 			t.Fatalf("there is no %s scrape job", spec.Job)

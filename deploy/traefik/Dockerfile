@@ -294,6 +294,13 @@
 # proxy asks the app for gzip where Go's transport would, so the transport
 # decodes nothing itself (w8-routine/540).
 #
+# traefik-patches/0012-metrics-hand-the-drain-to-a-plugin-s-meter-through-a-file.patch
+# writes the file BEX_EDGE_DRAINED_FILE names once the entrypoints but the
+# metrics one have drained, and keeps the metrics entrypoint until the
+# WebSocket egress plugin's meter, which serves its own listener, has been
+# scraped reading it too, so a draining edge pod's WebSocket egress is
+# counted where a scrape reads it (w37/064).
+#
 # Each patch comes out once Go or Traefik lets a server give these answers
 # itself.
 #
@@ -355,7 +362,7 @@ RUN for patch in /bex/traefik-patches/*.patch; do \
 RUN --mount=type=cache,target=/root/.cache/go-build \
     go vet ./pkg/proxy/... ./pkg/server/ ./pkg/server/router/tcp/ ./pkg/middlewares/compress/ ./pkg/observability/metrics/ \
     && go test ./pkg/proxy/... ./pkg/middlewares/compress/ ./pkg/observability/metrics/ \
-    && go test -run 'TestEntrypointWrappersGiveTheSocket|TestPeekConnGivesTheConnection|TestEntrypointReadGapTimeout|TestEntrypointUpgradedGraceTimeOut|TestStopLastServesMetricsThroughTheDrain|TestShutdown' ./pkg/server/ ./pkg/server/router/tcp/
+    && go test -run 'TestEntrypointWrappersGiveTheSocket|TestPeekConnGivesTheConnection|TestEntrypointReadGapTimeout|TestEntrypointUpgradedGraceTimeOut|TestStopLastServesMetricsThroughTheDrain|TestStopLastWaitsForAPluginMeter|TestShutdown' ./pkg/server/ ./pkg/server/router/tcp/
 ARG TARGETOS TARGETARCH
 RUN --mount=type=cache,target=/root/.cache/go-build . /bex/UPSTREAM \
     && date="$(TZ=UTC git log -1 --format=%cd --date=format-local:%Y-%m-%dT%H:%M:%SZ "$TRAEFIK_COMMIT")" \

@@ -23,6 +23,8 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -119,7 +121,7 @@ func TestDownstreamCountsClientReadsAsIngressOnly(t *testing.T) {
 }
 
 func TestMetricsExposeBothDirections(t *testing.T) {
-	body := metricsBody()
+	body := metricsBody(false)
 	for _, want := range []string{
 		"# TYPE bex_websocket_egress_bytes_total counter",
 		"# TYPE bex_websocket_ingress_bytes_total counter",
@@ -222,7 +224,7 @@ func TestRequestStartsArePerApp(t *testing.T) {
 	if a.Load() != beforeA+2 || b.Load() != beforeB {
 		t.Fatalf("starts a=%d b=%d, want a=%d b=%d", a.Load(), b.Load(), beforeA+2, beforeB)
 	}
-	body := metricsBody()
+	body := metricsBody(false)
 	for _, want := range []string{
 		"# TYPE bex_http_request_starts_total counter",
 		fmt.Sprintf("bex_http_request_starts_total{app_id=%q} %d\n", "srv-starts-a", a.Load()),
@@ -235,7 +237,7 @@ func TestRequestStartsArePerApp(t *testing.T) {
 }
 
 func TestMetricsExposeProcessStartForBoundaryResetDetection(t *testing.T) {
-	body := metricsBody()
+	body := metricsBody(false)
 	if !strings.Contains(body, "bex_websocket_meter_process_start_time_seconds ") {
 		t.Fatalf("metrics body missing process start: %s", body)
 	}
@@ -390,7 +392,7 @@ func TestAppCounterStartsAtZeroAndSurvivesMiddlewareRebuilds(t *testing.T) {
 	line := func(v uint64) string {
 		return fmt.Sprintf("bex_websocket_egress_bytes_total{app_id=%q} %d\n", appID, v)
 	}
-	if body := metricsBody(); !strings.Contains(body, line(start)) {
+	if body := metricsBody(false); !strings.Contains(body, line(start)) {
 		t.Fatalf("metrics body missing %q right after the middleware was built:\n%s", line(start), body)
 	}
 	first.counter.Add(4100)
@@ -398,7 +400,75 @@ func TestAppCounterStartsAtZeroAndSurvivesMiddlewareRebuilds(t *testing.T) {
 	if rebuilt.counter != first.counter {
 		t.Fatal("a rebuilt middleware counts into a new counter, so the App's series would restart")
 	}
-	if body := metricsBody(); !strings.Contains(body, line(start+4100)) || strings.Count(body, fmt.Sprintf("{app_id=%q}", appID)) != 3 {
+	if body := metricsBody(false); !strings.Contains(body, line(start+4100)) || strings.Count(body, fmt.Sprintf("{app_id=%q}", appID)) != 3 {
 		t.Fatalf("metrics body after a rebuild, want one egress series at %d:\n%s", start+4100, body)
 	}
+}
+
+// A draining edge pod's WebSocket bytes reach a reader only through a scrape
+// after bex's Traefik build has drained (traefik-patches/0012, w37/064): a
+// scrape reports bex_websocket_meter_drained 1 only once the build has
+// written the drained file since this process started, and only such a
+// scrape, once answered, writes the scraped file the build waits for before
+// it exits.
+func TestScrapeReportsTheDrainAndAnswersIt(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "drained")
+	scraped := path + drainedScrapedSuffix
+	defer func(file string) { processState.drainedFile = file }(processState.drainedFile)
+	scrape := func() string {
+		server, client := net.Pipe()
+		go serveMetricsConnection(server)
+		_ = client.SetDeadline(time.Now().Add(5 * time.Second))
+		if _, err := io.WriteString(client, "GET /metrics HTTP/1.1\r\nHost: test\r\n\r\n"); err != nil {
+			t.Fatal(err)
+		}
+		answer, err := io.ReadAll(client)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = client.Close()
+		return string(answer)
+	}
+	// answered waits a moment for the scraped file, which the meter writes
+	// just after it closed the scrape's connection.
+	answered := func() bool {
+		for range 20 {
+			if _, err := os.Stat(scraped); err == nil {
+				return true
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		return false
+	}
+	check := func(name, want string, wantAnswered bool) {
+		t.Helper()
+		if body := scrape(); !strings.Contains(body, "\nbex_websocket_meter_drained "+want+"\n") ||
+			!strings.Contains(body, "# TYPE bex_websocket_meter_drained gauge\n") {
+			t.Fatalf("%s: want bex_websocket_meter_drained %s:\n%s", name, want, body)
+		}
+		if got := answered(); got != wantAnswered {
+			t.Fatalf("%s: scraped file written %v, want %v", name, got, wantAnswered)
+		}
+	}
+
+	processState.drainedFile = ""
+	check("no drained file named", "0", false)
+
+	processState.drainedFile = path
+	check("Traefik serving", "0", false)
+
+	if err := os.WriteFile(path, []byte("1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	earlier := processState.started.Add(-time.Minute)
+	if err := os.Chtimes(path, earlier, earlier); err != nil {
+		t.Fatal(err)
+	}
+	check("a file an earlier container left", "0", false)
+
+	now := time.Now()
+	if err := os.Chtimes(path, now, now); err != nil {
+		t.Fatal(err)
+	}
+	check("Traefik drained", "1", true)
 }

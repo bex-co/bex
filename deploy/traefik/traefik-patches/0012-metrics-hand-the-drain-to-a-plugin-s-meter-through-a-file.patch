@@ -1,0 +1,337 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Tian Pan <puncsky@gmail.com>
+Date: Sun, 27 Dec 2026 15:40:00 -0800
+Subject: [PATCH 12/12] metrics: hand the drain to a plugin's meter through a file
+
+bex's WebSocket egress meter is a Traefik plugin that serves its
+counters on a listener of its own, outside Traefik's Prometheus
+registry, and cannot see the drain. A draining Traefik exited once a
+scrape of its metrics entrypoint had read bex_edge_drained
+(traefik-patches/0010), whether or not the plugin's listener had been
+scraped since the last upgraded connection closed. So nothing told a
+reader that a draining edge pod's WebSocket counters were final, and the
+hour an edge roll falls in could not bill WebSocket egress (bex
+w37/064).
+
+When BEX_EDGE_DRAINED_FILE names a file, Traefik writes it once every
+entrypoint but the metrics one has shut down, when no connection a
+router served is open any more. It keeps the metrics entrypoint until a
+scrape of it has read bex_edge_drained and a scrape of the plugin's
+meter has read the file, which the meter marks by writing the file's
+name with ".scraped" added, in either order, or until the same 30
+seconds have passed. It removes both files at start, since a restarted
+container finds the pod's volume as the last one left it. With no file
+named, Stop waits as before.
+---
+ pkg/observability/metrics/prometheus.go       |   3 +
+ .../metrics/prometheus_drained_file.go        |  69 ++++++++++++
+ .../metrics/prometheus_drained_file_test.go   |  65 +++++++++++
+ .../server_entrypoint_drainedfile_test.go     | 101 ++++++++++++++++++
+ pkg/server/server_entrypoint_tcp.go           |  16 ++-
+ 5 files changed, 250 insertions(+), 4 deletions(-)
+ create mode 100644 pkg/observability/metrics/prometheus_drained_file.go
+ create mode 100644 pkg/observability/metrics/prometheus_drained_file_test.go
+ create mode 100644 pkg/server/server_entrypoint_drainedfile_test.go
+
+diff --git a/pkg/observability/metrics/prometheus.go b/pkg/observability/metrics/prometheus.go
+index 62ef7e4..cd6272b 100644
+--- a/pkg/observability/metrics/prometheus.go
++++ b/pkg/observability/metrics/prometheus.go
+@@ -101,6 +101,9 @@ func RegisterPrometheus(ctx context.Context, config *otypes.Prometheus) Registry
+ 			log.Ctx(ctx).Warn().Msg("bex_edge_drained is already registered")
+ 		}
+ 	}
++	// bex: and the drained file a plugin's meter reads, which an earlier
++	// container may have left (prometheus_drained_file.go, w37/064).
++	ClearDrainedFile()
+ 
+ 	if !registerPromState(ctx) {
+ 		return nil
+diff --git a/pkg/observability/metrics/prometheus_drained_file.go b/pkg/observability/metrics/prometheus_drained_file.go
+new file mode 100644
+index 0000000..74b9146
+--- /dev/null
++++ b/pkg/observability/metrics/prometheus_drained_file.go
+@@ -0,0 +1,69 @@
++package metrics
++
++import (
++	"context"
++	"os"
++	"time"
++
++	"github.com/rs/zerolog/log"
++)
++
++// bex: a plugin's meter serves its own metrics on a listener of its own,
++// outside this registry, and cannot see the drain, so the drain is handed
++// to it through a file (w37/064). DrainedFileEnv names the file
++// MarkDrainedFile writes once every entrypoint but the metrics one has shut
++// down, so no connection a router served is open any more. A scrape of the
++// meter that read the file writes the same path with DrainedFileScrapedSuffix
++// added, and Traefik serves until then, as it does for its own scrape.
++const (
++	DrainedFileEnv           = "BEX_EDGE_DRAINED_FILE"
++	DrainedFileScrapedSuffix = ".scraped"
++)
++
++// drainedFilePoll is how often MarkDrainedFile looks for the scraped file.
++var drainedFilePoll = 100 * time.Millisecond
++
++// ClearDrainedFile removes the files a container before this one left in
++// the pod's volume, so that neither a meter nor the drain reads them.
++func ClearDrainedFile() {
++	if path := os.Getenv(DrainedFileEnv); path != "" {
++		_ = os.Remove(path)
++		_ = os.Remove(path + DrainedFileScrapedSuffix)
++	}
++}
++
++// MarkDrainedFile writes the file DrainedFileEnv names. The channel it
++// returns closes once a meter's scrape that read it has written the scraped
++// file, and at once when no file is named or the file cannot be written.
++// It stops looking when ctx ends.
++func MarkDrainedFile(ctx context.Context) <-chan struct{} {
++	done := make(chan struct{})
++	path := os.Getenv(DrainedFileEnv)
++	if path == "" {
++		close(done)
++		return done
++	}
++	scraped := path + DrainedFileScrapedSuffix
++	_ = os.Remove(scraped)
++	if err := os.WriteFile(path, []byte("1\n"), 0o644); err != nil {
++		log.Warn().Err(err).Msgf("Cannot write %s, so no plugin meter learns of the drain", path)
++		close(done)
++		return done
++	}
++	go func() {
++		defer close(done)
++		ticker := time.NewTicker(drainedFilePoll)
++		defer ticker.Stop()
++		for {
++			if _, err := os.Stat(scraped); err == nil {
++				return
++			}
++			select {
++			case <-ctx.Done():
++				return
++			case <-ticker.C:
++			}
++		}
++	}()
++	return done
++}
+diff --git a/pkg/observability/metrics/prometheus_drained_file_test.go b/pkg/observability/metrics/prometheus_drained_file_test.go
+new file mode 100644
+index 0000000..bb10d54
+--- /dev/null
++++ b/pkg/observability/metrics/prometheus_drained_file_test.go
+@@ -0,0 +1,65 @@
++package metrics
++
++import (
++	"context"
++	"os"
++	"path/filepath"
++	"testing"
++	"time"
++
++	"github.com/stretchr/testify/assert"
++	"github.com/stretchr/testify/require"
++)
++
++// bex: MarkDrainedFile writes the drained file over what an earlier drain
++// left, and its channel closes only once a meter has written the scraped
++// file, or its context ends; with no file named it is closed at once, and
++// ClearDrainedFile removes both files (w37/064).
++func TestMarkDrainedFile(t *testing.T) {
++	closed := func(ch <-chan struct{}, within time.Duration) bool {
++		timer := time.NewTimer(within)
++		defer timer.Stop()
++		select {
++		case <-ch:
++			return true
++		default:
++		}
++		select {
++		case <-ch:
++			return true
++		case <-timer.C:
++			return false
++		}
++	}
++
++	t.Setenv(DrainedFileEnv, "")
++	assert.True(t, closed(MarkDrainedFile(t.Context()), 0), "no file named")
++
++	path := filepath.Join(t.TempDir(), "drained")
++	scraped := path + DrainedFileScrapedSuffix
++	t.Setenv(DrainedFileEnv, path)
++	require.NoError(t, os.WriteFile(scraped, nil, 0o600)) // a container before this one's
++
++	done := MarkDrainedFile(t.Context())
++	content, err := os.ReadFile(path)
++	require.NoError(t, err)
++	assert.Equal(t, "1\n", string(content))
++	assert.NoFileExists(t, scraped, "the scraped file of an earlier drain is removed")
++	assert.False(t, closed(done, 300*time.Millisecond), "no meter has read the drain")
++	require.NoError(t, os.WriteFile(scraped, nil, 0o600))
++	assert.True(t, closed(done, time.Second), "a meter read the drain")
++
++	ctx, cancel := context.WithCancel(t.Context())
++	done = MarkDrainedFile(ctx)
++	assert.NoFileExists(t, scraped)
++	cancel()
++	assert.True(t, closed(done, time.Second), "the wait ended")
++
++	require.NoError(t, os.WriteFile(scraped, nil, 0o600))
++	ClearDrainedFile()
++	assert.NoFileExists(t, path)
++	assert.NoFileExists(t, scraped)
++
++	t.Setenv(DrainedFileEnv, filepath.Join(t.TempDir(), "missing", "drained"))
++	assert.True(t, closed(MarkDrainedFile(t.Context()), 0), "a file that cannot be written")
++}
+diff --git a/pkg/server/server_entrypoint_drainedfile_test.go b/pkg/server/server_entrypoint_drainedfile_test.go
+new file mode 100644
+index 0000000..d68be00
+--- /dev/null
++++ b/pkg/server/server_entrypoint_drainedfile_test.go
+@@ -0,0 +1,101 @@
++package server
++
++import (
++	"bufio"
++	"net"
++	"net/http"
++	"os"
++	"path/filepath"
++	"testing"
++	"time"
++
++	"github.com/stretchr/testify/assert"
++	"github.com/stretchr/testify/require"
++	"github.com/traefik/traefik/v3/pkg/config/static"
++	"github.com/traefik/traefik/v3/pkg/observability/metrics"
++	tcprouter "github.com/traefik/traefik/v3/pkg/server/router/tcp"
++)
++
++// bex: with a drained file named, Stop writes it once the other
++// entrypoints have drained, and keeps the metrics entrypoint until a scrape
++// of it has read bex_edge_drained and a plugin's meter has written the
++// scraped file, in either order, or drainedScrapeWait has passed (w37/064).
++func TestStopLastWaitsForAPluginMeter(t *testing.T) {
++	defer func(wait time.Duration) { drainedScrapeWait = wait }(drainedScrapeWait)
++	drainedScrapeWait = 3 * time.Second
++	path := filepath.Join(t.TempDir(), "drained")
++	t.Setenv(metrics.DrainedFileEnv, path)
++
++	newEntryPoint := func(handler http.Handler) *TCPEntryPoint {
++		epConfig := &static.EntryPointsTransport{}
++		epConfig.SetDefaults()
++		ep, err := NewTCPEntryPoint(t.Context(), "", &static.EntryPoint{
++			Address:          "127.0.0.1:0",
++			Transport:        epConfig,
++			ForwardedHeaders: &static.ForwardedHeaders{},
++			HTTP2:            &static.HTTP2Config{},
++		}, nil, nil)
++		require.NoError(t, err)
++		router, err := tcprouter.NewRouter(nil)
++		require.NoError(t, err)
++		router.SetHTTPHandler(handler)
++		ep.SwitchRouter(router)
++		go ep.Start(t.Context())
++		return ep
++	}
++	scrape := func(ep *TCPEntryPoint) {
++		conn, err := net.DialTimeout("tcp", ep.listener.Addr().String(), time.Second)
++		require.NoError(t, err)
++		defer conn.Close()
++		_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
++		_, err = conn.Write([]byte("GET /metrics HTTP/1.1\r\nHost: test\r\n\r\n"))
++		require.NoError(t, err)
++		resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
++		require.NoError(t, err)
++		assert.Equal(t, http.StatusOK, resp.StatusCode)
++	}
++	pending := func(stopped <-chan time.Duration, what string) {
++		select {
++		case <-stopped:
++			t.Fatalf("Stop ended before %s", what)
++		case <-time.After(500 * time.Millisecond):
++		}
++	}
++
++	for _, meter := range []bool{true, false} {
++		name := "a plugin's meter reads the drain"
++		if !meter {
++			name = "no plugin's meter reads it"
++		}
++		t.Run(name, func(t *testing.T) {
++			web := newEntryPoint(http.NotFoundHandler())
++			metricsEP := newEntryPoint(metrics.PrometheusHandler())
++			eps := TCPEntryPoints{"web": web, "metrics": metricsEP}
++			eps.StopLast("metrics")
++
++			start := time.Now()
++			stopped := make(chan time.Duration, 1)
++			go func() {
++				eps.Stop()
++				stopped <- time.Since(start)
++			}()
++			require.Eventually(t, func() bool {
++				_, err := os.Stat(path)
++				return err == nil
++			}, 2*time.Second, 10*time.Millisecond, "the drained file is written once web has drained")
++
++			if meter {
++				require.NoError(t, os.WriteFile(path+metrics.DrainedFileScrapedSuffix, nil, 0o600))
++				pending(stopped, "a scrape read bex_edge_drained")
++				scrape(metricsEP)
++				assert.Less(t, <-stopped, 2*time.Second, "both scrapes end the wait")
++				return
++			}
++			scrape(metricsEP)
++			pending(stopped, "a plugin's meter read the drain")
++			took := <-stopped
++			assert.Greater(t, took, drainedScrapeWait, "with no meter, the metrics entrypoint waits drainedScrapeWait")
++			assert.Less(t, took, drainedScrapeWait+2*time.Second)
++		})
++	}
++}
+diff --git a/pkg/server/server_entrypoint_tcp.go b/pkg/server/server_entrypoint_tcp.go
+index 27c3f04..2ce6131 100644
+--- a/pkg/server/server_entrypoint_tcp.go
++++ b/pkg/server/server_entrypoint_tcp.go
+@@ -150,7 +150,8 @@ func (eps TCPEntryPoints) Start() {
+ var drainedScrapeWait = 30 * time.Second
+ 
+ // StopLast has Stop shut the named entrypoints down only once every other
+-// one has drained and a scrape has read bex_edge_drained at 1, or
++// one has drained and a scrape has read bex_edge_drained at 1, and a
++// plugin's meter has read the drained file when one is named (w37/064), or
+ // drainedScrapeWait has passed (bex, w37/m1149). It names the entrypoint
+ // that serves the Prometheus metrics, so a draining Traefik's counters
+ // stay scraped until they are final.
+@@ -185,10 +186,17 @@ func (eps TCPEntryPoints) Stop() {
+ 	shutdown(false)
+ 	for _, ep := range eps {
+ 		if ep.stopLast {
+-			select {
+-			case <-metrics.MarkDrained():
+-			case <-time.After(drainedScrapeWait):
++			// bex: a scrape of the metrics entrypoint, and one of a plugin's
++			// meter when a drained file is named, read the final counters
++			// within drainedScrapeWait in all (w37/064).
++			ctx, cancel := context.WithTimeout(context.Background(), drainedScrapeWait)
++			for _, scraped := range []<-chan struct{}{metrics.MarkDrained(), metrics.MarkDrainedFile(ctx)} {
++				select {
++				case <-scraped:
++				case <-ctx.Done():
++				}
+ 			}
++			cancel()
+ 			shutdown(true)
+ 			return
+ 		}

@@ -4,9 +4,8 @@
 # every native SSH session 10 s into the roll, a pod grace below it lets the
 # kubelet do the same at the grace, required anti-affinity holds a new pod for
 # the hour, a node left without an edge pod drops new connections (w38/002), an hour's drain on the Recreate edge is an hour with
-# no edge, a draining pod Prometheus does not scrape bills nothing it served,
-# and one the WebSocket meter's job scrapes fails the next hour's egress
-# windows (w37/m1149).
+# no edge, and a draining pod Prometheus does not scrape, or whose WebSocket
+# meter learns of no drain, bills nothing it served (w37/m1149, w37/064).
 #
 # Method: synthetic rendered Traefik Deployments (the shape helm template
 # gives) and a copy of the real Prometheus Application, one mutated fact per
@@ -40,6 +39,9 @@ spec:
       terminationGracePeriodSeconds: $grace
       containers:
         - name: traefik
+          env:
+            - name: BEX_EDGE_DRAINED_FILE
+              value: /tmp/bex-edge-drained
           args:
             - "--entryPoints.ssh.address=:2222/tcp"
 YAML
@@ -164,17 +166,21 @@ dir="$(fixture grace-without-scrape-wait)"
 spread "$dir/prod.yaml" '.spec.template.spec.terminationGracePeriodSeconds = 3690'
 expect "a pod grace that leaves out the metrics entrypoint's last scrape fails" "$dir" 1 "terminationGracePeriodSeconds is '3690'"
 
-running='["__meta_kubernetes_pod_label_app_kubernetes_io_name", "__meta_kubernetes_pod_phase"]'
 ready='["__meta_kubernetes_pod_label_app_kubernetes_io_name", "__meta_kubernetes_pod_ready"]'
-for job in traefik traefik-request-hold; do
+for job in traefik traefik-websocket-meter traefik-request-hold; do
   dir="$(fixture "scrape-ready-only-$job")"
   scrape_keep "$dir" "$job" "$ready" 'traefik;true'
-  expect "Prometheus job $job dropping a draining pod fails" "$dir" 1 "want every Running traefik pod"
+  expect "Prometheus job $job dropping a draining pod fails" "$dir" 1 "Prometheus job $job keeps"
 done
-dir="$(fixture scrape-draining-traefik-websocket-meter)"
-scrape_keep "$dir" traefik-websocket-meter "$running" 'traefik;Running'
-expect "Prometheus job traefik-websocket-meter scraping a draining pod fails" "$dir" 1 \
-  "Prometheus job traefik-websocket-meter keeps '{\"src\":[\"__meta_kubernetes_pod_label_app_kubernetes_io_name\",\"__meta_kubernetes_pod_phase\"],\"regex\":\"traefik;Running\"}'"
+
+for release in base prod; do
+  dir="$(fixture "no-drained-file-$release")"
+  yq -i 'del(.spec.template.spec.containers[0].env)' "$dir/$release.yaml"
+  expect "the $release release naming no drained file fails" "$dir" 1 "the $release Traefik release names BEX_EDGE_DRAINED_FILE ''"
+done
+dir="$(fixture drained-file-off-the-volume)"
+yq -i '.spec.template.spec.containers[0].env[0].value = "/data/bex-edge-drained"' "$dir/prod.yaml"
+expect "a drained file off /tmp fails" "$dir" 1 "names BEX_EDGE_DRAINED_FILE '/data/bex-edge-drained'"
 
 if [ "$fails" -ne 0 ]; then
   echo "$fails case(s) failed" >&2

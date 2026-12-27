@@ -112,6 +112,10 @@ func App(appID string, routers []string, direct bool) []Spec {
 				Source: WebSocket, Counter: "bex_websocket_egress_bytes_total", Matchers: fmt.Sprintf(`app_id=%q`, appID),
 				Job: "traefik-websocket-meter", HealthMetric: "bex_websocket_meter_healthy",
 				ProcessMetric: "bex_websocket_meter_process_start_time_seconds", NewSeriesFromZero: true,
+				// Judged pod by pod too (w37/064): the plugin's meter reads
+				// the drained file bex's Traefik build writes, and the build
+				// serves until such a scrape (traefik-patches/0012).
+				DrainedMetric: `bex_websocket_meter_drained{job="traefik-websocket-meter"}`,
 			})
 		}
 	}
@@ -327,8 +331,14 @@ func newTargetTerms(spec Spec, seconds, expected int64) targetTerms {
 			per("min", "min_over_time", up, seconds), samples, expected, healthSamples),
 		covered: fmt.Sprintf(`(%s >= on(instance, pod) ((%s - %s) * 8 / 150))`, samples, last, start),
 		alive:   fmt.Sprintf(`(%s == 1)`, per("max", "last_over_time", up, newSeriesGuard)),
-		drained: fmt.Sprintf(`(%s == 1)`, per("max", "last_over_time", spec.DrainedMetric, seconds)),
+		drained: drainedTargets(spec, seconds),
 	}
+}
+
+// drainedTargets keeps the targets whose last scrape in the `seconds` read
+// the source's drained gauge at 1.
+func drainedTargets(spec Spec, seconds int64) string {
+	return fmt.Sprintf(`(max by (instance, pod) (last_over_time(%s[%ds])) == 1)`, spec.DrainedMetric, seconds)
 }
 
 // good keeps every target that passes.
@@ -374,13 +384,33 @@ const newSeriesGuard = 30
 // series such a process holds started from zero after the window began. That
 // is how a pod a roll starts inside the hour bills what it served before its
 // first scrape.
+//
+// A series of a target that drained (its last scrape in the window read the
+// drained gauge at 1) and is not new bills what it counted from its first
+// sample in the window to its last, its highest less its lowest, as the
+// health gate has already refused a reset (w37/064). Its counter stopped
+// before that last scrape, and increase() would extend it past it, by half a
+// scrape interval at its average rate, with bytes nothing sent. What it
+// counted before its first sample in the window is the hour before's, whose
+// increase() reached that hour's end.
 func Billed(spec Spec, seconds int64) string {
 	if !spec.NewSeriesFromZero {
 		return Increase(spec, seconds)
 	}
-	// `or` keeps every new series and adds increase() for the label sets it
-	// does not already hold.
-	return fmt.Sprintf(`(sum(%s or increase(%s{%s}[%ds])) or vector(0))`, newSeries(spec, seconds), spec.Counter, spec.Matchers, seconds)
+	counted := newSeries(spec, seconds)
+	if spec.DrainedMetric != "" {
+		counted += " or " + drainedSeries(spec, seconds)
+	}
+	// `or` keeps every new series, then every drained one, and adds
+	// increase() for the label sets they do not already hold.
+	return fmt.Sprintf(`(sum(%s or increase(%s{%s}[%ds])) or vector(0))`, counted, spec.Counter, spec.Matchers, seconds)
+}
+
+// drainedSeries is what each series of a target that drained counted inside
+// the window: its last value less its first.
+func drainedSeries(spec Spec, seconds int64) string {
+	return fmt.Sprintf(`((max_over_time(%[1]s[%[2]ds]) - min_over_time(%[1]s[%[2]ds])) and on(instance, pod) %[3]s)`,
+		spec.series(), seconds, drainedTargets(spec, seconds))
 }
 
 // newSeries selects, at its last value, every series Billed counts from zero.

@@ -27,14 +27,14 @@
 #      default grace on every entrypoint: Recreate starts the new pod only
 #      after the old one exits, so an hour's drain there is an hour with no
 #      edge.
-#   5. Prometheus scrapes a draining Traefik pod for the traefik and
-#      traefik-request-hold jobs until it exits (w37/m1149): bex's Traefik
-#      build keeps its metrics entrypoint open until the HTTP entrypoints have
-#      drained and a scrape has read bex_edge_drained (traefik-patches/0010),
-#      so what it served in its drain is billed and egressquery judges the pod
-#      on its own. The WebSocket meter keeps Ready pods only: its health is the
-#      fleet's, and a draining pod's series ending inside the next hour would
-#      fail that hour's WebSocket egress window for every service.
+#   5. Prometheus scrapes a draining Traefik pod for the traefik,
+#      traefik-websocket-meter and traefik-request-hold jobs until it exits
+#      (w37/m1149, w37/064): bex's Traefik build keeps its metrics entrypoint
+#      open until the HTTP entrypoints have drained and a scrape has read
+#      bex_edge_drained (traefik-patches/0010), and a scrape of the WebSocket
+#      meter has read the drained file BEX_EDGE_DRAINED_FILE names, which both
+#      releases set (traefik-patches/0012), so what it served in its drain is
+#      billed and egressquery judges the pod on its own.
 #   6. The pod grace covers the preStop pause, the longest drain of any
 #      entrypoint, the metrics entrypoint's wait for its last scrape and
 #      Traefik's own close (w37/m1149).
@@ -144,16 +144,24 @@ keep() {
     .relabel_configs[] | select(.action == \"keep\") | {\"src\": .source_labels, \"regex\": .regex}" "$PROMETHEUS_APP"
 }
 running='{"src":["__meta_kubernetes_pod_label_app_kubernetes_io_name","__meta_kubernetes_pod_phase"],"regex":"traefik;Running"}'
-ready='{"src":["__meta_kubernetes_pod_label_app_kubernetes_io_name","__meta_kubernetes_pod_ready"],"regex":"traefik;true"}'
-for job in traefik traefik-request-hold; do
+for job in traefik traefik-websocket-meter traefik-request-hold; do
   if [ "$(keep "$job")" != "$running" ]; then
-    echo "FAIL: Prometheus job $job keeps '$(keep "$job")', want every Running traefik pod, a draining one included (source_labels [__meta_kubernetes_pod_label_app_kubernetes_io_name, __meta_kubernetes_pod_phase], regex traefik;Running): what a draining edge pod serves, and holds, is otherwise never read, and its answers are never billed (w37/m1149)" >&2
+    echo "FAIL: Prometheus job $job keeps '$(keep "$job")', want every Running traefik pod, a draining one included (source_labels [__meta_kubernetes_pod_label_app_kubernetes_io_name, __meta_kubernetes_pod_phase], regex traefik;Running): what a draining edge pod serves, and holds, is otherwise never read, and its answers are never billed (w37/m1149, w37/064)" >&2
     fail=1
   fi
 done
-if [ "$(keep traefik-websocket-meter)" != "$ready" ]; then
-  echo "FAIL: Prometheus job traefik-websocket-meter keeps '$(keep traefik-websocket-meter)', want only Ready traefik pods (source_labels [__meta_kubernetes_pod_label_app_kubernetes_io_name, __meta_kubernetes_pod_ready], regex traefik;true): its health is the fleet's, so a draining edge pod would fail the next hour's WebSocket egress windows (w6/164)" >&2
-  fail=1
-fi
+
+# drained_file <render> — the drained file the Traefik container names.
+drained_file() {
+  deployment '.spec.template.spec.containers[] | select(.name == "traefik") | .env[]? | select(.name == "BEX_EDGE_DRAINED_FILE") | .value' "$1"
+}
+for release in base prod; do
+  render="$TRAEFIK_BASE_RENDER"
+  [ "$release" = base ] || render="$TRAEFIK_PROD_RENDER"
+  if [[ "$(drained_file "$render")" != /tmp/* ]]; then
+    echo "FAIL: the $release Traefik release names BEX_EDGE_DRAINED_FILE '$(drained_file "$render")', want a file under /tmp, the pod's emptyDir: bex's Traefik build hands its drain to the WebSocket meter through it and serves until that meter has been scraped reading it, so without it a draining pod's WebSocket egress is never billed (traefik-patches/0012, w37/064)" >&2
+    fail=1
+  fi
+done
 
 exit "$fail"

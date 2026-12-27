@@ -21,6 +21,15 @@
 // every request it receives, on arrival: Traefik counts a request only once
 // its response ends, so a long first response — a stream — was no activity at
 // all until it finished, and a free service slept under it (w4/m164).
+//
+// Its counters live in Traefik's process and are scraped on a listener of
+// its own, so a draining edge pod's last bytes reach a reader only through a
+// scrape after its last upgraded connection closed. bex's Traefik build
+// writes the file BEX_EDGE_DRAINED_FILE names once every entrypoint but its
+// metrics one has shut down, and serves until a scrape here has read it
+// (deploy/traefik/traefik-patches/0012): such a scrape exports
+// bex_websocket_meter_drained 1 with the final counters, and writes the
+// file's name with ".scraped" added (w37/064).
 package bex_websocket_egress
 
 import (
@@ -31,6 +40,7 @@ import (
 	"mime"
 	"net"
 	"net/http"
+	"os"
 	"sort"
 	"strconv"
 	"strings"
@@ -45,6 +55,12 @@ const (
 	// proxyFlushInterval is Traefik's default responseForwarding.flushInterval:
 	// how often its proxy flushes a body of known length.
 	proxyFlushInterval = 100 * time.Millisecond
+	// drainedFileEnv names the file bex's Traefik build writes once its
+	// entrypoints have drained, and drainedScrapedSuffix the one a scrape
+	// that read it writes (traefik-patches/0012's DrainedFileEnv and
+	// DrainedFileScrapedSuffix).
+	drainedFileEnv       = "BEX_EDGE_DRAINED_FILE"
+	drainedScrapedSuffix = ".scraped"
 )
 
 type Config struct {
@@ -65,8 +81,11 @@ var processState = struct {
 	// starts mirrors counters' keys with inbound requests counted on arrival,
 	// before the response, for the operator's idle check (w4/m164).
 	starts  sync.Map // string app id -> *atomic.Uint64
-	started int64
-}{started: time.Now().Unix()}
+	started time.Time
+	// drainedFile is the file bex's Traefik build writes once it has
+	// drained, empty when none is named.
+	drainedFile string
+}{started: time.Now()}
 
 type middleware struct {
 	next    http.Handler
@@ -93,6 +112,7 @@ func New(_ context.Context, next http.Handler, config *Config, _ string) (http.H
 			return
 		}
 		processState.ready.Store(true)
+		processState.drainedFile = os.Getenv(drainedFileEnv)
 		go serveMetrics(listener)
 	})
 	value, loaded := processState.counters.LoadOrStore(config.AppID, &atomic.Uint64{})
@@ -319,11 +339,30 @@ func serveMetricsConnection(conn net.Conn) {
 		_, _ = conn.Write([]byte("HTTP/1.1 404 Not Found\r\nContent-Type: text/plain\r\nContent-Length: " + strconv.Itoa(len(body)) + "\r\nConnection: close\r\n\r\n" + body))
 		return
 	}
-	body := metricsBody()
-	_, _ = conn.Write([]byte("HTTP/1.1 200 OK\r\nContent-Type: text/plain; version=0.0.4\r\nContent-Length: " + strconv.Itoa(len(body)) + "\r\nConnection: close\r\n\r\n" + body))
+	// The drain is read before the counters, so a scrape that reports it
+	// reports counters nothing can add to any more.
+	drained := edgeDrained(processState.drainedFile)
+	body := metricsBody(drained)
+	_, err = conn.Write([]byte("HTTP/1.1 200 OK\r\nContent-Type: text/plain; version=0.0.4\r\nContent-Length: " + strconv.Itoa(len(body)) + "\r\nConnection: close\r\n\r\n" + body))
+	_ = conn.Close()
+	if drained && err == nil {
+		// Traefik exits once it finds this: the final counters are answered.
+		_ = os.WriteFile(processState.drainedFile+drainedScrapedSuffix, nil, 0o644)
+	}
 }
 
-func metricsBody() string {
+// edgeDrained reports whether bex's Traefik build has written the drained
+// file since this process started: one an earlier container left in the
+// pod's volume is no drain of this one.
+func edgeDrained(path string) bool {
+	if path == "" {
+		return false
+	}
+	info, err := os.Stat(path)
+	return err == nil && !info.ModTime().Before(processState.started)
+}
+
+func metricsBody(drained bool) string {
 	var body strings.Builder
 	body.WriteString("# HELP bex_websocket_egress_bytes_total Bytes written from an App router to public clients on a connection after its upgrade, WebSocket or any other protocol.\n")
 	body.WriteString("# TYPE bex_websocket_egress_bytes_total counter\n")
@@ -364,6 +403,13 @@ func metricsBody() string {
 	body.WriteString("bex_websocket_meter_healthy " + strconv.Itoa(healthy) + "\n")
 	body.WriteString("# HELP bex_websocket_meter_process_start_time_seconds Unix time when this process-local WebSocket counter started.\n")
 	body.WriteString("# TYPE bex_websocket_meter_process_start_time_seconds gauge\n")
-	body.WriteString("bex_websocket_meter_process_start_time_seconds " + strconv.FormatInt(processState.started, 10) + "\n")
+	body.WriteString("bex_websocket_meter_process_start_time_seconds " + strconv.FormatInt(processState.started.Unix(), 10) + "\n")
+	body.WriteString("# HELP bex_websocket_meter_drained 1 once bex's Traefik build has shut down every entrypoint but its metrics one: the counters above are final.\n")
+	body.WriteString("# TYPE bex_websocket_meter_drained gauge\n")
+	drainedValue := 0
+	if drained {
+		drainedValue = 1
+	}
+	body.WriteString("bex_websocket_meter_drained " + strconv.Itoa(drainedValue) + "\n")
 	return body.String()
 }

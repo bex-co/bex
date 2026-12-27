@@ -261,6 +261,10 @@ func TestReaderMatchesTheWholeWindowOnPrometheus(t *testing.T) {
 	t.Parallel()
 	app := App("srv-one", []string{"r@kubernetes"}, true)
 	http, webSocket, direct := app[0], app[1], app[2]
+	// fleetWide is the WebSocket source as it was judged before w37/064, as
+	// one fleet with no drained gauge: what a source without one is judged by.
+	fleetWide := webSocket
+	fleetWide.DrainedMetric = ""
 	// restartsAt is a counter that starts again from zero at step `at`, absent
 	// for the `gone` steps before it.
 	restartsAt := func(at, gone int) func(int) string {
@@ -283,9 +287,11 @@ func TestReaderMatchesTheWholeWindowOnPrometheus(t *testing.T) {
 			return value(i)
 		}
 	}
-	// The WebSocket source has every term the HTTP source has, and its health
-	// gauge's.
-	most := []Spec{webSocket, direct}
+	// A fleet's source has every term of Health's, its health gauge's
+	// included. The HTTP and WebSocket sources are judged one pod at a time,
+	// hour by hour, so a counter's reset across an hour boundary that no
+	// process start shows is the fleet's case alone.
+	most := []Spec{fleetWide, direct}
 	all := []Spec{http, webSocket, direct}
 	healthy, degraded := [3]bool{true, true, true}, [3]bool{} // by window
 	cases := []struct {

@@ -51,15 +51,16 @@ func TestNonApplicableSourcesAreAbsent(t *testing.T) {
 	}
 }
 
+// The WebSocket source is judged one edge pod at a time (w37/064): each pod's
+// up and health gauge, and the samples of both.
 func TestHealthDetectsZerosAndMissingSamplesAcrossWholeWindow(t *testing.T) {
 	spec := App("srv-one", []string{"router@kubernetescrd"}, true)[1]
 	query := Health(spec, 3600)
 	for _, want := range []string{
-		`min_over_time(up{job="traefik-websocket-meter"}[3600s])`,
-		`count_over_time(up{job="traefik-websocket-meter"}[3600s])`,
-		`min_over_time(bex_websocket_meter_healthy[3600s])`,
-		`count_over_time(bex_websocket_meter_healthy[3600s])`,
-		`>= bool 192`,
+		`min by (instance, pod) (min_over_time(up{job="traefik-websocket-meter"}[3600s]))`,
+		`min by (instance, pod) (count_over_time(up{job="traefik-websocket-meter"}[3600s])) >= 192`,
+		`min by (instance, pod) (min_over_time(bex_websocket_meter_healthy[3600s]))`,
+		`min by (instance, pod) (count_over_time(bex_websocket_meter_healthy[3600s])) >= 192`,
 	} {
 		if !strings.Contains(query, want) {
 			t.Errorf("health query missing %q: %s", want, query)

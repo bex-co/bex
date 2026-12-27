@@ -4,9 +4,9 @@
 
 # w6/164: a Traefik roll gives open native SSH sessions Render's hour, no new
 # pod waits that hour behind a draining one, no node is left without an edge pod
-# (w38/002), and Prometheus scrapes the draining pod's HTTP meters until it
-# exits but not its WebSocket meter (w37/m1149)
-# (scripts/edge-ssh-drain-validate.sh).
+# (w38/002), and Prometheus scrapes the draining pod's meters until it exits,
+# its WebSocket meter told of the drain through the drained file (w37/m1149,
+# w37/064) (scripts/edge-ssh-drain-validate.sh).
 echo "==> a Traefik roll drains native SSH for an hour and meters what it drains, without stalling, dropping new connections or failing egress windows (w6/164, w38/002, w37/m1149)"
 TRAEFIK_BASE_RENDER="$tmp/traefik-base.yaml" TRAEFIK_PROD_RENDER="$tmp/traefik-prod.yaml" \
   bash scripts/edge-ssh-drain-validate.sh || fail=1
