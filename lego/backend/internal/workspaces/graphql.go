@@ -485,7 +485,11 @@ func (s *Service) workspaceGraphQLMutation() graphql.Fields {
 			},
 			Resolve: func(p graphql.ResolveParams) (any, error) {
 				collect, _ := p.Args["collectPaymentMethod"].(bool)
-				return s.PrepareWorkspaceCreation(p.Context, p.Args["name"].(string), p.Args["plan"].(string), p.Args["billingEmail"].(string), gqlutil.Str(p.Args, "attemptId"), collect)
+				// Read as left out, a blank attemptId started another attempt
+				// instead of resuming the one the caller meant (w7/114).
+				ctx := core.RefuseOnceAuthorized(p.Context, core.BlankArgument(gqlutil.StrPtr(p.Args, "attemptId"),
+					"attemptId must name the attempt to resume; leave it out to start a new one"))
+				return s.PrepareWorkspaceCreation(ctx, p.Args["name"].(string), p.Args["plan"].(string), p.Args["billingEmail"].(string), gqlutil.Str(p.Args, "attemptId"), collect)
 			},
 		},
 		"finalizeWorkspaceCreation": &graphql.Field{

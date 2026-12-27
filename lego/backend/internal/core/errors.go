@@ -308,6 +308,23 @@ func CodedBlankArgument(v *string, code, field, refusal string) error {
 	return NewBadRequestError(code, refusal, map[string]any{"field": field})
 }
 
+// refuseOnceAuthorizedKey carries RefuseOnceAuthorized's refusal.
+type refuseOnceAuthorizedKey struct{}
+
+// RefuseOnceAuthorized is ctx carrying refusal, an argument an adapter found
+// wrong before the verb ran, for the verb's gate to answer the moment it
+// admits the caller (authorizeAndRecord). A caller the gate refuses reads
+// that refusal instead, as for an argument the verb judges itself (ADR006's
+// blank arguments, the authorize-first sweep). It is for an argument the verb
+// takes no part in reading, such as GraphQL's ownerId. A nil refusal leaves
+// ctx as it is.
+func RefuseOnceAuthorized(ctx context.Context, refusal error) context.Context {
+	if refusal == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, refuseOnceAuthorizedKey{}, refusal)
+}
+
 // constErr is a comparable string error for fixed messages (config refusals,
 // upstream "not found" summaries) — like the standard library's errors.New but
 // usable as a package-level constant.

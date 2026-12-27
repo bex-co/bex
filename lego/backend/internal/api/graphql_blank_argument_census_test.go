@@ -41,61 +41,112 @@ import (
 // graphQLBlankDiffers says why it does not.
 var graphQLBlankArguments = []struct{ does, why, args string }{
 	{does: blankRefused, args: `
-		approveBlueprint syncId
+		approveBlueprint ownerId syncId
 		attachAgentSession action
+		buildAgentRepoEnvironment ownerId
 		changeOrganizationMemberRole userId
 		changeWorkspaceMemberRole userId
+		claimGit ownerId
 		cloneEnvGroup environmentId ownerId
-		createAgentAutomation input.name input.overlapPolicy input.template.outputSchema input.template.repo input.triggers[].schedule.at input.triggers[].schedule.cron input.triggers[].schedule.endsAt input.triggers[].schedule.runAt
-		createAgentSession idempotencyKey parentSessionId
-		createAgentSkill input.body input.content input.description input.name
-		createBlueprint branch existingResources name path
+		connectGit ownerId
+		createAgentAutomation input.name input.overlapPolicy input.template.outputSchema input.template.repo input.triggers[].schedule.at input.triggers[].schedule.cron input.triggers[].schedule.endsAt input.triggers[].schedule.runAt ownerId
+		createAgentSession idempotencyKey ownerId parentSessionId
+		createAgentSkill input.body input.content input.description input.name ownerId
+		createApiKey ownerId
+		createBlueprint branch existingResources name ownerId path
 		createBuildSource git.branch git.repoUrl git.runtime image.imageUrl projectId
-		createDatabase connectionPool environmentId plan region version
-		createEnvGroup environmentId
+		createDatabase connectionPool environmentId ownerId plan region version
+		createEnvGroup environmentId ownerId
 		createEnvironment protectedStatus
-		createKeyValue environmentId maxmemoryPolicy persistenceMode plan region
+		createKeyValue environmentId maxmemoryPolicy ownerId persistenceMode plan region
+		createObjectAccessKey ownerId
 		createOrganizationWorkspace privacy
-		createOtelIntegration provider url
-		createPlannedBlueprint branch existingResources path
-		createRegistryCredential registry
-		createSandbox buildId buildName networkPolicy.default networkPolicy.type sandboxGroupId snapshotId snapshotName
-		createSandboxGroup environmentId
-		createSandboxGroupCredential input.injection.name
-		createSandboxSnapshot expiresAt kind name
-		createService autoDeployTrigger branch environmentId healthCheckPath plan publishPath region rootDir runtime schedule startCommand type
-		createWebhookEndpoint name
-		deleteLogStreamSetting resourceId
+		createOtelIntegration ownerId provider url
+		createPlannedBlueprint branch existingResources ownerId path
+		createRegistryCredential ownerId registry
+		createSandbox buildId buildName networkPolicy.default networkPolicy.type ownerId sandboxGroupId snapshotId snapshotName
+		createSandboxGroup environmentId ownerId
+		createSandboxGroupCredential input.injection.name ownerId
+		createSandboxSnapshot expiresAt kind name ownerId
+		createService autoDeployTrigger branch environmentId healthCheckPath ownerId plan publishPath region rootDir runtime schedule startCommand type
+		createShellSession instanceId
+		createWebhookEndpoint name ownerId
+		deleteAgentAutomation ownerId
+		deleteAgentRepoEnvironment ownerId
+		deleteAgentSecret ownerId
+		deleteAgentSkill ownerId
+		deleteLogStreamSetting ownerId resourceId
+		deleteOtelIntegration ownerId
+		deleteRegistryCredential ownerId
+		deleteSandboxGroup ownerId
+		deleteSandboxGroupCredential ownerId
+		deleteSandboxImage ownerId
+		deleteSandboxSnapshot ownerId
+		deleteWebhookEndpoint ownerId
+		disconnectBlueprint ownerId
+		disconnectGit ownerId
+		exposeSandboxPort ownerId
+		hideSandboxPort ownerId
+		importSandboxImage ownerId
 		linkBuildSource startCommand
+		markPushNotificationRead ownerId
 		patchEnvGroupEnvironment expectedRevision
 		patchServiceEnvironment expectedEnvRevision
+		pauseAgentAutomation ownerId
+		planBlueprintSync ownerId
+		prepareWorkspaceCreation attemptId
 		recoverDatabase environmentId targetTime
+		registerNotificationDeviceSubscription ownerId
+		registerNotificationWebPushSubscription ownerId
 		removeOrganizationMember userId
+		removeSlackAuth ownerId
 		removeWorkspaceMember userId
-		setAgentSecret repo scope value
+		resendWebhookDelivery ownerId
+		restoreSandboxGroupCredential ownerId
+		resumeAgentAutomation ownerId
+		revokeApiKey ownerId
+		revokeNotificationDeviceSubscriptions ownerId
+		revokeObjectAccessKey ownerId
+		runAgentAutomation ownerId
+		selectGitClaim ownerId
+		setAgentRepoEnvironment ownerId
+		setAgentSecret ownerId repo scope value
+		setDefaultSandboxGroup ownerId
+		setObjectBucketPublic ownerId
 		setPipelineSpendLimit spendLimitUsd
 		setRepo publishPath runtime
 		setRootDir publishPath
-		setSandboxGroupEnvironment environmentId
+		setSandboxGroupEnvironment environmentId ownerId
+		setWebhookEndpointEnabled ownerId
+		slackAuth ownerId
 		steerAgentSession idempotencyKey
-		syncBlueprint bexYaml commitId path repo
+		stopSandboxExecution ownerId
+		suspendSandbox ownerId
+		syncBlueprint bexYaml commitId ownerId path repo
+		takeOverAgentAutomation ownerId
+		terminateSandbox ownerId
 		triggerBuild clearCache commitId
 		triggerDeploy buildId clearCache commitId deployMode imageUrl
-		updateAgentAutomation input.name input.overlapPolicy input.template.outputSchema input.template.repo input.triggers[].schedule.at input.triggers[].schedule.cron input.triggers[].schedule.endsAt input.triggers[].schedule.runAt
-		updateAgentEnvironment input.modelApiKey
-		updateAgentSkill input.body input.content input.description input.name
-		updateBlueprint branch name path
+		unregisterNotificationDeviceSubscription ownerId
+		unregisterNotificationWebPushSubscription ownerId
+		updateAgentAutomation input.name input.overlapPolicy input.template.outputSchema input.template.repo input.triggers[].schedule.at input.triggers[].schedule.cron input.triggers[].schedule.endsAt input.triggers[].schedule.runAt ownerId
+		updateAgentEnvironment input.modelApiKey ownerId
+		updateAgentSkill input.body input.content input.description input.name ownerId
+		updateApiKeyPermissions ownerId
+		updateBlueprint branch name ownerId path
 		updateBuildSource git.region git.repoUrl git.runtime name
 		updateDisk mountPath name
 		updateEnvironment name protectedStatus
-		updateLogStream preview resourceId setting
-		updateOtelIntegration provider url
-		updateOwnerNotificationSettings input.notificationsToSend
-		updateRegistryCredential authToken name username
-		updateSandboxGroup patch.name
-		updateSandboxGroupCredential input.domain input.injection.name
+		updateLogStream ownerId preview resourceId setting
+		updateNotificationSettings ownerId
+		updateOtelIntegration ownerId provider url
+		updateOwnerNotificationSettings input.notificationsToSend ownerId
+		updatePushNotificationSettings ownerId
+		updateRegistryCredential authToken name ownerId username
+		updateSandboxGroup ownerId patch.name
+		updateSandboxGroupCredential input.domain input.injection.name ownerId
 		updateSavedSearch name
-		updateWebhookEndpoint name url
+		updateWebhookEndpoint name ownerId url
 	`},
 	{does: blankClears, why: "an empty value or file is a real one", args: `
 		approveBlueprint manualEnvVars[].value
@@ -143,12 +194,6 @@ var graphQLBlankArguments = []struct{ does, why, args string }{
 	`},
 	{does: blankLeftOut, why: "the create mints a suffix, which the answer shows", args: `
 		createBlueprint resourceSuffix
-	`},
-	{does: blankLeftOut, why: "a blank opens the shell in any running instance, as with instanceId left out (w7/114)", args: `
-		createShellSession instanceId
-	`},
-	{does: blankLeftOut, why: "a blank starts another attempt, as with attemptId left out (w7/114)", args: `
-		prepareWorkspaceCreation attemptId
 	`},
 	{does: blankLeftOut, why: "a blank token is none sent: the stored one is kept or dropped as with it left out", args: `
 		createOtelIntegration token
@@ -248,89 +293,6 @@ var graphQLBlankArguments = []struct{ does, why, args string }{
 		inviteOrganizationMember role
 		inviteOrganizationMembers role
 		updateBuildSource image.ownerId
-	`},
-	{does: blankLeftOut, why: "the caller's default workspace, or the one the resource is in, as with ownerId left out, where MCP's workspaceId refuses a blank (w7/114)", args: `
-		approveBlueprint ownerId
-		buildAgentRepoEnvironment ownerId
-		claimGit ownerId
-		connectGit ownerId
-		createAgentAutomation ownerId
-		createAgentSession ownerId
-		createAgentSkill ownerId
-		createApiKey ownerId
-		createBlueprint ownerId
-		createDatabase ownerId
-		createEnvGroup ownerId
-		createKeyValue ownerId
-		createObjectAccessKey ownerId
-		createOtelIntegration ownerId
-		createPlannedBlueprint ownerId
-		createRegistryCredential ownerId
-		createSandbox ownerId
-		createSandboxGroup ownerId
-		createSandboxGroupCredential ownerId
-		createSandboxSnapshot ownerId
-		createService ownerId
-		createWebhookEndpoint ownerId
-		deleteAgentAutomation ownerId
-		deleteAgentRepoEnvironment ownerId
-		deleteAgentSecret ownerId
-		deleteAgentSkill ownerId
-		deleteLogStreamSetting ownerId
-		deleteOtelIntegration ownerId
-		deleteRegistryCredential ownerId
-		deleteSandboxGroup ownerId
-		deleteSandboxGroupCredential ownerId
-		deleteSandboxImage ownerId
-		deleteSandboxSnapshot ownerId
-		deleteWebhookEndpoint ownerId
-		disconnectBlueprint ownerId
-		disconnectGit ownerId
-		exposeSandboxPort ownerId
-		hideSandboxPort ownerId
-		importSandboxImage ownerId
-		markPushNotificationRead ownerId
-		pauseAgentAutomation ownerId
-		planBlueprintSync ownerId
-		registerNotificationDeviceSubscription ownerId
-		registerNotificationWebPushSubscription ownerId
-		removeSlackAuth ownerId
-		resendWebhookDelivery ownerId
-		restoreSandboxGroupCredential ownerId
-		resumeAgentAutomation ownerId
-		revokeApiKey ownerId
-		revokeNotificationDeviceSubscriptions ownerId
-		revokeObjectAccessKey ownerId
-		runAgentAutomation ownerId
-		selectGitClaim ownerId
-		setAgentRepoEnvironment ownerId
-		setAgentSecret ownerId
-		setDefaultSandboxGroup ownerId
-		setObjectBucketPublic ownerId
-		setSandboxGroupEnvironment ownerId
-		setWebhookEndpointEnabled ownerId
-		slackAuth ownerId
-		stopSandboxExecution ownerId
-		suspendSandbox ownerId
-		syncBlueprint ownerId
-		takeOverAgentAutomation ownerId
-		terminateSandbox ownerId
-		unregisterNotificationDeviceSubscription ownerId
-		unregisterNotificationWebPushSubscription ownerId
-		updateAgentAutomation ownerId
-		updateAgentEnvironment ownerId
-		updateAgentSkill ownerId
-		updateApiKeyPermissions ownerId
-		updateBlueprint ownerId
-		updateLogStream ownerId
-		updateNotificationSettings ownerId
-		updateOtelIntegration ownerId
-		updateOwnerNotificationSettings ownerId
-		updatePushNotificationSettings ownerId
-		updateRegistryCredential ownerId
-		updateSandboxGroup ownerId
-		updateSandboxGroupCredential ownerId
-		updateWebhookEndpoint ownerId
 	`},
 	{does: blankLeftOut, why: "the documented default, which the answer or the resource shows", args: `
 		createAgentAutomation input.template.agentConfig.model input.template.agentConfig.template input.template.branch input.template.title

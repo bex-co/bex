@@ -2548,6 +2548,7 @@ func (s *Server) newSchema() (graphql.Schema, error) {
 	// Each root field settles its own audit rows: a refused mutation in a
 	// document leaves no `success` row, a sibling that wrote keeps its own.
 	holdAuditRowsPerRootField(&schema)
+	refuseBlankOwnerOnceAuthorized(&schema)
 	return schema, nil
 }
 

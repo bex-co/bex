@@ -2257,8 +2257,11 @@ func (s *Service) GraphQLMutation() graphql.Fields {
 				"instanceId": gqlutil.Arg(graphql.String),
 			},
 			Resolve: func(p graphql.ResolveParams) (any, error) {
-				instanceID := gqlutil.Str(p.Args, "instanceId")
-				return s.CreateShellSession(p.Context, p.Args["id"].(string), instanceID)
+				// Read as left out, a blank instanceId opened the shell in any
+				// running instance instead of the one the caller meant (w7/114).
+				ctx := core.RefuseOnceAuthorized(p.Context, core.BlankArgument(gqlutil.StrPtr(p.Args, "instanceId"),
+					"instanceId must name an instance of the service; leave it out to open the shell in any running one"))
+				return s.CreateShellSession(ctx, p.Args["id"].(string), gqlutil.Str(p.Args, "instanceId"))
 			},
 		},
 		// setIdleTimeout set the bex-only spin-down window. Deprecated with

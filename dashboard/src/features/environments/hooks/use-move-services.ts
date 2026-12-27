@@ -129,7 +129,9 @@ export function useMoveServices() {
                 variables: {
                   id: candidate.row.id,
                   environmentId: targetId,
-                  ownerId,
+                  // The API refuses a blank ownerId: with no workspace, send
+                  // none.
+                  ownerId: ownerId || undefined,
                 },
               });
             } catch (error) {

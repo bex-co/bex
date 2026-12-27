@@ -21,9 +21,17 @@ vi.mock("@tanstack/react-router", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@tanstack/react-router")>()),
   useRouter: () => ({ invalidate }),
 }));
+// The selected workspace; null before one is chosen.
+const selected = vi.hoisted(() => ({ id: "tea-test" as string | null }));
 vi.mock("@/features/workspaces/context/hooks", async () => {
   const { mockWorkspaceContext } = await import("@/test/mocks/workspace");
-  return mockWorkspaceContext();
+  const context = mockWorkspaceContext();
+  return {
+    useWorkspace: () => ({
+      ...context.useWorkspace(),
+      currentWorkspaceId: selected.id,
+    }),
+  };
 });
 
 const row = (kind: ResourceRow["kind"], id: string) =>
@@ -40,6 +48,7 @@ const shop = { id: "shop", name: "shop" };
 let server: ReturnType<typeof placementServer>;
 
 beforeEach(() => {
+  selected.id = "tea-test";
   for (const mock of Object.values(toast)) mock.mockReset();
   invalidate.mockClear();
   server = placementServer();
@@ -163,6 +172,19 @@ describe("useUngroupResources", () => {
       "Couldn't move service. Please try again in a bit. Sorry!",
     );
     expect(hook.result.current.ungrouping).toBe(false);
+  });
+
+  // The API refuses a blank ownerId (w7/114), where it once read one as the
+  // caller's default workspace.
+  it("sends no ownerId for a sandbox group before a workspace is selected", async () => {
+    selected.id = null;
+    const { ungroup } = await renderUngroup();
+    expect(await ungroup(row("sandboxgroup", "agents"))).toEqual(["agents"]);
+    const sent = server.log.filter(
+      ({ op }) => op === "SetSandboxGroupEnvironment",
+    );
+    expect(sent).toHaveLength(1);
+    expect(sent[0].vars.ownerId).toBeUndefined();
   });
 
   it.each([

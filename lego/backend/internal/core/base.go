@@ -1216,6 +1216,11 @@ func (b *Base) authorizeAndRecord(ctx context.Context, relation, object, target,
 	}
 	switch {
 	case err == nil:
+		// An argument the adapter refused waits for the caller to be admitted
+		// (RefuseOnceAuthorized). Nothing is done, so nothing is recorded.
+		if refusal, ok := ctx.Value(refuseOnceAuthorizedKey{}).(error); ok {
+			return refusal
+		}
 		if writeRelations[relation] && !readVerbs[verb] && !defersAllowedWriteAudit(ctx) {
 			b.emit(ctx, verb, relation, object, target, nil)
 		}

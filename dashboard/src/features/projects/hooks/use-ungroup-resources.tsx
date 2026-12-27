@@ -151,7 +151,12 @@ async function writeUngrouped(
         attempt([row], () =>
           client.mutate({
             mutation: SetSandboxGroupEnvironmentDocument,
-            variables: { id: row.id, environmentId: null, ownerId },
+            // The API refuses a blank ownerId: with no workspace, send none.
+            variables: {
+              id: row.id,
+              environmentId: null,
+              ownerId: ownerId || undefined,
+            },
           }),
         ),
       ),
