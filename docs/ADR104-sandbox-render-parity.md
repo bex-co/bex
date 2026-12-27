@@ -492,7 +492,7 @@ dockerd --iptables=false --ip6tables=false --mtu 1450 \
 
 **What differs from a machine with Docker on it:**
 
-- Images, containers and volumes are not in a suspended sandbox or in a snapshot, although the rest of the disk is ([ADR018](ADR018/render-operation-omissions.md)).
+- After a resume or a restore the images, containers and volumes are there ([below](#dockers-data-through-a-suspension-and-a-snapshot-w9-routinem1196)), and `dockerd` and the containers have to be started again, because no process survives a suspension ([D5](#d5--the-main-substrate-divergence-memory-and-processes)).
 - Under an allow-list, a pull needs the registry's hostnames on the list. For Docker Hub they are `registry-1.docker.io`, `auth.docker.io` and `production.cloudfront.docker.com` (the host of the layers, read again on 2026-12-25).
 - Under an allow-list, and in an agent session with the default network setting, a container from an Alpine image finds another Compose service by its bare name only where the sandbox's wrapper sets `--dns-search .` ([above](#d6-the-route-gvisors-docker-class-on-the-sandbox-pool-w9-routinem1116-2026-12-24)). That holds for a customer's own image since 2026-12-26 21:25Z, and for the default image and agent sessions from the first deploy that carries `dc1d4cfbea` ([w9-routine/173](../.pm/w9-routine/blocked/173.md) walks both). A sandbox created earlier, or from an image with a `daemon.json` of its own, needs `dns_search: .` on the service, or `"dns-search": ["."]` in that file.
 - The default network setting of an agent session admits Docker Hub, `quay.io`, `ghcr.io` and Alpine's package mirror, but not Debian's or Ubuntu's, which their images reach over plain HTTP. `RUN apt-get update` needs the full setting ([ADR047 D5](ADR047-cloud-coding-agent-sessions.md#d5--egress-default-deny-with-per-session-opt-in), [w9-routine/170](../.pm/w9-routine/blocked/170.md)).
@@ -501,7 +501,7 @@ dockerd --iptables=false --ip6tables=false --mtu 1450 \
 
 ##### Docker's data through a suspension and a snapshot (w9-routine/m1196)
 
-**Status: built and on `main`, not yet walked on production (2026-12-26).** It ships in two steps. The first gives every new sandbox the program that puts the data back; production runs it (checked 2026-12-26 at pin `774949a27ce0`). The second makes saves keep the data. Until the walk passes, the [divergence in ADR018](ADR018/render-operation-omissions.md) stands.
+**Status: on production since 2026-12-26 22:36Z (pin `2cf598e69a2b`), for every sandbox created since then in every workspace, and [walked there](#walked-on-production-2026-12-26) the same day.** It shipped in two steps, so that no sandbox was ever saved with a layer it could not restore: first the program that puts the data back, then the saves that keep it.
 
 **Why the data was lost.** `/var/lib/docker` is an `emptyDir` of the sandbox's Pod, and a save commits the root filesystem only. It cannot move there: overlay2 marks a deleted file with a character device 0:0, which gVisor cannot create on the root filesystem.
 
@@ -535,6 +535,14 @@ To start over with an empty Docker, run `dockerd --bex-empty`, or in a customer'
 **A failed archive is a failed save** ([ADR042 D5](ADR042-sandbox-cluster-substrate.md#d5--snapshot-semantics-v1-is-rootfs-only-memory-hibernation-is-a-watch-item)): the sandbox runs on and its last good save stays. How the save job is kept from a hostile volume is in [D4](#d4--snapshots).
 
 **Checked off production, 2026-12-25,** on x86_64 with the pool's own gVisor and Docker 27, 28 and 29, in the default image, `docker:dind` and the agent image's Docker: images with deleted and replaced files, stopped containers, a Postgres volume and hostile files come back exactly, after one suspension, after three and from a snapshot, and each forced failure leaves the sandbox running with its last good save. 4 GB that does not compress took 39 s to save, 36 s to pull and 17 s to put back. The tables, and what was not measured (a volume near 40 GB), are in [w9-routine/m1196](../.pm/w9-routine/blocked/m1196/README.md).
+
+<a id="walked-on-production-2026-12-26"></a>**Walked on production, 2026-12-26** (`bex-canary`, `1c-2g`, Docker 29.10.2): an image built in the sandbox, `postgres:17` and a Compose volume with rows, 521 MB in 12,622 entries, which make a layer of 201 MB.
+
+- Over four suspensions, one of them from a start on which `dockerd` never ran, the images stayed the same by id, a directory that a Dockerfile step had replaced held only its new file, and the rows read back. A sandbox restored from a filesystem snapshot had them too, and its source answered Compose and SQL throughout the capture.
+- The archive took 0.9 to 1.4 s, and 3.1 s the first time. `suspend --wait` answered in 2.5 to 3.5 s, and the save took 2 to 5 s in all (29 s the first time, which also saved Docker's own packages). `dockerd` was up 10 to 11 s after its start, the restore included.
+- An image pulled by a repository's setup step was in `docker images` in its next two agent sessions, with no pull. A session's later turn that continued from a kept disk had the image, the container and the volume of the turn before.
+- A snapshot's bill is the sum of its manifest to the byte, and so is a sandbox's first suspension. A later suspension billed the size of the one before, with or without Docker; that is fixed in [ADR023](ADR023-usage-metering.md#sandbox-snapshot-storage-w22m313-adr104-d8).
+- Not measured: a volume near 40 GB.
 
 **It is checked again in CI** whenever a part of it changes (`scripts/sandbox-docker-save-check.sh`, `sandbox-docker-save.yml`).
 

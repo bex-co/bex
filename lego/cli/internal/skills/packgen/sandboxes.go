@@ -41,11 +41,11 @@ const (
 
 // dockerInSandbox is how the skill tells an agent to run Docker (ADR104 D6
 // "How a customer uses Docker"). Render's skill says nothing of it; the steps
-// and the two limits are bex's (w9-routine/168 and w9-routine/169 remove them).
+// are bex's, and so is the last limit (w9-routine/169 removes it).
 const dockerInSandbox = "## Docker inside a sandbox\n\n" +
 	"Docker, `docker build` and Docker Compose run inside every bex sandbox, with no option at creation. The default image has no Docker: install it and start the daemon as root, since a sandbox has no service manager.\n\n" +
 	"```bash\ncurl -fsSL https://get.docker.com | sh\nnohup dockerd >/var/log/dockerd.log 2>&1 &\ntimeout 30 sh -c 'until docker info >/dev/null 2>&1; do sleep 1; done' || tail /var/log/dockerd.log\ndocker run --rm hello-world\n```\n\n" +
-	"- **Suspension and snapshots:** images, containers and volumes are in neither. After a resume or a restore, start `dockerd` again and pull or build again; every other file is back.\n" +
+	"- **Suspension and snapshots:** images, containers and volumes are kept in both, as every other file is. After a resume or a restore, start `dockerd` again, then the containers (`docker compose up -d`): no process survives a suspension. A sandbox created before 2026-12-27 does not keep them.\n" +
 	"- **Allow-list:** a pull needs the registry's hosts. For Docker Hub allow `registry-1.docker.io`, `auth.docker.io` and `production.cloudfront.docker.com`.\n" +
 	"- **`dockerd` exits with an `iptables` error:** the image lacks bex's `dockerd` wrapper, as an imported image does. Run `update-alternatives --set iptables /usr/sbin/iptables-legacy` and `iptables-legacy -t nat -A POSTROUTING -s 172.16.0.0/12 -o eth0 -j MASQUERADE`, then start `dockerd --iptables=false --ip6tables=false --mtu 1450 --default-network-opt bridge=com.docker.network.driver.mtu=1450 --feature containerd-snapshotter=false`."
 

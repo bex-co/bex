@@ -388,6 +388,9 @@ test("the overlay offers Docker where the sandbox can run it", () => {
       plain,
       /`docker compose` need no `sudo`, and the first command starts the daemon\./,
     );
+    // Suspensions keep Docker's data since w9-routine/m1196, so an agent is
+    // told when it finds its images again, not that they are lost.
+    assert.match(plain, /volumes are kept or lost with the rest of this sandbox's disk/);
     assert.doesNotMatch(plain, /-e HTTPS_PROXY/);
     assert.match(
       platformOverlay({ ...context, docker: true, networkTier: "full" }),

@@ -37,7 +37,7 @@ timeout 30 sh -c 'until docker info >/dev/null 2>&1; do sleep 1; done' || tail /
 docker run --rm hello-world
 ```
 
-- **Suspension and snapshots:** images, containers and volumes are in neither. After a resume or a restore, start `dockerd` again and pull or build again; every other file is back.
+- **Suspension and snapshots:** images, containers and volumes are kept in both, as every other file is. After a resume or a restore, start `dockerd` again, then the containers (`docker compose up -d`): no process survives a suspension. A sandbox created before 2026-12-27 does not keep them.
 - **Allow-list:** a pull needs the registry's hosts. For Docker Hub allow `registry-1.docker.io`, `auth.docker.io` and `production.cloudfront.docker.com`.
 - **`dockerd` exits with an `iptables` error:** the image lacks bex's `dockerd` wrapper, as an imported image does. Run `update-alternatives --set iptables /usr/sbin/iptables-legacy` and `iptables-legacy -t nat -A POSTROUTING -s 172.16.0.0/12 -o eth0 -j MASQUERADE`, then start `dockerd --iptables=false --ip6tables=false --mtu 1450 --default-network-opt bridge=com.docker.network.driver.mtu=1450 --feature containerd-snapshotter=false`.
 
