@@ -29,10 +29,12 @@ Some of what the log says could not be counted, so it is not billed. Nothing is 
 
 | What rises | It means |
 | --- | --- |
-| `records: unverified` | Wasabi answered a request that names bex's credential, and bex cannot confirm that it signed the URL, that the request came within the URL's 15 minutes, or that the bytes fit the object. The log does not hold the request as it was sent. |
+| `records: unverified` | Wasabi answered a request that names bex's credential, and bex cannot confirm that it signed the URL, that the request came within the URL's 15 minutes, or that the bytes fit the object. The log does not hold the request as it was sent. Or the line of a URL bex signed can be read more than one way, or is longer than 64 KiB. |
 | `records: malformed`, more than all others | The log's format is not the one `parseAccessRecord` reads. A few are normal. |
 | `files: failed` | A file cannot be read, its downloads cannot be written, or the log bucket cannot be listed. bex-api logs `object storage download meter: <file> in <region>: <error>` and tries again every five minutes. |
 | `files: expired` | A file was more than five days old when it was found and was deleted unread, after bex-api or the log was away that long. |
+
+For an `unverified` record on a URL bex signed, bex-api logs the workspace: `object storage download meter: <file> in <region>: <n> requests on URLs signed for workspace <id> are unverified, so they are not billed`. One workspace alone points at what its client sends; several at once point at the log's format.
 
 If none of these rises, no replica can list the log bucket any more, though one could within the last day: its bucket or its line in the credential's policy is gone. Run `access-logs` again within five days, after which the oldest files are deleted unread.
 

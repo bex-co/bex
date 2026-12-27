@@ -19,6 +19,7 @@ package objectstorage_test
 import (
 	"context"
 	"crypto/rand"
+	"errors"
 	"fmt"
 	"net/url"
 	"strings"
@@ -44,6 +45,7 @@ type downloadEnv struct {
 	reg   *prometheus.Registry
 	path  string // the object's path at the store
 	files int
+	logs  []string // what the meter logged
 }
 
 const downloadedObject = "report 1.pdf"
@@ -60,25 +62,34 @@ func newDownloadEnv(t *testing.T) *downloadEnv {
 	if err != nil {
 		t.Fatal(err)
 	}
-	e.meter.Logf = t.Logf
+	e.meter.Logf = func(format string, args ...any) { e.logs = append(e.logs, fmt.Sprintf(format, args...)) }
 	e.meter.Metrics = objectstorage.NewDownloadMetrics(e.reg)
-	bucket, err := e.Svc.SystemBucket(e.ctx, e.WS, objectstorage.Oregon)
-	if err != nil {
-		t.Fatal(err)
-	}
-	key, err := objectstorage.ObjectKey(e.WS, bucket.ID, downloadedObject)
-	if err != nil {
-		t.Fatal(err)
-	}
-	e.Fake.Put(objectstorage.Oregon.Bucket(), key, make([]byte, 1000))
-	e.path = "/" + objectstorage.Oregon.Bucket() + "/" + key
+	e.path = e.object(downloadedObject)
 	return e
 }
 
-// target mints a download URL as `ea objects get` does, and is its request target.
-func (e *downloadEnv) target() string {
+// object stores a 1,000-byte object under the customer's key and returns its path
+// at the store.
+func (e *downloadEnv) object(name string) string {
 	e.Helper()
-	signed, err := e.Svc.MintGet(e.ctx, e.WS, objectstorage.Oregon, downloadedObject)
+	bucket, err := e.Svc.SystemBucket(e.ctx, e.WS, objectstorage.Oregon)
+	if err != nil {
+		e.Fatal(err)
+	}
+	key, err := objectstorage.ObjectKey(e.WS, bucket.ID, name)
+	if err != nil {
+		e.Fatal(err)
+	}
+	e.Fake.Put(objectstorage.Oregon.Bucket(), key, make([]byte, 1000))
+	return "/" + objectstorage.Oregon.Bucket() + "/" + key
+}
+
+// target mints a download URL as `ea objects get` does, and is its request target.
+func (e *downloadEnv) target() string { return e.targetOf(downloadedObject) }
+
+func (e *downloadEnv) targetOf(name string) string {
+	e.Helper()
+	signed, err := e.Svc.MintGet(e.ctx, e.WS, objectstorage.Oregon, name)
 	if err != nil {
 		e.Fatal(err)
 	}
@@ -91,11 +102,12 @@ func (e *downloadEnv) target() string {
 
 // logLine is one request in Wasabi's log format.
 type logLine struct {
-	method, target, agent string
-	status                int
-	sent, size            int64
-	at                    time.Time
-	requestID             string
+	method, target       string
+	key, referrer, agent string
+	status               int
+	sent, size           int64
+	at                   time.Time
+	requestID            string
 }
 
 func (l logLine) String() string {
@@ -116,12 +128,15 @@ func (l logLine) String() string {
 	if l.agent == "" {
 		l.agent = "Go-http-client/1.1"
 	}
+	if l.key == "" {
+		l.key = "some-key"
+	}
 	sent := "-"
 	if l.sent > 0 {
 		sent = fmt.Sprint(l.sent)
 	}
-	return fmt.Sprintf(`FB7994 bex-objects-oregon [%s] 130.117.252.80 5EAF73 %s REST.%s.OBJECT some-key "%s %s HTTP/1.1" %d - %s %d 19 5 "" "%s" -`,
-		l.at.UTC().Format("02/Jan/2006:15:04:05 -0700"), l.requestID, l.method, l.method, l.target, l.status, sent, l.size, l.agent)
+	return fmt.Sprintf(`FB7994 bex-objects-oregon [%s] 130.117.252.80 5EAF73 %s REST.%s.OBJECT %s "%s %s HTTP/1.1" %d - %s %d 19 5 "%s" "%s" -`,
+		l.at.UTC().Format("02/Jan/2006:15:04:05 -0700"), l.requestID, l.method, l.key, l.method, l.target, l.status, sent, l.size, l.referrer, l.agent)
 }
 
 // writeLog puts one log file in the log bucket and returns its name.
@@ -257,39 +272,99 @@ func TestOnlyPresignedDownloadsInTheLogAreBilled(t *testing.T) {
 	}
 }
 
+// TestADownloadIsBilledWhateverItsClientSends: the log repeats a client's words
+// as they are, and none of them changes what the download is.
+func TestADownloadIsBilledWhateverItsClientSends(t *testing.T) {
+	e := newDownloadEnv(t)
+	target := e.target()
+	const odd = "a\"b c\u00a0d.txt"
+	oddPath := e.object(odd)
+	_, oddQuery, _ := strings.Cut(e.targetOf(odd), "?")
+	for name, line := range map[string]logLine{
+		"a quote in the user agent":          {target: target, agent: `a"b`},
+		"an escaped quote in the user agent": {target: target, agent: `a\"b`},
+		"quotes in both headers":             {target: target, referrer: `"a" "`, agent: `"b" "`},
+		"a request in the user agent":        {target: target, agent: `"GET /x HTTP/1.1"`},
+		"a path that is not escaped":         {target: oddPath + "?" + oddQuery},
+		"a key that is not escaped":          {target: target, key: oddPath},
+	} {
+		t.Run(name, func(t *testing.T) {
+			line.sent, line.size = 1000, 1000
+			before := e.billed()
+			e.writeLog(line)
+			e.pass()
+			if got := e.billed() - before; got != 1000 {
+				t.Errorf("billed %d bytes for a download of 1,000", got)
+			}
+		})
+	}
+}
+
 // TestALineThatDoesNotHoldIsNotBilled: a log repeats what clients sent, so a line
 // bills a workspace only when bex signed the URL in it, for that object, and the
-// line reads one way.
+// line reads one way. A line that does not hold on a URL bex signed names the
+// workspace in the meter's log; one on any other URL raises nothing.
 func TestALineThatDoesNotHoldIsNotBilled(t *testing.T) {
 	e := newDownloadEnv(t)
 	target := e.target()
 	other := strings.Replace(target, e.WS, "tea-"+strings.Repeat("0", 20), 1)
+	e.object("100%")
+	const answer = ` HTTP/1.1" 200 - 999999 999999 1 1 "" "`
+	long := strings.Repeat("a", 100<<10)
 	for name, line := range map[string]struct {
 		line   fmt.Stringer
 		result string
+		named  bool
 	}{
-		"another workspace's object":    {logLine{target: other, sent: 1000, size: 1000}, "unverified"},
-		"another object":                {logLine{target: strings.Replace(target, "report%201.pdf", "other.pdf", 1), sent: 1000, size: 1000}, "unverified"},
-		"another life":                  {logLine{target: strings.Replace(target, "Expires=900", "Expires=604800", 1), sent: 1000, size: 1000}, "unverified"},
-		"no signature":                  {logLine{target: strings.Split(target, "&X-Amz-Signature=")[0], sent: 1000, size: 1000}, "unverified"},
-		"after the URL expired":         {logLine{target: target, at: time.Now().Add(time.Hour), sent: 1000, size: 1000}, "unverified"},
-		"before the URL was signed":     {logLine{target: target, at: time.Now().Add(-time.Hour), sent: 1000, size: 1000}, "unverified"},
-		"more bytes than the object":    {logLine{target: target, sent: 5000, size: 1000}, "unverified"},
-		"a quote in the user agent":     {logLine{target: target, sent: 1000, size: 1000, agent: `a"b`}, "malformed"},
-		"fields written by the client":  {logLine{target: target + ` HTTP/1.1" 200 - 999999 999999 1 1 "" "`, sent: 1, size: 1000}, "malformed"},
-		"a line that is not the format": {rawLine("hello"), "malformed"},
-		"a line without end":            {rawLine(logLine{target: target, sent: 1000, size: 1000, agent: strings.Repeat("a", 100<<10)}.String()), "malformed"},
+		"another workspace's object": {logLine{target: other, sent: 1000, size: 1000}, "unverified", false},
+		"another object":             {logLine{target: strings.Replace(target, "report%201.pdf", "other.pdf", 1), sent: 1000, size: 1000}, "unverified", false},
+		"another life":               {logLine{target: strings.Replace(target, "Expires=900", "Expires=604800", 1), sent: 1000, size: 1000}, "unverified", false},
+		"no signature":               {logLine{target: strings.Split(target, "&X-Amz-Signature=")[0], sent: 1000, size: 1000}, "unverified", false},
+		"after the URL expired":      {logLine{target: target, at: time.Now().Add(time.Hour), sent: 1000, size: 1000}, "unverified", false},
+		"before the URL was signed":  {logLine{target: target, at: time.Now().Add(-time.Hour), sent: 1000, size: 1000}, "unverified", false},
+		"more bytes than the object": {logLine{target: target, sent: 5000, size: 1000}, "unverified", true},
+		"a path that does not parse": {logLine{target: strings.Replace(e.targetOf("100%"), "100%25", "100%", 1), sent: 1000, size: 1000}, "unverified", false},
+
+		"a second answer in the target":     {logLine{target: target + answer, sent: 1, size: 1000}, "unverified", true},
+		"a second answer in a refused one":  {logLine{target: target + answer, status: 400, sent: 300}, "unverified", true},
+		"a second answer of another shape":  {logLine{target: target + `&X-Amz-Signature=" 403 x`, sent: 1000, size: 1000}, "unverified", true},
+		"a second answer in the user agent": {logLine{target: target, sent: 1000, size: 1000, agent: "x" + answer}, "unverified", true},
+		"a second answer in the key":        {logLine{target: target, sent: 1000, size: 1000, key: `x" 200 y`}, "unverified", true},
+		"a second request in the key":       {logLine{target: e.path, sent: 1000, size: 1000, key: `x "GET ` + target + `&X-Amz-Signature=`}, "unverified", true},
+		"a line without end":                {rawLine(logLine{target: target, sent: 1000, size: 1000, agent: long}.String()), "unverified", true},
+		"a request without end":             {logLine{target: target + "&X-Amz-Signature=" + long, sent: 1000, size: 1000}, "unverified", true},
+
+		"a second answer to an unsigned request": {logLine{target: e.path, status: 403, sent: 250, agent: "x" + answer}, "other", false},
+		"a second answer to a made-up URL":       {logLine{target: other, status: 403, sent: 250, agent: "x" + answer}, "other", false},
+		"a signed URL in the user agent":         {logLine{target: e.path, status: 403, sent: 250, agent: `" "GET ` + target + answer}, "other", false},
+		"an unsigned request without end":        {logLine{target: e.path, status: 403, sent: 250, agent: long}, "other", false},
+
+		"a line that is not the format":          {rawLine("hello"), "malformed", false},
+		"a long line that is not the format":     {rawLine(long), "malformed", false},
+		"a line whose request is never answered": {rawLine(strings.Split(logLine{target: target}.String(), ` HTTP/1.1"`)[0]), "malformed", false},
 	} {
 		t.Run(name, func(t *testing.T) {
-			before := e.records(line.result)
+			before, billed := e.records(line.result), e.billed()
+			e.logs = nil
 			// The next line is still read.
-			e.writeLog(line.line, logLine{target: target, status: 404, size: 0})
+			e.writeLog(line.line, logLine{target: "/", status: 404, size: 0})
 			e.pass()
-			if got := e.billed(); got != 0 {
-				t.Fatalf("billed %d bytes", got)
+			if got := e.billed() - billed; got != 0 {
+				t.Errorf("billed %d bytes", got)
 			}
-			if got := e.records(line.result); got != before+1 {
-				t.Errorf("%s records went from %v to %v, want one more", line.result, before, got)
+			want := before + 1
+			if line.result == "other" {
+				want++ // the next line
+			}
+			if got := e.records(line.result); got != want {
+				t.Errorf("%s records went from %v to %v, want %v", line.result, before, got, want)
+			}
+			logged := strings.Join(e.logs, "\n")
+			if strings.Contains(logged, "workspace "+e.WS) != line.named {
+				t.Errorf("the log names the workspace: %v, want %v\n%s", !line.named, line.named, logged)
+			}
+			if strings.Contains(logged, "X-Amz-") {
+				t.Errorf("the log repeats the URL:\n%s", logged)
 			}
 		})
 	}
@@ -368,6 +443,26 @@ func TestDownloadsNeverTightenTheS3ReadBudget(t *testing.T) {
 	}
 	if billed := e.billed(); billed != 5000 || reading != 1000 {
 		t.Errorf("billed %d and budgeted %d bytes, want 5000 and 1000", billed, reading)
+	}
+}
+
+// TestDownloadURLsAreMadePastTheS3ReadBudget: downloads are billed and never
+// refused (user decision 2026-12-26, ADR112 D8), so the monthly budget that refuses
+// an S3 read does not reach them.
+func TestDownloadURLsAreMadePastTheS3ReadBudget(t *testing.T) {
+	e := newDownloadEnv(t)
+	e.Svc.RecordEgress(e.ctx, e.WS, objectstorage.S3EgressBudgetFloor)
+	flushOnce(e.Svc)
+	bucket, err := e.Svc.SystemBucket(e.ctx, e.WS, objectstorage.Oregon)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var spent *objectstorage.QuotaError
+	if _, _, err := e.Svc.OpenObjectWith(e.ctx, e.WS, bucket, downloadedObject, objectstorage.GetOptions{}); !errors.As(err, &spent) || spent.Resource != objectstorage.QuotaEgress {
+		t.Fatalf("an S3 read past the budget = %v, want the egress refusal", err)
+	}
+	if _, err := e.Svc.MintGet(e.ctx, e.WS, objectstorage.Oregon, downloadedObject); err != nil {
+		t.Errorf("a download URL past the budget = %v, want one", err)
 	}
 }
 

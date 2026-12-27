@@ -2985,11 +2985,13 @@ groups:
       # ADR112 D2, D8: presigned downloads are counted, and billed, from Wasabi's
       # access logs. What cannot be read is not billed, so nothing else shows it.
       # An unverified record answered 200 or 206 to a URL that names bex's
-      # credential and does not hold; malformed records past half of all mean the
-      # log's format is not the one bex reads; a file or a listing that keeps
-      # failing is counted once a pass, every five minutes. The last term is a log
-      # that no replica can list any more, a day after one could: a process that
-      # never could takes the log for off and says nothing.
+      # credential and does not hold, or its line reads more than one way on a URL
+      # bex signed; bex-api's log names the workspace of a signed one. Malformed
+      # records past half of all mean the log's format is not the one bex reads; a
+      # file or a listing that keeps failing is counted once a pass, every five
+      # minutes. The last term is a log that no replica can list any more, a day
+      # after one could: a process that never could takes the log for off and says
+      # nothing.
       - alert: ObjectStorageDownloadsUncounted
         expr: |
           sum(increase(bex_usage_object_storage_access_log_records_total{result="unverified"}[6h])) > 0.5

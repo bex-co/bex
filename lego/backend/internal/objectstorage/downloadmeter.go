@@ -220,15 +220,18 @@ func (m *DownloadMeter) readFile(ctx context.Context, l *accessLog, name string)
 	}
 	defer file.Body.Close()
 	var downloads []store.ObjectStorageDownload
-	results := map[string]int{}
+	results, unverified := map[string]int{}, map[string]int{} // the second by workspace
 	lines := bufio.NewReaderSize(file.Body, maxAccessLogLine)
 	for {
-		line, err := readLine(lines)
+		line, cut, err := readLine(lines)
 		if line != "" {
-			d, result := l.signer.download(ctx, line)
+			d, result := l.signer.download(ctx, line, cut)
 			results[result]++
-			if result == recordDownload {
+			switch {
+			case result == recordDownload:
 				downloads = append(downloads, d)
+			case result == recordUnverified && d.WorkspaceID != "":
+				unverified[d.WorkspaceID]++
 			}
 		}
 		if errors.Is(err, io.EOF) {
@@ -245,21 +248,22 @@ func (m *DownloadMeter) readFile(ctx context.Context, l *accessLog, name string)
 		}
 	}
 	m.Metrics.records(l.region, results, added)
+	// The metric names no workspace (ADR010's series budget).
+	for workspaceID, n := range unverified {
+		m.Logf("object storage download meter: %s in %s: %d requests on URLs signed for workspace %s are unverified, so they are not billed", name, l.region, n, workspaceID)
+	}
 	return nil
 }
 
-// readLine reads one line without its end. A line longer than r's buffer reads
-// as a line of the format never does, so it counts as malformed.
-func readLine(r *bufio.Reader) (string, error) {
-	line, tooLong, err := r.ReadLine()
-	text := strings.TrimSpace(string(line))
-	if !tooLong || err != nil {
-		return text, err
+// readLine reads one line without its end. Of a line longer than r's buffer it
+// returns what the buffer holds, and that the line is cut.
+func readLine(r *bufio.Reader) (text string, cut bool, err error) {
+	line, more, err := r.ReadLine()
+	text, cut = strings.TrimSpace(string(line)), more
+	for more && err == nil {
+		_, more, err = r.ReadLine()
 	}
-	for tooLong && err == nil {
-		_, tooLong, err = r.ReadLine()
-	}
-	return `"`, err
+	return text, cut, err
 }
 
 // What became of a log file, the result label of the files counter.
@@ -294,7 +298,7 @@ func NewDownloadMetrics(reg prometheus.Registerer) *DownloadMetrics {
 		}, []string{"region", "result"}),
 		lines: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Namespace: "bex", Subsystem: "usage", Name: "object_storage_access_log_records_total",
-			Help: "Access log records by what they are: download (a presigned download), other (any other request), malformed (not in the log's format) or unverified (answered as a presigned download, but its signature, time or size does not hold, so it is not billed).",
+			Help: "Access log records by what they are: download (a presigned download), other (any other request), malformed (not in the log's format) or unverified (a presigned download whose signature, time, size or log line does not hold, so it is not billed).",
 		}, []string{"region", "result"}),
 		on: prometheus.NewGaugeVec(prometheus.GaugeOpts{
 			Namespace: "bex", Subsystem: "usage", Name: "object_storage_access_log_on",
