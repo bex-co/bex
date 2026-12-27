@@ -78,8 +78,8 @@ export function DatabasePlanSection({
   const haEdit = useEditHighAvailability();
 
   const selectedType = instanceTypes.find((it) => it.id === selected);
-  // Render's Free note follows a Free selection, as its picker shows it
-  // (w4/m727).
+  // Render's Free note follows a Free selection, above the plan rows as its
+  // shared plan list draws it (w4/m727, w37/056).
   const freeSelected = isFreeDatastorePlan(selected, selectedType?.name);
   const dirty = selected != null && selected !== database.plan;
   let planError: string | null = null;
@@ -174,6 +174,9 @@ export function DatabasePlanSection({
             {createReason}
           </p>
         ) : null}
+        {freeSelected ? (
+          <FreePlanNote note={t("databases.planPickerFree")} />
+        ) : null}
         {loading && instanceTypes.length === 0 ? (
           <PlanTierSlots count={POSTGRES_PLAN_SLOTS} />
         ) : instanceTypes.length === 0 ? (
@@ -191,9 +194,6 @@ export function DatabasePlanSection({
             onChange={setSelected}
           />
         )}
-        {freeSelected ? (
-          <FreePlanNote note={t("databases.planPickerFree")} />
-        ) : null}
 
         {planError ? (
           <p className="text-destructive text-sm" role="alert">

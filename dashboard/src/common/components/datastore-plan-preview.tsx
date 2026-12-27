@@ -184,8 +184,8 @@ export function DatastorePlanPreview({
   free = false,
 }: {
   kind: keyof typeof PLAN_COPY;
-  /** A Free Postgres database, whose card carries Render's Free note under
-   *  the list (w4/m727). */
+  /** A Free Postgres database, whose card carries Render's Free note above
+   *  the plan rows (w4/m727, w37/056). */
   free?: boolean;
 }) {
   const { t } = useTranslations();
@@ -197,10 +197,10 @@ export function DatastorePlanPreview({
         <CardDescription>{t(copy.description)}</CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
-        <PlanTierSlots count={copy.slots} connections={copy.connections} />
         {free && copy.freeNote ? (
           <FreePlanNote note={t(copy.freeNote)} />
         ) : null}
+        <PlanTierSlots count={copy.slots} connections={copy.connections} />
         <div className="flex justify-end gap-2 border-t pt-4">
           <Button variant="outline" disabled>
             {t(copy.cancel)}

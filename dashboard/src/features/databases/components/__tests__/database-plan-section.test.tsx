@@ -753,17 +753,23 @@ describe("DatabasePlanSection storage", () => {
   });
 });
 
-// w4/m727: Render's Postgres compute picker notes what Free means while Free
-// is the selected plan; the pending card of a Free database carries it in the
-// same place, between the list and the footer.
-describe("DatabasePlanSection Free note (w4/m727)", () => {
+// w4/m727, w37/056: Render's shared plan list (`freePlanNotice`) draws the
+// Postgres Free note above the plan rows while Free is the selected plan, on a
+// database's Plan page as on New Postgres; the pending card of a Free database
+// carries it in the same place.
+describe("DatabasePlanSection Free note (w4/m727, w37/056)", () => {
   const NOTE =
     "Free databases expire after 30 days and are intended for testing and prototyping.";
+  const precedes = (first: Node, second: Node) =>
+    (first.compareDocumentPosition(second) &
+      Node.DOCUMENT_POSITION_FOLLOWING) !==
+    0;
 
-  it("follows a Free selection", async () => {
+  it("shows above the plan rows while Free is selected", async () => {
     const user = userEvent.setup();
     render(<DatabasePlanSection database={DATABASE} onChanged={vi.fn()} />);
-    expect(screen.getByText(NOTE)).toBeInTheDocument();
+    const note = screen.getByText(NOTE);
+    expect(precedes(note, screen.getByRole("radiogroup"))).toBe(true);
 
     await user.click(screen.getByRole("radio", { name: /Starter/ }));
     expect(screen.queryByText(NOTE)).toBeNull();
@@ -782,15 +788,15 @@ describe("DatabasePlanSection Free note (w4/m727)", () => {
   it.each([true, false])(
     "the pending card draws it where the ready one does (free: %s)",
     (free) => {
-      const before = (card: Element) =>
-        card.querySelector('[data-slot="card-content"] > .border-t')!
-          .previousElementSibling!;
-      const pending = before(
+      // What the card's content opens on, and the plan rows after it.
+      const first = (card: Element) =>
+        card.querySelector('[data-slot="card-content"]')!.firstElementChild!;
+      const pending = first(
         render(<DatastorePlanPreview kind="postgres" free={free} />).container
           .firstElementChild!,
       );
       cleanup();
-      const ready = before(
+      const ready = first(
         render(
           <DatabasePlanSection
             database={free ? DATABASE : { ...DATABASE, plan: "starter" }}
@@ -801,6 +807,14 @@ describe("DatabasePlanSection Free note (w4/m727)", () => {
       if (free) {
         expect(shape(pending)).toBe(shape(ready));
         expect(ready).toHaveTextContent(NOTE);
+        // The rows come next: the inert tier slots, then the ready list.
+        expect(pending.nextElementSibling).toHaveAttribute(
+          "aria-hidden",
+          "true",
+        );
+        expect(
+          ready.nextElementSibling?.querySelector('[role="radiogroup"]'),
+        ).not.toBeNull();
       } else {
         expect(pending.textContent).not.toContain(NOTE);
         expect(ready.textContent).not.toContain(NOTE);
