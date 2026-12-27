@@ -913,22 +913,6 @@ func TestProjectScopedQueriesFilterDatastoresByQuery(t *testing.T) {
 		}
 	}
 
-	// Project-scoped live subscribe with statusCode=200 (both whole project and
-	// project narrowed to mixed web + keyValue) streams web request logs without 400.
-	svc.RequestPollInterval = 10 * time.Millisecond
-	stored := svc.History
-	svc.History = stampedNow(stored)
-	for _, query := range []url.Values{
-		{"project": {"prj-observed"}, "statusCode": {"200"}, "startTime": {"2026-07-05T00:00:00Z"}},
-		{"project": {"prj-observed"}, "resource": {"web", keyValueID}, "statusCode": {"200"}, "startTime": {"2026-07-05T00:00:00Z"}},
-	} {
-		rec := subscribeProject(t, svc, query, 200*time.Millisecond)
-		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "GET /ok 200") || strings.Contains(rec.Body.String(), "kv ready") {
-			t.Errorf("subscribe %s => %d %s", query.Encode(), rec.Code, rec.Body.String())
-		}
-	}
-	svc.History = stored
-
 	// GraphQL project+environment with statusCode=200 excludes keyValueID,
 	// and bare project view with statusCode=200 does not 400.
 	list, errs := runProjectQuery(t, svc, context.Background(), `project:"prj-observed", environment:"evm-1", statusCode:["200"]`)
@@ -959,6 +943,21 @@ func TestProjectScopedQueriesFilterDatastoresByQuery(t *testing.T) {
 		msgs := renderLogMessages(got)
 		if !slices.Contains(msgs, "GET /ok 200") || slices.Contains(msgs, "pg checkpoint") || slices.Contains(msgs, "kv ready") {
 			t.Errorf("MCP project %v = %v", args, msgs)
+		}
+	}
+
+	// Project-scoped live subscribe with statusCode=200 (both whole project and
+	// project narrowed to mixed web + keyValue) streams web request logs without 400.
+	// Last, because a tail may still read svc.History after its request ended.
+	svc.RequestPollInterval = 10 * time.Millisecond
+	svc.History = stampedNow(svc.History)
+	for _, query := range []url.Values{
+		{"project": {"prj-observed"}, "statusCode": {"200"}, "startTime": {"2026-07-05T00:00:00Z"}},
+		{"project": {"prj-observed"}, "resource": {"web", keyValueID}, "statusCode": {"200"}, "startTime": {"2026-07-05T00:00:00Z"}},
+	} {
+		rec := subscribeProject(t, svc, query, 200*time.Millisecond)
+		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "GET /ok 200") || strings.Contains(rec.Body.String(), "kv ready") {
+			t.Errorf("subscribe %s => %d %s", query.Encode(), rec.Code, rec.Body.String())
 		}
 	}
 }

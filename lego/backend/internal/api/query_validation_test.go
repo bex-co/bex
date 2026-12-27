@@ -23,6 +23,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -176,14 +177,14 @@ func TestInvalidQueryRangesAcrossSurfaces(t *testing.T) {
 // days and an hour back is refused before the store is asked. GraphQL's
 // logs, the dashboard's read, clamps it and reads.
 func TestRenderLogFloorAcrossSurfaces(t *testing.T) {
-	asked := 0
+	var asked atomic.Int64 // one read can ask the store several times at once
 	h, srv := serverWith(t, &core.Base{Client: fakeClient(sampleApp("web")), Namespace: "default"}, Deps{
 		LogHistory: func(context.Context, string, logs.LogQuery) ([]logs.LogEntry, error) {
-			asked++
+			asked.Add(1)
 			return nil, nil
 		},
 		LogLabelValues: func(context.Context, string, string, logs.LogQuery) ([]string, error) {
-			asked++
+			asked.Add(1)
 			return nil, nil
 		},
 	})
@@ -213,12 +214,12 @@ func TestRenderLogFloorAcrossSurfaces(t *testing.T) {
 			t.Errorf("%s from 31 days back = %s, want %q", tc.tool, payload, message)
 		}
 	}
-	if asked != 0 {
-		t.Errorf("the store was asked %d times for a refused window", asked)
+	if n := asked.Load(); n != 0 {
+		t.Errorf("the store was asked %d times for a refused window", n)
 	}
 	gql(t, h, `{ logs(resource: "web", startTime: "`+start+`") { logs { timestamp } } }`)
 	gql(t, h, `{ logLabelValues(resource: "web", label: "level", startTime: "`+start+`") }`)
-	if asked == 0 {
+	if asked.Load() == 0 {
 		t.Error("GraphQL's reads from 31 days back never asked the store, want them read")
 	}
 }

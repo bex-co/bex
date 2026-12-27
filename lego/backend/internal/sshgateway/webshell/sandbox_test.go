@@ -127,7 +127,8 @@ func TestSandboxAndServiceTicketsReachOnlyTheirOwnResolver(t *testing.T) {
 		t.Fatalf("a service ticket naming an sbx- id reached the sandbox resolver: %+v", g.asker.Asked())
 	}
 
-	g.exec.Command = nil // the service ticket's shell ran on the service
+	// A second gateway, on whose executor no shell has run.
+	g = newSandboxShellGateway(t, nil)
 	foreign := ids.New(ids.Sandbox)
 	conn, _, err = dialWS(t, g.srv, mintWS(t, shellticket.Claims{Subject: "user-1", SandboxID: foreign, WorkspaceID: "tea-b"}))
 	if err != nil {

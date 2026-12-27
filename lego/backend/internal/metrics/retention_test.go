@@ -25,6 +25,7 @@ import (
 	"net/url"
 	"reflect"
 	"strconv"
+	"sync"
 	"testing"
 	"time"
 
@@ -50,14 +51,18 @@ const (
 // retentionNow is the clock every retention test reads.
 var retentionNow = time.Date(2026, 11, 16, 12, 0, 0, 0, time.UTC)
 
-// planReader answers one plan for every workspace and counts its reads.
+// planReader answers one plan for every workspace and counts its reads, which
+// a chart of several sources makes at once.
 type planReader struct {
 	plan  string
 	err   error
+	mu    sync.Mutex
 	reads int
 }
 
 func (p *planReader) WorkspacePlan(context.Context, string) (string, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
 	p.reads++
 	return p.plan, p.err
 }

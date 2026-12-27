@@ -183,7 +183,8 @@ concurrency:
 # share of the rest, balanced by recorded package times, run four at a time
 # with each test binary on a database of its own (testdb, w22/m1209). `render-sdk` then
 # checks the whole Render response corpus the jobs recorded. deploy.yml calls
-# this workflow and still gets one result: it fails when any job fails.
+# this workflow and still gets one result: it fails when any job fails. `race`
+# runs only in this workflow's own runs, so it never holds a deploy.
 jobs:
   # Whether this run tests anything (scripts/suite_due.py): a pull request and
   # deploy.yml's call always do; a main push does unless the suite passed there
@@ -575,6 +576,69 @@ jobs:
       - name: stop test Postgres, OpenBao and Loki
         if: always()
         run: docker rm -f backend-test-postgres backend-test-openbao backend-test-loki
+
+  # The packages whose code shares state between goroutines, under the race
+  # detector (w27/016).
+  race:
+    needs: gate
+    # Public-repo safety (github-actions-validate.sh rule 7): fork PR heads never run this job.
+    if: github.workflow == 'test (backend)' && needs.gate.outputs.run == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    env:
+      GOWORK: "off"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # w6/m157: .pm is 93% of the tree (board evidence); skip it.
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/.pm/
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: lego/backend/go.mod
+          # A cache of its own, which go.mod's hash sets apart: a -race build
+          # shares no object with the other jobs', and the first job to end on a
+          # new go.sum saves the cache that every job with its key restores.
+          cache-dependency-path: |
+            lego/backend/go.mod
+            lego/backend/go.sum
+      # Fill the module cache first, with retries: a single proxy.golang.org
+      # fetch failure otherwise fails the suite (operator run 42069264215).
+      - name: download Go modules (with retries)
+        working-directory: lego/backend
+        run: |
+          for i in 1 2 3; do
+            go mod download && break
+            [ "$i" -lt 3 ] || exit 1
+            echo "go mod download attempt $i failed, retrying in $((i * 15))s..."; sleep $((i * 15))
+          done
+      # A list of its own: `backend_gate.py --ci unit` leaves out most of these.
+      # An estimated 6 to 8 minutes; split the job if it takes over 10.
+      # Not listed: agentsessions, apps and api, an estimated 8, 14 and 16
+      # minutes here, and store, whose tests need a database. No service is
+      # provided, so a test that wants one skips: BEX_TEST_REQUIRE_DEPS stays
+      # unset, and so does BEX_RENDERTEST_CORPUS, which the other jobs record.
+      # -count=1, because a race shows in some runs only.
+      - name: go test -race (backend packages that share state)
+        working-directory: lego/backend
+        run: >-
+          go test -race -count=1
+          ./internal/core
+          ./internal/deploys
+          ./internal/keyvalue
+          ./internal/logforward
+          ./internal/logs
+          ./internal/members
+          ./internal/metrics
+          ./internal/objectgw
+          ./internal/sandbox
+          ./internal/sshgateway/...
+          ./internal/usage
+          ./internal/webhooks
+          ./internal/workspaces
 
   render-sdk:
     needs: [gate, unit, integration]

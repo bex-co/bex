@@ -710,6 +710,7 @@ func TestBuildSourceLiveTailSSEWebSocketAndWatchdog(t *testing.T) {
 	svc.BuildNamespace = "builds"
 	svc.BuildPodWaitInterval = 5 * time.Millisecond
 	svc.BuildCloseWait = 50 * time.Millisecond
+	svc.TailHeartbeatInterval = 20 * time.Millisecond // before any tail: one may read it after its request ended
 	svc.DeployProgress = func(_ context.Context, resource string, _ time.Time) ([]DeployProgress, error) {
 		if resource != bdsID {
 			return nil, nil
@@ -803,7 +804,6 @@ func TestBuildSourceLiveTailSSEWebSocketAndWatchdog(t *testing.T) {
 
 	// An instance filter follows none of its lines: the tail stays open on
 	// its keepalives.
-	svc.TailHeartbeatInterval = 20 * time.Millisecond
 	for _, instance := range []string{"*", ""} {
 		rec := httptest.NewRecorder()
 		req := httptest.NewRequest(http.MethodGet, "/v1/logs/subscribe?"+url.Values{"resource": {bdsID}, "instance": {instance}}.Encode(), nil)

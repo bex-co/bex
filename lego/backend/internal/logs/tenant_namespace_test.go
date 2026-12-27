@@ -61,9 +61,13 @@ func logTenantNSApp(svc, ws, appID string) *appv1alpha1.App {
 }
 
 // capturingHistory records the namespace of the most recent history read — the
-// exact value that becomes the LogQL selector's `namespace=` label.
+// exact value that becomes the LogQL selector's `namespace=` label; a query
+// reads its build lines and its other lines at once (queryHistory).
 func capturingHistory(ns *string) LogHistorySource {
+	var mu sync.Mutex
 	return func(_ context.Context, namespace string, _ LogQuery) ([]LogEntry, error) {
+		mu.Lock()
+		defer mu.Unlock()
 		*ns = namespace
 		return nil, nil
 	}
