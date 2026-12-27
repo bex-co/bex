@@ -62,11 +62,18 @@ export type DeviceView = {
   challenge: string;
 };
 
+/** What a code is made of. Hydra v26.2.0 mints 8 letters and digits unless its
+ * own settings say otherwise (docs/ADR012-auth.md §8a). */
+const USER_CODE = /^[A-Za-z0-9-]{1,32}$/;
+
 /** What the device page's address, or its form, names. Null unless it is both
- * the code and Hydra's challenge. */
-function namedCode(params: URLSearchParams | FormData): DeviceView | null {
+ * the code and Hydra's challenge, "malformed" when its code cannot be one. */
+function namedCode(
+  params: URLSearchParams | FormData,
+): DeviceView | "malformed" | null {
   const userCode = String(params.get("user_code") ?? "").trim();
   const challenge = String(params.get("device_challenge") ?? "").trim();
+  if (userCode && !USER_CODE.test(userCode)) return "malformed";
   return userCode && challenge ? { userCode, challenge } : null;
 }
 
@@ -151,6 +158,7 @@ export async function handleDeviceVerification(
   if (!userCode) return { errorCode: "missing_code" };
 
   const code = namedCode(requestURL.searchParams);
+  if (code === "malformed") return { errorCode: "invalid_code" };
   if (!code) {
     const verify = new URL(DEVICE_VERIFY_PATH, hydra.public);
     verify.searchParams.set("user_code", userCode);
@@ -214,6 +222,7 @@ export async function handleDeviceConfirm(request: Request): Promise<Response> {
   // The form's address names the code too, so the person still gets back to the
   // page.
   const shown = namedCode(url.searchParams);
+  if (shown === "malformed") return redirectToDeviceError("invalid_code");
   const state = await fetchSession(request.headers.get("cookie") ?? "");
   if (state === "unknown") {
     return shown
@@ -238,6 +247,7 @@ export async function handleDeviceConfirm(request: Request): Promise<Response> {
     return error("malformed device confirmation", 400);
   }
   const code = namedCode(form);
+  if (code === "malformed") return redirectToDeviceError("invalid_code");
   if (!code) return error("missing device code", 400);
 
   const setPassword = passwordFirst(state.session, code);

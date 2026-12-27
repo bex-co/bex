@@ -78,12 +78,17 @@ describe("DeviceConfirmPage", () => {
     expect(result.current).toBe("ABCD-EFGH");
   });
 
-  it("posts nothing for a page with no code to pair", () => {
+  it("posts nothing, and leaves nothing in the tab, for a page with no code to pair", () => {
     routeData.deviceErrorCode = "invalid_code";
+    routeData.userCode = "not a code";
+    routeData.challenge = "challenge-1";
 
     render(<DeviceConfirmPage />);
 
     expect(submit).not.toHaveBeenCalled();
+    expect(replace).not.toHaveBeenCalled();
+    const { result } = renderHook(() => useDeviceCode());
+    expect(result.current).toBeNull();
   });
 
   it("can be sent on by hand when its script does not post", () => {

@@ -476,3 +476,88 @@ describe("a post whose code is not paired", () => {
     expect(hydra).toHaveBeenCalledOnce();
   });
 });
+
+describe("what the device page takes as a code", () => {
+  const signedIn = {
+    session: { id: "session-abc", active: true, identity: { id: "id-1" } },
+  };
+  const address = (code: string, challenge = "challenge-1") =>
+    `${DASHBOARD}/auth/device?${new URLSearchParams({ user_code: code, device_challenge: challenge })}`;
+  const post = (url: string, code: string) =>
+    new Request(url, {
+      method: "POST",
+      body: new URLSearchParams({
+        user_code: code,
+        device_challenge: "challenge-1",
+      }),
+      headers: { origin: DASHBOARD },
+    });
+  const stubHydra = () => {
+    const fetchMock = vi.fn(async () =>
+      Response.json({
+        redirect_to: `${PUBLIC}/oauth2/device/verify?device_verifier=v&client_id=${RENDER_CLI_CLIENT_ID}`,
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    return fetchMock;
+  };
+
+  it.each([
+    ["Hydra's default", "aC3kPq7x"],
+    ["its medium preset", "QWERTYUI"],
+    ["its low preset", "012345678"],
+    ["one written in groups", "ABCD-EFGH"],
+    ["the longest", "A".repeat(32)],
+  ])("pairs %s: %s", async (_, code) => {
+    fetchSessionMock.mockResolvedValue(signedIn);
+    stubHydra();
+    expect(await handleDeviceVerification(new Request(address(code)))).toEqual({
+      userCode: code,
+      challenge: "challenge-1",
+    });
+    const paired = await handleDeviceConfirm(post(address(code), code));
+    expect(paired.headers.get("location")).toContain("device_verifier=v");
+  });
+
+  describe.each([
+    ["words", "not a code"],
+    ["punctuation", "ABCD.EFGH"],
+    ["a line break", "ABCD\nEFGH"],
+    ["another alphabet", "\u0410BCDEFGH"],
+    ["more than 32 characters", "A".repeat(33)],
+  ])("answers %s as an invalid code", (_, code) => {
+    it.each([
+      ["signed in", signedIn],
+      ["signed out", { session: null }],
+      ["with Kratos out of reach", "unknown"],
+    ])("before anything is asked of Hydra, %s", async (_state, state) => {
+      fetchSessionMock.mockResolvedValue(state);
+      const hydra = stubHydra();
+
+      for (const url of [address(code), address(code, "")]) {
+        expect(await handleDeviceVerification(new Request(url))).toEqual({
+          errorCode: "invalid_code",
+        });
+      }
+      const answer = await handleDeviceConfirm(post(address(code), code));
+      expect(answer.status).toBe(303);
+      expect(answer.headers.get("location")).toBe(
+        "/auth/device?device_error=invalid_code",
+      );
+      expect(hydra).not.toHaveBeenCalled();
+    });
+
+    it("also when only the posted form names it", async () => {
+      fetchSessionMock.mockResolvedValue(signedIn);
+      const hydra = stubHydra();
+      const answer = await handleDeviceConfirm(
+        post(address("ABCD-EFGH"), code),
+      );
+      expect(answer.status).toBe(303);
+      expect(answer.headers.get("location")).toBe(
+        "/auth/device?device_error=invalid_code",
+      );
+      expect(hydra).not.toHaveBeenCalled();
+    });
+  });
+});
