@@ -6,21 +6,9 @@ const enAgentSessions: Record<string, TranslationEntry> = {
     message: "Agent sessions",
     description: "Agent sessions list page heading and document title",
   },
-  "agentSessions.listTitle": {
-    message: "Recent",
-    description: "Agent sessions recents heading — matches the rail",
-  },
   "agentSessions.colTask": {
     message: "Task",
     description: "Agent sessions table column header — the session's prompt",
-  },
-  "agentSessions.colRepo": {
-    message: "Repository",
-    description: "Agent sessions table column header — repo/branch",
-  },
-  "agentSessions.colAgent": {
-    message: "Agent",
-    description: "Agent sessions table column header — the driver agent",
   },
   "agentSessions.colPhase": {
     message: "Phase",
@@ -216,10 +204,6 @@ const enAgentSessions: Record<string, TranslationEntry> = {
   "agentSessions.exampleAddReadme": {
     message: "Add a README that explains how to run the project",
     description: "First-run example prompt chip",
-  },
-  "agentSessions.chipRemove": {
-    message: "Remove {name}",
-    description: "Accessible label of a mention chip's remove button",
   },
   // --- @ mention picker ---
   "agentSessions.mentionCategoryRepos": {
@@ -450,10 +434,6 @@ const enAgentSessions: Record<string, TranslationEntry> = {
     message: "Couldn't load this session",
     description: "Detail page — heading when the session read fails",
   },
-  "agentSessions.conversationTitle": {
-    message: "Conversation",
-    description: "Detail page — the live conversation column card title",
-  },
   "agentSessions.failureTitle": {
     message: "Session failed",
     description: "Detail page — heading over a failed session's reason",
@@ -646,10 +626,6 @@ const enAgentSessions: Record<string, TranslationEntry> = {
     description: "Detail header — toast after Stop turn is accepted",
   },
   // Steering composer
-  "agentSessions.steerTitle": {
-    message: "Steer this session",
-    description: "Steering composer card title",
-  },
   "agentSessions.steerErrorTitle": {
     message: "Couldn't send",
     description: "Steering composer — inline error alert title",
@@ -1058,16 +1034,6 @@ const enAgentSessions: Record<string, TranslationEntry> = {
     description:
       "Terminal session — transcript unavailable rather than live stream degraded",
   },
-  "agentSessions.showEarlierMessages_one": {
-    message: "Show {count} earlier message",
-    description:
-      "Button revealing older transcript messages hidden by the render window (singular)",
-  },
-  "agentSessions.showEarlierMessages_other": {
-    message: "Show {count} earlier messages",
-    description:
-      "Button revealing older transcript messages hidden by the render window (plural)",
-  },
   "agentSessions.groupThought": {
     message: "Thought",
     description: "Collapsible header for the agent's reasoning group",
@@ -1080,10 +1046,6 @@ const enAgentSessions: Record<string, TranslationEntry> = {
     message: "Terminal",
     description: "Collapsible header for a terminal-output group",
   },
-  "agentSessions.groupCommand": {
-    message: "Command",
-    description: "Collapsible header for a command/tool-call group",
-  },
   "agentSessions.groupDiff": {
     message: "Diff",
     description: "Label for a file-diff group when no path is given",
@@ -1091,18 +1053,6 @@ const enAgentSessions: Record<string, TranslationEntry> = {
   "agentSessions.terminalNoOutput": {
     message: "(no output)",
     description: "Placeholder when a terminal group has no captured output",
-  },
-  "agentSessions.toolInput": {
-    message: "Input",
-    description: "Section label for a tool call's input",
-  },
-  "agentSessions.toolOutput": {
-    message: "Output",
-    description: "Section label for a tool call's output",
-  },
-  "agentSessions.toolError": {
-    message: "Error",
-    description: "Section label for a tool call's error text",
   },
   "agentSessions.toolStateRunning": {
     message: "Running",
@@ -1142,14 +1092,6 @@ const enAgentSessions: Record<string, TranslationEntry> = {
   "agentSessions.activityRan_other": {
     message: "Ran {count} commands",
     description: "Activity-group summary when the turn ran commands/terminals",
-  },
-  "agentSessions.activitySteps_one": {
-    message: "{count} step",
-    description: "Activity-group summary fallback — the step count (singular)",
-  },
-  "agentSessions.activitySteps_other": {
-    message: "{count} steps",
-    description: "Activity-group summary fallback — the step count (plural)",
   },
   "agentSessions.activityRead_one": {
     message: "Read {count} file",

@@ -33,13 +33,10 @@ const esDeploys: Record<string, string> = {
   "deploys.preDeployFailed": "Falló",
   "deploys.preDeployCanceled": "Cancelado",
   "deploys.idLabel": "ID del despliegue",
-  "deploys.idCopied": "ID del despliegue copiado",
   "deploys.idCopyFailed": "No se pudo copiar el ID del despliegue",
   "deploys.loadErrorTitle": "No se pudo cargar este despliegue",
   "deploys.loadErrorBody":
     "No se pudo leer este despliegue en este momento. El despliegue en sí no se ve afectado.",
-  "deploys.durationValue": "Duración {duration}",
-  "deploys.durationInProgress": "Duración en curso",
   "deploys.durationActive": "En curso",
   "deploys.deployedAt": "Desplegado {timestamp}",
   "deploys.createdAt": "Creado {timestamp}",
@@ -359,7 +356,6 @@ const esDeploys: Record<string, string> = {
   "deploys.buildIdCopied": "ID de la compilación copiado",
   "deploys.buildIdCopyFailed": "No se pudo copiar el ID de la compilación",
   "deploys.buildSourceIdLabel": "ID del origen de build",
-  "deploys.buildSourceIdCopied": "ID del origen de build copiado",
   "deploys.buildSourceIdCopyFailed":
     "No se pudo copiar el ID del origen de build",
   "deploys.noticesTitle": "Avisos",

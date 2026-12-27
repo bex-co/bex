@@ -1,6 +1,5 @@
 const deEnvironments: Record<string, string> = {
   "environments.heading": "Umgebungen",
-  "environments.selectorLabel": "Ausgewählte Umgebung",
   "environments.newButton": "Neue Umgebung",
   "environments.emptyBody":
     "Noch keine Umgebungen. Erstelle eine (z. B. staging oder production), um die Ressourcen dieses Projekts zu gruppieren.",
@@ -8,10 +7,7 @@ const deEnvironments: Record<string, string> = {
     "Beim Laden der Umgebungen ist etwas schiefgelaufen. Versuche es gleich noch einmal.",
   "environments.refreshErrorBody":
     "Die Umgebungen konnten nicht aktualisiert werden. Die zuletzt geladenen Daten werden angezeigt.",
-  "environments.resourceCount_one": "{count} Ressource",
-  "environments.resourceCount_other": "{count} Ressourcen",
   "environments.moreActions": "Weitere Aktionen",
-  "environments.cardEmpty": "Noch keine Ressourcen in dieser Umgebung.",
   "environments.createTitle": "Neue Umgebung",
   "environments.createDescription":
     "Gruppiere eine Auswahl der Ressourcen dieses Projekts unter einem Namen, z. B. staging oder production.",
@@ -65,7 +61,6 @@ const deEnvironments: Record<string, string> = {
   "environments.movedServicesOut_other":
     "{count} Services wurden aus {project} entfernt.",
   "environments.settingsAction": "Alle Einstellungen",
-  "environments.protectedBadge": "Geschützt",
   "environments.ipAllowListLabel": "Einschränkungen für eingehende IPs",
   "environments.ipAllowListHint":
     "Nur die aufgeführten CIDR-Bereiche können die öffentlichen Services, Static Sites und Datastores dieser Umgebung erreichen. Eine Quelle muss außerdem die eigenen IP-Regeln jeder Ressource erfüllen.",
@@ -83,8 +78,6 @@ const deEnvironments: Record<string, string> = {
   "environments.ipAllowListInvalid":
     "Gib eindeutige, gültige IPv4- oder IPv6-CIDR-Blöcke ein.",
   "environments.ipAllowListAdd": "Quelle hinzufügen",
-  "environments.resourceCountLoading": "Wird gezählt…",
-  "environments.resourceCountUnknown": "Anzahl nicht verfügbar",
   "environments.resourcesUnavailable":
     "Einige Ressourcen konnten nicht geladen werden, daher ist diese Umgebung möglicherweise unvollständig oder veraltet.",
   "environments.resourcesLoading": "Ressourcen werden geladen…",
@@ -98,8 +91,6 @@ const deEnvironments: Record<string, string> = {
     "Ausgewählt (Name nicht verfügbar)",
   "environments.assignmentReadError":
     "Projekte oder Umgebungen konnten nicht geladen werden. Versuche es erneut; deine Auswahl bleibt erhalten.",
-  "environments.assignmentHint":
-    "Beim Erstellen einer Ressource filtert die Auswahl eines Projekts dessen Umgebungen. Wähle eine Umgebung, um die Ressource zu diesem Projekt hinzuzufügen. Bleibt „Keine Umgebung“ ausgewählt, wird die Ressource außerhalb jedes Projekts erstellt. Hat das Projekt noch keine Umgebung, erstelle zuerst eine auf der Seite des Projekts.",
   "environments.protectedPlacementAdminOnly":
     "Nur ein Admin kann Ressourcen in einer geschützten Umgebung erstellen oder sie in oder aus ihr verschieben.",
   "environments.moveLinkedEnvGroups":

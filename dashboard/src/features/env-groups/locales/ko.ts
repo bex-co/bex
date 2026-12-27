@@ -22,7 +22,6 @@ const koEnvGroups: Record<string, string> = {
   "envGroups.fileContentLabel": "내용",
   "envGroups.fileContentPlaceholder": "파일 내용",
   "envGroups.addInitialFile": "시크릿 파일 추가",
-  "envGroups.servicesLoading": "워크스페이스 서비스를 불러오는 중…",
   "envGroups.invalidInitialContents":
     "그룹을 생성하기 전에 위에 표시된 변수와 파일을 수정하세요.",
   "envGroups.nameLabel": "그룹 이름",
@@ -55,8 +54,6 @@ const koEnvGroups: Record<string, string> = {
   "envGroups.forbiddenBody": "환경 그룹을 보거나 관리할 권한이 없습니다.",
   "envGroups.genericTitle": "환경 그룹을 불러오지 못했습니다",
   "envGroups.genericBody": "문제가 발생했습니다. 다시 시도하세요.",
-  "envGroups.errorTitle": "그룹 내용을 불러오지 못했습니다",
-  "envGroups.errorBody": "문제가 발생했습니다. 다시 시도하세요.",
   "envGroups.backToList": "환경 그룹으로 돌아가기",
   "envGroups.renameButton": "이름 변경",
   "envGroups.manageButton": "관리",
@@ -102,8 +99,6 @@ const koEnvGroups: Record<string, string> = {
   "envGroups.varsEmptyTitle": "환경 변수가 없습니다",
   "envGroups.varsEmptyBody":
     "지금 변수를 추가하세요. 그룹을 먼저 연결할 필요는 없습니다.",
-  "envGroups.varDeleteConfirmBody":
-    "연결된 서비스는 이 변수 없이 다시 배포됩니다. 단, 자동 배포가 꺼진 저장소 기반 서비스는 현재 릴리스를 계속 제공하다가 다음 배포 때 변경 사항을 적용합니다.",
   "envGroups.filesTitle": "시크릿 파일",
   "envGroups.filesDescription":
     "암호화된 파일이 연결된 모든 서비스의 /etc/secrets에 마운트됩니다.",
@@ -114,8 +109,6 @@ const koEnvGroups: Record<string, string> = {
   "envGroups.filesEmptyTitle": "시크릿 파일이 없습니다",
   "envGroups.filesEmptyBody":
     "지금 파일을 추가하세요. 그룹을 먼저 연결할 필요는 없습니다.",
-  "envGroups.fileDeleteConfirmBody":
-    "연결된 서비스는 이 파일 없이 다시 배포됩니다. 단, 자동 배포가 꺼진 저장소 기반 서비스는 현재 릴리스를 계속 제공하다가 다음 배포 때 변경 사항을 적용합니다.",
   "envGroups.servicesTitle": "연결된 서비스",
   "envGroups.servicesDescription":
     "연결하거나 연결을 해제하면 서비스 구성이 변경됩니다. 자동 배포가 꺼진 저장소 기반 서비스는 다음 배포 때 변경 사항을 적용하고, 그 외 모든 서비스는 지금 배포됩니다.",

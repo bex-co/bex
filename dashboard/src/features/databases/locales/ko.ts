@@ -1,17 +1,6 @@
 const koDatabases: Record<string, string> = {
   "databases.resourceType": "데이터베이스",
   "databases.headerType": "PostgreSQL",
-  "databases.statTotal": "전체 데이터베이스",
-  "databases.statAvailable": "사용 가능",
-  "databases.statCreating": "생성 중",
-  "databases.cardTitle": "데이터베이스",
-  "databases.colName": "이름",
-  "databases.colStatus": "상태",
-  "databases.colPlan": "요금제",
-  "databases.colVersion": "버전",
-  "databases.colStorage": "스토리지",
-  "databases.colCreated": "생성",
-  "databases.colActions": "작업",
   "databases.statusAvailable": "사용 가능",
   "databases.statusCreating": "생성 중",
   "databases.statusRecovering": "복구 진행 중",
@@ -21,13 +10,7 @@ const koDatabases: Record<string, string> = {
   "databases.statusUnavailable": "사용 불가",
   "databases.statusSuspended": "일시 중지됨",
   "databases.statusUnknown": "알 수 없음",
-  "databases.errorTitle": "데이터베이스를 불러오지 못했습니다",
-  "databases.errorBody":
-    "bex-api 요청에 실패했습니다. 연결을 확인한 후 다시 시도하세요.",
-  "databases.emptyTitle": "아직 데이터베이스가 없습니다",
-  "databases.emptyBody": "첫 관리형 Postgres를 만들면 여기에 표시됩니다.",
   "databases.actionsMenu": "{name} 작업",
-  "databases.actionDelete": "삭제",
   "databases.deleteConfirmTitle": "{name} 데이터베이스를 삭제할까요?",
   "databases.deleteConfirmBody":
     "이 작업은 되돌릴 수 없습니다. 이 Postgres 인스턴스를 삭제하시겠습니까?",
@@ -287,7 +270,6 @@ const koDatabases: Record<string, string> = {
   "databases.toastRestartSuccess": "{name} 다시 시작 중…",
   "databases.toastLifecycleError":
     "{name} 데이터베이스에서 작업을 완료하지 못했습니다. 다시 시도하세요.",
-  "databases.recoveryTitle": "복구",
   "databases.recoveryDescription":
     "특정 시점 복구와 백업입니다. 복원하면 항상 새 데이터베이스가 만들어지며 현재 데이터베이스는 변경되지 않습니다.",
   "databases.recoveryDisabled":
@@ -740,7 +722,6 @@ const koDatabases: Record<string, string> = {
   "databases.fieldVersionDescription":
     "데이터베이스가 실행할 PostgreSQL 메이저 버전입니다.",
   // --- Apps: admin apps (Render's Postgres Apps page, w4/m551) ---
-  "databases.adminAppsTitle": "앱",
   "databases.adminAppsDescription":
     "이 데이터베이스와 같은 환경에 관리 앱을 웹 서비스로 배포하고 프라이빗 네트워크로 연결합니다.",
   "databases.adminAppsErrorTitle": "앱을 불러올 수 없습니다",

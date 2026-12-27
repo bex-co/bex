@@ -62,7 +62,6 @@ const zhCommon: Record<string, string> = {
   "common.topbarSearchNever": "从未",
   "common.topbarSearchServiceCount_other": "{count} 个服务",
   "common.topbarNew": "新建",
-  "common.topbarCreate": "创建资源",
   "common.topbarHelp": "帮助与资源",
   "common.topbarDocumentation": "文档",
   "common.topbarApiReference": "API 参考",
@@ -207,7 +206,6 @@ const zhCommon: Record<string, string> = {
   "common.timeFromPrevious": "距上一行",
   "common.timeFromStart": "距开始",
   "common.timeRowLabel": "{label}：",
-  "common.timeCopied": "已复制！",
   "common.timeCopyFailed": "无法复制时间",
   "common.ipAllowListProxiedTitle_other":
     "白名单在 {count} 个自定义域名上无法识别客户端",

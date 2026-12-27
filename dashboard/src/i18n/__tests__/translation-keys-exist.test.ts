@@ -1,5 +1,7 @@
+import ts from "typescript";
 import { describe, it, expect } from "vitest";
 import en from "@/i18n/resources-en";
+import { parseSource, readSources } from "@/test/source-tree";
 
 // Every `t("…")` call site must name a key that actually exists (w1/m86).
 //
@@ -91,6 +93,60 @@ function missingReport(found: Site[]): string[] {
     .sort();
 }
 
+// The other direction (w22/142): a message no source names is text kept up in
+// eight languages that nobody sees. A string literal names a key; a template
+// names every key its pattern matches. The pattern is read from the syntax
+// tree, not with a regex: `agentSessions.errors.${code}${variant ? `_${variant}` : ""}`
+// nests one template in another, which a regex cuts at the inner backtick.
+const HOLE = "[A-Za-z0-9_-]+";
+const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/** The keys an expression in a template's hole can spell. */
+function pattern(node: ts.Expression): string {
+  if (ts.isParenthesizedExpression(node)) return pattern(node.expression);
+  if (ts.isStringLiteralLike(node)) return escape(node.text);
+  if (ts.isConditionalExpression(node)) {
+    return `(?:${pattern(node.whenTrue)}|${pattern(node.whenFalse)})`;
+  }
+  if (!ts.isTemplateExpression(node)) return HOLE;
+  return node.templateSpans.reduce(
+    (head, span) => head + pattern(span.expression) + escape(span.literal.text),
+    escape(node.head.text),
+  );
+}
+
+/** Every literal and template pattern outside tests and the catalogs, which
+ *  are named for their language (`locales/en.ts`, `ory-copy/en.ts`). */
+function keyUses() {
+  const literals = new Set<string>();
+  const templates: RegExp[] = [];
+  for (const [path, text] of readSources()) {
+    if (/(^|[\\/])[a-z]{2}\.ts$/.test(path) || /^test[\\/]/.test(path)) {
+      continue;
+    }
+    const visit = (node: ts.Node) => {
+      if (ts.isStringLiteralLike(node)) literals.add(node.text);
+      // Only a head that spells the namespace: `${account}.${id}` is a
+      // storage key, and as a pattern it would match every key there is.
+      if (ts.isTemplateExpression(node) && node.head.text.includes(".")) {
+        templates.push(new RegExp(`^${pattern(node)}$`));
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(parseSource(path, text));
+  }
+  return { literals, templates };
+}
+
+/** Every English key no source names, a plural form by its base key. */
+function unusedKeys({ literals, templates }: ReturnType<typeof keyUses>) {
+  const named = (key: string) =>
+    literals.has(key) || templates.some((template) => template.test(key));
+  return Object.keys(en)
+    .filter((key) => !named(key) && !named(key.replace(/_(one|other)$/, "")))
+    .sort();
+}
+
 describe("translation keys exist", () => {
   it("discovers call sites (the glob is not silently empty)", () => {
     // A regex or glob that quietly stops matching would turn this whole file
@@ -113,6 +169,20 @@ describe("translation keys exist", () => {
     expect(
       report,
       `label-table keys with no message:\n${report.join("\n")}`,
+    ).toEqual([]);
+  });
+
+  it("names every message somewhere outside the tests", () => {
+    const uses = keyUses();
+    // A template that could name any namespace would hide every unused key.
+    expect(uses.templates.length).toBeGreaterThan(20);
+    expect(uses.templates.filter((t) => t.test("noSuchNamespace.key"))).toEqual(
+      [],
+    );
+    const unused = unusedKeys(uses);
+    expect(
+      unused,
+      `messages no source names; delete them from every language:\n  ${unused.join("\n  ")}`,
     ).toEqual([]);
   });
 });

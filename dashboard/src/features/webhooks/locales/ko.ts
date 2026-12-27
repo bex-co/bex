@@ -19,7 +19,6 @@ const koWebhooks: Record<string, string> = {
   "webhooks.proOnly":
     "웹훅은 Pro 요금제 이상에서 사용할 수 있습니다. 기존 엔드포인트는 계속 전송됩니다.",
   "webhooks.create": "웹훅 추가",
-  "webhooks.createTitle": "웹훅 추가",
   "webhooks.createDescription":
     "구독한 이벤트가 발생할 때마다 bex가 이 URL로 서명된 JSON 페이로드를 POST합니다.",
   "webhooks.createEnabledHelp":
@@ -66,12 +65,10 @@ const koWebhooks: Record<string, string> = {
   "webhooks.latestDelivered": "성공",
   "webhooks.latestFailed": "실패",
   "webhooks.latestRetrying": "재시도 중",
-  "webhooks.createCancel": "취소",
   "webhooks.createSubmit": "웹훅 생성",
   "webhooks.createSuccess": "웹훅을 생성했습니다",
   "webhooks.createError": "웹훅을 생성하지 못했습니다",
   "webhooks.copy": "서명 시크릿 복사",
-  "webhooks.copied": "시크릿을 클립보드에 복사했습니다",
   "webhooks.copyError":
     "복사하지 못했습니다. 텍스트를 선택하여 직접 복사하세요",
   "webhooks.toggle": "사용",
@@ -85,10 +82,6 @@ const koWebhooks: Record<string, string> = {
   "webhooks.deleteCancel": "취소",
   "webhooks.deleteSuccess": "{name} 삭제됨",
   "webhooks.deleteError": "{name} 삭제에 실패했습니다",
-  "webhooks.history": "전송 기록",
-  "webhooks.historyTitle": "전송 기록 — {name}",
-  "webhooks.historyBody":
-    "이 엔드포인트로 보낸 각 이벤트를 최신순으로 표시합니다. 실패한 전송은 지수 백오프로 재시도하며, 반복해서 실패하면 엔드포인트가 비활성화됩니다.",
   "webhooks.historyEmptyTitle": "아직 전송 내역이 없습니다",
   "webhooks.historyEmptyBody":
     "구독한 이벤트(예: 배포)를 발생시키면 여기에 표시됩니다.",
@@ -237,7 +230,6 @@ const koWebhooks: Record<string, string> = {
   "webhooks.event.autoscaling_config_changed": "자동 확장 구성 변경됨",
   "webhooks.event.plan_changed": "인스턴스 유형 변경됨",
   "webhooks.newTitle": "새 웹훅 만들기",
-  "webhooks.newMenuLabel": "새 웹훅",
   "webhooks.backToList": "웹훅 목록으로 돌아가기",
   "webhooks.fieldNameHelp": "이 웹훅의 고유한 이름입니다.",
   "webhooks.fieldUrlHelp": "bex가 각 알림을 이 URL로 POST 요청으로 보냅니다.",
@@ -248,7 +240,6 @@ const koWebhooks: Record<string, string> = {
   "webhooks.idLabel": "웹훅 ID:",
   "webhooks.copyId": "웹훅 ID 복사",
   "webhooks.copyUrl": "엔드포인트 URL 복사",
-  "webhooks.copiedGeneric": "클립보드에 복사했습니다",
   "webhooks.showMore": "{count}개 더 보기",
   "webhooks.showLess": "간단히 보기",
   "webhooks.createdByOn": "{creator}님이 {date}에 생성",
@@ -287,9 +278,6 @@ const koWebhooks: Record<string, string> = {
   "webhooks.secretHide": "시크릿 숨기기",
   "webhooks.secretLoadError": "서명 시크릿을 불러오지 못했습니다.",
   "webhooks.deleteSection": "웹훅 삭제",
-  "webhooks.deleteTypeToConfirm":
-    "확인하려면 아래에 다음을 입력하세요: {command}",
-  "webhooks.deleteCommandLabel": "확인",
 };
 
 export default koWebhooks;

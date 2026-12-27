@@ -1,6 +1,5 @@
 const ptEnvironments: Record<string, string> = {
   "environments.heading": "Ambientes",
-  "environments.selectorLabel": "Ambiente selecionado",
   "environments.newButton": "Novo ambiente",
   "environments.emptyBody":
     "Nenhum ambiente ainda. Crie um (ex.: staging ou production) para agrupar os recursos deste projeto.",
@@ -8,11 +7,7 @@ const ptEnvironments: Record<string, string> = {
     "Algo deu errado ao carregar os ambientes. Tente novamente em instantes.",
   "environments.refreshErrorBody":
     "Não foi possível atualizar os ambientes. Exibindo os últimos dados carregados.",
-  "environments.resourceCount_one": "{count} recurso",
-  "environments.resourceCount_many": "{count} de recursos",
-  "environments.resourceCount_other": "{count} recursos",
   "environments.moreActions": "Mais ações",
-  "environments.cardEmpty": "Nenhum recurso neste ambiente ainda.",
   "environments.createTitle": "Novo ambiente",
   "environments.createDescription":
     "Agrupe um subconjunto dos recursos deste projeto sob um nome, como staging ou production.",
@@ -73,7 +68,6 @@ const ptEnvironments: Record<string, string> = {
   "environments.movedServicesOut_many":
     "{count} de serviços foram tirados de {project}.",
   "environments.settingsAction": "Todas as configurações",
-  "environments.protectedBadge": "Protegido",
   "environments.ipAllowListLabel": "Restrições de IP de entrada",
   "environments.ipAllowListHint":
     "Somente os intervalos CIDR listados podem acessar os serviços públicos, Static Sites e datastores deste ambiente. Uma origem também precisa passar pelas regras de IP de cada recurso.",
@@ -91,8 +85,6 @@ const ptEnvironments: Record<string, string> = {
   "environments.ipAllowListInvalid":
     "Informe blocos CIDR IPv4 ou IPv6 válidos e únicos.",
   "environments.ipAllowListAdd": "Adicionar origem",
-  "environments.resourceCountLoading": "Contando…",
-  "environments.resourceCountUnknown": "Contagem indisponível",
   "environments.resourcesUnavailable":
     "Alguns recursos não puderam ser carregados, então este ambiente pode estar incompleto ou desatualizado.",
   "environments.resourcesLoading": "Carregando recursos…",
@@ -106,8 +98,6 @@ const ptEnvironments: Record<string, string> = {
     "Selecionado (nome indisponível)",
   "environments.assignmentReadError":
     "Não foi possível carregar os projetos ou ambientes. Tente novamente; qualquer seleção que você fez é mantida.",
-  "environments.assignmentHint":
-    "Ao criar um recurso, selecionar um projeto filtra os ambientes dele. Escolha um ambiente para adicionar o recurso a esse projeto. Deixar Nenhum ambiente selecionado cria o recurso fora de qualquer projeto. Se o projeto ainda não tem ambiente, crie um primeiro na página do projeto.",
   "environments.protectedPlacementAdminOnly":
     "Somente um administrador pode criar recursos em um ambiente protegido ou movê-los para dentro ou para fora dele.",
   "environments.moveLinkedEnvGroups":

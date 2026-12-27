@@ -82,10 +82,6 @@ const enEnvGroups: Record<string, TranslationEntry> = {
     message: "Add Secret File",
     description: "Add an initial secret file row",
   },
-  "envGroups.servicesLoading": {
-    message: "Loading workspace services…",
-    description: "Initial service links loading state",
-  },
   "envGroups.invalidInitialContents": {
     message:
       "Fix the variables and files marked above before creating the group.",
@@ -206,14 +202,6 @@ const enEnvGroups: Record<string, TranslationEntry> = {
   "envGroups.genericBody": {
     message: "Something went wrong. Please try again.",
     description: "Env-group generic query error body",
-  },
-  "envGroups.errorTitle": {
-    message: "Couldn't load group contents",
-    description: "Env-group editor error title",
-  },
-  "envGroups.errorBody": {
-    message: "Something went wrong. Please try again.",
-    description: "Env-group editor error body",
   },
   "envGroups.backToList": {
     message: "Back to environment groups",
@@ -362,11 +350,6 @@ const enEnvGroups: Record<string, TranslationEntry> = {
     message: "Add a variable now; the group doesn't need to be linked first.",
     description: "Env-group variable editor empty body",
   },
-  "envGroups.varDeleteConfirmBody": {
-    message:
-      "Linked services redeploy without this variable, except a repo-backed service with auto-deploy off, which keeps serving its current release and picks the change up on its next deploy.",
-    description: "Delete env-group variable warning",
-  },
   "envGroups.filesTitle": {
     message: "Secret Files",
     description: "Env-group secret-file editor title",
@@ -403,11 +386,6 @@ const enEnvGroups: Record<string, TranslationEntry> = {
   "envGroups.filesEmptyBody": {
     message: "Add a file now; the group doesn't need to be linked first.",
     description: "Env-group secret-file editor empty body",
-  },
-  "envGroups.fileDeleteConfirmBody": {
-    message:
-      "Linked services redeploy without this file, except a repo-backed service with auto-deploy off, which keeps serving its current release and picks the change up on its next deploy.",
-    description: "Delete env-group secret-file warning",
   },
   "envGroups.servicesTitle": {
     message: "Linked Services",

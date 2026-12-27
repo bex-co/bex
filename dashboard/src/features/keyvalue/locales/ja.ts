@@ -1,15 +1,5 @@
 const jaKeyValue: Record<string, string> = {
   "keyvalue.resourceType": "Key Value",
-  "keyvalue.statTotal": "Key Value ストア合計",
-  "keyvalue.statAvailable": "利用可能",
-  "keyvalue.statCreating": "作成中",
-  "keyvalue.cardTitle": "Key Value",
-  "keyvalue.colName": "名前",
-  "keyvalue.colStatus": "ステータス",
-  "keyvalue.colPlan": "コンピュートプラン",
-  "keyvalue.colVersion": "バージョン",
-  "keyvalue.colCreated": "作成日時",
-  "keyvalue.colActions": "操作",
   "keyvalue.statusAvailable": "利用可能",
   "keyvalue.statusCreating": "作成中",
   "keyvalue.statusRestarting": "再起動中",
@@ -58,14 +48,7 @@ const jaKeyValue: Record<string, string> = {
     "保存データの永続化モードが不明なため、プラットフォームの運用担当者が確認するまで Key Value を起動できません。データは変更されていません。",
   "keyvalue.statusReasonStorageShrinkRejected":
     "Key Value のストレージは増やすことしかできません。ボリュームを現在のサイズより小さくすることはできません。",
-  "keyvalue.errorTitle": "Key Value ストアを読み込めませんでした",
-  "keyvalue.errorBody":
-    "bex-api へのリクエストに失敗しました。接続を確認して、もう一度お試しください。",
-  "keyvalue.emptyTitle": "Key Value ストアはまだありません",
-  "keyvalue.emptyBody":
-    "最初のマネージド Key Value ストアを作成すると、ここに表示されます。",
   "keyvalue.actionsMenu": "{name} の操作",
-  "keyvalue.actionDelete": "削除",
   "keyvalue.deleteConfirmTitle": "Key Value インスタンスを削除",
   "keyvalue.deleteConfirmBody":
     "この操作は元に戻せません。この Key Value インスタンスを削除してもよろしいですか？",
@@ -76,7 +59,6 @@ const jaKeyValue: Record<string, string> = {
   "keyvalue.deleteSuccess": "{name} を削除しています…",
   "keyvalue.deleteError":
     "{name} を削除できませんでした。もう一度お試しください。",
-  "keyvalue.createButton": "新規 Key Value",
   "keyvalue.createTitle": "新規 Key Value",
   "keyvalue.createDescription":
     "マネージド Valkey (Redis 互換) インスタンスをプロビジョニングします。",

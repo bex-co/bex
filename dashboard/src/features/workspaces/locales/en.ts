@@ -1,10 +1,6 @@
 import type { TranslationEntry } from "@/i18n";
 
 const enWorkspaces: Record<string, TranslationEntry> = {
-  "workspaces.idCopied": {
-    message: "Workspace ID copied",
-    description: "Toast after copying the workspace ID",
-  },
   "workspaces.idCopyFailed": {
     message: "Couldn't copy the workspace ID",
     description: "Toast when copying the workspace ID fails",
@@ -577,15 +573,6 @@ const enWorkspaces: Record<string, TranslationEntry> = {
     description:
       "Notice on the two-factor card below the Pro plan, and the refusal for code PLAN_FEATURE_REQUIRED (Render's plan table, w7/070)",
   },
-  "workspaces.twoFactorErrorTitle": {
-    message: "Couldn't change the two-factor setting",
-    description: "Title of the inline error when the 2FA switch is refused",
-  },
-  "workspaces.twoFactorError": {
-    message: "Couldn't change the two-factor setting. Try again.",
-    description:
-      "Generic message when the 2FA switch fails without a recognised code",
-  },
   "workspaces.twoFactorUnenforceError": {
     message:
       "We're sorry. We weren't able to remove enforced two-factor authentication for this team. Try again?",
@@ -619,16 +606,6 @@ const enWorkspaces: Record<string, TranslationEntry> = {
       "Enforcing Google login requires the Pro plan or higher. A workspace that already enforces it keeps it until an admin turns it off.",
     description:
       "Notice on the Google login card below the Pro plan, and the refusal for code PLAN_FEATURE_REQUIRED (Render's plan table)",
-  },
-  "workspaces.googleLoginErrorTitle": {
-    message: "Couldn't change the Google login setting",
-    description:
-      "Title of the inline error when the Google login switch is refused",
-  },
-  "workspaces.googleLoginError": {
-    message: "Couldn't change the Google login setting. Try again.",
-    description:
-      "Generic message when the Google login switch fails without a recognised code",
   },
   "workspaces.googleLoginUnenforceError": {
     message: "Couldn't stop enforcing Google sign-in. Try again.",

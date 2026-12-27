@@ -1,15 +1,5 @@
 const esKeyValue: Record<string, string> = {
   "keyvalue.resourceType": "Key Value",
-  "keyvalue.statTotal": "Total de almacenes Key Value",
-  "keyvalue.statAvailable": "Disponibles",
-  "keyvalue.statCreating": "Creándose",
-  "keyvalue.cardTitle": "Key Value",
-  "keyvalue.colName": "Nombre",
-  "keyvalue.colStatus": "Estado",
-  "keyvalue.colPlan": "Plan de cómputo",
-  "keyvalue.colVersion": "Versión",
-  "keyvalue.colCreated": "Creado",
-  "keyvalue.colActions": "Acciones",
   "keyvalue.statusAvailable": "Disponible",
   "keyvalue.statusCreating": "Creándose",
   "keyvalue.statusRestarting": "Reiniciándose",
@@ -58,14 +48,7 @@ const esKeyValue: Record<string, string> = {
     "Se desconoce el modo de persistencia de los datos almacenados, por lo que el Key Value no puede iniciarse hasta que un operador de la plataforma lo confirme. No se modificó ningún dato.",
   "keyvalue.statusReasonStorageShrinkRejected":
     "El almacenamiento de Key Value solo crece: el volumen no puede ser menor que su tamaño actual.",
-  "keyvalue.errorTitle": "No se pudieron cargar los almacenes Key Value",
-  "keyvalue.errorBody":
-    "La solicitud a bex-api falló. Comprueba tu conexión y vuelve a intentarlo.",
-  "keyvalue.emptyTitle": "Aún no hay almacenes Key Value",
-  "keyvalue.emptyBody":
-    "Crea tu primer almacén Key Value administrado y aparecerá aquí.",
   "keyvalue.actionsMenu": "Acciones para {name}",
-  "keyvalue.actionDelete": "Eliminar",
   "keyvalue.deleteConfirmTitle": "Eliminar instancia de Key Value",
   "keyvalue.deleteConfirmBody":
     "Esta acción no se puede deshacer. ¿Seguro que quieres eliminar esta instancia de Key Value?",
@@ -75,7 +58,6 @@ const esKeyValue: Record<string, string> = {
   "keyvalue.deleteConfirm": "Eliminar instancia de Key Value",
   "keyvalue.deleteSuccess": "Eliminando {name}…",
   "keyvalue.deleteError": "No se pudo eliminar {name}. Inténtalo de nuevo.",
-  "keyvalue.createButton": "Nuevo Key Value",
   "keyvalue.createTitle": "Nuevo Key Value",
   "keyvalue.createDescription":
     "Aprovisiona una instancia administrada de Valkey (compatible con Redis).",

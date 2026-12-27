@@ -1,5 +1,4 @@
 const ruWorkspaces: Record<string, string> = {
-  "workspaces.idCopied": "ID рабочего пространства скопирован",
   "workspaces.idCopyFailed": "Не удалось скопировать ID рабочего пространства",
   "workspaces.switcherEmpty": "Выберите рабочее пространство",
   "workspaces.switcherLabel": "Рабочие пространства",
@@ -172,10 +171,6 @@ const ruWorkspaces: Record<string, string> = {
     "Изменить эту настройку могут только администраторы рабочего пространства.",
   "workspaces.twoFactorProPlanOnly":
     "Обязательная двухфакторная аутентификация доступна на тарифе Pro и выше. Рабочее пространство, где она уже включена, сохраняет её, пока администратор её не отключит.",
-  "workspaces.twoFactorErrorTitle":
-    "Не удалось изменить настройку двухфакторной аутентификации",
-  "workspaces.twoFactorError":
-    "Не удалось изменить настройку двухфакторной аутентификации. Повторите попытку.",
   "workspaces.twoFactorUnenforceError":
     "Извините, нам не удалось отключить обязательную двухфакторную аутентификацию для этой команды. Повторить попытку?",
   "workspaces.twoFactorErrorUnavailable":
@@ -186,10 +181,6 @@ const ruWorkspaces: Record<string, string> = {
   "workspaces.googleLoginSwitchLabel": "Требовать вход через Google",
   "workspaces.googleLoginProPlanOnly":
     "Обязательный вход через Google доступен на тарифе Pro и выше. Рабочее пространство, где он уже включён, сохраняет его, пока администратор его не отключит.",
-  "workspaces.googleLoginErrorTitle":
-    "Не удалось изменить настройку входа через Google",
-  "workspaces.googleLoginError":
-    "Не удалось изменить настройку входа через Google. Повторите попытку.",
   "workspaces.googleLoginUnenforceError":
     "Не удалось отключить обязательный вход через Google. Повторите попытку.",
   "workspaces.googleLoginErrorUnavailable":

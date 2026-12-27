@@ -178,7 +178,6 @@ const koBlueprints: Record<string, string> = {
   "blueprints.emptyTitle": "아직 만든 Blueprint 인스턴스가 없습니다.",
   "blueprints.emptyBody":
     "저장소 기반 render.yaml을 배포하면 Blueprint가 자동으로 등록됩니다. 배포하면 스택이 여기에 표시되며 동기화하거나 검증할 수 있습니다.",
-  "blueprints.loadingBody": "Blueprint를 불러오는 중…",
   "blueprints.errorTitle": "Blueprint를 불러오지 못했습니다",
   "blueprints.statusActive": "활성",
   "blueprints.statusInSync": "동기화됨",
@@ -187,7 +186,6 @@ const koBlueprints: Record<string, string> = {
   "blueprints.statusPaused": "일시 중지됨",
   "blueprints.statusUnknown": "{status}",
   "blueprints.resourceSuffixLabel": "리소스 이름 접미사",
-  "blueprints.detailTitle": "{name} · Blueprints",
   "blueprints.metaRepo": "저장소",
   "blueprints.metaCreated": "생성일",
   "blueprints.metaUpdated": "마지막 동기화",
@@ -239,7 +237,6 @@ const koBlueprints: Record<string, string> = {
     "이 리소스는 계속 실행되며 요금이 계속 발생할 수 있습니다. 이 Blueprint는 더 이상 이 리소스를 관리하지 않습니다.",
   "blueprints.manifestTitle": "render.yaml 매니페스트",
   "blueprints.plannedActions": "계획된 변경 사항",
-  "blueprints.plannedAction": "{operation} {kind} {name}",
   "blueprints.plannedManualEnvVars":
     "이 값은 Blueprint 파일에 없습니다(sync: false). 승인하려면 입력하세요.",
   "blueprints.plannedManualEnvVarLabel": "{service}: {key}",

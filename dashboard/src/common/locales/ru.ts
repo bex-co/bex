@@ -71,7 +71,6 @@ const ruCommon: Record<string, string> = {
   "common.topbarSearchServiceCount_many": "{count} сервисов",
   "common.topbarSearchServiceCount_other": "{count} сервиса",
   "common.topbarNew": "Создать",
-  "common.topbarCreate": "Создать ресурс",
   "common.topbarHelp": "Справка и ресурсы",
   "common.topbarDocumentation": "Документация",
   "common.topbarApiReference": "Справочник API",
@@ -235,7 +234,6 @@ const ruCommon: Record<string, string> = {
   "common.timeFromPrevious": "С предыдущей строки",
   "common.timeFromStart": "С начала",
   "common.timeRowLabel": "{label}:",
-  "common.timeCopied": "Скопировано",
   "common.timeCopyFailed": "Не удалось скопировать время",
   "common.ipAllowListProxiedTitle_one":
     "Список разрешённых адресов не видит клиентов на {count} пользовательском домене",

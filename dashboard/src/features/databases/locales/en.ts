@@ -10,52 +10,6 @@ const enDatabases: Record<string, TranslationEntry> = {
     description:
       "Small-caps resource type eyebrow above the database name in the header (Render's POSTGRESQL, w3/133)",
   },
-  // --- List page stat tiles ---
-  "databases.statTotal": {
-    message: "Total databases",
-    description: "Databases page stat card label",
-  },
-  "databases.statAvailable": {
-    message: "Available",
-    description: "Databases page stat card label (healthy databases)",
-  },
-  "databases.statCreating": {
-    message: "Creating",
-    description: "Databases page stat card label (provisioning databases)",
-  },
-  // --- List table ---
-  "databases.cardTitle": {
-    message: "Databases",
-    description: "Databases table card title",
-  },
-  "databases.colName": {
-    message: "Name",
-    description: "Databases table column header",
-  },
-  "databases.colStatus": {
-    message: "Status",
-    description: "Databases table column header",
-  },
-  "databases.colPlan": {
-    message: "Plan",
-    description: "Databases table column header (compute plan / tier)",
-  },
-  "databases.colVersion": {
-    message: "Version",
-    description: "Databases table column header (PostgreSQL major version)",
-  },
-  "databases.colStorage": {
-    message: "Storage",
-    description: "Databases table column header (disk size)",
-  },
-  "databases.colCreated": {
-    message: "Created",
-    description: "Databases table column header (relative age from createdAt)",
-  },
-  "databases.colActions": {
-    message: "Actions",
-    description: "Databases table actions column header (screen-reader only)",
-  },
   // --- Status badges ---
   "databases.statusAvailable": {
     message: "Available",
@@ -97,31 +51,10 @@ const enDatabases: Record<string, TranslationEntry> = {
     message: "Unknown",
     description: "Database status badge for an unrecognized status",
   },
-  // --- List states ---
-  "databases.errorTitle": {
-    message: "Couldn't load databases",
-    description: "Databases list error card title",
-  },
-  "databases.errorBody": {
-    message: "The request to bex-api failed. Check your connection and retry.",
-    description: "Databases list error card body",
-  },
-  "databases.emptyTitle": {
-    message: "No databases yet",
-    description: "Databases list empty state title",
-  },
-  "databases.emptyBody": {
-    message: "Create your first managed Postgres and it'll show up here.",
-    description: "Databases list empty state body",
-  },
   // --- Row actions / delete ---
   "databases.actionsMenu": {
     message: "Actions for {name}",
     description: "Accessible label for the per-row actions trigger",
-  },
-  "databases.actionDelete": {
-    message: "Delete",
-    description: "Row action: permanently delete the database",
   },
   "databases.deleteConfirmTitle": {
     message: "Delete {name}?",
@@ -979,10 +912,6 @@ const enDatabases: Record<string, TranslationEntry> = {
     description: "Toast when a lifecycle verb fails",
   },
   // --- Recovery panel ---
-  "databases.recoveryTitle": {
-    message: "Recovery",
-    description: "Recovery panel card title",
-  },
   "databases.recoveryDescription": {
     message:
       "Point-in-time recovery and backups. Restore always creates a new database — this one is never modified.",
@@ -2467,11 +2396,6 @@ const enDatabases: Record<string, TranslationEntry> = {
     description: "Create-Postgres version row description",
   },
   // --- Apps: admin apps (Render's Postgres Apps page, w4/m551) ---
-  "databases.adminAppsTitle": {
-    message: "Apps",
-    description:
-      "Database page Apps section title and navigation label (Render's Postgres Apps page)",
-  },
   "databases.adminAppsDescription": {
     message:
       "Deploy an admin app as a web service in this database's environment, connected to it over the private network.",

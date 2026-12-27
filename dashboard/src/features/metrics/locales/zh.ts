@@ -195,7 +195,6 @@ const zhMetrics: Record<string, string> = {
   "metrics.memoryRss": "常驻集大小 (RSS)",
   "metrics.memoryPageCache": "页缓存",
   "metrics.lockDelayedStoreUnavailable": "锁延迟查询需要日志存储",
-  "metrics.datastoreMetricsTitle": "指标",
   "metrics.datastoreMetricsDescription": "该实例的实时资源使用情况",
   "metrics.statusCode": "状态码",
   "metrics.statusCodeAll": "全部",

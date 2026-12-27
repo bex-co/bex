@@ -304,18 +304,6 @@ const enTeam: Record<string, TranslationEntry> = {
       "This member's account could not be looked up. They still hold a seat until an admin removes them.",
     description: "Tooltip for the unresolved-identity member badge",
   },
-  "team.inviteAcceptedAlready": {
-    message: "That invitation was already used",
-    description: "Toast when an invite token was already redeemed",
-  },
-  "team.inviteAcceptExpired": {
-    message: "That invitation has expired — ask for a new one",
-    description: "Toast when an invite token is past its expiry",
-  },
-  "team.inviteAcceptError": {
-    message: "Couldn't accept that invitation",
-    description: "Toast when redeeming an invite token fails",
-  },
   "team.errorTitle": {
     message: "Couldn't load the team",
     description: "Team panel generic error title",

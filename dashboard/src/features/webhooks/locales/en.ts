@@ -72,10 +72,6 @@ const enWebhooks: Record<string, TranslationEntry> = {
     message: "Add webhook",
     description: "Button that opens the create dialog",
   },
-  "webhooks.createTitle": {
-    message: "Add a webhook",
-    description: "Create dialog title",
-  },
   "webhooks.createDescription": {
     message:
       "bex will POST a signed JSON payload to this URL whenever a subscribed event happens.",
@@ -213,10 +209,6 @@ const enWebhooks: Record<string, TranslationEntry> = {
     message: "Retrying",
     description: "Latest endpoint attempt failed with a retry pending",
   },
-  "webhooks.createCancel": {
-    message: "Cancel",
-    description: "Create dialog cancel button",
-  },
   "webhooks.createSubmit": {
     message: "Create webhook",
     description: "Create page submit button (Render: 'Create Webhook')",
@@ -232,10 +224,6 @@ const enWebhooks: Record<string, TranslationEntry> = {
   "webhooks.copy": {
     message: "Copy signing secret",
     description: "Copy-secret button label",
-  },
-  "webhooks.copied": {
-    message: "Secret copied to clipboard",
-    description: "Toast after copying the secret",
   },
   "webhooks.copyError": {
     message: "Couldn't copy — select the text and copy it manually",
@@ -281,19 +269,6 @@ const enWebhooks: Record<string, TranslationEntry> = {
   "webhooks.deleteError": {
     message: "Couldn't delete {name}",
     description: "Toast after a failed delete",
-  },
-  "webhooks.history": {
-    message: "Delivery history",
-    description: "Accessible label of the per-endpoint history button",
-  },
-  "webhooks.historyTitle": {
-    message: "Deliveries — {name}",
-    description: "Delivery-history dialog title",
-  },
-  "webhooks.historyBody": {
-    message:
-      "Each event sent to this endpoint, newest first. Failed deliveries retry on an exponential backoff; repeated failure disables the endpoint.",
-    description: "Delivery-history dialog description",
   },
   "webhooks.historyEmptyTitle": {
     message: "No deliveries yet",
@@ -863,11 +838,6 @@ const enWebhooks: Record<string, TranslationEntry> = {
     message: "Create a new webhook",
     description: "Create page heading (Render: 'Create a new Webhook')",
   },
-  "webhooks.newMenuLabel": {
-    message: "New Webhook",
-    description:
-      "+ New menu entry; worded like the other entries, unlike the create page heading",
-  },
   "webhooks.backToList": {
     message: "Back to webhooks",
     description: "Accessible label of the create/detail pages' back link",
@@ -905,10 +875,6 @@ const enWebhooks: Record<string, TranslationEntry> = {
   "webhooks.copyUrl": {
     message: "Copy endpoint URL",
     description: "Accessible label of the header URL copy button",
-  },
-  "webhooks.copiedGeneric": {
-    message: "Copied to clipboard",
-    description: "Toast after copying the id or URL",
   },
   "webhooks.showMore": {
     message: "Show {count} more",
@@ -1052,14 +1018,6 @@ const enWebhooks: Record<string, TranslationEntry> = {
   "webhooks.deleteSection": {
     message: "Delete webhook",
     description: "Settings danger-zone heading",
-  },
-  "webhooks.deleteTypeToConfirm": {
-    message: "Type {command} below to confirm.",
-    description: "Type-to-confirm instruction in the delete dialog",
-  },
-  "webhooks.deleteCommandLabel": {
-    message: "Confirmation",
-    description: "Accessible label of the type-to-confirm input",
   },
 };
 

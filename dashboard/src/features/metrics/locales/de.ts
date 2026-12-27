@@ -229,7 +229,6 @@ const deMetrics: Record<string, string> = {
   "metrics.memoryPageCache": "Seitencache",
   "metrics.lockDelayedStoreUnavailable":
     "Durch Sperren verzögerte Abfragen benötigen den Log-Speicher",
-  "metrics.datastoreMetricsTitle": "Metriken",
   "metrics.datastoreMetricsDescription":
     "Aktuelle Ressourcennutzung dieser Instanz",
   "metrics.statusCode": "Statuscode",

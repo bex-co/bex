@@ -20,7 +20,6 @@ const deWebhooks: Record<string, string> = {
   "webhooks.proOnly":
     "Webhooks erfordern den Tarif Pro oder höher. Bestehende Endpunkte werden weiterhin beliefert.",
   "webhooks.create": "Webhook hinzufügen",
-  "webhooks.createTitle": "Webhook hinzufügen",
   "webhooks.createDescription":
     "bex sendet per POST eine signierte JSON-Payload an diese URL, sobald ein abonniertes Ereignis eintritt.",
   "webhooks.createEnabledHelp":
@@ -70,12 +69,10 @@ const deWebhooks: Record<string, string> = {
   "webhooks.latestDelivered": "Erfolgreich",
   "webhooks.latestFailed": "Fehlgeschlagen",
   "webhooks.latestRetrying": "Neuer Versuch läuft",
-  "webhooks.createCancel": "Abbrechen",
   "webhooks.createSubmit": "Webhook erstellen",
   "webhooks.createSuccess": "Webhook erstellt",
   "webhooks.createError": "Der Webhook konnte nicht erstellt werden",
   "webhooks.copy": "Signing Secret kopieren",
-  "webhooks.copied": "Secret in die Zwischenablage kopiert",
   "webhooks.copyError":
     "Kopieren fehlgeschlagen — markiere den Text und kopiere ihn manuell",
   "webhooks.toggle": "Aktiviert",
@@ -89,10 +86,6 @@ const deWebhooks: Record<string, string> = {
   "webhooks.deleteCancel": "Abbrechen",
   "webhooks.deleteSuccess": "{name} gelöscht",
   "webhooks.deleteError": "{name} konnte nicht gelöscht werden",
-  "webhooks.history": "Zustellverlauf",
-  "webhooks.historyTitle": "Zustellungen — {name}",
-  "webhooks.historyBody":
-    "Jedes an diesen Endpunkt gesendete Ereignis, neueste zuerst. Fehlgeschlagene Zustellungen werden mit exponentiellem Backoff wiederholt; bei wiederholtem Fehlschlagen wird der Endpunkt deaktiviert.",
   "webhooks.historyEmptyTitle": "Noch keine Zustellungen",
   "webhooks.historyEmptyBody":
     "Löse ein abonniertes Ereignis aus — zum Beispiel ein Deployment —, um es hier zu sehen.",
@@ -257,7 +250,6 @@ const deWebhooks: Record<string, string> = {
     "Autoscaling-Konfiguration geändert",
   "webhooks.event.plan_changed": "Tarif geändert",
   "webhooks.newTitle": "Neuen Webhook erstellen",
-  "webhooks.newMenuLabel": "Neuer Webhook",
   "webhooks.backToList": "Zurück zu den Webhooks",
   "webhooks.fieldNameHelp": "Ein eindeutiger Name für diesen Webhook.",
   "webhooks.fieldUrlHelp":
@@ -269,7 +261,6 @@ const deWebhooks: Record<string, string> = {
   "webhooks.idLabel": "Webhook-ID:",
   "webhooks.copyId": "Webhook-ID kopieren",
   "webhooks.copyUrl": "Endpunkt-URL kopieren",
-  "webhooks.copiedGeneric": "In die Zwischenablage kopiert",
   "webhooks.showMore": "{count} weitere anzeigen",
   "webhooks.showLess": "Weniger anzeigen",
   "webhooks.createdByOn": "Erstellt von {creator} am {date}",
@@ -309,8 +300,6 @@ const deWebhooks: Record<string, string> = {
   "webhooks.secretHide": "Secret ausblenden",
   "webhooks.secretLoadError": "Das Signing Secret konnte nicht geladen werden.",
   "webhooks.deleteSection": "Webhook löschen",
-  "webhooks.deleteTypeToConfirm": "Gib zur Bestätigung unten {command} ein.",
-  "webhooks.deleteCommandLabel": "Bestätigung",
 };
 
 export default deWebhooks;

@@ -20,7 +20,6 @@ const ptWebhooks: Record<string, string> = {
   "webhooks.proOnly":
     "Webhooks exigem o plano Pro ou superior. Os endpoints existentes continuam recebendo entregas.",
   "webhooks.create": "Adicionar webhook",
-  "webhooks.createTitle": "Adicionar um webhook",
   "webhooks.createDescription":
     "O bex enviará um POST com um payload JSON assinado para esta URL sempre que um evento assinado ocorrer.",
   "webhooks.createEnabledHelp":
@@ -69,12 +68,10 @@ const ptWebhooks: Record<string, string> = {
   "webhooks.latestDelivered": "Bem-sucedida",
   "webhooks.latestFailed": "Falhou",
   "webhooks.latestRetrying": "Tentando novamente",
-  "webhooks.createCancel": "Cancelar",
   "webhooks.createSubmit": "Criar webhook",
   "webhooks.createSuccess": "Webhook criado",
   "webhooks.createError": "Não foi possível criar o webhook",
   "webhooks.copy": "Copiar segredo de assinatura",
-  "webhooks.copied": "Segredo copiado para a área de transferência",
   "webhooks.copyError":
     "Não foi possível copiar — selecione o texto e copie manualmente",
   "webhooks.toggle": "Ativado",
@@ -88,10 +85,6 @@ const ptWebhooks: Record<string, string> = {
   "webhooks.deleteCancel": "Cancelar",
   "webhooks.deleteSuccess": "{name} excluído",
   "webhooks.deleteError": "Não foi possível excluir {name}",
-  "webhooks.history": "Histórico de entregas",
-  "webhooks.historyTitle": "Entregas — {name}",
-  "webhooks.historyBody":
-    "Cada evento enviado a este endpoint, do mais recente ao mais antigo. As entregas com falha são repetidas com backoff exponencial; falhas repetidas desativam o endpoint.",
   "webhooks.historyEmptyTitle": "Ainda não há entregas",
   "webhooks.historyEmptyBody":
     "Dispare um evento assinado — um deploy, por exemplo — para vê-lo aqui.",
@@ -258,7 +251,6 @@ const ptWebhooks: Record<string, string> = {
     "Configuração de escalonamento automático alterada",
   "webhooks.event.plan_changed": "Plano alterado",
   "webhooks.newTitle": "Criar um novo webhook",
-  "webhooks.newMenuLabel": "Novo webhook",
   "webhooks.backToList": "Voltar para webhooks",
   "webhooks.fieldNameHelp": "Um nome único para este webhook.",
   "webhooks.fieldUrlHelp":
@@ -270,7 +262,6 @@ const ptWebhooks: Record<string, string> = {
   "webhooks.idLabel": "ID do webhook:",
   "webhooks.copyId": "Copiar ID do webhook",
   "webhooks.copyUrl": "Copiar URL do endpoint",
-  "webhooks.copiedGeneric": "Copiado para a área de transferência",
   "webhooks.showMore": "Mostrar mais {count}",
   "webhooks.showLess": "Mostrar menos",
   "webhooks.createdByOn": "Criado por {creator} em {date}",
@@ -311,8 +302,6 @@ const ptWebhooks: Record<string, string> = {
   "webhooks.secretLoadError":
     "Não foi possível carregar o segredo de assinatura.",
   "webhooks.deleteSection": "Excluir webhook",
-  "webhooks.deleteTypeToConfirm": "Digite {command} abaixo para confirmar.",
-  "webhooks.deleteCommandLabel": "Confirmação",
 };
 
 export default ptWebhooks;

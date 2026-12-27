@@ -77,9 +77,6 @@ const ptTeam: Record<string, string> = {
   "team.identityUnresolved": "Não resolvida",
   "team.identityUnresolvedTooltip":
     "Não foi possível consultar a conta deste membro. Ele continua ocupando uma vaga até que um administrador o remova.",
-  "team.inviteAcceptedAlready": "Esse convite já foi usado",
-  "team.inviteAcceptExpired": "Esse convite expirou — peça um novo",
-  "team.inviteAcceptError": "Não foi possível aceitar esse convite",
   "team.errorTitle": "Não foi possível carregar a equipe",
   "team.errorBody":
     "Algo deu errado ao carregar os membros deste workspace. Tente novamente.",

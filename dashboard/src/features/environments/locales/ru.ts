@@ -1,6 +1,5 @@
 const ruEnvironments: Record<string, string> = {
   "environments.heading": "Окружения",
-  "environments.selectorLabel": "Выбранное окружение",
   "environments.newButton": "Новое окружение",
   "environments.emptyBody":
     "Окружений пока нет. Создайте одно (например, staging или production), чтобы сгруппировать ресурсы этого проекта.",
@@ -8,12 +7,7 @@ const ruEnvironments: Record<string, string> = {
     "Не удалось загрузить окружения. Повторите попытку чуть позже.",
   "environments.refreshErrorBody":
     "Не удалось обновить окружения. Показаны последние загруженные данные.",
-  "environments.resourceCount_one": "{count} ресурс",
-  "environments.resourceCount_few": "{count} ресурса",
-  "environments.resourceCount_many": "{count} ресурсов",
-  "environments.resourceCount_other": "{count} ресурса",
   "environments.moreActions": "Другие действия",
-  "environments.cardEmpty": "В этом окружении пока нет ресурсов.",
   "environments.createTitle": "Новое окружение",
   "environments.createDescription":
     "Сгруппируйте часть ресурсов этого проекта под одним названием, например staging или production.",
@@ -81,7 +75,6 @@ const ruEnvironments: Record<string, string> = {
   "environments.movedServicesOut_few":
     "{count} сервиса больше не в проекте {project}.",
   "environments.settingsAction": "Все настройки",
-  "environments.protectedBadge": "Защищено",
   "environments.ipAllowListLabel": "Ограничения входящих IP",
   "environments.ipAllowListHint":
     "Только перечисленные диапазоны CIDR могут обращаться к публичным сервисам, Static Site и хранилищам данных этого окружения. Источник также должен соответствовать собственным правилам IP каждого ресурса.",
@@ -99,8 +92,6 @@ const ruEnvironments: Record<string, string> = {
   "environments.ipAllowListInvalid":
     "Введите уникальные корректные блоки CIDR IPv4 или IPv6.",
   "environments.ipAllowListAdd": "Добавить источник",
-  "environments.resourceCountLoading": "Подсчёт…",
-  "environments.resourceCountUnknown": "Количество недоступно",
   "environments.resourcesUnavailable":
     "Некоторые ресурсы не удалось загрузить, поэтому это окружение может быть неполным или устаревшим.",
   "environments.resourcesLoading": "Загрузка ресурсов…",
@@ -113,8 +104,6 @@ const ruEnvironments: Record<string, string> = {
   "environments.assignmentSelectedUnavailable": "Выбрано (название недоступно)",
   "environments.assignmentReadError":
     "Не удалось загрузить проекты или окружения. Повторите попытку; сделанный вами выбор сохранён.",
-  "environments.assignmentHint":
-    "При создании ресурса выбор проекта отфильтровывает его окружения. Выберите окружение, чтобы добавить ресурс в этот проект. Если оставить «Без окружения», ресурс будет создан вне проектов. Если в проекте ещё нет окружений, сначала создайте одно на странице проекта.",
   "environments.protectedPlacementAdminOnly":
     "Только администратор может создавать ресурсы в защищённом окружении и перемещать их в него или из него.",
   "environments.moveLinkedEnvGroups":

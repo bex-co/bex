@@ -14,12 +14,6 @@ const esSandboxGroups: Record<string, string> = {
   "sandboxGroups.errorNameTaken": "El nombre ya está en uso",
   "sandboxGroups.errorNameInvalid":
     "El nombre del grupo debe tener de 1 a {max} caracteres, sin espacios al principio ni al final y sin caracteres de control.",
-  "sandboxGroups.errorLimitReached_one":
-    "Este espacio de trabajo ya tiene el máximo de {count} grupo de sandbox.",
-  "sandboxGroups.errorLimitReached_many":
-    "Este espacio de trabajo ya tiene el máximo de {count} de grupos de sandbox.",
-  "sandboxGroups.errorLimitReached_other":
-    "Este espacio de trabajo ya tiene el máximo de {count} grupos de sandbox.",
   "sandboxGroups.errorLimitReachedGeneric":
     "Este espacio de trabajo ha alcanzado su límite de grupos de sandbox.",
   "sandboxGroups.errorLimitTitle": "Se alcanzó el límite de grupos de sandbox",
@@ -29,9 +23,6 @@ const esSandboxGroups: Record<string, string> = {
   "sandboxGroups.addPaymentMethodAction": "Añadir método de pago",
   "sandboxGroups.previewBadge": "Vista previa",
   "sandboxGroups.createdTitle": "Grupo de sandbox creado",
-  "sandboxGroups.createdDescription":
-    "{name} está listo. Pasa su ID como sandboxGroupId cuando crees un sandbox en él.",
-  "sandboxGroups.createdDone": "Listo",
   "sandboxGroups.fieldId": "ID",
   "sandboxGroups.fieldDefault": "Grupo predeterminado",
   "sandboxGroups.defaultYes": "Sí",
@@ -40,16 +31,12 @@ const esSandboxGroups: Record<string, string> = {
   "sandboxGroups.copyId": "Copiar ID del grupo de sandbox",
   "sandboxGroups.copied": "ID del grupo de sandbox copiado",
   "sandboxGroups.copyError": "No se pudo copiar el ID del grupo de sandbox",
-  "sandboxGroups.environmentLoading": "Cargando entornos",
-  "sandboxGroups.environmentsError":
-    "No se pudieron cargar tus entornos. Aun así puedes crear el grupo sin entorno.",
   "sandboxGroups.errorEnvironmentGone":
     "Ese entorno ya no existe. Elige otro o ninguno.",
   "sandboxGroups.pageTitle": "Grupos de sandbox",
   "sandboxGroups.pageDescription":
     "Administra los límites de concurrencia y las credenciales salientes intermediadas de cada grupo.",
   "sandboxGroups.resourceType": "Grupo de sandbox",
-  "sandboxGroups.backToList": "Volver a los grupos de sandbox",
   "sandboxGroups.defaultBadge": "Predeterminado",
   "sandboxGroups.statusReady": "Listo",
   "sandboxGroups.listLoadError":
@@ -58,8 +45,6 @@ const esSandboxGroups: Record<string, string> = {
   "sandboxGroups.listEmptyDescription":
     "Crea un grupo de sandbox para definir límites de concurrencia y configurar credenciales salientes.",
   "sandboxGroups.manageCredentialsButton": "Credenciales",
-  "sandboxGroups.detailLoadError":
-    "No se pudo cargar este grupo de sandbox. Inténtalo de nuevo.",
   "sandboxGroups.credColActions": "Acciones",
   "sandboxGroups.credPageDescription":
     "Mantén tus secretos a salvo. La intermediación de credenciales añade credenciales a las solicitudes salientes que coincidan de cada sandbox de este grupo, para que el código de tu sandbox nunca las vea.",

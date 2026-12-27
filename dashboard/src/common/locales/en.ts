@@ -298,10 +298,6 @@ const enCommon: Record<string, TranslationEntry> = {
     message: "New",
     description: "Persistent topbar menu for creating a resource",
   },
-  "common.topbarCreate": {
-    message: "Create a resource",
-    description: "Heading in the persistent topbar create menu",
-  },
   "common.topbarHelp": {
     message: "Help and resources",
     description: "Accessible label for the topbar help menu",
@@ -954,11 +950,6 @@ const enCommon: Record<string, TranslationEntry> = {
     message: "{label}:",
     description:
       "Timestamp tooltip (w4/716): a row's label followed by Render's colon; {label} is the zone ('PST'), UTC, Timestamp, From previous or From start",
-  },
-  "common.timeCopied": {
-    message: "Copied!",
-    description:
-      "Timestamp tooltip (w4/716): toast after a row's copy button copied its value, Render's 'Copied!'",
   },
   "common.timeCopyFailed": {
     message: "Couldn't copy the time",

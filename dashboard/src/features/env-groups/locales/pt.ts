@@ -22,7 +22,6 @@ const ptEnvGroups: Record<string, string> = {
   "envGroups.fileContentLabel": "Conteúdo",
   "envGroups.fileContentPlaceholder": "Conteúdo do arquivo",
   "envGroups.addInitialFile": "Adicionar arquivo secreto",
-  "envGroups.servicesLoading": "Carregando serviços do workspace…",
   "envGroups.invalidInitialContents":
     "Corrija as variáveis e os arquivos marcados acima antes de criar o grupo.",
   "envGroups.nameLabel": "Nome do grupo",
@@ -59,8 +58,6 @@ const ptEnvGroups: Record<string, string> = {
     "Você não tem permissão para ver ou gerenciar grupos de ambiente.",
   "envGroups.genericTitle": "Não foi possível carregar os grupos de ambiente",
   "envGroups.genericBody": "Algo deu errado. Tente novamente.",
-  "envGroups.errorTitle": "Não foi possível carregar o conteúdo do grupo",
-  "envGroups.errorBody": "Algo deu errado. Tente novamente.",
   "envGroups.backToList": "Voltar para os grupos de ambiente",
   "envGroups.renameButton": "Renomear",
   "envGroups.manageButton": "Gerenciar",
@@ -105,8 +102,6 @@ const ptEnvGroups: Record<string, string> = {
   "envGroups.varsEmptyTitle": "Nenhuma variável de ambiente",
   "envGroups.varsEmptyBody":
     "Adicione uma variável agora; o grupo não precisa estar vinculado antes.",
-  "envGroups.varDeleteConfirmBody":
-    "Os serviços vinculados fazem novo deploy sem esta variável, exceto um serviço baseado em repositório com deploy automático desativado, que continua atendendo com a release atual e aplica a mudança no próximo deploy.",
   "envGroups.filesTitle": "Arquivos secretos",
   "envGroups.filesDescription":
     "Os arquivos criptografados são montados em todos os serviços vinculados em /etc/secrets.",
@@ -118,8 +113,6 @@ const ptEnvGroups: Record<string, string> = {
   "envGroups.filesEmptyTitle": "Nenhum arquivo secreto",
   "envGroups.filesEmptyBody":
     "Adicione um arquivo agora; o grupo não precisa estar vinculado antes.",
-  "envGroups.fileDeleteConfirmBody":
-    "Os serviços vinculados fazem novo deploy sem este arquivo, exceto um serviço baseado em repositório com deploy automático desativado, que continua atendendo com a release atual e aplica a mudança no próximo deploy.",
   "envGroups.servicesTitle": "Serviços vinculados",
   "envGroups.servicesDescription":
     "Vincular ou desvincular um serviço altera a configuração dele: um serviço baseado em repositório com deploy automático desativado aplica a mudança no próximo deploy; os demais serviços fazem o deploy agora.",

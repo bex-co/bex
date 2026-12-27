@@ -245,7 +245,6 @@ const ruMetrics: Record<string, string> = {
   "metrics.memoryPageCache": "Страничный кэш",
   "metrics.lockDelayedStoreUnavailable":
     "Запросы, задержанные блокировками, требуют хранилища логов",
-  "metrics.datastoreMetricsTitle": "Метрики",
   "metrics.datastoreMetricsDescription":
     "Текущее использование ресурсов этим инстансом",
   "metrics.statusCode": "Код статуса",

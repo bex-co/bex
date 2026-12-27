@@ -1,9 +1,6 @@
 const koAgentSessions: Record<string, string> = {
   "agentSessions.pageTitle": "에이전트 세션",
-  "agentSessions.listTitle": "최근",
   "agentSessions.colTask": "작업",
-  "agentSessions.colRepo": "저장소",
-  "agentSessions.colAgent": "에이전트",
   "agentSessions.colPhase": "단계",
   "agentSessions.colPr": "PR",
   "agentSessions.colCreated": "생성",
@@ -51,7 +48,6 @@ const koAgentSessions: Record<string, string> = {
   "agentSessions.connectGitHubSettings": "GitHub 설정",
   "agentSessions.exampleFixTests": "실패하는 테스트를 수정하고 초안 PR 열기",
   "agentSessions.exampleAddReadme": "프로젝트 실행 방법을 설명하는 README 추가",
-  "agentSessions.chipRemove": "{name} 제거",
   "agentSessions.mentionCategoryRepos": "저장소",
   "agentSessions.mentionCategoryReposDesc":
     "세션을 연결된 GitHub 저장소로 한정합니다",
@@ -112,7 +108,6 @@ const koAgentSessions: Record<string, string> = {
   "agentSessions.untitled": "제목 없는 세션",
   "agentSessions.backToList": "모든 세션",
   "agentSessions.detailErrorTitle": "이 세션을 불러오지 못했습니다",
-  "agentSessions.conversationTitle": "대화",
   "agentSessions.failureTitle": "세션 실패",
   "agentSessions.deliveryNoteTitle": "변경 사항이 완전히 전달되지 않았습니다",
   "agentSessions.deliveryNoteHint":
@@ -170,7 +165,6 @@ const koAgentSessions: Record<string, string> = {
     "턴이 아직 시작되는 중입니다. 실행되기 시작하면 중지할 수 있습니다.",
   "agentSessions.stopTurnSuccess":
     "턴을 중지하는 중입니다. 몇 초 안에 종료됩니다.",
-  "agentSessions.steerTitle": "이 세션 조종하기",
   "agentSessions.steerErrorTitle": "보내지 못했습니다",
   "agentSessions.steerPlaceholderIdle":
     "후속 지시를 보내 같은 브랜치에서 새 턴을 시작하세요.",
@@ -305,16 +299,11 @@ const koAgentSessions: Record<string, string> = {
     "현재 대화 스트림을 사용할 수 없습니다.",
   "agentSessions.conversationUnavailableTerminal":
     "이 세션의 대화 기록을 사용할 수 없습니다.",
-  "agentSessions.showEarlierMessages_other": "이전 메시지 {count}개 표시",
   "agentSessions.groupThought": "생각",
   "agentSessions.groupPlan": "계획",
   "agentSessions.groupTerminal": "터미널",
-  "agentSessions.groupCommand": "명령",
   "agentSessions.groupDiff": "Diff",
   "agentSessions.terminalNoOutput": "(출력 없음)",
-  "agentSessions.toolInput": "입력",
-  "agentSessions.toolOutput": "출력",
-  "agentSessions.toolError": "오류",
   "agentSessions.toolStateRunning": "실행 중",
   "agentSessions.toolStateDone": "완료",
   "agentSessions.toolStateDenied": "거부됨",
@@ -322,7 +311,6 @@ const koAgentSessions: Record<string, string> = {
   "agentSessions.toolStateError": "실패",
   "agentSessions.activityEdited_other": "파일 {count}개 편집",
   "agentSessions.activityRan_other": "명령 {count}개 실행",
-  "agentSessions.activitySteps_other": "{count}단계",
   "agentSessions.activityRead_other": "파일 {count}개 읽음",
   "agentSessions.activitySearched_other": "{count}회 검색",
   "agentSessions.activitySubagents_other": "서브에이전트 {count}개 실행",

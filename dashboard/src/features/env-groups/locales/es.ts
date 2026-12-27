@@ -22,7 +22,6 @@ const esEnvGroups: Record<string, string> = {
   "envGroups.fileContentLabel": "Contenido",
   "envGroups.fileContentPlaceholder": "Contenido del archivo",
   "envGroups.addInitialFile": "Añadir archivo secreto",
-  "envGroups.servicesLoading": "Cargando servicios del espacio de trabajo…",
   "envGroups.invalidInitialContents":
     "Corrige las variables y los archivos marcados arriba antes de crear el grupo.",
   "envGroups.nameLabel": "Nombre del grupo",
@@ -58,8 +57,6 @@ const esEnvGroups: Record<string, string> = {
     "No tienes permiso para ver ni administrar grupos de entorno.",
   "envGroups.genericTitle": "No se pudieron cargar los grupos de entorno",
   "envGroups.genericBody": "Algo salió mal. Inténtalo de nuevo.",
-  "envGroups.errorTitle": "No se pudo cargar el contenido del grupo",
-  "envGroups.errorBody": "Algo salió mal. Inténtalo de nuevo.",
   "envGroups.backToList": "Volver a los grupos de entorno",
   "envGroups.renameButton": "Renombrar",
   "envGroups.manageButton": "Administrar",
@@ -104,8 +101,6 @@ const esEnvGroups: Record<string, string> = {
   "envGroups.varsEmptyTitle": "No hay variables de entorno",
   "envGroups.varsEmptyBody":
     "Añade una variable ahora; el grupo no necesita estar vinculado antes.",
-  "envGroups.varDeleteConfirmBody":
-    "Los servicios vinculados se vuelven a desplegar sin esta variable, excepto un servicio basado en repositorio con el despliegue automático desactivado, que sigue sirviendo su versión actual y aplica el cambio en su próximo despliegue.",
   "envGroups.filesTitle": "Archivos secretos",
   "envGroups.filesDescription":
     "Los archivos cifrados se montan en todos los servicios vinculados en /etc/secrets.",
@@ -117,8 +112,6 @@ const esEnvGroups: Record<string, string> = {
   "envGroups.filesEmptyTitle": "No hay archivos secretos",
   "envGroups.filesEmptyBody":
     "Añade un archivo ahora; el grupo no necesita estar vinculado antes.",
-  "envGroups.fileDeleteConfirmBody":
-    "Los servicios vinculados se vuelven a desplegar sin este archivo, excepto un servicio basado en repositorio con el despliegue automático desactivado, que sigue sirviendo su versión actual y aplica el cambio en su próximo despliegue.",
   "envGroups.servicesTitle": "Servicios vinculados",
   "envGroups.servicesDescription":
     "Vincular o desvincular un servicio cambia su configuración: un servicio basado en repositorio con el despliegue automático desactivado lo aplica con su próximo despliegue; los demás servicios lo despliegan ahora.",

@@ -69,7 +69,6 @@ const esCommon: Record<string, string> = {
   "common.topbarSearchServiceCount_many": "{count} de servicios",
   "common.topbarSearchServiceCount_other": "{count} servicios",
   "common.topbarNew": "Nuevo",
-  "common.topbarCreate": "Crear un recurso",
   "common.topbarHelp": "Ayuda y recursos",
   "common.topbarDocumentation": "Documentación",
   "common.topbarApiReference": "Referencia de la API",
@@ -235,7 +234,6 @@ const esCommon: Record<string, string> = {
   "common.timeFromPrevious": "Desde la línea anterior",
   "common.timeFromStart": "Desde el inicio",
   "common.timeRowLabel": "{label}:",
-  "common.timeCopied": "¡Copiado!",
   "common.timeCopyFailed": "No se pudo copiar la hora",
   "common.ipAllowListProxiedTitle_one":
     "La lista de permitidos no puede ver a los clientes de {count} dominio personalizado",

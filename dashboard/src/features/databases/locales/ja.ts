@@ -1,17 +1,6 @@
 const jaDatabases: Record<string, string> = {
   "databases.resourceType": "データベース",
   "databases.headerType": "PostgreSQL",
-  "databases.statTotal": "データベース合計",
-  "databases.statAvailable": "利用可能",
-  "databases.statCreating": "作成中",
-  "databases.cardTitle": "データベース",
-  "databases.colName": "名前",
-  "databases.colStatus": "ステータス",
-  "databases.colPlan": "プラン",
-  "databases.colVersion": "バージョン",
-  "databases.colStorage": "ストレージ",
-  "databases.colCreated": "作成日時",
-  "databases.colActions": "操作",
   "databases.statusAvailable": "利用可能",
   "databases.statusCreating": "作成中",
   "databases.statusRecovering": "リカバリ中",
@@ -21,14 +10,7 @@ const jaDatabases: Record<string, string> = {
   "databases.statusUnavailable": "利用不可",
   "databases.statusSuspended": "一時停止中",
   "databases.statusUnknown": "不明",
-  "databases.errorTitle": "データベースを読み込めませんでした",
-  "databases.errorBody":
-    "bex-api へのリクエストに失敗しました。接続を確認して、もう一度お試しください。",
-  "databases.emptyTitle": "データベースはまだありません",
-  "databases.emptyBody":
-    "最初のマネージド Postgres を作成すると、ここに表示されます。",
   "databases.actionsMenu": "{name} の操作",
-  "databases.actionDelete": "削除",
   "databases.deleteConfirmTitle": "{name} を削除しますか？",
   "databases.deleteConfirmBody":
     "この操作は元に戻せません。この Postgres インスタンスを削除してもよろしいですか？",
@@ -292,7 +274,6 @@ const jaDatabases: Record<string, string> = {
   "databases.toastRestartSuccess": "{name} を再起動しています…",
   "databases.toastLifecycleError":
     "{name} の操作を完了できませんでした。もう一度お試しください。",
-  "databases.recoveryTitle": "リカバリ",
   "databases.recoveryDescription":
     "ポイントインタイムリカバリとバックアップです。復元では常に新しいデータベースが作成され、このデータベースが変更されることはありません。",
   "databases.recoveryDisabled":
@@ -749,7 +730,6 @@ const jaDatabases: Record<string, string> = {
   "databases.fieldVersionDescription":
     "データベースで実行する PostgreSQL のメジャーバージョン。",
   // --- Apps: admin apps (Render's Postgres Apps page, w4/m551) ---
-  "databases.adminAppsTitle": "アプリ",
   "databases.adminAppsDescription":
     "このデータベースと同じ環境に、管理アプリを Web サービスとしてデプロイし、プライベートネットワーク経由で接続します。",
   "databases.adminAppsErrorTitle": "アプリを読み込めませんでした",

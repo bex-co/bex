@@ -30,13 +30,10 @@ const koDeploys: Record<string, string> = {
   "deploys.preDeployFailed": "실패",
   "deploys.preDeployCanceled": "취소됨",
   "deploys.idLabel": "배포 ID",
-  "deploys.idCopied": "배포 ID를 복사했습니다",
   "deploys.idCopyFailed": "배포 ID를 복사하지 못했습니다",
   "deploys.loadErrorTitle": "이 배포를 불러오지 못했습니다",
   "deploys.loadErrorBody":
     "지금은 이 배포를 읽을 수 없습니다. 배포 자체에는 영향이 없습니다.",
-  "deploys.durationValue": "소요 시간 {duration}",
-  "deploys.durationInProgress": "소요 시간 측정 중",
   "deploys.durationActive": "진행 중",
   "deploys.deployedAt": "{timestamp} 배포됨",
   "deploys.createdAt": "{timestamp} 생성됨",
@@ -347,7 +344,6 @@ const koDeploys: Record<string, string> = {
   "deploys.buildIdCopied": "빌드 ID를 복사했습니다",
   "deploys.buildIdCopyFailed": "빌드 ID를 복사하지 못했습니다",
   "deploys.buildSourceIdLabel": "빌드 소스 ID",
-  "deploys.buildSourceIdCopied": "빌드 소스 ID를 복사했습니다",
   "deploys.buildSourceIdCopyFailed": "빌드 소스 ID를 복사하지 못했습니다",
   "deploys.noticesTitle": "알림",
   "deploys.noticeTroubleshoot":

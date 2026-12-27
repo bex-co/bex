@@ -14,11 +14,6 @@ const enProjects: Record<string, TranslationEntry> = {
     description:
       "Section heading above the Overview page's ungrouped resource table",
   },
-  "projects.allResourcesHeading": {
-    message: "All resources",
-    description:
-      "Heading above a project page's full resource table, below the environments section",
-  },
   "projects.filterTypeLabel": {
     message: "Resource type",
     description: "Accessible label for project environment type filters",
@@ -30,14 +25,6 @@ const enProjects: Record<string, TranslationEntry> = {
   "projects.filterServices": {
     message: "Services",
     description: "Service resource filter",
-  },
-  "projects.filterDatabases": {
-    message: "Databases",
-    description: "Database resource filter",
-  },
-  "projects.filterKeyValues": {
-    message: "Key Values",
-    description: "Key-value resource filter",
   },
   "projects.filterEnvGroups": {
     message: "Env Groups",
@@ -118,14 +105,6 @@ const enProjects: Record<string, TranslationEntry> = {
   "projects.newButton": {
     message: "New",
     description: "Button that opens the new-resource menu",
-  },
-  "projects.newDatabase": {
-    message: "New Database",
-    description: "New-resource menu item that opens the database create dialog",
-  },
-  "projects.newKeyValue": {
-    message: "New Key Value",
-    description: "New-resource menu item that starts the key value create form",
   },
   "projects.colServiceName": {
     message: "Service Name",
@@ -341,15 +320,6 @@ const enProjects: Record<string, TranslationEntry> = {
     message: "Edit",
     description:
       "Accessible label for the project page's inline pencil-edit button, and the Settings page's Project Name \"Edit\" button",
-  },
-  "projects.renameFieldLabel": {
-    message: "Project name",
-    description:
-      'Accessible/visible label for the project rename field, on both the overview dialog and the Settings card. Deliberately more specific than projects.fieldName\'s bare "Name": these controls are identified by value alone otherwise (w4/134)',
-  },
-  "projects.renameTitle": {
-    message: "Rename project",
-    description: "Rename-project dialog title",
   },
   "projects.renameSubmit": {
     message: "Save",

@@ -20,7 +20,6 @@ const jaWebhooks: Record<string, string> = {
   "webhooks.proOnly":
     "Webhook には Pro プラン以上が必要です。既存のエンドポイントへの配信は引き続き行われます。",
   "webhooks.create": "Webhook を追加",
-  "webhooks.createTitle": "Webhook を追加",
   "webhooks.createDescription":
     "購読中のイベントが発生するたびに、bex がこの URL へ署名付きの JSON ペイロードを POST します。",
   "webhooks.createEnabledHelp":
@@ -69,12 +68,10 @@ const jaWebhooks: Record<string, string> = {
   "webhooks.latestDelivered": "成功",
   "webhooks.latestFailed": "失敗",
   "webhooks.latestRetrying": "再試行中",
-  "webhooks.createCancel": "キャンセル",
   "webhooks.createSubmit": "Webhook を作成",
   "webhooks.createSuccess": "Webhook を作成しました",
   "webhooks.createError": "Webhook を作成できませんでした",
   "webhooks.copy": "署名シークレットをコピー",
-  "webhooks.copied": "シークレットをクリップボードにコピーしました",
   "webhooks.copyError":
     "コピーできませんでした。テキストを選択して手動でコピーしてください",
   "webhooks.toggle": "有効",
@@ -88,10 +85,6 @@ const jaWebhooks: Record<string, string> = {
   "webhooks.deleteCancel": "キャンセル",
   "webhooks.deleteSuccess": "{name} を削除しました",
   "webhooks.deleteError": "{name} を削除できませんでした",
-  "webhooks.history": "配信履歴",
-  "webhooks.historyTitle": "配信 — {name}",
-  "webhooks.historyBody":
-    "このエンドポイントに送信された各イベントを、新しい順に表示します。失敗した配信は指数バックオフで再試行され、失敗が続くとエンドポイントは無効になります。",
   "webhooks.historyEmptyTitle": "配信はまだありません",
   "webhooks.historyEmptyBody":
     "購読中のイベント（たとえばデプロイ）を発生させると、ここに表示されます。",
@@ -245,7 +238,6 @@ const jaWebhooks: Record<string, string> = {
   "webhooks.event.autoscaling_config_changed": "オートスケーリング設定の変更",
   "webhooks.event.plan_changed": "プランの変更",
   "webhooks.newTitle": "新しい Webhook を作成",
-  "webhooks.newMenuLabel": "新規 Webhook",
   "webhooks.backToList": "Webhook 一覧に戻る",
   "webhooks.fieldNameHelp": "この Webhook の一意の名前です。",
   "webhooks.fieldUrlHelp":
@@ -257,7 +249,6 @@ const jaWebhooks: Record<string, string> = {
   "webhooks.idLabel": "Webhook ID:",
   "webhooks.copyId": "Webhook ID をコピー",
   "webhooks.copyUrl": "エンドポイント URL をコピー",
-  "webhooks.copiedGeneric": "クリップボードにコピーしました",
   "webhooks.showMore": "さらに {count} 件を表示",
   "webhooks.showLess": "表示を減らす",
   "webhooks.createdByOn": "{creator} が {date} に作成",
@@ -296,9 +287,6 @@ const jaWebhooks: Record<string, string> = {
   "webhooks.secretHide": "シークレットを非表示",
   "webhooks.secretLoadError": "署名シークレットを読み込めませんでした。",
   "webhooks.deleteSection": "Webhook を削除",
-  "webhooks.deleteTypeToConfirm":
-    "確認のため、下に {command} と入力してください。",
-  "webhooks.deleteCommandLabel": "確認",
 };
 
 export default jaWebhooks;

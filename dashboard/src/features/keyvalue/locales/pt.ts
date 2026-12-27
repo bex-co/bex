@@ -1,15 +1,5 @@
 const ptKeyValue: Record<string, string> = {
   "keyvalue.resourceType": "Key Value",
-  "keyvalue.statTotal": "Total de stores Key Value",
-  "keyvalue.statAvailable": "Disponível",
-  "keyvalue.statCreating": "Criando",
-  "keyvalue.cardTitle": "Key Value",
-  "keyvalue.colName": "Nome",
-  "keyvalue.colStatus": "Status",
-  "keyvalue.colPlan": "Plano de computação",
-  "keyvalue.colVersion": "Versão",
-  "keyvalue.colCreated": "Criado",
-  "keyvalue.colActions": "Ações",
   "keyvalue.statusAvailable": "Disponível",
   "keyvalue.statusCreating": "Criando",
   "keyvalue.statusRestarting": "Reiniciando",
@@ -58,14 +48,7 @@ const ptKeyValue: Record<string, string> = {
     "O modo de persistência dos dados armazenados é desconhecido, então o Key Value não pode iniciar até que um operador da plataforma o confirme. Nenhum dado foi alterado.",
   "keyvalue.statusReasonStorageShrinkRejected":
     "O armazenamento do Key Value só cresce: o volume não pode ficar menor que o tamanho atual.",
-  "keyvalue.errorTitle": "Não foi possível carregar os stores Key Value",
-  "keyvalue.errorBody":
-    "A requisição ao bex-api falhou. Verifique sua conexão e tente novamente.",
-  "keyvalue.emptyTitle": "Nenhum store Key Value ainda",
-  "keyvalue.emptyBody":
-    "Crie seu primeiro store Key Value gerenciado e ele aparecerá aqui.",
   "keyvalue.actionsMenu": "Ações para {name}",
-  "keyvalue.actionDelete": "Excluir",
   "keyvalue.deleteConfirmTitle": "Excluir instância Key Value",
   "keyvalue.deleteConfirmBody":
     "Esta ação não pode ser desfeita. Tem certeza de que deseja excluir esta instância Key Value?",
@@ -74,7 +57,6 @@ const ptKeyValue: Record<string, string> = {
   "keyvalue.deleteConfirm": "Excluir instância Key Value",
   "keyvalue.deleteSuccess": "Excluindo {name}…",
   "keyvalue.deleteError": "Não foi possível excluir {name}. Tente novamente.",
-  "keyvalue.createButton": "Novo Key Value",
   "keyvalue.createTitle": "Novo Key Value",
   "keyvalue.createDescription":
     "Provisione uma instância gerenciada do Valkey (compatível com Redis).",

@@ -448,10 +448,6 @@ const enBuildSources: Record<string, TranslationEntry> = {
     message: "Services linked to this build source deploy artifacts produced by its builds.",
     description: "Description of the Linked Services tab",
   },
-  "buildSources.linkExistingService": {
-    message: "Link existing service",
-    description: "Button opening the Link Existing Service dialog",
-  },
   "buildSources.servicesEmptyTitle": {
     message: "No linked services",
     description: "Empty state heading on Linked Services tab",
@@ -471,34 +467,6 @@ const enBuildSources: Record<string, TranslationEntry> = {
   "buildSources.changeOrUnlinkSource": {
     message: "Change source",
     description: "Link to a service's settings page to switch or unlink its source",
-  },
-  "buildSources.linkDialogTitle": {
-    message: "Link existing service",
-    description: "Heading of the Link Existing Service dialog",
-  },
-  "buildSources.linkDialogDescription": {
-    message: 'Attach an existing workspace service to "{name}". Linking saves the source without triggering a deploy.',
-    description: "Description of the Link Existing Service dialog",
-  },
-  "buildSources.linkDialogNoEligible": {
-    message: "All eligible services in this workspace are already linked, or none exist yet.",
-    description: "Message when no linkable unlinked services exist",
-  },
-  "buildSources.linkDialogServiceLabel": {
-    message: "Service",
-    description: "Select label in Link Existing Service dialog",
-  },
-  "buildSources.linkDialogServicePlaceholder": {
-    message: "Choose a service…",
-    description: "Select placeholder in Link Existing Service dialog",
-  },
-  "buildSources.linkDialogStartCommandHint": {
-    message: "Required for native-runtime build sources so the service knows how to start.",
-    description: "Help text for startCommand input in Link Existing Service dialog",
-  },
-  "buildSources.linkDialogSubmit": {
-    message: "Link service",
-    description: "Submit button label in Link Existing Service dialog",
   },
   "buildSources.envImageUnsupportedTitle": {
     message: "Build-time environment is not available for Docker image sources",

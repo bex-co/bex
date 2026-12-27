@@ -80,10 +80,6 @@ const ruTeam: Record<string, string> = {
   "team.identityUnresolved": "Не определён",
   "team.identityUnresolvedTooltip":
     "Не удалось найти учётную запись этого участника. Он занимает место, пока администратор не удалит его.",
-  "team.inviteAcceptedAlready": "Это приглашение уже использовано",
-  "team.inviteAcceptExpired":
-    "Срок действия приглашения истёк — запросите новое",
-  "team.inviteAcceptError": "Не удалось принять это приглашение",
   "team.errorTitle": "Не удалось загрузить команду",
   "team.errorBody":
     "Не удалось загрузить участников этого рабочего пространства. Повторите попытку.",

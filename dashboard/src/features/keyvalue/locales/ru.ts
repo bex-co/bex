@@ -1,15 +1,5 @@
 const ruKeyValue: Record<string, string> = {
   "keyvalue.resourceType": "Key Value",
-  "keyvalue.statTotal": "Всего хранилищ Key Value",
-  "keyvalue.statAvailable": "Доступны",
-  "keyvalue.statCreating": "Создаются",
-  "keyvalue.cardTitle": "Key Value",
-  "keyvalue.colName": "Название",
-  "keyvalue.colStatus": "Статус",
-  "keyvalue.colPlan": "Тариф вычислений",
-  "keyvalue.colVersion": "Версия",
-  "keyvalue.colCreated": "Создано",
-  "keyvalue.colActions": "Действия",
   "keyvalue.statusAvailable": "Доступно",
   "keyvalue.statusCreating": "Создаётся",
   "keyvalue.statusRestarting": "Перезапускается",
@@ -58,14 +48,7 @@ const ruKeyValue: Record<string, string> = {
     "Режим сохранения хранимых данных неизвестен, поэтому Key Value не запустится, пока оператор платформы не подтвердит его. Данные не изменялись.",
   "keyvalue.statusReasonStorageShrinkRejected":
     "Хранилище Key Value можно только увеличивать: том не может быть меньше текущего размера.",
-  "keyvalue.errorTitle": "Не удалось загрузить хранилища Key Value",
-  "keyvalue.errorBody":
-    "Запрос к bex-api не выполнен. Проверьте подключение и повторите попытку.",
-  "keyvalue.emptyTitle": "Хранилищ Key Value пока нет",
-  "keyvalue.emptyBody":
-    "Создайте первое управляемое хранилище Key Value, и оно появится здесь.",
   "keyvalue.actionsMenu": "Действия для {name}",
-  "keyvalue.actionDelete": "Удалить",
   "keyvalue.deleteConfirmTitle": "Удалить инстанс Key Value",
   "keyvalue.deleteConfirmBody":
     "Это действие нельзя отменить. Вы уверены, что хотите удалить этот инстанс Key Value?",
@@ -74,7 +57,6 @@ const ruKeyValue: Record<string, string> = {
   "keyvalue.deleteConfirm": "Удалить инстанс Key Value",
   "keyvalue.deleteSuccess": "Удаление {name}…",
   "keyvalue.deleteError": "Не удалось удалить {name}. Попробуйте ещё раз.",
-  "keyvalue.createButton": "Новый Key Value",
   "keyvalue.createTitle": "Новый Key Value",
   "keyvalue.createDescription":
     "Создайте управляемый инстанс Valkey (совместимый с Redis).",

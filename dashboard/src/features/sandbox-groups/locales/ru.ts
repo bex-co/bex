@@ -14,14 +14,6 @@ const ruSandboxGroups: Record<string, string> = {
   "sandboxGroups.errorNameTaken": "Название уже используется",
   "sandboxGroups.errorNameInvalid":
     "Название группы должно содержать от 1 до {max} символов, без пробелов в начале и в конце и без управляющих символов.",
-  "sandboxGroups.errorLimitReached_one":
-    "В этом рабочем пространстве уже максимальное число групп песочниц: {count}.",
-  "sandboxGroups.errorLimitReached_few":
-    "В этом рабочем пространстве уже максимальное число групп песочниц: {count}.",
-  "sandboxGroups.errorLimitReached_many":
-    "В этом рабочем пространстве уже максимальное число групп песочниц: {count}.",
-  "sandboxGroups.errorLimitReached_other":
-    "В этом рабочем пространстве уже максимальное число групп песочниц: {count}.",
   "sandboxGroups.errorLimitReachedGeneric":
     "Это рабочее пространство достигло лимита групп песочниц.",
   "sandboxGroups.errorLimitTitle": "Достигнут лимит групп песочниц",
@@ -31,9 +23,6 @@ const ruSandboxGroups: Record<string, string> = {
   "sandboxGroups.addPaymentMethodAction": "Добавить способ оплаты",
   "sandboxGroups.previewBadge": "Предпросмотр",
   "sandboxGroups.createdTitle": "Группа песочниц создана",
-  "sandboxGroups.createdDescription":
-    "{name} готова. Передайте её ID как sandboxGroupId при создании песочницы в этой группе.",
-  "sandboxGroups.createdDone": "Готово",
   "sandboxGroups.fieldId": "ID",
   "sandboxGroups.fieldDefault": "Группа по умолчанию",
   "sandboxGroups.defaultYes": "Да",
@@ -42,16 +31,12 @@ const ruSandboxGroups: Record<string, string> = {
   "sandboxGroups.copyId": "Копировать ID группы песочниц",
   "sandboxGroups.copied": "ID группы песочниц скопирован",
   "sandboxGroups.copyError": "Не удалось скопировать ID группы песочниц",
-  "sandboxGroups.environmentLoading": "Загрузка окружений",
-  "sandboxGroups.environmentsError":
-    "Не удалось загрузить ваши окружения. Группу всё равно можно создать без окружения.",
   "sandboxGroups.errorEnvironmentGone":
     "Это окружение больше не существует. Выберите другое или создайте группу без окружения.",
   "sandboxGroups.pageTitle": "Группы песочниц",
   "sandboxGroups.pageDescription":
     "Управляйте лимитами параллельных запусков и исходящими учетными данными для каждой группы.",
   "sandboxGroups.resourceType": "Группа песочниц",
-  "sandboxGroups.backToList": "Назад к группам песочниц",
   "sandboxGroups.defaultBadge": "По умолчанию",
   "sandboxGroups.statusReady": "Готово",
   "sandboxGroups.listLoadError":
@@ -60,8 +45,6 @@ const ruSandboxGroups: Record<string, string> = {
   "sandboxGroups.listEmptyDescription":
     "Создайте группу песочниц, чтобы задать лимиты параллельности и настроить исходящие учетные данные.",
   "sandboxGroups.manageCredentialsButton": "Учетные данные",
-  "sandboxGroups.detailLoadError":
-    "Не удалось загрузить эту группу песочниц. Попробуйте снова.",
   "sandboxGroups.credColActions": "Действия",
   "sandboxGroups.credPageDescription":
     "Храните секреты в безопасности. Брокер учётных данных добавляет учётные данные к подходящим исходящим запросам из всех песочниц этой группы, так что код песочницы их никогда не видит.",

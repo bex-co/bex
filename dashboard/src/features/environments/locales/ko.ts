@@ -1,6 +1,5 @@
 const koEnvironments: Record<string, string> = {
   "environments.heading": "환경",
-  "environments.selectorLabel": "선택한 환경",
   "environments.newButton": "새 환경",
   "environments.emptyBody":
     "아직 환경이 없습니다. staging, production 같은 환경을 만들어 이 프로젝트의 리소스를 그룹으로 묶으세요.",
@@ -8,9 +7,7 @@ const koEnvironments: Record<string, string> = {
     "환경을 불러오는 중 문제가 발생했습니다. 잠시 후 다시 시도하세요.",
   "environments.refreshErrorBody":
     "환경을 새로 고치지 못했습니다. 마지막으로 불러온 데이터를 표시합니다.",
-  "environments.resourceCount_other": "리소스 {count}개",
   "environments.moreActions": "추가 작업",
-  "environments.cardEmpty": "이 환경에는 아직 리소스가 없습니다.",
   "environments.createTitle": "새 환경",
   "environments.createDescription":
     "이 프로젝트 리소스의 일부를 staging, production 같은 이름으로 그룹화합니다.",
@@ -58,7 +55,6 @@ const koEnvironments: Record<string, string> = {
   "environments.movedServicesOut_other":
     "서비스 {count}개를 {project}에서 꺼냈습니다.",
   "environments.settingsAction": "모든 설정",
-  "environments.protectedBadge": "보호됨",
   "environments.ipAllowListLabel": "인바운드 IP 제한",
   "environments.ipAllowListHint":
     "나열된 CIDR 범위만 이 환경의 공개 서비스, 정적 사이트, 데이터 저장소에 접근할 수 있습니다. 소스는 각 리소스의 자체 IP 규칙도 통과해야 합니다.",
@@ -76,8 +72,6 @@ const koEnvironments: Record<string, string> = {
   "environments.ipAllowListInvalid":
     "중복되지 않는 올바른 IPv4 또는 IPv6 CIDR 블록을 입력하세요.",
   "environments.ipAllowListAdd": "소스 추가",
-  "environments.resourceCountLoading": "집계 중…",
-  "environments.resourceCountUnknown": "개수를 확인할 수 없음",
   "environments.resourcesUnavailable":
     "일부 리소스를 불러오지 못해 이 환경이 불완전하거나 최신 상태가 아닐 수 있습니다.",
   "environments.resourcesLoading": "리소스를 불러오는 중…",
@@ -91,8 +85,6 @@ const koEnvironments: Record<string, string> = {
     "선택됨 (이름을 사용할 수 없음)",
   "environments.assignmentReadError":
     "프로젝트 또는 환경을 불러오지 못했습니다. 다시 시도하세요. 선택한 항목은 유지됩니다.",
-  "environments.assignmentHint":
-    "리소스를 생성할 때 프로젝트를 선택하면 해당 프로젝트의 환경만 표시됩니다. 환경을 선택하면 리소스가 그 프로젝트에 추가됩니다. 환경 없음을 선택하면 리소스가 어떤 프로젝트에도 속하지 않게 생성됩니다. 프로젝트에 아직 환경이 없다면 먼저 프로젝트 페이지에서 환경을 만드세요.",
   "environments.protectedPlacementAdminOnly":
     "보호된 환경에 리소스를 생성하거나 그 환경으로 또는 그 환경에서 리소스를 이동하는 작업은 관리자만 할 수 있습니다.",
   "environments.moveLinkedEnvGroups":

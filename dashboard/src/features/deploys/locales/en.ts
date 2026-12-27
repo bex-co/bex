@@ -146,10 +146,6 @@ const enDeploys: Record<string, TranslationEntry> = {
     description:
       "Deploy page: the deploy's id, named in its copy button's accessible name",
   },
-  "deploys.idCopied": {
-    message: "Deploy ID copied",
-    description: "Deploy page: toast after copying the deploy's id",
-  },
   "deploys.idCopyFailed": {
     message: "Couldn't copy the deploy ID",
     description: "Deploy page: toast when copying the deploy's id fails",
@@ -164,14 +160,6 @@ const enDeploys: Record<string, TranslationEntry> = {
       "This deploy couldn't be read just now. The deploy itself isn't affected.",
     description:
       "Deploy page: body of the state shown when the deploy itself could not be read; says the deploy is unaffected",
-  },
-  "deploys.durationValue": {
-    message: "Duration {duration}",
-    description: "Deploy row: elapsed build/deploy time",
-  },
-  "deploys.durationInProgress": {
-    message: "Duration in progress",
-    description: "Deploy row: elapsed time is still running",
   },
   "deploys.durationActive": {
     message: "In progress",
@@ -1249,10 +1237,6 @@ const enDeploys: Record<string, TranslationEntry> = {
     message: "Build Source ID",
     description:
       "Deploy page: accessible field name for copying the Build Source ID",
-  },
-  "deploys.buildSourceIdCopied": {
-    message: "Build Source ID copied",
-    description: "Deploy page: toast shown after copying the Build Source ID",
   },
   "deploys.buildSourceIdCopyFailed": {
     message: "Couldn't copy the Build Source ID",

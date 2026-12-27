@@ -22,7 +22,6 @@ const ruEnvGroups: Record<string, string> = {
   "envGroups.fileContentLabel": "Содержимое",
   "envGroups.fileContentPlaceholder": "Содержимое файла",
   "envGroups.addInitialFile": "Добавить секретный файл",
-  "envGroups.servicesLoading": "Загрузка сервисов рабочего пространства…",
   "envGroups.invalidInitialContents":
     "Исправьте отмеченные выше переменные и файлы, прежде чем создавать группу.",
   "envGroups.nameLabel": "Название группы",
@@ -59,8 +58,6 @@ const ruEnvGroups: Record<string, string> = {
     "У вас нет прав на просмотр или управление группами окружения.",
   "envGroups.genericTitle": "Не удалось загрузить группы окружения",
   "envGroups.genericBody": "Что-то пошло не так. Попробуйте ещё раз.",
-  "envGroups.errorTitle": "Не удалось загрузить содержимое группы",
-  "envGroups.errorBody": "Что-то пошло не так. Попробуйте ещё раз.",
   "envGroups.backToList": "Назад к группам окружения",
   "envGroups.renameButton": "Переименовать",
   "envGroups.manageButton": "Управление",
@@ -105,8 +102,6 @@ const ruEnvGroups: Record<string, string> = {
   "envGroups.varsEmptyTitle": "Переменных окружения нет",
   "envGroups.varsEmptyBody":
     "Добавьте переменную сейчас; группу не нужно сначала связывать с сервисом.",
-  "envGroups.varDeleteConfirmBody":
-    "Связанные сервисы будут повторно развёрнуты без этой переменной, кроме сервиса из репозитория с отключённым автодеплоем: он продолжит работать на текущем релизе и применит изменение при следующем деплое.",
   "envGroups.filesTitle": "Секретные файлы",
   "envGroups.filesDescription":
     "Зашифрованные файлы монтируются в каждый связанный сервис в /etc/secrets.",
@@ -117,8 +112,6 @@ const ruEnvGroups: Record<string, string> = {
   "envGroups.filesEmptyTitle": "Секретных файлов нет",
   "envGroups.filesEmptyBody":
     "Добавьте файл сейчас; группу не нужно сначала связывать с сервисом.",
-  "envGroups.fileDeleteConfirmBody":
-    "Связанные сервисы будут повторно развёрнуты без этого файла, кроме сервиса из репозитория с отключённым автодеплоем: он продолжит работать на текущем релизе и применит изменение при следующем деплое.",
   "envGroups.servicesTitle": "Связанные сервисы",
   "envGroups.servicesDescription":
     "Привязка или отвязка меняет конфигурацию сервиса: сервис из репозитория с отключённым автодеплоем применит изменение при следующем деплое; остальные сервисы развернутся сейчас.",

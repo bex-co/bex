@@ -70,7 +70,6 @@ const ptCommon: Record<string, string> = {
   "common.topbarSearchServiceCount_many": "{count} de serviços",
   "common.topbarSearchServiceCount_other": "{count} serviços",
   "common.topbarNew": "Novo",
-  "common.topbarCreate": "Criar um recurso",
   "common.topbarHelp": "Ajuda e recursos",
   "common.topbarDocumentation": "Documentação",
   "common.topbarApiReference": "Referência da API",
@@ -234,7 +233,6 @@ const ptCommon: Record<string, string> = {
   "common.timeFromPrevious": "Desde a linha anterior",
   "common.timeFromStart": "Desde o início",
   "common.timeRowLabel": "{label}:",
-  "common.timeCopied": "Copiado!",
   "common.timeCopyFailed": "Não foi possível copiar o horário",
   "common.ipAllowListProxiedTitle_one":
     "A lista de permissões não consegue ver os clientes em {count} domínio personalizado",

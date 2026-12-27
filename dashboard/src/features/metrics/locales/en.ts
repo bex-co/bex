@@ -939,10 +939,6 @@ const enMetrics: Record<string, TranslationEntry> = {
     description:
       "Shown instead of the Lock-Delayed Queries chart on a deployment with no durable log store (503): the count comes from Postgres log lines",
   },
-  "metrics.datastoreMetricsTitle": {
-    message: "Metrics",
-    description: "Database/Key Value detail page metrics panel card title",
-  },
   "metrics.datastoreMetricsDescription": {
     message: "Live resource usage for this instance",
     description:

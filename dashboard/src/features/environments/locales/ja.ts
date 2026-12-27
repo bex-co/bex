@@ -1,6 +1,5 @@
 const jaEnvironments: Record<string, string> = {
   "environments.heading": "環境",
-  "environments.selectorLabel": "選択中の環境",
   "environments.newButton": "新規環境",
   "environments.emptyBody":
     "環境はまだありません。このプロジェクトのリソースをグループ化するには、staging や production などの環境を作成してください。",
@@ -8,9 +7,7 @@ const jaEnvironments: Record<string, string> = {
     "環境の読み込み中に問題が発生しました。しばらくしてからもう一度お試しください。",
   "environments.refreshErrorBody":
     "環境を更新できませんでした。最後に読み込んだデータを表示しています。",
-  "environments.resourceCount_other": "{count} 件のリソース",
   "environments.moreActions": "その他の操作",
-  "environments.cardEmpty": "この環境には、まだリソースがありません。",
   "environments.createTitle": "新規環境",
   "environments.createDescription":
     "このプロジェクトのリソースの一部に、staging や production などの名前を付けてグループ化します。",
@@ -58,7 +55,6 @@ const jaEnvironments: Record<string, string> = {
   "environments.movedServicesOut_other":
     "{count} 件のサービスを {project} から外しました。",
   "environments.settingsAction": "すべての設定",
-  "environments.protectedBadge": "保護",
   "environments.ipAllowListLabel": "受信 IP の制限",
   "environments.ipAllowListHint":
     "一覧にある CIDR 範囲のみが、この環境のパブリックなサービス、Static Site、データストアにアクセスできます。送信元は、各リソース自身の IP ルールにも合格する必要があります。",
@@ -76,8 +72,6 @@ const jaEnvironments: Record<string, string> = {
   "environments.ipAllowListInvalid":
     "重複しない有効な IPv4 または IPv6 の CIDR ブロックを入力してください。",
   "environments.ipAllowListAdd": "ソースを追加",
-  "environments.resourceCountLoading": "集計中…",
-  "environments.resourceCountUnknown": "件数を取得できません",
   "environments.resourcesUnavailable":
     "一部のリソースを読み込めなかったため、この環境の内容が不完全または古い可能性があります。",
   "environments.resourcesLoading": "リソースを読み込み中…",
@@ -91,8 +85,6 @@ const jaEnvironments: Record<string, string> = {
     "選択済み（名前を取得できません）",
   "environments.assignmentReadError":
     "プロジェクトまたは環境を読み込めませんでした。もう一度お試しください。選択内容は保持されます。",
-  "environments.assignmentHint":
-    "リソースの作成時にプロジェクトを選択すると、環境が絞り込まれます。リソースをそのプロジェクトに追加するには、環境を選択してください。「環境なし」のままにすると、リソースはどのプロジェクトにも属さずに作成されます。プロジェクトにまだ環境がない場合は、先にプロジェクトのページで作成してください。",
   "environments.protectedPlacementAdminOnly":
     "保護された環境にリソースを作成したり、その環境へ、またはその環境から移動したりできるのは、管理者のみです。",
   "environments.moveLinkedEnvGroups":

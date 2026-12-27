@@ -22,7 +22,6 @@ const deEnvGroups: Record<string, string> = {
   "envGroups.fileContentLabel": "Inhalt",
   "envGroups.fileContentPlaceholder": "Dateiinhalt",
   "envGroups.addInitialFile": "Secret-Datei hinzufügen",
-  "envGroups.servicesLoading": "Workspace-Services werden geladen…",
   "envGroups.invalidInitialContents":
     "Korrigiere die oben markierten Variablen und Dateien, bevor du die Gruppe erstellst.",
   "envGroups.nameLabel": "Gruppenname",
@@ -58,8 +57,6 @@ const deEnvGroups: Record<string, string> = {
   "envGroups.genericTitle": "Umgebungsgruppen konnten nicht geladen werden",
   "envGroups.genericBody":
     "Etwas ist schiefgelaufen. Bitte versuche es erneut.",
-  "envGroups.errorTitle": "Gruppeninhalte konnten nicht geladen werden",
-  "envGroups.errorBody": "Etwas ist schiefgelaufen. Bitte versuche es erneut.",
   "envGroups.backToList": "Zurück zu den Umgebungsgruppen",
   "envGroups.renameButton": "Umbenennen",
   "envGroups.manageButton": "Verwalten",
@@ -104,8 +101,6 @@ const deEnvGroups: Record<string, string> = {
   "envGroups.varsEmptyTitle": "Keine Umgebungsvariablen",
   "envGroups.varsEmptyBody":
     "Füge jetzt eine Variable hinzu; die Gruppe muss vorher nicht verknüpft sein.",
-  "envGroups.varDeleteConfirmBody":
-    "Verknüpfte Services werden ohne diese Variable neu deployt. Ausgenommen ist ein Repository-basierter Service mit deaktiviertem Auto-Deploy: Er liefert weiter seinen aktuellen Release aus und übernimmt die Änderung bei seinem nächsten Deployment.",
   "envGroups.filesTitle": "Secret-Dateien",
   "envGroups.filesDescription":
     "Verschlüsselte Dateien werden in jeden verknüpften Service unter /etc/secrets eingebunden.",
@@ -116,8 +111,6 @@ const deEnvGroups: Record<string, string> = {
   "envGroups.filesEmptyTitle": "Keine Secret-Dateien",
   "envGroups.filesEmptyBody":
     "Füge jetzt eine Datei hinzu; die Gruppe muss vorher nicht verknüpft sein.",
-  "envGroups.fileDeleteConfirmBody":
-    "Verknüpfte Services werden ohne diese Datei neu deployt. Ausgenommen ist ein Repository-basierter Service mit deaktiviertem Auto-Deploy: Er liefert weiter seinen aktuellen Release aus und übernimmt die Änderung bei seinem nächsten Deployment.",
   "envGroups.servicesTitle": "Verknüpfte Services",
   "envGroups.servicesDescription":
     "Das Verknüpfen oder Trennen ändert die Konfiguration des Services: Ein Repository-basierter Service mit deaktiviertem Auto-Deploy übernimmt das bei seinem nächsten Deployment; jeder andere Service deployt es sofort.",

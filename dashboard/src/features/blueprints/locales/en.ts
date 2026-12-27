@@ -695,10 +695,6 @@ const enBlueprints: Record<string, TranslationEntry> = {
       "Blueprints list empty-state body explaining auto-registration",
   },
   // --- Loading / error ---
-  "blueprints.loadingBody": {
-    message: "Loading blueprints…",
-    description: "Blueprints list loading state label",
-  },
   "blueprints.errorTitle": {
     message: "Couldn't load blueprints",
     description: "Blueprints list error state heading",
@@ -734,10 +730,6 @@ const enBlueprints: Record<string, TranslationEntry> = {
       "Tooltip and screen-reader label of the suffix shown beside a Blueprint's name in the list and on its detail page (w8/m153)",
   },
   // --- Detail page ---
-  "blueprints.detailTitle": {
-    message: "{name} · Blueprints",
-    description: "Blueprint detail page document title",
-  },
   "blueprints.metaRepo": {
     message: "Repository",
     description: "Blueprint detail metadata label",
@@ -929,11 +921,6 @@ const enBlueprints: Record<string, TranslationEntry> = {
     message: "Planned changes",
     description:
       "A sync's page: accessible label of its list of planned actions (w3/m678)",
-  },
-  "blueprints.plannedAction": {
-    message: "{operation} {kind} {name}",
-    description:
-      "Planned-sync card: one plan action, e.g. 'create service api'",
   },
   "blueprints.plannedManualEnvVars": {
     message:

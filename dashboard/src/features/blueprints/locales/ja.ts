@@ -179,7 +179,6 @@ const jaBlueprints: Record<string, string> = {
   "blueprints.emptyTitle": "Blueprint インスタンスはまだ作成されていません。",
   "blueprints.emptyBody":
     "リポジトリを参照する render.yaml をデプロイすると、Blueprint が自動的に登録されます。デプロイ後は、スタックがここに表示され、同期や検証ができます。",
-  "blueprints.loadingBody": "Blueprints を読み込み中…",
   "blueprints.errorTitle": "Blueprints を読み込めませんでした",
   "blueprints.statusActive": "有効",
   "blueprints.statusInSync": "同期済み",
@@ -188,7 +187,6 @@ const jaBlueprints: Record<string, string> = {
   "blueprints.statusPaused": "一時停止中",
   "blueprints.statusUnknown": "{status}",
   "blueprints.resourceSuffixLabel": "リソース名の接尾辞",
-  "blueprints.detailTitle": "{name} · Blueprints",
   "blueprints.metaRepo": "リポジトリ",
   "blueprints.metaCreated": "作成日時",
   "blueprints.metaUpdated": "最終同期",
@@ -241,7 +239,6 @@ const jaBlueprints: Record<string, string> = {
     "これらのリソースは引き続き実行され、料金が発生し続ける可能性があります。この Blueprint は、これらを管理しなくなります。",
   "blueprints.manifestTitle": "render.yaml マニフェスト",
   "blueprints.plannedActions": "計画された変更",
-  "blueprints.plannedAction": "{operation} {kind} {name}",
   "blueprints.plannedManualEnvVars":
     "これらの値は Blueprint ファイル（sync: false）にありません。承認するには入力してください。",
   "blueprints.plannedManualEnvVarLabel": "{service}: {key}",

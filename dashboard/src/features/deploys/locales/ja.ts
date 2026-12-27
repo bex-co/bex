@@ -30,13 +30,10 @@ const jaDeploys: Record<string, string> = {
   "deploys.preDeployFailed": "失敗",
   "deploys.preDeployCanceled": "キャンセル済み",
   "deploys.idLabel": "デプロイID",
-  "deploys.idCopied": "デプロイIDをコピーしました",
   "deploys.idCopyFailed": "デプロイIDをコピーできませんでした",
   "deploys.loadErrorTitle": "このデプロイを読み込めませんでした",
   "deploys.loadErrorBody":
     "現在このデプロイを読み込めません。デプロイ自体には影響ありません。",
-  "deploys.durationValue": "所要時間 {duration}",
-  "deploys.durationInProgress": "所要時間 計測中",
   "deploys.durationActive": "実行中",
   "deploys.deployedAt": "{timestamp} にデプロイ",
   "deploys.createdAt": "{timestamp} に作成",
@@ -351,7 +348,6 @@ const jaDeploys: Record<string, string> = {
   "deploys.buildIdCopied": "ビルド ID をコピーしました",
   "deploys.buildIdCopyFailed": "ビルド ID をコピーできませんでした",
   "deploys.buildSourceIdLabel": "ビルドソース ID",
-  "deploys.buildSourceIdCopied": "ビルドソース ID をコピーしました",
   "deploys.buildSourceIdCopyFailed": "ビルドソース ID をコピーできませんでした",
   "deploys.noticesTitle": "お知らせ",
   "deploys.noticeTroubleshoot":

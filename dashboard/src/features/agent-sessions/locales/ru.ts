@@ -1,9 +1,6 @@
 const ruAgentSessions: Record<string, string> = {
   "agentSessions.pageTitle": "Сессии агентов",
-  "agentSessions.listTitle": "Недавние",
   "agentSessions.colTask": "Задача",
-  "agentSessions.colRepo": "Репозиторий",
-  "agentSessions.colAgent": "Агент",
   "agentSessions.colPhase": "Фаза",
   "agentSessions.colPr": "PR",
   "agentSessions.colCreated": "Создана",
@@ -55,7 +52,6 @@ const ruAgentSessions: Record<string, string> = {
   "agentSessions.exampleFixTests":
     "Исправь падающие тесты и открой черновой PR",
   "agentSessions.exampleAddReadme": "Добавь README с описанием запуска проекта",
-  "agentSessions.chipRemove": "Удалить {name}",
   "agentSessions.mentionCategoryRepos": "Репозитории",
   "agentSessions.mentionCategoryReposDesc":
     "Привязать сессию к подключённому репозиторию GitHub",
@@ -118,7 +114,6 @@ const ruAgentSessions: Record<string, string> = {
   "agentSessions.untitled": "Сессия без названия",
   "agentSessions.backToList": "Все сессии",
   "agentSessions.detailErrorTitle": "Не удалось загрузить эту сессию",
-  "agentSessions.conversationTitle": "Диалог",
   "agentSessions.failureTitle": "Сбой сессии",
   "agentSessions.deliveryNoteTitle": "Изменения доставлены не полностью",
   "agentSessions.deliveryNoteHint":
@@ -178,7 +173,6 @@ const ruAgentSessions: Record<string, string> = {
     "Ход ещё запускается. Остановить его можно после начала выполнения.",
   "agentSessions.stopTurnSuccess":
     "Ход останавливается. Он завершится через несколько секунд.",
-  "agentSessions.steerTitle": "Скорректировать сессию",
   "agentSessions.steerErrorTitle": "Не удалось отправить",
   "agentSessions.steerPlaceholderIdle":
     "Отправьте дополнительную инструкцию, чтобы начать новый ход в той же ветке.",
@@ -320,23 +314,11 @@ const ruAgentSessions: Record<string, string> = {
   "agentSessions.conversationUnavailable": "Поток диалога сейчас недоступен.",
   "agentSessions.conversationUnavailableTerminal":
     "Транскрипт диалога для этой сессии недоступен.",
-  "agentSessions.showEarlierMessages_one":
-    "Показать {count} предыдущее сообщение",
-  "agentSessions.showEarlierMessages_few":
-    "Показать {count} предыдущих сообщения",
-  "agentSessions.showEarlierMessages_many":
-    "Показать {count} предыдущих сообщений",
-  "agentSessions.showEarlierMessages_other":
-    "Показать {count} предыдущих сообщения",
   "agentSessions.groupThought": "Размышления",
   "agentSessions.groupPlan": "План",
   "agentSessions.groupTerminal": "Терминал",
-  "agentSessions.groupCommand": "Команда",
   "agentSessions.groupDiff": "Diff",
   "agentSessions.terminalNoOutput": "(нет вывода)",
-  "agentSessions.toolInput": "Ввод",
-  "agentSessions.toolOutput": "Вывод",
-  "agentSessions.toolError": "Ошибка",
   "agentSessions.toolStateRunning": "Выполняется",
   "agentSessions.toolStateDone": "Готово",
   "agentSessions.toolStateDenied": "Отклонено",
@@ -350,10 +332,6 @@ const ruAgentSessions: Record<string, string> = {
   "agentSessions.activityRan_few": "Выполнено {count} команды",
   "agentSessions.activityRan_many": "Выполнено {count} команд",
   "agentSessions.activityRan_other": "Выполнено {count} команды",
-  "agentSessions.activitySteps_one": "{count} шаг",
-  "agentSessions.activitySteps_few": "{count} шага",
-  "agentSessions.activitySteps_many": "{count} шагов",
-  "agentSessions.activitySteps_other": "{count} шага",
   "agentSessions.activityRead_one": "Прочитан {count} файл",
   "agentSessions.activityRead_few": "Прочитано {count} файла",
   "agentSessions.activityRead_many": "Прочитано {count} файлов",

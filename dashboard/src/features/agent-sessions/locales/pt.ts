@@ -1,9 +1,6 @@
 const ptAgentSessions: Record<string, string> = {
   "agentSessions.pageTitle": "Sessões de agente",
-  "agentSessions.listTitle": "Recentes",
   "agentSessions.colTask": "Tarefa",
-  "agentSessions.colRepo": "Repositório",
-  "agentSessions.colAgent": "Agente",
   "agentSessions.colPhase": "Fase",
   "agentSessions.colPr": "PR",
   "agentSessions.colCreated": "Criada",
@@ -56,7 +53,6 @@ const ptAgentSessions: Record<string, string> = {
     "Corrija os testes que estão falhando e abra um PR de rascunho",
   "agentSessions.exampleAddReadme":
     "Adicione um README que explique como executar o projeto",
-  "agentSessions.chipRemove": "Remover {name}",
   "agentSessions.mentionCategoryRepos": "Repositórios",
   "agentSessions.mentionCategoryReposDesc":
     "Limite a sessão a um repositório do GitHub conectado",
@@ -119,7 +115,6 @@ const ptAgentSessions: Record<string, string> = {
   "agentSessions.untitled": "Sessão sem título",
   "agentSessions.backToList": "Todas as sessões",
   "agentSessions.detailErrorTitle": "Não foi possível carregar esta sessão",
-  "agentSessions.conversationTitle": "Conversa",
   "agentSessions.failureTitle": "A sessão falhou",
   "agentSessions.deliveryNoteTitle": "Alterações não totalmente entregues",
   "agentSessions.deliveryNoteHint":
@@ -179,7 +174,6 @@ const ptAgentSessions: Record<string, string> = {
     "O turno ainda está iniciando. Você poderá pará-lo quando ele estiver em execução.",
   "agentSessions.stopTurnSuccess":
     "Parando o turno. Ele termina em alguns segundos.",
-  "agentSessions.steerTitle": "Direcionar esta sessão",
   "agentSessions.steerErrorTitle": "Não foi possível enviar",
   "agentSessions.steerPlaceholderIdle":
     "Envie uma instrução de acompanhamento para iniciar um novo turno na mesma branch.",
@@ -321,20 +315,11 @@ const ptAgentSessions: Record<string, string> = {
     "O fluxo da conversa está indisponível no momento.",
   "agentSessions.conversationUnavailableTerminal":
     "A transcrição da conversa não está disponível para esta sessão.",
-  "agentSessions.showEarlierMessages_one": "Mostrar {count} mensagem anterior",
-  "agentSessions.showEarlierMessages_many":
-    "Mostrar {count} de mensagens anteriores",
-  "agentSessions.showEarlierMessages_other":
-    "Mostrar {count} mensagens anteriores",
   "agentSessions.groupThought": "Pensamento",
   "agentSessions.groupPlan": "Plano",
   "agentSessions.groupTerminal": "Terminal",
-  "agentSessions.groupCommand": "Comando",
   "agentSessions.groupDiff": "Diff",
   "agentSessions.terminalNoOutput": "(sem saída)",
-  "agentSessions.toolInput": "Entrada",
-  "agentSessions.toolOutput": "Saída",
-  "agentSessions.toolError": "Erro",
   "agentSessions.toolStateRunning": "Em execução",
   "agentSessions.toolStateDone": "Concluído",
   "agentSessions.toolStateDenied": "Negado",
@@ -346,9 +331,6 @@ const ptAgentSessions: Record<string, string> = {
   "agentSessions.activityRan_one": "Executou {count} comando",
   "agentSessions.activityRan_many": "Executou {count} de comandos",
   "agentSessions.activityRan_other": "Executou {count} comandos",
-  "agentSessions.activitySteps_one": "{count} etapa",
-  "agentSessions.activitySteps_many": "{count} de etapas",
-  "agentSessions.activitySteps_other": "{count} etapas",
   "agentSessions.activityRead_one": "Leu {count} arquivo",
   "agentSessions.activityRead_many": "Leu {count} de arquivos",
   "agentSessions.activityRead_other": "Leu {count} arquivos",

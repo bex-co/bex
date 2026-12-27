@@ -148,23 +148,12 @@ const ptBuildSources: Record<string, string> = {
   "buildSources.servicesTabTitle": "Serviços vinculados",
   "buildSources.servicesTabDescription":
     "Os serviços vinculados a esta fonte de build implantam os artefatos produzidos pelos seus builds.",
-  "buildSources.linkExistingService": "Vincular serviço existente",
   "buildSources.servicesEmptyTitle": "Nenhum serviço vinculado",
   "buildSources.servicesEmptyDescription":
     "Vincule Web Services, Private Services, Background Workers ou Cron Jobs existentes para compartilhar builds desta fonte.",
   "buildSources.autoDeployOn": "Auto-deploy ativado",
   "buildSources.autoDeployOff": "Auto-deploy desativado",
   "buildSources.changeOrUnlinkSource": "Alterar origem",
-  "buildSources.linkDialogTitle": "Vincular serviço existente",
-  "buildSources.linkDialogDescription":
-    'Vincule um serviço existente do espaço de trabalho a "{name}". A vinculação salva a origem sem disparar uma implantação.',
-  "buildSources.linkDialogNoEligible":
-    "Todos os serviços elegíveis neste espaço de trabalho já estão vinculados ou ainda não há nenhum.",
-  "buildSources.linkDialogServiceLabel": "Serviço",
-  "buildSources.linkDialogServicePlaceholder": "Escolha um serviço…",
-  "buildSources.linkDialogStartCommandHint":
-    "Obrigatório para fontes com runtime nativo para indicar como o serviço deve iniciar.",
-  "buildSources.linkDialogSubmit": "Vincular serviço",
   "buildSources.envImageUnsupportedTitle":
     "O ambiente de build não está disponível para fontes de imagem Docker",
   "buildSources.envImageUnsupportedBody":

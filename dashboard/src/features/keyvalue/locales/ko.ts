@@ -1,15 +1,5 @@
 const koKeyValue: Record<string, string> = {
   "keyvalue.resourceType": "Key Value",
-  "keyvalue.statTotal": "전체 Key Value 스토어",
-  "keyvalue.statAvailable": "사용 가능",
-  "keyvalue.statCreating": "생성 중",
-  "keyvalue.cardTitle": "Key Value",
-  "keyvalue.colName": "이름",
-  "keyvalue.colStatus": "상태",
-  "keyvalue.colPlan": "컴퓨팅 플랜",
-  "keyvalue.colVersion": "버전",
-  "keyvalue.colCreated": "생성",
-  "keyvalue.colActions": "작업",
   "keyvalue.statusAvailable": "사용 가능",
   "keyvalue.statusCreating": "생성 중",
   "keyvalue.statusRestarting": "다시 시작 중",
@@ -58,14 +48,7 @@ const koKeyValue: Record<string, string> = {
     "저장된 데이터의 영속성 모드를 알 수 없어, 플랫폼 운영자가 확인하기 전까지 Key Value를 시작할 수 없습니다. 데이터는 변경되지 않았습니다.",
   "keyvalue.statusReasonStorageShrinkRejected":
     "Key Value 스토리지는 늘리기만 가능합니다. 볼륨을 현재 크기보다 작게 만들 수 없습니다.",
-  "keyvalue.errorTitle": "Key Value 스토어를 불러오지 못했습니다",
-  "keyvalue.errorBody":
-    "bex-api 요청에 실패했습니다. 연결을 확인한 후 다시 시도하세요.",
-  "keyvalue.emptyTitle": "아직 Key Value 스토어가 없습니다",
-  "keyvalue.emptyBody":
-    "첫 관리형 Key Value 스토어를 만들면 여기에 표시됩니다.",
   "keyvalue.actionsMenu": "{name} 작업",
-  "keyvalue.actionDelete": "삭제",
   "keyvalue.deleteConfirmTitle": "Key Value 인스턴스 삭제",
   "keyvalue.deleteConfirmBody":
     "이 작업은 되돌릴 수 없습니다. 이 Key Value 인스턴스를 삭제하시겠습니까?",
@@ -75,7 +58,6 @@ const koKeyValue: Record<string, string> = {
   "keyvalue.deleteConfirm": "Key Value 인스턴스 삭제",
   "keyvalue.deleteSuccess": "{name} 삭제 중…",
   "keyvalue.deleteError": "{name}을(를) 삭제하지 못했습니다. 다시 시도하세요.",
-  "keyvalue.createButton": "새 Key Value",
   "keyvalue.createTitle": "새 Key Value",
   "keyvalue.createDescription":
     "관리형 Valkey(Redis 호환) 인스턴스를 프로비저닝합니다.",

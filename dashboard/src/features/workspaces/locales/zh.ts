@@ -1,5 +1,4 @@
 const zhWorkspaces: Record<string, string> = {
-  "workspaces.idCopied": "已复制工作区 ID",
   "workspaces.idCopyFailed": "无法复制工作区 ID",
   "workspaces.switcherEmpty": "选择工作区",
   "workspaces.switcherLabel": "工作区",
@@ -143,8 +142,6 @@ const zhWorkspaces: Record<string, string> = {
   "workspaces.loginRequirementAdminOnly": "只有工作区管理员可以更改此设置。",
   "workspaces.twoFactorProPlanOnly":
     "强制启用两步验证需要 Pro 或更高套餐。已经强制启用的工作区会保留该设置，直到管理员将其关闭。",
-  "workspaces.twoFactorErrorTitle": "无法更改两步验证设置",
-  "workspaces.twoFactorError": "无法更改两步验证设置，请重试。",
   "workspaces.twoFactorUnenforceError":
     "抱歉，我们无法为此团队取消强制两步验证。要重试吗？",
   "workspaces.twoFactorErrorUnavailable":
@@ -155,8 +152,6 @@ const zhWorkspaces: Record<string, string> = {
   "workspaces.googleLoginSwitchLabel": "强制使用 Google 登录",
   "workspaces.googleLoginProPlanOnly":
     "强制使用 Google 登录需要 Pro 或更高套餐。已经强制启用的工作区会保留该设置，直到管理员将其关闭。",
-  "workspaces.googleLoginErrorTitle": "无法更改 Google 登录设置",
-  "workspaces.googleLoginError": "无法更改 Google 登录设置，请重试。",
   "workspaces.googleLoginUnenforceError": "无法停止强制 Google 登录，请重试。",
   "workspaces.googleLoginErrorUnavailable":
     "此部署不支持强制 Google 登录，因此无法开启。",

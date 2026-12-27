@@ -14,10 +14,6 @@ const deSandboxGroups: Record<string, string> = {
   "sandboxGroups.errorNameTaken": "Name wird bereits verwendet",
   "sandboxGroups.errorNameInvalid":
     "Ein Gruppenname muss 1 bis {max} Zeichen lang sein, ohne führende oder nachgestellte Leerzeichen und ohne Steuerzeichen.",
-  "sandboxGroups.errorLimitReached_one":
-    "Dieser Workspace hat bereits das Maximum von {count} Sandbox-Gruppe.",
-  "sandboxGroups.errorLimitReached_other":
-    "Dieser Workspace hat bereits das Maximum von {count} Sandbox-Gruppen.",
   "sandboxGroups.errorLimitReachedGeneric":
     "Dieser Workspace hat sein Limit für Sandbox-Gruppen erreicht.",
   "sandboxGroups.errorLimitTitle": "Limit für Sandbox-Gruppen erreicht",
@@ -27,9 +23,6 @@ const deSandboxGroups: Record<string, string> = {
   "sandboxGroups.addPaymentMethodAction": "Zahlungsmethode hinzufügen",
   "sandboxGroups.previewBadge": "Vorschau",
   "sandboxGroups.createdTitle": "Sandbox-Gruppe erstellt",
-  "sandboxGroups.createdDescription":
-    "{name} ist bereit. Übergib ihre ID als sandboxGroupId, wenn du darin eine Sandbox erstellst.",
-  "sandboxGroups.createdDone": "Fertig",
   "sandboxGroups.fieldId": "ID",
   "sandboxGroups.fieldDefault": "Standardgruppe",
   "sandboxGroups.defaultYes": "Ja",
@@ -38,16 +31,12 @@ const deSandboxGroups: Record<string, string> = {
   "sandboxGroups.copyId": "Sandbox-Gruppen-ID kopieren",
   "sandboxGroups.copied": "Sandbox-Gruppen-ID kopiert",
   "sandboxGroups.copyError": "Sandbox-Gruppen-ID konnte nicht kopiert werden",
-  "sandboxGroups.environmentLoading": "Umgebungen werden geladen",
-  "sandboxGroups.environmentsError":
-    "Deine Umgebungen konnten nicht geladen werden. Du kannst die Gruppe trotzdem ohne Umgebung erstellen.",
   "sandboxGroups.errorEnvironmentGone":
     "Diese Umgebung existiert nicht mehr. Wähle eine andere oder keine.",
   "sandboxGroups.pageTitle": "Sandbox-Gruppen",
   "sandboxGroups.pageDescription":
     "Verwalte Parallelitätslimits und vermittelte ausgehende Zugangsdaten für jede Gruppe.",
   "sandboxGroups.resourceType": "Sandbox-Gruppe",
-  "sandboxGroups.backToList": "Zurück zu den Sandbox-Gruppen",
   "sandboxGroups.defaultBadge": "Standard",
   "sandboxGroups.statusReady": "Bereit",
   "sandboxGroups.listLoadError":
@@ -56,8 +45,6 @@ const deSandboxGroups: Record<string, string> = {
   "sandboxGroups.listEmptyDescription":
     "Erstelle eine Sandbox-Gruppe, um Parallelitätslimits und ausgehende Zugangsdaten zu konfigurieren.",
   "sandboxGroups.manageCredentialsButton": "Zugangsdaten",
-  "sandboxGroups.detailLoadError":
-    "Diese Sandbox-Gruppe konnte nicht geladen werden. Bitte versuche es erneut.",
   "sandboxGroups.credColActions": "Aktionen",
   "sandboxGroups.credPageDescription":
     "Schützen Sie Ihre Geheimnisse. Zugangsdaten-Brokering fügt passenden ausgehenden Anfragen aller Sandboxes dieser Gruppe Zugangsdaten hinzu, sodass Ihr Sandbox-Code sie nie sieht.",

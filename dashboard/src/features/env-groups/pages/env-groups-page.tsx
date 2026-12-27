@@ -13,6 +13,21 @@ import { useEnvGroups } from "@/features/env-groups/hooks/use-env-groups";
 import { classifySecretStoreError } from "@/features/services/lib/secret-store";
 import { useEnvGroupScopeIndex } from "@/features/env-groups/hooks/use-env-group-scope-index";
 import { useWorkspace } from "@/features/workspaces/context/hooks";
+import type { RefusalKind } from "@/common/lib/graphql-error";
+
+// Spelled out rather than assembled from the kind, so every key is greppable
+// and a new RefusalKind fails to compile instead of rendering its own key.
+const REFUSAL_COPY: Record<RefusalKind, { title: string; body: string }> = {
+  unavailable: {
+    title: "envGroups.unavailableTitle",
+    body: "envGroups.unavailableBody",
+  },
+  forbidden: {
+    title: "envGroups.forbiddenTitle",
+    body: "envGroups.forbiddenBody",
+  },
+  generic: { title: "envGroups.genericTitle", body: "envGroups.genericBody" },
+};
 
 export function EnvGroupsPage() {
   const hydrated = useIsHydrated();
@@ -109,9 +124,9 @@ export function EnvGroupsPage() {
         {errorKind && groups.length === 0 ? (
           <div className="flex flex-col items-center gap-2 py-12 text-center">
             <AlertTriangle className="size-8 text-destructive" />
-            <p className="font-medium">{t(`envGroups.${errorKind}Title`)}</p>
+            <p className="font-medium">{t(REFUSAL_COPY[errorKind].title)}</p>
             <p className="text-sm text-muted-foreground">
-              {t(`envGroups.${errorKind}Body`)}
+              {t(REFUSAL_COPY[errorKind].body)}
             </p>
           </div>
         ) : initialLoading ? (

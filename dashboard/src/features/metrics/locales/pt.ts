@@ -243,7 +243,6 @@ const ptMetrics: Record<string, string> = {
   "metrics.memoryPageCache": "Cache de páginas",
   "metrics.lockDelayedStoreUnavailable":
     "As consultas atrasadas por bloqueios exigem o armazenamento de logs",
-  "metrics.datastoreMetricsTitle": "Métricas",
   "metrics.datastoreMetricsDescription":
     "Uso de recursos em tempo real desta instância",
   "metrics.statusCode": "Código de status",

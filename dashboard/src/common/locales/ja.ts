@@ -64,7 +64,6 @@ const jaCommon: Record<string, string> = {
   "common.topbarSearchNever": "なし",
   "common.topbarSearchServiceCount_other": "{count} 件のサービス",
   "common.topbarNew": "新規",
-  "common.topbarCreate": "リソースを作成",
   "common.topbarHelp": "ヘルプとリソース",
   "common.topbarDocumentation": "ドキュメント",
   "common.topbarApiReference": "API リファレンス",
@@ -228,7 +227,6 @@ const jaCommon: Record<string, string> = {
   "common.timeFromPrevious": "前の行から",
   "common.timeFromStart": "開始から",
   "common.timeRowLabel": "{label}：",
-  "common.timeCopied": "コピーしました",
   "common.timeCopyFailed": "時刻をコピーできませんでした",
   "common.ipAllowListProxiedTitle_other":
     "許可リストでは {count} 件のカスタムドメインのクライアントを判別できません",

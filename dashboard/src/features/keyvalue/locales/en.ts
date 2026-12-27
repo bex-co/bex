@@ -5,48 +5,6 @@ const enKeyValue: Record<string, TranslationEntry> = {
     message: "Key Value",
     description: "Key Value resource type used in document titles",
   },
-  // --- List page stat tiles ---
-  "keyvalue.statTotal": {
-    message: "Total Key Value stores",
-    description: "Key Value page stat card label",
-  },
-  "keyvalue.statAvailable": {
-    message: "Available",
-    description: "Key Value page stat card label (healthy stores)",
-  },
-  "keyvalue.statCreating": {
-    message: "Creating",
-    description: "Key Value page stat card label (provisioning stores)",
-  },
-  // --- List table ---
-  "keyvalue.cardTitle": {
-    message: "Key Value",
-    description: "Key Value table card title",
-  },
-  "keyvalue.colName": {
-    message: "Name",
-    description: "Key Value table column header",
-  },
-  "keyvalue.colStatus": {
-    message: "Status",
-    description: "Key Value table column header",
-  },
-  "keyvalue.colPlan": {
-    message: "Compute plan",
-    description: "Key Value table column header (plan / tier)",
-  },
-  "keyvalue.colVersion": {
-    message: "Version",
-    description: "Key Value table column header (Valkey version)",
-  },
-  "keyvalue.colCreated": {
-    message: "Created",
-    description: "Key Value table column header (relative age from createdAt)",
-  },
-  "keyvalue.colActions": {
-    message: "Actions",
-    description: "Key Value table actions column header (screen-reader only)",
-  },
   // --- Status badges ---
   "keyvalue.statusAvailable": {
     message: "Available",
@@ -186,32 +144,10 @@ const enKeyValue: Record<string, TranslationEntry> = {
     description:
       "Why an unavailable Key Value is unavailable: the operator's StorageShrinkRejected Ready reason (bex-api statusReasonCode)",
   },
-  // --- List states ---
-  "keyvalue.errorTitle": {
-    message: "Couldn't load Key Value stores",
-    description: "Key Value list error card title",
-  },
-  "keyvalue.errorBody": {
-    message: "The request to bex-api failed. Check your connection and retry.",
-    description: "Key Value list error card body",
-  },
-  "keyvalue.emptyTitle": {
-    message: "No Key Value stores yet",
-    description: "Key Value list empty state title",
-  },
-  "keyvalue.emptyBody": {
-    message:
-      "Create your first managed Key Value store and it'll show up here.",
-    description: "Key Value list empty state body",
-  },
   // --- Row actions / delete ---
   "keyvalue.actionsMenu": {
     message: "Actions for {name}",
     description: "Accessible label for the per-row actions trigger",
-  },
-  "keyvalue.actionDelete": {
-    message: "Delete",
-    description: "Row action: permanently delete the Key Value store",
   },
   "keyvalue.deleteConfirmTitle": {
     message: "Delete Key Value Instance",
@@ -245,10 +181,6 @@ const enKeyValue: Record<string, TranslationEntry> = {
     description: "Toast when a delete request fails",
   },
   // --- Create form ---
-  "keyvalue.createButton": {
-    message: "New Key Value",
-    description: "Button that navigates to the create-Key-Value page",
-  },
   "keyvalue.createTitle": {
     message: "New Key Value",
     description: "Create-Key-Value page title",

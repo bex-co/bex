@@ -329,9 +329,9 @@ export function EnvGroupDetailPage() {
           {errorKind === "unavailable" && !group ? (
             <div className="flex flex-col items-center gap-2 py-12 text-center">
               <AlertTriangle className="size-8 text-destructive" />
-              <p className="font-medium">{t(`envGroups.${errorKind}Title`)}</p>
+              <p className="font-medium">{t("envGroups.unavailableTitle")}</p>
               <p className="text-sm text-muted-foreground">
-                {t(`envGroups.${errorKind}Body`)}
+                {t("envGroups.unavailableBody")}
               </p>
             </div>
           ) : !group ? (

@@ -64,7 +64,6 @@ const koCommon: Record<string, string> = {
   "common.topbarSearchNever": "없음",
   "common.topbarSearchServiceCount_other": "서비스 {count}개",
   "common.topbarNew": "새로 만들기",
-  "common.topbarCreate": "리소스 만들기",
   "common.topbarHelp": "도움말 및 리소스",
   "common.topbarDocumentation": "문서",
   "common.topbarApiReference": "API 레퍼런스",
@@ -224,7 +223,6 @@ const koCommon: Record<string, string> = {
   "common.timeFromPrevious": "이전 줄부터",
   "common.timeFromStart": "시작부터",
   "common.timeRowLabel": "{label}:",
-  "common.timeCopied": "복사됨",
   "common.timeCopyFailed": "시간을 복사할 수 없습니다",
   "common.ipAllowListProxiedTitle_other":
     "허용 목록이 사용자 지정 도메인 {count}개의 클라이언트를 확인할 수 없습니다",

@@ -191,7 +191,6 @@ const deBlueprints: Record<string, string> = {
   "blueprints.emptyTitle": "Du hast noch keine Blueprint-Instanzen erstellt.",
   "blueprints.emptyBody":
     "Blueprints werden automatisch registriert, sobald du eine repository-basierte render.yaml deployst. Nach dem Deployment erscheint dein Stack hier, und du kannst ihn synchronisieren oder validieren.",
-  "blueprints.loadingBody": "Blueprints werden geladen…",
   "blueprints.errorTitle": "Blueprints konnten nicht geladen werden",
   "blueprints.statusActive": "Aktiv",
   "blueprints.statusInSync": "Synchron",
@@ -200,7 +199,6 @@ const deBlueprints: Record<string, string> = {
   "blueprints.statusPaused": "Pausiert",
   "blueprints.statusUnknown": "{status}",
   "blueprints.resourceSuffixLabel": "Suffix des Ressourcennamens",
-  "blueprints.detailTitle": "{name} · Blueprints",
   "blueprints.metaRepo": "Repository",
   "blueprints.metaCreated": "Erstellt",
   "blueprints.metaUpdated": "Zuletzt synchronisiert",
@@ -257,7 +255,6 @@ const deBlueprints: Record<string, string> = {
     "Diese Ressourcen laufen weiter und können weiterhin Kosten verursachen. Dieser Blueprint verwaltet sie nicht mehr.",
   "blueprints.manifestTitle": "render.yaml-Manifest",
   "blueprints.plannedActions": "Geplante Änderungen",
-  "blueprints.plannedAction": "{operation} {kind} {name}",
   "blueprints.plannedManualEnvVars":
     "Diese Werte stehen nicht in der Blueprint-Datei (sync: false). Gib sie zur Genehmigung ein.",
   "blueprints.plannedManualEnvVarLabel": "{service}: {key}",

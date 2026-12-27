@@ -74,9 +74,6 @@ const koTeam: Record<string, string> = {
   "team.identityUnresolved": "확인 불가",
   "team.identityUnresolvedTooltip":
     "이 멤버의 계정을 조회할 수 없습니다. 관리자가 제거하기 전까지 좌석을 계속 차지합니다.",
-  "team.inviteAcceptedAlready": "이미 사용된 초대입니다",
-  "team.inviteAcceptExpired": "초대가 만료되었습니다. 새 초대를 요청하세요",
-  "team.inviteAcceptError": "초대를 수락하지 못했습니다",
   "team.errorTitle": "팀을 불러오지 못했습니다",
   "team.errorBody":
     "이 워크스페이스의 멤버를 불러오는 중 문제가 발생했습니다. 다시 시도하세요.",

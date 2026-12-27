@@ -139,23 +139,12 @@ const jaBuildSources: Record<string, string> = {
   "buildSources.servicesTabTitle": "連携サービス",
   "buildSources.servicesTabDescription":
     "このビルドソースに連携されたサービスは、ビルドで生成された成果物をデプロイします。",
-  "buildSources.linkExistingService": "既存サービスを連携",
   "buildSources.servicesEmptyTitle": "連携サービスがありません",
   "buildSources.servicesEmptyDescription":
     "既存の Web Service、Private Service、Background Worker、または Cron Job を連携して、このソースのビルドを共有できます。",
   "buildSources.autoDeployOn": "自動デプロイ ON",
   "buildSources.autoDeployOff": "自動デプロイ OFF",
   "buildSources.changeOrUnlinkSource": "ソースを変更",
-  "buildSources.linkDialogTitle": "既存サービスを連携",
-  "buildSources.linkDialogDescription":
-    "ワークスペース内の既存サービスを「{name}」に連携します。連携はデプロイを開始せずに保存されます。",
-  "buildSources.linkDialogNoEligible":
-    "このワークスペースの対象サービスはすべて連携済みか、まだ存在しません。",
-  "buildSources.linkDialogServiceLabel": "サービス",
-  "buildSources.linkDialogServicePlaceholder": "サービスを選択…",
-  "buildSources.linkDialogStartCommandHint":
-    "ネイティブランタイムのビルドソースでは、サービスの起動コマンドが必須です。",
-  "buildSources.linkDialogSubmit": "サービスを連携",
   "buildSources.envImageUnsupportedTitle":
     "Docker イメージソースではビルド時環境を利用できません",
   "buildSources.envImageUnsupportedBody":

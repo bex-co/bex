@@ -1,17 +1,6 @@
 const esDatabases: Record<string, string> = {
   "databases.resourceType": "Base de datos",
   "databases.headerType": "PostgreSQL",
-  "databases.statTotal": "Total de bases de datos",
-  "databases.statAvailable": "Disponibles",
-  "databases.statCreating": "Creándose",
-  "databases.cardTitle": "Bases de datos",
-  "databases.colName": "Nombre",
-  "databases.colStatus": "Estado",
-  "databases.colPlan": "Plan",
-  "databases.colVersion": "Versión",
-  "databases.colStorage": "Almacenamiento",
-  "databases.colCreated": "Creada",
-  "databases.colActions": "Acciones",
   "databases.statusAvailable": "Disponible",
   "databases.statusCreating": "Creándose",
   "databases.statusRecovering": "Recuperación en curso",
@@ -21,14 +10,7 @@ const esDatabases: Record<string, string> = {
   "databases.statusUnavailable": "No disponible",
   "databases.statusSuspended": "Suspendida",
   "databases.statusUnknown": "Desconocido",
-  "databases.errorTitle": "No se pudieron cargar las bases de datos",
-  "databases.errorBody":
-    "La solicitud a bex-api falló. Comprueba tu conexión y vuelve a intentarlo.",
-  "databases.emptyTitle": "Aún no hay bases de datos",
-  "databases.emptyBody":
-    "Crea tu primer Postgres administrado y aparecerá aquí.",
   "databases.actionsMenu": "Acciones para {name}",
-  "databases.actionDelete": "Eliminar",
   "databases.deleteConfirmTitle": "¿Eliminar {name}?",
   "databases.deleteConfirmBody":
     "Esta acción no se puede deshacer. ¿Seguro que quieres eliminar esta instancia de Postgres?",
@@ -293,7 +275,6 @@ const esDatabases: Record<string, string> = {
   "databases.toastRestartSuccess": "Reiniciando {name}…",
   "databases.toastLifecycleError":
     "No se pudo completar la acción en {name}. Inténtalo de nuevo.",
-  "databases.recoveryTitle": "Recuperación",
   "databases.recoveryDescription":
     "Recuperación a un punto en el tiempo y copias de seguridad. Restaurar siempre crea una base de datos nueva; esta nunca se modifica.",
   "databases.recoveryDisabled":
@@ -770,7 +751,6 @@ const esDatabases: Record<string, string> = {
   "databases.fieldVersionDescription":
     "La versión principal de PostgreSQL que ejecuta la base de datos.",
   // --- Apps: admin apps (Render's Postgres Apps page, w4/m551) ---
-  "databases.adminAppsTitle": "Apps",
   "databases.adminAppsDescription":
     "Despliega una app de administración como servicio web en el entorno de esta base de datos, conectada a ella por la red privada.",
   "databases.adminAppsErrorTitle": "No se pudieron cargar las apps",

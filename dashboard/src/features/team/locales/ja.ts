@@ -75,10 +75,6 @@ const jaTeam: Record<string, string> = {
   "team.identityUnresolved": "未解決",
   "team.identityUnresolvedTooltip":
     "このメンバーのアカウントを照会できませんでした。管理者が削除するまで、シートは引き続き使用されます。",
-  "team.inviteAcceptedAlready": "その招待はすでに使用されています",
-  "team.inviteAcceptExpired":
-    "その招待は有効期限が切れています。新しい招待を依頼してください",
-  "team.inviteAcceptError": "その招待を承諾できませんでした",
   "team.errorTitle": "チームを読み込めませんでした",
   "team.errorBody":
     "このワークスペースのメンバーの読み込み中に問題が発生しました。もう一度お試しください。",

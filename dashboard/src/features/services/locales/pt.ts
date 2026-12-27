@@ -1,5 +1,4 @@
 const ptServices: Record<string, string> = {
-  "services.protectedConfirmationTitle": "Confirmação de ambiente protegido",
   "services.protectedConfirmationBody":
     "“{name}” pertence a um ambiente protegido. Digite o comando sudo exato retornado pelo bex-api para continuar.",
   "services.protectedConfirmationPrompt":
@@ -16,10 +15,8 @@ const ptServices: Record<string, string> = {
   "services.openPorts": "Portas abertas",
   "services.openPortsPrimary": "primária",
   "services.internalCopy": "Copiar endereço interno",
-  "services.internalCopied": "Endereço interno copiado",
   "services.internalCopyError": "Não foi possível copiar o endereço interno",
   "services.sshCopy": "Copiar comando SSH",
-  "services.sshCopied": "Comando SSH copiado",
   "services.sshCopyError": "Não foi possível copiar o comando SSH",
   "services.sshUnavailable": "SSH não está disponível",
   "services.sshUnavailableHint":
@@ -89,7 +86,6 @@ const ptServices: Record<string, string> = {
     "Esta imagem não tem /bin/sh, então o shell não pode ser iniciado.",
   "services.shellStartNew": "Iniciar um novo shell",
   "services.shellMinimize": "Minimizar",
-  "services.shellConnect": "Iniciar shell",
   "services.shellErrorGeneric": "Não foi possível iniciar o shell.",
   "services.shellErrorUnavailable":
     "O shell no navegador não está ativado nesta plataforma. Use o comando SSH acima.",
@@ -105,14 +101,6 @@ const ptServices: Record<string, string> = {
     "Este serviço tem apenas uma instância. Se ele for escalado, você poderá acessar instâncias diferentes por SSH.",
   "services.shellInstanceUnavailable": "{instance} não está disponível.",
   "services.shellInstanceConnected": "A conexão agora é com {instance}.",
-  "services.actions": "Ações",
-  "services.statTotal": "Total de serviços",
-  "services.statRunning": "Em execução",
-  "services.statSuspended": "Suspensos",
-  "services.cardTitle": "Serviços",
-  "services.colName": "Nome",
-  "services.colStatus": "Status",
-  "services.colUrl": "URL",
   "services.colBlueprintName": "Nome no Blueprint",
   "services.blueprintNameHelp":
     "Use este nome imutável em services[].name no manifesto do seu Blueprint. Os nomes de exibição e os hostnames públicos podem ser diferentes.",
@@ -122,7 +110,6 @@ const ptServices: Record<string, string> = {
   "services.colInstances": "Instâncias",
   "services.colRevision": "Revisão",
   "services.colCreated": "Criado em",
-  "services.colActions": "Ações",
   "services.statusRunning": "Em execução",
   "services.statusSuspended": "Suspenso",
   "services.statusSleeping": "Em repouso",
@@ -155,12 +142,6 @@ const ptServices: Record<string, string> = {
     "Ocorreu um erro ao retomar {name}. Tente novamente.",
   "services.toastRestartSuccess": "Reiniciando {name}…",
   "services.toastError": "Não foi possível atualizar {name}. Tente novamente.",
-  "services.errorTitle": "Não foi possível carregar os serviços",
-  "services.errorBody":
-    "A requisição ao bex-api falhou. Verifique sua conexão e tente novamente.",
-  "services.emptyTitle": "Nenhum serviço ainda",
-  "services.emptyBody":
-    "Faça o deploy do seu primeiro App e ele aparecerá aqui.",
   "services.headerServiceId": "ID do serviço:",
   "services.headerServicePhase": "Serviço",
   "services.headerLatestDeploy": "Último deploy",
@@ -207,7 +188,6 @@ const ptServices: Record<string, string> = {
     "Valores host:port privados usados para se conectar a este serviço.",
   "services.headerInternalAddressesShowMore": "Mostrar mais {count}",
   "services.headerInternalAddressesShowLess": "Mostrar menos",
-  "services.headerCopied": "Copiado para a área de transferência",
   "services.headerCopyError":
     "Não foi possível copiar para a área de transferência",
   "services.navLogs": "Logs",
@@ -217,14 +197,8 @@ const ptServices: Record<string, string> = {
   "services.scalingTitle": "Escalonamento automático",
   "services.autoscaleMinInstances": "Mínimo de instâncias",
   "services.autoscaleMaxInstances": "Máximo de instâncias",
-  "services.scalingEnabled": "Ativar escalonamento automático",
-  "services.scalingMinInstances": "Mín. de instâncias",
-  "services.scalingMaxInstances": "Máx. de instâncias",
-  "services.scalingTargetCPU": "% de CPU alvo",
-  "services.scalingTargetMemory": "% de memória alvo",
   "services.scalingValidationMinMax":
     "O mín. de instâncias deve ser ≤ ao máx. de instâncias.",
-  "services.scalingSave": "Salvar",
   "services.scalingSaved": "Configurações de escalonamento automático salvas.",
   "services.scalingDisabled": "Escalonamento automático desativado.",
   "services.scalingError":
@@ -339,30 +313,23 @@ const ptServices: Record<string, string> = {
   "services.envErrorTitle":
     "Não foi possível carregar as variáveis de ambiente",
   "services.envErrorBody": "Algo deu errado. Tente novamente.",
-  "services.envAdd": "Adicionar variável",
   "services.envExport": "Exportar",
   "services.envExportSuccess": "{file} baixado",
   "services.envExportError":
     "Não foi possível exportar o ambiente completo. Nenhum arquivo foi baixado.",
-  "services.envEdit": "Editar",
   "services.envDelete": "Excluir",
   "services.envValueFor": "Valor de {name}",
   "services.envDeleteOne": "Excluir {name}",
-  "services.envSave": "Salvar",
   "services.envCancel": "Cancelar",
   "services.envKeyPlaceholder": "NAME_OF_VARIABLE",
   "services.envValuePlaceholder": "valor",
   "services.envGenerate": "Gerar",
-  "services.envGeneratePlaceholder": "Gerado com segurança ao salvar",
   "services.envInvalidKey":
     "Use até 253 letras, dígitos, pontos, hifens e sublinhados; não use '.' nem comece com '..'.",
   "services.envKeyRule":
     "As chaves de variáveis de ambiente devem conter apenas letras, dígitos, '_', '-' ou '.', e não podem começar com um dígito.",
   "services.envKeySingle":
     "A chave não pode ser apenas um sublinhado ou um ponto.",
-  "services.envDeleteConfirmTitle": "Remover {key}?",
-  "services.envDeleteConfirmBody":
-    "O serviço passará por um novo deploy sem esta variável.",
   "services.envRolloutNote":
     "O serviço está passando por um novo deploy para aplicar a alteração.",
   "services.envSaveSuccess": "{key} salva",
@@ -386,9 +353,6 @@ const ptServices: Record<string, string> = {
   "services.secretFilesEmptyBody":
     "Adicione um arquivo para montar conteúdo secreto neste serviço.",
   "services.secretFilesUnavailableTitle": "Arquivos secretos indisponíveis",
-  "services.secretFilesUnavailableBody":
-    "O armazenamento de segredos não está configurado para este deployment.",
-  "services.secretFilesForbiddenTitle": "Não autorizado",
   "services.secretFilesForbiddenBody":
     "Você não tem permissão para ver os arquivos secretos deste serviço.",
   "services.secretFilesErrorTitle":
@@ -396,24 +360,16 @@ const ptServices: Record<string, string> = {
   "services.secretFilesErrorBody": "Algo deu errado. Tente novamente.",
   "services.secretFileAdd": "Adicionar arquivo secreto",
   "services.secretFileNamePlaceholder": "filename.ext",
-  "services.secretFileContentPlaceholder": "conteúdo do arquivo",
   "services.secretFileInvalidName":
     "Use até 253 letras, dígitos, pontos, hifens e sublinhados; não use '.' nem '..'.",
   "services.secretFileNameRule":
     "Os nomes de arquivo devem conter apenas letras, dígitos, '_', '-' ou '.', e devem começar com uma letra ou '.'.",
-  "services.secretFileDeleteConfirmTitle": "Remover {name}?",
-  "services.secretFileDeleteConfirmBody":
-    "O serviço passará por um novo deploy sem este arquivo.",
   "services.secretFileSaveSuccess": "{name} salvo",
   "services.secretFileSaveError": "Não foi possível salvar {name}",
   "services.secretFileDeleteSuccess": "{name} removido",
   "services.secretFileDeleteError": "Não foi possível remover {name}",
-  "services.envGroupsTitle": "Grupos de ambiente",
   "services.envGroupsDescription":
     "Conjuntos reutilizáveis de variáveis de ambiente e arquivos secretos que você pode vincular a este e a outros serviços.",
-  "services.envGroupsEmptyTitle": "Nenhum grupo de ambiente",
-  "services.envGroupsEmptyBody":
-    "Crie um grupo para compartilhar configurações entre serviços.",
   "services.envGroupsUnavailableTitle": "Grupos de ambiente indisponíveis",
   "services.envGroupsUnavailableBody":
     "O armazenamento de segredos não está configurado para este deployment.",
@@ -423,10 +379,6 @@ const ptServices: Record<string, string> = {
   "services.envGroupsErrorTitle":
     "Não foi possível carregar os grupos de ambiente",
   "services.envGroupsErrorBody": "Algo deu errado. Tente novamente.",
-  "services.envGroupCreateSubmit": "Criar",
-  "services.envGroupNamePlaceholder": "group-name",
-  "services.envGroupNameLabel": "Nome do grupo",
-  "services.envGroupInvalidName": "Informe um nome de grupo.",
   "services.envGroupLinked": "Vinculado",
   "services.envGroupWorkspaceScope": "Workspace",
   "services.envGroupOutOfScope":
@@ -469,18 +421,6 @@ const ptServices: Record<string, string> = {
     "Desvincular, refazer o build e aplicar na próxima execução",
   "services.unlinkChoiceApply": "Desvincular e aplicar na próxima execução",
   "services.unlinkChoiceOnly": "Somente desvincular",
-  "services.envGroupDelete": "Excluir",
-  "services.envGroupDeleteConfirmTitle": "Excluir {name}?",
-  "services.envGroupDeleteConfirmBody":
-    "O grupo é removido de todos os serviços aos quais está vinculado. Isso não pode ser desfeito.",
-  "services.envGroupCreateSuccess": "{name} criado",
-  "services.envGroupCreateError": "Não foi possível criar {name}",
-  "services.envGroupDeleteSuccess": "Grupo excluído",
-  "services.envGroupDeleteError": "Não foi possível excluir o grupo",
-  "services.envGroupLinkSuccess": "Grupo vinculado",
-  "services.envGroupLinkError": "Não foi possível vincular o grupo",
-  "services.envGroupUnlinkSuccess": "Grupo desvinculado",
-  "services.envGroupUnlinkError": "Não foi possível desvincular o grupo",
   "services.navSettings": "Configurações",
   "services.settingsNavigation": "Seções de configurações",
   "services.settingsDescription":
@@ -541,15 +481,6 @@ const ptServices: Record<string, string> = {
     "Configuração de notificações do serviço atualizada.",
   "services.notificationsError":
     "Não foi possível atualizar a configuração de notificações do serviço.",
-  "services.notifyOnFailLabel": "Notificações de falha de deploy",
-  "services.notifyOnFailHint":
-    "O padrão segue a preferência de notificação de cada membro; você pode forçar a ativação ou a desativação apenas para este serviço.",
-  "services.notifyOnFailOptionDefault": "Usar a preferência do membro",
-  "services.notifyOnFailOptionNotify": "Sempre notificar",
-  "services.notifyOnFailOptionIgnore": "Nunca notificar",
-  "services.notifyOnFailSuccess": "Configuração de notificações atualizada.",
-  "services.notifyOnFailError":
-    "Não foi possível atualizar a configuração de notificações.",
   "services.planPickerTitle": "Plano de computação",
   "services.computeTitle": "Computação",
   "services.computeStaticSiteNoPlan":
@@ -773,8 +704,6 @@ const ptServices: Record<string, string> = {
     "Se ativado, seu serviço continua acessível no subdomínio da plataforma, além de todos os domínios personalizados. Desative para servir exclusivamente por domínios personalizados.",
   "services.platformSubdomainEnabled": "Ativado",
   "services.platformSubdomainDisabled": "Desativado",
-  "services.platformSubdomainPending":
-    "A URL da plataforma é atribuída quando o serviço estiver em execução.",
   "services.platformSubdomainReachable": "Seu serviço está acessível em {url}.",
   "services.platformSubdomainNotReachable":
     "Seu serviço não está acessível em {url}.",
@@ -941,18 +870,8 @@ const ptServices: Record<string, string> = {
   "services.deploySectionDescription":
     "Configure como o bex faz o deploy e executa o seu serviço.",
   "services.buildDeploySourceLabel": "Origem",
-  "services.buildDeploySourceHint":
-    "O repositório Git a partir do qual este serviço faz o build. Escolha um dos seus repositórios conectados ou cole a URL de um repositório.",
-  "services.buildDeploySourcePlaceholder": "https://github.com/owner/repo",
-  "services.buildDeploySourceEdit": "Editar origem",
-  "services.buildDeploySourceConfirmTitle": "Mudar a origem para {value}?",
   "services.buildDeployBranchLabel": "Branch",
-  "services.buildDeployBranchHint":
-    "O branch do Git a ser compilado e implantado.",
-  "services.buildDeployBranchEmpty": "main",
   "services.buildDeployBranchPlaceholder": "main",
-  "services.buildDeployBranchEdit": "Editar branch",
-  "services.buildDeployBranchConfirmTitle": "Mudar o branch para “{value}”?",
   "services.buildDeployRootDirLabel": "Diretório raiz",
   "services.buildDeployRootDirOptional": "Opcional",
   "services.buildDeployRootDirHint":
@@ -1188,7 +1107,6 @@ const ptServices: Record<string, string> = {
     "Não foi possível gerar o Deploy Hook novamente. Tente novamente.",
   "services.deployHookLoadError":
     "Não foi possível carregar a URL do Deploy Hook.",
-  "services.colType": "Tipo",
   "services.typeWeb": "Web Service",
   "services.typePrivate": "Private Service",
   "services.typeWorker": "Background Worker",
@@ -1346,7 +1264,6 @@ const ptServices: Record<string, string> = {
     "Ocorreu um erro ao suspender {name}. Tente novamente.",
   "services.buildAndDeployTitle": "Build e deploy",
   "services.deleteSuccess": "{name} excluído",
-  "services.newServiceButton": "Novo serviço",
   "services.createTitle": "Novo serviço",
   "services.createWebTitle": "Novo Web Service",
   "services.createWebDescription":
@@ -1451,7 +1368,6 @@ const ptServices: Record<string, string> = {
   "services.registryCredentialError":
     "Não foi possível atualizar a credencial de registro.",
   "services.headerRegistryCredential": "Credencial de registro:",
-  "services.createSettingsTitle": "Configurações",
   "services.createFieldName": "Nome",
   "services.createFieldNamePlaceholder": "my-service",
   "services.createFieldNameError":
@@ -1488,23 +1404,12 @@ const ptServices: Record<string, string> = {
   "services.createFieldAutoDeployHint":
     "Faz um novo deploy automaticamente quando você faz push para este branch.",
   "services.createCancel": "Cancelar",
-  "services.createSubmit": "Fazer deploy do serviço",
   "services.createSuccess": "Fazendo deploy de {name}…",
   "services.createError": "Não foi possível criar {name}. Tente novamente.",
   "services.scaleSuccess_one": "Escalando para {count} instância…",
   "services.scaleSuccess_many": "Escalando para {count} de instâncias…",
   "services.scaleSuccess_other": "Escalando para {count} instâncias…",
   "services.scaleError": "Falha ao atualizar o número de instâncias.",
-  "services.createTypePickerTitle": "Tipo de serviço",
-  "services.createTypeWebDesc": "Exponha seu serviço em uma URL pública",
-  "services.createTypePrivateDesc":
-    "Acessível somente dentro da rede da plataforma",
-  "services.createTypeWorkerDesc":
-    "Execute processamento em segundo plano sem porta nem URL",
-  "services.createTypeCronDesc":
-    "Execute um comando em um agendamento recorrente",
-  "services.createTypeStaticDesc":
-    "Faça o build e sirva um site estático a partir de armazenamento de objetos",
   "services.createFieldSchedule": "Agendamento",
   "services.createFieldSchedulePlaceholder": "*/5 * * * *",
   "services.createFieldScheduleError":
@@ -1517,8 +1422,6 @@ const ptServices: Record<string, string> = {
   "services.createFieldPublishPathPlaceholder": "ex.: dist",
   "services.createFieldPublishPathHint":
     "A pasta com o site compilado, relativa ao diretório raiz (ex.: dist, ou . para o próprio diretório raiz).",
-  "services.createFieldPublishPathRequired":
-    "Obrigatório. Informe o diretório de saída do build a servir como raiz do site, relativo ao Diretório raiz (ex.: dist, build, public, ou . para o próprio Diretório raiz — a raiz do repositório quando o Diretório raiz está em branco).",
   "services.createNoPublicUrlNote": "Este tipo de serviço não tem URL pública.",
   "services.createFieldEnvVarsTitle": "Variáveis de ambiente",
   "services.createFieldEnvVarsAdd": "Adicionar variável",
@@ -1538,13 +1441,6 @@ const ptServices: Record<string, string> = {
   "services.createFieldSecretFilesNamePlaceholder": "credentials.json",
   "services.createFieldSecretFilesContentPlaceholder":
     "Cole o conteúdo secreto",
-  "services.createFieldEnvironmentTitle": "Projeto e ambiente",
-  "services.createFieldProject": "Projeto",
-  "services.createFieldProjectNone": "Sem projeto",
-  "services.createFieldEnvironment": "Ambiente",
-  "services.createFieldEnvironmentNone": "Sem ambiente",
-  "services.createFieldEnvironmentHint":
-    "Selecionar um ambiente também adiciona o serviço ao projeto pai dele.",
   "services.navEvents": "Eventos",
   "services.navDeploys": "Deploys",
   "services.navRuns": "Execuções",
@@ -1609,7 +1505,6 @@ const ptServices: Record<string, string> = {
   "services.diskSizeChip": "{size} GB",
   "services.diskAddSuccess":
     "Disco anexado. O serviço está sendo reimplantado.",
-  "services.diskGrowLabel": "Aumentar tamanho (GB)",
   "services.diskGrowAction": "Aumentar tamanho",
   "services.diskGrowHint":
     "O aumento de tamanho não causa downtime, e o armazenamento adicional fica disponível em poucos segundos. Um disco nunca pode ser reduzido.",
@@ -1661,7 +1556,6 @@ const ptServices: Record<string, string> = {
   "services.diskRestoreConfirm": "Restaurar disco",
   "services.diskUnsupportedType":
     "Discos persistentes precisam de uma instância de longa duração para serem montados, então estão disponíveis em Web Services, Private Services e Background Workers.",
-  "services.diskSudoPrompt": "Para continuar, digite {phrase}",
   "services.diskConfigTitle": "Configuração do disco",
   "services.diskConfigDescription":
     "Configure o caminho de montagem e o tamanho deste disco.",
@@ -2023,15 +1917,10 @@ const ptServices: Record<string, string> = {
   "services.cancelDeployError": "Não foi possível cancelar o deploy.",
   "services.rollbackSuccess": "Rollback acionado.",
   "services.rollbackError": "Não foi possível fazer o rollback.",
-  "services.eventsStatusLive": "No ar",
-  "services.eventsStatusInProgress": "Em andamento",
-  "services.eventsStatusFailed": "Falhou",
-  "services.eventsStatusCanceled": "Cancelado",
   "services.eventsPreDeployRunning": "Comando de pré-deploy em execução",
   "services.eventsPreDeploySucceeded": "Comando de pré-deploy bem-sucedido",
   "services.eventsPreDeployCanceled": "Comando de pré-deploy cancelado",
   "services.eventsPreDeployFailed": "Comando de pré-deploy falhou",
-  "services.eventsRolledBackFrom": "Rollback de {target}",
   "services.capLimitTitle": "Limite de serviços atingido",
   "services.capLimitUpgrade": "Fazer upgrade do plano",
   "services.freeInstanceHoursExhausted":

@@ -144,23 +144,12 @@ const deBuildSources: Record<string, string> = {
   "buildSources.servicesTabTitle": "Verknüpfte Dienste",
   "buildSources.servicesTabDescription":
     "Dienste, die mit dieser Build-Quelle verknüpft sind, deployen die von ihren Builds erzeugten Artefakte.",
-  "buildSources.linkExistingService": "Bestehenden Dienst verknüpfen",
   "buildSources.servicesEmptyTitle": "Keine verknüpften Dienste",
   "buildSources.servicesEmptyDescription":
     "Verknüpfe bestehende Web Services, Private Services, Background Workers oder Cron Jobs, um Builds aus dieser Quelle zu teilen.",
   "buildSources.autoDeployOn": "Auto-Deploy an",
   "buildSources.autoDeployOff": "Auto-Deploy aus",
   "buildSources.changeOrUnlinkSource": "Quelle ändern",
-  "buildSources.linkDialogTitle": "Bestehenden Dienst verknüpfen",
-  "buildSources.linkDialogDescription":
-    "Verbinde einen bestehenden Workspace-Dienst mit „{name}“. Beim Verknüpfen wird die Quelle gespeichert, ohne ein Deploy auszulösen.",
-  "buildSources.linkDialogNoEligible":
-    "Alle zulässigen Dienste in diesem Workspace sind bereits verknüpft oder noch nicht vorhanden.",
-  "buildSources.linkDialogServiceLabel": "Dienst",
-  "buildSources.linkDialogServicePlaceholder": "Dienst auswählen…",
-  "buildSources.linkDialogStartCommandHint":
-    "Für Build-Quellen mit nativer Runtime erforderlich, damit der Dienst gestartet werden kann.",
-  "buildSources.linkDialogSubmit": "Dienst verknüpfen",
   "buildSources.envImageUnsupportedTitle":
     "Build-Zeit-Umgebung ist für Docker-Image-Quellen nicht verfügbar",
   "buildSources.envImageUnsupportedBody":

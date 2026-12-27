@@ -1,14 +1,11 @@
 const zhEnvironments: Record<string, string> = {
   "environments.heading": "环境",
-  "environments.selectorLabel": "所选环境",
   "environments.newButton": "新建环境",
   "environments.emptyBody":
     "暂无环境。创建一个环境（如预发布或生产）以分组此项目的资源。",
   "environments.errorBody": "加载环境时出错，请稍后重试。",
   "environments.refreshErrorBody": "无法刷新环境，正在显示上次加载的数据。",
-  "environments.resourceCount_other": "{count} 项资源",
   "environments.moreActions": "更多操作",
-  "environments.cardEmpty": "此环境暂无资源。",
   "environments.createTitle": "新建环境",
   "environments.createDescription":
     "以名称（如预发布或生产）分组此项目的部分资源。",
@@ -51,7 +48,6 @@ const zhEnvironments: Record<string, string> = {
   "environments.movedServiceOut": "已将 {name} 移出 {project}。",
   "environments.movedServicesOut_other": "已将 {count} 个服务移出 {project}。",
   "environments.settingsAction": "所有设置",
-  "environments.protectedBadge": "受保护",
   "environments.ipAllowListLabel": "入站 IP 限制",
   "environments.ipAllowListHint":
     "只有列出的 CIDR 网段才能访问该环境的公开服务、静态站点和数据存储。来源还必须通过每个资源自身的 IP 规则。",
@@ -68,8 +64,6 @@ const zhEnvironments: Record<string, string> = {
   "environments.ipAllowListResetAllowAll": "重置为允许全部",
   "environments.ipAllowListInvalid": "请输入唯一且有效的 IPv4 或 IPv6 CIDR。",
   "environments.ipAllowListAdd": "添加来源",
-  "environments.resourceCountLoading": "正在统计…",
-  "environments.resourceCountUnknown": "数量不可用",
   "environments.resourcesUnavailable":
     "部分资源加载失败，此环境的内容可能不完整或已过期。",
   "environments.resourcesLoading": "正在加载资源…",
@@ -82,8 +76,6 @@ const zhEnvironments: Record<string, string> = {
   "environments.assignmentSelectedUnavailable": "已选择（名称不可用）",
   "environments.assignmentReadError":
     "项目或环境加载失败。请重试；你已做的选择会保留。",
-  "environments.assignmentHint":
-    "创建资源时，选择项目只会筛选其环境列表。选择一个环境，资源才会加入该环境所属的项目。保持“无环境”会在所有项目之外创建资源。如果项目还没有环境，请先在项目页面创建一个。",
   "environments.protectedPlacementAdminOnly":
     "只有管理员可以在受保护的环境中创建资源，或将资源移入或移出该环境。",
   "environments.moveLinkedEnvGroups":

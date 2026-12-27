@@ -210,7 +210,6 @@ const ruBlueprints: Record<string, string> = {
   "blueprints.emptyTitle": "Вы ещё не создали ни одного экземпляра Blueprint.",
   "blueprints.emptyBody":
     "Blueprints регистрируются автоматически при каждом развёртывании render.yaml из репозитория. После развёртывания ваш набор сервисов появится здесь, и вы сможете синхронизировать или проверить его.",
-  "blueprints.loadingBody": "Загрузка Blueprints…",
   "blueprints.errorTitle": "Не удалось загрузить Blueprints",
   "blueprints.statusActive": "Активен",
   "blueprints.statusInSync": "Синхронизирован",
@@ -219,7 +218,6 @@ const ruBlueprints: Record<string, string> = {
   "blueprints.statusPaused": "Приостановлен",
   "blueprints.statusUnknown": "{status}",
   "blueprints.resourceSuffixLabel": "Суффикс названия ресурса",
-  "blueprints.detailTitle": "{name} · Blueprints",
   "blueprints.metaRepo": "Репозиторий",
   "blueprints.metaCreated": "Создан",
   "blueprints.metaUpdated": "Последняя синхронизация",
@@ -276,7 +274,6 @@ const ruBlueprints: Record<string, string> = {
     "Эти ресурсы продолжат работать и могут продолжать начислять плату. Этот Blueprint больше не будет ими управлять.",
   "blueprints.manifestTitle": "Манифест render.yaml",
   "blueprints.plannedActions": "Запланированные изменения",
-  "blueprints.plannedAction": "{operation} {kind} {name}",
   "blueprints.plannedManualEnvVars":
     "Этих значений нет в файле Blueprint (sync: false). Введите их, чтобы подтвердить.",
   "blueprints.plannedManualEnvVarLabel": "{service}: {key}",

@@ -201,7 +201,6 @@ const esBlueprints: Record<string, string> = {
   "blueprints.emptyTitle": "Aún no has creado ninguna instancia de Blueprint.",
   "blueprints.emptyBody":
     "Los Blueprints se registran automáticamente cada vez que despliegas un render.yaml respaldado por un repositorio. Una vez desplegado, tu conjunto de servicios aparece aquí y puedes sincronizarlo o validarlo.",
-  "blueprints.loadingBody": "Cargando Blueprints…",
   "blueprints.errorTitle": "No se pudieron cargar los Blueprints",
   "blueprints.statusActive": "Activo",
   "blueprints.statusInSync": "Sincronizado",
@@ -210,7 +209,6 @@ const esBlueprints: Record<string, string> = {
   "blueprints.statusPaused": "En pausa",
   "blueprints.statusUnknown": "{status}",
   "blueprints.resourceSuffixLabel": "Sufijo del nombre de los recursos",
-  "blueprints.detailTitle": "{name} · Blueprints",
   "blueprints.metaRepo": "Repositorio",
   "blueprints.metaCreated": "Creado",
   "blueprints.metaUpdated": "Última sincronización",
@@ -268,7 +266,6 @@ const esBlueprints: Record<string, string> = {
     "Estos recursos siguen en ejecución y pueden seguir generando cargos. Este Blueprint dejará de gestionarlos.",
   "blueprints.manifestTitle": "Manifiesto render.yaml",
   "blueprints.plannedActions": "Cambios planificados",
-  "blueprints.plannedAction": "{operation} {kind} {name}",
   "blueprints.plannedManualEnvVars":
     "Estos valores no están en el archivo Blueprint (sync: false). Introdúcelos para aprobar.",
   "blueprints.plannedManualEnvVarLabel": "{service}: {key}",

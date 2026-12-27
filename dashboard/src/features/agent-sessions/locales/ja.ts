@@ -1,9 +1,6 @@
 const jaAgentSessions: Record<string, string> = {
   "agentSessions.pageTitle": "エージェントセッション",
-  "agentSessions.listTitle": "最近",
   "agentSessions.colTask": "タスク",
-  "agentSessions.colRepo": "リポジトリ",
-  "agentSessions.colAgent": "エージェント",
   "agentSessions.colPhase": "フェーズ",
   "agentSessions.colPr": "PR",
   "agentSessions.colCreated": "作成",
@@ -55,7 +52,6 @@ const jaAgentSessions: Record<string, string> = {
     "失敗しているテストを修正して、ドラフトの PR を作成する",
   "agentSessions.exampleAddReadme":
     "プロジェクトの実行方法を説明する README を追加する",
-  "agentSessions.chipRemove": "{name} を削除",
   "agentSessions.mentionCategoryRepos": "リポジトリ",
   "agentSessions.mentionCategoryReposDesc":
     "接続済みの GitHub リポジトリにセッションの対象を限定します",
@@ -119,7 +115,6 @@ const jaAgentSessions: Record<string, string> = {
   "agentSessions.untitled": "無題のセッション",
   "agentSessions.backToList": "すべてのセッション",
   "agentSessions.detailErrorTitle": "このセッションを読み込めませんでした",
-  "agentSessions.conversationTitle": "会話",
   "agentSessions.failureTitle": "セッションが失敗しました",
   "agentSessions.deliveryNoteTitle": "変更が完全には反映されていません",
   "agentSessions.deliveryNoteHint":
@@ -177,7 +172,6 @@ const jaAgentSessions: Record<string, string> = {
     "ターンはまだ開始中です。実行が始まってから停止できます。",
   "agentSessions.stopTurnSuccess":
     "ターンを停止しています。数秒以内に終了します。",
-  "agentSessions.steerTitle": "このセッションを誘導",
   "agentSessions.steerErrorTitle": "送信できませんでした",
   "agentSessions.steerPlaceholderIdle":
     "フォローアップの指示を送ると、同じブランチで新しいターンが始まります。",
@@ -315,17 +309,11 @@ const jaAgentSessions: Record<string, string> = {
     "現在、会話ストリームを利用できません。",
   "agentSessions.conversationUnavailableTerminal":
     "このセッションの会話トランスクリプトは利用できません。",
-  "agentSessions.showEarlierMessages_other":
-    "以前のメッセージ {count} 件を表示",
   "agentSessions.groupThought": "思考",
   "agentSessions.groupPlan": "プラン",
   "agentSessions.groupTerminal": "ターミナル",
-  "agentSessions.groupCommand": "コマンド",
   "agentSessions.groupDiff": "差分",
   "agentSessions.terminalNoOutput": "（出力なし）",
-  "agentSessions.toolInput": "入力",
-  "agentSessions.toolOutput": "出力",
-  "agentSessions.toolError": "エラー",
   "agentSessions.toolStateRunning": "実行中",
   "agentSessions.toolStateDone": "完了",
   "agentSessions.toolStateDenied": "拒否",
@@ -333,7 +321,6 @@ const jaAgentSessions: Record<string, string> = {
   "agentSessions.toolStateError": "失敗",
   "agentSessions.activityEdited_other": "{count} 個のファイルを編集",
   "agentSessions.activityRan_other": "{count} 個のコマンドを実行",
-  "agentSessions.activitySteps_other": "{count} ステップ",
   "agentSessions.activityRead_other": "{count} 個のファイルを読み取り",
   "agentSessions.activitySearched_other": "{count} 回検索",
   "agentSessions.activitySubagents_other": "{count} 個のサブエージェントを実行",

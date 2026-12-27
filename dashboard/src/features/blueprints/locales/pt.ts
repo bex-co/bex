@@ -201,7 +201,6 @@ const ptBlueprints: Record<string, string> = {
     "Você ainda não criou nenhuma instância de Blueprint.",
   "blueprints.emptyBody":
     "Os Blueprints são registrados automaticamente sempre que você faz deploy de um render.yaml hospedado em repositório. Depois do deploy, sua stack aparece aqui e você pode sincronizá-la ou validá-la.",
-  "blueprints.loadingBody": "Carregando Blueprints…",
   "blueprints.errorTitle": "Não foi possível carregar os Blueprints",
   "blueprints.statusActive": "Ativo",
   "blueprints.statusInSync": "Sincronizado",
@@ -210,7 +209,6 @@ const ptBlueprints: Record<string, string> = {
   "blueprints.statusPaused": "Pausado",
   "blueprints.statusUnknown": "{status}",
   "blueprints.resourceSuffixLabel": "Sufixo do nome do recurso",
-  "blueprints.detailTitle": "{name} · Blueprints",
   "blueprints.metaRepo": "Repositório",
   "blueprints.metaCreated": "Criado",
   "blueprints.metaUpdated": "Última sincronização",
@@ -268,7 +266,6 @@ const ptBlueprints: Record<string, string> = {
     "Estes recursos continuam em execução e podem continuar gerando cobranças. Este Blueprint não os gerenciará mais.",
   "blueprints.manifestTitle": "Manifesto render.yaml",
   "blueprints.plannedActions": "Alterações planejadas",
-  "blueprints.plannedAction": "{operation} {kind} {name}",
   "blueprints.plannedManualEnvVars":
     "Estes valores não estão no arquivo de Blueprint (sync: false). Insira-os para aprovar.",
   "blueprints.plannedManualEnvVarLabel": "{service}: {key}",

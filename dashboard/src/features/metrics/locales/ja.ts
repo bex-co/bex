@@ -220,7 +220,6 @@ const jaMetrics: Record<string, string> = {
   "metrics.memoryPageCache": "ページキャッシュ",
   "metrics.lockDelayedStoreUnavailable":
     "ロック待ちで遅れたクエリにはログストアが必要です",
-  "metrics.datastoreMetricsTitle": "メトリクス",
   "metrics.datastoreMetricsDescription":
     "このインスタンスのリソース使用状況（リアルタイム）",
   "metrics.statusCode": "ステータスコード",

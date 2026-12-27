@@ -1,5 +1,4 @@
 const ptWorkspaces: Record<string, string> = {
-  "workspaces.idCopied": "ID do workspace copiado",
   "workspaces.idCopyFailed": "Não foi possível copiar o ID do workspace",
   "workspaces.switcherEmpty": "Selecione um workspace",
   "workspaces.switcherLabel": "Workspaces",
@@ -169,10 +168,6 @@ const ptWorkspaces: Record<string, string> = {
     "Somente administradores do workspace podem alterar esta configuração.",
   "workspaces.twoFactorProPlanOnly":
     "Exigir autenticação em duas etapas requer o plano Pro ou superior. Um workspace que já a exige continua exigindo até que um administrador a desative.",
-  "workspaces.twoFactorErrorTitle":
-    "Não foi possível alterar a configuração de duas etapas",
-  "workspaces.twoFactorError":
-    "Não foi possível alterar a configuração de duas etapas. Tente novamente.",
   "workspaces.twoFactorUnenforceError":
     "Sentimos muito. Não conseguimos remover a exigência de autenticação em duas etapas nesta equipe. Tentar novamente?",
   "workspaces.twoFactorErrorUnavailable":
@@ -183,10 +178,6 @@ const ptWorkspaces: Record<string, string> = {
   "workspaces.googleLoginSwitchLabel": "Exigir login com Google",
   "workspaces.googleLoginProPlanOnly":
     "Exigir login com Google requer o plano Pro ou superior. Um workspace que já o exige continua exigindo até que um administrador o desative.",
-  "workspaces.googleLoginErrorTitle":
-    "Não foi possível alterar a configuração de login com Google",
-  "workspaces.googleLoginError":
-    "Não foi possível alterar a configuração de login com Google. Tente novamente.",
   "workspaces.googleLoginUnenforceError":
     "Não foi possível deixar de exigir o login com Google. Tente novamente.",
   "workspaces.googleLoginErrorUnavailable":

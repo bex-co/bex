@@ -5,7 +5,7 @@ import en from "../en";
 import zh from "../zh";
 
 /**
- * The three env-group warnings that describe a redeploy must describe the
+ * The env-group warnings that describe a redeploy must describe the
  * auto-deploy gate, because the gate is real and narrower than "every service".
  *
  * `autoDeployGated` in lego/backend/internal/envgroups/service.go:1163 is
@@ -30,10 +30,10 @@ import zh from "../zh";
  * service's next deploy, so link and unlink copy state the same rule.
  */
 const REDEPLOY_KEYS = [
-  "envGroups.varDeleteConfirmBody",
-  "envGroups.fileDeleteConfirmBody",
   // Not named by w1/113, but the census below caught it and it is the same
   // overpromise in the present tense: only non-gated services are redeploying.
+  // w1/113's two delete confirmations lost their last caller to w2/m73's
+  // staged editor and were deleted (w22/142).
   "envGroups.rolloutNote",
 ] as const;
 

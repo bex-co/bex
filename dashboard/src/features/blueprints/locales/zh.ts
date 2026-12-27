@@ -178,7 +178,6 @@ const zhBlueprints: Record<string, string> = {
   "blueprints.emptyBody":
     "每次部署含仓库来源的 render.yaml 时，蓝图将自动注册。部署完成后，你的堆栈将显示在此处，你可以对其进行同步或验证。",
   // --- Loading / error ---
-  "blueprints.loadingBody": "正在加载蓝图…",
   "blueprints.errorTitle": "无法加载蓝图",
   // --- Status badges ---
   "blueprints.statusActive": "活跃",
@@ -189,7 +188,6 @@ const zhBlueprints: Record<string, string> = {
   "blueprints.statusUnknown": "{status}",
   "blueprints.resourceSuffixLabel": "资源名称后缀",
   // --- Detail page ---
-  "blueprints.detailTitle": "{name} · 蓝图",
   "blueprints.metaRepo": "仓库",
   "blueprints.metaCreated": "创建时间",
   "blueprints.metaUpdated": "最近同步",
@@ -237,7 +235,6 @@ const zhBlueprints: Record<string, string> = {
   "blueprints.manifestTitle": "render.yaml 清单",
   // --- A sync's page (w3/m678) ---
   "blueprints.plannedActions": "计划的变更",
-  "blueprints.plannedAction": "{operation} {kind} {name}",
   "blueprints.plannedManualEnvVars":
     "这些值不在 Blueprint 文件中（sync: false）。请输入它们以批准。",
   "blueprints.plannedManualEnvVarLabel": "{service}：{key}",

@@ -1,15 +1,5 @@
 const deKeyValue: Record<string, string> = {
   "keyvalue.resourceType": "Key Value",
-  "keyvalue.statTotal": "Key-Value-Stores gesamt",
-  "keyvalue.statAvailable": "Verfügbar",
-  "keyvalue.statCreating": "Wird erstellt",
-  "keyvalue.cardTitle": "Key Value",
-  "keyvalue.colName": "Name",
-  "keyvalue.colStatus": "Status",
-  "keyvalue.colPlan": "Compute-Plan",
-  "keyvalue.colVersion": "Version",
-  "keyvalue.colCreated": "Erstellt",
-  "keyvalue.colActions": "Aktionen",
   "keyvalue.statusAvailable": "Verfügbar",
   "keyvalue.statusCreating": "Wird erstellt",
   "keyvalue.statusRestarting": "Wird neu gestartet",
@@ -58,14 +48,7 @@ const deKeyValue: Record<string, string> = {
     "Der Persistenzmodus der gespeicherten Daten ist unbekannt, daher kann der Key Value erst starten, wenn ein Plattformbetreiber ihn bestätigt. Es wurden keine Daten verändert.",
   "keyvalue.statusReasonStorageShrinkRejected":
     "Key-Value-Speicher kann nur wachsen: Das Volume kann nicht kleiner als seine aktuelle Größe werden.",
-  "keyvalue.errorTitle": "Key-Value-Stores konnten nicht geladen werden",
-  "keyvalue.errorBody":
-    "Die Anfrage an bex-api ist fehlgeschlagen. Prüfe deine Verbindung und versuche es erneut.",
-  "keyvalue.emptyTitle": "Noch keine Key-Value-Stores",
-  "keyvalue.emptyBody":
-    "Erstelle deinen ersten verwalteten Key-Value-Store, dann erscheint er hier.",
   "keyvalue.actionsMenu": "Aktionen für {name}",
-  "keyvalue.actionDelete": "Löschen",
   "keyvalue.deleteConfirmTitle": "Key-Value-Instanz löschen",
   "keyvalue.deleteConfirmBody":
     "Diese Aktion kann nicht rückgängig gemacht werden. Möchtest du diese Key-Value-Instanz wirklich löschen?",
@@ -75,7 +58,6 @@ const deKeyValue: Record<string, string> = {
   "keyvalue.deleteSuccess": "{name} wird gelöscht…",
   "keyvalue.deleteError":
     "{name} konnte nicht gelöscht werden. Bitte versuche es erneut.",
-  "keyvalue.createButton": "Neuer Key Value",
   "keyvalue.createTitle": "Neuer Key Value",
   "keyvalue.createDescription":
     "Stelle eine verwaltete Valkey-Instanz (Redis-kompatibel) bereit.",

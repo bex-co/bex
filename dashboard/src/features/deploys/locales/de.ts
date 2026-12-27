@@ -34,13 +34,10 @@ const deDeploys: Record<string, string> = {
   "deploys.preDeployFailed": "Fehlgeschlagen",
   "deploys.preDeployCanceled": "Abgebrochen",
   "deploys.idLabel": "Deployment-ID",
-  "deploys.idCopied": "Deployment-ID kopiert",
   "deploys.idCopyFailed": "Deployment-ID konnte nicht kopiert werden",
   "deploys.loadErrorTitle": "Dieses Deployment konnte nicht geladen werden",
   "deploys.loadErrorBody":
     "Dieses Deployment konnte gerade nicht gelesen werden. Das Deployment selbst ist nicht betroffen.",
-  "deploys.durationValue": "Dauer {duration}",
-  "deploys.durationInProgress": "Dauer läuft",
   "deploys.durationActive": "Läuft",
   "deploys.deployedAt": "Deployt {timestamp}",
   "deploys.createdAt": "Erstellt {timestamp}",
@@ -358,7 +355,6 @@ const deDeploys: Record<string, string> = {
   "deploys.buildIdCopied": "Build-ID kopiert",
   "deploys.buildIdCopyFailed": "Build-ID konnte nicht kopiert werden",
   "deploys.buildSourceIdLabel": "Build-Quellen-ID",
-  "deploys.buildSourceIdCopied": "Build-Quellen-ID kopiert",
   "deploys.buildSourceIdCopyFailed":
     "Build-Quellen-ID konnte nicht kopiert werden",
   "deploys.noticesTitle": "Hinweise",

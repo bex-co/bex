@@ -208,7 +208,6 @@ const koMetrics: Record<string, string> = {
   "metrics.memoryPageCache": "페이지 캐시",
   "metrics.lockDelayedStoreUnavailable":
     "잠금 지연 쿼리에는 로그 저장소가 필요합니다",
-  "metrics.datastoreMetricsTitle": "메트릭",
   "metrics.datastoreMetricsDescription": "이 인스턴스의 실시간 리소스 사용량",
   "metrics.statusCode": "상태 코드",
   "metrics.statusCodeAll": "전체",

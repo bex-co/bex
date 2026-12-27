@@ -1,17 +1,6 @@
 const ptDatabases: Record<string, string> = {
   "databases.resourceType": "Banco de dados",
   "databases.headerType": "PostgreSQL",
-  "databases.statTotal": "Total de bancos de dados",
-  "databases.statAvailable": "Disponível",
-  "databases.statCreating": "Criando",
-  "databases.cardTitle": "Bancos de dados",
-  "databases.colName": "Nome",
-  "databases.colStatus": "Status",
-  "databases.colPlan": "Plano",
-  "databases.colVersion": "Versão",
-  "databases.colStorage": "Armazenamento",
-  "databases.colCreated": "Criado",
-  "databases.colActions": "Ações",
   "databases.statusAvailable": "Disponível",
   "databases.statusCreating": "Criando",
   "databases.statusRecovering": "Recuperação em andamento",
@@ -21,14 +10,7 @@ const ptDatabases: Record<string, string> = {
   "databases.statusUnavailable": "Indisponível",
   "databases.statusSuspended": "Suspenso",
   "databases.statusUnknown": "Desconhecido",
-  "databases.errorTitle": "Não foi possível carregar os bancos de dados",
-  "databases.errorBody":
-    "A requisição ao bex-api falhou. Verifique sua conexão e tente novamente.",
-  "databases.emptyTitle": "Nenhum banco de dados ainda",
-  "databases.emptyBody":
-    "Crie seu primeiro Postgres gerenciado e ele aparecerá aqui.",
   "databases.actionsMenu": "Ações para {name}",
-  "databases.actionDelete": "Excluir",
   "databases.deleteConfirmTitle": "Excluir {name}?",
   "databases.deleteConfirmBody":
     "Esta ação não pode ser desfeita. Tem certeza de que deseja excluir esta instância do Postgres?",
@@ -293,7 +275,6 @@ const ptDatabases: Record<string, string> = {
   "databases.toastRestartSuccess": "Reiniciando {name}…",
   "databases.toastLifecycleError":
     "Não foi possível concluir a ação em {name}. Tente novamente.",
-  "databases.recoveryTitle": "Recuperação",
   "databases.recoveryDescription":
     "Recuperação point-in-time e backups. A restauração sempre cria um novo banco de dados — este nunca é modificado.",
   "databases.recoveryDisabled":
@@ -767,7 +748,6 @@ const ptDatabases: Record<string, string> = {
   "databases.fieldVersionDescription":
     "A versão principal do PostgreSQL que o banco de dados executa.",
   // --- Apps: admin apps (Render's Postgres Apps page, w4/m551) ---
-  "databases.adminAppsTitle": "Apps",
   "databases.adminAppsDescription":
     "Implante um app de administração como serviço web no ambiente deste banco de dados, conectado a ele pela rede privada.",
   "databases.adminAppsErrorTitle": "Não foi possível carregar os apps",

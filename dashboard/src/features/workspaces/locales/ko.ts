@@ -1,5 +1,4 @@
 const koWorkspaces: Record<string, string> = {
-  "workspaces.idCopied": "워크스페이스 ID를 복사했습니다",
   "workspaces.idCopyFailed": "워크스페이스 ID를 복사하지 못했습니다",
   "workspaces.switcherEmpty": "워크스페이스 선택",
   "workspaces.switcherLabel": "워크스페이스",
@@ -164,9 +163,6 @@ const koWorkspaces: Record<string, string> = {
     "워크스페이스 관리자만 이 설정을 변경할 수 있습니다.",
   "workspaces.twoFactorProPlanOnly":
     "2단계 인증 강제는 Pro 요금제 이상에서 사용할 수 있습니다. 이미 강제하고 있는 워크스페이스는 관리자가 끌 때까지 계속 적용됩니다.",
-  "workspaces.twoFactorErrorTitle": "2단계 인증 설정을 변경하지 못했습니다",
-  "workspaces.twoFactorError":
-    "2단계 인증 설정을 변경하지 못했습니다. 다시 시도하세요.",
   "workspaces.twoFactorUnenforceError":
     "죄송합니다. 이 팀의 2단계 인증 요구를 해제하지 못했습니다. 다시 시도하시겠습니까?",
   "workspaces.twoFactorErrorUnavailable":
@@ -177,10 +173,6 @@ const koWorkspaces: Record<string, string> = {
   "workspaces.googleLoginSwitchLabel": "Google 로그인 강제",
   "workspaces.googleLoginProPlanOnly":
     "Google 로그인 강제는 Pro 요금제 이상에서 사용할 수 있습니다. 이미 강제하고 있는 워크스페이스는 관리자가 끌 때까지 계속 적용됩니다.",
-  "workspaces.googleLoginErrorTitle":
-    "Google 로그인 설정을 변경하지 못했습니다",
-  "workspaces.googleLoginError":
-    "Google 로그인 설정을 변경하지 못했습니다. 다시 시도하세요.",
   "workspaces.googleLoginUnenforceError":
     "Google 로그인 요구를 해제하지 못했습니다. 다시 시도하세요.",
   "workspaces.googleLoginErrorUnavailable":

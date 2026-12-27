@@ -13,8 +13,6 @@ const koSandboxGroups: Record<string, string> = {
   "sandboxGroups.errorNameTaken": "이미 사용 중인 이름입니다",
   "sandboxGroups.errorNameInvalid":
     "그룹 이름은 1자에서 {max}자 사이여야 하며, 앞뒤 공백과 제어 문자를 포함할 수 없습니다.",
-  "sandboxGroups.errorLimitReached_other":
-    "이 워크스페이스에는 이미 최대 {count}개의 샌드박스 그룹이 있습니다.",
   "sandboxGroups.errorLimitReachedGeneric":
     "이 워크스페이스가 샌드박스 그룹 한도에 도달했습니다.",
   "sandboxGroups.errorLimitTitle": "샌드박스 그룹 한도 도달",
@@ -24,9 +22,6 @@ const koSandboxGroups: Record<string, string> = {
   "sandboxGroups.addPaymentMethodAction": "결제 수단 추가",
   "sandboxGroups.previewBadge": "미리 보기",
   "sandboxGroups.createdTitle": "샌드박스 그룹을 만들었습니다",
-  "sandboxGroups.createdDescription":
-    "{name} 그룹이 준비되었습니다. 이 그룹에 샌드박스를 만들 때 그룹의 ID를 sandboxGroupId로 전달하세요.",
-  "sandboxGroups.createdDone": "완료",
   "sandboxGroups.fieldId": "ID",
   "sandboxGroups.fieldDefault": "기본 그룹",
   "sandboxGroups.defaultYes": "예",
@@ -35,16 +30,12 @@ const koSandboxGroups: Record<string, string> = {
   "sandboxGroups.copyId": "샌드박스 그룹 ID 복사",
   "sandboxGroups.copied": "샌드박스 그룹 ID를 복사했습니다",
   "sandboxGroups.copyError": "샌드박스 그룹 ID를 복사하지 못했습니다",
-  "sandboxGroups.environmentLoading": "환경을 불러오는 중",
-  "sandboxGroups.environmentsError":
-    "환경을 불러오지 못했습니다. 환경 없이 그룹을 만들 수는 있습니다.",
   "sandboxGroups.errorEnvironmentGone":
     "해당 환경이 더 이상 존재하지 않습니다. 다른 환경을 선택하거나 환경 없음을 선택하세요.",
   "sandboxGroups.pageTitle": "샌드박스 그룹",
   "sandboxGroups.pageDescription":
     "각 그룹의 샌드박스 동시성 제한과 아웃바운드 브로커 자격 증명을 관리하세요.",
   "sandboxGroups.resourceType": "샌드박스 그룹",
-  "sandboxGroups.backToList": "샌드박스 그룹 목록으로 돌아가기",
   "sandboxGroups.defaultBadge": "기본값",
   "sandboxGroups.statusReady": "준비됨",
   "sandboxGroups.listLoadError":
@@ -53,8 +44,6 @@ const koSandboxGroups: Record<string, string> = {
   "sandboxGroups.listEmptyDescription":
     "샌드박스 그룹을 만들어 동시성 제한과 아웃바운드 자격 증명을 구성하세요.",
   "sandboxGroups.manageCredentialsButton": "자격 증명",
-  "sandboxGroups.detailLoadError":
-    "이 샌드박스 그룹을 불러올 수 없습니다. 다시 시도해 주세요.",
   "sandboxGroups.credColActions": "작업",
   "sandboxGroups.credPageDescription":
     "시크릿을 안전하게 보호하세요. 자격 증명 브로커링은 이 그룹의 모든 샌드박스에서 나가는 일치하는 요청에 자격 증명을 추가하므로 샌드박스 코드는 이를 볼 수 없습니다.",

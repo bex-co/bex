@@ -1,10 +1,7 @@
 const zhAgentSessions: Record<string, string> = {
   // --- Page / list ---
   "agentSessions.pageTitle": "智能体会话",
-  "agentSessions.listTitle": "最近",
   "agentSessions.colTask": "任务",
-  "agentSessions.colRepo": "仓库",
-  "agentSessions.colAgent": "智能体",
   "agentSessions.colPhase": "阶段",
   "agentSessions.colPr": "PR",
   "agentSessions.colCreated": "创建时间",
@@ -54,7 +51,6 @@ const zhAgentSessions: Record<string, string> = {
   "agentSessions.connectGitHubSettings": "GitHub 设置",
   "agentSessions.exampleFixTests": "修复失败的测试并提交草稿 PR",
   "agentSessions.exampleAddReadme": "添加一份说明如何运行项目的 README",
-  "agentSessions.chipRemove": "移除 {name}",
   // --- @ mention picker ---
   "agentSessions.mentionCategoryRepos": "仓库",
   "agentSessions.mentionCategoryReposDesc": "将会话限定到已连接的 GitHub 仓库",
@@ -114,7 +110,6 @@ const zhAgentSessions: Record<string, string> = {
   "agentSessions.untitled": "未命名会话",
   "agentSessions.backToList": "所有会话",
   "agentSessions.detailErrorTitle": "无法加载该会话",
-  "agentSessions.conversationTitle": "对话",
   "agentSessions.failureTitle": "会话失败",
   "agentSessions.deliveryNoteTitle": "改动尚未完全交付",
   "agentSessions.deliveryNoteHint":
@@ -164,7 +159,6 @@ const zhAgentSessions: Record<string, string> = {
   "agentSessions.stopTurnStarting": "本轮仍在启动。运行起来后即可停止。",
   "agentSessions.stopTurnSuccess": "正在停止本轮，几秒内结束。",
   // Steering composer
-  "agentSessions.steerTitle": "引导该会话",
   "agentSessions.steerErrorTitle": "发送失败",
   "agentSessions.steerPlaceholderIdle":
     "发送后续指令，在同一分支上开始新一轮。",
@@ -286,16 +280,11 @@ const zhAgentSessions: Record<string, string> = {
   "agentSessions.conversationIncomplete": "部分智能体输出未能完整保存",
   "agentSessions.conversationUnavailable": "对话流当前不可用。",
   "agentSessions.conversationUnavailableTerminal": "该会话的对话记录不可用。",
-  "agentSessions.showEarlierMessages_other": "显示更早的 {count} 条消息",
   "agentSessions.groupThought": "思考",
   "agentSessions.groupPlan": "计划",
   "agentSessions.groupTerminal": "终端",
-  "agentSessions.groupCommand": "命令",
   "agentSessions.groupDiff": "差异",
   "agentSessions.terminalNoOutput": "（无输出）",
-  "agentSessions.toolInput": "输入",
-  "agentSessions.toolOutput": "输出",
-  "agentSessions.toolError": "错误",
   "agentSessions.toolStateRunning": "运行中",
   "agentSessions.toolStateDone": "完成",
   "agentSessions.toolStateDenied": "已拒绝",
@@ -303,7 +292,6 @@ const zhAgentSessions: Record<string, string> = {
   "agentSessions.toolStateError": "失败",
   "agentSessions.activityEdited_other": "已编辑 {count} 个文件",
   "agentSessions.activityRan_other": "已运行 {count} 条命令",
-  "agentSessions.activitySteps_other": "{count} 个步骤",
   "agentSessions.activityRead_other": "已读取 {count} 个文件",
   "agentSessions.activitySearched_other": "已搜索 {count} 次",
   "agentSessions.activitySubagents_other": "已运行 {count} 个子智能体",

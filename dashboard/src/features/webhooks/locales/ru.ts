@@ -22,7 +22,6 @@ const ruWebhooks: Record<string, string> = {
   "webhooks.proOnly":
     "Вебхуки доступны на тарифе Pro и выше. Существующие эндпоинты продолжают получать доставки.",
   "webhooks.create": "Добавить вебхук",
-  "webhooks.createTitle": "Добавить вебхук",
   "webhooks.createDescription":
     "bex будет отправлять POST-запрос с подписанным JSON на этот URL при каждом событии, на которое оформлена подписка.",
   "webhooks.createEnabledHelp":
@@ -72,12 +71,10 @@ const ruWebhooks: Record<string, string> = {
   "webhooks.latestDelivered": "Успешно",
   "webhooks.latestFailed": "Сбой",
   "webhooks.latestRetrying": "Повторная попытка",
-  "webhooks.createCancel": "Отмена",
   "webhooks.createSubmit": "Создать вебхук",
   "webhooks.createSuccess": "Вебхук создан",
   "webhooks.createError": "Не удалось создать вебхук",
   "webhooks.copy": "Копировать секрет подписи",
-  "webhooks.copied": "Секрет скопирован в буфер обмена",
   "webhooks.copyError":
     "Не удалось скопировать — выделите текст и скопируйте вручную",
   "webhooks.toggle": "Включён",
@@ -91,10 +88,6 @@ const ruWebhooks: Record<string, string> = {
   "webhooks.deleteCancel": "Отмена",
   "webhooks.deleteSuccess": "{name} удалён",
   "webhooks.deleteError": "Не удалось удалить {name}",
-  "webhooks.history": "История доставок",
-  "webhooks.historyTitle": "Доставки — {name}",
-  "webhooks.historyBody":
-    "Каждое событие, отправленное на этот эндпоинт, сначала новые. Неудачные доставки повторяются с экспоненциальной задержкой; при повторяющихся сбоях эндпоинт отключается.",
   "webhooks.historyEmptyTitle": "Доставок пока нет",
   "webhooks.historyEmptyBody":
     "Вызовите событие, на которое оформлена подписка, например деплой, и оно появится здесь.",
@@ -259,7 +252,6 @@ const ruWebhooks: Record<string, string> = {
     "Конфигурация автомасштабирования изменена",
   "webhooks.event.plan_changed": "Тип инстанса изменён",
   "webhooks.newTitle": "Создать новый вебхук",
-  "webhooks.newMenuLabel": "Новый вебхук",
   "webhooks.backToList": "Назад к вебхукам",
   "webhooks.fieldNameHelp": "Уникальное название этого вебхука.",
   "webhooks.fieldUrlHelp":
@@ -271,7 +263,6 @@ const ruWebhooks: Record<string, string> = {
   "webhooks.idLabel": "ID вебхука:",
   "webhooks.copyId": "Копировать ID вебхука",
   "webhooks.copyUrl": "Копировать URL эндпоинта",
-  "webhooks.copiedGeneric": "Скопировано в буфер обмена",
   "webhooks.showMore": "Показать ещё {count}",
   "webhooks.showLess": "Показать меньше",
   "webhooks.createdByOn": "Создал {creator}, {date}",
@@ -311,8 +302,6 @@ const ruWebhooks: Record<string, string> = {
   "webhooks.secretHide": "Скрыть секрет",
   "webhooks.secretLoadError": "Не удалось загрузить секрет подписи.",
   "webhooks.deleteSection": "Удалить вебхук",
-  "webhooks.deleteTypeToConfirm": "Введите {command} ниже для подтверждения.",
-  "webhooks.deleteCommandLabel": "Подтверждение",
 };
 
 export default ruWebhooks;

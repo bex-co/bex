@@ -1,19 +1,6 @@
 const zhDatabases: Record<string, string> = {
   "databases.resourceType": "数据库",
   "databases.headerType": "PostgreSQL",
-  // --- List page stat tiles ---
-  "databases.statTotal": "数据库总数",
-  "databases.statAvailable": "可用",
-  "databases.statCreating": "创建中",
-  // --- List table ---
-  "databases.cardTitle": "数据库",
-  "databases.colName": "名称",
-  "databases.colStatus": "状态",
-  "databases.colPlan": "实例类型",
-  "databases.colVersion": "版本",
-  "databases.colStorage": "存储",
-  "databases.colCreated": "创建时间",
-  "databases.colActions": "操作",
   // --- Status badges ---
   "databases.statusAvailable": "可用",
   "databases.statusCreating": "创建中",
@@ -24,14 +11,8 @@ const zhDatabases: Record<string, string> = {
   "databases.statusUnavailable": "不可用",
   "databases.statusSuspended": "已暂停",
   "databases.statusUnknown": "未知",
-  // --- List states ---
-  "databases.errorTitle": "无法加载数据库",
-  "databases.errorBody": "对 bex-api 的请求失败。请检查网络连接后重试。",
-  "databases.emptyTitle": "还没有数据库",
-  "databases.emptyBody": "创建你的第一个托管 Postgres，它会显示在这里。",
   // --- Row actions / delete ---
   "databases.actionsMenu": "{name} 的操作",
-  "databases.actionDelete": "删除",
   "databases.deleteConfirmTitle": "删除 {name}？",
   "databases.deleteConfirmBody":
     "此操作无法撤销。确定要删除此 Postgres 实例吗？",
@@ -267,7 +248,6 @@ const zhDatabases: Record<string, string> = {
   "databases.toastRestartSuccess": "正在重启 {name}…",
   "databases.toastLifecycleError": "无法对 {name} 执行该操作，请重试。",
   // --- Recovery panel ---
-  "databases.recoveryTitle": "恢复",
   "databases.recoveryDescription":
     "时间点恢复与备份。恢复始终创建新数据库，本数据库不会被修改。",
   "databases.recoveryDisabled":
@@ -667,7 +647,6 @@ const zhDatabases: Record<string, string> = {
   "databases.fieldDiskUnit": "GB",
   "databases.fieldVersionDescription": "数据库运行的 PostgreSQL 主版本。",
   // --- Apps: admin apps (Render's Postgres Apps page, w4/m551) ---
-  "databases.adminAppsTitle": "应用",
   "databases.adminAppsDescription":
     "在此数据库所在的环境中将管理应用部署为 Web 服务，并通过专用网络连接到数据库。",
   "databases.adminAppsErrorTitle": "无法加载应用",

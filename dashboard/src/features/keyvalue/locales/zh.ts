@@ -1,17 +1,5 @@
 const zhKeyValue: Record<string, string> = {
   "keyvalue.resourceType": "Key Value",
-  // --- List page stat tiles ---
-  "keyvalue.statTotal": "Key Value 总数",
-  "keyvalue.statAvailable": "可用",
-  "keyvalue.statCreating": "创建中",
-  // --- List table ---
-  "keyvalue.cardTitle": "Key Value",
-  "keyvalue.colName": "名称",
-  "keyvalue.colStatus": "状态",
-  "keyvalue.colPlan": "计算套餐",
-  "keyvalue.colVersion": "版本",
-  "keyvalue.colCreated": "创建时间",
-  "keyvalue.colActions": "操作",
   // --- Status badges ---
   "keyvalue.statusAvailable": "可用",
   "keyvalue.statusCreating": "创建中",
@@ -52,14 +40,8 @@ const zhKeyValue: Record<string, string> = {
     "已存储数据的持久化模式未知，在平台运维人员确认之前 Key Value 无法启动。数据未作任何更改。",
   "keyvalue.statusReasonStorageShrinkRejected":
     "Key Value 存储只能扩容：存储卷不能小于当前大小。",
-  // --- List states ---
-  "keyvalue.errorTitle": "无法加载 Key Value",
-  "keyvalue.errorBody": "对 bex-api 的请求失败。请检查网络连接后重试。",
-  "keyvalue.emptyTitle": "还没有 Key Value",
-  "keyvalue.emptyBody": "创建你的第一个托管 Key Value，它会显示在这里。",
   // --- Row actions / delete ---
   "keyvalue.actionsMenu": "{name} 的操作",
-  "keyvalue.actionDelete": "删除",
   "keyvalue.deleteConfirmTitle": "删除 Key Value 实例",
   "keyvalue.deleteConfirmBody":
     "此操作无法撤销。确定要删除此 Key Value 实例吗？",
@@ -69,7 +51,6 @@ const zhKeyValue: Record<string, string> = {
   "keyvalue.deleteSuccess": "正在删除 {name}…",
   "keyvalue.deleteError": "无法删除 {name}。请重试。",
   // --- Create form ---
-  "keyvalue.createButton": "新建 Key Value",
   "keyvalue.createTitle": "新建 Key Value",
   "keyvalue.createDescription": "创建一个托管的 Valkey（兼容 Redis）实例。",
   "keyvalue.fieldName": "名称",

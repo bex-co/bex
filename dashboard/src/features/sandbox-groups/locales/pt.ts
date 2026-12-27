@@ -14,12 +14,6 @@ const ptSandboxGroups: Record<string, string> = {
   "sandboxGroups.errorNameTaken": "Nome já em uso",
   "sandboxGroups.errorNameInvalid":
     "O nome do grupo deve ter de 1 a {max} caracteres, sem espaços no início ou no fim e sem caracteres de controle.",
-  "sandboxGroups.errorLimitReached_one":
-    "Este workspace já tem o máximo de {count} grupo de sandbox.",
-  "sandboxGroups.errorLimitReached_many":
-    "Este workspace já tem o máximo de {count} de grupos de sandbox.",
-  "sandboxGroups.errorLimitReached_other":
-    "Este workspace já tem o máximo de {count} grupos de sandbox.",
   "sandboxGroups.errorLimitReachedGeneric":
     "Este workspace atingiu o limite de grupos de sandbox.",
   "sandboxGroups.errorLimitTitle": "Limite de grupos de sandbox atingido",
@@ -29,9 +23,6 @@ const ptSandboxGroups: Record<string, string> = {
   "sandboxGroups.addPaymentMethodAction": "Adicionar forma de pagamento",
   "sandboxGroups.previewBadge": "Prévia",
   "sandboxGroups.createdTitle": "Grupo de sandbox criado",
-  "sandboxGroups.createdDescription":
-    "{name} está pronto. Passe o ID dele como sandboxGroupId ao criar uma sandbox nele.",
-  "sandboxGroups.createdDone": "Concluir",
   "sandboxGroups.fieldId": "ID",
   "sandboxGroups.fieldDefault": "Grupo padrão",
   "sandboxGroups.defaultYes": "Sim",
@@ -40,16 +31,12 @@ const ptSandboxGroups: Record<string, string> = {
   "sandboxGroups.copyId": "Copiar ID do grupo de sandbox",
   "sandboxGroups.copied": "ID do grupo de sandbox copiado",
   "sandboxGroups.copyError": "Não foi possível copiar o ID do grupo de sandbox",
-  "sandboxGroups.environmentLoading": "Carregando ambientes",
-  "sandboxGroups.environmentsError":
-    "Não foi possível carregar seus ambientes. Você ainda pode criar o grupo sem um ambiente.",
   "sandboxGroups.errorEnvironmentGone":
     "Esse ambiente não existe mais. Escolha outro ou nenhum.",
   "sandboxGroups.pageTitle": "Grupos de sandbox",
   "sandboxGroups.pageDescription":
     "Gerencie os limites de concorrência e as credenciais de saída intermediadas de cada grupo.",
   "sandboxGroups.resourceType": "Grupo de sandbox",
-  "sandboxGroups.backToList": "Voltar para grupos de sandbox",
   "sandboxGroups.defaultBadge": "Padrão",
   "sandboxGroups.statusReady": "Pronto",
   "sandboxGroups.listLoadError":
@@ -58,8 +45,6 @@ const ptSandboxGroups: Record<string, string> = {
   "sandboxGroups.listEmptyDescription":
     "Crie um grupo de sandbox para definir limites de concorrência e configurar credenciais de saída.",
   "sandboxGroups.manageCredentialsButton": "Credenciais",
-  "sandboxGroups.detailLoadError":
-    "Não foi possível carregar este grupo de sandbox. Tente novamente.",
   "sandboxGroups.credColActions": "Ações",
   "sandboxGroups.credPageDescription":
     "Mantenha seus segredos seguros. A intermediação de credenciais adiciona credenciais às solicitações de saída correspondentes de cada sandbox deste grupo, para que o código do seu sandbox nunca as veja.",

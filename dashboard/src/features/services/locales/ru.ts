@@ -1,6 +1,4 @@
 const ruServices: Record<string, string> = {
-  "services.protectedConfirmationTitle":
-    "Подтверждение для защищённого окружения",
   "services.protectedConfirmationBody":
     "Сервис «{name}» относится к защищённому окружению. Чтобы продолжить, введите точную команду sudo, полученную от bex-api.",
   "services.protectedConfirmationPrompt":
@@ -17,10 +15,8 @@ const ruServices: Record<string, string> = {
   "services.openPorts": "Открытые порты",
   "services.openPortsPrimary": "основной",
   "services.internalCopy": "Копировать внутренний адрес",
-  "services.internalCopied": "Внутренний адрес скопирован",
   "services.internalCopyError": "Не удалось скопировать внутренний адрес",
   "services.sshCopy": "Копировать команду SSH",
-  "services.sshCopied": "Команда SSH скопирована",
   "services.sshCopyError": "Не удалось скопировать команду SSH",
   "services.sshUnavailable": "SSH недоступен",
   "services.sshUnavailableHint":
@@ -89,7 +85,6 @@ const ruServices: Record<string, string> = {
   // line, and "Запустить новую оболочку" left it no room on a phone (w1/252).
   "services.shellStartNew": "Новая оболочка",
   "services.shellMinimize": "Свернуть",
-  "services.shellConnect": "Запустить оболочку",
   "services.shellErrorGeneric": "Не удалось запустить оболочку.",
   "services.shellErrorUnavailable":
     "Оболочка в браузере не включена на этой платформе. Используйте команду SSH выше.",
@@ -105,14 +100,6 @@ const ruServices: Record<string, string> = {
     "У этого сервиса только один инстанс. Если масштабировать сервис, по SSH можно будет подключаться к разным инстансам.",
   "services.shellInstanceUnavailable": "{instance} недоступен.",
   "services.shellInstanceConnected": "Теперь вы подключены к {instance}.",
-  "services.actions": "Действия",
-  "services.statTotal": "Всего сервисов",
-  "services.statRunning": "Работают",
-  "services.statSuspended": "Приостановлены",
-  "services.cardTitle": "Сервисы",
-  "services.colName": "Название",
-  "services.colStatus": "Статус",
-  "services.colUrl": "URL",
   "services.colBlueprintName": "Название в Blueprint",
   "services.blueprintNameHelp":
     "Используйте это неизменяемое название в services[].name в манифесте Blueprint. Отображаемые названия и публичные имена хостов могут отличаться.",
@@ -122,7 +109,6 @@ const ruServices: Record<string, string> = {
   "services.colInstances": "Инстансы",
   "services.colRevision": "Ревизия",
   "services.colCreated": "Создан",
-  "services.colActions": "Действия",
   "services.statusRunning": "Работает",
   "services.statusSuspended": "Приостановлен",
   "services.statusSleeping": "Спит",
@@ -155,12 +141,6 @@ const ruServices: Record<string, string> = {
     "При возобновлении {name} произошла ошибка. Попробуйте ещё раз.",
   "services.toastRestartSuccess": "Перезапускаем {name}…",
   "services.toastError": "Не удалось обновить {name}. Попробуйте ещё раз.",
-  "services.errorTitle": "Не удалось загрузить сервисы",
-  "services.errorBody":
-    "Запрос к bex-api не удался. Проверьте подключение и повторите попытку.",
-  "services.emptyTitle": "Сервисов пока нет",
-  "services.emptyBody":
-    "Разверните своё первое приложение, и оно появится здесь.",
   "services.headerServiceId": "ID сервиса:",
   "services.headerServicePhase": "Сервис",
   "services.headerLatestDeploy": "Последний деплой",
@@ -209,7 +189,6 @@ const ruServices: Record<string, string> = {
     "Частные значения host:port для подключения к этому сервису.",
   "services.headerInternalAddressesShowMore": "Показать ещё {count}",
   "services.headerInternalAddressesShowLess": "Показать меньше",
-  "services.headerCopied": "Скопировано в буфер обмена",
   "services.headerCopyError": "Не удалось скопировать в буфер обмена",
   "services.navLogs": "Логи",
   "services.navMetrics": "Метрики",
@@ -218,14 +197,8 @@ const ruServices: Record<string, string> = {
   "services.scalingTitle": "Автомасштабирование",
   "services.autoscaleMinInstances": "Минимум инстансов",
   "services.autoscaleMaxInstances": "Максимум инстансов",
-  "services.scalingEnabled": "Включить автомасштабирование",
-  "services.scalingMinInstances": "Мин. инстансов",
-  "services.scalingMaxInstances": "Макс. инстансов",
-  "services.scalingTargetCPU": "Целевой CPU, %",
-  "services.scalingTargetMemory": "Целевая память, %",
   "services.scalingValidationMinMax":
     "Мин. число инстансов не должно превышать макс. число.",
-  "services.scalingSave": "Сохранить",
   "services.scalingSaved": "Настройки автомасштабирования сохранены.",
   "services.scalingDisabled": "Автомасштабирование отключено.",
   "services.scalingError": "Не удалось обновить настройки автомасштабирования.",
@@ -337,31 +310,23 @@ const ruServices: Record<string, string> = {
     "У вас нет прав просматривать переменные окружения этого сервиса.",
   "services.envErrorTitle": "Не удалось загрузить переменные окружения",
   "services.envErrorBody": "Что-то пошло не так. Попробуйте ещё раз.",
-  "services.envAdd": "Добавить переменную",
   "services.envExport": "Экспортировать",
   "services.envExportSuccess": "Файл {file} скачан",
   "services.envExportError":
     "Не удалось экспортировать окружение целиком. Файл не скачан.",
-  "services.envEdit": "Изменить",
   "services.envDelete": "Удалить",
   "services.envValueFor": "Значение для {name}",
   "services.envDeleteOne": "Удалить {name}",
-  "services.envSave": "Сохранить",
   "services.envCancel": "Отменить",
   "services.envKeyPlaceholder": "NAME_OF_VARIABLE",
   "services.envValuePlaceholder": "значение",
   "services.envGenerate": "Сгенерировать",
-  "services.envGeneratePlaceholder":
-    "Будет безопасно сгенерировано при сохранении",
   "services.envInvalidKey":
     "Используйте до 253 букв, цифр, точек, дефисов и подчёркиваний; не '.' и не начиная с '..'.",
   "services.envKeyRule":
     "Ключи переменных окружения могут содержать только латинские буквы, цифры, '_', '-' или '.' и не должны начинаться с цифры.",
   "services.envKeySingle":
     "Ключ не может состоять из одного символа подчёркивания или одной точки.",
-  "services.envDeleteConfirmTitle": "Удалить {key}?",
-  "services.envDeleteConfirmBody":
-    "Сервис будет повторно развёрнут без этой переменной.",
   "services.envRolloutNote":
     "Сервис разворачивается заново, чтобы применить изменение.",
   "services.envSaveSuccess": "{key} сохранена",
@@ -385,33 +350,22 @@ const ruServices: Record<string, string> = {
   "services.secretFilesEmptyBody":
     "Добавьте файл, чтобы смонтировать секретное содержимое в этот сервис.",
   "services.secretFilesUnavailableTitle": "Секретные файлы недоступны",
-  "services.secretFilesUnavailableBody":
-    "Хранилище секретов не настроено для этого развёртывания.",
-  "services.secretFilesForbiddenTitle": "Нет доступа",
   "services.secretFilesForbiddenBody":
     "У вас нет прав просматривать секретные файлы этого сервиса.",
   "services.secretFilesErrorTitle": "Не удалось загрузить секретные файлы",
   "services.secretFilesErrorBody": "Что-то пошло не так. Попробуйте ещё раз.",
   "services.secretFileAdd": "Добавить секретный файл",
   "services.secretFileNamePlaceholder": "filename.ext",
-  "services.secretFileContentPlaceholder": "содержимое файла",
   "services.secretFileInvalidName":
     "Используйте до 253 букв, цифр, точек, дефисов и подчёркиваний; не '.' и не '..'.",
   "services.secretFileNameRule":
     "Имена файлов могут содержать только латинские буквы, цифры, '_', '-' или '.' и должны начинаться с буквы или '.'.",
-  "services.secretFileDeleteConfirmTitle": "Удалить {name}?",
-  "services.secretFileDeleteConfirmBody":
-    "Сервис будет повторно развёрнут без этого файла.",
   "services.secretFileSaveSuccess": "{name} сохранён",
   "services.secretFileSaveError": "Не удалось сохранить {name}",
   "services.secretFileDeleteSuccess": "{name} удалён",
   "services.secretFileDeleteError": "Не удалось удалить {name}",
-  "services.envGroupsTitle": "Группы окружения",
   "services.envGroupsDescription":
     "Переиспользуемые наборы переменных окружения и секретных файлов, которые можно привязать к этому и другим сервисам.",
-  "services.envGroupsEmptyTitle": "Нет групп окружения",
-  "services.envGroupsEmptyBody":
-    "Создайте группу, чтобы делиться конфигурацией между сервисами.",
   "services.envGroupsUnavailableTitle": "Группы окружения недоступны",
   "services.envGroupsUnavailableBody":
     "Хранилище секретов не настроено для этого развёртывания.",
@@ -420,10 +374,6 @@ const ruServices: Record<string, string> = {
     "У вас нет прав просматривать группы окружения.",
   "services.envGroupsErrorTitle": "Не удалось загрузить группы окружения",
   "services.envGroupsErrorBody": "Что-то пошло не так. Попробуйте ещё раз.",
-  "services.envGroupCreateSubmit": "Создать",
-  "services.envGroupNamePlaceholder": "group-name",
-  "services.envGroupNameLabel": "Название группы",
-  "services.envGroupInvalidName": "Введите название группы.",
   "services.envGroupLinked": "Привязана",
   "services.envGroupWorkspaceScope": "Рабочее пространство",
   "services.envGroupOutOfScope":
@@ -464,18 +414,6 @@ const ruServices: Record<string, string> = {
     "Отвязать, пересобрать и применить при следующем запуске",
   "services.unlinkChoiceApply": "Отвязать и применить при следующем запуске",
   "services.unlinkChoiceOnly": "Только отвязать",
-  "services.envGroupDelete": "Удалить",
-  "services.envGroupDeleteConfirmTitle": "Удалить {name}?",
-  "services.envGroupDeleteConfirmBody":
-    "Группа будет убрана из всех сервисов, к которым она привязана. Это действие нельзя отменить.",
-  "services.envGroupCreateSuccess": "{name} создана",
-  "services.envGroupCreateError": "Не удалось создать {name}",
-  "services.envGroupDeleteSuccess": "Группа удалена",
-  "services.envGroupDeleteError": "Не удалось удалить группу",
-  "services.envGroupLinkSuccess": "Группа привязана",
-  "services.envGroupLinkError": "Не удалось привязать группу",
-  "services.envGroupUnlinkSuccess": "Группа отвязана",
-  "services.envGroupUnlinkError": "Не удалось отвязать группу",
   "services.navSettings": "Настройки",
   "services.settingsNavigation": "Разделы настроек",
   "services.settingsDescription":
@@ -537,14 +475,6 @@ const ruServices: Record<string, string> = {
   "services.notificationsSuccess": "Настройка уведомлений сервиса обновлена.",
   "services.notificationsError":
     "Не удалось обновить настройку уведомлений сервиса.",
-  "services.notifyOnFailLabel": "Уведомления о сбоях деплоя",
-  "services.notifyOnFailHint":
-    "По умолчанию действует личная настройка уведомлений каждого участника; для этого сервиса вы можете принудительно включить или выключить их.",
-  "services.notifyOnFailOptionDefault": "Использовать настройку участника",
-  "services.notifyOnFailOptionNotify": "Всегда уведомлять",
-  "services.notifyOnFailOptionIgnore": "Никогда не уведомлять",
-  "services.notifyOnFailSuccess": "Настройка уведомлений обновлена.",
-  "services.notifyOnFailError": "Не удалось обновить настройку уведомлений.",
   "services.planPickerTitle": "Тариф вычислений",
   "services.computeTitle": "Вычисления",
   "services.computeStaticSiteNoPlan":
@@ -766,8 +696,6 @@ const ruServices: Record<string, string> = {
     "Если включено, ваш сервис остаётся доступным на поддомене платформы в дополнение ко всем пользовательским доменам. Отключите, чтобы обслуживать только через пользовательские домены.",
   "services.platformSubdomainEnabled": "Включён",
   "services.platformSubdomainDisabled": "Отключён",
-  "services.platformSubdomainPending":
-    "URL платформы будет назначен, когда сервис запустится.",
   "services.platformSubdomainReachable": "Ваш сервис доступен по адресу {url}.",
   "services.platformSubdomainNotReachable":
     "Ваш сервис недоступен по адресу {url}.",
@@ -927,17 +855,8 @@ const ruServices: Record<string, string> = {
   "services.deploySectionDescription":
     "Настройте, как bex разворачивает и запускает ваш сервис.",
   "services.buildDeploySourceLabel": "Источник",
-  "services.buildDeploySourceHint":
-    "Git-репозиторий, из которого собирается этот сервис. Выберите один из подключённых репозиториев или вставьте URL репозитория.",
-  "services.buildDeploySourcePlaceholder": "https://github.com/owner/repo",
-  "services.buildDeploySourceEdit": "Изменить источник",
-  "services.buildDeploySourceConfirmTitle": "Сменить источник на {value}?",
   "services.buildDeployBranchLabel": "Ветка",
-  "services.buildDeployBranchHint": "Git-ветка для сборки и деплоя.",
-  "services.buildDeployBranchEmpty": "main",
   "services.buildDeployBranchPlaceholder": "main",
-  "services.buildDeployBranchEdit": "Изменить ветку",
-  "services.buildDeployBranchConfirmTitle": "Сменить ветку на «{value}»?",
   "services.buildDeployRootDirLabel": "Корневой каталог",
   "services.buildDeployRootDirOptional": "Необязательно",
   "services.buildDeployRootDirHint":
@@ -1165,7 +1084,6 @@ const ruServices: Record<string, string> = {
   "services.deployHookRegenerateError":
     "Не удалось пересоздать Deploy Hook. Попробуйте ещё раз.",
   "services.deployHookLoadError": "Не удалось загрузить URL Deploy Hook.",
-  "services.colType": "Тип",
   "services.typeWeb": "Web Service",
   "services.typePrivate": "Private Service",
   "services.typeWorker": "Background Worker",
@@ -1318,7 +1236,6 @@ const ruServices: Record<string, string> = {
     "При приостановке {name} произошла ошибка. Попробуйте ещё раз.",
   "services.buildAndDeployTitle": "Сборка и деплой",
   "services.deleteSuccess": "{name} удалён",
-  "services.newServiceButton": "Новый сервис",
   "services.createTitle": "Новый сервис",
   "services.createWebTitle": "Новый Web Service",
   "services.createWebDescription":
@@ -1420,7 +1337,6 @@ const ruServices: Record<string, string> = {
   "services.registryCredentialError":
     "Не удалось обновить учётные данные реестра.",
   "services.headerRegistryCredential": "Учётные данные реестра:",
-  "services.createSettingsTitle": "Настройки",
   "services.createFieldName": "Название",
   "services.createFieldNamePlaceholder": "my-service",
   "services.createFieldNameError":
@@ -1459,7 +1375,6 @@ const ruServices: Record<string, string> = {
   "services.createFieldAutoDeployHint":
     "Автоматически разворачивать заново при push в эту ветку.",
   "services.createCancel": "Отмена",
-  "services.createSubmit": "Развернуть сервис",
   "services.createSuccess": "Развёртывание {name}…",
   "services.createError": "Не удалось создать {name}. Повторите попытку.",
   "services.scaleSuccess_one": "Масштабирование до {count} инстанса…",
@@ -1467,13 +1382,6 @@ const ruServices: Record<string, string> = {
   "services.scaleSuccess_many": "Масштабирование до {count} инстансов…",
   "services.scaleSuccess_other": "Масштабирование до {count} инстанса…",
   "services.scaleError": "Не удалось изменить число инстансов.",
-  "services.createTypePickerTitle": "Тип сервиса",
-  "services.createTypeWebDesc": "Откройте сервис по публичному URL",
-  "services.createTypePrivateDesc": "Доступен только внутри сети платформы",
-  "services.createTypeWorkerDesc": "Фоновая обработка без порта и URL",
-  "services.createTypeCronDesc": "Запуск команды по расписанию",
-  "services.createTypeStaticDesc":
-    "Сборка и раздача статического сайта из объектного хранилища",
   "services.createFieldSchedule": "Расписание",
   "services.createFieldSchedulePlaceholder": "*/5 * * * *",
   "services.createFieldScheduleError":
@@ -1485,8 +1393,6 @@ const ruServices: Record<string, string> = {
   "services.createFieldPublishPathPlaceholder": "например, dist",
   "services.createFieldPublishPathHint":
     "Папка с собранным сайтом относительно корневого каталога (например, dist или . для самого корневого каталога).",
-  "services.createFieldPublishPathRequired":
-    "Обязательное поле. Укажите каталог с результатом сборки, который будет корнем сайта, относительно корневого каталога (напр. dist, build, public или . для самого корневого каталога — корня репозитория, если корневой каталог пуст).",
   "services.createNoPublicUrlNote": "У этого типа сервиса нет публичного URL.",
   "services.createFieldEnvVarsTitle": "Переменные окружения",
   "services.createFieldEnvVarsAdd": "Добавить переменную",
@@ -1506,13 +1412,6 @@ const ruServices: Record<string, string> = {
   "services.createFieldSecretFilesNamePlaceholder": "credentials.json",
   "services.createFieldSecretFilesContentPlaceholder":
     "Вставьте содержимое секрета",
-  "services.createFieldEnvironmentTitle": "Проект и окружение",
-  "services.createFieldProject": "Проект",
-  "services.createFieldProjectNone": "Без проекта",
-  "services.createFieldEnvironment": "Окружение",
-  "services.createFieldEnvironmentNone": "Без окружения",
-  "services.createFieldEnvironmentHint":
-    "При выборе окружения сервис также добавляется в его родительский проект.",
   "services.navEvents": "События",
   "services.navDeploys": "Деплои",
   "services.navRuns": "Запуски",
@@ -1574,7 +1473,6 @@ const ruServices: Record<string, string> = {
   "services.diskSizeAboveMax": "Для размера больше 1 ТБ {support}.",
   "services.diskSizeChip": "{size} ГБ",
   "services.diskAddSuccess": "Диск подключён. Сервис разворачивается заново.",
-  "services.diskGrowLabel": "Увеличить размер (ГБ)",
   "services.diskGrowAction": "Увеличить размер",
   "services.diskGrowHint":
     "Увеличение размера не вызывает простоя, а добавленное место становится доступно в течение нескольких секунд. Уменьшить диск нельзя.",
@@ -1625,7 +1523,6 @@ const ruServices: Record<string, string> = {
   "services.diskRestoreConfirm": "Восстановить диск",
   "services.diskUnsupportedType":
     "Для постоянных дисков нужен долгоживущий инстанс, к которому их можно примонтировать, поэтому они доступны для Web Service, Private Service и Background Worker.",
-  "services.diskSudoPrompt": "Чтобы продолжить, введите {phrase}",
   "services.diskConfigTitle": "Конфигурация диска",
   "services.diskConfigDescription":
     "Настройте путь монтирования и размер этого диска.",
@@ -1977,16 +1874,11 @@ const ruServices: Record<string, string> = {
   "services.cancelDeployError": "Не удалось отменить деплой.",
   "services.rollbackSuccess": "Откат запущен.",
   "services.rollbackError": "Не удалось выполнить откат.",
-  "services.eventsStatusLive": "Активен",
-  "services.eventsStatusInProgress": "Выполняется",
-  "services.eventsStatusFailed": "Сбой",
-  "services.eventsStatusCanceled": "Отменён",
   "services.eventsPreDeployRunning": "Команда перед деплоем выполняется",
   "services.eventsPreDeploySucceeded":
     "Команда перед деплоем выполнена успешно",
   "services.eventsPreDeployCanceled": "Команда перед деплоем отменена",
   "services.eventsPreDeployFailed": "Команда перед деплоем завершилась сбоем",
-  "services.eventsRolledBackFrom": "Откат с {target}",
   "services.capLimitTitle": "Достигнут лимит сервисов",
   "services.capLimitUpgrade": "Сменить тариф",
   "services.freeInstanceHoursExhausted":

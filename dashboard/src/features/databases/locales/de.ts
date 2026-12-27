@@ -1,17 +1,6 @@
 const deDatabases: Record<string, string> = {
   "databases.resourceType": "Datenbank",
   "databases.headerType": "PostgreSQL",
-  "databases.statTotal": "Datenbanken gesamt",
-  "databases.statAvailable": "Verfügbar",
-  "databases.statCreating": "Wird erstellt",
-  "databases.cardTitle": "Datenbanken",
-  "databases.colName": "Name",
-  "databases.colStatus": "Status",
-  "databases.colPlan": "Tarif",
-  "databases.colVersion": "Version",
-  "databases.colStorage": "Speicher",
-  "databases.colCreated": "Erstellt",
-  "databases.colActions": "Aktionen",
   "databases.statusAvailable": "Verfügbar",
   "databases.statusCreating": "Wird erstellt",
   "databases.statusRecovering": "Wiederherstellung läuft",
@@ -21,14 +10,7 @@ const deDatabases: Record<string, string> = {
   "databases.statusUnavailable": "Nicht verfügbar",
   "databases.statusSuspended": "Pausiert",
   "databases.statusUnknown": "Unbekannt",
-  "databases.errorTitle": "Datenbanken konnten nicht geladen werden",
-  "databases.errorBody":
-    "Die Anfrage an bex-api ist fehlgeschlagen. Prüfe deine Verbindung und versuche es erneut.",
-  "databases.emptyTitle": "Noch keine Datenbanken",
-  "databases.emptyBody":
-    "Erstelle dein erstes verwaltetes Postgres, dann erscheint es hier.",
   "databases.actionsMenu": "Aktionen für {name}",
-  "databases.actionDelete": "Löschen",
   "databases.deleteConfirmTitle": "{name} löschen?",
   "databases.deleteConfirmBody":
     "Diese Aktion kann nicht rückgängig gemacht werden. Möchtest du diese Postgres-Instanz wirklich löschen?",
@@ -292,7 +274,6 @@ const deDatabases: Record<string, string> = {
   "databases.toastRestartSuccess": "{name} wird neu gestartet…",
   "databases.toastLifecycleError":
     "Die Aktion für {name} konnte nicht abgeschlossen werden. Bitte versuche es erneut.",
-  "databases.recoveryTitle": "Wiederherstellung",
   "databases.recoveryDescription":
     "Point-in-Time-Recovery und Backups. Eine Wiederherstellung erstellt immer eine neue Datenbank – diese wird nie verändert.",
   "databases.recoveryDisabled":
@@ -758,7 +739,6 @@ const deDatabases: Record<string, string> = {
   "databases.fieldVersionDescription":
     "Die PostgreSQL-Hauptversion, die die Datenbank ausführt.",
   // --- Apps: admin apps (Render's Postgres Apps page, w4/m551) ---
-  "databases.adminAppsTitle": "Apps",
   "databases.adminAppsDescription":
     "Stelle eine Admin-App als Webservice in der Umgebung dieser Datenbank bereit, über das private Netzwerk mit ihr verbunden.",
   "databases.adminAppsErrorTitle": "Apps konnten nicht geladen werden",

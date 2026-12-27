@@ -34,13 +34,10 @@ const ruDeploys: Record<string, string> = {
   "deploys.preDeployFailed": "Ошибка",
   "deploys.preDeployCanceled": "Отменён",
   "deploys.idLabel": "ID деплоя",
-  "deploys.idCopied": "ID деплоя скопирован",
   "deploys.idCopyFailed": "Не удалось скопировать ID деплоя",
   "deploys.loadErrorTitle": "Не удалось загрузить этот деплой",
   "deploys.loadErrorBody":
     "Сейчас не удалось прочитать этот деплой. Сам деплой не затронут.",
-  "deploys.durationValue": "Длительность {duration}",
-  "deploys.durationInProgress": "Длительность: выполняется",
   "deploys.durationActive": "Выполняется",
   "deploys.deployedAt": "Развёрнут {timestamp}",
   "deploys.createdAt": "Создан {timestamp}",
@@ -355,7 +352,6 @@ const ruDeploys: Record<string, string> = {
   "deploys.buildIdCopied": "ID сборки скопирован",
   "deploys.buildIdCopyFailed": "Не удалось скопировать ID сборки",
   "deploys.buildSourceIdLabel": "ID источника сборки",
-  "deploys.buildSourceIdCopied": "ID источника сборки скопирован",
   "deploys.buildSourceIdCopyFailed":
     "Не удалось скопировать ID источника сборки",
   "deploys.noticesTitle": "Уведомления",

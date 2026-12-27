@@ -1,17 +1,6 @@
 const ruDatabases: Record<string, string> = {
   "databases.resourceType": "База данных",
   "databases.headerType": "PostgreSQL",
-  "databases.statTotal": "Всего баз данных",
-  "databases.statAvailable": "Доступны",
-  "databases.statCreating": "Создаются",
-  "databases.cardTitle": "Базы данных",
-  "databases.colName": "Название",
-  "databases.colStatus": "Статус",
-  "databases.colPlan": "Тариф",
-  "databases.colVersion": "Версия",
-  "databases.colStorage": "Хранилище",
-  "databases.colCreated": "Создана",
-  "databases.colActions": "Действия",
   "databases.statusAvailable": "Доступна",
   "databases.statusCreating": "Создаётся",
   "databases.statusRecovering": "Восстановление выполняется",
@@ -21,14 +10,7 @@ const ruDatabases: Record<string, string> = {
   "databases.statusUnavailable": "Недоступна",
   "databases.statusSuspended": "Приостановлена",
   "databases.statusUnknown": "Неизвестно",
-  "databases.errorTitle": "Не удалось загрузить базы данных",
-  "databases.errorBody":
-    "Запрос к bex-api не выполнен. Проверьте подключение и повторите попытку.",
-  "databases.emptyTitle": "Баз данных пока нет",
-  "databases.emptyBody":
-    "Создайте первую управляемую базу Postgres, и она появится здесь.",
   "databases.actionsMenu": "Действия для {name}",
-  "databases.actionDelete": "Удалить",
   "databases.deleteConfirmTitle": "Удалить {name}?",
   "databases.deleteConfirmBody":
     "Это действие нельзя отменить. Вы уверены, что хотите удалить этот инстанс Postgres?",
@@ -283,7 +265,6 @@ const ruDatabases: Record<string, string> = {
   "databases.toastRestartSuccess": "Перезапуск {name}…",
   "databases.toastLifecycleError":
     "Не удалось выполнить действие для {name}. Попробуйте ещё раз.",
-  "databases.recoveryTitle": "Восстановление",
   "databases.recoveryDescription":
     "Восстановление на момент времени и резервные копии. Восстановление всегда создаёт новую базу данных, а эта никогда не изменяется.",
   "databases.recoveryDisabled":
@@ -755,7 +736,6 @@ const ruDatabases: Record<string, string> = {
   "databases.fieldVersionDescription":
     "Основная версия PostgreSQL, на которой работает база данных.",
   // --- Apps: admin apps (Render's Postgres Apps page, w4/m551) ---
-  "databases.adminAppsTitle": "Приложения",
   "databases.adminAppsDescription":
     "Разверните приложение для администрирования как веб-сервис в окружении этой базы данных, подключённое к ней по частной сети.",
   "databases.adminAppsErrorTitle": "Не удалось загрузить приложения",

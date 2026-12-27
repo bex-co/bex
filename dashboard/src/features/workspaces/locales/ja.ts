@@ -1,5 +1,4 @@
 const jaWorkspaces: Record<string, string> = {
-  "workspaces.idCopied": "ワークスペース ID をコピーしました",
   "workspaces.idCopyFailed": "ワークスペース ID をコピーできませんでした",
   "workspaces.switcherEmpty": "ワークスペースを選択",
   "workspaces.switcherLabel": "ワークスペース",
@@ -171,9 +170,6 @@ const jaWorkspaces: Record<string, string> = {
     "この設定を変更できるのはワークスペースの管理者のみです。",
   "workspaces.twoFactorProPlanOnly":
     "二要素認証の強制には、Pro プラン以上が必要です。すでに強制しているワークスペースは、管理者がオフにするまで引き続き適用されます。",
-  "workspaces.twoFactorErrorTitle": "二要素認証の設定を変更できませんでした",
-  "workspaces.twoFactorError":
-    "二要素認証の設定を変更できませんでした。もう一度お試しください。",
   "workspaces.twoFactorUnenforceError":
     "申し訳ありません。このチームの二要素認証の必須設定を解除できませんでした。もう一度お試しください。",
   "workspaces.twoFactorErrorUnavailable":
@@ -184,10 +180,6 @@ const jaWorkspaces: Record<string, string> = {
   "workspaces.googleLoginSwitchLabel": "Google ログインを必須にする",
   "workspaces.googleLoginProPlanOnly":
     "Google ログインの強制には、Pro プラン以上が必要です。すでに強制しているワークスペースは、管理者がオフにするまで引き続き適用されます。",
-  "workspaces.googleLoginErrorTitle":
-    "Google ログインの設定を変更できませんでした",
-  "workspaces.googleLoginError":
-    "Google ログインの設定を変更できませんでした。もう一度お試しください。",
   "workspaces.googleLoginUnenforceError":
     "Google ログインの必須設定を解除できませんでした。もう一度お試しください。",
   "workspaces.googleLoginErrorUnavailable":

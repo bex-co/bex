@@ -68,9 +68,6 @@ const zhTeam: Record<string, string> = {
   "team.you": "你",
   "team.identityUnresolvedTooltip":
     "无法查找此成员的账户。在管理员移除之前，他们仍占用一个席位。",
-  "team.inviteAcceptedAlready": "该邀请已被使用",
-  "team.inviteAcceptExpired": "该邀请已过期——请索取新的邀请",
-  "team.inviteAcceptError": "无法接受该邀请",
   "team.errorTitle": "无法加载团队",
   "team.errorBody": "加载此工作区成员时出错，请重试。",
   "team.role.VIEWER": "查看者",

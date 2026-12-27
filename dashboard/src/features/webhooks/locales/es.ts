@@ -20,7 +20,6 @@ const esWebhooks: Record<string, string> = {
   "webhooks.proOnly":
     "Los webhooks requieren el plan Pro o superior. Los endpoints existentes siguen entregando.",
   "webhooks.create": "Añadir webhook",
-  "webhooks.createTitle": "Añadir un webhook",
   "webhooks.createDescription":
     "bex enviará por POST una carga JSON firmada a esta URL cada vez que ocurra un evento suscrito.",
   "webhooks.createEnabledHelp":
@@ -69,12 +68,10 @@ const esWebhooks: Record<string, string> = {
   "webhooks.latestDelivered": "Correcta",
   "webhooks.latestFailed": "Fallida",
   "webhooks.latestRetrying": "Reintentando",
-  "webhooks.createCancel": "Cancelar",
   "webhooks.createSubmit": "Crear webhook",
   "webhooks.createSuccess": "Webhook creado",
   "webhooks.createError": "No se pudo crear el webhook",
   "webhooks.copy": "Copiar secreto de firma",
-  "webhooks.copied": "Secreto copiado al portapapeles",
   "webhooks.copyError":
     "No se pudo copiar: selecciona el texto y cópialo manualmente",
   "webhooks.toggle": "Activado",
@@ -88,10 +85,6 @@ const esWebhooks: Record<string, string> = {
   "webhooks.deleteCancel": "Cancelar",
   "webhooks.deleteSuccess": "{name} eliminado",
   "webhooks.deleteError": "No se pudo eliminar {name}",
-  "webhooks.history": "Historial de entregas",
-  "webhooks.historyTitle": "Entregas — {name}",
-  "webhooks.historyBody":
-    "Cada evento enviado a este endpoint, del más reciente al más antiguo. Las entregas fallidas se reintentan con un retroceso exponencial; si fallan repetidamente, el endpoint se desactiva.",
   "webhooks.historyEmptyTitle": "Aún no hay entregas",
   "webhooks.historyEmptyBody":
     "Provoca un evento suscrito, por ejemplo un despliegue, para verlo aquí.",
@@ -262,7 +255,6 @@ const esWebhooks: Record<string, string> = {
     "Configuración de escalado automático cambiada",
   "webhooks.event.plan_changed": "Tipo de instancia cambiado",
   "webhooks.newTitle": "Crear un nuevo webhook",
-  "webhooks.newMenuLabel": "Nuevo webhook",
   "webhooks.backToList": "Volver a webhooks",
   "webhooks.fieldNameHelp": "Un nombre único para este webhook.",
   "webhooks.fieldUrlHelp":
@@ -274,7 +266,6 @@ const esWebhooks: Record<string, string> = {
   "webhooks.idLabel": "ID del webhook:",
   "webhooks.copyId": "Copiar ID del webhook",
   "webhooks.copyUrl": "Copiar URL del endpoint",
-  "webhooks.copiedGeneric": "Copiado al portapapeles",
   "webhooks.showMore": "Mostrar {count} más",
   "webhooks.showLess": "Mostrar menos",
   "webhooks.createdByOn": "Creado por {creator} el {date}",
@@ -314,8 +305,6 @@ const esWebhooks: Record<string, string> = {
   "webhooks.secretHide": "Ocultar secreto",
   "webhooks.secretLoadError": "No se pudo cargar el secreto de firma.",
   "webhooks.deleteSection": "Eliminar webhook",
-  "webhooks.deleteTypeToConfirm": "Escribe {command} abajo para confirmar.",
-  "webhooks.deleteCommandLabel": "Confirmación",
 };
 
 export default esWebhooks;

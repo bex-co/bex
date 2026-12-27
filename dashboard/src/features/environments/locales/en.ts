@@ -5,11 +5,6 @@ const enEnvironments: Record<string, TranslationEntry> = {
     message: "Environments",
     description: "Section heading above a project page's environments list",
   },
-  "environments.selectorLabel": {
-    message: "Selected environment",
-    description:
-      "Accessible label for the Project overview Environment selector",
-  },
   "environments.newButton": {
     message: "New Environment",
     description: "Button that opens the new-environment dialog",
@@ -28,25 +23,10 @@ const enEnvironments: Record<string, TranslationEntry> = {
     description:
       "Inline notice when a background refresh of environments fails while the previously loaded environments stay on screen",
   },
-  "environments.resourceCount_one": {
-    message: "{count} resource",
-    description:
-      "Count of visible services+databases+key-value instances assigned to an environment, next to its name (singular)",
-  },
-  "environments.resourceCount_other": {
-    message: "{count} resources",
-    description:
-      "Count of visible services+databases+key-value instances assigned to an environment, next to its name (plural)",
-  },
   "environments.moreActions": {
     message: "More actions",
     description:
       "Accessible label for an environment card's overflow (•••) menu",
-  },
-  "environments.cardEmpty": {
-    message: "No resources in this environment yet.",
-    description:
-      "Shown inside an environment card when it has no assigned resources",
   },
   "environments.createTitle": {
     message: "New Environment",
@@ -234,10 +214,6 @@ const enEnvironments: Record<string, TranslationEntry> = {
     message: "All settings",
     description: "Environment overflow-menu action opening ACL settings",
   },
-  "environments.protectedBadge": {
-    message: "Protected",
-    description: "Badge shown beside a protected environment name",
-  },
   "environments.ipAllowListLabel": {
     message: "Inbound IP restrictions",
     description: "Environment inbound-IP allowlist heading",
@@ -296,16 +272,6 @@ const enEnvironments: Record<string, TranslationEntry> = {
     message: "Add source",
     description: "Button adding an inbound-IP CIDR rule",
   },
-  "environments.resourceCountLoading": {
-    message: "Counting…",
-    description:
-      "Environment card header while its resource lists are still loading, instead of a count",
-  },
-  "environments.resourceCountUnknown": {
-    message: "Count unavailable",
-    description:
-      "Environment card header when a resource list has not answered, instead of a count",
-  },
   "environments.resourcesUnavailable": {
     message:
       "Some resources couldn't load, so this environment may be incomplete or out of date.",
@@ -352,11 +318,6 @@ const enEnvironments: Record<string, TranslationEntry> = {
       "Couldn't load projects or environments. Try again; any selection you made is kept.",
     description:
       "Inline alert when the create form's Project or Environment list fails to load; the selection is kept",
-  },
-  "environments.assignmentHint": {
-    message:
-      "When creating a resource, selecting a Project filters its Environments. Choose an Environment to add the resource to that Project. Leaving No environment selected creates the resource outside any Project. If the Project has no Environment yet, create one from the Project's page first.",
-    description: "Shared create-form Environment-assignment hint",
   },
   "environments.protectedPlacementAdminOnly": {
     message:

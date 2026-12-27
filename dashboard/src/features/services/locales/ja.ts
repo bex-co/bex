@@ -1,5 +1,4 @@
 const jaServices: Record<string, string> = {
-  "services.protectedConfirmationTitle": "保護された環境の確認",
   "services.protectedConfirmationBody":
     "「{name}」は保護された環境に属しています。続行するには、bex-api が返した sudo コマンドをそのまま入力してください。",
   "services.protectedConfirmationPrompt":
@@ -16,10 +15,8 @@ const jaServices: Record<string, string> = {
   "services.openPorts": "公開ポート",
   "services.openPortsPrimary": "プライマリ",
   "services.internalCopy": "内部アドレスをコピー",
-  "services.internalCopied": "内部アドレスをコピーしました",
   "services.internalCopyError": "内部アドレスをコピーできませんでした",
   "services.sshCopy": "SSH コマンドをコピー",
-  "services.sshCopied": "SSH コマンドをコピーしました",
   "services.sshCopyError": "SSH コマンドをコピーできませんでした",
   "services.sshUnavailable": "SSH は利用できません",
   "services.sshUnavailableHint":
@@ -88,7 +85,6 @@ const jaServices: Record<string, string> = {
     "このイメージには /bin/sh がないため、シェルを開始できません。",
   "services.shellStartNew": "新しいシェルを開始",
   "services.shellMinimize": "最小化",
-  "services.shellConnect": "シェルを開始",
   "services.shellErrorGeneric": "シェルを開始できませんでした。",
   "services.shellErrorUnavailable":
     "このプラットフォームではブラウザー内シェルが有効になっていません。代わりに上の SSH コマンドを使用してください。",
@@ -104,14 +100,6 @@ const jaServices: Record<string, string> = {
     "このサービスにはインスタンスが 1 つしかありません。スケールアップすると、別のインスタンスにも SSH 接続できます。",
   "services.shellInstanceUnavailable": "{instance} は利用できません。",
   "services.shellInstanceConnected": "現在は {instance} に接続しています。",
-  "services.actions": "操作",
-  "services.statTotal": "サービス合計",
-  "services.statRunning": "稼働中",
-  "services.statSuspended": "一時停止中",
-  "services.cardTitle": "サービス",
-  "services.colName": "名前",
-  "services.colStatus": "ステータス",
-  "services.colUrl": "URL",
   "services.colBlueprintName": "Blueprint 名",
   "services.blueprintNameHelp":
     "Blueprint マニフェストの services[].name には、この変更できない名前を使用してください。表示名や公開ホスト名は異なる場合があります。",
@@ -121,7 +109,6 @@ const jaServices: Record<string, string> = {
   "services.colInstances": "インスタンス",
   "services.colRevision": "リビジョン",
   "services.colCreated": "作成日時",
-  "services.colActions": "操作",
   "services.statusRunning": "稼働中",
   "services.statusSuspended": "一時停止中",
   "services.statusSleeping": "スリープ中",
@@ -155,11 +142,6 @@ const jaServices: Record<string, string> = {
   "services.toastRestartSuccess": "{name} を再起動しています…",
   "services.toastError":
     "{name} を更新できませんでした。もう一度お試しください。",
-  "services.errorTitle": "サービスを読み込めませんでした",
-  "services.errorBody":
-    "bex-api へのリクエストが失敗しました。接続を確認して、もう一度お試しください。",
-  "services.emptyTitle": "サービスはまだありません",
-  "services.emptyBody": "最初の App をデプロイすると、ここに表示されます。",
   "services.headerServiceId": "サービス ID:",
   "services.headerServicePhase": "サービス",
   "services.headerLatestDeploy": "最新のデプロイ",
@@ -207,7 +189,6 @@ const jaServices: Record<string, string> = {
     "このサービスへの接続に使うプライベートな host:port の値です。",
   "services.headerInternalAddressesShowMore": "さらに {count} 件を表示",
   "services.headerInternalAddressesShowLess": "表示を減らす",
-  "services.headerCopied": "クリップボードにコピーしました",
   "services.headerCopyError": "クリップボードにコピーできませんでした",
   "services.navLogs": "ログ",
   "services.navMetrics": "メトリクス",
@@ -216,14 +197,8 @@ const jaServices: Record<string, string> = {
   "services.scalingTitle": "オートスケーリング",
   "services.autoscaleMinInstances": "最小インスタンス数",
   "services.autoscaleMaxInstances": "最大インスタンス数",
-  "services.scalingEnabled": "オートスケーリングを有効にする",
-  "services.scalingMinInstances": "最小インスタンス数",
-  "services.scalingMaxInstances": "最大インスタンス数",
-  "services.scalingTargetCPU": "目標 CPU %",
-  "services.scalingTargetMemory": "目標メモリ %",
   "services.scalingValidationMinMax":
     "最小インスタンス数は最大インスタンス数以下にしてください。",
-  "services.scalingSave": "保存",
   "services.scalingSaved": "オートスケーリングの設定を保存しました。",
   "services.scalingDisabled": "オートスケーリングを無効にしました。",
   "services.scalingError": "オートスケーリングの設定を更新できませんでした。",
@@ -334,30 +309,23 @@ const jaServices: Record<string, string> = {
     "このサービスの環境変数を表示する権限がありません。",
   "services.envErrorTitle": "環境変数を読み込めませんでした",
   "services.envErrorBody": "問題が発生しました。もう一度お試しください。",
-  "services.envAdd": "変数を追加",
   "services.envExport": "エクスポート",
   "services.envExportSuccess": "{file} をダウンロードしました",
   "services.envExportError":
     "環境変数をすべてエクスポートできませんでした。ファイルはダウンロードされていません。",
-  "services.envEdit": "編集",
   "services.envDelete": "削除",
   "services.envValueFor": "{name} の値",
   "services.envDeleteOne": "{name} を削除",
-  "services.envSave": "保存",
   "services.envCancel": "キャンセル",
   "services.envKeyPlaceholder": "NAME_OF_VARIABLE",
   "services.envValuePlaceholder": "値",
   "services.envGenerate": "生成",
-  "services.envGeneratePlaceholder": "保存時に安全に生成されます",
   "services.envInvalidKey":
     "英数字、ドット、ハイフン、アンダースコアを 253 文字以内で使用してください。「.」のみ、または「..」で始まる名前は使えません。",
   "services.envKeyRule":
     "環境変数のキーには英字、数字、'_'、'-'、'.' のみ使用でき、数字で始めることはできません。",
   "services.envKeySingle":
     "キーを単独のアンダースコアまたはピリオドにすることはできません。",
-  "services.envDeleteConfirmTitle": "{key} を削除しますか？",
-  "services.envDeleteConfirmBody":
-    "この変数なしでサービスが再デプロイされます。",
   "services.envRolloutNote":
     "変更を反映するため、サービスを再デプロイしています。",
   "services.envSaveSuccess": "{key} を保存しました",
@@ -382,9 +350,6 @@ const jaServices: Record<string, string> = {
     "ファイルを追加して、シークレットの内容をこのサービスにマウントします。",
   "services.secretFilesUnavailableTitle":
     "シークレットファイルは利用できません",
-  "services.secretFilesUnavailableBody":
-    "このデプロイ環境ではシークレットストアが設定されていません。",
-  "services.secretFilesForbiddenTitle": "権限がありません",
   "services.secretFilesForbiddenBody":
     "このサービスのシークレットファイルを表示する権限がありません。",
   "services.secretFilesErrorTitle":
@@ -393,24 +358,16 @@ const jaServices: Record<string, string> = {
     "問題が発生しました。もう一度お試しください。",
   "services.secretFileAdd": "シークレットファイルを追加",
   "services.secretFileNamePlaceholder": "filename.ext",
-  "services.secretFileContentPlaceholder": "ファイルの内容",
   "services.secretFileInvalidName":
     "英数字、ドット、ハイフン、アンダースコアを 253 文字以内で使用してください。「.」や「..」は使えません。",
   "services.secretFileNameRule":
     "ファイル名には英字、数字、'_'、'-'、'.' のみ使用でき、英字または '.' で始める必要があります。",
-  "services.secretFileDeleteConfirmTitle": "{name} を削除しますか？",
-  "services.secretFileDeleteConfirmBody":
-    "このファイルなしでサービスが再デプロイされます。",
   "services.secretFileSaveSuccess": "{name} を保存しました",
   "services.secretFileSaveError": "{name} を保存できませんでした",
   "services.secretFileDeleteSuccess": "{name} を削除しました",
   "services.secretFileDeleteError": "{name} を削除できませんでした",
-  "services.envGroupsTitle": "環境グループ",
   "services.envGroupsDescription":
     "このサービスや他のサービスにリンクできる、環境変数とシークレットファイルの再利用可能なまとまりです。",
-  "services.envGroupsEmptyTitle": "環境グループはありません",
-  "services.envGroupsEmptyBody":
-    "グループを作成して、サービス間で設定を共有します。",
   "services.envGroupsUnavailableTitle": "環境グループは利用できません",
   "services.envGroupsUnavailableBody":
     "このデプロイ環境ではシークレットストアが設定されていません。",
@@ -418,10 +375,6 @@ const jaServices: Record<string, string> = {
   "services.envGroupsForbiddenBody": "環境グループを表示する権限がありません。",
   "services.envGroupsErrorTitle": "環境グループを読み込めませんでした",
   "services.envGroupsErrorBody": "問題が発生しました。もう一度お試しください。",
-  "services.envGroupCreateSubmit": "作成",
-  "services.envGroupNamePlaceholder": "group-name",
-  "services.envGroupNameLabel": "グループ名",
-  "services.envGroupInvalidName": "グループ名を入力してください。",
   "services.envGroupLinked": "リンク済み",
   "services.envGroupWorkspaceScope": "ワークスペース",
   "services.envGroupOutOfScope":
@@ -461,18 +414,6 @@ const jaServices: Record<string, string> = {
     "リンク解除、再ビルドして次回の実行で適用",
   "services.unlinkChoiceApply": "リンク解除して次回の実行で適用",
   "services.unlinkChoiceOnly": "リンク解除のみ",
-  "services.envGroupDelete": "削除",
-  "services.envGroupDeleteConfirmTitle": "{name} を削除しますか？",
-  "services.envGroupDeleteConfirmBody":
-    "グループは、リンクされているすべてのサービスから外されます。この操作は元に戻せません。",
-  "services.envGroupCreateSuccess": "{name} を作成しました",
-  "services.envGroupCreateError": "{name} を作成できませんでした",
-  "services.envGroupDeleteSuccess": "グループを削除しました",
-  "services.envGroupDeleteError": "グループを削除できませんでした",
-  "services.envGroupLinkSuccess": "グループをリンクしました",
-  "services.envGroupLinkError": "グループをリンクできませんでした",
-  "services.envGroupUnlinkSuccess": "グループのリンクを解除しました",
-  "services.envGroupUnlinkError": "グループのリンクを解除できませんでした",
   "services.navSettings": "設定",
   "services.settingsNavigation": "設定セクション",
   "services.settingsDescription":
@@ -529,14 +470,6 @@ const jaServices: Record<string, string> = {
   "services.notificationsOptionNone": "なし",
   "services.notificationsSuccess": "サービスの通知設定を更新しました。",
   "services.notificationsError": "サービスの通知設定を更新できませんでした。",
-  "services.notifyOnFailLabel": "デプロイ失敗の通知",
-  "services.notifyOnFailHint":
-    "デフォルトでは各メンバー自身の通知設定に従います。このサービスだけ、強制的にオンまたはオフにすることもできます。",
-  "services.notifyOnFailOptionDefault": "メンバーの設定を使用",
-  "services.notifyOnFailOptionNotify": "常に通知",
-  "services.notifyOnFailOptionIgnore": "通知しない",
-  "services.notifyOnFailSuccess": "通知設定を更新しました。",
-  "services.notifyOnFailError": "通知設定を更新できませんでした。",
   "services.planPickerTitle": "コンピュートプラン",
   "services.computeTitle": "コンピュート",
   "services.computeStaticSiteNoPlan":
@@ -751,8 +684,6 @@ const jaServices: Record<string, string> = {
     "有効にすると、すべてのカスタムドメインに加えて、サービスはプラットフォームのサブドメインでも引き続きアクセスできます。カスタムドメインのみで提供するには無効にします。",
   "services.platformSubdomainEnabled": "有効",
   "services.platformSubdomainDisabled": "無効",
-  "services.platformSubdomainPending":
-    "プラットフォーム URL は、サービスが稼働すると割り当てられます。",
   "services.platformSubdomainReachable":
     "サービスは {url} でアクセスできます。",
   "services.platformSubdomainNotReachable":
@@ -921,19 +852,8 @@ const jaServices: Record<string, string> = {
   "services.deploySectionDescription":
     "bex がサービスをデプロイして実行する方法を設定します。",
   "services.buildDeploySourceLabel": "ソース",
-  "services.buildDeploySourceHint":
-    "このサービスのビルド元の Git リポジトリです。連携済みのリポジトリから選択するか、リポジトリの URL を貼り付けてください。",
-  "services.buildDeploySourcePlaceholder": "https://github.com/owner/repo",
-  "services.buildDeploySourceEdit": "ソースを編集",
-  "services.buildDeploySourceConfirmTitle":
-    "ソースを {value} に切り替えますか？",
   "services.buildDeployBranchLabel": "ブランチ",
-  "services.buildDeployBranchHint": "ビルドしてデプロイする Git ブランチです。",
-  "services.buildDeployBranchEmpty": "main",
   "services.buildDeployBranchPlaceholder": "main",
-  "services.buildDeployBranchEdit": "ブランチを編集",
-  "services.buildDeployBranchConfirmTitle":
-    "ブランチを「{value}」に変更しますか？",
   "services.buildDeployRootDirLabel": "ルートディレクトリ",
   "services.buildDeployRootDirOptional": "任意",
   "services.buildDeployRootDirHint":
@@ -1168,7 +1088,6 @@ const jaServices: Record<string, string> = {
   "services.deployHookRegenerateError":
     "Deploy Hook を再生成できませんでした。もう一度お試しください。",
   "services.deployHookLoadError": "Deploy Hook の URL を読み込めませんでした。",
-  "services.colType": "タイプ",
   "services.typeWeb": "Web Service",
   "services.typePrivate": "Private Service",
   "services.typeWorker": "Background Worker",
@@ -1323,7 +1242,6 @@ const jaServices: Record<string, string> = {
     "{name} の一時停止中にエラーが発生しました。もう一度お試しください。",
   "services.buildAndDeployTitle": "ビルドとデプロイ",
   "services.deleteSuccess": "{name} を削除しました",
-  "services.newServiceButton": "新しいサービス",
   "services.createTitle": "新しいサービス",
   "services.createWebTitle": "新しい Web Service",
   "services.createWebDescription":
@@ -1422,7 +1340,6 @@ const jaServices: Record<string, string> = {
   "services.registryCredentialError":
     "レジストリ認証情報を更新できませんでした。",
   "services.headerRegistryCredential": "レジストリ認証情報:",
-  "services.createSettingsTitle": "設定",
   "services.createFieldName": "名前",
   "services.createFieldNamePlaceholder": "my-service",
   "services.createFieldNameError":
@@ -1459,22 +1376,12 @@ const jaServices: Record<string, string> = {
   "services.createFieldAutoDeployHint":
     "このブランチにプッシュすると自動的に再デプロイします。",
   "services.createCancel": "キャンセル",
-  "services.createSubmit": "サービスをデプロイ",
   "services.createSuccess": "{name} をデプロイしています…",
   "services.createError":
     "{name} を作成できませんでした。もう一度お試しください。",
   "services.scaleSuccess_other":
     "{count} 個のインスタンスにスケールしています…",
   "services.scaleError": "インスタンス数を更新できませんでした。",
-  "services.createTypePickerTitle": "サービスタイプ",
-  "services.createTypeWebDesc": "サービスを公開 URL で公開します",
-  "services.createTypePrivateDesc":
-    "プラットフォームのネットワーク内からのみアクセスできます",
-  "services.createTypeWorkerDesc":
-    "ポートや URL を持たないバックグラウンド処理を実行します",
-  "services.createTypeCronDesc": "コマンドを定期的なスケジュールで実行します",
-  "services.createTypeStaticDesc":
-    "静的サイトをビルドし、オブジェクトストレージから配信します",
   "services.createFieldSchedule": "スケジュール",
   "services.createFieldSchedulePlaceholder": "*/5 * * * *",
   "services.createFieldScheduleError":
@@ -1486,8 +1393,6 @@ const jaServices: Record<string, string> = {
   "services.createFieldPublishPathPlaceholder": "例: dist",
   "services.createFieldPublishPathHint":
     "ビルドしたサイトを置くフォルダー。ルートディレクトリからの相対パスです（例: dist、ルートディレクトリ自体なら .）。",
-  "services.createFieldPublishPathRequired":
-    "必須です。サイトのルートとして配信するビルド出力ディレクトリを、ルートディレクトリからの相対パスで入力してください（例: dist、build、public、またはルートディレクトリ自体を指す . — ルートディレクトリが空欄の場合はリポジトリのルート）。",
   "services.createNoPublicUrlNote":
     "このサービスタイプには公開 URL がありません。",
   "services.createFieldEnvVarsTitle": "環境変数",
@@ -1508,13 +1413,6 @@ const jaServices: Record<string, string> = {
   "services.createFieldSecretFilesNamePlaceholder": "credentials.json",
   "services.createFieldSecretFilesContentPlaceholder":
     "シークレットの内容を貼り付け",
-  "services.createFieldEnvironmentTitle": "プロジェクトと環境",
-  "services.createFieldProject": "プロジェクト",
-  "services.createFieldProjectNone": "プロジェクトなし",
-  "services.createFieldEnvironment": "環境",
-  "services.createFieldEnvironmentNone": "環境なし",
-  "services.createFieldEnvironmentHint":
-    "環境を選択すると、サービスはその親プロジェクトにも追加されます。",
   "services.navEvents": "イベント",
   "services.navDeploys": "デプロイ",
   "services.navRuns": "実行",
@@ -1578,7 +1476,6 @@ const jaServices: Record<string, string> = {
   "services.diskSizeChip": "{size} GB",
   "services.diskAddSuccess":
     "ディスクをアタッチしました。サービスを再デプロイしています。",
-  "services.diskGrowLabel": "サイズを増やす（GB）",
   "services.diskGrowAction": "サイズを増やす",
   "services.diskGrowHint":
     "サイズを増やしてもダウンタイムは発生せず、追加したストレージは数秒以内に利用可能になります。ディスクを小さくすることはできません。",
@@ -1631,7 +1528,6 @@ const jaServices: Record<string, string> = {
   "services.diskRestoreConfirm": "ディスクを復元",
   "services.diskUnsupportedType":
     "永続ディスクはマウント先として常時稼働するインスタンスが必要なため、Web Service、Private Service、Background Worker で利用できます。",
-  "services.diskSudoPrompt": "続行するには {phrase} と入力してください",
   "services.diskConfigTitle": "ディスク設定",
   "services.diskConfigDescription":
     "このディスクのマウントパスとサイズを設定します。",
@@ -1970,16 +1866,11 @@ const jaServices: Record<string, string> = {
   "services.cancelDeployError": "デプロイをキャンセルできませんでした。",
   "services.rollbackSuccess": "ロールバックを開始しました。",
   "services.rollbackError": "ロールバックできませんでした。",
-  "services.eventsStatusLive": "公開中",
-  "services.eventsStatusInProgress": "進行中",
-  "services.eventsStatusFailed": "失敗",
-  "services.eventsStatusCanceled": "キャンセル済み",
   "services.eventsPreDeployRunning": "プレデプロイコマンドを実行中",
   "services.eventsPreDeploySucceeded": "プレデプロイコマンドが成功しました",
   "services.eventsPreDeployCanceled":
     "プレデプロイコマンドがキャンセルされました",
   "services.eventsPreDeployFailed": "プレデプロイコマンドが失敗しました",
-  "services.eventsRolledBackFrom": "{target} からロールバック",
   "services.capLimitTitle": "サービス数の上限に達しました",
   "services.capLimitUpgrade": "プランをアップグレード",
   "services.freeInstanceHoursExhausted":

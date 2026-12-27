@@ -1,5 +1,4 @@
 const deWorkspaces: Record<string, string> = {
-  "workspaces.idCopied": "Workspace-ID kopiert",
   "workspaces.idCopyFailed": "Workspace-ID konnte nicht kopiert werden",
   "workspaces.switcherEmpty": "Workspace auswählen",
   "workspaces.switcherLabel": "Workspaces",
@@ -172,10 +171,6 @@ const deWorkspaces: Record<string, string> = {
     "Nur Workspace-Admins können diese Einstellung ändern.",
   "workspaces.twoFactorProPlanOnly":
     "Das Erzwingen der Zwei-Faktor-Authentifizierung erfordert den Tarif Pro oder höher. Ein Workspace, der sie bereits erzwingt, behält sie, bis ein Admin sie ausschaltet.",
-  "workspaces.twoFactorErrorTitle":
-    "Die Zwei-Faktor-Einstellung konnte nicht geändert werden",
-  "workspaces.twoFactorError":
-    "Die Zwei-Faktor-Einstellung konnte nicht geändert werden. Versuche es erneut.",
   "workspaces.twoFactorUnenforceError":
     "Das tut uns leid. Wir konnten die erzwungene Zwei-Faktor-Authentifizierung für dieses Team nicht aufheben. Erneut versuchen?",
   "workspaces.twoFactorErrorUnavailable":
@@ -186,10 +181,6 @@ const deWorkspaces: Record<string, string> = {
   "workspaces.googleLoginSwitchLabel": "Google-Anmeldung erzwingen",
   "workspaces.googleLoginProPlanOnly":
     "Das Erzwingen der Google-Anmeldung erfordert den Tarif Pro oder höher. Ein Workspace, der sie bereits erzwingt, behält sie, bis ein Admin sie ausschaltet.",
-  "workspaces.googleLoginErrorTitle":
-    "Die Einstellung zur Google-Anmeldung konnte nicht geändert werden",
-  "workspaces.googleLoginError":
-    "Die Einstellung zur Google-Anmeldung konnte nicht geändert werden. Versuche es erneut.",
   "workspaces.googleLoginUnenforceError":
     "Die erzwungene Google-Anmeldung konnte nicht aufgehoben werden. Versuche es erneut.",
   "workspaces.googleLoginErrorUnavailable":

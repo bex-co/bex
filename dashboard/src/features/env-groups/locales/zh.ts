@@ -19,7 +19,6 @@ const zhEnvGroups: Record<string, string> = {
   "envGroups.fileContentLabel": "内容",
   "envGroups.fileContentPlaceholder": "文件内容",
   "envGroups.addInitialFile": "添加机密文件",
-  "envGroups.servicesLoading": "正在加载工作区服务…",
   "envGroups.invalidInitialContents": "请先修正上方标出的变量和文件。",
   "envGroups.nameLabel": "组名称",
   "envGroups.namePlaceholder": "shared-production",
@@ -48,8 +47,6 @@ const zhEnvGroups: Record<string, string> = {
   "envGroups.forbiddenBody": "你没有查看或管理环境组的权限。",
   "envGroups.genericTitle": "无法加载环境组",
   "envGroups.genericBody": "出错了，请重试。",
-  "envGroups.errorTitle": "无法加载组内容",
-  "envGroups.errorBody": "出错了，请重试。",
   "envGroups.backToList": "返回环境组",
   "envGroups.renameButton": "重命名",
   "envGroups.manageButton": "管理",
@@ -88,8 +85,6 @@ const zhEnvGroups: Record<string, string> = {
   "envGroups.varsDescription": "变量值会被加密，并应用到每个关联服务。",
   "envGroups.varsEmptyTitle": "暂无环境变量",
   "envGroups.varsEmptyBody": "现在即可添加变量，无需先关联服务。",
-  "envGroups.varDeleteConfirmBody":
-    "关联服务将在没有此变量的情况下重新部署；基于代码仓库且已关闭自动部署的服务除外，它会继续运行当前版本，并在下次部署时应用此更改。",
   "envGroups.filesTitle": "机密文件",
   "envGroups.filesDescription": "加密文件会挂载到每个关联服务的 /etc/secrets。",
   "envGroups.varsHiddenTitle": "环境变量已隐藏",
@@ -98,8 +93,6 @@ const zhEnvGroups: Record<string, string> = {
   "envGroups.countHidden": "已隐藏",
   "envGroups.filesEmptyTitle": "暂无机密文件",
   "envGroups.filesEmptyBody": "现在即可添加文件，无需先关联服务。",
-  "envGroups.fileDeleteConfirmBody":
-    "关联服务将在没有此文件的情况下重新部署；基于代码仓库且已关闭自动部署的服务除外，它会继续运行当前版本，并在下次部署时应用此更改。",
   "envGroups.servicesTitle": "关联服务",
   "envGroups.servicesDescription":
     "关联或取消关联会更改服务配置：基于代码仓库且已关闭自动部署的服务会在下一次部署时应用更改；其他服务会立即部署此更改。",

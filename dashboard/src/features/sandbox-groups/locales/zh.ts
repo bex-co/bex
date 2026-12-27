@@ -12,8 +12,6 @@ const zhSandboxGroups: Record<string, string> = {
   "sandboxGroups.errorNameTaken": "名称已被使用",
   "sandboxGroups.errorNameInvalid":
     "沙箱组名称必须为 1 到 {max} 个字符，且不能以空格开头或结尾，也不能包含控制字符。",
-  "sandboxGroups.errorLimitReached_other":
-    "此工作区的沙箱组数量已达上限（{count} 个）。",
   "sandboxGroups.errorLimitReachedGeneric": "此工作区的沙箱组数量已达上限。",
   "sandboxGroups.errorLimitTitle": "已达沙箱组上限",
   "sandboxGroups.errorPaymentTitle": "需要付款方式",
@@ -21,9 +19,6 @@ const zhSandboxGroups: Record<string, string> = {
   "sandboxGroups.addPaymentMethodAction": "添加付款方式",
   "sandboxGroups.previewBadge": "预览",
   "sandboxGroups.createdTitle": "沙箱组已创建",
-  "sandboxGroups.createdDescription":
-    "{name} 已就绪。在其中创建沙箱时，请将其 ID 作为 sandboxGroupId 传入。",
-  "sandboxGroups.createdDone": "完成",
   "sandboxGroups.fieldId": "ID",
   "sandboxGroups.fieldDefault": "默认组",
   "sandboxGroups.defaultYes": "是",
@@ -32,15 +27,11 @@ const zhSandboxGroups: Record<string, string> = {
   "sandboxGroups.copyId": "复制沙箱组 ID",
   "sandboxGroups.copied": "已复制沙箱组 ID",
   "sandboxGroups.copyError": "无法复制沙箱组 ID",
-  "sandboxGroups.environmentLoading": "正在加载环境",
-  "sandboxGroups.environmentsError":
-    "无法加载你的环境。你仍然可以不指定环境来创建沙箱组。",
   "sandboxGroups.errorEnvironmentGone":
     "该环境已不存在。请选择其他环境或不选择环境。",
   "sandboxGroups.pageTitle": "沙箱组",
   "sandboxGroups.pageDescription": "管理每个沙箱组的并发上限与出站代理凭据。",
   "sandboxGroups.resourceType": "沙箱组",
-  "sandboxGroups.backToList": "返回沙箱组列表",
   "sandboxGroups.defaultBadge": "默认",
   "sandboxGroups.statusReady": "就绪",
   "sandboxGroups.listLoadError": "无法加载沙箱组，请重试。",
@@ -48,7 +39,6 @@ const zhSandboxGroups: Record<string, string> = {
   "sandboxGroups.listEmptyDescription":
     "创建一个沙箱组来设置并发上限并配置出站代理凭据。",
   "sandboxGroups.manageCredentialsButton": "凭据",
-  "sandboxGroups.detailLoadError": "无法加载此沙箱组，请重试。",
   "sandboxGroups.credColActions": "操作",
   "sandboxGroups.credPageDescription":
     "保护密钥安全。凭据代理会为此组中每个沙盒发出的匹配出站请求添加凭据，因此沙盒代码永远看不到它们。",

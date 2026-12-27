@@ -1,9 +1,6 @@
 const esAgentSessions: Record<string, string> = {
   "agentSessions.pageTitle": "Sesiones de agente",
-  "agentSessions.listTitle": "Recientes",
   "agentSessions.colTask": "Tarea",
-  "agentSessions.colRepo": "Repositorio",
-  "agentSessions.colAgent": "Agente",
   "agentSessions.colPhase": "Fase",
   "agentSessions.colPr": "PR",
   "agentSessions.colCreated": "Creada",
@@ -57,7 +54,6 @@ const esAgentSessions: Record<string, string> = {
     "Corrige las pruebas que fallan y abre un PR en borrador",
   "agentSessions.exampleAddReadme":
     "Añade un README que explique cómo ejecutar el proyecto",
-  "agentSessions.chipRemove": "Quitar {name}",
   "agentSessions.mentionCategoryRepos": "Repositorios",
   "agentSessions.mentionCategoryReposDesc":
     "Limita la sesión a un repositorio de GitHub conectado",
@@ -121,7 +117,6 @@ const esAgentSessions: Record<string, string> = {
   "agentSessions.untitled": "Sesión sin título",
   "agentSessions.backToList": "Todas las sesiones",
   "agentSessions.detailErrorTitle": "No se pudo cargar esta sesión",
-  "agentSessions.conversationTitle": "Conversación",
   "agentSessions.failureTitle": "La sesión falló",
   "agentSessions.deliveryNoteTitle":
     "Los cambios no se entregaron por completo",
@@ -182,7 +177,6 @@ const esAgentSessions: Record<string, string> = {
     "El turno aún está arrancando. Podrás detenerlo cuando esté en ejecución.",
   "agentSessions.stopTurnSuccess":
     "Deteniendo el turno. Terminará en unos segundos.",
-  "agentSessions.steerTitle": "Orientar esta sesión",
   "agentSessions.steerErrorTitle": "No se pudo enviar",
   "agentSessions.steerPlaceholderIdle":
     "Envía una instrucción de seguimiento para iniciar un nuevo turno en la misma rama.",
@@ -324,20 +318,11 @@ const esAgentSessions: Record<string, string> = {
     "El flujo de la conversación no está disponible en este momento.",
   "agentSessions.conversationUnavailableTerminal":
     "La transcripción de la conversación no está disponible para esta sesión.",
-  "agentSessions.showEarlierMessages_one": "Mostrar {count} mensaje anterior",
-  "agentSessions.showEarlierMessages_many":
-    "Mostrar {count} de mensajes anteriores",
-  "agentSessions.showEarlierMessages_other":
-    "Mostrar {count} mensajes anteriores",
   "agentSessions.groupThought": "Razonamiento",
   "agentSessions.groupPlan": "Plan",
   "agentSessions.groupTerminal": "Terminal",
-  "agentSessions.groupCommand": "Comando",
   "agentSessions.groupDiff": "Diff",
   "agentSessions.terminalNoOutput": "(sin salida)",
-  "agentSessions.toolInput": "Entrada",
-  "agentSessions.toolOutput": "Salida",
-  "agentSessions.toolError": "Error",
   "agentSessions.toolStateRunning": "En ejecución",
   "agentSessions.toolStateDone": "Hecho",
   "agentSessions.toolStateDenied": "Denegada",
@@ -349,9 +334,6 @@ const esAgentSessions: Record<string, string> = {
   "agentSessions.activityRan_one": "Ejecutó {count} comando",
   "agentSessions.activityRan_many": "Ejecutó {count} de comandos",
   "agentSessions.activityRan_other": "Ejecutó {count} comandos",
-  "agentSessions.activitySteps_one": "{count} paso",
-  "agentSessions.activitySteps_many": "{count} de pasos",
-  "agentSessions.activitySteps_other": "{count} pasos",
   "agentSessions.activityRead_one": "Leyó {count} archivo",
   "agentSessions.activityRead_many": "Leyó {count} de archivos",
   "agentSessions.activityRead_other": "Leyó {count} archivos",

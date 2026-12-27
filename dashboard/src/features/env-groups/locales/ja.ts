@@ -22,7 +22,6 @@ const jaEnvGroups: Record<string, string> = {
   "envGroups.fileContentLabel": "内容",
   "envGroups.fileContentPlaceholder": "ファイルの内容",
   "envGroups.addInitialFile": "シークレットファイルを追加",
-  "envGroups.servicesLoading": "ワークスペースのサービスを読み込み中…",
   "envGroups.invalidInitialContents":
     "グループを作成する前に、上で示された変数とファイルを修正してください。",
   "envGroups.nameLabel": "グループ名",
@@ -57,8 +56,6 @@ const jaEnvGroups: Record<string, string> = {
     "環境グループを表示または管理する権限がありません。",
   "envGroups.genericTitle": "環境グループを読み込めませんでした",
   "envGroups.genericBody": "問題が発生しました。もう一度お試しください。",
-  "envGroups.errorTitle": "グループの内容を読み込めませんでした",
-  "envGroups.errorBody": "問題が発生しました。もう一度お試しください。",
   "envGroups.backToList": "環境グループに戻る",
   "envGroups.renameButton": "名前を変更",
   "envGroups.manageButton": "管理",
@@ -103,8 +100,6 @@ const jaEnvGroups: Record<string, string> = {
   "envGroups.varsEmptyTitle": "環境変数はありません",
   "envGroups.varsEmptyBody":
     "今すぐ変数を追加できます。先にグループをリンクする必要はありません。",
-  "envGroups.varDeleteConfirmBody":
-    "リンクされたサービスは、この変数なしで再デプロイされます。ただし、自動デプロイがオフのリポジトリ連携サービスは現在のリリースを提供し続け、次回のデプロイで変更が反映されます。",
   "envGroups.filesTitle": "シークレットファイル",
   "envGroups.filesDescription":
     "暗号化されたファイルは、リンクされたすべてのサービスの /etc/secrets にマウントされます。",
@@ -115,8 +110,6 @@ const jaEnvGroups: Record<string, string> = {
   "envGroups.filesEmptyTitle": "シークレットファイルはありません",
   "envGroups.filesEmptyBody":
     "今すぐファイルを追加できます。先にグループをリンクする必要はありません。",
-  "envGroups.fileDeleteConfirmBody":
-    "リンクされたサービスは、このファイルなしで再デプロイされます。ただし、自動デプロイがオフのリポジトリ連携サービスは現在のリリースを提供し続け、次回のデプロイで変更が反映されます。",
   "envGroups.servicesTitle": "リンクされたサービス",
   "envGroups.servicesDescription":
     "リンクまたはリンク解除するとサービスの設定が変更されます。自動デプロイがオフのリポジトリ連携サービスには次回のデプロイで反映され、それ以外のサービスはすぐにデプロイされます。",

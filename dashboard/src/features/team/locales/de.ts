@@ -77,10 +77,6 @@ const deTeam: Record<string, string> = {
   "team.identityUnresolved": "Nicht aufgelöst",
   "team.identityUnresolvedTooltip":
     "Das Konto dieses Mitglieds konnte nicht abgerufen werden. Es belegt weiterhin einen Platz, bis ein Admin es entfernt.",
-  "team.inviteAcceptedAlready": "Diese Einladung wurde bereits verwendet",
-  "team.inviteAcceptExpired":
-    "Diese Einladung ist abgelaufen — bitte um eine neue",
-  "team.inviteAcceptError": "Diese Einladung konnte nicht angenommen werden",
   "team.errorTitle": "Das Team konnte nicht geladen werden",
   "team.errorBody":
     "Beim Laden der Mitglieder dieses Workspace ist etwas schiefgelaufen. Versuche es erneut.",

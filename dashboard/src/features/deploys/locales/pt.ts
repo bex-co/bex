@@ -34,13 +34,10 @@ const ptDeploys: Record<string, string> = {
   "deploys.preDeployFailed": "Falhou",
   "deploys.preDeployCanceled": "Cancelado",
   "deploys.idLabel": "ID do deploy",
-  "deploys.idCopied": "ID do deploy copiado",
   "deploys.idCopyFailed": "Não foi possível copiar o ID do deploy",
   "deploys.loadErrorTitle": "Não foi possível carregar este deploy",
   "deploys.loadErrorBody":
     "Não foi possível ler este deploy agora. O deploy em si não foi afetado.",
-  "deploys.durationValue": "Duração {duration}",
-  "deploys.durationInProgress": "Duração em andamento",
   "deploys.durationActive": "Em andamento",
   "deploys.deployedAt": "Deploy feito {timestamp}",
   "deploys.createdAt": "Criado {timestamp}",
@@ -360,7 +357,6 @@ const ptDeploys: Record<string, string> = {
   "deploys.buildIdCopied": "ID do build copiado",
   "deploys.buildIdCopyFailed": "Não foi possível copiar o ID do build",
   "deploys.buildSourceIdLabel": "ID da origem de build",
-  "deploys.buildSourceIdCopied": "ID da origem de build copiado",
   "deploys.buildSourceIdCopyFailed":
     "Não foi possível copiar o ID da origem de build",
   "deploys.noticesTitle": "Avisos",

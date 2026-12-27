@@ -69,7 +69,6 @@ const deCommon: Record<string, string> = {
   "common.topbarSearchServiceCount_one": "{count} Service",
   "common.topbarSearchServiceCount_other": "{count} Services",
   "common.topbarNew": "Neu",
-  "common.topbarCreate": "Ressource erstellen",
   "common.topbarHelp": "Hilfe und Ressourcen",
   "common.topbarDocumentation": "Dokumentation",
   "common.topbarApiReference": "API-Referenz",
@@ -236,7 +235,6 @@ const deCommon: Record<string, string> = {
   "common.timeFromPrevious": "Seit der vorigen Zeile",
   "common.timeFromStart": "Seit dem Start",
   "common.timeRowLabel": "{label}:",
-  "common.timeCopied": "Kopiert!",
   "common.timeCopyFailed": "Zeit konnte nicht kopiert werden",
   "common.ipAllowListProxiedTitle_one":
     "Die Allowlist kann Clients auf {count} benutzerdefinierten Domain nicht sehen",

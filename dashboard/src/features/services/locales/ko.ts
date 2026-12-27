@@ -1,5 +1,4 @@
 const koServices: Record<string, string> = {
-  "services.protectedConfirmationTitle": "보호된 환경 확인",
   "services.protectedConfirmationBody":
     '보호된 환경에 속한 서비스입니다: "{name}". 계속하려면 bex-api가 반환한 sudo 명령을 정확히 입력하세요.',
   "services.protectedConfirmationPrompt":
@@ -16,10 +15,8 @@ const koServices: Record<string, string> = {
   "services.openPorts": "열린 포트",
   "services.openPortsPrimary": "기본",
   "services.internalCopy": "내부 주소 복사",
-  "services.internalCopied": "내부 주소를 복사했습니다",
   "services.internalCopyError": "내부 주소를 복사하지 못했습니다",
   "services.sshCopy": "SSH 명령 복사",
-  "services.sshCopied": "SSH 명령을 복사했습니다",
   "services.sshCopyError": "SSH 명령을 복사하지 못했습니다",
   "services.sshUnavailable": "SSH를 사용할 수 없습니다",
   "services.sshUnavailableHint":
@@ -88,7 +85,6 @@ const koServices: Record<string, string> = {
     "이 이미지에는 /bin/sh가 없어 셸을 시작할 수 없습니다.",
   "services.shellStartNew": "새 셸 시작",
   "services.shellMinimize": "최소화",
-  "services.shellConnect": "셸 시작",
   "services.shellErrorGeneric": "셸을 시작하지 못했습니다.",
   "services.shellErrorUnavailable":
     "이 플랫폼에서는 브라우저 셸이 활성화되어 있지 않습니다. 위의 SSH 명령을 대신 사용하세요.",
@@ -104,14 +100,6 @@ const koServices: Record<string, string> = {
   "services.shellInstanceUnavailable":
     "{instance} 인스턴스를 사용할 수 없습니다.",
   "services.shellInstanceConnected": "이제 {instance}에 연결되었습니다.",
-  "services.actions": "작업",
-  "services.statTotal": "전체 서비스",
-  "services.statRunning": "실행 중",
-  "services.statSuspended": "일시 중지됨",
-  "services.cardTitle": "서비스",
-  "services.colName": "이름",
-  "services.colStatus": "상태",
-  "services.colUrl": "URL",
   "services.colBlueprintName": "Blueprint 이름",
   "services.blueprintNameHelp":
     "Blueprint 매니페스트의 services[].name에 이 변경 불가능한 이름을 사용하세요. 표시 이름과 공개 호스트 이름은 다를 수 있습니다.",
@@ -121,7 +109,6 @@ const koServices: Record<string, string> = {
   "services.colInstances": "인스턴스",
   "services.colRevision": "리비전",
   "services.colCreated": "생성일",
-  "services.colActions": "작업",
   "services.statusRunning": "실행 중",
   "services.statusSuspended": "일시 중지됨",
   "services.statusSleeping": "절전 중",
@@ -155,11 +142,6 @@ const koServices: Record<string, string> = {
   "services.toastRestartSuccess": "{name} 다시 시작 중…",
   "services.toastError":
     "{name} 서비스를 업데이트하지 못했습니다. 다시 시도하세요.",
-  "services.errorTitle": "서비스를 불러오지 못했습니다",
-  "services.errorBody":
-    "bex-api 요청이 실패했습니다. 연결을 확인한 후 다시 시도하세요.",
-  "services.emptyTitle": "아직 서비스 없음",
-  "services.emptyBody": "첫 번째 App을 배포하면 여기에 표시됩니다.",
   "services.headerServiceId": "서비스 ID:",
   "services.headerServicePhase": "서비스",
   "services.headerLatestDeploy": "최근 배포",
@@ -207,7 +189,6 @@ const koServices: Record<string, string> = {
     "이 서비스에 연결할 때 사용하는 비공개 host:port 값입니다.",
   "services.headerInternalAddressesShowMore": "{count}개 더 보기",
   "services.headerInternalAddressesShowLess": "간단히 보기",
-  "services.headerCopied": "클립보드에 복사했습니다",
   "services.headerCopyError": "클립보드에 복사하지 못했습니다",
   "services.navLogs": "로그",
   "services.navMetrics": "메트릭",
@@ -216,14 +197,8 @@ const koServices: Record<string, string> = {
   "services.scalingTitle": "자동 확장",
   "services.autoscaleMinInstances": "최소 인스턴스 수",
   "services.autoscaleMaxInstances": "최대 인스턴스 수",
-  "services.scalingEnabled": "자동 확장 사용",
-  "services.scalingMinInstances": "최소 인스턴스",
-  "services.scalingMaxInstances": "최대 인스턴스",
-  "services.scalingTargetCPU": "목표 CPU %",
-  "services.scalingTargetMemory": "목표 메모리 %",
   "services.scalingValidationMinMax":
     "최소 인스턴스는 최대 인스턴스 이하여야 합니다.",
-  "services.scalingSave": "저장",
   "services.scalingSaved": "자동 확장 설정이 저장되었습니다.",
   "services.scalingDisabled": "자동 확장이 비활성화되었습니다.",
   "services.scalingError": "자동 확장 설정을 업데이트하지 못했습니다.",
@@ -331,29 +306,23 @@ const koServices: Record<string, string> = {
   "services.envForbiddenBody": "이 서비스의 환경 변수를 볼 권한이 없습니다.",
   "services.envErrorTitle": "환경 변수를 불러오지 못했습니다",
   "services.envErrorBody": "문제가 발생했습니다. 다시 시도하세요.",
-  "services.envAdd": "변수 추가",
   "services.envExport": "내보내기",
   "services.envExportSuccess": "{file} 다운로드 완료",
   "services.envExportError":
     "전체 환경을 내보내지 못했습니다. 다운로드된 파일이 없습니다.",
-  "services.envEdit": "편집",
   "services.envDelete": "삭제",
   "services.envValueFor": "{name}의 값",
   "services.envDeleteOne": "{name} 삭제",
-  "services.envSave": "저장",
   "services.envCancel": "취소",
   "services.envKeyPlaceholder": "NAME_OF_VARIABLE",
   "services.envValuePlaceholder": "값",
   "services.envGenerate": "생성",
-  "services.envGeneratePlaceholder": "저장 시 안전하게 생성됩니다",
   "services.envInvalidKey":
     "영문자, 숫자, 점, 대시, 밑줄을 사용해 최대 253자까지 입력하세요. '.' 단독이거나 '..'으로 시작하는 이름은 사용할 수 없습니다.",
   "services.envKeyRule":
     "환경 변수 키는 영문자, 숫자, '_', '-', '.'로만 구성해야 하며 숫자로 시작할 수 없습니다.",
   "services.envKeySingle":
     "키는 밑줄 하나 또는 마침표 하나만으로 구성할 수 없습니다.",
-  "services.envDeleteConfirmTitle": "{key} 제거",
-  "services.envDeleteConfirmBody": "이 변수 없이 서비스가 다시 배포됩니다.",
   "services.envRolloutNote":
     "변경 사항을 적용하기 위해 서비스를 다시 배포하는 중입니다.",
   "services.envSaveSuccess": "{key} 저장됨",
@@ -377,33 +346,22 @@ const koServices: Record<string, string> = {
   "services.secretFilesEmptyBody":
     "비밀 내용을 이 서비스에 마운트하려면 파일을 추가하세요.",
   "services.secretFilesUnavailableTitle": "시크릿 파일을 사용할 수 없습니다",
-  "services.secretFilesUnavailableBody":
-    "이 배포에는 시크릿 저장소가 구성되어 있지 않습니다.",
-  "services.secretFilesForbiddenTitle": "권한 없음",
   "services.secretFilesForbiddenBody":
     "이 서비스의 시크릿 파일을 볼 권한이 없습니다.",
   "services.secretFilesErrorTitle": "시크릿 파일을 불러오지 못했습니다",
   "services.secretFilesErrorBody": "문제가 발생했습니다. 다시 시도하세요.",
   "services.secretFileAdd": "시크릿 파일 추가",
   "services.secretFileNamePlaceholder": "filename.ext",
-  "services.secretFileContentPlaceholder": "파일 내용",
   "services.secretFileInvalidName":
     "영문자, 숫자, 점, 대시, 밑줄을 사용해 최대 253자까지 입력하세요. '.' 또는 '..'은 사용할 수 없습니다.",
   "services.secretFileNameRule":
     "파일 이름은 영문자, 숫자, '_', '-', '.'로만 구성해야 하며 영문자 또는 '.'로 시작해야 합니다.",
-  "services.secretFileDeleteConfirmTitle": "{name} 제거",
-  "services.secretFileDeleteConfirmBody":
-    "이 파일 없이 서비스가 다시 배포됩니다.",
   "services.secretFileSaveSuccess": "{name} 저장됨",
   "services.secretFileSaveError": "{name} 저장 실패",
   "services.secretFileDeleteSuccess": "{name} 제거됨",
   "services.secretFileDeleteError": "{name} 제거 실패",
-  "services.envGroupsTitle": "환경 그룹",
   "services.envGroupsDescription":
     "이 서비스와 다른 서비스에 연결할 수 있는, 재사용 가능한 환경 변수 및 시크릿 파일 묶음입니다.",
-  "services.envGroupsEmptyTitle": "환경 그룹 없음",
-  "services.envGroupsEmptyBody":
-    "서비스 간에 설정을 공유하려면 그룹을 만드세요.",
   "services.envGroupsUnavailableTitle": "환경 그룹을 사용할 수 없습니다",
   "services.envGroupsUnavailableBody":
     "이 배포에는 시크릿 저장소가 구성되어 있지 않습니다.",
@@ -411,10 +369,6 @@ const koServices: Record<string, string> = {
   "services.envGroupsForbiddenBody": "환경 그룹을 볼 권한이 없습니다.",
   "services.envGroupsErrorTitle": "환경 그룹을 불러오지 못했습니다",
   "services.envGroupsErrorBody": "문제가 발생했습니다. 다시 시도하세요.",
-  "services.envGroupCreateSubmit": "만들기",
-  "services.envGroupNamePlaceholder": "group-name",
-  "services.envGroupNameLabel": "그룹 이름",
-  "services.envGroupInvalidName": "그룹 이름을 입력하세요.",
   "services.envGroupLinked": "연결됨",
   "services.envGroupWorkspaceScope": "워크스페이스",
   "services.envGroupOutOfScope":
@@ -453,18 +407,6 @@ const koServices: Record<string, string> = {
     "연결 해제, 다시 빌드 후 다음 실행에 적용",
   "services.unlinkChoiceApply": "연결 해제 후 다음 실행에 적용",
   "services.unlinkChoiceOnly": "연결 해제만 하기",
-  "services.envGroupDelete": "삭제",
-  "services.envGroupDeleteConfirmTitle": "{name} 삭제",
-  "services.envGroupDeleteConfirmBody":
-    "이 그룹은 연결된 모든 서비스에서 제거됩니다. 이 작업은 되돌릴 수 없습니다.",
-  "services.envGroupCreateSuccess": "{name} 생성됨",
-  "services.envGroupCreateError": "{name} 생성 실패",
-  "services.envGroupDeleteSuccess": "그룹을 삭제했습니다",
-  "services.envGroupDeleteError": "그룹을 삭제하지 못했습니다",
-  "services.envGroupLinkSuccess": "그룹을 연결했습니다",
-  "services.envGroupLinkError": "그룹을 연결하지 못했습니다",
-  "services.envGroupUnlinkSuccess": "그룹 연결을 해제했습니다",
-  "services.envGroupUnlinkError": "그룹 연결을 해제하지 못했습니다",
   "services.navSettings": "설정",
   "services.settingsNavigation": "설정 섹션",
   "services.settingsDescription":
@@ -520,14 +462,6 @@ const koServices: Record<string, string> = {
   "services.notificationsOptionNone": "없음",
   "services.notificationsSuccess": "서비스 알림 설정을 업데이트했습니다.",
   "services.notificationsError": "서비스 알림 설정을 업데이트하지 못했습니다.",
-  "services.notifyOnFailLabel": "배포 실패 알림",
-  "services.notifyOnFailHint":
-    "기본값은 각 멤버의 개별 알림 설정을 따르며, 이 서비스에 한해 강제로 켜거나 끌 수 있습니다.",
-  "services.notifyOnFailOptionDefault": "멤버 설정 사용",
-  "services.notifyOnFailOptionNotify": "항상 알림",
-  "services.notifyOnFailOptionIgnore": "알리지 않음",
-  "services.notifyOnFailSuccess": "알림 설정을 업데이트했습니다.",
-  "services.notifyOnFailError": "알림 설정을 업데이트하지 못했습니다.",
   "services.planPickerTitle": "컴퓨팅 플랜",
   "services.computeTitle": "컴퓨팅",
   "services.computeStaticSiteNoPlan":
@@ -741,8 +675,6 @@ const koServices: Record<string, string> = {
     "활성화하면 모든 사용자 지정 도메인과 함께 서비스가 플랫폼 서브도메인에서도 계속 접근할 수 있습니다. 사용자 지정 도메인으로만 제공하려면 비활성화하세요.",
   "services.platformSubdomainEnabled": "사용",
   "services.platformSubdomainDisabled": "사용 안 함",
-  "services.platformSubdomainPending":
-    "서비스가 실행되면 플랫폼 URL이 할당됩니다.",
   "services.platformSubdomainReachable":
     "서비스는 {url}에서 접근할 수 있습니다.",
   "services.platformSubdomainNotReachable":
@@ -905,19 +837,8 @@ const koServices: Record<string, string> = {
   "services.deploySectionDescription":
     "bex가 서비스를 배포하고 실행하는 방식을 구성합니다.",
   "services.buildDeploySourceLabel": "소스",
-  "services.buildDeploySourceHint":
-    "이 서비스를 빌드하는 Git 저장소입니다. 연결된 저장소 중 하나를 선택하거나 저장소 URL을 붙여 넣으세요.",
-  "services.buildDeploySourcePlaceholder": "https://github.com/owner/repo",
-  "services.buildDeploySourceEdit": "소스 편집",
-  "services.buildDeploySourceConfirmTitle":
-    "소스를 전환하시겠습니까? 새 소스: {value}",
   "services.buildDeployBranchLabel": "브랜치",
-  "services.buildDeployBranchHint": "빌드하고 배포할 Git 브랜치입니다.",
-  "services.buildDeployBranchEmpty": "main",
   "services.buildDeployBranchPlaceholder": "main",
-  "services.buildDeployBranchEdit": "브랜치 편집",
-  "services.buildDeployBranchConfirmTitle":
-    '브랜치를 변경하시겠습니까? 새 브랜치: "{value}"',
   "services.buildDeployRootDirLabel": "루트 디렉터리",
   "services.buildDeployRootDirOptional": "선택 사항",
   "services.buildDeployRootDirHint":
@@ -1149,7 +1070,6 @@ const koServices: Record<string, string> = {
   "services.deployHookRegenerateError":
     "Deploy Hook을 재생성하지 못했습니다. 다시 시도하세요.",
   "services.deployHookLoadError": "Deploy Hook URL을 불러오지 못했습니다.",
-  "services.colType": "유형",
   "services.typeWeb": "Web Service",
   "services.typePrivate": "Private Service",
   "services.typeWorker": "Background Worker",
@@ -1300,7 +1220,6 @@ const koServices: Record<string, string> = {
     "{name} 서비스를 일시 중지하는 중 오류가 발생했습니다. 다시 시도하세요.",
   "services.buildAndDeployTitle": "빌드 및 배포",
   "services.deleteSuccess": "{name} 삭제 완료",
-  "services.newServiceButton": "새 서비스",
   "services.createTitle": "새 서비스",
   "services.createWebTitle": "새 Web Service",
   "services.createWebDescription":
@@ -1400,7 +1319,6 @@ const koServices: Record<string, string> = {
   "services.registryCredentialError":
     "레지스트리 자격 증명을 업데이트하지 못했습니다.",
   "services.headerRegistryCredential": "레지스트리 자격 증명:",
-  "services.createSettingsTitle": "설정",
   "services.createFieldName": "이름",
   "services.createFieldNamePlaceholder": "my-service",
   "services.createFieldNameError":
@@ -1437,21 +1355,11 @@ const koServices: Record<string, string> = {
   "services.createFieldAutoDeployHint":
     "이 브랜치에 푸시하면 자동으로 다시 배포합니다.",
   "services.createCancel": "취소",
-  "services.createSubmit": "서비스 배포",
   "services.createSuccess": "{name} 배포 중…",
   "services.createError":
     "{name} 서비스를 생성하지 못했습니다. 다시 시도하세요.",
   "services.scaleSuccess_other": "인스턴스 {count}개로 확장하는 중…",
   "services.scaleError": "인스턴스 수를 업데이트하지 못했습니다.",
-  "services.createTypePickerTitle": "서비스 유형",
-  "services.createTypeWebDesc": "서비스를 공개 URL로 노출합니다",
-  "services.createTypePrivateDesc":
-    "플랫폼 네트워크 내부에서만 접근할 수 있습니다",
-  "services.createTypeWorkerDesc":
-    "포트나 URL 없이 백그라운드 작업을 처리합니다",
-  "services.createTypeCronDesc": "반복 일정에 따라 명령을 실행합니다",
-  "services.createTypeStaticDesc":
-    "정적 사이트를 빌드하여 오브젝트 스토리지에서 제공합니다",
   "services.createFieldSchedule": "일정",
   "services.createFieldSchedulePlaceholder": "*/5 * * * *",
   "services.createFieldScheduleError":
@@ -1463,8 +1371,6 @@ const koServices: Record<string, string> = {
   "services.createFieldPublishPathPlaceholder": "예: dist",
   "services.createFieldPublishPathHint":
     "빌드된 사이트가 있는 폴더로, 루트 디렉터리 기준 경로입니다(예: dist, 루트 디렉터리 자체는 .).",
-  "services.createFieldPublishPathRequired":
-    "필수 항목입니다. 사이트 루트로 제공할 빌드 결과물 디렉터리를 루트 디렉터리 기준 경로로 입력하세요(예: dist, build, public, 또는 루트 디렉터리 자체를 뜻하는 . — 루트 디렉터리가 비어 있으면 저장소 루트).",
   "services.createNoPublicUrlNote": "이 서비스 유형에는 공개 URL이 없습니다.",
   "services.createFieldEnvVarsTitle": "환경 변수",
   "services.createFieldEnvVarsAdd": "변수 추가",
@@ -1484,13 +1390,6 @@ const koServices: Record<string, string> = {
   "services.createFieldSecretFilesNamePlaceholder": "credentials.json",
   "services.createFieldSecretFilesContentPlaceholder":
     "시크릿 내용을 붙여넣으세요",
-  "services.createFieldEnvironmentTitle": "프로젝트 및 환경",
-  "services.createFieldProject": "프로젝트",
-  "services.createFieldProjectNone": "프로젝트 없음",
-  "services.createFieldEnvironment": "환경",
-  "services.createFieldEnvironmentNone": "환경 없음",
-  "services.createFieldEnvironmentHint":
-    "환경을 선택하면 해당 환경의 상위 프로젝트에도 서비스가 추가됩니다.",
   "services.navEvents": "이벤트",
   "services.navDeploys": "배포",
   "services.navRuns": "실행",
@@ -1552,7 +1451,6 @@ const koServices: Record<string, string> = {
   "services.diskSizeChip": "{size} GB",
   "services.diskAddSuccess":
     "디스크를 연결했습니다. 서비스를 다시 배포하는 중입니다.",
-  "services.diskGrowLabel": "크기 늘리기(GB)",
   "services.diskGrowAction": "크기 늘리기",
   "services.diskGrowHint":
     "크기를 늘려도 다운타임이 발생하지 않으며, 추가된 스토리지는 몇 초 안에 사용할 수 있습니다. 디스크는 절대 줄일 수 없습니다.",
@@ -1603,7 +1501,6 @@ const koServices: Record<string, string> = {
   "services.diskRestoreConfirm": "디스크 복원",
   "services.diskUnsupportedType":
     "영구 디스크는 마운트할 장기 실행 인스턴스가 필요하므로 Web Service, Private Service, Background Worker에서 사용할 수 있습니다.",
-  "services.diskSudoPrompt": "계속하려면 다음을 입력하세요: {phrase}",
   "services.diskConfigTitle": "디스크 구성",
   "services.diskConfigDescription":
     "이 디스크의 마운트 경로와 크기를 구성합니다.",
@@ -1929,15 +1826,10 @@ const koServices: Record<string, string> = {
   "services.cancelDeployError": "배포를 취소하지 못했습니다.",
   "services.rollbackSuccess": "롤백을 시작했습니다.",
   "services.rollbackError": "롤백하지 못했습니다.",
-  "services.eventsStatusLive": "라이브",
-  "services.eventsStatusInProgress": "진행 중",
-  "services.eventsStatusFailed": "실패",
-  "services.eventsStatusCanceled": "취소됨",
   "services.eventsPreDeployRunning": "사전 배포 명령 실행 중",
   "services.eventsPreDeploySucceeded": "사전 배포 명령 성공",
   "services.eventsPreDeployCanceled": "사전 배포 명령 취소됨",
   "services.eventsPreDeployFailed": "사전 배포 명령 실패",
-  "services.eventsRolledBackFrom": "{target}에서 롤백됨",
   "services.capLimitTitle": "서비스 한도에 도달했습니다",
   "services.capLimitUpgrade": "요금제 업그레이드",
   "services.freeInstanceHoursExhausted":

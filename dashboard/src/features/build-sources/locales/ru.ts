@@ -154,23 +154,12 @@ const ruBuildSources: Record<string, string> = {
   "buildSources.servicesTabTitle": "Связанные сервисы",
   "buildSources.servicesTabDescription":
     "Сервисы, привязанные к этому источнику сборки, развёртывают артефакты его сборок.",
-  "buildSources.linkExistingService": "Привязать существующий сервис",
   "buildSources.servicesEmptyTitle": "Нет связанных сервисов",
   "buildSources.servicesEmptyDescription":
     "Привяжите существующие Web Service, Private Service, Background Worker или Cron Job, чтобы использовать общие сборки.",
   "buildSources.autoDeployOn": "Авторазвёртывание вкл.",
   "buildSources.autoDeployOff": "Авторазвёртывание выкл.",
   "buildSources.changeOrUnlinkSource": "Изменить источник",
-  "buildSources.linkDialogTitle": "Привязать существующий сервис",
-  "buildSources.linkDialogDescription":
-    "Привяжите существующий сервис рабочего пространства к «{name}». Привязка сохраняет источник без запуска развёртывания.",
-  "buildSources.linkDialogNoEligible":
-    "Все подходящие сервисы в этом рабочем пространстве уже привязаны или ещё не созданы.",
-  "buildSources.linkDialogServiceLabel": "Сервис",
-  "buildSources.linkDialogServicePlaceholder": "Выберите сервис…",
-  "buildSources.linkDialogStartCommandHint":
-    "Обязательно для источников с нативной средой выполнения, чтобы сервис знал, как запускаться.",
-  "buildSources.linkDialogSubmit": "Привязать сервис",
   "buildSources.envImageUnsupportedTitle":
     "Окружение сборки недоступно для источников из Docker-образа",
   "buildSources.envImageUnsupportedBody":

@@ -80,9 +80,6 @@ const esTeam: Record<string, string> = {
   "team.identityUnresolved": "Sin resolver",
   "team.identityUnresolvedTooltip":
     "No se pudo consultar la cuenta de este miembro. Sigue ocupando un puesto hasta que un administrador lo quite.",
-  "team.inviteAcceptedAlready": "Esa invitación ya se usó",
-  "team.inviteAcceptExpired": "Esa invitación ha caducado: pide una nueva",
-  "team.inviteAcceptError": "No se pudo aceptar esa invitación",
   "team.errorTitle": "No se pudo cargar el equipo",
   "team.errorBody":
     "Algo salió mal al cargar los miembros de este espacio de trabajo. Inténtalo de nuevo.",

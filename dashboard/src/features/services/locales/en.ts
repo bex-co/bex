@@ -1,10 +1,6 @@
 import type { TranslationEntry } from "@/i18n";
 
 const enServices: Record<string, TranslationEntry> = {
-  "services.protectedConfirmationTitle": {
-    message: "Protected environment confirmation",
-    description: "Title of a protected-service destructive-action retry dialog",
-  },
   "services.protectedConfirmationBody": {
     message:
       '"{name}" belongs to a protected environment. Enter the exact sudo command returned by bex-api to continue.',
@@ -64,10 +60,6 @@ const enServices: Record<string, TranslationEntry> = {
     message: "Copy internal address",
     description: "Copy service internal address button",
   },
-  "services.internalCopied": {
-    message: "Internal address copied",
-    description: "Successful internal address copy",
-  },
   "services.internalCopyError": {
     message: "Couldn't copy internal address",
     description: "Failed internal address copy",
@@ -75,10 +67,6 @@ const enServices: Record<string, TranslationEntry> = {
   "services.sshCopy": {
     message: "Copy SSH command",
     description: "Copy service SSH command button",
-  },
-  "services.sshCopied": {
-    message: "SSH command copied",
-    description: "Successful SSH command copy",
   },
   "services.sshCopyError": {
     message: "Couldn't copy SSH command",
@@ -323,10 +311,6 @@ const enServices: Record<string, TranslationEntry> = {
     description:
       "Button that takes a maximized web shell terminal back into the page, beside its Maximize (Render's word)",
   },
-  "services.shellConnect": {
-    message: "Start shell",
-    description: "Button that opens a web shell session",
-  },
   "services.shellErrorGeneric": {
     message: "The shell couldn't start.",
     description:
@@ -385,39 +369,6 @@ const enServices: Record<string, TranslationEntry> = {
     description:
       "Toast text under shellInstanceUnavailable: the instance the Shell went to instead (Render's words)",
   },
-  "services.actions": {
-    message: "Actions",
-    description: "Accessible heading for service configuration row actions",
-  },
-  "services.statTotal": {
-    message: "Total services",
-    description: "Services page stat card label",
-  },
-  "services.statRunning": {
-    message: "Running",
-    description: "Services page stat card label",
-  },
-  "services.statSuspended": {
-    message: "Suspended",
-    description: "Services page stat card label",
-  },
-  "services.cardTitle": {
-    message: "Services",
-    description:
-      "Services table card title, also used as the metrics page back-link",
-  },
-  "services.colName": {
-    message: "Name",
-    description: "Services table column header",
-  },
-  "services.colStatus": {
-    message: "Status",
-    description: "Services table column header",
-  },
-  "services.colUrl": {
-    message: "URL",
-    description: "Services table column header",
-  },
   "services.colBlueprintName": {
     message: "Blueprint name",
     description: "Immutable service name used to match Blueprint resources.",
@@ -453,10 +404,6 @@ const enServices: Record<string, TranslationEntry> = {
   "services.colCreated": {
     message: "Created",
     description: "Services table column header (relative age from createdAt)",
-  },
-  "services.colActions": {
-    message: "Actions",
-    description: "Services table actions column header (screen-reader only)",
   },
   "services.statusRunning": {
     message: "Running",
@@ -574,22 +521,6 @@ const enServices: Record<string, TranslationEntry> = {
   "services.toastError": {
     message: "Could not update {name}. Please try again.",
     description: "Toast shown when a lifecycle action fails",
-  },
-  "services.errorTitle": {
-    message: "Couldn't load services",
-    description: "Services list error card title",
-  },
-  "services.errorBody": {
-    message: "The request to bex-api failed. Check your connection and retry.",
-    description: "Services list error card body",
-  },
-  "services.emptyTitle": {
-    message: "No services yet",
-    description: "Services list empty state title",
-  },
-  "services.emptyBody": {
-    message: "Deploy your first App and it'll show up here.",
-    description: "Services list empty state body",
   },
   "services.headerServiceId": {
     message: "Service ID:",
@@ -785,10 +716,6 @@ const enServices: Record<string, TranslationEntry> = {
     description:
       "At the end of the header's opened internal-address list of more than 12, as Render's: hides all but the first 12 again (w4/835)",
   },
-  "services.headerCopied": {
-    message: "Copied to clipboard",
-    description: "Toast after copying a value from the service-detail header",
-  },
   "services.headerCopyError": {
     message: "Couldn't copy to clipboard",
     description: "Toast when a service-detail header copy fails",
@@ -825,33 +752,9 @@ const enServices: Record<string, TranslationEntry> = {
     description:
       "Accessible name of the maximum-instances number input beside the autoscaling range slider",
   },
-  "services.scalingEnabled": {
-    message: "Enable autoscaling",
-    description: "Autoscaling enable/disable toggle label",
-  },
-  "services.scalingMinInstances": {
-    message: "Min instances",
-    description: "Autoscaling min instances input label",
-  },
-  "services.scalingMaxInstances": {
-    message: "Max instances",
-    description: "Autoscaling max instances input label",
-  },
-  "services.scalingTargetCPU": {
-    message: "Target CPU %",
-    description: "Autoscaling target CPU utilization input label",
-  },
-  "services.scalingTargetMemory": {
-    message: "Target memory %",
-    description: "Autoscaling target memory utilization input label",
-  },
   "services.scalingValidationMinMax": {
     message: "Min instances must be ≤ max instances.",
     description: "Autoscaling form validation when min exceeds max",
-  },
-  "services.scalingSave": {
-    message: "Save",
-    description: "Autoscaling form save button",
   },
   "services.scalingSaved": {
     message: "Autoscaling settings saved.",
@@ -1228,10 +1131,6 @@ const enServices: Record<string, TranslationEntry> = {
     message: "Something went wrong. Please try again.",
     description: "Environment tab generic error body",
   },
-  "services.envAdd": {
-    message: "Add variable",
-    description: "Environment tab button to open the add-variable form",
-  },
   "services.envExport": {
     message: "Export",
     description:
@@ -1248,10 +1147,6 @@ const enServices: Record<string, TranslationEntry> = {
     description:
       "Fail-closed toast when any environment value cannot be revealed",
   },
-  "services.envEdit": {
-    message: "Edit",
-    description: "Environment row button to edit a variable's value",
-  },
   "services.envDelete": {
     message: "Delete",
     description: "Environment row button to remove a variable",
@@ -1265,10 +1160,6 @@ const enServices: Record<string, TranslationEntry> = {
     message: "Delete {name}",
     description:
       "Accessible name for a Delete button once its Key is set (m101/t013)",
-  },
-  "services.envSave": {
-    message: "Save",
-    description: "Environment add/edit form save button",
   },
   "services.envCancel": {
     message: "Cancel",
@@ -1286,11 +1177,6 @@ const enServices: Record<string, TranslationEntry> = {
     message: "Generate",
     description: "Generate a cryptographically random environment value",
   },
-  "services.envGeneratePlaceholder": {
-    message: "Generated securely when saved",
-    description:
-      "Environment value placeholder while server generation is selected",
-  },
   "services.envInvalidKey": {
     message:
       "Use up to 253 letters, digits, dots, dashes and underscores; not '.' or starting with '..'.",
@@ -1307,14 +1193,6 @@ const enServices: Record<string, TranslationEntry> = {
     message: "Key must not be a single underscore or single period.",
     description:
       "Environment add-variable validation message: a key that is a lone _ or . (Render's rule, w4/m739)",
-  },
-  "services.envDeleteConfirmTitle": {
-    message: "Remove {key}?",
-    description: "Environment delete-confirmation dialog title",
-  },
-  "services.envDeleteConfirmBody": {
-    message: "The service will redeploy without this variable.",
-    description: "Environment delete-confirmation dialog body",
   },
   "services.envRolloutNote": {
     message: "The service is redeploying to apply the change.",
@@ -1391,14 +1269,6 @@ const enServices: Record<string, TranslationEntry> = {
     description:
       "Secret-files state when the secret store is unconfigured (503)",
   },
-  "services.secretFilesUnavailableBody": {
-    message: "The secret store isn't configured for this deployment.",
-    description: "Secret-files unavailable-state body",
-  },
-  "services.secretFilesForbiddenTitle": {
-    message: "Not authorized",
-    description: "Secret-files state when the caller lacks permission (403)",
-  },
   "services.secretFilesForbiddenBody": {
     message: "You don't have permission to view this service's secret files.",
     description: "Secret-files forbidden-state body",
@@ -1419,10 +1289,6 @@ const enServices: Record<string, TranslationEntry> = {
     message: "filename.ext",
     description: "Secret-files add-file name input placeholder",
   },
-  "services.secretFileContentPlaceholder": {
-    message: "file contents",
-    description: "Secret-files content input placeholder",
-  },
   "services.secretFileInvalidName": {
     message:
       "Use up to 253 letters, digits, dots, dashes and underscores; not '.' or '..'.",
@@ -1433,14 +1299,6 @@ const enServices: Record<string, TranslationEntry> = {
       "File names must consist of alphabetic characters, digits, '_', '-', or '.', and must start with a letter or '.'.",
     description:
       "Secret-file name rule (starts with a letter or .), in Render's words: the validation message, and the neutral hint under a new row before the user types (w4/m739)",
-  },
-  "services.secretFileDeleteConfirmTitle": {
-    message: "Remove {name}?",
-    description: "Secret-file delete-confirmation dialog title",
-  },
-  "services.secretFileDeleteConfirmBody": {
-    message: "The service will redeploy without this file.",
-    description: "Secret-file delete-confirmation dialog body",
   },
   "services.secretFileSaveSuccess": {
     message: "Saved {name}",
@@ -1458,22 +1316,10 @@ const enServices: Record<string, TranslationEntry> = {
     message: "Couldn't remove {name}",
     description: "Toast on a failed secret-file delete",
   },
-  "services.envGroupsTitle": {
-    message: "Environment Groups",
-    description: "Environment tab env-groups section title",
-  },
   "services.envGroupsDescription": {
     message:
       "Reusable bundles of environment variables and secret files you can link to this and other services.",
     description: "Environment tab env-groups section description",
-  },
-  "services.envGroupsEmptyTitle": {
-    message: "No environment groups",
-    description: "Env-groups empty-state title",
-  },
-  "services.envGroupsEmptyBody": {
-    message: "Create a group to share config across services.",
-    description: "Env-groups empty-state body",
   },
   "services.envGroupsUnavailableTitle": {
     message: "Environment groups unavailable",
@@ -1498,23 +1344,6 @@ const enServices: Record<string, TranslationEntry> = {
   "services.envGroupsErrorBody": {
     message: "Something went wrong. Please try again.",
     description: "Env-groups generic error body",
-  },
-  "services.envGroupCreateSubmit": {
-    message: "Create",
-    description: "Env-groups create-group form submit button",
-  },
-  "services.envGroupNamePlaceholder": {
-    message: "group-name",
-    description: "Env-groups create-group name input placeholder",
-  },
-  "services.envGroupNameLabel": {
-    message: "Group name",
-    description: "Env-groups create-group name input accessible label",
-  },
-  "services.envGroupInvalidName": {
-    message: "Enter a group name.",
-    description:
-      "Env-groups create-group validation message for an invalid name",
   },
   "services.envGroupLinked": {
     message: "Linked",
@@ -1665,51 +1494,6 @@ const enServices: Record<string, TranslationEntry> = {
     message: "Unlink only",
     description:
       "Unlink dialog choice, Render's: links (or unlinks) the group with no deploy; the service takes it at its next deploy (w4/m740)",
-  },
-  "services.envGroupDelete": {
-    message: "Delete",
-    description: "Env-groups action: delete the group",
-  },
-  "services.envGroupDeleteConfirmTitle": {
-    message: "Delete {name}?",
-    description: "Env-group delete-confirmation dialog title",
-  },
-  "services.envGroupDeleteConfirmBody": {
-    message:
-      "The group is removed from every service it's linked to. This can't be undone.",
-    description: "Env-group delete-confirmation dialog body",
-  },
-  "services.envGroupCreateSuccess": {
-    message: "Created {name}",
-    description: "Toast on a successful env-group create",
-  },
-  "services.envGroupCreateError": {
-    message: "Couldn't create {name}",
-    description: "Toast on a failed env-group create",
-  },
-  "services.envGroupDeleteSuccess": {
-    message: "Group deleted",
-    description: "Toast on a successful env-group delete",
-  },
-  "services.envGroupDeleteError": {
-    message: "Couldn't delete the group",
-    description: "Toast on a failed env-group delete",
-  },
-  "services.envGroupLinkSuccess": {
-    message: "Group linked",
-    description: "Toast on a successful env-group link",
-  },
-  "services.envGroupLinkError": {
-    message: "Couldn't link the group",
-    description: "Toast on a failed env-group link",
-  },
-  "services.envGroupUnlinkSuccess": {
-    message: "Group unlinked",
-    description: "Toast on a successful env-group unlink",
-  },
-  "services.envGroupUnlinkError": {
-    message: "Couldn't unlink the group",
-    description: "Toast on a failed env-group unlink",
   },
   "services.navSettings": {
     message: "Settings",
@@ -1908,35 +1692,6 @@ const enServices: Record<string, TranslationEntry> = {
   "services.notificationsError": {
     message: "Couldn't update the service notification setting.",
     description: "Toast after notification policy update fails",
-  },
-  "services.notifyOnFailLabel": {
-    message: "Deploy Failure Notifications",
-    description: "Settings tab: notifyOnFail row label",
-  },
-  "services.notifyOnFailHint": {
-    message:
-      "Default defers to each member's own notification preference; you can force it on or off for just this service.",
-    description: "Settings tab: notifyOnFail row hint text",
-  },
-  "services.notifyOnFailOptionDefault": {
-    message: "Use member preference",
-    description: "notifyOnFail select option: default",
-  },
-  "services.notifyOnFailOptionNotify": {
-    message: "Always notify",
-    description: "notifyOnFail select option: notify",
-  },
-  "services.notifyOnFailOptionIgnore": {
-    message: "Never notify",
-    description: "notifyOnFail select option: ignore",
-  },
-  "services.notifyOnFailSuccess": {
-    message: "Notification setting updated.",
-    description: "Toast after setNotifyOnFail succeeds",
-  },
-  "services.notifyOnFailError": {
-    message: "Couldn't update the notification setting.",
-    description: "Toast after setNotifyOnFail fails",
   },
   "services.planPickerTitle": {
     message: "Compute plan",
@@ -2734,10 +2489,6 @@ const enServices: Record<string, TranslationEntry> = {
     description:
       "Platform-subdomain toggle label when the subdomain is disabled",
   },
-  "services.platformSubdomainPending": {
-    message: "The platform URL is assigned once the service is running.",
-    description: "Platform-subdomain state when the service has no URL yet",
-  },
   "services.platformSubdomainReachable": {
     message: "Your service is reachable at {url}.",
     description:
@@ -3258,47 +3009,13 @@ const enServices: Record<string, TranslationEntry> = {
     message: "Source",
     description: "Build & Deploy: repo field label",
   },
-  "services.buildDeploySourceHint": {
-    message:
-      "The Git repository this service builds from. Pick one of your connected repositories or paste a repository URL.",
-    description: "Build & Deploy: Source (repo) field help text (w5/m54)",
-  },
-  "services.buildDeploySourcePlaceholder": {
-    message: "https://github.com/owner/repo",
-    description: "Build & Deploy: Source combobox input placeholder",
-  },
-  "services.buildDeploySourceEdit": {
-    message: "Edit Source",
-    description: "Accessible label for the Source edit-pencil button",
-  },
-  "services.buildDeploySourceConfirmTitle": {
-    message: "Switch source to {value}?",
-    description: "Build & Deploy: Source-change confirm dialog title",
-  },
   "services.buildDeployBranchLabel": {
     message: "Branch",
     description: "Build & Deploy: branch field label",
   },
-  "services.buildDeployBranchHint": {
-    message: "The Git branch to build and deploy.",
-    description: "Build & Deploy: branch field hint (Render's copy)",
-  },
-  "services.buildDeployBranchEmpty": {
-    message: "main",
-    description:
-      "Build & Deploy: branch value shown when unset (the backend default)",
-  },
   "services.buildDeployBranchPlaceholder": {
     message: "main",
     description: "Build & Deploy: branch input placeholder",
-  },
-  "services.buildDeployBranchEdit": {
-    message: "Edit branch",
-    description: "Build & Deploy: branch edit-button aria label",
-  },
-  "services.buildDeployBranchConfirmTitle": {
-    message: 'Change branch to "{value}"?',
-    description: "Build & Deploy: branch confirm-dialog title",
   },
   "services.buildDeployRootDirLabel": {
     message: "Root Directory",
@@ -4044,10 +3761,6 @@ const enServices: Record<string, TranslationEntry> = {
     message: "Couldn't load the Deploy Hook URL.",
     description: "Deploy Hook section query error",
   },
-  "services.colType": {
-    message: "Type",
-    description: "Services table column header (service type)",
-  },
   "services.typeWeb": {
     message: "Web Service",
     description: "Service-type badge: an HTTP service exposed at a URL",
@@ -4615,11 +4328,6 @@ const enServices: Record<string, TranslationEntry> = {
     message: "Deleted {name}",
     description: "Toast on a successful service delete",
   },
-  "services.newServiceButton": {
-    message: "New Service",
-    description:
-      "Button on the services list page that opens the create wizard",
-  },
   "services.createTitle": {
     message: "New Service",
     description: "Create-wizard page title",
@@ -4987,10 +4695,6 @@ const enServices: Record<string, TranslationEntry> = {
     message: "Registry credential:",
     description: "Service detail header label for a bound registry credential",
   },
-  "services.createSettingsTitle": {
-    message: "Settings",
-    description: "Create-wizard settings section heading",
-  },
   "services.createFieldName": {
     message: "Name",
     description: "Create-wizard name input label",
@@ -5126,10 +4830,6 @@ const enServices: Record<string, TranslationEntry> = {
     message: "Cancel",
     description: "Create-wizard cancel button",
   },
-  "services.createSubmit": {
-    message: "Deploy Service",
-    description: "Create-wizard submit button",
-  },
   "services.createSuccess": {
     message: "Deploying {name}…",
     description: "Toast shown after createService succeeds",
@@ -5151,31 +4851,6 @@ const enServices: Record<string, TranslationEntry> = {
   "services.scaleError": {
     message: "Failed to update instance count.",
     description: "Toast shown after scaleService fails",
-  },
-  "services.createTypePickerTitle": {
-    message: "Service Type",
-    description: "Label above the service type picker in the create wizard",
-  },
-  "services.createTypeWebDesc": {
-    message: "Expose your service on a public URL",
-    description:
-      "Description shown under the Web Service type card in the create wizard",
-  },
-  "services.createTypePrivateDesc": {
-    message: "Accessible only within the platform network",
-    description: "Description shown under the Private Service type card",
-  },
-  "services.createTypeWorkerDesc": {
-    message: "Run background processing with no port or URL",
-    description: "Description shown under the Background Worker type card",
-  },
-  "services.createTypeCronDesc": {
-    message: "Run a command on a recurring schedule",
-    description: "Description shown under the Cron Job type card",
-  },
-  "services.createTypeStaticDesc": {
-    message: "Build and serve a static site from object storage",
-    description: "Description shown under the Static Site type card",
   },
   "services.createFieldSchedule": {
     message: "Schedule",
@@ -5213,12 +4888,6 @@ const enServices: Record<string, TranslationEntry> = {
     message:
       "The folder with your built site, relative to the Root Directory (e.g. dist, or . for the Root Directory itself).",
     description: "Hint text under the publish directory field",
-  },
-  "services.createFieldPublishPathRequired": {
-    message:
-      "Required. Enter the built output directory to serve as the site root, relative to the Root Directory (e.g. dist, build, public, or . for the Root Directory itself — the repository root when Root Directory is blank).",
-    description:
-      "Hint under the publish directory field while it is blank: the field is required, the placeholder is only an example",
   },
   "services.createNoPublicUrlNote": {
     message: "This service type has no public URL.",
@@ -5299,31 +4968,6 @@ const enServices: Record<string, TranslationEntry> = {
   "services.createFieldSecretFilesContentPlaceholder": {
     message: "Paste secret contents",
     description: "Placeholder for secret file contents",
-  },
-  "services.createFieldEnvironmentTitle": {
-    message: "Project and Environment",
-    description: "Create wizard grouping section title",
-  },
-  "services.createFieldProject": {
-    message: "Project",
-    description: "Accessible label for the create project picker",
-  },
-  "services.createFieldProjectNone": {
-    message: "No project",
-    description: "Unassigned option in the project picker",
-  },
-  "services.createFieldEnvironment": {
-    message: "Environment",
-    description: "Accessible label for the create environment picker",
-  },
-  "services.createFieldEnvironmentNone": {
-    message: "No environment",
-    description: "Unassigned option in the environment picker",
-  },
-  "services.createFieldEnvironmentHint": {
-    message:
-      "Selecting an environment also adds the service to its parent project.",
-    description: "Hint for create-time environment assignment",
   },
   "services.navEvents": {
     message: "Events",
@@ -5515,10 +5159,6 @@ const enServices: Record<string, TranslationEntry> = {
     message: "Disk attached. The service is redeploying.",
     description: "Toast after a disk is attached",
   },
-  "services.diskGrowLabel": {
-    message: "Increase size (GB)",
-    description: "Grow control label on an attached disk",
-  },
   "services.diskGrowAction": {
     message: "Increase size",
     description: "Grow button",
@@ -5676,11 +5316,6 @@ const enServices: Record<string, TranslationEntry> = {
       "Persistent disks need a long-running instance to mount on, so they are available on web services, private services and background workers.",
     description:
       "Empty-state body on the Disk tab for a service type that cannot have a disk.",
-  },
-  "services.diskSudoPrompt": {
-    message: "To continue, type {phrase}",
-    description:
-      "Label above the typed-confirmation input for an irreversible disk action.",
   },
   "services.diskConfigTitle": {
     message: "Disk Configuration",
@@ -6893,22 +6528,6 @@ const enServices: Record<string, TranslationEntry> = {
     message: "Couldn't roll back.",
     description: "Toast after rollbackService fails",
   },
-  "services.eventsStatusLive": {
-    message: "Live",
-    description: "Deploy status: live",
-  },
-  "services.eventsStatusInProgress": {
-    message: "In Progress",
-    description: "Deploy status: update_in_progress",
-  },
-  "services.eventsStatusFailed": {
-    message: "Failed",
-    description: "Deploy status: update_failed",
-  },
-  "services.eventsStatusCanceled": {
-    message: "Canceled",
-    description: "Deploy status: canceled",
-  },
   "services.eventsPreDeployRunning": {
     message: "Pre-deploy command running",
     description: "Deploy row: the pre-deploy step is in progress",
@@ -6926,10 +6545,6 @@ const enServices: Record<string, TranslationEntry> = {
     message: "Pre-deploy command failed",
     description:
       "Deploy row: the pre-deploy step failed (distinct from a health-check failure)",
-  },
-  "services.eventsRolledBackFrom": {
-    message: "Rolled back from {target}",
-    description: "Deploy row: provenance note when trigger=rollback",
   },
   "services.capLimitTitle": {
     message: "Service limit reached",

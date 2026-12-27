@@ -139,23 +139,12 @@ const koBuildSources: Record<string, string> = {
   "buildSources.servicesTabTitle": "연결된 서비스",
   "buildSources.servicesTabDescription":
     "이 빌드 소스에 연결된 서비스는 해당 빌드에서 생성된 아티팩트를 배포합니다.",
-  "buildSources.linkExistingService": "기존 서비스 연결",
   "buildSources.servicesEmptyTitle": "연결된 서비스 없음",
   "buildSources.servicesEmptyDescription":
     "기존 Web Service, Private Service, Background Worker 또는 Cron Job을 연결해 이 소스의 빌드를 공유하세요.",
   "buildSources.autoDeployOn": "자동 배포 켜짐",
   "buildSources.autoDeployOff": "자동 배포 꺼짐",
   "buildSources.changeOrUnlinkSource": "소스 변경",
-  "buildSources.linkDialogTitle": "기존 서비스 연결",
-  "buildSources.linkDialogDescription":
-    '워크스페이스의 기존 서비스를 "{name}"에 연결합니다. 연결은 배포를 트리거하지 않고 저장됩니다.',
-  "buildSources.linkDialogNoEligible":
-    "이 워크스페이스에서 연결 가능한 서비스가 모두 이미 연결되었거나 아직 없습니다.",
-  "buildSources.linkDialogServiceLabel": "서비스",
-  "buildSources.linkDialogServicePlaceholder": "서비스 선택…",
-  "buildSources.linkDialogStartCommandHint":
-    "네이티브 런타임 빌드 소스에서는 서비스 시작 명령어가 필수입니다.",
-  "buildSources.linkDialogSubmit": "서비스 연결",
   "buildSources.envImageUnsupportedTitle":
     "Docker 이미지 소스에서는 빌드 시점 환경을 사용할 수 없습니다",
   "buildSources.envImageUnsupportedBody":

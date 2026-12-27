@@ -13,8 +13,6 @@ const jaSandboxGroups: Record<string, string> = {
   "sandboxGroups.errorNameTaken": "この名前はすでに使用されています",
   "sandboxGroups.errorNameInvalid":
     "グループ名は 1 〜 {max} 文字で、先頭と末尾に空白を含めず、制御文字も使用できません。",
-  "sandboxGroups.errorLimitReached_other":
-    "このワークスペースはサンドボックスグループの上限である {count} 個にすでに達しています。",
   "sandboxGroups.errorLimitReachedGeneric":
     "このワークスペースはサンドボックスグループの上限に達しています。",
   "sandboxGroups.errorLimitTitle": "サンドボックスグループの上限に達しました",
@@ -24,9 +22,6 @@ const jaSandboxGroups: Record<string, string> = {
   "sandboxGroups.addPaymentMethodAction": "支払い方法を追加",
   "sandboxGroups.previewBadge": "プレビュー",
   "sandboxGroups.createdTitle": "サンドボックスグループを作成しました",
-  "sandboxGroups.createdDescription":
-    "{name} の準備ができました。このグループにサンドボックスを作成するときは、その ID を sandboxGroupId として渡してください。",
-  "sandboxGroups.createdDone": "完了",
   "sandboxGroups.fieldId": "ID",
   "sandboxGroups.fieldDefault": "デフォルトグループ",
   "sandboxGroups.defaultYes": "はい",
@@ -36,16 +31,12 @@ const jaSandboxGroups: Record<string, string> = {
   "sandboxGroups.copied": "サンドボックスグループ ID をコピーしました",
   "sandboxGroups.copyError":
     "サンドボックスグループ ID をコピーできませんでした",
-  "sandboxGroups.environmentLoading": "環境を読み込み中",
-  "sandboxGroups.environmentsError":
-    "環境を読み込めませんでした。環境を指定せずにグループを作成することはできます。",
   "sandboxGroups.errorEnvironmentGone":
     "その環境はもう存在しません。別の環境を選ぶか、環境なしを選んでください。",
   "sandboxGroups.pageTitle": "サンドボックスグループ",
   "sandboxGroups.pageDescription":
     "各グループのサンドボックス同時実行上限とアウトバウンド認証情報を管理します。",
   "sandboxGroups.resourceType": "サンドボックスグループ",
-  "sandboxGroups.backToList": "サンドボックスグループ一覧に戻る",
   "sandboxGroups.defaultBadge": "デフォルト",
   "sandboxGroups.statusReady": "準備完了",
   "sandboxGroups.listLoadError":
@@ -54,8 +45,6 @@ const jaSandboxGroups: Record<string, string> = {
   "sandboxGroups.listEmptyDescription":
     "サンドボックスグループを作成して同時実行上限やアウトバウンド認証情報を設定します。",
   "sandboxGroups.manageCredentialsButton": "認証情報",
-  "sandboxGroups.detailLoadError":
-    "このサンドボックスグループを読み込めませんでした。もう一度お試しください。",
   "sandboxGroups.credColActions": "操作",
   "sandboxGroups.credPageDescription":
     "シークレットを安全に保ちます。認証情報ブローカーは、このグループのすべてのサンドボックスから送信される一致するリクエストに認証情報を追加するため、サンドボックスのコードがそれを目にすることはありません。",

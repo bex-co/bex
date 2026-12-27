@@ -1,5 +1,4 @@
 const esWorkspaces: Record<string, string> = {
-  "workspaces.idCopied": "ID del workspace copiado",
   "workspaces.idCopyFailed": "No se pudo copiar el ID del workspace",
   "workspaces.switcherEmpty": "Selecciona un espacio de trabajo",
   "workspaces.switcherLabel": "Espacios de trabajo",
@@ -174,10 +173,6 @@ const esWorkspaces: Record<string, string> = {
     "Solo los administradores del espacio de trabajo pueden cambiar este ajuste.",
   "workspaces.twoFactorProPlanOnly":
     "Exigir la autenticación de dos factores requiere el plan Pro o superior. Un espacio de trabajo que ya la exige la mantiene hasta que un administrador la desactive.",
-  "workspaces.twoFactorErrorTitle":
-    "No se pudo cambiar el ajuste de dos factores",
-  "workspaces.twoFactorError":
-    "No se pudo cambiar el ajuste de dos factores. Inténtalo de nuevo.",
   "workspaces.twoFactorUnenforceError":
     "Lo sentimos. No pudimos quitar la autenticación de dos factores obligatoria en este equipo. ¿Intentar de nuevo?",
   "workspaces.twoFactorErrorUnavailable":
@@ -188,10 +183,6 @@ const esWorkspaces: Record<string, string> = {
   "workspaces.googleLoginSwitchLabel": "Exigir inicio de sesión con Google",
   "workspaces.googleLoginProPlanOnly":
     "Exigir el inicio de sesión con Google requiere el plan Pro o superior. Un espacio de trabajo que ya lo exige lo mantiene hasta que un administrador lo desactive.",
-  "workspaces.googleLoginErrorTitle":
-    "No se pudo cambiar el ajuste de inicio de sesión con Google",
-  "workspaces.googleLoginError":
-    "No se pudo cambiar el ajuste de inicio de sesión con Google. Inténtalo de nuevo.",
   "workspaces.googleLoginUnenforceError":
     "No se pudo dejar de exigir el inicio de sesión con Google. Inténtalo de nuevo.",
   "workspaces.googleLoginErrorUnavailable":

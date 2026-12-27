@@ -252,7 +252,6 @@ const ZH_SAME_AS_EN = new Set<string>([
   "webhooks.group.keyValue",
   // Key Value stays the product's English name in zh (w4/646 glossary).
   "blueprints.previewKeyValue",
-  "keyvalue.cardTitle",
   "keyvalue.resourceType",
   "projects.typeKeyValue",
   "logs.viewResourceTypeKeyValue",
@@ -451,7 +450,6 @@ const SAME_AS_EN = new Set<string>([
   "services.eventsTriggerDeployHook",
   "services.shellWebTitle",
   "services.settingsHealthChecksTitle",
-  "projects.filterKeyValues",
   "webhooks.idLabel",
   // GitHub's product name and its command, as GitHub writes them in these
   // languages (zh and ja differ only in full-width brackets).

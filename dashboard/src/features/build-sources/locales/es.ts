@@ -148,23 +148,12 @@ const esBuildSources: Record<string, string> = {
   "buildSources.servicesTabTitle": "Servicios vinculados",
   "buildSources.servicesTabDescription":
     "Los servicios vinculados a esta fuente de compilación despliegan los artefactos generados por sus compilaciones.",
-  "buildSources.linkExistingService": "Vincular servicio existente",
   "buildSources.servicesEmptyTitle": "Sin servicios vinculados",
   "buildSources.servicesEmptyDescription":
     "Vincula Web Services, Private Services, Background Workers o Cron Jobs existentes para compartir compilaciones de esta fuente.",
   "buildSources.autoDeployOn": "Despliegue automático activado",
   "buildSources.autoDeployOff": "Despliegue automático desactivado",
   "buildSources.changeOrUnlinkSource": "Cambiar fuente",
-  "buildSources.linkDialogTitle": "Vincular servicio existente",
-  "buildSources.linkDialogDescription":
-    'Asocia un servicio existente del espacio de trabajo a "{name}". Vincular guarda la fuente sin iniciar un despliegue.',
-  "buildSources.linkDialogNoEligible":
-    "Todos los servicios elegibles de este espacio de trabajo ya están vinculados o todavía no existe ninguno.",
-  "buildSources.linkDialogServiceLabel": "Servicio",
-  "buildSources.linkDialogServicePlaceholder": "Elige un servicio…",
-  "buildSources.linkDialogStartCommandHint":
-    "Obligatorio para fuentes con entorno de ejecución nativo para indicar cómo inicia el servicio.",
-  "buildSources.linkDialogSubmit": "Vincular servicio",
   "buildSources.envImageUnsupportedTitle":
     "El entorno de compilación no está disponible para fuentes de imagen Docker",
   "buildSources.envImageUnsupportedBody":

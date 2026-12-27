@@ -256,7 +256,6 @@ const esMetrics: Record<string, string> = {
   "metrics.memoryPageCache": "Caché de páginas",
   "metrics.lockDelayedStoreUnavailable":
     "Las consultas retrasadas por bloqueos requieren el almacén de logs",
-  "metrics.datastoreMetricsTitle": "Métricas",
   "metrics.datastoreMetricsDescription":
     "Uso de recursos en directo de esta instancia",
   "metrics.statusCode": "Código de estado",

@@ -121,23 +121,12 @@ const zhBuildSources: Record<string, string> = {
   "buildSources.servicesTabTitle": "关联服务",
   "buildSources.servicesTabDescription":
     "关联到此构建源的服务将部署其构建生成的产物。",
-  "buildSources.linkExistingService": "关联现有服务",
   "buildSources.servicesEmptyTitle": "暂无关联服务",
   "buildSources.servicesEmptyDescription":
     "将现有的 Web 服务、私有服务、后台工作进程或定时任务关联到此构建源以共享构建。",
   "buildSources.autoDeployOn": "自动部署已开启",
   "buildSources.autoDeployOff": "自动部署已关闭",
   "buildSources.changeOrUnlinkSource": "更改来源",
-  "buildSources.linkDialogTitle": "关联现有服务",
-  "buildSources.linkDialogDescription":
-    "将工作区中的现有服务关联到“{name}”。关联操作仅保存配置，不会立即触发部署。",
-  "buildSources.linkDialogNoEligible":
-    "此工作区中所有符合条件的服务均已关联，或尚无可用服务。",
-  "buildSources.linkDialogServiceLabel": "服务",
-  "buildSources.linkDialogServicePlaceholder": "选择一个服务…",
-  "buildSources.linkDialogStartCommandHint":
-    "原生运行时构建源必填，用于指定服务的启动命令。",
-  "buildSources.linkDialogSubmit": "关联服务",
   "buildSources.envImageUnsupportedTitle":
     "Docker 镜像构建源不支持构建时环境配置",
   "buildSources.envImageUnsupportedBody":

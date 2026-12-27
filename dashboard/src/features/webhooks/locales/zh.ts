@@ -17,7 +17,6 @@ const zhWebhooks: Record<string, string> = {
   "webhooks.errorBody": "出了点问题，请重试。",
   "webhooks.proOnly": "Webhook 需要 Pro 或更高套餐。现有端点继续投递。",
   "webhooks.create": "添加 Webhook",
-  "webhooks.createTitle": "添加 Webhook",
   "webhooks.createDescription":
     "每当订阅的事件发生时，bex 会向此 URL POST 一个带签名的 JSON 负载。",
   "webhooks.createEnabledHelp": "立即开始投递。你也可以稍后在设置中启用。",
@@ -55,12 +54,10 @@ const zhWebhooks: Record<string, string> = {
   "webhooks.latestDelivered": "成功",
   "webhooks.latestFailed": "失败",
   "webhooks.latestRetrying": "正在重试",
-  "webhooks.createCancel": "取消",
   "webhooks.createSubmit": "创建 Webhook",
   "webhooks.createSuccess": "Webhook 已创建",
   "webhooks.createError": "无法创建 Webhook",
   "webhooks.copy": "复制签名密钥",
-  "webhooks.copied": "密钥已复制到剪贴板",
   "webhooks.copyError": "复制失败——请手动选中文本复制",
   "webhooks.toggle": "启用",
   "webhooks.enableSuccess": "{name} 已启用",
@@ -73,10 +70,6 @@ const zhWebhooks: Record<string, string> = {
   "webhooks.deleteCancel": "取消",
   "webhooks.deleteSuccess": "{name} 已删除",
   "webhooks.deleteError": "无法删除 {name}",
-  "webhooks.history": "投递历史",
-  "webhooks.historyTitle": "投递记录 — {name}",
-  "webhooks.historyBody":
-    "发送到此端点的每个事件，最新在前。失败的投递会按指数退避重试；持续失败会停用该端点。",
   "webhooks.historyEmptyTitle": "暂无投递记录",
   "webhooks.historyEmptyBody":
     "触发一个已订阅的事件（例如一次部署）后即可在这里看到。",
@@ -218,7 +211,6 @@ const zhWebhooks: Record<string, string> = {
   "webhooks.event.plan_changed": "套餐已变更",
   // --- /webhooks/new create page (w1/m49/t003) ---
   "webhooks.newTitle": "创建新 Webhook",
-  "webhooks.newMenuLabel": "新建 Webhook",
   "webhooks.backToList": "返回 Webhook 列表",
   "webhooks.fieldNameHelp": "此 Webhook 的唯一名称。",
   "webhooks.fieldUrlHelp": "bex 将每条通知以 POST 请求发送到此 URL。",
@@ -229,7 +221,6 @@ const zhWebhooks: Record<string, string> = {
   "webhooks.idLabel": "Webhook ID：",
   "webhooks.copyId": "复制 Webhook ID",
   "webhooks.copyUrl": "复制端点 URL",
-  "webhooks.copiedGeneric": "已复制到剪贴板",
   "webhooks.showMore": "再显示 {count} 个",
   "webhooks.showLess": "收起",
   "webhooks.createdByOn": "由 {creator} 创建于 {date}",
@@ -267,8 +258,6 @@ const zhWebhooks: Record<string, string> = {
   "webhooks.secretHide": "隐藏密钥",
   "webhooks.secretLoadError": "无法加载签名密钥。",
   "webhooks.deleteSection": "删除 Webhook",
-  "webhooks.deleteTypeToConfirm": "在下方输入 {command} 以确认。",
-  "webhooks.deleteCommandLabel": "确认命令",
 };
 
 export default zhWebhooks;

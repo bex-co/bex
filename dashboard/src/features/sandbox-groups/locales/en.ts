@@ -47,17 +47,6 @@ const enSandboxGroups: Record<string, TranslationEntry> = {
       "A group name must be 1 to {max} characters, with no leading or trailing space and no control characters.",
     description: "Inline error under the name field when the name is refused",
   },
-  "sandboxGroups.errorLimitReached_one": {
-    message: "This workspace already has the maximum of {count} sandbox group.",
-    description:
-      "Inline alert when the workspace is at its sandbox group limit (singular)",
-  },
-  "sandboxGroups.errorLimitReached_other": {
-    message:
-      "This workspace already has the maximum of {count} sandbox groups.",
-    description:
-      "Inline alert when the workspace is at its sandbox group limit",
-  },
   "sandboxGroups.errorLimitReachedGeneric": {
     message: "This workspace has reached its sandbox group limit.",
     description:
@@ -87,15 +76,6 @@ const enSandboxGroups: Record<string, TranslationEntry> = {
   "sandboxGroups.createdTitle": {
     message: "Sandbox Group Created",
     description: "Toast shown once a sandbox group has been created",
-  },
-  "sandboxGroups.createdDescription": {
-    message:
-      "{name} is ready. Pass its ID as sandboxGroupId when you create a sandbox in it.",
-    description: "Dialog description once a sandbox group has been created",
-  },
-  "sandboxGroups.createdDone": {
-    message: "Done",
-    description: "Button that closes the created-sandbox-group confirmation",
   },
   "sandboxGroups.fieldId": {
     message: "ID",
@@ -132,17 +112,6 @@ const enSandboxGroups: Record<string, TranslationEntry> = {
     message: "Couldn't copy the sandbox group ID",
     description: "Toast when copying the sandbox group ID fails",
   },
-  "sandboxGroups.environmentLoading": {
-    message: "Loading environments",
-    description:
-      "Accessible name of the loading placeholder shown where the new-sandbox-group dialog's Environment select will appear",
-  },
-  "sandboxGroups.environmentsError": {
-    message:
-      "Couldn't load your environments. You can still create the group without one.",
-    description:
-      "Shown in the new-sandbox-group dialog when the workspace's environments could not be read; the group can still be created without one",
-  },
   "sandboxGroups.errorEnvironmentGone": {
     message: "That environment no longer exists. Choose another or none.",
     description:
@@ -160,11 +129,6 @@ const enSandboxGroups: Record<string, TranslationEntry> = {
   "sandboxGroups.resourceType": {
     message: "Sandbox Group",
     description: "Singular resource type name for a sandbox group",
-  },
-  "sandboxGroups.backToList": {
-    message: "Back to sandbox groups",
-    description:
-      "Accessible label of the back link on a sandbox group detail page",
   },
   "sandboxGroups.defaultBadge": {
     message: "Default",
@@ -192,10 +156,6 @@ const enSandboxGroups: Record<string, TranslationEntry> = {
     message: "Credentials",
     description:
       "Button on each sandbox group row linking to its detail and credentials",
-  },
-  "sandboxGroups.detailLoadError": {
-    message: "Couldn't load this sandbox group. Please try again.",
-    description: "Error state when loading a single sandbox group fails",
   },
   "sandboxGroups.credColActions": {
     message: "Actions",

@@ -1,9 +1,6 @@
 const deAgentSessions: Record<string, string> = {
   "agentSessions.pageTitle": "Agent-Sitzungen",
-  "agentSessions.listTitle": "Zuletzt",
   "agentSessions.colTask": "Aufgabe",
-  "agentSessions.colRepo": "Repository",
-  "agentSessions.colAgent": "Agent",
   "agentSessions.colPhase": "Phase",
   "agentSessions.colPr": "PR",
   "agentSessions.colCreated": "Erstellt",
@@ -56,7 +53,6 @@ const deAgentSessions: Record<string, string> = {
     "Behebe die fehlschlagenden Tests und öffne einen Draft-PR",
   "agentSessions.exampleAddReadme":
     "Füge eine README hinzu, die erklärt, wie das Projekt ausgeführt wird",
-  "agentSessions.chipRemove": "{name} entfernen",
   "agentSessions.mentionCategoryRepos": "Repositories",
   "agentSessions.mentionCategoryReposDesc":
     "Beschränke die Sitzung auf ein verbundenes GitHub-Repository",
@@ -117,7 +113,6 @@ const deAgentSessions: Record<string, string> = {
   "agentSessions.untitled": "Unbenannte Sitzung",
   "agentSessions.backToList": "Alle Sitzungen",
   "agentSessions.detailErrorTitle": "Diese Sitzung konnte nicht geladen werden",
-  "agentSessions.conversationTitle": "Unterhaltung",
   "agentSessions.failureTitle": "Sitzung fehlgeschlagen",
   "agentSessions.deliveryNoteTitle": "Änderungen nicht vollständig übergeben",
   "agentSessions.deliveryNoteHint":
@@ -177,7 +172,6 @@ const deAgentSessions: Record<string, string> = {
     "Der Durchgang startet noch. Du kannst ihn stoppen, sobald er läuft.",
   "agentSessions.stopTurnSuccess":
     "Der Durchgang wird gestoppt. Er endet innerhalb weniger Sekunden.",
-  "agentSessions.steerTitle": "Diese Sitzung steuern",
   "agentSessions.steerErrorTitle": "Senden fehlgeschlagen",
   "agentSessions.steerPlaceholderIdle":
     "Sende eine Folgeanweisung, um einen neuen Durchgang auf demselben Branch zu starten.",
@@ -320,18 +314,11 @@ const deAgentSessions: Record<string, string> = {
     "Der Unterhaltungs-Stream ist gerade nicht verfügbar.",
   "agentSessions.conversationUnavailableTerminal":
     "Das Unterhaltungsprotokoll ist für diese Sitzung nicht verfügbar.",
-  "agentSessions.showEarlierMessages_one": "{count} frühere Nachricht anzeigen",
-  "agentSessions.showEarlierMessages_other":
-    "{count} frühere Nachrichten anzeigen",
   "agentSessions.groupThought": "Überlegt",
   "agentSessions.groupPlan": "Plan",
   "agentSessions.groupTerminal": "Terminal",
-  "agentSessions.groupCommand": "Befehl",
   "agentSessions.groupDiff": "Diff",
   "agentSessions.terminalNoOutput": "(keine Ausgabe)",
-  "agentSessions.toolInput": "Eingabe",
-  "agentSessions.toolOutput": "Ausgabe",
-  "agentSessions.toolError": "Fehler",
   "agentSessions.toolStateRunning": "Läuft",
   "agentSessions.toolStateDone": "Fertig",
   "agentSessions.toolStateDenied": "Abgelehnt",
@@ -341,8 +328,6 @@ const deAgentSessions: Record<string, string> = {
   "agentSessions.activityEdited_other": "{count} Dateien bearbeitet",
   "agentSessions.activityRan_one": "{count} Befehl ausgeführt",
   "agentSessions.activityRan_other": "{count} Befehle ausgeführt",
-  "agentSessions.activitySteps_one": "{count} Schritt",
-  "agentSessions.activitySteps_other": "{count} Schritte",
   "agentSessions.activityRead_one": "{count} Datei gelesen",
   "agentSessions.activityRead_other": "{count} Dateien gelesen",
   "agentSessions.activitySearched_one": "{count} Mal gesucht",
