@@ -315,14 +315,16 @@ func TestAKeyWithNoPersonBehindItCannotManageMembers(t *testing.T) {
 	if st.members["viewer-1"].Role != "viewer" {
 		t.Fatalf("a key with no person behind it changed a role: %+v", st.members["viewer-1"])
 	}
-	// A client_credentials client that is not a bex API key is not held to a
-	// creator: its own tuples decide, as before (an operator's bootstrap).
-	if err := s.Remove(keyCtx("operator-client"), "tea-1", "contrib-1"); err != nil {
-		t.Fatalf("an operator-provisioned client removes = %v", err)
+	// A client_credentials client that is not a bex API key has no recorded
+	// creator either: the export class refuses it both verbs.
+	if err := s.Remove(keyCtx("operator-client"), "tea-1", "contrib-1"); !errors.Is(err, core.ErrForbidden) {
+		t.Fatalf("an operator-provisioned client removes = %v, want ErrForbidden", err)
 	}
-	// ...but it still may not re-role anyone: that is the export class.
 	if _, err := s.ChangeRole(keyCtx("operator-client"), "tea-1", "viewer-1", "DEVELOPER"); !errors.Is(err, core.ErrForbidden) {
 		t.Fatalf("an operator-provisioned client re-roles = %v, want ErrForbidden", err)
+	}
+	if _, ok := st.members["contrib-1"]; !ok {
+		t.Fatal("a refused removal ended the membership")
 	}
 }
 
@@ -338,5 +340,61 @@ func TestRoleChangesStillRefuseADelegatedThirdPartyToken(t *testing.T) {
 	})
 	if _, err := s.ChangeRole(thirdParty, "tea-1", "dev-1", "ADMIN"); !errors.Is(err, core.ErrForbidden) {
 		t.Fatalf("third-party ChangeRole = %v, want ErrForbidden", err)
+	}
+}
+
+// TestEndingAMembershipTakesTheCredentialClass holds the verbs that end a
+// membership or an invite to ADR012 §7's gates: a person's own sign-in (a
+// session, a client bex provisioned) passes, an app they connected does not,
+// and an attributed API key passes where Render's does.
+func TestEndingAMembershipTakesTheCredentialClass(t *testing.T) {
+	const invite = "inv-1"
+	person := func(clientID string) context.Context {
+		return core.WithIdentity(context.Background(), core.Identity{
+			Subject: "admin-1", Method: core.MethodOAuth2, ClientID: clientID, Human: true,
+			CanonicalScopes: core.ScopeRead + " " + core.ScopeWrite,
+		})
+	}
+	verbs := []struct {
+		name string
+		key  bool // an attributed API key may
+		run  func(*Service, context.Context) error
+		held func(*fakeStore) bool
+	}{
+		{"Remove", true,
+			func(s *Service, ctx context.Context) error { return s.Remove(ctx, "tea-1", "dev-1") },
+			func(st *fakeStore) bool { _, ok := st.members["dev-1"]; return ok }},
+		{"LeaveWorkspace", false,
+			func(s *Service, ctx context.Context) error { return s.LeaveWorkspace(ctx, "tea-1") },
+			func(st *fakeStore) bool { _, ok := st.members["admin-1"]; return ok }},
+		{"RevokeInvite", true,
+			func(s *Service, ctx context.Context) error { return s.RevokeInvite(ctx, "tea-1", invite) },
+			func(st *fakeStore) bool { _, ok := st.invites[invite]; return ok }},
+	}
+	callers := []struct {
+		name string
+		ctx  context.Context
+		may  func(key bool) bool
+	}{
+		{"a connected app", person("dcr-agent-7"), func(bool) bool { return false }},
+		{"a platform client", person("bex-cli"), func(bool) bool { return true }},
+		{"a session", ctxWith("admin-1"), func(bool) bool { return true }},
+		{"an Admin's key", keyCtx("key-a"), func(key bool) bool { return key }},
+	}
+	for _, v := range verbs {
+		for _, c := range callers {
+			st, creators := keyFixture(map[string]string{"key-a": "admin-1"})
+			st.invites[invite] = store.Invite{ID: invite, TenantID: "tea-1", Email: "new@example.com", Role: "developer"}
+			s := keyService(st, rowChecker{st: st}, creators)
+			s.Base.PlatformClients = coretest.PlatformClients{"bex-cli": true}
+			err := v.run(s, c.ctx)
+			if c.may(v.key) {
+				if err != nil || v.held(st) {
+					t.Errorf("%s by %s = %v, still there: %v; want it ended", v.name, c.name, err, v.held(st))
+				}
+			} else if !errors.Is(err, core.ErrForbidden) || !v.held(st) {
+				t.Errorf("%s by %s = %v, still there: %v; want ErrForbidden and nothing ended", v.name, c.name, err, v.held(st))
+			}
+		}
 	}
 }

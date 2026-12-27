@@ -1141,8 +1141,10 @@ var apiActions = []apiAction{
 
 	// Membership issuance and redemption (an invite, its resend, its redemption, a role
 	// change) are mint: each establishes a durable membership that outlives the caller's
-	// credential (round 24 H-1, w34-routine/044). A role change passes the export gate, so
-	// an attributed key with workspace.members.manage keeps it.
+	// credential (round 24 H-1, w34-routine/044). So is ending one: removing a member,
+	// leaving, and revoking an invite are not a connected app's, as on Render
+	// (w34-routine/264, 269). A role change, a removal and an invite's revoke pass the
+	// export gate, so an attributed key with workspace.members.manage keeps them.
 	{class: core.OpClassMint, key: []core.KeyAction{core.KeyNoGrant}, ops: []string{"REST POST /v1/invites/accept", "GQL Mutation.acceptWorkspaceInvite", "MCP accept_workspace_invite"}},
 	// Read-only: the preview uses a POST body to keep the bearer capability out of URLs.
 	// MCP's preview_ tools read too.
@@ -1159,7 +1161,7 @@ var apiActions = []apiAction{
 		"GQL Mutation.changeWorkspaceMemberRole",
 		"MCP change_workspace_member_role",
 	}},
-	{class: core.OpClassWrite, key: []core.KeyAction{core.KeyWorkspaceMembersManage}, ops: []string{
+	{class: core.OpClassMint, key: []core.KeyAction{core.KeyWorkspaceMembersManage}, ops: []string{
 		"REST DELETE /v1/owners/{ownerId}/members/{userId}", "REST DELETE /v1/workspaces/{workspaceId}/members/{userId}",
 		"GQL Mutation.removeWorkspaceMember",
 		"MCP remove_workspace_member",
@@ -1193,7 +1195,7 @@ var apiActions = []apiAction{
 	{class: core.OpClassRead, key: []core.KeyAction{core.KeyWorkspaceMembers}, ops: []string{
 		"REST GET /v1/workspaces/{workspaceId}/invites", "GQL Query.workspaceInvites", "MCP list_workspace_invites",
 	}},
-	{class: core.OpClassWrite, key: []core.KeyAction{core.KeyWorkspaceMembersManage}, ops: []string{
+	{class: core.OpClassMint, key: []core.KeyAction{core.KeyWorkspaceMembersManage}, ops: []string{
 		"REST DELETE /v1/workspaces/{workspaceId}/invites/{inviteId}", "GQL Mutation.revokeWorkspaceInvite", "MCP revoke_workspace_invite",
 	}},
 	{class: core.OpClassMint, key: []core.KeyAction{core.KeyNoGrant}, ops: []string{
@@ -1204,7 +1206,7 @@ var apiActions = []apiAction{
 		"GQL Mutation.inviteWorkspaceMember", "GQL Mutation.inviteWorkspaceMembers",
 		"MCP invite_workspace_member", "MCP invite_workspace_members",
 	}},
-	{class: core.OpClassWrite, key: []core.KeyAction{core.KeyNoGrant}, ops: []string{
+	{class: core.OpClassMint, key: []core.KeyAction{core.KeyNoGrant}, ops: []string{
 		"REST DELETE /v1/workspaces/{workspaceId}/members/me", "GQL Mutation.leaveWorkspace", "MCP leave_workspace",
 	}},
 	{class: core.OpClassRead, key: []core.KeyAction{core.KeyWorkspaceSettings}, ops: []string{
@@ -1257,6 +1259,7 @@ var apiActions = []apiAction{
 	// An org invite, its redemption and an org role change are membership issuance too
 	// (w7/m464, ADR115 D4, w34-routine/044). Removing a member takes the same mint gate at
 	// the verb: it ends memberships in every workspace of the org past the caller's consent.
+	// Revoking an org invite takes it too (w34-routine/264).
 	{class: core.OpClassMint, key: []core.KeyAction{core.KeyNoGrant}, ops: []string{"GQL Mutation.acceptOrganizationInvite", "MCP accept_organization_invite"}},
 	{class: core.OpClassMint, key: []core.KeyAction{core.KeyNoGrant}, ops: []string{"GQL Mutation.changeOrganizationMemberRole", "MCP change_organization_member_role"}},
 	{class: core.OpClassMint, key: []core.KeyAction{core.KeyNoGrant}, ops: []string{"GQL Mutation.createOrganizationWorkspace", "MCP create_organization_workspace"}},
@@ -1273,7 +1276,7 @@ var apiActions = []apiAction{
 	{class: core.OpClassMint, key: []core.KeyAction{core.KeyNoGrant}, ops: []string{"GQL Mutation.removeOrganizationMember", "MCP remove_organization_member"}},
 	{class: core.OpClassMint, key: []core.KeyAction{core.KeyNoGrant}, ops: []string{"GQL Mutation.renameOrganization"}},
 	{class: core.OpClassMint, key: []core.KeyAction{core.KeyNoGrant}, ops: []string{"GQL Mutation.revokeOrganizationAPIToken"}},
-	{class: core.OpClassWrite, key: []core.KeyAction{core.KeyNoGrant}, ops: []string{"GQL Mutation.revokeOrganizationInvite", "MCP revoke_organization_invite"}},
+	{class: core.OpClassMint, key: []core.KeyAction{core.KeyNoGrant}, ops: []string{"GQL Mutation.revokeOrganizationInvite", "MCP revoke_organization_invite"}},
 	{class: core.OpClassMint, key: []core.KeyAction{core.KeyNoGrant}, ops: []string{
 		"GQL Mutation.setOrganizationRequireGoogleLogin", "GQL Mutation.setOrganizationRequireTwoFactor", "GQL Mutation.updateIs2FARequiredForOrg",
 		"GQL Mutation.updateOrgAllowedLoginMethods",

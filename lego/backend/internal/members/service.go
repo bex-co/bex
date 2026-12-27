@@ -1288,6 +1288,9 @@ func (s *Service) authorizeChangeRole(ctx context.Context, workspaceID, member s
 // authorizeChangeRole.
 func (s *Service) authorizeRemove(ctx context.Context, workspaceID, member string) error {
 	ctx = core.WithDeferredAllowedWriteAudit(ctx)
+	if err := s.AuthorizeExportClass(ctx); err != nil {
+		return err
+	}
 	_, err := s.AuthorizeWorkspaceTargetAs(ctx, core.AuditVerbMemberRemoved, core.RelCanManage, workspaceID, core.MemberTarget(member))
 	return err
 }
@@ -1548,6 +1551,11 @@ func (s *Service) Remove(ctx context.Context, workspaceID, member string) error 
 	// denial/attempt trail — never a row claiming it revoked credentials it did
 	// not touch. Denials still record immediately, with the member target.
 	ctx = core.WithDeferredAllowedWriteAudit(ctx)
+	// The class gate ChangeRole takes (ADR012 §7): an attributed API key removes
+	// members as Render's key does; an app a person connected does not.
+	if err := s.AuthorizeExportClass(ctx); err != nil {
+		return err
+	}
 	workspaceID, err := s.AuthorizeWorkspaceTarget(ctx, core.RelCanManage, workspaceID, core.MemberTarget(subject))
 	if err != nil {
 		return err
@@ -1684,6 +1692,11 @@ func (s *Service) LeaveWorkspace(ctx context.Context, workspaceID string) error 
 	if !ok || id.Subject == "" {
 		return core.ErrForbidden
 	}
+	// A person leaves for themselves, by a session or a platform client; no
+	// API key reaches the verb and no connected app does (ADR012 §7).
+	if err := s.AuthorizeMintClass(ctx); err != nil {
+		return err
+	}
 	workspaceID, err := s.AuthorizeWorkspaceTarget(ctx, core.RelCanView, workspaceID, core.MemberTarget(id.Subject))
 	if err != nil {
 		return err
@@ -1695,8 +1708,8 @@ func (s *Service) LeaveWorkspace(ctx context.Context, workspaceID string) error 
 	if err != nil {
 		return mapStoreErr(err)
 	}
-	// An API key calling this with its own credential would unbind itself
-	// outside the surface that owns key lifecycle — revoke the key instead.
+	// The mint gate already refuses an API key, whose binding ends only where
+	// the key is managed; this holds the row to the same rule.
 	if err := guardMachine(m); err != nil {
 		return err
 	}
@@ -1842,8 +1855,12 @@ func cancelMemberSessions(ctx context.Context, c MemberSessionCanceler, workspac
 	return nil
 }
 
-// RevokeInvite deletes a pending invite before it's redeemed. Admin-only.
+// RevokeInvite deletes a pending invite before it's redeemed. Admin-only, for
+// the callers Remove admits: an attributed API key, never a connected app.
 func (s *Service) RevokeInvite(ctx context.Context, workspaceID, inviteID string) error {
+	if err := s.AuthorizeExportClass(ctx); err != nil {
+		return err
+	}
 	workspaceID, err := s.AuthorizeWorkspaceTarget(ctx, core.RelCanManage, workspaceID, core.InviteTarget(inviteID))
 	if err != nil {
 		return err

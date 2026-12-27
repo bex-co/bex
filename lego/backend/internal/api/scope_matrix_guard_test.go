@@ -146,6 +146,16 @@ func heuristicRequiredClass(op string) (want string, ok bool) {
 			strings.Contains(op, "acceptOrganizationInvite") || strings.Contains(op, "accept_organization_invite") ||
 			strings.Contains(op, "changeOrganizationMemberRole") || strings.Contains(op, "change_organization_member_role"):
 		return core.OpClassMint, true
+	case strings.Contains(op, "removeWorkspaceMember") || strings.Contains(op, "remove_workspace_member") ||
+		strings.Contains(op, "removeOrganizationMember") || strings.Contains(op, "remove_organization_member") ||
+		strings.Contains(op, "leaveWorkspace") || strings.Contains(op, "leave_workspace") ||
+		strings.Contains(op, "revokeWorkspaceInvite") || strings.Contains(op, "revoke_workspace_invite") ||
+		strings.Contains(op, "revokeOrganizationInvite") || strings.Contains(op, "revoke_organization_invite") ||
+		op == "REST DELETE /v1/owners/{ownerId}/members/{userId}" ||
+		op == "REST DELETE /v1/workspaces/{workspaceId}/members/{userId}" ||
+		op == "REST DELETE /v1/workspaces/{workspaceId}/members/me" ||
+		op == "REST DELETE /v1/workspaces/{workspaceId}/invites/{inviteId}":
+		return core.OpClassMint, true
 	case strings.Contains(op, "connection-info") || strings.Contains(op, "connection_info") ||
 		strings.Contains(op, "ConnectionInfo"):
 		return core.OpClassSensitive, true
@@ -311,6 +321,8 @@ var otherMints = map[string][]string{
 		"apikeys.Service.RevokeAPIKey", "apikeys.Service.RevokeOrganizationAPIToken", "sshkeys.Service.Delete",
 		"api.objectStorageAdmin.RevokeAccessKey", "postgres.Service.authorizeCredentialDelete",
 		"members.Service.RemoveFromOrganization", "members.Service.authorizeRemoveFromOrganization",
+		"members.Service.Remove", "members.Service.authorizeRemove", "members.Service.LeaveWorkspace",
+		"members.Service.RevokeInvite", "members.Service.RevokeOrganizationInvite",
 	},
 	"its credential reads no secret, or its answer leaves the secret out": {
 		"apikeys.Service.ProvisionOrganizationAuditLogToken", // reads audit logs, as bex.read does
@@ -321,6 +333,7 @@ var otherMints = map[string][]string{
 	"a member reads secrets by signing in, under the scopes of that sign-in": {
 		"members.Service.inviteAddresses", "members.Service.ResendInvite", "members.Service.PreviewInvite",
 		"members.Service.receivedInvitesCaller", "members.Service.ChangeRole", "members.Service.authorizeChangeRole",
+		"workspaces.Service.memberSubject",
 		"members.Service.inviteOrganizationAddresses", "members.Service.PreviewOrganizationInvite",
 		"members.Service.ChangeOrganizationRole", "members.Service.authorizeChangeOrganizationRole",
 		"members.Service.JoinWorkspace", "members.Service.JoinWorkspaceAsAdmin",

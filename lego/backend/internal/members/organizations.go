@@ -629,8 +629,11 @@ func (s *Service) ListOrganizationInvites(ctx context.Context, orgID string) ([]
 }
 
 // RevokeOrganizationInvite revokes a pending org invite, lapsed or not.
-// Owner only.
+// Owner only, never through a connected app; no key reaches an org.
 func (s *Service) RevokeOrganizationInvite(ctx context.Context, orgID, inviteID string) error {
+	if err := s.AuthorizeMintClass(ctx); err != nil {
+		return err
+	}
 	if err := s.AuthorizeOn(ctx, core.RelCanManage, core.OrganizationObject(orgID)); err != nil {
 		return err
 	}

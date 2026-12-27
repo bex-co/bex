@@ -118,6 +118,20 @@ var classGateCensus = map[string]classGate{
 		"GQL Mutation.changeWorkspaceMemberRole", "MCP change_workspace_member_role"}},
 	"members.Service.authorizeChangeRole": {gate: exportGate, ops: []string{
 		"GQL Mutation.changeWorkspaceMemberRole", "MCP change_workspace_member_role"}},
+	"members.Service.Remove": {gate: exportGate, ops: []string{
+		"REST DELETE /v1/workspaces/{workspaceId}/members/{userId}", "REST DELETE /v1/owners/{ownerId}/members/{userId}",
+		"GQL Mutation.removeWorkspaceMember", "MCP remove_workspace_member"}},
+	"members.Service.authorizeRemove": {gate: exportGate, ops: []string{
+		"GQL Mutation.removeWorkspaceMember", "MCP remove_workspace_member"}},
+	// Render's own member routes resolve the user id before the verb.
+	"workspaces.Service.memberSubject": {gate: exportGate, ops: []string{
+		"REST PATCH /v1/owners/{ownerId}/members/{userId}", "REST DELETE /v1/owners/{ownerId}/members/{userId}"}},
+	"members.Service.LeaveWorkspace": {gate: mintGate, ops: []string{
+		"REST DELETE /v1/workspaces/{workspaceId}/members/me", "GQL Mutation.leaveWorkspace", "MCP leave_workspace"}},
+	"members.Service.RevokeInvite": {gate: exportGate, ops: []string{
+		"REST DELETE /v1/workspaces/{workspaceId}/invites/{inviteId}", "GQL Mutation.revokeWorkspaceInvite", "MCP revoke_workspace_invite"}},
+	"members.Service.RevokeOrganizationInvite": {gate: mintGate, ops: []string{
+		"GQL Mutation.revokeOrganizationInvite", "MCP revoke_organization_invite"}},
 	"members.Service.inviteOrganizationAddresses": {gate: mintGate, ops: []string{
 		"GQL Mutation.inviteOrganizationMember", "MCP invite_organization_member",
 		"GQL Mutation.inviteOrganizationMembers", "MCP invite_organization_members"}},

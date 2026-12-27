@@ -86,15 +86,16 @@ func TestRemoveRefusesAMachineBinding(t *testing.T) {
 
 func TestLeaveWorkspaceRefusesAMachineCaller(t *testing.T) {
 	// An API key calling leave with its own credential would unbind itself
-	// outside the surface that owns key lifecycle.
+	// outside the surface that owns key lifecycle. The mint gate answers first,
+	// saying what to use instead.
 	st := machineFixture(t)
 	s := svc(st, newFakeGranter(), nil, nil)
 
 	err := s.LeaveWorkspace(core.WithIdentity(ctxWith("client-abc"), core.Identity{
 		Subject: "client-abc", Method: "oauth2",
 	}), "tea-1")
-	if codedErrorCode(err) != ErrorMemberIsMachine {
-		t.Fatalf("machine leaving: %v code=%q, want %s", err, codedErrorCode(err), ErrorMemberIsMachine)
+	if !errors.Is(err, core.ErrAPIKeyRefused) {
+		t.Fatalf("machine leaving: %v code=%q, want %v", err, codedErrorCode(err), core.ErrAPIKeyRefused)
 	}
 	if _, ok := st.members["client-abc"]; !ok {
 		t.Error("key unbound itself through leave")

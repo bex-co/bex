@@ -28,6 +28,7 @@ import (
 	"testing"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/core/coretest"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 )
 
@@ -263,10 +264,9 @@ func TestSelfGuardCoversMachineCallers(t *testing.T) {
 	st := newFakeStore(store.PlanPro)
 	st.seedMember("admin-1", "admin")
 	st.seedMember("client-abc", "developer")
-	s := svc(st, newFakeGranter(), nil, nil)
+	s := keyService(st, nil, coretest.KeyCreators{"client-abc": "admin-1"})
 
-	ctx := core.WithIdentity(context.Background(), core.Identity{Subject: "client-abc", Method: "oauth2"})
-	if err := s.Remove(ctx, "tea-1", "client-abc"); codedErrorCode(err) != ErrorCannotRemoveSelf {
+	if err := s.Remove(keyCtx("client-abc"), "tea-1", "client-abc"); codedErrorCode(err) != ErrorCannotRemoveSelf {
 		t.Fatalf("machine self removal: %v code=%q", err, codedErrorCode(err))
 	}
 }

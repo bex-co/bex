@@ -32,6 +32,7 @@ import (
 
 	"github.com/bex-co/bex/lego/backend/internal/apikeys"
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/core/coretest"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 	"github.com/bex-co/bex/lego/backend/internal/tenancy"
@@ -381,6 +382,8 @@ func TestMCPTwoIDCallSaysWhichIsAbsent(t *testing.T) {
 func TestAbsentIDOnRESTAndGraphQL(t *testing.T) {
 	srv, own, _ := absentIDServer(t, "client-1")
 	srv.HydraAdminURL = fakeHydraURL(t)
+	// testToken is an API key; revoking an invite asks who minted it.
+	srv.Members.KeyCreators = coretest.KeyCreators{"client-1": "absent-id-person"}
 	h := buildHandler(t, srv)
 	for _, tc := range []struct {
 		kind                  ids.Kind

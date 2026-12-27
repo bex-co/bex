@@ -102,14 +102,20 @@ type gatedGraphQLCall struct {
 	person bool
 }
 
+type gatedMCPCall struct {
+	tool   string
+	args   map[string]any
+	person bool
+}
+
 // gatedSettingCalls are the calls that decide where a workspace's logs, metrics
-// and notifications go and who may join it, on every surface each exists on,
-// a Postgres's Datadog key included. person marks a push registration, which
-// no API key makes.
+// and notifications go and who may join it or stays in it, on every surface
+// each exists on, a Postgres's Datadog key included. person marks a call no API
+// key makes: a push registration, leaving, and an org invite's revoke.
 var gatedSettingCalls = struct {
 	rest []gatedRESTCall
 	gql  []gatedGraphQLCall
-	mcp  map[string]map[string]any
+	mcp  []gatedMCPCall
 }{
 	rest: []gatedRESTCall{
 		{http.MethodPut, "/v1/logs/streams/owner/own-1", `{"preview":"send","endpoint":"8.8.8.8:6514"}`, false},
@@ -122,6 +128,10 @@ var gatedSettingCalls = struct {
 		{http.MethodPatch, "/v1/postgres/dpg-1", `{"datadogAPIKey":"k"}`, false},
 		{http.MethodPost, "/v1/postgres/dpg-1/recovery", `{"restoreName":"db","restoreTime":"2026-07-09T10:00:00Z","datadogApiKey":"k"}`, false},
 		{http.MethodPost, "/v1/postgres/dpg-1/recover", `{"name":"db","datadogApiKey":"k"}`, false},
+		{http.MethodDelete, "/v1/owners/own-1/members/usr-1", "", false},
+		{http.MethodDelete, "/v1/workspaces/own-1/members/usr-1", "", false},
+		{http.MethodDelete, "/v1/workspaces/own-1/members/me", "", true},
+		{http.MethodDelete, "/v1/workspaces/own-1/invites/inv-1", "", false},
 		{http.MethodPost, "/v1/notification-device-subscriptions", `{"deviceId":"d","sessionId":"s","provider":"expo","platform":"ios","token":"x"}`, true},
 		{http.MethodPost, "/v1/notification-webpush-subscriptions", `{"browserId":"b","endpoint":"https://8.8.8.8","p256dh":"x","auth":"x"}`, true},
 	},
@@ -132,17 +142,26 @@ var gatedSettingCalls = struct {
 		{`mutation { updateOtelIntegration(ownerId: "own-1", url: "https://8.8.8.8") { __typename } }`, false},
 		{`mutation { deleteOtelIntegration(ownerId: "own-1") }`, false},
 		{`mutation { setWorkspacePrivacy(workspaceId: "own-1", privacy: "public") { id } }`, false},
+		{`mutation { removeWorkspaceMember(workspaceId: "own-1", userId: "usr-1") }`, false},
+		{`mutation { removeWorkspaceMember(workspaceId: "own-1") }`, false},
+		{`mutation { leaveWorkspace(workspaceId: "own-1") }`, true},
+		{`mutation { revokeWorkspaceInvite(workspaceId: "own-1", inviteId: "inv-1") }`, false},
+		{`mutation { revokeOrganizationInvite(organizationId: "org-1", inviteId: "inv-1") }`, true},
 		{`mutation { createDatabase(name: "db", plan: "free", datadogAPIKey: "k") { id } }`, false},
 		{`mutation { updateDatabaseDatadogAPIKey(id: "dpg-1", datadogAPIKey: "k") { id } }`, false},
 		{`mutation { recoverDatabase(id: "dpg-1", name: "db", datadogAPIKey: "k") { id } }`, false},
 		{`mutation { registerNotificationDeviceSubscription(deviceId: "d", sessionId: "s", provider: "expo", platform: "ios", token: "x") { deviceId } }`, true},
 		{`mutation { registerNotificationWebPushSubscription(browserId: "b", endpoint: "https://8.8.8.8", p256dh: "x", auth: "x") { browserId } }`, true},
 	},
-	mcp: map[string]map[string]any{
-		"set_workspace_privacy": {"privacy": "public"},
-		"create_postgres":       {"name": "db", "plan": "free", "datadogAPIKey": "k"},
-		"update_postgres":       {"postgresId": "dpg-1", "datadogAPIKey": "k"},
-		"recover_postgres":      {"postgresId": "dpg-1", "name": "db", "datadogApiKey": "k"},
+	mcp: []gatedMCPCall{
+		{"set_workspace_privacy", map[string]any{"privacy": "public"}, false},
+		{"create_postgres", map[string]any{"name": "db", "plan": "free", "datadogAPIKey": "k"}, false},
+		{"update_postgres", map[string]any{"postgresId": "dpg-1", "datadogAPIKey": "k"}, false},
+		{"recover_postgres", map[string]any{"postgresId": "dpg-1", "name": "db", "datadogApiKey": "k"}, false},
+		{"remove_workspace_member", map[string]any{"userId": "usr-1"}, false},
+		{"leave_workspace", nil, true},
+		{"revoke_workspace_invite", map[string]any{"inviteId": "inv-1"}, false},
+		{"revoke_organization_invite", map[string]any{"organizationId": "org-1", "inviteId": "inv-1"}, true},
 	},
 }
 
@@ -165,16 +184,16 @@ func TestAConnectedAgentIsRefusedTheGatedSettingsOnEverySurface(t *testing.T) {
 			t.Errorf("GraphQL %s = %s, want FORBIDDEN %q", c.doc, raw, says)
 		}
 	}
-	for tool, args := range gatedSettingCalls.mcp {
-		res := mcpCall(t, srv, agent, tool, args)
+	for _, c := range gatedSettingCalls.mcp {
+		res := mcpCall(t, srv, agent, c.tool, c.args)
 		if text := mcpText(res); !res.IsError || !strings.Contains(text, "FORBIDDEN") || !strings.Contains(text, says) {
-			t.Errorf("MCP %s = isError=%v %q, want FORBIDDEN %q", tool, res.IsError, text, says)
+			t.Errorf("MCP %s = isError=%v %q, want FORBIDDEN %q", c.tool, res.IsError, text, says)
 		}
 	}
 }
 
-// A key with a recorded creator gets past the class on each of them but push,
-// as Render's keys do: what answers next is the missing store or resource.
+// A key with a recorded creator gets past the class on each of them but a
+// person's, as Render's keys do: what answers next is the missing store or resource.
 func TestAnAttributedKeyKeepsTheGatedSettings(t *testing.T) {
 	base := &core.Base{Client: fakeClient(sampleApp("web")), Namespace: "default", KeyCreators: coretest.KeyCreators{"key-a": "usr-agent-owner"}}
 	srv := withSchema(t, NewServer(base, Deps{}))
@@ -190,9 +209,9 @@ func TestAnAttributedKeyKeepsTheGatedSettings(t *testing.T) {
 			t.Errorf("GraphQL %s = %v, want past the class", c.doc, out)
 		}
 	}
-	for tool, args := range gatedSettingCalls.mcp {
-		if text := mcpText(mcpCall(t, srv, key, tool, args)); strings.Contains(text, "FORBIDDEN") {
-			t.Errorf("MCP %s = %q, want past the class", tool, text)
+	for _, c := range gatedSettingCalls.mcp {
+		if text := mcpText(mcpCall(t, srv, key, c.tool, c.args)); !c.person && strings.Contains(text, "FORBIDDEN") {
+			t.Errorf("MCP %s = %q, want past the class", c.tool, text)
 		}
 	}
 }
