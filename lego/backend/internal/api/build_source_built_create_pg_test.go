@@ -31,6 +31,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/core/coretest"
@@ -50,6 +51,9 @@ type buildSourcePG struct {
 	h       http.Handler
 	session *mcp.ClientSession
 	rec     *store.Reconciler
+	// writes records the client's writes while it is armed
+	// (blueprint_sync_agreement_pg_test.go).
+	writes *syncRecorder
 }
 
 func newBuildSourcePG(t *testing.T, with ...func(*Deps)) *buildSourcePG {
@@ -63,7 +67,8 @@ func newBuildSourcePG(t *testing.T, with ...func(*Deps)) *buildSourcePG {
 		_, _ = pool.Exec(context.Background(), `DELETE FROM audit_events WHERE workspace_id = $1`, owner.ID)
 		_ = st.DeleteTenant(context.Background(), owner.ID)
 	})
-	cl := generationFakeClient()
+	writes := &syncRecorder{}
+	cl := interceptor.NewClient(generationFakeClient().(client.WithWatch), writes.funcs())
 	base := serverBase(t, st)
 	base.Client, base.Workspace = cl, coretest.Workspaces{owner.ID}
 	base.Authz = &fakeMembershipChecker{memberOf: map[string]string{owner.ID: "user:client-1"}}
@@ -74,7 +79,7 @@ func newBuildSourcePG(t *testing.T, with ...func(*Deps)) *buildSourcePG {
 	}
 	srv := NewServer(base, deps)
 	srv.HydraAdminURL = fakeHydraURL(t)
-	return &buildSourcePG{ctx: ctx, owner: owner.ID, st: st, cl: cl, srv: srv, h: buildHandler(t, srv), session: mcpSessionAs(t, srv, "client-1"),
+	return &buildSourcePG{ctx: ctx, owner: owner.ID, st: st, cl: cl, srv: srv, h: buildHandler(t, srv), session: mcpSessionAs(t, srv, "client-1"), writes: writes,
 		rec: &store.Reconciler{Client: cl, BuildFanout: srv.Deploys, DeployGateTimeout: time.Hour, BuildGateTimeout: time.Hour, PreDeployGateTimeout: time.Hour}}
 }
 

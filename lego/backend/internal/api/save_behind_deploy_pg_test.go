@@ -559,15 +559,18 @@ func (f groupDeployPG) autoDeployOn(t *testing.T) {
 // build n and a prebuilt image's digest n.
 type saveRig struct {
 	*buildSourcePG
-	service tableService
-	source  string // the build source, for a linked service
-	made    int    // the services made
-	saves   int    // the saves made
+	// blueprint plans and approves Blueprint syncs in the rig's workspace.
+	blueprint *agreementPG
+	service   tableService
+	source    string // the build source, for a linked service
+	made      int    // the services made
+	saves     int    // the saves made
 }
 
 func newSaveRig(t *testing.T, service tableService) *saveRig {
 	t.Helper()
-	r := &saveRig{buildSourcePG: newBuildSourcePG(t, func(d *Deps) { d.EnvGroupsStore, d.Secrets = d.Store.(*store.PGStore), newMemSecretStore() }), service: service}
+	a := newAgreementPG(t)
+	r := &saveRig{buildSourcePG: a.buildSourcePG, blueprint: a, service: service}
 	r.push(1)
 	if service.linked {
 		var created struct {

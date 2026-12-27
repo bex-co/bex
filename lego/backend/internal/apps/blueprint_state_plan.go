@@ -894,7 +894,7 @@ func (r *blueprintActionResolver) planBlueprintResource(ctx context.Context, res
 		// A new group link alone opens one that reruns what the service runs
 		// (envgroups' selectServedBuild), and a suspended service deploys
 		// nothing.
-		if r.service != nil && !current.Spec.Suspended && (storeWrite || r.service.syncDeploysSpec(current, served, probe)) {
+		if r.service != nil && !current.Spec.Suspended && r.service.syncDeploysSpec(current, served, probe, storeWrite) {
 			if err := r.planReplacedRelease(ctx, &action, current, probe); err != nil {
 				return BlueprintPlanAction{}, err
 			}
@@ -2104,17 +2104,18 @@ func oneField(fields map[string]BlueprintField, name string) map[string]Blueprin
 }
 
 // syncDeploysSpec reports whether a sync moving service a from served, its spec
-// with every domain it configured, to next opens a deploy, as
-// patchChangedStackService decides it. Any change does, one the running release
-// takes in place (auto-deploy, the instance count) included, except maintenance
-// mode alone or a custom domain it adds, which waits for its verification.
-func (s *Service) syncDeploysSpec(a *appv1alpha1.App, served, next appv1alpha1.AppSpec) bool {
+// with every domain it configured, to next opens a deploy, by the decision
+// patchChangedStackService makes (stackSyncDeploys). storeWrites says the sync
+// writes variables to the service's store, which the plan's spec does not
+// show. A custom domain the sync adds waits for its verification, so it is no
+// change here; one it removes is.
+func (s *Service) syncDeploysSpec(a *appv1alpha1.App, served, next appv1alpha1.AppSpec, storeWrites bool) bool {
 	domains := s.customDomainHosts(a, &next)
 	if slices.ContainsFunc(s.customDomainHosts(a, &a.Spec), func(host string) bool { return !slices.Contains(domains, host) }) {
 		return true
 	}
 	next.Host, next.Hosts, next.HostRedirects = served.Host, served.Hosts, served.HostRedirects
-	return !reflect.DeepEqual(served, next) && !serviceSpecChangedOnlyByMaintenance(served, next)
+	return stackSyncDeploys(served, next, storeWrites)
 }
 
 // planReplacedRelease names on action what the deploy a sync opens replaces

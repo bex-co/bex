@@ -40,6 +40,7 @@ const (
 	stepCancel   = "cancel"
 	stepFail     = "fail"
 	stepLive     = "go live"
+	stepSync     = "plan, then approve"
 )
 
 // sequenceDeploy is a deploy of the model: its row, the step or save that
@@ -159,6 +160,7 @@ func runSaveSequence(t *testing.T, r *saveRig, seed uint64) {
 
 	r.build(t, 1)
 	c, _ := r.cell(t, tableSaveNamed(saveGroup))
+	r.blueprint.name, r.blueprint.bpID = c.name, "" // a Blueprint of its own, once a step plans one
 	if !image {
 		c.autoDeployOn(t)
 	}
@@ -269,7 +271,7 @@ func runSaveSequence(t *testing.T, r *saveRig, seed uint64) {
 		var choices []string
 		switch {
 		case m.ahead == nil:
-			choices = append([]string{stepDeploy, stepRestart}, saves...)
+			choices = append([]string{stepDeploy, stepRestart, stepSync}, saves...)
 			if image {
 				choices = append(choices, stepImageURL)
 			}
@@ -307,6 +309,43 @@ func runSaveSequence(t *testing.T, r *saveRig, seed uint64) {
 			start(stepImageURL, build)
 		case stepCancel, stepFail, stepLive:
 			end(step)
+		case stepSync:
+			// A Blueprint that declares the service as it is, with a health
+			// check path of its own, plans the change and is approved. The sync
+			// makes what its plan says, and its deploy runs the branch's latest
+			// commit, or the saved tag again.
+			want, head := m.next-1, r.commit(m.next-1)
+			file := fmt.Sprintf("services:\n- type: web\n  name: %s\n  plan: free\n  healthCheckPath: /health-%d\n", c.name, len(steps))
+			if image {
+				want, head = sequenceBuild(m.saved), ""
+				file += fmt.Sprintf("  runtime: image\n  image: {url: %s}\n", m.saved)
+			} else {
+				file += "  runtime: docker\n  repo: https://github.com/acme/web\n  branch: main\n  autoDeployTrigger: commit\n"
+			}
+			pulls := map[string]string{}
+			for n, tag := range sources {
+				pulls[r.image(c.name, n)] = tag
+			}
+			r.blueprint.file = file
+			r.blueprint.agrees(t, releases{head: head, pulls: pulls})
+			if t.Failed() {
+				fatal("the sync is not what its plan says")
+			}
+			d := c.deploys(t)[0]
+			if runs := c.runs(c.app(t, c.id)); sequenceBuild(runs) != want {
+				fatal("the sync runs %s, want build %d", runs, want)
+			}
+			name := d.Commit
+			if image {
+				name = d.Image
+			}
+			if got := sequenceBuild(name); got != want {
+				fatal("the sync's deploy names %q, build %d; want build %d", name, got, want)
+			}
+			named[d.ID] = name
+			serve(d, want)
+			m.live = want
+			m.history = append(m.history, &sequenceDeploy{deploy: d, kind: stepDeploy, build: want, ended: store.DeployLive})
 		default: // a save
 			before := c.deploys(t)[0]
 			c.save, c.mutation = step, r.mutation(tableSaveNamed(step))

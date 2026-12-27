@@ -6400,6 +6400,16 @@ type stackChanges struct {
 	domainClaims []store.Domain
 }
 
+// stackSyncDeploys is whether a Blueprint sync that moves a service's spec from
+// before to after opens a deploy, the one decision the sync and its plan both
+// make (patchChangedStackService, syncDeploysSpec). Any change does, one the
+// running release takes in place (auto-deploy, the instance count) included,
+// except maintenance mode alone. So do variables the sync writes for the
+// service that its spec does not show (storeWrites): the release reads them.
+func stackSyncDeploys(before, after appv1alpha1.AppSpec, storeWrites bool) bool {
+	return storeWrites || !reflect.DeepEqual(before, after) && !serviceSpecChangedOnlyByMaintenance(before, after)
+}
+
 // patchChangedStackService stages and patches an existing service the stack
 // apply changed: a maintenance-only spec change delegates to
 // ConfigureMaintenanceMode; everything else lands in one merge patch, with the
@@ -6433,8 +6443,7 @@ func (s *Service) patchChangedStackService(ctx context.Context, req CreateReques
 			}
 		}
 	}
-	actualSpecChanged := !reflect.DeepEqual(existing.Spec, final.Spec)
-	maintenanceOnly := actualSpecChanged && serviceSpecChangedOnlyByMaintenance(existing.Spec, final.Spec)
+	maintenanceOnly := !reflect.DeepEqual(existing.Spec, final.Spec) && serviceSpecChangedOnlyByMaintenance(existing.Spec, final.Spec)
 	if maintenanceOnly && !changes.environmentChanged {
 		verbCtx, ref := stackServiceTarget(ctx, existing)
 		return s.ConfigureMaintenanceMode(verbCtx, ref, maintenanceModeView(final.Spec.MaintenanceMode))
@@ -6446,7 +6455,7 @@ func (s *Service) patchChangedStackService(ctx context.Context, req CreateReques
 	}
 	// Variables the sync wrote to the service's store go with its move too: in a
 	// write of their own, the service would reach its new environment without them.
-	deploySpecChanged := actualSpecChanged && !maintenanceOnly || changes.environmentChanged && req.applyCopiedEnv != nil
+	deploySpecChanged := stackSyncDeploys(existing.Spec, final.Spec, changes.environmentChanged && req.applyCopiedEnv != nil)
 	// A Blueprint sync or deploy that changes the service's settings records
 	// each change as its own setter does (w9/091, w9/092): a managed App's
 	// row-owned settings once persistBlueprintIntent's rows change, everything
