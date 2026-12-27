@@ -214,20 +214,21 @@ func TestMeterWaitsForImagesStillUploading(t *testing.T) {
 	ran := time.Date(2026, 12, 26, 22, 56, 19, 0, time.UTC)
 	fake := &fakeMeterStore{}
 	sizer := &fakeSizer{bytes: map[string]int64{"os-last": 7}, pending: map[string]bool{}}
-	for _, id := range []string{"1", "2", "3", "4", "last"} {
+	// Failures with an upload between them are not a registry that is down.
+	for _, id := range []string{"1", "2", "failed-1", "3", "failed-2", "4", "failed-3", "last"} {
 		fake.unsized = append(fake.unsized, store.SandboxStorageObject{
 			WorkspaceID: "tea-a", ObjectID: "sbx-" + id, Kind: store.StorageKindRootfs, Ref: "os-" + id, RanSince: ran,
 		})
-		sizer.pending["os-"+id] = id != "last"
+		sizer.pending["os-"+id] = len(id) == 1
 	}
 	metrics := NewStorageMetrics(prometheus.NewRegistry())
 	m := &Meter{Store: fake, Sizer: sizer, StorageMetrics: metrics}
 	m.settleStorage(context.Background())
 	if len(fake.sized) != 1 || fake.sized[0] != "tea-a/sbx-last=7" {
-		t.Errorf("sized = %v, want only sbx-last, behind %d uploads", fake.sized, len(sizer.calls)-1)
+		t.Errorf("sized = %v, want only sbx-last, behind the %d before it", fake.sized, len(sizer.calls)-1)
 	}
-	if got := testutil.ToFloat64(metrics.sizeFailures); got != 0 {
-		t.Errorf("size failures = %v, want 0", got)
+	if got := testutil.ToFloat64(metrics.sizeFailures); got != 3 {
+		t.Errorf("size failures = %v, want 3: an upload is none", got)
 	}
 	if !sizer.since["os-1"].Equal(ran) {
 		t.Errorf("the sizer was told the sandbox ran since %v, want %v", sizer.since["os-1"], ran)

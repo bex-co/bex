@@ -496,8 +496,11 @@ func imageBytes(img v1.Image) (int64, error) {
 	if err != nil {
 		return 0, err
 	}
-	size, _, err := manifestBytes(raw)
-	return size, err
+	m, err := parseManifest(raw)
+	if err != nil {
+		return 0, err
+	}
+	return m.bytes()
 }
 
 // resolvedSource is a source reference resolved to the digest an import

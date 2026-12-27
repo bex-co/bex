@@ -280,18 +280,18 @@ func (r *RegistrySizer) SnapshotBytes(ctx context.Context, workspaceID, ref stri
 	if err != nil {
 		return 0, err
 	}
-	body, _, err := r.get(ctx, "/v2/"+escapeRepository(repo)+"/manifests/"+url.PathEscape(tag), manifestAccept)
+	manifest, err := r.manifest(ctx, repo, tag)
 	if err != nil {
 		return 0, err
 	}
-	size, config, err := manifestBytes(body)
+	size, err := manifest.bytes()
 	if err != nil {
 		return 0, fmt.Errorf("registry manifest %s:%s: %w", repo, tag, err)
 	}
 	if ranSince.IsZero() {
 		return size, nil
 	}
-	committed, err := r.imageCreated(ctx, repo, config)
+	committed, err := r.imageCreated(ctx, repo, manifest.Config.Digest)
 	if err != nil {
 		return 0, err
 	}
@@ -300,6 +300,37 @@ func (r *RegistrySizer) SnapshotBytes(ctx context.Context, workspaceID, ref stri
 		return 0, fmt.Errorf("%w in %s since the sandbox last ran", errSnapshotNotReady, repo)
 	}
 	return size, nil
+}
+
+// imageManifest is what sizing an image reads of its manifest.
+type imageManifest struct {
+	Config    manifestBlob      `json:"config"`
+	Layers    []manifestBlob    `json:"layers"`
+	Manifests []json.RawMessage `json:"manifests"` // an index's
+}
+
+type manifestBlob struct {
+	Digest string `json:"digest"`
+	Size   int64  `json:"size"`
+}
+
+func (r *RegistryConfig) manifest(ctx context.Context, repo, tag string) (imageManifest, error) {
+	body, _, err := r.get(ctx, "/v2/"+escapeRepository(repo)+"/manifests/"+url.PathEscape(tag), manifestAccept)
+	if err != nil {
+		return imageManifest{}, err
+	}
+	m, err := parseManifest(body)
+	if err != nil {
+		return m, fmt.Errorf("registry manifest %s:%s: %w", repo, tag, err)
+	}
+	return m, nil
+}
+
+func parseManifest(body []byte) (m imageManifest, err error) {
+	if json.Unmarshal(body, &m) != nil {
+		return m, errors.New("bad manifest")
+	}
+	return m, nil
 }
 
 // imageCreated is when repo's image with the config blob digest was committed,
@@ -345,38 +376,23 @@ func newestSnapshotTag(tags []string) (string, bool) {
 	return best, found
 }
 
-// manifestBytes is config.size + sum(layers[].size) of an image manifest, and
-// its config blob's digest. An index (a multi-platform image) is refused: the
-// commit job pushes one image.
-func manifestBytes(body []byte) (int64, string, error) {
-	var m struct {
-		MediaType string `json:"mediaType"`
-		Config    struct {
-			Digest string `json:"digest"`
-			Size   int64  `json:"size"`
-		} `json:"config"`
-		Layers []struct {
-			Size int64 `json:"size"`
-		} `json:"layers"`
-		Manifests []json.RawMessage `json:"manifests"`
-	}
-	if err := json.Unmarshal(body, &m); err != nil {
-		return 0, "", fmt.Errorf("bad manifest")
-	}
+// bytes is config.size + sum(layers[].size). An index (a multi-platform image)
+// is refused: the commit job pushes one image.
+func (m imageManifest) bytes() (int64, error) {
 	if len(m.Manifests) > 0 || len(m.Layers) == 0 {
-		return 0, "", fmt.Errorf("not a single-image manifest")
+		return 0, fmt.Errorf("not a single-image manifest")
 	}
 	total := m.Config.Size
 	if total < 0 {
-		return 0, "", fmt.Errorf("negative blob size")
+		return 0, fmt.Errorf("negative blob size")
 	}
 	for _, l := range m.Layers {
 		if l.Size < 0 || total > store.MaxStorageObjectBytes-l.Size {
-			return 0, "", fmt.Errorf("blob sizes out of range")
+			return 0, fmt.Errorf("blob sizes out of range")
 		}
 		total += l.Size
 	}
-	return total, m.Config.Digest, nil
+	return total, nil
 }
 
 // repositoryUsage is what a repository holds, for the orphan sweep's
@@ -386,8 +402,7 @@ func manifestBytes(body []byte) (int64, string, error) {
 // repository in its catalog). A repository or tag gone between reads holds
 // nothing, and a tag that is not a single image (an index) adds nothing.
 func (r *RegistryConfig) repositoryUsage(ctx context.Context, repo string) (bytes int64, newest time.Time, tagged bool, err error) {
-	escaped := escapeRepository(repo)
-	tags, err := r.listTags(ctx, escaped, repo)
+	tags, err := r.listTags(ctx, escapeRepository(repo), repo)
 	if isRegistryNotFound(err) || (err == nil && len(tags) == 0) {
 		return 0, newest, false, nil
 	}
@@ -396,25 +411,12 @@ func (r *RegistryConfig) repositoryUsage(ctx context.Context, repo string) (byte
 	}
 	blobs := map[string]int64{}
 	for _, tag := range tags {
-		body, _, err := r.get(ctx, "/v2/"+escaped+"/manifests/"+url.PathEscape(tag), manifestAccept)
+		m, err := r.manifest(ctx, repo, tag)
 		if isRegistryNotFound(err) {
 			continue
 		}
 		if err != nil {
 			return 0, newest, false, err
-		}
-		var m struct {
-			Config struct {
-				Digest string `json:"digest"`
-				Size   int64  `json:"size"`
-			} `json:"config"`
-			Layers []struct {
-				Digest string `json:"digest"`
-				Size   int64  `json:"size"`
-			} `json:"layers"`
-		}
-		if err := json.Unmarshal(body, &m); err != nil {
-			return 0, newest, false, fmt.Errorf("registry manifest %s:%s: bad manifest", repo, tag)
 		}
 		if m.Config.Digest == "" {
 			continue

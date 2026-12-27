@@ -278,7 +278,6 @@ func TestRestorePutsEverythingBack(t *testing.T) {
 	}
 }
 
-// What no save writes is refused, and nothing is written outside the volume.
 // A time that a count of nanoseconds cannot hold.
 func TestRestoreKeepsATimeFarFromNow(t *testing.T) {
 	dir := t.TempDir()
@@ -295,6 +294,7 @@ func TestRestoreKeepsATimeFarFromNow(t *testing.T) {
 	}
 }
 
+// What no save writes is refused, and nothing is written outside the volume.
 func TestRestoreRefusesAnArchiveNoSaveWrites(t *testing.T) {
 	root := directory("./")
 	whole := archiveOf(t, root, file("a", strings.Repeat("x", 5000)))

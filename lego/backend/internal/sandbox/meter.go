@@ -429,7 +429,8 @@ func (m *Meter) sizeImages(ctx context.Context) {
 			continue
 		}
 		if errors.Is(err, errSnapshotNotReady) {
-			continue // the registry answered: the save is still uploading
+			consecutive = 0 // the registry answered: the save is still uploading
+			continue
 		}
 		failed++
 		consecutive++

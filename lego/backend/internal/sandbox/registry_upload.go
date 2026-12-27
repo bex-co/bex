@@ -26,13 +26,14 @@ import (
 
 // defaultUploadChunk is the most one request writes to the sandbox registry.
 // Zot reads each request for at most its readTimeout, 60 s on bex's registry
-// (lego/operator/internal/registry/zotconfig.go), and go-containerregistry
-// sends a layer as one PATCH that streams it from the source as the source
-// serves it. A layer the source and bex-api took longer than that to pass on
-// was cut, and its import failed internal_error (w22/047: python:3.13's 243 MB
-// layer took 22 to 41 s on production; anaconda3's is 1.4 GB). A chunk is read
-// into memory before it is sent, so its PATCH lasts as long as bex-api takes to
-// hand 16 MiB to Zot in-cluster, however slowly the source serves the layer.
+// when this was written (lego/operator/internal/registry/zotconfig.go), and
+// go-containerregistry sends a layer as one PATCH that streams it from the
+// source as the source serves it. A layer the source and bex-api took longer
+// than that to pass on was cut, and its import failed internal_error (w22/047:
+// python:3.13's 243 MB layer took 22 to 41 s on production; anaconda3's is
+// 1.4 GB). A chunk is read into memory before it is sent, so its PATCH lasts as
+// long as bex-api takes to hand 16 MiB to Zot in-cluster, however slowly the
+// source serves the layer.
 // The cost is one buffer per layer in flight (go-containerregistry writes four
 // at once, an import replica two images) and one request per chunk.
 const defaultUploadChunk = 16 << 20
