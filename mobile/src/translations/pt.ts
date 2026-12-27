@@ -540,6 +540,15 @@ export const pt = {
         "Este serviço ainda não tem nenhum deploy no ar. Faça um deploy primeiro ou aguarde até que um deploy em andamento entre no ar.",
       noSuccessfulBuild:
         "Nenhum build bem-sucedido foi detectado ainda. Aguarde a publicação do primeiro deploy.",
+      buildSourceNotBuilt:
+        "A fonte de build deste serviço ainda não foi compilada. Faça o build dela primeiro.",
+      diskAttached: "Este serviço já tem um disco. Um serviço só pode ter um.",
+      multipleInstances:
+        "Serviços com disco persistente podem executar apenas uma instância. Reduza para 1 instância antes de adicionar um disco.",
+      autoscalingEnabled:
+        "Serviços com disco persistente não podem usar escalonamento automático. Desative o escalonamento automático antes de adicionar um disco.",
+      diskRestoreInProgress:
+        "Um snapshot já está sendo restaurado neste disco. Aguarde o fim dessa restauração.",
       unavailable:
         "O servidor não conseguiu confirmar esta ação agora. Tente novamente.",
       generic:

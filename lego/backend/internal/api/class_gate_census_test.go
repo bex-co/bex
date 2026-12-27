@@ -204,6 +204,7 @@ var classGateCensus = map[string]classGate{
 
 	// Gates on one branch of a write.
 	"postgres.Service.authorizeDatadogAPIKey": {gate: exportGate, branch: "a create, update or recovery that sets a Datadog key"},
+	"postgres.Service.ActionCapabilities":     {gate: exportGate, branch: "the manage_credentials row, denied to a caller whose class the credential verbs refuse (w27/m1143)"},
 	"webhooks.Service.Update":                 {gate: exportGate, branch: "a new destination URL (w9/m481)"},
 	"projects.Service.createWithEnvironments": {gate: exportGate, branch: "environments created with access-control settings (w31/276)"},
 	"projects.Service.authorizeCreateWithEnvironments": {gate: exportGate,

@@ -139,13 +139,8 @@ func (s *Service) AddDisk(ctx context.Context, serviceID, name, mountPath string
 	if err != nil {
 		return DiskView{}, err
 	}
-	appID := managedAppID(a)
-	if appID == "" {
-		return DiskView{}, fmt.Errorf("%w: this service is not managed by the control plane", core.ErrBadRequest)
-	}
-	if a.Spec.Disk != nil {
-		return DiskView{}, core.NewConflictError("DISK_LIMIT",
-			"this service already has a disk; a service can have at most one", nil)
+	if _, err := diskSlotRefusal(a); err != nil {
+		return DiskView{}, err
 	}
 	// A disk is a paid resource that starts billing the moment it exists, so it
 	// goes through the same payment gate a plan change does rather than the
@@ -153,7 +148,7 @@ func (s *Service) AddDisk(ctx context.Context, serviceID, name, mountPath string
 	if err := s.RequirePlanBilling(ctx, tenantID, a.Spec.Tier); err != nil {
 		return DiskView{}, err
 	}
-	disk, err := s.Store.CreateDisk(ctx, tenantID, appID, name, mountPath, sizeGB)
+	disk, err := s.Store.CreateDisk(ctx, tenantID, managedAppID(a), name, mountPath, sizeGB)
 	if err != nil {
 		return DiskView{}, store.MapError(err)
 	}
@@ -450,13 +445,10 @@ func diskShapeRefusals(spec appv1alpha1.AppSpec) []diskShapeRefusal {
 	return refusals
 }
 
-// validateDisk applies the eligibility rules the CRD enforces in CEL, so every
-// surface refuses the same disk for the same stated reason instead of leaving
-// it to the API server's less legible message. sizeGB is the size asked for or
-// the surface's default, never 0 for "none named". currentGB is the size of the
-// disk the request re-declares, 0 for a new one (validateDiskSize).
-func validateDisk(a *appv1alpha1.App, name, mountPath string, sizeGB, currentGB int32) (string, string, int32, error) {
-	name, mountPath = strings.TrimSpace(name), strings.TrimSpace(mountPath)
+// diskServiceRefusal is why a's type, plan, instance count or autoscaling
+// keeps a disk off it: the refusal every surface words alike, and the
+// precondition the add_disk row gives for it. "" and nil when a may have one.
+func diskServiceRefusal(a *appv1alpha1.App) (precondition string, err error) {
 	serviceType := a.Spec.Type
 	if serviceType == "" {
 		serviceType = appv1alpha1.TypeWebService
@@ -464,21 +456,59 @@ func validateDisk(a *appv1alpha1.App, name, mountPath string, sizeGB, currentGB 
 	switch serviceType {
 	case appv1alpha1.TypeWebService, appv1alpha1.TypePrivateService, appv1alpha1.TypeBackgroundWorker:
 	default:
-		return "", "", 0, fmt.Errorf("%w: a %s cannot have a disk; disks are supported on web services, private services and background workers",
+		return core.PrecondUnavailable, fmt.Errorf("%w: a %s cannot have a disk; disks are supported on web services, private services and background workers",
 			core.ErrBadRequest, serviceType)
 	}
 	if !core.PaidPlan(a.Spec.Tier) {
-		return "", "", 0, fmt.Errorf("%w: %s", core.ErrBadRequest, diskPaidPlanRefusal)
+		return core.PrecondPaidPlanRequired, fmt.Errorf("%w: %s", core.ErrBadRequest, diskPaidPlanRefusal)
 	}
 	if running := a.RunningTier(); running != a.Spec.Tier && !core.PaidPlan(running) {
-		return "", "", 0, fmt.Errorf("%w: %s; deploy the saved %s plan first",
+		return core.PrecondPaidPlanRequired, fmt.Errorf("%w: %s; deploy the saved %s plan first",
 			core.ErrBadRequest, diskPaidPlanRefusal, planLabel(a.Spec.Tier))
 	}
 	if a.Spec.Replicas > 1 {
-		return "", "", 0, fmt.Errorf("%w: %s", core.ErrBadRequest, diskInstancesRefusal(a.Spec.Replicas))
+		return core.PrecondMultipleInstances, fmt.Errorf("%w: %s", core.ErrBadRequest, diskInstancesRefusal(a.Spec.Replicas))
 	}
 	if a.Spec.Autoscaling != nil && a.Spec.Autoscaling.Enabled {
-		return "", "", 0, fmt.Errorf("%w: %s; turn autoscaling off first", core.ErrBadRequest, diskWithAutoscalingRefusal)
+		return core.PrecondAutoscalingEnabled, fmt.Errorf("%w: %s; turn autoscaling off first", core.ErrBadRequest, diskWithAutoscalingRefusal)
+	}
+	return "", nil
+}
+
+// diskSlotRefusal is why a has no room for a new disk, as diskServiceRefusal
+// answers: no control-plane row to hang it on, or the one disk it may have.
+func diskSlotRefusal(a *appv1alpha1.App) (precondition string, err error) {
+	switch {
+	case managedAppID(a) == "":
+		return core.PrecondUnavailable, fmt.Errorf("%w: this service is not managed by the control plane", core.ErrBadRequest)
+	case a.Spec.Disk != nil:
+		return core.PrecondDiskAttached, core.NewConflictError("DISK_LIMIT",
+			"this service already has a disk; a service can have at most one", nil)
+	}
+	return "", nil
+}
+
+// addDiskPrecondition is what AddDisk refuses a for before it reads the
+// request's own values, in AddDisk's order.
+func (s *Service) addDiskPrecondition(ctx context.Context, a *appv1alpha1.App) string {
+	if precondition, err := diskServiceRefusal(a); err != nil {
+		return precondition
+	}
+	if precondition, err := diskSlotRefusal(a); err != nil {
+		return precondition
+	}
+	return core.BillingPrecondition(s.RequirePlanBilling(ctx, a.Labels[core.LabelTenant], a.Spec.Tier))
+}
+
+// validateDisk applies the eligibility rules the CRD enforces in CEL, so every
+// surface refuses the same disk for the same stated reason instead of leaving
+// it to the API server's less legible message. sizeGB is the size asked for or
+// the surface's default, never 0 for "none named". currentGB is the size of the
+// disk the request re-declares, 0 for a new one (validateDiskSize).
+func validateDisk(a *appv1alpha1.App, name, mountPath string, sizeGB, currentGB int32) (string, string, int32, error) {
+	name, mountPath = strings.TrimSpace(name), strings.TrimSpace(mountPath)
+	if _, err := diskServiceRefusal(a); err != nil {
+		return "", "", 0, err
 	}
 	if err := validateDiskName(name); err != nil {
 		return "", "", 0, err

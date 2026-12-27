@@ -57,6 +57,16 @@ const esCapabilities: Record<string, string> = {
     "Este servicio aún no tiene ningún despliegue publicado. Despliégalo primero o espera a que se publique un despliegue en curso.",
   "capabilities.blockedNoSuccessfulBuild":
     "Aún no se detectó ninguna compilación exitosa. Espera a que el primer despliegue se publique.",
+  "capabilities.blockedBuildSourceNotBuilt":
+    "La fuente de compilación de este servicio aún no se ha compilado. Compílala primero.",
+  "capabilities.blockedDiskAttached":
+    "Este servicio ya tiene un disco. Un servicio solo puede tener uno.",
+  "capabilities.blockedMultipleInstances":
+    "Los servicios con un disco persistente solo pueden ejecutar una instancia. Reduce la escala a 1 instancia antes de añadir un disco.",
+  "capabilities.blockedAutoscalingEnabled":
+    "Los servicios con un disco persistente no pueden usar escalado automático. Desactiva el escalado automático antes de añadir un disco.",
+  "capabilities.blockedDiskRestoreInProgress":
+    "Ya se está restaurando una instantánea en este disco. Espera a que termine esa restauración.",
   "capabilities.blockedUnavailable":
     "El servidor no pudo confirmar esta acción en este momento. Inténtalo de nuevo.",
   "capabilities.blockedGeneric":

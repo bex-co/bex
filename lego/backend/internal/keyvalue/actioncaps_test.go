@@ -19,7 +19,6 @@ package keyvalue
 import (
 	"context"
 	"errors"
-	"fmt"
 	"slices"
 	"testing"
 
@@ -60,76 +59,21 @@ func TestActionCapabilities_NoRestart(t *testing.T) {
 	}
 }
 
-// TestActionCapabilities_SuspendResumeAgreeWithTheVerb (w4/m578): for an Admin
-// and a Developer, on a member of a protected and of an unprotected
-// environment, the projection's suspend and resume decisions are the verbs'
-// own answers. Before w4/m578 the projection decided both on can_operate alone,
-// so a Developer on a protected store was offered a Suspend and a Resume the
-// verb then refused with 403 (requireUnprotected asks for the Admin role
-// there). An Admin keeps the confirmation hint on suspend, and the Developer's
-// refusal is named so a client can say only an Admin may.
-func TestActionCapabilities_SuspendResumeAgreeWithTheVerb(t *testing.T) {
-	roles := []struct {
-		name  string
-		authz core.Checker
-		admin bool
-	}{{"admin", allowAllRelations{}, true}, {"developer", denyWorkspaceManage{}, false}}
-	for _, role := range roles {
-		for _, protected := range []bool{true, false} {
-			for _, action := range []string{core.ActionSuspend, core.ActionResume} {
-				t.Run(fmt.Sprintf("%s/%s/protected=%t", role.name, action, protected), func(t *testing.T) {
-					obj := keyValueForProtection("red-cache", "cache", true)
-					if !protected {
-						obj.Labels[core.LabelEnvironment] = "env-staging" // a member, of an unprotected environment
-					}
-					obj.Spec.Suspended = action == core.ActionResume // the state the verb acts on
-					svc, cl, prot := protectedKeyValueService(obj)
-					svc.Authz = role.authz
-					ctx := ctxAsCaller()
-
-					acts, err := svc.ActionCapabilities(ctx, obj.Name)
-					if err != nil {
-						t.Fatalf("ActionCapabilities: %v", err)
-					}
-					if prot.calls != 1 {
-						t.Errorf("projection read protection %d times, want once for both verbs", prot.calls)
-					}
-					got := actionByID(t, acts, action)
-					verb := svc.Suspend
-					if action == core.ActionResume {
-						verb = svc.Resume
-					}
-					_, verbErr := verb(ctx, obj.Name)
-
-					allowed := got.Outcome == core.DecisionAllowed
-					if want := role.admin || !protected; allowed != want || (verbErr == nil) != want {
-						t.Fatalf("projection %+v and verb error %v disagree, want allowed=%t for both", got, verbErr, want)
-					}
-					switch {
-					case !allowed:
-						if got.Reason != core.ReasonProtectedEnvironmentAdmin || got.Precondition != "" || !errors.Is(verbErr, core.ErrForbidden) {
-							t.Errorf("refused %s = %+v (verb %v), want denied/%s with no precondition and ErrForbidden",
-								action, got, verbErr, core.ReasonProtectedEnvironmentAdmin)
-						}
-						var after appv1alpha1.KeyValue
-						if err := cl.Get(ctx, client.ObjectKeyFromObject(obj), &after); err != nil {
-							t.Fatalf("get: %v", err)
-						}
-						if after.Spec.Suspended != obj.Spec.Suspended {
-							t.Error("a refused verb must not change the store")
-						}
-					case action == core.ActionSuspend && protected:
-						if got.Precondition != core.PrecondProtectedConfirmation {
-							t.Errorf("an Admin's protected suspend = %+v, want the confirmation hint", got)
-						}
-					default:
-						if got.Precondition != "" {
-							t.Errorf("%s = %+v, want ready", action, got)
-						}
-					}
-				})
-			}
-		}
+// TestActionCapabilities_ReadsProtectionOnce: every restricted row shares one
+// protection read, and an Admin's protected suspend keeps the confirmation
+// hint, which no verb asks for (w8/187).
+func TestActionCapabilities_ReadsProtectionOnce(t *testing.T) {
+	svc, _, prot := protectedKeyValueService(keyValueForProtection("red-locked", "locked", true))
+	svc.Authz = allowAllRelations{}
+	acts, err := svc.ActionCapabilities(ctxAsCaller(), "red-locked")
+	if err != nil {
+		t.Fatalf("ActionCapabilities: %v", err)
+	}
+	if prot.calls != 1 {
+		t.Errorf("projection read protection %d times, want once", prot.calls)
+	}
+	if got := actionByID(t, acts, core.ActionSuspend); got.Precondition != core.PrecondProtectedConfirmation {
+		t.Errorf("an Admin's protected suspend = %+v, want the confirmation hint", got)
 	}
 }
 

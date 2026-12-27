@@ -1573,10 +1573,6 @@ const ptServices: Record<string, string> = {
     "Um downgrade para o plano Free está salvo para o próximo deploy. Discos exigem um plano de computação pago.",
   "services.diskApplyingFreeDeploy":
     "Um downgrade para o plano Free entra em vigor quando o deploy atual terminar. Discos exigem um plano de computação pago.",
-  "services.diskSingleInstanceOnly":
-    "Serviços com disco persistente podem executar apenas uma única instância. Reduza para 1 instância antes de adicionar um disco.",
-  "services.diskAutoscalingUnsupported":
-    "Serviços com disco persistente não podem usar escalonamento automático. Desative o escalonamento automático antes de adicionar um disco.",
   "services.diskAddAction": "Adicionar disco",
   "services.createDiskRemove": "Remover disco",
   "services.createEnvGroupsDescription":

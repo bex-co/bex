@@ -132,10 +132,10 @@ export function diskAttachIneligibleReason({
     return "services.diskPaidOnly";
   }
   if (autoscalingEnabled) {
-    return "services.diskAutoscalingUnsupported";
+    return "capabilities.blockedAutoscalingEnabled";
   }
   if ((numInstances ?? 1) > 1) {
-    return "services.diskSingleInstanceOnly";
+    return "capabilities.blockedMultipleInstances";
   }
   return null;
 }

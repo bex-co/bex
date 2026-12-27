@@ -58,8 +58,9 @@ type DeployItem = "latest" | "clear" | "commit" | "build";
  * parameter-free `triggerDeploy` would build the branch head (w1/m148). A
  * specific-commit deploy also turns auto-deploy off in the same mutation, as
  * Render's dashboard does, so the next push cannot replace the pin. Every item
- * follows the deploy decision: Render's role table gives a Contributor
- * "Trigger service deploys", a specific commit or build included (w9/m622).
+ * but Restart follows the deploy decision: Render's role table gives a
+ * Contributor "Trigger service deploys", a specific commit or build included
+ * (w9/m622).
  *
  * While the workspace's pipeline minutes are spent the whole menu is disabled,
  * Restart included, with Render's notice on hover (its `sFe`, w3/108). A
@@ -146,17 +147,18 @@ export function ManualDeployButton({
   const dialogBlocked = actionConfirm.blockedReason ?? permissionReason;
   // Restart answers its own serverActions row, not the deploy decision: a
   // service whose release never went live names no_running_instance there
-  // while deploys stay allowed. The item and its confirm read that row, so
-  // the control shows disabled with the reason instead of failing after the
-  // click; the recheck before dispatch reads it too.
-  const restartBlocked =
-    projectionReason(
-      serverActions,
-      currentWorkspaceId,
-      service.id,
-      "restart",
-      t,
-    ) ?? permissionReason;
+  // while deploys stay allowed, and one linked to a build source that has not
+  // built restarts its live release while deploys wait. The item and its
+  // confirm read that row, so the control shows disabled with the reason
+  // instead of failing after the click; the recheck before dispatch reads it
+  // too.
+  const restartBlocked = projectionReason(
+    serverActions,
+    currentWorkspaceId,
+    service.id,
+    "restart",
+    t,
+  );
   const restartDialogBlocked = actionConfirm.blockedReason ?? restartBlocked;
 
   async function startItem(item: DeployItem) {
@@ -206,8 +208,8 @@ export function ManualDeployButton({
   }
 
   function openDialog(kind: "restart" | "commit" | "build") {
-    if (busy || permissionReason) return;
-    if (kind === "restart" && restartBlocked) return;
+    if (busy || (kind === "restart" ? restartBlocked : permissionReason))
+      return;
     const binding = actionConfirm.openConfirm(
       kind === "restart" ? "restart" : "deploy",
     );
@@ -253,7 +255,7 @@ export function ManualDeployButton({
   }
 
   async function handleRestart() {
-    if (dialogBlocked || dialog?.kind !== "restart") return;
+    if (restartDialogBlocked || dialog?.kind !== "restart") return;
     await runDeploy(dialog.binding, () => restart(service.id));
   }
 

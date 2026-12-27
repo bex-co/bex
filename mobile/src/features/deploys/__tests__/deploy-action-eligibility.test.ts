@@ -96,6 +96,18 @@ describe("deploy action eligibility", () => {
     ).toBe(true);
   });
 
+  it("says that a linked service waits for its build source", () => {
+    const eligibility = deployActionEligibility({
+      requestId: "confirm-trigger",
+      action: "trigger",
+      serviceId: "srv-one",
+      server: { outcome: "allowed", precondition: "build_source_not_built" },
+    });
+    expect(!eligibility.allowed && eligibility.error.message).toBe(
+      "The service's build source has not built yet.",
+    );
+  });
+
   it("fails closed on denied, blocked, and missing decisions", () => {
     const trigger = (server: DeployServerGate) =>
       deployActionEligibility({

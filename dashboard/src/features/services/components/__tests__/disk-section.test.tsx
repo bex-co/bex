@@ -18,6 +18,9 @@ vi.mock("@tanstack/react-router", async (importOriginal) => {
   return { ...actual, Link: PlainLink };
 });
 
+const RESTORING_REASON =
+  "A snapshot is already being restored to this disk. Wait for that restore to finish.";
+
 const mockUseDisk = vi.fn();
 const mockUseDiskSnapshots = vi.fn();
 const mockUseDiskSnapshotWarning = vi.fn();
@@ -33,11 +36,15 @@ vi.mock("@/features/services/hooks/use-disks", () => ({
   useDiskSnapshots: (...args: unknown[]) => mockUseDiskSnapshots(...args),
   useDiskSnapshotWarning: (...args: unknown[]) =>
     mockUseDiskSnapshotWarning(...args),
-  useDiskSnapshotHealth: (...args: unknown[]) => ({
-    warning: mockUseDiskSnapshotWarning(...args),
-    restore: mockRestoreStatus(...args),
-    refetch: mockRefetchHealth,
-  }),
+  useDiskSnapshotHealth: (...args: unknown[]) => {
+    const restore = mockRestoreStatus(...args);
+    return {
+      warning: mockUseDiskSnapshotWarning(...args),
+      restore,
+      restoring: ["pending", "running"].includes(restore?.state),
+      refetch: mockRefetchHealth,
+    };
+  },
   useDiskMutations: () => ({
     addDisk: mockAddDisk,
     growDisk: mockGrowDisk,
@@ -1051,7 +1058,11 @@ describe("DiskSection", () => {
         />,
       );
 
-      expect(useAdminOnlyActions).toHaveBeenCalledWith("service", "srv-1");
+      expect(useAdminOnlyActions).toHaveBeenCalledWith(
+        "service",
+        "srv-1",
+        expect.any(String),
+      );
       const addButton = screen.getByRole("button", { name: /add disk/i });
       expect(addButton).toBeDisabled();
       await user.hover(addButton.parentElement!);
@@ -1413,6 +1424,38 @@ describe("DiskSection", () => {
     });
   });
 
+  // The rows name a disk already attached and a restore in progress, so an
+  // answer from before either changed must not hold a control (w27/m1143).
+  it("asks for the rows again once the disk, a restore or the scaling changes", () => {
+    const section = (scaling = {}) => (
+      <DiskSection
+        serviceId="srv-1"
+        plan="starter"
+        serviceType="web_service"
+        {...scaling}
+      />
+    );
+    const asked = () => vi.mocked(useAdminOnlyActions).mock.lastCall?.[2];
+    const { rerender } = render(section());
+    const seen = [asked()];
+    const next = (scaling?: object) => {
+      rerender(section(scaling));
+      seen.push(asked());
+    };
+    next();
+    expect(new Set(seen).size).toBe(1);
+
+    mockUseDisk.mockReturnValue(attached);
+    next();
+    mockRestoreStatus.mockReturnValue({ state: "running" });
+    next();
+    mockUseDisk.mockReturnValue(noDisk);
+    mockRestoreStatus.mockReturnValue(null);
+    next({ numInstances: 2 });
+    next({ autoscalingEnabled: true });
+    expect(new Set(seen).size).toBe(5);
+  });
+
   // w35/m826: disk snapshot restore lifecycle visibility and concurrent-click
   // protection in SnapshotsCard.
   describe("snapshot restore status banners (w35/m826)", () => {
@@ -1426,8 +1469,11 @@ describe("DiskSection", () => {
       ["pending", /snapshot restore pending/i],
       ["running", /snapshot restore in progress/i],
     ] as const)(
-      "shows an in-progress banner and disables Restore buttons while %s",
-      (state, title) => {
+      "shows an in-progress banner while %s, and Restore says what holds it",
+      async (state, title) => {
+        vi.mocked(useAdminOnlyActions).mockReturnValue((action) =>
+          action === "restore_disk_snapshot" ? RESTORING_REASON : undefined,
+        );
         mockUseDisk.mockReturnValue(attached);
         mockUseDiskSnapshots.mockReturnValue({
           ...noSnapshots,
@@ -1456,9 +1502,12 @@ describe("DiskSection", () => {
         expect(alert).toHaveTextContent(
           /service is stopped while the snapshot is restored/i,
         );
-        expect(
-          screen.getByRole("button", { name: /^restore$/i }),
-        ).toBeDisabled();
+        const restore = screen.getByRole("button", { name: /^restore$/i });
+        expect(restore).toBeDisabled();
+        await userEvent.setup().hover(restore.parentElement!);
+        expect(await screen.findByRole("tooltip")).toHaveTextContent(
+          RESTORING_REASON,
+        );
       },
     );
 

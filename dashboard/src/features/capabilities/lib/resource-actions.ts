@@ -82,6 +82,14 @@ export const RESOURCE_PRECONDITIONS = [
   "scale_plan_required",
   "no_running_instance",
   "no_successful_build",
+  // A linked service ships its build source's build, so a deploy, and the
+  // one a Resume opens, waits for the first (w27/m1143).
+  "build_source_not_built",
+  // What keeps a disk off a service, and a second restore off a disk.
+  "disk_attached",
+  "multiple_instances",
+  "autoscaling_enabled",
+  "disk_restore_in_progress",
   "unavailable",
 ] as const;
 
@@ -293,6 +301,16 @@ export function blockedReasonKey(
       return "capabilities.blockedNoRunningInstance";
     case "no_successful_build":
       return "capabilities.blockedNoSuccessfulBuild";
+    case "build_source_not_built":
+      return "capabilities.blockedBuildSourceNotBuilt";
+    case "disk_attached":
+      return "capabilities.blockedDiskAttached";
+    case "multiple_instances":
+      return "capabilities.blockedMultipleInstances";
+    case "autoscaling_enabled":
+      return "capabilities.blockedAutoscalingEnabled";
+    case "disk_restore_in_progress":
+      return "capabilities.blockedDiskRestoreInProgress";
     case "unavailable":
       return "capabilities.blockedUnavailable";
     case "":

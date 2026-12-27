@@ -76,13 +76,14 @@ var savedPlanReads = map[string]savedPlanRead{
 	"apps.Service.requireFreeHoursAvailable": {1, "after the running plan's check: a paid plan saved resumes through the deploy that applies it, spending no Free hours (w5/m929)"},
 	"jobs.resolvePlan":                       {1, "a one-off job needs a paid saved and a paid running plan, and runs on the running one by default (w6/m998)"},
 	"jobs.shellPlan":                         {1, "an ephemeral shell needs a paid saved and a paid running plan, and runs on the running one by default (w6/m1000)"},
-	"apps.validateDisk":                      {3, "a disk needs a paid saved and a paid running plan, and names the saved plan when it awaits deploy (w35/m825)"},
-	"apps.Service.ActionCapabilities":        {4, "the add_disk row mirrors validateDisk (a paid saved and a paid running plan, and the saved plan AddDisk's payment gate is priced on), and the toggle_maintenance_mode row mirrors Maintenance Mode's plan check (a paid saved plan, and no paid plan awaiting its deploy, w5/m928)"},
+	"apps.diskServiceRefusal":                {3, "a disk needs a paid saved and a paid running plan, and names the saved plan when it awaits deploy (w35/m825)"},
+	"apps.Service.addDiskPrecondition":       {1, "the add_disk row's payment gate is priced on the saved plan, as AddDisk's is"},
+	"apps.Service.ActionCapabilities":        {1, "the toggle_maintenance_mode row mirrors Maintenance Mode's plan check (a paid saved plan, and no paid plan awaiting its deploy, w5/m928)"},
 	"apps.maintenancePendingPlanError":       {5, "turning Maintenance Mode on needs a paid saved and a paid running plan, and names the saved plan the deploy applies (w5/m928)"},
 	"apps.Service.validateMaintenanceMode":   {1, "the saved half of Maintenance Mode's check: checkMaintenanceMode judges the running plan first (maintenancePendingPlanError), and a new service or a Blueprint sync that deploys runs the plan it declares (w5/m928)"},
 
 	// The plan a deploy, a resume or a rollback will run.
-	"apps.Service.resume":                {1, "a service with a paid plan saved resumes through the deploy that applies it (w5/m773, w5/m929)"},
+	"apps.Service.resumesThroughDeploy":  {1, "a service with a paid plan saved resumes through the deploy that applies it (w5/m773, w5/m929)"},
 	"apps.paidPlanNext":                  {1, "names the saved plan the deploy lifting a Free plan's hold applies"},
 	"deploys.Service.validateTrigger":    {1, "names the saved plan the deploy lifting a Free plan's hold applies (w5/m929)"},
 	"deploys.Service.RollbackComparison": {1, "a rollback runs the saved plan, compared with the plan the target deploy ran (w5/m930)"},

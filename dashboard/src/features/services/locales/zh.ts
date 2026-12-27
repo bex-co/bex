@@ -1360,10 +1360,6 @@ const zhServices: Record<string, string> = {
     "已保存降级到免费套餐（将在下次部署时生效）。磁盘需要付费计算套餐。",
   "services.diskApplyingFreeDeploy":
     "降级到免费套餐将在当前部署完成后生效。磁盘需要付费计算套餐。",
-  "services.diskSingleInstanceOnly":
-    "挂载持久磁盘的服务只能运行单个实例。请先缩容至 1 个实例再添加磁盘。",
-  "services.diskAutoscalingUnsupported":
-    "挂载持久磁盘的服务不支持自动伸缩。请先关闭自动伸缩再添加磁盘。",
   "services.diskAddAction": "添加磁盘",
   "services.createDiskRemove": "移除磁盘",
   "services.createEnvGroupsDescription":

@@ -22,15 +22,17 @@ export type AdminOnlyResource =
 /**
  * Why `action` on resource `id` cannot run now (still checking, refused with
  * its reason, or the check unavailable), or undefined when it may. A null id
- * asks nothing and blocks nothing.
+ * asks nothing and blocks nothing. `state` is what the caller knows of the
+ * resource that a refusal reads, and a change of it asks again.
  */
 export function useAdminOnlyActions(
   kind: AdminOnlyResource,
   id: string | null,
+  state?: string,
 ): (action: ResourceActionId) => string | undefined {
   const { t } = useTranslations();
   const { currentWorkspaceId } = useWorkspace();
-  const projection = useAdminOnlyProjection(kind, id);
+  const projection = useAdminOnlyProjection(kind, id, state);
   return useCallback(
     (action: ResourceActionId) =>
       id === null

@@ -385,9 +385,10 @@ const eligibilityScanLimit = 20
 // can_operate, the relation each verb checks (a rollback since w9/m622,
 // Render's "Trigger rollbacks"). Preconditions come from
 // the same predicates the verbs enforce: Trigger/Rollback share the
-// suspended + billing gates, Cancel needs an open deploy, Rollback an
-// eligible target (RollbackEligible). Read-only and non-auditing beyond its
-// own can_view gate; the verbs re-run every guard at dispatch.
+// suspended + billing gates, a deploy of a linked service then needs its build
+// source's build, Cancel needs an open deploy, Rollback an eligible target
+// (RollbackEligible). Read-only and non-auditing beyond its own can_view gate;
+// the verbs re-run every guard at dispatch.
 func (s *Service) ActionCapabilities(ctx context.Context, service string) ([]core.ActionDecision, error) {
 	ctx, err := s.ScopeActionTarget(ctx, service, s.ServiceWorkspace)
 	if err != nil {
@@ -424,9 +425,9 @@ func (s *Service) ActionCapabilities(ctx context.Context, service string) ([]cor
 // pass. Guard order mirrors the verbs: store-less / unmanaged services have
 // no deploy machinery at all (unavailable, like ErrDeploysUnavailable);
 // Trigger and Rollback refuse a suspended service and share the billing gate
-// (one shared gate precondition — the two ladders are identical until
-// rollback's eligibility scan); Cancel is exempt from both (canceling must
-// stay possible under dunning).
+// (one shared gate precondition — the two ladders are identical until the
+// deploy's build source and rollback's eligibility scan); Cancel is exempt
+// from both (canceling must stay possible under dunning).
 func (s *Service) deployPreconditions(ctx context.Context, a *appv1alpha1.App) (deployPre, cancelPre, rollbackPre string) {
 	if s.Store == nil || appStoreID(a) == "" {
 		return core.PrecondUnavailable, core.PrecondUnavailable, core.PrecondUnavailable
@@ -442,6 +443,9 @@ func (s *Service) deployPreconditions(ctx context.Context, a *appv1alpha1.App) (
 	// suspended lifts that suspension (validateTrigger, w6/m609, w5/m777).
 	if core.DeployLiftsFreePlanSuspension(a) {
 		deployPre = s.BillingPreconditionFor(ctx, a.Labels[core.LabelTenant])
+	}
+	if deployPre == "" {
+		deployPre = s.BuildSourcePrecondition(ctx, a)
 	}
 	rows, err := s.Store.ListDeploys(ctx, appStoreID(a), store.DeployFilter{Limit: eligibilityScanLimit})
 	if err != nil {

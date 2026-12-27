@@ -139,6 +139,37 @@ func TestARecoveryReadsTheSameStatusOnEverySurface(t *testing.T) {
 	}
 }
 
+// recoveryFailedDatabase is a recovery that never served and whose restore
+// failed (ADR009): dbStatus reads recovery_failed, so RefuseRecoveryFailed
+// refuses every lifecycle and config mutation with 409
+// POSTGRES_RECOVERY_FAILED, while inspection and deletion stay open.
+func recoveryFailedDatabase(name string) *appv1alpha1.Database {
+	return &appv1alpha1.Database{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      name,
+			Namespace: "default",
+			Labels:    core.TenantLabels("tea-a"),
+		},
+		Spec: appv1alpha1.DatabaseSpec{
+			Name:    name,
+			Plan:    "basic-256mb",
+			Version: "18",
+			Recovery: &appv1alpha1.DatabaseRecovery{
+				SourceDatabase: "dpg-src",
+			},
+		},
+		Status: appv1alpha1.DatabaseStatus{
+			Phase:       appv1alpha1.DBPhaseFailed,
+			Provisioned: false,
+			Conditions: []metav1.Condition{{
+				Type:   appv1alpha1.ConditionReady,
+				Status: metav1.ConditionFalse,
+				Reason: appv1alpha1.ReasonRecoveryFailed,
+			}},
+		},
+	}
+}
+
 func assertRecoveryFailedConflict(t *testing.T, op string, err error) {
 	t.Helper()
 	if !errors.Is(err, core.ErrConflict) {

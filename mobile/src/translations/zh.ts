@@ -508,6 +508,13 @@ export const zh = {
       noRunningInstance:
         "该服务尚无已上线的部署。请先部署，或等待进行中的部署上线。",
       noSuccessfulBuild: "尚未检测到成功的构建。请等待首次部署上线。",
+      buildSourceNotBuilt: "此服务的构建源尚未构建。请先构建。",
+      diskAttached: "此服务已有磁盘。每个服务只能有一个磁盘。",
+      multipleInstances:
+        "挂载持久磁盘的服务只能运行单个实例。请先缩容至 1 个实例再添加磁盘。",
+      autoscalingEnabled:
+        "挂载持久磁盘的服务不支持自动伸缩。请先关闭自动伸缩再添加磁盘。",
+      diskRestoreInProgress: "正在将快照恢复到此磁盘。请等待该恢复完成。",
       unavailable: "服务器暂时无法确认该操作，请重试。",
       generic: "服务器当前不允许该操作，请重试。",
     },

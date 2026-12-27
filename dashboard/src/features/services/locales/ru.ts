@@ -1541,10 +1541,6 @@ const ruServices: Record<string, string> = {
     "Понижение до тарифа Free сохранено для следующего деплоя. Для дисков нужен платный тариф вычислений.",
   "services.diskApplyingFreeDeploy":
     "Понижение до тарифа Free вступит в силу, когда завершится текущий деплой. Для дисков нужен платный тариф вычислений.",
-  "services.diskSingleInstanceOnly":
-    "Сервисы с постоянным диском могут работать только в одном экземпляре. Уменьшите количество экземпляров до 1 перед добавлением диска.",
-  "services.diskAutoscalingUnsupported":
-    "Сервисы с постоянным диском не поддерживают автомасштабирование. Отключите автомасштабирование перед добавлением диска.",
   "services.diskAddAction": "Добавить диск",
   "services.createDiskRemove": "Убрать диск",
   "services.createEnvGroupsDescription":

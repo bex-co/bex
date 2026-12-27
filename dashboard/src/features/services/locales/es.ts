@@ -1578,10 +1578,6 @@ const esServices: Record<string, string> = {
     "Hay una bajada al plan Free guardada para el próximo despliegue. Los discos requieren un plan de cómputo de pago.",
   "services.diskApplyingFreeDeploy":
     "La bajada al plan Free entrará en vigor cuando termine el despliegue en curso. Los discos requieren un plan de cómputo de pago.",
-  "services.diskSingleInstanceOnly":
-    "Los servicios con un disco persistente solo pueden ejecutar una instancia. Reduce la escala a 1 instancia antes de añadir un disco.",
-  "services.diskAutoscalingUnsupported":
-    "Los servicios con un disco persistente no pueden usar escalado automático. Desactiva el escalado automático antes de añadir un disco.",
   "services.diskAddAction": "Añadir disco",
   "services.createDiskRemove": "Quitar disco",
   "services.createEnvGroupsDescription":

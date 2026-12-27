@@ -38,16 +38,17 @@ type ProjectionResult =
   | { status: "ready"; snapshot: ResourceActionSnapshot };
 
 /**
- * `suspended` is the resource's lifecycle state as the caller renders it. A
- * decision's precondition reads that state (w4/132: Resume is `not_suspended`
- * on a running resource), so when it changes the old answer is withdrawn and
- * the projection asked again, rather than offering the new state's action
- * with the old state's reason until the next poll (w4/m578).
+ * `state` is the resource's state as the caller renders it: whether it is
+ * suspended, or what its Disk tab shows. A decision's precondition reads that state
+ * (w4/132: Resume is `not_suspended` on a running resource), so when it
+ * changes the old answer is withdrawn and the projection asked again, rather
+ * than offering the new state's action with the old state's reason until the
+ * next poll (w4/m578).
  */
 function useProjection(
   field: ProjectionField,
   resourceId: string | null,
-  suspended?: boolean,
+  state?: boolean | string,
 ): ResourceActionsState {
   const { currentWorkspaceId: workspaceId } = useWorkspace();
   const capabilities = useCapabilities();
@@ -60,12 +61,12 @@ function useProjection(
     () => ({
       workspaceId,
       resourceId,
-      suspended,
+      state,
       generation,
       checkedAt,
       eligible,
     }),
-    [workspaceId, resourceId, suspended, generation, checkedAt, eligible],
+    [workspaceId, resourceId, state, generation, checkedAt, eligible],
   );
   // A layout effect, so the request effect below already sees this lease.
   const currentLease = useRef(lease);
@@ -177,13 +178,15 @@ const ADMIN_ONLY_PROJECTION = {
  * The decisions of the verbs a protected environment keeps to Admins on a
  * datastore or an environment group (w4/m594), and a service's or a
  * datastore's delete (w4/724): `serverActions`, `databaseActions`,
- * `keyValueActions` or `envGroupActions`. A null id asks nothing.
+ * `keyValueActions` or `envGroupActions`. A null id asks nothing, and a new
+ * `state` asks again (see useProjection).
  */
 export function useAdminOnlyProjection(
   kind: keyof typeof ADMIN_ONLY_PROJECTION,
   id: string | null,
+  state?: string,
 ): ResourceActionsState {
-  return useProjection(ADMIN_ONLY_PROJECTION[kind], id);
+  return useProjection(ADMIN_ONLY_PROJECTION[kind], id, state);
 }
 
 /**

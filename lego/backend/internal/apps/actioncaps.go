@@ -51,6 +51,28 @@ func (s *Service) restartReleasePrecondition(ctx context.Context, a *appv1alpha1
 	return ""
 }
 
+// shellPrecondition is what CreateShellSession refuses a's shell for: its
+// runtime gate's own answer (sessionReady), and for a cron job, whose shell
+// starts a temporary instance on the plan it runs, then that instance's payment
+// gate (jobs prepareAndStartShell).
+func (s *Service) shellPrecondition(ctx context.Context, a *appv1alpha1.App) string {
+	var refusal *ShellRefusal
+	if errors.As(sessionReady(s.view(a), true), &refusal) {
+		switch refusal.Reason {
+		case ShellRefusalSuspended:
+			return core.PrecondSuspended
+		case ShellRefusalIneligible:
+			return core.PrecondPaidPlanRequired
+		default:
+			return core.PrecondNoRunningInstance
+		}
+	}
+	if a.Spec.Type != appv1alpha1.TypeCronJob {
+		return ""
+	}
+	return core.BillingPrecondition(s.RequirePlanBilling(ctx, a.Labels[core.LabelTenant], a.RunningTier()))
+}
+
 // ActionCapabilities projects the apps-owned lifecycle verbs' decisions for
 // ONE service in the acting workspace (ADR087, w6/m136): per action, the
 // tri-state permission (core.CanDecision — the exact relation the verb gates
@@ -62,10 +84,9 @@ func (s *Service) restartReleasePrecondition(ctx context.Context, a *appv1alpha1
 // requireUnprotected's own fresh workspace-manage check (core.RestrictedDecision,
 // w4/m578). So does shell, the permission CreateShellSession and native SSH
 // open with (can_view_sensitive), so a client can say only an Admin may before
-// it mints a ticket (w4/726); the row additionally names the runtime blocker
-// the verbs would refuse with (suspended, paid plan, a release that went
-// live), since sshAddress advertises the dial string even before the first
-// release is live. Toggling maintenance mode reads the
+// it mints a ticket (w4/726); the row additionally names the blocker the verb
+// would refuse with (shellPrecondition), since sshAddress advertises the dial
+// string even before the first release is live. Toggling maintenance mode reads the
 // same way on a web service, with SetMaintenanceMode's permission (can_create,
 // a service setting since w9/m619), so a Contributor sees the switch disabled
 // and a Developer on a protected member sees it disabled for the reason the
@@ -81,11 +102,10 @@ func (s *Service) restartReleasePrecondition(ctx context.Context, a *appv1alpha1
 // (add_disk, update_disk, delete_disk, restore_disk_snapshot; w35/m823) appear
 // on disk-eligible service types (web, private, background worker) with
 // can_create, and add/delete/restore carry the protected-environment Admin
-// gate while update stays open to Developers; their rows also name the plan
-// and billing gates the verbs enforce (validateDisk's paid-plan refusal
-// before AddDisk's payment gate, the dunning gate UpdateDisk, a restore and
-// DeleteDisk's rolling detach meet), so a Free or dunning-held workspace
-// reads them disabled instead of ready. Restart reads with the wired verb's guards:
+// gate while update stays open to Developers; their rows also name what the
+// verbs refuse for (addDiskPrecondition, a restore already in progress, and
+// the dunning gate UpdateDisk, a restore and DeleteDisk's rolling detach
+// meet). Restart reads with the wired verb's guards:
 // a cron job has no restart so the row is absent there, a suspended service
 // reports suspended (a saved paid plan included, w5/m929), an unmanaged
 // service reports unavailable, and otherwise the billing gate; store-off
@@ -160,42 +180,46 @@ func (s *Service) ActionCapabilities(ctx context.Context, name string) ([]core.A
 		} else if core.PaidService(a) {
 			resumePre = core.BillingPrecondition(s.RequirePaymentMethod(ctx, a.Labels[core.LabelTenant]))
 		}
+		if resumePre == "" && s.resumesThroughDeploy(a) {
+			// The deploy a Resume opens ships the build source's build.
+			resumePre = s.BuildSourcePrecondition(ctx, a)
+		}
 	}
 	create := keyGrant(s.CanDecisionOn(ctx, core.RelCanCreate, workspace), core.KeyServicesManage)
 	remove, _ := core.RestrictedDecision("delete", create, protected, admin)
-	restartPre := ""
-	if manageOperate.Allowed() && s.RestartDeploy != nil {
-		// The wired restart (deploys.Restart — what GraphQL restartServer,
-		// REST and MCP run) refuses a suspended service, an unmanaged one,
-		// a billing-blocked workspace, and a service with no live release;
-		// the projection names the first stable block in the usual
-		// state-then-dunning order. A saved paid plan exempts no restart: a
-		// restart runs the Free release again, and only the deploy that
-		// applies the plan lifts a Free plan's hold (w5/m929). The verb
-		// reads billing before its live lookup, and so does this switch. A
-		// first deploy still in flight has no live row yet (deferRestart
-		// also requires one), so both the projection and the verb treat it
-		// as no running instance; only a deploy in flight over an existing
-		// live release defers the restart behind it. The store-off verb runs no guards, so its row
-		// stays unconditioned.
-		switch {
-		case a.Spec.Suspended:
-			restartPre = core.PrecondSuspended
-		case a.Labels[core.LabelAppID] == "":
-			restartPre = core.PrecondUnavailable
-		default:
-			if pre := billing(); pre != "" {
-				restartPre = pre
-			} else {
-				restartPre = s.restartReleasePrecondition(ctx, a)
-			}
-		}
-	}
 	out := []core.ActionDecision{}
 	if a.Spec.Type != appv1alpha1.TypeCronJob {
 		// No restart exists for a cron job — the verb refuses it 400 in both
 		// modes — so there is no row: absent means "not offered here", as for
 		// the shell and the maintenance toggle on the types they do not serve.
+		restartPre := ""
+		if manageOperate.Allowed() && s.RestartDeploy != nil {
+			// The wired restart (deploys.Restart — what GraphQL restartServer,
+			// REST and MCP run) refuses a suspended service, an unmanaged one,
+			// a billing-blocked workspace, and a service with no live release;
+			// the projection names the first stable block in the usual
+			// state-then-dunning order. A saved paid plan exempts no restart: a
+			// restart runs the Free release again, and only the deploy that
+			// applies the plan lifts a Free plan's hold (w5/m929). The verb
+			// reads billing before its live lookup, and so does this switch. A
+			// first deploy still in flight has no live row yet (deferRestart
+			// also requires one), so both the projection and the verb treat it
+			// as no running instance; only a deploy in flight over an existing
+			// live release defers the restart behind it. The store-off verb runs no guards, so its row
+			// stays unconditioned.
+			switch {
+			case a.Spec.Suspended:
+				restartPre = core.PrecondSuspended
+			case a.Labels[core.LabelAppID] == "":
+				restartPre = core.PrecondUnavailable
+			default:
+				if pre := billing(); pre != "" {
+					restartPre = pre
+				} else {
+					restartPre = s.restartReleasePrecondition(ctx, a)
+				}
+			}
+		}
 		out = append(out, core.DecideAction(core.ActionRestart, manageOperate, restartPre))
 	}
 	out = append(out,
@@ -209,54 +233,25 @@ func (s *Service) ActionCapabilities(ctx context.Context, name string) ([]core.A
 	if sshTypeHasInstances(typ) || typ == appv1alpha1.TypeCronJob {
 		shellBase := keyGrant(s.CanDecisionOn(ctx, core.RelCanViewSensitive, workspace), ShellKeyActions...)
 		shell, _ := core.RestrictedDecision("shell", shellBase, protected, admin)
-		// The runtime gates CreateShellSession and ResolveSSHSession enforce
-		// on top of sshEligible (sshSessionReady), in the same order: a
-		// suspended service, a Free or unknown running plan (App.RunningTier,
-		// whatever plan is saved for the next deploy), for a cron job the
-		// billing gate its temporary instance runs (startCronShell,
-		// w38/m1051), and a service whose release never went live each name
-		// their blocker, so the shell reads disabled with the reason instead
-		// of opening a terminal whose ticket mint then fails. sshAddress keeps
-		// advertising the dial string before the first release is live (it
-		// names where to connect, not whether one can yet), so the no-release
-		// cell is this row's to name.
 		shellPre := ""
 		if shell.Allowed() {
-			switch {
-			case a.Spec.Suspended:
-				shellPre = core.PrecondSuspended
-			case !sshPaidPlan(renderPlanName(a.RunningTier())):
-				shellPre = core.PrecondPaidPlanRequired
-			default:
-				if typ == appv1alpha1.TypeCronJob {
-					shellPre = billing()
-				}
-				if shellPre == "" && (a.Status.ActiveRevision == "" || store.PublicImageRef(a.Status.Image) == "") {
-					shellPre = core.PrecondNoRunningInstance
-				}
-			}
+			shellPre = s.shellPrecondition(ctx, a)
 		}
 		out = append(out, core.DecideAction(core.ActionShell, shell, shellPre))
 	}
 	if sshTypeHasInstances(typ) {
 		addDisk, _ := core.RestrictedDecision("create", create, protected, admin)
-		// The disk verbs' plan and billing gates, in the verbs' order:
-		// validateDisk refuses a free saved tier — or a paid plan saved over
-		// a release still running free — before AddDisk's payment gate;
-		// UpdateDisk's change and a valid restore meet the dunning gate
-		// (a grow additionally meets the payment gate, which no row can
-		// name without also blocking the rename the verb allows); a
-		// detach meets it only where it rolls a release (diskDetachRolls,
-		// the rollout gate's own exemptions).
+		// The disk verbs' own refusals, in the verbs' order: what keeps a
+		// disk off the service, then AddDisk's payment gate; UpdateDisk's
+		// change and a valid restore meet the dunning gate (a grow
+		// additionally meets the payment gate, which no row can name
+		// without also blocking the rename the verb allows), and a restore
+		// then waits for the one in progress; a detach meets the gate only
+		// where it rolls a release (diskDetachRolls, the rollout gate's own
+		// exemptions).
 		addPre := ""
 		if addDisk.Allowed() {
-			switch {
-			case !core.PaidPlan(a.Spec.Tier) ||
-				(a.RunningTier() != a.Spec.Tier && !core.PaidPlan(a.RunningTier())):
-				addPre = core.PrecondPaidPlanRequired
-			default:
-				addPre = core.BillingPrecondition(s.RequirePlanBilling(ctx, a.Labels[core.LabelTenant], a.Spec.Tier))
-			}
+			addPre = s.addDiskPrecondition(ctx, a)
 		}
 		updatePre := ""
 		if create.Allowed() {
@@ -264,7 +259,9 @@ func (s *Service) ActionCapabilities(ctx context.Context, name string) ([]core.A
 		}
 		restorePre := ""
 		if remove.Allowed() {
-			restorePre = billing()
+			if restorePre = billing(); restorePre == "" && projectDiskRestoreStatus(a).inProgress() {
+				restorePre = core.PrecondDiskRestoreInProgress
+			}
 		}
 		deletePre := ""
 		if remove.Allowed() && diskDetachRolls(a) {

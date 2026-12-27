@@ -153,6 +153,29 @@ const enCapabilities: Record<string, TranslationEntry> = {
       "No successful build detected yet. Wait for the first deploy to go live.",
     description: "Blocked reason for no_successful_build precondition",
   },
+  "capabilities.blockedBuildSourceNotBuilt": {
+    message: "This service's build source has not built yet. Build it first.",
+    description: "Blocked reason for build_source_not_built precondition",
+  },
+  "capabilities.blockedDiskAttached": {
+    message: "This service already has a disk. A service can have only one.",
+    description: "Blocked reason for disk_attached precondition",
+  },
+  "capabilities.blockedMultipleInstances": {
+    message:
+      "Services with a persistent disk can only run a single instance. Scale down to 1 instance before adding a disk.",
+    description: "Blocked reason for multiple_instances precondition",
+  },
+  "capabilities.blockedAutoscalingEnabled": {
+    message:
+      "Services with a persistent disk cannot use autoscaling. Disable autoscaling before adding a disk.",
+    description: "Blocked reason for autoscaling_enabled precondition",
+  },
+  "capabilities.blockedDiskRestoreInProgress": {
+    message:
+      "A snapshot is already being restored to this disk. Wait for that restore to finish.",
+    description: "Blocked reason for disk_restore_in_progress precondition",
+  },
   "capabilities.blockedUnavailable": {
     message: "The server could not confirm this action right now. Try again.",
     description: "Blocked reason for unavailable precondition",

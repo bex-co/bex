@@ -1580,10 +1580,6 @@ const deServices: Record<string, string> = {
     "Ein Downgrade auf den Free-Tarif ist für das nächste Deployment gespeichert. Disks erfordern einen kostenpflichtigen Compute-Plan.",
   "services.diskApplyingFreeDeploy":
     "Ein Downgrade auf den Free-Tarif wird wirksam, sobald das aktuelle Deployment abgeschlossen ist. Disks erfordern einen kostenpflichtigen Compute-Plan.",
-  "services.diskSingleInstanceOnly":
-    "Dienste mit einer persistenten Disk können nur eine einzelne Instanz ausführen. Skaliere auf 1 Instanz herunter, bevor du eine Disk hinzufügst.",
-  "services.diskAutoscalingUnsupported":
-    "Dienste mit einer persistenten Disk können kein Autoscaling verwenden. Deaktiviere Autoscaling, bevor du eine Disk hinzufügst.",
   "services.diskAddAction": "Disk hinzufügen",
   "services.createDiskRemove": "Disk entfernen",
   "services.createEnvGroupsDescription":

@@ -47,6 +47,11 @@ export const RESOURCE_PRECONDITIONS = [
   "scale_plan_required",
   "no_running_instance",
   "no_successful_build",
+  "build_source_not_built",
+  "disk_attached",
+  "multiple_instances",
+  "autoscaling_enabled",
+  "disk_restore_in_progress",
   "unavailable",
 ] as const;
 
@@ -516,6 +521,16 @@ export function blockedReasonKey(
       return "resourceActions.blocked.noRunningInstance";
     case "no_successful_build":
       return "resourceActions.blocked.noSuccessfulBuild";
+    case "build_source_not_built":
+      return "resourceActions.blocked.buildSourceNotBuilt";
+    case "disk_attached":
+      return "resourceActions.blocked.diskAttached";
+    case "multiple_instances":
+      return "resourceActions.blocked.multipleInstances";
+    case "autoscaling_enabled":
+      return "resourceActions.blocked.autoscalingEnabled";
+    case "disk_restore_in_progress":
+      return "resourceActions.blocked.diskRestoreInProgress";
     case "unavailable":
       return "resourceActions.blocked.unavailable";
     case "":

@@ -548,6 +548,16 @@ export const es = {
         "Este servicio aún no tiene ningún despliegue publicado. Despliégalo primero o espera a que se publique un despliegue en curso.",
       noSuccessfulBuild:
         "Aún no se detectó ninguna compilación exitosa. Espera a que el primer despliegue se publique.",
+      buildSourceNotBuilt:
+        "La fuente de compilación de este servicio aún no se ha compilado. Compílala primero.",
+      diskAttached:
+        "Este servicio ya tiene un disco. Un servicio solo puede tener uno.",
+      multipleInstances:
+        "Los servicios con un disco persistente solo pueden ejecutar una instancia. Reduce la escala a 1 instancia antes de añadir un disco.",
+      autoscalingEnabled:
+        "Los servicios con un disco persistente no pueden usar escalado automático. Desactiva el escalado automático antes de añadir un disco.",
+      diskRestoreInProgress:
+        "Ya se está restaurando un snapshot en este disco. Espera a que termine esa restauración.",
       unavailable:
         "El servidor no pudo confirmar esta acción en este momento. Inténtalo de nuevo.",
       generic:

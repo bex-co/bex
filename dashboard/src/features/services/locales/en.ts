@@ -5416,18 +5416,6 @@ const enServices: Record<string, TranslationEntry> = {
     description:
       "Disk tab explanation while an in-flight deploy already carries a paid-running service's Free downgrade (w3-routine/268)",
   },
-  "services.diskSingleInstanceOnly": {
-    message:
-      "Services with a persistent disk can only run a single instance. Scale down to 1 instance before adding a disk.",
-    description:
-      "Disk tab explanation when a service has more than one instance configured (w35/m825)",
-  },
-  "services.diskAutoscalingUnsupported": {
-    message:
-      "Services with a persistent disk cannot use autoscaling. Disable autoscaling before adding a disk.",
-    description:
-      "Disk tab explanation when a service has autoscaling enabled (w35/m825)",
-  },
   "services.diskAddAction": {
     message: "Add Disk",
     description: "Button that opens and submits the add-disk form",

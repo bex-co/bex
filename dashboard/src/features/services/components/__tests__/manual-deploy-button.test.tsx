@@ -442,6 +442,39 @@ describe("ManualDeployButton permission freshness", () => {
     ).not.toHaveAttribute("aria-disabled", "true");
   });
 
+  // A live service linked to a build source that has not built: a deploy has
+  // no build to ship, and a restart re-runs the live release (w27/m1143).
+  it("restarts a service whose deploy waits for its build source", async () => {
+    deployRows = [
+      {
+        action: "deploy",
+        outcome: "allowed",
+        reason: null,
+        precondition: "build_source_not_built",
+      },
+    ];
+    restart.mockResolvedValue("dep-9");
+    const user = userEvent.setup();
+    render(
+      <ManualDeployButton
+        service={svc({ buildSourceId: "bs-1" })}
+        pending={false}
+      />,
+    );
+    await user.click(screen.getByRole("button", { name: "Manual Deploy" }));
+    const deploy = screen.getByRole("menuitem", {
+      name: "Deploy latest build",
+    });
+    expect(deploy).toHaveAttribute("aria-disabled", "true");
+    await user.hover(deploy);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "This service's build source has not built yet. Build it first.",
+    );
+    await user.click(screen.getByRole("menuitem", { name: "Restart service" }));
+    await user.click(screen.getByRole("button", { name: "Restart" }));
+    await waitFor(() => expect(restart).toHaveBeenCalledWith("web"));
+  });
+
   // The restart confirm rechecks the restart row, not the deploy decision: a
   // fresh denial dispatches nothing.
   it("dispatches no restart when the fresh restart decision is denied", async () => {
@@ -469,8 +502,9 @@ describe("ManualDeployButton permission freshness", () => {
 
   // A Viewer and a Billing member get no deploy: every entry is held with
   // the role's reason, and choosing one opens nothing.
-  it("holds every entry with the role's reason when the deploy decision is denied", async () => {
+  it("holds every entry with the role's reason when deploy and restart are denied", async () => {
     deployRows = deniedDeploy;
+    serverRows = [{ ...deniedDeploy[0], action: "restart" }];
     const user = userEvent.setup();
     render(<ManualDeployButton service={svc(repo)} pending={false} />);
     await user.click(screen.getByRole("button", { name: "Manual Deploy" }));

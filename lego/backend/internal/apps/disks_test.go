@@ -371,6 +371,25 @@ func TestDeleteDiskDetachesAndStopsBilling(t *testing.T) {
 	}
 }
 
+// A delete the dunning gate refuses closes no disk row and detaches nothing.
+func TestARefusedDiskDeleteKeepsTheDisk(t *testing.T) {
+	svc, cl, st := newDiskService(diskEligibleApp("web"))
+	created, err := svc.AddDisk(context.Background(), "web", "data", "/var/data", 10)
+	if err != nil {
+		t.Fatalf("AddDisk: %v", err)
+	}
+	svc.Billing = &enforcingBillingGate{enforced: "tea-disks"}
+	if err := svc.DeleteDisk(context.Background(), created.ID); !errors.Is(err, core.ErrBillingEnforced) {
+		t.Fatalf("DeleteDisk under enforcement = %v, want BILLING_ENFORCED", err)
+	}
+	if st.disks[created.ID].DeletedAt != nil {
+		t.Error("the refused delete closed the disk row")
+	}
+	if getApp(t, cl, "web").Spec.Disk == nil {
+		t.Error("the refused delete detached the disk")
+	}
+}
+
 func TestServiceViewCarriesTheDisk(t *testing.T) {
 	svc, _, _ := newDiskService(diskEligibleApp("web"))
 	if _, err := svc.AddDisk(context.Background(), "web", "data", "/var/data", 10); err != nil {

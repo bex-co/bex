@@ -304,6 +304,8 @@ export interface DiskRestoreStatus {
 export interface UseDiskSnapshotHealthResult {
   warning: DiskSnapshotWarning | null;
   restore: DiskRestoreStatus | null;
+  /** Whether that restore is still to finish. */
+  restoring: boolean;
   refetch: () => Promise<void>;
 }
 
@@ -366,7 +368,7 @@ export function useDiskSnapshotHealth(
     if (refetch) await refetch();
   }, [refetch]);
 
-  return { warning, restore, refetch: refetchHealth };
+  return { warning, restore, restoring, refetch: refetchHealth };
 }
 
 /**

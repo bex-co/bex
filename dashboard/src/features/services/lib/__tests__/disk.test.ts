@@ -77,7 +77,7 @@ describe("diskAttachIneligibleReason", () => {
         numInstances: 2,
         autoscalingEnabled: true,
       }),
-    ).toBe("services.diskAutoscalingUnsupported");
+    ).toBe("capabilities.blockedAutoscalingEnabled");
     expect(
       diskAttachIneligibleReason({
         serviceType: "web_service",
@@ -86,7 +86,7 @@ describe("diskAttachIneligibleReason", () => {
         numInstances: 2,
         autoscalingEnabled: false,
       }),
-    ).toBe("services.diskSingleInstanceOnly");
+    ).toBe("capabilities.blockedMultipleInstances");
     expect(
       diskAttachIneligibleReason({
         serviceType: "web_service",
@@ -129,25 +129,49 @@ describe("diskAttachIneligibleReason", () => {
 describe("opensDiskUpgradeDialog", () => {
   it("opens only when both saved and running plans are free on a disk-eligible type", () => {
     expect(
-      opensDiskUpgradeDialog({ type: "web_service", plan: "free", runningPlan: "free" }),
+      opensDiskUpgradeDialog({
+        type: "web_service",
+        plan: "free",
+        runningPlan: "free",
+      }),
     ).toBe(true);
     expect(
-      opensDiskUpgradeDialog({ type: "web_service", plan: "free", runningPlan: null }),
+      opensDiskUpgradeDialog({
+        type: "web_service",
+        plan: "free",
+        runningPlan: null,
+      }),
     ).toBe(true);
     expect(
-      opensDiskUpgradeDialog({ type: "web_service", plan: "starter", runningPlan: "free" }),
+      opensDiskUpgradeDialog({
+        type: "web_service",
+        plan: "starter",
+        runningPlan: "free",
+      }),
     ).toBe(false);
     expect(
-      opensDiskUpgradeDialog({ type: "web_service", plan: "free", runningPlan: "starter" }),
+      opensDiskUpgradeDialog({
+        type: "web_service",
+        plan: "free",
+        runningPlan: "starter",
+      }),
     ).toBe(false);
     expect(
-      opensDiskUpgradeDialog({ type: "cron_job", plan: "free", runningPlan: "free" }),
+      opensDiskUpgradeDialog({
+        type: "cron_job",
+        plan: "free",
+        runningPlan: "free",
+      }),
     ).toBe(false);
     // Untiered (plan "" on the wire) keeps the disk card, as the sidebar
     // badge and the layout's Disk frame read it; its Add Disk is refused by
     // diskAttachIneligibleReason instead.
     expect(
-      opensDiskUpgradeDialog({ type: "web_service", plan: "", runningPlan: "" }),
+      opensDiskUpgradeDialog({
+        type: "web_service",
+        plan: "",
+        runningPlan: "",
+      }),
     ).toBe(false);
   });
 });

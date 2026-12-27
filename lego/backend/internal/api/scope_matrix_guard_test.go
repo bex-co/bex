@@ -330,6 +330,9 @@ var otherMints = map[string][]string{
 		"router.Service.Create",                              // answers a boolean; routerAccessKey has the key
 		"webhooks.Service.Create", "webhooks.Service.authorizeWebhookCreate", "webhooks.Service.Update",
 	},
+	"it mints nothing: it says whether the credential verbs would": {
+		"postgres.Service.ActionCapabilities",
+	},
 	"a member reads secrets by signing in, under the scopes of that sign-in": {
 		"members.Service.inviteAddresses", "members.Service.ResendInvite", "members.Service.PreviewInvite",
 		"members.Service.receivedInvitesCaller", "members.Service.ChangeRole", "members.Service.authorizeChangeRole",

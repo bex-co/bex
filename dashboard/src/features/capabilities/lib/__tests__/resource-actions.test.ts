@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
+import { goStringConstantsWithPrefix } from "@/test/go-source";
+import enCapabilities from "../../locales/en";
 import { CAPABILITY_FRESHNESS_MS } from "../capability-policy";
 import {
+  RESOURCE_PRECONDITIONS,
   blockedReasonKey,
   decisionForSelectedRollback,
   decisionReady,
@@ -169,6 +172,24 @@ describe("resource-action policy (w6/m143/t001)", () => {
         ),
       )?.precondition,
     ).toBe("billing_blocked");
+  });
+});
+
+// w27/m1143: a code bex-api gives and this list lacks reads as "could not
+// confirm", which tells the user nothing they can act on.
+describe("the precondition vocabulary", () => {
+  it("is bex-api's, each code with a sentence of its own", () => {
+    const codes = goStringConstantsWithPrefix(
+      "lego/backend/internal/core/decision.go",
+      "Precond",
+    );
+    expect([...RESOURCE_PRECONDITIONS].sort()).toEqual(codes.sort());
+
+    const sentences = RESOURCE_PRECONDITIONS.map(
+      (code) => enCapabilities[blockedReasonKey(code)]?.message,
+    );
+    expect(sentences).not.toContain(undefined);
+    expect(new Set(sentences).size).toBe(RESOURCE_PRECONDITIONS.length);
   });
 });
 

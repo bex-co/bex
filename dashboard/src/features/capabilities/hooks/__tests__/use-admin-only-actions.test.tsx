@@ -54,9 +54,9 @@ describe("useAdminOnlyActions", () => {
       { action: "view_env_vars", outcome: "allowed", reason: null },
     ]);
     const { result } = renderHook(() =>
-      useAdminOnlyActions("envGroup", "evg-1"),
+      useAdminOnlyActions("envGroup", "evg-1", "linked"),
     );
-    expect(projection.asked).toContainEqual(["envGroup", "evg-1"]);
+    expect(projection.asked).toContainEqual(["envGroup", "evg-1", "linked"]);
     expect(result.current("update_env_vars")).toBe(
       "This action is limited to admins.",
     );
@@ -105,7 +105,7 @@ describe("useAdminOnlyActions", () => {
     const { result } = renderHook(() =>
       useAdminOnlyActions("service", "srv-1"),
     );
-    expect(projection.asked).toContainEqual(["service", "srv-1"]);
+    expect(projection.asked).toContainEqual(["service", "srv-1", undefined]);
     expect(result.current("delete")).toBe("This action is limited to admins.");
   });
 

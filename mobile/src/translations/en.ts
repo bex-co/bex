@@ -531,6 +531,16 @@ export const en = {
         "This service has no live deploy yet. Deploy it first, or wait for a running deploy to go live.",
       noSuccessfulBuild:
         "No successful build detected yet. Wait for the first deploy to go live.",
+      buildSourceNotBuilt:
+        "This service's build source has not built yet. Build it first.",
+      diskAttached:
+        "This service already has a disk. A service can have only one.",
+      multipleInstances:
+        "Services with a persistent disk can only run a single instance. Scale down to 1 instance before adding a disk.",
+      autoscalingEnabled:
+        "Services with a persistent disk cannot use autoscaling. Disable autoscaling before adding a disk.",
+      diskRestoreInProgress:
+        "A snapshot is already being restored to this disk. Wait for that restore to finish.",
       unavailable:
         "The server could not confirm this action right now. Try again.",
       generic: "The server is not allowing this action right now. Try again.",

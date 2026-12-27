@@ -103,6 +103,8 @@ function blockedMessage(precondition: string): string {
       return "There is no eligible rollback target.";
     case "billing_blocked":
       return "Billing enforcement blocks this action.";
+    case "build_source_not_built":
+      return "The service's build source has not built yet.";
     default:
       return "The deploy action is currently unavailable.";
   }

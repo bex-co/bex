@@ -278,67 +278,6 @@ func TestProtectedKeyValueInternalAuthNeedsAnAdmin(t *testing.T) {
 	})
 }
 
-// The projection says what the verbs do (w4/m594): for an Admin, a Developer
-// and a Viewer, on a protected and an unprotected member, view_connection_info,
-// update_ip_allow_list and delete (w4/724) read allowed exactly when the verb
-// succeeds, a protected Developer's refusal is named, and a Viewer reads the
-// role reason. Before w4/724 there was no delete row, and the dashboard gated
-// Delete on can_create, which a Developer holds.
-func TestActionCapabilities_CredentialsAndIPRulesAgreeWithTheVerbs(t *testing.T) {
-	roles := []struct {
-		name   string
-		authz  core.Checker
-		reason string // the projection's reason on a protected member, "" when allowed
-	}{
-		{"admin", allowAllRelations{}, ""},
-		{"developer", denyWorkspaceManage{}, core.ReasonProtectedEnvironmentAdmin},
-		{"viewer", viewerOnly{}, core.ReasonInsufficientPermission},
-	}
-	verbs := map[string]func(*Service, context.Context) error{
-		core.ActionViewConnectionInfo: func(s *Service, ctx context.Context) error {
-			_, err := s.KeyValueConnectionInfo(ctx, "red-cache")
-			return err
-		},
-		core.ActionUpdateIPAllowList: func(s *Service, ctx context.Context) error {
-			_, err := s.SetIPAllowList(ctx, "red-cache", slices.Clone(newRules))
-			return err
-		},
-		core.ActionDelete: func(s *Service, ctx context.Context) error {
-			return s.DeleteKeyValue(ctx, "red-cache")
-		},
-	}
-	for _, role := range roles {
-		for _, protected := range []bool{true, false} {
-			for action, verb := range verbs {
-				t.Run(fmt.Sprintf("%s/%s/protected=%t", role.name, action, protected), func(t *testing.T) {
-					svc, _, store := protectedReadyKeyValue(t, protected)
-					svc.Authz = role.authz
-					ctx := ctxAsCaller()
-					acts, err := svc.ActionCapabilities(ctx, "red-cache")
-					if err != nil {
-						t.Fatal(err)
-					}
-					if role.name != "viewer" && store.calls != 1 {
-						t.Errorf("projection read protection %d times, want once for every row", store.calls)
-					}
-					got := actionByID(t, acts, action)
-					verbErr := verb(svc, ctx)
-					if (got.Outcome == core.DecisionAllowed) != (verbErr == nil) {
-						t.Fatalf("projection %+v and verb error %v disagree", got, verbErr)
-					}
-					want := role.reason
-					if !protected && role.name == "developer" {
-						want = ""
-					}
-					if got.Reason != want {
-						t.Errorf("%s reason = %q, want %q", action, got.Reason, want)
-					}
-				})
-			}
-		}
-	}
-}
-
 // viewerOnly is a Viewer in the role ladder: it may view and nothing more.
 type viewerOnly struct{}
 

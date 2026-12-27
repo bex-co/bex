@@ -274,6 +274,19 @@ const (
 	// or through the deploy that applies a saved one (apps high egress,
 	// w5/m777). A billing-blocked resume names dunning instead.
 	PrecondHighEgress = "high_egress"
+	// The service is linked to a build source that has never built, so there is
+	// no image to deploy: the deploy verb refuses with "has not built yet"
+	// (deploys linkedBuild, w27/m1143).
+	PrecondBuildSourceNotBuilt = "build_source_not_built"
+	// What keeps a disk off a service (apps diskServiceRefusal and
+	// diskSlotRefusal, w27/m1143): it already has the one it may have, it is
+	// set to more than one instance, or it autoscales.
+	PrecondDiskAttached       = "disk_attached"
+	PrecondMultipleInstances  = "multiple_instances"
+	PrecondAutoscalingEnabled = "autoscaling_enabled"
+	// A disk snapshot is being restored: the disk takes one restore at a time,
+	// and the verb refuses another with 409 DISK_RESTORE_IN_PROGRESS.
+	PrecondDiskRestoreInProgress = "disk_restore_in_progress"
 	// The precondition itself could not be computed — blocked, not waived.
 	PrecondUnavailable = "unavailable"
 )

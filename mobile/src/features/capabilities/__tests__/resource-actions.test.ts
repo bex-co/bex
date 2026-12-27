@@ -1,5 +1,6 @@
 import { CAPABILITY_FRESHNESS_MS } from "../capability-policy";
 import {
+  RESOURCE_PRECONDITIONS,
   blockedPrecondition,
   blockedReasonKey,
   decisionDenied,
@@ -107,26 +108,7 @@ describe("resource-action policy (w6/m141/t001)", () => {
   });
 
   it("maps every blocking precondition to copy, defaulting closed", () => {
-    for (const precondition of [
-      "protected_confirmation_required",
-      "suspended",
-      "not_suspended",
-      "no_active_deploy",
-      "no_active_run",
-      "no_eligible_rollback_target",
-      "billing_blocked",
-      "expired",
-      "free_hours_exhausted",
-      "bandwidth_exhausted",
-      "high_egress",
-      "paid_plan_required",
-      "scale_plan_required",
-      "no_running_instance",
-      "no_successful_build",
-      "recovery_failed",
-      "unavailable",
-      "",
-    ] as const) {
+    for (const precondition of [...RESOURCE_PRECONDITIONS, ""] as const) {
       expect(blockedReasonKey(precondition, "restart")).toContain(
         "resourceActions.blocked.",
       );
@@ -206,25 +188,8 @@ describe("resource-action policy (w6/m141/t001)", () => {
   });
 
   it("blocks every other precondition with its reason intact", () => {
-    const preconditions = [
-      "suspended",
-      "not_suspended",
-      "no_active_deploy",
-      "no_active_run",
-      "no_eligible_rollback_target",
-      "billing_blocked",
-      "expired",
-      "free_hours_exhausted",
-      "bandwidth_exhausted",
-      "high_egress",
-      "paid_plan_required",
-      "scale_plan_required",
-      "no_running_instance",
-      "no_successful_build",
-      "recovery_failed",
-      "unavailable",
-    ] as const;
-    for (const precondition of preconditions) {
+    for (const precondition of RESOURCE_PRECONDITIONS) {
+      if (precondition === "protected_confirmation_required") continue;
       const only = snapshot([
         { action: "restart", outcome: "allowed", precondition },
       ]);

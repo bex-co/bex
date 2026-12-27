@@ -23,6 +23,7 @@ import (
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
@@ -184,6 +185,35 @@ func CurrentBuild(carrier *appv1alpha1.App) string {
 		return carrier.Spec.Image
 	}
 	return carrier.Status.Image
+}
+
+// BuildSourceCarrier is the carrier linked service a deploys from.
+func (b *Base) BuildSourceCarrier(ctx context.Context, a *appv1alpha1.App) (*appv1alpha1.App, error) {
+	var carrier appv1alpha1.App
+	err := b.Client.Get(ctx, client.ObjectKey{Namespace: a.Namespace, Name: a.Spec.BuildSource.Name}, &carrier)
+	if apierrors.IsNotFound(err) {
+		return nil, fmt.Errorf("%w: the build source of service %s no longer exists", ErrConflict, a.Name)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read build source of %s: %w", a.Name, err)
+	}
+	return &carrier, nil
+}
+
+// BuildSourcePrecondition is what a deploy of a that chooses no build is
+// refused for: a linked source that has not built, or that cannot be read.
+func (b *Base) BuildSourcePrecondition(ctx context.Context, a *appv1alpha1.App) string {
+	if a.Spec.BuildSource == nil {
+		return ""
+	}
+	carrier, err := b.BuildSourceCarrier(ctx, a)
+	switch {
+	case err != nil:
+		return PrecondUnavailable
+	case CurrentBuild(carrier) == "":
+		return PrecondBuildSourceNotBuilt
+	}
+	return ""
 }
 
 // BuildSourceLinkTo is the link a service deploying from carrier carries: the

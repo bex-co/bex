@@ -178,6 +178,7 @@ func TestLifecycleProjectionsGraphQLProtectedAdminRule(t *testing.T) {
 			base := &core.Base{
 				Client: fakeClient(web, db, kv), Namespace: "default",
 				Workspace: twoWorkspaceResolver{}, Authz: tc.authz,
+				KeyCreators: attributedKeys{}, // the test token is a key, and only an attributed one manages credentials
 			}
 			handler, _ := serverWith(t, base, Deps{DeployStore: &conformDeployStore{}, Store: protectedLifecycleStore{status: tc.status}})
 			for field, target := range map[string]string{

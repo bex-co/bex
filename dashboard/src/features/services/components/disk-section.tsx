@@ -42,6 +42,7 @@ import {
   useDiskSnapshotHealth,
   type DiskSnapshotFailureStage,
   useDiskSnapshots,
+  type UseDiskSnapshotHealthResult,
 } from "@/features/services/hooks/use-disks";
 import { ConfirmDialog } from "@/common/components/confirm-dialog";
 import { DiskRecentMetrics } from "@/features/services/components/disk-recent-metrics";
@@ -155,9 +156,14 @@ export function DiskSection({
   // (w35/m823): in a protected environment a Developer sees Add Disk, Delete
   // Disk, and Restore disabled with Render's "This action is limited to
   // admins." while Edit/Increase size stays open.
+  // The rows also name a disk already attached, a restore in progress and
+  // what keeps a disk off the service (w27/m1143), so each change of those
+  // asks again.
+  const health = useDiskSnapshotHealth(disk?.id ?? null);
   const diskActions = useAdminOnlyActions(
     "service",
     upgrade || wrongType ? null : serviceId,
+    [disk?.id, health.restoring, numInstances, autoscalingEnabled].join(" "),
   );
   const addReason = eligible ? diskActions("add_disk") : undefined;
   const updateReason = diskActions("update_disk");
@@ -271,6 +277,7 @@ export function DiskSection({
             disk={disk}
             mutations={mutations}
             canCreate={canCreate}
+            health={health}
             restoreReason={restoreReason}
           />
           {canCreate ? (
@@ -712,24 +719,20 @@ function SnapshotsCard({
   disk,
   mutations,
   canCreate,
+  health,
   restoreReason,
 }: {
   disk: DiskView;
   mutations: ReturnType<typeof useDiskMutations>;
   canCreate: boolean;
+  health: UseDiskSnapshotHealthResult;
   restoreReason?: string;
 }) {
   const { t } = useTranslations();
   const { snapshots, loading, error, stale } = useDiskSnapshots(disk.id);
   // Snapshots that should exist but don't (w6/m152) and active/latest restore
   // lifecycle status (w35/m826).
-  const {
-    warning,
-    restore,
-    refetch: refetchHealth,
-  } = useDiskSnapshotHealth(disk.id);
-  const restoreActive =
-    restore?.state === "pending" || restore?.state === "running";
+  const { warning, restore, refetch: refetchHealth } = health;
   const dueBy = useLocalDateTime(
     warning?.state === "overdue" ? warning.dueBy : null,
   );
@@ -893,12 +896,9 @@ function SnapshotsCard({
                       variant="outline"
                       size="sm"
                       onClick={() => {
-                        if (!restoreReason && !restoreActive)
-                          setPending(snapshot.snapshotKey);
+                        if (!restoreReason) setPending(snapshot.snapshotKey);
                       }}
-                      disabled={
-                        mutations.busy || !!restoreReason || restoreActive
-                      }
+                      disabled={mutations.busy || !!restoreReason}
                     >
                       {t("services.diskRestoreAction")}
                     </Button>

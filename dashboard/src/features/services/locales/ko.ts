@@ -1519,10 +1519,6 @@ const koServices: Record<string, string> = {
     "다음 배포에서 Free 요금제로 다운그레이드되도록 저장되었습니다. 디스크를 사용하려면 유료 컴퓨팅 플랜이 필요합니다.",
   "services.diskApplyingFreeDeploy":
     "현재 배포가 끝나면 Free 요금제로 다운그레이드됩니다. 디스크를 사용하려면 유료 컴퓨팅 플랜이 필요합니다.",
-  "services.diskSingleInstanceOnly":
-    "영구 디스크가 연결된 서비스는 단일 인스턴스만 실행할 수 있습니다. 디스크를 추가하기 전에 인스턴스를 1개로 줄이세요.",
-  "services.diskAutoscalingUnsupported":
-    "영구 디스크가 연결된 서비스에서는 자동 확장을 사용할 수 없습니다. 디스크를 추가하기 전에 자동 확장을 비활성화하세요.",
   "services.diskAddAction": "디스크 추가",
   "services.createDiskRemove": "디스크 제거",
   "services.createEnvGroupsDescription":

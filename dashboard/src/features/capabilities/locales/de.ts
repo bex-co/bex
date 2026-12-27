@@ -57,6 +57,16 @@ const deCapabilities: Record<string, string> = {
     "Dieser Service hat noch kein Live-Deployment. Deploye ihn zuerst oder warte, bis ein laufendes Deployment live ist.",
   "capabilities.blockedNoSuccessfulBuild":
     "Noch kein erfolgreicher Build erkannt. Warte, bis das erste Deployment live ist.",
+  "capabilities.blockedBuildSourceNotBuilt":
+    "Die Build-Quelle dieses Services wurde noch nicht gebaut. Starte dort zuerst einen Build.",
+  "capabilities.blockedDiskAttached":
+    "Dieser Service hat bereits eine Disk. Ein Service kann nur eine haben.",
+  "capabilities.blockedMultipleInstances":
+    "Services mit einer persistenten Disk können nur eine einzelne Instanz ausführen. Skaliere auf 1 Instanz herunter, bevor du eine Disk hinzufügst.",
+  "capabilities.blockedAutoscalingEnabled":
+    "Services mit einer persistenten Disk können kein Autoscaling verwenden. Deaktiviere Autoscaling, bevor du eine Disk hinzufügst.",
+  "capabilities.blockedDiskRestoreInProgress":
+    "Auf diese Disk wird bereits ein Snapshot wiederhergestellt. Warte, bis diese Wiederherstellung abgeschlossen ist.",
   "capabilities.blockedUnavailable":
     "Der Server konnte diese Aktion gerade nicht bestätigen. Versuche es erneut.",
   "capabilities.blockedGeneric":

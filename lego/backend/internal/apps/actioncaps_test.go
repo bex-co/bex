@@ -19,9 +19,7 @@ package apps
 import (
 	"context"
 	"errors"
-	"fmt"
 	"testing"
-	"time"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
@@ -47,251 +45,59 @@ func hasAction(acts []core.ActionDecision, id string) bool {
 	return false
 }
 
-// TestActionCapabilities_SuspendResumeAgreeWithTheVerb (w4/m578): for an Admin
-// and a Developer, on a member of a protected and of an unprotected
-// environment, the projection's suspend and resume decisions are the verbs'
-// own answers. Before w4/m578 the projection decided both on can_operate alone,
-// so a Developer on a protected member was offered a Suspend and a Resume the
-// verb then refused with 403 (requireUnprotected asks for the Admin role
-// there). An Admin keeps the confirmation hint on suspend, and the Developer's
-// refusal is named so a client can say only an Admin may.
-func TestActionCapabilities_SuspendResumeAgreeWithTheVerb(t *testing.T) {
-	roles := []struct {
-		name  string
-		as    func(*Service)
-		admin bool
-	}{{"admin", asAdmin, true}, {"developer", asNonAdmin, false}}
-	for _, role := range roles {
-		for _, protected := range []bool{true, false} {
-			for _, action := range []string{core.ActionSuspend, core.ActionResume} {
-				t.Run(fmt.Sprintf("%s/%s/protected=%t", role.name, action, protected), func(t *testing.T) {
-					status := core.ProtectedStatusUnprotected
-					if protected {
-						status = core.ProtectedStatusProtected
-					}
-					rec := &recordingStore{protectedStatus: map[string]string{"srv-1": status}}
-					a := managedApp("web", "srv-1")
-					a.Spec.Suspended = action == core.ActionResume // the state the verb acts on
-					svc, cl := newService(rec, a)
-					role.as(svc)
-					ctx := ctxAs("user-a")
+// noDeployListStore is an IntentStore that cannot list deploys.
+type noDeployListStore struct{ IntentStore }
 
-					acts, err := svc.ActionCapabilities(ctx, "web")
-					if err != nil {
-						t.Fatalf("ActionCapabilities: %v", err)
-					}
-					if rec.protectedCalls != 1 {
-						t.Errorf("projection read protection %d times, want once for both verbs", rec.protectedCalls)
-					}
-					got := actionByID(t, acts, action)
-					if restart := actionByID(t, acts, core.ActionRestart); restart.Outcome != core.DecisionAllowed {
-						t.Errorf("restart is not a restricted verb, got %+v", restart)
-					}
-					verb := svc.Suspend
-					if action == core.ActionResume {
-						verb = svc.Resume
-					}
-					_, verbErr := verb(ctx, "web")
+func (noDeployListStore) GetAppProtectedStatus(context.Context, string) (string, error) {
+	return core.ProtectedStatusUnprotected, nil
+}
 
-					allowed := got.Outcome == core.DecisionAllowed
-					if want := role.admin || !protected; allowed != want || (verbErr == nil) != want {
-						t.Fatalf("projection %+v and verb error %v disagree, want allowed=%t for both", got, verbErr, want)
-					}
-					switch {
-					case !allowed:
-						if got.Reason != core.ReasonProtectedEnvironmentAdmin || got.Precondition != "" || !errors.Is(verbErr, core.ErrForbidden) {
-							t.Errorf("refused %s = %+v (verb %v), want denied/%s with no precondition and ErrForbidden",
-								action, got, verbErr, core.ReasonProtectedEnvironmentAdmin)
-						}
-						if getApp(t, cl, "web").Spec.Suspended != a.Spec.Suspended {
-							t.Error("a refused verb must not change the service")
-						}
-					case action == core.ActionSuspend && protected:
-						if got.Precondition != core.PrecondProtectedConfirmation {
-							t.Errorf("an Admin's protected suspend = %+v, want the confirmation hint", got)
-						}
-					default:
-						if got.Precondition != "" {
-							t.Errorf("%s = %+v, want ready", action, got)
-						}
-					}
-				})
-			}
-		}
+// TestActionCapabilities_RestartWithoutADeployStore: the store-off Restart
+// stamps the pods and asks nothing, so its row stays ready on a suspended
+// service; a wired one whose store cannot list deploys reads unavailable.
+// internal/api's table compares every other state.
+func TestActionCapabilities_RestartWithoutADeployStore(t *testing.T) {
+	a := managedApp("web", "srv-1")
+	a.Spec.Suspended = true
+	svc, _ := newService(&recordingStore{}, a)
+	acts, err := svc.ActionCapabilities(context.Background(), "web")
+	if err != nil {
+		t.Fatalf("ActionCapabilities: %v", err)
+	}
+	if got := actionByID(t, acts, core.ActionRestart); got.Outcome != core.DecisionAllowed || got.Precondition != "" {
+		t.Errorf("store-off restart of a suspended service = %+v, want ready", got)
+	}
+	if _, err := svc.Restart(context.Background(), "web"); err != nil {
+		t.Errorf("store-off Restart of a suspended service = %v, want success as projected", err)
+	}
+
+	svc, _ = newService(noDeployListStore{}, managedApp("web", "srv-1"))
+	svc.RestartDeploy = func(context.Context, string) error { return nil }
+	acts, err = svc.ActionCapabilities(context.Background(), "web")
+	if err != nil {
+		t.Fatalf("ActionCapabilities: %v", err)
+	}
+	if got := actionByID(t, acts, core.ActionRestart); got.Precondition != core.PrecondUnavailable {
+		t.Errorf("restart without a deploy lister = %+v, want unavailable", got)
 	}
 }
 
-// TestActionCapabilities_ShellAgreesWithTheVerb (w4/726): for an Admin and a
-// Developer, on a member of a protected and of an unprotected environment, the
-// projection's shell decision is CreateShellSession's own answer, so the
-// dashboard can show a Developer on a protected member Render's "This action
-// is limited to admins." instead of minting a ticket the verb refuses. Before
-// w4/726 serverActions had no shell row, and the Shell tab connected first.
-func TestActionCapabilities_ShellAgreesWithTheVerb(t *testing.T) {
-	roles := []struct {
-		name  string
-		as    func(*Service)
-		admin bool
-	}{{"admin", asAdmin, true}, {"developer", asNonAdmin, false}}
-	for _, role := range roles {
-		for _, protected := range []bool{true, false} {
-			t.Run(fmt.Sprintf("%s/protected=%t", role.name, protected), func(t *testing.T) {
-				status := core.ProtectedStatusUnprotected
-				if protected {
-					status = core.ProtectedStatusProtected
-				}
-				rec := &recordingStore{protectedStatus: map[string]string{"srv-1": status}}
-				svc, _ := newService(rec, inProtectedEnvironment(managedApp("web", "srv-1")))
-				role.as(svc)
-				ctx := ctxAs("user-a")
-
-				acts, err := svc.ActionCapabilities(ctx, "web")
-				if err != nil {
-					t.Fatalf("ActionCapabilities: %v", err)
-				}
-				if rec.protectedCalls != 1 {
-					t.Errorf("projection read protection %d times, want once for every restricted row", rec.protectedCalls)
-				}
-				got := actionByID(t, acts, core.ActionShell)
-				// The mint stops at the protection guard or, past it, at the
-				// gateway this test service does not configure.
-				_, verbErr := svc.CreateShellSession(ctx, "web", "")
-
-				want := role.admin || !protected
-				if allowed := got.Outcome == core.DecisionAllowed; allowed != want || errors.Is(verbErr, core.ErrForbidden) == want {
-					t.Fatalf("projection %+v and verb error %v disagree, want allowed=%t for both", got, verbErr, want)
-				}
-				if !want && (got.Reason != core.ReasonProtectedEnvironmentAdmin || !adminOnlyRefusal(verbErr)) {
-					t.Errorf("refused shell = %+v (verb %v), want denied/%s and PROTECTED_ENVIRONMENT_ADMIN_REQUIRED",
-						got, verbErr, core.ReasonProtectedEnvironmentAdmin)
-				}
-				// A denied caller carries no precondition (leak-free by
-				// DecideAction). A permitted caller on this paid but
-				// unreleased fixture reads the release gate: sshAddress
-				// advertises the dial string before the first release is
-				// live, and the capability names the gate the verb would
-				// refuse with.
-				if want {
-					if got.Precondition != core.PrecondNoRunningInstance {
-						t.Errorf("shell = %+v, want no_running_instance: the unreleased fixture's mint would 409", got)
-					}
-				} else if got.Precondition != "" {
-					t.Errorf("shell = %+v, want no precondition on a denied row", got)
-				}
-			})
-		}
+// TestActionCapabilities_ReadsProtectionOnce: every restricted row shares one
+// protection read, and an Admin's protected suspend keeps the confirmation
+// hint, which no verb asks for (w8/187).
+func TestActionCapabilities_ReadsProtectionOnce(t *testing.T) {
+	rec := &recordingStore{protectedStatus: map[string]string{"srv-1": core.ProtectedStatusProtected}}
+	svc, _ := newService(rec, inProtectedEnvironment(managedApp("web", "srv-1")))
+	asAdmin(svc)
+	acts, err := svc.ActionCapabilities(ctxAs("user-a"), "web")
+	if err != nil {
+		t.Fatalf("ActionCapabilities: %v", err)
 	}
-}
-
-// TestActionCapabilities_MaintenanceToggleAgreesWithTheVerb (w4/725): for an
-// Admin and a Developer, on a member of a protected and of an unprotected
-// environment, turning maintenance mode on and turning it off, the
-// projection's toggle decision is SetMaintenanceMode's own answer. Before
-// w4/725 serverActions had no such row, so the Settings switch offered a
-// Developer on a protected member a toggle the verb refused with 403 after the
-// confirmation.
-func TestActionCapabilities_MaintenanceToggleAgreesWithTheVerb(t *testing.T) {
-	roles := []struct {
-		name  string
-		as    func(*Service)
-		admin bool
-	}{{"admin", asAdmin, true}, {"developer", asNonAdmin, false}}
-	for _, role := range roles {
-		for _, protected := range []bool{true, false} {
-			for _, on := range []bool{true, false} {
-				t.Run(fmt.Sprintf("%s/protected=%t/turn on=%t", role.name, protected, on), func(t *testing.T) {
-					status := core.ProtectedStatusUnprotected
-					if protected {
-						status = core.ProtectedStatusProtected
-					}
-					rec := &recordingStore{protectedStatus: map[string]string{"srv-1": status}}
-					a := inProtectedEnvironment(managedApp("web", "srv-1"))
-					a.Spec.Type, a.Spec.Tier = appv1alpha1.TypeWebService, "standard"
-					if !on {
-						a.Spec.MaintenanceMode = &appv1alpha1.MaintenanceModeSpec{Enabled: true}
-					}
-					svc, _ := newService(rec, a)
-					role.as(svc)
-					ctx := ctxAs("user-a")
-
-					acts, err := svc.ActionCapabilities(ctx, "web")
-					if err != nil {
-						t.Fatalf("ActionCapabilities: %v", err)
-					}
-					if rec.protectedCalls != 1 {
-						t.Errorf("projection read protection %d times, want once for every restricted row", rec.protectedCalls)
-					}
-					got := actionByID(t, acts, core.ActionToggleMaintenanceMode)
-					_, verbErr := svc.SetMaintenanceMode(ctx, "web", MaintenanceModeView{Enabled: on})
-
-					want := role.admin || !protected
-					if allowed := got.Outcome == core.DecisionAllowed; allowed != want || (verbErr == nil) != want {
-						t.Fatalf("projection %+v and verb error %v disagree, want allowed=%t for both", got, verbErr, want)
-					}
-					if !want && (got.Reason != core.ReasonProtectedEnvironmentAdmin || !adminOnlyRefusal(verbErr)) {
-						t.Errorf("refused toggle = %+v (verb %v), want denied/%s and PROTECTED_ENVIRONMENT_ADMIN_REQUIRED",
-							got, verbErr, core.ReasonProtectedEnvironmentAdmin)
-					}
-					if got.Precondition != "" {
-						t.Errorf("toggle = %+v, want no precondition: eligibility is the service's plan", got)
-					}
-				})
-			}
-		}
+	if rec.protectedCalls != 1 {
+		t.Errorf("projection read protection %d times, want once", rec.protectedCalls)
 	}
-}
-
-// TestActionCapabilities_DeleteAgreesWithTheVerb (w4/724): for an Admin and a
-// Developer, on a member of a protected and of an unprotected environment, the
-// projection's delete decision is Delete's own answer, so the Settings danger
-// zone can show a Developer on a protected member Render's "This action is
-// limited to admins." before the phrase is typed. Before w4/724 serverActions
-// had no delete row, and the dashboard offered a Delete the verb refused with
-// 403 after the confirmation.
-func TestActionCapabilities_DeleteAgreesWithTheVerb(t *testing.T) {
-	roles := []struct {
-		name  string
-		as    func(*Service)
-		admin bool
-	}{{"admin", asAdmin, true}, {"developer", asNonAdmin, false}}
-	for _, role := range roles {
-		for _, protected := range []bool{true, false} {
-			t.Run(fmt.Sprintf("%s/protected=%t", role.name, protected), func(t *testing.T) {
-				status := core.ProtectedStatusUnprotected
-				if protected {
-					status = core.ProtectedStatusProtected
-				}
-				rec := &recordingStore{protectedStatus: map[string]string{"srv-1": status}}
-				svc, cl := newService(rec, inProtectedEnvironment(managedApp("web", "srv-1")))
-				role.as(svc)
-				ctx := ctxAs("user-a")
-
-				acts, err := svc.ActionCapabilities(ctx, "web")
-				if err != nil {
-					t.Fatalf("ActionCapabilities: %v", err)
-				}
-				if rec.protectedCalls != 1 {
-					t.Errorf("projection read protection %d times, want once for every restricted row", rec.protectedCalls)
-				}
-				got := actionByID(t, acts, core.ActionDelete)
-				verbErr := svc.Delete(ctx, "web")
-
-				want := role.admin || !protected
-				if allowed := got.Outcome == core.DecisionAllowed; allowed != want || (verbErr == nil) != want {
-					t.Fatalf("projection %+v and verb error %v disagree, want allowed=%t for both", got, verbErr, want)
-				}
-				if !want {
-					if got.Reason != core.ReasonProtectedEnvironmentAdmin || !adminOnlyRefusal(verbErr) {
-						t.Errorf("refused delete = %+v (verb %v), want denied/%s and PROTECTED_ENVIRONMENT_ADMIN_REQUIRED",
-							got, verbErr, core.ReasonProtectedEnvironmentAdmin)
-					}
-					getApp(t, cl, "web") // a refused delete leaves the service
-				}
-				if got.Precondition != "" {
-					t.Errorf("delete = %+v, want no precondition", got)
-				}
-			})
-		}
+	if got := actionByID(t, acts, core.ActionSuspend); got.Precondition != core.PrecondProtectedConfirmation {
+		t.Errorf("an Admin's protected suspend = %+v, want the confirmation hint", got)
 	}
 }
 
@@ -311,59 +117,6 @@ func TestActionCapabilities_DeleteOnEveryType(t *testing.T) {
 		}
 		if !hasAction(acts, core.ActionDelete) {
 			t.Errorf("%s projects no delete row: %+v", typ, acts)
-		}
-	}
-}
-
-// TestActionCapabilities_IPAllowListAgreesWithTheVerb (w6/m815): for an Admin
-// and a Developer, on a protected and an unprotected web service or static
-// site, update_ip_allow_list reads allowed exactly when SetIPAllowList allows
-// changing the rules, and denied/protected_environment_admin_required when the
-// verb refuses with PROTECTED_ENVIRONMENT_ADMIN_REQUIRED.
-func TestActionCapabilities_IPAllowListAgreesWithTheVerb(t *testing.T) {
-	roles := []struct {
-		name  string
-		as    func(*Service)
-		admin bool
-	}{{"admin", asAdmin, true}, {"developer", asNonAdmin, false}}
-	for _, svcType := range []string{appv1alpha1.TypeWebService, appv1alpha1.TypeStaticSite} {
-		for _, role := range roles {
-			for _, protected := range []bool{true, false} {
-				t.Run(fmt.Sprintf("%s/%s/protected=%t", svcType, role.name, protected), func(t *testing.T) {
-					status := core.ProtectedStatusUnprotected
-					if protected {
-						status = core.ProtectedStatusProtected
-					}
-					rec := &recordingStore{protectedStatus: map[string]string{"srv-1": status}}
-					a := inProtectedEnvironment(managedApp("web", "srv-1"))
-					a.Spec.Type = svcType
-					svc, _ := newService(rec, a)
-					role.as(svc)
-					ctx := ctxAs("user-a")
-
-					acts, err := svc.ActionCapabilities(ctx, "web")
-					if err != nil {
-						t.Fatalf("ActionCapabilities: %v", err)
-					}
-					if rec.protectedCalls != 1 {
-						t.Errorf("projection read protection %d times, want once for every restricted row", rec.protectedCalls)
-					}
-					got := actionByID(t, acts, core.ActionUpdateIPAllowList)
-					_, verbErr := svc.SetIPAllowList(ctx, "web", []core.IPAllowListEntry{{CIDRBlock: "198.51.100.0/24", Description: "vpn"}})
-
-					want := role.admin || !protected
-					if allowed := got.Outcome == core.DecisionAllowed; allowed != want || (verbErr == nil) != want {
-						t.Fatalf("projection %+v and verb error %v disagree, want allowed=%t for both", got, verbErr, want)
-					}
-					if !want && (got.Reason != core.ReasonProtectedEnvironmentAdmin || !adminOnlyRefusal(verbErr)) {
-						t.Errorf("refused update_ip_allow_list = %+v (verb %v), want denied/%s and PROTECTED_ENVIRONMENT_ADMIN_REQUIRED",
-							got, verbErr, core.ReasonProtectedEnvironmentAdmin)
-					}
-					if got.Precondition != "" {
-						t.Errorf("update_ip_allow_list = %+v, want no precondition", got)
-					}
-				})
-			}
 		}
 	}
 }
@@ -488,6 +241,9 @@ func TestActionCapabilities_CronRowsOnlyForCronJobs(t *testing.T) {
 	if cancel := actionByID(t, acts, core.ActionCronCancelRun); cancel.Precondition != core.PrecondNoActiveRun {
 		t.Fatalf("cancel with no pending run = %+v, want no_active_run", cancel)
 	}
+	if hasAction(acts, core.ActionRestart) {
+		t.Fatalf("a cron job, which has no restart, projects one: %+v", acts)
+	}
 
 	webActs, err := svc.ActionCapabilities(context.Background(), "web")
 	if err != nil {
@@ -508,82 +264,6 @@ func TestActionCapabilities_CronRowsOnlyForCronJobs(t *testing.T) {
 	}
 	if run := actionByID(t, acts2, core.ActionCronRunNow); run.Precondition != core.PrecondSuspended {
 		t.Fatalf("suspended cron run-now = %+v, want suspended precondition", run)
-	}
-}
-
-// TestActionCapabilities_CronRunNowRequiresServedRelease (w22/m845): before a
-// cron job's first release has served, cron_run_now projects
-// no_successful_build across repo, Build-Source, and image cron jobs, keeping
-// permission -> suspended -> billing -> no_successful_build precedence and
-// clearing once ActiveRevision is populated.
-func TestActionCapabilities_CronRunNowRequiresServedRelease(t *testing.T) {
-	sources := []struct {
-		name string
-		edit func(*appv1alpha1.App)
-	}{
-		{"repo", func(a *appv1alpha1.App) { a.Spec.Image = ""; a.Spec.Repo = "https://github.com/example/cron" }},
-		{"build_source", func(a *appv1alpha1.App) {
-			a.Spec.Image = ""
-			a.Spec.BuildSource = &appv1alpha1.BuildSourceLink{Name: "carrier"}
-		}},
-		{"image", func(a *appv1alpha1.App) { a.Spec.Image = "docker.io/library/busybox:1.36" }},
-	}
-
-	for _, tc := range sources {
-		t.Run(tc.name, func(t *testing.T) {
-			app := managedApp("nightly", "srv-2")
-			app.Labels[core.LabelTenant] = "tea-billing"
-			app.Spec.Type = appv1alpha1.TypeCronJob
-			app.Spec.Schedule = "*/5 * * * *"
-			tc.edit(app)
-			svc, cl := newService(&recordingStore{}, app)
-			svc.Workspace = fakeWorkspace{"developer-1": "tea-billing", "viewer": "tea-billing"}
-			ctx := ctxAs("developer-1")
-
-			acts, err := svc.ActionCapabilities(ctx, "nightly")
-			if err != nil {
-				t.Fatalf("ActionCapabilities: %v", err)
-			}
-			if run := actionByID(t, acts, core.ActionCronRunNow); run.Outcome != core.DecisionAllowed || run.Precondition != core.PrecondNoSuccessfulBuild {
-				t.Fatalf("unserved %s cron_run_now = %+v, want allowed/%s", tc.name, run, core.PrecondNoSuccessfulBuild)
-			}
-
-			// Billing beats no_successful_build, matching TriggerCronRun.
-			svc.Billing = &cronBillingGate{err: core.ErrBillingEnforced}
-			acts, err = svc.ActionCapabilities(ctx, "nightly")
-			if err != nil {
-				t.Fatalf("ActionCapabilities(billing): %v", err)
-			}
-			if run := actionByID(t, acts, core.ActionCronRunNow); run.Precondition != core.PrecondBillingBlocked {
-				t.Fatalf("billing+unserved cron_run_now = %+v, want %s", run, core.PrecondBillingBlocked)
-			}
-			svc.Billing = nil
-
-			// Denied caller receives no precondition (no state leak).
-			svc.Base.Authz = &relationChecker{allow: map[string]bool{core.RelCanView: true}}
-			acts, err = svc.ActionCapabilities(ctxAs("viewer"), "nightly")
-			if err != nil {
-				t.Fatalf("ActionCapabilities(viewer): %v", err)
-			}
-			if run := actionByID(t, acts, core.ActionCronRunNow); run.Outcome != core.DecisionDenied || run.Precondition != "" {
-				t.Fatalf("viewer cron_run_now = %+v, want denied with empty precondition", run)
-			}
-			svc.Base.Authz = nil
-
-			// Once served, precondition clears.
-			served := getApp(t, cl, "nightly")
-			served.Status.ActiveRevision = "rev-1"
-			if err := cl.Update(context.Background(), served); err != nil {
-				t.Fatal(err)
-			}
-			acts, err = svc.ActionCapabilities(ctx, "nightly")
-			if err != nil {
-				t.Fatalf("ActionCapabilities(served): %v", err)
-			}
-			if run := actionByID(t, acts, core.ActionCronRunNow); run.Outcome != core.DecisionAllowed || run.Precondition != "" {
-				t.Fatalf("served %s cron_run_now = %+v, want allowed/ready", tc.name, run)
-			}
-		})
 	}
 }
 
@@ -714,273 +394,6 @@ func TestActionCapabilities_SuspendResumeReadTheResourceState(t *testing.T) {
 			t.Errorf("suspended+protected suspend = %+v, want the suspended precondition", s)
 		}
 	})
-}
-
-// TestActionCapabilities_AContributorTogglesNoMaintenanceMode (w9/m619):
-// maintenance mode is a service setting, which Render's Contributor cannot
-// modify, so a Contributor's projection reads toggle_maintenance_mode denied,
-// as the verb refuses it, while the runtime actions (restart, suspend, resume
-// and a cron job's run and cancel) stay allowed.
-func TestActionCapabilities_AContributorTogglesNoMaintenanceMode(t *testing.T) {
-	contributor := map[string]bool{core.RelCanView: true, core.RelCanViewLogs: true, core.RelCanOperate: true}
-	web := managedApp("web", "srv-1")
-	web.Spec.Type, web.Spec.Tier = appv1alpha1.TypeWebService, "standard"
-	cron := managedApp("job", "srv-2")
-	cron.Spec.Type, cron.Spec.Tier, cron.Spec.Schedule = appv1alpha1.TypeCronJob, "starter", "0 * * * *"
-	svc, _ := newService(&recordingStore{}, web, cron)
-	svc.Base.Authz = &relationChecker{allow: contributor}
-	ctx := ctxAs("contributor-1")
-
-	acts, err := svc.ActionCapabilities(ctx, "web")
-	if err != nil {
-		t.Fatalf("ActionCapabilities: %v", err)
-	}
-	if a := actionByID(t, acts, core.ActionToggleMaintenanceMode); a.Outcome != core.DecisionDenied || a.Reason != core.ReasonInsufficientPermission {
-		t.Errorf("a Contributor's toggle_maintenance_mode = %+v, want denied/insufficient_permission", a)
-	}
-	if _, err := svc.SetMaintenanceMode(ctx, "web", MaintenanceModeView{Enabled: true}); !errors.Is(err, core.ErrForbidden) {
-		t.Errorf("a Contributor's SetMaintenanceMode = %v, want ErrForbidden as the projection says", err)
-	}
-	for _, id := range []string{core.ActionRestart, core.ActionSuspend, core.ActionResume} {
-		if a := actionByID(t, acts, id); a.Outcome != core.DecisionAllowed {
-			t.Errorf("a Contributor's %s = %+v, want allowed", id, a)
-		}
-	}
-	cronActs, err := svc.ActionCapabilities(ctx, "job")
-	if err != nil {
-		t.Fatalf("ActionCapabilities(cron): %v", err)
-	}
-	for _, id := range []string{core.ActionCronRunNow, core.ActionCronCancelRun} {
-		if a := actionByID(t, cronActs, id); a.Outcome != core.DecisionAllowed {
-			t.Errorf("a Contributor's %s = %+v, want allowed", id, a)
-		}
-	}
-}
-
-// TestActionCapabilities_ResumeNamesAllowanceSuspension: a suspended service
-// the monthly Free instance hours or the included bandwidth holds projects the
-// allowance gate Resume enforces, in the verb's order, so the button is
-// disabled with the reason instead of failing after the click. The projection
-// and the verb agree in every cell below.
-func TestActionCapabilities_ResumeNamesAllowanceSuspension(t *testing.T) {
-	month := FreeHoursMonth(time.Now())
-	ctx := ctxAs("developer-1")
-
-	suspended := func(annotate map[string]string, servedTier string) *appv1alpha1.App {
-		a := managedApp("web", "srv-1")
-		a.Spec.Type, a.Spec.Tier = appv1alpha1.TypeWebService, "free"
-		a.Spec.Suspended = true
-		a.Annotations = annotate
-		a.Status.ServedTier = servedTier
-		return a
-	}
-
-	resumeDecision := func(t *testing.T, svc *Service) core.ActionDecision {
-		t.Helper()
-		acts, err := svc.ActionCapabilities(ctx, "web")
-		if err != nil {
-			t.Fatalf("ActionCapabilities: %v", err)
-		}
-		return actionByID(t, acts, core.ActionResume)
-	}
-
-	t.Run("free hours this month", func(t *testing.T) {
-		svc, _ := newService(&recordingStore{}, suspended(map[string]string{core.AnnotFreeHoursSuspended: month}, ""))
-		asNonAdmin(svc)
-		if got := resumeDecision(t, svc); got.Outcome != core.DecisionAllowed || got.Precondition != core.PrecondFreeHoursExhausted {
-			t.Fatalf("resume = %+v, want allowed/free_hours_exhausted", got)
-		}
-		var coded *core.CodedError
-		if _, err := svc.Resume(ctx, "web"); !errors.As(err, &coded) || coded.Code != FreeHoursErrorCode {
-			t.Fatalf("Resume = %v, want %s as the projection says", err, FreeHoursErrorCode)
-		}
-	})
-
-	t.Run("bandwidth without a payment method", func(t *testing.T) {
-		svc, _ := newService(&recordingStore{}, suspended(map[string]string{core.AnnotBandwidthSuspended: month}, ""))
-		asNonAdmin(svc)
-		svc.Payment = &rejectingPaymentGate{}
-		if got := resumeDecision(t, svc); got.Outcome != core.DecisionAllowed || got.Precondition != core.PrecondBandwidthExhausted {
-			t.Fatalf("resume = %+v, want allowed/bandwidth_exhausted", got)
-		}
-		var coded *core.CodedError
-		if _, err := svc.Resume(ctx, "web"); !errors.As(err, &coded) || coded.Code != BandwidthErrorCode {
-			t.Fatalf("Resume = %v, want %s as the projection says", err, BandwidthErrorCode)
-		}
-	})
-
-	// Both allowances spent this month: every surface names the same first
-	// cause — Render's banner order (billingSuspension: Monthly Quota
-	// Exceeded first), so the banner, this projection and the verb's refusal
-	// agree on what blocks the resume.
-	t.Run("bandwidth and free hours this month", func(t *testing.T) {
-		svc, _ := newService(&recordingStore{}, suspended(map[string]string{
-			core.AnnotBandwidthSuspended: month,
-			core.AnnotFreeHoursSuspended: month,
-		}, ""))
-		asNonAdmin(svc)
-		svc.Payment = &rejectingPaymentGate{}
-		v, err := svc.Get(ctx, "web")
-		if err != nil || v.BillingSuspension != BillingSuspensionBandwidth {
-			t.Fatalf("view = %+v err=%v, want billingSuspension %s", v, err, BillingSuspensionBandwidth)
-		}
-		if got := resumeDecision(t, svc); got.Outcome != core.DecisionAllowed || got.Precondition != core.PrecondBandwidthExhausted {
-			t.Fatalf("resume = %+v, want allowed/bandwidth_exhausted", got)
-		}
-		var coded *core.CodedError
-		if _, err := svc.Resume(ctx, "web"); !errors.As(err, &coded) || coded.Code != BandwidthErrorCode {
-			t.Fatalf("Resume = %v, want %s as the projection says", err, BandwidthErrorCode)
-		}
-	})
-
-	t.Run("bandwidth with a payment method", func(t *testing.T) {
-		svc, _ := newService(&recordingStore{}, suspended(map[string]string{core.AnnotBandwidthSuspended: month}, ""))
-		asNonAdmin(svc)
-		svc.Payment = &acceptingPaymentGate{}
-		if got := resumeDecision(t, svc); got.Outcome != core.DecisionAllowed || got.Precondition != "" {
-			t.Fatalf("resume = %+v, want ready", got)
-		}
-		if _, err := svc.Resume(ctx, "web"); err != nil {
-			t.Fatalf("Resume with a card = %v, want success as the projection says", err)
-		}
-	})
-
-	t.Run("paid running tier", func(t *testing.T) {
-		svc, _ := newService(&recordingStore{}, suspended(map[string]string{core.AnnotFreeHoursSuspended: month}, "starter"))
-		asNonAdmin(svc)
-		if got := resumeDecision(t, svc); got.Outcome != core.DecisionAllowed || got.Precondition != "" {
-			t.Fatalf("resume = %+v, want ready", got)
-		}
-		if _, err := svc.Resume(ctx, "web"); err != nil {
-			t.Fatalf("Resume on a paid tier = %v, want success as the projection says", err)
-		}
-	})
-
-	t.Run("stale month", func(t *testing.T) {
-		svc, _ := newService(&recordingStore{}, suspended(map[string]string{
-			core.AnnotFreeHoursSuspended: "2020-01",
-			core.AnnotBandwidthSuspended: "2020-01",
-		}, ""))
-		asNonAdmin(svc)
-		svc.Payment = &rejectingPaymentGate{}
-		if got := resumeDecision(t, svc); got.Outcome != core.DecisionAllowed || got.Precondition != "" {
-			t.Fatalf("resume = %+v, want ready", got)
-		}
-		if _, err := svc.Resume(ctx, "web"); err != nil {
-			t.Fatalf("Resume of a stale suspension = %v, want success as the projection says", err)
-		}
-	})
-
-	// w5/m777: a Free web service's high egress holds until it runs a paid
-	// plan, whatever the month.
-	t.Run("high egress on Free", func(t *testing.T) {
-		svc, _ := newService(&recordingStore{}, suspended(map[string]string{core.AnnotHighEgressSuspended: "2020-01-01T00:00:00Z"}, ""))
-		asNonAdmin(svc)
-		if got := resumeDecision(t, svc); got.Outcome != core.DecisionAllowed || got.Precondition != core.PrecondHighEgress {
-			t.Fatalf("resume = %+v, want allowed/high_egress", got)
-		}
-		var coded *core.CodedError
-		if _, err := svc.Resume(ctx, "web"); !errors.As(err, &coded) || coded.Code != HighEgressErrorCode {
-			t.Fatalf("Resume = %v, want %s as the projection says", err, HighEgressErrorCode)
-		}
-	})
-
-	t.Run("high egress on a paid running tier", func(t *testing.T) {
-		svc, _ := newService(&recordingStore{}, suspended(map[string]string{core.AnnotHighEgressSuspended: "2026-12-05T00:00:00Z"}, "starter"))
-		asNonAdmin(svc)
-		if got := resumeDecision(t, svc); got.Outcome != core.DecisionAllowed || got.Precondition != "" {
-			t.Fatalf("resume = %+v, want ready", got)
-		}
-		if _, err := svc.Resume(ctx, "web"); err != nil {
-			t.Fatalf("Resume on a paid tier = %v, want success as the projection says", err)
-		}
-	})
-
-	t.Run("failed billing read", func(t *testing.T) {
-		svc, _ := newService(&recordingStore{}, suspended(map[string]string{core.AnnotBandwidthSuspended: month}, ""))
-		asNonAdmin(svc)
-		svc.Payment = erroringPaymentGate{}
-		if got := resumeDecision(t, svc); got.Outcome != core.DecisionAllowed || got.Precondition != core.PrecondUnavailable {
-			t.Fatalf("resume = %+v, want allowed/unavailable", got)
-		}
-		if _, err := svc.Resume(ctx, "web"); !errors.Is(err, core.ErrBillingUnavailable) {
-			t.Fatalf("Resume on a failed billing read = %v, want ErrBillingUnavailable", err)
-		}
-	})
-}
-
-// TestActionCapabilities_DiskActionsAgreeWithTheVerbs (w35/m823): across
-// Admin, Developer, Contributor, Viewer, and Billing roles in both protected
-// and unprotected environments, serverActions' add_disk, update_disk,
-// delete_disk, and restore_disk_snapshot rows match the exact rules enforced
-// by AddDisk, UpdateDisk, DeleteDisk, and RestoreDiskSnapshot.
-func TestActionCapabilities_DiskActionsAgreeWithTheVerbs(t *testing.T) {
-	roles := []struct {
-		name      string
-		authz     core.Checker
-		canCreate bool
-		isAdmin   bool
-	}{
-		{"admin", allowAllRelations{}, true, true},
-		{"developer", denyWorkspaceManage{}, true, false},
-		{"contributor", &relationChecker{allow: map[string]bool{core.RelCanView: true, core.RelCanOperate: true}}, false, false},
-		{"viewer", &relationChecker{allow: map[string]bool{core.RelCanView: true}}, false, false},
-		{"billing", &relationChecker{allow: map[string]bool{core.RelCanView: true, core.RelCanViewBilling: true}}, false, false},
-	}
-	for _, role := range roles {
-		for _, protected := range []bool{true, false} {
-			t.Run(fmt.Sprintf("%s/protected=%t", role.name, protected), func(t *testing.T) {
-				status := core.ProtectedStatusUnprotected
-				if protected {
-					status = core.ProtectedStatusProtected
-				}
-				app := inProtectedEnvironment(diskEligibleApp("web"))
-				svc, _, st := newDiskService(app)
-				st.protectedStatus = map[string]string{"srv-web": status}
-				svc.Workspace = fakeWorkspace{"user-a": "tea-disks"}
-				svc.DiskSnapshots = &fakeSnapshotLister{objects: []DiskSnapshotObject{snapshotObject(1)}}
-				svc.SnapshotSecret = snapshotSecret
-				svc.Authz = role.authz
-				ctx := ctxAs("user-a")
-
-				acts, err := svc.ActionCapabilities(ctx, "web")
-				if err != nil {
-					t.Fatalf("ActionCapabilities: %v", err)
-				}
-				// Protection is read at most once (and zero times for non-creators/non-operators).
-				if role.canCreate && st.protectedCalls != 1 {
-					t.Errorf("protectedCalls = %d, want 1", st.protectedCalls)
-				}
-
-				for _, tc := range []struct {
-					action     string
-					restricted bool
-				}{
-					{core.ActionAddDisk, true},
-					{core.ActionUpdateDisk, false},
-					{core.ActionDeleteDisk, true},
-					{core.ActionRestoreDiskSnapshot, true},
-				} {
-					got := actionByID(t, acts, tc.action)
-					wantAllowed := role.canCreate && (!tc.restricted || !protected || role.isAdmin)
-					if (got.Outcome == core.DecisionAllowed) != wantAllowed {
-						t.Errorf("%s = %+v, want allowed=%t", tc.action, got, wantAllowed)
-					}
-					if !wantAllowed {
-						wantReason := core.ReasonInsufficientPermission
-						if role.canCreate && tc.restricted && protected && !role.isAdmin {
-							wantReason = core.ReasonProtectedEnvironmentAdmin
-						}
-						if got.Outcome != core.DecisionDenied || got.Reason != wantReason || got.Precondition != "" {
-							t.Errorf("%s = %+v, want denied/%s without precondition", tc.action, got, wantReason)
-						}
-					} else if got.Precondition != "" {
-						t.Errorf("%s = %+v, want empty precondition", tc.action, got)
-					}
-				}
-			})
-		}
-	}
 }
 
 // TestActionCapabilities_DiskActionsOnlyForDiskEligibleTypes: disk actions

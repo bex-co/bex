@@ -242,6 +242,8 @@ func TestScopedAPIKeyActionCapabilitiesProjections(t *testing.T) {
 		Workspace: fixedWorkspaceResolver{tenant: "tea-a"},
 		Authz:     allowAllChecker{},
 		KeyGrants: grants,
+		// manage_credentials is an attributed key's (core.AuthorizeExportClass).
+		KeyCreators: attributedKeys{},
 	}
 	srv := NewServer(base, Deps{
 		DeployStore:    &conformDeployStore{},

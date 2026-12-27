@@ -1543,10 +1543,6 @@ const jaServices: Record<string, string> = {
     "次回のデプロイで Free プランへダウングレードされる予定です。ディスクには有料のコンピュートプランが必要です。",
   "services.diskApplyingFreeDeploy":
     "現在のデプロイが完了すると Free プランへダウングレードされます。ディスクには有料のコンピュートプランが必要です。",
-  "services.diskSingleInstanceOnly":
-    "永続ディスクを使用するサービスは 1 インスタンスでのみ実行できます。ディスクを追加する前に 1 インスタンスへスケールダウンしてください。",
-  "services.diskAutoscalingUnsupported":
-    "永続ディスクを使用するサービスではオートスケーリングを利用できません。ディスクを追加する前にオートスケーリングを無効にしてください。",
   "services.diskAddAction": "ディスクを追加",
   "services.createDiskRemove": "ディスクを外す",
   "services.createEnvGroupsDescription":

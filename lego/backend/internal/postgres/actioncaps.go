@@ -36,7 +36,9 @@ import (
 // view_connection_info (can_view_sensitive) and update_ip_allow_list
 // (can_create, the PATCH's own permission since w9/m619) read the same way as
 // the verbs a protected environment keeps to Admins (w4/m594), so a client can
-// say so before the click. Delete reads the same way with DeletePostgres's own
+// say so before the click. manage_credentials also reads the caller class its
+// verbs refuse (AuthorizeExportClass), so an app connected with OAuth sees it
+// denied (w27/m1143). Delete reads the same way with DeletePostgres's own
 // permission (can_create), so a Developer on a protected database sees Delete
 // disabled before typing its phrase (w4/724).
 // A read replica's derived id ("<primary>-ro-<key>") resolves to its
@@ -114,6 +116,13 @@ func (s *Service) ActionCapabilities(ctx context.Context, name string) ([]core.A
 	credentials, _ := core.RestrictedDecision(core.VerbViewCredentials, credentialsBase, protected, admin)
 	createBase := s.CanDecisionOn(ctx, core.RelCanCreate, workspace)
 	manageCredentialsBase := keyGrant(createBase, core.KeyPostgresCredentialsManage)
+	if manageCredentialsBase.Allowed() {
+		// The credential verbs open with this gate: a connected app and an
+		// unattributed machine client create and delete no login. The row
+		// leaves out the gate's fresh introspection of the bearer: clients poll
+		// it, and the verbs still ask.
+		manageCredentialsBase = core.ClassifyDecision(s.AuthorizeExportClass(core.WithFreshBearerValidator(ctx, nil)))
+	}
 	manageCredentials, _ := core.RestrictedDecision(core.VerbManageCredentials, manageCredentialsBase, protected, admin)
 	create := keyGrant(createBase, core.KeyPostgresManage)
 	accessControl, _ := core.RestrictedDecision(core.VerbChangeAccessControl, create, protected, admin)

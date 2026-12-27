@@ -8029,6 +8029,11 @@ const (
 	resumePending
 )
 
+// resumesThroughDeploy reports whether a Resume of a opens a deploy (resume).
+func (s *Service) resumesThroughDeploy(a *appv1alpha1.App) bool {
+	return s.ResumeDeploy != nil && s.Store != nil && managedAppID(a) != "" && !core.FreeWebService(a.Spec.Type, a.Spec.Tier)
+}
+
 // resume writes a's resume, lifting the marks lifted, once none of its holds
 // remains. Most services come back through the deploy ResumeDeploy opens,
 // returned as LatestDeployID, as on Render (w5/m773); its owner's mark stays
@@ -8039,7 +8044,7 @@ const (
 // opens none for (the store is off, or its repository has no commits): the
 // plain write every other intent verb makes.
 func (s *Service) resume(ctx context.Context, name string, a *appv1alpha1.App, lifted []string) (AppView, resumeOutcome, error) {
-	if id := managedAppID(a); s.ResumeDeploy != nil && s.Store != nil && id != "" && !core.FreeWebService(a.Spec.Type, a.Spec.Tier) {
+	if s.resumesThroughDeploy(a) {
 		if err := core.NotFoundIfDeleting(a); err != nil {
 			return AppView{}, resumedNow, err
 		}

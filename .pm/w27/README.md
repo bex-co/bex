@@ -4,7 +4,7 @@
 
 ## Milestones
 
-- [ ] **m1143** — [An action reads as available only where it works, and a new action without that check fails a test](m1143/README.md) (8 tasks) ← from `/pm-brainstorm quality improvement`, 2026-12-26, item 5
+- [x] **m1143** — [An action reads as available only where it works, and a new action without that check fails a test](done/m1143/README.md) (8 tasks) ← from `/pm-brainstorm quality improvement`, 2026-12-26, item 5 — **DONE 2026-12-27**: every action row is compared with its real verb, reason included; six rows that read ready where the verb refuses are fixed, five new reasons have a sentence in both clients, and an action with no case fails a test that names it
 
 
 ## Inbox

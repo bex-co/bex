@@ -57,6 +57,16 @@ const jaCapabilities: Record<string, string> = {
     "このサービスにはまだ公開中のデプロイがありません。先にデプロイするか、実行中のデプロイが公開されるまでお待ちください。",
   "capabilities.blockedNoSuccessfulBuild":
     "まだ成功したビルドが検出されていません。最初のデプロイが公開されるまでお待ちください。",
+  "capabilities.blockedBuildSourceNotBuilt":
+    "このサービスのビルドソースはまだビルドされていません。先にビルドしてください。",
+  "capabilities.blockedDiskAttached":
+    "このサービスにはすでにディスクがあります。1つのサービスに追加できるディスクは1つだけです。",
+  "capabilities.blockedMultipleInstances":
+    "永続ディスクを使用するサービスは 1 インスタンスでのみ実行できます。ディスクを追加する前に 1 インスタンスへスケールダウンしてください。",
+  "capabilities.blockedAutoscalingEnabled":
+    "永続ディスクを使用するサービスではオートスケーリングを利用できません。ディスクを追加する前にオートスケーリングを無効にしてください。",
+  "capabilities.blockedDiskRestoreInProgress":
+    "このディスクではすでにスナップショットを復元中です。その復元が完了するまでお待ちください。",
   "capabilities.blockedUnavailable":
     "サーバーが現在、この操作を確認できませんでした。もう一度お試しください。",
   "capabilities.blockedGeneric":

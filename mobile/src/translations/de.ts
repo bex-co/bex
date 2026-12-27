@@ -542,6 +542,16 @@ export const de = {
         "Dieser Service hat noch kein Live-Deployment. Deploye ihn zuerst oder warte, bis ein laufendes Deployment live ist.",
       noSuccessfulBuild:
         "Noch kein erfolgreicher Build erkannt. Warte, bis das erste Deployment live ist.",
+      buildSourceNotBuilt:
+        "Die Build-Quelle dieses Services wurde noch nicht gebaut. Starte dort zuerst einen Build.",
+      diskAttached:
+        "Dieser Service hat bereits eine Disk. Ein Service kann nur eine haben.",
+      multipleInstances:
+        "Services mit einer persistenten Disk können nur eine einzelne Instanz ausführen. Skaliere auf 1 Instanz herunter, bevor du eine Disk hinzufügst.",
+      autoscalingEnabled:
+        "Services mit einer persistenten Disk können kein Autoscaling verwenden. Deaktiviere Autoscaling, bevor du eine Disk hinzufügst.",
+      diskRestoreInProgress:
+        "Auf diese Disk wird bereits ein Snapshot wiederhergestellt. Warte, bis diese Wiederherstellung abgeschlossen ist.",
       unavailable:
         "Der Server konnte diese Aktion gerade nicht bestätigen. Versuche es erneut.",
       generic:

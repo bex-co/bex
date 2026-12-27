@@ -740,18 +740,14 @@ func (s *Service) linkedBuild(ctx context.Context, a *appv1alpha1.App, buildID s
 	if a.Spec.BuildSource == nil {
 		return nil, nil
 	}
-	var carrier appv1alpha1.App
-	err := s.Client.Get(ctx, client.ObjectKey{Namespace: a.Namespace, Name: a.Spec.BuildSource.Name}, &carrier)
-	if apierrors.IsNotFound(err) {
-		return nil, fmt.Errorf("%w: the build source of service %s no longer exists", core.ErrConflict, a.Name)
-	}
+	carrier, err := s.BuildSourceCarrier(ctx, a)
 	if err != nil {
-		return nil, fmt.Errorf("read build source of %s: %w", a.Name, err)
+		return nil, err
 	}
 	if buildID != "" {
-		return s.chosenBuild(ctx, &carrier, buildID)
+		return s.chosenBuild(ctx, carrier, buildID)
 	}
-	b, _ := s.currentBuild(ctx, &carrier)
+	b, _ := s.currentBuild(ctx, carrier)
 	if b == nil {
 		return nil, errNotBuiltYet(core.BuildSourceIDOf(a))
 	}

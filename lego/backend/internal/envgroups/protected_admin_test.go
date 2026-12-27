@@ -21,12 +21,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/core/coretest"
 	"github.com/bex-co/bex/lego/backend/internal/id"
 )
 
@@ -474,6 +476,7 @@ func TestEnvGroupActionsAgreeWithTheVerbs(t *testing.T) {
 			return s.DeleteEnvGroup(ctx, gid)
 		},
 	}
+	coretest.EveryActionCompared(t, slices.Collect(maps.Keys(verbs))...)
 	roles := []struct {
 		name   string
 		authz  core.Checker
