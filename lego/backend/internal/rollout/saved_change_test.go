@@ -111,6 +111,15 @@ func TestSettleSavedChange(t *testing.T) {
 		s.app.Status.ServedSettingsFingerprint = appv1alpha1.ReleaseSettingsFingerprint(s.live)
 		s.app.Status.ReleaseSettingsFingerprint = s.app.Status.ServedSettingsFingerprint
 	}
+	// first makes release 4 a service's first one, which has not served.
+	first := func(s *savedOver, phase appv1alpha1.AppPhase) {
+		s.app.Status.ActiveRevision, s.app.Status.ServedSettingsFingerprint, s.app.Status.Phase = "", "", phase
+	}
+	canceled := func(s *savedOver) {
+		first(s, appv1alpha1.PhaseCanceled)
+		s.app.Status.ReleaseGeneration = 0
+		s.app.Annotations[appv1alpha1.AnnotationCanceledReleaseGeneration] = "4"
+	}
 	for _, tc := range []struct {
 		name  string
 		setup func(*savedOver)
@@ -189,6 +198,44 @@ func TestSettleSavedChange(t *testing.T) {
 			s.app.Spec.ReleaseConfig = &appv1alpha1.ReleaseConfigReference{Generation: 4, SourceGeneration: 3, Image: savedDigest}
 		}, status{}},
 
+		// w34-routine/660: before anything has served, release 4 is the one being
+		// built, or the last one tried.
+		{"a setting while the first release builds", func(s *savedOver) { first(s, appv1alpha1.PhaseBuilding); s.app.Spec.StartCommand = "make run" }, status{reason: saved}},
+		{"a setting while the first release rolls out", func(s *savedOver) { first(s, appv1alpha1.PhaseDeploying); s.app.Spec.Tier = "pro" }, status{reason: saved}},
+		{"the first release's settings put back while it builds", func(s *savedOver) { first(s, appv1alpha1.PhaseBuilding) }, status{}},
+		{"the same over a saved variable", func(s *savedOver) { first(s, appv1alpha1.PhaseBuilding); s.env = "new" }, status{reason: saved}},
+		{"a setting after the first release failed", func(s *savedOver) { first(s, appv1alpha1.PhaseFailed); s.app.Spec.StartCommand = "make run" }, status{reason: saved}},
+		{"the first release's settings put back after it failed", func(s *savedOver) { first(s, appv1alpha1.PhaseFailed) }, status{}},
+		{"a setting after the first release was canceled", func(s *savedOver) { canceled(s); s.app.Spec.StartCommand = "make run" }, status{reason: saved}},
+		{"the first release's settings put back after it was canceled", canceled, status{}},
+		{"a setting after a first deploy that was canceled before the operator took it up", func(s *savedOver) {
+			canceled(s)
+			s.missing = appv1alpha1.ReleaseRecordName("web", 4)
+		}, status{reason: saved}},
+		{"a setting behind the first build and a deploy queued behind it", func(s *savedOver) {
+			first(s, appv1alpha1.PhaseBuilding)
+			s.ahead()
+			s.app.Spec.StartCommand, s.missing = "make run", appv1alpha1.ReleaseRecordName("web", 5)
+		}, status{reason: saved}},
+		{"a setting over a deploy just requested after the first release failed", func(s *savedOver) {
+			first(s, appv1alpha1.PhaseFailed)
+			s.ahead()
+			s.missing = appv1alpha1.ReleaseRecordName("web", 5)
+		}, status{reason: saved}},
+		{"an image service's settings put back while its first release rolls out", func(s *savedOver) { image(s); first(s, appv1alpha1.PhaseDeploying) }, status{}},
+		{"a static site's setting while its first release builds", func(s *savedOver) {
+			static(s)
+			first(s, appv1alpha1.PhaseBuilding)
+			s.app.Spec.PublishPath = "out"
+		}, status{reason: saved}},
+		{"a static site's first settings put back while it builds", func(s *savedOver) { static(s); first(s, appv1alpha1.PhaseBuilding) }, status{}},
+		{"a static site's first settings put back after it was canceled", func(s *savedOver) { static(s); canceled(s) }, status{}},
+		{"a static site's setting over a deploy just requested after its first release failed", func(s *savedOver) {
+			static(s)
+			first(s, appv1alpha1.PhaseFailed)
+			s.ahead()
+		}, status{reason: saved}},
+
 		{"a static site's setting", func(s *savedOver) { static(s); s.app.Spec.PublishPath = "out" }, status{reason: saved}},
 		{"a static site's live settings put back", static, status{}},
 		{"a static site's live settings put back over a staged group link", func(s *savedOver) {
@@ -244,7 +291,7 @@ func savedChangeScheme(t *testing.T) *runtime.Scheme {
 }
 
 // A status the operator does not rewrite for the save stands: nothing is held
-// for a deploy, or nothing has served yet. A save whose evidence cannot be read
+// for a deploy, or the first release still takes the save up. A save whose evidence cannot be read
 // has landed all the same, and waits.
 func TestSettleSavedChangeKeepsOrFallsBack(t *testing.T) {
 	boom := errors.New("etcd down")
@@ -257,13 +304,21 @@ func TestSettleSavedChangeKeepsOrFallsBack(t *testing.T) {
 			Annotations: map[string]string{appv1alpha1.AnnotationReleaseGeneration: stamped, appv1alpha1.AnnotationPendingSourceGeneration: pending}},
 			Status: appv1alpha1.AppStatus{ActiveRevision: revision}}
 	}
+	building := func(policy string) *appv1alpha1.App {
+		a := app("1", "2", "")
+		a.Labels[appv1alpha1.LabelOverlappingDeployPolicy] = policy
+		a.Status.ReleaseGeneration, a.Status.Phase = 1, appv1alpha1.PhaseBuilding
+		return a
+	}
 	for _, tc := range []struct {
 		name string
 		app  *appv1alpha1.App
 		want string // the reason, "" when nothing waits
 	}{
 		{"nothing held", app("6", "5", "rev-4"), ""},
-		{"nothing served", app("1", "2", ""), ""},
+		{"a first release not taken up yet", app("1", "2", ""), ""},
+		{"a first build that the Override policy replaces", building(appv1alpha1.OverlappingDeployPolicyOverride), ""},
+		{"a first build whose record cannot be read", building(""), appv1alpha1.UndeployedReasonSaved},
 		{"the release record cannot be read", app("4", "5", "rev-4"), appv1alpha1.UndeployedReasonSaved},
 	} {
 		(&Tracker{Store: &liveStore{}}).SettleSavedChange(t.Context(), unread, tc.app)

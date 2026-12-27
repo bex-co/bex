@@ -39,10 +39,11 @@ import (
 // deploy, or that the deploy in progress applies the save (w34-routine/658).
 //
 // It decides only while a holds a save for the next deploy
-// (core.HoldForNextDeploy) and a release of a has served. Any other status
-// stands: a save that no deploy applies (a cron job's schedule) leaves it, and
-// the operator compares nothing before a first release serves, which can still
-// pick the save up.
+// (core.HoldForNextDeploy). Any other status stands: a save that no deploy
+// applies (a cron job's schedule) leaves it. Before a release of a has served,
+// the save is compared with the one a builds or tried last (App.UnservedRelease,
+// w34-routine/660), and nothing waits while the first release still takes the
+// save up.
 //
 // The comparison is the operator's (reconcileSavedConfigurationStatus), on the
 // same records. The save has landed, so it reads as waiting where they do not
@@ -50,16 +51,21 @@ import (
 // or predates the settings fingerprints. The operator can still find such a
 // release to run what is saved.
 func (t *Tracker) SettleSavedChange(ctx context.Context, cl client.Reader, a *appv1alpha1.App) {
-	served, serves := appv1alpha1.RevisionGeneration(a.Status.ActiveRevision)
-	if !serves || !holdsSave(a, nil) {
+	if !holdsSave(a, nil) {
 		return
+	}
+	served, serves := appv1alpha1.RevisionGeneration(a.Status.ActiveRevision)
+	if !serves {
+		served = a.UnservedRelease()
 	}
 	var reason string
 	var applying bool
 	var err error
-	if a.Spec.Type == appv1alpha1.TypeStaticSite {
+	switch {
+	case served == 0: // the first release takes the save up
+	case a.Spec.Type == appv1alpha1.TypeStaticSite:
 		reason, err = t.compareSavedStatic(ctx, a, served)
-	} else {
+	default:
 		reason, applying, err = t.compareSaved(ctx, cl, a, served)
 	}
 	if err != nil {
@@ -70,8 +76,9 @@ func (t *Tracker) SettleSavedChange(ctx context.Context, cl client.Reader, a *ap
 }
 
 // compareSaved is why the configuration a saved differs from the one its release
-// at generation served runs, "" when it does not, and whether the deploy in
-// progress applies it. With an error it answers that the save waits.
+// at generation served runs, or was to run when none has served, "" when it does
+// not, and whether the deploy in progress applies it. With an error it answers
+// that the save waits.
 func (t *Tracker) compareSaved(ctx context.Context, cl client.Reader, a *appv1alpha1.App, served int64) (reason string, applying bool, err error) {
 	reason = appv1alpha1.UndeployedReasonSaved
 	live, err := releaseRecord(ctx, cl, a, served)
@@ -117,9 +124,14 @@ func (t *Tracker) compareSaved(ctx context.Context, cl client.Reader, a *appv1al
 // compareSavedStatic is compareSaved for a static site, which no deploy in
 // progress reads as applying. Its status names the settings to compare with
 // (staticSaveWaits in the operator): those of the release requested last, or of
-// the one it serves once that one ended without publishing.
+// the one it serves once that one ended without publishing. It does not name
+// those of a release requested over a failed first one until the operator takes
+// that release up.
 func (t *Tracker) compareSavedStatic(ctx context.Context, a *appv1alpha1.App, served int64) (reason string, err error) {
 	settings := a.Status.ReleaseSettingsFingerprint
+	if adopted := a.Status.ReleaseGeneration; adopted > 0 && served > adopted {
+		return appv1alpha1.UndeployedReasonSaved, nil
+	}
 	if a.Status.ServedSettingsFingerprint != "" {
 		ahead, err := t.releaseAhead(ctx, a, served)
 		if err != nil {

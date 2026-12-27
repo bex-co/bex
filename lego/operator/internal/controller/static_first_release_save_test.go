@@ -167,9 +167,35 @@ func TestStaticSaveWaits(t *testing.T) {
 			a.Spec.PublishPath = "out2"
 			a.Annotations[appv1alpha1.AnnotationReleaseGeneration] = "3"
 		}, false},
-		{"nothing served yet", func(a *appv1alpha1.App) {
+		// w34-routine/660: the first release publishes what it was adopted with.
+		{"a publish directory saved while the first release publishes", func(a *appv1alpha1.App) {
 			a.Spec.PublishPath = "out2"
 			a.Status.ActiveRevision = ""
+		}, true},
+		{"the first release's own put back while it builds", func(a *appv1alpha1.App) {
+			restamped(a)
+			a.Status.ActiveRevision, a.Status.Phase = "", appv1alpha1.PhaseBuilding
+		}, false},
+		{"a publish directory saved before the first release is adopted", func(a *appv1alpha1.App) {
+			a.Spec.PublishPath = "out2"
+			a.Status = appv1alpha1.AppStatus{}
+		}, false},
+		{"a publish directory saved after the first release failed", func(a *appv1alpha1.App) {
+			a.Spec.PublishPath = "out2"
+			a.Status.ActiveRevision, a.Status.Phase = "", appv1alpha1.PhaseFailed
+		}, true},
+		{"a save over a deploy just requested after the first release failed", func(a *appv1alpha1.App) {
+			a.Annotations[appv1alpha1.AnnotationReleaseGeneration] = "2"
+			a.Status.ActiveRevision, a.Status.Phase = "", appv1alpha1.PhaseFailed
+		}, true},
+		{"a save after the first deploy was canceled before the operator took it up", func(a *appv1alpha1.App) {
+			a.Annotations[appv1alpha1.AnnotationCanceledReleaseGeneration] = "1"
+			a.Status = appv1alpha1.AppStatus{Phase: appv1alpha1.PhaseCanceled}
+		}, true},
+		{"a deploy that consumed the save builds first", func(a *appv1alpha1.App) {
+			a.Spec.PublishPath = "out2"
+			a.Annotations[appv1alpha1.AnnotationReleaseGeneration] = "3"
+			a.Status.ActiveRevision, a.Status.Phase = "", appv1alpha1.PhaseBuilding
 		}, false},
 		{"a release-v1 fingerprint cannot be compared", func(a *appv1alpha1.App) {
 			a.Status.ReleaseFingerprint, a.Status.ReleaseSettingsFingerprint = legacyReleaseFingerprint(a.Spec), ""

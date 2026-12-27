@@ -687,8 +687,8 @@ type AppView struct {
 	Type  string `json:"type"`
 	Phase string `json:"phase"`
 	// UndeployedChanges reports saved configuration that differs from the
-	// serving release, including Save only, canceled deploys and historical
-	// release selection. Read from the operator-owned status, never re-derived
+	// serving release, or from the one being built before any has served,
+	// including Save only, canceled deploys and historical release selection. Read from the operator-owned status, never re-derived
 	// here or inferred from a save notification alone.
 	UndeployedChanges bool `json:"undeployedChanges"`
 	// UndeployedChangesApplying: a rolling release already carries those saved

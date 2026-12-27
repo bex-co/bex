@@ -22,6 +22,8 @@ import (
 	"strings"
 	"testing"
 
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
 	"github.com/bex-co/bex/lego/backend/internal/store"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
@@ -61,6 +63,14 @@ func TestPGASaveAnswersWhetherItWaitsForADeploy(t *testing.T) {
 	start := func(t *testing.T, s *saveTable) store.Deploy {
 		t.Helper()
 		d := s.start(t)
+		leaveReleaseRecord(t, f.cl, s.app(t, s.id), d.Generation)
+		return d
+	}
+	// builds is the operator taking up a service's first deploy, which builds.
+	builds := func(t *testing.T, s *saveTable) store.Deploy {
+		t.Helper()
+		d := s.deploys(t)[0]
+		s.reportRelease(t, appv1alpha1.PhaseBuilding, d.Generation, metav1.ConditionFalse)
 		leaveReleaseRecord(t, f.cl, s.app(t, s.id), d.Generation)
 		return d
 	}
@@ -117,6 +127,13 @@ func TestPGASaveAnswersWhetherItWaitsForADeploy(t *testing.T) {
 				}
 			}
 			save("before the first deploy's build, which picks it up", "npm ci", "", nothing)
+			// w34-routine/660: that build misses what is saved from here on.
+			builds(t, s)
+			save("while the first deploy builds", "make a", "", waits)
+			records(t, s, waits)
+			save("a second one", "make b", "", waits)
+			save("what the first deploy builds, put back", "npm ci", "", nothing)
+			records(t, s, nothing)
 			s.deployed(t, image(1))
 
 			save("nothing saved before", "make a", "", waits)
@@ -149,6 +166,29 @@ func TestPGASaveAnswersWhetherItWaitsForADeploy(t *testing.T) {
 			save("while a deploy waits for a rollback", "make d", "", applying)
 		})
 	}
+
+	// w34-routine/660: the same source saves while the first deploy builds, and
+	// saves after that deploy failed.
+	t.Run("before a first deploy is live", func(t *testing.T) {
+		s := create(t, "first", native)
+		branch := func(when, args string, want savedAnswer) {
+			t.Helper()
+			if got := mutate(t, "setRepo", fmt.Sprintf(`id:%q, repo:"https://github.com/acme/web", %s`, s.id, args)); got != want {
+				t.Errorf("a branch saved %s answers %+v, want %+v", when, got, want)
+			}
+		}
+		builds(t, s)
+		branch("while it builds", `branch:"next"`, waits)
+		callTool[any](t, f.session, "trigger_deploy", map[string]any{"serviceId": s.id})
+		branch("behind a deploy that waits for that build", `branch:"other"`, waits)
+		branch("back to what it builds", `branch:"main"`, nothing)
+
+		s = create(t, "failed", native)
+		s.reportRelease(t, appv1alpha1.PhaseFailed, builds(t, s).Generation, metav1.ConditionFalse)
+		branch("after it failed", `branch:"next"`, waits)
+		branch("back to what failed", `branch:"main"`, nothing)
+		branch("and deployed after it failed", `branch:"other", deploy:true`, applying)
+	})
 
 	t.Run("a cron job's schedule and command", func(t *testing.T) {
 		s := create(t, "cron", tableRepo+`"type":"cron_job","serviceDetails":{"plan":"starter","runtime":"node","schedule":"0 * * * *","envSpecificDetails":{"buildCommand":"npm install","startCommand":"node job.js"}}`)

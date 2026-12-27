@@ -236,6 +236,50 @@ var _ = Describe("A static site's first deploy with a save during its build (w8/
 		Expect(app.Status.ReleaseRollout).To(BeNil(), "a static site publishes; it rolls out no instance (w32/m560)")
 	}
 
+	// w34-routine/660: the same saves read as if nothing waited until the first
+	// deploy was live.
+	It("reads a directory saved during the first build as waiting for a deploy", func() {
+		reads := func(nn types.NamespacedName, want bool, when string) {
+			GinkgoHelper()
+			for _, order := range []string{"before the pass", "after it"} {
+				different, reason := undeployed(nn)
+				Expect(different).To(Equal(want), "%s, %s, reason %q", when, order, reason)
+				Expect(envtestApp(nn).Status.UndeployedChangesApplying).To(BeFalse())
+				_, _ = r.Reconcile(ctx, reconcile.Request{NamespacedName: nn})
+			}
+		}
+		publish := func(nn types.NamespacedName, dir string) {
+			GinkgoHelper()
+			saveDirectory(nn, func(s *appv1alpha1.AppSpec) { s.PublishPath = dir })
+		}
+		for _, end := range []string{"serves", "fails"} {
+			nn := create("w34-660-static-" + end)
+			publish(nn, "out2")
+			reads(nn, false, "a save before the build starts")
+			build1(nn)
+			reads(nn, false, "that save once the build runs")
+			publish(nn, "out")
+			reads(nn, true, "a save while it builds")
+			publish(nn, "out2")
+			reads(nn, false, "the release's own directory put back while it builds")
+			publish(nn, "out")
+			if end == "serves" {
+				finishFirst(nn)
+				passes(nn, 3)
+				expectLive(nn)
+				Expect(publishedPath(nn.Name, "rev-1")).To(Equal("out2"), "the first deploy publishes what was saved before it started")
+			} else {
+				failBuildJob(nn.Name, "gen-1")
+				_, _ = r.Reconcile(ctx, reconcile.Request{NamespacedName: nn})
+				Expect(envtestApp(nn).Status.Phase).To(Equal(appv1alpha1.PhaseFailed))
+				publish(nn, "out2")
+				reads(nn, false, "the failed release's directory put back")
+				publish(nn, "out")
+			}
+			reads(nn, true, "the save once the first deploy "+end)
+		}
+	})
+
 	It("goes live after a root directory set and cleared during the build", func() {
 		nn := create("m460-rootdir")
 		build1(nn)

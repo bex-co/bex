@@ -61,6 +61,7 @@ func (savedConfigurationPredicate) Update(e event.UpdateEvent) bool {
 	}
 	if old.Generation != next.Generation || old.Status.ActiveRevision != next.Status.ActiveRevision ||
 		old.Status.Phase != next.Status.Phase ||
+		old.Status.ReleaseGeneration != next.Status.ReleaseGeneration ||
 		old.Status.ConfigSnapshotGeneration != next.Status.ConfigSnapshotGeneration ||
 		old.Status.UnscopedSnapshotGeneration != next.Status.UnscopedSnapshotGeneration {
 		return true
@@ -143,6 +144,10 @@ func (r *AppReconciler) reconcileSavedConfigurationStatus(ctx context.Context, r
 // restored publication's, so saved settings that differ from the target's
 // wait for the next deploy (w32/055).
 //
+// Before any release has published, a save is compared with the first release's
+// settings from the moment that release no longer takes it up, and with those of
+// the last one tried once that ended (App.UnservedRelease, w34-routine/660).
+//
 // A release that ended without publishing (its build or publication failed,
 // or its deploy was canceled) served none of the settings it was dispatched
 // with either, and its request consumed the marker too. Until the next deploy,
@@ -154,7 +159,15 @@ func (r *AppReconciler) reconcileSavedConfigurationStatus(ctx context.Context, r
 // below.
 func staticSaveWaits(app *appv1alpha1.App) bool {
 	if !releaseHasServed(app) {
-		return false
+		missed := app.UnservedRelease()
+		if missed == 0 || !savedChangeHeld(app) {
+			return false
+		}
+		// The status names the settings of the release adopted last. It has none
+		// for one that was canceled before that, nor for one just requested over
+		// a failed one, and the save landed after either.
+		settings, adopted := app.Status.ReleaseSettingsFingerprint, app.Status.ReleaseGeneration
+		return settings == "" || (adopted > 0 && missed > adopted) || savedSettingsDiffer(app.Spec, settings)
 	}
 	if served := app.Status.ServedSettingsFingerprint; served != "" && staticReleaseEndedUnpublished(app) {
 		return savedSettingsDiffer(app.Spec, served)
@@ -248,7 +261,7 @@ func (r *AppReconciler) inFlightCarriesSavedConfiguration(ctx context.Context, a
 	}
 	// A release stamped before a save held for the next deploy runs the spec
 	// it was requested with, not the save (w22/m787).
-	if sourceUpdatePending(app) && requestedReleaseView(app) != nil {
+	if savedChangeHeld(app) && requestedReleaseView(app) != nil {
 		return false, nil
 	}
 	if ref := app.ActiveReleaseConfig(); ref != nil && (ref.SourceGeneration > 0 || ref.PreserveGroupValues) {
@@ -256,20 +269,26 @@ func (r *AppReconciler) inFlightCarriesSavedConfiguration(ctx context.Context, a
 	}
 	rec, err := r.readRuntimeConfigRecord(ctx, app, pending)
 	if apierrors.IsNotFound(err) {
-		return !sourceUpdatePending(app), nil
+		return !savedChangeHeld(app), nil
 	}
 	if err != nil {
 		return false, err
 	}
-	// Settings outside the record's selected fields, as servingConfiguration
-	// compares them.
+	differs, err := r.adoptedConfigurationDiffers(ctx, app, rec, pending)
+	return !differs && err == nil, err
+}
+
+// adoptedConfigurationDiffers reports whether the saved configuration differs
+// from the one the release at gen, whose record is rec, was adopted with: the
+// settings outside the record's selected fields, as servingConfiguration
+// compares them, or the values it selects.
+func (r *AppReconciler) adoptedConfigurationDiffers(ctx context.Context, app *appv1alpha1.App, rec *runtimeConfigRecord, gen int64) (bool, error) {
 	if rec.spec.SettingsFingerprint != "" && !recordedSettingsMatch(rec.spec, app.Spec) {
-		return false, nil
+		return true, nil
 	}
 	runtime := rec.projectRuntimeApp(app)
-	runtime.Status.ConfigSnapshotGeneration = pending
-	differs, err := r.savedConfigurationDiffers(ctx, app, runtime)
-	return !differs && err == nil, err
+	runtime.Status.ConfigSnapshotGeneration = gen
+	return r.savedConfigurationDiffers(ctx, app, runtime)
 }
 
 // releaseRequestedOrRolling reports whether pending is a deploy that is on its
@@ -322,13 +341,50 @@ func savedChangePending(app *appv1alpha1.App) bool {
 	return app.Status.UndeployedChanges || app.Annotations[appv1alpha1.AnnotationSavedConfigRevision] != ""
 }
 
+// savedChangeHeld reports whether a saved change waits for the next deploy: one
+// the pass holds (sourceUpdatePending), or one that missed the first release of
+// a service (App.UnservedRelease). The pass does not hold that one while the
+// release builds. It keeps the release on what it was adopted with instead
+// (releaseInFlight).
+func savedChangeHeld(app *appv1alpha1.App) bool {
+	pending, _ := appv1alpha1.GenerationAnnotation(app, appv1alpha1.AnnotationPendingSourceGeneration)
+	stamped, _ := stampedReleaseGeneration(app)
+	return sourceUpdatePending(app) || (pending > stamped && app.UnservedRelease() > 0)
+}
+
+// unservedConfigurationDiffers is servingConfiguration's answer for a service
+// that has never served a release (w34-routine/660): whether a saved change
+// missed the release being built, or the last one tried. The operator recorded
+// that release as it adopted it. A change with no such record to compare still
+// waits. Nothing does while the first release takes up what is saved, but for an
+// environment save, which this cannot tell from one it missed.
+func (r *AppReconciler) unservedConfigurationDiffers(ctx context.Context, app *appv1alpha1.App) (bool, error) {
+	missed := app.UnservedRelease()
+	if missed == 0 {
+		return app.Annotations[appv1alpha1.AnnotationSavedConfigRevision] != "", nil
+	}
+	if !savedChangeHeld(app) && !savedChangePending(app) {
+		return false, nil
+	}
+	rec, err := r.readRuntimeConfigRecord(ctx, app, missed)
+	if err != nil {
+		return true, client.IgnoreNotFound(err)
+	}
+	differs, err := r.adoptedConfigurationDiffers(ctx, app, rec, missed)
+	return differs || err != nil, err
+}
+
 // servingConfiguration reports whether the serving release's configuration
 // differs from the saved one, whether the container image is the ONLY
 // difference (w4/414's image_override reason), and the serving release's
 // record it compared, nil when it read none.
 func (r *AppReconciler) servingConfiguration(ctx context.Context, app *appv1alpha1.App) (different, imageOnly bool, rec *runtimeConfigRecord, err error) {
 	gen := successfulReleaseGeneration(app)
-	if gen <= 0 || !releaseHasServed(app) {
+	if !releaseHasServed(app) {
+		different, err = r.unservedConfigurationDiffers(ctx, app)
+		return different, false, nil, err
+	}
+	if gen <= 0 {
 		return savedChangePending(app), false, nil, nil
 	}
 	rec, err = r.readRuntimeConfigRecord(ctx, app, gen)

@@ -178,7 +178,7 @@ type renderService struct {
 	PublicRoutingNotice string `json:"publicRoutingNotice,omitempty"`
 	Phase               string `json:"phase,omitempty"`
 	// UndeployedChanges is a bex extension for saved configuration that differs
-	// from the serving release. Render has no equivalent field. Omitted when
+	// from the serving release, or from the first one while it builds. Render has no equivalent field. Omitted when
 	// false, so matching saved/running configuration keeps its existing shape.
 	UndeployedChanges bool `json:"undeployedChanges,omitempty"`
 	// UndeployedChangesApplying (bex extension, w4/m184): a deploy in progress,

@@ -574,6 +574,12 @@ func TestSavedConfigurationEventsDoNotDispatchRuntime(t *testing.T) {
 	if !(savedConfigurationPredicate{}).Update(event.UpdateEvent{ObjectOld: app, ObjectNew: next}) {
 		t.Fatal("a newly serving release did not schedule its difference comparison")
 	}
+	// A second first release that fails as the one before it did moves no phase.
+	next = app.DeepCopy()
+	next.Status.ReleaseGeneration++
+	if !(savedConfigurationPredicate{}).Update(event.UpdateEvent{ObjectOld: app, ObjectNew: next}) {
+		t.Fatal("a newly adopted release did not schedule its difference comparison")
+	}
 }
 
 func TestSavedConfigurationScopeGuards(t *testing.T) {

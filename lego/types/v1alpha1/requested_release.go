@@ -73,3 +73,42 @@ func SetRequestedRelease(a *App, generation int64, spec AppSpec) error {
 	a.Annotations[AnnotationRequestedRelease] = string(raw)
 	return nil
 }
+
+// UnservedRelease is the release that a change held for the next deploy missed
+// on a service that has never served one (w34-routine/660): the one being built
+// or rolled out, which runs what the operator adopted it with, or the last one
+// requested once that failed or was canceled. The operator and bex-api compare
+// the saved settings with its record, as with the serving release's on a
+// service that has one.
+//
+// It is 0 when a release has served, and while the first one still takes the
+// change up: the operator has adopted none, or Render's Override policy
+// replaces the one that builds.
+func (a *App) UnservedRelease() int64 {
+	if a.Status.ActiveRevision != "" {
+		return 0
+	}
+	adopted := a.Status.ReleaseGeneration
+	requested, _ := GenerationAnnotation(a, AnnotationReleaseGeneration)
+	canceled, _ := GenerationAnnotation(a, AnnotationCanceledReleaseGeneration)
+	if canceled == requested && (adopted == 0 || adopted == canceled) {
+		return canceled
+	}
+	// Otherwise a canceled release is out of it: the operator goes on with the
+	// one before it, or with the one after.
+	if adopted == canceled {
+		adopted = 0
+	}
+	if requested == canceled {
+		requested = 0
+	}
+	override := a.Labels[LabelOverlappingDeployPolicy] == OverlappingDeployPolicyOverride
+	switch phase := a.Status.Phase; {
+	case phase == PhaseFailed, adopted == 0 && (phase == PhaseDeploying || a.Status.Image != ""):
+		// A release already ran, so the next one keeps what it was requested with.
+		return max(adopted, requested)
+	case phase == PhaseDeploying, phase == PhaseBuilding && !override:
+		return adopted
+	}
+	return 0
+}

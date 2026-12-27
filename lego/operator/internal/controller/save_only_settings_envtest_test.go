@@ -458,6 +458,154 @@ var _ = Describe("Saved settings wait for the next deploy (w8/m135)", func() {
 		Entry("before the operator saw the queued deploy", "save-before-queued-deploy-seen", false),
 	)
 
+	// w34-routine/660: a save that a service's first build misses read as if
+	// nothing waited for a deploy until that build was live. It is compared with
+	// what the release being built was adopted with, and one made before the
+	// operator took the release up goes out with it.
+	Context("before a first release has served (w34-routine/660)", func() {
+		nothing := savedConfigurationStatus{}
+		waits := savedConfigurationStatus{different: true, reason: appv1alpha1.UndeployedReasonSaved}
+		applying := savedConfigurationStatus{different: true, applying: true, reason: appv1alpha1.UndeployedReasonSaved}
+		// reads checks the recorded status ahead of the operator's pass over the
+		// App, and after it: they are two controllers.
+		reads := func(want savedConfigurationStatus, when string) {
+			GinkgoHelper()
+			for _, order := range []string{"before the pass", "after it"} {
+				undeployed()
+				Expect(savedConfigurationStatusOf(&getApp().Status)).To(Equal(want), "%s, %s", when, order)
+				// The pass that sees a failed build returns its error.
+				_, _ = r.Reconcile(ctx, reconcile.Request{NamespacedName: nn})
+			}
+			undeployed()
+			Expect(savedConfigurationStatusOf(&getApp().Status)).To(Equal(want), "%s, a pass later", when)
+		}
+		command := func(c string) { GinkgoHelper(); heldSave(func(spec *appv1alpha1.AppSpec) { spec.StartCommand = c }) }
+		// builds creates a service, saves a command before the operator sees it
+		// and returns once the first build runs.
+		builds := func(app string) {
+			GinkgoHelper()
+			use(app)
+			Expect(k8sClient.Create(ctx, &appv1alpha1.App{
+				ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "default",
+					Annotations: map[string]string{appv1alpha1.AnnotationReleaseGeneration: "1"}},
+				Spec: appv1alpha1.AppSpec{Repo: "https://github.com/bex-co/hello", Branch: "main", Builder: "dockerfile", StartCommand: "node created.js", Port: 3000, Replicas: 1},
+			})).To(Succeed())
+			command("node first.js")
+			reads(nothing, "a save before the build starts")
+			pass(1)
+			_, err := buildJobFor(name, "gen-1")
+			Expect(err).NotTo(HaveOccurred(), "precondition: the first release builds")
+			Expect(getApp().Status.Phase).To(Equal(appv1alpha1.PhaseBuilding))
+			reads(nothing, "that save once the build runs")
+		}
+		setAndClear := func(when string) {
+			GinkgoHelper()
+			command("node next.js")
+			reads(waits, "a save "+when)
+			command("node first.js")
+			reads(nothing, "the release's own command put back "+when)
+		}
+
+		It("reads a save during the first build as waiting, through its rollout and once it serves", func() {
+			builds("first-build-save")
+			setAndClear("while it builds")
+			heldSave(func(spec *appv1alpha1.AppSpec) { spec.Tier = "pro" })
+			reads(waits, "a plan saved while it builds")
+			heldSave(func(spec *appv1alpha1.AppSpec) { spec.Tier = "" })
+			reads(nothing, "the plan put back")
+
+			By("the build ends and the release rolls out")
+			completeBuildJob(name, "gen-1")
+			pass(2)
+			Expect(getApp().Status.Phase).To(Equal(appv1alpha1.PhaseDeploying))
+			setAndClear("while it rolls out")
+			command("node next.js")
+			reads(waits, "a save while it rolls out")
+
+			By("it serves the command it was adopted with")
+			markEnvtestDeploymentReady(nn)
+			pass(2)
+			Expect(getApp().Status.ActiveRevision).To(Equal("rev-1"))
+			c := appContainer(template())
+			Expect(fmt.Sprint(c.Command, c.Args)).To(ContainSubstring("node first.js"))
+			reads(waits, "the save once the first release serves")
+		})
+
+		// The operator takes the first release up before its build has a slot, and
+		// the build runs what it took up.
+		It("reads a save as waiting while the first build waits for a linked service", func() {
+			use("first-build-held-dependency")
+			dependency := &appv1alpha1.App{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "default"}, Spec: appv1alpha1.AppSpec{Image: "busybox:1.36", Port: 3000, Replicas: 1}}
+			Expect(k8sClient.Create(ctx, dependency)).To(Succeed())
+			DeferCleanup(func() { Expect(client.IgnoreNotFound(k8sClient.Delete(ctx, dependency))).To(Succeed()) })
+			use("first-build-held")
+			Expect(k8sClient.Create(ctx, &appv1alpha1.App{
+				ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "default",
+					Annotations: map[string]string{appv1alpha1.AnnotationReleaseGeneration: "1", appv1alpha1.AnnotationWaitForServices: dependency.Name}},
+				Spec: appv1alpha1.AppSpec{Repo: "https://github.com/bex-co/hello", Branch: "main", Builder: "dockerfile", Port: 3000, Replicas: 1},
+			})).To(Succeed())
+			pass(3)
+			Expect(getApp().Status.BuildHold).NotTo(BeNil(), "precondition: the build is held")
+			heldSave(func(spec *appv1alpha1.AppSpec) { spec.Branch = "next" })
+			reads(waits, "a branch saved while the build is held")
+
+			update(func(app *appv1alpha1.App) { delete(app.Annotations, appv1alpha1.AnnotationWaitForServices) })
+			pass(2)
+			job, err := buildJobFor(name, "gen-1")
+			Expect(err).NotTo(HaveOccurred(), "the build starts once the hold is over")
+			var refs []string
+			for _, c := range append(job.Spec.Template.Spec.InitContainers, job.Spec.Template.Spec.Containers...) {
+				if v := envValue(c.Env, "REF"); v != "" {
+					refs = append(refs, v)
+				}
+			}
+			Expect(refs).To(HaveEach("main"), "it builds the branch it was requested with")
+			Expect(refs).NotTo(BeEmpty())
+			reads(waits, "the branch once the build runs")
+		})
+
+		It("reads a save as applying only while a deploy behind the first build carries it", func() {
+			builds("first-build-queued-deploy")
+			command("node next.js")
+			reads(waits, "a save while it builds")
+			deploy(nil)
+			reads(applying, "the save once a deploy is requested behind the build")
+			command("node later.js")
+			reads(waits, "a save after that deploy")
+		})
+
+		It("reads a save as waiting after the first build failed, until a deploy takes it up", func() {
+			builds("first-build-failed")
+			command("node next.js")
+			reads(waits, "a save while it builds")
+			failBuildJob(name, "gen-1")
+			_, _ = r.Reconcile(ctx, reconcile.Request{NamespacedName: nn})
+			Expect(getApp().Status.Phase).To(Equal(appv1alpha1.PhaseFailed))
+			reads(waits, "that save once the build failed")
+			command("node first.js")
+			reads(nothing, "the failed release's command put back")
+			setAndClear("after the build failed")
+			command("node fixed.js")
+			reads(waits, "a save after the build failed")
+
+			next := deploy(nil)
+			pass(2)
+			Expect(getApp().Status.ReleaseGeneration).To(Equal(next))
+			reads(nothing, "the save once the next deploy builds it")
+		})
+
+		It("reads a save as waiting after the first deploy was canceled", func() {
+			builds("first-build-canceled")
+			command("node next.js")
+			update(func(app *appv1alpha1.App) {
+				metav1.SetMetaDataAnnotation(&app.ObjectMeta, appv1alpha1.AnnotationCanceledReleaseGeneration, "1")
+			})
+			reads(waits, "a save during a build that was canceled")
+			Expect(getApp().Status.Phase).To(Equal(appv1alpha1.PhaseCanceled))
+			setAndClear("after the cancel")
+		})
+	})
+
 	// runsPlan reads the plan the serving template runs from its app
 	// container's CPU and memory, its serving pool and WEB_CONCURRENCY.
 	runsPlan := func() (tier, pool, concurrency string) {
