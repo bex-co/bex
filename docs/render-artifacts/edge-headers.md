@@ -542,9 +542,28 @@ Render's `cf-cache-status` read among the app's fields by its name in lower case
 
 - An app's field names: Render's proxy sends them in lower case (`rndr-id`, `etag`, `location`), and Cloudflare writes a few it knows in its own spelling (`Server`, `Set-Cookie`, `Content-Encoding`, `Cache-Control`, `Age`, `Accept-Ranges`); bex writes Go's (`Rndr-Id`, `Etag`). `vary` reads in lower case since `bex.17` ([w8-routine/528](../../.pm/w8-routine/done/528.md)); the rest is [w8-routine/538](../../.pm/w8-routine/538.md)'s.
 - A static site's answers, which Cloudflare's cache writes: `Cache-Control` leads a file's fields, and a stored copy (`HIT`) reads `Age` after it, `Accept-Ranges` and `cf-cache-status` after its fields; a static site's own answers with no `server` (a route redirect, a bare `404`, `POST`'s `200`) end with `cf-cache-status` and `Server`, where bex's carry a `rndr-id` and read as an app's ([w8-routine/537](../../.pm/w8-routine/537.md)).
-- HTTP/2, whose fields are in lower case: Render writes `date`, `content-type`, `content-length` first and `cf-cache-status`, `cf-ray`, `alt-svc` last, and bex Go's sorted order with `content-length` last ([w8-routine/536](../../.pm/w8-routine/536.md)).
+- ~~HTTP/2, whose fields are in lower case: Render writes `date`, `content-type`, `content-length` first and `cf-cache-status`, `cf-ray`, `alt-svc` last, and bex Go's sorted order with `content-length` last~~ closed by [w8-routine/536](../../.pm/w8-routine/done/536.md) ([§ Over HTTP/2](#over-http2-w8-routine536)).
 - ~~The framing an app's answer reads, `Transfer-Encoding: chunked` on Render where bex keeps the app's `Content-Length` or gzips a small body whole~~ closed by [w8-routine/531](../../.pm/w8-routine/done/531.md) ([§ An answer's framing](#an-answers-framing-w8-routine531)): an answer Cloudflare decodes leads with `Transfer-Encoding`, and a `HEAD`'s with no framing field.
 - `alt-svc` ([ADR018 deploys](../ADR018/deploys.md), w8-routine/211).
+
+### Over HTTP/2 (w8-routine/536)
+
+**Captured:** 2026-12-27 05:08–05:46 UTC, `curl` 8.5.0 `--http2 -D -`, each shape at least twice, on `go-httpbin.onrender.com` and a host no service owns: the rows of the table above, `POST`, `PUT`, `PATCH`, `DELETE`, `OPTIONS`, a `304`, `/response-headers` with `Set-Cookie` and `Content-Language`, `/gzip` (which the app encodes) to no coding, `gzip`, `br` and a browser's, `zstd`, and a path Cloudflare cannot parse.
+
+Render writes an HTTP/2 answer's fields in an HTTP/1.1 answer's order, every name in lower case and with no `connection` or `transfer-encoding`: `date`, `content-type`, `content-length` first, the origin's fields by name, `server` among them, then `cf-cache-status`, `cf-ray` and `alt-svc`. Cloudflare's own answers read their HTTP/1.1 orders less `connection`: the front's pages (`TRACE`'s `405`, the `400` page of a path it cannot parse) `server, date, content-type, content-length, cf-ray`, and `PURGE`'s `400`, error `1000`, the `520`, too many header fields, `FOO`'s `405` and the unknown host's `404` as the table above has them. One place differs, for a `GET`:
+
+| Answer | Over HTTP/2 after the origin's fields | Over HTTP/1.1, and over HTTP/2 to `POST`, `PUT`, `PATCH`, `DELETE` |
+| --- | --- | --- |
+| a `GET`'s answer Cloudflare decodes, of a type Render's proxy compresses (`/json`, a stream, a `404`, `zstd`) | `cf-cache-status`, `cf-ray` | `cf-cache-status` among the origin's fields |
+| the same gzipped again for a client that takes gzip | `cf-cache-status`, `content-encoding`, `cf-ray` | `cf-cache-status` among them, `content-encoding` last |
+| an answer the app encoded, decoded for a client that names no coding | `cf-cache-status`, `vary`, `cf-ray` | `cf-cache-status` among them, `vary` last |
+| an answer passed on as it came (a browser's, the app's `gzip`, `HEAD`, a `204`, a `304`, an image) | `vary` (Cloudflare's own), `cf-cache-status`, `cf-ray` | the same |
+
+1 read of 18 to another method (a `POST`) put `cf-cache-status` after the origin's fields, and 2 reads of 8 of the app's `gzip` to a browser put it ahead of Cloudflare's `vary`. To a client that takes only `br`, Cloudflare re-encodes the app's `gzip` and writes `vary`, `cf-cache-status`, `content-encoding: br`; bex passes the app's coding on ([ADR018 deploys](../ADR018/deploys.md) (3)).
+
+**bex answered** in Go's HTTP/2 order: the Handler's fields sorted, `cf-cache-status` and `cf-ray` first, then the `content-type`, `content-length` and `date` the server adds (the unknown host's `404`: `cf-cache-status, cf-ray, content-type, date, server, x-content-type-options, x-render-routing, content-length`).
+
+**bex answers** in Render's order since the tenant edge runs the build's `bex.26` index, whose patch `0021` ([ADR022 § The tenant edge's own Traefik build](../ADR022-tenant-isolation.md#the-tenant-edges-own-traefik-build-w8-routinem993-2026-12-24)) encodes every HTTP/2 answer's final header in `0016`'s order, moved to `httpcommon` so both servers write one, with `cf-cache-status` after the app's fields of a `GET`'s answer Cloudflare decodes. `TestHTTP2HeaderOrderOnTheDeployedTraefik` pins it on bex's build, and 29 of 30 rows read Render's order on production at 06:55–06:56 UTC, the 30th Render's in 6 of its 8 reads ([w8-routine/536](../../.pm/w8-routine/done/536.md)). A static site's answers read as an app's over HTTP/2 too ([w8-routine/537](../../.pm/w8-routine/537.md)), and `alt-svc` stays ([ADR018 deploys](../ADR018/deploys.md)).
 
 ## Left for later decisions
 
