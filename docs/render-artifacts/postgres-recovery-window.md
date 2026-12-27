@@ -32,7 +32,7 @@ Read 2026-12-22 from Render's public dashboard bundle, without sign-in (`index-B
 
 - The page prints neither end of the window. Its Point-in-Time Recovery card reads "Recreate your database from a backup. You can choose to restore from any timestamp in the past 7 days." (3 on Hobby).
 - The restore dialog fills its date and time from `endsAt`, a field of the dashboard's own `databaseRecoveryInfo` query that the REST route does not carry, under "The point in time to restore to. The latest available time is shown below." What `endsAt` holds was not read: that takes a signed-in session.
-- bex's page shows the earliest point and says a restore can go up to ten minutes ago. It names no latest time, because `latestRecoveryTime` is the last base backup's end.
+- bex's page shows the earliest point and, once that point is ten minutes old, says a restore can go up to ten minutes ago (w3-routine/275). It names no latest time, because `latestRecoveryTime` is the last base backup's end.
 
 ## Not captured: needs a write on Render
 

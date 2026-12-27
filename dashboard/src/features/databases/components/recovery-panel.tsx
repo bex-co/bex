@@ -20,6 +20,7 @@ import {
 } from "@/common/components/ui/dialog";
 import { Input } from "@/common/components/ui/input";
 import { Label } from "@/common/components/ui/label";
+import { useNow } from "@/common/hooks/use-now";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { RelativeAge } from "@/common/components/relative-time";
 import { LocalDateTime } from "@/common/components/local-time";
@@ -58,6 +59,7 @@ const COPY_SETTINGS_OPTIONS = [
   },
 ] as const;
 import {
+  hasRestorableTime,
   restoreBounds,
   restoreTarget,
 } from "@/features/databases/lib/restore-time";
@@ -153,6 +155,12 @@ export function RecoveryPanel({
   const recoveryWindowEstablished = Boolean(
     info.earliestRecoveryTime && info.latestRecoveryTime,
   );
+  // On a running clock, not the dialog's sample, so a page left open through
+  // the first ten minutes names the range once it exists (w3-routine/275).
+  const now = useNow();
+  const rangeOpen =
+    recoveryWindowEstablished &&
+    hasRestorableTime(restoreBounds(info.earliestRecoveryTime, now));
   const canRestore = recoveryWindowEstablished && (!error || stale);
   const retention = retentionHint(info.retention, t);
 
@@ -230,7 +238,7 @@ export function RecoveryPanel({
                 }
               />
             </dl>
-            {recoveryWindowEstablished ? (
+            {rangeOpen ? (
               <p className="text-sm text-muted-foreground">
                 {t("databases.recoveryWindowRange")}
               </p>

@@ -1,5 +1,13 @@
-import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import {
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { RecoveryPanel } from "@/features/databases/components/recovery-panel";
 import { formatDateTime } from "@/common/lib/format";
@@ -249,6 +257,54 @@ describe("RecoveryPanel restore window", () => {
     expect(
       screen.getByRole("button", { name: "Restore to new instance" }),
     ).toBeEnabled();
+  });
+
+  // The first backup's end is the earliest point, and a target must be ten
+  // minutes old, so for ten minutes the range is empty (w3-routine/275).
+  describe("after the first backup", () => {
+    const FIRST_BACKUP = "2026-12-23T10:39:45Z";
+    const MINUTE_MS = 60 * 1000;
+
+    function renderAtAge(minutes: number) {
+      vi.useFakeTimers({ now: Date.parse(FIRST_BACKUP) + minutes * MINUTE_MS });
+      state.info = {
+        ...windowInfo(),
+        earliestRecoveryTime: FIRST_BACKUP,
+        latestRecoveryTime: FIRST_BACKUP,
+      };
+      render(<RecoveryPanel id="db" />);
+    }
+
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it("names no range for ten minutes, then names it on a page left open", () => {
+      renderAtAge(2);
+      expect(
+        screen.getByText(formatDateTime(FIRST_BACKUP)!),
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByText(/until ten minutes ago/),
+      ).not.toBeInTheDocument();
+      // An empty point in time restores the latest state, which needs no range.
+      expect(
+        screen.getByRole("button", { name: "Restore to new instance" }),
+      ).toBeEnabled();
+
+      act(() => vi.advanceTimersByTime(7 * MINUTE_MS));
+      expect(
+        screen.queryByText(/until ten minutes ago/),
+      ).not.toBeInTheDocument();
+
+      act(() => vi.advanceTimersByTime(2 * MINUTE_MS));
+      expect(screen.getByText(/until ten minutes ago/)).toBeInTheDocument();
+    });
+
+    it("names the range at once on a page opened later", () => {
+      renderAtAge(11);
+      expect(screen.getByText(/until ten minutes ago/)).toBeInTheDocument();
+    });
   });
 
   it("claims no restore range and disables restore until a window is established", async () => {

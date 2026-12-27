@@ -57,6 +57,14 @@ export function restoreBounds(
 }
 
 /**
+ * Whether any time can be picked. None can until the earliest restore point is
+ * ten minutes old: the bounds are inverted before that (w3-routine/275).
+ */
+export function hasRestorableTime(bounds: RestoreBounds): boolean {
+  return bounds.earliestMs !== null && bounds.earliestMs <= bounds.latestMs;
+}
+
+/**
  * The RFC3339 target for a picked value, or why it cannot be one. A pick at
  * the earliest point's displayed minute is clamped to the exact earliest
  * instant (the field has minute precision, the window has seconds).
@@ -65,17 +73,16 @@ export function restoreTarget(
   value: string,
   bounds: RestoreBounds,
 ):
-  | { ok: true; iso: string | undefined }
-  | { ok: false; reason: "outOfWindow" } {
+  { ok: true; iso: string | undefined } | { ok: false; reason: "outOfWindow" } {
   if (!value) return { ok: true, iso: undefined };
   const ms = fromLocalInput(value);
   if (ms === null) return { ok: false, reason: "outOfWindow" };
-  if (ms > bounds.latestMs) return { ok: false, reason: "outOfWindow" };
   let target = ms;
   if (bounds.earliestMs !== null && ms < bounds.earliestMs) {
     if (value !== bounds.min) return { ok: false, reason: "outOfWindow" };
     target = bounds.earliestMs;
   }
+  if (target > bounds.latestMs) return { ok: false, reason: "outOfWindow" };
   return {
     ok: true,
     iso: new Date(target).toISOString().replace(".000Z", "Z"),

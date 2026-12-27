@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { restoreBounds, restoreTarget, toLocalInput } from "../restore-time";
+import {
+  hasRestorableTime,
+  restoreBounds,
+  restoreTarget,
+  toLocalInput,
+} from "../restore-time";
 
 // The earliest restore point of the w21/020 probe database.
 const EARLIEST = "2026-10-11T03:01:34Z";
@@ -50,5 +55,33 @@ describe("restoreBounds' latest point (w7/m453)", () => {
       ok: true,
       iso: "2026-11-10T03:50:00Z",
     });
+  });
+});
+
+describe("hasRestorableTime (w3-routine/275)", () => {
+  const earliestMs = Date.parse(EARLIEST);
+  const at = (ageMs: number) => restoreBounds(EARLIEST, earliestMs + ageMs);
+
+  it("holds from the moment the earliest point is ten minutes old", () => {
+    expect(hasRestorableTime(at(10 * 60 * 1000 - 1))).toBe(false);
+    expect(hasRestorableTime(at(10 * 60 * 1000))).toBe(true);
+  });
+
+  it("agrees with the picker at both edges", () => {
+    // The earliest point's displayed minute is clamped to its exact instant,
+    // which bex-api refuses until that instant is ten minutes old.
+    const only = toLocalInput(earliestMs);
+    expect(restoreTarget(only, at(10 * 60 * 1000 - 1))).toEqual({
+      ok: false,
+      reason: "outOfWindow",
+    });
+    expect(restoreTarget(only, at(10 * 60 * 1000))).toEqual({
+      ok: true,
+      iso: "2026-10-11T03:01:34Z",
+    });
+  });
+
+  it("is false without an earliest point", () => {
+    expect(hasRestorableTime(restoreBounds(null, NOW))).toBe(false);
   });
 });
