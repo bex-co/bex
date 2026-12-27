@@ -8,7 +8,11 @@ import {
   within,
 } from "@testing-library/react";
 import { IntlProvider } from "react-intl";
-import type { LoginFlow, RegistrationFlow } from "@ory/client-fetch";
+import {
+  LoginFlowFromJSON,
+  type LoginFlow,
+  type RegistrationFlow,
+} from "@ory/client-fetch";
 import {
   OryLocales,
   type OryFormSsoRootProps,
@@ -21,6 +25,7 @@ import { Login, Registration } from "@ory/elements-react/theme";
 import i18n, { ensureLanguage } from "@/i18n/init";
 import { SUPPORTED_LANGUAGES } from "@/i18n/config";
 import { KRATOS_PUBLIC_URL, oryConfig } from "@/common/lib/ory/config";
+import { sanitizedFlowFetch } from "@/common/lib/ory/sanitize-flow-nodes";
 import {
   LoginWidgetSkeleton,
   RegistrationWidgetSkeleton,
@@ -373,15 +378,13 @@ const FLOW_TIMES = {
 };
 
 /** A login flow as Kratos v26.2.0 mints it: e-mail and password, and the
- *  installation's providers (by provider id, as Kratos lists them).
- *  `refresh` asks for a re-authentication, which Ory shows as a method
- *  choice. */
-function loginFlow(providers: string[], refresh = false): LoginFlow {
+ *  installation's providers (by provider id, as Kratos lists them). */
+function loginFlow(providers: string[]): LoginFlow {
   return {
     id: "login-1",
     type: "browser",
     state: "choose_method",
-    refresh,
+    refresh: false,
     requested_aal: "aal1",
     ...FLOW_TIMES,
     request_url: `${KRATOS_PUBLIC_URL}/self-service/login/browser`,
@@ -402,6 +405,116 @@ function loginFlow(providers: string[], refresh = false): LoginFlow {
         flowNode("password", "method", "submit", "password", {
           id: 1010022,
           text: "Sign in with password",
+        }),
+      ],
+    },
+  } as unknown as LoginFlow;
+}
+
+/** The re-login Kratos v26.2.0 mints for a signed-in account with production's
+ *  config (`/self-service/login/browser?refresh=true`, read in w37/048): the
+ *  providers the account has linked, the address as the code method's empty
+ *  text input, Send sign in code, and the password with Sign in. The page
+ *  hands Ory this through `throughFetchLayer`. */
+function refreshFlow(linkedProviders: string[]): LoginFlow {
+  const identifier = flowNode("default", "identifier", "text", "", {
+    id: 1070002,
+    text: "E-Mail",
+  });
+  const password = flowNode("password", "password", "password", "", {
+    id: 1070001,
+    text: "Password",
+  });
+  return {
+    id: "login-refresh",
+    type: "browser",
+    state: "choose_method",
+    refresh: true,
+    requested_aal: "aal1",
+    ...FLOW_TIMES,
+    request_url: `${KRATOS_PUBLIC_URL}/self-service/login/browser?refresh=true`,
+    ui: {
+      action: `${KRATOS_PUBLIC_URL}/self-service/login?flow=login-refresh`,
+      method: "POST",
+      messages: [
+        {
+          id: 1010003,
+          text: "Please confirm this action by verifying that it is you.",
+          type: "info",
+        },
+      ],
+      nodes: [
+        ...linkedProviders.map((provider) => oidcNode(provider)),
+        flowNode("default", "csrf_token", "hidden", "csrf-1"),
+        {
+          ...identifier,
+          attributes: { ...identifier.attributes, required: true },
+          meta: {
+            label: {
+              ...identifier.meta.label!,
+              context: { name: "traits.email", title: "E-Mail" },
+            },
+          },
+        },
+        flowNode("code", "method", "submit", "code", {
+          id: 1010015,
+          text: "Send sign in code",
+        }),
+        {
+          ...password,
+          attributes: {
+            ...password.attributes,
+            required: true,
+            autocomplete: "current-password",
+          },
+        },
+        flowNode("password", "method", "submit", "password", {
+          id: 1010001,
+          text: "Sign in",
+        }),
+      ],
+    },
+  } as unknown as LoginFlow;
+}
+
+/** The second-factor step-up Kratos v26.2.0 mints for an account with an
+ *  authenticator app and recovery codes: a choice between the two. */
+function stepUpFlow(): LoginFlow {
+  return {
+    id: "login-aal2",
+    type: "browser",
+    state: "choose_method",
+    refresh: false,
+    requested_aal: "aal2",
+    ...FLOW_TIMES,
+    request_url: `${KRATOS_PUBLIC_URL}/self-service/login/browser?aal=aal2`,
+    ui: {
+      action: `${KRATOS_PUBLIC_URL}/self-service/login?flow=login-aal2`,
+      method: "POST",
+      messages: [
+        {
+          id: 1010004,
+          text: "Please complete the second authentication challenge.",
+          type: "info",
+        },
+      ],
+      nodes: [
+        flowNode("default", "csrf_token", "hidden", "csrf-1"),
+        flowNode("totp", "totp_code", "text", "", {
+          id: 1010006,
+          text: "Authentication code",
+        }),
+        flowNode("totp", "method", "submit", "totp", {
+          id: 1010009,
+          text: "Use Authenticator",
+        }),
+        flowNode("lookup_secret", "lookup_secret", "text", "", {
+          id: 1010007,
+          text: "Backup recovery code",
+        }),
+        flowNode("lookup_secret", "method", "submit", "lookup_secret", {
+          id: 1010010,
+          text: "Use backup recovery code",
         }),
       ],
     },
@@ -531,26 +644,83 @@ describe("login and sign-up put the providers below the e-mail form, as on Rende
     expect(container.querySelector("hr")).toBeNull();
   });
 
-  it("a method choice keeps Ory's rule above the methods and puts the providers after them", () => {
-    // A refresh login renders Ory's logout footer hook, which fetches Kratos's
-    // createBrowserLogoutFlow endpoint; stub fetch (restored in afterEach after
-    // unmount) so the test never hits localhost:4433 and leaks an unhandled
-    // ECONNREFUSED rejection in Vitest.
+  /** A re-login or step-up renders Ory's logout footer, which fetches Kratos's
+   *  createBrowserLogoutFlow endpoint; stub fetch (restored in afterEach after
+   *  unmount) so the test never hits localhost:4433 and leaks an unhandled
+   *  ECONNREFUSED rejection in Vitest. */
+  function stubLogoutFlow() {
     vi.spyOn(globalThis, "fetch").mockResolvedValue(
       new Response(null, { status: 401 }),
     );
-    const { container } = renderLogin(loginFlow(["github"], true));
+  }
 
-    const order = cardOrder(container);
-    expect(order.slice(-2)).toEqual([CONTINUE_WITH, "GitHub"]);
-    const [oryRule] = Array.from(container.querySelectorAll("hr"));
-    expect(oryRule).toBeDefined();
-    expect(screen.getByTestId("sso-continue-with")).not.toContainElement(
-      oryRule!,
+  /** What Ory receives for `flow` on the page: Kratos's answer read through
+   *  the dashboard's fetch layer (`sanitizedFlowFetch`, which the login page's
+   *  flow fetch and Ory's own submits share), which drops the code method from
+   *  sign-in. */
+  async function throughFetchLayer(flow: LoginFlow): Promise<LoginFlow> {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) =>
+      String(input).includes("/self-service/login/flows")
+        ? new Response(JSON.stringify(flow), {
+            headers: { "Content-Type": "application/json" },
+          })
+        : new Response(null, { status: 401 }),
     );
-    expect(
-      oryRule!.compareDocumentPosition(screen.getByTestId("sso-continue-with")),
-    ).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    const response = await sanitizedFlowFetch(
+      `${KRATOS_PUBLIC_URL}/self-service/login/flows?id=${flow.id}`,
+    );
+    return LoginFlowFromJSON(await response.json());
+  }
+
+  it("a re-login: e-mail, password and Sign in, then Or continue with and the account's linked providers", async () => {
+    const { container } = renderLogin(
+      await throughFetchLayer(refreshFlow(["github"])),
+    );
+
+    expect(cardOrder(container)).toEqual([
+      "input identifier",
+      "input password",
+      "Show password",
+      "Sign in",
+      CONTINUE_WITH,
+      "GitHub",
+    ]);
+    // As on the sign-in card, the only rules are the two either side of
+    // "Or continue with".
+    const rules = container.querySelectorAll("hr");
+    expect(rules).toHaveLength(2);
+    rules.forEach((rule) =>
+      expect(screen.getByTestId("sso-continue-with")).toContainElement(rule),
+    );
+  });
+
+  it("a re-login of an account with no provider linked: e-mail, password and Sign in alone", async () => {
+    const { container } = renderLogin(await throughFetchLayer(refreshFlow([])));
+
+    expect(cardOrder(container)).toEqual([
+      "input identifier",
+      "input password",
+      "Show password",
+      "Sign in",
+    ]);
+    expect(container.querySelector("hr")).toBeNull();
+  });
+
+  it("a method choice keeps Ory's rule above the methods", () => {
+    stubLogoutFlow();
+    const { container } = renderLogin(stepUpFlow());
+
+    expect(cardOrder(container)).toEqual([
+      "Use your Authenticator App (TOTP)Use a 6-digit one-time code from your authenticator app",
+      "Backup recovery codeUse up one of your 8-digit backup codes to authenticate",
+    ]);
+    const methods = screen.getAllByRole("button");
+    const rules = container.querySelectorAll("hr");
+    expect(rules).toHaveLength(1);
+    expect(rules[0]!.compareDocumentPosition(methods[0]!)).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING,
+    );
+    expect(screen.queryByTestId("sso-continue-with")).toBeNull();
   });
 
   it.each(SUPPORTED_LANGUAGES)(
@@ -571,38 +741,30 @@ describe("login and sign-up put the providers below the e-mail form, as on Rende
   it.each([
     ["none", []],
     ["all four", ALL_PROVIDERS],
-  ])(
-    "the skeletons draw the same order with %s providers",
-    (_, providers) => {
-      const { container: ready, unmount } = renderLogin(loginFlow(providers));
-      const readyDivider = !!ready.querySelector(
-        '[data-testid="sso-continue-with"]',
-      );
-      unmount();
+  ])("the skeletons draw the same order with %s providers", (_, providers) => {
+    const { container: ready, unmount } = renderLogin(loginFlow(providers));
+    const readyDivider = !!ready.querySelector(
+      '[data-testid="sso-continue-with"]',
+    );
+    unmount();
 
-      for (const Skeleton of [
-        LoginWidgetSkeleton,
-        RegistrationWidgetSkeleton,
-      ]) {
-        const { container, unmount } = render(
-          <Skeleton ssoProviders={providers} />,
-        );
-        const divider = container.querySelector("[data-skeleton-sso-divider]");
-        expect(!!divider).toBe(readyDivider);
-        if (divider) {
-          // The fields and submit come first, the providers after the divider.
-          const fields = divider.previousElementSibling!;
-          expect(
-            fields.querySelectorAll('[data-slot="skeleton"]').length,
-          ).toBeGreaterThan(0);
-          expect(divider.nextElementSibling).toHaveAttribute(
-            "data-skeleton-sso",
-          );
-        }
-        unmount();
+    for (const Skeleton of [LoginWidgetSkeleton, RegistrationWidgetSkeleton]) {
+      const { container, unmount } = render(
+        <Skeleton ssoProviders={providers} />,
+      );
+      const divider = container.querySelector("[data-skeleton-sso-divider]");
+      expect(!!divider).toBe(readyDivider);
+      if (divider) {
+        // The fields and submit come first, the providers after the divider.
+        const fields = divider.previousElementSibling!;
+        expect(
+          fields.querySelectorAll('[data-slot="skeleton"]').length,
+        ).toBeGreaterThan(0);
+        expect(divider.nextElementSibling).toHaveAttribute("data-skeleton-sso");
       }
-    },
-  );
+      unmount();
+    }
+  });
 });
 
 function settingsButton(

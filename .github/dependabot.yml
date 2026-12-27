@@ -81,11 +81,6 @@ updates:
       # Must be the copy @ory/elements-react pins, or Ory's portaled toasts
       # lose their intl context (cb8fc797a8). It moves with Ory Elements.
       - dependency-name: "react-intl"
-      # Ory Elements 1.5 draws a re-login whose address is a text input as the
-      # e-mail form instead of the method choice; w37/048 adopts it with the
-      # re-login screen checked in a browser, and drops this entry.
-      - dependency-name: "@ory/elements-react"
-        versions: [">= 1.3.0"]
     groups:
       # Everything in one quarterly PR, majors included. Splitting majors into
       # their own PRs (the pre-2026-08 config) produced exactly the standing
