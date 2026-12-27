@@ -322,6 +322,14 @@ func TestProjectAndEnvironmentDeleteSafetyAcrossSurfacesPG(t *testing.T) {
 		t.Fatalf("Admin REST DELETE occupied protected project = %d %s, want 409 PROJECT_NOT_EMPTY", rec.Code, rec.Body.String())
 	}
 
+	// w1/316: an environment holding a service answers Render's sentence on both
+	// routes, naming that environment and not its empty sibling.
+	for _, path := range []string{"/v1/environments/" + cascadeEnvPublic, "/v1/projects/" + cascadePrj.ID} {
+		if rec := restCall(adminID, http.MethodDelete, path); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), `"cannot delete environment that contains resources: `+cascadeEnvPublic+`"`) {
+			t.Fatalf("Admin REST DELETE %s = %d %s, want Render's 409 naming %s", path, rec.Code, rec.Body.String(), cascadeEnvPublic)
+		}
+	}
+
 	// --- 2. w31/059: projects:read_write-only API key blocked on occupied cascade, allowed on empty ---
 	for _, tc := range []struct {
 		name, query string

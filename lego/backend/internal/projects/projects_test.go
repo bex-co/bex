@@ -884,25 +884,25 @@ func TestCreateInlineEnvironmentValidationAndAuthorization(t *testing.T) {
 // gives the REST delete.
 type occupiedEnvironmentIndex struct {
 	recordingEnvironmentIndex
-	occupied bool
+	occupied string // the occupied environment's public id, "" for none
 }
 
-func (o *occupiedEnvironmentIndex) EnvironmentsOccupied(context.Context, string) (bool, error) {
+func (o *occupiedEnvironmentIndex) OccupiedEnvironment(context.Context, string) (string, error) {
 	return o.occupied, nil
 }
 
 // w8/188: Render deletes only a project whose environments are all empty and
 // answers 409 otherwise; the confirmed flow (Delete) still cascades.
 func TestDeleteIfEmptyRefusesAProjectWithOccupiedEnvironments(t *testing.T) {
-	for _, occupied := range []bool{true, false} {
+	for _, occupied := range []string{"evm-1", ""} {
 		st := newFakeProjectStore(store.Project{ID: "prj-1", TenantID: "tea-a", Name: "web-stack"})
 		envIdx := &occupiedEnvironmentIndex{occupied: occupied}
 		svc := &Service{Base: &core.Base{Authz: allowChecker{}}, Store: st, Environments: envIdx}
 
 		err := svc.DeleteIfEmpty(ctxAs("user-a"), "prj-1")
-		if occupied {
-			if !errors.Is(err, core.ErrConflict) {
-				t.Fatalf("delete of an occupied project = %v, want a conflict", err)
+		if occupied != "" {
+			if !errors.Is(err, core.ErrConflict) || err.Error() != "cannot delete environment that contains resources: evm-1" {
+				t.Fatalf("delete of an occupied project = %v, want Render's conflict naming evm-1", err)
 			}
 			if _, getErr := svc.Get(ctxAs("user-a"), "prj-1"); getErr != nil {
 				t.Fatalf("the refused delete removed the project: %v", getErr)

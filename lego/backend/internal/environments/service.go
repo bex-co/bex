@@ -1323,32 +1323,33 @@ func (c *ProjectMemberClearer) AuthorizeProjectEnvironmentDeletes(ctx context.Co
 	return nil
 }
 
-// EnvironmentsOccupied reports whether any environment under projectID holds a
-// resource (including sandbox groups, w22/044) — Render's precondition for
+// OccupiedEnvironment returns the public id of the first environment under
+// projectID, in the project's order, that holds a resource (including sandbox
+// groups, w22/044), or "" when every one is empty — Render's precondition for
 // deleting a project (w8/188). It reads membership only; the caller (the REST
 // delete) has already authorized the project.
-func (c *ProjectMemberClearer) EnvironmentsOccupied(ctx context.Context, projectID string) (bool, error) {
+func (c *ProjectMemberClearer) OccupiedEnvironment(ctx context.Context, projectID string) (string, error) {
 	if c.Store == nil {
-		return false, nil
+		return "", nil
 	}
 	envs, err := c.Store.ListEnvironments(ctx, projectID)
 	if err != nil {
-		return false, err
+		return "", err
 	}
 	for _, e := range envs {
 		v, err := c.toFullView(ctx, e)
 		if err != nil {
-			return false, err
+			return "", err
 		}
-		if EnvironmentOccupied(v) {
-			return true, nil
+		occupied, err := c.environmentOccupied(ctx, e, v)
+		if err != nil {
+			return "", err
+		}
+		if occupied {
+			return v.ID, nil
 		}
 	}
-	hasDefault, nonDefault, err := c.sandboxGroupsIn(ctx, envs...)
-	if err != nil {
-		return false, err
-	}
-	return hasDefault || len(nonDefault) > 0, nil
+	return "", nil
 }
 
 func (s *Service) clearProjectMembers(ctx context.Context, projectID string, deleteSandboxGroups bool) error {
@@ -1683,7 +1684,7 @@ func (s *Service) DeleteIfEmpty(ctx context.Context, id string) error {
 		return err
 	}
 	if occupied {
-		return NotEmptyError("environment", v.ID)
+		return notEmptyError(v.ID)
 	}
 	if err := s.deleteEnvironment(ctx, e, false); err != nil {
 		return err

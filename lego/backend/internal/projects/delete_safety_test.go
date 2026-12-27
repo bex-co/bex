@@ -20,6 +20,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
@@ -52,9 +53,9 @@ func (a *authzAwareEnvIndex) AuthorizeProjectEnvironmentDeletes(_ context.Contex
 	return a.authErr
 }
 
-func (a *authzAwareEnvIndex) EnvironmentsOccupied(ctx context.Context, projectID string) (bool, error) {
+func (a *authzAwareEnvIndex) OccupiedEnvironment(ctx context.Context, projectID string) (string, error) {
 	a.occupiedCalls++
-	return a.occupiedEnvironmentIndex.EnvironmentsOccupied(ctx, projectID)
+	return a.occupiedEnvironmentIndex.OccupiedEnvironment(ctx, projectID)
 }
 
 type buildSourceAwareStore struct {
@@ -94,12 +95,12 @@ func (r *recordingBuildSourceDeleter) DeleteBuildSource(_ context.Context, id st
 
 // TestDeleteIfEmptyAuthorizesChildACLBearingEnvsBeforeOccupancy (w31/493):
 // DeleteIfEmpty must run child environments' ACL-bearing Admin gate ahead of
-// EnvironmentsOccupied (PROJECT_NOT_EMPTY) and ahead of default sandbox group
+// OccupiedEnvironment (PROJECT_NOT_EMPTY) and ahead of default sandbox group
 // refusal.
 func TestDeleteIfEmptyAuthorizesChildACLBearingEnvsBeforeOccupancy(t *testing.T) {
 	st := newFakeProjectStore(store.Project{ID: "prj-1", TenantID: "tea-a", Name: "web-stack"})
 	envIdx := &authzAwareEnvIndex{
-		occupiedEnvironmentIndex: occupiedEnvironmentIndex{occupied: true},
+		occupiedEnvironmentIndex: occupiedEnvironmentIndex{occupied: "evm-1"},
 		authErr:                  core.ErrForbidden,
 	}
 	svc := &Service{
@@ -333,7 +334,7 @@ func TestDeleteIfEmptyRefusesDirectMembersAndBuildSources(t *testing.T) {
 			dbs := newFakeResourceIndex("tea-a")
 			kvs := newFakeResourceIndex("tea-a")
 			tc.seed(st, dbs, kvs)
-			envIdx := &occupiedEnvironmentIndex{occupied: false}
+			envIdx := &occupiedEnvironmentIndex{}
 			svc := &Service{
 				Base:         &core.Base{Authz: allowChecker{}},
 				Store:        st,
@@ -345,6 +346,10 @@ func TestDeleteIfEmptyRefusesDirectMembersAndBuildSources(t *testing.T) {
 			var coded *core.CodedError
 			if err := svc.DeleteIfEmpty(ctxAs("user-a"), "prj-1"); !errors.Is(err, core.ErrConflict) || !errors.As(err, &coded) || coded.Code != "PROJECT_NOT_EMPTY" {
 				t.Fatalf("DeleteIfEmpty(%s) = %v, want 409 PROJECT_NOT_EMPTY", tc.name, err)
+			}
+			// Render has no such state, so bex's own words stay (w1/316).
+			if !strings.HasPrefix(coded.Error(), "the project still contains ") {
+				t.Fatalf("DeleteIfEmpty(%s) says %q, want bex's own words", tc.name, coded.Error())
 			}
 			if len(envIdx.clearedProjects) != 0 {
 				t.Fatalf("refused DeleteIfEmpty cleared members: %v", envIdx.clearedProjects)

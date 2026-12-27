@@ -1077,15 +1077,14 @@ func (s *Service) DeleteIfEmpty(ctx context.Context, id string) error {
 
 func (s *Service) refuseOccupiedProject(ctx context.Context, p store.Project) error {
 	if envs, ok := s.Environments.(interface {
-		EnvironmentsOccupied(context.Context, string) (bool, error)
+		OccupiedEnvironment(context.Context, string) (string, error)
 	}); ok {
-		occupied, err := envs.EnvironmentsOccupied(ctx, p.ID)
+		occupied, err := envs.OccupiedEnvironment(ctx, p.ID)
 		if err != nil {
 			return err
 		}
-		if occupied {
-			return projectNotEmptyError(p.ID,
-				"the project's environments still contain resources; move or delete them first, then delete the project")
+		if occupied != "" {
+			return projectNotEmptyError(p.ID, core.EnvironmentContainsResources(occupied))
 		}
 	}
 	byProject, err := s.Store.ListServicesForProjects(ctx, []string{p.ID})

@@ -489,7 +489,7 @@ func TestDeletingEnvironmentOrProjectDeletesNonDefaultSandboxGroups(t *testing.T
 		t.Fatal(err)
 	}
 
-	// 1. REST DeleteIfEmpty and ProjectMemberClearer.EnvironmentsOccupied count
+	// 1. REST DeleteIfEmpty and ProjectMemberClearer.OccupiedEnvironment count
 	//    non-default sandbox groups as occupied resources and delete nothing.
 	var coded *core.CodedError
 	if err := svc.DeleteIfEmpty(ctx, staging.ID); !errors.Is(err, core.ErrConflict) || !errors.As(err, &coded) || coded.Code != codeEnvironmentNotEmpty {
@@ -499,8 +499,8 @@ func TestDeletingEnvironmentOrProjectDeletesNonDefaultSandboxGroups(t *testing.T
 		t.Fatalf("DeleteIfEmpty mutated sandbox group: deleted=%v in=%q", sbgDel.deleted, groups.in(sbgStage))
 	}
 	clearer := &ProjectMemberClearer{Service: svc}
-	if occupied, err := clearer.EnvironmentsOccupied(ctx, "prj-1"); err != nil || !occupied {
-		t.Fatalf("EnvironmentsOccupied with only non-default sandbox groups = %v, %v; want true, nil", occupied, err)
+	if occupied, err := clearer.OccupiedEnvironment(ctx, "prj-1"); err != nil || occupied != staging.ID {
+		t.Fatalf("OccupiedEnvironment with only non-default sandbox groups = %q, %v; want the first occupied, %s", occupied, err, staging.ID)
 	}
 
 	// 2. If DeleteGroup fails, Delete leaves env groups, services, and the
@@ -577,8 +577,8 @@ func TestDeletingEnvironmentOrProjectDeletesNonDefaultSandboxGroups(t *testing.T
 	if !slices.Equal(sbgDel.deleted, []string{sbgProd}) {
 		t.Fatalf("project cascade deleted = %v, want [%s]", sbgDel.deleted, sbgProd)
 	}
-	if occupied, err := clearer.EnvironmentsOccupied(ctx, "prj-1"); err != nil || occupied {
-		t.Fatalf("EnvironmentsOccupied after deleting groups = %v, %v; want false, nil", occupied, err)
+	if occupied, err := clearer.OccupiedEnvironment(ctx, "prj-1"); err != nil || occupied != "" {
+		t.Fatalf("OccupiedEnvironment after deleting groups = %q, %v; want none", occupied, err)
 	}
 }
 

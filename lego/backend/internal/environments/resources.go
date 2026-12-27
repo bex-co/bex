@@ -49,13 +49,12 @@ func EnvironmentOccupied(v EnvironmentView) bool {
 	return len(v.ServiceIDs)+len(v.DatabaseIDs)+len(v.KeyValueIDs)+len(v.EnvGroupIDs) > 0
 }
 
-// NotEmptyError is the 409 REST answers when a delete would orphan resources,
-// as Render's API does; the dashboard and GraphQL keep their confirmed
+// notEmptyError is the 409 REST answers when a delete would orphan resources,
+// in Render's words; the dashboard and GraphQL keep their confirmed
 // detach-and-delete flow.
-func NotEmptyError(kind, id string) error {
+func notEmptyError(id string) error {
 	return core.NewConflictError(codeEnvironmentNotEmpty,
-		fmt.Sprintf("the %s still contains resources; move or delete them first, then delete it", kind),
-		map[string]any{"id": id})
+		core.EnvironmentContainsResources(id), map[string]any{"id": id})
 }
 
 // codeLastEnvironment names the refusal to delete a project's only

@@ -211,21 +211,21 @@ func TestSandboxGroupPlacementThroughTheComposedAPIPG(t *testing.T) {
 	envOccupied := codedRefusal{
 		status: http.StatusConflict,
 		code:   "ENVIRONMENT_NOT_EMPTY",
-		msg:    "the environment still contains resources; move or delete them first, then delete it",
+		msg:    "cannot delete environment that contains resources: " + staging,
 		params: map[string]any{"id": staging},
 	}
-	projectOccupied := func(projectID string) codedRefusal {
+	projectOccupied := func(projectID, environmentID string) codedRefusal {
 		return codedRefusal{
 			status: http.StatusConflict,
 			code:   "PROJECT_NOT_EMPTY",
-			msg:    "the project's environments still contain resources; move or delete them first, then delete the project",
+			msg:    "cannot delete environment that contains resources: " + environmentID,
 			params: map[string]any{"id": projectID},
 		}
 	}
 	envOccupied.onRenderREST(t, handler, http.MethodDelete, "/v1/environments/"+staging, "")
 	envRefusal.onGraphQL(t, handler, fmt.Sprintf(`mutation { deleteEnvironment(id: %q) }`, staging))
 	envRefusal.onMCP(t, session, "delete_environment", map[string]any{"id": staging})
-	projectOccupied(stagingRow.ProjectID).onRenderREST(t, handler, http.MethodDelete, "/v1/projects/"+stagingRow.ProjectID, "")
+	projectOccupied(stagingRow.ProjectID, staging).onRenderREST(t, handler, http.MethodDelete, "/v1/projects/"+stagingRow.ProjectID, "")
 	projectRefusal.onGraphQL(t, handler, fmt.Sprintf(`mutation { deleteProject(id: %q) }`, stagingRow.ProjectID))
 	projectRefusal.onMCP(t, session, "delete_project", map[string]any{"id": stagingRow.ProjectID})
 	if got := decodeObject(t, do(t, handler, http.MethodGet, "/v1/sandbox-groups/"+restID, testToken, "").Body.Bytes()); got["environmentId"] != staging || got["isDefault"] != true {
@@ -266,7 +266,7 @@ func TestSandboxGroupPlacementThroughTheComposedAPIPG(t *testing.T) {
 	// REST DELETE /v1/environments/{staging} still refuses 409 ENVIRONMENT_NOT_EMPTY
 	// when only non-default sandbox groups remain, leaving groups and sandboxes intact (w22/044).
 	envOccupied.onRenderREST(t, handler, http.MethodDelete, "/v1/environments/"+staging, "")
-	projectOccupied(stagingRow.ProjectID).onRenderREST(t, handler, http.MethodDelete, "/v1/projects/"+stagingRow.ProjectID, "")
+	projectOccupied(stagingRow.ProjectID, staging).onRenderREST(t, handler, http.MethodDelete, "/v1/projects/"+stagingRow.ProjectID, "")
 	if got := decodeObject(t, do(t, handler, http.MethodGet, "/v1/sandbox-groups/"+restID, testToken, "").Body.Bytes()); got["environmentId"] != staging {
 		t.Fatalf("REST occupied refusal mutated non-default group = %v, want still in %s", got, staging)
 	}
@@ -297,7 +297,7 @@ func TestSandboxGroupPlacementThroughTheComposedAPIPG(t *testing.T) {
 	// while the non-default group is present, and MCP delete_project deletes
 	// siblingGroupID and terminates its running sandbox, leaving the ungrouped
 	// default group intact.
-	projectOccupied(stagingRow.ProjectID).onRenderREST(t, handler, http.MethodDelete, "/v1/projects/"+stagingRow.ProjectID, "")
+	projectOccupied(stagingRow.ProjectID, ids.EnvironmentPublicID(siblingEnv.ID)).onRenderREST(t, handler, http.MethodDelete, "/v1/projects/"+stagingRow.ProjectID, "")
 	callTool[map[string]any](t, session, "delete_project", map[string]any{"id": stagingRow.ProjectID})
 	if res := do(t, handler, http.MethodGet, "/v1/sandbox-groups/"+siblingGroupID, testToken, ""); res.Code != http.StatusNotFound {
 		t.Fatalf("GET deleted group %s after delete_project = %d %s, want 404", siblingGroupID, res.Code, res.Body)

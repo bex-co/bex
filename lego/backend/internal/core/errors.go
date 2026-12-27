@@ -1027,6 +1027,14 @@ func ContainsDefaultSandboxGroup(kind, id string) error {
 		map[string]any{"id": id})
 }
 
+// EnvironmentContainsResources is the sentence Render's REST API refuses with
+// when a deleted environment, or an environment of a deleted project, still
+// holds resources (read live 2026-11-08 and 2026-12-06, w1/316). environmentID
+// is the occupied environment's public id on both routes.
+func EnvironmentContainsResources(environmentID string) string {
+	return "cannot delete environment that contains resources: " + environmentID
+}
+
 // DefaultSandboxGroupNotAllowedInEnvironmentCode is Render's 409 for adding the
 // workspace's default sandbox group to an environment (its 2026-12-14
 // OpenAPI, add-resources-to-environment; round 14, w2/m1156).
