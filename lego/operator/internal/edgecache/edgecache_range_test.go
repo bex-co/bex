@@ -795,10 +795,13 @@ func TestDiskModeConcurrentRangeSlicesUnderPurge(t *testing.T) {
 	})
 	wg.Wait()
 
+	// A range client has its slice before the live fill it reads from ends,
+	// so a fill can outlast the final Purge; it removes its file when it ends
+	// and finds the purge.
 	h.Purge()
-	if got := files(t, dir); len(got) != 0 {
-		t.Fatalf("disk dir still holds %v after final Purge, want empty", got)
-	}
+	eventually(t, "an empty disk dir after the final Purge", func() bool {
+		return len(files(t, dir)) == 0
+	})
 }
 
 func TestRangeWhenFillSlotsSaturatedProxiesDirectly(t *testing.T) {
