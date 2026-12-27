@@ -138,15 +138,20 @@ func sortedIDsOf(in []string) []string {
 // (sessionegress.ExtraDestinations lowercases and sorts, and a queued
 // message's hash is recorded before that validation runs), so a retry that
 // only respells a destination's case or repeats an entry hashes as the
-// first send did. A nil list stays nil, so a create that sent none keeps
-// the digest it was recorded with.
+// first send did. An empty list digests as an omitted one (nil, "e":null),
+// so a create that sent none keeps the digest it was recorded with and a
+// retry that spells the empty list out hashes as the first send did.
 func sortedDestinations(in []string) []string {
 	out := slices.Clone(in)
 	for i, host := range out {
 		out[i] = strings.ToLower(host)
 	}
 	slices.Sort(out)
-	return slices.Compact(out)
+	out = slices.Compact(out)
+	if len(out) == 0 {
+		return nil
+	}
+	return out
 }
 
 // sortedSkillsOf is the digest spelling of a turn's invoked skills: sorted
