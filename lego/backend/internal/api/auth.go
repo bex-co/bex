@@ -908,13 +908,18 @@ func signInSession(ctx context.Context, session signins.Session) signins.Session
 // unauthorized answers 401 with the precomputed WWW-Authenticate challenge
 // (RFC 9728 resource_metadata when discovery is configured — how an MCP client
 // that hit the API unauthenticated finds the authorization server): the MCP
-// endpoint's own for a request to one, the API's otherwise.
+// endpoint's own for a request to one, the API's otherwise. An MCP endpoint's
+// 401 has no body, as Render's MCP server answers every method (w37/053).
 func (a *oryAuth) unauthorized(w http.ResponseWriter, r *http.Request) {
 	challenge, ok := a.mcpChallenges[r.URL.Path]
 	if !ok {
 		challenge = a.challenge
 	}
 	w.Header().Set("WWW-Authenticate", challenge)
+	if slices.Contains(mcpEndpointPaths, r.URL.Path) {
+		w.WriteHeader(http.StatusUnauthorized)
+		return
+	}
 	core.WriteErrStatus(w, http.StatusUnauthorized, "unauthorized")
 }
 
@@ -990,6 +995,12 @@ func standardRESTMethod(method string) bool {
 // preflight. Empty origins => no CORS headers (same-origin / server-to-server).
 // The matched request Origin is echoed back; Allow-Credentials is required for
 // the dashboard's Kratos-session cookie to be readable cross-origin.
+//
+// The MCP endpoints get no CORS, as render-mcp-server configures none: every
+// method, OPTIONS included, reaches the endpoint's own chain, so a request
+// without a credential meets the gate's 401 and one with a credential mcp-go's
+// 404 (w37/053). No first-party browser code calls them; the discovery
+// documents under /.well-known/ keep CORS.
 func withCORS(origins string, routes corsRoutes) http.Handler {
 	allowed := map[string]bool{}
 	for _, o := range strings.Split(origins, ",") {
@@ -998,6 +1009,10 @@ func withCORS(origins string, routes corsRoutes) http.Handler {
 		}
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if slices.Contains(mcpEndpointPaths, r.URL.Path) {
+			serveMuxJSON(routes.root, w, r)
+			return
+		}
 		if len(allowed) > 0 {
 			// Add, not Set: an outer middleware (withGzip) may already have
 			// contributed Vary: Accept-Encoding, and Set would clobber it —

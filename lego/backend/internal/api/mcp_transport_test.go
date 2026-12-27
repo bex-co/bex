@@ -483,6 +483,81 @@ func TestMCPGetAndDeleteRefusalsAreMCPGos(t *testing.T) {
 	}
 }
 
+// OPTIONS on an MCP endpoint answers as Render's hosted server does
+// (mcp.render.com, 2026-12-27), whatever Origin and preflight headers it
+// carries: 401 with an empty body and the endpoint's challenge without a
+// credential, as a POST without one, and mcp-go's 404 with one. No answer
+// carries an Access-Control-* header, the allowed dashboard origin's included,
+// because render-mcp-server configures no CORS; the discovery documents keep
+// theirs (w37/053).
+func TestMCPOptionsAnswersAsRendersServer(t *testing.T) {
+	srv := NewServer(&core.Base{Client: fakeClient(), Namespace: "default"}, Deps{})
+	srv.HydraAdminURL = fakeHydraURL(t)
+	srv.OAuthIssuer, srv.OAuthResource = "https://oauth.bex.co", "https://api.bex.co/mcp"
+	srv.CORSOrigin = corsTestOrigin
+	h := buildHandler(t, srv)
+	challenges := srv.mcpChallenges()
+	with := func(header map[string]string, token string) map[string]string {
+		out := map[string]string{}
+		for k, v := range header {
+			out[k] = v
+		}
+		if token != "" {
+			out["Authorization"] = "Bearer " + token
+		}
+		return out
+	}
+	noCORS := func(what string, w *httptest.ResponseRecorder) {
+		t.Helper()
+		for name := range w.Header() {
+			if strings.HasPrefix(name, "Access-Control-") {
+				t.Errorf("%s: %s = %q, want no CORS header", what, name, w.Header().Get(name))
+			}
+		}
+	}
+	preflight := func(origin string) map[string]string {
+		return map[string]string{"Origin": origin, "Access-Control-Request-Method": http.MethodPost, "Access-Control-Request-Headers": "authorization, content-type"}
+	}
+	for _, path := range mcpEndpointPaths {
+		for name, header := range map[string]map[string]string{
+			"bare":                          nil,
+			"preflight from the dashboard":  preflight(corsTestOrigin),
+			"preflight from another origin": preflight("https://example.com"),
+		} {
+			what := "OPTIONS " + path + " " + name
+			w := request(h, http.MethodOptions, path, "", with(header, ""))
+			if w.Code != http.StatusUnauthorized || w.Body.Len() != 0 || w.Header().Get("Content-Type") != "" {
+				t.Errorf("%s without a credential = %d %q (%s), want 401 with no body", what, w.Code, w.Body.String(), w.Header().Get("Content-Type"))
+			}
+			if got := w.Header().Get("WWW-Authenticate"); got != challenges[path] {
+				t.Errorf("%s without a credential: WWW-Authenticate = %q, want %q", what, got, challenges[path])
+			}
+			noCORS(what+" without a credential", w)
+
+			w = request(h, http.MethodOptions, path, "", with(header, testToken))
+			if w.Code != http.StatusNotFound || w.Body.String() != "404 page not found\n" || w.Header().Get("Content-Type") != "text/plain; charset=utf-8" {
+				t.Errorf("%s with a credential = %d %q (%s), want mcp-go's 404", what, w.Code, w.Body.String(), w.Header().Get("Content-Type"))
+			}
+			noCORS(what+" with a credential", w)
+		}
+		w := request(h, http.MethodPost, path, "", map[string]string{"Origin": corsTestOrigin, "Content-Type": "application/json"})
+		if w.Code != http.StatusUnauthorized || w.Body.Len() != 0 || w.Header().Get("WWW-Authenticate") != challenges[path] {
+			t.Errorf("POST %s without a credential = %d %q WWW-Authenticate %q, want Render's 401 with no body", path, w.Code, w.Body.String(), w.Header().Get("WWW-Authenticate"))
+		}
+		noCORS("POST "+path, w)
+	}
+	for _, path := range []string{protectedResourceMetadataPath + "/mcp", protectedResourceMetadataPath + cloudAgentsMountPath} {
+		w := corsPreflight(h, path, http.MethodGet, corsTestOrigin)
+		if w.Code != http.StatusNoContent || w.Header().Get("Access-Control-Allow-Origin") != corsTestOrigin {
+			t.Errorf("preflight of %s = %d Allow-Origin %q, want CORS's 204", path, w.Code, w.Header().Get("Access-Control-Allow-Origin"))
+		}
+	}
+	// A 401 elsewhere keeps the API's JSON error.
+	if w := do(t, h, http.MethodGet, "/v1/services", "", ""); w.Code != http.StatusUnauthorized || !strings.Contains(w.Body.String(), `"message":"unauthorized"`) {
+		t.Errorf("GET /v1/services without a credential = %d %q, want the API's JSON 401", w.Code, w.Body.String())
+	}
+}
+
 // An MCP answer can carry environment values, keys and query results, so it
 // keeps the API's Cache-Control: no-store on both endpoints, as one JSON body
 // and as an event stream (w4/522, w37/m1144). The JSON body carries no

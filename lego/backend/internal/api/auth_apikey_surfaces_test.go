@@ -279,21 +279,22 @@ func TestAPIKeyBearerOnEverySurface(t *testing.T) {
 	}
 
 	// Revoked through the API, the key is refused on every surface at the next
-	// request, and so is the token exchanged from it.
+	// request, and so is the token exchanged from it. REST and GraphQL refuse
+	// it with one body; MCP's 401 has none, as Render's MCP server's (w37/053).
 	if w := request(h, http.MethodDelete, "/v1/api-keys/"+minted.ID, "", session); w.Code != http.StatusNoContent {
 		t.Fatalf("revoke = %d %s", w.Code, w.Body.String())
 	}
-	var refusal string
-	for surface, w := range surfaceCalls(h, minted.Key) {
+	calls := surfaceCalls(h, minted.Key)
+	for surface, w := range calls {
 		if w.Code != http.StatusUnauthorized {
 			t.Errorf("%s with the revoked key = %d %s, want 401", surface, w.Code, w.Body.String())
 		}
-		if refusal == "" {
-			refusal = w.Body.String()
-		}
-		if w.Body.String() != refusal {
-			t.Errorf("%s refused the revoked key with %q, the others with %q", surface, w.Body.String(), refusal)
-		}
+	}
+	if rest, graphql := calls["REST"].Body.String(), calls["GraphQL"].Body.String(); rest != graphql {
+		t.Errorf("GraphQL refused the revoked key with %q, REST with %q", graphql, rest)
+	}
+	if body := calls["MCP"].Body.String(); body != "" {
+		t.Errorf("MCP refused the revoked key with %q, want no body", body)
 	}
 	if w := do(t, h, http.MethodGet, "/v1/services", token.AccessToken, ""); w.Code != http.StatusUnauthorized {
 		t.Errorf("the revoked key's exchanged token = %d, want 401", w.Code)
