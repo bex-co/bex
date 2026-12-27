@@ -122,6 +122,7 @@ const adapters = {
             renderItem({ item, index }),
           ),
         ),
+        data.length === 0 && props.ListEmptyComponent,
         props.ListFooterComponent,
       ),
     AppState,
@@ -299,7 +300,10 @@ const {
   retainRepoFrequency,
 } = require("../src/features/agent-sessions/composer/repo-frequency");
 const { LogSession } = require("../src/features/logs/log-session");
-const { SSEParser } = require("../src/features/logs/sse-parser");
+const {
+  classifyLogError,
+  SSEParser,
+} = require("../src/features/logs/sse-parser");
 const { LogViewer } = require("../src/features/logs/log-viewer");
 const workspaceData = (ids = ["tea-a"]) => ({
   workspaces: ids.map((id) => ({
@@ -2811,6 +2815,118 @@ test("log search waits for a pause in typing and keeps the lines until the resul
   }
 });
 
+test("a log search reads operators where lines have them, and an empty one says what to type", async () => {
+  const reads = [];
+  const streams = [];
+  let refusal;
+  const session = new LogSession({
+    history: async (filters) => {
+      reads.push(filters);
+      if (refusal) throw classifyLogError(400, refusal);
+      return { logs: [], hasMore: false };
+    },
+    subscribe: async (filters) => {
+      streams.push(filters);
+      return { close: () => undefined };
+    },
+  });
+  const viewer = (requests) => () =>
+    React.createElement(LogViewer, {
+      resource: "srv-a",
+      session,
+      initialType: "app",
+      requests,
+    });
+  const f = await fixture(viewer(true));
+  const asked = (filters) =>
+    Object.fromEntries(
+      ["types", "text", "level", "method", "statusCode", "path", "instance"]
+        .filter((name) => filters.at(-1)[name])
+        .map((name) => [name, filters.at(-1)[name]]),
+    );
+  const shows = (key, values) =>
+    treeText(f.root).includes(translate(`logs.${key}`, values));
+  const requestOperators = "level, method, status_code, host, path, instance";
+  const requestHint = { type: translate("logs.type.request") };
+  try {
+    await f.reply("MobileWorkspaces", workspaceData());
+    await f.reply("MobileViewerCapabilities", capabilityData());
+    assert.ok(shows("empty"), "no search, no advice");
+    assert.ok(!shows("emptySearch"));
+    assert.ok(inputs(f)[0].props.placeholder.includes("level:error"));
+
+    // App lines have a level and an instance. A path stays text, and the
+    // screen says where to search for it.
+    await searchLogs(f, "level:error instance:18cfc path:/zzz* boom");
+    const onApp = {
+      types: ["app"],
+      text: "path:/zzz* boom",
+      level: ["error"],
+      instance: ["srv-a-18cfc"],
+    };
+    assert.deepEqual(asked(reads), onApp);
+    assert.deepEqual(asked(streams), onApp);
+    assert.ok(shows("emptySearch"));
+    assert.ok(
+      shows("searchHelp", {
+        fields: "level, instance",
+        example: "level:error",
+      }),
+    );
+    assert.ok(shows("searchRequests", requestHint));
+
+    await searchLogs(f, "status_code:404 method:POST path:/zzz*");
+    for (const [chip, types] of [
+      ["request", { types: ["request"] }],
+      ["all", {}],
+    ]) {
+      await press(f, translate(`logs.type.${chip}`));
+      const onRequests = {
+        ...types,
+        method: ["POST"],
+        statusCode: ["404"],
+        path: ["/zzz*"],
+      };
+      assert.deepEqual(asked(reads), onRequests);
+      assert.deepEqual(asked(streams), onRequests);
+      assert.ok(
+        shows("searchHelp", {
+          fields: requestOperators,
+          example: "path:/orders*",
+        }),
+      );
+      assert.ok(!shows("searchRequests", requestHint));
+      assert.ok(inputs(f)[0].props.placeholder.includes("path:/orders*"));
+    }
+
+    // A build line names no instance.
+    await searchLogs(f, "level:error instance:18cfc");
+    await press(f, translate("logs.type.build"));
+    assert.deepEqual(asked(reads), {
+      types: ["build"],
+      text: "instance:18cfc",
+      level: ["error"],
+    });
+
+    refusal =
+      "bad request: invalid path filter: a /…/ value must be an RE2 regular expression (missing closing ])";
+    await press(f, translate("logs.type.all"));
+    await searchLogs(f, "path:/[/");
+    assert.ok(shows("invalidSearch"));
+    assert.ok(!shows("unavailable"));
+    refusal = undefined;
+
+    // A service or a plan without request lines is not sent to look there.
+    await f.update(viewer(false));
+    await searchLogs(f, "path:/zzz");
+    assert.deepEqual(asked(reads), { text: "path:/zzz" });
+    assert.ok(shows("emptySearch"));
+    assert.ok(!shows("searchRequests", requestHint));
+  } finally {
+    await f.close();
+  }
+});
+
 test("a screen whose access was lost closes after the check, and reads nothing before it", async () => {
   const { f, reads, session } = await openLogs();
   try {
@@ -5041,6 +5157,54 @@ test("a service opened from its list waits for no owner check, and its logs ask 
     assert.match(reads[0], /ownerId=tea-a/);
   } finally {
     await layout.close();
+    globalThis.fetch = realFetch;
+  }
+});
+
+test("a service's log search takes the operators of its type and its workspace's plan", async () => {
+  const realFetch = globalThis.fetch;
+  let read;
+  globalThis.fetch = async (url) => {
+    read = new URL(url).searchParams;
+    return new Response(JSON.stringify({ logs: [], hasMore: false }));
+  };
+  try {
+    for (const [type, plan, sent] of [
+      ["web_service", "pro", { level: "error", path: "/x", instance: "18*" }],
+      [
+        "web_service",
+        "hobby",
+        { level: "error", text: "path:/x", instance: "18*" },
+      ],
+      ["cron_job", "pro", { level: "error", text: "path:/x instance:18*" }],
+    ]) {
+      const layout = await openLayout({
+        ...healthyAnswers(),
+        MobileWorkspaces: () => {
+          const { workspaces } = workspaceData();
+          return { workspaces: workspaces.map((row) => ({ ...row, plan })) };
+        },
+        MobileServiceSupervision: () => serviceRow({ type }),
+      });
+      try {
+        await layout.link("/services/srv-a/logs");
+        await layout.answer();
+        await press(layout, translate("logs.type.all"));
+        await searchLogs(layout, "level:error path:/x instance:18*");
+        assert.deepEqual(
+          Object.fromEntries(
+            ["level", "text", "path", "instance"]
+              .filter((name) => read.has(name))
+              .map((name) => [name, read.get(name)]),
+          ),
+          sent,
+          `${type} on ${plan}`,
+        );
+      } finally {
+        await layout.close();
+      }
+    }
+  } finally {
     globalThis.fetch = realFetch;
   }
 });

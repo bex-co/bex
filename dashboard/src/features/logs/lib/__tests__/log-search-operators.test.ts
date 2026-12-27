@@ -5,59 +5,27 @@ import {
   SEARCH_FIELD_NAMES,
   searchFields,
 } from "@/features/logs/lib/log-search-operators";
+import type { StructuredFilterKey } from "@/features/logs/types";
+import { readRepoVectors } from "@/test/repo-vectors";
 
-// w4/538: Render's log search field operators (render.com/docs/logging).
+// w4/538: Render's log search field operators (render.com/docs/logging). The
+// mobile app reads the same ones and asserts the same table
+// (mobile/src/features/logs/search-operators.ts, w42-routine/048).
 describe("parseSearchOperators", () => {
-  it("lifts each documented operator into its filter", () => {
-    expect(
-      parseSearchOperators(
-        "level:error instance:web-1 method:/(GET|POST)/ status_code:/4../ host:a.onbex.co path:api/resource/*/sub",
-      ),
-    ).toEqual({
-      text: "",
-      filters: {
-        level: "error",
-        instance: "web-1",
-        method: "/(GET|POST)/",
-        statusCode: "/4../",
-        host: "a.onbex.co",
-        path: "api/resource/*/sub",
-      },
-    });
-  });
+  const vectors = readRepoVectors<{
+    name: string;
+    in: string;
+    fields?: StructuredFilterKey[];
+    text: string;
+    filters: Partial<Record<StructuredFilterKey, string>>;
+  }>(
+    "dashboard/src/features/logs/lib/__tests__/log-search-operator-vectors.json",
+  );
 
-  it("keeps free text, unknown names and empty values as text", () => {
-    expect(
-      parseSearchOperators("  boom  color:red  level:  STATUS_CODE:500 "),
-    ).toEqual({
-      text: "boom  color:red  level:",
-      filters: { statusCode: "500" },
-    });
-    expect(parseSearchOperators("plain words")).toEqual({
-      text: "plain words",
-      filters: {},
-    });
-  });
-
-  it("keeps literal whitespace and regex terms intact", () => {
-    const text = "  method:GET  200  ";
-    expect(parseSearchOperators(text, ["level"])).toEqual({
-      text,
-      filters: {},
-    });
-    expect(parseSearchOperators("level:info /foo  level:error bar/")).toEqual({
-      text: "/foo  level:error bar/",
-      filters: { level: "info" },
-    });
-  });
-
-  // w4/824: a datastore's box lifts only the fields its read takes.
-  it("keeps an operator outside the explorer's fields as text", () => {
-    expect(
-      parseSearchOperators("level:warning BGSAVE status_code:500", ["level"]),
-    ).toEqual({
-      text: "BGSAVE status_code:500",
-      filters: { level: "warning" },
+  it.each(vectors.map((v) => [v.name, v] as const))("%s", (_, v) => {
+    expect(parseSearchOperators(v.in, v.fields)).toEqual({
+      text: v.text,
+      filters: v.filters,
     });
   });
 });

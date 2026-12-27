@@ -16,6 +16,12 @@ import { ansiSpanStyle, needsAnsiParse, parseAnsi } from "./ansi";
 import { LogList } from "./log-list";
 import { LogSession } from "./log-session";
 import { requestLead } from "./request-line";
+import {
+  isInvalidSearch,
+  operatorNames,
+  searchFields,
+  searchFilters,
+} from "./search-operators";
 import type { LogFilters, LogLine, LogType } from "./types";
 import { useLogSession } from "./use-log-session";
 
@@ -33,10 +39,16 @@ export function LogViewer({
   resource,
   session,
   initialType = "all",
+  requests = true,
+  instances = true,
 }: {
   resource: string;
   session: LogSession;
   initialType?: LogType | "all";
+  /** Whether the service has request lines to read. */
+  requests?: boolean;
+  /** Whether its lines name an instance. */
+  instances?: boolean;
 }) {
   const { t } = useTranslations();
   const theme = useTheme().colorTheme;
@@ -53,25 +65,44 @@ export function LogViewer({
     const timer = setTimeout(() => setSearched(typed), SEARCH_DELAY_MS);
     return () => clearTimeout(timer);
   }, [typed, searched]);
+  const fields = useMemo(
+    () =>
+      searchFields({
+        requests:
+          requests && (selectedType === "all" || selectedType === "request"),
+        // A build line names no instance.
+        instances: instances && selectedType !== "build",
+      }),
+    [requests, instances, selectedType],
+  );
   const filters = useMemo<LogFilters>(
     () => ({
       resource,
       types: selectedType === "all" ? undefined : [selectedType],
-      text: searched || undefined,
-      textMode: searched ? "display" : undefined,
+      ...searchFilters(searched, resource, fields),
       direction: "backward",
       limit: 100,
     }),
-    [resource, selectedType, searched],
+    [resource, selectedType, searched, fields],
   );
   const state = useLogSession(session, filters);
+  const example = fields.includes("path") ? "path:/orders*" : "level:error";
+  const noMatch = () => {
+    const parts = [
+      t("logs.emptySearch"),
+      t("logs.searchHelp", { fields: operatorNames(fields), example }),
+    ];
+    if (requests && !fields.includes("path"))
+      parts.push(t("logs.searchRequests", { type: t("logs.type.request") }));
+    return parts.join("\n\n");
+  };
 
   return (
     <View style={[styles.root, { backgroundColor: theme.background }]}>
       <View style={styles.filters}>
         <TextInput
           accessibilityLabel={t("logs.searchLabel")}
-          placeholder={t("logs.searchPlaceholder")}
+          placeholder={t("logs.searchPlaceholder", { example })}
           placeholderTextColor={theme.mutedForeground}
           value={text}
           onChangeText={(value) => {
@@ -170,7 +201,9 @@ export function LogViewer({
         >
           {state.error.code === "store_unavailable"
             ? t("logs.storeUnavailable")
-            : t("logs.unavailable")}
+            : isInvalidSearch(state.error)
+              ? t("logs.invalidSearch")
+              : t("logs.unavailable")}
         </Text>
       ) : null}
 
@@ -185,7 +218,7 @@ export function LogViewer({
         empty={
           !state.error && state.phase !== "catching_up" ? (
             <Text style={[styles.empty, { color: theme.mutedForeground }]}>
-              {t("logs.empty")}
+              {searched ? noMatch() : t("logs.empty")}
             </Text>
           ) : null
         }

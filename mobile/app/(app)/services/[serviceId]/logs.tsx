@@ -10,7 +10,12 @@ import { authManager } from "@/features/auth/auth-provider";
 import { AccessBoundary } from "@/features/capabilities/access-required-screen";
 import { InvalidDeepLinkScreen } from "@/features/navigation/invalid-deep-link-screen";
 import { validServiceDeepLink } from "@/features/navigation/deep-link";
-import { LogSession, LogViewer, RestLogTransport } from "@/features/logs";
+import {
+  hasRequestLines,
+  LogSession,
+  LogViewer,
+  RestLogTransport,
+} from "@/features/logs";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { fontSizes, space, useTheme } from "@/common/theme";
 import { refetchUnlessSkipped } from "@/common/apollo/refetch-unless-skipped";
@@ -45,6 +50,7 @@ export default function ServiceLogsScreen() {
             <ServiceLogs
               serviceId={serviceId}
               ownerId={selected.id}
+              plan={selected.plan}
               onMissing={onMissing}
             />
           )}
@@ -57,10 +63,12 @@ export default function ServiceLogsScreen() {
 function ServiceLogs({
   serviceId,
   ownerId,
+  plan,
   onMissing,
 }: {
   serviceId: string;
   ownerId: string;
+  plan: string | null;
   onMissing: OnMissing;
 }) {
   const { t } = useTranslations();
@@ -73,7 +81,7 @@ function ServiceLogs({
     errorPolicy: "all",
     notifyOnNetworkStatusChange: true,
   });
-  const { owned } = useWorkspaceItem({
+  const { owned, shown } = useWorkspaceItem({
     typename: "Service",
     id: serviceId,
     item: query.data?.service,
@@ -101,7 +109,13 @@ function ServiceLogs({
     >
       <DetailHeader title={t("logs.title")} subtitle={serviceId} />
       {owned ? (
-        <LogViewer resource={serviceId} session={session} initialType="app" />
+        <LogViewer
+          resource={serviceId}
+          session={session}
+          initialType="app"
+          requests={hasRequestLines(shown?.type, plan)}
+          instances={shown?.type !== "cron_job"}
+        />
       ) : query.loading ? (
         <ActivityIndicator color={theme.primary} style={styles.pending} />
       ) : (

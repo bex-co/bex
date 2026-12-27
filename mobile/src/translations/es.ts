@@ -794,7 +794,7 @@ export const es = {
     open: "Inspeccionar logs",
     back: "Volver a la evidencia del servicio",
     searchLabel: "Buscar en los logs",
-    searchPlaceholder: "Buscar mensajes de log",
+    searchPlaceholder: "Buscar mensajes, o %{example}",
     pause: "Pausar",
     follow: "Seguir",
     storeUnavailable:
@@ -802,6 +802,14 @@ export const es = {
     unavailable:
       "Los logs no están disponibles. Comprueba tu conexión e inténtalo de nuevo.",
     empty: "No hay líneas de log en este intervalo.",
+    emptySearch:
+      "Ninguna línea de log de este intervalo coincide con esta búsqueda.",
+    searchHelp:
+      "Las palabras solo buscan en el mensaje de una línea. Filtros para el resto: %{fields}. Ejemplo: %{example}",
+    searchRequests:
+      "Para buscar solicitudes por ruta o estado, elige «%{type}».",
+    invalidSearch:
+      "Esta búsqueda no es válida. Revisa el texto después de cada dos puntos y entre barras.",
     updating: "Actualizando resultados…",
     skipped:
       "Llegaron demasiadas líneas durante la pausa. Solo se muestran las más recientes.",

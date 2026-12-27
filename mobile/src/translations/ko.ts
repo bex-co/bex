@@ -758,7 +758,7 @@ export const ko = {
     open: "로그 확인",
     back: "서비스 정보로 돌아가기",
     searchLabel: "로그 검색",
-    searchPlaceholder: "로그 메시지 검색",
+    searchPlaceholder: "메시지 검색 또는 %{example}",
     pause: "일시 중지",
     follow: "따라가기",
     storeUnavailable:
@@ -766,6 +766,12 @@ export const ko = {
     unavailable:
       "로그를 사용할 수 없습니다. 연결 상태를 확인하고 다시 시도하세요.",
     empty: "이 범위에는 로그 줄이 없습니다.",
+    emptySearch: "이 범위에는 이 검색과 일치하는 로그 줄이 없습니다.",
+    searchHelp:
+      "단어는 로그 줄의 메시지만 검색합니다. 나머지 부분의 필터: %{fields}. 예: %{example}",
+    searchRequests: "경로나 상태로 요청을 검색하려면 ‘%{type}’을 선택하세요.",
+    invalidSearch:
+      "이 검색은 올바르지 않습니다. 각 콜론 뒤와 슬래시 사이의 텍스트를 확인하세요.",
     updating: "결과를 업데이트하는 중…",
     skipped: "일시 중지된 동안 줄이 너무 많이 들어와 최신 줄만 표시합니다.",
     type: {

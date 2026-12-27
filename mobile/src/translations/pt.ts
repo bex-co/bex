@@ -781,7 +781,7 @@ export const pt = {
     open: "Inspecionar logs",
     back: "Voltar para as evidências do serviço",
     searchLabel: "Buscar logs",
-    searchPlaceholder: "Buscar mensagens de log",
+    searchPlaceholder: "Buscar mensagens, ou %{example}",
     pause: "Pausar",
     follow: "Acompanhar",
     storeUnavailable:
@@ -789,6 +789,14 @@ export const pt = {
     unavailable:
       "Os logs estão indisponíveis. Verifique sua conexão e tente novamente.",
     empty: "Nenhuma linha de log neste intervalo.",
+    emptySearch:
+      "Nenhuma linha de log neste intervalo corresponde a esta busca.",
+    searchHelp:
+      "As palavras buscam apenas na mensagem de uma linha. Filtros para o restante: %{fields}. Exemplo: %{example}",
+    searchRequests:
+      "Para buscar requisições por caminho ou status, escolha “%{type}”.",
+    invalidSearch:
+      "Esta busca não é válida. Verifique o texto depois de cada dois-pontos e entre barras.",
     updating: "Atualizando resultados…",
     skipped:
       "Chegaram linhas demais durante a pausa. Apenas as mais recentes são exibidas.",

@@ -764,12 +764,18 @@ export const en = {
     open: "Inspect logs",
     back: "Back to service evidence",
     searchLabel: "Search logs",
-    searchPlaceholder: "Search log messages",
+    searchPlaceholder: "Search messages, or %{example}",
     pause: "Pause",
     follow: "Follow",
     storeUnavailable: "These log filters require the durable log store.",
     unavailable: "Logs are unavailable. Check your connection and try again.",
     empty: "No log lines in this range.",
+    emptySearch: "No log lines in this range match this search.",
+    searchHelp:
+      "Words search only the message of a line. Filters for the rest: %{fields}. Example: %{example}",
+    searchRequests: "To search requests by path or status, choose %{type}.",
+    invalidSearch:
+      "This search is not valid. Check the text after each colon and between slashes.",
     updating: "Updating results…",
     skipped: "Too many lines arrived while paused. Only the newest are shown.",
     type: {

@@ -787,7 +787,7 @@ export const de = {
     open: "Logs ansehen",
     back: "Zurück zu den Service-Nachweisen",
     searchLabel: "Logs durchsuchen",
-    searchPlaceholder: "Log-Meldungen durchsuchen",
+    searchPlaceholder: "Meldungen durchsuchen oder %{example}",
     pause: "Pausieren",
     follow: "Folgen",
     storeUnavailable:
@@ -795,6 +795,13 @@ export const de = {
     unavailable:
       "Logs sind nicht verfügbar. Prüfe deine Verbindung und versuche es erneut.",
     empty: "Keine Log-Zeilen in diesem Zeitraum.",
+    emptySearch: "Keine Log-Zeilen in diesem Zeitraum passen zu dieser Suche.",
+    searchHelp:
+      "Wörter durchsuchen nur die Meldung einer Zeile. Filter für den Rest: %{fields}. Beispiel: %{example}",
+    searchRequests:
+      "Um Requests nach Pfad oder Status zu durchsuchen, wähle „%{type}“.",
+    invalidSearch:
+      "Diese Suche ist ungültig. Prüfe den Text nach jedem Doppelpunkt und zwischen Schrägstrichen.",
     updating: "Ergebnisse werden aktualisiert…",
     skipped:
       "Während der Pause kamen zu viele Zeilen an. Nur die neuesten werden angezeigt.",

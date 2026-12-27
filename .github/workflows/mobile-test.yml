@@ -27,6 +27,8 @@ on:
       - "dashboard/src/features/capabilities/locales/*.ts"
       - "dashboard/src/features/connected-agents/locales/*.ts"
       - "dashboard/src/features/services/locales/*.ts"
+      # src/features/logs/__tests__/search-operators.test.ts reads this.
+      - "dashboard/src/features/logs/lib/__tests__/log-search-operator-vectors.json"
       # The codegen and scripts/check-production-schema-tests.js read this.
       - "lego/backend/internal/api/testdata/schema.graphql"
       - ".github/workflows/mobile-test.yml"
@@ -55,6 +57,8 @@ on:
       - "dashboard/src/features/capabilities/locales/*.ts"
       - "dashboard/src/features/connected-agents/locales/*.ts"
       - "dashboard/src/features/services/locales/*.ts"
+      # src/features/logs/__tests__/search-operators.test.ts reads this.
+      - "dashboard/src/features/logs/lib/__tests__/log-search-operator-vectors.json"
       # The codegen and scripts/check-production-schema-tests.js read this.
       - "lego/backend/internal/api/testdata/schema.graphql"
       - ".github/workflows/mobile-test.yml"

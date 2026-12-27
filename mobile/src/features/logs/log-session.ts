@@ -111,8 +111,8 @@ export class LogSession {
   /**
    * Loads history and follows the live tail, or reads on while bex-api has
    * none. Called again with the filters it already shows, it keeps the lines
-   * and loads what was written since. When only the search text changed, the old
-   * lines stay until the new ones are in.
+   * and loads what was written since. When only the search changed, the old lines
+   * stay until the new ones are in.
    */
   async start(filters: LogFilters): Promise<void> {
     this.stopActive();
@@ -120,7 +120,7 @@ export class LogSession {
     const previous = this.activeFilters;
     this.activeFilters = filters;
     if (previous !== filters) {
-      if (previous && differOnlyInText(previous, filters))
+      if (previous && differOnlyInSearch(previous, filters))
         this.updating = this.buffer.lines.length > 0;
       else this.showResults([]);
     }
@@ -431,10 +431,12 @@ export class LogSession {
   }
 }
 
-function differOnlyInText(left: LogFilters, right: LogFilters): boolean {
-  const rest = (filters: LogFilters) =>
-    JSON.stringify({ ...filters, text: undefined, textMode: undefined });
-  return rest(left) === rest(right);
+/** A search sets the text and the structured filters: its operators. */
+function differOnlyInSearch(left: LogFilters, right: LogFilters): boolean {
+  return (
+    left.resource === right.resource &&
+    left.types?.join() === right.types?.join()
+  );
 }
 
 function overlapped(timestamp: string, overlapMs = TAIL_OVERLAP_MS): string {

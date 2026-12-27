@@ -727,12 +727,17 @@ export const zh = {
     open: "查看日志",
     back: "返回服务证据",
     searchLabel: "搜索日志",
-    searchPlaceholder: "搜索日志消息",
+    searchPlaceholder: "搜索消息，或 %{example}",
     pause: "暂停",
     follow: "跟随",
     storeUnavailable: "这些日志筛选条件需要持久日志存储。",
     unavailable: "日志不可用。请检查网络连接后重试。",
     empty: "此时间范围内没有日志。",
+    emptySearch: "此时间范围内没有符合此搜索的日志。",
+    searchHelp:
+      "普通词语只搜索日志行的消息内容。其余部分可用这些筛选条件：%{fields}。例如：%{example}",
+    searchRequests: "要按路径或状态码搜索请求，请选择“%{type}”。",
+    invalidSearch: "此搜索无效。请检查每个冒号之后以及斜杠之间的内容。",
     updating: "正在更新结果…",
     skipped: "暂停期间新增的日志过多，仅显示最新的部分。",
     type: {

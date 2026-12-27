@@ -774,13 +774,20 @@ export const ja = {
     open: "ログを確認",
     back: "サービスの情報に戻る",
     searchLabel: "ログを検索",
-    searchPlaceholder: "ログメッセージを検索",
+    searchPlaceholder: "メッセージを検索、または %{example}",
     pause: "一時停止",
     follow: "追跡",
     storeUnavailable: "これらのログフィルターには、永続ログストアが必要です。",
     unavailable:
       "ログを利用できません。接続を確認して、もう一度お試しください。",
     empty: "この範囲にログ行はありません。",
+    emptySearch: "この範囲に、この検索に一致するログ行はありません。",
+    searchHelp:
+      "単語で検索できるのは、ログ行のメッセージだけです。それ以外の部分のフィルター: %{fields}。例: %{example}",
+    searchRequests:
+      "パスやステータスでリクエストを検索するには、「%{type}」を選択してください。",
+    invalidSearch:
+      "この検索は無効です。各コロンの後と、スラッシュで囲まれた部分を確認してください。",
     updating: "結果を更新中…",
     skipped: "一時停止中に届いた行が多すぎるため、最新の行のみ表示しています。",
     type: {

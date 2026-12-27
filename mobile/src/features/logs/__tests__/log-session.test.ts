@@ -865,6 +865,29 @@ describe("LogSession", () => {
     expect(subject.snapshot().updating).toBe(false);
   });
 
+  it("keeps the old lines for an operator too, and sends it with history and the stream", async () => {
+    const { transport, subject, search } = await searching();
+    transport.page = pageOf([numbered(9)]);
+    const started = subject.start({
+      ...search,
+      types: ["app"],
+      level: ["error"],
+      instance: ["srv-1-18cfc"],
+    });
+    expect(shown(subject)).toEqual([1, 2, 3]);
+    expect(subject.snapshot().updating).toBe(true);
+    await started;
+    expect(shown(subject)).toEqual([9]);
+    for (const sent of [
+      transport.historyFilters,
+      transport.subscriptions.at(-1),
+    ]) {
+      expect(sent?.level).toEqual(["error"]);
+      expect(sent?.instance).toEqual(["srv-1-18cfc"]);
+      expect(sent?.text).toBe("x");
+    }
+  });
+
   it("does not mix the old lines into a search that was interrupted", async () => {
     const { transport, subject, search } = await searching();
     const interrupted = subject.start(search);

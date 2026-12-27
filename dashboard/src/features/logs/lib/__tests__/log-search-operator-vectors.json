@@ -1,0 +1,59 @@
+[
+  {
+    "name": "every documented operator",
+    "in": "level:error instance:web-1 method:/(GET|POST)/ status_code:/4../ host:a.onbex.co path:api/resource/*/sub",
+    "text": "",
+    "filters": {
+      "level": "error",
+      "instance": "web-1",
+      "method": "/(GET|POST)/",
+      "statusCode": "/4../",
+      "host": "a.onbex.co",
+      "path": "api/resource/*/sub"
+    }
+  },
+  {
+    "name": "plain words",
+    "in": "plain words",
+    "text": "plain words",
+    "filters": {}
+  },
+  {
+    "name": "an unknown name and an operator with no value stay text",
+    "in": "  boom  color:red  level:  STATUS_CODE:500 ",
+    "text": "boom  color:red  level:",
+    "filters": { "statusCode": "500" }
+  },
+  {
+    "name": "a path is a value, slashes and wildcard included",
+    "in": "path:/zzz* timeout",
+    "text": "timeout",
+    "filters": { "path": "/zzz*" }
+  },
+  {
+    "name": "the last of a repeated operator counts",
+    "in": "path:/a path:/b",
+    "text": "",
+    "filters": { "path": "/b" }
+  },
+  {
+    "name": "text keeps its whitespace, and an operator that is not offered",
+    "in": "  method:GET  200  ",
+    "fields": ["level"],
+    "text": "  method:GET  200  ",
+    "filters": {}
+  },
+  {
+    "name": "an operator inside an expression is text",
+    "in": "level:info /foo  level:error bar/",
+    "text": "/foo  level:error bar/",
+    "filters": { "level": "info" }
+  },
+  {
+    "name": "only the offered operators are read",
+    "in": "level:warning BGSAVE status_code:500",
+    "fields": ["level"],
+    "text": "BGSAVE status_code:500",
+    "filters": { "level": "warning" }
+  }
+]
