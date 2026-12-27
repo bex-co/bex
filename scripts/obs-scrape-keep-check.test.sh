@@ -17,7 +17,7 @@ if ! bash scripts/obs-scrape-keep-check.sh >"$tmp/pass.out" 2>&1; then
   fail=1
 fi
 
-sed 's/|api|usage)_\.\*/|api)_.*/' deploy/gitops/base/prometheus.yaml >"$tmp/prometheus.yaml"
+sed '/regex: bex_(/s/|usage//' deploy/gitops/base/prometheus.yaml >"$tmp/prometheus.yaml"
 if cmp -s deploy/gitops/base/prometheus.yaml "$tmp/prometheus.yaml"; then
   echo "FAIL: fixture edit did not apply; update this test with the bex-api keep-list" >&2
   fail=1
