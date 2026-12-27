@@ -1,0 +1,176 @@
+/*
+Copyright 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package controller
+
+import (
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"os"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+)
+
+// TestRefusalsAndABodyOnItsWayOnTheDeployedTraefik is w8-routine/533's
+// actual-proxy gate. On bex's Traefik build, behind the entrypoint sanitizer
+// and a web service's redirect as in production, Cloudflare's own refusals
+// end their connection as on Render's hosts when the request's body is
+// still on its way, over HTTP/1.1 and over HTTP/1.0 that asks for
+// keep-alive, on port 80 and over HTTPS: PURGE's 400 comes at once with
+// "Connection: keep-alive" and the connection then ends, unless the whole
+// body came with the request; error 1000, the 405 to a method Cloudflare
+// does not pass, the empty 400 to too many header fields and, over HTTPS,
+// the 520 of a cut-short escape come once the body has arrived, a "100
+// Continue" first to a client that waits for it, and keep the connection.
+// bex.22 fails it: PURGE waited for the body over HTTP/1.1, the others came
+// at once and closed over HTTP/1.0, and to a client that waits for "100
+// Continue" they came at once with no 100 and closed. Opt-in: needs Docker.
+func TestRefusalsAndABodyOnItsWayOnTheDeployedTraefik(t *testing.T) {
+	if os.Getenv("BEX_TRAEFIK_INTEGRATION") == "" {
+		t.Skip("set BEX_TRAEFIK_INTEGRATION=1 to send refused requests with a body on its way to the deployed Traefik build")
+	}
+	origin := http.HandlerFunc(func(rw http.ResponseWriter, req *http.Request) {
+		_, _ = io.Copy(io.Discard, req.Body)
+		_ = json.NewEncoder(rw).Encode(req.Header)
+	})
+	dockerArgs, traefikArgs := tenantEdgeArgs(t)
+	base, tlsBase := runEdgeTraefik(t, startEdgeOrigin(t, origin), edgeTraefikConfig{
+		label: "refusal-body", chain: []string{"probe-https"}, tls: true,
+		middlewares: tenantEdgeMiddlewares(map[string]any{"probe-https": httpsRedirectSpec}),
+		readyPath:   "/ready?wait=1", readyStatus: http.StatusMovedPermanently,
+		dockerArgs: dockerArgs, traefikArgs: traefikArgs,
+	})
+	fields := ""
+	for i := range 256 {
+		fields += "X-F" + strconv.Itoa(i) + ": v\r\n"
+	}
+	const host, cl = "Host: probe.onbex.co\r\n", "Content-Length: 3\r\n"
+	for _, way := range []struct {
+		name, base string
+		https      bool
+	}{{"port 80", base, false}, {"HTTPS", tlsBase, true}} {
+		for _, version := range []string{"HTTP/1.1", "HTTP/1.0"} {
+			head := func(method, target string) string {
+				h := method + " " + target + " " + version + "\r\n" + host
+				if version == "HTTP/1.0" {
+					h += keepAliveHeader
+				}
+				return h
+			}
+			type row struct {
+				what, request, status string
+				waits                 bool
+			}
+			rows := []row{
+				{"PURGE", head("PURGE", "/x"), "400", false},
+				{"a PURGE the server answers", head("PURGE", "/%e"), "400", false},
+				{"a CDN-Loop past 16", head("POST", "/x") + "CDN-Loop: cloudflare; loops=16\r\n", "403", true},
+				{"a CDN-Loop past 16 the server answers", head("POST", "/%e") + "CDN-Loop: cloudflare; loops=16\r\n", "403", true},
+				{"FOO", head("FOO", "/x"), "405", true},
+				{"257 header fields", head("POST", "/x") + fields, "400", true},
+				{"257 header fields the server answers", head("POST", "/%e") + fields, "400", true},
+			}
+			if way.https {
+				rows = append(rows, row{"a cut-short escape", head("POST", "/%e"), "520", true})
+			}
+			for _, row := range rows {
+				what := way.name + ", " + version + ": " + row.what
+				want := refusalBodyAnswer{row.status, "keep-alive", !row.waits, false, row.waits}
+				if got := refusalBodyExchange(t, way.base, row.request+cl+"\r\n", "abc"); got != want {
+					t.Errorf("%s, the body on its way: %+v, want %+v", what, got, want)
+				}
+				want = refusalBodyAnswer{row.status, "keep-alive", true, false, true}
+				if got := refusalBodyExchange(t, way.base, row.request+cl+"\r\nabc", ""); got != want {
+					t.Errorf("%s, the whole body: %+v, want %+v", what, got, want)
+				}
+				if version == "HTTP/1.0" {
+					continue
+				}
+				// A client that waits for "100 Continue": before PURGE's
+				// 400 the edge still writes none (w8-routine/534), and the
+				// connection ends at once.
+				want = refusalBodyAnswer{row.status, "close", true, false, false}
+				if row.waits {
+					want = refusalBodyAnswer{row.status, "keep-alive", false, true, true}
+				}
+				if got := refusalBodyExchange(t, way.base, row.request+"Expect: 100-continue\r\n"+cl+"\r\n", "abc"); got != want {
+					t.Errorf("%s, 100-continue: %+v, want %+v", what, got, want)
+				}
+			}
+		}
+	}
+}
+
+// refusalBodyAnswer is what refusalBodyExchange read.
+type refusalBodyAnswer struct {
+	status, connection string
+	// early: the answer came before the rest of the body was sent;
+	// continued: a 100 Continue came first; kept: the connection then
+	// served the next request.
+	early, continued, kept bool
+}
+
+// refusalBodyExchange sends request on a new connection to base, waits
+// half a second for an answer, sends rest and the next request, and reads
+// the answer, if it has not come, and the next one.
+func refusalBodyExchange(t *testing.T, base, request, rest string) (a refusalBodyAnswer) {
+	t.Helper()
+	conn, br := keepAliveDial(t, base)
+	defer func() { _ = conn.Close() }()
+	method := strings.Fields(request)[0]
+	final := func() (*http.Response, error) {
+		for {
+			resp, err := http.ReadResponse(br, &http.Request{Method: method})
+			if err != nil || resp.StatusCode != http.StatusContinue {
+				return resp, err
+			}
+			a.continued = true
+		}
+	}
+	if _, err := io.WriteString(conn, request); err != nil {
+		t.Fatal(err)
+	}
+	_ = conn.SetReadDeadline(time.Now().Add(500 * time.Millisecond))
+	resp, err := final()
+	switch {
+	case err == nil:
+		a.early = true
+	case !errors.Is(err, os.ErrDeadlineExceeded):
+		t.Fatalf("%q: %v", keepAliveLine(request), err)
+	}
+	_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
+	if _, err := io.WriteString(conn, rest+keepAliveNext); err != nil && !a.early {
+		t.Fatalf("%q: sending the rest: %v", keepAliveLine(request), err)
+	}
+	if resp == nil {
+		if resp, err = final(); err != nil {
+			t.Fatalf("%q: no answer after the rest of the body: %v", keepAliveLine(request), err)
+		}
+	}
+	_, _ = io.Copy(io.Discard, resp.Body)
+	a.status = strconv.Itoa(resp.StatusCode)
+	a.connection = resp.Header.Get("Connection")
+	if resp.Close {
+		a.connection = "close"
+	}
+	next, err := http.ReadResponse(br, &http.Request{Method: http.MethodGet})
+	a.kept = err == nil && (next.StatusCode == http.StatusOK || next.StatusCode == http.StatusMovedPermanently)
+	return a
+}

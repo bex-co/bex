@@ -688,3 +688,86 @@ func TestCloudflaresOwnAnswersListTheirOrder(t *testing.T) {
 		}
 	}
 }
+
+// orderBody is a request body that records each read of it in events.
+type orderBody struct {
+	r      io.Reader
+	events *[]string
+}
+
+func (b *orderBody) Read(p []byte) (int, error) {
+	*b.events = append(*b.events, "read")
+	return b.r.Read(p)
+}
+
+func (b *orderBody) Close() error { return nil }
+
+// orderWriter records, in events, the answer's WriteHeader.
+type orderWriter struct {
+	*httptest.ResponseRecorder
+	events *[]string
+}
+
+func (w *orderWriter) WriteHeader(code int) {
+	*w.events = append(*w.events, "answer")
+	w.ResponseRecorder.WriteHeader(code)
+}
+
+// w8-routine/533: Render's edge answers error 1000, too many header fields
+// and a method it does not pass only once the request's body has arrived,
+// and PURGE's 400 at once, over HTTP/1.1 as over HTTP/1.0 (captured
+// 2026-12-27 from httpbin.onrender.com and wc3v.onrender.com). bex's
+// Traefik build sends an answer the edge marks at once, so the edge reads
+// the body itself before the answers that wait for it; over HTTP/2 none
+// is read, as before.
+func TestRefusalsThatWaitForTheBodyReadItFirst(t *testing.T) {
+	loop := http.Header{"Cdn-Loop": {"cloudflare; loops=16"}}
+	staticSite := []*Config{{HTTPSRedirect: true, StaticSite: true}, {StaticSite: true}}
+	for _, tc := range []struct {
+		name, method, target string
+		header               http.Header
+		route                []*Config
+		proto, code          int
+		reads                bool
+	}{
+		{"error 1000", http.MethodPost, "https://web.onbex.co/", loop, nil, 1, http.StatusForbidden, true},
+		{"257 fields", http.MethodPost, "https://web.onbex.co/", headerFields(256), nil, 1, http.StatusBadRequest, true},
+		{"FOO", "FOO", "https://web.onbex.co/", http.Header{}, nil, 1, http.StatusMethodNotAllowed, true},
+		{"256 fields to a static site", http.MethodPost, "https://site.onbex.co/", headerFields(255), staticSite, 1, http.StatusBadRequest, true},
+		{"PURGE", "PURGE", "https://web.onbex.co/", http.Header{}, nil, 1, http.StatusBadRequest, false},
+		{"PURGE with a loop", "PURGE", "https://web.onbex.co/", loop, nil, 1, http.StatusBadRequest, false},
+		{"TRACE", http.MethodTrace, "https://web.onbex.co/", http.Header{}, nil, 1, http.StatusMethodNotAllowed, false},
+		{"error 1000 over HTTP/2", http.MethodPost, "https://web.onbex.co/", loop, nil, 2, http.StatusForbidden, false},
+		{"FOO over HTTP/2", "FOO", "https://web.onbex.co/", http.Header{}, nil, 2, http.StatusMethodNotAllowed, false},
+	} {
+		label := tc.name + " over HTTP/" + strconv.Itoa(tc.proto)
+		var events []string
+		host := strings.TrimSuffix(strings.TrimPrefix(tc.target, "https://"), "/")
+		r := edgeRequest(tc.method, tc.target, host, tc.proto, tc.header)
+		r.Body = &orderBody{r: strings.NewReader("abc"), events: &events}
+		var next http.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			t.Errorf("%s reached the app", label)
+		})
+		for i := len(tc.route) - 1; i >= 0; i-- {
+			h, err := New(context.Background(), next, tc.route[i], "route")
+			if err != nil {
+				t.Fatal(err)
+			}
+			next = h
+		}
+		h, err := New(context.Background(), next, CreateConfig(), "client-ip-headers")
+		if err != nil {
+			t.Fatal(err)
+		}
+		w := &orderWriter{ResponseRecorder: httptest.NewRecorder(), events: &events}
+		h.ServeHTTP(w, r)
+		got := strings.Join(events, " ")
+		want := "answer"
+		if tc.reads {
+			want = "read read answer" // the body, then its end
+		}
+		if w.Code != tc.code || got != want {
+			t.Errorf("%s: %d after %q, want %d after %q", label, w.Code, got, tc.code, want)
+		}
+	}
+}

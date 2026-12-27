@@ -391,13 +391,16 @@ func edgeRefusal(w http.ResponseWriter, r *http.Request, ray string, looped bool
 		h[edgeOrderKey] = purgeOrder
 		refuse(w, http.StatusBadRequest, "text/html; charset=UTF-8", badRequestBody)
 	case looped:
+		readBody(r)
 		keepAlive(w, r)
 		refuse(w, http.StatusForbidden, "text/plain; charset=UTF-8", refusalBody)
 	case fields > maxHeaderFields:
+		readBody(r)
 		keepAlive(w, r)
 		tooManyFields(w, false)
 	case !passed:
 		// Cloudflare's cache answers it, so it reads DYNAMIC.
+		readBody(r)
 		keepAlive(w, r)
 		h.Set("Content-Length", "0")
 		h.Set("Cf-Cache-Status", "DYNAMIC")
@@ -437,10 +440,28 @@ var (
 // passes on with a length or no body (w8-routine/532). The server keeps it
 // only after an answer with a length or no body, writes the header where it
 // names any connection it keeps, and writes "close" in its place on one it
-// closes. HTTP/2 has no Connection header.
+// closes. Over HTTP/1.1 as over HTTP/1.0, it sends a marked answer at once,
+// never held for a body still on its way (readBody, w8-routine/533). HTTP/2
+// has no Connection header.
 func keepAlive(w http.ResponseWriter, r *http.Request) {
 	if r.ProtoMajor == 1 {
 		w.Header().Set("Connection", "keep-alive")
+	}
+}
+
+// readBody reads and discards an HTTP/1 request's body, up to maxHeldBody,
+// before an answer Render's edge gives only once the body has arrived:
+// error 1000, too many header fields and the 405 to a method Cloudflare
+// does not pass each came once the body had, and kept the connection,
+// where PURGE's 400 came at once and the connection then closed, unless
+// the whole body came with the request (captured 2026-12-27,
+// w8-routine/533). bex's Traefik build sends an answer keepAlive marks at
+// once, and ends the connection after it unless the body has been read; a
+// client that waits for "100 Continue" reads it as the body is read, as on
+// Render.
+func readBody(r *http.Request) {
+	if r.ProtoMajor == 1 && r.Body != nil {
+		_, _ = io.Copy(io.Discard, io.LimitReader(r.Body, maxHeldBody))
 	}
 }
 
@@ -514,6 +535,7 @@ func staticSiteFieldsRefused(w http.ResponseWriter, r *http.Request) bool {
 	}
 	delete(w.Header(), "Rndr-Id")
 	r.Header.Set(edgeRefusalHeader, "1")
+	readBody(r)
 	keepAlive(w, r)
 	tooManyFields(w, true)
 	return true
