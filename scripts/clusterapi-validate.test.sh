@@ -359,9 +359,11 @@ d="$(fixture tier-routed-to-small-pool)"
 yq -i '(.compute.tiers[] | select(.id == "pro-ultra") | .servingPool) = "xl"' "$d/tiers.yaml"
 assert "pro-ultra routed to the 32 GB pool" 1 "$d" "tier pro-ultra (8 CPU / 32Gi) no longer fits its serving pool bex-tenant-xl"
 
+# bex-tenant-0 is cx43 (8 vCPU / 16 GB) since w22/m1229, where pro-plus
+# (4 CPU / 8Gi) fits; pro-max's 16Gi still does not.
 d="$(fixture tier-unrouted)"
-yq -i 'del(.compute.tiers[] | select(.id == "pro-plus") | .servingPool)' "$d/tiers.yaml"
-assert "pro-plus left on bex-tenant-0" 1 "$d" "tier pro-plus (4 CPU / 8Gi) no longer fits the standard serving pool bex-tenant-0"
+yq -i 'del(.compute.tiers[] | select(.id == "pro-max") | .servingPool)' "$d/tiers.yaml"
+assert "pro-max left on bex-tenant-0" 1 "$d" "tier pro-max (4 CPU / 16Gi) no longer fits the standard serving pool bex-tenant-0"
 
 d="$(fixture tier-unknown-pool)"
 yq -i '(.compute.tiers[] | select(.id == "pro-max") | .servingPool) = "xxxl"' "$d/tiers.yaml"
