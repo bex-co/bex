@@ -52,7 +52,7 @@ spec:
         # higher one. fs.inotify.* is not a sysctl a pod may set through its
         # securityContext, so it takes a privileged container, as nfs is.
         - name: inotify-limit
-          image: ghcr.io/bex-co/bex-sfs-store@sha256:2eb80ca724fa7ee1de56b94f02dc139e018c5a896d1827a186f5cb7a1f975f22 # the nfs container's image, for its shell
+          image: ghcr.io/bex-co/bex-sfs-store@sha256:ca400d22fcb70ba4bee9e75a7ff8ff7335062a07660081d99a988efabc839876 # the nfs container's image, for its shell
           command:
             - /bin/sh
             - -c
@@ -76,7 +76,7 @@ spec:
         # and rpc_pipefs filesystems and loading the export need a privileged
         # container; the bex-sfs namespace admits it.
         - name: nfs
-          image: ghcr.io/bex-co/bex-sfs-store@sha256:2eb80ca724fa7ee1de56b94f02dc139e018c5a896d1827a186f5cb7a1f975f22 # sfs-store-image.yml run 48603621494 at 53537dadfb (w6/m888)
+          image: ghcr.io/bex-co/bex-sfs-store@sha256:ca400d22fcb70ba4bee9e75a7ff8ff7335062a07660081d99a988efabc839876 # sfs-store-image.yml run 52074189467 at ffc9f1f567
           ports:
             - name: nfs
               containerPort: 2049
