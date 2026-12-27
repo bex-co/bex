@@ -57,6 +57,13 @@ const (
 	maxHeldPerApp   = 64
 	// dialRetryInterval spaces connection attempts to a just-ready instance.
 	dialRetryInterval = 250 * time.Millisecond
+	// connectInterval spaces the connections an App's held requests open, so
+	// that a server which queues few connections keeps up (w34-routine/661).
+	// With maxHeldPerApp the last request waits 0.64 s more.
+	connectInterval = 10 * time.Millisecond
+	// targetFresh is how long after a wake its instance's address is used
+	// without reading it again.
+	targetFresh = time.Second
 	// proxyResponseHeaderTimeout is how long a woken App may take to start
 	// answering a proxied request: "Render web services allow HTTP responses to
 	// take up to 100 minutes", the same 6000s as Traefik's readTimeout on the
@@ -83,6 +90,7 @@ type holder struct {
 	perApp map[string]int
 	gates  map[string]*readyGate
 	waking map[string]time.Time
+	turns  map[string]*connectTurn
 	proxy  *httputil.ReverseProxy
 	// responseHeaderTimeout bounds a proxied exchange until the App's response
 	// headers arrive; tests shorten it.
@@ -96,11 +104,18 @@ type readyGate struct {
 	target *url.URL
 }
 
+// connectTurn lets one App's held requests connect to it one after the other.
+type connectTurn struct {
+	taken chan struct{} // holds one token while a request has the turn
+	users int           // requests that have the turn or wait for it
+}
+
 func newHolder(c client.Client) *holder {
 	h := &holder{
 		c: c, bound: holdBound, pollInterval: holdPollInterval,
 		total:  make(chan struct{}, maxHeldRequests),
 		perApp: map[string]int{}, gates: map[string]*readyGate{}, waking: map[string]time.Time{},
+		turns:                 map[string]*connectTurn{},
 		responseHeaderTimeout: proxyResponseHeaderTimeout,
 	}
 	h.ready = h.deploymentReady
@@ -164,6 +179,8 @@ type proxyTarget struct {
 	url      *url.URL
 	app      *appv1alpha1.App // nil for the shared static server
 	deadline time.Time
+	// connected, if set, is called once the dial has ended, either way.
+	connected func()
 }
 
 // forwardedHeaders are the forwarding headers the trusted ingress sets.
@@ -175,7 +192,9 @@ var forwardedHeaders = []string{
 // forwarding headers the trusted ingress set, reach the App unchanged. A
 // connection refused while the Service's endpoint propagates is retried until
 // the request's hold deadline; nothing has been sent by then, so a request with
-// a body is safe to retry.
+// a body is safe to retry. Every request has a connection of its own: an App may
+// close one it has answered on without saying so, and the next request sent on it
+// would be lost, or sent again by the transport.
 func (h *holder) newProxy() *httputil.ReverseProxy {
 	dialer := &net.Dialer{Timeout: 5 * time.Second}
 	return &httputil.ReverseProxy{
@@ -191,6 +210,9 @@ func (h *holder) newProxy() *httputil.ReverseProxy {
 		Transport: &http.Transport{
 			DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
 				target := ctx.Value(targetKey{}).(proxyTarget)
+				if target.connected != nil {
+					defer target.connected()
+				}
 				for {
 					conn, err := dialer.DialContext(ctx, network, addr)
 					if err == nil {
@@ -216,8 +238,7 @@ func (h *holder) newProxy() *httputil.ReverseProxy {
 					}
 				}
 			},
-			MaxIdleConns:          64,
-			IdleConnTimeout:       30 * time.Second,
+			MaxIdleConnsPerHost:   -1,
 			TLSHandshakeTimeout:   5 * time.Second,
 			ResponseHeaderTimeout: h.responseHeaderTimeout,
 		},
@@ -329,6 +350,45 @@ func (h *holder) poll(app *appv1alpha1.App, key string, g *readyGate) {
 	close(g.done)
 }
 
+// takeTurn waits until r may connect to its App, in order of arrival, and
+// returns the function that passes the turn on, or nil when ctx ends first.
+//
+// Held requests that all connect at once overflow the listen queue of a server
+// that keeps it short (5 in Python's http.server). Linux then answers with SYN
+// cookies: a connection opens, and is reset once its request is sent. The App
+// never saw that request, but it cannot be told from one the App was handling,
+// so it cannot be sent again. Opened one at a time, a connection that finds the
+// queue full stays unopened until the App has caught up, and nothing is lost.
+func (h *holder) takeTurn(ctx context.Context, key string) (pass func()) {
+	h.mu.Lock()
+	t := h.turns[key]
+	if t == nil {
+		t = &connectTurn{taken: make(chan struct{}, 1)}
+		h.turns[key] = t
+	}
+	t.users++
+	h.mu.Unlock()
+	leave := func() {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		if t.users--; t.users == 0 {
+			delete(h.turns, key)
+		}
+	}
+	select {
+	case t.taken <- struct{}{}:
+		return sync.OnceFunc(func() {
+			time.AfterFunc(connectInterval, func() {
+				<-t.taken
+				leave()
+			})
+		})
+	case <-ctx.Done():
+		leave()
+		return nil
+	}
+}
+
 // serve holds r until app is ready and proxies it, answering a gateway timeout
 // at the bound. It reports false, having written nothing, when the request was
 // shed by the held-request limits, so the caller gives the immediate answer.
@@ -337,9 +397,10 @@ func (h *holder) serve(w http.ResponseWriter, r *http.Request, app *appv1alpha1.
 	if !ok {
 		return false
 	}
-	// The slot covers the wait for the wake, not the exchange that follows: an
-	// App that accepts a request and never answers, or a long upgrade or stream,
-	// must not keep a slot that other Apps' cold starts need (w21/m394 t012).
+	// The slot covers the wait for the wake, not the connection and exchange that
+	// follow: an App that accepts nothing, or accepts a request and never answers,
+	// or a long upgrade or stream, must not keep a slot that other Apps' cold
+	// starts need (w21/m394 t012).
 	release = sync.OnceFunc(release)
 	defer release()
 	// The held request outlives the server's header/body/write deadlines.
@@ -351,14 +412,24 @@ func (h *holder) serve(w http.ResponseWriter, r *http.Request, app *appv1alpha1.
 	waitCtx, cancel := context.WithTimeout(r.Context(), h.bound)
 	defer cancel()
 	target := h.wait(waitCtx, app, key)
-	if target == nil {
-		if r.Context().Err() == nil {
-			writeWakeTimeout(w, r)
+	if target != nil {
+		release()
+		woke := time.Now()
+		if pass := h.takeTurn(waitCtx, key); pass != nil {
+			defer pass()
+			// The instance may have been replaced while the request waited.
+			if time.Since(woke) > targetFresh {
+				target = h.wait(waitCtx, app, key)
+			}
+			if target != nil {
+				h.proxyTo(w, r, proxyTarget{url: target, app: app, deadline: start.Add(h.bound), connected: pass})
+				return true
+			}
 		}
-		return true
 	}
-	release()
-	h.proxyTo(w, r, proxyTarget{url: target, app: app, deadline: start.Add(h.bound)})
+	if r.Context().Err() == nil {
+		writeWakeTimeout(w, r)
+	}
 	return true
 }
 
