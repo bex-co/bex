@@ -58,11 +58,12 @@ const SIGNED_OUT: KnownSession = { session: null, aal2Required: false };
 const SESSION_COOKIE = /(?:^|;)\s*ory_kratos_session=/;
 
 /**
- * How long `whoami` may take. Node's fetch waits 300 s on its own, and the
+ * How long `whoami` may take, and on the server any call about a person's
+ * sessions (`kratos-sessions.ts`). Node's fetch waits 300 s on its own, and the
  * pods' liveness probe allows a page 5 s. A browser gets longer, since its own
  * network may be the slow part.
  */
-const SERVER_DEADLINE_MS = 2_500;
+export const SERVER_DEADLINE_MS = 2_500;
 const BROWSER_DEADLINE_MS = 10_000;
 
 /**

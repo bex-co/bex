@@ -32,7 +32,6 @@ import { describe, expect, it } from "vitest";
 const SRC_DIR = join(import.meta.dirname, "../../..");
 
 const READ = "a read, not a refusable edit";
-const KRATOS = "a Kratos call through /api/sessions, not a bex-api request";
 const DEDICATED = "dedicated copy for a refusal this branch already matched";
 const STRIPE =
   "the redacted reason is an operator-side Stripe gap the user cannot fix; logged";
@@ -71,10 +70,6 @@ const ALLOWED: Record<string, string> = {
     SHARED_MESSAGE,
   "features/webhooks/hooks/use-update-webhook.ts: toast.error(message)":
     SHARED_MESSAGE,
-  'features/sessions/hooks/use-active-sessions.ts: toast.error(t("activeSessions.revokeError"))':
-    KRATOS,
-  'features/sessions/hooks/use-active-sessions.ts: toast.error(t("activeSessions.signOutOthersError"))':
-    KRATOS,
   'features/usage/hooks/use-billing-onboarding.ts: toast.error(t("usage.billingCheckoutError"))':
     STRIPE,
   'features/usage/hooks/use-billing-onboarding.ts: toast.error(t("usage.billingPortalError"))':

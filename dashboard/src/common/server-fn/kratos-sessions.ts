@@ -1,8 +1,9 @@
-import type { Session } from "@ory/client-fetch";
+import { ResponseError, type Session } from "@ory/client-fetch";
 import { createFrontendApi } from "@/common/lib/ory/frontend";
 import {
   emailUnverified,
   fetchSession,
+  SERVER_DEADLINE_MS,
   sessionUnavailable,
 } from "@/common/server-fn/session";
 import { emailVerificationRequired } from "@/features/onboarding/lib/email-verification";
@@ -50,6 +51,9 @@ function toView(session: Session, currentId: string | undefined): SessionView {
   };
 }
 
+/** One call's limit, its answer's body included. */
+const limited = () => ({ signal: AbortSignal.timeout(SERVER_DEADLINE_MS) });
+
 /** The current session first, then every other session Kratos still recognizes. */
 export async function listSessions(request: Request): Promise<Response> {
   const cookie = request.headers.get("cookie");
@@ -62,7 +66,10 @@ export async function listSessions(request: Request): Promise<Response> {
   if (emailVerificationRequired(current)) return emailUnverified();
 
   try {
-    const others = await createFrontendApi(cookie).listMySessions();
+    const others = await createFrontendApi(cookie).listMySessions(
+      {},
+      limited(),
+    );
     return Response.json([
       toView(current, current.id),
       ...others.map((s) => toView(s, current.id)),
@@ -75,7 +82,9 @@ export async function listSessions(request: Request): Promise<Response> {
 /**
  * `{ action: "sign-out-others" }` invalidates every session but this one;
  * `{ action: "revoke", id }` invalidates one specific other session (Kratos
- * itself refuses to let the current session revoke itself this way).
+ * itself refuses to let the current session revoke itself this way). What
+ * Kratos refuses is answered 502, and what it neither refused nor confirmed in
+ * time 504, as `revokeConnectedAgent` does: it may have gone through.
  */
 export async function revokeSession(request: Request): Promise<Response> {
   const url = new URL(request.url);
@@ -103,15 +112,17 @@ export async function revokeSession(request: Request): Promise<Response> {
   const frontend = createFrontendApi(cookie);
   try {
     if (body.action === "sign-out-others") {
-      const result = await frontend.disableMyOtherSessions();
+      const result = await frontend.disableMyOtherSessions({}, limited());
       return Response.json(result);
     }
     if (body.action === "revoke" && body.id) {
-      await frontend.disableMySession({ id: body.id });
+      await frontend.disableMySession({ id: body.id }, limited());
       return new Response(null, { status: 204 });
     }
     return new Response("malformed request", { status: 400 });
-  } catch {
-    return new Response("revoke failed", { status: 502 });
+  } catch (err) {
+    return err instanceof ResponseError && err.response.status < 500
+      ? new Response("revoke failed", { status: 502 })
+      : new Response("revoke not confirmed", { status: 504 });
   }
 }

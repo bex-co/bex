@@ -1,7 +1,7 @@
 import { useCallback, useState } from "react";
 import { toast } from "sonner";
 import { useTranslations } from "@/common/hooks/use-translations";
-import { outcomeUnknownMessage } from "@/common/lib/graphql-error";
+import { postRevoke, revokeFailure } from "@/common/lib/post-revoke";
 import { useFetchedList } from "@/common/hooks/use-fetched-list";
 import type {
   ConnectedAgentView,
@@ -22,25 +22,8 @@ export interface UseConnectedAgentsResult {
   refetch: () => void;
 }
 
-/** A revoke that was neither refused nor confirmed: it may have gone through. */
-class RevokeUnconfirmedError extends Error {}
-
-/** What a failed revoke's toast says: `refused`, unless nobody knows. */
-function revokeFailure(err: unknown, refused: string): string {
-  return err instanceof RevokeUnconfirmedError
-    ? outcomeUnknownMessage()
-    : refused;
-}
-
-async function postRevoke(body: RevokeRequest) {
-  const res = await fetch("/api/connected-agents", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify(body),
-  });
-  if (res.status === 504) throw new RevokeUnconfirmedError();
-  if (!res.ok) throw new Error("revoke failed");
-}
+const postAgentRevoke = (body: RevokeRequest) =>
+  postRevoke("/api/connected-agents", body);
 
 /**
  * Reads `/api/connected-agents` — the dashboard SSR endpoint over Hydra's admin
@@ -69,7 +52,7 @@ export function useConnectedAgents(): UseConnectedAgentsResult {
     async (clientId: string, clientName: string) => {
       setRevoking(clientId);
       try {
-        await postRevoke({ clientId });
+        await postAgentRevoke({ clientId });
         setAgents((prev) => prev.filter((a) => a.clientId !== clientId));
         toast.success(t("connectedAgents.revokeSuccess", { name: clientName }));
         return true;
@@ -92,7 +75,7 @@ export function useConnectedAgents(): UseConnectedAgentsResult {
   const disconnectAll = useCallback(async () => {
     setDisconnectingAll(true);
     try {
-      await postRevoke({ allClients: true });
+      await postAgentRevoke({ allClients: true });
       toast.success(t("connectedAgents.disconnectAllSuccess"));
     } catch (err) {
       toast.error(revokeFailure(err, t("connectedAgents.disconnectAllError")));

@@ -23,6 +23,13 @@ import { safeHttpHref } from "@/common/lib/external-url";
 // omitted on a chunked/HTTP-2 body.
 const AGENTS_BODY_MAX = 1 << 14; // 16 KiB
 
+/**
+ * How long bex-api may take for a revoke. It gives itself up to 23 s: 3 to list
+ * the grants, 10 for Hydra's delete and 10 to record it (`oauthgrant`'s
+ * access.go). A shorter limit here would call a revoke that worked unconfirmed.
+ */
+const REVOKE_DEADLINE_MS = 30_000;
+
 // Settings → Security & Compliance "Connected agents" card (docs/ADR012-auth.md
 // §7, w4/m18): everything that can currently act as the signed-in human via a
 // Hydra-issued OAuth2 access token — the flip side of `hydra-consent.ts`'s
@@ -180,7 +187,11 @@ export async function revokeConnectedAgent(
         ),
       },
       body: JSON.stringify(asked),
+      signal: AbortSignal.timeout(REVOKE_DEADLINE_MS),
     });
+    // Release the connection: an unread undici body pins the socket until GC.
+    // The status has already said what happened, so a failure here says nothing.
+    await answer.body?.cancel().catch(() => undefined);
     // 200 is the one answer that says access has ended; an older bex-api, during
     // a deploy, answers 204.
     if (answer.status === 200) return new Response(null, { status: 204 });

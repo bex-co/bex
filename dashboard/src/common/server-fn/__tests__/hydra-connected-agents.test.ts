@@ -1,4 +1,12 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import {
+  describe,
+  it,
+  expect,
+  vi,
+  beforeEach,
+  afterEach,
+  onTestFinished,
+} from "vitest";
 import {
   listConnectedAgents,
   revokeConnectedAgent,
@@ -370,6 +378,45 @@ describe("revokeConnectedAgent", () => {
       expect(writes(calls)).toEqual([body]);
     }
   });
+
+  it("answers 504 when bex-api never does, and asks once", async () => {
+    const calls = mockUpstreams({});
+    withholdAnswers("/v1/oauth/revocations");
+    const res = await revokeConnectedAgent(postReq({ allClients: true }));
+    expect(res.status).toBe(504);
+    expect(writes(calls)).toEqual([{ allClients: true }]);
+  });
+
+  it("gives bex-api longer than the 23 s it may take", async () => {
+    mockUpstreams({});
+    const deadline = vi.spyOn(AbortSignal, "timeout");
+    onTestFinished(() => deadline.mockRestore());
+    await revokeConnectedAgent(postReq({ allClients: true }));
+    expect(deadline.mock.lastCall![0]).toBeGreaterThan(23_000);
+  });
+
+  it.each([
+    [200, 204],
+    [400, 502],
+    [503, 504],
+  ])(
+    "gives back the connection of a %i, which stays %i if that fails",
+    async (revokeStatus, status) => {
+      mockUpstreams({});
+      const upstream = globalThis.fetch;
+      const cancel = vi.fn().mockRejectedValue(new Error("connection reset"));
+      vi.stubGlobal("fetch", async (url: string, init?: RequestInit) =>
+        url.includes("/v1/oauth/revocations")
+          ? new Response(new ReadableStream({ cancel }), {
+              status: revokeStatus,
+            })
+          : upstream(url, init),
+      );
+      const res = await revokeConnectedAgent(postReq({ allClients: true }));
+      expect(res.status).toBe(status);
+      expect(cancel).toHaveBeenCalledOnce();
+    },
+  );
 
   it.each([
     ["a cross-site request", 403, { origin: "https://evil.example" }, {}],

@@ -2,6 +2,7 @@ import { useCallback, useState } from "react";
 import { toast } from "sonner";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { useFetchedList } from "@/common/hooks/use-fetched-list";
+import { postRevoke, revokeFailure } from "@/common/lib/post-revoke";
 import type { SessionView } from "@/features/sessions/types";
 
 export interface UseActiveSessionsResult {
@@ -24,7 +25,8 @@ export interface UseActiveSessionsResult {
  * management is Kratos-owned, not a bex-api concern. A successful revoke or
  * sign-out-others updates the list via `setData` immediately — the optimistic
  * filter already matches server truth, since Kratos has just invalidated
- * exactly those sessions.
+ * exactly those sessions. After a failed one the list is read again, since it
+ * may have ended the sessions all the same.
  */
 export function useActiveSessions(): UseActiveSessionsResult {
   const { t } = useTranslations();
@@ -42,44 +44,36 @@ export function useActiveSessions(): UseActiveSessionsResult {
     async (id: string) => {
       setRevoking(id);
       try {
-        const res = await fetch("/api/sessions", {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ action: "revoke", id }),
-        });
-        if (!res.ok) throw new Error("revoke failed");
+        await postRevoke("/api/sessions", { action: "revoke", id });
         setSessions((prev) => prev.filter((s) => s.id !== id));
         toast.success(t("activeSessions.revokeSuccess"));
         return true;
-      } catch {
-        toast.error(t("activeSessions.revokeError"));
+      } catch (err) {
+        toast.error(revokeFailure(err, t("activeSessions.revokeError")));
+        refetch();
         return false;
       } finally {
         setRevoking(null);
       }
     },
-    [setSessions, t],
+    [refetch, setSessions, t],
   );
 
   const signOutOthers = useCallback(async () => {
     setSigningOutOthers(true);
     try {
-      const res = await fetch("/api/sessions", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ action: "sign-out-others" }),
-      });
-      if (!res.ok) throw new Error("sign-out-others failed");
+      await postRevoke("/api/sessions", { action: "sign-out-others" });
       setSessions((prev) => prev.filter((s) => s.current));
       toast.success(t("activeSessions.signOutOthersSuccess"));
       return true;
-    } catch {
-      toast.error(t("activeSessions.signOutOthersError"));
+    } catch (err) {
+      toast.error(revokeFailure(err, t("activeSessions.signOutOthersError")));
+      refetch();
       return false;
     } finally {
       setSigningOutOthers(false);
     }
-  }, [setSessions, t]);
+  }, [refetch, setSessions, t]);
 
   return {
     sessions,

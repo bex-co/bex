@@ -3,6 +3,7 @@ import {
   listSessions,
   revokeSession,
 } from "@/common/server-fn/kratos-sessions";
+import { withholdAnswers } from "@/test/withhold-answers";
 
 const DASHBOARD = "https://dashboard.bex.co";
 const CURRENT_ID = "session-current";
@@ -31,8 +32,8 @@ function mockUpstreams(opts: {
   whoamiBody?: unknown;
   otherSessions?: unknown[];
   listOk?: boolean;
-  disableOneOk?: boolean;
-  disableOthersOk?: boolean;
+  /** What Kratos answers either revoke, instead of having done it. */
+  disableStatus?: number;
 }) {
   const calls: { url: string; init?: RequestInit }[] = [];
   vi.stubGlobal(
@@ -56,18 +57,28 @@ function mockUpstreams(opts: {
       }
       if (url.endsWith("/sessions") && method === "DELETE") {
         return new Response(JSON.stringify({ count: 3 }), {
-          status: opts.disableOthersOk === false ? 500 : 200,
+          status: opts.disableStatus ?? 200,
         });
       }
       if (/\/sessions\/[^/]+$/.test(url) && method === "DELETE") {
         return new Response(null, {
-          status: opts.disableOneOk === false ? 500 : 204,
+          status: opts.disableStatus ?? 204,
         });
       }
       return new Response("{}", { status: 404 });
     }),
   );
   return calls;
+}
+
+/** Kratos says who is signed in, and answers nothing after that. */
+function withholdAllButWhoami() {
+  const upstream = globalThis.fetch;
+  withholdAnswers("/sessions");
+  const silent = globalThis.fetch;
+  vi.stubGlobal("fetch", (url: string, init?: RequestInit) =>
+    (url.includes("/sessions/whoami") ? upstream : silent)(url, init),
+  );
 }
 
 const req = (cookie: string | null = "ory_kratos_session=live") =>
@@ -133,6 +144,12 @@ describe("listSessions", () => {
     mockUpstreams({ listOk: false });
     const res = await listSessions(req());
     expect(res.status).toBe(502);
+  });
+
+  it("502s when the list never comes", async () => {
+    mockUpstreams({});
+    withholdAllButWhoami();
+    expect((await listSessions(req())).status).toBe(502);
   });
 });
 
@@ -233,6 +250,27 @@ describe("revokeSession", () => {
         (c) => c.url.endsWith("/sessions") && c.init?.method === "DELETE",
       ),
     ).toBe(true);
+  });
+
+  // 504: the sessions may have ended all the same.
+  describe.each([
+    [{ action: "revoke", id: "session-other" }],
+    [{ action: "sign-out-others" }],
+  ])("%j", (body) => {
+    it.each([
+      ["refuses it", 403, 502],
+      ["could not finish it", 500, 504],
+    ])("when Kratos %s (%i) answers %i", async (_, disableStatus, status) => {
+      mockUpstreams({ disableStatus });
+      expect((await revokeSession(postReq(body))).status).toBe(status);
+    });
+
+    it("answers 504 when Kratos never does, and asks once", async () => {
+      const calls = mockUpstreams({});
+      withholdAllButWhoami();
+      expect((await revokeSession(postReq(body))).status).toBe(504);
+      expect(calls.filter((c) => c.init?.method === "DELETE")).toHaveLength(1);
+    });
   });
 
   it("400s on a malformed action", async () => {

@@ -1,7 +1,13 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { renderHook, waitFor, act } from "@testing-library/react";
-import { useActiveSessions } from "@/features/sessions/hooks/use-active-sessions";
+import {
+  useActiveSessions,
+  type UseActiveSessionsResult,
+} from "@/features/sessions/hooks/use-active-sessions";
 import type { SessionView } from "@/features/sessions/types";
+
+const toasts = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
+vi.mock("sonner", () => ({ toast: toasts }));
 
 const CURRENT: SessionView = {
   id: "session-current",
@@ -25,6 +31,8 @@ function stubFetch(impl: (url: string, init?: RequestInit) => Response) {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  toasts.success.mockReset();
+  toasts.error.mockReset();
 });
 
 describe("useActiveSessions", () => {
@@ -90,5 +98,52 @@ describe("useActiveSessions", () => {
     expect(JSON.parse(post!.init!.body as string)).toEqual({
       action: "sign-out-others",
     });
+  });
+
+  const UNKNOWN =
+    "No answer came back in time. This may still have gone through, so refresh the page to check before you try again.";
+
+  describe.each([
+    [
+      "revoke",
+      (hook: UseActiveSessionsResult) => hook.revoke(OTHER.id),
+      "Couldn't sign out that session",
+    ],
+    [
+      "signOutOthers",
+      (hook: UseActiveSessionsResult) => hook.signOutOthers(),
+      "Couldn't sign out other sessions",
+    ],
+  ])("a failed %s", (_, end, refused) => {
+    it.each([
+      ["was refused", 502, refused, [CURRENT, OTHER]],
+      ["may have gone through, and did", 504, UNKNOWN, [CURRENT]],
+      ["may have gone through, and did not", 504, UNKNOWN, [CURRENT, OTHER]],
+    ])(
+      "that %s is sent once, says so and reads the list again",
+      async (_case, status, says, after) => {
+        let posts = 0;
+        stubFetch((_url, init) => {
+          if (init?.method === "POST") {
+            posts += 1;
+            return new Response("", { status });
+          }
+          return Response.json(posts ? after : [CURRENT, OTHER]);
+        });
+        const { result } = renderHook(() => useActiveSessions());
+        await waitFor(() => expect(result.current.loading).toBe(false));
+
+        let ok = true;
+        await act(async () => {
+          ok = await end(result.current);
+        });
+        await waitFor(() => expect(result.current.loading).toBe(false));
+        expect(ok).toBe(false);
+        expect(posts).toBe(1);
+        expect(result.current.sessions).toEqual(after);
+        expect(toasts.error).toHaveBeenCalledExactlyOnceWith(says);
+        expect(toasts.success).not.toHaveBeenCalled();
+      },
+    );
   });
 });

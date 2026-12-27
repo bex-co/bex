@@ -32,6 +32,8 @@ const ALLOWED: Record<string, string> = {
     "how long a page that Back returned keeps asking a failing session check, every 2 s, before it loads afresh; not an interval",
   "common/lib/markdown-budget.ts: 30_000":
     "the most HTML nodes and reopened tags a transcript chunk may hold; counts, not times",
+  "common/server-fn/hydra-connected-agents.ts: 30_000":
+    "how long the dashboard's server waits for bex-api to answer one revoke, inside the cluster; a limit, not an interval",
   "test/theme-tokens.ts: 0031308":
     "the sRGB transfer function's threshold (0.0031308), not a time",
 };
