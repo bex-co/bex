@@ -1,6 +1,6 @@
 # w22 · m1225 — A Blueprint reader of a private service's address starts on the port that service listens on, as on Render: `open-notebook-render` goes live
 
-**Worker:** worker22 **Goal:** a service that reads a private service's `hostport` or `port` through `fromService` runs its first deploy against the port that service was detected on, so Render's own `open-notebook-render` template (and `librechat-render` and `open-archiver`, which read Meilisearch's 7700 and Tika's 9998 the same way) goes live on bex with one deploy per service. **Status:** blocked (t001, t002, t003 done in `8fa10be4e1`, t006 and t007 done; t004 proved the fix on production but its rerun found no node with room for the Standard instance; t005 walked all but the Events page)
+**Worker:** worker22 **Goal:** a service that reads a private service's `hostport` or `port` through `fromService` runs its first deploy against the port that service was detected on, so Render's own `open-notebook-render` template (and `librechat-render` and `open-archiver`, which read Meilisearch's 7700 and Tika's 9998 the same way) goes live on bex with one deploy per service. **Status:** todo (t001, t002, t003 done in `8fa10be4e1`, t006 and t007 done; t004 proved the fix on production and reruns now that tenant nodes have room; t005 walked all but the Events page)
 
 ## Tasks (in order)
 
@@ -22,12 +22,12 @@ Total: **8 tasks, ~6h55m**.
 1. In one Blueprint sync, a service whose env reads a new private service's `hostport` or `port`, where that service's image listens on a port other than 10000 and sets no `PORT`, runs its first release with the detected port. Its env view shows `<slug>:<detected port>`, and its deploy history has one deploy for the sync: no superseded first deploy and no `config_change` behind it. This holds for a source-built reader (held in `prepareSourceBuildEnv`) and a prebuilt-image reader (held in `deployServiceGate`). A test of each fails on today's code (t001).
 2. A deploy that waits behind a release in flight runs its own rollout once that release fails, and ends on its own result, under the default overlap policy. A test fails on today's code (t002).
 3. `scripts/ops/render-examples-live.sh` reads its deploys and deletes what it created on a run that lasts longer than the 15-minute bearer it starts with. An answer of 401 is never reported as `no deploy yet` (t003).
-4. On production, `open-notebook-render` ends `live` with every check passing and `cleanup: ok`. `open-notebook` reads `SURREAL_ADDRESS=<slug>:8000` from its first deploy, each service has one deploy, and the app logs no `Connect call failed` line. [render-examples-live.md](../../../../docs/render-artifacts/render-examples-live.md) has its row, and #500 is closed (t004).
-5. [ADR049](../../../../docs/ADR049-render-yaml-parity.md) § `fromService` port references (First provisioning in bex) and [ADR089](../../../../docs/ADR089-render-container-compatibility.md) § Port slice decisions item 4 describe the behavior shipped and cite the Render evidence below.
+4. On production, `open-notebook-render` ends `live` with every check passing and `cleanup: ok`. `open-notebook` reads `SURREAL_ADDRESS=<slug>:8000` from its first deploy, each service has one deploy, and the app logs no `Connect call failed` line. [render-examples-live.md](../../../docs/render-artifacts/render-examples-live.md) has its row, and #500 is closed (t004).
+5. [ADR049](../../../docs/ADR049-render-yaml-parity.md) § `fromService` port references (First provisioning in bex) and [ADR089](../../../docs/ADR089-render-container-compatibility.md) § Port slice decisions item 4 describe the behavior shipped and cite the Render evidence below.
 
 ## What happened on production (2026-12-26, pin `bcce2314e232`, `bex-canary`)
 
-From [w22/138](../../done/138.md) and the platform logs (Loki, `bex-system` and the workspace's namespace, read 2026-12-26T03:05Z):
+From [w22/138](../done/138.md) and the platform logs (Loki, `bex-system` and the workspace's namespace, read 2026-12-26T03:05Z):
 
 - **00:21:58Z:** the sync created `surrealdb` (a private service, `FROM surrealdb/surrealdb:v2.7.0`, no `PORT`) and `open-notebook` (a web service with a disk, built from its Dockerfile). `SURREAL_ADDRESS` (`fromService` `hostport`) was seeded with `<slug>:10000`, Render's default for a target whose port is not known yet (w6/188).
 - **00:21:59Z to 00:23:26Z:** `open-notebook`'s first release waited for `surrealdb` to go live (w6/189's `wait-for-services`). No build pod ran.
@@ -40,7 +40,7 @@ From [w22/138](../../done/138.md) and the platform logs (Loki, `bex-system` and 
 
 ## Triage findings (2026-12-26, `/loopx w22`, `main` at `472acd4c14`)
 
-**What Render's reader gets.** Render gives the reader the port it detected on the private service, not 10000. No Render account is available ([w10/002](../../../w10/blocked/002.md)), so this rests on Render's docs and on templates Render published and deployed:
+**What Render's reader gets.** Render gives the reader the port it detected on the private service, not 10000. No Render account is available ([w10/002](../../w10/blocked/002.md)), so this rests on Render's docs and on templates Render published and deployed:
 
 - Render's [private network](https://render.com/docs/private-network) page, read 2026-12-26: a private service's internal address in the Connect menu is the detected port ("The private service above has the internal address `elasticsearch-2j3e:9200`").
 - `render-examples/firecrawl`'s `render.yaml` (2026-05-20) hardcodes RabbitMQ's port in its wrapper "because Render's pserv port detection picks 15672 (mgmt UI) on the rabbitmq image, which would make the api speak AMQP to the HTTP port". So a `fromService` port or `hostport` follows Render's detection.
@@ -63,8 +63,8 @@ So the note's second branch applies: the reader's deploy uses the detected port.
 
 ## Source + Goal linkage
 
-- **Source:** promoted from [w22/138](../../done/138.md) on 2026-12-26. That note was filed in `a248ee8224` from the dispatched Render-examples run [51869205884](https://github.com/bex-co/bex/actions/runs/51869205884), the second weekly failure of this template (#500).
-- **Goal linkage:** Render parity first ([ADR008](../../../../docs/ADR008-vision.md#render-parity-first)). A Render Blueprint deploys on bex unchanged, and its services reach each other at the addresses Render would give them ([ADR049](../../../../docs/ADR049-render-yaml-parity.md)).
+- **Source:** promoted from [w22/138](../done/138.md) on 2026-12-26. That note was filed in `a248ee8224` from the dispatched Render-examples run [51869205884](https://github.com/bex-co/bex/actions/runs/51869205884), the second weekly failure of this template (#500).
+- **Goal linkage:** Render parity first ([ADR008](../../../docs/ADR008-vision.md#render-parity-first)). A Render Blueprint deploys on bex unchanged, and its services reach each other at the addresses Render would give them ([ADR049](../../../docs/ADR049-render-yaml-parity.md)).
 - **Expected outcome:** a customer who deploys `open-notebook-render`, `librechat-render`, `open-archiver` or any Blueprint that reads a private service's detected port gets a reader that starts on that port and goes live with its first deploy. A deploy queued behind a failed one still runs. The weekly Render-examples run stops failing on this template.
 - **Why now:** the weekly run has failed this template twice and stays red until it passes. Every such Blueprint costs its customer a 15-minute failed first deploy today, and with t002's defect the corrected address never runs at all.
 - **Render parity included:** the env view, the deploy history and the deploy log of the reader change on REST, GraphQL, MCP and the dashboard (t005).
@@ -79,7 +79,13 @@ So the note's second branch applies: the reader's deploy uses the detected port.
 ## Parked again (2026-12-26)
 
 - **Definition of done points 1, 2, 3 and 5 hold.** Point 4's bex side held on production: in run [51930481975](https://github.com/bex-co/bex/actions/runs/51930481975) (pin `6be27bb9d852`) `open-notebook` read `SURREAL_ADDRESS=<slug>:8000` from its one deploy, migrated SurrealDB and went live, with one deploy per service and no `Connect call failed` line ([t004](t004.md)). That run failed only at `check`, on the template's `307` from `/`, which `dd354cb7cd` fixed with a row of its own.
-- **What is left:** a run that ends `live` with every check passing, and #500 closed. The rerun [51932380134](https://github.com/bex-co/bex/actions/runs/51932380134) found no `bex-tenant-0` node with 1 CPU and 2 GiB free for `open-notebook`'s Standard instance for 15 minutes, and failed at `deploy` with "no node currently has room". That is production's serving capacity, [w6/143](../../../w6/blocked/143.md), whose spend decision is the user's.
+- **What is left:** a run that ends `live` with every check passing, and #500 closed. The rerun [51932380134](https://github.com/bex-co/bex/actions/runs/51932380134) found no `bex-tenant-0` node with 1 CPU and 2 GiB free for `open-notebook`'s Standard instance for 15 minutes, and failed at `deploy` with "no node currently has room". That is production's serving capacity, [w6/143](../../w6/blocked/143.md), whose spend decision is the user's.
 - **Gate:** `date gate: 2026-12-27T06:00Z`. Then the next worker checks that a `bex-tenant-0` node has 1 CPU and 2 GiB free (`kubectl describe node`), dispatches `render-examples-live.yml` with `templates=open-notebook-render`, walks the reader's dashboard Events page for w22/m1225/t005, and closes out with w22/m1225/t008. If no node has room, it parks again on w6/143.
 - **Spent:** two runs, about $0.016 at bex's list price ([t004](t004.md)).
 
+## Unblocked (2026-12-27)
+
+- **Affected:** w22/m1225/t004, w22/m1225/t005 and w22/m1225/t008.
+- **Source:** verified evidence. The `date gate: 2026-12-27T06:00Z` passed (read 06:01Z). Production's pin `3d61c8dcb608` (`432de1a939`) carries `8fa10be4e1`. On 2026-12-27 the user added two untainted general tenant pools beside `bex-tenant-0`, `bex-tenant-0-cx43` (2 × cx43) and `bex-tenant-0-extra` (2 × cx33), declared in `infra/clusterapi/overlays/hetzner-caph/cluster.yaml` (`ebe60c6c9a`). At 06:05Z `kubectl describe nodes` showed each `bex-tenant-0-cx43` node with 8 CPU and 15 GiB allocatable and 187m CPU and 340 MiB requested, one `bex-tenant-0-extra` node with 4 CPU and 7.5 GiB allocatable and the same 187m and 340 MiB requested, the same labels as the `bex-tenant-0` nodes and no taint, and no Pending pod in the cluster. So a Standard instance (1 CPU, 2 GiB) has room, and [w6/143](../../w6/blocked/143.md) no longer gates this run.
+- **Remaining gates:** none.
+- **Next:** w22/m1225/t004 dispatches `render-examples-live.yml` with `templates=open-notebook-render`, w22/m1225/t005 walks the reader's dashboard Events page on that run, and w22/m1225/t008 closes out.
