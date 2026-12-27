@@ -1,0 +1,167 @@
+# Prometheus's closed blocks → S3-compatible object storage, every 2 hours
+# (w7/m1096, docs/ADR031-platform-data-backup.md).
+#
+# Why: Render keeps 7, 14 or 30 days of service metrics by plan, and bex serves
+# the same windows from one Prometheus whose history lives only on its volume.
+# The 2026-12-18 rebuild started it empty and every chart restarted that
+# morning. With this, a rebuild or a lost volume costs at most the head and one
+# interval, about 4 hours. Restore: scripts/ops/restore-prometheus.sh.
+#
+# Wiring:
+#  - Runs on the node that holds prometheus-server (required pod affinity) and
+#    mounts its ReadWriteOnce claim read-only beside the running server, which
+#    a second pod on the same node may do (shown on production hcloud-volumes
+#    in w7/m1096/t001). Not the snapshot API: --web.enable-admin-api would also
+#    give delete_series to every pod that reaches :9090, and closed blocks are
+#    immutable, so they can be copied without it.
+#  - No fsGroup: kubelet would change the ownership of the server's files.
+#    Prometheus writes them world-readable, so uid 65534 reads them as they are,
+#    and only the pack step mounts them, read-only.
+#  - blocks.py decides what to upload and what to delete, and packs the blocks
+#    it uploads into the EmptyDir. The encrypt step age-encrypts them when the
+#    OPTIONAL bex-backup-age ConfigMap in this namespace sets AGE_PUBLIC_KEY
+#    (ADR050 Tier A), and s3.sh uploads them and then deletes only remote
+#    blocks whose replacement is in the bucket. The scripts and their rules are
+#    in this directory; scripts/test_prometheus_backup.py tests them.
+#  - Prometheus cuts a block about an hour after each even hour and compacts in
+#    the same pass, so the run at 20 past each odd hour finds them.
+#  - Credentials come from the `prometheus-backup-s3` Secret (NOT in git), the
+#    `prometheus` store of scripts/backup-s3-credentials.sh: a writer that
+#    cannot read what it wrote.
+#  - aws-cli pinned < 2.23: newer CLIs send CRC64 checksums many S3-compatibles
+#    reject (same quirk as etcd-backup + skip_s3_checksum in versions.tf).
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: prometheus-backup
+  namespace: monitoring
+spec:
+  schedule: "20 1-23/2 * * *"
+  timeZone: Etc/UTC
+  concurrencyPolicy: Forbid
+  failedJobsHistoryLimit: 3
+  successfulJobsHistoryLimit: 1
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      # One run stages at most blocks.py's 4 GiB budget plus one block, so this
+      # bounds a slow upload, not the first run's size: an empty bucket takes a
+      # few runs to catch up.
+      activeDeadlineSeconds: 3600
+      template:
+        spec:
+          restartPolicy: Never
+          automountServiceAccountToken: false
+          enableServiceLinks: false
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65534
+            runAsGroup: 65534
+            seccompProfile: { type: RuntimeDefault }
+          nodeSelector:
+            bex.co/pool: platform
+          tolerations:
+            - key: bex.co/platform
+              operator: Equal
+              value: "true"
+              effect: NoSchedule
+          affinity:
+            podAffinity:
+              requiredDuringSchedulingIgnoredDuringExecution:
+                - topologyKey: kubernetes.io/hostname
+                  labelSelector:
+                    matchLabels:
+                      app.kubernetes.io/name: prometheus
+                      app.kubernetes.io/component: server
+          initContainers:
+            - name: list
+              image: amazon/aws-cli:2.22.35@sha256:6977c83ae3dc99f28fcf8276b9ea5eec33833cd5be40574b34112e98113ec7a2
+              command: ["/bin/bash", "/scripts/s3.sh", "list", "/work"]
+              env:
+                - { name: HOME, value: /work }
+              envFrom:
+                - secretRef:
+                    name: prometheus-backup-s3
+              securityContext:
+                allowPrivilegeEscalation: false
+                capabilities: { drop: ["ALL"] }
+              volumeMounts:
+                - { name: work, mountPath: /work }
+                - { name: scripts, mountPath: /scripts, readOnly: true }
+            - name: pack
+              image: python:3.12.15-slim-trixie@sha256:cb33f7f771ecec2ef1225cf39b159591a040391bd73e4c01f00fdfc4c47611d2
+              command: ["python3", "-I", "/scripts/blocks.py", "--data", "/data", "--remote", "/work/remote.txt", "--out", "/work"]
+              securityContext:
+                allowPrivilegeEscalation: false
+                capabilities: { drop: ["ALL"] }
+              resources:
+                requests: { cpu: 100m, memory: 64Mi }
+                limits: { cpu: "1", memory: 256Mi }
+              volumeMounts:
+                - { name: work, mountPath: /work }
+                - { name: scripts, mountPath: /scripts, readOnly: true }
+                - { name: data, mountPath: /data, readOnly: true }
+            # ADR050 Tier A: client-side age encryption between pack and upload,
+            # as in etcd-backup and openbao-backup. Opt-in: it runs only when
+            # the OPTIONAL bex-backup-age ConfigMap supplies AGE_PUBLIC_KEY. It
+            # fetches one pinned release artifact and verifies its SHA-256
+            # before running it (w1/m66 F16); a mismatch fails the Job, so
+            # nothing is uploaded rather than uploaded unencrypted.
+            - name: encrypt
+              image: alpine:3.21@sha256:48b0309ca019d89d40f670aa1bc06e426dc0931948452e8491e3d65087abc07d
+              command: ["/bin/sh", "-ceu"]
+              env:
+                - name: AGE_VERSION
+                  value: "1.3.1"
+                - name: AGE_SHA256 # age-v1.3.1-linux-amd64.tar.gz, reviewed + pinned here
+                  value: "bdc69c09cbdd6cf8b1f333d372a1f58247b3a33146406333e30c0f26e8f51377"
+              args:
+                - |
+                  if [ -z "${AGE_PUBLIC_KEY:-}" ]; then exit 0; fi
+                  cd /work
+                  wget -q -O age.tgz \
+                    "https://github.com/FiloSottile/age/releases/download/v${AGE_VERSION}/age-v${AGE_VERSION}-linux-amd64.tar.gz"
+                  echo "${AGE_SHA256}  age.tgz" | sha256sum -c -
+                  tar xzf age.tgz age/age
+                  for f in /work/blocks/*.tar.gz; do
+                    [ -e "$f" ] || continue
+                    ./age/age -r "$AGE_PUBLIC_KEY" -o "$f.age" "$f"
+                    rm -f "$f"
+                  done
+              envFrom:
+                - configMapRef:
+                    name: bex-backup-age
+                    optional: true
+              securityContext:
+                allowPrivilegeEscalation: false
+                capabilities: { drop: ["ALL"] }
+              volumeMounts:
+                - { name: work, mountPath: /work }
+          containers:
+            - name: upload
+              image: amazon/aws-cli:2.22.35@sha256:6977c83ae3dc99f28fcf8276b9ea5eec33833cd5be40574b34112e98113ec7a2
+              command: ["/bin/bash", "/scripts/s3.sh", "upload", "/work"]
+              env:
+                - { name: HOME, value: /work }
+              envFrom:
+                - secretRef:
+                    name: prometheus-backup-s3
+              securityContext:
+                allowPrivilegeEscalation: false
+                capabilities: { drop: ["ALL"] }
+              volumeMounts:
+                - { name: work, mountPath: /work }
+                - { name: scripts, mountPath: /scripts, readOnly: true }
+          volumes:
+            - name: work
+              emptyDir: { sizeLimit: 8Gi }
+            - name: scripts
+              configMap:
+                name: prometheus-backup-scripts
+            # The claim itself is not read-only, only the pack step's mount
+            # of it: a read-only claim makes the CSI node-publish read-only
+            # too, which the disk backups found the kernel can refuse while
+            # another pod holds the volume (ADR082 D5).
+            - name: data
+              persistentVolumeClaim:
+                claimName: prometheus-server

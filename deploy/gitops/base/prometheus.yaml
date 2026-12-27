@@ -1582,6 +1582,7 @@ spec:
                       or label_replace(vector(1), "name", "opensandbox-controller", "", "")
                       or label_replace(vector(1), "name", "opensandbox-server", "", "")
                       or label_replace(vector(1), "name", "prometheus", "", "")
+                      or label_replace(vector(1), "name", "prometheus-backup", "", "")
                       or label_replace(vector(1), "name", "sealed-secrets", "", "")
                       or label_replace(vector(1), "name", "traefik", "", "")
                       or label_replace(vector(1), "name", "traefik-plugins", "", "")

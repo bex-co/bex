@@ -264,6 +264,14 @@ patches:
         name: openbao-backup
         namespace: argocd
       $patch: delete
+  # Nor Prometheus block backups (disposable cluster, no S3 creds).
+  - patch: |-
+      apiVersion: argoproj.io/v1alpha1
+      kind: Application
+      metadata:
+        name: prometheus-backup
+        namespace: argocd
+      $patch: delete
   # The plugin itself remains installed for local migration tests, but the
   # disposable cluster has no object-store credential Secrets.
   - patch: |-

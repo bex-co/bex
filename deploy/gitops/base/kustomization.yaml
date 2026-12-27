@@ -40,6 +40,7 @@ resources:
   - openfga.yaml # OpenFGA — platform authorization (ReBAC, docs/ADR012-auth.md)
   - openbao.yaml # OpenBao — platform tenant-credential secret store (docs/ADR013-secrets.md)
   - openbao-backup.yaml # nightly OpenBao Raft snapshot -> object storage (local overlay excludes)
+  - prometheus-backup.yaml # Prometheus's closed blocks -> object storage every 2h, w7/m1096 (local overlay excludes)
   - network-policies.yaml # platform-side tenant isolation: deny tenant pods from bex-system/registry/secrets/monitoring (docs/ADR022-tenant-isolation.md)
   - build-boundary.yaml # isolated namespace/RBAC/network boundary for tenant-controlled build/publish execution (pre-deploy is co-located with the App, ADR043 D8)
   - tenant-node-egress.yaml # Cilium egressDeny: tenant pods -> node (host/remote-node) + link-local metadata (docs/ADR022-tenant-isolation.md); local overlay drops it (Calico CNI)

@@ -1,14 +1,14 @@
 # w7 · m1096 — A cluster rebuild keeps the metrics history every plan reads
 
-**Worker:** worker7 **Goal:** the metrics store is a platform store with a backup, like etcd, OpenBao and the databases. Prometheus's closed blocks are copied to object storage on a schedule and kept for at least 30 days. A new cluster gets them back with a script that has been run once, so a Scale workspace reads back its 30 days and a Pro workspace its 14 after a rebuild, as on Render. First, the blocks the 2026-12-18 rebuild left on the old cluster's volume are copied back, while they can still fill today's window. **Status:** in progress (t001 done)
+**Worker:** worker7 **Goal:** the metrics store is a platform store with a backup, like etcd, OpenBao and the databases. Prometheus's closed blocks are copied to object storage on a schedule and kept for at least 30 days. A new cluster gets them back with a script that has been run once, so a Scale workspace reads back its 30 days and a Pro workspace its 14 after a rebuild, as on Render. First, the blocks the 2026-12-18 rebuild left on the old cluster's volume are copied back, while they can still fill today's window. **Status:** in progress (t001, t002, t003 done)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
 | t001 | [Copy the old cluster's blocks back into production Prometheus](done/t001.md) — **DONE** | 1h30m | — |
-| [t002](t002.md) | A CronJob copies Prometheus's closed blocks to object storage | 2h | — |
-| [t003](t003.md) | A metrics backup that stops running alerts | 40m | t002 |
+| t002 | [A CronJob copies Prometheus's closed blocks to object storage](done/t002.md) — **DONE** | 2h | — |
+| t003 | [A metrics backup that stops running alerts](done/t003.md) — **DONE** | 40m | t002 |
 | [t004](t004.md) | Production runs the backup | 45m | t002, t003 |
 | [t005](t005.md) | `scripts/ops/restore-prometheus.sh` puts the blocks back in a server's data directory | 1h15m | t002 |
 | [t006](t006.md) | Run the restore once into a throwaway server | 45m | t004, t005 |
@@ -27,6 +27,8 @@ Total: **10 tasks, ~8h50m**. **t001 comes first.** Its gain shrinks by a day eve
 - **Size.** Blocks grew 0.21 to 0.27 GB a day after w27/m1135 and w27/009 ([w7/097](../blocked/097.md)). So 30 days come to about 8 GB, or 14 GB at the 0.47 GB a day the volume was sized on. Production retention is `30d` and `30GB` on a `40Gi` volume (`deploy/gitops/overlays/prod/kustomization.yaml`, held together by `scripts/metrics-retention-guard.sh`).
 
 ## The backup this proposes (t002 confirms or corrects it)
+
+t002 corrected two points, recorded in [t002](done/t002.md). The writer cannot read objects, so each key carries the block's times and lineage. A remote block is deleted when a block on the server descends from it (its lineage is among that block's sources) and is in the bucket, not only when a block uploaded in the same run lists it.
 
 - **What is copied.** Each closed block directory under `/data`: a ULID with its `meta.json`, never `wal/`, `chunks_head/` or a `*.tmp-for-*` directory. Each is tarred, gzipped and age-encrypted when `AGE_PUBLIC_KEY` is set (ADR050 Tier A, the optional `bex-backup-age` ConfigMap in `monitoring`). It is uploaded once, as `prometheus-blocks/<ulid>.tar.gz[.age]` in `bex-tfstate`. A block never changes after it is written, so a ULID already in the bucket is not uploaded again. A block that compaction deletes during the copy is skipped, because its successor carries the same samples.
 - **What is deleted, and what never is.** Compaction replaces small blocks with larger ones under new ULIDs. A remote block is deleted only in two cases. Either a block uploaded in the same run lists it in `meta.json` `compaction.sources`, or its `maxTime` is more than 31 days old. A remote block is never deleted just because the server no longer has it. Otherwise the first run against an empty server, for example after a rebuild, would delete the only copy.

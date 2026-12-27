@@ -1,0 +1,26 @@
+# Prometheus's closed blocks → S3-compatible object storage every 2 hours
+# (w7/m1096). Same shape as etcd-backup: every non-disposable cluster gets it,
+# because the metrics history every plan's charts read lives only on the
+# server's volume (the local overlay excludes this: disposable cluster, no
+# object-storage creds). The CronJob's S3 Secret is created out-of-band by
+# scripts/backup-s3-credentials.sh (store `prometheus`) — see
+# docs/ADR031-platform-data-backup.md.
+# sync-wave "2": after Prometheus (wave 1) and its claim exist.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: prometheus-backup
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"
+spec:
+  project: bex-platform
+  source:
+    repoURL: git@github.com:bex-co/bex.git
+    targetRevision: main
+    path: deploy/gitops/charts/prometheus-backup
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: monitoring
+  syncPolicy:
+    automated: { prune: true, selfHeal: true }

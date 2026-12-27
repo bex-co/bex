@@ -1518,25 +1518,31 @@ groups:
           summary: "A public datastore proxy is shedding connections ({{ $labels.job }}, {{ $labels.reason }})"
           description: "bex-pg-proxy or bex-kv-proxy has refused connections for over ten minutes. reason=global means the process is full, handshake means one network holds its share of unfinished handshakes, source is the per-client cap (off unless set), and resource means one datastore hostname holds twice its server's connection limit, so its own clients are already being refused by the server. A flood or a misbehaving client; the caps are BEX_PROXY_* and BEX_KV_PROXY_* (lego/operator/internal/sniproxy/env.go). Debug: kubectl -n bex-system logs -l app.bex.co/component=pg-sni-proxy | grep rejected (and kv-sni-proxy)."
 
+      # prometheus-backup (w7/m1096) runs every 2 hours but shares the family's
+      # 26h, by choice. Its blocks stay on the server for 30 days and the next
+      # run that succeeds uploads every one it missed, so a stalled backup
+      # loses history only if the volume is also lost before that run. A
+      # tighter threshold would page for a node drain or a Prometheus rollout,
+      # which leave its pod Pending on the server's node for a while.
       - alert: BackupCronJobStale
         expr: |
           (
-            (time() - kube_cronjob_status_last_successful_time{cronjob=~"etcd-backup|openbao-backup|kvbak-.*|dskbak-.*"}) > (26 * 3600)
+            (time() - kube_cronjob_status_last_successful_time{cronjob=~"etcd-backup|openbao-backup|prometheus-backup|kvbak-.*|dskbak-.*"}) > (26 * 3600)
             or
             (
-              (time() - kube_cronjob_created{cronjob=~"etcd-backup|openbao-backup|kvbak-.*|dskbak-.*"}) > (26 * 3600)
+              (time() - kube_cronjob_created{cronjob=~"etcd-backup|openbao-backup|prometheus-backup|kvbak-.*|dskbak-.*"}) > (26 * 3600)
               unless on(namespace, cronjob)
-                kube_cronjob_status_last_successful_time{cronjob=~"etcd-backup|openbao-backup|kvbak-.*|dskbak-.*"}
+                kube_cronjob_status_last_successful_time{cronjob=~"etcd-backup|openbao-backup|prometheus-backup|kvbak-.*|dskbak-.*"}
             )
           )
           and on(namespace, cronjob)
-            (kube_cronjob_spec_suspend{cronjob=~"etcd-backup|openbao-backup|kvbak-.*|dskbak-.*"} == 0)
+            (kube_cronjob_spec_suspend{cronjob=~"etcd-backup|openbao-backup|prometheus-backup|kvbak-.*|dskbak-.*"} == 0)
         for: 0m
         labels:
           severity: critical
         annotations:
           summary: "Backup {{ $labels.namespace }}/{{ $labels.cronjob }} has not succeeded in >26h"
-          description: "The nightly {{ $labels.cronjob }} has no successful backup in over 26h — silent backup rot is unrecoverable data loss. Debug: kubectl -n {{ $labels.namespace }} get cronjob {{ $labels.cronjob }}; kubectl -n {{ $labels.namespace }} get jobs -l batch.kubernetes.io/cronjob-name={{ $labels.cronjob }}. Runbooks: docs/ADR011-etcd-backup-restore.md, docs/ADR015-openbao-backup-restore.md, docs/ADR021-keyvalue-management.md, docs/ADR082-persistent-disks.md (dskbak-*), docs/ADR031-platform-data-backup.md"
+          description: "The {{ $labels.cronjob }} backup has not succeeded in over 26h — silent backup rot is unrecoverable data loss. Debug: kubectl -n {{ $labels.namespace }} get cronjob {{ $labels.cronjob }}; kubectl -n {{ $labels.namespace }} get jobs -l batch.kubernetes.io/cronjob-name={{ $labels.cronjob }}. Runbooks: docs/ADR011-etcd-backup-restore.md, docs/ADR015-openbao-backup-restore.md, docs/ADR021-keyvalue-management.md, docs/ADR082-persistent-disks.md (dskbak-*), docs/ADR031-platform-data-backup.md (prometheus-backup and the rest)"
 
       # A running service's disk backup can only run on the node holding its
       # single-attach volume (ADR082 D5), so a full node or a stuck mount keeps

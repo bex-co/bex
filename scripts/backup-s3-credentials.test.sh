@@ -92,6 +92,15 @@ for store in keyvalue/bex-kv-backup-s3 tenant-postgres/bex-db-backup-s3; do
   fi
 done
 
+run provision prometheus
+if [ "$rc" = 0 ] && [ "$(jq -r '.metadata.namespace + "/" + .metadata.name' <<<"$written")" = monitoring/prometheus-backup-s3 ] &&
+   [ "$(jq -r '.stringData | [.S3_ENDPOINT, .S3_BUCKET, .AWS_DEFAULT_REGION] | join(" ")' <<<"$written")" = "https://s3.example.test bex-tfstate r" ] &&
+   grep -q '^BEX_BACKUP_READER_PROMETHEUS_ACCESS_KEY_ID=' "$STUBS/readers"; then
+  pass "the prometheus store installs its writer in monitoring, with the endpoint the CronJob reads, and records a reader"
+else
+  fail "provision prometheus (exit $rc) wrote '$(jq -c '.metadata' <<<"$written")': $out"
+fi
+
 run revoke-legacy STUB_INSTALLED=active
 if [ "$rc" = 0 ] && grep -qx -- "get secrets -A -o json -l $LABEL=true,app.kubernetes.io/managed-by!=backup-s3-credentials" <<<"$calls"; then
   pass "revoke-legacy counts the operator's copies apart from the stores' own Secrets"

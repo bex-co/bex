@@ -3,14 +3,15 @@
 # variables earlier checks set are in scope, and a failure sets fail=1.
 
 # Platform backup supply chain (w1/m66 F16, from the 2026-08-10 security scan).
-# These Pods hold the raw etcd/OpenBao snapshot and the S3 upload credentials on
-# one shared volume, so every stage that runs before the upload is as sensitive
-# as the data itself. Two invariants:
+# These Pods hold the raw etcd/OpenBao snapshot or Prometheus's blocks and the
+# S3 upload credentials on one shared volume, so every stage that runs before
+# the upload is as sensitive as the data itself. Two invariants:
 #   1. every image is content-addressed (a moved tag must not change what runs);
 #   2. no stage resolves code from a package repository at run time.
 echo "==> platform backup CronJobs are digest-pinned and install nothing at runtime"
 for backup_chart in deploy/gitops/charts/etcd-backup/cronjob.yaml \
-  deploy/gitops/charts/openbao-backup/cronjob.yaml; do
+  deploy/gitops/charts/openbao-backup/cronjob.yaml \
+  deploy/gitops/charts/prometheus-backup/cronjob.yaml; do
   backup_imgs="$(yq -N '.spec.jobTemplate.spec.template.spec | [(.initContainers // [])[], (.containers // [])[]] | .[] | .image' \
     "$backup_chart")"
   while IFS= read -r img; do

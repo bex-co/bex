@@ -108,7 +108,7 @@ tests:
               namespace: secrets
             exp_annotations:
               summary: "Backup secrets/openbao-backup has not succeeded in >26h"
-              description: "The nightly openbao-backup has no successful backup in over 26h — silent backup rot is unrecoverable data loss. Debug: kubectl -n secrets get cronjob openbao-backup; kubectl -n secrets get jobs -l batch.kubernetes.io/cronjob-name=openbao-backup. Runbooks: docs/ADR011-etcd-backup-restore.md, docs/ADR015-openbao-backup-restore.md, docs/ADR021-keyvalue-management.md, docs/ADR082-persistent-disks.md (dskbak-*), docs/ADR031-platform-data-backup.md"
+              description: "The openbao-backup backup has not succeeded in over 26h — silent backup rot is unrecoverable data loss. Debug: kubectl -n secrets get cronjob openbao-backup; kubectl -n secrets get jobs -l batch.kubernetes.io/cronjob-name=openbao-backup. Runbooks: docs/ADR011-etcd-backup-restore.md, docs/ADR015-openbao-backup-restore.md, docs/ADR021-keyvalue-management.md, docs/ADR082-persistent-disks.md (dskbak-*), docs/ADR031-platform-data-backup.md (prometheus-backup and the rest)"
 
   - name: KeyValue backup staleness includes never-successful and excludes suspended
     interval: 1m
@@ -138,7 +138,62 @@ tests:
               namespace: default
             exp_annotations:
               summary: "Backup default/kvbak-red-never has not succeeded in >26h"
-              description: "The nightly kvbak-red-never has no successful backup in over 26h — silent backup rot is unrecoverable data loss. Debug: kubectl -n default get cronjob kvbak-red-never; kubectl -n default get jobs -l batch.kubernetes.io/cronjob-name=kvbak-red-never. Runbooks: docs/ADR011-etcd-backup-restore.md, docs/ADR015-openbao-backup-restore.md, docs/ADR021-keyvalue-management.md, docs/ADR082-persistent-disks.md (dskbak-*), docs/ADR031-platform-data-backup.md"
+              description: "The kvbak-red-never backup has not succeeded in over 26h — silent backup rot is unrecoverable data loss. Debug: kubectl -n default get cronjob kvbak-red-never; kubectl -n default get jobs -l batch.kubernetes.io/cronjob-name=kvbak-red-never. Runbooks: docs/ADR011-etcd-backup-restore.md, docs/ADR015-openbao-backup-restore.md, docs/ADR021-keyvalue-management.md, docs/ADR082-persistent-disks.md (dskbak-*), docs/ADR031-platform-data-backup.md (prometheus-backup and the rest)"
+
+  # The 2-hourly metrics backup (w7/m1096) shares the family's 26h: a stale
+  # one fires, one that never succeeded fires, and a suspended one is quiet.
+  # Each case is its own test, since one CronJob name holds one state.
+  - name: the metrics backup alerts when stale
+    interval: 1m
+    input_series:
+      # age = 1800 - (-95400) = 97200s = 27h -> fire.
+      - series: 'kube_cronjob_status_last_successful_time{cronjob="prometheus-backup", namespace="monitoring"}'
+        values: "-95400x60"
+      - series: 'kube_cronjob_spec_suspend{cronjob="prometheus-backup", namespace="monitoring"}'
+        values: "0x60"
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: BackupCronJobStale
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              cronjob: prometheus-backup
+              namespace: monitoring
+            exp_annotations:
+              summary: "Backup monitoring/prometheus-backup has not succeeded in >26h"
+              description: "The prometheus-backup backup has not succeeded in over 26h — silent backup rot is unrecoverable data loss. Debug: kubectl -n monitoring get cronjob prometheus-backup; kubectl -n monitoring get jobs -l batch.kubernetes.io/cronjob-name=prometheus-backup. Runbooks: docs/ADR011-etcd-backup-restore.md, docs/ADR015-openbao-backup-restore.md, docs/ADR021-keyvalue-management.md, docs/ADR082-persistent-disks.md (dskbak-*), docs/ADR031-platform-data-backup.md (prometheus-backup and the rest)"
+
+  - name: the metrics backup alerts when it never succeeded
+    interval: 1m
+    input_series:
+      # Created 27h ago with no success: the created-time branch fires.
+      - series: 'kube_cronjob_created{cronjob="prometheus-backup", namespace="monitoring"}'
+        values: "-95400x60"
+      - series: 'kube_cronjob_spec_suspend{cronjob="prometheus-backup", namespace="monitoring"}'
+        values: "0x60"
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: BackupCronJobStale
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              cronjob: prometheus-backup
+              namespace: monitoring
+            exp_annotations:
+              summary: "Backup monitoring/prometheus-backup has not succeeded in >26h"
+              description: "The prometheus-backup backup has not succeeded in over 26h — silent backup rot is unrecoverable data loss. Debug: kubectl -n monitoring get cronjob prometheus-backup; kubectl -n monitoring get jobs -l batch.kubernetes.io/cronjob-name=prometheus-backup. Runbooks: docs/ADR011-etcd-backup-restore.md, docs/ADR015-openbao-backup-restore.md, docs/ADR021-keyvalue-management.md, docs/ADR082-persistent-disks.md (dskbak-*), docs/ADR031-platform-data-backup.md (prometheus-backup and the rest)"
+
+  - name: a suspended metrics backup is quiet
+    interval: 1m
+    input_series:
+      - series: 'kube_cronjob_created{cronjob="prometheus-backup", namespace="monitoring"}'
+        values: "-95400x60"
+      - series: 'kube_cronjob_spec_suspend{cronjob="prometheus-backup", namespace="monitoring"}'
+        values: "1x60"
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: BackupCronJobStale
+        exp_alerts: []
 
   # DiskBackupPending (w10/m1179): a tenant disk backup still Pending 30 minutes
   # after it was created warns inside its night, naming the service and the node

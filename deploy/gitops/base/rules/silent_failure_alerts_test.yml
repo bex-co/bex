@@ -89,7 +89,7 @@ tests:
         severity: critical
       exp_annotations:
         summary: Backup tea-a/dskbak-dsk-aaaa has not succeeded in >26h
-        description: 'The nightly dskbak-dsk-aaaa has no successful backup in over 26h — silent backup rot is unrecoverable data loss. Debug: kubectl -n tea-a get cronjob dskbak-dsk-aaaa; kubectl -n tea-a get jobs -l batch.kubernetes.io/cronjob-name=dskbak-dsk-aaaa. Runbooks: docs/ADR011-etcd-backup-restore.md, docs/ADR015-openbao-backup-restore.md, docs/ADR021-keyvalue-management.md, docs/ADR082-persistent-disks.md (dskbak-*), docs/ADR031-platform-data-backup.md'
+        description: 'The dskbak-dsk-aaaa backup has not succeeded in over 26h — silent backup rot is unrecoverable data loss. Debug: kubectl -n tea-a get cronjob dskbak-dsk-aaaa; kubectl -n tea-a get jobs -l batch.kubernetes.io/cronjob-name=dskbak-dsk-aaaa. Runbooks: docs/ADR011-etcd-backup-restore.md, docs/ADR015-openbao-backup-restore.md, docs/ADR021-keyvalue-management.md, docs/ADR082-persistent-disks.md (dskbak-*), docs/ADR031-platform-data-backup.md (prometheus-backup and the rest)'
 - name: 'platform base backups: stale fires, fresh and archiving-only do not, missing fires'
   interval: 1m
   input_series:

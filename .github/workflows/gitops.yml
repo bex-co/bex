@@ -281,6 +281,8 @@ jobs:
         run: bash scripts/obs-scrape-keep-check.test.sh
       - name: metrics retention guard self-test
         run: bash scripts/metrics-retention-guard.test.sh
+      - name: Prometheus block backup # w7/m1096: each block once; a delete only once the bucket holds it elsewhere
+        run: python3 -B -m unittest scripts/test_prometheus_backup.py -v
       - name: private-ingress deny guard self-test # w6/m640, w8/m130
         run: bash scripts/private-ingress-deny-check.test.sh
       - name: warning digest schedule self-test # w10/m1181: at most once a Pacific day, at 08:00
