@@ -19,6 +19,8 @@ package workspaces
 import (
 	"context"
 	"errors"
+	"fmt"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -320,23 +322,40 @@ func TestOwnIDPrefix(t *testing.T) {
 
 // --- Render member mutations (w5/m267) ----------------------------------------
 
+// fakeMembers is the members service over st's rows: like members.ChangeRole
+// and Remove, it answers a subject that is no member of the workspace "member
+// not found".
 type fakeMembers struct {
+	st      *fakeStore
 	roles   map[string]string
 	removed []string
 	err     error
 }
 
-func (f *fakeMembers) ChangeRole(_ context.Context, _, subject, role string) error {
+func (f *fakeMembers) member(workspaceID, subject string) error {
 	if f.err != nil {
 		return f.err
+	}
+	rows, _ := f.st.ListTenantMembers(context.Background(), workspaceID)
+	for _, row := range rows {
+		if row.Subject == subject {
+			return nil
+		}
+	}
+	return core.NotFound("member")
+}
+
+func (f *fakeMembers) ChangeRole(_ context.Context, workspaceID, subject, role string) error {
+	if err := f.member(workspaceID, subject); err != nil {
+		return err
 	}
 	f.roles[subject] = role
 	return nil
 }
 
-func (f *fakeMembers) Remove(_ context.Context, _, subject string) error {
-	if f.err != nil {
-		return f.err
+func (f *fakeMembers) Remove(_ context.Context, workspaceID, subject string) error {
+	if err := f.member(workspaceID, subject); err != nil {
+		return err
 	}
 	f.removed = append(f.removed, subject)
 	return nil
@@ -347,7 +366,7 @@ func (f *fakeMembers) Remove(_ context.Context, _, subject string) error {
 // through unchanged.
 func TestRenderMemberMutationsResolveTheListedUserID(t *testing.T) {
 	st := newFakeStore()
-	members := &fakeMembers{roles: map[string]string{}}
+	members := &fakeMembers{st: st, roles: map[string]string{}}
 	svc := &Service{Base: &core.Base{Authz: &fakeChecker{allow: true}}, Store: st, Members: members}
 	w, err := svc.Create(ctxAs("user-a"), "acme", "hobby")
 	if err != nil {
@@ -395,13 +414,73 @@ func TestRenderMemberMutationsResolveTheListedUserID(t *testing.T) {
 	}
 }
 
+// Render's member mutations answer a person of another workspace exactly as
+// they answer a userId that names nobody, whatever the role sent and whoever
+// asks, and change nothing for either.
+func TestRenderMemberMutationsAnswerEveryNonMemberAlike(t *testing.T) {
+	st := newFakeStore()
+	members := &fakeMembers{st: st, roles: map[string]string{}}
+	svc := &Service{Base: &core.Base{Authz: &fakeChecker{allow: true}}, Store: st, Members: members}
+	own, err := svc.Create(ctxAs("user-a"), "acme", "hobby")
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := svc.Create(ctxAs("user-b"), "globex", "hobby")
+	if err != nil {
+		t.Fatal(err)
+	}
+	listed, err := svc.ListMembers(ctxAs("user-b"), other.ID)
+	if err != nil || len(listed) != 1 {
+		t.Fatalf("list: %+v %v", listed, err)
+	}
+	elsewhere, nobody := ids.UserPublicID(listed[0].OwnerID), ids.UserPublicID(ids.New(ids.Owner))
+	answer := func(err error) string {
+		if err == nil {
+			return "no refusal"
+		}
+		rec := httptest.NewRecorder()
+		core.WriteErr(rec, err)
+		return fmt.Sprintf("%d %s", rec.Code, rec.Body)
+	}
+	for _, tc := range []struct {
+		name string
+		ctx  context.Context
+		role string
+		// refusal is the members verb's own refusal of the caller, such as its
+		// uncached re-check of a caller demoted a moment ago.
+		refusal error
+	}{
+		{name: "an invalid role", ctx: ctxAs("user-a"), role: "NOPE"},
+		{name: "a valid role", ctx: ctxAs("user-a"), role: "DEVELOPER"},
+		{name: "a connected app", ctx: ctxAsOAuthUser("user-a"), role: "DEVELOPER"},
+		{name: "a caller the members verb refuses", ctx: ctxAs("user-a"), role: "DEVELOPER", refusal: core.ErrForbidden},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			members.err = tc.refusal
+			_, errElsewhere := svc.UpdateMember(tc.ctx, own.ID, elsewhere, tc.role)
+			_, errNobody := svc.UpdateMember(tc.ctx, own.ID, nobody, tc.role)
+			if errElsewhere == nil || answer(errElsewhere) != answer(errNobody) {
+				t.Errorf("update: another workspace's member = %s, an id of nobody = %s; want one refusal", answer(errElsewhere), answer(errNobody))
+			}
+			errElsewhere = svc.RemoveMember(tc.ctx, own.ID, elsewhere)
+			errNobody = svc.RemoveMember(tc.ctx, own.ID, nobody)
+			if errElsewhere == nil || answer(errElsewhere) != answer(errNobody) {
+				t.Errorf("remove: another workspace's member = %s, an id of nobody = %s; want one refusal", answer(errElsewhere), answer(errNobody))
+			}
+		})
+	}
+	if len(members.roles) != 0 || len(members.removed) != 0 {
+		t.Fatalf("changed roles %v, removed %v; want nothing", members.roles, members.removed)
+	}
+}
+
 // w37/m947 (w34-routine/198): Render's member mutations record one row, the
 // members service's ChangeMemberRoleEvent or RemoveMemberEvent, once the change
 // lands. The workspaces wrapper's own authorization adds no allowed row on
 // success or on a refusal; a caller it denies still leaves the denied row.
 func TestMemberMutationsRecordOnlyTheMembersRow(t *testing.T) {
 	st := newFakeStore()
-	members := &fakeMembers{roles: map[string]string{}}
+	members := &fakeMembers{st: st, roles: map[string]string{}}
 	sink := &orgAuditSink{}
 	authz := &fakeChecker{allow: true}
 	svc := &Service{Base: &core.Base{Authz: authz, Audit: sink}, Store: st, Members: members}

@@ -1972,6 +1972,10 @@ func (v *renderRequestValidator) ServeHTTP(w http.ResponseWriter, r *http.Reques
 		core.WriteErrStatus(w, http.StatusBadRequest, message)
 		return
 	}
+	if message := bodyLetterCaseRefusal(route, r, validationRequest); message != "" {
+		core.WriteErrStatus(w, http.StatusBadRequest, message)
+		return
+	}
 	if resolutionRefusal != nil {
 		core.WriteErr(w, resolutionRefusal)
 		return

@@ -445,6 +445,15 @@ func TestAbsentMemberAndSyncOnRESTAndGraphQL(t *testing.T) {
 				t.Errorf("%s %s = %d %s, want 404 member not found", method, path, rec.Code, rec.Body)
 			}
 		}
+		// A role the contract would refuse, written in another letter case,
+		// is refused before anybody is looked up.
+		r, rec := httptest.NewRequest(http.MethodPatch, path, strings.NewReader(`{"role":"DEVELOPER","ROLE":"NOPE"}`)), httptest.NewRecorder()
+		r.Header.Set("Content-Type", "application/json")
+		withSession(r)
+		h.ServeHTTP(rec, r)
+		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), `"message":"request body field \"ROLE\" must be spelled \"role\""`) {
+			t.Errorf("PATCH %s with a role in another case = %d %s, want 400", path, rec.Code, rec.Body)
+		}
 	}
 
 	blueprint, err := srv.Apps.Blueprints.(*store.PGStore).UpsertBlueprint(t.Context(), store.Blueprint{

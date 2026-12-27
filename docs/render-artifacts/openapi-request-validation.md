@@ -119,11 +119,12 @@ Kin validates declared path/query/body types, required fields, enums, formats, p
 - a body on an operation with no request body;
 - query names absent from the path/operation parameters and reviewed query-extension map;
 - top-level or nested JSON fields absent from the existing typed Go request;
+- a JSON key, at any depth, that spells a property its schema declares in another letter case (`request body field "ROLE" must be spelled "role"`), since Go's decoder would take it for that property: a handler decodes only values kin checked;
 - a second JSON value or trailing JSON token.
 
 The validator never returns or logs kin's raw error string. Those errors can contain submitted values and a full schema dump. A rejection uses the shared Render-shaped `{id,error,message}` 400 envelope and names at most the parameter or JSON pointer. Strict decode errors may name a bounded safe field name, never its value. Validation does not trim, normalize, default, or otherwise rewrite input, and the handler receives the exact bounded body bytes kin read.
 
-Unknown-field rejection is a deliberate bex security extension. Render's public schemas mostly omit `additionalProperties:false`, and this document does not claim render.com's live API makes the same rejection.
+Unknown-field and letter-case rejection are deliberate bex security extensions. Render's public schemas mostly omit `additionalProperties:false`, and this document does not claim render.com's live API makes the same rejection.
 
 ## Refresh history
 

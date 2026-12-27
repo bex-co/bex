@@ -1173,15 +1173,16 @@ type MemberView struct {
 
 // UpdateMember is Render's update-workspace-member: userId is the member's
 // usr- id (or the own- id handed out before w5/m277) and role is Render's
-// teamMemberRole.
+// teamMemberRole. The role is judged first, as Render's request validation
+// judges the body before anything is looked up.
 func (s *Service) UpdateMember(ctx context.Context, ownerID, userID, role string) (MemberView, error) {
-	ownerID, subject, err := s.memberSubject(ctx, ownerID, userID)
-	if err != nil {
-		return MemberView{}, err
-	}
 	bexRole, ok := bexMemberRole(role)
 	if !ok {
 		return MemberView{}, fmt.Errorf("%w: role must be one of %s", core.ErrBadRequest, strings.Join(renderMemberRoles(), ", "))
+	}
+	ownerID, subject, err := s.memberSubject(ctx, ownerID, userID)
+	if err != nil {
+		return MemberView{}, err
 	}
 	if err := s.Members.ChangeRole(ctx, ownerID, subject, bexRole); err != nil {
 		return MemberView{}, err
@@ -1207,10 +1208,12 @@ func (s *Service) RemoveMember(ctx context.Context, ownerID, userID string) erro
 // memberSubject authorizes a member mutation, then resolves userId to the
 // identity subject. It takes the members verbs' class gate first, so a caller
 // they refuse reads that refusal whatever userId names. Whether the subject
-// belongs to this workspace is the members service's check. Its allowed row is
-// deferred: the members verb it hands to records the one row of the change,
-// Render's ChangeMemberRoleEvent or RemoveMemberEvent, once it lands
-// (w37/m947); a denial is still recorded.
+// belongs to this workspace is the members service's check, and a usr- or own-
+// id that names nobody goes on to it as sent, so it answers that id exactly as
+// it answers a person who is no member here. A raw subject is not a userId.
+// Its allowed row is deferred: the members verb it hands to records the one
+// row of the change, Render's ChangeMemberRoleEvent or RemoveMemberEvent, once
+// it lands (w37/m947); a denial is still recorded.
 func (s *Service) memberSubject(ctx context.Context, ownerID, userID string) (string, string, error) {
 	if err := s.AuthorizeExportClass(ctx); err != nil {
 		return "", "", err
@@ -1222,10 +1225,10 @@ func (s *Service) memberSubject(ctx context.Context, ownerID, userID string) (st
 	if s.Store == nil || s.Members == nil {
 		return "", "", core.ErrWorkspacesUnavailable
 	}
-	subject, err := s.Store.SubjectForOwnerID(ctx, ids.UserStorageID(userID))
-	if errors.Is(err, store.ErrNotFound) {
+	if !strings.HasPrefix(ids.UserStorageID(userID), ownIDPrefix) {
 		return "", "", core.NotFound("member")
 	}
+	subject, _, err := store.PersonSubject(ctx, s.Store, userID)
 	return ownerID, subject, err
 }
 
