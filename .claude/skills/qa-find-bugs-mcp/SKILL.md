@@ -90,7 +90,7 @@ Mark a surface the plan or capacity does not allow as uncovered, not failed. RES
 
 ## 3 — Reproduce and locate the failing boundary
 
-Reproduce each candidate in a fresh request with the same credential kind and a working control (another tool, the REST route, a second fixture). Retry throttled calls after 30–60 s; a sweep-induced `429` is not a finding. `api.bex.co` sits behind Cloudflare: a Cloudflare page is an edge result, not an application error, and the edge decodes gzip for a client that did not ask for it.
+Reproduce each candidate in a fresh request with the same credential kind and a working control (another tool, the REST route, a second fixture). Retry throttled calls after 30–60 s; a sweep-induced `429` is not a finding. A call that gets no answer at all, such as a TLS handshake timeout, may be this host's network: check it as `../qa-find-bugs/SKILL.md` § Phase 3 says before you report it. `api.bex.co` sits behind Cloudflare: a Cloudflare page is an edge result, not an application error, and the edge decodes gzip for a client that did not ask for it.
 
 Trace **tool call → transport and auth gate → MCP middleware → tool adapter → shared service → answer**:
 

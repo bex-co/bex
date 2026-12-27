@@ -104,7 +104,7 @@ Mark unsupported surfaces (for example a dashboard-only action) as uncovered, no
 
 ## 3 — Reproduce and locate the failing boundary
 
-Reproduce each candidate in a fresh CLI process. Retry throttled reads at human pace after 30–60 seconds; do not turn sweep-induced 429s into product findings. Check host, workspace, auth grant/scopes, client version, missing external tools, non-TTY restrictions, and async convergence first. Use the actual CLI's User-Agent for HTTP diagnosis; a Python-urllib Cloudflare block is not evidence that the CLI fails. Conversely, a real supported CLI blocked at the edge is a legitimate infrastructure candidate.
+Reproduce each candidate in a fresh CLI process. Retry throttled reads at human pace after 30–60 seconds; do not turn sweep-induced 429s into product findings. A call that gets no answer at all, such as a TLS handshake timeout, may be this host's network: check it as `../qa-find-bugs/SKILL.md` § Phase 3 says before you report it. Check host, workspace, auth grant/scopes, client version, missing external tools, non-TTY restrictions, and async convergence first. Use the actual CLI's User-Agent for HTTP diagnosis; a Python-urllib Cloudflare block is not evidence that the CLI fails. Conversely, a real supported CLI blocked at the edge is a legitimate infrastructure candidate.
 
 Trace **command → pinned upstream request builder → HTTP route → backend handler/service → response decoder → output/exit**. Locate the installed dependency with `go list -m -f '{{.Dir}}' github.com/render-oss/cli` from `lego/cli`; read its actual code and schemas. Consult official upstream sources at that exact commit when local source is unavailable. Current online documentation must not silently override the pin.
 
