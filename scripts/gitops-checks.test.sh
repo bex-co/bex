@@ -104,6 +104,8 @@ for list in openNamespaces forwardNamespaces; do
 done
 refuses $host "DaemonSet /bex-egress-meter has the host network" "del($meter | .metadata.namespace)"
 refuses $host "the policy's refusedPods is not a literal of quoted strings" "$(variable refusedPods '"params.pods"')" prod-apps
+refuses client-side-applied-objects-fit-annotation "ConfigMap monitoring/prometheus-alerting-rules is" \
+  'del(select(.kind == "ConfigMap" and .metadata.name == "prometheus-alerting-rules") | .metadata.annotations)' prod-apps
 tier=edge-cache-tier-boundary
 # tier_edit EDIT: the yq edit that changes the tier policy's spec so.
 tier_edit() {

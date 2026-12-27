@@ -90,6 +90,9 @@ configMapGenerator:
       - alerting_rules.yml=rules/alerting_rules.yml
     options:
       disableNameSuffixHash: true
+      # The rules outgrew the annotation in which a client-side apply repeats
+      # the object (scripts/gitops-checks/client-side-applied-objects-fit-annotation.sh).
+      annotations: { argocd.argoproj.io/sync-options: ServerSideApply=true }
   - name: seccomp-profiles
     namespace: kube-system
     files:

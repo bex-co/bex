@@ -162,6 +162,7 @@ independent bash scripts/gitops-checks/daemonsets-sync-in-last-wave.sh
 independent bash scripts/gitops-checks/operator-credentials-keep-sessions-apart.sh
 independent bash scripts/gitops-checks/host-privileged-pods-stay-out-operator-sessions.sh
 independent bash scripts/gitops-checks/edge-cache-tier-boundary.sh
+independent bash scripts/gitops-checks/client-side-applied-objects-fit-annotation.sh
 for i in "${!independent_pids[@]}"; do
   rc=0
   wait "${independent_pids[$i]}" || rc=$?
