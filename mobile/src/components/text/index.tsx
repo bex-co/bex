@@ -1,5 +1,7 @@
 import { createContext, useContext, type ReactNode } from "react";
 import {
+  Platform,
+  StyleSheet,
   // eslint-disable-next-line no-restricted-imports -- the one place that wraps it
   Text as NativeText,
   useWindowDimensions,
@@ -13,6 +15,32 @@ export function FontScaleProvider({ children }: { children: ReactNode }) {
   return <FontScale value={fontScale}>{children}</FontScale>;
 }
 
+// What a line of each font needs, in font sizes.
+const LINE_HEIGHT = 1.2;
+const MONO_LINE_HEIGHT = 1.32;
+const HAIR = 0.01;
+
+/**
+ * Lines a hair lower than a whole number of points.
+ *
+ * iOS leaves out a text's last line when its box is a ten-thousandth of a point
+ * too low, and cuts the line above it instead. React Native rounds the box to
+ * pixels from where it starts on the page. That can take a pixel from one that
+ * is not whole points high, and a ten-thousandth from any.
+ */
+function wholeLines(style: TextProps["style"], fontScale: number) {
+  const {
+    fontFamily,
+    fontSize = 14,
+    lineHeight,
+  } = StyleSheet.flatten(style) ?? {};
+  const needed =
+    lineHeight ?? fontSize * (fontFamily ? MONO_LINE_HEIGHT : LINE_HEIGHT);
+  const points = Math.ceil(needed * fontScale - HAIR);
+  // React Native multiplies it by the phone's text size again.
+  return { lineHeight: (points - HAIR) / fontScale };
+}
+
 /**
  * React Native's `Text`, made anew when the phone's text size changes.
  *
@@ -21,5 +49,17 @@ export function FontScaleProvider({ children }: { children: ReactNode }) {
  * in boxes of the old size. A new node has no old box.
  */
 export function Text(props: TextProps) {
-  return <NativeText key={useContext(FontScale)} {...props} />;
+  const fontScale = useContext(FontScale);
+  const { numberOfLines = 0, style } = props;
+  return (
+    <NativeText
+      key={fontScale}
+      {...props}
+      style={
+        Platform.OS === "ios" && numberOfLines > 1
+          ? [style, wholeLines(style, fontScale)]
+          : style
+      }
+    />
+  );
 }

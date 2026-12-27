@@ -5,10 +5,17 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { Button } from "@/components/button";
 import { DashboardCard } from "@/components/dashboard-card";
 import { DashboardScrollView } from "@/components/dashboard-scroll-view";
+import { Label } from "@/components/label";
 import { TopBar } from "@/components/top-bar";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { formatTimestamp } from "@/common/format-util";
-import { fontSizes, fontWeights, space, useTheme } from "@/common/theme";
+import {
+  fontSizes,
+  fontWeights,
+  gutter,
+  space,
+  useTheme,
+} from "@/common/theme";
 import { useNotifications } from "./notifications-provider";
 
 export function NotificationInboxScreen() {
@@ -55,18 +62,24 @@ export function NotificationInboxScreen() {
         </Text>
         {items.length > 0 ? (
           <View style={styles.row}>
-            <Text style={[styles.sectionTitle, { color: theme.foreground }]}>
+            <Label
+              inset={2 * gutter}
+              style={[styles.sectionTitle, { color: theme.foreground }]}
+            >
               {t("notifications.recent", { count: items.length })}
-            </Text>
+            </Label>
             {unread > 0 ? (
               <Pressable
                 accessibilityRole="button"
                 style={styles.markRead}
                 onPress={() => void markAllRead()}
               >
-                <Text style={[styles.link, { color: theme.primary }]}>
+                <Label
+                  inset={2 * gutter}
+                  style={[styles.link, { color: theme.primary }]}
+                >
                   {t("notifications.markAllRead")}
-                </Text>
+                </Label>
               </Pressable>
             ) : null}
           </View>
@@ -186,17 +199,15 @@ const styles = StyleSheet.create({
   safe: { flex: 1 },
   content: { gap: space.lg },
   body: { fontSize: fontSizes.md, lineHeight: fontSizes.md * 1.5 },
+  // A link that does not fit beside the heading goes below it.
   row: {
     flexDirection: "row",
+    flexWrap: "wrap",
     alignItems: "center",
     justifyContent: "space-between",
-    gap: space.md,
+    columnGap: space.md,
   },
-  sectionTitle: {
-    flex: 1,
-    fontSize: fontSizes.lg,
-    fontWeight: fontWeights.semibold,
-  },
+  sectionTitle: { fontSize: fontSizes.lg, fontWeight: fontWeights.semibold },
   state: { fontSize: fontSizes.sm, marginBottom: space.sm },
   action: { minWidth: 112, paddingHorizontal: space.lg, flexShrink: 0 },
   item: {
@@ -222,6 +233,6 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     alignItems: "center",
   },
-  markRead: { minHeight: 44, justifyContent: "center", flexShrink: 1 },
+  markRead: { minHeight: 44, justifyContent: "center" },
   link: { fontWeight: fontWeights.medium },
 });

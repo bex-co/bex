@@ -6992,6 +6992,101 @@ test("a long name keeps its end in the lists and above its page", async (t) => {
   }
 });
 
+test("on iOS a text cut after two lines gets a line height that leaves its box room", async (t) => {
+  const { FontScaleProvider, Text } = require("../src/components/text");
+  const { Platform } = adapters["react-native"];
+  t.after(() => {
+    fontScale = 1;
+    Platform.OS = "ios";
+  });
+  const root = createRoot();
+  t.after(() => React.act(async () => root.unmount()));
+  const lineHeight = async (numberOfLines, style) => {
+    await React.act(async () =>
+      root.render(
+        h(FontScaleProvider, null, h(Text, { numberOfLines, style }, "a name")),
+      ),
+    );
+    const [text] = root.container.queryAll((node) => node.type === "Text");
+    return styleOf(text).lineHeight;
+  };
+  // What a line needs: in the iPhone's font, in the mono font, as given.
+  const texts = [12, 13, 14, 16, 18, 20].flatMap((fontSize) => [
+    [{ fontSize }, 1.1934 * fontSize],
+    [{ fontSize, fontFamily: "mono" }, 1.32 * fontSize],
+    [{ fontSize, lineHeight: 1.5 * fontSize }, 1.5 * fontSize],
+  ]);
+  for (const scale of [0.823, 1, 1.118, 1.235, 1.353, 2.143, 3.571]) {
+    fontScale = scale;
+    for (const [style, needed] of texts) {
+      const what = `${JSON.stringify(style)} at ${scale}`;
+      const line = (await lineHeight(2, style)) * scale;
+      assert.ok(line > needed * scale - 0.03, `${what}: ${line}`);
+      // React Native makes the box whole pixels high, a third of a point each.
+      const box = Math.ceil(2 * line * 3) / 3;
+      assert.ok(Math.abs(box - Math.round(box)) < 1e-9, `${what}: ${box}`);
+      assert.ok(box - 2 * line > 0.001, `${what}: ${line}`);
+      // One line is always drawn, and Android measures in another way.
+      assert.equal(await lineHeight(1, style), style.lineHeight, what);
+      Platform.OS = "android";
+      assert.equal(await lineHeight(2, style), style.lineHeight, what);
+      Platform.OS = "ios";
+    }
+  }
+});
+
+test("on Alerts the link that marks all read goes below a heading it does not fit beside", async (t) => {
+  const {
+    NotificationInboxScreen,
+  } = require("../src/features/notifications/notifications-screen");
+  t.after(() => (fontScale = 1));
+  initialNotification = null;
+  const alerts = Array.from({ length: 15 }, (_, index) => ({
+    id: `notification-${index}`,
+    event: "deploy_failed",
+    title: "Deploy failed",
+    body: "",
+    deepLink: "/services/srv-a",
+    occurredAt: "2026-12-26T00:00:00Z",
+    readAt: null,
+  }));
+  for (const language of ["en", "de", "ru"]) {
+    for (const scale of [1, 3.571]) {
+      fontScale = scale;
+      const f = await fixture(
+        () => React.createElement(NotificationInboxScreen),
+        true,
+      );
+      try {
+        locale = language;
+        await f.reply("MobileWorkspaces", workspaceData());
+        await f.reply("MobileViewerCapabilities", capabilityData());
+        await replyNotification(
+          f,
+          "MobileNotificationInbox",
+          inboxData(alerts),
+        );
+        const page = f.root.container;
+        const heading = translate("notifications.recent", { count: 15 });
+        const link = translate("notifications.markAllRead");
+        // `textsBeside` leaves out a row that is free to wrap.
+        for (const beside of textsBeside(page))
+          assert.ok(!beside.includes(heading), beside.join(", "));
+        for (const [text, size] of [
+          [heading, 16],
+          [link, 14],
+        ]) {
+          const shown = drawn(page, text);
+          if (scale === 1) assert.equal(shown.size, size);
+          assert.ok(shown.longest <= 358, `${text}: ${shown.longest}`);
+        }
+      } finally {
+        await f.close();
+      }
+    }
+  }
+});
+
 test("two deploys of one long image can be told apart by their tag", async (t) => {
   const { Platform } = adapters["react-native"];
   t.after(() => {
